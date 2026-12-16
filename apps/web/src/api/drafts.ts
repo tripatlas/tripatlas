@@ -1,0 +1,97 @@
+/**
+ * 草稿接口。
+ * ---------------------------------------------------------------
+ * 口径与服务端 `modules/drafts` 严格对齐：
+ * - **草稿不进版本列表**，只有 `adopt` 才落版本；
+ * - 采纳粒度 = **整份**（不做逐天采纳）；
+ * - 过期的草稿读取仍返回 200（带 `expired`），写操作才 410。
+ */
+
+import { request } from './client';
+import type { ItineraryVersion } from '../data/types';
+import type { TripDiff } from '@tripatlas/shared/edit';
+import type { TripData } from '@tripatlas/shared/types';
+
+/** 界面可见的三档（与服务端 `tier` 无关，这里只用于文案）。 */
+export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'expired';
+
+/** 草稿来源通道。 */
+export type DraftSourceChannel = 'inbox_html' | 'inbox_json' | 'inbox_text' | 'ai_mcp' | 'platform_ai' | 'manual';
+
+/** 一条草稿提示。 */
+export interface DraftIssue {
+  code: string;
+  message: string;
+  fields?: string[];
+}
+
+/** 基准版本冲突。 */
+export interface DraftConflict {
+  base_version_no: number;
+  current_version_no: number;
+}
+
+/** 草稿摘要。 */
+export interface DraftSummary {
+  id: string;
+  plan_id: string;
+  base_version_no: number;
+  status: DraftStatus;
+  source_channel: DraftSourceChannel;
+  created_at: string;
+  expires_at: string;
+  expired: boolean;
+  adopted_version_id: string | null;
+  issues_count: number;
+}
+
+/** 草稿详情。 */
+export interface DraftView extends DraftSummary {
+  payload: TripData;
+  issues: DraftIssue[];
+  reply: string | null;
+  created_by: string | null;
+  conflict: DraftConflict | null;
+  /** 与基准版本的结构化差异；首版草稿（base_version_no = 0）或基准缺失时为 null。 */
+  diff: TripDiff | null;
+  /** 基准版本落后当前版本时，当前版本与草稿的差异；无冲突时为 null。 */
+  conflict_diff: TripDiff | null;
+}
+
+/** 新建草稿入参。 */
+export interface CreateDraftInput {
+  payload: TripData;
+  source_channel: DraftSourceChannel;
+  base_version_no?: number;
+  issues?: DraftIssue[];
+  client_mutation_id?: string;
+}
+
+/** 草稿接口。 */
+export const draftsApi = {
+  /** 新建草稿（**不落版本**）。 */
+  create: (planId: string, body: CreateDraftInput) =>
+    request<Omit<DraftView, 'payload' | 'issues' | 'reply' | 'created_by' | 'diff' | 'conflict_diff'>>(
+      `/api/plans/${encodeURIComponent(planId)}/drafts`,
+      { method: 'POST', body },
+    ),
+  /** 列出草稿（默认只列待处理）。 */
+  list: (planId: string, status?: DraftStatus | 'all') =>
+    request<DraftSummary[]>(
+      `/api/plans/${encodeURIComponent(planId)}/drafts${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+    ),
+  /** 读草稿详情。 */
+  get: (draftId: string) => request<DraftView>(`/api/drafts/${encodeURIComponent(draftId)}`),
+  /** 采纳（落一个新版本，`source = 'ai'`）。 */
+  adopt: (draftId: string) =>
+    request<{ draft: DraftView; version: ItineraryVersion }>(
+      `/api/drafts/${encodeURIComponent(draftId)}/adopt`,
+      { method: 'POST', body: {} },
+    ),
+  /** 打回（草稿保留，可附一句回话）。 */
+  reject: (draftId: string, reply?: string) =>
+    request<DraftView>(`/api/drafts/${encodeURIComponent(draftId)}/reject`, {
+      method: 'POST',
+      body: reply ? { reply } : {},
+    }),
+};

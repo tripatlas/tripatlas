@@ -1,0 +1,147 @@
+/**
+ * 旅行计划域路由（ +）。
+ *
+ * | 方法 | 路径 | 权限 | 幂等 |
+ * | --- | --- | --- | --- |
+ * | GET | `/api/plans` | 登录（仅自己参与的） | 是 |
+ * | POST | `/api/plans` | 登录 | 否 |
+ * | GET | `/api/plans/:planId` | 计划成员 | 是 |
+ * | PATCH | `/api/plans/:planId` | itinerary:write | revision 乐观锁 |
+ * | DELETE | `/api/plans/:planId` | plan:delete（owner） | 是（软删除） |
+ * | POST | `/api/plans/:planId/restore` | plan:delete | 是 |
+ * | POST | `/api/plans/:planId/transfer-ownership` | plan:transfer | revision |
+ */
+import { Router, type Request, type Response } from 'express';
+import { z } from 'zod';
+
+import { requireAuth } from '../../middleware/auth.js';
+import { requireCapability, requirePlanRole, type RbacDeps } from '../../middleware/rbac.js';
+import { validateBody } from '../../middleware/validate.js';
+import type { PlanSortField } from './repository.js';
+import {
+  createPlan,
+  deletePlan,
+  getPlan,
+  listPlans,
+  restorePlan,
+  transferOwnership,
+  updatePlan,
+  type PlanServiceDeps,
+} from './service.js';
+
+/** 计划表单 schema。 */
+const planFormSchema = z
+  .object({
+    name: z.string().trim().min(1, '计划名不能为空').max(120),
+    subtitle: z.string().trim().max(200).nullish(),
+    origin: z.string().trim().max(120).nullish(),
+    destinations: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+    headcount: z.number().int().min(1).max(100).nullish(),
+    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
+    end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
+    days: z.number().int().min(1).max(365).nullish(),
+    notes: z.string().max(4000).nullish(),
+    special_needs: z.string().max(2000).nullish(),
+    preferences: z.record(z.unknown()).optional(),
+    must_visit: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+    avoid: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+    budget_low_cents: z.number().int().min(0).nullish(),
+    budget_high_cents: z.number().int().min(0).nullish(),
+  })
+  .strict();
+
+/** 更新计划 schema：字段全可选 + 乐观锁 revision。 */
+const planPatchSchema = planFormSchema.partial().extend({ revision: z.number().int().min(0).optional() }).strict();
+
+/** 转移所有权 schema。 */
+const transferSchema = z
+  .object({ to_member_id: z.string().trim().min(1, '必须指定目标成员') })
+  .strict();
+
+/**
+ * 创建计划域路由。
+ *
+ * @param deps 计划服务依赖。
+ * @param rbac RBAC 依赖。
+ * @returns Express Router。
+ */
+export function createPlansRouter(deps: PlanServiceDeps, rbac: RbacDeps): Router {
+  const router = Router();
+
+  // 计划列表
+  router.get('/', requireAuth(rbac), async (req: Request, res: Response) => {
+    const rawSort = String(req.query['sort'] ?? 'created_at');
+    const sort: PlanSortField = rawSort === 'start_date' ? 'start_date' : 'created_at';
+    const items = await listPlans(deps, req.user!.id, sort);
+    res.status(200).json(items);
+  });
+
+  // 创建计划
+  router.post('/', requireAuth(rbac), validateBody(planFormSchema), async (req: Request, res: Response) => {
+    const plan = await createPlan(deps, req.user!.id, req.body as z.infer<typeof planFormSchema>);
+    res.status(201).json(plan);
+  });
+
+  // 计划详情
+  router.get('/:planId', requireAuth(rbac), requirePlanRole(rbac, 'owner', 'admin', 'participant'), async (req: Request, res: Response) => {
+    const plan = await getPlan(deps, String(req.params['planId']), req.user!.id);
+    res.status(200).json(plan);
+  });
+
+  // 更新计划（乐观锁）
+  router.patch(
+    '/:planId',
+    requireAuth(rbac),
+    requirePlanRole(rbac, 'owner', 'admin', 'participant'),
+    validateBody(planPatchSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof planPatchSchema>;
+      const { revision, ...patch } = body;
+      const plan = await updatePlan(deps, String(req.params['planId']), req.planRole!, patch, revision ?? null);
+      res.status(200).json(plan);
+    },
+  );
+
+  // 删除计划（软删除）
+  router.delete(
+    '/:planId',
+    requireAuth(rbac),
+    requireCapability(rbac, 'plan:delete'),
+    async (req: Request, res: Response) => {
+      await deletePlan(deps, String(req.params['planId']), req.planRole!);
+      res.status(204).end();
+    },
+  );
+
+  // 恢复计划（**必须**允许作用在软删除的资源上）
+  router.post(
+    '/:planId/restore',
+    requireAuth(rbac),
+    requireCapability(rbac, 'plan:delete', { allowDeleted: true }),
+    async (req: Request, res: Response) => {
+      const plan = await restorePlan(deps, String(req.params['planId']), req.planRole!);
+      res.status(200).json(plan);
+    },
+  );
+
+  // 转移所有权
+  router.post(
+    '/:planId/transfer-ownership',
+    requireAuth(rbac),
+    requireCapability(rbac, 'plan:transfer'),
+    validateBody(transferSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof transferSchema>;
+      const plan = await transferOwnership(
+        deps,
+        String(req.params['planId']),
+        req.planRole!,
+        body.to_member_id,
+        null,
+      );
+      res.status(200).json(plan);
+    },
+  );
+
+  return router;
+}

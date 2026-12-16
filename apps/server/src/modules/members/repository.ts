@@ -1,0 +1,193 @@
+/**
+ * 成员域仓储（计划级角色）。
+ *
+ * 【与平台域正交，平台级角色与计划级角色分表正交】本表只承载「某个 Plan 内的成员关系」；
+ * 超级管理员**不出现在任何旅行的成员列表**（平台级角色与计划级角色分表正交 的硬约束）。
+ */
+import type { Database, Row } from '../../db/driver/types.js';
+
+/** 成员行。 */
+export interface MemberRow extends Row {
+  plan_id: string;
+  member_id: string;
+  user_id: string | null;
+  role: 'owner' | 'admin' | 'participant';
+  display_name: string;
+  avatar_url: string | null;
+  contact_type: 'phone' | 'email' | 'none';
+  contact_value: string | null;
+  joined_at: string;
+  seq: number;
+  status: 'active' | 'left';
+}
+
+/** 成员仓储。 */
+export class MemberRepository {
+  constructor(private readonly db: Database) {}
+
+  /** 按计划 + 用户查成员（鉴权主路径）。 */
+  async findByPlanAndUser(planId: string, userId: string): Promise<MemberRow | undefined> {
+    const { rows } = await this.db.query<MemberRow>(
+      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
+              contact_value, joined_at, seq, status
+         FROM plan_members
+        WHERE plan_id = ? AND user_id = ? AND status = 'active'`,
+      [planId, userId],
+    );
+    return rows[0];
+  }
+
+  /** 按计划 + 成员 id 查成员。 */
+  async findByPlanAndMember(planId: string, memberId: string): Promise<MemberRow | undefined> {
+    const { rows } = await this.db.query<MemberRow>(
+      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
+              contact_value, joined_at, seq, status
+         FROM plan_members
+        WHERE plan_id = ? AND member_id = ?`,
+      [planId, memberId],
+    );
+    return rows[0];
+  }
+
+  /** 列出计划全部成员（按固定顺序 seq 升序）。 */
+  async listByPlan(planId: string, includeLeft = false): Promise<MemberRow[]> {
+    const { rows } = await this.db.query<MemberRow>(
+      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
+              contact_value, joined_at, seq, status
+         FROM plan_members
+        WHERE plan_id = ? ${includeLeft ? '' : "AND status = 'active'"}
+        ORDER BY seq ASC, member_id ASC`,
+      [planId],
+    );
+    return rows;
+  }
+
+  /** 列出用户参与的全部计划成员关系（`/api/me` 用）。 */
+  async listByUser(userId: string): Promise<MemberRow[]> {
+    const { rows } = await this.db.query<MemberRow>(
+      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
+              contact_value, joined_at, seq, status
+         FROM plan_members
+        WHERE user_id = ? AND status = 'active'
+        ORDER BY plan_id ASC, seq ASC`,
+      [userId],
+    );
+    return rows;
+  }
+
+  /** 统计计划的有效成员数。 */
+  async countActive(planId: string): Promise<number> {
+    const { rows } = await this.db.query<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM plan_members WHERE plan_id = ? AND status = 'active'",
+      [planId],
+    );
+    return Number(rows[0]?.total ?? 0);
+  }
+
+  /** 取下一个固定序号（余数分配的顺序来源）。 */
+  async nextSeq(planId: string): Promise<number> {
+    const { rows } = await this.db.query<{ max_seq: number | null }>(
+      'SELECT MAX(seq) AS max_seq FROM plan_members WHERE plan_id = ?',
+      [planId],
+    );
+    return Number(rows[0]?.max_seq ?? 0) + 1;
+  }
+
+  /** 新增成员。 */
+  async create(input: {
+    planId: string;
+    memberId: string;
+    userId: string | null;
+    role: 'owner' | 'admin' | 'participant';
+    displayName: string;
+    contactType: 'phone' | 'email' | 'none';
+    contactValue: string | null;
+    joinedAt: string;
+    seq: number;
+  }): Promise<void> {
+    await this.db.exec(
+      `INSERT INTO plan_members (plan_id, member_id, user_id, role, display_name, avatar_url,
+                                 contact_type, contact_value, joined_at, seq, status)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'active')`,
+      [
+        input.planId,
+        input.memberId,
+        input.userId,
+        input.role,
+        input.displayName,
+        input.contactType,
+        input.contactValue,
+        input.joinedAt,
+        input.seq,
+      ],
+    );
+  }
+
+  /** 修改成员角色。 */
+  async updateRole(planId: string, memberId: string, role: 'owner' | 'admin' | 'participant'): Promise<void> {
+    await this.db.exec('UPDATE plan_members SET role = ? WHERE plan_id = ? AND member_id = ?', [role, planId, memberId]);
+  }
+
+  /** 标记成员离开（软状态，保留历史以便「加入后不追溯」）。 */
+  async markLeft(planId: string, memberId: string): Promise<void> {
+    await this.db.exec("UPDATE plan_members SET status = 'left' WHERE plan_id = ? AND member_id = ?", [
+      planId,
+      memberId,
+    ]);
+  }
+
+  /** 恢复成员。 */
+  async markActive(planId: string, memberId: string): Promise<void> {
+    await this.db.exec("UPDATE plan_members SET status = 'active' WHERE plan_id = ? AND member_id = ?", [
+      planId,
+      memberId,
+    ]);
+  }
+}
+
+/** 邀请行。 */
+export interface InvitationRow extends Row {
+  id: string;
+  plan_id: string;
+  role: string;
+  token_hash: string;
+  created_by: string;
+  expires_at: string;
+  max_uses: number;
+  use_count: number;
+  created_at: string;
+}
+
+/** 邀请仓储。 */
+export class InvitationRepository {
+  constructor(private readonly db: Database) {}
+
+  /** 按 token 哈希查邀请。 */
+  async findByTokenHash(tokenHash: string): Promise<InvitationRow | undefined> {
+    const { rows } = await this.db.query<InvitationRow>('SELECT * FROM invitations WHERE token_hash = ?', [tokenHash]);
+    return rows[0];
+  }
+
+  /** 插入邀请。 */
+  async create(input: {
+    id: string;
+    planId: string;
+    role: string;
+    tokenHash: string;
+    createdBy: string;
+    expiresAt: string;
+    maxUses: number;
+    createdAt: string;
+  }): Promise<void> {
+    await this.db.exec(
+      `INSERT INTO invitations (id, plan_id, role, token_hash, created_by, expires_at, max_uses, use_count, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      [input.id, input.planId, input.role, input.tokenHash, input.createdBy, input.expiresAt, input.maxUses, input.createdAt],
+    );
+  }
+
+  /** 使用次数 +1。 */
+  async incrementUse(id: string): Promise<void> {
+    await this.db.exec('UPDATE invitations SET use_count = use_count + 1 WHERE id = ?', [id]);
+  }
+}

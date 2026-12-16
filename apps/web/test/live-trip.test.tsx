@@ -1,0 +1,362 @@
+/**
+ * 「记一笔」整合进行程子 Tab 后：三级小计、旧本地键兼容、expense:create 权限、真实记账落库。
+ * ---------------------------------------------------------------
+ * 真实挂载 `TripSurface`（渲染器同源 DOM）+ `RecordOverlay`，点真实按钮与芯片；
+ * 仓储用内存桩（与记账 Tab 共用同一份 `Expense` 结构）。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, waitFor } from '@testing-library/react';
+import { useEffect, useRef, useState } from 'react';
+import { buildLiveNodes } from '@tripatlas/shared/live';
+import type { Expense, Member, TripData } from '@tripatlas/shared/types';
+
+import { TripSurface } from '../src/components/TripSurface';
+import { RecordOverlay } from '../src/components/RecordOverlay';
+import { useLiveRecord } from '../src/hooks/useLiveRecord';
+import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildCostActualsForTrip } from '../src/lib/expenseActuals';
+
+const store = vi.hoisted(() => ({
+  expenses: [] as Expense[],
+  members: [
+    {
+      id: 'm1',
+      plan_id: 'plan-1',
+      user_id: 'u1',
+      display_name: '我',
+      role: 'owner',
+      status: 'active',
+      joined_at: '2031-05-01T00:00:00.000Z',
+    },
+    {
+      id: 'm2',
+      plan_id: 'plan-1',
+      user_id: 'u2',
+      display_name: '同伴',
+      role: 'participant',
+      status: 'active',
+      joined_at: '2031-05-01T00:00:00.000Z',
+    },
+  ] as Member[],
+}));
+
+vi.mock('../src/data/repository', () => ({
+  computeShares: (cents: number, _mode: string, participants: string[]) => {
+    const base = Math.floor(cents / participants.length);
+    let remainder = cents - base * participants.length;
+    return participants.map((memberId) => {
+      const extra = remainder > 0 ? 1 : 0;
+      if (extra) remainder -= 1;
+      return { member_id: memberId, amount: base + extra };
+    });
+  },
+  sharesToRecord: (shares: Array<{ member_id: string; amount: number }>) =>
+    Object.fromEntries(shares.map((share) => [share.member_id, share.amount])),
+  listMembers: vi.fn(async () => [...store.members]),
+  listExpenses: vi.fn(async () => [...store.expenses]),
+  listExpensesAll: vi.fn(async () => [...store.expenses]),
+  listDrafts: vi.fn(async () => []),
+  createExpense: vi.fn(async (_planId: string, expense: Expense) => {
+    store.expenses.push(expense);
+    return expense;
+  }),
+}));
+
+/** 一条最小账单（分）。 */
+function makeExpense(id: string, amount: number, note: string, occurredOn: string): Expense {
+  return {
+    id,
+    occurred_on: occurredOn,
+    phase_auto: true,
+    category: '餐饮',
+    payment_method: '未指定',
+    payer_id: 'm1',
+    amount,
+    currency: 'CNY',
+    unit_basis: 'per_group',
+    split_mode: 'equal',
+    participants: ['m1', 'm2'],
+    shares: { m1: amount / 2, m2: amount / 2 },
+    note,
+  } as Expense;
+}
+
+/** 真实挂载：同源渲染 + 叠加层。 */
+function Harness({
+  trip,
+  planId = 'plan-1',
+  canRecord = true,
+}: {
+  trip: TripData;
+  planId?: string;
+  canRecord?: boolean;
+}): JSX.Element {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [openKey, setOpenKey] = useState('');
+  const live = useLiveRecord({
+    planId,
+    trip,
+    userId: 'u1',
+    canRecord,
+    myMemberId: 'm1',
+  });
+  useEffect(() => {
+    setHost(hostRef.current);
+  });
+  return (
+    <div>
+      <TripSurface
+        data={trip}
+        hostRef={hostRef}
+        enableMap={false}
+        actuals={buildCostActualsForTrip(trip, live.expenses, live.members)}
+      />
+      <RecordOverlay
+        host={host}
+        trip={trip}
+        nodes={live.nodes}
+        canRecord={canRecord}
+        currentKey={live.currentNode?.key ?? null}
+        spendOfNode={live.spendOfNode}
+        spendOfDay={live.spendOfDay}
+        spendOfGroup={live.spendOfGroup}
+        openKey={openKey}
+        onOpenChange={setOpenKey}
+        onRecord={live.record}
+        onRecordDay={live.recordDay}
+        modes={live.modes}
+        skipped={live.skipped}
+        others={live.others}
+        onMode={live.setMode}
+        onToggleSkip={live.toggleSkip}
+        onOther={live.setOther}
+      />
+    </div>
+  );
+}
+
+let trip: TripData;
+let nodes: ReturnType<typeof buildLiveNodes>;
+let morningKey: string;
+let segmentNode: ReturnType<typeof buildLiveNodes>[number];
+let spotNode: ReturnType<typeof buildLiveNodes>[number];
+
+beforeEach(() => {
+  localStorage.clear();
+  store.expenses = [];
+  trip = buildReferenceTrip();
+  nodes = buildLiveNodes(trip);
+  morningKey = nodes.find((node) => node.day_no === 1 && node.slot === 'morning' && node.kind === 'slot')!.key;
+  segmentNode = nodes.find((node) => node.kind === 'segment' && (node.modes?.length ?? 0) > 0)!;
+  spotNode = nodes.find((node) => node.kind === 'spot')!;
+});
+
+describe('记一笔 · 三级小计与旧本地键兼容', () => {
+  it('节点按 [nodeKey] 前缀归集，当天按 occurred_on 归集（手写账单只进当天）', async () => {
+    const day1 = trip.days.find((day) => day.day_no === 1)!;
+    store.expenses = [
+      makeExpense('e1', 5000, `[${morningKey}] D1 上午 打车`, day1.date!),
+      makeExpense('e2', 2000, '手写午饭（无节点前缀）', day1.date!),
+      makeExpense('e3', 1000, `[${morningKey}] D1 上午 水`, day1.date!),
+    ];
+    const { container } = render(<Harness trip={trip} />);
+
+    await waitFor(() => {
+      const nodeSpend = container.querySelector(
+        `[data-live-node="${morningKey}"] [data-testid="record-spend"]`,
+      );
+      expect(nodeSpend?.textContent).toContain('2 笔');
+      expect(nodeSpend?.textContent).toContain('¥60');
+    });
+
+    const groupSum = container.querySelector(
+      '[data-d="1"] .livegrp[data-live-group="morning"] [data-live-group-sum]',
+    );
+    expect(groupSum?.textContent).toContain('2 笔');
+    expect(groupSum?.textContent).toContain('¥60');
+
+    const daySum = container.querySelector('[data-d="1"] [data-live-day-sum]');
+    expect(daySum?.textContent).toContain('3 笔');
+    expect(daySum?.textContent).toContain('¥80');
+  });
+
+  it('只给旧键 tripatlas.live.<planId>（含 notes）→ 跳过 / 出行方式 / 其他说明仍在', async () => {
+    const segmentKey = segmentNode.key;
+    const spotKey = spotNode.key;
+    localStorage.setItem(
+      'tripatlas.live.plan-1',
+      JSON.stringify({
+        current: segmentKey,
+        modes: { [segmentKey]: '其他' },
+        skipped: { [spotKey]: true },
+        notes: { [segmentKey]: '朋友来接' },
+      }),
+    );
+
+    const { container, unmount } = render(<Harness trip={trip} />);
+    await waitFor(() => {
+      expect(container.querySelector(`[data-live-node="${spotKey}"] [data-testid="record-skipped"]`)).not.toBeNull();
+    });
+
+    const segButton = container.querySelector<HTMLButtonElement>(
+      `[data-live-node="${segmentKey}"] [data-testid="record-button"]`,
+    )!;
+    fireEvent.click(segButton);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="record-other"]')).not.toBeNull();
+    });
+    const otherInput = container.querySelector<HTMLInputElement>('[data-testid="record-other"]')!;
+    expect(otherInput.value).toBe('朋友来接');
+
+    // 切换出行方式后立刻持久化到同一个旧键（不是第二套存储）。
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="record-mode-打车"]')!);
+    const saved = JSON.parse(localStorage.getItem('tripatlas.live.plan-1') ?? '{}') as {
+      modes?: Record<string, string>;
+      skipped?: Record<string, boolean>;
+      others?: Record<string, string>;
+    };
+    expect(saved.modes?.[segmentKey]).toBe('打车');
+    expect(saved.others?.[segmentKey]).toBe('朋友来接');
+    expect(saved.skipped?.[spotKey]).toBe(true);
+
+    unmount();
+    localStorage.setItem(
+      'tripatlas.live.plan-1',
+      JSON.stringify({
+        modes: { [segmentKey]: '打车' },
+        skipped: { [spotKey]: true },
+        others: { [segmentKey]: '朋友来接' },
+      }),
+    );
+    const second = render(<Harness trip={trip} />);
+    await waitFor(() => {
+      expect(
+        second.container.querySelector(`[data-live-node="${spotKey}"] [data-testid="record-skipped"]`),
+      ).not.toBeNull();
+    });
+  });
+
+  it('无 expense:create 权限：不注入「记一笔」按钮，但仍显示节点 / 当天小计', async () => {
+    const day1 = trip.days.find((day) => day.day_no === 1)!;
+    store.expenses = [makeExpense('e1', 5000, `[${morningKey}] D1`, day1.date!)];
+    const { container } = render(<Harness trip={trip} canRecord={false} />);
+    await waitFor(() => {
+      expect(container.querySelector(`[data-live-node="${morningKey}"] [data-testid="record-spend"]`)?.textContent).toContain('¥50');
+    });
+    expect(container.querySelectorAll('[data-testid="record-button"]').length).toBe(0);
+    expect(container.querySelectorAll('[data-testid="record-day-button"]').length).toBe(0);
+    expect(container.querySelector('[data-d="1"] [data-live-day-sum]')?.textContent).toContain('¥50');
+  });
+});
+
+describe('记一笔 · 真实点击记账', () => {
+  it('打开面板输入 50 元并提交 → 写入带 node_key 的 Expense（备注不再塞前缀），三级小计同步 +50', async () => {
+    const repo = await import('../src/data/repository');
+    const { container } = render(<Harness trip={trip} />);
+
+    const button = await waitFor(() => {
+      const hit = container.querySelector<HTMLButtonElement>(
+        `[data-live-node="${morningKey}"] [data-testid="record-button"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    fireEvent.click(button);
+
+    const amount = await waitFor(() => {
+      const input = container.querySelector<HTMLInputElement>('[data-testid="record-amount"]');
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    fireEvent.change(amount, { target: { value: '50' } });
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
+
+    await waitFor(() => {
+      expect(repo.createExpense).toHaveBeenCalledTimes(1);
+      expect(container.querySelector(`[data-live-node="${morningKey}"] [data-testid="record-spend"]`)?.textContent).toContain('¥50');
+    });
+    const created = store.expenses[0]!;
+    expect(created.amount).toBe(5000);
+    expect(created.node_key).toBe(morningKey);
+    expect(created.note?.startsWith('[')).toBe(false);
+    expect(created.occurred_on).toBe(trip.days[0]!.date);
+    expect(created.category).toBe('其他');
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-d="1"] [data-live-day-sum]')?.textContent).toContain('¥50');
+    });
+    const groupSum = container.querySelector(
+      '[data-d="1"] .livegrp[data-live-group="morning"] [data-live-group-sum]',
+    );
+    expect(groupSum?.textContent).toContain('¥50');
+  });
+
+  it('景点记一笔：默认分类门票、自动推荐同日同类别预算项；保存后在费用面板可见并关联', async () => {
+    const item = trip.budget_items.find(
+      (budget) => budget.day_no === spotNode.day_no && budget.category === '门票',
+    );
+    expect(item?.id).toBeTruthy();
+    const { container } = render(<Harness trip={trip} />);
+
+    const button = await waitFor(() => {
+      const hit = container.querySelector<HTMLButtonElement>(
+        `[data-live-node="${spotNode.key}"] [data-testid="record-button"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    fireEvent.click(button);
+
+    const select = await waitFor(() => {
+      const hit = container.querySelector<HTMLSelectElement>('[data-testid="record-budget-item"]');
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    expect(select.value).toBe(item!.id);
+
+    const amount = container.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!;
+    fireEvent.change(amount, { target: { value: '30' } });
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
+
+    await waitFor(() => expect(store.expenses.length).toBe(1));
+    expect(store.expenses[0]).toMatchObject({
+      category: '门票',
+      budget_item_id: item!.id,
+      node_key: spotNode.key,
+      amount: 3000,
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('#costactual')?.textContent).toContain('¥30');
+    });
+    expect(container.querySelector('#costdetail')?.textContent).toContain('已记 ¥30');
+    expect(container.querySelector('#costactual')?.textContent).toContain('关联预算：门票');
+  });
+
+  it('当天视角的手写账单不带节点前缀，只进当天合计', async () => {
+    const { container } = render(<Harness trip={trip} />);
+    const dayButton = await waitFor(() => {
+      const hit = container.querySelector<HTMLButtonElement>(
+        '[data-d="1"] [data-testid="record-day-button"]',
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    fireEvent.click(dayButton);
+    const amount = await waitFor(() => {
+      const input = container.querySelector<HTMLInputElement>('[data-testid="record-amount"]');
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    fireEvent.change(amount, { target: { value: '12.5' } });
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
+
+    await waitFor(() => {
+      expect(store.expenses.length).toBe(1);
+      expect(container.querySelector('[data-d="1"] [data-live-day-sum]')?.textContent).toContain('¥12.50');
+    });
+    expect(store.expenses[0]!.note?.startsWith('[')).toBe(false);
+    expect(store.expenses[0]!.amount).toBe(1250);
+  });
+});

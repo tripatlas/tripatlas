@@ -1,0 +1,221 @@
+/**
+ * 草稿域路由（草稿与提案）。
+ *
+ * | 方法 | 路径 | 权限 | 说明 |
+ * |---|---|---|---|
+ * | POST | `/api/plans/:planId/drafts` | itinerary:write | 创建草稿（幂等键 `client_mutation_id`） |
+ * | GET | `/api/plans/:planId/drafts` | itinerary:write | 列出草稿（默认 `pending`，`?status=` 可指定） |
+ * | GET | `/api/drafts/:draftId` | itinerary:write | 草稿详情（含 `payload` / `diff` / `conflict` / `conflict_diff`） |
+ * | POST | `/api/drafts/:draftId/adopt` | itinerary:write | 整份采纳 → 落一个新版本 |
+ * | POST | `/api/drafts/:draftId/reject` | itinerary:write | 打回（草稿保留，可再采纳） |
+ *
+ * 【为什么挂在 `/api` 而不拆成两个 router】`/api/drafts/:id` 系列没有 `:planId`，
+ * 而 `requireCapability` 的判定输入是 `req.params.planId` —— 因此这里先按草稿反查
+ * `plan_id`，再用**同一套** `loadMembership` + 能力矩阵判定（见 `requireDraftCapability`）。
+ * 判定口径与 `requireCapability` 逐字对齐，避免「同一能力两套判法」。
+ */
+import { Router, type Request, type RequestHandler, type Response } from 'express';
+import { z } from 'zod';
+
+import { hasCapability, CAPABILITY_LABELS, type Capability } from '../../lib/capabilities.js';
+import { AppError } from '../../lib/errors.js';
+import { requireAuth } from '../../middleware/auth.js';
+import { loadMembership, requireCapability, type RbacDeps } from '../../middleware/rbac.js';
+import { validateBody } from '../../middleware/validate.js';
+import type { DraftActor, DraftServiceDeps } from './service.js';
+import {
+  DRAFT_SOURCE_CHANNELS,
+  DRAFT_STATUSES,
+  adoptDraft,
+  createDraft,
+  getDraft,
+  listDrafts,
+  rejectDraft,
+} from './service.js';
+
+/** 草稿提示项 schema。 */
+const issueSchema = z
+  .object({
+    code: z.string().trim().min(1).max(64),
+    message: z.string().trim().min(1).max(500),
+    fields: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  })
+  .strict();
+
+/** 创建草稿 schema（`POST /api/plans/:planId/drafts`）。 */
+const createDraftSchema = z
+  .object({
+    /** 完整行程载荷（与 `itinerary_versions.data_json` 同构）。 */
+    payload: z.record(z.unknown()),
+    source_channel: z.enum(DRAFT_SOURCE_CHANNELS),
+    /** 基准版本号；缺省 = 当前最新版本号。 */
+    base_version_no: z.number().int().min(0).optional(),
+    /** 导入 / 接入侧的提示项。 */
+    issues: z.array(issueSchema).max(100).optional(),
+    /** 幂等键（重复提交返回首次结果）。 */
+    client_mutation_id: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
+/** 打回 schema（`POST /api/drafts/:draftId/reject`）。 */
+const rejectDraftSchema = z
+  .object({
+    /** 给 AI 的一句回话（可空）。 */
+    reply: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+/** 列表可用的状态过滤值。 */
+const LIST_STATUS_FILTERS = [...DRAFT_STATUSES, 'expired', 'all'] as const;
+
+/** 列表状态过滤字面量联合。 */
+type ListStatusFilter = (typeof LIST_STATUS_FILTERS)[number];
+
+/** 从请求里取出审计所需的操作者信息（与 `members` 域同形）。 */
+function actorOf(req: Request): DraftActor {
+  return {
+    userId: req.user!.id,
+    platformRole: req.user!.platform_role,
+    ip: req.ip ?? 'unknown',
+    userAgent: req.header('user-agent') ?? null,
+    requestId: req.requestId,
+  };
+}
+
+/**
+ * 要求请求者对**草稿所属计划**具备指定能力。
+ *
+ * 【与 `requireCapability` 的关系】判定逻辑逐字对齐，唯一差别是 `planId` 的来源：
+ * 这里从草稿行反查（`/api/drafts/:draftId` 的路径里没有计划）。
+ *
+ * @param deps 草稿服务依赖（含草稿仓储）。
+ * @param rbac RBAC 依赖。
+ * @param capability 能力码。
+ */
+function requireDraftCapability(deps: DraftServiceDeps, rbac: RbacDeps, capability: Capability): RequestHandler {
+  return async (req, _res, next) => {
+    try {
+      const userId = req.user?.id;
+      if (!userId) throw AppError.unauthorized();
+
+      const draft = await deps.drafts.findById(String(req.params['draftId'] ?? ''));
+      if (!draft) throw AppError.notFound('草稿不存在');
+
+      const loaded = await loadMembership(rbac, draft.plan_id, userId);
+      if (!loaded) {
+        throw AppError.forbidden(
+          { capability, required_role: 'plan_member', plan_id: draft.plan_id },
+          '你不是该旅行的成员，或该旅行已被删除',
+        );
+      }
+      if (loaded.plan.deleted_at) {
+        throw new AppError(410, 'PLAN_DELETED', { plan_id: draft.plan_id }, '该旅行在回收站中');
+      }
+      const role = loaded.member.role;
+      if (!hasCapability(role, capability)) {
+        throw AppError.forbidden(
+          {
+            capability,
+            capability_label: CAPABILITY_LABELS[capability],
+            required_role: 'owner|admin|participant',
+            actual_role: role,
+            plan_id: draft.plan_id,
+          },
+          `当前角色（${role}）不具备「${CAPABILITY_LABELS[capability]}」能力`,
+        );
+      }
+      req.planRole = role;
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+/**
+ * 解析列表的状态过滤查询参数。
+ *
+ * @param raw 原查询值。
+ * @returns 过滤值（缺省 `pending`）。
+ */
+function parseStatusFilter(raw: unknown): ListStatusFilter {
+  if (raw === undefined || raw === null || raw === '') return 'pending';
+  const value = String(raw);
+  if (!(LIST_STATUS_FILTERS as readonly string[]).includes(value)) {
+    throw AppError.validation({ status: `可选值：${LIST_STATUS_FILTERS.join(' / ')}` }, '状态过滤值不合法');
+  }
+  return value as ListStatusFilter;
+}
+
+/**
+ * 创建草稿域路由。
+ *
+ * @param deps 草稿服务依赖。
+ * @param rbac RBAC 依赖。
+ * @returns Express Router。
+ */
+export function createDraftsRouter(deps: DraftServiceDeps, rbac: RbacDeps): Router {
+  const router = Router();
+
+  // POST 创建草稿（itinerary:write）—— **不落版本**，只写 `drafts`
+  router.post(
+    '/plans/:planId/drafts',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:write'),
+    validateBody(createDraftSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof createDraftSchema>;
+      const created = await createDraft(deps, String(req.params['planId']), actorOf(req), body);
+      res.status(201).json(created);
+    },
+  );
+
+  // GET 列出草稿（itinerary:write）
+  router.get(
+    '/plans/:planId/drafts',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:write'),
+    async (req: Request, res: Response) => {
+      const filter = parseStatusFilter(req.query['status']);
+      const items = await listDrafts(deps, String(req.params['planId']), filter);
+      res.status(200).json(items);
+    },
+  );
+
+  // GET 草稿详情（itinerary:write）—— 过期草稿照常 200，`expired: true`
+  router.get(
+    '/drafts/:draftId',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:write'),
+    async (req: Request, res: Response) => {
+      const draft = await getDraft(deps, String(req.params['draftId']));
+      res.status(200).json(draft);
+    },
+  );
+
+  // POST 采纳（itinerary:write，整份采纳 → 落新版本）
+  router.post(
+    '/drafts/:draftId/adopt',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:write'),
+    async (req: Request, res: Response) => {
+      const adopted = await adoptDraft(deps, String(req.params['draftId']), actorOf(req));
+      res.status(201).json(adopted);
+    },
+  );
+
+  // POST 打回（itinerary:write，草稿保留）
+  router.post(
+    '/drafts/:draftId/reject',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:write'),
+    validateBody(rejectDraftSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof rejectDraftSchema>;
+      const draft = await rejectDraft(deps, String(req.params['draftId']), actorOf(req), body.reply ?? null);
+      res.status(200).json(draft);
+    },
+  );
+
+  return router;
+}

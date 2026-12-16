@@ -1,0 +1,727 @@
+/**
+ * 平台内 AI：个人 / 平台配置、连通测试、生成任务与首版草稿。
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createEmptyTrip } from '@tripatlas/shared/contract';
+
+import type { AiProviderClient, AiRuntimeConfig } from '../src/modules/ai/providers.js';
+import { decryptScopedSecret } from '../src/lib/crypto.js';
+import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
+
+/** 构造 N 天的合法行程输出。 */
+function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown> {
+  const trip = createEmptyTrip(title) as unknown as Record<string, unknown>;
+  trip['meta'] = {
+    travelers: 2,
+    origin: '杭州',
+    destinations: ['云岭'],
+    date_from: '2031-05-01',
+    date_to: '2031-05-02',
+    days,
+    nights: Math.max(0, days - 1),
+  };
+  trip['days'] = Array.from({ length: days }, (_, i) => ({
+    day_no: i + 1,
+    title: `D${i + 1} 云岭`,
+    place_keys: [],
+    slots: { morning: '出发', afternoon: '游览', evening: '休息' },
+  }));
+  trip['budget_items'] = [
+    { day_no: 1, category: '餐饮', item: '餐费', low: 100, high: 200, count_basis: 'per_person' },
+  ];
+  return trip;
+}
+
+interface FakeProvider extends AiProviderClient {
+  generateCalls: Array<{ config: AiRuntimeConfig; prompt: string }>;
+  testCalls: AiRuntimeConfig[];
+  setResponder: (fn: (config: AiRuntimeConfig, prompt: string) => Promise<string> | string) => void;
+  setTestResult: (ok: boolean) => void;
+}
+
+/** 可编程的供应商替身：不访问公网。 */
+function createFakeProvider(): FakeProvider {
+  let responder: (config: AiRuntimeConfig, prompt: string) => Promise<string> | string = () =>
+    JSON.stringify({ trip: tripForDays(2) });
+  let testOk = true;
+  const fake: FakeProvider = {
+    generateCalls: [],
+    testCalls: [],
+    setResponder(fn) {
+      responder = fn;
+    },
+    setTestResult(ok) {
+      testOk = ok;
+    },
+    async testConnection(config) {
+      fake.testCalls.push(config);
+      return testOk
+        ? { ok: true, code: null, message: '连接成功', latency_ms: 3 }
+        : { ok: false, code: 'AI_AUTH_FAILED', message: 'AI 服务鉴权失败，请检查 API Key', latency_ms: 3 };
+    },
+    async generate(config, prompt) {
+      fake.generateCalls.push({ config, prompt });
+      return { text: await responder(config, prompt) };
+    },
+    async listModels() {
+      return [];
+    },
+  };
+  return fake;
+}
+
+/** 轮询等待任务结束。 */
+async function waitForJob(
+  harness: Harness,
+  token: string,
+  jobId: string,
+  timeoutMs = 5000,
+): Promise<Record<string, unknown>> {
+  const startedAt = Date.now();
+  for (;;) {
+    const response = await harness
+      .request()
+      .get(`/api/ai-generations/${jobId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(response.status).toBe(200);
+    const status = String(response.body['status']);
+    if (['succeeded', 'failed', 'cancelled'].includes(status)) return response.body as Record<string, unknown>;
+    if (Date.now() - startedAt > timeoutMs) throw new Error(`任务超时未结束：${status}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+describe('平台内 AI', () => {
+  const fake = createFakeProvider();
+  let harness: Harness;
+  let ownerToken: string;
+  let otherToken: string;
+  let adminToken: string;
+  let participantToken: string;
+  let planId: string;
+  let ownerUserId: string;
+
+  beforeAll(async () => {
+    harness = await createHarness({ aiProvider: fake });
+    const owner = await registerUser(harness, 'ai-owner@example.com', 'password-123', '拥有者');
+    ownerToken = owner.token;
+    ownerUserId = owner.userId;
+    const other = await registerUser(harness, 'ai-other@example.com', 'password-123', '其他用户');
+    otherToken = other.token;
+    const admin = await registerUser(harness, 'ai-admin@example.com', 'password-123', '管理员');
+    adminToken = admin.token;
+    await promoteToSuperAdmin(harness, admin.userId);
+    const participant = await registerUser(harness, 'ai-part@example.com', 'password-123', '同行');
+    participantToken = participant.token;
+
+    const created = await harness
+      .request()
+      .post('/api/plans')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        name: 'AI 规划测试',
+        origin: '杭州',
+        destinations: ['云岭'],
+        headcount: 2,
+        start_date: '2031-05-01',
+        end_date: '2031-05-02',
+        budget_low_cents: 200000,
+        budget_high_cents: 400000,
+        notes: '想看日出',
+      });
+    expect(created.status).toBe(201);
+    planId = String(created.body['id']);
+
+    const members = await harness
+      .request()
+      .get(`/api/plans/${planId}/members`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const invite = await harness
+      .request()
+      .post(`/api/plans/${planId}/members/invitations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ role: 'participant' });
+    if (invite.status === 201 && invite.body['token']) {
+      await harness
+        .request()
+        .post(`/api/invitations/${String(invite.body['token'])}/accept`)
+        .set('Authorization', `Bearer ${participantToken}`)
+        .send({});
+    }
+    expect(Array.isArray(members.body)).toBe(true);
+  });
+
+  afterAll(async () => {
+    await harness?.cleanup();
+  });
+
+  it('个人配置：Key 只写不读、加密落库、保留旧 Key 与连通测试', async () => {
+    const initial = await harness
+      .request()
+      .get('/api/me/ai-config')
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(initial.status).toBe(200);
+    expect(initial.body['configured']).toBe(false);
+    expect(JSON.stringify(initial.body)).not.toContain('api_key_ciphertext');
+
+    const saved = await harness
+      .request()
+      .put('/api/me/ai-config')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({
+        protocol: 'openai_chat',
+        base_url: 'https://api.example.com/v1/',
+        model: 'gpt-test',
+        api_key: 'sk-very-secret-987654',
+      });
+    expect(saved.status).toBe(200);
+    expect(saved.body['configured']).toBe(true);
+    expect(saved.body['base_url']).toBe('https://api.example.com/v1');
+    expect(saved.body['has_key']).toBe(true);
+    expect(saved.body['key_hint']).toBe('••••7654');
+    expect(JSON.stringify(saved.body)).not.toContain('sk-very-secret-987654');
+
+    const { rows } = await harness.db.query<{ user_id: string; api_key_ciphertext: string }>(
+      'SELECT user_id, api_key_ciphertext FROM user_ai_configs',
+    );
+    const row = rows.find((item) => item.api_key_ciphertext.length > 0);
+    expect(row?.api_key_ciphertext).toBeTruthy();
+    expect(row?.api_key_ciphertext).not.toContain('sk-very-secret');
+    expect(row?.user_id).not.toBe(ownerUserId);
+
+    // 不填 Key 保存其它字段：旧 Key 保留。
+    const updated = await harness
+      .request()
+      .put('/api/me/ai-config')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ protocol: 'anthropic_messages', base_url: 'https://api.anthropic.com/v1', model: 'claude-test' });
+    expect(updated.status).toBe(200);
+    expect(updated.body['key_hint']).toBe('••••7654');
+    expect(updated.body['protocol']).toBe('anthropic_messages');
+
+    const tested = await harness
+      .request()
+      .post('/api/me/ai-config/test')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ protocol: 'anthropic_messages', base_url: 'https://api.anthropic.com/v1', model: 'claude-test' });
+    expect(tested.status).toBe(200);
+    expect(tested.body['ok']).toBe(true);
+    expect(fake.testCalls.at(-1)?.apiKey).toBe('sk-very-secret-987654');
+    expect(fake.testCalls.at(-1)?.baseUrl).toBe('https://api.anthropic.com/v1');
+
+    fake.setTestResult(false);
+    const failedTest = await harness
+      .request()
+      .post('/api/me/ai-config/test')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({
+        protocol: 'anthropic_messages',
+        base_url: 'https://api.anthropic.com/v1',
+        model: 'claude-test',
+        api_key: 'bad-key-00000000',
+      });
+    expect(failedTest.status).toBe(200);
+    expect(failedTest.body['ok']).toBe(false);
+    expect(failedTest.body['code']).toBe('AI_AUTH_FAILED');
+    fake.setTestResult(true);
+
+    const cleared = await harness
+      .request()
+      .delete('/api/me/ai-config')
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(cleared.status).toBe(204);
+  });
+
+  it('保存时拒绝非 HTTPS 与内网地址；加密作用域不可跨行解密', async () => {
+    for (const baseUrl of [
+      'http://api.example.com/v1',
+      'https://127.0.0.1/v1',
+      'https://10.0.0.8/v1',
+      'https://localhost/v1',
+      'https://[::1]/v1',
+    ]) {
+      const response = await harness
+        .request()
+        .put('/api/me/ai-config')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ protocol: 'openai_chat', base_url: baseUrl, model: 'm', api_key: 'sk-12345678' });
+      expect([400, 422]).toContain(response.status);
+      expect(String(response.body['error']?.['code'] ?? '')).toMatch(/AI_/);
+    }
+    const ok = await harness
+      .request()
+      .put('/api/me/ai-config')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'gpt-test', api_key: 'sk-owner-12345678' });
+    expect(ok.status).toBe(200);
+    const { rows } = await harness.db.query<{ api_key_ciphertext: string }>(
+      'SELECT api_key_ciphertext FROM user_ai_configs WHERE user_id = ?',
+      [ownerUserId],
+    );
+    const cipher = String(rows[0]?.api_key_ciphertext ?? '');
+    expect(decryptScopedSecret(cipher, harness.config.secretKey, `user_ai:${ownerUserId}`)).toBe('sk-owner-12345678');
+    expect(decryptScopedSecret(cipher, harness.config.secretKey, 'user_ai:someone-else')).toBeNull();
+  });
+
+  it('平台全局配置仅超管可管理，Key 不进响应与审计', async () => {
+    const denied = await harness
+      .request()
+      .get('/api/admin/ai-config')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(denied.status).toBe(403);
+
+    const initial = await harness
+      .request()
+      .get('/api/admin/ai-config')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(initial.status).toBe(200);
+    expect(initial.body['enabled']).toBe(false);
+    expect(initial.body['daily_limit']).toBe(10);
+    expect(initial.body['max_concurrency']).toBe(1);
+
+    const saved = await harness
+      .request()
+      .put('/api/admin/ai-config')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        enabled: false,
+        protocol: 'gemini_generate',
+        base_url: 'https://generativelanguage.googleapis.com/v1beta',
+        model: 'gemini-test',
+        api_key: 'platform-secret-key-1234',
+        daily_limit: 2,
+        max_concurrency: 1,
+      });
+    expect(saved.status).toBe(200);
+    expect(saved.body['configured']).toBe(true);
+    expect(saved.body['enabled']).toBe(false);
+    expect(JSON.stringify(saved.body)).not.toContain('platform-secret-key-1234');
+
+    const tested = await harness
+      .request()
+      .post('/api/admin/ai-config/test')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        protocol: 'gemini_generate',
+        base_url: 'https://generativelanguage.googleapis.com/v1beta',
+        model: 'gemini-test',
+      });
+    expect(tested.status).toBe(200);
+    expect(tested.body['ok']).toBe(true);
+
+    const { rows: audits } = await harness.db.query<{ action: string; after_snapshot: string | null }>(
+      "SELECT action, after_snapshot FROM audit_log WHERE action LIKE 'platform.ai_config.%'",
+    );
+    expect(audits.length).toBeGreaterThan(0);
+    expect(JSON.stringify(audits)).not.toContain('platform-secret-key-1234');
+  });
+
+  it('平台关闭时不提供平台来源，也不会静默回退到个人配置', async () => {
+    // owner 有个人配置，但显式选平台来源且全局关闭 → 必须拒绝。
+    const response = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'platform', client_mutation_id: 'no-fallback-1' });
+    expect(response.status).toBe(409);
+    expect(response.body['error']?.['code']).toBe('AI_NOT_CONFIGURED');
+
+    const options = await harness
+      .request()
+      .get(`/api/plans/${planId}/ai-options`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(options.status).toBe(200);
+    expect(options.body['personal_configured']).toBe(true);
+    expect(options.body['platform_available']).toBe(false);
+    expect(options.body['default_source']).toBe('personal');
+    expect(options.body['can_generate']).toBe(true);
+  });
+
+  it('只有 itinerary:write 能发起生成；固定（不存在的）邀请成员为参与角色时被拒', async () => {
+    // 未加入计划的其他用户：连选项都读不到。
+    const nonMember = await harness
+      .request()
+      .get(`/api/plans/${planId}/ai-options`)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(nonMember.status).toBe(403);
+
+    const submit = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${participantToken}`)
+      .send({ source: 'personal', client_mutation_id: 'participant-1' });
+    // 参与角色不在计划内则 403；若邀请未成功（缺少必填字段）同样被拒。
+    expect(submit.status).toBe(403);
+  });
+
+  it('个人生成：幂等提交、只落草稿，采纳后才产生首版 v1', async () => {
+    fake.setResponder(() => JSON.stringify({ trip: tripForDays(2, '云岭两日') }));
+    fake.generateCalls.length = 0;
+    const beforeItinerary = await harness
+      .request()
+      .get(`/api/plans/${planId}/itinerary`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(beforeItinerary.body['versions']).toHaveLength(0);
+
+    const submitted = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        source: 'personal',
+        extra_requirements: '节奏慢一点，多安排当地美食',
+        client_mutation_id: 'owner-gen-1',
+      });
+    expect(submitted.status).toBe(202);
+    const job = await waitForJob(harness, ownerToken, String(submitted.body['id']));
+    expect(job['status']).toBe('succeeded');
+    expect(job['source']).toBe('personal');
+    expect(job['draft_id']).toBeTruthy();
+
+    // 同幂等键重复提交 → 返回同一任务，不再次调用模型。
+    const duplicate = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'personal', extra_requirements: '不同内容', client_mutation_id: 'owner-gen-1' });
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.body['id']).toBe(submitted.body['id']);
+    expect(fake.generateCalls).toHaveLength(1);
+
+    const prompt = fake.generateCalls[0]!.prompt;
+    expect(prompt).toContain('AI 规划测试');
+    expect(prompt).toContain('节奏慢一点，多安排当地美食');
+    expect(prompt).not.toContain('ai-owner@example.com');
+    expect(prompt).not.toContain('sk-owner-12345678');
+    // 发到模型的是计划资料，不是账目字段。
+    expect(prompt).not.toContain('expenses');
+
+    // 生成成功但不进版本列表。
+    const itinerary = await harness
+      .request()
+      .get(`/api/plans/${planId}/itinerary`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(itinerary.body['versions']).toHaveLength(0);
+
+    const draftRes = await harness
+      .request()
+      .get(`/api/drafts/${String(job['draft_id'])}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(draftRes.status).toBe(200);
+    expect(draftRes.body['status']).toBe('pending');
+    expect(Number(draftRes.body['base_version_no'])).toBe(0);
+    expect(draftRes.body['source_channel']).toBe('platform_ai');
+    // 首版草稿没有改前版本，不生成对比。
+    expect(draftRes.body['diff']).toBeNull();
+    expect(draftRes.body['conflict_diff']).toBeNull();
+
+    const adopted = await harness
+      .request()
+      .post(`/api/drafts/${String(job['draft_id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopted.status).toBe(201);
+    expect(adopted.body['version']['version_no']).toBe(1);
+    expect(adopted.body['version']['source']).toBe('ai');
+    expect(String(adopted.body['version']['note'])).toContain('首版');
+
+    const after = await harness
+      .request()
+      .get(`/api/plans/${planId}/itinerary`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(after.body['versions']).toHaveLength(1);
+    expect(after.body['versions'][0]['version_no']).toBe(1);
+  });
+
+  it('输出非法 / 天数不符：任务失败且不产生草稿', async () => {
+    const before = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=all`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const beforeCount = (before.body as unknown[]).length;
+
+    fake.setResponder(() => '这不是 JSON');
+    const submitted = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'personal', client_mutation_id: 'owner-gen-bad-json' });
+    expect(submitted.status).toBe(202);
+    const failed = await waitForJob(harness, ownerToken, String(submitted.body['id']));
+    expect(failed['status']).toBe('failed');
+    expect(failed['error_code']).toBe('AI_OUTPUT_INVALID');
+    expect(failed['draft_id']).toBeNull();
+
+    fake.setResponder(() => JSON.stringify({ trip: tripForDays(3) }));
+    const wrongDays = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'personal', client_mutation_id: 'owner-gen-wrong-days' });
+    expect(wrongDays.status).toBe(202);
+    const failed2 = await waitForJob(harness, ownerToken, String(wrongDays.body['id']));
+    expect(failed2['status']).toBe('failed');
+    expect(failed2['error_code']).toBe('AI_OUTPUT_INVALID');
+    expect(String(failed2['error_message'])).toContain('天数');
+
+    const after = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=all`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect((after.body as unknown[]).length).toBe(beforeCount);
+  });
+
+  it('平台全局开启：所有 itinerary:write 用户可用，受每人每日上限约束；清空后不受理', async () => {
+    const enabled = await harness
+      .request()
+      .put('/api/admin/ai-config')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        enabled: true,
+        protocol: 'openai_chat',
+        base_url: 'https://api.example.com/v1',
+        model: 'platform-model',
+        api_key: 'platform-secret-key-1234',
+        daily_limit: 1,
+        max_concurrency: 1,
+      });
+    expect(enabled.status).toBe(200);
+    expect(enabled.body['enabled']).toBe(true);
+
+    fake.setResponder(() => JSON.stringify({ trip: tripForDays(2, '平台生成') }));
+    const first = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'platform', client_mutation_id: 'platform-1' });
+    expect(first.status).toBe(202);
+    const done = await waitForJob(harness, ownerToken, String(first.body['id']));
+    expect(done['status']).toBe('succeeded');
+    expect(fake.generateCalls.at(-1)?.config.apiKey).toBe('platform-secret-key-1234');
+    expect(fake.generateCalls.at(-1)?.config.model).toBe('platform-model');
+
+    const second = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'platform', client_mutation_id: 'platform-2' });
+    expect(second.status).toBe(429);
+    expect(second.body['error']?.['code']).toBe('AI_QUOTA_EXCEEDED');
+
+    const options = await harness
+      .request()
+      .get(`/api/plans/${planId}/ai-options`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(options.body['platform_available']).toBe(true);
+    expect(options.body['platform_remaining']).toBe(0);
+    // 两个来源都可用时仍默认个人来源。
+    expect(options.body['default_source']).toBe('personal');
+
+    const cleared = await harness
+      .request()
+      .delete('/api/admin/ai-config')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(cleared.status).toBe(204);
+    const optionsAfter = await harness
+      .request()
+      .get(`/api/plans/${planId}/ai-options`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(optionsAfter.body['platform_available']).toBe(false);
+  });
+
+  it('任务仅发起人可读取与取消；取消后的结果不产生草稿', async () => {
+    fake.setResponder(
+      () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => resolve(JSON.stringify({ trip: tripForDays(2, '被取消') })), 80);
+        }),
+    );
+    const submitted = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'personal', client_mutation_id: 'owner-gen-cancel' });
+    expect(submitted.status).toBe(202);
+    const jobId = String(submitted.body['id']);
+
+    const intruder = await harness
+      .request()
+      .get(`/api/ai-generations/${jobId}`)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(intruder.status).toBe(404);
+
+    const cancel = await harness
+      .request()
+      .post(`/api/ai-generations/${jobId}/cancel`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(cancel.status).toBe(200);
+    expect(cancel.body['status']).toBe('cancelled');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const final = await harness
+      .request()
+      .get(`/api/ai-generations/${jobId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(final.body['status']).toBe('cancelled');
+    expect(final.body['draft_id']).toBeNull();
+
+    // Fake provider 不感知 signal：执行器在落草稿前必须检查取消状态并丢弃结果。
+    const drafts = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=all`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const cancelledDraft = (drafts.body as Array<{ payload?: { title?: string } }>).find(
+      (item) => item.payload?.title === '被取消',
+    );
+    expect(cancelledDraft).toBeUndefined();
+  });
+
+  it('并发提交平台生成时每日配额不会被突破', async () => {
+    const fresh = await registerUser(harness, 'ai-race@example.com', 'password-123', '并发用户');
+    const created = await harness
+      .request()
+      .post('/api/plans')
+      .set('Authorization', `Bearer ${fresh.token}`)
+      .send({
+        name: '并发配额测试',
+        origin: '杭州',
+        destinations: ['云岭'],
+        headcount: 2,
+        start_date: '2031-05-01',
+        end_date: '2031-05-02',
+      });
+    expect(created.status).toBe(201);
+    const racePlanId = String(created.body['id']);
+    await harness
+      .request()
+      .put('/api/admin/ai-config')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        enabled: true,
+        protocol: 'openai_chat',
+        base_url: 'https://api.example.com/v1',
+        model: 'platform-model',
+        api_key: 'platform-secret-key-1234',
+        daily_limit: 2,
+        max_concurrency: 2,
+      });
+    fake.setResponder(
+      () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => resolve(JSON.stringify({ trip: tripForDays(2, '并发') })), 30);
+        }),
+    );
+
+    const responses = await Promise.all(
+      Array.from({ length: 6 }, (_, index) =>
+        harness
+          .request()
+          .post(`/api/plans/${racePlanId}/ai-generations`)
+          .set('Authorization', `Bearer ${fresh.token}`)
+          .send({ source: 'platform', client_mutation_id: `race-${index}` }),
+      ),
+    );
+    const statuses = responses.map((response) => response.status).sort((a, b) => a - b);
+    expect(statuses.filter((status) => status === 202)).toHaveLength(2);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(4);
+
+    await harness.request().delete('/api/admin/ai-config').set('Authorization', `Bearer ${adminToken}`);
+  });
+
+  it('基于当前行程整份改写：提示词带基准版本与当前行程，草稿衔接版本冲突检测', async () => {
+    const created = await harness
+      .request()
+      .post('/api/plans')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        name: 'AI 改写测试',
+        origin: '杭州',
+        destinations: ['云岭'],
+        headcount: 2,
+        start_date: '2031-05-01',
+        end_date: '2031-05-02',
+      });
+    expect(created.status).toBe(201);
+    const editPlanId = String(created.body['id']);
+    const base = await harness
+      .request()
+      .post(`/api/plans/${editPlanId}/itinerary/versions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: tripForDays(2, '原始行程'), source: 'import' });
+    expect(base.status).toBe(201);
+
+    const edited = tripForDays(2, '改写后的行程');
+    const days = edited['days'] as Record<string, unknown>[];
+    (days[1]!['slots'] as Record<string, unknown>)['afternoon'] = '洱海骑行';
+    fake.setResponder(() => JSON.stringify({ trip: edited }));
+    fake.generateCalls.length = 0;
+
+    const submitted = await harness
+      .request()
+      .post(`/api/plans/${editPlanId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        source: 'personal',
+        mode: 'edit',
+        base_version_no: 1,
+        extra_requirements: '第二天下午改成洱海骑行',
+        client_mutation_id: 'owner-edit-1',
+      });
+    expect(submitted.status).toBe(202);
+    const job = await waitForJob(harness, ownerToken, String(submitted.body['id']));
+    expect(job['status']).toBe('succeeded');
+    expect(job['draft_id']).toBeTruthy();
+
+    const prompt = fake.generateCalls.at(-1)!.prompt;
+    expect(prompt).toContain('【当前行程（基准版本 v1）】');
+    expect(prompt).toContain('原始行程');
+    expect(prompt).toContain('第二天下午改成洱海骑行');
+    expect(prompt).toContain('全部 2 个行程日');
+    expect(prompt).not.toContain('expenses');
+
+    const draft = await harness
+      .request()
+      .get(`/api/drafts/${String(job['draft_id'])}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(draft.status).toBe(200);
+    expect(Number(draft.body['base_version_no'])).toBe(1);
+    expect(draft.body['source_channel']).toBe('platform_ai');
+    expect(draft.body['diff']['changed_day_nos']).toEqual([2]);
+    expect(draft.body['diff']['days'][1]['lines']).toContainEqual({
+      kind: 'value',
+      label: '下午',
+      before: '游览',
+      after: '洱海骑行',
+    });
+
+    const stale = await harness
+      .request()
+      .post(`/api/plans/${editPlanId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        source: 'personal',
+        mode: 'edit',
+        base_version_no: 99,
+        client_mutation_id: 'owner-edit-stale',
+      });
+    expect(stale.status).toBe(409);
+
+    const adopted = await harness
+      .request()
+      .post(`/api/drafts/${String(job['draft_id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopted.status).toBe(201);
+    expect(adopted.body['version']['version_no']).toBe(2);
+
+    const active = await harness
+      .request()
+      .get(`/api/plans/${editPlanId}/itinerary`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const versionId = String(active.body['active']['id']);
+    const activeDetail = await harness
+      .request()
+      .get(`/api/plans/${editPlanId}/itinerary/versions/${versionId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(activeDetail.status).toBe(200);
+    expect(activeDetail.body['data']['title']).toBe('改写后的行程');
+  });
+});

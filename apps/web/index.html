@@ -1,12 +1,36 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TriAtlas</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f766e" />
+    <meta
+      name="description"
+      content="TripAtlas —— 旅行计划 + 记账。同源渲染：App 内看到的 = AI 里预览的 = 导出的。"
+    />
+    <title>TripAtlas · 旅行计划 + 记账</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+      }
+      #root {
+        min-height: 100%;
+      }
+      .ta-boot {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        font: 14px/1.6 -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+        color: #64748b;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="ta-boot">正在加载 TripAtlas…</div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

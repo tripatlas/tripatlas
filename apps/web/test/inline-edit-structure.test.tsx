@@ -1,0 +1,167 @@
+/**
+ * 结构级就地编辑（拖拽重排 / 跨天移动 / 交通方式 / 行内「+」/ 属性面板）。
+ * ---------------------------------------------------------------
+ * 验收口径（规格 结构级 + 属性级）：
+ * - 地点 chip 拖拽 → 当天 `place_keys` 顺序变化；
+ * - 拖到另一天卡片 → 跨天移动；
+ * - 点交通段的「方式」标签 → 循环切换 `mode`（`air → road → city → walk → within`）；
+ * - 看点行尾「+」→ 输入名称 → 回车新增地点；
+ * - 点地点 chip → 右侧详情栏，改名称后行程上的 chip 立刻变。
+ *
+ * 【断言方式】全部断言**渲染出来的 DOM**（顺序 / 文本 / `data-mode`），
+ * 因为那才是用户看到的结果，也顺带证明"结构改动确实走回了同源渲染器"。
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+
+vi.mock('../src/data/repository', () => ({
+  listExpenses: vi.fn(async () => []),
+  listExpensesAll: vi.fn(async () => []),
+  listDrafts: vi.fn(async () => []),
+  computeShares: vi.fn(() => []),
+  createExpense: vi.fn(async () => undefined),
+  sharesToRecord: vi.fn(() => ({})),
+  listVersions: vi.fn(async () => []),
+  listMembers: vi.fn(async () => []),
+  saveItineraryVersion: vi.fn(async () => {
+    throw new Error('本用例不等落库（窗口未到期）');
+  }),
+  restoreItineraryVersion: vi.fn(async () => {
+    throw new Error('本用例不涉及撤销');
+  }),
+}));
+
+const { ItineraryTab } = await import('../src/pages/ItineraryTab');
+const { ADD_PLACE_INPUT_TESTID, ADD_PLACE_TESTID } = await import('../src/lib/inlineEdit');
+const { SEGMENT_MODES } = await import('@tripatlas/shared/constants');
+const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
+  await import('./support/editHarness');
+
+/** 渲染行程 Tab。 */
+function renderTab(): { container: HTMLElement } {
+  const shell = makeShell(makeVersion(buildEditTrip()));
+  const utils = render(
+    <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
+  );
+  enterEditMode(utils.container);
+  return utils;
+}
+
+/** 取某天卡片里第 index 个看点 chip。 */
+function spotAt(container: HTMLElement, dayNo: number, index: number): HTMLElement {
+  const card = container.querySelector(`article.daycard[data-d="${dayNo}"]`);
+  if (!card) throw new Error(`找不到第 ${dayNo} 天`);
+  const spots = card.querySelectorAll<HTMLElement>('.spot[data-key]');
+  const spot = spots[index];
+  if (!spot) throw new Error(`第 ${dayNo} 天没有第 ${index} 个看点`);
+  return spot;
+}
+
+describe('结构级就地编辑', () => {
+  it('拖拽 chip 在当天内重排 → 渲染顺序变化', () => {
+    const { container } = renderTab();
+    expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈']);
+
+    // 拖第 1 个到第 2 个的位置上。
+    fireEvent.dragStart(spotAt(container, 1, 0));
+    fireEvent.drop(spotAt(container, 1, 1));
+    fireEvent.dragEnd(spotAt(container, 1, 1));
+
+    expect(spotTexts(container, 1)).toEqual(['听松客栈', '长水机场']);
+  });
+
+  it('拖到另一天卡片 → 该地点从 D1 消失、出现在 D2 末尾', () => {
+    const { container } = renderTab();
+
+    fireEvent.dragStart(spotAt(container, 1, 0));
+    const card2 = container.querySelector('article.daycard[data-d="2"]')!;
+    fireEvent.drop(card2.querySelector('.spots') ?? card2);
+    fireEvent.dragEnd(card2);
+
+    expect(spotTexts(container, 1)).toEqual(['听松客栈']);
+    expect(spotTexts(container, 2)).toEqual(['洱海生态廊道', '长水机场']);
+  });
+
+  it('点交通段「方式」标签 → 循环切换（air → road → city → walk → within → air）', () => {
+    const { container } = renderTab();
+
+    /** 当前 D1 交通段的 `data-mode`。 */
+    const currentMode = (): string =>
+      container.querySelector('.mini[data-segment-id="s1"]')?.getAttribute('data-mode') ?? '';
+
+    // 夹具里 s1 是 air（下一档 road），逐次点标签走完一整圈。
+    const expected = ['road', 'city', 'walk', 'within', 'air'];
+    for (const mode of expected) {
+      const label = container.querySelector('.mini[data-segment-id="s1"] .mini-mode');
+      expect(label).not.toBeNull();
+      fireEvent.click(label!);
+      expect(currentMode()).toBe(mode);
+      expect(SEGMENT_MODES).toContain(mode);
+    }
+  });
+
+  it('行内「+」→ 输入名称 → 回车 → 新地点出现在当天末尾', () => {
+    const { container } = renderTab();
+
+    const card = container.querySelector('article.daycard[data-d="2"]')!;
+    const addButton = within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID);
+    fireEvent.click(addButton);
+
+    const input = screen.getByTestId(ADD_PLACE_INPUT_TESTID) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '喜洲古镇' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(spotTexts(container, 2)).toEqual(['洱海生态廊道', '喜洲古镇']);
+    // 输入框已经收起。
+    expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull();
+  });
+
+  it('点地点 chip → 右侧详情栏；改名称 → 行程上的 chip 立刻跟着变', () => {
+    const { container } = renderTab();
+
+    fireEvent.click(spotAt(container, 1, 1));
+    const panel = screen.getByTestId('place-detail-panel');
+    expect(panel).toBeTruthy();
+    expect(panel.textContent).toContain('第 1 天');
+
+    const nameInput = screen.getByTestId('place-attr-name') as HTMLInputElement;
+    expect(nameInput.value).toBe('听松客栈');
+    fireEvent.change(nameInput, { target: { value: '听松客栈（新馆）' } });
+    fireEvent.blur(nameInput);
+
+    expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈（新馆）']);
+
+    // 「从这天移除」只解除当天引用。
+    fireEvent.click(screen.getByTestId('place-remove-from-day'));
+    expect(spotTexts(container, 1)).toEqual(['长水机场']);
+  });
+
+  it('详情栏改口碑取舍 → 全国三值枚举，落到地点 chip 的「可跳过」样式上', () => {
+    const { container } = renderTab();
+
+    fireEvent.click(spotAt(container, 2, 0));
+    const select = screen.getByTestId('place-rating-verdict') as HTMLSelectElement;
+    expect(select.value).toBe('值得去');
+    fireEvent.change(select, { target: { value: '可跳过' } });
+
+    const chip = container.querySelector('.spot[data-key="p3"]');
+    expect(chip?.className).toContain('skip');
+    expect(chip?.textContent).toContain('可跳过');
+  });
+
+  it('宿主整体重渲染之后，「+」与可拖拽属性会被重新装回来', async () => {
+    const { container } = renderTab();
+
+    // 改一处正文 → data 变化 → `TripSurface` 把 innerHTML 整体换掉（新节点）。
+    editTextByEid(container, 'day:1:slot:morning', '清早飞大理');
+    // 重装走 MutationObserver（微任务），刷一次。
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const card2 = container.querySelector('article.daycard[data-d="2"]') as HTMLElement;
+    expect(within(card2).queryByTestId(ADD_PLACE_TESTID)).not.toBeNull();
+    expect(container.querySelector('.spot[data-key]')?.getAttribute('draggable')).toBe('true');
+  });
+});

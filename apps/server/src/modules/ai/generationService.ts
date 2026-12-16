@@ -1,0 +1,597 @@
+/**
+ * 平台内 AI 生成：任务提交、后台执行、取消与选项查询。
+ *
+ * 【不变量】
+ * - 生成成功只创建待审草稿，不写行程真源；
+ * - 提示词只含计划资料与补充要求，不含账单 / 结算 / 成员身份；
+ * - 个人与平台来源不静默回退；同一来源并发受限，平台来源另有每日次数上限；
+ * - 同一 `client_mutation_id` 重复提交返回同一任务，不重复调用模型。
+ */
+import {
+  AI_GENERATION_LIMITS,
+  buildPlatformEditPrompt,
+  buildPlatformGenerationPrompt,
+  parseGenerationOutput,
+  type AiGenerationSource,
+  type PlatformPromptPlan,
+} from '@tripatlas/shared/ai';
+
+import type { Database } from '../../db/driver/types.js';
+import { hasCapability, type PlanRole } from '../../lib/capabilities.js';
+import { AppError } from '../../lib/errors.js';
+import { newId, nowIso } from '../../lib/ids.js';
+import type { UserRepository } from '../auth/repository.js';
+import { createDraft, type DraftActor, type DraftServiceDeps } from '../drafts/service.js';
+import type { MemberRepository } from '../members/repository.js';
+import type { PlanRow } from '../plans/repository.js';
+import type { AiProviderClient } from './providers.js';
+import { AiRepository, type AiJobRow } from './repository.js';
+import { loadPlatformRuntimeConfig, loadUserRuntimeConfig } from './settingsService.js';
+
+/** 生成服务依赖（含草稿域与成员 / 用户仓储）。 */
+export interface AiGenerationDeps extends DraftServiceDeps {
+  ai: AiRepository;
+  provider: AiProviderClient;
+  secretKey: string;
+  members: MemberRepository;
+  users: UserRepository;
+}
+
+/** 任务对外状态（`finalizing` 对内不暴露，统一显示为生成中）。 */
+export type AiJobPublicStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+/** 任务视图。 */
+export interface AiJobView {
+  id: string;
+  plan_id: string;
+  status: AiJobPublicStatus;
+  source: AiGenerationSource;
+  model: string;
+  draft_id: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+/** 生成入口选项。 */
+export interface AiGenerationOptionsView {
+  personal_configured: boolean;
+  personal_model: string | null;
+  platform_available: boolean;
+  platform_model: string | null;
+  platform_remaining: number | null;
+  default_source: AiGenerationSource | null;
+  can_generate: boolean;
+  max_days: number;
+  max_extra_requirements: number;
+}
+
+/** 创建任务入参。 */
+export interface CreateGenerationInput {
+  source: string;
+  mode?: 'create' | 'edit';
+  base_version_no?: number;
+  extra_requirements?: string;
+  days?: number;
+  client_mutation_id: string;
+}
+
+/** 任务快照（存入 request_json，执行时不再读取最新计划资料）。 */
+interface RequestSnapshot {
+  plan: PlatformPromptPlan;
+  extra_requirements: string;
+  mode?: 'create' | 'edit';
+  base_version_no?: number;
+  base_trip?: Record<string, unknown>;
+}
+
+/** 安全解析 JSON。 */
+function parseJson<T>(text: string | null | undefined, fallback: T): T {
+  if (!text) return fallback;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 取字符串数组。 */
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim())
+    : [];
+}
+
+/** 行 → 任务视图。 */
+function toJobView(row: AiJobRow): AiJobView {
+  const status: AiJobPublicStatus =
+    row.status === 'finalizing' ? 'running' : (row.status as AiJobPublicStatus);
+  return {
+    id: row.id,
+    plan_id: row.plan_id,
+    status,
+    source: row.source === 'platform' ? 'platform' : 'personal',
+    model: row.model,
+    draft_id: row.draft_id ?? null,
+    error_code: row.error_code ?? null,
+    error_message: row.error_message ?? null,
+    created_at: row.created_at,
+    started_at: row.started_at ?? null,
+    finished_at: row.finished_at ?? null,
+  };
+}
+
+/**
+ * 构造计划提示词快照（不含任何账目或成员身份）。
+ *
+ * @param plan 计划行。
+ * @param requestedDays 用户在天数待定场景填写的天数。
+ */
+export function buildPlanSnapshot(
+  plan: PlanRow,
+  requestedDays?: number,
+): PlatformPromptPlan {
+  const destinations = stringArray(parseJson<unknown>(plan.destinations_json, []));
+  if (destinations.length === 0) {
+    throw new AppError(
+      400,
+      'PLAN_INFO_INCOMPLETE',
+      { fields: ['destinations'] },
+      '请先在计划资料中填写至少一个目的地',
+    );
+  }
+
+  let days: number;
+  let dateFrom: string | null = null;
+  let dateTo: string | null = null;
+  if (plan.start_date && plan.end_date) {
+    dateFrom = plan.start_date;
+    dateTo = plan.end_date;
+    const start = Date.parse(`${plan.start_date}T00:00:00Z`);
+    const end = Date.parse(`${plan.end_date}T00:00:00Z`);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+      throw new AppError(400, 'PLAN_INFO_INCOMPLETE', { fields: ['start_date', 'end_date'] }, '计划的出发 / 返回日期不合法');
+    }
+    days = Math.floor((end - start) / 86_400_000) + 1;
+  } else if (plan.start_date || plan.end_date) {
+    throw new AppError(
+      400,
+      'PLAN_INFO_INCOMPLETE',
+      { fields: ['start_date', 'end_date'] },
+      '请补齐出发和返回日期，或在生成页填写行程天数',
+    );
+  } else {
+    const fallback = requestedDays ?? (plan.days ?? undefined);
+    if (typeof fallback !== 'number' || !Number.isInteger(fallback)) {
+      throw new AppError(400, 'PLAN_INFO_INCOMPLETE', { fields: ['days'] }, '请填写行程天数（1–30 天）');
+    }
+    days = fallback;
+  }
+  if (days < 1 || days > AI_GENERATION_LIMITS.maxDays) {
+    throw new AppError(
+      400,
+      'PLAN_INFO_INCOMPLETE',
+      { fields: ['days'] },
+      `行程天数需在 1–${AI_GENERATION_LIMITS.maxDays} 天之间`,
+    );
+  }
+
+  const preferences = parseJson<Record<string, unknown>>(plan.preferences_json, {});
+  const budgetMinCents = plan.budget_low_cents;
+  const budgetMaxCents = plan.budget_high_cents;
+  return {
+    title: plan.name,
+    origin: plan.origin ?? '',
+    destinations,
+    date_from: dateFrom,
+    date_to: dateTo,
+    days,
+    travelers:
+      typeof plan.headcount === 'number' && Number.isInteger(plan.headcount) && plan.headcount > 0
+        ? plan.headcount
+        : 1,
+    budget_min_yuan:
+      typeof budgetMinCents === 'number' && Number.isFinite(budgetMinCents) ? Math.round(budgetMinCents / 100) : null,
+    budget_max_yuan:
+      typeof budgetMaxCents === 'number' && Number.isFinite(budgetMaxCents) ? Math.round(budgetMaxCents / 100) : null,
+    preferences: stringArray(preferences['tags']),
+    member_roles: stringArray(preferences['member_roles']),
+    accommodation_standard:
+      typeof preferences['accommodation_standard'] === 'string' ? preferences['accommodation_standard'] : '',
+    must_visit: stringArray(parseJson<unknown>(plan.must_visit_json, [])),
+    avoid: stringArray(parseJson<unknown>(plan.avoid_json, [])),
+    special_needs: plan.special_needs ?? '',
+    notes: plan.notes ?? '',
+  };
+}
+
+/** 查询生成入口选项（个人 / 平台可用性与今日剩余次数）。 */
+export async function getGenerationOptions(
+  deps: Pick<AiGenerationDeps, 'ai'>,
+  userId: string,
+  canGenerate: boolean,
+): Promise<AiGenerationOptionsView> {
+  const personal = await deps.ai.getUserConfig(userId);
+  const platform = await deps.ai.getPlatformConfig();
+  const platformAvailable = Boolean(platform && Number(platform.enabled) === 1);
+  let platformRemaining: number | null = null;
+  if (platform && platformAvailable) {
+    const used = await deps.ai.countPlatformJobsSince(userId, utcDayStartIso());
+    platformRemaining = Math.max(0, Number(platform.daily_limit) - used);
+  }
+  return {
+    personal_configured: Boolean(personal),
+    personal_model: personal?.model ?? null,
+    platform_available: platformAvailable,
+    platform_model: platform ? platform.model : null,
+    platform_remaining: platformRemaining,
+    default_source: personal ? 'personal' : platformAvailable ? 'platform' : null,
+    can_generate: canGenerate,
+    max_days: AI_GENERATION_LIMITS.maxDays,
+    max_extra_requirements: AI_GENERATION_LIMITS.maxExtraRequirements,
+  };
+}
+
+/** 当前 UTC 日起点（每日额度按 UTC 日切分）。 */
+function utcDayStartIso(at: Date = new Date()): string {
+  return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate())).toISOString();
+}
+
+/**
+ * 提交生成任务。
+ *
+ * @returns 任务视图与是否新建（幂等命中时 `created = false`）。
+ */
+export async function createGenerationJob(
+  deps: AiGenerationDeps,
+  planId: string,
+  userId: string,
+  input: CreateGenerationInput,
+  runner: { kick: () => void },
+): Promise<{ job: AiJobView; created: boolean }> {
+  if (input.source !== 'personal' && input.source !== 'platform') {
+    throw AppError.validation({ source: '可选值：personal / platform' }, '生成来源不合法');
+  }
+  const source = input.source as AiGenerationSource;
+  const extra = (input.extra_requirements ?? '').trim();
+  if (extra.length > AI_GENERATION_LIMITS.maxExtraRequirements) {
+    throw AppError.validation(
+      { extra_requirements: `最多 ${AI_GENERATION_LIMITS.maxExtraRequirements} 字` },
+      '补充要求过长',
+    );
+  }
+  const mutationId = input.client_mutation_id.trim();
+  if (!mutationId || mutationId.length > 128) {
+    throw AppError.validation({ client_mutation_id: '长度 1–128' }, '幂等键不合法');
+  }
+  const mode = input.mode ?? 'create';
+  if (mode !== 'create' && mode !== 'edit') {
+    throw AppError.validation({ mode: '可选值：create / edit' }, '生成模式不合法');
+  }
+
+  const existing = await deps.ai.findJobByMutation(userId, mutationId);
+  if (existing) return { job: toJobView(existing), created: false };
+
+  const plan = await deps.plans.findById(planId);
+  if (!plan) throw AppError.notFound('计划不存在');
+  if (plan.deleted_at) throw new AppError(410, 'PLAN_DELETED', { plan_id: planId }, '该旅行在回收站中');
+  const snapshotPlan = buildPlanSnapshot(plan, input.days);
+  const snapshot: RequestSnapshot = { plan: snapshotPlan, extra_requirements: extra };
+  if (mode === 'edit') {
+    const active = await deps.itinerary.findActive(planId);
+    if (!active) {
+      throw AppError.conflict({ reason: 'no_itinerary' }, '该旅行还没有可修改的行程版本');
+    }
+    const baseVersionNo = Number(active.version_no);
+    if (input.base_version_no !== undefined && input.base_version_no !== baseVersionNo) {
+      throw AppError.conflict(
+        { reason: 'version_mismatch', base_version_no: input.base_version_no, current_version_no: baseVersionNo },
+        '行程已更新，请刷新后重试',
+      );
+    }
+    let baseTrip: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(active.data_json) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid');
+      baseTrip = parsed as Record<string, unknown>;
+    } catch {
+      throw new AppError(500, 'INTERNAL_ERROR', {}, '当前行程数据损坏，无法发起改写');
+    }
+    snapshot.mode = 'edit';
+    snapshot.base_version_no = baseVersionNo;
+    snapshot.base_trip = baseTrip;
+  }
+
+  const jobId = newId('aigen');
+  const createdAt = nowIso();
+  let settled: AiJobRow | null = null;
+  let created = false;
+
+  // 并发上限与每日配额都在同一事务内计数并写入任务，避免并发提交同时通过检查后超额。
+  for (let attempt = 0; attempt < 2 && settled === null; attempt += 1) {
+    try {
+      await deps.db.transaction(
+        async (tx) => {
+          const ai = new AiRepository(tx as unknown as Database);
+          const raced = await ai.findJobByMutation(userId, mutationId);
+          if (raced) {
+            settled = raced;
+            return;
+          }
+
+          let protocol: string;
+          let baseUrl: string;
+          let model: string;
+          if (source === 'personal') {
+            const config = await ai.getUserConfig(userId);
+            if (!config) {
+              throw new AppError(409, 'AI_NOT_CONFIGURED', { source }, '尚未配置个人 AI 服务，请先到个人管理填写');
+            }
+            const active = await ai.countActiveJobs(userId, 'personal');
+            if (active >= 1) {
+              throw new AppError(409, 'AI_BUSY', { source }, '你还有生成任务在进行中，请等它结束');
+            }
+            protocol = config.protocol;
+            baseUrl = config.base_url;
+            model = config.model;
+          } else {
+            const config = await ai.getPlatformConfig();
+            if (!config || Number(config.enabled) !== 1) {
+              throw new AppError(409, 'AI_NOT_CONFIGURED', { source }, '平台 AI 生成暂未开放');
+            }
+            const used = await ai.countPlatformJobsSince(userId, utcDayStartIso());
+            if (used >= Number(config.daily_limit)) {
+              throw new AppError(
+                429,
+                'AI_QUOTA_EXCEEDED',
+                { limit: Number(config.daily_limit), used },
+                `今日平台生成次数已用完（每人每天 ${Number(config.daily_limit)} 次）`,
+              );
+            }
+            const maxConcurrency = Math.max(1, Number(config.max_concurrency));
+            const active = await ai.countActiveJobs(userId, 'platform');
+            if (active >= maxConcurrency) {
+              throw new AppError(409, 'AI_BUSY', { source }, '你还有平台生成任务在进行中，请等它结束');
+            }
+            protocol = config.protocol;
+            baseUrl = config.base_url;
+            model = config.model;
+          }
+
+          await ai.createJob({
+            id: jobId,
+            planId,
+            userId,
+            source,
+            protocol,
+            baseUrl,
+            model,
+            requestJson: JSON.stringify(snapshot),
+            clientMutationId: mutationId,
+            createdAt,
+          });
+          created = true;
+        },
+        { isolation: 'serializable' },
+      );
+      break;
+    } catch (error) {
+      const raced = await deps.ai.findJobByMutation(userId, mutationId);
+      if (raced) {
+        settled = raced;
+        break;
+      }
+      if (error instanceof AppError || attempt > 0) throw error;
+    }
+  }
+
+  if (settled !== null) return { job: toJobView(settled), created: false };
+  if (!created) throw AppError.conflict({ reason: 'generation_job_not_created' }, '生成任务提交失败，请重试');
+  const row = await deps.ai.findJobById(jobId);
+  if (!row) throw AppError.notFound('生成任务不存在');
+  runner.kick();
+  return { job: toJobView(row), created: true };
+}
+
+/** 读取任务（仅发起人可见；不可见按不存在处理）。 */
+export async function getGenerationJob(
+  deps: Pick<AiGenerationDeps, 'ai'>,
+  jobId: string,
+  userId: string,
+): Promise<AiJobView> {
+  const row = await deps.ai.findJobById(jobId);
+  if (!row || row.user_id !== userId) throw AppError.notFound('生成任务不存在');
+  return toJobView(row);
+}
+
+/**
+ * 后台任务执行器：进程内认领排队任务，按用户来源并发上限并行执行。
+ */
+export class AiGenerationRunner {
+  private readonly controllers = new Map<string, AbortController>();
+  private readonly active = new Set<Promise<void>>();
+  private draining = false;
+  private kickAgain = false;
+
+  constructor(private readonly deps: AiGenerationDeps) {}
+
+  /** 启动恢复：上次运行中 / 保存中的任务标记中断，排队任务继续执行。 */
+  async start(): Promise<void> {
+    try {
+      const interrupted = await this.deps.ai.failInterrupted(nowIso());
+      if (interrupted > 0) {
+        this.deps.logger.warn('ai.generation.interrupted', { count: interrupted });
+      }
+    } catch (error) {
+      this.deps.logger.error('ai.generation.recover_failed', {
+        detail: error instanceof Error ? error.message : String(error),
+      });
+    }
+    this.kick();
+  }
+
+  /** 唤醒调度循环（幂等；没有可执行任务时自然退出）。 */
+  kick(): void {
+    if (this.draining) {
+      // 调度循环可能刚好查到「没有任务」而准备退出；记下这次唤醒，退出前再扫一遍。
+      this.kickAgain = true;
+      return;
+    }
+    this.draining = true;
+    this.kickAgain = false;
+    void this.drain()
+      .catch((error: unknown) => {
+        this.deps.logger.error('ai.generation.drain_failed', {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        this.draining = false;
+        if (this.kickAgain) {
+          this.kickAgain = false;
+          this.kick();
+        }
+      });
+  }
+
+  /** 取消任务：先落取消状态，再中止正在进行的出站请求。 */
+  async cancel(jobId: string, userId: string): Promise<AiJobView> {
+    const row = await this.deps.ai.findJobById(jobId);
+    if (!row || row.user_id !== userId) throw AppError.notFound('生成任务不存在');
+    if (row.status === 'cancelled') return toJobView(row);
+    if (row.status === 'finalizing') {
+      throw new AppError(409, 'AI_JOB_FINISHED', { status: row.status }, '生成结果正在保存，无法取消');
+    }
+    if (row.status === 'succeeded' || row.status === 'failed') {
+      throw new AppError(409, 'AI_JOB_FINISHED', { status: row.status }, '任务已结束，无法取消');
+    }
+    const ok = await this.deps.ai.cancelJob(jobId, userId, nowIso());
+    if (ok) this.controllers.get(jobId)?.abort();
+    const current = await this.deps.ai.findJobById(jobId);
+    if (!current) throw AppError.notFound('生成任务不存在');
+    if (!ok && current.status !== 'cancelled') {
+      throw new AppError(409, 'AI_JOB_FINISHED', { status: current.status }, '任务已结束，无法取消');
+    }
+    return toJobView(current);
+  }
+
+  private async drain(): Promise<void> {
+    for (;;) {
+      let job: AiJobRow | undefined;
+      try {
+        const platform = await this.deps.ai.getPlatformConfig();
+        const maxPlatformConcurrency = platform ? Math.max(1, Number(platform.max_concurrency)) : 1;
+        job = await this.deps.ai.claimNextQueued(maxPlatformConcurrency, nowIso());
+      } catch (error) {
+        this.deps.logger.error('ai.generation.claim_failed', {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+      if (!job) return;
+      const controller = new AbortController();
+      this.controllers.set(job.id, controller);
+      const task = this.runJob(job, controller.signal)
+        .catch((error: unknown) => {
+          this.deps.logger.error('ai.generation.runner_error', {
+            jobId: job?.id,
+            detail: error instanceof Error ? error.message : String(error),
+          });
+        })
+        .finally(() => {
+          this.controllers.delete(job!.id);
+          this.active.delete(task);
+          this.kick();
+        });
+      this.active.add(task);
+    }
+  }
+
+  private async runJob(job: AiJobRow, signal: AbortSignal): Promise<void> {
+    try {
+      const config =
+        job.source === 'platform'
+          ? await loadPlatformRuntimeConfig(this.deps)
+          : await loadUserRuntimeConfig(this.deps, job.user_id);
+      const snapshot = parseJson<RequestSnapshot | null>(job.request_json, null);
+      if (!snapshot?.plan) {
+        throw new AppError(500, 'AI_OUTPUT_INVALID', {}, '生成任务内容损坏，请重新发起');
+      }
+      const prompt =
+        snapshot.mode === 'edit' && snapshot.base_trip && typeof snapshot.base_version_no === 'number'
+          ? buildPlatformEditPrompt({
+              plan: snapshot.plan,
+              base_version_no: snapshot.base_version_no,
+              current_trip: snapshot.base_trip,
+              extra_requirements: snapshot.extra_requirements ?? '',
+            })
+          : buildPlatformGenerationPrompt({
+              plan: snapshot.plan,
+              extra_requirements: snapshot.extra_requirements ?? '',
+            });
+      const result = await this.deps.provider.generate(config, prompt, {
+        signal,
+        maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
+      });
+      const fresh = await this.deps.ai.findJobById(job.id);
+      if (!fresh || fresh.status !== 'running') return;
+
+      const validation = parseGenerationOutput(result.text, { plan: snapshot.plan });
+      if (!validation.ok) {
+        throw new AppError(502, 'AI_OUTPUT_INVALID', {}, validation.message);
+      }
+
+      const plan = await this.deps.plans.findById(job.plan_id);
+      if (!plan || plan.deleted_at) {
+        throw new AppError(410, 'PLAN_DELETED', { plan_id: job.plan_id }, '该旅行已在回收站中，未生成草稿');
+      }
+      const member = await this.deps.members.findByPlanAndUser(job.plan_id, job.user_id);
+      if (!member || member.status !== 'active' || !hasCapability(member.role as PlanRole, 'itinerary:write')) {
+        throw AppError.forbidden({ plan_id: job.plan_id }, '你已不再具备该旅行的编辑权限，未生成草稿');
+      }
+      const user = await this.deps.users.findById(job.user_id);
+      const actor: DraftActor = {
+        userId: job.user_id,
+        platformRole: user?.platform_role ?? 'user',
+        ip: 'worker',
+        userAgent: null,
+        requestId: null,
+      };
+
+      if (!(await this.deps.ai.markFinalizing(job.id))) return;
+      let draftId: string;
+      try {
+        const draft = await createDraft(this.deps, job.plan_id, actor, {
+          payload: validation.payload as unknown as Record<string, unknown>,
+          source_channel: 'platform_ai',
+          issues: validation.issues,
+          ...(snapshot.mode === 'edit' && typeof snapshot.base_version_no === 'number'
+            ? { base_version_no: snapshot.base_version_no }
+            : {}),
+        });
+        draftId = draft.id;
+      } catch (error) {
+        const code = error instanceof AppError ? error.code : 'AI_OUTPUT_INVALID';
+        const message = error instanceof AppError ? error.message : '保存草稿失败，请稍后重试';
+        await this.deps.ai.markFailed(job.id, code, message, nowIso());
+        this.deps.logger.warn('ai.generation.draft_failed', { jobId: job.id, code });
+        return;
+      }
+      await this.deps.ai.markSucceeded(job.id, draftId, nowIso());
+      this.deps.logger.info('ai.generation.succeeded', {
+        jobId: job.id,
+        planId: job.plan_id,
+        source: job.source,
+        draftId,
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      const code = error instanceof AppError ? error.code : 'INTERNAL_ERROR';
+      const message = error instanceof AppError ? error.message : '生成失败，请稍后重试';
+      await this.deps.ai.markFailed(job.id, code, message, nowIso());
+      this.deps.logger.warn('ai.generation.failed', { jobId: job.id, code });
+    }
+  }
+}

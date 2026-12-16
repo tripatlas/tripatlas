@@ -1,0 +1,112 @@
+/**
+ * 新建计划（**只要一个名称**）。
+ * ---------------------------------------------------------------
+ * 设计取舍：
+ * - 建计划是**最低门槛的动作** —— 用户此刻脑子里只有一个名字（「五一婺源三日」），
+ * 不该先被「出发地 / 日期 / 人数 / 偏好」拦住；
+ * - 创建成功后**直接进入「资料补充」页**（`/plans/:id/profile`），
+ * 那里可以一次填完，也可以跳过，随时从计划卡片的「⋯ → 补充资料」回来；
+ * - 只填名称时，日期为空 → 行程按「日期待定」处理（不编造日期）。
+ */
+
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import Button from '@mui/material/Button';
+import TextField from '@mui/material/TextField';
+import { createPlan } from '../data/repository';
+import type { PlanForm } from '../data/types';
+
+/** 只填名称时的最小表单（其余字段留空，由「资料补充」页补）。 */
+function minimalForm(title: string): PlanForm {
+  return {
+    title,
+    origin: '',
+    destinations: [],
+    travelers: 1,
+    preferences: [],
+    accommodation_standard: '',
+    member_roles: [],
+    notes: '',
+  };
+}
+
+/** 新建计划页。 */
+export function PlanFormPage(): JSX.Element {
+  const navigate = useNavigate();
+  const [title, setTitle] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const trimmed = title.trim();
+
+  const handleCreate = async (): Promise<void> => {
+    if (!trimmed) {
+      setError('先给这趟旅行起个名字');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const plan = await createPlan(minimalForm(trimmed));
+      navigate(`/plans/${plan.id}/profile`, { replace: true });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="ta-page" style={{ maxWidth: 520, paddingTop: 24 }}>
+      <h1 className="ta-pagehead__title" style={{ fontSize: 24, marginBottom: 6 }}>
+        新建计划
+      </h1>
+      <p className="ta-pagehead__sub" style={{ marginBottom: 20 }}>
+        先起个名字就行。出发地、日期、人数这些，下一步再补。
+      </p>
+
+      <div className="ta-card" style={{ padding: 20 }}>
+        <TextField
+          label="计划名称"
+          placeholder="例：五一婺源三日"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') void handleCreate();
+          }}
+          fullWidth
+          autoFocus
+          inputProps={{ 'data-testid': 'wizard-title', maxLength: 40 }}
+        />
+        {error ? (
+          <div className="ta-notice ta-notice--danger" style={{ marginTop: 12 }}>
+            {error}
+          </div>
+        ) : null}
+
+        <div style={{ display: 'flex', gap: 10, marginTop: 18 }}>
+          <Button
+            variant="contained"
+            size="large"
+            disabled={busy || trimmed.length === 0}
+            onClick={() => void handleCreate()}
+            data-testid="wizard-submit"
+            sx={{ minHeight: 44 }}
+          >
+            {busy ? '创建中…' : '创建并补充资料'}
+          </Button>
+          <Button variant="text" onClick={() => navigate('/plans')}>
+            取消
+          </Button>
+        </div>
+      </div>
+
+      <p className="ta-muted ta-small" style={{ marginTop: 14, lineHeight: 1.7 }}>
+        计划里不会预置任何行程或账单 —— 行程内容由你导入 AI 生成的 HTML，
+        账单由你自己记。
+      </p>
+    </div>
+  );
+}
+
+export default PlanFormPage;

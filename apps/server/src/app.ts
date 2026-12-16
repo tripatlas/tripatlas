@@ -1,0 +1,417 @@
+/**
+ * 应用装配。
+ *
+ * 中间件链：`requestId → requestLogger → cors → json body limit(2MB) → 路由 → notFound → errorHandler`。
+ *
+ * 路由分区：
+ * | 前缀 | 鉴权 | 说明 |
+ * |---|---|---|
+ * | `/api/auth/*`、`/api/me` | 部分公开 | 认证域 |
+ * | `/api/plans/*` | 登录 + 计划成员 | 计划 / 行程 / 记账 / 成员 / 分享链接 |
+ * | `/api/public/*` | **匿名** | 分享公开读取（独立 router、独立限流、只注册 GET） |
+ * | `/api/sync/*` | 登录 | 同步 |
+ * | `/api/receipts/*` | 登录 | 票据 |
+ * | `/api/admin/*` | 登录 + 超级管理员 | 平台治理 |
+ * | `/plan/:planId/ai.txt` | 登录 itinerary:read **或** `?share=` | 机器可读纯文本取材出口（**不在 `/api` 下**） |
+ * | `/api/plans/:planId/ai-channels` | 登录 + 计划成员 | 通道分级 |
+ * | `/api/me/ai-config*`、`/api/admin/ai-config*` | 登录 / 超管 | 个人与平台 AI 配置、连通测试 |
+ * | `/api/plans/:planId/ai-options`、`/api/plans/:planId/ai-generations`、`/api/ai-generations/:id*` | 登录 + 计划能力 / 发起人 | 平台内 AI 生成任务 |
+ * | `/api/mcp` | Bearer 令牌 | 最小取材端点（第一档，JSON-RPC） |
+ * | `/healthz`、`/readyz`、`/api/health` | 公开 | 健康检查 |
+ */
+import express, { type Express } from 'express';
+
+import type { Config } from './config.js';
+import type { Database } from './db/driver/types.js';
+import { getMigrationStatus, MIGRATIONS_DIR } from './db/migrate.js';
+import { createCors } from './middleware/cors.js';
+import { errorHandler, notFound } from './middleware/errorHandler.js';
+import { requestId } from './middleware/requestId.js';
+import { requestLogger } from './middleware/requestLogger.js';
+import { serveWeb } from './middleware/serveWeb.js';
+import { installAsyncHandlerSupport } from './lib/asyncRouter.js';
+import { TtlCache } from './lib/cache.js';
+import type { Logger } from './logger.js';
+import { createAdminRouter } from './modules/admin/routes.js';
+import { AdminRepository } from './modules/admin/repository.js';
+import { createAiChannelsRouter, createAiTxtRouter } from './modules/ai/routes.js';
+import { createMcpRouter } from './modules/ai/mcp.js';
+import { createAiGenerationRouter } from './modules/ai/generationRoutes.js';
+import { AiGenerationRunner, type AiGenerationDeps } from './modules/ai/generationService.js';
+import { createAiProviderClient, type AiProviderClient } from './modules/ai/providers.js';
+import { AiRepository } from './modules/ai/repository.js';
+import { createAiSettingsRouter } from './modules/ai/settingsRoutes.js';
+import { createAuthRouter } from './modules/auth/routes.js';
+import { SessionRepository, UserRepository } from './modules/auth/repository.js';
+import { createDraftsRouter } from './modules/drafts/routes.js';
+import { DraftRepository } from './modules/drafts/repository.js';
+import { createExpensesRouter } from './modules/expenses/routes.js';
+import { ExpenseRepository } from './modules/expenses/repository.js';
+import { createItineraryRouter } from './modules/itinerary/routes.js';
+import { ItineraryRepository } from './modules/itinerary/repository.js';
+import { createInvitationsRouter, createMembersRouter } from './modules/members/routes.js';
+import { InvitationRepository, MemberRepository } from './modules/members/repository.js';
+import { createPlansRouter } from './modules/plans/routes.js';
+import { PlanRepository } from './modules/plans/repository.js';
+import { createShareLinksRouter } from './modules/plans/shareLinks.js';
+import { createReceiptsRouter } from './modules/receipts/routes.js';
+import { ReceiptRepository } from './modules/receipts/repository.js';
+import { createPublicShareRouter } from './modules/share/routes.js';
+import { createSharePageRouter } from './modules/share/prerender.js';
+import { ShareRepository } from './modules/share/repository.js';
+import { createSyncRouter } from './modules/sync/routes.js';
+import { SyncRepository } from './modules/sync/repository.js';
+
+/**
+ * 服务端版本号（写进 `/api/health`）。
+ *
+ * 【必须跟着发布走】发布 tag 时一起改 —— 它是「线上到底跑的是哪版」的唯一凭据，
+ * 落后于 package.json 会让排障时误判「线上到底跑的是哪版」。
+ */
+export const SERVER_VERSION = '0.3.1';
+
+/** 应用上下文 —— 全部依赖的聚合。 */
+export interface AppContext {
+  /** 数据库句柄。 */
+  db: Database;
+  /** 配置。 */
+  config: Config;
+  /** 日志器。 */
+  logger: Logger;
+  /** 用户仓储。 */
+  users: UserRepository;
+  /** 会话仓储。 */
+  sessions: SessionRepository;
+  /** 计划仓储。 */
+  plans: PlanRepository;
+  /** 成员仓储。 */
+  members: MemberRepository;
+  /** 邀请仓储。 */
+  invitations: InvitationRepository;
+  /** 行程仓储。 */
+  itinerary: ItineraryRepository;
+  /** 草稿仓储。 */
+  drafts: DraftRepository;
+  /** 账单仓储。 */
+  expenses: ExpenseRepository;
+  /** 分享仓储。 */
+  share: ShareRepository;
+  /** 票据仓储。 */
+  receipts: ReceiptRepository;
+  /** 同步仓储。 */
+  sync: SyncRepository;
+  /** 平台治理仓储。 */
+  admin: AdminRepository;
+  /** AI 配置与生成任务仓储。 */
+  ai: AiRepository;
+  /** 供应商客户端（缺省为真实 HTTPS 适配器；测试可注入确定性替身）。 */
+  aiProviders?: AiProviderClient;
+}
+
+/**
+ * 按上下文创建 Express 应用。
+ *
+ * @param context 应用上下文。
+ * @returns Express 应用实例。
+ */
+export function createApp(context: AppContext): Express {
+  const { db, config, logger } = context;
+
+  // 【必须最先执行】Express 4 不捕获 async handler 的 rejection —— 打补丁后
+  // 路由里的任何异常都会进入统一错误处理，而不是把请求挂到超时。
+  installAsyncHandlerSupport();
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.trustProxy ? config.trustedProxyCount : false);
+
+  app.use(requestId());
+  app.use(requestLogger(logger));
+  app.use(createCors(config.corsOrigins));
+  app.use(express.json({ limit: config.jsonBodyLimit }));
+  app.use(express.urlencoded({ extended: true, limit: config.jsonBodyLimit }));
+
+  // ── 健康检查（健康检查端点约定）────────────────────────────────────────
+  // /healthz：存活，**不查依赖**，不含敏感信息。
+  app.get('/healthz', (_req, res) => {
+    res.status(200).json({ status: 'ok' });
+  });
+
+  // /readyz：DB 连通 **且** 迁移已完成；否则 503 + 原因（同样不含敏感信息）。
+  app.get('/readyz', async (_req, res) => {
+    try {
+      const alive = await db.ping();
+      if (!alive) {
+        res.status(503).json({ status: 'not_ready', reason: 'db_unavailable' });
+        return;
+      }
+      const status = await getMigrationStatus(db, MIGRATIONS_DIR);
+      if (!status.ready) {
+        res.status(503).json({ status: 'not_ready', reason: 'migrations_pending' });
+        return;
+      }
+      res.status(200).json({ status: 'ready' });
+    } catch {
+      res.status(503).json({ status: 'not_ready', reason: 'db_unavailable' });
+    }
+  });
+
+  // /api/health：运维探针（返回版本与驱动名，不含任何敏感信息）。
+  app.get('/api/health', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      version: SERVER_VERSION,
+      db: { driver: db.driver },
+      time: new Date().toISOString(),
+    });
+  });
+
+  // ── 依赖包 ──────────────────────────────────────────────────
+  const authDeps = { db, users: context.users, sessions: context.sessions };
+  const rbacDeps = { db, users: context.users, sessions: context.sessions, members: context.members };
+  const shareCache = new TtlCache(60_000);
+
+  // 分享公开读取（匿名，独立 router，独立限流，**只注册 GET**）
+  app.use(
+    '/api/public',
+    createPublicShareRouter(
+      {
+        db,
+        share: context.share,
+        logger,
+        cache: shareCache,
+        tokenSecret: config.secretKey,
+        get maxPasswordErrors() {
+          return config.sharePasswordMaxErrors;
+        },
+        get passwordLockMs() {
+          return config.sharePasswordLockMs;
+        },
+      },
+      { windowMs: config.shareRateWindowSec * 1000, max: config.shareRateMax },
+    ),
+  );
+
+  // 认证域
+  app.use(
+    '/api',
+    createAuthRouter({
+      ...authDeps,
+      plans: context.plans,
+      members: context.members,
+      logger,
+    }),
+  );
+
+  // 成员域
+  const memberDeps = {
+    db,
+    members: context.members,
+    memberRepo: context.members,
+    invitations: context.invitations,
+    plans: context.plans,
+    expenses: context.expenses,
+    logger,
+  };
+  // 【为什么统一挂在 `/api/plans` 而不是 `app.use('/api/plans/:planId', router)`】
+  // Express 在**路由层匹配成功**时会把 `req.params` 重置为该路由的参数，
+  // 于是 `app.use('/api/plans/:planId', router)` 里的 `:planId` 会丢失（变成空串）。
+  // 因此所有计划级路由都挂在 `/api/plans` 下，并把 `:planId` 写进**路由路径**。
+  app.use('/api/plans', createMembersRouter(memberDeps, rbacDeps));
+  app.use('/api/invitations', createInvitationsRouter(memberDeps, rbacDeps));
+
+  // 分享链接管理
+  app.use(
+    '/api/plans',
+    createShareLinksRouter(
+      {
+        db,
+        share: context.share,
+        logger,
+        cache: shareCache,
+        tokenSecret: config.secretKey,
+        get maxPasswordErrors() {
+          return config.sharePasswordMaxErrors;
+        },
+        get passwordLockMs() {
+          return config.sharePasswordLockMs;
+        },
+        get defaultDays() {
+          return config.shareDefaultDays;
+        },
+        members: context.members,
+      },
+      rbacDeps,
+    ),
+  );
+
+  // 行程域
+  app.use(
+    '/api/plans',
+    createItineraryRouter({ db, itinerary: context.itinerary, plans: context.plans, logger }, rbacDeps),
+  );
+
+  // 草稿域—— 挂在 `/api`：既有 `/api/plans/:planId/drafts`，
+  // 也有不含计划的 `/api/drafts/:draftId`（成员判定由草稿反查 plan_id 后完成）。
+  app.use(
+    '/api',
+    createDraftsRouter(
+      { db, itinerary: context.itinerary, plans: context.plans, logger, drafts: context.drafts },
+      rbacDeps,
+    ),
+  );
+
+  // 记账域
+  app.use(
+    '/api/plans',
+    createExpensesRouter({ db, expenses: context.expenses, members: context.members, logger }, rbacDeps),
+  );
+
+  // 计划域（ +）
+  app.use(
+    '/api/plans',
+    createPlansRouter(
+      {
+        db,
+        plans: context.plans,
+        members: context.members,
+        users: context.users,
+        itinerary: context.itinerary,
+        expenses: context.expenses,
+        logger,
+      },
+      rbacDeps,
+    ),
+  );
+
+  // 票据域
+  app.use(
+    '/api',
+    createReceiptsRouter(
+      {
+        db,
+        receipts: context.receipts,
+        members: context.members,
+        memberRepo: context.members,
+        dataDir: config.dataDir,
+        maxReceiptsPerExpense: config.maxReceiptsPerExpense,
+        logger,
+      },
+      rbacDeps,
+    ),
+  );
+
+  // 同步域
+  app.use(
+    '/api/sync',
+    createSyncRouter(
+      {
+        db,
+        sync: context.sync,
+        members: context.members,
+        plans: context.plans,
+        itinerary: context.itinerary,
+        users: context.users,
+        expenses: context.expenses,
+        logger,
+      },
+      rbacDeps,
+    ),
+  );
+
+  // 平台治理
+  app.use(
+    '/api/admin',
+    createAdminRouter({
+      db,
+      admin: context.admin,
+      users: context.users,
+      sessions: context.sessions,
+      logger,
+    }),
+  );
+
+  // ── 平台内 AI：配置、连通测试、生成任务 ─────────────────────────────────
+  // 生成任务执行器与请求共用同一个供应商客户端；启动时把上次中断的任务标记失败，
+  // 排队任务继续执行。`createAiSettingsRouter` 同时承载 `/api/me/*` 与 `/api/admin/ai-config`。
+  const aiProvider = context.aiProviders ?? createAiProviderClient();
+  const aiSettingsDeps = {
+    db,
+    ai: context.ai,
+    provider: aiProvider,
+    secretKey: config.secretKey,
+    logger,
+    users: context.users,
+    sessions: context.sessions,
+    members: context.members,
+  };
+  app.use('/api', createAiSettingsRouter(aiSettingsDeps));
+  const generationDeps: AiGenerationDeps = {
+    db,
+    plans: context.plans,
+    itinerary: context.itinerary,
+    drafts: context.drafts,
+    logger,
+    ai: context.ai,
+    provider: aiProvider,
+    secretKey: config.secretKey,
+    members: context.members,
+    users: context.users,
+  };
+  const aiRunner = new AiGenerationRunner(generationDeps);
+  app.use(
+    '/api',
+    createAiGenerationRouter({
+      db,
+      users: context.users,
+      sessions: context.sessions,
+      members: context.members,
+      generation: generationDeps,
+      runner: aiRunner,
+    }),
+  );
+  void aiRunner.start();
+
+  // ── 取材出口 / 通道分级 / 最小取材端点──────────────────────
+  // 【位置是契约】`/plan/:planId/ai.txt` **不带 `/api` 前缀**（它是给 AI 的
+  // 只读入口，不是前端 API），必须和业务 API 一起、且在 `serveWeb` / `notFound`
+  // 之前注册；`/api/mcp` 也不进上面的 `/api/plans` 分区。
+  const aiDeps = {
+    db,
+    secretKey: config.secretKey,
+    logger,
+    users: context.users,
+    sessions: context.sessions,
+    members: context.members,
+    plans: context.plans,
+    share: context.share,
+    itinerary: context.itinerary,
+    drafts: context.drafts,
+  };
+  app.use('/api/plans', createAiChannelsRouter(aiDeps, rbacDeps));
+  app.use(createAiTxtRouter(aiDeps));
+  app.use('/api/mcp', createMcpRouter(aiDeps));
+
+  // ── 分享页静态预渲染────────────────────────────────────────────
+  // 【位置是契约】必须**早于**下面的 `serveWeb`：否则 SPA 兜底会先把
+  // `/s/:token` 兜成空壳 `index.html`，`og:meta` 与正文永远不会出现在首字节里
+  // （微信内置浏览器与搜索引擎读的就是首字节）。
+  app.use(
+    createSharePageRouter(
+      { db, share: context.share, logger, cache: shareCache, tokenSecret: config.secretKey, webDistDir: config.webDistDir },
+      logger,
+    ),
+  );
+
+  // ── Web 静态产物（同源托管：单容器形态下 `/` 就是 UI）──────────────────
+  // 【位置是契约】必须在**全部** `/api/*` 与探针之后、`notFound` 之前：
+  // · 放在前面 → 会截走 API 路由；
+  // · 放在 notFound 之后 → 永远轮不到它，UI 依旧 404。
+  // 只兜「导航请求」（Accept 含 text/html 且路径无扩展名），API 的 404 仍是 JSON。
+  app.use(serveWeb(config.webDistDir, logger));
+
+  app.use(notFound());
+  app.use(errorHandler(logger));
+
+  return app;
+}

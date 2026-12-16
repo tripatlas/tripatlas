@@ -1,0 +1,644 @@
+/**
+ * 「记一笔」叠加层（**不重画行程内容，只叠 DOM**）。
+ * ---------------------------------------------------------------
+ * 【为什么是叠加层而不是 React 重画】
+ * 同源渲染红线：行程内容只能由 `@tripatlas/shared/renderer` 产出。
+ * Web 端不能在 React 里再画一套时间线，只能像 `inlineEdit` 那样往已挂载的真实 DOM 上
+ * **找按钮、小计**，面板本体用 `createPortal` 塞到节点下方的容器里。
+ *
+ * 【为什么需要 MutationObserver】
+ * 渲染器重渲染（筛选 / 切换 chip）会把 `#daylist` 的 innerHTML 整体换掉，
+ * 注入的按钮 / 小计随之消失。因此观察 `host`，重新装饰；装饰过程「先断开 → 改 DOM → 重连」，
+ * 避免观察器被自己的改动再次触发形成死循环。
+ *
+ * 【与就地编辑不冲突】
+ * 注入的节点统一带 `data-ti-edit="rec"`（`inlineEdit` 的点击分派会跳过）
+ * 与 `data-ta-overlay`（渲染器运行时的点击分派会跳过）。
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import Button from '@mui/material/Button';
+import { money } from '../lib/format';
+import type { LiveNode, LiveSlot } from '@tripatlas/shared/live';
+import {
+  EXPENSE_CATEGORIES,
+  type LiveRecordInput,
+  type LiveRecordResult,
+  type Spend,
+} from '../hooks/useLiveRecord';
+import type { ExpenseCategory, TripData } from '@tripatlas/shared/types';
+
+/** 注入节点标记属性（inlineEdit / 运行时据此跳过，cleanup 时整体扫掉）。 */
+const INJECTED_ATTRIBUTE = 'data-ti-edit';
+
+/** 「记一笔」按钮 `data-testid`。 */
+export const RECORD_BUTTON_TESTID = 'record-button';
+
+/** 当天视角的「记一笔」按钮（没有具体节点）。 */
+export const RECORD_DAY_BUTTON_TESTID = 'record-day-button';
+
+/** 节点小计 `data-testid`。 */
+export const RECORD_SPEND_TESTID = 'record-spend';
+
+/** 记账面板 `data-testid`。 */
+export const RECORD_PANEL_TESTID = 'record-panel';
+
+/** 当天小计 `data-testid`。 */
+export const RECORD_DAY_SPEND_TESTID = 'record-day-sum';
+
+/** 叠加层属性。 */
+export interface RecordOverlayProps {
+  /** 渲染宿主的元素（`TripSurface` 的根，`innerHTML` 被替换但元素常在）。 */
+  host: HTMLElement | null;
+  /** 行程数据（节点归属已由共享投影算好，这里只读类型）。 */
+  trip: TripData;
+  /** 节点序列。 */
+  nodes: LiveNode[];
+  /** 是否授权「记一笔」（expense:create）；无权限时不注入按钮，只显示小计。 */
+  canRecord: boolean;
+  /** 当前节点 key（高亮「当前在哪一步」）。 */
+  currentKey?: string | null;
+  /** 节点小计（按备注前缀归集，分）。 */
+  spendOfNode: (key: string) => Spend;
+  /** 当天小计（按 occurred_on 归集，分）。 */
+  spendOfDay: (dayNo: number) => Spend;
+  /** 某天某时段小计（时段内各节点之和，分）。 */
+  spendOfGroup: (dayNo: number, slot: LiveSlot | undefined) => Spend;
+  /** 当前展开面板的节点 key（空 = 全部收起；`day:<n>` = 当天视角）。 */
+  openKey: string;
+  /** 开 / 收起某节点（`''` = 收起全部）。 */
+  onOpenChange: (key: string) => void;
+  /** 提交一笔。 */
+  onRecord: (node: LiveNode, input: LiveRecordInput) => Promise<LiveRecordResult>;
+  /** 提交当天视角的一笔（不绑定具体节点）。 */
+  onRecordDay?: (dayNo: number, input: LiveRecordInput) => Promise<LiveRecordResult>;
+  /** 本地 UI 态：出行方式 / 跳过 / 其他说明。 */
+  modes?: Record<string, string>;
+  skipped?: Record<string, boolean>;
+  others?: Record<string, string>;
+  /** 选择出行方式。 */
+  onMode?: (key: string, mode: string) => void;
+  /** 切换景点跳过态。 */
+  onToggleSkip?: (key: string) => void;
+  /** 写「其他」说明。 */
+  onOther?: (key: string, text: string) => void;
+}
+
+/** 表单初始值。 */
+const EMPTY_FORM: LiveRecordInput = {
+  category: '其他',
+  amount: '',
+  qty: '1',
+  unitPrice: '',
+  note: '',
+  budgetItemId: '',
+};
+
+/** 按「当天 + 默认类别」推荐预算项；没有同日同类别预算项时不关联。 */
+function suggestBudgetItemId(trip: TripData, dayNo: number, category: string | undefined): string {
+  if (!category || !Number.isInteger(dayNo)) return '';
+  const hit = (trip.budget_items ?? []).find(
+    (item) => item.day_no === dayNo && item.category === category && typeof item.id === 'string' && item.id !== '',
+  );
+  return hit?.id ?? '';
+}
+
+/**
+ * 「记一笔」叠加层。
+ *
+ * @param props 见 {@link RecordOverlayProps}
+ */
+export function RecordOverlay({
+  host,
+  trip,
+  nodes,
+  canRecord,
+  currentKey = null,
+  spendOfNode,
+  spendOfDay,
+  spendOfGroup,
+  openKey,
+  onOpenChange,
+  onRecord,
+  onRecordDay,
+  modes = {},
+  skipped = {},
+  others = {},
+  onMode,
+  onToggleSkip,
+  onOther,
+}: RecordOverlayProps): JSX.Element | null {
+  /** 面板挂载点（每次重建 / 换节点后重新解析；React Portal 渲染进去）。 */
+  const [panelHost, setPanelHost] = useState<HTMLElement | null>(null);
+  /** 表单状态（按节点 key 切换时重置）。 */
+  const [form, setForm] = useState<LiveRecordInput>(EMPTY_FORM);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
+
+  /**
+   * 当天视角的展开态：`openKey` 以 `day:` 开头（如 `day:3`），否则是节点 key。
+   * 合成一个 key 是为了筛选重画后只用一个「当前展开项」状态（组件内部不另存一套）。
+   */
+  const dayOpen = openKey.startsWith('day:') ? Number(openKey.slice('day:'.length)) : null;
+
+  /** 最新回调 / 数据：装饰器只挂一次，回调与状态从 ref 取，避免频繁重挂。 */
+  const latest = useRef({
+    canRecord,
+    spendOfNode,
+    spendOfDay,
+    spendOfGroup,
+    onOpenChange,
+    nodes,
+    openKey,
+    currentKey,
+    skipped,
+  });
+  latest.current = {
+    canRecord,
+    spendOfNode,
+    spendOfDay,
+    spendOfGroup,
+    onOpenChange,
+    nodes,
+    openKey,
+    currentKey,
+    skipped,
+  };
+
+  // 切换节点（或重新打开）时清空表单，预填分类并按「当天 + 分类」推荐预算项。
+  const openNode = openKey === '' || openKey.startsWith('day:') ? null : nodes.find((node) => node.key === openKey) ?? null;
+  useEffect(() => {
+    const category = openNode?.category ?? '其他';
+    const dayNo = openNode ? openNode.day_no : dayOpen ?? 0;
+    setForm({
+      ...EMPTY_FORM,
+      category,
+      budgetItemId: suggestBudgetItemId(trip, dayNo, category),
+    });
+    setMessage(null);
+    // 只在切换节点 / 打开时重置；trip 数据局部更新不应覆盖用户正在填的表单。
+  }, [openKey, openNode?.category]);
+
+  /** 装饰一次 DOM（幂等，只写变化的文本与属性，避免观察器自触发）。 */
+  const decorate = useCallback((): void => {
+    if (!host) return;
+    const api = latest.current;
+
+    /* 1) 节点行：小计 + 「记一笔」按钮 + 当前 / 跳过标记 */
+    for (const el of host.querySelectorAll<HTMLElement>('[data-live-node]')) {
+      const key = el.getAttribute('data-live-node') ?? '';
+      if (key === '') continue;
+      const row = el.querySelector<HTMLElement>('.noderow') ?? el;
+      el.classList.toggle('ta-rec__node--current', key === api.currentKey);
+      el.classList.toggle('ta-rec__node--skipped', api.skipped[key] === true);
+      const spend = api.spendOfNode(key);
+
+      const skippedBadge =
+        row.querySelector<HTMLElement>('[data-testid="record-skipped"]') ??
+        (() => {
+          const badge = document.createElement('span');
+          badge.className = 'ta-rec__skipped';
+          badge.setAttribute('data-testid', 'record-skipped');
+          badge.setAttribute('data-ta-overlay', 'act');
+          badge.setAttribute(INJECTED_ATTRIBUTE, 'rec');
+          badge.textContent = '已跳过';
+          return badge;
+        })();
+      if (api.skipped[key] === true) {
+        if (!skippedBadge.parentElement) row.appendChild(skippedBadge);
+      } else if (skippedBadge.parentElement) {
+        skippedBadge.remove();
+      }
+
+      let spendEl = row.querySelector<HTMLElement>(`[data-testid="${RECORD_SPEND_TESTID}"]`);
+      if (spend.count > 0) {
+        if (!spendEl) {
+          spendEl = document.createElement('span');
+          spendEl.className = 'ta-rec__spend';
+          spendEl.setAttribute('data-testid', RECORD_SPEND_TESTID);
+          spendEl.setAttribute('data-ta-overlay', 'slotspend');
+          spendEl.setAttribute(INJECTED_ATTRIBUTE, 'rec');
+          row.appendChild(spendEl);
+        }
+        const text = `${spend.count} 笔 · ${money(spend.cents)}`;
+        if (spendEl.textContent !== text) spendEl.textContent = text;
+      } else if (spendEl) {
+        spendEl.remove();
+      }
+
+      if (api.canRecord) {
+        let button = row.querySelector<HTMLButtonElement>(`[data-testid="${RECORD_BUTTON_TESTID}"]`);
+        if (!button) {
+          button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'ta-rec__act';
+          button.setAttribute('data-testid', RECORD_BUTTON_TESTID);
+          button.setAttribute('data-live-record', key);
+          button.setAttribute('data-ta-overlay', 'act');
+          button.setAttribute(INJECTED_ATTRIBUTE, 'rec');
+          // 直接在按钮上捕获冒泡：渲染器的「节点选中」点击处理挂在更外层，
+          // 这里只负责打开记账面板，不改变定位。
+          button.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const next = key === latest.current.openKey ? '' : key;
+            latest.current.onOpenChange(next);
+          });
+          row.appendChild(button);
+        }
+        const isOpen = key === latest.current.openKey;
+        const label = isOpen ? '收起' : '记一笔';
+        if (button.textContent !== label) button.textContent = label;
+        if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
+        if (button.getAttribute('title') !== label) button.setAttribute('title', label);
+        const expanded = isOpen ? 'true' : 'false';
+        if (button.getAttribute('aria-expanded') !== expanded) button.setAttribute('aria-expanded', expanded);
+        button.classList.toggle('on', isOpen);
+      } else {
+        row.querySelector(`[data-testid="${RECORD_BUTTON_TESTID}"]`)?.remove();
+      }
+    }
+
+    /* 2) 时段小计（组头右侧） */
+    for (const group of host.querySelectorAll<HTMLElement>('.livegrp[data-live-group]')) {
+      const slotName = group.getAttribute('data-live-group') ?? '';
+      const card = group.closest<HTMLElement>('article.daycard[data-d]');
+      const dayNo = Number(card?.getAttribute('data-d'));
+      const sum = group.querySelector<HTMLElement>('[data-live-group-sum]');
+      if (!sum || !Number.isInteger(dayNo)) continue;
+      const slot = slotName === 'other' ? undefined : (slotName as LiveSlot);
+      const spend = api.spendOfGroup(dayNo, slot);
+      const text = spend.count > 0 ? `${spend.count} 笔 · ${money(spend.cents)}` : '';
+      if (sum.textContent !== text) sum.textContent = text;
+      sum.setAttribute('data-ta-overlay', 'slotspend');
+    }
+
+    /* 3) 当天小计 + 当天视角的「记一笔」 */
+    for (const card of host.querySelectorAll<HTMLElement>('article.daycard[data-d]')) {
+      const dayNo = Number(card.getAttribute('data-d'));
+      if (!Number.isInteger(dayNo)) continue;
+      const foot = card.querySelector<HTMLElement>('.dayfoot') ?? card;
+      const sum = card.querySelector<HTMLElement>('[data-live-day-sum]');
+      const spend = api.spendOfDay(dayNo);
+      if (sum) {
+        const text = `当天共 ${spend.count} 笔 · ${money(spend.cents)}`;
+        if (sum.textContent !== text) sum.textContent = text;
+        sum.setAttribute('data-ta-overlay', 'dayspend');
+      }
+      if (!api.canRecord) {
+        foot.querySelector(`[data-testid="${RECORD_DAY_BUTTON_TESTID}"]`)?.remove();
+        continue;
+      }
+      let dayButton = foot.querySelector<HTMLButtonElement>(`[data-testid="${RECORD_DAY_BUTTON_TESTID}"]`);
+      if (!dayButton) {
+        dayButton = document.createElement('button');
+        dayButton.type = 'button';
+        dayButton.className = 'ta-rec__act';
+        dayButton.setAttribute('data-testid', RECORD_DAY_BUTTON_TESTID);
+        dayButton.setAttribute('data-day-record', String(dayNo));
+        dayButton.setAttribute('data-ta-overlay', 'act');
+        dayButton.setAttribute(INJECTED_ATTRIBUTE, 'rec');
+        dayButton.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const tag = `day:${dayNo}`;
+          latest.current.onOpenChange(latest.current.openKey === tag ? '' : tag);
+        });
+        foot.appendChild(dayButton);
+      }
+      const dayOpen = latest.current.openKey === `day:${dayNo}`;
+      const dayLabel = dayOpen ? '收起当天' : '记一笔（当天）';
+      if (dayButton.textContent !== '＋ 当天') dayButton.textContent = '＋ 当天';
+      if (dayButton.getAttribute('aria-label') !== dayLabel) dayButton.setAttribute('aria-label', dayLabel);
+      if (dayButton.getAttribute('title') !== dayLabel) dayButton.setAttribute('title', dayLabel);
+      if (dayButton.getAttribute('aria-expanded') !== (dayOpen ? 'true' : 'false')) {
+        dayButton.setAttribute('aria-expanded', dayOpen ? 'true' : 'false');
+      }
+      dayButton.classList.toggle('on', dayOpen);
+    }
+
+    /* 4) 节点面板挂载点：跟着已展开（且还在当前 DOM 里的）节点走 */
+    const nodeHost = openKey === '' || openKey.startsWith('day:')
+      ? null
+      : host.querySelector<HTMLElement>(`[data-live-node="${cssEscape(openKey)}"]`);
+    let nextPanel: HTMLElement | null = null;
+    if (nodeHost) {
+      nextPanel = nodeHost.querySelector<HTMLElement>(`[data-testid="${RECORD_PANEL_TESTID}"]`);
+      if (!nextPanel) {
+        nextPanel = document.createElement('div');
+        nextPanel.className = 'ta-rec__panel';
+        nextPanel.setAttribute('data-testid', RECORD_PANEL_TESTID);
+        nextPanel.setAttribute('data-ta-overlay', 'panel');
+        nextPanel.setAttribute(INJECTED_ATTRIBUTE, 'rec');
+        nodeHost.appendChild(nextPanel);
+      }
+    }
+    // 收起或切换节点时清掉旧挂载点，避免留下空面板占位或撑开布局。
+    for (const old of host.querySelectorAll<HTMLElement>(`[data-testid="${RECORD_PANEL_TESTID}"]`)) {
+      if (old !== nextPanel) old.remove();
+    }
+    setPanelHost((prev) => (prev === nextPanel ? prev : nextPanel));
+  }, [host, openKey]);
+
+  useEffect(() => {
+    if (!host) return undefined;
+    let disposed = false;
+    let observer: MutationObserver | null = null;
+
+    const run = (): void => {
+      if (disposed) return;
+      if (observer) observer.disconnect();
+      decorate();
+      if (observer) observer.observe(host, { childList: true, subtree: true });
+    };
+
+    run();
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => run());
+      observer.observe(host, { childList: true, subtree: true });
+    }
+
+    return () => {
+      disposed = true;
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      // 宿主 DOM 里的注入节点全部撤掉，不留「点不动的按钮」。
+      for (const node of host.querySelectorAll(`[${INJECTED_ATTRIBUTE}="rec"]`)) node.remove();
+      setPanelHost(null);
+    };
+  }, [host, decorate]);
+
+  // 状态变化（花销更新 / 出行方式 / 跳过 / 当前节点）时，直接重跑一次装饰刷新 DOM。
+  const decorateRef = useRef(decorate);
+  decorateRef.current = decorate;
+  useEffect(() => {
+    decorateRef.current();
+  }, [canRecord, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes]);
+
+  /** 提交（节点视角）。 */
+  const submit = async (node: LiveNode): Promise<void> => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await onRecord(node, form);
+      setMessage({ ok: result.ok, text: result.message });
+      if (result.ok) {
+        const category = node.category ?? '其他';
+        setForm({
+          ...EMPTY_FORM,
+          category,
+          budgetItemId: suggestBudgetItemId(trip, node.day_no, category),
+        });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 提交（当天视角）。 */
+  const submitDay = async (dayNo: number): Promise<void> => {
+    if (!onRecordDay) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await onRecordDay(dayNo, form);
+      setMessage({ ok: result.ok, text: result.message });
+      if (result.ok) {
+        setForm({ ...EMPTY_FORM, budgetItemId: suggestBudgetItemId(trip, dayNo, EMPTY_FORM.category) });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 面板内容（节点 / 当天共用一个表单）。 */
+  const panelBody = (node: LiveNode | null, dayNo: number): JSX.Element => {
+    const selectedMode = node ? modes[node.key] : undefined;
+    const isSkipped = node ? skipped[node.key] === true : false;
+    const dayBudgetItems = (trip.budget_items ?? []).filter(
+      (item) => item.day_no === dayNo && typeof item.id === 'string' && item.id !== '',
+    );
+    return (
+      <div className="ta-rec__form">
+        <div className="ta-rec__head">
+          <span className="ta-rec__title" title={node ? node.text : `第 ${dayNo} 天`}>
+            {node ? node.text : `第 ${dayNo} 天`}
+          </span>
+          <div className="ta-rec__head-actions">
+            {node?.kind === 'spot' ? (
+              <button
+                type="button"
+                className={isSkipped ? 'ta-rec__chip on' : 'ta-rec__chip'}
+                data-testid="record-skip"
+                onClick={() => onToggleSkip?.(node.key)}
+              >
+                {isSkipped ? '取消跳过' : '跳过景点'}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="ta-rec__close"
+              data-testid="record-close"
+              onClick={() => onOpenChange('')}
+            >
+              收起
+            </button>
+          </div>
+        </div>
+        {node?.modes && node.modes.length > 0 ? (
+          <div className="ta-rec__modes" data-testid="record-modes">
+            <div className="ta-rec__chips">
+              {node.modes.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={selectedMode === item ? 'ta-rec__chip on' : 'ta-rec__chip'}
+                  data-testid={`record-mode-${item}`}
+                  onClick={() => onMode?.(node.key, item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+            {selectedMode === '其他' ? (
+              <input
+                className="ta-rec__input ta-rec__other"
+                data-testid="record-other"
+                placeholder="补充交通方式"
+                value={others[node.key] ?? ''}
+                onChange={(event) => onOther?.(node.key, event.target.value)}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        <div className="ta-rec__grid">
+          <label className="ta-rec__field">
+            <span className="ta-rec__label">分类</span>
+            <select
+              className="ta-rec__input"
+              data-testid="record-category"
+              value={form.category}
+              onChange={(event) => {
+                const next = event.target.value as ExpenseCategory;
+                setForm((prev) => ({
+                  ...prev,
+                  category: next,
+                  budgetItemId: suggestBudgetItemId(trip, dayNo, next),
+                }));
+              }}
+            >
+              {EXPENSE_CATEGORIES.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="ta-rec__field">
+            <span className="ta-rec__label">金额（元）</span>
+            <input
+              className="ta-rec__input"
+              data-testid="record-amount"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={form.amount}
+              onChange={(event) => setForm((prev) => ({ ...prev, amount: event.target.value }))}
+            />
+          </label>
+        </div>
+        {dayBudgetItems.length > 0 ? (
+          <label className="ta-rec__field">
+            <span className="ta-rec__label">关联预算项</span>
+            <select
+              className="ta-rec__input"
+              data-testid="record-budget-item"
+              value={form.budgetItemId ?? ''}
+              onChange={(event) =>
+                setForm((prev) => ({ ...prev, budgetItemId: event.target.value }))
+              }
+            >
+              <option value="">不关联</option>
+              {dayBudgetItems.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.category} · {item.item}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <div className="ta-rec__extra">
+          <input
+            className="ta-rec__input"
+            data-testid="record-qty"
+            aria-label="数量"
+            inputMode="numeric"
+            placeholder="数量"
+            value={form.qty}
+            onChange={(event) => setForm((prev) => ({ ...prev, qty: event.target.value }))}
+          />
+          <input
+            className="ta-rec__input"
+            data-testid="record-unit-price"
+            aria-label="单价（可选）"
+            inputMode="decimal"
+            placeholder="单价"
+            value={form.unitPrice}
+            onChange={(event) => setForm((prev) => ({ ...prev, unitPrice: event.target.value }))}
+          />
+          <input
+            className="ta-rec__input ta-rec__note"
+            data-testid="record-note"
+            aria-label="备注（可选）"
+            placeholder="备注（可选）"
+            value={form.note}
+            onChange={(event) => setForm((prev) => ({ ...prev, note: event.target.value }))}
+          />
+        </div>
+        <div className="ta-rec__actions">
+          <span className="ta-rec__hint">付款人：自己 · 参与者：全体</span>
+          <Button
+            size="small"
+            variant="contained"
+            data-testid="record-submit"
+            disabled={busy}
+            onClick={() => {
+              if (node) void submit(node);
+              else void submitDay(dayNo);
+            }}
+          >
+            {busy ? '记录中…' : '记一笔'}
+          </Button>
+        </div>
+        {message ? (
+          <p
+            className="ta-small"
+            data-testid="record-message"
+            style={{ margin: 0, color: message.ok ? 'var(--accent)' : '#c62828' }}
+          >
+            {message.text}
+          </p>
+        ) : null}
+      </div>
+    );
+  };
+
+  /* 当天视角的面板（挂在当天小计下方） */
+  // 桌面端面板在节点 / 当天卡片下方原地展开：打开时滚到可见位置，避免被视口截断。
+  useEffect(() => {
+    panelHost?.scrollIntoView?.({ block: 'nearest' });
+  }, [panelHost]);
+  useEffect(() => {
+    dayPanelHost?.scrollIntoView?.({ block: 'nearest' });
+  }, [dayPanelHost]);
+
+  useEffect(() => {
+    if (!host) return;
+    for (const old of host.querySelectorAll<HTMLElement>('[data-testid="record-day-panel"]')) old.remove();
+    if (dayOpen === null || !Number.isInteger(dayOpen)) {
+      setDayPanelHost(null);
+      return;
+    }
+    const card = host.querySelector<HTMLElement>(`article.daycard[data-d="${dayOpen}"]`);
+    if (!card) {
+      setDayPanelHost(null);
+      return;
+    }
+    // 挂在整天卡片末尾（不是 `.dayfoot` 这个 flex 行内部），桌面端才能在当天小计下方原地展开。
+    const el = document.createElement('div');
+    el.className = 'ta-rec__panel';
+    el.setAttribute('data-testid', 'record-day-panel');
+    el.setAttribute('data-ta-overlay', 'panel');
+    el.setAttribute(INJECTED_ATTRIBUTE, 'rec');
+    card.appendChild(el);
+    setDayPanelHost(el);
+  }, [host, dayOpen, openKey]);
+
+  if (!host) return null;
+
+  return (
+    <>
+      {panelHost && openNode
+        ? createPortal(panelBody(openNode, openNode.day_no), panelHost)
+        : null}
+      {dayPanelHost && dayOpen !== null
+        ? createPortal(panelBody(null, dayOpen), dayPanelHost)
+        : null}
+    </>
+  );
+}
+
+/**
+ * 最小选择器转义（节点 key 里可能有 `/` 等字符）。
+ *
+ * @param value 原始值
+ */
+function cssEscape(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
+  return value.replace(/["\\]/g, '\\$&');
+}
+
+export default RecordOverlay;

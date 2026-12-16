@@ -1,0 +1,169 @@
+/**
+ * 服务端入口。
+ *
+ * 启动流程（服务端应用装配 / 迁移向前兼容与升级流程）：
+ * `读配置 → 建连接 → 跑迁移 → 建应用 → listen`
+ *
+ * 优雅停机：
+ * `SIGTERM → 停止接受新连接 → 等在途请求（≤30s）→ 关 DB 连接池 → exit(0)`
+ */
+import { mkdirSync } from 'node:fs';
+import type { Server } from 'node:http';
+
+import { createApp, type AppContext } from './app.js';
+import { loadConfig } from './config.js';
+import { createDatabase } from './db/connection.js';
+import { MIGRATIONS_DIR, runMigrations } from './db/migrate.js';
+import { createLogger } from './logger.js';
+import { AdminRepository } from './modules/admin/repository.js';
+import { syncSuperAdminWhitelist } from './modules/admin/service.js';
+import { AiRepository } from './modules/ai/repository.js';
+import { SessionRepository, UserRepository } from './modules/auth/repository.js';
+import { ensureDefaultAdmin } from './modules/auth/seedAdmin.js';
+import { ExpenseRepository } from './modules/expenses/repository.js';
+import { DraftRepository } from './modules/drafts/repository.js';
+import { ItineraryRepository } from './modules/itinerary/repository.js';
+import { InvitationRepository, MemberRepository } from './modules/members/repository.js';
+import { PlanRepository } from './modules/plans/repository.js';
+import { ReceiptRepository } from './modules/receipts/repository.js';
+import { ShareRepository } from './modules/share/repository.js';
+import { SyncRepository } from './modules/sync/repository.js';
+
+/** 启动主流程。 */
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const logger = createLogger({ level: config.logLevel, format: config.logFormat });
+
+  // 密钥是「留空即自动生成并持久化」的：首次生成的那条告警由 config 层直接写 stderr
+  // （生成发生在 `wait-for-db` 阶段，那时还没有日志器）。这里只留一条 debug 级的来源快照，
+  // 供 `LOG_LEVEL=debug` 排障时确认「这个部署的密钥到底来自 env 还是数据卷」——**不输出值**。
+  logger.debug('config.secrets_resolved', {
+    jwtSecret: config.secretInfo.jwtSecret.source,
+    secretKey: config.secretInfo.secretKey.source,
+  });
+
+  mkdirSync(config.dataDir, { recursive: true });
+  mkdirSync(config.backupDir, { recursive: true });
+
+  // ── 唯一的环境分支点：DATABASE_URL 的 scheme 决定驱动 ─────────
+  const db = createDatabase(config.databaseUrl, {
+    max: config.dbPoolMax,
+    ssl: config.dbSsl,
+  });
+
+  // 迁移失败 → 进程退出（容器启动失败），不得以半迁移状态运行。
+  try {
+    const applied = await runMigrations(db, MIGRATIONS_DIR);
+    logger.info('migrations.completed', { driver: db.driver, appliedCount: applied.length });
+  } catch (error) {
+    logger.error('migrations.failed', {
+      driver: db.driver,
+      detail: error instanceof Error ? error.message : String(error),
+    });
+    await db.close();
+    process.exit(1);
+  }
+
+  const context: AppContext = {
+    db,
+    config,
+    logger,
+    users: new UserRepository(db),
+    sessions: new SessionRepository(db),
+    plans: new PlanRepository(db),
+    members: new MemberRepository(db),
+    invitations: new InvitationRepository(db),
+    itinerary: new ItineraryRepository(db),
+    drafts: new DraftRepository(db),
+    expenses: new ExpenseRepository(db),
+    share: new ShareRepository(db),
+    receipts: new ReceiptRepository(db),
+    sync: new SyncRepository(db),
+    admin: new AdminRepository(db),
+    ai: new AiRepository(db),
+  };
+
+  // ── 默认管理员（`DEFAULT_ADMIN` / `DEFAULT_PASSWORD`）────────────────
+  // 环境变量是默认管理员账号的真相源：启动时幂等创建 / 补授超管 / 校正口令。
+  // 未配置则**什么都不做**（不产生任何超管，最小权限）。
+  if (config.defaultAdminEmail && config.defaultAdminPassword) {
+    const seeded = await ensureDefaultAdmin(
+      { db, users: context.users, sessions: context.sessions, logger },
+      { email: config.defaultAdminEmail, password: config.defaultAdminPassword },
+    );
+    // 日志只记事实与状态，**绝不输出邮箱明文与口令**。
+    logger.info('admin.default_seeded', {
+      created: seeded.created,
+      roleGranted: seeded.roleGranted,
+      passwordSynced: seeded.passwordSynced,
+      banned: seeded.banned,
+    });
+    if (seeded.banned) {
+      logger.warn('admin.default_banned', {
+        detail: '默认管理员账号处于封禁状态，不会自动解封；如需使用请由其它超管解封或更换 DEFAULT_ADMIN',
+      });
+    }
+  }
+
+  // 超管白名单：启动时幂等校正（超管的授予方式）；为空则**不产生任何超管**。
+  try {
+    const granted = await syncSuperAdminWhitelist(
+      { db, admin: context.admin, users: context.users, sessions: context.sessions, logger },
+      config.superAdminEmails,
+    );
+    if (granted > 0) logger.info('superadmin.whitelist_synced', { granted });
+  } catch (error) {
+    logger.warn('superadmin.whitelist_sync_failed', {
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  const app = createApp(context);
+  const server: Server = app.listen(config.port, config.host, () => {
+    logger.info('server.listening', {
+      host: config.host,
+      port: config.port,
+      driver: db.driver,
+      nodeEnv: config.nodeEnv,
+    });
+  });
+
+  // ── 优雅停机 ─────────────────────────────────────────────────
+  let shuttingDown = false;
+  const shutdown = async (signal: string): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('server.shutdown_started', { signal });
+
+    const forceTimer = setTimeout(() => {
+      logger.error('server.shutdown_timeout', { signal });
+      process.exit(1);
+    }, config.shutdownGraceMs);
+    forceTimer.unref?.();
+
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+    try {
+      await db.close();
+    } catch (error) {
+      logger.warn('server.db_close_failed', { detail: error instanceof Error ? error.message : String(error) });
+    }
+    clearTimeout(forceTimer);
+    logger.info('server.shutdown_completed', { signal });
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => {
+    void shutdown('SIGTERM');
+  });
+  process.on('SIGINT', () => {
+    void shutdown('SIGINT');
+  });
+}
+
+main().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`${JSON.stringify({ level: 'error', message: 'server.start_failed', detail: message })}\n`);
+  process.exit(1);
+});

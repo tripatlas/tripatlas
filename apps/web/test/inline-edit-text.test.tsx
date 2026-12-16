@@ -1,0 +1,139 @@
+/**
+ * 文字级就地编辑（点正文 → 原地输入 → 回车 / Esc）。
+ * ---------------------------------------------------------------
+ * 验收口径（规格 文字级）：
+ * - 点时段正文 → 原地出现输入框；
+ * - 输入 + `Enter` → 文本立刻更新（乐观，不等落库）；
+ * - `Esc` → 不改。
+ *
+ * 【为什么断言 DOM 文本而不是 hook 状态】R-1 要求行程内容只由共享包渲染器画，
+ * 所以"改动生效"的**唯一可信证据**是渲染器重新画出来的那段文本。
+ */
+
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+
+vi.mock('../src/data/repository', () => {
+  let seq = 0;
+  return {
+    listExpenses: vi.fn(async () => []),
+  listExpensesAll: vi.fn(async () => []),
+  listDrafts: vi.fn(async () => []),
+    computeShares: vi.fn(() => []),
+    createExpense: vi.fn(async () => undefined),
+    sharesToRecord: vi.fn(() => ({})),
+    listVersions: vi.fn(async () => []),
+    listMembers: vi.fn(async () => []),
+    saveItineraryVersion: vi.fn(async (input: { planId: string; trip: unknown; source: string }) => {
+      seq += 1;
+      return {
+        id: `iv_saved_${seq}`,
+        plan_id: input.planId,
+        version_no: 10 + seq,
+        data: input.trip,
+        phases: [],
+        created_at: '2031-05-01T00:00:00.000Z',
+        source: input.source,
+      };
+    }),
+    restoreItineraryVersion: vi.fn(async () => {
+      throw new Error('本用例不涉及撤销');
+    }),
+  };
+});
+
+const { ItineraryTab } = await import('../src/pages/ItineraryTab');
+const { saveItineraryVersion } = await import('../src/data/repository');
+const { TEXT_INPUT_TESTID } = await import('../src/lib/inlineEdit');
+const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
+  await import('./support/editHarness');
+
+/** 渲染行程 Tab（注入手工 shell + owner 权限）。 */
+function renderTab() {
+  const trip = buildEditTrip();
+  const version = makeVersion(trip);
+  const shell = makeShell(version);
+  const utils = render(
+    <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
+  );
+  enterEditMode(utils.container);
+  return { ...utils, trip, version, shell };
+}
+
+describe('文字级就地编辑', () => {
+  it('点时段正文 → 出现输入框 → 输入 + 回车 → 文本立刻更新', () => {
+    const { container } = renderTab();
+
+    const host = textHostOfEid(container, 'day:1:slot:morning');
+    expect(host.textContent).toBe('飞往大理');
+
+    fireEvent.click(host);
+    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    expect(input.value).toBe('飞往大理');
+
+    fireEvent.change(input, { target: { value: '清早飞往大理' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    // 输入框消失、正文变成新值（渲染器把新数据重新画出来）。
+    expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
+    // 顶部出现「未保存的改动」提示（说明只是进了本地缓冲，还没落库）。
+    expect(screen.getByTestId('itinerary-edit-dirty').textContent).toContain('未保存的改动');
+  });
+
+  it('打开编辑但没改文字 → 回车提交不产生未保存改动', () => {
+    const saveMock = vi.mocked(saveItineraryVersion);
+    saveMock.mockClear();
+    const { container } = renderTab();
+
+    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
+  it('Esc 取消 → 文本保持原样', () => {
+    const { container } = renderTab();
+
+    const host = textHostOfEid(container, 'day:1:note');
+    fireEvent.click(host);
+    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '这段不要了' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
+    expect(textHostOfEid(container, 'day:1:note').textContent).toBe('带外套');
+    // 取消不算改动 → 没有"未保存"提示。
+    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+  });
+
+  it('餐食 / 当日标题 / 备注都可编辑（失焦提交也算提交）', () => {
+    const { container } = renderTab();
+
+    // 餐食：失焦提交
+    fireEvent.click(textHostOfEid(container, 'day:1:meal:lunch'));
+    const mealInput = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    fireEvent.change(mealInput, { target: { value: '过桥米线' } });
+    fireEvent.blur(mealInput);
+    expect(textHostOfEid(container, 'day:1:meal:lunch').textContent).toBe('过桥米线');
+
+    // 当日标题
+    editTextByEid(container, 'day:2:title', '2/6 洱海骑行');
+    expect(textHostOfEid(container, 'day:2:title').textContent).toBe('2/6 洱海骑行');
+
+    // 备注允许清空
+    editTextByEid(container, 'day:1:note', '');
+    expect(container.querySelector('[data-eid="day:1:note"]')).toBeNull();
+  });
+
+  it('地点 chip 与交通段不进入文字编辑（结构 / 属性级）', () => {
+    const { container } = renderTab();
+    const spot = container.querySelector('.spot[data-key="p3"]');
+    expect(spot).not.toBeNull();
+    fireEvent.click(spot!);
+    expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
+  });
+});

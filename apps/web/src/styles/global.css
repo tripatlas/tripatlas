@@ -1,0 +1,1827 @@
+/**
+ * 全局样式（App 外壳）。
+ * ---------------------------------------------------------------
+ * 【刻意不做 CSS reset】
+ * - 同源渲染器自持一份固定的 `renderer.css`，其内容已通过
+ *   `src/lib/cssScope.ts` 加上宿主作用域（`.trip-render-host`），
+ *   因此这里**不能**引入任何全局 reset，否则会破坏
+ *   「App 里看到的 = 导出的 HTML」这一同源承诺。
+ * - Tailwind 的 `preflight` 已在 `tailwind.config.ts` 中关闭。
+ *
+ * 【颜色】一律走 CSS 变量；变量值由 `src/theme.ts` 在运行时从
+ * `@tripatlas/shared/styles` 的 `BASE_TOKENS` 注入，**不在此处硬编码**。
+ */
+
+:root {
+  color-scheme: light;
+  /* 外壳专用布局量（非颜色，允许在这里定义） */
+  --ta-header-h: 60px;
+  --ta-tabbar-h: 60px;
+  --ta-gutter: 24px;
+  --ta-maxw: 1180px;
+  --ta-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--ta-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* 链接：与强调色一致，但保留可见焦点环（无障碍 A10）。 */
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+/* ══════════ App 外壳 ══════════ */
+
+.ta-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ta-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 var(--ta-gutter);
+  height: var(--ta-header-h);
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  backdrop-filter: saturate(180%) blur(14px);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.ta-brand__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-brand__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #0f766e 0%, #0b5a54 100%);
+  color: #fff;
+  flex: none;
+  box-shadow: 0 2px 6px rgba(15, 118, 110, 0.28);
+}
+
+.ta-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 10px;
+}
+
+.ta-nav__item {
+  position: relative;
+  padding: 7px 12px;
+  border-radius: 9px;
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: background 0.16s var(--ta-ease), color 0.16s var(--ta-ease);
+}
+
+.ta-nav__item:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.ta-nav__item--active {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-topbar__spacer {
+  flex: 1;
+  min-width: 8px;
+}
+
+.ta-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.ta-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0f766e, #0b5a54);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex: none;
+}
+
+.ta-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--ta-gutter);
+}
+
+.ta-content--flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* 普通页面：居中定宽 */
+.ta-page {
+  width: 100%;
+  max-width: var(--ta-maxw);
+  margin: 0 auto;
+}
+
+/* ══════════ 移动端底部导航 ══════════ */
+
+.ta-tabbar {
+  display: none;
+}
+
+/* ══════════ 通用容器 ══════════ */
+
+.ta-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.ta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-muted {
+  color: var(--sub);
+}
+
+.ta-small {
+  font-size: 12px;
+}
+
+.ta-eyebrow {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ══════════ 页面标题区 ══════════ */
+
+.ta-pagehead {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+
+.ta-pagehead__title {
+  font-size: 26px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.ta-pagehead__sub {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--sub);
+}
+
+.ta-pagehead__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+/* ══════════ 提示条 ══════════ */
+
+.ta-notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.ta-notice--warn {
+  background: var(--warn);
+  border: 1px solid #fed7aa;
+  color: var(--warn-ink);
+}
+
+.ta-notice--info {
+  background: var(--soft);
+  border: 1px solid var(--soft-line);
+  color: var(--ink);
+}
+
+.ta-notice--danger {
+  background: #fef3f2;
+  border: 1px solid #fecdca;
+  color: var(--warn-ink);
+}
+
+/* ══════════ 计划卡片网格 ══════════ */
+
+.ta-plangrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.ta-plancard {
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow 0.2s var(--ta-ease), transform 0.2s var(--ta-ease),
+    border-color 0.2s var(--ta-ease);
+}
+
+.ta-plancard:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+}
+
+.ta-plancard__cover {
+  position: relative;
+  padding: 16px 16px 14px;
+  color: #fff;
+  min-height: 92px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ta-plancard__title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.ta-plancard__route {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.88);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-plancard__chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ta-plancard__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ta-plancard__body {
+  padding: 13px 16px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.ta-plancard__meta {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+.ta-plancard__meta b {
+  color: var(--ink);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.ta-plancard__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.ta-plancard__foot .ta-grow {
+  flex: 1;
+}
+
+/* ══════════ 详情页头（计划标题 + Tab） ══════════ */
+
+.ta-detailhead {
+  position: sticky;
+  /* `.ta-content` 才是滚动容器（顶栏在它外面），所以吸顶偏移是 0 而不是顶栏高度 */
+  top: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  backdrop-filter: saturate(180%) blur(12px);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  border-bottom: 1px solid var(--line);
+  padding: 12px var(--ta-gutter) 0;
+}
+
+.ta-detailhead__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ta-detailhead__title {
+  font-size: 20px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-detailhead__meta {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+/* ══════════ 同源渲染宿主 ══════════ */
+
+/*
+ * 渲染器 CSS 已被 `cssScope.ts` 加前缀（`.trip-render-host …`），
+ * 这里只补「容器尺寸」层面的修正，不触碰任何内容样式。
+ */
+.trip-render-host {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+/*
+ * 侧栏滚动槽恒定。
+ *
+ * 【为什么需要】渲染器的左栏（`#side`）是 `overflow-y:auto`。日期筛选从「全部日期」
+ * 切到某一天后，内容可能短到不需要滚动 → 滚动条消失 → 内容宽度瞬间多出 10px
+ * （渲染器给 `#side::-webkit-scrollbar` 定了 10px）→ 文字重排、卡片高度跳变，
+ * 用户看到的就是「切换日期时整行在抖」，chip 位置还会被挤走导致点不中。
+ * `scrollbar-gutter:stable` 让滚动槽**始终占位**，宽度不再随内容长短变化。
+ *
+ * 这是宿主对「滚动容器」的修正，不涉及任何行程内容样式，因此不破坏同源渲染。
+ */
+.trip-render-host #app #side {
+  scrollbar-gutter: stable;
+}
+
+/* ══════════ 响应式布局工具类（全站唯一口径） ══════════
+ * 断点只有两档：≤768px 单列 / 收紧，≤420px 进一步收紧（375px 是硬指标）。
+ * 页面里不再写内联固定 gridTemplateColumns；表格统一包 `.ta-tablewrap`。
+ */
+
+.ta-grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+  gap: 16px;
+  align-items: start;
+}
+
+.ta-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.ta-grid-auto {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 14px;
+}
+
+.ta-chipgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ta-tablewrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ta-tablewrap > table {
+  min-width: min(100%, 560px);
+}
+
+.ta-filterbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ta-filterbar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ta-rowact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.ta-page--pad {
+  padding: 24px;
+}
+
+.ta-share-page {
+  padding: 24px;
+}
+
+.ta-auth-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.ta-memberrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+
+.ta-sharelinkrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.ta-settle-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 4px 12px;
+  font-size: 12.5px;
+  align-items: center;
+}
+
+.ta-preview-body {
+  position: relative;
+  height: 560px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.ta-preview-mobile-switch {
+  display: none;
+}
+
+/* ══════════ 行程子 Tab 内联编辑入口（宿主注入吸顶头部槽位） ══════════ */
+.ta-editbar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ta-editbar__status {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--sub);
+}
+
+.ta-editbar__status--error {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: #c62828;
+}
+
+/* ══════════ 「记一笔」叠加层（宿主注入，不进入导出产物） ══════════ */
+.ta-rec__act {
+  flex: none;
+  margin-left: 2px;
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ta-rec__act::before {
+  content: '＋';
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ta-rec__act.on::before {
+  content: '−';
+}
+
+.ta-rec__act[data-day-record] {
+  width: auto;
+  height: auto;
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sub);
+  background: transparent;
+}
+
+.ta-rec__act[data-day-record]::before {
+  content: none;
+}
+
+.ta-rec__act:hover {
+  background: var(--soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trip-render-host .livenode .ta-rec__act:not([data-day-record]) {
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .trip-render-host .livenode:hover .ta-rec__act:not([data-day-record]),
+  .trip-render-host .livenode:focus-within .ta-rec__act:not([data-day-record]),
+  .trip-render-host .livenode .ta-rec__act.on,
+  .trip-render-host .livenode .ta-rec__act:focus-visible {
+    opacity: 1;
+  }
+}
+
+.ta-rec__spend {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.ta-rec__skipped {
+  flex: none;
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ta-rec__node--current {
+  /* 当前节点只作为记账定位，不改变行程节点排版。 */
+}
+
+.ta-rec__node--skipped .spot,
+.ta-rec__node--skipped .livebody {
+  opacity: 0.6;
+}
+
+/*
+ * 桌面端（>768px）：面板在节点下方原地展开（随文档流），不再 fixed 到屏幕右下角。
+ * 手机端（≤768px）保留底部抽屉，见下方 768 断点内的覆盖。
+ */
+.ta-rec__panel {
+  position: static;
+  width: auto;
+  margin: 8px 0 2px 44px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: none;
+  box-sizing: border-box;
+}
+
+article.daycard > .ta-rec__panel {
+  margin: 10px 0 0;
+  background: var(--bg);
+}
+
+.ta-rec__form {
+  display: grid;
+  gap: 8px;
+}
+
+.ta-rec__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ta-rec__title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ta-rec__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.ta-rec__modes {
+  display: grid;
+  gap: 6px;
+}
+
+.ta-rec__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ta-rec__extra {
+  display: grid;
+  grid-template-columns: 64px 72px minmax(0, 1fr);
+  gap: 6px;
+}
+
+.ta-rec__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ta-rec__hint {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ta-rec__close {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--sub);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 30px;
+}
+
+.ta-rec__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.ta-rec__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 100px;
+}
+
+.ta-rec__label {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.ta-rec__input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.ta-rec__input--qty {
+  max-width: 80px;
+}
+
+.ta-rec__note {
+  min-width: 0;
+}
+
+.ta-rec__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ta-rec__chip {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--body-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  min-height: 30px;
+}
+
+.ta-rec__chip.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* 日期 / 方式 chip —— 与渲染器同一套观感，字重固定，选中只换底色（不跳宽） */
+
+/* 时段正文（餐食 / 安排） */
+
+/* 记账面板里的「标签 + 控件」小列，标签在上，控件在下 */
+
+/* ══════════ 地图降级（地点列表视图） ══════════ */
+
+.ta-map-degraded {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.ta-mapview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 地图点击看板（落点 / 看点）：默认锚定在标记上方，贴边时翻转并夹在容器内 */
+.ta-map-popup {
+  position: absolute;
+  z-index: 6;
+  max-width: min(300px, calc(100% - 16px));
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.18);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--body-ink, var(--ink));
+}
+.ta-map-popup--docked {
+  left: 12px;
+  bottom: 52px;
+}
+.ta-map-popup[data-placement]::after {
+  content: '';
+  position: absolute;
+  left: var(--ta-popup-arrow, 50%);
+  width: 10px;
+  height: 10px;
+  background: var(--card);
+  transform: translateX(-50%) rotate(45deg);
+}
+.ta-map-popup[data-placement='top']::after {
+  bottom: -6px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.ta-map-popup[data-placement='bottom']::after {
+  top: -6px;
+  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+}
+.ta-map-popup__head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.ta-map-popup__head b { flex: 1; min-width: 0; }
+.ta-map-popup__head button {
+  flex: none; border: 0; background: transparent; color: var(--sub); cursor: pointer; font-size: 13px;
+}
+.ta-map-popup__row { margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
+.ta-map-popup__row a { color: var(--accent); }
+
+.ta-map-degraded__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-map-degraded__reason {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-map-degraded__switch {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ta-map-degraded__switch:hover {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+
+/* ══════════ 自带示意图（SVG，零外部请求） ══════════ */
+
+.ta-sketch {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.ta-sketch__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px 6px;
+  font-size: 11.5px;
+  color: var(--sub);
+}
+
+.ta-sketch__legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.ta-sketch__clear {
+  flex: none;
+  border: 1px solid var(--accent-line);
+  background: var(--card);
+  color: var(--accent);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.ta-sketch__legenditem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.ta-sketch__legenditem i {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.ta-sketch__canvas {
+  flex: 1;
+  width: 100%;
+  min-height: 240px;
+  height: 100%;
+}
+
+.ta-sketch__place {
+  cursor: pointer;
+}
+
+.ta-sketch__label {
+  font-size: 11px;
+  fill: var(--sub);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.ta-sketch__label--on {
+  fill: var(--accent);
+  font-weight: 700;
+}
+
+.ta-map-fallback {
+  height: 100%;
+  min-height: 240px;
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: var(--bg);
+}
+
+.ta-map-fallback__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-map-fallback__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ta-map-fallback__item {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ta-map-fallback__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* ══════════ 骨架屏 ══════════ */
+
+.ta-skeleton {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, #eef2f6 25%, #f8fafc 37%, #eef2f6 63%);
+  background-size: 400% 100%;
+  animation: ta-shimmer 1.4s ease infinite;
+}
+
+@keyframes ta-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+/* ══════════ 窄屏 ══════════ */
+
+@media (max-width: 768px) {
+  :root {
+    --ta-gutter: 14px;
+    --ta-header-h: 56px;
+  }
+
+  body {
+    font-size: 15px;
+  }
+
+  .ta-content {
+    padding: var(--ta-gutter);
+    padding-bottom: calc(var(--ta-tabbar-h) + 20px + env(safe-area-inset-bottom));
+  }
+
+  .ta-topbar {
+    padding: 0 var(--ta-gutter);
+    gap: 6px;
+  }
+
+  .ta-topbar > * {
+    min-width: 0;
+  }
+
+  .ta-grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ta-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ta-filterbar {
+    align-items: stretch;
+  }
+
+  .ta-filterbar > * {
+    flex: 1 1 100%;
+    width: 100% !important;
+  }
+
+  .ta-pagehead__actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .ta-page--pad,
+  .ta-share-page {
+    padding: 12px;
+  }
+
+  .ta-auth-wrap {
+    padding: 12px;
+  }
+
+  .ta-rowact {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .ta-preview-body {
+    height: min(560px, 60vh);
+  }
+
+  .ta-preview-mobile-switch {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+
+  .ta-rec__act {
+    width: 30px;
+    height: 30px;
+    min-height: 30px;
+    min-width: 30px;
+    padding: 0;
+  }
+
+  .ta-rec__act[data-day-record] {
+    width: auto;
+    height: 30px;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+
+  .ta-rec__chip {
+    min-height: 34px;
+    padding: 8px 12px;
+  }
+
+  .trip-render-host {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .trip-render-host #daylist .noderow {
+    flex-wrap: wrap;
+  }
+
+  .trip-render-host #daylist .livenode.sub .noderow {
+    padding-left: 0;
+    flex-wrap: nowrap;
+  }
+
+  .ta-settle-grid {
+    gap: 4px 8px;
+    font-size: 11.5px;
+  }
+
+  /* 窄屏：导航收进底部 Tab Bar */
+  .ta-nav {
+    display: none;
+  }
+
+  .ta-tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: flex;
+    height: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: color-mix(in srgb, var(--card) 94%, transparent);
+    backdrop-filter: saturate(180%) blur(14px);
+    -webkit-backdrop-filter: saturate(180%) blur(14px);
+    border-top: 1px solid var(--line);
+  }
+
+  .ta-tabbar__item {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    color: var(--sub);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .ta-tabbar__item--active {
+    color: var(--accent);
+  }
+
+  .ta-plangrid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .ta-pagehead__title {
+    font-size: 22px;
+  }
+
+  .ta-pagehead {
+    margin-bottom: 14px;
+  }
+
+  .ta-detailhead {
+    top: 0;
+    padding: 10px var(--ta-gutter) 0;
+  }
+
+  .ta-detailhead__title {
+    font-size: 17px;
+  }
+
+  .ta-user span.ta-user__name {
+    display: none;
+  }
+
+  .ta-rec__panel,
+  article.daycard > .ta-rec__panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom));
+    z-index: 50;
+    margin: 0;
+    width: auto;
+    max-height: min(70vh, 560px);
+    overflow-y: auto;
+    border-radius: 14px 14px 0 0;
+    padding: 12px 14px;
+    background: var(--card);
+    box-shadow: var(--shadow-lg);
+  }
+}
+
+@media (max-width: 420px) {
+  .ta-brand__title {
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ta-topbar {
+    gap: 4px;
+  }
+
+  .ta-user {
+    padding: 2px;
+  }
+
+  .ta-chipgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ta-tablewrap > table {
+    min-width: 520px;
+  }
+}
+
+/* ══════════ 外部 AI 接入（MCP 面板 / 渠道选择） ══════════ */
+
+.ta-external-channels {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ta-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 12px);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.ta-channel-card span {
+  font-size: 11.5px;
+  color: var(--muted, var(--ink));
+}
+
+.ta-channel-card--on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+}
+
+.ta-channel-card--on b {
+  color: var(--accent);
+}
+
+.ta-template-mcp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.ta-mcp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.ta-mcp-panel--disabled {
+  background: var(--card);
+}
+
+.ta-mcp-panel__label {
+  color: var(--muted, var(--ink));
+}
+
+.ta-mcp-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ta-mcp-panel__link {
+  white-space: nowrap;
+}
+
+.ta-mcp-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ta-mcp-prompt__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-mcp-prompt__pre {
+  margin: 0;
+  padding: 10px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11.5px;
+  line-height: 1.65;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 768px) {
+  .ta-template-mcp {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ══════════ 草稿评审工作台 ══════════ */
+
+.ta-review-page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 12px 24px;
+}
+
+.ta-review-page--center {
+  display: flex;
+  justify-content: center;
+  padding: 40px;
+}
+
+.ta-review-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.ta-review-back {
+  font-size: 12.5px;
+  width: fit-content;
+}
+
+.ta-review-title {
+  margin: 0;
+  font-size: 20px;
+}
+
+.ta-review-subtitle {
+  margin-top: 2px;
+}
+
+.ta-review-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.ta-review-summary__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ta-review-summary__title {
+  font-size: 15px;
+}
+
+.ta-review-summary__verdict {
+  font-size: 13px;
+}
+
+.ta-review-issues {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 12.5px;
+}
+
+.ta-review-issues__title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.ta-review-issues ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ta-review-conflict {
+  margin-top: 8px;
+}
+
+.ta-review-conflict__switch {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.ta-review-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.ta-review-layout--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ta-review-side {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
+  position: sticky;
+  top: 8px;
+}
+
+.ta-review-side__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-change-group {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.ta-change-group--active {
+  border-top-color: var(--accent);
+}
+
+.ta-change-group__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ta-change-group__head--static {
+  cursor: default;
+}
+
+.ta-change-group__head:hover {
+  color: var(--accent);
+}
+
+.ta-change-lines {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ta-change-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ta-change-line__label {
+  color: var(--muted, var(--ink));
+  font-size: 11.5px;
+}
+
+.ta-change-line__value {
+  white-space: pre-wrap;
+}
+
+.ta-change-line__before {
+  color: var(--muted, var(--ink));
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted, #888) 70%, transparent);
+}
+
+.ta-change-line__arrow {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ta-change-line__after {
+  font-weight: 600;
+}
+
+.ta-change-line--added {
+  border-left: 3px solid var(--accent);
+}
+
+.ta-change-line--removed {
+  border-left: 3px solid var(--city);
+}
+
+.ta-change-line--removed .ta-change-line__value {
+  color: var(--muted, var(--ink));
+  text-decoration: line-through;
+}
+
+.ta-preview-pane {
+  min-width: 0;
+}
+
+.ta-preview-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.ta-preview-toolbar__views {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-preview-days {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.ta-change-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.ta-preview-body {
+  height: min(70vh, 680px);
+}
+
+/* 点击改动天后持续高亮对应行程日，不改变布局。 */
+.trip-render-host .ta-draft-changed,
+.ta-draft-changed {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: var(--radius-sm, 10px);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ta-review-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-top: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 12px);
+  box-shadow: var(--shadow-lg, 0 -4px 18px rgba(0, 0, 0, 0.08));
+}
+
+.ta-review-actions__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+}
+
+.ta-review-actions__summary {
+  min-width: 0;
+}
+
+.ta-review-actions__buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ta-review-reject {
+  border-top: 1px solid var(--line);
+  padding: 12px;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.ta-review-reject__quick {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.ta-review-reject__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.ta-review-reject__btns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.ta-review-reject__hint {
+  margin-top: 8px;
+}
+
+@media (max-width: 768px) {
+  .ta-review-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ta-review-side {
+    position: static;
+    max-height: none;
+  }
+
+  .ta-preview-body {
+    height: min(62vh, 520px);
+  }
+
+  .ta-review-reject__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 420px) {
+  .ta-review-page {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .ta-review-actions__inner {
+    align-items: stretch;
+  }
+
+  .ta-review-actions__buttons {
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

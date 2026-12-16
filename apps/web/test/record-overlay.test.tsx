@@ -1,0 +1,226 @@
+/**
+ * 「记一笔」叠加层：筛选重画后仍可用、面板输入不丢、与 inlineEdit 点击不冲突。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, waitFor } from '@testing-library/react';
+import { useEffect, useRef, useState } from 'react';
+import { buildLiveNodes } from '@tripatlas/shared/live';
+import type { Expense, Member, TripData } from '@tripatlas/shared/types';
+
+import { TripSurface } from '../src/components/TripSurface';
+import { RecordOverlay } from '../src/components/RecordOverlay';
+import { useLiveRecord } from '../src/hooks/useLiveRecord';
+import { attachInlineEdit } from '../src/lib/inlineEdit';
+import { buildReferenceTrip } from '../src/data/referenceTrip';
+
+const store = vi.hoisted(() => ({
+  expenses: [] as Expense[],
+  members: [
+    {
+      id: 'm1',
+      plan_id: 'plan-1',
+      user_id: 'u1',
+      display_name: '我',
+      role: 'owner',
+      status: 'active',
+      joined_at: '2031-05-01T00:00:00.000Z',
+    },
+  ] as Member[],
+}));
+
+vi.mock('../src/data/repository', () => ({
+  computeShares: (cents: number, _mode: string, participants: string[]) =>
+    participants.map((memberId) => ({ member_id: memberId, amount: cents })),
+  sharesToRecord: (shares: Array<{ member_id: string; amount: number }>) =>
+    Object.fromEntries(shares.map((share) => [share.member_id, share.amount])),
+  listMembers: vi.fn(async () => [...store.members]),
+  listExpenses: vi.fn(async () => [...store.expenses]),
+  listExpensesAll: vi.fn(async () => [...store.expenses]),
+  listDrafts: vi.fn(async () => []),
+  createExpense: vi.fn(async (_planId: string, expense: Expense) => {
+    store.expenses.push(expense);
+    return expense;
+  }),
+}));
+
+function Harness({ trip }: { trip: TripData }): JSX.Element {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [openKey, setOpenKey] = useState('');
+  const live = useLiveRecord({ planId: 'plan-1', trip, userId: 'u1', canRecord: true, myMemberId: 'm1' });
+  useEffect(() => {
+    setHost(hostRef.current);
+  });
+  return (
+    <div>
+      <TripSurface data={trip} hostRef={hostRef} enableMap={false} />
+      <RecordOverlay
+        host={host}
+        trip={trip}
+        nodes={live.nodes}
+        canRecord
+        currentKey={live.currentNode?.key ?? null}
+        spendOfNode={live.spendOfNode}
+        spendOfDay={live.spendOfDay}
+        spendOfGroup={live.spendOfGroup}
+        openKey={openKey}
+        onOpenChange={setOpenKey}
+        onRecord={live.record}
+        onRecordDay={live.recordDay}
+        modes={live.modes}
+        skipped={live.skipped}
+        others={live.others}
+        onMode={live.setMode}
+        onToggleSkip={live.toggleSkip}
+        onOther={live.setOther}
+      />
+    </div>
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  store.expenses = [];
+});
+
+describe('RecordOverlay · 筛选重画与面板', () => {
+  it('打开面板输入备注后点日期筛选：面板不丢输入；筛掉再筛回仍保留', async () => {
+    const trip = buildReferenceTrip();
+    const nodes = buildLiveNodes(trip);
+    const target = nodes.find((node) => node.day_no === 2 && node.kind === 'slot')!;
+    const { container } = render(<Harness trip={trip} />);
+
+    const button = await waitFor(() => {
+      const hit = container.querySelector<HTMLButtonElement>(
+        `[data-live-node="${target.key}"] [data-testid="record-button"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    fireEvent.click(button);
+    const note = await waitFor(() => {
+      const input = container.querySelector<HTMLInputElement>('[data-testid="record-note"]');
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    fireEvent.change(note, { target: { value: '保留这条备注' } });
+
+    // 点 D2（仍包含该节点）→ 渲染器重画 #daylist，叠加层必须重挂且输入不丢
+    fireEvent.click(container.querySelector<HTMLButtonElement>('#daybar button[data-day="2"]')!);
+    await waitFor(() => {
+      expect(container.querySelectorAll('.daycard').length).toBe(1);
+      expect(container.querySelector<HTMLInputElement>('[data-testid="record-note"]')?.value).toBe('保留这条备注');
+    });
+
+    // 筛到 D1（节点被筛掉）→ 面板暂时收起但不抛错
+    fireEvent.click(container.querySelector<HTMLButtonElement>('#daybar button[data-day="1"]')!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="record-panel"]')).toBeNull();
+    });
+    // 筛回 D2 → 面板恢复，输入仍在
+    fireEvent.click(container.querySelector<HTMLButtonElement>('#daybar button[data-day="2"]')!);
+    await waitFor(() => {
+      expect(container.querySelector<HTMLInputElement>('[data-testid="record-note"]')?.value).toBe('保留这条备注');
+    });
+  });
+
+  it('注入按钮带 data-ti-edit / data-ta-overlay，不在 .spot / .mini 内部；与 inlineEdit 点击不冲突', async () => {
+    const trip = buildReferenceTrip();
+    const nodes = buildLiveNodes(trip);
+    const segment = nodes.find((node) => node.kind === 'segment' && (node.modes?.length ?? 0) > 0)!;
+    const { container } = render(<Harness trip={trip} />);
+    const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+
+    const detach = attachInlineEdit(host, {
+      enabled: true,
+      getData: () => trip,
+      onTextCommit: () => undefined,
+      onReorder: () => undefined,
+      onMoveToDay: () => undefined,
+      onAddPlace: () => undefined,
+      onCycleSegmentMode: () => undefined,
+      onSelectPlace: () => undefined,
+    });
+
+    const button = await waitFor(() => {
+      const hit = host.querySelector<HTMLButtonElement>(
+        `[data-live-node="${segment.key}"] [data-testid="record-button"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    expect(button.getAttribute('data-ti-edit')).toBe('rec');
+    expect(button.getAttribute('data-ta-overlay')).toBe('act');
+    expect(button.closest('.spot, .mini')).toBeNull();
+    // 按钮与交通卡是兄弟（在 `.noderow` 里），点按钮不会触发地图聚焦
+    expect(button.parentElement?.classList.contains('noderow')).toBe(true);
+
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(host.querySelector('[data-testid="record-panel"]')).not.toBeNull();
+    });
+    // 点记账按钮不应被 inlineEdit 当成文字编辑
+    expect(host.querySelector('[data-testid="ti-edit-text-input"]')).toBeNull();
+
+    // 在面板输入框里输入也不触发文本编辑
+    const amount = host.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!;
+    fireEvent.click(amount);
+    fireEvent.change(amount, { target: { value: '25' } });
+    expect(amount.value).toBe('25');
+    expect(host.querySelector('[data-testid="ti-edit-text-input"]')).toBeNull();
+    detach();
+  });
+
+  it('景点跳过 / 出行方式「其他」说明：点击后持久化到设备本地键', async () => {
+    const trip = buildReferenceTrip();
+    const nodes = buildLiveNodes(trip);
+    const spot = nodes.find((node) => node.kind === 'spot')!;
+    const segment = nodes.find((node) => node.kind === 'segment' && (node.modes?.length ?? 0) > 0)!;
+    const { container } = render(<Harness trip={trip} />);
+    const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+
+    fireEvent.click(
+      await waitFor(() => {
+        const hit = host.querySelector<HTMLButtonElement>(
+          `[data-live-node="${spot.key}"] [data-testid="record-button"]`,
+        );
+        expect(hit).not.toBeNull();
+        return hit!;
+      }),
+    );
+    fireEvent.click(
+      await waitFor(() => {
+        const hit = host.querySelector<HTMLButtonElement>('[data-testid="record-skip"]');
+        expect(hit).not.toBeNull();
+        return hit!;
+      }),
+    );
+    await waitFor(() => {
+      expect(host.querySelector(`[data-live-node="${spot.key}"] [data-testid="record-skipped"]`)).not.toBeNull();
+    });
+
+    fireEvent.click(
+      host.querySelector<HTMLButtonElement>(`[data-live-node="${segment.key}"] [data-testid="record-button"]`)!,
+    );
+    fireEvent.click(await waitFor(() => {
+      const chip = host.querySelector<HTMLButtonElement>('[data-testid="record-mode-其他"]');
+      expect(chip).not.toBeNull();
+      return chip!;
+    }));
+    const other = await waitFor(() => {
+      const input = host.querySelector<HTMLInputElement>('[data-testid="record-other"]');
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    fireEvent.change(other, { target: { value: '朋友来接' } });
+
+    const saved = JSON.parse(localStorage.getItem('tripatlas.live.plan-1') ?? '{}') as {
+      modes?: Record<string, string>;
+      skipped?: Record<string, boolean>;
+      others?: Record<string, string>;
+    };
+    expect(saved.skipped?.[spot.key]).toBe(true);
+    expect(saved.modes?.[segment.key]).toBe('其他');
+    expect(saved.others?.[segment.key]).toBe('朋友来接');
+  });
+});

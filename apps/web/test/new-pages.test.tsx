@@ -1,0 +1,226 @@
+/**
+ * 新增页面与对话框的行为测试：邀请接受、超管只读计划详情、账单票据。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { Expense } from '@tripatlas/shared/types';
+
+import { ApiError } from '../src/api/client';
+import { ReceiptDialog } from '../src/components/ReceiptDialog';
+import { acceptInvitation, adminPlanDetail, uploadReceipt } from '../src/data/repository';
+import { AdminPlanDetailPage } from '../src/pages/AdminPlanDetailPage';
+import { InviteAcceptPage } from '../src/pages/InviteAcceptPage';
+
+vi.mock('../src/data/repository', () => ({
+  acceptInvitation: vi.fn(),
+  adminPlanDetail: vi.fn(),
+  uploadReceipt: vi.fn(),
+}));
+
+describe('邀请接受页', () => {
+  beforeEach(() => {
+    vi.mocked(acceptInvitation).mockReset();
+  });
+
+  it('用户显式点击接受后入组并显示打开计划入口', async () => {
+    vi.mocked(acceptInvitation).mockResolvedValue({
+      id: 'mem_1',
+      user_id: 'user_1',
+      plan_id: 'plan_abc',
+      display_name: '同行成员',
+      role: 'participant',
+      contact: 'none',
+      joined_at: '2026-12-01T00:00:00.000Z',
+      status: 'active',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/invite/tok_123']}>
+        <Routes>
+          <Route path="/invite/:token" element={<InviteAcceptPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(acceptInvitation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('invite-accept'));
+
+    expect(await screen.findByTestId('invite-accepted')).toBeTruthy();
+    expect(acceptInvitation).toHaveBeenCalledWith('tok_123');
+    const link = screen.getByTestId('invite-open-plan');
+    expect(link.getAttribute('href')).toBe('/plans/plan_abc');
+  });
+
+  it('过期链接展示可理解的错误提示', async () => {
+    vi.mocked(acceptInvitation).mockRejectedValue(new ApiError(410, '邀请已过期', 'LINK_EXPIRED'));
+
+    render(
+      <MemoryRouter initialEntries={['/invite/tok_old']}>
+        <Routes>
+          <Route path="/invite/:token" element={<InviteAcceptPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByTestId('invite-accept'));
+
+    const error = await screen.findByTestId('invite-error');
+    expect(error.textContent).toContain('邀请链接已过期或已失效');
+  });
+});
+
+describe('超管只读计划详情页', () => {
+  it('展示计划字段与治理标记，不含写操作', async () => {
+    vi.mocked(adminPlanDetail).mockResolvedValue({
+      id: 'plan_1',
+      title: '西南环线',
+      origin: '成都',
+      destinations: ['昆明', '大理'],
+      start_date: '2026-12-01',
+      end_date: '2026-12-07',
+      owner_user_id: 'user_1',
+      owner_display_name: '管理员',
+      owner_email_masked: 'a***@example.com',
+      created_at: '2026-11-01T00:00:00.000Z',
+      updated_at: '2026-11-02T00:00:00.000Z',
+      member_count: 3,
+      itinerary_version_count: 2,
+      has_expenses: true,
+      status: 'active',
+      notes: '重点观察',
+      flags: [
+        {
+          flag: 'watch',
+          reason: '异常登录',
+          created_by: 'super_1',
+          created_at: '2026-11-03T00:00:00.000Z',
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/plans/plan_1']}>
+        <Routes>
+          <Route path="/admin/plans/:planId" element={<AdminPlanDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const detail = await screen.findByTestId('admin-plan-detail');
+    expect(detail.textContent).toContain('西南环线');
+    expect(detail.textContent).toContain('昆明、大理');
+    expect(detail.textContent).toContain('管理员');
+    expect(screen.getByText('异常登录')).toBeTruthy();
+    expect(screen.getByText('重点观察')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /保存|删除|编辑/ })).toBeNull();
+  });
+
+  it('加载失败展示错误并可重试', async () => {
+    vi.mocked(adminPlanDetail)
+      .mockRejectedValueOnce(new Error('网络异常'))
+      .mockResolvedValueOnce({
+        id: 'plan_1',
+        title: '重试成功',
+        origin: '',
+        destinations: [],
+        start_date: '',
+        end_date: '',
+        owner_user_id: 'user_1',
+        owner_display_name: '管理员',
+        owner_email_masked: '',
+        created_at: '2026-11-01T00:00:00.000Z',
+        updated_at: '2026-11-02T00:00:00.000Z',
+        member_count: 1,
+        itinerary_version_count: 0,
+        has_expenses: false,
+        status: 'active',
+        notes: null,
+        flags: [],
+      });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/plans/plan_1']}>
+        <Routes>
+          <Route path="/admin/plans/:planId" element={<AdminPlanDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const error = await screen.findByTestId('admin-plan-error');
+    expect(error.textContent).toContain('网络异常');
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('重试成功')).toBeTruthy();
+  });
+});
+
+describe('账单票据对话框', () => {
+  const expense = {
+    id: 'exp_1',
+    plan_id: 'plan_1',
+    occurred_on: '2026-12-01',
+    category: '餐饮',
+    payer_id: 'mem_1',
+    amount: 1000,
+    amount_cny: 1000,
+    split_mode: 'equal',
+    participants: ['mem_1'],
+    shares: {},
+    receipts: ['rcpt_old'],
+  } as unknown as Expense;
+
+  it('列出已有票据并上传新文件后刷新列表', async () => {
+    vi.mocked(uploadReceipt).mockResolvedValue([
+      {
+        id: 'rcpt_new',
+        expense_id: 'exp_1',
+        mime: 'image/png',
+        size_bytes: 4,
+        created_at: '2026-12-01T00:00:00.000Z',
+      },
+    ]);
+    const onUploaded = vi.fn();
+
+    render(
+      <ReceiptDialog
+        open
+        planId="plan_1"
+        expense={expense}
+        canUpload
+        onClose={() => undefined}
+        onUploaded={onUploaded}
+      />,
+    );
+
+    expect(screen.getByTestId('receipt-item-rcpt_old')).toBeTruthy();
+    const input = screen.getByTestId('receipt-file-input');
+    const file = new File(['data'], 'bill.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(screen.getByTestId('receipt-upload-submit'));
+
+    await waitFor(() => expect(screen.getByTestId('receipt-item-rcpt_new')).toBeTruthy());
+    expect(uploadReceipt).toHaveBeenCalledWith('plan_1', 'exp_1', [file]);
+    expect(onUploaded).toHaveBeenCalled();
+  });
+
+  it('拒绝超过单笔上限的文件选择', () => {
+    render(
+      <ReceiptDialog
+        open
+        planId="plan_1"
+        expense={expense}
+        canUpload
+        onClose={() => undefined}
+        onUploaded={() => undefined}
+      />,
+    );
+
+    const files = Array.from({ length: 3 }, (_, index) =>
+      new File(['x'], `bill-${index}.png`, { type: 'image/png' }),
+    );
+    fireEvent.change(screen.getByTestId('receipt-file-input'), { target: { files } });
+
+    expect(screen.getByTestId('receipt-error').textContent).toContain('最多 3 张');
+    expect((screen.getByTestId('receipt-upload-submit') as HTMLButtonElement).disabled).toBe(true);
+  });
+});

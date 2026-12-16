@@ -22,6 +22,19 @@
   - `npm run build --workspace=@tripatlas/shared` 通过（`runtimeScript.generated.ts` 生成与 `dist` 输出正常）
   - 根 `npm run lint` 通过
 
+### `apps/server` 与 `apps/web` 在线基线
+
+- 来源：`platform/apps/server` 与 `platform/apps/web`（标签 `v0.4.0`），先完整搬入现有在线实现作为迁移期基线，不改变业务行为
+- 适配：
+  - 改用本仓 `@tripatlas/shared` 工作区依赖，包名 `@tripatlas/server` / `@tripatlas/web`，版本 `0.4.0`
+  - 根 `npm install` 统一提升依赖；跳过 platform 自带 lockfile 与本地运行目录（`backups/`、`data/`、`.env*`）
+  - 无行为变化 lint 清理：未使用局部变量/参数、移除未注册的 `react-hooks/exhaustive-deps` 禁用注释、全角空格改 `\u3000` 转义、正则多余转义、`prefer-const`
+- 验证：
+  - `@tripatlas/server` 类型检查、构建通过；24 个测试文件 / 260 个用例全部通过
+  - `@tripatlas/web` 类型检查通过；72 个测试文件 / 400 个用例全部通过
+  - 根 `npm run lint`、`npm run check:hygiene` 通过
+  - 注：`web` 生产构建仍按原逻辑要求配置高德/腾讯地图凭证（测试模式跳过），本阶段未做生产包冒烟
+
 ## 待迁移（按顺序）
 
 1. `core`：从 platform `apps/server/src/modules` 抽用例、权限策略与事务端口（plans / itinerary / expenses / members / 结算优先；ai / drafts / edit / sync 最后）

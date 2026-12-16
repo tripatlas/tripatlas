@@ -1,0 +1,338 @@
+/**
+ * 成员域服务。
+ *
+ * 【超管不在成员列表里，平台级角色与计划级角色分表正交】成员列表**只**来自 `plan_members`；
+ * 超级管理员治理他人计划走 `/api/admin/*` 专用路由，**不会**被写进任何计划的成员列表。
+ *
+ * 【公开花名册】每次成员增删改都会重写 `plans.public_roster_json`
+ * —— 分享模块只读这一列，从而在数据访问层也保持与成员域的物理隔离。
+ */
+import { formatCents } from '@tripatlas/shared/money';
+
+import type { Database } from '../../db/driver/types.js';
+import { writeAudit } from '../../lib/audit.js';
+import { newShareToken, sha256 } from '../../lib/crypto.js';
+import { AppError } from '../../lib/errors.js';
+import { newId, nowIso } from '../../lib/ids.js';
+import { hasCapability, ROLE_RANK, type PlanRole } from '../../lib/capabilities.js';
+import type { Logger } from '../../logger.js';
+import type { ExpenseRepository } from '../expenses/repository.js';
+import { getMemberBalance } from '../expenses/service.js';
+import type { PlanRepository } from '../plans/repository.js';
+import { InvitationRepository, MemberRepository, type MemberRow } from './repository.js';
+
+/** 成员域服务依赖。 */
+export interface MemberServiceDeps {
+  /** 数据库句柄。 */
+  db: Database;
+  /** 成员仓储。 */
+  members: MemberRepository;
+  /** 邀请仓储。 */
+  invitations: InvitationRepository;
+  /** 计划仓储（维护公开花名册）。 */
+  plans: PlanRepository;
+  /** 账单仓储（移除成员前复算未结清余额）。 */
+  expenses: ExpenseRepository;
+  /** 日志器。 */
+  logger: Logger;
+}
+
+/** 成员视图。 */
+export interface MemberView {
+  id: string;
+  plan_id: string;
+  display_name: string;
+  role: PlanRole;
+  avatar: string | null;
+  contact: 'phone' | 'email' | 'none';
+  contact_value: string | null;
+  joined_at: string;
+  status: string;
+  seq: number;
+  /** 当前请求者是否是本人（用于前端高亮）。 */
+  is_me: boolean;
+}
+
+/** 创建邀请的入参。 */
+export interface CreateInvitationInput {
+  role: 'admin' | 'participant';
+  expires_in?: number;
+  max_uses?: number;
+  client_mutation_id?: string;
+}
+
+/** 创建邀请的结果。 */
+export interface CreatedInvitation {
+  id: string;
+  /** 明文 token —— 仅返回一次。 */
+  token: string;
+  url: string;
+  expires_at: string;
+}
+
+/** 行 → 视图。 */
+function toView(row: MemberRow, selfMemberId: string | null, canSeeContact: boolean): MemberView {
+  return {
+    id: row.member_id,
+    plan_id: row.plan_id,
+    display_name: row.display_name,
+    role: row.role,
+    avatar: row.avatar_url,
+    contact: row.contact_type,
+    contact_value: canSeeContact ? row.contact_value : null,
+    joined_at: row.joined_at,
+    status: row.status,
+    seq: row.seq,
+    is_me: row.member_id === selfMemberId,
+  };
+}
+
+/** 重写公开花名册冗余列。 */
+async function refreshPublicRoster(deps: MemberServiceDeps, planId: string): Promise<void> {
+  const rows = await deps.members.listByPlan(planId);
+  await deps.plans.updatePublicRoster(planId, rows.map((row) => row.display_name));
+}
+
+/**
+ * 列出成员—— participant 只见昵称与自己的角色。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param role 当前角色。
+ * @param selfMemberId 当前成员 id。
+ */
+export async function listMembers(
+  deps: MemberServiceDeps,
+  planId: string,
+  role: PlanRole,
+  selfMemberId: string,
+): Promise<MemberView[]> {
+  const rows = await deps.members.listByPlan(planId);
+  const canSeeContact = role === 'owner';
+  return rows.map((row) => toView(row, selfMemberId, canSeeContact));
+}
+
+/**
+ * 创建邀请。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param actorMemberId 创建者成员 id。
+ * @param input 入参。
+ */
+export async function createInvitation(
+  deps: MemberServiceDeps,
+  planId: string,
+  actorMemberId: string,
+  input: CreateInvitationInput,
+): Promise<CreatedInvitation> {
+  const token = newShareToken();
+  const id = newId('inv');
+  const createdAt = nowIso();
+  const expiresAt = new Date(Date.now() + (input.expires_in ?? 86_400) * 1000).toISOString();
+  const maxUses = input.max_uses ?? 10;
+
+  await deps.invitations.create({
+    id,
+    planId,
+    role: input.role,
+    tokenHash: sha256(token),
+    createdBy: actorMemberId,
+    expiresAt,
+    maxUses,
+    createdAt,
+  });
+
+  return { id, token, url: `/invite/${token}`, expires_at: expiresAt };
+}
+
+/**
+ * 接受邀请。
+ *
+ * @param deps 依赖。
+ * @param token 明文 token。
+ * @param userId 当前用户。
+ * @param displayName 加入时展示的昵称。
+ */
+export async function acceptInvitation(
+  deps: MemberServiceDeps,
+  token: string,
+  userId: string,
+  displayName: string,
+): Promise<MemberView> {
+  const invitation = await deps.invitations.findByTokenHash(sha256(token));
+  if (!invitation) throw AppError.notFound('邀请链接不存在或已失效');
+  if (new Date(invitation.expires_at).getTime() <= Date.now()) {
+    throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接已过期');
+  }
+  if (invitation.use_count >= invitation.max_uses) {
+    throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
+  }
+
+  const existing = await deps.members.findByPlanAndUser(invitation.plan_id, userId);
+  if (existing) {
+    throw AppError.conflict({ reason: 'already_member' }, '你已经是该旅行的成员');
+  }
+
+  const memberId = newId('mem');
+  const joinedAt = nowIso();
+  const seq = await deps.members.nextSeq(invitation.plan_id);
+
+  await deps.db.transaction(async (tx) => {
+    await deps.members.create({
+      planId: invitation.plan_id,
+      memberId,
+      userId,
+      role: invitation.role as 'admin' | 'participant',
+      displayName,
+      contactType: 'none',
+      contactValue: null,
+      joinedAt,
+      seq,
+    });
+    await deps.invitations.incrementUse(invitation.id);
+    await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [joinedAt, invitation.plan_id]);
+  });
+
+  await refreshPublicRoster(deps, invitation.plan_id);
+  const row = await deps.members.findByPlanAndMember(invitation.plan_id, memberId);
+  if (!row) throw AppError.notFound('成员创建失败');
+  return toView(row, memberId, false);
+}
+
+/**
+ * 修改成员角色。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param role 当前角色。
+ * @param memberId 目标成员 id。
+ * @param newRole 新角色。
+ * @param actor 审计上下文。
+ */
+export async function updateMemberRole(
+  deps: MemberServiceDeps,
+  planId: string,
+  role: PlanRole,
+  memberId: string,
+  newRole: 'admin' | 'participant',
+  actor: { userId: string; platformRole: string; ip: string; userAgent: string | null; requestId: string | null },
+): Promise<MemberView> {
+  if (!hasCapability(role, 'member:manage')) {
+    throw AppError.forbidden({ capability: 'member:manage', actual_role: role }, '当前角色不可管理成员');
+  }
+  const target = await deps.members.findByPlanAndMember(planId, memberId);
+  if (!target) throw AppError.notFound('成员不存在');
+  if (target.role === 'owner') {
+    throw AppError.forbidden({ reason: 'cannot_change_owner' }, 'owner 的角色不可被直接修改');
+  }
+  if (ROLE_RANK[role] <= ROLE_RANK[target.role] && role !== 'owner') {
+    throw AppError.forbidden({ reason: 'role_not_higher' }, '不能修改角色不低于自己的成员');
+  }
+
+  const before = { role: target.role };
+  await deps.db.transaction(async (tx) => {
+    await deps.members.updateRole(planId, memberId, newRole);
+    await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [nowIso(), planId]);
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'plan.member.role_change',
+      targetType: 'member',
+      targetId: memberId,
+      result: 'success',
+      beforeSnapshot: before,
+      afterSnapshot: { role: newRole },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+  });
+
+  const updated = await deps.members.findByPlanAndMember(planId, memberId);
+  if (!updated) throw AppError.notFound('成员不存在');
+  return toView(updated, null, role === 'owner');
+}
+
+/**
+ * 移除成员。
+ *
+ * 目标成员有未结清余额时必须带 `confirm`（`?confirm=true`）二次确认；
+ * 未确认直接抛 409 `MEMBER_UNSETTLED_BALANCE`，不改变成员状态。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param role 当前角色。
+ * @param memberId 目标成员 id。
+ * @param actor 审计上下文。
+ * @param confirm 是否已二次确认未结清余额仍要移除。
+ */
+export async function removeMember(
+  deps: MemberServiceDeps,
+  planId: string,
+  role: PlanRole,
+  memberId: string,
+  actor: { userId: string; platformRole: string; ip: string; userAgent: string | null; requestId: string | null },
+  confirm = false,
+): Promise<void> {
+  if (!hasCapability(role, 'member:manage')) {
+    throw AppError.forbidden({ capability: 'member:manage', actual_role: role }, '当前角色不可移除成员');
+  }
+  const target = await deps.members.findByPlanAndMember(planId, memberId);
+  if (!target) return; // 幂等
+  if (target.role === 'owner') {
+    throw AppError.forbidden({ reason: 'cannot_remove_owner' }, 'owner 不可被移除');
+  }
+  if (ROLE_RANK[role] <= ROLE_RANK[target.role] && role !== 'owner') {
+    throw AppError.forbidden({ reason: 'role_not_higher' }, '不能移除角色不低于自己的成员');
+  }
+
+  const activeTarget = target.status === 'active';
+  const balance = activeTarget ? await getMemberBalance(deps, planId, memberId) : null;
+  const unsettled = balance !== null && balance.net !== 0;
+  if (unsettled && !confirm) {
+    const amountText = balance.to_pay > 0 ? `应付 ${formatCents(balance.to_pay)}` : `应收 ${formatCents(balance.to_receive)}`;
+    throw new AppError(
+      409,
+      'MEMBER_UNSETTLED_BALANCE',
+      {
+        member_id: memberId,
+        display_name: target.display_name,
+        net: balance.net,
+        to_pay: balance.to_pay,
+        to_receive: balance.to_receive,
+      },
+      `成员「${target.display_name}」尚有未结清余额（${amountText}），移除后账目仍保留，请二次确认`,
+    );
+  }
+
+  const beforeSnapshot = unsettled && balance
+    ? {
+        role: target.role,
+        display_name: target.display_name,
+        balance: { net: balance.net, to_pay: balance.to_pay, to_receive: balance.to_receive },
+      }
+    : { role: target.role, display_name: target.display_name };
+
+  await deps.db.transaction(async (tx) => {
+    await deps.members.markLeft(planId, memberId);
+    await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [nowIso(), planId]);
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'plan.member.remove',
+      targetType: 'member',
+      targetId: memberId,
+      result: 'success',
+      beforeSnapshot,
+      afterSnapshot: { status: 'left' },
+      reason: unsettled ? '成员尚有未结清余额，已二次确认移除' : null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+  });
+
+  await refreshPublicRoster(deps, planId);
+}

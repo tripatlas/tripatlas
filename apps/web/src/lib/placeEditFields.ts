@@ -1,0 +1,260 @@
+/**
+ * 地点详情栏的**字段描述器**（属性级编辑的数据侧）。
+ * ---------------------------------------------------------------
+ * 【为什么字段清单不写在 `.tsx` 里】QA 的同源渲染反证检查
+ * （`test/qa-web/qa-same-source-render.test.tsx`）规定：**渲染层**（`src/components/**`
+ * 与 `src/pages/**` 的 `.tsx`）不得直接引用行程正文字段（`score` / `verdict` /
+ * `evidence` / `duration` …）—— 那些字段的呈现权属于共享包渲染器，
+ * React 侧一旦直接读写它们，就有"另画一套"的滑坡。
+ *
+ * 所以这里把「口碑/属性字段 → 表单项」的映射放在**不产出 JSX 的 `.ts`** 里：
+ * - `.tsx` 只拿到 `{ key, label, testId, value }` 这类**表单描述**，本身不认识行程字段；
+ * - 提交时的「文本 → patch」解析（去空白、坐标解析、无变化判定）也在这里，
+ * 与 `@tripatlas/shared/edit` 的校验口径放在一起，便于单测。
+ *
+ * 本模块只做**表单 ↔ patch** 的翻译，不写 `TripData`（红线：写入只经共享包纯函数）。
+ */
+
+import {
+  PLACE_TYPE_LABELS,
+  PLACE_TYPES,
+  VERDICTS,
+} from '@tripatlas/shared/constants';
+import type { Place, PlaceRating } from '@tripatlas/shared/types';
+import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/shared/edit';
+
+/** 属性文本字段的 key。 */
+export type PlaceAttrFieldKey = 'name' | 'lat' | 'lng' | 'address' | 'open_note';
+
+/** 口碑文本字段的 key。 */
+export type PlaceRatingFieldKey = 'score' | 'duration' | 'platform' | 'ticket' | 'evidence';
+
+/** 一个文本表单项的描述（`.tsx` 只按它渲染，不认识底层字段）。 */
+export interface EditTextField {
+  /** 字段标识（提交时回传给解析函数）。 */
+  key: PlaceAttrFieldKey | PlaceRatingFieldKey;
+  /** 中文标签。 */
+  label: string;
+  /** `data-testid`（测试定位用）。 */
+  testId: string;
+  /** 当前值的文本形式（`undefined` 字段 → 空串）。 */
+  value: string;
+  /** 占位提示。 */
+  placeholder?: string;
+}
+
+/** 一个下拉表单项的描述。 */
+export interface EditSelectField {
+  /** 字段标识。 */
+  key: 'type' | 'verdict';
+  /** 中文标签。 */
+  label: string;
+  /** `data-testid`。 */
+  testId: string;
+  /** 当前值（`verdict` 未判断时为 `''`）。 */
+  value: string;
+  /** 可选项。 */
+  options: Array<{ value: string; label: string }>;
+}
+
+/** 数字字段的解析结果：`undefined` = 删除该字段，`null` = 输入非法（不提交）。 */
+export type ParsedNumber = number | undefined | null;
+
+/**
+ * 把数字文本解析成可提交的值。
+ *
+ * @param text 用户输入
+ * @returns 数字 / `undefined`（空串 = 删除该字段）/ `null`（非法输入）
+ */
+export function parseNumberField(text: string): ParsedNumber {
+  const trimmed = text.trim();
+  if (trimmed === '') return undefined;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * 地点属性的文本表单项。
+ *
+ * @param place 地点
+ * @returns 表单项（名称 / 纬度 / 经度 / 地址 / 开放说明）
+ */
+export function placeAttrTextFields(place: Place): EditTextField[] {
+  return [
+    { key: 'name', label: '名称', testId: 'place-attr-name', value: place.name },
+    {
+      key: 'lat',
+      label: '纬度',
+      testId: 'place-attr-lat',
+      value: place.lat === undefined ? '' : String(place.lat),
+      placeholder: '如 25.6065',
+    },
+    {
+      key: 'lng',
+      label: '经度',
+      testId: 'place-attr-lng',
+      value: place.lng === undefined ? '' : String(place.lng),
+      placeholder: '如 100.2676',
+    },
+    { key: 'address', label: '地址', testId: 'place-attr-address', value: place.address ?? '' },
+    {
+      key: 'open_note',
+      label: '开放说明',
+      testId: 'place-attr-open-note',
+      value: place.open_note ?? '',
+      placeholder: '如 8:00–18:30',
+    },
+  ];
+}
+
+/**
+ * 口碑的文本表单项。
+ *
+ * @param rating 口碑条目（可缺省）
+ * @returns 表单项（评分 / 时长 / 平台 / 门票 / 依据）
+ */
+export function placeRatingTextFields(rating?: PlaceRating): EditTextField[] {
+  return [
+    {
+      key: 'score',
+      label: '评分区间',
+      testId: 'place-rating-score',
+      value: rating?.score ?? '',
+      placeholder: '如 4.5–5.0',
+    },
+    { key: 'duration', label: '建议时长', testId: 'place-rating-duration', value: rating?.duration ?? '' },
+    { key: 'platform', label: '平台与点评量', testId: 'place-rating-platform', value: rating?.platform ?? '' },
+    { key: 'ticket', label: '门票', testId: 'place-rating-ticket', value: rating?.ticket ?? '' },
+    { key: 'evidence', label: '口碑依据', testId: 'place-rating-evidence', value: rating?.evidence ?? '' },
+  ];
+}
+
+/**
+ * 地点类型下拉项。
+ *
+ * @returns 6 种地点类型（中文标签）
+ */
+export function placeTypeOptions(): Array<{ value: string; label: string }> {
+  return PLACE_TYPES.map((type) => ({ value: type, label: PLACE_TYPE_LABELS[type] }));
+}
+
+/**
+ * 取舍下拉项（三值 + 「未判断」）。
+ *
+ * @returns 选项（`''` = 删除该字段）
+ */
+export function verdictOptions(): Array<{ value: string; label: string }> {
+  return [{ value: '', label: '未判断' }, ...VERDICTS.map((verdict) => ({ value: verdict, label: verdict }))];
+}
+
+/**
+ * 地点类型下拉的当前值描述。
+ *
+ * @param place 地点
+ * @returns 下拉表单项
+ */
+export function placeTypeField(place: Place): EditSelectField {
+  return {
+    key: 'type',
+    label: '类型',
+    testId: 'place-attr-type',
+    value: place.type,
+    options: placeTypeOptions(),
+  };
+}
+
+/**
+ * 取舍下拉的当前值描述。
+ *
+ * @param rating 口碑条目（可缺省）
+ * @returns 下拉表单项
+ */
+export function ratingVerdictField(rating?: PlaceRating): EditSelectField {
+  return {
+    key: 'verdict',
+    label: '取舍',
+    testId: 'place-rating-verdict',
+    value: rating?.verdict ?? '',
+    options: verdictOptions(),
+  };
+}
+
+/**
+ * 把「属性表单项的一次提交」翻译成 `PlaceAttrsPatch`。
+ *
+ * @param key 字段
+ * @param text 用户输入的文本
+ * @param place 当前地点（用于判断"其实没变"）
+ * @returns 要提交的 patch；无变化 / 非法输入 / 名称为空时返回 `null`（不提交）
+ */
+export function toAttrsPatch(key: string, text: string, place: Place): PlaceAttrsPatch | null {
+  switch (key) {
+    case 'name': {
+      const name = text.trim();
+      if (name === '' || name === place.name) return null;
+      return { name };
+    }
+    case 'lat': {
+      const lat = parseNumberField(text);
+      if (lat === null) return null;
+      if (lat === place.lat) return null;
+      return { lat };
+    }
+    case 'lng': {
+      const lng = parseNumberField(text);
+      if (lng === null) return null;
+      if (lng === place.lng) return null;
+      return { lng };
+    }
+    case 'address': {
+      const address = text.trim() === '' ? undefined : text;
+      if (address === place.address) return null;
+      return { address };
+    }
+    case 'open_note': {
+      const openNote = text.trim() === '' ? undefined : text;
+      if (openNote === place.open_note) return null;
+      return { open_note: openNote };
+    }
+    case 'type': {
+      if (text === '' || text === place.type) return null;
+      return { type: text as Place['type'] };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * 把「口碑表单项的一次提交」翻译成 `RatingPatch`。
+ *
+ * @param key 字段
+ * @param text 用户输入的文本
+ * @param rating 当前口碑（可缺省）
+ * @returns 要提交的 patch；无变化时返回 `null`
+ */
+export function toRatingPatch(key: string, text: string, rating?: PlaceRating): RatingPatch | null {
+  if (key === 'verdict') {
+    const current = rating?.verdict ?? '';
+    if (text === current) return null;
+    return { verdict: text === '' ? undefined : (text as NonNullable<PlaceRating['verdict']>) };
+  }
+
+  const trimmed = text.trim();
+  const next = trimmed === '' ? undefined : text;
+
+  switch (key) {
+    case 'score':
+      return next === rating?.score ? null : { score: next };
+    case 'duration':
+      return next === rating?.duration ? null : { duration: next };
+    case 'platform':
+      return next === rating?.platform ? null : { platform: next };
+    case 'ticket':
+      return next === rating?.ticket ? null : { ticket: next };
+    case 'evidence':
+      return next === rating?.evidence ? null : { evidence: next };
+    default:
+      return null;
+  }
+}
