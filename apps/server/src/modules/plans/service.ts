@@ -4,9 +4,11 @@
  * 【乐观锁】`plans.revision` 不匹配 → 409 CONFLICT 并返回服务端最新值，供前端做字段级合并。
  * 【能力判定】全部走 `lib/capabilities.ts` 的 15 条能力矩阵，服务端强制。
  */
+import { validateBudgetRange, validatePlanDateRange } from '@tripatlas/core';
 import { estimateBudgetYuan } from '@tripatlas/shared/budget';
 
 import type { Database } from '../../db/driver/types.js';
+import { runCore } from '../../lib/coreErrors.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import { hasCapability, type PlanRole } from '../../lib/capabilities.js';
@@ -233,6 +235,7 @@ export async function createPlan(
     avoid?: string[];
   },
 ): Promise<PlanView> {
+  runCore(() => validatePlanDateRange(input.start_date, input.end_date));
   const planId = newId('plan');
   const memberId = newId('mem');
   const createdAt = nowIso();
@@ -316,6 +319,21 @@ export async function updatePlan(
   const row = await deps.plans.findById(planId);
   if (!row) throw AppError.notFound('计划不存在');
   if (row.deleted_at) throw new AppError(410, 'PLAN_DELETED', { plan_id: planId }, '该旅行在回收站中');
+
+  runCore(() => {
+    validatePlanDateRange(
+      patch['start_date'] !== undefined ? (patch['start_date'] as string | null) : row.start_date,
+      patch['end_date'] !== undefined ? (patch['end_date'] as string | null) : row.end_date,
+    );
+    validateBudgetRange(
+      patch['budget_low_cents'] !== undefined
+        ? (patch['budget_low_cents'] as number | null)
+        : row.budget_low_cents,
+      patch['budget_high_cents'] !== undefined
+        ? (patch['budget_high_cents'] as number | null)
+        : row.budget_high_cents,
+    );
+  });
 
   const ok = await deps.plans.update(planId, patch, revision);
   if (!ok) {

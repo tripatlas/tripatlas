@@ -15,6 +15,7 @@
  * - 读取（GET）→ `200` + `status: 'expired'` / `expired: true`；
  * - 写入（adopt / reject）→ `410 DRAFT_EXPIRED`「草稿已过期（保留 30 天）」。
  */
+import { prepareTripPayload } from '@tripatlas/core';
 import { diffTrips, type TripDiff } from '@tripatlas/shared/edit';
 
 import { AppError } from '../../lib/errors.js';
@@ -23,8 +24,6 @@ import { findIdempotentResult, recordIdempotentResult } from '../../lib/idempote
 import { writeAudit } from '../../lib/audit.js';
 import {
   createVersion,
-  normalizeTripPayloadCrs,
-  sanitizeTripPayload,
   toVersionSummary,
   type ItineraryServiceDeps,
   type ItineraryVersionSummary,
@@ -297,12 +296,12 @@ export async function createDraft(
   actor: DraftActor,
   input: DraftCreateInput,
 ): Promise<DraftCreated> {
-  // 1) 载荷口径与落版本完全一致（R-2 / R-3）：记账域字段剥离，其余未知字段拒绝。
-  const sanitized = sanitizeTripPayload(input.payload);
-  if (sanitized.unknownFields.length > 0) {
+  // 1) 载荷口径与落版本完全一致：复用共享核心的净化与 CRS 归一化规则（草稿不升级契约）。
+  const prepared = prepareTripPayload(input.payload, { upgrade: false, derivePhases: false });
+  if (prepared.unknownFields.length > 0) {
     throw AppError.validation(
-      { unknown_fields: sanitized.unknownFields },
-      `草稿载荷包含未知字段：${sanitized.unknownFields.join(', ')}`,
+      { unknown_fields: prepared.unknownFields },
+      `草稿载荷包含未知字段：${prepared.unknownFields.join(', ')}`,
     );
   }
 
@@ -312,10 +311,8 @@ export async function createDraft(
   if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
 
   const issues: DraftIssue[] = [...(input.issues ?? [])];
-  if (sanitized.ledgerFields.length > 0) issues.push(ledgerIssue(sanitized.ledgerFields));
-
-  // 入口一次 CRS 归一化：显式 WGS-84 的坐标转成 GCJ-02，其余原样（不按范围猜测）。
-  const payload = normalizeTripPayloadCrs(sanitized.payload);
+  if (prepared.ledgerFields.length > 0) issues.push(ledgerIssue(prepared.ledgerFields));
+  const payload = prepared.payload;
 
   const draftId = newId('draft');
   const createdAt = nowIso();

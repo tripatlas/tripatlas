@@ -4,7 +4,7 @@
 
 ## Web 在线 UI 收口
 
-- [ ] 将剩余在线页面迁入 `packages/ui/src/online` 并改为只调用注入服务：
+- [x] 将剩余在线页面迁入 `packages/ui/src/online` 并改为只调用注入服务：
   - [x] `SharePage`（公开分享只读页、分享密码与 `ApiError` 适配）
   - [x] `ImportPage`
   - [x] `DraftReviewPage`
@@ -25,10 +25,10 @@
 
 ## 服务端与共享核心
 
-- [ ] 将 `apps/server` 其余业务模块改为调用共享核心用例与校验：`plans`、`members`、`itinerary`、`expenses`、`drafts`、`templates`、`ai`；路由只保留请求解析、鉴权上下文与响应映射。
+- [ ] 将 `apps/server` 其余业务模块改为调用共享核心用例与校验：`plans`、`members`、`itinerary`、`expenses`、`drafts`、`templates`、`ai`；路由只保留请求解析、鉴权上下文与响应映射。已完成：服务端依赖 `@tripatlas/core`（构建为 `dist`），计划日期/预算校验、成员称呼校验、行程与草稿载荷入口规则、账单基础字段校验接入核心；`templates` 服务端当前无独立模块，`ai` 模块与各模块完整用例/仓储适配仍待继续。
 - [ ] 保留并回归服务端在线专属能力：认证、RBAC 执行、审计、幂等、公开分享、平台管理、MCP、平台 AI 配额与同步；服务端始终重新执行权限与校验。
 - [ ] 清理服务端重复的业务实现与已迁出的规则副本，保证本地核心与服务端使用同一套规则；当前已复用共享规则的范围为记账校验与分摊、行程字段净化与 CRS 归一化、计划预算估算。
-- [ ] 为服务端补充 `.env.example` 与部署文档，新增 Dockerfile、Compose 以及 PostgreSQL/SQLite 集成测试（仓库当前没有 Docker 相关文件）。
+- [x] 为服务端补充 `.env.example` 与部署文档，新增 `Dockerfile`、`docker-compose.yml`、`.dockerignore`、`docker/` 启动/备份脚本，以及 `apps/server/test/db-integration.test.ts` 的 SQLite / PostgreSQL 集成测试（PostgreSQL 需设置 `TEST_DATABASE_URL`）。
 
 ## Android 本地端与发布
 

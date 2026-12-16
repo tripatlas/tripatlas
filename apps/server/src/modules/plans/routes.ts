@@ -11,6 +11,7 @@
  * | POST | `/api/plans/:planId/restore` | plan:delete | 是 |
  * | POST | `/api/plans/:planId/transfer-ownership` | plan:transfer | revision |
  */
+import { validateBudgetRange, validatePlanDateRange } from '@tripatlas/core';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
@@ -29,29 +30,55 @@ import {
   type PlanServiceDeps,
 } from './service.js';
 
+/** 计划表单基础字段（共享核心校验在 refine 中追加）。 */
+const planFormBase = z.object({
+  name: z.string().trim().min(1, '计划名不能为空').max(120),
+  subtitle: z.string().trim().max(200).nullish(),
+  origin: z.string().trim().max(120).nullish(),
+  destinations: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+  headcount: z.number().int().min(1).max(100).nullish(),
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
+  days: z.number().int().min(1).max(365).nullish(),
+  notes: z.string().max(4000).nullish(),
+  special_needs: z.string().max(2000).nullish(),
+  preferences: z.record(z.unknown()).optional(),
+  must_visit: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+  avoid: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
+  budget_low_cents: z.number().int().min(0).nullish(),
+  budget_high_cents: z.number().int().min(0).nullish(),
+});
+
+/** 用共享核心规则追加日期区间与预算区间校验。 */
+function refinePlanRules(
+  value: {
+    start_date?: string | null;
+    end_date?: string | null;
+    budget_low_cents?: number | null;
+    budget_high_cents?: number | null;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  try {
+    validatePlanDateRange(value.start_date, value.end_date);
+    validateBudgetRange(value.budget_low_cents, value.budget_high_cents);
+  } catch (error) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: error instanceof Error ? error.message : '计划字段校验失败',
+    });
+  }
+}
+
 /** 计划表单 schema。 */
-const planFormSchema = z
-  .object({
-    name: z.string().trim().min(1, '计划名不能为空').max(120),
-    subtitle: z.string().trim().max(200).nullish(),
-    origin: z.string().trim().max(120).nullish(),
-    destinations: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
-    headcount: z.number().int().min(1).max(100).nullish(),
-    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
-    end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD').nullish(),
-    days: z.number().int().min(1).max(365).nullish(),
-    notes: z.string().max(4000).nullish(),
-    special_needs: z.string().max(2000).nullish(),
-    preferences: z.record(z.unknown()).optional(),
-    must_visit: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
-    avoid: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
-    budget_low_cents: z.number().int().min(0).nullish(),
-    budget_high_cents: z.number().int().min(0).nullish(),
-  })
-  .strict();
+const planFormSchema = planFormBase.strict().superRefine(refinePlanRules);
 
 /** 更新计划 schema：字段全可选 + 乐观锁 revision。 */
-const planPatchSchema = planFormSchema.partial().extend({ revision: z.number().int().min(0).optional() }).strict();
+const planPatchSchema = planFormBase
+  .partial()
+  .extend({ revision: z.number().int().min(0).optional() })
+  .strict()
+  .superRefine(refinePlanRules);
 
 /** 转移所有权 schema。 */
 const transferSchema = z

@@ -38,15 +38,31 @@ export type {
 } from './ports/workspace.js';
 export { createProbeService, type ProbeService, type ProbeServiceDeps } from './services/probe.js';
 export { createWorkspaceApp, type WorkspaceApp, type WorkspaceAppDeps } from './services/workspaceApp.js';
-export type { PlanService } from './services/planService.js';
+export { normalizePlanForm, type PlanService } from './services/planService.js';
+export {
+  isValidDateString,
+  optionalTrimmed,
+  planDaysFromDates,
+  requireNonEmpty,
+  requireNonNegativeNumber,
+  requireSafeInteger,
+  validateBudgetRange,
+  validatePlanDateRange,
+} from './services/validation.js';
+export {
+  prepareTripPayload,
+  type PrepareTripPayloadOptions,
+  type PreparedTripPayload,
+} from './services/itineraryRules.js';
 export type { MemberService, AddMemberInput, UpdateMemberInput } from './services/memberService.js';
 export type { ItineraryService } from './services/itineraryService.js';
-export type {
-  ExpenseService,
-  ExpenseQuery,
-  ExpenseSettlementView,
-  ExpenseSummaryView,
-  ExpenseSummaryGroup,
+export {
+  validateExpenseBaseFields,
+  type ExpenseService,
+  type ExpenseQuery,
+  type ExpenseSettlementView,
+  type ExpenseSummaryView,
+  type ExpenseSummaryGroup,
 } from './services/expenseService.js';
 export type { DraftService } from './services/draftService.js';
 export type { AttachmentService } from './services/attachmentService.js';

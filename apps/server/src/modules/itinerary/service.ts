@@ -4,14 +4,8 @@
  * 【行程域 ≠ 记账域】导入只覆盖行程域；账单永不被导入影响（上传 HTML 与 App 数据的双向同步（谁是真源））。
  * 【幂等】 接受 `client_mutation_id`，重复提交返回首次结果。
  */
+import { prepareTripPayload } from '@tripatlas/core';
 import { CONTRACT_VERSION, RENDERER_VERSION, upgradeTripData } from '@tripatlas/shared';
-import {
-  LEDGER_DOMAIN_FIELDS,
-  normalizeTripPayloadCrs,
-  sanitizeTripPayload,
-  type TripPayloadSanitization,
-} from '@tripatlas/shared/itinerary';
-import { derivePhasesForTrip } from '@tripatlas/shared/parser';
 import type { Phase, TripData } from '@tripatlas/shared';
 
 import type { Database } from '../../db/driver/types.js';
@@ -67,7 +61,12 @@ export interface ItineraryView {
   phases: Phase[];
 }
 
-export { LEDGER_DOMAIN_FIELDS, normalizeTripPayloadCrs, sanitizeTripPayload, type TripPayloadSanitization };
+export {
+  LEDGER_DOMAIN_FIELDS,
+  normalizeTripPayloadCrs,
+  sanitizeTripPayload,
+  type TripPayloadSanitization,
+} from '@tripatlas/shared/itinerary';
 
 /**
  * 行程版本行 → 摘要（**对外复用**：草稿域采纳后返回的「新版本摘要」用它，
@@ -164,20 +163,17 @@ export async function createVersion(
     client_mutation_id?: string;
   },
 ): Promise<ItineraryVersionView> {
-  // 未知字段里若混入了记账域字段 → 剥离并记录；其余未知字段 → 严格拒绝（R-3）。
-  const { payload: sanitized, ledgerFields, unknownFields: fatalFields } = sanitizeTripPayload(input.payload);
+  // 共享核心入口规则：净化未知/记账域字段 → CRS 归一化 → 升级契约 → 推导阶段。
+  const { payload, phases, ledgerFields, unknownFields: fatalFields } = prepareTripPayload(
+    input.payload,
+    { upgrade: true },
+  );
   if (fatalFields.length > 0) {
     throw AppError.validation(
       { unknown_fields: fatalFields },
       `导入载荷包含未知字段：${fatalFields.join(', ')}`,
     );
   }
-
-  // 入口一次 CRS 归一化：显式 WGS-84 的坐标转成 GCJ-02，其余原样（不按范围猜测）；
-  // 同步升级到当前数据契约（补预算项 id、对齐版本号）。
-  const payload = upgradeTripData(normalizeTripPayloadCrs(sanitized));
-  const data = payload as unknown as TripData;
-  const phases = safeDerivePhases(data);
   const fingerprint = `sha256:${sha256(canonicalJson(payload))}`;
 
   const reportInput =
@@ -298,11 +294,4 @@ export async function setPhases(
   return phases;
 }
 
-/** 安全推导阶段（数据不完整时降级为空数组，不让导入整体失败）。 */
-function safeDerivePhases(data: TripData): Phase[] {
-  try {
-    return derivePhasesForTrip(data);
-  } catch {
-    return [];
-  }
-}
+

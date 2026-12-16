@@ -3,7 +3,13 @@ import { AppError } from '../errors.js';
 import type { MemberView, Plan, PlanForm, PlanSummary, WorkspaceDeps } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
-import { isValidDateString, optionalTrimmed, requireNonEmpty, requireSafeInteger } from './validation.js';
+import {
+  optionalTrimmed,
+  requireNonEmpty,
+  requireSafeInteger,
+  validateBudgetRange,
+  validatePlanDateRange,
+} from './validation.js';
 
 export interface PlanService {
   list(includeDeleted?: boolean): Promise<PlanSummary[]>;
@@ -22,7 +28,7 @@ export interface PlanServiceDeps {
   readonly ownerDisplayName: string;
 }
 
-function normalizeForm(form: PlanForm): PlanForm {
+export function normalizePlanForm(form: PlanForm): PlanForm {
   const title = requireNonEmpty(form.title, '计划名称不能为空');
   if (title.length > 120) throw new AppError('VALIDATION', '计划名称不能超过 120 字');
   const travelers = requireSafeInteger(form.travelers ?? 1, '出行人数必须为正整数', { min: 1 });
@@ -32,21 +38,11 @@ function normalizeForm(form: PlanForm): PlanForm {
     : [];
   const dateFrom = optionalTrimmed(form.date_from);
   const dateTo = optionalTrimmed(form.date_to);
-  if (dateFrom && !isValidDateString(dateFrom)) throw new AppError('VALIDATION', '出发日期格式应为 YYYY-MM-DD');
-  if (dateTo && !isValidDateString(dateTo)) throw new AppError('VALIDATION', '结束日期格式应为 YYYY-MM-DD');
-  if (dateFrom && dateTo && dateTo < dateFrom) throw new AppError('VALIDATION', '结束日期不能早于出发日期');
+  validatePlanDateRange(dateFrom, dateTo);
 
   const budgetMin = form.budget_min;
   const budgetMax = form.budget_max;
-  if (budgetMin !== undefined && (!Number.isSafeInteger(budgetMin) || budgetMin < 0)) {
-    throw new AppError('VALIDATION', '预算下限必须为非负整数（元）');
-  }
-  if (budgetMax !== undefined && (!Number.isSafeInteger(budgetMax) || budgetMax < 0)) {
-    throw new AppError('VALIDATION', '预算上限必须为非负整数（元）');
-  }
-  if (budgetMin !== undefined && budgetMax !== undefined && budgetMax < budgetMin) {
-    throw new AppError('VALIDATION', '预算上限不能低于预算下限');
-  }
+  validateBudgetRange(budgetMin, budgetMax);
   const preferences =
     form.preferences && typeof form.preferences === 'object' && !Array.isArray(form.preferences)
       ? { ...form.preferences }
@@ -127,7 +123,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     },
 
     async create(form: PlanForm): Promise<Plan> {
-      const normalized = normalizeForm(form);
+      const normalized = normalizePlanForm(form);
       const now = clock.nowIso();
       const planId = ids.newId();
       const ownerMemberId = ids.newId();
@@ -174,7 +170,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
         ...(patch.member_roles !== undefined ? { member_roles: patch.member_roles } : existing.member_roles ? { member_roles: existing.member_roles } : {}),
         ...(patch.notes !== undefined ? { notes: patch.notes } : existing.notes ? { notes: existing.notes } : {}),
       };
-      const normalized = normalizeForm(merged);
+      const normalized = normalizePlanForm(merged);
       const updated: Plan = {
         ...existing,
         ...normalized,

@@ -51,21 +51,41 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 | 变量 | 说明 |
 | --- | --- |
 | `PORT`、`HOST` | 监听端口与地址，默认 `8080` 与 `0.0.0.0`。 |
-| `DATABASE_URL` / `POSTGRES_*` | PostgreSQL 连接信息；未配置时使用本地 SQLite（需要持久化时挂载数据目录）。 |
+| `DATABASE_URL` | 数据库连接串：`file:` 使用 SQLite（默认 `DATA_DIR/trip.db`），`postgres://` 使用 PostgreSQL；Compose 的 `postgres` profile 会用 `POSTGRES_*` 组装连接串注入。 |
 | `DATA_DIR`、`BACKUP_DIR` | 数据目录与备份目录。 |
 | `WEB_DIST_DIR` | 要托管的 Web 静态构建目录。 |
 | `CORS_ORIGINS` | 允许跨源访问 API 的来源列表；Web 与 API 同源时无需配置。 |
 | `JWT_SECRET`、`SECRET_KEY` | 会话与加密密钥；生产环境应显式配置并妥善保管。 |
 | `DEFAULT_ADMIN`、`DEFAULT_ADMIN_EMAIL`、`DEFAULT_PASSWORD` | 首次启动的默认管理员账号；仅用于引导，生产环境请明确设置或及时修改。 |
 
-服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。
+服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。完整部署变量样例见仓库根 [`.env.example`](.env.example)。
+
+### Docker Compose 部署
+
+仓库根提供 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 与 `docker/` 启动/备份脚本，镜像内构建共享包、核心包、服务端与 Web 产物并由服务端同源托管。
+
+```bash
+# 1. 准备仓库根 .env：至少填写一组前端地图凭证（高德或腾讯）；
+#    服务端密钥 JWT_SECRET / SECRET_KEY 可留空，首次启动会自动生成并持久化到数据卷。
+# 2. 默认形态：单容器 + 内嵌 SQLite（宿主端口 8080）
+docker compose up -d --build
+curl -fsS http://localhost:8080/readyz
+
+# 3. 可选形态：双容器 server + PostgreSQL（宿主端口 8081，需要 POSTGRES_PASSWORD）
+docker compose --profile postgres up -d server-postgres db
+```
+
+- 前端 `VITE_API_BASE_URL` 留空表示同源；跨源部署时需填写绝对地址并配置服务端 `CORS_ORIGINS`。
+- Web 产物在镜像构建阶段生成，地图凭证通过 `build.args` 传入（见 `docker-compose.yml`）。
+- 数据卷 `tripdata` 持久化数据库、票据与自动生成的密钥，`tripbackups` 持久化备份；SQLite 一致性备份可执行 `docker/backup.sh`（`VACUUM INTO` 并校验副本）。服务端内置迁移与 `/healthz`、`/readyz` 探针。
 
 ## 构建与发布
 
-先构建共享包，其他包的编译与类型检查依赖其产物：
+先构建共享包与核心包，其他包的编译与类型检查依赖它们的 `dist` 产物：
 
 ```bash
 npm run build --workspace=@tripatlas/shared
+npm run build --workspace=@tripatlas/core
 ```
 
 | 目标 | 命令 | 产物/说明 |
@@ -93,7 +113,7 @@ Android 构建环境要求：
 | `npm test --workspace=@tripatlas/core` | 核心用例测试。 |
 | `npm test --workspace=@tripatlas/local-data` | 真实 SQLite 驱动下的迁移、仓储、备份与附件测试。 |
 | `npm test --workspace=@tripatlas/ui` | 共享本地与在线界面测试。 |
-| `npm test --workspace=@tripatlas/server` | 服务端接口与业务测试（SQLite 驱动）。 |
+| `npm test --workspace=@tripatlas/server` | 服务端接口与业务测试（SQLite 驱动；设置 `TEST_DATABASE_URL=postgres://...` 时额外执行 PostgreSQL 迁移集成测试）。 |
 | `npm test --workspace=@tripatlas/web` | Web 页面与流程测试；不需要地图凭证。 |
 
 手工验收至少覆盖：

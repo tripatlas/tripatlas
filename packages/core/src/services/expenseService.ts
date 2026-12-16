@@ -139,7 +139,7 @@ function calculatePhase(
   };
 }
 
-function validateBaseFields(fields: { occurred_on: string; amount: number; category: string; payment_method: string; unit_basis: string; split_mode: string; currency: string }): void {
+export function validateExpenseBaseFields(fields: { occurred_on: string; amount: number; category: string; payment_method: string; unit_basis: string; split_mode: string; currency: string }): void {
   if (!isValidDateString(fields.occurred_on)) throw new AppError('VALIDATION', '消费日期格式应为 YYYY-MM-DD');
   if (!Number.isSafeInteger(fields.amount) || fields.amount < 0) {
     throw new AppError('VALIDATION', '金额必须为非负整数（分）');
@@ -258,7 +258,7 @@ export function createExpenseService(deps: {
         throw new AppError('VALIDATION', '汇率必须为正数');
       }
       const category = normalizeCostCategory(input.category);
-      validateBaseFields({
+      validateExpenseBaseFields({
         occurred_on: input.occurred_on,
         amount: input.amount,
         category,
@@ -340,7 +340,7 @@ export function createExpenseService(deps: {
       const unitBasis = patch.unit_basis ?? existing.unit_basis;
       const splitMode = patch.split_mode ?? existing.split_mode;
       const payerId = patch.payer_id ?? existing.payer_id;
-      validateBaseFields({
+      validateExpenseBaseFields({
         occurred_on: occurredOn,
         amount,
         category,

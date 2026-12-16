@@ -1,7 +1,6 @@
 import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
-import { normalizeTripPayloadCrs, sanitizeTripPayload } from '@tripatlas/shared/itinerary';
-import { derivePhasesForTrip } from '@tripatlas/shared/parser';
-import type { Phase, TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/shared/types';
+import { prepareTripPayload } from './itineraryRules.js';
 
 import { AppError } from '../errors.js';
 import type {
@@ -62,14 +61,6 @@ function normalizeTrip(trip: TripData): TripData {
   return copy;
 }
 
-function derivePhases(trip: TripData): Phase[] {
-  try {
-    return derivePhasesForTrip(trip);
-  } catch {
-    return [];
-  }
-}
-
 export function createItineraryService(deps: {
   store: WorkspaceStore;
   clock: Clock;
@@ -95,16 +86,18 @@ export function createItineraryService(deps: {
     existing?: WorkspaceStore,
   ): Promise<ItineraryVersionDetail> {
     assertTripShape(tripInput);
-    const sanitized = sanitizeTripPayload(tripInput as unknown as Record<string, unknown>);
-    if (sanitized.unknownFields.length > 0) {
-      throw new AppError('VALIDATION', `行程数据包含无法识别的字段：${sanitized.unknownFields.join('、')}`);
+    const prepared = prepareTripPayload(tripInput as unknown as Record<string, unknown>, {
+      upgrade: false,
+    });
+    if (prepared.unknownFields.length > 0) {
+      throw new AppError('VALIDATION', `行程数据包含无法识别的字段：${prepared.unknownFields.join('、')}`);
     }
     const activeStore = existing ?? store;
     const plan = await activeStore.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
     if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能保存行程，请先恢复');
-    const trip = normalizeTrip(normalizeTripPayloadCrs(sanitized.payload) as unknown as TripData);
-    const phases = derivePhases(trip);
+    const trip = normalizeTrip(prepared.payload as unknown as TripData);
+    const phases = prepared.phases;
     const now = clock.nowIso();
     const versionId = ids.newId();
     const note = options.note?.trim();

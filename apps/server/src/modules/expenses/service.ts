@@ -9,6 +9,7 @@
  * 【分摊口径】一律复用 `@tripatlas/shared` 的分摊引擎（余数确定性、Σ 份额 === 总额），
  * 服务端**不重新实现**一套分摊算法。
  */
+import { validateExpenseBaseFields } from '@tripatlas/core';
 import {
   computeExpenseAmountCny,
   computeExpenseShares,
@@ -19,6 +20,7 @@ import {
 import { normalizeCostCategory, settle, type Share } from '@tripatlas/shared';
 
 import type { Database } from '../../db/driver/types.js';
+import { runCore } from '../../lib/coreErrors.js';
 import { AppError } from '../../lib/errors.js';
 import { findIdempotentEntry, recordIdempotentResult } from '../../lib/idempotency.js';
 import { newId, nowIso } from '../../lib/ids.js';
@@ -195,6 +197,19 @@ export async function createExpense(
   if (!isValidExpenseDate(input.occurred_on)) {
     throw AppError.validation({ fields: { occurred_on: '日期格式应为 YYYY-MM-DD' } }, '日期格式不正确');
   }
+  const normalizedCategory = normalizeCostCategory(input.category);
+  const normalizedCurrency = (input.currency ?? 'CNY').toUpperCase();
+  runCore(() =>
+    validateExpenseBaseFields({
+      occurred_on: input.occurred_on,
+      amount: input.amount,
+      category: normalizedCategory,
+      payment_method: input.payment_method,
+      unit_basis: input.unit_basis,
+      split_mode: input.split_mode,
+      currency: normalizedCurrency,
+    }),
+  );
   const memberRows = await deps.members.listByPlan(planId);
   const activeIds = new Set(memberRows.map((row) => row.member_id));
   if (!activeIds.has(input.payer_id)) {
@@ -217,12 +232,12 @@ export async function createExpense(
       occurredOn: input.occurred_on,
       phaseId: input.phase_id ?? null,
       phaseAuto: input.phase_auto ?? true,
-      category: normalizeCostCategory(input.category),
+      category: normalizedCategory,
       paymentMethod: input.payment_method,
       payerId: input.payer_id,
       amount: input.amount,
       amountCny,
-      currency: input.currency ?? 'CNY',
+      currency: normalizedCurrency,
       fxRate: input.fx_rate ?? null,
       unitBasis: input.unit_basis,
       unitPrice: input.unit_price ?? null,

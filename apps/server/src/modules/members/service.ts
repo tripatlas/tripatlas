@@ -7,9 +7,11 @@
  * 【公开花名册】每次成员增删改都会重写 `plans.public_roster_json`
  * —— 分享模块只读这一列，从而在数据访问层也保持与成员域的物理隔离。
  */
+import { requireNonEmpty } from '@tripatlas/core';
 import { formatCents } from '@tripatlas/shared/money';
 
 import type { Database } from '../../db/driver/types.js';
+import { runCore } from '../../lib/coreErrors.js';
 import { writeAudit } from '../../lib/audit.js';
 import { newShareToken, sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
@@ -160,6 +162,7 @@ export async function acceptInvitation(
   userId: string,
   displayName: string,
 ): Promise<MemberView> {
+  const normalizedName = runCore(() => requireNonEmpty(displayName, '成员称呼不能为空'));
   const invitation = await deps.invitations.findByTokenHash(sha256(token));
   if (!invitation) throw AppError.notFound('邀请链接不存在或已失效');
   if (new Date(invitation.expires_at).getTime() <= Date.now()) {
@@ -184,7 +187,7 @@ export async function acceptInvitation(
       memberId,
       userId,
       role: invitation.role as 'admin' | 'participant',
-      displayName,
+      displayName: normalizedName,
       contactType: 'none',
       contactValue: null,
       joinedAt,

@@ -23,7 +23,7 @@
 | `apps/web` | Web 启动入口、在线 HTTP 适配器（`services/http/`）与在线页面的薄兼容包装；负责注入 API 基地址、地图凭证、认证端口与 `OnlineServices`。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
-- `@tripatlas/shared` 通过 `dist` 暴露子路径（如 `@tripatlas/shared/budget`、`@tripatlas/shared/expenses`）。拉取代码后或改动 `shared` 后先执行 `npm run build --workspace=@tripatlas/shared`，再做类型检查或构建其他包。
+- `@tripatlas/shared` 通过 `dist` 暴露子路径（如 `@tripatlas/shared/budget`、`@tripatlas/shared/expenses`），`@tripatlas/core` 也通过 `dist` 导出供服务端运行期引用。拉取代码后或改动 `shared`/`core` 后先执行 `npm run build --workspace=@tripatlas/shared` 与 `npm run build --workspace=@tripatlas/core`，再做类型检查或构建其他包。
 - 纯规则优先放在 `packages/shared`，由本地核心与服务端共同复用；两个端不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`（`机票` 归一为 `城际交通`，`交通` 归一为 `当地交通`），预算项与账单的关联及有效归属统一由 `@tripatlas/shared/live` 的 `resolveExpenseAttribution()` 计算；本地旧行程读取时通过 `upgradeTripData` 升级预算项与分类。
 - 同步 `tripatlas-platform` 新提交时，按 `packages/shared` → `packages/core`/`packages/local-data` → `packages/ui` → `apps/web` 薄包装的顺序合并；已迁入共享 UI 的页面改动只落到共享页面，已抽入共享包的规则同步服务端与本地核心，不新增分叉副本。
 - UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件。共享在线页面只使用 `OnlineServices`、`AuthPort` 与会话上下文，不直接 import `apps/web` 的数据层或 API 模块。
@@ -81,6 +81,8 @@
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖（Node.js 24+）。 |
 | `npm run build --workspace=@tripatlas/shared` | 生成 `shared` 的 `dist` 与运行时脚本；其他包的类型检查依赖它。 |
+| `npm run build --workspace=@tripatlas/core` | 生成 `core` 的 `dist`，供服务端运行期与服务端构建引用。 |
+| `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |
 | `npm run verify` | 根校验：typecheck、lint、全部工作区测试、仓库卫生检查。 |
 | `npm run check:hygiene` | 扫描受版本控制的文本，拦截本机绝对路径、用户目录与模型密钥。 |
 | `npm run typecheck --workspace=@tripatlas/<包>` | 单包类型检查。 |

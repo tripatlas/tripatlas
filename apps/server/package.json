@@ -18,6 +18,7 @@
     "wait-for-db": "node dist/db/wait-for-db.js"
   },
   "dependencies": {
+    "@tripatlas/core": "*",
     "@tripatlas/shared": "*",
     "express": "^4.21.2",
     "multer": "^2.0.0",

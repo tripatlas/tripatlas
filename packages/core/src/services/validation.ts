@@ -44,3 +44,31 @@ export function planDaysFromDates(dateFrom?: string, dateTo?: string): number | 
   const days = Math.floor((end - start) / 86_400_000) + 1;
   return days >= 1 && days <= 60 ? days : undefined;
 }
+
+/** 校验计划日期：格式合法且结束日期不早于出发日期（缺失时跳过）。 */
+export function validatePlanDateRange(dateFrom?: string | null, dateTo?: string | null): void {
+  const from = dateFrom?.trim();
+  const to = dateTo?.trim();
+  if (from && !isValidDateString(from)) {
+    throw new AppError('VALIDATION', '出发日期格式应为 YYYY-MM-DD');
+  }
+  if (to && !isValidDateString(to)) {
+    throw new AppError('VALIDATION', '结束日期格式应为 YYYY-MM-DD');
+  }
+  if (from && to && to < from) {
+    throw new AppError('VALIDATION', '结束日期不能早于出发日期');
+  }
+}
+
+/** 校验预算上下限：非负安全整数且上限不低于下限（缺失时跳过）。 */
+export function validateBudgetRange(low?: number | null, high?: number | null): void {
+  if (low !== undefined && low !== null && (!Number.isSafeInteger(low) || low < 0)) {
+    throw new AppError('VALIDATION', '预算下限必须为非负整数');
+  }
+  if (high !== undefined && high !== null && (!Number.isSafeInteger(high) || high < 0)) {
+    throw new AppError('VALIDATION', '预算上限必须为非负整数');
+  }
+  if (low !== undefined && low !== null && high !== undefined && high !== null && high < low) {
+    throw new AppError('VALIDATION', '预算上限不能低于预算下限');
+  }
+}
