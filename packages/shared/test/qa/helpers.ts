@@ -51,7 +51,7 @@ export function referenceTripWithoutOrphanRatings(): TripData {
 export function minimalTrip(): TripData {
   return {
     contract_version: '2.0',
-    renderer_version: '1.3',
+    renderer_version: '1.4',
     title: '最小可用行程',
     subtitle: '测试出发地 · 1 天 0 晚',
     meta: {

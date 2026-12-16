@@ -2,7 +2,7 @@
  * 契约包数据区 / 元信息区的**标记语法**（数据区标记语法 确切定义）。
  * ---------------------------------------------------------------
  * ```html
- * <!--TRIP-DATA:BEGIN contract_version=2.0 renderer_version=1.3 fingerprint=sha256:…-->
+ * <!--TRIP-DATA:BEGIN contract_version=2.0 renderer_version=1.4 fingerprint=sha256:…-->
  * <script type="application/json" id="trip-data">
  * { "trip": { …TripData… }, "phases": [ …Phase[] ] }
  * </script>

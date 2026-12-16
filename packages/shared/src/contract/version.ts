@@ -20,5 +20,5 @@
 export const CONTRACT_VERSION = '2.0';
 
 /** 当前渲染器版本。 */
-export const RENDERER_VERSION = '1.3';
+export const RENDERER_VERSION = '1.4';
 

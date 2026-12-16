@@ -75,7 +75,7 @@ function seed(): void {
         source: 'import',
         fingerprint: 'fp1',
         contract_version: '2.0',
-        renderer_version: '1.3',
+        renderer_version: '1.4',
         is_active: true,
         created_at: NOW,
         data: trip as unknown as Record<string, unknown>,

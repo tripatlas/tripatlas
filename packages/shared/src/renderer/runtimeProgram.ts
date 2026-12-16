@@ -93,6 +93,8 @@ import {
   transitOf,
 } from './content.js';
 import { worldXY } from './mapSketch.js';
+import { buildMapPayloadWithColors } from './mapPayload.js';
+import { positionMapPopup } from './popup.js';
 
 /**
  * 需要内联到浏览器运行时的**常量**（值来自 `../constants` / `../live` 单一真源）。
@@ -112,6 +114,9 @@ const INLINE_CONSTANTS: ReadonlyArray<{ name: string; value: unknown }> = [
 
 /** 需要内联到浏览器运行时的渲染函数（顺序固定，保证产物确定性）。 */
 const INLINE_RENDERERS = [
+  // 地图数据派生与看板摆位（App 与导出 HTML 共用同一份实现）。
+  buildMapPayloadWithColors,
+  positionMapPopup,
   // 地图点击看板文案（App 与导出 HTML 共用同一份内容实现）。
   buildPlaceCard,
   // 被渲染函数直接依赖的模块级辅助函数，**必须一并内联**，
@@ -621,15 +626,21 @@ function startInstance(root, options) {
     var visiblePlaces = places;
     var visibleSegments = mapData.segments || [];
     var activeSegmentId = '';
+    var activeSpot = '';
+    var filterActive = false;
+    var lastFilter = {};
+    var infoKey = '';
 
     /* 地图点击看板：内容全部来自数据区同一份 TripData（buildPlaceCard），不在地图里另写一套。 */
     var popup = document.createElement('div');
     popup.className = 'mpsvg__popup';
-    popup.style.cssText = 'position:absolute;left:12px;bottom:56px;z-index:5;max-width:280px;' +
+    popup.style.cssText = 'position:absolute;z-index:5;max-width:280px;box-sizing:border-box;' +
       'padding:8px 10px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;' +
       'box-shadow:0 4px 16px rgba(15,23,42,.18);font:12px/1.6 sans-serif;color:#334155';
     popup.hidden = true;
     view.appendChild(popup);
+    var popupArrow = document.createElement('span');
+    popupArrow.style.cssText = 'position:absolute;width:10px;height:10px;background:#fff;transform:rotate(45deg);pointer-events:none';
 
     /* 空交集提示：筛选生效但一个地点都不剩时明确告诉用户，不回退成全量地图。 */
     var emptyHint = document.createElement('div');
@@ -644,6 +655,7 @@ function startInstance(root, options) {
     function hideInfo() {
       popup.hidden = true;
       popup.innerHTML = '';
+      infoKey = '';
     }
 
     function showInfo(key) {
@@ -682,7 +694,45 @@ function startInstance(root, options) {
         linkBox.appendChild(link);
         popup.appendChild(linkBox);
       }
+      popup.appendChild(popupArrow);
       popup.hidden = false;
+      infoKey = key;
+      positionPopup();
+    }
+
+    function positionPopup() {
+      if (popup.hidden || !infoKey) return;
+      var place = null;
+      for (var pi = 0; pi < places.length; pi += 1) {
+        if (places[pi].key === infoKey) { place = places[pi]; break; }
+      }
+      if (!place || typeof place.lat !== 'number' || typeof place.lng !== 'number') return;
+      var pos = worldXY(place.lng, place.lat, view3.z);
+      var anchor = { x: pos.x - (view3.cx - w / 2), y: pos.y - (view3.cy - h / 2) };
+      var result = positionMapPopup(
+        anchor,
+        { width: w, height: h },
+        { width: popup.offsetWidth || 300, height: popup.offsetHeight || 0 }
+      );
+      popup.style.left = result.left + 'px';
+      popup.style.top = result.top + 'px';
+      popup.style.bottom = 'auto';
+      popupArrow.style.left = (result.arrowX - 5) + 'px';
+      if (result.placement === 'top') {
+        popupArrow.style.top = 'auto';
+        popupArrow.style.bottom = '-6px';
+        popupArrow.style.borderRight = '1px solid #cbd5e1';
+        popupArrow.style.borderBottom = '1px solid #cbd5e1';
+        popupArrow.style.borderLeft = '0';
+        popupArrow.style.borderTop = '0';
+      } else {
+        popupArrow.style.top = '-6px';
+        popupArrow.style.bottom = 'auto';
+        popupArrow.style.borderLeft = '1px solid #cbd5e1';
+        popupArrow.style.borderTop = '1px solid #cbd5e1';
+        popupArrow.style.borderRight = '0';
+        popupArrow.style.borderBottom = '0';
+      }
     }
 
     function boundsAt(z) {
@@ -829,6 +879,7 @@ function startInstance(root, options) {
         text.textContent = point.name;
         svg.appendChild(text);
       }
+      if (!popup.hidden && infoKey) positionPopup();
     }
 
     function zoomAt(delta, px, py) {
@@ -951,10 +1002,6 @@ function startInstance(root, options) {
       return keys;
     }
 
-    var lastFilter = {};
-    var activeSpot = '';
-    var filterActive = false;
-
     // 行程筛选（日期）与费用筛选（日期 ∩ 类型）同时生效，取交集；days 字段由渲染器算出。
     function applyMapFilter(detail) {
       lastFilter = detail || {};
@@ -1022,46 +1069,31 @@ function startInstance(root, options) {
       fit();
     }
 
-    /* 点「看点」→ 地图收到这一个地点 + 与它直接相连的段。
-       再点一次同一看点（place_key 为空）→ 回到当前筛选的视野。 */
+    /* 点「看点」→ 聚焦镜头并弹看板；可见集只由日期 / 费用筛选控制。 */
     function applySpotFocus(key) {
       activeSpot = key || '';
+      activeSegmentId = '';
       if (!activeSpot) {
         hideInfo();
         applyMapFilter(lastFilter);
         return;
       }
-      activeSegmentId = '';
-      showInfo(activeSpot);
       var focusPlace = null;
-      var i;
-      for (i = 0; i < places.length; i += 1) {
-        if (places[i].key === activeSpot) focusPlace = places[i];
+      for (var i = 0; i < places.length; i += 1) {
+        if (places[i].key === activeSpot) { focusPlace = places[i]; break; }
       }
-      if (!focusPlace) return;
-      var keys = {};
-      keys[activeSpot] = true;
-      visibleSegments = [];
-      var segs = mapData.segments || [];
-      for (i = 0; i < segs.length; i += 1) {
-        if (segs[i].from_key === activeSpot || segs[i].to_key === activeSpot) {
-          visibleSegments.push(segs[i]);
-          keys[segs[i].from_key] = true;
-          keys[segs[i].to_key] = true;
-        }
+      if (!focusPlace) { hideInfo(); return; }
+      showInfo(activeSpot);
+      if (typeof focusPlace.lat === 'number' && typeof focusPlace.lng === 'number') {
+        var point = worldXY(focusPlace.lng, focusPlace.lat, 13);
+        view3.z = 13;
+        view3.cx = point.x;
+        view3.cy = point.y;
       }
-      visiblePlaces = [];
-      for (i = 0; i < places.length; i += 1) {
-        if (keys[places[i].key]) visiblePlaces.push(places[i]);
-      }
-      var point = worldXY(focusPlace.lng, focusPlace.lat, 13);
-      view3.z = 13;
-      view3.cx = point.x;
-      view3.cy = point.y;
       render();
     }
 
-    /* 当日交通卡点击：段两端同时留在视野，并高亮这一段。 */
+    /* 当日交通卡点击：高亮并聚焦该段两端，其他交通线与筛选结果保持不变。 */
     function applySegmentFocus(detail) {
       var from = detail && detail.from_key;
       var to = detail && detail.to_key;
@@ -1073,26 +1105,16 @@ function startInstance(root, options) {
       activeSpot = '';
       hideInfo();
       activeSegmentId = (detail && detail.segment_id) || '';
-      var keys = {};
-      keys[from] = true;
-      keys[to] = true;
-      var segs = mapData.segments || [];
-      var pts = [];
-      visibleSegments = [];
-      for (var s = 0; s < segs.length; s += 1) {
-        var seg = segs[s];
-        if (seg.from_key === from && seg.to_key === to) {
-          visibleSegments.push(seg);
-          if (seg.from && seg.to) pts.push(seg.from, seg.to);
-        }
-      }
-      visiblePlaces = [];
+      var fromPlace = null;
+      var toPlace = null;
       for (var p = 0; p < places.length; p += 1) {
-        if (keys[places[p].key]) visiblePlaces.push(places[p]);
+        if (places[p].key === from) fromPlace = places[p];
+        if (places[p].key === to) toPlace = places[p];
       }
-      if (pts.length > 0) {
-        var pa = worldXY(pts[0].lng, pts[0].lat, 12);
-        var pb = worldXY(pts[1].lng, pts[1].lat, 12);
+      if (fromPlace && toPlace && typeof fromPlace.lat === 'number' && typeof fromPlace.lng === 'number'
+        && typeof toPlace.lat === 'number' && typeof toPlace.lng === 'number') {
+        var pa = worldXY(fromPlace.lng, fromPlace.lat, 12);
+        var pb = worldXY(toPlace.lng, toPlace.lat, 12);
         view3.z = 12;
         view3.cx = (pa.x + pb.x) / 2;
         view3.cy = (pa.y + pb.y) / 2;
@@ -1117,7 +1139,10 @@ function startInstance(root, options) {
     fit();
   }
 
-  var mapData = readJson(root, 'trip-map-data');
+  var mapData = null;
+  try {
+    mapData = buildMapPayloadWithColors(data, CTX.segmentModeColors);
+  } catch (e) { mapData = null; }
   if (mapData) {
     try { window.__TRIP_MAP_DATA__ = mapData; } catch (e) {}
     emit(root, 'trip:map-data', mapData);

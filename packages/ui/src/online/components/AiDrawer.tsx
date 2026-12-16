@@ -3,7 +3,7 @@
  *
  * 两种方式：
  * 1. 平台 AI：基于当前行程整份改写，生成待审草稿后进入评审页；
- * 2. 外部 AI：按通道展示 MCP 直接连接、精简 / 完整 HTML 任务包、只读文本与只读链接。
+ * 2. 外部 AI：按通道展示 MCP 直接连接、HTML 任务包、只读文本与只读链接。
  *
  * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持整份改写，统一置灰。
  */
@@ -104,7 +104,6 @@ export function AiDrawer({
   const [scenario, setScenario] = useState<ScenarioId>('plan');
   const [includeBudget, setIncludeBudget] = useState(true);
   const [includeMembers, setIncludeMembers] = useState(false);
-  const [compact, setCompact] = useState(true);
   const [channels, setChannels] = useState<AiChannels>(DEFAULT_CHANNELS);
   const [externalChannel, setExternalChannel] = useState<'mcp' | 'package'>('package');
   const [channelPicked, setChannelPicked] = useState(false);
@@ -256,7 +255,6 @@ export function AiDrawer({
         requirement: requirement.trim(),
         includeBudget,
         includeMembers,
-        compact,
       });
       downloadText(pkg.fileName, pkg.html, 'text/html;charset=utf-8');
       const copied = await copyText(pkg.opening);
@@ -267,7 +265,7 @@ export function AiDrawer({
     } finally {
       setBusy(false);
     }
-  }, [compact, includeBudget, includeMembers, requirement, scenario, trip]);
+  }, [includeBudget, includeMembers, requirement, scenario, trip]);
 
   const handleReadonly = useCallback(async (): Promise<void> => {
     setBusy(true);
@@ -613,25 +611,6 @@ export function AiDrawer({
                   <Typography sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
                     下载后交给外部 AI 修改，改完回到平台导入并评审。
                   </Typography>
-                  <FormControlLabel
-                    sx={{ mt: 0.5, alignItems: 'flex-start' }}
-                    control={
-                      <Checkbox
-                        size="small"
-                        checked={compact}
-                        inputProps={{ 'data-testid': 'ai-compact' } as InputHTMLAttributes<HTMLInputElement>}
-                        onChange={(event) => setCompact(event.target.checked)}
-                      />
-                    }
-                    label={
-                      <span style={{ fontSize: 12.5, lineHeight: 1.5 }}>
-                        精简材料（给 AI 省上下文）
-                        <span style={{ display: 'block', fontSize: 11.5, color: 'text.secondary' }}>
-                          压缩数据区、去掉地图坐标与附录，数据内容不变；导入后仍按整份生成新版本
-                        </span>
-                      </span>
-                    }
-                  />
                   <Button
                     variant="contained"
                     fullWidth

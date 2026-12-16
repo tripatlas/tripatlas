@@ -14,14 +14,15 @@
  * 会以为地图坏了。示意图即使瓦片被拦也仍有点线骨架，是「像地图」的最小保底形态；
  * 不提供「看列表 / 看示意图」切换。
  *
- * 【数据来源】地图数据来自同源渲染器输出的 `MapPayload`
- * （`#trip-map-data`），**不是**前端另算的一份。
+ * 【数据来源】地图数据由共享渲染器的 `buildMapPayload(data)` 从当前行程派生，
+ * 宿主与导出 HTML 运行时使用同一份派生逻辑。
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { MapPayload } from '@tripatlas/shared/renderer';
-import type { PlaceCard } from '@tripatlas/shared/renderer';
+import type { PlaceCard, PopupPosition } from '@tripatlas/shared/renderer';
+import { positionMapPopup } from '@tripatlas/shared/renderer';
 import {
   getMapAdapter,
   isMapConfigured,
@@ -31,41 +32,8 @@ import {
 } from '../lib/mapAdapter';
 import { SketchMap } from './SketchMap';
 
-/** 看板相对落点标记的摆放结果（坐标均相对地图容器）。 */
-export interface PopupPosition {
-  left: number;
-  top: number;
-  /** 箭头相对看板左边缘的像素位置，始终指向标记。 */
-  arrowX: number;
-  placement: 'top' | 'bottom';
-}
-
-/**
- * 计算信息卡坐标：默认放在标记正上方并水平居中，超出容器时贴边；
- * 上方空间不足则翻到标记下方，仍放不下时夹在容器内。
- */
-export function positionMapPopup(
-  anchor: MapAnchor,
-  root: { width: number; height: number },
-  popup: { width: number; height: number },
-  margin = 8,
-  gap = 16,
-): PopupPosition {
-  const width = popup.width > 0 ? popup.width : Math.min(300, Math.max(0, root.width - margin * 2));
-  const height = popup.height;
-  const maxLeft = Math.max(margin, root.width - width - margin);
-  const left = Math.min(Math.max(margin, anchor.x - width / 2), maxLeft);
-  let placement: 'top' | 'bottom' = 'top';
-  let top = anchor.y - height - gap;
-  if (top < margin) {
-    placement = 'bottom';
-    top = anchor.y + gap;
-  }
-  const maxTop = Math.max(margin, root.height - height - margin);
-  top = Math.min(Math.max(margin, top), maxTop);
-  const arrowX = Math.min(Math.max(12, anchor.x - left), Math.max(12, width - 12));
-  return { left, top, arrowX, placement };
-}
+export { positionMapPopup };
+export type { PopupPosition };
 
 /** 地图视图属性。 */
 export interface MapViewProps {

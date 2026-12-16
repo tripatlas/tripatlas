@@ -17,7 +17,7 @@ import type { Phase, TripData } from '@tripatlas/shared';
 function buildTrip(): Record<string, unknown> {
   return {
     contract_version: '2.0',
-    renderer_version: '1.3',
+    renderer_version: '1.4',
     title: 'AI 取材行程',
     subtitle: '昆明 · 3 天 2 晚',
     meta: {

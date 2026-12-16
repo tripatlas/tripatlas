@@ -14,7 +14,7 @@ import { createHarness, createPlan, registerUser, type Harness } from './helpers
 function buildPayload(title: string): Record<string, unknown> {
   return {
     contract_version: '2.0',
-    renderer_version: '1.3',
+    renderer_version: '1.4',
     title,
     subtitle: '',
     meta: {

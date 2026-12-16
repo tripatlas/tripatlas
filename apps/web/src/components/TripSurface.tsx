@@ -2,7 +2,6 @@
 export {
   TripSurface,
   hasTripFilter,
-  parseMapPayload,
   segmentsForFilter,
 } from '@tripatlas/ui/online';
 export type {

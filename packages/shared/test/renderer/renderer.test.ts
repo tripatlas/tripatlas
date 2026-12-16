@@ -4,11 +4,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { PROTECTED_TOKENS } from '../../src/styles/index.js';
+import { exportContractPackage } from '../../src/export/index.js';
 import {
   buildMapPayload,
   renderDayCards,
   renderTripFragment,
   renderTripHtml,
+  renderSkeletonCss,
   buildRuntimeScript,
   buildRenderContext,
 } from '../../src/renderer/index.js';
@@ -172,17 +174,35 @@ describe('G · 行程筛选联动（只按日期）', () => {
   });
 });
 
-describe('G · 地图解耦（只输出容器 + 序列化数据，不含 SDK）', () => {
+describe('G · 地图解耦（只输出容器，数据由运行时从数据区派生，不含 SDK）', () => {
   const html = renderTripHtml(trip);
 
-  it('地图数据以 JSON 形式序列化在数据区旁', () => {
-    expect(html).toContain('<script type="application/json" id="trip-map-data">');
+  it('地图载荷由共享纯函数派生，且产物不重复内嵌地图 JSON 脚本', () => {
+    expect(html).not.toContain('id="trip-map-data"');
     const payload = buildMapPayload(trip);
     expect(payload.coordinate_system).toBe('GCJ-02');
     expect(payload.places).toHaveLength(trip.places.length);
     expect(payload.segments).toHaveLength(trip.segments.length);
     expect(payload.mode_colors.air).toBe('#2563eb');
     expect(payload.mode_colors.within).toBe('#7c3aed');
+  });
+
+  it('导出契约包默认精简：无附录、无重复地图脚本，数据区单行', () => {
+    const exported = exportContractPackage(trip);
+    expect(exported).not.toContain('trip-contract-doc');
+    expect(exported).not.toContain('trip-token-table');
+    expect(exported).not.toContain('id="trip-map-data"');
+    expect(exported).not.toContain('TRIP-CONTRACT');
+    const match = /<script type="application\/json" id="trip-data">([\s\S]*?)<\/script>/.exec(exported);
+    expect(match).not.toBeNull();
+    expect(match![1]).not.toContain('\n');
+  });
+
+  it('日期条在所有宽度换行展示，不隐藏横向溢出', () => {
+    const css = renderSkeletonCss();
+    expect(css).toContain('.chips{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0}');
+    expect(css).not.toContain('#daybar{flex-wrap:nowrap');
+    expect(css).not.toContain('#daybar::-webkit-scrollbar{display:none}');
   });
 
   it('产物里不含任何地图 SDK 脚本或密钥', () => {

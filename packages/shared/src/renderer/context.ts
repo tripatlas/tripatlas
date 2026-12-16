@@ -28,6 +28,7 @@ import {
   SEGMENT_MODE_LABELS,
   VERDICTS,
 } from '../constants/enums.js';
+import { PROTECTED_TOKENS } from '../styles/tokens.js';
 
 /** 渲染上下文。 */
 export interface RenderContext {
@@ -35,6 +36,8 @@ export interface RenderContext {
   placeTypeLabels: Record<PlaceType, string>;
   /** 交通方式中文名。 */
   segmentModeLabels: Record<SegmentMode, string>;
+  /** 交通方式地图配色（受保护令牌，供运行时派生地图载荷）。 */
+  segmentModeColors: Record<SegmentMode, string>;
   /** 餐食时段中文名。 */
   mealSlotLabels: Record<MealSlot, string>;
   /** 三段安排中文名。 */
@@ -68,6 +71,13 @@ export function buildRenderContext(): RenderContext {
   return {
     placeTypeLabels: { ...PLACE_TYPE_LABELS },
     segmentModeLabels: { ...SEGMENT_MODE_LABELS },
+    segmentModeColors: {
+      air: PROTECTED_TOKENS['--air'],
+      road: PROTECTED_TOKENS['--road'],
+      city: PROTECTED_TOKENS['--city'],
+      walk: PROTECTED_TOKENS['--walk'],
+      within: PROTECTED_TOKENS['--within'],
+    },
     mealSlotLabels: { ...MEAL_SLOT_LABELS },
     daySlotLabels: { ...DAY_SLOT_LABELS },
     verdictLabels: { 必去: '必去', 值得去: '值得去', 可跳过: '可跳过' },

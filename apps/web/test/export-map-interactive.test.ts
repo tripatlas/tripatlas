@@ -74,6 +74,48 @@ describe('导出 HTML 交互地图', () => {
     ).toBe(true);
   });
 
+  it('点击落点后的看板跟随落点锚定，并带指向箭头', () => {
+    mountExportedHtml();
+
+    const dots = [...document.querySelectorAll<SVGCircleElement>('.mpsvg__overlay circle[data-key]')];
+    expect(dots.length).toBeGreaterThan(1);
+    fireEvent.click(dots[0]!);
+    const popup = document.querySelector<HTMLElement>('.mpsvg__popup')!;
+    expect(popup.hidden).toBe(false);
+    expect(popup.querySelector('span')).not.toBeNull();
+    expect(popup.style.left).toMatch(/px$/);
+    expect(popup.style.top).toMatch(/px$/);
+    const first = `${popup.style.left}|${popup.style.top}`;
+
+    // 点击后 SVG 重画会替换落点节点，重新查询后再点击第二个落点。
+    const freshDots = [...document.querySelectorAll<SVGCircleElement>('.mpsvg__overlay circle[data-key]')];
+    fireEvent.click(freshDots[1]!);
+    const second = `${popup.style.left}|${popup.style.top}`;
+    expect(second).not.toBe(first);
+  });
+
+  it('点击路段 / 当日交通卡只高亮并聚焦，不隐藏其他交通', () => {
+    mountExportedHtml();
+
+    const lineCount = (): number =>
+      document.querySelectorAll('.mpsvg__overlay line[data-segment-id]').length;
+    const before = lineCount();
+    expect(before).toBeGreaterThan(1);
+
+    fireEvent.click(document.querySelector<SVGLineElement>('line[data-segment-id]')!);
+    expect(lineCount()).toBe(before);
+
+    const mini = document.querySelector<HTMLElement>('.mini[data-segment-id]');
+    expect(mini).not.toBeNull();
+    fireEvent.click(mini!);
+    expect(lineCount()).toBe(before);
+    expect(
+      [...document.querySelectorAll('.mpsvg__overlay line')].some(
+        (line) => line.getAttribute('stroke') === '#dc2626',
+      ),
+    ).toBe(true);
+  });
+
   it('点击放大后加载更高 zoom 的瓦片', () => {
     mountExportedHtml();
 

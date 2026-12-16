@@ -91,6 +91,27 @@ describe('降级示意图的筛选联动', () => {
     expect(filterSketchPayload(PAYLOAD, {}, ['csx'])).toBe(PAYLOAD);
   });
 
+  it('单点 / 路段聚焦不改变筛选后的可见集，只用于高亮与镜头', () => {
+    const payload: MapPayload = {
+      ...PAYLOAD,
+      segments: [
+        ...PAYLOAD.segments,
+        {
+          id: 's2',
+          day_no: 2,
+          mode: 'walk',
+          from_key: 'csx',
+          to_key: 'noxy',
+          from: { lat: 28.18855, lng: 113.226041 },
+          to: {},
+        },
+      ],
+    };
+    const visible = filterSketchPayload(payload, undefined, ['csx', 'gz']);
+    expect(visible).toBe(payload);
+    expect(visible.segments.map((segment) => segment.id)).toEqual(['s1', 's2']);
+  });
+
   it('筛选生效但交集为空时不回退成全量（地点清空 → 空态）', () => {
     const visible = filterSketchPayload(PAYLOAD, { days: [] }, []);
     expect(visible.places).toEqual([]);

@@ -19,7 +19,6 @@ export { SharePage } from './pages/SharePage.js';
 export {
   TripSurface,
   hasTripFilter,
-  parseMapPayload,
   segmentsForFilter,
 } from './components/TripSurface.js';
 export type {

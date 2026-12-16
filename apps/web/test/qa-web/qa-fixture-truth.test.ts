@@ -34,7 +34,7 @@ describe('QA · 参考 fixture 数量基线', () => {
 
   it('契约版本为当前版本，所有地点都带显式 GCJ-02 坐标标记', () => {
     expect(trip.contract_version).toBe('2.0');
-    expect(trip.renderer_version).toBe('1.3');
+    expect(trip.renderer_version).toBe('1.4');
     for (const place of trip.places) {
       expect(['gcj02', 'wgs84', 'unknown']).toContain(place.crs);
       if (place.lat !== undefined || place.lng !== undefined) {

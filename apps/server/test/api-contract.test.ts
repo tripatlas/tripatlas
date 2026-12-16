@@ -218,7 +218,7 @@ describe('接口契约（服务端接口清单）', () => {
     it('创建版本（幂等键）→ 201；重复提交返回同一版本', async () => {
       const payload = {
         contract_version: '2.0',
-        renderer_version: '1.3',
+        renderer_version: '1.4',
         title: '测试行程',
         subtitle: '副标题',
         meta: {
@@ -262,7 +262,7 @@ describe('接口契约（服务端接口清单）', () => {
     it('导入载荷里的记账域字段被剥离并记录 UNKNOWN_FIELD_IGNORED', async () => {
       const payload = {
         contract_version: '2.0',
-        renderer_version: '1.3',
+        renderer_version: '1.4',
         title: '混入账单的行程',
         subtitle: '',
         meta: {
@@ -319,7 +319,7 @@ describe('接口契约（服务端接口清单）', () => {
         .send({
           payload: {
             contract_version: '2.0',
-            renderer_version: '1.3',
+            renderer_version: '1.4',
             title: '生命周期',
             subtitle: '',
             meta: {

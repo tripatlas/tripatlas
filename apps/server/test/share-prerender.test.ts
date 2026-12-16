@@ -30,7 +30,7 @@ const V2_ONLY_TEXT = 'D1 换成了抚仙湖环湖';
 function tripPayload(options: { dayTitle: string; title?: string }): Record<string, unknown> {
   return {
     contract_version: '2.0',
-    renderer_version: '1.3',
+    renderer_version: '1.4',
     title: options.title ?? '滇西七日',
     subtitle: '昆明 → 腾冲',
     meta: {

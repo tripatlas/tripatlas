@@ -1264,7 +1264,7 @@ function adoptDraft(draftId: string): Response {
  source: 'ai',
  fingerprint: `fp_${maxNo + 1}`,
  contract_version: '2.0',
- renderer_version: '1.3',
+ renderer_version: '1.4',
  is_active: true,
  created_by: d.created_by,
  created_at: now(),

@@ -27,7 +27,7 @@ import type { TripData } from '../../src/types/index.js';
 function makeTrip(): TripData {
   return {
     contract_version: '2.0',
-    renderer_version: '1.3',
+    renderer_version: '1.4',
     title: '样例',
     subtitle: '一天',
     meta: {

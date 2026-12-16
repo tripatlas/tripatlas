@@ -84,41 +84,14 @@ export function sketchAnchorPoint(
 /**
  * 按筛选条件收敛地图载荷。
  *
- * 落点范围由 `focusKeys` 决定（宿主已把「当天地点」并进来），
- * 线段由筛选条件决定 —— 日期与方式可以同时生效。
+ * 可见集只由日期 / 费用筛选决定（落点还受当日地点集合约束）；
+ * 单点聚焦与交通段聚焦只负责高亮、镜头与看板，不隐藏其他线路。
  */
 export function filterSketchPayload(
   payload: MapPayload,
   filter: SketchMapFilter | undefined,
   focusKeys: readonly string[],
-  spotKey?: string,
-  segmentKeys: readonly string[] = [],
 ): MapPayload {
-  if (segmentKeys.length === 2) {
-    const wanted = new Set(segmentKeys);
-    return {
-      ...payload,
-      segments: payload.segments.filter(
-        (segment) => wanted.has(segment.from_key) && wanted.has(segment.to_key),
-      ),
-      places: payload.places.filter((place) => wanted.has(place.key)),
-    };
-  }
-  if (spotKey) {
-    const keys = new Set<string>([spotKey]);
-    const segments = payload.segments.filter((segment) => {
-      if (segment.from_key !== spotKey && segment.to_key !== spotKey) return false;
-      keys.add(segment.from_key);
-      keys.add(segment.to_key);
-      return true;
-    });
-    return {
-      ...payload,
-      segments,
-      places: payload.places.filter((place) => keys.has(place.key)),
-    };
-  }
-
   const byDay = typeof filter?.day_no === 'number' && filter.day_no > 0;
   const byMode = typeof filter?.mode === 'string' && filter.mode !== '';
   // `days` 字段存在即表示费用筛选在生效：空数组 = 类型与日期交集为空，一条段都不留。
@@ -160,8 +133,8 @@ export function SketchMap({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const focus = new Set(spotKey ? [spotKey, ...focusKeys] : [...focusKeys, ...segmentKeys]);
   const visible = useMemo(
-    () => filterSketchPayload(payload, filter, focusKeys, spotKey, segmentKeys),
-    [payload, filter, focusKeys, spotKey, segmentKeys],
+    () => filterSketchPayload(payload, filter, focusKeys),
+    [payload, filter, focusKeys],
   );
   const focusedPlace = spotKey
     ? payload.places.find((place) => place.key === spotKey && place.lat !== undefined)

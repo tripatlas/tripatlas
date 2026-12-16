@@ -49,14 +49,15 @@ function visibleDots(doc: Document): number {
 }
 
 describe('QA-A · 真实浏览器加载顺序（不是先塞 DOM 再 new Function）', () => {
-  it('script#trip-renderer 在骨架 DOM 与 #trip-map-data 之后', () => {
+  it('script#trip-renderer 在骨架 DOM 与数据区之后，且不再内嵌重复地图 JSON', () => {
     const html = renderTripHtml(buildReferenceTrip());
     const app = html.indexOf('id="app"');
-    const mapData = html.indexOf('id="trip-map-data"');
+    const data = html.indexOf('id="trip-data"');
     const script = html.indexOf('id="trip-renderer"');
     expect(app).toBeGreaterThan(-1);
-    expect(mapData).toBeGreaterThan(app);
-    expect(script).toBeGreaterThan(mapData);
+    expect(data).toBeGreaterThan(app);
+    expect(script).toBeGreaterThan(data);
+    expect(html).not.toContain('id="trip-map-data"');
   });
 
   it('浏览器按序执行内联脚本后瓦片地图真的初始化（不是静默 return）', () => {

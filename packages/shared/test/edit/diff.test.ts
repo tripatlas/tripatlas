@@ -6,7 +6,7 @@ import type { TripData } from '../../src/types/index.js';
 function buildTrip(): TripData {
   return {
     contract_version: '2.0',
-    renderer_version: '1.3',
+    renderer_version: '1.4',
     title: '云岭两日',
     subtitle: '杭州 · 2 天',
     meta: {

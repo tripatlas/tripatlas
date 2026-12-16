@@ -32,7 +32,7 @@ const BUDGET_ITEMS: BudgetItem[] = [
 
 const TRIP_PAYLOAD = {
   contract_version: '2.0',
-  renderer_version: '1.3',
+  renderer_version: '1.4',
   title: '云南七日游',
   subtitle: '昆明 → 西双版纳 → 腾冲',
   meta: {

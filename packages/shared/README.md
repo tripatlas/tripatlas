@@ -15,7 +15,7 @@ tripatlas 的**统一数据契约 + 核心算法引擎 + 同源渲染器**（唯
 | `@tripatlas/shared/split` | 分摊与结算 |
 | `@tripatlas/shared/phase` | 住宿基地 / 阶段推导 / 账单阶段归属 |
 | `@tripatlas/shared/budget` | 预算估算汇总 |
-| `@tripatlas/shared/renderer` | 同源渲染器（`renderer_version = 1.3`） |
+| `@tripatlas/shared/renderer` | 同源渲染器（`renderer_version = 1.4`） |
 | `@tripatlas/shared/live` | 行程执行投影：`planDayNodes` / `buildLiveNodes` / 时段字典（渲染器与宿主「记一笔」共用唯一排序/归属实现） |
 | `@tripatlas/shared/parser` | 导入解析器 |
 | `@tripatlas/shared/export` | 契约包 HTML 导出 |

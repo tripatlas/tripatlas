@@ -1,5 +1,5 @@
 /**
- * 「和 AI 改」抽屉：平台 AI 整份改写、外部 AI 通道（MCP / 精简任务包 / 只读链接）与任务包纯函数。
+ * 「和 AI 改」抽屉：平台 AI 整份改写、外部 AI 通道（MCP / HTML 任务包 / 只读链接）与任务包纯函数。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -307,7 +307,7 @@ describe('外部 AI 接入', () => {
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     expect(await screen.findByTestId('ai-mcp-card')).toBeTruthy();
     expect(screen.getByTestId('ai-mcp-card').textContent).toContain('尚未在平台管理中开启');
-    expect((screen.getByTestId('ai-compact') as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByTestId('ai-compact')).toBeNull();
 
     fireEvent.click(screen.getByTestId('ai-check-budget'));
     fireEvent.click(screen.getByTestId('ai-generate'));
@@ -418,28 +418,18 @@ describe('外部 AI 接入', () => {
 });
 
 describe('taskPackage 纯函数', () => {
-  it('精简模式体积更小且数据区完整，导入仍能还原同一行程', () => {
+  it('任务包默认精简且数据区完整，导入仍能还原同一行程', () => {
     const trip = buildEditTrip();
-    const full = buildTaskPackage({
+    const pkg = buildTaskPackage({
       trip,
       scope: 'all',
       scenario: 'recolor',
       includeBudget: true,
       includeMembers: false,
     });
-    const compact = buildTaskPackage({
-      trip,
-      scope: 'all',
-      scenario: 'recolor',
-      includeBudget: true,
-      includeMembers: false,
-      compact: true,
-    });
-    expect(compact.html.length).toBeLessThan(full.html.length);
-    expect(compact.html).not.toContain('trip-contract-doc');
-    expect(full.html).not.toContain('trip-contract-doc');
-    expect(parseTripFromHtml(compact.html).title).toBe(trip.title);
-    expect(parseTripFromHtml(full.html).title).toBe(trip.title);
-    expect(compact.opening).toContain('完整文件');
+    expect(pkg.html).not.toContain('trip-contract-doc');
+    expect(pkg.html).not.toContain('trip-map-data');
+    expect(parseTripFromHtml(pkg.html).title).toBe(trip.title);
+    expect(pkg.opening).toContain('完整文件');
   });
 });

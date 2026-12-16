@@ -22,6 +22,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   annotateEditableAnchors,
+  buildMapPayload,
   buildPlaceCard,
   segmentMatchesFilter as sharedSegmentMatchesFilter,
   type CostActuals,
@@ -105,25 +106,6 @@ export interface TripSurfaceProps {
   onStateChange?: (state: TripRenderState) => void;
   /** 点中某个行程节点（「记一笔」叠加层据此定位）。 */
   onNodeSelect?: (detail: TripNodeDetail) => void;
-}
-
-/**
- * 解析渲染器输出的地图数据。
- *
- * @param text `#trip-map-data` 脚本内容
- * @returns 地图载荷（解析失败返回 null）
- */
-export function parseMapPayload(text: string | null | undefined): MapPayload | null {
-  if (!text) return null;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (parsed && typeof parsed === 'object' && 'places' in (parsed as Record<string, unknown>)) {
-      return parsed as MapPayload;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 /** 渲染器 `trip:filter` 事件的 detail（字段都可能缺省）。 */
@@ -280,9 +262,8 @@ export function TripSurface({
     // 顺序不能反：boot 会重画 #daylist，先打标会被这次重画清掉。
     const detachAnchors = annotateEditableAnchors(host, data);
 
-    // 5) 取出地图数据并清空地图占位（地图由 MapView 接管）。
-    const mapScript = host.querySelector('#trip-map-data');
-    setPayload(parseMapPayload(mapScript?.textContent));
+    // 5) 从当前行程数据派生地图数据，并清空地图占位（地图由 MapView 接管）。
+    setPayload(buildMapPayload(data));
     const mapContainer = host.querySelector<HTMLElement>('#map');
     if (mapContainer && showMapArea) {
       mapContainer.innerHTML = '';

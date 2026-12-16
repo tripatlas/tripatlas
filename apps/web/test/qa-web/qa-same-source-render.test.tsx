@@ -27,7 +27,7 @@ import { render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { renderTripHtml } from '@tripatlas/shared/renderer';
+import { buildMapPayload, renderTripHtml } from '@tripatlas/shared/renderer';
 import { TripSurface } from '../../src/components/TripSurface';
 import { ItineraryTab } from '../../src/pages/ItineraryTab';
 import { persistSession } from '../../src/data/session';
@@ -313,7 +313,7 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
    *
    * 共享包 `renderTripHtml` 产出的是一个**完整 HTML 文档**，其 body 内依次是：
    * `<style id="trip-tokens">` → `<style id="trip-css">` → `<div id="app">`
-   * → `<script id="trip-data">` → `<script id="trip-map-data">` → `<script id="trip-renderer">`
+   * → `<script id="trip-data">` → `<script id="trip-renderer">`
    *
    * App 侧 `TripSurface` 的挂载行为对上述序列做了三处**刻意**的加工：
    * a) `<style id="trip-css">` 被抽出并加作用域后单独注入 → 不在宿主内；
@@ -322,7 +322,7 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
    * c) `#app > #map` 的占位内容被清空，改由 `MapView` 接管（地图不属于渲染器职责，
    * 渲染器只输出容器 + 序列化数据）。
    *
-   * 而 `<script id="trip-data">` / `#trip-map-data` 是**数据载体**而非「行程内容」。
+   * 而 `<script id="trip-data">` 是**数据载体**而非「行程内容」。
    *
    * 因此：
    * - 比整个 body → 必然不等（a/b/c 三处加工）；
@@ -464,7 +464,7 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
           source: 'import',
           fingerprint: 'fp1',
           contract_version: '2.0',
-          renderer_version: '1.3',
+          renderer_version: '1.4',
           is_active: true,
           created_at: '2027-01-01T00:00:00.000Z',
           data: trip as unknown as Record<string, unknown>,
@@ -635,16 +635,11 @@ describe('QA · 受保护配色出现在渲染产物中', () => {
     expect(tokens).toContain(`--accent:${PROTECTED.accent}`);
   });
 
-  it('地图序列化数据里的交通方式配色就是受保护色值', () => {
+  it('地图载荷的交通方式配色就是受保护色值，且产物不重复内嵌地图脚本', () => {
     const { container } = render(<TripSurface data={trip} />);
     const host = container.querySelector('[data-testid="trip-render-host"]') as HTMLElement;
-    const raw = host.querySelector('#trip-map-data')?.textContent ?? '';
-    expect(raw.length).toBeGreaterThan(0);
-    const payload = JSON.parse(raw) as {
-      mode_colors: Record<string, string>;
-      places: unknown[];
-      segments: unknown[];
-    };
+    expect(host.querySelector('#trip-map-data')).toBeNull();
+    const payload = buildMapPayload(trip);
     expect(payload.mode_colors['air']).toBe(PROTECTED.air);
     expect(payload.mode_colors['road']).toBe(PROTECTED.road);
     expect(payload.mode_colors['city']).toBe(PROTECTED.city);

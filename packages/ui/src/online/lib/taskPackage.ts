@@ -1,8 +1,8 @@
 /**
  * 任务包构造（取材出口的纯函数内核）。
  * ---------------------------------------------------------------
- * 【同源渲染红线】任务包里的 HTML **只能**由 `@tripatlas/shared/renderer` 的
- * `renderTripHtml` 产出；本文件只做「数据层面裁剪 + 文案拼装」，绝不自造外壳。
+ * 【同源渲染红线】任务包里的 HTML **只能**由 `@tripatlas/shared/export` 的
+ * `exportContractPackage` 产出（底层仍走共享渲染器）；本文件只做「数据层面裁剪 + 文案拼装」，绝不自造外壳。
  * 这里引渲染器是**取材材料导出**，不是第二个行程挂载点 —— 渲染仍走共享包同一份实现。
  *
  * 三个产出物：
@@ -14,7 +14,6 @@
  */
 
 import type { TripData } from '@tripatlas/shared/types';
-import { renderTripHtml } from '@tripatlas/shared/renderer';
 
 import { exportContractPackage } from '@tripatlas/shared/export';
 
@@ -40,8 +39,6 @@ export interface TaskPackageInput {
   includeBudget: boolean;
   /** 成员姓名（默认不带，需显式勾选）。 */
   includeMembers: boolean;
-  /** 精简模式：压缩数据区、省略附录与地图坐标，省 AI 上下文。 */
-  compact?: boolean;
 }
 
 /** 每项勾选状态。 */
@@ -298,12 +295,10 @@ export function buildChecklist(
  * @returns 任务包（`html` 由同源渲染器产出）
  */
 export function buildTaskPackage(input: TaskPackageInput): TaskPackage {
-  const { trip, scope, dayNo, scenario, requirement, includeBudget, includeMembers, compact = false } = input;
+  const { trip, scope, dayNo, scenario, requirement, includeBudget, includeMembers } = input;
 
   const clipped = clipTripForScope(trip, scope, dayNo, includeBudget);
-  const html = compact
-    ? exportContractPackage(clipped, { compact: true })
-    : renderTripHtml(clipped);
+  const html = exportContractPackage(clipped);
   const fileName = buildFileName(trip, scope, dayNo);
   const opening = buildOpening(trip, scope, dayNo, scenario, requirement);
   const checklist = buildChecklist(scope, includeBudget, includeMembers);

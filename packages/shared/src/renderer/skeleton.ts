@@ -118,11 +118,6 @@ h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em;line-heig
 .chips button{flex:none;padding:4px 10px;font-size:12px;line-height:1.5;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--body-ink);cursor:pointer;font-family:inherit;font-weight:600;transition:background .16s,border-color .16s,color .16s}
 .chips button:hover{border-color:var(--accent-line);background:var(--soft);color:var(--accent)}
 .chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
-/* 宽屏下日期条单行横滑（避免第 9、10 天单独掉到第二行） */
-@media (min-width:769px){
-  #daybar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-  #daybar::-webkit-scrollbar{display:none}
-}
 
 /* ══════════ 面板 ══════════ */
 .panel{display:none;padding:4px 18px 56px}

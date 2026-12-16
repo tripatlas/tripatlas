@@ -66,12 +66,11 @@ describe('G2 · 导出 HTML 自包含（不依赖任何外部 JS）', () => {
 
   it('在 Node 里执行内联脚本，能从数据区 JSON 真实渲染出三个 Tab 的内容', () => {
     const dataJson = extractScriptContent(exported, 'trip-data');
-    const mapJson = extractScriptContent(exported, 'trip-map-data');
     const runtime = extractInlineScript(exported, 'trip-renderer');
 
     const dom = createMiniDom(
-      ['trip-data', 'trip-map-data', 'app', 'daylist', 'costsum', 'costoverviewmeta', 'costdetail', 'costtypesum'],
-      { 'trip-data': dataJson, 'trip-map-data': mapJson },
+      ['trip-data', 'app', 'daylist', 'costsum', 'costoverviewmeta', 'costdetail', 'costtypesum'],
+      { 'trip-data': dataJson },
     );
 
     // 真实执行内联运行时脚本
@@ -106,8 +105,8 @@ describe('G2 · 导出 HTML 自包含（不依赖任何外部 JS）', () => {
     payload.trip.title = 'AI 改过的标题';
 
     const dom = createMiniDom(
-      ['trip-data', 'trip-map-data', 'app', 'daylist', 'costsum', 'costdetail', 'costtypesum'],
-      { 'trip-data': JSON.stringify(payload), 'trip-map-data': extractScriptContent(exported, 'trip-map-data') },
+      ['trip-data', 'app', 'daylist', 'costsum', 'costdetail', 'costtypesum'],
+      { 'trip-data': JSON.stringify(payload) },
     );
     runScript(runtime, dom);
 

@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
-import { renderTripHtml } from '@tripatlas/shared/renderer';
+import { buildMapPayload, renderTripHtml } from '@tripatlas/shared/renderer';
 import { TripSurface } from '../src/components/TripSurface';
 import { buildEmptyTrip } from '../src/lib/emptyTrip';
 
@@ -119,19 +119,13 @@ describe('同源渲染', () => {
     expect(css).not.toMatch(/(^|})\s*body\s*\{/);
   });
 
-  it('地图数据由渲染器输出（前端不另算一份）', () => {
+  it('地图数据由共享渲染器派生（前端不另算一份，产物不重复内嵌脚本）', () => {
     const data = buildSampleTrip();
     const { container } = render(<TripSurface data={data} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host');
-    const mapScript = host?.querySelector('#trip-map-data');
-    expect(mapScript).not.toBeNull();
+    expect(host?.querySelector('#trip-map-data')).toBeNull();
 
-    const payload = JSON.parse(mapScript?.textContent ?? '{}') as {
-      coordinate_system: string;
-      places: Array<{ key: string }>;
-      segments: Array<{ mode: string }>;
-      mode_colors: Record<string, string>;
-    };
+    const payload = buildMapPayload(data);
     expect(payload.coordinate_system).toBe('GCJ-02');
     expect(payload.places.map((place) => place.key)).toEqual(['csx', 'gz']);
     expect(payload.mode_colors.air).toBe('#2563eb');

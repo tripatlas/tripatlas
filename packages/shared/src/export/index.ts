@@ -33,28 +33,13 @@ export interface ExportOptions {
   styleTokens?: StyleTokenMap;
   /** 需要渲染的 Tab。 */
   tabs?: readonly TabKey[];
-  /** 是否包含契约注释与令牌表（默认 true）。 */
-  includeAnnotations?: boolean;
-  /** 生成时间（ISO 8601）。仅用于注释展示，不参与指纹与往返 diff。 */
-  generatedAt?: string;
   /** 文档标题（缺省用 `data.title`）。 */
   title?: string;
-  /**
-   * 精简模式（**给 AI 读的模板**）。
-   *
-   * - 数据区 JSON 去掉缩进（信息一字不少，体积约降 40%）；
-   * - 地图序列化数据清空（AI 用不到坐标数组）；
-   * - 省略契约附录（令牌表 / 字段表，人类阅读用）。
-   *
-   * **不影响指纹**：数据区、地图块、附录都不参与骨架哈希，
-   * 因此精简模板导入后仍是 L0 通道，且数据完整。
-   */
-  compact?: boolean;
 }
 
-/** 把数据区 JSON 压成单行、清空地图数据块（不改变任何信息量）。 */
+/** 把数据区 JSON 压成单行（不改变任何信息量）。 */
 function compactFragment(fragment: string): string {
-  const dataCompacted = fragment.replace(
+  return fragment.replace(
     /(<script type="application\/json" id="trip-data">)([\s\S]*?)(<\/script>)/,
     (_m, open: string, body: string, close: string) => {
       try {
@@ -64,30 +49,6 @@ function compactFragment(fragment: string): string {
       }
     },
   );
-  return dataCompacted.replace(
-    /(<script type="application\/json" id="trip-map-data">)[\s\S]*?(<\/script>)/,
-    '$1{}$2',
-  );
-}
-
-/** 契约注释（机器可读，供导入器与人类校对）。 */
-export function buildContractComment(
-  fingerprint: string,
-  generatedAt?: string,
-): string {
-  return [
-    '<!--',
-    'TRIP-CONTRACT',
-    `contract_version: ${CONTRACT_VERSION}`,
-    `renderer_version: ${RENDERER_VERSION}`,
-    `fingerprint: ${fingerprint}`,
-    `data_marker: TRIP-DATA:BEGIN … TRIP-DATA:END（成对出现，中间是 JSON）`,
-    'style_layer: :root CSS variables only（禁止修改 HTML 骨架与渲染器逻辑）',
-    'content_layer: 8 个内容维度（地点 / 补充信息 / 每日安排 / 餐食 / 交通段 / 公交明细 / 口碑 / 预算）',
-    'note: 本文件包含行程内容，不含账目（导入不会影响账单）',
-    ...(generatedAt ? [`generated_at: ${generatedAt}`] : []),
-    '-->',
-  ].join('\n');
 }
 
 /** 样式令牌表（L3 层说明 + 当前取值）。 */
@@ -170,7 +131,7 @@ export function exportContractPackage(data: TripData, options: ExportOptions = {
     ...(options.styleTokens ? { styleTokens: options.styleTokens } : {}),
     ...(options.tabs ? { tabs: options.tabs } : {}),
   });
-  const fragment = options.compact ? compactFragment(rendered) : rendered;
+  const fragment = compactFragment(rendered);
   const fingerprint = computeSkeletonFingerprint(fragment);
   const meta = createTemplateMeta({
     fingerprint,
@@ -182,13 +143,6 @@ export function exportContractPackage(data: TripData, options: ExportOptions = {
     renderer_version: RENDERER_VERSION,
     fingerprint,
   });
-
-  const annotations =
-    options.includeAnnotations === false || options.compact
-      ? ''
-      : [buildContractComment(fingerprint, options.generatedAt), buildTokenTable(options.styleTokens), buildContractAnnotations(data)].join(
-          '\n',
-        );
 
   const title = options.title ?? data.title ?? '行程';
   return [
@@ -202,7 +156,6 @@ export function exportContractPackage(data: TripData, options: ExportOptions = {
     '<body>',
     fragment,
     metaBlock,
-    annotations,
     '</body>',
     '</html>',
     '',

@@ -12,8 +12,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Tab from '@mui/material/Tab';
@@ -66,8 +64,6 @@ export function TemplatePage(): JSX.Element {
   } = useAsyncData<OnlinePlanSummary[]>(() => services.plans.listPlans(), [services]);
   const [planId, setPlanId] = useState(initialPlanId);
   const [extra, setExtra] = useState('');
-  /** 精简模板：给 AI 省上下文（数据一字不少，只去掉缩进 / 地图坐标 / 附录）。 */
-  const [compact, setCompact] = useState(true);
   const [copied, setCopied] = useState<string | null>(null);
   const [externalChannel, setExternalChannel] = useState<ExternalChannel>('template');
   const [externalChannelPicked, setExternalChannelPicked] = useState(false);
@@ -136,16 +132,7 @@ export function TemplatePage(): JSX.Element {
   /** 空白模板 HTML（共享包产出）。 */
   const templateHtml = useMemo(() => {
     const empty = buildEmptyTrip(summary?.title ? `${summary.title}（模板）` : '行程模板');
-    return exportContractPackage(empty, {
-      generatedAt: new Date().toISOString(),
-      ...(compact ? { compact: true } : {}),
-    });
-  }, [summary, compact]);
-
-  /** 完整版体积（用于展示「省了多少」）。 */
-  const fullTemplateSize = useMemo(() => {
-    const empty = buildEmptyTrip(summary?.title ? `${summary.title}（模板）` : '行程模板');
-    return exportContractPackage(empty, { generatedAt: new Date().toISOString() }).length;
+    return exportContractPackage(empty);
   }, [summary]);
 
   /** 契约附录。 */
@@ -370,29 +357,6 @@ export function TemplatePage(): JSX.Element {
                     <li>内联 CSS + JS，空数据区</li>
                     <li>骨架指纹随文件声明，导入时三重比对</li>
                   </ul>
-                  <FormControlLabel
-                    sx={{ mt: 1, alignItems: 'flex-start' }}
-                    control={
-                      <Checkbox
-                        size="small"
-                        checked={compact}
-                        onChange={(event) => setCompact(event.target.checked)}
-                        data-testid="template-compact"
-                      />
-                    }
-                    label={
-                      <span style={{ fontSize: 12.5, lineHeight: 1.6 }}>
-                        精简模板（给 AI 省上下文）
-                        <br />
-                        <span className="ta-muted ta-small">
-                          数据一字不少，只去掉缩进、地图坐标与附录
-                          {compact && fullTemplateSize > templateHtml.length
-                            ? ` · 省 ${Math.round((1 - templateHtml.length / fullTemplateSize) * 100)}%`
-                            : ''}
-                        </span>
-                      </span>
-                    }
-                  />
                   <Button
                     size="small"
                     variant="contained"
