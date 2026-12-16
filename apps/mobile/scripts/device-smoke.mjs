@@ -9,8 +9,15 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+
+/** 将默认 APK 相对路径按仓库根目录解析，兼容从工作区目录执行 npm 脚本。 */
+export function resolveApkPath(apkPath) {
+  return isAbsolute(apkPath) ? apkPath : resolve(REPO_ROOT, apkPath);
+}
 
 export const PACKAGE_NAME = 'com.tripatlas.app';
 export const MAIN_ACTIVITY = `${PACKAGE_NAME}/.MainActivity`;
@@ -131,8 +138,9 @@ export async function runDeviceSmoke(options) {
   };
 
   if (options.install) {
-    if (!existsSync(resolve(options.apk))) throw new Error(`APK 不存在：${options.apk}`);
-    adb(serial, ['install', '-r', resolve(options.apk)]);
+    const apkPath = resolveApkPath(options.apk);
+    if (!existsSync(apkPath)) throw new Error(`APK 不存在：${apkPath}`);
+    adb(serial, ['install', '-r', apkPath]);
   }
 
   const devices = adb(serial, ['devices']).split(/\r?\n/).slice(1).filter((line) => line.includes('\tdevice'));

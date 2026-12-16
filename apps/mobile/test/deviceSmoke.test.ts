@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseArgs } from '../scripts/device-smoke.mjs';
+import { parseArgs, resolveApkPath } from '../scripts/device-smoke.mjs';
 
 describe('设备冒烟脚本参数', () => {
   it('默认参数指向 debug APK 与 9222 端口', () => {
@@ -20,5 +20,12 @@ describe('设备冒烟脚本参数', () => {
       write: true,
     });
     expect(() => parseArgs(['--port', '0'])).toThrow('--port');
+  });
+
+  it('APK 相对路径从仓库根目录解析，绝对路径保持原样', () => {
+    expect(resolveApkPath('apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk')).toMatch(
+      /[\\/]apps[\\/]mobile[\\/]android[\\/]app[\\/]build[\\/]outputs[\\/]apk[\\/]debug[\\/]app-debug\.apk$/,
+    );
+    expect(resolveApkPath('C:/tmp/app-debug.apk')).toBe('C:/tmp/app-debug.apk');
   });
 });
