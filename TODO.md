@@ -19,9 +19,9 @@
   - [x] `AiDrawer`、`PlatformAiGeneratePanel`、`PendingDrafts`、`DraftActionBar`、`DraftReview`、`DraftChangeList`、`DraftPreview`、`SandboxPreview`、`McpConnectionPanel`、`McpPromptBlock`
   - [x] `AdminAiSettings`、`AdminMcpSettings`
 - [x] 扩展 `OnlineServices` 与 `AuthPort` 覆盖剩余领域：成员管理（邀请/改角色/移除）、行程版本与草稿工作流、账单与收据、结算、模板、公开分享、平台管理、平台 AI 生成/任务/配额、MCP 管理、管理端 AI 与 MCP 配置。
-- [ ] 实现真正连接 `packages/core` 契约的在线 HTTP 适配器，替换当前 `apps/web/src/services/onlineServices.tsx` 对旧 `data/repository`/`api` 的委托；统一错误映射、鉴权头、会话恢复与请求取消。
+- [ ] 实现真正连接 `packages/core` 契约的在线 HTTP 适配器，替换当前 `apps/web/src/services/onlineServices.tsx` 对旧 `data/repository`/`api` 的委托；统一错误映射、鉴权头、会话恢复与请求取消。当前已完成服务端口扩展、API 基地址注入与请求/上传/下载地址统一，Web 适配器仍委托既有数据层，待替换后同步迁移依赖旧桩的测试。
 - [x] 把在线启动入口、路由、主题与必要外壳统一到共享 UI + 适配器组合；API 基地址支持在启动时注入并让下载、上传、导出地址统一基于该地址。
-- [ ] 全部页面迁完后删除 `apps/web` 中重复的旧页面、组件、hooks 与 `data/repository.ts` 中不再使用的数据访问代码，并保持 Web 现有 400 条行为测试不回退。
+- [ ] 全部页面迁完后删除 `apps/web` 中重复的旧页面、组件、hooks 与 `data/repository.ts` 中不再使用的数据访问代码，并保持 Web 现有 400 条行为测试不回退。当前页面、组件、hooks 与工具已收口为共享实现或薄包装，仍保留 `data/repository.ts`、`api/` 与 `data/session.ts` 作为 Web 适配与兼容测试依赖。
 
 ## 服务端与共享核心
 
