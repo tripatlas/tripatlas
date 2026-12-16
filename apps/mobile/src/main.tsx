@@ -1,3 +1,4 @@
+import { App as CapacitorApp } from '@capacitor/app';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -15,6 +16,12 @@ async function boot(): Promise<void> {
   const container = document.getElementById('root');
   if (!container) throw new Error('缺少 #root 挂载点');
   const services = await createMobileServices(log);
+  void CapacitorApp.addListener('backButton', () => {
+    const event = new CustomEvent('tripatlas:back', { cancelable: true });
+    window.dispatchEvent(event);
+    if (!event.defaultPrevented) void CapacitorApp.exitApp();
+  });
+  log('native.backButton=registered');
   createRoot(container).render(
     <StrictMode>
       <AppRoot services={services} title="TriAtlas" onDiagnosticsLog={log} />

@@ -49,6 +49,18 @@ function WorkspaceShell({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [online, setOnline] = useState<boolean>(() => navigator.onLine !== false);
+
+  useEffect(() => {
+    const handleOnline = () => setOnline(true);
+    const handleOffline = () => setOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const reloadPlans = useCallback(async () => {
     try {
@@ -57,6 +69,28 @@ function WorkspaceShell({
       setError(errorMessage(err));
     }
   }, [app]);
+
+  // 系统返回键由原生层转成可取消的 back 事件：优先收起详情/表单/返回计划页，根页面不取消则由原生退出。
+  useEffect(() => {
+    const handleBack = (event: Event) => {
+      if (selectedPlanId) {
+        event.preventDefault();
+        setSelectedPlanId(null);
+        void reloadPlans();
+      } else if (showCreate) {
+        event.preventDefault();
+        setShowCreate(false);
+      } else if (showTrash) {
+        event.preventDefault();
+        setShowTrash(false);
+      } else if (tab !== 'plans') {
+        event.preventDefault();
+        setTab('plans');
+      }
+    };
+    window.addEventListener('tripatlas:back', handleBack);
+    return () => window.removeEventListener('tripatlas:back', handleBack);
+  }, [selectedPlanId, showCreate, showTrash, tab, reloadPlans]);
 
   const reloadAll = useCallback(async () => {
     setError(null);
@@ -170,6 +204,10 @@ function WorkspaceShell({
           <p className="ta-muted ta-small">
             {workspace?.name ?? '…'} · {modeLabel}
             {services.capabilities.mode === 'local' ? ' · 数据仅保存在本机 SQLite' : ''}
+            {' '}
+            <span className={online ? 'ta-net-badge ta-net-online' : 'ta-net-badge ta-net-offline'}>
+              {online ? '网络可用' : '离线中 · 本地功能可用'}
+            </span>
           </p>
         </div>
         {!selectedPlan && (
@@ -184,6 +222,11 @@ function WorkspaceShell({
       <main className="ta-main">
         {error && <p role="alert" className="ta-error">{error}</p>}
         {notice && <p className="ta-notice">{notice}</p>}
+        {!online && (
+          <p className="ta-offline-banner" role="status">
+            当前已离线：在线地图瓦片与 AI 生成等外部服务不可用；本地计划、行程、账单、结算、导入导出与备份恢复仍可正常使用。
+          </p>
+        )}
 
         {selectedPlan ? (
           <PlanDetail

@@ -112,6 +112,17 @@ input[type='checkbox'], input[type='radio'] { width: auto; min-height: 0; }
 .ta-attachment-list { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 6px; }
 .ta-attachment-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; border-top: 1px solid #e2e8f0; }
 .ta-attachment-list li > span { min-width: 0; word-break: break-all; }
+.ta-map-shell { margin-top: 12px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px; background: #f8fafc; }
+.ta-map-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.ta-map { height: 260px; width: 100%; border-radius: 8px; border: 1px solid #e2e8f0; background: #e2e8f0; z-index: 0; }
+.ta-map-status { margin: 6px 0 0; }
+.ta-map-offline { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+.ta-map-empty { margin-top: 10px; }
+.ta-map-places { margin: 6px 0 0; color: #475569; word-break: break-word; }
+.ta-net-badge { display: inline-block; font-size: 11px; line-height: 1.5; padding: 1px 7px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
+.ta-net-online { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
+.ta-net-offline { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+.ta-offline-banner { color: #92400e; background: #fffbeb; border: 1px solid #fde68a; padding: 10px 12px; border-radius: 8px; margin: 8px 0; font-size: 13px; }
 
 @media (max-width: 560px) {
   .ta-grid-2 { grid-template-columns: 1fr; }

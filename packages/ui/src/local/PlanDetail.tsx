@@ -21,6 +21,7 @@ import type {
 
 import { ExpenseAttachments } from './ExpenseAttachments.js';
 import { PlanFormFields } from './PlanForm.js';
+import { TripMap } from './TripMap.js';
 import {
   copyText,
   errorMessage,
@@ -241,6 +242,7 @@ function ItineraryTab({
                 保存于 {formatShortTime(detail.createdAt)} · 指纹 {detail.fingerprint.slice(0, 12)} · {detail.dayCount} 天
               </p>
               <TripPreview detail={detail} />
+              <TripMap data={detail.data} />
               {!detail.isActive && (
                 <div className="ta-actions">
                   <button type="button" className="ta-primary" disabled={busy} onClick={() => void restoreVersion(detail.id)}>

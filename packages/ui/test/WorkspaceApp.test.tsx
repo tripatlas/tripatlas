@@ -89,5 +89,20 @@ describe('WorkspaceApp (local mode)', () => {
     fireEvent.click(screen.getByRole('button', { name: '打开' }));
     await waitFor(() => expect(screen.getByText('还没有行程版本。')).toBeTruthy());
     expect(screen.queryByRole('button', { name: /邀请成员|创建分享链接|平台管理|公开分享/ })).toBeNull();
+
+    fireEvent(window, new Event('offline'));
+    await waitFor(() => expect(screen.getByText(/当前已离线/)).toBeTruthy());
+    expect(screen.getByText('离线中 · 本地功能可用')).toBeTruthy();
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(screen.queryByText(/当前已离线/)).toBeNull());
+    expect(screen.getByText('网络可用')).toBeTruthy();
+
+    const back = new CustomEvent('tripatlas:back', { cancelable: true });
+    fireEvent(window, back);
+    expect(back.defaultPrevented).toBe(true);
+    await waitFor(() => expect(screen.getByText('我的旅行计划（1）')).toBeTruthy());
+    const rootBack = new CustomEvent('tripatlas:back', { cancelable: true });
+    fireEvent(window, rootBack);
+    expect(rootBack.defaultPrevented).toBe(false);
   });
 });

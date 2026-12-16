@@ -49,8 +49,10 @@
 - 保留阶段 0 `AppRoot` 探针视图（未注入 `services.app` 时使用）
 - 新增 `WorkspaceApp`：仅通过注入的 `AppServices.app` 与可选 `platform` 访问能力，不直接 HTTP / SQLite / 浏览器存储
   - 计划列表/新建/编辑/删除/回收站恢复
-  - 计划详情：行程版本查看/恢复/删除/存为模板；账单记一笔/编辑/删除/恢复/分类统计/每人净额与建议转账；账单收据附件选择/列表/删除；本地成员；AI 草稿查看/采纳/拒绝；导入解析预览与保存版本；AI 生成/编辑；导出离线 HTML（保存/系统分享/复制）
+  - 计划详情：行程版本查看/恢复/删除/存为模板；行程在线地图（Leaflet + OpenStreetMap 瓦片，GCJ-02→WGS-84 纠偏，按天去重标点连线；无坐标/瓦片失败/断网降级为文字行程）；账单记一笔/编辑/删除/恢复/分类统计/每人净额与建议转账；账单收据附件选择/列表/删除；本地成员；AI 草稿查看/采纳/拒绝；导入解析预览与保存版本；AI 生成/编辑；导出离线 HTML（保存/系统分享/复制）
   - 全局模板页与设置页（空间重命名、AI 配置与连接测试、含附件的一致备份导出/恢复、二次确认删除本地数据并同步清理附件文件）
+  - 网络状态：顶栏显示网络可用/离线中并监听 `online`/`offline`；离线提示横幅区分外部服务（地图/AI）与本地功能，本地核心操作不受影响
+  - 系统返回键：监听原生 `tripatlas:back` 可取消事件，依次收起计划详情/新建表单/回收站或返回计划页；根页面不取消时由原生退出应用
 - 本地模式能力声明 `createCapabilityProfile('local')` 只包含 externalAi/maps/localExport，界面不提供邀请、多人协作、公开分享链接、平台管理入口
 - UI 测试覆盖阶段 0 探针及本地应用壳渲染与无协作/管理入口
 
@@ -63,19 +65,21 @@
   - `TriAtlasPlatform`：SAF 系统文件选择器保存文本文件、选择附件文件（上限 5 MB，返回 Base64）；写入缓存目录经 FileProvider + 系统分享面板分享离线 HTML / 备份 JSON（`PlatformAdapter` 端口）
   - `TriAtlasFiles`：附件私有目录 `filesDir/triatlas/attachments` 的原子写入/读取/删除/枚举，仅接受安全 ID，经 `AttachmentFileStore` 端口接入核心
   - `ProbeSqlite`：薄原生 SQLite 备选与阶段 0 诊断
-- AI 传输 `createFetchAiTransport`：App 内直接请求用户配置的外部模型 API，不经过任何 TriAtlas 服务端或平台代理；未配置 env 时使用 App 内设置，`.env.local` 配置会在首次启动迁移到安全存储
+- 原生返回键通过 `@capacitor/app` 监听 `backButton` 并派发可取消事件；AI 传输 `createFetchAiTransport`：App 内直接请求用户配置的外部模型 API，不经过任何 TriAtlas 服务端或平台代理；未配置 env 时使用 App 内设置，`.env.local` 配置会在首次启动迁移到安全存储
 - 本地直连生成使用精简提示词以适配免费推理模型的输出额度；输出仍经共享校验器校验，失败写入任务记录并清晰提示
 - 实测（Pixel_10a AVD，API 37）：
   - 首次启动生成本地空间、建库 v1；杀进程重启数据保留，第二次启动 `boot.toDoubleRafMs=216ms` 量级
   - 真机流程：新建计划 → 添加成员 → 导入 L1 TripData → 账单 ¥128.50 均摊（两人各 ¥64.25、建议转账正确）→ 导出离线 HTML（SAF 保存打开系统文件选择器并成功取消提示）→ 备份生成 JSON（9 张表）并整库恢复成功
   - 附件与迁移真机流程（Pixel_10a AVD）：旧 v1 数据库升级到 v2 前生成 `VACUUM INTO` 备份，v2 就绪且原有数据保留；账单行添加附件走系统 DocumentsUI 选择文件，文件写入应用私有目录、元数据入库；生成含附件 Base64 的备份并整库恢复成功（含 1 个附件），文件保留
+  - 地图与返回键实测（Pixel_10a AVD）：有坐标的行程版本挂载地图后加载 OpenStreetMap 瓦片成功（3 个地点标记 + 连线），无坐标版本显示文字降级提示；系统返回键先关闭计划详情返回计划列表，根页面再按退出应用
+  - Release/R8 构建验证：`assembleRelease` 成功（`minifyEnabled true`，产物 `app-release-unsigned.apk`，未签名发布包不入库）；用本机调试密钥对产物临时签名后安装到模拟器可正常启动、通过 SQLite/Keystore 等插件加载原有本地数据（正式发布需自行配置发布签名）
   - 真实 OpenRouter 免费模型 `nvidia/nemotron-3.5-lightning:free` 直连生成 4 天草稿成功（约 60 秒），草稿采纳后生成 v2 生效版本；密钥保存到安全存储且不进备份/数据库/日志
 
 ## 待迁移 / 后续收口（按 RESTART_PLAN）
 
 1. `apps/web` 页面迁入 `packages/ui` / 注入应用服务，HTTP 适配器接入 `core`，清除页面直接 `api/*` / `data/repository` 导入，并保持现有 Web 400 用例与在线流程不回退
 2. `apps/server` 业务模块改用共享 `core` 用例与校验，保留 Express 传输、认证、RBAC 执行层、审计、幂等、在线分享、管理、配额、同步；在线专属能力不进本地模式
-3. 本地端后续增强：地图 SDK 接入与降级、原生生命周期/返回键/网络状态完善、R8 release 构建与 API 26 真机/低存储测试
+3. 本地端后续增强：原生网络状态插件化（当前监听 WebView 的 online/offline 事件）、API 26 真机/模拟器与低存储/恢复异常测试、正式发布签名与构建流水线
 4. 同步、多人协作、桌面端按计划后续设计，首版不引入 outbox / CRDT / 本地远程自动合并
 
 ## 已知注意
