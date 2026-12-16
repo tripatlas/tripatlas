@@ -14,6 +14,10 @@
 - 来源：`platform/packages/shared`（标签 `v0.4.0`），111 个源文件/脚本/测试文件（含 `__fixtures__`、渲染器运行时生成脚本）
 - 变更：package.json 版本 0.4.0 / private；移除 publishConfig 等发布配置；统一 `.js` 说明符；5 处无行为变化 lint 清理及失效 eslint-disable 注释移除
 - 验证：typecheck、427 用例 / 33 文件、build、根 lint 全过
+- 共享规则抽取（在线收口第一步）：
+  - `shared/src/expenses/rules.ts`（导出 `@tripatlas/shared/expenses`）：日期校验、账单更新补丁净化、换汇金额、四种分摊方式份额计算与 `ExpenseRuleError`；服务端 `expenses/service.ts` 改为调用该实现并仅做 `AppError` 映射，本地核心日期校验复用同一日期规则。
+  - `shared/src/itinerary/rules.ts`（导出 `@tripatlas/shared/itinerary`）：行程顶层字段白名单、记账域字段黑名单与剥离、入口 CRS 归一化；服务端行程/草稿复用共享实现；本地核心保存行程版本前同样净化（剥离记账字段、拒绝未知字段、CRS 归一化）。
+  - 新增 10 条共享规则用例；`@tripatlas/server` 260 用例与 `@tripatlas/web` 400 用例回归全过。
 
 ### `apps/server` 与 `apps/web` 在线基线
 
@@ -77,8 +81,8 @@
 
 ## 待迁移 / 后续收口（按 RESTART_PLAN）
 
-1. `apps/web` 页面迁入 `packages/ui` / 注入应用服务，HTTP 适配器接入 `core`，清除页面直接 `api/*` / `data/repository` 导入，并保持现有 Web 400 用例与在线流程不回退
-2. `apps/server` 业务模块改用共享 `core` 用例与校验，保留 Express 传输、认证、RBAC 执行层、审计、幂等、在线分享、管理、配额、同步；在线专属能力不进本地模式
+1. `apps/web` 页面迁入 `packages/ui` / 注入应用服务，HTTP 适配器接入 `core`，清除页面直接 `api/*` / `data/repository` 导入，并保持现有 Web 400 用例与在线流程不回退（仍是原在线基线实现，未开始页面迁移）
+2. `apps/server` 其余业务模块（plans / members / drafts / ai 等）改用共享 `core` 用例与校验，保留 Express 传输、认证、RBAC 执行层、审计、幂等、在线分享、管理、配额、同步；在线专属能力不进本地模式（当前仅 expenses 与 itinerary 的纯规则已抽到 shared 并由服务端复用，完整用例委托尚未完成）
 3. 本地端后续增强：原生网络状态插件化（当前监听 WebView 的 online/offline 事件）、API 26 真机/模拟器与低存储/恢复异常测试、正式发布签名与构建流水线
 4. 同步、多人协作、桌面端按计划后续设计，首版不引入 outbox / CRDT / 本地远程自动合并
 

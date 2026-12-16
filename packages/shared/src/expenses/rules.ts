@@ -1,0 +1,232 @@
+/**
+ * 记账域共享规则（服务端与本地端唯一实现）。
+ *
+ * 这里只放与存储、框架无关的输入净化、金额换算与分摊校验，
+ * 不抛 HTTP 错误；调用方按 `ExpenseRuleError.code` 映射到各自的错误模型。
+ */
+import { normalizeCostCategory } from '../constants/enums.js';
+import {
+  splitByAmount,
+  splitByRatio,
+  splitEqual,
+  splitExcludeAll,
+  SplitSumMismatchError,
+  type Share,
+} from '../split/index.js';
+
+/** 记账规则错误码；`VALIDATION` 的详情固定带 `{ fields: { [字段]: 说明 } }`。 */
+export type ExpenseRuleErrorCode = 'VALIDATION' | 'SPLIT_NO_PARTICIPANTS' | 'SPLIT_SUM_MISMATCH';
+
+/** 记账域纯规则错误。 */
+export class ExpenseRuleError extends Error {
+  readonly code: ExpenseRuleErrorCode;
+  readonly details: Record<string, unknown>;
+
+  constructor(code: ExpenseRuleErrorCode, details: Record<string, unknown>, message: string) {
+    super(message);
+    this.name = 'ExpenseRuleError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/** 校验日期为真实存在的 YYYY-MM-DD。 */
+export function isValidExpenseDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isNumberRecord(value: unknown): value is Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value as Record<string, unknown>).every((item) => typeof item === 'number' && Number.isFinite(item));
+}
+
+function ruleFail(field: string, message: string): never {
+  throw new ExpenseRuleError('VALIDATION', { fields: { [field]: message } }, message);
+}
+
+/**
+ * 净化账单更新补丁：只保留允许更新的业务字段并做类型校验。
+ * REST 与同步共用同一口径。
+ */
+export function sanitizeExpensePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+
+  const occurredOn = patch['occurred_on'];
+  if (occurredOn !== undefined) {
+    if (typeof occurredOn !== 'string' || !isValidExpenseDate(occurredOn)) ruleFail('occurred_on', '日期格式应为 YYYY-MM-DD');
+    clean['occurred_on'] = occurredOn;
+  }
+  for (const key of ['category', 'payment_method', 'unit_basis', 'currency'] as const) {
+    const value = patch[key];
+    if (value !== undefined) {
+      if (typeof value !== 'string' || value.length === 0) ruleFail(key, '必须是字符串');
+      // 旧客户端的「交通」等历史类别归一为统一费用类别。
+      clean[key] = key === 'category' ? normalizeCostCategory(value) : value;
+    }
+  }
+  const splitMode = patch['split_mode'];
+  if (splitMode !== undefined) {
+    if (!['equal', 'by_amount', 'by_ratio', 'exclude_all'].includes(String(splitMode))) {
+      ruleFail('split_mode', '不支持的分摊方式');
+    }
+    clean['split_mode'] = splitMode;
+  }
+  const payerId = patch['payer_id'];
+  if (payerId !== undefined) {
+    if (typeof payerId !== 'string' || payerId.length === 0) ruleFail('payer_id', '必须指定付款人');
+    clean['payer_id'] = payerId;
+  }
+  const amount = patch['amount'];
+  if (amount !== undefined) {
+    if (typeof amount !== 'number' || !Number.isSafeInteger(amount)) ruleFail('amount', '金额必须是安全整数（单位：分）');
+    clean['amount'] = amount;
+  }
+  const fxRate = patch['fx_rate'];
+  if (fxRate !== undefined) {
+    if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
+      ruleFail('fx_rate', '汇率必须为正数');
+    }
+    clean['fx_rate'] = fxRate;
+  }
+  const unitPrice = patch['unit_price'];
+  if (unitPrice !== undefined) {
+    if (unitPrice !== null && (typeof unitPrice !== 'number' || !Number.isSafeInteger(unitPrice))) {
+      ruleFail('unit_price', '单价必须是整数分');
+    }
+    clean['unit_price'] = unitPrice;
+  }
+  const quantity = patch['quantity'];
+  if (quantity !== undefined) {
+    if (quantity !== null && (typeof quantity !== 'number' || !Number.isFinite(quantity))) {
+      ruleFail('quantity', '数量必须是数字');
+    }
+    clean['quantity'] = quantity;
+  }
+  if (patch['phase_auto'] !== undefined) {
+    if (typeof patch['phase_auto'] !== 'boolean') ruleFail('phase_auto', '必须是布尔值');
+    clean['phase_auto'] = patch['phase_auto'];
+  }
+  for (const key of ['phase_id', 'note', 'related_expense_id', 'budget_item_id', 'node_key'] as const) {
+    const value = patch[key];
+    if (value !== undefined) {
+      if (value !== null && typeof value !== 'string') ruleFail(key, '必须是字符串或 null');
+      if (typeof value === 'string' && value.length > 200) ruleFail(key, '内容过长');
+      clean[key] = value;
+    }
+  }
+  const participants = patch['participants'];
+  if (participants !== undefined) {
+    if (!Array.isArray(participants) || participants.some((id) => typeof id !== 'string')) {
+      ruleFail('participants', '参与者必须是成员 id 列表');
+    }
+    clean['participants'] = participants;
+  }
+  const shares = patch['shares'];
+  if (shares !== undefined) {
+    if (!isNumberRecord(shares)) ruleFail('shares', '份额必须是成员 id 到金额的映射');
+    clean['shares'] = shares;
+  }
+  const ratios = patch['ratios'];
+  if (ratios !== undefined) {
+    if (!isNumberRecord(ratios) || Object.values(ratios as Record<string, number>).some((value) => value <= 0)) {
+      ruleFail('ratios', '比例必须是正数');
+    }
+    clean['ratios'] = ratios;
+  }
+  return clean;
+}
+
+/** 按快照汇率计算人民币金额，并保证不超出安全整数范围。 */
+export function computeExpenseAmountCny(amount: number, fxRate: number | null): number {
+  const value = fxRate ? Math.round(amount * fxRate) : amount;
+  if (!Number.isSafeInteger(value)) {
+    throw new ExpenseRuleError('VALIDATION', { fields: { amount: '金额换算后超出可表示范围' } }, '金额过大');
+  }
+  return value;
+}
+
+/** 参与分摊校验所需的最小输入。 */
+export interface ExpenseShareRuleInput {
+  amount: number;
+  split_mode: string;
+  shares?: Record<string, number>;
+  ratios?: Record<string, number>;
+}
+
+function toShareRecord(shares: readonly Share[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const share of shares) out[share.member_id] = share.amount;
+  return out;
+}
+
+/**
+ * 按分摊方式计算份额快照并校验总额。
+ *
+ * @param input 金额、方式与自定义份额/比例。
+ * @param participants 参与分摊的成员（接口层已校验为有效成员）。
+ * @param order 成员排序键（为空时退化为成员表顺序）。
+ * @param memberIds 全部有效成员 id（`exclude_all` 需要全员 0 份额）。
+ */
+export function computeExpenseShares(
+  input: ExpenseShareRuleInput,
+  participants: readonly string[],
+  order: readonly string[],
+  memberIds: readonly string[],
+): Record<string, number> {
+  if (input.split_mode !== 'exclude_all' && participants.length === 0) {
+    throw new ExpenseRuleError(
+      'SPLIT_NO_PARTICIPANTS',
+      { fields: { participants: '至少需要一位参与者' } },
+      '至少需要一位参与者',
+    );
+  }
+
+  const memberOrder = order.length > 0 ? [...order] : [...memberIds];
+  let shares: Record<string, number>;
+  try {
+    switch (input.split_mode) {
+      case 'equal': {
+        shares = toShareRecord(splitEqual(input.amount, [...participants], memberOrder));
+        break;
+      }
+      case 'by_amount': {
+        shares = toShareRecord(splitByAmount(input.amount, input.shares ?? {}, memberOrder));
+        break;
+      }
+      case 'by_ratio': {
+        const ratios = input.ratios ?? input.shares ?? {};
+        shares = toShareRecord(splitByRatio(input.amount, ratios, memberOrder));
+        break;
+      }
+      case 'exclude_all': {
+        // 不分摊：全员 0 份额（该笔为个人私有支出）。
+        const allMembers = [...memberIds];
+        shares = toShareRecord(splitExcludeAll(input.amount, allMembers, allMembers, memberOrder));
+        break;
+      }
+      default:
+        ruleFail('split_mode', '不支持的分摊方式');
+    }
+  } catch (error) {
+    if (error instanceof SplitSumMismatchError) {
+      throw new ExpenseRuleError(
+        'SPLIT_SUM_MISMATCH',
+        { expected: error.expected, actual: error.actual },
+        '份额总额与账单金额不符',
+      );
+    }
+    throw error;
+  }
+
+  const sum = Object.values(shares).reduce((acc, value) => acc + value, 0);
+  if (input.split_mode !== 'exclude_all' && sum !== input.amount) {
+    throw new ExpenseRuleError(
+      'SPLIT_SUM_MISMATCH',
+      { expected: input.amount, actual: sum },
+      '份额总额与账单金额不符',
+    );
+  }
+  return shares;
+}

@@ -5,7 +5,12 @@
  * 【幂等】 接受 `client_mutation_id`，重复提交返回首次结果。
  */
 import { CONTRACT_VERSION, RENDERER_VERSION, upgradeTripData } from '@tripatlas/shared';
-import { normalizeTripCrs, type CrsPlaceLike } from '@tripatlas/shared/geo';
+import {
+  LEDGER_DOMAIN_FIELDS,
+  normalizeTripPayloadCrs,
+  sanitizeTripPayload,
+  type TripPayloadSanitization,
+} from '@tripatlas/shared/itinerary';
 import { derivePhasesForTrip } from '@tripatlas/shared/parser';
 import type { Phase, TripData } from '@tripatlas/shared';
 
@@ -62,29 +67,7 @@ export interface ItineraryView {
   phases: Phase[];
 }
 
-/**
- * 记账域字段黑名单 —— 出现在导入载荷里时**剥离**并记录 `UNKNOWN_FIELD_IGNORED`，
- * 而不是直接拒绝整个导入（服务端接口清单「 的入参」说明）。
- */
-export const LEDGER_DOMAIN_FIELDS: ReadonlySet<string> = new Set([
-  'amount',
-  'amount_cny',
-  'balances',
-  'due',
-  'expenses',
-  'members',
-  'net',
-  'paid',
-  'payer',
-  'payer_id',
-  'participants',
-  'receipts',
-  'settlement',
-  'settlements',
-  'shares',
-  'split_mode',
-  'transfers',
-]);
+export { LEDGER_DOMAIN_FIELDS, normalizeTripPayloadCrs, sanitizeTripPayload, type TripPayloadSanitization };
 
 /**
  * 行程版本行 → 摘要（**对外复用**：草稿域采纳后返回的「新版本摘要」用它，
@@ -313,82 +296,6 @@ export async function setPhases(
   }
   await deps.itinerary.updatePhases(active.id, JSON.stringify(phases));
   return phases;
-}
-
-/** 行程载荷的合法顶层字段白名单。 */
-const TRIP_TOP_LEVEL_FIELDS: ReadonlySet<string> = new Set([
-  'contract_version',
-  'renderer_version',
-  'title',
-  'subtitle',
-  'meta',
-  'overview',
-  'stays',
-  'reminders',
-  'days',
-  'places',
-  'place_infos',
-  'ratings',
-  'meals',
-  'segments',
-  'transit_details',
-  'budget_items',
-]);
-
-/** 判断字段是否为行程域合法顶层字段。 */
-function isKnownTripField(key: string): boolean {
-  return TRIP_TOP_LEVEL_FIELDS.has(key);
-}
-
-/** 行程载荷净化结果。 */
-export interface TripPayloadSanitization {
-  /** 已剥离记账域字段的载荷（可直接入库）。 */
-  payload: Record<string, unknown>;
-  /** 被剥离的记账域字段名（调用方负责记入 `issues` / `import_report`）。 */
-  ledgerFields: string[];
-  /** 无法识别的**致命**未知字段（调用方应拒绝整个载荷）。 */
-  unknownFields: string[];
-}
-
-/**
- * 净化一份行程载荷（**行程域载荷口径的唯一实现**）。
- *
- * 【为什么导出】草稿域必须与落版本走**同一套**口径 ——
- * 否则「草稿能建、采纳时被拒」这种割裂会变成线上事故。任何新增的
- * 行程域顶层字段只改这里（`TRIP_TOP_LEVEL_FIELDS`），草稿域自动跟随。
- *
- * 规则（R-3 / 服务端接口清单「 的入参」）：
- * - 记账域字段（`LEDGER_DOMAIN_FIELDS`）→ **剥离**并回报字段名，绝不入库；
- * - 其余未知顶层字段 → 留在 `unknownFields` 里，由调用方拒绝。
- *
- * @param payload 原始载荷。
- * @returns 净化结果。
- */
-export function sanitizeTripPayload(payload: Record<string, unknown>): TripPayloadSanitization {
-  const unknownFields = Object.keys(payload).filter((key) => !isKnownTripField(key));
-  const ledgerFields = unknownFields.filter((key) => LEDGER_DOMAIN_FIELDS.has(key));
-  const fatalFields = unknownFields.filter((key) => !LEDGER_DOMAIN_FIELDS.has(key));
-
-  const sanitized: Record<string, unknown> = { ...payload };
-  for (const key of ledgerFields) delete sanitized[key];
-
-  return { payload: sanitized, ledgerFields, unknownFields: fatalFields };
-}
-
-/**
- * 对行程载荷做入口 CRS 归一化（**不可变**，只处理 `places` 数组）。
- *
- * 上游（AI 生成 / 客户端 / MCP）可能返回显式声明 WGS-84 的坐标；
- * 入口转成 GCJ-02 后全链路不做坐标系换算。未标记 / unknown 一律原样保留。
- *
- * @param payload 已净化的行程载荷。
- * @returns 归一化后的载荷（原对象不被修改）。
- */
-export function normalizeTripPayloadCrs(payload: Record<string, unknown>): Record<string, unknown> {
-  const places = payload['places'];
-  if (!Array.isArray(places)) return payload;
-  const normalized = normalizeTripCrs({ places: places as CrsPlaceLike[] });
-  return { ...payload, places: normalized.places };
 }
 
 /** 安全推导阶段（数据不完整时降级为空数组，不让导入整体失败）。 */

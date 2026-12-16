@@ -113,6 +113,16 @@
       "import": "./dist/permissions/index.js",
       "default": "./dist/permissions/index.js"
     },
+    "./expenses": {
+      "types": "./dist/expenses/index.d.ts",
+      "import": "./dist/expenses/index.js",
+      "default": "./dist/expenses/index.js"
+    },
+    "./itinerary": {
+      "types": "./dist/itinerary/index.d.ts",
+      "import": "./dist/itinerary/index.js",
+      "default": "./dist/itinerary/index.js"
+    },
     "./sync": {
       "types": "./dist/sync/cursor.d.ts",
       "import": "./dist/sync/cursor.js",

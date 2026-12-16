@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  computeExpenseAmountCny,
+  computeExpenseShares,
+  ExpenseRuleError,
+  isValidExpenseDate,
+  sanitizeExpensePatch,
+} from '../../src/expenses/index.js';
+
+function catchRuleError(run: () => unknown): ExpenseRuleError {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof ExpenseRuleError) return error;
+    throw error;
+  }
+  throw new Error('预期抛出 ExpenseRuleError');
+}
+
+describe('expenses rules', () => {
+  it('校验真实存在的 YYYY-MM-DD 日期', () => {
+    expect(isValidExpenseDate('2026-02-28')).toBe(true);
+    expect(isValidExpenseDate('2024-02-29')).toBe(true);
+    expect(isValidExpenseDate('2026-02-29')).toBe(false);
+    expect(isValidExpenseDate('2026-2-3')).toBe(false);
+    expect(isValidExpenseDate('not-a-date')).toBe(false);
+  });
+
+  it('净化更新补丁：只保留白名单字段并归一旧分类', () => {
+    expect(
+      sanitizeExpensePatch({
+        category: '交通',
+        payment_method: 'cash',
+        split_mode: 'by_ratio',
+        amount: 1200,
+        fx_rate: 1.5,
+        note: null,
+        ratios: { a: 1, b: 2 },
+        unknown_field: 'drop',
+      }),
+    ).toEqual({
+      category: '当地交通',
+      payment_method: 'cash',
+      split_mode: 'by_ratio',
+      amount: 1200,
+      fx_rate: 1.5,
+      note: null,
+      ratios: { a: 1, b: 2 },
+    });
+    expect(sanitizeExpensePatch({ amount: 100 }).amount).toBe(100);
+  });
+
+  it('净化补丁时对每个字段给出稳定的字段级错误', () => {
+    expect(catchRuleError(() => sanitizeExpensePatch({ occurred_on: '2026-02-30' })).details).toEqual({
+      fields: { occurred_on: '日期格式应为 YYYY-MM-DD' },
+    });
+    expect(catchRuleError(() => sanitizeExpensePatch({ amount: 1.5 })).message).toBe('金额必须是安全整数（单位：分）');
+    expect(catchRuleError(() => sanitizeExpensePatch({ fx_rate: 0 })).message).toBe('汇率必须为正数');
+    expect(catchRuleError(() => sanitizeExpensePatch({ ratios: { a: 0 } })).message).toBe('比例必须是正数');
+    expect(catchRuleError(() => sanitizeExpensePatch({ note: 'x'.repeat(201) })).message).toBe('内容过长');
+    expect(catchRuleError(() => sanitizeExpensePatch({ split_mode: 'weird' })).message).toBe('不支持的分摊方式');
+    expect(catchRuleError(() => sanitizeExpensePatch({ amount: null })).message).toBe('金额必须是安全整数（单位：分）');
+    expect(catchRuleError(() => sanitizeExpensePatch({ participants: [1] })).message).toBe('参与者必须是成员 id 列表');
+  });
+
+  it('换汇金额四舍五入并拒绝超出安全整数的结果', () => {
+    expect(computeExpenseAmountCny(1001, 1.5)).toBe(1502);
+    expect(computeExpenseAmountCny(1001, null)).toBe(1001);
+    const error = catchRuleError(() => computeExpenseAmountCny(Number.MAX_SAFE_INTEGER, 2));
+    expect(error.details).toEqual({ fields: { amount: '金额换算后超出可表示范围' } });
+    expect(error.message).toBe('金额过大');
+  });
+
+  it('四种分摊方式都按共享引擎生成份额快照', () => {
+    const members = ['a', 'b', 'c'];
+    expect(computeExpenseShares({ amount: 100, split_mode: 'equal' }, ['a', 'b', 'c'], members, members)).toEqual({
+      a: 34,
+      b: 33,
+      c: 33,
+    });
+    expect(
+      computeExpenseShares(
+        { amount: 100, split_mode: 'by_amount', shares: { a: 70, b: 20, c: 10 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    ).toEqual({ a: 70, b: 20, c: 10 });
+    expect(
+      computeExpenseShares(
+        { amount: 100, split_mode: 'by_ratio', ratios: { a: 1, b: 3 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    ).toEqual({ a: 25, b: 75 });
+    expect(computeExpenseShares({ amount: 500, split_mode: 'exclude_all' }, [], members, members)).toEqual({
+      a: 0,
+      b: 0,
+      c: 0,
+    });
+  });
+
+  it('分摊错误映射为领域错误码：无参与者、份额不符、不支持的方式', () => {
+    const members = ['a', 'b'];
+    const none = catchRuleError(() => computeExpenseShares({ amount: 100, split_mode: 'equal' }, [], members, members));
+    expect(none.code).toBe('SPLIT_NO_PARTICIPANTS');
+    expect(none.details).toEqual({ fields: { participants: '至少需要一位参与者' } });
+
+    const mismatch = catchRuleError(() =>
+      computeExpenseShares(
+        { amount: 100, split_mode: 'by_amount', shares: { a: 30, b: 20 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    );
+    expect(mismatch.code).toBe('SPLIT_SUM_MISMATCH');
+    expect(mismatch.details).toEqual({ expected: 100, actual: 50 });
+    expect(mismatch.message).toBe('份额总额与账单金额不符');
+
+    const unsupported = catchRuleError(() => computeExpenseShares({ amount: 100, split_mode: 'weird' }, ['a'], members, members));
+    expect(unsupported.code).toBe('VALIDATION');
+    expect(unsupported.details).toEqual({ fields: { split_mode: '不支持的分摊方式' } });
+  });
+
+  it('成员排序为空时退化为成员表顺序', () => {
+    expect(computeExpenseShares({ amount: 100, split_mode: 'equal' }, ['a', 'b', 'c'], [], ['a', 'b', 'c'])).toEqual({
+      a: 34,
+      b: 33,
+      c: 33,
+    });
+  });
+});

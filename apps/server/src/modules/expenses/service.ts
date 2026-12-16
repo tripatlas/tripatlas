@@ -10,15 +10,13 @@
  * 服务端**不重新实现**一套分摊算法。
  */
 import {
-  normalizeCostCategory,
-  splitByAmount,
-  splitByRatio,
-  splitEqual,
-  splitExcludeAll,
-  settle,
-  SplitSumMismatchError,
-  type Share,
-} from '@tripatlas/shared';
+  computeExpenseAmountCny,
+  computeExpenseShares,
+  ExpenseRuleError,
+  isValidExpenseDate,
+  sanitizeExpensePatch as sanitizeExpensePatchRule,
+} from '@tripatlas/shared/expenses';
+import { normalizeCostCategory, settle, type Share } from '@tripatlas/shared';
 
 import type { Database } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
@@ -194,7 +192,7 @@ export async function createExpense(
   if (!Number.isSafeInteger(input.amount)) {
     throw AppError.validation({ fields: { amount: '金额必须是安全整数（单位：分）' } }, '金额必须是安全整数（单位：分）');
   }
-  if (!isValidDate(input.occurred_on)) {
+  if (!isValidExpenseDate(input.occurred_on)) {
     throw AppError.validation({ fields: { occurred_on: '日期格式应为 YYYY-MM-DD' } }, '日期格式不正确');
   }
   const memberRows = await deps.members.listByPlan(planId);
@@ -627,11 +625,15 @@ export async function getMemberBalance(
 
 /* ── 内部工具 ───────────────────────────────────────────────────────────── */
 
-/** 校验日期为真实存在的 YYYY-MM-DD。 */
-function isValidDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+/** 把共享规则的领域错误映射为服务端 AppError（保持既有 HTTP 状态与错误码）。 */
+function mapExpenseRuleError(error: unknown): never {
+  if (error instanceof ExpenseRuleError) {
+    if (error.code === 'SPLIT_NO_PARTICIPANTS' || error.code === 'SPLIT_SUM_MISMATCH') {
+      throw new AppError(400, error.code, error.details, error.message);
+    }
+    throw AppError.validation(error.details, error.message);
+  }
+  throw error;
 }
 
 /** 校验新建账单提交的参与者都属于当前有效成员。 */
@@ -643,196 +645,41 @@ function assertKnownParticipants(participants: string[] | undefined, activeIds: 
   }
 }
 
-/** 计算并校验金额分摊，保证份额快照之和与账单金额一致。 */
+/** 计算并校验金额分摊（规则实现位于 `@tripatlas/shared/expenses`）。 */
 function computeValidatedShares(
   input: CreateExpenseInput,
   participants: string[],
   order: string[],
   memberRows: MemberRow[],
 ): Record<string, number> {
-  if (input.split_mode !== 'exclude_all' && participants.length === 0) {
-    throw new AppError(400, 'SPLIT_NO_PARTICIPANTS', { fields: { participants: '至少需要一位参与者' } }, '至少需要一位参与者');
-  }
-  const shares = computeShares(input, participants, order, memberRows);
-  const sum = Object.values(shares).reduce((acc, value) => acc + value, 0);
-  if (input.split_mode !== 'exclude_all' && sum !== input.amount) {
-    throw new AppError(
-      400,
-      'SPLIT_SUM_MISMATCH',
-      { expected: input.amount, actual: sum },
-      '份额总额与账单金额不符',
-    );
-  }
-  return shares;
-}
-
-/** 按快照汇率计算人民币金额，并保证不超出安全整数范围。 */
-function computeAmountCny(amount: number, fxRate: number | null): number {
-  const value = fxRate ? Math.round(amount * fxRate) : amount;
-  if (!Number.isSafeInteger(value)) {
-    throw AppError.validation({ fields: { amount: '金额换算后超出可表示范围' } }, '金额过大');
-  }
-  return value;
-}
-
-/** 只允许更新账单的业务字段，并对类型做服务层校验（REST 与同步共用）。 */
-function sanitizeExpensePatch(patch: Record<string, unknown>): Record<string, unknown> {
-  const clean: Record<string, unknown> = {};
-  const fail = (field: string, message: string): never => {
-    throw AppError.validation({ fields: { [field]: message } }, message);
-  };
-
-  const occurredOn = patch['occurred_on'];
-  if (occurredOn !== undefined) {
-    if (typeof occurredOn !== 'string' || !isValidDate(occurredOn)) fail('occurred_on', '日期格式应为 YYYY-MM-DD');
-    clean['occurred_on'] = occurredOn;
-  }
-  for (const key of ['category', 'payment_method', 'unit_basis', 'currency'] as const) {
-    const value = patch[key];
-    if (value !== undefined) {
-      if (typeof value !== 'string' || value.length === 0) fail(key, '必须是字符串');
-      // 旧客户端的「交通」等历史类别归一为统一费用类别。
-      clean[key] = key === 'category' ? normalizeCostCategory(value) : value;
-    }
-  }
-  const splitMode = patch['split_mode'];
-  if (splitMode !== undefined) {
-    if (!['equal', 'by_amount', 'by_ratio', 'exclude_all'].includes(String(splitMode))) {
-      fail('split_mode', '不支持的分摊方式');
-    }
-    clean['split_mode'] = splitMode;
-  }
-  const payerId = patch['payer_id'];
-  if (payerId !== undefined) {
-    if (typeof payerId !== 'string' || payerId.length === 0) fail('payer_id', '必须指定付款人');
-    clean['payer_id'] = payerId;
-  }
-  const amount = patch['amount'];
-  if (amount !== undefined) {
-    if (typeof amount !== 'number' || !Number.isSafeInteger(amount)) fail('amount', '金额必须是安全整数（单位：分）');
-    clean['amount'] = amount;
-  }
-  const fxRate = patch['fx_rate'];
-  if (fxRate !== undefined) {
-    if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
-      fail('fx_rate', '汇率必须为正数');
-    }
-    clean['fx_rate'] = fxRate;
-  }
-  const unitPrice = patch['unit_price'];
-  if (unitPrice !== undefined) {
-    if (unitPrice !== null && (typeof unitPrice !== 'number' || !Number.isSafeInteger(unitPrice))) {
-      fail('unit_price', '单价必须是整数分');
-    }
-    clean['unit_price'] = unitPrice;
-  }
-  const quantity = patch['quantity'];
-  if (quantity !== undefined) {
-    if (quantity !== null && (typeof quantity !== 'number' || !Number.isFinite(quantity))) {
-      fail('quantity', '数量必须是数字');
-    }
-    clean['quantity'] = quantity;
-  }
-  if (patch['phase_auto'] !== undefined) {
-    if (typeof patch['phase_auto'] !== 'boolean') fail('phase_auto', '必须是布尔值');
-    clean['phase_auto'] = patch['phase_auto'];
-  }
-  for (const key of [
-    'phase_id',
-    'note',
-    'related_expense_id',
-    'budget_item_id',
-    'node_key',
-  ] as const) {
-    const value = patch[key];
-    if (value !== undefined) {
-      if (value !== null && typeof value !== 'string') fail(key, '必须是字符串或 null');
-      if (typeof value === 'string' && value.length > 200) fail(key, '内容过长');
-      clean[key] = value;
-    }
-  }
-  const participants = patch['participants'];
-  if (participants !== undefined) {
-    if (!Array.isArray(participants) || participants.some((id) => typeof id !== 'string')) {
-      fail('participants', '参与者必须是成员 id 列表');
-    }
-    clean['participants'] = participants;
-  }
-  const shares = patch['shares'];
-  if (shares !== undefined) {
-    if (!isNumberRecord(shares)) fail('shares', '份额必须是成员 id 到金额的映射');
-    clean['shares'] = shares;
-  }
-  const ratios = patch['ratios'];
-  if (ratios !== undefined) {
-    if (!isNumberRecord(ratios) || Object.values(ratios as Record<string, number>).some((value) => value <= 0)) {
-      fail('ratios', '比例必须是正数');
-    }
-    clean['ratios'] = ratios;
-  }
-  return clean;
-}
-
-function isNumberRecord(value: unknown): value is Record<string, number> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return Object.values(value as Record<string, unknown>).every((item) => typeof item === 'number' && Number.isFinite(item));
-}
-
-/**
- * 计算份额（复用共享包引擎）。
- *
- * 【错误码映射】共享包的分摊引擎在 `by_amount` 的「指定额之和 ≠ 总额」时
- * 抛 `SplitSumMismatchError`（领域错误，带 `expected` / `actual`）。
- * 那是**用户的输入矛盾**，不是服务端故障 —— 必须映射成 400 `SPLIT_SUM_MISMATCH`
- * （服务端错误码与 HTTP 映射），否则会变成 500，把「账单金额和分摊明细对不上」伪装成系统崩了。
- */
-function computeShares(
-  input: CreateExpenseInput,
-  participants: string[],
-  order: string[],
-  memberRows: MemberRow[],
-): Record<string, number> {
-  const memberOrder = order.length > 0 ? order : memberRows.map((row) => row.member_id);
   try {
-    switch (input.split_mode) {
-      case 'equal': {
-        const shares = splitEqual(input.amount, participants, memberOrder);
-        return toShareRecord(shares);
-      }
-      case 'by_amount': {
-        const amounts = input.shares ?? {};
-        return toShareRecord(splitByAmount(input.amount, amounts, memberOrder));
-      }
-      case 'by_ratio': {
-        const ratios = input.ratios ?? input.shares ?? {};
-        return toShareRecord(splitByRatio(input.amount, ratios, memberOrder));
-      }
-      case 'exclude_all': {
-        // 不分摊：全员 0 份额（该笔为个人私有支出）
-        const allMembers = memberRows.map((row) => row.member_id);
-        return toShareRecord(splitExcludeAll(input.amount, allMembers, allMembers, memberOrder));
-      }
-      default:
-        throw AppError.validation({ fields: { split_mode: '不支持的分摊方式' } }, '不支持的分摊方式');
-    }
+    return computeExpenseShares(
+      input,
+      participants,
+      order,
+      memberRows.map((row) => row.member_id),
+    );
   } catch (error) {
-    if (error instanceof SplitSumMismatchError) {
-      throw new AppError(
-        400,
-        'SPLIT_SUM_MISMATCH',
-        { expected: error.expected, actual: error.actual },
-        '份额总额与账单金额不符',
-      );
-    }
-    throw error;
+    mapExpenseRuleError(error);
   }
 }
 
-/** 份额数组 → 记录。 */
-function toShareRecord(shares: readonly Share[]): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const share of shares) out[share.member_id] = share.amount;
-  return out;
+/** 按快照汇率计算人民币金额（规则实现位于 `@tripatlas/shared/expenses`）。 */
+function computeAmountCny(amount: number, fxRate: number | null): number {
+  try {
+    return computeExpenseAmountCny(amount, fxRate);
+  } catch (error) {
+    mapExpenseRuleError(error);
+  }
+}
+
+/** 净化账单更新补丁（规则实现位于 `@tripatlas/shared/expenses`）。 */
+function sanitizeExpensePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  try {
+    return sanitizeExpensePatchRule(patch);
+  } catch (error) {
+    mapExpenseRuleError(error);
+  }
 }
 
 /** 汇总分组键。 */
