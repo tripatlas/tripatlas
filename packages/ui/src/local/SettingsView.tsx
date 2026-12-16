@@ -303,7 +303,7 @@ export function SettingsView({
             <div className="ta-actions">
               <button type="button" onClick={() => void saveBackup()}>保存备份文件</button>
               <button type="button" onClick={() => void shareBackup()}>系统分享备份</button>
-              <button type="button" onClick={() => void copyText(backupJson).then((ok) => setNotice(ok ? '备份 JSON 已复制' : '复制失败'))}>
+              <button type="button" onClick={() => void copyText(backupJson, platform).then((ok) => setNotice(ok ? '备份 JSON 已复制' : '复制失败'))}>
                 复制备份 JSON
               </button>
             </div>

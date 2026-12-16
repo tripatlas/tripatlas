@@ -12,6 +12,12 @@
 #   public *;
 #}
 
+# Capacitor 插件通过注解与反射注册，发布混淆时保留插件类与 PluginMethod。
+-keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
+-keepclassmembers class * extends com.getcapacitor.Plugin {
+    @com.getcapacitor.PluginMethod <methods>;
+}
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable

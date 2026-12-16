@@ -1,6 +1,8 @@
 package com.tripatlas.app;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
@@ -180,6 +182,29 @@ public class TriAtlasPlatformPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("读取所选文件失败: " + e.getMessage(), e);
         }
+    }
+
+    @PluginMethod
+    public void copyText(PluginCall call) {
+        String text = call.getString("text");
+        if (text == null) {
+            call.reject("缺少复制内容");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                ClipboardManager manager =
+                        (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                if (manager == null) {
+                    call.reject("系统剪贴板不可用");
+                    return;
+                }
+                manager.setPrimaryClip(ClipData.newPlainText("TriAtlas", text));
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("复制失败: " + e.getMessage(), e);
+            }
+        });
     }
 
     @PluginMethod

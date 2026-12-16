@@ -11,6 +11,7 @@ interface PlatformPlugin {
     content: string;
   }): Promise<{ uri: string }>;
   shareText(options: { title: string; text: string }): Promise<void>;
+  copyText(options: { text: string }): Promise<void>;
   pickFile(options: { maxBytes: number }): Promise<{
     cancelled: boolean;
     name?: string;
@@ -52,6 +53,9 @@ export function createMobilePlatformAdapter(): PlatformAdapter {
     },
     async shareText(input): Promise<void> {
       await PlatformNative.shareText(input);
+    },
+    async writeClipboardText(text: string): Promise<void> {
+      await PlatformNative.copyText({ text });
     },
     async pickFile(options) {
       const maxBytes = Math.max(1, Math.min(options?.maxBytes ?? MAX_ATTACHMENT_BYTES, 20 * 1024 * 1024));

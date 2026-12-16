@@ -21,6 +21,7 @@ import { runOpenRouterProbe } from './adapters/aiProbe.js';
 import { createNativeAttachmentFileStore } from './adapters/attachmentFileStore.js';
 import { createCommunitySqliteDriver } from './adapters/communityDriver.js';
 import { createFetchAiTransport } from './adapters/fetchAiTransport.js';
+import { createFallbackAiTransport, createNativeAiTransport } from './adapters/nativeAiTransport.js';
 import { createMobilePlatformAdapter } from './adapters/mobilePlatform.js';
 import { ProbeSqlite } from './adapters/nativeBridge.js';
 import { createNativeSqliteDriver } from './adapters/nativeDriver.js';
@@ -113,7 +114,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     clock,
     ids,
     secrets,
-    transport: createFetchAiTransport(),
+    transport: createFallbackAiTransport(createFetchAiTransport(), createNativeAiTransport()),
     backup,
     files,
     workspaceName: '我的旅行空间',

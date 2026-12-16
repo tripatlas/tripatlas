@@ -1,0 +1,64 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { afterEach, describe, expect, it } from 'vitest';
+import { findSecretKinds, scanReleaseInputs } from '../scripts/check-release-secrets.mjs';
+
+const temps: string[] = [];
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-release-check-'));
+  temps.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('发布产物密钥检查', () => {
+  it('识别常见模型密钥格式与构建期注入值', () => {
+    expect(findSecretKinds('const key = "sk-or-v1-abcdefghijklmnopqrstuvwx";')).toContain(
+      'OpenRouter API Key',
+    );
+    expect(findSecretKinds('normal bundle without secrets')).toEqual([]);
+    expect(findSecretKinds('prefix-custom-secret-value-suffix', ['custom-secret-value'])).toContain(
+      '构建期注入的模型密钥',
+    );
+  });
+
+  it('扫描目录发现密钥时返回明确位置', () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'assets', 'index.js'), 'const k="sk-ant-abcdefghijklmnopqrstuv";');
+    const result = scanReleaseInputs([dir], []);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]).toContain('index.js');
+  });
+
+  it('命令行发现密钥时非零退出且不打印密钥明文', () => {
+    const dir = tempDir();
+    const secret = 'sk-or-v1-0123456789abcdefghijklmnop';
+    writeFileSync(join(dir, 'app.js'), `const key="${secret}";`);
+    const script = join(process.cwd(), 'scripts', 'check-release-secrets.mjs');
+    let failed = false;
+    try {
+      execFileSync(process.execPath, [script, dir], { encoding: 'utf8', stdio: 'pipe' });
+    } catch (error) {
+      failed = true;
+      const output = `${String((error as { stdout?: unknown }).stdout ?? '')}${String(
+        (error as { stderr?: unknown }).stderr ?? '',
+      )}`;
+      expect(output).toContain('发现疑似模型密钥');
+      expect(output).not.toContain(secret);
+    }
+    expect(failed).toBe(true);
+  });
+
+  it('干净目录扫描通过', () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, 'index.html'), '<html><body>ok</body></html>');
+    expect(scanReleaseInputs([dir], []).findings).toEqual([]);
+  });
+});

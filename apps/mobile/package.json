@@ -10,7 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
     "cap:sync": "npm run build && cap sync android",
-    "android:assemble": "npm run cap:sync && cd android && gradlew.bat assembleDebug"
+    "android:assemble": "npm run cap:sync && cd android && gradlew.bat assembleDebug",
+    "check:release-secrets": "node scripts/check-release-secrets.mjs",
+    "android:release": "npm run build && node scripts/check-release-secrets.mjs dist && cap sync android && cd android && gradlew.bat assembleRelease bundleRelease && cd .. && node scripts/check-release-secrets.mjs android/app/build/outputs"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "9.0.0",

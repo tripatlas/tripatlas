@@ -34,9 +34,9 @@
 
 - [ ] 在 API 26 模拟器/真机上完成启动、迁移、读写、地图与 AI 实测；当前实测设备为 API 37。
 - [ ] 完成设备级异常验收：低存储写入失败、升级失败提示与恢复、恢复替换过程中断、备份损坏、进程被杀后的数据保留。
-- [ ] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。
-- [ ] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。
-- [ ] 配置 Android release 签名（keystore 不入库）与可重复的发布构建流程，产出已签名 APK/AAB；发布前检查构建产物不包含模型密钥。
+- [ ] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。已完成：新增 `TriAtlasHttp` 原生传输与 `createFallbackAiTransport`（fetch 失败后经原生插件直连，双通道失败合并提示），补移动端单测；待真机验证外部模型。
+- [ ] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。已完成：`PlatformAdapter.writeClipboardText` 端口与 `TriAtlasPlatform.copyText` 原生实现，本地 UI 复制优先走平台端口并回退 WebView，补单测；真机生命周期与剪贴板受限场景待实测。
+- [ ] 配置 Android release 签名（keystore 不入库）与可重复的发布构建流程，产出已签名 APK/AAB；发布前检查构建产物不包含模型密钥。已完成：`keystore.properties` 签名配置（实例模板入库、密钥文件忽略）、`android:release` 脚本与 `check-release-secrets.mjs`（扫描 Web 资源与 APK/AAB 条目并补单测）；实际签名产物需本机提供 keystore 后执行构建。
 - [ ] 将关键设备流程纳入可重复的自动化验收或持续集成。
 
 ## 合并 platform 后续提交（基线 86151f8）

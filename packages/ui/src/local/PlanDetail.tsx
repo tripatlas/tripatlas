@@ -1308,7 +1308,7 @@ function ExportTab({
             <button type="button" onClick={() => void share()}>系统分享</button>
             <button
               type="button"
-              onClick={() => void copyText(html.content).then((ok) => setNotice(ok ? 'HTML 已复制' : '复制失败'))}
+              onClick={() => void copyText(html.content, platform).then((ok) => setNotice(ok ? 'HTML 已复制' : '复制失败'))}
             >
               复制 HTML
             </button>

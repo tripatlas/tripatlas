@@ -52,11 +52,22 @@ export async function shareText(
     await platform.shareText(input);
     return '已调用系统分享';
   }
-  const copied = await copyText(input.text);
+  const copied = await copyText(input.text, platform);
   return copied ? '当前环境没有系统分享，内容已复制到剪贴板' : '当前环境不支持系统分享或复制';
 }
 
-export async function copyText(text: string): Promise<boolean> {
+export async function copyText(
+  text: string,
+  platform?: Pick<PlatformAdapter, 'writeClipboardText'>,
+): Promise<boolean> {
+  if (platform?.writeClipboardText) {
+    try {
+      await platform.writeClipboardText(text);
+      return true;
+    } catch {
+      // 原生剪贴板不可用时继续尝试 WebView 剪贴板
+    }
+  }
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);

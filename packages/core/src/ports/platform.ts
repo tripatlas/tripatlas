@@ -11,6 +11,8 @@ export interface PlatformAdapter {
   subscribeOnline?(listener: (online: boolean) => void): () => void;
   saveTextFile(input: { name: string; mimeType: string; content: string }): Promise<{ uri: string }>;
   shareText(input: { title: string; text: string }): Promise<void>;
+  /** 可选：把文本写入系统剪贴板（WebView 剪贴板受限时由原生适配器提供）。 */
+  writeClipboardText?(text: string): Promise<void>;
   /** 通过系统文件选择器选择单个文件；用户取消返回 null。 */
   pickFile?(options?: { maxBytes?: number }): Promise<PlatformFile | null>;
 }
