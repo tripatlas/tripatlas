@@ -8,7 +8,7 @@
  * 4. `editTextByEid()` —— 「点正文 → 输入 → 回车」这一串 DOM 操作。
  *
  * 【为什么注入 shell 而不是走真实页面】本层要验的是「编辑交互 → TripData 变换 → 渲染」，
- * 页面/路由/Dexie 都是噪音；版本落库由 `vi.mock('../src/data/repository')` 计数即可。
+ * 页面/路由/Dexie 都是噪音；版本落库由 `vi.mock('../src/services/http/onlineApi')` 计数即可。
  */
 
 import type { TripData } from '@tripatlas/shared/types';

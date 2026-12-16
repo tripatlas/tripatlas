@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 草稿接口。
  * ---------------------------------------------------------------
  * 口径与服务端 `modules/drafts` 严格对齐：
@@ -8,7 +8,7 @@
  */
 
 import { request } from './client';
-import type { ItineraryVersion } from '../data/types';
+import type { ItineraryVersion } from '@tripatlas/ui/online';
 import type { TripDiff } from '@tripatlas/shared/edit';
 import type { TripData } from '@tripatlas/shared/types';
 

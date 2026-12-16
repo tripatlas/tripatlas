@@ -1,36 +1,17 @@
-/**
- * 服务端数据访问层（门面）。
+﻿/**
+ * Web 在线服务 HTTP 适配器的领域用例实现（wire 映射 + 端口语义）。
  * ---------------------------------------------------------------
- * Web 端唯一数据源 = 服务端数据库（经 REST）。本文件是页面读取 / 写入服务端的
- * **唯一门面**：
- * - 只做 wire ↔ DTO 映射、口径薄透传（`computeShares` / `settle` / ... 来自
- * `@tripatlas/shared`）、把错误原样抛出；
- * - **不吞错**：写操作 `await` 服务端结果，失败 `throw`，由页面提示；
- * - **无本地降级**：没有本地库、没有离线队列、没有「本地模式」。
+ * Web 端唯一数据源是服务端数据库：本模块负责把服务端 wire 响应映射成共享 UI
+ * 使用的领域类型，并通过 `onlineServices.tsx` 注入页面。纯分摊 / 结算规则直接使用
+ * `@tripatlas/shared` 与 `@tripatlas/ui/online`，不在此处另存一份。
  *
- * 数据流：Page → repository.ts → api/* → server → 数据库。
+ * 数据流：OnlineServices → services/http/onlineApi → services/http/* → server。
  */
 
-import {
-  personalStats,
-  settle,
-  splitEqual,
-  splitByAmount,
-  splitByRatio,
-  splitExcludeAll,
-  type Share,
-} from '@tripatlas/shared/split';
-import { attributeExpensePhase, type PhaseAttribution } from '@tripatlas/shared/phase';
-import type {
-  Expense,
-  Member,
-  Phase,
-  SplitMode,
-  TripData,
-} from '@tripatlas/shared/types';
+import type { Expense, Member, TripData } from '@tripatlas/shared/types';
 
-import { ApiError } from '../api/client';
-import { adminApi, type AdminPlanDetail, type AdminQuery } from '../api/admin';
+import { ApiError } from './client';
+import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
 import {
   aiApi,
   type AiConfigInput,
@@ -46,13 +27,13 @@ import {
   type PlatformAiConfigInput,
   type PlatformAiConfigView,
   type UserAiConfigView,
-} from '../api/ai';
-import { draftsApi, type DraftSummary } from '../api/drafts';
-import { expenseApi, type Receipt } from '../api/expenses';
-import { itineraryApi } from '../api/itinerary';
-import { memberApi, type InvitationResult } from '../api/members';
-import { planApi } from '../api/plans';
-import { shareApi, toCreateShareLinkBody, type CreateShareLinkOptions } from '../api/share';
+} from './ai';
+import { draftsApi, type DraftSummary } from './drafts';
+import { expenseApi, type Receipt } from './expenses';
+import { itineraryApi } from './itinerary';
+import { memberApi, type InvitationResult } from './members';
+import { planApi } from './plans';
+import { shareApi, toCreateShareLinkBody, type CreateShareLinkOptions } from './share';
 import type {
   AdminPlanListItem,
   AdminUserListItem,
@@ -66,8 +47,8 @@ import type {
   PublicPlanDTO,
   ShareLinkCreated,
   ShareLinkMeta,
-} from './types';
-import { newId } from '../lib/format';
+} from '../../data/types';
+import { newId } from '@tripatlas/shared/format';
 
 /* ── 计划 ─────────────────────────────────────────────────── */
 
@@ -363,99 +344,6 @@ export async function uploadReceipt(
 }
 
 /* ── 分摊 / 结算（口径全部来自 @tripatlas/shared/split） ────── */
-
-/**
- * 按分摊方式计算份额。
- *
- * @param total 总额（分）
- * @param mode 分摊方式
- * @param memberIds 参与分摊的成员 id（顺序即余数分配顺序）
- * @param extra 按金额 / 按比例时的输入
- */
-export function computeShares(
-  total: number,
-  mode: SplitMode,
-  memberIds: readonly string[],
-  extra?: { amounts?: Record<string, number>; ratios?: Record<string, number>; excluded?: string[] },
-): Share[] {
-  switch (mode) {
-    case 'by_amount':
-      return splitByAmount(total, extra?.amounts ?? {}, memberIds);
-    case 'by_ratio':
-      return splitByRatio(total, extra?.ratios ?? {}, memberIds);
-    case 'exclude_all':
-      return splitExcludeAll(total, memberIds, extra?.excluded ?? [], memberIds);
-    case 'equal':
-    default:
-      return splitEqual(total, memberIds, memberIds);
-  }
-}
-
-/**
- * 把份额列表投影成账单的 `shares` 字段（`Record<成员 id, 金额>`）。
- *
- * @param shares 份额列表
- * @returns 成员 id → 份额
- */
-export function sharesToRecord(shares: readonly Share[]): Record<string, number> {
-  const record: Record<string, number> = {};
-  for (const share of shares) record[share.member_id] = share.amount;
-  return record;
-}
-
-/**
- * 结算（最少转账笔数）—— 薄透传共享包 `settle` 的产物。
- */
-export function computeSettlement(expenses: readonly Expense[]): ReturnType<typeof settle> {
-  const shareList = expenses.flatMap((expense) =>
-    Object.entries(expense.shares).map(([member_id, amount]) => ({ member_id, amount })),
-  );
-  const payers: Record<string, number> = {};
-  for (const expense of expenses) {
-    payers[expense.payer_id] = (payers[expense.payer_id] ?? 0) + (expense.amount_cny ?? expense.amount);
-  }
-  return settle(shareList, payers);
-}
-
-/** 双人均口径统计（薄透传共享包 `personalStats` 的产物）。 */
-export function computePersonalStats(
-  expenses: readonly Expense[],
-  members: readonly Member[],
-): ReturnType<typeof personalStats> {
-  return personalStats(expenses, members);
-}
-
-/** 账单的阶段归属（自动推导 / 手动覆盖）。 */
-export function computeExpensePhase(
-  expense: Expense,
-  phases: readonly Phase[],
-  days: readonly { day_no: number; date?: string }[],
-): PhaseAttribution {
-  const dateToDay = new Map<string, number>();
-  for (const day of days) {
-    if (day.date) dateToDay.set(day.date, day.day_no);
-  }
-  return attributeExpensePhase(expense, phases, {
-    dateToDayNo: (date: string) => dateToDay.get(date),
-  });
-}
-
-/**
- * 把出行人数规整为「可用于人均计算」的值（≥ 1 的整数）。
- *
- * 【为什么需要】人均计算要求人数 ≥ 1，而导入校验对人数为 0 只给 warn。
- * 这里把非法人数规整为 1，保证「坏数据只影响这一条记录，不会拖垮整个页面」。
- *
- * @param travelers 原始出行人数
- * @returns ≥ 1 的整数
- */
-export function safeTravelers(travelers: number | undefined): number {
-  if (typeof travelers !== 'number' || !Number.isFinite(travelers)) return 1;
-  if (!Number.isInteger(travelers) || travelers < 1) return 1;
-  return travelers;
-}
-
-/* ── 分享 ─────────────────────────────────────────────────── */
 
 /** 列出分享链接（服务端已显式映射，`created_by` 缺失为 ''）。 */
 export async function listShareLinks(planId: string): Promise<ShareLinkMeta[]> {

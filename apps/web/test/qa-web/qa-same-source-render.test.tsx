@@ -454,7 +454,7 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
 
   it('运行时：行程日标题的文本节点全部落在 trip-render-host 之内', async () => {
     const PLAN_ID = 'plan_runtime_probe';
-    // 通过 fakeServer 提供一个含该版本的行程（ItineraryTab 自建 shell 会经 repository 读服务端）。
+    // 通过 fakeServer 提供一个含该版本的行程（ItineraryTab 自建 shell 会经在线 HTTP 适配器读服务端）。
     fakeServer.install();
     fakeServer.reset();
     const { token, user } = fakeServer.loginAs('probe@example.com');

@@ -6,13 +6,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Expense } from '@tripatlas/shared/types';
 
-import { ApiError } from '../src/api/client';
+import { ApiError } from '../src/services/http/client';
 import { ReceiptDialog } from '../src/components/ReceiptDialog';
-import { acceptInvitation, adminPlanDetail, uploadReceipt } from '../src/data/repository';
+import { acceptInvitation, adminPlanDetail, uploadReceipt } from '../src/services/http/onlineApi';
 import { AdminPlanDetailPage } from '../src/pages/AdminPlanDetailPage';
 import { InviteAcceptPage } from '../src/pages/InviteAcceptPage';
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   acceptInvitation: vi.fn(),
   adminPlanDetail: vi.fn(),
   uploadReceipt: vi.fn(),

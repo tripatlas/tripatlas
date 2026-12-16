@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError, request } from '../src/api/client';
+import { ApiError, request } from '../src/services/http/client';
 
 describe('ApiError 解析嵌套错误', () => {
   afterEach(() => {

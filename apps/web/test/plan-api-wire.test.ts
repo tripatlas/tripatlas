@@ -7,8 +7,8 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
 import { avgOf } from '@tripatlas/shared/money';
-import { fromPlanWire, toPlanWireBody } from '../src/api/plans';
-import { listPlans } from '../src/data/repository';
+import { fromPlanWire, toPlanWireBody } from '../src/services/http/plans';
+import { listPlans } from '../src/services/http/onlineApi';
 import { persistSession } from '../src/data/session';
 import { fakeServer } from './support/fakeServer';
 import type { PlanForm } from '../src/data/types';

@@ -8,7 +8,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import { SharePage } from '../src/pages/SharePage';
-import { getPublicPlan } from '../src/data/repository';
+import { getPublicPlan } from '../src/services/http/onlineApi';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 import type { PublicPlanDTO } from '../src/data/types';
 import type { TripData } from '@tripatlas/shared/types';
@@ -61,9 +61,9 @@ function dtoOf(trip: TripData): PublicPlanDTO {
   };
 }
 
-vi.mock('../src/data/repository', async () => {
-  const actual = await vi.importActual<typeof import('../src/data/repository')>(
-    '../src/data/repository',
+vi.mock('../src/services/http/onlineApi', async () => {
+  const actual = await vi.importActual<typeof import('../src/services/http/onlineApi')>(
+    '../src/services/http/onlineApi',
   );
   return { ...actual, getPublicPlan: vi.fn() };
 });

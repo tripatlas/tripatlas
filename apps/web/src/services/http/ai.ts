@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 取材出口接口。
  * ---------------------------------------------------------------
  * 与服务端两个端点严格对齐：
@@ -16,7 +16,7 @@ import type {
   AiProtocol,
   PlatformPromptPlan,
 } from '@tripatlas/shared/ai';
-import { ApiError, apiUrl, getAuthToken, request } from './client';
+import { request, requestText } from './client';
 
 /** 外部 AI 接入方式状态（与服务端 `AiChannels` 一致）。 */
 export interface AiChannels {
@@ -91,17 +91,9 @@ export interface McpConfigInput {
  */
 export async function getAiChannels(planId: string): Promise<AiChannels> {
   try {
-    const url = apiUrl(`/api/plans/${encodeURIComponent(planId)}/ai-channels`);
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    const token = getAuthToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch(url.toString(), { method: 'GET', headers });
-    if (!response.ok) return { ...FALLBACK_CHANNELS };
-    const text = await response.text();
-    const parsed: unknown = text ? JSON.parse(text) : null;
+    const parsed = await request<unknown>(`/api/plans/${encodeURIComponent(planId)}/ai-channels`);
     return normalizeChannels(parsed);
   } catch {
-    // 分级只是锦上添花：拿不到就按「文件 / 链接」给材料，保证抽屉可用。
     return { ...FALLBACK_CHANNELS };
   }
 }
@@ -116,22 +108,7 @@ export async function getAiChannels(planId: string): Promise<AiChannels> {
  * @throws {ApiError} 非 2xx 时抛出（UI 侧据此提示）
  */
 export async function getAiTxt(planId: string): Promise<string> {
-  // 与 `client.ts` 的 baseUrl 规则完全一致：`new URL(path, API_BASE_URL)`。
-  const url = apiUrl(`/plan/${encodeURIComponent(planId)}/ai.txt`);
-  const headers: Record<string, string> = { Accept: 'text/plain' };
-  const token = getAuthToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  let response: Response;
-  try {
-    response = await fetch(url.toString(), { method: 'GET', headers });
-  } catch (error) {
-    throw new ApiError(0, `网络不可用：${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (!response.ok) {
-    throw new ApiError(response.status, `读取只读视图失败（HTTP ${response.status}）`);
-  }
-  return response.text();
+  return requestText(`/plan/${encodeURIComponent(planId)}/ai.txt`, 'text/plain');
 }
 
 /* ── 平台内 AI：配置 / 连通测试 / 生成任务 ─────────────────── */

@@ -27,7 +27,7 @@ import { settle, splitEqual, personalStats } from '@tripatlas/shared/split';
 import { validateTripData } from '@tripatlas/shared/parser';
 import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import type { Expense, Member } from '@tripatlas/shared/types';
-import { listPlans } from '../../src/data/repository';
+import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../../src/data/session';
 import { fakeServer } from '../support/fakeServer';
 

@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createPlan, listPlans } from '../src/data/repository';
+import { createPlan, listPlans } from '../src/services/http/onlineApi';
 import { persistSession } from '../src/data/session';
 import { fakeServer } from './support/fakeServer';
 import type { PlanForm } from '../src/data/types';

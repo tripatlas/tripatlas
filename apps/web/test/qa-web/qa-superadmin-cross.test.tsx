@@ -19,7 +19,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { migrateLegacy } from '@tripatlas/shared/migrate';
 import type { LegacyBundle } from '@tripatlas/shared/migrate';
-import { adminListAuditLogs, listMembers, listPlans } from '../../src/data/repository';
+import { adminListAuditLogs, listMembers, listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../../src/data/session';
 import { SessionProvider, useSession } from '../../src/hooks/useSession';
 import { usePermissions } from '../../src/hooks/usePermissions';

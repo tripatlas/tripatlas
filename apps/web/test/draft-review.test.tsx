@@ -11,8 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { DraftReviewPage } from '../src/pages/DraftReviewPage';
-import { draftsApi, type DraftView } from '../src/api/drafts';
-import { getVersionDetail, listVersions } from '../src/data/repository';
+import { draftsApi, type DraftView } from '../src/services/http/drafts';
+import { getVersionDetail, listVersions } from '../src/services/http/onlineApi';
 import { copyText } from '../src/lib/clipboard';
 import type { ItineraryVersion } from '../src/data/types';
 import type { TripDiff } from '@tripatlas/shared/edit';
@@ -25,12 +25,12 @@ vi.mock('../../../packages/ui/src/online/lib/clipboard', () => ({
   downloadText: vi.fn(),
 }));
 
-vi.mock('../src/data/repository', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/data/repository')>();
+vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/http/onlineApi')>();
   return { ...actual, listVersions: vi.fn(), getVersionDetail: vi.fn() };
 });
 
-vi.mock('../src/api/drafts', () => ({
+vi.mock('../src/services/http/drafts', () => ({
   draftsApi: {
     get: vi.fn(),
     adopt: vi.fn(async () => ({ draft: { id: 'draft_1' }, version: { id: 'iv_new', version_no: 8 } })),

@@ -13,8 +13,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SessionProvider } from '../src/hooks/useSession';
 import { ImportPage } from '../src/pages/ImportPage';
-import { draftsApi } from '../src/api/drafts';
-import { getPlan } from '../src/data/repository';
+import { draftsApi } from '../src/services/http/drafts';
+import { getPlan } from '../src/services/http/onlineApi';
 import type { TripData } from '@tripatlas/shared/types';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
@@ -39,8 +39,8 @@ vi.mock('../../../packages/ui/src/online/hooks/usePermissions', () => ({
   }),
 }));
 
-vi.mock('../src/data/repository', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/data/repository')>();
+vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/http/onlineApi')>();
   return {
     ...actual,
     getPlan: vi.fn(async () => ({
@@ -62,7 +62,7 @@ vi.mock('../src/data/repository', async (importOriginal) => {
   };
 });
 
-vi.mock('../src/api/drafts', () => ({
+vi.mock('../src/services/http/drafts', () => ({
   draftsApi: {
     create: vi.fn(async () => ({ id: 'draft_1', base_version_no: 3, status: 'pending' })),
     adopt: vi.fn(async () => ({ draft: { id: 'draft_1' }, version: { id: 'iv_1', version_no: 4 } })),

@@ -8,7 +8,7 @@ import {
   downloadBlob,
   request,
   uploadMultipart,
-} from '../src/api/client';
+} from '../src/services/http/client';
 
 describe('API 基地址启动注入', () => {
   afterEach(() => {

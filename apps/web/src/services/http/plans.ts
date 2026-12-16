@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 计划接口。
  * ---------------------------------------------------------------
  * 路径 / 方法 / 入参 / 出参严格对齐服务端接口清单。
@@ -11,7 +11,7 @@
 
 import { request } from './client';
 import { yuanToCents as sharedYuanToCents } from '@tripatlas/shared/money';
-import type { Plan, PlanForm, PlanSummary } from '../data/types';
+import type { Plan, PlanForm, PlanSummary } from '@tripatlas/ui/online';
 
 /** 是否为普通对象（非数组、非 null）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {

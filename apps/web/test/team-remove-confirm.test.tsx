@@ -11,11 +11,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 
 import { TeamTab } from '../src/pages/TeamTab';
-import { getSettlementBalances, listMembers, listShareLinks, removeMember } from '../src/data/repository';
+import { getSettlementBalances, listMembers, listShareLinks, removeMember } from '../src/services/http/onlineApi';
 import type { Permissions } from '../src/hooks/usePermissions';
 import type { Member } from '@tripatlas/shared/types';
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   listExpenses: vi.fn(async () => []),
   listExpensesAll: vi.fn(async () => []),
   listDrafts: vi.fn(async () => []),

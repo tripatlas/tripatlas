@@ -2,7 +2,7 @@
  * 共享算法薄透传 · 口径一致性回归。
  * ---------------------------------------------------------------
  * 【要保证的事】
- * 本地路径（`src/data/repository.ts` 的包装函数）与**直接调用共享包**
+ * 共享在线 UI 的分摊 / 结算包装函数（`@tripatlas/ui/online`）与**直接调用共享包**
  * 产出的结果**逐位相等**。
  *
  * 【为什么重要】本地模式（后端未就绪）与在线模式（服务端算完再下发）
@@ -35,7 +35,7 @@ import {
   computeSettlement,
   computeShares,
   sharesToRecord,
-} from '../src/data/repository';
+} from '@tripatlas/ui/online';
 import { migrateLegacy } from '@tripatlas/shared/migrate';
 import rawLegacy from '../src/data/fixtures/reference-sample.json';
 

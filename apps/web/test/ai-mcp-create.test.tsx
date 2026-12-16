@@ -90,7 +90,7 @@ vi.mock('../../../packages/ui/src/online/hooks/usePermissions', () => ({
   }),
 }));
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   listPlans: vi.fn(async () => [mocks.plan, mocks.planOther]),
   getPlan: vi.fn(async (id: string) => ({
     ...(id === 'plan_other' ? mocks.planOther : mocks.plan),

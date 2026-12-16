@@ -1,5 +1,5 @@
 /**
- * 端到端（真实 fetch = fakeServer，不 mock repository）：
+ * 端到端（真实 fetch = fakeServer，不 mock 在线 HTTP 适配器）：
  * 登录 → 空列表 → 新建计划 → 列表出现该计划 → 打开详情看到标题与「暂无行程」。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

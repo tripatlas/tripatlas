@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 成员接口。
  * ---------------------------------------------------------------
  * 【角色可见性】participant 拉取成员列表时，服务端只返回昵称与自己的角色，
@@ -13,7 +13,7 @@
  */
 
 import { getCurrentUser, request } from './client';
-import type { Member } from '../data/types';
+import type { Member } from '@tripatlas/ui/online';
 import type { MemberContact, MemberStatus } from '@tripatlas/shared/types';
 
 /** 邀请结果。 */

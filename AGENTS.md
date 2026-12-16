@@ -20,7 +20,7 @@
 | `packages/local-data` | 本地 SQLite 数据库的实现细节：迁移、仓储、事务、备份与附件文件存储；通过 `SqliteDriver` 端口支持不同运行环境。Node 驱动只从 `@tripatlas/local-data/node` 子路径导出，供测试和工具使用。 |
 | `packages/ui` | 共享 React UI。根入口只导出本地应用（`AppRoot`/`WorkspaceApp`）；在线页面从 `@tripatlas/ui/online` 子路径导出，避免移动端主包引入 MUI 与路由依赖。 |
 | `apps/mobile` | Capacitor Android 启动入口、原生插件与适配器装配，只承载宿主能力，不实现业务规则。 |
-| `apps/web` | Web 启动入口、在线服务适配与现有在线页面的兼容包装；负责组装在线 UI 所需的端口。 |
+| `apps/web` | Web 启动入口、在线 HTTP 适配器（`services/http/`）与在线页面的薄兼容包装；负责注入 API 基地址、地图凭证、认证端口与 `OnlineServices`。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
 - `@tripatlas/shared` 通过 `dist` 暴露子路径（如 `@tripatlas/shared/budget`、`@tripatlas/shared/expenses`）。拉取代码后或改动 `shared` 后先执行 `npm run build --workspace=@tripatlas/shared`，再做类型检查或构建其他包。
@@ -69,7 +69,7 @@
 ## 在线端与服务端边界
 
 - `apps/server` 使用 Express 处理请求解析、认证、RBAC、审计、幂等与响应映射；服务端必须重新执行权限与校验，不能信任前端能力判断。公开分享、邀请协作、平台管理、MCP、平台 AI 配额与同步等在线能力留在服务端，不进入本地模式。
-- `apps/web` 保持现有在线功能与接口契约。已迁入 `@tripatlas/ui/online` 的页面只使用注入端口；Web 侧同名页面/组件作为薄包装挂载 `WebOnlineServices` 并把端口委托给既有 repository/api，以保证在线行为与现有测试不回退。迁移剩余页面时继续遵循该方式，完成后再替换为直接连接 `core` 的 HTTP 适配器。
+- `apps/web` 保持现有在线功能与接口契约。已迁入 `@tripatlas/ui/online` 的页面只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。Web 侧同名页面/组件/hooks 仅保留共享实现的薄包装，供启动入口与现有行为测试使用；不再保留独立的数据访问门面或 API 模块副本。
 - Web 的 API 基地址来自 `VITE_API_BASE_URL`（空值表示同源，绝对地址需服务端配置 `CORS_ORIGINS`，相对路径用于反向代理）；下载与导出地址必须与所选基地址一致。
 - Web 生产构建与开发模式要求配置一组在线地图凭证（高德或腾讯）；测试模式跳过凭证校验，组件测试应为地图适配器提供替身或走降级路径。
 

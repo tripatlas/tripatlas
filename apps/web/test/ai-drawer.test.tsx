@@ -65,12 +65,12 @@ const repoMock = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../src/api/ai', () => ({
+vi.mock('../src/services/http/ai', () => ({
   getAiChannels: vi.fn(async () => aiMock.channels),
   getAiTxt: vi.fn(async () => aiMock.txt),
 }));
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   getAiGenerationOptions: vi.fn(async () => repoMock.options),
   startAiGeneration: vi.fn(async (_planId: string, input: Record<string, unknown>) => {
     repoMock.startCalls.push(input);

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 账单接口 + 票据接口。
  * ---------------------------------------------------------------
  * 【角色裁剪】账单列表 / 汇总 / 结算的响应由**服务端**按角色裁剪
@@ -12,7 +12,7 @@
  */
 
 import { downloadBlob, request, uploadMultipart } from './client';
-import type { Expense } from '../data/types';
+import type { Expense } from '@tripatlas/ui/online';
 import { normalizeCostCategory } from '@tripatlas/shared/constants';
 import type {
   ExpenseCategory,

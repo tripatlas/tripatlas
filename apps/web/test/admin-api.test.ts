@@ -6,7 +6,7 @@
  * 这里锁住「改名」发生在传输层，避免页面拿到一堆 undefined 而显示空表。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { adminApi } from '../src/api/admin';
+import { adminApi } from '../src/services/http/admin';
 
 /** 伪造一次 200 JSON 响应。 */
 function mockFetch(payload: unknown): ReturnType<typeof vi.fn> {

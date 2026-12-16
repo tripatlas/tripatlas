@@ -12,9 +12,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { TeamTab } from '../src/pages/TeamTab';
 import { PlanDetailPage } from '../src/pages/PlanDetailPage';
 import { SharePage } from '../src/pages/SharePage';
-import { getPublicPlan } from '../src/data/repository';
-import { createShareLink, listShareLinks } from '../src/data/repository';
-import { toCreateShareLinkBody } from '../src/api/share';
+import { getPublicPlan } from '../src/services/http/onlineApi';
+import { createShareLink, listShareLinks } from '../src/services/http/onlineApi';
+import { toCreateShareLinkBody } from '../src/services/http/share';
 import { SessionProvider } from '../src/hooks/useSession';
 import { persistSession } from '../src/data/session';
 import { fakeServer } from './support/fakeServer';
@@ -24,9 +24,9 @@ import type { PublicPlanDTO } from '../src/data/types';
 
 // 只替换分享相关的两三个函数；其余（getPlan / listMembers / getItineraryBundle）保持真实，
 // 让页头用例跑真实数据链路（经 fakeServer）。
-vi.mock('../src/data/repository', async () => {
-  const actual = await vi.importActual<typeof import('../src/data/repository')>(
-    '../src/data/repository',
+vi.mock('../src/services/http/onlineApi', async () => {
+  const actual = await vi.importActual<typeof import('../src/services/http/onlineApi')>(
+    '../src/services/http/onlineApi',
   );
   return {
     ...actual,

@@ -28,7 +28,7 @@ const store = vi.hoisted(() => ({
   ] as Member[],
 }));
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   computeShares: (cents: number, _mode: string, participants: string[]) =>
     participants.map((memberId) => ({ member_id: memberId, amount: cents })),
   sharesToRecord: (shares: Array<{ member_id: string; amount: number }>) =>

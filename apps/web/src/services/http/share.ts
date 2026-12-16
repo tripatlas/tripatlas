@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 分享接口。
  * ---------------------------------------------------------------
  * 【红线】分享内容**只含行程域**：
@@ -13,7 +13,7 @@
  */
 
 import { request } from './client';
-import type { PublicPlanDTO, ShareLinkCreated, ShareLinkMeta, ShareMode } from '../data/types';
+import type { PublicPlanDTO, ShareLinkCreated, ShareLinkMeta, ShareMode } from '@tripatlas/ui/online';
 
 /** 创建分享链接的入参。 */
 export interface CreateShareLinkInput {

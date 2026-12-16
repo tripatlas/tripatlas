@@ -17,7 +17,7 @@ import {
   signOut as doSignOut,
   signUp as doSignUp,
   type SignUpInput,
-} from '../data/session';
+} from '../services/http/session';
 
 export { useSession };
 export type { SessionContextValue };

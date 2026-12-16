@@ -15,7 +15,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   listExpenses: vi.fn(async () => []),
   listExpensesAll: vi.fn(async () => []),
   listDrafts: vi.fn(async () => []),

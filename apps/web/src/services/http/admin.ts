@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 平台管理接口。
  * ---------------------------------------------------------------
  * 【红线 · 平台级超管】仅超级管理员可访问；普通用户一律 403
@@ -12,7 +12,7 @@
  */
 
 import { request } from './client';
-import type { AdminPlanListItem, AdminUserListItem, AuditLog, PagedResponse } from '../data/types';
+import type { AdminPlanListItem, AdminUserListItem, AuditLog, PagedResponse } from '@tripatlas/ui/online';
 
 /** 计划治理标记。 */
 export interface AdminPlanFlag {

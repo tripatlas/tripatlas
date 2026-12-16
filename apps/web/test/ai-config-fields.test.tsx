@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { AI_PRESETS, AiConfigFields, type AiFormValue } from '../src/components/AiConfigFields';
-import type { AiModelOption } from '../src/api/ai';
+import type { AiModelOption } from '../src/services/http/ai';
 
 function Harness({
   initial,

@@ -251,7 +251,7 @@ describe('QA-D · 分享页三约束（源码门禁）', () => {
   });
 });
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   computeShares: vi.fn(() => []),
   createExpense: vi.fn(async () => undefined),
   listExpenses: vi.fn(async () => []),

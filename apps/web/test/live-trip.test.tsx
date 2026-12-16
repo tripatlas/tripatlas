@@ -40,7 +40,7 @@ const store = vi.hoisted(() => ({
   ] as Member[],
 }));
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   computeShares: (cents: number, _mode: string, participants: string[]) => {
     const base = Math.floor(cents / participants.length);
     let remainder = cents - base * participants.length;
@@ -264,7 +264,7 @@ describe('记一笔 · 三级小计与旧本地键兼容', () => {
 
 describe('记一笔 · 真实点击记账', () => {
   it('打开面板输入 50 元并提交 → 写入带 node_key 的 Expense（备注不再塞前缀），三级小计同步 +50', async () => {
-    const repo = await import('../src/data/repository');
+    const repo = await import('../src/services/http/onlineApi');
     const { container } = render(<Harness trip={trip} />);
 
     const button = await waitFor(() => {
@@ -385,7 +385,7 @@ describe('记一笔 · 真实点击记账', () => {
   });
 
   it('节点预算绑定：默认带出绑定预算项，切分类联动预算项与归属；面板可改分类移出原节点，当天面板可删除', async () => {
-    const repo = await import('../src/data/repository');
+    const repo = await import('../src/services/http/onlineApi');
     const day2Spot = nodes.find((node) => node.day_no === 2 && node.kind === 'spot')!;
     const ticketItem = trip.budget_items.find((item) => item.day_no === 2 && item.category === '门票')!;
     const foodItem = trip.budget_items.find((item) => item.day_no === 2 && item.category === '餐饮')!;

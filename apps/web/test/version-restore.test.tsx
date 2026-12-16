@@ -10,7 +10,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../src/App';
 import { router } from '../src/router';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
-import { createPlan, saveItineraryVersion } from '../src/data/repository';
+import { createPlan, saveItineraryVersion } from '../src/services/http/onlineApi';
 import { persistSession } from '../src/data/session';
 import { VersionSwitcher } from '../src/components/VersionSwitcher';
 import { fakeServer, type FakeVersion } from './support/fakeServer';

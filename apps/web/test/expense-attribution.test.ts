@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildLiveNodes } from '@tripatlas/shared/live';
 import type { Expense, TripData } from '@tripatlas/shared/types';
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   computeShares: () => [],
   sharesToRecord: () => ({}),
   createExpense: vi.fn(),

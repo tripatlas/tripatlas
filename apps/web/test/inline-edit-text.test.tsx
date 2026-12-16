@@ -13,7 +13,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-vi.mock('../src/data/repository', () => {
+vi.mock('../src/services/http/onlineApi', () => {
   let seq = 0;
   return {
     listExpenses: vi.fn(async () => []),
@@ -43,7 +43,7 @@ vi.mock('../src/data/repository', () => {
 });
 
 const { ItineraryTab } = await import('../src/pages/ItineraryTab');
-const { saveItineraryVersion } = await import('../src/data/repository');
+const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
 const { TEXT_INPUT_TESTID } = await import('../src/lib/inlineEdit');
 const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
   await import('./support/editHarness');

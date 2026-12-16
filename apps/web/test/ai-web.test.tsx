@@ -1,5 +1,5 @@
 /**
- * 平台内 AI 的 Web 流程（真实 fetch = fakeServer，不 mock repository）：
+ * 平台内 AI 的 Web 流程（真实 fetch = fakeServer，不 mock 在线 HTTP 适配器）：
  * 个人管理配置 / 测试 / 清除 → 管理员配置 → 平台内生成 → 草稿评审 → 采纳首版。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';

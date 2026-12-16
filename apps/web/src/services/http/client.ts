@@ -10,20 +10,13 @@
  * （Web 端唯一数据源 = 服务端数据库，服务端不可达即报错，由页面呈现重试）。
  */
 
-import type { User } from '../data/types';
+import { OnlineApiError, type User } from '@tripatlas/ui/online';
 
-/** API 错误。 */
-export class ApiError extends Error {
-  /** HTTP 状态码（0 = 网络不可用）。 */
-  readonly status: number;
-  /** 业务错误码（如 `FORBIDDEN`）。 */
-  readonly code?: string;
-
+/** API 错误（继承共享在线端口错误，统一跨边界映射）。 */
+export class ApiError extends OnlineApiError {
   constructor(status: number, message: string, code?: string) {
-    super(message);
+    super(status, message, code);
     this.name = 'ApiError';
-    this.status = status;
-    this.code = code;
   }
 
   /** 是否为「未登录 / token 过期」。 */
@@ -107,6 +100,23 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
+/** 进行中的可取消请求控制器集合。 */
+const activeControllers = new Set<AbortController>();
+
+/** 取消所有进行中的请求（登出 / 会话失效时调用）。 */
+export function cancelPendingRequests(): void {
+  for (const controller of activeControllers) controller.abort();
+  activeControllers.clear();
+}
+
+/** 统一把 fetch 异常翻译成 ApiError（区分取消与网络不可用）。 */
+function toTransportError(error: unknown, aborted: boolean): ApiError {
+  if (aborted || (error instanceof DOMException && error.name === 'AbortError')) {
+    return new ApiError(0, '请求已取消', 'REQUEST_ABORTED');
+  }
+  return new ApiError(0, `网络不可用：${error instanceof Error ? error.message : String(error)}`);
+}
+
 /**
  * 当前登录用户（供 `fromMemberWire` 判定 `is_me` 时映射真实 `user_id`）。
  *
@@ -149,16 +159,28 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   if (sharePassword) headers['x-share-password'] = sharePassword;
 
+  const controller = new AbortController();
+  const external = options.signal;
+  const abortFromExternal = (): void => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', abortFromExternal, { once: true });
+  }
+  activeControllers.add(controller);
+
   let response: Response;
   try {
     response = await fetch(url.toString(), {
       method: options.method ?? 'GET',
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
+      signal: controller.signal,
     });
   } catch (error) {
-    throw new ApiError(0, `网络不可用：${error instanceof Error ? error.message : String(error)}`);
+    throw toTransportError(error, controller.signal.aborted);
+  } finally {
+    activeControllers.delete(controller);
+    external?.removeEventListener('abort', abortFromExternal);
   }
 
   if (response.status === 204) return undefined as T;
@@ -172,6 +194,45 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw new ApiError(response.status, message, code);
   }
   return payload as T;
+}
+
+/** 发起一次返回纯文本的请求（如只读 `ai.txt`），复用鉴权头与取消控制。 */
+export async function requestText(
+  path: string,
+  accept: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const url = apiUrl(path);
+  const headers: Record<string, string> = { Accept: accept };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  if (sharePassword) headers['x-share-password'] = sharePassword;
+
+  const controller = new AbortController();
+  const abortFromExternal = (): void => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', abortFromExternal, { once: true });
+  }
+  activeControllers.add(controller);
+
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), { method: 'GET', headers, signal: controller.signal });
+  } catch (error) {
+    throw toTransportError(error, controller.signal.aborted);
+  } finally {
+    activeControllers.delete(controller);
+    signal?.removeEventListener('abort', abortFromExternal);
+  }
+  if (!response.ok) {
+    const payload = safeJsonParse(await response.text());
+    throw new ApiError(
+      response.status,
+      extractMessage(payload) ?? `请求失败（HTTP ${response.status}）`,
+      extractCode(payload),
+    );
+  }
+  return response.text();
 }
 
 /** 宽松 JSON 解析。 */
@@ -221,7 +282,11 @@ function extractMessage(payload: unknown): string | undefined {
  * @param path 路径
  * @param form 表单数据
  */
-export async function uploadMultipart<T>(path: string, form: FormData): Promise<T> {
+export async function uploadMultipart<T>(
+  path: string,
+  form: FormData,
+  signal?: AbortSignal,
+): Promise<T> {
   const url = apiUrl(path);
   const headers: Record<string, string> = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
@@ -229,9 +294,9 @@ export async function uploadMultipart<T>(path: string, form: FormData): Promise<
 
   let response: Response;
   try {
-    response = await fetch(url.toString(), { method: 'POST', headers, body: form });
+    response = await fetch(url.toString(), { method: 'POST', headers, body: form, signal });
   } catch (error) {
-    throw new ApiError(0, `网络不可用：${error instanceof Error ? error.message : String(error)}`);
+    throw toTransportError(error, signal?.aborted === true);
   }
   if (response.status === 204) return undefined as T;
   const text = await response.text();
@@ -247,15 +312,15 @@ export async function uploadMultipart<T>(path: string, form: FormData): Promise<
  * @param path 接口路径
  * @returns 文件内容
  */
-export async function downloadBlob(path: string): Promise<Blob> {
+export async function downloadBlob(path: string, signal?: AbortSignal): Promise<Blob> {
   const url = apiUrl(path);
   const headers: Record<string, string> = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   let response: Response;
   try {
-    response = await fetch(url.toString(), { headers });
+    response = await fetch(url.toString(), { headers, signal });
   } catch (error) {
-    throw new ApiError(0, `网络不可用：${error instanceof Error ? error.message : String(error)}`);
+    throw toTransportError(error, signal?.aborted === true);
   }
   if (!response.ok) {
     const text = await response.text();

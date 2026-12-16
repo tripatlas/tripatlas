@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-vi.mock('../src/data/repository', () => {
+vi.mock('../src/services/http/onlineApi', () => {
   let seq = 0;
   return {
     listExpenses: vi.fn(async () => []),
@@ -50,7 +50,7 @@ vi.mock('../src/data/repository', () => {
 });
 
 const { ItineraryTab } = await import('../src/pages/ItineraryTab');
-const { saveItineraryVersion, restoreItineraryVersion } = await import('../src/data/repository');
+const { saveItineraryVersion, restoreItineraryVersion } = await import('../src/services/http/onlineApi');
 const { DEFAULT_MERGE_WINDOW_MS } = await import('../src/hooks/useItineraryEditing');
 const { TEXT_INPUT_TESTID } = await import('../src/lib/inlineEdit');
 const { buildEditTrip, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =

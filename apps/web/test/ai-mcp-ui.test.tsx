@@ -45,7 +45,7 @@ const mocks = vi.hoisted(() => ({
   revokeCalls: 0,
 }));
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   adminGetMcpConfig: vi.fn(async () => mocks.config),
   adminSaveMcpConfig: vi.fn(async (input: unknown) => {
     mocks.saved.push(input);

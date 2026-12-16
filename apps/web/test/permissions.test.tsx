@@ -24,7 +24,7 @@ import {
 
 const listMembersMock = vi.fn<() => Promise<Member[]>>();
 
-vi.mock('../src/data/repository', () => ({
+vi.mock('../src/services/http/onlineApi', () => ({
   listExpenses: vi.fn(async () => []),
   listExpensesAll: vi.fn(async () => []),
   listDrafts: vi.fn(async () => []),

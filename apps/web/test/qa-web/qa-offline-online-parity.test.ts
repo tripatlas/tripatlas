@@ -1,12 +1,8 @@
 /**
- * QA 独立复核 · 仓储层「薄透传」与共享包口径**逐位相等**。
+ * QA 独立复核 · 共享在线 UI 的「薄透传」与共享包口径**逐位相等**。
  * ---------------------------------------------------------------
- * 本文件能验证：`repository.ts` 产出的分摊 / 结算 / 双人均 / 阶段归属
+ * 本文件验证 `@tripatlas/ui/online` 产出的分摊 / 结算 / 双人均 / 阶段归属
  * 与**直接调用共享包**的结果逐位相等（说明前端没有二次实现、没有口径漂移）。
- *
- * 【历史变更】原「离线/在线一致性」中的 Dexie 读写段与「分享离在线差异」段已删除：
- * - Dexie 本地库已整体移除（Web 唯一数据源 = 服务端）；
- * - 分享 DTO 只在服务端构造一处，本地/远端两套构造的差异不存在了。
  * 分享 DTO 的开关裁剪（含 include_notes → 预算项 note 键）由服务端
  * `apps/server/test/share-dto.test.ts` 覆盖。
  */
@@ -23,7 +19,7 @@ import {
   computeExpensePhase,
   computePersonalStats,
   computeSettlement,
-} from '../../src/data/repository';
+} from '@tripatlas/ui/online';
 
 /* ── 参考样例（路径不写死） ── */
 

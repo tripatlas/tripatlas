@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 行程版本接口。
  * ---------------------------------------------------------------
  * 【服务端真实结构的三个形状】
@@ -19,7 +19,7 @@ import type {
   ItineraryVersionDetail,
   ItineraryVersionSource,
   ItineraryVersionSummary,
-} from '../data/types';
+} from '@tripatlas/ui/online';
 import type { Phase, TripData } from '@tripatlas/shared/types';
 
 /** 是否为普通对象（非数组、非 null）。 */

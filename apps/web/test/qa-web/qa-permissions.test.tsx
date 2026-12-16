@@ -26,7 +26,7 @@ import { splitEqual } from '@tripatlas/shared/split';
 import { migrateLegacy } from '@tripatlas/shared/migrate';
 import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import type { MemberRole } from '@tripatlas/shared/types';
-import { listPlans } from '../../src/data/repository';
+import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../../src/data/session';
 import { SessionProvider, useSession } from '../../src/hooks/useSession';
 import { usePermissions } from '../../src/hooks/usePermissions';

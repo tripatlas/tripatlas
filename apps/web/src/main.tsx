@@ -10,7 +10,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { configureApiBaseUrl } from './api/client';
+import { configureApiBaseUrl } from './services/http/client';
 import { TOKENS_CSS } from './theme';
 import './styles/global.css';
 

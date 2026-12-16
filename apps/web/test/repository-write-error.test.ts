@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { createExpense } from '../src/data/repository';
+import { createExpense } from '../src/services/http/onlineApi';
 import { persistSession } from '../src/data/session';
 import { fakeServer } from './support/fakeServer';
 import type { Expense } from '@tripatlas/shared/types';
