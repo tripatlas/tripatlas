@@ -32,7 +32,7 @@
 
 ## Android 本地端与发布
 
-- [ ] 在 API 26 模拟器/真机上完成启动、迁移、读写、地图与 AI 实测；当前实测设备为 API 37。
+- [ ] 在 API 37 模拟器与 API 34 真机上完成启动、迁移、读写、地图与 AI 实测；minSdk 保持 26，通过 Android Lint `NewApi` 与代码兼容约束维护最低版本兼容，不单独准备 API 26 模拟器做最低版本验收。
 - [ ] 完成设备级异常验收：低存储写入失败、升级失败提示与恢复、恢复替换过程中断、备份损坏、进程被杀后的数据保留。
 - [ ] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。已完成：新增 `TriAtlasHttp` 原生传输与 `createFallbackAiTransport`（fetch 失败后经原生插件直连，双通道失败合并提示），补移动端单测；待真机验证外部模型。
 - [ ] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。已完成：`PlatformAdapter.writeClipboardText` 端口与 `TriAtlasPlatform.copyText` 原生实现，本地 UI 复制优先走平台端口并回退 WebView，补单测；真机生命周期与剪贴板受限场景待实测。
