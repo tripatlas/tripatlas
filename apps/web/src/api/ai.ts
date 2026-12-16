@@ -16,7 +16,7 @@ import type {
   AiProtocol,
   PlatformPromptPlan,
 } from '@tripatlas/shared/ai';
-import { ApiError, API_BASE_URL, getAuthToken, request } from './client';
+import { ApiError, apiUrl, getAuthToken, request } from './client';
 
 /** 外部 AI 接入方式状态（与服务端 `AiChannels` 一致）。 */
 export interface AiChannels {
@@ -91,7 +91,7 @@ export interface McpConfigInput {
  */
 export async function getAiChannels(planId: string): Promise<AiChannels> {
   try {
-    const url = new URL(`/api/plans/${encodeURIComponent(planId)}/ai-channels`, API_BASE_URL);
+    const url = apiUrl(`/api/plans/${encodeURIComponent(planId)}/ai-channels`);
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = getAuthToken();
     if (token) headers.Authorization = `Bearer ${token}`;
@@ -117,7 +117,7 @@ export async function getAiChannels(planId: string): Promise<AiChannels> {
  */
 export async function getAiTxt(planId: string): Promise<string> {
   // 与 `client.ts` 的 baseUrl 规则完全一致：`new URL(path, API_BASE_URL)`。
-  const url = new URL(`/plan/${encodeURIComponent(planId)}/ai.txt`, API_BASE_URL);
+  const url = apiUrl(`/plan/${encodeURIComponent(planId)}/ai.txt`);
   const headers: Record<string, string> = { Accept: 'text/plain' };
   const token = getAuthToken();
   if (token) headers.Authorization = `Bearer ${token}`;

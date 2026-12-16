@@ -10,8 +10,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { configureApiBaseUrl } from './api/client';
 import { TOKENS_CSS } from './theme';
 import './styles/global.css';
+
+// 启动时注入 API 基地址：请求、上传与下载地址统一由此派生。
+configureApiBaseUrl(import.meta.env.VITE_API_BASE_URL as string | undefined);
 
 /** 注入全局令牌样式（幂等）。 */
 function injectTokens(): void {

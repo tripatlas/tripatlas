@@ -22,7 +22,8 @@ import {
 export { useSession };
 export type { SessionContextValue };
 
-const webAuthPort: AuthPort = {
+/** Web 认证端口（供共享应用根组件装配，同时保持现有页面包装兼容）。 */
+export const webAuthPort: AuthPort = {
   restoreSession: (): Promise<OnlineSession | null> => restoreSession(),
   signIn: (email: string, password: string): Promise<OnlineSession> => doSignIn(email, password),
   signUp: (input: SignUpInput): Promise<OnlineSession> => doSignUp(input),

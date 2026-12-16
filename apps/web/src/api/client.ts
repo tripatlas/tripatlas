@@ -52,8 +52,8 @@ export class ApiError extends Error {
  * 【为什么也不能把 base 写成 `/`】`new URL(path, '/')` 会抛 `Invalid URL` ——
  * base 必须是绝对 URL。所以这里统一归一化成**绝对 origin**，下游三处 `new URL` 才安全。
  */
-function resolveApiBaseUrl(): string {
-  const raw = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+function resolveApiBaseUrl(rawInput?: string): string {
+  const raw = (rawInput ?? (import.meta.env.VITE_API_BASE_URL as string | undefined))?.trim();
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
   if (raw) {
@@ -63,8 +63,29 @@ function resolveApiBaseUrl(): string {
   return import.meta.env.DEV ? 'http://localhost:8080' : origin;
 }
 
-/** API 基地址（绝对 URL，无尾斜杠）。 */
-export const API_BASE_URL: string = resolveApiBaseUrl();
+/** API 基地址（绝对 URL，无尾斜杠）；启动时可通过 `configureApiBaseUrl` 注入。 */
+export let API_BASE_URL: string = resolveApiBaseUrl();
+
+/**
+ * 启动时注入 API 基地址（空值/未传按环境变量与同源规则解析）。
+ *
+ * @param baseUrl 显式基地址（绝对地址或相对路径）
+ * @returns 归一化后的绝对基地址
+ */
+export function configureApiBaseUrl(baseUrl?: string): string {
+  API_BASE_URL = resolveApiBaseUrl(baseUrl);
+  return API_BASE_URL;
+}
+
+/**
+ * 按当前 API 基地址拼接请求 URL（保留基地址中的路径前缀）。
+ *
+ * @param path 以 `/` 开头的接口路径
+ */
+export function apiUrl(path: string): URL {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return new URL(`${API_BASE_URL.replace(/\/+$/, '')}${normalizedPath}`);
+}
 
 /** 分享页口令（通过请求头传递，绝不放进 URL）。 */
 let sharePassword: string | undefined;
@@ -119,7 +140,7 @@ export interface RequestOptions {
 
 /** 发起一次请求。 */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const url = new URL(path.startsWith('/') ? path : `/${path}`, API_BASE_URL);
+  const url = apiUrl(path);
   for (const [key, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined) url.searchParams.set(key, String(value));
   }
@@ -201,7 +222,7 @@ function extractMessage(payload: unknown): string | undefined {
  * @param form 表单数据
  */
 export async function uploadMultipart<T>(path: string, form: FormData): Promise<T> {
-  const url = new URL(path.startsWith('/') ? path : `/${path}`, API_BASE_URL);
+  const url = apiUrl(path);
   const headers: Record<string, string> = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   if (sharePassword) headers['x-share-password'] = sharePassword;
@@ -227,7 +248,7 @@ export async function uploadMultipart<T>(path: string, form: FormData): Promise<
  * @returns 文件内容
  */
 export async function downloadBlob(path: string): Promise<Blob> {
-  const url = new URL(path.startsWith('/') ? path : `/${path}`, API_BASE_URL);
+  const url = apiUrl(path);
   const headers: Record<string, string> = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   let response: Response;
