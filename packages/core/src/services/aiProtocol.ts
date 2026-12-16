@@ -3,12 +3,15 @@
  * 本地核心通过注入传输发送，服务端通过安全出网传输发送；两边使用同一份协议口径。
  */
 import type { AiProtocol } from '@tripatlas/shared/ai';
+import { sha256Hex } from '@tripatlas/shared/contract';
 
 /** 最小协议配置（不含服务地址解析）。 */
 export interface AiProtocolConfig {
   protocol: AiProtocol;
   model: string;
   apiKey: string;
+  /** 可选服务地址，用于识别需要稳定会话头的网关（如 OpenCode Go）。 */
+  baseUrl?: string;
 }
 
 /** 已构造的 JSON 请求（含 Content-Type）。 */
@@ -32,6 +35,25 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/**
+ * OpenCode Go 网关要求每次请求携带稳定的会话头（用于路由与缓存）。
+ * 由地址 / 模型 / 密钥派生不透明会话 id，既不暴露密钥又在同一配置下保持稳定。
+ */
+function opencodeSessionId(config: AiProtocolConfig): string | undefined {
+  if (!config.baseUrl) return undefined;
+  let url: URL;
+  try {
+    url = new URL(config.baseUrl);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'opencode.ai') return undefined;
+  const path = url.pathname.replace(/\/+$/, '');
+  if (!path.startsWith('/inference/go')) return undefined;
+  const digest = sha256Hex(`${url.origin}${path}\n${config.model}\n${config.apiKey}`);
+  return `ses_${digest.slice(0, 32)}`;
+}
+
 /** 按协议构造单轮用户提示的生成请求；API Key 只进入鉴权头，不进入 URL。 */
 export function buildAiGenerateRequest(
   config: AiProtocolConfig,
@@ -40,7 +62,11 @@ export function buildAiGenerateRequest(
 ): AiProtocolRequest {
   const maxTokens = options.maxTokens ?? 4096;
   const temperature = options.temperature;
-  const baseHeaders = { 'Content-Type': 'application/json' };
+  const sessionId = opencodeSessionId(config);
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(sessionId ? { 'x-opencode-session': sessionId } : {}),
+  };
 
   if (config.protocol === 'openai_chat') {
     return {

@@ -102,6 +102,25 @@ describe('共享核心 AI 协议请求与响应规则', () => {
     });
   });
 
+  it('OpenCode Go 网关自动携带稳定会话头，普通地址不添加', () => {
+    const config = {
+      protocol: 'openai_chat' as const,
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'subq-savant-1.4-free',
+      apiKey: 'oc_sk_test_key',
+    };
+    const first = buildAiGenerateRequest(config, '你好');
+    const second = buildAiGenerateRequest({ ...config, baseUrl: `${config.baseUrl}/` }, '再次请求');
+    expect(first.headers['x-opencode-session']).toMatch(/^ses_[0-9a-f]{32}$/);
+    expect(second.headers['x-opencode-session']).toBe(first.headers['x-opencode-session']);
+    expect(first.headers['x-opencode-session']).not.toContain(config.apiKey);
+    const regular = buildAiGenerateRequest(
+      { ...config, baseUrl: 'https://api.example.com/v1' },
+      '你好',
+    );
+    expect(regular.headers['x-opencode-session']).toBeUndefined();
+  });
+
   it('按协议提取响应文本，结构不符标记为 malformed', () => {
     expect(
       extractAiProviderText('openai_chat', {
