@@ -7,6 +7,8 @@ import {
   keyHintOf,
   parseModel,
   parseProtocol,
+  buildAiGenerateRequest,
+  extractAiProviderText,
 } from '../src/index.js';
 
 function expectValidation(work: () => unknown, messagePart: string, detailsPart?: string): void {
@@ -49,5 +51,81 @@ describe('共享核心 AI 配置规则', () => {
   it('Key 提示只在长度足够时暴露末四位', () => {
     expect(keyHintOf('sk-12345678')).toBe('••••5678');
     expect(keyHintOf('short')).toBe('••••');
+  });
+});
+
+describe('共享核心 AI 协议请求与响应规则', () => {
+  it('三种协议把密钥放入鉴权头并构造对应请求体', () => {
+    const openai = buildAiGenerateRequest(
+      { protocol: 'openai_chat', model: 'gpt-x', apiKey: 'sk-openai' },
+      '生成行程',
+      { maxTokens: 8192, temperature: 0 },
+    );
+    expect(openai.headers).toMatchObject({
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer sk-openai',
+    });
+    expect(JSON.parse(openai.body)).toMatchObject({
+      model: 'gpt-x',
+      max_tokens: 8192,
+      temperature: 0,
+      messages: [{ role: 'user', content: '生成行程' }],
+    });
+
+    const anthropic = buildAiGenerateRequest(
+      { protocol: 'anthropic_messages', model: 'claude-x', apiKey: 'sk-ant' },
+      '规划',
+      { maxTokens: 512 },
+    );
+    expect(anthropic.headers).toMatchObject({
+      'x-api-key': 'sk-ant',
+      'anthropic-version': '2023-06-01',
+    });
+    expect(JSON.parse(anthropic.body)).toEqual({
+      model: 'claude-x',
+      max_tokens: 512,
+      messages: [{ role: 'user', content: '规划' }],
+    });
+
+    const gemini = buildAiGenerateRequest(
+      { protocol: 'gemini_generate', model: 'models/gemini-x', apiKey: 'AIza-secret' },
+      '整理',
+      { maxTokens: 1000, jsonMode: true },
+    );
+    expect(gemini.headers).toMatchObject({
+      'x-goog-api-key': 'AIza-secret',
+    });
+    expect(gemini.headers['Authorization']).toBeUndefined();
+    expect(JSON.parse(gemini.body)).toMatchObject({
+      contents: [{ role: 'user', parts: [{ text: '整理' }] }],
+      generationConfig: { maxOutputTokens: 1000, responseMimeType: 'application/json' },
+    });
+  });
+
+  it('按协议提取响应文本，结构不符标记为 malformed', () => {
+    expect(
+      extractAiProviderText('openai_chat', {
+        choices: [{ message: { content: [{ type: 'text', text: '{"trip":' }, { type: 'text', text: '1}' }] } }],
+      }),
+    ).toEqual({ text: '{"trip":1}' });
+    expect(
+      extractAiProviderText('anthropic_messages', {
+        content: [{ type: 'text', text: 'A' }, { type: 'thinking', text: 'B' }, { type: 'text', text: 'C' }],
+      }),
+    ).toEqual({ text: 'AC' });
+    expect(
+      extractAiProviderText('gemini_generate', {
+        candidates: [{ content: { parts: [{ text: '答' }, { text: '案' }] } }],
+      }),
+    ).toEqual({ text: '答案' });
+    expect(extractAiProviderText('openai_chat', { unexpected: true })).toMatchObject({
+      malformed: true,
+    });
+    expect(extractAiProviderText('anthropic_messages', { content: 'bad' })).toMatchObject({
+      malformed: true,
+    });
+    expect(extractAiProviderText('gemini_generate', { candidates: [] })).toMatchObject({
+      malformed: true,
+    });
   });
 });

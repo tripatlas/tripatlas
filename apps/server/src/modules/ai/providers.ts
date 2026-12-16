@@ -5,6 +5,7 @@
  * Anthropic Messages、Google Gemini generateContent 三条路径覆盖主流供应商。
  * Key 只放进请求头，绝不进 URL；上游错误正文不回传、不记录。
  */
+import { buildAiGenerateRequest, extractAiProviderText } from '@tripatlas/core';
 import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/shared/ai';
 
 import { AppError } from '../../lib/errors.js';
@@ -75,101 +76,11 @@ function assertProtocol(protocol: string): asserts protocol is AiProtocol {
   }
 }
 
-/** 构造协议请求。 */
-function buildRequest(
-  config: AiRuntimeConfig,
-  prompt: string,
-  maxTokens: number,
-  jsonMode: boolean,
-): { headers: Record<string, string>; body: string } {
-  if (config.protocol === 'openai_chat') {
-    return {
-      headers: { Authorization: `Bearer ${config.apiKey}` },
-      body: JSON.stringify({
-        model: config.model,
-        messages: [{ role: 'user', content: prompt }],
-        max_tokens: maxTokens,
-      }),
-    };
-  }
-  if (config.protocol === 'anthropic_messages') {
-    return {
-      headers: {
-        'x-api-key': config.apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: config.model,
-        max_tokens: maxTokens,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-    };
-  }
-  return {
-    headers: { 'x-goog-api-key': config.apiKey },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        maxOutputTokens: maxTokens,
-        ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
-      },
-    }),
-  };
-}
-
 /** 取对象（非数组）。 */
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-}
-
-/** 从协议响应中提取文本；结构不符抛 AI_BAD_RESPONSE。 */
-function extractText(protocol: AiProtocol, json: unknown): string {
-  if (protocol === 'openai_chat') {
-    const choices = asRecord(json)?.['choices'];
-    const first = Array.isArray(choices) ? asRecord(choices[0]) : null;
-    const message = asRecord(first?.['message']);
-    const content = message?.['content'];
-    if (typeof content === 'string') return content;
-    if (Array.isArray(content)) {
-      const text = content
-        .map((part) => {
-          const block = asRecord(part);
-          return typeof block?.['text'] === 'string' ? block['text'] : '';
-        })
-        .join('');
-      if (text) return text;
-    }
-    if (typeof first?.['text'] === 'string') return first['text'];
-    throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回的内容结构无法识别');
-  }
-  if (protocol === 'anthropic_messages') {
-    const content = asRecord(json)?.['content'];
-    if (!Array.isArray(content)) {
-      throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回的内容结构无法识别');
-    }
-    const text = content
-      .map((part) => {
-        const block = asRecord(part);
-        return block?.['type'] === 'text' && typeof block['text'] === 'string' ? block['text'] : '';
-      })
-      .join('');
-    return text;
-  }
-  const candidates = asRecord(json)?.['candidates'];
-  const first = Array.isArray(candidates) ? asRecord(candidates[0]) : null;
-  const content = asRecord(first?.['content']);
-  const parts = content?.['parts'];
-  if (!Array.isArray(parts)) {
-    throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回的内容结构无法识别');
-  }
-  return parts
-    .map((part) => {
-      const block = asRecord(part);
-      return typeof block?.['text'] === 'string' ? block['text'] : '';
-    })
-    .join('');
 }
 
 /** 模型列表端点与鉴权头。 */
@@ -329,7 +240,10 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
     if (!config.model.trim()) throw new AppError(400, 'AI_CONFIG_INVALID', { field: 'model' }, '模型名称不能为空');
     const target = await resolveTarget(config.baseUrl);
     const url = buildEndpointUrl(target.url.toString().replace(/\/+$/, ''), config.protocol, config.model);
-    const request = buildRequest(config, prompt, callOptions.maxTokens, callOptions.jsonMode);
+    const request = buildAiGenerateRequest(config, prompt, {
+      maxTokens: callOptions.maxTokens,
+      jsonMode: callOptions.jsonMode,
+    });
     const response = await requester({
       url,
       method: 'POST',
@@ -341,9 +255,14 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       ...(callOptions.signal ? { signal: callOptions.signal } : {}),
     });
     if (response.status < 200 || response.status >= 300) throw mapHttpError(response.status);
-    const text = extractText(config.protocol, response.json);
-    if (!text.trim()) throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回了空内容');
-    return text;
+    const extracted = extractAiProviderText(config.protocol, response.json);
+    if (extracted.malformed) {
+      throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回的内容结构无法识别');
+    }
+    if (!extracted.text.trim()) {
+      throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回了空内容');
+    }
+    return extracted.text;
   }
 
   return {

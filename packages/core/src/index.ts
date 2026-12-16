@@ -100,6 +100,14 @@ export {
   parseProtocol,
 } from './services/aiRules.js';
 export type { AiService, AiTestInput } from './services/aiService.js';
+export {
+  buildAiGenerateRequest,
+  extractAiProviderText,
+  type AiProtocolConfig,
+  type AiProtocolRequest,
+  type AiGenerateRequestOptions,
+  type ExtractedAiProviderText,
+} from './services/aiProtocol.js';
 export { renderAiTxt } from './services/aiTxt.js';
 export type {
   WorkspaceService,
