@@ -9,6 +9,8 @@ import {
   validatePlanDateRange,
   fingerprintTripData,
   validateTripShape,
+  normalizeMemberDisplayName,
+  normalizeMemberContact,
 } from '../src/index.js';
 
 function expectValidationError(work: () => unknown, messagePart: string): void {
@@ -121,6 +123,24 @@ describe('共享核心行程指纹与结构校验', () => {
       () => validateTripShape({ title: '样例', days: [{ title: '缺 day_no' }], places: [] }),
       '每日安排格式不合法',
     );
+  });
+});
+
+describe('共享核心成员称呼与联系方式规则', () => {
+  it('称呼去除首尾空白并限制最多 40 字', () => {
+    expect(normalizeMemberDisplayName('  小李  ')).toBe('小李');
+    expect(normalizeMemberDisplayName('字'.repeat(40))).toBe('字'.repeat(40));
+    expectValidationError(() => normalizeMemberDisplayName('   '), '不能为空');
+    expectValidationError(() => normalizeMemberDisplayName('字'.repeat(41)), '不能超过 40 字');
+  });
+
+  it('联系方式类型为 none 时不保留联系内容', () => {
+    expect(normalizeMemberContact('phone', ' 13800000000 ')).toEqual({
+      contactType: 'phone',
+      contactValue: '13800000000',
+    });
+    expect(normalizeMemberContact('none', '13800000000')).toEqual({ contactType: 'none' });
+    expect(normalizeMemberContact('email', '   ')).toEqual({ contactType: 'email' });
   });
 });
 

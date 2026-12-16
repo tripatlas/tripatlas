@@ -86,4 +86,32 @@ describe('服务端共享核心校验', () => {
     expect(created.status).toBe(201);
     expect(created.body['currency']).toBe('CNY');
   });
+
+  it('接受邀请复用核心成员称呼规则并拒绝超过 40 字的称呼', async () => {
+    const invitation = await harness
+      .request()
+      .post(`/api/plans/${planId}/members/invitations`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ role: 'participant' });
+    expect(invitation.status).toBe(201);
+    const inviteToken = String(invitation.body['token']);
+
+    const invitee = await registerUser(harness, 'invitee-core@example.com', 'password-123', '受邀用户');
+    const tooLong = await harness
+      .request()
+      .post(`/api/invitations/${inviteToken}/accept`)
+      .set('Authorization', `Bearer ${invitee.token}`)
+      .send({ display_name: '字'.repeat(41) });
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body['error']['code']).toBe('VALIDATION_FAILED');
+    expect(String(tooLong.body['error']['message'])).toContain('成员称呼不能超过 40 字');
+
+    const accepted = await harness
+      .request()
+      .post(`/api/invitations/${inviteToken}/accept`)
+      .set('Authorization', `Bearer ${invitee.token}`)
+      .send({ display_name: `  ${'字'.repeat(40)}  ` });
+    expect(accepted.status).toBe(200);
+    expect(accepted.body['display_name']).toBe('字'.repeat(40));
+  });
 });

@@ -57,6 +57,12 @@ export {
 } from './services/itineraryRules.js';
 export { fingerprintTripData } from '@tripatlas/shared/contract';
 export type { MemberService, AddMemberInput, UpdateMemberInput } from './services/memberService.js';
+export {
+  MEMBER_DISPLAY_NAME_MAX_LENGTH,
+  normalizeMemberDisplayName,
+  normalizeMemberContact,
+  type AssignableMemberRole,
+} from './services/memberRules.js';
 export type { ItineraryService } from './services/itineraryService.js';
 export {
   validateExpenseBaseFields,

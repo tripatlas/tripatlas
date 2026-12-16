@@ -2,7 +2,10 @@ import { AppError } from '../errors.js';
 import type { MemberRole, MemberView } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
-import { optionalTrimmed, requireNonEmpty } from './validation.js';
+import {
+  normalizeMemberContact,
+  normalizeMemberDisplayName,
+} from './memberRules.js';
 
 export interface AddMemberInput {
   displayName: string;
@@ -50,11 +53,9 @@ export function createMemberService(deps: {
       const plan = await store.plans.findById(planId);
       if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能添加成员');
-      const displayName = requireNonEmpty(input.displayName, '成员称呼不能为空');
-      if (displayName.length > 40) throw new AppError('VALIDATION', '成员称呼不能超过 40 字');
+      const displayName = normalizeMemberDisplayName(input.displayName);
       const role = input.role === 'admin' ? 'admin' : 'participant';
-      const contactType = input.contactType ?? 'none';
-      const contactValue = optionalTrimmed(input.contactValue);
+      const contact = normalizeMemberContact(input.contactType ?? 'none', input.contactValue);
       const members = await store.members.listByPlan(planId);
       const activeNames = members.filter((member) => member.status === 'active').map((member) => member.displayName);
       if (activeNames.includes(displayName)) throw new AppError('CONFLICT', '已存在同名成员');
@@ -64,8 +65,7 @@ export function createMemberService(deps: {
         planId,
         displayName,
         role,
-        contactType,
-        ...(contactValue && contactType !== 'none' ? { contactValue } : {}),
+        ...contact,
         joinedAt: clock.nowIso(),
         seq,
         status: 'active',
@@ -94,7 +94,7 @@ export function createMemberService(deps: {
       }
       const displayName =
         patch.displayName !== undefined
-          ? requireNonEmpty(patch.displayName, '成员称呼不能为空')
+          ? normalizeMemberDisplayName(patch.displayName)
           : member.displayName;
       const members = await store.members.listByPlan(planId);
       if (
@@ -103,18 +103,19 @@ export function createMemberService(deps: {
       ) {
         throw new AppError('CONFLICT', '已存在同名成员');
       }
-      const contactType = patch.contactType ?? member.contactType;
-      const contactValue =
-        patch.contactValue !== undefined ? optionalTrimmed(patch.contactValue) : member.contactValue;
+      const contact = normalizeMemberContact(
+        patch.contactType ?? member.contactType,
+        patch.contactValue !== undefined ? patch.contactValue : member.contactValue,
+      );
       const updated: MemberView = {
         ...member,
         displayName,
         role: patch.role ?? member.role,
         status: patch.status ?? member.status,
-        contactType,
-        ...(contactValue && contactType !== 'none' ? { contactValue } : {}),
+        ...contact,
       };
-      if (!contactValue || contactType === 'none') delete updated.contactValue;
+      delete updated.contactValue;
+      if (contact.contactValue) updated.contactValue = contact.contactValue;
       await store.members.update(updated);
       return updated;
     },

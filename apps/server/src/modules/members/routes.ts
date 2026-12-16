@@ -34,7 +34,7 @@ const createInvitationSchema = z
 const updateRoleSchema = z.object({ role: z.enum(['admin', 'participant']) }).strict();
 
 /** 接受邀请 schema。 */
-const acceptSchema = z.object({ display_name: z.string().trim().min(1).max(60).optional() }).strip();
+const acceptSchema = z.object({ display_name: z.string().trim().min(1).optional() }).strip();
 
 /** 成员路由依赖。 */
 export interface MemberRouteDeps extends MemberServiceDeps {
