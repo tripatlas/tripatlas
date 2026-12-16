@@ -4,10 +4,18 @@
  * Key 只写不读：响应只返回末四位提示；密文用 SECRET_KEY 派生密钥并绑定作用域，
  * 管理员读不到个人 Key，普通用户也读不到平台 Key。
  */
-import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/shared/ai';
+import {
+  cleanApiKey,
+  isAiProtocol,
+  keyHintOf,
+  parseModel,
+  parseProtocol,
+} from '@tripatlas/core';
+import type { AiProtocol } from '@tripatlas/shared/ai';
 
 import type { Database } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';
+import { runCore } from '../../lib/coreErrors.js';
 import { decryptScopedSecret, encryptScopedSecret } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
@@ -112,56 +120,7 @@ export interface AiConnectionTestView {
 export const DEFAULT_PLATFORM_DAILY_LIMIT = 10;
 export const DEFAULT_PLATFORM_MAX_CONCURRENCY = 1;
 
-/** 协议字符串收窄。 */
-export function isAiProtocol(value: string): value is AiProtocol {
-  return (AI_PROTOCOLS as readonly string[]).includes(value);
-}
-
-/** 校验并返回协议。 */
-export function parseProtocol(value: string): AiProtocol {
-  const trimmed = value.trim();
-  if (!isAiProtocol(trimmed)) {
-    throw AppError.validation({ protocol: `可选值：${AI_PROTOCOLS.join(' / ')}` }, '不支持的 AI 协议');
-  }
-  return trimmed;
-}
-
-/** 是否含 ASCII 控制字符。 */
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
-}
-
-/** 校验模型名。 */
-export function parseModel(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed || trimmed.length > 200) {
-    throw AppError.validation({ model: '长度 1–200' }, '模型名称不合法');
-  }
-  if (/\s/.test(trimmed) || hasControlChar(trimmed)) {
-    throw AppError.validation({ model: '不能包含空白或控制字符' }, '模型名称不合法');
-  }
-  return trimmed;
-}
-
-/** 规整可选 Key；空串视为未填写。 */
-function cleanApiKey(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.length > 4096 || hasControlChar(trimmed)) {
-    throw AppError.validation({ api_key: '格式不合法' }, 'API Key 格式不合法');
-  }
-  return trimmed;
-}
-
-/** Key 末四位提示（短 Key 不暴露任何字符）。 */
-function keyHintOf(key: string): string {
-  return key.length >= 8 ? `••••${key.slice(-4)}` : '••••';
-}
+export { isAiProtocol, parseModel, parseProtocol };
 
 /** 测试状态视图。 */
 function testStatus(row: UserAiConfigRow | PlatformAiConfigRow | undefined): AiTestStatus {
@@ -238,21 +197,21 @@ function normalizeConfigInput(input: AiConfigWriteInput): {
   model: string;
   apiKey?: string;
 } {
-  return {
+  return runCore(() => ({
     protocol: parseProtocol(input.protocol),
     baseUrl: normalizeBaseUrl(input.base_url),
     model: parseModel(input.model),
     apiKey: cleanApiKey(input.api_key),
-  };
+  }));
 }
 
 /** 规范化模型列表查询入参。 */
 function normalizeModelListInput(input: AiModelListInput): { protocol: AiProtocol; baseUrl: string; apiKey?: string } {
-  return {
+  return runCore(() => ({
     protocol: parseProtocol(input.protocol),
     baseUrl: normalizeBaseUrl(input.base_url),
     apiKey: cleanApiKey(input.api_key),
-  };
+  }));
 }
 
 /** 解析列表查询使用的 Key：优先使用表单临时 Key，否则解密已保存 Key。 */
@@ -587,7 +546,7 @@ export async function loadUserRuntimeConfig(
   const apiKey = decryptScopedSecret(row.api_key_ciphertext, deps.secretKey, `user_ai:${userId}`);
   if (!apiKey) throw new AppError(409, 'AI_KEY_UNREADABLE', {}, 'API Key 无法解密，请重新填写');
   return {
-    protocol: isAiProtocol(row.protocol) ? row.protocol : parseProtocol(row.protocol),
+    protocol: isAiProtocol(row.protocol) ? row.protocol : runCore(() => parseProtocol(row.protocol)),
     baseUrl: row.base_url,
     model: row.model,
     apiKey,
@@ -605,7 +564,7 @@ export async function loadPlatformRuntimeConfig(
   const apiKey = decryptScopedSecret(row.api_key_ciphertext, deps.secretKey, 'platform_ai');
   if (!apiKey) throw new AppError(409, 'AI_KEY_UNREADABLE', {}, '平台 API Key 无法解密，请联系管理员重新配置');
   return {
-    protocol: isAiProtocol(row.protocol) ? row.protocol : parseProtocol(row.protocol),
+    protocol: isAiProtocol(row.protocol) ? row.protocol : runCore(() => parseProtocol(row.protocol)),
     baseUrl: row.base_url,
     model: row.model,
     apiKey,

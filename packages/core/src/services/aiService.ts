@@ -7,6 +7,7 @@ import {
 import { normalizeTripCrs } from '@tripatlas/shared/geo';
 
 import { AppError } from '../errors.js';
+import { cleanApiKey, parseModel, parseProtocol } from './aiRules.js';
 import type {
   AiConfigInput,
   AiConfigRecord,
@@ -210,14 +211,14 @@ export function createAiService(deps: {
     },
 
     async saveConfig(input: AiConfigInput): Promise<AiConfigView> {
-      if (!AI_PROTOCOLS.includes(input.protocol)) throw new AppError('VALIDATION', '不支持的 AI 协议');
+      const protocol = parseProtocol(input.protocol);
       const baseUrl = normalizeBaseUrl(requireNonEmpty(input.baseUrl, '服务地址不能为空'));
       if (!/^https?:\/\//i.test(baseUrl)) throw new AppError('VALIDATION', '服务地址必须以 http:// 或 https:// 开头');
-      const model = requireNonEmpty(input.model, '模型名称不能为空');
-      const apiKey = optionalTrimmed(input.apiKey);
+      const model = parseModel(input.model);
+      const apiKey = cleanApiKey(input.apiKey);
       if (apiKey) await secrets.set(AI_SECRET_KEY, apiKey);
       await store.ai.saveConfig({
-        protocol: input.protocol,
+        protocol,
         baseUrl,
         model,
         updatedAt: clock.nowIso(),

@@ -15,13 +15,13 @@ export function runCore<T>(work: () => T): T {
     if (!(error instanceof CoreAppError)) throw error;
     switch (error.code) {
       case 'VALIDATION':
-        throw AppError.validation({}, error.message);
+        throw AppError.validation(error.details, error.message);
       case 'NOT_FOUND':
         throw AppError.notFound(error.message);
       case 'FORBIDDEN':
-        throw AppError.forbidden({}, error.message);
+        throw AppError.forbidden(error.details, error.message);
       case 'CONFLICT':
-        throw AppError.conflict({}, error.message);
+        throw AppError.conflict(error.details, error.message);
       case 'UNAVAILABLE':
         throw new AppError(503, 'INTERNAL_ERROR', {}, error.message);
       default:

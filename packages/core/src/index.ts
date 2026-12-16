@@ -66,6 +66,13 @@ export {
 } from './services/expenseService.js';
 export type { DraftService } from './services/draftService.js';
 export type { AttachmentService } from './services/attachmentService.js';
+export {
+  cleanApiKey,
+  isAiProtocol,
+  keyHintOf,
+  parseModel,
+  parseProtocol,
+} from './services/aiRules.js';
 export type { AiService, AiTestInput } from './services/aiService.js';
 export type {
   WorkspaceService,
