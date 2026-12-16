@@ -5,6 +5,7 @@
  * 覆盖：行程日期 / 方式 → 日卡片，费用日期 / 类型 → 费用表，看点 → 地图聚焦。
  */
 import { describe, expect, it } from 'vitest';
+import { fireEvent } from '@testing-library/react';
 import { renderTripHtml } from '@tripatlas/shared/renderer';
 
 import { buildReferenceTrip } from '../src/data/referenceTrip';
@@ -63,7 +64,7 @@ describe('导出 HTML 的筛选联动', () => {
     expect(document.querySelector('#costtypesum')?.textContent).toContain(category);
   });
 
-  it('点看点 → 导出地图收敛到该地点；再点一次恢复', () => {
+  it('点看点只聚焦并弹看板，不隐藏其他地点；再点一次收起看板', () => {
     mountExportedHtml();
     const circles = (): number => document.querySelectorAll('.mpsvg__overlay circle').length;
     const before = circles();
@@ -72,11 +73,12 @@ describe('导出 HTML 的筛选联动', () => {
     const spot = document.querySelector<HTMLElement>('.spot[data-key]');
     expect(spot).not.toBeNull();
     spot!.click();
-    const focused = circles();
-    expect(focused).toBeGreaterThan(0);
-    expect(focused).toBeLessThan(before);
-
-    spot!.click();
     expect(circles()).toBe(before);
+    const popup = document.querySelector<HTMLElement>('.mpsvg__popup');
+    expect(popup?.hidden).toBe(false);
+
+    fireEvent.click(document.querySelectorAll<HTMLElement>('.spot[data-key]')[0]!);
+    expect(circles()).toBe(before);
+    expect(popup?.hidden).toBe(true);
   });
 });

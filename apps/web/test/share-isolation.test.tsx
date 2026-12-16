@@ -52,7 +52,7 @@ function fixedDto(overrides: {
     },
     itinerary: {
       contract_version: '2.0',
-      renderer_version: '1.4',
+      renderer_version: '1.5',
       title: '合成样例',
       subtitle: '杭州出发 · 2 天 1 晚',
       meta: {
@@ -82,7 +82,7 @@ function fixedDto(overrides: {
       includes_budget: withBudget,
       show_members: showMembers,
       include_notes: includeNotes,
-      renderer_version: '1.4',
+      renderer_version: '1.5',
       contract_version: '2.0',
       read_only: true,
     },

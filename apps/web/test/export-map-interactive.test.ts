@@ -12,8 +12,7 @@ import { renderTripHtml } from '@tripatlas/shared/renderer';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 
 /** 把完整 HTML 文档挂进 jsdom，并执行渲染器内联脚本。 */
-function mountExportedHtml(): void {
-  const html = renderTripHtml(buildReferenceTrip());
+function mountExportedHtml(html = renderTripHtml(buildReferenceTrip())): void {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   document.head.innerHTML = doc.head.innerHTML;
   document.body.innerHTML = doc.body.innerHTML;
@@ -114,6 +113,85 @@ describe('导出 HTML 交互地图', () => {
         (line) => line.getAttribute('stroke') === '#dc2626',
       ),
     ).toBe(true);
+  });
+
+  it('弹窗内部不触发地图拖拽，关闭按钮、详细链接、空白点击与 Esc 都可用', () => {
+    const trip = buildReferenceTrip();
+    const linkedKey = Object.keys(trip.place_infos).find((key) => {
+      const place = trip.places.find((item) => item.key === key);
+      return place?.lat !== undefined && place?.lng !== undefined;
+    });
+    expect(linkedKey).toBeDefined();
+    trip.place_infos[linkedKey!]!.guide_url = 'https://example.test/guide';
+    mountExportedHtml(renderTripHtml(trip));
+    const view = document.querySelector<HTMLElement>('.mpsvg__view')!;
+    let captures = 0;
+    view.setPointerCapture = () => { captures += 1; };
+
+    const linkedDot = (): SVGCircleElement => {
+      const dots = [...document.querySelectorAll<SVGCircleElement>('.mpsvg__overlay circle[data-key]')];
+      const hit = dots.find((el) =>
+        Boolean(trip.place_infos[el.getAttribute('data-key') ?? '']?.guide_url),
+      );
+      expect(hit).toBeDefined();
+      return hit!;
+    };
+    const openDot = (): SVGCircleElement => {
+      const dot = linkedDot();
+      fireEvent.click(dot);
+      return dot;
+    };
+    const beforeCaptures = captures;
+    fireEvent.pointerDown(linkedDot());
+    expect(captures).toBe(beforeCaptures);
+    expect(view.classList.contains('dragging')).toBe(false);
+    openDot();
+    const popup = document.querySelector<HTMLElement>('.mpsvg__popup')!;
+    expect(popup.hidden).toBe(false);
+
+    const link = popup.querySelector<HTMLAnchorElement>('a');
+    expect(link).not.toBeNull();
+    expect(link!.href.length).toBeGreaterThan(0);
+    fireEvent.pointerDown(link!);
+    expect(captures).toBe(beforeCaptures);
+    expect(view.classList.contains('dragging')).toBe(false);
+
+    const close = popup.querySelector<HTMLButtonElement>('[data-close-info]')!;
+    fireEvent.pointerDown(close);
+    expect(captures).toBe(beforeCaptures);
+    fireEvent.click(close);
+    expect(popup.hidden).toBe(true);
+
+    // 同一点再点一次收起；点空白地图也收起
+    openDot();
+    fireEvent.click(linkedDot());
+    expect(popup.hidden).toBe(true);
+    openDot();
+    fireEvent.click(document.querySelector<SVGSVGElement>('.mpsvg__overlay')!);
+    expect(popup.hidden).toBe(true);
+
+    // Esc 收起
+    openDot();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(popup.hidden).toBe(true);
+  });
+
+  it('无坐标地点的看板以贴底方式显示且可关闭', () => {
+    const trip = buildReferenceTrip();
+    const day = trip.days[0]!;
+    const key = day.place_keys[0]!;
+    const place = trip.places.find((item) => item.key === key)!;
+    delete place.lat;
+    delete place.lng;
+    mountExportedHtml(renderTripHtml(trip));
+
+    const spot = document.querySelector<HTMLElement>('.spot[data-key="' + key + '"]')!;
+    fireEvent.click(spot);
+    const popup = document.querySelector<HTMLElement>('.mpsvg__popup')!;
+    expect(popup.hidden).toBe(false);
+    expect(popup.classList.contains('mpsvg__popup--docked')).toBe(true);
+    fireEvent.click(popup.querySelector<HTMLButtonElement>('[data-close-info]')!);
+    expect(popup.hidden).toBe(true);
   });
 
   it('点击放大后加载更高 zoom 的瓦片', () => {

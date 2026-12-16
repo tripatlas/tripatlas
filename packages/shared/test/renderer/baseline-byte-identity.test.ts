@@ -20,10 +20,10 @@ import { renderTripHtml } from '../../src/renderer/index.js';
 import { loadReferenceTrip } from '../helpers/fixture.js';
 
 /** 基线固定 sha256（与 apps/web `test/render-baseline.test.ts` 同值）。 */
-const BASELINE_SHA256 = 'd0af3fee0dd46b525b4752df0ab4496a9c21e910e40328e5cf2dca3657d79483';
+const BASELINE_SHA256 = 'dc635af4f575555bcee26404ac53d727b0fc9449a99779de43ca2b6cecf93973';
 
 /** 基线固定字节数。 */
-const BASELINE_BYTES = 295057;
+const BASELINE_BYTES = 302939;
 
 /** 计算 sha256（十六进制小写）。 */
 function sha256(text: string): string {

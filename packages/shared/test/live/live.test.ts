@@ -16,6 +16,7 @@ import {
   inferCurrentNodeKey,
   liveLocationKey,
   locateNode,
+  nameFragments,
   parseLiveLocation,
   planDayNodes,
   pickCurrentNodeKey,
@@ -27,7 +28,7 @@ import type { TripData } from '../../src/types/index.js';
 function makeTrip(): TripData {
   return {
     contract_version: '2.0',
-    renderer_version: '1.4',
+    renderer_version: '1.5',
     title: '样例',
     subtitle: '一天',
     meta: {
@@ -117,8 +118,8 @@ describe('buildLiveNodes · 节点顺序', () => {
       'morning',
       'morning',
       'morning',
-      'morning',
       'lunch',
+      'afternoon',
       'afternoon',
       'afternoon',
       'dinner',
@@ -128,11 +129,22 @@ describe('buildLiveNodes · 节点顺序', () => {
     const keys = nodes.map((node) => node.key);
     // 上午时段正文在最前，随后才是插进上午的交通段与景点
     expect(keys[1]).toBe('d1-slot-morning');
-    expect(keys.slice(2, 5)).toEqual(['d1-seg-s1', 'd1-seg-s2', 'd1-spot-p_mane']);
+    expect(keys.slice(2, 4)).toEqual(['d1-seg-s1', 'd1-spot-p_mane']);
+    expect(keys[4]).toBe('d1-spot-p_temple');
     // 午餐永远排在上午的交通之后
-    expect(keys.indexOf('d1-meal-lunch')).toBe(6);
-    // 下午：正文 + 「落地嘎洒机场 → 听松客栈」这一段
-    expect(keys.slice(7, 9)).toEqual(['d1-slot-afternoon', 'd1-seg-s3']);
+    expect(keys.indexOf('d1-meal-lunch')).toBe(5);
+    // 下午：正文 + 航班（到站） + 「落地嘎洒机场 → 听松客栈」
+    expect(keys.slice(6, 9)).toEqual(['d1-slot-afternoon', 'd1-seg-s2', 'd1-seg-s3']);
+  });
+
+  it('口语简称可命中正式名称：机场短名、小区与去后缀主干', () => {
+    expect(nameFragments('长沙黄花国际机场 T1/T2')).toContain('黄花机场');
+    expect(nameFragments('西双版纳嘎洒国际机场')).toContain('嘎洒机场');
+    expect(nameFragments('星城映象小区')).toContain('小区');
+    expect(nameFragments('和顺古镇景区（住宿）')).toContain('和顺古镇');
+    const nodes = buildLiveNodes(makeTrip());
+    expect(nodes.find((node) => node.key === 'd1-seg-s2')?.slot).toBe('afternoon');
+    expect(nodes.find((node) => node.key === 'd1-seg-s3')?.slot).toBe('afternoon');
   });
 
   it('时段正文（lead）与挂在其下的补充项（sub）可区分', () => {

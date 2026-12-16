@@ -584,6 +584,7 @@ function startInstance(root, options) {
       if (typeof place.lat === 'number' && typeof place.lng === 'number') places.push(place);
     }
     if (places.length === 0) return;
+    var mapAllPlaces = mapData.places || [];
 
     var view = document.createElement('div');
     view.className = 'mpsvg__view';
@@ -630,6 +631,53 @@ function startInstance(root, options) {
     var filterActive = false;
     var lastFilter = {};
     var infoKey = '';
+    var animFrame = 0;
+
+    function stopAnim() {
+      if (animFrame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(animFrame);
+      animFrame = 0;
+    }
+
+    function reduceMotion() {
+      try {
+        return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      } catch (e) { return false; }
+    }
+
+    function animateView(target, duration) {
+      stopAnim();
+      if (reduceMotion() || typeof requestAnimationFrame !== 'function') {
+        view3.z = target.z;
+        view3.cx = target.cx;
+        view3.cy = target.cy;
+        render();
+        return;
+      }
+      var fromZ = view3.z;
+      var fromScale = Math.pow(2, fromZ);
+      var targetScale = Math.pow(2, target.z);
+      var fromX = view3.cx / fromScale;
+      var fromY = view3.cy / fromScale;
+      var toX = target.cx / targetScale;
+      var toY = target.cy / targetScale;
+      var started = 0;
+      var total = duration || 220;
+      render();
+      function frame(now) {
+        if (!started) started = now;
+        var t = Math.min(1, (now - started) / total);
+        var e = 1 - Math.pow(1 - t, 3);
+        var z = fromZ + (target.z - fromZ) * e;
+        var scale = Math.pow(2, z);
+        view3.z = z;
+        view3.cx = (fromX + (toX - fromX) * e) * scale;
+        view3.cy = (fromY + (toY - fromY) * e) * scale;
+        render();
+        if (t < 1) animFrame = requestAnimationFrame(frame);
+        else animFrame = 0;
+      }
+      animFrame = requestAnimationFrame(frame);
+    }
 
     /* 地图点击看板：内容全部来自数据区同一份 TripData（buildPlaceCard），不在地图里另写一套。 */
     var popup = document.createElement('div');
@@ -641,6 +689,12 @@ function startInstance(root, options) {
     view.appendChild(popup);
     var popupArrow = document.createElement('span');
     popupArrow.style.cssText = 'position:absolute;width:10px;height:10px;background:#fff;transform:rotate(45deg);pointer-events:none';
+    popup.addEventListener('pointerdown', function (ev) {
+      if (ev.stopPropagation) ev.stopPropagation();
+    });
+    popup.addEventListener('wheel', function (ev) {
+      if (ev.stopPropagation) ev.stopPropagation();
+    }, { passive: true });
 
     /* 空交集提示：筛选生效但一个地点都不剩时明确告诉用户，不回退成全量地图。 */
     var emptyHint = document.createElement('div');
@@ -697,16 +751,29 @@ function startInstance(root, options) {
       popup.appendChild(popupArrow);
       popup.hidden = false;
       infoKey = key;
+      popup.style.animation = 'none';
+      if (typeof popup.getBoundingClientRect === 'function') popup.getBoundingClientRect();
+      popup.style.animation = 'mpsvg-pop .16s ease-out';
       positionPopup();
     }
 
     function positionPopup() {
       if (popup.hidden || !infoKey) return;
       var place = null;
-      for (var pi = 0; pi < places.length; pi += 1) {
-        if (places[pi].key === infoKey) { place = places[pi]; break; }
+      for (var pi = 0; pi < mapAllPlaces.length; pi += 1) {
+        if (mapAllPlaces[pi].key === infoKey) { place = mapAllPlaces[pi]; break; }
       }
-      if (!place || typeof place.lat !== 'number' || typeof place.lng !== 'number') return;
+      if (!place) return;
+      if (typeof place.lat !== 'number' || typeof place.lng !== 'number') {
+        popup.classList.add('mpsvg__popup--docked');
+        popup.style.left = '12px';
+        popup.style.top = 'auto';
+        popup.style.bottom = '52px';
+        popupArrow.style.display = 'none';
+        return;
+      }
+      popup.classList.remove('mpsvg__popup--docked');
+      popupArrow.style.display = '';
       var pos = worldXY(place.lng, place.lat, view3.z);
       var anchor = { x: pos.x - (view3.cx - w / 2), y: pos.y - (view3.cy - h / 2) };
       var result = positionMapPopup(
@@ -740,7 +807,8 @@ function startInstance(root, options) {
       var minY = Infinity;
       var maxX = -Infinity;
       var maxY = -Infinity;
-      var source = visiblePlaces.length > 0 ? visiblePlaces : places;
+      var source = visiblePlaces;
+      if (source.length === 0) return null;
       for (var k = 0; k < source.length; k += 1) {
         var pt = worldXY(source[k].lng, source[k].lat, z);
         if (pt.x < minX) minX = pt.x;
@@ -751,11 +819,16 @@ function startInstance(root, options) {
       return { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
     }
 
-    function fit() {
+    function fit(animate) {
       w = stage.clientWidth || w;
       h = stage.clientHeight || h;
+      stopAnim();
+      var box = boundsAt(MAXZ);
+      if (!box) {
+        render();
+        return;
+      }
       var z = MAXZ;
-      var box = boundsAt(z);
       while (z > MINZ && (box.maxX - box.minX > w * 0.88 || box.maxY - box.minY > h * 0.88)) {
         z -= 1;
         box = boundsAt(z);
@@ -764,10 +837,14 @@ function startInstance(root, options) {
         z = 12;
         box = boundsAt(z);
       }
-      view3.z = z;
-      view3.cx = (box.minX + box.maxX) / 2;
-      view3.cy = (box.minY + box.maxY) / 2;
-      render();
+      var target = { z: z, cx: (box.minX + box.maxX) / 2, cy: (box.minY + box.maxY) / 2 };
+      if (animate) animateView(target, 220);
+      else {
+        view3.z = target.z;
+        view3.cx = target.cx;
+        view3.cy = target.cy;
+        render();
+      }
     }
 
     function addSvg(name, attrs) {
@@ -781,13 +858,20 @@ function startInstance(root, options) {
 
     function render() {
       var z = view3.z;
-      var n = Math.pow(2, z);
+      var tz = Math.round(z);
+      if (tz < MINZ) tz = MINZ;
+      if (tz > MAXZ) tz = MAXZ;
+      var tileScale = Math.pow(2, z - tz);
+      var n = Math.pow(2, tz);
       var left = view3.cx - w / 2;
       var top = view3.cy - h / 2;
-      var tx0 = Math.floor(left / TILE);
-      var tx1 = Math.floor((left + w) / TILE);
-      var ty0 = Math.max(0, Math.floor(top / TILE));
-      var ty1 = Math.min(n - 1, Math.floor((top + h) / TILE));
+      var tilePx = TILE * tileScale;
+      var tileLeft = left / tileScale;
+      var tileTop = top / tileScale;
+      var tx0 = Math.floor(tileLeft / TILE);
+      var tx1 = Math.floor((tileLeft + w / tileScale) / TILE);
+      var ty0 = Math.max(0, Math.floor(tileTop / TILE));
+      var ty1 = Math.min(n - 1, Math.floor((tileTop + h / tileScale) / TILE));
       var html = '';
       var count = 0;
       var ty;
@@ -795,9 +879,9 @@ function startInstance(root, options) {
       for (ty = ty0; ty <= ty1 && count < 80; ty += 1) {
         for (tx = tx0; tx <= tx1 && count < 80; tx += 1) {
           var wrapped = ((tx % n) + n) % n;
-          html += '<img alt="" src="' + tileUrl(wrapped, ty, z) + '" style="left:' +
-            (tx * TILE - left) + 'px;top:' + (ty * TILE - top) +
-            'px" referrerpolicy="no-referrer">';
+          html += '<img alt="" src="' + tileUrl(wrapped, ty, tz) + '" style="left:' +
+            (tx * tilePx - left) + 'px;top:' + (ty * tilePx - top) +
+            'px;width:' + tilePx + 'px;height:' + tilePx + 'px" referrerpolicy="no-referrer">';
           count += 1;
         }
       }
@@ -904,26 +988,40 @@ function startInstance(root, options) {
       }
       activeSegmentId = '';
       hideInfo();
-      fit();
+      fit(true);
     });
 
     view.addEventListener('wheel', function (ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('.mpsvg__popup')) return;
       ev.preventDefault();
+      stopAnim();
       var rect = view.getBoundingClientRect();
       zoomAt(ev.deltaY < 0 ? 1 : -1, ev.clientX - rect.left, ev.clientY - rect.top);
     }, { passive: false });
 
     var drag = null;
+    var dragMoved = false;
     view.addEventListener('pointerdown', function (ev) {
       if (ev.button !== undefined && ev.button !== 0) return;
+      if (ev.target && ev.target.closest && (
+        ev.target.closest('.mpsvg__popup') ||
+        ev.target.closest('[data-key]') ||
+        ev.target.closest('[data-segment-id]')
+      )) return;
+      stopAnim();
+      dragMoved = false;
       drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
-      try { view.setPointerCapture(ev.pointerId); } catch (e) {}
-      view.classList.add('dragging');
     });
     view.addEventListener('pointermove', function (ev) {
       if (!drag || (drag.id !== undefined && ev.pointerId !== drag.id)) return;
       var dx = ev.clientX - drag.x;
       var dy = ev.clientY - drag.y;
+      if (!dragMoved) {
+        if (Math.abs(dx) + Math.abs(dy) <= 2) return;
+        dragMoved = true;
+        view.classList.add('dragging');
+        try { view.setPointerCapture(ev.pointerId); } catch (e) {}
+      }
       drag.x = ev.clientX;
       drag.y = ev.clientY;
       view3.cx -= dx;
@@ -944,14 +1042,23 @@ function startInstance(root, options) {
 
     /* 点击落点 → 看板；点击路段 → 高亮并聚焦（参考设计里的 click 看板 / focusSegment）。 */
     svg.addEventListener('click', function (ev) {
+      if (dragMoved) { dragMoved = false; return; }
       var el = ev.target;
       if (!el || !el.getAttribute) return;
       var segNode = el.getAttribute('data-segment-id') !== null
         ? el
         : (el.closest ? el.closest('[data-segment-id]') : null);
       if (segNode) {
-        activeSegmentId = segNode.getAttribute('data-segment-id') || '';
+        var segKey = segNode.getAttribute('data-segment-id') || '';
+        activeSegmentId = segKey;
+        activeSpot = '';
         hideInfo();
+        markSegment(segKey);
+        if (state.spot) {
+          state.spot = '';
+          markSpot('');
+          notifyHost();
+        }
         render();
         return;
       }
@@ -959,14 +1066,31 @@ function startInstance(root, options) {
         ? el
         : (el.closest ? el.closest('[data-key]') : null);
       if (dotNode) {
+        var dotKey = dotNode.getAttribute('data-key') || '';
         activeSegmentId = '';
-        showInfo(dotNode.getAttribute('data-key') || '');
+        markSegment('');
+        if (infoKey === dotKey && !popup.hidden) {
+          clearSpot();
+          return;
+        }
+        activeSpot = dotKey;
+        if (state.spot !== dotKey) {
+          state.spot = dotKey;
+          markSpot(dotKey);
+          notifyHost();
+        }
+        showInfo(dotKey);
         render();
+        return;
       }
+      if (activeSpot || !popup.hidden || activeSegmentId) clearSpot();
     });
     popup.addEventListener('click', function (ev) {
       var el = ev.target;
-      if (el && el.getAttribute && el.getAttribute('data-close-info') !== null) hideInfo();
+      var close = el && el.closest ? el.closest('[data-close-info]') : null;
+      if (!close) return;
+      if (ev.stopPropagation) ev.stopPropagation();
+      clearSpot();
     });
 
     var resizeTimer = null;
@@ -1006,6 +1130,7 @@ function startInstance(root, options) {
     function applyMapFilter(detail) {
       lastFilter = detail || {};
       activeSegmentId = '';
+      markSegment('');
       hideInfo();
       var dayNo = typeof lastFilter.day_no === 'number' ? lastFilter.day_no : 0;
       var mode = typeof lastFilter.mode === 'string' ? lastFilter.mode : '';
@@ -1016,7 +1141,7 @@ function startInstance(root, options) {
       if (!filterActive) {
         visiblePlaces = places;
         visibleSegments = mapData.segments || [];
-        fit();
+        fit(true);
         return;
       }
       var costDays = hasDays ? lastFilter.days : null;
@@ -1066,7 +1191,24 @@ function startInstance(root, options) {
       for (var p = 0; p < places.length; p += 1) {
         if (keys[places[p].key]) visiblePlaces.push(places[p]);
       }
-      fit();
+      fit(true);
+    }
+
+    function clearSpot() {
+      activeSegmentId = '';
+      markSegment('');
+      if (state.spot) {
+        state.spot = '';
+        markSpot('');
+        notifyHost();
+      }
+      if (activeSpot) {
+        applySpotFocus('');
+      } else {
+        hideInfo();
+        if (filterActive) fit(true);
+        else render();
+      }
     }
 
     /* 点「看点」→ 聚焦镜头并弹看板；可见集只由日期 / 费用筛选控制。 */
@@ -1079,18 +1221,17 @@ function startInstance(root, options) {
         return;
       }
       var focusPlace = null;
-      for (var i = 0; i < places.length; i += 1) {
-        if (places[i].key === activeSpot) { focusPlace = places[i]; break; }
+      for (var i = 0; i < mapAllPlaces.length; i += 1) {
+        if (mapAllPlaces[i].key === activeSpot) { focusPlace = mapAllPlaces[i]; break; }
       }
       if (!focusPlace) { hideInfo(); return; }
       showInfo(activeSpot);
       if (typeof focusPlace.lat === 'number' && typeof focusPlace.lng === 'number') {
         var point = worldXY(focusPlace.lng, focusPlace.lat, 13);
-        view3.z = 13;
-        view3.cx = point.x;
-        view3.cy = point.y;
+        animateView({ z: 13, cx: point.x, cy: point.y }, 220);
+      } else {
+        render();
       }
-      render();
     }
 
     /* 当日交通卡点击：高亮并聚焦该段两端，其他交通线与筛选结果保持不变。 */
@@ -1099,27 +1240,28 @@ function startInstance(root, options) {
       var to = detail && detail.to_key;
       if (!from || !to) {
         activeSegmentId = '';
+        markSegment('');
         applyMapFilter(lastFilter);
         return;
       }
       activeSpot = '';
       hideInfo();
       activeSegmentId = (detail && detail.segment_id) || '';
+      markSegment(activeSegmentId);
       var fromPlace = null;
       var toPlace = null;
-      for (var p = 0; p < places.length; p += 1) {
-        if (places[p].key === from) fromPlace = places[p];
-        if (places[p].key === to) toPlace = places[p];
+      for (var p = 0; p < mapAllPlaces.length; p += 1) {
+        if (mapAllPlaces[p].key === from) fromPlace = mapAllPlaces[p];
+        if (mapAllPlaces[p].key === to) toPlace = mapAllPlaces[p];
       }
       if (fromPlace && toPlace && typeof fromPlace.lat === 'number' && typeof fromPlace.lng === 'number'
         && typeof toPlace.lat === 'number' && typeof toPlace.lng === 'number') {
         var pa = worldXY(fromPlace.lng, fromPlace.lat, 12);
         var pb = worldXY(toPlace.lng, toPlace.lat, 12);
-        view3.z = 12;
-        view3.cx = (pa.x + pb.x) / 2;
-        view3.cy = (pa.y + pb.y) / 2;
+        animateView({ z: 12, cx: (pa.x + pb.x) / 2, cy: (pa.y + pb.y) / 2 }, 220);
+      } else {
+        render();
       }
-      render();
     }
 
     var mapTarget = (root === document || (typeof document !== 'undefined' && root === document.body))
@@ -1134,6 +1276,9 @@ function startInstance(root, options) {
     });
     listen(mapTarget, 'trip:focus-segment', function (ev) {
       applySegmentFocus((ev && ev.detail) || {});
+    });
+    listen(mapTarget, 'keydown', function (ev) {
+      if (ev.key === 'Escape' && (activeSpot || !popup.hidden || activeSegmentId)) clearSpot();
     });
 
     fit();

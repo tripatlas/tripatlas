@@ -15,7 +15,7 @@ import { createHarness, createPlan, registerUser, type Harness } from './helpers
 function buildTrip(places: Array<Record<string, unknown>>): Record<string, unknown> {
   return {
     contract_version: '2.0',
-    renderer_version: '1.4',
+    renderer_version: '1.5',
     title: 'CRS 归一化',
     meta: {
       travelers: 2,

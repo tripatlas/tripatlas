@@ -233,7 +233,7 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
           source: 'import',
           fingerprint: 'fp1',
           contract_version: '2.0',
-          renderer_version: '1.4',
+          renderer_version: '1.5',
           is_active: true,
           created_at: NOW,
           data: buildEditTrip() as unknown as Record<string, unknown>,

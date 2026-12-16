@@ -306,6 +306,7 @@ export function MapView({
   /** 地图点击看板：文案由共享渲染器 buildPlaceCard 产出，这里只摆纯文本节点。 */
   const infoCard = spotKey && placeCard?.title ? (
     <div
+      key={spotKey}
       ref={popupRef}
       className={`ta-map-popup${popupPosition ? '' : ' ta-map-popup--docked'}`}
       data-testid="map-info-card"

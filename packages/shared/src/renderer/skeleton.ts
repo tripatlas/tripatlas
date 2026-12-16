@@ -326,7 +326,9 @@ details.more2[open]>summary::before{transform:rotate(90deg)}
 .mpsvg__lg{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .mpsvg__lg i{width:14px;height:4px;border-radius:2px;display:inline-block}
 .mpsvg__canvas{flex:1;width:100%;min-height:0}
-.mpsvg__lb{font-size:11px;fill:var(--sub);paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}
+.mpsvg__lb{font-size:11px;fill:var(--sub);paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+@keyframes mpsvg-pop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.mpsvg__popup--docked{left:12px!important;top:auto!important;bottom:52px!important}
 
 /* ══════════ 嵌入模式：填满宿主容器，导航归属宿主 ══════════ */
 #app[data-layout="embedded"]{height:100%;min-height:0}

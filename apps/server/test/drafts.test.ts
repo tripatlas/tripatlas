@@ -19,7 +19,7 @@ import { createHarness, createPlan, registerUser, type Harness } from './helpers
 function buildTrip(): Record<string, unknown> {
   return {
     contract_version: '2.0',
-    renderer_version: '1.4',
+    renderer_version: '1.5',
     title: '草稿行程',
     subtitle: '杭州·2 天',
     meta: {

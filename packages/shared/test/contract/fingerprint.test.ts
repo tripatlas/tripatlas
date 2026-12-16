@@ -23,7 +23,7 @@ describe('D · 版本双轨（contract_version / renderer_version 独立演进�
   it('两者取值独立且都是字符串', () => {
     expect(CONTRACT_VERSION).toBe('2.0');
     // 骨架版本随结构 / 样式约定演进（当前为时间轴节点行 + 费用列表面板）。
-    expect(RENDERER_VERSION).toBe('1.4');
+    expect(RENDERER_VERSION).toBe('1.5');
     expect(CONTRACT_VERSION).not.toBe(RENDERER_VERSION + '_x');
   });
 

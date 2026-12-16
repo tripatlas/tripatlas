@@ -464,7 +464,7 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
           source: 'import',
           fingerprint: 'fp1',
           contract_version: '2.0',
-          renderer_version: '1.4',
+          renderer_version: '1.5',
           is_active: true,
           created_at: '2027-01-01T00:00:00.000Z',
           data: trip as unknown as Record<string, unknown>,

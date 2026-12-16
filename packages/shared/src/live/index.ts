@@ -295,14 +295,15 @@ export function stripBracket(name: string): string {
 }
 
 /**
- * 生成「正文里可能出现的写法」候选（名称的所有连续片段，长度 ≥3，按长度降序）。
+ * 生成「正文里可能出现的写法」候选（按长度降序、已去重）。
  *
- * 【为什么是「≥3 的任意连续片段」而不是「任意后缀」】
- * 早期实现取名称的**全部后缀**，两字通用词（「机场」「市场」）因此能命中任何一天的
- * 正文，一段一天的交通被插到不相关的时段。行程正文写的是口语短名（「黄花机场」
- * 「嘎洒机场」），而字典里是正式全名（「长沙黄花国际机场 」）——
- * 两者共有的是一段 ≥3 字的连续片段，只有两字通用词没有区分度，因此设下限 3。
- * 名称本身不足 3 字（「西湖」）时退回整名，否则永远匹配不上。
+ * 正式名称与行程正文的口语写法经常不同：字典里是「长沙黄花国际机场」
+ * 「西双版纳嘎洒国际机场」「星城映象小区」，正文写「黄花机场」「嘎洒机场」
+ * 「小区出发」。除了名称自身的连续片段，还要补出这几类别名：
+ * - 机场口语名：正式名前两字 + 「机场」（长沙黄花国际 -> 黄花机场）；
+ * - 片区别名：小区 / 社区 / 花园 / 公寓等结尾词本身（文本常只说「小区」）；
+ * - 通用后缀别名：去掉 景区 / 古镇 / 酒店 / 市区 等后的主干（和顺古镇景区 -> 和顺古镇，芒市市区 -> 芒市）。
+ * 两字别名只作为兜底短片段，三字以上正式片段仍优先命中。
  *
  * @param name 地点名
  * @returns 候选片段（按长度降序，已去重）
@@ -310,18 +311,44 @@ export function stripBracket(name: string): string {
 export function nameFragments(name: string): string[] {
   const base = stripBracket(name).replace(/\s+/g, '');
   if (base.length === 0) return [];
-  const min = base.length >= 3 ? 3 : base.length;
   const out: string[] = [];
   const seen: Record<string, boolean> = {};
+  const add = (value: string): void => {
+    if (value.length < 2 || seen[value] === true) return;
+    seen[value] = true;
+    out.push(value);
+  };
+  const min = base.length >= 3 ? 3 : base.length;
   for (let len = base.length; len >= min; len -= 1) {
     for (let start = 0; start + len <= base.length; start += 1) {
-      const piece = base.slice(start, start + len);
-      if (seen[piece] === true) continue;
-      seen[piece] = true;
-      out.push(piece);
+      add(base.slice(start, start + len));
     }
   }
-  return out;
+  const cjk = base.match(/[\u4e00-\u9fa5]+/g) ?? [];
+  const firstCjk = cjk[0] ?? '';
+  if (firstCjk.length >= 4) {
+    add(firstCjk.slice(0, 2));
+  }
+  const airportBase = base.replace(/(?:国际|国内)/g, '');
+  const airport = /([\u4e00-\u9fa5]{2,})机场/.exec(airportBase);
+  if (airport && airport[1] && airport[1].length >= 2) {
+    const prefix = airport[1];
+    add(prefix.slice(-2) + '机场');
+  }
+  const suffix = /(小区|社区|花园|公寓|大厦)$/.exec(base);
+  if (suffix && suffix[1]) add(suffix[1]);
+  const genericSuffixes = ['景区', '旅游区', '风景区', '度假区', '古镇', '古城', '酒店', '宾馆', '客栈', '民宿', '住宿', '市区', '县城'];
+  for (const word of genericSuffixes) {
+    if (!base.endsWith(word)) continue;
+    const stem = base.slice(0, -word.length);
+    if (stem.length >= 2) add(stem);
+    if (stem.length >= 4) add(stem.slice(0, 2));
+  }
+  if (base.endsWith('县') || base.endsWith('市')) {
+    const stem = base.slice(0, -1);
+    if (stem.length >= 2) add(stem);
+  }
+  return out.sort((a, b) => b.length - a.length);
 }
 
 /**
@@ -356,6 +383,7 @@ export function transitRef(dayNo: number, fromKey: string, toKey: string): strin
 export function bestSlot(
   slots: Readonly<Record<'morning' | 'afternoon' | 'evening', string>>,
   fragmentGroups: ReadonlyArray<readonly string[]>,
+  preferLaterOnTie = false,
 ): LiveSlot | null {
   let best: LiveSlot | null = null;
   let bestScore = 0;
@@ -363,7 +391,7 @@ export function bestSlot(
     const text = (slots[slot] ?? '').replace(/\s+/g, '');
     let score = 0;
     for (const fragments of fragmentGroups) score += mentionScore(text, fragments);
-    if (score > bestScore) {
+    if (score > bestScore || (preferLaterOnTie && score > 0 && score === bestScore)) {
       bestScore = score;
       best = slot;
     }
@@ -654,6 +682,7 @@ export function planDayNodes(trip: TripData, day: ItineraryDay): LiveNode[] {
   }
 
   /* ── 2. 交通段：按「在哪个时段被提到」插入 ─────────── */
+  const arrivedKeys: Record<string, boolean> = {};
   for (const segment of trip.segments) {
     if (segment.day_no !== day.day_no) continue;
     const from = placeOf(segment.from_key);
@@ -679,12 +708,41 @@ export function planDayNodes(trip: TripData, day: ItineraryDay): LiveNode[] {
       ref: `segment:${segment.id}`,
       ...(detail.length > 0 ? { detail } : {}),
     };
-    const slot = bestSlot(day.slots, [from.fragments, to.fragments]);
+    const howText = (segment.how ?? '').replace(/\s+/g, '');
+    const howFragments: string[][] = [];
+    const addHow = (value: string): void => {
+      if (value.length >= 2) howFragments.push([value]);
+    };
+    const genericHow = ['打车', '步行', '地铁', '公交', '大巴', '自驾', '高铁', '动车', '约', '公里', '分钟', '小时', '参考', '送机', '接机'];
+    const isGenericHow = (value: string): boolean =>
+      genericHow.indexOf(value) >= 0 || /分钟|公里|小时/.test(value);
+    for (const token of howText.match(/[A-Za-z0-9]+/g) ?? []) {
+      if (/[A-Za-z]/.test(token) || token.length >= 3) addHow(token);
+    }
+    for (const token of howText.match(/\d{1,2}[:：]\d{2}/g) ?? []) addHow(token.replace('：', ':'));
+    for (const token of howText.match(/[\u4e00-\u9fa5]{2,}/g) ?? []) {
+      if (token.length <= 12 && !isGenericHow(token)) addHow(token);
+    }
+    const chain = arrivedKeys[segment.from_key] === true;
+    const fullGroups = [from.fragments, to.fragments, ...howFragments];
+    const groups = chain ? [to.fragments, ...howFragments] : fullGroups;
+    let slot = bestSlot(day.slots, groups, chain);
+    if (!slot && chain) {
+      slot = bestSlot(day.slots, fullGroups, true);
+      if (slot) {
+        const fallbackText = slot === 'morning' || slot === 'afternoon' || slot === 'evening' ? day.slots[slot] : '';
+        mentionAt[node.key] = firstMention(fallbackText, fullGroups);
+        buckets.get(slot)?.push({ ...node, slot });
+        arrivedKeys[segment.to_key] = true;
+        continue;
+      }
+    }
     if (slot) {
       const slotText = slot === 'morning' || slot === 'afternoon' || slot === 'evening' ? day.slots[slot] : '';
-      mentionAt[node.key] = firstMention(slotText, [from.fragments, to.fragments]);
+      mentionAt[node.key] = firstMention(slotText, groups);
       buckets.get(slot)?.push({ ...node, slot });
     } else tail.push(node);
+    arrivedKeys[segment.to_key] = true;
   }
 
   /* ── 3. 景点：同样按提及位置插入 ───────────────────── */
