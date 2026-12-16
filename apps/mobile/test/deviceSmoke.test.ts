@@ -9,15 +9,17 @@ describe('设备冒烟脚本参数', () => {
       apk: 'apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk',
       install: false,
       write: false,
+      lifecycle: false,
     });
   });
 
-  it('支持指定设备、端口与写检查，并拒绝非法端口', () => {
-    expect(parseArgs(['--serial', 'emulator-7400', '--port', '9333', '--install', '--write'])).toMatchObject({
+  it('支持指定设备、端口、写检查与生命周期检查，并拒绝非法端口', () => {
+    expect(parseArgs(['--serial', 'emulator-7400', '--port', '9333', '--install', '--write', '--lifecycle'])).toMatchObject({
       serial: 'emulator-7400',
       port: 9333,
       install: true,
       write: true,
+      lifecycle: true,
     });
     expect(() => parseArgs(['--port', '0'])).toThrow('--port');
   });
