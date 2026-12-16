@@ -78,6 +78,19 @@ export {
   type ExpenseSummaryGroup,
 } from './services/expenseService.js';
 export type { DraftService } from './services/draftService.js';
+export {
+  DRAFT_TTL_DAYS,
+  DRAFT_STATUSES,
+  DRAFT_SOURCE_CHANNELS,
+  buildDraftConflict,
+  isDraftExpired,
+  ledgerStrippedIssue,
+  type DraftStatus,
+  type DraftEffectiveStatus,
+  type DraftSourceChannel,
+  type DraftIssue,
+  type DraftConflict,
+} from './services/draftRules.js';
 export type { AttachmentService } from './services/attachmentService.js';
 export {
   cleanApiKey,

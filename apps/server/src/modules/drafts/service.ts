@@ -15,7 +15,19 @@
  * - 读取（GET）→ `200` + `status: 'expired'` / `expired: true`；
  * - 写入（adopt / reject）→ `410 DRAFT_EXPIRED`「草稿已过期（保留 30 天）」。
  */
-import { prepareTripPayload } from '@tripatlas/core';
+import {
+  DRAFT_SOURCE_CHANNELS,
+  DRAFT_STATUSES,
+  DRAFT_TTL_DAYS,
+  buildDraftConflict,
+  isDraftExpired,
+  ledgerStrippedIssue,
+  prepareTripPayload,
+  type DraftConflict,
+  type DraftIssue,
+  type DraftSourceChannel,
+  type DraftStatus,
+} from '@tripatlas/core';
 import { diffTrips, type TripDiff } from '@tripatlas/shared/edit';
 
 import { AppError } from '../../lib/errors.js';
@@ -31,41 +43,18 @@ import {
 import type { ItineraryVersionRow } from '../itinerary/repository.js';
 import { DraftRepository, type DraftRow } from './repository.js';
 
-/** 草稿保留期（天）。 */
-export const DRAFT_TTL_DAYS = 30;
-
-/** 草稿状态（**过期不落库**，由 `expires_at` 推导）。 */
-export const DRAFT_STATUSES = ['pending', 'adopted', 'rejected'] as const;
-
-/** 草稿状态字面量联合。 */
-export type DraftStatus = (typeof DRAFT_STATUSES)[number];
-
 /** 对外可见的状态（含由时间推导出的 `expired`）。 */
 export type DraftEffectiveStatus = DraftStatus | 'expired';
 
-/** 草稿来源通道。 */
-export const DRAFT_SOURCE_CHANNELS = ['inbox_html', 'inbox_json', 'inbox_text', 'ai_mcp', 'platform_ai', 'manual'] as const;
-
-/** 草稿来源通道字面量联合。 */
-export type DraftSourceChannel = (typeof DRAFT_SOURCE_CHANNELS)[number];
-
-/** 草稿提示项（导入 / 接入侧的说明，展示给用户）。 */
-export interface DraftIssue {
-  /** 机器可读码，如 `LEDGER_FIELD_STRIPPED`。 */
-  code: string;
-  /** 中文提示。 */
-  message: string;
-  /** 相关字段名。 */
-  fields?: string[];
-}
-
-/** 基准版本冲突（前端提示「基于 v5，当前 v7」）。 */
-export interface DraftConflict {
-  /** 草稿基于的版本号。 */
-  base_version_no: number;
-  /** 当前最新版本号。 */
-  current_version_no: number;
-}
+export {
+  DRAFT_SOURCE_CHANNELS,
+  DRAFT_STATUSES,
+  DRAFT_TTL_DAYS,
+  type DraftConflict,
+  type DraftIssue,
+  type DraftSourceChannel,
+  type DraftStatus,
+};
 
 /** 草稿摘要（列表项）。 */
 export interface DraftSummary {
@@ -151,15 +140,6 @@ export interface DraftCreateInput {
   client_mutation_id?: string;
 }
 
-/** 记账域字段被剥离时记入 `issues` 的那一条（R-3）。 */
-function ledgerIssue(fields: readonly string[]): DraftIssue {
-  return {
-    code: 'LEDGER_FIELD_STRIPPED',
-    message: `已忽略记账域字段（${fields.join('、')}）：账单永不被行程草稿影响`,
-    fields: [...fields],
-  };
-}
-
 /** 安全解析 JSON。 */
 function parseJson<T>(text: string | null | undefined, fallback: T): T {
   if (!text) return fallback;
@@ -188,27 +168,11 @@ function parseIssues(text: string | null | undefined): DraftIssue[] {
     .filter((item): item is DraftIssue => item !== null);
 }
 
-/** 判断一条草稿行是否「按时间已过期」。 */
-function isRowExpired(row: DraftRow, at: string): boolean {
-  // 【只有 pending 会过期】已采纳 / 已打回是终态 —— 30 天后打开仍应显示「已采纳」，
-  // 而不是把终态改写成一个看起来像失败的「已过期」。
-  if (row.status !== 'pending') return false;
-  return Date.parse(row.expires_at) <= Date.parse(at);
-}
-
-/** 计算基准版本冲突（`base < current` 才有冲突；`base > current` 属数据异常）。 */
-function buildConflict(baseVersionNo: number, currentVersionNo: number): DraftConflict | null {
-  if (baseVersionNo < currentVersionNo) {
-    return { base_version_no: baseVersionNo, current_version_no: currentVersionNo };
-  }
-  return null;
-}
-
 // ── 构造响应 ───────────────────────────────────────────────────────────
 
 /** 行 → 摘要。 */
 function toSummary(row: DraftRow, at: string): DraftSummary {
-  const expired = isRowExpired(row, at);
+  const expired = isDraftExpired(row.status, row.expires_at, at);
   return {
     id: row.id,
     plan_id: row.plan_id,
@@ -243,7 +207,7 @@ async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView>
   const currentRow = versions[0];
   const currentVersionNo = Number(currentRow?.version_no ?? 0);
   const payload = parseJson<Record<string, unknown>>(row.payload, {});
-  const conflict = buildConflict(summary.base_version_no, currentVersionNo);
+  const conflict = buildDraftConflict(summary.base_version_no, currentVersionNo);
 
   const baseline = summary.base_version_no > 0 ? findBaseVersion(versions, summary.base_version_no) : undefined;
   const baselineData = baseline ? parseJson<Record<string, unknown> | null>(baseline.data_json, null) : null;
@@ -311,7 +275,7 @@ export async function createDraft(
   if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
 
   const issues: DraftIssue[] = [...(input.issues ?? [])];
-  if (prepared.ledgerFields.length > 0) issues.push(ledgerIssue(prepared.ledgerFields));
+  if (prepared.ledgerFields.length > 0) issues.push(ledgerStrippedIssue(prepared.ledgerFields));
   const payload = prepared.payload;
 
   const draftId = newId('draft');
@@ -374,7 +338,7 @@ export async function createDraft(
       status: existingRow.status as DraftStatus,
       created_at: existingRow.created_at,
       expires_at: existingRow.expires_at,
-      conflict: buildConflict(Number(existingRow.base_version_no), currentVersionNo),
+      conflict: buildDraftConflict(Number(existingRow.base_version_no), currentVersionNo),
     };
   }
 
@@ -385,7 +349,7 @@ export async function createDraft(
     status: 'pending',
     created_at: createdAt,
     expires_at: expiresAt,
-    conflict: buildConflict(baseVersionNo, currentVersionNo),
+    conflict: buildDraftConflict(baseVersionNo, currentVersionNo),
   };
 }
 
@@ -454,13 +418,13 @@ export async function adoptDraft(
     return { draft: await toView(deps, row), version: toVersionSummary(existing) };
   }
 
-  if (isRowExpired(row, nowIso())) throw expiredError(row);
+  if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
 
   const currentVersionNo = await deps.itinerary.currentVersionNo(row.plan_id);
   if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
 
   // 基准落后仍允许采纳，但响应里带 `conflict`（前端提示「基于 v5，当前 v7」）。
-  const conflict = buildConflict(baseVersionNo, currentVersionNo);
+  const conflict = buildDraftConflict(baseVersionNo, currentVersionNo);
   const payload = parseJson<Record<string, unknown>>(row.payload, {});
 
   const version = await createVersion(deps, row.plan_id, actor.userId, {
@@ -524,7 +488,7 @@ export async function rejectDraft(
 ): Promise<DraftView> {
   const row = await deps.drafts.findById(draftId);
   if (!row) throw AppError.notFound('草稿不存在');
-  if (isRowExpired(row, nowIso())) throw expiredError(row);
+  if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
   if (row.status === 'adopted') {
     throw AppError.conflict({ reason: 'already_adopted', draft_id: row.id }, '草稿已采纳，无法打回');
   }

@@ -12,6 +12,10 @@ import {
   normalizeMemberDisplayName,
   normalizeMemberContact,
   summarizePlanMetrics,
+  buildDraftConflict,
+  isDraftExpired,
+  ledgerStrippedIssue,
+  DRAFT_TTL_DAYS,
 } from '../src/index.js';
 
 function expectValidationError(work: () => unknown, messagePart: string): void {
@@ -86,6 +90,23 @@ describe('共享核心行程入口规则', () => {
     const items = result.payload['budget_items'] as Array<{ id?: string; category?: string }>;
     expect(items[0]?.id).toBeUndefined();
     expect(items[0]?.category).toBe('机票');
+  });
+});
+
+describe('共享核心草稿规则', () => {
+  it('基准冲突、过期推导与记账字段剥离提示保持统一口径', () => {
+    expect(buildDraftConflict(2, 4)).toEqual({ base_version_no: 2, current_version_no: 4 });
+    expect(buildDraftConflict(4, 4)).toBeNull();
+    const at = '2026-05-01T00:00:00.000Z';
+    expect(isDraftExpired('pending', '2026-05-01T00:00:00.000Z', at)).toBe(true);
+    expect(isDraftExpired('pending', '2026-05-02T00:00:00.000Z', at)).toBe(false);
+    expect(isDraftExpired('adopted', '2026-04-01T00:00:00.000Z', at)).toBe(false);
+    expect(DRAFT_TTL_DAYS).toBe(30);
+    expect(ledgerStrippedIssue(['expenses', 'receipts'])).toEqual({
+      code: 'LEDGER_FIELD_STRIPPED',
+      message: '已忽略记账域字段（expenses、receipts）：账单永不被行程草稿影响',
+      fields: ['expenses', 'receipts'],
+    });
   });
 });
 
