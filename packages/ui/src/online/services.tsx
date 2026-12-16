@@ -7,6 +7,14 @@
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
+import type {
+  AiConfigInput,
+  AiConnectionTestView,
+  AiModelOption,
+  AiModelsInput,
+  McpAccessView,
+  UserAiConfigView,
+} from './types/ai.js';
 
 /** 在线创建计划所需的最小表单（与 Web PlanForm 结构兼容）。 */
 export interface OnlinePlanForm {
@@ -126,6 +134,18 @@ export interface OnlineServices {
   };
   admin: {
     planDetail(planId: string): Promise<OnlineAdminPlanDetail>;
+  };
+  ai: {
+    getMyAiConfig(): Promise<UserAiConfigView>;
+    saveMyAiConfig(input: AiConfigInput): Promise<UserAiConfigView>;
+    removeMyAiConfig(): Promise<void>;
+    testMyAiConfig(input: AiConfigInput): Promise<AiConnectionTestView>;
+    listMyAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
+  };
+  mcp: {
+    getMcpAccess(): Promise<McpAccessView>;
+    rotateMcpToken(): Promise<McpAccessView>;
+    revokeMcpToken(): Promise<McpAccessView>;
   };
 }
 

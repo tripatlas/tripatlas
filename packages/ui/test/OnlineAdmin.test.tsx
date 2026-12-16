@@ -17,6 +17,10 @@ function makeServices(planDetail: OnlineServices['admin']['planDetail']): Online
     },
     members: { acceptInvitation: fail },
     admin: { planDetail },
+    ai: {
+      getMyAiConfig: fail, saveMyAiConfig: fail, removeMyAiConfig: fail, testMyAiConfig: fail, listMyAiModels: fail,
+    },
+    mcp: { getMcpAccess: fail, rotateMcpToken: fail, revokeMcpToken: fail },
   };
 }
 

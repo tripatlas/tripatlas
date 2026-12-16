@@ -49,6 +49,18 @@ export const webOnlineServices: OnlineServices = {
   admin: {
     planDetail: (planId: string) => guarded(() => repository.adminPlanDetail(planId)),
   },
+  ai: {
+    getMyAiConfig: () => guarded(() => repository.getMyAiConfig()),
+    saveMyAiConfig: (input) => guarded(() => repository.saveMyAiConfig(input)),
+    removeMyAiConfig: () => guarded(() => repository.removeMyAiConfig()),
+    testMyAiConfig: (input) => guarded(() => repository.testMyAiConfig(input)),
+    listMyAiModels: (input) => guarded(() => repository.listMyAiModels(input)),
+  },
+  mcp: {
+    getMcpAccess: () => guarded(() => repository.getMcpAccess()),
+    rotateMcpToken: () => guarded(() => repository.rotateMcpToken()),
+    revokeMcpToken: () => guarded(() => repository.revokeMcpToken()),
+  },
 };
 
 /** 为子树注入 Web 在线服务。 */

@@ -1,0 +1,316 @@
+/**
+ * 个人管理页。
+ *
+ * 当前包含账号信息与个人 AI 配置：Key 只写不读，保存后只显示末四位；
+ * 「测试连接」只验证鉴权 / 模型 / 网络，不携带任何行程数据。
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import Paper from '@mui/material/Paper';
+import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/shared/ai';
+import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
+import { McpAccessCard } from '../components/McpAccessCard.js';
+import { useSession } from '../session.js';
+import { useOnlineServices } from '../services.js';
+import type { AiConnectionTestView, UserAiConfigView } from '../types/ai.js';
+import { formatDateTime } from '../lib/date.js';
+
+const EMPTY_FORM: AiFormValue = {
+  protocol: 'openai_chat',
+  base_url: '',
+  model: '',
+  api_key: '',
+};
+
+/** 把已保存配置转成表单值（Key 永远不回填）。 */
+function formFromView(view: UserAiConfigView): AiFormValue {
+  return {
+    protocol: view.protocol ?? 'openai_chat',
+    base_url: view.base_url,
+    model: view.model,
+    api_key: '',
+  };
+}
+
+/** 个人管理页。 */
+export function AccountPage(): JSX.Element {
+  const { session } = useSession();
+  const services = useOnlineServices();
+  const [config, setConfig] = useState<UserAiConfigView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [form, setForm] = useState<AiFormValue>(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<AiConnectionTestView | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const load = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const next = await services.ai.getMyAiConfig();
+      setConfig(next);
+      setForm(formFromView(next));
+    } catch (cause) {
+      setLoadError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  }, [services]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const updateForm = (patch: Partial<AiFormValue>): void => {
+    setForm((prev) => ({ ...prev, ...patch }));
+    setNotice(null);
+    setError(null);
+  };
+
+  /** 提交给接口的公共校验。 */
+  const validateForm = (needKey: boolean): string | null => {
+    if (!form.base_url.trim()) return '请填写 Base URL。';
+    if (!form.model.trim()) return '请填写模型名称。';
+    if (needKey && !form.api_key.trim()) return '请填写 API Key。';
+    return null;
+  };
+
+  const handleSave = async (): Promise<void> => {
+    const hasSavedKey = Boolean(config?.has_key);
+    const validation = validateForm(!hasSavedKey);
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    setSaving(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const body = {
+        protocol: form.protocol,
+        base_url: form.base_url.trim(),
+        model: form.model.trim(),
+        ...(form.api_key.trim() ? { api_key: form.api_key.trim() } : {}),
+      };
+      const saved = await services.ai.saveMyAiConfig(body);
+      setConfig(saved);
+      setForm(formFromView(saved));
+      setTestResult(null);
+      setNotice('已保存。个人 AI 配置只会用于你自己发起的平台内生成。');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async (): Promise<void> => {
+    const hasSavedKey = Boolean(config?.has_key);
+    const validation = validateForm(!hasSavedKey);
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    setTesting(true);
+    setNotice(null);
+    setError(null);
+    setTestResult(null);
+    try {
+      const result = await services.ai.testMyAiConfig({
+        protocol: form.protocol,
+        base_url: form.base_url.trim(),
+        model: form.model.trim(),
+        ...(form.api_key.trim() ? { api_key: form.api_key.trim() } : {}),
+      });
+      setTestResult(result);
+      // 用已保存配置测试时，服务端会刷新最近测试时间；同步一下展示。
+      if (config?.has_key && !form.api_key.trim()) {
+        try {
+          setConfig(await services.ai.getMyAiConfig());
+        } catch {
+          // 最近测试时间只是附加信息，刷新失败不影响本次测试结论。
+        }
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleRemove = async (): Promise<void> => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await services.ai.removeMyAiConfig();
+      setConfig({
+        configured: false,
+        protocol: null,
+        base_url: '',
+        model: '',
+        has_key: false,
+        key_hint: null,
+        last_test: { ok: null, code: null, tested_at: null },
+      });
+      setForm(EMPTY_FORM);
+      setTestResult(null);
+      setConfirmRemove(false);
+      setNotice('已清除个人 AI 配置。');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const user = session?.user;
+
+  return (
+    <div style={{ maxWidth: 860, margin: '0 auto' }} data-testid="account-page">
+      <h1 style={{ margin: '0 0 14px', fontSize: 20 }}>个人管理</h1>
+
+      {user ? (
+        <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>账号信息</div>
+          <div className="ta-small" data-testid="account-identity">
+            昵称：{user.display_name} · 邮箱：{user.email ?? '未填写'}
+            {user.platform_role === 'super_admin' ? ' · 平台超级管理员' : ''}
+          </div>
+        </Paper>
+      ) : null}
+
+      <Paper variant="outlined" sx={{ p: 2 }} data-testid="my-ai-card">
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+          <div style={{ fontWeight: 700 }}>我的 AI 服务</div>
+          <span className="ta-muted ta-small">
+            供平台内 AI 生成使用；Key 加密保存，页面与接口都不会回传明文
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="ta-skeleton" style={{ height: 140, marginTop: 12 }} />
+        ) : loadError ? (
+          <div className="ta-notice ta-notice--danger" style={{ marginTop: 12 }} data-testid="my-ai-load-error">
+            读取失败：{loadError}
+            <Button size="small" sx={{ ml: 1 }} onClick={() => void load()} data-testid="my-ai-reload">
+              重试
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="ta-small" style={{ marginBottom: 12 }} data-testid="my-ai-status">
+              {config?.configured
+                ? `当前已配置：${config.protocol ? AI_PROTOCOL_LABELS[config.protocol as AiProtocol] : ''} · ${config.model} · Key ${config.key_hint ?? '••••'}`
+                : '尚未配置个人 AI 服务'}
+              {config?.last_test.tested_at
+                ? ` · 最近测试：${config.last_test.ok ? '通过' : `失败（${config.last_test.code ?? '未知原因'}）`}（${formatDateTime(config.last_test.tested_at)}）`
+                : ''}
+            </div>
+
+            <AiConfigFields
+              value={form}
+              onChange={updateForm}
+              hasSavedKey={Boolean(config?.has_key)}
+              keyHint={config?.key_hint ?? null}
+              testIdPrefix="my-ai"
+              disabled={saving || testing}
+              onListModels={(input) => services.ai.listMyAiModels(input)}
+            />
+
+            <div style={{ marginTop: 14, fontSize: 12.5, lineHeight: 1.8 }} className="ta-muted">
+              只支持公网 HTTPS 地址。生成时仅发送计划资料（名称、出发地、目的地、日期 / 天数、人数、预算区间、偏好、备注）与你的补充要求，不发送账单、结算或成员账号信息。
+              {config?.configured ? (
+                <>
+                  {' '}
+                  保存后可从 <Link to="/templates?mode=platform">模板生成 → 平台内生成</Link> 发起。
+                </>
+              ) : null}
+            </div>
+
+            {error ? (
+              <div className="ta-notice ta-notice--danger" style={{ marginTop: 12 }} data-testid="my-ai-error">
+                {error}
+              </div>
+            ) : null}
+            {notice ? (
+              <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }} data-testid="my-ai-notice">
+                {notice}
+              </div>
+            ) : null}
+            {testResult ? (
+              <div
+                className={testResult.ok ? 'ta-notice ta-notice--info' : 'ta-notice ta-notice--danger'}
+                style={{ marginTop: 12 }}
+                data-testid="my-ai-test-result"
+              >
+                {testResult.ok
+                  ? `连接成功（${testResult.latency_ms} ms）`
+                  : `连接失败：${testResult.message}${testResult.code ? `（${testResult.code}）` : ''}`}
+              </div>
+            ) : null}
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+              <Button
+                variant="contained"
+                onClick={() => void handleSave()}
+                disabled={saving || testing}
+                data-testid="my-ai-save"
+              >
+                {saving ? '保存中…' : '保存配置'}
+              </Button>
+              <Button
+                variant="outlined"
+                onClick={() => void handleTest()}
+                disabled={saving || testing}
+                data-testid="my-ai-test"
+              >
+                {testing ? '测试中…' : '测试连接'}
+              </Button>
+              {config?.configured ? (
+                <Button
+                  variant="text"
+                  color="error"
+                  onClick={() => setConfirmRemove(true)}
+                  disabled={saving || testing}
+                  data-testid="my-ai-remove"
+                >
+                  清除配置
+                </Button>
+              ) : null}
+            </div>
+          </>
+        )}
+      </Paper>
+
+      <McpAccessCard />
+
+      <Dialog open={confirmRemove} onClose={() => setConfirmRemove(false)}>
+        <DialogTitle>清除个人 AI 配置？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>清除后需要重新填写 API Key 才能再次使用个人 AI 生成。</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmRemove(false)} disabled={saving}>
+            取消
+          </Button>
+          <Button color="error" onClick={() => void handleRemove()} disabled={saving} data-testid="my-ai-remove-confirm">
+            确认清除
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </div>
+  );
+}
+
+export default AccountPage;

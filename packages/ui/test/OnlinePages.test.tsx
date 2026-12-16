@@ -46,6 +46,34 @@ function makeServices(
       }),
       ...overrides.admin,
     },
+    ai: {
+      getMyAiConfig: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      saveMyAiConfig: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      removeMyAiConfig: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      testMyAiConfig: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      listMyAiModels: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+    },
+    mcp: {
+      getMcpAccess: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      rotateMcpToken: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      revokeMcpToken: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+    },
   };
 }
 
