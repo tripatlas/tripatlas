@@ -62,7 +62,7 @@
 - 数据库备份由 `createSqliteBackupPort` 生成一致快照（`format: "tripatlas-local-backup"`，`formatVersion: 1`），在事务内按列白名单读取业务数据，并把附件文件以 Base64 内嵌到 `files`。不允许在数据库运行期间直接复制数据库与 WAL 文件作为备份。
 - 恢复前校验格式版本、表名与列白名单、附件元数据与文件内容的大小/缺失/多余；恢复时先缓存旧附件，写入新附件并在事务中替换数据库，任一步失败都要回滚数据库并恢复旧附件。只有没有附件记录的备份才能不携带 `files`；存在附件记录时缺少文件存储依赖必须报错。
 - 附件元数据存 SQLite，文件实际存放在应用私有目录 `files/triatlas/attachments`。单个附件最大 5 MiB，写入前校验所属计划与账单未删除、清理文件名并检查 MIME；文件写入失败时回滚元数据。删除数据或清空空间时同时清理不再引用的附件文件。
-- AI API Key 等敏感凭证只允许通过 `SecretStore` 读写。Android 端由 `TriAtlasSecure` 使用 Android Keystore 主密钥 + AES-GCM 加密后存放在应用私有 SharedPreferences；密钥不得进入 SQLite 明文字段、备份 JSON、日志、诊断输出、文档、测试或仓库。非密钥的 AI 配置（协议、地址、模型）存业务数据库，生成任务状态与结果存任务表。
+- AI API Key 等敏感凭证只允许通过 `SecretStore` 读写。Android 端由 `TriAtlasSecure` 使用 Android Keystore 主密钥 + AES-GCM 加密后存放在应用私有 SharedPreferences；密钥不得进入 SQLite 明文字段、备份 JSON、日志、诊断输出、文档、测试或仓库。Capacitor 配置固定 `loggingBehavior: 'none'`，禁止桥接日志打印插件参数与返回值（会包含安全存储写入的密钥）。非密钥的 AI 配置（协议、地址、模型）存业务数据库，生成任务状态与结果存任务表。
 - AI 生成由本地核心直接调用用户配置的外部模型地址，不经过平台代理；请求超时、输出格式不合法或未返回正文时记录为失败任务并在界面给出原因，不伪装成功。连接测试使用较小输出上限，避免推理模型耗尽输出额度。
 - 构建期 `VITE_OPENROUTER_KEY` 等变量会被 Vite 内联进 WebView 资源。`.env.local` 已被忽略，但包含密钥的构建产物或 APK 不能对外分享；分享前删除密钥配置重新构建，或吊销并更换密钥。用户也可以不配置构建变量，直接在 App 设置的 AI 服务配置中填写，密钥只进入安全存储。
 
