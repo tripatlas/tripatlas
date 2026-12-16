@@ -3,48 +3,80 @@
 ## 迁移基线
 
 - 来源仓库：`tripatlas/platform`
-- 基线标签：`v0.4.0`（本地 tag，指向提交 `86151f8`：`chore(release): 升级平台版本至 0.4.0`；其前两个提交为 `fe61f21` 与 `d3f43e0`，数据契约 v2）
-- 版本状态：platform 根包 / `apps/web` / `apps/server` 版本已升至 0.4.0；`packages/shared` 在本仓迁移后版本为 0.4.0，并改为 `private`
-- 原则：按模块切主。模块迁入本仓后由本仓接管，platform 该模块冻结，不再新增逻辑；其余模块在 platform 继续迭代，后续按顺序迁入。
+- 基线标签：`v0.4.0`（附注 tag，指向提交 `86151f8` `chore(release): 升级平台版本至 0.4.0`）
+- 版本状态：platform 根 / `apps/web` / `apps/server` 版本已统一到 0.4.0；`packages/shared` 在本仓迁移后版本为 0.4.0 并设为 `private`
+- 原则：按模块迁移，新仓模块接管后 platform 对应模块冻结；业务规则与校验只有一份实现，不复制旧代码
 
-## 已完成
+## 已完成迁移
 
 ### `packages/shared`
 
-- 来源：`platform/packages/shared`（标签 `v0.4.0`，111 个源码/脚本/测试文件，含 `__fixtures__`、渲染基线与 runtime 生成脚本）
-- 适配：
-  - `package.json`：版本 0.4.0、`private: true`、移除 GitHub Packages 发布配置，保留全部子路径导出与构建脚本
-  - `tsconfig.json` / `tsconfig.build.json`：适配本仓 `tsconfig.base.json`，覆盖 NodeNext 模块解析与 `verbatimModuleSyntax: false`（共享包沿用 Node ESM `.js` 说明符）
-  - 仅做 5 处无行为变化的 lint 清理：去除未使用变量/导入、正则字符类多余转义、精度字面量加说明性禁用、移除失效的 eslint-disable 注释
-- 验证：
-  - `npm run typecheck --workspace=@tripatlas/shared` 通过
-  - `npm test --workspace=@tripatlas/shared`：33 个测试文件 / 427 个用例全部通过
-  - `npm run build --workspace=@tripatlas/shared` 通过（`runtimeScript.generated.ts` 生成与 `dist` 输出正常）
-  - 根 `npm run lint` 通过
+- 来源：`platform/packages/shared`（标签 `v0.4.0`），111 个源文件/脚本/测试文件（含 `__fixtures__`、渲染器运行时生成脚本）
+- 变更：package.json 版本 0.4.0 / private；移除 publishConfig 等发布配置；统一 `.js` 说明符；5 处无行为变化 lint 清理及失效 eslint-disable 注释移除
+- 验证：typecheck、427 用例 / 33 文件、build、根 lint 全过
 
 ### `apps/server` 与 `apps/web` 在线基线
 
-- 来源：`platform/apps/server` 与 `platform/apps/web`（标签 `v0.4.0`），先完整搬入现有在线实现作为迁移期基线，不改变业务行为
-- 适配：
-  - 改用本仓 `@tripatlas/shared` 工作区依赖，包名 `@tripatlas/server` / `@tripatlas/web`，版本 `0.4.0`
-  - 根 `npm install` 统一提升依赖；跳过 platform 自带 lockfile 与本地运行目录（`backups/`、`data/`、`.env*`）
-  - 无行为变化 lint 清理：未使用局部变量/参数、移除未注册的 `react-hooks/exhaustive-deps` 禁用注释、全角空格改 `\u3000` 转义、正则多余转义、`prefer-const`
-- 验证：
-  - `@tripatlas/server` 类型检查、构建通过；24 个测试文件 / 260 个用例全部通过
-  - `@tripatlas/web` 类型检查通过；72 个测试文件 / 400 个用例全部通过
-  - 根 `npm run lint`、`npm run check:hygiene` 通过
-  - 注：`web` 生产构建仍按原逻辑要求配置高德/腾讯地图凭证（测试模式跳过），本阶段未做生产包冒烟
+- 来源：`platform/apps/server`、`platform/apps/web`（标签 `v0.4.0`），本阶段保留原在线行为实现作为回归基线
+- 变更：包名 `@tripatlas/server` / `@tripatlas/web`、版本 `0.4.0`、依赖本仓 `@tripatlas/shared`；新根 `package-lock.json`；排除原 `backups/`、`data/`、`.env*`；无行为 lint 清理
+- 验证：`@tripatlas/server` 24 文件 / 260 用例全过；`@tripatlas/web` 72 文件 / 400 用例全过；根 lint、hygiene 通过
+- 说明：web 生产构建按原逻辑要求高德/腾讯地图凭证（测试模式跳过），当前未配置凭证
 
-## 待迁移（按顺序）
+### `packages/core`（平台无关业务核心）
 
-1. `core`：从 platform `apps/server/src/modules` 抽用例、权限策略与事务端口（plans / itinerary / expenses / members / 结算优先；ai / drafts / edit / sync 最后）
-2. `local-data`：按客户端读写模型建本地 SQLite schema、迁移与仓储（阶段 0 已验证驱动与迁移机制）
-3. `ui`：迁入 platform `apps/web` 页面与组件，改为注入 `AppServices`
-4. `apps/server` / `apps/web`：切换为共享 `core` 与 HTTP 适配器；清理旧实现
-5. 在线专属能力（账号、RBAC 执行层、审计、公开分享、平台管理、MCP、平台内 AI 配额、同步）留在服务端
+- 依赖 `@tripatlas/shared`；不依赖 DOM / Node / React / SQLite 驱动 / 平台 API
+- 领域端口 `WorkspaceStore`（计划、成员、行程版本、账单、草稿、模板、AI 任务、元数据仓储 + 事务）
+- 应用服务 `createWorkspaceApp(deps)` 组合：
+  - `plans`：列表摘要、创建（自动生成本地所有者成员）、编辑、软删/恢复
+  - `members`：本地成员增改、退出、所有权转让；本地成员仅用于记账与分摊，不是账号系统
+  - `itinerary`：版本列表/详情/保存/恢复（新建版本）/删除；自动派生 phases、版本号、生效版本切换
+  - `expenses`：记账校验、均摊/自定义分摊（shared split）、自动阶段归属（shared phase）、软删恢复、结算（shared settle）与统计
+  - `drafts`：AI 草稿列表、采纳为行程版本、拒绝
+  - `templates`：从当前生效行程保存模板、从模板实例化新计划与版本、重命名、删除
+  - `ai`：AI 配置（非密钥元数据入库，API Key 走 `SecretStore`）、连通性测试、本地直连生成/编辑、任务幂等记录；使用 `@tripatlas/shared/ai` 的 `parseGenerationOutput` 严格校验输出
+  - `data`：导出独立离线 HTML（`@tripatlas/shared/renderer` 的 `renderTripHtml`）、本地导入解析与合并保存（shared parser/merge）、一致性备份导出与整库恢复
+  - `workspace`：本地空间信息、重命名、清空
 
-## 已知风险与注意
+### `packages/local-data`（本地 SQLite）
 
-- 共享包构建产物 `dist/` 不入库：消费方测试/构建前需先 `npm run build --workspace=@tripatlas/shared`
-- platform 的 `apps/server`、`apps/web` 仍依赖 platform 自身的 `packages/shared` 副本；迁移期间避免两边同时新增共享规则
-- 迁移下一模块时先在高版本的 platform `main` 上重新确认增量，逐模块对齐基线
+- `LOCAL_MIGRATIONS`（v1）与 `LOCAL_TABLES` / 列白名单：`meta`、`plans`、`plan_members`、`itinerary_versions`、`expenses`、`drafts`、`templates`、`ai_config`、`ai_jobs`
+- `createSqliteWorkspaceStore(driver)` 实现 `WorkspaceStore`，通过已有 `SqliteDriver` 端口支持事务；`createSqliteBackupPort(driver)` 导出一致性快照（事务读取全部表），恢复时校验格式/表/列并整库替换
+- 测试 `test/workspaceApp.test.ts`：真实 `node:sqlite` 驱动跑通计划→行程→账单→结算、关闭重开持久化、HTML 导出/备份恢复、AI 草稿生成幂等与采纳
+
+### `packages/ui`（共享本地应用界面）
+
+- 保留阶段 0 `AppRoot` 探针视图（未注入 `services.app` 时使用）
+- 新增 `WorkspaceApp`：仅通过注入的 `AppServices.app` 与可选 `platform` 访问能力，不直接 HTTP / SQLite / 浏览器存储
+  - 计划列表/新建/编辑/删除/回收站恢复
+  - 计划详情：行程版本查看/恢复/删除/存为模板；账单记一笔/编辑/删除/恢复/分类统计/每人净额与建议转账；本地成员；AI 草稿查看/采纳/拒绝；导入解析预览与保存版本；AI 生成/编辑；导出离线 HTML（保存/系统分享/复制）
+  - 全局模板页与设置页（空间重命名、AI 配置与连接测试、备份导出/恢复、二次确认删除本地数据）
+- 本地模式能力声明 `createCapabilityProfile('local')` 只包含 externalAi/maps/localExport，界面不提供邀请、多人协作、公开分享链接、平台管理入口
+- UI 测试覆盖阶段 0 探针及本地应用壳渲染与无协作/管理入口
+
+### `apps/mobile`（Android 本地 App）
+
+- 阶段 0 探针保留，业务工作空间使用社区 SQLite 驱动的 `tripatlas_workspace` 数据库（打开失败时回退薄插件原生 SQLite），启动时执行迁移
+- 升级前若已有数据库且目标版本更高，先 `VACUUM INTO` 生成 `tripatlas_workspace_backup_before_v<版本>_<时间>.db` 副本；备份或迁移失败则抛错停止加载业务数据，原数据库不被覆盖
+- 原生插件：
+  - `TriAtlasSecure`：Android Keystore 主密钥 + AES-GCM，密文写应用私有 SharedPreferences，用于保存 AI API Key（`SecretStore` 端口）
+  - `TriAtlasPlatform`：SAF 系统文件选择器保存文本文件；写入缓存目录经 FileProvider + 系统分享面板分享离线 HTML / 备份 JSON（`PlatformAdapter` 端口）
+  - `ProbeSqlite`：薄原生 SQLite 备选与阶段 0 诊断
+- AI 传输 `createFetchAiTransport`：App 内直接请求用户配置的外部模型 API，不经过任何 TriAtlas 服务端或平台代理；未配置 env 时使用 App 内设置，`.env.local` 配置会在首次启动迁移到安全存储
+- 本地直连生成使用精简提示词以适配免费推理模型的输出额度；输出仍经共享校验器校验，失败写入任务记录并清晰提示
+- 实测（Pixel_10a AVD，API 37）：
+  - 首次启动生成本地空间、建库 v1；杀进程重启数据保留，第二次启动 `boot.toDoubleRafMs=216ms` 量级
+  - 真机流程：新建计划 → 添加成员 → 导入 L1 TripData → 账单 ¥128.50 均摊（两人各 ¥64.25、建议转账正确）→ 导出离线 HTML（SAF 保存打开系统文件选择器并成功取消提示）→ 备份生成 JSON（9 张表）并整库恢复成功
+  - 真实 OpenRouter 免费模型 `nvidia/nemotron-3.5-lightning:free` 直连生成 4 天草稿成功（约 60 秒），草稿采纳后生成 v2 生效版本；密钥保存到安全存储且不进备份/数据库/日志
+
+## 待迁移 / 后续收口（按 RESTART_PLAN）
+
+1. `apps/web` 页面迁入 `packages/ui` / 注入应用服务，HTTP 适配器接入 `core`，清除页面直接 `api/*` / `data/repository` 导入，并保持现有 Web 400 用例与在线流程不回退
+2. `apps/server` 业务模块改用共享 `core` 用例与校验，保留 Express 传输、认证、RBAC 执行层、审计、幂等、在线分享、管理、配额、同步；在线专属能力不进本地模式
+3. 本地端后续增强：附件元数据与私有目录/备份一致性、地图 SDK 接入与降级、原生生命周期/返回键/网络状态完善、R8 release 构建与 API 26 真机/低存储测试
+4. 同步、多人协作、桌面端按计划后续设计，首版不引入 outbox / CRDT / 本地远程自动合并
+
+## 已知注意
+
+- 根 typecheck 依赖 `@tripatlas/shared/dist`：新环境或类型报错前先 `npm run build --workspace=@tripatlas/shared`
+- platform 的 `apps/server`、`apps/web` 仍依赖 platform 自己的 shared 副本；迁移期避免两边同时修改共享规则
+- 迁移下一模块时在高版本 platform `main` 上另行操作，不覆盖已迁移模块

@@ -18,5 +18,37 @@ export type {
   DiagnosticsPort,
   DriverDiagnostics,
 } from './diagnostics.js';
+export * from './domain/types.js';
+export type {
+  WorkspaceStore,
+  PlanRepository,
+  MemberRepository,
+  ItineraryRepository,
+  ExpenseRepository,
+  DraftRepository,
+  TemplateRepository,
+  AiRepository,
+  MetaRepository,
+} from './ports/workspace.js';
 export { createProbeService, type ProbeService, type ProbeServiceDeps } from './services/probe.js';
+export { createWorkspaceApp, type WorkspaceApp, type WorkspaceAppDeps } from './services/workspaceApp.js';
+export type { PlanService } from './services/planService.js';
+export type { MemberService, AddMemberInput, UpdateMemberInput } from './services/memberService.js';
+export type { ItineraryService } from './services/itineraryService.js';
+export type {
+  ExpenseService,
+  ExpenseQuery,
+  ExpenseSettlementView,
+  ExpenseSummaryView,
+  ExpenseSummaryGroup,
+} from './services/expenseService.js';
+export type { DraftService } from './services/draftService.js';
+export type { AiService, AiTestInput } from './services/aiService.js';
+export type {
+  WorkspaceService,
+  TemplateService,
+  DataService,
+  ImportIntoPlanOptions,
+  ImportIntoPlanResult,
+} from './services/workspaceAdminServices.js';
 export type { AppServices } from './services/appServices.js';

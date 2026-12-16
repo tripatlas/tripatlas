@@ -1,0 +1,291 @@
+import type {
+  Expense,
+  ExpenseCategory,
+  MemberRole,
+  Phase,
+  TripData,
+} from '@tripatlas/shared/types';
+import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/shared/ai';
+
+export type { Expense, ExpenseCategory, MemberRole, Phase, TripData };
+export type { AiProtocol, PlatformPromptPlan };
+
+export type ItineraryVersionSource = 'manual' | 'import' | 'legacy' | 'ai' | 'restore';
+export type ItineraryImportLevel = 'L0' | 'L1' | 'L2' | 'L3';
+
+export interface PlanForm {
+  title: string;
+  origin: string;
+  destinations: string[];
+  date_from?: string;
+  date_to?: string;
+  travelers: number;
+  budget_min?: number;
+  budget_max?: number;
+  preferences: Record<string, unknown>;
+  accommodation_standard?: string;
+  member_roles?: string[];
+  notes?: string;
+}
+
+export interface Plan extends PlanForm {
+  id: string;
+  owner_user_id: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string;
+  revision: number;
+}
+
+export interface PlanSummary extends Plan {
+  my_role: MemberRole;
+  member_count: number;
+  itinerary_version_count: number;
+  latest_version_no: number;
+  latest_active_version_id?: string;
+  latest_version_title?: string;
+  expense_total_cents: number;
+  budget_estimate_yuan: number;
+}
+
+export interface MemberView {
+  id: string;
+  planId: string;
+  userId?: string;
+  displayName: string;
+  role: MemberRole;
+  avatarUrl?: string;
+  contactType: 'phone' | 'email' | 'none';
+  contactValue?: string;
+  joinedAt: string;
+  seq: number;
+  status: 'active' | 'left';
+}
+
+export interface ItineraryVersionSummary {
+  id: string;
+  planId: string;
+  versionNo: number;
+  source: ItineraryVersionSource;
+  importLevel?: ItineraryImportLevel;
+  fingerprint: string;
+  contractVersion: string;
+  rendererVersion: string;
+  isActive: boolean;
+  createdBy?: string;
+  note?: string;
+  createdAt: string;
+  title: string;
+  dayCount: number;
+}
+
+export interface ItineraryVersionDetail extends ItineraryVersionSummary {
+  data: TripData;
+  phases: Phase[];
+  importReport?: unknown;
+}
+
+export interface ItineraryBundle {
+  planId: string;
+  versions: ItineraryVersionSummary[];
+  active: ItineraryVersionSummary | null;
+  activeDetail: ItineraryVersionDetail | null;
+}
+
+export interface SaveItineraryVersionInput {
+  trip: TripData;
+  source?: ItineraryVersionSource;
+  importLevel?: ItineraryImportLevel;
+  note?: string;
+  importReport?: unknown;
+}
+
+export interface ExpenseInput {
+  occurred_on: string;
+  phase_id?: string | null;
+  phase_auto?: boolean;
+  category: Expense['category'];
+  payment_method: Expense['payment_method'];
+  payer_id: string;
+  amount: number;
+  currency?: string;
+  fx_rate?: number | null;
+  unit_basis: Expense['unit_basis'];
+  unit_price?: number | null;
+  quantity?: number | null;
+  split_mode: Expense['split_mode'];
+  participants: string[];
+  shares?: Record<string, number>;
+  note?: string | null;
+  related_expense_id?: string | null;
+  budget_item_id?: string | null;
+  node_key?: string | null;
+}
+
+export interface ExpenseRecord extends Expense {
+  planId: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+  revision: number;
+}
+
+export interface ExpensePatch {
+  occurred_on?: string;
+  phase_id?: string | null;
+  phase_auto?: boolean;
+  category?: Expense['category'];
+  payment_method?: Expense['payment_method'];
+  payer_id?: string;
+  amount?: number;
+  currency?: string;
+  fx_rate?: number | null;
+  unit_basis?: Expense['unit_basis'];
+  unit_price?: number | null;
+  quantity?: number | null;
+  split_mode?: Expense['split_mode'];
+  participants?: string[];
+  shares?: Record<string, number>;
+  note?: string | null;
+  related_expense_id?: string | null;
+  budget_item_id?: string | null;
+  node_key?: string | null;
+}
+
+export interface ExpenseWithPhase extends ExpenseRecord {
+  is_cross_phase_day?: boolean;
+  out_of_trip?: boolean;
+}
+
+export interface DraftRecord {
+  id: string;
+  planId: string;
+  baseVersionNo: number;
+  payload: TripData;
+  issues?: unknown;
+  sourceChannel: string;
+  status: 'pending' | 'adopted' | 'rejected';
+  createdAt: string;
+  adoptedVersionId?: string;
+}
+
+export interface TemplateRecord {
+  id: string;
+  name: string;
+  data: TripData;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceInfo {
+  id: string;
+  name: string;
+  createdAt: string;
+  mode: 'local';
+}
+
+export interface AiConfigView {
+  configured: boolean;
+  protocol: AiProtocol;
+  baseUrl: string;
+  model: string;
+  keyHint: string | null;
+  updatedAt: string | null;
+}
+
+export interface AiConfigInput {
+  protocol: AiProtocol;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+}
+
+export interface AiConfigRecord {
+  protocol: AiProtocol;
+  baseUrl: string;
+  model: string;
+  updatedAt: string;
+}
+
+export interface AiConnectionTestView {
+  ok: boolean;
+  status: number | null;
+  latencyMs: number;
+  detail: string;
+}
+
+export type AiJobStatus = 'running' | 'succeeded' | 'failed';
+export type AiJobMode = 'create' | 'edit';
+
+export interface AiJobRecord {
+  id: string;
+  planId: string;
+  mode: AiJobMode;
+  status: AiJobStatus;
+  model: string;
+  draftId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface AiJobInput {
+  mode?: AiJobMode;
+  baseVersionNo?: number;
+  days?: number;
+  extraRequirements?: string;
+  clientMutationId?: string;
+}
+
+export interface AiJobResult {
+  job: AiJobRecord;
+  draft: DraftRecord | null;
+}
+
+export interface ExportResult {
+  filename: string;
+  html: string;
+  bytes: number;
+}
+
+export interface ImportResult {
+  ok: boolean;
+  trip?: TripData;
+  issues: Array<{ code: string; severity: string; message: string }>;
+  summary?: string;
+  message: string;
+}
+
+export interface WorkspaceSnapshot {
+  format: 'tripatlas-local-backup';
+  formatVersion: 1;
+  exportedAt: string;
+  workspace: WorkspaceInfo;
+  tables: Record<string, Array<Record<string, unknown>>>;
+}
+
+export interface RestoreResult {
+  restored: true;
+  plans: number;
+  expenses: number;
+  versions: number;
+}
+
+export interface BackupFileInfo {
+  name: string;
+  createdAt: string;
+  sizeBytes: number;
+}
+
+/** 本地数据层的备份/恢复端口，由 local-data 注入。 */
+export interface WorkspaceBackupPort {
+  exportSnapshot(): Promise<WorkspaceSnapshot>;
+  importSnapshot(snapshot: unknown): Promise<RestoreResult>;
+}
+
+export interface WorkspaceDeps {
+  workspaceName?: string;
+  ownerDisplayName?: string;
+  defaultAi?: { protocol: AiProtocol; baseUrl: string; model: string; apiKey?: string };
+}

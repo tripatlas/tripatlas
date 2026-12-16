@@ -1,0 +1,220 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  createCapabilityProfile,
+  createProbeService,
+  createWorkspaceApp,
+  type AiHttpRequest,
+  type AiTransport,
+  type ProbeStore,
+  type SecretStore,
+} from '@tripatlas/core';
+
+import { createSqliteBackupPort, createSqliteWorkspaceStore, LOCAL_MIGRATIONS, migrate } from '../src/index.js';
+import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+
+const tempDirs: string[] = [];
+const drivers: Array<{ close(): Promise<void> }> = [];
+
+afterEach(async () => {
+  for (const driver of drivers.splice(0)) {
+    await driver.close().catch(() => undefined);
+  }
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function memorySecrets(): SecretStore & { values: Map<string, string> } {
+  const values = new Map<string, string>();
+  return {
+    values,
+    async get(key) { return values.get(key) ?? null; },
+    async set(key, value) { values.set(key, value); },
+    async remove(key) { values.delete(key); },
+  };
+}
+
+async function setup(transport?: AiTransport) {
+  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-ws-'));
+  tempDirs.push(dir);
+  const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+  drivers.push(driver);
+  await driver.open();
+  await migrate(driver, LOCAL_MIGRATIONS);
+  const store = createSqliteWorkspaceStore(driver);
+  const secrets = memorySecrets();
+  let seq = 0;
+  const clock = { nowIso: () => new Date(2026, 0, 1, 0, 0, seq).toISOString() };
+  const ids = { newId: () => `id-${(seq += 1)}` };
+  const aiTransport: AiTransport = transport ?? {
+    async send() { return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) }; },
+  };
+  const app = createWorkspaceApp({
+    store,
+    clock,
+    ids,
+    secrets,
+    transport: aiTransport,
+    backup: createSqliteBackupPort(driver, clock.nowIso),
+  });
+  const probeStore: ProbeStore = {
+    async insert() {},
+    async list() { return []; },
+    async count() { return 301; },
+  };
+  const probe = createProbeService({ store: probeStore, clock, ids });
+  return { dir, driver, store, app, secrets, probe, capabilities: createCapabilityProfile('local') };
+}
+
+describe('local workspace app', () => {
+  it('runs the local plan → version → expense → settlement flow and persists across reopen', async () => {
+    const { app, dir, driver } = await setup();
+    const info = await app.workspace.info();
+    expect(info.mode).toBe('local');
+    const plan = await app.plans.create({
+      title: '成都四日',
+      origin: '上海',
+      destinations: ['成都'],
+      date_from: '2026-05-01',
+      date_to: '2026-05-04',
+      travelers: 2,
+      preferences: { pace: '慢' },
+    });
+    const members = await app.members.list(plan.id);
+    expect(members).toHaveLength(1);
+    const friend = await app.members.add(plan.id, { displayName: '小李' });
+    expect(friend.seq).toBe(2);
+
+    const trip = await app.itinerary.saveVersion(plan.id, {
+      source: 'manual',
+      note: '初版',
+      trip: {
+        contract_version: '2.0', renderer_version: '1.3', title: '成都四日', subtitle: '',
+        meta: { travelers: 2, origin: '上海', destinations: ['成都'], date_from: '2026-05-01', date_to: '2026-05-04', days: 4, nights: 3 },
+        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
+        days: [
+          { day_no: 1, date: '2026-05-01', title: '抵达', place_keys: [], slots: { morning: '出发', afternoon: '入住', evening: '火锅' } },
+        ],
+        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
+      },
+    });
+    expect(trip.versionNo).toBe(1);
+    expect(trip.isActive).toBe(true);
+
+    const expense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信',
+      payer_id: members[0]!.id, amount: 10000, unit_basis: 'per_group', split_mode: 'equal',
+      participants: [members[0]!.id, friend.id],
+    });
+    expect(expense.shares[members[0]!.id]).toBe(5000);
+    expect(expense.shares[friend.id]).toBe(5000);
+
+    const settlement = await app.expenses.settlement(plan.id);
+    expect(settlement.total_cents).toBe(10000);
+    expect(settlement.settlement.balanced).toBe(true);
+    expect(settlement.settlement.transfers[0]).toMatchObject({ from: friend.id, to: members[0]!.id, amount: 5000 });
+
+    await driver.close();
+    const reopened = createNodeSqliteDriver(join(dir, 'workspace.db'));
+    drivers.push(reopened);
+    await reopened.open();
+    const reopenedStore = createSqliteWorkspaceStore(reopened);
+    const reopenedApp = createWorkspaceApp({
+      store: reopenedStore, clock: { nowIso: () => '2026-06-01T00:00:00.000Z' },
+      ids: { newId: () => 'reopen-1' }, secrets: memorySecrets(),
+      transport: { async send() { return { status: 200, bodyText: '{}' }; } },
+      backup: createSqliteBackupPort(reopened),
+    });
+    const summaries = await reopenedApp.plans.list();
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]?.itinerary_version_count).toBe(1);
+    expect(summaries[0]?.expense_total_cents).toBe(10000);
+    await reopened.close();
+  });
+
+  it('exports standalone HTML, backs up and restores the whole workspace', async () => {
+    const { app } = await setup();
+    const plan = await app.plans.create({
+      title: '备份测试', origin: '', destinations: [], travelers: 1, preferences: {},
+    });
+    const trip = await app.itinerary.saveVersion(plan.id, {
+      trip: {
+        contract_version: '2.0', renderer_version: '1.3', title: '备份测试', subtitle: '',
+        meta: { travelers: 1, origin: '', destinations: [], date_from: '', date_to: '', days: 1, nights: 0 },
+        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
+        days: [{ day_no: 1, title: '第一天', place_keys: [], slots: { morning: '上午', afternoon: '下午', evening: '晚上' } }],
+        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
+      },
+    });
+    const exported = await app.data.exportHtml(plan.id);
+    expect(exported.filename).toContain('备份测试');
+    expect(exported.html).toContain('<!DOCTYPE html>');
+    expect(exported.bytes).toBeGreaterThan(1000);
+
+    const backup = await app.data.exportBackup();
+    const parsed = JSON.parse(backup.json) as { format: string; tables: { plans: unknown[] } };
+    expect(parsed.format).toBe('tripatlas-local-backup');
+
+    await expect(app.data.importIntoPlan(plan.id, '<html><body>no trip here</body></html>')).rejects.toThrow();
+    expect((await app.itinerary.listVersions(plan.id))).toHaveLength(1);
+    expect(trip.versionNo).toBe(1);
+
+    await app.workspace.deleteAllData();
+    expect(await app.plans.list(true)).toHaveLength(0);
+    const restored = await app.data.restoreBackup(backup.json);
+    expect(restored.restored).toBe(true);
+    expect(restored.plans).toBe(1);
+    expect(await app.plans.list()).toHaveLength(1);
+  });
+
+  it('generates a local AI draft through the injected transport and adopts it', async () => {
+    const requests: AiHttpRequest[] = [];
+    const tripPayload = {
+      trip: {
+        contract_version: '2.0', renderer_version: '1.3', title: '杭州两日', subtitle: '',
+        meta: { travelers: 1, origin: '上海', destinations: ['杭州'], date_from: '2026-06-01', date_to: '2026-06-02', days: 2, nights: 1 },
+        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
+        days: [
+          { day_no: 1, title: '第一天', place_keys: [], slots: { morning: '西湖', afternoon: '灵隐', evening: '河坊街' } },
+          { day_no: 2, title: '第二天', place_keys: [], slots: { morning: '早餐', afternoon: '返程', evening: '休息' } },
+        ],
+        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
+      },
+    };
+    const { app, secrets } = await setup({
+      async send(request) {
+        requests.push(request);
+        return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: JSON.stringify(tripPayload) } }] }) };
+      },
+    });
+    const plan = await app.plans.create({
+      title: '杭州两日', origin: '上海', destinations: ['杭州'],
+      date_from: '2026-06-01', date_to: '2026-06-02', travelers: 1, preferences: {},
+    });
+    await app.ai.saveConfig({
+      protocol: 'openai_chat', baseUrl: 'https://openrouter.ai/api/v1', model: 'demo/free', apiKey: 'sk-or-test-secret',
+    });
+    expect(secrets.values.get('ai.apiKey')).toBe('sk-or-test-secret');
+    const config = await app.ai.getConfig();
+    expect(config.configured).toBe(true);
+    expect(config.keyHint).toBe('…cret');
+
+    const test = await app.ai.testConnection();
+    expect(test.ok).toBe(true);
+
+    const result = await app.ai.generate(plan.id, { clientMutationId: 'm-1' });
+    expect(result.job.status).toBe('succeeded');
+    expect(result.draft?.status).toBe('pending');
+    expect(JSON.stringify(result.job)).not.toContain('sk-or-test-secret');
+    const again = await app.ai.generate(plan.id, { clientMutationId: 'm-1' });
+    expect(again.job.id).toBe(result.job.id);
+    expect(requests.length).toBe(2);
+
+    const version = await app.drafts.adopt(result.draft!.id);
+    expect(version.source).toBe('ai');
+    expect(version.data.days).toHaveLength(2);
+    expect((await app.drafts.get(result.draft!.id)).status).toBe('adopted');
+  });
+});

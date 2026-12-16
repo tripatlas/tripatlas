@@ -17,12 +17,7 @@ async function boot(): Promise<void> {
   const services = await createMobileServices(log);
   createRoot(container).render(
     <StrictMode>
-      <AppRoot
-        services={services}
-        title="TriAtlas 阶段 0 真机探针"
-        autoRunDiagnostics
-        onDiagnosticsLog={log}
-      />
+      <AppRoot services={services} title="TriAtlas" onDiagnosticsLog={log} />
     </StrictMode>,
   );
   requestAnimationFrame(() => {
@@ -35,5 +30,7 @@ async function boot(): Promise<void> {
 boot().catch((error: unknown) => {
   log(`boot ERROR ${error instanceof Error ? error.message : String(error)}`);
   const container = document.getElementById('root');
-  if (container) container.textContent = `启动失败：${String(error)}`;
+  if (container) {
+    container.textContent = `启动失败：${error instanceof Error ? error.message : String(error)}`;
+  }
 });

@@ -1,0 +1,409 @@
+import {
+  AI_PROTOCOLS,
+  parseGenerationOutput,
+  type AiProtocol,
+  type PlatformPromptPlan,
+} from '@tripatlas/shared/ai';
+import { normalizeTripCrs } from '@tripatlas/shared/geo';
+
+import { AppError } from '../errors.js';
+import type {
+  AiConfigInput,
+  AiConfigRecord,
+  AiConfigView,
+  AiConnectionTestView,
+  AiJobInput,
+  AiJobRecord,
+  AiJobResult,
+  DraftRecord,
+  Plan,
+  TripData,
+} from '../domain/types.js';
+import type { AiTransport } from '../ports/ai.js';
+import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { SecretStore } from '../ports/platform.js';
+import type { WorkspaceStore } from '../ports/workspace.js';
+import {
+  AiProviderHttpError,
+  callAiProvider,
+  normalizeBaseUrl,
+} from './aiProvider.js';
+import { optionalTrimmed, planDaysFromDates, requireNonEmpty } from './validation.js';
+
+export const AI_SECRET_KEY = 'ai.apiKey';
+
+export interface AiTestInput {
+  protocol?: AiProtocol;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+}
+
+export interface AiService {
+  getConfig(): Promise<AiConfigView>;
+  saveConfig(input: AiConfigInput): Promise<AiConfigView>;
+  removeConfig(): Promise<void>;
+  testConnection(input?: AiTestInput): Promise<AiConnectionTestView>;
+  generate(planId: string, input: AiJobInput): Promise<AiJobResult>;
+  listJobs(planId: string): Promise<AiJobRecord[]>;
+  getJob(jobId: string): Promise<AiJobRecord | undefined>;
+}
+
+function toPromptPlan(plan: Plan, days: number): PlatformPromptPlan {
+  const preferences = Object.entries(plan.preferences ?? {}).flatMap(([key, value]) => {
+    if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
+    if (typeof value === 'string') return value.trim() ? [value.trim()] : [];
+    if (typeof value === 'boolean') return value ? [key] : [];
+    if (value !== null && value !== undefined) return [`${key}:${String(value)}`];
+    return [];
+  });
+  return {
+    title: plan.title,
+    origin: plan.origin,
+    destinations: plan.destinations,
+    date_from: plan.date_from ?? null,
+    date_to: plan.date_to ?? null,
+    days,
+    travelers: plan.travelers,
+    budget_min_yuan: plan.budget_min ?? null,
+    budget_max_yuan: plan.budget_max ?? null,
+    preferences,
+    member_roles: plan.member_roles ?? [],
+    accommodation_standard: plan.accommodation_standard ?? '',
+    must_visit: [],
+    avoid: [],
+    special_needs: '',
+    notes: plan.notes ?? '',
+  };
+}
+
+function compactPlanSummary(plan: PlatformPromptPlan): string {
+  const dates = plan.date_from && plan.date_to ? `${plan.date_from} 至 ${plan.date_to}` : '日期未定';
+  const budget =
+    plan.budget_min_yuan !== null || plan.budget_max_yuan !== null
+      ? `${plan.budget_min_yuan ?? '未定'}–${plan.budget_max_yuan ?? '未定'} 元`
+      : '未定';
+  const lines = [
+    `标题：${plan.title}`,
+    `出发地：${plan.origin || '未定'}；目的地：${plan.destinations.join('、') || '未定'}`,
+    `日期：${dates}；天数：${plan.days} 天；人数：${plan.travelers} 人`,
+    `预算：${budget}`,
+  ];
+  if (plan.preferences.length > 0) lines.push(`偏好：${plan.preferences.join('、')}`);
+  if (plan.accommodation_standard) lines.push(`住宿标准：${plan.accommodation_standard}`);
+  if (plan.notes) lines.push(`备注：${plan.notes}`);
+  return lines.join('\n');
+}
+
+/**
+ * 本地直连模型的精简提示词。
+ * 相比平台版长指南，显著减少推理模型的思考 token 消耗，输出仍由共享 parseGenerationOutput 严格校验。
+ */
+function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements: string): string {
+  const parts = [
+    `请为下面的旅行计划生成完整的 ${plan.days} 天行程。只输出一个合法 JSON 对象 {"trip": {...TripData...}}，不要输出 Markdown、解释或思考过程。`,
+    compactPlanSummary(plan),
+  ];
+  if (extraRequirements.trim()) parts.push(`补充要求：${extraRequirements.trim()}`);
+  parts.push(
+    `TripData 字段：contract_version="2.0"、renderer_version="1.3"、title、subtitle、` +
+      `meta{travelers,origin,destinations,date_from,date_to,days,nights}、` +
+      `overview{kpis:[],route:[],decisions:[]}、stays:[{city,nights}]、reminders:[{category,title,content}]、` +
+      `days[${plan.days}]{day_no(1..${plan.days}),date,title,place_keys,slots{morning,afternoon,evening}}、` +
+      `places[]{key,name,type:"spot"|"hotel"|"food"|"city"}、place_infos:{}、ratings:{}、meals:{}、segments:[]、transit_details:{}、` +
+      `budget_items[]{id,day_no,category:"机票"|"住宿"|"当地交通"|"门票"|"餐饮",item,low,high}。` +
+      `要求：days 必须恰好 ${plan.days} 项且每个时段非空；place_keys 只能引用 places 中已有的 key；` +
+      `预算为人民币元；内容精简实用，每天每个时段一句话即可，places 总数不超过 8 个，budget_items 不超过 5 条。`,
+  );
+  return parts.join('\n');
+}
+
+function buildLocalEditPrompt(
+  plan: PlatformPromptPlan,
+  baseVersionNo: number,
+  currentTrip: Record<string, unknown>,
+  extraRequirements: string,
+): string {
+  const requirement = extraRequirements.trim() || '在不改变结构的前提下优化行程安排';
+  return [
+    `请按修改要求更新下面的行程，只输出一个合法 JSON 对象 {"trip": {...TripData...}}，不要输出 Markdown、解释或思考过程。`,
+    compactPlanSummary(plan),
+    `当前版本：v${baseVersionNo}`,
+    `当前行程 JSON：${JSON.stringify(currentTrip)}`,
+    `修改要求：${requirement}`,
+    `要求：以当前行程为基准返回完整 TripData，保持 days 恰好 ${plan.days} 天；保留未要求修改的内容与地点 key；` +
+      `新地点/交通变化必须同步更新 places 等引用；只包含行程字段，不包含账单或成员字段；内容精简。`,
+  ].join('\n');
+}
+
+function toJobRecord(row: AiJobRecord): AiJobRecord {
+  return { ...row };
+}
+
+export function createAiService(deps: {
+  store: WorkspaceStore;
+  clock: Clock;
+  ids: IdGenerator;
+  secrets: SecretStore;
+  transport: AiTransport;
+  defaultAi?: { protocol: AiProtocol; baseUrl: string; model: string; apiKey?: string };
+}): AiService {
+  const { store, clock, ids, secrets, transport } = deps;
+
+  async function requireApiKey(apiKey?: string): Promise<string> {
+    const key = (apiKey ?? (await secrets.get(AI_SECRET_KEY)) ?? '').trim();
+    if (!key) throw new AppError('VALIDATION', '尚未配置 AI 密钥');
+    return key;
+  }
+
+  async function readConfigOrThrow(): Promise<{ config: AiConfigRecord; apiKey: string }> {
+    const config = await store.ai.getConfig();
+    if (!config) throw new AppError('VALIDATION', '请先配置 AI 服务地址、模型与密钥');
+    const apiKey = (await secrets.get(AI_SECRET_KEY))?.trim() ?? '';
+    if (!apiKey) throw new AppError('VALIDATION', 'AI 密钥缺失，请重新保存配置');
+    return { config, apiKey };
+  }
+
+  async function ensureDefaultConfig(): Promise<void> {
+    if (!deps.defaultAi) return;
+    const existing = await store.ai.getConfig();
+    const existingKey = await secrets.get(AI_SECRET_KEY);
+    if (existing && existingKey) return;
+    await store.ai.saveConfig({
+      protocol: deps.defaultAi.protocol,
+      baseUrl: normalizeBaseUrl(deps.defaultAi.baseUrl),
+      model: deps.defaultAi.model,
+      updatedAt: clock.nowIso(),
+    });
+    if (deps.defaultAi.apiKey && !existingKey) {
+      await secrets.set(AI_SECRET_KEY, deps.defaultAi.apiKey);
+    }
+  }
+
+  async function buildConfigView(): Promise<AiConfigView> {
+    const config = await store.ai.getConfig();
+    const key = (await secrets.get(AI_SECRET_KEY))?.trim() ?? '';
+    if (!config) {
+      return {
+        configured: false,
+        protocol: 'openai_chat',
+        baseUrl: '',
+        model: '',
+        keyHint: null,
+        updatedAt: null,
+      };
+    }
+    return {
+      configured: key.length > 0,
+      protocol: config.protocol,
+      baseUrl: config.baseUrl,
+      model: config.model,
+      keyHint: key.length >= 4 ? `…${key.slice(-4)}` : key ? '已配置' : null,
+      updatedAt: config.updatedAt,
+    };
+  }
+
+  return {
+    async getConfig(): Promise<AiConfigView> {
+      await ensureDefaultConfig();
+      return buildConfigView();
+    },
+
+    async saveConfig(input: AiConfigInput): Promise<AiConfigView> {
+      if (!AI_PROTOCOLS.includes(input.protocol)) throw new AppError('VALIDATION', '不支持的 AI 协议');
+      const baseUrl = normalizeBaseUrl(requireNonEmpty(input.baseUrl, '服务地址不能为空'));
+      if (!/^https?:\/\//i.test(baseUrl)) throw new AppError('VALIDATION', '服务地址必须以 http:// 或 https:// 开头');
+      const model = requireNonEmpty(input.model, '模型名称不能为空');
+      const apiKey = optionalTrimmed(input.apiKey);
+      if (apiKey) await secrets.set(AI_SECRET_KEY, apiKey);
+      await store.ai.saveConfig({
+        protocol: input.protocol,
+        baseUrl,
+        model,
+        updatedAt: clock.nowIso(),
+      });
+      return buildConfigView();
+    },
+
+    async removeConfig(): Promise<void> {
+      await store.ai.deleteConfig();
+      await secrets.remove(AI_SECRET_KEY);
+    },
+
+    async testConnection(input?: AiTestInput): Promise<AiConnectionTestView> {
+      const startedAt = Date.now();
+      try {
+        const config = await store.ai.getConfig();
+        if (input?.protocol && !AI_PROTOCOLS.includes(input.protocol)) {
+          return { ok: false, status: null, latencyMs: 0, detail: '不支持的 AI 协议' };
+        }
+        const protocol = input?.protocol ?? config?.protocol;
+        const baseUrl = normalizeBaseUrl(input?.baseUrl ?? config?.baseUrl ?? '');
+        const model = (input?.model ?? config?.model ?? '').trim();
+        if (!protocol || !baseUrl || !model) {
+          return { ok: false, status: null, latencyMs: 0, detail: '请先填写协议、服务地址与模型' };
+        }
+        const apiKey = await requireApiKey(optionalTrimmed(input?.apiKey));
+        const result = await callAiProvider(
+          transport,
+          { protocol, baseUrl, model, apiKey },
+          [{ role: 'user', content: 'Reply with the single word: ok' }],
+          // 推理型免费模型会用掉一部分输出额度做内部推理，给足容量以拿到最终文本。
+          { maxTokens: 1024, temperature: 0 },
+        );
+        return {
+          ok: true,
+          status: result.status,
+          latencyMs: Date.now() - startedAt,
+          detail: `连接成功，模型回复：${result.text.slice(0, 80) || '(空)'}`,
+        };
+      } catch (error) {
+        const status = error instanceof AiProviderHttpError ? error.status : null;
+        return {
+          ok: false,
+          status,
+          latencyMs: Date.now() - startedAt,
+          detail: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
+
+    async generate(planId: string, input: AiJobInput): Promise<AiJobResult> {
+      const plan = await store.plans.findById(planId);
+      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能生成行程，请先恢复');
+      const extra = (input.extraRequirements ?? '').trim();
+      if (extra.length > 2000) throw new AppError('VALIDATION', '补充要求不能超过 2000 字');
+      const mutationId = optionalTrimmed(input.clientMutationId);
+      if (mutationId) {
+        const existing = await store.ai.findJobByMutation(planId, mutationId);
+        if (existing) {
+          const draft = existing.job.draftId ? (await store.drafts.findById(existing.job.draftId)) ?? null : null;
+          return { job: toJobRecord(existing.job), draft };
+        }
+      }
+      const { config, apiKey } = await readConfigOrThrow();
+      const mode = input.mode === 'edit' ? 'edit' : 'create';
+      const active = await store.itinerary.findActive(planId);
+
+      let promptPlan: PlatformPromptPlan;
+      let prompt: string;
+      let baseVersionNo = 1;
+
+      if (mode === 'edit') {
+        const base =
+          input.baseVersionNo !== undefined
+            ? await store.itinerary.findById(planId, await resolveVersionIdByNo(store, planId, input.baseVersionNo))
+            : active;
+        if (!base) throw new AppError('VALIDATION', '当前计划没有可修改的行程版本');
+        baseVersionNo = input.baseVersionNo ?? base.versionNo;
+        const days = base.data.days.length;
+        promptPlan = toPromptPlan(plan, days);
+        prompt = buildLocalEditPrompt(
+          promptPlan,
+          baseVersionNo,
+          base.data as unknown as Record<string, unknown>,
+          extra,
+        );
+      } else {
+        const rangeDays = planDaysFromDates(plan.date_from, plan.date_to);
+        const days = rangeDays ?? input.days ?? (active?.data.days.length ?? 0);
+        if (!Number.isInteger(days) || days < 1 || days > 30) {
+          throw new AppError('VALIDATION', '请填写出行日期（1–30 天）或指定生成天数（1–30）');
+        }
+        promptPlan = toPromptPlan(plan, days);
+        prompt = buildLocalGenerationPrompt(promptPlan, extra);
+        baseVersionNo = active?.versionNo ?? 0;
+      }
+
+      const now = clock.nowIso();
+      const jobId = ids.newId();
+      const job: AiJobRecord = {
+        id: jobId,
+        planId,
+        mode,
+        status: 'running',
+        model: config.model,
+        draftId: null,
+        errorCode: null,
+        errorMessage: null,
+        createdAt: now,
+        finishedAt: null,
+      };
+      await store.ai.insertJob(
+        job,
+        { ...input, mode, baseVersionNo, extraRequirements: extra },
+        mutationId,
+      );
+
+      try {
+        const response = await callAiProvider(
+          transport,
+          { ...config, apiKey },
+          [{ role: 'user', content: prompt }],
+          { maxTokens: 8192, temperature: 0.3 },
+        );
+        const validation = parseGenerationOutput(response.text, { plan: promptPlan });
+        if (!validation.ok) {
+          const failed: AiJobRecord = {
+            ...job,
+            status: 'failed',
+            errorCode: 'AI_OUTPUT_INVALID',
+            errorMessage: validation.message,
+            finishedAt: clock.nowIso(),
+          };
+          await store.ai.updateJob(failed);
+          return { job: failed, draft: null };
+        }
+        const trip = normalizeTripCrs(validation.payload) as TripData;
+        const draftId = ids.newId();
+        const draft: DraftRecord = {
+          id: draftId,
+          planId,
+          baseVersionNo,
+          payload: trip,
+          ...(validation.issues.length > 0 ? { issues: validation.issues } : {}),
+          sourceChannel: mode === 'edit' ? 'local_ai_edit' : 'local_ai_create',
+          status: 'pending',
+          createdAt: clock.nowIso(),
+        };
+        const succeeded: AiJobRecord = {
+          ...job,
+          status: 'succeeded',
+          draftId,
+          finishedAt: clock.nowIso(),
+        };
+        await store.transaction(async (tx) => {
+          await tx.drafts.insert(draft);
+          await tx.ai.updateJob(succeeded);
+        });
+        return { job: succeeded, draft };
+      } catch (error) {
+        const failed: AiJobRecord = {
+          ...job,
+          status: 'failed',
+          errorCode: error instanceof AiProviderHttpError ? `AI_HTTP_${error.status}` : 'AI_REQUEST_FAILED',
+          errorMessage: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+          finishedAt: clock.nowIso(),
+        };
+        await store.ai.updateJob(failed);
+        return { job: failed, draft: null };
+      }
+    },
+
+    async listJobs(planId: string): Promise<AiJobRecord[]> {
+      return store.ai.listJobs(planId);
+    },
+
+    async getJob(jobId: string): Promise<AiJobRecord | undefined> {
+      return store.ai.findJob(jobId);
+    },
+  };
+}
+
+async function resolveVersionIdByNo(store: WorkspaceStore, planId: string, versionNo: number): Promise<string> {
+  const versions = await store.itinerary.listByPlan(planId);
+  const found = versions.find((version) => version.versionNo === versionNo);
+  if (!found) throw new AppError('NOT_FOUND', `行程版本 v${versionNo} 不存在`);
+  return found.id;
+}

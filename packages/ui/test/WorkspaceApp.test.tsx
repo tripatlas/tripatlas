@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  createCapabilityProfile,
+  type AppServices,
+  type PlanSummary,
+  type WorkspaceApp as WorkspaceAppService,
+} from '@tripatlas/core';
+
+import { AppRoot } from '../src/index.js';
+
+afterEach(() => cleanup());
+
+const plan: PlanSummary = {
+  id: 'plan-1',
+  title: '成都四日',
+  origin: '上海',
+  destinations: ['成都', '乐山'],
+  date_from: '2026-05-01',
+  date_to: '2026-05-04',
+  travelers: 2,
+  preferences: { tags: ['美食'] },
+  owner_user_id: 'local-owner',
+  created_at: '2026-05-01T00:00:00.000Z',
+  updated_at: '2026-05-01T00:00:00.000Z',
+  revision: 0,
+  my_role: 'owner',
+  member_count: 2,
+  itinerary_version_count: 0,
+  latest_version_no: 0,
+  expense_total_cents: 0,
+  budget_estimate_yuan: 0,
+};
+
+function createFakeApp(): WorkspaceAppService {
+  const fake = {
+    workspace: {
+      async info() {
+        return { id: 'ws-1', name: '我的旅行空间', createdAt: '2026-05-01T00:00:00.000Z', mode: 'local' as const };
+      },
+      async rename(name: string) {
+        return { id: 'ws-1', name, createdAt: '2026-05-01T00:00:00.000Z', mode: 'local' as const };
+      },
+      async deleteAllData() {},
+    },
+    plans: {
+      async list() {
+        return [plan];
+      },
+      async create() {
+        return plan;
+      },
+      async delete() {},
+      async restore() {},
+    },
+    templates: {
+      async list() {
+        return [];
+      },
+    },
+    itinerary: {
+      async getBundle() {
+        return { planId: 'plan-1', versions: [], active: null, activeDetail: null };
+      },
+    },
+  };
+  return fake as unknown as WorkspaceAppService;
+}
+
+describe('WorkspaceApp (local mode)', () => {
+  it('renders local workspace plans without collaboration/admin entries and opens plan detail', async () => {
+    const services: AppServices = {
+      capabilities: createCapabilityProfile('local'),
+      probe: {
+        async append() { throw new Error('not used'); },
+        async list() { return []; },
+        async count() { return 0; },
+      },
+      app: createFakeApp(),
+    };
+    render(<AppRoot services={services} title="TriAtlas" />);
+
+    await waitFor(() => expect(screen.getByText('成都四日')).toBeTruthy());
+    expect(screen.getByText(/本地离线模式/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /邀请|公开分享|分享链接|管理后台|平台管理/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '打开' }));
+    await waitFor(() => expect(screen.getByText('还没有行程版本。')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /邀请成员|创建分享链接|平台管理|公开分享/ })).toBeNull();
+  });
+});

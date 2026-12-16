@@ -1,33 +1,39 @@
 # AGENTS.md
 
-给在本仓库工作的编码代理与贡献者的约定；当前处于启动阶段，设计约束见 [`RESTART_PLAN.md`](./RESTART_PLAN.md)，探针记录见 [`docs/phase0-probe.md`](./docs/phase0-probe.md)。
+本仓库的架构边界、约定与验证方式。实施顺序见 [`RESTART_PLAN.md`](./RESTART_PLAN.md)，探针记录 [`docs/phase0-probe.md`](./docs/phase0-probe.md)，迁移记录 [`docs/migration.md`](./docs/migration.md)。
 
-## 结构约束
+## 结构约定
 
-- `packages/core`：只用 TypeScript，不依赖 DOM、Node、React、数据库驱动、Capacitor 或 `local-data` / `ui`。用例通过端口访问数据与外部服务。
-- `packages/ui`：只依赖注入的 `AppServices` 与 React；禁止直接 `fetch` / `XMLHttpRequest` / 浏览器存储 / SQLite / Capacitor 插件。
-- `packages/local-data`：只依赖 `SqliteDriver` 接口，不绑定具体插件，不依赖 React / UI / Capacitor。
-- 各端入口（`apps/web`、`apps/mobile`）负责组装适配器；平台差异只落在端侧适配层。
+- `packages/core`：只写纯 TypeScript，禁止 DOM、Node、React、SQLite 驱动、Capacitor 以及 `local-data` / `ui`；只通过端口访问数据、网络、密钥与平台能力，业务规则不依赖具体数据库或 UI。
+- `packages/shared`：平台无关算法与契约的唯一实现。修改后必须 `npm run build --workspace @tripatlas/shared`（其它包类型与运行依赖其 `dist`）。
+- `packages/local-data`：只实现 `SqliteDriver` 接口、迁移、仓储与备份；不依赖 React / UI / Capacitor。
+- `packages/ui`：只接收注入的 `AppServices`，禁止直接 `fetch` / `XMLHttpRequest` / 浏览器存储 / SQLite / Capacitor；页面不得拼 SQL 或直接访问本机数据库。
+- 端侧入口 `apps/web`、`apps/mobile` 只做组合装配：选择适配器、提供平台能力、启动 UI。
+- 本地模式（`createCapabilityProfile('local')`）只包含 externalAi / maps / localExport；邀请、多人协作、公开分享、平台管理、MCP、同步等在线专属能力不进本地模式。
 
-以上方向由根 `eslint.config.js` 的 `no-restricted-imports` / `no-restricted-globals` 强制，`npm run lint` 必须零违规。
+边界由 `eslint.config.js` 的 `no-restricted-imports` / `no-restricted-globals` 强制，`npm run lint` 会报违规。
 
-## 数据与安全
+## 数据与安全约定
 
-- 金额相关算法、契约与渲染统一来自共享逻辑包；新骨架在迁移业务前不另写第二套实现。
-- 本地数据库迁移用 `PRAGMA user_version`，每版本独立事务；失败必须回滚并保留原数据与版本号。
-- 备份只用一致性手段（`VACUUM INTO` 或原生 backup API），不得直接复制正在写入的 WAL 数据库文件。
-- 模型密钥、令牌等凭证不入库、不进日志与文档；本地放 `.env.local`（gitignore），正式实现走系统安全存储并在运行期输入。
-- 探针阶段的 `VITE_OPENROUTER_KEY` 只用于调试包，不得打进发布包。
+- 业务规则、校验、分摊、阶段、结算、导入导出、AI 输出校验统一调用 `@tripatlas/shared` / `@tripatlas/core`，不得在 UI 或端侧另写一份。
+- 本地数据库结构由 `@tripatlas/local-data` 的 `LOCAL_MIGRATIONS` 和 `PRAGMA user_version` 管理；只增不改。升级前已有数据时由端侧 `VACUUM INTO` 留副本，迁移失败停止加载业务数据，不覆盖/删除原库。
+- 备份/恢复走 `WorkspaceBackupPort` 的一致快照，恢复必须整库事务替换并校验表白名单；删除空间数据必须二次确认。
+- 模型密钥、令牌等凭证只进 `SecretStore`（Android 为 Keystore + AES-GCM 加密的原生安全存储），不进 SQLite、备份、日志、文档或仓库；`.env.local` 已被 gitignore，分享 APK 前删除其中密钥并重建。
+- 探针/调试日志不得输出密钥或完整凭证；阶段 0 的 `VITE_OPENROUTER_KEY` 仅用于本地调试期，构建产物会内联该值。
+- 文档与注释不写本机绝对路径、盘符账户目录或真实密钥。
 
 ## 验证
 
-- 改完代码：`npm run verify`（typecheck → lint → test → check:hygiene）。
-- 改到 Android 工程或移动端：`npm run build --workspace @tripatlas/mobile && cd apps/mobile && npx cap sync android`，再用 Android Studio 自带 JBR 执行 `./gradlew assembleDebug`（`JAVA_HOME` 指向 JBR；系统 PATH 里的 Java 8 不用于构建）。
-- 新增或修改 SQL 语法时，同时跑 `packages/local-data/test/driverContract.test.ts`，并在真机/模拟器探针页复跑两套驱动契约。
-- 文档与注释不写本机绝对路径、仓库外文档编号或需求内部编号；只写当前事实与「为什么」。
+- 提交前：`npm run verify`（typecheck + lint + test + check:hygiene）。首次或 shared 改动后先 build shared。
+- 本地核心/数据层：`npm test --workspace @tripatlas/local-data`（真实 `node:sqlite` 覆盖计划/行程/账单/结算/持久化/备份恢复/AI 草稿）。
+- 移动端：`npm run build --workspace @tripatlas/mobile && cd apps/mobile && npx cap sync android`，然后在 `apps/mobile/android` 下设置 `JAVA_HOME` 为 Android Studio JBR 后执行 `./gradlew assembleDebug`。
+- 模拟器/真机：`adb install -r <apk>`、`adb shell am start -W -n com.tripatlas.app/.MainActivity`，日志过滤 `[PROBE]`；调试 WebView 可用 `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`。
+- 修改 SQL、迁移或表结构时同步更新 `packages/local-data/test/` 并重新跑 typecheck/test。
+- 本地 SQL 方言仅 SQLite；在线服务端 PostgreSQL/SQLite 由 `apps/server` 自身测试覆盖。
 
-## 已知环境事项
+## 已知注意
 
-- 仓库路径含非 ASCII 字符时 AGP 会拒绝构建，`android/gradle.properties` 已设 `android.overridePathCheck=true`。
-- Hyper-V 保留端口会占用模拟器默认 5554/5555，启动时显式传 `-ports 7400,7401`（控制台端口偶数、ADB 端口奇数）。
-- 免费外部模型可能上游限流（429），探针记录需区分限流与网络/CORS 失败。
+- 仓库路径含非 ASCII 时 AGP 默认拒绝，`apps/mobile/android/gradle.properties` 已开启 `android.overridePathCheck=true`。
+- Hyper-V 保留端口可能覆盖模拟器默认 5554/5555，需 `-ports 7400,7401` 启动。
+- OpenRouter 免费推理模型可能把输出额度全部消耗在推理上：本地生成使用精简提示词与 8192 输出额度，`nvidia/nemotron-3.5-lightning:free` 实测可用；连接测试给了 1024 额度以容纳推理。若换模型仍失败，App 会显示失败原因并保留任务记录。
+- Web 与 Server 当前仍是在线基线，尚未切换到共享 `core` / `ui`；下一阶段收口时保持 Web 400 用例与 Server 260 用例回归通过。

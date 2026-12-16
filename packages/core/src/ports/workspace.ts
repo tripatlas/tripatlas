@@ -1,0 +1,92 @@
+import type {
+  AiConfigRecord,
+  AiJobInput,
+  AiJobRecord,
+  DraftRecord,
+  ExpenseRecord,
+  ItineraryVersionDetail,
+  MemberView,
+  Plan,
+  TemplateRecord,
+} from '../domain/types.js';
+
+export interface PlanRepository {
+  list(includeDeleted?: boolean): Promise<Plan[]>;
+  findById(id: string): Promise<Plan | undefined>;
+  insert(plan: Plan): Promise<void>;
+  update(plan: Plan): Promise<void>;
+}
+
+export interface MemberRepository {
+  listByPlan(planId: string): Promise<MemberView[]>;
+  findById(planId: string, memberId: string): Promise<MemberView | undefined>;
+  insert(member: MemberView): Promise<void>;
+  update(member: MemberView): Promise<void>;
+}
+
+export interface ItineraryRepository {
+  listByPlan(planId: string): Promise<ItineraryVersionDetail[]>;
+  findById(planId: string, versionId: string): Promise<ItineraryVersionDetail | undefined>;
+  findActive(planId: string): Promise<ItineraryVersionDetail | undefined>;
+  maxVersionNo(planId: string): Promise<number>;
+  insert(version: ItineraryVersionDetail): Promise<void>;
+  deactivateAll(planId: string): Promise<void>;
+  deleteById(planId: string, versionId: string): Promise<void>;
+}
+
+export interface ExpenseRepository {
+  listByPlan(planId: string, includeDeleted?: boolean): Promise<ExpenseRecord[]>;
+  findById(planId: string, expenseId: string): Promise<ExpenseRecord | undefined>;
+  insert(expense: ExpenseRecord): Promise<void>;
+  update(expense: ExpenseRecord): Promise<void>;
+}
+
+export interface DraftRepository {
+  listByPlan(planId: string): Promise<DraftRecord[]>;
+  findById(id: string): Promise<DraftRecord | undefined>;
+  insert(draft: DraftRecord): Promise<void>;
+  update(draft: DraftRecord): Promise<void>;
+}
+
+export interface TemplateRepository {
+  list(): Promise<TemplateRecord[]>;
+  findById(id: string): Promise<TemplateRecord | undefined>;
+  insert(template: TemplateRecord): Promise<void>;
+  update(template: TemplateRecord): Promise<void>;
+  deleteById(id: string): Promise<void>;
+}
+
+export interface AiRepository {
+  getConfig(): Promise<AiConfigRecord | undefined>;
+  saveConfig(config: AiConfigRecord): Promise<void>;
+  deleteConfig(): Promise<void>;
+  findJob(id: string): Promise<AiJobRecord | undefined>;
+  findJobByMutation(planId: string, mutationId: string): Promise<{ job: AiJobRecord; input: AiJobInput } | undefined>;
+  insertJob(job: AiJobRecord, input: AiJobInput, mutationId?: string): Promise<void>;
+  updateJob(job: AiJobRecord): Promise<void>;
+  listJobs(planId: string): Promise<AiJobRecord[]>;
+}
+
+export interface MetaRepository {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+}
+
+/**
+ * 平台无关的本地工作空间仓储端口。
+ * 生产实现：`@tripatlas/local-data` 的 SQLite 仓储；测试可用内存实现。
+ * 事务回调内拿到的是同一个事务内的仓储集合，必须在回调内完成所有读写。
+ */
+export interface WorkspaceStore {
+  readonly meta: MetaRepository;
+  readonly plans: PlanRepository;
+  readonly members: MemberRepository;
+  readonly itinerary: ItineraryRepository;
+  readonly expenses: ExpenseRepository;
+  readonly drafts: DraftRepository;
+  readonly templates: TemplateRepository;
+  readonly ai: AiRepository;
+  transaction<T>(work: (tx: WorkspaceStore) => Promise<T>): Promise<T>;
+  /** 清空全部业务表（保留表结构），用于恢复备份前的替换。 */
+  clearAll(): Promise<void>;
+}

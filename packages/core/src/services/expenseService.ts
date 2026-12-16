@@ -1,0 +1,519 @@
+import { attributeExpensePhase, buildDateToDayResolver } from '@tripatlas/shared/phase';
+import { settle, splitEqual, personalStats, type Share } from '@tripatlas/shared/split';
+import type {
+  Expense,
+  Member,
+  PersonalStats,
+  Settlement,
+  SplitMode,
+  UnitBasis,
+} from '@tripatlas/shared/types';
+
+import { AppError } from '../errors.js';
+import type {
+  ExpenseInput,
+  ExpensePatch,
+  ExpenseRecord,
+  ExpenseWithPhase,
+  MemberView,
+  Phase,
+  TripData,
+} from '../domain/types.js';
+import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { WorkspaceStore } from '../ports/workspace.js';
+import { isValidDateString } from './validation.js';
+
+const CATEGORIES: ReadonlySet<string> = new Set<string>([
+  '机票', '住宿', '当地交通', '门票', '餐饮', '购物', '娱乐', '其他',
+]);
+const PAYMENT_METHODS: ReadonlySet<string> = new Set<string>([
+  '未指定', '现金', '微信', '支付宝', '银行卡', '信用卡', '平台代付',
+]);
+const SPLIT_MODES: ReadonlySet<string> = new Set<SplitMode>(['equal', 'by_amount', 'by_ratio', 'exclude_all']);
+const UNIT_BASES: ReadonlySet<string> = new Set<UnitBasis>(['per_person', 'per_group', 'per_item']);
+
+export interface ExpenseQuery {
+  includeDeleted?: boolean;
+}
+
+export interface ExpenseSettlementView {
+  settlement: Settlement;
+  total_cents: number;
+  expense_count: number;
+  personal: PersonalStats;
+  members: MemberView[];
+}
+
+export interface ExpenseSummaryGroup {
+  key: string;
+  label: string;
+  amount_cents: number;
+  count: number;
+}
+
+export interface ExpenseSummaryView {
+  total_cents: number;
+  count: number;
+  by_category: ExpenseSummaryGroup[];
+  by_phase: ExpenseSummaryGroup[];
+  by_method: ExpenseSummaryGroup[];
+}
+
+export interface ExpenseService {
+  list(planId: string, query?: ExpenseQuery): Promise<ExpenseWithPhase[]>;
+  get(planId: string, expenseId: string): Promise<ExpenseWithPhase>;
+  create(planId: string, input: ExpenseInput): Promise<ExpenseWithPhase>;
+  update(planId: string, expenseId: string, patch: ExpensePatch): Promise<ExpenseWithPhase>;
+  delete(planId: string, expenseId: string): Promise<void>;
+  restore(planId: string, expenseId: string): Promise<ExpenseWithPhase>;
+  settlement(planId: string): Promise<ExpenseSettlementView>;
+  summary(planId: string): Promise<ExpenseSummaryView>;
+}
+
+function normalizeShares(
+  mode: SplitMode,
+  amount: number,
+  participantsInput: readonly string[],
+  sharesInput: Record<string, number> | undefined,
+  activeIds: ReadonlySet<string>,
+  order: readonly string[],
+): { participants: string[]; shares: Record<string, number> } {
+  const participants = [...new Set(participantsInput)].filter((id) => activeIds.has(id));
+  if (mode !== 'exclude_all' && participants.length === 0) {
+    throw new AppError('VALIDATION', '报销需要至少一位参与人');
+  }
+  if (mode === 'equal') {
+    const shares = Object.fromEntries(
+      splitEqual(amount, participants, order).map((share) => [share.member_id, share.amount]),
+    );
+    return { participants, shares };
+  }
+  if (!sharesInput || typeof sharesInput !== 'object') {
+    throw new AppError('VALIDATION', '自定义分摊需要提供分摊金额');
+  }
+  const shares: Record<string, number> = {};
+  let sum = 0;
+  for (const [memberId, value] of Object.entries(sharesInput)) {
+    if (!activeIds.has(memberId)) throw new AppError('VALIDATION', '分摊成员不是有效成员');
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      throw new AppError('VALIDATION', '分摊金额必须为非负整数（分）');
+    }
+    shares[memberId] = value;
+    sum += value;
+  }
+  for (const memberId of participants) {
+    if (shares[memberId] === undefined) shares[memberId] = 0;
+  }
+  if (mode !== 'exclude_all' && sum !== amount) {
+    throw new AppError('VALIDATION', `分摊金额之和 ${sum} 与账单金额 ${amount} 不一致`);
+  }
+  if (mode === 'exclude_all' && sum > amount) {
+    throw new AppError('VALIDATION', '分摊金额之和不能超过账单金额');
+  }
+  return { participants, shares };
+}
+
+function calculatePhase(
+  active: { data: TripData; phases: Phase[] } | null,
+  occurredOn: string,
+  phaseId: string | null | undefined,
+  phaseAuto: boolean,
+  baseExpense: Expense,
+): { phase_id: string | null; phase_auto: boolean; is_cross_phase_day: boolean; out_of_trip: boolean } {
+  if (!phaseAuto) {
+    return { phase_id: phaseId ?? null, phase_auto: false, is_cross_phase_day: false, out_of_trip: false };
+  }
+  if (!active || active.phases.length === 0) {
+    return { phase_id: null, phase_auto: true, is_cross_phase_day: false, out_of_trip: false };
+  }
+  const dateToDayNo = buildDateToDayResolver(active.data.days);
+  const attribution = attributeExpensePhase(
+    { ...baseExpense, occurred_on: occurredOn, phase_id: undefined, phase_auto: true },
+    active.phases,
+    { dateToDayNo },
+  );
+  return {
+    phase_id: attribution.phase_id ?? null,
+    phase_auto: true,
+    is_cross_phase_day: attribution.is_cross_phase_day,
+    out_of_trip: attribution.out_of_trip === true,
+  };
+}
+
+function validateBaseFields(fields: { occurred_on: string; amount: number; category: string; payment_method: string; unit_basis: string; split_mode: string; currency: string }): void {
+  if (!isValidDateString(fields.occurred_on)) throw new AppError('VALIDATION', '消费日期格式应为 YYYY-MM-DD');
+  if (!Number.isSafeInteger(fields.amount) || fields.amount < 0) {
+    throw new AppError('VALIDATION', '金额必须为非负整数（分）');
+  }
+  if (!CATEGORIES.has(fields.category)) throw new AppError('VALIDATION', '消费分类不合法');
+  if (!PAYMENT_METHODS.has(fields.payment_method)) throw new AppError('VALIDATION', '支付方式不合法');
+  if (!UNIT_BASES.has(fields.unit_basis)) throw new AppError('VALIDATION', '计价口径不合法');
+  if (!SPLIT_MODES.has(fields.split_mode)) throw new AppError('VALIDATION', '分摊方式不合法');
+  if (!/^[A-Z]{3}$/.test(fields.currency)) throw new AppError('VALIDATION', '货币代码应为三位大写字母');
+}
+
+function toRecordView(record: ExpenseRecord, attribution?: { is_cross_phase_day: boolean; out_of_trip: boolean }): ExpenseWithPhase {
+  return { ...record, ...(attribution ?? {}) };
+}
+
+export function createExpenseService(deps: {
+  store: WorkspaceStore;
+  clock: Clock;
+  ids: IdGenerator;
+}): ExpenseService {
+  const { store, clock, ids } = deps;
+
+  async function loadContext(planId: string): Promise<{ members: MemberView[]; activeIds: Set<string>; order: string[]; activeTrip: { data: TripData; phases: Phase[] } | null }> {
+    const plan = await store.plans.findById(planId);
+    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+    const members = (await store.members.listByPlan(planId))
+      .filter((member) => member.status === 'active')
+      .sort((a, b) => a.seq - b.seq);
+    const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
+    return {
+      members,
+      activeIds: new Set(members.map((member) => member.id)),
+      order: members.map((member) => member.id),
+      activeTrip: activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null,
+    };
+  }
+
+  function decorate(record: ExpenseRecord, activeTrip: { data: TripData; phases: Phase[] } | null): ExpenseWithPhase {
+    if (!activeTrip || activeTrip.phases.length === 0) return toRecordView(record);
+    const attribution = calculatePhase(activeTrip, record.occurred_on, record.phase_id, record.phase_auto, record);
+    return toRecordView(record, {
+      is_cross_phase_day: attribution.is_cross_phase_day,
+      out_of_trip: attribution.out_of_trip,
+    });
+  }
+
+  async function requireRecord(planId: string, expenseId: string): Promise<ExpenseRecord> {
+    const record = await store.expenses.findById(planId, expenseId);
+    if (!record) throw new AppError('NOT_FOUND', '账单不存在');
+    return record;
+  }
+
+  function buildExpenseBase(record: Pick<ExpenseRecord, 'id' | 'occurred_on' | 'phase_auto' | 'category' | 'payment_method' | 'payer_id' | 'amount' | 'amount_cny' | 'currency' | 'unit_basis' | 'split_mode' | 'participants' | 'shares' | 'receipts'> & {
+    phase_id?: string | null;
+    fx_rate?: number | null;
+    unit_price?: number | null;
+    quantity?: number | null;
+    note?: string | null;
+    related_expense_id?: string | null;
+    budget_item_id?: string | null;
+    node_key?: string | null;
+  }): Expense {
+    const expense: Expense = {
+      id: record.id,
+      occurred_on: record.occurred_on,
+      phase_auto: record.phase_auto,
+      ...(record.phase_id ? { phase_id: record.phase_id } : {}),
+      category: record.category,
+      payment_method: record.payment_method,
+      payer_id: record.payer_id,
+      amount: record.amount,
+      amount_cny: record.amount_cny,
+      currency: record.currency,
+      unit_basis: record.unit_basis,
+      split_mode: record.split_mode,
+      participants: record.participants,
+      shares: record.shares,
+      receipts: record.receipts,
+    };
+    if (record.fx_rate !== null && record.fx_rate !== undefined) expense.fx_rate = record.fx_rate;
+    if (record.unit_price !== null && record.unit_price !== undefined) expense.unit_price = record.unit_price;
+    if (record.quantity !== null && record.quantity !== undefined) expense.quantity = record.quantity;
+    if (record.note) expense.note = record.note;
+    if (record.related_expense_id) expense.related_expense_id = record.related_expense_id;
+    if (record.budget_item_id !== undefined && record.budget_item_id !== null) expense.budget_item_id = record.budget_item_id;
+    if (record.node_key !== undefined && record.node_key !== null) expense.node_key = record.node_key;
+    return expense;
+  }
+
+  return {
+    async list(planId: string, query?: ExpenseQuery): Promise<ExpenseWithPhase[]> {
+      const plan = await store.plans.findById(planId);
+      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      const records = await store.expenses.listByPlan(planId, query?.includeDeleted === true);
+      const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
+      const context = activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null;
+      return records
+        .sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.createdAt.localeCompare(a.createdAt))
+        .map((record) => decorate(record, context));
+    },
+
+    async get(planId: string, expenseId: string): Promise<ExpenseWithPhase> {
+      const record = await requireRecord(planId, expenseId);
+      const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
+      return decorate(record, activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null);
+    },
+
+    async create(planId: string, input: ExpenseInput): Promise<ExpenseWithPhase> {
+      const plan = await store.plans.findById(planId);
+      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能记账，请先恢复');
+      const ctx = await loadContext(planId);
+      const currency = (input.currency ?? 'CNY').toUpperCase();
+      const fxRate = currency === 'CNY' ? null : (input.fx_rate ?? null);
+      if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
+        throw new AppError('VALIDATION', '汇率必须为正数');
+      }
+      validateBaseFields({
+        occurred_on: input.occurred_on,
+        amount: input.amount,
+        category: input.category,
+        payment_method: input.payment_method,
+        unit_basis: input.unit_basis,
+        split_mode: input.split_mode,
+        currency,
+      });
+      if (!ctx.activeIds.has(input.payer_id)) throw new AppError('VALIDATION', '付款人必须是该计划的有效成员');
+      const { participants, shares } = normalizeShares(
+        input.split_mode,
+        input.amount,
+        input.participants ?? [],
+        input.shares,
+        ctx.activeIds,
+        ctx.order,
+      );
+      const amountCny = fxRate ? Math.round(input.amount * fxRate) : input.amount;
+      if (!Number.isSafeInteger(amountCny)) throw new AppError('VALIDATION', '金额超出可表示范围');
+      const now = clock.nowIso();
+      const id = ids.newId();
+      const base: Expense = {
+        id,
+        occurred_on: input.occurred_on,
+        phase_auto: input.phase_auto ?? true,
+        category: input.category,
+        payment_method: input.payment_method,
+        payer_id: input.payer_id,
+        amount: input.amount,
+        amount_cny: amountCny,
+        currency,
+        ...(fxRate !== null ? { fx_rate: fxRate } : {}),
+        unit_basis: input.unit_basis,
+        ...(typeof input.unit_price === 'number' ? { unit_price: input.unit_price } : {}),
+        ...(typeof input.quantity === 'number' ? { quantity: input.quantity } : {}),
+        split_mode: input.split_mode,
+        participants,
+        shares,
+        ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+        receipts: [],
+        ...(input.related_expense_id ? { related_expense_id: input.related_expense_id } : {}),
+        ...(input.budget_item_id ? { budget_item_id: input.budget_item_id } : {}),
+        ...(input.node_key ? { node_key: input.node_key } : {}),
+      };
+      const phase = calculatePhase(
+        ctx.activeTrip,
+        input.occurred_on,
+        input.phase_id,
+        input.phase_auto ?? true,
+        base,
+      );
+      const record: ExpenseRecord = {
+        ...base,
+        phase_id: phase.phase_id ?? undefined,
+        phase_auto: phase.phase_auto,
+        planId,
+        createdAt: now,
+        updatedAt: now,
+        revision: 0,
+      };
+      if (!record.phase_id) delete record.phase_id;
+      await store.transaction(async (tx) => {
+        await tx.expenses.insert(record);
+        const current = await tx.plans.findById(planId);
+        if (current) await tx.plans.update({ ...current, updated_at: now, revision: current.revision + 1 });
+      });
+      return toRecordView(record, { is_cross_phase_day: phase.is_cross_phase_day, out_of_trip: phase.out_of_trip });
+    },
+
+    async update(planId: string, expenseId: string, patch: ExpensePatch): Promise<ExpenseWithPhase> {
+      const existing = await requireRecord(planId, expenseId);
+      if (existing.deletedAt) throw new AppError('CONFLICT', '已删除的账单不能编辑，请先恢复');
+      const ctx = await loadContext(planId);
+      const currency = (patch.currency ?? existing.currency ?? 'CNY').toUpperCase();
+      const occurredOn = patch.occurred_on ?? existing.occurred_on;
+      const amount = patch.amount ?? existing.amount;
+      const category = patch.category ?? existing.category;
+      const paymentMethod = patch.payment_method ?? existing.payment_method;
+      const unitBasis = patch.unit_basis ?? existing.unit_basis;
+      const splitMode = patch.split_mode ?? existing.split_mode;
+      const payerId = patch.payer_id ?? existing.payer_id;
+      validateBaseFields({
+        occurred_on: occurredOn,
+        amount,
+        category,
+        payment_method: paymentMethod,
+        unit_basis: unitBasis,
+        split_mode: splitMode,
+        currency,
+      });
+      if (!ctx.activeIds.has(payerId)) throw new AppError('VALIDATION', '付款人必须是该计划的有效成员');
+      const fxRate =
+        currency === 'CNY'
+          ? null
+          : patch.fx_rate !== undefined
+            ? patch.fx_rate
+            : existing.currency === currency
+              ? (existing.fx_rate ?? null)
+              : null;
+      if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
+        throw new AppError('VALIDATION', '汇率必须为正数');
+      }
+      const participantsInput = patch.participants ?? existing.participants;
+      const sharesInput =
+        patch.shares ??
+        (patch.amount === undefined && patch.participants === undefined && patch.split_mode === undefined
+          ? existing.shares
+          : undefined);
+      const { participants, shares } = normalizeShares(
+        splitMode,
+        amount,
+        participantsInput,
+        sharesInput,
+        ctx.activeIds,
+        ctx.order,
+      );
+      const amountCny = fxRate ? Math.round(amount * fxRate) : amount;
+      const base: Expense = {
+        ...buildExpenseBase({
+          ...existing,
+          occurred_on: occurredOn,
+          category,
+          payment_method: paymentMethod,
+          payer_id: payerId,
+          amount,
+          amount_cny: amountCny,
+          currency,
+          fx_rate: fxRate,
+          unit_basis: unitBasis,
+          unit_price: patch.unit_price !== undefined ? patch.unit_price : existing.unit_price,
+          quantity: patch.quantity !== undefined ? patch.quantity : existing.quantity,
+          split_mode: splitMode,
+          participants,
+          shares,
+          note: patch.note !== undefined ? patch.note : existing.note,
+          related_expense_id: patch.related_expense_id !== undefined ? patch.related_expense_id : existing.related_expense_id,
+          budget_item_id: patch.budget_item_id !== undefined ? patch.budget_item_id : existing.budget_item_id,
+          node_key: patch.node_key !== undefined ? patch.node_key : existing.node_key,
+        }),
+      };
+      const phaseAuto = patch.phase_auto ?? existing.phase_auto;
+      const phase = calculatePhase(
+        ctx.activeTrip,
+        occurredOn,
+        patch.phase_id !== undefined ? patch.phase_id : existing.phase_id,
+        phaseAuto,
+        base,
+      );
+      const updated: ExpenseRecord = {
+        ...existing,
+        ...base,
+        phase_id: phase.phase_id ?? undefined,
+        phase_auto: phase.phase_auto,
+        updatedAt: clock.nowIso(),
+        revision: existing.revision + 1,
+      };
+      if (!updated.phase_id) delete updated.phase_id;
+      if (patch.note !== undefined && !patch.note) delete updated.note;
+      await store.transaction(async (tx) => {
+        await tx.expenses.update(updated);
+        const current = await tx.plans.findById(planId);
+        if (current) await tx.plans.update({ ...current, updated_at: updated.updatedAt, revision: current.revision + 1 });
+      });
+      return toRecordView(updated, { is_cross_phase_day: phase.is_cross_phase_day, out_of_trip: phase.out_of_trip });
+    },
+
+    async delete(planId: string, expenseId: string): Promise<void> {
+      const existing = await requireRecord(planId, expenseId);
+      if (existing.deletedAt) return;
+      const now = clock.nowIso();
+      await store.expenses.update({ ...existing, deletedAt: now, updatedAt: now, revision: existing.revision + 1 });
+    },
+
+    async restore(planId: string, expenseId: string): Promise<ExpenseWithPhase> {
+      const existing = await requireRecord(planId, expenseId);
+      if (!existing.deletedAt) {
+        const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
+        return decorate(existing, activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null);
+      }
+      const now = clock.nowIso();
+      const restored: ExpenseRecord = { ...existing, updatedAt: now, revision: existing.revision + 1 };
+      delete restored.deletedAt;
+      await store.expenses.update(restored);
+      const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
+      return decorate(restored, activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null);
+    },
+
+    async settlement(planId: string): Promise<ExpenseSettlementView> {
+      const plan = await store.plans.findById(planId);
+      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      const members = (await store.members.listByPlan(planId)).sort((a, b) => a.seq - b.seq);
+      const records = (await store.expenses.listByPlan(planId, false)).map((record) => ({
+        ...buildExpenseBase(record),
+        id: record.id,
+      }));
+      const shareList: Share[] = records.flatMap((expense) =>
+        Object.entries(expense.shares).map(([member_id, amount]) => ({ member_id, amount })),
+      );
+      const payers: Record<string, number> = {};
+      for (const expense of records) {
+        payers[expense.payer_id] = (payers[expense.payer_id] ?? 0) + (expense.amount_cny ?? expense.amount);
+      }
+      const settlement = settle(shareList, payers);
+      const sharedMembers: Member[] = members
+        .filter((member) => member.status === 'active')
+        .map((member) => ({
+          id: member.id,
+          user_id: member.userId ?? '',
+          plan_id: planId,
+          display_name: member.displayName,
+          role: member.role,
+          contact: member.contactType,
+          joined_at: member.joinedAt,
+          status: 'active',
+        }));
+      return {
+        settlement,
+        total_cents: records.reduce((sum, expense) => sum + (expense.amount_cny ?? expense.amount), 0),
+        expense_count: records.length,
+        personal: personalStats(records, sharedMembers),
+        members,
+      };
+    },
+
+    async summary(planId: string): Promise<ExpenseSummaryView> {
+      const records = await store.expenses.listByPlan(planId, false);
+      const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
+      const phases = activeTrip?.phases ?? [];
+      const group = (map: Map<string, ExpenseSummaryGroup>, key: string, label: string, cents: number) => {
+        const current = map.get(key);
+        if (current) {
+          current.amount_cents += cents;
+          current.count += 1;
+        } else {
+          map.set(key, { key, label, amount_cents: cents, count: 1 });
+        }
+      };
+      const byCategory = new Map<string, ExpenseSummaryGroup>();
+      const byPhase = new Map<string, ExpenseSummaryGroup>();
+      const byMethod = new Map<string, ExpenseSummaryGroup>();
+      for (const record of records) {
+        const cents = record.amount_cny ?? record.amount;
+        group(byCategory, record.category, record.category, cents);
+        group(byMethod, record.payment_method, record.payment_method, cents);
+        const phaseId = record.phase_id ?? 'none';
+        const label = phases.find((phase) => phase.id === phaseId)?.name ?? '未归属阶段';
+        group(byPhase, phaseId, label, cents);
+      }
+      return {
+        total_cents: records.reduce((sum, record) => sum + (record.amount_cny ?? record.amount), 0),
+        count: records.length,
+        by_category: [...byCategory.values()].sort((a, b) => b.amount_cents - a.amount_cents),
+        by_phase: [...byPhase.values()].sort((a, b) => b.amount_cents - a.amount_cents),
+        by_method: [...byMethod.values()].sort((a, b) => b.amount_cents - a.amount_cents),
+      };
+    },
+  };
+}

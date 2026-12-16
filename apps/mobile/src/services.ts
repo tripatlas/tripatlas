@@ -1,30 +1,75 @@
 import {
   createCapabilityProfile,
   createProbeService,
+  createWorkspaceApp,
   type AppServices,
   type DiagnosticsPort,
 } from '@tripatlas/core';
 import {
+  LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
+  createSqliteBackupPort,
   createSqliteProbeStore,
+  createSqliteWorkspaceStore,
+  getUserVersion,
   migrate,
   runDriverContract,
+  type SqliteDriver,
 } from '@tripatlas/local-data';
 
 import { runOpenRouterProbe } from './adapters/aiProbe.js';
 import { createCommunitySqliteDriver } from './adapters/communityDriver.js';
+import { createFetchAiTransport } from './adapters/fetchAiTransport.js';
+import { createMobilePlatformAdapter } from './adapters/mobilePlatform.js';
 import { ProbeSqlite } from './adapters/nativeBridge.js';
 import { createNativeSqliteDriver } from './adapters/nativeDriver.js';
+import { createNativeSecretStore } from './adapters/secureStore.js';
 
 function safeMessage(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+function sqlString(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+async function openWorkspaceDriver(log: (line: string) => void): Promise<SqliteDriver> {
+  const community = createCommunitySqliteDriver('tripatlas_workspace');
+  try {
+    await community.open();
+    await community.query('SELECT 1 AS ok');
+    log('workspace.driver=community-sqlite');
+    return community;
+  } catch (error) {
+    log(`workspace.community.open.failed=${safeMessage(error)}`);
+    await community.close().catch(() => undefined);
+  }
+  const native = createNativeSqliteDriver('tripatlas_workspace');
+  await native.open();
+  log('workspace.driver=native-sqlite');
+  return native;
+}
+
+/**
+ * 升级前保留可恢复数据库副本。仅在已有数据库且目标迁移版本更高、且已有表版本时可执行。
+ * VACUUM INTO 生成一致性快照，失败会中止迁移，原数据库保持不变。
+ */
+async function backupBeforeMigration(driver: SqliteDriver, currentVersion: number, log: (line: string) => void): Promise<void> {
+  if (currentVersion <= 0) return;
+  const latest = LOCAL_MIGRATIONS.reduce((max, item) => Math.max(max, item.version), 0);
+  if (currentVersion >= latest) return;
+  const { path } = await ProbeSqlite.databasePath({ name: 'tripatlas_workspaceSQLite.db' });
+  const dir = path.replace(/[\\/][^\\/]+$/, '');
+  const target = `${dir}/tripatlas_workspace_backup_before_v${latest}_${Date.now()}.db`;
+  await driver.execute(`VACUUM INTO ${sqlString(target)}`);
+  log(`workspace.migration.backup=${target}`);
 }
 
 export async function createMobileServices(log: (line: string) => void): Promise<AppServices> {
   const clock = { nowIso: () => new Date().toISOString() };
   const ids = { newId: () => crypto.randomUUID() };
 
-  // 应用自身的探针库始终走自写原生插件，用来验证「杀进程重启后数据仍在」。
+  // 阶段 0 探针记录（独立的小数据库，保留用于故障诊断）
   const appDriver = createNativeSqliteDriver('app_probe');
   await appDriver.open();
   await migrate(appDriver, PROBE_MIGRATIONS);
@@ -34,11 +79,55 @@ export async function createMobileServices(log: (line: string) => void): Promise
   await probe.append(`session ${clock.nowIso()}`);
   log(`persist.after=${await store.count()}`);
 
+  // 本地业务工作空间数据库
+  const workspaceDriver = await openWorkspaceDriver(log);
+  try {
+    const currentVersion = await getUserVersion(workspaceDriver);
+    const latestVersion = LOCAL_MIGRATIONS.reduce((max, item) => Math.max(max, item.version), 0);
+    log(`workspace.schema.current=${currentVersion} target=${latestVersion}`);
+    await backupBeforeMigration(workspaceDriver, currentVersion, log);
+    await migrate(workspaceDriver, LOCAL_MIGRATIONS);
+    log(`workspace.schema.ready=${await getUserVersion(workspaceDriver)}`);
+  } catch (error) {
+    log(`workspace.migration.failed=${safeMessage(error)}`);
+    throw new Error(
+      `本地数据库升级失败：${safeMessage(error)}。原数据库与升级前备份仍保留，应用已停止加载业务数据；请勿卸载或清除应用数据，可导出备份或等待修复后再打开。`,
+    );
+  }
+
+  const secrets = createNativeSecretStore();
+  const workspaceStore = createSqliteWorkspaceStore(workspaceDriver);
+  const backup = createSqliteBackupPort(workspaceDriver, clock.nowIso);
+  const envKey = (import.meta.env.VITE_OPENROUTER_KEY as string | undefined)?.trim() ?? '';
+  const envModel = (import.meta.env.VITE_OPENROUTER_MODEL as string | undefined)?.trim() ?? '';
+  const envBase = (import.meta.env.VITE_OPENROUTER_BASE_URL as string | undefined)?.trim() || 'https://openrouter.ai/api/v1';
+  const defaultAi =
+    envKey && envModel
+      ? { protocol: 'openai_chat' as const, baseUrl: envBase, model: envModel, apiKey: envKey }
+      : undefined;
+
+  const app = createWorkspaceApp({
+    store: workspaceStore,
+    clock,
+    ids,
+    secrets,
+    transport: createFetchAiTransport(),
+    backup,
+    workspaceName: '我的旅行空间',
+    ownerDisplayName: '我',
+    ...(defaultAi ? { defaultAi } : {}),
+  });
+  const workspaceInfo = await app.workspace.info();
+  log(`workspace.info id=${workspaceInfo.id} name=${workspaceInfo.name}`);
+  const aiConfig = await app.ai.getConfig();
+  log(`workspace.ai.configured=${aiConfig.configured} model=${aiConfig.model || 'none'}`);
+  const platform = createMobilePlatformAdapter();
+
   const diagnostics: DiagnosticsPort = {
     drivers: [
       {
         id: 'native',
-        label: '自写薄插件（系统 SQLite）',
+        label: '薄插件（系统 SQLite）',
         run: async () => {
           const backupName = `backup_native_${Date.now()}`;
           const { path } = await ProbeSqlite.databasePath({ name: backupName });
@@ -88,5 +177,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     capabilities: createCapabilityProfile('local'),
     probe,
     diagnostics,
+    app,
+    platform,
   };
 }

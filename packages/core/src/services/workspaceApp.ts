@@ -1,0 +1,85 @@
+import type { AiProtocol } from '@tripatlas/shared/ai';
+
+import type { WorkspaceBackupPort } from '../domain/types.js';
+import type { AiTransport } from '../ports/ai.js';
+import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { SecretStore } from '../ports/platform.js';
+import type { WorkspaceStore } from '../ports/workspace.js';
+import { createAiService, type AiService } from './aiService.js';
+import { createDraftService, type DraftService } from './draftService.js';
+import { createExpenseService, type ExpenseService } from './expenseService.js';
+import { createItineraryService, type ItineraryService } from './itineraryService.js';
+import { createMemberService, type MemberService } from './memberService.js';
+import { createPlanService, type PlanService } from './planService.js';
+import {
+  createDataService,
+  createTemplateService,
+  createWorkspaceService,
+  type DataService,
+  type TemplateService,
+  type WorkspaceService,
+} from './workspaceAdminServices.js';
+
+export interface WorkspaceApp {
+  readonly workspace: WorkspaceService;
+  readonly plans: PlanService;
+  readonly members: MemberService;
+  readonly itinerary: ItineraryService;
+  readonly expenses: ExpenseService;
+  readonly drafts: DraftService;
+  readonly templates: TemplateService;
+  readonly ai: AiService;
+  readonly data: DataService;
+}
+
+export interface WorkspaceAppDeps {
+  readonly store: WorkspaceStore;
+  readonly clock: Clock;
+  readonly ids: IdGenerator;
+  readonly secrets: SecretStore;
+  readonly transport: AiTransport;
+  readonly backup: WorkspaceBackupPort;
+  readonly workspaceName?: string;
+  readonly ownerDisplayName?: string;
+  readonly defaultAi?: { protocol: AiProtocol; baseUrl: string; model: string; apiKey?: string };
+}
+
+/**
+ * 组合平台无关的业务核心。
+ * 同一套用例可被 App 本地模式（SQLite + 直连模型）与后续 Web/服务端适配层复用。
+ */
+export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
+  const plans = createPlanService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    ownerDisplayName: deps.ownerDisplayName ?? '我',
+  });
+  const members = createMemberService({ store: deps.store, clock: deps.clock, ids: deps.ids });
+  const itinerary = createItineraryService({ store: deps.store, clock: deps.clock, ids: deps.ids });
+  const expenses = createExpenseService({ store: deps.store, clock: deps.clock, ids: deps.ids });
+  const drafts = createDraftService({ store: deps.store, itinerary });
+  const templates = createTemplateService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    plans,
+    itinerary,
+  });
+  const ai = createAiService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    secrets: deps.secrets,
+    transport: deps.transport,
+    ...(deps.defaultAi ? { defaultAi: deps.defaultAi } : {}),
+  });
+  const workspace = createWorkspaceService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    ...(deps.workspaceName ? { workspaceName: deps.workspaceName } : {}),
+  });
+  const data = createDataService({ store: deps.store, clock: deps.clock, itinerary, backup: deps.backup });
+  return { workspace, plans, members, itinerary, expenses, drafts, templates, ai, data };
+}

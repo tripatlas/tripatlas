@@ -15,7 +15,16 @@ export interface AppRootProps {
   readonly onDiagnosticsLog?: (line: string) => void;
 }
 
-export function AppRoot({
+import { WorkspaceApp } from './local/WorkspaceApp.js';
+
+export function AppRoot(props: AppRootProps) {
+  if (props.services.app) {
+    return <WorkspaceApp services={props.services} title={props.title ?? 'TriAtlas'} />;
+  }
+  return <ProbeRoot {...props} />;
+}
+
+function ProbeRoot({
   services,
   title = 'TriAtlas 阶段 0 探针',
   autoRunDiagnostics = false,
