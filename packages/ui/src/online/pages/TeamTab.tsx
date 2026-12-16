@@ -394,7 +394,7 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
               <Button
                 size="small"
                 onClick={() => void handleCopy(newLinkUrl)}
-                sx={{ marginLeft: 8 }}
+                sx={{ marginLeft: '8px' }}
               >
                 复制
               </Button>
@@ -481,7 +481,7 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
                   size="small"
                   variant="outlined"
                   onClick={() => void handleCopyInvite(inviteResult.url)}
-                  sx={{ marginTop: 8 }}
+                  sx={{ marginTop: '8px' }}
                   data-testid="copy-invite-link"
                 >
                   复制链接

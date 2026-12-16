@@ -433,7 +433,7 @@ export function TemplatePage(): JSX.Element {
               </div>
 
               {selectedPlanId ? (
-                <Paper variant="outlined" sx={{ p: 2, marginTop: 14 }} data-testid="template-import-panel">
+                <Paper variant="outlined" sx={{ p: 2, mt: '14px' }} data-testid="template-import-panel">
                   <div style={{ fontWeight: 700, marginBottom: 8 }}>④ 导回行程</div>
                   {canImport ? (
                     <>
@@ -458,7 +458,7 @@ export function TemplatePage(): JSX.Element {
                 </Paper>
               ) : null}
 
-              <Paper variant="outlined" sx={{ p: 2, marginTop: 14 }} data-testid="template-usage-steps">
+              <Paper variant="outlined" sx={{ p: 2, mt: '14px' }} data-testid="template-usage-steps">
                 <div style={{ fontWeight: 700, marginBottom: 8 }}>使用步骤</div>
                 <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, lineHeight: 2 }}>
                   {TEMPLATE_USAGE_STEPS.map((step) => (

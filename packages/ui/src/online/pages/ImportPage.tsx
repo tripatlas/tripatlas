@@ -319,7 +319,7 @@ export function ImportPage(): JSX.Element {
       </div>
 
       {inbox && tier ? (
-        <Paper variant="outlined" sx={{ p: 2, marginTop: 14 }} data-testid="import-result">
+        <Paper variant="outlined" sx={{ p: 2, mt: '14px' }} data-testid="import-result">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <b
               style={{
