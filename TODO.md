@@ -32,12 +32,12 @@
 
 ## Android 本地端与发布
 
-- [ ] 在 API 37 模拟器与 API 34 真机上完成启动、迁移、读写、地图与 AI 实测；minSdk 保持 26，通过 Android Lint `NewApi` 与代码兼容约束维护最低版本兼容，不单独准备 API 26 模拟器做最低版本验收。
-- [ ] 完成设备级异常验收：低存储写入失败、升级失败提示与恢复、恢复替换过程中断、备份损坏、进程被杀后的数据保留。
-- [ ] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。已完成：新增 `TriAtlasHttp` 原生传输与 `createFallbackAiTransport`（fetch 失败后经原生插件直连，双通道失败合并提示），补移动端单测；待真机验证外部模型。
-- [ ] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。已完成：`PlatformAdapter.writeClipboardText` 端口与 `TriAtlasPlatform.copyText` 原生实现，本地 UI 复制优先走平台端口并回退 WebView，补单测；真机生命周期与剪贴板受限场景待实测。
+- [ ] 在 API 37 模拟器与 API 34 真机上完成启动、迁移、读写、地图与 AI 实测；minSdk 保持 26，通过 Android Lint `NewApi` 与代码兼容约束维护最低版本兼容，不单独准备 API 26 模拟器做最低版本验收。已完成 API 37 模拟器实测（启动与 SQLite v2 迁移、计划创建/强杀持久化、参考行程导入 v1、文字行程与 Leaflet OSM 33 地点地图、账单写入与结算、备份生成/复制/保存/损坏提示/整库恢复、断网降级与恢复、模板页、前后台切换）；API 34 真机与真实外部模型成功生成待补。
+- [ ] 完成设备级异常验收：低存储写入失败、升级失败提示与恢复、恢复替换过程中断、备份损坏、进程被杀后的数据保留。已完成 API 37 模拟器验证：强制停止重启后计划/行程版本/账单保留、损坏备份 JSON 提示且不影响现有数据；低存储、升级失败恢复与恢复替换中断待补。
+- [ ] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。已完成：新增 `TriAtlasHttp` 原生传输与 `createFallbackAiTransport`（fetch 失败后经原生插件直连，双通道失败合并提示），补移动端单测；API 37 模拟器已用不可达地址验证 fetch 失败后进入原生回退并合并双通道错误，真实外部模型成功响应待有效 Key 验证。
+- [ ] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。已完成：`PlatformAdapter.writeClipboardText` 端口与 `TriAtlasPlatform.copyText` 原生实现，本地 UI 复制优先走平台端口并回退 WebView，补单测；API 37 模拟器已验证后台/前台切换与备份 JSON 原生剪贴板复制（logcat 确认 `TriAtlasPlatform.copyText`，且关闭桥接日志后无密钥输出）；WebView 重建与剪贴板受限场景待实测。
 - [ ] 配置 Android release 签名（keystore 不入库）与可重复的发布构建流程，产出已签名 APK/AAB；发布前检查构建产物不包含模型密钥。已完成：`keystore.properties` 签名配置（实例模板入库、密钥文件忽略）、`android:release` 脚本与 `check-release-secrets.mjs`（扫描 Web 资源与 APK/AAB 条目并补单测）；实际签名产物需本机提供 keystore 后执行构建。
-- [ ] 将关键设备流程纳入可重复的自动化验收或持续集成（当前已把移动端 AI 传输回退、剪贴板适配、发布密钥扫描纳入工作区测试；真机启动/迁移/恢复/低存储等设备流程仍需连接模拟器或真机执行）。
+- [ ] 将关键设备流程纳入可重复的自动化验收或持续集成（当前已把移动端 AI 传输回退、剪贴板适配、发布密钥扫描纳入工作区测试，并新增 `apps/mobile/scripts/device-smoke.mjs` 与 `npm run device:smoke --workspace=@tripatlas/mobile`，通过 adb + WebView CDP 验证启动、本地模式、Capacitor 日志关闭、插件注册、主要 Tab 与备份快照生成，已在 API 37 模拟器通过 13 项检查；恢复/低存储等完整设备流程仍需连接模拟器或真机执行）。
 
 ## 合并 platform 后续提交（基线 86151f8）
 
