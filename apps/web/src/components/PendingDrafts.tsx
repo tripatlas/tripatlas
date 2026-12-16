@@ -1,91 +1,14 @@
-/**
- * 待审草稿提示条：让外部 AI / MCP 提交的草稿在行程页有明确入口。
- * 数据来自现有草稿列表接口，不新增独立状态。
- */
-import { Link } from 'react-router-dom';
-import Button from '@mui/material/Button';
-import { useAsyncData } from '../hooks/useAsyncData';
-import { listDrafts } from '../data/repository';
-import type { DraftSourceChannel, DraftSummary } from '../api/drafts';
-import { formatDateTime } from '../lib/date';
+/** 待审草稿提示条 Web 兼容包装：共享组件只通过注入的 OnlineServices 读取草稿。 */
+import { PendingDrafts as SharedPendingDrafts, type PendingDraftsProps } from '@tripatlas/ui/online';
+import { WebOnlineServices } from '../services/onlineServices';
 
-const SOURCE_LABELS: Readonly<Record<DraftSourceChannel, string>> = {
-  inbox_html: '导入 HTML',
-  inbox_json: '导入 JSON',
-  inbox_text: '导入文本',
-  ai_mcp: 'MCP 提交',
-  platform_ai: '平台 AI',
-  manual: '手动创建',
-};
+export type { PendingDraftsProps };
 
-export interface PendingDraftsProps {
-  planId: string;
-  /** 变化时重新读取（例如版本切换后）。 */
-  refreshKey?: string;
-}
-
-export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): JSX.Element | null {
-  const { data, loading, error, reload } = useAsyncData<DraftSummary[]>(
-    () => (typeof listDrafts === 'function' ? listDrafts(planId, 'pending') : Promise.resolve([])),
-    [planId, refreshKey],
-  );
-  if (loading && !data) return null;
-  if (error) {
-    return (
-      <div className="ta-small ta-muted" data-testid="pending-drafts-error" style={{ padding: '4px 10px' }}>
-        待审草稿读取失败：
-        <Button size="small" onClick={() => void reload()}>
-          重试
-        </Button>
-      </div>
-    );
-  }
-  const drafts = data ?? [];
-  if (drafts.length === 0) return null;
+/** 待审草稿提示条。 */
+export function PendingDrafts(props: PendingDraftsProps): JSX.Element | null {
   return (
-    <div
-      data-testid="pending-drafts"
-      style={{
-        margin: '6px 10px',
-        padding: '8px 10px',
-        border: '1px solid var(--line)',
-        borderRadius: 10,
-        background: 'var(--card)',
-        display: 'flex',
-        gap: 8,
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        fontSize: 12.5,
-      }}
-    >
-      <b style={{ color: 'var(--accent)' }}>待审草稿 {drafts.length} 份</b>
-      {drafts.slice(0, 4).map((draft) => (
-        <Link
-          key={draft.id}
-          to={`/plans/${planId}/drafts/${draft.id}`}
-          data-testid={`pending-draft-link-${draft.id}`}
-          style={{
-            display: 'inline-flex',
-            gap: 6,
-            alignItems: 'center',
-            padding: '3px 8px',
-            border: '1px solid var(--line)',
-            borderRadius: 999,
-            fontSize: 12,
-            textDecoration: 'none',
-            color: 'var(--ink)',
-          }}
-        >
-          {SOURCE_LABELS[draft.source_channel] ?? draft.source_channel}
-          <span className="ta-muted">
-            {draft.base_version_no === 0 ? '首版' : `基于 v${draft.base_version_no}`}
-          </span>
-          <span className="ta-muted">{formatDateTime(draft.created_at)}</span>
-        </Link>
-      ))}
-      <Button size="small" onClick={() => void reload()} data-testid="pending-drafts-refresh">
-        刷新
-      </Button>
-    </div>
+    <WebOnlineServices>
+      <SharedPendingDrafts {...props} />
+    </WebOnlineServices>
   );
 }

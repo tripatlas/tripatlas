@@ -41,6 +41,23 @@ export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
 export { PlanProfilePage } from './PlanProfilePage.js';
 export { ImportPage } from './pages/ImportPage.js';
+export { DraftReviewPage } from './pages/DraftReviewPage.js';
+export {
+  DraftReview,
+  draftSourceLabel,
+  type DraftCompareTarget,
+  type DraftReviewProps,
+} from './components/DraftReview.js';
+export {
+  DraftActionBar,
+  buildRejectReply,
+  rejectedPartsText,
+  type DraftActionBarProps,
+} from './components/DraftActionBar.js';
+export { DraftChangeList, type DraftChangeListProps } from './components/DraftChangeList.js';
+export { DraftPreview, type DraftPreviewProps } from './components/DraftPreview.js';
+export { SandboxPreview, type SandboxPreviewProps } from './components/SandboxPreview.js';
+export { PendingDrafts, type PendingDraftsProps } from './components/PendingDrafts.js';
 export {
   ImportPrecheckPanel,
   selectPrecheckIssues,

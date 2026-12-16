@@ -20,8 +20,9 @@ import type { TripData } from '@tripatlas/shared/types';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
-vi.mock('../src/lib/clipboard', () => ({
+vi.mock('../../../packages/ui/src/online/lib/clipboard', () => ({
   copyText: vi.fn(async () => true),
+  downloadText: vi.fn(),
 }));
 
 vi.mock('../src/data/repository', async (importOriginal) => {
