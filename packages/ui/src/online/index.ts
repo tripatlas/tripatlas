@@ -66,6 +66,11 @@ export {
 export type { ImportPrecheckPanelProps } from './components/ImportPrecheckPanel.js';
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
+export { AdminPage } from './pages/AdminPage.js';
+export { AdminAiSettings } from './components/AdminAiSettings.js';
+export { AdminMcpSettings } from './components/AdminMcpSettings.js';
+export { McpConnectionPanel, type McpConnectionPanelProps } from './components/McpConnectionPanel.js';
+export { McpPromptBlock, type McpPromptBlockProps } from './components/McpPromptBlock.js';
 export { InviteAcceptPage } from './InviteAcceptPage.js';
 export { McpAccessCard } from './components/McpAccessCard.js';
 export * from './components/AiConfigFields.js';
