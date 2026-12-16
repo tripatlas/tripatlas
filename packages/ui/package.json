@@ -8,6 +8,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./online": {
+      "types": "./src/online/index.ts",
+      "default": "./src/online/index.ts"
     }
   },
   "scripts": {
@@ -15,8 +19,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.0",
+    "@mui/material": "^5.16.7",
     "@tripatlas/core": "*",
-    "leaflet": "^1.9.4"
+    "leaflet": "^1.9.4",
+    "react-router-dom": "^6.28.0"
   },
   "peerDependencies": {
     "react": "^18.3.1",
