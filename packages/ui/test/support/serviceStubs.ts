@@ -89,5 +89,17 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       adminGetConfig: fn,
       adminSaveConfig: fn,
     },
+    storage: {
+      local: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+      session: {
+        getItem: () => null,
+        setItem: () => undefined,
+        removeItem: () => undefined,
+      },
+    },
   };
 }

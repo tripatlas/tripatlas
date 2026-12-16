@@ -67,6 +67,10 @@ export type { ImportPrecheckPanelProps } from './components/ImportPrecheckPanel.
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
 export { AdminPage } from './pages/AdminPage.js';
+export { TemplatePage } from './pages/TemplatePage.js';
+export { PlatformAiGeneratePanel, type PlatformAiGeneratePanelProps } from './components/PlatformAiGeneratePanel.js';
+export * from './lib/promptTemplate.js';
+export * from './lib/emptyTrip.js';
 export { TeamTab, type TeamTabProps } from './pages/TeamTab.js';
 export { VersionSwitcher, type VersionSwitcherProps } from './components/VersionSwitcher.js';
 export { SettlementPanel, type SettlementPanelProps } from './components/SettlementPanel.js';
@@ -99,6 +103,7 @@ export {
   type OnlineCreateShareLinkOptions,
   type OnlineCreatedPlan,
   type OnlineItineraryBundle,
+  type OnlineKeyValueStorage,
   type OnlineMember,
   type OnlinePlanDetail,
   type OnlinePlanForm,

@@ -9,14 +9,14 @@
   - [x] `ImportPage`
   - [x] `DraftReviewPage`
   - [ ] `PlanDetailPage`、`ExpenseTab`、`ItineraryTab`
-  - [ ] `TemplatePage`
+  - [x] `TemplatePage`
   - [x] `TeamTab`
   - [x] `AdminPage`
 - [ ] 迁移这些页面依赖的组件与 hooks，并让 `apps/web` 保留薄包装或按需调整测试（已完成 `TripSurface`、`MapView`、`SketchMap`、`tripRender`、`mapAdapter`）：
   - [ ] `useTripShell`、`useLiveRecord`、`useItineraryEditing`（已完成 `usePermissions`）
   - [ ] `RecordOverlay`（已完成 `TripSurface`、`MapView`、`VersionSwitcher`、`SettlementPanel`）
   - [ ] `ExpenseForm`、`ReceiptDialog`、`ImportPrecheckPanel`
-  - [ ] `AiDrawer`、`PlatformAiGeneratePanel`（已完成 `PendingDrafts`、`DraftActionBar`、`DraftReview`、`DraftChangeList`、`DraftPreview`、`SandboxPreview`、`McpConnectionPanel`、`McpPromptBlock`）
+  - [ ] `AiDrawer`（已完成 `PlatformAiGeneratePanel`、`PendingDrafts`、`DraftActionBar`、`DraftReview`、`DraftChangeList`、`DraftPreview`、`SandboxPreview`、`McpConnectionPanel`、`McpPromptBlock`）
   - [x] `AdminAiSettings`、`AdminMcpSettings`
 - [ ] 扩展 `OnlineServices` 与 `AuthPort` 覆盖剩余领域：成员管理（邀请/改角色/移除）、行程版本与草稿工作流、账单与收据、结算、模板、公开分享、平台管理、平台 AI 生成/任务/配额、MCP 管理、管理端 AI 与 MCP 配置。
 - [ ] 实现真正连接 `packages/core` 契约的在线 HTTP 适配器，替换当前 `apps/web/src/services/onlineServices.tsx` 对旧 `data/repository`/`api` 的委托；统一错误映射、鉴权头、会话恢复与请求取消。

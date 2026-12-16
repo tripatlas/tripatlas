@@ -78,6 +78,8 @@ export interface OnlinePlanSummary {
   date_from?: string;
   date_to?: string;
   travelers: number;
+  budget_min?: number;
+  budget_max?: number;
   my_role: 'owner' | 'admin' | 'participant';
   latest_version_no: number;
   expense_total_cents: number;
@@ -174,6 +176,13 @@ export interface OnlineSaveItineraryVersionInput {
   source: ItineraryVersionDetail['source'];
   importLevel?: 'L0' | 'L1' | 'L2';
   note?: string;
+}
+
+/** 宿主键值存储端口（页面不直接访问浏览器存储）。 */
+export interface OnlineKeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
 }
 
 /** 跨边界错误：宿主把 HTTP 客户端错误规整成状态码 + 业务码 + 消息。 */
@@ -286,6 +295,10 @@ export interface OnlineServices {
     revokeMcpToken(): Promise<McpAccessView>;
     adminGetConfig(): Promise<McpConfigView>;
     adminSaveConfig(input: McpConfigInput): Promise<McpConfigView>;
+  };
+  storage: {
+    local: OnlineKeyValueStorage;
+    session: OnlineKeyValueStorage;
   };
 }
 

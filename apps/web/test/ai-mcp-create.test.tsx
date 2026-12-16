@@ -70,7 +70,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../src/hooks/usePermissions', () => ({
+vi.mock('../../../packages/ui/src/online/hooks/usePermissions', () => ({
   usePermissions: () => ({
     role: mocks.canWrite ? 'owner' : 'viewer',
     isMember: true,

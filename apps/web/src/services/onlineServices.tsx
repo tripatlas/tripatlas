@@ -140,6 +140,18 @@ export const webOnlineServices: OnlineServices = {
     adminGetConfig: () => guarded(() => repository.adminGetMcpConfig()),
     adminSaveConfig: (input) => guarded(() => repository.adminSaveMcpConfig(input)),
   },
+  storage: {
+    local: {
+      getItem: (key) => window.localStorage.getItem(key),
+      setItem: (key, value) => window.localStorage.setItem(key, value),
+      removeItem: (key) => window.localStorage.removeItem(key),
+    },
+    session: {
+      getItem: (key) => window.sessionStorage.getItem(key),
+      setItem: (key, value) => window.sessionStorage.setItem(key, value),
+      removeItem: (key) => window.sessionStorage.removeItem(key),
+    },
+  },
 };
 
 /** 为子树注入 Web 在线服务。 */
