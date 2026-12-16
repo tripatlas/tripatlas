@@ -1,5 +1,6 @@
 import {
   AI_PROTOCOLS,
+  buildTripDataGuide,
   parseGenerationOutput,
   type AiProtocol,
   type PlatformPromptPlan,
@@ -97,8 +98,8 @@ function compactPlanSummary(plan: PlatformPromptPlan): string {
 }
 
 /**
- * 本地直连模型的精简提示词。
- * 相比平台版长指南，显著减少推理模型的思考 token 消耗，输出仍由共享 parseGenerationOutput 严格校验。
+ * 本地直连模型提示词：携带计划摘要并复用共享 TripData 写作规范，
+ * 输出由共享 parseGenerationOutput 严格校验。
  */
 function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements: string): string {
   const parts = [
@@ -106,15 +107,13 @@ function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements:
     compactPlanSummary(plan),
   ];
   if (extraRequirements.trim()) parts.push(`补充要求：${extraRequirements.trim()}`);
+  parts.push('【TripData 写作规范】');
+  parts.push(buildTripDataGuide());
   parts.push(
-    `TripData 字段：contract_version="2.0"、renderer_version="1.3"、title、subtitle、` +
-      `meta{travelers,origin,destinations,date_from,date_to,days,nights}、` +
-      `overview{kpis:[],route:[],decisions:[]}、stays:[{city,nights}]、reminders:[{category,title,content}]、` +
-      `days[${plan.days}]{day_no(1..${plan.days}),date,title,place_keys,slots{morning,afternoon,evening}}、` +
-      `places[]{key,name,type:"spot"|"hotel"|"food"|"city"}、place_infos:{}、ratings:{}、meals:{}、segments:[]、transit_details:{}、` +
-      `budget_items[]{id,day_no,category:"城际交通"|"住宿"|"当地交通"|"门票"|"餐饮",item,low,high}。` +
-      `要求：days 必须恰好 ${plan.days} 项且每个时段非空；place_keys 只能引用 places 中已有的 key；` +
-      `预算为人民币元；内容精简实用，每天每个时段一句话即可，places 总数不超过 8 个，budget_items 不超过 5 条。`,
+    `【硬性要求】days 必须恰好 ${plan.days} 项（day_no 从 1 到 ${plan.days} 连续且不重复），每天 title 与 morning/afternoon/evening 三段都非空；` +
+      `place_keys 只能引用 places 中已有的 key；所有顶层字段齐全且只使用规范中列出的字段；` +
+      `reminders[].category 只能取规范列出的值；budget_items 每项必须有唯一 id 和指向当天真实节点的 node_key（如 day_no 对应 d{day_no}-meal-lunch、d{day_no}-spot-{place_key}），没有预算项时输出空数组 []；` +
+      '不输出账单、成员或结算字段。只输出一个合法 JSON 对象 {"trip": {...}}，不要 Markdown 或解释。',
   );
   return parts.join('\n');
 }
@@ -133,7 +132,9 @@ function buildLocalEditPrompt(
     `当前行程 JSON：${JSON.stringify(currentTrip)}`,
     `修改要求：${requirement}`,
     `要求：以当前行程为基准返回完整 TripData，保持 days 恰好 ${plan.days} 天；保留未要求修改的内容与地点 key；` +
-      `新地点/交通变化必须同步更新 places 等引用；只包含行程字段，不包含账单或成员字段；内容精简。`,
+      `新地点/交通变化必须同步更新 places 等引用；每个预算项保留或分配唯一 id，并保留指向当天真实节点的 node_key；只包含行程字段，不包含账单或成员字段；内容精简。`,
+    '【TripData 写作规范】',
+    buildTripDataGuide(),
   ].join('\n');
 }
 

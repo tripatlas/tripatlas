@@ -296,6 +296,9 @@ describe('local workspace app', () => {
     const again = await app.ai.generate(plan.id, { clientMutationId: 'm-1' });
     expect(again.job.id).toBe(result.job.id);
     expect(requests.length).toBe(2);
+    const generationBody = requests[1]?.body ?? '';
+    expect(generationBody).toContain('node_key');
+    expect(generationBody).toContain('1.5');
 
     const version = await app.drafts.adopt(result.draft!.id);
     expect(version.source).toBe('ai');
