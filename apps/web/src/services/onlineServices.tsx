@@ -1,0 +1,47 @@
+/**
+ * Web 宿主在线服务适配：把共享 UI 的 `OnlineServices` 端口接到现有 repository。
+ * 后续接入 `@tripatlas/core` HTTP 适配器时只需替换这里的实现，页面无需改动。
+ */
+import type { ReactNode } from 'react';
+import {
+  OnlineApiError,
+  OnlineServicesProvider,
+  type OnlinePlanForm,
+  type OnlineServices,
+} from '@tripatlas/ui/online';
+import { ApiError } from '../api/client';
+import * as repository from '../data/repository';
+import type { PlanForm } from '../data/types';
+
+function mapError(cause: unknown): unknown {
+  if (cause instanceof ApiError) return new OnlineApiError(cause.status, cause.message, cause.code);
+  return cause;
+}
+
+async function guarded<T>(action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (cause) {
+    throw mapError(cause);
+  }
+}
+
+/** Web 端在线服务实现（方法调用时再访问 repository，保持测试 vi.mock 生效）。 */
+export const webOnlineServices: OnlineServices = {
+  plans: {
+    createPlan: async (form: OnlinePlanForm) =>
+      guarded(async () => {
+        const created = await repository.createPlan(form as unknown as PlanForm);
+        return { id: created.id };
+      }),
+  },
+  members: {
+    acceptInvitation: (token: string) =>
+      guarded(() => repository.acceptInvitation(token)),
+  },
+};
+
+/** 为子树注入 Web 在线服务。 */
+export function WebOnlineServices({ children }: { children: ReactNode }): JSX.Element {
+  return <OnlineServicesProvider services={webOnlineServices}>{children}</OnlineServicesProvider>;
+}

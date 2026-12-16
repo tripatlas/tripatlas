@@ -1,0 +1,83 @@
+/**
+ * 在线模式应用服务上下文（由宿主注入实现）。
+ * ---------------------------------------------------------------
+ * 页面/组件只通过 `useOnlineServices()` 调用用例，不直接 import HTTP 客户端、
+ * 不拼接 URL、不读取鉴权令牌；Web 宿主把端口接到现有 repository/api，
+ * 后续可逐步替换为接入 `@tripatlas/core` 的 HTTP 适配器。
+ */
+
+import { createContext, useContext, type ReactNode } from 'react';
+
+/** 在线创建计划所需的最小表单（与 Web PlanForm 结构兼容）。 */
+export interface OnlinePlanForm {
+  title: string;
+  origin: string;
+  destinations: string[];
+  date_from?: string;
+  date_to?: string;
+  travelers: number;
+  budget_min?: number;
+  budget_max?: number;
+  preferences: unknown;
+  accommodation_standard?: string;
+  member_roles?: string[];
+  notes?: string;
+}
+
+/** 计划摘要（创建后仅需 id 用于跳转）。 */
+export interface OnlineCreatedPlan {
+  id: string;
+}
+
+/** 计划内成员（邀请接受后返回）。 */
+export interface OnlineMember {
+  id: string;
+  plan_id: string;
+  display_name: string;
+  role: string;
+}
+
+/** 跨边界错误：宿主把 HTTP 客户端错误规整成状态码 + 业务码 + 消息。 */
+export class OnlineApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'OnlineApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** 在线应用服务端口（按域分组，后续页面迁移按需扩展）。 */
+export interface OnlineServices {
+  plans: {
+    createPlan(form: OnlinePlanForm): Promise<OnlineCreatedPlan>;
+  };
+  members: {
+    acceptInvitation(token: string): Promise<OnlineMember>;
+  };
+}
+
+const OnlineServicesContext = createContext<OnlineServices | null>(null);
+
+/** 注入在线应用服务。 */
+export function OnlineServicesProvider({
+  services,
+  children,
+}: {
+  services: OnlineServices;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <OnlineServicesContext.Provider value={services}>{children}</OnlineServicesContext.Provider>
+  );
+}
+
+/** 获取在线应用服务；未注入时抛出明确错误。 */
+export function useOnlineServices(): OnlineServices {
+  const services = useContext(OnlineServicesContext);
+  if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
+  return services;
+}
