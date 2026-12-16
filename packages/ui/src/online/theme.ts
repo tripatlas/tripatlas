@@ -8,6 +8,7 @@
  */
 
 import { createTheme, type Theme } from '@mui/material/styles';
+import type {} from '@mui/x-date-pickers/themeAugmentation';
 import { BASE_TOKENS, tokensToCss } from '@tripatlas/shared/styles';
 
 /**
@@ -144,6 +145,64 @@ export const appTheme: Theme = createTheme({
     },
     MuiSnackbar: {
       defaultProps: { anchorOrigin: { vertical: 'bottom', horizontal: 'center' } },
+    },
+    MuiPickersPopper: {
+      styleOverrides: {
+        paper: {
+          marginTop: 6,
+          border: `1px solid ${token('--line')}`,
+          borderRadius: tokenRadius('--radius-lg'),
+          backgroundColor: token('--card'),
+          boxShadow: token('--shadow-lg'),
+          overflow: 'hidden',
+        },
+      },
+    },
+    MuiDateCalendar: {
+      styleOverrides: {
+        root: {
+          color: token('--ink'),
+        },
+      },
+    },
+    MuiPickersCalendarHeader: {
+      styleOverrides: {
+        root: { padding: '8px 8px 2px', marginBottom: 2 },
+        label: {
+          fontSize: 14,
+          fontWeight: 700,
+          color: token('--ink'),
+          letterSpacing: '-0.01em',
+        },
+      },
+    },
+    MuiPickersDay: {
+      styleOverrides: {
+        root: {
+          borderRadius: 10,
+          fontSize: 13,
+          fontWeight: 500,
+          color: token('--body-ink'),
+          '&:hover': { backgroundColor: token('--soft') },
+          '&.MuiPickersDay-today:not(.Mui-selected)': {
+            borderColor: token('--accent-line'),
+            color: token('--accent'),
+            fontWeight: 700,
+            backgroundColor: 'transparent',
+          },
+          '&.Mui-selected': {
+            color: token('--card'),
+            backgroundColor: token('--accent'),
+            fontWeight: 700,
+            '&:hover': { backgroundColor: token('--accent') },
+            '&:focus': { backgroundColor: token('--accent') },
+          },
+          '&.Mui-disabled': {
+            color: token('--muted'),
+            opacity: 0.5,
+          },
+        },
+      },
     },
   },
 });

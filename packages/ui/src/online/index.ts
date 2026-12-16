@@ -79,6 +79,7 @@ export { PlatformAiGeneratePanel, type PlatformAiGeneratePanelProps } from './co
 export * from './lib/promptTemplate.js';
 export * from './lib/emptyTrip.js';
 export { ExpenseForm, type ExpenseFormProps } from './components/ExpenseForm.js';
+export { PlatformDatePicker, type PlatformDatePickerProps } from './components/PlatformDatePicker.js';
 export { ReceiptDialog, type ReceiptDialogProps } from './components/ReceiptDialog.js';
 export { PlaceDetailPanel, type PlaceDetailPanelProps } from './components/PlaceDetailPanel.js';
 export * from './lib/expenseShares.js';

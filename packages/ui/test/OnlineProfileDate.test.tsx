@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+/**
+ * 补充计划资料页：日期字段走平台日历控件，选择结果按 `YYYY-MM-DD` 保存。
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import dayjs from 'dayjs';
+import {
+  OnlineServicesProvider,
+  PlanProfilePage,
+  type OnlinePlanDetail,
+  type OnlineServices,
+} from '../src/online/index.js';
+import { createStubServices } from './support/serviceStubs.js';
+
+afterEach(cleanup);
+
+const basePlan: OnlinePlanDetail = {
+  id: 'plan-1',
+  title: '十二月出行',
+  origin: '杭州',
+  destinations: ['婺源'],
+  travelers: 2,
+  preferences: [],
+  accommodation_standard: '',
+  member_roles: [],
+  notes: '',
+};
+
+function makeServices(plan: OnlinePlanDetail): {
+  services: OnlineServices;
+  getPlan: ReturnType<typeof vi.fn>;
+  updatePlan: ReturnType<typeof vi.fn>;
+} {
+  const fail = vi.fn(async (): Promise<never> => {
+    throw new Error('not mocked');
+  });
+  const base = createStubServices(fail);
+  const getPlan = vi.fn(async () => plan);
+  const updatePlan = vi.fn(async () => undefined);
+  return {
+    services: {
+      ...base,
+      plans: {
+        ...base.plans,
+        getPlan,
+        updatePlan,
+      },
+    },
+    getPlan,
+    updatePlan,
+  };
+}
+
+/** 渲染资料页并等待表单出现。 */
+async function renderProfile(plan: OnlinePlanDetail) {
+  const state = makeServices(plan);
+  render(
+    <OnlineServicesProvider services={state.services}>
+      <MemoryRouter initialEntries={['/plans/plan-1/profile']}>
+        <Routes>
+          <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
+        </Routes>
+      </MemoryRouter>
+    </OnlineServicesProvider>,
+  );
+  await screen.findByTestId('profile-title');
+  return state;
+}
+
+describe('PlanProfilePage · 日期控件', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('通过日历选择出发 / 返回日期并保存为 YYYY-MM-DD', async () => {
+    const state = await renderProfile(basePlan);
+    const month = dayjs().format('YYYY-MM');
+
+    const buttons = screen.getAllByRole('button', { name: /选择日期/ });
+    fireEvent.click(buttons[0]!);
+    fireEvent.click(screen.getByRole('gridcell', { name: '15' }));
+    expect((screen.getByTestId('profile-date-from') as HTMLInputElement).value).toBe(
+      `${dayjs().format('YYYY年MM月')}15日`,
+    );
+
+    // 返回日期不早于出发日期：15 日之前的日期不可选。
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getAllByRole('button', { name: /选择日期/ })[1]!);
+    expect((screen.getByRole('gridcell', { name: '14' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('gridcell', { name: '20' }));
+    expect((screen.getByTestId('profile-date-to') as HTMLInputElement).value).toBe(
+      `${dayjs().format('YYYY年MM月')}20日`,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '仅保存' }));
+    await waitFor(() => expect(state.updatePlan).toHaveBeenCalled());
+    expect(state.updatePlan).toHaveBeenCalledWith(
+      'plan-1',
+      expect.objectContaining({ date_from: `${month}-15`, date_to: `${month}-20` }),
+    );
+  });
+
+  it('返回日期早于出发日期时保存仍给出校验提示', async () => {
+    const state = await renderProfile({
+      ...basePlan,
+      date_from: '2026-12-16',
+      date_to: '2026-12-10',
+    });
+    expect((screen.getByTestId('profile-date-from') as HTMLInputElement).value).toBe(
+      '2026年12月16日',
+    );
+    expect((screen.getByTestId('profile-date-to') as HTMLInputElement).value).toBe(
+      '2026年12月10日',
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '仅保存' }));
+    expect(await screen.findByText('返回日期不能早于出发日期')).toBeTruthy();
+    expect(state.updatePlan).not.toHaveBeenCalled();
+  });
+});

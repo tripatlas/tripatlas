@@ -16,6 +16,7 @@ import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
+import PlatformDatePicker from './components/PlatformDatePicker.js';
 import { useAsyncData } from './hooks/useAsyncData.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanForm } from './services.js';
 
@@ -229,21 +230,18 @@ export function PlanProfilePage(): JSX.Element {
           />
 
           <div className="ta-pair">
-            <TextField
+            <PlatformDatePicker
               label="出发日期"
-              type="date"
               value={form.date_from}
-              onChange={(event) => patch({ date_from: event.target.value })}
-              InputLabelProps={{ shrink: true }}
-              inputProps={{ 'data-testid': 'profile-date-from' }}
+              onChange={(next) => patch({ date_from: next })}
+              testId="profile-date-from"
             />
-            <TextField
+            <PlatformDatePicker
               label="返回日期"
-              type="date"
               value={form.date_to}
-              onChange={(event) => patch({ date_to: event.target.value })}
-              InputLabelProps={{ shrink: true }}
-              inputProps={{ 'data-testid': 'profile-date-to' }}
+              onChange={(next) => patch({ date_to: next })}
+              min={form.date_from || undefined}
+              testId="profile-date-to"
             />
           </div>
 

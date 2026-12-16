@@ -30,6 +30,7 @@ import type {
   UnitBasis,
 } from '@tripatlas/shared/types';
 import { computeTotal, yuanToCents } from '@tripatlas/shared/money';
+import PlatformDatePicker from './PlatformDatePicker.js';
 import { computeShares, sharesToRecord } from '../lib/expenseShares.js';
 import { money } from '../lib/format.js';
 import { todayIso } from '../lib/date.js';
@@ -186,7 +187,7 @@ export function ExpenseForm({
   /** 提交。 */
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (!payerId) return;
+    if (!payerId || !occurredOn) return;
     const effectiveParticipants =
       splitMode === 'exclude_all'
         ? participantIds.filter((id) => !excluded.includes(id))
@@ -218,21 +219,18 @@ export function ExpenseForm({
   return (
     <form onSubmit={handleSubmit} data-testid="expense-form">
       <div className="ta-grid-auto">
-        <TextField
+        <PlatformDatePicker
           label="日期"
-          type="date"
           value={occurredOn}
-          onChange={(event) => setOccurredOn(event.target.value)}
+          onChange={setOccurredOn}
+          min={dateMin}
+          max={dateMax}
           required
-          inputProps={{
-            ...(dateMin !== undefined ? { min: dateMin } : {}),
-            ...(dateMax !== undefined ? { max: dateMax } : {}),
-            'data-testid': 'expense-date',
-          }}
           error={dateOutOfRange}
           helperText={
             dateOutOfRange ? '不在本次行程日期内，将计入「其他日期记账」' : undefined
           }
+          testId="expense-date"
         />
         <TextField
           label="类别"

@@ -1,8 +1,8 @@
 /**
- * 账单表单：执行计划内手动记账时日期默认落在行程日，日期范围提示与类别↔预算联动。
+ * 账单表单：执行计划内手动记账时日期默认落在行程日，日期范围限制与提示。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { BudgetItem, Member } from '@tripatlas/shared/types';
 import { ExpenseForm } from '../src/components/ExpenseForm';
 
@@ -24,8 +24,13 @@ const budgetItems = [
   { id: 'b2', day_no: 1, category: '门票', item: '公园门票', low: 40, high: 40 },
 ] as BudgetItem[];
 
+/** 打开账单日期日历。 */
+function openCalendar(): void {
+  fireEvent.click(screen.getByRole('button', { name: /选择日期/ }));
+}
+
 describe('ExpenseForm · 日期默认落在行程日', () => {
-  it('传入 defaultDate / dayDates 时默认值取行程日，并带 min/max', () => {
+  it('传入 defaultDate / dayDates 时默认值取行程日，日历限制在行程日期内', () => {
     const { unmount } = render(
       <ExpenseForm
         members={members}
@@ -36,10 +41,14 @@ describe('ExpenseForm · 日期默认落在行程日', () => {
       />,
     );
     const input = screen.getByTestId('expense-date') as HTMLInputElement;
-    expect(input.value).toBe('2027-02-05');
-    expect(input.getAttribute('min')).toBe('2027-02-05');
-    expect(input.getAttribute('max')).toBe('2027-02-06');
+    expect(input.value).toBe('2027年02月05日');
     expect(screen.queryByText('不在本次行程日期内，将计入「其他日期记账」')).toBeNull();
+
+    openCalendar();
+    expect((screen.getByRole('gridcell', { name: '4' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('gridcell', { name: '5' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('gridcell', { name: '6' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('gridcell', { name: '7' }) as HTMLButtonElement).disabled).toBe(true);
     unmount();
   });
 
@@ -67,8 +76,7 @@ describe('ExpenseForm · 日期默认落在行程日', () => {
       />,
     );
     const input = screen.getByTestId('expense-date') as HTMLInputElement;
-    expect(input.value).toBe('2027-03-01');
+    expect(input.value).toBe('2027年03月01日');
     expect(screen.getByText('不在本次行程日期内，将计入「其他日期记账」')).toBeTruthy();
   });
-
 });
