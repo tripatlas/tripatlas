@@ -38,6 +38,7 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       deleteExpense: fn,
       restoreExpense: fn,
       uploadReceipt: fn,
+      downloadReceipt: fn,
     },
     drafts: {
       listDrafts: fn,

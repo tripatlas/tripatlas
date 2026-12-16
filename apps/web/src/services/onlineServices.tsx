@@ -12,6 +12,7 @@ import {
 import { ApiError, setSharePassword } from '../api/client';
 import { getAiChannels, getAiTxt } from '../api/ai';
 import { draftsApi } from '../api/drafts';
+import { expenseApi } from '../api/expenses';
 import * as repository from '../data/repository';
 import type { PlanForm } from '../data/types';
 
@@ -81,6 +82,7 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => repository.restoreExpense(planId, expenseId)),
     uploadReceipt: (planId, expenseId, files) =>
       guarded(() => repository.uploadReceipt(planId, expenseId, files)),
+    downloadReceipt: (receiptId) => guarded(() => expenseApi.downloadReceipt(receiptId)),
   },
   drafts: {
     listDrafts: (planId, status) => guarded(() => repository.listDrafts(planId, status)),
