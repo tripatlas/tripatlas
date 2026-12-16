@@ -13,8 +13,8 @@
   - [x] `TeamTab`
   - [x] `AdminPage`
 - [ ] 迁移这些页面依赖的组件与 hooks，并让 `apps/web` 保留薄包装或按需调整测试（已完成 `TripSurface`、`MapView`、`SketchMap`、`tripRender`、`mapAdapter`）：
-  - [ ] `useTripShell`、`useLiveRecord`、`useItineraryEditing`（已完成 `usePermissions`）
-  - [ ] `RecordOverlay`（已完成 `TripSurface`、`MapView`、`VersionSwitcher`、`SettlementPanel`）
+  - [x] `useTripShell`、`useLiveRecord`、`useItineraryEditing`、`usePermissions`
+  - [x] `RecordOverlay`、`TripSurface`、`MapView`、`VersionSwitcher`、`SettlementPanel`
   - [ ] `ExpenseForm`、`ReceiptDialog`、`ImportPrecheckPanel`
   - [ ] `AiDrawer`（已完成 `PlatformAiGeneratePanel`、`PendingDrafts`、`DraftActionBar`、`DraftReview`、`DraftChangeList`、`DraftPreview`、`SandboxPreview`、`McpConnectionPanel`、`McpPromptBlock`）
   - [x] `AdminAiSettings`、`AdminMcpSettings`

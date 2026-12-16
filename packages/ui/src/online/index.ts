@@ -79,6 +79,18 @@ export * from './lib/expenseActuals.js';
 export * from './lib/inlineEdit.js';
 export * from './lib/placeEditFields.js';
 export * from './lib/taskPackage.js';
+export * from './hooks/useTripShell.js';
+export * from './hooks/useItineraryEditing.js';
+export * from './hooks/useLiveRecord.js';
+export {
+  RecordOverlay,
+  RECORD_BUTTON_TESTID,
+  RECORD_DAY_BUTTON_TESTID,
+  RECORD_DAY_SPEND_TESTID,
+  RECORD_PANEL_TESTID,
+  RECORD_SPEND_TESTID,
+  type RecordOverlayProps,
+} from './components/RecordOverlay.js';
 export { TeamTab, type TeamTabProps } from './pages/TeamTab.js';
 export { VersionSwitcher, type VersionSwitcherProps } from './components/VersionSwitcher.js';
 export { SettlementPanel, type SettlementPanelProps } from './components/SettlementPanel.js';
