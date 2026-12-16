@@ -1,3 +1,4 @@
+import { Network } from '@capacitor/network';
 import { registerPlugin } from '@capacitor/core';
 import { MAX_ATTACHMENT_BYTES, type PlatformAdapter } from '@tripatlas/core';
 
@@ -25,7 +26,25 @@ const PlatformNative = registerPlugin<PlatformPlugin>('TriAtlasPlatform');
 export function createMobilePlatformAdapter(): PlatformAdapter {
   return {
     async isOnline(): Promise<boolean> {
-      return navigator.onLine !== false;
+      try {
+        const status = await Network.getStatus();
+        return status.connected;
+      } catch {
+        return navigator.onLine !== false;
+      }
+    },
+    subscribeOnline(listener): () => void {
+      const handle = Network.addListener('networkStatusChange', (status) => {
+        listener(status.connected);
+      });
+      let active = true;
+      void handle.then((listenerHandle) => {
+        if (!active) void listenerHandle.remove();
+      });
+      return () => {
+        active = false;
+        void handle.then((listenerHandle) => listenerHandle.remove());
+      };
     },
     async saveTextFile(input): Promise<{ uri: string }> {
       const result = await PlatformNative.saveTextFile(input);

@@ -7,6 +7,8 @@ export interface PlatformFile {
 /** 宿主能力端口：由 Web / Android 各自实现，UI 与用例只通过它调用平台能力。 */
 export interface PlatformAdapter {
   isOnline(): Promise<boolean>;
+  /** 可选：订阅系统网络状态变化，返回取消订阅函数（Android 走原生 Network 插件）。 */
+  subscribeOnline?(listener: (online: boolean) => void): () => void;
   saveTextFile(input: { name: string; mimeType: string; content: string }): Promise<{ uri: string }>;
   shareText(input: { title: string; text: string }): Promise<void>;
   /** 通过系统文件选择器选择单个文件；用户取消返回 null。 */

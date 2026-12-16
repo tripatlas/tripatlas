@@ -71,6 +71,24 @@ function createFakeApp(): WorkspaceAppService {
 
 describe('WorkspaceApp (local mode)', () => {
   it('renders local workspace plans without collaboration/admin entries and opens plan detail', async () => {
+    let online = true;
+    const onlineListeners: Array<(value: boolean) => void> = [];
+    const platform = {
+      async isOnline() {
+        return online;
+      },
+      subscribeOnline(listener: (value: boolean) => void) {
+        onlineListeners.push(listener);
+        return () => {
+          const index = onlineListeners.indexOf(listener);
+          if (index >= 0) onlineListeners.splice(index, 1);
+        };
+      },
+      async saveTextFile() {
+        return { uri: '' };
+      },
+      async shareText() {},
+    };
     const services: AppServices = {
       capabilities: createCapabilityProfile('local'),
       probe: {
@@ -79,6 +97,7 @@ describe('WorkspaceApp (local mode)', () => {
         async count() { return 0; },
       },
       app: createFakeApp(),
+      platform,
     };
     render(<AppRoot services={services} title="TriAtlas" />);
 
@@ -90,10 +109,12 @@ describe('WorkspaceApp (local mode)', () => {
     await waitFor(() => expect(screen.getByText('还没有行程版本。')).toBeTruthy());
     expect(screen.queryByRole('button', { name: /邀请成员|创建分享链接|平台管理|公开分享/ })).toBeNull();
 
-    fireEvent(window, new Event('offline'));
+    online = false;
+    for (const listener of onlineListeners) listener(false);
     await waitFor(() => expect(screen.getByText(/当前已离线/)).toBeTruthy());
     expect(screen.getByText('离线中 · 本地功能可用')).toBeTruthy();
-    fireEvent(window, new Event('online'));
+    online = true;
+    for (const listener of onlineListeners) listener(true);
     await waitFor(() => expect(screen.queryByText(/当前已离线/)).toBeNull());
     expect(screen.getByText('网络可用')).toBeTruthy();
 

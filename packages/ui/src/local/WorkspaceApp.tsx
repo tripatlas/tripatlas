@@ -49,18 +49,23 @@ function WorkspaceShell({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [online, setOnline] = useState<boolean>(() => navigator.onLine !== false);
+  const [online, setOnline] = useState(true);
 
+  // 网络状态由平台适配器提供（浏览器 navigator 事件 / Android 原生 Network 插件），UI 不直接访问平台 API。
   useEffect(() => {
-    const handleOnline = () => setOnline(true);
-    const handleOffline = () => setOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+    let active = true;
+    const update = (value: boolean) => {
+      if (active) setOnline(value);
     };
-  }, []);
+    const platform = services.platform;
+    if (!platform) return;
+    platform.isOnline().then(update).catch(() => {});
+    const unsubscribe = platform.subscribeOnline?.(update);
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [services]);
 
   const reloadPlans = useCallback(async () => {
     try {
