@@ -32,12 +32,12 @@
 
 ## Android 本地端与发布
 
-- [ ] 在 API 37 模拟器上完成启动、迁移、读写、地图与 AI 实测；minSdk 保持 26，通过 Android Lint `NewApi` 与代码兼容约束维护最低版本兼容，不单独准备 API 26 模拟器做最低版本验收。已完成 API 37 模拟器实测（启动与 SQLite v2 迁移、计划创建/杀进程持久化、参考行程导入 v1、文字行程与 Leaflet OSM 33 地点地图、账单写入与结算、备份生成/复制/保存/损坏提示/整库恢复、断网降级与恢复、模板页、前后台切换）；真实外部模型成功生成待补。
-- [ ] 完成设备级异常验收：低存储写入失败、升级失败提示与恢复、恢复替换过程中断、备份损坏、进程被杀后的数据保留。已完成 API 37 模拟器验证：强制停止重启后计划/行程版本/账单保留、损坏备份 JSON 提示且不影响现有数据；低存储、升级失败恢复与恢复替换中断待补。
-- [ ] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。已完成：新增 `TriAtlasHttp` 原生传输与 `createFallbackAiTransport`（fetch 失败后经原生插件直连，双通道失败合并提示），补移动端单测；API 37 模拟器已用不可达地址验证 fetch 失败后进入原生回退并合并双通道错误，真实外部模型成功响应待有效 Key 验证。
-- [ ] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。已完成：`PlatformAdapter.writeClipboardText` 端口与 `TriAtlasPlatform.copyText` 原生实现，本地 UI 复制优先走平台端口并回退 WebView，补单测；API 37 模拟器已验证后台/前台切换与备份 JSON 原生剪贴板复制（logcat 确认 `TriAtlasPlatform.copyText`，且关闭桥接日志后无密钥输出）；WebView 重建与剪贴板受限场景待实测。
+- [x] 在 API 37 模拟器上完成启动、迁移、读写、地图与 AI 实测；minSdk 保持 26，通过 Android Lint `NewApi` 与代码兼容约束维护最低版本兼容，不单独准备 API 26 模拟器做最低版本验收。已实测：启动与 SQLite v2 迁移、计划创建 / 杀进程持久化、参考行程导入 v1、文字行程与 Leaflet OSM 33 地点地图、账单写入与结算、备份生成 / 复制 / 保存 / 损坏提示 / 整库恢复、断网降级与恢复、模板页、前后台切换；真实外部模型使用 OpenCode Go 网关（`https://opencode.ai/inference/go/openai/v1`）免费模型 `subq-savant-1.4-free` 实测连接测试 200 且模型回复 OK，并成功生成「草稿已生成（2 天）」的待审草稿（共享 AI 协议已支持 Go 网关稳定会话头，本地提示词已补齐当前契约字段、提醒分类与预算 `node_key` 约束）。
+- [x] 完成设备级异常验收：低存储写入失败、升级失败提示与恢复、恢复替换中断、备份损坏、进程被杀后的数据保留。已在 API 37 模拟器验证：填满 `/data` 后创建计划报 `database or disk is full (code 13)`、既有计划保持完好，释放空间后写入恢复成功；将本地库置为 `user_version=1` 并制造 v2 迁移冲突后，启动显示「本地数据库升级失败」并停止加载业务数据，原库与 `tripatlas_workspace_backup_before_v2_*.db` 升级前备份保留，恢复原备份后正常启动且计划数据完整；用含重复主键的备份触发恢复事务中途失败并完整回滚，现有计划不变；损坏 JSON 备份提示「备份文件不是有效的 JSON」且不影响现有数据；强制停止并重启 WebView 后计划数据保留。
+- [x] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。已完成：新增 `TriAtlasHttp` 原生传输与 `createFallbackAiTransport`（fetch 失败后经原生插件直连，双通道失败合并提示），补移动端单测；API 37 模拟器已用不可达地址验证 fetch 失败后进入原生回退并合并双通道错误；另以 OpenCode Go 网关 + 免费模型 `subq-savant-1.4-free` 实测连接成功并成功生成待审草稿。
+- [x] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。已完成：`PlatformAdapter.writeClipboardText` 端口与 `TriAtlasPlatform.copyText` 原生实现，本地 UI 复制优先走平台端口并回退 WebView，补单测；API 37 模拟器验证后台 / 前台切换、强制停止后重建 WebView 的计划数据与 Capacitor 配置保持，以及禁用 WebView `navigator.clipboard` 后复制备份 JSON 改走原生剪贴板（系统剪贴板内容长度与备份一致，不再依赖 WebView 剪贴板权限）。
 - [x] 配置 Android release 签名（keystore 不入库）与可重复的发布构建流程，产出已签名 APK/AAB；发布前检查构建产物不包含模型密钥。已完成：`keystore.properties` 签名配置（实例模板入库、密钥文件忽略）、`android:release` 脚本与 `check-release-secrets.mjs`（扫描 Web 资源与 APK/AAB 条目并累加扫描计数，补单测）；已用临时测试 keystore 验证 `android:release` 产出签名 APK/AAB 并通过 `apksigner` 签名校验与密钥扫描。正式发布时在 `keystore.properties` 配置你自己的 keystore 即可复用同一流程。
-- [ ] 将关键设备流程纳入可重复的自动化验收或持续集成（当前已把移动端 AI 传输回退、剪贴板适配、发布密钥扫描纳入工作区测试，并新增 `apps/mobile/scripts/device-smoke.mjs` 与 `npm run device:smoke --workspace=@tripatlas/mobile`，通过 adb + WebView CDP 验证启动、本地模式、Capacitor 日志关闭、插件注册、主要 Tab 与备份快照生成，已在 API 37 模拟器通过 13 项检查；恢复/低存储等完整设备流程仍需连接模拟器或真机执行）。
+- [ ] 将关键设备流程纳入可重复的自动化验收或持续集成：已把移动端 AI 传输回退、剪贴板适配、发布密钥扫描纳入工作区测试；`apps/mobile/scripts/device-smoke.mjs`（`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备> [--write] [--lifecycle] [--install]`）通过 adb + WebView CDP 验证 20 项：启动与本地模式、Capacitor 日志关闭、插件注册、原生剪贴板写入、前后台切换、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON，以及强制停止后 WebView 重建、数据保留与 Capacitor 配置恢复；API 37 模拟器已通过。低存储、升级失败与恢复事务中途失败目前通过设备侧故障注入实测，尚未纳入一键脚本。
 
 ## 合并 platform 后续提交（基线 86151f8）
 

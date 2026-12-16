@@ -32,7 +32,7 @@ npm ci
 
 这些变量在构建时内联进 WebView 资源，只用于首次启动的默认配置；密钥随后进入 Android Keystore 加密存储。分享构建产物或 APK 前必须删除密钥并重新构建，或先吊销该密钥。App 内填写的模型地址、模型名与密钥保存在本机，不经过 TripAtlas 服务端。
 
-当 WebView 因 CORS 拦截用户配置的模型地址时，App 会改用原生 HTTP 插件（`TriAtlasHttp`）直连该地址，不经过任何 TripAtlas 平台代理；两个通道都失败时展示合并后的错误原因。系统剪贴板不可用时复制操作会改走原生剪贴板插件。
+当 WebView 因 CORS 拦截用户配置的模型地址时，App 会改用原生 HTTP 插件（`TriAtlasHttp`）直连该地址，不经过任何 TripAtlas 平台代理；两个通道都失败时展示合并后的错误原因。系统剪贴板不可用时复制操作会改走原生剪贴板插件。AI 服务配置支持任意 OpenAI 兼容、Anthropic Messages 与 Gemini generateContent 协议地址；使用 OpenCode Go 网关（`https://opencode.ai/inference/go/openai/v1`）时会自动附带稳定的会话标识头。
 
 ### Web 端配置
 
@@ -108,7 +108,7 @@ Android 构建环境要求：
 - Release 流程可用临时测试 keystore 完整验证签名构建与 `apksigner` 校验；正式发布前替换为真实 keystore，签名产物、keystore 与 `keystore.properties` 均不入库。
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。最低支持 Android 8.0（API 26），通过 Android Lint `NewApi` 与代码兼容约束保持最低版本兼容，不专门准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免 debug 日志输出安全存储写入的模型 API Key 等敏感参数与返回值。
-- 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。脚本通过 WebView DevTools 验证首页本地模式、Capacitor 日志关闭、原生插件注册、主要 Tab 与备份快照生成。
+- 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。脚本通过 WebView DevTools 验证 20 项：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
 
 ## 验证
 
