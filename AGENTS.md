@@ -45,7 +45,7 @@
 - 现有插件：`ProbeSqlite` 负责阶段诊断与原生 SQLite 回退，`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择与系统分享，`TriAtlasFiles` 负责附件私有文件；Capacitor 的 `App` 插件只用于返回键事件。
 - 新增桥接按以下顺序接入：在 `packages/core/src/ports` 定义端口；在 `apps/mobile/src/adapters` 实现适配器；需要原生插件时在插件类和 `MainActivity` 注册；通过 `createWorkspaceApp` 或 `createMobileServices` 注入；补充失败与降级测试。
 - 页面不直接调用 Capacitor 插件。宿主能力缺失时由适配器降级或返回明确错误，不让 UI 感知具体插件。
-- Android 最低 API 26，`compileSdk`/`targetSdk` 37；工程允许中文路径（`android.overridePathCheck=true`）。原生代码保持 Java/Groovy 即可，确需自定义插件时可用 Kotlin。最低版本兼容通过 Android Lint `NewApi` 与代码兼容约束维护，不单独准备 API 26 模拟器；设备实测覆盖 API 37 模拟器与 API 34 真机。
+- Android 最低 API 26，`compileSdk`/`targetSdk` 37；工程允许中文路径（`android.overridePathCheck=true`）。原生代码保持 Java/Groovy 即可，确需自定义插件时可用 Kotlin。最低版本兼容通过 Android Lint `NewApi` 与代码兼容约束维护，不单独准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
 
 ## 本地空间、身份与能力差异
 
