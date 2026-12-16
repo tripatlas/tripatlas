@@ -104,7 +104,8 @@ Android 构建环境要求：
 - `JAVA_HOME` 指向 Android Studio 自带的 JBR（使用其 Gradle Wrapper，不依赖系统默认旧 JDK）；`ANDROID_HOME` 指向本机 Android SDK（需包含 API 37 平台）。
 - 原生工程已处理非 ASCII 仓库路径；首次构建前确认 `apps/mobile/android/local.properties` 指向本机 SDK（该文件不入库）。
 - Release 构建使用 `keystore.properties` 中的发布签名（模板见 `apps/mobile/android/keystore.properties.example`；`keystore.properties` 与 `*.jks`/`*.keystore` 已被 git 忽略，不入库）。缺失签名配置时 release 任务会直接报错，不会静默产出未签名包。
-- `npm run android:release --workspace=@tripatlas/mobile` 会依次构建 Web 资源、扫描 `dist`、同步 Android 工程、执行 `assembleRelease` 与 `bundleRelease`，并扫描 `outputs` 下的 APK/AAB 以拦截疑似模型密钥；扫描脚本也可单独运行 `npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>`。
+- `npm run android:release --workspace=@tripatlas/mobile` 会依次构建 Web 资源、扫描 `dist`、同步 Android 工程、执行 `assembleRelease` 与 `bundleRelease`，并扫描 `outputs` 下的 APK/AAB 以拦截疑似模型密钥；扫描结果会报告实际检查的文件/条目数量，脚本也可单独运行 `npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>`。
+- Release 流程可用临时测试 keystore 完整验证签名构建与 `apksigner` 校验；正式发布前替换为真实 keystore，签名产物、keystore 与 `keystore.properties` 均不入库。
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。最低支持 Android 8.0（API 26），通过 Android Lint `NewApi` 与代码兼容约束保持最低版本兼容，不专门准备 API 26 模拟器；设备实测覆盖 API 37 模拟器与 API 34 真机。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免 debug 日志输出安全存储写入的模型 API Key 等敏感参数与返回值。
 - 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。脚本通过 WebView DevTools 验证首页本地模式、Capacitor 日志关闭、原生插件注册、主要 Tab 与备份快照生成。

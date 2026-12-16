@@ -134,8 +134,9 @@ function scanPath(path, knownSecrets, findings) {
   if (stat.isDirectory()) {
     const files = [];
     walkDirectory(path, files);
-    for (const file of files) scanPath(file, knownSecrets, findings);
-    return 0;
+    let scanned = 0;
+    for (const file of files) scanned += scanPath(file, knownSecrets, findings);
+    return scanned;
   }
   const buffer = readFileSync(path);
   if (path.toLowerCase().endsWith('.apk') || path.toLowerCase().endsWith('.aab') || isZip(buffer)) {

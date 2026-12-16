@@ -35,6 +35,7 @@ describe('发布产物密钥检查', () => {
     const result = scanReleaseInputs([dir], []);
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]).toContain('index.js');
+    expect(result.scanned).toBe(1);
   });
 
   it('命令行发现密钥时非零退出且不打印密钥明文', () => {
@@ -56,9 +57,13 @@ describe('发布产物密钥检查', () => {
     expect(failed).toBe(true);
   });
 
-  it('干净目录扫描通过', () => {
+  it('干净目录扫描通过并累计嵌套文件数量', () => {
     const dir = tempDir();
+    mkdirSync(join(dir, 'assets'));
     writeFileSync(join(dir, 'index.html'), '<html><body>ok</body></html>');
-    expect(scanReleaseInputs([dir], []).findings).toEqual([]);
+    writeFileSync(join(dir, 'assets', 'app.js'), 'console.log("ok");');
+    const result = scanReleaseInputs([dir], []);
+    expect(result.findings).toEqual([]);
+    expect(result.scanned).toBe(2);
   });
 });
