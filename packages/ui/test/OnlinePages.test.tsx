@@ -8,15 +8,27 @@ import {
   OnlineApiError,
   OnlineServicesProvider,
   PlanFormPage,
+  PlanListPage,
   type OnlineServices,
 } from '../src/online/index.js';
 
 afterEach(cleanup);
 
-function makeServices(overrides: Partial<OnlineServices['plans'] & OnlineServices['members']> = {}): OnlineServices {
+function makeServices(
+  overrides: {
+    plans?: Partial<OnlineServices['plans']>;
+    members?: Partial<OnlineServices['members']>;
+  } = {},
+): OnlineServices {
   return {
     plans: {
       createPlan: vi.fn(async () => ({ id: 'plan-1' })),
+      listPlans: vi.fn(async () => []),
+      getPlan: vi.fn(async () => undefined),
+      updatePlan: vi.fn(async () => undefined),
+      deletePlan: vi.fn(async () => undefined),
+      restorePlan: vi.fn(async () => undefined),
+      ...overrides.plans,
     },
     members: {
       acceptInvitation: vi.fn(async () => ({
@@ -25,7 +37,7 @@ function makeServices(overrides: Partial<OnlineServices['plans'] & OnlineService
         display_name: '同行成员',
         role: 'participant',
       })),
-      ...(overrides.acceptInvitation ? { acceptInvitation: overrides.acceptInvitation } : {}),
+      ...overrides.members,
     },
   };
 }
@@ -70,9 +82,11 @@ describe('在线共享页面通过注入服务完成用例', () => {
 
     cleanup();
     const expired = makeServices({
-      acceptInvitation: vi.fn(async () => {
-        throw new OnlineApiError(410, '邀请已过期', 'LINK_EXPIRED');
-      }),
+      members: {
+        acceptInvitation: vi.fn(async () => {
+          throw new OnlineApiError(410, '邀请已过期', 'LINK_EXPIRED');
+        }),
+      },
     });
     render(
       <OnlineServicesProvider services={expired}>
@@ -86,6 +100,45 @@ describe('在线共享页面通过注入服务完成用例', () => {
     fireEvent.click(screen.getByTestId('invite-accept'));
     const error = await screen.findByTestId('invite-error');
     expect(error.textContent).toContain('邀请链接已过期或已失效');
+  });
+
+  it('计划列表通过注入服务加载、删除并在 10 秒内撤销恢复', async () => {
+    const plan = {
+      id: 'p1',
+      title: '成都四日',
+      origin: '上海',
+      destinations: ['成都'],
+      date_from: '2026-05-01',
+      date_to: '2026-05-04',
+      travelers: 2,
+      my_role: 'owner' as const,
+      latest_version_no: 2,
+      expense_total_cents: 12850,
+      budget_estimate_yuan: 19350,
+    };
+    const services = makeServices({
+      plans: { listPlans: vi.fn(async () => [plan]) },
+    });
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={['/plans']}>
+          <Routes>
+            <Route path="/plans" element={<PlanListPage />} />
+            <Route path="/plans/new" element={<div>新建计划页</div>} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+    expect(await screen.findByTestId('plan-card-p1')).toBeTruthy();
+    expect(screen.getByText('成都四日')).toBeTruthy();
+    expect(services.plans.listPlans).toHaveBeenCalledWith('created_at');
+
+    fireEvent.click(screen.getByTestId('plan-more'));
+    fireEvent.click(await screen.findByTestId('plan-delete'));
+    fireEvent.click(screen.getByTestId('plan-delete-confirm'));
+    await waitFor(() => expect(services.plans.deletePlan).toHaveBeenCalledWith('p1'));
+    fireEvent.click(await screen.findByText('撤销'));
+    await waitFor(() => expect(services.plans.restorePlan).toHaveBeenCalledWith('p1'));
   });
 
   it('未注入在线服务时抛出明确错误', () => {

@@ -13,13 +13,24 @@ export {
 export { LoginPage } from './LoginPage.js';
 export { NotFoundPage } from './NotFoundPage.js';
 export { PlanFormPage } from './PlanFormPage.js';
+export { PlanListPage } from './PlanListPage.js';
+export { PlanProfilePage } from './PlanProfilePage.js';
 export { InviteAcceptPage } from './InviteAcceptPage.js';
+export * from './lib/date.js';
+export * from './lib/format.js';
+export * from './lib/capabilities.js';
+export * from './hooks/useAsyncData.js';
+export { EmptyState } from './components/EmptyState.js';
+export { Icon } from './components/Icon.js';
+export type { IconName } from './components/Icon.js';
 export {
   OnlineApiError,
   OnlineServicesProvider,
   useOnlineServices,
   type OnlineCreatedPlan,
   type OnlineMember,
+  type OnlinePlanDetail,
   type OnlinePlanForm,
+  type OnlinePlanSummary,
   type OnlineServices,
 } from './services.js';

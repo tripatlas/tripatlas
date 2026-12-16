@@ -29,6 +29,38 @@ export interface OnlineCreatedPlan {
   id: string;
 }
 
+/** 计划摘要（列表卡片所需字段）。 */
+export interface OnlinePlanSummary {
+  id: string;
+  title: string;
+  origin: string;
+  destinations: string[];
+  date_from?: string;
+  date_to?: string;
+  travelers: number;
+  my_role: 'owner' | 'admin' | 'participant';
+  latest_version_no: number;
+  expense_total_cents: number;
+  budget_estimate_yuan: number;
+}
+
+/** 计划详情/资料（资料页编辑所需字段）。 */
+export interface OnlinePlanDetail {
+  id: string;
+  title: string;
+  origin: string;
+  destinations: string[];
+  date_from?: string;
+  date_to?: string;
+  travelers: number;
+  budget_min?: number;
+  budget_max?: number;
+  preferences: string[];
+  accommodation_standard: string;
+  member_roles: string[];
+  notes: string;
+}
+
 /** 计划内成员（邀请接受后返回）。 */
 export interface OnlineMember {
   id: string;
@@ -54,6 +86,11 @@ export class OnlineApiError extends Error {
 export interface OnlineServices {
   plans: {
     createPlan(form: OnlinePlanForm): Promise<OnlineCreatedPlan>;
+    listPlans(sort?: 'created_at' | 'start_date'): Promise<OnlinePlanSummary[]>;
+    getPlan(planId: string): Promise<OnlinePlanDetail | undefined>;
+    updatePlan(planId: string, patch: Partial<OnlinePlanForm>): Promise<void>;
+    deletePlan(planId: string): Promise<void>;
+    restorePlan(planId: string): Promise<void>;
   };
   members: {
     acceptInvitation(token: string): Promise<OnlineMember>;

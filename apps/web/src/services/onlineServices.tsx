@@ -34,6 +34,13 @@ export const webOnlineServices: OnlineServices = {
         const created = await repository.createPlan(form as unknown as PlanForm);
         return { id: created.id };
       }),
+    listPlans: (sort = 'created_at') =>
+      guarded(() => repository.listPlans(sort)),
+    getPlan: (planId: string) => guarded(() => repository.getPlan(planId)),
+    updatePlan: (planId: string, patch: Partial<OnlinePlanForm>) =>
+      guarded(() => repository.updatePlan(planId, patch as unknown as Partial<PlanForm>)),
+    deletePlan: (planId: string) => guarded(() => repository.deletePlan(planId)),
+    restorePlan: (planId: string) => guarded(() => repository.restorePlan(planId)),
   },
   members: {
     acceptInvitation: (token: string) =>

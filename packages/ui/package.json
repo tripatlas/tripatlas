@@ -23,6 +23,7 @@
     "@emotion/styled": "^11.14.0",
     "@mui/material": "^5.16.7",
     "@tripatlas/core": "*",
+    "@tripatlas/shared": "*",
     "leaflet": "^1.9.4",
     "react-router-dom": "^6.28.0"
   },
