@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { computeExpenseShares } from '@tripatlas/shared/expenses';
 import {
   MAX_ATTACHMENT_BYTES,
   createCapabilityProfile,
@@ -143,6 +144,46 @@ describe('local workspace app', () => {
     // 预算估算口径：avgOf(300+100, 500+200) = 550（与服务端摘要一致，不是逐项 high 相加 700）
     expect(summaries[0]?.budget_estimate_yuan).toBe(550);
     await reopened.close();
+  });
+
+  it('本地记账分摊与共享规则一致并拒绝非法自定义分摊', async () => {
+    const { app } = await setup();
+    const plan = await app.plans.create({
+      title: '分摊一致性', origin: '上海', destinations: ['成都'], travelers: 2, preferences: {},
+    });
+    const owner = (await app.members.list(plan.id))[0]!;
+    const friend = await app.members.add(plan.id, { displayName: '小李' });
+    const order = (await app.members.list(plan.id)).map((member) => member.id);
+    const ratios = { [owner.id]: 2, [friend.id]: 1 };
+    const ratioExpense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信',
+      payer_id: owner.id, amount: 10000, unit_basis: 'per_group',
+      split_mode: 'by_ratio', participants: [owner.id, friend.id], ratios,
+    });
+    expect(ratioExpense.shares).toEqual(
+      computeExpenseShares(
+        { amount: 10000, split_mode: 'by_ratio', ratios },
+        [owner.id, friend.id],
+        order,
+        order,
+      ),
+    );
+
+    const privateExpense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '购物', payment_method: '微信',
+      payer_id: owner.id, amount: 3000, unit_basis: 'per_group',
+      split_mode: 'exclude_all', participants: [],
+    });
+    expect(privateExpense.shares).toEqual({ [owner.id]: 0, [friend.id]: 0 });
+
+    await expect(
+      app.expenses.create(plan.id, {
+        occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信',
+        payer_id: owner.id, amount: 10000, unit_basis: 'per_group',
+        split_mode: 'by_amount', participants: [owner.id, friend.id],
+        shares: { [owner.id]: 6000, [friend.id]: 3000 },
+      }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
   it('不自动迁移旧行程数据，并拒绝旧分类输入', async () => {

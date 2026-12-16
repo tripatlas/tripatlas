@@ -116,6 +116,7 @@ export interface ExpenseInput {
   split_mode: Expense['split_mode'];
   participants: string[];
   shares?: Record<string, number>;
+  ratios?: Record<string, number>;
   note?: string | null;
   related_expense_id?: string | null;
   budget_item_id?: string | null;
@@ -146,6 +147,7 @@ export interface ExpensePatch {
   split_mode?: Expense['split_mode'];
   participants?: string[];
   shares?: Record<string, number>;
+  ratios?: Record<string, number>;
   note?: string | null;
   related_expense_id?: string | null;
   budget_item_id?: string | null;

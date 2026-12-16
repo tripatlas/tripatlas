@@ -1,13 +1,22 @@
-import { COST_CATEGORIES } from '@tripatlas/shared/constants';
+import {
+  COST_CATEGORIES,
+  PAYMENT_METHODS,
+  SPLIT_MODES,
+  UNIT_BASES,
+} from '@tripatlas/shared/constants';
+import {
+  computeExpenseAmountCny,
+  computeExpenseShares,
+  ExpenseRuleError,
+} from '@tripatlas/shared/expenses';
 import { attributeExpensePhase, buildDateToDayResolver } from '@tripatlas/shared/phase';
-import { settle, splitEqual, personalStats, type Share } from '@tripatlas/shared/split';
+import { settle, personalStats, type Share } from '@tripatlas/shared/split';
 import type {
   Expense,
   Member,
   PersonalStats,
   Settlement,
   SplitMode,
-  UnitBasis,
 } from '@tripatlas/shared/types';
 
 import { AppError } from '../errors.js';
@@ -25,11 +34,9 @@ import type { WorkspaceStore } from '../ports/workspace.js';
 import { isValidDateString } from './validation.js';
 
 const CATEGORIES: ReadonlySet<string> = new Set<string>(COST_CATEGORIES);
-const PAYMENT_METHODS: ReadonlySet<string> = new Set<string>([
-  '未指定', '现金', '微信', '支付宝', '银行卡', '信用卡', '平台代付',
-]);
-const SPLIT_MODES: ReadonlySet<string> = new Set<SplitMode>(['equal', 'by_amount', 'by_ratio', 'exclude_all']);
-const UNIT_BASES: ReadonlySet<string> = new Set<UnitBasis>(['per_person', 'per_group', 'per_item']);
+const PAYMENT_METHOD_SET: ReadonlySet<string> = new Set<string>(PAYMENT_METHODS);
+const SPLIT_MODE_SET: ReadonlySet<string> = new Set<string>(SPLIT_MODES);
+const UNIT_BASIS_SET: ReadonlySet<string> = new Set<string>(UNIT_BASES);
 
 export interface ExpenseQuery {
   includeDeleted?: boolean;
@@ -69,47 +76,59 @@ export interface ExpenseService {
   summary(planId: string): Promise<ExpenseSummaryView>;
 }
 
+function mapSharedExpenseError(error: unknown): never {
+  if (error instanceof ExpenseRuleError) {
+    throw new AppError('VALIDATION', error.message, error.details);
+  }
+  throw error;
+}
+
 function normalizeShares(
   mode: SplitMode,
   amount: number,
   participantsInput: readonly string[],
   sharesInput: Record<string, number> | undefined,
+  ratiosInput: Record<string, number> | undefined,
   activeIds: ReadonlySet<string>,
   order: readonly string[],
 ): { participants: string[]; shares: Record<string, number> } {
   const participants = [...new Set(participantsInput)].filter((id) => activeIds.has(id));
+  for (const memberId of [...Object.keys(sharesInput ?? {}), ...Object.keys(ratiosInput ?? {})]) {
+    if (!activeIds.has(memberId)) throw new AppError('VALIDATION', '分摊成员不是有效成员');
+  }
   if (mode !== 'exclude_all' && participants.length === 0) {
     throw new AppError('VALIDATION', '报销需要至少一位参与人');
   }
-  if (mode === 'equal') {
-    const shares = Object.fromEntries(
-      splitEqual(amount, participants, order).map((share) => [share.member_id, share.amount]),
-    );
-    return { participants, shares };
-  }
-  if (!sharesInput || typeof sharesInput !== 'object') {
+  if (mode === 'by_amount' && !sharesInput) {
     throw new AppError('VALIDATION', '自定义分摊需要提供分摊金额');
   }
-  const shares: Record<string, number> = {};
-  let sum = 0;
-  for (const [memberId, value] of Object.entries(sharesInput)) {
-    if (!activeIds.has(memberId)) throw new AppError('VALIDATION', '分摊成员不是有效成员');
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-      throw new AppError('VALIDATION', '分摊金额必须为非负整数（分）');
-    }
-    shares[memberId] = value;
-    sum += value;
+  if (mode === 'by_ratio' && !ratiosInput && !sharesInput) {
+    throw new AppError('VALIDATION', '按比例分摊需要提供比例或分摊金额');
   }
-  for (const memberId of participants) {
-    if (shares[memberId] === undefined) shares[memberId] = 0;
+  try {
+    const shares = computeExpenseShares(
+      {
+        amount,
+        split_mode: mode,
+        ...(sharesInput ? { shares: sharesInput } : {}),
+        ...(ratiosInput ? { ratios: ratiosInput } : {}),
+      },
+      participants,
+      order,
+      order,
+    );
+    return { participants, shares };
+  } catch (error) {
+    mapSharedExpenseError(error);
   }
-  if (mode !== 'exclude_all' && sum !== amount) {
-    throw new AppError('VALIDATION', `分摊金额之和 ${sum} 与账单金额 ${amount} 不一致`);
+}
+
+function computeAmountCny(amount: number, fxRate: number | null): number {
+  try {
+    return computeExpenseAmountCny(amount, fxRate);
+  } catch (error) {
+    mapSharedExpenseError(error);
   }
-  if (mode === 'exclude_all' && sum > amount) {
-    throw new AppError('VALIDATION', '分摊金额之和不能超过账单金额');
-  }
-  return { participants, shares };
 }
 
 function calculatePhase(
@@ -145,9 +164,9 @@ export function validateExpenseBaseFields(fields: { occurred_on: string; amount:
     throw new AppError('VALIDATION', '金额必须为非负整数（分）');
   }
   if (!CATEGORIES.has(fields.category)) throw new AppError('VALIDATION', '消费分类不合法');
-  if (!PAYMENT_METHODS.has(fields.payment_method)) throw new AppError('VALIDATION', '支付方式不合法');
-  if (!UNIT_BASES.has(fields.unit_basis)) throw new AppError('VALIDATION', '计价口径不合法');
-  if (!SPLIT_MODES.has(fields.split_mode)) throw new AppError('VALIDATION', '分摊方式不合法');
+  if (!PAYMENT_METHOD_SET.has(fields.payment_method)) throw new AppError('VALIDATION', '支付方式不合法');
+  if (!UNIT_BASIS_SET.has(fields.unit_basis)) throw new AppError('VALIDATION', '计价口径不合法');
+  if (!SPLIT_MODE_SET.has(fields.split_mode)) throw new AppError('VALIDATION', '分摊方式不合法');
   if (!/^[A-Z]{3}$/.test(fields.currency)) throw new AppError('VALIDATION', '货币代码应为三位大写字母');
 }
 
@@ -273,11 +292,11 @@ export function createExpenseService(deps: {
         input.amount,
         input.participants ?? [],
         input.shares,
+        input.ratios,
         ctx.activeIds,
         ctx.order,
       );
-      const amountCny = fxRate ? Math.round(input.amount * fxRate) : input.amount;
-      if (!Number.isSafeInteger(amountCny)) throw new AppError('VALIDATION', '金额超出可表示范围');
+      const amountCny = computeAmountCny(input.amount, fxRate);
       const now = clock.nowIso();
       const id = ids.newId();
       const base: Expense = {
@@ -364,7 +383,10 @@ export function createExpenseService(deps: {
       const participantsInput = patch.participants ?? existing.participants;
       const sharesInput =
         patch.shares ??
-        (patch.amount === undefined && patch.participants === undefined && patch.split_mode === undefined
+        (patch.amount === undefined &&
+        patch.participants === undefined &&
+        patch.split_mode === undefined &&
+        patch.ratios === undefined
           ? existing.shares
           : undefined);
       const { participants, shares } = normalizeShares(
@@ -372,10 +394,11 @@ export function createExpenseService(deps: {
         amount,
         participantsInput,
         sharesInput,
+        patch.ratios,
         ctx.activeIds,
         ctx.order,
       );
-      const amountCny = fxRate ? Math.round(amount * fxRate) : amount;
+      const amountCny = computeAmountCny(amount, fxRate);
       const base: Expense = {
         ...buildExpenseBase({
           ...existing,
