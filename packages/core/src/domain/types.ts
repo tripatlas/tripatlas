@@ -249,6 +249,30 @@ export interface ExportResult {
   bytes: number;
 }
 
+/** 本地附件元数据；文件内容由 AttachmentFileStore 保存在私有目录。 */
+export interface AttachmentMeta {
+  id: string;
+  planId: string;
+  expenseId?: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  createdAt: string;
+}
+
+export interface AttachmentInput {
+  planId: string;
+  expenseId?: string;
+  fileName: string;
+  mimeType?: string;
+  bytes: Uint8Array;
+}
+
+export interface AttachmentContent {
+  attachment: AttachmentMeta;
+  bytes: Uint8Array;
+}
+
 export interface ImportResult {
   ok: boolean;
   trip?: TripData;
@@ -263,6 +287,8 @@ export interface WorkspaceSnapshot {
   exportedAt: string;
   workspace: WorkspaceInfo;
   tables: Record<string, Array<Record<string, unknown>>>;
+  /** 附件文件内容（attachment id -> Base64），与 attachments 表一起构成完整快照。 */
+  files?: Record<string, string>;
 }
 
 export interface RestoreResult {
@@ -270,6 +296,7 @@ export interface RestoreResult {
   plans: number;
   expenses: number;
   versions: number;
+  attachments?: number;
 }
 
 export interface BackupFileInfo {

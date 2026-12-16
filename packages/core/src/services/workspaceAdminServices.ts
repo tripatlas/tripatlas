@@ -21,7 +21,9 @@ import type {
   WorkspaceSnapshot,
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { AttachmentFileStore } from '../ports/attachments.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
+import { clearAttachmentFiles } from './attachmentService.js';
 import type { ItineraryService } from './itineraryService.js';
 import type { PlanService } from './planService.js';
 import { optionalTrimmed, requireNonEmpty } from './validation.js';
@@ -36,6 +38,7 @@ export function createWorkspaceService(deps: {
   store: WorkspaceStore;
   clock: Clock;
   ids: IdGenerator;
+  files?: AttachmentFileStore;
   workspaceName?: string;
 }): WorkspaceService {
   const { store, clock, ids } = deps;
@@ -76,7 +79,11 @@ export function createWorkspaceService(deps: {
 
     async deleteAllData(): Promise<void> {
       const current = await ensureInfo();
+      const attachmentIds = deps.files
+        ? (await store.attachments.listAll()).map((item) => item.id)
+        : [];
       await store.clearAll();
+      if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
       const fresh: WorkspaceInfo = {
         ...current,
         createdAt: clock.nowIso(),
@@ -231,6 +238,7 @@ export function createDataService(deps: {
   clock: Clock;
   itinerary: ItineraryService;
   backup: WorkspaceBackupPort;
+  files?: AttachmentFileStore;
 }): DataService {
   const { store, clock, itinerary, backup } = deps;
 
@@ -358,7 +366,11 @@ export function createDataService(deps: {
     },
 
     async clearAllData(): Promise<void> {
+      const attachmentIds = deps.files
+        ? (await store.attachments.listAll()).map((item) => item.id)
+        : [];
       await store.clearAll();
+      if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
     },
   };
 }

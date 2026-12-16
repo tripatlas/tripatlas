@@ -1,7 +1,10 @@
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { SqliteDriver, SqliteExecResult, SqliteExecutor, SqlValue } from './driver.js';
+import type { AttachmentFileStore } from '@tripatlas/core';
 import { createSerialQueue } from './mutex.js';
 
 // Vite 5 / Vitest 2 的内置模块表早于 node:sqlite，静态 import 会被当成未知模块；运行时走 require 内置模块。
@@ -93,4 +96,41 @@ export function createNodeSqliteDriver(location: string, kind = 'node:sqlite'): 
   };
 
   return driver;
+}
+
+/** 测试/Node 用附件文件存储：把文件存入指定目录，按附件 ID 命名。 */
+export function createNodeAttachmentFileStore(rootDir: string): AttachmentFileStore {
+  function pathFor(id: string): string {
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('附件 ID 格式不正确');
+    return join(rootDir, id);
+  }
+  return {
+    async put(id, bytes) {
+      await mkdir(rootDir, { recursive: true });
+      const target = pathFor(id);
+      const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(temp, bytes);
+      await rename(temp, target);
+    },
+    async get(id) {
+      try {
+        return new Uint8Array(await readFile(pathFor(id)));
+      } catch {
+        return null;
+      }
+    },
+    async delete(id) {
+      await rm(pathFor(id), { force: true });
+    },
+    async listIds() {
+      try {
+        const entries = await readdir(rootDir, { withFileTypes: true });
+        return entries
+          .filter((entry) => entry.isFile() && !entry.name.endsWith('.tmp'))
+          .map((entry) => entry.name);
+      } catch {
+        return [];
+      }
+    },
+  };
 }

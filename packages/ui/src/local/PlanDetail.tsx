@@ -19,6 +19,7 @@ import type {
   WorkspaceApp,
 } from '@tripatlas/core';
 
+import { ExpenseAttachments } from './ExpenseAttachments.js';
 import { PlanFormFields } from './PlanForm.js';
 import {
   copyText,
@@ -293,10 +294,12 @@ function todayLocal(): string {
 function ExpensesTab({
   app,
   planId,
+  platform,
   onChanged,
 }: {
   app: WorkspaceApp;
   planId: string;
+  platform?: PlatformAdapter;
   onChanged: () => void;
 }) {
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
@@ -637,6 +640,13 @@ function ExpensesTab({
                   <span className="ta-small ta-muted">
                     分摊：{Object.entries(expense.shares).filter(([, value]) => value > 0).map(([id, value]) => `${memberName(id)} ${yuan(value)}`).join('，') || '—'}
                   </span>
+                  <ExpenseAttachments
+                    app={app}
+                    planId={planId}
+                    expenseId={expense.id}
+                    {...(platform ? { platform } : {})}
+                    readOnly={Boolean(expense.deletedAt)}
+                  />
                 </div>
                 <div className="ta-record-actions">
                   {expense.deletedAt ? (
@@ -1381,7 +1391,7 @@ export function PlanDetail({
       </div>
 
       {tab === 'itinerary' && <ItineraryTab app={app} planId={plan.id} onChanged={onChanged} />}
-      {tab === 'expenses' && <ExpensesTab app={app} planId={plan.id} onChanged={onChanged} />}
+      {tab === 'expenses' && <ExpensesTab app={app} planId={plan.id} platform={platform} onChanged={onChanged} />}
       {tab === 'members' && <MembersTab app={app} planId={plan.id} onChanged={onChanged} />}
       {tab === 'drafts' && (
         <DraftsTab app={app} planId={plan.id} onChanged={onChanged} onGoAi={() => setTab('ai')} />

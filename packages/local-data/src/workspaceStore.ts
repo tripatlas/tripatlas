@@ -1,4 +1,11 @@
+import {
+  MAX_ATTACHMENT_BYTES,
+  decodeBase64,
+  encodeBase64,
+} from '@tripatlas/core';
 import type {
+  AttachmentFileStore,
+  AttachmentMeta,
   AiConfigRecord,
   AiJobInput,
   AiJobRecord,
@@ -202,6 +209,20 @@ function mapTemplate(row: Row): TemplateRecord {
     createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
   };
+}
+
+function mapAttachment(row: Row): AttachmentMeta {
+  const attachment: AttachmentMeta = {
+    id: text(row, 'id'),
+    planId: text(row, 'plan_id'),
+    fileName: text(row, 'file_name'),
+    mimeType: text(row, 'mime_type') || 'application/octet-stream',
+    byteSize: num(row, 'byte_size'),
+    createdAt: text(row, 'created_at'),
+  };
+  const expenseId = optText(row, 'expense_id');
+  if (expenseId) attachment.expenseId = expenseId;
+  return attachment;
 }
 
 function mapAiConfig(row: Row): AiConfigRecord {
@@ -580,6 +601,45 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
       },
     },
 
+    attachments: {
+      async listAll(): Promise<AttachmentMeta[]> {
+        const rows = await executor.query<Row>('SELECT * FROM attachments ORDER BY created_at ASC');
+        return rows.map(mapAttachment);
+      },
+      async listByPlan(planId: string): Promise<AttachmentMeta[]> {
+        const rows = await executor.query<Row>(
+          'SELECT * FROM attachments WHERE plan_id = ? ORDER BY created_at ASC',
+          [planId],
+        );
+        return rows.map(mapAttachment);
+      },
+      async listByExpense(planId: string, expenseId: string): Promise<AttachmentMeta[]> {
+        const rows = await executor.query<Row>(
+          'SELECT * FROM attachments WHERE plan_id = ? AND expense_id = ? ORDER BY created_at ASC',
+          [planId, expenseId],
+        );
+        return rows.map(mapAttachment);
+      },
+      async findById(id: string): Promise<AttachmentMeta | undefined> {
+        const rows = await executor.query<Row>('SELECT * FROM attachments WHERE id = ?', [id]);
+        const row = rows[0];
+        return row ? mapAttachment(row) : undefined;
+      },
+      async insert(attachment: AttachmentMeta): Promise<void> {
+        await executor.execute(
+          `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            attachment.id, attachment.planId, attachment.expenseId ?? null, attachment.fileName,
+            attachment.mimeType, attachment.byteSize, attachment.createdAt,
+          ],
+        );
+      },
+      async deleteById(id: string): Promise<void> {
+        await executor.execute('DELETE FROM attachments WHERE id = ?', [id]);
+      },
+    },
+
     transaction<T>(work: (tx: WorkspaceStore) => Promise<T>): Promise<T> {
       // 顶层 driver 实现事务；事务内 tx 上的 transaction 直接复用当前事务。
       if (executor === (driverRef as SqliteExecutor)) {
@@ -616,9 +676,28 @@ export function createSqliteWorkspaceStore(driver: SqliteDriver): WorkspaceStore
   return store;
 }
 
-/** 本地工作空间备份端口：导出一致性表快照，恢复时整库替换并校验格式。 */
-export function createSqliteBackupPort(driver: SqliteDriver, nowIso?: () => string): WorkspaceBackupPort {
+/**
+ * 本地工作空间备份端口：导出一致性表快照（含附件文件，Base64 内嵌），
+ * 恢复时校验格式、表、列、附件内容与大小，再整库替换（失败回滚数据库与附件文件）。
+ */
+export function createSqliteBackupPort(
+  driver: SqliteDriver,
+  nowIso?: () => string,
+  filesStore?: AttachmentFileStore,
+): WorkspaceBackupPort {
   const clock = nowIso ?? (() => new Date().toISOString());
+
+  async function restorePriorFiles(prior: Map<string, Uint8Array | null>): Promise<void> {
+    if (!filesStore) return;
+    for (const [id, bytes] of prior) {
+      try {
+        if (bytes) await filesStore.put(id, bytes);
+        else await filesStore.delete(id);
+      } catch {
+        // 回滚尽力而为；数据库事务已回滚，原库仍是事实来源
+      }
+    }
+  }
 
   return {
     async exportSnapshot(): Promise<WorkspaceSnapshot> {
@@ -638,6 +717,19 @@ export function createSqliteBackupPort(driver: SqliteDriver, nowIso?: () => stri
         }
         tables = collected;
       });
+      const attachmentRows = tables['attachments'] ?? [];
+      const embeddedFiles: Record<string, string> = {};
+      if (attachmentRows.length > 0) {
+        if (!filesStore) throw new Error('当前平台未配置附件文件存储，无法备份含附件的本地空间');
+        for (const row of attachmentRows) {
+          const id = typeof row['id'] === 'string' ? row['id'] : '';
+          const fileName = typeof row['file_name'] === 'string' ? row['file_name'] : id;
+          if (!id) throw new Error('附件元数据缺少 ID，无法生成完整备份');
+          const bytes = await filesStore.get(id);
+          if (!bytes) throw new Error(`附件文件缺失，无法生成完整备份：${fileName}`);
+          embeddedFiles[id] = encodeBase64(bytes);
+        }
+      }
       const metaRows = tables['meta'] ?? [];
       const workspaceRow = metaRows.find((row) => row['key'] === 'workspace');
       if (workspaceRow && typeof workspaceRow['value'] === 'string') {
@@ -656,6 +748,7 @@ export function createSqliteBackupPort(driver: SqliteDriver, nowIso?: () => stri
         exportedAt: clock(),
         workspace,
         tables: tables as WorkspaceSnapshot['tables'],
+        files: embeddedFiles,
       };
     },
 
@@ -666,7 +759,9 @@ export function createSqliteBackupPort(driver: SqliteDriver, nowIso?: () => stri
         throw new Error('备份文件格式或版本不受支持');
       }
       const tables = data.tables;
-      if (!tables || typeof tables !== 'object') throw new Error('备份文件缺少数据表');
+      if (!tables || typeof tables !== 'object' || Array.isArray(tables)) {
+        throw new Error('备份文件缺少数据表');
+      }
       for (const table of Object.keys(tables)) {
         if (!LOCAL_TABLES.includes(table)) throw new Error(`备份包含未知数据表：${table}`);
         const rows = (tables as Record<string, unknown>)[table];
@@ -679,35 +774,110 @@ export function createSqliteBackupPort(driver: SqliteDriver, nowIso?: () => stri
           }
         }
       }
-      await driver.transaction(async (tx) => {
-        for (const table of [...LOCAL_TABLES].reverse()) {
-          await tx.execute(`DELETE FROM "${table}"`);
+
+      // 附件完整性校验：元数据与文件必须一一对应，大小一致，单项不超过上限。
+      const attachmentRows = ((tables as Record<string, unknown>)['attachments'] as Row[] | undefined) ?? [];
+      const expected = new Map<string, number>();
+      for (const row of attachmentRows) {
+        const id = typeof row['id'] === 'string' ? row['id'] : '';
+        const size = row['byte_size'];
+        if (!id) throw new Error('备份中附件元数据缺少 ID');
+        if (expected.has(id)) throw new Error(`备份中附件 ID 重复：${id}`);
+        if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) {
+          throw new Error(`备份中附件大小无效：${row['file_name'] ?? id}`);
         }
-        for (const table of LOCAL_TABLES) {
-          const rows = ((tables as Record<string, unknown>)[table] as Row[] | undefined) ?? [];
-          const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
-          for (const row of rows) {
-            const present = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
-            if (present.length === 0) continue;
-            const placeholders = present.map(() => '?').join(', ');
-            const values = present.map((column) => {
-              const value = row[column];
-              if (value === undefined) return null;
-              if (typeof value === 'boolean') return value ? 1 : 0;
-              if (typeof value === 'number' || typeof value === 'string' || value === null) return value;
-              return JSON.stringify(value);
-            });
-            await tx.execute(
-              `INSERT INTO "${table}" (${present.map((column) => `"${column}"`).join(', ')}) VALUES (${placeholders})`,
-              values,
-            );
+        expected.set(id, size);
+      }
+      const decodedFiles = new Map<string, Uint8Array>();
+      if (data.files !== undefined) {
+        if (!data.files || typeof data.files !== 'object' || Array.isArray(data.files)) {
+          throw new Error('备份中附件内容格式不正确');
+        }
+        const rawFiles = data.files as Record<string, unknown>;
+        for (const id of expected.keys()) {
+          const raw = rawFiles[id];
+          if (typeof raw !== 'string') throw new Error(`备份缺少附件文件内容：${id}`);
+          let bytes: Uint8Array;
+          try {
+            bytes = decodeBase64(raw);
+          } catch {
+            throw new Error(`备份中附件内容损坏：${id}`);
           }
+          if (bytes.byteLength !== expected.get(id)) throw new Error(`备份中附件大小不一致：${id}`);
+          decodedFiles.set(id, bytes);
         }
-      });
+        for (const id of Object.keys(rawFiles)) {
+          if (!expected.has(id)) throw new Error(`备份包含多余的附件文件：${id}`);
+        }
+      } else if (attachmentRows.length > 0) {
+        // 旧版备份没有 files 字段；若含附件元数据则无法恢复出文件
+        throw new Error('备份缺少附件文件内容，无法完整恢复');
+      }
+      if (decodedFiles.size > 0 && !filesStore) {
+        throw new Error('当前平台未配置附件文件存储，无法恢复该备份中的附件');
+      }
+
+      const priorFiles = new Map<string, Uint8Array | null>();
+      const existingIds = filesStore ? await filesStore.listIds() : [];
+      if (filesStore) {
+        const touched = new Set<string>([...existingIds, ...decodedFiles.keys()]);
+        for (const id of touched) priorFiles.set(id, await filesStore.get(id));
+        try {
+          for (const [id, bytes] of decodedFiles) await filesStore.put(id, bytes);
+        } catch (error) {
+          await restorePriorFiles(priorFiles);
+          throw error;
+        }
+      }
+
+      try {
+        await driver.transaction(async (tx) => {
+          for (const table of [...LOCAL_TABLES].reverse()) {
+            await tx.execute(`DELETE FROM "${table}"`);
+          }
+          for (const table of LOCAL_TABLES) {
+            const rows = ((tables as Record<string, unknown>)[table] as Row[] | undefined) ?? [];
+            const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
+            for (const row of rows) {
+              const present = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
+              if (present.length === 0) continue;
+              const placeholders = present.map(() => '?').join(', ');
+              const values = present.map((column) => {
+                const value = row[column];
+                if (value === undefined) return null;
+                if (typeof value === 'boolean') return value ? 1 : 0;
+                if (typeof value === 'number' || typeof value === 'string' || value === null) return value;
+                return JSON.stringify(value);
+              });
+              await tx.execute(
+                `INSERT INTO "${table}" (${present.map((column) => `"${column}"`).join(', ')}) VALUES (${placeholders})`,
+                values,
+              );
+            }
+          }
+        });
+      } catch (error) {
+        await restorePriorFiles(priorFiles);
+        throw error;
+      }
+
+      // 数据库恢复成功后再清理旧数据中不再引用的附件文件（尽力而为，残留文件不影响一致性）
+      if (filesStore) {
+        for (const id of existingIds) {
+          if (!decodedFiles.has(id)) await filesStore.delete(id).catch(() => undefined);
+        }
+      }
+
       const restoredPlans = ((tables['plans'] as Row[] | undefined) ?? []).length;
       const restoredExpenses = ((tables['expenses'] as Row[] | undefined) ?? []).length;
       const restoredVersions = ((tables['itinerary_versions'] as Row[] | undefined) ?? []).length;
-      return { restored: true, plans: restoredPlans, expenses: restoredExpenses, versions: restoredVersions };
+      return {
+        restored: true,
+        plans: restoredPlans,
+        expenses: restoredExpenses,
+        versions: restoredVersions,
+        attachments: decodedFiles.size,
+      };
     },
   };
 }

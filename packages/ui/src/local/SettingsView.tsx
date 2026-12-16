@@ -151,7 +151,7 @@ export function SettingsView({
       const result = await app.data.exportBackup();
       setBackupJson(result.json);
       setBackupName(result.filename);
-      setNotice(`已生成备份快照 ${result.filename}（约 ${(result.json.length / 1024).toFixed(1)} KB），包含计划、行程版本、账单、成员、模板、草稿与配置。`);
+      setNotice(`已生成备份快照 ${result.filename}（约 ${(result.json.length / 1024).toFixed(1)} KB），包含计划、行程版本、账单、收据附件、成员、模板、草稿与配置。`);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -189,7 +189,7 @@ export function SettingsView({
       const result = await app.data.restoreBackup(restoreText);
       setRestoreText('');
       setRestoreConfirm(false);
-      setNotice(`恢复完成：${result.plans} 个计划、${result.versions} 个行程版本、${result.expenses} 笔账单。`);
+      setNotice(`恢复完成：${result.plans} 个计划、${result.versions} 个行程版本、${result.expenses} 笔账单、${result.attachments ?? 0} 个附件。`);
       await onDataReplaced();
     } catch (err) {
       setError(errorMessage(err));
@@ -290,8 +290,8 @@ export function SettingsView({
       <div className="ta-card">
         <h3>备份与恢复</h3>
         <p className="ta-muted">
-          备份是包含计划、行程版本、成员、账单、模板、草稿与 AI 非密钥配置的一致快照（JSON）。AI 密钥不进入备份，请在换机后重新填写。
-          恢复会整库替换当前本地数据，请先导出当前数据的备份。
+          备份是包含计划、行程版本、成员、账单、收据附件文件、模板、草稿与 AI 非密钥配置的一致快照（JSON）。AI 密钥不进入备份，请在换机后重新填写。
+          恢复会整库替换当前本地数据并同步还原附件文件，请先导出当前数据的备份。
         </p>
         <div className="ta-actions">
           <button type="button" className="ta-primary" disabled={busy} onClick={() => void exportBackup()}>
@@ -332,7 +332,7 @@ export function SettingsView({
       <div className="ta-card ta-danger-card">
         <h3>删除本地空间数据</h3>
         <p className="ta-muted">
-          删除会永久清空当前本地空间内的所有计划、行程、账单、成员、模板与草稿，且不可恢复。卸载应用或清除应用数据前，请先在下方完成备份导出。
+          删除会永久清空当前本地空间内的所有计划、行程、账单、收据附件、成员、模板与草稿，且不可恢复。卸载应用或清除应用数据前，请先在下方完成备份导出。
         </p>
         {deleteStage === 0 && (
           <button type="button" onClick={() => { setDeleteStage(1); setNotice(null); }}>删除全部本地数据…</button>

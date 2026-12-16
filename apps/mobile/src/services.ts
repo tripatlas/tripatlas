@@ -18,6 +18,7 @@ import {
 } from '@tripatlas/local-data';
 
 import { runOpenRouterProbe } from './adapters/aiProbe.js';
+import { createNativeAttachmentFileStore } from './adapters/attachmentFileStore.js';
 import { createCommunitySqliteDriver } from './adapters/communityDriver.js';
 import { createFetchAiTransport } from './adapters/fetchAiTransport.js';
 import { createMobilePlatformAdapter } from './adapters/mobilePlatform.js';
@@ -96,8 +97,9 @@ export async function createMobileServices(log: (line: string) => void): Promise
   }
 
   const secrets = createNativeSecretStore();
+  const files = createNativeAttachmentFileStore();
   const workspaceStore = createSqliteWorkspaceStore(workspaceDriver);
-  const backup = createSqliteBackupPort(workspaceDriver, clock.nowIso);
+  const backup = createSqliteBackupPort(workspaceDriver, clock.nowIso, files);
   const envKey = (import.meta.env.VITE_OPENROUTER_KEY as string | undefined)?.trim() ?? '';
   const envModel = (import.meta.env.VITE_OPENROUTER_MODEL as string | undefined)?.trim() ?? '';
   const envBase = (import.meta.env.VITE_OPENROUTER_BASE_URL as string | undefined)?.trim() || 'https://openrouter.ai/api/v1';
@@ -113,6 +115,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     secrets,
     transport: createFetchAiTransport(),
     backup,
+    files,
     workspaceName: '我的旅行空间',
     ownerDisplayName: '我',
     ...(defaultAi ? { defaultAi } : {}),

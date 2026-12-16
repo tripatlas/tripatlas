@@ -2,10 +2,12 @@ import type { AiProtocol } from '@tripatlas/shared/ai';
 
 import type { WorkspaceBackupPort } from '../domain/types.js';
 import type { AiTransport } from '../ports/ai.js';
+import type { AttachmentFileStore } from '../ports/attachments.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { SecretStore } from '../ports/platform.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import { createAiService, type AiService } from './aiService.js';
+import { createAttachmentService, type AttachmentService } from './attachmentService.js';
 import { createDraftService, type DraftService } from './draftService.js';
 import { createExpenseService, type ExpenseService } from './expenseService.js';
 import { createItineraryService, type ItineraryService } from './itineraryService.js';
@@ -29,8 +31,16 @@ export interface WorkspaceApp {
   readonly drafts: DraftService;
   readonly templates: TemplateService;
   readonly ai: AiService;
+  readonly attachments: AttachmentService;
   readonly data: DataService;
 }
+
+const UNAVAILABLE_FILES: AttachmentFileStore = {
+  async put() { throw new Error('当前平台未配置附件文件存储'); },
+  async get() { throw new Error('当前平台未配置附件文件存储'); },
+  async delete() { throw new Error('当前平台未配置附件文件存储'); },
+  async listIds() { throw new Error('当前平台未配置附件文件存储'); },
+};
 
 export interface WorkspaceAppDeps {
   readonly store: WorkspaceStore;
@@ -39,6 +49,8 @@ export interface WorkspaceAppDeps {
   readonly secrets: SecretStore;
   readonly transport: AiTransport;
   readonly backup: WorkspaceBackupPort;
+  /** 附件文件存储（应用私有目录）；未注入时附件能力不可用且无法备份/恢复带附件的快照。 */
+  readonly files?: AttachmentFileStore;
   readonly workspaceName?: string;
   readonly ownerDisplayName?: string;
   readonly defaultAi?: { protocol: AiProtocol; baseUrl: string; model: string; apiKey?: string };
@@ -49,6 +61,7 @@ export interface WorkspaceAppDeps {
  * 同一套用例可被 App 本地模式（SQLite + 直连模型）与后续 Web/服务端适配层复用。
  */
 export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
+  const files = deps.files;
   const plans = createPlanService({
     store: deps.store,
     clock: deps.clock,
@@ -74,12 +87,25 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     transport: deps.transport,
     ...(deps.defaultAi ? { defaultAi: deps.defaultAi } : {}),
   });
+  const attachments = createAttachmentService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    files: files ?? UNAVAILABLE_FILES,
+  });
   const workspace = createWorkspaceService({
     store: deps.store,
     clock: deps.clock,
     ids: deps.ids,
+    ...(files ? { files } : {}),
     ...(deps.workspaceName ? { workspaceName: deps.workspaceName } : {}),
   });
-  const data = createDataService({ store: deps.store, clock: deps.clock, itinerary, backup: deps.backup });
-  return { workspace, plans, members, itinerary, expenses, drafts, templates, ai, data };
+  const data = createDataService({
+    store: deps.store,
+    clock: deps.clock,
+    itinerary,
+    backup: deps.backup,
+    ...(files ? { files } : {}),
+  });
+  return { workspace, plans, members, itinerary, expenses, drafts, templates, ai, attachments, data };
 }

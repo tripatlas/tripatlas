@@ -3,7 +3,10 @@ package com.tripatlas.app;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.OpenableColumns;
+import android.util.Base64;
 
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
@@ -15,8 +18,11 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -25,6 +31,7 @@ import java.util.Locale;
  * 端侧文件导出/分享适配：
  * - saveTextFile: 调用系统文件选择器（SAF）把离线 HTML / 备份 JSON 保存到用户选定位置
  * - shareText: 写入应用缓存并通过 FileProvider 调用系统分享面板
+ * - pickFile: 调用系统文件选择器（SAF）选择收据/附件文件并返回受限大小的内容
  */
 @CapacitorPlugin(name = "TriAtlasPlatform")
 public class TriAtlasPlatformPlugin extends Plugin {
@@ -85,6 +92,93 @@ public class TriAtlasPlatformPlugin extends Plugin {
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("保存文件失败: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void pickFile(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(call, intent, "pickFileResult");
+    }
+
+    private static byte[] readLimited(InputStream input, int maxBytes) throws IOException {
+        if (input == null) throw new IOException("无法读取所选文件");
+        try (InputStream in = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (out.size() + read > maxBytes) {
+                    throw new IOException("所选文件超过大小上限");
+                }
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    @ActivityCallback
+    private void pickFileResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+        Intent data = result.getData();
+        Uri uri = data == null ? null : data.getData();
+        if (uri == null) {
+            call.reject("未选择文件");
+            return;
+        }
+        try {
+            int maxBytes = Math.max(1, Math.min(call.getInt("maxBytes", 5 * 1024 * 1024), 20 * 1024 * 1024));
+            String name = "附件";
+            long declaredSize = -1;
+            Context context = getContext();
+            try (Cursor cursor = context.getContentResolver().query(
+                    uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
+                    if (nameIndex >= 0 && !cursor.isNull(nameIndex)) name = cursor.getString(nameIndex);
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex);
+                }
+            }
+            if (declaredSize > maxBytes) {
+                call.reject("所选文件超过大小上限（" + (maxBytes / (1024 * 1024)) + " MB）");
+                return;
+            }
+            if (name != null) name = name.trim();
+            if (name == null || name.isEmpty()) name = "附件";
+            if (name.length() > 200) name = name.substring(0, 200);
+            String mimeType = context.getContentResolver().getType(uri);
+            if (mimeType == null || mimeType.isEmpty()) mimeType = "application/octet-stream";
+            byte[] bytes;
+            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                bytes = readLimited(in, maxBytes);
+            } catch (IOException e) {
+                if (e.getMessage() != null && e.getMessage().contains("大小上限")) {
+                    call.reject("所选文件超过大小上限（" + (maxBytes / (1024 * 1024)) + " MB）");
+                    return;
+                }
+                throw e;
+            }
+            if (bytes.length == 0) {
+                call.reject("所选文件为空");
+                return;
+            }
+            JSObject ret = new JSObject();
+            ret.put("cancelled", false);
+            ret.put("name", name);
+            ret.put("mimeType", mimeType);
+            ret.put("size", bytes.length);
+            ret.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("读取所选文件失败: " + e.getMessage(), e);
         }
     }
 

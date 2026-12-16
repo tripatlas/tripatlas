@@ -4,9 +4,11 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  MAX_ATTACHMENT_BYTES,
   createCapabilityProfile,
   createProbeService,
   createWorkspaceApp,
+  encodeBase64,
   type AiHttpRequest,
   type AiTransport,
   type ProbeStore,
@@ -14,7 +16,8 @@ import {
 } from '@tripatlas/core';
 
 import { createSqliteBackupPort, createSqliteWorkspaceStore, LOCAL_MIGRATIONS, migrate } from '../src/index.js';
-import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+import { createMemoryAttachmentFileStore } from '../src/index.js';
+import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '../src/nodeDriver.js';
 
 const tempDirs: string[] = [];
 const drivers: Array<{ close(): Promise<void> }> = [];
@@ -51,13 +54,15 @@ async function setup(transport?: AiTransport) {
   const aiTransport: AiTransport = transport ?? {
     async send() { return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) }; },
   };
+  const files = createMemoryAttachmentFileStore();
   const app = createWorkspaceApp({
     store,
     clock,
     ids,
     secrets,
     transport: aiTransport,
-    backup: createSqliteBackupPort(driver, clock.nowIso),
+    backup: createSqliteBackupPort(driver, clock.nowIso, files),
+    files,
   });
   const probeStore: ProbeStore = {
     async insert() {},
@@ -65,7 +70,7 @@ async function setup(transport?: AiTransport) {
     async count() { return 301; },
   };
   const probe = createProbeService({ store: probeStore, clock, ids });
-  return { dir, driver, store, app, secrets, probe, capabilities: createCapabilityProfile('local') };
+  return { dir, driver, store, app, secrets, probe, files, capabilities: createCapabilityProfile('local') };
 }
 
 describe('local workspace app', () => {
@@ -125,7 +130,7 @@ describe('local workspace app', () => {
       store: reopenedStore, clock: { nowIso: () => '2026-06-01T00:00:00.000Z' },
       ids: { newId: () => 'reopen-1' }, secrets: memorySecrets(),
       transport: { async send() { return { status: 200, bodyText: '{}' }; } },
-      backup: createSqliteBackupPort(reopened),
+      backup: createSqliteBackupPort(reopened, undefined, createMemoryAttachmentFileStore()),
     });
     const summaries = await reopenedApp.plans.list();
     expect(summaries).toHaveLength(1);
@@ -216,5 +221,116 @@ describe('local workspace app', () => {
     expect(version.source).toBe('ai');
     expect(version.data.days).toHaveLength(2);
     expect((await app.drafts.get(result.draft!.id)).status).toBe('adopted');
+  });
+
+  it('stores attachment files outside the database, includes them in backups and rolls back both on failure', async () => {
+    const { app, files } = await setup();
+    const plan = await app.plans.create({
+      title: '附件测试', origin: '', destinations: [], travelers: 1, preferences: {},
+    });
+    const owner = (await app.members.list(plan.id))[0]!;
+    const expense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信', payer_id: owner.id,
+      amount: 1000, unit_basis: 'per_group', split_mode: 'equal', participants: [owner.id],
+    });
+    const original = new TextEncoder().encode('receipt-original');
+    const meta = await app.attachments.add({
+      planId: plan.id, expenseId: expense.id, fileName: '../票据\\receipt.png',
+      mimeType: 'image/png', bytes: original,
+    });
+    expect(meta.fileName).toBe('.._票据_receipt.png');
+    expect(meta.byteSize).toBe(original.byteLength);
+    expect(await app.attachments.listByExpense(plan.id, expense.id)).toHaveLength(1);
+    expect((await app.attachments.read(meta.id)).bytes).toEqual(original);
+    // 文件在私有文件存储中，不在数据库表内
+    const rawRows = await files.listIds();
+    expect(rawRows).toEqual([meta.id]);
+
+    await expect(app.attachments.add({
+      planId: plan.id, expenseId: 'missing-expense', fileName: 'x.pdf', bytes: original,
+    })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(app.attachments.add({
+      planId: plan.id, fileName: 'too-big.bin', bytes: new Uint8Array(MAX_ATTACHMENT_BYTES + 1),
+    })).rejects.toThrow('5 MB');
+    await expect(app.attachments.add({
+      planId: plan.id, fileName: 'empty.bin', bytes: new Uint8Array(),
+    })).rejects.toThrow('为空');
+    expect(await files.listIds()).toEqual([meta.id]);
+
+    const backup = await app.data.exportBackup();
+    const parsed = JSON.parse(backup.json) as {
+      files: Record<string, string>;
+      tables: { attachments: unknown[]; plans: Array<Record<string, unknown>> };
+    };
+    expect(parsed.files[meta.id]).toBe(encodeBase64(original));
+    expect(parsed.tables.attachments).toHaveLength(1);
+    expect(JSON.stringify(parsed.tables.attachments)).not.toContain('receipt-original');
+
+    // 缺少文件内容 / 内容损坏 / 大小不一致的备份都拒绝恢复，且不破坏现有数据与文件
+    const missingFile = structuredClone(parsed);
+    delete missingFile.files[meta.id];
+    await expect(app.data.restoreBackup(JSON.stringify(missingFile))).rejects.toThrow('缺少附件文件内容');
+    const extraFile = structuredClone(parsed);
+    extraFile.files['orphan-id'] = encodeBase64(new Uint8Array([1]));
+    await expect(app.data.restoreBackup(JSON.stringify(extraFile))).rejects.toThrow('多余的附件文件');
+    const wrongSize = structuredClone(parsed);
+    wrongSize.files[meta.id] = encodeBase64(new Uint8Array([1, 2, 3]));
+    await expect(app.data.restoreBackup(JSON.stringify(wrongSize))).rejects.toThrow('大小不一致');
+    expect((await app.attachments.read(meta.id)).bytes).toEqual(original);
+    expect(await app.plans.list()).toHaveLength(1);
+
+    // 删除全部数据会同时清理私有目录文件
+    await app.workspace.deleteAllData();
+    expect(await app.plans.list(true)).toHaveLength(0);
+    expect(await files.listIds()).toEqual([]);
+    await expect(app.attachments.read(meta.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    // 恢复备份会还原元数据与文件
+    const restored = await app.data.restoreBackup(backup.json);
+    expect(restored.attachments).toBe(1);
+    expect((await app.attachments.read(meta.id)).bytes).toEqual(original);
+    expect(await app.attachments.listByExpense(plan.id, expense.id)).toHaveLength(1);
+
+    // 文件先写入、数据库事务失败时：数据库与旧附件文件都应回滚
+    const replacement = new Uint8Array(original.byteLength).map((_, index) => index + 1);
+    const failing = JSON.parse(backup.json) as typeof parsed;
+    failing.files[meta.id] = encodeBase64(replacement);
+    failing.tables.plans.push({ ...failing.tables.plans[0]! });
+    await expect(app.data.restoreBackup(JSON.stringify(failing))).rejects.toThrow();
+    expect((await app.attachments.read(meta.id)).bytes).toEqual(original);
+    expect(await app.plans.list(true)).toHaveLength(1);
+
+    // 旧版（无 files 字段且无附件）备份仍可恢复，并清理当前附件文件
+    const legacy = structuredClone(parsed) as {
+      files?: Record<string, string>;
+      tables: Record<string, unknown>;
+    };
+    delete legacy.files;
+    legacy.tables['attachments'] = [];
+    legacy.tables['plans'] = [];
+    const legacyRestored = await app.data.restoreBackup(JSON.stringify(legacy));
+    expect(legacyRestored.attachments).toBe(0);
+    expect(await files.listIds()).toEqual([]);
+
+    // 恢复附件备份后再删除单个附件
+    await app.data.restoreBackup(backup.json);
+    await app.attachments.remove(meta.id);
+    expect(await files.listIds()).toEqual([]);
+    await expect(app.attachments.read(meta.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('persists attachment files on disk through the node file store', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-att-'));
+    tempDirs.push(dir);
+    const store = createNodeAttachmentFileStore(join(dir, 'attachments'));
+    const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+    expect(await store.get('a-1')).toBeNull();
+    await store.put('a-1', bytes);
+    const loaded = await store.get('a-1');
+    expect(new Uint8Array(loaded!)).toEqual(bytes);
+    expect(await store.listIds()).toEqual(['a-1']);
+    await store.delete('a-1');
+    expect(await store.listIds()).toEqual([]);
+    await expect(store.put('../escape', bytes)).rejects.toThrow('附件 ID 格式不正确');
   });
 });

@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ProbeSqlitePlugin.class);
         registerPlugin(TriAtlasSecurePlugin.class);
         registerPlugin(TriAtlasPlatformPlugin.class);
+        registerPlugin(TriAtlasFilesPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

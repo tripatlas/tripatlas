@@ -1,8 +1,16 @@
+export interface PlatformFile {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
 /** 宿主能力端口：由 Web / Android 各自实现，UI 与用例只通过它调用平台能力。 */
 export interface PlatformAdapter {
   isOnline(): Promise<boolean>;
   saveTextFile(input: { name: string; mimeType: string; content: string }): Promise<{ uri: string }>;
   shareText(input: { title: string; text: string }): Promise<void>;
+  /** 通过系统文件选择器选择单个文件；用户取消返回 null。 */
+  pickFile?(options?: { maxBytes?: number }): Promise<PlatformFile | null>;
 }
 
 /** 凭证存储端口：令牌、AI 密钥等只能落到系统安全存储，不进普通存储与日志。 */

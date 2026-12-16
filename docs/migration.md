@@ -39,17 +39,18 @@
 
 ### `packages/local-data`（本地 SQLite）
 
-- `LOCAL_MIGRATIONS`（v1）与 `LOCAL_TABLES` / 列白名单：`meta`、`plans`、`plan_members`、`itinerary_versions`、`expenses`、`drafts`、`templates`、`ai_config`、`ai_jobs`
-- `createSqliteWorkspaceStore(driver)` 实现 `WorkspaceStore`，通过已有 `SqliteDriver` 端口支持事务；`createSqliteBackupPort(driver)` 导出一致性快照（事务读取全部表），恢复时校验格式/表/列并整库替换
-- 测试 `test/workspaceApp.test.ts`：真实 `node:sqlite` 驱动跑通计划→行程→账单→结算、关闭重开持久化、HTML 导出/备份恢复、AI 草稿生成幂等与采纳
+- `LOCAL_MIGRATIONS`（v1 工作空间表；v2 新增附件表 `attachments`）与 `LOCAL_TABLES` / 列白名单：`meta`、`plans`、`plan_members`、`itinerary_versions`、`expenses`、`drafts`、`templates`、`ai_config`、`ai_jobs`、`attachments`
+- `attachments` 表只保存元数据（计划/账单、文件名、MIME、字节数、时间）；文件内容通过 `AttachmentFileStore` 端口存入私有目录（Node 测试用 `createNodeAttachmentFileStore` / `createMemoryAttachmentFileStore`）
+- `createSqliteWorkspaceStore(driver)` 实现 `WorkspaceStore`，通过已有 `SqliteDriver` 端口支持事务；`createSqliteBackupPort(driver, nowIso?, files?)` 导出一致性快照（事务读取全部表 + 按元数据内嵌附件 Base64），恢复时校验格式/表/列/附件内容与大小，先写文件再整库事务替换，任一步失败回滚数据库与旧附件文件；旧版无附件备份仍可恢复
+- 测试 `test/workspaceApp.test.ts`：真实 `node:sqlite` 驱动跑通计划→行程→账单→结算、关闭重开持久化、HTML 导出/备份恢复、AI 草稿生成幂等与采纳，以及附件保存/读取/删除、备份内嵌、缺失/损坏/超限拒绝、删除空间清理文件、事务失败回滚文件、旧备份兼容
 
 ### `packages/ui`（共享本地应用界面）
 
 - 保留阶段 0 `AppRoot` 探针视图（未注入 `services.app` 时使用）
 - 新增 `WorkspaceApp`：仅通过注入的 `AppServices.app` 与可选 `platform` 访问能力，不直接 HTTP / SQLite / 浏览器存储
   - 计划列表/新建/编辑/删除/回收站恢复
-  - 计划详情：行程版本查看/恢复/删除/存为模板；账单记一笔/编辑/删除/恢复/分类统计/每人净额与建议转账；本地成员；AI 草稿查看/采纳/拒绝；导入解析预览与保存版本；AI 生成/编辑；导出离线 HTML（保存/系统分享/复制）
-  - 全局模板页与设置页（空间重命名、AI 配置与连接测试、备份导出/恢复、二次确认删除本地数据）
+  - 计划详情：行程版本查看/恢复/删除/存为模板；账单记一笔/编辑/删除/恢复/分类统计/每人净额与建议转账；账单收据附件选择/列表/删除；本地成员；AI 草稿查看/采纳/拒绝；导入解析预览与保存版本；AI 生成/编辑；导出离线 HTML（保存/系统分享/复制）
+  - 全局模板页与设置页（空间重命名、AI 配置与连接测试、含附件的一致备份导出/恢复、二次确认删除本地数据并同步清理附件文件）
 - 本地模式能力声明 `createCapabilityProfile('local')` 只包含 externalAi/maps/localExport，界面不提供邀请、多人协作、公开分享链接、平台管理入口
 - UI 测试覆盖阶段 0 探针及本地应用壳渲染与无协作/管理入口
 
@@ -59,20 +60,22 @@
 - 升级前若已有数据库且目标版本更高，先 `VACUUM INTO` 生成 `tripatlas_workspace_backup_before_v<版本>_<时间>.db` 副本；备份或迁移失败则抛错停止加载业务数据，原数据库不被覆盖
 - 原生插件：
   - `TriAtlasSecure`：Android Keystore 主密钥 + AES-GCM，密文写应用私有 SharedPreferences，用于保存 AI API Key（`SecretStore` 端口）
-  - `TriAtlasPlatform`：SAF 系统文件选择器保存文本文件；写入缓存目录经 FileProvider + 系统分享面板分享离线 HTML / 备份 JSON（`PlatformAdapter` 端口）
+  - `TriAtlasPlatform`：SAF 系统文件选择器保存文本文件、选择附件文件（上限 5 MB，返回 Base64）；写入缓存目录经 FileProvider + 系统分享面板分享离线 HTML / 备份 JSON（`PlatformAdapter` 端口）
+  - `TriAtlasFiles`：附件私有目录 `filesDir/triatlas/attachments` 的原子写入/读取/删除/枚举，仅接受安全 ID，经 `AttachmentFileStore` 端口接入核心
   - `ProbeSqlite`：薄原生 SQLite 备选与阶段 0 诊断
 - AI 传输 `createFetchAiTransport`：App 内直接请求用户配置的外部模型 API，不经过任何 TriAtlas 服务端或平台代理；未配置 env 时使用 App 内设置，`.env.local` 配置会在首次启动迁移到安全存储
 - 本地直连生成使用精简提示词以适配免费推理模型的输出额度；输出仍经共享校验器校验，失败写入任务记录并清晰提示
 - 实测（Pixel_10a AVD，API 37）：
   - 首次启动生成本地空间、建库 v1；杀进程重启数据保留，第二次启动 `boot.toDoubleRafMs=216ms` 量级
   - 真机流程：新建计划 → 添加成员 → 导入 L1 TripData → 账单 ¥128.50 均摊（两人各 ¥64.25、建议转账正确）→ 导出离线 HTML（SAF 保存打开系统文件选择器并成功取消提示）→ 备份生成 JSON（9 张表）并整库恢复成功
+  - 附件与迁移真机流程（Pixel_10a AVD）：旧 v1 数据库升级到 v2 前生成 `VACUUM INTO` 备份，v2 就绪且原有数据保留；账单行添加附件走系统 DocumentsUI 选择文件，文件写入应用私有目录、元数据入库；生成含附件 Base64 的备份并整库恢复成功（含 1 个附件），文件保留
   - 真实 OpenRouter 免费模型 `nvidia/nemotron-3.5-lightning:free` 直连生成 4 天草稿成功（约 60 秒），草稿采纳后生成 v2 生效版本；密钥保存到安全存储且不进备份/数据库/日志
 
 ## 待迁移 / 后续收口（按 RESTART_PLAN）
 
 1. `apps/web` 页面迁入 `packages/ui` / 注入应用服务，HTTP 适配器接入 `core`，清除页面直接 `api/*` / `data/repository` 导入，并保持现有 Web 400 用例与在线流程不回退
 2. `apps/server` 业务模块改用共享 `core` 用例与校验，保留 Express 传输、认证、RBAC 执行层、审计、幂等、在线分享、管理、配额、同步；在线专属能力不进本地模式
-3. 本地端后续增强：附件元数据与私有目录/备份一致性、地图 SDK 接入与降级、原生生命周期/返回键/网络状态完善、R8 release 构建与 API 26 真机/低存储测试
+3. 本地端后续增强：地图 SDK 接入与降级、原生生命周期/返回键/网络状态完善、R8 release 构建与 API 26 真机/低存储测试
 4. 同步、多人协作、桌面端按计划后续设计，首版不引入 outbox / CRDT / 本地远程自动合并
 
 ## 已知注意

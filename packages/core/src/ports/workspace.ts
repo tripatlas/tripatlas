@@ -2,6 +2,7 @@ import type {
   AiConfigRecord,
   AiJobInput,
   AiJobRecord,
+  AttachmentMeta,
   DraftRecord,
   ExpenseRecord,
   ItineraryVersionDetail,
@@ -67,6 +68,15 @@ export interface AiRepository {
   listJobs(planId: string): Promise<AiJobRecord[]>;
 }
 
+export interface AttachmentRepository {
+  listAll(): Promise<AttachmentMeta[]>;
+  listByPlan(planId: string): Promise<AttachmentMeta[]>;
+  listByExpense(planId: string, expenseId: string): Promise<AttachmentMeta[]>;
+  findById(id: string): Promise<AttachmentMeta | undefined>;
+  insert(attachment: AttachmentMeta): Promise<void>;
+  deleteById(id: string): Promise<void>;
+}
+
 export interface MetaRepository {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
@@ -86,6 +96,7 @@ export interface WorkspaceStore {
   readonly drafts: DraftRepository;
   readonly templates: TemplateRepository;
   readonly ai: AiRepository;
+  readonly attachments: AttachmentRepository;
   transaction<T>(work: (tx: WorkspaceStore) => Promise<T>): Promise<T>;
   /** 清空全部业务表（保留表结构），用于恢复备份前的替换。 */
   clearAll(): Promise<void>;

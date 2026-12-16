@@ -141,6 +141,23 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_local_ai_jobs_plan ON ai_jobs (plan_id, created_at DESC)`,
     ],
   },
+  {
+    version: 2,
+    name: 'local_attachments',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        expense_id TEXT,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_local_attachments_plan ON attachments (plan_id, created_at ASC)`,
+      `CREATE INDEX IF NOT EXISTS idx_local_attachments_expense ON attachments (plan_id, expense_id, created_at ASC)`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的本地表白名单（不含 SQLite 系统表）。 */
@@ -154,6 +171,7 @@ export const LOCAL_TABLES: readonly string[] = [
   'templates',
   'ai_config',
   'ai_jobs',
+  'attachments',
 ];
 
 export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
@@ -190,5 +208,8 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
   ai_jobs: [
     'id', 'plan_id', 'mode', 'status', 'model', 'draft_id', 'error_code',
     'error_message', 'request_json', 'client_mutation_id', 'created_at', 'finished_at',
+  ],
+  attachments: [
+    'id', 'plan_id', 'expense_id', 'file_name', 'mime_type', 'byte_size', 'created_at',
   ],
 };

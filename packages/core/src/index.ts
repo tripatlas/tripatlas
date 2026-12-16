@@ -1,3 +1,4 @@
+export { encodeBase64, decodeBase64 } from './base64.js';
 export { AppError, type AppErrorCode } from './errors.js';
 export type { ActorContext, PlatformRole } from './context.js';
 export {
@@ -10,7 +11,11 @@ export {
 export type { Clock, IdGenerator } from './ports/clock.js';
 export type { ProbeRecord, ProbeStore } from './ports/probe.js';
 export type { AiHttpRequest, AiHttpResponse, AiTransport } from './ports/ai.js';
-export type { PlatformAdapter, SecretStore } from './ports/platform.js';
+export type { PlatformAdapter, PlatformFile, SecretStore } from './ports/platform.js';
+export {
+  MAX_ATTACHMENT_BYTES,
+  type AttachmentFileStore,
+} from './ports/attachments.js';
 export type {
   AiProbeResult,
   CheckResult,
@@ -28,6 +33,7 @@ export type {
   DraftRepository,
   TemplateRepository,
   AiRepository,
+  AttachmentRepository,
   MetaRepository,
 } from './ports/workspace.js';
 export { createProbeService, type ProbeService, type ProbeServiceDeps } from './services/probe.js';
@@ -43,6 +49,7 @@ export type {
   ExpenseSummaryGroup,
 } from './services/expenseService.js';
 export type { DraftService } from './services/draftService.js';
+export type { AttachmentService } from './services/attachmentService.js';
 export type { AiService, AiTestInput } from './services/aiService.js';
 export type {
   WorkspaceService,
