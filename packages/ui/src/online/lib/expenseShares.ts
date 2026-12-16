@@ -3,6 +3,7 @@
  */
 
 import {
+  personalStats,
   settle,
   splitByAmount,
   splitByRatio,
@@ -10,7 +11,8 @@ import {
   splitExcludeAll,
   type Share,
 } from '@tripatlas/shared/split';
-import type { Expense, SplitMode } from '@tripatlas/shared/types';
+import { attributeExpensePhase, type PhaseAttribution } from '@tripatlas/shared/phase';
+import type { Expense, Member, Phase, SplitMode } from '@tripatlas/shared/types';
 
 /** 按分摊方式计算份额。 */
 export function computeShares(
@@ -49,6 +51,29 @@ export function computeSettlement(expenses: readonly Expense[]): ReturnType<type
     payers[expense.payer_id] = (payers[expense.payer_id] ?? 0) + (expense.amount_cny ?? expense.amount);
   }
   return settle(shareList, payers);
+}
+
+/** 双人均口径统计。 */
+export function computePersonalStats(
+  expenses: readonly Expense[],
+  members: readonly Member[],
+): ReturnType<typeof personalStats> {
+  return personalStats(expenses, members);
+}
+
+/** 账单的阶段归属（自动推导 / 手动覆盖）。 */
+export function computeExpensePhase(
+  expense: Expense,
+  phases: readonly Phase[],
+  days: readonly { day_no: number; date?: string }[],
+): PhaseAttribution {
+  const dateToDay = new Map<string, number>();
+  for (const day of days) {
+    if (day.date) dateToDay.set(day.date, day.day_no);
+  }
+  return attributeExpensePhase(expense, phases, {
+    dateToDayNo: (date: string) => dateToDay.get(date),
+  });
 }
 
 /** 把出行人数规整为可用于人均计算的正整数。 */

@@ -40,6 +40,10 @@ export { NotFoundPage } from './NotFoundPage.js';
 export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
 export { PlanProfilePage } from './PlanProfilePage.js';
+export { PlanDetailPage } from './pages/PlanDetailPage.js';
+export { ExpenseTab, type ExpenseTabProps } from './pages/ExpenseTab.js';
+export { ItineraryTab, type ItineraryTabProps } from './pages/ItineraryTab.js';
+export { AiDrawer, type AiDrawerProps } from './components/AiDrawer.js';
 export { ImportPage } from './pages/ImportPage.js';
 export { DraftReviewPage } from './pages/DraftReviewPage.js';
 export {

@@ -771,7 +771,9 @@ describe('QA · 反证检查（无 React 重画路径）', () => {
   it('行程正文的容器只有 TripSurface 一处（其它页面不直接渲染 days/places/segments 内容）', () => {
     // ItineraryTab 是页面壳：只给渲染器一个定高容器（版本/导入/导出已上移到页头，
     // 日期与方式筛选由渲染器自带的 chip 提供，宿主不再画第二套）
-    const itTab = sourceFiles.find((f) => f.rel.endsWith('pages/ItineraryTab.tsx'));
+    const itTab = sourceFiles.find(
+      (f) => f.rel === 'packages/ui/src/online/pages/ItineraryTab.tsx',
+    );
     const text = itTab?.lines.map((l) => l.text).join('\n') ?? '';
     expect(text).toContain('<TripSurface');
     // 页面壳里不得出现 slots / meal / segment 等正文内容的渲染
