@@ -1,10 +1,11 @@
 import {
   AI_PROTOCOLS,
-  buildTripDataGuide,
   parseGenerationOutput,
   type AiProtocol,
   type PlatformPromptPlan,
 } from '@tripatlas/shared/ai';
+import { BUDGET_CATEGORIES, REMINDER_CATEGORIES } from '@tripatlas/shared/constants';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
 import { normalizeTripCrs } from '@tripatlas/shared/geo';
 
 import { AppError } from '../errors.js';
@@ -98,8 +99,8 @@ function compactPlanSummary(plan: PlatformPromptPlan): string {
 }
 
 /**
- * 本地直连模型提示词：携带计划摘要并复用共享 TripData 写作规范，
- * 输出由共享 parseGenerationOutput 严格校验。
+ * 本地直连模型提示词：携带计划摘要与当前契约的关键字段约束
+ * （契约版本、提醒分类、预算 node_key 等），输出由共享 parseGenerationOutput 严格校验。
  */
 function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements: string): string {
   const parts = [
@@ -107,13 +108,17 @@ function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements:
     compactPlanSummary(plan),
   ];
   if (extraRequirements.trim()) parts.push(`补充要求：${extraRequirements.trim()}`);
-  parts.push('【TripData 写作规范】');
-  parts.push(buildTripDataGuide());
   parts.push(
-    `【硬性要求】days 必须恰好 ${plan.days} 项（day_no 从 1 到 ${plan.days} 连续且不重复），每天 title 与 morning/afternoon/evening 三段都非空；` +
-      `place_keys 只能引用 places 中已有的 key；所有顶层字段齐全且只使用规范中列出的字段；` +
-      `reminders[].category 只能取规范列出的值；budget_items 每项必须有唯一 id 和指向当天真实节点的 node_key（如 day_no 对应 d{day_no}-meal-lunch、d{day_no}-spot-{place_key}），没有预算项时输出空数组 []；` +
-      '不输出账单、成员或结算字段。只输出一个合法 JSON 对象 {"trip": {...}}，不要 Markdown 或解释。',
+    `TripData 顶层字段必须齐全：contract_version="${CONTRACT_VERSION}"、renderer_version="${RENDERER_VERSION}"、title、subtitle、` +
+      `meta{travelers,origin,destinations,date_from,date_to,days,nights}、overview{kpis:[],route:[],decisions:[]}、stays、reminders、` +
+      `days、places、place_infos:{}、ratings:{}、meals:{}、segments、transit_details:{}、budget_items。`,
+    `days 必须恰好 ${plan.days} 项（day_no 从 1 到 ${plan.days} 连续不重复），每天 title 与 slots.morning/afternoon/evening 都非空；place_keys 只能引用 places 中已有的 key。`,
+    `places 每项含 key、name、type（spot|hotel|air|city|road|food）；没有把握时省略 lat/lng/crs。`,
+    `reminders 可输出 []；需要时 category 只能取：${REMINDER_CATEGORIES.join(' / ')}，并含 title 与 content。`,
+    `segments 每项含唯一 id、day_no、mode（air|road|city|walk|within）、from_key、to_key；无需交通段时输出 []。`,
+    `budget_items 可输出 []；需要时每项必须含唯一 id、day_no、category（${BUDGET_CATEGORIES.join('|')}）、item、low、high（非负整数元且 low<=high）、count_basis（per_person|per_group|per_item）与 node_key；` +
+      `node_key 必须指向当天真实节点：d{day_no}-meal-breakfast|lunch|dinner、d{day_no}-slot-morning|afternoon|evening、d{day_no}-seg-{segment.id}、d{day_no}-spot-{place_key}，不确定时直接输出 []。`,
+    '只包含行程字段，不包含账单、成员或结算字段；只输出一个合法 JSON 对象 {"trip": {...}}，不要 Markdown、解释或思考过程。',
   );
   return parts.join('\n');
 }
@@ -132,9 +137,9 @@ function buildLocalEditPrompt(
     `当前行程 JSON：${JSON.stringify(currentTrip)}`,
     `修改要求：${requirement}`,
     `要求：以当前行程为基准返回完整 TripData，保持 days 恰好 ${plan.days} 天；保留未要求修改的内容与地点 key；` +
-      `新地点/交通变化必须同步更新 places 等引用；每个预算项保留或分配唯一 id，并保留指向当天真实节点的 node_key；只包含行程字段，不包含账单或成员字段；内容精简。`,
-    '【TripData 写作规范】',
-    buildTripDataGuide(),
+      `新地点/交通变化必须同步更新 places 等引用；每个预算项保留或分配唯一 id，并保留指向当天真实节点的 node_key（不确定则移除该项）；` +
+      `contract_version="${CONTRACT_VERSION}"、renderer_version="${RENDERER_VERSION}"；reminders 分类只能取 ${REMINDER_CATEGORIES.join(' / ')}；` +
+      '只包含行程字段，不包含账单或成员字段；内容精简。',
   ].join('\n');
 }
 
