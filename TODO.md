@@ -45,7 +45,8 @@
 - [x] 手工合并与 tripatlas 分叉的文件：`packages/shared/src/constants/enums.ts`、`packages/shared/src/budget/index.ts`、`apps/web/src/components/TripSurface.tsx`、`RecordOverlay.tsx`、`apps/web/src/lib/promptTemplate.ts`、`apps/web/test/ai-mcp-create.test.tsx`；保留 tripatlas 的共享规则抽取与测试稳定性修复。
 - [x] 同步平台新契约到本地核心与界面：统一当前 `CostCategory`，更新 `packages/core`、`packages/local-data` 与 `packages/ui` 中的类别与预算项处理，移除旧行程数据迁移与类别重写兼容，相关测试按当前契约覆盖。
 - [x] 补充并回归平台新增测试与渲染基线：`packages/shared/test/live/attribution.test.ts`、`apps/web/test/expense-attribution.test.ts`、`apps/web/test/expense-form-date.test.tsx` 及更新后的快照/夹具；同步 `README.md`/`AGENTS.md` 的费用类别与归属口径。
-- [x] 建立后续 platform 新代码合并约定：记录已合并的 platform 基线提交；每次合并按 `packages/shared` → `packages/core`/`local-data` → `packages/ui` → `apps/web` 薄包装的顺序进行，已迁入共享 UI 的页面改动只落到共享 UI，已抽入共享包的规则同步服务端与本地核心，避免再次分叉。当前已合并 platform 基线：`86151f8` 之后的 `579112e`、`7bd9796`。
+- [x] 移植 `86151f8` 之后的平台提交并映射到当前分层：`f82a5f1` 修正 MUI 间距、`fd0e713` 统一当前契约并移除旧行程迁移兼容、`b950a7c` 对齐导出 HTML 与地图交互、`598fcdd` 补齐账单日期测试成员字段、`9c09e52` 移除契约附录入口、`edef26f` 统一 MUI X DatePicker、`779defa` 修复导出地图弹窗与费用顺序并补过渡动画；渲染基线更新到 renderer 1.5。
+- [x] 建立后续 platform 新代码合并约定：记录已合并的 platform 基线提交；每次合并按 `packages/shared` → `packages/core`/`local-data` → `packages/ui` → `apps/web` 薄包装的顺序进行，已迁入共享 UI 的页面改动只落到共享 UI，已抽入共享包的规则同步服务端与本地核心，避免再次分叉。当前已合并 platform 基线：`86151f8` 之后的 `579112e`、`7bd9796`、`f82a5f1`、`fd0e713`、`b950a7c`、`598fcdd`、`9c09e52`、`edef26f`、`779defa`。
 
 ## 后续单独设计
 
