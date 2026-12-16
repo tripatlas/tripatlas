@@ -122,6 +122,51 @@ export interface BudgetFilter {
   category?: CostCategory;
 }
 
+function isBudgetItemLike(value: unknown): value is BudgetItem {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item['low'] === 'number' &&
+    Number.isFinite(item['low']) &&
+    typeof item['high'] === 'number' &&
+    Number.isFinite(item['high'])
+  );
+}
+
+/**
+ * 从行程数据估算预算合计均价（元），供计划列表摘要等只读视图共用。
+ *
+ * 接受已解析的行程对象或 `data_json` 字符串。解析失败、`budget_items`
+ * 不是数组、没有结构合法项时返回 0（脏数据不得让列表崩溃），人数非法按 1。
+ * 口径与 `summarizeBudget(items, travelers).avg` 一致：先过滤合法项，再取
+ * 节俭与舒适合计的中点，不是逐项 high 相加。
+ *
+ * @param input 行程对象（或 JSON 字符串）
+ * @param travelers 出行人数
+ */
+export function estimateBudgetYuan(input: unknown, travelers: number): number {
+  let data = input;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data) as unknown;
+    } catch {
+      return 0;
+    }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return 0;
+  const items = (data as Record<string, unknown>)['budget_items'];
+  if (!Array.isArray(items)) return 0;
+  const valid = items.filter(isBudgetItemLike);
+  if (valid.length === 0) return 0;
+  const safeTravelers =
+    typeof travelers === 'number' && Number.isInteger(travelers) && travelers > 0 ? travelers : 1;
+  try {
+    return summarizeBudget(valid, safeTravelers).avg;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * 按条件筛选预算项（供费用 Tab 的日期 / 类型筛选使用）。
  */

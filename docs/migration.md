@@ -17,7 +17,8 @@
 - 共享规则抽取（在线收口第一步）：
   - `shared/src/expenses/rules.ts`（导出 `@tripatlas/shared/expenses`）：日期校验、账单更新补丁净化、换汇金额、四种分摊方式份额计算与 `ExpenseRuleError`；服务端 `expenses/service.ts` 改为调用该实现并仅做 `AppError` 映射，本地核心日期校验复用同一日期规则。
   - `shared/src/itinerary/rules.ts`（导出 `@tripatlas/shared/itinerary`）：行程顶层字段白名单、记账域字段黑名单与剥离、入口 CRS 归一化；服务端行程/草稿复用共享实现；本地核心保存行程版本前同样净化（剥离记账字段、拒绝未知字段、CRS 归一化）。
-  - 新增 10 条共享规则用例；`@tripatlas/server` 260 用例与 `@tripatlas/web` 400 用例回归全过。
+  - `shared/src/budget/index.ts` 新增 `estimateBudgetYuan(input, travelers)`：兼容行程对象与 `data_json` 字符串，过滤结构合法项、非法人数按 1、异常/无数据返回 0，取节俭与舒适合计中点；服务端 `plans/service.ts` 与本地核心 `planService.ts` 的计划摘要 `budget_estimate_yuan` 统一复用该口径（修正本地原先逐项 `high` 相加的偏差）。
+  - 新增 14 条共享规则/口径用例；`@tripatlas/server` 260 用例与 `@tripatlas/web` 400 用例回归全过。
 
 ### `apps/server` 与 `apps/web` 在线基线
 

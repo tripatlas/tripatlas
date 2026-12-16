@@ -1,3 +1,4 @@
+import { estimateBudgetYuan } from '@tripatlas/shared/budget';
 import { AppError } from '../errors.js';
 import type { MemberView, Plan, PlanForm, PlanSummary, WorkspaceDeps } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
@@ -97,9 +98,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
         (sum, expense) => sum + (expense.amount_cny ?? expense.amount),
         0,
       ),
-      budget_estimate_yuan: active
-        ? active.data.budget_items.reduce((sum, item) => sum + Math.round(item.high * 100) / 100, 0)
-        : 0,
+      budget_estimate_yuan: active ? estimateBudgetYuan(active.data, plan.travelers) : 0,
     };
   }
 

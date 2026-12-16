@@ -102,7 +102,11 @@ describe('local workspace app', () => {
         days: [
           { day_no: 1, date: '2026-05-01', title: '抵达', place_keys: [], slots: { morning: '出发', afternoon: '入住', evening: '火锅' } },
         ],
-        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
+        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {},
+        budget_items: [
+          { id: 'b1', day_no: 1, category: '住宿', item: '酒店', low: 300, high: 500, count_basis: 'per_group' },
+          { id: 'b2', day_no: 1, category: '餐饮', item: '正餐', low: 100, high: 200, count_basis: 'per_person' },
+        ],
       },
     });
     expect(trip.versionNo).toBe(1);
@@ -136,6 +140,8 @@ describe('local workspace app', () => {
     expect(summaries).toHaveLength(1);
     expect(summaries[0]?.itinerary_version_count).toBe(1);
     expect(summaries[0]?.expense_total_cents).toBe(10000);
+    // 预算估算口径：avgOf(300+100, 500+200) = 550（与服务端摘要一致，不是逐项 high 相加 700）
+    expect(summaries[0]?.budget_estimate_yuan).toBe(550);
     await reopened.close();
   });
 

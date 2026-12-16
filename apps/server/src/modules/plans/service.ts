@@ -4,8 +4,7 @@
  * 【乐观锁】`plans.revision` 不匹配 → 409 CONFLICT 并返回服务端最新值，供前端做字段级合并。
  * 【能力判定】全部走 `lib/capabilities.ts` 的 15 条能力矩阵，服务端强制。
  */
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import type { BudgetItem } from '@tripatlas/shared';
+import { estimateBudgetYuan } from '@tripatlas/shared/budget';
 
 import type { Database } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
@@ -113,55 +112,6 @@ function parseJson<T>(text: string | null | undefined, fallback: T): T {
   }
 }
 
-/**
- * 人数规整：`headcount` 为 null / 0 / 负数 / 非整数时按 1 计算。
- *
- * 与 Web `repository.safeTravelers` 同口径（非法 / 0 / 非整数 → 1）；若再增第三处
- * 调用则收敛到 shared。这里必须与预算估算共用 —— `summarizeBudget` 的人数只影响
- * 人均分母，把 0 带下去会导致除零与列表页崩溃。
- *
- * @param headcount 计划表里的 `headcount`。
- * @returns 必定为正整数。
- */
-function safeTravelers(headcount: number | null): number {
-  if (typeof headcount !== 'number' || !Number.isInteger(headcount) || headcount <= 0) return 1;
-  return headcount;
-}
-
-/** 判断一个原始值是否是结构合法、可用于汇总的预算估算项。 */
-function isBudgetItemLike(value: unknown): value is BudgetItem {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const item = value as Record<string, unknown>;
-  return (
-    typeof item['low'] === 'number' &&
-    Number.isFinite(item['low']) &&
-    typeof item['high'] === 'number' &&
-    Number.isFinite(item['high'])
-  );
-}
-
-/**
- * 从版本 `data_json` 里算出预算估算合计均价（元）。
- *
- * 解析失败 / `budget_items` 不是数组 / 项结构不合法时一律返回 0 —— 列表摘要
- * 是**只读快照**，脏数据不得让整页 抛异常。
- *
- * @param dataJson 版本 `data_json`（可能为 null）。
- * @param travelers 已规整的出行人数（仅影响人均，`avg` 不受影响）。
- */
-function summarizeEstimateYuan(dataJson: string | null | undefined, travelers: number): number {
-  const data = parseJson<Record<string, unknown>>(dataJson, {});
-  const items = data['budget_items'];
-  if (!Array.isArray(items)) return 0;
-  const valid = items.filter(isBudgetItemLike);
-  if (valid.length === 0) return 0;
-  try {
-    return summarizeBudget(valid, travelers).avg;
-  } catch {
-    return 0;
-  }
-}
-
 /** 行 → 详情视图。 */
 export async function toPlanView(deps: PlanServiceDeps, row: PlanRow, role: PlanRole | null): Promise<PlanView> {
   const memberCount = await deps.members.countActive(row.id);
@@ -218,7 +168,7 @@ export async function listPlans(
     const activeVersion = row.active_version_id
       ? await deps.itinerary.findByPlanAndId(row.id, row.active_version_id)
       : undefined;
-    const budgetEstimate = summarizeEstimateYuan(activeVersion?.data_json, safeTravelers(row.headcount));
+    const budgetEstimate = estimateBudgetYuan(activeVersion?.data_json, row.headcount ?? 1);
 
     // participant 只看「自己付款或自己参与」的合计（不得泄漏团队总额）；
     // owner / admin 收团队总额；找不到成员记录时按 0 处理（不把未授权数据当成可见）。
