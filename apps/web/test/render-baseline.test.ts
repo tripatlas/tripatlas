@@ -31,10 +31,10 @@ import { renderTripHtml } from '@tripatlas/shared/renderer';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 
 /** 基线快照的固定 sha256（与共享包基线同值）。 */
-const BASELINE_SHA256 = '24fbff42248d7c366dcb7713a1b0e0c5442b8f46e441a9065047ed3e6aebbca2';
+const BASELINE_SHA256 = '3cbb5cca35888248fb147e8039ed470351c83c32ad6527d41770e7b6bc51020a';
 
 /** 基线快照的固定字节数。 */
-const BASELINE_BYTES = 295473;
+const BASELINE_BYTES = 305154;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 

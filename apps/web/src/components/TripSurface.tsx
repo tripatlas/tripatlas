@@ -206,6 +206,14 @@ export function TripSurface({
    * 所以替换前记录、替换后恢复（渲染器自带的筛选重画同理受益）。
    */
   const sideScrollRef = useRef(0);
+  /**
+   * 宿主槽位缓存（`#trip-actions` 等由 React Portal 挂载的节点）。
+   *
+   * 【为什么】数据一变本组件就整体替换 `host.innerHTML`；若槽位节点跟着重建，
+   * 挂在里面的按钮会在一次点击的 mousedown→click 之间被换掉，造成「要点两次」。
+   * 重挂前把旧槽位节点摘存下来、重挂后回插同一个节点，Portal 不丢事件。
+   */
+  const hostSlotsRef = useRef<Map<string, Element>>(new Map());
   /** 渲染器筛选态的最新镜像：重挂（换 data）时回放，保证 chip 与内容一致。 */
   const stateRef = useRef<TripRenderState>(
     initialState ?? { day: 0, cday: 0, ctype: '', spot: '' },
@@ -241,6 +249,14 @@ export function TripSurface({
 
     // 1) 挂载共享包产出的 body 内容。
     host.innerHTML = artifacts.fragment;
+    // 1.1) 回插之前缓存的宿主槽位节点（保持同一个 DOM 节点，Portal 与点击不丢）。
+    host.querySelectorAll<HTMLElement>('[data-host-slot]').forEach((placeholder) => {
+      const name = placeholder.getAttribute('data-host-slot') ?? '';
+      if (name === '') return;
+      const cached = hostSlotsRef.current.get(name);
+      if (cached) placeholder.replaceWith(cached);
+      else hostSlotsRef.current.set(name, placeholder);
+    });
 
     // 2) 执行共享包生成的**同一段**运行时脚本（React 的 innerHTML 不会自动执行 script）。
     activateTripRuntime(host);
@@ -290,6 +306,11 @@ export function TripSurface({
       bridge?.destroy?.();
       detachAnchors();
       cleanupMirror();
+      // 清空之前先缓存宿主槽位节点，下一次重挂回插同一个节点。
+      host.querySelectorAll<HTMLElement>('[data-host-slot]').forEach((slot) => {
+        const name = slot.getAttribute('data-host-slot') ?? '';
+        if (name !== '') hostSlotsRef.current.set(name, slot);
+      });
       host.innerHTML = '';
       setMapElement(null);
     };

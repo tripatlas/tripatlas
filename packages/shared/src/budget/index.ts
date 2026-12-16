@@ -56,7 +56,7 @@ export function budgetItemAvg(item: BudgetItem): number {
 }
 
 /**
- * 按类别汇总（顺序固定为 `机票 → 住宿 → 当地交通 → 门票 → 餐饮`）。
+ * 按类别汇总（顺序固定为 `城际交通 → 住宿 → 当地交通 → 门票 → 餐饮`）。
  */
 export function summarizeBudgetByCategory(
   items: readonly BudgetItem[],

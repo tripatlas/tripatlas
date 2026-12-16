@@ -133,7 +133,7 @@ export function perPerson(total: number, travelers: number): number {
 /**
  * 按口径计算**总额** —— 全系统唯一允许做「单价 × 数量」的地方（只在录入时发生一次）。
  *
- * - `per_person`：unit_price × quantity（人数），如机票 ¥1200 × 3 = ¥3600；
+ * - `per_person`：unit_price × quantity（人数），如城际交通 ¥1200 × 3 = ¥3600；
  * - `per_item`：unit_price × quantity（件数）；
  * - `per_group`：**不随人数翻倍**，总额就是 unit_price（如整间房一晚价）。
  *

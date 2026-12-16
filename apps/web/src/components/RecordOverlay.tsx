@@ -20,14 +20,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
 import { money } from '../lib/format';
+import { normalizeCostCategory } from '@tripatlas/shared/constants';
 import type { LiveNode, LiveSlot } from '@tripatlas/shared/live';
+import { splitExpenseNote } from '@tripatlas/shared/live';
 import {
   EXPENSE_CATEGORIES,
   type LiveRecordInput,
   type LiveRecordResult,
   type Spend,
 } from '../hooks/useLiveRecord';
-import type { ExpenseCategory, TripData } from '@tripatlas/shared/types';
+import type { Expense, ExpenseCategory, TripData } from '@tripatlas/shared/types';
 
 /** 注入节点标记属性（inlineEdit / 运行时据此跳过，cleanup 时整体扫掉）。 */
 const INJECTED_ATTRIBUTE = 'data-ti-edit';
@@ -65,6 +67,17 @@ export interface RecordOverlayProps {
   spendOfDay: (dayNo: number) => Spend;
   /** 某天某时段小计（时段内各节点之和，分）。 */
   spendOfGroup: (dayNo: number, slot: LiveSlot | undefined) => Spend;
+  /** 某节点下已记账单（有效归属口径；用于面板内查看 / 纠错）。 */
+  billsOfNode?: (key: string) => Expense[];
+  /** 某天已记账单（按 occurred_on；当天视角面板用）。 */
+  billsOfDay?: (dayNo: number) => Expense[];
+  /** 修改已有账单的类别 / 关联预算项。 */
+  onUpdateBill?: (
+    expenseId: string,
+    patch: { category?: ExpenseCategory; budget_item_id?: string | null },
+  ) => Promise<LiveRecordResult>;
+  /** 删除已有账单。 */
+  onDeleteBill?: (expenseId: string) => Promise<LiveRecordResult>;
   /** 当前展开面板的节点 key（空 = 全部收起；`day:<n>` = 当天视角）。 */
   openKey: string;
   /** 开 / 收起某节点（`''` = 收起全部）。 */
@@ -95,13 +108,43 @@ const EMPTY_FORM: LiveRecordInput = {
   budgetItemId: '',
 };
 
-/** 按「当天 + 默认类别」推荐预算项；没有同日同类别预算项时不关联。 */
-function suggestBudgetItemId(trip: TripData, dayNo: number, category: string | undefined): string {
-  if (!category || !Number.isInteger(dayNo)) return '';
-  const hit = (trip.budget_items ?? []).find(
+/**
+ * 按「当天 + 类别 + 节点」推荐预算项：
+ * 只在有具体行程节点时推荐 —— 优先绑定到当前节点的预算项（`node_key === nodeKey`），
+ * 其次当天同类别里未绑定节点的预算项；没有就不关联。
+ * 当天视角（无节点）默认不自动关联预算项，避免把随手账挂在早餐等某个节点预算上。
+ */
+function suggestBudgetItemId(
+  trip: TripData,
+  dayNo: number,
+  category: string | undefined,
+  nodeKey?: string,
+): string {
+  if (!category || !Number.isInteger(dayNo) || !nodeKey) return '';
+  const items = (trip.budget_items ?? []).filter(
     (item) => item.day_no === dayNo && item.category === category && typeof item.id === 'string' && item.id !== '',
   );
-  return hit?.id ?? '';
+  const bound = items.find((item) => item.node_key === nodeKey);
+  if (bound?.id) return bound.id;
+  // 有节点视角时不要退回到「绑定在别的节点」的预算项（否则免费景点会挂到另一景点的门票预算上）。
+  const unbound = items.find((item) => !item.node_key);
+  return unbound?.id ?? '';
+}
+
+/** 节点短名（预算项选项里标注对应行程节点）。 */
+function nodeShortLabel(nodes: readonly LiveNode[], key: string | undefined): string {
+  if (!key) return '';
+  const hit = nodes.find((node) => node.key === key);
+  if (!hit) return key;
+  if (hit.kind === 'spot') return hit.text;
+  if (hit.kind === 'segment') return `${hit.label} ${hit.text.split(' · ')[0] ?? ''}`.trim();
+  return hit.label;
+}
+
+/** 预算区间文本（元）。 */
+function budgetRangeLabel(low: number, high: number): string {
+  const yuan = (value: number): string => `¥${value.toLocaleString('zh-CN')}`;
+  return low === high ? yuan(low) : `${yuan(low)}–${yuan(high)}`;
 }
 
 /**
@@ -118,6 +161,10 @@ export function RecordOverlay({
   spendOfNode,
   spendOfDay,
   spendOfGroup,
+  billsOfNode,
+  billsOfDay,
+  onUpdateBill,
+  onDeleteBill,
   openKey,
   onOpenChange,
   onRecord,
@@ -175,7 +222,7 @@ export function RecordOverlay({
     setForm({
       ...EMPTY_FORM,
       category,
-      budgetItemId: suggestBudgetItemId(trip, dayNo, category),
+      budgetItemId: suggestBudgetItemId(trip, dayNo, category, openNode?.key),
     });
     setMessage(null);
     // 只在切换节点 / 打开时重置；trip 数据局部更新不应覆盖用户正在填的表单。
@@ -193,10 +240,12 @@ export function RecordOverlay({
       const row = el.querySelector<HTMLElement>('.noderow') ?? el;
       el.classList.toggle('ta-rec__node--current', key === api.currentKey);
       el.classList.toggle('ta-rec__node--skipped', api.skipped[key] === true);
+      // 预留右侧固定槽位给「记一笔」按钮，正文宽度在记账前后保持不变。
+      row.classList.toggle('ta-rec__row--actions', api.canRecord);
       const spend = api.spendOfNode(key);
 
       const skippedBadge =
-        row.querySelector<HTMLElement>('[data-testid="record-skipped"]') ??
+        el.querySelector<HTMLElement>('[data-testid="record-skipped"]') ??
         (() => {
           const badge = document.createElement('span');
           badge.className = 'ta-rec__skipped';
@@ -207,12 +256,12 @@ export function RecordOverlay({
           return badge;
         })();
       if (api.skipped[key] === true) {
-        if (!skippedBadge.parentElement) row.appendChild(skippedBadge);
+        if (!skippedBadge.parentElement) el.appendChild(skippedBadge);
       } else if (skippedBadge.parentElement) {
         skippedBadge.remove();
       }
 
-      let spendEl = row.querySelector<HTMLElement>(`[data-testid="${RECORD_SPEND_TESTID}"]`);
+      let spendEl = el.querySelector<HTMLElement>(`[data-testid="${RECORD_SPEND_TESTID}"]`);
       if (spend.count > 0) {
         if (!spendEl) {
           spendEl = document.createElement('span');
@@ -220,7 +269,7 @@ export function RecordOverlay({
           spendEl.setAttribute('data-testid', RECORD_SPEND_TESTID);
           spendEl.setAttribute('data-ta-overlay', 'slotspend');
           spendEl.setAttribute(INJECTED_ATTRIBUTE, 'rec');
-          row.appendChild(spendEl);
+          el.appendChild(spendEl);
         }
         const text = `${spend.count} 笔 · ${money(spend.cents)}`;
         if (spendEl.textContent !== text) spendEl.textContent = text;
@@ -233,7 +282,7 @@ export function RecordOverlay({
         if (!button) {
           button = document.createElement('button');
           button.type = 'button';
-          button.className = 'ta-rec__act';
+          button.className = 'ta-rec__act ta-rec__node-act';
           button.setAttribute('data-testid', RECORD_BUTTON_TESTID);
           button.setAttribute('data-live-record', key);
           button.setAttribute('data-ta-overlay', 'act');
@@ -387,12 +436,12 @@ export function RecordOverlay({
       const result = await onRecord(node, form);
       setMessage({ ok: result.ok, text: result.message });
       if (result.ok) {
-        const category = node.category ?? '其他';
-        setForm({
+        // 保留本次选的分类与预算项，只清空金额 / 数量 / 备注，方便继续记同类下一笔。
+        setForm((prev) => ({
           ...EMPTY_FORM,
-          category,
-          budgetItemId: suggestBudgetItemId(trip, node.day_no, category),
-        });
+          category: prev.category,
+          budgetItemId: prev.budgetItemId ?? '',
+        }));
       }
     } finally {
       setBusy(false);
@@ -408,7 +457,11 @@ export function RecordOverlay({
       const result = await onRecordDay(dayNo, form);
       setMessage({ ok: result.ok, text: result.message });
       if (result.ok) {
-        setForm({ ...EMPTY_FORM, budgetItemId: suggestBudgetItemId(trip, dayNo, EMPTY_FORM.category) });
+        setForm((prev) => ({
+          ...EMPTY_FORM,
+          category: prev.category,
+          budgetItemId: prev.budgetItemId ?? '',
+        }));
       }
     } finally {
       setBusy(false);
@@ -422,6 +475,41 @@ export function RecordOverlay({
     const dayBudgetItems = (trip.budget_items ?? []).filter(
       (item) => item.day_no === dayNo && typeof item.id === 'string' && item.id !== '',
     );
+    /** 当前分类下的预算项（切换分类后联动换到对应类别）。 */
+    const categoryItems = dayBudgetItems.filter((item) => item.category === form.category);
+    const dayBills = node ? (billsOfNode?.(node.key) ?? []) : (billsOfDay?.(dayNo) ?? []);
+    const changeBillCategory = async (bill: Expense, nextCategory: ExpenseCategory): Promise<void> => {
+      if (!onUpdateBill) return;
+      const bound = dayBudgetItems.find(
+        (item) =>
+          item.category === nextCategory &&
+          typeof item.node_key === 'string' &&
+          item.node_key !== '' &&
+          item.node_key === bill.node_key,
+      );
+      setBusy(true);
+      setMessage(null);
+      try {
+        const result = await onUpdateBill(bill.id, {
+          category: nextCategory,
+          budget_item_id: bound?.id ?? null,
+        });
+        setMessage({ ok: result.ok, text: result.message });
+      } finally {
+        setBusy(false);
+      }
+    };
+    const removeBill = async (bill: Expense): Promise<void> => {
+      if (!onDeleteBill) return;
+      setBusy(true);
+      setMessage(null);
+      try {
+        const result = await onDeleteBill(bill.id);
+        setMessage({ ok: result.ok, text: result.message });
+      } finally {
+        setBusy(false);
+      }
+    };
     return (
       <div className="ta-rec__form">
         <div className="ta-rec__head">
@@ -487,7 +575,7 @@ export function RecordOverlay({
                 setForm((prev) => ({
                   ...prev,
                   category: next,
-                  budgetItemId: suggestBudgetItemId(trip, dayNo, next),
+                  budgetItemId: suggestBudgetItemId(trip, dayNo, next, node?.key),
                 }));
               }}
             >
@@ -510,21 +598,28 @@ export function RecordOverlay({
             />
           </label>
         </div>
-        {dayBudgetItems.length > 0 ? (
+        {categoryItems.length > 0 ? (
           <label className="ta-rec__field">
             <span className="ta-rec__label">关联预算项</span>
             <select
               className="ta-rec__input"
               data-testid="record-budget-item"
               value={form.budgetItemId ?? ''}
-              onChange={(event) =>
-                setForm((prev) => ({ ...prev, budgetItemId: event.target.value }))
-              }
+              onChange={(event) => {
+                const nextId = event.target.value;
+                const nextItem = dayBudgetItems.find((item) => item.id === nextId);
+                setForm((prev) => ({
+                  ...prev,
+                  budgetItemId: nextId,
+                  category: nextItem ? (nextItem.category as ExpenseCategory) : prev.category,
+                }));
+              }}
             >
               <option value="">不关联</option>
-              {dayBudgetItems.map((item) => (
+              {categoryItems.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.category} · {item.item}
+                  {item.item} · {budgetRangeLabel(item.low, item.high)}
+                  {item.node_key ? ` · ${nodeShortLabel(nodes, item.node_key)}` : ''}
                 </option>
               ))}
             </select>
@@ -581,6 +676,57 @@ export function RecordOverlay({
           >
             {message.text}
           </p>
+        ) : null}
+        {dayBills.length > 0 ? (
+          <div className="ta-rec__bills" data-testid="record-bills">
+            <span className="ta-rec__label">
+              {node ? '该节点已记' : '当天已记'} {dayBills.length} 笔
+            </span>
+            <ul className="ta-rec__billlist">
+              {dayBills.map((bill) => (
+                <li
+                  key={bill.id}
+                  className="ta-rec__bill"
+                  data-testid="record-bill"
+                  data-expense-id={bill.id}
+                >
+                  <select
+                    className="ta-rec__billcat"
+                    data-testid="record-bill-category"
+                    aria-label="账单分类"
+                    value={normalizeCostCategory(bill.category)}
+                    disabled={busy || !onUpdateBill}
+                    onChange={(event) =>
+                      void changeBillCategory(bill, event.target.value as ExpenseCategory)
+                    }
+                  >
+                    {EXPENSE_CATEGORIES.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="ta-rec__billnote">
+                    {splitExpenseNote(bill.note).text || '未填写备注'}
+                  </span>
+                  <span className="ta-rec__billamt">
+                    {money(typeof bill.amount === 'number' ? bill.amount : 0)}
+                  </span>
+                  <button
+                    type="button"
+                    className="ta-rec__billdel"
+                    data-testid="record-bill-delete"
+                    title="删除这笔账单"
+                    aria-label="删除这笔账单"
+                    disabled={busy || !onDeleteBill}
+                    onClick={() => void removeBill(bill)}
+                  >
+                    删
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
       </div>
     );

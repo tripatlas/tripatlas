@@ -53,7 +53,13 @@ export function upgradeTripData<T extends Record<string, unknown>>(input: T): T 
   trip['contract_version'] = CONTRACT_VERSION;
   trip['renderer_version'] = RENDERER_VERSION;
   if (Array.isArray(trip['budget_items'])) {
-    trip['budget_items'] = ensureBudgetItemIds(trip['budget_items'] as BudgetItem[]);
+    trip['budget_items'] = ensureBudgetItemIds(trip['budget_items'] as BudgetItem[]).map((item) => {
+      const rawCategory: string = item.category;
+      const category = rawCategory === '机票' ? '城际交通' : item.category;
+      return category === item.category
+        ? item
+        : { ...item, category: category as BudgetItem['category'] };
+    });
   }
   return trip as T;
 }

@@ -118,7 +118,7 @@ describe('摘要：budget_estimate_yuan 与 expense_total_cents 口径', () => {
     // 两笔预算项：Σlow = 500 + 1000 = 1500，Σhigh = 1200 + 2000 = 3200。
     // headcount=2 仅用于证明「不会被再除一次人数」。
     const budget_items = [
-      { day_no: 1, category: '交通', item: '机票', low: 500, high: 1200 },
+      { day_no: 1, category: '交通', item: '城际交通', low: 500, high: 1200 },
       { day_no: 2, category: '住宿', item: '客栈', low: 1000, high: 2000 },
     ];
     fakeServer.seed({

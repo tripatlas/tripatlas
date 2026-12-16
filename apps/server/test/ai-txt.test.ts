@@ -33,7 +33,7 @@ function buildTrip(): Record<string, unknown> {
     stays: [
       { city: '大理', nights: 2, area: '古城', price_range: '¥500–1200', reason: '走路可达' },
     ],
-    reminders: [{ category: '订票时机', title: '提前订票', content: '春节机票紧张' }],
+    reminders: [{ category: '订票时机', title: '提前订票', content: '春节城际交通紧张' }],
     days: [
       {
         day_no: 1,
@@ -67,7 +67,7 @@ function buildTrip(): Record<string, unknown> {
       { id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '昆明—大理', duration: '1h10m', cost_text: '¥900/人' },
     ],
     transit_details: {},
-    budget_items: [{ day_no: 1, category: '机票', item: '往返', low: 12400, high: 18600 }],
+    budget_items: [{ day_no: 1, category: '城际交通', item: '往返', low: 12400, high: 18600 }],
   };
 }
 
@@ -102,9 +102,9 @@ describe('机器可读纯文本视图（纯函数）', () => {
     expect(text).toContain('## 住宿');
     expect(text).toContain('- 大理 2 晚（古城，¥500–1200）：走路可达');
     expect(text).toContain('## 预算估算（合计，单位：元）');
-    expect(text).toContain('- 机票 12,400（节俭）— 18,600（舒适）');
+    expect(text).toContain('- 城际交通 12,400（节俭）— 18,600（舒适）');
     expect(text).toContain('## 特别提醒');
-    expect(text).toContain('- 提前订票（订票时机）：春节机票紧张');
+    expect(text).toContain('- 提前订票（订票时机）：春节城际交通紧张');
 
     // 结尾是单个换行
     expect(text.endsWith('\n')).toBe(true);

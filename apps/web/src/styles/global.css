@@ -600,15 +600,29 @@ p {
 
 /* ══════════ 行程子 Tab 内联编辑入口（宿主注入吸顶头部槽位） ══════════ */
 .ta-editbar {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  width: 100%;
   min-width: 0;
+  min-height: 30px;
+  overflow: visible;
+}
+
+.ta-editbar .MuiButton-root {
+  flex: none;
+  white-space: nowrap;
 }
 
 .ta-editbar__status {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11.5px;
   line-height: 1.4;
   color: var(--sub);
@@ -617,11 +631,32 @@ p {
 .ta-editbar__status--error {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 2px;
   color: #c62828;
 }
 
+.ta-editbar__status--error > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ══════════ 「记一笔」叠加层（宿主注入，不进入导出产物） ══════════ */
+/* 节点行右侧固定槽位：按钮绝对定位在节点右上角，正文宽度记账前后不变 */
+.trip-render-host .noderow.ta-rec__row--actions {
+  padding-right: 32px;
+}
+
+.ta-rec__act.ta-rec__node-act {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  margin-left: 0;
+  z-index: 1;
+}
+
 .ta-rec__act {
   flex: none;
   margin-left: 2px;
@@ -690,20 +725,22 @@ p {
 }
 
 .ta-rec__spend {
-  flex: none;
-  margin-left: auto;
+  display: block;
+  margin: 3px 0 0 44px;
   font-size: 11.5px;
   font-weight: 600;
   color: var(--accent);
   white-space: nowrap;
+  text-align: left;
 }
 
 .ta-rec__skipped {
-  flex: none;
-  margin-left: 4px;
+  display: block;
+  margin: 2px 0 0 44px;
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
+  text-align: left;
 }
 
 .ta-rec__node--current {
@@ -854,6 +891,80 @@ article.daycard > .ta-rec__panel {
 
 .ta-rec__note {
   min-width: 0;
+}
+
+.ta-rec__bills {
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.ta-rec__billlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.ta-rec__bill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.ta-rec__billcat {
+  flex: none;
+  max-width: 84px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--accent);
+}
+
+.ta-rec__billnote {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--body-ink);
+}
+
+.ta-rec__billamt {
+  flex: none;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.ta-rec__billdel {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ta-rec__billdel:hover {
+  color: #c62828;
+  background: var(--card);
 }
 
 .ta-rec__chips {
@@ -1219,6 +1330,19 @@ article.daycard > .ta-rec__panel {
     min-width: 0;
     padding: 0 10px;
     font-size: 11.5px;
+  }
+
+  .trip-render-host .noderow.ta-rec__row--actions {
+    padding-right: 36px;
+  }
+
+  .ta-rec__act.ta-rec__node-act {
+    top: 6px;
+  }
+
+  .ta-rec__spend,
+  .ta-rec__skipped {
+    margin-left: 0;
   }
 
   .ta-rec__chip {

@@ -65,6 +65,7 @@ import {
   placeHighlights,
   placeNotes,
   planDayNodes,
+  resolveExpenseAttribution,
   stripBracket,
   timeOfText,
   transitRef,
@@ -78,9 +79,9 @@ import {
   costFilterDays,
   costFilteredBudget,
   costFilteredActualEntries,
+  costResolvedEntries,
   groupDayNodes,
   indexPlaces,
-  renderCostActualSection,
   renderCostDetail,
   renderCostOverviewMeta,
   renderCostSummary,
@@ -135,7 +136,9 @@ const INLINE_RENDERERS = [
   renderLiveNode,
   groupDayNodes,
   renderDayCards,
-  // 费用（预算明细 / 分类汇总 / 实际记账区块）
+  // 费用（预算明细 / 分类汇总）
+  resolveExpenseAttribution,
+  costResolvedEntries,
   costFilteredBudget,
   costFilteredActualEntries,
   actualSumForItem,
@@ -145,7 +148,6 @@ const INLINE_RENDERERS = [
   renderCostOverviewMeta,
   renderCostDetail,
   renderCostTypeSummary,
-  renderCostActualSection,
 ] as const;
 
 /** 需要内联的引擎函数（来自 money / budget —— 口径只有这一份实现）。 */
@@ -274,7 +276,7 @@ function startInstance(root, options) {
 
   var opts = options || {};
   var dataEl = nodeOf(root, 'trip-data');
-  var state = { day: 0, cday: 0, ctype: '', spot: '' };
+  var state = { day: 0, cday: 0, ctype: '', hideUnspent: false, spot: '' };
   var actuals = opts.actuals || null;
   var listeners = [];
 
@@ -282,6 +284,14 @@ function startInstance(root, options) {
     if (!target || typeof target.addEventListener !== 'function') return;
     target.addEventListener(type, handler);
     listeners.push({ target: target, type: type, handler: handler });
+  }
+
+  function markSegment(id) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    var segs = root.querySelectorAll('#daylist .mini[data-segment-id]');
+    for (var i = 0; i < segs.length; i += 1) {
+      segs[i].classList.toggle('on', !!id && segs[i].getAttribute('data-segment-id') === String(id));
+    }
   }
 
   function markSpot(key) {
@@ -293,7 +303,11 @@ function startInstance(root, options) {
   }
 
   function costFilter() {
-    return { day_no: state.cday || undefined, category: state.ctype || undefined };
+    return {
+      day_no: state.cday || undefined,
+      category: state.ctype || undefined,
+      hide_unspent: state.hideUnspent || undefined
+    };
   }
 
   /* 当前筛选的完整态：行程域（day_no）+ 费用域（cost_day_no / category / days）。
@@ -322,7 +336,7 @@ function startInstance(root, options) {
   }
 
   function getState() {
-    return { day: state.day, cday: state.cday, ctype: state.ctype, spot: state.spot };
+    return { day: state.day, cday: state.cday, ctype: state.ctype, spot: state.spot, hideUnspent: state.hideUnspent };
   }
 
   function markChip(container, attr, value) {
@@ -350,7 +364,6 @@ function startInstance(root, options) {
     setHtml(root, 'costoverviewmeta', renderCostOverviewMeta(CTX, data, cf, actuals || undefined));
     setHtml(root, 'costdetail', renderCostDetail(CTX, data, cf, actuals || undefined));
     setHtml(root, 'costtypesum', renderCostTypeSummary(CTX, data, cf, actuals || undefined));
-    setHtml(root, 'costactual', renderCostActualSection(CTX, data, cf, actuals || undefined));
     paintChips();
   }
 
@@ -369,6 +382,7 @@ function startInstance(root, options) {
     if (typeof next.day === 'number') state.day = next.day;
     if (typeof next.cday === 'number') state.cday = next.cday;
     if (typeof next.ctype === 'string') state.ctype = next.ctype;
+    if (typeof next.hideUnspent === 'boolean') state.hideUnspent = next.hideUnspent;
     if (typeof next.spot === 'string') state.spot = next.spot;
     paint();
     emitFilter();
@@ -403,20 +417,39 @@ function startInstance(root, options) {
        不参与节点定位 / 地图聚焦分派。 */
     if (el.closest && (el.closest('[data-ti-edit]') || el.closest('[data-ta-overlay]'))) return;
     if (el.closest && el.closest('summary')) return;
-    var spotEl = el.closest ? el.closest('.spot[data-key]') : null;
+    /* 原地交互模式：行程内容的点击交给宿主叠加层（点景点开详情、点方式标签切方式），
+       渲染器不再抢着做地图聚焦 / 节点定位。 */
+    var editing = false;
+    try { editing = typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1'; } catch (e) {}
+    if (editing && el.closest && el.closest('#daylist')) return;
+    /* 「隐藏未记账」开关：只影响费用明细列表，不改变筛选口径。 */
+    var spentBtn = el.closest ? el.closest('[data-cspent]') : null;
+    if (spentBtn) {
+      state.hideUnspent = !state.hideUnspent;
+      paint();
+      notifyHost();
+      return;
+    }
+    /* 景点整张卡片都是地图入口（点标题 / 空白 / 正文效果一致）。 */
+    var spotCard = el.closest ? el.closest('.livenode[data-kind="spot"]') : null;
+    var spotEl = spotCard && spotCard.querySelector
+      ? spotCard.querySelector('.spot[data-key]')
+      : (el.closest ? el.closest('.spot[data-key]') : null);
     if (spotEl) {
       var spotKey = spotEl.getAttribute('data-key');
       state.spot = state.spot === spotKey ? '' : spotKey;
+      markSegment('');
       markSpot(state.spot);
       emit(root, 'trip:focus', { place_key: state.spot });
       notifyHost();
       return;
     }
-    /* 当日交通段也是地图入口：把起终点交给宿主聚焦（focusSegment）。 */
+    /* 当日交通段整张卡片都是地图入口：把起终点交给宿主聚焦（focusSegment）。 */
     var segEl = el.closest ? el.closest('.mini[data-from][data-to]') : null;
     if (segEl) {
       state.spot = '';
       markSpot('');
+      markSegment(segEl.getAttribute('data-segment-id') || '');
       emit(root, 'trip:focus-segment', {
         segment_id: segEl.getAttribute('data-segment-id') || '',
         from_key: segEl.getAttribute('data-from') || '',
@@ -444,6 +477,7 @@ function startInstance(root, options) {
       state.cday = parseInt(v, 10) || 0;
       state.spot = '';
       markSpot('');
+      markSegment('');
       applyCostFilter();
       emit(root, 'trip:focus', { place_key: '' });
       notifyHost();
@@ -453,11 +487,27 @@ function startInstance(root, options) {
       state.ctype = v;
       state.spot = '';
       markSpot('');
+      markSegment('');
       applyCostFilter();
       emit(root, 'trip:focus', { place_key: '' });
       notifyHost();
     }
   });
+  if (clickTarget) {
+    listen(clickTarget, 'keydown', function (ev) {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      var target = ev.target;
+      if (!target || !target.closest) return;
+      if (target.closest('[data-ti-edit]') || target.closest('[data-ta-overlay]') || target.closest('summary')) return;
+      var editing = false;
+      try { editing = typeof root.getAttribute === 'function' && root.getAttribute('data-ta-editing') === '1'; } catch (e) {}
+      if (editing && target.closest('#daylist')) return;
+      var hit = target.closest('.spot[data-key]') || target.closest('.mini[data-from][data-to]');
+      if (!hit) return;
+      ev.preventDefault();
+      if (typeof hit.click === 'function') hit.click();
+    });
+  }
 
   function syncTabFilters(id) {
     var isTrip = id === 'tab-trip';

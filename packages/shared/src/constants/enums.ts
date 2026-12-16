@@ -88,7 +88,7 @@ export const REMINDER_CATEGORIES = ['订票时机', '避寒', '穿衣', '关键�
 
 /** 费用类别（预算估算与记账账单共用的唯一枚举；前 5 项是预算类别）。 */
 export const COST_CATEGORIES = [
-  '机票',
+  '城际交通',
   '住宿',
   '当地交通',
   '门票',
@@ -99,7 +99,7 @@ export const COST_CATEGORIES = [
 ] as const;
 
 /** 预算估算类别（预算估算项 BudgetItem，`COST_CATEGORIES` 的前 5 项）。 */
-export const BUDGET_CATEGORIES = ['机票', '住宿', '当地交通', '门票', '餐饮'] as const;
+export const BUDGET_CATEGORIES = ['城际交通', '住宿', '当地交通', '门票', '餐饮'] as const;
 
 /**
  * 口径标记。
@@ -122,7 +122,7 @@ export const UNIT_BASES = COUNT_BASES;
  * 仅用于**新建**预算项时的默认值；对已有数据不得据此二次相乘。
  */
 export const DEFAULT_COUNT_BASIS: Readonly<Record<BudgetCategory, CountBasis>> = {
-  机票: 'per_person',
+  城际交通: 'per_person',
   住宿: 'per_group',
   当地交通: 'per_person',
   门票: 'per_person',
@@ -187,10 +187,11 @@ export const isCostCategory = makeGuard<CostCategory>(COST_CATEGORIES);
 /**
  * 把任意值归一化为合法费用类别。
  *
- * 旧账单里的 `交通` 映射为 `当地交通`（预算口径的交通类只有机票与当地交通）；
+ * 旧账单里的 `交通` 映射为 `当地交通`，旧预算的 `机票` 映射为 `城际交通`；
  * 其余未知值退化为 `其他`。
  */
 export function normalizeCostCategory(value: unknown): CostCategory {
+  if (value === '机票') return '城际交通';
   if (value === '交通') return '当地交通';
   return isCostCategory(value) ? value : '其他';
 }

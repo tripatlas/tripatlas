@@ -259,7 +259,7 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
   }
   for (const item of data.budget_items ?? []) {
     if (!isBudgetCategory(item.category)) {
-      const suggestion = suggestEnumValue(item.category, ['机票', '住宿', '当地交通', '门票', '餐饮']);
+      const suggestion = suggestEnumValue(item.category, ['城际交通', '住宿', '当地交通', '门票', '餐饮']);
       issues.push(
         makeIssue({
           code: ISSUE_CODES.ENUM_INVALID_BUDGET_CATEGORY,

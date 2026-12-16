@@ -21,7 +21,6 @@ import { tokensToDeclarations } from '../styles/tokens.js';
 import type { RenderContext } from './context.js';
 import { renderMapSvg } from './mapSketch.js';
 import {
-  renderCostActualSection,
   renderCostDetail,
   renderCostOverviewMeta,
   renderCostScope,
@@ -96,7 +95,7 @@ h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em;line-heig
 .tripsub{color:var(--sub);font-size:12px;margin:0 0 12px;line-height:1.65;padding-right:80px}
 
 /* Tab：分段控件（segmented control）—— 一眼看出是「子视图切换」而不是第二层导航 */
-.tabsrow{display:flex;align-items:center;gap:8px;margin:0 0 10px}
+.tabsrow{display:flex;align-items:center;gap:8px;margin:0 0 10px;min-width:0}
 .tabs{flex:1;min-width:0;display:flex;gap:2px;padding:3px;background:var(--bg);border:1px solid var(--line);border-radius:12px}
 .tab{flex:1;min-width:0;border:0;border-radius:9px;padding:6px 6px;background:transparent;color:var(--sub);font-size:13px;font-weight:600;white-space:nowrap;text-align:center;cursor:pointer;line-height:1.35;font-family:inherit;transition:background .16s ease,color .16s ease,box-shadow .16s ease}
 .tab:hover{color:var(--ink)}
@@ -106,7 +105,7 @@ h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em;line-heig
 /* 筛选 chip */
 .frow{display:flex;align-items:flex-start;gap:8px;margin-bottom:6px}
 .frow.hidden{display:none}
-.trip-actions{flex:none;display:inline-flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin-left:auto;min-height:27px;min-width:0}
+.trip-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:nowrap;width:100%;min-height:30px;min-width:0;margin:2px 0 4px}
 .trip-actions:empty{display:none}
 #tab-cost:checked~.sidehead #dayfrow,#tab-stay:checked~.sidehead #dayfrow{display:none}
 #tab-cost:checked~.sidehead #costdayfrow,#tab-stay:checked~.sidehead #costdayfrow,
@@ -154,12 +153,24 @@ ${tabRules}
 .livegrphead .lab{flex:none;width:36px;color:var(--accent);font-weight:700;font-size:12px;letter-spacing:.02em;line-height:1.9;white-space:nowrap}
 .livegrphead .grpsum{flex:1;min-width:0;font-size:11.5px;color:var(--sub);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .livenodes{list-style:none;margin:0;padding:0}
-.livenode{position:relative;font-size:13px;line-height:1.75;padding:7px 0}
+.livenode{position:relative;font-size:13px;line-height:1.75;padding:5px 0}
 .noderow{display:flex;align-items:flex-start;gap:8px;min-width:0}
 .livenode.sub .noderow{padding-left:44px}
-.livenode.sub::before{content:"";position:absolute;left:16px;top:17px;width:6px;height:6px;border-radius:999px;background:var(--accent);opacity:.55}
+.livenode.sub::before{content:"";position:absolute;left:16px;top:20px;width:6px;height:6px;border-radius:999px;background:var(--accent);opacity:.55}
 .livenode.sub[data-kind="segment"]::before{background:var(--city)}
 .livenode.sub[data-kind="spot"]::before{background:var(--accent);opacity:.35}
+.livenode.sub .nodebody{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:5px;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.livenode.sub[data-kind="spot"] .nodebody{border-left:3px solid var(--accent)}
+.livenode.sub[data-kind="spot"] .nodebody,
+.livenode.sub[data-kind="segment"] .mini{cursor:pointer;transition:box-shadow .16s ease,background .16s ease}
+.livenode.sub[data-kind="spot"] .nodebody:hover,
+.livenode.sub[data-kind="spot"] .nodebody:focus-visible,
+.livenode.sub[data-kind="spot"] .nodebody.on,
+.livenode.sub[data-kind="segment"] .mini:hover,
+.livenode.sub[data-kind="segment"] .mini:focus-visible,
+.livenode.sub[data-kind="segment"] .mini.on{box-shadow:0 0 0 2px var(--accent-line);outline:none}
+.livenode.sub[data-kind="spot"] .nodebody.on,
+.livenode.sub[data-kind="segment"] .mini.on{background:var(--card)}
 .nodebody{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:5px}
 .nodelab{flex:none;width:36px;font-size:11.5px;font-weight:700;color:var(--muted);line-height:1.95;white-space:nowrap}
 .livebody{flex:1;min-width:0}
@@ -188,7 +199,7 @@ ${tabRules}
 .spot.skip .vd{color:var(--muted);background:var(--bg)}
 
 /* 交通段：轻量块 + 元信息 chip + 折叠详情 */
-.mini{--c:var(--city);display:block;flex:1;min-width:0;background:var(--soft);border:0;border-left:3px solid var(--c);border-radius:8px;padding:8px 10px}
+.mini{--c:var(--city);display:block;flex:1;min-width:0;background:var(--soft);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:10px;padding:8px 10px}
 .mini .top{display:flex;align-items:flex-start;flex-wrap:wrap;gap:4px 8px;font-size:13px;line-height:1.55;color:var(--ink);font-weight:650;min-width:0}
 .mini .mini-mode{flex:none;font-size:10.5px;font-weight:700;color:#fff;background:var(--c);border-radius:999px;padding:0 7px;line-height:1.7;white-space:nowrap;margin-top:1px}
 .mini .mini-route{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -232,7 +243,12 @@ details.more2[open]>summary::before{transform:rotate(90deg)}
 .scopedet>summary::before{content:"▸";color:var(--accent);font-size:11px}
 .scopedet[open]>summary::before{content:"▾"}
 #costpanel>.secttl{margin:22px 0 10px}
-.costlistbox,.costcats,.costactual-slot{display:grid;gap:10px;margin-bottom:0}
+.costlistbox,.costcats{display:grid;gap:10px;margin-bottom:0}
+.costdetail-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:22px 0 10px}
+.costdetail-hd .secttl{margin:0}
+.costdetail-chip{flex:none;display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:var(--card);color:var(--body-ink);border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:600;line-height:1.5;cursor:pointer;font-family:inherit;transition:background .16s,border-color .16s,color .16s}
+.costdetail-chip:hover{border-color:var(--accent-line);background:var(--soft);color:var(--accent)}
+.costdetail-chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .costday{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm);padding:10px 12px}
 .costdayhd{display:flex;align-items:baseline;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;margin-bottom:2px}
 .costday-title{font-size:12px;font-weight:700;color:var(--accent)}
@@ -249,6 +265,18 @@ details.more2[open]>summary::before{transform:rotate(90deg)}
 .costitem-diff{color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}
 .costitem-diff.is-over{color:#c2410c}
 .costitem-note{margin:4px 0 0;font-size:11.5px;color:var(--sub);line-height:1.65;overflow-wrap:anywhere}
+.costitem-note{margin:4px 0 0;font-size:11.5px;color:var(--sub);line-height:1.65;overflow-wrap:anywhere}
+.costitem-acts{list-style:none;margin:5px 0 0;padding:0;display:grid;gap:4px}
+.costitem-act{display:flex;align-items:baseline;gap:6px;background:var(--soft);border-radius:6px;padding:3px 8px;font-size:11.5px;line-height:1.6}
+.costitem-act-note{flex:1;min-width:0;color:var(--body-ink);overflow-wrap:anywhere}
+.costitem-act-amt{flex:none;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.costday-unlinked{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}
+.costday-unlinked-title{display:block;font-size:11px;font-weight:700;color:var(--sub);margin-bottom:4px}
+.unlinkedlist{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.unlinkeditem{display:flex;align-items:baseline;gap:6px;background:var(--soft);border-radius:6px;padding:4px 8px;font-size:11.5px;line-height:1.6}
+.unlinkeditem-date{flex:none;color:var(--sub);font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.unlinkeditem-note{flex:1;min-width:0;color:var(--body-ink);overflow-wrap:anywhere}
+.unlinkeditem-amt{flex:none;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
 .cost-empty{margin:0;padding:14px 12px;border:1px dashed var(--line);border-radius:12px;background:var(--card);font-size:12px;color:var(--sub);text-align:center}
 .costcats{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-sm);padding:4px 12px}
 .costcats>.cost-empty{border:0;background:transparent;padding:12px 0}
@@ -261,18 +289,6 @@ details.more2[open]>summary::before{transform:rotate(90deg)}
 .costcatval b{font-size:12px;font-weight:700;color:var(--ink)}
 .costcatval small{font-size:10.5px;color:var(--sub);white-space:nowrap}
 .costcat-act{font-size:11px;font-weight:600;color:var(--accent);white-space:nowrap;font-variant-numeric:tabular-nums;min-width:68px;text-align:right}
-.costactual{display:grid;gap:10px}
-.costactual-hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.costactual-hd .secttl{margin:0}
-.costactual-sum{font-size:12px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
-.costactual-note{margin:-4px 2px 0}
-.actitem{display:flex;align-items:flex-start;gap:8px}
-.actitem .costcat{margin-top:1px}
-.actitem-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
-.actitem-note{font-size:12.5px;color:var(--ink);line-height:1.55;overflow-wrap:anywhere}
-.actitem-meta{font-size:11px;color:var(--sub);line-height:1.5;overflow-wrap:anywhere}
-.actitem-amt{flex:none;font-size:12.5px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
-
 /* 总览与提醒 */
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0}
 .kpis:empty{display:none}
@@ -407,7 +423,7 @@ export function renderSkeleton(
   const hasStay = tabs.includes('stay');
 
   const dayChips = [
-    `<button type="button" class="chip on" data-day="0">全部日期</button>`,
+    `<button type="button" class="chip on" data-day="0">全部</button>`,
     ...data.days.map(
       (day) => `<button type="button" class="chip" data-day="${day.day_no}">D${day.day_no}</button>`,
     ),
@@ -421,7 +437,7 @@ export function renderSkeleton(
   ].join('');
 
   const costTypeChips = [
-    `<button type="button" class="chip on" data-ctype="">全部类型</button>`,
+    `<button type="button" class="chip on" data-ctype="">全部</button>`,
     ...ctx.costCategories.map(
       (category) =>
         `<button type="button" class="chip" data-ctype="${escapeHtml(category)}">${escapeHtml(
@@ -446,10 +462,13 @@ export function renderSkeleton(
    * 切换 Tab 时由运行时切换对应的筛选行，滚动时始终够得着。
    */
   // `#trip-actions` 是宿主（Web 登录态）挂「编辑行程」与保存状态的空槽位：
-  // 导出 / 分享里为空且不占位，CSS 用 `:empty` 隐藏；它属于行程子 Tab 的吸顶头部。
+  // 放在**行程面板顶部**（只属于行程子 Tab，切到别的 Tab 随面板一起隐藏），
+  // 不再占用 Tab 行或日期筛选行；导出 / 分享里为空且不占位（CSS `:empty` 隐藏）。
+  const tripActions = hasTrip
+    ? `<span id="trip-actions" class="trip-actions" data-host-slot="trip-actions"></span>`
+    : '';
   const tripFilters =
-    `<div class="frow" id="dayfrow"><span class="flab">日期</span><div class="chips" id="daybar">${dayChips}</div>` +
-    `<span id="trip-actions" class="trip-actions" data-host-slot="trip-actions"></span></div>`;
+    `<div class="frow" id="dayfrow"><span class="flab">日期</span><div class="chips" id="daybar">${dayChips}</div></div>`;
   const costFilterHidden = hasTrip ? ' hidden' : '';
   const costFilters =
     `<div class="frow${costFilterHidden}" id="costdayfrow"><span class="flab">日期</span><div class="chips" id="costdaybar">${costDayChips}</div></div>` +
@@ -460,6 +479,7 @@ export function renderSkeleton(
   if (hasTrip) {
     panels.push(
       `<section class="panel" data-panel="trip" data-sk="panel-trip">` +
+        tripActions +
         `<div id="daylist" data-sk="daylist">${renderDayCards(ctx, data)}</div>` +
         `</section>`,
     );
@@ -475,11 +495,9 @@ export function renderSkeleton(
         `<details class="scopedet"><summary>计费口径与说明</summary>` +
         `<div class="scope" id="costscope">${renderCostScope(ctx, data)}</div></details>` +
         `</section>` +
-        `<div class="secttl">费用明细</div>` +
         `<div class="costlistbox" id="costdetail" data-sk="costdetail">${renderCostDetail(ctx, data)}</div>` +
         `<div class="secttl">分类汇总</div>` +
         `<div class="costcats" id="costtypesum" data-sk="costtypesum">${renderCostTypeSummary(ctx, data)}</div>` +
-        `<div id="costactual" class="costactual-slot">${renderCostActualSection(ctx, data)}</div>` +
         `</section>`,
     );
   }

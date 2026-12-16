@@ -89,7 +89,7 @@ function fixedDto(overrides: {
   };
   if (withBudget) {
     base.budget_items = [
-      { day_no: 1, category: '机票', item: '杭州→黄山', low: 1800, high: 3520 },
+      { day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520 },
     ];
   }
   return base;
@@ -163,7 +163,7 @@ describe('分享隔离', () => {
     const noBudget = fixedDto({ withBudget: false, showMembers: false, includeNotes: false });
     expect('budget_items' in noBudget).toBe(false);
     expect(noBudget.plan_public.members).toBeUndefined();
-    expect(JSON.stringify(noBudget)).not.toContain('机票');
+    expect(JSON.stringify(noBudget)).not.toContain('城际交通');
   });
 
   it('show_members = false 时成员姓名不得出现在任何位置', () => {

@@ -154,7 +154,7 @@ export function buildTripDataGuide(): string {
   lines.push('- meals{}：以唯一 id 为键，值含 id / day_no / slot（breakfast|lunch|dinner）/ text；每天尽量三餐齐全。');
   lines.push('- segments[]：id、day_no、mode（air|road|city|walk|within）、from_key、to_key、name、how、duration、cost_text、alert；地点 key 必须存在。');
   lines.push('- transit_details{}：ref 形如 `{day_no}|{from_key}>{to_key}`，值含 line / first_last / ticket_channel。');
-  lines.push('- budget_items[]：id（行程内唯一，如 b1、b2）、day_no、category（机票|住宿|当地交通|门票|餐饮）、item、low、high（单位元，非负整数且 low <= high）、note、count_basis（per_person|per_group|per_item）；住宿按 per_group，其余通常按 per_person。');
+  lines.push('- budget_items[]：id（行程内唯一，如 b1、b2）、day_no、category（城际交通|住宿|当地交通|门票|餐饮）、item、low、high（单位元，非负整数且 low <= high）、note、count_basis（per_person|per_group|per_item）、node_key（可选：绑定的行程节点 key，如 d2-spot-manting / d2-meal-lunch / d2-seg-seg-2-1）；住宿按 per_group，其余通常按 per_person。');
   lines.push('- 班次、票价、开放时间等不确定信息写入 note 或 alert 标注「需现场确认」，不要编造精确到分的价格。');
   return lines.join('\n');
 }

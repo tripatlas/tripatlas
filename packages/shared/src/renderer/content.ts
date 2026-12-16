@@ -36,6 +36,7 @@ import {
   placeHighlights,
   placeNotes,
   planDayNodes,
+  resolveExpenseAttribution,
   type LiveNode,
 } from '../live/index.js';
 import type { RenderContext } from './context.js';
@@ -57,6 +58,8 @@ export interface CostFilter {
   day_no?: number;
   /** 只看某个类别（与预算 / 账单共用的费用类别）。 */
   category?: CostCategory;
+  /** 费用明细「隐藏未记账」开关（仅影响明细列表，不影响概览 / 分类汇总）。 */
+  hide_unspent?: boolean;
 }
 
 /**
@@ -277,7 +280,7 @@ export function segmentHtml(ctx: RenderContext, data: TripData, segment: Segment
     : '';
   const more = how + transitOf(data, segment) + alert;
   return (
-    `<div class="mini t-${segment.mode}" data-mode="${segment.mode}"` +
+    `<div class="mini t-${segment.mode}" role="button" tabindex="0" data-mode="${segment.mode}"` +
     ` data-segment-id="${escapeHtml(segment.id)}"` +
     ` data-from="${escapeHtml(segment.from_key)}" data-to="${escapeHtml(segment.to_key)}">` +
     `<div class="top"><span class="mini-mode">${escapeHtml(
@@ -490,18 +493,45 @@ export function costFilteredBudget(
 }
 
 /**
- * 当前筛选下的实际账单（日期与类别对预算、实际两块同时生效）。
+ * 把宿主注入的逐笔账单对齐到「有效归属」：挂了预算项 → 预算项的类别 / 节点；
+ * 否则 → 账单自身类别（归一化）+ node_key。
+ *
+ * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ */
+export function costResolvedEntries(
+  data: TripData,
+  entries: readonly CostActualEntry[],
+): CostActualEntry[] {
+  const out: CostActualEntry[] = [];
+  for (const entry of entries) {
+    const attr = resolveExpenseAttribution(data.budget_items, entry);
+    const next: CostActualEntry = {
+      ...entry,
+      category: attr.category,
+    };
+    if (attr.budgetItemId) next.budget_item_id = attr.budgetItemId;
+    if (attr.nodeKey) next.node_key = attr.nodeKey;
+    out.push(next);
+  }
+  return out;
+}
+
+/**
+ * 当前筛选下的实际账单（日期与有效类别对预算、实际两块同时生效）。
  *
  * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
  *
+ * @param data 行程数据（用于解析账单的有效归属）
  * @param actuals 宿主注入的实际数据
  * @param filter 日期 / 类别筛选
  */
 export function costFilteredActualEntries(
+  data: TripData,
   actuals: CostActuals,
   filter?: CostFilter,
 ): CostActualEntry[] {
-  return actuals.entries.filter((entry) => {
+  const resolved = costResolvedEntries(data, actuals.entries);
+  return resolved.filter((entry) => {
     if (filter?.day_no !== undefined && entry.day_no !== filter.day_no) return false;
     if (filter?.category !== undefined && entry.category !== filter.category) return false;
     return true;
@@ -564,7 +594,7 @@ export function renderCostSummary(
     `<span class="costkpi-sub">人均 ${escapeHtml(formatYuan(summary.per_person))}（${summary.travelers} 人）</span>` +
     `</div>`;
   if (!actuals) return budget;
-  const entries = costFilteredActualEntries(actuals, filter);
+  const entries = costFilteredActualEntries(data, actuals, filter);
   let total = 0;
   for (const entry of entries) total += entry.amount;
   const ratio =
@@ -604,16 +634,17 @@ export function costFilterDays(data: TripData, filter?: CostFilter): number[] {
 }
 
 /**
- * 渲染费用明细（预算）：按天分组的列表。
+ * 渲染费用明细：预算项按天 + 节点顺序排列，关联账单内嵌在对应预算项下；
+ * 未关联预算 / 预算项失效 / 无预算类别的账单归入当天「当天其他记账」，
+ * 日期不命中任何行程日的账单兜底归入末尾「其他日期记账」（带原日期）。
  *
- * 天头给出天数 / 日期与当天均价（有实际数据时附当天实际合计），
- * 每项只显示项目名 + 类别 + 均价；仅当节俭价 ≠ 舒适价时补充区间小字。
+ * 传入 `filter.hide_unspent` 时只展示已有关联账单的预算项（开关只作用于明细列表）。
  *
  * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
  *
  * @param ctx 渲染上下文
  * @param data 行程数据
- * @param filter 日期 / 类型筛选（取交集）
+ * @param filter 日期 / 类型 / 隐藏未记账筛选
  * @param actuals 宿主注入的实际数据（缺省 → 不渲染实际关联与当天实际）
  */
 export function renderCostDetail(
@@ -623,86 +654,234 @@ export function renderCostDetail(
   actuals?: CostActuals,
 ): string {
   const rows = costFilteredBudget(data, filter);
+  const entries = actuals ? costFilteredActualEntries(data, actuals, filter) : [];
+  const hideUnspent = !!(actuals && filter?.hide_unspent);
+  const budgetById: Record<string, boolean> = {};
+  for (const item of data.budget_items) {
+    if (typeof item.id === 'string' && item.id !== '') budgetById[item.id] = true;
+  }
+  const linkedByItem: Record<string, CostActualEntry[]> = {};
+  const unlinkedByDay: Record<string, CostActualEntry[]> = {};
+  const outside: CostActualEntry[] = [];
+  const knownDays: Record<string, boolean> = {};
   const dayTitle: Record<number, string> = {};
-  const dayActual: Record<string, number> = {};
-  for (const day of data.days) dayTitle[day.day_no] = day.title;
-  const entries = actuals ? costFilteredActualEntries(actuals, filter) : [];
+  const nodeOrderByDay: Record<string, Record<string, number>> = {};
+  for (const day of data.days) {
+    knownDays[String(day.day_no)] = true;
+    dayTitle[day.day_no] = day.title;
+    const order: Record<string, number> = {};
+    const nodes = planDayNodes(data, day);
+    for (let i = 0; i < nodes.length; i += 1) {
+      const nodeKey = nodes[i]?.key;
+      if (nodeKey) order[nodeKey] = i;
+    }
+    nodeOrderByDay[String(day.day_no)] = order;
+  }
   for (const entry of entries) {
-    if (typeof entry.day_no === 'number') {
+    if (entry.budget_item_id && budgetById[entry.budget_item_id]) {
+      const key = entry.budget_item_id;
+      if (!linkedByItem[key]) linkedByItem[key] = [];
+      linkedByItem[key].push(entry);
+    } else if (typeof entry.day_no === 'number' && knownDays[String(entry.day_no)]) {
       const key = String(entry.day_no);
-      dayActual[key] = (dayActual[key] ?? 0) + entry.amount;
+      if (!unlinkedByDay[key]) unlinkedByDay[key] = [];
+      unlinkedByDay[key].push(entry);
+    } else {
+      outside.push(entry);
+    }
+  }
+
+  /** 账单按 occurred_on 升序（同日保持原顺序）。 */
+  const sortEntries = (list: CostActualEntry[]): CostActualEntry[] =>
+    list
+      .map((entry, index) => ({ entry, index }))
+      .sort((a, b) => {
+        const da = a.entry.date || '9999-12-31';
+        const db = b.entry.date || '9999-12-31';
+        if (da !== db) return da < db ? -1 : 1;
+        return a.index - b.index;
+      })
+      .map((item) => item.entry);
+
+  const renderActs = (list: CostActualEntry[]): string =>
+    sortEntries(list)
+      .map((entry) => {
+        const tip = entry.paid_by ? ` title="付款人：${escapeHtml(entry.paid_by)}"` : '';
+        return (
+          `<li class="costitem-act"${tip}><span class="costitem-act-note">${escapeHtml(
+            entry.note || entry.category,
+          )}</span><span class="costitem-act-amt">${escapeHtml(formatCents(entry.amount))}</span></li>`
+        );
+      })
+      .join('');
+
+  const renderUnlinked = (list: CostActualEntry[], withDate: boolean): string =>
+    sortEntries(list)
+      .map((entry) => {
+        const tip = entry.paid_by ? ` title="付款人：${escapeHtml(entry.paid_by)}"` : '';
+        const date = withDate
+          ? `<span class="unlinkeditem-date">${escapeHtml(entry.date || '未填日期')}</span>`
+          : '';
+        return (
+          `<li class="unlinkeditem"${tip}>${date}<span class="costcat">${escapeHtml(
+            entry.category,
+          )}</span><span class="unlinkeditem-note">${escapeHtml(
+            entry.note || '未填写备注',
+          )}</span><span class="unlinkeditem-amt">${escapeHtml(formatCents(entry.amount))}</span></li>`
+        );
+      })
+      .join('');
+
+  /**
+   * 当天预算行按节点顺序（`planDayNodes`：时段 / 节点顺序）排序；
+   * 未绑定节点或未知节点排当天最后，保持原相对顺序。
+   */
+  const orderRowsForDay = (dayNo: number): typeof rows => {
+    const order = nodeOrderByDay[String(dayNo)] ?? {};
+    return rows
+      .filter((row) => row.day_no === dayNo)
+      .map((row, index) => {
+        const nodeKey = row.node_key;
+        const hit = nodeKey ? order[nodeKey] : undefined;
+        return {
+          row,
+          index,
+          pos: hit === undefined ? Number.MAX_SAFE_INTEGER : hit,
+        };
+      })
+      .sort((a, b) => (a.pos === b.pos ? a.index - b.index : a.pos - b.pos))
+      .map((item) => item.row);
+  };
+
+  const dayNoSet: Record<string, number> = {};
+  for (const row of rows) dayNoSet[String(row.day_no)] = row.day_no;
+  for (const key of Object.keys(unlinkedByDay)) dayNoSet[key] = Number(key);
+  const dayNos = Object.keys(dayNoSet)
+    .map((key) => dayNoSet[key] as number)
+    .filter((value, index, arr) => arr.indexOf(value) === index)
+    .sort((a, b) => a - b);
+
+  const spentOf = (rowId: string | undefined): number | undefined =>
+    actuals ? actualSumForItem(entries, rowId) : undefined;
+  const isUnspent = (spent: number | undefined): boolean => spent === undefined || spent === 0;
+  let unspentCount = 0;
+  if (actuals) {
+    for (const row of rows) {
+      if (isUnspent(spentOf(row.id))) unspentCount += 1;
     }
   }
 
   const html: string[] = [];
-  let lastDay = -1;
-  let open = false;
-  for (const row of rows) {
-    if (row.day_no !== lastDay) {
-      if (open) html.push('</ul></section>');
-      lastDay = row.day_no;
-      open = true;
-      const title = dayTitle[row.day_no] ?? '';
-      const shortTitle = title.split(' · ')[0] ?? title;
-      let dayLow = 0;
-      let dayHigh = 0;
-      for (const item of rows) {
-        if (item.day_no === row.day_no) {
-          dayLow += item.low;
-          dayHigh += item.high;
+  const chip = actuals
+    ? `<button type="button" class="costdetail-chip${hideUnspent ? ' on' : ''}" data-cspent="1" aria-pressed="${
+        hideUnspent ? 'true' : 'false'
+      }" title="只统计已有关联账单记录的预算项">隐藏未记账（${unspentCount}）</button>`
+    : '';
+  html.push(`<div class="costdetail-hd"><span class="secttl">费用明细</span>${chip}</div>`);
+  if (rows.length === 0) html.push(`<p class="cost-empty">当前筛选下没有预算条目</p>`);
+
+  let sectionCount = 0;
+  for (const dayNo of dayNos) {
+    const allDayRows = orderRowsForDay(dayNo);
+    const dayRows = hideUnspent ? allDayRows.filter((row) => !isUnspent(spentOf(row.id))) : allDayRows;
+    const dayUnlinked = sortEntries(unlinkedByDay[String(dayNo)] ?? []);
+    if (dayRows.length === 0 && dayUnlinked.length === 0) continue;
+    const title = dayTitle[dayNo] ?? '';
+    const shortTitle = title.split(' · ')[0] ?? title;
+    let dayLow = 0;
+    let dayHigh = 0;
+    for (const item of dayRows) {
+      dayLow += item.low;
+      dayHigh += item.high;
+    }
+    let sumText =
+      dayRows.length > 0 ? `预算均价 ${escapeHtml(formatYuan(avgOf(dayLow, dayHigh)))}` : '无预算项';
+    if (actuals) {
+      let spentToday = 0;
+      let hasToday = false;
+      for (const entry of entries) {
+        if (entry.day_no === dayNo) {
+          spentToday += entry.amount;
+          hasToday = true;
         }
       }
-      let sumText = `预算均价 ${escapeHtml(formatYuan(avgOf(dayLow, dayHigh)))}`;
-      if (actuals) {
-        const spentToday = dayActual[String(row.day_no)];
-        sumText += ` · 实际 ${spentToday === undefined ? '—' : escapeHtml(formatCents(spentToday))}`;
-      }
-      html.push(
-        `<section class="costday" data-day="${row.day_no}">` +
-          `<header class="costdayhd"><span class="costday-title">D${row.day_no}${
-            shortTitle ? ` · ${escapeHtml(shortTitle)}` : ''
-          }</span><span class="costday-sum">${sumText}</span></header>` +
-          `<ul class="costlist">`,
-      );
+      sumText += ` · 实际 ${hasToday ? escapeHtml(formatCents(spentToday)) : '—'}`;
     }
-    const itemAvg = budgetItemAvg(row);
-    const subs: string[] = [];
-    if (row.low !== row.high) {
-      subs.push(
-        `<span class="costitem-range">区间 ${escapeHtml(formatYuan(row.low))} – ${escapeHtml(
-          formatYuan(row.high),
-        )}</span>`,
-      );
-    }
-    if (actuals) {
-      const spent = actualSumForItem(entries, row.id);
-      if (spent !== undefined) {
-        const diff = spent - itemAvg * 100;
-        const diffText =
-          diff > 0
-            ? `超 ${formatCents(diff)}`
-            : diff < 0
-              ? `余 ${formatCents(-diff)}`
-              : '持平';
-        subs.push(
-          `<span class="costitem-actual">已记 ${escapeHtml(formatCents(spent))}</span>` +
-            `<span class="costitem-diff${diff > 0 ? ' is-over' : ''}">${escapeHtml(diffText)}</span>`,
+    sectionCount += 1;
+    html.push(
+      `<section class="costday" data-day="${dayNo}">` +
+        `<header class="costdayhd"><span class="costday-title">D${dayNo}${
+          shortTitle ? ` · ${escapeHtml(shortTitle)}` : ''
+        }</span><span class="costday-sum">${sumText}</span></header>`,
+    );
+    if (dayRows.length > 0) {
+      html.push(`<ul class="costlist">`);
+      for (const row of dayRows) {
+        const itemAvg = budgetItemAvg(row);
+        const subs: string[] = [];
+        if (row.low !== row.high) {
+          subs.push(
+            `<span class="costitem-range">区间 ${escapeHtml(formatYuan(row.low))} – ${escapeHtml(
+              formatYuan(row.high),
+            )}</span>`,
+          );
+        }
+        const spent = spentOf(row.id);
+        if (actuals && spent !== undefined) {
+          const diff = spent - itemAvg * 100;
+          const diffText =
+            diff > 0
+              ? `超 ${formatCents(diff)}`
+              : diff < 0
+                ? `余 ${formatCents(-diff)}`
+                : '持平';
+          subs.push(
+            `<span class="costitem-actual">已记 ${escapeHtml(formatCents(spent))}</span>` +
+              `<span class="costitem-diff${diff > 0 ? ' is-over' : ''}">${escapeHtml(diffText)}</span>`,
+          );
+        }
+        const linked = row.id ? (linkedByItem[row.id] ?? []) : [];
+        const idAttr = row.id ? ` data-budget-id="${escapeHtml(row.id)}"` : '';
+        html.push(
+          `<li class="costitem"${idAttr}>` +
+            `<div class="costitem-main"><span class="costcat">${escapeHtml(row.category)}</span>` +
+            `<span class="costitem-name">${escapeHtml(row.item)}</span>` +
+            `<span class="costitem-amt">${escapeHtml(formatYuan(itemAvg))}</span></div>` +
+            (subs.length > 0 ? `<div class="costitem-sub">${subs.join('')}</div>` : '') +
+            (linked.length > 0 ? `<ul class="costitem-acts">${renderActs(linked)}</ul>` : '') +
+            (row.note ? `<p class="costitem-note">${escapeHtml(row.note)}</p>` : '') +
+            `</li>`,
         );
       }
+      html.push(`</ul>`);
     }
-    const idAttr = row.id ? ` data-budget-id="${escapeHtml(row.id)}"` : '';
+    if (dayUnlinked.length > 0) {
+      html.push(
+        `<div class="costday-unlinked"><span class="costday-unlinked-title">当天其他记账</span><ul class="unlinkedlist">${renderUnlinked(
+          dayUnlinked,
+          false,
+        )}</ul></div>`,
+      );
+    }
+    html.push(`</section>`);
+  }
+
+  if (hideUnspent && sectionCount === 0 && rows.length > 0) {
+    html.push(`<p class="cost-empty">当前筛选下没有已记账条目</p>`);
+  }
+
+  const sortedOutside = sortEntries(outside);
+  if (sortedOutside.length > 0) {
+    let outsideSum = 0;
+    for (const entry of sortedOutside) outsideSum += entry.amount;
     html.push(
-      `<li class="costitem"${idAttr}>` +
-        `<div class="costitem-main"><span class="costcat">${escapeHtml(row.category)}</span>` +
-        `<span class="costitem-name">${escapeHtml(row.item)}</span>` +
-        `<span class="costitem-amt">${escapeHtml(formatYuan(itemAvg))}</span></div>` +
-        (subs.length > 0 ? `<div class="costitem-sub">${subs.join('')}</div>` : '') +
-        (row.note ? `<p class="costitem-note">${escapeHtml(row.note)}</p>` : '') +
-        `</li>`,
+      `<section class="costday costday--outside" data-day="outside">` +
+        `<header class="costdayhd"><span class="costday-title">其他日期记账</span><span class="costday-sum">${escapeHtml(
+          formatCents(outsideSum),
+        )}</span></header>` +
+        `<ul class="unlinkedlist">${renderUnlinked(sortedOutside, true)}</ul></section>`,
     );
   }
-  if (open) html.push('</ul></section>');
-  if (rows.length === 0) html.push(`<p class="cost-empty">当前筛选下没有预算条目</p>`);
   return html.join('');
 }
 
@@ -719,7 +898,7 @@ export function renderCostTypeSummary(
 ): string {
   const rows = costFilteredBudget(data, filter);
   const summary = summarizeBudget(rows, data.meta.travelers);
-  const entries = actuals ? costFilteredActualEntries(actuals, filter) : [];
+  const entries = actuals ? costFilteredActualEntries(data, actuals, filter) : [];
   const totalAvg = summary.avg;
   const html = summary.by_category
     .map((row) => {
@@ -759,113 +938,8 @@ export function renderCostOverviewMeta(
   const rows = costFilteredBudget(data, filter);
   const count = `<span>预算项 <b>${rows.length}</b> 项</span>`;
   if (!actuals) return count;
-  const entries = costFilteredActualEntries(actuals, filter);
+  const entries = costFilteredActualEntries(data, actuals, filter);
   return `${count}<span>账单 <b>${entries.length}</b> 笔</span>`;
-}
-
-/**
- * 渲染「实际记账」区块（仅宿主注入实际数据时产出；导出 / 分享为空串）。
- *
- * 逐笔列出全部账单（含手动记账、购物 / 娱乐 / 其他），按行程日分组；
- * 日期不在行程区间内的归入「行程外」并显示原日期。
- *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
- */
-export function renderCostActualSection(
-  ctx: RenderContext,
-  data: TripData,
-  filter?: CostFilter,
-  actuals?: CostActuals,
-): string {
-  if (!actuals) return '';
-  const entries = costFilteredActualEntries(actuals, filter);
-  const budgetById: Record<string, { category: string; item: string }> = {};
-  for (const item of data.budget_items) {
-    if (typeof item.id === 'string' && item.id !== '') {
-      budgetById[item.id] = { category: item.category, item: item.item };
-    }
-  }
-  let total = 0;
-  for (const entry of entries) total += entry.amount;
-  const head =
-    `<div class="costactual-hd"><span class="secttl">${escapeHtml(actuals.header)}</span>` +
-    `<span class="costactual-sum">${entries.length} 笔 · ${escapeHtml(formatCents(total))}</span></div>` +
-    (actuals.note !== '' ? `<p class="tiny costactual-note">${escapeHtml(actuals.note)}</p>` : '');
-  if (entries.length === 0) {
-    return `<section class="costactual" data-testid="cost-actuals">${head}<p class="cost-empty">当前筛选下还没有记账</p></section>`;
-  }
-
-  const knownDays: number[] = [];
-  for (const day of data.days) knownDays.push(day.day_no);
-  const byDay: Record<string, CostActualEntry[]> = {};
-  const outside: CostActualEntry[] = [];
-  for (const entry of entries) {
-    if (typeof entry.day_no === 'number' && knownDays.indexOf(entry.day_no) >= 0) {
-      const key = String(entry.day_no);
-      if (!byDay[key]) byDay[key] = [];
-      byDay[key]?.push(entry);
-    } else {
-      outside.push(entry);
-    }
-  }
-
-  const renderItems = (list: CostActualEntry[], showDate: boolean): string =>
-    list
-      .map((entry) => {
-        const parts: string[] = [];
-        if (showDate && entry.date) parts.push(escapeHtml(entry.date));
-        if (entry.paid_by) parts.push(escapeHtml(entry.paid_by));
-        let link = '未关联';
-        if (entry.budget_item_id) {
-          const item = budgetById[entry.budget_item_id];
-          link = item
-            ? `关联预算：${escapeHtml(item.category)} · ${escapeHtml(item.item)}`
-            : '原预算项已变更';
-        } else if (entry.node_key) {
-          link = '关联行程节点';
-        }
-        parts.push(link);
-        const idAttr = entry.budget_item_id
-          ? ` data-budget-id="${escapeHtml(entry.budget_item_id)}"`
-          : '';
-        return (
-          `<li class="actitem"${idAttr}>` +
-          `<span class="costcat">${escapeHtml(entry.category)}</span>` +
-          `<span class="actitem-body"><span class="actitem-note">${escapeHtml(
-            entry.note || entry.category,
-          )}</span><span class="actitem-meta">${parts.join(' · ')}</span></span>` +
-          `<span class="actitem-amt">${escapeHtml(formatCents(entry.amount))}</span></li>`
-        );
-      })
-      .join('');
-
-  const groups: string[] = [];
-  for (const day of data.days) {
-    const list = byDay[String(day.day_no)];
-    if (!list || list.length === 0) continue;
-    let sum = 0;
-    for (const entry of list) sum += entry.amount;
-    const shortTitle = (day.title || '').split(' · ')[0] || '';
-    groups.push(
-      `<section class="costday" data-day="${day.day_no}">` +
-        `<header class="costdayhd"><span class="costday-title">D${day.day_no}${
-          shortTitle ? ` · ${escapeHtml(shortTitle)}` : ''
-        }</span><span class="costday-sum">${escapeHtml(formatCents(sum))}</span></header>` +
-        `<ul class="actlist">${renderItems(list, false)}</ul></section>`,
-    );
-  }
-  if (outside.length > 0) {
-    let sum = 0;
-    for (const entry of outside) sum += entry.amount;
-    groups.push(
-      `<section class="costday" data-day="outside">` +
-        `<header class="costdayhd"><span class="costday-title">行程外</span><span class="costday-sum">${escapeHtml(
-          formatCents(sum),
-        )}</span></header>` +
-        `<ul class="actlist">${renderItems(outside, true)}</ul></section>`,
-    );
-  }
-  return `<section class="costactual" data-testid="cost-actuals">${head}${groups.join('')}</section>`;
 }
 
 /**
@@ -874,7 +948,7 @@ export function renderCostActualSection(
 export function renderCostScope(ctx: RenderContext, data: TripData): string {
   const travelers = data.meta.travelers;
   return (
-    `计费口径：共 <b>${travelers} 人</b>；机票 / 门票 / 餐饮 / 当地交通按 ${travelers} 人计；` +
+    `计费口径：共 <b>${travelers} 人</b>；城际交通 / 门票 / 餐饮 / 当地交通按 ${travelers} 人计；` +
     `住宿按整间计价（<b>不随人数翻倍</b>）。此处为<b>预算估算</b>，与实际支出分开统计、不相加。`
   );
 }

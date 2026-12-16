@@ -62,7 +62,7 @@ function buildSampleTrip(): ReturnType<typeof buildEmptyTrip> {
     },
   ];
   trip.budget_items = [
-    { day_no: 1, category: '机票', item: '杭州→黄山', low: 1800, high: 3520, count_basis: 'per_person' },
+    { day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520, count_basis: 'per_person' },
     { day_no: 1, category: '住宿', item: '云岭·听松客栈', low: 400, high: 800, count_basis: 'per_group' },
   ];
   return trip;

@@ -132,7 +132,7 @@ export function buildContractAnnotations(data: TripData): string {
     ['meal.slot', 'breakfast / lunch / dinner'],
     ['day.slots', 'morning / afternoon / evening'],
     ['rating.verdict', '必去 / 值得去 / 可跳过'],
-    ['budget.category', '机票 / 住宿 / 当地交通 / 门票 / 餐饮'],
+    ['budget.category', '城际交通 / 住宿 / 当地交通 / 门票 / 餐饮'],
     ['count_basis', 'per_person / per_group / per_item'],
   ];
   const fieldRows = fields

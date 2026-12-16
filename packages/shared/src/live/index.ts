@@ -28,6 +28,7 @@
  */
 
 import type {
+  BudgetItem,
   CostCategory,
   ItineraryDay,
   PlaceRating,
@@ -473,6 +474,88 @@ export function splitExpenseNote(note: string | null | undefined): {
   return nodeKey === '' ? { text } : { nodeKey, text };
 }
 
+/** 一条账单在「有效归属」下的类别 / 预算项 / 行程节点。 */
+export interface ExpenseAttribution {
+  /** 有效类别（有预算项时以预算项类别为准，否则取账单自身类别归一化后的值）。 */
+  category: CostCategory;
+  /** 命中预算项时的预算项 id；没有或已失效时为 `null`。 */
+  budgetItemId: string | null;
+  /** 有效行程节点 key（预算项绑定的节点优先，其次账单自身 node_key）。 */
+  nodeKey: string | null;
+  /** 命中的预算项；没有时为 `null`。 */
+  budgetItem: BudgetItem | null;
+}
+
+/**
+ * 账单的有效归属（三端共用：费用面板、节点小计、记账表单）。
+ *
+ * 规则：
+ * 1. 账单的 `budget_item_id` 命中预算项 → 以预算项的 `category` 与 `node_key`
+ *    为主（改挂了别的预算项，账单就跟着预算项走，不再同时算在原节点名下）；
+ * 2. 没挂预算项（未关联 / 原预算项已删除）→ 按账单自身的 `category` + `node_key`。
+ *
+ * 类别归一化在函数内部完成（旧 `机票` → `城际交通`、旧 `交通` → `当地交通`、
+ * 未知值 → `其他`），保证内联进导出 HTML 运行时后依然自包含。
+ *
+ * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须自包含、不引用模块内其它函数。
+ */
+export function resolveExpenseAttribution(
+  budgetItems: readonly BudgetItem[],
+  expense: {
+    category?: string | null;
+    budget_item_id?: string | null;
+    node_key?: string | null;
+  },
+): ExpenseAttribution {
+  const rawId = typeof expense.budget_item_id === 'string' && expense.budget_item_id !== '' ? expense.budget_item_id : null;
+  let matched: BudgetItem | null = null;
+  if (rawId) {
+    for (const row of budgetItems) {
+      if (row.id === rawId) {
+        matched = row;
+        break;
+      }
+    }
+  }
+  if (matched) {
+    const raw = String(matched.category ?? '');
+    const category = (raw === '机票' ? '城际交通' : raw === '交通' ? '当地交通' : raw) as CostCategory;
+    const valid =
+      category === '城际交通' ||
+      category === '住宿' ||
+      category === '当地交通' ||
+      category === '门票' ||
+      category === '餐饮' ||
+      category === '购物' ||
+      category === '娱乐' ||
+      category === '其他';
+    const itemNode = typeof matched.node_key === 'string' && matched.node_key !== '' ? matched.node_key : null;
+    return {
+      category: valid ? category : '其他',
+      budgetItemId: typeof matched.id === 'string' && matched.id !== '' ? matched.id : rawId,
+      nodeKey: itemNode ?? (expense.node_key ?? null),
+      budgetItem: matched,
+    };
+  }
+  const raw = String(expense.category ?? '');
+  const normalized = raw === '机票' ? '城际交通' : raw === '交通' ? '当地交通' : raw;
+  const valid =
+    normalized === '城际交通' ||
+    normalized === '住宿' ||
+    normalized === '当地交通' ||
+    normalized === '门票' ||
+    normalized === '餐饮' ||
+    normalized === '购物' ||
+    normalized === '娱乐' ||
+    normalized === '其他';
+  return {
+    category: (valid ? normalized : '其他') as CostCategory,
+    budgetItemId: null,
+    nodeKey: expense.node_key ?? null,
+    budgetItem: null,
+  };
+}
+
 /**
  * 同一组内的顺序：显式时刻升序；没有时刻的按原始序号落位（稳定排序）。
  *
@@ -617,7 +700,7 @@ export function planDayNodes(trip: TripData, day: ItineraryDay): LiveNode[] {
       label: MODE_LABELS[segment.mode] ?? segment.mode,
       text: `${from.name} → ${to.name}${segment.how ? ` · ${segment.how}` : ''}`,
       position: 'sub',
-      category: segment.mode === 'air' ? '机票' : '当地交通',
+      category: segment.mode === 'air' || segment.mode === 'road' ? '城际交通' : '当地交通',
       modes: [...(MODE_OPTIONS[segment.mode] ?? MODE_OPTIONS.within)],
       ref: `segment:${segment.id}`,
       ...(detail.length > 0 ? { detail } : {}),

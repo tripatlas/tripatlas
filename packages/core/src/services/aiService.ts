@@ -111,7 +111,7 @@ function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements:
       `overview{kpis:[],route:[],decisions:[]}、stays:[{city,nights}]、reminders:[{category,title,content}]、` +
       `days[${plan.days}]{day_no(1..${plan.days}),date,title,place_keys,slots{morning,afternoon,evening}}、` +
       `places[]{key,name,type:"spot"|"hotel"|"food"|"city"}、place_infos:{}、ratings:{}、meals:{}、segments:[]、transit_details:{}、` +
-      `budget_items[]{id,day_no,category:"机票"|"住宿"|"当地交通"|"门票"|"餐饮",item,low,high}。` +
+      `budget_items[]{id,day_no,category:"城际交通"|"住宿"|"当地交通"|"门票"|"餐饮",item,low,high}。` +
       `要求：days 必须恰好 ${plan.days} 项且每个时段非空；place_keys 只能引用 places 中已有的 key；` +
       `预算为人民币元；内容精简实用，每天每个时段一句话即可，places 总数不超过 8 个，budget_items 不超过 5 条。`,
   );

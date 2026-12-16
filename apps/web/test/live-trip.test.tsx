@@ -60,6 +60,14 @@ vi.mock('../src/data/repository', () => ({
     store.expenses.push(expense);
     return expense;
   }),
+  updateExpense: vi.fn(async (_planId: string, expenseId: string, patch: Partial<Expense>) => {
+    const hit = store.expenses.find((item) => item.id === expenseId);
+    if (hit) Object.assign(hit, patch);
+    return hit;
+  }),
+  deleteExpense: vi.fn(async (_planId: string, expenseId: string) => {
+    store.expenses = store.expenses.filter((item) => item.id !== expenseId);
+  }),
 }));
 
 /** 一条最小账单（分）。 */
@@ -121,6 +129,10 @@ function Harness({
         spendOfNode={live.spendOfNode}
         spendOfDay={live.spendOfDay}
         spendOfGroup={live.spendOfGroup}
+        billsOfNode={live.billsOfNode}
+        billsOfDay={live.billsOfDay}
+        onUpdateBill={live.updateBill}
+        onDeleteBill={live.deleteBill}
         openKey={openKey}
         onOpenChange={setOpenKey}
         onRecord={live.record}
@@ -328,10 +340,14 @@ describe('记一笔 · 真实点击记账', () => {
     });
 
     await waitFor(() => {
-      expect(container.querySelector('#costactual')?.textContent).toContain('¥30');
+      const detail = container.querySelector('#costdetail')?.textContent ?? '';
+      expect(detail).toContain('已记 ¥30');
+      expect(detail).toContain('¥30');
+      expect(detail).toContain('已记');
     });
-    expect(container.querySelector('#costdetail')?.textContent).toContain('已记 ¥30');
-    expect(container.querySelector('#costactual')?.textContent).toContain('关联预算：门票');
+    // 关联账单内嵌进预算明细行，不再有独立的「实际记账」区块。
+    expect(container.querySelector('#costdetail .costitem-acts')).not.toBeNull();
+    expect(container.querySelector('#costactual')).toBeNull();
   });
 
   it('当天视角的手写账单不带节点前缀，只进当天合计', async () => {
@@ -344,11 +360,17 @@ describe('记一笔 · 真实点击记账', () => {
       return hit!;
     });
     fireEvent.click(dayButton);
-    const amount = await waitFor(() => {
-      const input = container.querySelector<HTMLInputElement>('[data-testid="record-amount"]');
-      expect(input).not.toBeNull();
-      return input!;
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="record-day-panel"]')).not.toBeNull();
     });
+    // 当天视角默认分类「其他」、不自动关联预算；切到「餐饮」也不自动挂到任意一条餐饮预算项（如早餐）。
+    fireEvent.change(container.querySelector<HTMLSelectElement>('[data-testid="record-category"]')!, {
+      target: { value: '餐饮' },
+    });
+    await waitFor(() => {
+      expect(container.querySelector<HTMLSelectElement>('[data-testid="record-budget-item"]')?.value).toBe('');
+    });
+    const amount = container.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!;
     fireEvent.change(amount, { target: { value: '12.5' } });
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
 
@@ -358,5 +380,96 @@ describe('记一笔 · 真实点击记账', () => {
     });
     expect(store.expenses[0]!.note?.startsWith('[')).toBe(false);
     expect(store.expenses[0]!.amount).toBe(1250);
+    expect(store.expenses[0]).toMatchObject({ category: '餐饮' });
+    expect(store.expenses[0]!.budget_item_id ?? null).toBeNull();
+  });
+
+  it('节点预算绑定：默认带出绑定预算项，切分类联动预算项与归属；面板可改分类移出原节点，当天面板可删除', async () => {
+    const repo = await import('../src/data/repository');
+    const day2Spot = nodes.find((node) => node.day_no === 2 && node.kind === 'spot')!;
+    const ticketItem = trip.budget_items.find((item) => item.day_no === 2 && item.category === '门票')!;
+    const foodItem = trip.budget_items.find((item) => item.day_no === 2 && item.category === '餐饮')!;
+    expect(ticketItem.id).toBeTruthy();
+    expect(foodItem.id).toBeTruthy();
+    trip = {
+      ...trip,
+      budget_items: trip.budget_items.map((item) =>
+        item.id === ticketItem.id ? { ...item, node_key: day2Spot.key } : item,
+      ),
+    };
+    const { container } = render(<Harness trip={trip} />);
+    const btn = await waitFor(() => {
+      const hit = container.querySelector<HTMLButtonElement>(
+        `[data-live-node="${day2Spot.key}"] [data-testid="record-button"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(container.querySelector<HTMLSelectElement>('[data-testid="record-category"]')?.value).toBe('门票');
+      expect(container.querySelector<HTMLSelectElement>('[data-testid="record-budget-item"]')?.value).toBe(
+        ticketItem.id!,
+      );
+    });
+    fireEvent.change(container.querySelector<HTMLSelectElement>('[data-testid="record-category"]')!, {
+      target: { value: '餐饮' },
+    });
+    await waitFor(() => {
+      expect(container.querySelector<HTMLSelectElement>('[data-testid="record-budget-item"]')?.value).toBe(
+        foodItem.id!,
+      );
+    });
+    // 重复的「记到」归属摘要行已去掉：分类 + 关联预算项本身已表达归属。
+    expect(container.querySelector('[data-testid="record-attribution"]')).toBeNull();
+    fireEvent.change(container.querySelector<HTMLSelectElement>('[data-testid="record-category"]')!, {
+      target: { value: '门票' },
+    });
+    await waitFor(() => {
+      expect(container.querySelector<HTMLSelectElement>('[data-testid="record-budget-item"]')?.value).toBe(
+        ticketItem.id!,
+      );
+    });
+    fireEvent.change(container.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!, {
+      target: { value: '30' },
+    });
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
+    await waitFor(() => expect(store.expenses.length).toBe(1));
+    expect(store.expenses[0]).toMatchObject({
+      category: '门票',
+      budget_item_id: ticketItem.id,
+      node_key: day2Spot.key,
+      amount: 3000,
+    });
+    await waitFor(() =>
+      expect(container.querySelectorAll('[data-testid="record-bill"]').length).toBe(1),
+    );
+
+    // 已记账单改为餐饮：没有绑定到该景点的餐饮预算项 → 不关联预算，并从景点节点移走
+    fireEvent.change(container.querySelector<HTMLSelectElement>('[data-testid="record-bill-category"]')!, {
+      target: { value: '餐饮' },
+    });
+    await waitFor(() => expect(repo.updateExpense).toHaveBeenCalled());
+    expect(store.expenses[0]).toMatchObject({ category: '餐饮', budget_item_id: null });
+    await waitFor(() =>
+      expect(container.querySelectorAll('[data-testid="record-bill"]').length).toBe(0),
+    );
+
+    // 当天面板能看到该账单并删除
+    fireEvent.click(
+      container.querySelector<HTMLButtonElement>('[data-d="2"] [data-testid="record-day-button"]')!,
+    );
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-testid="record-day-panel"] [data-testid="record-bill"]'),
+      ).not.toBeNull();
+    });
+    fireEvent.click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="record-day-panel"] [data-testid="record-bill-delete"]',
+      )!,
+    );
+    await waitFor(() => expect(store.expenses.length).toBe(0));
+    expect(repo.deleteExpense).toHaveBeenCalled();
   });
 });

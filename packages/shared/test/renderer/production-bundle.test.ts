@@ -128,13 +128,13 @@ describe('生产构建（压缩）后的运行时脚本', () => {
       events.push((event as unknown as { detail: Record<string, unknown> }).detail);
     });
 
-    const chip = doc.querySelector<HTMLElement>('#costtypebar button[data-ctype="机票"]');
+    const chip = doc.querySelector<HTMLElement>('#costtypebar button[data-ctype="城际交通"]');
     expect(chip).not.toBeNull();
     chip?.click();
 
     const after = doc.getElementById('costdetail')?.innerHTML ?? '';
     expect(after).not.toBe(before);
-    expect(events.at(-1)?.category).toBe('机票');
+    expect(events.at(-1)?.category).toBe('城际交通');
   });
 
   it('点看点 → 派发 trip:focus（宿主据此弹地图看板）', () => {
@@ -191,7 +191,7 @@ describe('生产构建（压缩）后的运行时脚本', () => {
     expect(events).toEqual([]);
   });
 
-  it('宿主注入实际记账区块 → 概览 / 明细 / 分类汇总 / 实际区块同步切换；撤掉后恢复纯预算', () => {
+  it('宿主注入账单 → 概览 / 明细 / 分类汇总同步切换；账单内嵌进明细；撤掉后恢复纯预算', () => {
     const page = boot(mod.renderTripHtml(trip, { layout: 'embedded' }));
     const win = page.window;
     const doc = win.document;
@@ -202,27 +202,80 @@ describe('生产构建（压缩）后的运行时脚本', () => {
       entries: [
         {
           day_no: 1,
+          date: trip.days[0]!.date,
           category: '餐饮',
           amount: 12345,
           note: '午饭',
           ...(item?.id ? { budget_item_id: item.id } : {}),
         },
-        { category: '购物', amount: 500, note: '买纪念品' },
+        { day_no: 1, category: '购物', amount: 500, note: '买纪念品' },
       ],
     };
     win.eval(`window.__tripRendererSetActuals(${JSON.stringify(actuals)}, document.body)`);
+    const detail = () => doc.getElementById('costdetail')?.textContent ?? '';
     expect(doc.getElementById('costsum')?.textContent).toContain('实际记账');
-    expect(doc.getElementById('costactual')?.textContent).toContain('实际记账');
-    expect(doc.getElementById('costactual')?.textContent).toContain('买纪念品');
-    expect(doc.getElementById('costactual')?.textContent).toContain('未关联');
-    expect(doc.getElementById('costdetail')?.textContent).toContain('¥123.45');
-    expect(doc.getElementById('costdetail')?.textContent).toContain('已记 ¥123.45');
+    expect(detail()).toContain('买纪念品');
+    expect(detail()).toContain('当天其他记账');
+    expect(detail()).toContain('¥123.45');
+    expect(detail()).toContain('已记 ¥123.45');
     expect(doc.getElementById('costtypesum')?.textContent).toContain('实 ¥123.45');
+    expect(doc.getElementById('costactual')).toBeNull();
+    expect(doc.getElementById('costdetail')?.textContent).toContain('隐藏未记账');
+
+    // 「隐藏未记账」开关：只改明细列表，不影响概览。
+    const chip = doc.querySelector<HTMLElement>('#costdetail [data-cspent]');
+    expect(chip).not.toBeNull();
+    chip!.click();
+    expect(doc.querySelector('#costdetail [data-cspent]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(doc.getElementById('costsum')?.textContent).toContain('实际记账');
 
     win.eval(`window.__tripRendererSetActuals(null, document.body)`);
     expect(doc.getElementById('costsum')?.textContent).not.toContain('实际记账');
-    expect(doc.getElementById('costactual')?.innerHTML).toBe('');
     expect(doc.getElementById('costdetail')?.textContent).not.toContain('已记');
+    expect(doc.getElementById('costdetail')?.textContent).not.toContain('隐藏未记账');
+    page.window.close();
+  });
+
+  it('整张景点 / 交通卡片都是地图入口，交通卡片有选中态，键盘可触发', () => {
+    const page = boot(mod.renderTripHtml(trip, { layout: 'embedded' }));
+    const doc = page.window.document;
+    const focused: string[] = [];
+    const segments: string[] = [];
+    doc.addEventListener('trip:focus', (event) => {
+      focused.push((event as unknown as { detail: { place_key: string } }).detail.place_key);
+    });
+    doc.addEventListener('trip:focus-segment', (event) => {
+      segments.push((event as unknown as { detail: { segment_id: string } }).detail.segment_id);
+    });
+
+    // 点景点卡片空白区域（不是 .spot 标题本身）也聚焦该景点。
+    const card = doc.querySelector<HTMLElement>('#daylist .livenode[data-kind="spot"] .nodebody');
+    const spot = card?.querySelector<HTMLElement>('.spot[data-key]');
+    expect(card).not.toBeNull();
+    expect(spot).not.toBeNull();
+    card!.click();
+    expect(focused.at(-1)).toBe(spot!.getAttribute('data-key'));
+    expect(spot!.classList.contains('on')).toBe(true);
+
+    // 点交通卡片 → trip:focus-segment 并加选中态。
+    const mini = doc.querySelector<HTMLElement>('#daylist .mini[data-from][data-to]');
+    expect(mini).not.toBeNull();
+    expect(mini!.getAttribute('role')).toBe('button');
+    expect(mini!.getAttribute('tabindex')).toBe('0');
+    mini!.click();
+    expect(segments.at(-1)).toBe(mini!.getAttribute('data-segment-id'));
+    expect(mini!.classList.contains('on')).toBe(true);
+
+    // 键盘 Enter 等价于点击。
+    const segBefore = segments.length;
+    mini!.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(segments.length).toBe(segBefore + 1);
+    const spotMiniOn = doc.querySelectorAll('#daylist .mini.on').length;
+    spot!.dispatchEvent(new page.window.KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    // 点景点后清除交通选中态。
+    expect(spot!.classList.contains('on')).toBe(true);
+    expect(doc.querySelectorAll('#daylist .mini.on').length).toBe(0);
+    expect(spotMiniOn).toBeLessThanOrEqual(1);
     page.window.close();
   });
 });

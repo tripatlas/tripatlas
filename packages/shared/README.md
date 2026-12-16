@@ -26,7 +26,7 @@ tripatlas 的**统一数据契约 + 核心算法引擎 + 同源渲染器**（唯
 
 1. **零运行时平台依赖**：不加载任何 CDN / 地图 SDK，不在顶层触碰 `window` / `document`。
 2. **地图与行程数据解耦**：渲染器只输出「容器占位 + 序列化数据 + 样式」，地图由前端 `MapView` / 导出页交互地图接管；导出 HTML 地图用户可见文案只有「地图 · N 个地点」。
-3. **同源渲染**：App 内渲染与导出 HTML 使用**同一份**渲染实现（`renderTripHtml` / `renderTripFragment`）；运行时脚本以宿主根元素为界（`window.__tripRendererBoot(root, {state, actuals})`），同页多实例互不干扰；「实际记账」区块由渲染器提供机制、逐笔数据与标题/说明由 Web 宿主注入，导出/分享产物不出现该区块（数据契约 v2 起预算项带稳定 `id`，类别统一为 `CostCategory`）。
+3. **同源渲染**：App 内渲染与导出 HTML 使用**同一份**渲染实现（`renderTripHtml` / `renderTripFragment`）；运行时脚本以宿主根元素为界（`window.__tripRendererBoot(root, {state, actuals})`），同页多实例互不干扰；费用明细按节点时间/账单日期排序（`hidden-unspent` 开关只筛明细），逐笔账单由 Web 宿主注入 `CostActuals` 并内嵌进预算明细（未关联进「当天其他记账」，日期不命中行程进「其他日期记账」），导出/分享不注入、不出现实际账单内容（数据契约 v2 起预算项带稳定 `id` 与可选 `node_key`，类别统一为 `CostCategory`，含「城际交通」；账单有效归属统一由 `live.resolveExpenseAttribution()` 解析，类别联动的预算明细由 `costResolvedEntries()` / `costFilteredActualEntries()` 统一口径）。
 
 ## 平台内 AI 契约（`@tripatlas/shared/ai`）
 

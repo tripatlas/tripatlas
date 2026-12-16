@@ -5,7 +5,8 @@
  * 外部方式按 MCP 状态给出两条路径：
  * - MCP 直接生成（已开启且有令牌时默认）：AI 直接读取计划资料并提交草稿，不用下载/导入；
  * - HTML 模板包（无需配置）：保留三件套（提示词 / 模板 / 契约附录），由本页组织；
- *   模板由共享包的 `exportContractPackage` 生成（与 App 内渲染、导出 HTML 同源）。
+ *   模板由共享包的 `exportContractPackage` 生成（与 App 内渲染、导出 HTML 同源），
+ *   改好的结果从同页「导回行程」进入导入页（`/plans/:planId/import`）。
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -21,14 +22,13 @@ import TextField from '@mui/material/TextField';
 import { buildContractAnnotations, buildTokenTable, exportContractPackage } from '@tripatlas/shared/export';
 import { useAsyncData } from '../hooks/useAsyncData';
 import { useMcpAccess } from '../hooks/useMcpAccess';
+import { usePermissions } from '../hooks/usePermissions';
 import { getPlan, listPlans } from '../data/repository';
 import { buildEmptyTrip } from '../lib/emptyTrip';
 import {
-  AI_PLATFORM_LABELS,
-  AI_PLATFORM_STEPS,
   buildPrompt,
   COMMON_MISTAKES,
-  type AiPlatform,
+  TEMPLATE_USAGE_STEPS,
 } from '../lib/promptTemplate';
 import { buildMcpPrompt } from '../lib/aiAccess';
 import { copyText, downloadText } from '../lib/clipboard';
@@ -64,9 +64,8 @@ export function TemplatePage(): JSX.Element {
     error: plansError,
     reload: reloadPlans,
   } = useAsyncData<PlanSummary[]>(() => listPlans(), []);
-  const [planId, setPlanId] = useState('');
+  const [planId, setPlanId] = useState(initialPlanId);
   const [extra, setExtra] = useState('');
-  const [platform, setPlatform] = useState<AiPlatform>('claude');
   /** 精简模板：给 AI 省上下文（数据一字不少，只去掉缩进 / 地图坐标 / 附录）。 */
   const [compact, setCompact] = useState(true);
   const [copied, setCopied] = useState<string | null>(null);
@@ -87,6 +86,8 @@ export function TemplatePage(): JSX.Element {
     [plans, planId],
   );
   const selectedPlanId = summary?.id ?? '';
+  const permissions = usePermissions(selectedPlanId || null);
+  const canImport = permissions.can('itinerary:write');
 
   /** 计划详情（含偏好 / 备注等提示词需要的完整信息）。 */
   const { data: detail } = useAsyncData<Plan | undefined>(
@@ -431,19 +432,36 @@ export function TemplatePage(): JSX.Element {
                 </Paper>
               </div>
 
-              <Paper variant="outlined" sx={{ p: 2, marginTop: 14 }}>
-                <div style={{ fontWeight: 700, marginBottom: 8 }}>目标平台</div>
-                <Tabs
-                  value={platform}
-                  onChange={(_event, next: AiPlatform) => setPlatform(next)}
-                  sx={{ minHeight: 32, mb: 1 }}
-                >
-                  {(Object.keys(AI_PLATFORM_LABELS) as AiPlatform[]).map((key) => (
-                    <Tab key={key} label={AI_PLATFORM_LABELS[key]} value={key} />
-                  ))}
-                </Tabs>
+              {selectedPlanId ? (
+                <Paper variant="outlined" sx={{ p: 2, marginTop: 14 }} data-testid="template-import-panel">
+                  <div style={{ fontWeight: 700, marginBottom: 8 }}>④ 导回行程</div>
+                  {canImport ? (
+                    <>
+                      <p className="ta-small ta-muted" style={{ margin: '0 0 10px' }}>
+                        把 AI 生成或改好的 HTML / JSON 从导入页存为待审草稿，确认后再采纳为正式版本。
+                      </p>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        component={Link}
+                        to={`/plans/${selectedPlanId}/import`}
+                        data-testid="template-import-button"
+                      >
+                        导入已生成的行程
+                      </Button>
+                    </>
+                  ) : (
+                    <p className="ta-small ta-muted" style={{ margin: 0 }} data-testid="template-import-no-permission">
+                      只有计划拥有者或管理可以导入行程；当前账号只能查看。
+                    </p>
+                  )}
+                </Paper>
+              ) : null}
+
+              <Paper variant="outlined" sx={{ p: 2, marginTop: 14 }} data-testid="template-usage-steps">
+                <div style={{ fontWeight: 700, marginBottom: 8 }}>使用步骤</div>
                 <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, lineHeight: 2 }}>
-                  {AI_PLATFORM_STEPS[platform].map((step) => (
+                  {TEMPLATE_USAGE_STEPS.map((step) => (
                     <li key={step}>{step}</li>
                   ))}
                 </ol>

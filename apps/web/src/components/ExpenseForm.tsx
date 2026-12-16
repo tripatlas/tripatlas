@@ -7,7 +7,7 @@
  * - 份额：`splitEqual` / `splitByAmount` / `splitByRatio` / `splitExcludeAll`；
  * - `per_group`（住宿整间、整桌）**不随人数翻倍**。
  *
- * 【提示行】住宿 / 机票等类别的口径差异必须显式提示。
+ * 【提示行】住宿 / 城际交通等类别的口径差异必须显式提示。
  */
 
 import { useMemo, useState } from 'react';
@@ -45,6 +45,10 @@ export interface ExpenseFormProps {
   defaultPayerId?: string;
   /** 当前行程版本的预算项（用于可选关联；缺省时不显示关联选择）。 */
   budgetItems?: readonly BudgetItem[];
+  /** 新建账单时的默认日期（计划内记账默认落在行程日；缺省回退今天）。 */
+  defaultDate?: string;
+  /** 行程日期区间（升序；用于日期输入的限制与提示）。 */
+  dayDates?: readonly string[];
   /** 提交回调。 */
   onSubmit: (expense: Expense) => void | Promise<void>;
   /** 取消回调。 */
@@ -61,7 +65,7 @@ function basisHint(category: ExpenseCategory, basis: UnitBasis): string {
   if (basis === 'per_item') {
     return '按件计价：总额 = 单价 × 件数。';
   }
-  if (category === '机票' || category === '当地交通' || category === '门票') {
+  if (category === '城际交通' || category === '当地交通' || category === '门票') {
     return '按人计价：总额 = 单价 × 人数（与整组录入 ¥3600 完全等价）。';
   }
   return '按人计价：总额 = 单价 × 人数。';
@@ -73,11 +77,15 @@ export function ExpenseForm({
   initial = null,
   defaultPayerId,
   budgetItems = [],
+  defaultDate,
+  dayDates = [],
   onSubmit,
   onCancel,
   busy = false,
 }: ExpenseFormProps): JSX.Element {
-  const [occurredOn, setOccurredOn] = useState(initial?.occurred_on ?? todayIso());
+  const [occurredOn, setOccurredOn] = useState(
+    initial?.occurred_on ?? defaultDate ?? todayIso(),
+  );
   const [category, setCategory] = useState<ExpenseCategory>(initial?.category ?? '餐饮');
   // 默认「未指定」：路上随手记一笔时不该被迫先选渠道
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
@@ -168,6 +176,13 @@ export function ExpenseForm({
     }
   }, [activeMembers, amounts, excluded, participantIds, ratios, splitMode, totalCents]);
 
+  const dateMin = dayDates.length > 0 ? dayDates[0] : undefined;
+  const dateMax = dayDates.length > 0 ? dayDates[dayDates.length - 1] : undefined;
+  const dateOutOfRange =
+    dateMin !== undefined && dateMax !== undefined && occurredOn !== ''
+      ? occurredOn < dateMin || occurredOn > dateMax
+      : false;
+
   /** 提交。 */
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -209,12 +224,30 @@ export function ExpenseForm({
           value={occurredOn}
           onChange={(event) => setOccurredOn(event.target.value)}
           required
+          inputProps={{
+            ...(dateMin !== undefined ? { min: dateMin } : {}),
+            ...(dateMax !== undefined ? { max: dateMax } : {}),
+            'data-testid': 'expense-date',
+          }}
+          error={dateOutOfRange}
+          helperText={
+            dateOutOfRange ? '不在本次行程日期内，将计入「其他日期记账」' : undefined
+          }
         />
         <TextField
           label="类别"
           select
           value={category}
-          onChange={(event) => setCategory(event.target.value as ExpenseCategory)}
+          onChange={(event) => {
+            const next = event.target.value as ExpenseCategory;
+            setCategory(next);
+            // 类别与预算项联动：原关联预算项不属于新类别时清空，避免「类别城际交通、预算挂住宿」。
+            setBudgetItemId((prev) => {
+              if (prev === '') return '';
+              const hit = budgetItems.find((item) => item.id === prev);
+              return hit && hit.category === next ? prev : '';
+            });
+          }}
         >
           {EXPENSE_CATEGORIES.map((item) => (
             <MenuItem key={item} value={item}>
@@ -292,15 +325,23 @@ export function ExpenseForm({
             label="关联预算项（可选）"
             select
             value={budgetItemId}
-            onChange={(event) => setBudgetItemId(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setBudgetItemId(next);
+              const hit = budgetItems.find((item) => item.id === next);
+              if (hit) setCategory(hit.category as ExpenseCategory);
+            }}
             SelectProps={{ inputProps: { 'data-testid': 'expense-budget-item' } }}
           >
             <MenuItem value="">不关联</MenuItem>
-            {budgetItems.map((item, index) => (
-              <MenuItem key={item.id ?? `item-${index}`} value={item.id ?? ''} disabled={!item.id}>
-                D{item.day_no} · {item.category} · {item.item}
-              </MenuItem>
-            ))}
+            {budgetItems
+              .filter((item) => item.category === category || (item.id && item.id === budgetItemId))
+              .map((item, index) => (
+                <MenuItem key={item.id ?? `item-${index}`} value={item.id ?? ''} disabled={!item.id}>
+                  D{item.day_no} · {item.category} · {item.item} · ¥{item.low}
+                  {item.high !== item.low ? `–${item.high}` : ''}
+                </MenuItem>
+              ))}
           </TextField>
         ) : null}
       </div>

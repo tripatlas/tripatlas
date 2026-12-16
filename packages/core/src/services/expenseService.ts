@@ -1,3 +1,4 @@
+import { COST_CATEGORIES, normalizeCostCategory } from '@tripatlas/shared/constants';
 import { attributeExpensePhase, buildDateToDayResolver } from '@tripatlas/shared/phase';
 import { settle, splitEqual, personalStats, type Share } from '@tripatlas/shared/split';
 import type {
@@ -23,9 +24,7 @@ import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import { isValidDateString } from './validation.js';
 
-const CATEGORIES: ReadonlySet<string> = new Set<string>([
-  '机票', '住宿', '当地交通', '门票', '餐饮', '购物', '娱乐', '其他',
-]);
+const CATEGORIES: ReadonlySet<string> = new Set<string>(COST_CATEGORIES);
 const PAYMENT_METHODS: ReadonlySet<string> = new Set<string>([
   '未指定', '现金', '微信', '支付宝', '银行卡', '信用卡', '平台代付',
 ]);
@@ -258,10 +257,11 @@ export function createExpenseService(deps: {
       if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
         throw new AppError('VALIDATION', '汇率必须为正数');
       }
+      const category = normalizeCostCategory(input.category);
       validateBaseFields({
         occurred_on: input.occurred_on,
         amount: input.amount,
-        category: input.category,
+        category,
         payment_method: input.payment_method,
         unit_basis: input.unit_basis,
         split_mode: input.split_mode,
@@ -284,7 +284,7 @@ export function createExpenseService(deps: {
         id,
         occurred_on: input.occurred_on,
         phase_auto: input.phase_auto ?? true,
-        category: input.category,
+        category,
         payment_method: input.payment_method,
         payer_id: input.payer_id,
         amount: input.amount,
@@ -335,7 +335,7 @@ export function createExpenseService(deps: {
       const currency = (patch.currency ?? existing.currency ?? 'CNY').toUpperCase();
       const occurredOn = patch.occurred_on ?? existing.occurred_on;
       const amount = patch.amount ?? existing.amount;
-      const category = patch.category ?? existing.category;
+      const category = normalizeCostCategory(patch.category ?? existing.category);
       const paymentMethod = patch.payment_method ?? existing.payment_method;
       const unitBasis = patch.unit_basis ?? existing.unit_basis;
       const splitMode = patch.split_mode ?? existing.split_mode;

@@ -9,7 +9,7 @@
  * - 预算域用**整数元**；
  * - 均价 = (low + high) / 2，**恰为 .5 时取偶**（round half to even）；
  * - 人均 = 均价 ÷ 出行人数（3 人），同样 .5 取偶；
- * - 住宿按 1 间房整间计价，不随人数翻倍；机票/门票/餐饮/当地交通按 3 人计。
+ * - 住宿按 1 间房整间计价，不随人数翻倍；城际交通/门票/餐饮/当地交通按 3 人计。
  */
 import { describe, expect, it } from 'vitest';
 
@@ -59,7 +59,7 @@ describe('QA-A · 预算总量基线（C.2）', () => {
 
 describe('QA-A · 分类别合计（C.2 表）', () => {
   const expected: Array<[string, number, number]> = [
-    ['机票', 6600, 11000],
+    ['城际交通', 6600, 11000],
     ['住宿', 3080, 6360],
     ['当地交通', 1320, 2030],
     ['门票', 700, 1090],
@@ -81,9 +81,9 @@ describe('QA-A · 分类别合计（C.2 表）', () => {
     expect(rows.reduce((acc, row) => acc + row.high, 0)).toBe(24520);
   });
 
-  it('类别顺序固定为 机票 → 住宿 → 当地交通 → 门票 → 餐饮（预算估算项 BudgetItem 枚举顺序）', () => {
+  it('类别顺序固定为 城际交通 → 住宿 → 当地交通 → 门票 → 餐饮（预算估算项 BudgetItem 枚举顺序）', () => {
     expect(summarizeBudgetByCategory(trip.budget_items).map((row) => row.category)).toEqual([
-      '机票',
+      '城际交通',
       '住宿',
       '当地交通',
       '门票',

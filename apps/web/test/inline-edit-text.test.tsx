@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('../src/data/repository', () => {
   let seq = 0;
@@ -127,6 +127,30 @@ describe('文字级就地编辑', () => {
     // 备注允许清空
     editTextByEid(container, 'day:1:note', '');
     expect(container.querySelector('[data-eid="day:1:note"]')).toBeNull();
+  });
+
+  it('停在文字输入框时直接单击「完成编辑」一次就生效并保存（不丢第一次点击）', async () => {
+    const saveMock = vi.mocked(saveItineraryVersion);
+    saveMock.mockClear();
+    const { container } = renderTab();
+
+    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    expect(input).toBe(document.activeElement);
+    fireEvent.change(input, { target: { value: '清早飞往大理' } });
+
+    // 不按 Enter：直接点「完成编辑」。焦点仍在输入框，第一次点击就必须提交并退出编辑态。
+    const toggle = screen.getByTestId('itinerary-edit-toggle');
+    fireEvent.mouseDown(toggle);
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('itinerary-edit-toggle').textContent).toContain('编辑行程');
+      expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+    });
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('false');
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
   });
 
   it('地点 chip 与交通段不进入文字编辑（结构 / 属性级）', () => {

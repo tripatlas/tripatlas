@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------
  * 【要证明的事】
  * `renderTripHtml(buildReferenceTrip())` 的**默认产物**（默认 options）
- * 与当前基线**逐字节相同**：sha256 = `24fbff42248d…`，字节数 = `295473`。
+ * 与当前基线**逐字节相同**：sha256 = `3cbb5cca3588…`，字节数 = `305154`。
  *
  * 这条是渲染产物的核心门禁：除有意的渲染器版本升级外，默认导出字节不得漂移。
  * ⚠️ 若变红，**先查根因**；只有确认是有意变更时，
@@ -21,10 +21,10 @@ import { renderTripHtml } from '../../src/renderer/index.js';
 import { loadLegacyFixture } from '../helpers/fixture.js';
 
 /** 基线固定 sha256（与 apps/web `test/render-baseline.test.ts` 同值）。 */
-const BASELINE_SHA256 = '24fbff42248d7c366dcb7713a1b0e0c5442b8f46e441a9065047ed3e6aebbca2';
+const BASELINE_SHA256 = '3cbb5cca35888248fb147e8039ed470351c83c32ad6527d41770e7b6bc51020a';
 
 /** 基线固定字节数。 */
-const BASELINE_BYTES = 295473;
+const BASELINE_BYTES = 305154;
 
 /** 计算 sha256（十六进制小写）。 */
 function sha256(text: string): string {
@@ -37,11 +37,11 @@ describe('默认产物逐字节不变（核心门禁）', () => {
   const { data } = migrateLegacyToTripData(legacy, { travelers: 3 });
   const html = renderTripHtml(data);
 
-  it('字节数与基线一致（295473）', () => {
+  it('字节数与基线一致（305154）', () => {
     expect(Buffer.byteLength(html, 'utf8')).toBe(BASELINE_BYTES);
   });
 
-  it('sha256 与基线一致（24fbff42248d…）', () => {
+  it('sha256 与基线一致（3cbb5cca3588…）', () => {
     expect(sha256(html)).toBe(BASELINE_SHA256);
   });
 

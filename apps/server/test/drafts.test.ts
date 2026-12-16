@@ -54,7 +54,7 @@ function buildTrip(): Record<string, unknown> {
     meals: {},
     segments: [{ id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '航班' }],
     transit_details: {},
-    budget_items: [{ day_no: 1, category: '机票', item: '往返', low: 1000, high: 2000 }],
+    budget_items: [{ day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000 }],
   };
 }
 

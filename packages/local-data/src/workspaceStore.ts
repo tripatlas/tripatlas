@@ -22,6 +22,8 @@ import type {
   RestoreResult,
   WorkspaceStore,
 } from '@tripatlas/core';
+import { normalizeCostCategory } from '@tripatlas/shared/constants';
+import { upgradeTripData } from '@tripatlas/shared/migrate';
 
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
 import { LOCAL_MIGRATIONS, LOCAL_TABLES, LOCAL_TABLE_COLUMNS } from './localSchema.js';
@@ -62,6 +64,13 @@ function parseJson<T>(value: unknown, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function parseTrip(value: unknown): TripData {
+  const trip = parseJson<TripData>(value, {} as TripData);
+  return Object.keys(trip).length > 0
+    ? upgradeTripData(trip as unknown as Record<string, unknown>) as unknown as TripData
+    : trip;
 }
 
 function mapPlan(row: Row): Plan {
@@ -128,7 +137,7 @@ function mapVersion(row: Row): ItineraryVersionDetail {
     createdAt: text(row, 'created_at'),
     title: text(row, 'title'),
     dayCount: num(row, 'day_count'),
-    data: parseJson<TripData>(row['data_json'], {} as TripData),
+    data: parseTrip(row['data_json']),
     phases: parseJson<ItineraryVersionDetail['phases']>(row['phases_json'], []),
   };
   const importLevel = optText(row, 'import_level');
@@ -148,7 +157,7 @@ function mapExpense(row: Row): ExpenseRecord {
     planId: text(row, 'plan_id'),
     occurred_on: text(row, 'occurred_on'),
     phase_auto: bool(row, 'phase_auto'),
-    category: text(row, 'category') as ExpenseRecord['category'],
+    category: normalizeCostCategory(text(row, 'category')) as ExpenseRecord['category'],
     payment_method: text(row, 'payment_method') as ExpenseRecord['payment_method'],
     payer_id: text(row, 'payer_id'),
     amount: num(row, 'amount'),
@@ -205,7 +214,7 @@ function mapTemplate(row: Row): TemplateRecord {
   return {
     id: text(row, 'id'),
     name: text(row, 'name'),
-    data: parseJson<TripData>(row['data_json'], {} as TripData),
+    data: parseTrip(row['data_json']),
     createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
   };

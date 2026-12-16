@@ -30,12 +30,12 @@ describe('A · 预算基线（38 条真实预算项）', () => {
     expect(summary.avg).toBe(summary.avg_of_items);
   });
 
-  it('分类别合计：机票 6600/11000、住宿 3080/6360、当地交通 1320/2030、门票 700/1090、餐饮 2480/4040', () => {
+  it('分类别合计：城际交通 6600/11000、住宿 3080/6360、当地交通 1320/2030、门票 700/1090、餐饮 2480/4040', () => {
     const byCategory = Object.fromEntries(
       summarizeBudgetByCategory(trip.budget_items).map((row) => [row.category, row]),
     );
 
-    expect(byCategory['机票']).toMatchObject({ low: 6600, high: 11000, count: 4 });
+    expect(byCategory['城际交通']).toMatchObject({ low: 6600, high: 11000, count: 4 });
     expect(byCategory['住宿']).toMatchObject({ low: 3080, high: 6360, count: 8 });
     expect(byCategory['当地交通']).toMatchObject({ low: 1320, high: 2030, count: 8 });
     expect(byCategory['门票']).toMatchObject({ low: 700, high: 1090, count: 9 });
@@ -54,7 +54,7 @@ describe('A · 预算基线（38 条真实预算项）', () => {
 
   it('住宿按整间计价（per_group），其余按人计价（per_person）', () => {
     const lodging = trip.budget_items.filter((item) => item.category === '住宿');
-    const flight = trip.budget_items.filter((item) => item.category === '机票');
+    const flight = trip.budget_items.filter((item) => item.category === '城际交通');
     expect(lodging.every((item) => item.count_basis === 'per_group')).toBe(true);
     expect(flight.every((item) => item.count_basis === 'per_person')).toBe(true);
   });

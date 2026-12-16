@@ -28,7 +28,7 @@ export type DaySlotKey = 'morning' | 'afternoon' | 'evening';
  * 预算与实际按同类别直接对比，不靠别名映射。
  */
 export type CostCategory =
-  | '机票'
+  | '城际交通'
   | '住宿'
   | '当地交通'
   | '门票'
@@ -38,11 +38,11 @@ export type CostCategory =
   | '其他';
 
 /** 预算估算类别（预算估算项 BudgetItem，`CostCategory` 的子集）。 */
-export type BudgetCategory = '机票' | '住宿' | '当地交通' | '门票' | '餐饮';
+export type BudgetCategory = '城际交通' | '住宿' | '当地交通' | '门票' | '餐饮';
 
 /**
  * 口径标记。
- * - `per_person`：单价 × 人数（如机票、门票、餐饮、当地交通）
+ * - `per_person`：单价 × 人数（如城际交通、门票、餐饮、当地交通）
  * - `per_group`：整组/整间计价，不随人数翻倍（如住宿）
  * - `per_item`：按件计价（如商品数量）
  */
@@ -211,6 +211,8 @@ export interface BudgetItem {
   note?: string;
   /** 口径标记，默认按"住宿 = per_group，其余 = per_person"推断。 */
   count_basis?: CountBasis;
+  /** 绑定的行程节点 key（如 `d2-spot-manting`）；记一笔默认按它推荐关联。 */
+  node_key?: string;
 }
 
 /** 阶段（Phase）。由住宿基地自动推导，跨阶段日归前一阶段。 */
@@ -367,7 +369,7 @@ export interface TripData {
 
 /** 预算类别在 中是**中文枚举字面量**，此处保留字面量以便直接展示。 */
 export const BUDGET_CATEGORY_ORDER: readonly BudgetCategory[] = [
-  '机票',
+  '城际交通',
   '住宿',
   '当地交通',
   '门票',

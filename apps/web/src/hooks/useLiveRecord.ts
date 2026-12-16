@@ -18,9 +18,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   computeShares,
   createExpense,
+  deleteExpense,
   listExpensesAll,
   listMembers,
   sharesToRecord,
+  updateExpense,
 } from '../data/repository';
 import { newId } from '../lib/format';
 import { parseYuanToCents, todayIso } from '@tripatlas/shared/format';
@@ -29,6 +31,7 @@ import {
   buildLiveNodes,
   defaultLiveLocation,
   pickCurrentNodeKey,
+  resolveExpenseAttribution,
   splitExpenseNote,
   type LiveLocation,
   type LiveNode,
@@ -99,12 +102,68 @@ export function writeLiveBoardState(planId: string, state: LiveBoardState): void
   }
 }
 
-/** 账单归集索引（按节点 / 按天）。 */
+/** 账单归集索引（按节点 / 按天的小计）。 */
 export interface LiveSpendIndex {
-  /** 节点 key → 小计（仅按备注前缀归集）。 */
+  /** 节点 key → 小计（仅有效归属命中该节点且类别匹配）。 */
   byNode: Record<string, Spend>;
-  /** 行程日 → 小计（按 `occurred_on` 归集，含无前缀手写账单）。 */
+  /** 行程日 → 小计（按 `occurred_on` 归集，含未关联节点的手写账单）。 */
   byDay: Record<string, Spend>;
+}
+
+/** 账单归集索引（明细，供记账面板查看 / 纠错）。 */
+export interface LiveBillIndex {
+  /** 节点 key → 有效归属到该节点的账单。 */
+  byNode: Record<string, Expense[]>;
+  /** 行程日 → 当天账单（按 `occurred_on`）。 */
+  byDay: Record<string, Expense[]>;
+}
+
+/** 旧账单的节点 key（优先 `node_key`，回退备注里的 `[key]` 前缀）。 */
+function expenseNodeKey(expense: Expense): string | null {
+  if (typeof expense.node_key === 'string' && expense.node_key !== '') return expense.node_key;
+  return splitExpenseNote(expense.note).nodeKey ?? null;
+}
+
+/**
+ * 把账单按「有效归属」归集成节点 / 当天两级明细。
+ *
+ * 有效归属由 {@link resolveExpenseAttribution} 给出：
+ * - 挂了预算项 → 预算项的类别 + 绑定节点（改挂别的预算项，账单就跟着移走）；
+ * - 没挂预算项 → 账单自身类别 + node_key；
+ * - 只有「有效节点 = 该节点」且「有效类别 = 节点默认类别」才计入节点小计
+ *   （住宿节点记成城际交通不会仍算在住宿节点上）。
+ */
+export function buildBillIndex(
+  expenses: readonly Expense[] | null | undefined,
+  trip: TripData,
+): LiveBillIndex {
+  const byNode: Record<string, Expense[]> = {};
+  const byDay: Record<string, Expense[]> = {};
+  const dayNoOfDate: Record<string, number> = {};
+  for (const day of trip.days) {
+    if (day.date) dayNoOfDate[day.date] = day.day_no;
+  }
+  const nodeByKey = new Map<string, LiveNode>();
+  for (const node of buildLiveNodes(trip)) nodeByKey.set(node.key, node);
+  for (const expense of expenses ?? []) {
+    const dayNo = dayNoOfDate[expense.occurred_on ?? ''];
+    if (dayNo === undefined) continue;
+    const dayKey = String(dayNo);
+    if (!byDay[dayKey]) byDay[dayKey] = [];
+    byDay[dayKey]?.push(expense);
+    const attr = resolveExpenseAttribution(trip.budget_items, {
+      category: expense.category,
+      budget_item_id: expense.budget_item_id ?? null,
+      node_key: expenseNodeKey(expense),
+    });
+    if (!attr.nodeKey) continue;
+    const node = nodeByKey.get(attr.nodeKey);
+    if (!node) continue;
+    if (node.category && node.category !== attr.category) continue;
+    if (!byNode[node.key]) byNode[node.key] = [];
+    byNode[node.key]?.push(expense);
+  }
+  return { byNode, byDay };
 }
 
 /**
@@ -117,28 +176,26 @@ export function buildSpendIndex(
   expenses: readonly Expense[] | null | undefined,
   trip: TripData,
 ): LiveSpendIndex {
+  const bills = buildBillIndex(expenses, trip);
   const byNode: Record<string, Spend> = {};
   const byDay: Record<string, Spend> = {};
-  const dayNoOfDate: Record<string, number> = {};
-  for (const day of trip.days) {
-    if (day.date) dayNoOfDate[day.date] = day.day_no;
-  }
-  for (const expense of expenses ?? []) {
-    const cents = typeof expense.amount === 'number' ? expense.amount : 0;
-    const dayNo = dayNoOfDate[expense.occurred_on ?? ''];
-    if (dayNo === undefined) continue;
-    const dayKey = String(dayNo);
-    const daySpend = byDay[dayKey] ?? ZERO_SPEND;
-    byDay[dayKey] = { count: daySpend.count + 1, cents: daySpend.cents + cents };
-    // 新账单把节点关联写在 node_key；旧账单仍从 `[nodeKey]` 备注前缀解析。
-    const nodeKey =
-      typeof expense.node_key === 'string' && expense.node_key !== ''
-        ? expense.node_key
-        : splitExpenseNote(expense.note).nodeKey;
-    if (nodeKey) {
-      const nodeSpend = byNode[nodeKey] ?? ZERO_SPEND;
-      byNode[nodeKey] = { count: nodeSpend.count + 1, cents: nodeSpend.cents + cents };
+  for (const key of Object.keys(bills.byNode)) {
+    let count = 0;
+    let cents = 0;
+    for (const expense of bills.byNode[key] ?? []) {
+      count += 1;
+      cents += typeof expense.amount === 'number' ? expense.amount : 0;
     }
+    byNode[key] = { count, cents };
+  }
+  for (const key of Object.keys(bills.byDay)) {
+    let count = 0;
+    let cents = 0;
+    for (const expense of bills.byDay[key] ?? []) {
+      count += 1;
+      cents += typeof expense.amount === 'number' ? expense.amount : 0;
+    }
+    byDay[key] = { count, cents };
   }
   return { byNode, byDay };
 }
@@ -209,6 +266,17 @@ export interface LiveRecord {
   record: (node: LiveNode, input: LiveRecordInput) => Promise<LiveRecordResult>;
   /** 给某一天记一笔（不绑定节点，只进当天合计）。 */
   recordDay: (dayNo: number, input: LiveRecordInput) => Promise<LiveRecordResult>;
+  /** 某节点下已记账单（按有效归属，与节点小计同一口径）。 */
+  billsOfNode: (key: string) => Expense[];
+  /** 某天已记账单（按 occurred_on）。 */
+  billsOfDay: (dayNo: number) => Expense[];
+  /** 修改已有账单的类别 / 关联预算项（改后归属随之迁移）。 */
+  updateBill: (
+    expenseId: string,
+    patch: { category?: ExpenseCategory; budget_item_id?: string | null },
+  ) => Promise<LiveRecordResult>;
+  /** 删除已有账单。 */
+  deleteBill: (expenseId: string) => Promise<LiveRecordResult>;
   /** 成员数量（默认全体均分）。 */
   memberCount: number;
   /** 成员列表（宿主把付款人 id 解析为显示名用）。 */
@@ -343,8 +411,11 @@ export function useLiveRecord({
   }, [trip, nodes, location]);
 
   const spend = useMemo(() => buildSpendIndex(expenses, trip), [expenses, trip]);
+  const bills = useMemo(() => buildBillIndex(expenses, trip), [expenses, trip]);
 
   const spendOfNode = useCallback((key: string): Spend => spend.byNode[key] ?? ZERO_SPEND, [spend]);
+  const billsOfNode = useCallback((key: string): Expense[] => bills.byNode[key] ?? [], [bills]);
+  const billsOfDay = useCallback((dayNo: number): Expense[] => bills.byDay[String(dayNo)] ?? [], [bills]);
 
   const spendOfDay = useCallback(
     (dayNo: number): Spend => spend.byDay[String(dayNo)] ?? ZERO_SPEND,
@@ -445,6 +516,35 @@ export function useLiveRecord({
     [createBill],
   );
 
+  const updateBill = useCallback(
+    async (
+      expenseId: string,
+      patch: { category?: ExpenseCategory; budget_item_id?: string | null },
+    ): Promise<LiveRecordResult> => {
+      try {
+        await updateExpense(planId, expenseId, patch);
+        reload();
+        return { ok: true, message: '已更新账单' };
+      } catch (cause) {
+        return { ok: false, message: cause instanceof Error ? cause.message : '更新账单失败' };
+      }
+    },
+    [planId, reload],
+  );
+
+  const deleteBill = useCallback(
+    async (expenseId: string): Promise<LiveRecordResult> => {
+      try {
+        await deleteExpense(planId, expenseId);
+        reload();
+        return { ok: true, message: '已删除账单' };
+      } catch (cause) {
+        return { ok: false, message: cause instanceof Error ? cause.message : '删除账单失败' };
+      }
+    },
+    [planId, reload],
+  );
+
   return {
     nodes,
     location,
@@ -458,6 +558,10 @@ export function useLiveRecord({
     reload,
     record,
     recordDay,
+    billsOfNode,
+    billsOfDay,
+    updateBill,
+    deleteBill,
     memberCount: teamMembers.length,
     members: teamMembers,
     loading: canRecord && members === undefined,

@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     last_used_at: null as string | null,
   },
   rotateCalls: 0,
+  canWrite: true,
   plan: {
     id: 'plan_new',
     title: '云岭两日',
@@ -48,12 +49,51 @@ const mocks = vi.hoisted(() => ({
     expense_total_cents: 0,
     budget_estimate_yuan: 0,
   },
+  planOther: {
+    id: 'plan_other',
+    title: '备选计划',
+    origin: '上海',
+    destinations: ['徽州'],
+    date_from: '2031-06-01',
+    date_to: '2031-06-03',
+    travelers: 1,
+    budget_min: 1000,
+    budget_max: 2000,
+    created_at: '2031-05-01T00:00:00.000Z',
+    updated_at: '2031-05-01T00:00:00.000Z',
+    my_role: 'owner' as const,
+    member_count: 1,
+    itinerary_version_count: 0,
+    latest_version_no: 0,
+    expense_total_cents: 0,
+    budget_estimate_yuan: 0,
+  },
+}));
+
+vi.mock('../src/hooks/usePermissions', () => ({
+  usePermissions: () => ({
+    role: mocks.canWrite ? 'owner' : 'viewer',
+    isMember: true,
+    isOwner: mocks.canWrite,
+    isAdmin: false,
+    isParticipant: false,
+    isSuperAdmin: false,
+    capabilities: [],
+    can: (id: string) => mocks.canWrite && id === 'itinerary:write',
+    canEditExpense: () => false,
+    canDeleteExpense: () => false,
+    members: [],
+    userId: 'u_test',
+    loading: false,
+    error: null,
+    refresh: async () => undefined,
+  }),
 }));
 
 vi.mock('../src/data/repository', () => ({
-  listPlans: vi.fn(async () => [mocks.plan]),
-  getPlan: vi.fn(async () => ({
-    ...mocks.plan,
+  listPlans: vi.fn(async () => [mocks.plan, mocks.planOther]),
+  getPlan: vi.fn(async (id: string) => ({
+    ...(id === 'plan_other' ? mocks.planOther : mocks.plan),
     preferences: ['慢节奏'],
     member_roles: ['成人'],
     accommodation_standard: '舒适',
@@ -70,18 +110,20 @@ const { TemplatePage } = await import('../src/pages/TemplatePage');
 
 let writeTextMock: ReturnType<typeof vi.fn>;
 
-function renderPage(): void {
+function renderPage(entry = '/templates?mode=template'): void {
   render(
-    <MemoryRouter initialEntries={['/templates?mode=template']}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/templates" element={<TemplatePage />} />
         <Route path="/plans" element={<div>计划列表占位</div>} />
+        <Route path="/plans/:planId/import" element={<div>导入页占位</div>} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
 beforeEach(() => {
+  mocks.canWrite = true;
   mocks.access = {
     enabled: true,
     endpoint: 'https://tripatlas.example.test/api/mcp',
@@ -190,6 +232,35 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(screen.getByTestId('template-mcp-hint')).toBeTruthy();
     expect(screen.getByTestId('download-template')).toBeTruthy();
     expect(screen.getByTestId('copy-all')).toBeTruthy();
+    const importPanel = screen.getByTestId('template-import-panel');
+    const usageSteps = screen.getByTestId('template-usage-steps');
+    expect(usageSteps.textContent).toContain('打开任意可用的外部 AI 对话');
+    expect(usageSteps.textContent).not.toContain('Claude');
+    expect(
+      importPanel.compareDocumentPosition(usageSteps) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(screen.getByTestId('template-import-button'));
+    expect(await screen.findByText('导入页占位')).toBeTruthy();
+  });
+
+  it('带 plan 参数进入时「交给外部 AI」预选该计划，导回入口指向它', async () => {
+    renderPage('/templates?mode=template&plan=plan_other');
+    await waitFor(() => expect(screen.getByTestId('template-channel-package')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('template-channel-package'));
+    const importButton = await screen.findByTestId('template-import-button');
+    expect(importButton.getAttribute('href')).toBe('/plans/plan_other/import');
+    expect(screen.getByTestId('prompt-text').textContent).toContain('备选计划');
+    fireEvent.click(importButton);
+    expect(await screen.findByText('导入页占位')).toBeTruthy();
+  });
+
+  it('无写入权限时导回区只给说明不给按钮', async () => {
+    mocks.canWrite = false;
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('template-channel-package')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('template-channel-package'));
+    expect(await screen.findByTestId('template-import-no-permission')).toBeTruthy();
+    expect(screen.queryByTestId('template-import-button')).toBeNull();
   });
 
   it('MCP 未开启：不展示渠道选择，保持模板包流程并说明原因', async () => {

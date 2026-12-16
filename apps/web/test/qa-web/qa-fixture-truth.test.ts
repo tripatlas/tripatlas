@@ -199,7 +199,7 @@ describe('QA · 预算数值基线（手算 + 共享包算法双路对拍）', (
     expect(summary.avg_of_items).toBe(summary.avg);
   });
 
-  it('分类别合计：机票 6600/11000、住宿 3080/6360、当地交通 1320/2030、门票 700/1090、餐饮 2480/4040', () => {
+  it('分类别合计：城际交通 6600/11000、住宿 3080/6360、当地交通 1320/2030、门票 700/1090、餐饮 2480/4040', () => {
     // 手算：按原始 COST 的 t 字段分组累加
     const manual = new Map<string, { low: number; high: number }>();
     for (const row of legacy.COST ?? []) {
@@ -208,7 +208,7 @@ describe('QA · 预算数值基线（手算 + 共享包算法双路对拍）', (
       bucket.high += row.high;
       manual.set(row.t, bucket);
     }
-    expect(manual.get('机票')).toEqual({ low: 6600, high: 11000 });
+    expect(manual.get('城际交通')).toEqual({ low: 6600, high: 11000 });
     expect(manual.get('住宿')).toEqual({ low: 3080, high: 6360 });
     expect(manual.get('当地交通')).toEqual({ low: 1320, high: 2030 });
     expect(manual.get('门票')).toEqual({ low: 700, high: 1090 });
@@ -218,7 +218,7 @@ describe('QA · 预算数值基线（手算 + 共享包算法双路对拍）', (
     const trip = migrateLegacy(legacy, MIGRATE_OPTIONS);
     const summary = summarizeBudget(trip.budget_items, 3);
     expect(summary.by_category.map((row) => row.category)).toEqual([
-      '机票',
+      '城际交通',
       '住宿',
       '当地交通',
       '门票',

@@ -22,7 +22,7 @@
  * | `COST` | `d`/`t`/`item`/`low`/`high`/`note` | `budget_items[].day_no/category/item/low/high/note` | `t` 必须是预算类别枚举；`count_basis` 按 默认推断 |
  *
  * 【预算口径】
- * 旧格式 `COST.low/high` 已经是**团队合计**（机票等已含 ×人数，住宿为整间价），
+ * 旧格式 `COST.low/high` 已经是**团队合计**（城际交通等已含 ×人数，住宿为整间价），
  * 因此迁移后**不得**再乘人数 —— `count_basis` 仅记录原始计价口径，
  * 汇总阶段一律直接求和（见 `@tripatlas/shared/budget`）。
  */

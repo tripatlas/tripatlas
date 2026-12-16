@@ -26,7 +26,7 @@ interface SummaryRow {
 
 /** 行程载荷：只关心 budget_items（用于预算估算均价）。 */
 const BUDGET_ITEMS: BudgetItem[] = [
-  { day_no: 1, category: '机票', item: '往返机票', low: 500, high: 1200 },
+  { day_no: 1, category: '城际交通', item: '往返城际交通', low: 500, high: 1200 },
   { day_no: 2, category: '住宿', item: '酒店', low: 1000, high: 2000 },
 ];
 

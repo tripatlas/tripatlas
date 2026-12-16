@@ -166,9 +166,9 @@ describe('平台内 AI · Web 流程', () => {
     });
     await openAppAt('/plans/plan_ai/itinerary');
 
-    // 空行程出现第三种生成方式。
-    await waitFor(() => expect(screen.getByTestId('empty-ai-generate-button')).toBeTruthy(), { timeout: 10000 });
-    fireEvent.click(screen.getByTestId('empty-ai-generate-button'));
+    // 空行程通过「生成行程」入口进入，带上当前计划。
+    await waitFor(() => expect(screen.getByTestId('empty-generate-button')).toBeTruthy(), { timeout: 10000 });
+    fireEvent.click(screen.getByTestId('empty-generate-button'));
 
     await waitFor(() => expect(screen.getByTestId('platform-ai-panel')).toBeTruthy(), { timeout: 10000 });
     await waitFor(

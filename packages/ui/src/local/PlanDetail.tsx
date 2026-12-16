@@ -18,6 +18,7 @@ import type {
   TemplateRecord,
   WorkspaceApp,
 } from '@tripatlas/core';
+import { EXPENSE_CATEGORIES } from '@tripatlas/shared/constants';
 
 import { ExpenseAttachments } from './ExpenseAttachments.js';
 import { PlanFormFields } from './PlanForm.js';
@@ -33,9 +34,7 @@ import {
 
 type DetailTab = 'itinerary' | 'expenses' | 'members' | 'drafts' | 'import' | 'ai' | 'export';
 
-const CATEGORIES: readonly ExpenseCategory[] = [
-  '机票', '住宿', '当地交通', '门票', '餐饮', '购物', '娱乐', '其他',
-];
+const CATEGORIES: readonly ExpenseCategory[] = EXPENSE_CATEGORIES;
 const PAYMENT_METHODS = ['未指定', '现金', '微信', '支付宝', '银行卡', '信用卡', '平台代付'] as const;
 
 function sourceLabel(source: string): string {

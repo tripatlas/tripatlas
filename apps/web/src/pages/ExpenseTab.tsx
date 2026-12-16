@@ -43,6 +43,7 @@ import {
   updateExpense,
 } from '../data/repository';
 import { money } from '../lib/format';
+import { todayIso } from '../lib/date';
 import type { Permissions } from '../hooks/usePermissions';
 import type { Plan } from '../data/types';
 import type { Expense, Member } from '@tripatlas/shared/types';
@@ -79,6 +80,21 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
     [planId],
   );
   const { data: version, error: versionError } = useAsyncData(() => getActiveItinerary(planId), [planId]);
+
+  /** 行程日期（升序）与新建账单默认日期：今天在行程内取今天，否则取 D1。 */
+  const dayDates = useMemo(
+    () =>
+      [...(version?.data.days ?? [])]
+        .sort((a, b) => a.day_no - b.day_no)
+        .map((day) => day.date)
+        .filter((date): date is string => typeof date === 'string' && date !== ''),
+    [version],
+  );
+  const defaultOccurredOn = useMemo(() => {
+    if (dayDates.length === 0) return undefined;
+    const today = todayIso();
+    return dayDates.includes(today) ? today : dayDates[0];
+  }, [dayDates]);
 
   /** 读取错误（任一数据源失败都提示，可重试）。 */
   const loadError = expensesError ?? membersError ?? versionError;
@@ -578,6 +594,8 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
             initial={editing}
             defaultPayerId={permissions.myMemberId}
             budgetItems={version?.data.budget_items ?? []}
+            defaultDate={defaultOccurredOn}
+            dayDates={dayDates}
             onSubmit={(expense) => void handleCreate(expense)}
             onCancel={() => {
               setEditing(null);

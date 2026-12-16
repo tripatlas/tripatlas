@@ -145,6 +145,43 @@ describe('local workspace app', () => {
     await reopened.close();
   });
 
+  it('normalizes legacy local trip budgets and expenses from 机票 to 城际交通 on read', async () => {
+    const { app, store, driver } = await setup();
+    const plan = await app.plans.create({
+      title: '旧数据迁移', origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', travelers: 1, preferences: {},
+    });
+    const version = await app.itinerary.saveVersion(plan.id, {
+      trip: {
+        contract_version: '2.0', renderer_version: '1.3', title: '旧数据迁移', subtitle: '',
+        meta: { travelers: 1, origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', days: 2, nights: 1 },
+        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
+        days: [{ day_no: 1, date: '2026-05-01', title: '出发', place_keys: [], slots: { morning: '出发', afternoon: '抵达', evening: '休息' } }],
+        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {},
+        budget_items: [{ id: 'b1', day_no: 1, category: '城际交通', item: '机票', low: 1000, high: 1500, count_basis: 'per_person' }],
+      },
+    });
+    await driver.execute('UPDATE itinerary_versions SET data_json = ? WHERE id = ?', [
+      JSON.stringify({
+        ...version.data,
+        budget_items: [{ day_no: 1, category: '机票', item: '机票', low: 1000, high: 1500, count_basis: 'per_person' }],
+      }),
+      version.id,
+    ]);
+    const loaded = await store.itinerary.findById(plan.id, version.id);
+    expect(loaded?.data.budget_items?.[0]?.category).toBe('城际交通');
+    expect(loaded?.data.budget_items?.[0]?.id).toBeTruthy();
+
+    const owner = (await app.members.list(plan.id))[0]!;
+    const created = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '机票' as never, payment_method: '微信', payer_id: owner.id,
+      amount: 10000, unit_basis: 'per_group', split_mode: 'equal', participants: [owner.id],
+    });
+    expect(created.category).toBe('城际交通');
+    await driver.execute('UPDATE expenses SET category = ? WHERE id = ?', ['机票', created.id]);
+    const loadedExpense = await store.expenses.findById(plan.id, created.id);
+    expect(loadedExpense?.category).toBe('城际交通');
+  });
+
   it('exports standalone HTML, backs up and restores the whole workspace', async () => {
     const { app } = await setup();
     const plan = await app.plans.create({

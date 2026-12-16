@@ -4,7 +4,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRenderContext,
-  renderCostActualSection,
   renderCostDetail,
   renderCostSummary,
   renderCostTypeSummary,
@@ -99,7 +98,7 @@ describe('buildCostActuals / buildCostActualsForTrip', () => {
     expect(actuals.entries[2]?.category).toBe('当地交通');
   });
 
-  it('传给渲染器：分 → 元精确格式（¥123.45），概览 / 明细 / 分类汇总 / 实际区块同步', () => {
+  it('传给渲染器：分 → 元精确格式（¥123.45），概览 / 明细 / 分类汇总同步', () => {
     const trip = buildReferenceTrip();
     const day1 = trip.days[0]!;
     const day2 = trip.days[1]!;
@@ -111,7 +110,7 @@ describe('buildCostActuals / buildCostActualsForTrip', () => {
         budget_item_id: food.id ?? null,
         note: '午饭',
       }),
-      expense('e2', 5000, day2.date!, '住宿'),
+      expense('e2', 5000, day2.date!, '住宿', { note: '第二晚住宿' }),
     ])!;
     const ctx = buildRenderContext();
 
@@ -122,14 +121,15 @@ describe('buildCostActuals / buildCostActualsForTrip', () => {
     const detail = renderCostDetail(ctx, trip, { day_no: day1.day_no }, actuals);
     expect(detail).toContain('实际 ¥123.45');
     expect(detail).toContain('已记 ¥123.45');
+    expect(detail).toContain('午饭');
+
+    const allDetail = renderCostDetail(ctx, trip, undefined, actuals);
+    expect(allDetail).toContain('当天其他记账');
+    expect(allDetail).toContain('第二晚住宿');
+    expect(allDetail).not.toContain('costactual');
 
     const typeSummary = renderCostTypeSummary(ctx, trip, { day_no: day1.day_no }, actuals);
     const foodRow = typeSummary.match(/<div class="costcatrow">(?:(?!<\/div>)[\s\S])*?<\/div>/g) ?? [];
     expect(foodRow.some((row) => row.includes('实 ¥123.45'))).toBe(true);
-
-    const section = renderCostActualSection(ctx, trip, undefined, actuals);
-    expect(section).toContain('午饭');
-    expect(section).toContain('关联预算：餐饮');
-    expect(section).toContain('未关联');
   });
 });
