@@ -1,15 +1,15 @@
 /**
- * Web 宿主在线服务适配：把共享 UI 的 `OnlineServices` 端口接到现有 repository。
- * 后续接入 `@tripatlas/core` HTTP 适配器时只需替换这里的实现，页面无需改动。
+ * Web 宿主在线服务适配：把共享 UI 的 `OnlineServices` 端口接到现有 repository/api。
  */
 import type { ReactNode } from 'react';
 import {
   OnlineApiError,
   OnlineServicesProvider,
   type OnlinePlanForm,
+  type OnlinePublicPlanDTO,
   type OnlineServices,
 } from '@tripatlas/ui/online';
-import { ApiError } from '../api/client';
+import { ApiError, setSharePassword } from '../api/client';
 import * as repository from '../data/repository';
 import type { PlanForm } from '../data/types';
 
@@ -48,6 +48,11 @@ export const webOnlineServices: OnlineServices = {
   },
   admin: {
     planDetail: (planId: string) => guarded(() => repository.adminPlanDetail(planId)),
+  },
+  share: {
+    getPublicPlan: (token: string) =>
+      guarded<OnlinePublicPlanDTO | null>(() => repository.getPublicPlan(token)),
+    setSharePassword: (password: string | undefined) => setSharePassword(password),
   },
   ai: {
     getMyAiConfig: () => guarded(() => repository.getMyAiConfig()),

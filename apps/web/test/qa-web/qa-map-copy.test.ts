@@ -16,6 +16,7 @@ import { buildReferenceTrip } from '../../src/data/referenceTrip';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, '..', '..', 'src');
+const ONLINE_UI = path.join(HERE, '..', '..', '..', '..', 'packages', 'ui', 'src', 'online');
 
 const BANNED = [
   '凭证',
@@ -97,9 +98,13 @@ describe('QA · 地图文案去技术化', () => {
   });
 
   it('关键源码（去掉注释后）不再把技术词写进 UI 文案', () => {
-    const files = ['components/MapView.tsx', 'components/SketchMap.tsx', 'pages/PlanDetailPage.tsx'];
-    for (const file of files) {
-      const source = stripComments(readFileSync(path.join(SRC, file), 'utf8'));
+    const files = [
+      { base: ONLINE_UI, path: 'components/MapView.tsx' },
+      { base: ONLINE_UI, path: 'components/SketchMap.tsx' },
+      { base: SRC, path: 'pages/PlanDetailPage.tsx' },
+    ];
+    for (const { base, path: file } of files) {
+      const source = stripComments(readFileSync(path.join(base, file), 'utf8'));
       for (const word of BANNED) {
         expect(source, `${file} 源码不应出现用户可见技术词「${word}」`).not.toContain(word);
       }

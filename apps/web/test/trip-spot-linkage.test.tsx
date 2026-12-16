@@ -18,7 +18,7 @@ const captured = vi.hoisted(() => ({
   payload: null as MapPayload | null,
 }));
 
-vi.mock('../src/components/MapView', () => ({
+vi.mock('../../../packages/ui/src/online/components/MapView', () => ({
   MapView: (props: {
     spotKey?: string;
     segmentKeys?: string[];

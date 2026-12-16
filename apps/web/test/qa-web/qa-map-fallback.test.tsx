@@ -288,11 +288,15 @@ describe('QA · 地图供应商可替换', () => {
 });
 
 describe('QA · App 层没有硬编码地图厂商', () => {
-  it('厂商 SDK 只出现在 src/lib/mapAdapter.ts 一处（可替换点集中在一处）', async () => {
+  it('厂商 SDK 只出现在共享地图适配器一处（可替换点集中在一处）', async () => {
     const { readFileSync, readdirSync, statSync } = await import('node:fs');
     const { join, relative, resolve, sep } = await import('node:path');
 
-    const srcRoot = resolve(process.cwd(), 'src');
+    const repoRoot = resolve(process.cwd(), '..', '..');
+    const roots = [
+      resolve(process.cwd(), 'src'),
+      resolve(repoRoot, 'packages', 'ui', 'src', 'online'),
+    ];
     const files: string[] = [];
     const walkDir = (dir: string): void => {
       for (const entry of readdirSync(dir)) {
@@ -301,11 +305,11 @@ describe('QA · App 层没有硬编码地图厂商', () => {
         else if (/\.tsx?$/.test(entry)) files.push(full);
       }
     };
-    walkDir(srcRoot);
+    for (const root of roots) walkDir(root);
 
     const vendorHits: string[] = [];
     for (const file of files) {
-      const relPath = relative(resolve(process.cwd()), file).split(sep).join('/');
+      const relPath = relative(repoRoot, file).split(sep).join('/');
       readFileSync(file, 'utf8')
         .split(/\r?\n/)
         .forEach((text, index) => {
@@ -317,7 +321,7 @@ describe('QA · App 层没有硬编码地图厂商', () => {
     expect(vendorHits.length).toBeGreaterThan(0);
     for (const hit of vendorHits) {
       expect(
-        hit.startsWith('src/lib/mapAdapter.ts:'),
+        hit.startsWith('packages/ui/src/online/lib/mapAdapter.ts:'),
         `地图厂商硬编码散落在 App 层：${hit}`,
       ).toBe(true);
     }
@@ -326,7 +330,10 @@ describe('QA · App 层没有硬编码地图厂商', () => {
   it('MapView 通过 getMapAdapter 取适配器，而不是直接引用具体厂商', async () => {
     const { readFileSync } = await import('node:fs');
     const { resolve } = await import('node:path');
-    const text = readFileSync(resolve(process.cwd(), 'src/components/MapView.tsx'), 'utf8');
+    const text = readFileSync(
+      resolve(process.cwd(), '..', '..', 'packages', 'ui', 'src', 'online', 'components', 'MapView.tsx'),
+      'utf8',
+    );
     expect(text).toContain('getMapAdapter');
     expect(text).not.toContain('amapAdapter');
     expect(text).not.toContain('AMap');

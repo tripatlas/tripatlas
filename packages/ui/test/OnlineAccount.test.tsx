@@ -32,6 +32,7 @@ function makeServices(overrides: { ai?: Partial<OnlineServices['ai']>; mcp?: Par
     plans: { createPlan: fail, listPlans: fail, getPlan: fail, updatePlan: fail, deletePlan: fail, restorePlan: fail },
     members: { acceptInvitation: fail },
     admin: { planDetail: fail },
+    share: { getPublicPlan: fail, setSharePassword: fail },
     ai: {
       getMyAiConfig: vi.fn(async () => VIEW),
       saveMyAiConfig: vi.fn(async () => VIEW),

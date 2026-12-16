@@ -17,7 +17,7 @@ const captured = vi.hoisted(() => ({
   focusKeys: undefined as string[] | undefined,
   empty: undefined as boolean | undefined,
 }));
-vi.mock('../src/components/MapView', () => ({
+vi.mock('../../../packages/ui/src/online/components/MapView', () => ({
   MapView: (props: { focusKeys?: string[]; empty?: boolean }) => {
     captured.focusKeys = props.focusKeys;
     captured.empty = props.empty;

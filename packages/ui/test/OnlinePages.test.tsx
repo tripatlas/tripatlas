@@ -46,6 +46,12 @@ function makeServices(
       }),
       ...overrides.admin,
     },
+    share: {
+      getPublicPlan: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      setSharePassword: vi.fn(),
+    },
     ai: {
       getMyAiConfig: vi.fn(async (): Promise<never> => {
         throw new Error('not mocked');

@@ -185,9 +185,12 @@ function findMatching(text: string, open: number): number {
 
 /* ── 反证检查：src/ 全量扫描 ───────────────────────────────────── */
 
-const SRC_ROOT = resolve(process.cwd(), 'src');
+const APP_ROOT = resolve(process.cwd());
+const REPO_ROOT = resolve(APP_ROOT, '..', '..');
+const SRC_ROOT = resolve(APP_ROOT, 'src');
+const ONLINE_UI_ROOT = resolve(REPO_ROOT, 'packages', 'ui', 'src', 'online');
 
-/** 递归列出 src/ 下的所有 .ts / .tsx 文件。 */
+/** 递归列出目录下的所有 .ts / .tsx 文件。 */
 function listSourceFiles(dir = SRC_ROOT): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir)) {
@@ -198,6 +201,11 @@ function listSourceFiles(dir = SRC_ROOT): string[] {
   return out;
 }
 
+/** 应用与共享在线 UI 的全部源文件。 */
+function listAllSourceFiles(): string[] {
+  return [...listSourceFiles(SRC_ROOT), ...listSourceFiles(ONLINE_UI_ROOT)];
+}
+
 /** 读取源文件并返回「行号 → 内容」。 */
 function readLines(file: string): Array<{ line: number; text: string }> {
   return readFileSync(file, 'utf8')
@@ -205,9 +213,10 @@ function readLines(file: string): Array<{ line: number; text: string }> {
     .map((text, index) => ({ line: index + 1, text }));
 }
 
-/** 源文件的相对路径（统一用 `/`）。 */
+/** 源文件的相对路径（应用文件相对 apps/web，共享文件相对仓库根；统一用 `/`）。 */
 function rel(file: string): string {
-  return relative(resolve(process.cwd()), file).split(sep).join('/');
+  const fromRepo = relative(REPO_ROOT, file).split(sep).join('/');
+  return fromRepo.startsWith('apps/web/') ? fromRepo.slice('apps/web/'.length) : fromRepo;
 }
 
 /* ──────────────────────────────────────────────────────────────
@@ -245,7 +254,12 @@ const RENDER_CONTENT_FIELDS: Array<{ name: string; regex: RegExp }> = [
 /** 渲染层的文件范围（真正产出 JSX 的层）。 */
 function isRenderLayer(relPath: string): boolean {
   if (!relPath.endsWith('.tsx')) return false;
-  return relPath.startsWith('src/components/') || relPath.startsWith('src/pages/');
+  return (
+    relPath.startsWith('src/components/') ||
+    relPath.startsWith('src/pages/') ||
+    relPath.startsWith('packages/ui/src/online/components/') ||
+    relPath.startsWith('packages/ui/src/online/pages/')
+  );
 }
 
 /**
@@ -666,7 +680,7 @@ describe('QA · 受保护配色出现在渲染产物中', () => {
  * ────────────────────────────────────────────────────────────── */
 
 describe('QA · 反证检查（无 React 重画路径）', () => {
-  const files = listSourceFiles();
+  const files = listAllSourceFiles();
   const sourceFiles = files.map((file) => ({ file, rel: rel(file), lines: readLines(file) }));
 
   it('源码里存在可扫描的文件（扫描非空，避免「扫了个寂寞」的空通过）', () => {
@@ -683,17 +697,23 @@ describe('QA · 反证检查（无 React 重画路径）', () => {
     }
     expect(hits.length).toBeGreaterThan(0);
     for (const hit of hits) {
-      expect(hit.startsWith('src/components/TripSurface.tsx:'), `越界注入点：${hit}`).toBe(true);
+      expect(
+        hit.startsWith('packages/ui/src/online/components/TripSurface.tsx:'),
+        `越界注入点：${hit}`,
+      ).toBe(true);
     }
     // 唯一一处是渲染器 CSS 的作用域 <style>
-    const tripSurface = sourceFiles.find((f) => f.rel.endsWith('components/TripSurface.tsx'));
+    const tripSurface = sourceFiles.find(
+      (f) => f.rel === 'packages/ui/src/online/components/TripSurface.tsx',
+    );
     const injection = tripSurface?.lines.find((l) => l.text.includes('dangerouslySetInnerHTML'));
     expect(injection?.text).toContain('<style');
   });
 
   it('renderTripHtml / renderTripFragment 只在同源渲染桥与导出入口被引用', () => {
     const allowed = new Set([
-      'src/lib/tripRender.ts',
+      'packages/ui/src/online/lib/tripRender.ts',
+      'packages/ui/src/online/pages/SharePage.tsx',
       'src/pages/PlanDetailPage.tsx',
       // 任务包（「和 AI 改」取材出口）只能经同源渲染器产出单文件 HTML，
       // 是合法消费者；本文件只做数据层裁剪，绝不自造外壳。
@@ -760,7 +780,9 @@ describe('QA · 反证检查（无 React 重画路径）', () => {
   });
 
   it('TripSurface 的挂载方式是把共享包产出的 HTML 片段整体塞进宿主', () => {
-    const tripSurface = sourceFiles.find((f) => f.rel.endsWith('components/TripSurface.tsx'));
+    const tripSurface = sourceFiles.find(
+      (f) => f.rel === 'packages/ui/src/online/components/TripSurface.tsx',
+    );
     const text = tripSurface?.lines.map((l) => l.text).join('\n') ?? '';
     expect(text).toContain('buildTripArtifacts');
     expect(text).toContain('host.innerHTML = artifacts.fragment');

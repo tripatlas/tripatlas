@@ -29,6 +29,8 @@ import type { Permissions } from '../src/hooks/usePermissions';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..');
+const REPO_ROOT = path.join(HERE, '..', '..', '..');
+const ONLINE_UI = path.join(REPO_ROOT, 'packages', 'ui', 'src', 'online');
 
 /** 用「真浏览器语义」加载导出 HTML：内联 script 在 DOM 解析到位时按序执行。 */
 function loadExportedInBrowser(): JSDOM {
@@ -194,7 +196,7 @@ describe('QA-B · 费用类型 category → 地图联动', () => {
 describe('QA-C · 看板同源红线', () => {
   it('Web 宿主组件不直接读 place_infos / ratings 画看板', () => {
     const files = ['MapView.tsx', 'TripSurface.tsx'].map((name) =>
-      readFileSync(path.join(ROOT, 'src', 'components', name), 'utf8'),
+      readFileSync(path.join(ONLINE_UI, 'components', name), 'utf8'),
     );
     for (const source of files) {
       expect(source).not.toMatch(/place_infos/);
@@ -223,7 +225,7 @@ describe('QA-C · 看板同源红线', () => {
 
 describe('QA-D · 分享页三约束（源码门禁）', () => {
   /** 去掉注释后再扫：注释里会出现「记账 Tab」「calc(100vh - …)」等反例说明，不是真实 UI。 */
-  const source = readFileSync(path.join(ROOT, 'src', 'pages', 'SharePage.tsx'), 'utf8')
+  const source = readFileSync(path.join(ONLINE_UI, 'pages', 'SharePage.tsx'), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '');
 

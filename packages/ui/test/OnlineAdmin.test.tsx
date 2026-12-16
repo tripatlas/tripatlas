@@ -17,6 +17,7 @@ function makeServices(planDetail: OnlineServices['admin']['planDetail']): Online
     },
     members: { acceptInvitation: fail },
     admin: { planDetail },
+    share: { getPublicPlan: fail, setSharePassword: fail },
     ai: {
       getMyAiConfig: fail, saveMyAiConfig: fail, removeMyAiConfig: fail, testMyAiConfig: fail, listMyAiModels: fail,
     },

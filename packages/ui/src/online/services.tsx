@@ -15,6 +15,7 @@ import type {
   McpAccessView,
   UserAiConfigView,
 } from './types/ai.js';
+import type { OnlinePublicPlanDTO } from './types/share.js';
 
 /** 在线创建计划所需的最小表单（与 Web PlanForm 结构兼容）。 */
 export interface OnlinePlanForm {
@@ -134,6 +135,12 @@ export interface OnlineServices {
   };
   admin: {
     planDetail(planId: string): Promise<OnlineAdminPlanDetail>;
+  };
+  share: {
+    /** 拉取公开分享（404/撤销/过期由宿主返回 null，需要密码抛 401/423）。 */
+    getPublicPlan(token: string): Promise<OnlinePublicPlanDTO | null>;
+    /** 设置或清除公开分享访问密码（宿主保管请求状态）。 */
+    setSharePassword(password: string | undefined): void;
   };
   ai: {
     getMyAiConfig(): Promise<UserAiConfigView>;

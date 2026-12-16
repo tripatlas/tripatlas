@@ -5,10 +5,10 @@
 ## Web 在线 UI 收口
 
 - [ ] 将剩余在线页面迁入 `packages/ui/src/online` 并改为只调用注入服务：
-  - [ ] `SharePage`（公开分享只读页、分享密码与 `ApiError` 适配）
+  - [x] `SharePage`（公开分享只读页、分享密码与 `ApiError` 适配）
   - [ ] `ImportPage`、`PlanDetailPage`、`ExpenseTab`、`ItineraryTab`、`DraftReviewPage`
   - [ ] `TemplatePage`、`TeamTab`、`AdminPage`
-- [ ] 迁移这些页面依赖的组件与 hooks，并让 `apps/web` 保留薄包装或按需调整测试：
+- [ ] 迁移这些页面依赖的组件与 hooks，并让 `apps/web` 保留薄包装或按需调整测试（已完成 `TripSurface`、`MapView`、`SketchMap`、`tripRender`、`mapAdapter`）：
   - [ ] `usePermissions`、`useTripShell`、`useLiveRecord`、`useItineraryEditing`
   - [ ] `TripSurface`、`RecordOverlay`、`MapView`、`VersionSwitcher`、`SettlementPanel`
   - [ ] `ExpenseForm`、`ReceiptDialog`、`ImportPrecheckPanel`

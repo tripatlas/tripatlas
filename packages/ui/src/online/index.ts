@@ -11,6 +11,27 @@ export {
   type SessionContextValue,
 } from './session.js';
 export { LoginPage } from './LoginPage.js';
+export { SharePage } from './pages/SharePage.js';
+export {
+  TripSurface,
+  hasTripFilter,
+  parseMapPayload,
+  segmentsForFilter,
+} from './components/TripSurface.js';
+export type {
+  TripFilterDetail,
+  TripNodeDetail,
+  TripRenderState,
+  TripSurfaceProps,
+} from './components/TripSurface.js';
+export { MapView, positionMapPopup } from './components/MapView.js';
+export type { MapViewProps, PopupPosition } from './components/MapView.js';
+export { SketchMap, filterSketchPayload, sketchAnchorPoint } from './components/SketchMap.js';
+export type { SketchMapFilter, SketchMapProps } from './components/SketchMap.js';
+export * from './lib/mapAdapter.js';
+export * from './lib/tripRender.js';
+export * from './lib/publicDto.js';
+export type { OnlinePublicPlanDTO } from './types/share.js';
 export { NotFoundPage } from './NotFoundPage.js';
 export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
