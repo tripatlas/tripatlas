@@ -69,6 +69,35 @@ export interface OnlineMember {
   role: string;
 }
 
+/** 平台治理标记（只读）。 */
+export interface OnlineAdminPlanFlag {
+  flag: string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+}
+
+/** 平台计划只读详情（不含账单明细与成员联系方式）。 */
+export interface OnlineAdminPlanDetail {
+  id: string;
+  title: string;
+  origin: string;
+  destinations: string[];
+  start_date: string;
+  end_date: string;
+  owner_user_id: string;
+  owner_display_name: string;
+  owner_email_masked: string;
+  created_at: string;
+  updated_at: string;
+  member_count: number;
+  itinerary_version_count: number;
+  has_expenses: boolean;
+  status: 'active' | 'archived' | 'banned_owner';
+  notes: string | null;
+  flags: OnlineAdminPlanFlag[];
+}
+
 /** 跨边界错误：宿主把 HTTP 客户端错误规整成状态码 + 业务码 + 消息。 */
 export class OnlineApiError extends Error {
   readonly status: number;
@@ -94,6 +123,9 @@ export interface OnlineServices {
   };
   members: {
     acceptInvitation(token: string): Promise<OnlineMember>;
+  };
+  admin: {
+    planDetail(planId: string): Promise<OnlineAdminPlanDetail>;
   };
 }
 

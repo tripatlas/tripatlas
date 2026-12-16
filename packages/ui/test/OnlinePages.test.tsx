@@ -18,6 +18,7 @@ function makeServices(
   overrides: {
     plans?: Partial<OnlineServices['plans']>;
     members?: Partial<OnlineServices['members']>;
+    admin?: Partial<OnlineServices['admin']>;
   } = {},
 ): OnlineServices {
   return {
@@ -38,6 +39,12 @@ function makeServices(
         role: 'participant',
       })),
       ...overrides.members,
+    },
+    admin: {
+      planDetail: vi.fn(async (): Promise<never> => {
+        throw new Error('not mocked');
+      }),
+      ...overrides.admin,
     },
   };
 }

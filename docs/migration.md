@@ -83,7 +83,7 @@
 
 ## 待迁移 / 后续收口（按 RESTART_PLAN）
 
-1. `apps/web` 页面迁入 `packages/ui` / 注入应用服务，HTTP 适配器接入 `core`，清除页面直接 `api/*` / `data/repository` 导入，并保持现有 Web 400 用例与在线流程不回退。当前已完成第一切片：`@tripatlas/ui/online` 提供注入式 `AuthPort`/`OnlineAuthProvider` 的 `SessionProvider`/`useSession`，以及 `OnlineServices`/`OnlineServicesProvider`/`useOnlineServices`；`LoginPage`、`NotFoundPage`、`PlanFormPage`、`InviteAcceptPage`、`PlanListPage`、`PlanProfilePage` 已迁入，页面只调用注入服务（错误统一为 `OnlineApiError`）；`lib/date`、`lib/format`、`lib/capabilities`、`useAsyncData`、`EmptyState`、`Icon` 同步迁入共享 UI，Web 侧保留同名再导出包装。`apps/web` 保留 `hooks/useSession.tsx`、`pages/*` 兼容包装与 `services/onlineServices.tsx`（把端口委托现有 repository/api 并将 `ApiError` 映射为 `OnlineApiError`，测试保持通过）。其余页面/组件/hooks 仍为原在线基线实现，待继续迁移
+1. `apps/web` 页面迁入 `packages/ui` / 注入应用服务，HTTP 适配器接入 `core`，清除页面直接 `api/*` / `data/repository` 导入，并保持现有 Web 400 用例与在线流程不回退。当前已完成第一切片：`@tripatlas/ui/online` 提供注入式 `AuthPort`/`OnlineAuthProvider` 的 `SessionProvider`/`useSession`，以及 `OnlineServices`/`OnlineServicesProvider`/`useOnlineServices`；`LoginPage`、`NotFoundPage`、`PlanFormPage`、`InviteAcceptPage`、`PlanListPage`、`PlanProfilePage`、`AdminPlanDetailPage`（超管只读计划详情）已迁入，页面只调用注入服务（错误统一为 `OnlineApiError`）；`lib/date`、`lib/format`、`lib/capabilities`、`useAsyncData`、`EmptyState`、`Icon` 同步迁入共享 UI，Web 侧保留同名再导出包装。`apps/web` 保留 `hooks/useSession.tsx`、`pages/*` 兼容包装与 `services/onlineServices.tsx`（把端口委托现有 repository/api 并将 `ApiError` 映射为 `OnlineApiError`，测试保持通过）。其余页面/组件/hooks 仍为原在线基线实现，待继续迁移
 2. `apps/server` 其余业务模块（plans / members / drafts / ai 等）改用共享 `core` 用例与校验，保留 Express 传输、认证、RBAC 执行层、审计、幂等、在线分享、管理、配额、同步；在线专属能力不进本地模式（当前仅 expenses 与 itinerary 的纯规则已抽到 shared 并由服务端复用，完整用例委托尚未完成）
 3. 本地端后续增强：API 26 真机/模拟器与低存储/恢复异常测试、正式发布签名与构建流水线
 4. 同步、多人协作、桌面端按计划后续设计，首版不引入 outbox / CRDT / 本地远程自动合并

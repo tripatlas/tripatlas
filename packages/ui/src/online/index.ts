@@ -15,6 +15,7 @@ export { NotFoundPage } from './NotFoundPage.js';
 export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
 export { PlanProfilePage } from './PlanProfilePage.js';
+export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { InviteAcceptPage } from './InviteAcceptPage.js';
 export * from './lib/date.js';
 export * from './lib/format.js';
@@ -27,6 +28,8 @@ export {
   OnlineApiError,
   OnlineServicesProvider,
   useOnlineServices,
+  type OnlineAdminPlanDetail,
+  type OnlineAdminPlanFlag,
   type OnlineCreatedPlan,
   type OnlineMember,
   type OnlinePlanDetail,

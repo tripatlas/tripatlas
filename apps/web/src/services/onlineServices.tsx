@@ -46,6 +46,9 @@ export const webOnlineServices: OnlineServices = {
     acceptInvitation: (token: string) =>
       guarded(() => repository.acceptInvitation(token)),
   },
+  admin: {
+    planDetail: (planId: string) => guarded(() => repository.adminPlanDetail(planId)),
+  },
 };
 
 /** 为子树注入 Web 在线服务。 */
