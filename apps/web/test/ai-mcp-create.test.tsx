@@ -149,7 +149,10 @@ describe('生成行程页 · 交给外部 AI', () => {
   it('MCP 已开启：默认 MCP 直接生成，一键生成令牌并复制配置，再复制从零提示词', async () => {
     renderPage();
     await waitFor(() => expect(screen.getByTestId('template-channels')).toBeTruthy());
-    expect(screen.getByTestId('template-channel-mcp').getAttribute('aria-pressed')).toBe('true');
+    // 默认渠道取决于 MCP 接入状态（异步读取），需等待状态到位后再断言。
+    await waitFor(() =>
+      expect(screen.getByTestId('template-channel-mcp').getAttribute('aria-pressed')).toBe('true'),
+    );
     expect(await screen.findByTestId('mcp-create-token')).toBeTruthy();
     expect((screen.getByTestId('template-mcp-copy-prompt') as HTMLButtonElement).disabled).toBe(true);
 
