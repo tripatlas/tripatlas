@@ -26,7 +26,7 @@
 ## 服务端与共享核心
 
 - [ ] 将 `apps/server` 其余业务模块改为调用共享核心用例与校验：`plans`、`members`、`itinerary`、`expenses`、`drafts`、`templates`、`ai`；路由只保留请求解析、鉴权上下文与响应映射。已完成：服务端依赖 `@tripatlas/core`（构建为 `dist`），计划日期/预算校验、成员称呼校验、行程与草稿载荷入口规则、账单基础字段校验、AI 协议/模型/API Key 校验规则与机器可读行程文本渲染接入共享核心；`templates` 服务端当前无独立模块；各模块完整用例与仓储端口适配仍待继续。
-- [ ] 保留并回归服务端在线专属能力：认证、RBAC 执行、审计、幂等、公开分享、平台管理、MCP、平台 AI 配额与同步；服务端始终重新执行权限与校验。
+- [x] 保留并回归服务端在线专属能力：认证、RBAC 执行、审计、幂等、公开分享、平台管理、MCP、平台 AI 配额与同步；服务端始终重新执行权限与校验，现有服务端测试覆盖这些在线专属能力（认证、RBAC、审计、幂等、公开分享、平台管理、MCP、平台 AI 配额与同步共 26 个测试文件）。
 - [x] 清理服务端重复的业务实现与已迁出的规则副本，保证本地核心与服务端使用同一套规则：记账校验与分摊、行程字段净化与 CRS 归一化、计划预算估算、AI 配置校验与 Key 提示、机器可读行程文本渲染均复用共享规则；服务端仅保留在线专属的鉴权、SSRF 出网校验、审计与响应映射。
 - [x] 为服务端补充 `.env.example` 与部署文档，新增 `Dockerfile`、`docker-compose.yml`、`.dockerignore`、`docker/` 启动/备份脚本，以及 `apps/server/test/db-integration.test.ts` 的 SQLite / PostgreSQL 集成测试（PostgreSQL 需设置 `TEST_DATABASE_URL`）。
 
@@ -37,7 +37,7 @@
 - [ ] 验证更多外部模型服务的直连兼容性；当 WebView CORS 限制用户配置的模型地址时，提供经原生网络插件的传输回退（不经过平台代理，继续沿用 `AiTransport` 端口）。已完成：新增 `TriAtlasHttp` 原生传输与 `createFallbackAiTransport`（fetch 失败后经原生插件直连，双通道失败合并提示），补移动端单测；待真机验证外部模型。
 - [ ] 补充应用前后台切换、WebView 重建与生命周期恢复验证；检查 WebView 剪贴板受限时的原生剪贴板适配。已完成：`PlatformAdapter.writeClipboardText` 端口与 `TriAtlasPlatform.copyText` 原生实现，本地 UI 复制优先走平台端口并回退 WebView，补单测；真机生命周期与剪贴板受限场景待实测。
 - [ ] 配置 Android release 签名（keystore 不入库）与可重复的发布构建流程，产出已签名 APK/AAB；发布前检查构建产物不包含模型密钥。已完成：`keystore.properties` 签名配置（实例模板入库、密钥文件忽略）、`android:release` 脚本与 `check-release-secrets.mjs`（扫描 Web 资源与 APK/AAB 条目并补单测）；实际签名产物需本机提供 keystore 后执行构建。
-- [ ] 将关键设备流程纳入可重复的自动化验收或持续集成。
+- [ ] 将关键设备流程纳入可重复的自动化验收或持续集成（当前已把移动端 AI 传输回退、剪贴板适配、发布密钥扫描纳入工作区测试；真机启动/迁移/恢复/低存储等设备流程仍需连接模拟器或真机执行）。
 
 ## 合并 platform 后续提交（基线 86151f8）
 

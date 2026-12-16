@@ -32,6 +32,8 @@ npm ci
 
 这些变量在构建时内联进 WebView 资源，只用于首次启动的默认配置；密钥随后进入 Android Keystore 加密存储。分享构建产物或 APK 前必须删除密钥并重新构建，或先吊销该密钥。App 内填写的模型地址、模型名与密钥保存在本机，不经过 TripAtlas 服务端。
 
+当 WebView 因 CORS 拦截用户配置的模型地址时，App 会改用原生 HTTP 插件（`TriAtlasHttp`）直连该地址，不经过任何 TripAtlas 平台代理；两个通道都失败时展示合并后的错误原因。系统剪贴板不可用时复制操作会改走原生剪贴板插件。
+
 ### Web 端配置
 
 配置写在 `apps/web/.env.local`，示例见 `apps/web/.env.example`：
@@ -95,12 +97,14 @@ npm run build --workspace=@tripatlas/core
 | Android Web 资源 | `npm run build --workspace=@tripatlas/mobile` | 输出到 `apps/mobile/dist`。 |
 | Android 同步 | `npm run cap:sync --workspace=@tripatlas/mobile` | 构建 Web 资源并同步到 Android 工程。 |
 | Android Debug APK | `npm run android:assemble --workspace=@tripatlas/mobile` | 输出 `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`。 |
+| Android Release 签名包 | `npm run android:release --workspace=@tripatlas/mobile` | 先检查 Web 资源不含模型密钥，再构建并扫描 APK/AAB；需先配置 `apps/mobile/android/keystore.properties`。 |
 
 Android 构建环境要求：
 
 - `JAVA_HOME` 指向 Android Studio 自带的 JBR（使用其 Gradle Wrapper，不依赖系统默认旧 JDK）；`ANDROID_HOME` 指向本机 Android SDK（需包含 API 37 平台）。
 - 原生工程已处理非 ASCII 仓库路径；首次构建前确认 `apps/mobile/android/local.properties` 指向本机 SDK（该文件不入库）。
-- Release 构建使用 `assembleRelease`（启用 R8），当前默认输出未签名 APK；正式发布前需要配置签名密钥与发布流水线，见 [TODO.md](TODO.md)。
+- Release 构建使用 `keystore.properties` 中的发布签名（模板见 `apps/mobile/android/keystore.properties.example`；`keystore.properties` 与 `*.jks`/`*.keystore` 已被 git 忽略，不入库）。缺失签名配置时 release 任务会直接报错，不会静默产出未签名包。
+- `npm run android:release --workspace=@tripatlas/mobile` 会依次构建 Web 资源、扫描 `dist`、同步 Android 工程、执行 `assembleRelease` 与 `bundleRelease`，并扫描 `outputs` 下的 APK/AAB 以拦截疑似模型密钥；扫描脚本也可单独运行 `npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>`。
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。
 
 ## 验证
