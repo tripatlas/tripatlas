@@ -102,6 +102,7 @@ export {
 export { TeamTab, type TeamTabProps } from './pages/TeamTab.js';
 export { VersionSwitcher, type VersionSwitcherProps } from './components/VersionSwitcher.js';
 export { SettlementPanel, type SettlementPanelProps } from './components/SettlementPanel.js';
+export { Timeline, type TimelineProps } from './components/Timeline.js';
 export { AdminAiSettings } from './components/AdminAiSettings.js';
 export { AdminMcpSettings } from './components/AdminMcpSettings.js';
 export { McpConnectionPanel, type McpConnectionPanelProps } from './components/McpConnectionPanel.js';
