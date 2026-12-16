@@ -70,7 +70,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const clock = { nowIso: () => new Date().toISOString() };
   const ids = { newId: () => crypto.randomUUID() };
 
-  // 阶段 0 探针记录（独立的小数据库，保留用于故障诊断）
+  // 启动诊断探针记录（独立的小数据库，用于驱动契约与故障排查）
   const appDriver = createNativeSqliteDriver('app_probe');
   await appDriver.open();
   await migrate(appDriver, PROBE_MIGRATIONS);

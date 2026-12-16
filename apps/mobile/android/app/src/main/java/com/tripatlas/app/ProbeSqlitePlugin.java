@@ -17,7 +17,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 阶段 0 候选 B：包装 Android 系统 SQLiteDatabase 的薄插件，只做连接、执行与查询，
+ * 包装 Android 系统 SQLiteDatabase 的薄插件，只做连接、执行与查询，
  * 不含任何业务模型或迁移逻辑（迁移、仓储都在 JS 侧的 @tripatlas/local-data）。
  * 绑定参数仅支持字符串 / 数字 / null（rawQuery 的 selectionArgs 是字符串数组）。
  */

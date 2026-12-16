@@ -4,7 +4,7 @@ const DEFAULT_MODEL = 'z-ai/glm-5.3:free';
 
 /**
  * WebView 直连外部模型的连通探针。
- * 阶段 0 只验证能否从 WebView 直接发出请求并拿到响应；密钥仅从构建期本地环境读取，不写入仓库。
+ * 验证能否从 WebView 直接发出请求并拿到响应；密钥仅从构建期本地环境读取，不写入仓库。
  */
 export async function runOpenRouterProbe(): Promise<AiProbeResult> {
   const startedAt = Date.now();

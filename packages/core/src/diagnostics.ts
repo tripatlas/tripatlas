@@ -12,7 +12,7 @@ export interface ContractReport {
   readonly totalMs: number;
 }
 
-/** 阶段 0 诊断端口：每个端的启动入口注入自己的驱动契约与联网探针。 */
+/** 启动诊断端口：每个端的启动入口注入自己的驱动契约与联网探针。 */
 export interface DriverDiagnostics {
   readonly id: string;
   readonly label: string;

@@ -26,7 +26,7 @@ export function AppRoot(props: AppRootProps) {
 
 function ProbeRoot({
   services,
-  title = 'TriAtlas 阶段 0 探针',
+  title = 'TriAtlas 启动诊断',
   autoRunDiagnostics = false,
   onDiagnosticsLog,
 }: AppRootProps) {

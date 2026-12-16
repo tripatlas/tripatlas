@@ -1,6 +1,6 @@
 import type { Migration } from './migrations.js';
 
-/** 阶段 0 探针表；正式领域迁移接入时删除。 */
+/** 启动诊断探针表；独立于业务工作空间数据库。 */
 export const PROBE_MIGRATIONS: readonly Migration[] = [
   {
     version: 1,

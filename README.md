@@ -1,47 +1,104 @@
-# TripAtlas 重启后单仓
+# TripAtlas
 
-> 目标：Android App 不连接 TriAtlas 服务端即可使用完整本地功能（本机 SQLite + 外部地图/AI）；Web 继续连接自托管服务端提供账号、协作与在线分享；业务规则统一在 `packages/core` / `packages/shared`。
->
-> 架构与验收见 [`RESTART_PLAN.md`](./RESTART_PLAN.md)；阶段 0 技术验证见 [`docs/phase0-probe.md`](./docs/phase0-probe.md)；迁移记录见 [`docs/migration.md`](./docs/migration.md)。
+TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自托管 Web 端与服务端。Android App 不连接任何 TripAtlas 服务即可完整使用，计划、行程、账单、结算和备份都保存在本机 SQLite；Web 端连接自托管服务端，提供账号、多人协作、公开分享与平台管理能力。
 
-## 结构
+## 产品范围
 
-| 路径 | 职责 |
-|---|---|
-| `packages/core` | 平台无关业务核心：实体、用例、校验、权限与仓储/AI/密钥/平台端口；不依赖 DOM、Node、React、数据库驱动或 Capacitor |
-| `packages/shared` | 行程算法、解析/导入、阶段归属、分摊结算、渲染/导出、AI 输出校验、权限矩阵等纯逻辑（源自 platform v0.4.0） |
-| `packages/local-data` | 本地 SQLite：`SqliteDriver` 端口、`PRAGMA user_version` 迁移、驱动契约测试、工作空间仓储与备份恢复实现 |
-| `packages/ui` | 共享 React UI：只依赖注入的 `AppServices`，不直接请求网络、访问存储或平台 API |
-| `apps/web` | Web 启动入口与在线 HTTP 适配（当前保留 platform v0.4.0 在线基线，共享 UI/核心收口为后续阶段） |
-| `apps/mobile` | Capacitor 9 Android 入口：本地 SQLite 工作空间、Keystore 安全存储、SAF 导出/系统分享、直连外部 AI、断网可用 |
-| `apps/server` | 自托管服务端（Express/认证/RBAC/PostgreSQL·SQLite/在线分享/管理/同步），当前保留 platform v0.4.0 基线 |
-| `scripts/check-hygiene.mjs` | 仓库卫生检查：禁止盘符路径、用户目录和模型密钥形状的内容入库 |
-| `docs/` | 阶段 0 探针报告与迁移记录 |
+| 端 | 当前能力 |
+| --- | --- |
+| Android App（本地模式） | 计划与成员、行程版本管理、导入解析、账单与结算、模板与草稿、导出独立 HTML 快照、本地附件、整库备份与恢复、AI 草稿生成。首次启动自动创建本地空间，不需要账号或服务端地址；联网可用在线地图与外部模型，断网时核心功能正常、外部能力降级。 |
+| Web 端（在线模式） | 自托管服务上的账号注册登录、计划与协作邀请、行程版本、账单与收据、结算、模板与草稿、公开分享链接、平台 AI 配置与配额、MCP、超管后台。API 基地址可指向同源、跨源服务或反向代理。 |
+| 服务端 | 提供在线 API、权限控制与 Web 静态资源托管；数据库支持 PostgreSQL 与 SQLite。 |
 
-## 本地 App 功能（`packages/ui` + `packages/core` + `packages/local-data`）
+本地模式不提供账号注册登录、多人协作、公开分享链接、平台管理和跨设备同步；这些能力只在连接自托管服务端时可用。Android 与 Web 共用纯 TypeScript 业务核心、共享规则和共享 UI 组件，具体迁移进度见 [TODO.md](TODO.md)。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
 
-- 首次启动自动创建本地工作空间（单用户、无账号、无远端请求），SQLite 数据保存在应用私有目录
-- 旅行计划新建/编辑/删除/恢复；行程版本查看、恢复、删除、存为模板；本地成员；账单记录/编辑/删除/恢复、自动阶段归属、分摊与结算
-- 导入本地解析（HTML/JSON/文本，支持问题提示）；独立离线 HTML 导出（保存到文件/系统分享/复制）
-- AI 直连生成/编辑草稿与采纳（OpenAI 兼容 / Anthropic / Gemini 协议）；草稿确认前不改正式行程；API Key 存 Android Keystore 加密存储，不写入数据库/备份/日志
-- 本地模板；AI 配置；账单收据附件保存在应用私有目录（数据库只留元数据，单文件上限 5 MB）；完整 JSON 备份导出（内嵌附件文件）、整库恢复、删除空间数据二次确认并提醒先备份，删除/恢复与附件文件同步并支持失败回滚
-- 行程在线地图（OpenStreetMap 瓦片，离线/加载失败/无坐标自动降级为文字行程）；顶栏网络状态（Android 通过 `@capacitor/network` 原生插件）与离线提示，系统返回键逐级关闭详情/表单；原生层只负责生命周期、SQLite、安全存储、文件、分享、网络状态与返回键
-- 本地模式不展示邀请、多人协作、公开分享链接、平台管理；在线分享降级为独立 HTML 快照
-- 升级迁移前保留数据库副本；迁移失败停止加载业务数据并保留原库与备份提示；支持 R8 release 构建（`assembleRelease`，需自行配置发布签名）
+## 运行配置
 
-## 开发与验证
-
-Node 24+（`.nvmrc`）；Android 构建需要 Android Studio 自带 JBR 25（`JAVA_HOME` 指向 JBR，系统 PATH 的 Java 8 不足以构建），SDK Platform 37。
+需要 Node.js 24+、npm 11+。依赖安装：
 
 ```bash
-npm install
-npm run build --workspace @tripatlas/shared   # 首次/修改 shared 后先构建 dist
-npm run verify                                # typecheck + lint + test + check:hygiene
-npm run build --workspace @tripatlas/mobile
-cd apps/mobile && npx cap sync android && cd android && ./gradlew assembleDebug
+npm ci
 ```
 
-- 模拟器默认端口可能被 Hyper-V 保留端口占用，使用 `emulator -avd <name> -ports 7400,7401`；ADB 序列号 `emulator-7400`
-- 外部模型默认配置写在 `apps/mobile/.env.local`（gitignore，模板 `.env.example`）；若设置环境变量构建，注意构建产物内联了该值，分享 APK 前请删除 `.env.local` 重建或吊销密钥
-- 架构边界由 `eslint.config.js` 的 `no-restricted-imports` / `no-restricted-globals` 强制
-- Web 的 API 基地址通过 `VITE_API_BASE_URL` 运行时注入，不写死同源路径
+### Android 本地模型配置
+
+配置写在 `apps/mobile/.env.local`（已被 git 忽略），示例见 `apps/mobile/.env.example`：
+
+| 变量 | 说明 |
+| --- | --- |
+| `VITE_OPENROUTER_KEY` | 可选的默认外部模型 API Key；留空时可在 App「设置 → AI 服务配置」中填写。 |
+| `VITE_OPENROUTER_MODEL` | 默认模型名，例如 `nvidia/nemotron-3.5-lightning:free`。 |
+| `VITE_OPENROUTER_BASE_URL` | 默认模型服务基地址，默认 `https://openrouter.ai/api/v1`。 |
+
+这些变量在构建时内联进 WebView 资源，只用于首次启动的默认配置；密钥随后进入 Android Keystore 加密存储。分享构建产物或 APK 前必须删除密钥并重新构建，或先吊销该密钥。App 内填写的模型地址、模型名与密钥保存在本机，不经过 TripAtlas 服务端。
+
+### Web 端配置
+
+配置写在 `apps/web/.env.local`，示例见 `apps/web/.env.example`：
+
+| 变量 | 说明 |
+| --- | --- |
+| `VITE_API_BASE_URL` | 服务端 API 基地址。留空使用同源；也可写绝对地址（服务端需配置对应 `CORS_ORIGINS`）或相对路径（用于反向代理）。 |
+| `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE` | 高德在线地图凭证，与腾讯地图二选一。 |
+| `VITE_TMAP_KEY` | 腾讯在线地图凭证，与高德地图二选一。 |
+
+Web 的开发与生产构建必须配置且只能配置一组在线地图凭证；测试模式不要求凭证。API 基地址在构建时注入，部署到不同地址需要重新构建。
+
+### 服务端配置
+
+服务端通过环境变量配置，常用项如下（完整定义见 `apps/server/src/config.ts`）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `PORT`、`HOST` | 监听端口与地址，默认 `8080` 与 `0.0.0.0`。 |
+| `DATABASE_URL` / `POSTGRES_*` | PostgreSQL 连接信息；未配置时使用本地 SQLite（需要持久化时挂载数据目录）。 |
+| `DATA_DIR`、`BACKUP_DIR` | 数据目录与备份目录。 |
+| `WEB_DIST_DIR` | 要托管的 Web 静态构建目录。 |
+| `CORS_ORIGINS` | 允许跨源访问 API 的来源列表；Web 与 API 同源时无需配置。 |
+| `JWT_SECRET`、`SECRET_KEY` | 会话与加密密钥；生产环境应显式配置并妥善保管。 |
+| `DEFAULT_ADMIN`、`DEFAULT_ADMIN_EMAIL`、`DEFAULT_PASSWORD` | 首次启动的默认管理员账号；仅用于引导，生产环境请明确设置或及时修改。 |
+
+服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。
+
+## 构建与发布
+
+先构建共享包，其他包的编译与类型检查依赖其产物：
+
+```bash
+npm run build --workspace=@tripatlas/shared
+```
+
+| 目标 | 命令 | 产物/说明 |
+| --- | --- | --- |
+| 服务端 | `npm run build --workspace=@tripatlas/server` | 输出到 `apps/server/dist`；`npm run migrate --workspace=@tripatlas/server` 执行数据库迁移，`npm run start --workspace=@tripatlas/server` 启动服务。 |
+| Web 端 | `npm run build --workspace=@tripatlas/web` | 输出静态资源到 `apps/web/dist`；需要配置一组地图凭证。 |
+| Android Web 资源 | `npm run build --workspace=@tripatlas/mobile` | 输出到 `apps/mobile/dist`。 |
+| Android 同步 | `npm run cap:sync --workspace=@tripatlas/mobile` | 构建 Web 资源并同步到 Android 工程。 |
+| Android Debug APK | `npm run android:assemble --workspace=@tripatlas/mobile` | 输出 `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`。 |
+
+Android 构建环境要求：
+
+- `JAVA_HOME` 指向 Android Studio 自带的 JBR（使用其 Gradle Wrapper，不依赖系统默认旧 JDK）；`ANDROID_HOME` 指向本机 Android SDK（需包含 API 37 平台）。
+- 原生工程已处理非 ASCII 仓库路径；首次构建前确认 `apps/mobile/android/local.properties` 指向本机 SDK（该文件不入库）。
+- Release 构建使用 `assembleRelease`（启用 R8），当前默认输出未签名 APK；正式发布前需要配置签名密钥与发布流水线，见 [TODO.md](TODO.md)。
+- 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。
+
+## 验证
+
+| 命令 | 内容 |
+| --- | --- |
+| `npm run verify` | 根验证：全部工作区类型检查、ESLint、全部测试与仓库卫生检查。 |
+| `npm run check:hygiene` | 检查仓库文本不包含本机绝对路径、用户目录或模型密钥。 |
+| `npm test --workspace=@tripatlas/shared` | 共享算法、契约、渲染器与规则测试。 |
+| `npm test --workspace=@tripatlas/core` | 核心用例测试。 |
+| `npm test --workspace=@tripatlas/local-data` | 真实 SQLite 驱动下的迁移、仓储、备份与附件测试。 |
+| `npm test --workspace=@tripatlas/ui` | 共享本地与在线界面测试。 |
+| `npm test --workspace=@tripatlas/server` | 服务端接口与业务测试（SQLite 驱动）。 |
+| `npm test --workspace=@tripatlas/web` | Web 页面与流程测试；不需要地图凭证。 |
+
+手工验收至少覆盖：
+
+- 全新安装无需任何服务端地址即可创建本地空间；新建计划、保存行程、导入、记账与结算在断网时可用，强制停止并重启后数据仍在。
+- 联网时地图瓦片与外部 AI 生成可用；断网或外部服务失败时给出明确提示，不影响本地数据读写。
+- 备份包含附件并能完整恢复；删除数据需要二次确认；升级失败时保留原数据库与升级前副本。
+- Web 端连接自托管服务端后登录、协作与公开分享流程不回退。
