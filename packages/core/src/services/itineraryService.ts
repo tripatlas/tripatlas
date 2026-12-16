@@ -1,6 +1,7 @@
 import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
+import { fingerprintTripData } from '@tripatlas/shared/contract';
 import type { TripData } from '@tripatlas/shared/types';
-import { prepareTripPayload } from './itineraryRules.js';
+import { prepareTripPayload, validateTripShape } from './itineraryRules.js';
 
 import { AppError } from '../errors.js';
 import type {
@@ -20,32 +21,6 @@ export interface ItineraryService {
   saveVersion(planId: string, input: SaveItineraryVersionInput): Promise<ItineraryVersionDetail>;
   restoreVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail>;
   deleteVersion(planId: string, versionId: string): Promise<void>;
-}
-
-function assertTripShape(trip: unknown): asserts trip is TripData {
-  if (!trip || typeof trip !== 'object') throw new AppError('VALIDATION', '行程数据格式不正确');
-  const data = trip as Partial<TripData>;
-  if (typeof data.title !== 'string') throw new AppError('VALIDATION', '行程数据缺少标题');
-  if (!Array.isArray(data.days)) throw new AppError('VALIDATION', '行程数据缺少每日安排');
-  if (!Array.isArray(data.places)) throw new AppError('VALIDATION', '行程数据缺少地点列表');
-  if (data.days.length > 60) throw new AppError('VALIDATION', '行程天数不能超过 60 天');
-  if (data.days.some((day) => !day || typeof day !== 'object' || typeof day.day_no !== 'number')) {
-    throw new AppError('VALIDATION', '行程每日安排格式不正确');
-  }
-}
-
-function fnv1a(text: string, seed: number): string {
-  let hash = seed >>> 0;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
-}
-
-export function fingerprintTrip(trip: TripData): string {
-  const text = JSON.stringify(trip);
-  return `${fnv1a(text, 0x811c9dc5)}${fnv1a(text, 0x9e3779b9)}`;
 }
 
 function toSummary(detail: ItineraryVersionDetail): ItineraryVersionSummary {
@@ -85,7 +60,7 @@ export function createItineraryService(deps: {
     },
     existing?: WorkspaceStore,
   ): Promise<ItineraryVersionDetail> {
-    assertTripShape(tripInput);
+    validateTripShape(tripInput);
     const prepared = prepareTripPayload(tripInput as unknown as Record<string, unknown>);
     if (prepared.unknownFields.length > 0) {
       throw new AppError('VALIDATION', `行程数据包含无法识别的字段：${prepared.unknownFields.join('、')}`);
@@ -105,7 +80,7 @@ export function createItineraryService(deps: {
       versionNo: 0,
       source: options.source ?? 'manual',
       ...(options.importLevel ? { importLevel: options.importLevel } : {}),
-      fingerprint: fingerprintTrip(trip),
+      fingerprint: fingerprintTripData(trip),
       contractVersion: trip.contract_version,
       rendererVersion: trip.renderer_version,
       isActive: true,

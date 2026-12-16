@@ -7,6 +7,8 @@ import {
   validateBudgetRange,
   validateExpenseBaseFields,
   validatePlanDateRange,
+  fingerprintTripData,
+  validateTripShape,
 } from '../src/index.js';
 
 function expectValidationError(work: () => unknown, messagePart: string): void {
@@ -81,6 +83,44 @@ describe('共享核心行程入口规则', () => {
     const items = result.payload['budget_items'] as Array<{ id?: string; category?: string }>;
     expect(items[0]?.id).toBeUndefined();
     expect(items[0]?.category).toBe('机票');
+  });
+});
+
+describe('共享核心行程指纹与结构校验', () => {
+  it('指纹按规范化 JSON 计算，格式固定且忽略键顺序', () => {
+    const canonical = {
+      title: '样例',
+      days: [{ day_no: 1, title: '抵达' }],
+      places: [],
+    };
+    const reordered = {
+      places: [],
+      days: [{ title: '抵达', day_no: 1 }],
+      title: '样例',
+    };
+    const first = fingerprintTripData(canonical);
+    expect(first).toBe(fingerprintTripData(reordered));
+    expect(first).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(fingerprintTripData({ ...canonical, title: '另一份' })).not.toBe(first);
+  });
+
+  it('结构校验拒绝缺少标题或每日安排的数据，并限制最多 60 天', () => {
+    validateTripShape({ title: '样例', days: [{ day_no: 1 }], places: [] });
+    expectValidationError(() => validateTripShape({ days: [], places: [] }), '缺少标题');
+    expectValidationError(() => validateTripShape({ title: '样例', places: [] }), '每日安排');
+    expectValidationError(
+      () =>
+        validateTripShape({
+          title: '样例',
+          places: [],
+          days: Array.from({ length: 61 }, (_, index) => ({ day_no: index + 1 })),
+        }),
+      '不能超过 60 天',
+    );
+    expectValidationError(
+      () => validateTripShape({ title: '样例', days: [{ title: '缺 day_no' }], places: [] }),
+      '每日安排格式不合法',
+    );
   });
 });
 

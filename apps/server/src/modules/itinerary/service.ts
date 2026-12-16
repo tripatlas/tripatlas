@@ -4,13 +4,12 @@
  * 【行程域 ≠ 记账域】导入只覆盖行程域；账单永不被导入影响（上传 HTML 与 App 数据的双向同步（谁是真源））。
  * 【幂等】 接受 `client_mutation_id`，重复提交返回首次结果。
  */
-import { prepareTripPayload } from '@tripatlas/core';
+import { fingerprintTripData, prepareTripPayload, validateTripShape } from '@tripatlas/core';
 import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared';
 import type { Phase, TripData } from '@tripatlas/shared';
 
 import type { Database } from '../../db/driver/types.js';
-import { canonicalJson } from '../../lib/canonical.js';
-import { sha256 } from '../../lib/crypto.js';
+import { runCore } from '../../lib/coreErrors.js';
 import { AppError } from '../../lib/errors.js';
 import { findIdempotentResult, recordIdempotentResult } from '../../lib/idempotency.js';
 import { newId, nowIso } from '../../lib/ids.js';
@@ -171,7 +170,8 @@ export async function createVersion(
       `导入载荷包含未知字段：${fatalFields.join(', ')}`,
     );
   }
-  const fingerprint = `sha256:${sha256(canonicalJson(payload))}`;
+  runCore(() => validateTripShape(payload));
+  const fingerprint = fingerprintTripData(payload);
 
   const reportInput =
     typeof input.import_report === 'object' && input.import_report !== null

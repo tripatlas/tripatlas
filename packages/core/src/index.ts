@@ -51,9 +51,11 @@ export {
 } from './services/validation.js';
 export {
   prepareTripPayload,
+  validateTripShape,
   type PrepareTripPayloadOptions,
   type PreparedTripPayload,
 } from './services/itineraryRules.js';
+export { fingerprintTripData } from '@tripatlas/shared/contract';
 export type { MemberService, AddMemberInput, UpdateMemberInput } from './services/memberService.js';
 export type { ItineraryService } from './services/itineraryService.js';
 export {
