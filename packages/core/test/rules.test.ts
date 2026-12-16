@@ -11,6 +11,7 @@ import {
   validateTripShape,
   normalizeMemberDisplayName,
   normalizeMemberContact,
+  summarizePlanMetrics,
 } from '../src/index.js';
 
 function expectValidationError(work: () => unknown, messagePart: string): void {
@@ -85,6 +86,45 @@ describe('共享核心行程入口规则', () => {
     const items = result.payload['budget_items'] as Array<{ id?: string; category?: string }>;
     expect(items[0]?.id).toBeUndefined();
     expect(items[0]?.category).toBe('机票');
+  });
+});
+
+describe('共享核心计划摘要指标', () => {
+  it('统一成员数、版本统计、账单合计与生效版本预算估算', () => {
+    const metrics = summarizePlanMetrics({
+      memberCount: 2,
+      itineraryVersionCount: 3,
+      latestVersionNo: 3,
+      latestActiveVersionId: 'v2',
+      latestVersionTitle: '第三版',
+      activeVersionData: {
+        budget_items: [
+          { low: 100, high: 200 },
+          { low: 300, high: 400 },
+        ],
+      },
+      travelers: 2,
+      expenseTotalCents: 12300,
+    });
+    expect(metrics).toEqual({
+      member_count: 2,
+      itinerary_version_count: 3,
+      latest_version_no: 3,
+      latest_active_version_id: 'v2',
+      latest_version_title: '第三版',
+      expense_total_cents: 12300,
+      budget_estimate_yuan: 500,
+    });
+    const empty = summarizePlanMetrics({
+      memberCount: 0,
+      itineraryVersionCount: 0,
+      latestVersionNo: 0,
+      travelers: 1,
+      expenseTotalCents: 0,
+    });
+    expect(empty.budget_estimate_yuan).toBe(0);
+    expect(empty).not.toHaveProperty('latest_active_version_id');
+    expect(empty).not.toHaveProperty('latest_version_title');
   });
 });
 

@@ -4,8 +4,7 @@
  * 【乐观锁】`plans.revision` 不匹配 → 409 CONFLICT 并返回服务端最新值，供前端做字段级合并。
  * 【能力判定】全部走 `lib/capabilities.ts` 的 15 条能力矩阵，服务端强制。
  */
-import { validateBudgetRange, validatePlanDateRange } from '@tripatlas/core';
-import { estimateBudgetYuan } from '@tripatlas/shared/budget';
+import { summarizePlanMetrics, validateBudgetRange, validatePlanDateRange } from '@tripatlas/core';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -170,7 +169,6 @@ export async function listPlans(
     const activeVersion = row.active_version_id
       ? await deps.itinerary.findByPlanAndId(row.id, row.active_version_id)
       : undefined;
-    const budgetEstimate = estimateBudgetYuan(activeVersion?.data_json, row.headcount ?? 1);
 
     // participant 只看「自己付款或自己参与」的合计（不得泄漏团队总额）；
     // owner / admin 收团队总额；找不到成员记录时按 0 处理（不把未授权数据当成可见）。
@@ -180,6 +178,15 @@ export async function listPlans(
     } else {
       expenseTotal = await deps.expenses.totalCents(row.id, null);
     }
+
+    const metrics = summarizePlanMetrics({
+      memberCount: await deps.members.countActive(row.id),
+      itineraryVersionCount: await deps.itinerary.countByPlan(row.id),
+      latestVersionNo: await deps.itinerary.currentVersionNo(row.id),
+      activeVersionData: activeVersion?.data_json,
+      travelers: row.headcount ?? 1,
+      expenseTotalCents: expenseTotal,
+    });
 
     summaries.push({
       id: row.id,
@@ -191,7 +198,7 @@ export async function listPlans(
       end_date: row.end_date,
       days: row.days,
       headcount: row.headcount,
-      member_count: await deps.members.countActive(row.id),
+      member_count: metrics.member_count,
       active_version_id: row.active_version_id,
       status: row.status,
       revision: row.revision,
@@ -200,10 +207,10 @@ export async function listPlans(
       my_role: role,
       budget_low_cents: row.budget_low_cents,
       budget_high_cents: row.budget_high_cents,
-      latest_version_no: await deps.itinerary.currentVersionNo(row.id),
-      itinerary_version_count: await deps.itinerary.countByPlan(row.id),
-      expense_total_cents: expenseTotal,
-      budget_estimate_yuan: budgetEstimate,
+      latest_version_no: metrics.latest_version_no,
+      itinerary_version_count: metrics.itinerary_version_count,
+      expense_total_cents: metrics.expense_total_cents,
+      budget_estimate_yuan: metrics.budget_estimate_yuan,
     });
   }
   return summaries;

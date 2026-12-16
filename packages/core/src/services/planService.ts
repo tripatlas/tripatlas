@@ -1,8 +1,8 @@
-import { estimateBudgetYuan } from '@tripatlas/shared/budget';
 import { AppError } from '../errors.js';
 import type { MemberView, Plan, PlanForm, PlanSummary, WorkspaceDeps } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
+import { summarizePlanMetrics } from './planSummary.js';
 import {
   optionalTrimmed,
   requireNonEmpty,
@@ -85,16 +85,18 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     return {
       ...plan,
       my_role: 'owner',
-      member_count: activeMembers.length,
-      itinerary_version_count: versions.length,
-      latest_version_no: latest?.versionNo ?? 0,
-      ...(active ? { latest_active_version_id: active.id } : {}),
-      ...(latest ? { latest_version_title: latest.title } : {}),
-      expense_total_cents: expenses.reduce(
-        (sum, expense) => sum + (expense.amount_cny ?? expense.amount),
-        0,
-      ),
-      budget_estimate_yuan: active ? estimateBudgetYuan(active.data, plan.travelers) : 0,
+      ...summarizePlanMetrics({
+        memberCount: activeMembers.length,
+        itineraryVersionCount: versions.length,
+        latestVersionNo: latest?.versionNo ?? 0,
+        ...(active ? { latestActiveVersionId: active.id, activeVersionData: active.data } : {}),
+        ...(latest ? { latestVersionTitle: latest.title } : {}),
+        travelers: plan.travelers,
+        expenseTotalCents: expenses.reduce(
+          (sum, expense) => sum + (expense.amount_cny ?? expense.amount),
+          0,
+        ),
+      }),
     };
   }
 

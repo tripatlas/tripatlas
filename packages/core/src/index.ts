@@ -38,6 +38,11 @@ export type {
 } from './ports/workspace.js';
 export { createProbeService, type ProbeService, type ProbeServiceDeps } from './services/probe.js';
 export { createWorkspaceApp, type WorkspaceApp, type WorkspaceAppDeps } from './services/workspaceApp.js';
+export {
+  summarizePlanMetrics,
+  type PlanSummaryMetricsInput,
+  type PlanSummaryMetrics,
+} from './services/planSummary.js';
 export { normalizePlanForm, type PlanService } from './services/planService.js';
 export {
   isValidDateString,
