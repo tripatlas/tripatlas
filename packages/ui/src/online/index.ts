@@ -32,10 +32,21 @@ export * from './lib/mapAdapter.js';
 export * from './lib/tripRender.js';
 export * from './lib/publicDto.js';
 export type { OnlinePublicPlanDTO } from './types/share.js';
+export * from './types/domain.js';
+export * from './types/drafts.js';
+export * from './hooks/usePermissions.js';
+export * from './lib/importMerge.js';
 export { NotFoundPage } from './NotFoundPage.js';
 export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
 export { PlanProfilePage } from './PlanProfilePage.js';
+export { ImportPage } from './pages/ImportPage.js';
+export {
+  ImportPrecheckPanel,
+  selectPrecheckIssues,
+  issueKey,
+} from './components/ImportPrecheckPanel.js';
+export type { ImportPrecheckPanelProps } from './components/ImportPrecheckPanel.js';
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
 export { InviteAcceptPage } from './InviteAcceptPage.js';
@@ -56,12 +67,24 @@ export {
   OnlineApiError,
   OnlineServicesProvider,
   useOnlineServices,
+  useOptionalOnlineServices,
   type OnlineAdminPlanDetail,
   type OnlineAdminPlanFlag,
+  type OnlineAdminQuery,
+  type OnlineCreateShareLinkOptions,
   type OnlineCreatedPlan,
+  type OnlineItineraryBundle,
   type OnlineMember,
   type OnlinePlanDetail,
   type OnlinePlanForm,
   type OnlinePlanSummary,
+  type OnlineSaveItineraryVersionInput,
   type OnlineServices,
 } from './services.js';
+export type {
+  ExpenseQuery,
+  ExpenseSummaryGroup,
+  MyExpenseResponse,
+  Receipt,
+  SettlementResponse,
+} from './types/expenses.js';

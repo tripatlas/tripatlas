@@ -8,21 +8,11 @@ import {
   type OnlineAdminPlanDetail,
   type OnlineServices,
 } from '../src/online/index.js';
+import { createStubServices } from './support/serviceStubs.js';
 
 function makeServices(planDetail: OnlineServices['admin']['planDetail']): OnlineServices {
-  const fail = vi.fn();
-  return {
-    plans: {
-      createPlan: fail, listPlans: fail, getPlan: fail, updatePlan: fail, deletePlan: fail, restorePlan: fail,
-    },
-    members: { acceptInvitation: fail },
-    admin: { planDetail },
-    share: { getPublicPlan: fail, setSharePassword: fail },
-    ai: {
-      getMyAiConfig: fail, saveMyAiConfig: fail, removeMyAiConfig: fail, testMyAiConfig: fail, listMyAiModels: fail,
-    },
-    mcp: { getMcpAccess: fail, rotateMcpToken: fail, revokeMcpToken: fail },
-  };
+  const base = createStubServices(vi.fn());
+  return { ...base, admin: { ...base.admin, planDetail } };
 }
 
 const DETAIL: OnlineAdminPlanDetail = {

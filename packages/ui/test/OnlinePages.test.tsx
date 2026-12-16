@@ -11,6 +11,7 @@ import {
   PlanListPage,
   type OnlineServices,
 } from '../src/online/index.js';
+import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
 
@@ -21,8 +22,14 @@ function makeServices(
     admin?: Partial<OnlineServices['admin']>;
   } = {},
 ): OnlineServices {
+  const fail = vi.fn(async (): Promise<never> => {
+    throw new Error('not mocked');
+  });
+  const base = createStubServices(fail);
   return {
+    ...base,
     plans: {
+      ...base.plans,
       createPlan: vi.fn(async () => ({ id: 'plan-1' })),
       listPlans: vi.fn(async () => []),
       getPlan: vi.fn(async () => undefined),
@@ -32,6 +39,7 @@ function makeServices(
       ...overrides.plans,
     },
     members: {
+      ...base.members,
       acceptInvitation: vi.fn(async () => ({
         id: 'mem-1',
         plan_id: 'plan-9',
@@ -41,44 +49,8 @@ function makeServices(
       ...overrides.members,
     },
     admin: {
-      planDetail: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
+      ...base.admin,
       ...overrides.admin,
-    },
-    share: {
-      getPublicPlan: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-      setSharePassword: vi.fn(),
-    },
-    ai: {
-      getMyAiConfig: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-      saveMyAiConfig: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-      removeMyAiConfig: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-      testMyAiConfig: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-      listMyAiModels: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-    },
-    mcp: {
-      getMcpAccess: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-      rotateMcpToken: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
-      revokeMcpToken: vi.fn(async (): Promise<never> => {
-        throw new Error('not mocked');
-      }),
     },
   };
 }

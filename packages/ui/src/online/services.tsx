@@ -2,19 +2,50 @@
  * 在线模式应用服务上下文（由宿主注入实现）。
  * ---------------------------------------------------------------
  * 页面/组件只通过 `useOnlineServices()` 调用用例，不直接 import HTTP 客户端、
- * 不拼接 URL、不读取鉴权令牌；Web 宿主把端口接到现有 repository/api，
- * 后续可逐步替换为接入 `@tripatlas/core` 的 HTTP 适配器。
+ * 不拼接 URL、不读取鉴权令牌；Web 宿主把端口接到 HTTP 适配器，页面不感知实现。
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
+import type { MemberRole } from '@tripatlas/shared/types';
 import type {
+  AiChannels,
   AiConfigInput,
   AiConnectionTestView,
+  AiGenerationJob,
+  AiGenerationOptionsView,
   AiModelOption,
   AiModelsInput,
+  CreateAiGenerationInput,
   McpAccessView,
+  McpConfigInput,
+  McpConfigView,
+  PlatformAiConfigInput,
+  PlatformAiConfigView,
   UserAiConfigView,
 } from './types/ai.js';
+import type {
+  AuditLog,
+  AdminPlanListItem,
+  AdminUserListItem,
+  Expense,
+  ItineraryVersionDetail,
+  ItineraryVersionSummary,
+  Member,
+  PagedResponse,
+  Plan,
+  ShareLinkCreated,
+  ShareLinkMeta,
+  ShareMode,
+} from './types/domain.js';
+import type {
+  CreatedDraft,
+  CreateDraftInput,
+  DraftStatus,
+  DraftSummary,
+  DraftView,
+  InvitationResult,
+} from './types/drafts.js';
+import type { ExpenseQuery, Receipt } from './types/expenses.js';
 import type { OnlinePublicPlanDTO } from './types/share.js';
 
 /** 在线创建计划所需的最小表单（与 Web PlanForm 结构兼容）。 */
@@ -107,6 +138,44 @@ export interface OnlineAdminPlanDetail {
   flags: OnlineAdminPlanFlag[];
 }
 
+/** 平台分页查询参数。 */
+export interface OnlineAdminQuery {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  sort?: string;
+  order?: 'asc' | 'desc';
+  [key: string]: string | number | undefined;
+}
+
+/** 创建分享链接选项。 */
+export interface OnlineCreateShareLinkOptions {
+  include_budget: boolean;
+  show_members: boolean;
+  include_notes: boolean;
+  expires_at?: string;
+  password?: string;
+  max_views?: number;
+  mode?: ShareMode;
+  show_map?: boolean;
+}
+
+/** 行程打包读取结果。 */
+export interface OnlineItineraryBundle {
+  versions: ItineraryVersionSummary[];
+  active: ItineraryVersionSummary | null;
+  activeDetail: ItineraryVersionDetail | null;
+}
+
+/** 保存行程版本入参。 */
+export interface OnlineSaveItineraryVersionInput {
+  planId: string;
+  trip: ItineraryVersionDetail['data'];
+  source: ItineraryVersionDetail['source'];
+  importLevel?: 'L0' | 'L1' | 'L2';
+  note?: string;
+}
+
 /** 跨边界错误：宿主把 HTTP 客户端错误规整成状态码 + 业务码 + 消息。 */
 export class OnlineApiError extends Error {
   readonly status: number;
@@ -120,27 +189,83 @@ export class OnlineApiError extends Error {
   }
 }
 
-/** 在线应用服务端口（按域分组，后续页面迁移按需扩展）。 */
+/** 在线应用服务端口（按域分组）。 */
 export interface OnlineServices {
   plans: {
     createPlan(form: OnlinePlanForm): Promise<OnlineCreatedPlan>;
     listPlans(sort?: 'created_at' | 'start_date'): Promise<OnlinePlanSummary[]>;
     getPlan(planId: string): Promise<OnlinePlanDetail | undefined>;
+    getPlanRecord(planId: string): Promise<Plan | undefined>;
     updatePlan(planId: string, patch: Partial<OnlinePlanForm>): Promise<void>;
     deletePlan(planId: string): Promise<void>;
     restorePlan(planId: string): Promise<void>;
+    transferOwnership(planId: string, toMemberId: string): Promise<void>;
   };
   members: {
+    listMembers(planId: string): Promise<Member[]>;
+    inviteMember(planId: string, role: MemberRole): Promise<InvitationResult>;
     acceptInvitation(token: string): Promise<OnlineMember>;
+    updateMemberRole(planId: string, memberId: string, role: MemberRole): Promise<void>;
+    removeMember(planId: string, memberId: string, confirm?: boolean): Promise<void>;
+  };
+  itinerary: {
+    listVersions(planId: string): Promise<ItineraryVersionSummary[]>;
+    getItineraryBundle(planId: string): Promise<OnlineItineraryBundle>;
+    getVersionDetail(planId: string, versionId: string): Promise<ItineraryVersionDetail>;
+    getActiveItinerary(planId: string): Promise<ItineraryVersionDetail | null>;
+    saveItineraryVersion(input: OnlineSaveItineraryVersionInput): Promise<ItineraryVersionDetail>;
+    restoreItineraryVersion(
+      planId: string,
+      from: ItineraryVersionDetail,
+    ): Promise<ItineraryVersionDetail>;
+  };
+  expenses: {
+    listExpenses(planId: string, query?: ExpenseQuery): Promise<Expense[]>;
+    listExpensesAll(
+      planId: string,
+      query?: Omit<ExpenseQuery, 'page' | 'pageSize'>,
+    ): Promise<Expense[]>;
+    getSettlementBalances(planId: string): Promise<Array<{ member_id: string; due: number; paid: number; net: number }>>;
+    createExpense(planId: string, expense: Expense): Promise<Expense>;
+    updateExpense(planId: string, expenseId: string, patch: Partial<Expense>): Promise<Expense>;
+    deleteExpense(planId: string, expenseId: string): Promise<void>;
+    restoreExpense(planId: string, expenseId: string): Promise<Expense>;
+    uploadReceipt(planId: string, expenseId: string, files: File[]): Promise<Receipt[]>;
+  };
+  drafts: {
+    listDrafts(
+      planId: string,
+      status?: DraftStatus | 'all',
+    ): Promise<DraftSummary[]>;
+    getDraft(draftId: string): Promise<DraftView>;
+    createDraft(planId: string, body: CreateDraftInput): Promise<CreatedDraft>;
+    adoptDraft(draftId: string): Promise<{ draft: DraftView; version: ItineraryVersionDetail }>;
+    rejectDraft(draftId: string, reply?: string): Promise<DraftView>;
   };
   admin: {
     planDetail(planId: string): Promise<OnlineAdminPlanDetail>;
+    listPlans(query?: OnlineAdminQuery): Promise<PagedResponse<AdminPlanListItem>>;
+    listUsers(query?: OnlineAdminQuery): Promise<PagedResponse<AdminUserListItem>>;
+    listAuditLogs(query?: OnlineAdminQuery): Promise<PagedResponse<AuditLog>>;
+    banUser(userId: string, reason: string, bannedUntil?: string): Promise<void>;
+    unbanUser(userId: string): Promise<void>;
+    resetPassword(userId: string): Promise<void>;
+    grantSuperadmin(userId: string, reason: string): Promise<void>;
+    revokeSuperadmin(userId: string, reason: string): Promise<void>;
+    getAiConfig(): Promise<PlatformAiConfigView>;
+    saveAiConfig(input: PlatformAiConfigInput): Promise<PlatformAiConfigView>;
+    removeAiConfig(): Promise<void>;
+    testAiConfig(input: AiConfigInput): Promise<AiConnectionTestView>;
+    listAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
   };
   share: {
     /** 拉取公开分享（404/撤销/过期由宿主返回 null，需要密码抛 401/423）。 */
     getPublicPlan(token: string): Promise<OnlinePublicPlanDTO | null>;
     /** 设置或清除公开分享访问密码（宿主保管请求状态）。 */
     setSharePassword(password: string | undefined): void;
+    listShareLinks(planId: string): Promise<ShareLinkMeta[]>;
+    createShareLink(planId: string, options: OnlineCreateShareLinkOptions): Promise<ShareLinkCreated>;
+    revokeShareLink(planId: string, linkId: string): Promise<void>;
   };
   ai: {
     getMyAiConfig(): Promise<UserAiConfigView>;
@@ -148,11 +273,19 @@ export interface OnlineServices {
     removeMyAiConfig(): Promise<void>;
     testMyAiConfig(input: AiConfigInput): Promise<AiConnectionTestView>;
     listMyAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
+    getChannels(planId: string): Promise<AiChannels>;
+    getTxt(planId: string): Promise<string>;
+    getGenerationOptions(planId: string): Promise<AiGenerationOptionsView>;
+    startGeneration(planId: string, input: CreateAiGenerationInput): Promise<AiGenerationJob>;
+    getGeneration(jobId: string): Promise<AiGenerationJob>;
+    cancelGeneration(jobId: string): Promise<AiGenerationJob>;
   };
   mcp: {
     getMcpAccess(): Promise<McpAccessView>;
     rotateMcpToken(): Promise<McpAccessView>;
     revokeMcpToken(): Promise<McpAccessView>;
+    adminGetConfig(): Promise<McpConfigView>;
+    adminSaveConfig(input: McpConfigInput): Promise<McpConfigView>;
   };
 }
 
@@ -176,4 +309,9 @@ export function useOnlineServices(): OnlineServices {
   const services = useContext(OnlineServicesContext);
   if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
   return services;
+}
+
+/** 获取在线应用服务；未注入时返回 null（供 Web 兼容包装回落）。 */
+export function useOptionalOnlineServices(): OnlineServices | null {
+  return useContext(OnlineServicesContext);
 }

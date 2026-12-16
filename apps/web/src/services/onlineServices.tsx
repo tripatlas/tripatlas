@@ -10,6 +10,8 @@ import {
   type OnlineServices,
 } from '@tripatlas/ui/online';
 import { ApiError, setSharePassword } from '../api/client';
+import { getAiChannels, getAiTxt } from '../api/ai';
+import { draftsApi } from '../api/drafts';
 import * as repository from '../data/repository';
 import type { PlanForm } from '../data/types';
 
@@ -37,22 +39,84 @@ export const webOnlineServices: OnlineServices = {
     listPlans: (sort = 'created_at') =>
       guarded(() => repository.listPlans(sort)),
     getPlan: (planId: string) => guarded(() => repository.getPlan(planId)),
+    getPlanRecord: (planId: string) => guarded(() => repository.getPlan(planId)),
     updatePlan: (planId: string, patch: Partial<OnlinePlanForm>) =>
       guarded(() => repository.updatePlan(planId, patch as unknown as Partial<PlanForm>)),
     deletePlan: (planId: string) => guarded(() => repository.deletePlan(planId)),
     restorePlan: (planId: string) => guarded(() => repository.restorePlan(planId)),
+    transferOwnership: (planId: string, toMemberId: string) =>
+      guarded(() => repository.transferPlanOwnership(planId, toMemberId)),
   },
   members: {
+    listMembers: (planId: string) => guarded(() => repository.listMembers(planId)),
+    inviteMember: (planId, role) => guarded(() => repository.inviteMember(planId, role)),
     acceptInvitation: (token: string) =>
       guarded(() => repository.acceptInvitation(token)),
+    updateMemberRole: (planId, memberId, role) =>
+      guarded(() => repository.updateMemberRole(planId, memberId, role)),
+    removeMember: (planId, memberId, confirm) =>
+      guarded(() => repository.removeMember(planId, memberId, confirm)),
+  },
+  itinerary: {
+    listVersions: (planId: string) => guarded(() => repository.listVersions(planId)),
+    getItineraryBundle: (planId: string) => guarded(() => repository.getItineraryBundle(planId)),
+    getVersionDetail: (planId: string, versionId: string) =>
+      guarded(() => repository.getVersionDetail(planId, versionId)),
+    getActiveItinerary: (planId: string) => guarded(() => repository.getActiveItinerary(planId)),
+    saveItineraryVersion: (input) => guarded(() => repository.saveItineraryVersion(input)),
+    restoreItineraryVersion: (planId, from) =>
+      guarded(() => repository.restoreItineraryVersion(planId, from)),
+  },
+  expenses: {
+    listExpenses: (planId, query) => guarded(() => repository.listExpenses(planId, query)),
+    listExpensesAll: (planId, query) => guarded(() => repository.listExpensesAll(planId, query)),
+    getSettlementBalances: (planId: string) =>
+      guarded(() => repository.getSettlementBalances(planId)),
+    createExpense: (planId, expense) => guarded(() => repository.createExpense(planId, expense)),
+    updateExpense: (planId, expenseId, patch) =>
+      guarded(() => repository.updateExpense(planId, expenseId, patch)),
+    deleteExpense: (planId, expenseId) =>
+      guarded(() => repository.deleteExpense(planId, expenseId)),
+    restoreExpense: (planId, expenseId) =>
+      guarded(() => repository.restoreExpense(planId, expenseId)),
+    uploadReceipt: (planId, expenseId, files) =>
+      guarded(() => repository.uploadReceipt(planId, expenseId, files)),
+  },
+  drafts: {
+    listDrafts: (planId, status) => guarded(() => repository.listDrafts(planId, status)),
+    getDraft: (draftId: string) => guarded(() => draftsApi.get(draftId)),
+    createDraft: (planId, body) => guarded(() => draftsApi.create(planId, body)),
+    adoptDraft: (draftId: string) => guarded(() => draftsApi.adopt(draftId)),
+    rejectDraft: (draftId, reply) => guarded(() => draftsApi.reject(draftId, reply)),
   },
   admin: {
     planDetail: (planId: string) => guarded(() => repository.adminPlanDetail(planId)),
+    listPlans: (query) => guarded(() => repository.adminListPlans(query)),
+    listUsers: (query) => guarded(() => repository.adminListUsers(query)),
+    listAuditLogs: (query) => guarded(() => repository.adminListAuditLogs(query)),
+    banUser: (userId, reason, bannedUntil) =>
+      guarded(() => repository.adminBanUser(userId, reason, bannedUntil)),
+    unbanUser: (userId: string) => guarded(() => repository.adminUnbanUser(userId)),
+    resetPassword: (userId: string) => guarded(() => repository.adminResetPassword(userId)),
+    grantSuperadmin: (userId, reason) =>
+      guarded(() => repository.adminGrantSuperadmin(userId, reason)),
+    revokeSuperadmin: (userId, reason) =>
+      guarded(() => repository.adminRevokeSuperadmin(userId, reason)),
+    getAiConfig: () => guarded(() => repository.adminGetAiConfig()),
+    saveAiConfig: (input) => guarded(() => repository.adminSaveAiConfig(input)),
+    removeAiConfig: () => guarded(() => repository.adminRemoveAiConfig()),
+    testAiConfig: (input) => guarded(() => repository.adminTestAiConfig(input)),
+    listAiModels: (input) => guarded(() => repository.adminListAiModels(input)),
   },
   share: {
     getPublicPlan: (token: string) =>
       guarded<OnlinePublicPlanDTO | null>(() => repository.getPublicPlan(token)),
     setSharePassword: (password: string | undefined) => setSharePassword(password),
+    listShareLinks: (planId: string) => guarded(() => repository.listShareLinks(planId)),
+    createShareLink: (planId, options) =>
+      guarded(() => repository.createShareLink(planId, options)),
+    revokeShareLink: (planId, linkId) =>
+      guarded(() => repository.revokeShareLink(planId, linkId)),
   },
   ai: {
     getMyAiConfig: () => guarded(() => repository.getMyAiConfig()),
@@ -60,11 +124,21 @@ export const webOnlineServices: OnlineServices = {
     removeMyAiConfig: () => guarded(() => repository.removeMyAiConfig()),
     testMyAiConfig: (input) => guarded(() => repository.testMyAiConfig(input)),
     listMyAiModels: (input) => guarded(() => repository.listMyAiModels(input)),
+    getChannels: (planId: string) => guarded(() => getAiChannels(planId)),
+    getTxt: (planId: string) => guarded(() => getAiTxt(planId)),
+    getGenerationOptions: (planId: string) =>
+      guarded(() => repository.getAiGenerationOptions(planId)),
+    startGeneration: (planId, input) =>
+      guarded(() => repository.startAiGeneration(planId, input)),
+    getGeneration: (jobId: string) => guarded(() => repository.getAiGeneration(jobId)),
+    cancelGeneration: (jobId: string) => guarded(() => repository.cancelAiGeneration(jobId)),
   },
   mcp: {
     getMcpAccess: () => guarded(() => repository.getMcpAccess()),
     rotateMcpToken: () => guarded(() => repository.rotateMcpToken()),
     revokeMcpToken: () => guarded(() => repository.revokeMcpToken()),
+    adminGetConfig: () => guarded(() => repository.adminGetMcpConfig()),
+    adminSaveConfig: (input) => guarded(() => repository.adminSaveMcpConfig(input)),
   },
 };
 

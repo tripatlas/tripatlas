@@ -11,6 +11,7 @@ import {
   type OnlineServices,
   type UserAiConfigView,
 } from '../src/online/index.js';
+import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
 
@@ -28,12 +29,11 @@ function makeServices(overrides: { ai?: Partial<OnlineServices['ai']>; mcp?: Par
   const fail = vi.fn(async (): Promise<never> => {
     throw new Error('not mocked');
   });
+  const base = createStubServices(fail);
   return {
-    plans: { createPlan: fail, listPlans: fail, getPlan: fail, updatePlan: fail, deletePlan: fail, restorePlan: fail },
-    members: { acceptInvitation: fail },
-    admin: { planDetail: fail },
-    share: { getPublicPlan: fail, setSharePassword: fail },
+    ...base,
     ai: {
+      ...base.ai,
       getMyAiConfig: vi.fn(async () => VIEW),
       saveMyAiConfig: vi.fn(async () => VIEW),
       removeMyAiConfig: vi.fn(async () => undefined),
@@ -42,6 +42,7 @@ function makeServices(overrides: { ai?: Partial<OnlineServices['ai']>; mcp?: Par
       ...overrides.ai,
     },
     mcp: {
+      ...base.mcp,
       getMcpAccess: vi.fn(async () => ({
         enabled: true,
         endpoint: 'https://tripatlas.example.test/api/mcp',
@@ -51,8 +52,6 @@ function makeServices(overrides: { ai?: Partial<OnlineServices['ai']>; mcp?: Par
         created_at: null,
         last_used_at: null,
       })),
-      rotateMcpToken: fail,
-      revokeMcpToken: fail,
       ...overrides.mcp,
     },
   };

@@ -12,6 +12,7 @@ import {
   type OnlinePublicPlanDTO,
   type OnlineServices,
 } from '../src/online/index.js';
+import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
 
@@ -71,17 +72,14 @@ function makeServices(share: Partial<OnlineServices['share']>): OnlineServices {
   const fail = vi.fn(async (): Promise<never> => {
     throw new Error('not mocked');
   });
+  const base = createStubServices(fail);
   return {
-    plans: { createPlan: fail, listPlans: fail, getPlan: fail, updatePlan: fail, deletePlan: fail, restorePlan: fail },
-    members: { acceptInvitation: fail },
-    admin: { planDetail: fail },
+    ...base,
     share: {
-      getPublicPlan: fail,
+      ...base.share,
       setSharePassword: vi.fn(),
       ...share,
     },
-    ai: { getMyAiConfig: fail, saveMyAiConfig: fail, removeMyAiConfig: fail, testMyAiConfig: fail, listMyAiModels: fail },
-    mcp: { getMcpAccess: fail, rotateMcpToken: fail, revokeMcpToken: fail },
   };
 }
 

@@ -20,7 +20,7 @@ import type { TripData } from '@tripatlas/shared/types';
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 /** 权限打桩：当前用户视为拥有者（隔离「是否登录/拥有者」维度）。 */
-vi.mock('../src/hooks/usePermissions', () => ({
+vi.mock('../../../packages/ui/src/online/hooks/usePermissions', () => ({
   usePermissions: () => ({
     role: 'owner',
     isMember: true,

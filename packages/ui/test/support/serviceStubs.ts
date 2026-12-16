@@ -1,0 +1,93 @@
+import type { OnlineServices } from '../../src/online/index.js';
+
+/** 构造所有方法都抛「not mocked」的完整服务桩，测试按域覆盖。 */
+export function createStubServices(fail: () => Promise<never>): OnlineServices {
+  const fn = fail as unknown as (...args: unknown[]) => Promise<never>;
+  return {
+    plans: {
+      createPlan: fn,
+      listPlans: fn,
+      getPlan: fn,
+      getPlanRecord: fn,
+      updatePlan: fn,
+      deletePlan: fn,
+      restorePlan: fn,
+      transferOwnership: fn,
+    },
+    members: {
+      listMembers: fn,
+      inviteMember: fn,
+      acceptInvitation: fn,
+      updateMemberRole: fn,
+      removeMember: fn,
+    },
+    itinerary: {
+      listVersions: fn,
+      getItineraryBundle: fn,
+      getVersionDetail: fn,
+      getActiveItinerary: fn,
+      saveItineraryVersion: fn,
+      restoreItineraryVersion: fn,
+    },
+    expenses: {
+      listExpenses: fn,
+      listExpensesAll: fn,
+      getSettlementBalances: fn,
+      createExpense: fn,
+      updateExpense: fn,
+      deleteExpense: fn,
+      restoreExpense: fn,
+      uploadReceipt: fn,
+    },
+    drafts: {
+      listDrafts: fn,
+      getDraft: fn,
+      createDraft: fn,
+      adoptDraft: fn,
+      rejectDraft: fn,
+    },
+    admin: {
+      planDetail: fn,
+      listPlans: fn,
+      listUsers: fn,
+      listAuditLogs: fn,
+      banUser: fn,
+      unbanUser: fn,
+      resetPassword: fn,
+      grantSuperadmin: fn,
+      revokeSuperadmin: fn,
+      getAiConfig: fn,
+      saveAiConfig: fn,
+      removeAiConfig: fn,
+      testAiConfig: fn,
+      listAiModels: fn,
+    },
+    share: {
+      getPublicPlan: fn,
+      setSharePassword: fn,
+      listShareLinks: fn,
+      createShareLink: fn,
+      revokeShareLink: fn,
+    },
+    ai: {
+      getMyAiConfig: fn,
+      saveMyAiConfig: fn,
+      removeMyAiConfig: fn,
+      testMyAiConfig: fn,
+      listMyAiModels: fn,
+      getChannels: fn,
+      getTxt: fn,
+      getGenerationOptions: fn,
+      startGeneration: fn,
+      getGeneration: fn,
+      cancelGeneration: fn,
+    },
+    mcp: {
+      getMcpAccess: fn,
+      rotateMcpToken: fn,
+      revokeMcpToken: fn,
+      adminGetConfig: fn,
+      adminSaveConfig: fn,
+    },
+  };
+}
