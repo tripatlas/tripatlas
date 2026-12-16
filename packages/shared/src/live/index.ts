@@ -144,9 +144,9 @@ export interface LiveNode {
  * 定位状态（**可序列化**，落在本设备 localStorage 里）。
  *
  * 【为什么是三级区间而不是一个节点 key】
- * 「记一笔」按 `[nodeKey]` 前缀归集账单，节点 key 含天 / 时段 / 段 id；
+ * 「记一笔」按 `Expense.node_key` 归集账单，节点 key 含天 / 时段 / 段 id；
  * 用户在某天某时段就地记的每一笔都必须共享同一个节点 key，
- * 否则分散在 20 个节点 key 上的账单无法按前缀归集回来。
+ * 否则分散在多个节点 key 上的账单无法归集回同一个节点。
  * 同时，只点日期不点节点时记的账必须归到「那一天」而不是「那天第一条」——
  * 因此定位分三级：节点（含时段）> 时段 > 当天。
  */
@@ -164,9 +164,6 @@ export const LIVE_SESSION_KEY = 'tripatlas.live.session';
 
 /** 定位键前缀（`tripatlas.live.loc.<session>.<userId>.<planId>`）。 */
 export const LIVE_LOCATION_KEY_PREFIX = 'tripatlas.live.loc';
-
-/** 看板本地 UI 态键前缀（`tripatlas.live.<planId>`）。 */
-export const LIVE_LEGACY_STATE_KEY_PREFIX = 'tripatlas.live.';
 
 /** 最小存储接口（只用到读写两件事；便于测试注入）。 */
 export interface LiveStorage {
@@ -454,29 +451,9 @@ export function detailOfPlace(trip: TripData, placeKey: string): string[] {
   return lines;
 }
 
-/**
- * 拆分账单备注里的旧节点前缀（`[d2-meal-lunch] …`）。
- *
- * 新账单把节点关联写在 `Expense.node_key`；旧账单仍按前缀解析回节点 key。
- *
- * @param note 备注原文
- * @returns 节点 key（没有前缀时缺省）与去掉前缀后的备注文本
- */
-export function splitExpenseNote(note: string | null | undefined): {
-  nodeKey?: string;
-  text: string;
-} {
-  const raw = note ?? '';
-  const match = /^\[([^\]]+)\]\s*/.exec(raw);
-  if (!match) return { text: raw.trim() };
-  const nodeKey = match[1] ?? '';
-  const text = raw.slice(match[0].length).trim();
-  return nodeKey === '' ? { text } : { nodeKey, text };
-}
-
 /** 一条账单在「有效归属」下的类别 / 预算项 / 行程节点。 */
 export interface ExpenseAttribution {
-  /** 有效类别（有预算项时以预算项类别为准，否则取账单自身类别归一化后的值）。 */
+  /** 有效类别（有预算项时以预算项类别为准，否则取账单自身类别）。 */
   category: CostCategory;
   /** 命中预算项时的预算项 id；没有或已失效时为 `null`。 */
   budgetItemId: string | null;
@@ -494,8 +471,7 @@ export interface ExpenseAttribution {
  *    为主（改挂了别的预算项，账单就跟着预算项走，不再同时算在原节点名下）；
  * 2. 没挂预算项（未关联 / 原预算项已删除）→ 按账单自身的 `category` + `node_key`。
  *
- * 类别归一化在函数内部完成（旧 `机票` → `城际交通`、旧 `交通` → `当地交通`、
- * 未知值 → `其他`），保证内联进导出 HTML 运行时后依然自包含。
+ * 合法类别直接取用，未知值回退 `其他`；函数自包含以满足内联进导出 HTML 运行时的要求。
  *
  * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须自包含、不引用模块内其它函数。
  */
@@ -518,8 +494,7 @@ export function resolveExpenseAttribution(
     }
   }
   if (matched) {
-    const raw = String(matched.category ?? '');
-    const category = (raw === '机票' ? '城际交通' : raw === '交通' ? '当地交通' : raw) as CostCategory;
+    const category = String(matched.category ?? '');
     const valid =
       category === '城际交通' ||
       category === '住宿' ||
@@ -531,25 +506,24 @@ export function resolveExpenseAttribution(
       category === '其他';
     const itemNode = typeof matched.node_key === 'string' && matched.node_key !== '' ? matched.node_key : null;
     return {
-      category: valid ? category : '其他',
-      budgetItemId: typeof matched.id === 'string' && matched.id !== '' ? matched.id : rawId,
+      category: (valid ? category : '其他') as CostCategory,
+      budgetItemId: matched.id,
       nodeKey: itemNode ?? (expense.node_key ?? null),
       budgetItem: matched,
     };
   }
   const raw = String(expense.category ?? '');
-  const normalized = raw === '机票' ? '城际交通' : raw === '交通' ? '当地交通' : raw;
   const valid =
-    normalized === '城际交通' ||
-    normalized === '住宿' ||
-    normalized === '当地交通' ||
-    normalized === '门票' ||
-    normalized === '餐饮' ||
-    normalized === '购物' ||
-    normalized === '娱乐' ||
-    normalized === '其他';
+    raw === '城际交通' ||
+    raw === '住宿' ||
+    raw === '当地交通' ||
+    raw === '门票' ||
+    raw === '餐饮' ||
+    raw === '购物' ||
+    raw === '娱乐' ||
+    raw === '其他';
   return {
-    category: (valid ? normalized : '其他') as CostCategory,
+    category: (valid ? raw : '其他') as CostCategory,
     budgetItemId: null,
     nodeKey: expense.node_key ?? null,
     budgetItem: null,

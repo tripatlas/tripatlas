@@ -2,7 +2,7 @@
  * QA 独立复核 · L1 静默 / 导入预检面板（任务 C）。
  * ---------------------------------------------------------------
  * 【独立复现路径】
- * 1. 用共享包 `migrateLegacy` 把参考 fixture（旧格式）迁成 `TripData`；
+ * 1. 直接读取当前契约参考 fixture（`buildReferenceTrip()`）；
  * 2. 分别走 **（JSON）** 与 **（完整 HTML 文档）** 两个通道跑 `parseImport`；
  * 3. 断言两个通道得到**同一份**问题画像；
  * 4. 把真实问题清单喂给**真实的预检面板组件**（UI 层），断言：
@@ -13,6 +13,7 @@
  * 都是由「哪些交通段缺公交明细」「哪些口碑没有对应地点」**逐条枚举**得到的。
  */
 
+import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -34,34 +35,14 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { render, screen } from '@testing-library/react';
 import { parseImport } from '@tripatlas/shared/parser';
-import { migrateLegacy } from '@tripatlas/shared/migrate';
 import { renderTripHtml } from '@tripatlas/shared/renderer';
 import type { ImportIssue } from '@tripatlas/shared/parser';
-import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import {
   ImportPrecheckPanel,
   selectPrecheckIssues,
 } from '../../src/components/ImportPrecheckPanel';
 
-/* ── 参考 fixture（路径不写死） ── */
-
-const fixtureModules = import.meta.glob('../../src/data/fixtures/*.json', { eager: true });
-const fixturePaths = Object.keys(fixtureModules).sort();
-if (fixturePaths.length !== 1) {
-  throw new Error(`src/data/fixtures/ 下应恰好 1 个参考样例，实际 ${fixturePaths.length} 个`);
-}
-const fixtureModule = fixtureModules[fixturePaths[0] as string] as
-  | { default?: unknown }
-  | undefined;
-const legacy = (fixtureModule && 'default' in fixtureModule
-  ? fixtureModule.default
-  : fixtureModule) as LegacyBundle;
-
-const trip = migrateLegacy(legacy, {
-  travelers: 3,
-  title: '合成样例',
-  year: 2031,
-});
+const trip = buildReferenceTrip();
 
 /* ──────────────────────────────────────────────────────────────
  * 1. 真实问题清单
@@ -113,22 +94,22 @@ describe('QA · 导入问题清单（独立复现）', () => {
       .filter((issue) => issue.code === 'XREF_ORPHAN_RATING')
       .map((issue) => issue.location.path.replace('/trip/ratings/', ''));
 
-    // fixture 里只有 star / liuguo 两条口碑自带地点名（没有对应 place key）
-    const rawOrphans = Object.entries(legacy.RATE)
-      .filter(([, value]) => Boolean(value.n))
+    const placeKeys = new Set(trip.places.map((place) => place.key));
+    const rawOrphans = Object.entries(trip.ratings)
+      .filter(([key, value]) => !placeKeys.has(value.place_key ?? key))
       .map(([key]) => key)
       .sort();
     expect(orphanPaths.sort()).toEqual(rawOrphans);
     expect(rawOrphans).toEqual(['laohuai', 'wuming']);
   });
 
-  it('CONTENT_TRANSIT_MISSING 一律是 warn（L1），且数量为 8', () => {
+  it('CONTENT_TRANSIT_MISSING 一律是 warn（L1），且数量为 4', () => {
     const result = parseImport(JSON.stringify(trip));
     const transitIssues = result.issues.filter(
       (issue) => issue.code === 'CONTENT_TRANSIT_MISSING',
     );
 
-    expect(transitIssues).toHaveLength(8);
+    expect(transitIssues).toHaveLength(4);
     for (const issue of transitIssues) {
       expect(issue.severity).toBe('warn');
       expect(issue.severity).not.toBe('blocking');
@@ -152,11 +133,11 @@ describe('QA · 导入问题清单（独立复现）', () => {
     });
   });
 
-  it('总问题数 = 2 blocking + 8 warn，判定级别为 L2', () => {
+  it('总问题数 = 2 blocking + 4 warn，判定级别为 L2', () => {
     const result = parseImport(JSON.stringify(trip));
-    expect(result.issues).toHaveLength(10);
+    expect(result.issues).toHaveLength(6);
     expect(result.issues.filter((i) => i.severity === 'blocking')).toHaveLength(2);
-    expect(result.issues.filter((i) => i.severity === 'warn')).toHaveLength(8);
+    expect(result.issues.filter((i) => i.severity === 'warn')).toHaveLength(4);
     expect(result.level).toBe('L2');
   });
 });
@@ -198,7 +179,7 @@ describe('QA · 预检面板只显示 L2（L1 静默）', () => {
       }
     }
     // 但静默数量要给一行汇总（不逐条罗列）
-    expect(screen.getByTestId('precheck-silent-note').textContent ?? '').toContain('8 处内容缺失');
+    expect(screen.getByTestId('precheck-silent-note').textContent ?? '').toContain('4 处内容缺失');
   });
 
   it('面板里确实展示了两条孤儿口碑的定位', () => {

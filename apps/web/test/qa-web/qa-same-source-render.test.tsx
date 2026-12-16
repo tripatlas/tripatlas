@@ -12,6 +12,7 @@
  * 给出文件:行号级证据，而不是只看 `TripSurface.tsx`。
  */
 
+import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -27,8 +28,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { renderTripHtml } from '@tripatlas/shared/renderer';
-import { migrateLegacy } from '@tripatlas/shared/migrate';
-import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import { TripSurface } from '../../src/components/TripSurface';
 import { ItineraryTab } from '../../src/pages/ItineraryTab';
 import { persistSession } from '../../src/data/session';
@@ -36,25 +35,7 @@ import { fakeServer } from '../support/fakeServer';
 import type { Plan } from '../../src/data/types';
 import type { Permissions } from '../../src/hooks/usePermissions';
 
-/* ── 参考 fixture（路径不写死，见 qa-fixture-truth.test.ts 的说明） ── */
-
-const fixtureModules = import.meta.glob('../../src/data/fixtures/*.json', { eager: true });
-const fixturePaths = Object.keys(fixtureModules).sort();
-if (fixturePaths.length !== 1) {
-  throw new Error(`src/data/fixtures/ 下应恰好 1 个参考样例，实际 ${fixturePaths.length} 个`);
-}
-const fixtureModule = fixtureModules[fixturePaths[0] as string] as
-  | { default?: unknown }
-  | undefined;
-const legacy = (fixtureModule && 'default' in fixtureModule
-  ? fixtureModule.default
-  : fixtureModule) as LegacyBundle;
-
-const trip = migrateLegacy(legacy, {
-  travelers: 3,
-  title: '合成样例',
-  year: 2031,
-});
+const trip = buildReferenceTrip();
 
 /* ── 工具 ──────────────────────────────────────────────────────── */
 
@@ -482,8 +463,8 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
           version_no: 1,
           source: 'import',
           fingerprint: 'fp1',
-          contract_version: '1.0',
-          renderer_version: '1.0',
+          contract_version: '2.0',
+          renderer_version: '1.3',
           is_active: true,
           created_at: '2027-01-01T00:00:00.000Z',
           data: trip as unknown as Record<string, unknown>,

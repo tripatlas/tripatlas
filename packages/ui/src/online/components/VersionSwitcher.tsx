@@ -33,7 +33,6 @@ export interface VersionSwitcherProps {
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   import: '导入',
   manual: '手改',
-  legacy: '旧版',
   ai: 'AI 改',
   restore: '回退',
 };

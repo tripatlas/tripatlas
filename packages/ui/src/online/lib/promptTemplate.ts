@@ -7,6 +7,8 @@
  * 8 个内容维度与 7 个校验维度是导入校验的固定口径。
  */
 
+import { buildTripDataGuide } from '@tripatlas/shared/ai';
+
 /** 使用步骤（不绑定具体外部 AI 产品）。 */
 export const TEMPLATE_USAGE_STEPS: readonly string[] = [
   '打开任意可用的外部 AI 对话，粘贴「① 提示词」全文',
@@ -80,32 +82,13 @@ export function buildPrompt(plan: PromptPlanInput, extra = ''): string {
   }
   lines.push('');
 
-  lines.push('【内容要求（8 个维度，缺一不可）】');
-  lines.push('1. 地点 places[]：key / name / lat / lng / crs（坐标系）/ type / address / open_note');
-  lines.push('2. 地点补充 place_infos{}：desc / food / guide_url / ticket_note / dress_note');
-  lines.push(
-    '3. 每日安排 days[]：day_no / date / title / place_keys / slots(上午·下午·晚上，按发生顺序写清当天所有交通段与景点) / meal_ids / note',
-  );
-  lines.push('4. 餐食 meals{}：id / day_no / slot / text（每天 3 餐）');
-  lines.push('5. 交通段 segments[]：day_no / mode / from_key / to_key / name / how / duration / cost_text / alert');
-  lines.push('6. 公交/班线明细 transit_details{}：ref（形如 `3|from_key>to_key`）/ line / first_last / ticket_channel');
-  lines.push('7. 口碑 ratings{}：place_key / score / platform / ticket / duration / verdict（必去·值得去·可跳过）/ evidence / risk_flag');
-  lines.push('8. 预算估算 budget_items[]：day_no / category（城际交通·住宿·当地交通·门票·餐饮）/ item / low / high / note / count_basis');
-  lines.push('另有总览 overview（kpis / route / decisions）、住宿分站 stays[]、特别提醒 reminders[]。');
+  lines.push('【TripData 内容要求（8 个内容维度，缺一不可）】');
+  lines.push(buildTripDataGuide());
   lines.push('');
-
-  lines.push('【口径要求】');
-  lines.push('- 坐标默认使用中国常用地图坐标（crs 写 "gcj02"），取值范围经纬 -90~90 / -180~180');
-  lines.push('- 每个地点必须声明 crs："gcj02" 为默认；若使用 WGS-84 坐标必须显式写 "wgs84"，平台会在入口转换；未标注按 "gcj02" 处理');
-  lines.push('- 口碑取舍只用三值枚举：必去 / 值得去 / 可跳过');
-  lines.push('- 预算 low/high 单位为**元**，且恒有 low ≤ high');
-  lines.push('- 住宿类预算按「间」计价（per_group），不随人数翻倍；其余按「人」计价（per_person）');
-  lines.push('- 金额、班次、门票等不确定的信息必须标注「需现场确认」');
-  lines.push('- 不得凭空编造精确到分的票价；宁可写区间并标注参考值');
-  lines.push(
-    '- 每天的 slots（上午 / 下午 / 晚上）必须按发生顺序写到当天每一段交通的起点与终点名称、以及每一个景点名称（用可辨识的完整名称，不要只写「出发」「前往」）；同一时段多处内容按先发生先写的顺序排列，并尽量写清时:分',
-  );
+  lines.push('【行程安排口径】');
+  lines.push('- 每天的 slots（上午 / 下午 / 晚上）必须按发生顺序写到当天每一段交通的起点与终点名称、以及每一个景点名称（用可辨识的完整名称，不要只写「出发」「前往」）；同一时段多处内容按先发生先写的顺序排列，并尽量写清时:分');
   lines.push('- 每天三餐齐全：meals 必须含 breakfast / lunch / dinner 各一条');
+  lines.push('- 预算区间按实际物价与人数估算，住宿按 per_group，其余按 per_person；不确定的价格写明参考区间并标注「需现场确认」');
   lines.push('');
 
   lines.push('【输出格式】');
@@ -132,4 +115,8 @@ export const COMMON_MISTAKES: readonly string[] = [
   '金额写成负数或带小数 → 命中 NUM_NEGATIVE_AMOUNT / NUM_FRACTION_YUAN',
   '枚举值写成自由文本（如 place.type = "castle"）→ 命中 ENUM_INVALID_PLACE_TYPE',
   '某天只写一段正文 / 漏写三餐 / 写成「全天自由活动」→ 交通段与景点归不进时段，会掉到「当天其他」',
+  '预算项缺 id、id 重复或 node_key 不是当天实际行程节点 → 命中 STRUCT_MISSING_BUDGET_ID / STRUCT_DUPLICATE_BUDGET_ID / XREF_UNKNOWN_BUDGET_NODE，进 L2 预检',
+  '预算项按「天 + 类别」合并粗条目、未绑定节点或未按当天时间轴排序 → 费用明细无法落到行程节点，请按节点拆分并排序',
+  '飞机/公路/城际交通段缺少 transit_details → 命中 CONTENT_TRANSIT_MISSING_LONGHAUL 或 CONTENT_TRANSIT_MISSING',
+  '交通段缺 id → 节点绑定与账单归集失去稳定引用，必须为每段写唯一 id',
 ];

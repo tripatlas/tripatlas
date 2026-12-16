@@ -11,8 +11,8 @@
  * - 交通段缺公交明细 → dimension `transit_details`
  * - 整个维度为空 → dimension 本身（`reason = dimension_absent`）
  *
- * 参考样例的实测结果（验收清单的「内容缺失分级与不刷屏」条目）：**27 处**
- * = 9 无补充信息 + 10 无口碑 + 8 无公交明细。
+ * 参考样例的实测结果：**23 处**
+ * = 9 无补充信息 + 10 无口碑 + 4 段城市交通无公交明细（步行与市内短途不要求班线明细）。
  */
 import type { TripData } from '../types/index.js';
 import { CONTENT_DIMENSION_LABELS } from './validate.js';
@@ -87,11 +87,14 @@ export function buildDegradationReport(
     }
   }
 
-  /* ③ 交通段缺公交/班线明细 */
+  /* ③ 交通段缺公交/班线明细（步行与市内短途不要求） */
   if (
     segments.length > 0 &&
     segments.every(
-      (segment) => !transitDetails[`${segment.day_no}|${segment.from_key}>${segment.to_key}`],
+      (segment) =>
+        segment.mode === 'walk' ||
+        segment.mode === 'within' ||
+        !transitDetails[`${segment.day_no}|${segment.from_key}>${segment.to_key}`],
     )
   ) {
     items.push({
@@ -103,6 +106,7 @@ export function buildDegradationReport(
     missingDimensions.add('transit_details');
   } else {
     for (const segment of segments) {
+      if (segment.mode === 'walk' || segment.mode === 'within') continue;
       const ref = `${segment.day_no}|${segment.from_key}>${segment.to_key}`;
       if (transitDetails[ref]) continue;
       items.push({

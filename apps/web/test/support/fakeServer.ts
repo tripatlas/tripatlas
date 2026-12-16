@@ -66,7 +66,7 @@ export interface FakeVersion {
  id: string;
  plan_id: string;
  version_no: number;
- source: 'manual' | 'import' | 'legacy' | 'ai' | 'restore';
+ source: 'manual' | 'import' | 'ai' | 'restore';
  import_level?: 'L0' | 'L1' | 'L2';
  note?: string;
  fingerprint: string;
@@ -475,8 +475,8 @@ function publicDto(plan: FakePlan, link: FakeShareLink): Record<string, unknown>
  : {}),
  },
  itinerary: {
- contract_version: (trip['contract_version'] as string) ?? '1.0',
- renderer_version: (trip['renderer_version'] as string) ?? '1.0',
+ contract_version: (trip['contract_version'] as string) ?? '2.0',
+ renderer_version: (trip['renderer_version'] as string) ?? '1.3',
  title: (trip['title'] as string) ?? plan.name,
  subtitle: (trip['subtitle'] as string) ?? '',
  meta: trip['meta'] ?? {},
@@ -499,8 +499,8 @@ function publicDto(plan: FakePlan, link: FakeShareLink): Record<string, unknown>
  show_members: link.show_members,
  include_notes: includeNotes,
  show_map: link.show_map,
- renderer_version: (trip['renderer_version'] as string) ?? '1.0',
- contract_version: (trip['contract_version'] as string) ?? '1.0',
+ renderer_version: (trip['renderer_version'] as string) ?? '1.3',
+ contract_version: (trip['contract_version'] as string) ?? '2.0',
  read_only: true,
  },
  };
@@ -1214,8 +1214,8 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
  ...(typeof body['import_level'] === 'string' ? { import_level: body['import_level'] as 'L0' | 'L1' | 'L2' } : {}),
  ...(typeof body['note'] === 'string' ? { note: body['note'] } : {}),
  fingerprint: `fp_${maxNo + 1}`,
- contract_version: String(payload['contract_version'] ?? '1.0'),
- renderer_version: String(payload['renderer_version'] ?? '1.0'),
+ contract_version: String(payload['contract_version'] ?? '2.0'),
+ renderer_version: String(payload['renderer_version'] ?? '1.3'),
  is_active: true,
  created_by: userId,
  created_at: now(),
@@ -1263,8 +1263,8 @@ function adoptDraft(draftId: string): Response {
  version_no: maxNo + 1,
  source: 'ai',
  fingerprint: `fp_${maxNo + 1}`,
- contract_version: '1.0',
- renderer_version: '1.0',
+ contract_version: '2.0',
+ renderer_version: '1.3',
  is_active: true,
  created_by: d.created_by,
  created_at: now(),

@@ -212,7 +212,7 @@ describe('同步协议：计划过滤、游标与事务', () => {
             plan_id: plan.planId,
             payload: {
               occurred_on: '2027-03-02',
-              category: '交通',
+              category: '当地交通',
               payment_method: '现金',
               payer_id: plan.ownerMemberId,
               amount,

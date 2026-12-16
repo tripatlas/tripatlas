@@ -36,8 +36,7 @@ import {
   computeShares,
   sharesToRecord,
 } from '@tripatlas/ui/online';
-import { migrateLegacy } from '@tripatlas/shared/migrate';
-import rawLegacy from '../src/data/fixtures/reference-sample.json';
+import { buildReferenceTrip } from '../src/data/referenceTrip';
 
 /**
  * 行程 —— 用**真实参考样例**（9 天 9 晚，3 个阶段，含 2 个跨阶段日）。
@@ -45,11 +44,7 @@ import rawLegacy from '../src/data/fixtures/reference-sample.json';
  * 真实数据的阶段边界（D5 / D8 跨阶段）与金额基线都是回归真值，
  * 比人造样例更有价值。
  */
-const TRIP: TripData = migrateLegacy(rawLegacy as never, {
-  travelers: 3,
-  title: '合成样例',
-  year: 2031,
-});
+const TRIP: TripData = buildReferenceTrip();
 
 /** 阶段（住宿基地推导）。 */
 const PHASES = derivePhases(deriveStayBases(TRIP), TRIP.days);

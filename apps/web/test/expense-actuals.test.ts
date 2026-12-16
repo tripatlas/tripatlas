@@ -72,7 +72,14 @@ describe('buildCostActuals / buildCostActualsForTrip', () => {
     expect(actuals.entries[3]?.date).toBe('2031-06-01');
   });
 
-  it('结构化关联：node_key / budget_item_id 直接带出；旧备注前缀解析回 node_key 并从备注剥掉', () => {
+  it('created_at 透传给渲染器，供同一天账单按记账先后排序', () => {
+    const actuals = buildCostActuals([
+      expense('e1', 1000, '2031-05-01', '餐饮', { created_at: '2031-05-01T08:00:01.000Z' }),
+    ])!;
+    expect(actuals.entries[0]?.created_at).toBe('2031-05-01T08:00:01.000Z');
+  });
+
+  it('结构化关联：node_key / budget_item_id 直接从账单带出，类别按当前契约原样保留', () => {
     const actuals = buildCostActuals(
       [
         expense('e1', 1000, '2031-05-01', '当地交通', {
@@ -81,9 +88,10 @@ describe('buildCostActuals / buildCostActualsForTrip', () => {
           note: '打车',
         }),
         expense('e2', 2000, '2031-05-01', '餐饮', {
-          note: '[d1-meal-lunch] 午饭',
+          node_key: 'd1-meal-lunch',
+          note: '午饭',
         }),
-        expense('e3', 300, '2031-05-01', '交通' as unknown as Expense['category']), // 旧类别「交通」归一为「当地交通」
+        expense('e3', 300, '2031-05-01', '当地交通', { note: '公交' }),
       ],
       [{ id: 'm1', display_name: '张三' }],
     )!;
@@ -95,7 +103,8 @@ describe('buildCostActuals / buildCostActualsForTrip', () => {
     });
     expect(actuals.entries[1]).toMatchObject({ node_key: 'd1-meal-lunch', note: '午饭' });
     expect(actuals.entries[1]?.budget_item_id).toBeUndefined();
-    expect(actuals.entries[2]?.category).toBe('当地交通');
+    expect(actuals.entries[2]).toMatchObject({ category: '当地交通', note: '公交' });
+    expect(actuals.entries[2]?.node_key).toBeUndefined();
   });
 
   it('传给渲染器：分 → 元精确格式（¥123.45），概览 / 明细 / 分类汇总同步', () => {

@@ -12,6 +12,7 @@
  * 逐个键名与每一个字符串值都过一遍禁集。
  */
 
+import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -31,32 +32,12 @@ import { describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 
-import { migrateLegacy } from '@tripatlas/shared/migrate';
 import { derivePhases, deriveStayBases } from '@tripatlas/shared/phase';
-import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import type { Member, Phase, TripData } from '@tripatlas/shared/types';
 import { publicDtoToTrip } from '../../src/data/publicDto';
 import type { PublicPlanDTO } from '../../src/data/types';
 
-/* ── 参考 fixture（路径不写死） ── */
-
-const fixtureModules = import.meta.glob('../../src/data/fixtures/*.json', { eager: true });
-const fixturePaths = Object.keys(fixtureModules).sort();
-if (fixturePaths.length !== 1) {
-  throw new Error(`src/data/fixtures/ 下应恰好 1 个参考样例，实际 ${fixturePaths.length} 个`);
-}
-const fixtureModule = fixtureModules[fixturePaths[0] as string] as
-  | { default?: unknown }
-  | undefined;
-const legacy = (fixtureModule && 'default' in fixtureModule
-  ? fixtureModule.default
-  : fixtureModule) as LegacyBundle;
-
-const trip = migrateLegacy(legacy, {
-  travelers: 3,
-  title: '合成样例',
-  year: 2031,
-});
+const trip = buildReferenceTrip();
 const phases = derivePhases(deriveStayBases(trip), trip.days);
 
 /**

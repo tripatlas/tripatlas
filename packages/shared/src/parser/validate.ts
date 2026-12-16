@@ -13,6 +13,8 @@
  */
 
 import type { TripData } from '../types/index.js';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '../contract/version.js';
+import { planDayNodes } from '../live/index.js';
 import {
   isBudgetCategory,
   isMealSlot,
@@ -73,6 +75,19 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
   const issues: ImportIssue[] = [];
 
   /* ── 结构完整性 ───────────────────────────────────── */
+  if (data.contract_version !== CONTRACT_VERSION || data.renderer_version !== RENDERER_VERSION) {
+    issues.push(
+      makeIssue({
+        code: ISSUE_CODES.SKELETON_VERSION_UNSUPPORTED,
+        severity: 'blocking',
+        category: 'structure',
+        message: `仅支持 contract_version ${CONTRACT_VERSION} / renderer_version ${RENDERER_VERSION}，当前为 ${String(data.contract_version ?? '缺失')} / ${String(data.renderer_version ?? '缺失')}`,
+        location: locate('/trip', '行程 · 版本', { entity: 'trip' }),
+        impact: '版本不匹配的行程无法用当前渲染器正确展示',
+        autoFix: { actionId: 'ignore_reference', label: '按原样导入' },
+      }),
+    );
+  }
   const requiredStrings: Array<[keyof TripData, string]> = [
     ['title', '行程标题'],
     ['subtitle', '副标题'],
@@ -257,7 +272,8 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
       );
     }
   }
-  for (const item of data.budget_items ?? []) {
+  const seenBudgetIds = new Set<string>();
+  for (const [index, item] of (data.budget_items ?? []).entries()) {
     if (!isBudgetCategory(item.category)) {
       const suggestion = suggestEnumValue(item.category, ['城际交通', '住宿', '当地交通', '门票', '餐饮']);
       issues.push(
@@ -266,7 +282,7 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
           severity: 'blocking',
           category: 'enum',
           message: `预算项「${item.item}」的类别「${item.category}」非法`,
-          location: locate(`/trip/budget_items/${item.item}/category`, `预算 · ${item.item}`, {
+          location: locate(`/trip/budget_items/${index}/category`, `预算 · ${item.item}`, {
             day_no: item.day_no,
             entity: 'budget_item',
           }),
@@ -277,6 +293,40 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
           },
         }),
       );
+    }
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (id === '') {
+      issues.push(
+        makeIssue({
+          code: ISSUE_CODES.STRUCT_MISSING_BUDGET_ID,
+          severity: 'blocking',
+          category: 'structure',
+          message: `预算项「${item.item}」缺少必填 id`,
+          location: locate(`/trip/budget_items/${index}/id`, `预算 · ${item.item}`, {
+            day_no: item.day_no,
+            entity: 'budget_item',
+          }),
+          impact: '预算项无法被账单稳定引用',
+          autoFix: { actionId: 'ignore_reference', label: '补写唯一 id' },
+        }),
+      );
+    } else if (seenBudgetIds.has(id)) {
+      issues.push(
+        makeIssue({
+          code: ISSUE_CODES.STRUCT_DUPLICATE_BUDGET_ID,
+          severity: 'blocking',
+          category: 'structure',
+          message: `预算项 id「${id}」重复`,
+          location: locate(`/trip/budget_items/${index}/id`, `预算 · ${item.item}`, {
+            day_no: item.day_no,
+            entity: 'budget_item',
+          }),
+          impact: '账单关联到重复 id 时归属会产生歧义',
+          autoFix: { actionId: 'ignore_reference', label: '改用唯一 id' },
+        }),
+      );
+    } else {
+      seenBudgetIds.add(id);
     }
   }
 
@@ -345,7 +395,33 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
     }
   }
 
-  for (const item of data.budget_items ?? []) {
+  const nodeKeysByDay = new Map<number, Set<string>>();
+  const nodesOfDay = (dayNo: number): Set<string> => {
+    const hit = nodeKeysByDay.get(dayNo);
+    if (hit) return hit;
+    const keys = new Set<string>();
+    const day = (data.days ?? []).find((row) => row.day_no === dayNo);
+    if (day) {
+      const safeDay = {
+        ...day,
+        slots: {
+          morning: day.slots?.morning ?? '',
+          afternoon: day.slots?.afternoon ?? '',
+          evening: day.slots?.evening ?? '',
+        },
+        place_keys: day.place_keys ?? [],
+        meal_ids: day.meal_ids ?? [],
+      };
+      try {
+        for (const node of planDayNodes(data, safeDay)) keys.add(node.key);
+      } catch {
+        // 结构不完整时由对应结构校验报告，这里只校验能解析出的节点
+      }
+    }
+    nodeKeysByDay.set(dayNo, keys);
+    return keys;
+  };
+  for (const [index, item] of (data.budget_items ?? []).entries()) {
     if (!dayNos.has(item.day_no)) {
       issues.push(
         makeIssue({
@@ -353,12 +429,30 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
           severity: 'blocking',
           category: 'xref',
           message: `预算项「${item.item}」挂在不存在的第 ${item.day_no} 天`,
-          location: locate(`/trip/budget_items/${item.item}`, `预算 · ${item.item}`, {
+          location: locate(`/trip/budget_items/${index}`, `预算 · ${item.item}`, {
             day_no: item.day_no,
             entity: 'budget_item',
           }),
           impact: '该预算项无法按天归档',
           autoFix: { actionId: 'ignore_reference', note: '已自动忽略该引用' },
+        }),
+      );
+      continue;
+    }
+    const nodeKey = typeof item.node_key === 'string' ? item.node_key.trim() : '';
+    if (nodeKey !== '' && !nodesOfDay(item.day_no).has(nodeKey)) {
+      issues.push(
+        makeIssue({
+          code: ISSUE_CODES.XREF_UNKNOWN_BUDGET_NODE,
+          severity: 'blocking',
+          category: 'xref',
+          message: `预算项「${item.item}」绑定的节点「${nodeKey}」不在第 ${item.day_no} 天行程节点中`,
+          location: locate(`/trip/budget_items/${index}/node_key`, `预算 · ${item.item}`, {
+            day_no: item.day_no,
+            entity: 'budget_item',
+          }),
+          impact: '该预算项不会归入对应行程节点',
+          autoFix: { actionId: 'ignore_reference', note: '已清除无效节点引用' },
         }),
       );
     }
@@ -491,8 +585,9 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
     );
   }
 
-  // 逐交通段的公交明细缺失：长途段（飞机 / 城际公路）升级为 L2
+  // 逐交通段的公交明细缺失：步行与市内短途不要求班线明细
   for (const segment of data.segments ?? []) {
+    if (segment.mode === 'walk' || segment.mode === 'within') continue;
     const ref = `${segment.day_no}|${segment.from_key}>${segment.to_key}`;
     if (data.transit_details?.[ref]) continue;
     const isLongHaul = segment.mode === 'air' || segment.mode === 'road';

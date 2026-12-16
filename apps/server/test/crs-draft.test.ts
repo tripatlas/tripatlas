@@ -14,8 +14,8 @@ import { createHarness, createPlan, registerUser, type Harness } from './helpers
 /** 构造带地点坐标的最小合法行程载荷。 */
 function buildTrip(places: Array<Record<string, unknown>>): Record<string, unknown> {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.1',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title: 'CRS 归一化',
     meta: {
       travelers: 2,

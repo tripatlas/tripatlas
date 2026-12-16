@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { parseImport } from '../../src/parser/index.js';
 import { exportContractPackage } from '../../src/export/index.js';
 import type { TripData } from '../../src/types/index.js';
-import { deepClone, loadMigratedTrip } from '../helpers/fixture.js';
+import { deepClone, loadReferenceTrip } from '../helpers/fixture.js';
 
 /** 去掉 2 条孤儿口碑（star / liuguo），得到内容完整的干净数据。 */
 function withoutOrphanRatings(trip: TripData): TripData {
@@ -30,14 +30,14 @@ function withFullTransit(trip: TripData): TripData {
 
 describe('E · 通道检测', () => {
   it('P1：标准单文件 HTML（含数据区标记）', () => {
-    const html = exportContractPackage(loadMigratedTrip());
+    const html = exportContractPackage(loadReferenceTrip());
     const result = parseImport(html);
     expect(result.channel).toBe('P1');
     expect(result.recognizable).toBe(true);
   });
 
   it('P3：纯 JSON', () => {
-    const json = JSON.stringify({ trip: loadMigratedTrip() });
+    const json = JSON.stringify({ trip: loadReferenceTrip() });
     const result = parseImport(json);
     expect(result.channel).toBe('P3');
     expect(result.recognizable).toBe(true);
@@ -51,7 +51,7 @@ describe('E · 通道检测', () => {
 
 describe('E · 四级判定', () => {
   it('L0：内容完整 → 直接导入', () => {
-    const trip = withFullTransit(withoutOrphanRatings(loadMigratedTrip()));
+    const trip = withFullTransit(withoutOrphanRatings(loadReferenceTrip()));
     const result = parseImport(exportContractPackage(trip));
 
     expect(result.level).toBe('L0');
@@ -65,31 +65,31 @@ describe('E · 四级判定', () => {
     expect(result.degradation).toBeUndefined();
   });
 
-  it('L1：缺内容维度（8 段交通无公交明细）→ 允许导入 + 降级报告', () => {
-    const trip = withoutOrphanRatings(loadMigratedTrip());
+  it('L1：缺内容维度（4 段城市交通无公交明细）→ 允许导入 + 降级报告', () => {
+    const trip = withoutOrphanRatings(loadReferenceTrip());
     const result = parseImport(exportContractPackage(trip));
 
     expect(result.level).toBe('L1');
     const missing = result.issues.filter((issue) => issue.code === 'CONTENT_TRANSIT_MISSING');
-    expect(missing).toHaveLength(8);
+    expect(missing).toHaveLength(4);
     expect(missing.every((issue) => issue.severity === 'warn')).toBe(true);
     expect(result.degradation?.level).toBe('L1');
-    // 验收清单的「内容缺失分级与不刷屏」条目：内容缺失共 27 处（9 无补充信息 + 10 无口碑 + 8 无公交明细）
-    expect(result.degradation?.placeholderCount).toBe(27);
+    // 内容缺失共 23 处（9 无补充信息 + 10 无口碑 + 4 无公交明细；步行与市内短途不要求班线明细）
+    expect(result.degradation?.placeholderCount).toBe(23);
     const byDimension = new Map<string, number>();
     for (const item of result.degradation?.items ?? []) {
       byDimension.set(item.dimension, (byDimension.get(item.dimension) ?? 0) + 1);
     }
     expect(byDimension.get('place_infos')).toBe(9);
     expect(byDimension.get('ratings')).toBe(10);
-    expect(byDimension.get('transit_details')).toBe(8);
-    expect(result.degradation?.message).toContain('27 处内容缺失');
+    expect(byDimension.get('transit_details')).toBe(4);
+    expect(result.degradation?.message).toContain('23 处内容缺失');
     // 缺维度仍可导入
     expect(result.payload?.trip).toBeDefined();
   });
 
   it('L2：交叉引用悬空（孤儿口碑）→ 预检问题 + 建议修复动作', () => {
-    const result = parseImport(exportContractPackage(loadMigratedTrip()));
+    const result = parseImport(exportContractPackage(loadReferenceTrip()));
 
     expect(result.level).toBe('L2');
     const orphans = result.issues.filter((issue) => issue.code === 'XREF_ORPHAN_RATING');
@@ -111,7 +111,7 @@ describe('E · 四级判定', () => {
   });
 
   it('L2：长途段（air / road）缺公交明细 → 从 L1 升级为 L2', () => {
-    const trip = withoutOrphanRatings(loadMigratedTrip());
+    const trip = withoutOrphanRatings(loadReferenceTrip());
     const clone = deepClone(trip);
     // 删掉第 1 天航班的公交明细（长途段）
     delete clone.transit_details['1|qc_air>yl_air'];
@@ -127,7 +127,7 @@ describe('E · 四级判定', () => {
   });
 
   it('L3：数据区 JSON 语法错误 → 拒绝 + 3 条下一步', () => {
-    const broken = exportContractPackage(loadMigratedTrip()).replace(
+    const broken = exportContractPackage(loadReferenceTrip()).replace(
       /"contract_version":\s*"[^"]+"/,
       '"contract_version": "2.0",,',
     );
@@ -151,7 +151,7 @@ describe('E · 四级判定', () => {
 });
 
 describe('E · 校验维度与问题模型', () => {
-  const trip = loadMigratedTrip();
+  const trip = loadReferenceTrip();
 
   it('结构完整性：必填字段缺失 → warn（L1）', () => {
     const broken = deepClone(trip);
@@ -214,7 +214,7 @@ describe('E · 校验维度与问题模型', () => {
 
 describe('E · 导入只覆盖行程域', () => {
   it('解析产物里没有账单域字段', () => {
-    const result = parseImport(exportContractPackage(loadMigratedTrip()));
+    const result = parseImport(exportContractPackage(loadReferenceTrip()));
     const payload = result.payload?.trip as unknown as Record<string, unknown>;
     expect(payload['expenses']).toBeUndefined();
     expect(payload['members']).toBeUndefined();

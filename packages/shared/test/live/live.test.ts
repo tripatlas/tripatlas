@@ -26,8 +26,8 @@ import type { TripData } from '../../src/types/index.js';
 /** 构造一份最小行程：一天、三餐、三段安排、两段交通、两个景点。 */
 function makeTrip(): TripData {
   return {
-    contract_version: '1.1',
-    renderer_version: '1.1',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title: '样例',
     subtitle: '一天',
     meta: {

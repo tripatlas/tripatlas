@@ -2,17 +2,15 @@
  * 导入预检分级测试（红线 3：L1 静默项不得刷屏）。
  * ---------------------------------------------------------------
  * 参考数据实测基线：
- * - 27 处内容缺失 = 9（无补充信息）+ 10（无口碑）+ 8（无公交明细）；
- * - **只有 2 条**孤儿口碑（`XREF_ORPHAN_RATING`）进 L2 预检；
- * - 其余 25 处一律 L1 静默占位，**不得刷屏**。
+ * - 2 条孤儿口碑（`XREF_ORPHAN_RATING`）进 L2 预检；
+ * - 4 条非步行/市内交通段缺公交明细（`CONTENT_TRANSIT_MISSING`）为 L1 静默项，**不得刷屏**。
  */
 
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { migrateLegacy } from '@tripatlas/shared/migrate';
 import { parseImport, type ImportIssue } from '@tripatlas/shared/parser';
 import { ImportPrecheckPanel, selectPrecheckIssues } from '../src/components/ImportPrecheckPanel';
-import rawLegacy from '../src/data/fixtures/reference-sample.json';
+import { buildReferenceTrip } from '../src/data/referenceTrip';
 
 
 
@@ -33,12 +31,7 @@ function makeIssue(overrides: Partial<ImportIssue>): ImportIssue {
 
 /** 参考数据的解析结果（迁移 → 通道解析）。 */
 function parseReference(): ReturnType<typeof parseImport> {
-  const trip = migrateLegacy(rawLegacy as never, {
-    travelers: 3,
-    title: '合成样例',
-    year: 2031,
-  });
-  return parseImport(JSON.stringify({ trip }));
+  return parseImport(JSON.stringify({ trip: buildReferenceTrip() }));
 }
 
 describe('导入预检分级', () => {
@@ -122,7 +115,7 @@ describe('参考数据实测基线', () => {
     expect(l2.map((issue) => issue.location.place_key).sort()).toEqual(['laohuai', 'wuming']);
   });
 
-  it('8 段无公交明细的交通段保持 L1 静默，不进预检面板', () => {
+  it('4 段无公交明细的交通段保持 L1 静默，不进预检面板', () => {
     const l2 = selectPrecheckIssues(result.issues);
     // 预检面板里不得出现任何一条公交明细缺失项
     expect(l2.some((issue) => issue.code === 'CONTENT_TRANSIT_MISSING')).toBe(false);
@@ -130,11 +123,11 @@ describe('参考数据实测基线', () => {
     const transitIssues = result.issues.filter(
       (issue) => issue.code === 'CONTENT_TRANSIT_MISSING',
     );
-    expect(transitIssues).toHaveLength(8);
+    expect(transitIssues).toHaveLength(4);
     expect(transitIssues.every((issue) => issue.severity === 'warn')).toBe(true);
-    // 全部是 walk / city（无 air / road），因此**一条都不升级 L2**
-    const modes = transitIssues.map((issue) => issue.location.path);
-    expect(modes).toHaveLength(8);
+    // 缺明细的均为 city 段（walk / within 不要求班线明细，无 air / road），因此**一条都不升级 L2**
+    const paths = transitIssues.map((issue) => issue.location.path);
+    expect(paths).toHaveLength(4);
   });
 
   it('渲染面板时条目数仍然恰好是 2（不刷屏）', () => {
@@ -149,7 +142,7 @@ describe('参考数据实测基线', () => {
     );
     expect(screen.getAllByTestId('precheck-item')).toHaveLength(2);
     expect(screen.getByTestId('precheck-count').textContent).toContain('2');
-    // 8 条 L1 静默项只体现为一行汇总
-    expect(screen.getByTestId('precheck-silent-note').textContent).toContain('8');
+    // 4 条 L1 静默项只体现为一行汇总
+    expect(screen.getByTestId('precheck-silent-note').textContent).toContain('4');
   });
 });

@@ -16,8 +16,8 @@ import { createStubServices } from './support/serviceStubs.js';
 afterEach(cleanup);
 
 const TRIP: TripData = {
-  contract_version: '1.0',
-  renderer_version: '1.1',
+  contract_version: '2.0',
+  renderer_version: '1.3',
   title: '大理三日',
   subtitle: '昆明出发 · 3 天',
   meta: { travelers: 2, origin: '昆明', destinations: ['大理'], date_from: '', date_to: '', days: 1, nights: 0 },

@@ -21,7 +21,7 @@ import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
 const ENTRY = path.join(process.cwd(), 'src', 'renderer', 'index.ts');
 
@@ -79,7 +79,7 @@ function boot(html: string): JSDOM {
 }
 
 describe('生产构建（压缩）后的运行时脚本', () => {
-  const trip = loadMigratedTrip();
+  const trip = loadReferenceTrip();
 
   it('脚本里仍是真实函数名（不随压缩改名）', () => {
     const { script } = splitRuntime(mod.renderTripHtml(trip, { layout: 'embedded' }));

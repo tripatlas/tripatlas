@@ -14,6 +14,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { COST_CATEGORIES } from '@tripatlas/shared/constants';
 
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCapability, type RbacDeps } from '../../middleware/rbac.js';
@@ -39,7 +40,7 @@ const createExpenseSchema = z
     occurred_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD'),
     phase_id: z.string().nullish(),
     phase_auto: z.boolean().optional(),
-    category: z.string().min(1).max(32),
+    category: z.enum(COST_CATEGORIES),
     payment_method: z.string().min(1).max(32),
     payer_id: z.string().min(1, '必须指定付款人'),
     amount: z.number().int('金额必须是整数分'),
@@ -66,7 +67,7 @@ const updateExpenseSchema = z
     occurred_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     phase_id: z.string().nullish(),
     phase_auto: z.boolean().optional(),
-    category: z.string().min(1).max(32).optional(),
+    category: z.enum(COST_CATEGORIES).optional(),
     payment_method: z.string().min(1).max(32).optional(),
     payer_id: z.string().min(1).optional(),
     amount: z.number().int().optional(),

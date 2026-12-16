@@ -4,7 +4,7 @@
  * 【两套枚举不可混用】
  * - `PLACE_TYPES` —— 地点类型（地点 Place），描述"这是个什么地方"；
  * - `SEGMENT_MODES` —— 交通方式（交通段 Segment），描述"这段怎么走"，同时决定地图线段配色。
- * 旧模板中 `P.t` 是地点类型、`S.t` 是交通方式，迁移时必须分别落到各自的枚举。
+ * 地点类型与交通方式是两套独立枚举，分别落在各自字段上。
  */
 
 import type {
@@ -183,18 +183,6 @@ export const isVerdict = makeGuard<Verdict>(VERDICTS);
 export const isBudgetCategory = makeGuard<BudgetCategory>(BUDGET_CATEGORIES);
 /** 费用类别合法性判定。 */
 export const isCostCategory = makeGuard<CostCategory>(COST_CATEGORIES);
-
-/**
- * 把任意值归一化为合法费用类别。
- *
- * 旧账单里的 `交通` 映射为 `当地交通`，旧预算的 `机票` 映射为 `城际交通`；
- * 其余未知值退化为 `其他`。
- */
-export function normalizeCostCategory(value: unknown): CostCategory {
-  if (value === '机票') return '城际交通';
-  if (value === '交通') return '当地交通';
-  return isCostCategory(value) ? value : '其他';
-}
 
 /**
  * 求"最近的合法枚举值"建议（AI 产出质量不可控时的容错与校验策略：枚举非法 → L2，给出最近的合法值建议）。

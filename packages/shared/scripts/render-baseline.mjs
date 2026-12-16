@@ -44,16 +44,11 @@ function sha256(text) {
 async function main() {
   const fixturePath = path.resolve(process.argv[2] ?? DEFAULT_FIXTURE);
 
-  const { migrateLegacyToTripData } = await import(
-    pathToFileURL(path.join(PKG_ROOT, 'dist', 'migrate', 'index.js')).href
-  );
   const { renderTripHtml } = await import(
     pathToFileURL(path.join(PKG_ROOT, 'dist', 'renderer', 'index.js')).href
   );
 
-  const legacy = JSON.parse(readFileSync(fixturePath, 'utf8'));
-  // 迁移参数必须**显式钉死**（travelers=3），否则年份会回落到墙上时钟导致跨端漂移。
-  const { data } = migrateLegacyToTripData(legacy, { travelers: 3 });
+  const data = JSON.parse(readFileSync(fixturePath, 'utf8'));
   const html = renderTripHtml(data);
 
   process.stdout.write(

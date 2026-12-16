@@ -79,11 +79,13 @@ export interface CostActualEntry {
   day_no?: number;
   /** 原始发生日期（YYYY-MM-DD，可缺省）。 */
   date?: string;
-  /** 账单类别（与预算共用 `CostCategory` 口径；旧值已归一）。 */
+  /** 账单创建时间（ISO 8601，可缺省；用于同日账单的记账先后排序）。 */
+  created_at?: string;
+  /** 账单类别（与预算共用 `CostCategory` 口径）。 */
   category: string;
   /** 金额（整数分）。 */
   amount: number;
-  /** 展示用备注（已去掉旧节点前缀）。 */
+  /** 展示用备注。 */
   note: string;
   /** 付款人显示名（可缺省）。 */
   paid_by?: string;
@@ -691,7 +693,10 @@ export function renderCostDetail(
     }
   }
 
-  /** 账单按 occurred_on 升序（同日保持原顺序）。 */
+  /**
+   * 账单按 occurred_on 升序；同一天再按创建时间升序（记账先后），
+   * 两者都相同的保持原顺序（没有创建时间的旧描述符也保持原顺序）。
+   */
   const sortEntries = (list: CostActualEntry[]): CostActualEntry[] =>
     list
       .map((entry, index) => ({ entry, index }))
@@ -699,6 +704,13 @@ export function renderCostDetail(
         const da = a.entry.date || '9999-12-31';
         const db = b.entry.date || '9999-12-31';
         if (da !== db) return da < db ? -1 : 1;
+        const ca = a.entry.created_at ?? '';
+        const cb = b.entry.created_at ?? '';
+        if (ca !== cb) {
+          if (ca === '') return 1;
+          if (cb === '') return -1;
+          return ca < cb ? -1 : 1;
+        }
         return a.index - b.index;
       })
       .map((item) => item.entry);

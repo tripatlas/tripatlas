@@ -16,8 +16,8 @@ import type { Phase, TripData } from '@tripatlas/shared';
 /** 三天行程 fixture（含地点 / 口碑 / 餐食 / 交通 / 住宿 / 预算 / 提醒）。 */
 function buildTrip(): Record<string, unknown> {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.0',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title: 'AI 取材行程',
     subtitle: '昆明 · 3 天 2 晚',
     meta: {
@@ -67,7 +67,7 @@ function buildTrip(): Record<string, unknown> {
       { id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '昆明—大理', duration: '1h10m', cost_text: '¥900/人' },
     ],
     transit_details: {},
-    budget_items: [{ day_no: 1, category: '城际交通', item: '往返', low: 12400, high: 18600 }],
+    budget_items: [{ id: 'b1', day_no: 1, category: '城际交通', item: '往返', low: 12400, high: 18600 }],
   };
 }
 

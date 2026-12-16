@@ -296,8 +296,8 @@ export async function createDraft(
   actor: DraftActor,
   input: DraftCreateInput,
 ): Promise<DraftCreated> {
-  // 1) 载荷口径与落版本完全一致：复用共享核心的净化与 CRS 归一化规则（草稿不升级契约）。
-  const prepared = prepareTripPayload(input.payload, { upgrade: false, derivePhases: false });
+  // 1) 载荷口径与落版本完全一致：复用共享核心的净化与 CRS 归一化规则。
+  const prepared = prepareTripPayload(input.payload, { derivePhases: false });
   if (prepared.unknownFields.length > 0) {
     throw AppError.validation(
       { unknown_fields: prepared.unknownFields },

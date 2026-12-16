@@ -5,7 +5,7 @@
  * 【幂等】 接受 `client_mutation_id`，重复提交返回首次结果。
  */
 import { prepareTripPayload } from '@tripatlas/core';
-import { CONTRACT_VERSION, RENDERER_VERSION, upgradeTripData } from '@tripatlas/shared';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared';
 import type { Phase, TripData } from '@tripatlas/shared';
 
 import type { Database } from '../../db/driver/types.js';
@@ -113,9 +113,7 @@ export async function getItinerary(deps: ItineraryServiceDeps, planId: string): 
   return {
     versions,
     active: activeRow ? toVersionSummary(activeRow) : null,
-    data: activeRow
-      ? upgradeTripData(parseJson<Record<string, unknown>>(activeRow.data_json, {}))
-      : null,
+    data: activeRow ? parseJson<Record<string, unknown>>(activeRow.data_json, {}) : null,
     phases: activeRow ? parseJson<Phase[]>(activeRow.phases_json, []) : [],
   };
 }
@@ -136,7 +134,7 @@ export async function getVersion(
   if (!row) throw AppError.notFound('行程版本不存在');
   return {
     ...toVersionSummary(row),
-    data: upgradeTripData(parseJson<Record<string, unknown>>(row.data_json, {})),
+    data: parseJson<Record<string, unknown>>(row.data_json, {}),
     phases: parseJson<Phase[]>(row.phases_json, []),
     import_report: parseJson<unknown>(row.import_report_json, null),
   };
@@ -163,10 +161,9 @@ export async function createVersion(
     client_mutation_id?: string;
   },
 ): Promise<ItineraryVersionView> {
-  // 共享核心入口规则：净化未知/记账域字段 → CRS 归一化 → 升级契约 → 推导阶段。
+  // 共享核心入口规则：净化未知/记账域字段 → CRS 归一化 → 推导阶段。
   const { payload, phases, ledgerFields, unknownFields: fatalFields } = prepareTripPayload(
     input.payload,
-    { upgrade: true },
   );
   if (fatalFields.length > 0) {
     throw AppError.validation(

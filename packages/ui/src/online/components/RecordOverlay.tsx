@@ -20,9 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
 import { money } from '../lib/format.js';
-import { normalizeCostCategory } from '@tripatlas/shared/constants';
 import type { LiveNode, LiveSlot } from '@tripatlas/shared/live';
-import { splitExpenseNote } from '@tripatlas/shared/live';
 import {
   EXPENSE_CATEGORIES,
   type LiveRecordInput,
@@ -389,6 +387,28 @@ export function RecordOverlay({
       if (old !== nextPanel) old.remove();
     }
     setPanelHost((prev) => (prev === nextPanel ? prev : nextPanel));
+
+    /* 5) 当天视角面板挂载点：跟随当天卡片（渲染器重画 #daylist 后要靠这里重挂） */
+    let nextDayPanel: HTMLElement | null = null;
+    if (dayOpen !== null && Number.isInteger(dayOpen)) {
+      const card = host.querySelector<HTMLElement>(`article.daycard[data-d="${dayOpen}"]`);
+      if (card) {
+        nextDayPanel = card.querySelector<HTMLElement>('[data-testid="record-day-panel"]');
+        if (!nextDayPanel) {
+          nextDayPanel = document.createElement('div');
+          nextDayPanel.className = 'ta-rec__panel';
+          nextDayPanel.setAttribute('data-testid', 'record-day-panel');
+          nextDayPanel.setAttribute('data-ta-overlay', 'panel');
+          nextDayPanel.setAttribute(INJECTED_ATTRIBUTE, 'rec');
+          // 挂在整天卡片末尾（不是 `.dayfoot` 这个 flex 行内部），桌面端才能在当天小计下方原地展开。
+          card.appendChild(nextDayPanel);
+        }
+      }
+    }
+    for (const old of host.querySelectorAll<HTMLElement>('[data-testid="record-day-panel"]')) {
+      if (old !== nextDayPanel) old.remove();
+    }
+    setDayPanelHost((prev) => (prev === nextDayPanel ? prev : nextDayPanel));
   }, [host, openKey]);
 
   useEffect(() => {
@@ -418,6 +438,7 @@ export function RecordOverlay({
       // 宿主 DOM 里的注入节点全部撤掉，不留「点不动的按钮」。
       for (const node of host.querySelectorAll(`[${INJECTED_ATTRIBUTE}="rec"]`)) node.remove();
       setPanelHost(null);
+      setDayPanelHost(null);
     };
   }, [host, decorate]);
 
@@ -694,7 +715,7 @@ export function RecordOverlay({
                     className="ta-rec__billcat"
                     data-testid="record-bill-category"
                     aria-label="账单分类"
-                    value={normalizeCostCategory(bill.category)}
+                    value={bill.category}
                     disabled={busy || !onUpdateBill}
                     onChange={(event) =>
                       void changeBillCategory(bill, event.target.value as ExpenseCategory)
@@ -707,7 +728,7 @@ export function RecordOverlay({
                     ))}
                   </select>
                   <span className="ta-rec__billnote">
-                    {splitExpenseNote(bill.note).text || '未填写备注'}
+                    {bill.note?.trim() || '未填写备注'}
                   </span>
                   <span className="ta-rec__billamt">
                     {money(typeof bill.amount === 'number' ? bill.amount : 0)}
@@ -740,28 +761,6 @@ export function RecordOverlay({
   useEffect(() => {
     dayPanelHost?.scrollIntoView?.({ block: 'nearest' });
   }, [dayPanelHost]);
-
-  useEffect(() => {
-    if (!host) return;
-    for (const old of host.querySelectorAll<HTMLElement>('[data-testid="record-day-panel"]')) old.remove();
-    if (dayOpen === null || !Number.isInteger(dayOpen)) {
-      setDayPanelHost(null);
-      return;
-    }
-    const card = host.querySelector<HTMLElement>(`article.daycard[data-d="${dayOpen}"]`);
-    if (!card) {
-      setDayPanelHost(null);
-      return;
-    }
-    // 挂在整天卡片末尾（不是 `.dayfoot` 这个 flex 行内部），桌面端才能在当天小计下方原地展开。
-    const el = document.createElement('div');
-    el.className = 'ta-rec__panel';
-    el.setAttribute('data-testid', 'record-day-panel');
-    el.setAttribute('data-ta-overlay', 'panel');
-    el.setAttribute(INJECTED_ATTRIBUTE, 'rec');
-    card.appendChild(el);
-    setDayPanelHost(el);
-  }, [host, dayOpen, openKey]);
 
   if (!host) return null;
 

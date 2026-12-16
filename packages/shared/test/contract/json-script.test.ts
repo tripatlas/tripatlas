@@ -51,7 +51,7 @@ describe('JSON-in-script 转义', () => {
 
   it('数据区：恶意载荷不会提前闭合脚本块，且提取后能解析回原值', () => {
     for (const payload of PAYLOADS) {
-      const block = buildDataRegionBlock({ trip: { notes: payload } }, { contract_version: '1.0' });
+      const block = buildDataRegionBlock({ trip: { notes: payload } }, { contract_version: '2.0' });
       // 整个块里只允许出现**一个** `</script>`（即我们自己写的闭合标签）
       const closings = block.toLowerCase().split('</script').length - 1;
       expect(closings, `载荷 ${payload} 造成了额外闭合`).toBe(1);

@@ -75,8 +75,8 @@ vi.mock('../src/services/http/drafts', () => ({
 /** 一份干净的小行程（能采纳档）。 */
 function cleanTrip(): TripData {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.1',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title: '大理三日',
     subtitle: '昆明出发 · 3 天',
     meta: {

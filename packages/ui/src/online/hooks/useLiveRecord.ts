@@ -8,9 +8,9 @@
  *
  * 【本文件负责】
  * 1. 维护设备本地 UI 态（定位 / 出行方式 / 跳过 / 其他说明），
- * 存储键为 `tripatlas.live.<planId>`，`notes` 字段归一化为 `others`；
- * 2. 把账单按 `[nodeKey]` 前缀归集到节点，按 `occurred_on` 归集到当天
- * （无前缀的手写账单只进当天合计，不塞给节点）；
+ * 存储键为 `tripatlas.live.<planId>`；
+ * 2. 把账单按 `Expense.node_key` 归集到节点，按 `occurred_on` 归集到当天
+ * （未绑定节点的手写账单只进当天合计，不塞给节点）；
  * 3. 写新账单（与「记账」Tab 同一份 `Expense`，`createExpense`），写后重新拉取。
  */
 
@@ -29,7 +29,6 @@ import {
   defaultLiveLocation,
   pickCurrentNodeKey,
   resolveExpenseAttribution,
-  splitExpenseNote,
   type LiveLocation,
   type LiveNode,
   type LiveSlot,
@@ -72,7 +71,7 @@ export function liveBoardStorageKey(planId: string): string {
   return `tripatlas.live.${planId}`;
 }
 
-/** 读取本地 UI 态（缺少 `others` 时读 `notes` 字段）。 */
+/** 读取本地 UI 态。 */
 export function readLiveBoardState(
   planId: string,
   storage: OnlineKeyValueStorage,
@@ -80,12 +79,12 @@ export function readLiveBoardState(
   try {
     const raw = storage.getItem(liveBoardStorageKey(planId));
     if (!raw) return { ...EMPTY_BOARD, modes: {}, skipped: {}, others: {} };
-    const parsed = JSON.parse(raw) as Partial<LiveBoardState> & { notes?: Record<string, string> };
+    const parsed = JSON.parse(raw) as Partial<LiveBoardState>;
     return {
       current: typeof parsed.current === 'string' ? parsed.current : null,
       modes: parsed.modes ?? {},
       skipped: parsed.skipped ?? {},
-      others: parsed.others ?? parsed.notes ?? {},
+      others: parsed.others ?? {},
       ...(parsed.location ? { location: parsed.location } : {}),
     };
   } catch {
@@ -122,10 +121,10 @@ export interface LiveBillIndex {
   byDay: Record<string, Expense[]>;
 }
 
-/** 旧账单的节点 key（优先 `node_key`，回退备注里的 `[key]` 前缀）。 */
+/** 账单绑定的节点 key（无绑定返回 null）。 */
 function expenseNodeKey(expense: Expense): string | null {
   if (typeof expense.node_key === 'string' && expense.node_key !== '') return expense.node_key;
-  return splitExpenseNote(expense.note).nodeKey ?? null;
+  return null;
 }
 
 /**
@@ -266,7 +265,7 @@ export interface LiveRecord {
   expenses: Expense[] | null;
   /** 重新拉取账单。 */
   reload: () => void;
-  /** 给某个节点记一笔（备注带 `[nodeKey]` 前缀）。 */
+  /** 给某个节点记一笔（写入 `Expense.node_key`）。 */
   record: (node: LiveNode, input: LiveRecordInput) => Promise<LiveRecordResult>;
   /** 给某一天记一笔（不绑定节点，只进当天合计）。 */
   recordDay: (dayNo: number, input: LiveRecordInput) => Promise<LiveRecordResult>;

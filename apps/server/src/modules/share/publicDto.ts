@@ -16,6 +16,7 @@
  * - 分享接口零账单字段-3 成员姓名扫描（`show_members=false` 时不得出现任何成员 display_name）；
  * - 分享接口零账单字段-4 票据路径扫描（不得出现 `/uploads/`、`/receipts/`）。
  */
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared';
 import type {
   BudgetItem,
   ItineraryDay,
@@ -238,6 +239,9 @@ function pickPlaces(value: unknown): Place[] {
     const picked: Place = { key: str(place['key']), name: str(place['name']), type: str(place['type'], 'spot') as Place['type'] };
     if (typeof place['lat'] === 'number') picked.lat = place['lat'];
     if (typeof place['lng'] === 'number') picked.lng = place['lng'];
+    if (place['crs'] === 'gcj02' || place['crs'] === 'wgs84' || place['crs'] === 'unknown') {
+      picked.crs = place['crs'];
+    }
     if (typeof place['address'] === 'string') picked.address = place['address'];
     if (typeof place['open_note'] === 'string') picked.open_note = place['open_note'];
     return picked;
@@ -339,6 +343,7 @@ function pickBudgetItems(value: unknown, includeNotes: boolean): BudgetItem[] {
   return arr(value).map((raw) => {
     const item = obj(raw);
     const picked: BudgetItem = {
+      id: str(item['id']),
       day_no: num(item['day_no'], 0),
       category: str(item['category'], '其他') as BudgetItem['category'],
       item: str(item['item']),
@@ -347,6 +352,7 @@ function pickBudgetItems(value: unknown, includeNotes: boolean): BudgetItem[] {
     };
     if (includeNotes && typeof item['note'] === 'string') picked.note = item['note'];
     if (typeof item['count_basis'] === 'string') picked.count_basis = item['count_basis'] as BudgetItem['count_basis'];
+    if (typeof item['node_key'] === 'string') picked.node_key = item['node_key'];
     return picked;
   });
 }
@@ -381,8 +387,8 @@ export function buildPublicPlanDTO(input: BuildPublicPlanDTOInput): PublicPlanDT
   const includeNotes = input.includeNotes;
 
   const itinerary: PublicPlanDTO['itinerary'] = {
-    contract_version: str(data['contract_version'], input.itinerary?.contractVersion ?? '1.0'),
-    renderer_version: str(data['renderer_version'], input.itinerary?.rendererVersion ?? '1.0'),
+    contract_version: str(data['contract_version'], input.itinerary?.contractVersion ?? CONTRACT_VERSION),
+    renderer_version: str(data['renderer_version'], input.itinerary?.rendererVersion ?? RENDERER_VERSION),
     title: str(data['title'], input.plan.name),
     subtitle: str(data['subtitle'], input.plan.subtitle ?? ''),
     meta: pickMeta(data['meta']),

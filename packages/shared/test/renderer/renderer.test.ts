@@ -12,9 +12,9 @@ import {
   buildRuntimeScript,
   buildRenderContext,
 } from '../../src/renderer/index.js';
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
-const trip = loadMigratedTrip();
+const trip = loadReferenceTrip();
 
 describe('G · 渲染确定性', () => {
   it('同一 TripData 渲染两次，字符串完全相同', () => {
@@ -28,7 +28,7 @@ describe('G · 渲染确定性', () => {
   });
 
   it('不同数据 → 不同产物（不是常量模板）', () => {
-    const other = loadMigratedTrip();
+    const other = loadReferenceTrip();
     other.title = '另一个标题';
     expect(renderTripHtml(other)).not.toBe(renderTripHtml(trip));
   });
@@ -119,6 +119,25 @@ describe('G · 三个 Tab 与骨架结构', () => {
     expect(onlyTrip).toContain('data-panel="trip"');
     // 三个 Tab 的标题也只出现被保留的那个
     expect(onlyTrip).not.toContain('>总览与提醒<');
+  });
+
+  it('编辑入口槽位在吸顶头部的日期筛选下方，不占行程面板正文；别的 Tab 隐藏且不显示任何筛选行', () => {
+    const headStart = html.indexOf('data-sk="sidehead"');
+    const panelStart = html.indexOf('data-sk="panel-trip"');
+    expect(headStart).toBeGreaterThan(-1);
+    expect(panelStart).toBeGreaterThan(headStart);
+    const sidehead = html.slice(headStart, panelStart);
+    expect(sidehead).toContain('id="trip-actions"');
+    expect(sidehead.indexOf('id="dayfrow"')).toBeLessThan(sidehead.indexOf('id="trip-actions"'));
+    expect(html.slice(panelStart)).not.toContain('id="trip-actions"');
+
+    const css = /<style id="trip-css">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
+    // 总览与提醒 Tab 只隐藏筛选行，绝不显示费用日期 / 类型行。
+    expect(css).not.toMatch(/#tab-stay:checked~\.sidehead #cost(?:day|type)frow/);
+    expect(css).toContain('#tab-cost:checked~.sidehead #costdayfrow');
+    expect(css).toContain('#tab-cost:checked~.sidehead #costtypefrow');
+    expect(css).toContain('#tab-stay:checked~.sidehead #trip-actions');
+    expect(css).toContain('#tab-cost:checked~.sidehead #trip-actions');
   });
 });
 

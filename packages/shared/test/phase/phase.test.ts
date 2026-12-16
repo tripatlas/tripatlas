@@ -17,9 +17,9 @@ import {
   findPhaseForDay,
 } from '../../src/phase/index.js';
 import type { Expense } from '../../src/types/index.js';
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
-const trip = loadMigratedTrip();
+const trip = loadReferenceTrip();
 const bases = deriveStayBases(trip);
 const phases = derivePhases(bases, trip.days);
 

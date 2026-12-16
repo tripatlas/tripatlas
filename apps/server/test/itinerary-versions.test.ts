@@ -13,8 +13,8 @@ import { createHarness, createPlan, registerUser, type Harness } from './helpers
 /** 最小可用的 TripData 载荷。 */
 function buildPayload(title: string): Record<string, unknown> {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.0',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title,
     subtitle: '',
     meta: {

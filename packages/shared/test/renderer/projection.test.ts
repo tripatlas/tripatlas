@@ -14,9 +14,9 @@ import {
   listEditableEids,
   parseEid,
 } from '../../src/renderer/index.js';
-import { deepClone, loadMigratedTrip } from '../helpers/fixture.js';
+import { deepClone, loadReferenceTrip } from '../helpers/fixture.js';
 
-const trip = loadMigratedTrip();
+const trip = loadReferenceTrip();
 /** 第 1 天数据（用于断言文本与原始值对齐）。 */
 const day1 = trip.days[0]!;
 /** 第 1 天午餐餐食文本。 */

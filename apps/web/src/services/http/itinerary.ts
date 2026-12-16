@@ -48,7 +48,7 @@ function num(value: unknown, fallback = 0): number {
 }
 
 /** 版本来源白名单。 */
-const VERSION_SOURCES: ReadonlySet<string> = new Set(['manual', 'import', 'legacy', 'ai', 'restore']);
+const VERSION_SOURCES: ReadonlySet<string> = new Set(['manual', 'import', 'ai', 'restore']);
 
 /** 导入级别白名单。 */
 const IMPORT_LEVELS: ReadonlySet<string> = new Set(['L0', 'L1', 'L2', 'L3']);

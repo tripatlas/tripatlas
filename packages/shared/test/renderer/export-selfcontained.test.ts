@@ -17,9 +17,9 @@ import {
   extractScriptContent,
   runScript,
 } from '../helpers/mini-dom.js';
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
-const trip = loadMigratedTrip();
+const trip = loadReferenceTrip();
 const exported = exportContractPackage(trip);
 
 describe('G2 · 导出 HTML 自包含（不依赖任何外部 JS）', () => {

@@ -2,13 +2,14 @@
  * QA 独立复核 · 导入页端到端 UI（任务 C 的 UI 层收口）。
  * ---------------------------------------------------------------
  * 走完整链路：导入页 → 粘贴 AI 产出的 HTML → 点「解析」
- * → 断言预检面板里**恰好 2 条**待确认，且 8 条 CONTENT_TRANSIT_MISSING
+ * → 断言预检面板里**恰好 2 条**待确认，且 4 条 CONTENT_TRANSIT_MISSING
  * **一条都不刷屏**。
  *
  * 【数据层】服务端直读；解析全程在浏览器端完成，本用例只验证「识别 + 预检面板」，
  * 用 `fakeServer` 置为离线让数据请求快速失败即可（不触达采纳）。
  */
 
+import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it, vi, beforeAll, afterEach } from 'vitest';
 
 /** 渲染完整页面 + 真实 fetch 桩，CI 满负载下放宽到 30s（模块级，仅本文件）。 */
@@ -17,32 +18,12 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { parseImport } from '@tripatlas/shared/parser';
-import { migrateLegacy } from '@tripatlas/shared/migrate';
 import { renderTripHtml } from '@tripatlas/shared/renderer';
-import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import { SessionProvider } from '../../src/hooks/useSession';
 import { ImportPage } from '../../src/pages/ImportPage';
 import { fakeServer } from '../support/fakeServer';
 
-/* ── 参考 fixture（路径不写死） ── */
-
-const fixtureModules = import.meta.glob('../../src/data/fixtures/*.json', { eager: true });
-const fixturePaths = Object.keys(fixtureModules).sort();
-if (fixturePaths.length !== 1) {
-  throw new Error(`src/data/fixtures/ 下应恰好 1 个参考样例，实际 ${fixturePaths.length} 个`);
-}
-const fixtureModule = fixtureModules[fixturePaths[0] as string] as
-  | { default?: unknown }
-  | undefined;
-const legacy = (fixtureModule && 'default' in fixtureModule
-  ? fixtureModule.default
-  : fixtureModule) as LegacyBundle;
-
-const trip = migrateLegacy(legacy, {
-  travelers: 3,
-  title: '合成样例',
-  year: 2031,
-});
+const trip = buildReferenceTrip();
 const aiHtml = renderTripHtml(trip);
 
 /** 数据请求快速失败即可（本用例只验证识别 + 预检面板，不触达采纳）。 */
@@ -57,7 +38,7 @@ afterEach(() => {
 });
 
 describe('QA · 导入页端到端：L1 静默不刷屏', () => {
-  it('解析参考行程后，预检面板恰好 2 条待确认，8 条 CONTENT_TRANSIT_MISSING 全部静默', async () => {
+  it('解析参考行程后，预检面板恰好 2 条待确认，4 条 CONTENT_TRANSIT_MISSING 全部静默', async () => {
     render(
       <MemoryRouter initialEntries={['/plans/plan_qa_import/import']}>
         <SessionProvider>
@@ -102,17 +83,17 @@ describe('QA · 导入页端到端：L1 静默不刷屏', () => {
     expect(panelText).toContain('无名渡口');
     expect(panelText).toContain('老槐树');
 
-    // 8 条 CONTENT_TRANSIT_MISSING 一条都不进面板
+    // 4 条 CONTENT_TRANSIT_MISSING 一条都不进面板
     const allIssues = parseImport(aiHtml).issues;
     const transitIssues = allIssues.filter((i) => i.code === 'CONTENT_TRANSIT_MISSING');
-    expect(transitIssues).toHaveLength(8);
+    expect(transitIssues).toHaveLength(4);
     for (const issue of transitIssues) {
       expect(panelText).not.toContain(issue.location.path);
       expect(panelText).not.toContain('CONTENT_TRANSIT_MISSING');
     }
     // 但只给一行静默汇总
     expect(screen.getByTestId('precheck-silent-note').textContent ?? '').toContain(
-      '8 处内容缺失',
+      '4 处内容缺失',
     );
 
     // 面板外也不出现任何 transit 缺失明细

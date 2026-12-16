@@ -67,7 +67,7 @@ function buildTrip(title = 'AI 合成行程'): Record<string, unknown> {
       '1|p1>p2': { line: 'MU1234', first_last: '08:00-09:10', ticket_channel: '航司官网' },
     },
     budget_items: [
-      { day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000, count_basis: 'per_person' },
+      { id: 'b1', day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000, count_basis: 'per_person' },
     ],
   };
 }

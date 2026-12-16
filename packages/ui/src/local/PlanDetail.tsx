@@ -41,7 +41,6 @@ function sourceLabel(source: string): string {
   switch (source) {
     case 'manual': return '手动';
     case 'import': return '导入';
-    case 'legacy': return '旧版';
     case 'ai': return 'AI';
     case 'restore': return '恢复';
     default: return source;

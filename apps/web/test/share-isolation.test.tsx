@@ -51,8 +51,8 @@ function fixedDto(overrides: {
         : {}),
     },
     itinerary: {
-      contract_version: '1.0',
-      renderer_version: '1.0',
+      contract_version: '2.0',
+      renderer_version: '1.3',
       title: '合成样例',
       subtitle: '杭州出发 · 2 天 1 晚',
       meta: {
@@ -82,14 +82,14 @@ function fixedDto(overrides: {
       includes_budget: withBudget,
       show_members: showMembers,
       include_notes: includeNotes,
-      renderer_version: '1.0',
-      contract_version: '1.0',
+      renderer_version: '1.3',
+      contract_version: '2.0',
       read_only: true,
     },
   };
   if (withBudget) {
     base.budget_items = [
-      { day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520 },
+      { id: 'b1', day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520, node_key: 'd1-spot-csx' },
     ];
   }
   return base;

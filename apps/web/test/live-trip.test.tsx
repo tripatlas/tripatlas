@@ -1,5 +1,5 @@
 /**
- * 「记一笔」整合进行程子 Tab 后：三级小计、旧本地键兼容、expense:create 权限、真实记账落库。
+ * 「记一笔」整合进行程子 Tab 后：三级小计、本地 UI 态、expense:create 权限、真实记账落库。
  * ---------------------------------------------------------------
  * 真实挂载 `TripSurface`（渲染器同源 DOM）+ `RecordOverlay`，点真实按钮与芯片；
  * 仓储用内存桩（与记账 Tab 共用同一份 `Expense` 结构）。
@@ -71,7 +71,13 @@ vi.mock('../src/services/http/onlineApi', () => ({
 }));
 
 /** 一条最小账单（分）。 */
-function makeExpense(id: string, amount: number, note: string, occurredOn: string): Expense {
+function makeExpense(
+  id: string,
+  amount: number,
+  note: string,
+  occurredOn: string,
+  extra: Partial<Expense> = {},
+): Expense {
   return {
     id,
     occurred_on: occurredOn,
@@ -86,6 +92,7 @@ function makeExpense(id: string, amount: number, note: string, occurredOn: strin
     participants: ['m1', 'm2'],
     shares: { m1: amount / 2, m2: amount / 2 },
     note,
+    ...extra,
   } as Expense;
 }
 
@@ -164,13 +171,13 @@ beforeEach(() => {
   spotNode = nodes.find((node) => node.kind === 'spot')!;
 });
 
-describe('记一笔 · 三级小计与旧本地键兼容', () => {
-  it('节点按 [nodeKey] 前缀归集，当天按 occurred_on 归集（手写账单只进当天）', async () => {
+describe('记一笔 · 三级小计', () => {
+  it('节点按 expense.node_key 归集，当天按 occurred_on 归集（未绑定节点的账单只进当天）', async () => {
     const day1 = trip.days.find((day) => day.day_no === 1)!;
     store.expenses = [
-      makeExpense('e1', 5000, `[${morningKey}] D1 上午 打车`, day1.date!),
-      makeExpense('e2', 2000, '手写午饭（无节点前缀）', day1.date!),
-      makeExpense('e3', 1000, `[${morningKey}] D1 上午 水`, day1.date!),
+      makeExpense('e1', 5000, 'D1 上午 打车', day1.date!, { node_key: morningKey }),
+      makeExpense('e2', 2000, '手写午饭（未绑定节点）', day1.date!),
+      makeExpense('e3', 1000, 'D1 上午 水', day1.date!, { node_key: morningKey }),
     ];
     const { container } = render(<Harness trip={trip} />);
 
@@ -193,7 +200,7 @@ describe('记一笔 · 三级小计与旧本地键兼容', () => {
     expect(daySum?.textContent).toContain('¥80');
   });
 
-  it('只给旧键 tripatlas.live.<planId>（含 notes）→ 跳过 / 出行方式 / 其他说明仍在', async () => {
+  it('本地 UI 态存于 tripatlas.live.<planId>：跳过 / 出行方式 / 其他说明刷新后仍在', async () => {
     const segmentKey = segmentNode.key;
     const spotKey = spotNode.key;
     localStorage.setItem(
@@ -202,7 +209,7 @@ describe('记一笔 · 三级小计与旧本地键兼容', () => {
         current: segmentKey,
         modes: { [segmentKey]: '其他' },
         skipped: { [spotKey]: true },
-        notes: { [segmentKey]: '朋友来接' },
+        others: { [segmentKey]: '朋友来接' },
       }),
     );
 
@@ -221,7 +228,7 @@ describe('记一笔 · 三级小计与旧本地键兼容', () => {
     const otherInput = container.querySelector<HTMLInputElement>('[data-testid="record-other"]')!;
     expect(otherInput.value).toBe('朋友来接');
 
-    // 切换出行方式后立刻持久化到同一个旧键（不是第二套存储）。
+    // 切换出行方式后立刻持久化到同一个本地键。
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="record-mode-打车"]')!);
     const saved = JSON.parse(localStorage.getItem('tripatlas.live.plan-1') ?? '{}') as {
       modes?: Record<string, string>;
@@ -251,7 +258,7 @@ describe('记一笔 · 三级小计与旧本地键兼容', () => {
 
   it('无 expense:create 权限：不注入「记一笔」按钮，但仍显示节点 / 当天小计', async () => {
     const day1 = trip.days.find((day) => day.day_no === 1)!;
-    store.expenses = [makeExpense('e1', 5000, `[${morningKey}] D1`, day1.date!)];
+    store.expenses = [makeExpense('e1', 5000, 'D1', day1.date!, { node_key: morningKey })];
     const { container } = render(<Harness trip={trip} canRecord={false} />);
     await waitFor(() => {
       expect(container.querySelector(`[data-live-node="${morningKey}"] [data-testid="record-spend"]`)?.textContent).toContain('¥50');
@@ -394,7 +401,9 @@ describe('记一笔 · 真实点击记账', () => {
     trip = {
       ...trip,
       budget_items: trip.budget_items.map((item) =>
-        item.id === ticketItem.id ? { ...item, node_key: day2Spot.key } : item,
+        item.id === ticketItem.id || item.id === foodItem.id
+          ? { ...item, node_key: day2Spot.key }
+          : item,
       ),
     };
     const { container } = render(<Harness trip={trip} />);
@@ -445,12 +454,12 @@ describe('记一笔 · 真实点击记账', () => {
       expect(container.querySelectorAll('[data-testid="record-bill"]').length).toBe(1),
     );
 
-    // 已记账单改为餐饮：没有绑定到该景点的餐饮预算项 → 不关联预算，并从景点节点移走
+    // 已记账单改为没有绑定预算项的「购物」：不关联预算，并从景点节点移走
     fireEvent.change(container.querySelector<HTMLSelectElement>('[data-testid="record-bill-category"]')!, {
-      target: { value: '餐饮' },
+      target: { value: '购物' },
     });
     await waitFor(() => expect(repo.updateExpense).toHaveBeenCalled());
-    expect(store.expenses[0]).toMatchObject({ category: '餐饮', budget_item_id: null });
+    expect(store.expenses[0]).toMatchObject({ category: '购物', budget_item_id: null });
     await waitFor(() =>
       expect(container.querySelectorAll('[data-testid="record-bill"]').length).toBe(0),
     );
@@ -471,5 +480,77 @@ describe('记一笔 · 真实点击记账', () => {
     );
     await waitFor(() => expect(store.expenses.length).toBe(0));
     expect(repo.deleteExpense).toHaveBeenCalled();
+  });
+
+  it('当天面板有多笔账单时删除一笔，账单刷新重画后弹窗保持展开并显示剩余账单', async () => {
+    const day1 = trip.days.find((day) => day.day_no === 1)!;
+    store.expenses = [
+      makeExpense('e1', 1000, '第一笔', day1.date!),
+      makeExpense('e2', 2000, '第二笔', day1.date!),
+    ];
+    const { container } = render(<Harness trip={trip} />);
+    fireEvent.click(
+      await waitFor(() => {
+        const hit = container.querySelector<HTMLButtonElement>(
+          '[data-d="1"] [data-testid="record-day-button"]',
+        );
+        expect(hit).not.toBeNull();
+        return hit!;
+      }),
+    );
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="record-day-panel"] [data-testid="record-bill"]').length).toBe(2);
+    });
+    fireEvent.click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="record-day-panel"] [data-testid="record-bill-delete"]',
+      )!,
+    );
+    await waitFor(() => expect(store.expenses.length).toBe(1));
+    await waitFor(() => {
+      const panel = container.querySelector('[data-testid="record-day-panel"]');
+      expect(panel).not.toBeNull();
+      expect(panel!.querySelectorAll('[data-testid="record-bill"]').length).toBe(1);
+    });
+  });
+
+  it('节点面板有多笔账单时删除一笔，账单刷新重画后弹窗保持展开并显示剩余账单', async () => {
+    const day1 = trip.days.find((day) => day.day_no === 1)!;
+    store.expenses = [
+      {
+        ...makeExpense('e1', 1000, '第一笔', day1.date!),
+        category: '门票',
+        node_key: spotNode.key,
+      },
+      {
+        ...makeExpense('e2', 2000, '第二笔', day1.date!),
+        category: '门票',
+        node_key: spotNode.key,
+      },
+    ];
+    const { container } = render(<Harness trip={trip} />);
+    fireEvent.click(
+      await waitFor(() => {
+        const hit = container.querySelector<HTMLButtonElement>(
+          `[data-live-node="${spotNode.key}"] [data-testid="record-button"]`,
+        );
+        expect(hit).not.toBeNull();
+        return hit!;
+      }),
+    );
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="record-panel"] [data-testid="record-bill"]').length).toBe(2);
+    });
+    fireEvent.click(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="record-panel"] [data-testid="record-bill-delete"]',
+      )!,
+    );
+    await waitFor(() => expect(store.expenses.length).toBe(1));
+    await waitFor(() => {
+      const panel = container.querySelector('[data-testid="record-panel"]');
+      expect(panel).not.toBeNull();
+      expect(panel!.querySelectorAll('[data-testid="record-bill"]').length).toBe(1);
+    });
   });
 });

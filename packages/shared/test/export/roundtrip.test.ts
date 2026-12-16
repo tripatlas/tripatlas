@@ -8,9 +8,9 @@ import { describe, expect, it } from 'vitest';
 
 import { exportContractPackage } from '../../src/export/index.js';
 import { parseImport } from '../../src/parser/index.js';
-import { deepClone, loadMigratedTrip } from '../helpers/fixture.js';
+import { deepClone, loadReferenceTrip } from '../helpers/fixture.js';
 
-const trip = loadMigratedTrip();
+const trip = loadReferenceTrip();
 
 describe('F · 往返无损', () => {
   const firstExport = exportContractPackage(trip);

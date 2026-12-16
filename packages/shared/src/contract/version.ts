@@ -1,7 +1,7 @@
 /**
  * 契约版本（顶层结构 TripData、模板元数据 TemplateMeta）。
  *
- * - `contract_version`：**数据契约**版本。破坏性变更 → +1，并提供迁移器。
+ * - `contract_version`：**数据契约**版本。破坏性变更 → +1。
  * - `renderer_version`：**渲染器**版本。骨架变更 → +1，需要保证旧数据仍可渲染。
  * 两者**独立演进**，模板文件同时声明二者（「模板」的角色定义 L1/L2 分层）。
  *
@@ -22,5 +22,3 @@ export const CONTRACT_VERSION = '2.0';
 /** 当前渲染器版本。 */
 export const RENDERER_VERSION = '1.3';
 
-/** 本包能够直接解析的契约版本（旧版本经 `upgradeTripData` 升级后使用）。 */
-export const SUPPORTED_CONTRACT_VERSIONS: readonly string[] = [CONTRACT_VERSION, '1.0'];

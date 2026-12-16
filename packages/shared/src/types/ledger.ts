@@ -83,6 +83,8 @@ export interface Expense {
   id: string;
   /** 发生日期（YYYY-MM-DD）。 */
   occurred_on: string;
+  /** 创建时间（ISO 8601；服务端只读字段，本地旧数据可缺省）。 */
+  created_at?: string;
   /** 阶段归属（可手动覆盖推导值）。 */
   phase_id?: string;
   /** 是否为自动推导（手动覆盖后为 false）。 */
@@ -121,7 +123,7 @@ export interface Expense {
   related_expense_id?: string;
   /** 关联的预算项 id（`BudgetItem.id`，行程当前版本内解析；找不到时按未关联处理；null = 明确不关联）。 */
   budget_item_id?: string | null;
-  /** 关联的行程节点 key（节点级「记一笔」写入，取代在备注里塞 `[nodeKey]` 前缀）。 */
+  /** 关联的行程节点 key（节点级「记一笔」写入当前节点 key）。 */
   node_key?: string | null;
 }
 

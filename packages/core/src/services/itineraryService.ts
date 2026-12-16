@@ -86,9 +86,7 @@ export function createItineraryService(deps: {
     existing?: WorkspaceStore,
   ): Promise<ItineraryVersionDetail> {
     assertTripShape(tripInput);
-    const prepared = prepareTripPayload(tripInput as unknown as Record<string, unknown>, {
-      upgrade: false,
-    });
+    const prepared = prepareTripPayload(tripInput as unknown as Record<string, unknown>);
     if (prepared.unknownFields.length > 0) {
       throw new AppError('VALIDATION', `行程数据包含无法识别的字段：${prepared.unknownFields.join('、')}`);
     }

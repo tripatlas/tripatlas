@@ -2,9 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { migrateLegacyToTripData, type LegacyBundle } from '@tripatlas/shared/migrate';
 import type { TripData } from '@tripatlas/shared/types';
-import legacyFixture from '../../shared/src/__fixtures__/reference-sample.json';
+import referenceFixture from '../../shared/src/__fixtures__/reference-sample.json';
 import {
   OnlineApiError,
   OnlineServicesProvider,
@@ -17,7 +16,7 @@ import { createStubServices } from './support/serviceStubs.js';
 afterEach(cleanup);
 
 function makeTrip(): TripData {
-  return migrateLegacyToTripData(legacyFixture as unknown as LegacyBundle, { travelers: 3 }).data;
+  return structuredClone(referenceFixture) as unknown as TripData;
 }
 
 function makeDto(trip: TripData, showMap = true): OnlinePublicPlanDTO {

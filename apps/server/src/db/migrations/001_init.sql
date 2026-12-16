@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS itinerary_versions (
   fingerprint        TEXT NOT NULL,
   contract_version   TEXT NOT NULL,
   renderer_version   TEXT NOT NULL,
-  source             TEXT NOT NULL, -- import | manual | legacy
+  source             TEXT NOT NULL, -- import | manual | ai | restore
   import_level       TEXT, -- L0 | L1 | L2
   import_report_json TEXT,
   is_active          INTEGER NOT NULL DEFAULT 0,

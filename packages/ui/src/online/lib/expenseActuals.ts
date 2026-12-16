@@ -12,8 +12,6 @@
  *
  * 【金额单位】账单是「分」，全程保持整数分；展示交给渲染器的 `formatCents`。
  */
-import { normalizeCostCategory } from '@tripatlas/shared/constants';
-import { splitExpenseNote } from '@tripatlas/shared/live';
 import type { CostActualEntry, CostActuals } from '@tripatlas/shared/renderer';
 import type { Expense } from '@tripatlas/shared/types';
 
@@ -38,25 +36,25 @@ function amountCents(expense: Expense): number {
 
 /** 账单 → 逐笔描述符（不含 day_no，日期对齐交给 `buildCostActualsForTrip`）。 */
 function toEntry(expense: Expense, memberName?: (id: string) => string | undefined): CostActualEntry {
-  const split = splitExpenseNote(expense.note);
   const nodeKey =
-    typeof expense.node_key === 'string' && expense.node_key !== ''
-      ? expense.node_key
-      : split.nodeKey;
+    typeof expense.node_key === 'string' && expense.node_key !== '' ? expense.node_key : undefined;
   const date = typeof expense.occurred_on === 'string' && expense.occurred_on !== ''
     ? expense.occurred_on
     : undefined;
+  const createdAt =
+    typeof expense.created_at === 'string' && expense.created_at !== '' ? expense.created_at : undefined;
   const budgetItemId =
     typeof expense.budget_item_id === 'string' && expense.budget_item_id !== ''
       ? expense.budget_item_id
       : undefined;
   const payerName = memberName ? memberName(expense.payer_id) : undefined;
   const entry: CostActualEntry = {
-    category: normalizeCostCategory(expense.category),
+    category: expense.category,
     amount: amountCents(expense),
-    note: split.text,
+    note: expense.note?.trim() ?? '',
   };
   if (date) entry.date = date;
+  if (createdAt) entry.created_at = createdAt;
   if (payerName) entry.paid_by = payerName;
   if (budgetItemId) entry.budget_item_id = budgetItemId;
   if (nodeKey) entry.node_key = nodeKey;

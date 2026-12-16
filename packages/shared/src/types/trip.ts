@@ -65,9 +65,9 @@ export type RouteNodeKind = 'origin' | 'city' | 'home';
  * lat/lng 均为 GCJ-02；**仅用于地图落点与顺序参考，不参与任何金额计算**。
  */
 export interface Place {
-  /** 稳定标识，行程内唯一（旧模板 `P` 的 key）。 */
+  /** 稳定标识，行程内唯一。 */
   key: string;
-  /** 地点名称（旧模板 `P.n`）。 */
+  /** 地点名称。 */
   name: string;
   /** 纬度，[-90, 90]，GCJ-02。 */
   lat?: number;
@@ -84,7 +84,7 @@ export interface Place {
    * 否则导出基线会变。
    */
   crs?: 'gcj02' | 'wgs84' | 'unknown';
-  /** 地点类型（旧模板 `P.t`）。 */
+  /** 地点类型。 */
   type: PlaceType;
   /** 文字地址（分享页与列表用）。 */
   address?: string;
@@ -94,11 +94,11 @@ export interface Place {
 
 /** 地点补充信息（地点补充 PlaceInfo）。 */
 export interface PlaceInfo {
-  /** 描述（旧模板 `INFO.d`）。 */
+  /** 描述。 */
   desc?: string;
-  /** 吃什么（旧模板 `INFO.f`）。 */
+  /** 吃什么。 */
   food?: string;
-  /** 攻略链接（旧模板 `INFO.u`）。 */
+  /** 攻略链接。 */
   guide_url?: string;
   /** 票价/预约说明。 */
   ticket_note?: string;
@@ -109,27 +109,25 @@ export interface PlaceInfo {
 /**
  * 口碑与取舍（PlaceRating）。
  *
- * 【扩展说明】`name` 是**可选**扩展字段（旧格式 `RATE.n`）：
- * 当口碑条目尚未挂到地点字典上（孤儿口碑）时，预检面板要显示"地点名 + 评分"
- * 而不是只有 key（两条必须写死的差异化校验规则 规则一 / 验收清单的「孤儿口碑的三个处理选项」条目），且默认动作
- * `create_placeholder_place` 需要用这个名字补建占位地点。
+ * `name` 用于口碑条目尚未挂到地点字典上（孤儿口碑）时显示"地点名 + 评分"，
+ * 默认修复动作 `create_placeholder_place` 用这个名字补建占位地点。
  */
 export interface PlaceRating {
   /** 关联地点 key。 */
   place_key: string;
-  /** 口碑条目自带的地点名（旧格式 `RATE.n`）；孤儿口碑时用于展示与补建地点。 */
+  /** 口碑条目自带的地点名；孤儿口碑时用于展示与补建地点。 */
   name?: string;
-  /** 评分区间（旧模板 `RATE.s`，形如 "4.5–5.0"）。 */
+  /** 评分区间（形如 "4.5–5.0"）。 */
   score?: string;
-  /** 平台与点评量（旧模板 `RATE.p`）。 */
+  /** 平台与点评量。 */
   platform?: string;
-  /** 门票（旧模板 `RATE.f`）。 */
+  /** 门票。 */
   ticket?: string;
-  /** 建议时长（旧模板 `RATE.t`）。 */
+  /** 建议时长。 */
   duration?: string;
-  /** 取舍判断（旧模板 `RATE.g`），三值枚举。 */
+  /** 取舍判断，三值枚举。 */
   verdict?: Verdict;
-  /** 口碑关键词与依据（旧模板 `RATE.d`）。 */
+  /** 口碑关键词与依据。 */
   evidence?: string;
   /** 风险标记（如"信息有出入，需现场确认"）。 */
   risk_flag?: string;
@@ -159,15 +157,15 @@ export interface Segment {
   from_key: string;
   /** 终点地点 key。 */
   to_key: string;
-  /** 路段名（旧模板 `S.m`）。 */
+  /** 路段名。 */
   name: string;
-  /** 怎么坐（旧模板 `S.v`）。 */
+  /** 怎么坐。 */
   how?: string;
-  /** 耗时（旧模板 `S.dur`）。 */
+  /** 耗时。 */
   duration?: string;
-  /** 费用原文表述（旧模板 `S.cost`，如 "¥900–1760/人"）。 */
+  /** 费用原文表述（如 "¥900–1760/人"）。 */
   cost_text?: string;
-  /** 特别提醒（旧模板 `S.cny`）。 */
+  /** 特别提醒。 */
   alert?: string;
 }
 
@@ -175,11 +173,11 @@ export interface Segment {
 export interface TransitDetail {
   /** 关联交通段，形如 `{day_no}|{from_key}>{to_key}`。 */
   ref: string;
-  /** 线路/班次（旧模板 `TRANSIT.ln`）。 */
+  /** 线路/班次。 */
   line?: string;
-  /** 首末班时间（旧模板 `TRANSIT.tm`）。 */
+  /** 首末班时间。 */
   first_last?: string;
-  /** 购票渠道（旧模板 `TRANSIT.tk`）。 */
+  /** 购票渠道。 */
   ticket_channel?: string;
 }
 
@@ -192,11 +190,8 @@ export interface TransitDetail {
  * - 汇总阶段**绝不**再乘一次人数；「×人数」只在录入时发生一次（见 `@tripatlas/shared/money`）。
  */
 export interface BudgetItem {
-  /**
-   * 行程内唯一标识（如 `b1`），账单 `budget_item_id` 按它关联。
-   * 新契约要求必填；旧数据由 `upgradeTripData` 按顺序补齐。
-   */
-  id?: string;
+  /** 行程内唯一标识（如 `b1`），账单 `budget_item_id` 按它关联。 */
+  id: string;
   /** 归属日（1 起）。 */
   day_no: number;
   /** 类别。 */
@@ -207,7 +202,7 @@ export interface BudgetItem {
   low: number;
   /** 舒适价（≥ low），单位：元。 */
   high: number;
-  /** 情况说明（旧模板 `COST.note`）。 */
+  /** 情况说明。 */
   note?: string;
   /** 口径标记，默认按"住宿 = per_group，其余 = per_person"推断。 */
   count_basis?: CountBasis;
@@ -333,7 +328,7 @@ export interface ItineraryDay {
  * 这是**唯一真源**的行程侧载体；导出 HTML / App 内渲染都以本结构为输入。
  */
 export interface TripData {
-  /** 数据契约版本，用于迁移。 */
+  /** 数据契约版本。 */
   contract_version: string;
   /** 期望的渲染器版本。 */
   renderer_version: string;

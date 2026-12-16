@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { renderTripHtml } from '../../src/renderer/index.js';
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
 const BANNED = [
   'key',
@@ -32,7 +32,7 @@ function mapSection(html: string): string {
 
 describe('导出地图文案去技术化', () => {
   it('有坐标：头部是「地图 · N 个地点」，不再出现底图 / 瓦片 / 坐标系 / 密钥说明', () => {
-    const html = renderTripHtml(loadMigratedTrip());
+    const html = renderTripHtml(loadReferenceTrip());
     const section = mapSection(html);
     expect(section).toContain('地图 ·');
     expect(section).toContain('个地点');
@@ -48,7 +48,7 @@ describe('导出地图文案去技术化', () => {
   });
 
   it('无坐标兜底文案统一为「这条行程还没有可显示的地点。」', () => {
-    const trip = structuredClone(loadMigratedTrip());
+    const trip = structuredClone(loadReferenceTrip());
     for (const place of trip.places) {
       delete place.lat;
       delete place.lng;

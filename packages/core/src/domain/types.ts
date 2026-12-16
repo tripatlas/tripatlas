@@ -10,7 +10,7 @@ import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/shared/ai';
 export type { Expense, ExpenseCategory, MemberRole, Phase, TripData };
 export type { AiProtocol, PlatformPromptPlan };
 
-export type ItineraryVersionSource = 'manual' | 'import' | 'legacy' | 'ai' | 'restore';
+export type ItineraryVersionSource = 'manual' | 'import' | 'ai' | 'restore';
 export type ItineraryImportLevel = 'L0' | 'L1' | 'L2' | 'L3';
 
 export interface PlanForm {

@@ -4,7 +4,6 @@
  * 这里只放与存储、框架无关的输入净化、金额换算与分摊校验，
  * 不抛 HTTP 错误；调用方按 `ExpenseRuleError.code` 映射到各自的错误模型。
  */
-import { normalizeCostCategory } from '../constants/enums.js';
 import {
   splitByAmount,
   splitByRatio,
@@ -62,8 +61,7 @@ export function sanitizeExpensePatch(patch: Record<string, unknown>): Record<str
     const value = patch[key];
     if (value !== undefined) {
       if (typeof value !== 'string' || value.length === 0) ruleFail(key, '必须是字符串');
-      // 旧客户端的「交通」等历史类别归一为统一费用类别。
-      clean[key] = key === 'category' ? normalizeCostCategory(value) : value;
+      clean[key] = value;
     }
   }
   const splitMode = patch['split_mode'];

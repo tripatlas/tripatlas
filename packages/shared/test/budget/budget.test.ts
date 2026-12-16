@@ -7,10 +7,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { summarizeBudget, summarizeBudgetByCategory } from '../../src/budget/index.js';
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
 describe('A · 预算基线（38 条真实预算项）', () => {
-  const trip = loadMigratedTrip();
+  const trip = loadReferenceTrip();
   const summary = summarizeBudget(trip.budget_items, trip.meta.travelers);
 
   it('预算项共 38 条', () => {

@@ -11,6 +11,7 @@
  * 于是 `2^53` 这类已经**静默丢精度**的整数会被放行。
  */
 
+import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -20,32 +21,16 @@ import { describe, expect, it, vi } from 'vitest';
  */
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
-import { migrateLegacy } from '@tripatlas/shared/migrate';
 import { summarizeBudget } from '@tripatlas/shared/budget';
 import { assertIntegerAmount, perPerson } from '@tripatlas/shared/money';
 import { settle, splitEqual, personalStats } from '@tripatlas/shared/split';
 import { validateTripData } from '@tripatlas/shared/parser';
-import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import type { Expense, Member } from '@tripatlas/shared/types';
 import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../../src/data/session';
 import { fakeServer } from '../support/fakeServer';
 
-/* ── 参考样例（路径不写死） ── */
-
-const fixtureModules = import.meta.glob('../../src/data/fixtures/*.json', { eager: true });
-const fixturePaths = Object.keys(fixtureModules).sort();
-if (fixturePaths.length !== 1) {
- throw new Error(`src/data/fixtures/ 下应恰好 1 个参考样例，实际 ${fixturePaths.length} 个`);
-}
-const fixtureModule = fixtureModules[fixturePaths[0] as string] as
- | { default?: unknown }
- | undefined;
-const legacy = (fixtureModule && 'default' in fixtureModule
- ? fixtureModule.default
- : fixtureModule) as LegacyBundle;
-
-const trip = migrateLegacy(legacy, { travelers: 3, title: '合成样例' });
+const trip = buildReferenceTrip();
 const PLAN_ID = 'plan_edge';
 const NOW = '2027-01-01T00:00:00.000Z';
 
@@ -142,8 +127,8 @@ describe('QA · 边界 · 0 人', () => {
  version_no: 1,
  source: 'import',
  fingerprint: 'fp1',
- contract_version: '1.0',
- renderer_version: '1.0',
+ contract_version: '2.0',
+ renderer_version: '1.3',
  is_active: true,
  created_at: NOW,
  data: broken as unknown as Record<string, unknown>,

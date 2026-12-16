@@ -57,7 +57,7 @@ export function applyAutoFixes(
 
     switch (action) {
       case 'create_placeholder_place': {
-        // 补建占位地点：名字优先取口碑自带的地点名（旧格式 RATE.n），否则退回 key
+        // 补建占位地点：名字优先取口碑自带的地点名，否则退回 key
         const key = issue.location.place_key;
         if (!key) break;
         if (!places.some((place) => place.key === key)) {

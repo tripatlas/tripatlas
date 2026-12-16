@@ -17,15 +17,10 @@
  * | 文本含「早餐/午餐/晚餐」 | meals[] | high |
  * | 含「晚/住宿/民宿/酒店」且含数字 | stays[] | medium |
  * | 含「提醒/注意/建议/风险/订票」 | reminders[] | low |
- * | `const XXX = {…}` / `var XXX = […]` | 旧格式 8 对象 → 完整 TripData | high |
- *
- * 优先：能识别出旧格式对象时，直接走迁移器得到**高质量**结构化结果。
- */
+ * */
 
 import type { TripData } from '../types/index.js';
 import { CONTRACT_VERSION, RENDERER_VERSION } from '../contract/version.js';
-import { migrateLegacyToTripData, type LegacyBundle } from '../migrate/legacy.js';
-import { extractTopLevelLiterals, type LiteralValue } from './literal.js';
 import type { ImportIssue } from './types.js';
 
 /** 启发式解析结果。 */
@@ -59,34 +54,6 @@ export function detectSegmentMode(text: string): 'air' | 'road' | 'city' | 'walk
   if (/园内|观光车|园|景区内/.test(text)) return 'within';
   if (/步行|走路/.test(text)) return 'walk';
   return 'city';
-}
-
-/** 判断一个字面量对象是否像旧格式的 `P`（地点字典）。 */
-function looksLikeLegacyPlaces(value: LiteralValue): value is Record<string, { n?: string }> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 0) return false;
-  return entries.every(([, item]) => Boolean(item) && typeof item === 'object' && 'n' in (item as object));
-}
-
-/**
- * 判断抽取到的字面量集合是否构成旧格式数据包。
- */
-export function detectLegacyBundle(literals: Record<string, LiteralValue>): LegacyBundle | null {
-  const has = (name: string): boolean => Object.prototype.hasOwnProperty.call(literals, name);
-  if (!has('P') || !has('DAYINFO')) return null;
-  if (!looksLikeLegacyPlaces(literals['P'] as LiteralValue)) return null;
-  const unknown = literals as unknown as Record<string, unknown>;
-  return {
-    P: unknown['P'] as LegacyBundle['P'],
-    INFO: (unknown['INFO'] ?? {}) as LegacyBundle['INFO'],
-    RATE: (unknown['RATE'] ?? {}) as LegacyBundle['RATE'],
-    MEALS: (unknown['MEALS'] ?? {}) as LegacyBundle['MEALS'],
-    DAYINFO: unknown['DAYINFO'] as LegacyBundle['DAYINFO'],
-    S: (unknown['S'] ?? []) as LegacyBundle['S'],
-    TRANSIT: (unknown['TRANSIT'] ?? {}) as LegacyBundle['TRANSIT'],
-    COST: (unknown['COST'] ?? []) as LegacyBundle['COST'],
-  };
 }
 
 /** 从文本中提取标题。 */
@@ -130,26 +97,7 @@ export function parseFreeHtml(html: string): HeuristicResult {
   const warnings: string[] = [];
   const issues: ImportIssue[] = [];
 
-  // ① 优先尝试识别旧格式 8 对象
-  const literals = extractTopLevelLiterals(html);
-  const legacy = detectLegacyBundle(literals);
-  if (legacy) {
-    const migrated = migrateLegacyToTripData(legacy);
-    warnings.push('识别到旧格式对象（P / INFO / RATE / MEALS / DAYINFO / S / TRANSIT / COST），已按迁移规则还原');
-    for (const issue of migrated.issues) {
-      issues.push({
-        code: issue.code,
-        severity: 'warn',
-        category: 'enum',
-        message: issue.message,
-        location: { path: `/${issue.location}`, label: issue.location },
-        impact: '迁移过程中已按兜底值处理',
-      });
-    }
-    return { trip: migrated.data, confidence: 'high', warnings, issues };
-  }
-
-  // ② 通用启发式
+  // 通用启发式
   const title = extractTitle(html);
   const subtitle = extractSubtitle(html);
   const coordinates = extractCoordinates(html);
@@ -200,6 +148,7 @@ export function parseFreeHtml(html: string): HeuristicResult {
     const low = Math.round(Number(priceMatch[1]));
     const high = priceMatch[2] ? Math.round(Number(priceMatch[2])) : low;
     budgetItems.push({
+      id: `b${budgetItems.length + 1}`,
       day_no: 1,
       category: '门票',
       item: `${priceMatch[0]}（启发式识别）`,

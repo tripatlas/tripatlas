@@ -98,7 +98,7 @@ export interface PlanSummary {
 }
 
 /** 行程版本来源。 */
-export type ItineraryVersionSource = 'manual' | 'import' | 'legacy' | 'ai' | 'restore';
+export type ItineraryVersionSource = 'manual' | 'import' | 'ai' | 'restore';
 
 /** 导入判定级别。 */
 export type ItineraryImportLevel = 'L0' | 'L1' | 'L2' | 'L3';

@@ -15,10 +15,10 @@ import {
   renderTripHtml,
   type CostActuals,
 } from '../../src/renderer/index.js';
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
 const ctx = buildRenderContext();
-const baseTrip = loadMigratedTrip();
+const baseTrip = loadReferenceTrip();
 const day1 = baseTrip.days[0]!;
 const day2 = baseTrip.days[1]!;
 const day1Food = baseTrip.budget_items.find(
@@ -221,6 +221,31 @@ describe('费用面板 · 账单并入预算明细', () => {
     const html = renderCostDetail(ctx, baseTrip, { day_no: day1.day_no }, actuals);
     expect(html.indexOf('先记')).toBeLessThan(html.indexOf('后记'));
     expect(html.indexOf('其他先记')).toBeLessThan(html.indexOf('其他后记'));
+  });
+
+  it('同一天账单按创建时间升序（接口倒序返回时当天其他记账也按记账先后排列）', () => {
+    const actuals = makeActuals({
+      entries: [
+        {
+          day_no: day1.day_no,
+          date: '2027-05-01',
+          created_at: '2027-05-01T08:00:02.000Z',
+          category: '其他',
+          amount: 200,
+          note: '当天后记',
+        },
+        {
+          day_no: day1.day_no,
+          date: '2027-05-01',
+          created_at: '2027-05-01T08:00:01.000Z',
+          category: '其他',
+          amount: 100,
+          note: '当天先记',
+        },
+      ],
+    });
+    const html = renderCostDetail(ctx, baseTrip, { day_no: day1.day_no }, actuals);
+    expect(html.indexOf('当天先记')).toBeLessThan(html.indexOf('当天后记'));
   });
 
   it('隐藏未记账开关：带 actuals 才出现；打开后隐藏无账单预算行，全隐藏时给出空态', () => {

@@ -403,21 +403,13 @@ function appendSegmentChanges(
   }
 }
 
-/** 预算项匹配键：优先稳定 `id`，旧数据无 id 时退回「类别|项目名|天」+ 序号。 */
+/** 预算项按稳定 `id` 匹配。 */
 function budgetEntries(data: Record<string, unknown>): Map<string, BudgetItem> {
   const map = new Map<string, BudgetItem>();
-  const seen = new Map<string, number>();
   for (const raw of asArray(data['budget_items'])) {
     const item = raw as BudgetItem;
     const id = asString(item.id);
-    if (id !== '') {
-      map.set(`id:${id}`, item);
-      continue;
-    }
-    const base = `${asString(item.category)}|${asString(item.item)}|${asNumber(item.day_no)}`;
-    const index = (seen.get(base) ?? 0) + 1;
-    seen.set(base, index);
-    map.set(index === 1 ? base : `${base}#${index}`, item);
+    if (id !== '') map.set(`id:${id}`, item);
   }
   return map;
 }

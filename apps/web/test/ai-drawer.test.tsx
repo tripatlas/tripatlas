@@ -289,8 +289,8 @@ describe('外部 AI 接入', () => {
   it('默认展示精简任务包开关；下载的任务包含完整数据并跳过预算', async () => {
     const trip = buildEditTrip();
     trip.budget_items = [
-      { day_no: 1, category: '门票', item: '洱海骑行', low: 50, high: 80 },
-      { day_no: 2, category: '餐饮', item: '烤鱼', low: 80, high: 120 },
+      { id: 'b1', day_no: 1, category: '门票', item: '洱海骑行', low: 50, high: 80, node_key: `d1-spot-${trip.places[0]?.key ?? 'p1'}` },
+      { id: 'b2', day_no: 2, category: '餐饮', item: '烤鱼', low: 80, high: 120, node_key: 'd2-meal-dinner' },
     ];
     render(
       <MemoryRouter initialEntries={['/']}>

@@ -29,8 +29,8 @@ const V2_ONLY_TEXT = 'D1 换成了抚仙湖环湖';
 /** 行程载荷工厂（可换标题 / 换第 1 天文案，用于区分版本）。 */
 function tripPayload(options: { dayTitle: string; title?: string }): Record<string, unknown> {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.0',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title: options.title ?? '滇西七日',
     subtitle: '昆明 → 腾冲',
     meta: {
@@ -63,7 +63,7 @@ function tripPayload(options: { dayTitle: string; title?: string }): Record<stri
     meals: {},
     segments: [],
     transit_details: {},
-    budget_items: [{ day_no: 1, category: '住宿', item: '客栈', low: 400, high: 900 }],
+    budget_items: [{ id: 'b1', day_no: 1, category: '住宿', item: '客栈', low: 400, high: 900 }],
   };
 }
 

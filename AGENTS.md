@@ -24,7 +24,7 @@
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
 - `@tripatlas/shared` 通过 `dist` 暴露子路径（如 `@tripatlas/shared/budget`、`@tripatlas/shared/expenses`），`@tripatlas/core` 也通过 `dist` 导出供服务端运行期引用。拉取代码后或改动 `shared`/`core` 后先执行 `npm run build --workspace=@tripatlas/shared` 与 `npm run build --workspace=@tripatlas/core`，再做类型检查或构建其他包。
-- 纯规则优先放在 `packages/shared`，由本地核心与服务端共同复用；两个端不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`（`机票` 归一为 `城际交通`，`交通` 归一为 `当地交通`），预算项与账单的关联及有效归属统一由 `@tripatlas/shared/live` 的 `resolveExpenseAttribution()` 计算；本地旧行程读取时通过 `upgradeTripData` 升级预算项与分类。
+- 纯规则优先放在 `packages/shared`，由本地核心与服务端共同复用；两个端不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/shared/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验，不保留旧格式迁移、升级或类别重写兼容。
 - 同步 `tripatlas-platform` 新提交时，按 `packages/shared` → `packages/core`/`packages/local-data` → `packages/ui` → `apps/web` 薄包装的顺序合并；已迁入共享 UI 的页面改动只落到共享页面，已抽入共享包的规则同步服务端与本地核心，不新增分叉副本。
 - UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件。共享在线页面只使用 `OnlineServices`、`AuthPort` 与会话上下文，不直接 import `apps/web` 的数据层或 API 模块。
 - 本地模式能力由 `createCapabilityProfile('local')` 声明，页面根据能力决定入口；禁止在页面里判断是否处于 Capacitor 环境来隐藏按钮。

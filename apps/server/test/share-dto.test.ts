@@ -25,8 +25,8 @@ const BUDGET_NOTE = '含双早与接送机';
 
 /** 行程载荷（只含行程域字段）。 */
 const TRIP_PAYLOAD = {
-  contract_version: '1.0',
-  renderer_version: '1.0',
+  contract_version: '2.0',
+  renderer_version: '1.3',
   title: '云南七日游',
   subtitle: '昆明 → 西双版纳 → 腾冲',
   meta: {
@@ -60,7 +60,7 @@ const TRIP_PAYLOAD = {
   meals: {},
   segments: [],
   transit_details: {},
-  budget_items: [{ day_no: 1, category: '住宿', item: '酒店', low: 500, high: 1200, note: BUDGET_NOTE }],
+  budget_items: [{ id: 'b1', day_no: 1, category: '住宿', item: '酒店', low: 500, high: 1200, note: BUDGET_NOTE }],
 };
 
 /** 递归扫描：收集所有键名与所有字符串值。 */

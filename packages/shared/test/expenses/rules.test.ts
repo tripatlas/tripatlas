@@ -27,7 +27,7 @@ describe('expenses rules', () => {
     expect(isValidExpenseDate('not-a-date')).toBe(false);
   });
 
-  it('净化更新补丁：只保留白名单字段并归一旧分类', () => {
+  it('净化更新补丁：只保留白名单字段并原样保留分类', () => {
     expect(
       sanitizeExpensePatch({
         category: '交通',
@@ -40,7 +40,7 @@ describe('expenses rules', () => {
         unknown_field: 'drop',
       }),
     ).toEqual({
-      category: '当地交通',
+      category: '交通',
       payment_method: 'cash',
       split_mode: 'by_ratio',
       amount: 1200,

@@ -9,8 +9,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { TripData } from '../../src/types/index.js';
-import type { LegacyBundle } from '../../src/migrate/legacy.js';
-import { migrateLegacyToTripData } from '../../src/migrate/index.js';
 import { exportContractPackage } from '../../src/export/index.js';
 import {
   classifyInbox,
@@ -25,8 +23,7 @@ const FIXTURE = path.join(HERE, '..', '..', 'src', '__fixtures__', 'reference-sa
 
 /** 参考样例行程（真实数据：含 2 条孤儿口碑 → 解析级别 L2 → 要确认）。 */
 function referenceTrip(): TripData {
-  const legacy = JSON.parse(readFileSync(FIXTURE, 'utf8')) as LegacyBundle;
-  return migrateLegacyToTripData(legacy, { travelers: 3 }).data;
+  return JSON.parse(readFileSync(FIXTURE, 'utf8')) as TripData;
 }
 
 /**

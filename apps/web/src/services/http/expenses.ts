@@ -13,7 +13,7 @@
 
 import { downloadBlob, request, uploadMultipart } from './client';
 import type { Expense } from '@tripatlas/ui/online';
-import { normalizeCostCategory } from '@tripatlas/shared/constants';
+import { COST_CATEGORIES } from '@tripatlas/shared/constants';
 import type {
   ExpenseCategory,
   PaymentMethod,
@@ -128,9 +128,11 @@ const SPLIT_MODES: ReadonlySet<string> = new Set(['equal', 'by_amount', 'by_rati
 /** 口径标记白名单。 */
 const UNIT_BASES: ReadonlySet<string> = new Set(['per_person', 'per_group', 'per_item']);
 
-/** 收窄费用类别（旧值「交通」归一为「当地交通」，未知值退化为「其他」）。 */
+/** 收窄费用类别（合法类别直接取用，未知值退化为「其他」）。 */
 function toCategory(value: unknown): ExpenseCategory {
-  return normalizeCostCategory(value);
+  return typeof value === 'string' && (COST_CATEGORIES as readonly string[]).includes(value)
+    ? (value as ExpenseCategory)
+    : '其他';
 }
 
 /** 收窄支付方式（未知值退化为「未指定」）。 */
@@ -176,6 +178,7 @@ export function fromExpenseWire(view: ExpenseView): Expense {
   if (typeof view.unit_price === 'number') expense.unit_price = view.unit_price;
   if (typeof view.quantity === 'number') expense.quantity = view.quantity;
   if (typeof view.note === 'string') expense.note = view.note;
+  if (typeof view.created_at === 'string') expense.created_at = view.created_at;
   if (Array.isArray(view.receipts)) expense.receipts = view.receipts;
   if (typeof view.related_expense_id === 'string') expense.related_expense_id = view.related_expense_id;
   if (typeof view.budget_item_id === 'string') expense.budget_item_id = view.budget_item_id;

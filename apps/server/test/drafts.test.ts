@@ -18,8 +18,8 @@ import { createHarness, createPlan, registerUser, type Harness } from './helpers
 /** 最小可用的 TripData 载荷（两天 + 一段航班 + 一条预算）。 */
 function buildTrip(): Record<string, unknown> {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.0',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title: '草稿行程',
     subtitle: '杭州·2 天',
     meta: {
@@ -54,7 +54,7 @@ function buildTrip(): Record<string, unknown> {
     meals: {},
     segments: [{ id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '航班' }],
     transit_details: {},
-    budget_items: [{ day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000 }],
+    budget_items: [{ id: 'b1', day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000 }],
   };
 }
 

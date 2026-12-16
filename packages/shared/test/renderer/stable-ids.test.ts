@@ -17,14 +17,11 @@
  * JSDOM（先经由 zlib shim）并把必要全局对象挂到 globalThis。
  */
 import '../helpers/zlib-zstd-shim.js';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { JSDOM } from 'jsdom';
 
 import { describe, expect, it } from 'vitest';
 
 import { computeSkeletonFingerprint } from '../../src/contract/fingerprint.js';
-import { migrateLegacyToTripData } from '../../src/migrate/index.js';
 import {
   annotateEditableAnchors,
   buildRenderContext,
@@ -32,6 +29,7 @@ import {
   renderDayCards,
   renderTripFragment,
 } from '../../src/renderer/index.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -42,12 +40,7 @@ globals['Element'] = dom.window.Element;
 globals['Node'] = dom.window.Node;
 globals['MutationObserver'] = dom.window.MutationObserver;
 
-// 手动 JSDOM 下用 cwd 定位 fixture（与 vitest 的 jsdom 环境无关）。
-const FIXTURE_PATH = path.resolve(process.cwd(), 'src/__fixtures__/reference-sample.json');
-const trip = migrateLegacyToTripData(
-  JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')),
-  { travelers: 3 },
-).data;
+const trip = loadReferenceTrip();
 const ctx = buildRenderContext();
 
 /** 七类锚点的键。 */

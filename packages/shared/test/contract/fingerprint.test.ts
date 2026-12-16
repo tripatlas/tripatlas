@@ -14,9 +14,9 @@ import {
 } from '../../src/contract/index.js';
 import { exportContractPackage } from '../../src/export/index.js';
 import { renderTripHtml } from '../../src/renderer/index.js';
-import { loadMigratedTrip } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
-const trip = loadMigratedTrip();
+const trip = loadReferenceTrip();
 const html = renderTripHtml(trip);
 
 describe('D · 版本双轨（contract_version / renderer_version 独立演进）', () => {
@@ -52,7 +52,7 @@ describe('D · 指纹确定性', () => {
 
   it('同一份数据的多次渲染产物指纹一致（模板与导出同指纹）', () => {
     const a = computeSkeletonFingerprint(renderTripHtml(trip));
-    const b = computeSkeletonFingerprint(renderTripHtml(loadMigratedTrip()));
+    const b = computeSkeletonFingerprint(renderTripHtml(loadReferenceTrip()));
     expect(a).toBe(b);
   });
 
@@ -94,7 +94,7 @@ describe('D · 改动骨架特征后结果不同', () => {
  */
 describe('D · 指纹只覆盖骨架，不含数据', () => {
   it('改行程数据（标题 / 地点名 / 预算金额）→ 指纹不变', () => {
-    const changed = loadMigratedTrip();
+    const changed = loadReferenceTrip();
     changed.title = '完全不同的标题';
     changed.places[0]!.name = '完全不同的地点名';
     changed.budget_items[0]!.low = 99999;
@@ -107,7 +107,7 @@ describe('D · 指纹只覆盖骨架，不含数据', () => {
   });
 
   it('增删行程日（数据变化）→ 指纹不变', () => {
-    const changed = loadMigratedTrip();
+    const changed = loadReferenceTrip();
     changed.days.pop();
     expect(computeSkeletonFingerprint(renderTripHtml(changed))).toBe(
       computeSkeletonFingerprint(html),

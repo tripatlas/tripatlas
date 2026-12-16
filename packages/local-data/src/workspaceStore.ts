@@ -22,9 +22,6 @@ import type {
   RestoreResult,
   WorkspaceStore,
 } from '@tripatlas/core';
-import { normalizeCostCategory } from '@tripatlas/shared/constants';
-import { upgradeTripData } from '@tripatlas/shared/migrate';
-
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
 import { LOCAL_MIGRATIONS, LOCAL_TABLES, LOCAL_TABLE_COLUMNS } from './localSchema.js';
 
@@ -67,10 +64,7 @@ function parseJson<T>(value: unknown, fallback: T): T {
 }
 
 function parseTrip(value: unknown): TripData {
-  const trip = parseJson<TripData>(value, {} as TripData);
-  return Object.keys(trip).length > 0
-    ? upgradeTripData(trip as unknown as Record<string, unknown>) as unknown as TripData
-    : trip;
+  return parseJson<TripData>(value, {} as TripData);
 }
 
 function mapPlan(row: Row): Plan {
@@ -157,7 +151,7 @@ function mapExpense(row: Row): ExpenseRecord {
     planId: text(row, 'plan_id'),
     occurred_on: text(row, 'occurred_on'),
     phase_auto: bool(row, 'phase_auto'),
-    category: normalizeCostCategory(text(row, 'category')) as ExpenseRecord['category'],
+    category: text(row, 'category') as ExpenseRecord['category'],
     payment_method: text(row, 'payment_method') as ExpenseRecord['payment_method'],
     payer_id: text(row, 'payer_id'),
     amount: num(row, 'amount'),

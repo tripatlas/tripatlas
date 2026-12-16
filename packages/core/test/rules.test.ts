@@ -58,7 +58,7 @@ describe('共享核心行程入口规则', () => {
         expenses: [{ id: 'exp-1' }],
         unknown_field: true,
       },
-      { upgrade: false, derivePhases: false },
+      { derivePhases: false },
     );
 
     expect(result.ledgerFields).toEqual(['expenses']);
@@ -68,7 +68,7 @@ describe('共享核心行程入口规则', () => {
     expect(result.payload['unknown_field']).toBe(true);
   });
 
-  it('按需升级契约：补预算项 id 并归一旧分类「机票」', () => {
+  it('不再改写历史分类或补写预算项 id', () => {
     const result = prepareTripPayload(
       {
         title: '样例',
@@ -76,11 +76,11 @@ describe('共享核心行程入口规则', () => {
         places: [],
         budget_items: [{ category: '机票', item: '往返机票', amount: 1200 }],
       },
-      { upgrade: true, derivePhases: false },
+      { derivePhases: false },
     );
     const items = result.payload['budget_items'] as Array<{ id?: string; category?: string }>;
-    expect(items[0]?.id).toBeTruthy();
-    expect(items[0]?.category).toBe('城际交通');
+    expect(items[0]?.id).toBeUndefined();
+    expect(items[0]?.category).toBe('机票');
   });
 });
 

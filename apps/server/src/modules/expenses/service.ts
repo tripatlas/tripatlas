@@ -17,7 +17,7 @@ import {
   isValidExpenseDate,
   sanitizeExpensePatch as sanitizeExpensePatchRule,
 } from '@tripatlas/shared/expenses';
-import { normalizeCostCategory, settle, type Share } from '@tripatlas/shared';
+import { settle, type Share } from '@tripatlas/shared';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -197,13 +197,12 @@ export async function createExpense(
   if (!isValidExpenseDate(input.occurred_on)) {
     throw AppError.validation({ fields: { occurred_on: '日期格式应为 YYYY-MM-DD' } }, '日期格式不正确');
   }
-  const normalizedCategory = normalizeCostCategory(input.category);
   const normalizedCurrency = (input.currency ?? 'CNY').toUpperCase();
   runCore(() =>
     validateExpenseBaseFields({
       occurred_on: input.occurred_on,
       amount: input.amount,
-      category: normalizedCategory,
+      category: input.category,
       payment_method: input.payment_method,
       unit_basis: input.unit_basis,
       split_mode: input.split_mode,
@@ -232,7 +231,7 @@ export async function createExpense(
       occurredOn: input.occurred_on,
       phaseId: input.phase_id ?? null,
       phaseAuto: input.phase_auto ?? true,
-      category: normalizedCategory,
+      category: input.category,
       paymentMethod: input.payment_method,
       payerId: input.payer_id,
       amount: input.amount,

@@ -145,10 +145,10 @@ describe('local workspace app', () => {
     await reopened.close();
   });
 
-  it('normalizes legacy local trip budgets and expenses from 机票 to 城际交通 on read', async () => {
+  it('不自动迁移旧行程数据，并拒绝旧分类输入', async () => {
     const { app, store, driver } = await setup();
     const plan = await app.plans.create({
-      title: '旧数据迁移', origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', travelers: 1, preferences: {},
+      title: '旧数据', origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', travelers: 1, preferences: {},
     });
     const version = await app.itinerary.saveVersion(plan.id, {
       trip: {
@@ -168,18 +168,14 @@ describe('local workspace app', () => {
       version.id,
     ]);
     const loaded = await store.itinerary.findById(plan.id, version.id);
-    expect(loaded?.data.budget_items?.[0]?.category).toBe('城际交通');
-    expect(loaded?.data.budget_items?.[0]?.id).toBeTruthy();
+    expect(loaded?.data.budget_items?.[0]?.category).toBe('机票');
+    expect(loaded?.data.budget_items?.[0]?.id).toBeUndefined();
 
     const owner = (await app.members.list(plan.id))[0]!;
-    const created = await app.expenses.create(plan.id, {
+    await expect(app.expenses.create(plan.id, {
       occurred_on: '2026-05-01', category: '机票' as never, payment_method: '微信', payer_id: owner.id,
       amount: 10000, unit_basis: 'per_group', split_mode: 'equal', participants: [owner.id],
-    });
-    expect(created.category).toBe('城际交通');
-    await driver.execute('UPDATE expenses SET category = ? WHERE id = ?', ['机票', created.id]);
-    const loadedExpense = await store.expenses.findById(plan.id, created.id);
-    expect(loadedExpense?.category).toBe('城际交通');
+    })).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
   it('exports standalone HTML, backs up and restores the whole workspace', async () => {
@@ -344,15 +340,15 @@ describe('local workspace app', () => {
     expect(await app.plans.list(true)).toHaveLength(1);
 
     // 旧版（无 files 字段且无附件）备份仍可恢复，并清理当前附件文件
-    const legacy = structuredClone(parsed) as {
+    const withoutFiles = structuredClone(parsed) as {
       files?: Record<string, string>;
       tables: Record<string, unknown>;
     };
-    delete legacy.files;
-    legacy.tables['attachments'] = [];
-    legacy.tables['plans'] = [];
-    const legacyRestored = await app.data.restoreBackup(JSON.stringify(legacy));
-    expect(legacyRestored.attachments).toBe(0);
+    delete withoutFiles.files;
+    withoutFiles.tables['attachments'] = [];
+    withoutFiles.tables['plans'] = [];
+    const restoredWithoutFiles = await app.data.restoreBackup(JSON.stringify(withoutFiles));
+    expect(restoredWithoutFiles.attachments).toBe(0);
     expect(await files.listIds()).toEqual([]);
 
     // 恢复附件备份后再删除单个附件

@@ -5,8 +5,8 @@ import type { TripData } from '../../src/types/index.js';
 
 function buildTrip(): TripData {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.2',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title: '云岭两日',
     subtitle: '杭州 · 2 天',
     meta: {
@@ -55,8 +55,8 @@ function buildTrip(): TripData {
     ],
     transit_details: {},
     budget_items: [
-      { day_no: 1, category: '住宿', item: '客栈', low: 300, high: 500 },
-      { day_no: 2, category: '餐饮', item: '餐费', low: 100, high: 150 },
+      { id: 'b1', day_no: 1, category: '住宿', item: '客栈', low: 300, high: 500 },
+      { id: 'b2', day_no: 2, category: '餐饮', item: '餐费', low: 100, high: 150 },
     ],
   };
 }
@@ -92,7 +92,7 @@ describe('diffTrips 行程差异引擎', () => {
   it('预算逐项与合计给出金额区间', () => {
     const after = buildTrip();
     after.budget_items[0]!.high = 650;
-    after.budget_items.push({ day_no: 2, category: '门票', item: '景区票', low: 80, high: 120 });
+    after.budget_items.push({ id: 'b3', day_no: 2, category: '门票', item: '景区票', low: 80, high: 120 });
 
     const diff = diffTrips(buildTrip(), after);
     const budget = diff.sections.find((section) => section.key === 'budget')!;

@@ -217,8 +217,8 @@ describe('接口契约（服务端接口清单）', () => {
   describe('行程域 ', () => {
     it('创建版本（幂等键）→ 201；重复提交返回同一版本', async () => {
       const payload = {
-        contract_version: '1.0',
-        renderer_version: '1.0',
+        contract_version: '2.0',
+        renderer_version: '1.3',
         title: '测试行程',
         subtitle: '副标题',
         meta: {
@@ -261,8 +261,8 @@ describe('接口契约（服务端接口清单）', () => {
 
     it('导入载荷里的记账域字段被剥离并记录 UNKNOWN_FIELD_IGNORED', async () => {
       const payload = {
-        contract_version: '1.0',
-        renderer_version: '1.0',
+        contract_version: '2.0',
+        renderer_version: '1.3',
         title: '混入账单的行程',
         subtitle: '',
         meta: {
@@ -318,8 +318,8 @@ describe('接口契约（服务端接口清单）', () => {
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
           payload: {
-            contract_version: '1.0',
-            renderer_version: '1.0',
+            contract_version: '2.0',
+            renderer_version: '1.3',
             title: '生命周期',
             subtitle: '',
             meta: {
@@ -494,7 +494,7 @@ describe('接口契约（服务端接口清单）', () => {
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
           occurred_on: '2027-02-02',
-          category: '交通',
+          category: '当地交通',
           payment_method: '现金',
           payer_id: ownerMemberId,
           amount: 5000,
@@ -514,14 +514,29 @@ describe('接口契约（服务端接口清单）', () => {
       }
     });
 
-    it('账单关联字段：budget_item_id / node_key 可写入并回读，旧类别「交通」归一为「当地交通」', async () => {
-      const created = await harness
+    it('账单关联字段：budget_item_id / node_key 可写入并回读，非法类别被拒绝', async () => {
+      const invalid = await harness
         .request()
         .post(`/api/plans/${planId}/expenses`)
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
           occurred_on: '2027-02-02',
           category: '交通',
+          payment_method: '现金',
+          payer_id: ownerMemberId,
+          amount: 3200,
+          unit_basis: 'per_group',
+          split_mode: 'equal',
+          participants: [ownerMemberId],
+        });
+      expect(invalid.status).toBe(400);
+      const created = await harness
+        .request()
+        .post(`/api/plans/${planId}/expenses`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          occurred_on: '2027-02-02',
+          category: '当地交通',
           payment_method: '现金',
           payer_id: ownerMemberId,
           amount: 3200,

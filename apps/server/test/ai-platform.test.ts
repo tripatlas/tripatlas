@@ -28,7 +28,7 @@ function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown>
     slots: { morning: '出发', afternoon: '游览', evening: '休息' },
   }));
   trip['budget_items'] = [
-    { day_no: 1, category: '餐饮', item: '餐费', low: 100, high: 200, count_basis: 'per_person' },
+    { id: 'b1', day_no: 1, category: '餐饮', item: '餐费', low: 100, high: 200, count_basis: 'per_person', node_key: 'd1-slot-morning' },
   ];
   return trip;
 }

@@ -108,8 +108,8 @@ h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em;line-heig
 .trip-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:nowrap;width:100%;min-height:30px;min-width:0;margin:2px 0 4px}
 .trip-actions:empty{display:none}
 #tab-cost:checked~.sidehead #dayfrow,#tab-stay:checked~.sidehead #dayfrow{display:none}
-#tab-cost:checked~.sidehead #costdayfrow,#tab-stay:checked~.sidehead #costdayfrow,
-#tab-cost:checked~.sidehead #costtypefrow,#tab-stay:checked~.sidehead #costtypefrow{display:flex}
+#tab-cost:checked~.sidehead #trip-actions,#tab-stay:checked~.sidehead #trip-actions{display:none}
+#tab-cost:checked~.sidehead #costdayfrow,#tab-cost:checked~.sidehead #costtypefrow{display:flex}
 .flab{flex:none;width:28px;font-size:11px;color:var(--muted);font-weight:700;line-height:27px;letter-spacing:.04em}
 .chips{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0}
 /* 【字重固定 600，选中态只换底色】选中时再改 font-weight 会让 chip 变宽/变窄，
@@ -462,8 +462,8 @@ export function renderSkeleton(
    * 切换 Tab 时由运行时切换对应的筛选行，滚动时始终够得着。
    */
   // `#trip-actions` 是宿主（Web 登录态）挂「编辑行程」与保存状态的空槽位：
-  // 放在**行程面板顶部**（只属于行程子 Tab，切到别的 Tab 随面板一起隐藏），
-  // 不再占用 Tab 行或日期筛选行；导出 / 分享里为空且不占位（CSS `:empty` 隐藏）。
+  // 放在吸顶头部的日期筛选行下方，滚到当天晚上的节点时就地编辑时仍够得着；
+  // 只属于行程子 Tab（切到别的 Tab 由 CSS 隐藏），导出 / 分享里为空且不占位。
   const tripActions = hasTrip
     ? `<span id="trip-actions" class="trip-actions" data-host-slot="trip-actions"></span>`
     : '';
@@ -479,7 +479,6 @@ export function renderSkeleton(
   if (hasTrip) {
     panels.push(
       `<section class="panel" data-panel="trip" data-sk="panel-trip">` +
-        tripActions +
         `<div id="daylist" data-sk="daylist">${renderDayCards(ctx, data)}</div>` +
         `</section>`,
     );
@@ -528,7 +527,7 @@ export function renderSkeleton(
     `<h1>${escapeHtml(data.title)}</h1>` +
     `<p class="tripsub">${escapeHtml(data.subtitle)}</p>` +
     `<div class="tabsrow" data-sk="tabs"><div class="tabs" role="tablist">${tabLabels.join('')}</div></div>` +
-    (hasTrip ? tripFilters : '') +
+    (hasTrip ? tripFilters + tripActions : '') +
     (hasCost ? costFilters : '') +
     `</div>` +
     panels.join('') +

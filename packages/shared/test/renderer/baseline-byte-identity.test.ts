@@ -10,21 +10,20 @@
  * 才用 `scripts/render-baseline.mjs` 重生成后同步常量。
  *
  * 【数据来源】与 `scripts/render-baseline.mjs` 完全一致：
- * `src/__fixtures__/reference-sample.json` + `migrateLegacyToTripData(legacy, { travelers: 3 })`。
+ * 直接读取 `src/__fixtures__/reference-sample.json`。
  */
 import { createHash } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';
 
-import { migrateLegacyToTripData } from '../../src/migrate/index.js';
 import { renderTripHtml } from '../../src/renderer/index.js';
-import { loadLegacyFixture } from '../helpers/fixture.js';
+import { loadReferenceTrip } from '../helpers/fixture.js';
 
 /** 基线固定 sha256（与 apps/web `test/render-baseline.test.ts` 同值）。 */
-const BASELINE_SHA256 = '3cbb5cca35888248fb147e8039ed470351c83c32ad6527d41770e7b6bc51020a';
+const BASELINE_SHA256 = '1703f63b2a8e2e3da95ddd5fc5cb1509306f642416001bb2850cc0e0501bdc9a';
 
 /** 基线固定字节数。 */
-const BASELINE_BYTES = 305154;
+const BASELINE_BYTES = 307359;
 
 /** 计算 sha256（十六进制小写）。 */
 function sha256(text: string): string {
@@ -32,9 +31,7 @@ function sha256(text: string): string {
 }
 
 describe('默认产物逐字节不变（核心门禁）', () => {
-  // 与 render-baseline.mjs 同一条构造路径（迁移参数显式钉死 travelers=3，避免年份漂移）。
-  const legacy = loadLegacyFixture();
-  const { data } = migrateLegacyToTripData(legacy, { travelers: 3 });
+  const data = loadReferenceTrip();
   const html = renderTripHtml(data);
 
   it('字节数与基线一致（305154）', () => {
@@ -45,7 +42,7 @@ describe('默认产物逐字节不变（核心门禁）', () => {
     expect(sha256(html)).toBe(BASELINE_SHA256);
   });
 
-  it('迁移参数已显式钉死（不随墙上时钟漂移）', () => {
+  it('参考样例元信息固定', () => {
     expect(data.meta.date_from).toBe('2031-05-01');
     expect(data.meta.date_to).toBe('2031-05-09');
     expect(data.meta.travelers).toBe(3);
@@ -53,7 +50,6 @@ describe('默认产物逐字节不变（核心门禁）', () => {
   });
 
   it('默认产物确定（同一数据渲染两次完全相同）', () => {
-    const { data: again } = migrateLegacyToTripData(loadLegacyFixture(), { travelers: 3 });
-    expect(renderTripHtml(again)).toBe(html);
+    expect(renderTripHtml(loadReferenceTrip())).toBe(html);
   });
 });

@@ -7,13 +7,12 @@
  * `apps/server/test/share-dto.test.ts` 覆盖。
  */
 
+import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it } from 'vitest';
-import { migrateLegacy } from '@tripatlas/shared/migrate';
 import { derivePhases, deriveStayBases, attributeExpensePhase } from '@tripatlas/shared/phase';
 import { summarizeBudget } from '@tripatlas/shared/budget';
 import { settle, splitEqual, personalStats } from '@tripatlas/shared/split';
 import { attachPhaseBudgets } from '@tripatlas/shared/phase';
-import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import type { Expense, Member } from '@tripatlas/shared/types';
 import {
   computeExpensePhase,
@@ -21,19 +20,7 @@ import {
   computeSettlement,
 } from '@tripatlas/ui/online';
 
-/* ── 参考样例（路径不写死） ── */
-
-const fixtureModules = import.meta.glob('../../src/data/fixtures/*.json', { eager: true });
-const fixturePaths = Object.keys(fixtureModules).sort();
-if (fixturePaths.length !== 1) {
-  throw new Error(`src/data/fixtures/ 下应恰好 1 个参考样例，实际 ${fixturePaths.length} 个`);
-}
-const fixtureModule = fixtureModules[fixturePaths[0] as string] as { default?: unknown } | undefined;
-const legacy = (fixtureModule && 'default' in fixtureModule
-  ? fixtureModule.default
-  : fixtureModule) as LegacyBundle;
-
-const trip = migrateLegacy(legacy, { travelers: 3, title: '合成样例' });
+const trip = buildReferenceTrip();
 const PLAN_ID = 'plan_parity';
 
 const MEMBERS: Member[] = [

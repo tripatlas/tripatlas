@@ -2,7 +2,7 @@
  * 契约包数据区 / 元信息区的**标记语法**（数据区标记语法 确切定义）。
  * ---------------------------------------------------------------
  * ```html
- * <!--TRIP-DATA:BEGIN contract_version=1.0 renderer_version=1.0 fingerprint=sha256:…-->
+ * <!--TRIP-DATA:BEGIN contract_version=2.0 renderer_version=1.3 fingerprint=sha256:…-->
  * <script type="application/json" id="trip-data">
  * { "trip": { …TripData… }, "phases": [ …Phase[] ] }
  * </script>
@@ -18,8 +18,7 @@
  * | 3 | 回退 2：查找任意 `<script type="application/json">`，内容能解析为含 `trip` 或 `title` 的对象 |
  * | 4 | script 内容终点 = 第一个 `</script>` |
  * | 5 | 解析失败 → 先尝试 `repairJson` 修复；仍失败 → 由调用方记 `DATA_JSON_SYNTAX_ERROR` |
- *
- * 别名：`<!--TRIP_DATA_START-->` / `<!--TRIP_DATA_END-->` 与上述标记同样被识别。
+
  */
 
 import { safeJsonForScript } from './jsonScript.js';
@@ -52,11 +51,6 @@ export const SKELETON_BEGIN_MARKER = '<!--TRIP-SKELETON:BEGIN-->';
 
 /** 骨架区结束标记。 */
 export const SKELETON_END_MARKER = '<!--TRIP-SKELETON:END-->';
-
-/** 早期草案别名（仍被识别）。 */
-export const LEGACY_DATA_START_MARKER = '<!--TRIP_DATA_START-->';
-/** 早期草案别名（仍被识别）。 */
-export const LEGACY_DATA_END_MARKER = '<!--TRIP_DATA_END-->';
 
 /** 标记参数允许的字符集。 */
 const MARKER_PARAM_VALUE = /^[A-Za-z0-9._:+/-]*$/;
@@ -163,21 +157,6 @@ export function extractDataRegion(html: string): DataRegionExtraction {
         viaMarker: true,
       };
     }
-  }
-
-  // ② 早期草案别名
-  const legacyBegin = html.indexOf(LEGACY_DATA_START_MARKER);
-  if (legacyBegin >= 0) {
-    const legacyEnd = html.indexOf(LEGACY_DATA_END_MARKER, legacyBegin);
-    const block =
-      legacyEnd >= 0
-        ? html.slice(legacyBegin + LEGACY_DATA_START_MARKER.length, legacyEnd)
-        : html.slice(legacyBegin + LEGACY_DATA_START_MARKER.length);
-    const target = scripts.find(
-      (script) =>
-        hasAttr(script.attrs, 'id') && attrValue(script.attrs, 'id') === DATA_SCRIPT_ID,
-    );
-    return { found: true, markerParams: {}, raw: target ? target.content : block, viaMarker: true };
   }
 
   // ③ 回退 1：带 id 的 script

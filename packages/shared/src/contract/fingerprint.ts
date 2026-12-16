@@ -114,7 +114,6 @@ export function stripRegions(html: string): string {
 
   // 数据区 / meta 区：成对移除（正则非贪婪，避免误伤契约注释里的说明文字）
   out = out.replace(/<!--TRIP-DATA:BEGIN[\s\S]*?<!--TRIP-DATA:END-->/g, '');
-  out = out.replace(/<!--TRIP_DATA_START-->[\s\S]*?<!--TRIP_DATA_END-->/g, '');
   out = out.replace(/<!--TRIP-META:BEGIN[\s\S]*?<!--TRIP-META:END-->/g, '');
 
   // 三个渲染器资产块

@@ -26,13 +26,13 @@ interface SummaryRow {
 
 /** 行程载荷：只关心 budget_items（用于预算估算均价）。 */
 const BUDGET_ITEMS: BudgetItem[] = [
-  { day_no: 1, category: '城际交通', item: '往返城际交通', low: 500, high: 1200 },
-  { day_no: 2, category: '住宿', item: '酒店', low: 1000, high: 2000 },
+  { id: 'b1', day_no: 1, category: '城际交通', item: '往返城际交通', low: 500, high: 1200 },
+  { id: 'b2', day_no: 2, category: '住宿', item: '酒店', low: 1000, high: 2000 },
 ];
 
 const TRIP_PAYLOAD = {
-  contract_version: '1.0',
-  renderer_version: '1.0',
+  contract_version: '2.0',
+  renderer_version: '1.3',
   title: '云南七日游',
   subtitle: '昆明 → 西双版纳 → 腾冲',
   meta: {

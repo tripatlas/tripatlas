@@ -5,7 +5,6 @@
  * - **密钥留空** → 自动生成并**持久化**（重启不变、两个密钥互不相同、权限收紧）；
  * - **严格模式**（`REQUIRE_EXPLICIT_SECRETS`）→ 缺失即启动失败；
  * - **显式给错值**（过短）→ 启动失败，不得被静默替换成生成值；
- * - **旧版 `.devkey`** → 升级时沿用旧值并迁移，不把既有登录态冲掉；
  * - **Postgres 连接串缺口令** → 明确报错（而不是在驱动层报一个难以定位的连接错误）。
  */
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -90,17 +89,6 @@ describe('配置装载', () => {
       expect(overridden.jwtSecret).toBe(JWT);
       expect(overridden.secretKey).toBe(KEY);
       expect(overridden.secretInfo.jwtSecret.source).toBe('env');
-    });
-
-    it('旧版共用 .devkey 存在 → 沿用旧值并迁移到分文件（不冲掉既有登录态）', () => {
-      writeFileSync(join(dir, '.devkey'), JWT, 'utf8');
-      const config = loadConfig({ NODE_ENV: 'production', DATA_DIR: dir });
-
-      expect(config.jwtSecret).toBe(JWT);
-      expect(config.secretKey).toBe(JWT); // 旧版两处共用同一值，迁移时原样保留
-      expect(config.secretInfo.jwtSecret.source).toBe('legacy');
-      expect(readFileSync(join(dir, 'secrets', 'jwt_secret'), 'utf8')).toBe(JWT);
-      expect(readFileSync(join(dir, 'secrets', 'secret_key'), 'utf8')).toBe(JWT);
     });
   });
 

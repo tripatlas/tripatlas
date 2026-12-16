@@ -8,25 +8,19 @@
  * 1. 期望值只能来自产品基线与回归基线（基线数值记录在仓库根 README 的
  *    「回归基线」章节），不得由实现反推；
  * 2. 严禁把"跑一遍看输出是什么"当作期望值 —— 那会把 bug 固化成规格；
- * 3. 工程师的测试文件（`test/{budget,contract,export,migrate,money,parser,phase,renderer,split}/`）
+ * 3. 工程师的测试文件（`test/{budget,contract,export,money,parser,phase,renderer,split}/`）
  *    **只读**，一律不修改。
  */
 import { readFileSync } from 'node:fs';
 
 import type { TripData } from '../../src/types/index.js';
-import { migrateLegacyToTripData, type LegacyBundle } from '../../src/migrate/index.js';
 
 /** 参考样例 fixture（平台仓根 README 的「回归基线」章节 的唯一权威真值来源）。 */
 const FIXTURE_PATH = new URL('../../src/__fixtures__/reference-sample.json', import.meta.url);
 
-/** 读取旧格式 8 个对象（平台仓根 README 的「回归基线」章节 / 平台仓根 README 的「回归基线」章节 基线 1）。 */
-export function loadLegacy(): LegacyBundle {
-  return JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')) as LegacyBundle;
-}
-
-/** 迁移后的参考行程（3 人出行，C.2 的人均口径分母）。 */
+/** 参考行程（3 人出行）。 */
 export function referenceTrip(): TripData {
-  return migrateLegacyToTripData(loadLegacy(), { travelers: 3 }).data;
+  return JSON.parse(readFileSync(FIXTURE_PATH, 'utf8')) as TripData;
 }
 
 /** 结构化深拷贝。 */
@@ -110,7 +104,7 @@ export function minimalTrip(): TripData {
       '1|p1>p1': { ref: '1|p1>p1', line: '步行', first_last: '全天', ticket_channel: '无需购票' },
     },
     budget_items: [
-      { id: 'b1', day_no: 1, category: '门票', item: '测试门票', low: 100, high: 101, count_basis: 'per_person' },
+      { id: 'b1', day_no: 1, category: '门票', item: '测试门票', low: 100, high: 101, count_basis: 'per_person', node_key: 'd1-spot-p1' },
     ],
   };
 }

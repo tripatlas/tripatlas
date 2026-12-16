@@ -46,8 +46,8 @@ function buildSampleTrip(): ReturnType<typeof buildEmptyTrip> {
     },
   ];
   trip.places = [
-    { key: 'csx', name: '杭州黄花国际机场', lat: 28.18855, lng: 113.226041, type: 'air' },
-    { key: 'gz', name: '云岭·听松客栈（住宿）', lat: 22.008005, lng: 100.822412, type: 'hotel' },
+    { key: 'csx', name: '杭州黄花国际机场', lat: 28.18855, lng: 113.226041, crs: 'gcj02', type: 'air' },
+    { key: 'gz', name: '云岭·听松客栈（住宿）', lat: 22.008005, lng: 100.822412, crs: 'gcj02', type: 'hotel' },
   ];
   trip.segments = [
     {
@@ -62,8 +62,8 @@ function buildSampleTrip(): ReturnType<typeof buildEmptyTrip> {
     },
   ];
   trip.budget_items = [
-    { day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520, count_basis: 'per_person' },
-    { day_no: 1, category: '住宿', item: '云岭·听松客栈', low: 400, high: 800, count_basis: 'per_group' },
+    { id: 'b1', day_no: 1, category: '城际交通', item: '杭州→黄山', low: 1800, high: 3520, count_basis: 'per_person', node_key: 'd1-seg-s1' },
+    { id: 'b2', day_no: 1, category: '住宿', item: '云岭·听松客栈', low: 400, high: 800, count_basis: 'per_group', node_key: 'd1-spot-gz' },
   ];
   return trip;
 }

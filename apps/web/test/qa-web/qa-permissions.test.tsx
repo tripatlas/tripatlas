@@ -15,6 +15,7 @@
  * 四个用户与计划/成员/账单，渲染**完整页面** + 真实 fetch 桩。不再读写 IndexedDB。
  */
 
+import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 /** 渲染完整页面 + 真实 fetch 桩，CI 满负载下放宽到 30s（模块级，仅本文件）。 */
@@ -23,8 +24,6 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { splitEqual } from '@tripatlas/shared/split';
-import { migrateLegacy } from '@tripatlas/shared/migrate';
-import type { LegacyBundle } from '@tripatlas/shared/migrate';
 import type { MemberRole } from '@tripatlas/shared/types';
 import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../../src/data/session';
@@ -40,19 +39,7 @@ import {
 } from '../../src/lib/capabilities';
 import { fakeServer, type FakeExpense } from '../support/fakeServer';
 
-/* ── 参考 fixture（路径不写死） ── */
-
-const fixtureModules = import.meta.glob('../../src/data/fixtures/*.json', { eager: true });
-const fixturePaths = Object.keys(fixtureModules).sort();
-if (fixturePaths.length !== 1) {
-  throw new Error(`src/data/fixtures/ 下应恰好 1 个参考样例，实际 ${fixturePaths.length} 个`);
-}
-const fixtureModule = fixtureModules[fixturePaths[0] as string] as { default?: unknown } | undefined;
-const legacy = (fixtureModule && 'default' in fixtureModule
-  ? fixtureModule.default
-  : fixtureModule) as LegacyBundle;
-
-const trip = migrateLegacy(legacy, { travelers: 3, title: '合成样例', year: 2031 });
+const trip = buildReferenceTrip();
 
 /* ── 固定测试数据 ── */
 
@@ -141,8 +128,8 @@ function seedAll(): void {
         source: 'import',
         import_level: 'L2',
         fingerprint: 'fp1',
-        contract_version: '1.0',
-        renderer_version: '1.0',
+        contract_version: '2.0',
+        renderer_version: '1.3',
         is_active: true,
         created_at: NOW,
         data: trip as unknown as Record<string, unknown>,

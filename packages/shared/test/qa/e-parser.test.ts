@@ -74,8 +74,8 @@ describe('QA-E · L1：缺内容维度 → 允许导入 + 降级报告（AI 产�
     expect(result.degradation?.message).toContain('内容缺失');
   });
 
-  it('验收清单的「内容缺失分级与不刷屏」条目：内容缺失处共 27 处（9 无补充信息 + 10 无口碑 + 8 无公交明细）', () => {
-    expect(result.degradation?.placeholderCount).toBe(27);
+  it('验收清单的「内容缺失分级与不刷屏」条目：内容缺失处共 23 处（9 无补充信息 + 10 无口碑 + 4 需公交明细的市内段）', () => {
+    expect(result.degradation?.placeholderCount).toBe(23);
 
     const byDimension = new Map<string, number>();
     for (const item of result.degradation?.items ?? []) {
@@ -83,10 +83,10 @@ describe('QA-E · L1：缺内容维度 → 允许导入 + 降级报告（AI 产�
     }
     expect(byDimension.get('place_infos')).toBe(9);
     expect(byDimension.get('ratings')).toBe(10);
-    expect(byDimension.get('transit_details')).toBe(8);
+    expect(byDimension.get('transit_details')).toBe(4);
   });
 
-  it('这 25 处（9 + 10 + 8 全部）都不得进 L2 预检面板（导入校验结果码表：info/L1 一律静默）', () => {
+  it('这 23 处（9 + 10 + 4 全部）都不得进 L2 预检面板（导入校验结果码表：info/L1 一律静默）', () => {
     expect(preflightItems(result.issues)).toHaveLength(0);
   });
 });
@@ -394,7 +394,7 @@ describe('QA-E · 解析过程不执行脚本（上传 HTML 与 App 数据的双
   it('解析器源码不构造 DOM、不执行脚本（纯字符串提取）', async () => {
     const { readFileSync } = await import('node:fs');
     const base = new URL('../../src/parser/', import.meta.url);
-    for (const file of ['index.ts', 'heuristics.ts', 'detect.ts', 'literal.ts', 'validate.ts']) {
+    for (const file of ['index.ts', 'heuristics.ts', 'detect.ts', 'validate.ts']) {
       const source = readFileSync(new URL(file, base), 'utf8');
       expect(source).not.toMatch(/\bnew\s+Function\b/);
       expect(source).not.toMatch(/\beval\s*\(/);

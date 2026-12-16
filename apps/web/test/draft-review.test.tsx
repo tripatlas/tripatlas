@@ -43,8 +43,8 @@ vi.mock('../src/services/http/drafts', () => ({
 /** 4 天行程。 */
 function buildTrip(days = 4, title = '云岭行程'): TripData {
   return {
-    contract_version: '1.0',
-    renderer_version: '1.1',
+    contract_version: '2.0',
+    renderer_version: '1.3',
     title,
     subtitle: '杭州出发 · 4 天',
     meta: {

@@ -16,7 +16,6 @@
  * | `./renderer` | 同源渲染器（App / 导出 HTML 共用同一份实现） |
  * | `./parser` | 导入解析器（7 维校验、L0–L3） |
  * | `./export` | 契约包 HTML 导出 |
- * | `./migrate` | 旧格式 → 新契约迁移 |
  *
  * 【零运行时平台依赖】：顶层不触碰 `window` / `document`，不加载任何 CDN。
  */
@@ -32,7 +31,6 @@ export * from './budget/index.js';
 export * from './renderer/index.js';
 export * from './parser/index.js';
 export * from './export/index.js';
-export * from './migrate/index.js';
 export * from './geo/index.js';
 export * from './ai/index.js';
 export * from './permissions/index.js';

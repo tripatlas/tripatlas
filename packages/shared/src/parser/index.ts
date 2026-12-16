@@ -13,12 +13,10 @@ import type { Phase, TripData } from '../types/index.js';
 import { extractDataRegion, repairJson } from '../contract/markers.js';
 import { derivePhases, deriveStayBases } from '../phase/index.js';
 import { detectChannel, looksLikeTripData } from './detect.js';
-import { extractTopLevelLiterals } from './literal.js';
 import { parseFreeHtml } from './heuristics.js';
 import { validateTripData, type ValidateOptions } from './validate.js';
 import { buildDegradationReport } from './degradation.js';
 import { applyAutoFixes } from './autofix.js';
-import { upgradeTripData } from '../migrate/upgrade.js';
 import { buildSandboxPreview } from './sandbox.js';
 import { ISSUE_CODES, locate, makeIssue } from './issues.js';
 import type { ImportIssue, ParseResult, TripPayload } from './types.js';
@@ -216,11 +214,9 @@ function finish(
       ? applyAutoFixes(trip, issues, options.applyFixes)
       : trip;
 
-  // 入口统一升级到当前契约版本（补预算项 id、对齐版本号），后续渲染与关联直接消费。
-  const upgraded = upgradeTripData(fixed as unknown as Record<string, unknown>) as unknown as TripData;
-  const phases = derivePhasesForTrip(upgraded);
+  const phases = derivePhasesForTrip(fixed);
   const level = grade(issues);
-  const payload: TripPayload = { trip: upgraded, phases };
+  const payload: TripPayload = { trip: fixed, phases };
 
   const result: ParseResult = {
     channel: detectChannel(html).channel,
@@ -228,7 +224,7 @@ function finish(
     recognizable: true,
     payload,
     issues,
-    summary: buildSummary(upgraded, phases),
+    summary: buildSummary(fixed, phases),
   };
 
   if (level === 'L1') {
@@ -251,7 +247,6 @@ function finish(
   return result;
 }
 
-export { extractTopLevelLiterals };
 export * from './types.js';
 export * from './issues.js';
 export { detectChannel, looksLikeTripData } from './detect.js';
@@ -259,11 +254,9 @@ export type { ImportChannel, ChannelDetection } from './detect.js';
 export { validateTripData, CONTENT_DIMENSIONS, CONTENT_DIMENSION_LABELS } from './validate.js';
 export { buildDegradationReport } from './degradation.js';
 export { applyAutoFixes } from './autofix.js';
-export { parseFreeHtml, detectSegmentMode, detectLegacyBundle } from './heuristics.js';
+export { parseFreeHtml, detectSegmentMode } from './heuristics.js';
 export type { HeuristicResult } from './heuristics.js';
 export { buildSandboxPreview, buildSandboxFrame, SANDBOX_ATTRS, SANDBOX_CSP } from './sandbox.js';
-export { parseLiteral, extractTopLevelLiterals as extractLiterals } from './literal.js';
-export { LiteralParseError } from './literal.js';
 // 收件箱分层识别：只判断「是哪一类」，解析与校验仍走上面的 parseImport。
 // 注意：`inbox.ts` 反向引用本文件的 `parseImport`，是**运行期**调用（不是模块初始化期），
 // 因此这里的循环依赖是安全的。

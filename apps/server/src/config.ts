@@ -26,10 +26,9 @@ export type LogFormat = 'json' | 'pretty';
  *
  * - `env`：来自环境变量（运维显式注入，优先级最高）；
  * - `file`：来自 `DATA_DIR/secrets/` 下已持久化的文件（重启后复用）；
- * - `legacy`：来自共享密钥文件 `DATA_DIR/.devkey`（启动时迁移到分文件）；
  * - `generated`：本次启动**首次生成**并已落盘。
  */
-export type SecretSource = 'env' | 'file' | 'legacy' | 'generated';
+export type SecretSource = 'env' | 'file' | 'generated';
 
 /** 单个密钥的来源信息（仅用于启动日志与排障，不参与业务逻辑）。 */
 export interface SecretInfo {
@@ -254,16 +253,6 @@ function resolveSecret(
 
   const persisted = readSecretFile(filePath);
   if (persisted) return { value: persisted, info: { source: 'file', path: filePath } };
-
-  // 共享密钥文件 `data/.devkey` 存在时沿用其值并迁移到分文件：
-  // 直接换新密钥会让既有登录态（以及以密钥为盐的派生数据）整体失效。
-  const legacyPath = join(dataDir, '.devkey');
-  const legacy = readSecretFile(legacyPath);
-  if (legacy) {
-    writeSecretFile(filePath, legacy);
-    announceSecret('config.secret_migrated', key, filePath);
-    return { value: legacy, info: { source: 'legacy', path: filePath } };
-  }
 
   const generated = randomSecret();
   try {
