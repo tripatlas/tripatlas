@@ -35,6 +35,14 @@
 - [ ] 配置 Android release 签名（keystore 不入库）与可重复的发布构建流程，产出已签名 APK/AAB；发布前检查构建产物不包含模型密钥。
 - [ ] 将关键设备流程纳入可重复的自动化验收或持续集成。
 
+## 合并 platform 后续提交（基线 86151f8）
+
+- [ ] 合并 `tripatlas-platform` 在 `86151f8` 之后的提交：`579112e`（城际交通分类、节点级预算归属与费用面板联动）与 `7bd9796`（空行程入口与模板包导回入口）；先完成合并，再继续 `TripSurface`/`MapView` 在线 UI 迁移，避免重复改动同一批文件。
+- [ ] 手工合并与 tripatlas 分叉的文件：`packages/shared/src/constants/enums.ts`、`packages/shared/src/budget/index.ts`、`apps/web/src/components/TripSurface.tsx`、`RecordOverlay.tsx`、`apps/web/src/lib/promptTemplate.ts`、`apps/web/test/ai-mcp-create.test.tsx`；保留 tripatlas 的共享规则抽取与测试稳定性修复。
+- [ ] 同步平台新契约到本地核心与界面：`机票` 归一为 `城际交通`，更新 `packages/core/src/services/expenseService.ts`、`aiService.ts`、`packages/ui/src/local/PlanDetail.tsx` 中硬编码类别，并确认本地旧行程数据读取时执行 `upgradeTripData`（补旧 `机票` 预算项迁移测试）。
+- [ ] 补充并回归平台新增测试与渲染基线：`packages/shared/test/live/attribution.test.ts`、`apps/web/test/expense-attribution.test.ts`、`apps/web/test/expense-form-date.test.tsx` 及更新后的快照/夹具；同步 `README.md`/`AGENTS.md` 的费用类别与归属口径。
+- [ ] 建立后续 platform 新代码合并约定：记录已合并的 platform 基线提交；每次合并按 `packages/shared` → `packages/core`/`local-data` → `packages/ui` → `apps/web` 薄包装的顺序进行，已迁入共享 UI 的页面改动只落到共享 UI，已抽入共享包的规则同步服务端与本地核心，避免再次分叉。
+
 ## 后续单独设计
 
 以下内容不属于当前首版本地运行链路，不在本地数据层预留空壳实现：
