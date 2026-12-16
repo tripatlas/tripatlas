@@ -1,0 +1,315 @@
+/**
+ * 行程执行投影（`buildLiveNodes` / `inferCurrentNodeKey`）。
+ * ---------------------------------------------------------------
+ * 重点守两件事：
+ * 1. **节点顺序 = 当天时间顺序**。交通段与景点在数据结构里没有时间字段，
+ *    只能按「名称在哪个时段的正文里被提到」归位。这里用一份能同时命中
+ *    「全名 / 口语短名」的样例，防止将来退回「交通、景点整块追加到当天末尾」。
+ * 2. **交通节点的候选方式按交通方式收窄**（去机场要能看到地铁 / 打车）。
+ */
+
+import { describe, expect, it } from 'vitest';
+import {
+  buildLiveNodes,
+  defaultLiveLocation,
+  groupLiveNodes,
+  inferCurrentNodeKey,
+  liveLocationKey,
+  locateNode,
+  parseLiveLocation,
+  planDayNodes,
+  pickCurrentNodeKey,
+  slotOfHour,
+} from '../../src/live/index.js';
+import type { TripData } from '../../src/types/index.js';
+
+/** 构造一份最小行程：一天、三餐、三段安排、两段交通、两个景点。 */
+function makeTrip(): TripData {
+  return {
+    contract_version: '1.1',
+    renderer_version: '1.1',
+    title: '样例',
+    subtitle: '一天',
+    meta: {
+      date_from: '2027-02-05',
+      date_to: '2027-02-05',
+      days: 1,
+      nights: 0,
+      travelers: 2,
+      origin: '星城',
+      destinations: ['云岭'],
+    },
+    // TripOverview 要求 kpis / route / decisions 三件套（没有 summary / highlights）
+    overview: { kpis: [], route: [], decisions: [] },
+    stays: [],
+    reminders: [],
+    days: [
+      {
+        day_no: 1,
+        date: '2027-02-05',
+        title: '2/5 星城 → 云岭',
+        place_keys: ['p_mane', 'p_temple', 'p_night'],
+        slots: {
+          morning: '星城映象小区出发赴星城黄花国际机场，打车 30 分钟；也可地铁 2 号线直达。上午先去曼听御花园，步行串联云岭总佛寺。',
+          afternoon: '落地云岭嘎洒国际机场，打车到云岭·听松客栈放行李。',
+          evening: '晚上逛星光夜市吃傣味。',
+        },
+        meal_ids: ['m1', 'm2', 'm3'],
+        note: '除夕出门早',
+      },
+    ],
+    places: [
+      { key: 'p_home', name: '星城映象小区', type: 'city' },
+      { key: 'p_csx', name: '星城黄花国际机场 T1/T2', type: 'airport' },
+      { key: 'p_airport', name: '云岭嘎洒国际机场', type: 'airport' },
+      { key: 'p_hotel', name: '云岭·听松客栈（住宿）', type: 'hotel' },
+      { key: 'p_mane', name: '曼听御花园', type: 'spot' },
+      { key: 'p_temple', name: '云岭总佛寺', type: 'spot' },
+      { key: 'p_night', name: '星光夜市', type: 'spot' },
+    ],
+    place_infos: {},
+    ratings: { p_mane: { place_key: 'p_mane', score: '4.5–5.0', verdict: '必去' } },
+    meals: {
+      m1: { id: 'm1', day_no: 1, slot: 'breakfast', text: '在家简单吃' },
+      m2: { id: 'm2', day_no: 1, slot: 'lunch', text: '机场解决' },
+      m3: { id: 'm3', day_no: 1, slot: 'dinner', text: '夜市傣味' },
+    },
+    segments: [
+      {
+        id: 's1',
+        day_no: 1,
+        mode: 'city',
+        from_key: 'p_home',
+        to_key: 'p_csx',
+        name: '去机场',
+        how: '打车',
+      },
+      {
+        id: 's2',
+        day_no: 1,
+        mode: 'air',
+        from_key: 'p_csx',
+        to_key: 'p_airport',
+        name: '航班',
+      },
+      {
+        id: 's3',
+        day_no: 1,
+        mode: 'within',
+        from_key: 'p_airport',
+        to_key: 'p_hotel',
+        name: '接机',
+      },
+    ],
+    transit_details: {},
+    budget_items: [],
+  } as TripData;
+}
+
+describe('buildLiveNodes · 节点顺序', () => {
+  it('按当天时间顺序排列：早餐 → 上午 →（交通）→ 午餐 → 下午 →（交通）→ 晚餐 → 晚上', () => {
+    const nodes = buildLiveNodes(makeTrip());
+    const slots = nodes.map((node) => node.slot ?? 'tail');
+    // 空时段不渲染；有内容的时段严格按时间线顺序（同段内按原始顺序）。
+    expect(slots).toEqual([
+      'breakfast',
+      'morning',
+      'morning',
+      'morning',
+      'morning',
+      'morning',
+      'lunch',
+      'afternoon',
+      'afternoon',
+      'dinner',
+      'evening',
+      'evening',
+    ]);
+    const keys = nodes.map((node) => node.key);
+    // 上午时段正文在最前，随后才是插进上午的交通段与景点
+    expect(keys[1]).toBe('d1-slot-morning');
+    expect(keys.slice(2, 5)).toEqual(['d1-seg-s1', 'd1-seg-s2', 'd1-spot-p_mane']);
+    // 午餐永远排在上午的交通之后
+    expect(keys.indexOf('d1-meal-lunch')).toBe(6);
+    // 下午：正文 + 「落地嘎洒机场 → 听松客栈」这一段
+    expect(keys.slice(7, 9)).toEqual(['d1-slot-afternoon', 'd1-seg-s3']);
+  });
+
+  it('时段正文（lead）与挂在其下的补充项（sub）可区分', () => {
+    const nodes = buildLiveNodes(makeTrip());
+    const lead = nodes.filter((node) => node.position === 'lead').map((node) => node.kind);
+    expect(lead).toEqual(['meal', 'slot', 'meal', 'slot', 'meal', 'slot']);
+    const subs = nodes.filter((node) => node.position === 'sub');
+    expect(subs.every((node) => node.kind === 'segment' || node.kind === 'spot')).toBe(true);
+    // 结构引用供就地编辑回指数据
+    expect(nodes.find((node) => node.key === 'd1-seg-s1')?.ref).toBe('segment:s1');
+    expect(nodes.find((node) => node.key === 'd1-spot-p_mane')?.ref).toBe('place:p_mane');
+  });
+
+  it('正文行首的显式时刻被记下（同段内按它排序）', () => {
+    const trip = makeTrip();
+    trip.days[0]!.slots.morning = '09:30 星城映象小区出发赴星城黄花国际机场 ｜ 曼听御花园。';
+    const morning = buildLiveNodes(trip).find((node) => node.key === 'd1-slot-morning');
+    expect(morning?.at).toBe('09:30');
+  });
+
+  it('只有两字通用词重合（机场 / 市场）时不猜时段，落「当天其他」', () => {
+    const trip = makeTrip();
+    trip.days[0]!.slots.morning = '上午在机场附近随便逛逛。';
+    trip.days[0]!.slots.afternoon = '下午继续逛。';
+    trip.days[0]!.slots.evening = '晚上休息。';
+    const nodes = buildLiveNodes(trip);
+    // 「星城映象小区 → 星城黄花国际机场」只能靠「机场」两字命中 → 不许归到上午
+    const seg = nodes.find((node) => node.key === 'd1-seg-s1');
+    expect(seg?.slot).toBeUndefined();
+    expect(nodes[nodes.length - 1]?.slot).toBeUndefined();
+  });
+
+  it('景点按被提到的时段插入，不堆到当天末尾', () => {
+    const nodes = buildLiveNodes(makeTrip());
+    const mane = nodes.find((node) => node.key === 'd1-spot-p_mane');
+    const temple = nodes.find((node) => node.key === 'd1-spot-p_temple');
+    const night = nodes.find((node) => node.key === 'd1-spot-p_night');
+    // 「曼听御花园」「总佛寺」在上午正文里 → 上午；「星光夜市」在晚上正文里 → 晚上
+    expect(mane?.slot).toBe('morning');
+    expect(temple?.slot).toBe('morning');
+    expect(night?.slot).toBe('evening');
+    // 顺序：上午的景点必须排在午餐之前
+    const lunchIndex = nodes.findIndex((node) => node.key === 'd1-meal-lunch');
+    expect(nodes.indexOf(mane!)).toBeLessThan(lunchIndex);
+  });
+
+  it('交通节点带候选出行方式，去机场能看到地铁 / 打车', () => {
+    const nodes = buildLiveNodes(makeTrip());
+    const toAirport = nodes.find((node) => node.key === 'd1-seg-s1');
+    expect(toAirport?.modes).toContain('地铁');
+    expect(toAirport?.modes).toContain('打车');
+    expect(toAirport?.modes).toContain('其他');
+    // 飞机段的候选里不应该出现「地铁」—— 那是「怎么到机场」的事，不是这一程
+    const flight = nodes.find((node) => node.key === 'd1-seg-s2');
+    expect(flight?.modes).not.toContain('地铁');
+    expect(flight?.modes).toContain('飞机');
+  });
+
+  it('景点带明细（评分 / 取舍）', () => {
+    const nodes = buildLiveNodes(makeTrip());
+    const mane = nodes.find((node) => node.key === 'd1-spot-p_mane');
+    expect(mane?.detail?.join(' ')).toContain('4.5–5.0');
+    expect(mane?.detail?.join(' ')).toContain('必去');
+  });
+
+  it('名称对不上任何时段时落到当天末尾（slot 为空），不丢节点', () => {
+    const trip = makeTrip();
+    trip.places.push({ key: 'p_unknown', name: '某未提及的地方', type: 'spot' });
+    trip.days[0]!.place_keys.push('p_unknown');
+    const nodes = buildLiveNodes(trip);
+    const unknown = nodes.find((node) => node.key === 'd1-spot-p_unknown');
+    expect(unknown).toBeTruthy();
+    expect(unknown?.slot).toBeUndefined();
+    expect(nodes[nodes.length - 1]?.key).toBe('d1-spot-p_unknown');
+  });
+});
+
+describe('inferCurrentNodeKey · 按小时定位', () => {
+  it('时段映射覆盖一天', () => {
+    expect(slotOfHour(7)).toBe('breakfast');
+    expect(slotOfHour(10)).toBe('morning');
+    expect(slotOfHour(13)).toBe('lunch');
+    expect(slotOfHour(16)).toBe('afternoon');
+    expect(slotOfHour(19)).toBe('dinner');
+    expect(slotOfHour(22)).toBe('evening');
+  });
+
+  it('行程当天 16:00 定位到下午那一段', () => {
+    const trip = makeTrip();
+    const nodes = buildLiveNodes(trip);
+    const key = inferCurrentNodeKey(trip, nodes, new Date('2027-02-05T16:00:00'));
+    expect(key).toBe('d1-slot-afternoon');
+  });
+
+  it('不在行程日期内时退回第 1 天', () => {
+    const trip = makeTrip();
+    const nodes = buildLiveNodes(trip);
+    const key = inferCurrentNodeKey(trip, nodes, new Date('2030-01-01T10:00:00'));
+    expect(nodes.find((node) => node.key === key)?.day_no).toBe(1);
+  });
+});
+
+describe('planDayNodes / groupLiveNodes · 单天投影与分组', () => {
+  it('planDayNodes 只产出当天的节点，且与 buildLiveNodes 的单天切片一致', () => {
+    const trip = makeTrip();
+    const day = trip.days[0]!;
+    expect(planDayNodes(trip, day).map((node) => node.key)).toEqual(
+      buildLiveNodes(trip).map((node) => node.key),
+    );
+  });
+
+  it('分组：空时段不出现，判不出时段的进「当天其他」并排在最后', () => {
+    const trip = makeTrip();
+    trip.meals['m1']!.text = '在家吃'; // 早餐仍在
+    const nodes = planDayNodes(trip, trip.days[0]!);
+    const groups = groupLiveNodes(nodes, 1);
+    expect(groups.map((group) => group.label)).toEqual([
+      '早餐',
+      '上午',
+      '午餐',
+      '下午',
+      '晚餐',
+      '晚上',
+    ]);
+    // 构造一个完全没被提到的地点 → 只能进「当天其他」
+    trip.places.push({ key: 'p_x', name: '某未提及的地方', type: 'spot' });
+    trip.days[0]!.place_keys.push('p_x');
+    const withTail = groupLiveNodes(planDayNodes(trip, trip.days[0]!), 1);
+    expect(withTail[withTail.length - 1]?.label).toBe('当天其他');
+    expect(withTail[withTail.length - 1]?.slot).toBeUndefined();
+    // 每个 roam 分组只含该时段的节点（不混入别的时段）
+    for (const group of withTail) {
+      if (group.slot === undefined) continue;
+      expect(group.nodes.every((node) => node.slot === group.slot)).toBe(true);
+    }
+  });
+});
+
+describe('locateNode / 定位三级区间', () => {
+  it('key 命中时定位到那个节点', () => {
+    const trip = makeTrip();
+    const nodes = buildLiveNodes(trip);
+    const hit = locateNode(nodes, { day_no: 1, slot: 'morning', key: 'd1-spot-p_mane' });
+    expect(hit?.key).toBe('d1-spot-p_mane');
+  });
+
+  it('只给时段时落到该时段第一个节点；只给天时落到当天第一个时段正文', () => {
+    const trip = makeTrip();
+    const nodes = buildLiveNodes(trip);
+    expect(locateNode(nodes, { day_no: 1, slot: 'lunch' })?.key).toBe('d1-meal-lunch');
+    expect(locateNode(nodes, { day_no: 1 })?.key).toBe('d1-meal-breakfast');
+  });
+
+  it('定位不跨天：那天没有节点时退回序列第一个', () => {
+    const trip = makeTrip();
+    const nodes = buildLiveNodes(trip);
+    expect(locateNode(nodes, { day_no: 9 })?.day_no).toBe(1);
+  });
+
+  it('pickCurrentNodeKey 优先用定位，定位为空时按此刻时间推断', () => {
+    const trip = makeTrip();
+    const nodes = buildLiveNodes(trip);
+    expect(pickCurrentNodeKey(trip, nodes, { day_no: 1, slot: 'dinner' })?.startsWith('d1')).toBe(true);
+    const inferred = pickCurrentNodeKey(trip, nodes, null, new Date('2027-02-05T16:00:00'));
+    expect(inferred).toBe(inferCurrentNodeKey(trip, nodes, new Date('2027-02-05T16:00:00')));
+  });
+
+  it('默认定位 = 今天 + 此刻时段', () => {
+    const trip = makeTrip();
+    const location = defaultLiveLocation(trip, new Date('2027-02-05T16:00:00'));
+    expect(location).toEqual({ day_no: 1, slot: 'afternoon' });
+  });
+
+  it('定位 JSON 的解析与键名（换人即失效）', () => {
+    expect(parseLiveLocation('{"day_no":2,"slot":"lunch"}')).toEqual({ day_no: 2, slot: 'lunch' });
+    expect(parseLiveLocation('{"day_no":0}')).toBeNull();
+    expect(parseLiveLocation('{"day_no":1,"slot":"nope"}')).toEqual({ day_no: 1 });
+    expect(liveLocationKey('s1', 'u1', 'p1')).toBe('tripatlas.live.loc.s1.u1.p1');
+  });
+});

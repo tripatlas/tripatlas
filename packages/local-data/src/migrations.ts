@@ -1,0 +1,46 @@
+import type { SqliteDriver, SqliteExecutor } from './driver.js';
+
+export interface Migration {
+  readonly version: number;
+  readonly name: string;
+  readonly statements: readonly string[];
+}
+
+export async function getUserVersion(executor: SqliteExecutor): Promise<number> {
+  const rows = await executor.query<{ user_version: number }>('PRAGMA user_version');
+  const value = rows[0]?.user_version;
+  return typeof value === 'number' ? value : 0;
+}
+
+/**
+ * 基于 PRAGMA user_version 的迁移器。
+ * 每个版本在独立事务里执行并写入版本号；任一句失败整体回滚，原数据库与 user_version 保持不变。
+ */
+export async function migrate(driver: SqliteDriver, migrations: readonly Migration[]): Promise<number> {
+  const ordered = [...migrations].sort((a, b) => a.version - b.version);
+  for (let i = 0; i < ordered.length; i += 1) {
+    const current = ordered[i];
+    if (!current) continue;
+    if (!Number.isInteger(current.version) || current.version <= 0) {
+      throw new Error(`迁移版本号必须为正整数：${current.version}`);
+    }
+    const previous = i > 0 ? ordered[i - 1] : undefined;
+    if (previous && previous.version === current.version) {
+      throw new Error(`迁移版本号重复：${current.version}`);
+    }
+  }
+
+  const current = await getUserVersion(driver);
+  let applied = current;
+  for (const migration of ordered) {
+    if (migration.version <= current) continue;
+    await driver.transaction(async (tx) => {
+      for (const statement of migration.statements) {
+        await tx.execute(statement);
+      }
+      await tx.execute(`PRAGMA user_version = ${migration.version}`);
+    });
+    applied = migration.version;
+  }
+  return applied;
+}

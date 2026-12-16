@@ -1,0 +1,1189 @@
+/**
+ * 运行时脚本构建器（**构建期**调用，不要在浏览器里调用）。
+ * ---------------------------------------------------------------
+ * 本模块产出「运行时脚本」的完整源码，由 `scripts/gen-runtime-script.mjs`
+ * 在构建期执行一次，把结果固化成 `runtimeScript.generated.ts` 里的字符串常量。
+ *
+ * 【为什么必须构建期生成，而不是运行时生成】
+ * 运行时脚本里的渲染函数来自 `Function.prototype.toString` —— 拿到的
+ * 是**打包产物里的函数源码**。一旦经过压缩（Vite 生产构建 / esbuild minify），
+ * 标识符会被改写：`renderDayCards` 变成 `sE`，它引用的 `escapeHtml` 变成 `d`，
+ * 而脚本模板里写的仍是 `renderDayCards` / `escapeHtml` → 浏览器里直接
+ * `ReferenceError`，整段运行时静默失效（筛选、看点、交通段、地图联动全哑）。
+ * 这个故障在 dev 与 jsdom 测试里都不出现，只在**生产构建**里出现。
+ *
+ * 因此：源码里只保留「怎么生成」，产物里只保留「生成结果」。
+ *
+ * 【运行时负责什么】
+ * 1. 把数据区 JSON 的最新内容**重新渲染**到三个 Tab 的容器里（调用的是
+ * `../content.ts` 中**同一份**渲染函数，浏览器端与 Node 端共用）；
+ * 2. 绑定日期 / 费用日期 / 费用类型的筛选交互，维护 Tab 激活态与侧栏折叠态；
+ * 3. 把地图所需的序列化数据以事件方式交给前端 `MapView`（**不内嵌地图 SDK 逻辑**）；
+ * 4. 交出「当前筛选」与 `trip:node`（点了哪个节点），供「记一笔」叠加层定位。
+ *
+ * 【为什么以「根元素」为界，而不是全局 document】
+ * 同一页可能挂**多个**行程实例（草稿审核的「滑动对照」就挂两个 `TripSurface`）。
+ * 用 `document.getElementById` 寻址会让两个实例互相覆盖：后跑的实例把先跑的
+ * 容器的内容换掉，点击筛选还会串到另一个实例上。因此所有寻址都相对 `root`
+ * （宿主自己的元素），事件也在 root 上派发（`bubbles: true`，冒泡到 document
+ * 保证导出页与既有监听方照旧收得到）。
+ *
+ * 【宿主协议（`window.__tripRenderer*`）】
+ * - `__tripRendererBoot(root, options)`：宿主自己以 root 为界启动（用户点过节点的
+ * 状态由宿主从设备本地读出来，经 `options.state` 回放）；
+ * - `__tripRendererSetActuals(actuals, root?)`：写入「实际记账」数据（宿主注入的
+ * 描述符；导出 / 分享页永远不会调用它，因此产物里不出现该列）；
+ * - `__tripRendererSetState(state, root?)` / `__tripRendererGetState(root?)`：读写筛选态；
+ * - `__tripRendererDestroy(root?)`：卸载时摘掉监听（React 严格模式双挂载必须）。
+ *
+ * 宿主在挂载 `innerHTML` 之前把启动参数挂到根元素的 `__tripBoot` 上：脚本自动启动
+ * （以及被重复注入时的清扫）读同一份参数；宿主随后显式 `boot(host, options)` 会接管
+ * 同一个根（先销毁自动启动的实例再重建），两条路径不会产生双实例。
+ */
+
+import { assertIntegerAmount, avgOf, formatCents, perPerson } from '../money/index.js';
+// summarizeBudgetByCategory 依赖它（类别固定顺序），因此必须继续注入运行时。
+import { BUDGET_CATEGORIES } from '../constants/enums.js';
+import {
+  budgetItemAvg,
+  filterBudgetItems,
+  summarizeBudget,
+  // summarizeBudget 内部会调用它：不是死代码，删掉会让导出 HTML 抛 ReferenceError。
+  summarizeBudgetByCategory,
+} from '../budget/index.js';
+import {
+  LIVE_OTHER_LABEL,
+  LIVE_SLOT_LABELS,
+  LIVE_SLOT_ORDER,
+  MODE_LABELS,
+  MODE_OPTIONS,
+  bestSlot,
+  detailOfPlace,
+  mentionScore,
+  nameFragments,
+  orderInSlot,
+  placeHighlights,
+  placeNotes,
+  planDayNodes,
+  stripBracket,
+  timeOfText,
+  transitRef,
+} from '../live/index.js';
+import { escapeHtml, formatYuan } from './format.js';
+import { RUNTIME_CTX_PLACEHOLDER } from './runtimeCtx.js';
+import {
+  actualSumForCategory,
+  actualSumForItem,
+  buildPlaceCard,
+  costFilterDays,
+  costFilteredBudget,
+  costFilteredActualEntries,
+  groupDayNodes,
+  indexPlaces,
+  renderCostActualSection,
+  renderCostDetail,
+  renderCostOverviewMeta,
+  renderCostSummary,
+  renderCostTypeSummary,
+  renderDayCards,
+  renderLiveNode,
+  segmentHtml,
+  spotHtml,
+  transitOf,
+} from './content.js';
+import { worldXY } from './mapSketch.js';
+
+/**
+ * 需要内联到浏览器运行时的**常量**（值来自 `../constants` / `../live` 单一真源）。
+ */
+const INLINE_CONSTANTS: ReadonlyArray<{ name: string; value: unknown }> = [
+  // BUDGET_CATEGORIES 被内联的 summarizeBudgetByCategory 使用（类别固定顺序）。
+  { name: 'BUDGET_CATEGORIES', value: BUDGET_CATEGORIES },
+  // 地图瓦片边长：`worldXY` 的自由变量，导出地图控制器与静态示意图共用同一口径。
+  { name: 'TILE', value: 256 },
+  // 时段字典与出行方式候选：日卡片渲染与节点投影共用（三端同一份）。
+  { name: 'LIVE_SLOT_ORDER', value: LIVE_SLOT_ORDER },
+  { name: 'LIVE_SLOT_LABELS', value: LIVE_SLOT_LABELS },
+  { name: 'LIVE_OTHER_LABEL', value: LIVE_OTHER_LABEL },
+  { name: 'MODE_LABELS', value: MODE_LABELS },
+  { name: 'MODE_OPTIONS', value: MODE_OPTIONS },
+];
+
+/** 需要内联到浏览器运行时的渲染函数（顺序固定，保证产物确定性）。 */
+const INLINE_RENDERERS = [
+  // 地图点击看板文案（App 与导出 HTML 共用同一份内容实现）。
+  buildPlaceCard,
+  // 被渲染函数直接依赖的模块级辅助函数，**必须一并内联**，
+  // 否则导出的 HTML 在浏览器里会抛 ReferenceError（回归用例见 test/renderer/export-selfcontained.test.ts）
+  indexPlaces,
+  transitOf,
+  // 节点投影（日卡片排版与宿主叠加层共用同一份）：连同它依赖的私有 helper 一起内联。
+  stripBracket,
+  nameFragments,
+  mentionScore,
+  transitRef,
+  bestSlot,
+  timeOfText,
+  placeHighlights,
+  placeNotes,
+  detailOfPlace,
+  orderInSlot,
+  planDayNodes,
+  // 日卡片与节点
+  spotHtml,
+  segmentHtml,
+  renderLiveNode,
+  groupDayNodes,
+  renderDayCards,
+  // 费用（预算明细 / 分类汇总 / 实际记账区块）
+  costFilteredBudget,
+  costFilteredActualEntries,
+  actualSumForItem,
+  actualSumForCategory,
+  costFilterDays,
+  renderCostSummary,
+  renderCostOverviewMeta,
+  renderCostDetail,
+  renderCostTypeSummary,
+  renderCostActualSection,
+] as const;
+
+/** 需要内联的引擎函数（来自 money / budget —— 口径只有这一份实现）。 */
+const INLINE_ENGINE = [
+  escapeHtml,
+  formatYuan,
+  formatCents,
+  // 入参与**运算中间结果**的安全整数护栏是同一个函数（assertIntegerAmount），
+  // 因此这里内联它一个就够 —— 不要另加私有 helper，
+  // 否则导出的 HTML 在浏览器里会抛 ReferenceError
+  // （回归用例见 test/renderer/export-selfcontained.test.ts）。
+  assertIntegerAmount,
+  avgOf,
+  perPerson,
+  budgetItemAvg,
+  summarizeBudget,
+  summarizeBudgetByCategory,
+  filterBudgetItems,
+  // 导出 HTML 的交互地图：瓦片选级 / 落点投影必须与静态示意图同一份实现。
+  worldXY,
+] as const;
+
+/**
+ * 规范化内联函数的源码。
+ *
+ * 【为什么需要这一步】
+ * `Function.prototype.toString` 拿到的是**当前打包/编译产物**里的函数源码。
+ * - 用 `tsc` 构建时（生产路径），函数体里引用的是普通标识符，与运行时作用域里的
+ * `var indexPlaces = ...` 天然对应 ✅；
+ * - 但在 **Vitest / Vite 的 SSR 转换**下，模块导入会被改写成命名空间访问
+ * （如 `__vite_ssr_import_0__.indexPlaces`），直接内联到浏览器就会抛
+ * `ReferenceError: __vite_ssr_import_0__ is not defined` ❌。
+ *
+ * 因此这里把「打包器加的命名空间前缀」剥掉，恢复成裸标识符。
+ * 只对**已知依赖名单**里的名字做替换，避免误伤字符串字面量里的点号。
+ */
+function normalizeInlinedSource(source: string, scopeNames: ReadonlySet<string>): string {
+  return source.replace(
+    /__vite_ssr_import_\d+__\.([A-Za-z_$][\w$]*)/g,
+    (match, name: string) => (scopeNames.has(name) ? name : match),
+  );
+}
+
+/**
+ * 生成运行时脚本源码（不含上下文，上下文处留占位符）。
+ *
+ * @returns 完整运行时脚本（可直接内联进 `<script>`）
+ */
+export function buildRuntimeScriptFromSource(): string {
+  const declarations: string[] = [];
+
+  // 自由变量：常量数组用 JSON 注入（值来自单一真源）。
+  for (const constant of INLINE_CONSTANTS) {
+    declarations.push(`var ${constant.name} = ${JSON.stringify(constant.value)};`);
+  }
+
+  const dependencies = [...INLINE_ENGINE, ...INLINE_RENDERERS];
+  // 运行时作用域里声明的所有名字（函数 + 常量），用于把打包器的命名空间前缀还原成裸标识符。
+  const scopeNames = new Set<string>([...dependencies.map((fn) => fn.name), ...INLINE_CONSTANTS.map((c) => c.name)]);
+
+  for (const fn of dependencies) {
+    declarations.push(`var ${fn.name} = ${normalizeInlinedSource(fn.toString(), scopeNames)};`);
+  }
+
+  declarations.push(`var CTX = ${RUNTIME_CTX_PLACEHOLDER};`);
+
+  return `(function(){
+"use strict";
+${declarations.join('\n')}
+
+/* 【单例】同一页可能挂多个宿主，每个宿主都会注入一次同一份脚本。
+   已经装过就不要再装：否则每个脚本各有一份 instances 表，宿主后来的
+   setActuals / setState 会发给「最后一次装的那份」，看不见别的宿主启动的实例。
+   已有实例时只做一次 autoboot 清扫：同一文档里被替换过的宿主（例如测试里
+   重挂整份导出 HTML）需要重建实例，否则已被移除的 DOM 仍被原实例持有。 */
+if (typeof window !== 'undefined' && window.__tripRendererBoot) {
+  if (typeof window.__tripRendererAutoboot === 'function') {
+    try { window.__tripRendererAutoboot(); } catch (e) {}
+  }
+  return;
+}
+
+/* ── 根元素寻址：同一页可能挂多个实例，绝不能互相覆盖 ───────────────── */
+/* 注意：这里的 document / window 是宿主作用域（浏览器全局或测试注入的参数），
+   不要在本脚本里重新声明同名变量 —— 那会遮蔽它们，在只注入 document 的环境里直接失效。 */
+var instances = [];
+
+function nodeOf(root, id) {
+  if (!root) return null;
+  if (root === document) {
+    return typeof document.getElementById === 'function' ? document.getElementById(id) : null;
+  }
+  if (typeof root.querySelector === 'function') {
+    var hit = root.querySelector('#' + id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function setHtml(root, id, html) {
+  var el = nodeOf(root, id);
+  if (el) el.innerHTML = html;
+}
+
+function emit(root, name, detail) {
+  try {
+    var event = new CustomEvent(name, { detail: detail, bubbles: true });
+    var target = root && typeof root.dispatchEvent === 'function' ? root : document;
+    target.dispatchEvent(event);
+  } catch (e) {}
+}
+
+/* 地图所需的序列化数据：先按 id 取（导出页 / 单实例），取不到再退回全局扫描。 */
+function readJson(root, id) {
+  var el = nodeOf(root, id);
+  if (!el) return null;
+  try { return JSON.parse(el.textContent); } catch (e) { return null; }
+}
+
+/* ── 单实例 ──────────────────────────────────────────────────────────── */
+function startInstance(root, options) {
+  var payload = readJson(root, 'trip-data');
+  // 数据区载荷为 {trip, phases}；也接受直接传入 TripData。
+  var data = payload && payload.trip ? payload.trip : payload;
+  if (!data) return null;
+
+  var opts = options || {};
+  var dataEl = nodeOf(root, 'trip-data');
+  var state = { day: 0, cday: 0, ctype: '', spot: '' };
+  var actuals = opts.actuals || null;
+  var listeners = [];
+
+  function listen(target, type, handler) {
+    if (!target || typeof target.addEventListener !== 'function') return;
+    target.addEventListener(type, handler);
+    listeners.push({ target: target, type: type, handler: handler });
+  }
+
+  function markSpot(key) {
+    if (root === document || typeof root.querySelectorAll !== 'function') return;
+    var spots = root.querySelectorAll('#daylist .spot[data-key]');
+    for (var i = 0; i < spots.length; i += 1) {
+      spots[i].classList.toggle('on', String(spots[i].getAttribute('data-key')) === String(key));
+    }
+  }
+
+  function costFilter() {
+    return { day_no: state.cday || undefined, category: state.ctype || undefined };
+  }
+
+  /* 当前筛选的完整态：行程域（day_no）+ 费用域（cost_day_no / category / days）。
+     费用域的 days 由渲染器自己的 costFilterDays 算出 —— 唯一推导实现；
+     宿主（地图）不自行推导，避免「明细三行、地图画五天」。 */
+  function filterState() {
+    var cf = costFilter();
+    var costActive = !!(cf.day_no || cf.category);
+    return {
+      day_no: state.day || undefined,
+      cost_day_no: cf.day_no,
+      category: cf.category,
+      days: costActive ? costFilterDays(data, cf) : undefined
+    };
+  }
+
+  function emitFilter() {
+    emit(root, 'trip:filter', filterState());
+  }
+
+  function notifyHost() {
+    if (typeof opts.onStateChange === 'function') {
+      try { opts.onStateChange(getState()); } catch (e) {}
+    }
+    emit(root, 'trip:state', getState());
+  }
+
+  function getState() {
+    return { day: state.day, cday: state.cday, ctype: state.ctype, spot: state.spot };
+  }
+
+  function markChip(container, attr, value) {
+    var box = nodeOf(root, container);
+    if (!box || typeof box.querySelectorAll !== 'function') return;
+    var buttons = box.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i += 1) {
+      var raw = buttons[i].getAttribute(attr);
+      buttons[i].classList.toggle('on', String(raw) === String(value));
+    }
+  }
+
+  /* 重画与筛选无关的控件状态（chip 高亮 / 侧栏折叠 / Tab），保证重绘后仍一致 */
+  function paintChips() {
+    markChip('daybar', 'data-day', state.day);
+    markChip('costdaybar', 'data-cday', state.cday);
+    markChip('costtypebar', 'data-ctype', state.ctype);
+  }
+
+  function paint() {
+    setHtml(root, 'daylist', renderDayCards(CTX, data, { day_no: state.day || undefined }));
+    markSpot(state.spot);
+    var cf = costFilter();
+    setHtml(root, 'costsum', renderCostSummary(CTX, data, cf, actuals || undefined));
+    setHtml(root, 'costoverviewmeta', renderCostOverviewMeta(CTX, data, cf, actuals || undefined));
+    setHtml(root, 'costdetail', renderCostDetail(CTX, data, cf, actuals || undefined));
+    setHtml(root, 'costtypesum', renderCostTypeSummary(CTX, data, cf, actuals || undefined));
+    setHtml(root, 'costactual', renderCostActualSection(CTX, data, cf, actuals || undefined));
+    paintChips();
+  }
+
+  function applyTripFilter() {
+    paint();
+    emitFilter();
+  }
+
+  function applyCostFilter() {
+    paint();
+    emitFilter();
+  }
+
+  function setState(next, silent) {
+    if (!next) return;
+    if (typeof next.day === 'number') state.day = next.day;
+    if (typeof next.cday === 'number') state.cday = next.cday;
+    if (typeof next.ctype === 'string') state.ctype = next.ctype;
+    if (typeof next.spot === 'string') state.spot = next.spot;
+    paint();
+    emitFilter();
+    if (!silent) notifyHost();
+  }
+
+  function setActuals(next) {
+    var normalized = next || null;
+    if (JSON.stringify(actuals || null) === JSON.stringify(normalized)) return;
+    actuals = normalized;
+    paint();
+  }
+
+  /* 节点 key 拆出定位所需的三级区间（d2-meal-breakfast / d2-slot-morning / 段 / 景点） */
+  function nodeDetail(el) {
+    var key = el.getAttribute('data-live-node') || '';
+    var kind = el.getAttribute('data-kind') || '';
+    var match = /^d(\\d+)-/.exec(key);
+    var dayNo = match ? parseInt(match[1], 10) : 0;
+    var grp = el.closest ? el.closest('.livegrp[data-live-group]') : null;
+    var group = grp ? grp.getAttribute('data-live-group') : '';
+    var slot = group && group !== 'other' ? group : '';
+    return { key: key, day_no: dayNo, slot: slot, kind: kind || 'node' };
+  }
+
+  var appEl = nodeOf(root, 'app');
+  var clickTarget = (appEl && typeof appEl.addEventListener === 'function') ? appEl : (typeof root.addEventListener === 'function' ? root : null);
+  listen(clickTarget, 'click', function (ev) {
+    var el = ev.target;
+    if (!el || !el.getAttribute) return;
+    /* 宿主注入的 UI（记一笔按钮 / 面板、宿主的输入框）与 <details> 展开箭头
+       不参与节点定位 / 地图聚焦分派。 */
+    if (el.closest && (el.closest('[data-ti-edit]') || el.closest('[data-ta-overlay]'))) return;
+    if (el.closest && el.closest('summary')) return;
+    var spotEl = el.closest ? el.closest('.spot[data-key]') : null;
+    if (spotEl) {
+      var spotKey = spotEl.getAttribute('data-key');
+      state.spot = state.spot === spotKey ? '' : spotKey;
+      markSpot(state.spot);
+      emit(root, 'trip:focus', { place_key: state.spot });
+      notifyHost();
+      return;
+    }
+    /* 当日交通段也是地图入口：把起终点交给宿主聚焦（focusSegment）。 */
+    var segEl = el.closest ? el.closest('.mini[data-from][data-to]') : null;
+    if (segEl) {
+      state.spot = '';
+      markSpot('');
+      emit(root, 'trip:focus-segment', {
+        segment_id: segEl.getAttribute('data-segment-id') || '',
+        from_key: segEl.getAttribute('data-from') || '',
+        to_key: segEl.getAttribute('data-to') || ''
+      });
+      notifyHost();
+      return;
+    }
+    /* 节点行：点它就是「下一步在这里记一笔」（定位区间交给宿主，界面由宿主叠加层画） */
+    var nodeEl = el.closest ? el.closest('[data-live-node]') : null;
+    if (nodeEl) {
+      emit(root, 'trip:node', nodeDetail(nodeEl));
+      return;
+    }
+    var v;
+    if ((v = el.getAttribute('data-day')) !== null) {
+      state.day = parseInt(v, 10) || 0;
+      state.spot = '';
+      applyTripFilter();
+      emit(root, 'trip:focus', { place_key: '' });
+      notifyHost();
+      return;
+    }
+    if ((v = el.getAttribute('data-cday')) !== null) {
+      state.cday = parseInt(v, 10) || 0;
+      state.spot = '';
+      markSpot('');
+      applyCostFilter();
+      emit(root, 'trip:focus', { place_key: '' });
+      notifyHost();
+      return;
+    }
+    if ((v = el.getAttribute('data-ctype')) !== null) {
+      state.ctype = v;
+      state.spot = '';
+      markSpot('');
+      applyCostFilter();
+      emit(root, 'trip:focus', { place_key: '' });
+      notifyHost();
+    }
+  });
+
+  function syncTabFilters(id) {
+    var isTrip = id === 'tab-trip';
+    var isCost = id === 'tab-cost';
+    var df = nodeOf(root, 'dayfrow');
+    if (df) df.classList.toggle('hidden', !isTrip);
+    var cdf = nodeOf(root, 'costdayfrow');
+    if (cdf) cdf.classList.toggle('hidden', !isCost);
+    var ctf = nodeOf(root, 'costtypefrow');
+    if (ctf) ctf.classList.toggle('hidden', !isCost);
+  }
+
+  ['tab-trip', 'tab-cost', 'tab-stay'].forEach(function (id) {
+    var el = nodeOf(root, id);
+    listen(el, 'change', function () {
+      syncTabFilters(id);
+      var labels = (root === document || typeof root.querySelectorAll !== 'function') ? [] : root.querySelectorAll('.tab');
+      for (var i = 0; i < labels.length; i += 1) {
+        labels[i].classList.toggle('on', labels[i].getAttribute('for') === id);
+      }
+      emit(root, 'trip:tab', { tab: id.replace('tab-', '') });
+    });
+  });
+  var costRadio = nodeOf(root, 'tab-cost');
+  var stayRadio = nodeOf(root, 'tab-stay');
+  syncTabFilters(costRadio && costRadio.checked ? 'tab-cost' : (stayRadio && stayRadio.checked ? 'tab-stay' : 'tab-trip'));
+
+  var toggle = nodeOf(root, 'sidetoggle');
+  var collapseBox = nodeOf(root, 'collapse-toggle');
+  function syncCollapsed(collapsed) {
+    document.body.classList.toggle('collapsed', collapsed);
+    if (collapseBox) collapseBox.checked = collapsed;
+    if (toggle) toggle.textContent = collapsed ? '▸ 展开' : '▾ 收起';
+    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+  }
+  listen(toggle, 'click', function () {
+    syncCollapsed(!document.body.classList.contains('collapsed'));
+  });
+  listen(collapseBox, 'change', function () {
+    syncCollapsed(collapseBox.checked);
+  });
+
+  if (opts.state) setState(opts.state, true);
+  else { paint(); emitFilter(); }
+
+  /* ── 导出 HTML 地图：公开瓦片 + 拖拽 / 缩放 ─────────────────────
+   * 静态 SVG 是不执行 JS 时的降级底图；脚本跑起来后换成真实瓦片平面，
+   * 滚轮 / 双击 / 按钮缩放，拖拽平移。App / Web 的 #map 由宿主 MapView 接管，不升级。 */
+  function tileUrl(x, y, z) {
+    var host = 'webrd0' + (((x + y) % 4) + 1) + '.is.autonavi.com';
+    return 'https://' + host + '/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=' + x + '&y=' + y + '&z=' + z;
+  }
+
+  function initInteractiveMap(mapData) {
+    var mapEl = nodeOf(root, 'map');
+    if (!mapEl) return;
+    // App / Web / 分享页的 #map 由宿主 MapView 接管；只有独立打开的导出文件升级。
+    var app = nodeOf(root, 'app');
+    if (app && app.getAttribute('data-layout') === 'embedded') return;
+    var stages = mapEl.querySelectorAll ? mapEl.querySelectorAll('.mpsvg__stage') : [];
+    var stage = stages && stages[0];
+    if (!stage || typeof stage.querySelector !== 'function') return;
+
+    if (!mapData.places || mapData.places.length === 0) return;
+    var places = [];
+    var i;
+    for (i = 0; i < mapData.places.length; i += 1) {
+      var place = mapData.places[i];
+      if (typeof place.lat === 'number' && typeof place.lng === 'number') places.push(place);
+    }
+    if (places.length === 0) return;
+
+    var view = document.createElement('div');
+    view.className = 'mpsvg__view';
+    var tileBox = document.createElement('div');
+    tileBox.className = 'mpsvg__tiles';
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'mpsvg__overlay');
+    // 覆盖层的静态 CSS 是 pointer-events:none（不挡拖拽）；这里改为可点，
+    // 落点 / 路段点击才收得到。事件仍冒泡到 view，拖拽 / 滚轮照常工作。
+    svg.style.pointerEvents = 'auto';
+    view.appendChild(tileBox);
+    view.appendChild(svg);
+    stage.innerHTML = '';
+    stage.appendChild(view);
+
+    var tools = document.createElement('div');
+    tools.className = 'mpsvg__zoom';
+    var zin = document.createElement('button');
+    zin.type = 'button';
+    zin.textContent = '＋';
+    zin.title = '放大';
+    var zout = document.createElement('button');
+    zout.type = 'button';
+    zout.textContent = '－';
+    zout.title = '缩小';
+    var zreset = document.createElement('button');
+    zreset.type = 'button';
+    zreset.textContent = '⟲';
+    zreset.title = '回到全程视野';
+    tools.appendChild(zin);
+    tools.appendChild(zout);
+    tools.appendChild(zreset);
+    stage.appendChild(tools);
+
+    var MINZ = 3;
+    var MAXZ = 17;
+    var view3 = { z: 4, cx: 0, cy: 0 };
+    var w = stage.clientWidth || 800;
+    var h = stage.clientHeight || 600;
+    var visiblePlaces = places;
+    var visibleSegments = mapData.segments || [];
+    var activeSegmentId = '';
+
+    /* 地图点击看板：内容全部来自数据区同一份 TripData（buildPlaceCard），不在地图里另写一套。 */
+    var popup = document.createElement('div');
+    popup.className = 'mpsvg__popup';
+    popup.style.cssText = 'position:absolute;left:12px;bottom:56px;z-index:5;max-width:280px;' +
+      'padding:8px 10px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;' +
+      'box-shadow:0 4px 16px rgba(15,23,42,.18);font:12px/1.6 sans-serif;color:#334155';
+    popup.hidden = true;
+    view.appendChild(popup);
+
+    /* 空交集提示：筛选生效但一个地点都不剩时明确告诉用户，不回退成全量地图。 */
+    var emptyHint = document.createElement('div');
+    emptyHint.className = 'mpsvg__empty';
+    emptyHint.hidden = true;
+    emptyHint.textContent = '当前筛选下没有可画的地点';
+    emptyHint.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);' +
+      'font:12px/1.8 sans-serif;color:#64748b;background:rgba(255,255,255,.9);' +
+      'border:1px solid #cbd5e1;border-radius:8px;padding:6px 12px;z-index:2';
+    view.appendChild(emptyHint);
+
+    function hideInfo() {
+      popup.hidden = true;
+      popup.innerHTML = '';
+    }
+
+    function showInfo(key) {
+      var card = buildPlaceCard(data, key);
+      if (!card || !card.title) return;
+      while (popup.firstChild) popup.removeChild(popup.firstChild);
+      var head = document.createElement('div');
+      head.style.cssText = 'display:flex;align-items:center;gap:8px';
+      var title = document.createElement('b');
+      title.style.cssText = 'flex:1';
+      title.textContent = card.title;
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.title = '关闭';
+      close.setAttribute('data-close-info', '1');
+      close.style.cssText = 'border:0;background:transparent;color:#64748b;cursor:pointer';
+      close.textContent = '✕';
+      head.appendChild(title);
+      head.appendChild(close);
+      popup.appendChild(head);
+      for (var r = 0; r < card.lines.length; r += 1) {
+        var row = document.createElement('div');
+        row.style.cssText = 'margin-top:5px;white-space:normal;word-break:break-word';
+        row.textContent = card.lines[r];
+        popup.appendChild(row);
+      }
+      if (card.link) {
+        var linkBox = document.createElement('div');
+        linkBox.style.cssText = 'margin-top:5px';
+        var link = document.createElement('a');
+        link.href = card.link.href;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.style.color = '#0f766e';
+        link.textContent = card.link.label;
+        linkBox.appendChild(link);
+        popup.appendChild(linkBox);
+      }
+      popup.hidden = false;
+    }
+
+    function boundsAt(z) {
+      var minX = Infinity;
+      var minY = Infinity;
+      var maxX = -Infinity;
+      var maxY = -Infinity;
+      var source = visiblePlaces.length > 0 ? visiblePlaces : places;
+      for (var k = 0; k < source.length; k += 1) {
+        var pt = worldXY(source[k].lng, source[k].lat, z);
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+      return { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
+    }
+
+    function fit() {
+      w = stage.clientWidth || w;
+      h = stage.clientHeight || h;
+      var z = MAXZ;
+      var box = boundsAt(z);
+      while (z > MINZ && (box.maxX - box.minX > w * 0.88 || box.maxY - box.minY > h * 0.88)) {
+        z -= 1;
+        box = boundsAt(z);
+      }
+      if (box.maxX - box.minX < 1e-6 && box.maxY - box.minY < 1e-6) {
+        z = 12;
+        box = boundsAt(z);
+      }
+      view3.z = z;
+      view3.cx = (box.minX + box.maxX) / 2;
+      view3.cy = (box.minY + box.maxY) / 2;
+      render();
+    }
+
+    function addSvg(name, attrs) {
+      var node = document.createElementNS('http://www.w3.org/2000/svg', name);
+      var key;
+      for (key in attrs) {
+        if (Object.prototype.hasOwnProperty.call(attrs, key)) node.setAttribute(key, attrs[key]);
+      }
+      return node;
+    }
+
+    function render() {
+      var z = view3.z;
+      var n = Math.pow(2, z);
+      var left = view3.cx - w / 2;
+      var top = view3.cy - h / 2;
+      var tx0 = Math.floor(left / TILE);
+      var tx1 = Math.floor((left + w) / TILE);
+      var ty0 = Math.max(0, Math.floor(top / TILE));
+      var ty1 = Math.min(n - 1, Math.floor((top + h) / TILE));
+      var html = '';
+      var count = 0;
+      var ty;
+      var tx;
+      for (ty = ty0; ty <= ty1 && count < 80; ty += 1) {
+        for (tx = tx0; tx <= tx1 && count < 80; tx += 1) {
+          var wrapped = ((tx % n) + n) % n;
+          html += '<img alt="" src="' + tileUrl(wrapped, ty, z) + '" style="left:' +
+            (tx * TILE - left) + 'px;top:' + (ty * TILE - top) +
+            'px" referrerpolicy="no-referrer">';
+          count += 1;
+        }
+      }
+      tileBox.innerHTML = html;
+      emptyHint.hidden = !(filterActive && visiblePlaces.length === 0 && !activeSpot && !activeSegmentId);
+
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+      svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+
+      var segs = visibleSegments;
+      for (var s = 0; s < segs.length; s += 1) {
+        var seg = segs[s];
+        if (!seg.from || !seg.to) continue;
+        if (typeof seg.from.lat !== 'number' || typeof seg.from.lng !== 'number') continue;
+        if (typeof seg.to.lat !== 'number' || typeof seg.to.lng !== 'number') continue;
+        var a = worldXY(seg.from.lng, seg.from.lat, z);
+        var b = worldXY(seg.to.lng, seg.to.lat, z);
+        var active = activeSegmentId && seg.id === activeSegmentId;
+        svg.appendChild(
+          addSvg('line', {
+            x1: a.x - left,
+            y1: a.y - top,
+            x2: b.x - left,
+            y2: b.y - top,
+            stroke: active ? '#dc2626' : (mapData.mode_colors[seg.mode] || '#64748b'),
+            'stroke-width': active ? '8' : '3',
+            'stroke-linecap': 'round',
+            opacity: '0.85'
+          })
+        );
+        // 透明粗线是点击热区：3px 的细线在触屏上几乎点不中。
+        svg.appendChild(
+          addSvg('line', {
+            x1: a.x - left,
+            y1: a.y - top,
+            x2: b.x - left,
+            y2: b.y - top,
+            stroke: 'transparent',
+            'stroke-width': '14',
+            'data-segment-id': seg.id || '',
+            style: 'cursor:pointer'
+          })
+        );
+      }
+
+      var placed = [];
+      for (var p = 0; p < visiblePlaces.length; p += 1) {
+        var point = visiblePlaces[p];
+        var pos = worldXY(point.lng, point.lat, z);
+        var x = pos.x - left;
+        var y = pos.y - top;
+        if (x < -40 || x > w + 40 || y < -40 || y > h + 40) continue;
+        var dot = addSvg('circle', {
+          cx: x, cy: y, r: 5, fill: '#0f766e', stroke: '#fff', 'stroke-width': 2,
+          'data-key': point.key, style: 'cursor:pointer'
+        });
+        var title = addSvg('title', {});
+        title.textContent = point.name;
+        dot.appendChild(title);
+        svg.appendChild(dot);
+
+        var tw = Math.min(180, String(point.name).length * 11 + 8);
+        var flip = x > w - tw - 20;
+        var lx = flip ? x - 8 : x + 8;
+        var box = { x1: flip ? lx - tw : lx, y1: y - 11, x2: flip ? lx : lx + tw, y2: y + 5 };
+        var clash = false;
+        for (var c = 0; c < placed.length; c += 1) {
+          var other = placed[c];
+          if (!(box.x2 < other.x1 || box.x1 > other.x2 || box.y2 < other.y1 || box.y1 > other.y2)) {
+            clash = true;
+            break;
+          }
+        }
+        if (clash) continue;
+        placed.push(box);
+        var text = addSvg('text', {
+          x: lx, y: y + 4, 'text-anchor': flip ? 'end' : 'start', 'class': 'mpsvg__lb'
+        });
+        text.textContent = point.name;
+        svg.appendChild(text);
+      }
+    }
+
+    function zoomAt(delta, px, py) {
+      var oldZ = view3.z;
+      var nextZ = Math.max(MINZ, Math.min(MAXZ, oldZ + delta));
+      if (nextZ === oldZ) return;
+      var scale = Math.pow(2, nextZ - oldZ);
+      var worldX = (view3.cx - w / 2 + px) * scale;
+      var worldY = (view3.cy - h / 2 + py) * scale;
+      view3.z = nextZ;
+      view3.cx = worldX - px + w / 2;
+      view3.cy = worldY - py + h / 2;
+      render();
+    }
+
+    zin.addEventListener('click', function () { zoomAt(1, w / 2, h / 2); });
+    zout.addEventListener('click', function () { zoomAt(-1, w / 2, h / 2); });
+    zreset.addEventListener('click', function () {
+      if (activeSpot) {
+        applySpotFocus('');
+        return;
+      }
+      activeSegmentId = '';
+      hideInfo();
+      fit();
+    });
+
+    view.addEventListener('wheel', function (ev) {
+      ev.preventDefault();
+      var rect = view.getBoundingClientRect();
+      zoomAt(ev.deltaY < 0 ? 1 : -1, ev.clientX - rect.left, ev.clientY - rect.top);
+    }, { passive: false });
+
+    var drag = null;
+    view.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== undefined && ev.button !== 0) return;
+      drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+      try { view.setPointerCapture(ev.pointerId); } catch (e) {}
+      view.classList.add('dragging');
+    });
+    view.addEventListener('pointermove', function (ev) {
+      if (!drag || (drag.id !== undefined && ev.pointerId !== drag.id)) return;
+      var dx = ev.clientX - drag.x;
+      var dy = ev.clientY - drag.y;
+      drag.x = ev.clientX;
+      drag.y = ev.clientY;
+      view3.cx -= dx;
+      view3.cy -= dy;
+      render();
+    });
+    function endDrag() {
+      drag = null;
+      view.classList.remove('dragging');
+    }
+    view.addEventListener('pointerup', endDrag);
+    view.addEventListener('pointercancel', endDrag);
+    view.addEventListener('pointerleave', function () { if (drag) endDrag(); });
+    view.addEventListener('dblclick', function (ev) {
+      var rect = view.getBoundingClientRect();
+      zoomAt(1, ev.clientX - rect.left, ev.clientY - rect.top);
+    });
+
+    /* 点击落点 → 看板；点击路段 → 高亮并聚焦（参考设计里的 click 看板 / focusSegment）。 */
+    svg.addEventListener('click', function (ev) {
+      var el = ev.target;
+      if (!el || !el.getAttribute) return;
+      var segNode = el.getAttribute('data-segment-id') !== null
+        ? el
+        : (el.closest ? el.closest('[data-segment-id]') : null);
+      if (segNode) {
+        activeSegmentId = segNode.getAttribute('data-segment-id') || '';
+        hideInfo();
+        render();
+        return;
+      }
+      var dotNode = el.getAttribute('data-key') !== null
+        ? el
+        : (el.closest ? el.closest('[data-key]') : null);
+      if (dotNode) {
+        activeSegmentId = '';
+        showInfo(dotNode.getAttribute('data-key') || '');
+        render();
+      }
+    });
+    popup.addEventListener('click', function (ev) {
+      var el = ev.target;
+      if (el && el.getAttribute && el.getAttribute('data-close-info') !== null) hideInfo();
+    });
+
+    var resizeTimer = null;
+    window.addEventListener('resize', function () {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        w = stage.clientWidth || w;
+        h = stage.clientHeight || h;
+        render();
+      }, 120);
+    });
+
+    /* 费用页「类型」也参与地图收敛：类型本身没有坐标，能落到地图的是
+       「哪些天的预算里有这个类型」——用这些天的地点与交通段，而不是整张地图。 */
+    function daysOfCategory(category) {
+      var days = {};
+      if (!category || !data || !data.budget_items) return days;
+      for (var i = 0; i < data.budget_items.length; i += 1) {
+        var item = data.budget_items[i];
+        if (item.category === category) days[item.day_no] = true;
+      }
+      return days;
+    }
+
+    function placeKeysOfDays(days) {
+      var keys = {};
+      if (!data || !data.days) return keys;
+      for (var i = 0; i < data.days.length; i += 1) {
+        if (!days[data.days[i].day_no]) continue;
+        var dayKeys = data.days[i].place_keys || [];
+        for (var k = 0; k < dayKeys.length; k += 1) keys[dayKeys[k]] = true;
+      }
+      return keys;
+    }
+
+    var lastFilter = {};
+    var activeSpot = '';
+    var filterActive = false;
+
+    // 行程筛选（日期）与费用筛选（日期 ∩ 类型）同时生效，取交集；days 字段由渲染器算出。
+    function applyMapFilter(detail) {
+      lastFilter = detail || {};
+      activeSegmentId = '';
+      hideInfo();
+      var dayNo = typeof lastFilter.day_no === 'number' ? lastFilter.day_no : 0;
+      var mode = typeof lastFilter.mode === 'string' ? lastFilter.mode : '';
+      var category = typeof lastFilter.category === 'string' ? lastFilter.category : '';
+      var costDay = typeof lastFilter.cost_day_no === 'number' ? lastFilter.cost_day_no : 0;
+      var hasDays = Object.prototype.toString.call(lastFilter.days) === '[object Array]';
+      filterActive = !!(dayNo || mode || category || costDay || hasDays);
+      if (!filterActive) {
+        visiblePlaces = places;
+        visibleSegments = mapData.segments || [];
+        fit();
+        return;
+      }
+      var costDays = hasDays ? lastFilter.days : null;
+      if (!hasDays && category) {
+        // 外部直接派发 category（未带 days）时，导出页自己把类型映射到相关日期。
+        var byCategory = daysOfCategory(category);
+        costDays = [];
+        for (var cdKey in byCategory) {
+          if (Object.prototype.hasOwnProperty.call(byCategory, cdKey)) costDays.push(parseInt(cdKey, 10));
+        }
+      }
+      if (costDay) {
+        // 费用日期与费用类型取交集：类型里没有这一天 → 交集为空。
+        costDays = costDays && costDays.indexOf(costDay) < 0 ? [] : [costDay];
+      }
+      var segs = mapData.segments || [];
+      visibleSegments = [];
+      var keys = {};
+      for (var s = 0; s < segs.length; s += 1) {
+        var seg = segs[s];
+        if (dayNo && seg.day_no !== dayNo) continue;
+        if (mode && seg.mode !== mode) continue;
+        if (costDays && costDays.indexOf(seg.day_no) < 0) continue;
+        visibleSegments.push(seg);
+        keys[seg.from_key] = true;
+        keys[seg.to_key] = true;
+      }
+      if (dayNo) {
+        var day = null;
+        for (var d = 0; d < (data.days || []).length; d += 1) {
+          if (data.days[d].day_no === dayNo) day = data.days[d];
+        }
+        if (day) {
+          var dayKeys = day.place_keys || [];
+          for (var dk = 0; dk < dayKeys.length; dk += 1) keys[dayKeys[dk]] = true;
+        }
+      }
+      if (costDays) {
+        var wanted = {};
+        for (var cd = 0; cd < costDays.length; cd += 1) wanted[costDays[cd]] = true;
+        var catKeys = placeKeysOfDays(wanted);
+        for (var ck in catKeys) {
+          if (Object.prototype.hasOwnProperty.call(catKeys, ck)) keys[ck] = true;
+        }
+      }
+      visiblePlaces = [];
+      for (var p = 0; p < places.length; p += 1) {
+        if (keys[places[p].key]) visiblePlaces.push(places[p]);
+      }
+      fit();
+    }
+
+    /* 点「看点」→ 地图收到这一个地点 + 与它直接相连的段。
+       再点一次同一看点（place_key 为空）→ 回到当前筛选的视野。 */
+    function applySpotFocus(key) {
+      activeSpot = key || '';
+      if (!activeSpot) {
+        hideInfo();
+        applyMapFilter(lastFilter);
+        return;
+      }
+      activeSegmentId = '';
+      showInfo(activeSpot);
+      var focusPlace = null;
+      var i;
+      for (i = 0; i < places.length; i += 1) {
+        if (places[i].key === activeSpot) focusPlace = places[i];
+      }
+      if (!focusPlace) return;
+      var keys = {};
+      keys[activeSpot] = true;
+      visibleSegments = [];
+      var segs = mapData.segments || [];
+      for (i = 0; i < segs.length; i += 1) {
+        if (segs[i].from_key === activeSpot || segs[i].to_key === activeSpot) {
+          visibleSegments.push(segs[i]);
+          keys[segs[i].from_key] = true;
+          keys[segs[i].to_key] = true;
+        }
+      }
+      visiblePlaces = [];
+      for (i = 0; i < places.length; i += 1) {
+        if (keys[places[i].key]) visiblePlaces.push(places[i]);
+      }
+      var point = worldXY(focusPlace.lng, focusPlace.lat, 13);
+      view3.z = 13;
+      view3.cx = point.x;
+      view3.cy = point.y;
+      render();
+    }
+
+    /* 当日交通卡点击：段两端同时留在视野，并高亮这一段。 */
+    function applySegmentFocus(detail) {
+      var from = detail && detail.from_key;
+      var to = detail && detail.to_key;
+      if (!from || !to) {
+        activeSegmentId = '';
+        applyMapFilter(lastFilter);
+        return;
+      }
+      activeSpot = '';
+      hideInfo();
+      activeSegmentId = (detail && detail.segment_id) || '';
+      var keys = {};
+      keys[from] = true;
+      keys[to] = true;
+      var segs = mapData.segments || [];
+      var pts = [];
+      visibleSegments = [];
+      for (var s = 0; s < segs.length; s += 1) {
+        var seg = segs[s];
+        if (seg.from_key === from && seg.to_key === to) {
+          visibleSegments.push(seg);
+          if (seg.from && seg.to) pts.push(seg.from, seg.to);
+        }
+      }
+      visiblePlaces = [];
+      for (var p = 0; p < places.length; p += 1) {
+        if (keys[places[p].key]) visiblePlaces.push(places[p]);
+      }
+      if (pts.length > 0) {
+        var pa = worldXY(pts[0].lng, pts[0].lat, 12);
+        var pb = worldXY(pts[1].lng, pts[1].lat, 12);
+        view3.z = 12;
+        view3.cx = (pa.x + pb.x) / 2;
+        view3.cy = (pa.y + pb.y) / 2;
+      }
+      render();
+    }
+
+    var mapTarget = (root === document || (typeof document !== 'undefined' && root === document.body))
+      ? document
+      : root;
+    listen(mapTarget, 'trip:filter', function (ev) {
+      if (activeSpot) activeSpot = '';
+      applyMapFilter((ev && ev.detail) || {});
+    });
+    listen(mapTarget, 'trip:focus', function (ev) {
+      applySpotFocus((ev && ev.detail && ev.detail.place_key) || '');
+    });
+    listen(mapTarget, 'trip:focus-segment', function (ev) {
+      applySegmentFocus((ev && ev.detail) || {});
+    });
+
+    fit();
+  }
+
+  var mapData = readJson(root, 'trip-map-data');
+  if (mapData) {
+    try { window.__TRIP_MAP_DATA__ = mapData; } catch (e) {}
+    emit(root, 'trip:map-data', mapData);
+    try { initInteractiveMap(mapData); } catch (e) {}
+  }
+
+  var handle = {
+    root: root,
+    getState: getState,
+    setState: setState,
+    setActuals: setActuals,
+    isStale: function () { return nodeOf(root, 'trip-data') !== dataEl; },
+    destroy: function () {
+      for (var i = 0; i < listeners.length; i += 1) {
+        try { listeners[i].target.removeEventListener(listeners[i].type, listeners[i].handler); } catch (e) {}
+      }
+      listeners = [];
+    }
+  };
+  instances.push(handle);
+  return handle;
+}
+
+/* ── 对外的宿主协议 ──────────────────────────────────────────────────── */
+function instanceOf(root) {
+  if (!root) return instances.length > 0 ? instances[instances.length - 1] : null;
+  for (var i = 0; i < instances.length; i += 1) {
+    if (instances[i].root === root) return instances[i];
+  }
+  return null;
+}
+
+function dropInstance(target) {
+  var existing = instanceOf(target);
+  if (existing) existing.destroy();
+  for (var i = instances.length - 1; i >= 0; i -= 1) {
+    if (instances[i].root === target) instances.splice(i, 1);
+  }
+}
+
+function boot(root, options) {
+  var target = root || (rootsToBoot()[0] || document);
+  if (!target) return null;
+  dropInstance(target);
+  return startInstance(target, options);
+}
+
+/* 需要启动的宿主：页面上每个行程实例（#app 的父元素）。
+   每个宿主各启动一次，绝不互相覆盖。 */
+function rootsToBoot() {
+  var list = [];
+  if (typeof document.querySelectorAll !== 'function') return list;
+  var apps = document.querySelectorAll('#app[data-sk="app"]');
+  for (var i = 0; i < apps.length; i += 1) {
+    var app = apps[i];
+    var host = app && app.parentNode ? app.parentNode : null;
+    if (host) list.push(host);
+  }
+  return list;
+}
+
+/* 宿主在挂载时会把自己的启动参数（筛选态 / 宿主注入列数据）挂在根元素的
+   __tripBoot 上：脚本是异步执行的（动态插入的 <script> 由浏览器排队执行），
+   宿主的同步 boot 调用可能早于脚本安装 —— 那时由这里的自动启动接手，
+   拿 __tripBoot 里的同一份参数启动，行为与宿主显式启动完全一致。 */
+function autoboot() {
+  var roots = rootsToBoot();
+  if (roots.length === 0) {
+    // 兜底：极简环境（只有 id 索引、没有 querySelectorAll）以 document 为根。
+    if (document.getElementById && !instanceOf(document)) startInstance(document, null);
+    return;
+  }
+  for (var i = 0; i < roots.length; i += 1) {
+    var host = roots[i];
+    var existing = instanceOf(host);
+    if (existing) {
+      // DOM 已被整段替换（root 还在但数据节点变了）→ 已有实例必须销毁重建。
+      if (typeof existing.isStale !== 'function' || !existing.isStale()) continue;
+      dropInstance(host);
+    }
+    startInstance(host, host && host.__tripBoot ? host.__tripBoot : null);
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.__tripRendererBoot = function (root, options) { return boot(root, options); };
+  window.__tripRendererSetActuals = function (actuals, root) {
+    var inst = instanceOf(root);
+    if (inst) inst.setActuals(actuals);
+  };
+  window.__tripRendererSetState = function (next, root) {
+    var inst = instanceOf(root);
+    if (inst) inst.setState(next);
+  };
+  window.__tripRendererGetState = function (root) {
+    var inst = instanceOf(root);
+    return inst ? inst.getState() : null;
+  };
+  window.__tripRendererDestroy = function (root) {
+    if (!root) {
+      var fallback = instanceOf(null);
+      if (fallback) fallback.destroy();
+      return;
+    }
+    dropInstance(root);
+  };
+  window.__tripRendererAutoboot = autoboot;
+}
+
+if (document.readyState === 'loading' && typeof document.addEventListener === 'function') {
+  document.addEventListener('DOMContentLoaded', function () { try { autoboot(); } catch (e) {} });
+  /* 脚本在 body 末尾、结构与数据区之后：即便 readyState 仍为 loading，
+     当前文档里的 #app 已经就位，可以直接启动（同步解析型环境也依赖这一点）。 */
+  try { if (rootsToBoot().length > 0) autoboot(); } catch (e) {}
+} else {
+  try { autoboot(); } catch (e) {}
+}
+})();`;
+}

@@ -1,0 +1,27 @@
+{
+  "name": "@tripatlas/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Web 启动入口：组合共享 UI 与在线适配器",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tripatlas/core": "*",
+    "@tripatlas/ui": "*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.3",
+    "jsdom": "^25.0.1",
+    "vite": "^5.4.11"
+  }
+}

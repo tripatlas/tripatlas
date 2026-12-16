@@ -1,0 +1,21 @@
+:root {
+  color-scheme: light;
+  color: #0f172a;
+  background: #f8fafc;
+}
+
+body {
+  margin: 0;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+button {
+  padding: 8px 12px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+input {
+  min-height: 40px;
+}

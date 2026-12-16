@@ -1,0 +1,23 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# 本地环境与密钥（绝不入库）
+.env
+.env.local
+.env.*.local
+
+# Android 本机与构建产物
+apps/mobile/android/local.properties
+apps/mobile/android/.gradle/
+apps/mobile/android/.idea/
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/capacitor-cordova-android-plugins/build/
+apps/mobile/android/app/src/main/assets/public/
+apps/mobile/android/app/src/main/assets/capacitor.config.json
+apps/mobile/android/app/src/main/assets/capacitor.plugins.json

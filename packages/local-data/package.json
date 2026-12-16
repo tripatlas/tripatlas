@@ -1,0 +1,24 @@
+{
+  "name": "@tripatlas/local-data",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "本地数据层：SQLite 驱动接口、迁移器与仓储实现（平台无关，驱动由端侧注入）",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./node": {
+      "types": "./src/nodeDriver.ts",
+      "default": "./src/nodeDriver.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tripatlas/core": "*"
+  }
+}

@@ -1,0 +1,13 @@
+/** 宿主能力端口：由 Web / Android 各自实现，UI 与用例只通过它调用平台能力。 */
+export interface PlatformAdapter {
+  isOnline(): Promise<boolean>;
+  saveTextFile(input: { name: string; mimeType: string; content: string }): Promise<{ uri: string }>;
+  shareText(input: { title: string; text: string }): Promise<void>;
+}
+
+/** 凭证存储端口：令牌、AI 密钥等只能落到系统安全存储，不进普通存储与日志。 */
+export interface SecretStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+  remove(key: string): Promise<void>;
+}
