@@ -14,7 +14,7 @@ export const TEMPLATE_USAGE_STEPS: readonly string[] = [
   '打开任意可用的外部 AI 对话，粘贴「① 提示词」全文',
   '上传「② HTML 模板」文件，或将模板内容粘贴到对话中',
   '让 AI 只修改数据区（<!--TRIP-DATA:BEGIN--> 与 <!--TRIP-DATA:END--> 之间）的 JSON，骨架、样式与脚本保持不动',
-  '把 AI 返回的完整单文件 HTML（或 JSON）保存下来，回到「④ 导回行程」导入',
+  '把 AI 返回的完整单文件 HTML（或 JSON）保存下来，回到「③ 导回行程」导入',
 ];
 
 /**
@@ -104,19 +104,3 @@ export function buildPrompt(plan: PromptPlanInput, extra = ''): string {
 
   return lines.join('\n');
 }
-
-/** 常见错误提示（模板页「③ 契约附录」区）。 */
-export const COMMON_MISTAKES: readonly string[] = [
-  '改了骨架 / 删了 data-sk 标记 → 导入会判定为 P2 降级通道',
-  '新增了未知的 CSS 变量名 → L3 令牌层只允许覆盖既有变量的值',
-  '口碑的 place_key 不在地点字典里 → 命中 XREF_ORPHAN_RATING，进 L2 预检',
-  '预算 low > high → 命中 NUM_LOW_GT_HIGH，进 L2 预检',
-  '日期超出计划的出发/返回区间 → 命中 DATE_OUT_OF_PLAN_RANGE，进 L2 预检',
-  '金额写成负数或带小数 → 命中 NUM_NEGATIVE_AMOUNT / NUM_FRACTION_YUAN',
-  '枚举值写成自由文本（如 place.type = "castle"）→ 命中 ENUM_INVALID_PLACE_TYPE',
-  '某天只写一段正文 / 漏写三餐 / 写成「全天自由活动」→ 交通段与景点归不进时段，会掉到「当天其他」',
-  '预算项缺 id、id 重复或 node_key 不是当天实际行程节点 → 命中 STRUCT_MISSING_BUDGET_ID / STRUCT_DUPLICATE_BUDGET_ID / XREF_UNKNOWN_BUDGET_NODE，进 L2 预检',
-  '预算项按「天 + 类别」合并粗条目、未绑定节点或未按当天时间轴排序 → 费用明细无法落到行程节点，请按节点拆分并排序',
-  '飞机/公路/城际交通段缺少 transit_details → 命中 CONTENT_TRANSIT_MISSING_LONGHAUL 或 CONTENT_TRANSIT_MISSING',
-  '交通段缺 id → 节点绑定与账单归集失去稳定引用，必须为每段写唯一 id',
-];

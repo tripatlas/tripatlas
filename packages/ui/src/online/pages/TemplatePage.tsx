@@ -4,7 +4,7 @@
  * 平台内方式（默认）由服务端异步任务产出待审草稿。
  * 外部方式按 MCP 状态给出两条路径：
  * - MCP 直接生成（已开启且有令牌时默认）：AI 直接读取计划资料并提交草稿，不用下载/导入；
- * - HTML 模板包（无需配置）：保留三件套（提示词 / 模板 / 契约附录），由本页组织；
+ * - HTML 模板包（无需配置）：提示词 + HTML 模板，由本页组织；
  *   模板由共享包的 `exportContractPackage` 生成（与 App 内渲染、导出 HTML 同源），
  *   改好的结果从同页「导回行程」进入导入页（`/plans/:planId/import`）。
  */
@@ -17,7 +17,7 @@ import Paper from '@mui/material/Paper';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
-import { buildContractAnnotations, buildTokenTable, exportContractPackage } from '@tripatlas/shared/export';
+import { exportContractPackage } from '@tripatlas/shared/export';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { usePermissions } from '../hooks/usePermissions.js';
@@ -25,7 +25,6 @@ import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import {
   buildPrompt,
-  COMMON_MISTAKES,
   TEMPLATE_USAGE_STEPS,
 } from '../lib/promptTemplate.js';
 import { buildMcpPrompt } from '../lib/aiAccess.js';
@@ -135,21 +134,15 @@ export function TemplatePage(): JSX.Element {
     return exportContractPackage(empty);
   }, [summary]);
 
-  /** 契约附录。 */
-  const appendix = useMemo(() => {
-    const empty = buildEmptyTrip(summary?.title ? `${summary.title}（模板）` : '行程模板');
-    return `${buildContractAnnotations(empty)}\n${buildTokenTable()}`;
-  }, [summary]);
-
   /** 复制。 */
   const handleCopy = async (text: string, key: string): Promise<void> => {
     const ok = await copyText(text);
     setCopied(ok ? key : null);
   };
 
-  /** 复制全部（三件套）。 */
+  /** 复制全部（提示词 + HTML 模板）。 */
   const handleCopyAll = async (): Promise<void> => {
-    await handleCopy(`${prompt}\n\n===== HTML 模板 =====\n\n${templateHtml}\n\n===== 契约附录 =====\n\n${appendix}`, 'all');
+    await handleCopy(`${prompt}\n\n===== HTML 模板 =====\n\n${templateHtml}`, 'all');
   };
 
   const showMcpChannel = mode === 'template' && mcpEnabled && externalChannel === 'mcp';
@@ -374,31 +367,11 @@ export function TemplatePage(): JSX.Element {
                   </Button>
                 </Paper>
 
-                {/* ③ 契约附录 */}
-                <Paper variant="outlined" sx={{ p: 2 }}>
-                  <div style={{ fontWeight: 700, marginBottom: 8 }}>③ 契约附录</div>
-                  <div style={{ fontSize: 12.5, lineHeight: 1.9 }}>
-                    <b>常见错误</b>
-                    <ul style={{ margin: '4px 0 10px', paddingLeft: 18 }}>
-                      {COMMON_MISTAKES.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={() => void handleCopy(appendix, 'appendix')}
-                    data-testid="copy-appendix"
-                  >
-                    复制契约附录
-                  </Button>
-                </Paper>
               </div>
 
               {selectedPlanId ? (
                 <Paper variant="outlined" sx={{ p: 2, mt: '14px' }} data-testid="template-import-panel">
-                  <div style={{ fontWeight: 700, marginBottom: 8 }}>④ 导回行程</div>
+                  <div style={{ fontWeight: 700, marginBottom: 8 }}>③ 导回行程</div>
                   {canImport ? (
                     <>
                       <p className="ta-small ta-muted" style={{ margin: '0 0 10px' }}>

@@ -222,7 +222,7 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(promptText).not.toContain('tmcp_created_secret');
   });
 
-  it('已连接 MCP 时可切回 HTML 模板包，原三件套与切换提示都在', async () => {
+  it('已连接 MCP 时可切回 HTML 模板包，提示词 / 模板 / 导回与切换提示都在', async () => {
     mocks.access = { ...mocks.rotated };
     renderPage();
     await waitFor(() => expect(screen.getByTestId('template-channels')).toBeTruthy());
@@ -232,9 +232,13 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(screen.getByTestId('template-mcp-hint')).toBeTruthy();
     expect(screen.getByTestId('download-template')).toBeTruthy();
     expect(screen.getByTestId('copy-all')).toBeTruthy();
+    expect(screen.queryByTestId('copy-appendix')).toBeNull();
+    expect(screen.queryByText(/契约附录/)).toBeNull();
     const importPanel = screen.getByTestId('template-import-panel');
+    expect(importPanel.textContent).toContain('③ 导回行程');
     const usageSteps = screen.getByTestId('template-usage-steps');
     expect(usageSteps.textContent).toContain('打开任意可用的外部 AI 对话');
+    expect(usageSteps.textContent).toContain('回到「③ 导回行程」导入');
     expect(usageSteps.textContent).not.toContain('Claude');
     expect(
       importPanel.compareDocumentPosition(usageSteps) & Node.DOCUMENT_POSITION_FOLLOWING,

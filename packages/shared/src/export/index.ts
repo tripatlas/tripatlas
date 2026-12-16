@@ -20,7 +20,6 @@
 
 import type { TripData } from '../types/index.js';
 import type { StyleTokenMap } from '../styles/tokens.js';
-import { STYLE_TOKEN_NAMES, resolveTokens } from '../styles/tokens.js';
 import { buildMetaRegionBlock } from '../contract/markers.js';
 import { computeSkeletonFingerprint } from '../contract/fingerprint.js';
 import { createTemplateMeta } from '../contract/template-meta.js';
@@ -51,77 +50,7 @@ function compactFragment(fragment: string): string {
   );
 }
 
-/** 样式令牌表（L3 层说明 + 当前取值）。 */
-export function buildTokenTable(styleTokens?: StyleTokenMap): string {
-  const resolved = resolveTokens(styleTokens);
-  const rows = STYLE_TOKEN_NAMES.map(
-    (name) =>
-      `<tr><td><code>${name}</code></td><td><code>${resolved[name] ?? ''}</code></td></tr>`,
-  ).join('');
-  return [
-    '<section id="trip-token-table" style="display:none">',
-    '<h3>样式令牌（L3 · AI 唯一可改）</h3>',
-    '<p>修改下列 CSS 变量即可换肤；禁止修改 HTML 骨架与渲染器逻辑。</p>',
-    `<table border="1" cellpadding="4" cellspacing="0"><thead><tr><th>变量</th><th>当前值</th></tr></thead><tbody>${rows}</tbody></table>`,
-    '</section>',
-  ].join('\n');
-}
-
-/** 契约注释区（L1 字段表 + L4 内容要求清单）。 */
-export function buildContractAnnotations(data: TripData): string {
-  const fields: Array<[string, string]> = [
-    ['contract_version', '数据契约版本（本次导出：' + CONTRACT_VERSION + '）'],
-    ['renderer_version', '渲染器版本（本次导出：' + RENDERER_VERSION + '）'],
-    ['title', '行程标题'],
-    ['subtitle', '副标题：出发地·天数·日期范围'],
-    ['meta', '出行人数 / 出发地 / 目的地 / 日期范围 / 天数'],
-    ['overview', '总览：KPI 数组、路线条、决策说明'],
-    ['stays', '住宿分站卡：城市 / 晚数 / 推荐片区 / 参考价 / 理由'],
-    ['reminders', '特别提醒：分类 + 标题 + 正文'],
-    ['days[]', '行程日：day_no / date / title / place_keys / slots / meal_ids / note'],
-    ['places[]', '地点：key / name / lat / lng / type（GCJ-02）/ address / open_note'],
-    ['place_infos{}', '地点补充：desc / food / guide_url / ticket_note / dress_note'],
-    ['ratings{}', '口碑：score / platform / ticket / duration / verdict / evidence'],
-    ['meals{}', '餐食：id / day_no / slot / text'],
-    ['segments[]', '交通段：day_no / mode / from_key / to_key / name / how / duration / cost_text / alert'],
-    ['transit_details{}', '公交明细：ref（day_no|from_key>to_key）/ line / first_last / ticket_channel'],
-    ['budget_items[]', '预算估算：day_no / category / item / low / high / note / count_basis'],
-  ];
-  const enums: Array<[string, string]> = [
-    ['place.type', 'spot 景点 / hotel 住宿 / air 机场 / city 市区 / road 途经点 / food 餐厅'],
-    ['segment.mode', 'air 飞机 / road 城际公路 / city 市内接驳 / walk 步行 / within 景区内部'],
-    ['meal.slot', 'breakfast / lunch / dinner'],
-    ['day.slots', 'morning / afternoon / evening'],
-    ['rating.verdict', '必去 / 值得去 / 可跳过'],
-    ['budget.category', '城际交通 / 住宿 / 当地交通 / 门票 / 餐饮'],
-    ['count_basis', 'per_person / per_group / per_item'],
-  ];
-  const fieldRows = fields
-    .map(([key, desc]) => `<tr><td><code>${key}</code></td><td>${desc}</td></tr>`)
-    .join('');
-  const enumRows = enums
-    .map(([key, desc]) => `<tr><td><code>${key}</code></td><td>${desc}</td></tr>`)
-    .join('');
-
-  return [
-    '<section id="trip-contract-doc" style="display:none">',
-    '<h3>数据契约（L1）</h3>',
-    `<table border="1" cellpadding="4" cellspacing="0"><thead><tr><th>字段</th><th>说明</th></tr></thead><tbody>${fieldRows}</tbody></table>`,
-    '<h3>枚举值</h3>',
-    `<table border="1" cellpadding="4" cellspacing="0"><thead><tr><th>字段</th><th>合法值</th></tr></thead><tbody>${enumRows}</tbody></table>`,
-    '<h3>内容要求清单（L4）</h3>',
-    '<ol><li>地点：名称 + GCJ-02 坐标 + 类型</li><li>补充信息：描述 / 吃什么 / 攻略链接</li>' +
-      '<li>每日安排：上午 / 下午 / 晚上三段</li><li>餐食：早 / 午 / 晚</li>' +
-      '<li>交通段：方式 / 起终点 / 怎么坐 / 耗时 / 费用 / 提醒</li>' +
-      '<li>公交明细：线路 / 首末班 / 购票渠道</li><li>口碑：评分 / 点评量 / 门票 / 时长 / 取舍 / 依据</li>' +
-      '<li>预算：节俭价 / 舒适价 / 说明</li></ol>',
-    `<p>本行程共 ${data.days.length} 天 / ${data.places.length} 个地点 / ${data.segments.length} 段交通 / ${data.budget_items.length} 条预算。</p>`,
-    '</section>',
-  ].join('\n');
-}
-
-/**
- * 导出契约包 HTML。
+/** 导出契约包 HTML。
  *
  * @param data 行程数据
  * @param options 导出选项
