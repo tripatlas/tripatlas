@@ -67,6 +67,9 @@ export type { ImportPrecheckPanelProps } from './components/ImportPrecheckPanel.
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
 export { AdminPage } from './pages/AdminPage.js';
+export { TeamTab, type TeamTabProps } from './pages/TeamTab.js';
+export { VersionSwitcher, type VersionSwitcherProps } from './components/VersionSwitcher.js';
+export { SettlementPanel, type SettlementPanelProps } from './components/SettlementPanel.js';
 export { AdminAiSettings } from './components/AdminAiSettings.js';
 export { AdminMcpSettings } from './components/AdminMcpSettings.js';
 export { McpConnectionPanel, type McpConnectionPanelProps } from './components/McpConnectionPanel.js';
