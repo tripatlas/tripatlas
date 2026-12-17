@@ -69,7 +69,7 @@
 - [x] 本地与服务端同步追加迁移（SQLite 与 PostgreSQL 分别处理表重建）：解除 `(plan_id, version_no)` 唯一约束；版本增加展示顺序、墓碑、`derived_from_version_id`；单一 `plans.active_version_id`，`is_active` 改为派生或移除；成员拆分同步档案与账号链接；`receipts` 统一为附件模型并支持文件名、哈希、大小、墓碑；`expenses.receipts_json` 改为派生投影；明确旧数据中 `importLevel` 为空时的逐字段映射或拒绝规则（规范寄存器要求非空 `importLevel`）。映射与拒绝规则见 `docs/unified-data-model-migration.md`。
 - [x] 服务端投影契约逐列定义：`search_text` 完整公式、`public_roster_json`、分享缓存失效（计划资料与成员变化时不能只按版本 ID 缓存）、管理员读模型、`owner_user_id`、`revision` 等由共享合并引擎确定性派生（见 `docs/projection-contract.md` 与 `packages/sync/src/projection.ts`）。
 - [x] 版本不可变改造：`setPhases` 改为创建新派生版本并切换生效指针；草稿、AI、MCP、分享全部改用 `version_id`（数字版本号仅展示与兼容映射）；冻结分享按 ID 读取墓碑版本；彻底删除前处理未撤销冻结分享、草稿基线和已采纳引用，或让冻结分享保存独立内容快照（见 `docs/version-immutability.md` 与 `purgePreflight.ts`）。
-- [ ] 草稿采纳改为单事务、幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计；并发与重试不重复落版本；生效指针并发切换保留冲突候选。
+- [x] 草稿采纳改为单事务、幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计；并发与重试不重复落版本；生效指针并发切换保留冲突候选。
 - [x] 统一 blob 存储：内容键为 SHA-256，写入采用临时文件 → 校验大小与哈希 → fsync → 原子重命名；上传暂存绑定账号库、计划、上传者与过期时间并预留配额；数据库提交是唯一切换点（见 `docs/blob-storage.md` 与 `apps/server/src/blob/**`）。
 - [x] 旧票据与本地附件迁移：对账 `receipts` 与 `expenses.receipts_json`，处理绝对 `storage_path`、缺失或损坏文件、旧 `/api/receipts/:id` URL 兼容映射；本地旧附件文件按需或分批计算哈希转为 blob，不原地覆盖，崩溃可续跑（`blob/reconcile.ts`、`blob/cli.ts`、`local-data/blobMigration.ts`）。
 - [x] 本地备份兼容：旧 `formatVersion: 1` 长期可导入（校验大小并计算哈希，剥离账号 ID，清同步状态）；新格式若升 v2 必须保留 v1 导入；按需下载附件在备份前补齐内容，或 v2 显式记录“元数据有、内容未下载”，不能默认报错（见 `docs/local-backup-compat.md`）。
@@ -96,21 +96,21 @@
 - [x] 服务端命令层：资格、权限、schema、基线校验 → 生成操作 → 分配 `library_seq` → 追加日志 → 共享合并引擎物化 → 投影旧表与读模型 → 审计 → 幂等回执，同一事务；每操作独立事务，批次互不回滚；写审计记录操作者成员、设备、操作类型，不记录载荷正文。
 - [x] 物化投影：计划、成员、版本、账单、附件与票据、搜索文本、花名册、分享缓存、管理员读模型由合并引擎确定性派生；提供从操作日志与快照全量重建投影的 CLI 与一致性校验。
 - [ ] Web 写路径改造（已绑定计划）：
-  - [ ] 计划创建、资料字段组修改、回收站与恢复；禁止无基线覆盖；移除 `onlineApi.updatePlan` 的 GET 合并读改写。
+  - [ ] 计划创建、资料字段组修改、回收站与恢复（已完成：移除 `onlineApi.updatePlan` 的 GET 合并读改写，已绑定计划 update/delete/restore 经命令层回落，commit 38b092a；待补字段组修订令牌）；禁止无基线覆盖；移除 `onlineApi.updatePlan` 的 GET 合并读改写。
   - [ ] 匿名成员添加、修改、顺序与角色、软删除；账号成员与所有权写路径对已绑定计划关闭。
   - [ ] 版本创建、派生阶段版本、在线切换生效指针、删除墓碑；创建带 `expected_active_version_id`，阶段带 `base_version_id`。
   - [ ] 账单创建、整修订修改、删除、恢复；携带基线修订令牌，不读当前行套补丁。
   - [ ] 附件上传与墓碑删除走命令层，不直接改 `receipts_json` 或账单 revision。
   - [ ] 草稿采纳、AI 采纳走命令层；MCP 与平台 AI 正式写回首版对已绑定计划关闭并写入 TODO，临时草稿生成可保留。
-- [ ] Web 基线令牌与冲突：保留 `revision`，新增不透明 `base_revision_id` 与字段组修订令牌；已绑定计划缺少基线返回 `400 BASELINE_REQUIRED`；`409 CONFLICT` 的 `details` 携带冲突 ID、候选完整内容、当前修订与解决端点；`ApiError` 透传 `details`；Web 增加冲突列表、解决界面与刷新机制，冲突视图模型与文案消费共享纯模块（不依赖 React/MUI），与本地端语义一致。
-- [ ] 历史回填与切换：维护窗口停写，只回填符合资格的自有单人计划；每计划原子生成确定性基线操作并记录完成标记；校验投影与旧表等价；票据转 blob 并校验哈希，输出缺失与损坏报告；回填幂等可续跑。回填完成前不放行该计划绑定。
-- [ ] 回滚规则：新版本接受任何同步或命令写入前可回滚镜像；一旦接受写入禁止旧镜像原地启动，只能前滚，或停写恢复切换前备份、提升 epoch 并让客户端重新 fork（明确切换后写入丢失）。
-- [ ] 测试：路由守卫矩阵、跨账号 IDOR、伪造 actor、角色与账号绑定、每操作事务与 PostgreSQL 并发、基线缺失与过期、409 候选、草稿并发采纳、回填与切换及回滚演练、旧 `/api/sync` 关闭、Web 回归。
+- [ ] Web 基线令牌与冲突（已完成部分，commit 38b092a：`ApiError` 透传 `details`、409 候选与解决端点、共享冲突视图模型、冲突列表/解决页 `/plans/:planId/conflicts`；待补字段组修订令牌与计划页入口链接）：保留 `revision`，新增不透明 `base_revision_id` 与字段组修订令牌；已绑定计划缺少基线返回 `400 BASELINE_REQUIRED`；`409 CONFLICT` 的 `details` 携带冲突 ID、候选完整内容、当前修订与解决端点；`ApiError` 透传 `details`；Web 增加冲突列表、解决界面与刷新机制，冲突视图模型与文案消费共享纯模块（不依赖 React/MUI），与本地端语义一致。
+- [ ] 历史回填与切换（已完成服务端：`backfill.ts`、`backfill-cli`、票据转 blob 与哈希报告、迁移 008 暂存、`sync-backfill.test.ts`，commit 8343830/d0a62df/2a8577b；维护窗口停写切换与演练待补）：维护窗口停写，只回填符合资格的自有单人计划；每计划原子生成确定性基线操作并记录完成标记；校验投影与旧表等价；票据转 blob 并校验哈希，输出缺失与损坏报告；回填幂等可续跑。回填完成前不放行该计划绑定。
+- [x] 回滚规则（见 docs/sync-rollback.md，commit a88bae3）：新版本接受任何同步或命令写入前可回滚镜像；一旦接受写入禁止旧镜像原地启动，只能前滚，或停写恢复切换前备份、提升 epoch 并让客户端重新 fork（明确切换后写入丢失）。
+- [ ] 测试（已完成部分：路由守卫 bound-plan-guard、command-layer、sync-api、sync-limits、sync-binding-staging、sync-backfill、sync-purge、sync-tls-logging、health-cli、device-credentials、projection-maintenance、sync-quota-limits；待补 PostgreSQL 并发、回滚演练、Web 回归及旧 /api/sync 关闭组合）：路由守卫矩阵、跨账号 IDOR、伪造 actor、角色与账号绑定、每操作事务与 PostgreSQL 并发、基线缺失与过期、409 候选、草稿并发采纳、回填与切换及回滚演练、旧 `/api/sync` 关闭、Web 回归。
 
 #### 7. 同步 API、客户端协调器与移动端
 
-- [ ] 同步 API：实例与协议协商、设备注册与撤销、绑定会话（`begin/preview/confirm/cancel`）、推送（逐条状态 `accepted/duplicate/rejected_retryable/rejected_permanent/blocked`）、按 `library_seq` keyset 拉取（不可见条目也推进游标）、快照引导、冲突读取与解决、blob 上传与下载；独立于全局 2MB JSON 限制的解析与批量、单条、解压后上限；按账号、设备与 IP 限流及配额预检。
-- [ ] 首次绑定流程：登录后只显示连接状态；`begin-bind` 固定快照与本地清单哈希并返回预览令牌、配额与合并统计；确认时校验基线，变化返回 `409 preview_stale`；blob 先传暂存区，基线操作暂存不可见，最终单事务发布并建立绑定；失败或取消可恢复或过期清理。
+- [x] 同步 API（syncApi.ts：协议协商、设备凭证、绑定会话、逐条推送状态、keyset 拉取、快照、冲突、blob 上传下载、独立解析限制、账号/设备/IP 限流与配额预检；测试 sync-api 5、sync-limits 6、sync-binding-staging 2、sync-tls-logging 4）：实例与协议协商、设备注册与撤销、绑定会话（`begin/preview/confirm/cancel`）、推送（逐条状态 `accepted/duplicate/rejected_retryable/rejected_permanent/blocked`）、按 `library_seq` keyset 拉取（不可见条目也推进游标）、快照引导、冲突读取与解决、blob 上传与下载；独立于全局 2MB JSON 限制的解析与批量、单条、解压后上限；按账号、设备与 IP 限流及配额预检。
+- [ ] 首次绑定流程（服务端已完成：begin/preview/confirm/cancel、暂存 blob 上传校验、confirm 单事务发布与过期清理，commit 2a8577b，测试 sync-binding-staging 2；移动端登录与绑定界面待第 7 节）：登录后只显示连接状态；`begin-bind` 固定快照与本地清单哈希并返回预览令牌、配额与合并统计；确认时校验基线，变化返回 `409 preview_stale`；blob 先传暂存区，基线操作暂存不可见，最终单事务发布并建立绑定；失败或取消可恢复或过期清理。
 - [ ] 客户端协调器：推送发件箱、拉取并事务应用远端操作、推进游标；本地状态叠加待发操作并重算冲突；`ack_receipts` 与快照压缩前沿、稀疏集合去重；旧 epoch 回执不算重复；无效游标、`CURSOR_AHEAD`、epoch 变化时按“本地是否领先快照”选择 fork 预览或快照引导，始终保留待发操作。
 - [ ] 错误与生命周期矩阵：401 暂停并引导重新登录，保留绑定与发件箱；`403 DEVICE_REVOKED` 与 `ACCOUNT_BANNED` 停止同步、保留自有本地副本、绑定与发件箱，同账号重登录可恢复；`410 PLAN_PURGED` 与 `LIBRARY_PURGED` 只清对应作用域；普通 403、410、5xx、429 与断网只退避，不清数据。
 - [ ] 退出、切账号、解绑与重绑：退出只撤销并删除本机设备凭证，保留绑定与发件箱；切账号阻断同步，A 发件箱不得用 B 凭证发送；解绑建议在线，清空游标、快照、冲突、发件箱与同步表并保留本地为独立空间，远端保留；解绑后重绑另一账号必须明确警告整个本地空间将上传给新账号；设备被远端撤销不自动清本机，另提供“移除本机副本”。
@@ -122,12 +122,12 @@
 #### 8. 压缩、彻底删除、配额与安全运维
 
 - [ ] 日志压缩与快照：检查点保留压缩前沿、活跃候选、墓碑、purge 水位、冲突与合并规则版本；裁剪副本向量并限制设备数；离线超期设备重放未覆盖待发操作，purged 实体操作返回 `ORPHANED_BY_PURGE`。
-- [ ] 彻底删除屏障（首版整计划在线清除）：owner 二次确认 → 库写锁并提升 `library_epoch` → 单事务删除计划投影、该计划操作日志、含该计划的快照、冲突、作用域幂等记录、草稿与 AI 引用、搜索与花名册，仅保留无内容清除墓碑 → 禁止 blob 下载并在提交后物理回收无引用 blob → 审计只留元数据。其他设备收到 `LIBRARY_EPOCH_CHANGED` 后重拉不含该计划的快照，保留其他计划发件箱；已清除计划的待发操作隔离。文案写明离线设备、解绑设备、已导出文件、历史备份的例外。
-- [ ] 配额与滥用：账号存储、单计划与账号日志、快照大小、单条与批量及解压后请求、JSON 深度、版本向量与设备数、计划与成员及版本与账单及附件数量上限；超限返回可定位、可恢复错误；按 IP、账号与设备限流；登录失败锁定、异步或限并发 scrypt、消除时序枚举。
-- [ ] TLS 与部署：文档给出受支持反向代理拓扑（Caddy 或 Nginx 终止 TLS，应用只监听私有地址或回环）；`TRUST_PROXY` 精确层数；生产 `/api/auth`、`/api/sync`、blob 非 HTTPS fail-closed；HSTS 在代理层；PostgreSQL SSL 校验证书。
+- [ ] 彻底删除屏障（首版整计划在线清除；服务端已完成：POST /api/plans/:planId/sync-commands/purge，owner 二次确认串、epoch+1 与 purge_watermark、删除计划子表/操作/回执/冲突/快照/绑定、无内容墓碑、GC blob 与配额回收、元数据审计，commit 11a386b；客户端 LIBRARY_EPOCH_CHANGED 处理与清除文案待第 7 节）：owner 二次确认 → 库写锁并提升 `library_epoch` → 单事务删除计划投影、该计划操作日志、含该计划的快照、冲突、作用域幂等记录、草稿与 AI 引用、搜索与花名册，仅保留无内容清除墓碑 → 禁止 blob 下载并在提交后物理回收无引用 blob → 审计只留元数据。其他设备收到 `LIBRARY_EPOCH_CHANGED` 后重拉不含该计划的快照，保留其他计划发件箱；已清除计划的待发操作隔离。文案写明离线设备、解绑设备、已导出文件、历史备份的例外。
+- [ ] 配额与滥用（已完成：请求体/JSON 深度/批量/单条/blob 预检与 IP/设备/账号限流 commit c615c7b；blob 暂存配额 commit 2a8577b；计划实体数量上限 成员 100/版本 200/账单 5000 与附件上限，commit 6fd127e；设备数上限；待补：单计划/账号日志数、快照大小上限、登录失败锁定、异步/限并发 scrypt 与消除时序枚举）：账号存储、单计划与账号日志、快照大小、单条与批量及解压后请求、JSON 深度、版本向量与设备数、计划与成员及版本与账单及附件数量上限；超限返回可定位、可恢复错误；按 IP、账号与设备限流；登录失败锁定、异步或限并发 scrypt、消除时序枚举。
+- [ ] TLS 与部署（已完成：生产 /api/auth* 与 /api/sync*（含 blob）非 HTTPS 返回 403 HTTPS_REQUIRED，TRUST_PROXY 精确跳数配置，commit 8939a60；待补：Caddy/Nginx 部署文档、应用仅监听私有/回环说明、HSTS 代理说明、PostgreSQL SSL 证书校验）：文档给出受支持反向代理拓扑（Caddy 或 Nginx 终止 TLS，应用只监听私有地址或回环）；`TRUST_PROXY` 精确层数；生产 `/api/auth`、`/api/sync`、blob 非 HTTPS fail-closed；HSTS 在代理层；PostgreSQL SSL 校验证书。
 - [ ] Blob 安全：上传鉴权、配额、成员能力在解析请求体前校验；流式写临时文件；MIME 白名单、禁止 SVG 与 HTML、`X-Content-Type-Options: nosniff`、非图片强制 `Content-Disposition: attachment`、文件名不拼响应头；下载同时校验计划引用与当前权限；跨账号去重不泄露存在性。
-- [ ] 日志与审计：日志按事件白名单字段加值级清洗，不记录令牌、载荷、标题、备注、文件名、邮箱；错误只记错误码、requestId 与脱敏原因；探针与 logcat 纳入扫描；审计覆盖绑定与解绑、设备注册与撤销、改密与封禁、恢复与 epoch 提升、彻底删除、配额与平台操作；明确审计保留期。
-- [ ] 运维工具与演练：同步体检（实例、epoch、各库最新序号、未压缩日志、孤立或缺失 blob、待恢复标记）、投影重建、备份恢复 dry-run 与定期恢复演练；可观测性只记录延迟、数量、字节、错误码，不记录内容；性能验证覆盖大计划、多版本、大量账单、多设备并发、SQLite 与 PostgreSQL。
+- [ ] 日志与审计（已完成：http 请求/错误日志白名单字段与脱敏（route 兜底 unmatched、reason 脱敏、无 detail/stack/正文/令牌）、配额拒绝审计 sync.quota.denied，commit 8939a60；设备注册/撤销/封禁/恢复/彻底清除等审计已接入；待补：探针与 logcat 扫描、审计覆盖与保留期说明复核）：日志按事件白名单字段加值级清洗，不记录令牌、载荷、标题、备注、文件名、邮箱；错误只记错误码、requestId 与脱敏原因；探针与 logcat 纳入扫描；审计覆盖绑定与解绑、设备注册与撤销、改密与封禁、恢复与 epoch 提升、彻底删除、配额与平台操作；明确审计保留期。
+- [ ] 运维工具与演练（已完成：同步体检 health-cli 与 health 脚本 commit 818775c、投影重建 projection-cli、历史回填 backfill-cli、恢复 CLI；待补：恢复 dry-run 与定期恢复演练、可观测性指标、SQLite 与 PostgreSQL 大数据量性能验证）：同步体检（实例、epoch、各库最新序号、未压缩日志、孤立或缺失 blob、待恢复标记）、投影重建、备份恢复 dry-run 与定期恢复演练；可观测性只记录延迟、数量、字节、错误码，不记录内容；性能验证覆盖大计划、多版本、大量账单、多设备并发、SQLite 与 PostgreSQL。
 - [ ] 全量验证：`npm run verify`、服务端 PostgreSQL 测试、Android 构建、双 SQLite 驱动测试与设备冒烟。
 
 ### 首版必须完成（阻断项）
