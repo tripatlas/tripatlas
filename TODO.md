@@ -2,10 +2,6 @@
 
 本文件记录尚未完成的工作与后续设计边界。产品定位、配置与验证命令见 [README.md](README.md)，实现约束见 [AGENTS.md](AGENTS.md)。
 
-## Android 设备验收
-
-- [ ] 可选：增加定时模拟器流水线运行 `device:smoke`（`--install --write --lifecycle --faults --low-storage`），不阻断主 CI。
-
 ## 后续单独设计
 
 以下内容不属于当前首版本地运行链路，不在本地数据层预留空壳实现：

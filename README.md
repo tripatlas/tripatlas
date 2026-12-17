@@ -100,7 +100,7 @@ Android 构建环境要求：
 - 原生工程已处理非 ASCII 仓库路径；首次构建前确认 `apps/mobile/android/local.properties` 指向本机 SDK（该文件不入库）。
 - Release 构建使用 `keystore.properties` 中的发布签名（模板见 `apps/mobile/android/keystore.properties.example`；`keystore.properties` 与 `*.jks`/`*.keystore` 已被 git 忽略，不入库）。缺失签名配置时 release 任务会直接报错，不会静默产出未签名包。
 - `npm run android:release --workspace=@tripatlas/mobile` 会依次构建 Web 资源、扫描 `dist`、同步 Android 工程、执行 `assembleRelease` 与 `bundleRelease`，并扫描 `outputs` 下的 APK/AAB 以拦截疑似模型密钥；扫描结果会报告实际检查的文件/条目数量，脚本也可单独运行 `npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>`。
-- Release 流程可用临时测试 keystore 完整验证签名构建与 `apksigner` 校验；正式发布前替换为真实 keystore，签名产物、keystore 与 `keystore.properties` 均不入库。
+- Release 流程可用临时测试 keystore 完整验证签名构建与 `apksigner` 校验（见下方发布流程的演练模式）；正式发布使用仓库 Secrets 中的真实 keystore，签名产物、keystore 与 `keystore.properties` 均不入库。
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。最低支持 Android 8.0（API 26），通过 Android Lint `NewApi` 与代码兼容约束保持最低版本兼容，不专门准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免 debug 日志输出安全存储写入的模型 API Key 等敏感参数与返回值。
 - 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。默认只跑基础 10 项检查；同时提供 `--write` 与 `--lifecycle` 时共验证 20 项：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
@@ -111,7 +111,8 @@ Android 构建环境要求：
 
 | 命令 | 内容 |
 | --- | --- |
-| `npm run verify` | 根验证：全部工作区类型检查、ESLint、运行时脚本校验、全部测试与仓库卫生检查。 |
+| `npm run verify` | 根验证：全部工作区类型检查、ESLint、运行时脚本校验、全部工作区测试、发布脚本测试与仓库卫生检查。 |
+| `npm run test:release` | 发布脚本单测（版本 tag 校验与 Android `versionCode` 换算）。 |
 | `npm run check:hygiene` | 检查仓库文本不包含本机绝对路径、用户目录或模型密钥。 |
 | `npm test --workspace=@tripatlas/core` | 领域规则、契约、渲染器与核心用例测试。 |
 | `npm test --workspace=@tripatlas/local-data` | 真实 SQLite 驱动下的迁移、仓储、备份与附件测试。 |
@@ -124,11 +125,42 @@ Android 构建环境要求：
 
 `.github/workflows/ci.yml` 在推送到 `main`、Pull Request 以及手动触发时运行：
 
+- PR 标题规范：`pull_request` 时使用 `amannn/action-semantic-pull-request` 校验 Conventional Commits 类型，与 Release Please 共用同一套提交规范；
 - 根校验：Node.js 24 下执行 `npm run verify`；
 - PostgreSQL 集成测试：使用 `postgres:16-alpine` 服务并通过 `TEST_DATABASE_URL` 启用服务端 PostgreSQL 迁移集成用例；
 - 应用构建：服务端、Web（注入占位高德凭证，不使用真实密钥）与移动端 Web 资源；
-- Android Debug APK：配置 Temurin JDK 21 与 Android SDK（`platforms;android-37.0`、`build-tools;36.0.0`），执行 `android:assemble` 并上传 APK 产物；
-- 手动触发时可勾选 `release_check`：使用临时测试 keystore 执行 `android:release`，校验签名产物与发布密钥扫描后上传 APK/AAB。
+- Android Debug APK：配置 Temurin JDK 21 与 Android SDK（`platforms;android-37.0`、`build-tools;36.0.0`），执行 `android:assemble` 并上传 APK 产物。
+
+### 发布流程
+
+- 版本号唯一来源是根 `package.json` 的 `version`（语义化版本），发布 tag 为 `v<version>`；Android `versionName` 直接使用该版本，`versionCode` 由构建脚本按 `主*1000000 + 次*1000 + 修订` 换算（如 `0.1.0` 为 `1000`），不需要单独修改 Gradle 配置。
+- 提交与 PR 标题遵循 Conventional Commits（`feat:`、`fix:`、`perf:` 等，描述用中文）。`0.x` 预发布阶段采用 `bump-minor-pre-major`：`fix` 递增修订号，`feat` 或破坏性变更递增次版本号。
+- `.github/workflows/release-please.yml` 在推送到 `main`、每周一 02:00 UTC 定时以及手动触发时维护发布 PR：只有出现用户可见变更（如 `feat`/`fix`）才创建或更新发布 PR，并自动更新根 `package.json` 版本与 `CHANGELOG.md`；没有修复或功能变更时不会产生发布 PR。合并发布 PR 后由 Release Please 创建 `v<version>` tag 与 GitHub Release，并触发下方制品流程。
+- 也可手动推送带注释 tag 发版（要求 tag 指向 `main` 历史中的提交，且与根 `package.json` 版本一致）：
+
+  ```bash
+  git tag -a v0.1.0 -m "v0.1.0"
+  git push origin v0.1.0
+  ```
+
+- 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 执行：完整 `npm run verify`（含 PostgreSQL 集成测试）→ 校验 tag 与版本 → 使用正式 keystore 构建 Android Release APK/AAB、`check-release-secrets` 扫描、`apksigner`/`jarsigner` 签名校验并生成 `SHA256SUMS` → 使用 Dockerfile 构建并推送 GHCR 镜像 `ghcr.io/<owner>/<repo>:<version>` 与 `<major>.<minor>`（不维护 `latest`；预发布版本自动标记 prerelease）→ 把 APK、AAB、校验和与 `IMAGE.txt`（镜像标签与 digest）附到 GitHub Release。公开仓库还会为 APK/AAB 生成构建来源证明。
+- 演练发布流程：在 Actions 中手动触发 `Release` workflow 并保持 `dry_run: true`，使用临时测试 keystore 完整构建并校验签名，但不创建 Release、不推送镜像，产物作为 `tripatlas-release-dry-run-<version>` workflow artifact 保留；正式发布可通过推 tag 或手动触发并取消 `dry_run`（要求远端 tag 已指向当前提交）。
+- 发布前验收：在 API 37 模拟器上使用最新构建执行 `npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --install --write --lifecycle --faults --low-storage`（42 项）。设备冒烟依赖本地模拟器与 `run-as`，不进入自动 CI；Release 签名包本身由签名校验与密钥扫描把关。
+- 建议在仓库设置中为 `release` environment 配置必需审核人，并为 `v*` tag 配置保护规则；GHCR 镜像可见性跟随仓库/包设置。
+
+发布所需 Repository Secrets：
+
+| Secret | 用途 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 正式发布 keystore 文件的单行 Base64 内容 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 签名密钥密码 |
+| `VITE_AMAP_KEY` | 高德地图 Web 凭证（Docker 构建 Web 端时注入） |
+| `VITE_AMAP_SECURITY_CODE` | 高德地图安全密钥 |
+| `VITE_TMAP_KEY` | 腾讯地图凭证（可选，不能与高德凭证同时配置） |
+| `VITE_API_BASE_URL` | Web 静态构建的 API 基地址（可选，空值表示同源） |
+| `RELEASE_PLEASE_TOKEN` | 具备 `contents`、`pull-requests` 写权限的 PAT 或 GitHub App token，使 Release Please 创建的发布 PR 能触发 CI；未配置时退回 `GITHUB_TOKEN`，其创建的 PR 不会触发其他 workflow。使用默认令牌时还需在仓库设置中允许 GitHub Actions 创建并批准 Pull Request。 |
 
 手工验收至少覆盖：
 

@@ -1,0 +1,268 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '演练模式：使用临时测试 keystore 验证完整构建与签名，不创建 Release、不推送镜像'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: 发布前校验
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tripatlas
+          POSTGRES_PASSWORD: tripatlas
+          POSTGRES_DB: tripatlas_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tripatlas -d tripatlas_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      publish: ${{ steps.mode.outputs.publish }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: 安装依赖
+        run: npm ci
+      - name: 校验版本与 tag
+        id: version
+        shell: bash
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            TAG="$GITHUB_REF_NAME"
+            node scripts/release/version.mjs --tag "$TAG"
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::发布 tag $TAG 必须指向 main 分支历史中的提交"
+              exit 1
+            fi
+          elif [ "$DRY_RUN" = "true" ]; then
+            node scripts/release/version.mjs
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+            TAG="v${VERSION}"
+            node scripts/release/version.mjs --tag "$TAG"
+            if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "::error::远端不存在 tag $TAG，无法执行正式发布"
+              exit 1
+            fi
+            git fetch --no-tags origin "refs/tags/${TAG}:refs/tags/${TAG}"
+            if [ "$(git rev-parse "${TAG}^{commit}")" != "$GITHUB_SHA" ]; then
+              echo "::error::tag $TAG 未指向当前提交，请通过推送 tag 触发正式发布"
+              exit 1
+            fi
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::发布提交必须位于 main 分支历史中"
+              exit 1
+            fi
+          fi
+      - name: 判定发布模式
+        id: mode
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$DRY_RUN" = "true" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: 全量校验
+        run: npm run verify
+        env:
+          TEST_DATABASE_URL: postgres://tripatlas:tripatlas@localhost:5432/tripatlas_test
+
+  release:
+    name: 构建并发布
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: 配置 Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: 配置 Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;36.0.0'
+      - name: 安装依赖
+        run: npm ci
+      - name: 准备 Android 签名材料
+        working-directory: apps/mobile/android
+        env:
+          DRY_RUN: ${{ needs.verify.outputs.publish != 'true' }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            keytool -genkeypair -v -keystore release.keystore -alias tripatlas \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass ci-test-pass -keypass ci-test-pass \
+              -dname "CN=CI,OU=Test,O=TripAtlas,L=CI,ST=CI,C=CN"
+            printf 'storeFile=release.keystore\nstorePassword=ci-test-pass\nkeyAlias=tripatlas\nkeyPassword=ci-test-pass\n' > keystore.properties
+          else
+            if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::缺少 Android 发布签名 Secrets：ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD"
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > release.keystore
+            printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+          fi
+      - name: 构建 Android 发布包
+        run: npm run android:release --workspace=@tripatlas/mobile
+      - name: 校验 Android 签名
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          jarsigner -verify apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
+      - name: 清理签名材料
+        if: always()
+        working-directory: apps/mobile/android
+        run: rm -f release.keystore keystore.properties
+      - name: 整理发布产物
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "release-assets/tripatlas-${VERSION}.apk"
+          cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "release-assets/tripatlas-${VERSION}.aab"
+          (cd release-assets && sha256sum "tripatlas-${VERSION}.apk" "tripatlas-${VERSION}.aab" > SHA256SUMS)
+      - name: 配置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: 登录 GHCR
+        if: needs.verify.outputs.publish == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: 生成镜像元数据
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.verify.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.verify.outputs.version }}
+          flavor: |
+            latest=false
+      - name: 构建并推送镜像
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ needs.verify.outputs.publish == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VITE_AMAP_KEY=${{ secrets.VITE_AMAP_KEY || (needs.verify.outputs.publish != 'true' && 'ci-placeholder-amap-key' || '') }}
+            VITE_AMAP_SECURITY_CODE=${{ secrets.VITE_AMAP_SECURITY_CODE }}
+            VITE_TMAP_KEY=${{ secrets.VITE_TMAP_KEY }}
+            VITE_API_BASE_URL=${{ secrets.VITE_API_BASE_URL }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: ${{ needs.verify.outputs.publish == 'true' && 'mode=max' || false }}
+      - name: 记录镜像信息
+        if: needs.verify.outputs.publish == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          {
+            printf 'GHCR 镜像（%s）\n' "$VERSION"
+            printf '%s\n' "$IMAGE_TAGS"
+            printf '%s@%s\n' "$IMAGE_REPOSITORY" "$IMAGE_DIGEST"
+          } > release-assets/IMAGE.txt
+      - name: 产物来源证明
+        if: needs.verify.outputs.publish == 'true' && !github.event.repository.private
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release-assets/*.apk
+            release-assets/*.aab
+      - name: 发布 GitHub Release
+        if: needs.verify.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          mapfile -t ASSETS < <(find release-assets -maxdepth 1 -type f | sort)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          elif [[ "$VERSION" == *-* ]]; then
+            gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --generate-notes --prerelease
+          else
+            gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --generate-notes
+          fi
+      - name: 上传演练产物
+        if: needs.verify.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tripatlas-release-dry-run-${{ needs.verify.outputs.version }}
+          path: release-assets/
+          if-no-files-found: error

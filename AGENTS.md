@@ -4,8 +4,9 @@
 
 ## 协作与提交
 
-- 提交信息使用中文，写清改了什么、为什么；不要添加 `Co-Authored-By` 等 AI 或工具署名。
+- 提交信息与 PR 标题遵循 Conventional Commits（如 `fix(mobile): 修复…`、`feat(release): 增加…`），类型使用 `feat`/`fix`/`perf`/`refactor`/`docs`/`test`/`build`/`ci`/`chore`/`deps`/`revert` 之一，描述使用中文写清改了什么、为什么；不要添加 `Co-Authored-By` 等 AI 或工具署名。
 - 一次提交只包含当前任务涉及的文件，完成后及时提交，不混入无关改动。
+- 发布版本号唯一来源是根 `package.json` 的 `version`（语义化版本），发布 tag 为 `v<version>`；Android `versionName`/`versionCode` 由 `apps/mobile/android/app/build.gradle` 从根版本号换算，不单独手改。`CHANGELOG.md`、发布 PR 与 tag 由 Release Please 维护，发布流程见 README.md。
 - 不提交 `.env.local`、真实 API Key 或令牌、数据库、附件、备份文件、构建产物和签名文件。
 - 文档、注释与测试不写本机绝对路径、真实密钥或机器相关的用户目录；路径使用仓库内相对路径。
 - 文档与注释描述当前事实和原因，不保留历史变更、阶段编号、与旧实现对比或废弃兼容说明。
@@ -79,7 +80,7 @@
 | 命令 | 用途 |
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖（Node.js 24+）。 |
-| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、全部工作区测试、仓库卫生检查。 |
+| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、全部工作区测试、发布脚本测试、仓库卫生检查。 |
 | `npm run gen:runtime` | 重新生成 `packages/core/src/renderer/runtimeScript.generated.ts`。 |
 | `npm run check:runtime` | 校验已提交的运行时脚本与源码生成结果一致。 |
 | `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |
