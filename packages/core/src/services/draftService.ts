@@ -16,8 +16,8 @@ export function createDraftService(deps: {
 }): DraftService {
   const { store, itinerary } = deps;
 
-  async function requireDraft(draftId: string): Promise<DraftRecord> {
-    const draft = await store.drafts.findById(draftId);
+  async function requireDraft(draftId: string, source: WorkspaceStore = store): Promise<DraftRecord> {
+    const draft = await source.drafts.findById(draftId);
     if (!draft) throw new AppError('NOT_FOUND', '草稿不存在');
     return draft;
   }
@@ -34,24 +34,33 @@ export function createDraftService(deps: {
     },
 
     async adopt(draftId: string): Promise<ItineraryVersionDetail> {
-      const draft = await requireDraft(draftId);
-      if (draft.status !== 'pending') throw new AppError('CONFLICT', '该草稿已处理，不能重复采纳');
-      const version = await itinerary.saveVersion(draft.planId, {
-        trip: draft.payload,
-        source: 'ai',
-        note: draft.sourceChannel === 'local_ai_edit' ? '采纳 AI 编辑草稿' : '采纳 AI 生成草稿',
+      // 采纳草稿：校验、落版本与回写草稿状态必须处于同一事务。
+      return store.transaction(async (tx) => {
+        const draft = await requireDraft(draftId, tx);
+        if (draft.status !== 'pending') throw new AppError('CONFLICT', '该草稿已处理，不能重复采纳');
+        const version = await itinerary.saveVersion(
+          draft.planId,
+          {
+            trip: draft.payload,
+            source: 'ai',
+            note: draft.sourceChannel === 'local_ai_edit' ? '采纳 AI 编辑草稿' : '采纳 AI 生成草稿',
+          },
+          tx,
+        );
+        const adopted: DraftRecord = { ...draft, status: 'adopted', adoptedVersionId: version.id };
+        await tx.drafts.update(adopted);
+        return version;
       });
-      const adopted: DraftRecord = { ...draft, status: 'adopted', adoptedVersionId: version.id };
-      await store.drafts.update(adopted);
-      return version;
     },
 
     async reject(draftId: string): Promise<DraftRecord> {
-      const draft = await requireDraft(draftId);
-      if (draft.status !== 'pending') throw new AppError('CONFLICT', '该草稿已处理');
-      const rejected: DraftRecord = { ...draft, status: 'rejected' };
-      await store.drafts.update(rejected);
-      return rejected;
+      return store.transaction(async (tx) => {
+        const draft = await requireDraft(draftId, tx);
+        if (draft.status !== 'pending') throw new AppError('CONFLICT', '该草稿已处理');
+        const rejected: DraftRecord = { ...draft, status: 'rejected' };
+        await tx.drafts.update(rejected);
+        return rejected;
+      });
     },
   };
 }

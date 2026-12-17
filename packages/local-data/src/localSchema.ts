@@ -389,6 +389,19 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    version: 6,
+    name: 'bound_command_state',
+    statements: [
+      // 绑定空间命令物化基线（已收到服务端 ack 的操作聚合状态）；待发操作只在覆盖层叠加，不写入本表。
+      `CREATE TABLE IF NOT EXISTS sync_merge_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        library_id TEXT NOT NULL,
+        state_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -425,6 +438,7 @@ export const SYNC_TABLES: readonly string[] = [
   'sync_conflicts',
   'sync_blob_cache',
   'sync_snapshot_meta',
+  'sync_merge_state',
 ];
 
 /** 清空 / 恢复时需清理的全部表（业务表 + 同步表），逆序删除以满足外键依赖。 */

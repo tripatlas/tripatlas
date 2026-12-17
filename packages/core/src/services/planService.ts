@@ -22,7 +22,7 @@ export interface PlanService {
   list(includeDeleted?: boolean): Promise<PlanSummary[]>;
   get(planId: string): Promise<Plan | undefined>;
   getSummary(planId: string): Promise<PlanSummary>;
-  create(form: PlanForm): Promise<Plan>;
+  create(form: PlanForm, existing?: WorkspaceStore): Promise<Plan>;
   update(planId: string, patch: Partial<PlanForm>): Promise<Plan>;
   delete(planId: string): Promise<void>;
   restore(planId: string): Promise<void>;
@@ -171,7 +171,8 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
       return buildSummary(plan, members, access);
     },
 
-    async create(form: PlanForm): Promise<Plan> {
+    async create(form: PlanForm, existing?: WorkspaceStore): Promise<Plan> {
+      const activeStore = existing ?? store;
       const normalized = normalizePlanForm(form);
       const now = clock.nowIso();
       const planId = ids.newId();
@@ -195,7 +196,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
         seq: 1,
         status: 'active',
       };
-      await store.transaction(async (tx) => {
+      await activeStore.transaction(async (tx) => {
         await tx.plans.insert(plan);
         await tx.members.insert(owner);
       });

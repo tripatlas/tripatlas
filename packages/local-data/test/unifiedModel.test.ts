@@ -367,6 +367,7 @@ describe('local unified data model migration (v2)', () => {
       'sync_conflicts',
       'sync_blob_cache',
       'sync_snapshot_meta',
+      'sync_merge_state',
     ];
     const existingTables = (
       await driver.query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")

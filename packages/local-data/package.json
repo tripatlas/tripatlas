@@ -19,6 +19,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@tripatlas/core": "*"
+    "@tripatlas/core": "*",
+    "@tripatlas/sync": "*"
   }
 }

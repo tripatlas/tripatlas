@@ -181,25 +181,36 @@ export function createTemplateService(deps: {
     },
 
     async instantiate(templateId: string, name?: string): Promise<{ plan: Plan; version: ItineraryVersionDetail }> {
-      const template = await requireTemplate(templateId);
-      const data = normalizeTripCrs(template.data) as TripData;
-      const planName = optionalTrimmed(name) ?? template.name;
-      const plan = await plans.create({
-        title: planName,
-        origin: data.meta?.origin ?? '',
-        destinations: Array.isArray(data.meta?.destinations) ? data.meta.destinations : [],
-        ...(data.meta?.date_from ? { date_from: data.meta.date_from } : {}),
-        ...(data.meta?.date_to ? { date_to: data.meta.date_to } : {}),
-        travelers: Math.max(1, Number(data.meta?.travelers) || 1),
-        preferences: {},
+      // 模板实例化：读取模板、创建计划与保存行程必须处于同一事务。
+      return store.transaction(async (tx) => {
+        const template = await tx.templates.findById(templateId);
+        if (!template) throw new AppError('NOT_FOUND', '模板不存在');
+        const data = normalizeTripCrs(template.data) as TripData;
+        const planName = optionalTrimmed(name) ?? template.name;
+        const plan = await plans.create(
+          {
+            title: planName,
+            origin: data.meta?.origin ?? '',
+            destinations: Array.isArray(data.meta?.destinations) ? data.meta.destinations : [],
+            ...(data.meta?.date_from ? { date_from: data.meta.date_from } : {}),
+            ...(data.meta?.date_to ? { date_to: data.meta.date_to } : {}),
+            travelers: Math.max(1, Number(data.meta?.travelers) || 1),
+            preferences: {},
+          },
+          tx,
+        );
+        const trip: TripData = { ...data, title: planName };
+        const version = await itinerary.saveVersion(
+          plan.id,
+          {
+            trip,
+            source: 'manual',
+            note: `来自模板「${template.name}」`,
+          },
+          tx,
+        );
+        return { plan, version };
       });
-      const trip: TripData = { ...data, title: planName };
-      const version = await itinerary.saveVersion(plan.id, {
-        trip,
-        source: 'manual',
-        note: `来自模板「${template.name}」`,
-      });
-      return { plan, version };
     },
   };
 }
@@ -296,54 +307,61 @@ export function createDataService(deps: {
     },
 
     async importIntoPlan(planId: string, raw: string, options?: ImportIntoPlanOptions): Promise<ImportIntoPlanResult> {
-      const plan = await store.plans.findById(planId);
-      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能导入行程，请先恢复');
-      const text = raw ?? '';
-      if (!text.trim()) throw new AppError('VALIDATION', '请粘贴要导入的行程内容');
-      const parsed = parseImport(text, options?.applyFixes ? { applyFixes: options.applyFixes } : {});
-      const payloadTrip = parsed.payload?.trip;
-      if (!parsed.recognizable || !payloadTrip) {
-        throw new AppError(
-          'VALIDATION',
-          parsed.rejection?.reason ?? '未识别到可导入的行程，请检查内容',
+      // 导入行程：计划读取、校验、解析合并与保存版本必须处于同一事务。
+      return store.transaction(async (tx) => {
+        const plan = await tx.plans.findById(planId);
+        if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+        if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能导入行程，请先恢复');
+        const text = raw ?? '';
+        if (!text.trim()) throw new AppError('VALIDATION', '请粘贴要导入的行程内容');
+        const parsed = parseImport(text, options?.applyFixes ? { applyFixes: options.applyFixes } : {});
+        const payloadTrip = parsed.payload?.trip;
+        if (!parsed.recognizable || !payloadTrip) {
+          throw new AppError(
+            'VALIDATION',
+            parsed.rejection?.reason ?? '未识别到可导入的行程，请检查内容',
+          );
+        }
+        const merged = mergeImportedTrip(
+          {
+            title: plan.title,
+            origin: plan.origin,
+            destinations: plan.destinations,
+            travelers: plan.travelers,
+            ...(plan.date_from ? { date_from: plan.date_from } : {}),
+            ...(plan.date_to ? { date_to: plan.date_to } : {}),
+          },
+          payloadTrip,
         );
-      }
-      const merged = mergeImportedTrip(
-        {
-          title: plan.title,
-          origin: plan.origin,
-          destinations: plan.destinations,
-          travelers: plan.travelers,
-          ...(plan.date_from ? { date_from: plan.date_from } : {}),
-          ...(plan.date_to ? { date_to: plan.date_to } : {}),
-        },
-        payloadTrip,
-      );
-      const trip = normalizeTripCrs(merged.trip) as TripData;
-      const level = parsed.level as ItineraryImportLevel;
-      const version = await itinerary.saveVersion(planId, {
-        trip,
-        source: 'import',
-        importLevel: level,
-        note: optionalTrimmed(options?.note) ?? `导入行程（${level}）`,
-        importReport: {
-          channel: parsed.channel,
-          level,
-          issues: parsed.issues,
+        const trip = normalizeTripCrs(merged.trip) as TripData;
+        const level = parsed.level as ItineraryImportLevel;
+        const version = await itinerary.saveVersion(
+          planId,
+          {
+            trip,
+            source: 'import',
+            importLevel: level,
+            note: optionalTrimmed(options?.note) ?? `导入行程（${level}）`,
+            importReport: {
+              channel: parsed.channel,
+              level,
+              issues: parsed.issues,
+              mergeWarnings: merged.warnings,
+            },
+          },
+          tx,
+        );
+        return {
+          version,
+          issues: parsed.issues.map((issue) => ({
+            code: issue.code,
+            severity: issue.severity,
+            message: issue.message,
+          })),
           mergeWarnings: merged.warnings,
-        },
+          level,
+        };
       });
-      return {
-        version,
-        issues: parsed.issues.map((issue) => ({
-          code: issue.code,
-          severity: issue.severity,
-          message: issue.message,
-        })),
-        mergeWarnings: merged.warnings,
-        level,
-      };
     },
 
     async exportBackup(): Promise<{ filename: string; json: string }> {

@@ -26,7 +26,11 @@ export interface ItineraryService {
   getBundle(planId: string): Promise<ItineraryBundle>;
   getVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail>;
   getActive(planId: string): Promise<ItineraryVersionDetail | null>;
-  saveVersion(planId: string, input: SaveItineraryVersionInput): Promise<ItineraryVersionDetail>;
+  saveVersion(
+    planId: string,
+    input: SaveItineraryVersionInput,
+    existing?: WorkspaceStore,
+  ): Promise<ItineraryVersionDetail>;
   restoreVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail>;
   deleteVersion(planId: string, versionId: string): Promise<void>;
 }
@@ -52,8 +56,12 @@ export function createItineraryService(deps: {
 }): ItineraryService {
   const { store, clock, ids } = deps;
 
-  async function requireDetail(planId: string, versionId: string): Promise<ItineraryVersionDetail> {
-    const detail = await store.itinerary.findById(planId, versionId);
+  async function requireDetail(
+    planId: string,
+    versionId: string,
+    source: WorkspaceStore = store,
+  ): Promise<ItineraryVersionDetail> {
+    const detail = await source.itinerary.findById(planId, versionId);
     if (!detail) throw new AppError('NOT_FOUND', '行程版本不存在');
     return detail;
   }
@@ -61,10 +69,11 @@ export function createItineraryService(deps: {
   async function requireAccess(
     planId: string,
     action?: PlanOperatorAction,
+    source: WorkspaceStore = store,
   ): Promise<{ plan: Plan; access: PlanOperatorAccess }> {
-    const plan = await store.plans.findById(planId);
+    const plan = await source.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-    const members = await store.members.listByPlan(planId);
+    const members = await source.members.listByPlan(planId);
     const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
     if (!access.canRead) {
       throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
@@ -101,7 +110,7 @@ export function createItineraryService(deps: {
       throw new AppError('VALIDATION', `行程数据包含无法识别的字段：${prepared.unknownFields.join('、')}`);
     }
     const activeStore = existing ?? store;
-    const { plan, access } = await requireAccess(planId, 'itinerary:write');
+    const { plan, access } = await requireAccess(planId, 'itinerary:write', activeStore);
     if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能保存行程，请先恢复');
     const trip = normalizeTrip(prepared.payload as unknown as TripData);
     const phases = prepared.phases;
@@ -187,13 +196,22 @@ export function createItineraryService(deps: {
       return (await store.itinerary.findActive(planId)) ?? null;
     },
 
-    async saveVersion(planId: string, input: SaveItineraryVersionInput): Promise<ItineraryVersionDetail> {
-      return createVersion(planId, input.trip, {
-        source: input.source ?? 'manual',
-        ...(input.importLevel ? { importLevel: input.importLevel } : {}),
-        ...(input.note ? { note: input.note } : {}),
-        ...(input.importReport !== undefined ? { importReport: input.importReport } : {}),
-      });
+    async saveVersion(
+      planId: string,
+      input: SaveItineraryVersionInput,
+      existing?: WorkspaceStore,
+    ): Promise<ItineraryVersionDetail> {
+      return createVersion(
+        planId,
+        input.trip,
+        {
+          source: input.source ?? 'manual',
+          ...(input.importLevel ? { importLevel: input.importLevel } : {}),
+          ...(input.note ? { note: input.note } : {}),
+          ...(input.importReport !== undefined ? { importReport: input.importReport } : {}),
+        },
+        existing,
+      );
     },
 
     async restoreVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail> {

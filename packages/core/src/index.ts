@@ -36,6 +36,17 @@ export type {
   AttachmentRepository,
   MetaRepository,
 } from './ports/workspace.js';
+export type {
+  LocalSyncBindingSnapshot,
+  LocalSyncMaintenanceSnapshot,
+  LocalSyncCursorSnapshot,
+  LocalSyncConflictCandidate,
+  LocalSyncConflictSummary,
+  LocalSyncPlanSummary,
+  LocalSyncStatus,
+  LocalSyncReadModel,
+  LocalSyncReadModelPort,
+} from './ports/sync.js';
 export { createProbeService, type ProbeService, type ProbeServiceDeps } from './services/probe.js';
 export { createWorkspaceApp, type WorkspaceApp, type WorkspaceAppDeps } from './services/workspaceApp.js';
 export {

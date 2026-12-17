@@ -284,7 +284,7 @@ function mapAiJob(row: Row): AiJobRecord {
   return job;
 }
 
-function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
+function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver): WorkspaceStore {
   const store: WorkspaceStore = {
     meta: {
       async get(key: string): Promise<string | null> {
@@ -711,8 +711,8 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
 
     transaction<T>(work: (tx: WorkspaceStore) => Promise<T>): Promise<T> {
       // 顶层 driver 实现事务；事务内 tx 上的 transaction 直接复用当前事务。
-      if (executor === (driverRef as SqliteExecutor)) {
-        return (executor as SqliteDriver).transaction((tx) => work(buildRepositories(tx)));
+      if (rootDriver && executor === (rootDriver as SqliteExecutor)) {
+        return rootDriver.transaction((tx) => work(buildRepositories(tx)));
       }
       return work(store);
     },
@@ -723,15 +723,14 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
           await tx.execute(`DELETE FROM "${table}"`);
         }
       };
-      if (executor === (driverRef as SqliteExecutor)) {
-        await (executor as SqliteDriver).transaction(run);
+      if (rootDriver && executor === (rootDriver as SqliteExecutor)) {
+        await rootDriver.transaction(run);
       } else {
         await run(executor);
       }
     },
   };
 
-  const driverRef: SqliteDriver = executor as SqliteDriver;
   return store;
 }
 
@@ -740,9 +739,17 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
  * 调用方负责先执行 `migrate(driver, LOCAL_MIGRATIONS)`。
  */
 export function createSqliteWorkspaceStore(driver: SqliteDriver): WorkspaceStore {
-  const store = buildRepositories(driver);
-  // 由于闭包内 driverRef 使用上方定义的变量，此处直接返回即可。
-  return store;
+  return buildRepositories(driver, driver);
+}
+
+/**
+ * 在已经打开的 SQLite 事务执行器上构建仓储集合。
+ *
+ * 供同步命令执行器等需要把业务读写、发件箱与物化放进同一个事务的调用方使用；
+ * 不要把这个仓储集合传给 `driver.transaction`（会重入驱动），直接在当前事务回调内使用。
+ */
+export function createSqliteWorkspaceStoreForExecutor(executor: SqliteExecutor): WorkspaceStore {
+  return buildRepositories(executor);
 }
 
 /**

@@ -12,8 +12,32 @@ export {
   RESET_TABLES,
   SYNC_TABLES,
 } from './localSchema.js';
-export { createSqliteWorkspaceStore, createSqliteBackupPort } from './workspaceStore.js';
+export {
+  createSqliteWorkspaceStore,
+  createSqliteWorkspaceStoreForExecutor,
+  createSqliteBackupPort,
+} from './workspaceStore.js';
 export { createSqliteOperatorBindingProvider } from './operatorBinding.js';
+export {
+  BoundSyncError,
+  createSqliteBoundCommandRunner,
+  type BoundCommandContext,
+  type BoundCommandRunInput,
+  type BoundCommandRunner,
+  type BoundCommandRunnerOptions,
+  type BoundOpWrite,
+  type BoundResolutionInput,
+  type BoundSyncErrorCode,
+  type SyncAck,
+  type SyncAckOutcome,
+  type SyncAckResult,
+  type SyncAckStatus,
+} from './boundCommands.js';
+export {
+  materializePlanProjection,
+  materializePlanFromState,
+  type MaterializePlanOptions,
+} from './projectionMaterializer.js';
 export {
   MaintenanceError,
   createSqliteMaintenanceCoordinator,
