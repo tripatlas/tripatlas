@@ -17,7 +17,8 @@
     "migrate": "node dist/db/migrate-cli.js",
     "wait-for-db": "node dist/db/wait-for-db.js",
     "projection": "node dist/modules/syncLibrary/projection-cli.js",
-    "backfill": "node dist/modules/syncLibrary/backfill-cli.js"
+    "backfill": "node dist/modules/syncLibrary/backfill-cli.js",
+    "health": "node dist/modules/syncLibrary/health-cli.js"
   },
   "dependencies": {
     "@tripatlas/core": "*",
