@@ -1,0 +1,594 @@
+# 账号计划库与跨设备同步设计基线
+
+本文是账号计划库与跨设备同步的设计基线，也是后续实现的契约。共享同步内核 `packages/sync` 已按本文实现；服务端同步表、本地同步表与新增接口仍为目标设计，尚未实现。实现时以本文术语、字段、不变量与错误码为准。设计不依赖任何既有同步实现的内部细节。
+
+## 0. 术语与基本原则
+
+| 术语 | 含义 |
+| --- | --- |
+| 本地空间 | 设备上独立的 SQLite 工作空间，拥有仅存本机的 `spaceId` |
+| 账号计划库 | 服务端按账号划分的计划库，由 `libraryId` 标识，包含操作日志、快照、blob 与设备记录 |
+| 绑定 | 本地空间与账号计划库之间的显式关联；绑定后本地空间成为该库的完整离线副本 |
+| 可同步计划 | 满足“仅本人可同步计划”资格、进入账号计划库的计划 |
+| 寄存器 | 计划内最小可写事实单元，由寄存器路径标识 |
+| 候选 | 某寄存器当前活跃的一次写入，身份为 `(register, opId)`，来源为 `(replicaId, replicaSeq)`，载荷含 `value` 与 `valueHash` |
+| 副本 | 一次安装或一次化身（incarnation）的写入序列，由 `replicaId` 标识 |
+
+基本原则：
+
+- 离线优先：未登录、无服务端地址时本地 App 功能完整。
+- 显式绑定：登录或连接服务端不改变本地空间，只有用户确认“合并此空间并开启同步”才建立同步关系。
+- 候选不丢：合并只追加与覆盖，不静默删除候选；并发冲突保留全部候选并允许显式解决。
+- 确定性：合并、校验、哈希与冲突标识不依赖时钟、随机数或区域排序。
+- 单一入口：已绑定计划的写入只能经服务端命令层进入操作日志，再由共享合并引擎物化投影。
+
+## 1. 目标、范围与三状态
+
+### 1.1 目标
+
+- 本地 App 不登录、不配置服务端地址也能完整离线使用。
+- Web 端登录自托管服务端后直接使用账号计划库（在线模式）。
+- 本地登录后仅显示连接状态；只有用户显式确认“合并此空间并开启同步”，本地空间才成为账号计划库的完整离线副本。
+- 绑定后，Web、绑定设备与新手机围绕同一账号计划库收敛：离线修改联网后补齐，并发冲突保留候选并可显式解决。
+
+### 1.2 首版同步范围
+
+首版同步单位为“仅本人可同步计划”，必须同时满足：
+
+- 计划属于当前账号（`owner_user_id` 为当前账号），存在且仅存在一个状态为 active 的 owner 成员并与账号绑定；
+- 除 owner 外不存在任何带 `user_id` 的成员行，包括已 `left` 的历史账号成员；
+- 无未完成邀请（未过期且未用尽），无未撤销的公开分享链接；
+- 在线存量计划未删除才能进入同步库（回收站状态不进入同步库）；本地回收站计划在首次绑定时仍按 fork 规则上传并保留，与账号库同 ID 存活计划形成生命周期冲突；
+- 匿名旅行同伴允许存在。
+
+含账号协作者或公开分享的存量计划保持在线专用，不进入账号计划库。以下能力留到后续阶段：多账号共享计划的同步、邀请、公开分享、所有权转移、MCP 正式写回与平台 AI 正式写回、平台管理接入。
+
+### 1.3 明文与端到端加密
+
+首版不做端到端加密。服务端需要读取明文数据以支撑 Web、分享与投影，备份同样为明文。绑定确认文案必须明确说明：上传整个本地空间内容、服务端与备份对数据明文可读、无 E2EE、将下载账号库全部可同步计划。
+
+### 1.4 首次合并与绑定后语义
+
+- 首次合并按计划 ID 取并集：本地独有计划上传，账号库独有计划下载，同 ID 计划按 fork 合并规则处理；同名不同 ID 保留两份。不按名称匹配，缺失不等于删除。
+- 绑定后的计划是账号库的完整离线副本；Web、旧绑定设备与新手机对新计划的修改最终收敛。
+- 冲突保留候选，不自动选值，只能显式解决。
+
+### 1.5 三状态
+
+| 状态 | 进入条件 | 本地数据 | 网络行为 | 离开方式 |
+| --- | --- | --- | --- | --- |
+| 未绑定本地空间 | 默认状态 | 完整本地空间 | 不同步 | — |
+| 已连接未绑定 | 本地登录成功并连接服务端 | 不变，不因登录增删 | 不上传、不下载、不合并 | 退出登录 |
+| 已绑定离线副本 | 显式确认“合并此空间并开启同步” | 账号计划库离线副本 | 推送发件箱、拉取变更 | 解绑并保留本地为独立空间 |
+
+状态约束：
+
+- 登录不触发上传、下载或本地空间变更；登录仅换取设备凭证供后续绑定与同步使用。
+- 退出登录只暂停同步、撤销并删除本机设备凭证，保留绑定关系、游标、冲突与发件箱。
+- 切换账号阻断同步；账号 A 的发件箱不得用账号 B 的凭证发送。重新以同账号登录后可恢复同步。
+- 设备被远端撤销或账号被封禁不自动清空本机；提供独立的“移除本机副本”操作，由用户确认后清除。
+- 解绑保留本地数据，远端计划库保留；本地删除与删除远端是分开的确认操作。
+- 一个本地空间最多绑定一个账号计划库；一个账号计划库在一台设备上最多对应一个本地空间。
+- 备份不包含绑定关系、设备身份、凭证、游标、发件箱、已应用回执、冲突缓存与真实账号 ID；从备份恢复得到未绑定的本地独立空间。
+
+## 2. 身份、凭证与不变量
+
+### 2.1 标识
+
+- `spaceId`（本地空间 ID）仅属于本机，永不上传。
+- 计划 ID 与实体 ID 全局唯一且创建后稳定不变；新 ID 使用 UUIDv7/ULID，随机源使用 `crypto.getRandomValues`，不依赖安全上下文 `randomUUID`。
+- 同一账号库内出现同 ID 计划或同 ID 实体时按 fork 合并处理；不同账号或不同实体类型的 ID 冲突直接拒绝。历史遗留 ID 原样保留，不重写。
+- `replicaId` 按安装与化身生成，不进入备份，不上传到备份可恢复的字段；永久拒绝后必须换新 `replicaId`。
+
+### 2.2 设备凭证
+
+- 设备凭证独立于 Web 会话：高熵随机令牌，仅在签发时返回一次，服务端只存哈希，可列出、撤销与轮换，每账号有设备数量上限。
+- 用户在 Web 登录后可用当前会话一次性换取设备凭证；同步端点只接受设备凭证。
+- 改密、管理员重置密码、封禁、恢复备份会撤销全部会话、设备凭证与 MCP 令牌；Web 退出只撤销当前会话。
+
+### 2.3 账号链接与计划内身份
+
+- 账号链接（`user_id`、owner 角色、账号成员状态、联系方式）只存在于服务端，不是同步寄存器。
+- 进入同步寄存器的是计划内成员档案：显示名、顺序、角色与生命周期。操作信封只携带计划内 `actorMemberId`；服务端根据设备凭证与库绑定关系推导账号身份，不信任客户端声明的账号 ID。
+- 未绑定空间的本地操作者上下文为本地 owner 成员；`local-owner` 只作为 `user_id` 与 `owner_user_id` 的占位值，不上传为真实账号。
+
+### 2.4 绑定会话与绑定代次
+
+- 绑定会话 ID 由服务端签发，每次预览尝试唯一；过期或基线变化后必须开启新会话。
+- 本地维护绑定代次（binding generation），用于拒绝写入期间已失效的绑定状态；同步响应落地前校验代次。
+
+### 2.5 必须成立的不变量
+
+1. 登录、连接服务端不改变本地空间；只有显式绑定建立同步关系。
+2. 本地空间 ID 不上传；备份恢复得到未绑定空间；备份不含账号 ID。
+3. 退出、切账号、解绑、设备撤销、封禁、清空与恢复都不会误传或静默丢弃已确认修改。
+4. 一个本地空间至多绑定一个账号库；一个账号库在同一设备至多一个本地空间。
+5. 待发操作与冲突候选属于本地读模型的一部分，不被拉取或快照静默覆盖。
+6. 任何已被服务端确认的写入，不因日志回退或旧快照静默消失。
+
+### 2.6 生命周期操作语义
+
+| 操作 | 本地数据 | 绑定与同步元数据 | 凭证 | 远端 |
+| --- | --- | --- | --- | --- |
+| 本地登录（已有连接） | 不变 | 不变，不建立绑定 | 换取并保存本机设备凭证 | 不变 |
+| 退出登录 | 保持可读写 | 保留绑定、游标、冲突与发件箱 | 撤销并删除本机设备凭证 | 不变 |
+| 切换账号 | 保持 | 阻断同步；原账号发件箱冻结 | 清除原账号凭证，保存新账号凭证 | 不变 |
+| 解绑（在线优先） | 保留为独立本地空间 | 清空绑定、游标、快照、冲突、发件箱与同步表 | 删除本机设备凭证 | 账号库保留 |
+| 解绑后重绑新账号 | 整个本地空间将上传给新账号，需明确警告并重新预览 | 新绑定会话 | 新凭证 | 新账号库按 fork 合并 |
+| 设备被远端撤销 | 不自动清除 | 保留绑定与发件箱 | 标记失效，暂停同步 | 不变 |
+| 移除本机副本 | 清除业务数据、附件、同步表与同步凭证（单独确认） | 清除 | 删除 | 不变 |
+
+补充规则：
+
+- 重新以同一账号登录时，通过已登录会话签发新设备凭证，绑定与发件箱恢复推送；离线期间产生的操作保留原 `replicaId` 与序号，仅在出现永久拒绝时才更换 `replicaId`。
+- 离线状态下不允许执行解绑确认；提示需要联网完成，或明确告知未发送操作将在本地解绑时被清除（作为独立确认项）。
+- 设备数量达到上限时，新设备注册需先在已有设备或 Web 上撤销一台，或由服务端按策略清理已长期失效的记录。
+
+## 3. 规范实体与寄存器
+
+### 3.1 寄存器清单
+
+每个计划由一组寄存器组成；路径前缀为计划内相对路径。
+
+下表的寄存器路径与值形状与内核 `validateRegisterValue` 的校验一一对应；固定形状的寄存器对象执行精确键校验（缺少必填键或出现未知键均拒绝），开放形状字段按各寄存器规则校验，未列出的派生字段不得作为寄存器出现。
+
+| 实体 | 寄存器 | 值形状 |
+| --- | --- | --- |
+| 计划 | `plan/title`、`plan/origin` | 字符串（可为空字符串） |
+| 计划 | `plan/destinations`、`plan/memberRoles` | 字符串数组（元素可为空字符串） |
+| 计划 | `plan/dates` | 精确键 `{from, to}`；各为 `YYYY-MM-DD` 或 `null` |
+| 计划 | `plan/travelers` | 非负安全整数 |
+| 计划 | `plan/budget` | 精确键 `{minYuan, maxYuan}`；各为安全整数或 `null` |
+| 计划 | `plan/preferences` | 普通对象（内部为规范值） |
+| 计划 | `plan/accommodationStandard` | 非空字符串或 `null` |
+| 计划 | `plan/notes` | 字符串（可为空字符串）或 `null` |
+| 计划 | `plan/lifecycle` | 精确键 `{deleted: boolean, deletedAt: 非空字符串或 null}`；软删除与恢复（回收站状态） |
+| 计划 | `plan/activeVersionId` | 非空字符串或 `null`；唯一生效行程版本指针 |
+| 成员 | `member/<id>/profile` | 精确键 `{displayName: 字符串, seq: 非负安全整数}` |
+| 成员 | `member/<id>/role` | `owner` / `admin` / `participant` |
+| 成员 | `member/<id>/lifecycle` | 精确键 `{status: active 或 left}` |
+| 行程版本 | `itineraryVersion/<id>/content` | 不可变版本内容，字段见 3.1.1 |
+| 行程版本 | `itineraryVersion/<id>/lifecycle` | 与 `plan/lifecycle` 同形的墓碑与恢复 |
+| 账单 | `expense/<id>/revision` | 固定整体修订，字段见 3.1.2 |
+| 账单 | `expense/<id>/lifecycle` | 与 `plan/lifecycle` 同形的软删除与恢复 |
+| 附件 | `attachment/<id>/meta` | 附件元数据，字段见 3.1.3 |
+| 附件 | `attachment/<id>/lifecycle` | 与 `plan/lifecycle` 同形的墓碑与恢复 |
+
+#### 3.1.1 行程版本内容
+
+`itineraryVersion/<id>/content` 为精确键对象，不含 `versionNo` 与 `isActive`。
+
+- 必填键：
+  - `title`：字符串（可为空字符串）。
+  - `dayCount`：非负安全整数。
+  - `data`：普通对象。
+  - `phases`：普通对象数组。
+  - `fingerprint`：`sha256:` 后接 64 位小写十六进制。
+  - `contractVersion`、`rendererVersion`：非空字符串。
+  - `source`：`manual` / `import` / `ai` / `restore`。
+  - `importLevel`：`L0` / `L1` / `L2` / `L3`；必填，不设默认值，缺失即拒绝。
+  - `note`：字符串（可为空字符串）或 `null`。
+  - `createdByMemberId`：非空字符串或 `null`。
+- 可选键：`importReport`；缺省时不写入，出现时必须为 `null` 或普通对象。
+
+#### 3.1.2 账单修订
+
+`expense/<id>/revision` 为精确键对象，不含 `receipts_json`、整数 `revision`、`deleted_at` 与 `expenseId`。
+
+- 时间与分类：`occurredOn`（`YYYY-MM-DD`）；`phaseId`（非空字符串或 `null`）；`phaseAuto`（布尔）；`category`（`城际交通`、`住宿`、`当地交通`、`门票`、`餐饮`、`购物`、`娱乐`、`其他`）；`paymentMethod`（`未指定`、`现金`、`微信`、`支付宝`、`银行卡`、`信用卡`、`平台代付`）；`createdAt`（非空字符串）。
+- 金额与口径：`payerId`（非空字符串）；`amountCents`、`amountCnyCents`（安全整数，单位分）；`currency`（非空字符串）；`fxRate`（非负、无指数十进制字符串，或 `null`）；`unitBasis`（`per_person` / `per_group` / `per_item`）；`unitPriceCents`（安全整数或 `null`）；`quantity`（非负、无指数十进制字符串，或 `null`）。
+- 分摊与附件：`splitMode`（`equal` / `by_amount` / `by_ratio` / `exclude_all`）；`participants`（非空字符串数组）；`shares`（普通对象，键为非空成员 ID，值为安全整数分）；`attachmentIds`（非空字符串数组）。
+- 关联与备注：`note`（非空字符串或 `null`）；`relatedExpenseId`、`budgetItemId`、`nodeKey`（各为非空字符串或 `null`）。
+
+#### 3.1.3 附件元数据
+
+`attachment/<id>/meta` 为精确键对象，不含 `expenseId`：`fileName`、`mimeType`、`createdAt` 为非空字符串；`byteSize` 为非负安全整数；`sha256` 为 64 位小写十六进制或带 `sha256:` 前缀的 64 位小写十六进制。
+
+### 3.2 派生字段与单一事实
+
+以下字段不是寄存器，由服务端或投影派生：`owner_user_id`、账号链接与联系方式、`is_active`、整数 `revision`、`receipts_json`、`search_text`、`public_roster_json`、数字 `version_no`。
+
+- 一个事实只有一个可写寄存器。
+- `plans.active_version_id` 是唯一生效指针；版本内容不可变，`setPhases` 等阶段更新创建派生新版本并写入指针操作。
+- 附件归属只存在于账单修订的 `attachmentIds`；`receipts_json` 由投影从账单修订与附件寄存器派生。
+- 账单按整体修订合并，候选修订身份为创建操作 ID；禁止跨修订拼接字段，物化时不重算分摊。
+
+### 3.3 路径文法
+
+- 寄存器路径由 `/` 分隔的非空段组成，固定为 `plan/<field>`、`member/<id>/{profile|role|lifecycle}`、`itineraryVersion/<id>/{content|lifecycle}`、`expense/<id>/{revision|lifecycle}`、`attachment/<id>/{meta|lifecycle}`；未知类别、未知字段与派生字段作为路径出现时按 `INVALID_REGISTER_PATH` 拒绝。
+- 段内 `~` 转义为 `~0`，`/` 转义为 `~1`；非法转义序列或段内未转义斜杠拒绝。整条路径与解码后的每个段都必须是非空 NFC 字符串并拒绝孤立代理项，不做隐式规范化。
+- 新 ID 使用 NFC 安全的 ASCII（UUIDv7 或带前缀同步 ID）。已为 NFC 的历史 ID 原样保留并转义；非 NFC 的历史 ID 在绑定或回填预览中显式报错，不静默改写 ID。
+
+### 3.4 规范 JSON 与哈希
+
+- 规范 JSON：对象键按 UTF-8 字节序排序；字符串 NFC；显式 `null` 与缺省字段区分；只允许 `null`、布尔、安全整数、字符串、数组与普通对象；`fxRate` 与 `quantity` 用非负、无指数十进制字符串；拒绝 `undefined`、非有限数、非整数浮点、`-0`、超出安全范围的整数、稀疏数组、非普通对象与孤立代理项。
+- 哈希使用领域分离的 SHA-256：输入为领域字符串加规范 JSON，值哈希同样使用独立领域。内核领域常量与输出格式如下，服务端、客户端与文档文案统一引用：
+
+| 领域字符串 | 用途 | 输出格式 |
+| --- | --- | --- |
+| `tripatlas.sync.value.v1\n` | 寄存器值哈希 `valueHash` | `sha256:<hex>` |
+| `tripatlas.sync.payload.v1\n` | 操作载荷哈希 `payloadHash`（对去掉 `payloadHash` 的规范信封计算） | `sha256:<hex>` |
+| `tripatlas.sync.conflict.v1\n` | 冲突 ID（输入 `{planId, register, opIds}`，`opIds` 内部按字节序排序） | `cf_<hex>` |
+| `tripatlas.sync.baseline-op.v1\n` | fork 基线操作 ID（输入协议与合并规则版本、`libraryId`、`bindingSessionId`、`planId`、`register`） | `bo_<hex>` |
+| `tripatlas.sync.preview.v1\n` | 绑定预览哈希 `previewHash` | `sha256:<hex>` |
+
+- 合并、校验与哈希内部禁止 `Date.now()`、随机数与区域相关排序；时间戳只作展示字段。规范 JSON 与哈希实现不得依赖 `TextEncoder`、`crypto.subtle` 等平台 API，保证浏览器、Node 与移动端 WebView 逐字节一致。
+
+## 4. 操作信封、因果模型与排序
+
+### 4.1 操作信封
+
+| 字段 | 说明 |
+| --- | --- |
+| `protocolVersion` | 同步协议版本；不支持的版本显式拒绝 |
+| `mergeRulesVersion` | 合并规则版本；不支持的版本显式拒绝 |
+| `libraryId` | 账号计划库 ID |
+| `planId` | 计划 ID |
+| `opId` | 操作 ID，全局唯一 |
+| `replicaId` | 作者副本 ID |
+| `replicaSeq` | 副本内从 1 递增的序号，同一化身内串行编著 |
+| `causalContext` | 点状因果上下文 `{frontier, sparse}` |
+| `lamport` | Lamport 深度，`>= 1 + max(上下文依赖操作的 lamport)` |
+| `actorMemberId` | 计划内操作者成员 ID；服务端据此派生账号身份 |
+| `writes` | 非空写入集合：每项仅含 `{register, value}`，路径唯一且按 UTF-8 字节序严格升序；重复写入同一寄存器或未排序均拒绝；可含多寄存器（原子） |
+| `resolution` | 可选解决载荷，见第 5 节；不解决时省略该键 |
+| `payloadHash` | 对去掉 `payloadHash` 后的规范信封计算的领域分离哈希（`sha256:<hex>`） |
+
+信封执行精确键校验：除上表字段外出现其他键即拒绝。`replicaSeq` 与 `lamport` 为不小于 1 的安全整数；`libraryId`、`planId`、`opId`、`replicaId`、`actorMemberId` 必须是非空 NFC 字符串，且 `libraryId` 必须与当前合并状态一致。`protocolVersion` 与 `mergeRulesVersion` 优先判定，不支持时分别返回 `UNSUPPORTED_PROTOCOL_VERSION` 与 `UNSUPPORTED_MERGE_RULES_VERSION`。
+
+### 4.2 点状因果上下文
+
+- 结构 `{frontier: Record<replicaId, number>, sparse: Array<{replicaId, replicaSeq}>}`。
+- 点 `(replicaId, replicaSeq)` 已知，当且仅当 `replicaSeq <= frontier[replicaId]` 或 `(replicaId, replicaSeq)` 位于 `sparse`。
+- 操作自身的点不包含在自身上下文中：`frontier[ownReplica] = replicaSeq - 1`，且 `sparse` 不含自己的点。
+- 同一副本的化身内编著严格串行；新 `replicaId` 的上下文从已知集合重新构造。
+
+### 4.3 编著与拒绝
+
+- 同 `(replicaId, replicaSeq)` 必须始终映射到同一 `opId` 与 `payloadHash`；同 `opId` 不同哈希或不同来源视为无效。
+- 某序号被永久拒绝，或依赖被阻塞无法满足时，客户端停止使用该 `replicaId`，用新 `replicaId` 重新编著受影响操作，其上下文排除被拒序号；绝不声称为未被接受的序号。
+- 未支持的协议或合并规则版本显式拒绝，不降级猜测。
+
+### 4.4 应用条件与覆盖
+
+- 仅当操作因果就绪（上下文蕴含的全部点均已知）时应用；未就绪进入延迟队列，永不跳过或提前应用。
+- 覆盖移除只作用于操作实际写入的寄存器：先移除来源被操作上下文覆盖的候选，再加入本操作候选。
+- 多寄存器操作原子应用：要么全部生效，要么仍为未就绪。
+- 幂等判定先于 purge 判定：与当前状态已应用操作完全相同的重放（同 `opId`、同来源点、同 `payloadHash`）返回 `duplicate`。其后若操作属于已彻底清除的计划，未应用过的操作以及从快照恢复的状态上的重放返回 `orphaned` / `ORPHANED_BY_PURGE`，不复活数据。
+- 覆盖限定在已写寄存器的意义：某操作读到 `plan/notes` 的候选 A、但本次只写 `plan/title`，则 A 仍保留在 `plan/notes`。
+
+### 4.5 `library_seq` 与确定性线性化
+
+- 服务端在账号计划库行锁下为每个接受的操作分配严格递增的 `library_seq`；每个账号计划库只有一条游标序列；每操作独立事务并写入幂等回执。
+- 投影与检查点使用确定性拓扑线性化：对操作日志做 Kahn 拓扑排序，就绪集每次取 `(lamport, opId)` 字节序最小者。该线性化只用于确定性物化，不用于判定因果正确性。
+- 操作接受后，活跃候选、冲突与快照结果必须与投递顺序无关，只由因果与线性化决定。
+
+### 4.6 覆盖与延迟示例
+
+- 设备 A 编著 `op1` 写 `plan/notes = "x"`（副本 A 的 `replicaSeq = 1`）。设备 B 在拉取前编著 `op2` 写 `plan/title = "T"`（副本 B 的 `replicaSeq = 1`，上下文不含 A:1）。合并后两个寄存器各只有一个候选，互不覆盖。
+- 设备 A 随后编著 `op3`（上下文含 A:1 与 B:1）只写 `plan/title`，则 `plan/title` 上 `op2` 因被上下文覆盖而移除、`op3` 成为唯一候选；`plan/notes` 未被 `op3` 写入，`op1` 保持不动。
+- 设备 C 编著 `op4` 上下文含 A:1 但不含 B:1，只写 `plan/title`。服务端先收到 `op4` 时因其依赖 A:1 已满足可接受；若 A:1 尚未到达则 `op4` 进入延迟队列，待 A:1 到达后应用。应用后 `plan/title` 上 B:1（不被覆盖）与 C:1 并存，形成冲突。
+- 若 `op4` 依赖的操作被永久拒绝，`op4` 进入隔离区；客户端换新 `replicaId` 重新编著，不在原副本序号上重试。
+
+## 5. 合并、冲突与解决
+
+### 5.1 候选与投影
+
+- 每个寄存器维护活跃候选集合，候选为 `{opId, origin: {replicaId, replicaSeq}, value, valueHash}`；候选身份为 `(register, opId)`。
+- 寄存器状态：0 个候选为缺失，1 个为已定值，2 个及以上为冲突。
+- 两个并发操作写入相同的规范化值仍然构成冲突，绝不自动合并相同值。
+- 冲突寄存器的投影不选值：有效值视为冲突（`null`/冲突态），对外暴露按 `opId` 排序的全部候选。
+
+### 5.2 冲突标识
+
+- 冲突键为 `hash(planId + register + 按 opId 排序的候选 opId 列表)`，冲突 ID 为 `cf_<hex>`。
+- 冲突按候选集合而不是按候选值定义。
+
+### 5.3 解决操作
+
+- 解决操作是普通操作信封，`writes` 恰好写入一个寄存器，并携带 `resolution = {register, resolvedCandidateIds, chosen}`；`chosen` 为 `{candidateId}` 或显式 `{value}`。
+- 编著前提：`resolution.register` 是合法寄存器路径且与唯一写入的寄存器一致；声明被解决的 `resolvedCandidateIds` 与作者所见该寄存器的当前活跃候选集精确一致（排序后逐项相等）；只能二选一提供选定候选或显式值。
+- 摄入校验：
+  - `resolvedCandidateIds` 非空、无重复；每个 ID 必须存在于当前合并状态的 `appliedOps`、属于同一 `planId` 且包含目标寄存器的写入（否则 `UNKNOWN_RESOLVED_CANDIDATE`），并已被解决操作的因果上下文覆盖（否则 `RESOLUTION_NOT_COVERED`）；
+  - `chosen.candidateId` 若存在必须属于被解决集合，且该候选在目标寄存器上的写入值哈希与本次写入值哈希一致；显式 `{value}` 必须为规范值且其哈希与写入值哈希一致（否则 `CHOSEN_VALUE_MISMATCH`）。
+- 不因存在第三个并发候选而拒绝解决：解决按普通写入应用，第三个候选与解决候选之间仍保留冲突。
+- 两次并发解决（即使值相同）仍为冲突；解决后又被编辑会重新冲突。解决产生的新候选使用新的 `opId`。
+- 仅存在于内核快照中的候选没有 `appliedOps` 元信息，不能直接作为解决操作的引用对象，见 7.1 的已知限制。
+
+### 5.4 跨寄存器语义
+
+- 生命周期与数据字段组、账单修订是不同寄存器：删除与编辑并发不构成冲突，双方保留（已进回收站的实体仍保存新值，恢复后可见）。
+- 版本墓碑与 `plan/activeVersionId` 是不同寄存器：删除版本与并发激活不构成跨寄存器冲突；投影保留指针原值，同时把生效状态标为 `tombstoned` 或 `content_conflict`，界面提示重新选择。
+- 投影状态枚举：`active`、`none`、`conflict`、`tombstoned`、`missing`、`content_conflict`。
+
+### 5.5 投影状态与只读解析
+
+| 实体/字段 | 冲突投影 | 界面与下游行为 |
+| --- | --- | --- |
+| 计划字段组（如 `plan/title`） | 字段有效值为冲突态，候选按 `opId` 列出 | 展示冲突条目，允许解决；未解决前不参与搜索文本与导出等派生结果，或使用明确的占位 |
+| 成员 profile/role | 该成员对应字段冲突 | 成员列表仍展示成员，冲突字段进入冲突列表 |
+| 版本内容 | 寄存器冲突为 `content_conflict` | 版本条目仍可见，内容不可用于渲染，提示解决 |
+| 版本生命周期 + 指针 | 指针保留原值，生效状态为 `tombstoned` 或 `content_conflict` | 计划提示重新选择生效版本，不自动切换 |
+| 账单修订 | 账单不产出可结算修订，候选保留 | 账单列表标记冲突；结算排除未解决账单，不按候选之一计算 |
+| 附件元数据 | 元数据冲突进入冲突列表 | blob 仍可按哈希下载，但不挂到任何账单修订 |
+| 生命周期 | 删除与恢复并发时两者均作为候选 | 回收站状态以显式解决为准 |
+
+投影一致性要求：
+
+- 同一操作日志在任何设备上经相同线性化得到相同投影；投影结果可全量重建并校验。
+- 投影不得为满足本地唯一约束、界面规则或“不能删除当前版本”而丢弃任何合法操作，冲突应显式呈现。
+- 已解决寄存器产生新候选；解决本身不删除被解决候选的历史记录，但历史候选不再活跃。
+
+## 6. 首次绑定与 fork 合并
+
+### 6.1 两阶段绑定协议
+
+接口为 `begin / preview / confirm / cancel`：
+
+1. 客户端提交本地清单哈希与绑定范围；服务端固定 `library_id`、`epoch`、`library_seq`、`merge_rules_version` 与本地清单哈希，返回预览令牌、配额与合并统计。
+2. 客户端依据预览先上传附件 blob 到暂存区（带哈希校验）；基线操作写入暂存区，对其他请求不可见。
+3. `confirm` 在单个服务端事务中校验库状态、版本与清单哈希均未变化，否则返回 `409 PREVIEW_STALE`，要求开启新会话重新预览；通过后发布基线操作并建立绑定。
+4. 确认请求重试必须复用完全相同的操作、`opId` 与哈希，服务端按幂等处理。
+5. 取消、失败或过期清理暂存 blob 与暂存操作。
+
+### 6.2 `SnapshotForkMerge`
+
+输入为本地完整寄存器映射与账号库快照候选，步骤确定：
+
+1. 规范化本地寄存器映射并按规范 JSON 归一化；
+2. 对同 ID 计划执行 owner 引用重映射（见 6.3）；
+3. 重算值哈希与载荷哈希；
+4. 与快照逐计划、逐寄存器 diff：
+   - 缺失的本地寄存器不等于删除；远端独有寄存器不写操作；
+   - 本地值与任一远端候选哈希相同则不产生操作；
+   - 本地值与所有远端候选不同或远端缺该寄存器时，生成基线写入；该写入与远端全部候选并发（不覆盖它们），因此保留冲突；
+   - 本地独有计划（即使处于回收站）上传全部寄存器；
+   - 本地同 ID 计划在回收站而远端存活时，生命周期基线写入与远端存活候选冲突。
+5. 本地为空空间时产生零个基线操作，绑定直接完成并下载远端数据。
+6. 同名不同 ID 作为两个独立计划保留。
+
+### 6.3 owner 映射
+
+- 本地计划必须恰有一个 active 的 owner 成员，预览前校验 owner 存在且唯一。
+- 同 ID 计划必须能解析出远端 `ownerMemberId`。若本地 owner 成员 ID 与远端不同：
+  - 仅在类型化成员 ID 字段中把本地 owner 引用重映射为远端 owner 成员 ID：成员寄存器路径中的成员 ID 段、`itineraryVersion/<id>/content.createdByMemberId`、账单修订的 `payerId`、`participants` 与 `shares` 键；
+  - 跳过本地 owner 成员自身的 profile/role/lifecycle 寄存器，不上传账号链接，不产生第二个 owner；
+  - 若远端 owner 成员 ID 与本地另一个非 owner 成员或 shares 键冲突，返回预览错误，不做静默合并。
+- 若双方 owner 成员 ID 相同则不重映射，owner 寄存器正常参与合并。
+- 本地独有或远端缺失计划保留本地 owner 成员 ID，上传其 profile/role/lifecycle；账号链接由服务端投影。
+- 重映射只做结构化字段改写，不触碰自由文本；所有实体形状中的 owner 引用都必须被检查。
+
+### 6.4 基线操作
+
+- 每个寄存器一个操作，跨所有计划按 `(planId, registerPath)` 字节序排序。
+- `replicaId = bind:<bindingSessionId>`，`replicaSeq = 1..n`；第 i 个操作的因果上下文只覆盖前 i-1 个基线操作；`lamport = i`。
+- `opId` 为领域分离哈希（领域 `tripatlas.sync.baseline-op.v1\n`，输入 `{protocolVersion, mergeRulesVersion, libraryId, bindingSessionId, planId, register}`），输出 `bo_<hex>`。
+- `actorMemberId` 为生效的 owner 成员 ID（重映射后的远端 owner 或本地 owner）。
+- `previewHash` 覆盖 `libraryId`、协议与合并规则版本、`bindingSessionId`、全部基线操作摘要 `(opId, payloadHash)`。
+- 服务端为每次预览尝试签发唯一 `bindingSessionId`；`PREVIEW_STALE` 后不得复用旧会话。
+
+## 7. 快照、游标、ack 与压缩
+
+### 7.1 快照
+
+- 内核 `exportSnapshot(state)` 产出的 `MergeSnapshot` 是合并层快照切片：`{libraryId, protocolVersion, mergeRulesVersion, knowledge: {frontier, sparse}, maxLamport, plans: {<planId>: {registers: {<register>: Candidate[]}}}, purgedPlanIds}`。它不携带 `library_seq` 与 `epoch`；彻底删除状态以 `purgedPlanIds` 表示，已清除计划不出现在 `plans` 中。
+- 传输与检查点包装层在内核切片之上附加 `library_seq`、`epoch`、purge 水位、设备与副本元数据等；游标推进与 epoch 判定以包装层快照为准。包装层必须保留内核切片的 `knowledge`、`maxLamport` 与 `purgedPlanIds`，不得改写候选与知识。
+- 快照知识使用与操作上下文相同的点状模型 `{frontier, sparse}`；“待发操作已包含在快照中”只测试该操作来源点是否已知，不比较值。
+- 已知限制：内核快照不包含逐操作的 `appliedOps` 与 `origins`，以下两点不能假定裸内核快照单独支持，须由协调器或检查点层处理（具体规则在协调器与检查点设计中确定）：
+  - “已应用但响应丢失”的去重：内核幂等只依据当前状态已应用的 `appliedOps`；来源点已存在于快照知识、但状态中无 `appliedOps` 时，`applyOp` 按 `invalid` / `ORIGIN_EQUIVOCATION` 拒绝而不是返回 `duplicate`。协调器须在推送前用快照 `knowledge` 判断来源点已知并直接视为已包含，或由检查点水合逐操作历史。
+  - 解决操作引用只存在于快照中的候选：内核解决校验依赖 `appliedOps` 取得候选的来源点与写入哈希，缺少元信息时按 `UNKNOWN_RESOLVED_CANDIDATE` 拒绝。须由检查点层水合候选的写入元信息，或在协调器/检查点规范中约定基于候选集合的校验与去重规则。
+- 引导完成后游标推进到包装层快照的 `library_seq`。
+
+### 7.2 逐操作 ack
+
+- 推送返回逐条状态：`accepted`、`duplicate`、`rejected_retryable`、`rejected_permanent`、`blocked`。内核 `ApplyOpResult.status` 与推送状态映射：`applied` → `accepted`；`duplicate` → `duplicate`；`deferred`（依赖未到达）或临时资源错误 → `rejected_retryable`，客户端保留发件箱并稍后重试；`invalid`、`orphaned` 与永久业务拒绝 → `rejected_permanent`；依赖已被永久拒绝或阻塞 → `blocked`。
+- 客户端仅在收到 ack 后从发件箱移除操作，并写入 ack 回执：`op_id`、`replica_id`、`replica_seq`、`library_seq`、`epoch`、`payload_hash`。
+- 快照的 `frontier/sparse` 与回执共同处理“已应用但响应丢失”的去重；旧 `epoch` 的回执不算重复，必须重新判定。
+- `rejected_permanent` 写入拒绝回执，隔离依赖该操作的下游操作，换新 `replicaId` 后按需重新编著；不阻塞整个发件箱。
+- `blocked` 表示依赖操作被拒或缺失，同样进入隔离与重编著流程。
+
+### 7.3 游标与 epoch
+
+- 拉取游标是账号计划库维度的 `library_seq` keyset；不可见条目（如已无权访问）仍推进游标。
+- 拉取游标超前于服务端（如恢复旧备份）返回 `CURSOR_AHEAD`，走 fork 预览或快照引导，不静默清空。
+- `epoch` 变化时：若本地存在快照未包含的已确认操作、冲突或发件箱，先做 fork 合并预览，不以快照覆盖；否则走快照引导。
+- 已彻底删除计划的重放：当前状态中已应用操作的精确重放（同 `opId`、同来源点、同 `payloadHash`）因幂等判定在前仍返回 `duplicate`；未应用过的操作以及从快照恢复状态上的重放返回 `orphaned` / `ORPHANED_BY_PURGE`，不复活计划；其他计划的待发操作保留。
+
+### 7.4 压缩与检查点
+
+- 内核检查点切片（`exportSnapshot`）保留：`knowledge` 的每副本 `frontier + sparse`、`maxLamport`、`purgedPlanIds`，以及每个寄存器活跃候选的 `origin`、`opId`、`value`、`valueHash`（冲突寄存器保留全部候选）。包装检查点在切片之外附加 `library_seq`、`epoch`、purge 水位与设备元数据，并在包装层持久化与切片 `protocolVersion`、`mergeRulesVersion` 一致的协议与合并规则版本。
+- 内核切片不保留逐操作 `appliedOps` / `origins`；需要精确重复判定或解决引用快照内候选的检查点由包装层额外持久化并水合这些历史，具体约定见 7.1 的已知限制。
+- 压缩裁剪已覆盖的历史操作细节，保留因果元数据与本库的稀疏点。
+- 服务端限制单账号设备数与副本向量规模；离线过久的设备通过快照引导并只重放未被快照前沿覆盖的发件箱操作。
+
+## 8. 服务端计划库、命令层、Web 与回填
+
+### 8.1 单实例、epoch 与受控恢复
+
+- 首版只允许单应用实例：SQLite 为单进程；PostgreSQL 使用数据库租约或咨询锁；拿不到锁时拒绝启动或只读，锁丢失立即降级拒绝写入。
+- `instance_id` 与单调 `epoch` 保存在数据库外的控制文件，数据库内只存镜像校验值，启动时比对并持锁。
+- 受控恢复 CLI：停止写入 → 恢复数据库、blob 与 manifest → `epoch = max(控制文件, DB 镜像, 备份) + 1` → 撤销全部会话、设备凭证与 MCP 令牌 → 轮换分享令牌盐 → 写审计 → 启动。禁止直接拷贝数据目录启动。
+- 同步端点以 `epoch` 为命名空间；旧 epoch 的回执与游标失效。
+
+### 8.2 迁移器前置
+
+在同步功能启用前必须满足：每个迁移文件在事务内执行；PostgreSQL 使用 advisory lock 防止并发迁移；校验已应用迁移 checksum；SQLite 表重建走明确流程；失败回滚或进入维护态；事务句柄穿透全部仓储与服务，或数据库驱动在既有事务内使用 `SAVEPOINT`，禁止事务内从根连接重建仓储，SQLite 写事务内不做文件或网络 IO；修复既有竞态：`nextVersionNo` 的 `MAX+1`、票据更新不按 revision 条件、邀请接受在事务外计算 `nextSeq`、`setPhases` 非事务、PostgreSQL 序列化失败无重试；相关测试先于同步功能合入。当前 `apps/server/src/db/migrate.ts` 逐文件执行且未提供上述事务、锁与 checksum 校验，这些为改造要求。
+
+### 8.3 资格闸门
+
+- 统一中央守卫按计划绑定标记判断：已绑定计划只允许命令层写入，旧路由返回 `PLAN_BOUND_COMMAND_ONLY`；守卫采用白名单而非逐条黑名单。
+- 已绑定计划拒绝：邀请创建与接受（绑定前已签发邀请作废或接受时拒绝）、账号成员变更、所有权转移、公开分享创建、旧 `/api/sync` 推送、直接写入 `receipts_json` 或 `revision`。
+- 未进入同步库的计划保留现有协作与分享行为。
+- 旧 `/api/sync` 与 `sync_mutations` 独立于新协议，退役方案（明确 `410` 或删除）在全部幂等调用迁移前不动。
+
+### 8.4 命令层
+
+单事务流程：资格与权限校验 → schema 与基线校验 → 生成操作 → 在库行锁下分配 `library_seq` → 追加操作日志 → 共享合并引擎物化 → 投影旧表与读模型 → 写审计 → 写幂等回执。每操作独立事务，批量中某条失败不回滚已接受条目。审计记录操作者成员、设备与操作类型，不记录载荷正文。
+
+### 8.5 Web 写路径
+
+- 已绑定计划的写入必须携带基线令牌：缺少时返回 `400 BASELINE_REQUIRED`；版本字段使用不透明 `base_revision_id` 或字段组修订令牌。
+- 基线过期或并发冲突返回 `409 CONFLICT`，`details` 携带冲突 ID、候选完整值、当前修订与解决端点；`ApiError` 透传 `details`。
+- Web 提供冲突列表、候选对比、解决与刷新界面；移除 `onlineApi.updatePlan` 的 GET 合并读改写。
+- 版本创建携带 `expected_active_version_id`，派生阶段版本携带 `base_version_id`。
+- 草稿采纳走命令层单事务且幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计，重试不重复落版本。
+- 已绑定计划首版关闭 MCP 与平台 AI 的正式写回，临时草稿生成可保留。
+
+### 8.6 回填与回滚
+
+- 维护窗口停止写入，只回填符合资格的自有单人计划；每计划原子生成确定性基线操作并记录完成标记，校验投影与旧表等价。
+- 旧票据转为 blob 并校验哈希，输出缺失与损坏报告。
+- 回填幂等可续跑；回填完成前不放行该计划绑定。
+- 回滚只允许在新版本尚未接受任何同步或命令写入之前进行。一旦接受写入，禁止旧镜像原地启动：只能前滚，或停写恢复切换前备份、提升 `epoch` 并让客户端重新 fork 预览，且明确告知切换后写入丢失。
+
+### 8.7 计划类型 × 路由 × 能力矩阵
+
+| 能力/路由 | 未绑定本地计划 | 未入同步库的在线计划（在线专用） | 已绑定计划（可同步计划） |
+| --- | --- | --- | --- |
+| 本地核心离线读写 | 允许 | — | 允许（离线副本） |
+| 在线协作与邀请 | 不适用 | 保持现有行为 | 拒绝（`PLAN_BOUND_COMMAND_ONLY`） |
+| 账号成员变更、所有权转移 | 不适用 | 保持现有行为 | 拒绝 |
+| 公开分享创建 | 不适用 | 保持现有行为 | 拒绝 |
+| 字段组、匿名成员、版本、账单、附件写入 | 本地服务 | 现有在线路由 | 仅命令层，带基线令牌 |
+| 旧 `/api/sync` 推送 | 不适用 | 不用于此类计划 | 拒绝；绑定前旧同步数据不导入新库 |
+| 草稿与 AI 临时生成 | 允许 | 允许 | 允许临时生成 |
+| 草稿/AI 正式采纳 | 本地服务 | 现有路径 | 仅命令层单事务采纳 |
+| MCP 与平台 AI 正式写回 | 不适用 | 保持现有行为 | 首版关闭 |
+| 彻底删除整计划 | 仅本地删除 | 现有在线路径 | 仅在线 owner 二次确认的库级清除 |
+| 投影只读与管理视图 | 不适用 | 现有路径 | 由投影与读模型提供 |
+
+说明：绑定标记是服务端判定已绑定计划的唯一依据；所有新增写路由默认需要显式加入白名单才能放行，不允许仅对已知旁路做黑名单拦截。
+
+## 9. 本地副本、移动端与数据边界
+
+### 9.1 本地同步表与三套清单
+
+- 同步表与业务表位于同一本地 SQLite 库，业务写入、操作记录与发件箱写入在同一事务提交。
+- 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`（备份导出白名单）、`SYNC_TABLES`（同步元数据：绑定、副本身份、绑定代次、发件箱、已应用操作、ack 回执、游标、冲突、快照元数据、blob 缓存状态）、`RESET_TABLES`（清空/恢复时清理范围）；同步元数据不写入 `meta`。
+- `clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清理同步表与同步凭证。
+- 备份导出剥离账号 ID：`plan_members.user_id` 导出为空、`plans.owner_user_id` 导出为本地占位或由 owner 成员重推、`created_by` 统一为计划内成员 ID；恢复与清空清理同步表与凭证；历史 `formatVersion: 1` 备份长期可导入并在导入时再次防御性剥离。
+- 当前本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等及单列 `is_active`、`(plan_id, version_no)` 唯一约束、`receipts_json`、`fx_rate REAL`、`quantity REAL`）；同步所需的表与列以追加迁移实现，不修改已发布迁移，并同步更新白名单与测试。
+
+### 9.2 Android 与凭证存储
+
+- `allowBackup="false"`，并配置 `dataExtractionRules` 与 `fullBackupContent` 排除云备份与设备迁移。
+- 迁移前 `VACUUM INTO` 生成的副本移入 `no_backup` 目录并纳入清理，避免进入系统备份。
+- `TriAtlasSecure` 中的凭证按实例与账号命名空间隔离；退出登录与解绑只清理同步凭证，不误删 AI Key。
+
+### 9.3 操作者上下文、读模型与维护闸门
+
+- 未绑定空间的操作者为计划本地 owner 成员，`local-owner` 仅作占位；绑定后按计划映射账号到成员。本地服务（`planService`、`itineraryService`、`memberService`、`buildSummary().my_role` 等）不再写死 owner。
+- 命令与物化分离：绑定空间写入走“命令校验 → 生成操作 → 共享合并引擎物化 → 写发件箱”，同一 SQLite 事务；业务写入、草稿采纳、模板实例化、导入等组合命令不拆成多个独立事务。
+- 本地读模型 = 服务端已应用基线 + 待发操作覆盖层；待发操作参与冲突推导；`ack` 后移出发件箱并写回执；被永久拒绝的操作进入隔离区，依赖操作重定位或隔离，不阻塞整个发件箱。
+- 备份、恢复、清空、绑定、解绑与迁移持维护独占权，取消并等待在途同步；维护期间 UI 只读。
+- 附件与 blob 使用 staging 加原子重命名，数据库提交是唯一切换点，提交后 GC；启动时对账清扫；GC 计入墓碑、冲突候选与发件箱引用。
+
+### 9.4 绑定后可离线编辑范围
+
+可离线编辑：计划字段组与生命周期（回收站）；匿名成员新增、显示名、顺序、非 owner 角色与软删除；新建/导入/采纳新行程版本并自然生效；账单新建、整体修订、软删除与恢复；附件添加、墓碑与按需下载。
+
+服务端独占（首版在线）：账号绑定、owner 角色与账号成员状态、所有权转移、邀请、公开分享、永久彻底删除；显式切换生效版本指针与删除版本首版仅在线。
+
+### 9.5 移动端接入
+
+- 保持 `AppMode='local'`；新增可选能力（远程连接、自有计划同步）与 `SyncPort`，动态连接/绑定/同步/维护状态只由 `SyncPort` 提供；未绑定时界面与行为不变。
+- 移动端产物不引入 `@tripatlas/ui/online`、MUI、Emotion 与 react-router，也不直接导入 `packages/sync`；UI 只消费 core 返回的可执行操作与错误码文案。新增轻量登录、绑定预览、同步状态、设备管理、冲突列表与解决页面，沿用现有视图切换。
+- 传输以独立原生 HTTPS 同步通道为主：GET/POST、blob 流式上传下载、响应大小上限、取消与超时、TLS-only（调试 localhost 显式开关）、禁止跨源重定向与鉴权头转发、证书错误明确提示。WebView `fetch` 仅作开发回退，且只在明确网络或 CORS 错误时回退。CORS 来源 `https://localhost` 的部署说明写入运维文档。
+- 同步触发时机：回前台、网络恢复、手动触发、绑定与解绑后；不做常驻后台同步。
+
+## 10. 删除、彻底删除与错误处理
+
+### 10.1 普通删除与彻底删除
+
+- 普通删除为回收站加墓碑寄存器，可恢复。
+- 彻底删除必须在线、由 owner 二次确认，不能随绑定、退出、恢复或过期自动发生。
+- 首版彻底删除范围为整计划在线物理清除：owner 二次确认 → 获取库写锁并提升 `library_epoch` → 单事务删除该计划投影、该计划全部操作日志、包含该计划的快照、冲突、作用域内幂等记录、草稿与 AI 引用、搜索与花名册 → 仅保留无内容的 purge 墓碑 → 禁止该计划 blob 下载，提交后 GC 无引用 blob → 写审计（仅元数据）。
+- 其他设备收到 `LIBRARY_EPOCH_CHANGED` 后重拉不含该计划的快照，保留其他计划的发件箱；针对已清除计划的未应用待发操作进入隔离或返回 `orphaned` / `ORPHANED_BY_PURGE`，已应用操作的精确重放仍先返回 `duplicate`；任何情况都不复活该计划。
+- 确认文案必须说明例外：离线设备与已解绑设备上的本地数据、用户已导出的文件、历史备份中的副本不会因此消失。
+
+### 10.2 错误处理矩阵
+
+| 情形/错误码 | 客户端处理 | 保留数据 |
+| --- | --- | --- |
+| `401`/会话失效 | 暂停同步，引导重新登录 | 保留绑定、游标、冲突与发件箱 |
+| `403 DEVICE_REVOKED`、`ACCOUNT_BANNED` | 停止同步，提示同账号重登可恢复 | 保留自有本地副本、绑定与发件箱；不自动清除 |
+| `410 PLAN_PURGED` | 只清除该计划作用域与相关待发操作 | 保留其他计划与发件箱 |
+| `LIBRARY_PURGED` | 清除本库同步状态，本地按未绑定空间处理 | 不静默删本地；用户另行选择 |
+| `LIBRARY_EPOCH_CHANGED` | 本地领先快照则 fork 预览，否则快照引导 | 保留发件箱与冲突 |
+| `CURSOR_AHEAD` | fork 预览或快照引导 | 不清空本地 |
+| `ORPHANED_BY_PURGE`（未应用操作或快照恢复后的重放） | 隔离该操作并提示；已应用操作的精确重放仍返回 `duplicate`，不进入隔离 | 不复活已清除计划 |
+| `PREVIEW_STALE` | 开启新绑定会话重新预览 | 不发布基线操作 |
+| `BASELINE_REQUIRED`、`409 CONFLICT` | 提示刷新基线与解决冲突 | 不覆盖写入 |
+| 普通 `403`/`410`/`5xx`/`429` | 指数退避重试 | 不清数据 |
+| 网络中断 | 保留发件箱，待下次触发 | 不清数据 |
+
+信封、寄存器、解决操作与首次绑定校验的细粒度错误码由共享内核 `SYNC_ERROR_CODES` 统一定义，服务端不得另起一套名称；推送时按上表归入 `rejected_permanent`，绑定预览/确认时可作为 `4xx` 预览错误返回：
+
+- 版本与信封：`UNSUPPORTED_PROTOCOL_VERSION`、`UNSUPPORTED_MERGE_RULES_VERSION`、`INVALID_OP`、`PAYLOAD_HASH_MISMATCH`、`INVALID_CAUSAL_CONTEXT`、`NON_SEQUENTIAL_REPLICA_SEQ`、`LAMPORT_NOT_MONOTONIC`、`ORIGIN_EQUIVOCATION`、`OP_ID_REUSE`。
+- 寄存器写入：`INVALID_REGISTER_PATH`、`INVALID_REGISTER_VALUE`、`DUPLICATE_WRITE`、`UNSORTED_WRITES`。
+- 冲突解决：`INVALID_RESOLUTION`、`UNKNOWN_RESOLVED_CANDIDATE`、`RESOLUTION_NOT_COVERED`、`CHOSEN_VALUE_MISMATCH`。
+- 首次绑定：`OWNER_MEMBER_ID_COLLISION`、`MISSING_LOCAL_OWNER`、`MULTIPLE_LOCAL_OWNERS`、`MISSING_REMOTE_OWNER`。
+
+`ORPHANED_BY_PURGE` 仅用于未应用过的操作以及经快照恢复状态上的重放；同一已清除计划上已应用操作的精确重放先由幂等规则返回 `duplicate`，两种结果都不会复活计划。
+
+## 11. 安全、运维、备份恢复与测试
+
+### 11.1 安全
+
+- 设备凭证独立签发与撤销；改密、管理员重置密码、封禁与恢复备份撤销全部会话、设备凭证与 MCP 令牌；Web 退出只撤销当前会话。
+- TLS 由受支持的反向代理（Caddy 或 Nginx）终止，应用只监听私有地址或回环；`TRUST_PROXY` 配置精确代理层数；生产 `/api/auth`、`/api/sync` 与 blob 端点非 HTTPS fail-closed；HSTS 在代理层设置；PostgreSQL 连接启用 SSL 证书校验。
+- 登录：失败限流与锁定、防时序枚举、scrypt 限并发。
+- Blob：上传前完成鉴权、配额与成员能力校验再解析请求体；流式写临时文件、校验大小与哈希后原子重命名；MIME 白名单（禁止 SVG 与 HTML）；响应带 `X-Content-Type-Options: nosniff`，非图片强制 `Content-Disposition: attachment`，文件名不拼入响应头；下载同时校验计划引用与当前权限；跨账号去重不泄露存在性。
+- 日志按事件白名单字段并做值级脱敏，不记录令牌、载荷正文、标题、备注、文件名与邮箱；错误日志只含错误码、requestId 与脱敏原因；探针与 logcat 纳入扫描。审计覆盖绑定/解绑、设备注册/撤销、改密/封禁、恢复与 epoch 提升、彻底删除、配额与平台操作，并规定审计保留期。
+
+### 11.2 运维、备份与恢复
+
+- 服务端备份同时覆盖数据库、blob 与票据文件、密钥与控制元数据 manifest，保证一致；恢复前校验缺失与损坏。现有只备份数据库的脚本不满足要求。
+- 提供恢复 dry-run 与定期恢复演练；同步体检（实例、epoch、各库最新序号、未压缩日志、孤立或缺失 blob、待恢复标记）；从操作日志与快照全量重建投影的 CLI 与一致性校验。
+- 可观测性只记录延迟、数量、字节与错误码，不记录内容。
+
+### 11.3 验证策略
+
+- 合并内核：单元与性质测试、黄金向量（随机排列、重复与乱序投递、因果依赖、字段组并发、删除与编辑、指针并发、解决后再并发、fork 合并、缺失不删除、purge 后重放、旧 epoch 回执），验证收敛与确定性。
+- 服务端：路由守卫矩阵、跨账号 IDOR、伪造 actor、角色与账号绑定、每操作事务、PostgreSQL 并发、基线缺失与过期、409 候选、草稿并发采纳、回填、切换与回滚演练、旧 `/api/sync` 关闭、Web 回归。
+- 本地：真实 Node SQLite 驱动与 Android community/原生回退两驱动覆盖迁移、事务回滚、并发命令与同步应用、备份无账号 ID 与同步状态、恢复与清空全清、绑定态导出再导入、旧库升级、附件崩溃恢复。
+- 移动端：Android 构建与设备冒烟（登录不改远端、预览与确认及过期重预览、双端一致、断网收敛、换手机拉取、冲突解决、解绑后本地可用、备份恢复为未绑定空间）；ESLint 导入规则与构建产物扫描。
+- 最终通过根 `npm run verify`、服务端 PostgreSQL 测试、Android 构建与设备冒烟。
+
+## 12. 同步 API 与客户端端口概览
+
+以下为设计契约中的接口轮廓，具体路径与字段在实现时细化，语义以本文为准。
+
+### 12.1 服务端同步端点
+
+| 端点组 | 语义 |
+| --- | --- |
+| 实例与协议协商 | 返回 `instance_id`、`protocolVersion`、`mergeRulesVersion`、最低客户端版本与配额上限；不匹配时显式拒绝 |
+| 设备注册/列表/撤销/轮换 | 使用 Web 会话注册设备并领取设备凭证；撤销与轮换按账号与设备 |
+| 绑定会话 `begin/preview/confirm/cancel` | 固定快照与清单哈希、返回预览令牌与统计；确认时校验基线并发布基线操作；取消或过期清理暂存 |
+| 推送 | 接收操作批次，逐条返回 `accepted/duplicate/rejected_retryable/rejected_permanent/blocked` 与相关回执 |
+| 拉取 | 按 `library_seq` keyset 增量拉取，返回本页操作、最新 `library_seq` 与 `epoch`；游标超前返回 `CURSOR_AHEAD` |
+| 快照 | 包装层快照：内核 `MergeSnapshot` 切片（`knowledge`、`maxLamport`、活跃候选与 `purgedPlanIds`）附加 `library_seq`、`epoch`、purge 水位与副本元数据；可伴随 `LIBRARY_EPOCH_CHANGED` |
+| 冲突读取与解决 | 列出当前冲突（冲突 ID、寄存器、全部候选完整值）；解决通过推送带 `resolution` 的操作完成 |
+| Blob 上传/下载 | 上传先写暂存区并校验哈希与大小；下载校验计划引用与当前权限；已清除计划返回不可用 |
+
+端点约束：请求体解析与解压上限独立于通用 JSON 限制，支持单条与批量上限；按账号、设备与 IP 限流；配额预检先于大请求体处理；响应与错误只含脱敏信息。
+
+### 12.2 客户端端口
+
+- `SyncTransport`：由原生 HTTPS 通道实现，提供 GET/POST、blob 流式上传下载、超时、取消与大小上限。
+- 同步凭证存储：基于 `SecretStore`，按实例与账号命名空间存取设备凭证，不进入 SQLite 或备份。
+- `SyncPort`：暴露连接与登录状态、绑定预览/确认/取消、同步状态与手动触发、设备列表与撤销、冲突列表与解决、维护只读状态与数据变更订阅；动态状态只由 `SyncPort` 提供。
+- 本地协调器：负责推送发件箱、拉取并事务应用远端操作、推进游标、维护待发覆盖层与冲突推导、处理 `ack` 回执与 epoch 变化；不依赖 UI。
+
+## 13. 后续范围
+
+以下能力不在首版内，留待后续单独设计并接入同一账号计划库（与 `TODO.md` 的后续范围一致）：
+
+- 多账号共享计划的离线副本与同步：邀请、账号成员绑定、角色变更、所有权转移、权限收回事件与本地清理。
+- 公开分享链接、冻结版本与同步计划删除、回收站、彻底删除的完整关系；同步计划转为协作或共享。
+- MCP 与平台 AI 对已同步计划的正式写回接入；平台管理与超管操作审计接入计划库投影。
+- 账号自助注销（首版提供运营处置 runbook）、服务端迁移与合并、跨实例数据导出导入。
+- 多本地空间管理与同账号多空间策略；后台同步；PC 桌面客户端与 iOS 客户端。
+- 端到端加密（首版明确不做，服务端与备份可见明文）。
+- 在线无停机回填与双写、多应用实例与共享限流、单条实体物理清除、回收站自动过期、blob 断点续传与流式分块、本地数据库加密。

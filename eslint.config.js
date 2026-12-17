@@ -54,6 +54,31 @@ export default tseslint.config(
     },
   },
   {
+    // 共享同步内核：纯 TypeScript，客户端与服务端共用；不依赖 DOM、Node、React、数据库或平台。
+    files: ['packages/sync/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': restrictedImports([
+        'node:*',
+        'react',
+        'react-dom',
+        '@tripatlas/local-data',
+        '@tripatlas/ui',
+        '@capacitor/*',
+        '**/apps/**',
+      ]),
+      'no-restricted-globals': [
+        'error',
+        'window',
+        'document',
+        'fetch',
+        'localStorage',
+        'sessionStorage',
+        'indexedDB',
+        'process',
+      ],
+    },
+  },
+  {
     // UI：只调用注入的服务；不直接联网、不访问本地库、不碰浏览器存储与平台 API。
     files: ['packages/ui/src/**/*.{ts,tsx}'],
     rules: {

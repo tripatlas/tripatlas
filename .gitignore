@@ -24,3 +24,6 @@ apps/mobile/android/capacitor-cordova-android-plugins/build/
 apps/mobile/android/app/src/main/assets/public/
 apps/mobile/android/app/src/main/assets/capacitor.config.json
 apps/mobile/android/app/src/main/assets/capacitor.plugins.json
+
+# Deepwork local state
+.slim/deepwork/
