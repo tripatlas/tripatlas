@@ -132,7 +132,22 @@ public class TriAtlasSecurePlugin extends Plugin {
             call.reject("缺少 key");
             return;
         }
-        prefs().edit().remove(key).apply();
+        boolean removed = prefs().edit().remove(key).commit();
+        if (!removed) {
+            call.reject("安全存储清理失败");
+            return;
+        }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void keys(PluginCall call) {
+        JSObject result = new JSObject();
+        org.json.JSONArray list = new org.json.JSONArray();
+        for (String key : prefs().getAll().keySet()) {
+            list.put(key);
+        }
+        result.put("keys", list);
+        call.resolve(result);
     }
 }

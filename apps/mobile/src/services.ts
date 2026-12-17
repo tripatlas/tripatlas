@@ -63,11 +63,14 @@ async function backupBeforeMigration(driver: SqliteDriver, currentVersion: numbe
   if (currentVersion <= 0) return;
   const latest = LOCAL_MIGRATIONS.reduce((max, item) => Math.max(max, item.version), 0);
   if (currentVersion >= latest) return;
-  const { path } = await NativeSqlite.databasePath({ name: 'tripatlas_workspaceSQLite.db' });
-  const dir = path.replace(/[\\/][^\\/]+$/, '');
-  const target = `${dir}/tripatlas_workspace_backup_before_v${latest}_${Date.now()}.db`;
+  // 迁移前一致性副本放入应用私有 no_backup 目录（不进入系统备份 / 设备迁移）。
+  const { path: backupDir } = await NativeSqlite.noBackupDir();
+  const prefix = 'triatlas_workspace_backup_before_';
+  const target = `${backupDir}/${prefix}v${latest}_${Date.now()}.db`;
   await driver.execute(`VACUUM INTO ${sqlString(target)}`);
-  log(`workspace.migration.backup=${target}`);
+  // 纳入清理：仅保留最近 3 份迁移前备份，旧文件同步删除。
+  const pruned = await NativeSqlite.pruneBackupFiles({ prefix, keep: 3 });
+  log(`workspace.migration.backup=${target} pruned=${pruned.deleted}`);
 }
 
 function createMemoryProbeStore(): ProbeStore {

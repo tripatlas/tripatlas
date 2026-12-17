@@ -15,6 +15,10 @@ export interface NativeSqlitePlugin {
     params?: SqlValue[];
   }): Promise<{ rows: Record<string, unknown>[] }>;
   databasePath(options: { name: string }): Promise<{ path: string }>;
+  /** 迁移前备份目录：应用私有 `no_backup/triatlas`（不进入系统备份 / 设备迁移）。 */
+  noBackupDir(): Promise<{ path: string }>;
+  /** 清理 no_backup 目录下指定前缀的旧迁移备份，仅保留最近 keep 份。 */
+  pruneBackupFiles(options: { prefix: string; keep?: number }): Promise<{ deleted: number }>;
   remove(options: { name: string }): Promise<void>;
 }
 

@@ -185,6 +185,46 @@ public class TriAtlasSqlitePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void noBackupDir(PluginCall call) {
+        try {
+            File dir = new File(getContext().getNoBackupFilesDir(), "triatlas");
+            if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建 no_backup 目录");
+            JSObject result = new JSObject();
+            result.put("path", dir.getAbsolutePath());
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("无法获取 no_backup 目录: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void pruneBackupFiles(PluginCall call) {
+        String prefix = call.getString("prefix");
+        if (prefix == null || prefix.isEmpty()) {
+            call.reject("缺少备份前缀");
+            return;
+        }
+        int keep = call.getInt("keep", 3);
+        if (keep < 0) keep = 0;
+        try {
+            File dir = new File(getContext().getNoBackupFilesDir(), "triatlas");
+            File[] files = dir.listFiles((d, name) -> name.startsWith(prefix));
+            int deleted = 0;
+            if (files != null && files.length > keep) {
+                java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                for (int i = keep; i < files.length; i++) {
+                    if (files[i].isFile() && files[i].delete()) deleted++;
+                }
+            }
+            JSObject result = new JSObject();
+            result.put("deleted", deleted);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("清理旧迁移备份失败: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
     public void remove(PluginCall call) {
         String name = call.getString("name");
         if (name == null || name.isEmpty()) {
