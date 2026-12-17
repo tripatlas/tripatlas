@@ -3303,3 +3303,191 @@ article.daycard > .ta-rec__panel {
     animation: none !important;
   }
 }
+
+/* ── 计划页草稿 Tab ───────────────────────────────────────────── */
+.ta-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ta-tab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.ta-drafts-tab {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 18px calc(86px + env(safe-area-inset-bottom));
+  max-width: 920px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.ta-drafts-tab__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ta-drafts-tab__title {
+  margin: 0;
+  font-size: 20px;
+}
+
+.ta-drafts-tab__sections {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ta-drafts-tab__section-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ta-draft-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ta-draft-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 12px);
+  background: var(--card);
+}
+
+.ta-draft-card__main {
+  min-width: 0;
+  flex: 1;
+}
+
+.ta-draft-card__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-draft-card__title {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ta-draft-card__meta {
+  margin-top: 4px;
+}
+
+.ta-draft-card__actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.ta-drafts-empty {
+  margin-top: 20px;
+  padding: 24px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md, 12px);
+  text-align: center;
+}
+
+.ta-drafts-empty p {
+  margin: 0 0 6px;
+}
+
+.ta-drafts-handled > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.ta-drafts-handled > summary::before {
+  content: '▸';
+  color: var(--muted);
+}
+
+.ta-drafts-handled[open] > summary::before {
+  content: '▾';
+}
+
+.ta-drafts-handled > .ta-draft-list {
+  margin-top: 8px;
+}
+
+@media (max-width: 768px) {
+  .ta-drafts-tab {
+    padding: 12px 12px calc(86px + env(safe-area-inset-bottom));
+  }
+
+  .ta-draft-card {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .ta-draft-card__actions {
+    justify-content: flex-end;
+  }
+
+  .ta-draft-card__actions .MuiButton-root {
+    min-height: 40px;
+  }
+}
+
+/* 草稿页 / 导入草稿页挂在 flush 布局下，自己作为滚动容器（否则内容会被 .ta-content 的 overflow:hidden 截断） */
+.ta-review-page {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+}
+
+/* 评审 / 确认页是独立滚动容器：底部留白不能压在滚动容器上，否则 sticky 操作栏会被底部内边距顶高 */
+.ta-review-page {
+  padding-bottom: 0;
+}
+
+@media (max-width: 768px) {
+  .ta-import-page,
+  .ta-review-page {
+    padding-bottom: 12px;
+  }
+
+  /* flush 布局的滚动区本身已停在底部导航上方，操作栏只需贴近滚动区底部 */
+  .ta-review-actions {
+    bottom: 8px;
+  }
+
+  .ta-import-actions {
+    bottom: 12px;
+  }
+}

@@ -132,6 +132,7 @@ export function createOnlineRouter() {
         { path: '/plans/:planId/expenses', element: <PlanDetailPage /> },
         { path: '/plans/:planId/team', element: <PlanDetailPage /> },
         { path: '/plans/:planId/versions/:versionId', element: <PlanDetailPage /> },
+        { path: '/plans/:planId/drafts', element: <PlanDetailPage /> },
         { path: '/plans/:planId/drafts/:draftId', element: <DraftReviewPage /> },
       ],
     },

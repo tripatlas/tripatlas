@@ -44,6 +44,7 @@ export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
 export { PlanProfilePage } from './PlanProfilePage.js';
 export { PlanDetailPage } from './pages/PlanDetailPage.js';
+export { DraftsTab } from './pages/DraftsTab.js';
 export { ExpenseTab, type ExpenseTabProps } from './pages/ExpenseTab.js';
 export { ItineraryTab, type ItineraryTabProps } from './pages/ItineraryTab.js';
 export { AiDrawer, type AiDrawerProps } from './components/AiDrawer.js';

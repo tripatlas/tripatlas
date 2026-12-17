@@ -63,7 +63,7 @@ describe('导入前确认面板', () => {
       <ImportPrecheckPanel
         issues={issues}
         remainingIssues={[issues[0]!]}
-        decisions={{ 'XREF_ORPHAN_RATING@/trip/ratings/wuming': 'keep_as_is' }}
+        decisions={{ 'XREF_ORPHAN_RATING@/trip/ratings/wuming': 'create_placeholder_place' }}
         onDecide={onDecide}
       />,
     );
@@ -95,6 +95,52 @@ describe('导入前确认面板', () => {
     ]) {
       expect(panelText).not.toContain(word);
     }
+  });
+
+  it('选择原样保留：标为已保留且不算待确认，仍可改回其他处理方式', () => {
+    const issue = makeIssue();
+    const onDecide = vi.fn();
+    render(
+      <ImportPrecheckPanel
+        issues={[issue]}
+        remainingIssues={[issue]}
+        decisions={{ 'XREF_ORPHAN_RATING@/trip/ratings/wuming': 'keep_as_is' }}
+        onDecide={onDecide}
+      />,
+    );
+    const item = screen.getByTestId('precheck-item');
+    expect(item.getAttribute('data-resolved')).toBe('true');
+    expect(item.getAttribute('data-kept')).toBe('true');
+    expect(screen.getByTestId('precheck-status').textContent).toBe('已保留');
+    expect(screen.getByTestId('precheck-count').textContent).toContain('已全部处理');
+    expect(screen.getByTestId('precheck-kept-note').textContent).toContain('1');
+    // 仍能改回推荐修复
+    const fix = screen.getByTestId('precheck-action-create_placeholder_place');
+    fireEvent.click(fix);
+    expect(onDecide).toHaveBeenCalledWith(issue, 'create_placeholder_place');
+  });
+
+  it('没有可执行修法的阻塞项标为需改原文，不渲染可选动作', () => {
+    const hard = makeIssue({
+      code: 'STRUCT_DAYS_EMPTY',
+      severity: 'blocking',
+      location: { path: '/trip/days', label: '每日安排' },
+      message: '行程里没有每日安排',
+      autoFix: undefined,
+      alternatives: undefined,
+    });
+    render(
+      <ImportPrecheckPanel
+        issues={[hard]}
+        remainingIssues={[hard]}
+        decisions={{}}
+        onDecide={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId('precheck-status').textContent).toBe('需改原文');
+    expect(screen.getByTestId('precheck-count').textContent).toContain('需改原文');
+    expect(screen.getByTestId('precheck-hard-note').textContent).toContain('修改原文后重新导入');
+    expect(screen.queryByTestId('precheck-action-ignore_reference')).toBeNull();
   });
 
   it('默认预选推荐项，并标出「推荐」', () => {

@@ -23,6 +23,7 @@ export interface DraftIssue {
   code: string;
   message: string;
   fields?: string[];
+  kept?: boolean;
 }
 
 /** 基准版本冲突。 */
@@ -35,6 +36,7 @@ export interface DraftConflict {
 export interface DraftSummary {
   id: string;
   plan_id: string;
+  title?: string;
   base_version_no: number;
   status: DraftStatus;
   source_channel: DraftSourceChannel;

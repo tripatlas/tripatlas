@@ -19,6 +19,7 @@ import {
   DRAFT_SOURCE_CHANNELS,
   DRAFT_STATUSES,
   DRAFT_TTL_DAYS,
+  IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
   buildDraftConflict,
   isDraftExpired,
   ledgerStrippedIssue,
@@ -60,6 +61,8 @@ export {
 export interface DraftSummary {
   id: string;
   plan_id: string;
+  /** 草稿行程标题（列表辨认用；没有标题时为空字符串）。 */
+  title: string;
   base_version_no: number;
   /** 基准版本 ID（草稿基线/冲突/diff 的唯一依据；数字版本号仅展示与兼容）。 */
   base_version_id: string | null;
@@ -168,9 +171,17 @@ function parseIssues(text: string | null | undefined): DraftIssue[] {
       const fields = Array.isArray(record['fields'])
         ? record['fields'].filter((field): field is string => typeof field === 'string')
         : undefined;
+      const kept = record['kept'] === true ? true : undefined;
+      if (kept) return fields ? { code, message, fields, kept } : { code, message, kept };
       return fields ? { code, message, fields } : { code, message };
     })
     .filter((item): item is DraftIssue => item !== null);
+}
+
+/** 从草稿载荷里取标题（脏数据降级为空字符串）。 */
+function draftTitleOf(row: DraftRow): string {
+  const payload = parseJson<Record<string, unknown>>(row.payload, {});
+  return typeof payload['title'] === 'string' ? payload['title'].trim() : '';
 }
 
 // ── 构造响应 ───────────────────────────────────────────────────────────
@@ -181,6 +192,7 @@ function toSummary(row: DraftRow, at: string): DraftSummary {
   return {
     id: row.id,
     plan_id: row.plan_id,
+    title: draftTitleOf(row),
     base_version_no: Number(row.base_version_no),
     base_version_id: row.base_version_id ?? null,
     status: expired ? 'expired' : (row.status as DraftStatus),
@@ -518,7 +530,22 @@ export async function adoptDraft(
     if (row.status === 'discarded') {
       throw AppError.conflict({ reason: 'draft_discarded', draft_id: row.id }, '草稿已放弃，无法采纳');
     }
+    if (row.status === 'rejected') {
+      throw AppError.conflict({ reason: 'draft_rejected', draft_id: row.id }, '草稿已打回，不能再采纳');
+    }
     if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
+
+    // 导入草稿的内容门禁：只保留文字 / 空行程 / 用户未处理完的草稿不能写成正式版本。
+    const lockedIssues = parseIssues(row.issues);
+    if (
+      row.source_channel.startsWith('inbox_') &&
+      lockedIssues.some((issue) => issue.code === IMPORT_DRAFT_NOT_ADOPTABLE_CODE)
+    ) {
+      throw AppError.conflict(
+        { reason: 'draft_not_adoptable', draft_id: row.id },
+        '这份导入草稿内容不完整，只能查看，不能采纳为正式行程',
+      );
+    }
 
     const currentVersionNo = await deps.itinerary.currentVersionNo(row.plan_id);
     if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
@@ -528,6 +555,15 @@ export async function adoptDraft(
     // （前端提示「基于 v5，当前 v7」）；版本冲突以 version_id 为唯一依据。
     const conflict = draftConflictOf(baseVersionNo, currentVersionNo, baseVersionId, active?.id ?? null);
     const payload = parseJson<Record<string, unknown>>(row.payload, {});
+    if (row.source_channel.startsWith('inbox_')) {
+      const days = payload['days'];
+      if (!Array.isArray(days) || days.length === 0) {
+        throw AppError.conflict(
+          { reason: 'draft_empty_itinerary', draft_id: row.id },
+          '这份导入草稿没有每日安排，不能采纳为正式行程',
+        );
+      }
+    }
 
     // 嵌套事务在驱动层退化为 SAVEPOINT，仍属于当前外层事务；失败会整体回滚。
     const version = await createVersion(deps, row.plan_id, actor.userId, {

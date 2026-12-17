@@ -25,11 +25,19 @@ export const DRAFT_SOURCE_CHANNELS = [
 ] as const;
 export type DraftSourceChannel = (typeof DRAFT_SOURCE_CHANNELS)[number];
 
+/**
+ * 导入草稿里“内容不完整、只能查看不能采纳”的标记问题码。
+ * 由导入页写入草稿提示项，服务端采纳时据此拒绝（例如只认出文字日程、空行程）。
+ */
+export const IMPORT_DRAFT_NOT_ADOPTABLE_CODE = 'IMPORT_DRAFT_NOT_ADOPTABLE';
+
 /** 草稿提示项（导入 / 接入侧说明）。 */
 export interface DraftIssue {
   code: string;
   message: string;
   fields?: string[];
+  /** 导入时用户明确选择“原样保留”的项；确认页单独列出。 */
+  kept?: boolean;
 }
 
 /** 基准版本落后当前版本时的冲突提示。 */

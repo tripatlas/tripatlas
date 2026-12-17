@@ -108,6 +108,7 @@ export {
   DRAFT_TTL_DAYS,
   DRAFT_STATUSES,
   DRAFT_SOURCE_CHANNELS,
+  IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
   buildDraftConflict,
   isDraftExpired,
   ledgerStrippedIssue,

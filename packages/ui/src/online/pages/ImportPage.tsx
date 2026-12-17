@@ -3,9 +3,13 @@
  * ---------------------------------------------------------------
  * - 粘贴 / 选文件后自动识别（防抖 + 请求序号，过期结果不会覆盖新输入）；
  * - 单次分析：`analyzeImport` 同时产出三档判断、摘要、逐条可修复问题；
- * - 阻塞问题给单选卡片（默认推荐处理方式），实时重算剩余问题；
- * - 全部处理完 →「确认导入」：建草稿并立即采纳；
- *   仍有阻塞项或只认出日程文字 →「保存草稿，稍后确认」：建草稿后进入确认页；
+ * - 合并计划资料后再逐条修复 / 重新校验，展示与落库的是同一份行程；
+ * - 阻塞项严格门禁：
+ *   · 可修复项选好处理方式；允许原样保留的项需显式选择（计入“保留 N 项”）；
+ *   · 硬性阻断项（没有可执行修法、空行程等）不能通过保存草稿绕过；
+ *   · 只认出文字日程 / 没有每日安排 → 只能保存为不可采纳草稿；
+ * - 首次导入且可采纳 →「确认导入」（一键生效）或「先存草稿」；
+ * - 计划已有正式行程 → 一律先生成草稿、看改动再采纳；
  * - 解析全部在浏览器端完成，后端不接收原始 HTML；界面不出现内部术语与错误码。
  */
 
@@ -14,6 +18,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
+import { IMPORT_DRAFT_NOT_ADOPTABLE_CODE } from '@tripatlas/core';
+import type { TripData } from '@tripatlas/core/types';
 import {
   analyzeImport,
   issueKey,
@@ -25,18 +31,30 @@ import {
 } from '@tripatlas/core/parser';
 import { ImportPrecheckPanel } from '../components/ImportPrecheckPanel.js';
 import {
+  allowsKeepAsIs,
   defaultDecisionFor,
   fieldsForIssue,
   friendlyIssueMessage,
   sanitizeImportCopy,
   uniqueBlockingIssues,
 } from '../lib/importIssueCopy.js';
-import { mergeImportedTrip } from '../lib/importMerge.js';
+import { mergeImportedTrip, type ImportMergePlanBasics } from '../lib/importMerge.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useOnlineServices } from '../services.js';
 
 /** 识别阶段。 */
 type Phase = 'idle' | 'recognizing' | 'done';
+
+/** 建草稿后的去向：直接采纳 / 去确认页 / 只保存为不可采纳草稿。 */
+type ImportMode = 'adopt' | 'review' | 'reference';
+
+/** 草稿提示项（与服务端 `DraftIssue` 同形，避免在 UI 侧再造一套类型）。 */
+interface DraftIssuePayload {
+  code: string;
+  message: string;
+  fields?: string[];
+  kept?: boolean;
+}
 
 /** 生成幂等键（重试建草稿时复用同一个键，避免重复建草稿）。 */
 function makeMutationId(): string {
@@ -53,6 +71,13 @@ function defaultDecisions(issues: readonly ImportIssue[]): Record<string, AutoFi
     if (action) map[issueKey(issue)] = action;
   }
   return map;
+}
+
+/** 合并计划资料（浅拷贝一份，避免原地改动上一次分析结果）。 */
+function mergeWithPlan(plan: ImportMergePlanBasics | null, trip: TripData): { trip: TripData; warnings: string[] } {
+  const copy = { ...trip, meta: { ...(trip.meta ?? {}) } } as TripData;
+  if (!plan) return { trip: copy, warnings: [] };
+  return mergeImportedTrip(plan, copy);
 }
 
 /** 导入页。 */
@@ -76,11 +101,16 @@ export function ImportPage(): JSX.Element {
   /** 已建好但采纳失败的草稿 id（再次点击只重试采纳，不重复建草稿）。 */
   const [pendingDraftId, setPendingDraftId] = useState<string | null>(null);
 
+  /** 计划资料 + 是否已有正式版本（决定“一键导入”还是“先草稿对比”）。 */
+  const [planBasics, setPlanBasics] = useState<ImportMergePlanBasics | null>(null);
+  const [hasExistingVersion, setHasExistingVersion] = useState<boolean | null>(null);
+  const [preloadError, setPreloadError] = useState<string | null>(null);
+
   const recognizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeqRef = useRef(0);
   const fileReadSeqRef = useRef(0);
   /** 幂等建草稿尝试：同一份输入与选择只复用同一个幂等键。 */
-  const attemptRef = useRef<{ mutationId: string; draftId: string | null; mode: 'adopt' | 'review' } | null>(null);
+  const attemptRef = useRef<{ mutationId: string; draftId: string | null; mode: ImportMode } | null>(null);
 
   const clearRecognizeTimer = useCallback((): void => {
     if (recognizeTimerRef.current !== null) {
@@ -89,13 +119,22 @@ export function ImportPage(): JSX.Element {
     }
   }, []);
 
-  /** 输入或选择变了：之前那一次建草稿尝试作废。 */
-  const resetAttempt = useCallback((): void => {
+  /**
+   * 丢弃“已建草稿但尚未采纳、随后又改主意”的临时草稿：
+   * 只清理本页为直接采纳创建的草稿；已交给确认页的草稿不在这里处理。
+   */
+  const discardAttemptDraft = useCallback((): void => {
+    const attempt = attemptRef.current;
     attemptRef.current = null;
     setPendingDraftId(null);
-  }, []);
+    if (attempt?.draftId && attempt.mode === 'adopt' && planId) {
+      void services.drafts.discardDraft(attempt.draftId).catch(() => {
+        /* 已被采纳 / 过期 / 放弃的草稿会返回冲突，忽略即可 */
+      });
+    }
+  }, [planId, services]);
 
-  /** 清空全部输入与结果。 */
+  /** 清空全部输入与结果（不处理草稿）。 */
   const resetAll = useCallback((): void => {
     requestSeqRef.current += 1;
     fileReadSeqRef.current += 1;
@@ -111,9 +150,42 @@ export function ImportPage(): JSX.Element {
     if (fileRef.current) fileRef.current.value = '';
   }, [clearRecognizeTimer]);
 
+  /** 清空按钮：同时清理临时孤儿草稿。 */
+  const handleClear = useCallback((): void => {
+    discardAttemptDraft();
+    resetAll();
+  }, [discardAttemptDraft, resetAll]);
+
+  /** 读取计划资料与版本列表（决定生效方式）。 */
+  useEffect(() => {
+    if (!planId) return;
+    let alive = true;
+    setPlanBasics(null);
+    setHasExistingVersion(null);
+    setPreloadError(null);
+    void (async () => {
+      try {
+        const [plan, versions] = await Promise.all([
+          services.plans.getPlan(planId),
+          services.itinerary.listVersions(planId),
+        ]);
+        if (!alive) return;
+        if (!plan) throw new Error('计划不存在');
+        setPlanBasics(plan);
+        setHasExistingVersion(versions.length > 0);
+      } catch (cause) {
+        if (alive) setPreloadError(cause instanceof Error ? cause.message : String(cause));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [planId, services]);
+
   /* 输入变化 → 防抖识别；只认最新一次输入的结果。 */
   useEffect(() => {
     clearRecognizeTimer();
+    discardAttemptDraft();
     const raw = text;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
@@ -123,8 +195,6 @@ export function ImportPage(): JSX.Element {
         setAnalysis(null);
         setDecisions({});
         setError(null);
-        attemptRef.current = null;
-        setPendingDraftId(null);
       }
       return;
     }
@@ -139,8 +209,6 @@ export function ImportPage(): JSX.Element {
         setAnalysis(next);
         setDecisions(defaultDecisions(next.issues));
         setError(null);
-        attemptRef.current = null;
-        setPendingDraftId(null);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
         setAnalysis(null);
@@ -151,7 +219,8 @@ export function ImportPage(): JSX.Element {
     }, 160);
     return () => clearRecognizeTimer();
     // analysis 只用于判断是否要清掉旧结果，不参与重新识别。
-  }, [text, clearRecognizeTimer]);
+    // discardAttemptDraft 随 planId/services 稳定；不需要因它重跑识别。
+  }, [text, clearRecognizeTimer, discardAttemptDraft]);
 
   /** 卸载时作废未完成的回调。 */
   useEffect(
@@ -190,58 +259,128 @@ export function ImportPage(): JSX.Element {
     setText(raw);
   };
 
-  /** 对某条问题改选处理方式。 */
+  /** 对某条问题改选处理方式（旧的临时草稿作废并清理）。 */
   const handleDecide = (issue: ImportIssue, actionId: AutoFixActionId): void => {
     setDecisions((prev) => ({ ...prev, [issueKey(issue)]: actionId }));
     setError(null);
-    resetAttempt();
+    discardAttemptDraft();
   };
 
-  /** 按当前选择实时重算：修复后的行程、剩余问题与摘要。 */
-  const resolved = useMemo<(ResolvedImport & { summary: NonNullable<ImportAnalysis['summary']> }) | null>(() => {
+  /**
+   * 合并计划资料后实时重算：修复后的行程、剩余问题与摘要。
+   * 合并放在修复 / 校验之前，保证界面展示与最终落库是同一份行程。
+   */
+  const computed = useMemo<{
+    resolved: ResolvedImport & { summary: NonNullable<ImportAnalysis['summary']> };
+    mergeWarnings: string[];
+  } | null>(() => {
     if (!analysis?.trip) return null;
+    const merged = mergeWithPlan(planBasics, analysis.trip);
     if (!analysis.parsed) {
+      const trip = merged.trip;
+      const summary = {
+        days: trip.days?.length ?? 0,
+        places: trip.places?.length ?? 0,
+        segments: trip.segments?.length ?? 0,
+        budget_items: trip.budget_items?.length ?? 0,
+        phases: 0,
+        meals: Object.keys(trip.meals ?? {}).length,
+        ratings: Object.keys(trip.ratings ?? {}).length,
+      };
       return {
-        trip: analysis.trip,
-        phases: [],
-        issues: [],
-        level: 'L2',
-        summary: analysis.summary ?? {
-          days: analysis.trip.days.length,
-          places: analysis.trip.places.length,
-          segments: analysis.trip.segments.length,
-          budget_items: analysis.trip.budget_items.length,
-          phases: 0,
-          meals: Object.keys(analysis.trip.meals ?? {}).length,
-          ratings: Object.keys(analysis.trip.ratings ?? {}).length,
-        },
+        resolved: { trip, phases: [], issues: [], level: 'L2', summary },
+        mergeWarnings: merged.warnings,
       };
     }
-    return resolveImportIssues(
-      analysis.trip,
+    const resolved = resolveImportIssues(
+      merged.trip,
       analysis.issues,
       decisions,
       analysis.validateOptions,
     ) as ResolvedImport & { summary: NonNullable<ImportAnalysis['summary']> };
-  }, [analysis, decisions]);
+    return { resolved, mergeWarnings: merged.warnings };
+  }, [analysis, decisions, planBasics]);
+
+  const resolved = computed?.resolved ?? null;
+  const mergeWarnings = computed?.mergeWarnings ?? [];
+
+  const originalBlockingIssues = useMemo(
+    () => (analysis ? uniqueBlockingIssues(analysis.issues) : []),
+    [analysis],
+  );
+  const originalBlockingByKey = useMemo(
+    () => new Map(originalBlockingIssues.map((issue) => [issueKey(issue), issue])),
+    [originalBlockingIssues],
+  );
 
   const remainingBlocking = useMemo(
     () => (resolved?.issues ?? []).filter((issue) => issue.severity === 'blocking'),
     [resolved],
   );
-  const originalBlockingCount = analysis ? uniqueBlockingIssues(analysis.issues).length : 0;
-  const unresolvedCount = remainingBlocking.length;
-  const hasTrip = Boolean(analysis?.trip && resolved);
-  /** 是否只能先存草稿：还有未处理的阻塞项，或只认出了自然语言日程。 */
-  const needsDraftOnly = hasTrip && (!analysis?.parsed || unresolvedCount > 0);
 
-  /** 主按钮：确认导入（直通）或保存草稿（转确认页）。 */
-  const handlePrimary = async (): Promise<void> => {
-    if (!planId || !analysis || !resolved || !hasTrip || busy || !canWrite) return;
-    const mode: 'adopt' | 'review' = needsDraftOnly ? 'review' : 'adopt';
+  /** 仍存在、且用户明确选择“原样保留”的阻塞项。 */
+  const isKeptIssue = useCallback(
+    (issue: ImportIssue): boolean => {
+      const original = originalBlockingByKey.get(issueKey(issue));
+      return Boolean(
+        original &&
+          allowsKeepAsIs(original) &&
+          decisions[issueKey(issue)] === 'keep_as_is',
+      );
+    },
+    [decisions, originalBlockingByKey],
+  );
+
+  const keptBlocking = useMemo(
+    () => remainingBlocking.filter((issue) => isKeptIssue(issue)),
+    [isKeptIssue, remainingBlocking],
+  );
+  const unresolvedBlocking = useMemo(
+    () => remainingBlocking.filter((issue) => !isKeptIssue(issue)),
+    [isKeptIssue, remainingBlocking],
+  );
+
+  const originalBlockingCount = originalBlockingIssues.length;
+  const keptCount = keptBlocking.length;
+  const hasTrip = Boolean(analysis?.trip && resolved);
+  const hasStructuredTrip = Boolean(analysis?.parsed && resolved && resolved.trip.days.length > 0);
+  /** 是否只能保存为不可采纳草稿：只认出文字日程 / 没有每日安排。 */
+  const canReferenceDraft = hasTrip && !hasStructuredTrip;
+  /** 是否还有未解决的阻塞项（含硬性阻断）。 */
+  const hasUnresolvedBlocking = unresolvedBlocking.length > 0;
+  /** 可以进入采纳流程（可一键导入或先草稿对比）。 */
+  const canAdoptable = hasStructuredTrip && !hasUnresolvedBlocking;
+  /** 计划信息尚未就绪。 */
+  const preloadReady = Boolean(planBasics && hasExistingVersion !== null);
+
+  /** 执行主操作：首次直通采纳 / 生成草稿查看 / 保存不可采纳草稿。 */
+  const handleAction = async (mode: ImportMode): Promise<void> => {
+    if (
+      !planId ||
+      !analysis ||
+      !resolved ||
+      !hasTrip ||
+      !planBasics ||
+      hasExistingVersion === null ||
+      busy ||
+      !canWrite
+    ) {
+      return;
+    }
+    if (mode === 'adopt' && (hasExistingVersion || !canAdoptable)) return;
+    if (mode === 'review' && !canAdoptable) return;
+    if (mode === 'reference' && !canReferenceDraft) return;
+
     setBusy(true);
     setError(null);
     try {
+      // 换了去向（例如采纳失败后改为先存草稿）：旧的临时草稿先清理，避免留下孤儿。
+      if (attemptRef.current && attemptRef.current.mode !== mode) {
+        const staleId = attemptRef.current.draftId;
+        if (staleId) void services.drafts.discardDraft(staleId).catch(() => {});
+        attemptRef.current = null;
+        setPendingDraftId(null);
+      }
       let attempt = attemptRef.current;
       if (!attempt) {
         attempt = { mutationId: makeMutationId(), draftId: null, mode };
@@ -249,23 +388,50 @@ export function ImportPage(): JSX.Element {
       }
 
       if (!attempt.draftId) {
-        const plan = await services.plans.getPlan(planId);
-        if (!plan) throw new Error('计划不存在');
-        // 名称 / 出发地 / 目的地 / 人数 / 日期以计划为准，文件里只取行程内容。
-        const trip = mergeImportedTrip(plan, resolved.trip).trip;
+        // 当前 resolved 已经是“合并计划资料 → 修复 → 重新校验”的最终行程。
+        const trip = { ...resolved.trip };
 
-        const issuePayload: Array<{ code: string; message: string; fields?: string[] }> = [];
+        const allIssues: DraftIssuePayload[] = [];
         const seen = new Set<string>();
-        const pushIssue = (code: string, message: string, fields?: string[]): void => {
-          const dedupe = `${code}|${message}`;
+        const pushIssue = (issue: DraftIssuePayload): void => {
+          const dedupe = `${issue.code}|${issue.message}`;
           if (seen.has(dedupe)) return;
           seen.add(dedupe);
-          issuePayload.push({ code, message, ...(fields && fields.length > 0 ? { fields } : {}) });
+          allIssues.push(issue);
         };
-        for (const note of analysis.notes) pushIssue(note.code, sanitizeImportCopy(note.message), note.fields);
+
+        // 不可采纳标记必须排在最前，不能被下面的截断逻辑挤掉。
+        if (mode === 'reference') {
+          pushIssue({
+            code: IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
+            message: analysis.parsed
+              ? '这份草稿没有每日安排，只能查看，不能直接采纳为正式行程。请整理成完整行程后再导入。'
+              : '只识别出日程文字，地点、日期、交通和预算还没有结构化；这份草稿只能查看，不能直接采纳为正式行程。请整理成完整行程后再导入。',
+          });
+        }
         for (const issue of resolved.issues) {
           if (issue.severity === 'info') continue;
-          pushIssue(issue.code, friendlyIssueMessage(issue), fieldsForIssue(issue));
+          pushIssue({
+            code: issue.code,
+            message: friendlyIssueMessage(issue),
+            ...(fieldsForIssue(issue) ? { fields: fieldsForIssue(issue) } : {}),
+            ...(issue.severity === 'blocking' && isKeptIssue(issue) ? { kept: true } : {}),
+          });
+        }
+        for (const note of analysis.notes) {
+          pushIssue({ code: note.code, message: sanitizeImportCopy(note.message), ...(note.fields ? { fields: note.fields } : {}) });
+        }
+
+        // 服务端最多接收 100 条提示；超出部分汇总成一条，避免大导入直接建草稿失败。
+        const MAX_DRAFT_ISSUES = 100;
+        let issuePayload = allIssues;
+        if (allIssues.length > MAX_DRAFT_ISSUES) {
+          const keptFirst = allIssues.slice(0, MAX_DRAFT_ISSUES - 1);
+          const omitted = allIssues.length - keptFirst.length;
+          issuePayload = [
+            ...keptFirst,
+            { code: 'IMPORT_ISSUES_TRUNCATED', message: `另有 ${omitted} 条提示未逐条列出。` },
+          ];
         }
 
         const created = await services.drafts.createDraft(planId, {
@@ -278,14 +444,17 @@ export function ImportPage(): JSX.Element {
         if (mode === 'adopt') setPendingDraftId(created.id);
       }
 
-      if (attempt.mode === 'review') {
+      if (attempt.mode === 'review' || attempt.mode === 'reference') {
         const draftId = attempt.draftId;
+        // 草稿交给确认页处理，不能在 resetAll 时被当成孤儿清理。
+        attemptRef.current = null;
         resetAll();
         navigate(`/plans/${planId}/drafts/${draftId}`);
         return;
       }
 
       await services.drafts.adoptDraft(attempt.draftId);
+      attemptRef.current = null;
       resetAll();
       navigate(`/plans/${planId}/itinerary`);
     } catch (cause) {
@@ -300,9 +469,9 @@ export function ImportPage(): JSX.Element {
   const tier: ImportAnalysis['tier'] | null = analysis
     ? !analysis.trip
       ? 'unknown'
-      : !analysis.parsed || unresolvedCount > 0
-        ? 'needs_confirm'
-        : 'adoptable'
+      : canAdoptable
+        ? 'adoptable'
+        : 'needs_confirm'
     : null;
 
   const tierLabel = tier === 'adoptable' ? '能采纳' : tier === 'needs_confirm' ? '要确认' : '认不出';
@@ -310,20 +479,109 @@ export function ImportPage(): JSX.Element {
     ? ''
     : tier === 'unknown'
       ? '认不出里面的行程数据，可以换一份完整内容再试。'
-      : !analysis.parsed
-        ? '只认出了日程文字，地点、日期、交通和预算还没识别到，可以先存为草稿再补全。'
-        : unresolvedCount > 0
-          ? '有几处需要你看一下，选好处理方式后就能导入，也可以先存为草稿。'
-          : originalBlockingCount > 0
-            ? `已按推荐方式处理好 ${originalBlockingCount} 处问题，确认后即可生效。`
-            : '内容完整，可以直接用。';
+      : canAdoptable
+        ? hasExistingVersion
+          ? keptCount > 0
+            ? `已处理完，并保留 ${keptCount} 项原样。下一步先看改动，再决定是否采纳。`
+            : '内容完整。计划里已有行程，下一步先看改动，再决定是否采纳。'
+          : keptCount > 0
+            ? `已处理完，并保留 ${keptCount} 项原样，确认后即可生效。`
+            : originalBlockingCount > 0
+              ? `已按推荐方式处理好 ${originalBlockingCount} 处问题，确认后即可生效。`
+              : '内容完整，可以直接用。'
+        : canReferenceDraft
+          ? analysis.parsed
+            ? '导入内容里没有每日安排，只能先保存为不可采纳草稿查看。'
+            : '只认出了日程文字，地点、日期、交通和预算还没识别到；只能保存为不可采纳草稿查看。'
+          : `有 ${unresolvedBlocking.length} 处没法在导入时自动处理，请修改原文后重新导入。`;
 
   const summary = resolved?.summary ?? analysis?.summary ?? null;
-  const errorNotice = error ? (
+  const errorNotice = error || preloadError ? (
     <div className="ta-notice ta-notice--danger" data-testid="import-error">
-      {error}
+      {error ?? preloadError}
     </div>
   ) : null;
+
+  const existingPlanNotice =
+    analysis && tier && canAdoptable && hasExistingVersion ? (
+      <div className="ta-small ta-muted" style={{ marginTop: 8 }} data-testid="import-existing-version-note">
+        这个计划已经有正式行程，导入不会直接覆盖：先生成草稿，看完改动后再采纳。
+      </div>
+    ) : null;
+
+  const actionBar = hasTrip ? (
+    <div className="ta-import-actions" data-testid="import-action-bar">
+      <div className="ta-import-actions__text">
+        {!canWrite ? (
+          <span className="ta-small ta-muted">只有拥有者或管理可以导入行程。</span>
+        ) : canReferenceDraft ? (
+          <span className="ta-small ta-muted">
+            这份草稿只能查看，不能直接成为正式行程；确认页不会提供采纳。
+          </span>
+        ) : hasUnresolvedBlocking ? (
+          <span className="ta-small ta-muted">
+            请修改原文后重新导入；已经处理完的内容不会被记住。
+          </span>
+        ) : !preloadReady ? (
+          <span className="ta-small ta-muted">
+            {preloadError ? '读取计划信息失败，请刷新页面重试。' : '正在读取计划信息…'}
+          </span>
+        ) : hasExistingVersion ? (
+          <span className="ta-small ta-muted">
+            先生成草稿并查看改动，确认后才会成为新的正式版本。
+          </span>
+        ) : (
+          <span className="ta-small ta-muted">
+            导入后立即成为新的行程版本，之前版本仍可在历史里找回。
+          </span>
+        )}
+      </div>
+      <div className="ta-import-actions__buttons">
+        {canReferenceDraft ? (
+          <Button
+            variant="contained"
+            onClick={() => void handleAction('reference')}
+            disabled={busy || !canWrite}
+            data-testid="inbox-save-draft"
+          >
+            {busy ? '正在保存…' : '保存草稿（不可采纳）'}
+          </Button>
+        ) : hasUnresolvedBlocking ? null : !preloadReady ? null : hasExistingVersion ? (
+          <Button
+            variant="contained"
+            onClick={() => void handleAction('review')}
+            disabled={busy || !canWrite}
+            data-testid="inbox-review-draft"
+          >
+            {busy ? '正在生成…' : '生成草稿并查看改动'}
+          </Button>
+        ) : (
+          <>
+            <Button
+              variant="outlined"
+              onClick={() => void handleAction('review')}
+              disabled={busy || !canWrite}
+              data-testid="inbox-save-draft"
+            >
+              先存草稿
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => void handleAction('adopt')}
+              disabled={busy || !canWrite}
+              data-testid="inbox-adopt"
+            >
+              {busy ? '正在导入…' : pendingDraftId ? '重试采纳' : keptCount > 0 ? `确认导入（保留 ${keptCount} 项）` : '确认导入'}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  ) : (
+    <p className="ta-small ta-muted" style={{ marginTop: 12 }}>
+      没有可导入的行程内容，换一份完整内容再试即可。
+    </p>
+  );
 
   return (
     <div className="ta-import-page" data-testid="import-page">
@@ -369,7 +627,7 @@ export function ImportPage(): JSX.Element {
               <Button
                 size="small"
                 variant="text"
-                onClick={resetAll}
+                onClick={handleClear}
                 disabled={busy || (!text && !analysis && !fileName)}
                 data-testid="import-clear"
               >
@@ -427,10 +685,20 @@ export function ImportPage(): JSX.Element {
               </div>
             ) : null}
 
+            {existingPlanNotice}
+
             {analysis.notes.length > 0 ? (
               <ul className="ta-import-notes ta-small" data-testid="inbox-notes">
                 {analysis.notes.map((note, index) => (
                   <li key={`${note.code}-${index}`}>{sanitizeImportCopy(note.message)}</li>
+                ))}
+              </ul>
+            ) : null}
+
+            {mergeWarnings.length > 0 ? (
+              <ul className="ta-import-notes ta-small" data-testid="import-merge-warnings">
+                {mergeWarnings.map((warning, index) => (
+                  <li key={index}>{warning}</li>
                 ))}
               </ul>
             ) : null}
@@ -444,50 +712,7 @@ export function ImportPage(): JSX.Element {
               />
             ) : null}
 
-            {hasTrip ? (
-              <div className="ta-import-actions" data-testid="import-action-bar">
-                <div className="ta-import-actions__text">
-                  {!canWrite ? (
-                    <span className="ta-small ta-muted">只有拥有者或管理可以导入行程。</span>
-                  ) : needsDraftOnly ? (
-                    <span className="ta-small ta-muted">
-                      {!analysis?.parsed
-                        ? '先保存为草稿，确认内容完整后再采纳。'
-                        : `还有 ${unresolvedCount} 处未处理，先保存为草稿，稍后继续确认。`}
-                    </span>
-                  ) : (
-                    <span className="ta-small ta-muted">
-                      导入后立即成为新的行程版本，之前版本仍可在历史里找回。
-                    </span>
-                  )}
-                </div>
-                <div className="ta-import-actions__buttons">
-                  {needsDraftOnly ? (
-                    <Button
-                      variant="contained"
-                      onClick={() => void handlePrimary()}
-                      disabled={busy || !canWrite}
-                      data-testid="inbox-save-draft"
-                    >
-                      {busy ? '正在保存…' : '保存草稿，稍后确认'}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="contained"
-                      onClick={() => void handlePrimary()}
-                      disabled={busy || !canWrite}
-                      data-testid="inbox-adopt"
-                    >
-                      {busy ? '正在导入…' : pendingDraftId ? '重试采纳' : '确认导入'}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <p className="ta-small ta-muted" style={{ marginTop: 12 }}>
-                没有可导入的行程内容，换一份完整内容再试即可。
-              </p>
-            )}
+            {actionBar}
 
             {errorNotice ? <div style={{ marginTop: 10 }}>{errorNotice}</div> : null}
           </Paper>

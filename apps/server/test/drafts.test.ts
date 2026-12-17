@@ -276,7 +276,7 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     expect(rejected.status).toBe(409);
   });
 
-  it('打回：status=rejected + reply 落库，之后仍可采纳', async () => {
+  it('打回：status=rejected + reply 落库；已打回草稿不能再采纳（409）', async () => {
     const { planId } = await planWithVersion();
     const draftId = String((await createDraft(planId))['id']);
 
@@ -296,9 +296,9 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .request()
       .post(`/api/drafts/${draftId}/adopt`)
       .set('Authorization', `Bearer ${ownerToken}`);
-    expect(adopted.status).toBe(201);
-    expect((adopted.body['draft'] as Record<string, unknown>)['status']).toBe('adopted');
-    expect((await readItinerary(planId))['versions']).toHaveLength(2);
+    expect(adopted.status).toBe(409);
+    expect(String(adopted.body['error']['message'])).toContain('已打回');
+    expect((await readItinerary(planId))['versions']).toHaveLength(1);
   });
 
   it('过期：读取 200 + expired:true，写操作 410', async () => {
@@ -618,5 +618,70 @@ describe('放弃草稿（discard）', () => {
       .delete('/api/drafts/no_such_draft')
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(missing.status).toBe(404);
+  });
+
+  it('列表摘要包含行程标题', async () => {
+    const { planId, draftId } = await planWithDraft();
+    const response = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=all`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(response.status).toBe(200);
+    const row = (response.body as Array<Record<string, unknown>>).find((item) => item['id'] === draftId);
+    expect(row?.['title']).toBe('草稿行程');
+  });
+
+  it('导入草稿带“不可采纳”标记或没有每日安排时，采纳返回 409', async () => {
+    const { planId } = await planWithDraft();
+    const marked = await harness
+      .request()
+      .post(`/api/plans/${planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        payload: buildTrip(),
+        source_channel: 'inbox_text',
+        base_version_no: 1,
+        issues: [{ code: 'IMPORT_DRAFT_NOT_ADOPTABLE', message: '只认出文字日程，只能查看。' }],
+      });
+    expect(marked.status).toBe(201);
+    const adoptMarked = await harness
+      .request()
+      .post(`/api/drafts/${String(marked.body['id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adoptMarked.status).toBe(409);
+    expect(String(adoptMarked.body['error']['message'])).toContain('不能采纳');
+
+    const emptyTrip = buildTrip();
+    emptyTrip['days'] = [];
+    const empty = await harness
+      .request()
+      .post(`/api/plans/${planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: emptyTrip, source_channel: 'inbox_json', base_version_no: 1 });
+    expect(empty.status).toBe(201);
+    const adoptEmpty = await harness
+      .request()
+      .post(`/api/drafts/${String(empty.body['id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adoptEmpty.status).toBe(409);
+    const itinerary = await harness
+      .request()
+      .get(`/api/plans/${planId}/itinerary`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect((itinerary.body['versions'] as unknown[]).length).toBe(1);
+  });
+
+  it('过期草稿仍可放弃（从待确认列表清理），但不能采纳', async () => {
+    const { draftId } = await planWithDraft();
+    await harness.db.exec('UPDATE drafts SET expires_at = ? WHERE id = ?', [
+      new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
+      draftId,
+    ]);
+    const discarded = await harness
+      .request()
+      .delete(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(discarded.status).toBe(200);
+    expect((discarded.body as Record<string, unknown>)['status']).toBe('discarded');
   });
 });

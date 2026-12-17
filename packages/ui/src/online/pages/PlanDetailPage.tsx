@@ -38,10 +38,12 @@ import { VersionSwitcher, versionOptionLabel } from '../components/VersionSwitch
 import { ItineraryTab } from './ItineraryTab.js';
 import { ExpenseTab } from './ExpenseTab.js';
 import { TeamTab } from './TeamTab.js';
+import { DraftsTab } from './DraftsTab.js';
 import type { Plan } from '../types/domain.js';
+import type { DraftSummary } from '../types/drafts.js';
 
 /** 页级 Tab 标识。 */
-type DetailTab = 'itinerary' | 'expenses' | 'team';
+type DetailTab = 'itinerary' | 'expenses' | 'team' | 'drafts';
 
 /** 计划详情页。 */
 export function PlanDetailPage(): JSX.Element {
@@ -68,10 +70,23 @@ export function PlanDetailPage(): JSX.Element {
   const [restoreError, setRestoreError] = useState('');
   /** 窄屏：页头只留标题 +「更多」，其余入口进菜单（桌面端保持平铺按钮）。 */
   const isMobile = useMediaQuery('(max-width:768px)');
+  const canWriteItinerary = permissions.can('itinerary:write');
+  /** 待确认草稿角标（只统计未过期的 pending）。 */
+  const { data: pendingDraftRows, reload: reloadPendingDrafts } = useAsyncData<DraftSummary[]>(
+    () =>
+      planId && canWriteItinerary
+        ? services.drafts.listDrafts(planId, 'pending')
+        : Promise.resolve([]),
+    [planId, canWriteItinerary, services, version?.id],
+  );
+  const pendingDraftCount = (pendingDraftRows ?? []).filter(
+    (draft) => draft.status === 'pending' && !draft.expired,
+  ).length;
 
   const tab: DetailTab = useMemo(() => {
     if (location.pathname.endsWith('/expenses')) return 'expenses';
     if (location.pathname.endsWith('/team')) return 'team';
+    if (location.pathname.endsWith('/drafts')) return 'drafts';
     // `/versions/:versionId` 也是行程视图（看历史版本），默认落点就是行程。
     return 'itinerary';
   }, [location.pathname]);
@@ -431,6 +446,22 @@ export function PlanDetailPage(): JSX.Element {
           <Tab label="行程" value="itinerary" />
           <Tab label="记账" value="expenses" />
           <Tab label="团队" value="team" />
+          {canWriteItinerary ? (
+            <Tab
+              value="drafts"
+              data-testid="detail-tab-drafts"
+              label={
+                <span className="ta-tab-label">
+                  草稿
+                  {pendingDraftCount > 0 ? (
+                    <span className="ta-tab-count" data-testid="drafts-tab-count">
+                      {pendingDraftCount}
+                    </span>
+                  ) : null}
+                </span>
+              }
+            />
+          ) : null}
         </Tabs>
       </div>
 
@@ -442,6 +473,26 @@ export function PlanDetailPage(): JSX.Element {
           <ExpenseTab planId={planId} plan={plan} permissions={permissions} />
         ) : null}
         {tab === 'team' ? <TeamTab planId={planId} permissions={permissions} /> : null}
+        {tab === 'drafts' ? (
+          canWriteItinerary ? (
+            <DraftsTab
+              planId={planId}
+              onPendingCountChange={() => void reloadPendingDrafts()}
+            />
+          ) : (
+            <div className="ta-page ta-page--pad" data-testid="drafts-no-permission">
+              <div className="ta-notice ta-notice--info">只有拥有者或管理可以查看草稿。</div>
+              <Button
+                component={Link}
+                to={`/plans/${planId}/itinerary`}
+                variant="contained"
+                style={{ marginTop: 12 }}
+              >
+                返回行程
+              </Button>
+            </div>
+          )
+        ) : null}
       </div>
 
       {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (

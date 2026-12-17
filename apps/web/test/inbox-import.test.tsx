@@ -15,8 +15,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SessionProvider } from '../src/hooks/useSession';
 import { ImportPage } from '../src/pages/ImportPage';
 import { draftsApi } from '../src/services/http/drafts';
-import { getPlan } from '../src/services/http/onlineApi';
+import { getPlan, listVersions } from '../src/services/http/onlineApi';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { exportContractPackage } from '@tripatlas/core/export';
 import type { TripData } from '@tripatlas/core/types';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
@@ -61,6 +62,7 @@ vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
       created_at: '2031-01-01T00:00:00.000Z',
       updated_at: '2031-01-01T00:00:00.000Z',
     })),
+    listVersions: vi.fn(async () => []),
   };
 });
 
@@ -146,10 +148,12 @@ async function pasteAndWait(value: string, tier: '能采纳' | '要确认' | '�
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
-  vi.mocked(draftsApi.create).mockResolvedValue({ id: 'draft_1', base_version_no: 3, status: 'pending' } as never);
+  vi.mocked(listVersions).mockResolvedValue([]);
+  vi.mocked(draftsApi.discard).mockResolvedValue({} as never);
+  vi.mocked(draftsApi.create).mockResolvedValue({ id: 'draft_1', base_version_no: 0, status: 'pending' } as never);
   vi.mocked(draftsApi.adopt).mockResolvedValue({
     draft: { id: 'draft_1' },
-    version: { id: 'iv_1', version_no: 4 },
+    version: { id: 'iv_1', version_no: 1 },
   } as never);
 });
 
@@ -191,17 +195,19 @@ describe('导入页 · 自动识别与旧按钮移除', () => {
     expect(screen.getByTestId('inbox-notes').textContent ?? '').not.toContain('下载');
   });
 
-  it('自然语言日程 → 要确认：只给「保存草稿」，只建草稿不采纳并进入确认页', async () => {
+  it('自然语言日程 → 要确认：只能保存为不可采纳草稿，不提供采纳并进入确认页', async () => {
     renderPage();
     await pasteAndWait('D1 上午 昆明出发，下午到大理', '要确认');
     expect(screen.getByTestId('inbox-notes').textContent).toContain('地点');
     expect(screen.queryByTestId('inbox-adopt')).toBeNull();
+    expect(screen.getByTestId('inbox-save-draft').textContent).toContain('不可采纳');
 
     fireEvent.click(screen.getByTestId('inbox-save-draft'));
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
     const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
     expect(createArg?.source_channel).toBe('inbox_text');
     expect(createArg?.issues?.some((issue) => issue.code === 'SCHEDULE_PARTIAL')).toBe(true);
+    expect(createArg?.issues?.some((issue) => issue.code === 'IMPORT_DRAFT_NOT_ADOPTABLE')).toBe(true);
     expect(draftsApi.adopt).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
   });
@@ -265,25 +271,66 @@ describe('导入页 · 逐条选择与草稿', () => {
     expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1');
   });
 
-  it('改选「先保留，稍后确认」→ 变为要确认，只能保存草稿；草稿里带上剩余问题', async () => {
+  it('改选「原样保留」→ 仍是可导入状态，但明确标为已保留；确认时带上保留标记', async () => {
     renderPage();
     await pasteAndWait(JSON.stringify({ trip: tripWithOrphanRating() }), '能采纳');
     expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
 
     const keep = screen.getByTestId('precheck-action-keep_as_is') as HTMLInputElement;
     fireEvent.click(keep);
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('要确认'));
-    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
-    expect(screen.getByTestId('precheck-count').textContent).toContain('1 处需确认');
-    expect(screen.getByTestId('precheck-item').getAttribute('data-resolved')).toBe('false');
+    await waitFor(() => expect(screen.getByTestId('precheck-status').textContent).toBe('已保留'));
+    expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳');
+    expect(screen.getByTestId('precheck-count').textContent).toContain('已全部处理');
+    expect(screen.getByTestId('precheck-kept-note').textContent).toContain('1');
+    expect(screen.getByTestId('precheck-item').getAttribute('data-kept')).toBe('true');
+    expect(screen.getByTestId('inbox-adopt').textContent).toContain('保留 1 项');
 
-    fireEvent.click(screen.getByTestId('inbox-save-draft'));
+    fireEvent.click(screen.getByTestId('inbox-adopt'));
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
     const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
     expect(createArg?.payload.ratings?.['wuming']).toBeTruthy();
-    expect(createArg?.issues?.some((issue) => issue.code === 'XREF_ORPHAN_RATING')).toBe(true);
+    const orphanIssue = createArg?.issues?.find((issue) => issue.code === 'XREF_ORPHAN_RATING');
+    expect(orphanIssue?.kept).toBe(true);
+    expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1');
+  });
+
+  it('首次导入可点「先存草稿」：只建草稿不采纳，进入确认页', async () => {
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
+    expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('inbox-save-draft'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
     expect(draftsApi.adopt).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
+  });
+
+  it('计划已有正式行程时：不直接采纳，生成草稿并进入确认页', async () => {
+    vi.mocked(listVersions).mockResolvedValue([
+      { id: 'iv_old', plan_id: 'plan_m4b', version_no: 2, summary: '', created_at: '2031-01-02T00:00:00.000Z' } as never,
+    ]);
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
+    expect(screen.getByTestId('import-existing-version-note').textContent).toContain('看完改动');
+    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
+    expect(screen.queryByTestId('inbox-save-draft')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('inbox-review-draft'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
+  });
+
+  it('空行程（days: []）：只能保存不可采纳草稿，不提供确认导入', async () => {
+    renderPage();
+    const emptyTrip = { ...cleanTrip(), days: [] };
+    await pasteAndWait(JSON.stringify({ trip: emptyTrip }), '要确认');
+    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
+    expect(screen.getByTestId('inbox-save-draft').textContent).toContain('不可采纳');
+    fireEvent.click(screen.getByTestId('inbox-save-draft'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
+    expect(createArg?.issues?.some((issue) => issue.code === 'IMPORT_DRAFT_NOT_ADOPTABLE')).toBe(true);
+    expect(draftsApi.adopt).not.toHaveBeenCalled();
   });
 
   it('改选「删掉这条口碑」→ 恢复能采纳，导入的行程里不再有这条口碑', async () => {
@@ -300,6 +347,51 @@ describe('导入页 · 逐条选择与草稿', () => {
     const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
     expect(createArg?.payload.ratings?.['wuming']).toBeUndefined();
     expect(createArg?.issues?.some((issue) => issue.code === 'XREF_ORPHAN_RATING')).toBe(false);
+  });
+
+  it('计划日期与导入天数不一致：合并提示可见，最终草稿使用合并后的计划资料', async () => {
+    vi.mocked(getPlan).mockResolvedValueOnce({
+      id: 'plan_m4b',
+      title: '样例计划',
+      origin: '昆明',
+      destinations: ['大理'],
+      travelers: 2,
+      date_from: '2031-05-01',
+      date_to: '2031-05-03',
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+      owner_user_id: 'u1',
+      created_at: '2031-01-01T00:00:00.000Z',
+      updated_at: '2031-01-01T00:00:00.000Z',
+    } as never);
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
+    expect(screen.getByTestId('import-merge-warnings').textContent).toContain('不一致');
+    fireEvent.click(screen.getByTestId('inbox-adopt'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
+    expect(createArg?.payload.title).toBe('样例计划');
+    expect(createArg?.payload.meta.origin).toBe('昆明');
+    expect(createArg?.payload.meta.destinations).toEqual(['大理']);
+    expect(createArg?.payload.meta.travelers).toBe(2);
+  });
+
+  it('硬性阻断项（文件校验异常）：标为需改原文，不提供采纳或保存草稿绕过', async () => {
+    const html = exportContractPackage(cleanTrip());
+    const tampered = html.replace(/fingerprint=sha256:([0-9a-f]+)/, (_match, hash: string) => {
+      const next = hash.endsWith('0') ? '1' : '0';
+      return `fingerprint=sha256:${hash.slice(0, -1)}${next}`;
+    });
+    expect(tampered).not.toBe(html);
+    renderPage();
+    await pasteAndWait(tampered, '要确认');
+    expect(screen.getByTestId('precheck-status').textContent).toBe('需改原文');
+    expect(screen.getByTestId('inbox-tier-hint').textContent).toContain('修改原文后重新导入');
+    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
+    expect(screen.queryByTestId('inbox-save-draft')).toBeNull();
+    expect(screen.queryByTestId('inbox-review-draft')).toBeNull();
   });
 
   it('建草稿成功但采纳失败：保留草稿，按钮变「重试采纳」，重试只采纳不重复建草稿', async () => {

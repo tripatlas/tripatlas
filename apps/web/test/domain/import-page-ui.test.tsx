@@ -11,6 +11,28 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
+vi.mock('../../src/services/http/onlineApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/http/onlineApi')>();
+  return {
+    ...actual,
+    getPlan: vi.fn(async () => ({
+      id: 'plan_qa_import',
+      title: '样例计划',
+      origin: '',
+      destinations: [],
+      travelers: 0,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+      owner_user_id: 'u1',
+      created_at: '2031-01-01T00:00:00.000Z',
+      updated_at: '2031-01-01T00:00:00.000Z',
+    })),
+    listVersions: vi.fn(async () => []),
+  };
+});
+
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { parseImport } from '@tripatlas/core/parser';
@@ -88,7 +110,8 @@ describe('导入页端到端：自动识别 + 逐条确认', () => {
     expect(screen.queryByTestId('import-parse')).toBeNull();
     expect(screen.queryByTestId('inbox-download')).toBeNull();
     expect(screen.queryByTestId('inbox-review')).toBeNull();
-    expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('inbox-adopt')).toBeTruthy());
+    expect(screen.getByTestId('inbox-save-draft')).toBeTruthy();
     expect(screen.getByTestId('import-action-bar')).toBeTruthy();
 
     const body = container.textContent ?? '';
@@ -112,23 +135,25 @@ describe('导入页端到端：自动识别 + 逐条确认', () => {
     fireEvent.change(textarea, { target: { value: aiHtml } });
     await waitFor(() => expect(screen.getByTestId('import-result')).toBeTruthy());
     expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳');
+    await waitFor(() => expect(screen.getByTestId('inbox-adopt')).toBeTruthy());
 
     const items = screen.getAllByTestId('precheck-item');
     const keep = items[0]!.querySelector<HTMLInputElement>('[data-testid="precheck-action-keep_as_is"]');
     expect(keep).not.toBeNull();
     fireEvent.click(keep!);
 
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('要确认'));
-    expect(screen.getByTestId('precheck-count').textContent).toContain('1 处需确认');
+    await waitFor(() => expect(screen.getAllByTestId('precheck-status')[0]!.textContent).toBe('已保留'));
+    expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳');
+    expect(screen.getByTestId('precheck-count').textContent).toContain('已全部处理');
+    expect(screen.getByTestId('inbox-adopt').textContent).toContain('保留 1 项');
     expect(screen.getByTestId('inbox-save-draft')).toBeTruthy();
-    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
 
-    const create = items[0]!.querySelector<HTMLInputElement>(
-      '[data-testid="precheck-action-create_placeholder_place"]',
-    );
+    const create = screen
+      .getAllByTestId('precheck-item')[0]!
+      .querySelector<HTMLInputElement>('[data-testid="precheck-action-create_placeholder_place"]');
     fireEvent.click(create!);
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳'));
-    expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
-    expect(screen.queryByTestId('inbox-save-draft')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('inbox-adopt').textContent).not.toContain('保留'));
+    expect(screen.getByTestId('inbox-adopt').textContent).toContain('确认导入');
+    expect(screen.getAllByTestId('precheck-status')[0]!.textContent).toBe('已处理');
   });
 });

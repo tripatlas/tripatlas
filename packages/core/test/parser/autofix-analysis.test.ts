@@ -136,6 +136,26 @@ describe('逐条修复与重新校验', () => {
     expect(resolved.level).toBe('L2');
   });
 
+  it('精简 JSON（只有 title + days）仍能识别为 inbox_json，不被形状检查误判成认不出', () => {
+    const raw = JSON.stringify({
+      title: '精简行程',
+      days: [
+        {
+          day_no: 1,
+          title: 'D1 出发',
+          place_keys: [],
+          slots: { morning: '出发', afternoon: '游览', evening: '' },
+        },
+      ],
+    });
+    const analysis = analyzeImport(raw);
+    expect(analysis.source).toBe('inbox_json');
+    expect(analysis.format).toBe('json');
+    expect(analysis.trip).not.toBeNull();
+    expect(analysis.trip?.days).toHaveLength(1);
+    expect(analysis.tier).not.toBe('unknown');
+  });
+
   it('parseImport 的 fixDecisions 会重新校验并更新级别 / 摘要', () => {
     const html = exportContractPackage(referenceTrip());
     const before = parseImport(html);

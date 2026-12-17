@@ -43,6 +43,7 @@ export function DraftReviewPage(): JSX.Element {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [rejectError, setRejectError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [compareTarget, setCompareTarget] = useState<DraftCompareTarget>('base');
   const [activeTab, setActiveTab] = useState<'changes' | 'itinerary'>('changes');
@@ -61,6 +62,16 @@ export function DraftReviewPage(): JSX.Element {
   const beforeSeqRef = useRef(0);
 
   const contentRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+
+  /** 切换「改动 / 完整行程」：顺带把页签滚到顶部，避免新内容被吸顶页签遮住。 */
+  const switchTab = useCallback((next: 'changes' | 'itinerary'): void => {
+    if (next === 'itinerary') setItineraryVisited(true);
+    setActiveTab(next);
+    requestAnimationFrame(() => {
+      tabsRef.current?.scrollIntoView?.({ block: 'start' });
+    });
+  }, []);
 
   /** 读草稿；不预取版本列表 / 版本内容。 */
   const load = useCallback(async (): Promise<void> => {
@@ -68,6 +79,7 @@ export function DraftReviewPage(): JSX.Element {
     setLoading(true);
     setLoadError(null);
     setActionError(null);
+    setRejectError(null);
     setNotice(null);
     setActiveDay(null);
     setActiveTab('changes');
@@ -197,7 +209,7 @@ export function DraftReviewPage(): JSX.Element {
     async (reply: string): Promise<void> => {
       if (!draft) return;
       setBusy(true);
-      setActionError(null);
+      setRejectError(null);
       try {
         const updated = await services.drafts.rejectDraft(draft.id, reply);
         setDraft((prev) =>
@@ -212,7 +224,7 @@ export function DraftReviewPage(): JSX.Element {
         );
         setNotice('已打回并复制回话，可以把回话发给 AI 让它再改一版。');
       } catch (cause) {
-        setActionError(cause instanceof Error ? cause.message : String(cause));
+        setRejectError(cause instanceof Error ? cause.message : String(cause));
       } finally {
         setBusy(false);
       }
@@ -312,14 +324,20 @@ export function DraftReviewPage(): JSX.Element {
       />
 
       {!isFirstVersion ? (
-        <div className="ta-review-tabs" role="tablist" aria-label="草稿内容视图" data-testid="draft-review-tabs">
+        <div
+          ref={tabsRef}
+          className="ta-review-tabs"
+          role="tablist"
+          aria-label="草稿内容视图"
+          data-testid="draft-review-tabs"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'changes'}
             className={activeTab === 'changes' ? 'ta-review-tab ta-review-tab--on' : 'ta-review-tab'}
             data-testid="draft-tab-changes"
-            onClick={() => setActiveTab('changes')}
+            onClick={() => switchTab('changes')}
           >
             改动{activeDiff && changeTotal > 0 ? ` (${changeTotal})` : ''}
           </button>
@@ -329,10 +347,7 @@ export function DraftReviewPage(): JSX.Element {
             aria-selected={activeTab === 'itinerary'}
             className={activeTab === 'itinerary' ? 'ta-review-tab ta-review-tab--on' : 'ta-review-tab'}
             data-testid="draft-tab-itinerary"
-            onClick={() => {
-              setItineraryVisited(true);
-              setActiveTab('itinerary');
-            }}
+            onClick={() => switchTab('itinerary')}
           >
             完整行程
           </button>
@@ -366,10 +381,7 @@ export function DraftReviewPage(): JSX.Element {
                   <button
                     type="button"
                     className="ta-chip"
-                    onClick={() => {
-                      setItineraryVisited(true);
-                      setActiveTab('itinerary');
-                    }}
+                    onClick={() => switchTab('itinerary')}
                     data-testid="draft-open-itinerary"
                   >
                     查看完整行程
@@ -411,6 +423,13 @@ export function DraftReviewPage(): JSX.Element {
         expired={draft.expired}
         onAdopt={() => void handleAdopt()}
         onReject={handleReject}
+        rejectError={rejectError}
+        onOpenReject={() => setRejectError(null)}
+        replyBaseLabel={
+          compareTarget === 'current' && draft.conflict
+            ? `当前版本 v${draft.conflict.current_version_no}`
+            : `基准版本 v${draft.base_version_no}`
+        }
       />
     </div>
   );

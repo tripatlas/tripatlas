@@ -40,6 +40,7 @@ const issueSchema = z
     code: z.string().trim().min(1).max(64),
     message: z.string().trim().min(1).max(500),
     fields: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+    kept: z.boolean().optional(),
   })
   .strict();
 

@@ -21,6 +21,12 @@ export interface DraftActionBarProps {
   expired: boolean;
   onAdopt: () => void;
   onReject: (reply: string) => Promise<void> | void;
+  /** 打回失败时显示在弹层里的错误（不藏在背后的页面上）。 */
+  rejectError?: string | null;
+  /** 打回回话里引用的基准版本文案（冲突时按当前版本对比生成差异）。 */
+  replyBaseLabel?: string;
+  /** 打开打回弹层时清掉旧错误。 */
+  onOpenReject?: () => void;
   /** 兼容旧调用，已不再渲染。 */
   onPreview?: () => void;
 }
@@ -56,9 +62,11 @@ export function buildRejectReply(
   isFirstVersion: boolean,
   reason: string,
   expected: string,
+  replyBaseLabel?: string,
 ): string {
   const reasonText = reason.trim() || '（未填写）';
   const expectedText = expected.trim() || '（未填写）';
+  const baseLine = replyBaseLabel?.trim() || `基准版本 v${draft.base_version_no}`;
   return [
     '这版我先不用了。',
     `- 被拒的部分：${rejectedPartsText(diff, isFirstVersion)}`,
@@ -66,7 +74,7 @@ export function buildRejectReply(
     `- 希望怎么改：${expectedText}`,
     isFirstVersion
       ? '当前还没有行程（首版），麻烦按上面的意见再改一版。'
-      : `基准版本 v${draft.base_version_no}，麻烦基于它再改一版。`,
+      : `${baseLine}，麻烦基于它再改一版。`,
   ].join('\n');
 }
 
@@ -79,6 +87,9 @@ export function DraftActionBar({
   expired,
   onAdopt,
   onReject,
+  rejectError = null,
+  replyBaseLabel,
+  onOpenReject,
 }: DraftActionBarProps): JSX.Element {
   const [rejecting, setRejecting] = useState(false);
   const [reasons, setReasons] = useState<string[]>([]);
@@ -118,7 +129,7 @@ export function DraftActionBar({
 
   const composeReply = (): string => {
     const combined = [...reasons, reason.trim()].filter((item) => item !== '').join('；');
-    const text = buildRejectReply(draft, diff, isFirstVersion, combined, expected);
+    const text = buildRejectReply(draft, diff, isFirstVersion, combined, expected, replyBaseLabel);
     setReply(text);
     setCopied(false);
     return text;
@@ -148,10 +159,12 @@ export function DraftActionBar({
 
   const openReject = (): void => {
     if (rejected) {
+      onOpenReject?.();
       setRejecting(true);
       return;
     }
     if (locked) return;
+    onOpenReject?.();
     setRejecting((prev) => !prev);
   };
 
@@ -217,6 +230,15 @@ export function DraftActionBar({
             </div>
 
             <div className="ta-modal__body">
+              {rejectError ? (
+                <div
+                  className="ta-notice ta-notice--danger"
+                  style={{ marginBottom: 10 }}
+                  data-testid="reject-error"
+                >
+                  {rejectError}
+                </div>
+              ) : null}
               {!rejected ? (
                 <>
                   <div className="ta-small" style={{ marginBottom: 6 }}>快捷原因（可多选）</div>

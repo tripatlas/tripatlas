@@ -63,6 +63,13 @@ export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): 
       }}
     >
       <b style={{ color: 'var(--accent)' }}>草稿待确认 {drafts.length} 份</b>
+      <Link
+        to={`/plans/${planId}/drafts`}
+        data-testid="pending-drafts-view-all"
+        style={{ fontSize: 12, color: 'var(--accent)' }}
+      >
+        查看全部 ›
+      </Link>
       {drafts.slice(0, 4).map((draft) => (
         <Link
           key={draft.id}
@@ -93,7 +100,7 @@ export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): 
     </div>
     {/* 窄屏压成一条短入口，点进去再逐份查看 / 刷新，不再用整条横栏占首屏。 */}
     <Link
-      to={`/plans/${planId}/drafts/${firstDraft.id}`}
+      to={`/plans/${planId}/drafts`}
       className="ta-pending-drafts__compact"
       data-testid="pending-drafts-compact"
     >

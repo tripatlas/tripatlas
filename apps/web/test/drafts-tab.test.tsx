@@ -1,0 +1,150 @@
+/**
+ * 计划页「草稿」Tab：分组、角标同步、进入详情、放弃与空状态。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { DraftsTab } from '@tripatlas/ui/online';
+import { WebOnlineServices } from '../src/services/onlineServices';
+import { draftsApi } from '../src/services/http/drafts';
+import type { DraftSummary } from '../src/services/http/drafts';
+
+vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
+
+vi.mock('../src/services/http/drafts', () => ({
+  draftsApi: {
+    list: vi.fn(),
+    discard: vi.fn(),
+    get: vi.fn(),
+    adopt: vi.fn(),
+    create: vi.fn(),
+    reject: vi.fn(),
+  },
+}));
+
+function summary(overrides: Partial<DraftSummary>): DraftSummary {
+  return {
+    id: 'draft_1',
+    plan_id: 'plan_1',
+    title: '云岭行程',
+    base_version_no: 1,
+    status: 'pending',
+    source_channel: 'inbox_json',
+    created_at: '2031-05-01T10:00:00.000Z',
+    expires_at: '2031-05-31T10:00:00.000Z',
+    expired: false,
+    adopted_version_id: null,
+    issues_count: 0,
+    ...overrides,
+  };
+}
+
+function renderTab(onPendingCountChange?: (count: number) => void): void {
+  render(
+    <MemoryRouter initialEntries={['/plans/plan_1/drafts']}>
+      <WebOnlineServices>
+        <Routes>
+          <Route
+            path="/plans/:planId/drafts"
+            element={<DraftsTab planId="plan_1" onPendingCountChange={onPendingCountChange} />}
+          />
+          <Route path="/plans/:planId/drafts/:draftId" element={<div>草稿详情占位</div>} />
+        </Routes>
+      </WebOnlineServices>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('草稿 Tab', () => {
+  const rows: DraftSummary[] = [
+    summary({ id: 'draft_pending', title: '待确认导入', status: 'pending', source_channel: 'inbox_json' }),
+    summary({ id: 'draft_expired', title: '过期草稿', status: 'expired', expired: true }),
+    summary({
+      id: 'draft_rejected',
+      title: '被拒的 AI 改动',
+      status: 'rejected',
+      source_channel: 'ai_mcp',
+      issues_count: 2,
+    }),
+    summary({ id: 'draft_adopted', title: '已采纳导入', status: 'adopted', adopted_version_id: 'iv_2' }),
+    summary({ id: 'draft_discarded', title: '已放弃导入', status: 'discarded' }),
+  ];
+
+  it('按状态分组并显示标题/来源；角标只统计未过期待确认', async () => {
+    vi.mocked(draftsApi.list).mockResolvedValue(rows);
+    const onCount = vi.fn();
+    renderTab(onCount);
+
+    await screen.findByTestId('drafts-section-pending');
+    expect(screen.getByTestId('drafts-section-pending').textContent).toContain('待确认导入');
+    expect(screen.getByTestId('drafts-section-pending').textContent).not.toContain('过期草稿');
+    expect(screen.getByTestId('drafts-section-expired').textContent).toContain('过期草稿');
+    expect(screen.getByTestId('drafts-section-rejected').textContent).toContain('被拒的 AI 改动');
+    expect(screen.getByTestId('drafts-section-handled').textContent).toContain('已采纳导入');
+    expect(screen.getByTestId('drafts-section-handled').textContent).toContain('已放弃导入');
+    expect(screen.getByTestId('draft-status-draft_pending').textContent).toBe('待确认');
+    expect(screen.getByTestId('draft-status-draft_expired').textContent).toBe('已过期');
+    expect(onCount).toHaveBeenCalledWith(1);
+
+    // 可放弃：待确认与已过期；已打回 / 已处理不显示放弃。
+    expect(screen.getByTestId('draft-discard-draft_pending')).toBeTruthy();
+    expect(screen.getByTestId('draft-discard-draft_expired')).toBeTruthy();
+    expect(screen.queryByTestId('draft-discard-draft_rejected')).toBeNull();
+    expect(screen.queryByTestId('draft-discard-draft_adopted')).toBeNull();
+    // 已打回入口写明查看回话
+    expect(screen.getByTestId('draft-open-draft_rejected').textContent).toBe('查看回话');
+  });
+
+  it('点击继续确认进入对应草稿页', async () => {
+    vi.mocked(draftsApi.list).mockResolvedValue(rows);
+    renderTab();
+    await screen.findByTestId('drafts-section-pending');
+    fireEvent.click(screen.getByTestId('draft-open-draft_pending'));
+    expect(await screen.findByText('草稿详情占位')).toBeTruthy();
+  });
+
+  it('放弃草稿：弹确认框，取消不调用；确认后调用接口并刷新列表与角标', async () => {
+    let current = rows;
+    vi.mocked(draftsApi.list).mockImplementation(async () => current);
+    vi.mocked(draftsApi.discard).mockImplementation(async (id: string) => {
+      current = current.map((row) => (row.id === id ? { ...row, status: 'discarded' as const } : row));
+      return { id, status: 'discarded' } as never;
+    });
+    const onCount = vi.fn();
+    renderTab(onCount);
+    await screen.findByTestId('drafts-section-pending');
+
+    fireEvent.click(screen.getByTestId('draft-discard-draft_pending'));
+    expect(await screen.findByTestId('draft-list-discard-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('draft-list-discard-cancel'));
+    expect(screen.queryByTestId('draft-list-discard-dialog')).toBeNull();
+    expect(draftsApi.discard).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('draft-discard-draft_pending'));
+    fireEvent.click(await screen.findByTestId('draft-list-discard-confirm'));
+    await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_pending'));
+    await waitFor(() => expect(screen.getByTestId('drafts-section-pending').textContent).toContain('没有待确认的草稿'));
+    expect(
+      within(screen.getByTestId('drafts-section-pending')).queryByTestId('draft-card-draft_pending'),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId('drafts-section-handled')).getByTestId('draft-card-draft_pending'),
+    ).toBeTruthy();
+    expect(onCount).toHaveBeenLastCalledWith(0);
+  });
+
+  it('空状态：提示还没有草稿并给出导入入口', async () => {
+    vi.mocked(draftsApi.list).mockResolvedValue([]);
+    renderTab();
+    expect(await screen.findByTestId('drafts-empty')).toBeTruthy();
+    expect(screen.getByTestId('drafts-empty-import')).toBeTruthy();
+  });
+});

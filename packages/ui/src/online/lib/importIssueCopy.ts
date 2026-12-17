@@ -82,7 +82,7 @@ export function friendlyOptionLabel(issue: ImportIssue, actionId: AutoFixActionI
     return '补上缺失的地点，挂上这条口碑';
   }
   if (actionId === 'drop_orphan_rating') return '删掉这条口碑';
-  if (actionId === 'keep_as_is') return '先保留，稍后确认';
+  if (actionId === 'keep_as_is') return '原样保留';
   if (actionId === 'ignore_reference') {
     switch (issue.code) {
       case 'XREF_UNKNOWN_PLACE':
@@ -132,7 +132,7 @@ export function friendlyOptionLabel(issue: ImportIssue, actionId: AutoFixActionI
 
 /** 选项下的一句补充说明。 */
 export function friendlyOptionNote(issue: ImportIssue, actionId: AutoFixActionId): string | null {
-  if (actionId === 'keep_as_is') return '这项会保留到草稿里，稍后再处理。';
+  if (actionId === 'keep_as_is') return '会按原样保留这条内容，确认导入时会明确列出，不算遗漏。';
   if (actionId === 'create_placeholder_place') return '会按口碑里的地点名补一个地点，口碑就能挂上了。';
   if (issue.code === 'XREF_UNKNOWN_PLACE' && actionId === 'ignore_reference') return '当天安排里不再显示这个找不到的地点。';
   if (issue.code === 'CONTENT_TRANSIT_MISSING_LONGHAUL') return '缺失的班次信息不会阻止导入。';
@@ -144,6 +144,20 @@ export function fieldsForIssue(issue: ImportIssue): string[] | undefined {
   if (issue.location.day_no !== undefined) return [`days.${issue.location.day_no}`];
   if (issue.location.place_key) return [`places.${issue.location.place_key}`];
   return undefined;
+}
+
+/** 这条问题是否提供了“原样保留”选项（只有允许用户确认保留的问题才能这样处理）。 */
+export function allowsKeepAsIs(issue: ImportIssue): boolean {
+  return issueOptions(issue).some((option) => option.actionId === 'keep_as_is');
+}
+
+/** 结果里是否可以真正点选的处理动作（修复动作或明确的“原样保留”）。 */
+export function actionableOptions(issue: ImportIssue): Array<{
+  actionId: AutoFixActionId;
+  recommended: boolean;
+  fixable: boolean;
+}> {
+  return issueOptions(issue).filter((option) => option.fixable || option.actionId === 'keep_as_is');
 }
 
 /** 去重后的阻塞问题（同一 `issueKey` 只保留一条）。 */

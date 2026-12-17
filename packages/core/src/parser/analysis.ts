@@ -65,7 +65,12 @@ export interface ImportAnalysis {
   validateOptions: ValidateOptions;
 }
 
-/** 粗查 JSON 是否具备可解析的行程形状（缺数组字段时跳过，避免后续抛错）。 */
+/**
+ * 粗查 JSON 是否具备可解析的行程形状。
+ *
+ * 只要求与契约解析一致的最小结构（`title` + `days` 数组）；其余数组字段由契约解析
+ * 归一化 / 校验补默认值，不能在这里把旧版能识别的精简 JSON 误判成“认不出”。
+ */
 function hasTripShape(parsed: unknown): boolean {
   const source =
     parsed && typeof parsed === 'object' && 'trip' in (parsed as Record<string, unknown>)
@@ -74,18 +79,16 @@ function hasTripShape(parsed: unknown): boolean {
   if (!source || typeof source !== 'object') return false;
   const trip = source as Record<string, unknown>;
   if (typeof trip['title'] !== 'string') return false;
-  for (const field of ['days', 'places', 'segments', 'budget_items', 'stays', 'reminders']) {
-    if (!Array.isArray(trip[field])) return false;
-  }
-  for (const field of ['place_infos', 'ratings', 'meals', 'transit_details']) {
-    const value = trip[field];
-    if (value !== undefined && (value === null || typeof value !== 'object')) return false;
-  }
+  if (!Array.isArray(trip['days'])) return false;
+  if (trip['days'].some((day) => !day || typeof day !== 'object')) return false;
   return true;
 }
 
-/** 尝试把一段文本解析成 JSON 行程；不是行程时返回 null。 */
-function parseJsonTripCandidate(text: string): TripData | null {
+/**
+ * 把精简 JSON 行程补齐成契约解析可安全处理的最小结构，再交给 `parseImport` 一次性解析。
+ * 返回 null 表示这段文本不是 JSON 行程（继续尝试其他识别通路）。
+ */
+function normalizeTripJsonText(text: string): string | null {
   const trimmed = text.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null;
   let parsed: unknown;
@@ -95,8 +98,45 @@ function parseJsonTripCandidate(text: string): TripData | null {
     return null;
   }
   if (!looksLikeTripData(parsed) || !hasTripShape(parsed)) return null;
-  const result = parseImport(trimmed, { includeSandboxPreview: false });
-  return result.recognizable && result.payload ? result.payload.trip : null;
+  const isWrapped = Boolean(
+    parsed && typeof parsed === 'object' && 'trip' in (parsed as Record<string, unknown>),
+  );
+  const source = (isWrapped
+    ? (parsed as { trip: Record<string, unknown> }).trip
+    : (parsed as Record<string, unknown>));
+  const normalizedTrip: Record<string, unknown> = {
+    ...source,
+    places: Array.isArray(source['places']) ? source['places'] : [],
+    segments: Array.isArray(source['segments']) ? source['segments'] : [],
+    budget_items: Array.isArray(source['budget_items']) ? source['budget_items'] : [],
+    stays: Array.isArray(source['stays']) ? source['stays'] : [],
+    reminders: Array.isArray(source['reminders']) ? source['reminders'] : [],
+    place_infos:
+      source['place_infos'] && typeof source['place_infos'] === 'object' && !Array.isArray(source['place_infos'])
+        ? source['place_infos']
+        : {},
+    ratings:
+      source['ratings'] && typeof source['ratings'] === 'object' && !Array.isArray(source['ratings'])
+        ? source['ratings']
+        : {},
+    meals:
+      source['meals'] && typeof source['meals'] === 'object' && !Array.isArray(source['meals'])
+        ? source['meals']
+        : {},
+    transit_details:
+      source['transit_details'] &&
+      typeof source['transit_details'] === 'object' &&
+      !Array.isArray(source['transit_details'])
+        ? source['transit_details']
+        : {},
+    overview:
+      source['overview'] && typeof source['overview'] === 'object'
+        ? source['overview']
+        : { kpis: [], route: [], decisions: [] },
+  };
+  return JSON.stringify(
+    isWrapped ? { ...(parsed as Record<string, unknown>), trip: normalizedTrip } : normalizedTrip,
+  );
 }
 
 /** 自然语言日程的摘要。 */
@@ -240,36 +280,41 @@ export function analyzeImport(input: string): ImportAnalysis {
 
   /* 2 纯 JSON */
   const trimmed = text.trim();
-  if ((trimmed.startsWith('{') || trimmed.startsWith('[')) && parseJsonTripCandidate(trimmed) !== null) {
-    return analysisFromParse(text, trimmed, 2, [], 'json', 'inbox_json', {});
+  const normalizedJson = normalizeTripJsonText(trimmed);
+  if (normalizedJson !== null) {
+    return analysisFromParse(text, normalizedJson, 2, [], 'json', 'inbox_json', {});
   }
 
   /* 3 Markdown 围栏 JSON */
   for (const block of extractFencedBlocks(text)) {
-    if (parseJsonTripCandidate(block) === null) continue;
-    return analysisFromParse(
+    const normalizedBlock = normalizeTripJsonText(block);
+    if (normalizedBlock === null) continue;
+    const parsed = analysisFromParse(
       text,
-      block,
+      normalizedBlock,
       3,
       [{ code: INBOX_ISSUE_CODES.JSON_FOUND_IN_FENCE, message: '已从代码块里取出行程数据，代码块外的说明文字不会导入。' }],
       'fenced_json',
       'inbox_json',
       {},
     );
+    if (parsed.trip) return parsed;
   }
 
   /* 4 长文本里夹带的 JSON */
   const scanned = scanJsonInText(text);
-  if (scanned !== null) {
-    return analysisFromParse(
+  const normalizedScanned = scanned === null ? null : normalizeTripJsonText(scanned);
+  if (normalizedScanned !== null) {
+    const parsed = analysisFromParse(
       text,
-      scanned,
+      normalizedScanned,
       4,
       [{ code: INBOX_ISSUE_CODES.JSON_FOUND_IN_TEXT, message: '已从长文本里取出行程数据，其余文字不会导入。' }],
       'embedded_json',
       'inbox_json',
       {},
     );
+    if (parsed.trip) return parsed;
   }
 
   /* 5 结构化 HTML 但没有数据区标记 */

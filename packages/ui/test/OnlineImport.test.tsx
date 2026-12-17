@@ -62,6 +62,10 @@ function makeServices(): OnlineServices {
         member_roles: [], notes: '',
       })),
     },
+    itinerary: {
+      ...base.itinerary,
+      listVersions: vi.fn(async () => []),
+    },
     members: {
       ...base.members,
       listMembers: vi.fn(async () => [{

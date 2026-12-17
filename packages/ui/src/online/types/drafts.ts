@@ -16,6 +16,7 @@ export interface DraftIssue {
   code: string;
   message: string;
   fields?: string[];
+  kept?: boolean;
 }
 
 export interface DraftConflict {
@@ -26,6 +27,8 @@ export interface DraftConflict {
 export interface DraftSummary {
   id: string;
   plan_id: string;
+  /** 草稿行程标题（列表辨认用；旧接口可能缺省）。 */
+  title?: string;
   base_version_no: number;
   status: DraftStatus;
   source_channel: DraftSourceChannel;
