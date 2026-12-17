@@ -85,7 +85,12 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ids: deps.ids,
     ...(operatorBinding ? { operatorBinding } : {}),
   });
-  const expenses = createExpenseService({ store: deps.store, clock: deps.clock, ids: deps.ids });
+  const expenses = createExpenseService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    ...(operatorBinding ? { operatorBinding } : {}),
+  });
   const drafts = createDraftService({ store: deps.store, itinerary });
   const templates = createTemplateService({
     store: deps.store,
@@ -107,6 +112,7 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     clock: deps.clock,
     ids: deps.ids,
     files: files ?? UNAVAILABLE_FILES,
+    ...(operatorBinding ? { operatorBinding } : {}),
   });
   const workspace = createWorkspaceService({
     store: deps.store,

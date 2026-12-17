@@ -31,6 +31,12 @@ import type {
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
+import {
+  planOperatorCan,
+  resolvePlanOperator,
+  type OperatorBindingProvider,
+  type PlanOperatorAction,
+} from './operatorContext.js';
 import { isValidDateString } from './validation.js';
 
 const CATEGORIES: ReadonlySet<string> = new Set<string>(COST_CATEGORIES);
@@ -178,8 +184,31 @@ export function createExpenseService(deps: {
   store: WorkspaceStore;
   clock: Clock;
   ids: IdGenerator;
+  operatorBinding?: OperatorBindingProvider;
 }): ExpenseService {
   const { store, clock, ids } = deps;
+
+  async function requireAccess(planId: string, action?: PlanOperatorAction): Promise<void> {
+    const plan = await store.plans.findById(planId);
+    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+    const members = await store.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    if (!access.canRead) {
+      throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
+        reason: 'plan_not_visible',
+        bindingState: access.bindingState,
+      });
+    }
+    if (action && !planOperatorCan(access, action)) {
+      throw new AppError('FORBIDDEN', '当前角色或只读状态不能执行该操作', {
+        reason: 'operator_action_denied',
+        action,
+        role: access.role,
+        bindingState: access.bindingState,
+        readOnly: access.readOnly,
+      });
+    }
+  }
 
   async function loadContext(planId: string): Promise<{ members: MemberView[]; activeIds: Set<string>; order: string[]; activeTrip: { data: TripData; phases: Phase[] } | null }> {
     const plan = await store.plans.findById(planId);
@@ -250,8 +279,7 @@ export function createExpenseService(deps: {
 
   return {
     async list(planId: string, query?: ExpenseQuery): Promise<ExpenseWithPhase[]> {
-      const plan = await store.plans.findById(planId);
-      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      await requireAccess(planId);
       const records = await store.expenses.listByPlan(planId, query?.includeDeleted === true);
       const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
       const context = activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null;
@@ -261,6 +289,7 @@ export function createExpenseService(deps: {
     },
 
     async get(planId: string, expenseId: string): Promise<ExpenseWithPhase> {
+      await requireAccess(planId);
       const record = await requireRecord(planId, expenseId);
       const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
       return decorate(record, activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null);
@@ -269,6 +298,7 @@ export function createExpenseService(deps: {
     async create(planId: string, input: ExpenseInput): Promise<ExpenseWithPhase> {
       const plan = await store.plans.findById(planId);
       if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      await requireAccess(planId, 'expense:create');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能记账，请先恢复');
       const ctx = await loadContext(planId);
       const currency = (input.currency ?? 'CNY').toUpperCase();
@@ -348,6 +378,7 @@ export function createExpenseService(deps: {
     },
 
     async update(planId: string, expenseId: string, patch: ExpensePatch): Promise<ExpenseWithPhase> {
+      await requireAccess(planId, 'expense:update');
       const existing = await requireRecord(planId, expenseId);
       if (existing.deletedAt) throw new AppError('CONFLICT', '已删除的账单不能编辑，请先恢复');
       const ctx = await loadContext(planId);
@@ -449,6 +480,7 @@ export function createExpenseService(deps: {
     },
 
     async delete(planId: string, expenseId: string): Promise<void> {
+      await requireAccess(planId, 'expense:delete');
       const existing = await requireRecord(planId, expenseId);
       if (existing.deletedAt) return;
       const now = clock.nowIso();
@@ -456,6 +488,7 @@ export function createExpenseService(deps: {
     },
 
     async restore(planId: string, expenseId: string): Promise<ExpenseWithPhase> {
+      await requireAccess(planId, 'expense:delete');
       const existing = await requireRecord(planId, expenseId);
       if (!existing.deletedAt) {
         const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
@@ -472,6 +505,7 @@ export function createExpenseService(deps: {
     async settlement(planId: string): Promise<ExpenseSettlementView> {
       const plan = await store.plans.findById(planId);
       if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      await requireAccess(planId);
       const members = (await store.members.listByPlan(planId)).sort((a, b) => a.seq - b.seq);
       const records = (await store.expenses.listByPlan(planId, false)).map((record) => ({
         ...buildExpenseBase(record),
@@ -507,6 +541,7 @@ export function createExpenseService(deps: {
     },
 
     async summary(planId: string): Promise<ExpenseSummaryView> {
+      await requireAccess(planId);
       const records = await store.expenses.listByPlan(planId, false);
       const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
       const phases = activeTrip?.phases ?? [];

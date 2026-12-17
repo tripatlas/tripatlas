@@ -6,6 +6,7 @@ import {
   normalizeMemberContact,
   normalizeMemberDisplayName,
 } from './memberRules.js';
+import { requireSafeInteger } from './validation.js';
 import {
   planOperatorCan,
   resolvePlanOperator,
@@ -27,6 +28,8 @@ export interface UpdateMemberInput {
   contactType?: MemberView['contactType'];
   contactValue?: string;
   status?: 'active' | 'left';
+  /** 成员展示顺序（正整数；绑定空间允许匿名成员调整）。 */
+  seq?: number;
 }
 
 export interface MemberService {
@@ -172,11 +175,16 @@ export function createMemberService(deps: {
               patch.contactType ?? member.contactType,
               patch.contactValue !== undefined ? patch.contactValue : member.contactValue,
             );
+      const seq =
+        patch.seq !== undefined
+          ? requireSafeInteger(patch.seq, '成员顺序必须为正整数', { min: 1 })
+          : member.seq;
       const updated: MemberView = {
         ...member,
         displayName,
         role: patch.role ?? member.role,
         status: patch.status ?? member.status,
+        seq,
         ...contact,
       };
       delete updated.contactValue;

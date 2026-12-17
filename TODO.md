@@ -84,7 +84,7 @@
 - [x] 引入操作者上下文：未绑定空间操作者为计划本地 owner 成员；`local-owner` 仅作 `user_id` 与 `owner_user_id` 占位；绑定后按计划映射账号到成员；`planService`、`itineraryService`、`memberService`、`buildSummary().my_role` 不再写死 owner。计划级可执行操作与只读状态由 core 根据同步状态和角色返回，UI 只消费结果，不复制资格矩阵；服务端仍是最终守卫（`core/services/operatorContext.ts`、`PlanSummary.access`、本地迁移 v4 `sync_member_links`/`read_only`、`createSqliteOperatorBindingProvider`、移动端注入；测试 `core/test/operatorContext.test.ts`、`local-data/test/operatorBinding.test.ts`）。
 - [ ] 命令与物化分离并统一事务：绑定空间写入走“命令校验 → 生成操作 → 共享合并引擎物化 → 写发件箱”，同一 SQLite 事务；业务写入、草稿采纳、模板实例化、导入等组合命令不得拆成多个独立事务。
 - [ ] 本地读模型采用“服务端已应用基线 + 待发操作覆盖层”：待发操作参与冲突推导；收到 ack 后移出发件箱并写回执；永久拒绝的操作进入隔离区，其依赖操作重定位或隔离，不阻塞整个发件箱；维护只读状态与同步状态由核心读模型暴露给 `SyncPort`，UI 不自行推导。
-- [ ] 绑定后可离线编辑范围：计划资料、字段组、回收站；匿名成员新增、显示名、顺序、非 owner 角色、软删除；新建、导入、采纳新版本并自然生效；账单新建、整修订、软删除与恢复；附件添加、墓碑、按需下载。服务端独占：账号绑定、owner 角色、账号成员状态、所有权转移、邀请、公开分享、永久彻底删除；显式切换生效版本与删除版本首版仅在线。
+- [x] 绑定后可离线编辑范围：计划资料、字段组、回收站；匿名成员新增、显示名、顺序、非 owner 角色、软删除；新建、导入、采纳新版本并自然生效；账单新建、整修订、软删除与恢复；附件添加、墓碑、按需下载。服务端独占：账号绑定、owner 角色、账号成员状态、所有权转移、邀请、公开分享、永久彻底删除；显式切换生效版本与删除版本首版仅在线（core 操作者上下文对 `planService` / `memberService` / `itineraryService` / `expenseService` / `attachmentService` 统一守卫，绑定空间禁用转让、分享、版本删除及账号成员修改；服务端路由级守卫在 §6 落地；测试 `local-data/test/operatorBinding.test.ts`）。
 - [ ] 维护闸门与文件安全：备份、恢复、清空、绑定与解绑、迁移持独占权，取消并等待在途同步；维护期间 UI 只读；写响应落地前校验绑定代次；附件与 blob 使用 staging 加原子重命名，提交后 GC，启动时对账清扫；GC 计入墓碑、冲突候选和发件箱引用。
 - [ ] 测试：真实 Node SQLite 驱动与 Android community/原生回退两驱动覆盖迁移、事务回滚与无死锁、并发命令与同步应用、备份导出无账号 ID 与同步状态、恢复与清空全清、绑定态导出后再导入、旧库升级、附件崩溃恢复。
 

@@ -4,6 +4,12 @@ import { AppError } from '../errors.js';
 import { MAX_ATTACHMENT_BYTES, type AttachmentFileStore } from '../ports/attachments.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
+import {
+  planOperatorCan,
+  resolvePlanOperator,
+  type OperatorBindingProvider,
+  type PlanOperatorAction,
+} from './operatorContext.js';
 
 export interface AttachmentService {
   listByPlan(planId: string): Promise<AttachmentMeta[]>;
@@ -44,6 +50,7 @@ export function createAttachmentService(deps: {
   clock: Clock;
   ids: IdGenerator;
   files: AttachmentFileStore;
+  operatorBinding?: OperatorBindingProvider;
 }): AttachmentService {
   const { store, clock, ids, files } = deps;
 
@@ -53,18 +60,42 @@ export function createAttachmentService(deps: {
     return meta;
   }
 
+  async function requireAccess(planId: string, action?: PlanOperatorAction): Promise<Plan> {
+    const plan = await store.plans.findById(planId);
+    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+    const members = await store.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    if (!access.canRead) {
+      throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
+        reason: 'plan_not_visible',
+        bindingState: access.bindingState,
+      });
+    }
+    if (action && !planOperatorCan(access, action)) {
+      throw new AppError('FORBIDDEN', '当前角色或只读状态不能执行该操作', {
+        reason: 'operator_action_denied',
+        action,
+        role: access.role,
+        bindingState: access.bindingState,
+        readOnly: access.readOnly,
+      });
+    }
+    return plan;
+  }
+
   return {
     async listByPlan(planId: string): Promise<AttachmentMeta[]> {
+      await requireAccess(planId);
       return store.attachments.listByPlan(planId);
     },
 
     async listByExpense(planId: string, expenseId: string): Promise<AttachmentMeta[]> {
+      await requireAccess(planId);
       return store.attachments.listByExpense(planId, expenseId);
     },
 
     async add(input: AttachmentInput): Promise<AttachmentMeta> {
-      const plan: Plan | undefined = await store.plans.findById(input.planId);
-      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      const plan = await requireAccess(input.planId, 'attachment:add');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能添加附件，请先恢复');
       if (input.expenseId) {
         const expense: ExpenseRecord | undefined = await store.expenses.findById(input.planId, input.expenseId);
@@ -99,6 +130,7 @@ export function createAttachmentService(deps: {
 
     async read(attachmentId: string): Promise<AttachmentContent> {
       const attachment = await requireMeta(attachmentId);
+      await requireAccess(attachment.planId);
       let bytes: Uint8Array | null;
       try {
         bytes = await files.get(attachmentId);
@@ -110,7 +142,8 @@ export function createAttachmentService(deps: {
     },
 
     async remove(attachmentId: string): Promise<void> {
-      await requireMeta(attachmentId);
+      const meta = await requireMeta(attachmentId);
+      await requireAccess(meta.planId, 'attachment:remove');
       await store.attachments.deleteById(attachmentId);
       await files.delete(attachmentId).catch(() => undefined);
     },

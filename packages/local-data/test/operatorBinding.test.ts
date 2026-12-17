@@ -174,8 +174,17 @@ describe('本地操作者上下文与同步状态', () => {
     const version = await app.itinerary.saveVersion(plan.id, { source: 'manual', trip: minimalTrip('管理员版本') });
     expect(version.createdBy).toBe(admin!.id);
 
-    const renamed = await app.members.update(plan.id, participant!.id, { displayName: '参与改名' });
+    const renamed = await app.members.update(plan.id, participant!.id, {
+      displayName: '参与改名',
+      seq: 7,
+    });
     expect(renamed.displayName).toBe('参与改名');
+    expect(renamed.seq).toBe(7);
+
+    const leftMember = await app.members.update(plan.id, participant!.id, { status: 'left' });
+    expect(leftMember.status).toBe('left');
+    const activeAgain = await app.members.update(plan.id, participant!.id, { status: 'active' });
+    expect(activeAgain.status).toBe('active');
 
     const accountError = await captureError(() =>
       app.members.update(plan.id, owner!.id, { displayName: '不能改' }),
@@ -254,6 +263,34 @@ describe('本地操作者上下文与同步状态', () => {
     const updated = await app.plans.update(plan.id, { notes: '参与者可更新计划信息' });
     expect(updated.notes).toBe('参与者可更新计划信息');
 
+    // 绑定空间离线允许：账单新建、整修订、软删除、恢复与附件添加、读取、墓碑。
+    const expense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信', payer_id: participant.id,
+      amount: 1000, unit_basis: 'per_group', split_mode: 'equal', participants: [participant.id],
+    });
+    const changedExpense = await app.expenses.update(plan.id, expense.id, {
+      note: '参与者修改整单',
+      amount: 1200,
+    });
+    expect(changedExpense.note).toBe('参与者修改整单');
+    expect(changedExpense.revision).toBe(expense.revision + 1);
+
+    const bytes = new TextEncoder().encode('participant-receipt');
+    const attachment = await app.attachments.add({
+      planId: plan.id, expenseId: expense.id, fileName: 'receipt.png', mimeType: 'image/png', bytes,
+    });
+    expect((await app.attachments.read(attachment.id)).bytes).toEqual(bytes);
+    expect(await app.attachments.listByExpense(plan.id, expense.id)).toHaveLength(1);
+
+    await app.attachments.remove(attachment.id);
+    expect(await app.attachments.listByExpense(plan.id, expense.id)).toHaveLength(0);
+
+    await app.expenses.delete(plan.id, expense.id);
+    expect((await app.expenses.list(plan.id)).some((item) => item.id === expense.id)).toBe(false);
+    const restoredExpense = await app.expenses.restore(plan.id, expense.id);
+    expect(restoredExpense.deletedAt).toBeUndefined();
+    expect((await app.expenses.list(plan.id)).some((item) => item.id === expense.id)).toBe(true);
+
     const bundle = await app.itinerary.getBundle(plan.id);
     expect(bundle.versions).toEqual([]);
   });
@@ -265,6 +302,14 @@ describe('本地操作者上下文与同步状态', () => {
     });
     const admin = await app.members.add(plan.id, { displayName: '管理', role: 'admin' });
     await app.itinerary.saveVersion(plan.id, { source: 'manual', trip: minimalTrip('初版') });
+    const existingExpense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信', payer_id: admin.id,
+      amount: 800, unit_basis: 'per_group', split_mode: 'equal', participants: [admin.id],
+    });
+    const existingAttachment = await app.attachments.add({
+      planId: plan.id, expenseId: existingExpense.id, fileName: 'a.png', mimeType: 'image/png',
+      bytes: new TextEncoder().encode('readonly-file'),
+    });
     await setPlanLink(plan.id, admin.id, 'acct-admin');
     await setBinding('acct-admin', true);
 
@@ -276,6 +321,9 @@ describe('本地操作者上下文与同步状态', () => {
     ]);
     expect(await app.members.list(plan.id)).toHaveLength(2);
     expect((await app.itinerary.getBundle(plan.id)).versions).toHaveLength(1);
+    expect(await app.expenses.list(plan.id)).toHaveLength(1);
+    expect(await app.attachments.listByPlan(plan.id)).toHaveLength(1);
+    expect((await app.attachments.read(existingAttachment.id)).bytes.byteLength).toBeGreaterThan(0);
 
     const updateError = await captureError(() => app.plans.update(plan.id, { title: '只读不能改' }));
     expect(updateError.code).toBe('FORBIDDEN');
@@ -290,6 +338,38 @@ describe('本地操作者上下文与同步状态', () => {
     const memberError = await captureError(() => app.members.add(plan.id, { displayName: '只读成员' }));
     expect(memberError.code).toBe('FORBIDDEN');
     expect(memberError.details['action']).toBe('member:manage');
+
+    const expenseCreateError = await captureError(() =>
+      app.expenses.create(plan.id, {
+        occurred_on: '2026-05-02', category: '餐饮', payment_method: '微信', payer_id: admin.id,
+        amount: 100, unit_basis: 'per_group', split_mode: 'equal', participants: [admin.id],
+      }),
+    );
+    expect(expenseCreateError.code).toBe('FORBIDDEN');
+    expect(expenseCreateError.details['action']).toBe('expense:create');
+
+    const expenseUpdateError = await captureError(() =>
+      app.expenses.update(plan.id, existingExpense.id, { note: '只读不能改' }),
+    );
+    expect(expenseUpdateError.code).toBe('FORBIDDEN');
+    expect(expenseUpdateError.details['action']).toBe('expense:update');
+
+    const expenseDeleteError = await captureError(() => app.expenses.delete(plan.id, existingExpense.id));
+    expect(expenseDeleteError.code).toBe('FORBIDDEN');
+    expect(expenseDeleteError.details['action']).toBe('expense:delete');
+
+    const attachmentAddError = await captureError(() =>
+      app.attachments.add({
+        planId: plan.id, expenseId: existingExpense.id, fileName: 'b.png', mimeType: 'image/png',
+        bytes: new TextEncoder().encode('new-file'),
+      }),
+    );
+    expect(attachmentAddError.code).toBe('FORBIDDEN');
+    expect(attachmentAddError.details['action']).toBe('attachment:add');
+
+    const attachmentRemoveError = await captureError(() => app.attachments.remove(existingAttachment.id));
+    expect(attachmentRemoveError.code).toBe('FORBIDDEN');
+    expect(attachmentRemoveError.details['action']).toBe('attachment:remove');
   });
 
   it('绑定空间未映射的计划在列表隐藏，直接访问被拒绝', async () => {
