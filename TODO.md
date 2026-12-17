@@ -2,11 +2,10 @@
 
 本文件记录尚未完成的工作与后续设计边界。产品定位、配置与验证命令见 [README.md](README.md)，实现约束见 [AGENTS.md](AGENTS.md)。
 
-## Android 设备流程自动化与 CI
+## Android 设备验收
 
-- [ ] 建立 GitHub Actions 持续集成：根校验、PostgreSQL 集成测试、服务端/Web/移动端构建与 Android debug APK 构建。
-- [ ] 扩展 `apps/mobile/scripts/device-smoke.mjs`：增加 `--faults` 故障注入（升级失败、恢复事务中途失败、低存储写入失败），在可清数据的模拟器上隔离执行并保证清理；补充对应单测。
-- [ ] 可选：增加定时模拟器流水线运行 `device:smoke --install --write --lifecycle --faults`。
+- [ ] 在 API 37 模拟器上执行 `npm run device:smoke --workspace=@tripatlas/mobile -- --install --write --lifecycle --faults --low-storage`，确认升级失败、恢复事务回滚与低存储故障注入及其清理流程实测通过。
+- [ ] 可选：增加定时模拟器流水线运行上述设备冒烟，不阻断主 CI。
 
 ## 后续单独设计
 

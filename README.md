@@ -104,6 +104,8 @@ Android 构建环境要求：
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。最低支持 Android 8.0（API 26），通过 Android Lint `NewApi` 与代码兼容约束保持最低版本兼容，不专门准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免 debug 日志输出安全存储写入的模型 API Key 等敏感参数与返回值。
 - 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。默认只跑基础 10 项检查；同时提供 `--write` 与 `--lifecycle` 时共验证 20 项：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
+- 模拟器上可追加故障注入检查：`--faults` 仅允许在模拟器执行，验证恢复事务中途失败后数据保持原样、升级失败时显示明确提示并停止加载业务数据且原库保留、恢复原数据库后正常启动；再加 `--low-storage` 会临时填满 `/data` 验证写入失败提示与既有计划完好，并在清理后确认可以重新创建计划。脚本结束时会尽量清理填充文件与原数据库，但故障注入会修改应用数据，请只在可清数据的测试模拟器上使用。
+- `apps/mobile/scripts/run-gradle.mjs` 在 Windows 调用 `gradlew.bat`、在类 Unix 环境通过 `bash gradlew` 执行 Gradle 任务，`android:assemble` 与 `android:release` 可直接在 CI 的 Linux runner 上运行。
 
 ## 验证
 
@@ -116,6 +118,17 @@ Android 构建环境要求：
 | `npm test --workspace=@tripatlas/ui` | 共享本地与在线界面测试。 |
 | `npm test --workspace=@tripatlas/server` | 服务端接口与业务测试（SQLite 驱动；设置 `TEST_DATABASE_URL=postgres://...` 时额外执行 PostgreSQL 迁移集成测试）。 |
 | `npm test --workspace=@tripatlas/web` | Web 页面与流程测试；不需要地图凭证。 |
+| `npm test --workspace=@tripatlas/mobile` | 移动端脚本与适配器单测（含设备冒烟辅助函数，不需要连接设备）。 |
+
+### 持续集成
+
+`.github/workflows/ci.yml` 在推送到 `main`、Pull Request 以及手动触发时运行：
+
+- 根校验：Node.js 24 下执行 `npm run verify`；
+- PostgreSQL 集成测试：使用 `postgres:16-alpine` 服务并通过 `TEST_DATABASE_URL` 启用服务端 PostgreSQL 迁移集成用例；
+- 应用构建：服务端、Web（注入占位高德凭证，不使用真实密钥）与移动端 Web 资源；
+- Android Debug APK：配置 Temurin JDK 21 与 Android SDK（`platforms;android-37.0`、`build-tools;36.0.0`），执行 `android:assemble` 并上传 APK 产物；
+- 手动触发时可勾选 `release_check`：使用临时测试 keystore 执行 `android:release`，校验签名产物与发布密钥扫描后上传 APK/AAB。
 
 手工验收至少覆盖：
 

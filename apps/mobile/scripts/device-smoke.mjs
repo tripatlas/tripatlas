@@ -3,12 +3,18 @@
  *
  * 用法：连接模拟器或真机并启动应用后执行 `npm run device:smoke --workspace=@tripatlas/mobile`。
  * 可选参数：--serial <adb序列号>、--port <调试端口>、--apk <路径>（先 adb install -r）、
- * --install、--write（生成一次备份快照验证写入链路）。
+ * --install、--write（生成一次备份快照验证写入链路）、--lifecycle（前后台切换与进程重启恢复）、
+ * --faults（仅模拟器：升级失败与恢复事务失败故障注入）、--low-storage（需同时给 --faults：填满 /data 验证写入失败与恢复）。
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, resolve } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Vite 5 会把静态 import 的 node:sqlite 当作未知模块，运行时经 require 加载。
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -19,6 +25,7 @@ export function resolveApkPath(apkPath) {
 
 export const PACKAGE_NAME = 'com.tripatlas.app';
 export const MAIN_ACTIVITY = `${PACKAGE_NAME}/.MainActivity`;
+export const WORKSPACE_DB_RELATIVE = 'databases/tripatlas_workspaceSQLite.db';
 
 /** 解析命令行参数。 */
 export function parseArgs(argv) {
@@ -29,6 +36,8 @@ export function parseArgs(argv) {
     install: false,
     write: false,
     lifecycle: false,
+    faults: false,
+    lowStorage: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -38,11 +47,75 @@ export function parseArgs(argv) {
     else if (arg === '--install') options.install = true;
     else if (arg === '--write') options.write = true;
     else if (arg === '--lifecycle') options.lifecycle = true;
+    else if (arg === '--faults') options.faults = true;
+    else if (arg === '--low-storage') options.lowStorage = true;
   }
   if (!Number.isInteger(options.port) || options.port <= 0) {
     throw new Error('--port 必须是正整数');
   }
+  if (options.lowStorage && !options.faults) {
+    throw new Error('--low-storage 需要与 --faults 同时使用');
+  }
   return options;
+}
+
+/** 仅模拟器允许执行破坏性的故障注入。 */
+export function isEmulatorDevice(serial, props = {}) {
+  if (String(serial).toLowerCase().startsWith('emulator-')) return true;
+  if (String(props['ro.kernel.qemu'] ?? '') === '1' || String(props['ro.boot.qemu'] ?? '') === '1') return true;
+  return /sdk_gphone|emulator/i.test(`${props['ro.product.model'] ?? ''} ${props['ro.hardware'] ?? ''}`);
+}
+
+/** 构造一份能通过字段白名单校验、但插入时触发重复主键失败的备份 JSON。 */
+export function buildDuplicatePlanBackup(planTitle = '设备冒烟计划') {
+  const now = new Date().toISOString();
+  const plan = {
+    id: 'device-smoke-duplicate-plan',
+    title: planTitle,
+    owner_user_id: 'device-smoke-owner',
+    created_at: now,
+    updated_at: now,
+  };
+  return JSON.stringify({
+    format: 'tripatlas-local-backup',
+    formatVersion: 1,
+    exportedAt: now,
+    workspace: { id: 'local', name: '我的旅行空间', createdAt: now, mode: 'local' },
+    tables: { plans: [plan, { ...plan, title: `${planTitle}（重复主键）` }] },
+    files: {},
+  });
+}
+
+/** 把数据库置为待升级版本 0，并制造会让初始迁移建索引失败的 attachments 表。 */
+export function mutateDbForUpgradeFailure(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec('PRAGMA user_version = 0');
+    db.exec('DROP TABLE IF EXISTS attachments');
+    db.exec('CREATE TABLE attachments (id TEXT PRIMARY KEY NOT NULL, plan_id TEXT NOT NULL)');
+  } finally {
+    db.close();
+  }
+}
+
+/** 读取 SQLite 文件的 user_version。 */
+export function readUserVersion(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    const row = db.prepare('PRAGMA user_version').get();
+    return Number(row?.user_version ?? -1);
+  } finally {
+    db.close();
+  }
+}
+
+/** 从 `df -k /data` 输出读取可用空间（KB）。 */
+export function parseDfAvailableKb(output) {
+  const lines = String(output).trim().split(/\r?\n/).filter(Boolean);
+  if (lines.length === 0) return 0;
+  const row = lines[lines.length - 1].trim().split(/\s+/);
+  const available = Number(row[3]);
+  return Number.isFinite(available) && available > 0 ? available : 0;
 }
 
 function adb(serial, args, input) {
@@ -52,6 +125,31 @@ function adb(serial, args, input) {
     stdio: input === undefined ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
     ...(input === undefined ? {} : { input }),
   }).trim();
+}
+
+function adbRaw(serial, args, input) {
+  const fullArgs = serial ? ['-s', serial, ...args] : args;
+  return execFileSync('adb', fullArgs, {
+    stdio: input === undefined ? ['ignore', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
+    maxBuffer: 128 * 1024 * 1024,
+    ...(input === undefined ? {} : { input }),
+  });
+}
+
+function readDeviceFile(serial, relativePath) {
+  return adbRaw(serial, ['exec-out', 'run-as', PACKAGE_NAME, 'cat', relativePath]);
+}
+
+function writeDeviceFile(serial, relativePath, bytes) {
+  adbRaw(serial, ['shell', `run-as ${PACKAGE_NAME} sh -c 'cat > ${relativePath}'`], bytes);
+}
+
+function removeDeviceFile(serial, relativePath) {
+  try {
+    adb(serial, ['shell', 'run-as', PACKAGE_NAME, 'rm', '-f', relativePath]);
+  } catch {
+    // 文件不存在或已清理时忽略
+  }
 }
 
 function sleep(ms) {
@@ -140,11 +238,8 @@ function clipboardMatches(serial, length) {
   return state.includes('Primary Clip Package: com.tripatlas.app') && state.includes(`T(${length})`);
 }
 
-/** 确保计划列表中存在至少一个计划，返回其标题。 */
-async function ensureLifecyclePlan(evaluate) {
-  const titles = await evaluate(`[...document.querySelectorAll('.ta-plan-title')].map((el) => (el.textContent || '').trim()).filter(Boolean)`);
-  if (Array.isArray(titles) && titles.length > 0) return String(titles[0]);
-  const title = `设备冒烟计划 ${new Date().toISOString().slice(0, 10)}`;
+/** 通过新建计划表单创建指定标题的计划。 */
+async function createPlanWithTitle(evaluate, title) {
   await clickButton(evaluate, '新建计划');
   const ready = await waitForText(evaluate, '新建计划');
   if (!ready) throw new Error('新建计划表单未打开');
@@ -162,6 +257,43 @@ async function ensureLifecyclePlan(evaluate) {
   await clickButton(evaluate, '计划');
   await waitForText(evaluate, '我的旅行计划');
   return title;
+}
+
+/** 确保计划列表中存在至少一个计划，返回其标题。 */
+async function ensureLifecyclePlan(evaluate) {
+  const titles = await evaluate(`[...document.querySelectorAll('.ta-plan-title')].map((el) => (el.textContent || '').trim()).filter(Boolean)`);
+  if (Array.isArray(titles) && titles.length > 0) return String(titles[0]);
+  const title = `设备冒烟计划 ${new Date().toISOString().slice(0, 10)}`;
+  return createPlanWithTitle(evaluate, title);
+}
+
+/** 轮询页面上的错误提示元素，直到匹配期望文本。 */
+async function waitForAlert(evaluate, pattern, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = '';
+  while (Date.now() < deadline) {
+    last = String((await evaluate(`document.querySelector('[role=alert]')?.textContent ?? ''`)) ?? '');
+    if (last && pattern.test(last)) return last;
+    await sleep(400);
+  }
+  throw new Error(`等待错误提示超时：${last || '未出现 [role=alert] 文案'}`);
+}
+
+/** 冷启动应用、建立 CDP 连接并返回进程号与连接。 */
+async function launchAndConnect(serial, port) {
+  adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
+  await sleep(800);
+  adb(serial, ['shell', 'am', 'start', '-n', MAIN_ACTIVITY]);
+  await sleep(4000);
+  const pid = adb(serial, ['shell', 'pidof', PACKAGE_NAME]);
+  if (!/^\d+$/.test(pid)) throw new Error(`应用进程未启动：${pid}`);
+  try {
+    adb(serial, ['forward', '--remove', `tcp:${port}`]);
+  } catch {
+    // 端口尚未转发时忽略
+  }
+  adb(serial, ['forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`]);
+  return { pid, cdp: await connectCdp(port) };
 }
 
 async function forceStop(serial) {
@@ -183,6 +315,167 @@ async function restartAndConnect(serial, port, oldPid) {
   }
   adb(serial, ['forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${newPid}`]);
   return { pid: newPid, cdp: await connectCdp(port) };
+}
+
+async function runLowStorageFault(serial, port, check, planTitle) {
+  const fillRel = 'files/storage-fill.bin';
+  const app = await launchAndConnect(serial, port);
+  try {
+    await waitForText(app.cdp.evaluate, 'TriAtlas');
+    check('切到计划 Tab（低存储前）', await clickButton(app.cdp.evaluate, '计划'));
+    await waitForText(app.cdp.evaluate, '我的旅行计划');
+
+    const availableKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
+    check('读取 /data 可用空间', availableKb > 0, `${availableKb} KB`);
+    const fillKb = Math.max(0, availableKb - 16);
+    try {
+      adb(serial, ['shell', `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1024 count=${fillKb}`]);
+    } catch {
+      // 写满文件系统时 dd 以非零状态退出，属于预期
+    }
+    adb(serial, ['shell', 'sync']);
+
+    check('打开新建计划表单（低存储）', await clickButton(app.cdp.evaluate, '新建计划'));
+    await waitForText(app.cdp.evaluate, '新建计划');
+    const title = `低存储失败计划 ${Date.now()}`;
+    const filled = await app.cdp.evaluate(`(() => {
+      const input = document.querySelector('input[placeholder^="例如：成都"]');
+      if (!input) return false;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, ${JSON.stringify(title)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    check('填写低存储测试计划标题', filled);
+    check('点击创建计划（低存储）', await clickButton(app.cdp.evaluate, '创建计划'));
+    const alertText = await waitForAlert(
+      app.cdp.evaluate,
+      /database or disk is full|code 13|SQLITE_FULL/i,
+      10000,
+    );
+    check('低存储写入失败并提示磁盘已满', true, alertText.slice(0, 90));
+  } finally {
+    try {
+      removeDeviceFile(serial, fillRel);
+      adb(serial, ['shell', 'sync']);
+    } catch {
+      // 清理尽力而为
+    }
+    app.cdp.close();
+  }
+
+  const recovered = await launchAndConnect(serial, port);
+  try {
+    await waitForText(recovered.cdp.evaluate, 'TriAtlas');
+    await clickButton(recovered.cdp.evaluate, '计划');
+    const listText = await waitForText(recovered.cdp.evaluate, '我的旅行计划');
+    check('低存储故障后既有计划保持完好', listText.includes(planTitle), planTitle);
+    const newTitle = `低存储恢复计划 ${Date.now()}`;
+    await createPlanWithTitle(recovered.cdp.evaluate, newTitle);
+    check('释放空间后可以重新创建计划', true, newTitle);
+  } finally {
+    recovered.cdp.close();
+  }
+}
+
+async function runFaultChecks(options, check, existingTitle) {
+  const { serial, port } = options;
+  const props = {
+    'ro.kernel.qemu': adb(serial, ['shell', 'getprop', 'ro.kernel.qemu']),
+    'ro.boot.qemu': adb(serial, ['shell', 'getprop', 'ro.boot.qemu']),
+    'ro.product.model': adb(serial, ['shell', 'getprop', 'ro.product.model']),
+    'ro.hardware': adb(serial, ['shell', 'getprop', 'ro.hardware']),
+  };
+  check('故障注入仅允许在模拟器执行', isEmulatorDevice(serial, props), serial || '未指定序列号');
+
+  let planTitle = existingTitle;
+  const app = await launchAndConnect(serial, port);
+  try {
+    await waitForText(app.cdp.evaluate, 'TriAtlas');
+    planTitle = await ensureLifecyclePlan(app.cdp.evaluate);
+    check('故障注入验证计划已就绪', planTitle.length > 0, planTitle);
+
+    check('切到设置 Tab（恢复故障）', await clickButton(app.cdp.evaluate, '设置'));
+    await waitForText(app.cdp.evaluate, '备份与恢复');
+    const badBackup = buildDuplicatePlanBackup(planTitle);
+    const filled = await app.cdp.evaluate(`(() => {
+      const el = document.querySelector('textarea[aria-label="恢复备份内容"]');
+      if (!el) return false;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(el, ${JSON.stringify(badBackup)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    check('填入含重复主键的备份 JSON', filled);
+    const checked = await app.cdp.evaluate(`(() => {
+      const box = document.querySelector('label.ta-check input[type="checkbox"]');
+      if (!box) return false;
+      if (!box.checked) box.click();
+      return box.checked;
+    })()`);
+    check('勾选恢复确认', checked);
+    check('点击从备份恢复', await clickButton(app.cdp.evaluate, '从备份恢复'));
+    const alertText = await waitForAlert(
+      app.cdp.evaluate,
+      /UNIQUE|constraint|主键|重复|约束/i,
+      10000,
+    );
+    check('恢复事务失败并提示错误', true, alertText.slice(0, 90));
+    check('切回计划 Tab（恢复失败后）', await clickButton(app.cdp.evaluate, '计划'));
+    await waitForText(app.cdp.evaluate, '我的旅行计划');
+    const afterRestore = await waitForText(app.cdp.evaluate, planTitle);
+    check('恢复失败回滚后既有计划保持不变', afterRestore.includes(planTitle), planTitle);
+  } finally {
+    app.cdp.close();
+  }
+
+  const tempDir = mkdtempSync(join(tmpdir(), 'tripatlas-upgrade-fault-'));
+  let originalDb;
+  try {
+    adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
+    await sleep(800);
+    originalDb = readDeviceFile(serial, WORKSPACE_DB_RELATIVE);
+    check('读取设备工作空间数据库', originalDb.length > 0, `${originalDb.length} 字节`);
+    const copyPath = join(tempDir, 'workspace.db');
+    writeFileSync(copyPath, originalDb);
+    mutateDbForUpgradeFailure(copyPath);
+    removeDeviceFile(serial, `${WORKSPACE_DB_RELATIVE}-wal`);
+    removeDeviceFile(serial, `${WORKSPACE_DB_RELATIVE}-shm`);
+    writeDeviceFile(serial, WORKSPACE_DB_RELATIVE, readFileSync(copyPath));
+
+    const broken = await launchAndConnect(serial, port);
+    try {
+      const errorText = await waitForText(broken.cdp.evaluate, '本地数据库升级失败', 15000);
+      check('升级失败时显示明确提示', errorText.includes('本地数据库升级失败'));
+      check('升级失败时停止加载业务数据', !errorText.includes(planTitle), `不应包含计划 ${planTitle}`);
+    } finally {
+      broken.cdp.close();
+    }
+
+    adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
+    await sleep(800);
+    const failedPath = join(tempDir, 'after-failure.db');
+    writeFileSync(failedPath, readDeviceFile(serial, WORKSPACE_DB_RELATIVE));
+    const version = readUserVersion(failedPath);
+    check('升级失败后原数据库文件保留且版本未推进', version === 0, `user_version=${version}`);
+  } finally {
+    if (originalDb) {
+      removeDeviceFile(serial, `${WORKSPACE_DB_RELATIVE}-wal`);
+      removeDeviceFile(serial, `${WORKSPACE_DB_RELATIVE}-shm`);
+      writeDeviceFile(serial, WORKSPACE_DB_RELATIVE, originalDb);
+    }
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  const recovered = await launchAndConnect(serial, port);
+  try {
+    const recoveredText = await waitForText(recovered.cdp.evaluate, planTitle, 20000);
+    check('恢复原数据库后应用正常启动且数据完整', recoveredText.includes(planTitle), planTitle);
+  } finally {
+    recovered.cdp.close();
+  }
+
+  if (options.lowStorage) await runLowStorageFault(serial, port, check, planTitle);
 }
 
 export async function runDeviceSmoke(options) {
@@ -210,6 +503,7 @@ export async function runDeviceSmoke(options) {
 
   adb(serial, ['forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`]);
   const cdp = await connectCdp(port);
+  let lifecycleTitle = '';
   try {
     const body = await waitForText(cdp.evaluate, 'TriAtlas');
     check('首页为本地离线模式', body.includes('本地离线模式') && body.includes('数据仅保存在本机 SQLite'));
@@ -228,7 +522,7 @@ export async function runDeviceSmoke(options) {
     await cdp.evaluate(`window.Capacitor.Plugins.TriAtlasPlatform.copyText({ text: ${JSON.stringify(clipboardToken)} }).then(() => true)`);
     check('原生剪贴板插件写入系统剪贴板', clipboardMatches(serial, clipboardToken.length), `期望长度 ${clipboardToken.length}`);
 
-    const lifecycleTitle = options.lifecycle ? await ensureLifecyclePlan(cdp.evaluate) : '';
+    lifecycleTitle = options.lifecycle ? await ensureLifecyclePlan(cdp.evaluate) : '';
     if (options.lifecycle) {
       await clickButton(cdp.evaluate, '计划');
       await waitForText(cdp.evaluate, '我的旅行计划');
@@ -288,11 +582,11 @@ export async function runDeviceSmoke(options) {
       } finally {
         restarted.cdp.close();
       }
-      return checks;
     }
   } finally {
     cdp.close();
   }
+  if (options.faults) await runFaultChecks(options, check, lifecycleTitle);
   return checks;
 }
 
