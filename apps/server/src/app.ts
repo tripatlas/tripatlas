@@ -295,7 +295,13 @@ export function createApp(context: AppContext): Express {
   // 已绑定计划的同步命令层（Web 写入路径；由 boundPlanGuard 白名单放行）
   app.use(
     '/api/plans',
-    createSyncCommandRouter({ db, logger, members: context.members, rbac: rbacDeps }),
+    createSyncCommandRouter({
+      db,
+      config: context.config,
+      logger,
+      members: context.members,
+      rbac: rbacDeps,
+    }),
   );
 
   // 分享链接管理

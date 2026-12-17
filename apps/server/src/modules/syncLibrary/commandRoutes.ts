@@ -40,7 +40,9 @@ import {
   type PlanProjection,
 } from '@tripatlas/sync';
 
+import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
+import { purgeBoundPlan } from './purgeService.js';
 import { runCore } from '../../lib/coreErrors.js';
 import { sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
@@ -56,10 +58,18 @@ import { SyncLibraryRepository } from './repository.js';
 /** 路由依赖。 */
 export interface SyncCommandRouteDeps {
   db: Database;
+  config: Config;
   logger: Logger;
   members: MemberRepository;
   rbac: RbacDeps;
 }
+
+const purgePayloadSchema = z
+  .object({
+    confirm: z.literal(true),
+    confirm_plan_id: z.string().min(1).max(120),
+  })
+  .strict();
 
 const COMMANDS = [
   'plan.update',
@@ -612,6 +622,32 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
         (ctx) => buildConflictResolve(ctx, { conflict_id: conflictId, ...parsed }),
         { skip: true },
         idempotencyKey,
+      );
+      res.status(200).json(result);
+    },
+  );
+
+  router.post(
+    '/:planId/sync-commands/purge',
+    auth,
+    async (req: Request, res: Response) => {
+      const planId = String(req.params['planId']);
+      const body = parsePayload(purgePayloadSchema, req.body);
+      if (body.confirm_plan_id !== planId) {
+        throw AppError.validation({ confirm_plan_id: ['必须与计划 ID 一致'] });
+      }
+      const result = await purgeBoundPlan(
+        { db: deps.db, config: deps.config, logger: deps.logger },
+        {
+          planId,
+          actor: {
+            userId: req.user!.id,
+            platformRole: req.user!.platform_role ?? 'user',
+            ip: req.ip ?? 'unknown',
+            userAgent: req.header('user-agent'),
+            requestId: req.requestId,
+          },
+        },
       );
       res.status(200).json(result);
     },
