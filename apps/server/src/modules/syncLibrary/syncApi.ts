@@ -44,6 +44,7 @@ import type { SessionRepository } from '../auth/repository.js';
 import type { UserRepository } from '../auth/repository.js';
 import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
 import { materializeServerPlanProjection } from './projectionMaterializer.js';
+import { assertProjectedEntityLimits } from './entityLimits.js';
 import { SyncLibraryRepository, type LibraryRow } from './repository.js';
 import {
   bindingStagingDir,
@@ -937,6 +938,9 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         await repo.bumpQuotaUsage(library.id, Buffer.byteLength(JSON.stringify(op), 'utf8'), now);
       }
       const boundPlanIds = Object.keys(state.plans).sort();
+          for (const planId of boundPlanIds) {
+            assertProjectedEntityLimits(projectPlan(state, planId), config);
+          }
       for (const planId of boundPlanIds) {
         await projectAndMaterialize(tx, library, state, planId, actor.userId, now);
         const binding = await repo.findBindingByPlan(planId);
@@ -1196,6 +1200,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
             }
             return rejected;
           }
+          assertProjectedEntityLimits(projectionBefore, config);
           const seqInfo = await repo.allocateLibrarySeq(library.id, now);
           const payloadJson = JSON.stringify(rawOp);
           await repo.insertOp({

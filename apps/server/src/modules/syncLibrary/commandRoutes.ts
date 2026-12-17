@@ -43,6 +43,7 @@ import {
 import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
 import { purgeBoundPlan } from './purgeService.js';
+import { assertEntityCapacity } from './entityLimits.js';
 import { runCore } from '../../lib/coreErrors.js';
 import { sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
@@ -704,7 +705,10 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
             req,
             planId,
             command,
-            (ctx) => buildMemberAdd(ctx, parsed),
+            (ctx) => {
+                assertEntityCapacity(ctx.projection, deps.config, 'member');
+                return buildMemberAdd(ctx, parsed);
+              },
             baseline,
             idempotencyKey,
           );
@@ -743,7 +747,10 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
             req,
             planId,
             command,
-            (ctx) => buildVersionCreate(ctx, parsed),
+            (ctx) => {
+                assertEntityCapacity(ctx.projection, deps.config, 'version');
+                return buildVersionCreate(ctx, parsed);
+              },
             baseline,
             idempotencyKey,
           );
@@ -756,7 +763,10 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
             req,
             planId,
             command,
-            (ctx) => buildVersionSetPhases(ctx, parsed),
+            (ctx) => {
+                assertEntityCapacity(ctx.projection, deps.config, 'version');
+                return buildVersionSetPhases(ctx, parsed);
+              },
             baseline,
             idempotencyKey,
           );
@@ -787,6 +797,7 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
             planId,
             command,
             (ctx) => {
+              assertEntityCapacity(ctx.projection, deps.config, 'expense');
               const expenseId = newId('exp');
               const revision = buildExpenseRevision(ctx, null, parsed);
               return {

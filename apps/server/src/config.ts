@@ -119,6 +119,12 @@ export interface Config {
   sharePasswordMaxErrors: number;
   /** 每个账号允许同时持有的有效设备凭证数量上限。 */
   syncMaxDevicesPerAccount: number;
+  /** 单个同步计划允许的活跃成员数量上限。 */
+  syncMaxMembersPerPlan: number;
+  /** 单个同步计划允许的未删除行程版本数量上限。 */
+  syncMaxVersionsPerPlan: number;
+  /** 单个同步计划允许的未删除账单数量上限。 */
+  syncMaxExpensesPerPlan: number;
   /** 单条同步操作 JSON 字节上限。 */
   syncPushMaxOpBytes: number;
   /** 同步推送请求体上限（字节，独立于通用 JSON 限制）。 */
@@ -430,6 +436,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sharePasswordLockMs: readInt(env, 'SHARE_PASSWORD_LOCK_MS', 30 * 60 * 1000),
     sharePasswordMaxErrors: readInt(env, 'SHARE_PASSWORD_MAX_ERRORS', 3),
     syncMaxDevicesPerAccount: readInt(env, 'SYNC_MAX_DEVICES_PER_ACCOUNT', 10),
+    syncMaxMembersPerPlan: readInt(env, 'SYNC_MAX_MEMBERS_PER_PLAN', 100),
+    syncMaxVersionsPerPlan: readInt(env, 'SYNC_MAX_VERSIONS_PER_PLAN', 200),
+    syncMaxExpensesPerPlan: readInt(env, 'SYNC_MAX_EXPENSES_PER_PLAN', 5000),
     syncPushMaxOpBytes: readInt(env, 'SYNC_PUSH_MAX_OP_BYTES', 256 * 1024),
     syncPushBodyLimit: readInt(env, 'SYNC_PUSH_BODY_LIMIT', 4 * 1024 * 1024),
     syncJsonDepth: readInt(env, 'SYNC_JSON_DEPTH', 32),
