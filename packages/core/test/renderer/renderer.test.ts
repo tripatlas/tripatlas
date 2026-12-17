@@ -87,29 +87,27 @@ describe('G · 三个 Tab 与骨架结构', () => {
     expect(html).toContain('data-panel="stay"');
   });
 
-  it('费用 / 预算与总览 Tab 隐藏地图并让左栏占满整行', () => {
+  it('费用 / 总览与提醒 Tab 仍保留右侧地图（桌面端地图常驻）', () => {
     const css = /<style id="trip-css">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
-    expect(css).toContain('#app:has(#tab-cost:checked) #map{display:none}');
-    expect(css).toContain('#app:has(#tab-stay:checked) #map{display:none}');
-    expect(css).toContain('#app:has(#tab-cost:checked) #side{width:100%;border-right:0}');
-    expect(css).toContain('#app:has(#tab-stay:checked) #side{width:100%;border-right:0}');
+    expect(css).not.toContain('#app:has(#tab-cost:checked) #map');
+    expect(css).not.toContain('#app:has(#tab-stay:checked) #map');
+    expect(css).not.toContain('#app:has(#tab-cost:checked) #side');
+    expect(css).not.toContain('#app:has(#tab-stay:checked) #side');
   });
 
-  it('窄屏行程 Tab 默认收起地图，点「地图」开关后在顶部展开；头部不吸顶、筛选 chip 单行横滑', () => {
-    expect(html).toContain('id="maptoggle"');
-    expect(html).toContain('class="maptoggle" for="maptoggle" data-sk="maptoggle"');
+  it('窄屏行程 Tab 地图作为顶部卡片常驻；头部吸顶、筛选 chip 单行横滑', () => {
+    expect(html).not.toContain('id="maptoggle"');
+    expect(html).not.toContain('data-sk="maptoggle"');
     const css = /<style id="trip-css">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
     const mobile = css.slice(css.indexOf('@media (max-width:768px)'));
-    expect(mobile).toMatch(/#map\{display:none;order:-1/);
-    expect(mobile).toContain('#app:has(#tab-trip:checked):has(#maptoggle:checked) #map{display:block}');
-    expect(mobile).toContain('.maptoggle{display:inline-flex}');
-    expect(mobile).toMatch(/\.sidehead,#app\[data-layout="embedded"\] \.sidehead\{position:static/);
+    expect(mobile).toMatch(/#map\{order:-1;flex:none/);
+    expect(mobile).not.toMatch(/#map\{display:none/);
+    expect(mobile).not.toMatch(/\.sidehead,#app\[data-layout="embedded"\] \.sidehead\{position:static/);
     expect(mobile).toContain('.chips{flex-wrap:nowrap;overflow-x:auto');
   });
 
-  it('不包含行程 Tab 时不输出地图开关', () => {
-    const htmlOnlyCost = renderTripHtml(trip, { tabs: ['trip'] });
-    expect(htmlOnlyCost).toContain('data-sk="maptoggle"');
+  it('任意 Tab 组合都不输出地图开关', () => {
+    expect(renderTripHtml(trip, { tabs: ['trip'] })).not.toContain('data-sk="maptoggle"');
     const css = /<style id="trip-css">([\s\S]*?)<\/style>/.exec(renderTripHtml(trip, { tabs: ['cost', 'stay'] }))?.[1] ?? '';
     expect(css).not.toContain('#tab-trip:checked');
     expect(renderTripHtml(trip, { tabs: ['cost', 'stay'] })).not.toContain('data-sk="maptoggle"');

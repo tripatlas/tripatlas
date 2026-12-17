@@ -53,9 +53,11 @@ describe('编辑权限（itinerary:write）', () => {
     fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
 
-    // 一个注入节点都没有。
+    // 只读用户没有任何编辑入口，但保留操作条里的「地图」全屏入口。
     expect(screen.queryAllByTestId(ADD_PLACE_TESTID)).toHaveLength(0);
-    expect(screen.queryByTestId('itinerary-edit-bar')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-bar')).not.toBeNull();
+    expect(screen.queryByTestId('itinerary-map-toggle')).not.toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-undo')).toBeNull();
 
     // 地点 chip 不能拖。

@@ -1,0 +1,177 @@
+/**
+ * 窄屏全屏地图浮层：跳转目录、选中同步、收起与退出；只读用户也保留地图入口。
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import { TripSurface } from '../src/components/TripSurface';
+import { buildReferenceTrip } from '../src/data/referenceTrip';
+import type { MapPayload } from '@tripatlas/core/renderer';
+
+const captured = vi.hoisted(() => ({
+  spotKey: '',
+  segmentKeys: [] as string[],
+  placeCardTitle: '',
+}));
+
+vi.mock('../../../packages/ui/src/online/components/MapView', () => ({
+  MapView: (props: {
+    spotKey?: string;
+    segmentKeys?: string[];
+    placeCard?: { title?: string };
+    payload: MapPayload | null;
+  }) => {
+    captured.spotKey = props.spotKey ?? '';
+    captured.segmentKeys = props.segmentKeys ?? [];
+    captured.placeCardTitle = props.placeCard?.title ?? '';
+    return <div data-testid="mock-map" />;
+  },
+}));
+
+vi.mock('../src/services/http/onlineApi', () => ({
+  listExpenses: vi.fn(async () => []),
+  listExpensesAll: vi.fn(async () => []),
+  listDrafts: vi.fn(async () => []),
+  computeShares: vi.fn(() => []),
+  createExpense: vi.fn(async () => undefined),
+  sharesToRecord: vi.fn(() => ({})),
+  listVersions: vi.fn(async () => []),
+  listMembers: vi.fn(async () => []),
+  saveItineraryVersion: vi.fn(async () => undefined),
+  restoreItineraryVersion: vi.fn(async () => undefined),
+}));
+
+const { ItineraryTab } = await import('../src/pages/ItineraryTab');
+const { buildEditTrip, makePermissions, makePlan, makeShell, makeVersion } =
+  await import('./support/editHarness');
+
+/** 受控挂载地图浮层（配合关闭回调）。 */
+function renderOverlay(onClose: () => void): ReturnType<typeof render> {
+  const trip = buildReferenceTrip();
+  return render(
+    <TripSurface data={trip} mapOpen onMapClose={onClose} />,
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('全屏地图浮层', () => {
+  it('按天展示带标签的交通段与景点名称，点条目后地图聚焦', async () => {
+    const trip = buildReferenceTrip();
+    const onClose = vi.fn();
+    render(<TripSurface data={trip} mapOpen onMapClose={onClose} />);
+
+    const overlay = await screen.findByTestId('trip-map-overlay');
+    expect(overlay.getAttribute('role')).toBe('dialog');
+    const sheet = screen.getByTestId('trip-map-sheet');
+    expect(sheet.textContent).toContain('行程跳转');
+
+    const items = screen.getAllByTestId('map-directory-item');
+    expect(items.length).toBeGreaterThan(0);
+
+    const segment = items.find((item) => item.getAttribute('data-entry-kind') === 'segment');
+    expect(segment).toBeDefined();
+    expect(segment!.querySelector('.ta-map-sheet__tag')?.textContent).not.toBe('');
+    expect(segment!.querySelector('.ta-map-sheet__tag')?.textContent).not.toBe('undefined');
+    expect(segment!.textContent).toContain('→');
+
+    const spot = items.find((item) => item.getAttribute('data-entry-kind') === 'spot');
+    expect(spot).toBeDefined();
+
+    fireEvent.click(segment!);
+    expect(captured.spotKey).toBe('');
+    expect(captured.segmentKeys.length).toBe(2);
+    expect(segment!.getAttribute('data-active')).toBe('true');
+    expect(
+      screen.getAllByTestId('map-directory-item').filter((item) => item.getAttribute('data-active') === 'true'),
+    ).toHaveLength(1);
+
+    fireEvent.click(spot!);
+    expect(captured.spotKey).not.toBe('');
+    expect(captured.segmentKeys).toEqual([]);
+    expect(spot!.getAttribute('data-active')).toBe('true');
+    expect(captured.placeCardTitle).not.toBe('');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('悬浮面板可收起并恢复，不关闭地图浮层', async () => {
+    const onClose = vi.fn();
+    renderOverlay(onClose);
+
+    const body = await screen.findByTestId('trip-map-directory');
+    expect(body.hasAttribute('hidden')).toBe(false);
+    const toggle = screen.getByTestId('trip-map-sheet-toggle');
+    fireEvent.click(toggle);
+    expect(body.hasAttribute('hidden')).toBe(true);
+    fireEvent.click(toggle);
+    expect(body.hasAttribute('hidden')).toBe(false);
+    expect(screen.getByTestId('trip-map-overlay').getAttribute('data-collapsed')).toBe('false');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('关闭按钮与 Esc 通过历史返回退出浮层', async () => {
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    const onClose = vi.fn();
+    renderOverlay(onClose);
+
+    await screen.findByTestId('trip-map-overlay');
+    fireEvent.click(screen.getByTestId('trip-map-close'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(window.history.state?.__taMapOverlay).toBe(true);
+  });
+
+  it('没有坐标的条目置灰不可点击', async () => {
+    const trip = buildReferenceTrip();
+    trip.places = trip.places.map((place) => ({ ...place, lat: undefined, lng: undefined }));
+    render(<TripSurface data={trip} mapOpen />);
+    const items = await screen.findAllByTestId('map-directory-item');
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((item) => (item as HTMLButtonElement).disabled)).toBe(true);
+  });
+});
+
+describe('行程操作条地图入口', () => {
+  function renderTab(allowed: boolean) {
+    const shell = makeShell(makeVersion(buildEditTrip()));
+    return render(
+      <ItineraryTab
+        planId="plan_map"
+        plan={makePlan()}
+        permissions={makePermissions(allowed, allowed ? 'owner' : 'participant')}
+        shell={shell}
+      />,
+    );
+  }
+
+  it('有编辑权限时地图按钮在编辑行程左侧；点开进入全屏地图', async () => {
+    const { container } = renderTab(true);
+    const bar = container.querySelector('[data-testid="itinerary-edit-bar"]');
+    expect(bar).not.toBeNull();
+    const buttons = [...bar!.querySelectorAll('button')];
+    const mapIndex = buttons.findIndex(
+      (button) => button.getAttribute('data-testid') === 'itinerary-map-toggle',
+    );
+    const editIndex = buttons.findIndex(
+      (button) => button.getAttribute('data-testid') === 'itinerary-edit-toggle',
+    );
+    expect(mapIndex).toBeGreaterThanOrEqual(0);
+    expect(editIndex).toBeGreaterThan(mapIndex);
+
+    fireEvent.click(screen.getByTestId('itinerary-map-toggle'));
+    expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
+    // 浮层打开时页内地图实例不挂载，避免双实例。
+    expect(screen.queryAllByTestId('mock-map')).toHaveLength(1);
+  });
+
+  it('只读用户操作条只有地图按钮，没有任何编辑控件', () => {
+    const { container } = renderTab(false);
+    expect(container.querySelector('[data-testid="itinerary-map-toggle"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
+    expect(container.querySelector('[data-testid="itinerary-edit-undo"]')).toBeNull();
+  });
+});

@@ -2386,6 +2386,228 @@ article.daycard > .ta-rec__panel {
   }
 }
 
+/* ══════════ 行程全屏地图浮层（窄屏「地图」入口） ══════════ */
+/* 桌面端页内地图常驻，操作条不出现地图按钮；只读且无编辑按钮时整行不占位。 */
+.ta-editbar [data-testid='itinerary-map-toggle'] {
+  display: none;
+}
+
+@media (min-width: 769px) {
+  .trip-render-host #app #trip-actions:not(:has([data-testid='itinerary-edit-toggle'])) {
+    display: none;
+  }
+}
+
+.ta-map-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.ta-map-overlay__stage {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 50%;
+  transition: bottom 0.18s ease;
+}
+
+.ta-map-overlay.is-collapsed .ta-map-overlay__stage {
+  bottom: calc(46px + env(safe-area-inset-bottom));
+}
+
+.ta-map-overlay__stage .ta-mapview {
+  height: 100%;
+}
+
+.ta-map-overlay__close {
+  position: absolute;
+  top: calc(10px + env(safe-area-inset-top));
+  right: 12px;
+  z-index: 4;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.ta-map-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  height: 50%;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.16);
+  padding-bottom: env(safe-area-inset-bottom);
+  transition: height 0.18s ease;
+}
+
+.ta-map-sheet.is-collapsed {
+  height: calc(46px + env(safe-area-inset-bottom));
+}
+
+.ta-map-sheet__handle {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 14px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ta-map-sheet__grip {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  transform: translateX(-50%);
+}
+
+.ta-map-sheet__title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ta-map-sheet__count {
+  font-size: 11.5px;
+  color: var(--sub);
+}
+
+.ta-map-sheet__toggle {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.ta-map-sheet__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ta-map-sheet__body[hidden] {
+  display: none;
+}
+
+.ta-map-sheet__day {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ta-map-sheet__daytitle {
+  padding: 2px 2px 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--sub);
+}
+
+.ta-map-sheet__empty {
+  margin: 18px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-map-sheet__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ta-map-sheet__item.is-active {
+  border-color: var(--accent);
+  background: var(--card);
+  color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
+.ta-map-sheet__item:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.ta-map-sheet__tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.ta-map-sheet__label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+  .ta-editbar [data-testid='itinerary-map-toggle'] {
+    display: inline-flex;
+  }
+
+  /* 在线行程页窄屏由全屏地图承接，页内不再显示地图卡片（导出 HTML 与分享页无此按钮，不受影响）。 */
+  .trip-render-host #app:has([data-testid='itinerary-map-toggle']) #map {
+    display: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

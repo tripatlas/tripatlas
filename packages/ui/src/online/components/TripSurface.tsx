@@ -18,7 +18,7 @@
  * 不会互相覆盖内容，点筛选也不会串台。
  */
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   annotateEditableAnchors,
@@ -39,6 +39,7 @@ import {
   setTripRuntimeActuals,
 } from '../lib/tripRender';
 import { MapView } from './MapView';
+import { TripMapOverlay } from './TripMapOverlay';
 
 /** 渲染器筛选态（宿主侧镜像；值来自渲染器自己，宿主不另存一份）。 */
 export interface TripRenderState {
@@ -106,6 +107,13 @@ export interface TripSurfaceProps {
   onStateChange?: (state: TripRenderState) => void;
   /** 点中某个行程节点（「记一笔」叠加层据此定位）。 */
   onNodeSelect?: (detail: TripNodeDetail) => void;
+  /**
+   * 全屏地图浮层是否打开（受控）。
+   * 地图筛选 / 聚焦 / 看板状态仍由本组件统一持有，浮层与页内地图共用一份。
+   */
+  mapOpen?: boolean;
+  /** 请求关闭全屏地图浮层（返回键 / Esc / 关闭按钮）。 */
+  onMapClose?: () => void;
 }
 
 /** 渲染器 `trip:filter` 事件的 detail（字段都可能缺省）。 */
@@ -174,6 +182,8 @@ export function TripSurface({
   initialState = null,
   onStateChange,
   onNodeSelect,
+  mapOpen = false,
+  onMapClose,
 }: TripSurfaceProps): JSX.Element {
   const internalRef = useRef<HTMLDivElement | null>(null);
   const targetRef = hostRef ?? internalRef;
@@ -407,6 +417,21 @@ export function TripSurface({
     };
   }, [payload, data, targetRef, artifacts.fragment]);
 
+  /** 点浮层跳转目录的景点条目：单点聚焦并清掉路段聚焦。 */
+  const handleSelectPlace = useCallback((key: string): void => {
+    setSegmentKeys([]);
+    setSpotKey(key);
+  }, []);
+  /** 点交通段条目：聚焦两端并清掉单点看板。 */
+  const handleSelectSegment = useCallback((fromKey: string, toKey: string): void => {
+    setSpotKey('');
+    setSegmentKeys([fromKey, toKey]);
+  }, []);
+  const handleClearSpot = useCallback((): void => setSpotKey(''), []);
+
+  const filteredFocusKeys = hasTripFilter(filterDetail) ? filterKeys : focusKeys;
+  const filteredEmpty = hasTripFilter(filterDetail) && filterKeys.length === 0;
+
   return (
     <>
       {/*
@@ -420,23 +445,40 @@ export function TripSurface({
         data-testid="trip-render-host"
         style={height ? { height } : undefined}
       />
-      {mapElement
+      {mapElement && !mapOpen
         ? createPortal(
             <MapView
               payload={payload}
-              focusKeys={hasTripFilter(filterDetail) ? filterKeys : focusKeys}
-              empty={hasTripFilter(filterDetail) && filterKeys.length === 0}
+              focusKeys={filteredFocusKeys}
+              empty={filteredEmpty}
               filter={filterDetail}
               spotKey={spotKey}
               segmentKeys={segmentKeys}
               placeCard={spotKey ? buildPlaceCard(data, spotKey) : undefined}
-              onClearSpot={() => setSpotKey('')}
-              onSelectPlace={setSpotKey}
+              onClearSpot={handleClearSpot}
+              onSelectPlace={handleSelectPlace}
               enableMap={enableMap}
             />,
             mapElement,
           )
         : null}
+      {mapOpen && payload ? (
+        <TripMapOverlay
+          data={data}
+          payload={payload}
+          filter={filterDetail}
+          focusKeys={filteredFocusKeys}
+          empty={filteredEmpty}
+          spotKey={spotKey}
+          segmentKeys={segmentKeys}
+          placeCard={spotKey ? buildPlaceCard(data, spotKey) : undefined}
+          enableMap={enableMap}
+          onClose={() => onMapClose?.()}
+          onSelectPlace={handleSelectPlace}
+          onSelectSegment={handleSelectSegment}
+          onClearSpot={handleClearSpot}
+        />
+      ) : null}
     </>
   );
 }

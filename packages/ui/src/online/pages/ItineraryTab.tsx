@@ -89,6 +89,8 @@ export function ItineraryTab({
   const canWrite = permissions.can('itinerary:write');
   /** 默认只读；点铅笔进入编辑模式后才挂载就地编辑，避免查看/定位时误改并产生版本。 */
   const [editMode, setEditMode] = useState(false);
+  /** 全屏地图浮层（窄屏从操作条「地图」打开；地图状态由 TripSurface 统一持有）。 */
+  const [mapOpen, setMapOpen] = useState(false);
   const enabled = canWrite && editMode;
 
   /** 落库成功后刷新版本列表，再切到新版本（顺序不能反，否则会被自动纠偏弹回）。 */
@@ -309,73 +311,93 @@ export function ItineraryTab({
   };
 
   /**
-   * 行程子 Tab 内的编辑入口（挂在行程面板顶部的 `#trip-actions` 槽位）：
-   * 只属于每日行程面板，切到「预算 / 总览与提醒」随面板一起隐藏；
-   * 导出 / 分享没有该槽位内容，不出现任何编辑字样。
+   * 行程子 Tab 内的操作条（挂在行程面板顶部的 `#trip-actions` 槽位）：
+   * - 「地图」按钮始终存在（只读 / 无编辑权限也可打开全屏地图）；
+   * - 「编辑行程」及保存状态只在有 `itinerary:write` 时出现；
+   * - 只属于每日行程面板，切到「预算 / 总览与提醒」随面板一起隐藏。
    */
+  const mapButton = (
+    <Button
+      size="small"
+      variant="outlined"
+      startIcon={<Icon name="map-pin" size={15} />}
+      data-testid="itinerary-map-toggle"
+      onClick={() => setMapOpen(true)}
+      onMouseDown={(event) => event.preventDefault()}
+      sx={{ minHeight: 27, minWidth: 76, py: 0.125, px: 1, fontSize: 12, justifyContent: 'center' }}
+    >
+      地图
+    </Button>
+  );
+
   const editControls =
-    canWrite && actionSlot
+    actionSlot
       ? createPortal(
           <span className="ta-editbar" data-testid="itinerary-edit-bar">
-            <Button
-              size="small"
-              variant={editMode ? 'contained' : 'outlined'}
-              startIcon={<Icon name={editMode ? 'check' : 'pencil'} size={15} />}
-              data-testid="itinerary-edit-toggle"
-              aria-pressed={editMode}
-              onClick={handleToggleEdit}
-              onMouseDown={(event) => event.preventDefault()}
-              disabled={editing.saving}
-              sx={{ minHeight: 27, minWidth: 88, py: 0.125, px: 1, fontSize: 12, justifyContent: 'center' }}
-            >
-              {editMode ? '完成编辑' : '编辑行程'}
-            </Button>
-            {editing.dirty ? (
-              <span className="ta-editbar__status" data-testid="itinerary-edit-dirty">
-                <span className="ta-only-desktop">未保存的改动 · 30 秒后合并为一个版本</span>
-                <span className="ta-only-mobile">未保存 · 将自动合并</span>
-              </span>
-            ) : null}
-            {editing.error !== '' ? (
-              <span className="ta-editbar__status ta-editbar__status--error">
-                <span data-testid="itinerary-edit-error">{editing.error}</span>
-                {editing.canRetry ? (
+            {mapButton}
+            {canWrite ? (
+              <>
+                <Button
+                  size="small"
+                  variant={editMode ? 'contained' : 'outlined'}
+                  startIcon={<Icon name={editMode ? 'check' : 'pencil'} size={15} />}
+                  data-testid="itinerary-edit-toggle"
+                  aria-pressed={editMode}
+                  onClick={handleToggleEdit}
+                  onMouseDown={(event) => event.preventDefault()}
+                  disabled={editing.saving}
+                  sx={{ minHeight: 27, minWidth: 88, py: 0.125, px: 1, fontSize: 12, justifyContent: 'center' }}
+                >
+                  {editMode ? '完成编辑' : '编辑行程'}
+                </Button>
+                {editing.dirty ? (
+                  <span className="ta-editbar__status" data-testid="itinerary-edit-dirty">
+                    <span className="ta-only-desktop">未保存的改动 · 30 秒后合并为一个版本</span>
+                    <span className="ta-only-mobile">未保存 · 将自动合并</span>
+                  </span>
+                ) : null}
+                {editing.error !== '' ? (
+                  <span className="ta-editbar__status ta-editbar__status--error">
+                    <span data-testid="itinerary-edit-error">{editing.error}</span>
+                    {editing.canRetry ? (
+                      <Button
+                        size="small"
+                        variant="text"
+                        data-testid="itinerary-edit-retry"
+                        onClick={() => {
+                          void editingRef.current.retry();
+                        }}
+                        sx={{ minHeight: 24, py: 0, px: 0.5, fontSize: 12 }}
+                      >
+                        重试
+                      </Button>
+                    ) : null}
+                  </span>
+                ) : null}
+                {!editing.dirty && editing.error === '' && savedNo !== undefined ? (
+                  <span className="ta-editbar__status" data-testid="itinerary-edit-saved">
+                    已保存 v{savedNo}
+                  </span>
+                ) : null}
+                {!editing.dirty && editing.canUndo ? (
                   <Button
                     size="small"
                     variant="text"
-                    data-testid="itinerary-edit-retry"
+                    data-testid="itinerary-edit-undo"
                     onClick={() => {
-                      void editingRef.current.retry();
+                      void editingRef.current.undo();
                     }}
                     sx={{ minHeight: 24, py: 0, px: 0.5, fontSize: 12 }}
                   >
-                    重试
+                    撤销
                   </Button>
                 ) : null}
-              </span>
-            ) : null}
-            {!editing.dirty && editing.error === '' && savedNo !== undefined ? (
-              <span className="ta-editbar__status" data-testid="itinerary-edit-saved">
-                已保存 v{savedNo}
-              </span>
-            ) : null}
-            {!editing.dirty && editing.canUndo ? (
-              <Button
-                size="small"
-                variant="text"
-                data-testid="itinerary-edit-undo"
-                onClick={() => {
-                  void editingRef.current.undo();
-                }}
-                sx={{ minHeight: 24, py: 0, px: 0.5, fontSize: 12 }}
-              >
-                撤销
-              </Button>
-            ) : null}
-            {editing.saving ? (
-              <span className="ta-editbar__status" data-testid="itinerary-edit-saving">
-                正在保存…
-              </span>
+                {editing.saving ? (
+                  <span className="ta-editbar__status" data-testid="itinerary-edit-saving">
+                    正在保存…
+                  </span>
+                ) : null}
+              </>
             ) : null}
           </span>,
           actionSlot,
@@ -397,6 +419,8 @@ export function ItineraryTab({
           layout="embedded"
           actuals={actuals}
           onNodeSelect={handleNodeSelect}
+          mapOpen={mapOpen}
+          onMapClose={() => setMapOpen(false)}
         />
         {/* 「记一笔」叠加层：叠在渲染器画出的真实 DOM 上（不重画任何行程内容）。 */}
         <RecordOverlay
