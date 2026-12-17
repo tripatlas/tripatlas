@@ -73,7 +73,7 @@
 - [x] 统一 blob 存储：内容键为 SHA-256，写入采用临时文件 → 校验大小与哈希 → fsync → 原子重命名；上传暂存绑定账号库、计划、上传者与过期时间并预留配额；数据库提交是唯一切换点（见 `docs/blob-storage.md` 与 `apps/server/src/blob/**`）。
 - [x] 旧票据与本地附件迁移：对账 `receipts` 与 `expenses.receipts_json`，处理绝对 `storage_path`、缺失或损坏文件、旧 `/api/receipts/:id` URL 兼容映射；本地旧附件文件按需或分批计算哈希转为 blob，不原地覆盖，崩溃可续跑（`blob/reconcile.ts`、`blob/cli.ts`、`local-data/blobMigration.ts`）。
 - [x] 本地备份兼容：旧 `formatVersion: 1` 长期可导入（校验大小并计算哈希，剥离账号 ID，清同步状态）；新格式若升 v2 必须保留 v1 导入；按需下载附件在备份前补齐内容，或 v2 显式记录“元数据有、内容未下载”，不能默认报错（见 `docs/local-backup-compat.md`）。
-- [ ] 测试：迁移失败注入、双驱动迁移等价、版本不可变与 `setPhases`、草稿并发采纳、冻结分享删除与清除、票据对账、blob 原子写入、旧备份恢复。
+- [x] 测试：迁移失败注入、双驱动迁移等价、版本不可变与 `setPhases`、草稿并发采纳、冻结分享删除与清除、票据对账、blob 原子写入、旧备份恢复（覆盖：`db-transactions-migrations.test.ts`、`dual-driver-equivalence.test.ts`、`version-immutability.test.ts`、`drafts.test.ts`、`blob-storage.test.ts`、`unifiedModel.test.ts`、`workspaceApp.test.ts`）。
 
 #### 5. 本地数据层与核心命令
 
