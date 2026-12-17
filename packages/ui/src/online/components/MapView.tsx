@@ -407,10 +407,12 @@ export function MapView({
       {infoCard}
       {degraded ? (
         <div className="ta-map-degraded">
-          <div className="ta-map-degraded__bar">
-            <span className="ta-map-degraded__reason">{reason}</span>
-            {retryButton}
-          </div>
+          {reason !== '示意图' || retryButton ? (
+            <div className="ta-map-degraded__bar">
+              <span className="ta-map-degraded__reason">{reason}</span>
+              {retryButton}
+            </div>
+          ) : null}
           <SketchMap
             payload={payload}
             focusKeys={focusKeys}

@@ -6,23 +6,48 @@
  *
  * 【做法：与导出文件同一套瓦片】
  * 用**公开栅格瓦片**（`webrd0x.is.autonavi.com/appmaptile`，无凭证、与行程数据同坐标系）
- * 拼出真实底图，再在同一个 `<svg>` 里画落点与连线（`<image>` + `<circle>/<line>`），
- * 天然对齐、随容器缩放，不引入任何第三方地图库。
- * 投影与瓦片选级来自共享包 `@tripatlas/core/renderer` 的 `planTiles/worldXY` ——
- * **与导出 HTML 同一份实现**，不会出现「导出算一套、App 算另一套」。
+ * 拼出真实底图，再在屏幕像素坐标系里画落点与连线。投影与瓦片地址来自共享包
+ * `@tripatlas/core/renderer` 的 `amapTileUrl/worldXY` —— **与导出 HTML 同一份实现**。
+ * 拖拽平移、滚轮 / 双击 / 按钮缩放、点击看板，交互口径与导出 HTML 的
+ * 升级版地图保持一致；标签按屏幕像素避让，不再随静态 viewBox 缩成小字。
  *
  * 【降级链】在线地图 → 瓦片示意图 → 纯 SVG 点线。
- * 瓦片加载失败（离线 / 被拦）时 `<image>` 空白，浅色底 + 点线仍在，不报错、不白屏。
+ * 瓦片加载失败（离线 / 被拦）时图片空白，浅色底 + 点线仍在，不报错、不白屏。
  * 【文案】用户只看到「示意图 · N 个地点」；技术细节（供应商 / 坐标系 / 凭证）写在代码注释里。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import type { MapPayload } from '@tripatlas/core/renderer';
-import { amapTileUrl, planTiles, worldXY } from '@tripatlas/core/renderer';
+import { amapTileUrl, worldXY } from '@tripatlas/core/renderer';
 import type { SegmentMode } from '@tripatlas/core/types';
 
 /** 瓦片边长（栅格瓦片固定 256）。 */
 const TILE = 256;
+
+/** 缩放范围（瓦片级别用四舍五入的整数，视野用连续坐标）。 */
+const MIN_Z = 3;
+const MAX_Z = 17;
+
+/** 未测量到容器尺寸时的兜底像素（首帧 / 测试环境）。 */
+const DEFAULT_W = 800;
+const DEFAULT_H = 600;
+
+/** 一屏最多挂载的瓦片数，避免低级别时 DOM 爆炸。 */
+const MAX_TILES = 80;
+
+/** 标签避让宽度公式与类型重要度。 */
+const priority: Readonly<Record<string, number>> = {
+  city: 0,
+  airport: 1,
+  station: 2,
+  port: 3,
+  hotel: 4,
+  spot: 5,
+};
 
 /** 交通方式中文（图例）。 */
 const MODE_TEXT: Readonly<Record<SegmentMode, string>> = {
@@ -117,6 +142,70 @@ export function filterSketchPayload(
   };
 }
 
+interface View3 {
+  z: number;
+  cx: number;
+  cy: number;
+}
+
+interface Size {
+  w: number;
+  h: number;
+}
+
+interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+interface LocatedPlace {
+  key: string;
+  name: string;
+  type: string;
+  lat: number;
+  lng: number;
+}
+
+function boundsAt(places: readonly LocatedPlace[], z: number): Bounds | null {
+  if (places.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const place of places) {
+    const pt = worldXY(place.lng, place.lat, z);
+    if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+/** 选一个刚好装下可见落点的视野（0.88 边距），单点时给城市级视野。 */
+function fitView(located: readonly LocatedPlace[], w: number, h: number): View3 {
+  const initial = boundsAt(located, MAX_Z);
+  if (!initial) return { z: 4, cx: 0, cy: 0 };
+  let z = MAX_Z;
+  let box = initial;
+  while (
+    z > MIN_Z &&
+    (box.maxX - box.minX > w * 0.88 || box.maxY - box.minY > h * 0.88)
+  ) {
+    z -= 1;
+    box = boundsAt(located, z) ?? box;
+  }
+  if (box.maxX - box.minX < 1e-6 && box.maxY - box.minY < 1e-6) {
+    z = Math.min(12, MAX_Z);
+    box = boundsAt(located, z) ?? box;
+  }
+  return { z, cx: (box.minX + box.maxX) / 2, cy: (box.minY + box.maxY) / 2 };
+}
+
 /** 自带示意图。 */
 export function SketchMap({
   payload,
@@ -129,39 +218,117 @@ export function SketchMap({
   onAnchorChange,
 }: SketchMapProps): JSX.Element {
   const [hover, setHover] = useState<string | null>(null);
+  const [activeSegmentId, setActiveSegmentId] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [size, setSize] = useState<Size>({ w: 0, h: 0 });
+
   const sketchRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const focus = new Set(spotKey ? [spotKey, ...focusKeys] : [...focusKeys, ...segmentKeys]);
+  const dragRef = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const dragMovedRef = useRef(false);
+
+  const w = size.w > 0 ? size.w : DEFAULT_W;
+  const h = size.h > 0 ? size.h : DEFAULT_H;
+
+  // 稳定筛选依赖：父组件重渲染时即使传了新字面量，也不该重置用户拖拽出来的视野。
+  const filterSig = JSON.stringify(filter ?? null);
+  const focusSig = JSON.stringify(focusKeys);
+  const segmentKeySig = segmentKeys.join('|');
+
   const visible = useMemo(
     () => filterSketchPayload(payload, filter, focusKeys),
-    [payload, filter, focusKeys],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [payload, filterSig, focusSig],
   );
+
+  const located = useMemo<LocatedPlace[]>(
+    () =>
+      visible.places.filter(
+        (place): place is LocatedPlace =>
+          typeof place.lat === 'number' &&
+          typeof place.lng === 'number' &&
+          Number.isFinite(place.lat) &&
+          Number.isFinite(place.lng),
+      ),
+    [visible],
+  );
+
+  const [view, setView] = useState<View3>(() => fitView(located, DEFAULT_W, DEFAULT_H));
+
+  const focus = useMemo(
+    () => new Set(spotKey ? [spotKey, ...focusKeys] : [...focusKeys, ...segmentKeys]),
+    [spotKey, focusKeys, segmentKeys],
+  );
+
   const focusedPlace = spotKey
     ? payload.places.find((place) => place.key === spotKey && place.lat !== undefined)
     : undefined;
 
-  const model = useMemo(() => {
-    const located = visible.places.filter(
-      (place) => place.lat !== undefined && place.lng !== undefined,
-    );
-    if (located.length === 0) {
-      return { located, box: null, points: [], lines: [], tiles: [] };
-    }
-    const box = planTiles(
-      located.map((place) => place.lng as number),
-      located.map((place) => place.lat as number),
-    );
-    const toXY = (lng: number, lat: number): { x: number; y: number } => {
-      const p = worldXY(lng, lat, box.z);
-      return { x: p.x - box.ox, y: p.y - box.oy };
+  /** 容器尺寸变化时记录实际像素尺寸。 */
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    const measure = (): void => {
+      const cw = stage.clientWidth;
+      const ch = stage.clientHeight;
+      if (cw > 0 && ch > 0) {
+        setSize((prev) => (prev.w === cw && prev.h === ch ? prev : { w: cw, h: ch }));
+      }
     };
+    measure();
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(measure);
+      observer.observe(stage);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
 
-    const points = located.map((place) => ({
-      key: place.key,
-      name: place.name,
-      type: place.type,
-      ...toXY(place.lng as number, place.lat as number),
-    }));
+  /** 可见集、容器尺寸、看点 / 交通段聚焦变化时调整镜头；拖拽产生的 view 变化不触发重置。 */
+  useEffect(() => {
+    if (located.length === 0) return;
+    if (spotKey) {
+      const target = located.find((place) => place.key === spotKey);
+      if (target) {
+        const pos = worldXY(target.lng, target.lat, 13);
+        setView({ z: 13, cx: pos.x, cy: pos.y });
+        return;
+      }
+    }
+    if (segmentKeys.length >= 2) {
+      const from = located.find((place) => place.key === segmentKeys[0]);
+      const to = located.find((place) => place.key === segmentKeys[1]);
+      if (from && to) {
+        const a = worldXY(from.lng, from.lat, 12);
+        const b = worldXY(to.lng, to.lat, 12);
+        setView({ z: 12, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 });
+        return;
+      }
+    }
+    setView(fitView(located, w, h));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, w, h, spotKey, segmentKeySig]);
+
+  /** 当前视野内的屏幕像素几何：底图、线段、落点与标签都用这一套坐标。 */
+  const layout = useMemo(() => {
+    const left = view.cx - w / 2;
+    const top = view.cy - h / 2;
+    const points = located.map((place) => {
+      const pos = worldXY(place.lng, place.lat, view.z);
+      return {
+        key: place.key,
+        name: place.name,
+        type: place.type,
+        x: pos.x - left,
+        y: pos.y - top,
+      };
+    });
 
     const byKey = new Map(located.map((place) => [place.key, place]));
     const lines: Array<{
@@ -173,55 +340,85 @@ export function SketchMap({
       y2: number;
     }> = [];
     for (const segment of visible.segments) {
-      const from = byKey.get(segment.from_key);
-      const to = byKey.get(segment.to_key);
-      if (!from || !to) continue;
-      if (from.lat === undefined || from.lng === undefined) continue;
-      if (to.lat === undefined || to.lng === undefined) continue;
-      const a = toXY(from.lng, from.lat);
-      const b = toXY(to.lng, to.lat);
-      lines.push({ id: segment.id, mode: segment.mode, x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+      const fromPlace = byKey.get(segment.from_key);
+      const toPlace = byKey.get(segment.to_key);
+      const fromLat =
+        typeof segment.from?.lat === 'number' ? segment.from.lat : fromPlace?.lat;
+      const fromLng =
+        typeof segment.from?.lng === 'number' ? segment.from.lng : fromPlace?.lng;
+      const toLat = typeof segment.to?.lat === 'number' ? segment.to.lat : toPlace?.lat;
+      const toLng = typeof segment.to?.lng === 'number' ? segment.to.lng : toPlace?.lng;
+      if (
+        typeof fromLat !== 'number' ||
+        typeof fromLng !== 'number' ||
+        typeof toLat !== 'number' ||
+        typeof toLng !== 'number'
+      ) {
+        continue;
+      }
+      const a = worldXY(fromLng, fromLat, view.z);
+      const b = worldXY(toLng, toLat, view.z);
+      lines.push({
+        id: segment.id,
+        mode: segment.mode,
+        x1: a.x - left,
+        y1: a.y - top,
+        x2: b.x - left,
+        y2: b.y - top,
+      });
     }
 
-    const tiles: Array<{ key: string; x: number; y: number; href: string }> = [];
-    for (let row = 0; row < box.rows; row += 1) {
-      for (let col = 0; col < box.cols; col += 1) {
-        tiles.push({
-          key: `${row}-${col}`,
-          x: col * TILE,
-          y: row * TILE,
-          href: amapTileUrl(box.ox / TILE + col, box.oy / TILE + row, box.z),
+    return { left, top, points, lines };
+  }, [located, visible, view, w, h]);
+
+  /** 底图瓦片：按整数瓦片级别取图，剩余小数缩放由 CSS 宽高承担。 */
+  const tiles = useMemo(() => {
+    const z = Math.max(MIN_Z, Math.min(MAX_Z, view.z));
+    const tz = Math.round(z);
+    const tileScale = 2 ** (z - tz);
+    const n = 2 ** tz;
+    const left = view.cx - w / 2;
+    const top = view.cy - h / 2;
+    const tilePx = TILE * tileScale;
+    const tileLeft = left / tileScale;
+    const tileTop = top / tileScale;
+    const tx0 = Math.floor(tileLeft / TILE);
+    const tx1 = Math.floor((tileLeft + w / tileScale) / TILE);
+    const ty0 = Math.max(0, Math.floor(tileTop / TILE));
+    const ty1 = Math.min(n - 1, Math.floor((tileTop + h / tileScale) / TILE));
+    const out: Array<{ key: string; href: string; left: number; top: number; size: number }> = [];
+    let count = 0;
+    for (let ty = ty0; ty <= ty1 && count < MAX_TILES; ty += 1) {
+      for (let tx = tx0; tx <= tx1 && count < MAX_TILES; tx += 1) {
+        const wrapped = ((tx % n) + n) % n;
+        out.push({
+          key: `${tz}/${ty}/${tx}`,
+          href: amapTileUrl(wrapped, ty, tz),
+          left: tx * tilePx - left,
+          top: ty * tilePx - top,
+          size: tilePx,
         });
+        count += 1;
       }
     }
-
-    return { located, box, points, lines, tiles };
-  }, [visible]);
+    return out;
+  }, [view, w, h]);
 
   /** 标签避让：按类型重要度贪心放置，相交就跳过（仍可悬停看名字）。 */
   const labels = useMemo(() => {
-    const priority: Record<string, number> = {
-      city: 0,
-      airport: 1,
-      station: 2,
-      port: 3,
-      hotel: 4,
-      spot: 5,
-    };
     const placed: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
     const out = new Map<string, { x: number; y: number; anchor: 'start' | 'end' }>();
-    const width = model.box?.w ?? 0;
-    const ordered = [...model.points].sort(
+    const ordered = [...layout.points].sort(
       (a, b) => (priority[a.type] ?? 9) - (priority[b.type] ?? 9) || a.y - b.y,
     );
     for (const point of ordered) {
-      const w = Math.min(180, point.name.length * 11 + 8);
-      const flip = point.x > width - w - 20;
+      const labelW = Math.min(180, point.name.length * 11 + 8);
+      const flip = point.x > w - labelW - 20;
       const x = flip ? point.x - 8 : point.x + 8;
       const box = {
-        x1: flip ? x - w : x,
+        x1: flip ? x - labelW : x,
         y1: point.y - 11,
-        x2: flip ? x : x + w,
+        x2: flip ? x : x + labelW,
         y2: point.y + 5,
       };
       const clash = placed.some(
@@ -232,16 +429,123 @@ export function SketchMap({
       out.set(point.key, { x, y: point.y + 4, anchor: flip ? 'end' : 'start' });
     }
     return out;
-  }, [model]);
+  }, [layout.points, w]);
 
+  const zoomAt = useCallback(
+    (delta: number, px: number, py: number): void => {
+      setView((prev) => {
+        const nextZ = Math.max(MIN_Z, Math.min(MAX_Z, prev.z + delta));
+        if (nextZ === prev.z) return prev;
+        const scale = 2 ** (nextZ - prev.z);
+        const worldX = (prev.cx - w / 2 + px) * scale;
+        const worldY = (prev.cy - h / 2 + py) * scale;
+        return {
+          z: nextZ,
+          cx: worldX - px + w / 2,
+          cy: worldY - py + h / 2,
+        };
+      });
+    },
+    [w, h],
+  );
+
+  const resetView = (): void => {
+    setActiveSegmentId('');
+    if (spotKey && onClearSpot) onClearSpot();
+    setView(fitView(located, w, h));
+  };
+
+  /** 滚轮缩放：原生非被动监听，才能阻止页面跟着滚动。 */
+  useEffect(() => {
+    const el = viewRef.current;
+    if (!el) return undefined;
+    const handleWheel = (ev: WheelEvent): void => {
+      ev.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const px = rect.width > 0 ? ((ev.clientX - rect.left) / rect.width) * w : w / 2;
+      const py = rect.height > 0 ? ((ev.clientY - rect.top) / rect.height) * h : h / 2;
+      zoomAt(ev.deltaY < 0 ? 1 : -1, px, py);
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [zoomAt, w, h]);
+
+  const endDrag = (ev?: ReactPointerEvent<HTMLDivElement>): void => {
+    dragRef.current = null;
+    setDragging(false);
+    try {
+      if (
+        ev &&
+        typeof ev.currentTarget.hasPointerCapture === 'function' &&
+        ev.currentTarget.hasPointerCapture(ev.pointerId)
+      ) {
+        ev.currentTarget.releasePointerCapture(ev.pointerId);
+      }
+    } catch {
+      /* 指针已释放 */
+    }
+  };
+
+  const handlePointerDown = (ev: ReactPointerEvent<HTMLDivElement>): void => {
+    if (ev.button !== 0) return;
+    const target = ev.target as Element | null;
+    if (
+      target &&
+      typeof target.closest === 'function' &&
+      target.closest('[data-key], [data-segment-id], button')
+    ) {
+      return;
+    }
+    dragMovedRef.current = false;
+    dragRef.current = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: false };
+  };
+
+  const handlePointerMove = (ev: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = dragRef.current;
+    if (!drag || (drag.id !== undefined && ev.pointerId !== drag.id)) return;
+    const dx = ev.clientX - drag.x;
+    const dy = ev.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.abs(dx) + Math.abs(dy) <= 2) return;
+      drag.moved = true;
+      dragMovedRef.current = true;
+      setDragging(true);
+      try {
+        ev.currentTarget.setPointerCapture(ev.pointerId);
+      } catch {
+        /* 指针捕获失败不阻断拖拽 */
+      }
+    }
+    drag.x = ev.clientX;
+    drag.y = ev.clientY;
+    setView((prev) => ({ ...prev, cx: prev.cx - dx, cy: prev.cy - dy }));
+  };
+
+  const handleDoubleClick = (ev: ReactMouseEvent<HTMLDivElement>): void => {
+    const el = viewRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = rect.width > 0 ? ((ev.clientX - rect.left) / rect.width) * w : w / 2;
+    const py = rect.height > 0 ? ((ev.clientY - rect.top) / rect.height) * h : h / 2;
+    zoomAt(1, px, py);
+  };
+
+  const handleViewClick = (): void => {
+    if (dragMovedRef.current) {
+      dragMovedRef.current = false;
+      return;
+    }
+    setActiveSegmentId('');
+  };
+
+  /** 选中地点在容器内的锚点：随拖拽 / 缩放 / 尺寸变化更新，供信息卡跟随。 */
   useEffect(() => {
     if (!onAnchorChange) return undefined;
-    const selected = spotKey ? model.points.find((point) => point.key === spotKey) : undefined;
-    if (!spotKey || !selected || !model.box) {
+    const selected = spotKey ? layout.points.find((point) => point.key === spotKey) : undefined;
+    if (!spotKey || !selected) {
       onAnchorChange(null);
       return undefined;
     }
-    const box = model.box;
     const update = (): void => {
       const svg = svgRef.current;
       const root = sketchRef.current?.closest('.ta-mapview');
@@ -249,9 +553,16 @@ export function SketchMap({
         onAnchorChange(null);
         return;
       }
-      onAnchorChange(
-        sketchAnchorPoint(selected, box, svg.getBoundingClientRect(), root.getBoundingClientRect()),
-      );
+      const svgRect = svg.getBoundingClientRect();
+      const rootRect = root.getBoundingClientRect();
+      if (svgRect.width <= 0 || svgRect.height <= 0 || w <= 0 || h <= 0) {
+        onAnchorChange(null);
+        return;
+      }
+      onAnchorChange({
+        x: svgRect.left - rootRect.left + (selected.x / w) * svgRect.width,
+        y: svgRect.top - rootRect.top + (selected.y / h) * svgRect.height,
+      });
     };
     update();
     let observer: ResizeObserver | undefined;
@@ -259,15 +570,16 @@ export function SketchMap({
       observer = new ResizeObserver(update);
       if (sketchRef.current) observer.observe(sketchRef.current);
       if (svgRef.current) observer.observe(svgRef.current);
+      if (stageRef.current) observer.observe(stageRef.current);
     }
     window.addEventListener('resize', update);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [spotKey, model, onAnchorChange]);
+  }, [spotKey, layout.points, w, h, onAnchorChange]);
 
-  if (model.points.length === 0 || !model.box) {
+  if (located.length === 0) {
     return (
       <div className="ta-map-fallback" data-testid="map-fallback">
         <div className="ta-map-fallback__head">当前筛选下没有可画的地点</div>
@@ -279,7 +591,7 @@ export function SketchMap({
     <div className="ta-sketch" data-testid="map-sketch" ref={sketchRef}>
       <div className="ta-sketch__head">
         <span>
-          示意图 · {model.points.length} 个地点
+          示意图 · {located.length} 个地点
           {focusedPlace ? ` · 聚焦：${focusedPlace.name}` : ''}
         </span>
         {spotKey && onClearSpot ? (
@@ -296,86 +608,153 @@ export function SketchMap({
           ))}
         </span>
       </div>
-      <svg
-        ref={svgRef}
-        className="ta-sketch__canvas"
-        viewBox={`0 0 ${model.box.w} ${model.box.h}`}
-        preserveAspectRatio="xMidYMid meet"
-        role="img"
-        aria-label="地图"
-      >
-        {/* 底图瓦片：加载失败就留空（浅色底 + 点线仍在），不报错 */}
-        <rect width={model.box.w} height={model.box.h} fill="var(--surface-2)" />
-        {model.tiles.map((tile) => (
-          <image
-            key={tile.key}
-            x={tile.x}
-            y={tile.y}
-            width={TILE}
-            height={TILE}
-            href={tile.href}
-            // React 的 SVG 类型里没有 referrerPolicy，用属性透传（浏览器支持）
-            {...({ referrerPolicy: 'no-referrer' } as Record<string, string>)}
-            preserveAspectRatio="none"
-          />
-        ))}
-        {model.lines.map((line) => (
-          <line
-            key={line.id}
-            x1={line.x1}
-            y1={line.y1}
-            x2={line.x2}
-            y2={line.y2}
-            stroke={payload.mode_colors[line.mode] ?? 'var(--muted)'}
-            strokeWidth={3}
-            strokeLinecap="round"
-            opacity={0.85}
-          />
-        ))}
-        {model.points.map((point) => {
-          const active = focus.has(point.key) || hover === point.key;
-          const label = labels.get(point.key);
-          return (
-            <g
-              key={point.key}
-              className="ta-sketch__place"
-              onMouseEnter={() => setHover(point.key)}
-              onMouseLeave={() => setHover(null)}
-              onClick={() => onSelectPlace?.(point.key)}
-            >
-              <title>{point.name}</title>
-              <circle
-                cx={point.x}
-                cy={point.y}
-                r={active ? 8 : 5}
-                fill="var(--accent)"
-                stroke="#fff"
-                strokeWidth={active ? 3 : 2}
+      <div className="ta-sketch__stage" ref={stageRef}>
+        <div
+          ref={viewRef}
+          className={`ta-sketch__view${dragging ? ' ta-sketch__view--dragging' : ''}`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onPointerLeave={(ev) => {
+            if (dragRef.current) endDrag(ev);
+          }}
+          onDoubleClick={handleDoubleClick}
+          onClick={handleViewClick}
+          data-testid="map-sketch-view"
+        >
+          <div className="ta-sketch__tiles">
+            {tiles.map((tile) => (
+              <img
+                key={tile.key}
+                alt=""
+                src={tile.href}
+                referrerPolicy="no-referrer"
+                draggable={false}
+                style={{
+                  left: tile.left,
+                  top: tile.top,
+                  width: tile.size,
+                  height: tile.size,
+                }}
               />
-              {label || active ? (
-                <text
-                  x={
-                    active
-                      ? point.x + (point.x > model.box.w - 160 ? -10 : 10)
-                      : (label?.x ?? point.x + 8)
-                  }
-                  y={label?.y ?? point.y + 4}
-                  textAnchor={
-                    active
-                      ? point.x > model.box.w - 160
-                        ? 'end'
-                        : 'start'
-                      : (label?.anchor ?? 'start')
-                  }
-                  className={active ? 'ta-sketch__label ta-sketch__label--on' : 'ta-sketch__label'}
+            ))}
+          </div>
+          <svg
+            ref={svgRef}
+            className="ta-sketch__canvas"
+            viewBox={`0 0 ${w} ${h}`}
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="地图"
+          >
+            {layout.lines.map((line) => {
+              const active = activeSegmentId === line.id;
+              return (
+                <g key={`line-${line.id}`}>
+                  <line
+                    x1={line.x1}
+                    y1={line.y1}
+                    x2={line.x2}
+                    y2={line.y2}
+                    stroke={active ? '#dc2626' : (payload.mode_colors[line.mode] ?? 'var(--muted)')}
+                    strokeWidth={active ? 8 : 3}
+                    strokeLinecap="round"
+                    opacity={0.85}
+                  />
+                  {/* 透明粗线是点击 / 拖拽热区，细线在触屏上几乎点不中 */}
+                  <line
+                    x1={line.x1}
+                    y1={line.y1}
+                    x2={line.x2}
+                    y2={line.y2}
+                    stroke="transparent"
+                    strokeWidth={14}
+                    data-segment-id={line.id}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      if (dragMovedRef.current) {
+                        dragMovedRef.current = false;
+                        return;
+                      }
+                      setActiveSegmentId((prev) => (prev === line.id ? '' : line.id));
+                    }}
+                  />
+                </g>
+              );
+            })}
+            {layout.points.map((point) => {
+              const active = focus.has(point.key) || hover === point.key;
+              const label = labels.get(point.key);
+              const flip = point.x > w - 160;
+              const labelX = active ? point.x + (flip ? -10 : 10) : label?.x;
+              const labelY = active ? point.y + 4 : label?.y;
+              const labelAnchor = active ? (flip ? 'end' : 'start') : label?.anchor;
+              return (
+                <g
+                  key={point.key}
+                  className="ta-sketch__place"
+                  onMouseEnter={() => setHover(point.key)}
+                  onMouseLeave={() => setHover(null)}
+                  onClick={() => {
+                    if (dragMovedRef.current) {
+                      dragMovedRef.current = false;
+                      return;
+                    }
+                    onSelectPlace?.(point.key);
+                  }}
                 >
-                  {point.name}
-                </text>
-              ) : null}
-            </g>
-          );
-        })}
-      </svg>
+                  <title>{point.name}</title>
+                  <circle
+                    cx={point.x}
+                    cy={point.y}
+                    r={active ? 8 : 5}
+                    fill="var(--accent)"
+                    stroke="#fff"
+                    strokeWidth={active ? 3 : 2}
+                    data-key={point.key}
+                    style={{ cursor: 'pointer' }}
+                  />
+                  {label || active ? (
+                    <text
+                      x={labelX}
+                      y={labelY}
+                      textAnchor={labelAnchor}
+                      className={
+                        active ? 'ta-sketch__label ta-sketch__label--on' : 'ta-sketch__label'
+                      }
+                    >
+                      {point.name}
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+        <div className="ta-sketch__zoom">
+          <button
+            type="button"
+            title="放大"
+            aria-label="放大"
+            onClick={() => zoomAt(1, w / 2, h / 2)}
+          >
+            ＋
+          </button>
+          <button
+            type="button"
+            title="缩小"
+            aria-label="缩小"
+            onClick={() => zoomAt(-1, w / 2, h / 2)}
+          >
+            －
+          </button>
+          <button type="button" title="回到全程视野" aria-label="回到全程视野" onClick={resetView}>
+            ⟲
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
