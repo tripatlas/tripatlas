@@ -830,4 +830,104 @@ describe('绑定计划命令层（TODO 6.4-6.5）', () => {
     );
     expect(versions.rows[0]?.count).toBe(1);
   });
+
+  it('附件上传登记与墓碑删除走命令层，并同步 blob 引用', async () => {
+    const { createHash } = await import('node:crypto');
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '附件命令测试');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+
+    let revision = await getPlanRevision(harness, ownerToken, planId);
+    const expenseResponse = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'expense.create',
+        payload: {
+          occurred_on: '2026-12-17',
+          category: '餐饮',
+          payment_method: '现金',
+          payer_id: ownerMemberId,
+          amount: 12000,
+          unit_basis: 'per_item',
+          split_mode: 'equal',
+          participants: [ownerMemberId],
+          note: '午餐',
+        },
+        base_revision_id: String(revision),
+      });
+    expect(expenseResponse.status).toBe(200);
+    const expenseId = String(expenseResponse.body['expense_id']);
+
+    const creds = await harness
+      .request()
+      .post('/api/auth/device-credentials')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ label: '附件测试设备' });
+    expect(creds.status).toBe(201);
+    const deviceToken = String(creds.body['token']);
+
+    const bytes = Buffer.from('fake-png-bytes-for-attachment-test');
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const upload = await harness
+      .request()
+      .post('/api/sync/v1/blobs')
+      .set('Authorization', `Bearer ${deviceToken}`)
+      .set('Content-Type', 'application/octet-stream')
+      .set('x-blob-sha256', hash)
+      .set('x-blob-mime', 'image/png')
+      .send(bytes);
+    expect(upload.status).toBe(201);
+    expect(upload.body['sha256']).toBe(hash);
+
+    revision = await getPlanRevision(harness, ownerToken, planId);
+    const added = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'attachment.add',
+        payload: {
+          expense_id: expenseId,
+          file_name: '票据.png',
+          mime_type: 'image/png',
+          byte_size: bytes.length,
+          sha256: hash,
+        },
+        base_revision_id: String(revision),
+      });
+    expect(added.status).toBe(200);
+    const attachmentId = String(added.body['attachment_id']);
+    expect(added.body['attachment_ids']).toEqual([attachmentId]);
+    expect(added.body['sha256']).toBe(hash);
+
+    const download = await harness
+      .request()
+      .get(`/api/sync/v1/blobs/${hash}`)
+      .set('Authorization', `Bearer ${deviceToken}`);
+    expect(download.status).toBe(200);
+    expect(download.headers['x-content-type-options']).toBe('nosniff');
+    expect(download.body).toBeInstanceOf(Buffer);
+    expect(Buffer.compare(download.body as Buffer, bytes)).toBe(0);
+
+    revision = await getPlanRevision(harness, ownerToken, planId);
+    const deleted = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'attachment.delete',
+        payload: { expense_id: expenseId, attachment_id: attachmentId },
+        base_revision_id: String(revision),
+      });
+    expect(deleted.status).toBe(200);
+    expect(deleted.body['deleted']).toBe(true);
+    expect(deleted.body['attachment_ids']).toEqual([]);
+
+    const afterDelete = await harness
+      .request()
+      .get(`/api/sync/v1/blobs/${hash}`)
+      .set('Authorization', `Bearer ${deviceToken}`);
+    expect(afterDelete.status).toBe(404);
+  });
 });

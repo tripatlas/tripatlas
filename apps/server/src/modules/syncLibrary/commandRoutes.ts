@@ -76,6 +76,8 @@ const COMMANDS = [
   'expense.update',
   'expense.delete',
   'expense.restore',
+  'attachment.add',
+  'attachment.delete',
   'draft.adopt',
   'conflict.resolve',
 ] as const;
@@ -249,6 +251,41 @@ const expenseUpdatePayloadSchema = z
   .strict();
 
 const expenseRefPayloadSchema = z.object({ expense_id: z.string().min(1).max(120) }).strict();
+
+const ATTACHMENT_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'application/pdf',
+  'text/plain',
+] as const;
+
+const attachmentSha256Schema = z
+  .string()
+  .trim()
+  .regex(/^(sha256:)?[0-9a-fA-F]{64}$/)
+  .transform((value) => value.toLowerCase().replace(/^sha256:/, ''));
+
+const attachmentAddPayloadSchema = z
+  .object({
+    expense_id: z.string().min(1).max(120),
+    attachment_id: z.string().min(1).max(120).optional(),
+    file_name: z.string().trim().min(1).max(255),
+    mime_type: z.enum(ATTACHMENT_MIME_TYPES),
+    byte_size: z.number().int().min(1).max(5 * 1024 * 1024),
+    sha256: attachmentSha256Schema,
+  })
+  .strict();
+
+const attachmentDeletePayloadSchema = z
+  .object({
+    expense_id: z.string().min(1).max(120),
+    attachment_id: z.string().min(1).max(120),
+  })
+  .strict();
 
 const conflictResolvePayloadSchema = z
   .object({
@@ -761,6 +798,32 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
           );
           break;
         }
+        case 'attachment.add': {
+          const parsed = parsePayload(attachmentAddPayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildAttachmentAdd(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'attachment.delete': {
+          const parsed = parsePayload(attachmentDeletePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildAttachmentDelete(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
         case 'draft.adopt': {
           const parsed = parsePayload(draftAdoptPayloadSchema, payload);
           result = await executeCommand(
@@ -1186,6 +1249,161 @@ function buildExpenseLifecycle(ctx: BoundCommandContext, expenseId: string, dele
     ],
     result: { expense_id: expenseId, deleted, deleted_at: deleted ? ctx.now : null },
     auditAfter: { expense_id: expenseId },
+  };
+}
+
+function requireLiveExpenseRevision(ctx: BoundCommandContext, expenseId: string): ExpenseRevisionValue {
+  const existing = expenseRevision(ctx.projection, expenseId);
+  if (!existing) {
+    const anyRegister = getProjectedRegister(ctx.projection, expenseRegisterPath(expenseId, 'revision'));
+    if (anyRegister.status === 'conflict') {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        {
+          reason: 'expense_revision_conflict',
+          expense_id: expenseId,
+          register: expenseRegisterPath(expenseId, 'revision'),
+        },
+        '账单存在冲突，请先解决冲突',
+      );
+    }
+    throw new AppError(404, 'NOT_FOUND', { reason: 'expense_not_found', expense_id: expenseId }, '账单不存在');
+  }
+  if (expenseDeleted(ctx.projection, expenseId)) {
+    throw new AppError(409, 'CONFLICT', { reason: 'expense_deleted', expense_id: expenseId }, '账单已删除，不能修改附件');
+  }
+  return existing;
+}
+
+async function buildAttachmentAdd(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof attachmentAddPayloadSchema>,
+) {
+  const existing = requireLiveExpenseRevision(ctx, payload.expense_id);
+  const attachmentId = payload.attachment_id ?? newId('att');
+  const metaRegister = attachmentRegisterPath(attachmentId, 'meta');
+  const existingMeta = getProjectedRegister(ctx.projection, metaRegister);
+  if (existingMeta.status === 'conflict') {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'attachment_meta_conflict', attachment_id: attachmentId, register: metaRegister },
+      '附件存在冲突，请先解决冲突',
+    );
+  }
+  if (existingMeta.status === 'resolved') {
+    throw new AppError(409, 'CONFLICT', { reason: 'attachment_exists', attachment_id: attachmentId }, '附件已存在');
+  }
+  if (existing.attachmentIds.length >= 100) {
+    throw new AppError(409, 'CONFLICT', { reason: 'attachment_limit_reached', expense_id: payload.expense_id }, '账单附件数量已达上限');
+  }
+  const blobRows = await ctx.tx.query<Record<string, unknown>>(
+    'SELECT sha256, byte_size, mime_type FROM sync_blobs WHERE sha256 = ?',
+    [payload.sha256],
+  );
+  const blob = blobRows.rows[0];
+  if (!blob) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'blob_missing', sha256: payload.sha256 },
+      '附件 blob 尚未上传，请先上传并校验哈希',
+    );
+  }
+  if (Number(blob['byte_size']) !== payload.byte_size || String(blob['mime_type']) !== payload.mime_type) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      {
+        reason: 'blob_metadata_mismatch',
+        sha256: payload.sha256,
+        expected_byte_size: payload.byte_size,
+        expected_mime_type: payload.mime_type,
+      },
+      '附件元数据与已上传 blob 不一致',
+    );
+  }
+  const revision: ExpenseRevisionValue = {
+    ...existing,
+    attachmentIds: [...existing.attachmentIds.filter((id) => id !== attachmentId), attachmentId],
+  };
+  await ctx.tx.exec(
+    `INSERT INTO sync_blob_refs (ref_id, sha256, library_id, plan_id, attachment_id, expense_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (ref_id) DO NOTHING`,
+    [`${ctx.planId}:${attachmentId}:${payload.sha256}`, payload.sha256, ctx.library.id, ctx.planId, attachmentId, payload.expense_id, ctx.now],
+  );
+  return {
+    writes: [
+      {
+        register: metaRegister,
+        value: {
+          fileName: payload.file_name,
+          mimeType: payload.mime_type,
+          createdAt: ctx.now,
+          byteSize: payload.byte_size,
+          sha256: `sha256:${payload.sha256}`,
+        },
+      },
+      { register: attachmentRegisterPath(attachmentId, 'lifecycle'), value: { deleted: false, deletedAt: null } },
+      { register: expenseRegisterPath(payload.expense_id, 'revision'), value: revision },
+    ],
+    result: {
+      attachment_id: attachmentId,
+      expense_id: payload.expense_id,
+      attachment_ids: revision.attachmentIds,
+      sha256: payload.sha256,
+    },
+    auditAfter: { attachment_id: attachmentId, expense_id: payload.expense_id },
+  };
+}
+
+async function buildAttachmentDelete(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof attachmentDeletePayloadSchema>,
+) {
+  const existing = requireLiveExpenseRevision(ctx, payload.expense_id);
+  if (!existing.attachmentIds.includes(payload.attachment_id)) {
+    throw new AppError(
+      404,
+      'NOT_FOUND',
+      { reason: 'attachment_not_found', attachment_id: payload.attachment_id, expense_id: payload.expense_id },
+      '账单未引用该附件',
+    );
+  }
+  const metaRegister = attachmentRegisterPath(payload.attachment_id, 'meta');
+  if (getProjectedRegister(ctx.projection, metaRegister).status === 'conflict') {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'attachment_meta_conflict', attachment_id: payload.attachment_id, register: metaRegister },
+      '附件存在冲突，请先解决冲突',
+    );
+  }
+  const revision: ExpenseRevisionValue = {
+    ...existing,
+    attachmentIds: existing.attachmentIds.filter((id) => id !== payload.attachment_id),
+  };
+  await ctx.tx.exec(
+    'DELETE FROM sync_blob_refs WHERE library_id = ? AND plan_id = ? AND attachment_id = ?',
+    [ctx.library.id, ctx.planId, payload.attachment_id],
+  );
+  return {
+    writes: [
+      {
+        register: attachmentRegisterPath(payload.attachment_id, 'lifecycle'),
+        value: { deleted: true, deletedAt: ctx.now },
+      },
+      { register: expenseRegisterPath(payload.expense_id, 'revision'), value: revision },
+    ],
+    result: {
+      attachment_id: payload.attachment_id,
+      expense_id: payload.expense_id,
+      deleted: true,
+      attachment_ids: revision.attachmentIds,
+    },
+    auditAfter: { attachment_id: payload.attachment_id, expense_id: payload.expense_id },
   };
 }
 
