@@ -239,7 +239,6 @@ export function SketchMap({
 
   const visible = useMemo(
     () => filterSketchPayload(payload, filter, focusKeys),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [payload, filterSig, focusSig],
   );
 
@@ -312,7 +311,6 @@ export function SketchMap({
       }
     }
     setView(fitView(located, w, h));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, w, h, spotKey, segmentKeySig]);
 
   /** 当前视野内的屏幕像素几何：底图、线段、落点与标签都用这一套坐标。 */
