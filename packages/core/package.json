@@ -94,8 +94,8 @@
       "default": "./src/itinerary/index.ts"
     },
     "./sync": {
-      "types": "./src/sync/cursor.ts",
-      "default": "./src/sync/cursor.ts"
+      "types": "./src/sync/index.ts",
+      "default": "./src/sync/index.ts"
     },
     "./package.json": "./package.json"
   },

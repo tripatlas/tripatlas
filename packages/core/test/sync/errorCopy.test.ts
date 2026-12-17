@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  describeSyncError,
+  resolveSyncFailureCopy,
+  SYNC_ERROR_COPY,
+  type SharedSyncErrorCode,
+} from '../../src/sync/errorCopy';
+
+const KERNEL_CODES: readonly SharedSyncErrorCode[] = [
+  'PREVIEW_STALE',
+  'BASELINE_REQUIRED',
+  'CONFLICT',
+  'CURSOR_AHEAD',
+  'DEVICE_REVOKED',
+  'ACCOUNT_BANNED',
+  'PLAN_PURGED',
+  'LIBRARY_PURGED',
+  'LIBRARY_EPOCH_CHANGED',
+  'ORPHANED_BY_PURGE',
+  'PLAN_BOUND_COMMAND_ONLY',
+  'UNSUPPORTED_PROTOCOL_VERSION',
+  'UNSUPPORTED_MERGE_RULES_VERSION',
+  'CLIENT_VERSION_TOO_OLD',
+  'INVALID_OP',
+  'INVALID_REGISTER_PATH',
+  'INVALID_REGISTER_VALUE',
+  'DUPLICATE_WRITE',
+  'UNSORTED_WRITES',
+  'PAYLOAD_HASH_MISMATCH',
+  'NON_SEQUENTIAL_REPLICA_SEQ',
+  'LAMPORT_NOT_MONOTONIC',
+  'ORIGIN_EQUIVOCATION',
+  'OP_ID_REUSE',
+  'INVALID_RESOLUTION',
+  'UNKNOWN_RESOLVED_CANDIDATE',
+  'RESOLUTION_NOT_COVERED',
+  'CHOSEN_VALUE_MISMATCH',
+  'OWNER_MEMBER_ID_COLLISION',
+  'MISSING_LOCAL_OWNER',
+  'MULTIPLE_LOCAL_OWNERS',
+  'MISSING_REMOTE_OWNER',
+  'INVALID_CAUSAL_CONTEXT',
+];
+
+describe('同步错误码文案与状态映射', () => {
+  it('每个错误码都有非空标题、说明与处理动作', () => {
+    for (const code of KERNEL_CODES) {
+      const copy = SYNC_ERROR_COPY[code];
+      expect(copy.code).toBe(code);
+      expect(copy.title.trim().length).toBeGreaterThan(0);
+      expect(copy.message.trim().length).toBeGreaterThan(0);
+      expect(copy.action.trim().length).toBeGreaterThan(0);
+      expect(copy.preserveLocalData).toBe(true);
+    }
+  });
+
+  it('关键错误码的处理策略符合错误处理矩阵', () => {
+    expect(SYNC_ERROR_COPY.PREVIEW_STALE.action).toContain('重新');
+    expect(SYNC_ERROR_COPY.DEVICE_REVOKED.retry).toBe('reauth');
+    expect(SYNC_ERROR_COPY.DEVICE_REVOKED.message).toContain('本地副本');
+    expect(SYNC_ERROR_COPY.ACCOUNT_BANNED.retry).toBe('none');
+    expect(SYNC_ERROR_COPY.PLAN_PURGED.message).toContain('其他计划不受影响');
+    expect(SYNC_ERROR_COPY.LIBRARY_PURGED.message).toContain('不会自动删除');
+    expect(SYNC_ERROR_COPY.CURSOR_AHEAD.retry).toBe('repair');
+    expect(SYNC_ERROR_COPY.LIBRARY_EPOCH_CHANGED.retry).toBe('repair');
+    expect(SYNC_ERROR_COPY.BASELINE_REQUIRED.message).toContain('基线令牌');
+    expect(SYNC_ERROR_COPY.CONFLICT.message).toContain('冲突');
+    expect(SYNC_ERROR_COPY.ORPHANED_BY_PURGE.message).toContain('隔离');
+  });
+
+  it('未知错误码回退到 UNKNOWN 文案', () => {
+    expect(describeSyncError('NO_SUCH_CODE')).toEqual(SYNC_ERROR_COPY.UNKNOWN);
+    expect(describeSyncError(null)).toEqual(SYNC_ERROR_COPY.UNKNOWN);
+    expect(describeSyncError('DEVICE_REVOKED')).toEqual(SYNC_ERROR_COPY.DEVICE_REVOKED);
+  });
+
+  it('错误码优先于状态码，状态码与网络失败按矩阵映射', () => {
+    expect(resolveSyncFailureCopy({ status: 403, code: 'DEVICE_REVOKED' }).code).toBe('DEVICE_REVOKED');
+    expect(resolveSyncFailureCopy({ status: 410, code: 'PLAN_PURGED' }).code).toBe('PLAN_PURGED');
+    expect(resolveSyncFailureCopy({ status: 401, code: null })).toEqual(SYNC_ERROR_COPY.SESSION_EXPIRED);
+    expect(resolveSyncFailureCopy({ status: 403, code: 'UNKNOWN_SERVER_CODE' }).code).toBe('FORBIDDEN');
+    expect(resolveSyncFailureCopy({ status: 409 })).toEqual(SYNC_ERROR_COPY.CONFLICT);
+    expect(resolveSyncFailureCopy({ status: 410 })).toEqual(SYNC_ERROR_COPY.GONE);
+    expect(resolveSyncFailureCopy({ status: 429 })).toEqual(SYNC_ERROR_COPY.RATE_LIMITED);
+    expect(resolveSyncFailureCopy({ status: 500 })).toEqual(SYNC_ERROR_COPY.SERVER_ERROR);
+    expect(resolveSyncFailureCopy({ status: 502 })).toEqual(SYNC_ERROR_COPY.SERVER_ERROR);
+    expect(resolveSyncFailureCopy({ status: 400 })).toEqual(SYNC_ERROR_COPY.UNKNOWN);
+    expect(resolveSyncFailureCopy({ network: true })).toEqual(SYNC_ERROR_COPY.NETWORK_UNAVAILABLE);
+    expect(resolveSyncFailureCopy({ network: true, status: 503 }).code).toBe('NETWORK_UNAVAILABLE');
+  });
+
+  it('普通 403/410/5xx/429 可退避重试且不清数据', () => {
+    for (const input of [{ status: 403 }, { status: 410 }, { status: 500 }, { status: 429 }]) {
+      expect(resolveSyncFailureCopy(input).retry).toBe('backoff');
+      expect(resolveSyncFailureCopy(input).preserveLocalData).toBe(true);
+    }
+  });
+});

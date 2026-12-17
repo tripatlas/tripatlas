@@ -35,6 +35,7 @@ import {
   type OpOrigin,
 } from './causal';
 import { SYNC_ERROR_CODES, SyncKernelError, type SyncErrorCode } from './errors';
+import { SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION } from './protocol';
 import { generateUuidV7 } from './ids';
 import {
   isCanonicalIdentifier,
@@ -43,8 +44,7 @@ import {
   validateRegisterValue,
 } from './registers';
 
-export const SYNC_PROTOCOL_VERSION = 1;
-export const SYNC_MERGE_RULES_VERSION = 1;
+export { SYNC_PROTOCOL_VERSION, SYNC_MERGE_RULES_VERSION } from './protocol';
 
 /** 活跃候选：某个操作对某寄存器的写入。 */
 export interface Candidate {

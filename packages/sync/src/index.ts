@@ -9,4 +9,17 @@ export * from './ids';
 export * from './registers';
 export * from './causal';
 export * from './merge';
+export {
+  SYNC_PROTOCOL_VERSION,
+  SYNC_MERGE_RULES_VERSION,
+  SYNC_MIN_CLIENT_VERSION,
+  compareClientVersions,
+  currentSyncProtocolDescriptor,
+  checkSyncProtocolCompatibility,
+  type SyncNegotiationErrorCode,
+  type SyncProtocolCompatibilityInput,
+  type SyncProtocolDescriptor,
+  type SyncProtocolCompatibility,
+} from './protocol';
 export * from './forkMerge';
+export * from './eligibility';

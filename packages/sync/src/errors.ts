@@ -32,6 +32,8 @@ export const SYNC_ERROR_CODES = {
   UNSUPPORTED_PROTOCOL_VERSION: 'UNSUPPORTED_PROTOCOL_VERSION',
   /** 操作信封合并规则版本不受支持。 */
   UNSUPPORTED_MERGE_RULES_VERSION: 'UNSUPPORTED_MERGE_RULES_VERSION',
+  /** 客户端版本低于同步要求的最低版本。 */
+  CLIENT_VERSION_TOO_OLD: 'CLIENT_VERSION_TOO_OLD',
   /** 操作信封结构、字段或规范化校验失败。 */
   INVALID_OP: 'INVALID_OP',
   /** 寄存器路径不符合语法或不在规范分类中。 */
