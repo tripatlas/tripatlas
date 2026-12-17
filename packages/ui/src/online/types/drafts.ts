@@ -37,6 +37,8 @@ export interface DraftSummary {
   expired: boolean;
   adopted_version_id: string | null;
   issues_count: number;
+  /** 行程内容摘要（列表卡片展示用）。 */
+  trip_summary?: { days: number; places: number; budget_items: number };
 }
 
 export interface DraftView extends DraftSummary {

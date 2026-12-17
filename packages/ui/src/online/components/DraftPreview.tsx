@@ -15,7 +15,7 @@ export interface DraftPreviewProps {
   changedDayNos: readonly number[];
   activeDay: number | null;
   focusKey?: number;
-  onActiveDayChange: (dayNo: number) => void;
+  onActiveDayChange: (dayNo: number | null) => void;
 }
 
 export function DraftPreview({

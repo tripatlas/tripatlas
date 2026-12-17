@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import type { DraftView } from '../types/drafts.js';
 import { useOnlineServices } from '../services.js';
@@ -18,6 +19,7 @@ import { DraftReview, type DraftCompareTarget } from '../components/DraftReview.
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
+import { Icon } from '../components/Icon.js';
 import { ImportDraftConfirm } from './ImportDraftConfirm.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import type { TripDiff } from '@tripatlas/core/edit';
@@ -123,6 +125,12 @@ export function DraftReviewPage(): JSX.Element {
   }, [compareTarget, draft, isFirstVersion]);
 
   const changeTotal = useMemo(() => countChanges(activeDiff), [activeDiff]);
+  /** 与当前生效版本比较的差异：用于“内容没变就不升级版本”的门禁。 */
+  const currentDiff = useMemo(() => {
+    if (!draft || isFirstVersion) return null;
+    return draft.conflict ? draft.conflict_diff : draft.diff;
+  }, [draft, isFirstVersion]);
+  const noChanges = Boolean(currentDiff !== null && !currentDiff.has_changes);
 
   /** 按需读取某个对比目标对应的「改前」版本内容。 */
   const loadBefore = useCallback(
@@ -190,7 +198,7 @@ export function DraftReviewPage(): JSX.Element {
 
   /** 全部采纳。 */
   const handleAdopt = useCallback(async (): Promise<void> => {
-    if (!draft || draft.expired || draft.status !== 'pending') return;
+    if (!draft || draft.expired || draft.status !== 'pending' || noChanges) return;
     setBusy(true);
     setActionError(null);
     setNotice(null);
@@ -202,7 +210,7 @@ export function DraftReviewPage(): JSX.Element {
     } finally {
       setBusy(false);
     }
-  }, [draft, planId, navigate, services]);
+  }, [draft, planId, navigate, services, noChanges]);
 
   /** 打回（草稿保留）。 */
   const handleReject = useCallback(
@@ -240,8 +248,8 @@ export function DraftReviewPage(): JSX.Element {
     setFocusTick((tick) => tick + 1);
   }, []);
 
-  /** 在完整行程视图里点天导航。 */
-  const handleSelectDay = useCallback((dayNo: number): void => {
+  /** 在完整行程视图里点日期筛选（null = 全部）。 */
+  const handleSelectDay = useCallback((dayNo: number | null): void => {
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
   }, []);
@@ -291,9 +299,17 @@ export function DraftReviewPage(): JSX.Element {
   return (
     <div data-testid="draft-review-page" className="ta-review-page">
       <header className="ta-review-head">
-        <Link to={`/plans/${planId}/itinerary`} className="ta-review-back" data-testid="draft-review-back">
-          ← 返回行程
-        </Link>
+        <Button
+          component={Link}
+          to={`/plans/${planId}/drafts`}
+          variant="outlined"
+          size="small"
+          className="ta-back-button"
+          startIcon={<Icon name="arrow-left" size={16} />}
+          data-testid="draft-review-back"
+        >
+          返回草稿
+        </Button>
         <div>
           <h1 className="ta-review-title">{isFirstVersion ? '首版行程' : '修改草稿'}</h1>
           <p className="ta-muted ta-small ta-review-subtitle">
@@ -317,11 +333,18 @@ export function DraftReviewPage(): JSX.Element {
         error={actionError}
         notice={notice}
         isFirstVersion={isFirstVersion}
+        noChanges={noChanges}
         compareTarget={compareTarget}
         onCompareTargetChange={handleCompareTargetChange}
         onRetryAdopt={() => void handleAdopt()}
         onSelectIssueDay={jumpToDay}
       />
+
+      {noChanges ? (
+        <div className="ta-notice ta-notice--info" style={{ marginBottom: 12 }} data-testid="draft-no-changes">
+          这份草稿与当前版本内容完全一致，不会生成新版本，可在草稿列表放弃。
+        </div>
+      ) : null}
 
       {!isFirstVersion ? (
         <div
@@ -423,6 +446,7 @@ export function DraftReviewPage(): JSX.Element {
         expired={draft.expired}
         onAdopt={() => void handleAdopt()}
         onReject={handleReject}
+        noChanges={noChanges}
         rejectError={rejectError}
         onOpenReject={() => setRejectError(null)}
         replyBaseLabel={

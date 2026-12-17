@@ -18,7 +18,10 @@ export type IconName =
   | 'check'
   | 'pencil'
   | 'more'
-  | 'close';
+  | 'close'
+  | 'arrow-left'
+  | 'file-text'
+  | 'sparkles';
 
 /** 各图标的路径定义。 */
 const PATHS: Record<IconName, string> = {
@@ -37,6 +40,10 @@ const PATHS: Record<IconName, string> = {
   pencil: 'M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3zM13.5 7.5l3 3',
   more: 'M12 5.5h.01M12 12h.01M12 18.5h.01',
   close: 'M6 6l12 12M18 6L6 18',
+  'arrow-left': 'M19 12H5M11 6l-6 6 6 6',
+  'file-text': 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4',
+  sparkles:
+    'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z',
 };
 
 /** 图标属性。 */

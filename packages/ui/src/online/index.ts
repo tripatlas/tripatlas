@@ -65,7 +65,6 @@ export {
 export { DraftChangeList, type DraftChangeListProps } from './components/DraftChangeList.js';
 export { DraftPreview, type DraftPreviewProps } from './components/DraftPreview.js';
 export { SandboxPreview, type SandboxPreviewProps } from './components/SandboxPreview.js';
-export { PendingDrafts, type PendingDraftsProps } from './components/PendingDrafts.js';
 export {
   ImportPrecheckPanel,
   selectPrecheckIssues,

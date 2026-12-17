@@ -20,6 +20,8 @@ export interface DraftReviewProps {
   notice: string | null;
   /** 首版草稿（base_version_no = 0）：没有“改前”，不展示基准对比。 */
   isFirstVersion: boolean;
+  /** 与当前版本内容一致：无需采纳、不会升级版本。 */
+  noChanges?: boolean;
   compareTarget: DraftCompareTarget;
   onCompareTargetChange: (target: DraftCompareTarget) => void;
   onRetryAdopt: () => void;
@@ -61,12 +63,13 @@ export function DraftReview({
   error,
   notice,
   isFirstVersion,
+  noChanges = false,
   compareTarget,
   onCompareTargetChange,
   onRetryAdopt,
   onSelectIssueDay,
 }: DraftReviewProps): JSX.Element {
-  const verdict = draft.issues.length === 0 ? '能采纳' : '要确认';
+  const verdict = noChanges ? '无需采纳' : draft.issues.length === 0 ? '能采纳' : '要确认';
   const conflict = draft.conflict;
   const hasConflict = conflict !== null;
   const status = statusLabel(draft.status);
@@ -76,7 +79,9 @@ export function DraftReview({
       <div className="ta-review-summary__row">
         <span className="ta-review-summary__verdict" data-testid="draft-review-verdict">
           判定：
-          <b style={{ color: draft.issues.length === 0 ? 'var(--accent)' : 'var(--city)' }}>{verdict}</b>
+          <b style={{ color: noChanges ? 'var(--sub)' : draft.issues.length === 0 ? 'var(--accent)' : 'var(--city)' }}>
+            {verdict}
+          </b>
           {draft.issues.length > 0 ? `（${draft.issues.length} 项需要留意）` : ''}
         </span>
         <span className="ta-muted ta-small" data-testid="draft-review-source">

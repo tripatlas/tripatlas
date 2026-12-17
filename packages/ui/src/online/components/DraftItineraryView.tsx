@@ -3,26 +3,17 @@
  * ---------------------------------------------------------------
  * 行程正文由共享包渲染器产出，经 `TripSurface` 的静态只读模式挂载：
  * - 只挂载共享渲染器的 HTML / CSS，不启动运行时脚本、监听与地图；
- * - 整页单滚动（外层不再套固定高度滚动盒），按天定位直接滚动页面；
- * - 本组件只负责视图切换、天导航、标题摘要与高亮，不重画任何行程正文。
+ * - 整页单滚动（外层不再套固定高度滚动盒），按天筛选/定位直接滚动页面；
+ * - 版本切换使用分段控件，日期筛选与正式行程页的「日期 + 全部 / D1 / D2」胶囊一致；
+ * - 本组件只负责视图切换、日期筛选、标题摘要与高亮，不重画任何行程正文。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Button from '@mui/material/Button';
 import type { TripData } from '@tripatlas/core/types';
 import { TripSurface } from './TripSurface.js';
 
-/** 高亮元素的类名（样式见 global.css，用 outline 呈现，不改变布局）。 */
-const CHANGED_CLASS = 'ta-draft-changed';
-
-/** 在容器里给某一天加高亮并滚进视野。 */
-function highlightDay(host: HTMLElement | null, dayNo: number): void {
-  if (!host) return;
-  host.querySelectorAll(`.${CHANGED_CLASS}`).forEach((node) => node.classList.remove(CHANGED_CLASS));
-  const node = host.querySelector<HTMLElement>(`article.daycard[data-d="${dayNo}"]`);
-  if (!node) return;
-  node.classList.add(CHANGED_CLASS);
-  node.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
-}
+/** 选中日的高亮类名（样式见 global.css，用 outline 呈现，不改变布局）。 */
+const SELECTED_CLASS = 'ta-draft-changed';
 
 /** 只读行程视图属性。 */
 export interface DraftItineraryViewProps {
@@ -45,13 +36,13 @@ export interface DraftItineraryViewProps {
   /** 改前加载失败后重试。 */
   onRetryBefore?: () => void;
   /** 有改动的天（用于天导航上的标记）。 */
-  changedDayNos: readonly number[];
-  /** 当前聚焦的天。 */
+  changedDayNos?: readonly number[];
+  /** 当前选中的日期（null = 全部）。 */
   activeDay: number | null;
   /** 每次用户点击定位时递增，保证重复点击同一天也会重新滚动高亮。 */
   focusKey?: number;
-  /** 聚焦天变化（用户点击天导航）。 */
-  onActiveDayChange: (dayNo: number) => void;
+  /** 选中日期变化（用户点击日期胶囊；null = 全部）。 */
+  onActiveDayChange: (dayNo: number | null) => void;
 }
 
 /** 草稿用只读行程视图（共享渲染器静态模式）。 */
@@ -65,7 +56,6 @@ export function DraftItineraryView({
   missingBeforeText = '改前版本暂不可用，只能查看改后内容。',
   onRequestBefore,
   onRetryBefore,
-  changedDayNos,
   activeDay,
   focusKey = 0,
   onActiveDayChange,
@@ -79,15 +69,37 @@ export function DraftItineraryView({
   }, [canShowBeforeTab, view]);
 
   const showingBefore = view === 'before' && canShowBeforeTab;
-
-  useEffect(() => {
-    if (activeDay === null) return;
-    if (showingBefore && !beforePayload) return;
-    highlightDay(bodyRef.current, activeDay);
-  }, [activeDay, focusKey, view, showingBefore, beforePayload, payload]);
-
   const days = Array.isArray(payload.days) ? payload.days : [];
-  const changedSet = useMemo(() => new Set(changedDayNos), [changedDayNos]);
+  const viewedDays =
+    showingBefore && beforePayload && Array.isArray(beforePayload.days) ? beforePayload.days : days;
+  const dayExistsInView = activeDay !== null && viewedDays.some((day) => day.day_no === activeDay);
+  /** 当前视图实际生效的筛选日：改前版本没有该天时按「全部」展示。 */
+  const effectiveDay = activeDay !== null && dayExistsInView ? activeDay : null;
+
+  /** 正文挂载 / 切换后：按选中日期筛选日卡，并把选中的天滚动进视野。 */
+  useEffect(() => {
+    const host = bodyRef.current;
+    if (!host) return;
+    host.querySelectorAll(`.${SELECTED_CLASS}`).forEach((node) => node.classList.remove(SELECTED_CLASS));
+    const cards = host.querySelectorAll<HTMLElement>('article.daycard[data-d]');
+    cards.forEach((card) => {
+      const dayNo = Number(card.getAttribute('data-d'));
+      const visible = effectiveDay === null || dayNo === effectiveDay;
+      card.style.display = visible ? '' : 'none';
+      if (visible && effectiveDay !== null && dayNo === effectiveDay) card.classList.add(SELECTED_CLASS);
+    });
+    if (effectiveDay === null) return;
+    const target = host.querySelector<HTMLElement>(`article.daycard[data-d="${effectiveDay}"]`);
+    target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [
+    effectiveDay,
+    focusKey,
+    view,
+    showingBefore,
+    beforePayload,
+    payload,
+  ]);
+
   const title = typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim() : '';
   const subtitle = typeof payload.subtitle === 'string' ? payload.subtitle.trim() : '';
   const dates = [payload.meta?.date_from, payload.meta?.date_to].filter(Boolean).join(' – ');
@@ -101,14 +113,14 @@ export function DraftItineraryView({
     <section className="ta-preview-pane ta-itinerary-view" data-testid="preview-pane">
       <div className="ta-itinerary-toolbar">
         {canShowBeforeTab ? (
-          <div className="ta-preview-toolbar__views" role="tablist" aria-label="行程视图">
+          <div className="ta-segmented" role="tablist" aria-label="行程版本视图">
             <button
               type="button"
               role="tab"
               aria-selected={view === 'after'}
               data-testid="preview-view-after"
               onClick={() => setView('after')}
-              className={view === 'after' ? 'ta-chip ta-chip--on' : 'ta-chip'}
+              className={view === 'after' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
             >
               改后
             </button>
@@ -118,7 +130,7 @@ export function DraftItineraryView({
               aria-selected={view === 'before'}
               data-testid="preview-view-before"
               onClick={handleBefore}
-              className={view === 'before' ? 'ta-chip ta-chip--on' : 'ta-chip'}
+              className={view === 'before' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
             >
               {beforeLabel}
             </button>
@@ -128,21 +140,33 @@ export function DraftItineraryView({
         )}
       </div>
 
-      {days.length > 0 ? (
-        <div className="ta-preview-days" data-testid="preview-day-nav">
-          <span className="ta-muted ta-small">跳到：</span>
-          {days.map((day) => (
+      {viewedDays.length > 0 ? (
+        <div className="ta-day-filter" data-testid="preview-day-nav">
+          <span className="ta-day-filter__label">日期</span>
+          <div className="ta-day-filter__chips">
             <button
-              key={day.day_no}
               type="button"
-              data-testid={`day-jump-${day.day_no}`}
-              className={activeDay === day.day_no ? 'ta-chip ta-chip--on' : 'ta-chip'}
-              onClick={() => onActiveDayChange(day.day_no)}
+              className={effectiveDay === null ? 'ta-day-chip ta-day-chip--on' : 'ta-day-chip'}
+              aria-pressed={effectiveDay === null}
+              data-testid="day-filter-all"
+              onClick={() => onActiveDayChange(null)}
             >
-              第 {day.day_no} 天
-              {changedSet.has(day.day_no) ? <span className="ta-change-dot" aria-label="有改动" /> : null}
+              全部
             </button>
-          ))}
+            {viewedDays.map((day) => (
+              <button
+                key={day.day_no}
+                type="button"
+                data-testid={`day-jump-${day.day_no}`}
+                title={typeof day.date === 'string' && day.date ? day.date : undefined}
+                aria-pressed={effectiveDay === day.day_no}
+                className={effectiveDay === day.day_no ? 'ta-day-chip ta-day-chip--on' : 'ta-day-chip'}
+                onClick={() => onActiveDayChange(day.day_no)}
+              >
+                D{day.day_no}
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
 

@@ -35,6 +35,7 @@ function summary(overrides: Partial<DraftSummary>): DraftSummary {
     expired: false,
     adopted_version_id: null,
     issues_count: 0,
+    trip_summary: { days: 2, places: 3, budget_items: 1 },
     ...overrides,
   };
 }
@@ -92,6 +93,10 @@ describe('草稿 Tab', () => {
     expect(screen.getByTestId('drafts-section-handled').textContent).toContain('已放弃导入');
     expect(screen.getByTestId('draft-status-draft_pending').textContent).toBe('待确认');
     expect(screen.getByTestId('draft-status-draft_expired').textContent).toBe('已过期');
+    expect(screen.getByTestId('draft-card-draft_pending').textContent).toContain('2 天 · 3 个地点 · 1 条预算');
+    expect(screen.getByTestId('draft-card-draft_pending').textContent).toContain('导入');
+    expect(screen.getByTestId('draft-card-draft_rejected').textContent).toContain('外部 AI');
+    expect(screen.queryByTestId('drafts-refresh')).toBeNull();
     expect(onCount).toHaveBeenCalledWith(1);
 
     // 可放弃：待确认与已过期；已打回 / 已处理不显示放弃。

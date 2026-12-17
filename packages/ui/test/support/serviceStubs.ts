@@ -13,6 +13,8 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       deletePlan: fn,
       restorePlan: fn,
       transferOwnership: fn,
+      listSyncConflicts: fn,
+      resolveSyncConflict: fn,
     },
     members: {
       listMembers: fn,

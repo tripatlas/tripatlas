@@ -64,7 +64,7 @@ export function DraftChangeList({ diff, activeDay, onSelectDay }: DraftChangeLis
         <div className="ta-review-side__head">
           <b>改了什么</b>
         </div>
-        <p className="ta-muted ta-small">没有检测到与基准版本不同的内容。</p>
+        <p className="ta-muted ta-small">没有检测到不同的内容，不需要升级版本。</p>
       </section>
     );
   }

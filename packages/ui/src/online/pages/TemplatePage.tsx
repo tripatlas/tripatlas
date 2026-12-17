@@ -287,7 +287,7 @@ export function TemplatePage(): JSX.Element {
                   </p>
                 ) : null}
                 <p className="ta-small ta-muted" style={{ marginTop: 10 }}>
-                  把提示词发给已连接的 AI；它提交后会返回一个评审链接，也可以回到行程页顶部「待审草稿」采纳。
+                  把提示词发给已连接的 AI；它提交后会返回一个评审链接，也可以回到计划页的「草稿」Tab 里确认采纳。
                 </p>
               </Paper>
             </div>

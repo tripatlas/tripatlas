@@ -14,6 +14,7 @@ import { IMPORT_DRAFT_NOT_ADOPTABLE_CODE } from '@tripatlas/core';
 import type { TripDiff } from '@tripatlas/core/edit';
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
+import { Icon } from '../components/Icon.js';
 import { draftSourceLabel, type DraftCompareTarget } from '../components/DraftReview.js';
 import { sanitizeImportCopy } from '../lib/importIssueCopy.js';
 import { useOnlineServices } from '../services.js';
@@ -113,7 +114,10 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   const isPendingStored = draft.status === 'pending' || draft.status === 'expired';
   const isReferenceOnly =
     draft.issues.some((issue) => issue.code === IMPORT_DRAFT_NOT_ADOPTABLE_CODE) || days === 0;
-  const canAdopt = draft.status === 'pending' && !isExpired && !isReferenceOnly;
+  const currentDiff = draft.conflict ? draft.conflict_diff : draft.diff;
+  /** 与当前生效版本完全一致：不需要生成新版本。 */
+  const noChanges = !isFirstVersion && currentDiff !== null && !currentDiff.has_changes;
+  const canAdopt = draft.status === 'pending' && !isExpired && !isReferenceOnly && !noChanges;
   const canDiscard = isPendingStored;
 
   const keptIssues = useMemo(() => draft.issues.filter((issue) => issue.kept), [draft.issues]);
@@ -204,13 +208,13 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
     setFocusTick((tick) => tick + 1);
   }, []);
 
-  const handleSelectDay = useCallback((dayNo: number): void => {
+  const handleSelectDay = useCallback((dayNo: number | null): void => {
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
   }, []);
 
   const handleAdopt = async (): Promise<void> => {
-    if (!canAdopt || busy) return;
+    if (!canAdopt || noChanges || busy) return;
     setBusy('adopt');
     setActionError(null);
     try {
@@ -250,10 +254,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   const canShowBefore = !isFirstVersion && activeDiff !== null;
   const missingBeforeText =
     compareTarget === 'current' ? '当前版本内容暂不可用，只能查看改后内容。' : '基准版本已删除，只能查看改后内容。';
-  const keptSuffix = keptIssues.length > 0 ? `（保留 ${keptIssues.length} 项原样）` : '';
-  const adoptLabel = isFirstVersion
-    ? `采纳为正式行程${keptSuffix}`
-    : `采纳为 v${targetVersionNo}${keptSuffix}`;
+  const adoptLabel = isFirstVersion ? '采纳为正式行程' : `采纳为 v${targetVersionNo}`;
 
   const itineraryView = (showCompare: boolean) => (
     <DraftItineraryView
@@ -279,9 +280,17 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   return (
     <div data-testid="import-draft-confirm" className="ta-review-page ta-import-confirm">
       <header className="ta-review-head">
-        <Link to={`/plans/${planId}/drafts`} className="ta-review-back" data-testid="draft-review-back">
-          ← 草稿列表
-        </Link>
+        <Button
+          component={Link}
+          to={`/plans/${planId}/drafts`}
+          variant="outlined"
+          size="small"
+          className="ta-back-button"
+          startIcon={<Icon name="arrow-left" size={16} />}
+          data-testid="draft-review-back"
+        >
+          返回草稿
+        </Button>
         <div>
           <h1 className="ta-review-title">确认导入</h1>
           <p className="ta-muted ta-small ta-review-subtitle">
@@ -322,6 +331,12 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
         {isReferenceOnly ? (
           <div className="ta-notice ta-notice--warn" style={{ marginTop: 10 }} data-testid="draft-review-reference-notice">
             这份草稿内容不完整，只能查看，不能采纳为正式行程。请整理成完整行程后重新导入。
+          </div>
+        ) : null}
+
+        {noChanges && isPendingStored ? (
+          <div className="ta-notice ta-notice--info" style={{ marginTop: 10 }} data-testid="draft-no-changes">
+            这份草稿与当前版本内容完全一致，不会生成新版本，可以直接放弃。
           </div>
         ) : null}
 
@@ -467,21 +482,23 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
       <div className="ta-import-actions ta-review-actions" data-testid="draft-action-bar">
         <div className="ta-review-actions__inner">
           <div className="ta-review-actions__summary ta-small">
-            {canAdopt
-              ? isFirstVersion
-                ? '采纳后会成为正式行程，之前的历史版本仍可找回。'
-                : `采纳后会生成 v${targetVersionNo}，并整份替换当前行程。`
-              : isReferenceOnly && isPendingStored
-                ? '内容不完整，只能查看或放弃。'
-                : isExpired && isPendingStored
-                  ? '草稿已过期，只能查看或放弃。'
-                  : '这份草稿已处理，不能再操作。'}
+            {noChanges && isPendingStored
+              ? '与当前版本内容一致，不会生成新版本。'
+              : canAdopt
+                ? isFirstVersion
+                  ? '采纳后会成为正式行程，之前的历史版本仍可找回。'
+                  : `采纳后会生成 v${targetVersionNo}，并整份替换当前行程。`
+                : isReferenceOnly && isPendingStored
+                  ? '内容不完整，只能查看或放弃。'
+                  : isExpired && isPendingStored
+                    ? '草稿已过期，只能查看或放弃。'
+                    : '这份草稿已处理，不能再操作。'}
           </div>
           <div className="ta-review-actions__buttons">
             {canDiscard ? (
               <Button
                 size="small"
-                variant="outlined"
+                variant={noChanges ? 'contained' : 'outlined'}
                 color="error"
                 onClick={() => setDiscardOpen(true)}
                 disabled={busy !== null}
@@ -498,7 +515,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
                 disabled={!canAdopt || busy !== null}
                 data-testid="draft-review-adopt"
               >
-                {busy === 'adopt' ? '正在采纳…' : adoptLabel}
+                {busy === 'adopt' ? '正在采纳…' : noChanges ? '无需采纳' : adoptLabel}
               </Button>
             ) : null}
           </div>

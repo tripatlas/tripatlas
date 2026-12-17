@@ -71,6 +71,13 @@ function dayOf(payload: Record<string, unknown>, dayNo: number): Record<string, 
   return day;
 }
 
+/** 相对基准行程有真实改动的草稿载荷（避免撞上“无改动不升级版本”的门禁）。 */
+function modifiedTrip(): Record<string, unknown> {
+  const payload = clone(buildTrip());
+  dayOf(payload, 1)['title'] = 'D1 出发（已调整）';
+  return payload;
+}
+
 describe('草稿与提案', () => {
   let harness: Harness;
   let ownerToken: string;
@@ -109,7 +116,7 @@ describe('草稿与提案', () => {
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source_channel: 'ai_mcp', ...body });
+      .send({ payload: modifiedTrip(), source_channel: 'ai_mcp', ...body });
     expect(response.status).toBe(201);
     return response.body as Record<string, unknown>;
   }
@@ -181,6 +188,18 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     expect(again.status).toBe(201);
     expect((again.body['version'] as Record<string, unknown>)['id']).toBe(version['id']);
     expect((await readItinerary(planId))['versions']).toHaveLength(2);
+  });
+
+  it('草稿内容与当前版本完全一致：采纳返回 409，不生成新版本', async () => {
+    const { planId } = await planWithVersion();
+    const draft = await createDraft(planId, { payload: buildTrip() });
+    const adopted = await harness
+      .request()
+      .post(`/api/drafts/${String(draft['id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopted.status).toBe(409);
+    expect(String(adopted.body['error']['message'])).toContain('内容和当前版本相同');
+    expect((await readItinerary(planId))['versions']).toHaveLength(1);
   });
 
   it('并发采纳同一草稿：只落一个版本，两个请求返回同一版本', async () => {
@@ -356,7 +375,7 @@ function activeIdOf(view: Record<string, unknown>): unknown {
 
   it('记账域字段被剥离（R-3）：不入库、记 issues、采纳后的版本里也没有', async () => {
     const { planId } = await planWithVersion();
-    const payload = { ...buildTrip(), expenses: [{ id: 'e1' }], amount: 12345, payer_id: 'm1' };
+    const payload = { ...modifiedTrip(), expenses: [{ id: 'e1' }], amount: 12345, payer_id: 'm1' };
     const draft = await createDraft(planId, { payload });
 
     const detail = await harness
@@ -511,7 +530,7 @@ describe('放弃草稿（discard）', () => {
       .request()
       .post(`/api/plans/${plan.planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source_channel: 'inbox_text', base_version_no: 1 });
+      .send({ payload: modifiedTrip(), source_channel: 'inbox_text', base_version_no: 1 });
     expect(draft.status).toBe(201);
     return { planId: plan.planId, draftId: String(draft.body['id']), versionCount: 1 };
   }
@@ -629,6 +648,7 @@ describe('放弃草稿（discard）', () => {
     expect(response.status).toBe(200);
     const row = (response.body as Array<Record<string, unknown>>).find((item) => item['id'] === draftId);
     expect(row?.['title']).toBe('草稿行程');
+    expect(row?.['trip_summary']).toEqual({ days: 2, places: 0, budget_items: 1 });
   });
 
   it('导入草稿带“不可采纳”标记或没有每日安排时，采纳返回 409', async () => {

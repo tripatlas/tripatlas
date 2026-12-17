@@ -30,6 +30,7 @@ vi.mock('../../src/services/http/onlineApi', async (importOriginal) => {
       updated_at: '2031-01-01T00:00:00.000Z',
     })),
     listVersions: vi.fn(async () => []),
+    getActiveItinerary: vi.fn(async () => null),
   };
 });
 

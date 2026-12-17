@@ -604,20 +604,6 @@ p {
   display: none !important;
 }
 
-.ta-pending-drafts__compact {
-  display: none;
-  align-self: flex-start;
-  margin: 6px 12px 0;
-  padding: 5px 10px;
-  border: 1px solid var(--accent-line);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
 /* ══════════ 行程子 Tab 内联编辑入口（宿主注入吸顶头部槽位） ══════════ */
 .ta-editbar {
   display: flex;
@@ -1611,11 +1597,6 @@ article.daycard > .ta-rec__panel {
 
   .ta-only-desktop {
     display: none !important;
-  }
-
-  .ta-pending-drafts__compact {
-    display: inline-flex;
-    align-items: center;
   }
 }
 
@@ -3473,12 +3454,14 @@ article.daycard > .ta-rec__panel {
 
 /* 评审 / 确认页是独立滚动容器：底部留白不能压在滚动容器上，否则 sticky 操作栏会被底部内边距顶高 */
 .ta-review-page {
+  padding-top: 20px;
   padding-bottom: 0;
 }
 
 @media (max-width: 768px) {
   .ta-import-page,
   .ta-review-page {
+    padding-top: 12px;
     padding-bottom: 12px;
   }
 
@@ -3490,4 +3473,487 @@ article.daycard > .ta-rec__panel {
   .ta-import-actions {
     bottom: 12px;
   }
+}
+
+/* ── 草稿页 / 确认页：返回按钮、分段控件、与行程一致的日期筛选 ── */
+.ta-back-button.MuiButton-root {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 5px 12px 5px 9px;
+  border-radius: 999px;
+  border-color: var(--line-strong, var(--line));
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: none;
+  background: var(--card);
+}
+
+.ta-back-button.MuiButton-root:hover {
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-review-head {
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.ta-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.ta-segmented__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  min-height: 32px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s, color 0.16s, box-shadow 0.16s;
+}
+
+.ta-segmented__btn:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.ta-segmented__btn--on,
+.ta-segmented__btn--on:hover {
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+}
+
+.ta-day-filter {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ta-day-filter__label {
+  flex: none;
+  width: 28px;
+  font-size: 11px;
+  line-height: 27px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.ta-day-filter__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ta-day-chip {
+  flex: none;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 600;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+}
+
+.ta-day-chip:hover {
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-day-chip--on,
+.ta-day-chip--on:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.ta-itinerary-toolbar {
+  margin-bottom: 8px;
+}
+
+/* ── 计划页草稿 Tab（重做版） ── */
+.ta-drafts-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-drafts-head__main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ta-drafts-head__icon {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--soft-line, var(--line));
+}
+
+.ta-drafts-head__sub {
+  margin: 4px 0 0;
+}
+
+.ta-drafts-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ta-drafts-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ta-drafts-stat b {
+  color: var(--ink);
+}
+
+.ta-drafts-stat--pending {
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-drafts-stat--pending b {
+  color: var(--accent);
+}
+
+.ta-drafts-tab__sections {
+  margin-top: 16px;
+  gap: 22px;
+}
+
+.ta-drafts-section__head,
+.ta-drafts-handled__summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.ta-drafts-section__head .ta-drafts-tab__section-title,
+.ta-drafts-handled__summary .ta-drafts-tab__section-title {
+  margin: 0;
+  font-size: 14px;
+}
+
+.ta-drafts-count {
+  display: inline-flex;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ta-drafts-section .ta-draft-list {
+  gap: 10px;
+}
+
+.ta-drafts-none {
+  padding: 14px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md, 12px);
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+}
+
+.ta-draft-card {
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md, 14px);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.16s, box-shadow 0.16s, transform 0.16s;
+}
+
+.ta-draft-card:hover {
+  border-color: var(--line-strong, var(--line));
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07);
+}
+
+.ta-draft-card__tile {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-draft-card--import .ta-draft-card__tile {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-draft-card--ai .ta-draft-card__tile {
+  background: rgba(124, 58, 237, 0.1);
+  color: #6d28d9;
+}
+
+.ta-draft-card--platform .ta-draft-card__tile {
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+}
+
+.ta-draft-card--manual .ta-draft-card__tile {
+  background: var(--surface-2);
+  color: var(--sub);
+}
+
+.ta-draft-card__main {
+  padding-top: 1px;
+}
+
+.ta-draft-card__title-row {
+  gap: 8px;
+}
+
+.ta-draft-card__title {
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.ta-draft-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.5;
+}
+
+.ta-draft-source-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--sub);
+  font-weight: 600;
+}
+
+.ta-draft-card__issues {
+  color: var(--warn-ink, #9a3412);
+  font-weight: 600;
+}
+
+.ta-draft-card__actions {
+  align-self: center;
+  gap: 4px;
+}
+
+.ta-draft-card__actions .MuiButton-root {
+  text-transform: none;
+  font-weight: 600;
+  border-radius: 999px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.ta-drafts-handled__summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 6px 0;
+}
+
+.ta-drafts-handled__summary::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 5px solid var(--muted);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.16s;
+}
+
+.ta-drafts-handled[open] .ta-drafts-handled__summary::before {
+  transform: rotate(90deg);
+}
+
+.ta-drafts-empty {
+  margin-top: 20px;
+  padding: 34px 18px;
+  border: 1px dashed var(--line-strong, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.ta-drafts-empty__icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--soft);
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
+.ta-drafts-empty b {
+  font-size: 15px;
+}
+
+.ta-drafts-empty p {
+  max-width: 360px;
+  margin: 0 0 8px;
+}
+
+@media (max-width: 768px) {
+  .ta-back-button.MuiButton-root {
+    min-height: 44px;
+  }
+
+  .ta-segmented__btn {
+    min-height: 40px;
+    padding: 6px 16px;
+  }
+
+  .ta-drafts-head {
+    gap: 10px;
+  }
+
+  .ta-drafts-head__icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+
+  .ta-draft-card {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .ta-draft-card__main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .ta-draft-card__actions {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 2px;
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+  }
+
+  .ta-draft-card__actions .MuiButton-root {
+    min-height: 40px;
+  }
+}
+
+/* 改动清单样式收紧：行距更稳，手机端字段纵向排布 */
+.ta-review-changes {
+  padding: 2px 0;
+}
+
+.ta-change-group {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 12px);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.ta-change-group__bar {
+  padding: 8px 12px;
+  background: var(--surface-2);
+}
+
+.ta-change-lines {
+  padding: 4px 12px 8px;
+}
+
+.ta-change-line {
+  padding: 8px 0;
+}
+
+.ta-change-line__label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 768px) {
+  .ta-change-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+}
+
+/* 导入确认页的操作栏同时带 ta-import-actions：内层必须撑满，否则手机端按钮只占一截宽度 */
+.ta-import-actions.ta-review-actions .ta-review-actions__inner {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+
+.ta-review-actions__buttons .MuiButton-root {
+  white-space: nowrap;
 }

@@ -37,7 +37,6 @@ import {
 import { TripSurface, type TripNodeDetail } from '../components/TripSurface.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
 import { PlaceDetailPanel } from '../components/PlaceDetailPanel.js';
-import { PendingDrafts } from '../components/PendingDrafts.js';
 import { Icon } from '../components/Icon.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
@@ -407,8 +406,6 @@ export function ItineraryTab({
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       {editControls}
-
-      <PendingDrafts planId={planId} refreshKey={version?.id ?? ''} />
 
       <div style={{ flex: 1, minHeight: 0 }}>
         <TripSurface

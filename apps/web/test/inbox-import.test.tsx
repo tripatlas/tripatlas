@@ -15,7 +15,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SessionProvider } from '../src/hooks/useSession';
 import { ImportPage } from '../src/pages/ImportPage';
 import { draftsApi } from '../src/services/http/drafts';
-import { getPlan, listVersions } from '../src/services/http/onlineApi';
+import { getActiveItinerary, getPlan, listVersions } from '../src/services/http/onlineApi';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 import { exportContractPackage } from '@tripatlas/core/export';
 import type { TripData } from '@tripatlas/core/types';
@@ -63,6 +63,7 @@ vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
       updated_at: '2031-01-01T00:00:00.000Z',
     })),
     listVersions: vi.fn(async () => []),
+    getActiveItinerary: vi.fn(async () => null),
   };
 });
 
@@ -149,6 +150,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   vi.mocked(listVersions).mockResolvedValue([]);
+  vi.mocked(getActiveItinerary).mockResolvedValue(null);
   vi.mocked(draftsApi.discard).mockResolvedValue({} as never);
   vi.mocked(draftsApi.create).mockResolvedValue({ id: 'draft_1', base_version_no: 0, status: 'pending' } as never);
   vi.mocked(draftsApi.adopt).mockResolvedValue({
@@ -318,6 +320,25 @@ describe('导入页 · 逐条选择与草稿', () => {
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
     expect(draftsApi.adopt).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
+  });
+
+  it('导入内容与当前行程完全一致：提示不需要导入，不生成草稿也不提供升级按钮', async () => {
+    vi.mocked(listVersions).mockResolvedValue([
+      { id: 'iv_cur', plan_id: 'plan_m4b', version_no: 2, summary: '', created_at: '2031-01-02T00:00:00.000Z' } as never,
+    ]);
+    const active = cleanTrip();
+    active.title = '样例计划';
+    active.meta = { ...active.meta, origin: '昆明', destinations: ['大理'], travelers: 2 };
+    vi.mocked(getActiveItinerary).mockResolvedValue({ id: 'iv_cur', version_no: 2, data: active } as never);
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
+    await waitFor(() => expect(screen.getByTestId('import-no-changes')).toBeTruthy());
+    expect(screen.getByTestId('import-no-changes').textContent).toContain('不会生成新版本');
+    expect(screen.queryByTestId('inbox-review-draft')).toBeNull();
+    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
+    expect(screen.queryByTestId('inbox-save-draft')).toBeNull();
+    expect(screen.getByTestId('inbox-back-itinerary')).toBeTruthy();
+    expect(draftsApi.create).not.toHaveBeenCalled();
   });
 
   it('空行程（days: []）：只能保存不可采纳草稿，不提供确认导入', async () => {

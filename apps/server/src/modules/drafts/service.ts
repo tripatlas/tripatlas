@@ -75,6 +75,8 @@ export interface DraftSummary {
   adopted_version_id: string | null;
   /** 提示项条数（列表不返回全文，详情才有）。 */
   issues_count: number;
+  /** 行程内容摘要（列表卡片展示用）。 */
+  trip_summary: { days: number; places: number; budget_items: number };
 }
 
 /** 草稿详情（`GET /api/drafts/:id`）。 */
@@ -184,6 +186,16 @@ function draftTitleOf(row: DraftRow): string {
   return typeof payload['title'] === 'string' ? payload['title'].trim() : '';
 }
 
+/** 从草稿载荷里取行程摘要（脏数据降级为 0）。 */
+function draftTripSummaryOf(row: DraftRow): { days: number; places: number; budget_items: number } {
+  const payload = parseJson<Record<string, unknown>>(row.payload, {});
+  const count = (key: string): number => {
+    const value = payload[key];
+    return Array.isArray(value) ? value.length : 0;
+  };
+  return { days: count('days'), places: count('places'), budget_items: count('budget_items') };
+}
+
 // ── 构造响应 ───────────────────────────────────────────────────────────
 
 /** 行 → 摘要。 */
@@ -202,6 +214,7 @@ function toSummary(row: DraftRow, at: string): DraftSummary {
     expired,
     adopted_version_id: row.adopted_version_id ?? null,
     issues_count: parseIssues(row.issues).length,
+    trip_summary: draftTripSummaryOf(row),
   };
 }
 
@@ -562,6 +575,21 @@ export async function adoptDraft(
           { reason: 'draft_empty_itinerary', draft_id: row.id },
           '这份导入草稿没有每日安排，不能采纳为正式行程',
         );
+      }
+    }
+
+    // 与当前生效版本内容完全一致 → 不生成新版本（避免“什么都没改也升级版本”）。
+    if (currentVersionNo > 0) {
+      const versions = await deps.itinerary.listByPlan(row.plan_id);
+      const currentRow = active ?? versions[0];
+      if (currentRow) {
+        const currentData = parseJson<Record<string, unknown>>(currentRow.data_json, {});
+        if (!diffTrips(currentData, payload).has_changes) {
+          throw AppError.conflict(
+            { reason: 'draft_no_changes', draft_id: row.id, current_version_no: currentVersionNo },
+            '内容和当前版本相同，不会生成新版本',
+          );
+        }
       }
     }
 

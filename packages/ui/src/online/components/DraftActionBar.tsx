@@ -19,6 +19,8 @@ export interface DraftActionBarProps {
   isFirstVersion: boolean;
   busy: boolean;
   expired: boolean;
+  /** 与当前版本内容一致：不允许再次采纳生成新版本。 */
+  noChanges?: boolean;
   onAdopt: () => void;
   onReject: (reply: string) => Promise<void> | void;
   /** 打回失败时显示在弹层里的错误（不藏在背后的页面上）。 */
@@ -85,6 +87,7 @@ export function DraftActionBar({
   isFirstVersion,
   busy,
   expired,
+  noChanges = false,
   onAdopt,
   onReject,
   rejectError = null,
@@ -118,9 +121,11 @@ export function DraftActionBar({
         ? `${draft.issues.length} 项需留意`
         : '没有检测到改动';
 
-  const adoptLabel = isFirstVersion
-    ? '采纳为首版'
-    : `采纳为 v${(draft.conflict?.current_version_no ?? draft.base_version_no) + 1}`;
+  const adoptLabel = noChanges
+    ? '无需采纳'
+    : isFirstVersion
+      ? '采纳为首版'
+      : `采纳为 v${(draft.conflict?.current_version_no ?? draft.base_version_no) + 1}`;
 
   const toggleReason = (item: string): void => {
     setReasons((prev) => (prev.includes(item) ? prev.filter((entry) => entry !== item) : [...prev, item]));
@@ -179,7 +184,9 @@ export function DraftActionBar({
                 ? '已采纳。'
                 : draft.status === 'discarded'
                   ? '已放弃。'
-                  : summary}
+                  : noChanges
+                    ? '与当前版本内容一致，不会生成新版本。'
+                    : summary}
           </div>
 
           <div className="ta-review-actions__buttons">
@@ -199,7 +206,7 @@ export function DraftActionBar({
               size="small"
               variant="contained"
               onClick={onAdopt}
-              disabled={locked}
+              disabled={locked || noChanges}
               data-testid="draft-review-adopt"
             >
               {adoptLabel}

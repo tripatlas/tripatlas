@@ -65,6 +65,7 @@ function makeServices(): OnlineServices {
     itinerary: {
       ...base.itinerary,
       listVersions: vi.fn(async () => []),
+      getActiveItinerary: vi.fn(async () => null),
     },
     members: {
       ...base.members,

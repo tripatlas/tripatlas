@@ -19,6 +19,7 @@ import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import { IMPORT_DRAFT_NOT_ADOPTABLE_CODE } from '@tripatlas/core';
+import { diffTrips } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 import {
   analyzeImport,
@@ -104,6 +105,7 @@ export function ImportPage(): JSX.Element {
   /** 计划资料 + 是否已有正式版本（决定“一键导入”还是“先草稿对比”）。 */
   const [planBasics, setPlanBasics] = useState<ImportMergePlanBasics | null>(null);
   const [hasExistingVersion, setHasExistingVersion] = useState<boolean | null>(null);
+  const [activeTrip, setActiveTrip] = useState<TripData | null>(null);
   const [preloadError, setPreloadError] = useState<string | null>(null);
 
   const recognizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -162,17 +164,20 @@ export function ImportPage(): JSX.Element {
     let alive = true;
     setPlanBasics(null);
     setHasExistingVersion(null);
+    setActiveTrip(null);
     setPreloadError(null);
     void (async () => {
       try {
-        const [plan, versions] = await Promise.all([
+        const [plan, versions, active] = await Promise.all([
           services.plans.getPlan(planId),
           services.itinerary.listVersions(planId),
+          services.itinerary.getActiveItinerary(planId),
         ]);
         if (!alive) return;
         if (!plan) throw new Error('计划不存在');
         setPlanBasics(plan);
         setHasExistingVersion(versions.length > 0);
+        setActiveTrip(active?.data ?? null);
       } catch (cause) {
         if (alive) setPreloadError(cause instanceof Error ? cause.message : String(cause));
       }
@@ -350,6 +355,13 @@ export function ImportPage(): JSX.Element {
   const hasUnresolvedBlocking = unresolvedBlocking.length > 0;
   /** 可以进入采纳流程（可一键导入或先草稿对比）。 */
   const canAdoptable = hasStructuredTrip && !hasUnresolvedBlocking;
+  /** 最终内容与当前生效版本完全一致：不生成草稿，也不升级版本。 */
+  const noChanges = Boolean(
+    hasStructuredTrip &&
+      activeTrip &&
+      resolved &&
+      !diffTrips(activeTrip, resolved.trip).has_changes,
+  );
   /** 计划信息尚未就绪。 */
   const preloadReady = Boolean(planBasics && hasExistingVersion !== null);
 
@@ -367,6 +379,7 @@ export function ImportPage(): JSX.Element {
     ) {
       return;
     }
+    if (mode !== 'reference' && noChanges) return;
     if (mode === 'adopt' && (hasExistingVersion || !canAdoptable)) return;
     if (mode === 'review' && !canAdoptable) return;
     if (mode === 'reference' && !canReferenceDraft) return;
@@ -480,15 +493,17 @@ export function ImportPage(): JSX.Element {
     : tier === 'unknown'
       ? '认不出里面的行程数据，可以换一份完整内容再试。'
       : canAdoptable
-        ? hasExistingVersion
-          ? keptCount > 0
-            ? `已处理完，并保留 ${keptCount} 项原样。下一步先看改动，再决定是否采纳。`
-            : '内容完整。计划里已有行程，下一步先看改动，再决定是否采纳。'
-          : keptCount > 0
-            ? `已处理完，并保留 ${keptCount} 项原样，确认后即可生效。`
-            : originalBlockingCount > 0
-              ? `已按推荐方式处理好 ${originalBlockingCount} 处问题，确认后即可生效。`
-              : '内容完整，可以直接用。'
+        ? noChanges
+          ? '内容与当前行程完全一致，不需要导入，也不会生成新版本。'
+          : hasExistingVersion
+            ? keptCount > 0
+              ? `已处理完，并保留 ${keptCount} 项原样。下一步先看改动，再决定是否采纳。`
+              : '内容完整。计划里已有行程，下一步先看改动，再决定是否采纳。'
+            : keptCount > 0
+              ? `已处理完，并保留 ${keptCount} 项原样，确认后即可生效。`
+              : originalBlockingCount > 0
+                ? `已按推荐方式处理好 ${originalBlockingCount} 处问题，确认后即可生效。`
+                : '内容完整，可以直接用。'
         : canReferenceDraft
           ? analysis.parsed
             ? '导入内容里没有每日安排，只能先保存为不可采纳草稿查看。'
@@ -503,9 +518,13 @@ export function ImportPage(): JSX.Element {
   ) : null;
 
   const existingPlanNotice =
-    analysis && tier && canAdoptable && hasExistingVersion ? (
+    analysis && tier && canAdoptable && hasExistingVersion && !noChanges ? (
       <div className="ta-small ta-muted" style={{ marginTop: 8 }} data-testid="import-existing-version-note">
         这个计划已经有正式行程，导入不会直接覆盖：先生成草稿，看完改动后再采纳。
+      </div>
+    ) : noChanges ? (
+      <div className="ta-notice ta-notice--info" style={{ marginTop: 8 }} data-testid="import-no-changes">
+        内容与当前行程完全一致，不需要导入，也不会生成新版本。
       </div>
     ) : null;
 
@@ -525,6 +544,10 @@ export function ImportPage(): JSX.Element {
         ) : !preloadReady ? (
           <span className="ta-small ta-muted">
             {preloadError ? '读取计划信息失败，请刷新页面重试。' : '正在读取计划信息…'}
+          </span>
+        ) : noChanges ? (
+          <span className="ta-small ta-muted">
+            没有检测到任何改动，不会生成草稿或新版本。
           </span>
         ) : hasExistingVersion ? (
           <span className="ta-small ta-muted">
@@ -546,7 +569,15 @@ export function ImportPage(): JSX.Element {
           >
             {busy ? '正在保存…' : '保存草稿（不可采纳）'}
           </Button>
-        ) : hasUnresolvedBlocking ? null : !preloadReady ? null : hasExistingVersion ? (
+        ) : hasUnresolvedBlocking ? null : !preloadReady ? null : noChanges ? (
+          <Button
+            variant="outlined"
+            onClick={() => navigate(`/plans/${planId}/itinerary`)}
+            data-testid="inbox-back-itinerary"
+          >
+            返回行程
+          </Button>
+        ) : hasExistingVersion ? (
           <Button
             variant="contained"
             onClick={() => void handleAction('review')}
