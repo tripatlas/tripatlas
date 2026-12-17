@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@tripatlas/core": "*",
+    "@tripatlas/sync": "*",
     "express": "^4.21.2",
     "multer": "^2.0.0",
     "pg": "^8.13.1",

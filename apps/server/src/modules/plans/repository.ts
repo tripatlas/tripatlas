@@ -3,8 +3,20 @@
  *
  * 【方言中立】只依赖 `Database` 接口，SQL 统一用 `?` 占位符（占位符的方言差异处理）。
  */
+import { derivePlanSearchText } from '@tripatlas/sync';
+
 import type { Database, Row } from '../../db/driver/types.js';
 import { nowIso } from '../../lib/ids.js';
+
+function parseStringArray(text: string | null | undefined): string[] {
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 /** 计划行。 */
 export interface PlanRow extends Row {
@@ -103,8 +115,12 @@ export class PlanRepository {
     avoid: string[];
     createdAt: string;
   }): Promise<void> {
-    const destinations = input.destinations.join('|');
-    const searchText = [input.name, destinations, input.origin ?? '', input.notes ?? ''].join(' ').toLowerCase();
+    const searchText = derivePlanSearchText({
+      title: input.name,
+      origin: input.origin,
+      destinations: input.destinations,
+      notes: input.notes,
+    });
     await this.db.exec(
       `INSERT INTO plans (id, owner_user_id, name, subtitle, origin, destinations_json, headcount,
                           headcount_pending, start_date, end_date, days, currency, roles_json,
@@ -137,10 +153,9 @@ export class PlanRepository {
   /** 更新计划（乐观锁：`revision` 不匹配则抛 409）。 */
   async update(planId: string, patch: Record<string, unknown>, expectedRevision: number | null): Promise<boolean> {
     const columns: Record<string, unknown> = {};
-    if (patch['name'] !== undefined) {
-      columns['name'] = patch['name'];
-      columns['search_text'] = [String(patch['name']), String(patch['destinations'] ?? '')].join(' ').toLowerCase();
-    }
+    const touchesSearch = patch['name'] !== undefined || patch['origin'] !== undefined
+      || patch['destinations'] !== undefined || patch['notes'] !== undefined;
+    if (patch['name'] !== undefined) columns['name'] = patch['name'];
     if (patch['subtitle'] !== undefined) columns['subtitle'] = patch['subtitle'];
     if (patch['origin'] !== undefined) columns['origin'] = patch['origin'];
     if (patch['destinations'] !== undefined) columns['destinations_json'] = JSON.stringify(patch['destinations']);
@@ -156,7 +171,22 @@ export class PlanRepository {
     if (patch['budget_low_cents'] !== undefined) columns['budget_low_cents'] = patch['budget_low_cents'];
     if (patch['budget_high_cents'] !== undefined) columns['budget_high_cents'] = patch['budget_high_cents'];
 
-    const keys = Object.keys(columns).filter((key) => key !== 'search_text');
+    if (touchesSearch) {
+      const current = await this.findById(planId);
+      const destinations = patch['destinations'] !== undefined
+        ? (Array.isArray(patch['destinations'])
+          ? (patch['destinations'] as unknown[]).filter((item): item is string => typeof item === 'string')
+          : [])
+        : parseStringArray(current?.destinations_json);
+      columns['search_text'] = derivePlanSearchText({
+        title: patch['name'] !== undefined ? (patch['name'] as string | null) : current?.name ?? null,
+        origin: patch['origin'] !== undefined ? (patch['origin'] as string | null) : current?.origin ?? null,
+        destinations,
+        notes: patch['notes'] !== undefined ? (patch['notes'] as string | null) : current?.notes ?? null,
+      });
+    }
+
+    const keys = Object.keys(columns);
     if (keys.length === 0) return true;
 
     const assignments = [...keys, 'updated_at'].map((key) => `${key} = ?`).join(', ');
@@ -210,9 +240,8 @@ export class PlanRepository {
    * 分享模块**只读**这一列，因此 `modules/share/**` 既不 import 成员域仓储，
    * 也不查询 `plan_members` —— 分享域的模块图禁令 的物理隔离在数据访问层同样成立。
    */
-  async updatePublicRoster(planId: string, displayNames: readonly string[]): Promise<void> {
-    const roster = displayNames.map((name) => ({ display_name: name }));
-    await this.db.exec('UPDATE plans SET public_roster_json = ? WHERE id = ?', [JSON.stringify(roster), planId]);
+  async updatePublicRosterJson(planId: string, rosterJson: string): Promise<void> {
+    await this.db.exec('UPDATE plans SET public_roster_json = ? WHERE id = ?', [rosterJson, planId]);
   }
 
   /** 统计计划的有效成员数（平台列表用，避免 JOIN 明细）。 */

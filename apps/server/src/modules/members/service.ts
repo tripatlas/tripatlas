@@ -9,6 +9,7 @@
  */
 import { normalizeMemberDisplayName } from '@tripatlas/core';
 import { formatCents } from '@tripatlas/core/money';
+import { derivePublicRosterJson } from '@tripatlas/sync';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -89,10 +90,21 @@ function toView(row: MemberRow, selfMemberId: string | null, canSeeContact: bool
   };
 }
 
-/** 重写公开花名册冗余列。 */
+/** 重写公开花名册冗余列（共享投影规则：仅 active 成员、seq 升序、memberId 次序稳定）。 */
 async function refreshPublicRoster(deps: MemberServiceDeps, planId: string): Promise<void> {
   const rows = await deps.members.listByPlan(planId);
-  await deps.plans.updatePublicRoster(planId, rows.map((row) => row.display_name));
+  await deps.plans.updatePublicRosterJson(
+    planId,
+    derivePublicRosterJson(
+      rows.map((row) => ({
+        memberId: row.member_id,
+        displayName: row.display_name,
+        seq: row.seq,
+        role: row.role,
+        status: row.status,
+      })),
+    ),
+  );
 }
 
 /**

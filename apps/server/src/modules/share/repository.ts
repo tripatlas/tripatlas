@@ -55,6 +55,7 @@ export interface PublicPlanRow extends Row {
   days: number | null;
   public_roster_json: string;
   deleted_at: string | null;
+  revision: number;
 }
 
 /** 分享所需的行程版本投影。 */
@@ -64,6 +65,7 @@ export interface PublicItineraryRow extends Row {
   version_no: number;
   data_json: string;
   phases_json: string;
+  fingerprint: string;
   contract_version: string;
   renderer_version: string;
   is_active: number;
@@ -102,7 +104,7 @@ export class ShareRepository {
   async findPublicPlan(planId: string): Promise<PublicPlanRow | undefined> {
     const { rows } = await this.db.query<PublicPlanRow>(
       `SELECT id, name, subtitle, origin, destinations_json, headcount, start_date, end_date,
-              days, public_roster_json, deleted_at
+              days, public_roster_json, deleted_at, revision
          FROM plans WHERE id = ?`,
       [planId],
     );
@@ -112,8 +114,9 @@ export class ShareRepository {
   /** 读取计划的生效行程版本（单一指针 plans.active_version_id，排除墓碑）。 */
   async findActiveItinerary(planId: string): Promise<PublicItineraryRow | undefined> {
     const { rows } = await this.db.query<PublicItineraryRow>(
-      `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json, v.contract_version,
-              v.renderer_version, CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active,
+      `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json, v.fingerprint,
+              v.contract_version, v.renderer_version,
+              CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active,
               v.created_at
          FROM itinerary_versions v
          JOIN plans p ON p.id = v.plan_id
@@ -132,8 +135,9 @@ export class ShareRepository {
    */
   async findItineraryByVersionId(planId: string, versionId: string): Promise<PublicItineraryRow | undefined> {
     const { rows } = await this.db.query<PublicItineraryRow>(
-      `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json, v.contract_version,
-              v.renderer_version, CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active,
+      `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json, v.fingerprint,
+              v.contract_version, v.renderer_version,
+              CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active,
               v.created_at
          FROM itinerary_versions v
          LEFT JOIN plans p ON p.id = v.plan_id

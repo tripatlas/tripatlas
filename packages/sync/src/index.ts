@@ -23,3 +23,4 @@ export {
 } from './protocol';
 export * from './forkMerge';
 export * from './eligibility';
+export * from './projection';

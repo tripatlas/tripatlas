@@ -20,6 +20,7 @@ import { hashShareToken } from '../../lib/shareTokens.js';
 import { findIdempotentEntry, recordIdempotentResult } from '../../lib/idempotency.js';
 import { TtlCache, SHARE_CACHE_PREFIX } from '../../lib/cache.js';
 import type { Phase } from '@tripatlas/core';
+import { computePlanShareCacheTag } from '@tripatlas/sync';
 import type { Database } from '../../db/driver/types.js';
 import type { Logger } from '../../logger.js';
 import { buildPublicPlanDTO, type PublicPlanDTO } from './publicDto.js';
@@ -355,7 +356,24 @@ export async function getPublicPlan(
       }
     : null;
 
-  const cacheKey = `${SHARE_CACHE_PREFIX}${tokenHash}:${itineraryRow?.id ?? 'none'}`;
+  // 缓存键由共享投影契约生成：计划公开字段 + 花名册 + 计划 revision + 行程版本 ID/指纹，
+  // 计划资料或成员变化时即使版本 ID 不变也会自然失效，不再只按版本 ID 缓存。
+  const cacheTag = computePlanShareCacheTag({
+    planRevision: plan.revision,
+    name: plan.name,
+    subtitle: plan.subtitle,
+    origin: plan.origin,
+    destinationsJson: plan.destinations_json,
+    headcount: plan.headcount,
+    startDate: plan.start_date,
+    endDate: plan.end_date,
+    days: plan.days,
+    publicRosterJson: plan.public_roster_json,
+    deletedAt: plan.deleted_at,
+    itineraryVersionId: itineraryRow?.id ?? null,
+    itineraryFingerprint: itineraryRow?.fingerprint ?? null,
+  });
+  const cacheKey = `${SHARE_CACHE_PREFIX}${tokenHash}:${cacheTag}`;
   const cached = deps.cache.get<PublicPlanDTO>(cacheKey);
   if (cached) {
     await finishView(deps, row.id, ip, userAgent, options);

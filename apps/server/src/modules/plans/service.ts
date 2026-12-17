@@ -5,6 +5,7 @@
  * 【能力判定】全部走 `lib/capabilities.ts` 的 15 条能力矩阵，服务端强制。
  */
 import { summarizePlanMetrics, validateBudgetRange, validatePlanDateRange } from '@tripatlas/core';
+import { derivePublicRosterJson } from '@tripatlas/sync';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -279,8 +280,13 @@ export async function createPlan(
       joinedAt: createdAt,
       seq: 1,
     });
-    // 公开花名册冗余列（分享域隔离用）：owner 也在名单里。
-    await deps.plans.updatePublicRoster(planId, [ownerDisplayName]);
+    // 公开花名册冗余列（分享域隔离用）：由共享投影规则派生，owner 也在名单里。
+    await deps.plans.updatePublicRosterJson(
+      planId,
+      derivePublicRosterJson([
+        { memberId, displayName: ownerDisplayName, seq: 1, role: 'owner', status: 'active' },
+      ]),
+    );
     void tx;
   });
 
