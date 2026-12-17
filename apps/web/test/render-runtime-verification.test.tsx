@@ -9,7 +9,6 @@
  * E. 在路上时段切换边界（首个时段禁用上一个、末个时段禁用下一个）。
  */
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -28,7 +27,6 @@ import {
 import type { Permissions } from '../src/hooks/usePermissions';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(HERE, '..');
 const REPO_ROOT = path.join(HERE, '..', '..', '..');
 const ONLINE_UI = path.join(REPO_ROOT, 'packages', 'ui', 'src', 'online');
 
@@ -48,7 +46,7 @@ function visibleDots(doc: Document): number {
   return doc.querySelectorAll('.mpsvg__overlay circle[data-key]').length;
 }
 
-describe('QA-A · 真实浏览器加载顺序（不是先塞 DOM 再 new Function）', () => {
+describe('真实浏览器加载顺序（不是先塞 DOM 再 new Function）', () => {
   it('script#trip-renderer 在骨架 DOM 与数据区之后，且不再内嵌重复地图 JSON', () => {
     const html = renderTripHtml(buildReferenceTrip());
     const app = html.indexOf('id="app"');
@@ -92,7 +90,7 @@ describe('QA-A · 真实浏览器加载顺序（不是先塞 DOM 再 new Functio
   });
 });
 
-describe('QA-B · 费用类型 category → 地图联动', () => {
+describe('费用类型 category → 地图联动', () => {
   it('category 筛选收敛导出地图线段与落点，清空后恢复', () => {
     const dom = loadExportedInBrowser();
     const doc = dom.window.document;
@@ -194,7 +192,7 @@ describe('QA-B · 费用类型 category → 地图联动', () => {
   });
 });
 
-describe('QA-C · 看板同源红线', () => {
+describe('看板同源红线', () => {
   it('Web 宿主组件不直接读 place_infos / ratings 画看板', () => {
     const files = ['MapView.tsx', 'TripSurface.tsx'].map((name) =>
       readFileSync(path.join(ONLINE_UI, 'components', name), 'utf8'),
@@ -224,7 +222,7 @@ describe('QA-C · 看板同源红线', () => {
   });
 });
 
-describe('QA-D · 分享页三约束（源码门禁）', () => {
+describe('分享页三约束（源码门禁）', () => {
   /** 去掉注释后再扫：注释里会出现「记账 Tab」「calc(100vh - …)」等反例说明，不是真实 UI。 */
   const source = readFileSync(path.join(ONLINE_UI, 'pages', 'SharePage.tsx'), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -265,7 +263,7 @@ vi.mock('../src/hooks/usePermissions', () => ({
   usePermissions: (): Partial<Permissions> => ({ myMemberId: 'member-1', can: () => true }),
 }));
 
-describe('QA-E · 行程子 Tab 承接「在路上」时段排版', () => {
+describe('行程子 Tab 承接「在路上」时段排版', () => {
   it('不再有独立的在路上页面；行程由渲染器按时段顺序完整展开', () => {
     localStorage.clear();
     const { container } = render(<TripSurface data={buildReferenceTrip()} enableMap={false} />);
@@ -277,20 +275,5 @@ describe('QA-E · 行程子 Tab 承接「在路上」时段排版', () => {
     // 方式筛选与图例已移除。
     expect(host.querySelector('#typebar')).toBeNull();
     expect(host.querySelector('#legend')).toBeNull();
-  });
-});
-
-describe('QA-F · 基线锚点独立重算', () => {
-  it('快照文件 sha256 与本仓声明的常量一致', () => {
-    // 只锚定本仓：跨仓逐字节对拍是 client 仓 verify-cross-repo.mjs 的职责，
-    // 这里不再伸到仓外读 client 仓文件（CI 只 checkout 本仓，路径必然不存在）。
-    const platformBaseline = readFileSync(
-      path.join(ROOT, 'src', 'test', '__snapshots__', 'trip-render-reference.html'),
-    );
-    const digest = createHash('sha256').update(platformBaseline).digest('hex');
-    const declared = /const BASELINE_SHA256 = '([0-9a-f]{64})'/.exec(
-      readFileSync(path.join(HERE, 'render-baseline.test.ts'), 'utf8'),
-    )?.[1];
-    expect(declared).toBe(digest);
   });
 });

@@ -138,13 +138,6 @@ export interface ItineraryVersionDetail extends ItineraryVersionSummary {
   phases: Phase[];
 }
 
-/**
- * 等价于 {@link ItineraryVersionDetail}；新代码优先显式使用 Detail / Summary。
- *
- * @deprecated 新代码请显式使用 {@link ItineraryVersionDetail} 或 {@link ItineraryVersionSummary}。
- */
-export type ItineraryVersion = ItineraryVersionDetail;
-
 /** 分享链接的展示元信息（不含 token 明文）。 */
 export interface ShareLinkMeta {
   id: string;

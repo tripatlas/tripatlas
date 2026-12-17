@@ -14,7 +14,7 @@ import { DraftReviewPage } from '../src/pages/DraftReviewPage';
 import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import { getVersionDetail, listVersions } from '../src/services/http/onlineApi';
 import { copyText } from '../src/lib/clipboard';
-import type { ItineraryVersion } from '../src/data/types';
+import type { ItineraryVersionDetail } from '../src/data/types';
 import type { TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 
@@ -76,7 +76,7 @@ function buildTrip(days = 4, title = '云岭行程'): TripData {
   };
 }
 
-function makeVersion(versionNo: number, data: TripData = buildTrip()): ItineraryVersion {
+function makeVersion(versionNo: number, data: TripData = buildTrip()): ItineraryVersionDetail {
   return {
     id: `iv_${versionNo}`,
     plan_id: 'plan_1',

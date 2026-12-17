@@ -15,17 +15,16 @@
 
 | 位置 | 职责与约束 |
 | --- | --- |
-| `packages/shared` | 纯 TypeScript 的契约、金额、分摊、结算、阶段、导入解析、渲染器、预算、权限矩阵、AI 输出解析与共享规则。不依赖 DOM、Node、React、数据库或平台 API。 |
-| `packages/core` | 平台无关的业务用例与端口定义（计划、成员、行程版本、账单、结算、草稿、模板、附件元数据、数据导入导出、AI 任务）。只依赖 `packages/shared`，不依赖 DOM、Node、React、SQLite 驱动或平台 API。 |
+| `packages/core` | 纯 TypeScript 的领域核心：契约、金额、分摊、结算、阶段、导入解析、渲染器、预算、权限矩阵、AI 协议与共享规则，以及平台无关的业务用例和端口定义（计划、成员、行程版本、账单、结算、草稿、模板、附件元数据、数据导入导出、AI 任务）。不依赖 React、SQLite 驱动或平台 API。 |
 | `packages/local-data` | 本地 SQLite 数据库的实现细节：迁移、仓储、事务、备份与附件文件存储；通过 `SqliteDriver` 端口支持不同运行环境。Node 驱动只从 `@tripatlas/local-data/node` 子路径导出，供测试和工具使用。 |
 | `packages/ui` | 共享 React UI。根入口只导出本地应用（`AppRoot`/`WorkspaceApp`）；在线页面从 `@tripatlas/ui/online` 子路径导出，避免移动端主包引入 MUI 与路由依赖。 |
 | `apps/mobile` | Capacitor Android 启动入口、原生插件与适配器装配，只承载宿主能力，不实现业务规则。 |
-| `apps/web` | Web 启动入口、在线 HTTP 适配器（`services/http/`）与在线页面的薄兼容包装；负责注入 API 基地址、地图凭证、认证端口与 `OnlineServices`。 |
+| `apps/web` | Web 启动入口、在线 HTTP 适配器（`services/http/`）与在线页面的薄包装；负责注入 API 基地址、地图凭证、认证端口与 `OnlineServices`。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
-- `@tripatlas/shared` 通过 `dist` 暴露子路径（如 `@tripatlas/shared/budget`、`@tripatlas/shared/expenses`），`@tripatlas/core` 也通过 `dist` 导出供服务端运行期引用。拉取代码后或改动 `shared`/`core` 后先执行 `npm run build --workspace=@tripatlas/shared` 与 `npm run build --workspace=@tripatlas/core`，再做类型检查或构建其他包。
-- 纯规则优先放在 `packages/shared`，由本地核心与服务端共同复用；两个端不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/shared/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验，不保留旧格式迁移、升级或类别重写兼容。
-- 同步 `tripatlas-platform` 新提交时，按 `packages/shared` → `packages/core`/`packages/local-data` → `packages/ui` → `apps/web` 薄包装的顺序合并；已迁入共享 UI 的页面改动只落到共享页面，已抽入共享包的规则同步服务端与本地核心，不新增分叉副本。
+- 内部包 `@tripatlas/core`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`）同样指向 `src`。
+- 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验，不保留旧格式迁移、升级或类别重写兼容。
+- 导出 HTML 内联的渲染器运行时脚本由 `packages/core` 的 `npm run gen:runtime` 生成到已提交的 `packages/core/src/renderer/runtimeScript.generated.ts`；`npm run check:runtime` 在根校验中比对生成结果。修改 `runtimeProgram` 等运行时源码后必须重新生成并提交。
 - UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件。共享在线页面只使用 `OnlineServices`、`AuthPort` 与会话上下文，不直接 import `apps/web` 的数据层或 API 模块。
 - 本地模式能力由 `createCapabilityProfile('local')` 声明，页面根据能力决定入口；禁止在页面里判断是否处于 Capacitor 环境来隐藏按钮。
 
@@ -33,7 +32,7 @@
 
 - Android App 不运行 Node，也不启动本地 HTTP 服务。WebView 加载随包构建的 React 资源，React UI 与 `packages/core` 在 WebView 内运行，SQLite 通过 Capacitor 原生插件读写。
 - App 不内置任何 TriAtlas 远程服务端地址，也不向远程 TriAtlas 服务发请求。地图瓦片和用户配置的外部 AI 服务是仅有的外部联网能力。
-- 启动入口是 `apps/mobile/src/services.ts`：先初始化诊断探针库，再打开业务工作空间数据库（优先社区 SQLite 驱动，失败回退原生薄插件），检查并迁移结构，最后创建应用服务并加载 UI。
+- 启动入口是 `apps/mobile/src/services.ts`：打开业务工作空间数据库（优先社区 SQLite 驱动，失败回退原生 SQLite 插件），检查并迁移结构，最后创建应用服务并加载 UI。开发构建在启动时会向独立 `app_probe` 库追加诊断记录；正式构建的探针只保存在内存中，不额外创建诊断数据库。
 - 打开数据库、迁移或创建服务失败时，启动流程必须抛出明确错误并停止加载业务数据；禁止吞掉错误后以空库继续启动，禁止自动删除或重建数据库。`apps/mobile/src/main.tsx` 负责展示启动失败原因。
 - 用户数据写入必须经过业务用例并提交到 SQLite/附件目录后才算完成；不要依赖常驻后台进程执行未等待的写操作。WebView 重建或进程被回收后，已提交的数据必须保留。
 - 应用操作与文件读写失败、外部地图/AI 失败分开提示；外部服务不可用不能导致本地数据不可读或阻塞核心操作。
@@ -42,7 +41,7 @@
 ## 原生桥接规则
 
 - 原生层只提供通用宿主能力：SQLite 执行与事务、安全存储、应用私有文件、文件导出与系统分享、返回键、网络状态、生命周期。业务规则、业务表结构与结算逻辑不进入 Java/原生代码。
-- 现有插件：`ProbeSqlite` 负责阶段诊断与原生 SQLite 回退，`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择与系统分享，`TriAtlasFiles` 负责附件私有文件；Capacitor 的 `App` 插件只用于返回键事件。
+- 现有插件：`TriAtlasSqlite` 负责原生 SQLite 执行与数据库路径（社区驱动不可用时的回退通道），`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择、系统分享与剪贴板，`TriAtlasFiles` 负责附件私有文件，`TriAtlasHttp` 负责模型请求的原生 HTTP 回退；Capacitor 的 `App` 插件只用于返回键事件。
 - 新增桥接按以下顺序接入：在 `packages/core/src/ports` 定义端口；在 `apps/mobile/src/adapters` 实现适配器；需要原生插件时在插件类和 `MainActivity` 注册；通过 `createWorkspaceApp` 或 `createMobileServices` 注入；补充失败与降级测试。
 - 页面不直接调用 Capacitor 插件。宿主能力缺失时由适配器降级或返回明确错误，不让 UI 感知具体插件。
 - Android 最低 API 26，`compileSdk`/`targetSdk` 37；工程允许中文路径（`android.overridePathCheck=true`）。原生代码保持 Java/Groovy 即可，确需自定义插件时可用 Kotlin。最低版本兼容通过 Android Lint `NewApi` 与代码兼容约束维护，不单独准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
@@ -57,7 +56,7 @@
 
 ## 数据、迁移、备份与安全
 
-- 本地业务表结构、迁移和查询全部由 `packages/local-data` 管理，页面与 `packages/core` 不持有 SQL。迁移定义在 `LOCAL_MIGRATIONS`，每个版本在事务中执行并写入 `PRAGMA user_version`；只追加新版本，不修改已经发布的迁移。改动业务表时同步更新 `LOCAL_TABLES`、`LOCAL_TABLE_COLUMNS` 与相应测试。
+- 本地业务表结构、迁移和查询全部由 `packages/local-data` 管理，页面与 `packages/core` 不持有 SQL。迁移定义在 `LOCAL_MIGRATIONS`（当前初始版本包含全部业务表与附件表），每个版本在事务中执行并写入 `PRAGMA user_version`；后续结构变更只追加新版本，不修改已经发布的迁移。改动业务表时同步更新 `LOCAL_TABLES`、`LOCAL_TABLE_COLUMNS` 与相应测试。
 - 已有数据库需要升级时，先通过 `VACUUM INTO` 在数据库目录生成可恢复副本 `tripatlas_workspace_backup_before_v<目标版本>_<时间戳>.db`，再执行迁移。备份或迁移失败时抛出中文错误并停止服务启动，保留原数据库与备份，提示用户不要卸载或清除应用数据。
 - 数据库备份由 `createSqliteBackupPort` 生成一致快照（`format: "tripatlas-local-backup"`，`formatVersion: 1`），在事务内按列白名单读取业务数据，并把附件文件以 Base64 内嵌到 `files`。不允许在数据库运行期间直接复制数据库与 WAL 文件作为备份。
 - 恢复前校验格式版本、表名与列白名单、附件元数据与文件内容的大小/缺失/多余；恢复时先缓存旧附件，写入新附件并在事务中替换数据库，任一步失败都要回滚数据库并恢复旧附件。只有没有附件记录的备份才能不携带 `files`；存在附件记录时缺少文件存储依赖必须报错。
@@ -69,25 +68,25 @@
 ## 在线端与服务端边界
 
 - `apps/server` 使用 Express 处理请求解析、认证、RBAC、审计、幂等与响应映射；服务端必须重新执行权限与校验，不能信任前端能力判断。公开分享、邀请协作、平台管理、MCP、平台 AI 配额与同步等在线能力留在服务端，不进入本地模式。
-- `apps/web` 保持现有在线功能与接口契约。已迁入 `@tripatlas/ui/online` 的页面只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。Web 侧同名页面/组件/hooks 仅保留共享实现的薄包装，供启动入口与现有行为测试使用；不再保留独立的数据访问门面或 API 模块副本。
+- `apps/web` 保持现有在线功能与接口契约。在线页面位于 `@tripatlas/ui/online`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。Web 侧同名页面/组件/hooks 仅保留共享实现的薄包装，供启动入口与行为测试使用；不保留独立的数据访问门面或 API 模块副本。
 - Web 的 API 基地址来自 `VITE_API_BASE_URL`（空值表示同源，绝对地址需服务端配置 `CORS_ORIGINS`，相对路径用于反向代理）；下载与导出地址必须与所选基地址一致。
 - Web 生产构建与开发模式要求配置一组在线地图凭证（高德或腾讯）；测试模式跳过凭证校验，组件测试应为地图适配器提供替身或走降级路径。
 
 ## 验证
 
-先构建共享包，再执行根验证或对应工作区命令：
+直接执行根验证或对应工作区命令，无需预先构建内部包：
 
 | 命令 | 用途 |
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖（Node.js 24+）。 |
-| `npm run build --workspace=@tripatlas/shared` | 生成 `shared` 的 `dist` 与运行时脚本；其他包的类型检查依赖它。 |
-| `npm run build --workspace=@tripatlas/core` | 生成 `core` 的 `dist`，供服务端运行期与服务端构建引用。 |
+| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、全部工作区测试、仓库卫生检查。 |
+| `npm run gen:runtime` | 重新生成 `packages/core/src/renderer/runtimeScript.generated.ts`。 |
+| `npm run check:runtime` | 校验已提交的运行时脚本与源码生成结果一致。 |
 | `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |
-| `npm run verify` | 根校验：typecheck、lint、全部工作区测试、仓库卫生检查。 |
 | `npm run check:hygiene` | 扫描受版本控制的文本，拦截本机绝对路径、用户目录与模型密钥。 |
 | `npm run typecheck --workspace=@tripatlas/<包>` | 单包类型检查。 |
 | `npm test --workspace=@tripatlas/<包>` | 单包测试；`@tripatlas/web` 测试不需要地图密钥。 |
-| `npm run build --workspace=@tripatlas/server` | 编译服务端并复制 SQL 迁移文件。 |
+| `npm run build --workspace=@tripatlas/server` | 用 esbuild 打包服务端入口并复制 SQL 迁移文件。 |
 | `npm run build --workspace=@tripatlas/web` | Web 生产构建（需要地图凭证）。 |
 | `npm run build --workspace=@tripatlas/mobile` | 构建移动端 Web 资源。 |
 | `npm run cap:sync --workspace=@tripatlas/mobile` | 构建并同步 Web 资源到 Android 工程。 |

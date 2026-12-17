@@ -26,7 +26,7 @@ function preflightItems(issues: ImportIssue[]): ImportIssue[] {
   return issues.filter((issue) => issue.severity === 'blocking');
 }
 
-describe('QA-E · L0：内容完整 → 直接导入（AI 产出质量不可控时的容错与校验策略 L0 行 / 平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目）', () => {
+describe('L0：内容完整 → 直接导入（AI 产出质量不可控时的容错与校验策略 L0 行 / 平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目）', () => {
   it('8 个内容维度齐全的最小行程 → level === L0，无 blocking、无 warn', () => {
     const result = parseImport(exportContractPackage(minimalTrip()));
     expect(result.level).toBe('L0');
@@ -58,7 +58,7 @@ describe('QA-E · L0：内容完整 → 直接导入（AI 产出质量不可控�
   });
 });
 
-describe('QA-E · L1：缺内容维度 → 允许导入 + 降级报告（AI 产出质量不可控时的容错与校验策略 L1 行 / 验收清单的「无公交明细段落的静默降级」条目）', () => {
+describe('L1：缺内容维度 → 允许导入 + 降级报告（AI 产出质量不可控时的容错与校验策略 L1 行 / 验收清单的「无公交明细段落的静默降级」条目）', () => {
   const withoutOrphans = referenceTripWithoutOrphanRatings();
   const result = parseImport(exportContractPackage(withoutOrphans));
 
@@ -91,7 +91,7 @@ describe('QA-E · L1：缺内容维度 → 允许导入 + 降级报告（AI 产�
   });
 });
 
-describe('QA-E · 8 段无公交明细（两条必须写死的差异化校验规则 规则二 / 验收清单的「无公交明细段落的静默降级」条目 / 平台仓根 README 的「回归基线」章节的「无公交明细段落的 mode 分布」条目）', () => {
+describe('8 段无公交明细（两条必须写死的差异化校验规则 规则二 / 验收清单的「无公交明细段落的静默降级」条目 / 平台仓根 README 的「回归基线」章节的「无公交明细段落的 mode 分布」条目）', () => {
   const trip = referenceTrip();
 
   it('缺失 transit_details 的段恰为 8 段，mode 分布 = walk 4 + city 4，air/road 各 0', () => {
@@ -181,7 +181,7 @@ describe('QA-E · 8 段无公交明细（两条必须写死的差异化校验规
   });
 });
 
-describe('QA-E · L2：孤儿口碑 → 预检面板（两条必须写死的差异化校验规则 规则一 / 验收清单的「孤儿口碑的三个处理选项」条目 / 平台仓根 README 的「回归基线」章节（已知数据特征基线））', () => {
+describe('L2：孤儿口碑 → 预检面板（两条必须写死的差异化校验规则 规则一 / 验收清单的「孤儿口碑的三个处理选项」条目 / 平台仓根 README 的「回归基线」章节（已知数据特征基线））', () => {
   const result = parseImport(exportContractPackage(referenceTrip()));
 
   it('参考数据判为 L2（不是 L3 拒绝）', () => {
@@ -239,7 +239,7 @@ describe('QA-E · L2：孤儿口碑 → 预检面板（两条必须写死的差�
   });
 });
 
-describe('QA-E · L3：拒绝导入 + 3 条下一步（AI 产出质量不可控时的容错与校验策略 L3 行）', () => {
+describe('L3：拒绝导入 + 3 条下一步（AI 产出质量不可控时的容错与校验策略 L3 行）', () => {
   it('数据区 JSON 语法错误 → L3', () => {
     const broken = exportContractPackage(referenceTrip()).replace(
       /"contract_version":\s*"[^"]+"/,
@@ -270,7 +270,7 @@ describe('QA-E · L3：拒绝导入 + 3 条下一步（AI 产出质量不可控�
   });
 });
 
-describe('QA-E · 7 维校验各自可被触发（AI 产出质量不可控时的容错与校验策略 校验维度清单）', () => {
+describe('7 维校验各自可被触发（AI 产出质量不可控时的容错与校验策略 校验维度清单）', () => {
   it('C1 结构完整性：必填字段缺失 → STRUCT_MISSING_FIELD（L1 级）', () => {
     const broken = clone(referenceTrip());
     broken.title = '';
@@ -379,7 +379,7 @@ describe('QA-E · 7 维校验各自可被触发（AI 产出质量不可控时的
   });
 });
 
-describe('QA-E · 解析过程不执行脚本（上传 HTML 与 App 数据的双向同步（谁是真源） 硬性规定 1）', () => {
+describe('解析过程不执行脚本（上传 HTML 与 App 数据的双向同步（谁是真源） 硬性规定 1）', () => {
   it('P2 自由 HTML：沙箱预览禁用脚本（sandbox="" + CSP script-src none）', async () => {
     const { buildSandboxFrame, SANDBOX_ATTRS, SANDBOX_CSP } = await import(
       '../../src/parser/sandbox.js'

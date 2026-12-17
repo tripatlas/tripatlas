@@ -6,14 +6,14 @@ import type {
 } from '@tripatlas/local-data';
 import { createSerialQueue } from '@tripatlas/local-data';
 
-import { ProbeSqlite } from './nativeBridge.js';
+import { NativeSqlite } from './nativeBridge.js';
 
 async function execOn(
   name: string,
   sql: string,
   params?: readonly SqlValue[],
 ): Promise<SqliteExecResult> {
-  const result = await ProbeSqlite.execute({ name, sql, params: params ? [...params] : [] });
+  const result = await NativeSqlite.execute({ name, sql, params: params ? [...params] : [] });
   return { changes: result.changes ?? 0, lastInsertRowid: result.lastInsertRowid };
 }
 
@@ -22,11 +22,11 @@ async function queryOn<T extends Record<string, unknown>>(
   sql: string,
   params?: readonly SqlValue[],
 ): Promise<T[]> {
-  const result = await ProbeSqlite.query({ name, sql, params: params ? [...params] : [] });
+  const result = await NativeSqlite.query({ name, sql, params: params ? [...params] : [] });
   return (result.rows ?? []).map((row) => ({ ...row }) as T);
 }
 
-/** 候选 B 的驱动：直接包装 Android 系统 SQLiteDatabase 的薄插件。 */
+/** 原生 SQLite 驱动（直接调用 Android 系统 SQLiteDatabase 的薄桥接）。 */
 export function createNativeSqliteDriver(name: string): SqliteDriver {
   let opened = false;
   const queue = createSerialQueue();
@@ -39,12 +39,12 @@ export function createNativeSqliteDriver(name: string): SqliteDriver {
     kind: 'native-sqlite',
     async open() {
       if (opened) return;
-      await ProbeSqlite.open({ name });
+      await NativeSqlite.open({ name });
       opened = true;
     },
     async close() {
       if (!opened) return;
-      await ProbeSqlite.close({ name });
+      await NativeSqlite.close({ name });
       opened = false;
     },
     execute(sql, params) {

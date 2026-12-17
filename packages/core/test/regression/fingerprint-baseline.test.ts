@@ -18,12 +18,13 @@ import {
 } from '../../src/contract/index.js';
 import { exportContractPackage } from '../../src/export/index.js';
 import { renderTripHtml } from '../../src/renderer/index.js';
+import type { TripData } from '../../src/types/index.js';
 import { clone, referenceTrip } from './helpers.js';
 
 const trip = referenceTrip();
 const html = renderTripHtml(trip);
 
-describe('QA-F · 指纹确定性（骨架 Manifest 与指纹算法「纯函数、确定性」）', () => {
+describe('指纹确定性（骨架 Manifest 与指纹算法「纯函数、确定性」）', () => {
   it('同一输入两次计算完全相同', () => {
     expect(computeSkeletonFingerprint(html)).toBe(computeSkeletonFingerprint(html));
   });
@@ -41,7 +42,7 @@ describe('QA-F · 指纹确定性（骨架 Manifest 与指纹算法「纯函数�
   });
 });
 
-describe('QA-F · 对骨架改动敏感（推荐方案与理由 原则 3）', () => {
+describe('对骨架改动敏感（推荐方案与理由 原则 3）', () => {
   it('改动 L2 渲染器 CSS → 指纹变化', () => {
     const tampered = html.replace('#side{width:var(--side-width)', '#side{width:999px');
     expect(tampered).not.toBe(html);
@@ -73,9 +74,9 @@ describe('QA-F · 对骨架改动敏感（推荐方案与理由 原则 3）', ()
   });
 });
 
-describe('QA-F · 对数据改动不敏感（契约版本兼容策略：版本相同但指纹不同 = 文件被改）', () => {
+describe('对数据改动不敏感（契约版本兼容策略：版本相同但指纹不同 = 文件被改）', () => {
   /** 改动数据后指纹应保持不变。 */
-  function fingerprintAfter(mutate: (data: ReturnType<typeof clone>) => void): string {
+  function fingerprintAfter(mutate: (data: TripData) => void): string {
     const mutated = clone(trip);
     mutate(mutated);
     return computeSkeletonFingerprint(renderTripHtml(mutated));
@@ -140,7 +141,7 @@ describe('QA-F · 对数据改动不敏感（契约版本兼容策略：版本�
   });
 });
 
-describe('QA-F · 声明 == 复算（推荐方案与理由 原则 3 / 骨架 Manifest 与指纹算法 导入时三重比对）', () => {
+describe('声明 == 复算（推荐方案与理由 原则 3 / 骨架 Manifest 与指纹算法 导入时三重比对）', () => {
   it('导出产物中声明的指纹，必须能从该产物本身复算出来并相等', () => {
     const exported = exportContractPackage(trip);
     const declared = extractDataRegion(exported).markerParams['fingerprint'] ?? null;

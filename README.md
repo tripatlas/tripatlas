@@ -10,7 +10,7 @@ TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自�
 | Web 端（在线模式） | 自托管服务上的账号注册登录、计划与协作邀请、行程版本、账单与收据、结算、模板与草稿、公开分享链接、平台 AI 配置与配额、MCP、超管后台。API 基地址可指向同源、跨源服务或反向代理。 |
 | 服务端 | 提供在线 API、权限控制与 Web 静态资源托管；数据库支持 PostgreSQL 与 SQLite。 |
 
-本地模式不提供账号注册登录、多人协作、公开分享链接、平台管理和跨设备同步；这些能力只在连接自托管服务端时可用。Android 与 Web 共用纯 TypeScript 业务核心、共享规则和共享 UI 组件，具体迁移进度见 [TODO.md](TODO.md)。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
+本地模式不提供账号注册登录、多人协作、公开分享链接、平台管理和跨设备同步；这些能力只在连接自托管服务端时可用。Android 与 Web 共用纯 TypeScript 领域核心（`@tripatlas/core`）和共享 UI 组件。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
 
 ## 运行配置
 
@@ -64,7 +64,7 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 ### Docker Compose 部署
 
-仓库根提供 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 与 `docker/` 启动/备份脚本，镜像内构建共享包、核心包、服务端与 Web 产物并由服务端同源托管。
+仓库根提供 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 与 `docker/` 启动/备份脚本，镜像内直接构建服务端与 Web 产物并由服务端同源托管。
 
 ```bash
 # 1. 准备仓库根 .env：至少填写一组前端地图凭证（高德或腾讯）；
@@ -83,12 +83,7 @@ docker compose --profile postgres up -d server-postgres db
 
 ## 构建与发布
 
-先构建共享包与核心包，其他包的编译与类型检查依赖它们的 `dist` 产物：
-
-```bash
-npm run build --workspace=@tripatlas/shared
-npm run build --workspace=@tripatlas/core
-```
+内部包（`@tripatlas/core`、`@tripatlas/local-data`、`@tripatlas/ui`）直接导出 TypeScript 源码，无需预先构建；各应用在自身构建时打包所需源码。
 
 | 目标 | 命令 | 产物/说明 |
 | --- | --- | --- |
@@ -108,16 +103,15 @@ Android 构建环境要求：
 - Release 流程可用临时测试 keystore 完整验证签名构建与 `apksigner` 校验；正式发布前替换为真实 keystore，签名产物、keystore 与 `keystore.properties` 均不入库。
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。最低支持 Android 8.0（API 26），通过 Android Lint `NewApi` 与代码兼容约束保持最低版本兼容，不专门准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免 debug 日志输出安全存储写入的模型 API Key 等敏感参数与返回值。
-- 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。脚本通过 WebView DevTools 验证 20 项：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
+- 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。默认只跑基础 10 项检查；同时提供 `--write` 与 `--lifecycle` 时共验证 20 项：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
 
 ## 验证
 
 | 命令 | 内容 |
 | --- | --- |
-| `npm run verify` | 根验证：全部工作区类型检查、ESLint、全部测试与仓库卫生检查。 |
+| `npm run verify` | 根验证：全部工作区类型检查、ESLint、运行时脚本校验、全部测试与仓库卫生检查。 |
 | `npm run check:hygiene` | 检查仓库文本不包含本机绝对路径、用户目录或模型密钥。 |
-| `npm test --workspace=@tripatlas/shared` | 共享算法、契约、渲染器与规则测试。 |
-| `npm test --workspace=@tripatlas/core` | 核心用例测试。 |
+| `npm test --workspace=@tripatlas/core` | 领域规则、契约、渲染器与核心用例测试。 |
 | `npm test --workspace=@tripatlas/local-data` | 真实 SQLite 驱动下的迁移、仓储、备份与附件测试。 |
 | `npm test --workspace=@tripatlas/ui` | 共享本地与在线界面测试。 |
 | `npm test --workspace=@tripatlas/server` | 服务端接口与业务测试（SQLite 驱动；设置 `TEST_DATABASE_URL=postgres://...` 时额外执行 PostgreSQL 迁移集成测试）。 |

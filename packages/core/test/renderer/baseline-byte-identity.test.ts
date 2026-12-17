@@ -1,29 +1,36 @@
 /**
- * 同源渲染基线**逐字节自证**（仓内门禁，不依赖 apps/web）。
+ * 同源渲染基线逐字节自证。
  * ---------------------------------------------------------------
  * 【要证明的事】
- * `renderTripHtml(buildReferenceTrip())` 的**默认产物**（默认 options）
- * 与当前基线**逐字节相同**：sha256 = `3cbb5cca3588…`，字节数 = `305154`。
+ * `renderTripHtml(loadReferenceTrip())` 的默认产物（不传 options）
+ * 与 `fixtures/render-baseline/` 中归档的基线快照、SHA-256、字节数完全一致。
  *
- * 这条是渲染产物的核心门禁：除有意的渲染器版本升级外，默认导出字节不得漂移。
- * ⚠️ 若变红，**先查根因**；只有确认是有意变更时，
- * 才用 `scripts/render-baseline.mjs` 重生成后同步常量。
+ * 若变红，先查根因；只有确认是有意变更时，才运行
+ * `apps/web` 的 `scripts/generate-render-baseline.ts` 重新生成快照与 expected.json。
  *
- * 【数据来源】与 `scripts/render-baseline.mjs` 完全一致：
- * 直接读取 `src/__fixtures__/reference-sample.json`。
+ * 【数据来源】
+ * 核心测试读取 `src/__fixtures__/reference-sample.json`，Web 端基线测试读取
+ * `src/data/referenceTrip.ts`，两者共用根目录同一份快照与期望值。
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 import { renderTripHtml } from '../../src/renderer/index.js';
 import { loadReferenceTrip } from '../helpers/fixture.js';
 
-/** 基线固定 sha256（与 apps/web `test/render-baseline.test.ts` 同值）。 */
-const BASELINE_SHA256 = 'dc635af4f575555bcee26404ac53d727b0fc9449a99779de43ca2b6cecf93973';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BASELINE_DIR = path.resolve(HERE, '..', '..', '..', '..', 'fixtures', 'render-baseline');
+const BASELINE_PATH = path.join(BASELINE_DIR, 'trip-render-reference.html');
+const EXPECTED_PATH = path.join(BASELINE_DIR, 'expected.json');
 
-/** 基线固定字节数。 */
-const BASELINE_BYTES = 302939;
+interface ExpectedBaseline {
+  sha256: string;
+  bytes: number;
+}
 
 /** 计算 sha256（十六进制小写）。 */
 function sha256(text: string): string {
@@ -33,13 +40,19 @@ function sha256(text: string): string {
 describe('默认产物逐字节不变（核心门禁）', () => {
   const data = loadReferenceTrip();
   const html = renderTripHtml(data);
+  const baseline = readFileSync(BASELINE_PATH, 'utf8');
+  const expected = JSON.parse(readFileSync(EXPECTED_PATH, 'utf8')) as ExpectedBaseline;
 
-  it('字节数与基线一致（305154）', () => {
-    expect(Buffer.byteLength(html, 'utf8')).toBe(BASELINE_BYTES);
+  it('基线快照与 expected.json 记录的字节数一致', () => {
+    expect(Buffer.byteLength(baseline, 'utf8')).toBe(expected.bytes);
   });
 
-  it('sha256 与基线一致（3cbb5cca3588…）', () => {
-    expect(sha256(html)).toBe(BASELINE_SHA256);
+  it('基线快照与 expected.json 记录的 sha256 一致', () => {
+    expect(sha256(baseline)).toBe(expected.sha256);
+  });
+
+  it('核心渲染结果与基线快照逐字节相同', () => {
+    expect(html).toBe(baseline);
   });
 
   it('参考样例元信息固定', () => {

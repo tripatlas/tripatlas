@@ -5,6 +5,5 @@
     "types": ["node"],
     "verbatimModuleSyntax": false
   },
-  "include": ["src", "test"],
-  "exclude": ["test/qa"]
+  "include": ["src", "test"]
 }

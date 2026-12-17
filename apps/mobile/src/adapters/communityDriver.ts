@@ -33,7 +33,7 @@ async function queryOn<T extends Record<string, unknown>>(
   return (result.values ?? []).map((row) => ({ ...(row as Record<string, unknown>) }) as T);
 }
 
-/** 候选 A：@capacitor-community/sqlite 9.0.0（内置 SQLCipher）。 */
+/** 社区 SQLite 驱动（@capacitor-community/sqlite 9.0.0，支持 SQLCipher）。 */
 export function createCommunitySqliteDriver(database: string): SqliteDriver {
   const connection = new SQLiteConnection(CapacitorSQLite);
   let db: SQLiteDBConnection | null = null;

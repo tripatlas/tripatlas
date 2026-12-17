@@ -51,7 +51,7 @@ function expense(overrides: Partial<Expense> & Pick<Expense, 'id' | 'amount'>): 
   };
 }
 
-describe('QA-C · 均分 equal：余数按固定顺序 +1 分（分摊算法）', () => {
+describe('均分 equal：余数按固定顺序 +1 分（分摊算法）', () => {
   it('100 分 / 3 人 → 34 / 33 / 33', () => {
     const shares = splitEqual(100, ['a', 'b', 'c']);
     expect(shares.map((s) => s.amount)).toEqual([34, 33, 33]);
@@ -96,7 +96,7 @@ describe('QA-C · 均分 equal：余数按固定顺序 +1 分（分摊算法）'
   });
 });
 
-describe('QA-C · by_amount：指定每人金额，总额须等于账单金额，否则报错（分摊算法）', () => {
+describe('by_amount：指定每人金额，总额须等于账单金额，否则报错（分摊算法）', () => {
   it('指定额之和 === 总额 → 原样分摊，不做任何补齐', () => {
     const shares = splitByAmount(100, { a: 40, b: 60 });
     expect(shares.map((s) => [s.member_id, s.amount])).toEqual([
@@ -129,7 +129,7 @@ describe('QA-C · by_amount：指定每人金额，总额须等于账单金额�
   });
 });
 
-describe('QA-C · by_ratio：整数权重比例，余数同均分规则（分摊算法）', () => {
+describe('by_ratio：整数权重比例，余数同均分规则（分摊算法）', () => {
   it('整除时按权重精确分配', () => {
     const shares = splitByRatio(1000, { a: 1, b: 2, c: 7 }, ['a', 'b', 'c']);
     expect(shares.map((s) => s.amount)).toEqual([100, 200, 700]);
@@ -154,7 +154,7 @@ describe('QA-C · by_ratio：整数权重比例，余数同均分规则（分摊
   });
 });
 
-describe('QA-C · exclude_all：排除成员（分摊算法「不分摊」/ 账单实体字段「可按笔排除某些人」）', () => {
+describe('exclude_all：排除成员（分摊算法「不分摊」/ 账单实体字段「可按笔排除某些人」）', () => {
   it('被排除的成员份额为 0，其余成员分摊总额', () => {
     const shares = splitExcludeAll(100, ['a', 'b', 'c'], ['c'], ['a', 'b', 'c']);
     expect(shares.find((s) => s.member_id === 'c')?.amount).toBe(0);
@@ -168,7 +168,7 @@ describe('QA-C · exclude_all：排除成员（分摊算法「不分摊」/ 账�
   });
 });
 
-describe('QA-C · 个人私有支出不得进入团队结算（分摊算法 / 平台仓根 README 的「回归基线」章节 个人私有支出两侧都不计入）', () => {
+describe('个人私有支出不得进入团队结算（分摊算法 / 平台仓根 README 的「回归基线」章节 个人私有支出两侧都不计入）', () => {
   it('exclude_all 账单不得让付款人凭空成为债权人（个人私有支出两侧都不计入：「否则付款人会凭空成为债权人」）', () => {
     // m1 私下付了 ¥200（个人私有支出，分摊算法：不计入团队总额）。
     // 正确行为：该笔不进团队结算 → m1 不应成为债权人，m2/m3 也不该替它买单。
@@ -193,7 +193,7 @@ describe('QA-C · 个人私有支出不得进入团队结算（分摊算法 / �
   });
 });
 
-describe('QA-C · 双人均口径（人均与团队汇总口径）', () => {
+describe('双人均口径（人均与团队汇总口径）', () => {
   it('两个口径都能算出来；有个人私有支出时二者不相等', () => {
     const shared = expense({
       id: 'e-shared',
@@ -242,7 +242,7 @@ describe('QA-C · 双人均口径（人均与团队汇总口径）', () => {
   });
 });
 
-describe('QA-C · 结算：最少转账（平台仓根 README 的「核心口径」章节（结算算法口径）中的第 5 步）', () => {
+describe('结算：最少转账（平台仓根 README 的「核心口径」章节（结算算法口径）中的第 5 步）', () => {
   it('需要 2 笔转账的样例 → 输出恰好 2 笔', () => {
     // 应付：A 100 / B 200 / C 300；已付：A 600
     const shares = [

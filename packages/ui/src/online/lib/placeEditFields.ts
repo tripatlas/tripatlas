@@ -2,7 +2,7 @@
  * 地点详情栏的**字段描述器**（属性级编辑的数据侧）。
  * ---------------------------------------------------------------
  * 【为什么字段清单不写在 `.tsx` 里】QA 的同源渲染反证检查
- * （`test/qa-web/qa-same-source-render.test.tsx`）规定：**渲染层**（`src/components/**`
+ * （`test/domain/same-source-render-dom.test.tsx`）规定：**渲染层**（`src/components/**`
  * 与 `src/pages/**` 的 `.tsx`）不得直接引用行程正文字段（`score` / `verdict` /
  * `evidence` / `duration` …）—— 那些字段的呈现权属于共享包渲染器，
  * React 侧一旦直接读写它们，就有"另画一套"的滑坡。

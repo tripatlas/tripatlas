@@ -23,7 +23,7 @@ const byCategory = Object.fromEntries(
   summarizeBudgetByCategory(trip.budget_items).map((row) => [row.category, row]),
 );
 
-describe('QA-A · 预算总量基线（C.2）', () => {
+describe('预算总量基线（C.2）', () => {
   it('预算项共 38 条（C.1：COST = 38，每天 × 5 分类）', () => {
     expect(trip.budget_items).toHaveLength(38);
     expect(summary.item_count).toBe(38);
@@ -57,7 +57,7 @@ describe('QA-A · 预算总量基线（C.2）', () => {
   });
 });
 
-describe('QA-A · 分类别合计（C.2 表）', () => {
+describe('分类别合计（C.2 表）', () => {
   const expected: Array<[string, number, number]> = [
     ['城际交通', 6600, 11000],
     ['住宿', 3080, 6360],
@@ -92,7 +92,7 @@ describe('QA-A · 分类别合计（C.2 表）', () => {
   });
 });
 
-describe('QA-A · 口径不变量（计量口径与「翻倍」规则 / C.2「住宿按 1 间房整间计价」）', () => {
+describe('口径不变量（计量口径与「翻倍」规则 / C.2「住宿按 1 间房整间计价」）', () => {
   it('住宿为 per_group（整间房，不随人数翻倍），其余四类为 per_person', () => {
     const lodging = trip.budget_items.filter((item) => item.category === '住宿');
     const others = trip.budget_items.filter((item) => item.category !== '住宿');
@@ -109,8 +109,8 @@ describe('QA-A · 口径不变量（计量口径与「翻倍」规则 / C.2「�
   });
 
   it('单项均价按 .5 取偶（预算估算项 BudgetItem + 平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目：low=100,high=101 → 100）', () => {
-    expect(budgetItemAvg({ day_no: 1, category: '门票', item: 'x', low: 100, high: 101 })).toBe(100);
-    expect(budgetItemAvg({ day_no: 1, category: '门票', item: 'x', low: 101, high: 102 })).toBe(102);
+    expect(budgetItemAvg({ id: 'b1', day_no: 1, category: '门票', item: 'x', low: 100, high: 101 })).toBe(100);
+    expect(budgetItemAvg({ id: 'b2', day_no: 1, category: '门票', item: 'x', low: 101, high: 102 })).toBe(102);
   });
 
   it('每个预算项都满足 low ≤ high（AI 产出质量不可控时的容错与校验策略 数值合法性维度）', () => {

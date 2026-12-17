@@ -1,4 +1,4 @@
-/** 应用级领域类型兼容包装：类型定义位于 `@tripatlas/ui/online`。 */
+/** 应用级领域类型转发：类型定义位于 `@tripatlas/ui/online`。 */
 export type {
   PlatformRole,
   UserStatus,
@@ -11,7 +11,6 @@ export type {
   ItineraryImportLevel,
   ItineraryVersionSummary,
   ItineraryVersionDetail,
-  ItineraryVersion,
   ShareLinkMeta,
   ShareMode,
   ShareLinkCreated,

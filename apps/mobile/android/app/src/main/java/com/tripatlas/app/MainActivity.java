@@ -10,7 +10,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        registerPlugin(ProbeSqlitePlugin.class);
+        registerPlugin(TriAtlasSqlitePlugin.class);
         registerPlugin(TriAtlasSecurePlugin.class);
         registerPlugin(TriAtlasPlatformPlugin.class);
         registerPlugin(TriAtlasFilesPlugin.class);

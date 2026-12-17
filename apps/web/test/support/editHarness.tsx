@@ -15,7 +15,7 @@ import type { TripData } from '@tripatlas/core/types';
 import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
 import { fireEvent, screen } from '@testing-library/react';
 import type { CapabilityId } from '../../src/lib/capabilities';
-import type { ItineraryVersion, Plan } from '../../src/data/types';
+import type { ItineraryVersionDetail, Plan } from '../../src/data/types';
 import type { Permissions } from '../../src/hooks/usePermissions';
 import type { TripShell, TripShellState } from '../../src/hooks/useTripShell';
 import { TEXT_INPUT_TESTID } from '../../src/lib/inlineEdit';
@@ -85,7 +85,7 @@ export function buildEditTrip(): TripData {
  * @param versionNo 版本号
  * @returns 版本记录
  */
-export function makeVersion(trip: TripData, versionNo = 1): ItineraryVersion {
+export function makeVersion(trip: TripData, versionNo = 1): ItineraryVersionDetail {
  return {
  id: `iv_${versionNo}`,
  plan_id: 'plan_edit',
@@ -152,7 +152,7 @@ export function makePermissions(allowed: boolean, role: Permissions['role'] = 'o
  * @param version 当前版本
  * @returns 外壳（`hostRef` 由真实 `TripSurface` 填充）
  */
-export function makeShell(version: ItineraryVersion): TripShell {
+export function makeShell(version: ItineraryVersionDetail): TripShell {
  const state: TripShellState = {
  versions: [version],
  version,

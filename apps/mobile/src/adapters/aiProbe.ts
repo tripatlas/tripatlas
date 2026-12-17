@@ -25,7 +25,7 @@ export async function runOpenRouterProbe(): Promise<AiProbeResult> {
       headers: {
         Authorization: `Bearer ${key}`,
         'Content-Type': 'application/json',
-        'X-Title': 'TriAtlas Phase 0 Probe',
+        'X-Title': 'TriAtlas',
       },
       body: JSON.stringify({
         model,

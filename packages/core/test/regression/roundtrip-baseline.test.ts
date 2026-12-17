@@ -41,7 +41,7 @@ function diffTripData(a: unknown, b: unknown, path = '$'): string[] {
   return [`${path} (${JSON.stringify(a)} vs ${JSON.stringify(b)})`];
 }
 
-describe('QA-G · 参考样例往返（上传 HTML 与 App 数据的双向同步（谁是真源） / 平台仓根 README 的「回归基线」章节的「往返无损」条目）', () => {
+describe('参考样例往返（上传 HTML 与 App 数据的双向同步（谁是真源） / 平台仓根 README 的「回归基线」章节的「往返无损」条目）', () => {
   const original = referenceTrip();
   const firstExport = exportContractPackage(original);
   const parsed = parseImport(firstExport);
@@ -91,7 +91,7 @@ describe('QA-G · 参考样例往返（上传 HTML 与 App 数据的双向同步
   });
 });
 
-describe('QA-G · 最小行程往返（平台仓根 README 的「回归基线」章节的「最小行程往返 diff」条目：diff = []）', () => {
+describe('最小行程往返（平台仓根 README 的「回归基线」章节的「最小行程往返 diff」条目：diff = []）', () => {
   it('1 天 / 1 地点 / 1 预算项的最小行程往返无损', () => {
     const original = minimalTrip();
     const first = exportContractPackage(original);
@@ -101,7 +101,7 @@ describe('QA-G · 最小行程往返（平台仓根 README 的「回归基线」
   });
 });
 
-describe('QA-G · 往返不依赖"自动应用修复"（上传 HTML 与 App 数据的双向同步（谁是真源） / 解析器口径）', () => {
+describe('往返不依赖"自动应用修复"（上传 HTML 与 App 数据的双向同步（谁是真源） / 解析器口径）', () => {
   it('默认不应用任何自动修复：解析结果保持原样', () => {
     const original = referenceTrip();
     const parsed = parseImport(exportContractPackage(original));

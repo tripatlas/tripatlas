@@ -4,6 +4,9 @@ import {
   createWorkspaceApp,
   type AppServices,
   type DiagnosticsPort,
+  type ProbeRecord,
+  type ProbeService,
+  type ProbeStore,
 } from '@tripatlas/core';
 import {
   LOCAL_MIGRATIONS,
@@ -23,7 +26,7 @@ import { createCommunitySqliteDriver } from './adapters/communityDriver.js';
 import { createFetchAiTransport } from './adapters/fetchAiTransport.js';
 import { createFallbackAiTransport, createNativeAiTransport } from './adapters/nativeAiTransport.js';
 import { createMobilePlatformAdapter } from './adapters/mobilePlatform.js';
-import { ProbeSqlite } from './adapters/nativeBridge.js';
+import { NativeSqlite } from './adapters/nativeBridge.js';
 import { createNativeSqliteDriver } from './adapters/nativeDriver.js';
 import { createNativeSecretStore } from './adapters/secureStore.js';
 
@@ -60,26 +63,53 @@ async function backupBeforeMigration(driver: SqliteDriver, currentVersion: numbe
   if (currentVersion <= 0) return;
   const latest = LOCAL_MIGRATIONS.reduce((max, item) => Math.max(max, item.version), 0);
   if (currentVersion >= latest) return;
-  const { path } = await ProbeSqlite.databasePath({ name: 'tripatlas_workspaceSQLite.db' });
+  const { path } = await NativeSqlite.databasePath({ name: 'tripatlas_workspaceSQLite.db' });
   const dir = path.replace(/[\\/][^\\/]+$/, '');
   const target = `${dir}/tripatlas_workspace_backup_before_v${latest}_${Date.now()}.db`;
   await driver.execute(`VACUUM INTO ${sqlString(target)}`);
   log(`workspace.migration.backup=${target}`);
 }
 
-export async function createMobileServices(log: (line: string) => void): Promise<AppServices> {
-  const clock = { nowIso: () => new Date().toISOString() };
-  const ids = { newId: () => crypto.randomUUID() };
+function createMemoryProbeStore(): ProbeStore {
+  const records: ProbeRecord[] = [];
+  return {
+    async insert(record) {
+      records.push(record);
+    },
+    async list() {
+      return [...records];
+    },
+    async count() {
+      return records.length;
+    },
+  };
+}
 
-  // 启动诊断探针记录（独立的小数据库，用于驱动契约与故障排查）
+/**
+ * 诊断探针只在开发构建里持久化到独立的 `app_probe` SQLite 库用于排查；
+ * 正式构建改用内存记录，启动时不额外创建数据库。
+ */
+async function openProbeDeps(log: (line: string) => void): Promise<ProbeStore> {
+  if (!import.meta.env.DEV) return createMemoryProbeStore();
   const appDriver = createNativeSqliteDriver('app_probe');
   await appDriver.open();
   await migrate(appDriver, PROBE_MIGRATIONS);
   const store = createSqliteProbeStore(appDriver);
-  const probe = createProbeService({ store, clock, ids });
   log(`persist.before=${await store.count()}`);
-  await probe.append(`session ${clock.nowIso()}`);
-  log(`persist.after=${await store.count()}`);
+  log('persist.store=sqlite');
+  return store;
+}
+
+export async function createMobileServices(log: (line: string) => void): Promise<AppServices> {
+  const clock = { nowIso: () => new Date().toISOString() };
+  const ids = { newId: () => crypto.randomUUID() };
+
+  const probeStore = await openProbeDeps(log);
+  const probe: ProbeService = createProbeService({ store: probeStore, clock, ids });
+  if (import.meta.env.DEV) {
+    await probe.append(`session ${clock.nowIso()}`);
+    log(`persist.after=${await probeStore.count()}`);
+  }
 
   // 本地业务工作空间数据库
   const workspaceDriver = await openWorkspaceDriver(log);
@@ -134,7 +164,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
         label: '薄插件（系统 SQLite）',
         run: async () => {
           const backupName = `backup_native_${Date.now()}`;
-          const { path } = await ProbeSqlite.databasePath({ name: backupName });
+          const { path } = await NativeSqlite.databasePath({ name: backupName });
           try {
             return await runDriverContract({
               driverName: 'native-sqlite',
@@ -145,7 +175,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
               },
             });
           } finally {
-            await ProbeSqlite.remove({ name: backupName }).catch(() => undefined);
+            await NativeSqlite.remove({ name: backupName }).catch(() => undefined);
           }
         },
       },
@@ -154,7 +184,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
         label: '社区插件 SQLCipher 9.0.0',
         run: async () => {
           const backupName = `backup_community_${Date.now()}`;
-          const { path } = await ProbeSqlite.databasePath({ name: 'contract_community' });
+          const { path } = await NativeSqlite.databasePath({ name: 'contract_community' });
           const dir = path.replace(/[\\/][^\\/]+$/, '');
           try {
             return await runDriverContract({
@@ -169,7 +199,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
             log(`community contract threw: ${safeMessage(error)}`);
             throw error;
           } finally {
-            await ProbeSqlite.remove({ name: `${backupName}SQLite.db` }).catch(() => undefined);
+            await NativeSqlite.remove({ name: `${backupName}SQLite.db` }).catch(() => undefined);
           }
         },
       },

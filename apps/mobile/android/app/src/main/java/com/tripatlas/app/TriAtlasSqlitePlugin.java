@@ -21,8 +21,8 @@ import java.util.Map;
  * 不含任何业务模型或迁移逻辑（迁移、仓储都在 JS 侧的 @tripatlas/local-data）。
  * 绑定参数仅支持字符串 / 数字 / null（rawQuery 的 selectionArgs 是字符串数组）。
  */
-@CapacitorPlugin(name = "ProbeSqlite")
-public class ProbeSqlitePlugin extends Plugin {
+@CapacitorPlugin(name = "TriAtlasSqlite")
+public class TriAtlasSqlitePlugin extends Plugin {
     private final Map<String, SQLiteDatabase> databases = new HashMap<>();
 
     private SQLiteDatabase requireDb(PluginCall call) {

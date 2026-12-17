@@ -14,7 +14,7 @@ import { createPlan, saveItineraryVersion } from '../src/services/http/onlineApi
 import { persistSession } from '../src/data/session';
 import { VersionSwitcher } from '../src/components/VersionSwitcher';
 import { fakeServer, type FakeVersion } from './support/fakeServer';
-import type { ItineraryVersion, PlanForm } from '../src/data/types';
+import type { ItineraryVersionDetail, PlanForm } from '../src/data/types';
 
 const FORM: PlanForm = {
   title: '版本语义',
@@ -28,7 +28,7 @@ const FORM: PlanForm = {
 };
 
 /** 造一个摘要版本（供纯组件用例使用）。 */
-function fakeVersion(versionNo: number, source: ItineraryVersion['source'] = 'import'): ItineraryVersion {
+function fakeVersion(versionNo: number, source: ItineraryVersionDetail['source'] = 'import'): ItineraryVersionDetail {
   return {
     id: `iv_${versionNo}`,
     plan_id: 'plan_test',

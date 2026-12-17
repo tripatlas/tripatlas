@@ -22,7 +22,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TripData } from '@tripatlas/core/types';
-import type { ItineraryVersion } from '../types/domain.js';
+import type { ItineraryVersionDetail } from '../types/domain.js';
 import {
   useOptionalOnlineServices,
   type OnlineServices,
@@ -63,7 +63,7 @@ export interface UseItineraryEditingOptions {
   /** 计划 id。 */
   planId: string;
   /** 当前查看的版本（= 真源）。 */
-  version: ItineraryVersion | null;
+  version: ItineraryVersionDetail | null;
   /** 是否拥有编辑能力（`itinerary:write`）。为 `false` 时一切 `apply` 为 no-op。 */
   enabled: boolean;
   /** 合并窗口（毫秒，缺省 30000）。 */
@@ -71,7 +71,7 @@ export interface UseItineraryEditingOptions {
   /** 可注入计时器（缺省用全局 `setTimeout`）。 */
   timers?: EditTimers;
   /** 落库成功回调（页面据此刷新版本列表 / 提示「已保存」）。 */
-  onSaved?: (version: ItineraryVersion) => void;
+  onSaved?: (version: ItineraryVersionDetail) => void;
   /** 落库或撤销失败回调。 */
   onError?: (error: Error) => void;
 }
@@ -89,7 +89,7 @@ export interface ItineraryEditing {
   /** 最近一次落库产生的版本 id。 */
   lastCommittedVersionId: string | null;
   /** 最近一次落库产生的版本（用于「已保存 vN」提示）。 */
-  lastSaved: ItineraryVersion | null;
+  lastSaved: ItineraryVersionDetail | null;
   /** 是否可撤销（保存成功后为 `true`，撤销或保存失败后为 `false`）。 */
   canUndo: boolean;
   /** 错误文案（空串 = 无错误）。 */
@@ -153,14 +153,14 @@ export function useItineraryEditing(
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastCommittedVersionId, setLastCommittedVersionId] = useState<string | null>(null);
-  const [lastSaved, setLastSaved] = useState<ItineraryVersion | null>(null);
+  const [lastSaved, setLastSaved] = useState<ItineraryVersionDetail | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [error, setError] = useState('');
 
   // 回调与最新 props 一律走 ref：DOM 事件委托里拿到的是**当帧最新**的那份，
   // 不会因为闭包捕获旧 `version` 而把改动落到过期数据上。
-  const versionRef = useRef<ItineraryVersion | null>(version);
+  const versionRef = useRef<ItineraryVersionDetail | null>(version);
   versionRef.current = version;
   const pendingRef = useRef<TripData | null>(null);
   const timerRef = useRef<unknown>(null);
@@ -171,7 +171,7 @@ export function useItineraryEditing(
   const onErrorRef = useRef(options.onError);
   onErrorRef.current = options.onError;
   /** 撤销目标：最近一次保存**之前**那一版（撤销 = 把它重新落成新版本）。 */
-  const undoSourceRef = useRef<ItineraryVersion | null>(null);
+  const undoSourceRef = useRef<ItineraryVersionDetail | null>(null);
   /** 最近一次落库失败的那份数据（供「重试」按钮再提交一次）。 */
   const failedSnapshotRef = useRef<TripData | null>(null);
 

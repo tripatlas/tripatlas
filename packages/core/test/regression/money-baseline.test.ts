@@ -22,7 +22,7 @@ import {
   yuanToCents,
 } from '../../src/money/index.js';
 
-describe('QA-B · 均价 avgOf：四舍五入且恰为 .5 时取偶（预算估算项 BudgetItem / 平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目）', () => {
+describe('均价 avgOf：四舍五入且恰为 .5 时取偶（预算估算项 BudgetItem / 平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目）', () => {
   it('指定的四个边界：1.5→2、3.5→4、0.5→0、2.5→2', () => {
     expect(avgOf(1, 2)).toBe(2); // 1.5 → 2（进位到偶数）
     expect(avgOf(3, 4)).toBe(4); // 3.5 → 4
@@ -59,7 +59,7 @@ describe('QA-B · 均价 avgOf：四舍五入且恰为 .5 时取偶（预算估�
   });
 });
 
-describe('QA-B · 人均 perPerson：四舍五入且 .5 取偶（C.2 / 7.4）', () => {
+describe('人均 perPerson：四舍五入且 .5 取偶（C.2 / 7.4）', () => {
   it('C.2 基线：均价 ¥19,350 ÷ 3 人 = ¥6,450', () => {
     expect(perPerson(19350, 3)).toBe(6450);
     // C.2 给出的另一条算法：(14180+24520)/6 = 6450
@@ -87,7 +87,7 @@ describe('QA-B · 人均 perPerson：四舍五入且 .5 取偶（C.2 / 7.4）', 
   });
 });
 
-describe('QA-B · 整数「分」运算无浮点误差（账单 Expense、计量口径与「翻倍」规则）', () => {
+describe('整数「分」运算无浮点误差（账单 Expense、计量口径与「翻倍」规则）', () => {
   it('0.1 + 0.2 这类浮点误差输入必须被拒绝（不得进入账本）', () => {
     // 0.1 + 0.2 === 0.30000000000000004 —— 不是整数，必须抛错
     expect(() => assertIntegerAmount(0.1 + 0.2)).toThrow(/整数/);
@@ -116,7 +116,7 @@ describe('QA-B · 整数「分」运算无浮点误差（账单 Expense、计量
   });
 });
 
-describe('QA-B · 「×人数」只发生一次（计量口径与「翻倍」规则 / 平台仓根 README 的「回归基线」章节的「城际交通按人数与整组的等价性」条目）', () => {
+describe('「×人数」只发生一次（计量口径与「翻倍」规则 / 平台仓根 README 的「回归基线」章节的「城际交通按人数与整组的等价性」条目）', () => {
   it('城际交通 per_person ¥1200 × 3 ≡ 直接录 per_group ¥3600（平台仓根 README 的「回归基线」章节的「城际交通按人数与整组的等价性」条目）', () => {
     expect(computeTotal('per_person', 1200, 3)).toBe(3600);
     expect(computeTotal('per_group', 3600, 3)).toBe(3600);
@@ -138,7 +138,7 @@ describe('QA-B · 「×人数」只发生一次（计量口径与「翻倍」规
   });
 });
 
-describe('QA-B · ratioShares：Σ 份额 === 总额且余数确定（分摊算法）', () => {
+describe('ratioShares：Σ 份额 === 总额且余数确定（分摊算法）', () => {
   it('等权 100 分 / 3 人 → 34/33/33，且 Σ === 100（分摊算法 口径）', () => {
     const shares = ratioShares(100, { a: 1, b: 1, c: 1 }, ['a', 'b', 'c']);
     expect(shares['a']).toBe(34);

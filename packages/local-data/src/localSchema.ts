@@ -1,6 +1,6 @@
 import type { Migration } from './migrations.js';
 
-/** 本地单用户工作空间 SQLite 结构。迁移只增不改，历史版本由 user_version 管理。 */
+/** 本地单用户工作空间 SQLite 初始结构。后续结构变更只追加新迁移版本，已发布版本不再修改。 */
 export const LOCAL_MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -139,12 +139,6 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
         UNIQUE (plan_id, client_mutation_id)
       )`,
       `CREATE INDEX IF NOT EXISTS idx_local_ai_jobs_plan ON ai_jobs (plan_id, created_at DESC)`,
-    ],
-  },
-  {
-    version: 2,
-    name: 'local_attachments',
-    statements: [
       `CREATE TABLE IF NOT EXISTS attachments (
         id TEXT PRIMARY KEY NOT NULL,
         plan_id TEXT NOT NULL,
