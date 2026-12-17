@@ -1,16 +1,20 @@
 # TripAtlas
 
-TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自托管 Web 端与服务端。Android App 不连接任何 TripAtlas 服务即可完整使用，计划、行程、账单、结算和备份都保存在本机 SQLite；Web 端连接自托管服务端，提供账号、多人协作、公开分享与平台管理能力。
+TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自托管 Web 端与服务端。Android App 不登录、不连接任何 TripAtlas 服务即可完整使用，计划、行程、账单、结算和备份都保存在本机 SQLite；用户显式连接自托管服务端并确认绑定后，本地空间可作为账号计划库的完整离线副本，在 Web、绑定设备与新手机之间双向同步。Web 端连接自托管服务端，提供账号、多人协作、公开分享与平台管理能力。
+
+账号计划库同步的领域模型、合并规则、绑定/退出/解绑语义与恢复 runbook 见 [docs/sync-design.md](docs/sync-design.md)；旧 `/api/sync` 与 `sync_mutations` 的退役方案见 [docs/legacy-sync-retirement.md](docs/legacy-sync-retirement.md)。同步各端接入进度以 [TODO.md](TODO.md) 为准；在同步接入完成前，当前构建保持未绑定的纯本地空间行为。
 
 ## 产品范围
 
 | 端 | 当前能力 |
 | --- | --- |
-| Android App（本地模式） | 计划与成员、行程版本管理、导入解析、账单与结算、模板与草稿、导出独立 HTML 快照、本地附件、整库备份与恢复、AI 草稿生成。首次启动自动创建本地空间，不需要账号或服务端地址；联网可用在线地图与外部模型，断网时核心功能正常、外部能力降级。 |
+| Android App（本地空间） | 计划与成员、行程版本管理、导入解析、账单与结算、模板与草稿、导出独立 HTML 快照、本地附件、整库备份与恢复、AI 草稿生成。首次启动自动创建本地空间，不需要账号或服务端地址；联网可用在线地图与外部模型，断网时核心功能正常、外部能力降级。账号计划库同步（绑定后的离线副本、跨设备同步）按 TODO 接入。 |
 | Web 端（在线模式） | 自托管服务上的账号注册登录、计划与协作邀请、行程版本、账单与收据、结算、模板与草稿、公开分享链接、平台 AI 配置与配额、MCP、超管后台。API 基地址可指向同源、跨源服务或反向代理。 |
-| 服务端 | 提供在线 API、权限控制与 Web 静态资源托管；数据库支持 PostgreSQL 与 SQLite。 |
+| 服务端 | 提供在线 API、权限控制与 Web 静态资源托管；数据库支持 PostgreSQL 与 SQLite，带单实例锁、实例 `instance_id`/`epoch` 控制、一致性备份与受控恢复 CLI。 |
 
-本地模式不提供账号注册登录、多人协作、公开分享链接、平台管理和跨设备同步；这些能力只在连接自托管服务端时可用。Android 与 Web 共用纯 TypeScript 领域核心（`@tripatlas/core`）和共享 UI 组件。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
+账号计划库同步的目标能力模型：默认本地空间完整离线可用，不登录、不连接服务端时不上传也不下载任何数据；登录只换取设备凭证、不改变本地空间，只有显式确认「合并此空间并开启同步」才绑定并成为账号计划库的完整离线副本。「绑定」是空间级（一个本地空间只绑定一个账号计划库），「入同步库 / 已同步计划」是计划级。同步首版只支持「仅本人可同步计划」（未删除、当前账号为所有者且绑定唯一 active owner、无其他账号关联成员、无未完成邀请、无存活公开分享链接；允许匿名成员）；含协作者或公开分享的计划保持在线协作，已绑定计划拒绝邀请、账号成员变更、所有权转移、公开分享创建与旧同步推送等直接写入。退出登录只暂停同步并清理本机同步凭证，保留本地副本、绑定、冲突与待发操作；切换账号不推送旧空间；解除绑定保留本地数据为独立空间；移除本机副本与清除远端计划库分开确认。服务端与备份可见明文，首版不做端到端加密。完整规则与用户确认要点见 `docs/sync-design.md` 与 `packages/core/src/sync/`。
+
+Android 未绑定本地空间不显示账号计划库相关入口；多人协作、公开分享链接与平台管理等在线能力仍只在连接自托管服务端时可用。Android 与 Web 共用纯 TypeScript 领域核心（`@tripatlas/core`）、共享 UI 组件与同步内核（`@tripatlas/sync`，仅本地数据层/服务端使用，UI 不直接依赖）。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
 
 ## 运行配置
 
@@ -88,7 +92,7 @@ docker compose --profile postgres up -d server-postgres db
 
 | 目标 | 命令 | 产物/说明 |
 | --- | --- | --- |
-| 服务端 | `npm run build --workspace=@tripatlas/server` | 输出到 `apps/server/dist`；`npm run migrate --workspace=@tripatlas/server` 执行数据库迁移，`npm run start --workspace=@tripatlas/server` 启动服务。 |
+| 服务端 | `npm run build --workspace=@tripatlas/server` | 输出到 `apps/server/dist`（含 `backup/cli.js` 与 `instance/recover-cli.js`）；`npm run migrate --workspace=@tripatlas/server` 执行数据库迁移，`npm run start --workspace=@tripatlas/server` 启动服务。 |
 | Web 端 | `npm run build --workspace=@tripatlas/web` | 输出静态资源到 `apps/web/dist`；需要配置一组地图凭证。 |
 | Android Web 资源 | `npm run build --workspace=@tripatlas/mobile` | 输出到 `apps/mobile/dist`。 |
 | Android 同步 | `npm run cap:sync --workspace=@tripatlas/mobile` | 构建 Web 资源并同步到 Android 工程。 |

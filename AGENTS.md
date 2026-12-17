@@ -16,23 +16,24 @@
 
 | 位置 | 职责与约束 |
 | --- | --- |
-| `packages/core` | 纯 TypeScript 的领域核心：契约、金额、分摊、结算、阶段、导入解析、渲染器、预算、权限矩阵、AI 协议与共享规则，以及平台无关的业务用例和端口定义（计划、成员、行程版本、账单、结算、草稿、模板、附件元数据、数据导入导出、AI 任务）。不依赖 React、SQLite 驱动或平台 API。 |
+| `packages/core` | 纯 TypeScript 的领域核心：契约、金额、分摊、结算、阶段、导入解析、渲染器、预算、权限矩阵、AI 协议与共享规则，以及平台无关的业务用例和端口定义（计划、成员、行程版本、账单、结算、草稿、模板、附件元数据、数据导入导出、AI 任务）。`@tripatlas/core/sync` 提供不依赖 React/MUI 的同步错误码文案、错误提示映射、冲突视图模型、计划类型×路由×能力矩阵与用户文案。不依赖 React、SQLite 驱动或平台 API。 |
+| `packages/sync` | 客户端与服务端共用的纯 TypeScript 同步内核：规范寄存器、操作信封、因果上下文、确定性合并与冲突、fork 合并、协议版本/最低客户端版本协商、计划同步资格条件与统一同步错误码。只由本地数据层与服务端命令层/同步层使用，UI 不直接依赖；不依赖 React、MUI、Node 或平台 API。 |
 | `packages/local-data` | 本地 SQLite 数据库的实现细节：迁移、仓储、事务、备份与附件文件存储；通过 `SqliteDriver` 端口支持不同运行环境。Node 驱动只从 `@tripatlas/local-data/node` 子路径导出，供测试和工具使用。 |
 | `packages/ui` | 共享 React UI。根入口只导出本地应用（`AppRoot`/`WorkspaceApp`）；在线页面从 `@tripatlas/ui/online` 子路径导出，避免移动端主包引入 MUI 与路由依赖。 |
 | `apps/mobile` | Capacitor Android 启动入口、原生插件与适配器装配，只承载宿主能力，不实现业务规则。 |
 | `apps/web` | Web 启动入口、在线 HTTP 适配器（`services/http/`）与在线页面的薄包装；负责注入 API 基地址、地图凭证、认证端口与 `OnlineServices`。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
-- 内部包 `@tripatlas/core`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`）同样指向 `src`。
+- 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`、`@tripatlas/core/sync`）同样指向 `src`。
 - 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验，不保留旧格式迁移、升级或类别重写兼容。
 - 导出 HTML 内联的渲染器运行时脚本由 `packages/core` 的 `npm run gen:runtime` 生成到已提交的 `packages/core/src/renderer/runtimeScript.generated.ts`；`npm run check:runtime` 在根校验中比对生成结果。修改 `runtimeProgram` 等运行时源码后必须重新生成并提交。
-- UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件。共享在线页面只使用 `OnlineServices`、`AuthPort` 与会话上下文，不直接 import `apps/web` 的数据层或 API 模块。
-- 本地模式能力由 `createCapabilityProfile('local')` 声明，页面根据能力决定入口；禁止在页面里判断是否处于 Capacitor 环境来隐藏按钮。
+- UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件，也不直接 import `@tripatlas/sync` 的操作信封、发件箱或合并引擎。共享在线页面只使用 `OnlineServices`、`AuthPort` 与会话上下文，不直接 import `apps/web` 的数据层或 API 模块。
+- 页面入口由能力档案决定：未绑定本地空间的能力由 `createCapabilityProfile('local')` 声明；账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不在页面复制资格矩阵或判断是否处于 Capacitor 环境来隐藏按钮。
 
 ## 本地运行、生命周期与隔离
 
 - Android App 不运行 Node，也不启动本地 HTTP 服务。WebView 加载随包构建的 React 资源，React UI 与 `packages/core` 在 WebView 内运行，SQLite 通过 Capacitor 原生插件读写。
-- App 不内置任何 TriAtlas 远程服务端地址，也不向远程 TriAtlas 服务发请求。地图瓦片和用户配置的外部 AI 服务是仅有的外部联网能力。
+- App 不内置任何 TriAtlas 远程服务端地址。未登录、未绑定账号计划库时，应用不向任何 TriAtlas 服务发请求，仅按需访问地图瓦片和用户配置的外部 AI 服务；账号计划库同步只允许连接用户显式配置的自托管服务端地址，且只有用户显式确认「合并此空间并开启同步」后才建立绑定、上传或下载数据。登录、连接服务端本身不改变本地空间、不上传任何数据；同步请求必须经注入的同步端口/服务发出，并遵守 `docs/sync-design.md` 的离线优先、退出只暂停同步、切换账号不推送旧空间等不变量。
 - 启动入口是 `apps/mobile/src/services.ts`：打开业务工作空间数据库（优先社区 SQLite 驱动，失败回退原生 SQLite 插件），检查并迁移结构，最后创建应用服务并加载 UI。开发构建在启动时会向独立 `app_probe` 库追加诊断记录；正式构建的探针只保存在内存中，不额外创建诊断数据库。
 - 打开数据库、迁移或创建服务失败时，启动流程必须抛出明确错误并停止加载业务数据；禁止吞掉错误后以空库继续启动，禁止自动删除或重建数据库。`apps/mobile/src/main.tsx` 负责展示启动失败原因。
 - 用户数据写入必须经过业务用例并提交到 SQLite/附件目录后才算完成；不要依赖常驻后台进程执行未等待的写操作。WebView 重建或进程被回收后，已提交的数据必须保留。
@@ -50,9 +51,10 @@
 ## 本地空间、身份与能力差异
 
 - 首次启动创建一个默认本地空间，单用户直接使用，不需要账号、注册或登录。所有者成员由本地核心在创建计划时自动维护，空间名称可在设置中修改。
-- 本地模式只有 `externalAi`、`maps`、`localExport` 能力。不提供账号登录、邀请、多人协作、公开分享链接、平台管理、平台内 AI 配额、MCP 与跨设备同步入口，也不要在本地数据里预留同步队列或自动合并逻辑。
-- 本地分享是导出的独立 HTML 快照：明确提示文件包含行程/账单等数据且不会随本地数据更新，不生成依赖服务端的公开链接。
-- 每个本地空间数据保存在应用私有目录的 SQLite 与附件目录中；实体 ID 在工作空间内稳定生成，为未来独立设计的同步保留空间。
+- 未绑定本地空间的基线能力是 `externalAi`、`maps`、`localExport`；账号计划库同步（`sync`）接入后，本地空间在用户主动登录并显式确认绑定时成为账号计划库的完整离线副本，同步表与业务表同库，离线修改可直接读写并在联网后收敛。首版仅支持「仅本人可同步计划」：未删除、当前账号为 `owner_user_id`、存在且仅存在一个与账号绑定的 active owner 成员、无其他账号关联成员、无未完成邀请、无存活公开分享链接（匿名成员允许）。未绑定时不显示账号计划库相关入口，不自动上传、下载或合并；接口幂等与合并规则由共享内核和服务端命令层负责，UI 不实现合并逻辑。
+- 登录状态与本地空间解耦：登录只换取设备凭证，不建立绑定；「绑定」是空间级、仅一个本地空间绑定一个账号计划库；「入同步库 / 已同步计划」是计划级。退出登录只暂停同步并清理本机同步凭证，保留绑定关系、本地副本、游标、冲突与待发操作；切换账号不得把原空间或待发操作推给新账号。解除绑定保留本地数据为独立空间；移除本机副本与清除远端计划库分开确认。备份不包含绑定关系、设备身份、凭证、游标、待发操作、已应用回执与冲突缓存，恢复后回到未绑定状态。首版不做端到端加密，服务端与备份可见明文；详情与用户文案以 `packages/core/src/sync/` 与 `docs/sync-design.md` 为准。
+- 本地分享是导出的独立 HTML 快照：明确提示文件包含行程/账单等数据且不会随本地数据更新，不生成依赖服务端的公开链接；已绑定计划的公开分享创建由服务端能力矩阵拒绝。
+- 每个本地空间数据保存在应用私有目录的 SQLite 与附件目录中；实体与计划 ID 全局唯一且创建后不变，本地空间 ID 仅属于本机、不上传。账号计划库绑定时按计划 ID 取并集合并（本地独有上传、账号独有下载、同 ID 走 fork 合并、同名不同 ID 保留两份、缺失不等于删除），不按名称匹配。
 - 删除空间或清空数据需要二次确认并明确告知不可恢复；卸载应用会清除沙箱数据，设置页要说明先导出备份。退出、改名或切换设置不得静默删除数据。
 
 ## 数据、迁移、备份与安全
@@ -68,7 +70,7 @@
 
 ## 在线端与服务端边界
 
-- `apps/server` 使用 Express 处理请求解析、认证、RBAC、审计、幂等与响应映射；服务端必须重新执行权限与校验，不能信任前端能力判断。公开分享、邀请协作、平台管理、MCP、平台 AI 配额与同步等在线能力留在服务端，不进入本地模式。
+- `apps/server` 使用 Express 处理请求解析、认证、RBAC、审计、幂等与响应映射；服务端必须重新执行权限、计划同步资格、基线校验与合并校验，不能信任前端能力判断。公开分享、邀请协作、平台管理、MCP、平台 AI 配额等在线能力以服务端为权威；账号计划库同步由客户端共享内核（`@tripatlas/sync`）与服务端命令层/合并引擎共同实现，已绑定计划只允许命令层写入，旧 `/api/sync` 推送及直接票据写入由中心守卫拒绝（`PLAN_BOUND_COMMAND_ONLY`）。服务端遵守单实例约束与 `instance_id`/`epoch` 控制文件、受控恢复 CLI 与一致性备份流程，见 `docs/sync-design.md`。
 - `apps/web` 保持现有在线功能与接口契约。在线页面位于 `@tripatlas/ui/online`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。Web 侧同名页面/组件/hooks 仅保留共享实现的薄包装，供启动入口与行为测试使用；不保留独立的数据访问门面或 API 模块副本。
 - Web 的 API 基地址来自 `VITE_API_BASE_URL`（空值表示同源，绝对地址需服务端配置 `CORS_ORIGINS`，相对路径用于反向代理）；下载与导出地址必须与所选基地址一致。
 - Web 生产构建与开发模式要求配置一组在线地图凭证（高德或腾讯）；测试模式跳过凭证校验，组件测试应为地图适配器提供替身或走降级路径。
@@ -87,12 +89,14 @@
 | `npm run check:hygiene` | 扫描受版本控制的文本，拦截本机绝对路径、用户目录与模型密钥。 |
 | `npm run typecheck --workspace=@tripatlas/<包>` | 单包类型检查。 |
 | `npm test --workspace=@tripatlas/<包>` | 单包测试；`@tripatlas/web` 测试不需要地图密钥。 |
-| `npm run build --workspace=@tripatlas/server` | 用 esbuild 打包服务端入口并复制 SQL 迁移文件。 |
+| `npm test --workspace=@tripatlas/sync` | 共享同步内核测试（规范寄存器、因果、合并、fork、协议、资格条件与错误码覆盖）。 |
+| `npm test --workspace=@tripatlas/core` | 领域核心测试（含 `test/sync/` 下的错误文案、冲突视图模型、能力矩阵、用户文案与旧游标）。 |
+| `npm run build --workspace=@tripatlas/server` | 用 esbuild 打包服务端入口（含迁移、备份与受控恢复 CLI）并复制 SQL 迁移文件。 |
 | `npm run build --workspace=@tripatlas/web` | Web 生产构建（需要地图凭证）。 |
 | `npm run build --workspace=@tripatlas/mobile` | 构建移动端 Web 资源。 |
 | `npm run cap:sync --workspace=@tripatlas/mobile` | 构建并同步 Web 资源到 Android 工程。 |
 | `npm run android:assemble --workspace=@tripatlas/mobile` | 同步后构建 Android debug APK。 |
 
 - Android 构建前将 `JAVA_HOME` 指向 Android Studio 自带的 JBR，将 `ANDROID_HOME` 指向本机安装的 Android SDK；系统默认的旧 JDK 不满足 Gradle/AGP 要求。
-- 本地 SQLite 改动至少运行 `npm test --workspace=@tripatlas/local-data`；该测试使用真实 Node SQLite 驱动覆盖迁移、事务、合同、备份与附件。服务端改动运行 `npm test --workspace=@tripatlas/server`，并保持 PostgreSQL/SQLite 兼容的 SQL 约束。
+- 本地 SQLite 改动至少运行 `npm test --workspace=@tripatlas/local-data`；该测试使用真实 Node SQLite 驱动覆盖迁移、事务、合同、备份与附件。服务端改动运行 `npm test --workspace=@tripatlas/server`，并保持 PostgreSQL/SQLite 兼容的 SQL 约束；设置 `TEST_DATABASE_URL` 时还必须通过 PostgreSQL 迁移/嵌套事务/实例锁集成测试。同步相关改动还要运行 `npm test --workspace=@tripatlas/sync` 与 `npm test --workspace=@tripatlas/core`，覆盖：未绑定本地行为不变、资格条件与能力矩阵、绑定确认/错误文案/冲突视图模型、备份剥离绑定与同步元数据、服务端单实例锁丢失拒绝写入、`instance_id`/`epoch` 比对与受控恢复（含 `epoch = max(控制值, DB 值, 备份值) + 1`、撤销会话/MCP 令牌/分享链接、轮换分享令牌盐、写审计）以及备份缺失/损坏/哈希校验；最后执行根 `npm run verify`。
 - 真机/模拟器验证：安装 debug APK 后强制停止并重启，确认数据保留；断开网络确认本地读写正常且外部能力明确降级；连接网络验证地图与 AI。Windows 上模拟器默认端口可能被 Hyper-V 保留，启动时使用显式端口（如 `-ports 7400,7401`），并通过 `adb logcat` 查看 `[PROBE]` 标记的启动与诊断日志。
