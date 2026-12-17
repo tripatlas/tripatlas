@@ -27,6 +27,8 @@ declare global {
       requestId: string;
       /** 本次请求内的计划级角色（若经过 requirePlanRole）。 */
       planRole?: PlanRole;
+      /** 设备凭证认证通过后的上下文（仅同步协议端点设置）。 */
+      deviceCredential?: { id: string; userId: string; label: string };
       /** 本次请求是否以超级管理员身份通过平台级守卫。 */
       isSuperAdmin?: boolean;
     }

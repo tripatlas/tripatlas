@@ -25,6 +25,7 @@ import type { Config } from './config.js';
 import type { Database } from './db/driver/types.js';
 import { getMigrationStatus, MIGRATIONS_DIR } from './db/migrate.js';
 import { createCors } from './middleware/cors.js';
+import { createBoundPlanGuard } from './middleware/boundPlanGuard.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { requestLogger } from './middleware/requestLogger.js';
@@ -45,6 +46,8 @@ import { AiRepository } from './modules/ai/repository.js';
 import { createAiSettingsRouter } from './modules/ai/settingsRoutes.js';
 import { createAuthRouter } from './modules/auth/routes.js';
 import { SessionRepository, UserRepository } from './modules/auth/repository.js';
+import { DeviceCredentialRepository } from './modules/deviceCredentials/repository.js';
+import { createDeviceCredentialsRouter } from './modules/deviceCredentials/routes.js';
 import { createDraftsRouter } from './modules/drafts/routes.js';
 import { DraftRepository } from './modules/drafts/repository.js';
 import { createExpensesRouter } from './modules/expenses/routes.js';
@@ -62,6 +65,8 @@ import { createPublicShareRouter } from './modules/share/routes.js';
 import { createSharePageRouter } from './modules/share/prerender.js';
 import { ShareRepository } from './modules/share/repository.js';
 import { createSyncRouter } from './modules/sync/routes.js';
+import { createSyncCommandRouter } from './modules/syncLibrary/commandRoutes.js';
+import { createSyncV1Router } from './modules/syncLibrary/syncApi.js';
 import { SyncRepository } from './modules/sync/repository.js';
 
 /**
@@ -145,6 +150,9 @@ export function createApp(context: AppContext): Express {
     next();
   });
 
+  // 已绑定计划的统一写守卫（白名单）：旧写路由对已绑定计划返回 PLAN_BOUND_COMMAND_ONLY。
+  app.use(createBoundPlanGuard({ db }));
+
   // ── 健康检查（健康检查端点约定）────────────────────────────────────────
   // /healthz：存活，**不查依赖**，不含敏感信息。
   app.get('/healthz', (_req, res) => {
@@ -223,6 +231,18 @@ export function createApp(context: AppContext): Express {
     }),
   );
 
+  // 设备凭证（由 Web 登录态换取与管理；同步协议端点只接受设备凭证）
+  app.use(
+    '/api',
+    createDeviceCredentialsRouter({
+      db,
+      credentials: new DeviceCredentialRepository(db),
+      maxDevicesPerAccount: config.syncMaxDevicesPerAccount,
+      logger,
+      auth: authDeps,
+    }),
+  );
+
   // 成员域
   const memberDeps = {
     db,
@@ -239,6 +259,12 @@ export function createApp(context: AppContext): Express {
   // 因此所有计划级路由都挂在 `/api/plans` 下，并把 `:planId` 写进**路由路径**。
   app.use('/api/plans', createMembersRouter(memberDeps, rbacDeps));
   app.use('/api/invitations', createInvitationsRouter(memberDeps, rbacDeps));
+
+  // 已绑定计划的同步命令层（Web 写入路径；由 boundPlanGuard 白名单放行）
+  app.use(
+    '/api/plans',
+    createSyncCommandRouter({ db, logger, members: context.members, rbac: rbacDeps }),
+  );
 
   // 分享链接管理
   app.use(
@@ -322,7 +348,20 @@ export function createApp(context: AppContext): Express {
     ),
   );
 
-  // 同步域
+  // 同步域：账号计划库同步协议 v1（设备凭证鉴权）
+  app.use(
+    '/api/sync/v1',
+    createSyncV1Router({
+      db,
+      config,
+      logger,
+      users: context.users,
+      sessions: context.sessions,
+      credentials: new DeviceCredentialRepository(db),
+    }),
+  );
+
+  // 旧同步路由（未绑定计划保留兼容；已绑定计划由守卫拒绝）
   app.use(
     '/api/sync',
     createSyncRouter(

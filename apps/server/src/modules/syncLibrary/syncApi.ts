@@ -1,0 +1,987 @@
+/**
+ * 同步协议 v1 服务端端点。
+ *
+ * 全部同步数据端点在设备凭证鉴权下工作；以账号计划库为边界，
+ * 推送逐操作独立事务，拉取按 library_seq keyset 推进，首次绑定采用 begin/preview/confirm/cancel。
+ */
+import { Router, type Request } from 'express';
+import { z } from 'zod';
+
+import {
+  applyOp,
+  checkSyncProtocolCompatibility,
+  computeSnapshotForkMerge,
+  currentSyncProtocolDescriptor,
+  exportSnapshot,
+  getProjectedRegister,
+  isOriginCoveredByContext,
+  listConflicts,
+  projectPlan,
+  SYNC_MERGE_RULES_VERSION,
+  SYNC_PROTOCOL_VERSION,
+  SyncKernelError,
+  type CausalContext,
+  type ForkMergeStats,
+  type MergeSnapshot,
+  type MergeState,
+  type OpOrigin,
+  type PlanProjection,
+  type RemotePlanEntry,
+  type SyncOp,
+} from '@tripatlas/sync';
+
+import type { Config } from '../../config.js';
+import type { Database, Row, Tx } from '../../db/driver/types.js';
+import { readInstanceControlLenient } from '../../instance/identity.js';
+import { writeAudit } from '../../lib/audit.js';
+import { newToken, sha256 } from '../../lib/crypto.js';
+import { AppError } from '../../lib/errors.js';
+import { newId, nowIso } from '../../lib/ids.js';
+import type { Logger } from '../../logger.js';
+import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
+import type { SessionRepository } from '../auth/repository.js';
+import type { UserRepository } from '../auth/repository.js';
+import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
+import { materializeServerPlanProjection } from './projectionMaterializer.js';
+import { SyncLibraryRepository, type LibraryRow } from './repository.js';
+
+export interface SyncApiDeps {
+  db: Database;
+  config: Config;
+  logger: Logger;
+  users: UserRepository;
+  sessions?: SessionRepository;
+  credentials: DeviceCredentialRepository;
+}
+
+interface BindingSessionRow extends Row {
+  id: string;
+  library_id: string;
+  user_id: string;
+  device_id: string;
+  manifest_hash: string;
+  epoch: number;
+  library_seq: number;
+  preview_token_hash: string;
+  preview_hash: string;
+  status: 'begun' | 'previewed' | 'confirmed' | 'cancelled' | 'expired';
+  merge_stats_json: string | null;
+  baseline_ops_json: string | null;
+  created_at: string;
+  expires_at: string;
+  confirmed_at: string | null;
+  cancelled_at: string | null;
+}
+
+const DEFAULT_QUOTA = {
+  max_storage_bytes: 512 * 1024 * 1024,
+  max_ops: 200_000,
+  max_snapshot_bytes: 64 * 1024 * 1024,
+  max_blobs: 10_000,
+};
+
+const BINDING_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const PUSH_MAX_BATCH = 100;
+const PULL_DEFAULT_LIMIT = 100;
+const PULL_MAX_LIMIT = 500;
+
+function fieldErrors(error: z.ZodError): Record<string, string[]> {
+  const fields: Record<string, string[]> = {};
+  for (const issue of error.issues) {
+    const key = issue.path.length > 0 ? issue.path.map(String).join('.') : '_root';
+    (fields[key] ??= []).push(issue.message);
+  }
+  return fields;
+}
+
+function parseBody<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const parsed = schema.safeParse(raw ?? {});
+  if (!parsed.success) {
+    throw AppError.validation(fieldErrors(parsed.error), '请求体校验失败');
+  }
+  return parsed.data;
+}
+
+function parsePositiveIntParam(raw: unknown, field: string): number {
+  const value = typeof raw === 'string' ? Number(raw) : typeof raw === 'number' ? raw : NaN;
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw AppError.validation({ [field]: ['必须是非负整数'] });
+  }
+  return value;
+}
+
+function actorFrom(req: Request): { userId: string; deviceId: string; ip: string; userAgent: string | null; requestId: string } {
+  const credential = req.deviceCredential;
+  if (!req.user || !credential) throw AppError.unauthorized();
+  return {
+    userId: req.user.id,
+    deviceId: credential.id,
+    ip: req.ip ?? 'unknown',
+    userAgent: req.get('user-agent') ?? null,
+    requestId: req.requestId,
+  };
+}
+
+async function loadState(repo: SyncLibraryRepository, library: LibraryRow): Promise<MergeState> {
+  const row = await repo.findState(library.id);
+  if (row) return JSON.parse(row.state_json) as MergeState;
+  return {
+    libraryId: library.id,
+    protocolVersion: library.protocol_version ?? SYNC_PROTOCOL_VERSION,
+    mergeRulesVersion: library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
+    knowledge: { frontier: {}, sparse: [] },
+    maxLamport: 0,
+    plans: {},
+    appliedOps: {},
+    origins: {},
+    purgedPlanIds: [],
+  };
+}
+
+function getRegisterValue(projection: PlanProjection, register: string): unknown {
+  const projected = getProjectedRegister(projection, register);
+  return projected.status === 'resolved' ? projected.value : undefined;
+}
+
+function memberIsActive(projection: PlanProjection, memberId: string): boolean {
+  if (!memberId) return false;
+  const lifecycle = getProjectedRegister(projection, `member/${memberId}/lifecycle`);
+  if (lifecycle.status === 'resolved') {
+    const value = lifecycle.value as { status?: unknown } | null;
+    if (value && typeof value === 'object' && value.status === 'left') return false;
+  }
+  const role = getProjectedRegister(projection, `member/${memberId}/role`);
+  const profile = getProjectedRegister(projection, `member/${memberId}/profile`);
+  return role.status === 'resolved' || profile.status === 'resolved';
+}
+
+async function loadAccountLinks(
+  executor: Pick<Database, 'query'>,
+  planId: string,
+  projection: PlanProjection,
+  ownerUserId: string,
+): Promise<Record<string, string | null>> {
+  const rows = await executor.query<{ member_id: string; user_id: string | null }>(
+    'SELECT member_id, user_id FROM plan_member_accounts WHERE plan_id = ?',
+    [planId],
+  );
+  const links: Record<string, string | null> = {};
+  let ownerLinked = false;
+  for (const row of rows.rows) {
+    links[row.member_id] = row.user_id;
+    if (row.user_id === ownerUserId) ownerLinked = true;
+  }
+  if (!ownerLinked) {
+    const ownerCandidates: string[] = [];
+    for (const [path, register] of Object.entries(projection.registers)) {
+      const match = /^member\/(.+)\/role$/.exec(path);
+      if (match && register.status === 'resolved' && register.value === 'owner') {
+        ownerCandidates.push(match[1] ?? '');
+      }
+    }
+    if (ownerCandidates.length === 1 && ownerCandidates[0]) {
+      links[ownerCandidates[0]] = ownerUserId;
+    }
+  }
+  return links;
+}
+
+async function projectAndMaterialize(
+  tx: Tx,
+  library: LibraryRow,
+  state: MergeState,
+  planId: string,
+  ownerUserId: string,
+  now: string,
+): Promise<void> {
+  const repo = new SyncLibraryRepository(tx);
+  const projection = projectPlan(state, planId);
+  const accountLinks = await loadAccountLinks(tx, planId, projection, ownerUserId);
+  await materializeServerPlanProjection(tx, projection, {
+    now,
+    accountLinks,
+    fallbackOwnerUserId: ownerUserId,
+  });
+  const planConflicts = listConflicts(state).filter((conflict) => conflict.planId === planId);
+  await repo.replaceConflicts(
+    library.id,
+    planId,
+    planConflicts.map((conflict) => ({
+      conflictId: conflict.conflictId,
+      register: conflict.register,
+      candidates: conflict.candidates,
+    })),
+    now,
+  );
+}
+
+async function upsertOpReceipt(
+  executor: Pick<Database, 'exec'>,
+  input: {
+    libraryId: string;
+    opId: string;
+    planId: string | null;
+    status: string;
+    code: string | null;
+    librarySeq: number | null;
+    receipt: Record<string, unknown>;
+    now: string;
+  },
+): Promise<void> {
+  await executor.exec(
+    `INSERT INTO sync_op_receipts
+       (library_id, op_id, plan_id, status, code, library_seq, receipt_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (library_id, op_id) DO UPDATE SET
+       plan_id = excluded.plan_id,
+       status = excluded.status,
+       code = excluded.code,
+       library_seq = excluded.library_seq,
+       receipt_json = excluded.receipt_json`,
+    [
+      input.libraryId,
+      input.opId,
+      input.planId,
+      input.status,
+      input.code,
+      input.librarySeq,
+      JSON.stringify(input.receipt),
+      input.now,
+    ],
+  );
+}
+
+function readStringField(raw: Record<string, unknown>, field: string): string | null {
+  const value = raw[field];
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function readPositiveIntField(raw: Record<string, unknown>, field: string): number | null {
+  const value = raw[field];
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : null;
+}
+
+function readOrigin(raw: Record<string, unknown>): OpOrigin | null {
+  const replicaId = readStringField(raw, 'replicaId');
+  const replicaSeq = readPositiveIntField(raw, 'replicaSeq');
+  if (!replicaId || !replicaSeq) return null;
+  return { replicaId, replicaSeq };
+}
+
+function contextCoversOrigin(raw: Record<string, unknown>, origin: OpOrigin): boolean {
+  const context = raw['causalContext'] as CausalContext | undefined;
+  if (!context || typeof context !== 'object') return false;
+  try {
+    return isOriginCoveredByContext(context, origin);
+  } catch {
+    return false;
+  }
+}
+
+function readSessionById(tx: Pick<Database, 'query'>, id: string): Promise<BindingSessionRow | undefined> {
+  return tx
+    .query<BindingSessionRow>('SELECT * FROM sync_binding_sessions WHERE id = ?', [id])
+    .then((result) => result.rows[0]);
+}
+
+async function markSessionExpired(executor: Pick<Database, 'exec'>, id: string, _now: string): Promise<void> {
+  await executor.exec(
+    "UPDATE sync_binding_sessions SET status = 'expired' WHERE id = ? AND status IN ('begun', 'previewed')",
+    [id],
+  );
+}
+
+function sessionToPreview(session: BindingSessionRow) {
+  return {
+    binding_session_id: session.id,
+    library_id: session.library_id,
+    manifest_hash: session.manifest_hash,
+    epoch: session.epoch,
+    library_seq: session.library_seq,
+    status: session.status,
+    preview_hash: session.preview_hash,
+    stats: session.merge_stats_json ? (JSON.parse(session.merge_stats_json) as ForkMergeStats) : null,
+    baseline_ops_count: session.baseline_ops_json ? (JSON.parse(session.baseline_ops_json) as SyncOp[]).length : 0,
+    expires_at: session.expires_at,
+    confirmed_at: session.confirmed_at,
+  };
+}
+
+function remotePlansFromState(state: MergeState): Record<string, RemotePlanEntry> {
+  const snapshot = exportSnapshot(state);
+  const remote: Record<string, RemotePlanEntry> = {};
+  for (const [planId, plan] of Object.entries(snapshot.plans)) {
+    const projection = projectPlan(state, planId);
+    let ownerMemberId: string | undefined;
+    const ownerCandidates: string[] = [];
+    for (const [path, register] of Object.entries(projection.registers)) {
+      const match = /^member\/(.+)\/role$/.exec(path);
+      if (!match || !match[1]) continue;
+      if (register.status !== 'resolved' || register.value !== 'owner') continue;
+      const lifecycle = getProjectedRegister(projection, `member/${match[1]}/lifecycle`);
+      const lifecycleValue = lifecycle.status === 'resolved' ? (lifecycle.value as { status?: unknown } | null) : null;
+      if (lifecycleValue && typeof lifecycleValue === 'object' && lifecycleValue.status === 'left') continue;
+      ownerCandidates.push(match[1]);
+    }
+    if (ownerCandidates.length === 1) ownerMemberId = ownerCandidates[0];
+    remote[planId] = ownerMemberId ? { ownerMemberId, registers: plan.registers } : { registers: plan.registers };
+  }
+  return remote;
+}
+
+export function createSyncV1Router(deps: SyncApiDeps): Router {
+  const router = Router();
+  const { db, config, logger, users, credentials } = deps;
+  const deviceAuth = requireDeviceCredential({ users, credentials });
+
+  const protocolQuerySchema = z.object({
+    protocol_version: z.string().optional(),
+    merge_rules_version: z.string().optional(),
+    client_version: z.string().optional(),
+  });
+
+  router.get('/protocol', async (req, res) => {
+    const parsedQuery = protocolQuerySchema.safeParse(req.query ?? {});
+    if (!parsedQuery.success) {
+      throw AppError.validation(fieldErrors(parsedQuery.error));
+    }
+    const descriptor = currentSyncProtocolDescriptor();
+    if (
+      parsedQuery.data.protocol_version !== undefined ||
+      parsedQuery.data.merge_rules_version !== undefined ||
+      parsedQuery.data.client_version !== undefined
+    ) {
+      const compatibility = checkSyncProtocolCompatibility({
+        protocolVersion: Number(parsedQuery.data.protocol_version ?? descriptor.protocolVersion),
+        mergeRulesVersion: Number(parsedQuery.data.merge_rules_version ?? descriptor.mergeRulesVersion),
+        clientVersion: parsedQuery.data.client_version ?? descriptor.minClientVersion,
+      });
+      if (!compatibility.compatible) {
+        throw new AppError(400, compatibility.code, { server: compatibility.server, reason: compatibility.code }, compatibility.message);
+      }
+    }
+    const control = readInstanceControlLenient(config.dataDir);
+    res.json({
+      instance_id: control?.instanceId ?? null,
+      ...descriptor,
+      quota: { ...DEFAULT_QUOTA },
+    });
+  });
+
+  router.get('/snapshot', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const repo = new SyncLibraryRepository(db);
+    const library = await repo.findLibraryByAccount(actor.userId);
+    if (!library) {
+      throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号尚未建立同步计划库');
+    }
+    const state = await loadState(repo, library);
+    const snapshot: MergeSnapshot = exportSnapshot(state);
+    res.json({
+      library_id: library.id,
+      epoch: library.epoch,
+      library_seq: library.library_seq,
+      purge_watermark: library.purge_watermark,
+      protocol_version: snapshot.protocolVersion,
+      merge_rules_version: snapshot.mergeRulesVersion,
+      snapshot,
+    });
+  });
+
+  router.get('/pull', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    if (req.query['since'] === undefined) {
+      throw AppError.validation({ since: ['必须提供 since'] });
+    }
+    const since = parsePositiveIntParam(req.query['since'], 'since');
+    const rawLimit = req.query['limit'] === undefined ? PULL_DEFAULT_LIMIT : Number(req.query['limit']);
+    if (!Number.isSafeInteger(rawLimit) || rawLimit < 1 || rawLimit > PULL_MAX_LIMIT) {
+      throw AppError.validation({ limit: [`limit 必须是 1-${PULL_MAX_LIMIT} 的整数`] });
+    }
+    const repo = new SyncLibraryRepository(db);
+    const library = await repo.findLibraryByAccount(actor.userId);
+    if (!library) {
+      throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号尚未建立同步计划库');
+    }
+    if (since > library.library_seq) {
+      throw new AppError(
+        409,
+        'CURSOR_AHEAD',
+        { cursor: since, library_seq: library.library_seq, epoch: library.epoch },
+        '拉取游标超前于服务端计划库',
+      );
+    }
+    const rows = await db.query<{ library_seq: number | string; plan_id: string; payload_json: string }>(
+      'SELECT library_seq, plan_id, payload_json FROM sync_ops WHERE library_id = ? AND library_seq > ? ORDER BY library_seq ASC LIMIT ?',
+      [library.id, since, rawLimit + 1],
+    );
+    const hasMore = rows.rows.length > rawLimit;
+    const page = rows.rows.slice(0, rawLimit);
+    const state = await loadState(repo, library);
+    const purged = new Set(state.purgedPlanIds);
+    const ops = page
+      .filter((row) => !purged.has(row.plan_id))
+      .map((row) => ({
+        library_seq: Number(row.library_seq),
+        plan_id: row.plan_id,
+        op: JSON.parse(row.payload_json) as SyncOp,
+      }));
+    const last = page[page.length - 1];
+    const nextCursor = last ? Number(last.library_seq) : since;
+    res.json({
+      ops,
+      next_cursor: nextCursor,
+      library_seq: library.library_seq,
+      epoch: library.epoch,
+      has_more: hasMore,
+    });
+  });
+
+  router.get('/conflicts', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const repo = new SyncLibraryRepository(db);
+    const library = await repo.findLibraryByAccount(actor.userId);
+    if (!library) {
+      throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号尚未建立同步计划库');
+    }
+    const planId = typeof req.query['plan_id'] === 'string' && req.query['plan_id'].length > 0 ? req.query['plan_id'] : undefined;
+    const rows = await repo.listOpenConflicts(library.id, planId);
+    res.json({
+      library_id: library.id,
+      library_seq: library.library_seq,
+      epoch: library.epoch,
+      conflicts: rows.map((row) => ({
+        plan_id: row.plan_id,
+        register: row.register,
+        conflict_id: row.conflict_id,
+        candidates: JSON.parse(row.candidates_json) as unknown[],
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      })),
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 绑定会话：begin / preview / confirm / cancel
+  // ---------------------------------------------------------------------------
+
+  const beginSchema = z
+    .object({
+      manifest_hash: z.string().min(1).max(200),
+      plan_ids: z.array(z.string().min(1).max(120)).max(200).optional(),
+    })
+    .strict();
+
+  router.post('/bind/begin', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const body = parseBody(beginSchema, req.body);
+    const now = nowIso();
+    const result = await db.transaction(async (tx) => {
+      const repo = new SyncLibraryRepository(tx);
+      const library = await repo.lockLibrary((await repo.ensureLibrary(actor.userId, () => newId('lib'), now)).id);
+      if (!library) throw new Error('library missing');
+      const sessionId = newId('bind');
+      const previewToken = newToken(32);
+      const expiresAt = new Date(Date.now() + BINDING_SESSION_TTL_MS).toISOString();
+      await tx.exec(
+        `INSERT INTO sync_binding_sessions
+           (id, library_id, user_id, device_id, manifest_hash, epoch, library_seq, preview_token_hash, preview_hash,
+            status, merge_stats_json, baseline_ops_json, created_at, expires_at, confirmed_at, cancelled_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 'begun', NULL, NULL, ?, ?, NULL, NULL)`,
+        [sessionId, library.id, actor.userId, actor.deviceId, body.manifest_hash, library.epoch, library.library_seq, sha256(previewToken), now, expiresAt],
+      );
+      return {
+        binding_session_id: sessionId,
+        library_id: library.id,
+        epoch: library.epoch,
+        library_seq: library.library_seq,
+        protocol_version: library.protocol_version ?? SYNC_PROTOCOL_VERSION,
+        merge_rules_version: library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
+        preview_token: previewToken,
+        expires_at: expiresAt,
+        quota: { ...DEFAULT_QUOTA },
+      };
+    });
+    res.status(201).json(result);
+  });
+
+  const previewSchema = z
+    .object({
+      binding_session_id: z.string().min(1),
+      preview_token: z.string().min(1),
+      manifest_hash: z.string().min(1).max(200),
+      local_plans: z.record(z.record(z.unknown())),
+    })
+    .strict();
+
+  router.post('/bind/preview', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const body = parseBody(previewSchema, req.body);
+    const result = await db.transaction(async (tx) => {
+      const session = await readSessionById(tx, body.binding_session_id);
+      if (!session || session.user_id !== actor.userId || session.device_id !== actor.deviceId) {
+        throw AppError.notFound('绑定会话不存在');
+      }
+      const now = nowIso();
+      const stale = (reason: string, extra: Record<string, unknown> = {}): AppError =>
+        new AppError(409, 'PREVIEW_STALE', { reason, binding_session_id: session.id, ...extra }, '绑定预览已过期，请重新开启绑定会话');
+      if (session.status === 'expired' || session.status === 'cancelled' || session.status === 'confirmed') {
+        throw stale('session_closed');
+      }
+      if (session.preview_token_hash !== sha256(body.preview_token)) {
+        throw new AppError(403, 'FORBIDDEN', { reason: 'invalid_preview_token' }, '预览令牌无效');
+      }
+      if (Date.parse(session.expires_at) <= Date.now()) {
+        await markSessionExpired(tx, session.id, now);
+        throw stale('session_expired');
+      }
+      if (session.manifest_hash !== body.manifest_hash) {
+        throw stale('manifest_changed');
+      }
+      const repo = new SyncLibraryRepository(tx);
+      const library = await repo.lockLibrary(session.library_id);
+      if (!library) throw stale('library_missing');
+      if (library.epoch !== session.epoch || library.library_seq !== session.library_seq) {
+        await markSessionExpired(tx, session.id, now);
+        throw stale('library_changed', {
+          expected_epoch: session.epoch,
+          expected_library_seq: session.library_seq,
+          current_epoch: library.epoch,
+          current_library_seq: library.library_seq,
+        });
+      }
+      const state = await loadState(repo, library);
+      const remotePlans = remotePlansFromState(state);
+      let forkResult;
+      try {
+        forkResult = computeSnapshotForkMerge({
+          libraryId: library.id,
+          protocolVersion: library.protocol_version ?? SYNC_PROTOCOL_VERSION,
+          mergeRulesVersion: library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
+          bindingSessionId: session.id,
+          localPlans: body.local_plans,
+          remotePlans,
+        });
+      } catch (error) {
+        if (error instanceof SyncKernelError) {
+          const code = error.code;
+          const status = code === 'MISSING_LOCAL_OWNER' || code === 'MULTIPLE_LOCAL_OWNERS' || code === 'MISSING_REMOTE_OWNER' || code === 'OWNER_MEMBER_ID_COLLISION' ? 409 : 400;
+          throw new AppError(status, code as never, { reason: code, ...(error.details ?? {}) }, error.message);
+        }
+        throw error;
+      }
+      await tx.exec(
+        `UPDATE sync_binding_sessions
+            SET preview_token_hash = ?, preview_hash = ?, status = 'previewed',
+                merge_stats_json = ?, baseline_ops_json = ?
+          WHERE id = ?`,
+        [
+          session.preview_token_hash,
+          forkResult.previewHash,
+          JSON.stringify(forkResult.stats),
+          JSON.stringify(forkResult.ops),
+          session.id,
+        ],
+      );
+      const saved = await readSessionById(tx, session.id);
+      return {
+        ...(saved ? sessionToPreview(saved) : { binding_session_id: session.id }),
+        protocol_version: library.protocol_version ?? SYNC_PROTOCOL_VERSION,
+        merge_rules_version: library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
+        conflicts_introduced: forkResult.conflictsIntroduced,
+        quota: { ...DEFAULT_QUOTA },
+      };
+    });
+    res.json(result);
+  });
+
+  const confirmSchema = z
+    .object({
+      binding_session_id: z.string().min(1),
+      preview_token: z.string().min(1),
+      manifest_hash: z.string().min(1).max(200),
+      preview_hash: z.string().min(1),
+    })
+    .strict();
+
+  router.post('/bind/confirm', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const body = parseBody(confirmSchema, req.body);
+    const result = await db.transaction(async (tx) => {
+      const session = await readSessionById(tx, body.binding_session_id);
+      if (!session || session.user_id !== actor.userId || session.device_id !== actor.deviceId) {
+        throw AppError.notFound('绑定会话不存在');
+      }
+      if (session.preview_token_hash !== sha256(body.preview_token)) {
+        throw new AppError(403, 'FORBIDDEN', { reason: 'invalid_preview_token' }, '预览令牌无效');
+      }
+      if (session.manifest_hash !== body.manifest_hash) {
+        throw new AppError(409, 'PREVIEW_STALE', { reason: 'manifest_changed', binding_session_id: session.id }, '本地清单已变化，请重新预览');
+      }
+      if (session.status === 'confirmed') {
+        if (session.preview_hash !== body.preview_hash) {
+          throw new AppError(409, 'PREVIEW_STALE', { reason: 'preview_mismatch', binding_session_id: session.id }, '预览摘要不匹配');
+        }
+        const bindings = await tx.query<{ plan_id: string }>('SELECT plan_id FROM plan_library_bindings WHERE binding_session_id = ? ORDER BY plan_id ASC', [session.id]);
+        const libraryRow = await tx.query<{ epoch: number; library_seq: number }>('SELECT epoch, library_seq FROM plan_libraries WHERE id = ?', [session.library_id]);
+        const library = libraryRow.rows[0];
+        return {
+          binding_session_id: session.id,
+          library_id: session.library_id,
+          epoch: Number(library?.epoch ?? session.epoch),
+          library_seq: Number(library?.library_seq ?? session.library_seq),
+          bound_plan_ids: bindings.rows.map((row) => row.plan_id),
+          baseline_ops: session.baseline_ops_json ? (JSON.parse(session.baseline_ops_json) as SyncOp[]).length : 0,
+          idempotent: true,
+        };
+      }
+      const now = nowIso();
+      const stale = (reason: string, extra: Record<string, unknown> = {}): AppError =>
+        new AppError(409, 'PREVIEW_STALE', { reason, binding_session_id: session.id, ...extra }, '绑定预览已过期，请重新开启绑定会话');
+      if (session.status !== 'previewed') {
+        throw stale(session.status === 'expired' ? 'session_expired' : 'session_not_previewed');
+      }
+      if (Date.parse(session.expires_at) <= Date.now()) {
+        await markSessionExpired(tx, session.id, now);
+        throw stale('session_expired');
+      }
+      if (session.preview_hash !== body.preview_hash) {
+        throw stale('preview_mismatch');
+      }
+      const repo = new SyncLibraryRepository(tx);
+      const library = await repo.lockLibrary(session.library_id);
+      if (!library) throw stale('library_missing');
+      if (library.epoch !== session.epoch || library.library_seq !== session.library_seq) {
+        await markSessionExpired(tx, session.id, now);
+        throw stale('library_changed', {
+          expected_epoch: session.epoch,
+          expected_library_seq: session.library_seq,
+          current_epoch: library.epoch,
+          current_library_seq: library.library_seq,
+        });
+      }
+      const state = await loadState(repo, library);
+      const baselineOps = session.baseline_ops_json ? (JSON.parse(session.baseline_ops_json) as SyncOp[]) : [];
+      for (const op of baselineOps) {
+        const applied = applyOp(state, op);
+        if (applied.status !== 'applied') {
+          throw stale('baseline_conflict', { op_id: op.opId, code: applied.code ?? applied.status });
+        }
+        const seqInfo = await repo.allocateLibrarySeq(library.id, now);
+        await repo.insertOp({
+          libraryId: library.id,
+          librarySeq: seqInfo.librarySeq,
+          opId: op.opId,
+          planId: op.planId,
+          replicaId: op.replicaId,
+          replicaSeq: op.replicaSeq,
+          lamport: op.lamport,
+          actorMemberId: op.actorMemberId,
+          actorUserId: actor.userId,
+          deviceId: actor.deviceId,
+          opType: 'baseline',
+          payloadHash: op.payloadHash,
+          payloadJson: JSON.stringify(op),
+          createdAt: now,
+        });
+        await repo.bumpQuotaUsage(library.id, Buffer.byteLength(JSON.stringify(op), 'utf8'), now);
+      }
+      const boundPlanIds = Object.keys(state.plans).sort();
+      for (const planId of boundPlanIds) {
+        await projectAndMaterialize(tx, library, state, planId, actor.userId, now);
+        const binding = await repo.findBindingByPlan(planId);
+        if (binding) {
+          await tx.exec(
+            `UPDATE plan_library_bindings
+                SET library_id = ?, owner_user_id = ?, binding_session_id = ?, bound_by_device_id = ?,
+                    baseline_seq = ?, backfill_status = 'complete', backfilled_at = COALESCE(backfilled_at, ?),
+                    bound_at = COALESCE(bound_at, ?), updated_at = ?
+              WHERE plan_id = ?`,
+            [library.id, actor.userId, session.id, actor.deviceId, library.library_seq, now, now, now, planId],
+          );
+        } else {
+          await tx.exec(
+            `INSERT INTO plan_library_bindings
+               (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
+                backfill_status, backfilled_at, bound_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?)`,
+            [planId, library.id, actor.userId, session.id, actor.deviceId, library.library_seq, now, now, now, now],
+          );
+        }
+        // 绑定后旧协作邀请全部失效（标记过期），避免旧邀请继续进入已绑定计划。
+        await tx.exec("UPDATE invitations SET expires_at = ? WHERE plan_id = ? AND expires_at > ?", [now, planId, now]);
+      }
+      const current = await repo.lockLibrary(library.id);
+      const finalSeq = current?.library_seq ?? library.library_seq;
+      await repo.upsertState({
+        libraryId: library.id,
+        epoch: library.epoch,
+        librarySeq: finalSeq,
+        stateJson: JSON.stringify(state),
+        now,
+      });
+      await tx.exec(
+        "UPDATE sync_binding_sessions SET status = 'confirmed', confirmed_at = ?, preview_hash = ? WHERE id = ?",
+        [now, session.preview_hash, session.id],
+      );
+      const openConflicts = listConflicts(state);
+      await writeAudit(tx, {
+        actorUserId: actor.userId,
+        actorRole: req.user?.platform_role ?? 'user',
+        action: 'sync.bind.confirm',
+        targetType: 'plan_library',
+        targetId: library.id,
+        result: 'success',
+        afterSnapshot: {
+          binding_session_id: session.id,
+          device_id: actor.deviceId,
+          bound_plan_ids: boundPlanIds,
+          baseline_ops: baselineOps.length,
+          conflict_count: openConflicts.length,
+        },
+        ip: actor.ip,
+        userAgent: actor.userAgent,
+        requestId: actor.requestId,
+      });
+      return {
+        binding_session_id: session.id,
+        library_id: library.id,
+        epoch: library.epoch,
+        library_seq: finalSeq,
+        bound_plan_ids: boundPlanIds,
+        baseline_ops: baselineOps.length,
+        conflicts: openConflicts.map((conflict) => ({
+          plan_id: conflict.planId,
+          register: conflict.register,
+          conflict_id: conflict.conflictId,
+          candidates: conflict.candidates,
+        })),
+        idempotent: false,
+      };
+    });
+    res.json(result);
+  });
+
+  const cancelSchema = z
+    .object({
+      binding_session_id: z.string().min(1),
+      preview_token: z.string().min(1),
+    })
+    .strict();
+
+  router.post('/bind/cancel', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const body = parseBody(cancelSchema, req.body);
+    const now = nowIso();
+    await db.transaction(async (tx) => {
+      const session = await readSessionById(tx, body.binding_session_id);
+      if (!session || session.user_id !== actor.userId || session.device_id !== actor.deviceId) {
+        throw AppError.notFound('绑定会话不存在');
+      }
+      if (session.preview_token_hash !== sha256(body.preview_token)) {
+        throw new AppError(403, 'FORBIDDEN', { reason: 'invalid_preview_token' }, '预览令牌无效');
+      }
+      if (session.status === 'confirmed') {
+        throw new AppError(409, 'CONFLICT', { reason: 'session_already_confirmed' }, '绑定会话已确认，不能取消');
+      }
+      await tx.exec(
+        "UPDATE sync_binding_sessions SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status IN ('begun', 'previewed')",
+        [now, session.id],
+      );
+    });
+    res.json({ cancelled: true, binding_session_id: body.binding_session_id });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 推送操作批次：逐条独立事务
+  // ---------------------------------------------------------------------------
+
+  const pushSchema = z
+    .object({
+      ops: z.array(z.record(z.unknown())).min(1).max(PUSH_MAX_BATCH),
+    })
+    .strict();
+
+  router.post('/push', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const body = parseBody(pushSchema, req.body);
+    const initialLibrary = await new SyncLibraryRepository(db).findLibraryByAccount(actor.userId);
+    if (!initialLibrary) {
+      throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号尚未建立同步计划库');
+    }
+    const libraryId = initialLibrary.id;
+    const rejectedOrigins: OpOrigin[] = [];
+    const results: Array<Record<string, unknown>> = [];
+
+    for (const raw of body.ops) {
+      const opId = readStringField(raw, 'opId');
+      const planId = readStringField(raw, 'planId');
+      const origin = readOrigin(raw);
+      let result: Record<string, unknown>;
+      if (origin && rejectedOrigins.some((rejected) => contextCoversOrigin(raw, rejected))) {
+        result = { op_id: opId, plan_id: planId, status: 'blocked', code: 'DEPENDENCY_REJECTED' };
+        if (opId) {
+          try {
+            const now = nowIso();
+            await upsertOpReceipt(db, {
+              libraryId,
+              opId,
+              planId,
+              status: 'blocked',
+              code: 'DEPENDENCY_REJECTED',
+              librarySeq: null,
+              receipt: result,
+              now,
+            });
+          } catch (error) {
+            logger.warn('sync.push.receipt_failed', { requestId: actor.requestId, reason: error instanceof Error ? error.name : 'unknown' });
+          }
+        }
+        if (origin) rejectedOrigins.push(origin);
+        results.push(result);
+        continue;
+      }
+      try {
+        result = await db.transaction(async (tx) => {
+          const repo = new SyncLibraryRepository(tx);
+          const library = await repo.lockLibrary(libraryId);
+          if (!library) throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' });
+          const now = nowIso();
+          const state = await loadState(repo, library);
+          const rawOp = raw as unknown as SyncOp;
+          const localResult: Record<string, unknown> = { op_id: opId, plan_id: planId };
+          if (rawOp.libraryId !== library.id) {
+            const rejected = { ...localResult, status: 'rejected_permanent', code: 'SYNC_INVALID_OP' };
+            if (opId) {
+              await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'rejected_permanent', code: 'SYNC_INVALID_OP', librarySeq: null, receipt: rejected, now });
+            }
+            return rejected;
+          }
+          const applied = applyOp(state, rawOp);
+          if (applied.status === 'invalid' || applied.status === 'orphaned') {
+            const code = applied.code ?? (applied.status === 'orphaned' ? 'ORPHANED_BY_PURGE' : 'INVALID_OP');
+            const rejected = {
+              ...localResult,
+              status: 'rejected_permanent',
+              code,
+              ...(applied.message ? { message: applied.message } : {}),
+            };
+            if (opId) {
+              await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'rejected_permanent', code, librarySeq: null, receipt: rejected, now });
+            }
+            return rejected;
+          }
+          if (applied.status === 'deferred') {
+            const deferred = {
+              ...localResult,
+              status: 'rejected_retryable',
+              code: 'DEPENDENCY_DEFERRED',
+              missing: applied.missing ?? [],
+            };
+            if (opId) {
+              await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'rejected_retryable', code: 'DEPENDENCY_DEFERRED', librarySeq: null, receipt: deferred, now });
+            }
+            return deferred;
+          }
+          if (applied.status === 'duplicate') {
+            const existing = opId
+              ? await tx.query<{ library_seq: number | string }>('SELECT library_seq FROM sync_ops WHERE library_id = ? AND op_id = ?', [library.id, opId])
+              : { rows: [] };
+            const seq = existing.rows[0] ? Number(existing.rows[0].library_seq) : null;
+            const duplicate = {
+              ...localResult,
+              status: 'duplicate',
+              library_seq: seq,
+              epoch: library.epoch,
+            };
+            if (opId) {
+              await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'duplicate', code: null, librarySeq: seq, receipt: duplicate, now });
+            }
+            return duplicate;
+          }
+          // applied：执行成员与账号绑定权限校验（服务端独立重新校验）
+          const targetPlanId = rawOp.planId;
+          const projectionBefore = projectPlan(state, targetPlanId);
+          // 注意：state 已经是应用后的状态，成员移除自身等场景下用应用后的投影判定仍可接受；
+          // 对于新增成员等操作，应用后的投影包含该成员。
+          const links = await loadAccountLinks(tx, targetPlanId, projectionBefore, actor.userId);
+          const actorMemberId = rawOp.actorMemberId;
+          const allowed = memberIsActive(projectionBefore, actorMemberId) && links[actorMemberId] === actor.userId;
+          if (!allowed) {
+            const rejected = { ...localResult, status: 'rejected_permanent', code: 'FORBIDDEN' };
+            if (opId) {
+              await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'rejected_permanent', code: 'FORBIDDEN', librarySeq: null, receipt: rejected, now });
+            }
+            return rejected;
+          }
+          const seqInfo = await repo.allocateLibrarySeq(library.id, now);
+          const payloadJson = JSON.stringify(rawOp);
+          await repo.insertOp({
+            libraryId: library.id,
+            librarySeq: seqInfo.librarySeq,
+            opId: rawOp.opId,
+            planId: rawOp.planId,
+            replicaId: rawOp.replicaId,
+            replicaSeq: rawOp.replicaSeq,
+            lamport: rawOp.lamport,
+            actorMemberId: rawOp.actorMemberId,
+            actorUserId: actor.userId,
+            deviceId: actor.deviceId,
+            opType: 'sync.push',
+            payloadHash: rawOp.payloadHash,
+            payloadJson,
+            createdAt: now,
+          });
+          await projectAndMaterialize(tx, library, state, targetPlanId, actor.userId, now);
+          await repo.upsertState({
+            libraryId: library.id,
+            epoch: library.epoch,
+            librarySeq: seqInfo.librarySeq,
+            stateJson: JSON.stringify(state),
+            now,
+          });
+          await repo.bumpQuotaUsage(library.id, Buffer.byteLength(payloadJson, 'utf8'), now);
+          const accepted = {
+            ...localResult,
+            status: 'accepted',
+            library_seq: seqInfo.librarySeq,
+            epoch: library.epoch,
+            payload_hash: rawOp.payloadHash,
+          };
+          if (opId) {
+            await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'accepted', code: null, librarySeq: seqInfo.librarySeq, receipt: accepted, now });
+          }
+          return accepted;
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.status === 409) {
+          result = { op_id: opId, plan_id: planId, status: 'rejected_retryable', code: error.code };
+        } else if (error instanceof SyncKernelError) {
+          result = { op_id: opId, plan_id: planId, status: 'rejected_permanent', code: error.code, message: error.message };
+        } else {
+          logger.error('sync.push.op_failed', {
+            requestId: actor.requestId,
+            reason: error instanceof Error ? error.name : 'unknown',
+            code: error instanceof AppError ? error.code : 'INTERNAL_ERROR',
+          });
+          result = { op_id: opId, plan_id: planId, status: 'rejected_retryable', code: 'INTERNAL_ERROR' };
+        }
+      }
+      const status = result['status'];
+      const code = result['code'];
+      if ((status === 'rejected_permanent' || status === 'blocked') && origin && code !== 'ORIGIN_EQUIVOCATION') {
+        rejectedOrigins.push(origin);
+      }
+      results.push(result);
+    }
+
+    const finalLibrary = await new SyncLibraryRepository(db).findLibraryById(libraryId);
+    res.json({
+      results,
+      library_seq: finalLibrary?.library_seq ?? initialLibrary.library_seq,
+      epoch: finalLibrary?.epoch ?? initialLibrary.epoch,
+    });
+  });
+
+  return router;
+}

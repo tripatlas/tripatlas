@@ -21,6 +21,7 @@ import { hashPassword, verifyPassword } from '../../lib/crypto.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { SessionRepository, UserRepository } from './repository.js';
+import { revokeAllUserCredentials } from './revocation.js';
 
 /** 默认管理员种子的依赖。 */
 export interface DefaultAdminSeedDeps {
@@ -103,8 +104,8 @@ export async function ensureDefaultAdmin(
   if (passwordSynced) {
     await deps.users.updatePasswordHash(existing.id, hashPassword(input.password), now);
     // 【为什么清会话】口令被换掉通常意味着「上一次的口令不该再有效」；
-    // 保留旧会话等于让口令轮换形同虚设。
-    await deps.sessions.deleteByUser(existing.id);
+    // 保留旧会话等于让口令轮换形同虚设。设备凭证与 MCP 令牌一并吊销。
+    await revokeAllUserCredentials(deps.db, existing.id, now, 'password_sync');
     await writeAudit(deps.db, {
       actorUserId: 'system',
       actorRole: 'system',

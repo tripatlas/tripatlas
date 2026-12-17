@@ -36,7 +36,9 @@ export type AuditTargetType =
   | 'itinerary_version'
   | 'draft'
   | 'ai_config'
-  | 'ai_generation';
+  | 'ai_generation'
+  | 'device_credential'
+  | 'plan_library';
 
 /** 审计条目。 */
 export interface AuditEntry {

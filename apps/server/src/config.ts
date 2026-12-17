@@ -117,6 +117,8 @@ export interface Config {
   sharePasswordLockMs: number;
   /** 分享密码允许的最大连续错误次数。 */
   sharePasswordMaxErrors: number;
+  /** 每个账号允许同时持有的有效设备凭证数量上限。 */
+  syncMaxDevicesPerAccount: number;
 }
 
 /** 配置加载失败。 */
@@ -413,5 +415,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     shareRateMax: readInt(env, 'SHARE_RATE_MAX', 30),
     sharePasswordLockMs: readInt(env, 'SHARE_PASSWORD_LOCK_MS', 30 * 60 * 1000),
     sharePasswordMaxErrors: readInt(env, 'SHARE_PASSWORD_MAX_ERRORS', 3),
+    syncMaxDevicesPerAccount: readInt(env, 'SYNC_MAX_DEVICES_PER_ACCOUNT', 10),
   };
 }

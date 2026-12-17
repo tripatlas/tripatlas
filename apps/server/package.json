@@ -15,7 +15,8 @@
     "test:watch": "vitest",
     "start": "node dist/index.js",
     "migrate": "node dist/db/migrate-cli.js",
-    "wait-for-db": "node dist/db/wait-for-db.js"
+    "wait-for-db": "node dist/db/wait-for-db.js",
+    "projection": "node dist/modules/syncLibrary/projection-cli.js"
   },
   "dependencies": {
     "@tripatlas/core": "*",

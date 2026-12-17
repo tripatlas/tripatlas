@@ -1,0 +1,1409 @@
+/**
+ * 已绑定计划的同步命令层 HTTP 路由（Web 写入路径）。
+ *
+ * 统一入口：`POST /api/plans/:planId/sync-commands`，请求体指定 `command` 与 `payload`；
+ * 所有写入在同一数据库事务内生成同步操作、合并、物化投影、写冲突/配额/审计与幂等回执。
+ * 冲突读取与解决：`GET /api/plans/:planId/sync-commands/conflicts`、
+ * `POST /api/plans/:planId/sync-commands/conflicts/:conflictId/resolve`。
+ */
+import { Router, type Request, type Response } from 'express';
+import { z, type ZodTypeAny } from 'zod';
+import {
+  CONTRACT_VERSION,
+  IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
+  RENDERER_VERSION,
+  fingerprintTripData,
+  isDraftExpired,
+  prepareTripPayload,
+  validateTripShape,
+  type Phase,
+  type TripData,
+} from '@tripatlas/core';
+import { computeExpenseAmountCny, computeExpenseShares } from '@tripatlas/core/expenses';
+import {
+  EXPENSE_CATEGORIES,
+  ITINERARY_IMPORT_LEVELS,
+  ITINERARY_VERSION_SOURCES,
+  PAYMENT_METHODS,
+  SPLIT_MODES,
+  UNIT_BASES,
+  attachmentRegisterPath,
+  expenseRegisterPath,
+  getProjectedRegister,
+  itineraryVersionRegisterPath,
+  listConflicts,
+  memberRegisterPath,
+  planRegisterPath,
+  type ExpenseRevisionValue,
+  type ItineraryVersionContentValue,
+  type MemberProfileValue,
+  type PlanProjection,
+} from '@tripatlas/sync';
+
+import type { Database } from '../../db/driver/types.js';
+import { runCore } from '../../lib/coreErrors.js';
+import { sha256 } from '../../lib/crypto.js';
+import { AppError } from '../../lib/errors.js';
+import { newId } from '../../lib/ids.js';
+import type { Logger } from '../../logger.js';
+import { requireAuth } from '../../middleware/auth.js';
+import type { RbacDeps } from '../../middleware/rbac.js';
+import { validateBody } from '../../middleware/validate.js';
+import type { MemberRepository } from '../members/repository.js';
+import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext } from './commandRunner.js';
+import { SyncLibraryRepository } from './repository.js';
+
+/** 路由依赖。 */
+export interface SyncCommandRouteDeps {
+  db: Database;
+  logger: Logger;
+  members: MemberRepository;
+  rbac: RbacDeps;
+}
+
+const COMMANDS = [
+  'plan.update',
+  'plan.delete',
+  'plan.restore',
+  'member.add',
+  'member.update',
+  'member.remove',
+  'version.create',
+  'version.set_phases',
+  'version.activate',
+  'version.delete',
+  'expense.create',
+  'expense.update',
+  'expense.delete',
+  'expense.restore',
+  'draft.adopt',
+  'conflict.resolve',
+] as const;
+type CommandName = (typeof COMMANDS)[number];
+
+const commandEnvelopeSchema = z
+  .object({
+    command: z.enum(COMMANDS),
+    payload: z.unknown().optional(),
+    base_revision_id: z.string().min(1).max(256).nullish(),
+    base_tokens: z.record(z.string()).optional(),
+    client_mutation_id: z.string().trim().min(1).max(128).optional(),
+    idempotency_key: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
+function fieldErrors(error: z.ZodError): Record<string, string[]> {
+  const fields: Record<string, string[]> = {};
+  for (const issue of error.issues) {
+    const key = issue.path.length > 0 ? issue.path.map(String).join('.') : '_root';
+    (fields[key] ??= []).push(issue.message);
+  }
+  return fields;
+}
+
+function parsePayload<T extends ZodTypeAny>(schema: T, raw: unknown): z.infer<T> {
+  const result = schema.safeParse(raw ?? {});
+  if (!result.success) {
+    throw AppError.validation(fieldErrors(result.error), '命令参数校验失败');
+  }
+  return result.data as z.infer<T>;
+}
+
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式应为 YYYY-MM-DD');
+const safeIntSchema = z
+  .number()
+  .int()
+  .refine((value) => Number.isSafeInteger(value), '必须是安全整数');
+function safeInt(options?: { min?: number; max?: number }) {
+  let schema = z.number().int();
+  if (options?.min !== undefined) schema = schema.min(options.min);
+  if (options?.max !== undefined) schema = schema.max(options.max);
+  return schema.refine((value) => Number.isSafeInteger(value), '必须是安全整数');
+}
+
+const planUpdatePayloadSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional(),
+    origin: z.string().trim().max(200).optional(),
+    destinations: z.array(z.string().trim().max(120)).max(100).optional(),
+    dates: z
+      .object({ start_date: dateSchema.nullable(), end_date: dateSchema.nullable() })
+      .strict()
+      .optional(),
+    travelers: safeInt({ min: 0, max: 1_000_000 }).optional(),
+    budget_low_cents: safeInt({ min: 0 }).nullable().optional(),
+    budget_high_cents: safeInt({ min: 0 }).nullable().optional(),
+    preferences: z.record(z.unknown()).optional(),
+    accommodation_standard: z.string().max(200).nullable().optional(),
+    member_roles: z.array(z.string().max(60)).max(50).optional(),
+    notes: z.string().max(5000).nullable().optional(),
+  })
+  .strict();
+
+const memberAddPayloadSchema = z
+  .object({
+    display_name: z.string().trim().min(1).max(60),
+    role: z.enum(['admin', 'participant']).default('participant'),
+    seq: safeInt({ min: 0 }).optional(),
+  })
+  .strict();
+
+const memberUpdatePayloadSchema = z
+  .object({
+    member_id: z.string().min(1).max(120),
+    display_name: z.string().trim().min(1).max(60).optional(),
+    seq: safeInt({ min: 0 }).optional(),
+    role: z.enum(['admin', 'participant']).optional(),
+  })
+  .strict();
+
+const memberRemovePayloadSchema = z.object({ member_id: z.string().min(1).max(120) }).strict();
+
+const versionCreatePayloadSchema = z
+  .object({
+    payload: z.record(z.unknown()),
+    base_version_id: z.string().min(1).max(120).nullable().optional(),
+    expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
+    source: z.enum(ITINERARY_VERSION_SOURCES).optional(),
+    import_level: z.enum(ITINERARY_IMPORT_LEVELS).optional(),
+    import_report: z.unknown().optional(),
+    note: z.string().max(2000).nullable().optional(),
+  })
+  .strict();
+
+const versionSetPhasesPayloadSchema = z
+  .object({
+    phases: z.array(z.record(z.unknown())).max(200),
+    base_version_id: z.string().min(1).max(120).nullable().optional(),
+    expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
+  })
+  .strict();
+
+const versionRefPayloadSchema = z
+  .object({
+    version_id: z.string().min(1).max(120),
+    expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
+  })
+  .strict();
+
+const draftAdoptPayloadSchema = z
+  .object({
+    draft_id: z.string().min(1).max(120),
+    expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
+  })
+  .strict();
+
+const expenseCreatePayloadSchema = z
+  .object({
+    occurred_on: dateSchema,
+    phase_id: z.string().min(1).max(120).nullable().optional(),
+    phase_auto: z.boolean().optional(),
+    category: z.enum(EXPENSE_CATEGORIES),
+    payment_method: z.enum(PAYMENT_METHODS),
+    payer_id: z.string().min(1).max(120),
+    amount: safeIntSchema,
+    amount_cny: safeIntSchema.optional(),
+    currency: z.string().trim().min(1).max(8).optional(),
+    fx_rate: z.number().positive().nullable().optional(),
+    unit_basis: z.enum(UNIT_BASES),
+    unit_price: safeIntSchema.nullable().optional(),
+    quantity: z.number().nonnegative().nullable().optional(),
+    split_mode: z.enum(SPLIT_MODES),
+    participants: z.array(z.string().min(1).max(120)).max(300).optional(),
+    shares: z.record(safeIntSchema).optional(),
+    ratios: z.record(z.number().positive()).optional(),
+    note: z.string().max(2000).nullable().optional(),
+    attachment_ids: z.array(z.string().min(1).max(120)).max(100).optional(),
+    related_expense_id: z.string().min(1).max(120).nullable().optional(),
+    budget_item_id: z.string().trim().min(1).max(120).nullable().optional(),
+    node_key: z.string().trim().min(1).max(200).nullable().optional(),
+  })
+  .strict();
+
+const expenseUpdatePayloadSchema = z
+  .object({
+    expense_id: z.string().min(1).max(120),
+    occurred_on: dateSchema.optional(),
+    phase_id: z.string().min(1).max(120).nullable().optional(),
+    phase_auto: z.boolean().optional(),
+    category: z.enum(EXPENSE_CATEGORIES).optional(),
+    payment_method: z.enum(PAYMENT_METHODS).optional(),
+    payer_id: z.string().min(1).max(120).optional(),
+    amount: safeIntSchema.optional(),
+    amount_cny: safeIntSchema.optional(),
+    currency: z.string().trim().min(1).max(8).optional(),
+    fx_rate: z.number().positive().nullable().optional(),
+    unit_basis: z.enum(UNIT_BASES).optional(),
+    unit_price: safeIntSchema.nullable().optional(),
+    quantity: z.number().nonnegative().nullable().optional(),
+    split_mode: z.enum(SPLIT_MODES).optional(),
+    participants: z.array(z.string().min(1).max(120)).max(300).optional(),
+    shares: z.record(safeIntSchema).optional(),
+    ratios: z.record(z.number().positive()).optional(),
+    note: z.string().max(2000).nullable().optional(),
+    attachment_ids: z.array(z.string().min(1).max(120)).max(100).optional(),
+    related_expense_id: z.string().min(1).max(120).nullable().optional(),
+    budget_item_id: z.string().trim().min(1).max(120).nullable().optional(),
+    node_key: z.string().trim().min(1).max(200).nullable().optional(),
+  })
+  .strict();
+
+const expenseRefPayloadSchema = z.object({ expense_id: z.string().min(1).max(120) }).strict();
+
+const conflictResolvePayloadSchema = z
+  .object({
+    conflict_id: z.string().min(1).max(200),
+    chosen_candidate_id: z.string().min(1).max(200).optional(),
+    chosen_value: z.unknown().optional(),
+  })
+  .strict();
+
+function resolvedValue(projection: PlanProjection, registerPath: string): unknown {
+  const projected = getProjectedRegister(projection, registerPath);
+  return projected.status === 'resolved' ? projected.value : undefined;
+}
+
+function numberToDecimalString(value: number): string {
+  if (Number.isInteger(value)) return String(value);
+  const plain = String(value);
+  if (!/[eE]/.test(plain)) return plain;
+  const fixed = value.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
+  return fixed;
+}
+
+function trimmedOrNull(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
+
+function planActiveMemberIds(projection: PlanProjection): string[] {
+  const ids = new Set<string>();
+  for (const [path, register] of Object.entries(projection.registers)) {
+    const match = /^member\/(.+)\/(role|profile)$/.exec(path);
+    if (!match) continue;
+    if (register.status !== 'resolved') continue;
+    ids.add(match[1] ?? '');
+  }
+  const lifecycleLeft = (id: string): boolean => {
+    const lifecycle = resolvedValue(projection, memberRegisterPath(id, 'lifecycle')) as
+      | { status?: string }
+      | undefined;
+    return lifecycle?.status === 'left';
+  };
+  return [...ids].filter((id) => id.length > 0 && !lifecycleLeft(id)).sort();
+}
+
+function activeMembersSorted(projection: PlanProjection): string[] {
+  const ids = planActiveMemberIds(projection);
+  return ids.sort((a, b) => {
+    const pa = resolvedValue(projection, memberRegisterPath(a, 'profile')) as
+      | { seq?: number }
+      | undefined;
+    const pb = resolvedValue(projection, memberRegisterPath(b, 'profile')) as
+      | { seq?: number }
+      | undefined;
+    const sa = typeof pa?.seq === 'number' ? pa.seq : Number.MAX_SAFE_INTEGER;
+    const sb = typeof pb?.seq === 'number' ? pb.seq : Number.MAX_SAFE_INTEGER;
+    return sa - sb || (a < b ? -1 : a > b ? 1 : 0);
+  });
+}
+
+function versionContent(projection: PlanProjection, versionId: string) {
+  const content = resolvedValue(projection, itineraryVersionRegisterPath(versionId, 'content'));
+  if (!content || typeof content !== 'object' || Array.isArray(content)) return undefined;
+  return content as ItineraryVersionContentValue;
+}
+
+function versionDeleted(projection: PlanProjection, versionId: string): boolean {
+  const lifecycle = resolvedValue(projection, itineraryVersionRegisterPath(versionId, 'lifecycle')) as
+    | { deleted?: boolean }
+    | undefined;
+  return lifecycle?.deleted === true;
+}
+
+function expenseRevision(projection: PlanProjection, expenseId: string) {
+  const revision = resolvedValue(projection, expenseRegisterPath(expenseId, 'revision'));
+  if (!revision || typeof revision !== 'object' || Array.isArray(revision)) return undefined;
+  return revision as ExpenseRevisionValue;
+}
+
+function expenseDeleted(projection: PlanProjection, expenseId: string): boolean {
+  const lifecycle = resolvedValue(projection, expenseRegisterPath(expenseId, 'lifecycle')) as
+    | { deleted?: boolean }
+    | undefined;
+  return lifecycle?.deleted === true;
+}
+
+function assertExpectedActiveVersion(
+  projection: PlanProjection,
+  expected: string | null | undefined,
+  command: string,
+): void {
+  if (expected === undefined) return;
+  const current = projection.activeVersionId ?? null;
+  if ((expected ?? null) !== current) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      {
+        reason: 'active_version_mismatch',
+        command,
+        expected_active_version_id: expected ?? null,
+        current_active_version_id: current,
+      },
+      '当前生效行程版本已变化，请刷新后重试',
+    );
+  }
+}
+
+function actorFromRequest(req: Request, memberId: string): BoundCommandActor {
+  return {
+    userId: req.user!.id,
+    actorMemberId: memberId,
+    platformRole: String(req.user!.platform_role ?? 'user'),
+    ip: req.ip ?? req.socket.remoteAddress ?? 'unknown',
+    userAgent: req.header('user-agent') ?? null,
+    requestId: req.requestId ?? null,
+  };
+}
+
+async function resolveActor(
+  deps: SyncCommandRouteDeps,
+  req: Request,
+  planId: string,
+): Promise<BoundCommandActor> {
+  const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
+  if (!member || member.status !== 'active') {
+    throw AppError.forbidden({ reason: 'bound_plan_owner_member_missing', plan_id: planId }, '你不是该计划的有效成员');
+  }
+  return actorFromRequest(req, member.member_id);
+}
+
+function idempotencyKeyFromRequest(req: Request, body: { idempotency_key?: string; client_mutation_id?: string }): string | null {
+  const header = req.header('idempotency-key');
+  return header?.trim() || body.idempotency_key?.trim() || body.client_mutation_id?.trim() || null;
+}
+
+function buildExpenseRevision(
+  ctx: BoundCommandContext,
+  existing: ExpenseRevisionValue | null,
+  payload: z.infer<typeof expenseUpdatePayloadSchema> | z.infer<typeof expenseCreatePayloadSchema>,
+): ExpenseRevisionValue {
+  const require = <T>(value: T | undefined | null, field: string): T => {
+    if (value === undefined || value === null) {
+      throw AppError.validation({ [field]: `${field} 必填` });
+    }
+    return value;
+  };
+  const occurredOn = require(payload.occurred_on ?? existing?.occurredOn, 'occurred_on');
+  const category = require(payload.category ?? existing?.category, 'category');
+  const paymentMethod = require(payload.payment_method ?? existing?.paymentMethod, 'payment_method');
+  const payerId = require(payload.payer_id ?? existing?.payerId, 'payer_id');
+  const amount = require(payload.amount ?? existing?.amountCents, 'amount');
+  const unitBasis = require(payload.unit_basis ?? existing?.unitBasis, 'unit_basis');
+  const splitMode = require(payload.split_mode ?? existing?.splitMode, 'split_mode');
+
+  const participantsRaw = payload.participants ?? existing?.participants ?? [payerId];
+  const participants = [...new Set(participantsRaw)];
+  if (participants.length === 0) {
+    throw AppError.validation({ participants: '至少需要一位参与者' });
+  }
+  const memberIds = activeMembersSorted(ctx.projection);
+  const order = [...new Set([...memberIds, ...participants])];
+  let shares: Record<string, number>;
+  try {
+    shares = computeExpenseShares(
+      {
+        amount,
+        split_mode: splitMode,
+        shares: payload.shares ?? existing?.shares,
+        ratios: payload.ratios,
+      },
+      participants,
+      order,
+      order,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '分摊计算失败';
+    throw AppError.validation({ fields: { split_mode: message } }, message);
+  }
+
+  const fxRateNumber = payload.fx_rate === undefined ? (existing?.fxRate ? Number(existing.fxRate) : null) : payload.fx_rate;
+  const fxRate = fxRateNumber === null ? null : numberToDecimalString(fxRateNumber);
+  let computedCny: number;
+  try {
+    computedCny = computeExpenseAmountCny(amount, fxRateNumber);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '金额换算失败';
+    throw AppError.validation({ fields: { amount: message } }, message);
+  }
+  const amountCnyCents = payload.amount_cny ?? computedCny;
+  const quantity =
+    payload.quantity === undefined
+      ? existing?.quantity ?? null
+      : payload.quantity === null
+        ? null
+        : numberToDecimalString(payload.quantity);
+
+  const noteValue =
+    payload.note === undefined ? existing?.note ?? null : trimmedOrNull(payload.note);
+
+  return {
+    occurredOn,
+    phaseId: payload.phase_id === undefined ? existing?.phaseId ?? null : payload.phase_id,
+    phaseAuto: payload.phase_auto === undefined ? existing?.phaseAuto ?? true : payload.phase_auto,
+    category,
+    paymentMethod,
+    payerId,
+    amountCents: amount,
+    amountCnyCents,
+    currency: (payload.currency ?? existing?.currency ?? 'CNY').toUpperCase(),
+    fxRate,
+    unitBasis,
+    unitPriceCents:
+      payload.unit_price === undefined ? existing?.unitPriceCents ?? null : payload.unit_price,
+    quantity,
+    splitMode,
+    participants,
+    shares,
+    note: noteValue,
+    attachmentIds:
+      payload.attachment_ids === undefined ? existing?.attachmentIds ?? [] : [...payload.attachment_ids],
+    relatedExpenseId:
+      payload.related_expense_id === undefined
+        ? existing?.relatedExpenseId ?? null
+        : payload.related_expense_id,
+    budgetItemId:
+      payload.budget_item_id === undefined ? existing?.budgetItemId ?? null : payload.budget_item_id,
+    nodeKey: payload.node_key === undefined ? existing?.nodeKey ?? null : payload.node_key,
+    createdAt: existing?.createdAt ?? ctx.now,
+  };
+}
+
+function executeCommand(
+  deps: SyncCommandRouteDeps,
+  req: Request,
+  planId: string,
+  command: CommandName,
+  build: Parameters<typeof executeBoundCommand>[2],
+  baseline: { baseRevisionId?: string | null; baseTokens?: Record<string, string> | null; skip?: boolean },
+  idempotencyKey: string | null,
+): Promise<Record<string, unknown>> {
+  return (async () => {
+    const actor = await resolveActor(deps, req, planId);
+    return executeBoundCommand(
+      { db: deps.db, logger: deps.logger },
+      {
+        planId,
+        opType: command,
+        actor,
+        idempotencyKey,
+        baseline: {
+          baseRevisionId: baseline.baseRevisionId ?? null,
+          baseTokens: baseline.baseTokens ?? null,
+          skip: baseline.skip === true,
+        },
+      },
+      build,
+    );
+  })();
+}
+
+/**
+ * 创建已绑定计划的命令层路由（挂载于 `/api/plans`）。
+ */
+export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
+  const router = Router();
+  const auth = requireAuth(deps.rbac);
+
+  // 冲突列表（读取投影后可看到完整候选）。
+  router.get('/:planId/sync-commands/conflicts', auth, async (req: Request, res: Response) => {
+    const planId = String(req.params['planId']);
+    const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
+    if (!member || member.status !== 'active') {
+      throw AppError.forbidden({ reason: 'not_plan_member' }, '你不是该计划的成员');
+    }
+    const repo = new SyncLibraryRepository(deps.db);
+    const binding = await repo.findBindingByPlan(planId);
+    if (!binding) {
+      res.status(200).json({ plan_id: planId, conflicts: [] });
+      return;
+    }
+    const rows = await repo.listOpenConflicts(binding.library_id, planId);
+    res.status(200).json({
+      plan_id: planId,
+      library_id: binding.library_id,
+      conflicts: rows.map((row) => ({
+        conflict_id: row.conflict_id,
+        register: row.register,
+        candidates: JSON.parse(row.candidates_json) as unknown,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        resolution_endpoint: `/api/plans/${encodeURIComponent(planId)}/sync-commands/conflicts/${row.conflict_id}/resolve`,
+      })),
+    });
+  });
+
+  // 冲突解决快捷入口：等价于 conflict.resolve 命令，无需 base_revision_id。
+  router.post(
+    '/:planId/sync-commands/conflicts/:conflictId/resolve',
+    auth,
+    async (req: Request, res: Response) => {
+      const planId = String(req.params['planId']);
+      const conflictId = String(req.params['conflictId']);
+      const raw = (req.body ?? {}) as Record<string, unknown>;
+      const payloadSchema = z
+        .object({
+          chosen_candidate_id: z.string().min(1).max(200).optional(),
+          chosen_value: z.unknown().optional(),
+          idempotency_key: z.string().trim().min(1).max(128).optional(),
+          client_mutation_id: z.string().trim().min(1).max(128).optional(),
+        })
+        .strict();
+      const parsed = parsePayload(payloadSchema, raw);
+      const idempotencyKey =
+        req.header('idempotency-key')?.trim() ||
+        parsed.idempotency_key?.trim() ||
+        parsed.client_mutation_id?.trim() ||
+        null;
+      const result = await executeCommand(
+        deps,
+        req,
+        planId,
+        'conflict.resolve',
+        (ctx) => buildConflictResolve(ctx, { conflict_id: conflictId, ...parsed }),
+        { skip: true },
+        idempotencyKey,
+      );
+      res.status(200).json(result);
+    },
+  );
+
+  router.post(
+    '/:planId/sync-commands',
+    auth,
+    validateBody(commandEnvelopeSchema),
+    async (req: Request, res: Response) => {
+      const planId = String(req.params['planId']);
+      const body = req.body as z.infer<typeof commandEnvelopeSchema>;
+      const command = body.command;
+      const idempotencyKey = idempotencyKeyFromRequest(req, body);
+      const baseline = {
+        baseRevisionId: body.base_revision_id ?? null,
+        baseTokens: body.base_tokens ?? null,
+      };
+      const payload = body.payload;
+
+      let result: Record<string, unknown>;
+      switch (command) {
+        case 'plan.update': {
+          const parsed = parsePayload(planUpdatePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildPlanUpdate(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'plan.delete':
+        case 'plan.restore': {
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) =>
+              buildPlanLifecycle(ctx, command === 'plan.delete', { deleted: command === 'plan.delete', deletedAt: command === 'plan.delete' ? ctx.now : null }),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'member.add': {
+          const parsed = parsePayload(memberAddPayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildMemberAdd(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'member.update': {
+          const parsed = parsePayload(memberUpdatePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildMemberUpdate(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'member.remove': {
+          const parsed = parsePayload(memberRemovePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildMemberRemove(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'version.create': {
+          const parsed = parsePayload(versionCreatePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildVersionCreate(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'version.set_phases': {
+          const parsed = parsePayload(versionSetPhasesPayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildVersionSetPhases(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'version.activate':
+        case 'version.delete': {
+          const parsed = parsePayload(versionRefPayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) =>
+              command === 'version.activate'
+                ? buildVersionActivate(ctx, parsed)
+                : buildVersionDelete(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'expense.create': {
+          const parsed = parsePayload(expenseCreatePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => {
+              const expenseId = newId('exp');
+              const revision = buildExpenseRevision(ctx, null, parsed);
+              return {
+                writes: [
+                  { register: expenseRegisterPath(expenseId, 'revision'), value: revision },
+                  {
+                    register: expenseRegisterPath(expenseId, 'lifecycle'),
+                    value: { deleted: false, deletedAt: null },
+                  },
+                ],
+                result: { expense_id: expenseId, expense: revision },
+                auditAfter: { expense_id: expenseId },
+              };
+            },
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'expense.update': {
+          const parsed = parsePayload(expenseUpdatePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildExpenseUpdate(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'expense.delete':
+        case 'expense.restore': {
+          const parsed = parsePayload(expenseRefPayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) =>
+              buildExpenseLifecycle(ctx, parsed.expense_id, command === 'expense.delete'),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'draft.adopt': {
+          const parsed = parsePayload(draftAdoptPayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildDraftAdopt(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'conflict.resolve': {
+          const parsed = parsePayload(conflictResolvePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildConflictResolve(ctx, parsed),
+            { skip: true },
+            idempotencyKey,
+          );
+          break;
+        }
+        default:
+          throw AppError.validation({ command: '不支持的同步命令' });
+      }
+
+      res.status(200).json(result);
+    },
+  );
+
+  return router;
+}
+
+/* ── 命令构造器 ──────────────────────────────────────────── */
+
+function buildPlanUpdate(ctx: BoundCommandContext, payload: z.infer<typeof planUpdatePayloadSchema>) {
+  const writes: { register: string; value: unknown }[] = [];
+  if (payload.title !== undefined) {
+    writes.push({ register: planRegisterPath('title'), value: payload.title });
+  }
+  if (payload.origin !== undefined) {
+    writes.push({ register: planRegisterPath('origin'), value: payload.origin });
+  }
+  if (payload.destinations !== undefined) {
+    writes.push({ register: planRegisterPath('destinations'), value: payload.destinations });
+  }
+  if (payload.dates !== undefined) {
+    writes.push({
+      register: planRegisterPath('dates'),
+      value: { from: payload.dates.start_date, to: payload.dates.end_date },
+    });
+  }
+  if (payload.travelers !== undefined) {
+    writes.push({ register: planRegisterPath('travelers'), value: payload.travelers });
+  }
+  if (payload.budget_low_cents !== undefined || payload.budget_high_cents !== undefined) {
+    const low = payload.budget_low_cents ?? null;
+    const high = payload.budget_high_cents ?? null;
+    for (const [name, cents] of [
+      ['budget_low_cents', low],
+      ['budget_high_cents', high],
+    ] as const) {
+      if (cents !== null && cents % 100 !== 0) {
+        throw AppError.validation({ [name]: '预算必须为整元（分的值需被 100 整除）' });
+      }
+    }
+    writes.push({
+      register: planRegisterPath('budget'),
+      value: {
+        minYuan: low === null ? null : low / 100,
+        maxYuan: high === null ? null : high / 100,
+      },
+    });
+  }
+  if (payload.preferences !== undefined) {
+    writes.push({ register: planRegisterPath('preferences'), value: payload.preferences });
+  }
+  if (payload.accommodation_standard !== undefined) {
+    writes.push({
+      register: planRegisterPath('accommodationStandard'),
+      value: payload.accommodation_standard,
+    });
+  }
+  if (payload.member_roles !== undefined) {
+    writes.push({ register: planRegisterPath('memberRoles'), value: payload.member_roles });
+  }
+  if (payload.notes !== undefined) {
+    writes.push({ register: planRegisterPath('notes'), value: payload.notes });
+  }
+  if (writes.length === 0) {
+    throw AppError.validation({ fields: { _root: '至少提供一个要更新的字段' } }, '命令参数校验失败');
+  }
+  return {
+    writes,
+    result: { updated_registers: writes.map((write) => write.register) },
+  };
+}
+
+function buildPlanLifecycle(
+  ctx: BoundCommandContext,
+  deleted: boolean,
+  lifecycle: { deleted: boolean; deletedAt: string | null },
+) {
+  void ctx;
+  return {
+    writes: [{ register: planRegisterPath('lifecycle'), value: lifecycle }],
+    result: { deleted, deleted_at: lifecycle.deletedAt },
+  };
+}
+
+function buildMemberAdd(ctx: BoundCommandContext, payload: z.infer<typeof memberAddPayloadSchema>) {
+  let maxSeq = -1;
+  for (const [path, register] of Object.entries(ctx.projection.registers)) {
+    if (!/^member\/.+\/profile$/.test(path) || register.status !== 'resolved') continue;
+    const profile = register.value as MemberProfileValue | undefined;
+    if (profile && typeof profile.seq === 'number' && profile.seq > maxSeq) maxSeq = profile.seq;
+  }
+  const seq = payload.seq ?? maxSeq + 1;
+  const memberId = newId('mem');
+  return {
+    writes: [
+      {
+        register: memberRegisterPath(memberId, 'profile'),
+        value: { displayName: payload.display_name, seq },
+      },
+      { register: memberRegisterPath(memberId, 'role'), value: payload.role },
+      { register: memberRegisterPath(memberId, 'lifecycle'), value: { status: 'active' } },
+    ],
+    result: { member_id: memberId, member: { member_id: memberId, display_name: payload.display_name, role: payload.role, seq } },
+    auditAfter: { member_id: memberId },
+  };
+}
+
+function requireMutableMember(projection: PlanProjection, memberId: string): void {
+  const profile = getProjectedRegister(projection, memberRegisterPath(memberId, 'profile'));
+  const role = getProjectedRegister(projection, memberRegisterPath(memberId, 'role'));
+  if (profile.status === 'absent' && role.status === 'absent') {
+    throw new AppError(404, 'NOT_FOUND', { reason: 'member_not_found', member_id: memberId }, '成员不存在');
+  }
+  if (role.status === 'resolved' && role.value === 'owner') {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'owner_member_protected', member_id: memberId },
+      '绑定账号的 owner 成员不能通过匿名成员命令修改',
+    );
+  }
+}
+
+function buildMemberUpdate(ctx: BoundCommandContext, payload: z.infer<typeof memberUpdatePayloadSchema>) {
+  requireMutableMember(ctx.projection, payload.member_id);
+  if (payload.display_name === undefined && payload.seq === undefined && payload.role === undefined) {
+    throw AppError.validation({ fields: { _root: '至少提供一个要更新的字段' } }, '命令参数校验失败');
+  }
+  const writes: { register: string; value: unknown }[] = [];
+  if (payload.display_name !== undefined || payload.seq !== undefined) {
+    const current = getProjectedRegister(
+      ctx.projection,
+      memberRegisterPath(payload.member_id, 'profile'),
+    );
+    if (current.status !== 'resolved') {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        { reason: 'member_profile_unresolved', member_id: payload.member_id, status: current.status },
+        '成员资料存在冲突，请先解决冲突',
+      );
+    }
+    const currentProfile = current.value as MemberProfileValue;
+    writes.push({
+      register: memberRegisterPath(payload.member_id, 'profile'),
+      value: {
+        displayName: payload.display_name ?? currentProfile.displayName,
+        seq: payload.seq ?? currentProfile.seq,
+      },
+    });
+  }
+  if (payload.role !== undefined) {
+    writes.push({ register: memberRegisterPath(payload.member_id, 'role'), value: payload.role });
+  }
+  return {
+    writes,
+    result: { member_id: payload.member_id, updated_registers: writes.map((write) => write.register) },
+    auditAfter: { member_id: payload.member_id },
+  };
+}
+
+function buildMemberRemove(ctx: BoundCommandContext, payload: z.infer<typeof memberRemovePayloadSchema>) {
+  requireMutableMember(ctx.projection, payload.member_id);
+  return {
+    writes: [
+      {
+        register: memberRegisterPath(payload.member_id, 'lifecycle'),
+        value: { status: 'left' },
+      },
+    ],
+    result: { member_id: payload.member_id, status: 'left' },
+    auditAfter: { member_id: payload.member_id },
+  };
+}
+
+function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof versionCreatePayloadSchema>) {
+  assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'version.create');
+  if (payload.base_version_id) {
+    const base = versionContent(ctx.projection, payload.base_version_id);
+    if (!base || versionDeleted(ctx.projection, payload.base_version_id)) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        { reason: 'base_version_missing', base_version_id: payload.base_version_id },
+        '基准行程版本不存在',
+      );
+    }
+  }
+  const prepared = prepareTripPayload(payload.payload);
+  if (prepared.unknownFields.length > 0) {
+    throw AppError.validation(
+      { unknown_fields: prepared.unknownFields },
+      `导入载荷包含未知字段：${prepared.unknownFields.join(', ')}`,
+    );
+  }
+  const tripData = prepared.payload;
+  runCore(() => validateTripShape(tripData));
+  const fingerprint = fingerprintTripData(tripData);
+  const reportInput =
+    typeof payload.import_report === 'object' && payload.import_report !== null && !Array.isArray(payload.import_report)
+      ? (payload.import_report as Record<string, unknown>)
+      : {};
+  const issues = [
+    ...(Array.isArray(reportInput['issues']) ? (reportInput['issues'] as unknown[]) : []),
+    ...(prepared.ledgerFields.length > 0
+      ? [{ code: 'UNKNOWN_FIELD_IGNORED', fields: prepared.ledgerFields }]
+      : []),
+  ];
+  const importReport: Record<string, unknown> = { ...reportInput, issues };
+  const versionId = newId('itin');
+  const dataRecord = tripData as unknown as Record<string, unknown>;
+  const rawDays = dataRecord['days'];
+  const dayCount = Array.isArray(rawDays) ? rawDays.length : prepared.phases.length;
+  const title =
+    typeof dataRecord['title'] === 'string' && dataRecord['title'].trim().length > 0
+      ? dataRecord['title'].trim()
+      : '未命名行程';
+  const phases = prepared.phases as unknown as Record<string, unknown>[];
+  const content: ItineraryVersionContentValue = {
+    title,
+    dayCount,
+    data: tripData as unknown as ItineraryVersionContentValue['data'],
+    phases: phases as unknown as ItineraryVersionContentValue['phases'],
+    fingerprint,
+    contractVersion:
+      typeof dataRecord['contract_version'] === 'string' && dataRecord['contract_version'].trim().length > 0
+        ? dataRecord['contract_version']
+        : CONTRACT_VERSION,
+    rendererVersion:
+      typeof dataRecord['renderer_version'] === 'string' && dataRecord['renderer_version'].trim().length > 0
+        ? dataRecord['renderer_version']
+        : RENDERER_VERSION,
+    source: payload.source ?? 'import',
+    importLevel: payload.import_level ?? 'L0',
+    importReport: importReport as unknown as ItineraryVersionContentValue['importReport'],
+    note: payload.note?.trim() ? payload.note.trim() : null,
+    createdByMemberId: ctx.actorMemberId,
+  };
+  return {
+    writes: [
+      { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
+      {
+        register: itineraryVersionRegisterPath(versionId, 'lifecycle'),
+        value: { deleted: false, deletedAt: null },
+      },
+      { register: planRegisterPath('activeVersionId'), value: versionId },
+    ],
+    result: { version_id: versionId, active_version_id: versionId },
+    auditAfter: { version_id: versionId },
+  };
+}
+
+function buildVersionSetPhases(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof versionSetPhasesPayloadSchema>,
+) {
+  assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'version.set_phases');
+  const activeId = ctx.projection.activeVersionId;
+  if (!activeId) {
+    throw new AppError(404, 'NOT_FOUND', { reason: 'no_active_version' }, '当前计划没有生效的行程版本，无法设置阶段');
+  }
+  if (payload.base_version_id && payload.base_version_id !== activeId) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'base_version_mismatch', base_version_id: payload.base_version_id, current_active_version_id: activeId },
+      '基准行程版本已变化，请刷新后重试',
+    );
+  }
+  const active = versionContent(ctx.projection, activeId);
+  if (!active || versionDeleted(ctx.projection, activeId)) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'active_version_content_missing', active_version_id: activeId },
+      '当前生效行程版本内容缺失',
+    );
+  }
+  const versionId = newId('itin');
+  const phases = payload.phases as unknown as ItineraryVersionContentValue['phases'];
+  const content: ItineraryVersionContentValue = {
+    ...active,
+    phases,
+    note: `阶段更新（派生自 ${activeId}）`,
+    createdByMemberId: ctx.actorMemberId,
+  };
+  return {
+    writes: [
+      { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
+      {
+        register: itineraryVersionRegisterPath(versionId, 'lifecycle'),
+        value: { deleted: false, deletedAt: null },
+      },
+      { register: planRegisterPath('activeVersionId'), value: versionId },
+    ],
+    result: { version_id: versionId, active_version_id: versionId, phases: payload.phases },
+    auditAfter: { version_id: versionId, derived_from: activeId },
+  };
+}
+
+function buildVersionActivate(ctx: BoundCommandContext, payload: z.infer<typeof versionRefPayloadSchema>) {
+  assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'version.activate');
+  const content = versionContent(ctx.projection, payload.version_id);
+  if (!content) {
+    throw new AppError(404, 'NOT_FOUND', { reason: 'version_not_found', version_id: payload.version_id }, '行程版本不存在');
+  }
+  if (versionDeleted(ctx.projection, payload.version_id)) {
+    throw new AppError(409, 'CONFLICT', { reason: 'version_deleted', version_id: payload.version_id }, '已删除的行程版本不能设为生效');
+  }
+  return {
+    writes: [{ register: planRegisterPath('activeVersionId'), value: payload.version_id }],
+    result: { version_id: payload.version_id, active_version_id: payload.version_id },
+    auditAfter: { version_id: payload.version_id },
+  };
+}
+
+async function buildVersionDelete(ctx: BoundCommandContext, payload: z.infer<typeof versionRefPayloadSchema>) {
+  assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'version.delete');
+  const content = versionContent(ctx.projection, payload.version_id);
+  if (!content) {
+    throw new AppError(404, 'NOT_FOUND', { reason: 'version_not_found', version_id: payload.version_id }, '行程版本不存在');
+  }
+  const writes: { register: string; value: unknown }[] = [
+    {
+      register: itineraryVersionRegisterPath(payload.version_id, 'lifecycle'),
+      value: { deleted: true, deletedAt: ctx.now },
+    },
+  ];
+  let nextActive: string | null = ctx.projection.activeVersionId ?? null;
+  if (nextActive === payload.version_id) {
+    const remaining = await ctx.tx.query<{ id: string }>(
+      'SELECT id FROM itinerary_versions WHERE plan_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY version_no DESC, id ASC LIMIT 1',
+      [ctx.planId, payload.version_id],
+    );
+    nextActive = remaining.rows[0]?.id ?? null;
+    writes.push({ register: planRegisterPath('activeVersionId'), value: nextActive });
+  }
+  return {
+    writes,
+    result: { version_id: payload.version_id, active_version_id: nextActive },
+    auditAfter: { version_id: payload.version_id, active_version_id: nextActive },
+  };
+}
+
+function buildExpenseUpdate(ctx: BoundCommandContext, payload: z.infer<typeof expenseUpdatePayloadSchema>) {
+  const existing = expenseRevision(ctx.projection, payload.expense_id);
+  if (!existing) {
+    const anyRegister = getProjectedRegister(
+      ctx.projection,
+      expenseRegisterPath(payload.expense_id, 'revision'),
+    );
+    if (anyRegister.status === 'conflict') {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        { reason: 'expense_revision_conflict', expense_id: payload.expense_id, register: expenseRegisterPath(payload.expense_id, 'revision') },
+        '账单存在冲突，请先解决冲突',
+      );
+    }
+    throw new AppError(404, 'NOT_FOUND', { reason: 'expense_not_found', expense_id: payload.expense_id }, '账单不存在');
+  }
+  if (expenseDeleted(ctx.projection, payload.expense_id)) {
+    throw new AppError(409, 'CONFLICT', { reason: 'expense_deleted', expense_id: payload.expense_id }, '账单已删除，不能更新');
+  }
+  const revision = buildExpenseRevision(ctx, existing, payload);
+  return {
+    writes: [{ register: expenseRegisterPath(payload.expense_id, 'revision'), value: revision }],
+    result: { expense_id: payload.expense_id, expense: revision },
+    auditAfter: { expense_id: payload.expense_id },
+  };
+}
+
+function buildExpenseLifecycle(ctx: BoundCommandContext, expenseId: string, deleted: boolean) {
+  const existing = expenseRevision(ctx.projection, expenseId);
+  if (!existing) {
+    const anyRegister = getProjectedRegister(ctx.projection, expenseRegisterPath(expenseId, 'revision'));
+    if (anyRegister.status === 'conflict') {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        { reason: 'expense_revision_conflict', expense_id: expenseId },
+        '账单存在冲突，请先解决冲突',
+      );
+    }
+    throw new AppError(404, 'NOT_FOUND', { reason: 'expense_not_found', expense_id: expenseId }, '账单不存在');
+  }
+  return {
+    writes: [
+      {
+        register: expenseRegisterPath(expenseId, 'lifecycle'),
+        value: { deleted, deletedAt: deleted ? ctx.now : null },
+      },
+    ],
+    result: { expense_id: expenseId, deleted, deleted_at: deleted ? ctx.now : null },
+    auditAfter: { expense_id: expenseId },
+  };
+}
+
+function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draftAdoptPayloadSchema>) {
+  const draftId = payload.draft_id;
+  return (async () => {
+    const result = await ctx.tx.query<Record<string, unknown>>(
+      `SELECT id, plan_id, base_version_no, base_version_id, payload, issues, source_channel, status, expires_at, adopted_version_id
+       FROM drafts WHERE id = ? AND plan_id = ?`,
+      [draftId, ctx.planId],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      throw AppError.notFound('草稿不存在');
+    }
+    const status = typeof row['status'] === 'string' ? row['status'] : '';
+    const adoptedVersionId =
+      typeof row['adopted_version_id'] === 'string' && row['adopted_version_id'].length > 0
+        ? row['adopted_version_id']
+        : null;
+    if (status === 'adopted') {
+      if (!adoptedVersionId) {
+        throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态异常，无法重放采纳');
+      }
+      return {
+        writes: [],
+        replay: true,
+        result: {
+          draft_id: draftId,
+          version_id: adoptedVersionId,
+          active_version_id: adoptedVersionId,
+          status: 'adopted',
+          idempotent: true,
+        },
+      };
+    }
+    if (status === 'rejected') {
+      throw AppError.conflict({ reason: 'draft_rejected', draft_id: draftId }, '草稿已被打回，不能采纳');
+    }
+    if (status === 'discarded') {
+      throw AppError.conflict({ reason: 'draft_discarded', draft_id: draftId }, '草稿已放弃，不能采纳');
+    }
+    if (status !== 'pending') {
+      throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
+    }
+    const expiresAt = typeof row['expires_at'] === 'string' ? row['expires_at'] : '';
+    if (isDraftExpired(status, expiresAt, ctx.now)) {
+      throw AppError.gone('DRAFT_EXPIRED', { reason: 'draft_expired', draft_id: draftId }, '草稿已过期');
+    }
+    let issues: unknown[] = [];
+    if (typeof row['issues'] === 'string' && row['issues'].trim().length > 0) {
+      try {
+        const parsedIssues = JSON.parse(row['issues']) as unknown;
+        if (Array.isArray(parsedIssues)) issues = parsedIssues;
+      } catch {
+        issues = [];
+      }
+    }
+    const channel = typeof row['source_channel'] === 'string' ? row['source_channel'] : '';
+    const isInboxChannel = channel.startsWith('inbox_');
+    if (
+      isInboxChannel &&
+      issues.some(
+        (issue) =>
+          issue !== null &&
+          typeof issue === 'object' &&
+          (issue as Record<string, unknown>)['code'] === IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
+      )
+    ) {
+      throw AppError.conflict({ reason: 'draft_not_adoptable', draft_id: draftId }, '该草稿内容不完整，只能查看不能采纳');
+    }
+    if (typeof row['payload'] !== 'string') {
+      throw AppError.validation({ payload: '草稿载荷格式不正确' });
+    }
+    let draftPayload: Record<string, unknown>;
+    try {
+      const parsedPayload = JSON.parse(row['payload']) as unknown;
+      if (!parsedPayload || typeof parsedPayload !== 'object' || Array.isArray(parsedPayload)) {
+        throw new Error('not an object');
+      }
+      draftPayload = parsedPayload as Record<string, unknown>;
+    } catch {
+      throw AppError.validation({ payload: '草稿载荷格式不正确' });
+    }
+    if (isInboxChannel && Array.isArray(draftPayload['days']) && draftPayload['days'].length === 0) {
+      throw AppError.conflict({ reason: 'draft_empty_itinerary', draft_id: draftId }, '草稿行程为空，不能采纳');
+    }
+    assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'draft.adopt');
+
+    const prepared = prepareTripPayload(draftPayload);
+    if (prepared.unknownFields.length > 0) {
+      throw AppError.validation(
+        { unknown_fields: prepared.unknownFields },
+        `草稿载荷包含未知字段：${prepared.unknownFields.join(', ')}`,
+      );
+    }
+    const tripData = prepared.payload;
+    runCore(() => validateTripShape(tripData));
+    const fingerprint = fingerprintTripData(tripData);
+    const dataRecord = tripData as unknown as Record<string, unknown>;
+    const rawDays = dataRecord['days'];
+    const dayCount = Array.isArray(rawDays) ? rawDays.length : prepared.phases.length;
+    const title =
+      typeof dataRecord['title'] === 'string' && dataRecord['title'].trim().length > 0
+        ? dataRecord['title'].trim()
+        : '未命名行程';
+    const baseVersionNo = Number(row['base_version_no'] ?? 0);
+    const versionId = `itin_${sha256(`tripatlas.sync.draft-version.v1\n${ctx.planId}\n${draftId}`).slice(0, 32)}`;
+    const content: ItineraryVersionContentValue = {
+      title,
+      dayCount,
+      data: tripData as unknown as ItineraryVersionContentValue['data'],
+      phases: prepared.phases as unknown as ItineraryVersionContentValue['phases'],
+      fingerprint,
+      contractVersion:
+        typeof dataRecord['contract_version'] === 'string' && dataRecord['contract_version'].trim().length > 0
+          ? dataRecord['contract_version']
+          : CONTRACT_VERSION,
+      rendererVersion:
+        typeof dataRecord['renderer_version'] === 'string' && dataRecord['renderer_version'].trim().length > 0
+          ? dataRecord['renderer_version']
+          : RENDERER_VERSION,
+      source: 'ai',
+      importLevel: 'L0',
+      importReport: { issues } as unknown as ItineraryVersionContentValue['importReport'],
+      note: baseVersionNo === 0 ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
+      createdByMemberId: ctx.actorMemberId,
+    };
+    const updated = await ctx.tx.exec(
+      "UPDATE drafts SET status = 'adopted', adopted_version_id = ? WHERE id = ? AND plan_id = ? AND status = 'pending'",
+      [versionId, draftId, ctx.planId],
+    );
+    if (updated !== 1) {
+      throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
+    }
+    return {
+      writes: [
+        { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
+        {
+          register: itineraryVersionRegisterPath(versionId, 'lifecycle'),
+          value: { deleted: false, deletedAt: null },
+        },
+        { register: planRegisterPath('activeVersionId'), value: versionId },
+      ],
+      result: {
+        draft_id: draftId,
+        version_id: versionId,
+        active_version_id: versionId,
+        status: 'adopted',
+        idempotent: false,
+      },
+      auditBefore: {
+        draft_id: draftId,
+        status,
+        base_version_no: baseVersionNo,
+        source_channel: channel,
+      },
+      auditAfter: { draft_id: draftId, version_id: versionId },
+    };
+  })();
+}
+
+function buildConflictResolve(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof conflictResolvePayloadSchema>,
+) {
+  if ((payload.chosen_candidate_id === undefined) === (payload.chosen_value === undefined)) {
+    throw AppError.validation(
+      { fields: { chosen: '必须且只能提供 chosen_candidate_id 或 chosen_value 之一' } },
+      '命令参数校验失败',
+    );
+  }
+  const conflict = listConflicts(ctx.state).find(
+    (item) => item.planId === ctx.planId && item.conflictId === payload.conflict_id,
+  );
+  if (!conflict) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'conflict_not_found', conflict_id: payload.conflict_id },
+      '冲突不存在或已解决，请刷新后重试',
+    );
+  }
+  const resolvedCandidateIds = conflict.candidates.map((candidate) => candidate.opId);
+  let chosen: { candidateId: string } | { value: unknown };
+  let value: unknown;
+  if (payload.chosen_candidate_id !== undefined) {
+    const candidate = conflict.candidates.find((item) => item.opId === payload.chosen_candidate_id);
+    if (!candidate) {
+      throw AppError.validation(
+        { fields: { chosen_candidate_id: '候选不在当前冲突候选中' } },
+        '命令参数校验失败',
+      );
+    }
+    chosen = { candidateId: candidate.opId };
+    value = candidate.value;
+  } else {
+    chosen = { value: payload.chosen_value };
+    value = payload.chosen_value;
+  }
+  return {
+    writes: [{ register: conflict.register, value }],
+    resolution: {
+      register: conflict.register,
+      resolvedCandidateIds,
+      chosen,
+    },
+    result: { conflict_id: conflict.conflictId, register: conflict.register, resolved: true },
+    auditAfter: { conflict_id: conflict.conflictId, register: conflict.register },
+  };
+}
+
+/** 供测试/后续同步协议复用的附件寄存器写入辅助。 */
+export function attachmentMetaRegister(attachmentId: string): string {
+  return attachmentRegisterPath(attachmentId, 'meta');
+}
+
+export type { CommandName };
+export type SyncCommandContext = BoundCommandContext;
+export type SyncCommandPhase = Phase;
+export type SyncCommandTripData = TripData;

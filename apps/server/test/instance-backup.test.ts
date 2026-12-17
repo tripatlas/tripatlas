@@ -252,19 +252,12 @@ async function setupRecoverableInstance(root: string): Promise<{
        VALUES (?, ?, ?, ?, ?, ?)`,
       ['tok1', 'u1', 'mcp-hash-1', 'cipher', 'abcd', now],
     );
-    // 模拟第 6 节设备凭证迁移落地后的表：恢复流程应撤销其中全部未撤销凭证。
+    // 设备凭证表由 007 迁移创建：恢复流程应撤销其中全部未撤销凭证。
     await db.exec(
-      `CREATE TABLE device_credentials (
-         id TEXT PRIMARY KEY,
-         user_id TEXT NOT NULL,
-         token_hash TEXT NOT NULL,
-         created_at TEXT NOT NULL,
-         revoked_at TEXT
-       )`,
-    );
-    await db.exec(
-      'INSERT INTO device_credentials (id, user_id, token_hash, created_at, revoked_at) VALUES (?, ?, ?, ?, NULL)',
-      ['dc1', 'u1', 'device-hash-1', now],
+      `INSERT INTO device_credentials
+         (id, user_id, label, token_hash, token_hint, created_at, last_used_at, revoked_at, revoked_reason, rotated_from_id)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL)`,
+      ['dc1', 'u1', '测试设备', 'device-hash-1', 'ttd_…0000', now],
     );
 
     mkdirSync(join(dataDir, 'uploads', 'nested'), { recursive: true });

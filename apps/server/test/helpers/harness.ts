@@ -89,6 +89,7 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     shareRateMax: 30,
     sharePasswordLockMs: 30 * 60 * 1000,
     sharePasswordMaxErrors: 3,
+    syncMaxDevicesPerAccount: 10,
   };
 }
 

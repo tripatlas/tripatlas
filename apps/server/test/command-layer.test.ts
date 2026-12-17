@@ -1,0 +1,833 @@
+/**
+ * 绑定计划命令层：基线校验、命令事务、幂等回执、冲突解决与旧表投影。
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  applyOp,
+  authorOp,
+  createMergeState,
+  listConflicts,
+  planRegisterPath,
+  projectPlan,
+  SYNC_MERGE_RULES_VERSION,
+  SYNC_PROTOCOL_VERSION,
+  type MergeState,
+  type SyncOp,
+} from '@tripatlas/sync';
+
+import { newId, nowIso } from '../src/lib/ids.js';
+import { SyncLibraryRepository } from '../src/modules/syncLibrary/repository.js';
+import { materializeServerPlanProjection } from '../src/modules/syncLibrary/projectionMaterializer.js';
+import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+
+function buildPayload(title: string): Record<string, unknown> {
+  return {
+    contract_version: '2.0',
+    renderer_version: '1.5',
+    title,
+    subtitle: '',
+    meta: {
+      travelers: 2,
+      origin: '杭州',
+      destinations: ['云岭'],
+      date_from: '2031-05-01',
+      date_to: '2031-05-02',
+      days: 2,
+      nights: 1,
+    },
+    overview: { kpis: [], route: [], decisions: [] },
+    stays: [],
+    reminders: [],
+    days: [],
+    places: [],
+    place_infos: {},
+    ratings: {},
+    meals: {},
+    segments: {},
+    transit_details: {},
+    budget_items: [],
+  };
+}
+
+async function seedBoundPlan(
+  harness: Harness,
+  userId: string,
+  planId: string,
+  ownerMemberId: string,
+): Promise<{ libraryId: string; baselineOps: number; lastSeq: number }> {
+  const now = nowIso();
+  const registers: Record<string, unknown> = {
+    [planRegisterPath('title')]: '命令层测试计划',
+    [planRegisterPath('origin')]: '昆明',
+    [planRegisterPath('destinations')]: ['大理'],
+    [planRegisterPath('dates')]: { from: null, to: null },
+    [planRegisterPath('travelers')]: 2,
+    [planRegisterPath('budget')]: { minYuan: null, maxYuan: null },
+    [planRegisterPath('preferences')]: {},
+    [planRegisterPath('accommodationStandard')]: null,
+    [planRegisterPath('memberRoles')]: [],
+    [planRegisterPath('notes')]: null,
+    [planRegisterPath('lifecycle')]: { deleted: false, deletedAt: null },
+    [planRegisterPath('activeVersionId')]: null,
+    [`member/${ownerMemberId}/profile`]: { displayName: '命令测试', seq: 0 },
+    [`member/${ownerMemberId}/role`]: 'owner',
+    [`member/${ownerMemberId}/lifecycle`]: { status: 'active' },
+  };
+  let libraryId = '';
+  let baselineOps = 0;
+  let lastSeq = 0;
+  await harness.db.transaction(async (tx) => {
+    const repo = new SyncLibraryRepository(tx);
+    const library = await repo.ensureLibrary(userId, () => newId('lib'), now);
+    libraryId = library.id;
+    const existingState = await repo.findState(library.id);
+    let state: MergeState = existingState
+      ? (JSON.parse(String(existingState.state_json)) as MergeState)
+      : createMergeState({
+          libraryId: library.id,
+          protocolVersion: SYNC_PROTOCOL_VERSION,
+          mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        });
+    const replicaId = `seed:${planId}`;
+    const paths = Object.keys(registers).sort();
+    let replicaSeq = 0;
+    for (const path of paths) {
+      replicaSeq += 1;
+      const op = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: library.id,
+        planId,
+        replicaId,
+        replicaSeq,
+        actorMemberId: ownerMemberId,
+        writes: [{ register: path, value: registers[path] }],
+        knowledge: state.knowledge,
+        maxLamport: state.maxLamport,
+      });
+      const applied = applyOp(state, op);
+      if (applied.status !== 'applied') {
+        throw new Error(`seed apply failed: ${applied.status} ${applied.code ?? ''}`);
+      }
+      const { librarySeq } = await repo.allocateLibrarySeq(library.id, now);
+      await repo.insertOp({
+        libraryId: library.id,
+        librarySeq,
+        opId: op.opId,
+        planId,
+        replicaId: op.replicaId,
+        replicaSeq: op.replicaSeq,
+        lamport: op.lamport,
+        actorMemberId: op.actorMemberId,
+        actorUserId: userId,
+        deviceId: null,
+        opType: 'baseline',
+        payloadHash: op.payloadHash,
+        payloadJson: JSON.stringify(op),
+        createdAt: now,
+      });
+      lastSeq = librarySeq;
+    }
+    baselineOps = paths.length;
+    const bindingSessionId = `bind_${planId}`;
+    await tx.exec(
+      `INSERT INTO plan_library_bindings
+         (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
+          backfill_status, backfilled_at, bound_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, 'complete', ?, ?, ?, ?)`,
+      [planId, library.id, userId, bindingSessionId, lastSeq, now, now, now, now],
+    );
+    await repo.upsertState({
+      libraryId: library.id,
+      epoch: library.epoch,
+      librarySeq: lastSeq,
+      stateJson: JSON.stringify(state),
+      now,
+    });
+    const projection = projectPlan(state, planId);
+    await repo.replaceConflicts(
+      library.id,
+      planId,
+      listConflicts(state)
+        .filter((conflict) => conflict.planId === planId)
+        .map((conflict) => ({
+          conflictId: conflict.conflictId,
+          register: conflict.register,
+          candidates: conflict.candidates,
+        })),
+      now,
+    );
+    await materializeServerPlanProjection(tx, projection, {
+      now,
+      accountLinks: { [ownerMemberId]: userId },
+      fallbackOwnerUserId: userId,
+    });
+  });
+  return { libraryId, baselineOps, lastSeq };
+}
+
+async function getPlanRevision(harness: Harness, token: string, planId: string): Promise<number> {
+  const response = await harness
+    .request()
+    .get(`/api/plans/${planId}`)
+    .set('Authorization', `Bearer ${token}`);
+  expect(response.status).toBe(200);
+  return Number(response.body['revision']);
+}
+
+describe('绑定计划命令层（TODO 6.4-6.5）', () => {
+  let harness: Harness;
+  let ownerToken: string;
+  let ownerUserId: string;
+
+  beforeAll(async () => {
+    harness = await createHarness();
+    const owner = await registerUser(harness, 'commands@example.com', 'password-123', '命令层用户');
+    ownerToken = owner.token;
+    ownerUserId = owner.userId;
+  });
+
+  afterAll(async () => {
+    await harness?.cleanup();
+  });
+
+  it('缺少或过期基线被拒绝，命令单事务写入并投影旧表，幂等回执不重复落操作', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '基线校验计划');
+    const seeded = await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    const revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const missing = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ command: 'plan.update', payload: { origin: '丽江' } });
+    expect(missing.status).toBe(400);
+    expect(missing.body['error']['code']).toBe('BASELINE_REQUIRED');
+    expect(missing.body['error']['details']['current_revision']).toBe(revision);
+
+    const stale = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ command: 'plan.update', payload: { origin: '丽江' }, base_revision_id: '1' });
+    expect(stale.status).toBe(409);
+    expect(stale.body['error']['code']).toBe('CONFLICT');
+    expect(stale.body['error']['details']['reason']).toBe('baseline_stale');
+    expect(stale.body['error']['details']['current_revision']).toBe(revision);
+
+    const update = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', 'cmd-update-1')
+      .send({
+        command: 'plan.update',
+        base_revision_id: String(revision),
+        payload: {
+          title: '更新后的标题',
+          origin: '丽江',
+          destinations: ['玉龙雪山', '泸沽湖'],
+          notes: '新的备注内容',
+          accommodation_standard: '舒适型',
+        },
+      });
+    expect(update.status).toBe(200);
+    expect(String(update.body['plan_id'])).toBe(planId);
+    expect(String(update.body['library_id'])).toBe(seeded.libraryId);
+    expect(Number(update.body['library_seq'])).toBe(seeded.lastSeq + 1);
+    expect(update.body['updated_registers']).toContain('plan/title');
+    const opId = String(update.body['op_id']);
+    expect(opId.length).toBeGreaterThan(0);
+
+    const plan = await harness
+      .request()
+      .get(`/api/plans/${planId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(plan.status).toBe(200);
+    expect(plan.body['name']).toBe('更新后的标题');
+    expect(plan.body['origin']).toBe('丽江');
+    expect(plan.body['notes']).toBe('新的备注内容');
+    expect(plan.body['revision']).not.toBe(revision);
+
+    // 相同幂等键重放：即便基线已过期也直接返回原回执，不新增操作日志。
+    const replay = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', 'cmd-update-1')
+      .send({
+        command: 'plan.update',
+        base_revision_id: String(revision),
+        payload: { origin: '另一值' },
+      });
+    expect(replay.status).toBe(200);
+    expect(replay.body['op_id']).toBe(opId);
+    expect(replay.body['library_seq']).toBe(update.body['library_seq']);
+
+    const ops = await harness.db.query<{ count: number | string }>(
+      'SELECT COUNT(*) AS count FROM sync_ops WHERE plan_id = ?',
+      [planId],
+    );
+    expect(Number(ops.rows[0]?.count)).toBe(seeded.baselineOps + 1);
+
+    // 同一幂等键用于不同命令：拒绝。
+    const conflict = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', 'cmd-update-1')
+      .send({ command: 'plan.delete', base_revision_id: String(plan.body['revision']) });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body['error']['details']['reason']).toBe('idempotency_key_conflict');
+
+    const audit = await harness.db.query<{ action: string; after_snapshot: string; target_id: string }>(
+      "SELECT action, after_snapshot, target_id FROM audit_log WHERE action = 'plan.command.apply' ORDER BY id DESC",
+    );
+    expect(audit.rows.length).toBeGreaterThan(0);
+    expect(audit.rows[0]?.target_id).toBe(planId);
+    const after = String(audit.rows[0]?.after_snapshot ?? '');
+    expect(after).toContain(opId);
+    expect(after).not.toContain('丽江');
+    expect(after).not.toContain('新的备注内容');
+    expect(after).not.toContain('玉龙雪山');
+  });
+
+  it('匿名成员与版本命令经过命令层并更新成员/版本/指针', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '成员版本计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    let revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const added = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'member.add',
+        base_revision_id: String(revision),
+        payload: { display_name: '同行者', role: 'participant' },
+      });
+    expect(added.status).toBe(200);
+    const memberId = String(added.body['member_id']);
+    expect(memberId.length).toBeGreaterThan(0);
+    revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const members = await harness
+      .request()
+      .get(`/api/plans/${planId}/members`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(members.status).toBe(200);
+    const list = members.body as Array<{ id: string; display_name?: string; role: string }>;
+    expect(list.some((member) => member.id === memberId && member.role === 'participant')).toBe(true);
+
+    const staleUpdate = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'member.update',
+        base_revision_id: String(added.body['library_seq']),
+        payload: { member_id: memberId, display_name: '改名同行者' },
+      });
+    expect(staleUpdate.status).toBe(409);
+    expect(staleUpdate.body['error']['details']['reason']).toBe('baseline_stale');
+
+    const updated = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'member.update',
+        base_revision_id: String(revision),
+        payload: { member_id: memberId, display_name: '改名同行者', seq: 5 },
+      });
+    expect(updated.status).toBe(200);
+    revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const created = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'version.create',
+        base_revision_id: String(revision),
+        payload: {
+          payload: buildPayload('第一版行程'),
+          expected_active_version_id: null,
+          base_version_id: null,
+          source: 'manual',
+          import_level: 'L0',
+        },
+      });
+    expect(created.status).toBe(200);
+    const version1 = String(created.body['version_id']);
+    expect(String(created.body['active_version_id'])).toBe(version1);
+    revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const activeMismatch = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'version.create',
+        base_revision_id: String(revision),
+        payload: {
+          payload: buildPayload('不应创建'),
+          expected_active_version_id: null,
+          import_level: 'L0',
+        },
+      });
+    expect(activeMismatch.status).toBe(409);
+    expect(activeMismatch.body['error']['details']['reason']).toBe('active_version_mismatch');
+
+    const phases = [
+      { id: 'ph-1', name: '大理阶段', city: '大理', start_day_no: 1, end_day_no: 2, source: 'manual' },
+    ];
+    const withPhases = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'version.set_phases',
+        base_revision_id: String(revision),
+        payload: { phases, base_version_id: version1, expected_active_version_id: version1 },
+      });
+    expect(withPhases.status).toBe(200);
+    const version2 = String(withPhases.body['version_id']);
+    expect(version2).not.toBe(version1);
+    expect(String(withPhases.body['active_version_id'])).toBe(version2);
+    revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const v1Detail = await harness
+      .request()
+      .get(`/api/plans/${planId}/itinerary/versions/${version1}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(v1Detail.status).toBe(200);
+
+    const activated = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'version.activate',
+        base_revision_id: String(revision),
+        payload: { version_id: version1, expected_active_version_id: version2 },
+      });
+    expect(activated.status).toBe(200);
+    expect(String(activated.body['active_version_id'])).toBe(version1);
+    revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const deleted = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'version.delete',
+        base_revision_id: String(revision),
+        payload: { version_id: version1 },
+      });
+    expect(deleted.status).toBe(200);
+    // 删除当前生效版本后回退到剩余最新版本（version_no 更大的派生版本）。
+    expect(String(deleted.body['active_version_id'])).toBe(version2);
+    revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const removed = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'member.remove',
+        base_revision_id: String(revision),
+        payload: { member_id: memberId },
+      });
+    expect(removed.status).toBe(200);
+    const left = await harness.db.query<{ status: string }>(
+      'SELECT status FROM plan_members WHERE plan_id = ? AND member_id = ?',
+      [planId, memberId],
+    );
+    expect(left.rows[0]?.status).toBe('left');
+
+    const ownerRemoval = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'member.remove',
+        base_revision_id: String(await getPlanRevision(harness, ownerToken, planId)),
+        payload: { member_id: ownerMemberId },
+      });
+    expect(ownerRemoval.status).toBe(409);
+  });
+
+  it('费用命令写入修订寄存器并投影到旧 expenses 表，支持幂等重试', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '费用命令计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    let revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const createBody = {
+      command: 'expense.create',
+      base_revision_id: String(revision),
+      payload: {
+        occurred_on: '2031-05-01',
+        category: '餐饮',
+        payment_method: '现金',
+        payer_id: ownerMemberId,
+        amount: 12000,
+        unit_basis: 'per_item',
+        split_mode: 'equal',
+        participants: [ownerMemberId],
+        note: '午餐',
+      },
+    };
+    const created = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', 'exp-create-1')
+      .send(createBody);
+    expect(created.status).toBe(200);
+    const expenseId = String(created.body['expense_id']);
+    const createOpId = String(created.body['op_id']);
+    const row = await harness.db.query<Record<string, unknown>>('SELECT * FROM expenses WHERE id = ?', [expenseId]);
+    expect(row.rows.length).toBe(1);
+    expect(Number(row.rows[0]?.['amount'])).toBe(12000);
+    expect(Number(row.rows[0]?.['amount_cny'])).toBe(12000);
+    expect(String(row.rows[0]?.['note'])).toBe('午餐');
+    expect(JSON.parse(String(row.rows[0]?.['shares_json']))).toEqual({ [ownerMemberId]: 12000 });
+
+    const replay = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Idempotency-Key', 'exp-create-1')
+      .send(createBody);
+    expect(replay.status).toBe(200);
+    expect(replay.body['expense_id']).toBe(expenseId);
+    expect(replay.body['op_id']).toBe(createOpId);
+
+    revision = await getPlanRevision(harness, ownerToken, planId);
+    const updated = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'expense.update',
+        base_revision_id: String(revision),
+        payload: { expense_id: expenseId, amount: 20000, note: '晚餐', split_mode: 'equal' },
+      });
+    expect(updated.status).toBe(200);
+    const updatedRow = await harness.db.query<Record<string, unknown>>('SELECT * FROM expenses WHERE id = ?', [
+      expenseId,
+    ]);
+    expect(Number(updatedRow.rows[0]?.['amount'])).toBe(20000);
+    expect(String(updatedRow.rows[0]?.['note'])).toBe('晚餐');
+    expect(JSON.parse(String(updatedRow.rows[0]?.['shares_json']))).toEqual({ [ownerMemberId]: 20000 });
+
+    revision = await getPlanRevision(harness, ownerToken, planId);
+    const deleted = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'expense.delete',
+        base_revision_id: String(revision),
+        payload: { expense_id: expenseId },
+      });
+    expect(deleted.status).toBe(200);
+    const deletedRow = await harness.db.query<{ deleted_at: string | null }>(
+      'SELECT deleted_at FROM expenses WHERE id = ?',
+      [expenseId],
+    );
+    expect(deletedRow.rows[0]?.deleted_at).not.toBeNull();
+    revision = await getPlanRevision(harness, ownerToken, planId);
+
+    const restored = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'expense.restore',
+        base_revision_id: String(revision),
+        payload: { expense_id: expenseId },
+      });
+    expect(restored.status).toBe(200);
+    const restoredRow = await harness.db.query<{ deleted_at: string | null }>(
+      'SELECT deleted_at FROM expenses WHERE id = ?',
+      [expenseId],
+    );
+    expect(restoredRow.rows[0]?.deleted_at).toBeNull();
+
+    const missingBaseline = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ command: 'expense.delete', payload: { expense_id: expenseId } });
+    expect(missingBaseline.status).toBe(400);
+    expect(missingBaseline.body['error']['code']).toBe('BASELINE_REQUIRED');
+  });
+
+  it('并发候选形成冲突，冲突列表与解决入口产出解决操作并清除冲突', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '冲突解决计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    const revision = await getPlanRevision(harness, ownerToken, planId);
+
+    // 服务端命令写入一个 origin 候选。
+    const first = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'plan.update',
+        base_revision_id: String(revision),
+        payload: { origin: '候选甲' },
+      });
+    expect(first.status).toBe(200);
+
+    // 注入远端副本的并发操作（不覆盖服务端先前的操作），形成冲突候选。
+    const now = nowIso();
+    let conflictId = '';
+    await harness.db.transaction(async (tx) => {
+      const repo = new SyncLibraryRepository(tx);
+      const binding = await repo.findBindingByPlan(planId);
+      if (!binding) throw new Error('missing binding');
+      const library = await repo.lockLibrary(binding.library_id);
+      if (!library) throw new Error('missing library');
+      const stateRow = await repo.findState(library.id);
+      const state = JSON.parse(String(stateRow?.state_json)) as MergeState;
+      const remoteOp: SyncOp = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: library.id,
+        planId,
+        replicaId: 'remote:device-a',
+        replicaSeq: 1,
+        actorMemberId: ownerMemberId,
+        writes: [{ register: planRegisterPath('origin'), value: '候选乙' }],
+        knowledge: { frontier: {}, sparse: [] },
+        maxLamport: state.maxLamport,
+      });
+      const applied = applyOp(state, remoteOp);
+      expect(applied.status).toBe('applied');
+      const { librarySeq, epoch } = await repo.allocateLibrarySeq(library.id, now);
+      await repo.insertOp({
+        libraryId: library.id,
+        librarySeq,
+        opId: remoteOp.opId,
+        planId,
+        replicaId: remoteOp.replicaId,
+        replicaSeq: remoteOp.replicaSeq,
+        lamport: remoteOp.lamport,
+        actorMemberId: remoteOp.actorMemberId,
+        actorUserId: ownerUserId,
+        deviceId: 'device-a',
+        opType: 'remote',
+        payloadHash: remoteOp.payloadHash,
+        payloadJson: JSON.stringify(remoteOp),
+        createdAt: now,
+      });
+      const conflicts = listConflicts(state).filter((conflict) => conflict.planId === planId);
+      expect(conflicts.length).toBe(1);
+      expect(conflicts[0]?.register).toBe(planRegisterPath('origin'));
+      conflictId = conflicts[0]!.conflictId;
+      await repo.replaceConflicts(
+        library.id,
+        planId,
+        conflicts.map((conflict) => ({
+          conflictId: conflict.conflictId,
+          register: conflict.register,
+          candidates: conflict.candidates,
+        })),
+        now,
+      );
+      await repo.upsertState({
+        libraryId: library.id,
+        epoch,
+        librarySeq,
+        stateJson: JSON.stringify(state),
+        now,
+      });
+      await materializeServerPlanProjection(tx, projectPlan(state, planId), {
+        now,
+        accountLinks: { [ownerMemberId]: ownerUserId },
+        fallbackOwnerUserId: ownerUserId,
+      });
+    });
+
+    // 非成员（跨账号）不可读取或操作绑定计划。
+    const outsider = await registerUser(harness, 'outsider@example.com', 'password-123', '外部用户');
+    const outsiderRead = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/conflicts`)
+      .set('Authorization', `Bearer ${outsider.token}`);
+    expect(outsiderRead.status).toBe(403);
+    const outsiderWrite = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${outsider.token}`)
+      .send({ command: 'plan.update', base_revision_id: '1', payload: { origin: '外部' } });
+    expect(outsiderWrite.status).toBe(403);
+
+    const listed = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/conflicts`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(listed.status).toBe(200);
+    const conflicts = listed.body['conflicts'] as Array<{
+      conflict_id: string;
+      register: string;
+      candidates: Array<{ opId: string; value: unknown }>;
+      resolution_endpoint: string;
+    }>;
+    expect(conflicts.length).toBe(1);
+    expect(conflicts[0]?.conflict_id).toBe(conflictId);
+    expect(conflicts[0]?.register).toBe('plan/origin');
+    expect(conflicts[0]?.candidates.length).toBe(2);
+    const chosen = conflicts[0]!.candidates.find((candidate) => candidate.value === '候选甲');
+    expect(chosen).toBeTruthy();
+    expect(conflicts[0]?.resolution_endpoint).toContain(conflictId);
+
+    const resolved = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands/conflicts/${conflictId}/resolve`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ chosen_candidate_id: chosen!.opId });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body['resolved']).toBe(true);
+    expect(String(resolved.body['op_id']).length).toBeGreaterThan(0);
+
+    const after = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/conflicts`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(after.status).toBe(200);
+    expect((after.body['conflicts'] as unknown[]).length).toBe(0);
+
+    const plan = await harness
+      .request()
+      .get(`/api/plans/${planId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(plan.status).toBe(200);
+    expect(plan.body['origin']).toBe('候选甲');
+
+    const audit = await harness.db.query<{ after_snapshot: string }>(
+      "SELECT after_snapshot FROM audit_log WHERE action = 'plan.command.apply' ORDER BY id DESC",
+    );
+    expect(audit.rows.length).toBeGreaterThan(0);
+    expect(String(audit.rows[0]?.after_snapshot ?? '')).not.toContain('候选甲');
+  });
+
+  it('已绑定计划的草稿采纳走命令层单事务幂等，重复采纳不重复落版本', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '草稿采纳计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const draftId = 'draft_cmd_adopt_1';
+    await harness.db.exec(
+      `INSERT INTO drafts (id, plan_id, base_version_no, base_version_id, payload, issues, source_channel, status, reply, created_by, created_at, expires_at, adopted_version_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        draftId,
+        planId,
+        0,
+        null,
+        JSON.stringify(buildPayload('草稿行程')),
+        JSON.stringify([]),
+        'manual',
+        'pending',
+        null,
+        ownerMemberId,
+        now,
+        expiresAt,
+        null,
+      ],
+    );
+
+    // 缺少基线仍被拒绝。
+    const missing = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ command: 'draft.adopt', payload: { draft_id: draftId } });
+    expect(missing.status).toBe(400);
+    expect(missing.body['error']['code']).toBe('BASELINE_REQUIRED');
+
+    // 旧采纳路由对已绑定计划关闭。
+    const legacy = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ client_mutation_id: 'legacy-adopt-1' });
+    expect(legacy.status).toBe(403);
+    expect(legacy.body['error']['code']).toBe('PLAN_BOUND_COMMAND_ONLY');
+
+    let revision = await getPlanRevision(harness, ownerToken, planId);
+    const first = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'draft.adopt',
+        payload: { draft_id: draftId },
+        base_revision_id: String(revision),
+        idempotency_key: 'adopt-draft-1',
+      });
+    expect(first.status).toBe(200);
+    const versionId = String(first.body['version_id']);
+    expect(versionId.startsWith('itin_')).toBe(true);
+    expect(first.body['idempotent']).toBe(false);
+    expect(first.body['active_version_id']).toBe(versionId);
+
+    const opsAfterFirst = await harness.db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM sync_ops WHERE plan_id = ?',
+      [planId],
+    );
+    const draftAfter = await harness.db.query<{ status: string; adopted_version_id: string | null }>(
+      'SELECT status, adopted_version_id FROM drafts WHERE id = ?',
+      [draftId],
+    );
+    expect(draftAfter.rows[0]?.status).toBe('adopted');
+    expect(draftAfter.rows[0]?.adopted_version_id).toBe(versionId);
+
+    // 相同幂等键 + 任意内容重试：直接返回既有回执（即使基线已过期）。
+    revision = await getPlanRevision(harness, ownerToken, planId);
+    const replay = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'draft.adopt',
+        payload: { draft_id: draftId },
+        base_revision_id: 'stale-revision',
+        idempotency_key: 'adopt-draft-1',
+      });
+    expect(replay.status).toBe(200);
+    expect(replay.body['version_id']).toBe(versionId);
+    expect(replay.body['op_id']).toBe(first.body['op_id']);
+
+    // 换新幂等键重试：命中草稿已采纳重放，不再产生新版本或新操作。
+    const replayFreshKey = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'draft.adopt',
+        payload: { draft_id: draftId },
+        base_revision_id: String(revision),
+      });
+    expect(replayFreshKey.status).toBe(200);
+    expect(replayFreshKey.body['version_id']).toBe(versionId);
+    expect(replayFreshKey.body['idempotent']).toBe(true);
+    expect(replayFreshKey.body['op_id']).toBeNull();
+
+    const opsAfterReplay = await harness.db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM sync_ops WHERE plan_id = ?',
+      [planId],
+    );
+    expect(opsAfterReplay.rows[0]?.count).toBe(opsAfterFirst.rows[0]?.count);
+    const versions = await harness.db.query<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM itinerary_versions WHERE plan_id = ? AND id = ?',
+      [planId, versionId],
+    );
+    expect(versions.rows[0]?.count).toBe(1);
+  });
+});

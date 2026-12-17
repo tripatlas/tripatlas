@@ -15,6 +15,7 @@ import { enforceSuperAdminPolicy } from '../../lib/superAdminGuard.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { SessionRepository, UserRepository } from '../auth/repository.js';
+import { revokeAllUserCredentials } from '../auth/revocation.js';
 import {
   AdminRepository,
   type AdminAuditQuery,
@@ -213,7 +214,7 @@ export async function banUser(
   if (!target) throw AppError.notFound('用户不存在');
 
   await deps.users.setBanned(userId, true, reason, bannedUntil);
-  await deps.db.exec('DELETE FROM sessions WHERE user_id = ?', [userId]);
+  await revokeAllUserCredentials(deps.db, userId, nowIso(), 'account_banned');
 
   await writeAudit(deps.db, {
     actorUserId: actor.userId,
@@ -288,6 +289,7 @@ export async function passwordReset(
     'INSERT INTO password_resets (id, user_id, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
     [newId('preset'), userId, sha256(token), expiresAt, actor.userId, nowIso()],
   );
+  await revokeAllUserCredentials(deps.db, userId, nowIso(), 'password_reset');
 
   // 审计只记「发了一个重置链接」，**不记任何口令 / 令牌内容**。
   await writeAudit(deps.db, {

@@ -24,6 +24,7 @@ await build({
     path.join(root, 'src/backup/cli.ts'),
     path.join(root, 'src/instance/recover-cli.ts'),
     path.join(root, 'src/blob/cli.ts'),
+    path.join(root, 'src/modules/syncLibrary/projection-cli.ts'),
   ],
   outdir: path.join(root, 'dist'),
   bundle: true,

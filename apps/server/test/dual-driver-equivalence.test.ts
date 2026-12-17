@@ -31,6 +31,22 @@ const TABLES = [
   'server_instance_meta',
   'schema_migrations',
   'schema_migration_state',
+  'plan_libraries',
+  'plan_library_bindings',
+  'plan_sync_eligibility',
+  'device_credentials',
+  'sync_ops',
+  'sync_op_receipts',
+  'sync_command_receipts',
+  'sync_library_states',
+  'sync_snapshots',
+  'sync_conflicts',
+  'sync_quota_usage',
+  'sync_quota_limits',
+  'plan_purge_tombstones',
+  'sync_blobs',
+  'sync_blob_refs',
+  'sync_binding_sessions',
 ];
 
 describe.skipIf(!PG_URL)('双驱动迁移等价（SQLite vs PostgreSQL）', () => {
