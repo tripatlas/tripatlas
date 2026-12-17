@@ -46,7 +46,7 @@ const TABLES = [
   'plan_purge_tombstones',
   'sync_blobs',
   'sync_blob_refs',
-  'sync_binding_sessions',
+  'sync_binding_sessions', 'sync_binding_staged_blobs',
 ];
 
 describe.skipIf(!PG_URL)('双驱动迁移等价（SQLite vs PostgreSQL）', () => {

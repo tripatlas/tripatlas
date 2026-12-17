@@ -45,6 +45,15 @@ import type { UserRepository } from '../auth/repository.js';
 import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
 import { materializeServerPlanProjection } from './projectionMaterializer.js';
 import { SyncLibraryRepository, type LibraryRow } from './repository.js';
+import {
+  bindingStagingDir,
+  cleanupBindingStagingDir,
+  cleanupExpiredBindingStaging,
+  publishBindingStagedBlobs,
+  recordPublishedBindingBlobs,
+  registerProjectionBlobRefs,
+  type PublishedBindingBlob,
+} from './bindingStaging.js';
 
 export interface SyncApiDeps {
   db: Database;
@@ -684,9 +693,170 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     })
     .strict();
 
+  const bindingStagedUploadPrecheck = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await cleanupExpiredBindingStaging(db, config, nowIso());
+      const actor = actorFrom(req);
+      const session = await readSessionById(db, String(req.params['bindingSessionId'] ?? ''));
+      if (!session || session.user_id !== actor.userId || session.device_id !== actor.deviceId) {
+        throw AppError.notFound('绑定会话不存在');
+      }
+      const token = String(req.headers['x-preview-token'] ?? '').trim();
+      if (!token || session.preview_token_hash !== sha256(token)) {
+        throw new AppError(403, 'FORBIDDEN', { reason: 'invalid_preview_token' }, '预览令牌无效');
+      }
+      if (session.status === 'expired' || session.status === 'cancelled' || session.status === 'confirmed') {
+        throw new AppError(
+          409,
+          'PREVIEW_STALE',
+          { reason: 'session_closed', binding_session_id: session.id, status: session.status },
+          '绑定会话已关闭，请重新开启绑定会话',
+        );
+      }
+      if (session.status !== 'previewed') {
+        throw new AppError(
+          409,
+          'PREVIEW_STALE',
+          { reason: 'session_not_previewed', binding_session_id: session.id },
+          '请先完成绑定预览再上传附件',
+        );
+      }
+      if (session.expires_at <= nowIso()) {
+        await markSessionExpired(db, session.id, nowIso());
+        cleanupBindingStagingDir(config.dataDir, session.id);
+        throw new AppError(
+          409,
+          'PREVIEW_STALE',
+          { reason: 'session_expired', binding_session_id: session.id },
+          '绑定会话已过期，请重新开启绑定会话',
+        );
+      }
+      const encoding = String(req.headers['content-encoding'] ?? '').trim().toLowerCase();
+      if (encoding && encoding !== 'identity') {
+        throw new AppError(415, 'VALIDATION_FAILED', { reason: 'content_encoding_not_supported' }, '不支持压缩请求体');
+      }
+      const contentLengthHeader = req.headers['content-length'];
+      const contentLength =
+        typeof contentLengthHeader === 'string' && /^\d+$/.test(contentLengthHeader)
+          ? Number(contentLengthHeader)
+          : null;
+      if (contentLength !== null && contentLength > config.maxUploadBytes) {
+        throw new AppError(413, 'SYNC_QUOTA_EXCEEDED', { reason: 'blob_too_large', max_bytes: config.maxUploadBytes }, '附件超过大小上限');
+      }
+      const mime = String(req.headers['x-blob-mime'] ?? '').trim().toLowerCase();
+      if (!ALLOWED_BLOB_MIME_TYPES.has(mime)) {
+        throw new AppError(400, 'VALIDATION_FAILED', { mime_type: ['不支持的附件类型'] }, '不支持的附件类型');
+      }
+      let sha: string;
+      try {
+        sha = normalizeSha256(String(req.headers['x-blob-sha256'] ?? ''));
+      } catch {
+        throw AppError.validation({ 'x-blob-sha256': ['需要 64 位十六进制 SHA-256'] });
+      }
+      const library = await new SyncLibraryRepository(db).findLibraryById(session.library_id);
+      if (!library) {
+        throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号计划库尚未建立');
+      }
+      if (contentLength !== null) {
+        const usageRows = await db.query<{ blob_count: number; storage_bytes: number }>(
+          'SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?',
+          [library.id],
+        );
+        const usage = usageRows.rows[0];
+        if (
+          usage &&
+          (Number(usage.blob_count) >= DEFAULT_QUOTA.max_blobs ||
+            Number(usage.storage_bytes) + contentLength > DEFAULT_QUOTA.max_storage_bytes)
+        ) {
+          throw new AppError(
+            409,
+            'SYNC_QUOTA_EXCEEDED',
+            { reason: 'quota_exceeded', max_storage_bytes: DEFAULT_QUOTA.max_storage_bytes, max_blobs: DEFAULT_QUOTA.max_blobs },
+            '同步配额已用尽',
+          );
+        }
+      }
+      res.locals['bindingStagingSession'] = session;
+      res.locals['bindingStagingSha'] = sha;
+      res.locals['bindingStagingMime'] = mime;
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+  const bindingBlobUploadMiddleware = express.raw({ type: 'application/octet-stream', limit: config.maxUploadBytes });
+  router.post(
+    '/bind/:bindingSessionId/blobs',
+    deviceAuth,
+    bindingStagedUploadPrecheck,
+    bindingBlobUploadMiddleware,
+    async (req, res) => {
+      const session = res.locals['bindingStagingSession'] as BindingSessionRow;
+      const sha = String(res.locals['bindingStagingSha']);
+      const mime = String(res.locals['bindingStagingMime']);
+      const bytes = req.body as Buffer;
+      if (!Buffer.isBuffer(bytes) || bytes.byteLength === 0) {
+        throw AppError.validation({ body: ['附件内容不能为空'] });
+      }
+      if (bytes.byteLength > config.maxUploadBytes) {
+        throw new AppError(413, 'SYNC_QUOTA_EXCEEDED', { reason: 'blob_too_large', max_bytes: config.maxUploadBytes }, '附件超过大小上限');
+      }
+      const now = nowIso();
+      try {
+        writeBlobBytes(bindingStagingDir(config.dataDir, session.id), new Uint8Array(bytes), {
+          expectedSha256: sha,
+          expectedSize: bytes.byteLength,
+          maxBytes: config.maxUploadBytes,
+        });
+      } catch {
+        throw AppError.validation({ body: ['附件内容与声明的 SHA-256 或大小不一致'] });
+      }
+      await db.exec(
+        `INSERT INTO sync_binding_staged_blobs (binding_session_id, sha256, byte_size, mime_type, storage_path, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (binding_session_id, sha256) DO UPDATE SET
+           byte_size = excluded.byte_size,
+           mime_type = excluded.mime_type,
+           storage_path = excluded.storage_path,
+           created_at = excluded.created_at`,
+        [session.id, sha, bytes.byteLength, mime, `staging:${session.id}:${sha}`, now],
+      );
+      res.status(201).json({
+        binding_session_id: session.id,
+        sha256: sha,
+        byte_size: bytes.byteLength,
+        mime_type: mime,
+        staged: true,
+      });
+    },
+  );
+
   router.post('/bind/confirm', deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const body = parseBody(confirmSchema, req.body);
+    const preSession = await readSessionById(db, body.binding_session_id);
+    let publishedBindingBlobs: PublishedBindingBlob[] = [];
+    if (
+      preSession &&
+      preSession.status === 'previewed' &&
+      preSession.user_id === actor.userId &&
+      preSession.device_id === actor.deviceId &&
+      preSession.preview_token_hash === sha256(body.preview_token) &&
+      preSession.manifest_hash === body.manifest_hash &&
+      preSession.preview_hash === body.preview_hash
+    ) {
+      const preOps = preSession.baseline_ops_json ? (JSON.parse(preSession.baseline_ops_json) as SyncOp[]) : [];
+      const published = await publishBindingStagedBlobs({ db, config, sessionId: preSession.id, baselineOps: preOps });
+      if (published.missing.length > 0) {
+        throw new AppError(
+          409,
+          'CONFLICT',
+          { reason: 'staged_blob_missing', binding_session_id: preSession.id, missing_hashes: published.missing },
+          '绑定所需的附件尚未上传或已过期',
+        );
+      }
+      publishedBindingBlobs = published.published;
+    }
     const result = await db.transaction(async (tx) => {
       const session = await readSessionById(tx, body.binding_session_id);
       if (!session || session.user_id !== actor.userId || session.device_id !== actor.deviceId) {
@@ -791,7 +961,25 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         // 绑定后旧协作邀请全部失效（标记过期），避免旧邀请继续进入已绑定计划。
         await tx.exec("UPDATE invitations SET expires_at = ? WHERE plan_id = ? AND expires_at > ?", [now, planId, now]);
       }
-      const current = await repo.lockLibrary(library.id);
+      if (publishedBindingBlobs.length > 0) {
+    await recordPublishedBindingBlobs(tx, {
+      libraryId: library.id,
+      userId: actor.userId,
+      blobs: publishedBindingBlobs,
+      now,
+    });
+  }
+  for (const planId of boundPlanIds) {
+    await registerProjectionBlobRefs(tx, {
+      libraryId: library.id,
+      planId,
+      projection: projectPlan(state, planId),
+      now,
+    });
+  }
+  await tx.exec('DELETE FROM sync_binding_staged_blobs WHERE binding_session_id = ?', [session.id]);
+
+  const current = await repo.lockLibrary(library.id);
       const finalSeq = current?.library_seq ?? library.library_seq;
       await repo.upsertState({
         libraryId: library.id,
@@ -839,6 +1027,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         idempotent: false,
       };
     });
+    cleanupBindingStagingDir(config.dataDir, body.binding_session_id);
     res.json(result);
   });
 
@@ -868,7 +1057,9 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         "UPDATE sync_binding_sessions SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status IN ('begun', 'previewed')",
         [now, session.id],
       );
+      await tx.exec('DELETE FROM sync_binding_staged_blobs WHERE binding_session_id = ?', [session.id]);
     });
+    cleanupBindingStagingDir(config.dataDir, body.binding_session_id);
     res.json({ cancelled: true, binding_session_id: body.binding_session_id });
   });
 
