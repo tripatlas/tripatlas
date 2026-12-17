@@ -21,6 +21,21 @@ export interface PostgresOptions {
   ssl?: boolean;
 }
 
+/** Postgres 序列化失败 / 死锁的默认最大尝试次数（含首次）。 */
+const PG_TRANSACTION_MAX_ATTEMPTS = 3;
+
+/**
+ * 判断错误是否为可重试的事务冲突（序列化失败 / 死锁）。
+ *
+ * SQLSTATE `40001` = serialization_failure，`40P01` = deadlock_detected。
+ * 两者都要求调用方回滚整个事务后重试，而不是把半途状态暴露给上层。
+ */
+export function isRetryablePostgresTransactionError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === '40001' || code === '40P01';
+}
+
 /**
  * 创建 Postgres 数据库句柄。
  *
@@ -43,11 +58,10 @@ export function createPostgresDatabase(url: string, options: PostgresOptions = {
    * 用 AsyncLocalStorage 绑定「当前异步上下文的事务 client」，
    * 于是事务体内的 `db.query/exec` 自动落到同一 client 上（属于该事务）。
    */
-  const txContext = new AsyncLocalStorage<{ client: PoolClient }>();
+  const txContext = new AsyncLocalStorage<{ client: PoolClient; tx: Tx }>();
 
   const makeTx = (client: PoolClient, depth: number): Tx => {
-    const savepoint = `sp_${depth + 1}`;
-    return {
+    const tx: Tx = {
       driver: 'postgres',
       query: async <T extends Row>(sql: string, params: SqlParam[] = []): Promise<QueryResult<T>> => {
         const result = await client.query(toPgSql(sql), normalizeParams(params));
@@ -58,9 +72,11 @@ export function createPostgresDatabase(url: string, options: PostgresOptions = {
         return result.rowCount ?? 0;
       },
       transaction: async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => {
+        const savepoint = `sp_${depth + 1}`;
         await client.query(`SAVEPOINT ${savepoint}`);
+        const child = makeTx(client, depth + 1);
         try {
-          const out = await fn(makeTx(client, depth + 1));
+          const out = await txContext.run({ client, tx: child }, () => fn(child));
           await client.query(`RELEASE ${savepoint}`);
           return out;
         } catch (error) {
@@ -82,6 +98,7 @@ export function createPostgresDatabase(url: string, options: PostgresOptions = {
         }
       },
     };
+    return tx;
   };
 
   return {
@@ -101,24 +118,34 @@ export function createPostgresDatabase(url: string, options: PostgresOptions = {
       return result.rowCount ?? 0;
     },
     transaction: async <T>(fn: (tx: Tx) => Promise<T>, options?: TransactionOptions): Promise<T> => {
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        if (options?.isolation === 'serializable') {
-          await client.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
-        }
-        const out = await txContext.run({ client }, () => fn(makeTx(client, 0)));
-        await client.query('COMMIT');
-        return out;
-      } catch (error) {
+      // 已在事务上下文中：重入根句柄走 SAVEPOINT，绝不能另取连接（会破坏原子性）。
+      const active = txContext.getStore();
+      if (active) return active.tx.transaction(fn);
+
+      for (let attempt = 1; ; attempt += 1) {
+        const client = await pool.connect();
         try {
-          await client.query('ROLLBACK');
-        } catch {
-          /* 回滚失败时保留原始异常 */
+          await client.query('BEGIN');
+          if (options?.isolation === 'serializable') {
+            await client.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+          }
+          const tx = makeTx(client, 0);
+          const out = await txContext.run({ client, tx }, () => fn(tx));
+          await client.query('COMMIT');
+          client.release();
+          return out;
+        } catch (error) {
+          try {
+            await client.query('ROLLBACK');
+          } catch {
+            /* 回滚失败时保留原始异常 */
+          }
+          client.release();
+          if (attempt < PG_TRANSACTION_MAX_ATTEMPTS && isRetryablePostgresTransactionError(error)) {
+            continue;
+          }
+          throw error;
         }
-        throw error;
-      } finally {
-        client.release();
       }
     },
     migrate: async (sql: string): Promise<void> => {

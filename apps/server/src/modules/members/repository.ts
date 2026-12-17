@@ -84,6 +84,18 @@ export class MemberRepository {
     return Number(rows[0]?.total ?? 0);
   }
 
+  /**
+   * 锁定计划行（事务内串行化成员加入 / seq 分配）。
+   *
+   * SQLite 由 `BEGIN IMMEDIATE` 串行化；PostgreSQL 用无副作用的 `UPDATE` 获取行锁。
+   *
+   * @returns 计划是否存在。
+   */
+  async lockPlan(planId: string): Promise<boolean> {
+    const changed = await this.db.exec('UPDATE plans SET revision = revision WHERE id = ?', [planId]);
+    return changed > 0;
+  }
+
   /** 取下一个固定序号（余数分配的顺序来源）。 */
   async nextSeq(planId: string): Promise<number> {
     const { rows } = await this.db.query<{ max_seq: number | null }>(
@@ -186,8 +198,11 @@ export class InvitationRepository {
     );
   }
 
-  /** 使用次数 +1。 */
-  async incrementUse(id: string): Promise<void> {
-    await this.db.exec('UPDATE invitations SET use_count = use_count + 1 WHERE id = ?', [id]);
+  /** 使用次数 +1（仅当未达上限；返回实际更新行数）。 */
+  async incrementUse(id: string): Promise<number> {
+    return this.db.exec(
+      'UPDATE invitations SET use_count = use_count + 1 WHERE id = ? AND use_count < max_uses',
+      [id],
+    );
   }
 }

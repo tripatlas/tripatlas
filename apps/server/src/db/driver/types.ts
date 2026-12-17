@@ -35,6 +35,15 @@ export interface TransactionOptions {
    * - Postgres 下发 `SET TRANSACTION ISOLATION LEVEL`。
    */
   isolation?: 'default' | 'serializable';
+  /**
+   * SQLite 表重建模式（仅 SQLite 根事务使用，Postgres 忽略）。
+   *
+   * 置为 `true` 时，驱动在事务外临时关闭 `PRAGMA foreign_keys`，
+   * 在事务内执行重建并在提交前执行 `PRAGMA foreign_key_check`，
+   * 任何外键违规都会回滚整个事务；结束后恢复外键约束。
+   * 迁移执行器用它安全地执行 SQLite 的「建新表 → 拷贝 → 删旧表 → 改名」流程。
+   */
+  sqliteTableRebuild?: boolean;
 }
 
 /** 统一数据库抽象。 */

@@ -190,6 +190,8 @@ export async function createVersion(
   const createdAt = nowIso();
 
   const result = await deps.db.transaction(async (tx) => {
+    // 先锁计划行，再算 MAX(version_no)+1：并发创建版本时不会分到同一个版本号。
+    await deps.itinerary.lockPlan(planId);
     if (input.client_mutation_id) {
       // 幂等：命中已执行的键 → 直接返回首次执行的结果，不重复创建。
       const existing = await findIdempotentResult(tx, input.client_mutation_id);
@@ -244,9 +246,11 @@ export async function createVersion(
  * @param versionId 版本 id。
  */
 export async function deleteVersion(deps: ItineraryServiceDeps, planId: string, versionId: string): Promise<void> {
-  const row = await deps.itinerary.findByPlanAndId(planId, versionId);
-  if (!row) return; // 幂等：不存在即视为已删除
   await deps.db.transaction(async () => {
+    // 与版本创建 / 阶段更新共用同一计划行锁，避免删除与新建交错破坏「生效版本」。
+    await deps.itinerary.lockPlan(planId);
+    const row = await deps.itinerary.findByPlanAndId(planId, versionId);
+    if (!row) return; // 幂等：不存在即视为已删除
     await deps.itinerary.delete(versionId);
     // 【生效版本必须一直有】删掉的正好是当前版本时，把剩下的最新版本顶上来；
     // 一条都不剩才清空指针 —— 否则分享页会读不到行程（它按 is_active 取）。
@@ -276,18 +280,21 @@ export async function setPhases(
   phases: Phase[],
   revision: number | null,
 ): Promise<Phase[]> {
-  const active = await deps.itinerary.findActive(planId);
-  if (!active) throw AppError.notFound('当前计划没有生效的行程版本，无法设置阶段');
+  await deps.db.transaction(async () => {
+    await deps.itinerary.lockPlan(planId);
+    const active = await deps.itinerary.findActive(planId);
+    if (!active) throw AppError.notFound('当前计划没有生效的行程版本，无法设置阶段');
 
-  const ok = await deps.itinerary.bumpPlanRevision(planId, revision);
-  if (!ok) {
-    const plan = await deps.plans.findById(planId);
-    throw AppError.conflict(
-      { reason: 'revision_mismatch', expected_revision: revision, server_revision: plan?.revision ?? null },
-      '计划已被他人修改，请合并后再提交',
-    );
-  }
-  await deps.itinerary.updatePhases(active.id, JSON.stringify(phases));
+    const ok = await deps.itinerary.bumpPlanRevision(planId, revision);
+    if (!ok) {
+      const plan = await deps.plans.findById(planId);
+      throw AppError.conflict(
+        { reason: 'revision_mismatch', expected_revision: revision, server_revision: plan?.revision ?? null },
+        '计划已被他人修改，请合并后再提交',
+      );
+    }
+    await deps.itinerary.updatePhases(active.id, JSON.stringify(phases));
+  });
   return phases;
 }
 

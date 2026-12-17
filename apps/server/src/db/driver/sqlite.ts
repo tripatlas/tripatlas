@@ -73,10 +73,14 @@ export function createSqliteDatabase(url: string, options: SqliteOptions = {}): 
    * 于是事务体内的 `db.query/exec` **直接在同一连接上执行**（即属于该事务），
    * 事务外的调用仍然走串行队列。
    *
+   * 同时保存当前事务句柄 `tx`：事务体内再调用根 `db.transaction(...)`
+   * （例如服务/仓储通过根句柄重入）时，直接委托给 `tx.transaction` 走 SAVEPOINT，
+   * 而不是再次向串行队列申请槽位导致死锁。
+   *
    * 【为什么安全】SQLite 只有一个连接，且串行队列保证同一时刻只有一条语句在途；
    * 事务期间串行槽位被占，其它请求的语句只能排队，不会与事务交错。
    */
-  const txContext = new AsyncLocalStorage<{ active: true }>();
+  const txContext = new AsyncLocalStorage<{ tx: Tx }>();
 
   /** 直接执行（在事务体内使用 —— 事务已持有串行槽位，无需再次排队）。 */
   const runQuery = <T extends Row>(sql: string, params: SqlParam[]): QueryResult<T> => {
@@ -93,16 +97,17 @@ export function createSqliteDatabase(url: string, options: SqliteOptions = {}): 
 
   /** 构造绑定到当前连接的事务上下文。 */
   const makeTx = (depth: number): Tx => {
-    const savepoint = `sp_${depth + 1}`;
-    return {
+    const tx: Tx = {
       driver: 'sqlite',
       query: async <T extends Row>(sql: string, params: SqlParam[] = []): Promise<QueryResult<T>> =>
         runQuery<T>(sql, params),
       exec: async (sql: string, params: SqlParam[] = []): Promise<number> => runExec(sql, params),
       transaction: async <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => {
+        const savepoint = `sp_${depth + 1}`;
         await raw.exec(`SAVEPOINT ${savepoint}`);
+        const child = makeTx(depth + 1);
         try {
-          const out = await fn(makeTx(depth + 1));
+          const out = await txContext.run({ tx: child }, () => fn(child));
           await raw.exec(`RELEASE ${savepoint}`);
           return out;
         } catch (error) {
@@ -124,6 +129,7 @@ export function createSqliteDatabase(url: string, options: SqliteOptions = {}): 
         }
       },
     };
+    return tx;
   };
 
   return {
@@ -136,22 +142,52 @@ export function createSqliteDatabase(url: string, options: SqliteOptions = {}): 
       if (txContext.getStore()) return runExec(sql, params);
       return serial(() => runExec(sql, params));
     },
-    transaction: async <T>(fn: (tx: Tx) => Promise<T>, _options?: TransactionOptions): Promise<T> =>
-      serial(async () => {
-        await raw.exec('BEGIN IMMEDIATE');
-        try {
-          const out = await txContext.run({ active: true }, () => fn(makeTx(0)));
-          await raw.exec('COMMIT');
-          return out;
-        } catch (error) {
-          try {
-            await raw.exec('ROLLBACK');
-          } catch {
-            /* 回滚失败时保留原始异常 */
-          }
-          throw error;
+    transaction: async <T>(fn: (tx: Tx) => Promise<T>, options?: TransactionOptions): Promise<T> => {
+      // 已在事务上下文中：重入根句柄时走 SAVEPOINT，绝不能再次排串行队列（会死锁）。
+      const active = txContext.getStore();
+      if (active) return active.tx.transaction(fn);
+
+      return serial(async () => {
+        const tableRebuild = options?.sqliteTableRebuild === true;
+        if (tableRebuild) {
+          // PRAGMA foreign_keys 只能在事务外切换；提交前用 foreign_key_check 兜底。
+          await raw.exec('PRAGMA foreign_keys = OFF');
         }
-      }),
+        try {
+          await raw.exec('BEGIN IMMEDIATE');
+          try {
+            const tx = makeTx(0);
+            const out = await txContext.run({ tx }, () => fn(tx));
+            if (tableRebuild) {
+              const violations = raw.prepare('PRAGMA foreign_key_check').all() as Array<Record<string, unknown>>;
+              if (violations.length > 0) {
+                const first = violations[0] ?? {};
+                throw new Error(
+                  `SQLite 表重建后外键校验失败：table=${String(first['table'] ?? '?')} rowid=${String(first['rowid'] ?? '?')}`,
+                );
+              }
+            }
+            await raw.exec('COMMIT');
+            return out;
+          } catch (error) {
+            try {
+              await raw.exec('ROLLBACK');
+            } catch {
+              /* 回滚失败时保留原始异常 */
+            }
+            throw error;
+          }
+        } finally {
+          if (tableRebuild) {
+            try {
+              await raw.exec('PRAGMA foreign_keys = ON');
+            } catch {
+              /* 恢复外键失败不覆盖原始结果 */
+            }
+          }
+        }
+      });
+    },
     migrate: async (sql: string): Promise<void> => {
       const statements = splitSqlStatements(sql);
       await serial(async () => {

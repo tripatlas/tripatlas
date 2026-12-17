@@ -67,6 +67,20 @@ export class ItineraryRepository {
     return Number(rows[0]?.total ?? 0);
   }
 
+  /**
+   * 锁定计划行（事务内串行化版本号分配 / 阶段更新）。
+   *
+   * 使用无副作用的 `UPDATE ... SET revision = revision`：SQLite 在 `BEGIN IMMEDIATE`
+   * 下已串行化，PostgreSQL 则借该更新拿到行锁，保证同一计划的
+   * `MAX(version_no) + 1`、版本切换与阶段更新不会并发穿插。
+   *
+   * @returns 计划是否存在（受影响行数 > 0）。
+   */
+  async lockPlan(planId: string): Promise<boolean> {
+    const changed = await this.db.exec('UPDATE plans SET revision = revision WHERE id = ?', [planId]);
+    return changed > 0;
+  }
+
   /** 当前最新版本号（一条版本都没有时为 `0`）。 */
   async currentVersionNo(planId: string): Promise<number> {
     const { rows } = await this.db.query<{ max_no: number | null }>(

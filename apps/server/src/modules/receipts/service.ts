@@ -13,7 +13,7 @@ import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { MemberRepository } from '../members/repository.js';
-import { ReceiptRepository, type ReceiptRow } from './repository.js';
+import type { ReceiptRepository, ReceiptRow } from './repository.js';
 
 /** 票据服务依赖。 */
 export interface ReceiptServiceDeps {
@@ -94,9 +94,9 @@ export async function saveReceipts(
 
   try {
     await deps.db.transaction(async (tx) => {
-      const receiptRepo = new ReceiptRepository(tx as unknown as Database);
       let nextReceiptIds: string[] | null = null;
       let nextRevision: number | null = null;
+      let expectedRevision: number | null = null;
       if (expenseId) {
         const found = await tx.query<{ receipts_json: string | null; revision: number }>(
           'SELECT receipts_json, revision FROM expenses WHERE plan_id = ? AND id = ? AND deleted_at IS NULL',
@@ -117,11 +117,13 @@ export async function saveReceipts(
           );
         }
         nextReceiptIds = [...existing, ...prepared.map((item) => item.id)];
-        nextRevision = Number(expense.revision ?? 0) + 1;
+        expectedRevision = Number(expense.revision ?? 0);
+        nextRevision = expectedRevision + 1;
       }
 
+      // 仓储绑定根 db，但在事务上下文内由驱动路由到当前事务句柄（不需要另行重建仓储）。
       for (const item of prepared) {
-        await receiptRepo.create({
+        await deps.receipts.create({
           id: item.id,
           planId,
           expenseId,
@@ -132,11 +134,18 @@ export async function saveReceipts(
         });
       }
 
-      if (expenseId && nextReceiptIds && nextRevision !== null) {
-        await tx.exec(
-          'UPDATE expenses SET receipts_json = ?, updated_at = ?, revision = ? WHERE plan_id = ? AND id = ?',
-          [JSON.stringify(nextReceiptIds), createdAt, nextRevision, planId, expenseId],
+      if (expenseId && nextReceiptIds && nextRevision !== null && expectedRevision !== null) {
+        // 条件更新以读取时的 revision 为准：并发修改过账单则整个事务回滚（票据行一并回滚）。
+        const changed = await tx.exec(
+          'UPDATE expenses SET receipts_json = ?, updated_at = ?, revision = ? WHERE plan_id = ? AND id = ? AND deleted_at IS NULL AND revision = ?',
+          [JSON.stringify(nextReceiptIds), createdAt, nextRevision, planId, expenseId, expectedRevision],
         );
+        if (changed === 0) {
+          throw AppError.conflict(
+            { reason: 'revision_mismatch', expected_revision: expectedRevision },
+            '账单已被他人修改，请刷新后再试',
+          );
+        }
       }
     });
   } catch (error) {

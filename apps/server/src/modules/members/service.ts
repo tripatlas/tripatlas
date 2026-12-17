@@ -163,25 +163,37 @@ export async function acceptInvitation(
   displayName: string,
 ): Promise<MemberView> {
   const normalizedName = runCore(() => normalizeMemberDisplayName(displayName));
-  const invitation = await deps.invitations.findByTokenHash(sha256(token));
-  if (!invitation) throw AppError.notFound('邀请链接不存在或已失效');
-  if (new Date(invitation.expires_at).getTime() <= Date.now()) {
-    throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接已过期');
-  }
-  if (invitation.use_count >= invitation.max_uses) {
-    throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
-  }
-
-  const existing = await deps.members.findByPlanAndUser(invitation.plan_id, userId);
-  if (existing) {
-    throw AppError.conflict({ reason: 'already_member' }, '你已经是该旅行的成员');
-  }
-
+  const tokenHash = sha256(token);
   const memberId = newId('mem');
   const joinedAt = nowIso();
-  const seq = await deps.members.nextSeq(invitation.plan_id);
 
+  // 邀请校验、计划行锁、seq 分配、成员创建与次数递增必须在同一事务内完成：
+  // 并发接受同一邀请时不会拿到相同 seq，也不会超发使用次数或重复加入。
+  let planId = '';
   await deps.db.transaction(async (tx) => {
+    const initial = await deps.invitations.findByTokenHash(tokenHash);
+    if (!initial) throw AppError.notFound('邀请链接不存在或已失效');
+    planId = initial.plan_id;
+
+    const locked = await deps.members.lockPlan(planId);
+    if (!locked) throw AppError.notFound('邀请链接不存在或已失效');
+
+    // 拿到计划行锁后重读邀请：use_count 以锁内最新值为准。
+    const invitation = await deps.invitations.findByTokenHash(tokenHash);
+    if (!invitation) throw AppError.notFound('邀请链接不存在或已失效');
+    if (new Date(invitation.expires_at).getTime() <= Date.now()) {
+      throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接已过期');
+    }
+    if (invitation.use_count >= invitation.max_uses) {
+      throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
+    }
+
+    const existing = await deps.members.findByPlanAndUser(invitation.plan_id, userId);
+    if (existing) {
+      throw AppError.conflict({ reason: 'already_member' }, '你已经是该旅行的成员');
+    }
+
+    const seq = await deps.members.nextSeq(invitation.plan_id);
     await deps.members.create({
       planId: invitation.plan_id,
       memberId,
@@ -193,12 +205,15 @@ export async function acceptInvitation(
       joinedAt,
       seq,
     });
-    await deps.invitations.incrementUse(invitation.id);
+    const used = await deps.invitations.incrementUse(invitation.id);
+    if (used === 0) {
+      throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
+    }
     await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [joinedAt, invitation.plan_id]);
   });
 
-  await refreshPublicRoster(deps, invitation.plan_id);
-  const row = await deps.members.findByPlanAndMember(invitation.plan_id, memberId);
+  await refreshPublicRoster(deps, planId);
+  const row = await deps.members.findByPlanAndMember(planId, memberId);
   if (!row) throw AppError.notFound('成员创建失败');
   return toView(row, memberId, false);
 }
