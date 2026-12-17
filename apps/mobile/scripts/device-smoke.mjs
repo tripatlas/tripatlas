@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /* global process, console, fetch, WebSocket, setTimeout, clearTimeout */
 /**
  * Android 设备冒烟验收脚本：通过 adb + WebView DevTools（CDP）检查已安装的 debug APK。

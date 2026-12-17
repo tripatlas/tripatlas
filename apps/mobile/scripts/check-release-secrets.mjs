@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /* global process, console */
 /**
  * 发布产物密钥检查：扫描构建后的 Web 资源目录，以及 APK/AAB 内的包内资源，
