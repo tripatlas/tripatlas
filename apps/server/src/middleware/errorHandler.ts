@@ -4,10 +4,26 @@
  * 错误码 → HTTP 映射由 `AppError.status` 决定；未识别的异常一律 500 + `INTERNAL_ERROR`，
  * **不向客户端泄漏堆栈与内部细节**（堆栈只进结构化日志）。
  */
-import type { ErrorRequestHandler, RequestHandler } from 'express';
+import type { ErrorRequestHandler, Request, RequestHandler } from 'express';
 
 import { AppError, type ErrorCode } from '../lib/errors.js';
 import type { Logger } from '../logger.js';
+
+function safeRoute(req: Request): string {
+  return req.route?.path ? `${req.baseUrl ?? ''}${req.route.path}` : 'unmatched';
+}
+
+function safeReason(error: unknown): string {
+  const candidate =
+    error instanceof AppError
+      ? (error.details as { reason?: unknown } | null | undefined)?.reason
+      : (error as { code?: unknown; name?: unknown } | null | undefined)?.code ??
+        (error as { name?: unknown } | null | undefined)?.name;
+  if (typeof candidate === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(candidate)) {
+    return candidate;
+  }
+  return error instanceof AppError ? error.code : 'error';
+}
 
 /** 404 兜底中间件。 */
 export function notFound(): RequestHandler {
@@ -36,15 +52,15 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
     const logFields = {
       requestId: req.requestId,
       method: req.method,
-      route: req.path,
+      route: safeRoute(req),
       status,
       code,
       actorId: req.user?.id,
       ip: req.ip,
-      detail: error instanceof Error ? error.message : String(error),
+      reason: safeReason(error),
     };
     if (status >= 500) {
-      logger.error('http.error', { ...logFields, stack: error instanceof Error ? error.stack : undefined });
+      logger.error('http.error', logFields);
     } else {
       logger.warn('http.error', logFields);
     }

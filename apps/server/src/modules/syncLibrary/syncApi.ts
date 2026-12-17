@@ -1431,7 +1431,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     res.status(200).send(Buffer.from(bytes));
   });
 
-  router.use((err: unknown, _req: Request, _res: Response, next: NextFunction): void => {
+  router.use((err: unknown, req: Request, _res: Response, next: NextFunction): void => {
     const type = (err as { type?: string } | null)?.type;
     if (type === 'entity.too.large') {
       next(
@@ -1440,7 +1440,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
           'SYNC_QUOTA_EXCEEDED',
           {
             reason: 'request_body_too_large',
-            max_bytes: _req.path.includes('/blobs') ? config.maxUploadBytes : config.syncPushBodyLimit,
+            max_bytes: req.path.includes('/blobs') ? config.maxUploadBytes : config.syncPushBodyLimit,
           },
           '请求体超过大小上限',
         ),
@@ -1454,6 +1454,24 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     if (type === 'encoding.unsupported' || type === 'charset.unsupported') {
       next(new AppError(415, 'VALIDATION_FAILED', { reason: 'content_encoding_not_supported' }, '不支持的内容编码'));
       return;
+    }
+    if (err instanceof AppError && err.code === 'SYNC_QUOTA_EXCEEDED') {
+      const actorId = req.user?.id ?? req.deviceCredential?.userId;
+      if (actorId) {
+        const details = err.details as { reason?: unknown } | null;
+        const reason = details && typeof details.reason === 'string' ? details.reason : 'quota_exceeded';
+        void writeAudit(db, {
+          actorUserId: actorId,
+          actorRole: req.user?.platform_role ?? 'user',
+          action: 'sync.quota.denied',
+          targetType: 'plan_library',
+          result: 'denied',
+          reason,
+          ip: req.ip ?? 'unknown',
+          userAgent: req.header('user-agent'),
+          requestId: req.requestId,
+        }).catch(() => undefined);
+      }
     }
     next(err);
   });

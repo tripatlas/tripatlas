@@ -137,6 +137,23 @@ export function createApp(context: AppContext): Express {
   app.use(requestId());
   app.use(requestLogger(logger));
   app.use(createCors(config.corsOrigins));
+  app.use((req, _res, next) => {
+    if (!config.isProduction) {
+      next();
+      return;
+    }
+    const path = req.path;
+    const guarded =
+      path === '/api/auth' ||
+      path.startsWith('/api/auth/') ||
+      path === '/api/sync' ||
+      path.startsWith('/api/sync/');
+    if (guarded && !req.secure) {
+      next(new AppError(403, 'HTTPS_REQUIRED', { reason: 'https_required' }, '生产环境必须通过 HTTPS 访问'));
+      return;
+    }
+    next();
+  });
 
   // 单实例锁丢失后立即拒绝所有写入请求（读写分离降级：GET 仍可用于排障与读取）。
   app.use((req, _res, next) => {

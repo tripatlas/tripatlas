@@ -16,7 +16,7 @@ export function requestLogger(logger: Logger): RequestHandler {
       logger[level]('http.request', {
         requestId: req.requestId,
         method: req.method,
-        route: req.route?.path ? `${req.baseUrl ?? ''}${req.route.path}` : req.path,
+        route: req.route?.path ? `${req.baseUrl ?? ''}${req.route.path}` : 'unmatched',
         status: res.statusCode,
         durationMs: Math.round(durationMs * 1000) / 1000,
         actorId: req.user?.id,
