@@ -4,7 +4,7 @@
  * 全部同步数据端点在设备凭证鉴权下工作；以账号计划库为边界，
  * 推送逐操作独立事务，拉取按 library_seq keyset 推进，首次绑定采用 begin/preview/confirm/cancel。
  */
-import { Router, type Request } from 'express';
+import express, { Router, type Request } from 'express';
 import { z } from 'zod';
 
 import {
@@ -32,6 +32,7 @@ import {
 
 import type { Config } from '../../config.js';
 import type { Database, Row, Tx } from '../../db/driver/types.js';
+import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { readInstanceControlLenient } from '../../instance/identity.js';
 import { writeAudit } from '../../lib/audit.js';
 import { newToken, sha256 } from '../../lib/crypto.js';
@@ -983,5 +984,120 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     });
   });
 
+  // Blob 上传：设备凭证 + octet-stream 原始字节，大小/哈希/MIME 均服务端校验。
+  const blobUploadMiddleware = express.raw({ type: 'application/octet-stream', limit: BLOB_UPLOAD_LIMIT });
+  router.post(
+    '/blobs',
+    deviceAuth,
+    blobUploadMiddleware,
+    async (req, res) => {
+      const actor = actorFrom(req);
+      const library = await new SyncLibraryRepository(db).findLibraryByAccount(actor.userId);
+      if (!library) throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号计划库尚未建立');
+      const body: unknown = req.body;
+      if (!Buffer.isBuffer(body) || body.byteLength === 0) {
+        throw AppError.validation({ body: ['需要 application/octet-stream 非空请求体'] });
+      }
+      if (body.byteLength > config.maxUploadBytes) {
+        throw new AppError(413, 'SYNC_QUOTA_EXCEEDED', { reason: 'blob_too_large', max_bytes: config.maxUploadBytes }, '附件超过大小上限');
+      }
+      const rawSha = req.header('x-blob-sha256') ?? '';
+      let sha: string;
+      try {
+        sha = normalizeSha256(rawSha);
+      } catch {
+        throw AppError.validation({ 'x-blob-sha256': ['需要 64 位十六进制 SHA-256'] });
+      }
+      const mimeType = (req.header('x-blob-mime') ?? '').trim().toLowerCase();
+      if (!ALLOWED_BLOB_MIME_TYPES.has(mimeType)) {
+        throw new AppError(400, 'VALIDATION_FAILED', { mime_type: mimeType }, '不支持的附件类型');
+      }
+      const quota = await db.query<Row>('SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?', [library.id]);
+      const usedBlobs = Number(quota.rows[0]?.['blob_count'] ?? 0);
+      const usedBytes = Number(quota.rows[0]?.['storage_bytes'] ?? 0);
+      if (usedBlobs >= DEFAULT_QUOTA.max_blobs || usedBytes + body.byteLength > DEFAULT_QUOTA.max_storage_bytes) {
+        throw new AppError(409, 'SYNC_QUOTA_EXCEEDED', { reason: 'quota_exceeded' }, '同步库配额不足');
+      }
+      let written: { sha256: string; byteSize: number };
+      try {
+        written = writeBlobBytes(blobRootForDataDir(config.dataDir), new Uint8Array(body), {
+          expectedSha256: sha,
+          expectedSize: body.byteLength,
+          maxBytes: config.maxUploadBytes,
+        });
+      } catch (error) {
+        const code = error instanceof Error ? error.name : 'blob_write_failed';
+        throw new AppError(code === 'BlobStoreError' ? 400 : 500, code === 'BlobStoreError' ? 'VALIDATION_FAILED' : 'INTERNAL_ERROR', { reason: 'blob_write_failed' }, '附件写入失败');
+      }
+      const now = nowIso();
+      await db.transaction(async (tx) => {
+        const inserted = await tx.exec(
+          `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
+          [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, actor.userId, now],
+        );
+        if (inserted > 0) {
+          await tx.exec(
+            `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
+             VALUES (?, ?, 0, 0, 1, ?)
+             ON CONFLICT (library_id) DO UPDATE SET storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes, blob_count = sync_quota_usage.blob_count + 1, updated_at = excluded.updated_at`,
+            [library.id, written.byteSize, now],
+          );
+        }
+      });
+      res.status(201).json({ sha256: written.sha256, byte_size: written.byteSize, mime_type: mimeType });
+    },
+  );
+  // Blob 下载：仅当前账号计划库存在引用且未被彻底删除时可读；响应不暴露文件名。
+  router.get('/blobs/:sha256', deviceAuth, async (req, res) => {
+    const actor = actorFrom(req);
+    const rawSha = String(req.params['sha256'] ?? '');
+    let sha: string;
+    try {
+      sha = normalizeSha256(rawSha);
+    } catch {
+      throw AppError.notFound('附件不存在');
+    }
+    const rows = await db.query<Row>(
+      `SELECT b.sha256, b.byte_size, b.mime_type
+       FROM sync_blobs b
+       JOIN sync_blob_refs r ON r.sha256 = b.sha256
+       JOIN plan_libraries l ON l.id = r.library_id
+       WHERE b.sha256 = ? AND l.account_user_id = ?
+         AND r.plan_id NOT IN (SELECT plan_id FROM plan_purge_tombstones)
+       LIMIT 1`,
+      [sha, actor.userId],
+    );
+    const row = rows.rows[0];
+    if (!row) throw AppError.notFound('附件不存在');
+    const mimeType = String(row['mime_type'] ?? 'application/octet-stream').toLowerCase();
+    let bytes: Uint8Array;
+    try {
+      bytes = readBlobBytes(blobRootForDataDir(config.dataDir), sha);
+    } catch {
+      throw AppError.notFound('附件不存在');
+    }
+    res.setHeader('Content-Type', ALLOWED_BLOB_MIME_TYPES.has(mimeType) ? mimeType : 'application/octet-stream');
+    res.setHeader('Content-Length', String(bytes.byteLength));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!mimeType.startsWith('image/') || mimeType === 'image/svg+xml') {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
+    res.status(200).send(Buffer.from(bytes));
+  });
+
   return router;
 }
+
+const ALLOWED_BLOB_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'application/pdf',
+  'text/plain',
+]);
+const BLOB_UPLOAD_LIMIT = '16mb';
