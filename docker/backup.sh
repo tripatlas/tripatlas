@@ -1,84 +1,37 @@
 #!/bin/sh
 # ============================================================================
-# docker/backup.sh —— 备份与校验（备份与恢复约定）
+# docker/backup.sh —— 服务端一致性备份与校验
 #
-# 【SQLite（默认形态）】用 `VACUUM INTO 'backup.db'` 生成**一致性副本** ——
-#   直接拷贝正在写入的 .db 文件可能得到损坏或不一致的库。
-# 【Postgres（可选 profile）】`pg_dump -Fc` 压缩格式。
-# 【备份校验】备份完成后**自动校验可恢复性**：把副本打开跑完整性检查与冒烟查询；
-#   校验失败标记为无效并告警（产物改名加 `.invalid` 后缀 + 非零退出）。
-# 【保留策略】本地保留 ≥ BACKUP_RETENTION_DAYS（默认 7 天）。
+# 调用服务端内置备份 CLI（apps/server/dist/backup/cli.js）：
+# - 数据库：SQLite 用 `VACUUM INTO`（一致性副本）；PostgreSQL 用 `pg_dump -Fc`；
+# - 同时备份 uploads（票据 / blob 文件）、secrets（密钥）、实例控制元数据与 manifest；
+# - 备份先写临时目录并校验缺失 / 大小 / 哈希 / 数据库完整性，通过后才发布为
+#   `BACKUP_DIR/trip-<UTC 时间戳>/`；
+# - 保留策略：本地保留 ≥ BACKUP_RETENTION_DAYS（默认 7 天），由 CLI 清理旧目录。
+#
+# 恢复请使用受控恢复 CLI（服务端停止后）：
+#   node apps/server/dist/instance/recover-cli.js --backup <备份目录> --apply
 # ============================================================================
 set -eu
 
 BACKUP_DIR="${BACKUP_DIR:-/app/backups}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"
-DATABASE_URL="${DATABASE_URL:-file:/app/data/trip.db}"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-HELPER="$(dirname "$0")/backup-sqlite.mjs"
+DATA_DIR="${DATA_DIR:-/app/data}"
 
-mkdir -p "$BACKUP_DIR"
+export BACKUP_DIR DATA_DIR
+export BACKUP_RETENTION_DAYS="$RETENTION_DAYS"
+export DATABASE_URL="${DATABASE_URL:-file:$DATA_DIR/trip.db}"
 
-log() { echo "[backup] $*"; }
-fail() { echo "[backup][error] $*" >&2; exit 1; }
-
-case "$DATABASE_URL" in
-  file:*) BACKEND=sqlite ;;
-  postgres:*|postgresql:*) BACKEND=postgres ;;
-  *) fail "不支持的 DATABASE_URL scheme" ;;
-esac
-
-# ── SQLite ────────────────────────────────────────────────────────────────
-backup_sqlite() {
-  SRC="${DATABASE_URL#file:}"
-  OUT="$BACKUP_DIR/trip-$STAMP.db"
-
-  [ -f "$SRC" ] || fail "SQLite 数据库文件不存在：$SRC"
-
-  log "VACUUM INTO → $OUT （一致性副本）"
-  node "$HELPER" "$SRC" "$OUT" >/dev/null || fail "备份失败"
-
-  [ -f "$OUT" ] || fail "备份产物未生成：$OUT"
-
-  # 校验：把副本打开跑一次完整性检查 + 冒烟查询（可恢复性验证）
-  log "校验备份可恢复性…"
-  VERIFY="$(node "$HELPER" --verify "$OUT" 2>/dev/null || echo '{"ok":false}')"
-  case "$VERIFY" in
-    *'"ok":true'*) log "备份校验通过：$VERIFY" ;;
-    *) mv "$OUT" "$OUT.invalid"; fail "备份校验失败，已标记为无效：$OUT.invalid（$VERIFY）" ;;
-  esac
-}
-
-# ── Postgres ──────────────────────────────────────────────────────────────
-backup_postgres() {
-  OUT="$BACKUP_DIR/trip-$STAMP.dump"
-  log "pg_dump -Fc → $OUT"
-  command -v pg_dump >/dev/null 2>&1 || fail "容器内缺少 pg_dump —— postgres profile 需要 postgres 客户端工具"
-
-  pg_dump --format=custom --file="$OUT" "$DATABASE_URL" || fail "pg_dump 失败"
-  [ -f "$OUT" ] || fail "备份产物未生成：$OUT"
-
-  log "校验备份可恢复性…"
-  if command -v pg_restore >/dev/null 2>&1; then
-    pg_restore --list "$OUT" >/dev/null 2>&1 || {
-      mv "$OUT" "$OUT.invalid"
-      fail "备份校验失败，已标记为无效：$OUT.invalid"
-    }
-  fi
-  log "备份校验通过"
-}
-
-# ── 保留策略 ──────────────────────────────────────────────────────────────
-prune() {
-  log "清理超过 $RETENTION_DAYS 天的旧备份…"
-  find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'trip-*.db' -o -name 'trip-*.dump' \) -mtime "+$RETENTION_DAYS" -print -delete 2>/dev/null || true
-}
-
-if [ "$BACKEND" = "sqlite" ]; then
-  backup_sqlite
+if [ -n "${BACKUP_CLI:-}" ]; then
+  CLI="$BACKUP_CLI"
+elif [ -f /app/apps/server/dist/backup/cli.js ]; then
+  CLI=/app/apps/server/dist/backup/cli.js
+elif [ -f "$(dirname "$0")/../apps/server/dist/backup/cli.js" ]; then
+  CLI="$(dirname "$0")/../apps/server/dist/backup/cli.js"
 else
-  backup_postgres
+  echo "[backup][error] 未找到服务端备份 CLI（apps/server/dist/backup/cli.js），请先构建服务端" >&2
+  exit 1
 fi
 
-prune
-log "备份完成"
+mkdir -p "$BACKUP_DIR"
+exec node "$CLI" create

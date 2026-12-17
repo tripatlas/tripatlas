@@ -99,7 +99,13 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
  *   `webDistDir` 指定 Web 产物目录（默认不存在 = 纯 API 形态）。
  */
 export async function createHarness(
-  options: { migrate?: boolean; webDistDir?: string; aiProvider?: AiProviderClient } = {},
+  options: {
+    migrate?: boolean;
+    webDistDir?: string;
+    aiProvider?: AiProviderClient;
+    /** 可注入单实例锁替身（测试锁丢失时拒绝写入）。 */
+    instanceLock?: { isHeld(): boolean };
+  } = {},
 ): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-test-'));
   const config = testConfig(dir, options.webDistDir);
@@ -128,6 +134,7 @@ export async function createHarness(
     admin: new AdminRepository(db),
     ai: new AiRepository(db),
     ...(options.aiProvider ? { aiProviders: options.aiProvider } : {}),
+    ...(options.instanceLock ? { instanceLock: options.instanceLock } : {}),
   };
 
   const app = createApp(context);

@@ -114,7 +114,7 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
     }
     // 通用迁移：完整初始化 schema + 后续新增功能迁移（Postgres 专属索引在 .pg.sql 中）。
     const generic = migrationFiles.filter((file) => !/\.(pg|sqlite)\.sql$/.test(file));
-    expect(generic).toEqual(['001_init.sql', '003_mcp.sql']);
+    expect(generic).toEqual(['001_init.sql', '003_mcp.sql', '004_server_instance.sql']);
   });
 
   it('通用初始化脚本在两个驱动上都执行，方言专属文件只命中对应驱动', () => {
@@ -182,6 +182,7 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
       'user_ai_configs',
       'platform_ai_config',
       'ai_generation_jobs',
+      'server_instance_meta',
       'schema_migrations',
     ]) {
       expect(tables, `缺少表 ${expected}`).toContain(expected);

@@ -344,6 +344,27 @@ export function migrationsDirExists(dir: string = MIGRATIONS_DIR): boolean {
   return existsSync(dir);
 }
 
+/**
+ * 解析当前运行形态下的迁移目录。
+ *
+ * esbuild 打包后，不同入口的 `import.meta.url` 所在目录不同：
+ * - `dist/index.js` → `dist/migrations`（MIGRATIONS_DIR 直接存在）；
+ * - `dist/db/migrate-cli.js` → `dist/db/migrations`；
+ * - `dist/backup/cli.js` / `dist/instance/recover-cli.js` → `dist/backup/migrations`
+ *   不存在，需要回退到同级的 `dist/migrations`。
+ */
+export function resolveMigrationsDir(): string {
+  const candidates = [
+    MIGRATIONS_DIR,
+    fileURLToPath(new URL('../migrations/', import.meta.url)),
+    fileURLToPath(new URL('../../migrations/', import.meta.url)),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return MIGRATIONS_DIR;
+}
+
 /** 供测试/迁移脚本复用的内部工具导出（避免测试重复实现切分过滤）。 */
 export function migrationStatements(sql: string): string[] {
   return splitSqlStatements(sql).filter(hasExecutableSql);

@@ -59,10 +59,10 @@
 - [x] 迁移器加固：每个迁移文件在事务内执行；PostgreSQL advisory lock 防并发迁移；已应用迁移 checksum 校验；SQLite 表重建流程；失败回滚或进入明确维护态。
 - [x] 事务穿透：所有仓储与服务接受当前事务句柄，或驱动在已有事务上下文内使用 `SAVEPOINT`；禁止在事务内重新从根连接构造仓储；SQLite 写事务内不做文件或网络 IO；多计划写入固定锁顺序；补 SQLite 与 PostgreSQL 嵌套事务、整体回滚、无死锁测试。
 - [x] 修复现有竞态：`nextVersionNo` 的 `MAX+1`、票据更新不按 revision 条件、邀请接受在事务外算 `nextSeq`、`setPhases` 非事务、PostgreSQL 序列化失败无重试。
-- [ ] 服务端单实例约束：SQLite 单进程；PostgreSQL 使用数据库租约或咨询锁，拿不到锁拒绝启动或只读，禁止首版多实例同时分配序号。
-- [ ] 实例与 epoch：在数据库外控制文件保存 `instance_id` 与单调 `epoch`，数据库内只存镜像校验值；启动比对并持锁。提供受控恢复 CLI：停写 → 恢复数据库、blob 与 manifest → `epoch = max(控制值, DB 值, 备份值) + 1` → 撤销全部会话、设备凭证与 MCP 令牌 → 轮换分享令牌盐 → 写审计 → 启动。不接受裸拷贝数据目录。
-- [ ] 服务端备份：数据库、blob 与票据文件、密钥与控制元数据 manifest 一致备份；恢复前校验缺失与损坏及哈希；消除 `docker/backup.sh` 只备份数据库的限制。
-- [ ] 旧 `/api/sync` 与 `sync_mutations`：制定旧同步路由退役方案（明确 `410` 或删除）与测试迁移；`sync_mutations` 在四处幂等调用全部迁移前不能删除。
+- [x] 服务端单实例约束：SQLite 单进程；PostgreSQL 使用数据库租约或咨询锁，拿不到锁拒绝启动或只读，禁止首版多实例同时分配序号。
+- [x] 实例与 epoch：在数据库外控制文件保存 `instance_id` 与单调 `epoch`，数据库内只存镜像校验值；启动比对并持锁。提供受控恢复 CLI：停写 → 恢复数据库、blob 与 manifest → `epoch = max(控制值, DB 值, 备份值) + 1` → 撤销全部会话、设备凭证与 MCP 令牌 → 轮换分享令牌盐 → 写审计 → 启动。不接受裸拷贝数据目录。
+- [x] 服务端备份：数据库、blob 与票据文件、密钥与控制元数据 manifest 一致备份；恢复前校验缺失与损坏及哈希；消除 `docker/backup.sh` 只备份数据库的限制。
+- [x] 旧 `/api/sync` 与 `sync_mutations`：制定旧同步路由退役方案（明确 `410` 或删除）与测试迁移；`sync_mutations` 在四处幂等调用全部迁移前不能删除（见 `docs/legacy-sync-retirement.md`）。
 
 #### 4. 统一数据模型与附件、票据
 

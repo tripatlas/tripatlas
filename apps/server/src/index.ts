@@ -14,6 +14,8 @@ import { createApp, type AppContext } from './app.js';
 import { loadConfig } from './config.js';
 import { createDatabase } from './db/connection.js';
 import { MIGRATIONS_DIR, runMigrations } from './db/migrate.js';
+import { ensureInstanceIdentity } from './instance/identity.js';
+import { acquireInstanceLock } from './instance/lock.js';
 import { createLogger } from './logger.js';
 import { AdminRepository } from './modules/admin/repository.js';
 import { syncSuperAdminWhitelist } from './modules/admin/service.js';
@@ -45,11 +47,26 @@ async function main(): Promise<void> {
   mkdirSync(config.dataDir, { recursive: true });
   mkdirSync(config.backupDir, { recursive: true });
 
-  // ── 唯一的环境分支点：DATABASE_URL 的 scheme 决定驱动 ─────────
-  const db = createDatabase(config.databaseUrl, {
-    max: config.dbPoolMax,
+  // ── 单实例约束：先拿实例锁，再连接数据库 / 跑迁移 ───────────────────
+  // 拿不到锁直接启动失败（首版禁止多实例同时运行与分配序号）。
+  const instanceLock = await acquireInstanceLock({
+    databaseUrl: config.databaseUrl,
+    dataDir: config.dataDir,
     ssl: config.dbSsl,
+    onLost: (reason) => logger.error('instance.lock_lost', { reason }),
   });
+
+  // ── 唯一的环境分支点：DATABASE_URL 的 scheme 决定驱动 ─────────
+  let db: ReturnType<typeof createDatabase>;
+  try {
+    db = createDatabase(config.databaseUrl, {
+      max: config.dbPoolMax,
+      ssl: config.dbSsl,
+    });
+  } catch (error) {
+    await instanceLock.release();
+    throw error;
+  }
 
   // 迁移失败 → 进程退出（容器启动失败），不得以半迁移状态运行。
   try {
@@ -60,6 +77,21 @@ async function main(): Promise<void> {
       driver: db.driver,
       detail: error instanceof Error ? error.message : String(error),
     });
+    await instanceLock.release().catch(() => undefined);
+    await db.close();
+    process.exit(1);
+  }
+
+  // 实例身份（控制文件 + 数据库镜像）比对：不一致/单侧缺失必须走受控恢复 CLI。
+  try {
+    const identity = await ensureInstanceIdentity(db, config.dataDir);
+    logger.info('instance.identity_ready', { instanceId: identity.instanceId, epoch: identity.epoch });
+  } catch (error) {
+    logger.error('instance.identity_failed', {
+      driver: db.driver,
+      detail: error instanceof Error ? error.message : String(error),
+    });
+    await instanceLock.release().catch(() => undefined);
     await db.close();
     process.exit(1);
   }
@@ -68,6 +100,7 @@ async function main(): Promise<void> {
     db,
     config,
     logger,
+    instanceLock,
     users: new UserRepository(db),
     sessions: new SessionRepository(db),
     plans: new PlanRepository(db),
@@ -148,6 +181,13 @@ async function main(): Promise<void> {
       await db.close();
     } catch (error) {
       logger.warn('server.db_close_failed', { detail: error instanceof Error ? error.message : String(error) });
+    }
+    try {
+      await instanceLock.release();
+    } catch (error) {
+      logger.warn('server.instance_lock_release_failed', {
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
     clearTimeout(forceTimer);
     logger.info('server.shutdown_completed', { signal });

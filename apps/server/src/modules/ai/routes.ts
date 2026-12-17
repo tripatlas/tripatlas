@@ -18,6 +18,7 @@ import { Router, type Request, type Response } from 'express';
 import type { Phase, TripData } from '@tripatlas/core';
 
 import { sha256 } from '../../lib/crypto.js';
+import { hashShareToken } from '../../lib/shareTokens.js';
 import { hasCapability } from '../../lib/capabilities.js';
 import { AppError } from '../../lib/errors.js';
 import type { Logger } from '../../logger.js';
@@ -35,6 +36,8 @@ import { buildMcpEndpoint, getMcpConfig, getMcpAccess } from './mcpConfig.js';
 export interface AiDeps extends RbacDeps {
   /** 应用密钥（解密用户 MCP 令牌状态）。 */
   secretKey: string;
+  /** 分享令牌哈希盐（兼容旧版裸 sha256 链接）。 */
+  shareTokenSalt?: string;
   /** 日志器。 */
   logger: Logger;
   /** 计划仓储。 */
@@ -149,7 +152,8 @@ async function loadForMember(deps: AiDeps, planId: string, userId: string): Prom
 
 /** 分享令牌路径：只读、只给行程（不带成员姓名 / 账目）。 */
 async function loadForShareToken(deps: AiDeps, planId: string, token: string): Promise<AiTxtSource> {
-  const row = await deps.share.findByTokenHash(sha256(token));
+  let row = await deps.share.findByTokenHash(hashShareToken(token, deps.shareTokenSalt));
+  if (!row && deps.shareTokenSalt) row = await deps.share.findByTokenHash(sha256(token));
   const unusable =
     !row ||
     row.plan_id !== planId ||

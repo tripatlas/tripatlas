@@ -57,7 +57,6 @@ COPY --from=builder /build/apps/web/dist /app/apps/web/dist
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY docker/backup.sh /usr/local/bin/backup.sh
-COPY docker/backup-sqlite.mjs /usr/local/bin/backup-sqlite.mjs
 RUN set -e; \
     chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/backup.sh; \
     mkdir -p /app/data /app/backups; \

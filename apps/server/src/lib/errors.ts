@@ -55,6 +55,7 @@ export const ERROR_CODES = [
   'AI_JOB_FINISHED',
   'AI_INTERRUPTED',
   'PLAN_INFO_INCOMPLETE',
+  'INSTANCE_LOCK_LOST',
   'INTERNAL_ERROR',
 ] as const;
 

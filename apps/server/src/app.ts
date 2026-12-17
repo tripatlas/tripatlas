@@ -31,6 +31,8 @@ import { requestLogger } from './middleware/requestLogger.js';
 import { serveWeb } from './middleware/serveWeb.js';
 import { installAsyncHandlerSupport } from './lib/asyncRouter.js';
 import { TtlCache } from './lib/cache.js';
+import { AppError } from './lib/errors.js';
+import { loadOrCreateShareTokenSalt } from './lib/shareTokens.js';
 import type { Logger } from './logger.js';
 import { createAdminRouter } from './modules/admin/routes.js';
 import { AdminRepository } from './modules/admin/repository.js';
@@ -106,6 +108,8 @@ export interface AppContext {
   ai: AiRepository;
   /** 供应商客户端（缺省为真实 HTTPS 适配器；测试可注入确定性替身）。 */
   aiProviders?: AiProviderClient;
+  /** 单实例锁句柄（由入口进程注入；锁丢失后拒绝写入并报告未就绪）。 */
+  instanceLock?: { isHeld(): boolean };
 }
 
 /**
@@ -131,6 +135,16 @@ export function createApp(context: AppContext): Express {
   app.use(express.json({ limit: config.jsonBodyLimit }));
   app.use(express.urlencoded({ extended: true, limit: config.jsonBodyLimit }));
 
+  // 单实例锁丢失后立即拒绝所有写入请求（读写分离降级：GET 仍可用于排障与读取）。
+  app.use((req, _res, next) => {
+    const lock = context.instanceLock;
+    if (lock && !lock.isHeld() && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      next(new AppError(503, 'INSTANCE_LOCK_LOST', {}, '实例锁已丢失，服务已暂停写入，请重启服务端'));
+      return;
+    }
+    next();
+  });
+
   // ── 健康检查（健康检查端点约定）────────────────────────────────────────
   // /healthz：存活，**不查依赖**，不含敏感信息。
   app.get('/healthz', (_req, res) => {
@@ -140,6 +154,10 @@ export function createApp(context: AppContext): Express {
   // /readyz：DB 连通 **且** 迁移已完成；否则 503 + 原因（同样不含敏感信息）。
   app.get('/readyz', async (_req, res) => {
     try {
+      if (context.instanceLock && !context.instanceLock.isHeld()) {
+        res.status(503).json({ status: 'not_ready', reason: 'instance_lock_lost' });
+        return;
+      }
       const alive = await db.ping();
       if (!alive) {
         res.status(503).json({ status: 'not_ready', reason: 'db_unavailable' });
@@ -170,6 +188,7 @@ export function createApp(context: AppContext): Express {
   const authDeps = { db, users: context.users, sessions: context.sessions };
   const rbacDeps = { db, users: context.users, sessions: context.sessions, members: context.members };
   const shareCache = new TtlCache(60_000);
+  const shareTokenSalt = loadOrCreateShareTokenSalt(config.dataDir);
 
   // 分享公开读取（匿名，独立 router，独立限流，**只注册 GET**）
   app.use(
@@ -181,6 +200,7 @@ export function createApp(context: AppContext): Express {
         logger,
         cache: shareCache,
         tokenSecret: config.secretKey,
+        shareTokenSalt,
         get maxPasswordErrors() {
           return config.sharePasswordMaxErrors;
         },
@@ -230,6 +250,7 @@ export function createApp(context: AppContext): Express {
         logger,
         cache: shareCache,
         tokenSecret: config.secretKey,
+        shareTokenSalt,
         get maxPasswordErrors() {
           return config.sharePasswordMaxErrors;
         },
@@ -379,6 +400,7 @@ export function createApp(context: AppContext): Express {
   const aiDeps = {
     db,
     secretKey: config.secretKey,
+    shareTokenSalt,
     logger,
     users: context.users,
     sessions: context.sessions,
@@ -398,7 +420,15 @@ export function createApp(context: AppContext): Express {
   // （微信内置浏览器与搜索引擎读的就是首字节）。
   app.use(
     createSharePageRouter(
-      { db, share: context.share, logger, cache: shareCache, tokenSecret: config.secretKey, webDistDir: config.webDistDir },
+      {
+        db,
+        share: context.share,
+        logger,
+        cache: shareCache,
+        tokenSecret: config.secretKey,
+        shareTokenSalt,
+        webDistDir: config.webDistDir,
+      },
       logger,
     ),
   );

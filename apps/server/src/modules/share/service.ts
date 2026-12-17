@@ -16,6 +16,7 @@ import {
 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
+import { hashShareToken } from '../../lib/shareTokens.js';
 import { findIdempotentEntry, recordIdempotentResult } from '../../lib/idempotency.js';
 import { TtlCache, SHARE_CACHE_PREFIX } from '../../lib/cache.js';
 import type { Phase } from '@tripatlas/core';
@@ -36,6 +37,8 @@ export interface ShareServiceDeps {
   cache: TtlCache;
   /** 应用密钥（解密分享令牌密文；与 JWT_SECRET 独立）。 */
   tokenSecret: string;
+  /** 分享令牌哈希盐（缺省时退化为旧版裸 sha256，仅测试/兼容用）。 */
+  shareTokenSalt?: string;
   /** 允许的密码错误次数（默认 3）。 */
   maxPasswordErrors?: number;
   /** 密码锁定时长（毫秒，默认 30 分钟）。 */
@@ -178,7 +181,7 @@ export async function createShareLink(
     await new ShareRepository(db).create({
       id,
       planId,
-      tokenHash: sha256(token),
+      tokenHash: hashShareToken(token, deps.shareTokenSalt),
       tokenCiphertext,
       createdBy,
       includeBudget: input.include_budget ?? true,
@@ -292,8 +295,14 @@ export async function getPublicPlan(
   userAgent: string | null,
   options: { countView?: boolean } = {},
 ): Promise<PublicPlanDTO> {
-  const tokenHash = sha256(token);
-  const row = await deps.share.findByTokenHash(tokenHash);
+  let tokenHash = hashShareToken(token, deps.shareTokenSalt);
+  let row = await deps.share.findByTokenHash(tokenHash);
+  if (!row && deps.shareTokenSalt) {
+    // 兼容升级前创建的旧链接（裸 sha256 存储）。
+    const legacyHash = sha256(token);
+    row = await deps.share.findByTokenHash(legacyHash);
+    if (row) tokenHash = legacyHash;
+  }
   if (!row) throw new AppError(404, 'LINK_NOT_FOUND', {}, '分享链接不存在');
 
   if (row.revoked === 1) throw new AppError(410, 'LINK_REVOKED', {}, '链接已被撤销');

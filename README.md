@@ -79,7 +79,8 @@ docker compose --profile postgres up -d server-postgres db
 
 - 前端 `VITE_API_BASE_URL` 留空表示同源；跨源部署时需填写绝对地址并配置服务端 `CORS_ORIGINS`。
 - Web 产物在镜像构建阶段生成，地图凭证通过 `build.args` 传入（见 `docker-compose.yml`）。
-- 数据卷 `tripdata` 持久化数据库、票据与自动生成的密钥，`tripbackups` 持久化备份；SQLite 一致性备份可执行 `docker/backup.sh`（`VACUUM INTO` 并校验副本）。服务端内置迁移与 `/healthz`、`/readyz` 探针。
+- 数据卷 `tripdata` 持久化数据库、票据、实例控制文件与自动生成的密钥，`tripbackups` 持久化备份；`docker/backup.sh` 调用服务端备份 CLI，生成包含数据库一致性副本（SQLite `VACUUM INTO` / PostgreSQL `pg_dump -Fc`）、`uploads` 票据与 blob、`secrets` 密钥、实例控制元数据与 `manifest.json`（大小与 SHA-256）的备份目录，并在发布前校验完整性。服务端内置迁移、单实例锁、实例 epoch 控制文件与 `/healthz`、`/readyz` 探针。
+- 灾难恢复必须停止服务后端使用受控恢复 CLI：`node apps/server/dist/instance/recover-cli.js --backup <备份目录> --apply`（先校验备份缺失/损坏/哈希，再恢复数据库、文件与密钥，`epoch = max(控制值, DB 值, 备份值) + 1`，撤销全部会话、MCP 令牌与分享链接并轮换分享令牌盐，最后写审计）。不接受直接拷贝数据目录。PostgreSQL 形态的备份与恢复需要 `pg_dump` / `pg_restore`（`postgresql-client`）。
 
 ## 构建与发布
 
