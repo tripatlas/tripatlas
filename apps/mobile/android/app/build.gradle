@@ -18,14 +18,33 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// 版本号唯一来源：仓库根 package.json（语义化版本）。versionCode = 主*1000000 + 次*1000 + 修订。
+def rootPackageJson = rootProject.file('../../../package.json')
+if (!rootPackageJson.exists()) {
+    throw new GradleException('缺少仓库根 package.json，无法读取发布版本。')
+}
+def rootPackage = new groovy.json.JsonSlurper().parseText(rootPackageJson.getText('UTF-8'))
+def appVersionName = rootPackage.version?.toString() ?: ''
+def versionMatch = appVersionName =~ /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+if (!versionMatch.matches()) {
+    throw new GradleException("根 package.json version 不符合语义化版本格式：${appVersionName}")
+}
+def appVersionMajor = versionMatch.group(1) as int
+def appVersionMinor = versionMatch.group(2) as int
+def appVersionPatch = versionMatch.group(3) as int
+if (appVersionMinor > 999 || appVersionPatch > 999) {
+    throw new GradleException("根 package.json version 的次版本与修订版本均不能超过 999：${appVersionName}")
+}
+def appVersionCode = appVersionMajor * 1000000 + appVersionMinor * 1000 + appVersionPatch
+
 android {
     namespace = "com.tripatlas.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.tripatlas.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

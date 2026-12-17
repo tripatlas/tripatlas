@@ -16,8 +16,9 @@
     "lint": "eslint .",
     "gen:runtime": "npm run gen:runtime --workspace=@tripatlas/core",
     "check:runtime": "npm run check:runtime --workspace=@tripatlas/core",
+    "test:release": "node --test scripts/release/version.test.mjs",
     "check:hygiene": "node scripts/check-hygiene.mjs",
-    "verify": "npm run typecheck && npm run lint && npm run check:runtime && npm test && npm run check:hygiene"
+    "verify": "npm run typecheck && npm run lint && npm run check:runtime && npm test && npm run test:release && npm run check:hygiene"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
