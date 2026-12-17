@@ -4,8 +4,7 @@
 
 ## Android 设备验收
 
-- [ ] 在 API 37 模拟器上执行 `npm run device:smoke --workspace=@tripatlas/mobile -- --install --write --lifecycle --faults --low-storage`，确认升级失败、恢复事务回滚与低存储故障注入及其清理流程实测通过。
-- [ ] 可选：增加定时模拟器流水线运行上述设备冒烟，不阻断主 CI。
+- [ ] 可选：增加定时模拟器流水线运行 `device:smoke`（`--install --write --lifecycle --faults --low-storage`），不阻断主 CI。
 
 ## 后续单独设计
 

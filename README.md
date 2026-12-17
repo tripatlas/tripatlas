@@ -104,7 +104,7 @@ Android 构建环境要求：
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。最低支持 Android 8.0（API 26），通过 Android Lint `NewApi` 与代码兼容约束保持最低版本兼容，不专门准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免 debug 日志输出安全存储写入的模型 API Key 等敏感参数与返回值。
 - 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。默认只跑基础 10 项检查；同时提供 `--write` 与 `--lifecycle` 时共验证 20 项：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
-- 模拟器上可追加故障注入检查：`--faults` 仅允许在模拟器执行，验证恢复事务中途失败后数据保持原样、升级失败时显示明确提示并停止加载业务数据且原库保留、恢复原数据库后正常启动；再加 `--low-storage` 会临时填满 `/data` 验证写入失败提示与既有计划完好，并在清理后确认可以重新创建计划。脚本结束时会尽量清理填充文件与原数据库，但故障注入会修改应用数据，请只在可清数据的测试模拟器上使用。
+- 模拟器上可追加故障注入检查：`--faults` 仅允许在模拟器执行，追加 14 项检查（与前两项开关合计 34 项），验证恢复事务中途失败后数据保持原样、升级失败时显示明确提示并停止加载业务数据且原库保留、恢复原数据库后正常启动；再加 `--low-storage` 追加 8 项检查（合计 42 项）并临时填满 `/data`，验证写入失败提示与既有计划完好，并在清理后确认可以重新创建计划。脚本通过 `adb push` 临时文件中转写入二进制数据库并在写入后回读校验，快照同时合并 `-wal` 内容，结束时会尽量清理填充文件与原数据库；故障注入会修改应用数据，请只在可清数据的测试模拟器上使用。
 - `apps/mobile/scripts/run-gradle.mjs` 在 Windows 调用 `gradlew.bat`、在类 Unix 环境通过 `bash gradlew` 执行 Gradle 任务，`android:assemble` 与 `android:release` 可直接在 CI 的 Linux runner 上运行。
 
 ## 验证

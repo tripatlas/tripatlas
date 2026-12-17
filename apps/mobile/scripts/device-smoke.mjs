@@ -141,7 +141,51 @@ function readDeviceFile(serial, relativePath) {
 }
 
 function writeDeviceFile(serial, relativePath, bytes) {
-  adbRaw(serial, ['shell', `run-as ${PACKAGE_NAME} sh -c 'cat > ${relativePath}'`], bytes);
+  // `adb shell` 的 stdin/stdout 会做换行转换并截断二进制，必须先 push 到设备临时目录再由设备端 cat 写入。
+  const stamp = `${process.pid}-${Date.now()}`;
+  const localTemp = join(tmpdir(), `tripatlas-device-push-${stamp}.bin`);
+  const remoteTemp = `/data/local/tmp/tripatlas-device-push-${stamp}.bin`;
+  writeFileSync(localTemp, bytes);
+  try {
+    adb(serial, ['push', localTemp, remoteTemp]);
+    adb(serial, ['shell', `run-as ${PACKAGE_NAME} sh -c 'cat ${remoteTemp} > ${relativePath}'`]);
+  } finally {
+    try {
+      adb(serial, ['shell', 'rm', '-f', remoteTemp]);
+    } catch {
+      // 清理尽力而为
+    }
+    rmSync(localTemp, { force: true });
+  }
+  const readBack = readDeviceFile(serial, relativePath);
+  if (Buffer.compare(readBack, bytes) !== 0) {
+    throw new Error(`写入设备文件校验失败：${relativePath}（期望 ${bytes.length} 字节，实际 ${readBack.length} 字节）`);
+  }
+}
+
+/** 拉取索引一致的设备数据库快照（包含可能存在的 -wal 内容），返回单文件字节。 */
+function readDeviceDatabaseSnapshot(serial, relativePath) {
+  const tempDir = mkdtempSync(join(tmpdir(), 'tripatlas-device-db-'));
+  const snapshotPath = join(tempDir, 'snapshot.db');
+  try {
+    writeFileSync(snapshotPath, readDeviceFile(serial, relativePath));
+    try {
+      writeFileSync(`${snapshotPath}-wal`, readDeviceFile(serial, `${relativePath}-wal`));
+    } catch {
+      // 无 -wal 文件时忽略
+    }
+    rmSync(`${snapshotPath}-shm`, { force: true });
+    const db = new DatabaseSync(snapshotPath);
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      db.exec('PRAGMA journal_mode = DELETE');
+    } finally {
+      db.close();
+    }
+    return readFileSync(snapshotPath);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 function removeDeviceFile(serial, relativePath) {
@@ -156,10 +200,28 @@ function sleep(ms) {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 }
 
+async function waitForCdpTarget(port, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json`);
+      if (response.ok) {
+        const targets = await response.json();
+        const target = targets.find((item) => typeof item.url === 'string' && item.url.startsWith('https://localhost'));
+        if (target) return target;
+        lastError = new Error('未找到 WebView 调试页面 https://localhost');
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(300);
+  }
+  throw lastError instanceof Error ? lastError : new Error(`CDP 端点不可用：${port}`);
+}
+
 async function connectCdp(port, evaluateTimeoutMs = 15000) {
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const target = targets.find((item) => typeof item.url === 'string' && item.url.startsWith('https://localhost'));
-  if (!target) throw new Error('未找到 WebView 调试页面 https://localhost');
+  const target = await waitForCdpTarget(port);
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolveOpen, rejectOpen) => {
     ws.addEventListener('open', resolveOpen, { once: true });
@@ -327,7 +389,8 @@ async function runLowStorageFault(serial, port, check, planTitle) {
 
     const availableKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
     check('读取 /data 可用空间', availableKb > 0, `${availableKb} KB`);
-    const fillKb = Math.max(0, availableKb - 16);
+    // 必须把可用空间全部占满：留出十几 KB 时 SQLite 仍可能完成一次小计划写入。
+    const fillKb = availableKb;
     try {
       adb(serial, ['shell', `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1024 count=${fillKb}`]);
     } catch {
@@ -434,7 +497,7 @@ async function runFaultChecks(options, check, existingTitle) {
   try {
     adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
     await sleep(800);
-    originalDb = readDeviceFile(serial, WORKSPACE_DB_RELATIVE);
+    originalDb = readDeviceDatabaseSnapshot(serial, WORKSPACE_DB_RELATIVE);
     check('读取设备工作空间数据库', originalDb.length > 0, `${originalDb.length} 字节`);
     const copyPath = join(tempDir, 'workspace.db');
     writeFileSync(copyPath, originalDb);
@@ -455,7 +518,7 @@ async function runFaultChecks(options, check, existingTitle) {
     adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
     await sleep(800);
     const failedPath = join(tempDir, 'after-failure.db');
-    writeFileSync(failedPath, readDeviceFile(serial, WORKSPACE_DB_RELATIVE));
+    writeFileSync(failedPath, readDeviceDatabaseSnapshot(serial, WORKSPACE_DB_RELATIVE));
     const version = readUserVersion(failedPath);
     check('升级失败后原数据库文件保留且版本未推进', version === 0, `user_version=${version}`);
   } finally {
