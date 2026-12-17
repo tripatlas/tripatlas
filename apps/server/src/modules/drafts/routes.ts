@@ -48,6 +48,8 @@ const createDraftSchema = z
     /** 完整行程载荷（与 `itinerary_versions.data_json` 同构）。 */
     payload: z.record(z.unknown()),
     source_channel: z.enum(DRAFT_SOURCE_CHANNELS),
+    /** 基准版本 ID（优先；数字版本号仅兼容旧客户端）。 */
+    base_version_id: z.string().trim().min(1).max(128).nullable().optional(),
     /** 基准版本号；缺省 = 当前最新版本号。 */
     base_version_no: z.number().int().min(0).optional(),
     /** 导入 / 接入侧的提示项。 */

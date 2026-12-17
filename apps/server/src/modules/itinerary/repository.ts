@@ -170,11 +170,6 @@ export class ItineraryRepository {
     ]);
   }
 
-  /** 覆盖某版本的阶段定义（仅兼容旧在线写入；新流程改为创建派生版本）。 */
-  async updatePhases(versionId: string, phasesJson: string): Promise<void> {
-    await this.db.exec('UPDATE itinerary_versions SET phases_json = ? WHERE id = ?', [phasesJson, versionId]);
-  }
-
   /** 触达计划版本号（乐观锁）。 */
   async bumpPlanRevision(planId: string, expectedRevision: number | null): Promise<boolean> {
     const at = nowIso();

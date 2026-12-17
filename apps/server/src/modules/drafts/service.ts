@@ -61,6 +61,8 @@ export interface DraftSummary {
   id: string;
   plan_id: string;
   base_version_no: number;
+  /** 基准版本 ID（草稿基线/冲突/diff 的唯一依据；数字版本号仅展示与兼容）。 */
+  base_version_id: string | null;
   status: DraftEffectiveStatus;
   source_channel: string;
   created_at: string;
@@ -97,6 +99,7 @@ export interface DraftCreated {
   id: string;
   plan_id: string;
   base_version_no: number;
+  base_version_id: string | null;
   status: DraftStatus;
   created_at: string;
   expires_at: string;
@@ -132,7 +135,9 @@ export interface DraftCreateInput {
   payload: Record<string, unknown>;
   /** 来源通道。 */
   source_channel: DraftSourceChannel;
-  /** 基准版本号；缺省 = 当前最新版本号。 */
+  /** 基准版本 ID（优先；提供时校验属于该计划且未删除）。 */
+  base_version_id?: string | null;
+  /** 基准版本号（兼容字段；缺省 = 当前最新版本号；与 base_version_id 同时提供时必须一致）。 */
   base_version_no?: number;
   /** 导入 / 接入侧的提示项。 */
   issues?: DraftIssue[];
@@ -177,6 +182,7 @@ function toSummary(row: DraftRow, at: string): DraftSummary {
     id: row.id,
     plan_id: row.plan_id,
     base_version_no: Number(row.base_version_no),
+    base_version_id: row.base_version_id ?? null,
     status: expired ? 'expired' : (row.status as DraftStatus),
     source_channel: row.source_channel,
     created_at: row.created_at,
@@ -187,9 +193,27 @@ function toSummary(row: DraftRow, at: string): DraftSummary {
   };
 }
 
-/** 找到基准版本行（版本列表已按 `version_no` 倒序）。 */
+/** 找到基准版本行（版本列表已按 `version_no` 倒序；仅用于历史无 base_version_id 数据的兼容映射）。 */
 function findBaseVersion(versions: readonly ItineraryVersionRow[], baseVersionNo: number): ItineraryVersionRow | undefined {
   return versions.find((row) => Number(row.version_no) === baseVersionNo);
+}
+
+/**
+ * 草稿冲突判定：优先比较版本 ID（基准版本是否仍是当前生效版本）；
+ * 兼容旧数据时回退数字版本号比较。返回结构保持旧的兼容字段形状。
+ */
+function draftConflictOf(
+  baseVersionNo: number,
+  currentVersionNo: number,
+  baseVersionId: string | null,
+  currentVersionId: string | null,
+): DraftConflict | null {
+  const numeric = buildDraftConflict(baseVersionNo, currentVersionNo);
+  if (numeric) return numeric;
+  if (baseVersionId !== null && currentVersionId !== null && baseVersionId !== currentVersionId) {
+    return { base_version_no: baseVersionNo, current_version_no: currentVersionNo };
+  }
+  return null;
 }
 
 /**
@@ -204,12 +228,25 @@ async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView>
   const at = nowIso();
   const summary = toSummary(row, at);
   const versions = await deps.itinerary.listByPlan(row.plan_id);
-  const currentRow = versions[0];
+  const active = await deps.itinerary.findActive(row.plan_id);
+  const currentRow = active ?? versions[0];
   const currentVersionNo = Number(currentRow?.version_no ?? 0);
   const payload = parseJson<Record<string, unknown>>(row.payload, {});
-  const conflict = buildDraftConflict(summary.base_version_no, currentVersionNo);
 
-  const baseline = summary.base_version_no > 0 ? findBaseVersion(versions, summary.base_version_no) : undefined;
+  let baseline: ItineraryVersionRow | undefined;
+  if (summary.base_version_id) {
+    // 基准版本可能已被墓碑：按 id 仍可读取历史内容用于 diff（与冻结分享口径一致）。
+    baseline = await deps.itinerary.findByPlanAndId(row.plan_id, summary.base_version_id, true);
+  }
+  if (!baseline && summary.base_version_no > 0) {
+    baseline = findBaseVersion(versions, summary.base_version_no);
+  }
+  const conflict = draftConflictOf(
+    summary.base_version_no,
+    currentVersionNo,
+    baseline?.id ?? summary.base_version_id,
+    currentRow?.id ?? null,
+  );
   const baselineData = baseline ? parseJson<Record<string, unknown> | null>(baseline.data_json, null) : null;
   const currentData =
     conflict && currentRow ? parseJson<Record<string, unknown> | null>(currentRow.data_json, null) : null;
@@ -269,10 +306,42 @@ export async function createDraft(
     );
   }
 
-  // 2) 基准版本：缺省 = 当前最新；高于当前 → 数据异常，直接拒绝（不留脏数据）。
+  // 2) 基准版本：优先使用 base_version_id（唯一事实）；兼容 base_version_no 映射。
   const currentVersionNo = await deps.itinerary.currentVersionNo(planId);
-  const baseVersionNo = input.base_version_no ?? currentVersionNo;
-  if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
+  let baseVersionNo: number;
+  let baseVersionRow: ItineraryVersionRow | undefined;
+  if (input.base_version_id) {
+    baseVersionRow = await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true);
+    if (!baseVersionRow) {
+      throw AppError.conflict(
+        { reason: 'base_version_missing', base_version_id: input.base_version_id },
+        '草稿基准版本不存在',
+      );
+    }
+    if (baseVersionRow.deleted_at) {
+      throw AppError.conflict(
+        { reason: 'base_version_deleted', base_version_id: input.base_version_id },
+        '草稿基准版本已删除',
+      );
+    }
+    baseVersionNo = Number(baseVersionRow.version_no);
+    if (input.base_version_no !== undefined && input.base_version_no !== baseVersionNo) {
+      throw AppError.validation(
+        { fields: { base_version_no: '与 base_version_id 对应的版本号不一致' } },
+        '草稿基准版本号与版本 ID 不一致',
+      );
+    }
+  } else {
+    baseVersionNo = input.base_version_no ?? currentVersionNo;
+    if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
+    if (baseVersionNo > 0) {
+      const versions = await deps.itinerary.listByPlan(planId);
+      baseVersionRow = versions.find((row) => Number(row.version_no) === baseVersionNo);
+      const active = await deps.itinerary.findActive(planId);
+      if (active && Number(active.version_no) === baseVersionNo) baseVersionRow = active;
+    }
+  }
+  const baseVersionId = baseVersionRow?.id ?? null;
 
   const issues: DraftIssue[] = [...(input.issues ?? [])];
   if (prepared.ledgerFields.length > 0) issues.push(ledgerStrippedIssue(prepared.ledgerFields));
@@ -292,6 +361,7 @@ export async function createDraft(
       id: draftId,
       planId,
       baseVersionNo,
+      baseVersionId,
       payloadJson: JSON.stringify(payload),
       issuesJson: issues.length > 0 ? JSON.stringify(issues) : null,
       sourceChannel: input.source_channel,
@@ -317,6 +387,7 @@ export async function createDraft(
         plan_id: planId,
         source_channel: input.source_channel,
         base_version_no: baseVersionNo,
+        base_version_id: baseVersionId,
         status: 'pending',
       },
       reason: null,
@@ -335,10 +406,16 @@ export async function createDraft(
       id: existingRow.id,
       plan_id: existingRow.plan_id,
       base_version_no: Number(existingRow.base_version_no),
+      base_version_id: existingRow.base_version_id ?? null,
       status: existingRow.status as DraftStatus,
       created_at: existingRow.created_at,
       expires_at: existingRow.expires_at,
-      conflict: buildDraftConflict(Number(existingRow.base_version_no), currentVersionNo),
+      conflict: draftConflictOf(
+        Number(existingRow.base_version_no),
+        currentVersionNo,
+        existingRow.base_version_id ?? null,
+        (await deps.itinerary.findActive(planId))?.id ?? null,
+      ),
     };
   }
 
@@ -346,6 +423,7 @@ export async function createDraft(
     id: draftId,
     plan_id: planId,
     base_version_no: baseVersionNo,
+    base_version_id: baseVersionId,
     status: 'pending',
     created_at: createdAt,
     expires_at: expiresAt,
@@ -419,6 +497,11 @@ export async function adoptDraft(
     if (!row) throw AppError.notFound('草稿不存在');
 
     const baseVersionNo = Number(row.base_version_no);
+    let baseVersionId = row.base_version_id ?? null;
+    if (!baseVersionId && baseVersionNo > 0) {
+      const versions = await deps.itinerary.listByPlan(row.plan_id);
+      baseVersionId = versions.find((version) => Number(version.version_no) === baseVersionNo)?.id ?? null;
+    }
 
     // 已采纳 → 幂等返回首次落成的版本（重复点击不会产生第二个版本）。
     if (row.status === 'adopted' && row.adopted_version_id) {
@@ -436,9 +519,11 @@ export async function adoptDraft(
 
     const currentVersionNo = await deps.itinerary.currentVersionNo(row.plan_id);
     if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
+    const active = await deps.itinerary.findActive(row.plan_id);
 
-    // 基准落后仍允许采纳，但响应里带 `conflict`（前端提示「基于 v5，当前 v7」）。
-    const conflict = buildDraftConflict(baseVersionNo, currentVersionNo);
+    // 基准落后（或基准版本 ID 已不是当前生效版本）仍允许采纳，但响应里带 `conflict`
+    // （前端提示「基于 v5，当前 v7」）；版本冲突以 version_id 为唯一依据。
+    const conflict = draftConflictOf(baseVersionNo, currentVersionNo, baseVersionId, active?.id ?? null);
     const payload = parseJson<Record<string, unknown>>(row.payload, {});
 
     // 嵌套事务在驱动层退化为 SAVEPOINT，仍属于当前外层事务；失败会整体回滚。
@@ -446,6 +531,7 @@ export async function adoptDraft(
       payload,
       source: 'ai',
       note: baseVersionNo === 0 ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
+      base_version_id: baseVersionId,
     });
 
     const marked = await deps.drafts.markAdopted(draftId, version.id);
@@ -463,12 +549,13 @@ export async function adoptDraft(
       targetType: 'draft',
       targetId: draftId,
       result: 'success',
-      beforeSnapshot: { status: row.status, base_version_no: baseVersionNo },
+      beforeSnapshot: { status: row.status, base_version_no: baseVersionNo, base_version_id: baseVersionId },
       afterSnapshot: {
         status: 'adopted',
         version_id: version.id,
         version_no: version.version_no,
         base_version_no: baseVersionNo,
+        base_version_id: baseVersionId,
         current_version_no: currentVersionNo,
       },
       reason: null,

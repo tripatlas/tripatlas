@@ -16,8 +16,10 @@ export interface DraftRow extends Row {
   id: string;
   /** 关联计划。 */
   plan_id: string;
-  /** 草稿基于的版本号。 */
+  /** 草稿基于的版本号（展示与历史兼容映射）。 */
   base_version_no: number;
+  /** 草稿基准版本的稳定 ID（唯一事实；历史数据由迁移回填）。 */
+  base_version_id: string | null;
   /** 完整 `TripData` 的 JSON。 */
   payload: string;
   /** 提示项 JSON 数组（可空）。 */
@@ -43,6 +45,7 @@ export interface DraftInsert {
   id: string;
   planId: string;
   baseVersionNo: number;
+  baseVersionId: string | null;
   payloadJson: string;
   issuesJson: string | null;
   sourceChannel: string;
@@ -92,13 +95,14 @@ export class DraftRepository {
   /** 插入草稿。 */
   async create(input: DraftInsert): Promise<void> {
     await this.db.exec(
-      `INSERT INTO drafts (id, plan_id, base_version_no, payload, issues, source_channel, status,
+      `INSERT INTO drafts (id, plan_id, base_version_no, base_version_id, payload, issues, source_channel, status,
                            reply, created_by, created_at, expires_at, adopted_version_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.planId,
         input.baseVersionNo,
+        input.baseVersionId,
         input.payloadJson,
         input.issuesJson,
         input.sourceChannel,

@@ -68,7 +68,7 @@
 
 - [x] 本地与服务端同步追加迁移（SQLite 与 PostgreSQL 分别处理表重建）：解除 `(plan_id, version_no)` 唯一约束；版本增加展示顺序、墓碑、`derived_from_version_id`；单一 `plans.active_version_id`，`is_active` 改为派生或移除；成员拆分同步档案与账号链接；`receipts` 统一为附件模型并支持文件名、哈希、大小、墓碑；`expenses.receipts_json` 改为派生投影；明确旧数据中 `importLevel` 为空时的逐字段映射或拒绝规则（规范寄存器要求非空 `importLevel`）。映射与拒绝规则见 `docs/unified-data-model-migration.md`。
 - [x] 服务端投影契约逐列定义：`search_text` 完整公式、`public_roster_json`、分享缓存失效（计划资料与成员变化时不能只按版本 ID 缓存）、管理员读模型、`owner_user_id`、`revision` 等由共享合并引擎确定性派生（见 `docs/projection-contract.md` 与 `packages/sync/src/projection.ts`）。
-- [ ] 版本不可变改造：`setPhases` 改为创建新派生版本并切换生效指针；草稿、AI、MCP、分享全部改用 `version_id`（数字版本号仅展示与兼容映射）；冻结分享按 ID 读取墓碑版本；彻底删除前处理未撤销冻结分享、草稿基线和已采纳引用，或让冻结分享保存独立内容快照。
+- [x] 版本不可变改造：`setPhases` 改为创建新派生版本并切换生效指针；草稿、AI、MCP、分享全部改用 `version_id`（数字版本号仅展示与兼容映射）；冻结分享按 ID 读取墓碑版本；彻底删除前处理未撤销冻结分享、草稿基线和已采纳引用，或让冻结分享保存独立内容快照（见 `docs/version-immutability.md` 与 `purgePreflight.ts`）。
 - [ ] 草稿采纳改为单事务、幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计；并发与重试不重复落版本；生效指针并发切换保留冲突候选。
 - [ ] 统一 blob 存储：内容键为 SHA-256，写入采用临时文件 → 校验大小与哈希 → fsync → 原子重命名；上传暂存绑定账号库、计划、上传者与过期时间并预留配额；数据库提交是唯一切换点。
 - [ ] 旧票据与本地附件迁移：对账 `receipts` 与 `expenses.receipts_json`，处理绝对 `storage_path`、缺失或损坏文件、旧 `/api/receipts/:id` URL 兼容映射；本地旧附件文件按需或分批计算哈希转为 blob，不原地覆盖，崩溃可续跑。

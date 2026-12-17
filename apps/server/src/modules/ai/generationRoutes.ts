@@ -30,6 +30,8 @@ const createGenerationSchema = z
   .object({
     source: z.enum(AI_GENERATION_SOURCES),
     mode: z.enum(['create', 'edit']).optional(),
+    /** 基准版本 ID（优先；数字版本号仅兼容旧客户端）。 */
+    base_version_id: z.string().trim().min(1).max(128).optional(),
     base_version_no: z.number().int().min(0).optional(),
     extra_requirements: z
       .string()

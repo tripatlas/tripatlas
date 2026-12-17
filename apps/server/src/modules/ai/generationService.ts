@@ -72,6 +72,9 @@ export interface AiGenerationOptionsView {
 export interface CreateGenerationInput {
   source: string;
   mode?: 'create' | 'edit';
+  /** 基准版本 ID（优先；编辑模式必须等于当前生效版本 id）。 */
+  base_version_id?: string;
+  /** 基准版本号（展示与兼容字段；编辑模式必须等于当前生效版本号）。 */
   base_version_no?: number;
   extra_requirements?: string;
   days?: number;
@@ -83,6 +86,7 @@ interface RequestSnapshot {
   plan: PlatformPromptPlan;
   extra_requirements: string;
   mode?: 'create' | 'edit';
+  base_version_id?: string;
   base_version_no?: number;
   base_trip?: Record<string, unknown>;
 }
@@ -285,9 +289,21 @@ export async function createGenerationJob(
       throw AppError.conflict({ reason: 'no_itinerary' }, '该旅行还没有可修改的行程版本');
     }
     const baseVersionNo = Number(active.version_no);
+    const baseVersionId = active.id;
+    if (input.base_version_id !== undefined && input.base_version_id !== baseVersionId) {
+      throw AppError.conflict(
+        { reason: 'version_mismatch', base_version_id: input.base_version_id, current_version_id: baseVersionId },
+        '行程已更新，请刷新后重试',
+      );
+    }
     if (input.base_version_no !== undefined && input.base_version_no !== baseVersionNo) {
       throw AppError.conflict(
-        { reason: 'version_mismatch', base_version_no: input.base_version_no, current_version_no: baseVersionNo },
+        {
+          reason: 'version_mismatch',
+          base_version_no: input.base_version_no,
+          current_version_no: baseVersionNo,
+          current_version_id: baseVersionId,
+        },
         '行程已更新，请刷新后重试',
       );
     }
@@ -300,6 +316,7 @@ export async function createGenerationJob(
       throw new AppError(500, 'INTERNAL_ERROR', {}, '当前行程数据损坏，无法发起改写');
     }
     snapshot.mode = 'edit';
+    snapshot.base_version_id = baseVersionId;
     snapshot.base_version_no = baseVersionNo;
     snapshot.base_trip = baseTrip;
   }
@@ -569,6 +586,9 @@ export class AiGenerationRunner {
           issues: validation.issues,
           ...(snapshot.mode === 'edit' && typeof snapshot.base_version_no === 'number'
             ? { base_version_no: snapshot.base_version_no }
+            : {}),
+          ...(snapshot.mode === 'edit' && typeof snapshot.base_version_id === 'string'
+            ? { base_version_id: snapshot.base_version_id }
             : {}),
         });
         draftId = draft.id;

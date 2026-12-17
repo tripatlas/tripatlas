@@ -173,6 +173,10 @@ export async function createVersion(
     import_report?: unknown;
     note?: string | null;
     client_mutation_id?: string;
+    /** 基准 / 派生来源版本（ID）；与 expected_active_version_id 一起构成版本写入的版本标识。 */
+    base_version_id?: string | null;
+    /** 仅当当前生效指针等于该值时才允许写入（乐观并发校验；空值表示要求当前没有生效版本）。 */
+    expected_active_version_id?: string | null;
   },
 ): Promise<ItineraryVersionView> {
   // 共享核心入口规则：净化未知/记账域字段 → CRS 归一化 → 推导阶段。
@@ -212,6 +216,30 @@ export async function createVersion(
       const existing = await findIdempotentResult(tx, input.client_mutation_id);
       if (existing) return existing;
     }
+    if (input.expected_active_version_id !== undefined) {
+      const planRow = await deps.plans.findById(planId);
+      const currentActiveId = planRow?.active_version_id ?? null;
+      const expected = input.expected_active_version_id ?? null;
+      if (currentActiveId !== expected) {
+        throw AppError.conflict(
+          {
+            reason: 'active_version_mismatch',
+            expected_active_version_id: expected,
+            current_active_version_id: currentActiveId,
+          },
+          '当前生效行程版本已变化，请刷新后重试',
+        );
+      }
+    }
+    if (input.base_version_id) {
+      const baseRow = await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true);
+      if (!baseRow) {
+        throw AppError.conflict(
+          { reason: 'base_version_missing', base_version_id: input.base_version_id },
+          '基准行程版本不存在',
+        );
+      }
+    }
     const versionNo = await deps.itinerary.nextVersionNo(planId);
     await deps.itinerary.create({
       id: versionId,
@@ -226,7 +254,7 @@ export async function createVersion(
       // 规范寄存器要求 importLevel 显式非空；旧 HTTP 写入缺省时按 L0 处理（结构与数据完整）。
       importLevel: normalizeImportLevel(input.import_level),
       importReportJson: JSON.stringify(importReport),
-      derivedFromVersionId: null,
+      derivedFromVersionId: input.base_version_id ?? null,
       note: input.note?.trim() ? input.note.trim() : null,
       createdBy: userId,
       createdAt,
@@ -278,19 +306,28 @@ export async function deleteVersion(deps: ItineraryServiceDeps, planId: string, 
 }
 
 /**
- * 覆盖阶段定义（乐观锁）。
+ * 更新阶段定义（乐观锁）—— **不原地修改旧版本**。
+ *
+ * 阶段更新会创建一个新的派生版本（`derived_from_version_id = 旧生效版本 id`），
+ * 复制当前生效版本的数据与其他元数据并写入新的阶段，然后通过唯一的
+ * `plans.active_version_id` 指针切换到新版本；旧版本内容保持不变（冻结分享、
+ * 草稿基线与历史版本读取都不受影响）。
  *
  * @param deps 依赖。
  * @param planId 计划 id。
  * @param phases 阶段数组。
  * @param revision 乐观锁版本。
+ * @param userId 操作者用户 id（写入新版本 created_by；可空以兼容内部调用）。
  */
 export async function setPhases(
   deps: ItineraryServiceDeps,
   planId: string,
   phases: Phase[],
   revision: number | null,
+  userId: string | null = null,
 ): Promise<Phase[]> {
+  const versionId = newId('itin');
+  const createdAt = nowIso();
   await deps.db.transaction(async () => {
     await deps.itinerary.lockPlan(planId);
     const active = await deps.itinerary.findActive(planId);
@@ -304,7 +341,25 @@ export async function setPhases(
         '计划已被他人修改，请合并后再提交',
       );
     }
-    await deps.itinerary.updatePhases(active.id, JSON.stringify(phases));
+    const versionNo = await deps.itinerary.nextVersionNo(planId);
+    await deps.itinerary.create({
+      id: versionId,
+      planId,
+      versionNo,
+      dataJson: active.data_json,
+      phasesJson: JSON.stringify(phases),
+      fingerprint: active.fingerprint,
+      contractVersion: active.contract_version,
+      rendererVersion: active.renderer_version,
+      source: active.source,
+      importLevel: active.import_level,
+      importReportJson: active.import_report_json,
+      derivedFromVersionId: active.id,
+      note: `阶段更新（派生自 v${active.version_no}）`,
+      createdBy: userId,
+      createdAt,
+    });
+    await deps.plans.setActiveVersion(planId, versionId);
   });
   return phases;
 }

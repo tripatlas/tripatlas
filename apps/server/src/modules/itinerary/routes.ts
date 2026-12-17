@@ -53,6 +53,10 @@ const createVersionSchema = z
     /** 版本备注（如「回退自 v3」），只用于展示。 */
     note: z.string().trim().max(200).optional(),
     client_mutation_id: z.string().trim().min(1).max(128).optional(),
+    /** 基准 / 派生来源版本 ID（写入新版本的 derived_from_version_id）。 */
+    base_version_id: z.string().trim().min(1).max(128).nullable().optional(),
+    /** 仅当当前生效指针等于该值时才允许创建（版本级乐观并发校验）。 */
+    expected_active_version_id: z.string().trim().min(1).max(128).nullable().optional(),
   })
   .strict();
 
@@ -128,7 +132,13 @@ export function createItineraryRouter(deps: ItineraryServiceDeps, rbac: RbacDeps
     validateBody(phasesSchema),
     async (req: Request, res: Response) => {
       const body = req.body as z.infer<typeof phasesSchema>;
-      const result = await setPhases(deps, String(req.params['planId']), body.phases, body.revision ?? null);
+      const result = await setPhases(
+        deps,
+        String(req.params['planId']),
+        body.phases,
+        body.revision ?? null,
+        req.user!.id,
+      );
       res.status(200).json(result);
     },
   );
