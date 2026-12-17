@@ -8,15 +8,16 @@
  * - 行程正文用共享渲染器的静态只读模式；改前版本仅在用户主动切换时按需读取。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { IMPORT_DRAFT_NOT_ADOPTABLE_CODE } from '@tripatlas/core';
 import type { TripDiff } from '@tripatlas/core/edit';
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { Icon } from '../components/Icon.js';
-import { draftSourceLabel, type DraftCompareTarget } from '../components/DraftReview.js';
+import type { DraftCompareTarget } from '../components/DraftReview.js';
 import { sanitizeImportCopy } from '../lib/importIssueCopy.js';
+import { resolveBackTarget, scrollElementToTop } from '../lib/navigation.js';
 import { useOnlineServices } from '../services.js';
 import type { DraftView } from '../types/drafts.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
@@ -52,6 +53,7 @@ export interface ImportDraftConfirmProps {
 export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfirmProps): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
+  const location = useLocation();
   const [busy, setBusy] = useState<'adopt' | 'discard' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -73,16 +75,27 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   const summariesRef = useRef<ItineraryVersionSummary[] | null>(null);
   const beforeCacheRef = useRef<Partial<Record<DraftCompareTarget, ItineraryVersionDetail | null>>>({});
   const beforeSeqRef = useRef(0);
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLElement | null>(null);
 
-  /** 切换「改动 / 完整行程」：顺带把页签滚到顶部，避免新内容被吸顶页签遮住。 */
+  /**
+   * 切换「改动 / 完整行程」：只把新内容顶部对齐到吸顶页签下方一次。
+   * 按天定位由 DraftItineraryView 自己滚动，避免两次滚动互相打架。
+   */
   const switchTab = useCallback((next: 'changes' | 'itinerary'): void => {
     if (next === 'itinerary') setItineraryVisited(true);
     setActiveTab(next);
     requestAnimationFrame(() => {
-      tabsRef.current?.scrollIntoView?.({ block: 'start' });
+      const offset = (tabsRef.current?.offsetHeight ?? 46) + 20;
+      scrollElementToTop(pageRef.current, bodyRef.current, offset);
     });
   }, []);
+
+  const handleBack = useCallback((): void => {
+    const target = resolveBackTarget(location, `/plans/${planId}/drafts`);
+    navigate(target.to, { state: target.state });
+  }, [location, navigate, planId]);
 
   /* 切到另一份草稿时重置本地视图状态。 */
   useEffect(() => {
@@ -102,7 +115,6 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   }, [draft.id, draft.conflict, draft.base_version_no]);
 
   const trip = draft.payload;
-  const tripTitle = (trip?.title ?? '').trim() || '我的行程';
   const placeCount = trip?.places?.length ?? 0;
   const segmentCount = trip?.segments?.length ?? 0;
   const budgetCount = trip?.budget_items?.length ?? 0;
@@ -237,7 +249,8 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
     try {
       await services.drafts.discardDraft(draft.id);
       setDiscardOpen(false);
-      navigate(`/plans/${planId}/drafts`);
+      const target = resolveBackTarget(location, `/plans/${planId}/drafts`);
+      navigate(target.to, { state: target.state });
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : String(cause));
       setDiscardOpen(false);
@@ -268,7 +281,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
         delete beforeCacheRef.current[compareTarget];
         void loadBefore(compareTarget);
       }}
-      missingBeforeText={isFirstVersion ? '确认内容后采纳为正式行程。' : missingBeforeText}
+      missingBeforeText={isFirstVersion ? '' : missingBeforeText}
       onRequestBefore={handleRequestBefore}
       changedDayNos={activeDiff?.changed_day_nos ?? []}
       activeDay={activeDay}
@@ -278,27 +291,19 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   );
 
   return (
-    <div data-testid="import-draft-confirm" className="ta-review-page ta-import-confirm">
+    <div ref={pageRef} data-testid="import-draft-confirm" className="ta-review-page ta-import-confirm">
       <header className="ta-review-head">
         <Button
-          component={Link}
-          to={`/plans/${planId}/drafts`}
           variant="outlined"
           size="small"
           className="ta-back-button"
           startIcon={<Icon name="arrow-left" size={16} />}
           data-testid="draft-review-back"
+          onClick={handleBack}
         >
-          返回草稿
+          返回
         </Button>
-        <div>
-          <h1 className="ta-review-title">确认导入</h1>
-          <p className="ta-muted ta-small ta-review-subtitle">
-            {isFirstVersion
-              ? `《${tripTitle}》的导入草稿：确认内容后采纳为正式行程，或放弃这份草稿。`
-              : `《${tripTitle}》的导入草稿：先看改动和版本提醒，再决定采纳或放弃。`}
-          </p>
-        </div>
+        <h1 className="ta-review-title">确认导入</h1>
       </header>
 
       {isExpired && isPendingStored ? (
@@ -311,18 +316,13 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
         <div className="ta-review-summary__row">
           <b>导入内容概览</b>
           <span className="ta-muted ta-small" data-testid="draft-review-source">
-            来源：{draftSourceLabel(draft.source_channel)}
+            来源：导入
           </span>
           {status ? (
             <span className="ta-chip" data-testid="draft-review-status">
               {status}
             </span>
           ) : null}
-        </div>
-        <div className="ta-small ta-muted" data-testid="draft-review-base">
-          {isFirstVersion
-            ? '采纳后成为正式行程的 v1。'
-            : `基于 v${draft.base_version_no}，采纳后会成为新的正式版本，并整份替换当前行程（生成 v${targetVersionNo}）。`}
         </div>
         <div className="ta-small ta-import-summary" data-testid="import-summary">
           {days} 天 · {placeCount} 个地点 · {segmentCount} 段交通 · {budgetCount} 条预算
@@ -363,10 +363,6 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
                 </li>
               ))}
             </ul>
-          </div>
-        ) : keptIssues.length === 0 ? (
-          <div className="ta-small" style={{ marginTop: 8, color: 'var(--accent)' }}>
-            没有需要特别留意的事项。
           </div>
         ) : null}
 
@@ -445,7 +441,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
         </div>
       ) : null}
 
-      <section className="ta-card ta-import-confirm__body">
+      <section ref={bodyRef} className="ta-import-confirm__body">
         {isFirstVersion ? (
           itineraryView(false)
         ) : (
@@ -455,10 +451,9 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
                 <DraftChangeList diff={activeDiff} activeDay={activeDay} onSelectDay={handleJumpDay} />
               ) : (
                 <section className="ta-card ta-review-changes" data-testid="draft-change-list">
-                  <div className="ta-review-side__head">
-                    <b>改了什么</b>
-                  </div>
-                  <p className="ta-muted ta-small">基准版本已删除，暂时无法对比改动，只能查看改后内容。</p>
+                  <p className="ta-muted ta-small" style={{ margin: '0 0 8px' }}>
+                    基准版本已删除，暂时无法对比改动，只能查看改后内容。
+                  </p>
                   <button
                     type="button"
                     className="ta-chip"
@@ -481,19 +476,11 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
 
       <div className="ta-import-actions ta-review-actions" data-testid="draft-action-bar">
         <div className="ta-review-actions__inner">
-          <div className="ta-review-actions__summary ta-small">
-            {noChanges && isPendingStored
-              ? '与当前版本内容一致，不会生成新版本。'
-              : canAdopt
-                ? isFirstVersion
-                  ? '采纳后会成为正式行程，之前的历史版本仍可找回。'
-                  : `采纳后会生成 v${targetVersionNo}，并整份替换当前行程。`
-                : isReferenceOnly && isPendingStored
-                  ? '内容不完整，只能查看或放弃。'
-                  : isExpired && isPendingStored
-                    ? '草稿已过期，只能查看或放弃。'
-                    : '这份草稿已处理，不能再操作。'}
-          </div>
+          {canAdopt ? (
+            <div className="ta-review-actions__summary ta-small">
+              {isFirstVersion ? '采纳后成为正式行程 v1' : `采纳后生成 v${targetVersionNo}，替换当前 v${currentVersionNo}`}
+            </div>
+          ) : null}
           <div className="ta-review-actions__buttons">
             {canDiscard ? (
               <Button

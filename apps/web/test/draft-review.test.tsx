@@ -176,12 +176,15 @@ function makeDraft(overrides: Partial<DraftView> = {}): DraftView {
   };
 }
 
-function renderPage(): ReturnType<typeof render> {
+function renderPage(
+  initialEntry: string | { pathname: string; state?: Record<string, unknown> } = '/plans/plan_1/drafts/draft_1',
+): ReturnType<typeof render> {
   return render(
-    <MemoryRouter initialEntries={['/plans/plan_1/drafts/draft_1']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route path="/plans/:planId/drafts/:draftId" element={<DraftReviewPage />} />
         <Route path="/plans/:planId/drafts" element={<div>草稿列表占位</div>} />
+        <Route path="/plans/:planId/import" element={<div>导入页占位</div>} />
         <Route path="/plans/:planId/itinerary" element={<div>行程页占位</div>} />
       </Routes>
     </MemoryRouter>,
@@ -290,11 +293,11 @@ describe('完整行程与按需加载改前', () => {
     expect(staticHost?.querySelector('script')).toBeNull();
     expect(after.textContent).toContain('出发');
     expect(after.textContent).toContain('游览');
-    // 日期筛选与正式行程一致：日期 + 全部 / D1 / D2…，不再出现「跳到：第 N 天」
-    expect(screen.getByTestId('preview-day-nav').textContent).toContain('日期');
-    expect(screen.getByTestId('day-filter-all').textContent).toBe('全部');
-    expect(screen.getByTestId('day-jump-1').textContent).toBe('D1');
-    expect(screen.getByTestId('day-jump-2').textContent).toBe('D2');
+    // 日期胶囊只是单行定位条：没有「日期」「全部」，也不隐藏任何一天
+    expect(screen.getByTestId('preview-day-nav').textContent).not.toContain('日期');
+    expect(screen.queryByTestId('day-filter-all')).toBeNull();
+    expect(screen.getByTestId('day-jump-1').textContent).toContain('D1');
+    expect(screen.getByTestId('day-jump-2').textContent).toContain('D2');
     expect(screen.getByTestId('preview-day-nav').textContent).not.toContain('跳到');
     await waitFor(() => expect(container.querySelector('article.daycard[data-d="1"]')).toBeTruthy());
     expect(container.querySelector('.leaflet-container, iframe')).toBeNull();
@@ -313,27 +316,34 @@ describe('完整行程与按需加载改前', () => {
     expect(screen.getByTestId('preview-after').textContent).toContain('云岭行程');
   });
 
-  it('日期胶囊按天筛选：点 D1 只显示第 1 天，点全部恢复全部天', async () => {
+  it('日期胶囊只定位并高亮对应天，不隐藏其他天、不改变页面高度', async () => {
+    const scrollSpy = vi.fn();
+    Object.assign(Element.prototype, { scrollIntoView: scrollSpy });
     const { container } = renderPage();
     fireEvent.click(await screen.findByTestId('draft-tab-itinerary'));
     await waitFor(() => expect(container.querySelector('article.daycard[data-d="2"]')).toBeTruthy());
+    scrollSpy.mockClear();
 
     fireEvent.click(screen.getByTestId('day-jump-1'));
     await waitFor(() => {
-      const card1 = container.querySelector<HTMLElement>('article.daycard[data-d="1"]');
-      const card2 = container.querySelector<HTMLElement>('article.daycard[data-d="2"]');
-      expect(card1?.style.display).not.toBe('none');
-      expect(card2?.style.display).toBe('none');
+      expect(container.querySelector('article.daycard[data-d="1"]')?.classList.contains('ta-draft-changed')).toBe(true);
     });
+    const card1 = container.querySelector<HTMLElement>('article.daycard[data-d="1"]');
+    const card2 = container.querySelector<HTMLElement>('article.daycard[data-d="2"]');
+    expect(card1?.style.display).not.toBe('none');
+    expect(card2?.style.display).not.toBe('none');
     expect(screen.getByTestId('day-jump-1').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('day-filter-all').getAttribute('aria-pressed')).toBe('false');
+    expect(scrollSpy).toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTestId('day-filter-all'));
+    scrollSpy.mockClear();
+    fireEvent.click(screen.getByTestId('day-jump-2'));
     await waitFor(() => {
-      const card2 = container.querySelector<HTMLElement>('article.daycard[data-d="2"]');
-      expect(card2?.style.display).not.toBe('none');
+      expect(container.querySelector('article.daycard[data-d="2"]')?.classList.contains('ta-draft-changed')).toBe(true);
     });
-    expect(screen.getByTestId('day-filter-all').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('article.daycard[data-d="1"]')?.classList.contains('ta-draft-changed')).toBe(false);
+    expect(card1?.style.display).not.toBe('none');
+    expect(card2?.style.display).not.toBe('none');
+    expect(scrollSpy).toHaveBeenCalled();
   });
 
   it('点击改动天 → 切到完整行程、对应 daycard 持续高亮并滚动；天导航同样生效', async () => {
@@ -556,8 +566,10 @@ describe('无改动不升级版本', () => {
     expect(adopt.disabled).toBe(true);
     expect(adopt.textContent).toContain('无需采纳');
     const back = screen.getByTestId('draft-review-back');
-    expect(back.textContent).toContain('返回草稿');
-    expect(back.getAttribute('href')).toBe('/plans/plan_1/drafts');
+    expect(back.textContent?.trim()).toBe('返回');
+    expect(back.getAttribute('href')).toBeNull();
+    fireEvent.click(back);
+    expect(await screen.findByText('草稿列表占位')).toBeTruthy();
   });
 });
 
@@ -611,7 +623,8 @@ describe('导入草稿：确认导入页', () => {
     const { container } = renderPage();
 
     expect(await screen.findByTestId('import-draft-confirm')).toBeTruthy();
-    expect(screen.getByTestId('draft-review-source').textContent).toContain('导入待确认');
+    expect(screen.getByTestId('draft-review-source').textContent).toContain('导入');
+    expect(screen.getByTestId('draft-review-source').textContent).not.toContain('导入待确认');
     expect(screen.getByTestId('preview-after').textContent).toContain('导入行程');
     expect(screen.getByTestId('draft-review-issues').textContent).toContain('缺少班次信息');
     expect(screen.queryByTestId('draft-review-tabs')).toBeNull();
@@ -632,7 +645,7 @@ describe('导入草稿：确认导入页', () => {
     expect(draftsApi.create).not.toHaveBeenCalled();
   });
 
-  it('保留项单独列出，采纳按钮写明保留数量', async () => {
+  it('保留项单独列出，采纳按钮保持简洁', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       importDraft({
         issues: [
@@ -669,8 +682,10 @@ describe('导入草稿：确认导入页', () => {
     expect(adopt.disabled).toBe(true);
     expect(adopt.textContent).toContain('无需采纳');
     const back = screen.getByTestId('draft-review-back');
-    expect(back.textContent).toContain('返回草稿');
-    expect(back.getAttribute('href')).toBe('/plans/plan_1/drafts');
+    expect(back.textContent?.trim()).toBe('返回');
+    expect(back.getAttribute('href')).toBeNull();
+    expect(screen.queryByTestId('draft-review-base')).toBeNull();
+    expect(screen.getByTestId('draft-action-bar').textContent).not.toContain('没有需要特别留意的事项');
   });
 
   it('只有文字日程的不可采纳草稿：只显示参考说明与放弃，没有采纳按钮', async () => {
@@ -753,7 +768,9 @@ describe('导入草稿：确认导入页', () => {
     // 默认对比当前版本：展示会覆盖掉第 4 天的内容
     expect(screen.getByTestId('draft-change-list').textContent).toContain('当前版本的返程安排');
     expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为 v8');
-    expect(screen.getByTestId('draft-review-base').textContent).toContain('v5');
+    // 确认页只在底部操作栏说明一次目标版本，不再重复「基于 v5…」与概览说明
+    expect(screen.queryByTestId('draft-review-base')).toBeNull();
+    expect(screen.getByTestId('draft-action-bar').textContent).toContain('替换当前 v7');
     expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('compare-target-base'));
@@ -781,6 +798,64 @@ describe('导入草稿：确认导入页', () => {
     await waitFor(() => expect(screen.getByTestId('draft-review-error').textContent).toContain('草稿状态已变化'));
     expect(screen.queryByText('行程页占位')).toBeNull();
     expect(screen.getByTestId('import-draft-confirm')).toBeTruthy();
+  });
+});
+
+describe('返回按进入来源逐层退回', () => {
+  it('导入草稿确认页：从导入页进来，返回与放弃都回到导入页', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(
+      makeDraft({
+        base_version_no: 0,
+        diff: null,
+        conflict_diff: null,
+        source_channel: 'inbox_json',
+        payload: buildTrip(2, '导入行程'),
+        issues: [],
+        issues_count: 0,
+      }),
+    );
+    renderPage({
+      pathname: '/plans/plan_1/drafts/draft_1',
+      state: { origin: ['/plans/plan_1/drafts', '/plans/plan_1/import'] },
+    });
+    await screen.findByTestId('import-draft-confirm');
+    fireEvent.click(screen.getByTestId('draft-review-back'));
+    expect(await screen.findByText('导入页占位')).toBeTruthy();
+  });
+
+  it('导入草稿确认页：放弃成功后按来源栈回到上层', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(
+      makeDraft({
+        base_version_no: 0,
+        diff: null,
+        conflict_diff: null,
+        source_channel: 'inbox_json',
+        payload: buildTrip(2, '导入行程'),
+        issues: [],
+        issues_count: 0,
+      }),
+    );
+    renderPage({
+      pathname: '/plans/plan_1/drafts/draft_1',
+      state: { origin: ['/plans/plan_1/drafts', '/plans/plan_1/import'] },
+    });
+    await screen.findByTestId('import-draft-confirm');
+    fireEvent.click(screen.getByTestId('draft-discard'));
+    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
+    await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_1'));
+    expect(await screen.findByText('导入页占位')).toBeTruthy();
+  });
+
+  it('AI 草稿评审页：从外部 AI 抽屉进入时返回到导入页', async () => {
+    renderPage({
+      pathname: '/plans/plan_1/drafts/draft_1',
+      state: { origin: ['/plans/plan_1/itinerary', '/plans/plan_1/import'] },
+    });
+    await screen.findByTestId('draft-change-list');
+    const back = screen.getByTestId('draft-review-back');
+    expect(back.textContent?.trim()).toBe('返回');
+    fireEvent.click(back);
+    expect(await screen.findByText('导入页占位')).toBeTruthy();
   });
 });
 

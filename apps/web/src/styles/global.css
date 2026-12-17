@@ -3957,3 +3957,481 @@ article.daycard > .ta-rec__panel {
 .ta-review-actions__buttons .MuiButton-root {
   white-space: nowrap;
 }
+
+/* ===== 第三轮：草稿页、改动清单、确认页与单滚动行程视图 ===== */
+
+/* 导入页顶部返回与标题同行 */
+.ta-import-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.ta-import-head .ta-import-title {
+  margin: 0;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+/* 草稿页「已处理」只保留一个展开箭头（禁用旧的文字箭头伪元素） */
+.ta-drafts-handled > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.ta-drafts-handled > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ta-drafts-handled > summary::before {
+  content: none !important;
+  display: none !important;
+}
+
+.ta-drafts-handled__summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.ta-drafts-handled__summary::before {
+  content: '';
+  flex: none;
+  width: 0;
+  height: 0;
+  border-left: 5px solid var(--muted);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 0.16s;
+}
+
+.ta-drafts-handled[open] .ta-drafts-handled__summary::before {
+  transform: rotate(90deg);
+}
+
+.ta-drafts-handled__summary .ta-drafts-tab__section-title {
+  margin: 0;
+}
+
+/* 确认页正文不再套第二层卡片 */
+.ta-import-confirm__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 !important;
+  background: transparent;
+  border: 0;
+}
+
+/* 改动清单：单层卡片 + 清晰的变更行 */
+.ta-review-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 12px);
+}
+
+.ta-review-changes__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ta-review-changes__count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.ta-change-group {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.ta-change-group--active {
+  border-color: var(--accent-line, var(--accent));
+}
+
+.ta-change-group__bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  background: var(--surface-2);
+}
+
+.ta-change-group__bar .ta-change-group__head {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ta-change-group__bar .ta-change-group__head--static {
+  cursor: default;
+}
+
+.ta-change-group__title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ta-change-group__date {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ta-change-group__badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ta-change-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ta-change-badge--added {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.ta-change-badge--removed {
+  background: color-mix(in srgb, #c0654c 16%, transparent);
+  color: #9c4531;
+}
+
+.ta-change-badge--count {
+  background: var(--card);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.ta-change-group__go {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ta-change-group__toggle {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.ta-change-group__toggle:hover {
+  border-color: var(--accent-line, var(--accent));
+  color: var(--accent);
+  background: var(--soft);
+}
+
+.ta-change-group__chevron {
+  transition: transform 0.16s ease;
+}
+
+.ta-change-group__toggle[aria-expanded='true'] .ta-change-group__chevron {
+  transform: rotate(90deg);
+}
+
+.ta-change-lines {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ta-change-line {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.ta-change-line--added {
+  background: color-mix(in srgb, var(--accent) 7%, var(--card));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.ta-change-line--removed {
+  background: color-mix(in srgb, #c0654c 7%, var(--card));
+  box-shadow: inset 3px 0 0 #c0654c;
+}
+
+.ta-change-line__label {
+  flex: 0 0 84px;
+  padding-top: 3px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ta-change-line__value {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+}
+
+.ta-change-line__value--pair {
+  align-items: stretch;
+}
+
+.ta-change-line__mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ta-change-line__mark--added {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.ta-change-line__mark--removed {
+  background: color-mix(in srgb, #c0654c 16%, transparent);
+  color: #9c4531;
+}
+
+.ta-change-line__before {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #c0654c 8%, transparent);
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.ta-change-line--removed .ta-change-line__before {
+  color: var(--muted);
+}
+
+.ta-change-line__arrow {
+  flex: none;
+  align-self: center;
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ta-change-line__after {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ta-change-line--added .ta-change-line__after {
+  flex: 1 1 auto;
+  padding: 0;
+  background: transparent;
+}
+
+.ta-change-line--removed .ta-change-line__before {
+  flex: 1 1 auto;
+  padding: 0;
+  background: transparent;
+}
+
+/* 行程日期条：单行横向滚动，不再换行挤压 */
+.ta-day-filter {
+  display: block;
+  margin: 0 0 10px;
+}
+
+.ta-day-filter__chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 2px 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ta-day-filter__chips::-webkit-scrollbar {
+  display: none;
+}
+
+.ta-day-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.ta-day-chip__dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
+.ta-review-body {
+  min-width: 0;
+}
+
+/* 在评审页的滚动容器里给日程卡预留吸顶标签与日期条高度 */
+.ta-review-page article.daycard {
+  scroll-margin-top: 120px;
+}
+
+@media (max-width: 768px) {
+  .ta-import-head {
+    margin-bottom: 10px;
+  }
+
+  .ta-review-changes {
+    padding: 10px 10px;
+  }
+
+  .ta-change-lines {
+    padding: 6px 8px 8px;
+  }
+
+  .ta-change-line {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 8px;
+  }
+
+  .ta-change-line__label {
+    flex: none;
+    padding-top: 0;
+  }
+
+  .ta-change-line__value {
+    width: 100%;
+  }
+
+  .ta-change-line__before,
+  .ta-change-line__after {
+    flex: 1 1 100%;
+  }
+
+  .ta-change-line__value--pair {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .ta-change-line__arrow {
+    display: none;
+  }
+
+  .ta-change-group__go > span {
+    display: none;
+  }
+
+  .ta-review-page article.daycard {
+    scroll-margin-top: 148px;
+  }
+}
+
+/* 改前内容加载中保留改后内容的高度，提示以浮层呈现，避免整页塌陷与滚动复位 */
+.ta-itinerary-days {
+  position: relative;
+}
+
+.ta-itinerary-overlay {
+  position: absolute;
+  top: 24px;
+  left: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.ta-itinerary-overlay > * {
+  pointer-events: auto;
+}
+
+.ta-itinerary-placeholder--overlay {
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: 0 6px 20px rgba(20, 24, 28, 0.12);
+}

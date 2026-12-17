@@ -14,7 +14,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
@@ -31,6 +31,8 @@ import {
   type ResolvedImport,
 } from '@tripatlas/core/parser';
 import { ImportPrecheckPanel } from '../components/ImportPrecheckPanel.js';
+import { Icon } from '../components/Icon.js';
+import { buildOriginState, resolveBackTarget } from '../lib/navigation.js';
 import {
   allowsKeepAsIs,
   defaultDecisionFor,
@@ -86,6 +88,7 @@ export function ImportPage(): JSX.Element {
   const services = useOnlineServices();
   const { planId } = useParams<{ planId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const permissions = usePermissions(planId ?? null);
   const canWrite = permissions.can('itinerary:write');
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -462,7 +465,7 @@ export function ImportPage(): JSX.Element {
         // 草稿交给确认页处理，不能在 resetAll 时被当成孤儿清理。
         attemptRef.current = null;
         resetAll();
-        navigate(`/plans/${planId}/drafts/${draftId}`);
+        navigate(`/plans/${planId}/drafts/${draftId}`, { state: buildOriginState(location) });
         return;
       }
 
@@ -572,10 +575,13 @@ export function ImportPage(): JSX.Element {
         ) : hasUnresolvedBlocking ? null : !preloadReady ? null : noChanges ? (
           <Button
             variant="outlined"
-            onClick={() => navigate(`/plans/${planId}/itinerary`)}
+            onClick={() => {
+              const target = resolveBackTarget(location, `/plans/${planId}/itinerary`);
+              navigate(target.to, { state: target.state });
+            }}
             data-testid="inbox-back-itinerary"
           >
-            返回行程
+            返回
           </Button>
         ) : hasExistingVersion ? (
           <Button
@@ -616,7 +622,22 @@ export function ImportPage(): JSX.Element {
 
   return (
     <div className="ta-import-page" data-testid="import-page">
-      <h1 className="ta-import-title">导入行程</h1>
+      <header className="ta-import-head">
+        <Button
+          variant="outlined"
+          size="small"
+          className="ta-back-button"
+          startIcon={<Icon name="arrow-left" size={16} />}
+          data-testid="import-back"
+          onClick={() => {
+            const target = resolveBackTarget(location, `/plans/${planId}/itinerary`);
+            navigate(target.to, { state: target.state });
+          }}
+        >
+          返回
+        </Button>
+        <h1 className="ta-import-title">导入行程</h1>
+      </header>
 
       {/* 整页可拖拽：不要求精确拖到小方框 */}
       <div

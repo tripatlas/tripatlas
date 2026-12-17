@@ -11,7 +11,7 @@
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { SessionProvider } from '../src/hooks/useSession';
 import { ImportPage } from '../src/pages/ImportPage';
 import { draftsApi } from '../src/services/http/drafts';
@@ -124,15 +124,27 @@ function tripWithOrphanRating(): TripData {
   return trip;
 }
 
-/** 渲染导入页（带一个假的行程页 / 确认页作为跳转落点）。 */
-function renderPage(): void {
+function DraftRouteProbe(): JSX.Element {
+  const location = useLocation();
+  return (
+    <div data-testid="draft-route" data-state={JSON.stringify(location.state)}>
+      评审页落点
+    </div>
+  );
+}
+
+/** 渲染导入页（带一个假的行程页 / 确认页 / 草稿列表作为跳转落点）。 */
+function renderPage(
+  initialEntry: string | { pathname: string; state?: Record<string, unknown> } = '/plans/plan_m4b/import',
+): void {
   render(
-    <MemoryRouter initialEntries={['/plans/plan_m4b/import']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <SessionProvider>
         <Routes>
           <Route path="/plans/:planId/import" element={<ImportPage />} />
           <Route path="/plans/:planId/itinerary" element={<div>行程页落点</div>} />
-          <Route path="/plans/:planId/drafts/:draftId" element={<div>评审页落点</div>} />
+          <Route path="/plans/:planId/drafts" element={<div>草稿列表落点</div>} />
+          <Route path="/plans/:planId/drafts/:draftId" element={<DraftRouteProbe />} />
         </Routes>
       </SessionProvider>
     </MemoryRouter>,
@@ -337,8 +349,40 @@ describe('导入页 · 逐条选择与草稿', () => {
     expect(screen.queryByTestId('inbox-review-draft')).toBeNull();
     expect(screen.queryByTestId('inbox-adopt')).toBeNull();
     expect(screen.queryByTestId('inbox-save-draft')).toBeNull();
-    expect(screen.getByTestId('inbox-back-itinerary')).toBeTruthy();
+    const back = screen.getByTestId('inbox-back-itinerary');
+    expect(back.textContent?.trim()).toBe('返回');
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.getByText('行程页落点')).toBeTruthy());
     expect(draftsApi.create).not.toHaveBeenCalled();
+  });
+
+  it('返回按进入来源退回：从草稿 Tab 进入回草稿列表，直接打开则回行程页', async () => {
+    renderPage({
+      pathname: '/plans/plan_m4b/import',
+      state: { origin: ['/plans/plan_m4b/drafts'] },
+    });
+    fireEvent.click(await screen.findByTestId('import-back'));
+    await waitFor(() => expect(screen.getByText('草稿列表落点')).toBeTruthy());
+  });
+
+  it('直接打开导入页时点「返回」回到行程页', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByTestId('import-back'));
+    await waitFor(() => expect(screen.getByText('行程页落点')).toBeTruthy());
+  });
+
+  it('进入评审页时带上来源栈，供评审页逐层返回', async () => {
+    vi.mocked(listVersions).mockResolvedValue([
+      { id: 'iv_old', plan_id: 'plan_m4b', version_no: 2, summary: '', created_at: '2031-01-02T00:00:00.000Z' } as never,
+    ]);
+    renderPage({
+      pathname: '/plans/plan_m4b/import',
+      state: { origin: ['/plans/plan_m4b/drafts'] },
+    });
+    await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
+    fireEvent.click(screen.getByTestId('inbox-review-draft'));
+    const route = await screen.findByTestId('draft-route');
+    expect(String(route.getAttribute('data-state'))).toContain('/plans/plan_m4b/drafts');
   });
 
   it('空行程（days: []）：只能保存不可采纳草稿，不提供确认导入', async () => {

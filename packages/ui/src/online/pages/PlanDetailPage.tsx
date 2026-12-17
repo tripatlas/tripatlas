@@ -263,15 +263,6 @@ export function PlanDetailPage(): JSX.Element {
                     {shell.state.restoring ? '处理中…' : '设为当前'}
                   </MenuItem>
                 ) : null}
-                {tab === 'itinerary' && permissions.can('itinerary:write') ? (
-                  <MenuItem
-                    component={Link}
-                    to={`/plans/${planId}/import`}
-                    onClick={() => setMenuAnchor(null)}
-                  >
-                    导入行程
-                  </MenuItem>
-                ) : null}
                 {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
                   <MenuItem
                     onClick={() => {
@@ -316,18 +307,6 @@ export function PlanDetailPage(): JSX.Element {
                   restoring={shell.state.restoring}
                   {...(permissions.can('itinerary:write') ? { onRestore: () => void handleRestore() } : {})}
                 />
-              ) : null}
-              {tab === 'itinerary' && permissions.can('itinerary:write') ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<Icon name="upload" size={16} />}
-                  component={Link}
-                  to={`/plans/${planId}/import`}
-                  data-testid="import-button"
-                >
-                  导入
-                </Button>
               ) : null}
               {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
                 <Button
@@ -386,15 +365,6 @@ export function PlanDetailPage(): JSX.Element {
                 open={menuAnchor !== null}
                 onClose={() => setMenuAnchor(null)}
               >
-                {permissions.can('itinerary:write') ? (
-                  <MenuItem
-                    component={Link}
-                    to={`/plans/${planId}/import`}
-                    onClick={() => setMenuAnchor(null)}
-                  >
-                    导入行程
-                  </MenuItem>
-                ) : null}
                 {permissions.can('plan:delete') ? (
                   <MenuItem onClick={() => void handleDelete()} data-testid="delete-plan">
                     删除计划

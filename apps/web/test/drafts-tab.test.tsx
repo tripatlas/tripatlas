@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { DraftsTab } from '@tripatlas/ui/online';
 import { WebOnlineServices } from '../src/services/onlineServices';
 import { draftsApi } from '../src/services/http/drafts';
@@ -40,6 +40,15 @@ function summary(overrides: Partial<DraftSummary>): DraftSummary {
   };
 }
 
+function RouteProbe({ testId, label }: { testId: string; label: string }): JSX.Element {
+  const location = useLocation();
+  return (
+    <div data-testid={testId} data-state={JSON.stringify(location.state)}>
+      {label}
+    </div>
+  );
+}
+
 function renderTab(onPendingCountChange?: (count: number) => void): void {
   render(
     <MemoryRouter initialEntries={['/plans/plan_1/drafts']}>
@@ -49,7 +58,14 @@ function renderTab(onPendingCountChange?: (count: number) => void): void {
             path="/plans/:planId/drafts"
             element={<DraftsTab planId="plan_1" onPendingCountChange={onPendingCountChange} />}
           />
-          <Route path="/plans/:planId/drafts/:draftId" element={<div>草稿详情占位</div>} />
+          <Route
+            path="/plans/:planId/drafts/:draftId"
+            element={<RouteProbe testId="draft-detail-route" label="草稿详情占位" />}
+          />
+          <Route
+            path="/plans/:planId/import"
+            element={<RouteProbe testId="import-route" label="导入页占位" />}
+          />
         </Routes>
       </WebOnlineServices>
     </MemoryRouter>,
@@ -97,6 +113,16 @@ describe('草稿 Tab', () => {
     expect(screen.getByTestId('draft-card-draft_pending').textContent).toContain('导入');
     expect(screen.getByTestId('draft-card-draft_rejected').textContent).toContain('外部 AI');
     expect(screen.queryByTestId('drafts-refresh')).toBeNull();
+    // 页面不放大段说明文字与四格状态汇总，只保留标题、分组和卡片。
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain('确认后才会成为正式行程');
+    expect(text).not.toContain('已过期草稿只能查看或放弃');
+    expect(text).not.toContain('已打回的草稿不能再采纳');
+    expect(text).not.toContain('已采纳或已放弃的记录');
+    expect(document.querySelector('.ta-drafts-stats')).toBeNull();
+    // 已处理折叠只保留一个箭头（旧的字符箭头被隐藏，只留三角）。
+    const handledSummary = document.querySelector('.ta-drafts-handled__summary');
+    expect(handledSummary?.textContent).toContain('已处理');
     expect(onCount).toHaveBeenCalledWith(1);
 
     // 可放弃：待确认与已过期；已打回 / 已处理不显示放弃。
@@ -108,12 +134,14 @@ describe('草稿 Tab', () => {
     expect(screen.getByTestId('draft-open-draft_rejected').textContent).toBe('查看回话');
   });
 
-  it('点击继续确认进入对应草稿页', async () => {
+  it('点击继续确认进入对应草稿页，并带上来源供返回', async () => {
     vi.mocked(draftsApi.list).mockResolvedValue(rows);
     renderTab();
     await screen.findByTestId('drafts-section-pending');
     fireEvent.click(screen.getByTestId('draft-open-draft_pending'));
-    expect(await screen.findByText('草稿详情占位')).toBeTruthy();
+    const route = await screen.findByTestId('draft-detail-route');
+    expect(route.textContent).toContain('草稿详情占位');
+    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/plans/plan_1/drafts"]');
   });
 
   it('放弃草稿：弹确认框，取消不调用；确认后调用接口并刷新列表与角标', async () => {
@@ -146,10 +174,14 @@ describe('草稿 Tab', () => {
     expect(onCount).toHaveBeenLastCalledWith(0);
   });
 
-  it('空状态：提示还没有草稿并给出导入入口', async () => {
+  it('空状态：提示还没有草稿并给出导入入口，导入页知道来源是草稿列表', async () => {
     vi.mocked(draftsApi.list).mockResolvedValue([]);
     renderTab();
     expect(await screen.findByTestId('drafts-empty')).toBeTruthy();
-    expect(screen.getByTestId('drafts-empty-import')).toBeTruthy();
+    expect(screen.getByTestId('drafts-empty').textContent).not.toContain('不会直接改动正式行程');
+    fireEvent.click(screen.getByTestId('drafts-empty-import'));
+    const route = await screen.findByTestId('import-route');
+    expect(route.textContent).toContain('导入页占位');
+    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/plans/plan_1/drafts"]');
   });
 });

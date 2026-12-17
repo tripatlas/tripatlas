@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import {
   addPlaceToDay,
@@ -39,6 +39,7 @@ import { RecordOverlay } from '../components/RecordOverlay.js';
 import { PlaceDetailPanel } from '../components/PlaceDetailPanel.js';
 import { Icon } from '../components/Icon.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
+import { buildOriginState } from '../lib/navigation.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
 import { attachInlineEdit } from '../lib/inlineEdit.js';
@@ -70,6 +71,16 @@ export interface ItineraryTabProps {
 interface SelectedPlace {
   dayNo: number;
   placeKey: string;
+}
+
+/** 空行程页的导入入口：把当前路径记进来源栈，导入页的「返回」才能逐层退回。 */
+function ImportOriginLink({ planId }: { planId: string }): JSX.Element {
+  const location = useLocation();
+  return (
+    <Link to={`/plans/${planId}/import`} state={buildOriginState(location)}>
+      去导入
+    </Link>
+  );
 }
 
 /** 行程 Tab。 */
@@ -285,7 +296,7 @@ export function ItineraryTab({
         </Button>
         {permissions.can('itinerary:write') ? (
           <p className="ta-small ta-muted" style={{ marginTop: 12 }} data-testid="empty-import-hint">
-            已有行程文件？<Link to={`/plans/${planId}/import`}>去导入</Link>
+            已有行程文件？<ImportOriginLink planId={planId} />
           </p>
         ) : null}
       </div>

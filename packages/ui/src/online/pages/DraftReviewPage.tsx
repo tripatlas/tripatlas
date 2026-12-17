@@ -10,7 +10,7 @@
  * 静态只读模式挂载（不内联运行时脚本、不启动监听与地图、整页单滚动）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import type { DraftView } from '../types/drafts.js';
@@ -21,6 +21,7 @@ import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { Icon } from '../components/Icon.js';
 import { ImportDraftConfirm } from './ImportDraftConfirm.js';
+import { resolveBackTarget, scrollElementToTop } from '../lib/navigation.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import type { TripDiff } from '@tripatlas/core/edit';
 
@@ -39,6 +40,7 @@ export function DraftReviewPage(): JSX.Element {
   const services = useOnlineServices();
   const { planId, draftId } = useParams<{ planId: string; draftId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [draft, setDraft] = useState<DraftView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,17 +65,26 @@ export function DraftReviewPage(): JSX.Element {
   const beforeCacheRef = useRef<Partial<Record<DraftCompareTarget, ItineraryVersionDetail | null>>>({});
   const beforeSeqRef = useRef(0);
 
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
-  /** 切换「改动 / 完整行程」：顺带把页签滚到顶部，避免新内容被吸顶页签遮住。 */
+  /** 切换「改动 / 完整行程」：只滚动一次到内容顶部，避开吸顶页签。 */
   const switchTab = useCallback((next: 'changes' | 'itinerary'): void => {
     if (next === 'itinerary') setItineraryVisited(true);
     setActiveTab(next);
     requestAnimationFrame(() => {
-      tabsRef.current?.scrollIntoView?.({ block: 'start' });
+      scrollElementToTop(pageRef.current, bodyRef.current, (tabsRef.current?.offsetHeight ?? 46) + 20);
     });
   }, []);
+
+  /** 按来源返回上一层；直接打开或刷新时回到草稿列表。 */
+  const handleBack = useCallback((): void => {
+    if (!planId) return;
+    const target = resolveBackTarget(location, `/plans/${planId}/drafts`);
+    navigate(target.to, { state: target.state });
+  }, [location, navigate, planId]);
 
   /** 读草稿；不预取版本列表 / 版本内容。 */
   const load = useCallback(async (): Promise<void> => {
@@ -248,7 +259,7 @@ export function DraftReviewPage(): JSX.Element {
     setFocusTick((tick) => tick + 1);
   }, []);
 
-  /** 在完整行程视图里点日期筛选（null = 全部）。 */
+  /** 在完整行程视图里点日期（跳到该天）。 */
   const handleSelectDay = useCallback((dayNo: number | null): void => {
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
@@ -297,18 +308,17 @@ export function DraftReviewPage(): JSX.Element {
     compareTarget === 'current' ? '当前版本内容暂不可用，只能查看改后内容。' : '基准版本已删除，只能查看改后内容。';
 
   return (
-    <div data-testid="draft-review-page" className="ta-review-page">
+    <div ref={pageRef} data-testid="draft-review-page" className="ta-review-page">
       <header className="ta-review-head">
         <Button
-          component={Link}
-          to={`/plans/${planId}/drafts`}
           variant="outlined"
           size="small"
           className="ta-back-button"
           startIcon={<Icon name="arrow-left" size={16} />}
           data-testid="draft-review-back"
+          onClick={handleBack}
         >
-          返回草稿
+          返回
         </Button>
         <div>
           <h1 className="ta-review-title">{isFirstVersion ? '首版行程' : '修改草稿'}</h1>
@@ -378,13 +388,14 @@ export function DraftReviewPage(): JSX.Element {
       ) : null}
 
       <div ref={contentRef} className="ta-review-content">
+        <div ref={bodyRef} className="ta-review-body">
         {isFirstVersion ? (
           <DraftItineraryView
             payload={draft.payload}
             beforePayload={null}
             beforeLabel=""
             showCompare={false}
-            missingBeforeText="首版内容，仅展示这份行程。"
+            missingBeforeText=""
             changedDayNos={[]}
             activeDay={activeDay}
             focusKey={focusTick}
@@ -436,6 +447,7 @@ export function DraftReviewPage(): JSX.Element {
             ) : null}
           </>
         )}
+        </div>
       </div>
 
       <DraftActionBar

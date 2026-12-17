@@ -3,7 +3,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { extractDataRegion } from '@tripatlas/core/contract';
 import type { TripData } from '@tripatlas/core/types';
 import type { Permissions } from '../src/hooks/usePermissions';
@@ -153,6 +153,15 @@ function blobText(blob: Blob): Promise<string> {
   });
 }
 
+function LocationProbe({ testId, label }: { testId: string; label: string }): JSX.Element {
+  const location = useLocation();
+  return (
+    <div data-testid={testId} data-state={JSON.stringify(location.state)}>
+      {label}
+    </div>
+  );
+}
+
 function renderDrawer(options: { permissions?: Permissions; baseVersionNo?: number } = {}): HTMLElement {
   const permissions = options.permissions ?? makePermissions(['itinerary:read', 'itinerary:write']);
   const { container } = render(
@@ -171,7 +180,14 @@ function renderDrawer(options: { permissions?: Permissions; baseVersionNo?: numb
             />
           }
         />
-        <Route path="/plans/:planId/drafts/:draftId" element={<div data-testid="draft-route">草稿评审页</div>} />
+        <Route
+          path="/plans/:planId/drafts/:draftId"
+          element={<LocationProbe testId="draft-route" label="草稿评审页" />}
+        />
+        <Route
+          path="/plans/:planId/import"
+          element={<LocationProbe testId="import-route" label="导入行程页" />}
+        />
       </Routes>
     </MemoryRouter>,
   );
@@ -263,6 +279,7 @@ describe('平台 AI 整份改写', () => {
 
     const draftRoute = await screen.findByTestId('draft-route', {}, { timeout: 4000 });
     expect(draftRoute).toBeTruthy();
+    expect(String(draftRoute.getAttribute('data-state'))).toContain('"origin":["/"]');
   });
 
   it('没有编辑权限时禁用改写并给出说明', async () => {
@@ -414,6 +431,45 @@ describe('外部 AI 接入', () => {
     renderDrawer({ permissions: makePermissions(['itinerary:read', 'itinerary:write']) });
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     expect((await screen.findByTestId('ai-readonly-link') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('材料包模式下有「导入 AI 改好的内容」入口，点击进入导入页并带上来源', async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    const entry = await screen.findByTestId('ai-import-entry');
+    expect((entry as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByTestId('ai-import-entry-card').textContent).toContain('导入 AI 改好的内容');
+    fireEvent.click(entry);
+    const route = await screen.findByTestId('import-route');
+    expect(route.textContent).toContain('导入行程页');
+    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
+  });
+
+  it('MCP 模式下同样能看到导入入口', async () => {
+    aiMock.channels = {
+      mcp: { enabled: true, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: true },
+      html: true,
+      readonly_text: true,
+    };
+    repoMock.mcp = {
+      ...repoMock.mcp,
+      enabled: true,
+      has_token: true,
+      token: 'tmcp_secret',
+      token_hint: 'cret',
+    };
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    expect(await screen.findByTestId('ai-channel-mcp')).toBeTruthy();
+    expect(screen.getByTestId('ai-import-entry')).toBeTruthy();
+  });
+
+  it('没有编辑权限时禁用导入入口并给出说明', async () => {
+    renderDrawer({ permissions: makePermissions(['itinerary:read']) });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    const entry = await screen.findByTestId('ai-import-entry');
+    expect((entry as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('ai-import-entry-card').textContent).toContain('需要行程编辑权限');
   });
 });
 

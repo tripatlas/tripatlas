@@ -8,7 +8,7 @@
  * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持整份改写，统一置灰。
  */
 import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -35,6 +35,7 @@ import { McpConnectionPanel } from './McpConnectionPanel.js';
 import { McpPromptBlock } from './McpPromptBlock.js';
 import { copyText, downloadText } from '../lib/clipboard.js';
 import { buildMcpPrompt, buildReadonlyLink } from '../lib/aiAccess.js';
+import { buildOriginState } from '../lib/navigation.js';
 import { newId } from '../lib/format.js';
 import {
   buildTaskPackage,
@@ -103,6 +104,7 @@ export function AiDrawer({
   permissions,
 }: AiDrawerProps): JSX.Element {
   const navigate = useNavigate();
+  const location = useLocation();
   const isMobile = useMediaQuery('(max-width:768px)');
   const [mode, setMode] = useState<'platform' | 'external'>('platform');
   const [scenario, setScenario] = useState<ScenarioId>('plan');
@@ -193,7 +195,7 @@ export function AiDrawer({
           setPlatformBusy(false);
           setPlatformStatus('生成完成，正在打开待审草稿…');
           onClose();
-          navigate(`/plans/${planId}/drafts/${job.draft_id}`);
+          navigate(`/plans/${planId}/drafts/${job.draft_id}`, { state: buildOriginState(location) });
           return;
         }
         if (job.status === 'failed' || job.status === 'cancelled') {
@@ -787,6 +789,35 @@ export function AiDrawer({
                 ) : null}
               </>
             )}
+
+            <Box
+              data-testid="ai-import-entry-card"
+              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5, mt: 1.5 }}
+            >
+              <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.5 }}>已经拿到改好的行程？</Typography>
+              <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 1 }}>
+                把外部 AI 改好的内容导入进来，先看改动再决定采纳。
+              </Typography>
+              <Button
+                size="small"
+                variant="outlined"
+                fullWidth
+                startIcon={<Icon name="upload" size={16} />}
+                data-testid="ai-import-entry"
+                disabled={!canWrite}
+                onClick={() => {
+                  onClose();
+                  navigate(`/plans/${planId}/import`, { state: buildOriginState(location) });
+                }}
+              >
+                导入 AI 改好的内容
+              </Button>
+              {!canWrite ? (
+                <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
+                  需要行程编辑权限才能导入。
+                </Typography>
+              ) : null}
+            </Box>
           </>
         )}
 

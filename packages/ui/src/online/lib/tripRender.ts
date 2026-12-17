@@ -88,6 +88,7 @@ export function buildStaticTripArtifacts(data: TripData): TripRenderArtifacts {
     layout: 'embedded',
     includeRuntime: false,
     includeData: false,
+    tabs: ['trip'],
   });
   let fragment = extractBodyContent(documentHtml);
   const tokensCss = extractStyleBlock(fragment, 'trip-tokens') ?? '';

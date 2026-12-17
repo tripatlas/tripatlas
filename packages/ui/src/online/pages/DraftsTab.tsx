@@ -8,10 +8,11 @@
  * - 自己占一块滚动区域（外层计划页是 flush 布局，不靠整页滚动）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { Icon, type IconName } from '../components/Icon.js';
 import { formatDateTime } from '../lib/date.js';
+import { buildOriginState } from '../lib/navigation.js';
 import { useOnlineServices } from '../services.js';
 import type { DraftSummary } from '../types/drafts.js';
 
@@ -53,6 +54,7 @@ function sourceMeta(channel: DraftSummary['source_channel']): {
 export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
+  const location = useLocation();
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +177,9 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
           <Button
             size="small"
             variant={draft.status === 'pending' ? 'contained' : 'outlined'}
-            onClick={() => navigate(`/plans/${planId}/drafts/${draft.id}`)}
+            onClick={() =>
+              navigate(`/plans/${planId}/drafts/${draft.id}`, { state: buildOriginState(location) })
+            }
             data-testid={`draft-open-${draft.id}`}
           >
             {openLabel}
@@ -192,29 +196,8 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
           <span className="ta-drafts-head__icon" aria-hidden="true">
             <Icon name="file-text" size={22} />
           </span>
-          <div>
-            <h2 className="ta-drafts-tab__title">草稿</h2>
-            <p className="ta-small ta-muted ta-drafts-head__sub">
-              导入或 AI 修改的内容会先放在这里，确认后才会成为正式行程。
-            </p>
-          </div>
+          <h2 className="ta-drafts-tab__title">草稿</h2>
         </div>
-        {drafts.length > 0 ? (
-          <div className="ta-drafts-stats" aria-label="草稿数量概览">
-            <span className="ta-drafts-stat ta-drafts-stat--pending">
-              待确认 <b>{pending.length}</b>
-            </span>
-            <span className="ta-drafts-stat">
-              已过期 <b>{expired.length}</b>
-            </span>
-            <span className="ta-drafts-stat">
-              已打回 <b>{rejected.length}</b>
-            </span>
-            <span className="ta-drafts-stat">
-              已处理 <b>{handled.length}</b>
-            </span>
-          </div>
-        ) : null}
       </header>
 
       {error ? (
@@ -233,13 +216,10 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
             <Icon name="file-text" size={28} />
           </span>
           <b>还没有草稿</b>
-          <p className="ta-small ta-muted">
-            导入行程或让 AI 修改后，未生效的内容会先出现在这里，不会直接改动正式行程。
-          </p>
           <Button
             size="small"
             variant="contained"
-            onClick={() => navigate(`/plans/${planId}/import`)}
+            onClick={() => navigate(`/plans/${planId}/import`, { state: buildOriginState(location) })}
             data-testid="drafts-empty-import"
           >
             去导入行程
@@ -251,7 +231,6 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
             <div className="ta-drafts-section__head">
               <h3 className="ta-drafts-tab__section-title">待确认</h3>
               <span className="ta-drafts-count">{pending.length}</span>
-              <span className="ta-small ta-muted">需要你看一眼，确认后才会成为正式行程</span>
             </div>
             {pending.length > 0 ? (
               <ul className="ta-draft-list">{pending.map((draft) => renderCard(draft, true))}</ul>
@@ -265,7 +244,6 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
               <div className="ta-drafts-section__head">
                 <h3 className="ta-drafts-tab__section-title">已过期</h3>
                 <span className="ta-drafts-count">{expired.length}</span>
-                <span className="ta-small ta-muted">已过期草稿只能查看或放弃，不能再采纳</span>
               </div>
               <ul className="ta-draft-list">{expired.map((draft) => renderCard(draft, true))}</ul>
             </section>
@@ -276,7 +254,6 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
               <div className="ta-drafts-section__head">
                 <h3 className="ta-drafts-tab__section-title">已打回</h3>
                 <span className="ta-drafts-count">{rejected.length}</span>
-                <span className="ta-small ta-muted">已打回的草稿不能再采纳，可查看当时回话</span>
               </div>
               <ul className="ta-draft-list">{rejected.map((draft) => renderCard(draft, false))}</ul>
             </section>
@@ -287,7 +264,6 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
               <summary className="ta-drafts-handled__summary">
                 <span className="ta-drafts-tab__section-title">已处理</span>
                 <span className="ta-drafts-count">{handled.length}</span>
-                <span className="ta-small ta-muted">已采纳或已放弃的记录</span>
               </summary>
               <ul className="ta-draft-list">{handled.map((draft) => renderCard(draft, false))}</ul>
             </details>

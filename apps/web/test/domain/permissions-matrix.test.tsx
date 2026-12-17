@@ -296,18 +296,13 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     }
   });
 
-  it('itinerary:write：owner/admin 看得到「导入」入口，participant 看不到', async () => {
-    await renderPlanDetail('owner', 'itinerary');
-    expect(screen.queryByTestId('import-button')).toBeTruthy();
-    cleanup();
-
-    await renderPlanDetail('admin', 'itinerary');
-    expect(screen.queryByTestId('import-button')).toBeTruthy();
-    cleanup();
-
-    await renderPlanDetail('participant', 'itinerary');
-    expect(screen.queryByTestId('import-button')).toBeNull();
-    cleanup();
+  it('itinerary:write：已有行程时头部不再放「导入」按钮，统一从「和 AI 改」进入', async () => {
+    for (const user of ['owner', 'admin', 'participant'] as const) {
+      await renderPlanDetail(user, 'itinerary');
+      expect(screen.queryByTestId('import-button'), `${user} 不应再看到头部导入按钮`).toBeNull();
+      expect(screen.queryByTestId('ai-drawer-open'), `${user} 应能打开「和 AI 改」`).toBeTruthy();
+      cleanup();
+    }
   });
 
   it('itinerary:export：三个角色都能看到「导出」按钮（分享访客除外，访客不在本矩阵内）', async () => {
