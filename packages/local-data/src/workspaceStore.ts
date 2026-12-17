@@ -3,6 +3,7 @@ import {
   decodeBase64,
   encodeBase64,
 } from '@tripatlas/core';
+import { sha256Bytes } from '@tripatlas/core/contract';
 import type {
   AttachmentFileStore,
   AttachmentMeta,
@@ -23,7 +24,12 @@ import type {
   WorkspaceStore,
 } from '@tripatlas/core';
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
-import { LOCAL_MIGRATIONS, LOCAL_TABLES, LOCAL_TABLE_COLUMNS } from './localSchema.js';
+import {
+  BACKUP_TABLES,
+  LOCAL_MIGRATIONS,
+  LOCAL_TABLE_COLUMNS,
+  RESET_TABLES,
+} from './localSchema.js';
 
 type Row = Record<string, unknown>;
 
@@ -713,7 +719,7 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
 
     async clearAll(): Promise<void> {
       const run = async (tx: SqliteExecutor) => {
-        for (const table of [...LOCAL_TABLES].reverse()) {
+        for (const table of [...RESET_TABLES].reverse()) {
           await tx.execute(`DELETE FROM "${table}"`);
         }
       };
@@ -773,7 +779,7 @@ export function createSqliteBackupPort(
       };
       await driver.transaction(async (tx) => {
         const collected: Record<string, Row[]> = {};
-        for (const table of LOCAL_TABLES) {
+        for (const table of BACKUP_TABLES) {
           const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
           const select = columns.map((column) => `"${column}"`).join(', ');
           collected[table] = await tx.query<Row>(`SELECT ${select} FROM "${table}"`);
@@ -785,17 +791,21 @@ export function createSqliteBackupPort(
         (row) => row['deleted_at'] === null || row['deleted_at'] === undefined || row['deleted_at'] === '',
       );
       const embeddedFiles: Record<string, string> = {};
+      const missingFiles: string[] = [];
       if (activeAttachmentRows.length > 0) {
-        if (!filesStore) throw new Error('当前平台未配置附件文件存储，无法备份含附件的本地空间');
         for (const row of activeAttachmentRows) {
           const id = typeof row['id'] === 'string' ? row['id'] : '';
-          const fileName = typeof row['file_name'] === 'string' ? row['file_name'] : id;
           if (!id) throw new Error('附件元数据缺少 ID，无法生成完整备份');
-          const bytes = await filesStore.get(id);
-          if (!bytes) throw new Error(`附件文件缺失，无法生成完整备份：${fileName}`);
-          embeddedFiles[id] = encodeBase64(bytes);
+          const bytes = filesStore ? await filesStore.get(id) : null;
+          if (bytes) {
+            embeddedFiles[id] = encodeBase64(bytes);
+          } else {
+            // v2：按需下载 / 内容缺失的附件显式记入 missingFiles，不默认报错阻断备份。
+            missingFiles.push(id);
+          }
         }
       }
+      missingFiles.sort();
       const metaRows = tables['meta'] ?? [];
       const workspaceRow = metaRows.find((row) => row['key'] === 'workspace');
       if (workspaceRow && typeof workspaceRow['value'] === 'string') {
@@ -810,27 +820,32 @@ export function createSqliteBackupPort(
       }
       return {
         format: 'tripatlas-local-backup',
-        formatVersion: 1,
+        formatVersion: 2,
         exportedAt: clock(),
         workspace,
         tables: tables as WorkspaceSnapshot['tables'],
         files: embeddedFiles,
+        missingFiles,
       };
     },
 
     async importSnapshot(snapshot: unknown): Promise<RestoreResult> {
       if (!snapshot || typeof snapshot !== 'object') throw new Error('备份内容格式不正确');
       const data = snapshot as Partial<WorkspaceSnapshot>;
-      if (data.format !== 'tripatlas-local-backup' || data.formatVersion !== 1) {
+      if (
+        data.format !== 'tripatlas-local-backup'
+        || (data.formatVersion !== 1 && data.formatVersion !== 2)
+      ) {
         throw new Error('备份文件格式或版本不受支持');
       }
+      const formatVersion = data.formatVersion;
       const rawTables = data.tables;
       if (!rawTables || typeof rawTables !== 'object' || Array.isArray(rawTables)) {
         throw new Error('备份文件缺少数据表');
       }
       const tables: Record<string, Row[]> = {};
       for (const table of Object.keys(rawTables)) {
-        if (!LOCAL_TABLES.includes(table)) throw new Error(`备份包含未知数据表：${table}`);
+        if (!BACKUP_TABLES.includes(table)) throw new Error(`备份包含未知数据表：${table}`);
         const rows = (rawTables as Record<string, unknown>)[table];
         if (!Array.isArray(rows)) throw new Error(`备份数据表 ${table} 格式不正确`);
         for (const row of rows) {
@@ -926,10 +941,10 @@ export function createSqliteBackupPort(
         }
       }
 
-      // 附件完整性校验：仅未删除的附件元数据需要与文件一一对应；大小一致，单项不超过上限。
+      // 附件完整性校验：仅未删除附件需要处理；v2 允许在 missingFiles 中显式声明“元数据有、内容未下载”。
       const attachmentRows = tables['attachments'] ?? [];
       const activeAttachmentRows = attachmentRows.filter((row) => row['deleted_at'] === null || row['deleted_at'] === undefined);
-      const expected = new Map<string, number>();
+      const expected = new Map<string, { size: number; row: Row }>();
       for (const row of activeAttachmentRows) {
         const id = typeof row['id'] === 'string' ? row['id'] : '';
         const size = row['byte_size'];
@@ -938,15 +953,33 @@ export function createSqliteBackupPort(
         if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0 || size > MAX_ATTACHMENT_BYTES) {
           throw new Error(`备份中附件大小无效：${row['file_name'] ?? id}`);
         }
-        expected.set(id, size);
+        expected.set(id, { size, row });
+      }
+      const rawFilesInput = data.files;
+      if (rawFilesInput !== undefined && (!rawFilesInput || typeof rawFilesInput !== 'object' || Array.isArray(rawFilesInput))) {
+        throw new Error('备份中附件内容格式不正确');
+      }
+      const rawFiles = (rawFilesInput ?? {}) as Record<string, unknown>;
+      const missingIds = new Set<string>();
+      if (data.missingFiles !== undefined) {
+        if (formatVersion < 2) throw new Error('旧版备份不支持未下载附件标记');
+        if (!Array.isArray(data.missingFiles) || data.missingFiles.some((id) => typeof id !== 'string')) {
+          throw new Error('备份中未下载附件列表格式不正确');
+        }
+        for (const rawId of data.missingFiles) {
+          const id = rawId as string;
+          if (!expected.has(id)) throw new Error(`备份中未下载附件列表含未知附件：${id}`);
+          if (missingIds.has(id)) throw new Error(`备份中未下载附件列表重复：${id}`);
+          if (Object.prototype.hasOwnProperty.call(rawFiles, id)) {
+            throw new Error(`备份中附件同时标记为未下载与已提供内容：${id}`);
+          }
+          missingIds.add(id);
+        }
       }
       const decodedFiles = new Map<string, Uint8Array>();
-      if (data.files !== undefined) {
-        if (!data.files || typeof data.files !== 'object' || Array.isArray(data.files)) {
-          throw new Error('备份中附件内容格式不正确');
-        }
-        const rawFiles = data.files as Record<string, unknown>;
-        for (const id of expected.keys()) {
+      if (rawFilesInput !== undefined || expected.size > 0) {
+        for (const [id, entry] of expected) {
+          if (missingIds.has(id)) continue;
           const raw = rawFiles[id];
           if (typeof raw !== 'string') throw new Error(`备份缺少附件文件内容：${id}`);
           let bytes: Uint8Array;
@@ -955,15 +988,25 @@ export function createSqliteBackupPort(
           } catch {
             throw new Error(`备份中附件内容损坏：${id}`);
           }
-          if (bytes.byteLength !== expected.get(id)) throw new Error(`备份中附件大小不一致：${id}`);
+          if (bytes.byteLength !== entry.size) throw new Error(`备份中附件大小不一致：${id}`);
+          const actualHash = sha256Bytes(bytes);
+          const recordedRaw = entry.row['sha256'];
+          if (typeof recordedRaw === 'string' && recordedRaw.trim() !== '') {
+            const normalized = recordedRaw.trim().toLowerCase().startsWith('sha256:')
+              ? recordedRaw.trim().slice('sha256:'.length).toLowerCase()
+              : recordedRaw.trim().toLowerCase();
+            if (!/^[0-9a-f]{64}$/.test(normalized)) throw new Error(`备份中附件哈希格式不正确：${id}`);
+            if (normalized !== actualHash) throw new Error(`备份中附件哈希不一致：${id}`);
+          } else {
+            // 旧备份没有哈希列或为空：导入时计算并回填哈希。
+            entry.row['sha256'] = actualHash;
+          }
           decodedFiles.set(id, bytes);
         }
         for (const id of Object.keys(rawFiles)) {
           if (!expected.has(id)) throw new Error(`备份包含多余的附件文件：${id}`);
+          if (missingIds.has(id)) throw new Error(`备份中附件同时标记为未下载与已提供内容：${id}`);
         }
-      } else if (activeAttachmentRows.length > 0) {
-        // 旧版备份没有 files 字段；若含未删除附件元数据则无法恢复出文件
-        throw new Error('备份缺少附件文件内容，无法完整恢复');
       }
       if (decodedFiles.size > 0 && !filesStore) {
         throw new Error('当前平台未配置附件文件存储，无法恢复该备份中的附件');
@@ -984,10 +1027,11 @@ export function createSqliteBackupPort(
 
       try {
         await driver.transaction(async (tx) => {
-          for (const table of [...LOCAL_TABLES].reverse()) {
+          // 清空业务表与同步元数据表（恢复得到未绑定的本地空间）；仅回填备份白名单业务表。
+          for (const table of [...RESET_TABLES].reverse()) {
             await tx.execute(`DELETE FROM "${table}"`);
           }
-          for (const table of LOCAL_TABLES) {
+          for (const table of BACKUP_TABLES) {
             const rows = tables[table] ?? [];
             const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
             for (const row of rows) {
@@ -1028,7 +1072,8 @@ export function createSqliteBackupPort(
         plans: restoredPlans,
         expenses: restoredExpenses,
         versions: restoredVersions,
-        attachments: decodedFiles.size,
+        attachments: activeAttachmentRows.length,
+        missingAttachments: missingIds.size,
       };
     },
   };

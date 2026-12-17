@@ -327,7 +327,8 @@ describe('local unified data model migration (v2)', () => {
     expect(active?.displayOrder).toBe(1);
     expect(active?.importLevel).toBe('L0');
     const attachments = await store.attachments.listByPlan('p-old');
-    expect(attachments[0]?.sha256).toBeUndefined();
+    expect(attachments[0]?.sha256).toBe(createHash('sha256').update(Buffer.from('abc')).digest('hex'));
+    expect(restored.missingAttachments).toBe(0);
     expect(await app.attachments.read('att-old')).toMatchObject({ attachment: { id: 'att-old' } });
 
     // 新格式备份包含拆分后的表，且恢复同样剥离账号链接。
@@ -338,5 +339,67 @@ describe('local unified data model migration (v2)', () => {
     expect(exported.tables['plan_members']?.[0]).not.toHaveProperty('user_id');
     expect(exported.tables['itinerary_versions']?.[0]).toHaveProperty('display_order');
     expect(exported.tables['itinerary_versions']?.[0]).not.toHaveProperty('is_active');
+  });
+
+  it('v2 backup records metadata-only (undownloaded/missing) attachments in missingFiles without failing', async () => {
+    const { app, files } = await openApp();
+    const plan = await app.plans.create({
+      title: '按需附件备份', origin: '', destinations: [], travelers: 1, preferences: {},
+    });
+    const bytes = new TextEncoder().encode('on-demand-attachment');
+    const meta = await app.attachments.add({
+      planId: plan.id, fileName: '按需.png', mimeType: 'image/png', bytes,
+    });
+    // 模拟“元数据已同步、内容尚未下载 / 缺失”。
+    await files.delete(meta.id);
+
+    const backup = await app.data.exportBackup();
+    const parsed = JSON.parse(backup.json) as {
+      formatVersion: number;
+      files: Record<string, string>;
+      missingFiles: string[];
+      tables: { attachments: Array<Record<string, unknown>> };
+    };
+    expect(parsed.formatVersion).toBe(2);
+    expect(parsed.files[meta.id]).toBeUndefined();
+    expect(parsed.missingFiles).toEqual([meta.id]);
+    expect(parsed.tables.attachments).toHaveLength(1);
+
+    await app.workspace.deleteAllData();
+    const restored = await app.data.restoreBackup(backup.json);
+    expect(restored.restored).toBe(true);
+    expect(restored.attachments).toBe(1);
+    expect(restored.missingAttachments).toBe(1);
+    expect(await app.attachments.listByPlan(plan.id)).toHaveLength(1);
+    expect(await files.listIds()).toEqual([]);
+    await expect(app.attachments.read(meta.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('v2 import validates attachment hash and rejects tampered content without touching current data', async () => {
+    const { app, files, store } = await openApp();
+    const plan = await app.plans.create({
+      title: '哈希校验备份', origin: '', destinations: [], travelers: 1, preferences: {},
+    });
+    const bytes = new TextEncoder().encode('original-attachment-bytes');
+    const meta = await app.attachments.add({
+      planId: plan.id, fileName: '原图.png', mimeType: 'image/png', bytes,
+    });
+    const backup = await app.data.exportBackup();
+    const parsed = JSON.parse(backup.json) as {
+      files: Record<string, string>;
+      missingFiles: string[];
+    };
+
+    const tampered = structuredClone(parsed);
+    tampered.files[meta.id] = encodeBase64(new TextEncoder().encode('tampered-attachment-bytes'));
+    await expect(app.data.restoreBackup(JSON.stringify(tampered))).rejects.toThrow('哈希不一致');
+    expect((await app.attachments.read(meta.id)).bytes).toEqual(bytes);
+    expect(await files.listIds()).toEqual([meta.id]);
+
+    // v2 missingFiles 与 files 同时包含同一附件 → 拒绝（语义矛盾）。
+    const contradictory = structuredClone(parsed);
+    contradictory.missingFiles = [meta.id];
+    await expect(app.data.restoreBackup(JSON.stringify(contradictory))).rejects.toThrow('同时标记');
+    expect((await store.attachments.listByPlan(plan.id)).map((item) => item.id)).toEqual([meta.id]);
   });
 });

@@ -265,7 +265,7 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
   },
 ];
 
-/** 备份/恢复涉及的本地表白名单（不含 SQLite 系统表）。 */
+/** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
 export const LOCAL_TABLES: readonly string[] = [
   'meta',
   'plans',
@@ -279,6 +279,18 @@ export const LOCAL_TABLES: readonly string[] = [
   'ai_jobs',
   'attachments',
 ];
+
+/** 备份导出白名单（当前与业务表一致；同步元数据永不进入备份）。 */
+export const BACKUP_TABLES: readonly string[] = LOCAL_TABLES;
+
+/**
+ * 同步元数据表（绑定、副本身份、发件箱、已应用操作、回执、游标、冲突、blob 缓存状态）。
+ * 首版尚未引入这些表；后续追加迁移时在此登记，备份导出不包含，清空/恢复统一清理。
+ */
+export const SYNC_TABLES: readonly string[] = [];
+
+/** 清空 / 恢复时需清理的全部表（业务表 + 同步表），逆序删除以满足外键依赖。 */
+export const RESET_TABLES: readonly string[] = [...SYNC_TABLES, ...LOCAL_TABLES];
 
 export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   meta: ['key', 'value'],

@@ -295,12 +295,15 @@ export interface ImportResult {
 
 export interface WorkspaceSnapshot {
   format: 'tripatlas-local-backup';
-  formatVersion: 1;
+  /** v1 旧格式长期可导入；v2 增加 missingFiles 显式记录“元数据有、内容未下载”的附件。 */
+  formatVersion: 1 | 2;
   exportedAt: string;
   workspace: WorkspaceInfo;
   tables: Record<string, Array<Record<string, unknown>>>;
   /** 附件文件内容（attachment id -> Base64），与 attachments 表一起构成完整快照。 */
   files?: Record<string, string>;
+  /** v2：元数据存在但内容尚未下载 / 当前缺失的附件 id 列表（显式记录，不默认报错）。 */
+  missingFiles?: string[];
 }
 
 export interface RestoreResult {
@@ -309,6 +312,8 @@ export interface RestoreResult {
   expenses: number;
   versions: number;
   attachments?: number;
+  /** v2 恢复时内容未随备份提供的附件元数据数量（仅元数据，不可读取内容）。 */
+  missingAttachments?: number;
 }
 
 export interface BackupFileInfo {

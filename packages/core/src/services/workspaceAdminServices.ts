@@ -356,7 +356,7 @@ export function createDataService(deps: {
       if (snapshot.format !== 'tripatlas-local-backup') {
         throw new AppError('VALIDATION', '这不是 TriAtlas 本地备份文件');
       }
-      if (snapshot.formatVersion !== 1) {
+      if (snapshot.formatVersion !== 1 && snapshot.formatVersion !== 2) {
         throw new AppError('VALIDATION', `不支持的备份版本：${String(snapshot.formatVersion)}`);
       }
       if (!snapshot.tables || typeof snapshot.tables !== 'object') {
