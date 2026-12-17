@@ -10,7 +10,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MapPayload } from '@tripatlas/shared/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
 import { MAP_SDK_TIMEOUT_MS, amapAdapter } from '../src/lib/mapAdapter';
 
 /** 一份最小地图载荷（本用例只关心 SDK 加载，不关心几何）。 */

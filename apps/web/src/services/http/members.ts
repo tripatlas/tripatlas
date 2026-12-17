@@ -14,7 +14,7 @@
 
 import { getCurrentUser, request } from './client';
 import type { Member } from '@tripatlas/ui/online';
-import type { MemberContact, MemberStatus } from '@tripatlas/shared/types';
+import type { MemberContact, MemberStatus } from '@tripatlas/core/types';
 
 /** 邀请结果。 */
 export interface InvitationResult {

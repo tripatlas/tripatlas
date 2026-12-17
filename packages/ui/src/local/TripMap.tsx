@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { gcj02ToWgs84 } from '@tripatlas/shared/geo';
+import { gcj02ToWgs84 } from '@tripatlas/core/geo';
 import type { TripData } from '@tripatlas/core';
 
 export interface MapPoint {

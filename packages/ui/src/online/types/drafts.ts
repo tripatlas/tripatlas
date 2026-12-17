@@ -1,6 +1,6 @@
 /** 草稿接口视图类型。 */
-import type { TripDiff } from '@tripatlas/shared/edit';
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripDiff } from '@tripatlas/core/edit';
+import type { TripData } from '@tripatlas/core/types';
 
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'expired';
 

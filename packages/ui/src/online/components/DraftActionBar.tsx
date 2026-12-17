@@ -10,7 +10,7 @@ import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import { copyText } from '../lib/clipboard.js';
 import type { DraftView } from '../types/drafts.js';
-import type { TripDiff } from '@tripatlas/shared/edit';
+import type { TripDiff } from '@tripatlas/core/edit';
 
 /** 操作栏属性。 */
 export interface DraftActionBarProps {

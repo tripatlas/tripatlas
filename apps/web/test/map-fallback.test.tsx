@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import type { MapPayload } from '@tripatlas/shared/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
 import { MapView } from '../src/components/MapView';
 import { filterSketchPayload } from '../src/components/SketchMap';
 import {

@@ -5,8 +5,8 @@
  * - 节点小计要求有效类别匹配节点默认类别（住宿节点记成城际交通不再算在住宿节点上）。
  */
 import { describe, expect, it, vi } from 'vitest';
-import { buildLiveNodes } from '@tripatlas/shared/live';
-import type { Expense, TripData } from '@tripatlas/shared/types';
+import { buildLiveNodes } from '@tripatlas/core/live';
+import type { Expense, TripData } from '@tripatlas/core/types';
 
 vi.mock('../src/services/http/onlineApi', () => ({
   computeShares: () => [],

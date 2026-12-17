@@ -1,9 +1,8 @@
-#!/usr/bin/env node
 /**
  * 生成渲染器运行时脚本常量。
  * ---------------------------------------------------------------
  * 【为什么要这一步】
- * 导出的 HTML / Web 端挂载的运行时脚本，必须与 `packages/shared` 里的渲染函数
+ * 导出的 HTML / Web 端挂载的运行时脚本，必须与 `packages/core` 里的渲染函数
  * **同一份实现**。早先的做法是运行期用 `Function.prototype.toString()` 把函数
  * 源码拼进脚本 —— 但这在**压缩产物**里必然失效：标识符被改名
  * （`renderDayCards` → `sE`），脚本模板里写死的名字找不到，整段运行时抛
@@ -16,8 +15,8 @@
  * `src/renderer/runtimeScript.generated.ts`。压缩器只压缩代码，不碰字符串。
  *
  * 【一致性】
- * - `npm run build` 会先跑本脚本，产物永远是最新的；
- * - `--check` 只比对不写入，供测试与 CI 做「生成物未过期」门禁。
+ * - 修改 `runtimeProgram.ts` 后显式运行 `npm run gen:runtime` 更新生成物；
+ * - `--check` 只比对不写入，供测试与根级 `verify` 做「生成物未过期」门禁。
  *
  * 用法：
  *   node scripts/gen-runtime-script.mjs           # 生成 / 覆盖
@@ -42,7 +41,7 @@ const HEADER = `/**
  * \`src/renderer/runtimeProgram.ts\` 生成。
  *
  * 修改运行时行为请改 \`runtimeProgram.ts\`，然后：
- *   npm run gen:runtime        （或直接 npm run build）
+ *   npm run gen:runtime
  *
  * 【为什么提交生成物】Web 端与导出的 HTML 都消费这个字符串；它必须在
  * 构建期就确定，不能依赖运行期的函数源码（压缩后标识符会改名）。
@@ -105,7 +104,7 @@ if (CHECK) {
   }
   if (current !== next) {
     console.error(
-      '✗ runtimeScript.generated.ts 已过期：请运行 `npm run gen:runtime`（或 `npm run build`）后重新提交。',
+      '✗ runtimeScript.generated.ts 已过期：请运行 `npm run gen:runtime` 后重新提交。',
     );
     process.exit(1);
   }

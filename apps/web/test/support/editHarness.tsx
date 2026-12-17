@@ -11,8 +11,8 @@
  * 页面/路由/Dexie 都是噪音；版本落库由 `vi.mock('../src/services/http/onlineApi')` 计数即可。
  */
 
-import type { TripData } from '@tripatlas/shared/types';
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
+import type { TripData } from '@tripatlas/core/types';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
 import { fireEvent, screen } from '@testing-library/react';
 import type { CapabilityId } from '../../src/lib/capabilities';
 import type { ItineraryVersion, Plan } from '../../src/data/types';

@@ -1,5 +1,5 @@
 /**
- * 账单分摊与结算的纯函数薄透传（规则本体来自 `@tripatlas/shared/split`）。
+ * 账单分摊与结算的纯函数薄透传（规则本体来自 `@tripatlas/core/split`）。
  */
 
 import {
@@ -10,9 +10,9 @@ import {
   splitEqual,
   splitExcludeAll,
   type Share,
-} from '@tripatlas/shared/split';
-import { attributeExpensePhase, type PhaseAttribution } from '@tripatlas/shared/phase';
-import type { Expense, Member, Phase, SplitMode } from '@tripatlas/shared/types';
+} from '@tripatlas/core/split';
+import { attributeExpensePhase, type PhaseAttribution } from '@tripatlas/core/phase';
+import type { Expense, Member, Phase, SplitMode } from '@tripatlas/core/types';
 
 /** 按分摊方式计算份额。 */
 export function computeShares(

@@ -28,7 +28,7 @@ import {
   type DraftSourceChannel,
   type DraftStatus,
 } from '@tripatlas/core';
-import { diffTrips, type TripDiff } from '@tripatlas/shared/edit';
+import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
 
 import { AppError } from '../../lib/errors.js';
 import { addDaysIso, newId, nowIso } from '../../lib/ids.js';

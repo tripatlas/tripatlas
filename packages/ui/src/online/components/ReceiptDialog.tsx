@@ -9,7 +9,7 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import type { Expense } from '@tripatlas/shared/types';
+import type { Expense } from '@tripatlas/core/types';
 import type { Receipt } from '../types/expenses.js';
 import { useOnlineServices } from '../services.js';
 

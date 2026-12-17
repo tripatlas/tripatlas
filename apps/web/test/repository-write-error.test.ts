@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createExpense } from '../src/services/http/onlineApi';
 import { persistSession } from '../src/data/session';
 import { fakeServer } from './support/fakeServer';
-import type { Expense } from '@tripatlas/shared/types';
+import type { Expense } from '@tripatlas/core/types';
 
 const PLAN_ID = 'plan_w';
 

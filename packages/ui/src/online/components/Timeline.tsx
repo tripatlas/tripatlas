@@ -8,7 +8,7 @@
  * 因此时间轴、行程列表、地图三者的筛选状态天然一致。
  */
 
-import type { ItineraryDay, Phase } from '@tripatlas/shared/types';
+import type { ItineraryDay, Phase } from '@tripatlas/core/types';
 
 /** 时间轴属性。 */
 export interface TimelineProps {

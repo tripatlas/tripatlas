@@ -12,7 +12,7 @@
 
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import type { Member, MemberRole } from '@tripatlas/shared/types';
+import type { Member, MemberRole } from '@tripatlas/core/types';
 import {
 
 

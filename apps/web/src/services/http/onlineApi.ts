@@ -3,12 +3,12 @@
  * ---------------------------------------------------------------
  * Web 端唯一数据源是服务端数据库：本模块负责把服务端 wire 响应映射成共享 UI
  * 使用的领域类型，并通过 `onlineServices.tsx` 注入页面。纯分摊 / 结算规则直接使用
- * `@tripatlas/shared` 与 `@tripatlas/ui/online`，不在此处另存一份。
+ * `@tripatlas/core` 与 `@tripatlas/ui/online`，不在此处另存一份。
  *
  * 数据流：OnlineServices → services/http/onlineApi → services/http/* → server。
  */
 
-import type { Expense, Member, TripData } from '@tripatlas/shared/types';
+import type { Expense, Member, TripData } from '@tripatlas/core/types';
 
 import { ApiError } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
@@ -48,7 +48,7 @@ import type {
   ShareLinkCreated,
   ShareLinkMeta,
 } from '../../data/types';
-import { newId } from '@tripatlas/shared/format';
+import { newId } from '@tripatlas/core/format';
 
 /* ── 计划 ─────────────────────────────────────────────────── */
 
@@ -343,7 +343,7 @@ export async function uploadReceipt(
   return expenseApi.uploadReceipt(planId, expenseId, files);
 }
 
-/* ── 分摊 / 结算（口径全部来自 @tripatlas/shared/split） ────── */
+/* ── 分摊 / 结算（口径全部来自 @tripatlas/core/split） ────── */
 
 /** 列出分享链接（服务端已显式映射，`created_by` 缺失为 ''）。 */
 export async function listShareLinks(planId: string): Promise<ShareLinkMeta[]> {

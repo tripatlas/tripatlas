@@ -21,11 +21,11 @@ import { describe, expect, it, vi } from 'vitest';
  */
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import { assertIntegerAmount, perPerson } from '@tripatlas/shared/money';
-import { settle, splitEqual, personalStats } from '@tripatlas/shared/split';
-import { validateTripData } from '@tripatlas/shared/parser';
-import type { Expense, Member } from '@tripatlas/shared/types';
+import { summarizeBudget } from '@tripatlas/core/budget';
+import { assertIntegerAmount, perPerson } from '@tripatlas/core/money';
+import { settle, splitEqual, personalStats } from '@tripatlas/core/split';
+import { validateTripData } from '@tripatlas/core/parser';
+import type { Expense, Member } from '@tripatlas/core/types';
 import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../../src/data/session';
 import { fakeServer } from '../support/fakeServer';

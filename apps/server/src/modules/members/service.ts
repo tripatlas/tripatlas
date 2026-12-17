@@ -8,7 +8,7 @@
  * —— 分享模块只读这一列，从而在数据访问层也保持与成员域的物理隔离。
  */
 import { normalizeMemberDisplayName } from '@tripatlas/core';
-import { formatCents } from '@tripatlas/shared/money';
+import { formatCents } from '@tripatlas/core/money';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';

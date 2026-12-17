@@ -3,21 +3,21 @@ import {
   PAYMENT_METHODS,
   SPLIT_MODES,
   UNIT_BASES,
-} from '@tripatlas/shared/constants';
+} from '@tripatlas/core/constants';
 import {
   computeExpenseAmountCny,
   computeExpenseShares,
   ExpenseRuleError,
-} from '@tripatlas/shared/expenses';
-import { attributeExpensePhase, buildDateToDayResolver } from '@tripatlas/shared/phase';
-import { settle, personalStats, type Share } from '@tripatlas/shared/split';
+} from '@tripatlas/core/expenses';
+import { attributeExpensePhase, buildDateToDayResolver } from '@tripatlas/core/phase';
+import { settle, personalStats, type Share } from '@tripatlas/core/split';
 import type {
   Expense,
   Member,
   PersonalStats,
   Settlement,
   SplitMode,
-} from '@tripatlas/shared/types';
+} from '@tripatlas/core/types';
 
 import { AppError } from '../errors.js';
 import type {

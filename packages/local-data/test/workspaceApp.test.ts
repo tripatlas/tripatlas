@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { computeExpenseShares } from '@tripatlas/shared/expenses';
+import { computeExpenseShares } from '@tripatlas/core/expenses';
 import {
   MAX_ATTACHMENT_BYTES,
   createCapabilityProfile,

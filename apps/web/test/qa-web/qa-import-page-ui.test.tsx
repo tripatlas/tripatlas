@@ -17,8 +17,8 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { parseImport } from '@tripatlas/shared/parser';
-import { renderTripHtml } from '@tripatlas/shared/renderer';
+import { parseImport } from '@tripatlas/core/parser';
+import { renderTripHtml } from '@tripatlas/core/renderer';
 import { SessionProvider } from '../../src/hooks/useSession';
 import { ImportPage } from '../../src/pages/ImportPage';
 import { fakeServer } from '../support/fakeServer';

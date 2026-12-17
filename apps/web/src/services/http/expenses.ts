@@ -13,13 +13,13 @@
 
 import { downloadBlob, request, uploadMultipart } from './client';
 import type { Expense } from '@tripatlas/ui/online';
-import { COST_CATEGORIES } from '@tripatlas/shared/constants';
+import { COST_CATEGORIES } from '@tripatlas/core/constants';
 import type {
   ExpenseCategory,
   PaymentMethod,
   SplitMode,
   UnitBasis,
-} from '@tripatlas/shared/types';
+} from '@tripatlas/core/types';
 
 /** 账单查询参数。 */
 export interface ExpenseQuery {

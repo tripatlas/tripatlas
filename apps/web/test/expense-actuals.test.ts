@@ -7,8 +7,8 @@ import {
   renderCostDetail,
   renderCostSummary,
   renderCostTypeSummary,
-} from '@tripatlas/shared/renderer';
-import type { Expense } from '@tripatlas/shared/types';
+} from '@tripatlas/core/renderer';
+import type { Expense } from '@tripatlas/core/types';
 
 import {
   ACTUAL_SECTION_HEADER,

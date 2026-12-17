@@ -13,7 +13,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import Paper from '@mui/material/Paper';
-import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/shared/ai';
+import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
 import { McpAccessCard } from '../components/McpAccessCard.js';
 import { useSession } from '../session.js';

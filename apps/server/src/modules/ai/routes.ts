@@ -15,7 +15,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 
-import type { Phase, TripData } from '@tripatlas/shared';
+import type { Phase, TripData } from '@tripatlas/core';
 
 import { sha256 } from '../../lib/crypto.js';
 import { hasCapability } from '../../lib/capabilities.js';

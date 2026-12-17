@@ -2,7 +2,7 @@
  * 同步域仓储：幂等键记录与按游标增量查询。
  */
 import type { Database, Row } from '../../db/driver/types.js';
-import type { SyncCursor, SyncEntity } from '@tripatlas/shared/sync';
+import type { SyncCursor, SyncEntity } from '@tripatlas/core/sync';
 import { nowIso } from '../../lib/ids.js';
 
 /** 单次 pull 最多返回的变更数。 */

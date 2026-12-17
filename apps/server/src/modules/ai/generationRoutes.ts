@@ -11,7 +11,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
-import { AI_GENERATION_LIMITS, AI_GENERATION_SOURCES } from '@tripatlas/shared/ai';
+import { AI_GENERATION_LIMITS, AI_GENERATION_SOURCES } from '@tripatlas/core/ai';
 
 import { hasCapability } from '../../lib/capabilities.js';
 import { requireAuth } from '../../middleware/auth.js';

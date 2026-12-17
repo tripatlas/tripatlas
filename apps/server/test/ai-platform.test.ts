@@ -3,7 +3,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createEmptyTrip } from '@tripatlas/shared/contract';
+import { createEmptyTrip } from '@tripatlas/core/contract';
 
 import type { AiProviderClient, AiRuntimeConfig } from '../src/modules/ai/providers.js';
 import { decryptScopedSecret } from '../src/lib/crypto.js';

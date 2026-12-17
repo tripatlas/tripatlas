@@ -37,7 +37,7 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 
 import { render, screen, waitFor } from '@testing-library/react';
-import type { MapPayload } from '@tripatlas/shared/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
 
 /** 构造一份最小的地图载荷。 */
 function makePayload(): MapPayload {

@@ -12,7 +12,7 @@
  */
 
 import { useMemo } from 'react';
-import { buildSandboxPreview, SANDBOX_ATTRS } from '@tripatlas/shared/parser';
+import { buildSandboxPreview, SANDBOX_ATTRS } from '@tripatlas/core/parser';
 
 /** 沙箱预览属性。 */
 export interface SandboxPreviewProps {

@@ -14,7 +14,7 @@ import {
   parseGenerationOutput,
   type AiGenerationSource,
   type PlatformPromptPlan,
-} from '@tripatlas/shared/ai';
+} from '@tripatlas/core/ai';
 
 import type { Database } from '../../db/driver/types.js';
 import { hasCapability, type PlanRole } from '../../lib/capabilities.js';

@@ -19,7 +19,7 @@ import type {
   TransitDetail,
   TripMeta,
   TripOverview,
-} from '@tripatlas/shared/types';
+} from '@tripatlas/core/types';
 
 /** 公开分享响应。 */
 export interface OnlinePublicPlanDTO {

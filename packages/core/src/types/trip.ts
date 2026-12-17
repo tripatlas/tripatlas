@@ -77,7 +77,7 @@ export interface Place {
    * 坐标来源坐标系（缺省 = `gcj02`）。
    *
    * 【只标记来源，不是运行态】`lat`/`lng` 入库前**必须按它纠偏一次**
-   * （见 `@tripatlas/shared/geo` 的 `normalizeTripCrs`），之后全链路**零转换**：
+   * （见 `@tripatlas/core/geo` 的 `normalizeTripCrs`），之后全链路**零转换**：
    * 内存与存储里恒为 GCJ-02。`unknown` 视为 `gcj02`（原样保留坐标）。
    *
    * 【不得进地图载荷】`buildMapPayload` 只取 `lat`/`lng`/类型等，`crs` 不参与，
@@ -187,7 +187,7 @@ export interface TransitDetail {
  * 【金额单位】`low` / `high` 的单位是**元**（整数）。
  * 【不可二次相乘】low/high 恒为**团队合计口径**：
  * - `count_basis` 只记录"原始计价口径"（元/人、元/间、元/件），用于展示与与账单口径对比；
- * - 汇总阶段**绝不**再乘一次人数；「×人数」只在录入时发生一次（见 `@tripatlas/shared/money`）。
+ * - 汇总阶段**绝不**再乘一次人数；「×人数」只在录入时发生一次（见 `@tripatlas/core/money`）。
  */
 export interface BudgetItem {
   /** 行程内唯一标识（如 `b1`），账单 `budget_item_id` 按它关联。 */

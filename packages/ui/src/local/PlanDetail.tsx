@@ -18,7 +18,7 @@ import type {
   TemplateRecord,
   WorkspaceApp,
 } from '@tripatlas/core';
-import { EXPENSE_CATEGORIES } from '@tripatlas/shared/constants';
+import { EXPENSE_CATEGORIES } from '@tripatlas/core/constants';
 
 import { ExpenseAttachments } from './ExpenseAttachments.js';
 import { PlanFormFields } from './PlanForm.js';

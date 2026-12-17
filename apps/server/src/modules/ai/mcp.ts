@@ -7,10 +7,10 @@
  */
 import { Router, type Request, type Response } from 'express';
 
-import { buildTripDataGuide } from '@tripatlas/shared/ai';
-import { createEmptyTrip } from '@tripatlas/shared/contract';
-import { summarizeTripDiff } from '@tripatlas/shared/edit';
-import { parseImport } from '@tripatlas/shared/parser';
+import { buildTripDataGuide } from '@tripatlas/core/ai';
+import { createEmptyTrip } from '@tripatlas/core/contract';
+import { summarizeTripDiff } from '@tripatlas/core/edit';
+import { parseImport } from '@tripatlas/core/parser';
 
 import { writeAudit } from '../../lib/audit.js';
 import { hasCapability } from '../../lib/capabilities.js';

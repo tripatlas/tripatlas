@@ -19,7 +19,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 
 import type {
   AiChannels,

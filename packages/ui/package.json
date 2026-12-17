@@ -24,7 +24,6 @@
     "@mui/material": "^5.16.7",
     "@mui/x-date-pickers": "7.29.4",
     "@tripatlas/core": "*",
-    "@tripatlas/shared": "*",
     "dayjs": "^1.11.23",
     "leaflet": "^1.9.4",
     "react-router-dom": "^6.28.0"

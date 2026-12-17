@@ -14,7 +14,7 @@ import { MemberRepository } from '../members/repository.js';
 import { updatePlan } from '../plans/service.js';
 import { PlanRepository } from '../plans/repository.js';
 import { UserRepository } from '../auth/repository.js';
-import { decodeSyncCursor, encodeSyncCursor } from '@tripatlas/shared/sync';
+import { decodeSyncCursor, encodeSyncCursor } from '@tripatlas/core/sync';
 import { SYNC_PULL_LIMIT, SyncRepository, type SyncChange } from './repository.js';
 
 /** 同步服务依赖。 */

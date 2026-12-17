@@ -6,7 +6,7 @@
  * - 未声明 / `unknown` / `gcj02` 的坐标原样保留（不按范围猜测）；
  * - 大小写 / 连接符变体（`WGS-84` / `wgs_84` 等）同样识别。
  */
-import { wgs84ToGcj02 } from '@tripatlas/shared/geo';
+import { wgs84ToGcj02 } from '@tripatlas/core/geo';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';

@@ -4,7 +4,7 @@
  * 协议、模型名与 API Key 的格式口径由本地核心与在线服务端共同使用；
  * 服务地址的 SSRF / 出网策略由各端在调用前自行补充。
  */
-import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/shared/ai';
+import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/core/ai';
 
 import { AppError } from '../errors.js';
 

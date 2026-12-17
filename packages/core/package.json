@@ -3,25 +3,115 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "平台无关的业务核心：实体、用例、权限策略与端口接口（不依赖 DOM、Node、数据库或 UI）",
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "description": "平台无关的领域核心：契约与类型、规则算法、同源渲染器、用例服务与端口接口",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "default": "./dist/index.js"
-    }
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./types": {
+      "types": "./src/types/index.ts",
+      "default": "./src/types/index.ts"
+    },
+    "./constants": {
+      "types": "./src/constants/index.ts",
+      "default": "./src/constants/index.ts"
+    },
+    "./contract": {
+      "types": "./src/contract/index.ts",
+      "default": "./src/contract/index.ts"
+    },
+    "./styles": {
+      "types": "./src/styles/index.ts",
+      "default": "./src/styles/index.ts"
+    },
+    "./money": {
+      "types": "./src/money/index.ts",
+      "default": "./src/money/index.ts"
+    },
+    "./split": {
+      "types": "./src/split/index.ts",
+      "default": "./src/split/index.ts"
+    },
+    "./phase": {
+      "types": "./src/phase/index.ts",
+      "default": "./src/phase/index.ts"
+    },
+    "./budget": {
+      "types": "./src/budget/index.ts",
+      "default": "./src/budget/index.ts"
+    },
+    "./parser": {
+      "types": "./src/parser/index.ts",
+      "default": "./src/parser/index.ts"
+    },
+    "./renderer": {
+      "types": "./src/renderer/index.ts",
+      "default": "./src/renderer/index.ts"
+    },
+    "./export": {
+      "types": "./src/export/index.ts",
+      "default": "./src/export/index.ts"
+    },
+    "./live": {
+      "types": "./src/live/index.ts",
+      "default": "./src/live/index.ts"
+    },
+    "./merge": {
+      "types": "./src/merge/importMerge.ts",
+      "default": "./src/merge/importMerge.ts"
+    },
+    "./format": {
+      "types": "./src/format/index.ts",
+      "default": "./src/format/index.ts"
+    },
+    "./host": {
+      "types": "./src/host/index.ts",
+      "default": "./src/host/index.ts"
+    },
+    "./edit": {
+      "types": "./src/edit/index.ts",
+      "default": "./src/edit/index.ts"
+    },
+    "./geo": {
+      "types": "./src/geo/index.ts",
+      "default": "./src/geo/index.ts"
+    },
+    "./ai": {
+      "types": "./src/ai/index.ts",
+      "default": "./src/ai/index.ts"
+    },
+    "./permissions": {
+      "types": "./src/permissions/index.ts",
+      "default": "./src/permissions/index.ts"
+    },
+    "./expenses": {
+      "types": "./src/expenses/index.ts",
+      "default": "./src/expenses/index.ts"
+    },
+    "./itinerary": {
+      "types": "./src/itinerary/index.ts",
+      "default": "./src/itinerary/index.ts"
+    },
+    "./sync": {
+      "types": "./src/sync/cursor.ts",
+      "default": "./src/sync/cursor.ts"
+    },
+    "./package.json": "./package.json"
   },
-  "files": [
-    "dist"
-  ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "gen:runtime": "node scripts/gen-runtime-script.mjs",
+    "check:runtime": "node scripts/gen-runtime-script.mjs --check"
   },
-  "dependencies": {
-    "@tripatlas/shared": "*"
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.21.5",
+    "jsdom": "^31.2.0",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
   }
 }

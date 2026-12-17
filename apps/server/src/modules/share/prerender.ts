@@ -28,8 +28,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { Router, type Request, type Response } from 'express';
-import { renderTripFragment } from '@tripatlas/shared/renderer';
-import type { TripData } from '@tripatlas/shared';
+import { renderTripFragment } from '@tripatlas/core/renderer';
+import type { TripData } from '@tripatlas/core';
 
 import { AppError } from '../../lib/errors.js';
 import type { Logger } from '../../logger.js';

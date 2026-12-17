@@ -19,8 +19,8 @@
  * 【配色】线段颜色取自渲染器给出的 `payload.mode_colors`，**不在此处硬编码**。
  */
 
-import { segmentMatchesFilter as sharedSegmentMatchesFilter } from '@tripatlas/shared/renderer';
-import type { MapPayload } from '@tripatlas/shared/renderer';
+import { segmentMatchesFilter as sharedSegmentMatchesFilter } from '@tripatlas/core/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
 
 /**
  * 地图 SDK 加载超时（毫秒，**唯一口径**）。
@@ -88,7 +88,7 @@ export interface MapAdapter {
 /**
  * 筛选是否保留某一段。
  *
- * 实现只有一份：`@tripatlas/shared/renderer` 的 `segmentMatchesFilter`
+ * 实现只有一份：`@tripatlas/core/renderer` 的 `segmentMatchesFilter`
  * （导出 HTML 的交互地图用的也是它）。这里转出同名导出，保证「导出页保留下来的段」
  * 与「App 里保留下来的段」不可能不一致。
  */

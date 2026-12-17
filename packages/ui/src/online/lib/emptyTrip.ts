@@ -3,8 +3,8 @@
  *
  * 结构与契约版本由共享包唯一维护；这里只保留页面既有的调用签名。
  */
-import { createEmptyTrip } from '@tripatlas/shared/contract';
-import type { TripData } from '@tripatlas/shared/types';
+import { createEmptyTrip } from '@tripatlas/core/contract';
+import type { TripData } from '@tripatlas/core/types';
 
 /**
  * 构造一份空行程骨架。

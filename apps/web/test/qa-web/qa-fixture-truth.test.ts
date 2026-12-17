@@ -9,11 +9,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import { planDayNodes } from '@tripatlas/shared/live';
-import { avgOf, perPerson } from '@tripatlas/shared/money';
-import { derivePhases, deriveStayBases, findPhaseForDay } from '@tripatlas/shared/phase';
-import type { TripData } from '@tripatlas/shared/types';
+import { summarizeBudget } from '@tripatlas/core/budget';
+import { planDayNodes } from '@tripatlas/core/live';
+import { avgOf, perPerson } from '@tripatlas/core/money';
+import { derivePhases, deriveStayBases, findPhaseForDay } from '@tripatlas/core/phase';
+import type { TripData } from '@tripatlas/core/types';
 import rawFixture from '../../src/data/fixtures/reference-sample.json';
 
 const trip = rawFixture as unknown as TripData;

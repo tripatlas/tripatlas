@@ -15,7 +15,7 @@ import { SessionProvider } from '../src/hooks/useSession';
 import { ImportPage } from '../src/pages/ImportPage';
 import { draftsApi } from '../src/services/http/drafts';
 import { getPlan } from '../src/services/http/onlineApi';
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 

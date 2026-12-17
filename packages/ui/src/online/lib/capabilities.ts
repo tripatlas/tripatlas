@@ -1,16 +1,16 @@
 /**
  * 界面层能力定义。
  *
- * 角色到能力的映射来自 `@tripatlas/shared/permissions`，与接口层的强制校验保持一致；
+ * 角色到能力的映射来自 `@tripatlas/core/permissions`，与接口层的强制校验保持一致；
  * 本文件只补充展示用的说明文字与作用域。
  */
-import type { MemberRole } from '@tripatlas/shared/types';
+import type { MemberRole } from '@tripatlas/core/types';
 import {
   ALL_CAPABILITIES,
   capabilitiesOf,
   hasCapability,
   type Capability,
-} from '@tripatlas/shared/permissions';
+} from '@tripatlas/core/permissions';
 
 export { ALL_CAPABILITIES, capabilitiesOf, hasCapability };
 export type { Capability };

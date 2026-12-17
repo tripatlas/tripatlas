@@ -17,7 +17,7 @@ import Paper from '@mui/material/Paper';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
-import { exportContractPackage } from '@tripatlas/shared/export';
+import { exportContractPackage } from '@tripatlas/core/export';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { usePermissions } from '../hooks/usePermissions.js';

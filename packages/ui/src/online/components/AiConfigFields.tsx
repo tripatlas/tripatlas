@@ -10,7 +10,7 @@ import Button from '@mui/material/Button';
 import ListSubheader from '@mui/material/ListSubheader';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
-import { AI_PROTOCOLS, AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/shared/ai';
+import { AI_PROTOCOLS, AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import type { AiModelOption } from '../types/ai.js';
 
 /** 表单值。 */

@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 // Dexie 需要 IndexedDB；本地模块在导入时会构造数据库实例。
 import 'fake-indexeddb/auto';
 
-import { renderTripHtml } from '@tripatlas/shared/renderer';
+import { renderTripHtml } from '@tripatlas/core/renderer';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

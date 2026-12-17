@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
-import { avgOf } from '@tripatlas/shared/money';
+import { avgOf } from '@tripatlas/core/money';
 import { fromPlanWire, toPlanWireBody } from '../src/services/http/plans';
 import { listPlans } from '../src/services/http/onlineApi';
 import { persistSession } from '../src/data/session';

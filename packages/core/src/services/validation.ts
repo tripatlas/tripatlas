@@ -1,4 +1,4 @@
-import { isValidExpenseDate } from '@tripatlas/shared/expenses';
+import { isValidExpenseDate } from '@tripatlas/core/expenses';
 import { AppError } from '../errors.js';
 
 export function isValidDateString(value: string): boolean {

@@ -299,7 +299,7 @@ describe('同步协议：计划过滤、游标与事务', () => {
       [planA.planId, planB.planId],
     );
     const firstId = String(atSame.rows[0]?.id);
-    const { encodeSyncCursor } = await import('@tripatlas/shared/sync');
+    const { encodeSyncCursor } = await import('@tripatlas/core/sync');
     const manual = encodeSyncCursor({ updated_at: sameTime, id: firstId, entity: 'expense' });
     const resumed = await harness
       .request()

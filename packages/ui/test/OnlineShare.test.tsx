@@ -2,8 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TripData } from '@tripatlas/shared/types';
-import referenceFixture from '../../shared/src/__fixtures__/reference-sample.json';
+import type { TripData } from '@tripatlas/core/types';
+import referenceFixture from '../../core/src/__fixtures__/reference-sample.json';
 import {
   OnlineApiError,
   OnlineServicesProvider,

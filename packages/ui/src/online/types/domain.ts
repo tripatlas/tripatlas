@@ -1,7 +1,7 @@
 /**
  * 应用级领域类型。
  * ---------------------------------------------------------------
- * 行程域与记账域的类型**全部来自 `@tripatlas/shared`**（唯一真源），
+ * 行程域与记账域的类型**全部来自 `@tripatlas/core`**（唯一真源），
  * 本文件只定义 App 自己特有的**聚合根**（Plan / 会话 / 分享 DTO / 管理端 DTO）。
  */
 
@@ -23,7 +23,7 @@ import type {
   TripData,
   TripMeta,
   TripOverview,
-} from '@tripatlas/shared/types';
+} from '@tripatlas/core/types';
 
 /** 平台级角色（与计划内角色**互不推导**）。 */
 export type PlatformRole = 'user' | 'super_admin';
@@ -44,7 +44,7 @@ export interface User {
 }
 
 /** 计划内角色（来自共享包）。 */
-export type { MemberRole } from '@tripatlas/shared/types';
+export type { MemberRole } from '@tripatlas/core/types';
 
 /** 计划基础信息。日期**可空**是硬要求。 */
 export interface PlanForm {

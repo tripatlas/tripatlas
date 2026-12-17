@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 import { renderAiTxt } from '../src/modules/ai/txt.js';
-import type { Phase, TripData } from '@tripatlas/shared';
+import type { Phase, TripData } from '@tripatlas/core';
 
 /** 三天行程 fixture（含地点 / 口碑 / 餐食 / 交通 / 住宿 / 预算 / 提醒）。 */
 function buildTrip(): Record<string, unknown> {

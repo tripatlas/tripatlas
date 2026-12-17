@@ -2,7 +2,7 @@
  * CSS 作用域隔离器（**纯函数，唯一实现**）。
  * ---------------------------------------------------------------
  * 【为什么需要】
- * 同源渲染器（`@tripatlas/shared/renderer`）自持一份固定的 CSS，
+ * 同源渲染器（`@tripatlas/core/renderer`）自持一份固定的 CSS，
  * 其中包含 `table` / `th` / `td` / `.panel` / `.tab` / `.chip` 等**通用选择器**。
  * 若把这份 CSS 原样注入宿主页面，会污染宿主样式
  * （例如 `table{width:100%;table-layout:fixed;font-size:10.5px}` 会毁掉所有 MUI 表格）。

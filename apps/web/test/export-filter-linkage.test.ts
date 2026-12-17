@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { fireEvent } from '@testing-library/react';
-import { renderTripHtml } from '@tripatlas/shared/renderer';
+import { renderTripHtml } from '@tripatlas/core/renderer';
 
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 

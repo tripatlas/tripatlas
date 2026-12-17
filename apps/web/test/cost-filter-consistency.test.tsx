@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import { formatYuan } from '@tripatlas/shared/money';
+import { summarizeBudget } from '@tripatlas/core/budget';
+import { formatYuan } from '@tripatlas/core/money';
 
 import { TripSurface } from '../src/components/TripSurface';
 import { buildReferenceTrip } from '../src/data/referenceTrip';

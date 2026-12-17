@@ -11,7 +11,7 @@ import {
   parseModel,
   parseProtocol,
 } from '@tripatlas/core';
-import type { AiProtocol } from '@tripatlas/shared/ai';
+import type { AiProtocol } from '@tripatlas/core/ai';
 
 import type { Database } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';

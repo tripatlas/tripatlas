@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { render } from '@testing-library/react';
-import { buildMapPayload, renderTripHtml } from '@tripatlas/shared/renderer';
+import { buildMapPayload, renderTripHtml } from '@tripatlas/core/renderer';
 
 import { TripSurface } from '../../src/components/TripSurface';
 import { MapView } from '../../src/components/MapView';

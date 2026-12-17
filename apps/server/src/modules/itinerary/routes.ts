@@ -27,7 +27,7 @@ import {
   setPhases,
 } from './service.js';
 
-/** 阶段 schema（与 `@tripatlas/shared` 的 `Phase` 对齐）。 */
+/** 阶段 schema（与 `@tripatlas/core` 的 `Phase` 对齐）。 */
 const phaseSchema = z
   .object({
     id: z.string().min(1),

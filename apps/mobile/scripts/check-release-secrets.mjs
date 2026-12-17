@@ -1,4 +1,3 @@
-/* global process, console */
 /**
  * 发布产物密钥检查：扫描构建后的 Web 资源目录，以及 APK/AAB 内的包内资源，
  * 发现疑似模型 API Key 或构建期注入的模型密钥时以非零状态退出。

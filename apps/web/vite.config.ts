@@ -32,7 +32,7 @@ function mapCredentialsPlugin() {
 /**
  * Vite 配置（Web 前端）。
  *
- * - `@tripatlas/shared` 通过 npm workspaces 本地链接消费（走其 `exports` 字段），
+ * - `@tripatlas/core` 通过 npm workspaces 本地链接消费（走其 `exports` 字段），
  *   **不在前端重新实现任何业务逻辑**。
  * - Tailwind 的 preflight 被关闭（架构 §6）：同源渲染器自持 `renderer.css`，
  *   第三方 reset 会污染导出产物与 App 的一致性。

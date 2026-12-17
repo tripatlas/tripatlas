@@ -1,14 +1,14 @@
 /**
  * 结算面板（净额表 + 最少转账清单）。
  * ---------------------------------------------------------------
- * 【口径来源】全部数值来自 `@tripatlas/shared/split` 的 `settle`，
+ * 【口径来源】全部数值来自 `@tripatlas/core/split` 的 `settle`，
  * 本组件**不做任何金额计算**，只负责展示。
  *
  * 【角色可见性】participant 只有「查看自己的应付/已付/净额」这一条能力，
  * **看不到全局结算清单** —— 组件据此只渲染自己那一行。
  */
 
-import type { Member, Settlement } from '@tripatlas/shared/types';
+import type { Member, Settlement } from '@tripatlas/core/types';
 import { money } from '../lib/format.js';
 
 /** 结算面板属性。 */

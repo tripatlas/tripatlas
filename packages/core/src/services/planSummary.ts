@@ -3,7 +3,7 @@
  * 输入由各端仓储汇总为标量，输出字段口径保持一致：
  * 有效成员数、行程版本统计、账单合计与当前生效版本的预算估算。
  */
-import { estimateBudgetYuan } from '@tripatlas/shared/budget';
+import { estimateBudgetYuan } from '@tripatlas/core/budget';
 
 /** 摘要计算的输入指标。 */
 export interface PlanSummaryMetricsInput {

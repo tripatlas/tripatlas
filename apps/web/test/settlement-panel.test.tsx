@@ -1,14 +1,14 @@
 /**
  * 结算面板测试。
  * ---------------------------------------------------------------
- * 结算数值全部来自 `@tripatlas/shared/split` 的 `settle`，
+ * 结算数值全部来自 `@tripatlas/core/split` 的 `settle`，
  * 本测试只验证**展示口径**与**participant 只看自己**的可见性规则。
  */
 
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { settle, splitEqual } from '@tripatlas/shared/split';
-import type { Member } from '@tripatlas/shared/types';
+import { settle, splitEqual } from '@tripatlas/core/split';
+import type { Member } from '@tripatlas/core/types';
 import { SettlementPanel } from '../src/components/SettlementPanel';
 
 

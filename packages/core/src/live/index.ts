@@ -174,8 +174,8 @@ export interface LiveStorage {
 /**
  * 取全局 `localStorage`（SSR / 无 DOM 环境返回 `null`，不抛）。
  *
- * 用 `globalThis` 的动态索引取值，避免 `packages/shared` 在无 DOM 的
- * tsconfig 下直接引用 `localStorage` 类型。
+ * 用 `globalThis` 的动态索引取值，避免在无 DOM 的宿主环境中
+ * 直接引用 `localStorage` 类型。
  */
 function defaultStorage(): LiveStorage | null {
   try {

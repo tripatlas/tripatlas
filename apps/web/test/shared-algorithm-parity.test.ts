@@ -19,16 +19,16 @@ import {
   derivePhases,
   deriveStayBases,
   type PhaseAttribution,
-} from '@tripatlas/shared/phase';
+} from '@tripatlas/core/phase';
 import {
   personalStats,
   settle,
   splitEqual,
   splitByRatio,
   type Share,
-} from '@tripatlas/shared/split';
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import type { Expense, Member, TripData } from '@tripatlas/shared/types';
+} from '@tripatlas/core/split';
+import { summarizeBudget } from '@tripatlas/core/budget';
+import type { Expense, Member, TripData } from '@tripatlas/core/types';
 import {
   computeExpensePhase,
   computePersonalStats,

@@ -1,7 +1,7 @@
 /**
  * 账单表单（记一笔）。
  * ---------------------------------------------------------------
- * 【口径口径】金额计算**全部**来自 `@tripatlas/shared`：
+ * 【口径口径】金额计算**全部**来自 `@tripatlas/core`：
  * - 总额：`computeTotal(basis, unitPrice, quantity)` —— 全系统唯一做
  * 「单价 × 人数」的地方，**只在录入时发生一次**；
  * - 份额：`splitEqual` / `splitByAmount` / `splitByRatio` / `splitExcludeAll`；
@@ -19,7 +19,7 @@ import {
   PAYMENT_METHODS,
   SPLIT_MODES,
   SPLIT_MODE_LABELS,
-} from '@tripatlas/shared/constants';
+} from '@tripatlas/core/constants';
 import type {
   BudgetItem,
   Expense,
@@ -28,8 +28,8 @@ import type {
   PaymentMethod,
   SplitMode,
   UnitBasis,
-} from '@tripatlas/shared/types';
-import { computeTotal, yuanToCents } from '@tripatlas/shared/money';
+} from '@tripatlas/core/types';
+import { computeTotal, yuanToCents } from '@tripatlas/core/money';
 import PlatformDatePicker from './PlatformDatePicker.js';
 import { computeShares, sharesToRecord } from '../lib/expenseShares.js';
 import { money } from '../lib/format.js';

@@ -9,7 +9,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 
 import { TripSurface } from '../src/components/TripSurface';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
-import type { MapPayload } from '@tripatlas/shared/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
 
 const captured = vi.hoisted(() => ({
   spotKey: '',

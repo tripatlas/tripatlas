@@ -2,7 +2,7 @@
  * 行程 DOM 就地编辑层（**纯 DOM 事件委托，不重画任何行程内容**）。
  * ---------------------------------------------------------------
  * 【为什么是独立的一层，而不是 React 组件】
- * R-1 红线：行程内容只能由 `@tripatlas/shared/renderer` 产出并挂载，
+ * R-1 红线：行程内容只能由 `@tripatlas/core/renderer` 产出并挂载，
  * React 侧不许"重画"行程 HTML。可编辑能力因此只能叠在**已挂载的真实 DOM** 上：
  * 渲染器在节点上打稳定锚点 `data-eid`，本模块只做三件事：
  *
@@ -23,8 +23,8 @@
  * 且回调里先 `disconnect` 再改 DOM 后重连，避免自己触发的变更形成死循环。
  */
 
-import { describeEid, EID_ATTRIBUTE } from '@tripatlas/shared/renderer';
-import type { TripData } from '@tripatlas/shared/types';
+import { describeEid, EID_ATTRIBUTE } from '@tripatlas/core/renderer';
+import type { TripData } from '@tripatlas/core/types';
 
 /** 行内「+ 加地点」按钮的 `data-testid`（测试与样式都靠它）。 */
 export const ADD_PLACE_TESTID = 'ti-edit-add-place';

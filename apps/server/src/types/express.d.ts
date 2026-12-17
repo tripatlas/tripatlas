@@ -8,7 +8,7 @@
  *
  * 平台级角色与计划级角色**分表正交**（平台级角色与计划级角色分表正交）：`user.platform_role` 与 `planRole` 互不推导。
  */
-import type { PlatformRole } from '@tripatlas/shared';
+import type { PlatformRole } from '@tripatlas/core';
 
 import type { PlanRole } from '../lib/capabilities.js';
 

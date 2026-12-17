@@ -2,8 +2,8 @@
  * AI 供应商协议共享规则：请求构造与响应文本提取。
  * 本地核心通过注入传输发送，服务端通过安全出网传输发送；两边使用同一份协议口径。
  */
-import type { AiProtocol } from '@tripatlas/shared/ai';
-import { sha256Hex } from '@tripatlas/shared/contract';
+import type { AiProtocol } from '@tripatlas/core/ai';
+import { sha256Hex } from '@tripatlas/core/contract';
 
 /** 最小协议配置（不含服务地址解析）。 */
 export interface AiProtocolConfig {

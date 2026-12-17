@@ -4,8 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { useEffect, useRef, useState } from 'react';
-import { buildLiveNodes } from '@tripatlas/shared/live';
-import type { Expense, Member, TripData } from '@tripatlas/shared/types';
+import { buildLiveNodes } from '@tripatlas/core/live';
+import type { Expense, Member, TripData } from '@tripatlas/core/types';
 
 import { TripSurface } from '../src/components/TripSurface';
 import { RecordOverlay } from '../src/components/RecordOverlay';

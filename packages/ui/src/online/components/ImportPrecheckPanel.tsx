@@ -15,7 +15,7 @@
 
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
-import type { AutoFixActionId, ImportIssue } from '@tripatlas/shared/parser';
+import type { AutoFixActionId, ImportIssue } from '@tripatlas/core/parser';
 
 /**
  * 筛出需要用户确认的问题（**仅 L2 = blocking**）。

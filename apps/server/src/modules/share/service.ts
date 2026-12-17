@@ -18,7 +18,7 @@ import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import { findIdempotentEntry, recordIdempotentResult } from '../../lib/idempotency.js';
 import { TtlCache, SHARE_CACHE_PREFIX } from '../../lib/cache.js';
-import type { Phase } from '@tripatlas/shared';
+import type { Phase } from '@tripatlas/core';
 import type { Database } from '../../db/driver/types.js';
 import type { Logger } from '../../logger.js';
 import { buildPublicPlanDTO, type PublicPlanDTO } from './publicDto.js';

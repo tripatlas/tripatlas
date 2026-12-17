@@ -10,7 +10,7 @@
  * 所以这里把「口碑/属性字段 → 表单项」的映射放在**不产出 JSX 的 `.ts`** 里：
  * - `.tsx` 只拿到 `{ key, label, testId, value }` 这类**表单描述**，本身不认识行程字段；
  * - 提交时的「文本 → patch」解析（去空白、坐标解析、无变化判定）也在这里，
- * 与 `@tripatlas/shared/edit` 的校验口径放在一起，便于单测。
+ * 与 `@tripatlas/core/edit` 的校验口径放在一起，便于单测。
  *
  * 本模块只做**表单 ↔ patch** 的翻译，不写 `TripData`（红线：写入只经共享包纯函数）。
  */
@@ -19,9 +19,9 @@ import {
   PLACE_TYPE_LABELS,
   PLACE_TYPES,
   VERDICTS,
-} from '@tripatlas/shared/constants';
-import type { Place, PlaceRating } from '@tripatlas/shared/types';
-import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/shared/edit';
+} from '@tripatlas/core/constants';
+import type { Place, PlaceRating } from '@tripatlas/core/types';
+import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 
 /** 属性文本字段的 key。 */
 export type PlaceAttrFieldKey = 'name' | 'lat' | 'lng' | 'address' | 'open_note';

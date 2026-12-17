@@ -19,7 +19,7 @@
  * | 交通段 `.mini` | `seg:<segment.id>` |
  *
  * 【约束】
- * - 本模块**不触碰** `window` / `document`（`packages/shared` 顶层红线，R-6）；
+ * - 本模块**不触碰** `window` / `document`；
  * - 只依赖类型与常量（`../types`、`../constants`），不引入任何框架；
  * - 所有变更函数**不可变**：不改入参，返回新的 `TripData`（R-2：`TripData` 结构不变）。
  */

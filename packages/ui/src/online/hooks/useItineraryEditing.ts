@@ -21,7 +21,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 import type { ItineraryVersion } from '../types/domain.js';
 import {
   useOptionalOnlineServices,

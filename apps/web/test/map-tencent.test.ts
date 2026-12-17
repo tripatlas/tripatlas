@@ -2,7 +2,7 @@
  * 腾讯地图适配器：构建期 key 直连 + `_TMapSecurityConfig` 代理兼容。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MapPayload } from '@tripatlas/shared/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
 
 const PAYLOAD: MapPayload = {
   coordinate_system: 'GCJ-02',

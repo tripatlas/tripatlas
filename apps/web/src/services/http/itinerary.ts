@@ -20,7 +20,7 @@ import type {
   ItineraryVersionSource,
   ItineraryVersionSummary,
 } from '@tripatlas/ui/online';
-import type { Phase, TripData } from '@tripatlas/shared/types';
+import type { Phase, TripData } from '@tripatlas/core/types';
 
 /** 是否为普通对象（非数组、非 null）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -2,7 +2,7 @@
  * 「记一笔」叠加层（**不重画行程内容，只叠 DOM**）。
  * ---------------------------------------------------------------
  * 【为什么是叠加层而不是 React 重画】
- * 同源渲染红线：行程内容只能由 `@tripatlas/shared/renderer` 产出。
+ * 同源渲染红线：行程内容只能由 `@tripatlas/core/renderer` 产出。
  * Web 端不能在 React 里再画一套时间线，只能像 `inlineEdit` 那样往已挂载的真实 DOM 上
  * **找按钮、小计**，面板本体用 `createPortal` 塞到节点下方的容器里。
  *
@@ -20,14 +20,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
 import { money } from '../lib/format.js';
-import type { LiveNode, LiveSlot } from '@tripatlas/shared/live';
+import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
 import {
   EXPENSE_CATEGORIES,
   type LiveRecordInput,
   type LiveRecordResult,
   type Spend,
 } from '../hooks/useLiveRecord.js';
-import type { Expense, ExpenseCategory, TripData } from '@tripatlas/shared/types';
+import type { Expense, ExpenseCategory, TripData } from '@tripatlas/core/types';
 
 /** 注入节点标记属性（inlineEdit / 运行时据此跳过，cleanup 时整体扫掉）。 */
 const INJECTED_ATTRIBUTE = 'data-ti-edit';

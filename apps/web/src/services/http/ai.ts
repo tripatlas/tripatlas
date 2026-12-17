@@ -15,7 +15,7 @@ import type {
   AiGenerationSource,
   AiProtocol,
   PlatformPromptPlan,
-} from '@tripatlas/shared/ai';
+} from '@tripatlas/core/ai';
 import { request, requestText } from './client';
 
 /** 外部 AI 接入方式状态（与服务端 `AiChannels` 一致）。 */

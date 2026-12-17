@@ -5,7 +5,7 @@
  * 映射与「可清空 / 不可清空」的规则写死了（唯一真源）。编辑层若再写一套
  * 比对面里的判断，就会出现「渲染器认为是备注、编辑器认为是标题」这类漂移。
  *
- * 因此本函数**不复制**任何判断，只把锚点编辑暴露在 `@tripatlas/shared/edit` 这一层。
+ * 因此本函数**不复制**任何判断，只把锚点编辑暴露在 `@tripatlas/core/edit` 这一层。
  */
 
 import { applyTextEdit as applyTextEditByEid } from '../renderer/projection.js';

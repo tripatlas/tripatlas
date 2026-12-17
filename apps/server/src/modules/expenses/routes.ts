@@ -14,7 +14,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { COST_CATEGORIES } from '@tripatlas/shared/constants';
+import { COST_CATEGORIES } from '@tripatlas/core/constants';
 
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCapability, type RbacDeps } from '../../middleware/rbac.js';

@@ -1,5 +1,5 @@
 /** 账单 / 票据 / 结算视图类型。 */
-import type { Expense as ExpenseEntity } from '@tripatlas/shared/types';
+import type { Expense as ExpenseEntity } from '@tripatlas/core/types';
 
 export type Expense = ExpenseEntity;
 

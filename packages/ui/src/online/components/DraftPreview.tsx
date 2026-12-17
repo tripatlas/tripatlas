@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { renderTripDocumentHtml } from '../lib/tripRender.js';
 import { TripSurface } from './TripSurface.js';
 import { SandboxPreview } from './SandboxPreview.js';
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 
 /** 预览视图。 */
 type ViewMode = 'after' | 'before';

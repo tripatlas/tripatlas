@@ -6,7 +6,7 @@
  * - participant 请求汇总时，只能 `group=day` 且仅自己的；
  * - participant 请求结算时，只能拿到自己的余额，且响应里**不存在** `team_total`。
  *
- * 【分摊口径】一律复用 `@tripatlas/shared` 的分摊引擎（余数确定性、Σ 份额 === 总额），
+ * 【分摊口径】一律复用 `@tripatlas/core` 的分摊引擎（余数确定性、Σ 份额 === 总额），
  * 服务端**不重新实现**一套分摊算法。
  */
 import { validateExpenseBaseFields } from '@tripatlas/core';
@@ -16,8 +16,8 @@ import {
   ExpenseRuleError,
   isValidExpenseDate,
   sanitizeExpensePatch as sanitizeExpensePatchRule,
-} from '@tripatlas/shared/expenses';
-import { settle, type Share } from '@tripatlas/shared';
+} from '@tripatlas/core/expenses';
+import { settle, type Share } from '@tripatlas/core';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -659,7 +659,7 @@ function assertKnownParticipants(participants: string[] | undefined, activeIds: 
   }
 }
 
-/** 计算并校验金额分摊（规则实现位于 `@tripatlas/shared/expenses`）。 */
+/** 计算并校验金额分摊（规则实现位于 `@tripatlas/core/expenses`）。 */
 function computeValidatedShares(
   input: CreateExpenseInput,
   participants: string[],
@@ -678,7 +678,7 @@ function computeValidatedShares(
   }
 }
 
-/** 按快照汇率计算人民币金额（规则实现位于 `@tripatlas/shared/expenses`）。 */
+/** 按快照汇率计算人民币金额（规则实现位于 `@tripatlas/core/expenses`）。 */
 function computeAmountCny(amount: number, fxRate: number | null): number {
   try {
     return computeExpenseAmountCny(amount, fxRate);
@@ -687,7 +687,7 @@ function computeAmountCny(amount: number, fxRate: number | null): number {
   }
 }
 
-/** 净化账单更新补丁（规则实现位于 `@tripatlas/shared/expenses`）。 */
+/** 净化账单更新补丁（规则实现位于 `@tripatlas/core/expenses`）。 */
 function sanitizeExpensePatch(patch: Record<string, unknown>): Record<string, unknown> {
   try {
     return sanitizeExpensePatchRule(patch);

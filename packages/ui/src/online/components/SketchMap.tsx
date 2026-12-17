@@ -8,7 +8,7 @@
  * 用**公开栅格瓦片**（`webrd0x.is.autonavi.com/appmaptile`，无凭证、与行程数据同坐标系）
  * 拼出真实底图，再在同一个 `<svg>` 里画落点与连线（`<image>` + `<circle>/<line>`），
  * 天然对齐、随容器缩放，不引入任何第三方地图库。
- * 投影与瓦片选级来自共享包 `@tripatlas/shared/renderer` 的 `planTiles/worldXY` ——
+ * 投影与瓦片选级来自共享包 `@tripatlas/core/renderer` 的 `planTiles/worldXY` ——
  * **与导出 HTML 同一份实现**，不会出现「导出算一套、App 算另一套」。
  *
  * 【降级链】在线地图 → 瓦片示意图 → 纯 SVG 点线。
@@ -17,9 +17,9 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MapPayload } from '@tripatlas/shared/renderer';
-import { amapTileUrl, planTiles, worldXY } from '@tripatlas/shared/renderer';
-import type { SegmentMode } from '@tripatlas/shared/types';
+import type { MapPayload } from '@tripatlas/core/renderer';
+import { amapTileUrl, planTiles, worldXY } from '@tripatlas/core/renderer';
+import type { SegmentMode } from '@tripatlas/core/types';
 
 /** 瓦片边长（栅格瓦片固定 256）。 */
 const TILE = 256;

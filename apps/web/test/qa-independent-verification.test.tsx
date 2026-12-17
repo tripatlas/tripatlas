@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { fireEvent, render, waitFor } from '@testing-library/react';
-import { buildPlaceCard, renderTripHtml } from '@tripatlas/shared/renderer';
+import { buildPlaceCard, renderTripHtml } from '@tripatlas/core/renderer';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 import { segmentsForFilter, TripSurface } from '../src/components/TripSurface';
 import {

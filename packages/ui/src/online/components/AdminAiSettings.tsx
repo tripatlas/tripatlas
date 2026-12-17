@@ -15,7 +15,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Paper from '@mui/material/Paper';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
-import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/shared/ai';
+import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import type { AiConnectionTestView, PlatformAiConfigView } from '../types/ai.js';
 import { useOnlineServices } from '../services.js';
 import type { AiFormValue } from './AiConfigFields.js';

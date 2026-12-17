@@ -11,7 +11,7 @@
  * - 前端**不自己算钱**，账单份额由共享包的分摊引擎计算（见各测试用例）。
  */
 
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 import rawReference from './fixtures/reference-sample.json';
 
 /**

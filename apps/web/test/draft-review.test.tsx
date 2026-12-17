@@ -15,8 +15,8 @@ import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import { getVersionDetail, listVersions } from '../src/services/http/onlineApi';
 import { copyText } from '../src/lib/clipboard';
 import type { ItineraryVersion } from '../src/data/types';
-import type { TripDiff } from '@tripatlas/shared/edit';
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripDiff } from '@tripatlas/core/edit';
+import type { TripData } from '@tripatlas/core/types';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 

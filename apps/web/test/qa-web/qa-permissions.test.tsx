@@ -23,8 +23,8 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { splitEqual } from '@tripatlas/shared/split';
-import type { MemberRole } from '@tripatlas/shared/types';
+import { splitEqual } from '@tripatlas/core/split';
+import type { MemberRole } from '@tripatlas/core/types';
 import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../../src/data/session';
 import { SessionProvider, useSession } from '../../src/hooks/useSession';

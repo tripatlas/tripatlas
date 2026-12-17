@@ -10,7 +10,7 @@
  */
 
 import { request } from './client';
-import { yuanToCents as sharedYuanToCents } from '@tripatlas/shared/money';
+import { yuanToCents as sharedYuanToCents } from '@tripatlas/core/money';
 import type { Plan, PlanForm, PlanSummary } from '@tripatlas/ui/online';
 
 /** 是否为普通对象（非数组、非 null）。 */

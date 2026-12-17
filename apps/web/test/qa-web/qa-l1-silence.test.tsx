@@ -34,9 +34,9 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 
 import { render, screen } from '@testing-library/react';
-import { parseImport } from '@tripatlas/shared/parser';
-import { renderTripHtml } from '@tripatlas/shared/renderer';
-import type { ImportIssue } from '@tripatlas/shared/parser';
+import { parseImport } from '@tripatlas/core/parser';
+import { renderTripHtml } from '@tripatlas/core/renderer';
+import type { ImportIssue } from '@tripatlas/core/parser';
 import {
   ImportPrecheckPanel,
   selectPrecheckIssues,

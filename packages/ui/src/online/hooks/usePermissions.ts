@@ -6,7 +6,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Expense, Member, MemberRole } from '@tripatlas/shared/types';
+import type { Expense, Member, MemberRole } from '@tripatlas/core/types';
 import {
   capabilitiesForRole,
   roleHasCapability,

@@ -20,9 +20,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { MapPayload } from '@tripatlas/shared/renderer';
-import type { PlaceCard, PopupPosition } from '@tripatlas/shared/renderer';
-import { positionMapPopup } from '@tripatlas/shared/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
+import type { PlaceCard, PopupPosition } from '@tripatlas/core/renderer';
+import { positionMapPopup } from '@tripatlas/core/renderer';
 import {
   getMapAdapter,
   isMapConfigured,

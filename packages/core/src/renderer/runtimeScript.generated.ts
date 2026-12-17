@@ -3,7 +3,7 @@
  * `src/renderer/runtimeProgram.ts` 生成。
  *
  * 修改运行时行为请改 `runtimeProgram.ts`，然后：
- *   npm run gen:runtime        （或直接 npm run build）
+ *   npm run gen:runtime
  *
  * 【为什么提交生成物】Web 端与导出的 HTML 都消费这个字符串；它必须在
  * 构建期就确定，不能依赖运行期的函数源码（压缩后标识符会改名）。

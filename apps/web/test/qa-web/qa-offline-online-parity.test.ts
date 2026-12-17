@@ -9,11 +9,11 @@
 
 import { buildReferenceTrip } from '../../src/data/referenceTrip';
 import { describe, expect, it } from 'vitest';
-import { derivePhases, deriveStayBases, attributeExpensePhase } from '@tripatlas/shared/phase';
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import { settle, splitEqual, personalStats } from '@tripatlas/shared/split';
-import { attachPhaseBudgets } from '@tripatlas/shared/phase';
-import type { Expense, Member } from '@tripatlas/shared/types';
+import { derivePhases, deriveStayBases, attributeExpensePhase } from '@tripatlas/core/phase';
+import { summarizeBudget } from '@tripatlas/core/budget';
+import { settle, splitEqual, personalStats } from '@tripatlas/core/split';
+import { attachPhaseBudgets } from '@tripatlas/core/phase';
+import type { Expense, Member } from '@tripatlas/core/types';
 import {
   computeExpensePhase,
   computePersonalStats,

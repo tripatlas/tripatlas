@@ -3,7 +3,7 @@ import type {
   AiGenerationSource,
   AiProtocol,
   PlatformPromptPlan,
-} from '@tripatlas/shared/ai';
+} from '@tripatlas/core/ai';
 
 export type { AiGenerationSource, AiProtocol, PlatformPromptPlan };
 

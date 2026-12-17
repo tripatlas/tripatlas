@@ -6,7 +6,7 @@
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
-import type { MemberRole } from '@tripatlas/shared/types';
+import type { MemberRole } from '@tripatlas/core/types';
 import type {
   AiChannels,
   AiConfigInput,

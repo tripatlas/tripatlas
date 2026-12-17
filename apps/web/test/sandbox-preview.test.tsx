@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
-import { SANDBOX_ATTRS, SANDBOX_CSP } from '@tripatlas/shared/parser';
+import { SANDBOX_ATTRS, SANDBOX_CSP } from '@tripatlas/core/parser';
 import { SandboxPreview } from '../src/components/SandboxPreview';
 
 

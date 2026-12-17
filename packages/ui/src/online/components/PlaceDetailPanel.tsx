@@ -17,8 +17,8 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import Button from '@mui/material/Button';
 import Drawer from '@mui/material/Drawer';
-import type { Place, PlaceRating } from '@tripatlas/shared/types';
-import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/shared/edit';
+import type { Place, PlaceRating } from '@tripatlas/core/types';
+import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 import {
   placeAttrTextFields,
   placeRatingTextFields,

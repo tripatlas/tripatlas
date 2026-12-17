@@ -1,6 +1,6 @@
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
-import { fingerprintTripData } from '@tripatlas/shared/contract';
-import type { TripData } from '@tripatlas/shared/types';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
+import { fingerprintTripData } from '@tripatlas/core/contract';
+import type { TripData } from '@tripatlas/core/types';
 import { prepareTripPayload, validateTripShape } from './itineraryRules.js';
 
 import { AppError } from '../errors.js';

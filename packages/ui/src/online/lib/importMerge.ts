@@ -1,13 +1,13 @@
 /**
  * 导入合并规则（宿主适配层）。
  *
- * 规则本体在共享包 `@tripatlas/shared/merge`；这里把计划资料适配成 `PlanBasics`，
+ * 规则本体在共享包 `@tripatlas/core/merge`；这里把计划资料适配成 `PlanBasics`，
  * 并在入口做一次坐标纠偏。
  */
 
-import { mergeImportedTrip as mergeShared, type ImportMergeResult } from '@tripatlas/shared/merge';
-import { normalizeTripCrs } from '@tripatlas/shared/geo';
-import type { TripData } from '@tripatlas/shared/types';
+import { mergeImportedTrip as mergeShared, type ImportMergeResult } from '@tripatlas/core/merge';
+import { normalizeTripCrs } from '@tripatlas/core/geo';
+import type { TripData } from '@tripatlas/core/types';
 
 export type { ImportMergeResult };
 

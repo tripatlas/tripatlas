@@ -9,8 +9,8 @@
 
 import { request } from './client';
 import type { ItineraryVersion } from '@tripatlas/ui/online';
-import type { TripDiff } from '@tripatlas/shared/edit';
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripDiff } from '@tripatlas/core/edit';
+import type { TripData } from '@tripatlas/core/types';
 
 /** 界面可见的三档（与服务端 `tier` 无关，这里只用于文案）。 */
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'expired';

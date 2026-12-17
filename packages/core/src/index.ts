@@ -60,7 +60,7 @@ export {
   type PrepareTripPayloadOptions,
   type PreparedTripPayload,
 } from './services/itineraryRules.js';
-export { fingerprintTripData } from '@tripatlas/shared/contract';
+export { fingerprintTripData } from './contract/index.js';
 export type { MemberService, AddMemberInput, UpdateMemberInput } from './services/memberService.js';
 export {
   MEMBER_DISPLAY_NAME_MAX_LENGTH,
@@ -117,3 +117,5 @@ export type {
   ImportIntoPlanResult,
 } from './services/workspaceAdminServices.js';
 export type { AppServices } from './services/appServices.js';
+
+export * from './trip-domain.js';

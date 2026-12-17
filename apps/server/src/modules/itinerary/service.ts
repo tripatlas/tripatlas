@@ -5,8 +5,8 @@
  * 【幂等】 接受 `client_mutation_id`，重复提交返回首次结果。
  */
 import { fingerprintTripData, prepareTripPayload, validateTripShape } from '@tripatlas/core';
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared';
-import type { Phase, TripData } from '@tripatlas/shared';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core';
+import type { Phase, TripData } from '@tripatlas/core';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -65,7 +65,7 @@ export {
   normalizeTripPayloadCrs,
   sanitizeTripPayload,
   type TripPayloadSanitization,
-} from '@tripatlas/shared/itinerary';
+} from '@tripatlas/core/itinerary';
 
 /**
  * 行程版本行 → 摘要（**对外复用**：草稿域采纳后返回的「新版本摘要」用它，

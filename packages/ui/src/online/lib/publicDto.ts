@@ -4,7 +4,7 @@
  * 分享响应由服务端按白名单构造，这里只把服务端 DTO 还原成共享渲染器的输入。
  */
 
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 import type { OnlinePublicPlanDTO } from '../types/share.js';
 
 /**

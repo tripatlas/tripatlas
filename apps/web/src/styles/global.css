@@ -9,7 +9,7 @@
  * - Tailwind 的 `preflight` 已在 `tailwind.config.ts` 中关闭。
  *
  * 【颜色】一律走 CSS 变量；变量值由 `src/theme.ts` 在运行时从
- * `@tripatlas/shared/styles` 的 `BASE_TOKENS` 注入，**不在此处硬编码**。
+ * `@tripatlas/core/styles` 的 `BASE_TOKENS` 注入，**不在此处硬编码**。
  */
 
 :root {

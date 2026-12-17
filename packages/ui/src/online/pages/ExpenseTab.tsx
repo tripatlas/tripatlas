@@ -1,7 +1,7 @@
 /**
  * 计划详情页 · 记账 Tab。
  * ---------------------------------------------------------------
- * 【口径来源】所有金额与汇总**全部**来自 `@tripatlas/shared`：
+ * 【口径来源】所有金额与汇总**全部**来自 `@tripatlas/core`：
  * - 份额：`splitEqual` / `splitByAmount` / `splitByRatio` / `splitExcludeAll`；
  * - 结算：`settle`（最少转账笔数）；
  * - 双人均：`personalStats`（团队人均 vs 分摊口径人均，**两个值都要能算出来**）；
@@ -21,9 +21,9 @@ import Snackbar from '@mui/material/Snackbar';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import { avgOf, yuanToCents } from '@tripatlas/shared/money';
-import { SPLIT_MODE_LABELS } from '@tripatlas/shared/constants';
+import { summarizeBudget } from '@tripatlas/core/budget';
+import { avgOf, yuanToCents } from '@tripatlas/core/money';
+import { SPLIT_MODE_LABELS } from '@tripatlas/core/constants';
 import { ExpenseForm } from '../components/ExpenseForm.js';
 import { ReceiptDialog } from '../components/ReceiptDialog.js';
 import { SettlementPanel } from '../components/SettlementPanel.js';
@@ -40,7 +40,7 @@ import { money } from '../lib/format.js';
 import { todayIso } from '../lib/date.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
-import type { Expense, Member } from '@tripatlas/shared/types';
+import type { Expense, Member } from '@tripatlas/core/types';
 
 /** 记账 Tab 属性。 */
 export interface ExpenseTabProps {

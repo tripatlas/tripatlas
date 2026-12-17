@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* global console, process */
 /**
  * 将 SQL 迁移同步到构建产物目录。
  *

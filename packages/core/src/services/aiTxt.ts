@@ -20,8 +20,8 @@
  * ## 特别提醒
  * ```
  */
-import { BUDGET_CATEGORY_ORDER } from '@tripatlas/shared';
-import type { MealSlot, Phase, SegmentMode, TripData } from '@tripatlas/shared';
+import { BUDGET_CATEGORY_ORDER } from '@tripatlas/core';
+import type { MealSlot, Phase, SegmentMode, TripData } from '@tripatlas/core';
 
 /** 三段时段（顺序固定，与 `DaySlotKey` 对齐）。 */
 const SLOT_TITLES = [

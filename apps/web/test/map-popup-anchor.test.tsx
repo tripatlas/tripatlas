@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { MapPayload } from '@tripatlas/shared/renderer';
+import type { MapPayload } from '@tripatlas/core/renderer';
 import { MapView, positionMapPopup } from '../src/components/MapView';
 import { SketchMap, sketchAnchorPoint } from '../src/components/SketchMap';
 import {

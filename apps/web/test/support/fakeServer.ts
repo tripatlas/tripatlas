@@ -10,9 +10,9 @@
  * expenses / share-links / public / admin / drafts / AI 配置与生成任务。
  */
 
-import { createEmptyTrip } from '@tripatlas/shared/contract';
-import { diffTrips } from '@tripatlas/shared/edit';
-import { avgOf } from '@tripatlas/shared/money';
+import { createEmptyTrip } from '@tripatlas/core/contract';
+import { diffTrips } from '@tripatlas/core/edit';
+import { avgOf } from '@tripatlas/core/money';
 
 /* ── 状态类型（服务端行 / 视图） ───────────────────────────────── */
 

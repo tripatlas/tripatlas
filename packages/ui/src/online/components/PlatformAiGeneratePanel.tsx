@@ -14,7 +14,7 @@ import Paper from '@mui/material/Paper';
 import Radio from '@mui/material/Radio';
 import RadioGroup from '@mui/material/RadioGroup';
 import TextField from '@mui/material/TextField';
-import type { AiGenerationSource } from '@tripatlas/shared/ai';
+import type { AiGenerationSource } from '@tripatlas/core/ai';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import {
   OnlineApiError,

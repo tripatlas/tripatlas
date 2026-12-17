@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { parseImport, type ImportIssue } from '@tripatlas/shared/parser';
+import { parseImport, type ImportIssue } from '@tripatlas/core/parser';
 import { ImportPrecheckPanel, selectPrecheckIssues } from '../src/components/ImportPrecheckPanel';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 

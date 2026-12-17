@@ -16,7 +16,7 @@
  * - 分享接口零账单字段-3 成员姓名扫描（`show_members=false` 时不得出现任何成员 display_name）；
  * - 分享接口零账单字段-4 票据路径扫描（不得出现 `/uploads/`、`/receipts/`）。
  */
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core';
 import type {
   BudgetItem,
   ItineraryDay,
@@ -29,7 +29,7 @@ import type {
   TransitDetail,
   TripMeta,
   TripOverview,
-} from '@tripatlas/shared';
+} from '@tripatlas/core';
 
 /** 行程域的住宿分站卡（共享包类型名为 `StayCard`，分享 DTO 里称 `Stay`）。 */
 export interface PublicStay {

@@ -6,7 +6,7 @@
  * Key 只放进请求头，绝不进 URL；上游错误正文不回传、不记录。
  */
 import { buildAiGenerateRequest, extractAiProviderText } from '@tripatlas/core';
-import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/shared/ai';
+import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/core/ai';
 
 import { AppError } from '../../lib/errors.js';
 import {

@@ -27,7 +27,7 @@ import { render, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { buildMapPayload, renderTripHtml } from '@tripatlas/shared/renderer';
+import { buildMapPayload, renderTripHtml } from '@tripatlas/core/renderer';
 import { TripSurface } from '../../src/components/TripSurface';
 import { ItineraryTab } from '../../src/pages/ItineraryTab';
 import { persistSession } from '../../src/data/session';

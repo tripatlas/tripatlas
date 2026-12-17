@@ -93,7 +93,8 @@ export default tseslint.config(
       'packages/**/test/**/*.{ts,tsx}',
       '**/*.config.ts',
       'scripts/**/*.mjs',
-      'packages/shared/scripts/**/*.mjs',
+      'packages/core/scripts/**/*.mjs',
+      'apps/*/scripts/**/*.mjs',
       'eslint.config.js',
     ],
     languageOptions: {

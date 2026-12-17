@@ -3,7 +3,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { BudgetItem, Member } from '@tripatlas/shared/types';
+import type { BudgetItem, Member } from '@tripatlas/core/types';
 import { ExpenseForm } from '../src/components/ExpenseForm';
 
 const members: Member[] = [

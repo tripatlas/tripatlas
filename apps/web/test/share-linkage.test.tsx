@@ -11,7 +11,7 @@ import { SharePage } from '../src/pages/SharePage';
 import { getPublicPlan } from '../src/services/http/onlineApi';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 import type { PublicPlanDTO } from '../src/data/types';
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 
 /** 由行程数据构造公开 DTO 字面量（分享 DTO 现由服务端产出，这里仅测试用）。 */
 function dtoOf(trip: TripData): PublicPlanDTO {

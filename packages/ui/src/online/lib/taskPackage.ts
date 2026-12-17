@@ -1,7 +1,7 @@
 /**
  * 任务包构造（取材出口的纯函数内核）。
  * ---------------------------------------------------------------
- * 【同源渲染红线】任务包里的 HTML **只能**由 `@tripatlas/shared/export` 的
+ * 【同源渲染红线】任务包里的 HTML **只能**由 `@tripatlas/core/export` 的
  * `exportContractPackage` 产出（底层仍走共享渲染器）；本文件只做「数据层面裁剪 + 文案拼装」，绝不自造外壳。
  * 这里引渲染器是**取材材料导出**，不是第二个行程挂载点 —— 渲染仍走共享包同一份实现。
  *
@@ -13,9 +13,9 @@
  * 纯函数、零副作用，便于单测。
  */
 
-import type { TripData } from '@tripatlas/shared/types';
+import type { TripData } from '@tripatlas/core/types';
 
-import { exportContractPackage } from '@tripatlas/shared/export';
+import { exportContractPackage } from '@tripatlas/core/export';
 
 /** 「想干什么」场景卡（不是输入框）。 */
 export type ScenarioId = 'plan' | 'tired' | 'rain' | 'budget' | 'restyle' | 'recolor';

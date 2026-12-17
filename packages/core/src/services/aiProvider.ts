@@ -1,4 +1,4 @@
-import type { AiProtocol } from '@tripatlas/shared/ai';
+import type { AiProtocol } from '@tripatlas/core/ai';
 
 import type { AiTransport } from '../ports/ai.js';
 import {

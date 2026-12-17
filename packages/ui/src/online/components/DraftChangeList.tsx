@@ -3,7 +3,7 @@
  *
  * 数据来自服务端返回的结构化 diff（与基准版本或当前版本比较），不在页面里再算一遍差异。
  */
-import type { TripDiff, DiffLine } from '@tripatlas/shared/edit';
+import type { TripDiff, DiffLine } from '@tripatlas/core/edit';
 
 /** 改动清单属性。 */
 export interface DraftChangeListProps {

@@ -1,9 +1,9 @@
-import { createEmptyTrip, CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
-import { normalizeTripCrs } from '@tripatlas/shared/geo';
-import { mergeImportedTrip } from '@tripatlas/shared/merge';
-import { parseImport, type AutoFixActionId } from '@tripatlas/shared/parser';
-import { renderTripHtml } from '@tripatlas/shared/renderer';
-import type { TripData } from '@tripatlas/shared/types';
+import { createEmptyTrip, CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
+import { normalizeTripCrs } from '@tripatlas/core/geo';
+import { mergeImportedTrip } from '@tripatlas/core/merge';
+import { parseImport, type AutoFixActionId } from '@tripatlas/core/parser';
+import { renderTripHtml } from '@tripatlas/core/renderer';
+import type { TripData } from '@tripatlas/core/types';
 
 import { AppError } from '../errors.js';
 import type {

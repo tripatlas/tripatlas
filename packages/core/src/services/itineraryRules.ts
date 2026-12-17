@@ -3,9 +3,9 @@
  *
  * 顺序固定：净化未知/记账域字段 → 入口 CRS 归一化 → 推导阶段。
  */
-import { normalizeTripPayloadCrs, sanitizeTripPayload } from '@tripatlas/shared/itinerary';
-import { derivePhasesForTrip } from '@tripatlas/shared/parser';
-import type { Phase, TripData } from '@tripatlas/shared/types';
+import { normalizeTripPayloadCrs, sanitizeTripPayload } from '@tripatlas/core/itinerary';
+import { derivePhasesForTrip } from '@tripatlas/core/parser';
+import type { Phase, TripData } from '@tripatlas/core/types';
 import { AppError } from '../errors.js';
 
 /** 校验行程数据的顶层结构（标题、天列表与地点列表）供各端入口复用。 */

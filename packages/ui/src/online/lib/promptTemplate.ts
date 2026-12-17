@@ -7,7 +7,7 @@
  * 8 个内容维度与 7 个校验维度是导入校验的固定口径。
  */
 
-import { buildTripDataGuide } from '@tripatlas/shared/ai';
+import { buildTripDataGuide } from '@tripatlas/core/ai';
 
 /** 使用步骤（不绑定具体外部 AI 产品）。 */
 export const TEMPLATE_USAGE_STEPS: readonly string[] = [

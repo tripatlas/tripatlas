@@ -1,7 +1,7 @@
 /**
  * 计划详情页 · 行程 Tab（含就地编辑接线）。
  * ---------------------------------------------------------------
- * 【红线 · 同源渲染】行程内容**完全**由 `@tripatlas/shared/renderer` 产出并挂载
+ * 【红线 · 同源渲染】行程内容**完全**由 `@tripatlas/core/renderer` 产出并挂载
  * （`TripSurface`）。本文件**不重画任何行程内容**：渲染输入只有 `editing.data`
  * 这一份 `TripData`，改完之后仍然是渲染器自己把新数据画出来。
  *
@@ -9,7 +9,7 @@
  * 1. 把权限（`itinerary:write`）翻译成 `enabled`，交给编辑缓冲 hook 与 DOM 交互层
  * —— 无权限时**一个监听器都不挂、一个按钮都不注入**；
  * 2. 把 DOM 事件（文字提交 / 拖拽 / 「+」/ 方式标签 / 点 chip）
- * 翻译成 `@tripatlas/shared/edit` 的纯函数变换；
+ * 翻译成 `@tripatlas/core/edit` 的纯函数变换；
  * 3. 顶部一条轻量状态条（未保存 / 已保存 / 失败重试 / 撤销）。
  *
  * 【版本与筛选】版本切换、导入、导出都在页头（`PlanDetailPage`）；
@@ -33,7 +33,7 @@ import {
   updateRating,
   type PlaceAttrsPatch,
   type RatingPatch,
-} from '@tripatlas/shared/edit';
+} from '@tripatlas/core/edit';
 import { TripSurface, type TripNodeDetail } from '../components/TripSurface.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
 import { PlaceDetailPanel } from '../components/PlaceDetailPanel.js';
@@ -47,7 +47,7 @@ import { buildCostActualsForTrip } from '../lib/expenseActuals.js';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
-import { LIVE_SLOT_ORDER, type LiveSlot } from '@tripatlas/shared/live';
+import { LIVE_SLOT_ORDER, type LiveSlot } from '@tripatlas/core/live';
 
 /** 行程 Tab 属性。 */
 export interface ItineraryTabProps {

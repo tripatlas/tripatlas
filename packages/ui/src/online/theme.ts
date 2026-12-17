@@ -1,15 +1,15 @@
 /**
  * MUI 主题（App 外壳专用）。
  * ---------------------------------------------------------------
- * 【红线】**不得硬编码任何颜色值** —— 全部取自 `@tripatlas/shared/styles`
+ * 【红线】**不得硬编码任何颜色值** —— 全部取自 `@tripatlas/core/styles`
  * 的 `BASE_TOKENS` / `PROTECTED_TOKENS`（唯一真源）。
- * 同源渲染器（`@tripatlas/shared/renderer`）用的是同一张令牌表，
+ * 同源渲染器（`@tripatlas/core/renderer`）用的是同一张令牌表，
  * 因此「App 外壳」与「行程内容」的配色天然一致，不会出现两套配色。
  */
 
 import { createTheme, type Theme } from '@mui/material/styles';
 import type {} from '@mui/x-date-pickers/themeAugmentation';
-import { BASE_TOKENS, tokensToCss } from '@tripatlas/shared/styles';
+import { BASE_TOKENS, tokensToCss } from '@tripatlas/core/styles';
 
 /**
  * 读取令牌值。

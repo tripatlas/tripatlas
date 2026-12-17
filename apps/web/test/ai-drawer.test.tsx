@@ -4,8 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { extractDataRegion } from '@tripatlas/shared/contract';
-import type { TripData } from '@tripatlas/shared/types';
+import { extractDataRegion } from '@tripatlas/core/contract';
+import type { TripData } from '@tripatlas/core/types';
 import type { Permissions } from '../src/hooks/usePermissions';
 
 const aiMock = vi.hoisted(() => ({

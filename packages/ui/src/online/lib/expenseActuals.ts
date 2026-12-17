@@ -12,8 +12,8 @@
  *
  * 【金额单位】账单是「分」，全程保持整数分；展示交给渲染器的 `formatCents`。
  */
-import type { CostActualEntry, CostActuals } from '@tripatlas/shared/renderer';
-import type { Expense } from '@tripatlas/shared/types';
+import type { CostActualEntry, CostActuals } from '@tripatlas/core/renderer';
+import type { Expense } from '@tripatlas/core/types';
 
 /** 区块标题。**必须**带「记账」二字，避免被读成预算。 */
 export const ACTUAL_SECTION_HEADER = '实际记账';

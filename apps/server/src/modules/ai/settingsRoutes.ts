@@ -17,7 +17,7 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
-import { AI_PROTOCOLS } from '@tripatlas/shared/ai';
+import { AI_PROTOCOLS } from '@tripatlas/core/ai';
 
 import { requireAuth } from '../../middleware/auth.js';
 import { requireSuperAdmin } from '../../middleware/superAdmin.js';

@@ -4,8 +4,8 @@ import type {
   MemberRole,
   Phase,
   TripData,
-} from '@tripatlas/shared/types';
-import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/shared/ai';
+} from '@tripatlas/core/types';
+import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/core/ai';
 
 export type { Expense, ExpenseCategory, MemberRole, Phase, TripData };
 export type { AiProtocol, PlatformPromptPlan };

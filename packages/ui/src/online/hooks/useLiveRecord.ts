@@ -2,7 +2,7 @@
  * 行程子 Tab 的「记一笔」状态（定位 + 账单归集 + 记账）。
  * ---------------------------------------------------------------
  * 【为什么在 Web 端、而不进渲染器】
- * 节点投影（时段、顺序、归类）归 `@tripatlas/shared/live`（唯一实现），
+ * 节点投影（时段、顺序、归类）归 `@tripatlas/core/live`（唯一实现），
  * 但「记一笔钱」涉及的三件事 —— 谁登录、谁能记、写哪张账单 —— 是**宿主**职责：
  * 渲染器只产出静态 HTML，不知道权限，也不该知道。
  *
@@ -22,8 +22,8 @@ import {
   type OnlineServices,
 } from '../services.js';
 import { newId } from '../lib/format.js';
-import { parseYuanToCents, todayIso } from '@tripatlas/shared/format';
-import { EXPENSE_CATEGORIES as COST_EXPENSE_CATEGORIES } from '@tripatlas/shared/constants';
+import { parseYuanToCents, todayIso } from '@tripatlas/core/format';
+import { EXPENSE_CATEGORIES as COST_EXPENSE_CATEGORIES } from '@tripatlas/core/constants';
 import {
   buildLiveNodes,
   defaultLiveLocation,
@@ -32,9 +32,9 @@ import {
   type LiveLocation,
   type LiveNode,
   type LiveSlot,
-} from '@tripatlas/shared/live';
+} from '@tripatlas/core/live';
 import { useAsyncData } from './useAsyncData.js';
-import type { Expense, ExpenseCategory, Member, TripData } from '@tripatlas/shared/types';
+import type { Expense, ExpenseCategory, Member, TripData } from '@tripatlas/core/types';
 
 /** 一笔（或一组）账单的小计（分）。 */
 export interface Spend {

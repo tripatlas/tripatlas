@@ -6,8 +6,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { summarizeBudget } from '@tripatlas/shared/budget';
-import type { BudgetItem } from '@tripatlas/shared';
+import { summarizeBudget } from '@tripatlas/core/budget';
+import type { BudgetItem } from '@tripatlas/core';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
 

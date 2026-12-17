@@ -1,6 +1,6 @@
 {
   "name": "@tripatlas/server",
-  "version": "0.4.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "TripAtlas 平台服务端：Express 4、认证、RBAC、同步与在线分享",
@@ -9,7 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/copy-migrations.mjs",
+    "build": "node scripts/build.mjs && node scripts/copy-migrations.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -19,7 +19,6 @@
   },
   "dependencies": {
     "@tripatlas/core": "*",
-    "@tripatlas/shared": "*",
     "express": "^4.21.2",
     "multer": "^2.0.0",
     "pg": "^8.13.1",
@@ -31,6 +30,7 @@
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.10",
     "@types/supertest": "^6.0.2",
+    "esbuild": "^0.21.5",
     "supertest": "^7.0.0"
   }
 }

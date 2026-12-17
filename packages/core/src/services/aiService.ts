@@ -3,10 +3,10 @@ import {
   parseGenerationOutput,
   type AiProtocol,
   type PlatformPromptPlan,
-} from '@tripatlas/shared/ai';
-import { BUDGET_CATEGORIES, REMINDER_CATEGORIES } from '@tripatlas/shared/constants';
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
-import { normalizeTripCrs } from '@tripatlas/shared/geo';
+} from '@tripatlas/core/ai';
+import { BUDGET_CATEGORIES, REMINDER_CATEGORIES } from '@tripatlas/core/constants';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
+import { normalizeTripCrs } from '@tripatlas/core/geo';
 
 import { AppError } from '../errors.js';
 import { cleanApiKey, parseModel, parseProtocol } from './aiRules.js';

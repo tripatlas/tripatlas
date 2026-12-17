@@ -2,7 +2,7 @@
  * 行程渲染桥（同源渲染的唯一入口）。
  * ---------------------------------------------------------------
  * 【红线：同源渲染】
- * 行程内容**只有一份实现**（`@tripatlas/shared/renderer`），
+ * 行程内容**只有一份实现**（`@tripatlas/core/renderer`），
  * 同时被「App 内渲染」「AI 侧预览」「导出 HTML」使用。
  *
  * 本模块**只做两件事**：
@@ -12,9 +12,9 @@
  * 本模块**不新增任何行程内容模板** —— 行程的 HTML 一律来自共享包。
  */
 
-import { scopeCss } from '@tripatlas/shared/host';
-import { renderTripHtml, type RenderOptions } from '@tripatlas/shared/renderer';
-import type { TripData } from '@tripatlas/shared/types';
+import { scopeCss } from '@tripatlas/core/host';
+import { renderTripHtml, type RenderOptions } from '@tripatlas/core/renderer';
+import type { TripData } from '@tripatlas/core/types';
 
 /** 宿主的 CSS 作用域选择器。 */
 export const TRIP_SCOPE = '.trip-render-host';

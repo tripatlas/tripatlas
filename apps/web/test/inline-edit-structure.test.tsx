@@ -34,7 +34,7 @@ vi.mock('../src/services/http/onlineApi', () => ({
 
 const { ItineraryTab } = await import('../src/pages/ItineraryTab');
 const { ADD_PLACE_INPUT_TESTID, ADD_PLACE_TESTID } = await import('../src/lib/inlineEdit');
-const { SEGMENT_MODES } = await import('@tripatlas/shared/constants');
+const { SEGMENT_MODES } = await import('@tripatlas/core/constants');
 const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
   await import('./support/editHarness');
 

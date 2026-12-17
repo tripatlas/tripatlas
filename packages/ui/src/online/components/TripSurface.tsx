@@ -1,7 +1,7 @@
 /**
  * 同源渲染宿主（**红线：同源渲染的唯一挂载点**）。
  * ---------------------------------------------------------------
- * 【红线】行程内容**只有一份实现** —— `@tripatlas/shared/renderer`。
+ * 【红线】行程内容**只有一份实现** —— `@tripatlas/core/renderer`。
  * 本组件**不做任何行程内容渲染**，只负责：
  * 1. 调用共享包的 `renderTripHtml` 得到完整 HTML 文档；
  * 2. 通过 `src/lib/cssScope.ts` 给渲染器 CSS 加作用域，避免污染 App 外壳；
@@ -28,9 +28,9 @@ import {
   type CostActuals,
   type MapPayload,
   type RenderLayout,
-} from '@tripatlas/shared/renderer';
-import type { StyleTokenMap } from '@tripatlas/shared/styles';
-import type { TripData } from '@tripatlas/shared/types';
+} from '@tripatlas/core/renderer';
+import type { StyleTokenMap } from '@tripatlas/core/styles';
+import type { TripData } from '@tripatlas/core/types';
 import {
   activateTripRuntime,
   bootTripRuntime,

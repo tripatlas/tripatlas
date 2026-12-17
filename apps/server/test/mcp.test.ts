@@ -3,7 +3,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/shared/contract';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
 
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 

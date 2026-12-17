@@ -7,7 +7,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { ItineraryDay, Phase } from '@tripatlas/shared/types';
+import type { ItineraryDay, Phase } from '@tripatlas/core/types';
 import { Timeline } from '../src/components/Timeline';
 
 

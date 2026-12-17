@@ -32,8 +32,8 @@ import { describe, expect, it, vi } from 'vitest';
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 
-import { derivePhases, deriveStayBases } from '@tripatlas/shared/phase';
-import type { Member, Phase, TripData } from '@tripatlas/shared/types';
+import { derivePhases, deriveStayBases } from '@tripatlas/core/phase';
+import type { Member, Phase, TripData } from '@tripatlas/core/types';
 import { publicDtoToTrip } from '../../src/data/publicDto';
 import type { PublicPlanDTO } from '../../src/data/types';
 

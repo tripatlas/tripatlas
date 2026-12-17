@@ -32,8 +32,8 @@ import { money } from '../lib/format.js';
 import type { InvitationResult } from '../types/drafts.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { ShareMode } from '../types/domain.js';
-import type { Member, MemberRole } from '@tripatlas/shared/types';
-import { MEMBER_ROLES } from '@tripatlas/shared/constants';
+import type { Member, MemberRole } from '@tripatlas/core/types';
+import { MEMBER_ROLES } from '@tripatlas/core/constants';
 
 /**
  * 「改角色」下拉里可指派的角色。

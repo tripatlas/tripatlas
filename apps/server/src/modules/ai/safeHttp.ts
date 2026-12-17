@@ -10,7 +10,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 
-import type { AiProtocol } from '@tripatlas/shared/ai';
+import type { AiProtocol } from '@tripatlas/core/ai';
 
 import { AppError } from '../../lib/errors.js';
 
