@@ -69,6 +69,8 @@ export interface Plan extends PlanForm {
   created_at: string;
   updated_at: string;
   deleted_at?: string;
+  sync_bound?: boolean;
+  revision?: number;
 }
 
 /** 计划列表项（列表卡片所需）。 */

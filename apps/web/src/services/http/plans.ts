@@ -103,12 +103,19 @@ export function fromPlanWire(raw: unknown, ownerUserId = ''): Plan {
     ...(budgetMin !== undefined ? { budget_min: budgetMin } : {}),
     ...(budgetMax !== undefined ? { budget_max: budgetMax } : {}),
     preferences: strArray(preferences['tags']),
-    accommodation_standard: str(preferences['accommodation_standard']),
-    member_roles: strArray(preferences['member_roles']),
+    accommodation_standard:
+      typeof r['accommodation_standard'] === 'string'
+        ? r['accommodation_standard']
+        : str(preferences['accommodation_standard']),
+    member_roles: Array.isArray(r['roles'])
+      ? strArray(r['roles'])
+      : strArray(preferences['member_roles']),
     notes: str(r['notes']),
     owner_user_id: str(r['owner_user_id'], ownerUserId),
     created_at: str(r['created_at']),
     updated_at: str(r['updated_at']),
+    sync_bound: r['sync_bound'] === true,
+    ...(num(r['revision']) !== undefined ? { revision: num(r['revision']) } : {}),
     ...(typeof r['deleted_at'] === 'string' ? { deleted_at: r['deleted_at'] } : {}),
   };
 }

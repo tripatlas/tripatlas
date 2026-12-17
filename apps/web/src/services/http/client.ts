@@ -14,8 +14,8 @@ import { OnlineApiError, type User } from '@tripatlas/ui/online';
 
 /** API 错误（继承共享在线端口错误，统一跨边界映射）。 */
 export class ApiError extends OnlineApiError {
-  constructor(status: number, message: string, code?: string) {
-    super(status, message, code);
+  constructor(status: number, message: string, code?: string, details?: unknown) {
+    super(status, message, code, details);
     this.name = 'ApiError';
   }
 
@@ -191,7 +191,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (!response.ok) {
     const code = extractCode(payload);
     const message = extractMessage(payload) ?? `请求失败（HTTP ${response.status}）`;
-    throw new ApiError(response.status, message, code);
+    throw new ApiError(response.status, message, code, extractDetails(payload));
   }
   return payload as T;
 }
@@ -230,6 +230,7 @@ export async function requestText(
       response.status,
       extractMessage(payload) ?? `请求失败（HTTP ${response.status}）`,
       extractCode(payload),
+      extractDetails(payload),
     );
   }
   return response.text();
@@ -242,6 +243,18 @@ function safeJsonParse(text: string): unknown {
   } catch {
     return null;
   }
+}
+
+/** 从错误响应体里取结构化详情（优先服务端嵌套结构 `{ error: { details } }`，兼容顶层）。 */
+function extractDetails(payload: unknown): unknown {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const record = payload as Record<string, unknown>;
+  const nested = record['error'];
+  if (nested && typeof nested === 'object') {
+    const details = (nested as Record<string, unknown>)['details'];
+    if (details !== undefined) return details;
+  }
+  return record['details'];
 }
 
 /** 从错误响应体里取错误码（优先服务端嵌套结构 `{ error: { code } }`，兼容顶层）。 */
@@ -301,7 +314,13 @@ export async function uploadMultipart<T>(
   if (response.status === 204) return undefined as T;
   const text = await response.text();
   if (!response.ok) {
-    throw new ApiError(response.status, extractMessage(safeJsonParse(text)) ?? '上传失败');
+    const payload = safeJsonParse(text);
+    throw new ApiError(
+      response.status,
+      extractMessage(payload) ?? '上传失败',
+      extractCode(payload),
+      extractDetails(payload),
+    );
   }
   return (text ? safeJsonParse(text) : null) as T;
 }
@@ -324,10 +343,12 @@ export async function downloadBlob(path: string, signal?: AbortSignal): Promise<
   }
   if (!response.ok) {
     const text = await response.text();
+    const payload = safeJsonParse(text);
     throw new ApiError(
       response.status,
-      extractMessage(safeJsonParse(text)) ?? `下载失败（HTTP ${response.status}）`,
-      extractCode(safeJsonParse(text)),
+      extractMessage(payload) ?? `下载失败（HTTP ${response.status}）`,
+      extractCode(payload),
+      extractDetails(payload),
     );
   }
   return response.blob();

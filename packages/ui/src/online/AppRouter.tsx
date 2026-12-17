@@ -30,6 +30,7 @@ import { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 import { InviteAcceptPage } from './InviteAcceptPage.js';
 import { AccountPage } from './pages/AccountPage.js';
 import { NotFoundPage } from './NotFoundPage.js';
+import SyncConflictsPage from './pages/SyncConflictsPage.js';
 
 /** 全屏加载态。 */
 function FullPageLoading(): JSX.Element {
@@ -102,6 +103,7 @@ export function createOnlineRouter() {
         { path: '/plans', element: <PlanListPage /> },
         { path: '/plans/new', element: <PlanFormPage /> },
         { path: '/plans/:planId/profile', element: <PlanProfilePage /> },
+        { path: '/plans/:planId/conflicts', element: <SyncConflictsPage /> },
         { path: '/plans/:planId/import', element: <ImportPage /> },
         { path: '/templates', element: <TemplatePage /> },
         { path: '/invite/:token', element: <InviteAcceptPage /> },

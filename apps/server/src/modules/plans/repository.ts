@@ -36,6 +36,7 @@ export interface PlanRow extends Row {
   currency: string;
   roles_json: string;
   preferences_json: string;
+  accommodation_standard: string | null;
   must_visit_json: string;
   avoid_json: string;
   special_needs: string | null;

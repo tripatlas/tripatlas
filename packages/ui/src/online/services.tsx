@@ -101,6 +101,31 @@ export interface OnlinePlanDetail {
   accommodation_standard: string;
   member_roles: string[];
   notes: string;
+  sync_bound?: boolean;
+  revision?: number;
+}
+
+/** 已同步计划的并发冲突候选（来自命令层冲突接口，完整保留原值）。 */
+export interface OnlineSyncConflictCandidate {
+  opId: string;
+  origin: { replicaId: string; replicaSeq: number };
+  value: unknown;
+  valueHash?: string;
+}
+
+/** 已同步计划的并发冲突（冲突 ID + 寄存器 + 全部候选）。 */
+export interface OnlineSyncConflict {
+  conflictId: string;
+  planId: string;
+  register: string;
+  candidates: OnlineSyncConflictCandidate[];
+  resolutionEndpoint?: string;
+}
+
+/** 冲突解决选择：保留某个候选，或显式提交一份新值。 */
+export interface OnlineSyncConflictResolution {
+  candidateId?: string;
+  value?: unknown;
 }
 
 /** 计划内成员（邀请接受后返回）。 */
@@ -189,12 +214,14 @@ export interface OnlineKeyValueStorage {
 export class OnlineApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly details?: unknown;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, details?: unknown) {
     super(message);
     this.name = 'OnlineApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -209,6 +236,13 @@ export interface OnlineServices {
     deletePlan(planId: string): Promise<void>;
     restorePlan(planId: string): Promise<void>;
     transferOwnership(planId: string, toMemberId: string): Promise<void>;
+    listSyncConflicts(planId: string): Promise<OnlineSyncConflict[]>;
+    resolveSyncConflict(
+      planId: string,
+      conflictId: string,
+      resolution: OnlineSyncConflictResolution,
+      idempotencyKey?: string,
+    ): Promise<void>;
   };
   members: {
     listMembers(planId: string): Promise<Member[]>;

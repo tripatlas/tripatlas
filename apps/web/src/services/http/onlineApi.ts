@@ -10,7 +10,7 @@
 
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
 
-import { ApiError } from './client';
+import { ApiError, request } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
 import {
   aiApi,
@@ -93,29 +93,133 @@ export async function createPlan(form: PlanForm): Promise<Plan> {
  * @param patch 变更。
  */
 export async function updatePlan(planId: string, patch: Partial<PlanForm>): Promise<void> {
+  // 直接提交补丁，不再 GET 合并读改写；已绑定计划走命令层并携带当前修订作为基线令牌。
+  try {
+    await planApi.update(planId, patch);
+    return;
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+  }
   const plan = await getPlan(planId);
-  if (!plan) throw new Error('计划不存在');
-  const wirePatch: Partial<PlanForm> =
-    patch.preferences !== undefined ||
-    patch.accommodation_standard !== undefined ||
-    patch.member_roles !== undefined
-      ? {
-          ...patch,
-          preferences: patch.preferences ?? plan.preferences,
-          member_roles: patch.member_roles ?? plan.member_roles,
-        }
-      : patch;
-  await planApi.update(planId, wirePatch);
+  if (!plan) throw new ApiError(404, '计划不存在', 'NOT_FOUND');
+  const payload: Record<string, unknown> = {};
+  if (patch.title !== undefined) payload['title'] = patch.title;
+  if (patch.origin !== undefined) payload['origin'] = patch.origin;
+  if (patch.destinations !== undefined) payload['destinations'] = patch.destinations;
+  if (patch.date_from !== undefined || patch.date_to !== undefined) {
+    const from = patch.date_from !== undefined ? patch.date_from || null : plan.date_from || null;
+    const to = patch.date_to !== undefined ? patch.date_to || null : plan.date_to || null;
+    payload['dates'] = { start_date: from, end_date: to };
+  }
+  if (patch.travelers !== undefined) payload['travelers'] = patch.travelers;
+  if ('budget_min' in patch) {
+    payload['budget_low_cents'] =
+      typeof patch.budget_min === 'number' && Number.isFinite(patch.budget_min)
+        ? Math.round(patch.budget_min * 100)
+        : null;
+  }
+  if ('budget_max' in patch) {
+    payload['budget_high_cents'] =
+      typeof patch.budget_max === 'number' && Number.isFinite(patch.budget_max)
+        ? Math.round(patch.budget_max * 100)
+        : null;
+  }
+  if (patch.preferences !== undefined) payload['preferences'] = { tags: patch.preferences };
+  if (patch.accommodation_standard !== undefined) {
+    payload['accommodation_standard'] = patch.accommodation_standard === '' ? null : patch.accommodation_standard;
+  }
+  if (patch.member_roles !== undefined) payload['member_roles'] = patch.member_roles;
+  if (patch.notes !== undefined) payload['notes'] = patch.notes;
+  await executeSyncCommand(planId, 'plan.update', payload, plan.revision);
+}
+
+/** 同步命令层（已绑定计划写入的统一入口）。 */
+export async function executeSyncCommand(
+  planId: string,
+  command: string,
+  payload: unknown,
+  baseRevisionId?: number | string | null,
+  idempotencyKey?: string,
+  baseTokens?: Record<string, string>,
+): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(
+    `/api/plans/${encodeURIComponent(planId)}/sync-commands`,
+    {
+      method: 'POST',
+      body: {
+        command,
+        payload,
+        base_revision_id: baseRevisionId === undefined || baseRevisionId === null ? null : String(baseRevisionId),
+        ...(baseTokens ? { base_tokens: baseTokens } : {}),
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+      },
+    },
+  );
+}
+
+/** 当前计划的开放冲突（命令层只读）。 */
+export interface SyncConflictWire {
+  conflict_id: string;
+  plan_id?: string;
+  register: string;
+  candidates: Array<{
+    opId: string;
+    origin: { replicaId: string; replicaSeq: number };
+    value: unknown;
+    valueHash: string;
+  }>;
+  created_at?: string;
+  updated_at?: string;
+  resolution_endpoint?: string;
+}
+
+export async function listSyncConflicts(planId: string): Promise<SyncConflictWire[]> {
+  const raw = await request<{ conflicts?: SyncConflictWire[] }>(
+    `/api/plans/${encodeURIComponent(planId)}/sync-commands/conflicts`,
+  );
+  return Array.isArray(raw.conflicts) ? raw.conflicts : [];
+}
+
+export async function resolveSyncConflict(
+  planId: string,
+  conflictId: string,
+  choice: { candidateId?: string; value?: unknown },
+  idempotencyKey?: string,
+): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>(
+    `/api/plans/${encodeURIComponent(planId)}/sync-commands/conflicts/${encodeURIComponent(conflictId)}/resolve`,
+    {
+      method: 'POST',
+      body: {
+        ...(choice.candidateId !== undefined ? { chosen_candidate_id: choice.candidateId } : { chosen_value: choice.value }),
+        ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+      },
+    },
+  );
 }
 
 /** 软删除计划。 */
 export async function deletePlan(planId: string): Promise<void> {
-  await planApi.remove(planId);
+  try {
+    await planApi.remove(planId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    const plan = await getPlan(planId);
+    if (!plan) throw new ApiError(404, '计划不存在', 'NOT_FOUND');
+    await executeSyncCommand(planId, 'plan.delete', {}, plan.revision);
+  }
 }
 
 /** 恢复（撤销软删除）计划。 */
 export async function restorePlan(planId: string): Promise<void> {
-  await planApi.restore(planId);
+  try {
+    await planApi.restore(planId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    const plan = await getPlan(planId);
+    if (!plan) throw new ApiError(404, '计划不存在', 'NOT_FOUND');
+    await executeSyncCommand(planId, 'plan.restore', {}, plan.revision);
+  }
 }
 
 /** 转移计划所有权（薄透传；服务端强制角色变更）。 */

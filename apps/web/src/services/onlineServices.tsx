@@ -38,6 +38,32 @@ export const webOnlineServices: OnlineServices = {
     restorePlan: (planId: string) => guarded(() => onlineApi.restorePlan(planId)),
     transferOwnership: (planId: string, toMemberId: string) =>
       guarded(() => onlineApi.transferPlanOwnership(planId, toMemberId)),
+    listSyncConflicts: (planId: string) =>
+      guarded(async () =>
+        (await onlineApi.listSyncConflicts(planId)).map((raw) => ({
+          conflictId: raw.conflict_id,
+          planId: raw.plan_id ?? planId,
+          register: raw.register,
+          candidates: raw.candidates.map((candidate) => ({
+            opId: candidate.opId,
+            origin: candidate.origin,
+            value: candidate.value,
+            ...(candidate.valueHash !== undefined ? { valueHash: candidate.valueHash } : {}),
+          })),
+          ...(raw.resolution_endpoint !== undefined
+            ? { resolutionEndpoint: raw.resolution_endpoint }
+            : {}),
+        })),
+      ),
+    resolveSyncConflict: (
+      planId: string,
+      conflictId: string,
+      resolution: { candidateId?: string; value?: unknown },
+      idempotencyKey?: string,
+    ) =>
+      guarded(async () => {
+        await onlineApi.resolveSyncConflict(planId, conflictId, resolution, idempotencyKey);
+      }),
   },
   members: {
     listMembers: (planId: string) => guarded(() => onlineApi.listMembers(planId)),

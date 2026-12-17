@@ -57,6 +57,7 @@ export interface PlanView {
   currency: string;
   roles: unknown[];
   preferences: Record<string, unknown>;
+  accommodation_standard: string | null;
   must_visit: string[];
   avoid: string[];
   special_needs: string | null;
@@ -70,6 +71,8 @@ export interface PlanView {
   deleted_at: string | null;
   /** 当前请求者在该计划内的角色。 */
   my_role: PlanRole | null;
+  /** 是否已绑定同步空间（已绑定计划只能通过同步命令层写入）。 */
+  sync_bound: boolean;
 }
 
 /** 计划列表摘要。 */
@@ -117,6 +120,10 @@ function parseJson<T>(text: string | null | undefined, fallback: T): T {
 /** 行 → 详情视图。 */
 export async function toPlanView(deps: PlanServiceDeps, row: PlanRow, role: PlanRole | null): Promise<PlanView> {
   const memberCount = await deps.members.countActive(row.id);
+  const bindingResult = await deps.db.query<{ bound: number }>(
+    'SELECT 1 AS bound FROM plan_library_bindings WHERE plan_id = ? LIMIT 1',
+    [row.id],
+  );
   return {
     id: row.id,
     name: row.name,
@@ -133,6 +140,7 @@ export async function toPlanView(deps: PlanServiceDeps, row: PlanRow, role: Plan
     currency: row.currency,
     roles: parseJson<unknown[]>(row.roles_json, []),
     preferences: parseJson<Record<string, unknown>>(row.preferences_json, {}),
+    accommodation_standard: (row.accommodation_standard as string | null | undefined) ?? null,
     must_visit: parseJson<string[]>(row.must_visit_json, []),
     avoid: parseJson<string[]>(row.avoid_json, []),
     special_needs: row.special_needs,
@@ -145,6 +153,7 @@ export async function toPlanView(deps: PlanServiceDeps, row: PlanRow, role: Plan
     updated_at: row.updated_at,
     deleted_at: row.deleted_at,
     my_role: role,
+    sync_bound: bindingResult.rows.length > 0,
   };
 }
 
