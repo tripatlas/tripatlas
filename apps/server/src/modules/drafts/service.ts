@@ -515,6 +515,9 @@ export async function adoptDraft(
       return { kind: 'existing', versionId: existing.id };
     }
 
+    if (row.status === 'discarded') {
+      throw AppError.conflict({ reason: 'draft_discarded', draft_id: row.id }, '草稿已放弃，无法采纳');
+    }
     if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
 
     const currentVersionNo = await deps.itinerary.currentVersionNo(row.plan_id);
@@ -610,6 +613,9 @@ export async function rejectDraft(
   if (row.status === 'adopted') {
     throw AppError.conflict({ reason: 'already_adopted', draft_id: row.id }, '草稿已采纳，无法打回');
   }
+  if (row.status === 'discarded') {
+    throw AppError.conflict({ reason: 'draft_discarded', draft_id: row.id }, '草稿已放弃，无法打回');
+  }
 
   const trimmed = reply?.trim() ? reply.trim() : null;
   await deps.db.transaction(async (tx) => {
@@ -634,4 +640,55 @@ export async function rejectDraft(
   const rejectedRow = await deps.drafts.findById(draftId);
   if (!rejectedRow) throw AppError.notFound('草稿不存在');
   return toView(deps, rejectedRow);
+}
+
+/**
+ * 放弃草稿（`DELETE /api/drafts/:id`）。
+ *
+ * 只有 `pending` 草稿可以放弃；放弃后状态置 `discarded`，不再出现在待确认列表里，
+ * 也不会写入任何行程版本。已采纳 / 已打回 / 已放弃的草稿返回冲突。
+ *
+ * @param deps 依赖
+ * @param draftId 草稿 id
+ * @param actor 操作者
+ * @returns 放弃后的草稿详情
+ */
+export async function discardDraft(
+  deps: DraftServiceDeps,
+  draftId: string,
+  actor: DraftActor,
+): Promise<DraftView> {
+  const row = await deps.drafts.findById(draftId);
+  if (!row) throw AppError.notFound('草稿不存在');
+  if (row.status !== 'pending') {
+    throw AppError.conflict(
+      { reason: 'not_pending', draft_id: row.id, status: row.status },
+      '只有待确认的草稿可以放弃',
+    );
+  }
+
+  await deps.db.transaction(async (tx) => {
+    const changed = await deps.drafts.markDiscarded(draftId);
+    if (!changed) {
+      throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
+    }
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'draft.discard',
+      targetType: 'draft',
+      targetId: draftId,
+      result: 'success',
+      beforeSnapshot: { status: row.status },
+      afterSnapshot: { status: 'discarded' },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+  });
+
+  const discardedRow = await deps.drafts.findById(draftId);
+  if (!discardedRow) throw AppError.notFound('草稿不存在');
+  return toView(deps, discardedRow);
 }

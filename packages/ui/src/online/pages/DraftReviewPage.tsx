@@ -1,11 +1,13 @@
 /**
- * 草稿评审页（`/plans/:planId/drafts/:draftId`）。
+ * 草稿页（`/plans/:planId/drafts/:draftId`）。
  * ---------------------------------------------------------------
- * 两种形态：
- * - 首版草稿（base_version_no = 0）：没有“改前”，不加载基准版本、不展示改动清单和对比视图；
- *   只展示完整行程、需确认事项与「采纳为首版」。
- * - 更新草稿：左侧「改了什么」（结构化 diff，原值 → 新值），右侧同源预览（改后 / 改前），
- *   底部固定操作栏；存在版本冲突时可切换「和基准版本比 / 和当前版本比」。
+ * 按来源分流：
+ * - 导入草稿（粘贴 / 文件）：轻量的「确认导入」页，只能采纳或放弃；
+ * - AI / MCP / 手动草稿：单栏两视图（改动 / 完整行程），移动端与桌面共用一套布局。
+ *
+ * 性能约束：首屏只读草稿本身，不请求版本列表与版本内容；
+ * 只有用户主动切到「改前」时才按需读取对应版本。行程正文由共享渲染器以
+ * 静态只读模式挂载（不内联运行时脚本、不启动监听与地图、整页单滚动）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -14,95 +16,165 @@ import type { DraftView } from '../types/drafts.js';
 import { useOnlineServices } from '../services.js';
 import { DraftReview, type DraftCompareTarget } from '../components/DraftReview.js';
 import { DraftChangeList } from '../components/DraftChangeList.js';
-import { DraftPreview } from '../components/DraftPreview.js';
+import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
+import { ImportDraftConfirm } from './ImportDraftConfirm.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
+import type { TripDiff } from '@tripatlas/core/edit';
 
-/** 草稿评审页。 */
+/** 改动总数（按行计）。 */
+function countChanges(diff: TripDiff | null): number {
+  if (!diff) return 0;
+  const dayLines = diff.days
+    .filter((day) => day.changed)
+    .reduce((sum, day) => sum + day.lines.length, 0);
+  const sectionLines = diff.sections.reduce((sum, section) => sum + section.lines.length, 0);
+  return dayLines + sectionLines;
+}
+
+/** 草稿页。 */
 export function DraftReviewPage(): JSX.Element {
   const services = useOnlineServices();
   const { planId, draftId } = useParams<{ planId: string; draftId: string }>();
   const navigate = useNavigate();
 
   const [draft, setDraft] = useState<DraftView | null>(null);
-  const [versions, setVersions] = useState<ItineraryVersionSummary[]>([]);
-  const [baseVersion, setBaseVersion] = useState<ItineraryVersionDetail | null>(null);
-  const [currentVersion, setCurrentVersion] = useState<ItineraryVersionDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [compareTarget, setCompareTarget] = useState<DraftCompareTarget>('base');
+  const [activeTab, setActiveTab] = useState<'changes' | 'itinerary'>('changes');
+  /** 完整行程第一次打开后才挂载；之后切回改动视图时保留其状态（改前 / 改后选择不丢）。 */
+  const [itineraryVisited, setItineraryVisited] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [focusTick, setFocusTick] = useState(0);
 
-  const previewRef = useRef<HTMLDivElement>(null);
+  /** 改前内容：按需加载并按对比目标缓存。 */
+  const [beforeRequested, setBeforeRequested] = useState(false);
+  const [beforeVersion, setBeforeVersion] = useState<ItineraryVersionDetail | null>(null);
+  const [beforeLoading, setBeforeLoading] = useState(false);
+  const [beforeError, setBeforeError] = useState<string | null>(null);
+  const summariesRef = useRef<ItineraryVersionSummary[] | null>(null);
+  const beforeCacheRef = useRef<Partial<Record<DraftCompareTarget, ItineraryVersionDetail | null>>>({});
+  const beforeSeqRef = useRef(0);
 
-  /** 加载草稿；只有更新草稿才需要基准版本 / 当前版本内容。 */
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  /** 读草稿；不预取版本列表 / 版本内容。 */
   const load = useCallback(async (): Promise<void> => {
     if (!draftId) return;
     setLoading(true);
     setLoadError(null);
-    setBaseVersion(null);
-    setCurrentVersion(null);
-    setCompareTarget('base');
-    setActiveDay(null);
     setActionError(null);
     setNotice(null);
+    setActiveDay(null);
+    setActiveTab('changes');
+    setItineraryVisited(false);
+    setBeforeRequested(false);
+    setBeforeVersion(null);
+    setBeforeLoading(false);
+    setBeforeError(null);
+    summariesRef.current = null;
+    beforeCacheRef.current = {};
+    beforeSeqRef.current += 1;
     try {
       const next = await services.drafts.getDraft(draftId);
       setDraft(next);
-      if (!planId) return;
-      if (next.base_version_no <= 0) {
-        // 首版草稿：不需要版本列表，也就不请求基准版本。
-        setVersions([]);
-        return;
-      }
-      const summaries = await services.itinerary.listVersions(planId);
-      setVersions(summaries);
-      const baseSummary = summaries.find((version) => version.version_no === next.base_version_no);
-      if (baseSummary) setBaseVersion(await services.itinerary.getVersionDetail(planId, baseSummary.id));
-      if (next.conflict) {
-        const currentSummary = summaries.find(
-          (version) => version.version_no === next.conflict?.current_version_no,
-        );
-        if (currentSummary) {
-          setCurrentVersion(await services.itinerary.getVersionDetail(planId, currentSummary.id));
-        }
-      }
+      setCompareTarget(next.conflict ? 'current' : 'base');
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
     }
-  }, [draftId, planId, services]);
+  }, [draftId, services]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const isImportDraft = (draft?.source_channel ?? '').startsWith('inbox_');
   const isFirstVersion = draft?.base_version_no === 0;
 
-  /** 当前最新版本号（提示冲突用）。 */
+  /** 当前最新版本号（冲突用；无需额外请求）。 */
   const currentVersionNo = useMemo<number | null>(() => {
-    if (versions.length > 0) return versions.reduce((max, version) => Math.max(max, version.version_no), 0);
-    if (draft?.conflict) return draft.conflict.current_version_no;
-    return draft ? draft.base_version_no : null;
-  }, [versions, draft]);
+    if (!draft) return null;
+    if (draft.conflict) return draft.conflict.current_version_no;
+    return draft.base_version_no;
+  }, [draft]);
 
   /** 当前对比使用的差异（首版恒为 null）。 */
   const activeDiff = useMemo(() => {
     if (!draft || isFirstVersion) return null;
-    return compareTarget === 'current' ? draft.conflict_diff : draft.diff;
+    return compareTarget === 'current' && draft.conflict ? draft.conflict_diff : draft.diff;
   }, [compareTarget, draft, isFirstVersion]);
 
-  /** 当前对比目标对应的“改前”内容。 */
-  const beforeVersion = compareTarget === 'current' ? currentVersion : baseVersion;
-  const beforePayload = beforeVersion?.data ?? null;
-  const beforeLabel =
-    compareTarget === 'current' ? `当前 v${draft?.conflict?.current_version_no ?? ''}` : `改前 v${draft?.base_version_no ?? ''}`;
-  const showCompare = !isFirstVersion && beforePayload !== null;
+  const changeTotal = useMemo(() => countChanges(activeDiff), [activeDiff]);
+
+  /** 按需读取某个对比目标对应的「改前」版本内容。 */
+  const loadBefore = useCallback(
+    async (target: DraftCompareTarget): Promise<void> => {
+      if (!planId || !draft || isFirstVersion) return;
+      const cached = beforeCacheRef.current;
+      if (Object.prototype.hasOwnProperty.call(cached, target)) {
+        setBeforeVersion(cached[target] ?? null);
+        setBeforeError(null);
+        setBeforeLoading(false);
+        return;
+      }
+      const seq = beforeSeqRef.current + 1;
+      beforeSeqRef.current = seq;
+      setBeforeLoading(true);
+      setBeforeError(null);
+      try {
+        let summaries = summariesRef.current;
+        if (!summaries) {
+          summaries = await services.itinerary.listVersions(planId);
+          summariesRef.current = summaries;
+        }
+        const versionNo =
+          target === 'current' && draft.conflict ? draft.conflict.current_version_no : draft.base_version_no;
+        const summary = summaries.find((version) => version.version_no === versionNo);
+        let detail: ItineraryVersionDetail | null = null;
+        if (summary) detail = await services.itinerary.getVersionDetail(planId, summary.id);
+        beforeCacheRef.current[target] = detail;
+        if (seq === beforeSeqRef.current) setBeforeVersion(detail);
+      } catch (cause) {
+        if (seq === beforeSeqRef.current) {
+          setBeforeError(cause instanceof Error ? cause.message : String(cause));
+        }
+      } finally {
+        if (seq === beforeSeqRef.current) setBeforeLoading(false);
+      }
+    },
+    [draft, isFirstVersion, planId, services],
+  );
+
+  /** 切换对比目标。 */
+  const handleCompareTargetChange = useCallback(
+    (target: DraftCompareTarget): void => {
+      setCompareTarget(target);
+      const cached = beforeCacheRef.current;
+      if (beforeRequested) {
+        if (Object.prototype.hasOwnProperty.call(cached, target)) {
+          setBeforeVersion(cached[target] ?? null);
+          setBeforeError(null);
+        } else {
+          setBeforeVersion(null);
+          void loadBefore(target);
+        }
+      }
+    },
+    [beforeRequested, loadBefore],
+  );
+
+  /** 用户主动切到改前视图。 */
+  const handleRequestBefore = useCallback((): void => {
+    setBeforeRequested(true);
+    if (beforeVersion) return;
+    void loadBefore(compareTarget);
+  }, [beforeVersion, compareTarget, loadBefore]);
 
   /** 全部采纳。 */
   const handleAdopt = useCallback(async (): Promise<void> => {
@@ -120,7 +192,7 @@ export function DraftReviewPage(): JSX.Element {
     }
   }, [draft, planId, navigate, services]);
 
-  /** 打回（草稿保留，可再采纳）。 */
+  /** 打回（草稿保留）。 */
   const handleReject = useCallback(
     async (reply: string): Promise<void> => {
       if (!draft) return;
@@ -148,12 +220,15 @@ export function DraftReviewPage(): JSX.Element {
     [draft, services],
   );
 
-  /** 定位到预览区。 */
-  const handlePreview = useCallback((): void => {
-    previewRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  /** 跳到完整行程的某一天并高亮。 */
+  const jumpToDay = useCallback((dayNo: number): void => {
+    setItineraryVisited(true);
+    setActiveTab('itinerary');
+    setActiveDay(dayNo);
+    setFocusTick((tick) => tick + 1);
   }, []);
 
-  /** 聚焦某一天：即使重复点击同一天也重新滚动并高亮。 */
+  /** 在完整行程视图里点天导航。 */
   const handleSelectDay = useCallback((dayNo: number): void => {
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
@@ -185,7 +260,21 @@ export function DraftReviewPage(): JSX.Element {
     );
   }
 
+  /* 导入草稿：走轻量的「确认导入」页。 */
+  if (isImportDraft) {
+    return <ImportDraftConfirm planId={planId} draft={draft} onReload={() => void load()} />;
+  }
+
   const tripTitle = (draft.payload && typeof draft.payload.title === 'string' && draft.payload.title.trim()) || '我的行程';
+  const beforePayload = beforeVersion?.data ?? null;
+  const beforeLabel =
+    compareTarget === 'current'
+      ? `当前 v${draft.conflict?.current_version_no ?? ''}`
+      : `改前 v${draft.base_version_no}`;
+  /** 当前对比目标是否有可看的「改前」。 */
+  const canShowBefore = !isFirstVersion && activeDiff !== null;
+  const missingBeforeText =
+    compareTarget === 'current' ? '当前版本内容暂不可用，只能查看改后内容。' : '基准版本已删除，只能查看改后内容。';
 
   return (
     <div data-testid="draft-review-page" className="ta-review-page">
@@ -194,10 +283,10 @@ export function DraftReviewPage(): JSX.Element {
           ← 返回行程
         </Link>
         <div>
-          <h1 className="ta-review-title">{isFirstVersion ? '首版行程' : '评审改动'}</h1>
+          <h1 className="ta-review-title">{isFirstVersion ? '首版行程' : '修改草稿'}</h1>
           <p className="ta-muted ta-small ta-review-subtitle">
             {isFirstVersion
-              ? `《${tripTitle}》首次导入：先完整看看内容，采纳后就会成为正式行程。`
+              ? `《${tripTitle}》首次生成：先完整看看内容，采纳后就会成为正式行程。`
               : `《${tripTitle}》的修改草稿：先看改了什么，再决定采纳或打回。`}
           </p>
         </div>
@@ -205,7 +294,7 @@ export function DraftReviewPage(): JSX.Element {
 
       {draft.expired ? (
         <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="draft-review-expired-banner">
-          这份草稿已过期（保留 30 天）。可查看内容，但不能采纳或打回。
+          这份草稿已过期，仍可查看内容，但不能采纳或打回。
         </div>
       ) : null}
 
@@ -217,42 +306,101 @@ export function DraftReviewPage(): JSX.Element {
         notice={notice}
         isFirstVersion={isFirstVersion}
         compareTarget={compareTarget}
-        onCompareTargetChange={setCompareTarget}
+        onCompareTargetChange={handleCompareTargetChange}
         onRetryAdopt={() => void handleAdopt()}
+        onSelectIssueDay={jumpToDay}
       />
 
-      <div className={isFirstVersion ? 'ta-review-layout ta-review-layout--single' : 'ta-review-layout'}>
-        {!isFirstVersion ? (
-          activeDiff ? (
-            <DraftChangeList diff={activeDiff} activeDay={activeDay} onSelectDay={handleSelectDay} />
-          ) : (
-            <aside className="ta-card ta-review-side" data-testid="draft-change-list">
-              <div className="ta-review-side__head">
-                <b>改了什么</b>
-              </div>
-              <p className="ta-muted ta-small">基准版本已删除，暂时无法对比改动，只能查看改后内容。</p>
-            </aside>
-          )
-        ) : null}
+      {!isFirstVersion ? (
+        <div className="ta-review-tabs" role="tablist" aria-label="草稿内容视图" data-testid="draft-review-tabs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'changes'}
+            className={activeTab === 'changes' ? 'ta-review-tab ta-review-tab--on' : 'ta-review-tab'}
+            data-testid="draft-tab-changes"
+            onClick={() => setActiveTab('changes')}
+          >
+            改动{activeDiff && changeTotal > 0 ? ` (${changeTotal})` : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'itinerary'}
+            className={activeTab === 'itinerary' ? 'ta-review-tab ta-review-tab--on' : 'ta-review-tab'}
+            data-testid="draft-tab-itinerary"
+            onClick={() => {
+              setItineraryVisited(true);
+              setActiveTab('itinerary');
+            }}
+          >
+            完整行程
+          </button>
+        </div>
+      ) : null}
 
-        <div ref={previewRef} className="ta-review-preview">
-          <DraftPreview
+      <div ref={contentRef} className="ta-review-content">
+        {isFirstVersion ? (
+          <DraftItineraryView
             payload={draft.payload}
-            beforePayload={beforePayload}
-            beforeLabel={beforeLabel}
-            showCompare={showCompare}
-            isFirstVersion={isFirstVersion}
-            missingBeforeText={
-              compareTarget === 'current'
-                ? '当前版本内容暂不可用，只能查看改后内容。'
-                : '基准版本已删除，只能查看改后内容。'
-            }
-            changedDayNos={activeDiff?.changed_day_nos ?? []}
+            beforePayload={null}
+            beforeLabel=""
+            showCompare={false}
+            missingBeforeText="首版内容，仅展示这份行程。"
+            changedDayNos={[]}
             activeDay={activeDay}
             focusKey={focusTick}
             onActiveDayChange={handleSelectDay}
           />
-        </div>
+        ) : (
+          <>
+            <div style={{ display: activeTab === 'changes' ? undefined : 'none' }}>
+              {activeDiff ? (
+                <DraftChangeList diff={activeDiff} activeDay={activeDay} onSelectDay={jumpToDay} />
+              ) : (
+                <section className="ta-card ta-review-changes" data-testid="draft-change-list">
+                  <div className="ta-review-side__head">
+                    <b>改了什么</b>
+                  </div>
+                  <p className="ta-muted ta-small">基准版本已删除，暂时无法对比改动，只能查看改后内容。</p>
+                  <button
+                    type="button"
+                    className="ta-chip"
+                    onClick={() => {
+                      setItineraryVisited(true);
+                      setActiveTab('itinerary');
+                    }}
+                    data-testid="draft-open-itinerary"
+                  >
+                    查看完整行程
+                  </button>
+                </section>
+              )}
+            </div>
+            {itineraryVisited ? (
+              <div style={{ display: activeTab === 'itinerary' ? undefined : 'none' }}>
+                <DraftItineraryView
+                  payload={draft.payload}
+                  beforePayload={beforePayload}
+                  beforeLabel={beforeLabel}
+                  showCompare={canShowBefore}
+                  loadingBefore={beforeLoading}
+                  beforeError={beforeError}
+                  onRetryBefore={() => {
+                    delete beforeCacheRef.current[compareTarget];
+                    void loadBefore(compareTarget);
+                  }}
+                  missingBeforeText={missingBeforeText}
+                  onRequestBefore={handleRequestBefore}
+                  changedDayNos={activeDiff?.changed_day_nos ?? []}
+                  activeDay={activeDay}
+                  focusKey={focusTick}
+                  onActiveDayChange={handleSelectDay}
+                />
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
 
       <DraftActionBar
@@ -263,7 +411,6 @@ export function DraftReviewPage(): JSX.Element {
         expired={draft.expired}
         onAdopt={() => void handleAdopt()}
         onReject={handleReject}
-        onPreview={handlePreview}
       />
     </div>
   );

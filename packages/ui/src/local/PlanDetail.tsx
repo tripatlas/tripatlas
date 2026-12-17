@@ -874,7 +874,7 @@ function DraftsTab({
     }
   }
 
-  const statusLabel: Record<DraftRecord['status'], string> = { pending: '待处理', adopted: '已采纳', rejected: '已拒绝' };
+  const statusLabel: Record<DraftRecord['status'], string> = { pending: '待处理', adopted: '已采纳', rejected: '已拒绝', discarded: '已放弃' };
 
   return (
     <div>

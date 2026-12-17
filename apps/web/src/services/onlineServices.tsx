@@ -81,6 +81,7 @@ export const webOnlineServices: OnlineServices = {
     createDraft: (planId, body) => guarded(() => draftsApi.create(planId, body)),
     adoptDraft: (draftId: string) => guarded(() => draftsApi.adopt(draftId)),
     rejectDraft: (draftId, reply) => guarded(() => draftsApi.reject(draftId, reply)),
+    discardDraft: (draftId) => guarded(() => draftsApi.discard(draftId)),
   },
   admin: {
     planDetail: (planId: string) => guarded(() => onlineApi.adminPlanDetail(planId)),

@@ -1,41 +1,42 @@
 /**
- * 导入预检分级测试（红线 3：L1 静默项不得刷屏）。
+ * 导入前确认面板测试。
  * ---------------------------------------------------------------
- * 参考数据实测基线：
- * - 2 条孤儿口碑（`XREF_ORPHAN_RATING`）进 L2 预检；
- * - 4 条非步行/市内交通段缺公交明细（`CONTENT_TRANSIT_MISSING`）为 L1 静默项，**不得刷屏**。
+ * - 只把阻塞项渲染成单选卡片，提示项只给一行汇总；
+ * - 文案不出现错误码与内部术语；
+ * - 参考数据：2 条孤儿口碑，4 条公交明细缺失为提示项。
  */
 
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { parseImport, type ImportIssue } from '@tripatlas/core/parser';
 import { ImportPrecheckPanel, selectPrecheckIssues } from '../src/components/ImportPrecheckPanel';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 
-
-
 /** 构造一条问题。 */
-function makeIssue(overrides: Partial<ImportIssue>): ImportIssue {
+function makeIssue(overrides: Partial<ImportIssue> = {}): ImportIssue {
   return {
     code: 'XREF_ORPHAN_RATING',
     severity: 'blocking',
     category: 'xref',
-    message: '口碑记录的 place_key 不在地点字典中',
-    location: { path: '/trip/ratings/wuming', label: '口碑 star' },
-    impact: '该口碑不会显示在地点卡片上',
-    autoFix: { actionId: 'create_placeholder_place', label: '自动补建地点' },
-    alternatives: [{ actionId: 'keep_as_is', label: '原样导入' }],
+    message: '口碑「无名渡口」没有对应的地点',
+    location: { path: '/trip/ratings/wuming', label: '口碑 · 无名渡口' },
+    impact: '该口碑不会出现在任何地点卡片上',
+    autoFix: { actionId: 'create_placeholder_place', label: '补建地点' },
+    alternatives: [
+      { actionId: 'drop_orphan_rating', label: '忽略该条口碑' },
+      { actionId: 'keep_as_is', label: '原样导入' },
+    ],
     ...overrides,
   };
 }
 
-/** 参考数据的解析结果（迁移 → 通道解析）。 */
+/** 参考数据的解析结果。 */
 function parseReference(): ReturnType<typeof parseImport> {
   return parseImport(JSON.stringify({ trip: buildReferenceTrip() }));
 }
 
-describe('导入预检分级', () => {
-  it('预检面板只挑出 L2（blocking）问题', () => {
+describe('导入前确认面板', () => {
+  it('selectPrecheckIssues 只挑出 blocking 问题', () => {
     const issues: ImportIssue[] = [
       makeIssue({ code: 'XREF_ORPHAN_RATING', severity: 'blocking' }),
       makeIssue({ code: 'CONTENT_TRANSIT_MISSING', severity: 'warn' }),
@@ -46,52 +47,84 @@ describe('导入预检分级', () => {
     expect(selected[0]?.severity).toBe('blocking');
   });
 
-  it('UI 上 L1 项不出现，只显示 L2 项并给出一行静默汇总', () => {
+  it('只渲染阻塞项成单选卡片；提示项只给一行数量汇总；不出现错误码', () => {
     const issues: ImportIssue[] = [
-      makeIssue({ code: 'XREF_ORPHAN_RATING', severity: 'blocking' }),
-      makeIssue({ code: 'XREF_ORPHAN_RATING', severity: 'blocking' }),
+      makeIssue(),
+      makeIssue({
+        location: { path: '/trip/ratings/laohuai', label: '口碑 · 老槐树' },
+        message: '口碑「老槐树」没有对应的地点',
+      }),
       makeIssue({ code: 'CONTENT_TRANSIT_MISSING', severity: 'warn' }),
       makeIssue({ code: 'CONTENT_DIMENSION_MISSING', severity: 'info' }),
       makeIssue({ code: 'STRUCT_MISSING_FIELD', severity: 'warn' }),
     ];
+    const onDecide = vi.fn();
     render(
       <ImportPrecheckPanel
         issues={issues}
-        decisions={{}}
-        onDecide={() => undefined}
-        onCancel={() => undefined}
-        onConfirm={() => undefined}
+        remainingIssues={[issues[0]!]}
+        decisions={{ 'XREF_ORPHAN_RATING@/trip/ratings/wuming': 'keep_as_is' }}
+        onDecide={onDecide}
       />,
     );
 
-    // 恰好 2 条 L2 项
     const items = screen.getAllByTestId('precheck-item');
     expect(items).toHaveLength(2);
-    expect(screen.getByTestId('precheck-count').textContent).toContain('2');
-
-    // 3 条 L1 项只给一行汇总，不逐条罗列
+    expect(items[0]?.getAttribute('data-resolved')).toBe('false');
+    expect(items[1]?.getAttribute('data-resolved')).toBe('true');
+    expect(screen.getByTestId('precheck-count').textContent).toContain('1 处需确认');
     expect(screen.getByTestId('precheck-silent-note').textContent).toContain('3');
+    expect(screen.queryByTestId('precheck-confirm')).toBeNull();
+    expect(screen.queryByTestId('precheck-cancel')).toBeNull();
 
-    // L1 的错误码不得出现在面板里
-    expect(document.body.textContent).not.toContain('CONTENT_TRANSIT_MISSING');
-    expect(document.body.textContent).not.toContain('CONTENT_DIMENSION_MISSING');
+    // 点击另一个选项会回调 onDecide
+    const drop = items[0]!.querySelector<HTMLInputElement>('[data-testid="precheck-action-drop_orphan_rating"]');
+    expect(drop).not.toBeNull();
+    fireEvent.click(drop!);
+    expect(onDecide).toHaveBeenCalledWith(issues[0], 'drop_orphan_rating');
+
+    const panelText = screen.getByTestId('import-precheck-panel').textContent ?? '';
+    for (const word of [
+      'XREF_ORPHAN_RATING',
+      'CONTENT_TRANSIT_MISSING',
+      'CONTENT_DIMENSION_MISSING',
+      'STRUCT_MISSING_FIELD',
+      'L2',
+      'P2',
+      '指纹',
+    ]) {
+      expect(panelText).not.toContain(word);
+    }
   });
 
-  it('没有 L2 问题时整个面板不渲染', () => {
+  it('默认预选推荐项，并标出「推荐」', () => {
+    render(
+      <ImportPrecheckPanel
+        issues={[makeIssue()]}
+        remainingIssues={[]}
+        decisions={{ 'XREF_ORPHAN_RATING@/trip/ratings/wuming': 'create_placeholder_place' }}
+        onDecide={() => undefined}
+      />,
+    );
+    const radio = screen.getByTestId('precheck-action-create_placeholder_place') as HTMLInputElement;
+    expect(radio.checked).toBe(true);
+    expect(screen.getByTestId('precheck-item').textContent).toContain('推荐');
+    expect(screen.getByTestId('precheck-count').textContent).toContain('已全部处理');
+  });
+
+  it('没有阻塞项时整个面板不渲染', () => {
     const { container } = render(
       <ImportPrecheckPanel
         issues={[makeIssue({ severity: 'warn' })]}
         decisions={{}}
         onDecide={() => undefined}
-        onCancel={() => undefined}
-        onConfirm={() => undefined}
       />,
     );
     expect(container.querySelector('[data-testid="import-precheck-panel"]')).toBeNull();
   });
 });
 
-describe('参考数据实测基线', () => {
+describe('参考数据基线', () => {
   const result = parseReference();
 
   it('参考行程的数量基线正确（9 天 / 32 地点 / 38 段 / 38 预算 / 27 餐食 / 24 口碑）', () => {
@@ -104,45 +137,37 @@ describe('参考数据实测基线', () => {
     expect(result.summary.phases).toBe(3);
   });
 
-  it('判定级别为 L2', () => {
+  it('判定级别为 L2，阻塞项恰好 2 条且都是孤儿口碑', () => {
     expect(result.level).toBe('L2');
-  });
-
-  it('预检面板恰好 2 条 —— 且都是孤儿口碑', () => {
     const l2 = selectPrecheckIssues(result.issues);
     expect(l2).toHaveLength(2);
     expect(l2.every((issue) => issue.code === 'XREF_ORPHAN_RATING')).toBe(true);
     expect(l2.map((issue) => issue.location.place_key).sort()).toEqual(['laohuai', 'wuming']);
   });
 
-  it('4 段无公交明细的交通段保持 L1 静默，不进预检面板', () => {
+  it('4 段无公交明细的交通段是提示项，不进确认卡片', () => {
     const l2 = selectPrecheckIssues(result.issues);
-    // 预检面板里不得出现任何一条公交明细缺失项
     expect(l2.some((issue) => issue.code === 'CONTENT_TRANSIT_MISSING')).toBe(false);
-    // 它们存在，但级别是 warn（L1）
-    const transitIssues = result.issues.filter(
-      (issue) => issue.code === 'CONTENT_TRANSIT_MISSING',
-    );
+    const transitIssues = result.issues.filter((issue) => issue.code === 'CONTENT_TRANSIT_MISSING');
     expect(transitIssues).toHaveLength(4);
     expect(transitIssues.every((issue) => issue.severity === 'warn')).toBe(true);
-    // 缺明细的均为 city 段（walk / within 不要求班线明细，无 air / road），因此**一条都不升级 L2**
-    const paths = transitIssues.map((issue) => issue.location.path);
-    expect(paths).toHaveLength(4);
   });
 
-  it('渲染面板时条目数仍然恰好是 2（不刷屏）', () => {
+  it('渲染参考数据：2 张卡片，已按推荐处理时显示已全部处理，4 条提示只汇总', () => {
     render(
       <ImportPrecheckPanel
         issues={result.issues}
+        remainingIssues={[]}
         decisions={{}}
         onDecide={() => undefined}
-        onCancel={() => undefined}
-        onConfirm={() => undefined}
       />,
     );
     expect(screen.getAllByTestId('precheck-item')).toHaveLength(2);
-    expect(screen.getByTestId('precheck-count').textContent).toContain('2');
-    // 4 条 L1 静默项只体现为一行汇总
+    expect(screen.getByTestId('precheck-count').textContent).toContain('已全部处理');
     expect(screen.getByTestId('precheck-silent-note').textContent).toContain('4');
+    const text = screen.getByTestId('import-precheck-panel').textContent ?? '';
+    expect(text).toContain('无名渡口');
+    expect(text).toContain('老槐树');
+    expect(text).not.toContain('XREF_ORPHAN_RATING');
   });
 });

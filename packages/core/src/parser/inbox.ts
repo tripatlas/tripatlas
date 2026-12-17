@@ -52,7 +52,7 @@ export interface InboxResult {
   trip: TripData | null;
   /** 面向用户的提示（缺项、剥离项等）。 */
   issues: InboxIssue[];
-  /** 原始文本（失败不丢弃，界面可下载）。 */
+  /** 原始文本（失败不丢弃）。 */
   raw: string;
   /** 解析摘要（`unknown` 时为 `null`）。 */
   summary: ImportSummary | null;
@@ -376,7 +376,7 @@ function fromParse(input: string, matched: number, extraIssues: InboxIssue[] = [
         {
           code: INBOX_ISSUE_CODES.NOT_RECOGNIZED,
           message:
-            result.rejection?.reason ?? '认不出这份内容里的行程数据。原文已保留，可以下载下来换个方式再试。',
+            result.rejection?.reason ?? '认不出这份内容里的行程数据。请换一份完整的行程文件再试。',
         },
       ],
       raw: input,
@@ -486,7 +486,7 @@ export function classifyInbox(input: string): InboxResult {
       issues: [
         {
           code: INBOX_ISSUE_CODES.HTML_WITHOUT_DATA,
-          message: '这份网页里没有找到行程数据块，认不出行程。原文已保留，可以下载下来再试。',
+          message: '这份网页里没有找到可用的行程内容，请换一份完整的行程文件再试。',
         },
       ],
       raw: text,
@@ -516,7 +516,7 @@ export function classifyInbox(input: string): InboxResult {
       {
         code: INBOX_ISSUE_CODES.NOT_RECOGNIZED,
         message:
-          '认不出这份内容里的行程数据。原文已保留，可以下载下来，或让 AI 按「行程文件」的格式重新给一份。',
+          '认不出这份内容里的行程数据。请换一份完整的行程文件，或让 AI 按「行程文件」的格式重新给一份。',
       },
     ],
     raw: text,

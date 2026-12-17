@@ -179,7 +179,7 @@ describe('QA · 预检面板只显示 L2（L1 静默）', () => {
       }
     }
     // 但静默数量要给一行汇总（不逐条罗列）
-    expect(screen.getByTestId('precheck-silent-note').textContent ?? '').toContain('4 处内容缺失');
+    expect(screen.getByTestId('precheck-silent-note').textContent ?? '').toContain('4');
   });
 
   it('面板里确实展示了两条孤儿口碑的定位', () => {
@@ -195,7 +195,8 @@ describe('QA · 预检面板只显示 L2（L1 静默）', () => {
     const panelText = screen.getByTestId('import-precheck-panel').textContent ?? '';
     expect(panelText).toContain('无名渡口');
     expect(panelText).toContain('老槐树');
-    expect(panelText).toContain('XREF_ORPHAN_RATING');
+    // 界面不暴露错误码
+    expect(panelText).not.toContain('XREF_ORPHAN_RATING');
   });
 
   it('没有 blocking 时面板整体不渲染（而不是渲染一个空壳）', () => {

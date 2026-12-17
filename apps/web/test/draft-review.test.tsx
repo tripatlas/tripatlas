@@ -1,11 +1,14 @@
 /**
- * 草稿评审页：
- * 1. 首版草稿（base_version_no = 0）没有对比：不请求基准版本、无改动清单 / 改前视图，按钮为「采纳为首版」；
- * 2. 更新草稿：左侧改动清单显示「原值 → 新值」，右侧同源预览支持改后 / 改前切换；
- * 3. 点击改动天 → 对应 daycard 持续高亮；
- * 4. 版本冲突时可切换「和基准版本比 / 和当前版本比」；
- * 5. 打回：「只复制回话」不调用接口，「打回并复制回话」才提交；
- * 6. 过期草稿可查看但不能采纳 / 打回。
+ * 草稿页（确认导入 / 评审改动）测试。
+ * ---------------------------------------------------------------
+ * 覆盖：
+ * 1. 更新草稿：默认「改动」视图；「完整行程」用轻量视图；改前按需加载，首屏不请求版本；
+ * 2. 点击改动 / 留意事项 / 天导航 → 跳到完整行程对应天并高亮；
+ * 3. 冲突默认对比当前版本，可切回原基准；
+ * 4. 打回：弹层里多选快捷原因；仅复制不改状态，打回并复制才提交；
+ * 5. 过期草稿可看不可采纳；
+ * 6. 导入草稿走「确认导入」页：只可采纳或放弃（带确认弹层），没有给 AI 的打回与改前对比；
+ * 7. 页面不出现内部术语 / 不挂载重型预览。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -35,6 +38,7 @@ vi.mock('../src/services/http/drafts', () => ({
     get: vi.fn(),
     adopt: vi.fn(async () => ({ draft: { id: 'draft_1' }, version: { id: 'iv_new', version_no: 8 } })),
     reject: vi.fn(),
+    discard: vi.fn(async () => ({ id: 'draft_1', status: 'discarded' })),
     create: vi.fn(),
     list: vi.fn(async () => []),
   },
@@ -155,7 +159,7 @@ function makeDraft(overrides: Partial<DraftView> = {}): DraftView {
     plan_id: 'plan_1',
     base_version_no: 5,
     status: 'pending',
-    source_channel: 'inbox_html',
+    source_channel: 'ai_mcp',
     created_at: '2031-05-01T16:02:00.000Z',
     expires_at: '2031-06-01T00:00:00.000Z',
     expired: false,
@@ -189,7 +193,16 @@ beforeEach(() => {
   vi.mocked(draftsApi.reject).mockImplementation(async (_id, reply) =>
     makeDraft({ status: 'rejected', reply: reply ?? null }),
   );
-  vi.mocked(listVersions).mockResolvedValue([makeVersion(7, buildTrip(4, '当前 v7 行程')), makeVersion(6), makeVersion(5)]);
+  vi.mocked(draftsApi.adopt).mockResolvedValue({
+    draft: makeDraft({ status: 'adopted' }),
+    version: makeVersion(8),
+  });
+  vi.mocked(draftsApi.discard).mockResolvedValue(makeDraft({ status: 'discarded' }));
+  vi.mocked(listVersions).mockResolvedValue([
+    makeVersion(7, buildTrip(4, '当前 v7 行程')),
+    makeVersion(6),
+    makeVersion(5, buildTrip(4, '基准 v5 行程')),
+  ]);
   vi.mocked(getVersionDetail).mockImplementation(async (_planId, versionId) => {
     if (versionId === 'iv_7') return makeVersion(7, buildTrip(4, '当前 v7 行程'));
     return makeVersion(5, buildTrip(4, '基准 v5 行程'));
@@ -200,9 +213,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('更新草稿：改动清单', () => {
-  it('按天展示「原值 → 新值」与预算数值，只列改过的天', async () => {
-    renderPage();
+describe('更新草稿：改动视图（默认）', () => {
+  it('按天展示「原值 → 新值」与预算数值，只列改过的天；首屏不请求版本，也不挂载改后 / 导出预览', async () => {
+    const { container } = renderPage();
     const list = await screen.findByTestId('draft-change-list');
     expect(screen.getByTestId('change-day-2')).toBeTruthy();
     expect(screen.getByTestId('change-day-3')).toBeTruthy();
@@ -213,48 +226,106 @@ describe('更新草稿：改动清单', () => {
     expect(list.textContent).toContain('80–120 元');
     expect(screen.getByTestId('draft-change-total').textContent).toContain('改了 2 天');
     expect(screen.getByTestId('draft-review-base').textContent).toContain('v5');
-    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为新版本');
+    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为 v6');
+    expect(screen.getByTestId('draft-tab-changes').textContent).toContain('改动 (5)');
+    expect(screen.getByTestId('draft-tab-itinerary').textContent).toContain('完整行程');
+
+    // 首屏只读草稿：版本列表与改前内容都不请求；也没有重型预览
+    expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
+    expect(vi.mocked(getVersionDetail)).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('preview-after')).toBeNull();
+    expect(screen.queryByTestId('preview-toggle-raw')).toBeNull();
+    expect(screen.queryByTestId('draft-review-preview')).toBeNull();
+    expect(container.querySelector('.trip-render-host--static, iframe')).toBeNull();
+    expect(document.body.textContent ?? '').not.toContain('查看导出原文');
+    expect(document.body.textContent ?? '').not.toContain('看改后预览');
   });
 
-  it('展示需要确认的事项原文', async () => {
+  it('改动分组可折叠 / 展开', async () => {
+    renderPage();
+    await screen.findByTestId('draft-change-list');
+    fireEvent.click(screen.getByTestId('change-toggle-day-2'));
+    expect(screen.getByTestId('change-day-group-2').textContent).not.toContain('喜洲古镇骑行');
+    expect(screen.getByTestId('change-toggle-day-2').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByTestId('change-toggle-day-2'));
+    expect(screen.getByTestId('change-day-group-2').textContent).toContain('喜洲古镇骑行');
+  });
+
+  it('展示需要留意的事项原文，并可跳到对应天', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
         issues_count: 1,
-        issues: [{ code: 'X', message: '第二天下午缺少交通方式说明，请确认' }],
+        issues: [
+          { code: 'X', message: '第二天下午缺少交通方式说明，请确认', fields: ['days.2'] },
+        ],
       }),
     );
-    renderPage();
+    const { container } = renderPage();
     expect(await screen.findByTestId('draft-review-issues')).toBeTruthy();
     expect(screen.getByTestId('draft-review-verdict').textContent).toContain('要确认');
     expect(screen.getByTestId('draft-review-issue').textContent).toContain('第二天下午缺少交通方式说明');
+
+    fireEvent.click(screen.getByTestId('draft-review-issue-jump'));
+    await waitFor(() => {
+      const card = container.querySelector('article.daycard[data-d="2"]');
+      expect(card?.classList.contains('ta-draft-changed')).toBe(true);
+    });
+    // 留意事项跳转会切到完整行程
+    expect(screen.getByTestId('preview-after')).toBeTruthy();
   });
 });
 
-describe('预览与定位', () => {
-  it('改后 / 改前切换（没有滑动对照），改前渲染基准版本', async () => {
-    renderPage();
-    await screen.findByTestId('preview-pane');
-    expect(screen.getByTestId('preview-after')).toBeTruthy();
-    expect(screen.queryByTestId('preview-view-slider')).toBeNull();
+describe('完整行程与按需加载改前', () => {
+  it('完整行程用轻量视图；点「改前」才请求版本列表与基准内容', async () => {
+    const { container } = renderPage();
+    await screen.findByTestId('draft-change-list');
+    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
+
+    const after = screen.getByTestId('preview-after');
+    expect(after.textContent).toContain('云岭行程');
+    // 正文由共享渲染器以静态只读模式挂载：没有运行时脚本、没有地图、整页单滚动
+    const staticHost = container.querySelector('.trip-render-host--static');
+    expect(staticHost).toBeTruthy();
+    expect(staticHost?.querySelector('script')).toBeNull();
+    expect(after.textContent).toContain('出发');
+    expect(after.textContent).toContain('游览');
+    await waitFor(() => expect(container.querySelector('article.daycard[data-d="1"]')).toBeTruthy());
+    expect(container.querySelector('.leaflet-container, iframe')).toBeNull();
+    expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
+    expect(vi.mocked(getVersionDetail)).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('preview-view-before'));
-    expect(await screen.findByTestId('preview-before')).toBeTruthy();
+    expect(screen.getByTestId('preview-before-loading')).toBeTruthy();
+    const before = await screen.findByTestId('preview-before');
+    expect(before.textContent).toContain('基准 v5 行程');
+    expect(vi.mocked(listVersions)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(getVersionDetail)).toHaveBeenCalledWith('plan_1', 'iv_5');
+
+    // 切回改后
+    fireEvent.click(screen.getByTestId('preview-view-after'));
+    expect(screen.getByTestId('preview-after').textContent).toContain('云岭行程');
   });
 
-  it('点击改动天 → 对应 daycard 加上持续高亮类并滚动', async () => {
+  it('点击改动天 → 切到完整行程、对应 daycard 持续高亮并滚动；天导航同样生效', async () => {
     const scrollSpy = vi.fn();
     Object.assign(Element.prototype, { scrollIntoView: scrollSpy });
     const { container } = renderPage();
 
-    const dayButton = await screen.findByTestId('change-day-3');
-    fireEvent.click(dayButton);
-    // 切到第 2 天（有改动的另一天）验证高亮会移动。
+    fireEvent.click(await screen.findByTestId('change-day-3'));
+    await waitFor(() => {
+      const card = container.querySelector('article.daycard[data-d="3"]');
+      expect(card?.classList.contains('ta-draft-changed')).toBe(true);
+    });
+    expect(screen.getByTestId('preview-after')).toBeTruthy();
+    expect(scrollSpy).toHaveBeenCalled();
+
+    // 回到改动视图，再点另一天
+    fireEvent.click(screen.getByTestId('draft-tab-changes'));
     fireEvent.click(screen.getByTestId('change-day-2'));
     await waitFor(() => {
       const card = container.querySelector('article.daycard[data-d="2"]');
       expect(card?.classList.contains('ta-draft-changed')).toBe(true);
     });
-    expect(scrollSpy).toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('day-jump-3'));
     await waitFor(() => {
@@ -262,25 +333,25 @@ describe('预览与定位', () => {
       expect(card?.classList.contains('ta-draft-changed')).toBe(true);
     });
   });
-});
 
-describe('基准版本缺失', () => {
-  it('不是首版但没有基准：不显示对比入口，只可看改后内容', async () => {
+  it('基准版本缺失：改动页说明无法对比；只可看改后，不出现改前入口', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(makeDraft({ base_version_no: 3, diff: null }));
-    vi.mocked(listVersions).mockResolvedValue([makeVersion(5)]);
-    vi.mocked(getVersionDetail).mockResolvedValue(makeVersion(5));
-    renderPage();
+    const { container } = renderPage();
 
     expect(await screen.findByTestId('draft-change-list')).toBeTruthy();
     expect(screen.getByTestId('draft-change-list').textContent).toContain('基准版本已删除');
-    expect(screen.queryByTestId('preview-view-before')).toBeNull();
-    expect(screen.getByTestId('preview-after')).toBeTruthy();
     expect(screen.queryByTestId('draft-review-conflict')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
+    expect(screen.getByTestId('preview-after')).toBeTruthy();
+    expect(screen.queryByTestId('preview-view-before')).toBeNull();
+    expect(container.querySelector('.trip-render-host--static')).toBeTruthy();
+    expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
   });
 });
 
 describe('版本冲突', () => {
-  it('可切换查看当前版本差异（会覆盖什么）', async () => {
+  it('默认和当前版本比（看会覆盖什么）；可切回原基准；改前按需加载并随对比目标切换', async () => {
     const currentData = buildTrip(4, '当前 v7 行程');
     currentData.days[3]!.slots.morning = '当前版本的返程安排';
     vi.mocked(draftsApi.get).mockResolvedValue(
@@ -293,25 +364,42 @@ describe('版本冲突', () => {
       versionId === 'iv_7' ? makeVersion(7, currentData) : makeVersion(5, buildTrip(4, '基准 v5 行程')),
     );
 
-    renderPage();
+    const { container } = renderPage();
     expect(await screen.findByTestId('draft-review-conflict')).toBeTruthy();
-    expect(screen.getByTestId('change-day-2')).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId('compare-target-current'));
-    await waitFor(() => expect(screen.getByTestId('change-day-4')).toBeTruthy());
+    // 默认当前版本：看到会覆盖的第 4 天
+    expect(screen.getByTestId('change-day-4')).toBeTruthy();
     expect(screen.queryByTestId('change-day-2')).toBeNull();
     expect(screen.getByTestId('draft-change-list').textContent).toContain('当前版本的返程安排');
+    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为 v8');
 
+    // 切回原基准 → 看原改动
+    fireEvent.click(screen.getByTestId('compare-target-base'));
+    await waitFor(() => expect(screen.getByTestId('change-day-2')).toBeTruthy());
+    expect(screen.queryByTestId('change-day-4')).toBeNull();
+
+    // 完整行程里点改前 → 加载基准 v5
+    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
+    expect(screen.getByTestId('preview-view-before').textContent).toContain('改前 v5');
     fireEvent.click(screen.getByTestId('preview-view-before'));
-    await waitFor(() => {
-      const beforeText = screen.getByTestId('preview-view-before').textContent ?? '';
-      expect(beforeText).toContain('当前 v7');
-    });
+    expect((await screen.findByTestId('preview-before')).textContent).toContain('基准 v5 行程');
+
+    // 再切回「和当前版本比」→ 改前自动换成当前 v7（lazy 加载一次，已缓存）
+    fireEvent.click(screen.getByTestId('draft-tab-changes'));
+    fireEvent.click(screen.getByTestId('compare-target-current'));
+    await waitFor(() => expect(screen.getByTestId('change-day-4')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
+    await waitFor(() =>
+      expect(screen.getByTestId('preview-before').textContent).toContain('当前 v7 行程'),
+    );
+    expect(screen.getByTestId('preview-view-before').textContent).toContain('当前 v7');
+    expect(vi.mocked(listVersions)).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.trip-render-host:not(.trip-render-host--static)')).toBeNull();
+    expect(container.querySelector('script#trip-renderer')).toBeNull();
   });
 });
 
-describe('首版草稿', () => {
-  it('没有对比：不请求版本、无改动清单 / 改前视图，按钮为「采纳为首版」', async () => {
+describe('首版草稿（AI 生成）', () => {
+  it('没有对比与改动清单：不请求版本，按钮为「采纳为首版」，采纳后跳转', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
         base_version_no: 0,
@@ -321,13 +409,12 @@ describe('首版草稿', () => {
         payload: buildTrip(2, '首版行程'),
       }),
     );
-    vi.mocked(listVersions).mockClear();
-    vi.mocked(getVersionDetail).mockClear();
 
     renderPage();
     await screen.findByTestId('draft-review');
 
     expect(screen.getByTestId('draft-review-base').textContent).toContain('首版');
+    expect(screen.queryByTestId('draft-review-tabs')).toBeNull();
     expect(screen.queryByTestId('draft-change-list')).toBeNull();
     expect(screen.queryByTestId('preview-view-before')).toBeNull();
     expect(screen.getByTestId('preview-after')).toBeTruthy();
@@ -340,13 +427,21 @@ describe('首版草稿', () => {
     expect(await screen.findByText('行程页占位')).toBeTruthy();
   });
 
-  it('首版打回话术不依赖改动清单', async () => {
+  it('首版打回在弹层里完成，话术不依赖改动清单', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
-      makeDraft({ base_version_no: 0, diff: null, conflict_diff: null, payload: buildTrip(2, '首版行程') }),
+      makeDraft({
+        base_version_no: 0,
+        diff: null,
+        conflict_diff: null,
+        source_channel: 'platform_ai',
+        payload: buildTrip(2, '首版行程'),
+      }),
     );
     renderPage();
     await screen.findByTestId('draft-review-reject');
+    expect(screen.queryByTestId('draft-reject-modal')).toBeNull();
     fireEvent.click(screen.getByTestId('draft-review-reject'));
+    expect(await screen.findByTestId('draft-reject-modal')).toBeTruthy();
     fireEvent.change(screen.getByTestId('reject-reason'), { target: { value: '太赶了' } });
     fireEvent.click(screen.getByTestId('reject-copy-only'));
 
@@ -359,12 +454,22 @@ describe('首版草稿', () => {
 });
 
 describe('打回交互', () => {
-  it('只复制回话不调用打回接口；打回并复制回话才提交并置为已打回', async () => {
+  it('弹层里多选快捷原因；仅复制不调用接口；打回并复制才提交并置为已打回', async () => {
     renderPage();
-    await screen.findByTestId('draft-review-reject');
-    fireEvent.click(screen.getByTestId('draft-review-reject'));
+    await screen.findByTestId('draft-change-list');
 
-    fireEvent.change(screen.getByTestId('reject-reason'), { target: { value: '太赶了' } });
+    fireEvent.click(screen.getByTestId('draft-review-reject'));
+    const modal = await screen.findByTestId('draft-reject-modal');
+    expect(modal.getAttribute('role')).toBeNull();
+    expect(screen.getByRole('dialog').textContent).toContain('打回这份草稿');
+
+    fireEvent.click(screen.getByTestId('quick-reason-太赶了'));
+    fireEvent.click(screen.getByTestId('quick-reason-信息有误'));
+    expect(screen.getByTestId('quick-reason-太赶了').getAttribute('aria-pressed')).toBe('true');
+    // 再次点击取消选择
+    fireEvent.click(screen.getByTestId('quick-reason-信息有误'));
+    expect(screen.getByTestId('quick-reason-信息有误').getAttribute('aria-pressed')).toBe('false');
+
     fireEvent.change(screen.getByTestId('reject-expected'), {
       target: { value: '每天最多 3 个地点，晚上不要排活动' },
     });
@@ -372,7 +477,7 @@ describe('打回交互', () => {
     fireEvent.click(screen.getByTestId('reject-copy-only'));
     const reply = (await screen.findByTestId('reject-reply')) as HTMLTextAreaElement;
     expect(reply.value).toContain('被拒的部分：第 2 天的安排、第 3 天的安排、预算');
-    expect(reply.value).toContain('太赶了');
+    expect(reply.value).toContain('原因：太赶了');
     expect(reply.value).toContain('基准版本 v5');
     expect(copyText).toHaveBeenCalledTimes(1);
     expect(draftsApi.reject).not.toHaveBeenCalled();
@@ -391,25 +496,113 @@ describe('打回交互', () => {
 });
 
 describe('过期草稿', () => {
-  it('提示已过期，可查看改后但禁止采纳', async () => {
+  it('提示已过期，可查看完整行程但禁止采纳与打回', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(makeDraft({ expired: true }));
     renderPage();
 
     expect(await screen.findByTestId('draft-review-expired-banner')).toBeTruthy();
     expect((screen.getByTestId('draft-review-adopt') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('draft-review-reject') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
     expect(screen.getByTestId('preview-after')).toBeTruthy();
   });
 });
 
+describe('导入草稿：确认导入页', () => {
+  function importDraft(overrides: Partial<DraftView> = {}): DraftView {
+    return makeDraft({
+      base_version_no: 0,
+      diff: null,
+      conflict_diff: null,
+      source_channel: 'inbox_text',
+      payload: buildTrip(2, '导入行程'),
+      issues: [
+        { code: 'SCHEDULE_PARTIAL', message: '只认出了日程文字，地点、日期、交通和预算还没识别到，可以先用这版再慢慢补。', fields: ['places', 'segments'] },
+      ],
+      issues_count: 1,
+      ...overrides,
+    });
+  }
+
+  it('只显示确认导入：完整行程 + 留意事项 + 采纳 / 放弃；没有改前对比、导出原文与 AI 打回', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(importDraft());
+    const { container } = renderPage();
+
+    expect(await screen.findByTestId('import-draft-confirm')).toBeTruthy();
+    expect(screen.getByTestId('draft-review-source').textContent).toContain('导入待确认');
+    expect(screen.getByTestId('preview-after').textContent).toContain('导入行程');
+    expect(screen.getByTestId('draft-review-issues').textContent).toContain('只认出了日程文字');
+    expect(screen.queryByTestId('draft-review-tabs')).toBeNull();
+    expect(screen.queryByTestId('draft-review-reject')).toBeNull();
+    expect(screen.queryByTestId('preview-view-before')).toBeNull();
+    expect(screen.queryByTestId('draft-change-list')).toBeNull();
+    expect(screen.queryByTestId('preview-toggle-raw')).toBeNull();
+    expect(screen.queryByText('修改草稿')).toBeNull();
+    expect(container.querySelector('.trip-render-host--static')).toBeTruthy();
+    expect(container.querySelector('script#trip-renderer')).toBeNull();
+    expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
+    expect(vi.mocked(getVersionDetail)).not.toHaveBeenCalled();
+    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为正式行程');
+
+    fireEvent.click(screen.getByTestId('draft-review-adopt'));
+    await waitFor(() => expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1'));
+    expect(await screen.findByText('行程页占位')).toBeTruthy();
+    expect(draftsApi.create).not.toHaveBeenCalled();
+  });
+
+  it('放弃草稿：先弹确认框，取消不调用接口；确认后调用放弃接口并返回行程页', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(importDraft());
+    renderPage();
+    await screen.findByTestId('import-draft-confirm');
+
+    fireEvent.click(screen.getByTestId('draft-discard'));
+    expect(await screen.findByTestId('draft-discard-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('draft-discard-cancel'));
+    expect(screen.queryByTestId('draft-discard-dialog')).toBeNull();
+    expect(draftsApi.discard).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('draft-discard'));
+    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
+    await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_1'));
+    expect(await screen.findByText('行程页占位')).toBeTruthy();
+    expect(draftsApi.adopt).not.toHaveBeenCalled();
+  });
+
+  it('导入草稿过期：可查看、可放弃，但不能采纳', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(importDraft({ expired: true }));
+    renderPage();
+    expect(await screen.findByTestId('draft-review-expired-banner')).toBeTruthy();
+    expect((screen.getByTestId('draft-review-adopt') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('preview-after')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('draft-discard'));
+    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
+    await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_1'));
+    expect(await screen.findByText('行程页占位')).toBeTruthy();
+  });
+
+  it('放弃失败时在页面提示错误，不离开页面', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(importDraft());
+    vi.mocked(draftsApi.discard).mockRejectedValueOnce(new Error('草稿状态已变化'));
+    renderPage();
+    await screen.findByTestId('import-draft-confirm');
+    fireEvent.click(screen.getByTestId('draft-discard'));
+    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
+    await waitFor(() => expect(screen.getByTestId('draft-review-error').textContent).toContain('草稿状态已变化'));
+    expect(screen.queryByText('行程页占位')).toBeNull();
+    expect(screen.getByTestId('import-draft-confirm')).toBeTruthy();
+  });
+});
+
 describe('文案红线', () => {
-  it('页面文案不出现内部术语', async () => {
+  it('更新草稿页文案不出现内部术语与导出原文入口', async () => {
     const { container } = renderPage();
     await screen.findByTestId('draft-change-list');
 
     const clone = container.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('style, script').forEach((node) => node.remove());
     const text = clone.textContent ?? '';
-    for (const word of ['P1', 'P2', 'P3', 'L0', 'L1', 'L2', 'L3', 'JSON Patch', 'ops', 'MCP', '连接器']) {
+    for (const word of ['P1', 'P2', 'P3', 'L0', 'L1', 'L2', 'L3', 'JSON Patch', 'ops', 'MCP', '连接器', '导出原文']) {
       expect(text).not.toContain(word);
     }
   });

@@ -18,7 +18,7 @@
  * 不会互相覆盖内容，点筛选也不会串台。
  */
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   annotateEditableAnchors,
@@ -34,6 +34,7 @@ import type { TripData } from '@tripatlas/core/types';
 import {
   activateTripRuntime,
   bootTripRuntime,
+  buildStaticTripArtifacts,
   buildTripArtifacts,
   mirrorBodyClass,
   setTripRuntimeActuals,
@@ -114,6 +115,13 @@ export interface TripSurfaceProps {
   mapOpen?: boolean;
   /** 请求关闭全屏地图浮层（返回键 / Esc / 关闭按钮）。 */
   onMapClose?: () => void;
+  /**
+   * 挂载模式：
+   * - `interactive`（默认）：启动渲染器运行时、地图与交互监听；
+   * - `static`：只静态挂载共享渲染器产出的 HTML / CSS（不含运行时脚本），
+   *   不启动任何监听与地图，供草稿评审等只读预览场景使用（整页单滚动）。
+   */
+  mode?: 'interactive' | 'static';
 }
 
 /** 渲染器 `trip:filter` 事件的 detail（字段都可能缺省）。 */
@@ -184,7 +192,9 @@ export function TripSurface({
   onNodeSelect,
   mapOpen = false,
   onMapClose,
+  mode = 'interactive',
 }: TripSurfaceProps): JSX.Element {
+  const isStatic = mode === 'static';
   const internalRef = useRef<HTMLDivElement | null>(null);
   const targetRef = hostRef ?? internalRef;
   const [mapElement, setMapElement] = useState<HTMLElement | null>(null);
@@ -225,14 +235,29 @@ export function TripSurface({
   const [segmentKeys, setSegmentKeys] = useState<string[]>([]);
 
   // 渲染产物：fragment 是**共享包产出的原始 HTML**，一字不改。
-  const artifacts = buildTripArtifacts(data, {
-    layout,
-    ...(styleTokens ? { styleTokens } : {}),
-  });
+  // 静态只读模式不内联运行时脚本与数据区，挂载后不启动任何监听 / 地图。
+  // 按数据 / 布局记忆化：只读预览里切换高亮天或打开弹层时不必重复生成整份 HTML。
+  const artifacts = useMemo(
+    () =>
+      isStatic
+        ? buildStaticTripArtifacts(data)
+        : buildTripArtifacts(data, {
+            layout,
+            ...(styleTokens ? { styleTokens } : {}),
+          }),
+    [data, isStatic, layout, styleTokens],
+  );
 
   useEffect(() => {
     const host = targetRef.current;
     if (!host) return undefined;
+
+    if (isStatic) {
+      host.innerHTML = artifacts.fragment;
+      return () => {
+        host.innerHTML = '';
+      };
+    }
 
     // 0) 把启动参数（上次的筛选态 / 实际记账数据）挂在根元素上：
     // 动态插入的 `<script>` 由浏览器**排队**执行，宿主这次同步启动可能赶在脚本
@@ -306,7 +331,7 @@ export function TripSurface({
       setMapElement(null);
     };
     // actuals 不进依赖：它是「数据更新」而不是「重新挂载」的触发条件（见下方 effect）。
-  }, [artifacts.fragment, targetRef, showMapArea]);
+  }, [artifacts.fragment, targetRef, showMapArea, isStatic]);
 
   /** 实际记账数据变化：只换列数据，不重挂行程（重挂会丢滚动位置与就地编辑焦点）。 */
   useEffect(() => {
@@ -441,7 +466,7 @@ export function TripSurface({
       <style data-testid="trip-scoped-css" dangerouslySetInnerHTML={{ __html: artifacts.scopedCss }} />
       <div
         ref={targetRef}
-        className="trip-render-host"
+        className={isStatic ? 'trip-render-host trip-render-host--static' : 'trip-render-host'}
         data-testid="trip-render-host"
         style={height ? { height } : undefined}
       />

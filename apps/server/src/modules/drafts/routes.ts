@@ -28,6 +28,7 @@ import {
   DRAFT_STATUSES,
   adoptDraft,
   createDraft,
+  discardDraft,
   getDraft,
   listDrafts,
   rejectDraft,
@@ -203,6 +204,17 @@ export function createDraftsRouter(deps: DraftServiceDeps, rbac: RbacDeps): Rout
     async (req: Request, res: Response) => {
       const adopted = await adoptDraft(deps, String(req.params['draftId']), actorOf(req));
       res.status(201).json(adopted);
+    },
+  );
+
+  // DELETE 放弃（itinerary:write，仅 pending 草稿；不落版本，不再出现在列表）
+  router.delete(
+    '/drafts/:draftId',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:write'),
+    async (req: Request, res: Response) => {
+      const draft = await discardDraft(deps, String(req.params['draftId']), actorOf(req));
+      res.status(200).json(draft);
     },
   );
 

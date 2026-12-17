@@ -1,8 +1,8 @@
 /**
- * 草稿评审底部固定操作栏（采纳 / 打回）。
+ * 草稿评审底部操作栏（采纳 / 打回）。
  *
- * 打回分成两个明确动作：
- * - 「只复制回话」：只生成并复制给 AI 的话术，不改变草稿状态；
+ * 打回在弹层里完成，分成两个明确动作：
+ * - 「仅复制修改意见」：只生成并复制给 AI 的话术，不改变草稿状态；
  * - 「打回并复制回话」：生成话术、调打回接口并复制，明确表示提交打回。
  */
 import { useEffect, useState } from 'react';
@@ -21,11 +21,12 @@ export interface DraftActionBarProps {
   expired: boolean;
   onAdopt: () => void;
   onReject: (reply: string) => Promise<void> | void;
-  onPreview: () => void;
+  /** 兼容旧调用，已不再渲染。 */
+  onPreview?: () => void;
 }
 
-/** 三个快捷原因（点一下即填入「原因」）。 */
-const QUICK_REASONS: readonly string[] = ['风格不喜欢', '信息有误', '太赶了'];
+/** 快捷原因（可多选，点一下加入 / 取消）。 */
+const QUICK_REASONS: readonly string[] = ['风格不喜欢', '信息有误', '太赶了', '地点安排不合适', '预算偏高'];
 
 /** 受影响的部分（用于打回话术）。 */
 export function rejectedPartsText(diff: TripDiff | null, isFirstVersion: boolean): string {
@@ -69,7 +70,7 @@ export function buildRejectReply(
   ].join('\n');
 }
 
-/** 底部操作栏。 */
+/** 底部操作栏 + 打回弹层。 */
 export function DraftActionBar({
   draft,
   diff,
@@ -78,9 +79,9 @@ export function DraftActionBar({
   expired,
   onAdopt,
   onReject,
-  onPreview,
 }: DraftActionBarProps): JSX.Element {
   const [rejecting, setRejecting] = useState(false);
+  const [reasons, setReasons] = useState<string[]>([]);
   const [reason, setReason] = useState('');
   const [expected, setExpected] = useState('');
   const [reply, setReply] = useState(draft.reply ?? '');
@@ -93,19 +94,31 @@ export function DraftActionBar({
 
   const editable = draft.status === 'pending' && !expired;
   const locked = busy || submitting || !editable;
+  const rejected = draft.status === 'rejected';
+  const frozen = draft.status === 'adopted' || draft.status === 'discarded';
 
   const summary = isFirstVersion
     ? '首版行程 · 采纳后作为 v1 生效'
     : diff && diff.has_changes
       ? diff.changed_day_nos.length > 0
-        ? `改了 ${diff.changed_day_nos.length} 天${draft.issues.length > 0 ? ` · ${draft.issues.length} 项需确认` : ''}`
-        : `涉及 ${diff.sections.length} 类内容${draft.issues.length > 0 ? ` · ${draft.issues.length} 项需确认` : ''}`
+        ? `改了 ${diff.changed_day_nos.length} 天${draft.issues.length > 0 ? ` · ${draft.issues.length} 项需留意` : ''}`
+        : `涉及 ${diff.sections.length} 类内容${draft.issues.length > 0 ? ` · ${draft.issues.length} 项需留意` : ''}`
       : draft.issues.length > 0
-        ? `${draft.issues.length} 项需确认`
+        ? `${draft.issues.length} 项需留意`
         : '没有检测到改动';
 
+  const adoptLabel = isFirstVersion
+    ? '采纳为首版'
+    : `采纳为 v${(draft.conflict?.current_version_no ?? draft.base_version_no) + 1}`;
+
+  const toggleReason = (item: string): void => {
+    setReasons((prev) => (prev.includes(item) ? prev.filter((entry) => entry !== item) : [...prev, item]));
+    setCopied(false);
+  };
+
   const composeReply = (): string => {
-    const text = buildRejectReply(draft, diff, isFirstVersion, reason, expected);
+    const combined = [...reasons, reason.trim()].filter((item) => item !== '').join('；');
+    const text = buildRejectReply(draft, diff, isFirstVersion, combined, expected);
     setReply(text);
     setCopied(false);
     return text;
@@ -133,141 +146,183 @@ export function DraftActionBar({
     setCopied(ok);
   };
 
+  const openReject = (): void => {
+    if (rejected) {
+      setRejecting(true);
+      return;
+    }
+    if (locked) return;
+    setRejecting((prev) => !prev);
+  };
+
   return (
-    <div className="ta-review-actions" data-testid="draft-action-bar">
-      <div className="ta-review-actions__inner">
-        <div className="ta-review-actions__summary ta-small" data-testid="draft-action-summary">
-          {draft.status === 'rejected'
-            ? '已打回：草稿保留，可按回话让 AI 再改一版。'
-            : draft.status === 'adopted'
-              ? '已采纳。'
-              : summary}
-        </div>
+    <>
+      <div className="ta-review-actions" data-testid="draft-action-bar">
+        <div className="ta-review-actions__inner">
+          <div className="ta-review-actions__summary ta-small" data-testid="draft-action-summary">
+            {rejected
+              ? '已打回：草稿保留，可按回话让 AI 再改一版。'
+              : draft.status === 'adopted'
+                ? '已采纳。'
+                : draft.status === 'discarded'
+                  ? '已放弃。'
+                  : summary}
+          </div>
 
-        <div className="ta-review-actions__buttons">
-          <Button size="small" variant="text" onClick={onPreview} data-testid="draft-review-preview">
-            看改后预览
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => setRejecting((prev) => !prev)}
-            disabled={locked && draft.status !== 'rejected'}
-            data-testid="draft-review-reject"
-            aria-expanded={rejecting}
-          >
-            {draft.status === 'rejected' ? '查看回话' : '打回'}
-          </Button>
-          <Button
-            size="small"
-            variant="contained"
-            onClick={onAdopt}
-            disabled={locked}
-            data-testid="draft-review-adopt"
-          >
-            {isFirstVersion ? '采纳为首版' : '采纳为新版本'}
-          </Button>
-        </div>
-      </div>
-
-      {rejecting || draft.status === 'rejected' ? (
-        <div className="ta-review-reject" data-testid="draft-review-reject-editor">
-          {draft.status !== 'rejected' ? (
-            <>
-              <div className="ta-small" style={{ marginBottom: 6 }}>快捷原因</div>
-              <div className="ta-review-reject__quick">
-                {QUICK_REASONS.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    className={reason === item ? 'ta-chip ta-chip--on' : 'ta-chip'}
-                    data-testid={`quick-reason-${item}`}
-                    onClick={() => setReason(item)}
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-              <div className="ta-review-reject__fields">
-                <TextField
-                  label="原因"
-                  value={reason}
-                  onChange={(event) => setReason(event.target.value)}
-                  size="small"
-                  fullWidth
-                  placeholder="为什么不用这一版"
-                  inputProps={{ 'data-testid': 'reject-reason' }}
-                />
-                <TextField
-                  label="希望怎么改"
-                  value={expected}
-                  onChange={(event) => setExpected(event.target.value)}
-                  size="small"
-                  fullWidth
-                  multiline
-                  minRows={2}
-                  placeholder="例如：每天最多 3 个地点，晚上不要排活动"
-                  inputProps={{ 'data-testid': 'reject-expected' }}
-                />
-              </div>
-            </>
-          ) : null}
-
-          <div className="ta-review-reject__btns">
-            {draft.status !== 'rejected' ? (
-              <>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => void handleCopyOnly()}
-                  disabled={busy || submitting}
-                  data-testid="reject-copy-only"
-                >
-                  只复制回话
-                </Button>
-                <Button
-                  size="small"
-                  variant="contained"
-                  color="error"
-                  onClick={() => void handleSubmitReject()}
-                  disabled={busy || submitting}
-                  data-testid="reject-submit"
-                >
-                  {submitting ? '提交中…' : '打回并复制回话'}
-                </Button>
-              </>
-            ) : null}
-            {reply ? (
+          <div className="ta-review-actions__buttons">
+            {!frozen ? (
               <Button
                 size="small"
                 variant="outlined"
-                onClick={() => void handleCopyReply()}
-                data-testid="reject-copy"
+                onClick={openReject}
+                disabled={rejected ? false : locked}
+                data-testid="draft-review-reject"
+                aria-expanded={rejecting}
               >
-                {copied ? '已复制' : '复制回话'}
+                {rejected ? '查看回话' : '打回'}
               </Button>
             ) : null}
+            <Button
+              size="small"
+              variant="contained"
+              onClick={onAdopt}
+              disabled={locked}
+              data-testid="draft-review-adopt"
+            >
+              {adoptLabel}
+            </Button>
           </div>
+        </div>
+      </div>
 
-          {reply ? (
-            <TextField
-              value={reply}
-              multiline
-              fullWidth
-              minRows={5}
-              InputProps={{ readOnly: true }}
-              inputProps={{ 'data-testid': 'reject-reply' }}
-              sx={{ mt: 1.25 }}
-            />
-          ) : null}
-          {draft.status !== 'rejected' ? (
-            <p className="ta-muted ta-small ta-review-reject__hint">
-              「只复制回话」不会改变草稿状态；「打回并复制回话」会同时把这份草稿标为已打回。
-            </p>
-          ) : null}
+      {rejecting ? (
+        <div
+          className="ta-modal-backdrop"
+          data-testid="draft-reject-modal"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setRejecting(false);
+          }}
+        >
+          <div className="ta-modal ta-reject-sheet" role="dialog" aria-modal="true" aria-label="打回这份草稿">
+            <div className="ta-modal__head">
+              <b>{rejected ? '给 AI 的回话' : '打回这份草稿'}</b>
+              <button
+                type="button"
+                className="ta-chip"
+                onClick={() => setRejecting(false)}
+                data-testid="reject-close"
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="ta-modal__body">
+              {!rejected ? (
+                <>
+                  <div className="ta-small" style={{ marginBottom: 6 }}>快捷原因（可多选）</div>
+                  <div className="ta-review-reject__quick">
+                    {QUICK_REASONS.map((item) => (
+                      <button
+                        key={item}
+                        type="button"
+                        className={reasons.includes(item) ? 'ta-chip ta-chip--on' : 'ta-chip'}
+                        data-testid={`quick-reason-${item}`}
+                        aria-pressed={reasons.includes(item)}
+                        onClick={() => toggleReason(item)}
+                      >
+                        {item}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ta-review-reject__fields">
+                    <TextField
+                      label="补充原因"
+                      value={reason}
+                      onChange={(event) => {
+                        setReason(event.target.value);
+                        setCopied(false);
+                      }}
+                      size="small"
+                      fullWidth
+                      placeholder="为什么不用这一版"
+                      inputProps={{ 'data-testid': 'reject-reason' }}
+                    />
+                    <TextField
+                      label="希望怎么改"
+                      value={expected}
+                      onChange={(event) => {
+                        setExpected(event.target.value);
+                        setCopied(false);
+                      }}
+                      size="small"
+                      fullWidth
+                      multiline
+                      minRows={2}
+                      placeholder="例如：每天最多 3 个地点，晚上不要排活动"
+                      inputProps={{ 'data-testid': 'reject-expected' }}
+                    />
+                  </div>
+                </>
+              ) : null}
+
+              {!rejected ? (
+                <div className="ta-review-reject__btns">
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => void handleCopyOnly()}
+                    disabled={busy || submitting}
+                    data-testid="reject-copy-only"
+                  >
+                    仅复制修改意见
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="error"
+                    onClick={() => void handleSubmitReject()}
+                    disabled={busy || submitting}
+                    data-testid="reject-submit"
+                  >
+                    {submitting ? '提交中…' : '打回并复制回话'}
+                  </Button>
+                </div>
+              ) : null}
+
+              {reply ? (
+                <>
+                  <TextField
+                    value={reply}
+                    multiline
+                    fullWidth
+                    minRows={5}
+                    InputProps={{ readOnly: true }}
+                    inputProps={{ 'data-testid': 'reject-reply' }}
+                    sx={{ mt: 1.25 }}
+                  />
+                  <div className="ta-review-reject__btns">
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => void handleCopyReply()}
+                      data-testid="reject-copy"
+                    >
+                      {copied ? '已复制' : '复制回话'}
+                    </Button>
+                  </div>
+                </>
+              ) : null}
+
+              {!rejected ? (
+                <p className="ta-muted ta-small ta-review-reject__hint">
+                  「仅复制修改意见」不会改变草稿状态；「打回并复制回话」会同时把这份草稿标为已打回。
+                </p>
+              ) : null}
+            </div>
+          </div>
         </div>
       ) : null}
-    </div>
+    </>
   );
 }
 

@@ -251,6 +251,8 @@ export interface OnlineServices {
     createDraft(planId: string, body: CreateDraftInput): Promise<CreatedDraft>;
     adoptDraft(draftId: string): Promise<{ draft: DraftView; version: ItineraryVersionDetail }>;
     rejectDraft(draftId: string, reply?: string): Promise<DraftView>;
+    /** 放弃待确认草稿（不落版本，不再出现在待确认列表）。 */
+    discardDraft(draftId: string): Promise<DraftView>;
   };
   admin: {
     planDetail(planId: string): Promise<OnlineAdminPlanDetail>;

@@ -1,33 +1,29 @@
 /**
- * QA 独立复核 · 导入页端到端 UI（任务 C 的 UI 层收口）。
+ * 导入页端到端 UI（真实页面 + 真实解析）。
  * ---------------------------------------------------------------
- * 走完整链路：导入页 → 粘贴 AI 产出的 HTML → 点「解析」
- * → 断言预检面板里**恰好 2 条**待确认，且 4 条 CONTENT_TRANSIT_MISSING
- * **一条都不刷屏**。
- *
- * 【数据层】服务端直读；解析全程在浏览器端完成，本用例只验证「识别 + 预检面板」，
- * 用 `fakeServer` 置为离线让数据请求快速失败即可（不触达采纳）。
+ * 走完整链路：粘贴 AI 产出的行程 HTML → 自动识别
+ * → 2 条孤儿口碑默认按推荐修复，提示项只给一行汇总（不刷屏）
+ * → 改选「先保留」会实时回到要确认，再改回推荐修复又恢复能采纳。
  */
 
 import { buildReferenceTrip } from '../../src/data/referenceTrip';
-import { describe, expect, it, vi, beforeAll, afterEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
-/** 渲染完整页面 + 真实 fetch 桩，CI 满负载下放宽到 30s（模块级，仅本文件）。 */
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { parseImport } from '@tripatlas/core/parser';
-import { renderTripHtml } from '@tripatlas/core/renderer';
+import { exportContractPackage } from '@tripatlas/core/export';
 import { SessionProvider } from '../../src/hooks/useSession';
 import { ImportPage } from '../../src/pages/ImportPage';
 import { fakeServer } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();
-const aiHtml = renderTripHtml(trip);
+const aiHtml = exportContractPackage(trip);
 
 /** 数据请求快速失败即可（本用例只验证识别 + 预检面板，不触达采纳）。 */
-beforeAll(() => {
+beforeEach(() => {
   fakeServer.install();
   fakeServer.reset();
   fakeServer.setOffline(true);
@@ -37,8 +33,71 @@ afterEach(() => {
   fakeServer.uninstall();
 });
 
-describe('QA · 导入页端到端：L1 静默不刷屏', () => {
-  it('解析参考行程后，预检面板恰好 2 条待确认，4 条 CONTENT_TRANSIT_MISSING 全部静默', async () => {
+describe('导入页端到端：自动识别 + 逐条确认', () => {
+  it('参考行程自动识别：2 条孤儿口碑按推荐处理，4 条提示不刷屏，界面不出现错误码', async () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/plans/plan_qa_import/import']}>
+        <SessionProvider>
+          <Routes>
+            <Route path="/plans/:planId/import" element={<ImportPage />} />
+          </Routes>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    const textarea = await screen.findByTestId('import-textarea', undefined, { timeout: 5000 });
+    fireEvent.change(textarea, { target: { value: aiHtml } });
+
+    await waitFor(() => expect(screen.getByTestId('import-result')).toBeTruthy());
+    expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳');
+
+    // 数量摘要与独立复算一致
+    const summary = screen.getByTestId('import-summary').textContent ?? '';
+    // 默认补上 2 个占位地点：32 → 34
+    expect(summary).toContain('9 天');
+    expect(summary).toContain('34 个地点');
+    expect(summary).toContain('38 段交通');
+    expect(summary).toContain('38 条预算');
+    expect(summary).toContain('3 个阶段');
+    expect(summary).toContain('27 条餐食');
+    expect(summary).toContain('24 条口碑');
+
+    // 预检面板：2 条阻塞项，默认全部已处理
+    const panel = screen.getByTestId('import-precheck-panel');
+    const items = screen.getAllByTestId('precheck-item');
+    expect(items).toHaveLength(2);
+    expect(items.every((item) => item.getAttribute('data-resolved') === 'true')).toBe(true);
+    expect(screen.getByTestId('precheck-count').textContent).toContain('已全部处理');
+
+    const panelText = panel.textContent ?? '';
+    expect(panelText).toContain('无名渡口');
+    expect(panelText).toContain('老槐树');
+    expect(panelText).not.toContain('XREF_ORPHAN_RATING');
+    expect(screen.getByTestId('precheck-silent-note').textContent).toContain('4');
+
+    // 4 条公交明细缺失一条都不进面板
+    const allIssues = parseImport(aiHtml).issues;
+    const transitIssues = allIssues.filter((issue) => issue.code === 'CONTENT_TRANSIT_MISSING');
+    expect(transitIssues).toHaveLength(4);
+    for (const issue of transitIssues) {
+      expect(panelText).not.toContain(issue.location.path);
+      expect(panelText).not.toContain('CONTENT_TRANSIT_MISSING');
+    }
+
+    // 旧按钮已移除，主按钮为「确认导入」
+    expect(screen.queryByTestId('import-parse')).toBeNull();
+    expect(screen.queryByTestId('inbox-download')).toBeNull();
+    expect(screen.queryByTestId('inbox-review')).toBeNull();
+    expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
+    expect(screen.getByTestId('import-action-bar')).toBeTruthy();
+
+    const body = container.textContent ?? '';
+    for (const word of ['P1', 'P2', 'P3', 'L0', 'L1', 'L2', 'L3', '指纹', '降级通道', '契约包', 'XREF_ORPHAN_RATING']) {
+      expect(body).not.toContain(word);
+    }
+  });
+
+  it('改选「先保留」实时变为要确认并切到保存草稿；改回推荐修复恢复能采纳', async () => {
     render(
       <MemoryRouter initialEntries={['/plans/plan_qa_import/import']}>
         <SessionProvider>
@@ -49,54 +108,27 @@ describe('QA · 导入页端到端：L1 静默不刷屏', () => {
       </MemoryRouter>,
     );
 
-    // 数据层就绪 → 表单出现
     const textarea = await screen.findByTestId('import-textarea', undefined, { timeout: 5000 });
-
-    // 粘贴 AI 产出的完整 HTML 文档
     fireEvent.change(textarea, { target: { value: aiHtml } });
-    fireEvent.click(screen.getByTestId('import-parse'));
-
-    // 解析结果出现，检查站只给三档口径：参考样例有 2 条孤儿口碑 → 「要确认」
     await waitFor(() => expect(screen.getByTestId('import-result')).toBeTruthy());
-    const tier = screen.getByTestId('inbox-tier').textContent ?? '';
-    expect(tier).toBe('要确认');
+    expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳');
 
-    // 数量摘要与独立复算一致
-    const summary = screen.getByTestId('import-summary').textContent ?? '';
-    expect(summary).toContain('9 天');
-    expect(summary).toContain('32 个地点');
-    expect(summary).toContain('38 段交通');
-    expect(summary).toContain('38 条预算');
-    expect(summary).toContain('3 个阶段');
-    expect(summary).toContain('27 条餐食');
-    expect(summary).toContain('24 条口碑');
-
-    // 预检面板：恰好 2 条
-    const panel = await screen.findByTestId('import-precheck-panel');
     const items = screen.getAllByTestId('precheck-item');
-    expect(items).toHaveLength(2);
-    expect(screen.getByTestId('precheck-count').textContent ?? '').toContain('2 处需确认');
+    const keep = items[0]!.querySelector<HTMLInputElement>('[data-testid="precheck-action-keep_as_is"]');
+    expect(keep).not.toBeNull();
+    fireEvent.click(keep!);
 
-    // 两条都是孤儿口碑
-    const panelText = panel.textContent ?? '';
-    expect(panelText).toContain('XREF_ORPHAN_RATING');
-    expect(panelText).toContain('无名渡口');
-    expect(panelText).toContain('老槐树');
+    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('要确认'));
+    expect(screen.getByTestId('precheck-count').textContent).toContain('1 处需确认');
+    expect(screen.getByTestId('inbox-save-draft')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
 
-    // 4 条 CONTENT_TRANSIT_MISSING 一条都不进面板
-    const allIssues = parseImport(aiHtml).issues;
-    const transitIssues = allIssues.filter((i) => i.code === 'CONTENT_TRANSIT_MISSING');
-    expect(transitIssues).toHaveLength(4);
-    for (const issue of transitIssues) {
-      expect(panelText).not.toContain(issue.location.path);
-      expect(panelText).not.toContain('CONTENT_TRANSIT_MISSING');
-    }
-    // 但只给一行静默汇总
-    expect(screen.getByTestId('precheck-silent-note').textContent ?? '').toContain(
-      '4 处内容缺失',
+    const create = items[0]!.querySelector<HTMLInputElement>(
+      '[data-testid="precheck-action-create_placeholder_place"]',
     );
-
-    // 面板外也不出现任何 transit 缺失明细
-    expect(document.body.textContent ?? '').not.toContain('CONTENT_TRANSIT_MISSING');
+    fireEvent.click(create!);
+    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳'));
+    expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
+    expect(screen.queryByTestId('inbox-save-draft')).toBeNull();
   });
 });

@@ -78,6 +78,26 @@ export function buildTripArtifacts(
 }
 
 /**
+ * 构建**静态只读**行程渲染产物（草稿评审 / 确认导入页的轻量预览用）。
+ *
+ * 与交互态共用同一份共享渲染器 HTML / CSS，但不内联运行时脚本与数据区，
+ * 挂载后不启动任何监听、不挂地图，避免在手机上执行重型运行时。
+ */
+export function buildStaticTripArtifacts(data: TripData): TripRenderArtifacts {
+  const documentHtml = renderTripHtml(data, {
+    layout: 'embedded',
+    includeRuntime: false,
+    includeData: false,
+  });
+  let fragment = extractBodyContent(documentHtml);
+  const tokensCss = extractStyleBlock(fragment, 'trip-tokens') ?? '';
+  const rendererCss = extractStyleBlock(fragment, 'trip-css') ?? '';
+  fragment = removeStyleBlock(fragment, 'trip-css');
+  const scopedCss = scopeCss(rendererCss, TRIP_SCOPE);
+  return { fragment, scopedCss, tokensCss };
+}
+
+/**
  * 生成**完整独立 HTML 文档**（导出 / 给 AI 改 / 「看原始文件」预览的**唯一**取用处）。
  *
  * 【为什么放在这里】`renderTripHtml` 只允许在同源渲染桥内被引用（QA 反证检查）；

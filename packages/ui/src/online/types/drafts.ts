@@ -2,7 +2,7 @@
 import type { TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 
-export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'expired';
+export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
 
 export type DraftSourceChannel =
   | 'inbox_html'

@@ -13,7 +13,7 @@ import type { TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 
 /** 界面可见的三档（与服务端 `tier` 无关，这里只用于文案）。 */
-export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'expired';
+export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
 
 /** 草稿来源通道。 */
 export type DraftSourceChannel = 'inbox_html' | 'inbox_json' | 'inbox_text' | 'ai_mcp' | 'platform_ai' | 'manual';
@@ -94,4 +94,7 @@ export const draftsApi = {
       method: 'POST',
       body: reply ? { reply } : {},
     }),
+  /** 放弃待确认草稿（仅 pending 可放弃，不落版本）。 */
+  discard: (draftId: string) =>
+    request<DraftView>(`/api/drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }),
 };

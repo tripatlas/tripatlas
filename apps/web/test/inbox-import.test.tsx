@@ -1,11 +1,12 @@
 /**
- * 导入页 = 检查站（b）测试。
+ * 导入页（检查站）测试。
  * ---------------------------------------------------------------
- * 证明：
- * 1. 只给三档结论（能采纳 / 要确认 / 认不出），界面不出现内部术语；
- * 2. 「认不出」也不丢原文，能一键下载；
- * 3. 采用时**统一走草稿**（先建草稿再采纳，能采纳直通 / 要确认跳评审）；
- * 4. 拖入后立刻有「识别中」反馈。
+ * 覆盖：
+ * 1. 粘贴 / 拖入后自动识别（不需要点「看看能不能用」）；
+ * 2. 三个旧按钮（看看能不能用 / 下载原文 / 不用）已移除；
+ * 3. 问题逐条选择并实时重算：处理完 →「确认导入」直通；保留问题 →「保存草稿」转确认页；
+ * 4. 建草稿幂等：建成功但采纳失败时，重试只重试采纳，不重复建草稿；
+ * 5. 来源通道按实际识别格式标注；界面不出现错误码与内部术语。
  */
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
@@ -15,6 +16,7 @@ import { SessionProvider } from '../src/hooks/useSession';
 import { ImportPage } from '../src/pages/ImportPage';
 import { draftsApi } from '../src/services/http/drafts';
 import { getPlan } from '../src/services/http/onlineApi';
+import { buildReferenceTrip } from '../src/data/referenceTrip';
 import type { TripData } from '@tripatlas/core/types';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
@@ -69,10 +71,11 @@ vi.mock('../src/services/http/drafts', () => ({
     get: vi.fn(),
     list: vi.fn(async () => []),
     reject: vi.fn(),
+    discard: vi.fn(),
   },
 }));
 
-/** 一份干净的小行程（能采纳档）。 */
+/** 一份干净的小行程。 */
 function cleanTrip(): TripData {
   return {
     contract_version: '2.0',
@@ -109,7 +112,16 @@ function cleanTrip(): TripData {
   };
 }
 
-/** 渲染导入页（带一个假的行程页作为跳转落点）。 */
+/** 一条孤儿口碑（默认修复 = 补地点）。 */
+function tripWithOrphanRating(): TripData {
+  const trip = cleanTrip();
+  trip.ratings = {
+    wuming: { place_key: 'wuming', name: '无名渡口', score: '4.2', verdict: '值得去' },
+  };
+  return trip;
+}
+
+/** 渲染导入页（带一个假的行程页 / 确认页作为跳转落点）。 */
 function renderPage(): void {
   render(
     <MemoryRouter initialEntries={['/plans/plan_m4b/import']}>
@@ -124,105 +136,212 @@ function renderPage(): void {
   );
 }
 
+/** 粘贴内容并等待识别完成（指定期望档位）。 */
+async function pasteAndWait(value: string, tier: '能采纳' | '要确认' | '认不出'): Promise<void> {
+  const textarea = await screen.findByTestId('import-textarea');
+  fireEvent.change(textarea, { target: { value } });
+  await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe(tier));
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  vi.mocked(draftsApi.create).mockResolvedValue({ id: 'draft_1', base_version_no: 3, status: 'pending' } as never);
+  vi.mocked(draftsApi.adopt).mockResolvedValue({
+    draft: { id: 'draft_1' },
+    version: { id: 'iv_1', version_no: 4 },
+  } as never);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('检查站 · 三档结论', () => {
-  it('干净的行程文件 → 能采纳，点「用这版」先建草稿再采纳并跳转', async () => {
+describe('导入页 · 自动识别与旧按钮移除', () => {
+  it('干净的行程文件自动识别为能采纳；点「确认导入」建草稿、采纳并跳转行程页', async () => {
     renderPage();
-    const textarea = await screen.findByTestId('import-textarea');
-    fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: cleanTrip() }) } });
+    await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
 
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳'));
+    // 旧按钮全部移除
+    expect(screen.queryByTestId('import-parse')).toBeNull();
+    expect(screen.queryByTestId('inbox-download')).toBeNull();
+    expect(screen.queryByTestId('inbox-discard')).toBeNull();
+    expect(screen.queryByTestId('inbox-review')).toBeNull();
+    expect(screen.queryByText('下载原文')).toBeNull();
+
     fireEvent.click(screen.getByTestId('inbox-adopt'));
-
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+
     const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
     expect(createArg?.payload).toMatchObject({ title: '样例计划', days: expect.any(Array) });
     expect(createArg?.payload).not.toHaveProperty('trip');
+    expect(createArg?.source_channel).toBe('inbox_json');
+    expect(createArg?.client_mutation_id).toBeTruthy();
     expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1');
     await waitFor(() => expect(screen.getByText('行程页落点')).toBeTruthy());
     expect(getPlan).toHaveBeenCalledWith('plan_m4b');
   });
 
-  it('散文 → 认不出，且原文可以一键下载', async () => {
+  it('散文 → 认不出，不提供下载 / 导入按钮，也不出现内部术语', async () => {
     renderPage();
-    const textarea = await screen.findByTestId('import-textarea');
-    fireEvent.change(textarea, {
-      target: { value: '今天天气不错，我们去吃了碗米线，回来路上买了点水果。' },
-    });
+    await pasteAndWait('今天天气不错，我们去吃了碗米线，回来路上买了点水果。', '认不出');
+    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
+    expect(screen.queryByTestId('inbox-save-draft')).toBeNull();
+    expect(screen.queryByTestId('inbox-download')).toBeNull();
+    expect(screen.getByTestId('inbox-notes').textContent ?? '').not.toContain('下载');
+  });
 
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('认不出'));
+  it('自然语言日程 → 要确认：只给「保存草稿」，只建草稿不采纳并进入确认页', async () => {
+    renderPage();
+    await pasteAndWait('D1 上午 昆明出发，下午到大理', '要确认');
+    expect(screen.getByTestId('inbox-notes').textContent).toContain('地点');
     expect(screen.queryByTestId('inbox-adopt')).toBeNull();
 
-    const createObjectUrl = vi.fn(() => 'blob:mock');
-    const revokeObjectUrl = vi.fn();
-    Object.assign(URL, { createObjectURL: createObjectUrl, revokeObjectURL: revokeObjectUrl });
-    // jsdom 未实现真实导航：锚点 click 会触发 "Not implemented: navigation" 噪声，
-    // 这里只观测「生成并点击下载锚点」的行为，屏蔽导航本身。
-    const clickSpy = vi
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => undefined);
-    fireEvent.click(screen.getByTestId('inbox-download'));
-    expect(createObjectUrl).toHaveBeenCalledTimes(1);
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    clickSpy.mockRestore();
+    fireEvent.click(screen.getByTestId('inbox-save-draft'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
+    expect(createArg?.source_channel).toBe('inbox_text');
+    expect(createArg?.issues?.some((issue) => issue.code === 'SCHEDULE_PARTIAL')).toBe(true);
+    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
   });
 
-  it('自然语言日程 → 要确认，并列出缺什么', async () => {
-    renderPage();
-    const textarea = await screen.findByTestId('import-textarea');
-    fireEvent.change(textarea, { target: { value: 'D1 上午 昆明出发，下午到大理' } });
-
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('要确认'));
-    expect(screen.getByTestId('inbox-issues').textContent).toContain('地点');
-  });
-
-  it('拖入文件后立刻出现「识别中」', async () => {
+  it('拖入文件后立刻出现「识别中」；来源按实际内容而不是文件名（.html 里是 JSON → inbox_json）', async () => {
     renderPage();
     const drop = await screen.findByTestId('inbox-drop');
-    const file = new File([JSON.stringify({ trip: cleanTrip() })], 'trip.json', {
-      type: 'application/json',
-    });
-    Object.assign(file, { text: async () => JSON.stringify({ trip: cleanTrip() }) });
+    const raw = JSON.stringify({ trip: cleanTrip() });
+    const file = new File([raw], 'trip.html', { type: 'text/html' });
+    Object.assign(file, { text: async () => raw });
 
     fireEvent.dragOver(drop);
     fireEvent.drop(drop, { dataTransfer: { files: [file] } });
     expect(screen.getByTestId('inbox-recognizing')).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳'));
-  });
-});
+    expect(screen.getByTestId('import-file-name').textContent).toContain('trip.html');
 
-describe('检查站 · 统一走草稿', () => {
-  it('要确认档 → 只建草稿、不采纳，跳评审页', async () => {
-    renderPage();
-    const textarea = await screen.findByTestId('import-textarea');
-    fireEvent.change(textarea, { target: { value: 'D1 上午 昆明出发，下午到大理' } });
-
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('要确认'));
-    fireEvent.click(screen.getByTestId('inbox-review'));
-
+    fireEvent.click(screen.getByTestId('inbox-adopt'));
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
-    expect(draftsApi.adopt).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
+    expect(vi.mocked(draftsApi.create).mock.calls[0]?.[1]?.source_channel).toBe('inbox_json');
   });
-});
 
-describe('检查站 · 文案门禁', () => {
-  it('页面上不出现内部术语', async () => {
+  it('清空后过期识别结果不会重新冒出来', async () => {
     renderPage();
     const textarea = await screen.findByTestId('import-textarea');
     fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: cleanTrip() }) } });
-    await waitFor(() => expect(screen.getByTestId('inbox-tier')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('import-clear'));
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(screen.queryByTestId('import-result')).toBeNull();
+    expect((textarea as HTMLTextAreaElement).value).toBe('');
+  });
+});
+
+describe('导入页 · 逐条选择与草稿', () => {
+  it('参考样例（2 条孤儿口碑）：默认推荐修复 → 能采纳，2 条标为已处理，界面不出现错误码', async () => {
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: buildReferenceTrip() }), '能采纳');
+
+    const items = screen.getAllByTestId('precheck-item');
+    expect(items).toHaveLength(2);
+    expect(items.every((item) => item.getAttribute('data-resolved') === 'true')).toBe(true);
+    expect(screen.getByTestId('precheck-count').textContent).toContain('已全部处理');
+    expect(screen.getByTestId('precheck-silent-note').textContent).toContain('4');
+    expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
+
+    const panelText = screen.getByTestId('import-precheck-panel').textContent ?? '';
+    expect(panelText).toContain('无名渡口');
+    expect(panelText).toContain('老槐树');
+    expect(panelText).not.toContain('XREF_ORPHAN_RATING');
+    expect(panelText).not.toContain('CONTENT_TRANSIT_MISSING');
+
+    // 直接确认导入：payload 中已补上两个占位地点，草稿不再带阻塞问题
+    fireEvent.click(screen.getByTestId('inbox-adopt'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
+    expect((createArg?.payload.places ?? []).map((place) => place.key)).toEqual(
+      expect.arrayContaining(['wuming', 'laohuai']),
+    );
+    expect(createArg?.source_channel).toBe('inbox_json');
+    expect(createArg?.issues?.some((issue) => issue.code === 'XREF_ORPHAN_RATING')).toBe(false);
+    expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1');
+  });
+
+  it('改选「先保留，稍后确认」→ 变为要确认，只能保存草稿；草稿里带上剩余问题', async () => {
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: tripWithOrphanRating() }), '能采纳');
+    expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
+
+    const keep = screen.getByTestId('precheck-action-keep_as_is') as HTMLInputElement;
+    fireEvent.click(keep);
+    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('要确认'));
+    expect(screen.queryByTestId('inbox-adopt')).toBeNull();
+    expect(screen.getByTestId('precheck-count').textContent).toContain('1 处需确认');
+    expect(screen.getByTestId('precheck-item').getAttribute('data-resolved')).toBe('false');
+
+    fireEvent.click(screen.getByTestId('inbox-save-draft'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
+    expect(createArg?.payload.ratings?.['wuming']).toBeTruthy();
+    expect(createArg?.issues?.some((issue) => issue.code === 'XREF_ORPHAN_RATING')).toBe(true);
+    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
+  });
+
+  it('改选「删掉这条口碑」→ 恢复能采纳，导入的行程里不再有这条口碑', async () => {
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: tripWithOrphanRating() }), '能采纳');
+    fireEvent.click(screen.getByTestId('precheck-action-drop_orphan_rating'));
+    await waitFor(() =>
+      expect((screen.getByTestId('precheck-action-drop_orphan_rating') as HTMLInputElement).checked).toBe(true),
+    );
+    expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳');
+
+    fireEvent.click(screen.getByTestId('inbox-adopt'));
+    await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
+    const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
+    expect(createArg?.payload.ratings?.['wuming']).toBeUndefined();
+    expect(createArg?.issues?.some((issue) => issue.code === 'XREF_ORPHAN_RATING')).toBe(false);
+  });
+
+  it('建草稿成功但采纳失败：保留草稿，按钮变「重试采纳」，重试只采纳不重复建草稿', async () => {
+    vi.mocked(draftsApi.adopt).mockRejectedValueOnce(new Error('网络开小差了'));
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
+
+    fireEvent.click(screen.getByTestId('inbox-adopt'));
+    await waitFor(() => expect(screen.getByTestId('import-error').textContent).toContain('网络开小差了'));
+    expect(draftsApi.create).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('inbox-adopt').textContent).toContain('重试采纳');
+
+    fireEvent.click(screen.getByTestId('inbox-adopt'));
+    await waitFor(() => expect(draftsApi.adopt).toHaveBeenCalledTimes(2));
+    expect(draftsApi.adopt).toHaveBeenLastCalledWith('draft_1');
+    expect(draftsApi.create).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByText('行程页落点')).toBeTruthy());
+  });
+});
+
+describe('导入页 · 文案门禁', () => {
+  it('页面上不出现错误码与内部术语', async () => {
+    renderPage();
+    await pasteAndWait(JSON.stringify({ trip: buildReferenceTrip() }), '能采纳');
 
     const body = document.body.textContent ?? '';
-    for (const word of ['P1', 'P2', 'P3', 'L0', 'L1', 'L2', 'L3', '降级通道', '契约包', '指纹', 'JSON Patch']) {
+    for (const word of [
+      'P1',
+      'P2',
+      'P3',
+      'L0',
+      'L1',
+      'L2',
+      'L3',
+      '降级通道',
+      '契约包',
+      '指纹',
+      'JSON Patch',
+      'XREF_ORPHAN_RATING',
+      'CONTENT_TRANSIT_MISSING',
+      'meta.travelers',
+    ]) {
       expect(body).not.toContain(word);
     }
   });

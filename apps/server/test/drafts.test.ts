@@ -475,5 +475,148 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .set('Authorization', `Bearer ${participantToken}`)
       .send({});
     expect(reject.status).toBe(403);
+
+    const discard = await harness
+      .request()
+      .delete(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${participantToken}`);
+    expect(discard.status).toBe(403);
+  });
+});
+
+describe('放弃草稿（discard）', () => {
+  let harness: Harness;
+  let ownerToken: string;
+  let participantToken: string;
+
+  beforeAll(async () => {
+    harness = await createHarness();
+    ownerToken = (await registerUser(harness, 'discard-owner@example.com', 'password-123', '拥有者')).token;
+    participantToken = (await registerUser(harness, 'discard-p@example.com', 'password-123', '同行')).token;
+  });
+
+  afterAll(async () => {
+    await harness?.cleanup();
+  });
+
+  async function planWithDraft(): Promise<{ planId: string; draftId: string; versionCount: number }> {
+    const plan = await createPlan(harness, ownerToken, '放弃草稿');
+    const created = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/itinerary/versions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: buildTrip(), source: 'import' });
+    expect(created.status).toBe(201);
+    const draft = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: buildTrip(), source_channel: 'inbox_text', base_version_no: 1 });
+    expect(draft.status).toBe(201);
+    return { planId: plan.planId, draftId: String(draft.body['id']), versionCount: 1 };
+  }
+
+  it('放弃待确认草稿：状态变 discarded、不出现在待确认列表、不新增版本', async () => {
+    const { planId, draftId } = await planWithDraft();
+
+    const discarded = await harness
+      .request()
+      .delete(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(discarded.status).toBe(200);
+    expect(discarded.body['status']).toBe('discarded');
+
+    const pending = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=pending`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(pending.status).toBe(200);
+    expect((pending.body as Array<Record<string, unknown>>).map((item) => item['id'])).not.toContain(draftId);
+
+    const all = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=all`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const row = (all.body as Array<Record<string, unknown>>).find((item) => item['id'] === draftId);
+    expect(row?.['status']).toBe('discarded');
+
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body['status']).toBe('discarded');
+
+    const itinerary = await harness
+      .request()
+      .get(`/api/plans/${planId}/itinerary`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect((itinerary.body['versions'] as unknown[]).length).toBe(1);
+  });
+
+  it('已放弃的草稿不能再采纳 / 打回 / 再次放弃（409）', async () => {
+    const { draftId } = await planWithDraft();
+    const first = await harness
+      .request()
+      .delete(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(first.status).toBe(200);
+
+    const again = await harness
+      .request()
+      .delete(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(again.status).toBe(409);
+
+    const adopt = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopt.status).toBe(409);
+
+    const reject = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/reject`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    expect(reject.status).toBe(409);
+  });
+
+  it('已采纳的草稿不能放弃；participant 不能放弃；不存在的草稿 404', async () => {
+    const { planId, draftId } = await planWithDraft();
+    const adopt = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopt.status).toBe(201);
+
+    const deleteAdopted = await harness
+      .request()
+      .delete(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(deleteAdopted.status).toBe(409);
+
+    const invitation = await harness
+      .request()
+      .post(`/api/plans/${planId}/members/invitations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ role: 'participant' });
+    await harness
+      .request()
+      .post(`/api/invitations/${String(invitation.body['token'])}/accept`)
+      .set('Authorization', `Bearer ${participantToken}`)
+      .send({ display_name: '同行' });
+    const fresh = await planWithDraft();
+    const forbidden = await harness
+      .request()
+      .delete(`/api/drafts/${fresh.draftId}`)
+      .set('Authorization', `Bearer ${participantToken}`);
+    expect(forbidden.status).toBe(403);
+
+    const missing = await harness
+      .request()
+      .delete('/api/drafts/no_such_draft')
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(missing.status).toBe(404);
   });
 });

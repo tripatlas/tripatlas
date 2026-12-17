@@ -10,12 +10,12 @@ import type { DraftSourceChannel, DraftSummary } from '../types/drafts.js';
 import { formatDateTime } from '../lib/date.js';
 
 const SOURCE_LABELS: Readonly<Record<DraftSourceChannel, string>> = {
-  inbox_html: '导入 HTML',
-  inbox_json: '导入 JSON',
-  inbox_text: '导入文本',
-  ai_mcp: 'MCP 提交',
-  platform_ai: '平台 AI',
-  manual: '手动创建',
+  inbox_html: '导入待确认',
+  inbox_json: '导入待确认',
+  inbox_text: '导入待确认',
+  ai_mcp: '外部 AI 修改',
+  platform_ai: '平台 AI 生成',
+  manual: '手动草稿',
 };
 
 export interface PendingDraftsProps {
@@ -34,7 +34,7 @@ export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): 
   if (error) {
     return (
       <div className="ta-small ta-muted" data-testid="pending-drafts-error" style={{ padding: '4px 10px' }}>
-        待审草稿读取失败：
+        草稿读取失败：
         <Button size="small" onClick={() => void reload()}>
           重试
         </Button>
@@ -62,7 +62,7 @@ export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): 
         fontSize: 12.5,
       }}
     >
-      <b style={{ color: 'var(--accent)' }}>待审草稿 {drafts.length} 份</b>
+      <b style={{ color: 'var(--accent)' }}>草稿待确认 {drafts.length} 份</b>
       {drafts.slice(0, 4).map((draft) => (
         <Link
           key={draft.id}
@@ -97,7 +97,7 @@ export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): 
       className="ta-pending-drafts__compact"
       data-testid="pending-drafts-compact"
     >
-      有 {drafts.length} 份草稿待审 ›
+      有 {drafts.length} 份草稿待确认 ›
     </Link>
     </>
   );

@@ -8,7 +8,7 @@ import type { DraftRecord } from '../domain/types.js';
 export const DRAFT_TTL_DAYS = 30;
 
 /** 草稿持久化状态；过期由 `expires_at` 时间推导，不单独落库。 */
-export const DRAFT_STATUSES = ['pending', 'adopted', 'rejected'] as const;
+export const DRAFT_STATUSES = ['pending', 'adopted', 'rejected', 'discarded'] as const;
 export type DraftStatus = (typeof DRAFT_STATUSES)[number];
 
 /** 对外可见状态（含由时间推导出的 `expired`）。 */

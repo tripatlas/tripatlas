@@ -1,172 +1,147 @@
 /**
- * 导入预检面板（**只显示 L2 级问题**）。
+ * 导入前确认面板（只处理会阻止导入的问题）。
  * ---------------------------------------------------------------
- * 【红线 · L1 静默项不得刷屏】
- * 导入结果码的级别决定「要不要问用户」：「`info / L1` 的码**一律静默**，不进入预检面板；
- * 只有 `L2` 级别的码进面板」。
- *
- * 参考数据实测基线：
- * 2 条孤儿口碑（`XREF_ORPHAN_RATING`）进入面板，
- * 4 条缺公交明细（`CONTENT_TRANSIT_MISSING`）**一律静默占位**。
- *
- * 本组件在**渲染层**再次过滤 `severity === 'blocking'`，
- * 即使上游误传了 L1 也不会刷屏（双保险）。
+ * - 每条问题给出一组「单选项卡片」，默认预选推荐做法；
+ * - 选完后由页面实时重算，已处理的问题标为「已处理」；
+ * - 文案不出现错误码与内部术语；不影响使用的提示只给一行汇总，不逐条刷屏。
  */
 
-import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
-import type { AutoFixActionId, ImportIssue } from '@tripatlas/core/parser';
+import { issueKey, type AutoFixActionId, type ImportIssue } from '@tripatlas/core/parser';
+import {
+  friendlyIssueMessage,
+  friendlyOptionLabel,
+  friendlyOptionNote,
+  issueOptions,
+  sanitizeImportCopy,
+  uniqueBlockingIssues,
+} from '../lib/importIssueCopy.js';
 
-/**
- * 筛出需要用户确认的问题（**仅 L2 = blocking**）。
- *
- * @param issues 全部问题
- * @returns L2 问题列表
- */
+export { issueKey };
+
+/** 筛出需要用户确认的问题（阻塞项）。 */
 export function selectPrecheckIssues(issues: readonly ImportIssue[]): ImportIssue[] {
   return issues.filter((issue) => issue.severity === 'blocking');
 }
 
-/**
- * 生成问题的唯一键（同一码可能出现在不同位置）。
- *
- * @param issue 问题
- * @returns 唯一键
- */
-export function issueKey(issue: ImportIssue): string {
-  return `${issue.code}@${issue.location.path}`;
-}
-
 /** 导入预检面板属性。 */
 export interface ImportPrecheckPanelProps {
-  /** 全部问题（含 L1）。 */
+  /** 修复前的全部问题（含提示项）。 */
   issues: readonly ImportIssue[];
   /** 用户对每条问题的选择（键为 `issueKey`）。 */
   decisions: Record<string, AutoFixActionId>;
   /** 选择变更回调。 */
   onDecide: (issue: ImportIssue, actionId: AutoFixActionId) => void;
-  /** 取消导入。 */
-  onCancel: () => void;
-  /** 确认导入。 */
-  onConfirm: () => void;
-  /** 提交中。 */
+  /** 修复并重新校验后仍存在的问题；用于标出哪些已处理。 */
+  remainingIssues?: readonly ImportIssue[];
+  /** 兼容旧调用，已不再渲染底部按钮。 */
+  onCancel?: () => void;
+  onConfirm?: () => void;
   busy?: boolean;
 }
 
-/** 导入预检面板。 */
+/** 导入前确认面板。 */
 export function ImportPrecheckPanel({
   issues,
   decisions,
   onDecide,
-  onCancel,
-  onConfirm,
-  busy = false,
+  remainingIssues,
 }: ImportPrecheckPanelProps): JSX.Element | null {
-  const l2Issues = selectPrecheckIssues(issues);
-  const silentCount = issues.length - l2Issues.length;
+  const blockingIssues = uniqueBlockingIssues(issues);
+  const silentCount = issues.filter((issue) => issue.severity !== 'blocking').length;
 
-  if (l2Issues.length === 0) return null;
+  if (blockingIssues.length === 0) return null;
+
+  const remainingKeys = new Set((remainingIssues ?? []).map((issue) => issueKey(issue)));
+  const isResolved = (issue: ImportIssue): boolean =>
+    remainingIssues !== undefined && !remainingKeys.has(issueKey(issue));
+  const unresolvedCount = blockingIssues.filter((issue) => !isResolved(issue)).length;
 
   return (
-    <section
-      data-testid="import-precheck-panel"
-      style={{
-        marginTop: 16,
-        border: '1px solid var(--warn-ink)',
-        background: 'var(--warn)',
-        borderRadius: 'var(--radius)',
-        padding: 14,
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          marginBottom: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <b style={{ color: 'var(--warn-ink)' }}>导入预检</b>
-        <Chip
-          size="small"
-          label={`${l2Issues.length} 处需确认`}
-          color="warning"
-          variant="outlined"
+    <section className="ta-import-precheck" data-testid="import-precheck-panel">
+      <div className="ta-import-precheck__head">
+        <b>导入前确认</b>
+        <span
+          className={unresolvedCount > 0 ? 'ta-chip ta-chip--warn' : 'ta-chip ta-chip--on'}
           data-testid="precheck-count"
-        />
+        >
+          {unresolvedCount > 0 ? `${unresolvedCount} 处需确认` : '已全部处理'}
+        </span>
         {silentCount > 0 ? (
-          <span className="ta-small" style={{ color: 'var(--warn-ink)' }} data-testid="precheck-silent-note">
-            另有 {silentCount} 处内容缺失已用占位填充（不逐条列出）
+          <span className="ta-small ta-muted" data-testid="precheck-silent-note">
+            另有 {silentCount} 条内容提示，不影响导入
           </span>
         ) : null}
       </div>
 
-      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
-        {l2Issues.map((issue, index) => {
+      <ul className="ta-import-precheck__list">
+        {blockingIssues.map((issue, index) => {
           const key = issueKey(issue);
+          const options = issueOptions(issue);
           const selected = decisions[key];
-          const options: Array<{ actionId: AutoFixActionId; label: string }> = [
-            ...(issue.autoFix
-              ? [{ actionId: issue.autoFix.actionId, label: issue.autoFix.label }]
-              : []),
-            ...(issue.alternatives ?? []),
-          ];
+          const resolved = isResolved(issue);
+
           return (
             <li
               key={`${key}#${index}`}
               data-testid="precheck-item"
-              style={{
-                background: 'var(--card)',
-                border: '1px solid var(--line)',
-                borderRadius: 'var(--radius-sm)',
-                padding: 10,
-              }}
+              data-resolved={resolved ? 'true' : 'false'}
+              className={resolved ? 'ta-fix-card ta-fix-card--resolved' : 'ta-fix-card'}
             >
-              <div style={{ fontWeight: 600, fontSize: 13 }}>{issue.message}</div>
-              <div className="ta-small ta-muted" style={{ marginTop: 2 }}>
-                定位：{issue.location.label}
-                {issue.code ? ` · ${issue.code}` : ''}
+              <div className="ta-fix-card__head">
+                <div className="ta-fix-card__title">{friendlyIssueMessage(issue)}</div>
+                <span
+                  className={resolved ? 'ta-chip ta-chip--on' : 'ta-chip ta-chip--warn'}
+                  data-testid="precheck-status"
+                >
+                  {resolved ? '已处理' : '待确认'}
+                </span>
               </div>
-              <div className="ta-small" style={{ marginTop: 4 }}>
-                影响：{issue.impact}
+              <div className="ta-fix-card__where ta-small ta-muted">
+                位置：{sanitizeImportCopy(issue.location.label)}
               </div>
-              {issue.autoFix?.note ? (
-                <div className="ta-small ta-muted" style={{ marginTop: 2 }}>
-                  {issue.autoFix.note}
+
+              {options.length > 0 ? (
+                <div className="ta-fix-options" role="radiogroup" aria-label={friendlyIssueMessage(issue)}>
+                  {options.map((option) => {
+                    const active = selected === option.actionId;
+                    return (
+                      <label
+                        key={option.actionId}
+                        className={active ? 'ta-fix-option ta-fix-option--on' : 'ta-fix-option'}
+                      >
+                        <input
+                          type="radio"
+                          name={`fix-${key}`}
+                          checked={active}
+                          onChange={() => onDecide(issue, option.actionId)}
+                          data-testid={`precheck-action-${option.actionId}`}
+                        />
+                        <span className="ta-fix-option__body">
+                          <span className="ta-fix-option__label">
+                            {friendlyOptionLabel(issue, option.actionId)}
+                            {option.recommended && option.fixable ? (
+                              <span className="ta-chip ta-chip--on ta-fix-option__tag">推荐</span>
+                            ) : null}
+                          </span>
+                          <span className="ta-small ta-muted">
+                            {friendlyOptionNote(issue, option.actionId) ??
+                              (option.fixable ? '按这个方式处理后即可导入。' : '保留原样，稍后可在草稿里确认。')}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
-              ) : null}
-              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                {options.map((option) => (
-                  <Button
-                    key={option.actionId}
-                    size="small"
-                    variant={selected === option.actionId ? 'contained' : 'outlined'}
-                    onClick={() => onDecide(issue, option.actionId)}
-                    data-testid={`precheck-action-${option.actionId}`}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-              </div>
+              ) : (
+                <p className="ta-small ta-muted" style={{ margin: '8px 0 0' }}>
+                  这项暂时没法自动处理，可以先保存草稿，稍后再确认。
+                </p>
+              )}
+
             </li>
           );
         })}
       </ul>
-
-      <div style={{ display: 'flex', gap: 8, marginTop: 12, justifyContent: 'flex-end' }}>
-        <Button variant="outlined" onClick={onCancel} data-testid="precheck-cancel">
-          取消
-        </Button>
-        <Button
-          variant="contained"
-          onClick={onConfirm}
-          disabled={busy}
-          data-testid="precheck-confirm"
-        >
-          仍要导入
-        </Button>
-      </div>
     </section>
   );
 }

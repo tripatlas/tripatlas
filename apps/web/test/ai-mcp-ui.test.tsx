@@ -165,11 +165,38 @@ describe('PendingDrafts', () => {
       </MemoryRouter>,
     );
     const banner = await screen.findByTestId('pending-drafts');
-    expect(banner.textContent).toContain('待审草稿 1 份');
+    expect(banner.textContent).toContain('草稿待确认 1 份');
     const link = screen.getByTestId('pending-draft-link-draft_1');
     expect(link.getAttribute('href')).toBe('/plans/plan_1/drafts/draft_1');
-    expect(link.textContent).toContain('MCP 提交');
+    expect(link.textContent).toContain('外部 AI 修改');
     expect(link.textContent).toContain('基于 v2');
+    expect(link.textContent).not.toContain('MCP');
+  });
+
+  it('导入草稿用「导入待确认」而不是内部通道名', async () => {
+    mocks.drafts = [
+      {
+        id: 'draft_import',
+        plan_id: 'plan_1',
+        base_version_no: 0,
+        status: 'pending',
+        source_channel: 'inbox_html',
+        created_at: '2031-05-01T00:00:00.000Z',
+        expires_at: '2031-05-31T00:00:00.000Z',
+        expired: false,
+        adopted_version_id: null,
+        issues_count: 1,
+      },
+    ];
+    render(
+      <MemoryRouter>
+        <PendingDrafts planId="plan_1" />
+      </MemoryRouter>,
+    );
+    const link = await screen.findByTestId('pending-draft-link-draft_import');
+    expect(link.textContent).toContain('导入待确认');
+    expect(link.textContent).not.toContain('inbox');
+    expect(link.textContent).not.toContain('HTML');
   });
 
   it('没有待审草稿时不占位', async () => {

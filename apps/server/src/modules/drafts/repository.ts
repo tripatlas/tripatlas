@@ -139,4 +139,18 @@ export class DraftRepository {
   async markRejected(draftId: string, reply: string | null): Promise<void> {
     await this.db.exec("UPDATE drafts SET status = 'rejected', reply = ? WHERE id = ?", [reply, draftId]);
   }
+
+  /**
+   * 标记草稿已放弃（只允许从 pending 迁移；不落版本，列表不再出现）。
+   *
+   * @param draftId 草稿 id
+   * @returns 是否成功迁移
+   */
+  async markDiscarded(draftId: string): Promise<boolean> {
+    const changed = await this.db.exec(
+      "UPDATE drafts SET status = 'discarded' WHERE id = ? AND status = 'pending'",
+      [draftId],
+    );
+    return changed > 0;
+  }
 }

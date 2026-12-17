@@ -615,7 +615,7 @@ export async function adminSaveMcpConfig(input: McpConfigInput): Promise<McpConf
 /** 列出计划的草稿（默认待处理）。 */
 export async function listDrafts(
   planId: string,
-  status?: 'pending' | 'adopted' | 'rejected' | 'expired' | 'all',
+  status?: 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired' | 'all',
 ): Promise<DraftSummary[]> {
   return draftsApi.list(planId, status);
 }
