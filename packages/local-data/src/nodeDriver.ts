@@ -1,11 +1,41 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { SqliteDriver, SqliteExecResult, SqliteExecutor, SqlValue } from './driver.js';
 import type { AttachmentFileStore } from '@tripatlas/core';
+import type { LegacyBlobWriter } from './blobMigration.js';
 import { createSerialQueue } from './mutex.js';
+
+/**
+ * Node 侧内容寻址 blob 写入器：`rootDir/<哈希前2位>/<完整哈希>`。
+ * 写入流程：临时文件 fsync → 原子 rename；已存在同内容时去重，不修改旧附件文件。
+ */
+export function createNodeBlobWriter(rootDir: string): LegacyBlobWriter {
+  return {
+    async write(sha256: string, bytes: Uint8Array) {
+      if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('blob 哈希格式不正确');
+      const target = join(rootDir, sha256.slice(0, 2), sha256);
+      try {
+        const existing = await readFile(target);
+        if (existing.byteLength === bytes.byteLength) return;
+      } catch {
+        // 不存在或不可读时写入。
+      }
+      await mkdir(dirname(target), { recursive: true });
+      const temp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+      const handle = await open(temp, 'wx');
+      try {
+        await handle.writeFile(bytes);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await rename(temp, target);
+    },
+  };
+}
 
 // Vite 5 / Vitest 2 的内置模块表早于 node:sqlite，静态 import 会被当成未知模块；运行时走 require 内置模块。
 const nodeRequire = createRequire(import.meta.url);

@@ -5,12 +5,16 @@
  * 票据与 `expenses.receipts_json` 在同一事务中写入，并同步递增账单 revision，
  * 让在线编辑与离线同步都能看到票据列表变化。
  */
-import { mkdirSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, unlinkSync } from 'node:fs';
 
+import {
+  blobPath,
+  blobRootForDataDir,
+  tryNormalizeSha256,
+} from '../../blob/store.js';
 import type { Database } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
-import { newId, nowIso } from '../../lib/ids.js';
+import { newId } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { ReceiptRepository, ReceiptRow } from './repository.js';
@@ -55,12 +59,44 @@ export interface UploadedReceiptFile {
   sha256?: string;
 }
 
-function removeFileQuietly(path: string): void {
-  try {
-    unlinkSync(path);
-  } catch {
-    // 文件可能已被移动或删除，清理失败不影响错误返回。
+/**
+ * 清理本次上传生成的文件：内容寻址 blob 可能被同内容的其他票据去重共享，
+ * 只有确认没有 receipts 行引用时才删除；旧上传路径（非 blob）没有引用时按旧行为清理。
+ */
+export async function cleanupUploadedReceiptFiles(
+  deps: ReceiptServiceDeps,
+  files: readonly { path: string; sha256?: string | null }[],
+): Promise<void> {
+  for (const file of files) {
+    if (!file?.path) continue;
+    try {
+      if (!existsSync(file.path)) continue;
+      const hash = tryNormalizeSha256(file.sha256 ?? null);
+      const refs = await deps.db.query<{ total: number }>(
+        'SELECT COUNT(*) AS total FROM receipts WHERE storage_path = ? OR (sha256 IS NOT NULL AND sha256 = ?)',
+        [file.path, hash],
+      );
+      if (Number(refs.rows[0]?.total ?? 0) > 0) continue;
+      try {
+        unlinkSync(file.path);
+      } catch {
+        // 文件可能已被移动或删除，清理失败不影响错误返回。
+      }
+    } catch {
+      // 查询引用失败时保守保留文件（避免误删共享 blob），孤儿由 GC 清理。
+    }
   }
+}
+
+/** 解析票据的实际文件路径：优先 storage_path，缺失时按 sha256 回退到内容寻址 blob。 */
+export function resolveReceiptFilePath(deps: ReceiptServiceDeps, receipt: ReceiptRow): string {
+  if (receipt.storage_path && existsSync(receipt.storage_path)) return receipt.storage_path;
+  const hash = tryNormalizeSha256(receipt.sha256);
+  if (hash) {
+    const candidate = blobPath(blobRootForDataDir(deps.dataDir), hash);
+    if (existsSync(candidate)) return candidate;
+  }
+  return receipt.storage_path;
 }
 
 function parseReceiptIds(text: string | null | undefined): string[] {
@@ -86,7 +122,6 @@ export async function saveReceipts(
   if (files.length === 0) {
     throw AppError.validation({ files: '至少上传一个文件' }, '至少上传一个票据文件');
   }
-  mkdirSync(join(deps.dataDir, 'uploads'), { recursive: true });
 
   const limit = deps.maxReceiptsPerExpense ?? 3;
   const baseMs = Date.now();
@@ -176,7 +211,7 @@ export async function saveReceipts(
       }
     });
   } catch (error) {
-    for (const file of files) removeFileQuietly(file.path);
+    await cleanupUploadedReceiptFiles(deps, files);
     throw error;
   }
 

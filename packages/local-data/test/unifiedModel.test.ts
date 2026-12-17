@@ -44,7 +44,7 @@ function minimalTrip(title: string) {
     days: [
       { day_no: 1, date: '2026-05-01', title: '第一天', place_keys: [], slots: { morning: '西湖', afternoon: '灵隐', evening: '休息' } },
     ],
-    places: [], place_infos: {}, ratings: {}, meals: {}, segments: {}, transit_details: {}, budget_items: [],
+    places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
   };
 }
 

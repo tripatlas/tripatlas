@@ -70,8 +70,8 @@
 - [x] 服务端投影契约逐列定义：`search_text` 完整公式、`public_roster_json`、分享缓存失效（计划资料与成员变化时不能只按版本 ID 缓存）、管理员读模型、`owner_user_id`、`revision` 等由共享合并引擎确定性派生（见 `docs/projection-contract.md` 与 `packages/sync/src/projection.ts`）。
 - [x] 版本不可变改造：`setPhases` 改为创建新派生版本并切换生效指针；草稿、AI、MCP、分享全部改用 `version_id`（数字版本号仅展示与兼容映射）；冻结分享按 ID 读取墓碑版本；彻底删除前处理未撤销冻结分享、草稿基线和已采纳引用，或让冻结分享保存独立内容快照（见 `docs/version-immutability.md` 与 `purgePreflight.ts`）。
 - [ ] 草稿采纳改为单事务、幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计；并发与重试不重复落版本；生效指针并发切换保留冲突候选。
-- [ ] 统一 blob 存储：内容键为 SHA-256，写入采用临时文件 → 校验大小与哈希 → fsync → 原子重命名；上传暂存绑定账号库、计划、上传者与过期时间并预留配额；数据库提交是唯一切换点。
-- [ ] 旧票据与本地附件迁移：对账 `receipts` 与 `expenses.receipts_json`，处理绝对 `storage_path`、缺失或损坏文件、旧 `/api/receipts/:id` URL 兼容映射；本地旧附件文件按需或分批计算哈希转为 blob，不原地覆盖，崩溃可续跑。
+- [x] 统一 blob 存储：内容键为 SHA-256，写入采用临时文件 → 校验大小与哈希 → fsync → 原子重命名；上传暂存绑定账号库、计划、上传者与过期时间并预留配额；数据库提交是唯一切换点（见 `docs/blob-storage.md` 与 `apps/server/src/blob/**`）。
+- [x] 旧票据与本地附件迁移：对账 `receipts` 与 `expenses.receipts_json`，处理绝对 `storage_path`、缺失或损坏文件、旧 `/api/receipts/:id` URL 兼容映射；本地旧附件文件按需或分批计算哈希转为 blob，不原地覆盖，崩溃可续跑（`blob/reconcile.ts`、`blob/cli.ts`、`local-data/blobMigration.ts`）。
 - [ ] 本地备份兼容：旧 `formatVersion: 1` 长期可导入（校验大小并计算哈希，剥离账号 ID，清同步状态）；新格式若升 v2 必须保留 v1 导入；按需下载附件在备份前补齐内容，或 v2 显式记录“元数据有、内容未下载”，不能默认报错。
 - [ ] 测试：迁移失败注入、双驱动迁移等价、版本不可变与 `setPhases`、草稿并发采纳、冻结分享删除与清除、票据对账、blob 原子写入、旧备份恢复。
 

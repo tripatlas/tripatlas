@@ -23,6 +23,7 @@ await build({
     path.join(root, 'src/db/wait-for-db.ts'),
     path.join(root, 'src/backup/cli.ts'),
     path.join(root, 'src/instance/recover-cli.ts'),
+    path.join(root, 'src/blob/cli.ts'),
   ],
   outdir: path.join(root, 'dist'),
   bundle: true,

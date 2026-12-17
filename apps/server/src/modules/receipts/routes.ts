@@ -6,19 +6,27 @@
  * | POST | `/api/plans/:planId/receipts` | `expense:create`（multipart，≤5MB，≤3 张/笔） |
  * | GET | `/api/receipts/:receiptId` | 需登录（仅计划成员） |
  */
-import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createReadStream, mkdirSync, statSync } from 'node:fs';
 
 import { Router, type Request, type Response } from 'express';
 import multer from 'multer';
 
+import {
+  blobRootForDataDir,
+  sha256HexOfBytes,
+  writeBlobBytes,
+} from '../../blob/store.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCapability, type RbacDeps } from '../../middleware/rbac.js';
 import { AppError } from '../../lib/errors.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { ReceiptServiceDeps } from './service.js';
-import { readReceipt, saveReceipts } from './service.js';
+import {
+  cleanupUploadedReceiptFiles,
+  readReceipt,
+  resolveReceiptFilePath,
+  saveReceipts,
+} from './service.js';
 
 /** 允许的票据 MIME 类型与落盘扩展名。 */
 const ALLOWED_MIME: Record<string, string> = {
@@ -58,14 +66,6 @@ function matchesSignature(mime: string, data: Buffer): boolean {
   return false;
 }
 
-function removeFileQuietly(path: string): void {
-  try {
-    unlinkSync(path);
-  } catch {
-    // 清理失败不覆盖原始错误。
-  }
-}
-
 /** 票据路由依赖。 */
 export interface ReceiptRouteDeps extends ReceiptServiceDeps {
   /** 成员仓储。 */
@@ -77,8 +77,8 @@ export interface ReceiptRouteDeps extends ReceiptServiceDeps {
  */
 export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Router {
   const router = Router();
-  const uploadDir = join(deps.dataDir, 'uploads');
-  mkdirSync(uploadDir, { recursive: true });
+  const blobRoot = blobRootForDataDir(deps.dataDir);
+  mkdirSync(blobRoot, { recursive: true });
 
   const upload = multer({
     storage: multer.memoryStorage(),
@@ -117,17 +117,20 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
               '票据文件内容与类型不符',
             );
           }
-          mkdirSync(uploadDir, { recursive: true });
-          const extension = ALLOWED_MIME[file.mimetype] ?? '.bin';
-          const path = join(uploadDir, `${randomBytes(16).toString('hex')}${extension}`);
-          writeFileSync(path, file.buffer, { flag: 'wx' });
-          const digest = createHash('sha256').update(file.buffer).digest('hex');
+          const bytes = new Uint8Array(file.buffer);
+          const digest = sha256HexOfBytes(bytes);
+          // 内容寻址 blob：临时文件 fsync → 校验大小与哈希 → 原子 rename；数据库提交是可见性切换点。
+          const blob = writeBlobBytes(blobRoot, bytes, {
+            expectedSha256: digest,
+            expectedSize: file.size,
+            maxBytes: 5 * 1024 * 1024,
+          });
           stored.push({
             originalname: file.originalname,
             mimetype: file.mimetype,
-            size: file.size,
-            path,
-            sha256: digest,
+            size: blob.byteSize,
+            path: blob.path,
+            sha256: blob.sha256,
           });
         }
         const created = await saveReceipts(
@@ -139,7 +142,7 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
         );
         res.status(201).json(created);
       } catch (error) {
-        for (const file of stored) removeFileQuietly(file.path);
+        await cleanupUploadedReceiptFiles(deps, stored);
         throw error;
       }
     },
@@ -150,9 +153,10 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
     requireAuth(rbac),
     async (req: Request, res: Response) => {
       const receipt = await readReceipt(deps, String(req.params['receiptId']), req.user!.id);
+      const filePath = resolveReceiptFilePath(deps, receipt);
       let size: number;
       try {
-        size = statSync(receipt.storage_path).size;
+        size = statSync(filePath).size;
       } catch {
         throw AppError.notFound('票据文件已丢失');
       }
@@ -161,7 +165,7 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
       res.setHeader('Content-Disposition', `inline; filename="${receipt.id}${extensionForMime(receipt.mime)}"`);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-store');
-      const stream = createReadStream(receipt.storage_path);
+      const stream = createReadStream(filePath);
       stream.on('error', () => {
         if (!res.headersSent) res.status(404).json({ error: { code: 'NOT_FOUND', message: '票据文件已丢失' } });
         else res.destroy();
