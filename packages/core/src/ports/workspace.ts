@@ -31,7 +31,8 @@ export interface ItineraryRepository {
   findActive(planId: string): Promise<ItineraryVersionDetail | undefined>;
   maxVersionNo(planId: string): Promise<number>;
   insert(version: ItineraryVersionDetail): Promise<void>;
-  deactivateAll(planId: string): Promise<void>;
+  /** 设置或清除计划的唯一生效版本指针。 */
+  setActiveVersion(planId: string, versionId: string | null): Promise<void>;
   deleteById(planId: string, versionId: string): Promise<void>;
 }
 

@@ -21,6 +21,20 @@ export interface MemberRow extends Row {
   status: 'active' | 'left';
 }
 
+/**
+ * 成员同步档案与账号链接的联结投影。
+ *
+ * `plan_members` 只保存同步档案与计划内角色；`plan_member_accounts` 保存账号链接与联系方式。
+ * 两表以 `(plan_id, member_id)` 一一对应，查询时 LEFT JOIN 使匿名成员也能正常返回。
+ */
+const MEMBER_SELECT = `
+  SELECT m.plan_id, m.member_id, a.user_id, m.role, m.display_name, m.avatar_url,
+         COALESCE(a.contact_type, 'none') AS contact_type, a.contact_value,
+         m.joined_at, m.seq, m.status
+    FROM plan_members m
+    LEFT JOIN plan_member_accounts a
+      ON a.plan_id = m.plan_id AND a.member_id = m.member_id`;
+
 /** 成员仓储。 */
 export class MemberRepository {
   constructor(private readonly db: Database) {}
@@ -28,10 +42,8 @@ export class MemberRepository {
   /** 按计划 + 用户查成员（鉴权主路径）。 */
   async findByPlanAndUser(planId: string, userId: string): Promise<MemberRow | undefined> {
     const { rows } = await this.db.query<MemberRow>(
-      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
-              contact_value, joined_at, seq, status
-         FROM plan_members
-        WHERE plan_id = ? AND user_id = ? AND status = 'active'`,
+      `${MEMBER_SELECT}
+        WHERE m.plan_id = ? AND a.user_id = ? AND m.status = 'active'`,
       [planId, userId],
     );
     return rows[0];
@@ -40,10 +52,8 @@ export class MemberRepository {
   /** 按计划 + 成员 id 查成员。 */
   async findByPlanAndMember(planId: string, memberId: string): Promise<MemberRow | undefined> {
     const { rows } = await this.db.query<MemberRow>(
-      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
-              contact_value, joined_at, seq, status
-         FROM plan_members
-        WHERE plan_id = ? AND member_id = ?`,
+      `${MEMBER_SELECT}
+        WHERE m.plan_id = ? AND m.member_id = ?`,
       [planId, memberId],
     );
     return rows[0];
@@ -52,11 +62,9 @@ export class MemberRepository {
   /** 列出计划全部成员（按固定顺序 seq 升序）。 */
   async listByPlan(planId: string, includeLeft = false): Promise<MemberRow[]> {
     const { rows } = await this.db.query<MemberRow>(
-      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
-              contact_value, joined_at, seq, status
-         FROM plan_members
-        WHERE plan_id = ? ${includeLeft ? '' : "AND status = 'active'"}
-        ORDER BY seq ASC, member_id ASC`,
+      `${MEMBER_SELECT}
+        WHERE m.plan_id = ? ${includeLeft ? '' : "AND m.status = 'active'"}
+        ORDER BY m.seq ASC, m.member_id ASC`,
       [planId],
     );
     return rows;
@@ -65,11 +73,9 @@ export class MemberRepository {
   /** 列出用户参与的全部计划成员关系（`/api/me` 用）。 */
   async listByUser(userId: string): Promise<MemberRow[]> {
     const { rows } = await this.db.query<MemberRow>(
-      `SELECT plan_id, member_id, user_id, role, display_name, avatar_url, contact_type,
-              contact_value, joined_at, seq, status
-         FROM plan_members
-        WHERE user_id = ? AND status = 'active'
-        ORDER BY plan_id ASC, seq ASC`,
+      `${MEMBER_SELECT}
+        WHERE a.user_id = ? AND m.status = 'active'
+        ORDER BY m.plan_id ASC, m.seq ASC`,
       [userId],
     );
     return rows;
@@ -118,20 +124,22 @@ export class MemberRepository {
     seq: number;
   }): Promise<void> {
     await this.db.exec(
-      `INSERT INTO plan_members (plan_id, member_id, user_id, role, display_name, avatar_url,
-                                 contact_type, contact_value, joined_at, seq, status)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'active')`,
+      `INSERT INTO plan_members (plan_id, member_id, role, display_name, avatar_url,
+                                 joined_at, seq, status)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, 'active')`,
       [
         input.planId,
         input.memberId,
-        input.userId,
         input.role,
         input.displayName,
-        input.contactType,
-        input.contactValue,
         input.joinedAt,
         input.seq,
       ],
+    );
+    await this.db.exec(
+      `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+       VALUES (?, ?, ?, ?, ?)`,
+      [input.planId, input.memberId, input.userId, input.contactType, input.contactValue],
     );
   }
 

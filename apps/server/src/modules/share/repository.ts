@@ -109,13 +109,16 @@ export class ShareRepository {
     return rows[0];
   }
 
-  /** 读取计划的生效行程版本。 */
+  /** 读取计划的生效行程版本（单一指针 plans.active_version_id，排除墓碑）。 */
   async findActiveItinerary(planId: string): Promise<PublicItineraryRow | undefined> {
     const { rows } = await this.db.query<PublicItineraryRow>(
-      `SELECT id, plan_id, version_no, data_json, phases_json, contract_version, renderer_version, is_active, created_at
-         FROM itinerary_versions
-        WHERE plan_id = ? AND is_active = 1
-        ORDER BY version_no DESC LIMIT 1`,
+      `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json, v.contract_version,
+              v.renderer_version, CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active,
+              v.created_at
+         FROM itinerary_versions v
+         JOIN plans p ON p.id = v.plan_id
+        WHERE v.plan_id = ? AND p.active_version_id = v.id AND v.deleted_at IS NULL
+        ORDER BY v.version_no DESC, v.id ASC LIMIT 1`,
       [planId],
     );
     return rows[0];
@@ -124,15 +127,17 @@ export class ShareRepository {
   /**
    * 按 id 读取某个行程版本（**冻结链接**专用）。
    *
-   * 【仍然只碰 `itinerary_versions`】与 `findActiveItinerary` 同一张表、同一套列，
-   * 只是把 `is_active = 1` 换成「指定 id」—— 冻结语义不需要新增任何跨域访问。
-   * 限定 `plan_id` 是为了防御「版本 id 被跨计划引用」的越权读取。
+   * 冻结分享按 id 读取版本内容，**包含已墓碑的版本**（删除当前版本或清理历史版本
+   * 不应让已发出的冻结分享突然失效/改变）；限定 `plan_id` 防止跨计划越权读取。
    */
   async findItineraryByVersionId(planId: string, versionId: string): Promise<PublicItineraryRow | undefined> {
     const { rows } = await this.db.query<PublicItineraryRow>(
-      `SELECT id, plan_id, version_no, data_json, phases_json, contract_version, renderer_version, is_active, created_at
-         FROM itinerary_versions
-        WHERE plan_id = ? AND id = ?
+      `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json, v.contract_version,
+              v.renderer_version, CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active,
+              v.created_at
+         FROM itinerary_versions v
+         LEFT JOIN plans p ON p.id = v.plan_id
+        WHERE v.plan_id = ? AND v.id = ?
         LIMIT 1`,
       [planId, versionId],
     );

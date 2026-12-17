@@ -6,7 +6,7 @@
  * | POST | `/api/plans/:planId/receipts` | `expense:create`（multipart，≤5MB，≤3 张/笔） |
  * | GET | `/api/receipts/:receiptId` | 需登录（仅计划成员） |
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -106,7 +106,7 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
       if (!member) throw AppError.forbidden({ capability: 'plan:membership' }, '你不是该旅行的成员');
 
       const expenseId = typeof req.body?.['expense_id'] === 'string' && req.body['expense_id'] ? req.body['expense_id'] : null;
-      const stored: Array<{ originalname: string; mimetype: string; size: number; path: string }> = [];
+      const stored: Array<{ originalname: string; mimetype: string; size: number; path: string; sha256: string }> = [];
       try {
         for (const file of files) {
           if (!matchesSignature(file.mimetype, file.buffer)) {
@@ -121,7 +121,14 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
           const extension = ALLOWED_MIME[file.mimetype] ?? '.bin';
           const path = join(uploadDir, `${randomBytes(16).toString('hex')}${extension}`);
           writeFileSync(path, file.buffer, { flag: 'wx' });
-          stored.push({ originalname: file.originalname, mimetype: file.mimetype, size: file.size, path });
+          const digest = createHash('sha256').update(file.buffer).digest('hex');
+          stored.push({
+            originalname: file.originalname,
+            mimetype: file.mimetype,
+            size: file.size,
+            path,
+            sha256: digest,
+          });
         }
         const created = await saveReceipts(
           deps,

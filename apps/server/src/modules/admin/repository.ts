@@ -289,7 +289,7 @@ export class AdminRepository {
       where.push('u.platform_role = ?');
       params.push(query.platformRole);
     }
-    const planCountExpr = '(SELECT COUNT(*) FROM plan_members pm WHERE pm.user_id = u.id AND pm.status = \'active\')';
+    const planCountExpr = "(SELECT COUNT(*) FROM plan_members pm JOIN plan_member_accounts pa ON pa.plan_id = pm.plan_id AND pa.member_id = pm.member_id WHERE pa.user_id = u.id AND pm.status = 'active')";
     if (query.hasPlans !== undefined) {
       where.push(
         query.hasPlans

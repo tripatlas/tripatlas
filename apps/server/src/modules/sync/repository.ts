@@ -89,7 +89,8 @@ export class SyncRepository {
               p.preferences_json, p.must_visit_json, p.avoid_json, p.special_needs, p.notes,
               p.active_version_id, p.status, p.revision, p.updated_at
          FROM plans p
-         JOIN plan_members m ON m.plan_id = p.id AND m.user_id = ? AND m.status = 'active'
+         JOIN plan_members m ON m.plan_id = p.id AND m.status = 'active'
+         JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id AND a.user_id = ?
         WHERE 1 = 1 ${planFilter} ${keyset}
         ORDER BY p.updated_at ASC, p.id ASC
         LIMIT ?`,
@@ -122,7 +123,8 @@ export class SyncRepository {
     params.push(limit);
     const { rows } = await this.db.query<Row>(
       `SELECT e.* FROM expenses e
-         JOIN plan_members m ON m.plan_id = e.plan_id AND m.user_id = ? AND m.status = 'active'
+         JOIN plan_members m ON m.plan_id = e.plan_id AND m.status = 'active'
+         JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id AND a.user_id = ?
         WHERE 1 = 1 ${planFilter} ${keyset}
         ORDER BY e.updated_at ASC, e.id ASC
         LIMIT ?`,

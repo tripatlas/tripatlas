@@ -78,7 +78,12 @@ describe('并发竞态加固', () => {
     ]);
     expect(results.map((item) => item.version_no).sort((a, b) => a - b)).toEqual([1, 2, 3]);
     const rows = await harness.db.query<{ version_no: number; is_active: number }>(
-      'SELECT version_no, is_active FROM itinerary_versions WHERE plan_id = ? ORDER BY version_no',
+      `SELECT v.version_no,
+              CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
+         FROM itinerary_versions v
+         JOIN plans p ON p.id = v.plan_id
+        WHERE v.plan_id = ? AND v.deleted_at IS NULL
+        ORDER BY v.version_no`,
       [plan.planId],
     );
     expect(rows.rows.map((row) => Number(row.version_no))).toEqual([1, 2, 3]);
@@ -112,7 +117,10 @@ describe('并发竞态加固', () => {
     ];
     await expect(setPhases(deps, plan.planId, phases, revision - 1)).rejects.toMatchObject({ status: 409 });
     const activeAfterStale = await harness.db.query<{ phases_json: string }>(
-      "SELECT phases_json FROM itinerary_versions WHERE plan_id = ? AND is_active = 1",
+      `SELECT v.phases_json
+         FROM itinerary_versions v
+         JOIN plans p ON p.id = v.plan_id
+        WHERE v.plan_id = ? AND p.active_version_id = v.id`,
       [plan.planId],
     );
     expect(JSON.parse(activeAfterStale.rows[0]?.phases_json ?? '[]')).not.toEqual(phases);
@@ -124,7 +132,10 @@ describe('并发竞态加固', () => {
 
     await setPhases(deps, plan.planId, phases, revision);
     const activeAfter = await harness.db.query<{ phases_json: string }>(
-      'SELECT phases_json FROM itinerary_versions WHERE plan_id = ? AND is_active = 1',
+      `SELECT v.phases_json
+         FROM itinerary_versions v
+         JOIN plans p ON p.id = v.plan_id
+        WHERE v.plan_id = ? AND p.active_version_id = v.id`,
       [plan.planId],
     );
     expect(JSON.parse(activeAfter.rows[0]?.phases_json ?? '[]')).toEqual(phases);
@@ -160,7 +171,10 @@ describe('并发竞态加固', () => {
     ]);
     expect(responses.map((item) => item.status).sort((a, b) => a - b)).toEqual([200, 409]);
     const members = await harness.db.query<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM plan_members WHERE plan_id = ? AND user_id IS NOT NULL',
+      `SELECT COUNT(*) AS count
+         FROM plan_members m
+         JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id
+        WHERE m.plan_id = ? AND a.user_id IS NOT NULL`,
       [plan.planId],
     );
     expect(Number(members.rows[0]?.count)).toBe(2);
@@ -190,7 +204,10 @@ describe('并发竞态加固', () => {
     const responses = await Promise.all([twice(), twice()]);
     expect(responses.map((item) => item.status).sort((a, b) => a - b)).toEqual([200, 409]);
     const rows = await harness.db.query<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM plan_members WHERE plan_id = ? AND user_id = ?',
+      `SELECT COUNT(*) AS count
+         FROM plan_members m
+         JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id
+        WHERE m.plan_id = ? AND a.user_id = ?`,
       [plan.planId, user.userId],
     );
     expect(Number(rows.rows[0]?.count)).toBe(1);

@@ -152,6 +152,117 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_local_attachments_expense ON attachments (plan_id, expense_id, created_at ASC)`,
     ],
   },
+  {
+    version: 2,
+    name: 'unified_sync_model',
+    statements: [
+      // 单一生效版本指针：plans.active_version_id；旧 itinerary_versions.is_active 仅用于迁移回填。
+      `ALTER TABLE plans ADD COLUMN active_version_id TEXT`,
+      `UPDATE plans SET active_version_id = (
+         SELECT v.id FROM itinerary_versions v
+          WHERE v.plan_id = plans.id AND v.is_active = 1
+          ORDER BY v.version_no DESC, v.id ASC LIMIT 1
+       ) WHERE active_version_id IS NULL`,
+      `CREATE INDEX IF NOT EXISTS idx_local_plans_active_version ON plans (active_version_id)`,
+
+      // 成员同步档案（显示名、角色、状态、顺序）与账号链接（账号 ID、联系方式）拆分。
+      `ALTER TABLE plan_members RENAME TO plan_members_v1`,
+      `CREATE TABLE plan_members (
+        plan_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        avatar_url TEXT,
+        joined_at TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        PRIMARY KEY (plan_id, member_id)
+      )`,
+      `INSERT INTO plan_members (plan_id, member_id, role, display_name, avatar_url, joined_at, seq, status)
+       SELECT plan_id, member_id, role, display_name, avatar_url, joined_at, seq, status
+         FROM plan_members_v1`,
+      `CREATE TABLE plan_member_accounts (
+        plan_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        user_id TEXT,
+        contact_type TEXT NOT NULL DEFAULT 'none',
+        contact_value TEXT,
+        PRIMARY KEY (plan_id, member_id),
+        FOREIGN KEY (plan_id, member_id) REFERENCES plan_members (plan_id, member_id) ON DELETE CASCADE
+      )`,
+      `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+       SELECT plan_id, member_id, user_id, contact_type, contact_value FROM plan_members_v1`,
+      `DROP TABLE plan_members_v1`,
+      `CREATE INDEX IF NOT EXISTS idx_local_members_plan ON plan_members (plan_id, seq)`,
+      `CREATE INDEX IF NOT EXISTS idx_local_member_accounts_user ON plan_member_accounts (user_id, plan_id)`,
+
+      // 行程版本：解除 (plan_id, version_no) 唯一约束，移除 is_active，补充展示顺序、派生来源与墓碑；
+      // import_level 映射：NULL/空白 → L0（历史版本视为完整结构化）；L0~L3 原值保留；
+      // 其它异常非空值映射为 NULL，触发 NOT NULL/CHECK 失败并回滚整份迁移。
+      `ALTER TABLE itinerary_versions RENAME TO itinerary_versions_v1`,
+      `CREATE TABLE itinerary_versions (
+        id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        version_no INTEGER NOT NULL,
+        display_order INTEGER NOT NULL DEFAULT 0,
+        data_json TEXT NOT NULL,
+        phases_json TEXT NOT NULL DEFAULT '[]',
+        fingerprint TEXT NOT NULL,
+        contract_version TEXT NOT NULL,
+        renderer_version TEXT NOT NULL,
+        source TEXT NOT NULL,
+        import_level TEXT NOT NULL CHECK (import_level IN ('L0', 'L1', 'L2', 'L3')),
+        import_report_json TEXT,
+        derived_from_version_id TEXT,
+        created_by TEXT,
+        note TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        day_count INTEGER NOT NULL DEFAULT 0,
+        deleted_at TEXT,
+        created_at TEXT NOT NULL
+      )`,
+      `INSERT INTO itinerary_versions (
+         id, plan_id, version_no, display_order, data_json, phases_json, fingerprint,
+         contract_version, renderer_version, source, import_level, import_report_json,
+         derived_from_version_id, created_by, note, title, day_count, deleted_at, created_at
+       )
+       SELECT id, plan_id, version_no, version_no, data_json, phases_json, fingerprint,
+              contract_version, renderer_version, source,
+              CASE
+                WHEN import_level IS NULL OR TRIM(import_level) = '' THEN 'L0'
+                WHEN TRIM(import_level) IN ('L0', 'L1', 'L2', 'L3') THEN TRIM(import_level)
+                ELSE NULL
+              END,
+              import_report_json, NULL, created_by, note, title, day_count, NULL, created_at
+         FROM itinerary_versions_v1`,
+      `DROP TABLE itinerary_versions_v1`,
+      `CREATE INDEX IF NOT EXISTS idx_local_versions_plan ON itinerary_versions (plan_id, version_no DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_local_versions_display ON itinerary_versions (plan_id, display_order)`,
+      `CREATE INDEX IF NOT EXISTS idx_local_versions_derived ON itinerary_versions (plan_id, derived_from_version_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_local_versions_deleted ON itinerary_versions (plan_id, deleted_at)`,
+
+      // 附件统一模型：文件名、哈希、大小与墓碑。
+      `ALTER TABLE attachments RENAME TO attachments_v1`,
+      `CREATE TABLE attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        expense_id TEXT,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        sha256 TEXT,
+        created_at TEXT NOT NULL,
+        deleted_at TEXT
+      )`,
+      `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, sha256, created_at, deleted_at)
+       SELECT id, plan_id, expense_id, file_name, mime_type, byte_size, NULL, created_at, NULL
+         FROM attachments_v1`,
+      `DROP TABLE attachments_v1`,
+      `CREATE INDEX IF NOT EXISTS idx_local_attachments_plan ON attachments (plan_id, created_at ASC)`,
+      `CREATE INDEX IF NOT EXISTS idx_local_attachments_expense ON attachments (plan_id, expense_id, created_at ASC)`,
+      `CREATE INDEX IF NOT EXISTS idx_local_attachments_deleted ON attachments (plan_id, deleted_at)`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的本地表白名单（不含 SQLite 系统表）。 */
@@ -159,6 +270,7 @@ export const LOCAL_TABLES: readonly string[] = [
   'meta',
   'plans',
   'plan_members',
+  'plan_member_accounts',
   'itinerary_versions',
   'expenses',
   'drafts',
@@ -174,16 +286,18 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'id', 'title', 'origin', 'destinations_json', 'date_from', 'date_to', 'travelers',
     'budget_min', 'budget_max', 'preferences_json', 'accommodation_standard',
     'member_roles_json', 'notes', 'owner_user_id', 'revision', 'deleted_at',
-    'created_at', 'updated_at',
+    'active_version_id', 'created_at', 'updated_at',
   ],
   plan_members: [
-    'plan_id', 'member_id', 'user_id', 'display_name', 'role', 'avatar_url',
-    'contact_type', 'contact_value', 'joined_at', 'seq', 'status',
+    'plan_id', 'member_id', 'role', 'display_name', 'avatar_url', 'joined_at', 'seq', 'status',
+  ],
+  plan_member_accounts: [
+    'plan_id', 'member_id', 'user_id', 'contact_type', 'contact_value',
   ],
   itinerary_versions: [
-    'id', 'plan_id', 'version_no', 'data_json', 'phases_json', 'fingerprint',
-    'contract_version', 'renderer_version', 'source', 'import_level',
-    'import_report_json', 'is_active', 'created_by', 'note', 'title', 'day_count',
+    'id', 'plan_id', 'version_no', 'display_order', 'data_json', 'phases_json', 'fingerprint',
+    'contract_version', 'renderer_version', 'source', 'import_level', 'import_report_json',
+    'derived_from_version_id', 'created_by', 'note', 'title', 'day_count', 'deleted_at',
     'created_at',
   ],
   expenses: [
@@ -204,6 +318,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'error_message', 'request_json', 'client_mutation_id', 'created_at', 'finished_at',
   ],
   attachments: [
-    'id', 'plan_id', 'expense_id', 'file_name', 'mime_type', 'byte_size', 'created_at',
+    'id', 'plan_id', 'expense_id', 'file_name', 'mime_type', 'byte_size', 'sha256',
+    'created_at', 'deleted_at',
   ],
 };

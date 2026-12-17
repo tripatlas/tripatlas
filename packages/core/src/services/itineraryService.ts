@@ -99,9 +99,9 @@ export function createItineraryService(deps: {
       if (!currentPlan) throw new AppError('NOT_FOUND', '计划不存在');
       const maxNo = await tx.itinerary.maxVersionNo(planId);
       const versionNo = maxNo + 1;
-      await tx.itinerary.deactivateAll(planId);
       const toInsert: ItineraryVersionDetail = { ...detail, versionNo };
       await tx.itinerary.insert(toInsert);
+      await tx.itinerary.setActiveVersion(planId, versionId);
       await tx.plans.update({
         ...currentPlan,
         updated_at: now,

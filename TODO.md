@@ -66,7 +66,7 @@
 
 #### 4. 统一数据模型与附件、票据
 
-- [ ] 本地与服务端同步追加迁移（SQLite 与 PostgreSQL 分别处理表重建）：解除 `(plan_id, version_no)` 唯一约束；版本增加展示顺序、墓碑、`derived_from_version_id`；单一 `plans.active_version_id`，`is_active` 改为派生或移除；成员拆分同步档案与账号链接；`receipts` 统一为附件模型并支持文件名、哈希、大小、墓碑；`expenses.receipts_json` 改为派生投影；明确旧数据中 `importLevel` 为空时的逐字段映射或拒绝规则（规范寄存器要求非空 `importLevel`）。
+- [x] 本地与服务端同步追加迁移（SQLite 与 PostgreSQL 分别处理表重建）：解除 `(plan_id, version_no)` 唯一约束；版本增加展示顺序、墓碑、`derived_from_version_id`；单一 `plans.active_version_id`，`is_active` 改为派生或移除；成员拆分同步档案与账号链接；`receipts` 统一为附件模型并支持文件名、哈希、大小、墓碑；`expenses.receipts_json` 改为派生投影；明确旧数据中 `importLevel` 为空时的逐字段映射或拒绝规则（规范寄存器要求非空 `importLevel`）。映射与拒绝规则见 `docs/unified-data-model-migration.md`。
 - [ ] 服务端投影契约逐列定义：`search_text` 完整公式、`public_roster_json`、分享缓存失效（计划资料与成员变化时不能只按版本 ID 缓存）、管理员读模型、`owner_user_id`、`revision` 等由共享合并引擎确定性派生。
 - [ ] 版本不可变改造：`setPhases` 改为创建新派生版本并切换生效指针；草稿、AI、MCP、分享全部改用 `version_id`（数字版本号仅展示与兼容映射）；冻结分享按 ID 读取墓碑版本；彻底删除前处理未撤销冻结分享、草稿基线和已采纳引用，或让冻结分享保存独立内容快照。
 - [ ] 草稿采纳改为单事务、幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计；并发与重试不重复落版本；生效指针并发切换保留冲突候选。

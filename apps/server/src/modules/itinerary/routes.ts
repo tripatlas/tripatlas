@@ -48,7 +48,7 @@ const createVersionSchema = z
     payload: z.record(z.unknown()),
     // `restore` = 回退产生的版本；`ai` = 采纳 AI 草稿产生的版本。
     source: z.enum(['import', 'manual', 'ai', 'restore']).optional(),
-    import_level: z.enum(['L0', 'L1', 'L2']).optional(),
+    import_level: z.enum(['L0', 'L1', 'L2', 'L3']).optional(),
     import_report: z.record(z.unknown()).optional(),
     /** 版本备注（如「回退自 v3」），只用于展示。 */
     note: z.string().trim().max(200).optional(),

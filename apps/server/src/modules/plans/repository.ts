@@ -61,7 +61,8 @@ export class PlanRepository {
     const { rows } = await this.db.query<PlanRow>(
       `SELECT p.*
          FROM plans p
-         JOIN plan_members m ON m.plan_id = p.id AND m.user_id = ? AND m.status = 'active'
+         JOIN plan_members m ON m.plan_id = p.id AND m.status = 'active'
+         JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id AND a.user_id = ?
         WHERE p.deleted_at IS NULL
         ORDER BY ${orderBy}`,
       [userId],
@@ -74,7 +75,8 @@ export class PlanRepository {
     const { rows } = await this.db.query<PlanRow>(
       `SELECT p.*
          FROM plans p
-         JOIN plan_members m ON m.plan_id = p.id AND m.user_id = ? AND m.status = 'active'
+         JOIN plan_members m ON m.plan_id = p.id AND m.status = 'active'
+         JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id AND a.user_id = ?
         WHERE p.deleted_at IS NOT NULL
         ORDER BY p.deleted_at DESC, p.id ASC`,
       [userId],

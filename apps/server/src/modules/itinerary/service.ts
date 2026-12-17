@@ -33,8 +33,10 @@ export interface ItineraryServiceDeps {
 export interface ItineraryVersionSummary {
   id: string;
   version_no: number;
+  display_order: number;
   source: string;
-  import_level: string | null;
+  import_level: string;
+  derived_from_version_id: string | null;
   /** 版本备注（如「回退自 v3」）。 */
   note: string | null;
   fingerprint: string;
@@ -77,8 +79,10 @@ export function toVersionSummary(row: ItineraryVersionRow): ItineraryVersionSumm
   return {
     id: row.id,
     version_no: row.version_no,
+    display_order: row.display_order ?? row.version_no,
     source: row.source,
     import_level: row.import_level,
+    derived_from_version_id: row.derived_from_version_id ?? null,
     note: row.note ?? null,
     fingerprint: row.fingerprint,
     contract_version: row.contract_version,
@@ -87,6 +91,17 @@ export function toVersionSummary(row: ItineraryVersionRow): ItineraryVersionSumm
     created_by: row.created_by,
     created_at: row.created_at,
   };
+}
+
+/**
+ * 旧在线写入的 importLevel 缺省映射：空值统一回填为 `L0`。
+ *
+ * 新同步命令层仍按规范寄存器严格校验（缺失或非 L0–L3 拒绝），
+ * 此处只服务旧 HTTP 路由与历史数据的兼容归一。
+ */
+function normalizeImportLevel(value: string | null | undefined): string {
+  const normalized = typeof value === 'string' ? value.trim() : '';
+  return normalized.length > 0 ? normalized : 'L0';
 }
 
 /** 安全解析 JSON。 */
@@ -208,18 +223,16 @@ export async function createVersion(
       contractVersion: typeof payload['contract_version'] === 'string' ? (payload['contract_version'] as string) : CONTRACT_VERSION,
       rendererVersion: typeof payload['renderer_version'] === 'string' ? (payload['renderer_version'] as string) : RENDERER_VERSION,
       source: input.source ?? 'import',
-      importLevel: input.import_level ?? null,
+      // 规范寄存器要求 importLevel 显式非空；旧 HTTP 写入缺省时按 L0 处理（结构与数据完整）。
+      importLevel: normalizeImportLevel(input.import_level),
       importReportJson: JSON.stringify(importReport),
+      derivedFromVersionId: null,
       note: input.note?.trim() ? input.note.trim() : null,
       createdBy: userId,
       createdAt,
-      isActive: false,
     });
-    // 【新版本即生效】导入 / 手改 / AI 采纳 / 回退都产生新版本，而「当前行程」
-    // 永远是最新版本 —— 「查看历史」与「生效」因此天然分离，回退也不必原地
-    // 改标记。分享页读的就是这条 is_active，所以这一步不能省。
-    await deps.itinerary.clearActive(planId);
-    await deps.itinerary.markActive(versionId);
+    // 【新版本即生效】导入 / 手改 / AI 采纳 / 回退都产生新版本，通过唯一切换点
+    // plans.active_version_id 指向新版本；版本内容本身不可变。
     await deps.plans.setActiveVersion(planId, versionId);
     if (input.client_mutation_id) {
       await recordIdempotentResult(tx, input.client_mutation_id, userId, planId, versionId);
@@ -249,16 +262,14 @@ export async function deleteVersion(deps: ItineraryServiceDeps, planId: string, 
   await deps.db.transaction(async () => {
     // 与版本创建 / 阶段更新共用同一计划行锁，避免删除与新建交错破坏「生效版本」。
     await deps.itinerary.lockPlan(planId);
-    const row = await deps.itinerary.findByPlanAndId(planId, versionId);
-    if (!row) return; // 幂等：不存在即视为已删除
+    const row = await deps.itinerary.findByPlanAndId(planId, versionId, true);
+    if (!row || row.deleted_at) return; // 幂等：不存在或已墓碑即视为已删除
     await deps.itinerary.delete(versionId);
     // 【生效版本必须一直有】删掉的正好是当前版本时，把剩下的最新版本顶上来；
-    // 一条都不剩才清空指针 —— 否则分享页会读不到行程（它按 is_active 取）。
+    // 一条都不剩才清空指针 —— 否则分享页会读不到行程。
     const remaining = await deps.itinerary.listByPlan(planId);
     const next = remaining[0];
     if (next) {
-      await deps.itinerary.clearActive(planId);
-      await deps.itinerary.markActive(next.id);
       await deps.plans.setActiveVersion(planId, next.id);
     } else {
       await deps.plans.setActiveVersion(planId, null);

@@ -420,7 +420,11 @@ export async function transferOwnership(
   if (target.user_id === null) throw AppError.conflict({ reason: 'anonymous_member' }, '匿名成员无法成为 owner');
 
   const currentOwner = await deps.db.query<{ member_id: string; user_id: string | null }>(
-    "SELECT member_id, user_id FROM plan_members WHERE plan_id = ? AND role = 'owner' AND status = 'active'",
+    `SELECT m.member_id, a.user_id
+       FROM plan_members m
+       LEFT JOIN plan_member_accounts a
+         ON a.plan_id = m.plan_id AND a.member_id = m.member_id
+      WHERE m.plan_id = ? AND m.role = 'owner' AND m.status = 'active'`,
     [planId],
   );
   const owner = currentOwner.rows[0];

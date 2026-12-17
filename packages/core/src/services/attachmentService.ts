@@ -1,4 +1,5 @@
 import type { AttachmentContent, AttachmentInput, AttachmentMeta, ExpenseRecord, Plan } from '../domain/types.js';
+import { sha256Bytes } from '../contract/sha256.js';
 import { AppError } from '../errors.js';
 import { MAX_ATTACHMENT_BYTES, type AttachmentFileStore } from '../ports/attachments.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
@@ -83,6 +84,7 @@ export function createAttachmentService(deps: {
         fileName: cleanFileName(input.fileName),
         mimeType: cleanMimeType(input.mimeType),
         byteSize: input.bytes.byteLength,
+        sha256: sha256Bytes(input.bytes),
         createdAt: clock.nowIso(),
       };
       await store.attachments.insert(meta);

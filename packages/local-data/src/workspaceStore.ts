@@ -67,6 +67,20 @@ function parseTrip(value: unknown): TripData {
   return parseJson<TripData>(value, {} as TripData);
 }
 
+const MEMBER_SELECT = `SELECT m.plan_id, m.member_id, a.user_id, m.display_name, m.role,
+  m.avatar_url, COALESCE(a.contact_type, 'none') AS contact_type, a.contact_value,
+  m.joined_at, m.seq, m.status
+  FROM plan_members m
+  LEFT JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id`;
+
+const VERSION_SELECT = `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json,
+  v.fingerprint, v.contract_version, v.renderer_version, v.source, v.import_level,
+  v.import_report_json, v.created_by, v.note, v.title, v.day_count, v.created_at,
+  v.display_order, v.derived_from_version_id, v.deleted_at,
+  CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
+  FROM itinerary_versions v
+  LEFT JOIN plans p ON p.id = v.plan_id`;
+
 function mapPlan(row: Row): Plan {
   const plan: Plan = {
     id: text(row, 'id'),
@@ -138,9 +152,16 @@ function mapVersion(row: Row): ItineraryVersionDetail {
   const note = optText(row, 'note');
   const createdBy = optText(row, 'created_by');
   const importReport = optText(row, 'import_report_json');
+  const derivedFrom = optText(row, 'derived_from_version_id');
+  const deletedAt = optText(row, 'deleted_at');
+  if (row['display_order'] !== undefined && row['display_order'] !== null) {
+    detail.displayOrder = num(row, 'display_order');
+  }
   if (importLevel) detail.importLevel = importLevel as NonNullable<ItineraryVersionDetail['importLevel']>;
   if (note) detail.note = note;
   if (createdBy) detail.createdBy = createdBy;
+  if (derivedFrom) detail.derivedFromVersionId = derivedFrom;
+  if (deletedAt) detail.deletedAt = deletedAt;
   if (importReport) detail.importReport = parseJson<unknown>(importReport, undefined);
   return detail;
 }
@@ -224,7 +245,11 @@ function mapAttachment(row: Row): AttachmentMeta {
     createdAt: text(row, 'created_at'),
   };
   const expenseId = optText(row, 'expense_id');
+  const sha256 = optText(row, 'sha256');
+  const deletedAt = optText(row, 'deleted_at');
   if (expenseId) attachment.expenseId = expenseId;
+  if (sha256) attachment.sha256 = sha256;
+  if (deletedAt) attachment.deletedAt = deletedAt;
   return attachment;
 }
 
@@ -317,14 +342,14 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
     members: {
       async listByPlan(planId: string): Promise<MemberView[]> {
         const rows = await executor.query<Row>(
-          'SELECT * FROM plan_members WHERE plan_id = ? ORDER BY seq ASC',
+          `${MEMBER_SELECT} WHERE m.plan_id = ? ORDER BY m.seq ASC, m.member_id ASC`,
           [planId],
         );
         return rows.map(mapMember);
       },
       async findById(planId: string, memberId: string): Promise<MemberView | undefined> {
         const rows = await executor.query<Row>(
-          'SELECT * FROM plan_members WHERE plan_id = ? AND member_id = ?',
+          `${MEMBER_SELECT} WHERE m.plan_id = ? AND m.member_id = ?`,
           [planId, memberId],
         );
         const row = rows[0];
@@ -332,25 +357,45 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
       },
       async insert(member: MemberView): Promise<void> {
         await executor.execute(
-          `INSERT INTO plan_members (plan_id, member_id, user_id, display_name, role, avatar_url,
-            contact_type, contact_value, joined_at, seq, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO plan_members (plan_id, member_id, display_name, role, avatar_url,
+            joined_at, seq, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            member.planId, member.id, member.userId ?? null, member.displayName, member.role,
-            member.avatarUrl ?? null, member.contactType, member.contactValue ?? null,
-            member.joinedAt, member.seq, member.status,
+            member.planId, member.id, member.displayName, member.role,
+            member.avatarUrl ?? null, member.joinedAt, member.seq, member.status,
+          ],
+        );
+        await executor.execute(
+          `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(plan_id, member_id) DO UPDATE SET
+             user_id = excluded.user_id, contact_type = excluded.contact_type,
+             contact_value = excluded.contact_value`,
+          [
+            member.planId, member.id, member.userId ?? null, member.contactType,
+            member.contactValue ?? null,
           ],
         );
       },
       async update(member: MemberView): Promise<void> {
         await executor.execute(
-          `UPDATE plan_members SET user_id = ?, display_name = ?, role = ?, avatar_url = ?,
-            contact_type = ?, contact_value = ?, joined_at = ?, seq = ?, status = ?
+          `UPDATE plan_members SET display_name = ?, role = ?, avatar_url = ?,
+            joined_at = ?, seq = ?, status = ?
            WHERE plan_id = ? AND member_id = ?`,
           [
-            member.userId ?? null, member.displayName, member.role, member.avatarUrl ?? null,
-            member.contactType, member.contactValue ?? null, member.joinedAt, member.seq,
-            member.status, member.planId, member.id,
+            member.displayName, member.role, member.avatarUrl ?? null,
+            member.joinedAt, member.seq, member.status, member.planId, member.id,
+          ],
+        );
+        await executor.execute(
+          `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(plan_id, member_id) DO UPDATE SET
+             user_id = excluded.user_id, contact_type = excluded.contact_type,
+             contact_value = excluded.contact_value`,
+          [
+            member.planId, member.id, member.userId ?? null, member.contactType,
+            member.contactValue ?? null,
           ],
         );
       },
@@ -359,14 +404,15 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
     itinerary: {
       async listByPlan(planId: string): Promise<ItineraryVersionDetail[]> {
         const rows = await executor.query<Row>(
-          'SELECT * FROM itinerary_versions WHERE plan_id = ? ORDER BY version_no DESC',
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL
+           ORDER BY v.version_no DESC, v.id ASC`,
           [planId],
         );
         return rows.map(mapVersion);
       },
       async findById(planId: string, versionId: string): Promise<ItineraryVersionDetail | undefined> {
         const rows = await executor.query<Row>(
-          'SELECT * FROM itinerary_versions WHERE plan_id = ? AND id = ?',
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.id = ? AND v.deleted_at IS NULL`,
           [planId, versionId],
         );
         const row = rows[0];
@@ -374,7 +420,8 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
       },
       async findActive(planId: string): Promise<ItineraryVersionDetail | undefined> {
         const rows = await executor.query<Row>(
-          'SELECT * FROM itinerary_versions WHERE plan_id = ? AND is_active = 1 ORDER BY version_no DESC LIMIT 1',
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND p.active_version_id = v.id AND v.deleted_at IS NULL
+           LIMIT 1`,
           [planId],
         );
         const row = rows[0];
@@ -389,27 +436,29 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
       },
       async insert(version: ItineraryVersionDetail): Promise<void> {
         await executor.execute(
-          `INSERT INTO itinerary_versions (id, plan_id, version_no, data_json, phases_json,
-            fingerprint, contract_version, renderer_version, source, import_level,
-            import_report_json, is_active, created_by, note, title, day_count, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json,
+            phases_json, fingerprint, contract_version, renderer_version, source, import_level,
+            import_report_json, derived_from_version_id, created_by, note, title, day_count,
+            deleted_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            version.id, version.planId, version.versionNo, JSON.stringify(version.data),
-            JSON.stringify(version.phases ?? []), version.fingerprint, version.contractVersion,
-            version.rendererVersion, version.source, version.importLevel ?? null,
+            version.id, version.planId, version.versionNo, version.displayOrder ?? version.versionNo,
+            JSON.stringify(version.data), JSON.stringify(version.phases ?? []),
+            version.fingerprint, version.contractVersion, version.rendererVersion, version.source,
+            version.importLevel ?? 'L0',
             version.importReport !== undefined ? JSON.stringify(version.importReport) : null,
-            version.isActive ? 1 : 0, version.createdBy ?? null, version.note ?? null,
-            version.title, version.dayCount, version.createdAt,
+            version.derivedFromVersionId ?? null, version.createdBy ?? null, version.note ?? null,
+            version.title, version.dayCount, version.deletedAt ?? null, version.createdAt,
           ],
         );
       },
-      async deactivateAll(planId: string): Promise<void> {
-        await executor.execute('UPDATE itinerary_versions SET is_active = 0 WHERE plan_id = ?', [planId]);
+      async setActiveVersion(planId: string, versionId: string | null): Promise<void> {
+        await executor.execute('UPDATE plans SET active_version_id = ? WHERE id = ?', [versionId, planId]);
       },
       async deleteById(planId: string, versionId: string): Promise<void> {
         await executor.execute(
-          'DELETE FROM itinerary_versions WHERE plan_id = ? AND id = ?',
-          [planId, versionId],
+          'UPDATE itinerary_versions SET deleted_at = ? WHERE plan_id = ? AND id = ? AND deleted_at IS NULL',
+          [new Date().toISOString(), planId, versionId],
         );
       },
     },
@@ -606,40 +655,51 @@ function buildRepositories(executor: SqliteExecutor): WorkspaceStore {
 
     attachments: {
       async listAll(): Promise<AttachmentMeta[]> {
-        const rows = await executor.query<Row>('SELECT * FROM attachments ORDER BY created_at ASC');
+        const rows = await executor.query<Row>(
+          'SELECT * FROM attachments WHERE deleted_at IS NULL ORDER BY created_at ASC',
+        );
         return rows.map(mapAttachment);
       },
       async listByPlan(planId: string): Promise<AttachmentMeta[]> {
         const rows = await executor.query<Row>(
-          'SELECT * FROM attachments WHERE plan_id = ? ORDER BY created_at ASC',
+          'SELECT * FROM attachments WHERE plan_id = ? AND deleted_at IS NULL ORDER BY created_at ASC',
           [planId],
         );
         return rows.map(mapAttachment);
       },
       async listByExpense(planId: string, expenseId: string): Promise<AttachmentMeta[]> {
         const rows = await executor.query<Row>(
-          'SELECT * FROM attachments WHERE plan_id = ? AND expense_id = ? ORDER BY created_at ASC',
+          `SELECT * FROM attachments
+            WHERE plan_id = ? AND expense_id = ? AND deleted_at IS NULL
+            ORDER BY created_at ASC`,
           [planId, expenseId],
         );
         return rows.map(mapAttachment);
       },
       async findById(id: string): Promise<AttachmentMeta | undefined> {
-        const rows = await executor.query<Row>('SELECT * FROM attachments WHERE id = ?', [id]);
+        const rows = await executor.query<Row>(
+          'SELECT * FROM attachments WHERE id = ? AND deleted_at IS NULL',
+          [id],
+        );
         const row = rows[0];
         return row ? mapAttachment(row) : undefined;
       },
       async insert(attachment: AttachmentMeta): Promise<void> {
         await executor.execute(
-          `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, sha256, created_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             attachment.id, attachment.planId, attachment.expenseId ?? null, attachment.fileName,
-            attachment.mimeType, attachment.byteSize, attachment.createdAt,
+            attachment.mimeType, attachment.byteSize, attachment.sha256 ?? null,
+            attachment.createdAt, attachment.deletedAt ?? null,
           ],
         );
       },
       async deleteById(id: string): Promise<void> {
-        await executor.execute('DELETE FROM attachments WHERE id = ?', [id]);
+        await executor.execute(
+          'UPDATE attachments SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL',
+          [new Date().toISOString(), id],
+        );
       },
     },
 
@@ -721,10 +781,13 @@ export function createSqliteBackupPort(
         tables = collected;
       });
       const attachmentRows = tables['attachments'] ?? [];
+      const activeAttachmentRows = attachmentRows.filter(
+        (row) => row['deleted_at'] === null || row['deleted_at'] === undefined || row['deleted_at'] === '',
+      );
       const embeddedFiles: Record<string, string> = {};
-      if (attachmentRows.length > 0) {
+      if (activeAttachmentRows.length > 0) {
         if (!filesStore) throw new Error('当前平台未配置附件文件存储，无法备份含附件的本地空间');
-        for (const row of attachmentRows) {
+        for (const row of activeAttachmentRows) {
           const id = typeof row['id'] === 'string' ? row['id'] : '';
           const fileName = typeof row['file_name'] === 'string' ? row['file_name'] : id;
           if (!id) throw new Error('附件元数据缺少 ID，无法生成完整备份');
@@ -761,27 +824,113 @@ export function createSqliteBackupPort(
       if (data.format !== 'tripatlas-local-backup' || data.formatVersion !== 1) {
         throw new Error('备份文件格式或版本不受支持');
       }
-      const tables = data.tables;
-      if (!tables || typeof tables !== 'object' || Array.isArray(tables)) {
+      const rawTables = data.tables;
+      if (!rawTables || typeof rawTables !== 'object' || Array.isArray(rawTables)) {
         throw new Error('备份文件缺少数据表');
       }
-      for (const table of Object.keys(tables)) {
+      const tables: Record<string, Row[]> = {};
+      for (const table of Object.keys(rawTables)) {
         if (!LOCAL_TABLES.includes(table)) throw new Error(`备份包含未知数据表：${table}`);
-        const rows = (tables as Record<string, unknown>)[table];
+        const rows = (rawTables as Record<string, unknown>)[table];
         if (!Array.isArray(rows)) throw new Error(`备份数据表 ${table} 格式不正确`);
-        const allowed = new Set(LOCAL_TABLE_COLUMNS[table] ?? []);
         for (const row of rows) {
           if (!row || typeof row !== 'object') throw new Error(`备份数据表 ${table} 含无效行`);
-          for (const column of Object.keys(row as Record<string, unknown>)) {
+        }
+        tables[table] = rows.map((row) => ({ ...(row as Row) }));
+      }
+
+      // 旧版（formatVersion 1 早期结构）备份兼容：转换为当前列集合并剥离账号链接信息。
+      const hasOwn = (row: Row, column: string): boolean => Object.prototype.hasOwnProperty.call(row, column);
+      const versionRows = tables['itinerary_versions'] ?? [];
+      const legacyVersionColumns = versionRows.some((row) => hasOwn(row, 'is_active'));
+      const activeVersionByPlan = new Map<string, { versionNo: number; id: string }>();
+      if (legacyVersionColumns) {
+        for (const row of versionRows) {
+          const active = row['is_active'];
+          if (active !== 1 && active !== '1' && active !== true) continue;
+          const planId = String(row['plan_id'] ?? '');
+          const id = String(row['id'] ?? '');
+          const versionNo = Number(row['version_no'] ?? 0);
+          const existing = activeVersionByPlan.get(planId);
+          if (!existing || versionNo > existing.versionNo || (versionNo === existing.versionNo && id < existing.id)) {
+            activeVersionByPlan.set(planId, { versionNo, id });
+          }
+        }
+      }
+      for (const row of versionRows) {
+        if (hasOwn(row, 'is_active')) delete row['is_active'];
+        if (row['display_order'] === undefined) row['display_order'] = Number(row['version_no'] ?? 0);
+        if (row['derived_from_version_id'] === undefined) row['derived_from_version_id'] = null;
+        if (row['deleted_at'] === undefined) row['deleted_at'] = null;
+        const level = typeof row['import_level'] === 'string' ? row['import_level'].trim() : '';
+        if (level && level !== 'L0' && level !== 'L1' && level !== 'L2' && level !== 'L3') {
+          throw new Error(`备份行程版本含无效 import_level：${level}`);
+        }
+        row['import_level'] = level || 'L0';
+      }
+      tables['plans'] = (tables['plans'] ?? []).map((row) => {
+        const next: Row = { ...row };
+        next['owner_user_id'] = 'local-owner';
+        if (next['active_version_id'] === undefined) {
+          next['active_version_id'] = activeVersionByPlan.get(String(row['id'] ?? ''))?.id ?? null;
+        }
+        return next;
+      });
+      const memberRows = tables['plan_members'] ?? [];
+      const legacyMemberColumns = memberRows.some(
+        (row) => hasOwn(row, 'user_id') || hasOwn(row, 'contact_type') || hasOwn(row, 'contact_value'),
+      );
+      if (legacyMemberColumns) {
+        const accounts: Row[] = [];
+        tables['plan_members'] = memberRows.map((row) => {
+          accounts.push({
+            plan_id: row['plan_id'] ?? null,
+            member_id: row['member_id'] ?? null,
+            user_id: null,
+            contact_type: 'none',
+            contact_value: null,
+          });
+          return {
+            plan_id: row['plan_id'] ?? null,
+            member_id: row['member_id'] ?? null,
+            role: row['role'] ?? null,
+            display_name: row['display_name'] ?? null,
+            avatar_url: row['avatar_url'] ?? null,
+            joined_at: row['joined_at'] ?? null,
+            seq: row['seq'] ?? null,
+            status: row['status'] ?? null,
+          };
+        });
+        tables['plan_member_accounts'] = accounts;
+      } else {
+        tables['plan_member_accounts'] = (tables['plan_member_accounts'] ?? []).map((row) => ({
+          ...row,
+          user_id: null,
+          contact_type: 'none',
+          contact_value: null,
+        }));
+      }
+      tables['attachments'] = (tables['attachments'] ?? []).map((row) => ({
+        ...row,
+        sha256: row['sha256'] ?? null,
+        deleted_at: row['deleted_at'] ?? null,
+      }));
+
+      for (const table of Object.keys(tables)) {
+        const rows = tables[table] ?? [];
+        const allowed = new Set(LOCAL_TABLE_COLUMNS[table] ?? []);
+        for (const row of rows) {
+          for (const column of Object.keys(row)) {
             if (!allowed.has(column)) throw new Error(`备份数据表 ${table} 含未知列 ${column}`);
           }
         }
       }
 
-      // 附件完整性校验：元数据与文件必须一一对应，大小一致，单项不超过上限。
-      const attachmentRows = ((tables as Record<string, unknown>)['attachments'] as Row[] | undefined) ?? [];
+      // 附件完整性校验：仅未删除的附件元数据需要与文件一一对应；大小一致，单项不超过上限。
+      const attachmentRows = tables['attachments'] ?? [];
+      const activeAttachmentRows = attachmentRows.filter((row) => row['deleted_at'] === null || row['deleted_at'] === undefined);
       const expected = new Map<string, number>();
-      for (const row of attachmentRows) {
+      for (const row of activeAttachmentRows) {
         const id = typeof row['id'] === 'string' ? row['id'] : '';
         const size = row['byte_size'];
         if (!id) throw new Error('备份中附件元数据缺少 ID');
@@ -812,8 +961,8 @@ export function createSqliteBackupPort(
         for (const id of Object.keys(rawFiles)) {
           if (!expected.has(id)) throw new Error(`备份包含多余的附件文件：${id}`);
         }
-      } else if (attachmentRows.length > 0) {
-        // 旧版备份没有 files 字段；若含附件元数据则无法恢复出文件
+      } else if (activeAttachmentRows.length > 0) {
+        // 旧版备份没有 files 字段；若含未删除附件元数据则无法恢复出文件
         throw new Error('备份缺少附件文件内容，无法完整恢复');
       }
       if (decodedFiles.size > 0 && !filesStore) {
@@ -839,7 +988,7 @@ export function createSqliteBackupPort(
             await tx.execute(`DELETE FROM "${table}"`);
           }
           for (const table of LOCAL_TABLES) {
-            const rows = ((tables as Record<string, unknown>)[table] as Row[] | undefined) ?? [];
+            const rows = tables[table] ?? [];
             const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
             for (const row of rows) {
               const present = columns.filter((column) => Object.prototype.hasOwnProperty.call(row, column));
@@ -871,9 +1020,9 @@ export function createSqliteBackupPort(
         }
       }
 
-      const restoredPlans = ((tables['plans'] as Row[] | undefined) ?? []).length;
-      const restoredExpenses = ((tables['expenses'] as Row[] | undefined) ?? []).length;
-      const restoredVersions = ((tables['itinerary_versions'] as Row[] | undefined) ?? []).length;
+      const restoredPlans = (tables['plans'] ?? []).length;
+      const restoredExpenses = (tables['expenses'] ?? []).length;
+      const restoredVersions = (tables['itinerary_versions'] ?? []).length;
       return {
         restored: true,
         plans: restoredPlans,

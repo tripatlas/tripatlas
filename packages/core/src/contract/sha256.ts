@@ -36,7 +36,15 @@ function utf8Bytes(text: string): Uint8Array {
  * @returns 64 位十六进制字符串
  */
 export function sha256Hex(text: string): string {
-  const bytes = utf8Bytes(text);
+  return sha256Bytes(utf8Bytes(text));
+}
+
+/**
+ * 计算任意字节序列的 SHA-256 并返回小写十六进制。
+ * @param bytes 原始字节（附件内容等）
+ * @returns 64 位十六进制字符串
+ */
+export function sha256Bytes(bytes: Uint8Array): string {
   const bitLength = bytes.length * 8;
 
   // 填充：追加 0x80，补 0 到 56 (mod 64)，再写 64 位大端长度。

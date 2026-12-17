@@ -66,11 +66,17 @@ export interface ItineraryVersionSummary {
   id: string;
   planId: string;
   versionNo: number;
+  /** 展示顺序（默认等于 versionNo，展示与历史兼容用，不承担唯一性）。 */
+  displayOrder?: number;
   source: ItineraryVersionSource;
   importLevel?: ItineraryImportLevel;
   fingerprint: string;
   contractVersion: string;
   rendererVersion: string;
+  /** 派生自哪个版本（补丁/重算/恢复等产生的新版本）。 */
+  derivedFromVersionId?: string;
+  /** 墓碑时间；墓碑版本不参与常规列表与查询。 */
+  deletedAt?: string;
   isActive: boolean;
   createdBy?: string;
   note?: string;
@@ -259,7 +265,11 @@ export interface AttachmentMeta {
   fileName: string;
   mimeType: string;
   byteSize: number;
+  /** 内容 SHA-256（64 位小写十六进制）。 */
+  sha256?: string;
   createdAt: string;
+  /** 墓碑时间；墓碑附件不参与常规列表。 */
+  deletedAt?: string;
 }
 
 export interface AttachmentInput {
