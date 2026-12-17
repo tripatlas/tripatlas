@@ -64,7 +64,8 @@ describe('设备冒烟脚本参数', () => {
     expect(resolveApkPath('apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk')).toMatch(
       /[\\/]apps[\\/]mobile[\\/]android[\\/]app[\\/]build[\\/]outputs[\\/]apk[\\/]debug[\\/]app-debug\.apk$/,
     );
-    expect(resolveApkPath('C:/tmp/app-debug.apk')).toBe('C:/tmp/app-debug.apk');
+    const absoluteApk = join(tmpdir(), 'tripatlas-app-debug.apk');
+    expect(resolveApkPath(absoluteApk)).toBe(absoluteApk);
   });
 });
 
