@@ -11,17 +11,21 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'src/db/migrations');
-const target = path.join(root, 'dist/db/migrations');
+// esbuild 将入口打包为单文件，各入口的 import.meta.url 指向所在目录：
+// dist/index.js 读取 dist/migrations，dist/db/*.js 读取 dist/db/migrations。
+const targets = [path.join(root, 'dist/migrations'), path.join(root, 'dist/db/migrations')];
 
 if (!existsSync(source)) {
   console.error(`[copy-migrations] 迁移源目录不存在：${source}`);
   process.exit(1);
 }
 
-mkdirSync(target, { recursive: true });
-for (const entry of readdirSync(target)) {
-  if (entry.endsWith('.sql')) rmSync(path.join(target, entry));
+for (const target of targets) {
+  mkdirSync(target, { recursive: true });
+  for (const entry of readdirSync(target)) {
+    if (entry.endsWith('.sql')) rmSync(path.join(target, entry));
+  }
+  cpSync(source, target, { recursive: true });
 }
-cpSync(source, target, { recursive: true });
-const count = readdirSync(target).filter((entry) => entry.endsWith('.sql')).length;
-console.log(`[copy-migrations] 已同步 ${count} 个迁移文件到 dist/db/migrations`);
+const count = readdirSync(source).filter((entry) => entry.endsWith('.sql')).length;
+console.log(`[copy-migrations] 已同步 ${count} 个迁移文件到 dist/migrations 与 dist/db/migrations`);

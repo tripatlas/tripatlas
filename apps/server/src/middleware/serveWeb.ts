@@ -17,8 +17,8 @@
  *
  * 【路由顺序】必须挂在全部 `/api/*` 与探针之后、`notFound` 之前（见 `app.ts`）。
  */
-import { existsSync } from 'node:fs';
-import { extname, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import express, { type RequestHandler } from 'express';
@@ -35,12 +35,38 @@ const HTML_CACHE_CONTROL = 'no-store';
 const RESERVED_PREFIXES = ['/api', '/healthz', '/readyz'] as const;
 
 /**
+ * 查找服务端包根目录（包含 `@tripatlas/server` package.json 的祖先目录）。
+ *
+ * esbuild 打包后入口位于 `dist/index.js`，源码运行时位于 `src/middleware/`，
+ * 两者距 `apps/web/dist` 的相对层级不同；向上定位服务端包根目录可同时适配源码、
+ * 本地构建产物与容器运行形态。
+ */
+function resolveServerRoot(): string {
+  const start = dirname(fileURLToPath(import.meta.url));
+  let current = start;
+  for (;;) {
+    const pkgPath = join(current, 'package.json');
+    if (existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: unknown };
+        if (pkg.name === '@tripatlas/server') return current;
+      } catch {
+        // package.json 不可解析时继续向上查找，避免误把无关目录当包根。
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) return start;
+    current = parent;
+  }
+}
+
+/**
  * 解析 Web 产物目录。
  *
  * 【为什么不用 `process.cwd`】服务端的启动目录在不同场景下不一致
  * （容器内 `/app`、本地 `apps/server`、测试临时目录），拼出来的路径会各错一处。
- * 以**本文件位置**为锚点：`src/middleware/` 与 `dist/middleware/` 深度相同，
- * `../../../web/dist` 在两种形态下都指向 `apps/web/dist`。
+ * 以服务端包根目录 `apps/server` 为锚点，其兄弟目录 `../web/dist` 始终指向
+ * `apps/web/dist`。
  *
  * @param fromEnv 环境变量 `WEB_DIST_DIR`（显式覆盖，优先）。
  * @returns 绝对路径。
@@ -48,7 +74,7 @@ const RESERVED_PREFIXES = ['/api', '/healthz', '/readyz'] as const;
 export function resolveWebDistDir(fromEnv?: string): string {
   const explicit = fromEnv?.trim();
   if (explicit) return resolve(explicit);
-  return fileURLToPath(new URL('../../../web/dist/', import.meta.url));
+  return resolve(resolveServerRoot(), '../web/dist');
 }
 
 /**

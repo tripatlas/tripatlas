@@ -22,7 +22,7 @@ import { sha256 } from '../lib/crypto.js';
 import { nowIso } from '../lib/ids.js';
 import type { Database, DriverName } from './driver/types.js';
 
-/** 迁移脚本目录（相对本文件；构建后为 `dist/db/migrations`）。 */
+/** 迁移脚本目录（相对本文件；构建后按入口分别为 `dist/migrations` 或 `dist/db/migrations`）。 */
 export const MIGRATIONS_DIR = fileURLToPath(new URL('./migrations/', import.meta.url));
 
 /** 迁移版本表。 */
