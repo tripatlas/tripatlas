@@ -6,6 +6,7 @@ import type {
   TripData,
 } from '@tripatlas/core/types';
 import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/core/ai';
+import type { PlanOperatorAccess } from '../services/operatorContext.js';
 
 export type { Expense, ExpenseCategory, MemberRole, Phase, TripData };
 export type { AiProtocol, PlatformPromptPlan };
@@ -46,6 +47,8 @@ export interface PlanSummary extends Plan {
   latest_version_title?: string;
   expense_total_cents: number;
   budget_estimate_yuan: number;
+  /** 计划级操作者上下文：角色、只读状态与可执行操作（UI 只消费，不复制资格矩阵）。 */
+  access?: PlanOperatorAccess;
 }
 
 export interface MemberView {
@@ -172,7 +175,7 @@ export interface DraftRecord {
   payload: TripData;
   issues?: unknown;
   sourceChannel: string;
-  status: 'pending' | 'adopted' | 'rejected';
+  status: 'pending' | 'adopted' | 'rejected' | 'discarded';
   createdAt: string;
   adoptedVersionId?: string;
 }

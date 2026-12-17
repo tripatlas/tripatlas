@@ -4,6 +4,13 @@ import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import { summarizePlanMetrics } from './planSummary.js';
 import {
+  planOperatorCan,
+  resolvePlanOperator,
+  type OperatorBindingProvider,
+  type PlanOperatorAccess,
+  type PlanOperatorAction,
+} from './operatorContext.js';
+import {
   optionalTrimmed,
   requireNonEmpty,
   requireSafeInteger,
@@ -26,6 +33,8 @@ export interface PlanServiceDeps {
   readonly clock: Clock;
   readonly ids: IdGenerator;
   readonly ownerDisplayName: string;
+  /** 空间操作者绑定（未注入 = 未绑定本地空间，操作者为本地 owner 成员）。 */
+  readonly operatorBinding?: OperatorBindingProvider;
 }
 
 export function normalizePlanForm(form: PlanForm): PlanForm {
@@ -72,9 +81,12 @@ export function normalizePlanForm(form: PlanForm): PlanForm {
 export function createPlanService(deps: PlanServiceDeps): PlanService {
   const { store, clock, ids } = deps;
 
-  async function buildSummary(plan: Plan): Promise<PlanSummary> {
-    const [members, versions, expenses] = await Promise.all([
-      store.members.listByPlan(plan.id),
+  async function buildSummary(
+    plan: Plan,
+    members: MemberView[],
+    access: PlanOperatorAccess,
+  ): Promise<PlanSummary> {
+    const [versions, expenses] = await Promise.all([
       store.itinerary.listByPlan(plan.id),
       store.expenses.listByPlan(plan.id, false),
     ]);
@@ -84,7 +96,9 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     const latest = sortedVersions[0];
     return {
       ...plan,
-      my_role: 'owner',
+      // 操作者角色来自同步绑定与成员映射，不再写死 owner。
+      my_role: access.role ?? 'participant',
+      access,
       ...summarizePlanMetrics({
         memberCount: activeMembers.length,
         itineraryVersionCount: versions.length,
@@ -106,22 +120,55 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     return plan;
   }
 
+  async function requireOperator(
+    planId: string,
+    action?: PlanOperatorAction,
+  ): Promise<{ plan: Plan; members: MemberView[]; access: PlanOperatorAccess }> {
+    const plan = await requirePlan(planId);
+    const members = await store.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    if (!access.canRead) {
+      throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
+        reason: 'plan_not_visible',
+        bindingState: access.bindingState,
+      });
+    }
+    if (action && !planOperatorCan(access, action)) {
+      throw new AppError('FORBIDDEN', '当前角色或只读状态不能执行该操作', {
+        reason: 'operator_action_denied',
+        action,
+        role: access.role,
+        bindingState: access.bindingState,
+        readOnly: access.readOnly,
+      });
+    }
+    return { plan, members, access };
+  }
+
   return {
     async list(includeDeleted = false): Promise<PlanSummary[]> {
       const plans = await store.plans.list(includeDeleted);
       const summaries: PlanSummary[] = [];
       for (const plan of plans) {
-        summaries.push(await buildSummary(plan));
+        const members = await store.members.listByPlan(plan.id);
+        const access = await resolvePlanOperator(plan.id, members, deps.operatorBinding);
+        if (!access.canRead) continue;
+        summaries.push(await buildSummary(plan, members, access));
       }
       return summaries.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     },
 
     async get(planId: string): Promise<Plan | undefined> {
-      return store.plans.findById(planId);
+      const plan = await store.plans.findById(planId);
+      if (!plan) return undefined;
+      const members = await store.members.listByPlan(planId);
+      const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+      return access.canRead ? plan : undefined;
     },
 
     async getSummary(planId: string): Promise<PlanSummary> {
-      return buildSummary(await requirePlan(planId));
+      const { plan, members, access } = await requireOperator(planId);
+      return buildSummary(plan, members, access);
     },
 
     async create(form: PlanForm): Promise<Plan> {
@@ -156,7 +203,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     },
 
     async update(planId: string, patch: Partial<PlanForm>): Promise<Plan> {
-      const existing = await requirePlan(planId);
+      const { plan: existing } = await requireOperator(planId, 'plan:update');
       if (existing.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能编辑，请先恢复');
       const merged: PlanForm = {
         title: patch.title ?? existing.title,
@@ -189,14 +236,14 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     },
 
     async delete(planId: string): Promise<void> {
-      const existing = await requirePlan(planId);
+      const { plan: existing } = await requireOperator(planId, 'plan:delete');
       if (existing.deleted_at) return;
       const now = clock.nowIso();
       await store.plans.update({ ...existing, deleted_at: now, updated_at: now, revision: existing.revision + 1 });
     },
 
     async restore(planId: string): Promise<void> {
-      const existing = await requirePlan(planId);
+      const { plan: existing } = await requireOperator(planId, 'plan:restore');
       if (!existing.deleted_at) return;
       const now = clock.nowIso();
       const restored: Plan = { ...existing, updated_at: now, revision: existing.revision + 1 };

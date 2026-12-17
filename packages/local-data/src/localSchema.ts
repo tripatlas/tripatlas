@@ -357,6 +357,22 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    version: 4,
+    name: 'operator_binding_links',
+    statements: [
+      // 只读状态属于同步元数据；绑定空间的计划到账号成员映射独立存放，永不进入备份。
+      `ALTER TABLE sync_binding ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`,
+      `CREATE TABLE IF NOT EXISTS sync_member_links (
+        plan_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        PRIMARY KEY (plan_id, member_id),
+        UNIQUE (plan_id, account_id)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_member_links_account ON sync_member_links (account_id, plan_id)`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -383,6 +399,7 @@ export const BACKUP_TABLES: readonly string[] = LOCAL_TABLES;
  */
 export const SYNC_TABLES: readonly string[] = [
   'sync_binding',
+  'sync_member_links',
   'sync_replica',
   'sync_cursor',
   'sync_outbox',

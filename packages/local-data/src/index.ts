@@ -13,6 +13,7 @@ export {
   SYNC_TABLES,
 } from './localSchema.js';
 export { createSqliteWorkspaceStore, createSqliteBackupPort } from './workspaceStore.js';
+export { createSqliteOperatorBindingProvider } from './operatorBinding.js';
 export { createMemoryAttachmentFileStore } from './attachmentFiles.js';
 export {
   scanLegacyAttachmentHashes,

@@ -1,11 +1,18 @@
 import { AppError } from '../errors.js';
-import type { MemberRole, MemberView } from '../domain/types.js';
+import type { MemberRole, MemberView, Plan } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import {
   normalizeMemberContact,
   normalizeMemberDisplayName,
 } from './memberRules.js';
+import {
+  planOperatorCan,
+  resolvePlanOperator,
+  type OperatorBindingProvider,
+  type PlanOperatorAccess,
+  type PlanOperatorAction,
+} from './operatorContext.js';
 
 export interface AddMemberInput {
   displayName: string;
@@ -34,6 +41,7 @@ export function createMemberService(deps: {
   store: WorkspaceStore;
   clock: Clock;
   ids: IdGenerator;
+  operatorBinding?: OperatorBindingProvider;
 }): MemberService {
   const { store, clock, ids } = deps;
 
@@ -43,20 +51,61 @@ export function createMemberService(deps: {
     return member;
   }
 
+  async function requireMemberAccess(
+    planId: string,
+    action: PlanOperatorAction,
+  ): Promise<{ plan: Plan; members: MemberView[]; access: PlanOperatorAccess }> {
+    const plan = await store.plans.findById(planId);
+    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+    const members = await store.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    if (!access.canRead) {
+      throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
+        reason: 'plan_not_visible',
+        bindingState: access.bindingState,
+      });
+    }
+    if (!planOperatorCan(access, action)) {
+      throw new AppError('FORBIDDEN', '当前角色或只读状态不能执行该操作', {
+        reason: 'operator_action_denied',
+        action,
+        role: access.role,
+        bindingState: access.bindingState,
+        readOnly: access.readOnly,
+      });
+    }
+    return { plan, members, access };
+  }
+
   return {
     async list(planId: string): Promise<MemberView[]> {
+      const plan = await store.plans.findById(planId);
+      if (!plan) return [];
       const members = await store.members.listByPlan(planId);
+      const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+      if (!access.canRead) {
+        throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
+          reason: 'plan_not_visible',
+          bindingState: access.bindingState,
+        });
+      }
       return members.sort((a, b) => a.seq - b.seq);
     },
 
     async add(planId: string, input: AddMemberInput): Promise<MemberView> {
-      const plan = await store.plans.findById(planId);
-      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      const { plan, members, access } = await requireMemberAccess(planId, 'member:manage');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能添加成员');
+      const bound = access.bindingState === 'bound';
+      if (bound && ((input.contactType && input.contactType !== 'none') || (input.contactValue ?? '').trim() !== '')) {
+        throw new AppError('FORBIDDEN', '绑定空间新增匿名成员不能填写账号联系方式', {
+          reason: 'account_link_server_only',
+        });
+      }
       const displayName = normalizeMemberDisplayName(input.displayName);
       const role = input.role === 'admin' ? 'admin' : 'participant';
-      const contact = normalizeMemberContact(input.contactType ?? 'none', input.contactValue);
-      const members = await store.members.listByPlan(planId);
+      const contact = bound
+        ? normalizeMemberContact('none', undefined)
+        : normalizeMemberContact(input.contactType ?? 'none', input.contactValue);
       const activeNames = members.filter((member) => member.status === 'active').map((member) => member.displayName);
       if (activeNames.includes(displayName)) throw new AppError('CONFLICT', '已存在同名成员');
       const seq = members.reduce((max, member) => Math.max(max, member.seq), 0) + 1;
@@ -85,7 +134,21 @@ export function createMemberService(deps: {
     },
 
     async update(planId: string, memberId: string, patch: UpdateMemberInput): Promise<MemberView> {
+      const { members, access } = await requireMemberAccess(planId, 'member:manage');
       const member = await requireMember(planId, memberId);
+      if (access.bindingState === 'bound') {
+        if (member.userId) {
+          throw new AppError('FORBIDDEN', '绑定空间不能修改账号成员，账号成员由服务端维护', {
+            reason: 'account_member_server_only',
+            memberId: member.id,
+          });
+        }
+        if (patch.contactType !== undefined || patch.contactValue !== undefined) {
+          throw new AppError('FORBIDDEN', '绑定空间不能修改成员账号联系方式', {
+            reason: 'account_link_server_only',
+          });
+        }
+      }
       if (patch.role && patch.role !== member.role && member.role === 'owner') {
         throw new AppError('FORBIDDEN', '不能修改所有者角色，请先转让所有权');
       }
@@ -96,17 +159,19 @@ export function createMemberService(deps: {
         patch.displayName !== undefined
           ? normalizeMemberDisplayName(patch.displayName)
           : member.displayName;
-      const members = await store.members.listByPlan(planId);
       if (
         displayName !== member.displayName &&
         members.some((item) => item.id !== member.id && item.status === 'active' && item.displayName === displayName)
       ) {
         throw new AppError('CONFLICT', '已存在同名成员');
       }
-      const contact = normalizeMemberContact(
-        patch.contactType ?? member.contactType,
-        patch.contactValue !== undefined ? patch.contactValue : member.contactValue,
-      );
+      const contact: { contactType: MemberView['contactType']; contactValue?: string } =
+        access.bindingState === 'bound'
+          ? { contactType: 'none' }
+          : normalizeMemberContact(
+              patch.contactType ?? member.contactType,
+              patch.contactValue !== undefined ? patch.contactValue : member.contactValue,
+            );
       const updated: MemberView = {
         ...member,
         displayName,
@@ -121,7 +186,14 @@ export function createMemberService(deps: {
     },
 
     async remove(planId: string, memberId: string): Promise<void> {
+      const { access } = await requireMemberAccess(planId, 'member:manage');
       const member = await requireMember(planId, memberId);
+      if (access.bindingState === 'bound' && member.userId) {
+        throw new AppError('FORBIDDEN', '绑定空间不能移除账号成员，账号成员状态由服务端维护', {
+          reason: 'account_member_server_only',
+          memberId: member.id,
+        });
+      }
       if (member.role === 'owner') throw new AppError('FORBIDDEN', '不能移除计划所有者');
       const expenses = await store.expenses.listByPlan(planId, false);
       const referenced = expenses.some(
@@ -136,7 +208,7 @@ export function createMemberService(deps: {
     },
 
     async transferOwnership(planId: string, toMemberId: string): Promise<MemberView> {
-      const members = await store.members.listByPlan(planId);
+      const { members } = await requireMemberAccess(planId, 'plan:transfer');
       const currentOwner = members.find((member) => member.role === 'owner' && member.status === 'active');
       const target = members.find((member) => member.id === toMemberId);
       if (!currentOwner) throw new AppError('CONFLICT', '当前计划没有有效所有者');

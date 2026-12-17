@@ -12,6 +12,7 @@ import { createDraftService, type DraftService } from './draftService.js';
 import { createExpenseService, type ExpenseService } from './expenseService.js';
 import { createItineraryService, type ItineraryService } from './itineraryService.js';
 import { createMemberService, type MemberService } from './memberService.js';
+import type { OperatorBindingProvider } from './operatorContext.js';
 import { createPlanService, type PlanService } from './planService.js';
 import {
   createDataService,
@@ -54,6 +55,8 @@ export interface WorkspaceAppDeps {
   readonly workspaceName?: string;
   readonly ownerDisplayName?: string;
   readonly defaultAi?: { protocol: AiProtocol; baseUrl: string; model: string; apiKey?: string };
+  /** 空间操作者绑定提供器（本地 SQLite 读取 sync_binding / sync_member_links）；未注入 = 未绑定本地 owner。 */
+  readonly operatorBinding?: OperatorBindingProvider;
 }
 
 /**
@@ -62,14 +65,26 @@ export interface WorkspaceAppDeps {
  */
 export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
   const files = deps.files;
+  const operatorBinding = deps.operatorBinding;
   const plans = createPlanService({
     store: deps.store,
     clock: deps.clock,
     ids: deps.ids,
     ownerDisplayName: deps.ownerDisplayName ?? '我',
+    ...(operatorBinding ? { operatorBinding } : {}),
   });
-  const members = createMemberService({ store: deps.store, clock: deps.clock, ids: deps.ids });
-  const itinerary = createItineraryService({ store: deps.store, clock: deps.clock, ids: deps.ids });
+  const members = createMemberService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    ...(operatorBinding ? { operatorBinding } : {}),
+  });
+  const itinerary = createItineraryService({
+    store: deps.store,
+    clock: deps.clock,
+    ids: deps.ids,
+    ...(operatorBinding ? { operatorBinding } : {}),
+  });
   const expenses = createExpenseService({ store: deps.store, clock: deps.clock, ids: deps.ids });
   const drafts = createDraftService({ store: deps.store, itinerary });
   const templates = createTemplateService({

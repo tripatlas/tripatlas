@@ -357,6 +357,7 @@ describe('local unified data model migration (v2)', () => {
 
     const syncTables = [
       'sync_binding',
+      'sync_member_links',
       'sync_replica',
       'sync_cursor',
       'sync_outbox',

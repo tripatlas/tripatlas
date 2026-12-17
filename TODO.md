@@ -81,7 +81,7 @@
 - [x] 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`、`SYNC_TABLES`、`RESET_TABLES`；同步元数据不进入 `meta`；`clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清同步表。
 - [x] 备份导出剥离账号 ID：`plan_members.user_id` 导出为空，`plans.owner_user_id` 导出为本地占位或由 owner 成员重推；历史 v1 备份导入时再防御性剥离。业务表不存真实账号 ID，`created_by` 统一为计划内成员 ID。
 - [x] 关闭 Android 系统备份：`allowBackup="false"`，并配置 `dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；迁移前 `VACUUM INTO` 副本移入 `no_backup` 目录并纳入清理；`TriAtlasSecure` 凭证按实例与账号命名空间隔离，退出与解绑只清同步凭证，不误删 AI Key；清理动作同步落盘（见 `docs/android-local-data.md`）。
-- [ ] 引入操作者上下文：未绑定空间操作者为计划本地 owner 成员；`local-owner` 仅作 `user_id` 与 `owner_user_id` 占位；绑定后按计划映射账号到成员；`planService`、`itineraryService`、`memberService`、`buildSummary().my_role` 不再写死 owner。计划级可执行操作与只读状态由 core 根据同步状态和角色返回，UI 只消费结果，不复制资格矩阵；服务端仍是最终守卫。
+- [x] 引入操作者上下文：未绑定空间操作者为计划本地 owner 成员；`local-owner` 仅作 `user_id` 与 `owner_user_id` 占位；绑定后按计划映射账号到成员；`planService`、`itineraryService`、`memberService`、`buildSummary().my_role` 不再写死 owner。计划级可执行操作与只读状态由 core 根据同步状态和角色返回，UI 只消费结果，不复制资格矩阵；服务端仍是最终守卫（`core/services/operatorContext.ts`、`PlanSummary.access`、本地迁移 v4 `sync_member_links`/`read_only`、`createSqliteOperatorBindingProvider`、移动端注入；测试 `core/test/operatorContext.test.ts`、`local-data/test/operatorBinding.test.ts`）。
 - [ ] 命令与物化分离并统一事务：绑定空间写入走“命令校验 → 生成操作 → 共享合并引擎物化 → 写发件箱”，同一 SQLite 事务；业务写入、草稿采纳、模板实例化、导入等组合命令不得拆成多个独立事务。
 - [ ] 本地读模型采用“服务端已应用基线 + 待发操作覆盖层”：待发操作参与冲突推导；收到 ack 后移出发件箱并写回执；永久拒绝的操作进入隔离区，其依赖操作重定位或隔离，不阻塞整个发件箱；维护只读状态与同步状态由核心读模型暴露给 `SyncPort`，UI 不自行推导。
 - [ ] 绑定后可离线编辑范围：计划资料、字段组、回收站；匿名成员新增、显示名、顺序、非 owner 角色、软删除；新建、导入、采纳新版本并自然生效；账单新建、整修订、软删除与恢复；附件添加、墓碑、按需下载。服务端独占：账号绑定、owner 角色、账号成员状态、所有权转移、邀请、公开分享、永久彻底删除；显式切换生效版本与删除版本首版仅在线。

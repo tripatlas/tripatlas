@@ -45,6 +45,21 @@ export {
 } from './services/planSummary.js';
 export { normalizePlanForm, type PlanService } from './services/planService.js';
 export {
+  PLAN_OPERATOR_ACTIONS,
+  PLAN_OPERATOR_READ_ACTIONS,
+  loadWorkspaceOperatorBinding,
+  resolvePlanOperator,
+  resolvePlanOperatorForBinding,
+  planOperatorCan,
+  isPlanOperatorReadOnly,
+  type PlanOperatorAction,
+  type PlanOperatorAccess,
+  type PlanOperatorBindingState,
+  type PlanOperatorSource,
+  type WorkspaceOperatorBinding,
+  type OperatorBindingProvider,
+} from './services/operatorContext.js';
+export {
   isValidDateString,
   optionalTrimmed,
   planDaysFromDates,

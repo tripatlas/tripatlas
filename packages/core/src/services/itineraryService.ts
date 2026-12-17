@@ -12,6 +12,14 @@ import type {
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
+import type { Plan } from '../domain/types.js';
+import {
+  planOperatorCan,
+  resolvePlanOperator,
+  type OperatorBindingProvider,
+  type PlanOperatorAccess,
+  type PlanOperatorAction,
+} from './operatorContext.js';
 
 export interface ItineraryService {
   listVersions(planId: string): Promise<ItineraryVersionSummary[]>;
@@ -40,6 +48,7 @@ export function createItineraryService(deps: {
   store: WorkspaceStore;
   clock: Clock;
   ids: IdGenerator;
+  operatorBinding?: OperatorBindingProvider;
 }): ItineraryService {
   const { store, clock, ids } = deps;
 
@@ -47,6 +56,32 @@ export function createItineraryService(deps: {
     const detail = await store.itinerary.findById(planId, versionId);
     if (!detail) throw new AppError('NOT_FOUND', '行程版本不存在');
     return detail;
+  }
+
+  async function requireAccess(
+    planId: string,
+    action?: PlanOperatorAction,
+  ): Promise<{ plan: Plan; access: PlanOperatorAccess }> {
+    const plan = await store.plans.findById(planId);
+    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+    const members = await store.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    if (!access.canRead) {
+      throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
+        reason: 'plan_not_visible',
+        bindingState: access.bindingState,
+      });
+    }
+    if (action && !planOperatorCan(access, action)) {
+      throw new AppError('FORBIDDEN', '当前角色或只读状态不能执行该操作', {
+        reason: 'operator_action_denied',
+        action,
+        role: access.role,
+        bindingState: access.bindingState,
+        readOnly: access.readOnly,
+      });
+    }
+    return { plan, access };
   }
 
   async function createVersion(
@@ -66,8 +101,7 @@ export function createItineraryService(deps: {
       throw new AppError('VALIDATION', `行程数据包含无法识别的字段：${prepared.unknownFields.join('、')}`);
     }
     const activeStore = existing ?? store;
-    const plan = await activeStore.plans.findById(planId);
-    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+    const { plan, access } = await requireAccess(planId, 'itinerary:write');
     if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能保存行程，请先恢复');
     const trip = normalizeTrip(prepared.payload as unknown as TripData);
     const phases = prepared.phases;
@@ -106,7 +140,8 @@ export function createItineraryService(deps: {
       const toInsert: ItineraryVersionDetail = {
         ...detail,
         versionNo,
-        createdBy: ownerMember?.id ?? 'local-owner',
+        // 创建者统一为操作者对应的成员 ID；未绑定空间为本地 owner 成员。
+        createdBy: access.memberId ?? ownerMember?.id ?? 'local-owner',
       };
       await tx.itinerary.insert(toInsert);
       await tx.itinerary.setActiveVersion(planId, versionId);
@@ -122,6 +157,7 @@ export function createItineraryService(deps: {
 
   return {
     async listVersions(planId: string): Promise<ItineraryVersionSummary[]> {
+      await requireAccess(planId);
       const versions = await store.itinerary.listByPlan(planId);
       return versions
         .sort((a, b) => b.versionNo - a.versionNo)
@@ -129,8 +165,7 @@ export function createItineraryService(deps: {
     },
 
     async getBundle(planId: string): Promise<ItineraryBundle> {
-      const plan = await store.plans.findById(planId);
-      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+      await requireAccess(planId);
       const details = (await store.itinerary.listByPlan(planId)).sort((a, b) => b.versionNo - a.versionNo);
       const versions = details.map(toSummary);
       const activeDetail = details.find((detail) => detail.isActive) ?? null;
@@ -143,10 +178,12 @@ export function createItineraryService(deps: {
     },
 
     async getVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail> {
+      await requireAccess(planId);
       return requireDetail(planId, versionId);
     },
 
     async getActive(planId: string): Promise<ItineraryVersionDetail | null> {
+      await requireAccess(planId);
       return (await store.itinerary.findActive(planId)) ?? null;
     },
 
@@ -160,6 +197,7 @@ export function createItineraryService(deps: {
     },
 
     async restoreVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail> {
+      await requireAccess(planId, 'itinerary:write');
       const existing = await requireDetail(planId, versionId);
       return createVersion(planId, existing.data, {
         source: 'restore',
@@ -168,6 +206,7 @@ export function createItineraryService(deps: {
     },
 
     async deleteVersion(planId: string, versionId: string): Promise<void> {
+      await requireAccess(planId, 'itinerary:delete');
       const existing = await requireDetail(planId, versionId);
       if (existing.isActive) throw new AppError('CONFLICT', '当前生效版本不能删除，请先切换到其他版本');
       const all = await store.itinerary.listByPlan(planId);

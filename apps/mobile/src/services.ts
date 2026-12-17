@@ -12,6 +12,7 @@ import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
   createSqliteBackupPort,
+  createSqliteOperatorBindingProvider,
   createSqliteProbeStore,
   createSqliteWorkspaceStore,
   getUserVersion,
@@ -152,6 +153,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     files,
     workspaceName: '我的旅行空间',
     ownerDisplayName: '我',
+    operatorBinding: createSqliteOperatorBindingProvider(workspaceDriver),
     ...(defaultAi ? { defaultAi } : {}),
   });
   const workspaceInfo = await app.workspace.info();
