@@ -46,6 +46,7 @@ export const EXPECTED_SKELETON_MARKERS: readonly string[] = [
   'tab-trip',
   'tab-cost',
   'tab-stay',
+  'maptoggle',
   'panel-trip',
   'panel-cost',
   'panel-stay',

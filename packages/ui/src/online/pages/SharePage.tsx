@@ -99,6 +99,14 @@ export function SharePage(): JSX.Element {
   const trip = publicDtoToTrip(data);
   // 链接级地图开关；老链接 / 老服务端不带该字段时按「显示地图」处理。
   const showMap = data.public_meta.show_map !== false;
+  const meta = data.plan_public.meta;
+  const metaText = [
+    meta.origin ? `${meta.origin} 出发` : '',
+    `${meta.days} 天 ${meta.nights} 晚`,
+    meta.start_date ? `${meta.start_date}—${meta.end_date ?? ''}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     /* 顶栏与标题是定高块，行程容器吃掉剩余高度；提示条换行或多一行同行人也不会裁掉地图。 */
@@ -131,14 +139,10 @@ export function SharePage(): JSX.Element {
         ) : null}
       </div>
 
-      <div style={{ flex: 'none', padding: '14px 18px' }}>
+      <div className="ta-share-head" style={{ flex: 'none', padding: '14px 18px' }}>
         <h1 style={{ margin: 0, fontSize: 19 }}>{data.plan_public.title}</h1>
-        <div className="ta-muted ta-small" style={{ marginTop: 2 }}>
-          {data.plan_public.meta.origin} 出发 · {data.plan_public.meta.days} 天{' '}
-          {data.plan_public.meta.nights} 晚
-          {data.plan_public.meta.start_date
-            ? ` · ${data.plan_public.meta.start_date}—${data.plan_public.meta.end_date ?? ''}`
-            : ''}
+        <div className="ta-muted ta-small" style={{ marginTop: 2 }} data-testid="share-meta">
+          {metaText}
         </div>
         {data.public_meta.show_members && data.plan_public.members?.length ? (
           <div className="ta-small ta-muted" style={{ marginTop: 4 }}>

@@ -417,26 +417,34 @@ export function PlatformAiGeneratePanel({
 
             {missingDestination ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-missing-destination">
-                计划还没有目的地，请先到{' '}
-                <Link to={`/plans/${planId}/profile`}>计划资料</Link> 补充后再生成。
+                <span>
+                  计划还没有目的地，请先到 <Link to={`/plans/${planId}/profile`}>计划资料</Link> 补充后再生成。
+                </span>
               </div>
             ) : null}
             {partialDate ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-partial-date">
-                计划只填写了一个日期，请先到{' '}
-                <Link to={`/plans/${planId}/profile`}>计划资料</Link> 补齐出发和返回日期（或清空日期后在下面填写天数）。
+                <span>
+                  计划只填写了一个日期，请先到 <Link to={`/plans/${planId}/profile`}>计划资料</Link>{' '}
+                  补齐出发和返回日期（或清空日期后在下面填写天数）。
+                </span>
               </div>
             ) : null}
             {invalidFullDates ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-invalid-dates">
-                计划的出发 / 返回日期不合法，请先到{' '}
-                <Link to={`/plans/${planId}/profile`}>计划资料</Link> 调整日期。
+                <span>
+                  计划的出发 / 返回日期不合法，请先到 <Link to={`/plans/${planId}/profile`}>计划资料</Link>{' '}
+                  调整日期。
+                </span>
               </div>
             ) : null}
 
             {!options.personal_configured && !options.platform_available ? (
               <div className="ta-notice ta-notice--info" style={{ marginBottom: 12 }} data-testid="platform-ai-no-source">
-                还没有可用的 AI 服务。你可以先到 <Link to="/account">个人管理</Link> 配置自己的 API Key；平台 AI 若已开放会显示在这里。
+                <span>
+                  还没有可用的 AI 服务。你可以先到 <Link to="/account">个人管理</Link>{' '}
+                  配置自己的 API Key；平台 AI 若已开放会显示在这里。
+                </span>
               </div>
             ) : (
               <div style={{ marginBottom: 8 }}>

@@ -17,7 +17,8 @@ export type IconName =
   | 'map-pin'
   | 'check'
   | 'pencil'
-  | 'more';
+  | 'more'
+  | 'close';
 
 /** 各图标的路径定义。 */
 const PATHS: Record<IconName, string> = {
@@ -35,6 +36,7 @@ const PATHS: Record<IconName, string> = {
   check: 'M20 6L9 17l-5-5',
   pencil: 'M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3zM13.5 7.5l3 3',
   more: 'M12 5.5h.01M12 12h.01M12 18.5h.01',
+  close: 'M6 6l12 12M18 6L6 18',
 };
 
 /** 图标属性。 */

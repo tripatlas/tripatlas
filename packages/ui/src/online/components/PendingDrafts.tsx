@@ -42,10 +42,13 @@ export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): 
     );
   }
   const drafts = data ?? [];
-  if (drafts.length === 0) return null;
+  const firstDraft = drafts[0];
+  if (!firstDraft) return null;
   return (
+    <>
     <div
       data-testid="pending-drafts"
+      className="ta-only-desktop"
       style={{
         margin: '6px 10px',
         padding: '8px 10px',
@@ -88,5 +91,14 @@ export function PendingDrafts({ planId, refreshKey = '' }: PendingDraftsProps): 
         刷新
       </Button>
     </div>
+    {/* 窄屏压成一条短入口，点进去再逐份查看 / 刷新，不再用整条横栏占首屏。 */}
+    <Link
+      to={`/plans/${planId}/drafts/${firstDraft.id}`}
+      className="ta-pending-drafts__compact"
+      data-testid="pending-drafts-compact"
+    >
+      有 {drafts.length} 份草稿待审 ›
+    </Link>
+    </>
   );
 }

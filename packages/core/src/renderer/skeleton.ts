@@ -51,7 +51,8 @@ export type RenderLayout = 'standalone' | 'embedded';
  * - 配色一律走 CSS 变量（L3 令牌层），AI 改变量即可换肤；
  * - Tab 切换用 **radio + CSS** 实现（无 JS 也能切），保证 React 挂载场景可用；
  * - 折叠态用 `body.collapsed`（同时提供 `:has(#collapse-toggle:checked)` 无 JS 兜底）；
- * - ≤900px 单列：地图变成顶部卡片、筛选吸顶、页面单层滚动；
+ * - 费用 / 总览与提醒 Tab 不显示地图（左栏占满整行）；
+ * - ≤768px 单列：地图默认收起（点「地图」展开为顶部卡片）、头部不吸顶、筛选 chip 单行横滑；
  * - 费用面板用列表 / 条形汇总结构，不依赖表格，窄屏不横向溢出。
  *
  * 该 CSS 属于**受保护的 L2 层**：AI 不得修改（指纹会立刻发现）。
@@ -60,9 +61,15 @@ export function renderSkeletonCss(tabs: readonly TabKey[] = ALL_TABS): string {
   const tabRules = tabs
     .map((tab) => {
       const key = tab === 'trip' ? 'trip' : tab === 'cost' ? 'cost' : 'stay';
-      return (
+      const primary =
         `#tab-${key}:checked~.panel[data-panel="${key}"]{display:block}\n` +
-        `#tab-${key}:checked~.sidehead .tab[for="tab-${key}"]{color:var(--accent);background:var(--card);box-shadow:var(--shadow-sm)}`
+        `#tab-${key}:checked~.sidehead .tab[for="tab-${key}"]{color:var(--accent);background:var(--card);box-shadow:var(--shadow-sm)}`;
+      if (key === 'trip') return primary;
+      // 费用 / 总览与提醒不是地图视图：隐藏右侧地图，让左栏占满整行。
+      return (
+        primary +
+        `\n#app:has(#tab-${key}:checked) #map{display:none}\n` +
+        `#app:has(#tab-${key}:checked) #side{width:100%;border-right:0}`
       );
     })
     .join('\n');
@@ -101,6 +108,10 @@ h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em;line-heig
 .tab:hover{color:var(--ink)}
 .tab.on{color:var(--accent);background:var(--card);box-shadow:var(--shadow-sm)}
 .tabstate{position:absolute;width:0;height:0;opacity:0;pointer-events:none}
+/* 地图开关：只在窄屏行程 Tab 显示（宽屏地图常驻，无需开关） */
+.maptoggle{display:none;flex:none;align-items:center;border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:var(--card);color:var(--sub);font-size:12px;font-weight:600;line-height:1.5;white-space:nowrap;cursor:pointer;user-select:none}
+#app:has(#maptoggle:checked) .maptoggle{background:var(--accent);border-color:var(--accent);color:#fff}
+#tab-cost:checked~.sidehead .maptoggle,#tab-stay:checked~.sidehead .maptoggle{display:none}
 
 /* 筛选 chip */
 .frow{display:flex;align-items:flex-start;gap:8px;margin-bottom:6px}
@@ -340,13 +351,17 @@ details.more2[open]>summary::before{transform:rotate(90deg)}
 
 #app[data-layout="embedded"] .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 
-/* ══════════ 窄屏（≤900px）：单列 + 地图顶部卡片 + 单层滚动 ══════════ */
+/* ══════════ 窄屏（≤768px）：单列 + 单层滚动；头部不吸顶，地图默认收起可按需展开 ══════════ */
 @media (max-width:768px){
   #app,#app[data-layout="embedded"]{flex-direction:column;height:auto;min-height:0}
   #side,#app[data-layout="embedded"] #side{width:100%;height:auto;overflow:visible;border-right:0;border-bottom:0}
-  #map{order:-1;flex:none;width:auto;height:220px;margin:12px 12px 0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--card);box-shadow:var(--shadow-sm)}
+  #map{display:none;order:-1;flex:none;width:auto;height:220px;margin:12px 12px 0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--card);box-shadow:var(--shadow-sm)}
   #app[data-layout="embedded"] #map{height:200px;margin:0 0 12px}
-  .sidehead,#app[data-layout="embedded"] .sidehead{padding:12px 14px 10px}
+  ${tabs.includes('trip') ? '#app:has(#tab-trip:checked):has(#maptoggle:checked) #map{display:block}\n  ' : ''}.maptoggle{display:inline-flex}
+  .sidehead,#app[data-layout="embedded"] .sidehead{position:static;padding:10px 14px 8px}
+  .frow{align-items:center}
+  .chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
   #sidetoggle{display:none}
   body.collapsed #side,body:has(#collapse-toggle:checked) #side{width:100%}
   body.collapsed .sidehead>*:not(#sidetoggle){display:flex}
@@ -452,6 +467,8 @@ export function renderSkeleton(
   if (hasTrip) stateInputs.push(`<input class="tabstate" type="radio" name="trip-tab" id="tab-trip" checked>`);
   if (hasCost) stateInputs.push(`<input class="tabstate" type="radio" name="trip-tab" id="tab-cost">`);
   if (hasStay) stateInputs.push(`<input class="tabstate" type="radio" name="trip-tab" id="tab-stay">`);
+  // 窄屏地图开关（纯 CSS 状态）：不勾选时地图收起，勾选后在行程 Tab 顶部展开。
+  if (hasTrip) stateInputs.push(`<input class="tabstate" type="checkbox" id="maptoggle">`);
   stateInputs.push(`<input class="tabstate" type="checkbox" id="collapse-toggle">`);
 
   /**
@@ -523,7 +540,11 @@ export function renderSkeleton(
     `<button id="sidetoggle" type="button" data-sk="sidetoggle" title="收起侧边栏" aria-label="收起或展开侧边栏">▾ 收起</button>` +
     `<h1>${escapeHtml(data.title)}</h1>` +
     `<p class="tripsub">${escapeHtml(data.subtitle)}</p>` +
-    `<div class="tabsrow" data-sk="tabs"><div class="tabs" role="tablist">${tabLabels.join('')}</div></div>` +
+    `<div class="tabsrow" data-sk="tabs"><div class="tabs" role="tablist">${tabLabels.join('')}</div>` +
+    (hasTrip
+      ? `<label class="maptoggle" for="maptoggle" data-sk="maptoggle" title="显示或隐藏地图">地图</label>`
+      : '') +
+    `</div>` +
     (hasTrip ? tripFilters + tripActions : '') +
     (hasCost ? costFilters : '') +
     `</div>` +

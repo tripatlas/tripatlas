@@ -16,8 +16,11 @@ import Checkbox from '@mui/material/Checkbox';
 import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import IconButton from '@mui/material/IconButton';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import { Icon } from './Icon.js';
 
 import type { TripData } from '@tripatlas/core/types';
 
@@ -100,6 +103,7 @@ export function AiDrawer({
   permissions,
 }: AiDrawerProps): JSX.Element {
   const navigate = useNavigate();
+  const isMobile = useMediaQuery('(max-width:768px)');
   const [mode, setMode] = useState<'platform' | 'external'>('platform');
   const [scenario, setScenario] = useState<ScenarioId>('plan');
   const [includeBudget, setIncludeBudget] = useState(true);
@@ -345,16 +349,59 @@ export function AiDrawer({
   }, [options]);
 
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} data-testid="ai-drawer">
-      <Box sx={{ width: 400, maxWidth: '94vw', p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Box>
-          <Typography variant="h6" sx={{ fontSize: 17, fontWeight: 700 }}>
-            和 AI 改
-          </Typography>
-          <Typography sx={{ mt: 0.5, fontSize: 12.5, color: 'text.secondary' }}>
+    <Drawer
+      anchor="right"
+      open={open}
+      onClose={onClose}
+      data-testid="ai-drawer"
+      PaperProps={isMobile ? { sx: { width: '100vw' } } : undefined}
+    >
+      <Box
+        sx={{
+          width: { xs: '100%', sm: 400 },
+          maxWidth: { xs: '100vw', sm: '94vw' },
+          height: '100%',
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {isMobile ? (
+          <Box className="ta-ai-drawer__bar">
+            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700, m: 0 }}>
+              和 AI 改
+            </Typography>
+            <IconButton size="small" aria-label="关闭" onClick={onClose} data-testid="ai-drawer-close">
+              <Icon name="close" size={20} />
+            </IconButton>
+          </Box>
+        ) : null}
+        <Box
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            overscrollBehavior: 'contain',
+            p: 2,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 1.5,
+          }}
+        >
+        {!isMobile ? (
+          <Box>
+            <Typography variant="h6" sx={{ fontSize: 17, fontWeight: 700 }}>
+              和 AI 改
+            </Typography>
+            <Typography sx={{ mt: 0.5, fontSize: 12.5, color: 'text.secondary' }}>
+              可以直接让平台 AI 整份改写，也可以把材料交给外部 AI 处理。
+            </Typography>
+          </Box>
+        ) : (
+          <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
             可以直接让平台 AI 整份改写，也可以把材料交给外部 AI 处理。
           </Typography>
-        </Box>
+        )}
 
         <Box role="tablist" aria-label="AI 修改方式" sx={{ display: 'flex', gap: 1 }}>
           <Button
@@ -411,7 +458,7 @@ export function AiDrawer({
         {/* 想干什么（场景卡） */}
         <Box>
           <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>想干什么</Typography>
-          <Box className="ta-chipgrid">
+          <Box className="ta-chipgrid ta-ai-scenarios">
             {SCENARIO_ORDER.map((id) => (
               <Box
                 key={id}
@@ -748,6 +795,7 @@ export function AiDrawer({
             {toast}
           </Typography>
         ) : null}
+        </Box>
       </Box>
     </Drawer>
   );

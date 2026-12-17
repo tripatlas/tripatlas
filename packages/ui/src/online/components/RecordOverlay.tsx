@@ -754,18 +754,49 @@ export function RecordOverlay({
   };
 
   /* 当天视角的面板（挂在当天小计下方） */
-  // 桌面端面板在节点 / 当天卡片下方原地展开：打开时滚到可见位置，避免被视口截断。
+  const panelOpen = Boolean((panelHost && openNode) || (dayPanelHost && dayOpen !== null));
+  // 窄屏面板是 fixed 底部抽屉：不再滚页面（会被 fixed 面板挡住且打断浏览），并锁住底层滚动。
   useEffect(() => {
+    if (isNarrowViewport()) return;
     panelHost?.scrollIntoView?.({ block: 'nearest' });
   }, [panelHost]);
   useEffect(() => {
+    if (isNarrowViewport()) return;
     dayPanelHost?.scrollIntoView?.({ block: 'nearest' });
   }, [dayPanelHost]);
+  useEffect(() => {
+    if (!panelOpen || !isNarrowViewport() || !host) return undefined;
+    const body = document.body;
+    const root = document.documentElement;
+    const prevBody = body.style.overflow;
+    const prevRoot = root.style.overflow;
+    const prevHost = host.style.overflow;
+    body.style.overflow = 'hidden';
+    root.style.overflow = 'hidden';
+    host.style.overflow = 'hidden';
+    return () => {
+      body.style.overflow = prevBody;
+      root.style.overflow = prevRoot;
+      host.style.overflow = prevHost;
+    };
+  }, [panelOpen, host]);
 
   if (!host) return null;
 
   return (
     <>
+      {panelOpen && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              className="ta-rec__backdrop"
+              data-testid="record-backdrop"
+              data-ta-overlay="backdrop"
+              aria-hidden="true"
+              onClick={() => onOpenChange('')}
+            />,
+            document.body,
+          )
+        : null}
       {panelHost && openNode
         ? createPortal(panelBody(openNode, openNode.day_no), panelHost)
         : null}
@@ -773,6 +804,15 @@ export function RecordOverlay({
         ? createPortal(panelBody(null, dayOpen), dayPanelHost)
         : null}
     </>
+  );
+}
+
+/** 是否窄屏视口（≤768px，与样式断点一致）；无 matchMedia 的环境（测试）按桌面处理。 */
+function isNarrowViewport(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 768px)').matches
   );
 }
 

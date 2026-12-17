@@ -598,6 +598,26 @@ p {
   display: none;
 }
 
+/* ══════════ 响应式显隐辅助（同一元素在宽 / 窄屏展示不同形态） ══════════ */
+
+.ta-only-mobile {
+  display: none !important;
+}
+
+.ta-pending-drafts__compact {
+  display: none;
+  align-self: flex-start;
+  margin: 6px 12px 0;
+  padding: 5px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
 /* ══════════ 行程子 Tab 内联编辑入口（宿主注入吸顶头部槽位） ══════════ */
 .ta-editbar {
   display: flex;
@@ -644,6 +664,11 @@ p {
 }
 
 /* ══════════ 「记一笔」叠加层（宿主注入，不进入导出产物） ══════════ */
+/* 窄屏底部抽屉的遮罩；宽屏面板在文档流里原地展开，不需要遮罩。 */
+.ta-rec__backdrop {
+  display: none;
+}
+
 /* 节点行右侧固定槽位：按钮绝对定位在节点右上角，正文宽度记账前后不变 */
 .trip-render-host .noderow.ta-rec__row--actions {
   padding-right: 32px;
@@ -1415,11 +1440,47 @@ article.daycard > .ta-rec__panel {
   }
 
   .trip-render-host .noderow.ta-rec__row--actions {
-    padding-right: 36px;
+    padding-right: 0;
   }
 
+  /* 窄屏不再每个节点顶一个圆形「＋」：节点级入口退成行内小字按钮，随正文换行。 */
   .ta-rec__act.ta-rec__node-act {
-    top: 6px;
+    position: static;
+    margin: 2px 0 0 4px;
+    width: auto;
+    height: auto;
+    min-width: 0;
+    min-height: 26px;
+    padding: 2px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--sub);
+    background: transparent;
+    border-color: var(--line);
+  }
+
+  .ta-rec__act.ta-rec__node-act::before {
+    content: none;
+  }
+
+  .ta-rec__act.ta-rec__node-act.on {
+    color: var(--accent);
+    border-color: var(--accent-line);
+    background: var(--soft);
+  }
+
+  .ta-rec__backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+    background: rgba(15, 23, 42, 0.35);
+  }
+
+  .ta-rec__close {
+    min-height: 34px;
+    padding: 5px 12px;
   }
 
   .ta-rec__spend,
@@ -1510,6 +1571,18 @@ article.daycard > .ta-rec__panel {
     font-size: 17px;
   }
 
+  .ta-detailhead__meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .ta-detailhead__row {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
   .ta-user span.ta-user__name {
     display: none;
   }
@@ -1525,10 +1598,24 @@ article.daycard > .ta-rec__panel {
     width: auto;
     max-height: min(70vh, 560px);
     overflow-y: auto;
+    overscroll-behavior: contain;
     border-radius: 14px 14px 0 0;
-    padding: 12px 14px;
+    padding: 12px 14px calc(14px + env(safe-area-inset-bottom));
     background: var(--card);
     box-shadow: var(--shadow-lg);
+  }
+
+  .ta-only-mobile {
+    display: inline-flex !important;
+  }
+
+  .ta-only-desktop {
+    display: none !important;
+  }
+
+  .ta-pending-drafts__compact {
+    display: inline-flex;
+    align-items: center;
   }
 }
 
@@ -1554,6 +1641,14 @@ article.daycard > .ta-rec__panel {
 
   .ta-tablewrap > table {
     min-width: 520px;
+  }
+
+  .ta-rec__extra {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .ta-rec__note {
+    grid-column: 1 / -1;
   }
 }
 
@@ -2022,6 +2117,272 @@ article.daycard > .ta-rec__panel {
 
   .ta-review-actions__buttons {
     justify-content: flex-end;
+  }
+}
+
+/* ══════════ 记账页：桌面表格 / 手机卡片，汇总卡片手机端前置 ══════════ */
+
+.ta-expense-page {
+  padding: 16px;
+  overflow: auto;
+}
+
+.ta-expense-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ta-expense-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+
+.ta-expense-card__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ta-expense-card__cat {
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ta-expense-card__amount {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ta-expense-card__meta {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.ta-expense-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.ta-expense-splitrow__name {
+  flex: none;
+  width: 90px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+  .ta-expense-page {
+    padding: 12px 14px 16px;
+  }
+
+  /* 手机端把汇总卡提到最前：总支出 → 结算清单 → 账单列表 → 按阶段汇总 */
+  .ta-expense-page__main,
+  .ta-expense-page__side {
+    display: contents !important;
+  }
+
+  .ta-expense-page__summary {
+    order: 10;
+  }
+
+  .ta-expense-page__settle {
+    order: 20;
+    margin-bottom: 0 !important;
+  }
+
+  .ta-expense-page__tabsrow {
+    order: 30;
+  }
+
+  .ta-expense-page__filters {
+    order: 40;
+    margin: 0 !important;
+  }
+
+  .ta-expense-page__list {
+    order: 50;
+  }
+
+  .ta-expense-page__phases {
+    order: 60;
+  }
+
+  .ta-expense-splitrow {
+    flex-wrap: wrap;
+  }
+
+  .ta-expense-splitrow__name {
+    flex: 1 1 90px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .ta-expense-dialog .ta-expense-form {
+    min-height: 100%;
+  }
+
+  .ta-expense-dialog .MuiDialogTitle-root {
+    padding-bottom: 4px;
+  }
+
+  .ta-expense-form__actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 16px -16px 0 !important;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: var(--card);
+    border-top: 1px solid var(--line);
+  }
+
+  .ta-expense-form__actions .MuiButton-root {
+    flex: 1;
+    min-height: 40px;
+  }
+
+  .ta-review-actions {
+    max-height: 55vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .ta-review-actions__buttons {
+    width: 100%;
+  }
+}
+
+/* ══════════ 团队页：成员行与分享链接行 ══════════ */
+
+.ta-team-page {
+  padding: 16px;
+}
+
+.ta-memberrow__who {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ta-memberrow__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ta-memberrow__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ta-sharelinkrow__status {
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.ta-sharelinkrow__url {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-sharelinkrow__note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ta-sharelinkrow__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+@media (max-width: 768px) {
+  .ta-team-page {
+    padding: 12px 14px 16px;
+  }
+
+  .ta-memberrow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .ta-memberrow__actions {
+    justify-content: flex-end;
+  }
+
+  .ta-sharelinkrow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .ta-sharelinkrow__url {
+    flex: none;
+    width: 100%;
+  }
+
+  .ta-sharelinkrow__actions {
+    justify-content: flex-end;
+  }
+
+  .MuiDialogActions-root {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom)) !important;
+  }
+}
+
+/* ══════════ 和 AI 改抽屉（手机端全宽 + 固定标题栏）、计划列表页头、分享页页头 ══════════ */
+
+.ta-ai-drawer__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(10px + env(safe-area-inset-top)) 8px 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+
+@media (max-width: 768px) {
+  .ta-planlist__actions {
+    flex-wrap: nowrap;
+  }
+
+  .ta-share-head {
+    padding: 10px 14px !important;
+  }
+}
+
+@media (max-width: 420px) {
+  .ta-ai-scenarios {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
 

@@ -298,8 +298,8 @@ describe('participant 永远无法编辑/删除自己付款的账单', () => {
  * · 计划详情页「底图」写死高德（死三元）
  * ══════════════════════════════════════════════════════════════ */
 
-describe('地图展示文案只有「地图 / 示意图」两档', () => {
- it('切换到已配置的自定义地图适配器后，详情页 meta 显示「地图」（不暴露供应商名）', async () => {
+describe('详情页 meta 不拼接地图文案、不暴露地图供应商名', () => {
+ it('切换到已配置的自定义地图适配器后，meta 不带「地图 / 示意图」后缀，页面也不出现供应商名', async () => {
  registerMapAdapter({
  id: 'qa-vendor',
  displayName: '自定义地图厂商',
@@ -310,7 +310,9 @@ describe('地图展示文案只有「地图 / 示意图」两档', () => {
 
  const container = await renderPlanDetail('owner@trip.local', 'itinerary');
  const text = container.textContent ?? '';
- expect(text).toContain('· 地图');
+ const meta = container.querySelector('[data-testid="detail-meta"]')?.textContent ?? '';
+  expect(meta).not.toContain('地图');
+  expect(meta).not.toContain('示意图');
  expect(text).not.toContain('自定义地图厂商');
  cleanup();
  setMapAdapter('tencent');

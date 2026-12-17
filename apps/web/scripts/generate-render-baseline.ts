@@ -23,9 +23,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Dexie 需要 IndexedDB；本地模块在导入时会构造数据库实例。
-import 'fake-indexeddb/auto';
-
 import { renderTripHtml } from '@tripatlas/core/renderer';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 

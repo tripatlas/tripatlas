@@ -37,6 +37,24 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   restore: '回退',
 };
 
+/**
+ * 版本下拉 / 菜单里的单行文案（「v2 · 回退自 v1 · 当前」）。
+ *
+ * @param version 版本摘要
+ * @param isActive 是否为当前生效版本
+ */
+export function versionOptionLabel(
+  version: Pick<ItineraryVersionSummary, 'version_no' | 'source' | 'note'>,
+  isActive: boolean,
+): string {
+  // 备注优先（「回退自 v3」比「回退」信息量大），但只接受**短备注**：
+  // 导入会把预检结论整段写进 note，直接铺进菜单会撑爆一行。
+  const label = SOURCE_LABELS[version.source] ?? version.source;
+  const note = version.note?.trim() ?? '';
+  const detail = note.length > 0 && note.length <= 16 ? note : label;
+  return `v${version.version_no} · ${detail}${isActive ? ' · 当前' : ''}`;
+}
+
 /** 版本切换器。 */
 export function VersionSwitcher({
   versions,
@@ -71,19 +89,11 @@ export function VersionSwitcher({
             fontFamily: 'inherit',
           }}
         >
-          {versions.map((version) => {
-            const isActive = version.id === activeVersionId;
-            // 备注优先（「回退自 v3」比「回退」信息量大），但只接受**短备注**：
-            // 导入会把预检结论整段写进 note，直接铺进下拉会撑爆一行。
-            const label = SOURCE_LABELS[version.source] ?? version.source;
-            const note = version.note?.trim() ?? '';
-            const detail = note.length > 0 && note.length <= 16 ? note : label;
-            return (
-              <option key={version.id} value={version.id} data-source={version.source}>
-                {`v${version.version_no} · ${detail}${isActive ? ' · 当前' : ''}`}
-              </option>
-            );
-          })}
+          {versions.map((version) => (
+            <option key={version.id} value={version.id} data-source={version.source}>
+              {versionOptionLabel(version, version.id === activeVersionId)}
+            </option>
+          ))}
         </select>
       </label>
       {viewingHistory && onRestore ? (

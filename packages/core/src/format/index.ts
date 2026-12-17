@@ -142,6 +142,27 @@ export function formatRelative(value: string, now: number = Date.now()): string 
   return formatDateTime(value);
 }
 
+/**
+ * 距离某个未来时间还剩多久（`N 天` / `N 小时` / `N 分钟` / `不到 1 分钟`；已过期返回 `已过期`）。
+ *
+ * 与 {@link formatRelative} 方向相反：那个算「过去了多久」，这个算「还剩多久」，
+ * 过期时间、有效期这类未来时间戳用它，避免把未来的时间说成「刚刚」。
+ *
+ * @param value ISO 时间戳
+ * @param now 参照时间（默认当前，便于测试注入）
+ */
+export function formatRemaining(value: string, now: number = Date.now()): string {
+  const time = new Date(value).getTime();
+  if (Number.isNaN(time)) return value;
+  const diff = time - now;
+  if (diff <= 0) return '已过期';
+  const minute = 60_000;
+  if (diff < minute) return '不到 1 分钟';
+  if (diff < 60 * minute) return `${Math.floor(diff / minute)} 分钟`;
+  if (diff < 24 * 60 * minute) return `${Math.floor(diff / (60 * minute))} 小时`;
+  return `${Math.floor(diff / (24 * 60 * minute))} 天`;
+}
+
 /** 百分比展示（0.931 → 93.1%）。 */
 export function percentText(ratio: number): string {
   if (!Number.isFinite(ratio)) return '—';

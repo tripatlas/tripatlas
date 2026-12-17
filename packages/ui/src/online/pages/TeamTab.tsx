@@ -23,11 +23,12 @@ import Switch from '@mui/material/Switch';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useOnlineServices } from '../services.js';
 import { copyText } from '../lib/clipboard.js';
 import { MEMBER_ROLE_DESCRIPTIONS, MEMBER_ROLE_LABELS } from '../lib/capabilities.js';
-import { formatRelative } from '../lib/date.js';
+import { formatRemaining } from '../lib/date.js';
 import { money } from '../lib/format.js';
 import type { InvitationResult } from '../types/drafts.js';
 import type { Permissions } from '../hooks/usePermissions.js';
@@ -54,6 +55,8 @@ export interface TeamTabProps {
 /** 团队 Tab。 */
 export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
   const services = useOnlineServices();
+  /** 手机端「创建分享链接」选项多，用全屏弹窗避免键盘遮挡。 */
+  const isMobile = useMediaQuery('(max-width:768px)');
   const { data: members, reload, error: membersError } = useAsyncData<Member[]>(
     () => services.members.listMembers(planId),
     [planId, services],
@@ -251,7 +254,7 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
   };
 
   return (
-    <div style={{ padding: 16, maxWidth: 900, display: 'grid', gap: 16 }}>
+    <div className="ta-team-page" style={{ maxWidth: 900, display: 'grid', gap: 16 }}>
       {notice ? (
         <div className="ta-notice ta-notice--info" data-testid="team-notice">
           {notice}
@@ -278,7 +281,7 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
         </div>
       ) : null}
       <Paper variant="outlined" sx={{ p: 2 }}>
-        <div className="ta-row" style={{ marginBottom: 10 }}>
+        <div className="ta-row" style={{ marginBottom: 10, flexWrap: 'wrap', rowGap: 8 }}>
           <b style={{ fontSize: 14 }}>团队与权限</b>
           <Chip size="small" label={`成员 (${rows.filter((m) => m.status === 'active').length})`} />
           <div style={{ flex: 1 }} />
@@ -321,56 +324,63 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
         </div>
 
         <div style={{ display: 'grid', gap: 8 }}>
-          {rows.map((member) => (
-            <div
-              key={member.id}
-              className="ta-memberrow"
-              data-testid={`member-row-${member.id}`}
-            >
-              <span>👤 {member.display_name}</span>
-              {member.id === permissions.myMemberId ? <span className="ta-muted ta-small">（我）</span> : null}
-              <Chip size="small" label={MEMBER_ROLE_LABELS[member.role]} variant="outlined" />
-              {member.status !== 'active' ? (
-                <Chip size="small" label="已退出" color="default" />
-              ) : null}
-              <div style={{ flex: 1 }} />
-              {/* 拥有者不能被「改角色」（那是转移所有权）；自己也不能改自己的角色 */}
-              {permissions.can('member:manage') &&
+          {rows.map((member) => {
+            /* 拥有者不能被「改角色」（那是转移所有权）；自己也不能改自己的角色 */
+            const canManageMember =
+              permissions.can('member:manage') &&
               member.id !== permissions.myMemberId &&
-              member.role !== 'owner' ? (
-                <>
-                  <TextField
-                    select
-                    size="small"
-                    label="改角色"
-                    value={member.role}
-                    onChange={(event) =>
-                      void handleRoleChange(member.id, event.target.value as MemberRole)
-                    }
-                    sx={{ width: { xs: 92, sm: 110 }, flex: 'none' }}
-                    SelectProps={{
-                      inputProps: { 'data-testid': `member-role-${member.id}` },
-                    }}
-                  >
-                    {/* ★ 绝不提供「拥有者」——那是「转移所有权」能力，不是「改角色」 */}
-                    {ASSIGNABLE_ROLES.map((role) => (
-                      <MenuItem key={role} value={role}>
-                        {MEMBER_ROLE_LABELS[role]}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <Button
-                    size="small"
-                    color="error"
-                    onClick={() => void openRemove(member)}
-                    data-testid={`member-remove-${member.id}`}
-                  >
-                    移除
-                  </Button>
-                </>
-              ) : null}
-            </div>
-          ))}
+              member.role !== 'owner';
+            return (
+              <div
+                key={member.id}
+                className="ta-memberrow"
+                data-testid={`member-row-${member.id}`}
+              >
+                <div className="ta-memberrow__who">
+                  <span className="ta-memberrow__name">👤 {member.display_name}</span>
+                  {member.id === permissions.myMemberId ? (
+                    <span className="ta-muted ta-small">（我）</span>
+                  ) : null}
+                  <Chip size="small" label={MEMBER_ROLE_LABELS[member.role]} variant="outlined" />
+                  {member.status !== 'active' ? (
+                    <Chip size="small" label="已退出" color="default" />
+                  ) : null}
+                </div>
+                {canManageMember ? (
+                  <div className="ta-memberrow__actions">
+                    <TextField
+                      select
+                      size="small"
+                      label="改角色"
+                      value={member.role}
+                      onChange={(event) =>
+                        void handleRoleChange(member.id, event.target.value as MemberRole)
+                      }
+                      sx={{ width: { xs: 96, sm: 110 }, flex: 'none' }}
+                      SelectProps={{
+                        inputProps: { 'data-testid': `member-role-${member.id}` },
+                      }}
+                    >
+                      {/* ★ 绝不提供「拥有者」——那是「转移所有权」能力，不是「改角色」 */}
+                      {ASSIGNABLE_ROLES.map((role) => (
+                        <MenuItem key={role} value={role}>
+                          {MEMBER_ROLE_LABELS[role]}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                    <Button
+                      size="small"
+                      color="error"
+                      onClick={() => void openRemove(member)}
+                      data-testid={`member-remove-${member.id}`}
+                    >
+                      移除
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
 
         <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }}>
@@ -388,31 +398,33 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
             <div className="ta-small ta-muted">还没有分享链接。</div>
           ) : null}
           {newLinkUrl ? (
-            <div className="ta-notice ta-notice--info" data-testid="new-share-link">
-              新链接已生成（下方随时可以再次复制）：
-              <code style={{ marginLeft: 6 }}>{newLinkUrl}</code>
-              <Button
-                size="small"
-                onClick={() => void handleCopy(newLinkUrl)}
-                sx={{ marginLeft: '8px' }}
-              >
-                复制
-              </Button>
+            <div
+              className="ta-notice ta-notice--info"
+              data-testid="new-share-link"
+              style={{ display: 'block' }}
+            >
+              <div>新链接已生成（下方随时可以再次复制）：</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                <code style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>{newLinkUrl}</code>
+                <Button size="small" onClick={() => void handleCopy(newLinkUrl)} sx={{ flex: 'none' }}>
+                  复制
+                </Button>
+              </div>
             </div>
           ) : null}
           {shareLinks.map((link) => {
             const url = link.token ? `${window.location.origin}/s/${link.token}` : '';
+            const remaining = link.expires_at ? formatRemaining(link.expires_at) : '';
+            const expiryText =
+              remaining === '' ? '永久' : remaining === '已过期' ? '已过期' : `剩余 ${remaining}`;
             return (
               <div
                 key={link.id}
                 className="ta-sharelinkrow"
                 data-testid={`share-link-${link.id}`}
               >
-                <span>
-                  生效中 ·{' '}
-                  {link.expires_at
-                    ? `剩余 ${formatRelative(link.expires_at)}`
-                    : '永久'}
+                <span className="ta-sharelinkrow__status">
+                  生效中 · {expiryText}
                   {link.include_budget ? ' · 含预算估算' : ''}
                   {link.show_members ? ' · 含成员名单' : ''}
                   {link.mode === 'frozen' ? ' · 冻结版本' : ' · 跟随最新'}
@@ -420,28 +432,43 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
                 </span>
                 {url ? (
                   <>
-                    <code style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    <code className="ta-sharelinkrow__url" title={url}>
                       {url}
                     </code>
-                    <Button size="small" onClick={() => void handleCopy(url)}>
-                      复制
-                    </Button>
+                    <div className="ta-sharelinkrow__actions">
+                      <Button size="small" onClick={() => void handleCopy(url)}>
+                        复制
+                      </Button>
+                      {permissions.can('share:manage') ? (
+                        <Button
+                          size="small"
+                          color="error"
+                          onClick={() => void handleRevoke(link.id)}
+                        >
+                          撤销
+                        </Button>
+                      ) : null}
+                      {copied === url ? <span className="ta-small">已复制 ✓</span> : null}
+                    </div>
                   </>
                 ) : (
-                  <span className="ta-small ta-muted" style={{ flex: 1, minWidth: 0 }}>
-                    令牌未存密文，无法恢复；撤销后重新创建即可获得可复制链接。
-                  </span>
+                  <>
+                    <span className="ta-small ta-muted ta-sharelinkrow__url ta-sharelinkrow__note">
+                      令牌未存密文，无法恢复；撤销后重新创建即可获得可复制链接。
+                    </span>
+                    {permissions.can('share:manage') ? (
+                      <div className="ta-sharelinkrow__actions">
+                        <Button
+                          size="small"
+                          color="error"
+                          onClick={() => void handleRevoke(link.id)}
+                        >
+                          撤销
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
                 )}
-                {permissions.can('share:manage') ? (
-                  <Button
-                    size="small"
-                    color="error"
-                    onClick={() => void handleRevoke(link.id)}
-                  >
-                    撤销
-                  </Button>
-                ) : null}
-                {url && copied === url ? <span className="ta-small">已复制 ✓</span> : null}
               </div>
             );
           })}
@@ -624,7 +651,13 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
       </Dialog>
 
       {/* 创建分享链接 */}
-      <Dialog open={shareOpen} onClose={() => setShareOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        fullScreen={isMobile}
+      >
         <DialogTitle>创建分享链接</DialogTitle>
         <DialogContent>
           <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>

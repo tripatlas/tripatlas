@@ -7,31 +7,34 @@
  * 【导航层级（三层，三种形态，永不同形相撞）】
  * L0 全局导航 → 顶栏（桌面）/ 底部 Tab Bar（移动）
  * L1 计划分区 → 本页**下划线页签**（行程 / 记账 / 团队）
- * L2 行程视图 → 渲染器自带的**分段控件**（行程 / 费用 / 总览与提醒）
+ * L2 行程视图 → 渲染器自带的**分段控件**（每日行程 / 预算 / 总览与提醒）
  * L3 筛选 → 渲染器自带的**胶囊 chip**（日期）
  *
  * 【为什么版本切换与导入/导出在页头】
  * 日期选择器只由渲染器自带 chip 提供；版本切换与导入/导出放在页头，
  * 行程外壳状态（`useTripShell`）也提升到页头，避免多套同状态 UI。
+ * 窄屏（≤768px）页头只留标题与「更多」菜单，其余入口收进菜单，避免按钮换行挤占首屏。
  */
 
 import { useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
+import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
+import Snackbar from '@mui/material/Snackbar';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useOnlineServices } from '../services.js';
 import { copyText } from '../lib/clipboard.js';
-import { isMapConfigured } from '../lib/mapAdapter.js';
 import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
-import { VersionSwitcher } from '../components/VersionSwitcher.js';
+import { VersionSwitcher, versionOptionLabel } from '../components/VersionSwitcher.js';
 import { ItineraryTab } from './ItineraryTab.js';
 import { ExpenseTab } from './ExpenseTab.js';
 import { TeamTab } from './TeamTab.js';
@@ -63,6 +66,8 @@ export function PlanDetailPage(): JSX.Element {
   const version = shell.state.version;
   const activeVersion = shell.state.activeVersion;
   const [restoreError, setRestoreError] = useState('');
+  /** 窄屏：页头只留标题 +「更多」，其余入口进菜单（桌面端保持平铺按钮）。 */
+  const isMobile = useMediaQuery('(max-width:768px)');
 
   const tab: DetailTab = useMemo(() => {
     if (location.pathname.endsWith('/expenses')) return 'expenses';
@@ -70,6 +75,19 @@ export function PlanDetailPage(): JSX.Element {
     // `/versions/:versionId` 也是行程视图（看历史版本），默认落点就是行程。
     return 'itinerary';
   }, [location.pathname]);
+
+  /**
+   * 副标题：窄屏只留天数与日期（去掉出发地与地图标识这类占宽度的说明），
+   * 桌面端保留「出发地出发 · 天数 · 日期」。
+   */
+  const metaText = useMemo(() => {
+    const parts: string[] = [];
+    if (!isMobile && plan?.origin) parts.push(`${plan.origin} 出发`);
+    if (version) parts.push(`${version.data.meta.days} 天 ${version.data.meta.nights} 晚`);
+    if (plan?.date_from) parts.push(`${plan.date_from}—${plan.date_to ?? ''}`);
+    else parts.push('出发日期待定');
+    return parts.join(' · ');
+  }, [isMobile, plan, version]);
 
   if (!planId) return <div>缺少计划 id</div>;
 
@@ -167,117 +185,209 @@ export function PlanDetailPage(): JSX.Element {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <div className="ta-detailhead">
         <div className="ta-detailhead__row">
-          <div style={{ minWidth: 0 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
             <div className="ta-detailhead__title">{plan.title}</div>
-            <div className="ta-detailhead__meta">
-              {plan.origin} 出发
-              {version ? ` · ${version.data.meta.days} 天 ${version.data.meta.nights} 晚` : ''}
-              {plan.date_from ? ` · ${plan.date_from}—${plan.date_to ?? ''}` : ' · 出发日期待定'}
-              {/* 用户可见文案只有两档：「地图」/「示意图」（不解释凭证与供应商）。 */}
-              {' · '}
-              {isMapConfigured() ? '地图' : '示意图'}
+            <div className="ta-detailhead__meta" data-testid="detail-meta">
+              {metaText}
             </div>
           </div>
-          <div style={{ flex: 1 }} />
-          {tab === 'itinerary' && shell.state.versions.length > 0 ? (
-            <VersionSwitcher
-              versions={shell.state.versions}
-              currentVersionId={shell.state.versionId}
-              activeVersionId={activeVersion?.id ?? null}
-              onChange={shell.selectVersion}
-              restoring={shell.state.restoring}
-              {...(permissions.can('itinerary:write') ? { onRestore: () => void handleRestore() } : {})}
-            />
-          ) : null}
-          {tab === 'itinerary' && permissions.can('itinerary:write') ? (
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<Icon name="upload" size={16} />}
-              component={Link}
-              to={`/plans/${planId}/import`}
-              data-testid="import-button"
-            >
-              导入
-            </Button>
-          ) : null}
-          {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => setAiOpen(true)}
-              data-testid="ai-drawer-open"
-            >
-              和 AI 改
-            </Button>
-          ) : null}
-          {/*
-            「分享」菜单里**只有**「复制分享链接」一项。
-            按钮对所有可导出成员可见；创建与撤销分享链接由 share:manage 能力决定，
-            无权限时菜单项置灰并给出说明，服务端同样强制校验。
-          */}
-          {permissions.can('itinerary:export') && version ? (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={(event) => setShareMenuAnchor(event.currentTarget)}
-              data-testid="export-button"
-            >
-              分享
-            </Button>
-          ) : null}
-          <Menu
-            anchorEl={shareMenuAnchor}
-            open={shareMenuAnchor !== null}
-            onClose={() => setShareMenuAnchor(null)}
-            data-testid="share-menu"
-          >
-            <MenuItem
-              onClick={() => void handleCopyShareLink()}
-              disabled={!permissions.can('share:manage')}
-              data-testid="copy-share-link"
-            >
-              复制分享链接
-            </MenuItem>
-            {!permissions.can('share:manage') ? (
-              <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
-                仅拥有者 / 管理可创建分享链接
-              </MenuItem>
-            ) : null}
-          </Menu>
-          {shareNotice ? (
-            <span className="ta-small ta-muted" data-testid="share-copy-notice">
-              {shareNotice}
-            </span>
-          ) : null}
-          <IconButton
-            size="small"
-            aria-label="更多"
-            onClick={(event) => setMenuAnchor(event.currentTarget)}
-            data-testid="detail-more"
-          >
-            <Icon name="more" size={18} />
-          </IconButton>
-          <Menu
-            anchorEl={menuAnchor}
-            open={menuAnchor !== null}
-            onClose={() => setMenuAnchor(null)}
-          >
-            {permissions.can('itinerary:write') ? (
-              <MenuItem
-                component={Link}
-                to={`/plans/${planId}/import`}
-                onClick={() => setMenuAnchor(null)}
+          {isMobile ? (
+            <>
+              <IconButton
+                size="small"
+                aria-label="更多"
+                onClick={(event) => setMenuAnchor(event.currentTarget)}
+                data-testid="detail-more"
               >
-                导入行程
-              </MenuItem>
-            ) : null}
-            {permissions.can('plan:delete') ? (
-              <MenuItem onClick={() => void handleDelete()} data-testid="delete-plan">
-                删除计划
-              </MenuItem>
-            ) : null}
-          </Menu>
+                <Icon name="more" size={18} />
+              </IconButton>
+              {/*
+                窄屏「更多」菜单：版本切换、导入、AI 改写、复制分享链接、删除计划
+                全部收进来，页头只保留标题与这一个入口，不再换行占首屏。
+              */}
+              <Menu
+                anchorEl={menuAnchor}
+                open={menuAnchor !== null}
+                onClose={() => setMenuAnchor(null)}
+                data-testid="detail-more-menu"
+                PaperProps={{ sx: { minWidth: 220, maxWidth: 'calc(100vw - 24px)' } }}
+              >
+                {tab === 'itinerary' && shell.state.versions.length > 0 ? (
+                  <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important', py: 0.25 }}>
+                    切换版本
+                  </MenuItem>
+                ) : null}
+                {tab === 'itinerary'
+                  ? shell.state.versions.map((item) => (
+                      <MenuItem
+                        key={item.id}
+                        selected={item.id === shell.state.versionId}
+                        onClick={() => {
+                          shell.selectVersion(item.id);
+                          setMenuAnchor(null);
+                        }}
+                        data-testid={`version-option-${item.id}`}
+                        sx={{ fontSize: 13 }}
+                      >
+                        {versionOptionLabel(item, item.id === activeVersion?.id)}
+                      </MenuItem>
+                    ))
+                  : null}
+                {tab === 'itinerary' &&
+                shell.state.isViewingHistory &&
+                permissions.can('itinerary:write') ? (
+                  <MenuItem
+                    onClick={() => {
+                      setMenuAnchor(null);
+                      void handleRestore();
+                    }}
+                    disabled={shell.state.restoring}
+                    data-testid="menu-version-restore"
+                    sx={{ fontSize: 13 }}
+                  >
+                    {shell.state.restoring ? '处理中…' : '设为当前'}
+                  </MenuItem>
+                ) : null}
+                {tab === 'itinerary' && permissions.can('itinerary:write') ? (
+                  <MenuItem
+                    component={Link}
+                    to={`/plans/${planId}/import`}
+                    onClick={() => setMenuAnchor(null)}
+                  >
+                    导入行程
+                  </MenuItem>
+                ) : null}
+                {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
+                  <MenuItem
+                    onClick={() => {
+                      setMenuAnchor(null);
+                      setAiOpen(true);
+                    }}
+                    data-testid="menu-ai-open"
+                  >
+                    和 AI 改
+                  </MenuItem>
+                ) : null}
+                {permissions.can('itinerary:export') && version ? (
+                  <MenuItem
+                    onClick={() => void handleCopyShareLink()}
+                    disabled={!permissions.can('share:manage')}
+                    data-testid="menu-copy-share-link"
+                  >
+                    复制分享链接
+                  </MenuItem>
+                ) : null}
+                {permissions.can('itinerary:export') && version && !permissions.can('share:manage') ? (
+                  <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
+                    仅拥有者 / 管理可创建分享链接
+                  </MenuItem>
+                ) : null}
+                {permissions.can('plan:delete') ? <Divider /> : null}
+                {permissions.can('plan:delete') ? (
+                  <MenuItem onClick={() => void handleDelete()} data-testid="delete-plan">
+                    删除计划
+                  </MenuItem>
+                ) : null}
+              </Menu>
+            </>
+          ) : (
+            <>
+              {tab === 'itinerary' && shell.state.versions.length > 0 ? (
+                <VersionSwitcher
+                  versions={shell.state.versions}
+                  currentVersionId={shell.state.versionId}
+                  activeVersionId={activeVersion?.id ?? null}
+                  onChange={shell.selectVersion}
+                  restoring={shell.state.restoring}
+                  {...(permissions.can('itinerary:write') ? { onRestore: () => void handleRestore() } : {})}
+                />
+              ) : null}
+              {tab === 'itinerary' && permissions.can('itinerary:write') ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<Icon name="upload" size={16} />}
+                  component={Link}
+                  to={`/plans/${planId}/import`}
+                  data-testid="import-button"
+                >
+                  导入
+                </Button>
+              ) : null}
+              {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setAiOpen(true)}
+                  data-testid="ai-drawer-open"
+                >
+                  和 AI 改
+                </Button>
+              ) : null}
+              {/*
+                「分享」菜单里**只有**「复制分享链接」一项。
+                按钮对所有可导出成员可见；创建与撤销分享链接由 share:manage 能力决定，
+                无权限时菜单项置灰并给出说明，服务端同样强制校验。
+              */}
+              {permissions.can('itinerary:export') && version ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={(event) => setShareMenuAnchor(event.currentTarget)}
+                  data-testid="export-button"
+                >
+                  分享
+                </Button>
+              ) : null}
+              <Menu
+                anchorEl={shareMenuAnchor}
+                open={shareMenuAnchor !== null}
+                onClose={() => setShareMenuAnchor(null)}
+                data-testid="share-menu"
+              >
+                <MenuItem
+                  onClick={() => void handleCopyShareLink()}
+                  disabled={!permissions.can('share:manage')}
+                  data-testid="copy-share-link"
+                >
+                  复制分享链接
+                </MenuItem>
+                {!permissions.can('share:manage') ? (
+                  <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
+                    仅拥有者 / 管理可创建分享链接
+                  </MenuItem>
+                ) : null}
+              </Menu>
+              <IconButton
+                size="small"
+                aria-label="更多"
+                onClick={(event) => setMenuAnchor(event.currentTarget)}
+                data-testid="detail-more"
+              >
+                <Icon name="more" size={18} />
+              </IconButton>
+              <Menu
+                anchorEl={menuAnchor}
+                open={menuAnchor !== null}
+                onClose={() => setMenuAnchor(null)}
+              >
+                {permissions.can('itinerary:write') ? (
+                  <MenuItem
+                    component={Link}
+                    to={`/plans/${planId}/import`}
+                    onClick={() => setMenuAnchor(null)}
+                  >
+                    导入行程
+                  </MenuItem>
+                ) : null}
+                {permissions.can('plan:delete') ? (
+                  <MenuItem onClick={() => void handleDelete()} data-testid="delete-plan">
+                    删除计划
+                  </MenuItem>
+                ) : null}
+              </Menu>
+            </>
+          )}
         </div>
 
         {/*
@@ -344,6 +454,15 @@ export function PlanDetailPage(): JSX.Element {
           permissions={permissions}
         />
       ) : null}
+
+      {/* 复制/创建分享链接的结果用 Snackbar 回显，不再挤进页头按钮行。 */}
+      <Snackbar
+        open={shareNotice !== ''}
+        autoHideDuration={3200}
+        onClose={() => setShareNotice('')}
+        message={<span data-testid="share-copy-notice">{shareNotice}</span>}
+        sx={{ bottom: { xs: 76, sm: 24 } }}
+      />
     </div>
   );
 }

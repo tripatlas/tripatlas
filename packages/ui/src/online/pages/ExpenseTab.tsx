@@ -21,6 +21,7 @@ import Snackbar from '@mui/material/Snackbar';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import { summarizeBudget } from '@tripatlas/core/budget';
 import { avgOf, yuanToCents } from '@tripatlas/core/money';
 import { SPLIT_MODE_LABELS } from '@tripatlas/core/constants';
@@ -65,6 +66,8 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
   const [undoExpenseId, setUndoExpenseId] = useState<string | null>(null);
   /** 写操作失败提示（Snackbar）。 */
   const [actionError, setActionError] = useState<string | null>(null);
+  /** 手机端「记一笔」用全屏弹窗，底部保存/取消固定可见。 */
+  const isMobile = useMediaQuery('(max-width:768px)');
 
   const { data: expenses, reload, error: expensesError } = useAsyncData<Expense[]>(
     () => services.expenses.listExpensesAll(planId),
@@ -215,15 +218,41 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
   const memberName = (id: string): string =>
     teamMembers.find((member) => member.id === id)?.display_name ?? '未知成员';
 
+  /** 一笔账单可执行的操作（桌面表格与手机卡片共用）。 */
+  const renderExpenseActions = (expense: Expense): JSX.Element => (
+    <>
+      <Button
+        size="small"
+        onClick={() => setReceiptExpense(expense)}
+        data-testid={`receipt-expense-${expense.id}`}
+      >
+        票据{expense.receipts && expense.receipts.length > 0 ? `(${expense.receipts.length})` : ''}
+      </Button>
+      {permissions.canEditExpense(expense) ? (
+        <Button
+          size="small"
+          onClick={() => handleOpenEdit(expense)}
+          data-testid={`edit-expense-${expense.id}`}
+        >
+          编辑
+        </Button>
+      ) : null}
+      {permissions.canDeleteExpense(expense) ? (
+        <Button
+          size="small"
+          color="error"
+          onClick={() => void handleDelete(expense.id)}
+          data-testid={`delete-expense-${expense.id}`}
+        >
+          删除
+        </Button>
+      ) : null}
+    </>
+  );
+
   return (
-    <div
-      className="ta-grid2"
-      style={{
-        padding: 16,
-        overflow: 'auto',
-      }}
-    >
-      <div>
+    <div className="ta-grid2 ta-expense-page">
+      <div className="ta-expense-page__main">
         {loadError ? (
           <div
             className="ta-notice ta-notice--danger"
@@ -237,7 +266,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           </div>
         ) : null}
         {/* 团队优先：先看结算（每人净额 / 最少转账），再看逐笔账单 */}
-        <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+        <Paper variant="outlined" sx={{ p: 2, mb: 2 }} className="ta-expense-page__settle">
           <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>结算清单</div>
           <SettlementPanel
             settlement={settlement}
@@ -247,7 +276,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           />
         </Paper>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div className="ta-expense-page__tabsrow" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <Tabs value={effectiveView} onChange={(_e, next) => setView(next)} sx={{ minHeight: 34 }}>
             {/* 顺序：团队在前、个人在后 —— 默认落点也是团队（见 `useState('team')`），
                 标签顺序跟默认值反着来会让人以为点错了 */}
@@ -267,7 +296,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           ) : null}
         </div>
 
-        <div className="ta-filterbar" style={{ margin: '10px 0' }}>
+        <div className="ta-filterbar ta-expense-page__filters" style={{ margin: '10px 0' }}>
           <TextField
             select
             size="small"
@@ -300,12 +329,31 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           </TextField>
         </div>
 
+        <div className="ta-expense-page__list">
         {visibleExpenses.length === 0 ? (
           <EmptyState
             compact
             title="还没有账单"
             description="记录第一笔支出，App 会按均分 / 指定金额 / 比例 / 排除成员自动分摊。"
           />
+        ) : isMobile ? (
+          <Paper variant="outlined" sx={{ p: 1.5 }} data-testid="expense-cards">
+            <div className="ta-expense-cards">
+              {visibleExpenses.map((expense) => (
+                <div key={expense.id} className="ta-expense-card" data-testid={`expense-card-${expense.id}`}>
+                  <div className="ta-expense-card__top">
+                    <span className="ta-expense-card__cat">{expense.category}</span>
+                    <span className="ta-expense-card__amount">{money(expense.amount)}</span>
+                  </div>
+                  <div className="ta-expense-card__meta">
+                    {expense.occurred_on} · {memberName(expense.payer_id)} · {expense.participants.length} 人 ·{' '}
+                    {SPLIT_MODE_LABELS[expense.split_mode] ?? expense.split_mode}
+                  </div>
+                  <div className="ta-expense-card__actions">{renderExpenseActions(expense)}</div>
+                </div>
+              ))}
+            </div>
+          </Paper>
         ) : (
           <Paper variant="outlined" sx={{ p: 2 }}>
             <div className="ta-tablewrap">
@@ -341,32 +389,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
                           justifyContent: 'flex-end',
                         }}
                       >
-                        <Button
-                          size="small"
-                          onClick={() => setReceiptExpense(expense)}
-                          data-testid={`receipt-expense-${expense.id}`}
-                        >
-                          票据{expense.receipts && expense.receipts.length > 0 ? `(${expense.receipts.length})` : ''}
-                        </Button>
-                        {permissions.canEditExpense(expense) ? (
-                          <Button
-                            size="small"
-                            onClick={() => handleOpenEdit(expense)}
-                            data-testid={`edit-expense-${expense.id}`}
-                          >
-                            编辑
-                          </Button>
-                        ) : null}
-                        {permissions.canDeleteExpense(expense) ? (
-                          <Button
-                            size="small"
-                            color="error"
-                            onClick={() => void handleDelete(expense.id)}
-                            data-testid={`delete-expense-${expense.id}`}
-                          >
-                            删除
-                          </Button>
-                        ) : null}
+                        {renderExpenseActions(expense)}
                       </div>
                     </td>
                   </tr>
@@ -376,17 +399,18 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           </div>
           </Paper>
         )}
+        </div>
 
       </div>
 
-      <div style={{ display: 'grid', gap: 12 }}>
+      <div className="ta-expense-page__side" style={{ display: 'grid', gap: 12 }}>
         {/*
           「团队总支出 / 人均 / 预算进度」属于**团队级汇总**，
           只有拥有该能力的角色可见；参与角色只看自己的应付/已付/净额，
           以及**不含金额**的团队账单数。
         */}
         {permissions.can('expense:team_summary') ? (
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__summary">
             <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>团队总支出</div>
             <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)' }}>
               {money(stats.team_total)}
@@ -432,7 +456,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
             ) : null}
           </Paper>
         ) : (
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__summary">
             <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>我的账务</div>
             {myNet === null ? (
               <div className="ta-small ta-muted">尚未参与任何分摊。</div>
@@ -474,7 +498,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
         )}
 
         {canSeeTeam ? (
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <Paper variant="outlined" sx={{ p: 2 }} className="ta-expense-page__phases">
             <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>按阶段汇总</div>
             {phaseSummary.buckets.length === 0 ? (
               <div className="ta-small ta-muted">暂无阶段数据。</div>
@@ -512,30 +536,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           </Paper>
         ) : null}
 
-        {/*
-          「结算建议」（全局最少转账清单）属于**全局结算**，
-          只有拥有该能力的角色可见；参与角色只看到自己的净额。
-        */}
-        {permissions.can('settlement:view') ? (
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 13 }}>结算建议</div>
-            {settlement.transfers.length === 0 ? (
-              <div className="ta-small ta-muted">暂无需要转账的差额。</div>
-            ) : (
-              <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, lineHeight: 1.9 }}>
-                {settlement.transfers.map((transfer, index) => (
-                  <li key={`${transfer.from}-${transfer.to}-${index}`}>
-                    {memberName(transfer.from)} → {memberName(transfer.to)}{' '}
-                    <b style={{ color: 'var(--accent)' }}>{money(transfer.amount)}</b>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="ta-small ta-muted" style={{ marginTop: 6 }}>
-              共 {settlement.transfers.length} 笔结清。
-            </div>
-          </Paper>
-        ) : null}
+        {/* 结算建议只在左侧「结算清单」里展示一次，避免同页重复两张卡。 */}
       </div>
 
       <Snackbar
@@ -574,7 +575,14 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
         }}
       />
 
-      <Dialog open={formOpen} onClose={() => setFormOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        maxWidth="sm"
+        fullWidth
+        fullScreen={isMobile}
+        className={isMobile ? 'ta-expense-dialog' : undefined}
+      >
         <DialogTitle>{editing ? '编辑账单' : '记一笔'}</DialogTitle>
         {/*
           【为什么补 padding-top，而且写成重复类名】
@@ -585,7 +593,13 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           0,3,0，才能稳定压过 MUI 那条规则。
         */}
         <DialogContent
-          sx={{ '&.MuiDialogContent-root.MuiDialogContent-root': { pt: 1.5 } }}
+          sx={{
+            '&.MuiDialogContent-root.MuiDialogContent-root': {
+              pt: 1.5,
+              px: { xs: 2, sm: 3 },
+              pb: { xs: 0, sm: 3 },
+            },
+          }}
         >
           <ExpenseForm
             members={teamMembers}

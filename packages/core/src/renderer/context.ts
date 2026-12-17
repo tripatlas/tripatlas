@@ -89,6 +89,6 @@ export function buildRenderContext(): RenderContext {
     verdictOrder: [...VERDICTS],
     budgetCategories: [...BUDGET_CATEGORIES],
     costCategories: [...COST_CATEGORIES],
-    tabLabels: { trip: '行程', cost: '费用', stay: '总览与提醒' },
+    tabLabels: { trip: '每日行程', cost: '预算', stay: '总览与提醒' },
   };
 }

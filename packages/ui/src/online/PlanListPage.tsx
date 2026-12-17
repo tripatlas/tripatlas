@@ -97,14 +97,18 @@ export function PlanListPage(): JSX.Element {
                 : '创建一个计划，开始规划旅程'}
           </p>
         </div>
-        <div className="ta-pagehead__actions">
+        <div className="ta-pagehead__actions ta-planlist__actions">
           <TextField
             select
             label="排序"
             size="small"
             value={sort}
             onChange={(event) => setSort(event.target.value as 'created_at' | 'start_date')}
-            sx={{ width: { xs: '100%', sm: 132 } }}
+            sx={{
+              flex: { xs: '1 1 0', sm: 'none' },
+              width: { xs: 'auto', sm: 132 },
+              minWidth: 0,
+            }}
             SelectProps={{ inputProps: { 'data-testid': 'plan-sort' } }}
           >
             <MenuItem value="created_at">最新创建</MenuItem>
@@ -115,6 +119,7 @@ export function PlanListPage(): JSX.Element {
             startIcon={<Icon name="plus" size={18} />}
             onClick={() => navigate('/plans/new')}
             data-testid="create-plan-button"
+            sx={{ flex: 'none', whiteSpace: 'nowrap' }}
           >
             新建计划
           </Button>

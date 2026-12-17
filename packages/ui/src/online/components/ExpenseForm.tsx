@@ -217,7 +217,7 @@ export function ExpenseForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} data-testid="expense-form">
+    <form onSubmit={handleSubmit} data-testid="expense-form" className="ta-expense-form">
       <div className="ta-grid-auto">
         <PlatformDatePicker
           label="日期"
@@ -357,8 +357,8 @@ export function ExpenseForm({
           {activeMembers.map((member) => {
             const excludedHere = excluded.includes(member.id);
             return (
-              <div key={member.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ width: 90, fontSize: 12.5 }}>{member.display_name}</span>
+              <div key={member.id} className="ta-expense-splitrow" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="ta-expense-splitrow__name">{member.display_name}</span>
                 {splitMode === 'exclude_all' ? (
                   <label style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 4 }}>
                     <input
@@ -421,7 +421,7 @@ export function ExpenseForm({
         style={{ marginTop: 12 }}
       />
 
-      <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+      <div className="ta-expense-form__actions" style={{ display: 'flex', gap: 8, marginTop: 16 }}>
         <Button type="submit" variant="contained" disabled={busy} data-testid="expense-submit">
           保存
         </Button>

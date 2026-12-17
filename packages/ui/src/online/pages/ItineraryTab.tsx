@@ -310,7 +310,7 @@ export function ItineraryTab({
 
   /**
    * 行程子 Tab 内的编辑入口（挂在行程面板顶部的 `#trip-actions` 槽位）：
-   * 只属于行程面板，切到「费用 / 总览与提醒」随面板一起隐藏；
+   * 只属于每日行程面板，切到「预算 / 总览与提醒」随面板一起隐藏；
    * 导出 / 分享没有该槽位内容，不出现任何编辑字样。
    */
   const editControls =
@@ -332,7 +332,8 @@ export function ItineraryTab({
             </Button>
             {editing.dirty ? (
               <span className="ta-editbar__status" data-testid="itinerary-edit-dirty">
-                未保存的改动 · 30 秒后合并为一个版本
+                <span className="ta-only-desktop">未保存的改动 · 30 秒后合并为一个版本</span>
+                <span className="ta-only-mobile">未保存 · 将自动合并</span>
               </span>
             ) : null}
             {editing.error !== '' ? (

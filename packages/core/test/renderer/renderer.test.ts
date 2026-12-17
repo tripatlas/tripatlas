@@ -78,13 +78,41 @@ describe('G · 受保护配色契约（App 与导出 HTML 必须一致）', () =
 describe('G · 三个 Tab 与骨架结构', () => {
   const html = renderTripHtml(trip);
 
-  it('三个 Tab：行程 / 费用 / 总览与提醒', () => {
-    expect(html).toContain('>行程<');
-    expect(html).toContain('>费用<');
+  it('三个 Tab：每日行程 / 预算 / 总览与提醒', () => {
+    expect(html).toContain('>每日行程<');
+    expect(html).toContain('>预算<');
     expect(html).toContain('>总览与提醒<');
     expect(html).toContain('data-panel="trip"');
     expect(html).toContain('data-panel="cost"');
     expect(html).toContain('data-panel="stay"');
+  });
+
+  it('费用 / 预算与总览 Tab 隐藏地图并让左栏占满整行', () => {
+    const css = /<style id="trip-css">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
+    expect(css).toContain('#app:has(#tab-cost:checked) #map{display:none}');
+    expect(css).toContain('#app:has(#tab-stay:checked) #map{display:none}');
+    expect(css).toContain('#app:has(#tab-cost:checked) #side{width:100%;border-right:0}');
+    expect(css).toContain('#app:has(#tab-stay:checked) #side{width:100%;border-right:0}');
+  });
+
+  it('窄屏行程 Tab 默认收起地图，点「地图」开关后在顶部展开；头部不吸顶、筛选 chip 单行横滑', () => {
+    expect(html).toContain('id="maptoggle"');
+    expect(html).toContain('class="maptoggle" for="maptoggle" data-sk="maptoggle"');
+    const css = /<style id="trip-css">([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
+    const mobile = css.slice(css.indexOf('@media (max-width:768px)'));
+    expect(mobile).toMatch(/#map\{display:none;order:-1/);
+    expect(mobile).toContain('#app:has(#tab-trip:checked):has(#maptoggle:checked) #map{display:block}');
+    expect(mobile).toContain('.maptoggle{display:inline-flex}');
+    expect(mobile).toMatch(/\.sidehead,#app\[data-layout="embedded"\] \.sidehead\{position:static/);
+    expect(mobile).toContain('.chips{flex-wrap:nowrap;overflow-x:auto');
+  });
+
+  it('不包含行程 Tab 时不输出地图开关', () => {
+    const htmlOnlyCost = renderTripHtml(trip, { tabs: ['trip'] });
+    expect(htmlOnlyCost).toContain('data-sk="maptoggle"');
+    const css = /<style id="trip-css">([\s\S]*?)<\/style>/.exec(renderTripHtml(trip, { tabs: ['cost', 'stay'] }))?.[1] ?? '';
+    expect(css).not.toContain('#tab-trip:checked');
+    expect(renderTripHtml(trip, { tabs: ['cost', 'stay'] })).not.toContain('data-sk="maptoggle"');
   });
 
   it('左侧栏 + 右侧地图容器', () => {

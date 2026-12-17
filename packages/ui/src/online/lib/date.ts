@@ -10,6 +10,7 @@ export {
   formatDateTime,
   formatMonthDay,
   formatRelative,
+  formatRemaining,
   parseIsoDate,
   toIsoDate,
   todayIso,
