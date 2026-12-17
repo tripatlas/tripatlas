@@ -77,9 +77,9 @@
 
 #### 5. 本地数据层与核心命令
 
-- [ ] 本地 SQLite 追加迁移：绑定关系、副本身份、绑定代次、发件箱、已应用操作、ack 回执、游标、冲突与解决状态、快照元数据、blob 缓存与下载状态；同步表与业务表同库。
-- [ ] 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`、`SYNC_TABLES`、`RESET_TABLES`；同步元数据不进入 `meta`；`clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清同步表。
-- [ ] 备份导出剥离账号 ID：`plan_members.user_id` 导出为空，`plans.owner_user_id` 导出为本地占位或由 owner 成员重推；历史 v1 备份导入时再防御性剥离。业务表不存真实账号 ID，`created_by` 统一为计划内成员 ID。
+- [x] 本地 SQLite 追加迁移：绑定关系、副本身份、绑定代次、发件箱、已应用操作、ack 回执、游标、冲突与解决状态、快照元数据、blob 缓存与下载状态；同步表与业务表同库（`localSchema.ts` 迁移 v3 `sync_state`：`sync_binding` / `sync_replica` / `sync_cursor` / `sync_outbox` / `sync_applied_ops` / `sync_ack_receipts` / `sync_conflicts` / `sync_blob_cache` / `sync_snapshot_meta`）。
+- [x] 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`、`SYNC_TABLES`、`RESET_TABLES`；同步元数据不进入 `meta`；`clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清同步表。
+- [x] 备份导出剥离账号 ID：`plan_members.user_id` 导出为空，`plans.owner_user_id` 导出为本地占位或由 owner 成员重推；历史 v1 备份导入时再防御性剥离。业务表不存真实账号 ID，`created_by` 统一为计划内成员 ID。
 - [ ] 关闭 Android 系统备份：`allowBackup="false"`，并配置 `dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；迁移前 `VACUUM INTO` 副本移入 `no_backup` 目录并纳入清理；`TriAtlasSecure` 凭证按实例与账号命名空间隔离，退出与解绑只清同步凭证，不误删 AI Key；清理动作同步落盘。
 - [ ] 引入操作者上下文：未绑定空间操作者为计划本地 owner 成员；`local-owner` 仅作 `user_id` 与 `owner_user_id` 占位；绑定后按计划映射账号到成员；`planService`、`itineraryService`、`memberService`、`buildSummary().my_role` 不再写死 owner。计划级可执行操作与只读状态由 core 根据同步状态和角色返回，UI 只消费结果，不复制资格矩阵；服务端仍是最终守卫。
 - [ ] 命令与物化分离并统一事务：绑定空间写入走“命令校验 → 生成操作 → 共享合并引擎物化 → 写发件箱”，同一 SQLite 事务；业务写入、草稿采纳、模板实例化、导入等组合命令不得拆成多个独立事务。

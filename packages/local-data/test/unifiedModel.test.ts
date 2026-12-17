@@ -213,9 +213,12 @@ describe('local unified data model migration (v2)', () => {
     const plan = await app.plans.create({
       title: '指针测试', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
     });
+    const ownerMember = (await app.members.list(plan.id))[0]!;
     const v1 = await app.itinerary.saveVersion(plan.id, { trip: minimalTrip('第一版') });
     const v2 = await app.itinerary.saveVersion(plan.id, { trip: minimalTrip('第二版') });
     expect(v1.versionNo).toBe(1);
+    expect(v1.createdBy).toBe(ownerMember.id);
+    expect(v2.createdBy).toBe(ownerMember.id);
     expect(v2.versionNo).toBe(2);
     expect(v2.isActive).toBe(true);
 
@@ -339,6 +342,94 @@ describe('local unified data model migration (v2)', () => {
     expect(exported.tables['plan_members']?.[0]).not.toHaveProperty('user_id');
     expect(exported.tables['itinerary_versions']?.[0]).toHaveProperty('display_order');
     expect(exported.tables['itinerary_versions']?.[0]).not.toHaveProperty('is_active');
+  });
+
+  it('stores sync metadata in the same DB, excludes it from backups, strips account IDs and clears sync state on reset', async () => {
+    const { app, driver } = await openApp();
+    const plan = await app.plans.create({
+      title: '同步表计划', origin: '', destinations: [], travelers: 1, preferences: {},
+    });
+    await driver.execute(
+      "UPDATE plan_member_accounts SET user_id = 'real-account-id', contact_type = 'email', contact_value = 'me@example.com' WHERE plan_id = ?",
+      [plan.id],
+    );
+    await driver.execute("UPDATE plans SET owner_user_id = 'real-account-id' WHERE id = ?", [plan.id]);
+
+    const syncTables = [
+      'sync_binding',
+      'sync_replica',
+      'sync_cursor',
+      'sync_outbox',
+      'sync_applied_ops',
+      'sync_ack_receipts',
+      'sync_conflicts',
+      'sync_blob_cache',
+      'sync_snapshot_meta',
+    ];
+    const existingTables = (
+      await driver.query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+    ).map((row) => row.name);
+    for (const table of syncTables) expect(existingTables).toContain(table);
+
+    const now = '2026-01-01T00:00:00.000Z';
+    const seedSyncState = async () => {
+      await driver.execute(
+        `INSERT OR REPLACE INTO sync_binding (id, state, library_id, account_id, epoch, binding_generation, replica_id, updated_at)
+         VALUES (1, 'bound', 'library-secret-id', 'account-secret-id', 2, 1, 'replica-1', ?)`,
+        [now],
+      );
+      await driver.execute(
+        `INSERT OR REPLACE INTO sync_cursor (id, library_id, epoch, library_seq, updated_at)
+         VALUES (1, 'library-secret-id', 2, 42, ?)`,
+        [now],
+      );
+      await driver.execute(
+        `INSERT OR REPLACE INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, envelope_json, created_at)
+         VALUES ('op-1', 'library-secret-id', ?, 'replica-1', 1, '{}', ?)`,
+        [plan.id, now],
+      );
+    };
+    const syncCount = async (table: string): Promise<number> => {
+      const rows = await driver.query<{ total: number }>(`SELECT COUNT(*) AS total FROM ${table}`);
+      return Number(rows[0]?.total ?? 0);
+    };
+    await seedSyncState();
+
+    // 导出：同步表不出现；业务表中的真实账号 ID 被剥离为占位 / 空值。
+    const backup = JSON.parse((await app.data.exportBackup()).json) as {
+      tables: Record<string, Array<Record<string, unknown>>>;
+    };
+    for (const table of syncTables) expect(backup.tables[table]).toBeUndefined();
+    expect(JSON.stringify(backup)).not.toContain('library-secret-id');
+    expect(JSON.stringify(backup)).not.toContain('account-secret-id');
+    expect(backup.tables['plans']?.[0]?.['owner_user_id']).toBe('local-owner');
+    expect(backup.tables['plan_member_accounts']?.[0]).toMatchObject({
+      user_id: null,
+      contact_type: 'none',
+      contact_value: null,
+    });
+
+    // 恢复备份：业务数据恢复，同步表全部清空（得到未绑定空间）。
+    await app.data.restoreBackup(JSON.stringify(backup));
+    for (const table of syncTables) expect(await syncCount(table)).toBe(0);
+    const restoredAccount = await driver.query<Record<string, unknown>>(
+      'SELECT user_id, contact_type, contact_value FROM plan_member_accounts WHERE plan_id = ?',
+      [plan.id],
+    );
+    expect(restoredAccount[0]).toEqual({ user_id: null, contact_type: 'none', contact_value: null });
+
+    // 两条清空入口都统一清理同步表。
+    await seedSyncState();
+    await app.workspace.deleteAllData();
+    expect(await syncCount('sync_binding')).toBe(0);
+    expect(await syncCount('sync_cursor')).toBe(0);
+    expect(await syncCount('sync_outbox')).toBe(0);
+
+    await seedSyncState();
+    await app.data.clearAllData();
+    expect(await syncCount('sync_binding')).toBe(0);
+    expect(await syncCount('sync_cursor')).toBe(0);
+    expect(await syncCount('sync_outbox')).toBe(0);
   });
 
   it('v2 backup records metadata-only (undownloaded/missing) attachments in missingFiles without failing', async () => {

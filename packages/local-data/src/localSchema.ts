@@ -263,6 +263,100 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_local_attachments_deleted ON attachments (plan_id, deleted_at)`,
     ],
   },
+  {
+    version: 3,
+    name: 'sync_state',
+    statements: [
+      // 同步元数据与业务表同库；不进入 meta，不进入备份导出（SYNC_TABLES）。
+      `CREATE TABLE IF NOT EXISTS sync_binding (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        state TEXT NOT NULL DEFAULT 'unbound' CHECK (state IN ('unbound', 'bound')),
+        library_id TEXT,
+        account_id TEXT,
+        instance_id TEXT,
+        epoch INTEGER,
+        binding_generation INTEGER NOT NULL DEFAULT 0,
+        replica_id TEXT,
+        bound_at TEXT,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS sync_replica (
+        replica_id TEXT PRIMARY KEY NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seq INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE TABLE IF NOT EXISTS sync_cursor (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        library_id TEXT,
+        epoch INTEGER,
+        library_seq INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS sync_outbox (
+        op_id TEXT PRIMARY KEY NOT NULL,
+        library_id TEXT NOT NULL,
+        plan_id TEXT NOT NULL,
+        replica_id TEXT NOT NULL,
+        replica_seq INTEGER NOT NULL,
+        lamport INTEGER NOT NULL DEFAULT 0,
+        envelope_json TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'quarantined')),
+        depends_on_json TEXT,
+        quarantine_code TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE (replica_id, replica_seq)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_outbox_state ON sync_outbox (state, created_at, op_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_outbox_plan ON sync_outbox (plan_id, replica_seq)`,
+      `CREATE TABLE IF NOT EXISTS sync_applied_ops (
+        op_id TEXT PRIMARY KEY NOT NULL,
+        library_id TEXT,
+        plan_id TEXT,
+        library_seq INTEGER NOT NULL,
+        payload_hash TEXT,
+        applied_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_applied_plan ON sync_applied_ops (plan_id, library_seq)`,
+      `CREATE TABLE IF NOT EXISTS sync_ack_receipts (
+        op_id TEXT PRIMARY KEY NOT NULL,
+        library_id TEXT,
+        plan_id TEXT,
+        library_seq INTEGER,
+        status TEXT NOT NULL,
+        result_json TEXT,
+        received_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS sync_conflicts (
+        conflict_id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        register TEXT NOT NULL,
+        candidates_json TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved')),
+        resolution_op_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_conflicts_plan ON sync_conflicts (plan_id, state, conflict_id)`,
+      `CREATE TABLE IF NOT EXISTS sync_blob_cache (
+        sha256 TEXT PRIMARY KEY NOT NULL,
+        byte_size INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'missing' CHECK (state IN ('missing', 'downloading', 'ready', 'corrupt')),
+        local_key TEXT,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_blob_cache_state ON sync_blob_cache (state, updated_at)`,
+      `CREATE TABLE IF NOT EXISTS sync_snapshot_meta (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        snapshot_id TEXT,
+        library_id TEXT,
+        epoch INTEGER,
+        library_seq INTEGER NOT NULL DEFAULT 0,
+        generated_at TEXT,
+        applied_at TEXT,
+        updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -284,10 +378,20 @@ export const LOCAL_TABLES: readonly string[] = [
 export const BACKUP_TABLES: readonly string[] = LOCAL_TABLES;
 
 /**
- * 同步元数据表（绑定、副本身份、发件箱、已应用操作、回执、游标、冲突、blob 缓存状态）。
- * 首版尚未引入这些表；后续追加迁移时在此登记，备份导出不包含，清空/恢复统一清理。
+ * 同步元数据表（绑定、副本身份、游标、发件箱、已应用操作、ack 回执、冲突、blob 缓存状态、快照元数据）。
+ * 与业务表同库；永不进入备份导出；清空/恢复统一清理。
  */
-export const SYNC_TABLES: readonly string[] = [];
+export const SYNC_TABLES: readonly string[] = [
+  'sync_binding',
+  'sync_replica',
+  'sync_cursor',
+  'sync_outbox',
+  'sync_applied_ops',
+  'sync_ack_receipts',
+  'sync_conflicts',
+  'sync_blob_cache',
+  'sync_snapshot_meta',
+];
 
 /** 清空 / 恢复时需清理的全部表（业务表 + 同步表），逆序删除以满足外键依赖。 */
 export const RESET_TABLES: readonly string[] = [...SYNC_TABLES, ...LOCAL_TABLES];

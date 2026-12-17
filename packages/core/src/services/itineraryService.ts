@@ -99,7 +99,15 @@ export function createItineraryService(deps: {
       if (!currentPlan) throw new AppError('NOT_FOUND', '计划不存在');
       const maxNo = await tx.itinerary.maxVersionNo(planId);
       const versionNo = maxNo + 1;
-      const toInsert: ItineraryVersionDetail = { ...detail, versionNo };
+      // created_by 统一为计划内成员 ID（未绑定空间为本地 owner 成员），不再写账号占位串。
+      const ownerMember = (await tx.members.listByPlan(planId)).find(
+        (member) => member.role === 'owner' && member.status === 'active',
+      );
+      const toInsert: ItineraryVersionDetail = {
+        ...detail,
+        versionNo,
+        createdBy: ownerMember?.id ?? 'local-owner',
+      };
       await tx.itinerary.insert(toInsert);
       await tx.itinerary.setActiveVersion(planId, versionId);
       await tx.plans.update({

@@ -784,6 +784,18 @@ export function createSqliteBackupPort(
           const select = columns.map((column) => `"${column}"`).join(', ');
           collected[table] = await tx.query<Row>(`SELECT ${select} FROM "${table}"`);
         }
+        // 备份导出剥离账号 ID：owner_user_id 归一为本地占位，账号链接表清空账号与联系方式。
+        if (collected['plans']) {
+          collected['plans'] = collected['plans'].map((row) => ({ ...row, owner_user_id: 'local-owner' }));
+        }
+        if (collected['plan_member_accounts']) {
+          collected['plan_member_accounts'] = collected['plan_member_accounts'].map((row) => ({
+            ...row,
+            user_id: null,
+            contact_type: 'none',
+            contact_value: null,
+          }));
+        }
         tables = collected;
       });
       const attachmentRows = tables['attachments'] ?? [];
