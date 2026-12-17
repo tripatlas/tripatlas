@@ -4,7 +4,7 @@
  * 全部同步数据端点在设备凭证鉴权下工作；以账号计划库为边界，
  * 推送逐操作独立事务，拉取按 library_seq keyset 推进，首次绑定采用 begin/preview/confirm/cancel。
  */
-import express, { Router, type Request } from 'express';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 import {
@@ -334,6 +334,85 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
   const router = Router();
   const { db, config, logger, users, credentials } = deps;
   const deviceAuth = requireDeviceCredential({ users, credentials });
+
+  // 同步端点独立于全局 JSON 限制：先拒绝压缩请求体，再按同步上限解析 JSON。
+  router.use((req: Request, _res: Response, next: NextFunction) => {
+    const encoding = String(req.headers['content-encoding'] ?? '').trim().toLowerCase();
+    if (encoding && encoding !== 'identity') {
+      next(new AppError(415, 'VALIDATION_FAILED', { reason: 'content_encoding_not_supported' }, '不支持压缩请求体'));
+      return;
+    }
+    next();
+  });
+  router.use(express.json({ limit: config.syncPushBodyLimit, strict: true }));
+  router.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.body === undefined) {
+      next();
+      return;
+    }
+    if (measureJsonDepth(req.body) > config.syncJsonDepth) {
+      next(
+        new AppError(
+          413,
+          'SYNC_QUOTA_EXCEEDED',
+          { reason: 'json_depth_exceeded', max_depth: config.syncJsonDepth },
+          'JSON 嵌套层级超过上限',
+        ),
+      );
+      return;
+    }
+    next();
+  });
+
+  // 按 IP、设备与账号的固定窗口限流（内存实现，单实例部署）。
+  const rateBuckets = new Map<string, { windowStart: number; count: number }>();
+  router.use((req: Request, res: Response, next: NextFunction) => {
+    void (async () => {
+      const now = Date.now();
+      const windowMs = config.syncRateWindowMs;
+      if (rateBuckets.size > 2000) {
+        for (const [key, bucket] of rateBuckets) {
+          if (now - bucket.windowStart >= windowMs) rateBuckets.delete(key);
+        }
+      }
+      const checks: Array<{ key: string; scope: string; max: number }> = [];
+      if (config.syncRateMaxPerIp > 0) {
+        checks.push({ key: `ip:${req.ip ?? 'unknown'}`, scope: 'ip', max: config.syncRateMaxPerIp });
+      }
+      const token = readBearerToken(req);
+      if (token && config.syncRateMaxPerDevice > 0) {
+        const credential = await credentials.findByTokenHash(sha256(token));
+        if (credential) {
+          checks.push({ key: `device:${credential.id}`, scope: 'device', max: config.syncRateMaxPerDevice });
+          checks.push({ key: `account:${credential.user_id}`, scope: 'account', max: config.syncRateMaxPerDevice });
+        }
+      }
+      for (const check of checks) {
+        const existing = rateBuckets.get(check.key);
+        const bucket =
+          !existing || now - existing.windowStart >= windowMs
+            ? { windowStart: now, count: 0 }
+            : existing;
+        if (bucket.count >= check.max) {
+          const retryAfterMs = Math.max(0, bucket.windowStart + windowMs - now);
+          rateBuckets.set(check.key, bucket);
+          res.setHeader('Retry-After', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+          next(
+            new AppError(
+              429,
+              'RATE_LIMITED',
+              { reason: 'rate_limited', scope: check.scope, retry_after_ms: retryAfterMs },
+              '同步请求过于频繁，请稍后重试',
+            ),
+          );
+          return;
+        }
+        bucket.count += 1;
+        rateBuckets.set(check.key, bucket);
+      }
+      next();
+    })().catch(next);
+  });
 
   const protocolQuerySchema = z.object({
     protocol_version: z.string().optional(),
@@ -799,13 +878,24 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
 
   const pushSchema = z
     .object({
-      ops: z.array(z.record(z.unknown())).min(1).max(PUSH_MAX_BATCH),
+      ops: z.array(z.record(z.unknown())).min(1).max(config.syncPushMaxBatch),
     })
     .strict();
 
   router.post('/push', deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const body = parseBody(pushSchema, req.body);
+    for (const rawOp of body.ops) {
+      const opBytes = Buffer.byteLength(JSON.stringify(rawOp));
+      if (opBytes > config.syncPushMaxOpBytes) {
+        throw new AppError(
+          413,
+          'SYNC_QUOTA_EXCEEDED',
+          { reason: 'single_op_too_large', max_bytes: config.syncPushMaxOpBytes },
+          '单条操作超过大小上限',
+        );
+      }
+    }
     const initialLibrary = await new SyncLibraryRepository(db).findLibraryByAccount(actor.userId);
     if (!initialLibrary) {
       throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号尚未建立同步计划库');
@@ -985,10 +1075,73 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
   });
 
   // Blob 上传：设备凭证 + octet-stream 原始字节，大小/哈希/MIME 均服务端校验。
-  const blobUploadMiddleware = express.raw({ type: 'application/octet-stream', limit: BLOB_UPLOAD_LIMIT });
+  const blobPrecheck = async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const encoding = String(req.headers['content-encoding'] ?? '').trim().toLowerCase();
+      if (encoding && encoding !== 'identity') {
+        throw new AppError(415, 'VALIDATION_FAILED', { reason: 'content_encoding_not_supported' }, '不支持的内容编码');
+      }
+      const contentLengthHeader = req.headers['content-length'];
+      let contentLength: number | null = null;
+      if (typeof contentLengthHeader === 'string' && contentLengthHeader.trim() !== '') {
+        const parsed = Number(contentLengthHeader);
+        if (Number.isFinite(parsed) && parsed >= 0) contentLength = parsed;
+      }
+      if (contentLength !== null && contentLength > config.maxUploadBytes) {
+        throw new AppError(
+          413,
+          'SYNC_QUOTA_EXCEEDED',
+          { reason: 'blob_too_large', max_bytes: config.maxUploadBytes },
+          '附件超过大小上限',
+        );
+      }
+      try {
+        normalizeSha256(String(req.headers['x-blob-sha256'] ?? ''));
+      } catch {
+        throw AppError.validation({ 'x-blob-sha256': ['需要 64 位十六进制 SHA-256'] });
+      }
+      const mime = String(req.headers['x-blob-mime'] ?? '').trim().toLowerCase();
+      if (!ALLOWED_BLOB_MIME_TYPES.has(mime)) {
+        throw new AppError(400, 'VALIDATION_FAILED', { mime_type: ['不支持的附件类型'] }, '不支持的附件类型');
+      }
+      if (contentLength !== null) {
+        const actor = actorFrom(req);
+        const library = await new SyncLibraryRepository(db).findLibraryByAccount(actor.userId);
+        if (!library) {
+          throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号计划库尚未建立');
+        }
+        const usageRows = await db.query<{ blob_count: number; storage_bytes: number }>(
+          'SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?',
+          [library.id],
+        );
+        const usage = usageRows.rows[0];
+        if (
+          usage &&
+          (Number(usage.blob_count) >= DEFAULT_QUOTA.max_blobs ||
+            Number(usage.storage_bytes) + contentLength > DEFAULT_QUOTA.max_storage_bytes)
+        ) {
+          throw new AppError(
+            409,
+            'SYNC_QUOTA_EXCEEDED',
+            {
+              reason: 'quota_exceeded',
+              max_storage_bytes: DEFAULT_QUOTA.max_storage_bytes,
+              max_blobs: DEFAULT_QUOTA.max_blobs,
+            },
+            '同步配额已用尽',
+          );
+        }
+      }
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+  const blobUploadMiddleware = express.raw({ type: 'application/octet-stream', limit: config.maxUploadBytes });
   router.post(
     '/blobs',
     deviceAuth,
+    blobPrecheck,
     blobUploadMiddleware,
     async (req, res) => {
       const actor = actorFrom(req);
@@ -1087,6 +1240,33 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     res.status(200).send(Buffer.from(bytes));
   });
 
+  router.use((err: unknown, _req: Request, _res: Response, next: NextFunction): void => {
+    const type = (err as { type?: string } | null)?.type;
+    if (type === 'entity.too.large') {
+      next(
+        new AppError(
+          413,
+          'SYNC_QUOTA_EXCEEDED',
+          {
+            reason: 'request_body_too_large',
+            max_bytes: _req.path.includes('/blobs') ? config.maxUploadBytes : config.syncPushBodyLimit,
+          },
+          '请求体超过大小上限',
+        ),
+      );
+      return;
+    }
+    if (type === 'entity.parse.failed') {
+      next(new AppError(400, 'VALIDATION_FAILED', { reason: 'invalid_json' }, '请求 JSON 格式不合法'));
+      return;
+    }
+    if (type === 'encoding.unsupported' || type === 'charset.unsupported') {
+      next(new AppError(415, 'VALIDATION_FAILED', { reason: 'content_encoding_not_supported' }, '不支持的内容编码'));
+      return;
+    }
+    next(err);
+  });
+
   return router;
 }
 
@@ -1100,4 +1280,30 @@ const ALLOWED_BLOB_MIME_TYPES = new Set([
   'application/pdf',
   'text/plain',
 ]);
-const BLOB_UPLOAD_LIMIT = '16mb';
+
+function readBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  return match ? match[1]!.trim() : null;
+}
+
+function measureJsonDepth(root: unknown): number {
+  if (root === null || typeof root !== 'object') return 0;
+  let maxDepth = 1;
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 1 }];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.depth > maxDepth) maxDepth = current.depth;
+    if (current.depth > 4096) return current.depth;
+    const children = Array.isArray(current.value)
+      ? current.value
+      : Object.values(current.value as Record<string, unknown>);
+    for (const child of children) {
+      if (child !== null && typeof child === 'object') {
+        stack.push({ value: child, depth: current.depth + 1 });
+      }
+    }
+  }
+  return maxDepth;
+}

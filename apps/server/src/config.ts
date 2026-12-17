@@ -119,6 +119,20 @@ export interface Config {
   sharePasswordMaxErrors: number;
   /** 每个账号允许同时持有的有效设备凭证数量上限。 */
   syncMaxDevicesPerAccount: number;
+  /** 单条同步操作 JSON 字节上限。 */
+  syncPushMaxOpBytes: number;
+  /** 同步推送请求体上限（字节，独立于通用 JSON 限制）。 */
+  syncPushBodyLimit: number;
+  /** 同步请求 JSON 最大嵌套深度。 */
+  syncJsonDepth: number;
+  /** 单次同步推送最大操作数。 */
+  syncPushMaxBatch: number;
+  /** 同步限流窗口（毫秒）。 */
+  syncRateWindowMs: number;
+  /** 窗口内单设备最大请求数。 */
+  syncRateMaxPerDevice: number;
+  /** 窗口内单 IP 最大请求数。 */
+  syncRateMaxPerIp: number;
 }
 
 /** 配置加载失败。 */
@@ -416,5 +430,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sharePasswordLockMs: readInt(env, 'SHARE_PASSWORD_LOCK_MS', 30 * 60 * 1000),
     sharePasswordMaxErrors: readInt(env, 'SHARE_PASSWORD_MAX_ERRORS', 3),
     syncMaxDevicesPerAccount: readInt(env, 'SYNC_MAX_DEVICES_PER_ACCOUNT', 10),
+    syncPushMaxOpBytes: readInt(env, 'SYNC_PUSH_MAX_OP_BYTES', 256 * 1024),
+    syncPushBodyLimit: readInt(env, 'SYNC_PUSH_BODY_LIMIT', 4 * 1024 * 1024),
+    syncJsonDepth: readInt(env, 'SYNC_JSON_DEPTH', 32),
+    syncPushMaxBatch: readInt(env, 'SYNC_PUSH_MAX_BATCH', 100),
+    syncRateWindowMs: readInt(env, 'SYNC_RATE_WINDOW_MS', 60_000),
+    syncRateMaxPerDevice: readInt(env, 'SYNC_RATE_MAX_PER_DEVICE', 120),
+    syncRateMaxPerIp: readInt(env, 'SYNC_RATE_MAX_PER_IP', 600),
   };
 }

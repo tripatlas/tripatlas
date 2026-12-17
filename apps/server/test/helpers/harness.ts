@@ -90,6 +90,13 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     sharePasswordLockMs: 30 * 60 * 1000,
     sharePasswordMaxErrors: 3,
     syncMaxDevicesPerAccount: 10,
+    syncPushMaxOpBytes: 256 * 1024,
+    syncPushBodyLimit: 4 * 1024 * 1024,
+    syncJsonDepth: 32,
+    syncPushMaxBatch: 100,
+    syncRateWindowMs: 60_000,
+    syncRateMaxPerDevice: 120,
+    syncRateMaxPerIp: 600,
   };
 }
 

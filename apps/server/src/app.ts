@@ -137,8 +137,6 @@ export function createApp(context: AppContext): Express {
   app.use(requestId());
   app.use(requestLogger(logger));
   app.use(createCors(config.corsOrigins));
-  app.use(express.json({ limit: config.jsonBodyLimit }));
-  app.use(express.urlencoded({ extended: true, limit: config.jsonBodyLimit }));
 
   // 单实例锁丢失后立即拒绝所有写入请求（读写分离降级：GET 仍可用于排障与读取）。
   app.use((req, _res, next) => {
@@ -149,6 +147,23 @@ export function createApp(context: AppContext): Express {
     }
     next();
   });
+
+  // 同步域：账号计划库同步协议 v1（设备凭证鉴权，独立 JSON 限制与限流）。
+  // 必须挂在通用 JSON 解析之前，避免全局 2MB 限制约束同步批次。
+  app.use(
+    '/api/sync/v1',
+    createSyncV1Router({
+      db,
+      config,
+      logger,
+      users: context.users,
+      sessions: context.sessions,
+      credentials: new DeviceCredentialRepository(db),
+    }),
+  );
+
+  app.use(express.json({ limit: config.jsonBodyLimit }));
+  app.use(express.urlencoded({ extended: true, limit: config.jsonBodyLimit }));
 
   // 已绑定计划的统一写守卫（白名单）：旧写路由对已绑定计划返回 PLAN_BOUND_COMMAND_ONLY。
   app.use(createBoundPlanGuard({ db }));
@@ -346,19 +361,6 @@ export function createApp(context: AppContext): Express {
       },
       rbacDeps,
     ),
-  );
-
-  // 同步域：账号计划库同步协议 v1（设备凭证鉴权）
-  app.use(
-    '/api/sync/v1',
-    createSyncV1Router({
-      db,
-      config,
-      logger,
-      users: context.users,
-      sessions: context.sessions,
-      credentials: new DeviceCredentialRepository(db),
-    }),
   );
 
   // 旧同步路由（未绑定计划保留兼容；已绑定计划由守卫拒绝）
