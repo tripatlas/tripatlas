@@ -24,14 +24,23 @@ interface MemberLinkRow {
  */
 export function createSqliteOperatorBindingProvider(driver: SqliteDriver): OperatorBindingProvider {
   return async (): Promise<WorkspaceOperatorBinding> => {
+    let maintenanceActive = false;
+    try {
+      const maintenanceRows = await driver.query<{ active?: unknown }>(
+        'SELECT active FROM sync_maintenance WHERE id = 1',
+      );
+      maintenanceActive = Number(maintenanceRows[0]?.active ?? 0) === 1;
+    } catch {
+      // 旧库尚未迁移出维护表时视为未处于维护状态。
+    }
     const bindingRows = await driver.query<BindingRow>(
       'SELECT state, account_id, read_only FROM sync_binding WHERE id = 1',
     );
     const binding = bindingRows[0];
     if (!binding || binding.state !== 'bound') {
-      return { state: 'unbound', accountId: null, readOnly: false };
+      return { state: 'unbound', accountId: null, readOnly: maintenanceActive };
     }
-    const readOnly = Number(binding.read_only ?? 0) === 1;
+    const readOnly = maintenanceActive || Number(binding.read_only ?? 0) === 1;
     const accountId =
       typeof binding.account_id === 'string' && binding.account_id.length > 0
         ? binding.account_id

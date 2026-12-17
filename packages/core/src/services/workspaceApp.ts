@@ -19,6 +19,7 @@ import {
   createTemplateService,
   createWorkspaceService,
   type DataService,
+  type MaintenancePort,
   type TemplateService,
   type WorkspaceService,
 } from './workspaceAdminServices.js';
@@ -57,6 +58,8 @@ export interface WorkspaceAppDeps {
   readonly defaultAi?: { protocol: AiProtocol; baseUrl: string; model: string; apiKey?: string };
   /** 空间操作者绑定提供器（本地 SQLite 读取 sync_binding / sync_member_links）；未注入 = 未绑定本地 owner。 */
   readonly operatorBinding?: OperatorBindingProvider;
+  /** 维护闸门：备份/恢复/清空/绑定/解绑/迁移期间独占并取消在途同步。 */
+  readonly maintenance?: MaintenancePort;
 }
 
 /**
@@ -66,6 +69,14 @@ export interface WorkspaceAppDeps {
 export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
   const files = deps.files;
   const operatorBinding = deps.operatorBinding;
+  const maintenance = deps.maintenance;
+  const backup: WorkspaceBackupPort = maintenance
+    ? {
+        exportSnapshot: () => maintenance.runExclusive('backup', () => deps.backup.exportSnapshot()),
+        importSnapshot: (snapshot) =>
+          maintenance.runExclusive('restore', () => deps.backup.importSnapshot(snapshot)),
+      }
+    : deps.backup;
   const plans = createPlanService({
     store: deps.store,
     clock: deps.clock,
@@ -120,13 +131,15 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ids: deps.ids,
     ...(files ? { files } : {}),
     ...(deps.workspaceName ? { workspaceName: deps.workspaceName } : {}),
+    ...(maintenance ? { maintenance } : {}),
   });
   const data = createDataService({
     store: deps.store,
     clock: deps.clock,
     itinerary,
-    backup: deps.backup,
+    backup,
     ...(files ? { files } : {}),
+    ...(maintenance ? { maintenance } : {}),
   });
   return { workspace, plans, members, itinerary, expenses, drafts, templates, ai, attachments, data };
 }

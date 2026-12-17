@@ -12,11 +12,13 @@ import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
   createSqliteBackupPort,
+  createSqliteMaintenanceCoordinator,
   createSqliteOperatorBindingProvider,
   createSqliteProbeStore,
   createSqliteWorkspaceStore,
   getUserVersion,
   migrate,
+  resetStaleMaintenance,
   runDriverContract,
   type SqliteDriver,
 } from '@tripatlas/local-data';
@@ -130,11 +132,14 @@ export async function createMobileServices(log: (line: string) => void): Promise
       `本地数据库升级失败：${safeMessage(error)}。原数据库与升级前备份仍保留，应用已停止加载业务数据；请勿卸载或清除应用数据，可导出备份或等待修复后再打开。`,
     );
   }
+  const staleMaintenance = await resetStaleMaintenance(workspaceDriver);
+  if (staleMaintenance) log(`workspace.maintenance.stale_cleared=${staleMaintenance.reason ?? 'unknown'}`);
 
   const secrets = createNativeSecretStore();
   const files = createNativeAttachmentFileStore();
   const workspaceStore = createSqliteWorkspaceStore(workspaceDriver);
   const backup = createSqliteBackupPort(workspaceDriver, clock.nowIso, files);
+  const maintenance = createSqliteMaintenanceCoordinator(workspaceDriver);
   const envKey = (import.meta.env.VITE_OPENROUTER_KEY as string | undefined)?.trim() ?? '';
   const envModel = (import.meta.env.VITE_OPENROUTER_MODEL as string | undefined)?.trim() ?? '';
   const envBase = (import.meta.env.VITE_OPENROUTER_BASE_URL as string | undefined)?.trim() || 'https://openrouter.ai/api/v1';
@@ -154,6 +159,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     workspaceName: '我的旅行空间',
     ownerDisplayName: '我',
     operatorBinding: createSqliteOperatorBindingProvider(workspaceDriver),
+    maintenance,
     ...(defaultAi ? { defaultAi } : {}),
   });
   const workspaceInfo = await app.workspace.info();

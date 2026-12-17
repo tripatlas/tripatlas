@@ -130,6 +130,7 @@ export type {
   DataService,
   ImportIntoPlanOptions,
   ImportIntoPlanResult,
+  MaintenancePort,
 } from './services/workspaceAdminServices.js';
 export type { AppServices } from './services/appServices.js';
 

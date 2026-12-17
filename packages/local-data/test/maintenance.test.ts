@@ -1,0 +1,240 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  AppError,
+  createWorkspaceApp,
+  type AiTransport,
+  type SecretStore,
+} from '@tripatlas/core';
+
+import {
+  MaintenanceError,
+  cleanupOrphanTempFiles,
+  createMemoryAttachmentFileStore,
+  createSqliteBackupPort,
+  createSqliteMaintenanceCoordinator,
+  createSqliteOperatorBindingProvider,
+  createSqliteWorkspaceStore,
+  LOCAL_MIGRATIONS,
+  migrate,
+  resetStaleMaintenance,
+} from '../src/index.js';
+import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+
+const tempDirs: string[] = [];
+const drivers: Array<{ close(): Promise<void> }> = [];
+
+afterEach(async () => {
+  for (const driver of drivers.splice(0)) await driver.close().catch(() => undefined);
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function memorySecrets(): SecretStore {
+  const values = new Map<string, string>();
+  return {
+    async get(key) { return values.get(key) ?? null; },
+    async set(key, value) { values.set(key, value); },
+    async remove(key) { values.delete(key); },
+  };
+}
+
+async function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-maint-'));
+  tempDirs.push(dir);
+  const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+  drivers.push(driver);
+  await driver.open();
+  await migrate(driver, LOCAL_MIGRATIONS);
+  const store = createSqliteWorkspaceStore(driver);
+  const files = createMemoryAttachmentFileStore();
+  let seq = 0;
+  const clock = { nowIso: () => new Date(2026, 0, 1, 0, 0, seq).toISOString() };
+  const ids = { newId: () => `mt-${(seq += 1)}` };
+  const transport: AiTransport = {
+    async send() { return { status: 200, bodyText: '{}' }; },
+  };
+  const coordinator = createSqliteMaintenanceCoordinator(driver, { owner: 'test' });
+  const reasons: string[] = [];
+  const app = createWorkspaceApp({
+    store,
+    clock,
+    ids,
+    secrets: memorySecrets(),
+    transport,
+    backup: createSqliteBackupPort(driver, clock.nowIso, files),
+    files,
+    operatorBinding: createSqliteOperatorBindingProvider(driver),
+    maintenance: {
+      runExclusive: (reason, fn) => {
+        reasons.push(reason);
+        return coordinator.runExclusive(reason, fn);
+      },
+    },
+  });
+  const plan = await app.plans.create({
+    title: '维护测试', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
+  });
+  return { dir, driver, store, app, coordinator, plan, reasons };
+}
+
+async function expectAppError(run: () => Promise<unknown>): Promise<AppError> {
+  let caught: unknown;
+  try {
+    await run();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(AppError);
+  return caught as AppError;
+}
+
+describe('本地维护闸门', () => {
+  it('维护期间操作者上下文只读并拒绝写入，结束后恢复', async () => {
+    const { app, coordinator, plan } = await setup();
+    const before = await app.plans.getSummary(plan.id);
+    expect(before.access?.readOnly).toBe(false);
+
+    const result = await coordinator.runExclusive('backup', async (state) => {
+      expect(state.active).toBe(true);
+      expect(state.reason).toBe('backup');
+      expect((await coordinator.getState()).active).toBe(true);
+      expect(await coordinator.isActive()).toBe(true);
+
+      const summary = await app.plans.getSummary(plan.id);
+      expect(summary.access?.readOnly).toBe(true);
+      expect(summary.access?.actions).toEqual([
+        'plan:read', 'itinerary:read', 'member:read', 'expense:read', 'attachment:read',
+      ]);
+
+      const error = await expectAppError(() => app.plans.update(plan.id, { title: '维护中不能改' }));
+      expect(error.code).toBe('FORBIDDEN');
+      expect(error.details['action']).toBe('plan:update');
+
+      // 只读仍可读取。
+      expect((await app.plans.getSummary(plan.id)).title).toBe('维护测试');
+      return 'maintained';
+    });
+    expect(result).toBe('maintained');
+
+    const after = await coordinator.getState();
+    expect(after.active).toBe(false);
+    expect(after.reason).toBeNull();
+    expect(after.token).toBeNull();
+    const updated = await app.plans.update(plan.id, { title: '维护结束可写' });
+    expect(updated.title).toBe('维护结束可写');
+  });
+
+  it('取得独占权前取消并等待在途同步，维护期间拒绝登记新同步', async () => {
+    const { coordinator } = await setup();
+    const events: string[] = [];
+    const work = await coordinator.beginSyncWork('pull');
+    work.signal.addEventListener('abort', () => {
+      events.push(`sync:aborted:${String(work.signal.reason)}`);
+      // 模拟同步任务响应取消并完成清理。
+      setTimeout(() => {
+        events.push('sync:done');
+        work.complete();
+      }, 20);
+    });
+
+    const result = await coordinator.runExclusive('restore', async () => {
+      events.push('maintenance:start');
+      await expect(coordinator.beginSyncWork('push')).rejects.toMatchObject({
+        code: 'MAINTENANCE_ACTIVE',
+      });
+      return 'done';
+    });
+    expect(result).toBe('done');
+    expect(events).toEqual(['sync:aborted:restore', 'sync:done', 'maintenance:start']);
+
+    const next = await coordinator.beginSyncWork('push');
+    expect(next.signal.aborted).toBe(false);
+    next.complete();
+  });
+
+  it('并发维护请求按顺序串行执行', async () => {
+    const { coordinator } = await setup();
+    const events: string[] = [];
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const first = coordinator.runExclusive('backup', async () => {
+      events.push('first:start');
+      await sleep(30);
+      events.push('first:end');
+    });
+    const second = coordinator.runExclusive('clear', async () => {
+      events.push('second:start');
+    });
+    await Promise.all([first, second]);
+    expect(events).toEqual(['first:start', 'first:end', 'second:start']);
+  });
+
+  it('写入前校验绑定代次', async () => {
+    const { driver, coordinator } = await setup();
+    await driver.execute(
+      `INSERT INTO sync_binding (id, state, account_id, binding_generation, updated_at)
+       VALUES (1, 'unbound', NULL, 3, '2026-01-01T00:00:00.000Z')`,
+    );
+    expect(await coordinator.readBindingGeneration()).toBe(3);
+    await expect(coordinator.assertBindingGeneration(3)).resolves.toBeUndefined();
+    await expect(coordinator.assertBindingGeneration(2)).rejects.toMatchObject({
+      code: 'MAINTENANCE_BUSY',
+    });
+    await expect(coordinator.assertBindingGeneration(null)).resolves.toBeUndefined();
+  });
+
+  it('启动时清理崩溃遗留的维护标记，恢复可写状态', async () => {
+    const { driver, app, coordinator, plan } = await setup();
+    await driver.execute(
+      `INSERT INTO sync_maintenance (id, active, reason, owner, token, started_at, updated_at)
+       VALUES (1, 1, 'restore', 'old', 'stale-token', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+       ON CONFLICT(id) DO UPDATE SET active = 1, reason = 'restore', token = 'stale-token'`,
+    );
+    const summaryDuring = await app.plans.getSummary(plan.id);
+    expect(summaryDuring.access?.readOnly).toBe(true);
+    expect(await coordinator.isActive()).toBe(true);
+    await expect(coordinator.beginSyncWork('pull')).rejects.toBeInstanceOf(MaintenanceError);
+
+    const stale = await resetStaleMaintenance(driver);
+    expect(stale).toMatchObject({ active: true, reason: 'restore', owner: 'old', token: 'stale-token' });
+    expect(await resetStaleMaintenance(driver)).toBeNull();
+    expect(await coordinator.isActive()).toBe(false);
+    const summaryAfter = await app.plans.getSummary(plan.id);
+    expect(summaryAfter.access?.readOnly).toBe(false);
+    expect((await app.plans.update(plan.id, { title: '清理后可写' })).title).toBe('清理后可写');
+  });
+
+  it('备份、恢复、清空通过维护闸门独占执行，结束后不留维护标记', async () => {
+    const { app, coordinator, reasons } = await setup();
+    const exported = await app.data.exportBackup();
+    expect(reasons).toEqual(['backup']);
+    expect((await coordinator.getState()).active).toBe(false);
+
+    const restored = await app.data.restoreBackup(exported.json);
+    expect(restored.restored).toBe(true);
+    expect(reasons).toEqual(['backup', 'restore']);
+    expect((await coordinator.getState()).active).toBe(false);
+
+    await app.data.clearAllData();
+    expect(reasons).toEqual(['backup', 'restore', 'clear']);
+    expect((await coordinator.getState()).active).toBe(false);
+
+    // workspace 级清空同样经过维护闸门。
+    await app.workspace.deleteAllData();
+    expect(reasons).toEqual(['backup', 'restore', 'clear', 'clear']);
+    expect((await coordinator.getState()).active).toBe(false);
+  });
+
+  it('只清理临时 staging 文件，不触碰其他文件', async () => {
+    const files = ['a.tmp', 'b.PARTIAL', 'dir/c.tmp-123.db', 'keep.db', 'keep.json', 'note.tmpx'];
+    const removed: string[] = [];
+    const count = await cleanupOrphanTempFiles(
+      async () => files,
+      async (path) => { removed.push(path); },
+    );
+    expect(count).toBe(3);
+    expect(removed).toEqual(['a.tmp', 'b.PARTIAL', 'dir/c.tmp-123.db']);
+  });
+});

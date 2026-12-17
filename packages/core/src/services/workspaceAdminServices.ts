@@ -34,12 +34,18 @@ export interface WorkspaceService {
   deleteAllData(): Promise<void>;
 }
 
+/** 维护闸门端口：备份/恢复/清空等独占操作期间取消并等待同步、UI 只读。 */
+export interface MaintenancePort {
+  runExclusive<T>(reason: string, fn: () => Promise<T>): Promise<T>;
+}
+
 export function createWorkspaceService(deps: {
   store: WorkspaceStore;
   clock: Clock;
   ids: IdGenerator;
   files?: AttachmentFileStore;
   workspaceName?: string;
+  maintenance?: MaintenancePort;
 }): WorkspaceService {
   const { store, clock, ids } = deps;
 
@@ -78,17 +84,21 @@ export function createWorkspaceService(deps: {
     },
 
     async deleteAllData(): Promise<void> {
-      const current = await ensureInfo();
-      const attachmentIds = deps.files
-        ? (await store.attachments.listAll()).map((item) => item.id)
-        : [];
-      await store.clearAll();
-      if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
-      const fresh: WorkspaceInfo = {
-        ...current,
-        createdAt: clock.nowIso(),
+      const run = async (): Promise<void> => {
+        const current = await ensureInfo();
+        const attachmentIds = deps.files
+          ? (await store.attachments.listAll()).map((item) => item.id)
+          : [];
+        await store.clearAll();
+        if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
+        const fresh: WorkspaceInfo = {
+          ...current,
+          createdAt: clock.nowIso(),
+        };
+        await store.meta.set('workspace', JSON.stringify(fresh));
       };
-      await store.meta.set('workspace', JSON.stringify(fresh));
+      if (deps.maintenance) return deps.maintenance.runExclusive('clear', run);
+      return run();
     },
   };
 }
@@ -239,6 +249,7 @@ export function createDataService(deps: {
   itinerary: ItineraryService;
   backup: WorkspaceBackupPort;
   files?: AttachmentFileStore;
+  maintenance?: MaintenancePort;
 }): DataService {
   const { store, clock, itinerary, backup } = deps;
 
@@ -366,11 +377,15 @@ export function createDataService(deps: {
     },
 
     async clearAllData(): Promise<void> {
-      const attachmentIds = deps.files
-        ? (await store.attachments.listAll()).map((item) => item.id)
-        : [];
-      await store.clearAll();
-      if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
+      const run = async (): Promise<void> => {
+        const attachmentIds = deps.files
+          ? (await store.attachments.listAll()).map((item) => item.id)
+          : [];
+        await store.clearAll();
+        if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
+      };
+      if (deps.maintenance) return deps.maintenance.runExclusive('clear', run);
+      return run();
     },
   };
 }

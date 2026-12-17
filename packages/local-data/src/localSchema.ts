@@ -373,6 +373,22 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_sync_member_links_account ON sync_member_links (account_id, plan_id)`,
     ],
   },
+  {
+    version: 5,
+    name: 'maintenance_gate',
+    statements: [
+      // 维护闸门状态（备份、恢复、清空、绑定、解绑、迁移期间独占）；属于同步元数据，不进入备份。
+      `CREATE TABLE IF NOT EXISTS sync_maintenance (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        active INTEGER NOT NULL DEFAULT 0,
+        reason TEXT,
+        owner TEXT,
+        token TEXT,
+        started_at TEXT,
+        updated_at TEXT NOT NULL
+      )`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -400,6 +416,7 @@ export const BACKUP_TABLES: readonly string[] = LOCAL_TABLES;
 export const SYNC_TABLES: readonly string[] = [
   'sync_binding',
   'sync_member_links',
+  'sync_maintenance',
   'sync_replica',
   'sync_cursor',
   'sync_outbox',
