@@ -183,6 +183,31 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     expect((await readItinerary(planId))['versions']).toHaveLength(2);
   });
 
+  it('并发采纳同一草稿：只落一个版本，两个请求返回同一版本', async () => {
+    const { planId } = await planWithVersion();
+    const draftId = String((await createDraft(planId))['id']);
+
+    const [first, second] = await Promise.all([
+      harness.request().post(`/api/drafts/${draftId}/adopt`).set('Authorization', `Bearer ${ownerToken}`),
+      harness.request().post(`/api/drafts/${draftId}/adopt`).set('Authorization', `Bearer ${ownerToken}`),
+    ]);
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const firstVersion = first.body['version'] as Record<string, unknown>;
+    const secondVersion = second.body['version'] as Record<string, unknown>;
+    expect(firstVersion['id']).toBe(secondVersion['id']);
+    expect(Number(firstVersion['version_no'])).toBe(2);
+
+    const after = await readItinerary(planId);
+    expect(after['versions']).toHaveLength(2);
+    expect(activeIdOf(after)).toBe(firstVersion['id']);
+
+    const audit = await harness.db.query<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM audit_log WHERE action = 'draft.adopt' AND target_id = ?",
+      [draftId],
+    );
+    expect(Number(audit.rows[0]?.total)).toBe(1);
+  });
+
   it('基准版本落后：允许采纳，但响应与详情都带 conflict', async () => {
     const { planId } = await planWithVersion();
     const draft = await createDraft(planId);

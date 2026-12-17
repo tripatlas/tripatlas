@@ -118,11 +118,12 @@ export class DraftRepository {
    * @param draftId 草稿 id。
    * @param versionId 采纳后落成的版本 id。
    */
-  async markAdopted(draftId: string, versionId: string): Promise<void> {
-    await this.db.exec("UPDATE drafts SET status = 'adopted', adopted_version_id = ? WHERE id = ?", [
-      versionId,
-      draftId,
-    ]);
+  async markAdopted(draftId: string, versionId: string): Promise<boolean> {
+    const changed = await this.db.exec(
+      "UPDATE drafts SET status = 'adopted', adopted_version_id = ? WHERE id = ? AND status != 'adopted'",
+      [versionId, draftId],
+    );
+    return changed > 0;
   }
 
   /**

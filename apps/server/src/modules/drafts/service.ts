@@ -404,37 +404,58 @@ export async function adoptDraft(
   draftId: string,
   actor: DraftActor,
 ): Promise<DraftAdoption> {
-  const row = await deps.drafts.findById(draftId);
-  if (!row) throw AppError.notFound('草稿不存在');
+  const initial = await deps.drafts.findById(draftId);
+  if (!initial) throw AppError.notFound('草稿不存在');
 
-  const baseVersionNo = Number(row.base_version_no);
+  type AdoptOutcome =
+    | { kind: 'existing'; versionId: string }
+    | { kind: 'created'; version: ItineraryVersionSummary; conflict: DraftConflict | null };
 
-  // 已采纳 → 幂等返回首次落成的版本（重复点击不会产生第二个版本）。
-  if (row.status === 'adopted' && row.adopted_version_id) {
-    const existing = await deps.itinerary.findByPlanAndId(row.plan_id, row.adopted_version_id);
-    if (!existing) {
-      throw AppError.conflict({ reason: 'adopted_version_missing', draft_id: row.id }, '草稿已采纳，但对应版本已被删除');
+  // 声明草稿 → 创建版本 → 生效指针 → 审计：同一事务。
+  // 先锁计划行再重读草稿，使并发采纳串行化：后到的请求会看到 adopted 并返回同一版本。
+  const outcome = await deps.db.transaction(async (tx): Promise<AdoptOutcome> => {
+    await deps.itinerary.lockPlan(initial.plan_id);
+    const row = await deps.drafts.findById(draftId);
+    if (!row) throw AppError.notFound('草稿不存在');
+
+    const baseVersionNo = Number(row.base_version_no);
+
+    // 已采纳 → 幂等返回首次落成的版本（重复点击不会产生第二个版本）。
+    if (row.status === 'adopted' && row.adopted_version_id) {
+      const existing = await deps.itinerary.findByPlanAndId(row.plan_id, row.adopted_version_id);
+      if (!existing) {
+        throw AppError.conflict(
+          { reason: 'adopted_version_missing', draft_id: row.id },
+          '草稿已采纳，但对应版本已被删除',
+        );
+      }
+      return { kind: 'existing', versionId: existing.id };
     }
-    return { draft: await toView(deps, row), version: toVersionSummary(existing) };
-  }
 
-  if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
+    if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
 
-  const currentVersionNo = await deps.itinerary.currentVersionNo(row.plan_id);
-  if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
+    const currentVersionNo = await deps.itinerary.currentVersionNo(row.plan_id);
+    if (baseVersionNo > currentVersionNo) throw baseAheadError(baseVersionNo, currentVersionNo);
 
-  // 基准落后仍允许采纳，但响应里带 `conflict`（前端提示「基于 v5，当前 v7」）。
-  const conflict = buildDraftConflict(baseVersionNo, currentVersionNo);
-  const payload = parseJson<Record<string, unknown>>(row.payload, {});
+    // 基准落后仍允许采纳，但响应里带 `conflict`（前端提示「基于 v5，当前 v7」）。
+    const conflict = buildDraftConflict(baseVersionNo, currentVersionNo);
+    const payload = parseJson<Record<string, unknown>>(row.payload, {});
 
-  const version = await createVersion(deps, row.plan_id, actor.userId, {
-    payload,
-    source: 'ai',
-    note: baseVersionNo === 0 ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
-  });
+    // 嵌套事务在驱动层退化为 SAVEPOINT，仍属于当前外层事务；失败会整体回滚。
+    const version = await createVersion(deps, row.plan_id, actor.userId, {
+      payload,
+      source: 'ai',
+      note: baseVersionNo === 0 ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
+    });
 
-  await deps.db.transaction(async (tx) => {
-    await deps.drafts.markAdopted(draftId, version.id);
+    const marked = await deps.drafts.markAdopted(draftId, version.id);
+    if (!marked) {
+      throw AppError.conflict(
+        { reason: 'draft_state_changed', draft_id: draftId },
+        '草稿状态已变化，本次采纳已回滚，请刷新后重试',
+      );
+    }
+
     await writeAudit(tx, {
       actorUserId: actor.userId,
       actorRole: actor.platformRole,
@@ -455,17 +476,27 @@ export async function adoptDraft(
       userAgent: actor.userAgent,
       requestId: actor.requestId,
     });
+    return { kind: 'created', version, conflict };
   });
 
   const adoptedRow = await deps.drafts.findById(draftId);
   if (!adoptedRow) throw AppError.notFound('草稿不存在');
-  const versionRow = await deps.itinerary.findByPlanAndId(row.plan_id, version.id);
+
+  if (outcome.kind === 'existing') {
+    const existing = await deps.itinerary.findByPlanAndId(adoptedRow.plan_id, outcome.versionId);
+    if (!existing) {
+      throw AppError.conflict({ reason: 'adopted_version_missing', draft_id: draftId }, '草稿已采纳，但对应版本已被删除');
+    }
+    return { draft: await toView(deps, adoptedRow), version: toVersionSummary(existing) };
+  }
+
+  const versionRow = await deps.itinerary.findByPlanAndId(adoptedRow.plan_id, outcome.version.id);
   if (!versionRow) throw AppError.notFound('行程版本不存在');
   const draft = await toView(deps, adoptedRow);
   // 【conflict 用「采纳前」算出来的那一份】采纳刚落了一个新版本，`toView` 会拿
   // 采纳后的最新版本号重新比对，于是「基准 1 / 采纳前当前 1」会变成「基准 1 / 当前 2」
   // —— 那是在向用户提示一个刚刚已经被解决掉的冲突。因此这里覆盖为采纳前的判定。
-  return { draft: { ...draft, conflict }, version: toVersionSummary(versionRow) };
+  return { draft: { ...draft, conflict: outcome.conflict }, version: toVersionSummary(versionRow) };
 }
 
 /**
