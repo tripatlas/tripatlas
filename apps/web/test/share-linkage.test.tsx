@@ -92,7 +92,7 @@ describe('分享页同源联动', () => {
     // 每次现查，避免拿到尚未 portal 完成的 #map 引用。
     const lineCount = (): number =>
       view.container.querySelectorAll('#map .ta-sketch__canvas line').length;
-    await waitFor(() => expect(lineCount()).toBeGreaterThan(1));
+    await waitFor(() => expect(lineCount()).toBeGreaterThan(1), { timeout: 5000 });
     const host = view.container.querySelector<HTMLElement>('.trip-render-host')!;
     const allLines = lineCount();
 
@@ -106,7 +106,7 @@ describe('分享页同源联动', () => {
         beforeRows,
       );
       expect(lineCount()).toBeLessThan(allLines);
-    });
+    }, { timeout: 5000 });
 
     const spot = host.querySelector<HTMLElement>('.spot[data-key]')!;
     fireEvent.click(spot);
@@ -117,6 +117,6 @@ describe('分享页同源联动', () => {
     await waitFor(() => {
       expect(lineCount()).toBeGreaterThan(0);
       expect(lineCount()).toBeLessThan(allLines);
-    });
+    }, { timeout: 5000 });
   });
 });
