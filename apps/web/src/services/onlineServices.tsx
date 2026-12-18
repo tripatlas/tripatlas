@@ -90,6 +90,11 @@ export const webOnlineServices: OnlineServices = {
     saveItineraryVersion: (input) => guarded(() => onlineApi.saveItineraryVersion(input)),
     restoreItineraryVersion: (planId, from) =>
       guarded(() => onlineApi.restoreItineraryVersion(planId, from)),
+    saveItineraryPhases: (planId, input) => guarded(() => onlineApi.saveItineraryPhases(planId, input)),
+    activateItineraryVersion: (planId, versionId) =>
+      guarded(() => onlineApi.activateItineraryVersion(planId, versionId)),
+    deleteItineraryVersion: (planId, versionId) =>
+      guarded(() => onlineApi.deleteItineraryVersion(planId, versionId)),
   },
   expenses: {
     listExpenses: (planId, query) => guarded(() => onlineApi.listExpenses(planId, query)),

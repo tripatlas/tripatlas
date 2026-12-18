@@ -33,6 +33,9 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       getActiveItinerary: fn,
       saveItineraryVersion: fn,
       restoreItineraryVersion: fn,
+      saveItineraryPhases: fn,
+      activateItineraryVersion: fn,
+      deleteItineraryVersion: fn,
     },
     expenses: {
       listExpenses: fn,

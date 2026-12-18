@@ -431,7 +431,7 @@
 - 基线过期或并发冲突返回 `409 CONFLICT`，`details` 携带冲突 ID、候选完整值、当前修订与解决端点；`ApiError` 透传 `details`。
 - Web 提供冲突列表、候选对比、解决与刷新界面。计划资料与回收站写入直接读取 `GET /api/plans/:planId/sync-commands/baseline`：已绑定计划的资料修改仅发送受影响字段组的 `base_tokens` 与 `base_revision_id`，日期/预算成对提供完整字段组（空值显式为 `null`），删除/恢复直接发送 `plan.delete`/`plan.restore` 与 `plan/lifecycle` 令牌；仅未绑定计划调用旧 PATCH/DELETE/restore。并发进入绑定时重新读取基线改走命令，不执行 GET 计划合并读改写。
 - Web 匿名成员新增、显示名/顺序/非 owner 角色修改与软删除走 `member.add`/`member.update`/`member.remove` 命令，修改与删除携带受影响字段组令牌，不调用账号成员旧路由；已绑定计划 Web 团队页隐藏账号成员邀请、角色变更与所有权转移入口并显示说明，不把服务端 403 作为通用错误暴露。
-- 版本创建携带 `expected_active_version_id`，派生阶段版本携带 `base_version_id`。
+- 版本与阶段写路径：已绑定计划创建版本走 `version.create` 并携带当前 `expected_active_version_id`、`plan/activeVersionId` 令牌（回退版本另带 `base_version_id`）；阶段更新走 `version.set_phases` 以 `base_version_id` 从当前生效版本派生，携带 `plan/activeVersionId` 与基础版本 `content` 字段组令牌；在线切换 `version.activate` 与删除墓碑 `version.delete` 走命令并携带 `plan/activeVersionId` 与目标 `lifecycle` 令牌。仅未绑定计划调用旧 `itineraryApi` 写路由；并发进入绑定时重新读取基线改走命令，不先调用旧写再失败回退。
 - 草稿采纳走命令层单事务且幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计，重试不重复落版本。
 - 已绑定计划首版关闭 MCP 与平台 AI 的正式写回，临时草稿生成可保留。
 

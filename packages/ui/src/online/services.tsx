@@ -6,7 +6,7 @@
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
-import type { MemberRole } from '@tripatlas/core/types';
+import type { MemberRole, Phase } from '@tripatlas/core/types';
 import type {
   AiChannels,
   AiConfigInput,
@@ -201,6 +201,13 @@ export interface OnlineSaveItineraryVersionInput {
   source: ItineraryVersionDetail['source'];
   importLevel?: 'L0' | 'L1' | 'L2';
   note?: string;
+  baseVersionId?: string;
+}
+
+/** 行程版本写命令结果。 */
+export interface OnlineItineraryVersionMutationResult {
+  versionId: string;
+  activeVersionId: string | null;
 }
 
 /** 宿主键值存储端口（页面不直接访问浏览器存储）。 */
@@ -271,6 +278,18 @@ export interface OnlineServices {
       planId: string,
       from: ItineraryVersionDetail,
     ): Promise<ItineraryVersionDetail>;
+    saveItineraryPhases(
+      planId: string,
+      input: { phases: Phase[]; baseVersionId?: string; expectedActiveVersionId?: string | null },
+    ): Promise<OnlineItineraryVersionMutationResult>;
+    activateItineraryVersion(
+      planId: string,
+      versionId: string,
+    ): Promise<OnlineItineraryVersionMutationResult>;
+    deleteItineraryVersion(
+      planId: string,
+      versionId: string,
+    ): Promise<OnlineItineraryVersionMutationResult>;
   };
   expenses: {
     listExpenses(planId: string, query?: ExpenseQuery): Promise<Expense[]>;

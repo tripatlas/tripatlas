@@ -997,6 +997,11 @@ async function route(ctx: Ctx): Promise<Response> {
  if (draftsCreate && method === 'POST') return createDraft(draftsCreate[1]!, body, userId);
 
  // 行程
+ // 未绑定的测试服务端不暴露同步基线，供未绑定写路径回落到旧路由。
+ const syncBaseline = /^\/api\/plans\/([^/]+)\/sync-commands\/baseline$/.exec(path);
+ if (syncBaseline && method === 'GET') {
+ return errorRes(409, 'CONFLICT', '计划尚未绑定', { reason: 'plan_not_bound' });
+ }
  const itin = /^\/api\/plans\/([^/]+)\/itinerary$/.exec(path);
  if (itin && method === 'GET') {
  const planId = itin[1]!;

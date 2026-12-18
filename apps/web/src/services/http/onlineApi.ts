@@ -8,7 +8,7 @@
  * 数据流：OnlineServices → services/http/onlineApi → services/http/* → server。
  */
 
-import type { Expense, Member, TripData } from '@tripatlas/core/types';
+import type { Expense, Member, Phase, TripData } from '@tripatlas/core/types';
 
 import { ApiError, request } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
@@ -401,36 +401,87 @@ export async function getActiveItinerary(
   return bundle.activeDetail;
 }
 
+/** 已绑定计划的版本写命令结果（版本 id 与当前生效指针）。 */
+export interface ItineraryVersionMutationResult {
+  versionId: string;
+  activeVersionId: string | null;
+}
+
+function versionIdFromResult(result: Record<string, unknown>): string {
+  const id = result['version_id'];
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new ApiError(502, '同步命令响应缺少 version_id', 'INVALID_RESPONSE');
+  }
+  return id;
+}
+
+async function activeVersionId(planId: string): Promise<string | null> {
+  return (await itineraryApi.detail(planId)).active?.id ?? null;
+}
+
+async function runBoundVersionCreate(
+  planId: string,
+  input: SaveItineraryVersionInput,
+  baseline: SyncBaseline,
+): Promise<ItineraryVersionDetail> {
+  const expectedActive = await activeVersionId(planId);
+  const payload: Record<string, unknown> = {
+    payload: input.trip,
+    source: input.source,
+    expected_active_version_id: expectedActive,
+  };
+  if (input.importLevel) payload['import_level'] = input.importLevel;
+  if (input.note) payload['note'] = input.note;
+  if (input.baseVersionId) payload['base_version_id'] = input.baseVersionId;
+  const result = await executeSyncCommand(
+    planId,
+    'version.create',
+    payload,
+    String(baseline.revision),
+    newId('mut'),
+    fieldBaseTokens(baseline, ['plan/activeVersionId']),
+  );
+  return getVersionDetail(planId, versionIdFromResult(result));
+}
+
 /**
  * 保存一个新的行程版本（导入 / 手改 / 回退 / 采纳 AI 草稿都走这里）。
  *
- * 【口径】正文直接作为服务端扁平 `payload` 发送；阶段由服务端从正文自动派生
- * （`safeDerivePhases`），前端不上传 `phases`。返回**详情**（已生效）。
- *
- * @param input 保存入参。
+ * 已绑定计划直接带 `expected_active_version_id` 与基线发 `version.create`；
+ * 未绑定计划走旧版本写路由。返回**详情**（已生效）。
  */
-export async function saveItineraryVersion(input: {
+export async function saveItineraryVersion(input: SaveItineraryVersionInput): Promise<ItineraryVersionDetail> {
+  const baseline = await readOptionalSyncBaseline(input.planId);
+  if (baseline) return runBoundVersionCreate(input.planId, input, baseline);
+  try {
+    return await itineraryApi.createVersion(input.planId, {
+      trip: input.trip,
+      source: input.source,
+      ...(input.importLevel ? { importLevel: input.importLevel } : {}),
+      ...(input.note ? { note: input.note } : {}),
+      clientMutationId: newId('mut'),
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    const bound = await getSyncBaseline(input.planId);
+    return runBoundVersionCreate(input.planId, input, bound);
+  }
+}
+
+/** 版本保存入参。 */
+export interface SaveItineraryVersionInput {
   planId: string;
   trip: TripData;
   source: ItineraryVersionDetail['source'];
   importLevel?: 'L0' | 'L1' | 'L2';
   note?: string;
-}): Promise<ItineraryVersionDetail> {
-  return itineraryApi.createVersion(input.planId, {
-    trip: input.trip,
-    source: input.source,
-    ...(input.importLevel ? { importLevel: input.importLevel } : {}),
-    ...(input.note ? { note: input.note } : {}),
-    clientMutationId: newId('mut'),
-  });
+  /** 回退/派生来源版本 ID（命令层 `base_version_id`）。 */
+  baseVersionId?: string;
 }
 
 /**
  * 「设为当前」= 以某个历史版本为内容**落一个新版本**（不做原地回退）。
- *
- * @param planId 计划 id。
- * @param from 作为内容来源的历史版本详情。
- * @returns 新落下的版本详情（`source = 'restore'`）。
+ * 已绑定计划走 `version.create` 并携带 `base_version_id`。
  */
 export async function restoreItineraryVersion(
   planId: string,
@@ -441,7 +492,102 @@ export async function restoreItineraryVersion(
     trip: from.data,
     source: 'restore',
     note: `回退自 v${from.version_no}`,
+    baseVersionId: from.id,
   });
+}
+
+/** 阶段更新入参（命令层创建派生版本）。 */
+export interface SaveItineraryPhasesInput {
+  phases: Phase[];
+  baseVersionId?: string;
+  expectedActiveVersionId?: string | null;
+}
+
+/** 更新阶段：已绑定计划走 `version.set_phases` 派生新版本；未绑定计划走旧阶段路由。 */
+export async function saveItineraryPhases(
+  planId: string,
+  input: SaveItineraryPhasesInput,
+): Promise<ItineraryVersionMutationResult> {
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (!baseline) {
+    await itineraryApi.savePhases(planId, input.phases);
+    return { versionId: '', activeVersionId: await activeVersionId(planId) };
+  }
+  const currentActive = input.expectedActiveVersionId !== undefined
+    ? input.expectedActiveVersionId
+    : await activeVersionId(planId);
+  const baseVersionId = input.baseVersionId ?? currentActive;
+  const registers = ['plan/activeVersionId'];
+  if (baseVersionId) registers.push(`itin/${baseVersionId}/content`);
+  const result = await executeSyncCommand(
+    planId,
+    'version.set_phases',
+    {
+      phases: input.phases,
+      base_version_id: baseVersionId,
+      expected_active_version_id: currentActive,
+    },
+    String(baseline.revision),
+    newId('mut'),
+    fieldBaseTokens(baseline, registers),
+  );
+  const versionId = versionIdFromResult(result);
+  return {
+    versionId,
+    activeVersionId: typeof result['active_version_id'] === 'string' ? result['active_version_id'] : versionId,
+  };
+}
+
+/** 在线切换生效版本指针：已绑定计划走 `version.activate`；未绑定计划沿用旧模型生成回退版本。 */
+export async function activateItineraryVersion(
+  planId: string,
+  versionId: string,
+): Promise<ItineraryVersionMutationResult> {
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (!baseline) {
+    const from = await getVersionDetail(planId, versionId);
+    const restored = await restoreItineraryVersion(planId, from);
+    return { versionId: restored.id, activeVersionId: restored.id };
+  }
+  const currentActive = await activeVersionId(planId);
+  const result = await executeSyncCommand(
+    planId,
+    'version.activate',
+    { version_id: versionId, expected_active_version_id: currentActive },
+    String(baseline.revision),
+    newId('mut'),
+    fieldBaseTokens(baseline, ['plan/activeVersionId', `itin/${versionId}/lifecycle`]),
+  );
+  return {
+    versionId,
+    activeVersionId: typeof result['active_version_id'] === 'string' ? result['active_version_id'] : versionId,
+  };
+}
+
+/** 删除版本（墓碑）：已绑定计划走 `version.delete`；未绑定计划走旧删除路由。 */
+export async function deleteItineraryVersion(
+  planId: string,
+  versionId: string,
+): Promise<ItineraryVersionMutationResult> {
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (!baseline) {
+    await itineraryApi.removeVersion(planId, versionId);
+    return { versionId, activeVersionId: await activeVersionId(planId) };
+  }
+  const currentActive = await activeVersionId(planId);
+  const result = await executeSyncCommand(
+    planId,
+    'version.delete',
+    { version_id: versionId, expected_active_version_id: currentActive },
+    String(baseline.revision),
+    newId('mut'),
+    fieldBaseTokens(baseline, ['plan/activeVersionId', `itin/${versionId}/lifecycle`]),
+  );
+  const nextActive = result['active_version_id'];
+  return {
+    versionId,
+    activeVersionId: typeof nextActive === 'string' ? nextActive : null,
+  };
 }
 
 /* ── 成员 ─────────────────────────────────────────────────── */
