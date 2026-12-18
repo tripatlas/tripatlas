@@ -33,9 +33,24 @@ async function queryOn<T extends Record<string, unknown>>(
   return (result.values ?? []).map((row) => ({ ...(row as Record<string, unknown>) }) as T);
 }
 
+export interface CommunitySqliteConnection {
+  checkConnectionsConsistency(): Promise<{ result?: boolean }>;
+  closeAllConnections(): Promise<void>;
+  createConnection(
+    database: string,
+    encrypted: boolean,
+    mode: string,
+    version: number,
+    readonly: boolean,
+  ): Promise<SQLiteDBConnection>;
+  closeConnection(database: string, readonly: boolean): Promise<void>;
+}
+
 /** 社区 SQLite 驱动（@capacitor-community/sqlite 9.0.0，支持 SQLCipher）。 */
-export function createCommunitySqliteDriver(database: string): SqliteDriver {
-  const connection = new SQLiteConnection(CapacitorSQLite);
+export function createCommunitySqliteDriver(
+  database: string,
+  connection: CommunitySqliteConnection = new SQLiteConnection(CapacitorSQLite),
+): SqliteDriver {
   let db: SQLiteDBConnection | null = null;
   const queue = createSerialQueue();
 

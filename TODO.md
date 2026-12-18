@@ -97,7 +97,7 @@
 - [x] 维护闸门基础：`sync_maintenance`（迁移 v5）与 `createSqliteMaintenanceCoordinator`（`getState`/`isActive`/`runExclusive`/`beginSyncWork`/`cancelAndWaitInFlight`/`assertBindingGeneration`）；core 备份/恢复/清空接入独占闸门；维护期操作者只读；启动清理遗留维护标记与临时文件；移动端接入；`local-data/test/maintenance.test.ts` 已覆盖基础协调逻辑。
 - [x] 维护闸门完整接入：同步协调器已接入 `beginSyncWork` 并在取消时等待在途同步（`outcome='cancelled'` 零表写入），绑定、解绑与移除本机副本持独占权，写响应落地前校验绑定代次、落地事务内复核 `state='bound'`（`syncCoordinator.ts`、`syncPort.ts`、`maintenance.test.ts` 已覆盖）。附件/blob staging 使用临时文件 + fsync + 原子重命名（`nodeDriver.ts`、`TriAtlasFilesPlugin.java`），提交后由 `collectAttachmentGarbage` 做 GC 与启动对账（`attachmentGc.ts`，接入 `syncCoordinator.ts`、`syncPort.ts`、`apps/mobile/src/services.ts`）；GC 引用根计入墓碑附件、账单回执、冲突候选、待发发件箱与合并基线，清理无引用文件、无引用 `sync_blob_cache` 行与遗留临时文件并报告活跃附件缺文件；`maintenance.test.ts` 覆盖引用计数、Node 存储临时文件清理与 `PLAN_PURGED` 提交后回收。
 - [x] 本地数据已有测试：统一模型迁移、操作者绑定、绑定命令执行器、组合命令、旧附件 blob 迁移、维护闸门基础、WorkspaceApp 备份/恢复与旧备份导入。
-- [ ] 本地测试补齐：真实 Node SQLite 驱动与 Android community/原生回退两驱动覆盖迁移、事务回滚与无死锁、并发命令与同步应用、备份导出无账号 ID 与同步状态、恢复与清空全清、绑定态导出后再导入、旧库升级、附件崩溃恢复。
+- [x] 本地测试补齐：真实 Node SQLite 驱动与 Android community/原生回退两驱动覆盖迁移、事务回滚与无死锁、并发命令与同步应用、备份导出无账号 ID 与同步状态、恢复与清空全清、绑定态导出后再导入、旧库升级、附件崩溃恢复。Node 侧覆盖见 `unifiedModel.test.ts`、`combinedCommands.test.ts`、`boundCommands.test.ts`、`syncCoordinator.test.ts`、`workspaceApp.test.ts`（附件目录崩溃重开）、`maintenance.test.ts`；Android 两种驱动由 `apps/mobile/test/sqliteDrivers.test.ts` 使用 `node:sqlite` 模拟原生桥与社区连接运行完整驱动契约（迁移幂等、事务提交/回滚、迁移失败保留数据、万行批量写入）、本地全量迁移与并发事务串行化（`nativeDriver.ts`/`communityDriver.ts` 支持注入测试连接）。
 
 ### 6. Web 写路径与冲突
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,7 +16,13 @@ import {
   type SecretStore,
 } from '@tripatlas/core';
 
-import { createSqliteBackupPort, createSqliteWorkspaceStore, LOCAL_MIGRATIONS, migrate } from '../src/index.js';
+import {
+  collectAttachmentGarbage,
+  createSqliteBackupPort,
+  createSqliteWorkspaceStore,
+  LOCAL_MIGRATIONS,
+  migrate,
+} from '../src/index.js';
 import { createMemoryAttachmentFileStore } from '../src/index.js';
 import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '../src/nodeDriver.js';
 
@@ -415,5 +421,52 @@ describe('local workspace app', () => {
     await store.delete('a-1');
     expect(await store.listIds()).toEqual([]);
     await expect(store.put('../escape', bytes)).rejects.toThrow('附件 ID 格式不正确');
+  });
+
+  it('附件目录在崩溃后重开：清理遗留临时文件、保留正式文件并保持可读', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-att-crash-'));
+    tempDirs.push(dir);
+    const dbPath = join(dir, 'workspace.db');
+    const root = join(dir, 'attachments');
+    const files = createNodeAttachmentFileStore(root);
+    const openApp = async () => {
+      const driver = createNodeSqliteDriver(dbPath);
+      drivers.push(driver);
+      await driver.open();
+      await migrate(driver, LOCAL_MIGRATIONS);
+      const store = createSqliteWorkspaceStore(driver);
+      let seq = 0;
+      const clock = { nowIso: () => new Date(2026, 0, 1, 0, 0, seq).toISOString() };
+      const ids = { newId: () => `crash-${(seq += 1)}` };
+      const app = createWorkspaceApp({
+        store,
+        clock,
+        ids,
+        secrets: memorySecrets(),
+        transport: { async send() { return { status: 200, bodyText: '{}' }; } },
+        backup: createSqliteBackupPort(driver, clock.nowIso, files),
+        files,
+      });
+      return { driver, app };
+    };
+    const first = await openApp();
+    const plan = await first.app.plans.create({
+      title: '崩溃恢复', origin: '', destinations: [], travelers: 1, preferences: {},
+    });
+    const bytes = new TextEncoder().encode('persisted-attachment');
+    const meta = await first.app.attachments.add({
+      planId: plan.id, fileName: '票据.png', mimeType: 'image/png', bytes,
+    });
+    writeFileSync(join(root, 'crash-leftover.123.tmp'), new Uint8Array([9, 9]));
+    await first.driver.close();
+
+    const second = await openApp();
+    const report = await collectAttachmentGarbage({ driver: second.driver, files });
+    expect(report.cleanedTempFiles).toBe(1);
+    expect(report.deletedAttachmentIds).toEqual([]);
+    expect(report.retainedAttachmentIds).toEqual([meta.id]);
+    expect(report.missingAttachmentIds).toEqual([]);
+    expect(readdirSync(root).sort()).toEqual([meta.id]);
+    expect((await second.app.attachments.read(meta.id)).bytes).toEqual(bytes);
   });
 });

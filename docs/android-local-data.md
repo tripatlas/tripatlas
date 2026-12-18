@@ -28,3 +28,8 @@
   - 同步凭证使用 `sync:<instanceId>:<accountId>:<key>` 命名空间（`syncCredentialNamespace` 对两段 URI 编码），可用 `createScopedSecretStore(base, namespace)` 包装 `SecretStore`；
   - `clearSyncCredentials(store, scope?)` 仅删除指定 instance+account 或全部 `sync:` 前缀的键，返回删除数量；绝不触碰 `ai.*` 业务键。
 - 退出 / 解绑流程接入后只调用 `clearSyncCredentials`，本地数据、附件、绑定关系与 AI Key 均不受影响；清理原生侧同步 `commit()` 落盘。当前移动端尚无同步退出/解绑流程，接线随 [TODO.md](../TODO.md) 的客户端同步协调器与移动端同步完成。
+
+## SQLite 驱动与测试
+
+- `apps/mobile/src/adapters/nativeDriver.ts` 与 `communityDriver.ts` 分别封装原生 `TriAtlasSqlite` 桥接与 `@capacitor-community/sqlite`，两者都通过串行队列隔离事务与查询，并在事务失败时执行回滚。
+- `apps/mobile/test/sqliteDrivers.test.ts` 用 `node:sqlite` 模拟两种桥接的存储行为，对两套驱动运行 `runDriverContract`（打开、迁移幂等、迁移失败保留数据、参数化读写、事务提交/回滚、万行批量写入）以及本地全量迁移、并发事务串行化和回滚断言；`VACUUM INTO` 备份项由真机探针与 Node 驱动测试覆盖，模拟桥中标记为跳过。

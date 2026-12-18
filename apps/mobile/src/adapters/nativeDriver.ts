@@ -6,28 +6,35 @@ import type {
 } from '@tripatlas/local-data';
 import { createSerialQueue } from '@tripatlas/local-data';
 
-import { NativeSqlite } from './nativeBridge.js';
+import { NativeSqlite, type NativeSqlitePlugin } from './nativeBridge.js';
+
+type NativeSqliteTransport = Pick<NativeSqlitePlugin, 'open' | 'close' | 'execute' | 'query'>;
 
 async function execOn(
+  bridge: NativeSqliteTransport,
   name: string,
   sql: string,
   params?: readonly SqlValue[],
 ): Promise<SqliteExecResult> {
-  const result = await NativeSqlite.execute({ name, sql, params: params ? [...params] : [] });
+  const result = await bridge.execute({ name, sql, params: params ? [...params] : [] });
   return { changes: result.changes ?? 0, lastInsertRowid: result.lastInsertRowid };
 }
 
 async function queryOn<T extends Record<string, unknown>>(
+  bridge: NativeSqliteTransport,
   name: string,
   sql: string,
   params?: readonly SqlValue[],
 ): Promise<T[]> {
-  const result = await NativeSqlite.query({ name, sql, params: params ? [...params] : [] });
+  const result = await bridge.query({ name, sql, params: params ? [...params] : [] });
   return (result.rows ?? []).map((row) => ({ ...row }) as T);
 }
 
 /** 原生 SQLite 驱动（直接调用 Android 系统 SQLiteDatabase 的薄桥接）。 */
-export function createNativeSqliteDriver(name: string): SqliteDriver {
+export function createNativeSqliteDriver(
+  name: string,
+  bridge: NativeSqliteTransport = NativeSqlite,
+): SqliteDriver {
   let opened = false;
   const queue = createSerialQueue();
 
@@ -39,41 +46,41 @@ export function createNativeSqliteDriver(name: string): SqliteDriver {
     kind: 'native-sqlite',
     async open() {
       if (opened) return;
-      await NativeSqlite.open({ name });
+      await bridge.open({ name });
       opened = true;
     },
     async close() {
       if (!opened) return;
-      await NativeSqlite.close({ name });
+      await bridge.close({ name });
       opened = false;
     },
     execute(sql, params) {
       return queue.run(async () => {
         requireOpen();
-        return execOn(name, sql, params);
+        return execOn(bridge, name, sql, params);
       });
     },
     query(sql, params) {
       return queue.run(async () => {
         requireOpen();
-        return queryOn(name, sql, params);
+        return queryOn(bridge, name, sql, params);
       });
     },
     transaction<T>(work: (tx: SqliteExecutor) => Promise<T>): Promise<T> {
       return queue.run(async () => {
         requireOpen();
         const tx: SqliteExecutor = {
-          execute: (sql, params) => execOn(name, sql, params),
-          query: (sql, params) => queryOn(name, sql, params),
+          execute: (sql, params) => execOn(bridge, name, sql, params),
+          query: (sql, params) => queryOn(bridge, name, sql, params),
         };
-        await execOn(name, 'BEGIN IMMEDIATE');
+        await execOn(bridge, name, 'BEGIN IMMEDIATE');
         try {
           const result = await work(tx);
-          await execOn(name, 'COMMIT');
+          await execOn(bridge, name, 'COMMIT');
           return result;
         } catch (error) {
           try {
-            await execOn(name, 'ROLLBACK');
+            await execOn(bridge, name, 'ROLLBACK');
           } catch {
             // 保持原始错误抛出。
           }
@@ -82,7 +89,7 @@ export function createNativeSqliteDriver(name: string): SqliteDriver {
       });
     },
     async version() {
-      const rows = await queryOn<{ v: string }>(name, 'SELECT sqlite_version() AS v');
+      const rows = await queryOn(bridge, name, 'SELECT sqlite_version() AS v');
       return String(rows[0]?.v ?? 'unknown');
     },
   };
