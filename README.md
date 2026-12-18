@@ -66,6 +66,26 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。完整部署变量样例见仓库根 [`.env.example`](.env.example)。
 
+### 本地一键启动（Windows / macOS / Linux）
+
+仓库提供跨平台一键启动脚本：核心逻辑集中在 `scripts/start.mjs` 与 `scripts/start/`，所有平台统一通过 `npm start` 或 `node scripts/start.mjs` 调用，不需要按系统维护不同的包装脚本。脚本会定位 Node.js 24+ 与 npm CLI、检查工作区依赖链接、构建服务端与 Web、停止占用端口的本项目旧服务，再启动新服务并等待 `/readyz` 就绪。
+
+```bash
+# 所有平台通用
+npm start
+npm start -- --clear-data --port 8090
+npm run start:clean
+
+# 也可以直接调用 Node
+node scripts/start.mjs --clear-data
+```
+
+- 默认读取 `apps/server/.env`；优先级为命令行参数 > 当前进程环境变量 > `.env` 文件 > 内置默认值。相对路径中 `--env-file` 相对仓库根目录，`DATA_DIR`、`BACKUP_DIR` 与 `DATABASE_URL` 的 `file:` 路径相对 `apps/server` 解析，与服务端运行时一致。
+- 常用参数：`--env-file <path>`、`--port <n>`、`--host <addr>`、`--database-url <url>`、`--data-dir <path>`、`--backup-dir <path>`、`--admin-email <value>`、`--admin-password <value>`、`--cors-origins <value>`、`--log-level <value>`、`--log-format <value>`、`--clear-data`、`--skip-install`、`--skip-build`、`--foreground`、`--help`。Windows / macOS / Linux 统一使用这些 `--` 开头的参数。
+- 默认后台运行，日志写入 `DATA_DIR/server.out.log` 与 `DATA_DIR/server.err.log`；加 `--foreground` 可在当前终端前台运行并用 `Ctrl+C` 停止。
+- `--clear-data` 仅支持 SQLite：停止旧服务后会删除 `DATA_DIR` 下除 `secrets` 外的全部内容、`BACKUP_DIR` 内容，以及 SQLite 主库与 `-wal`、`-shm`、`-journal` 文件，操作不可恢复；默认不清理。
+- 自动停止旧服务前会校验进程命令行，只会停止 `apps/server/dist/index.js` 对应的本项目 Node 进程；端口被其他进程占用时直接报错，不会误杀。
+
 ### Docker Compose 部署
 
 仓库根提供 `Dockerfile`、`docker-compose.yml`、`.dockerignore` 与 `docker/` 启动/备份脚本，镜像内直接构建服务端与 Web 产物并由服务端同源托管。
@@ -116,7 +136,7 @@ Android 构建环境要求：
 
 | 命令 | 内容 |
 | --- | --- |
-| `npm run verify` | 根验证：全部工作区类型检查、ESLint、运行时脚本校验、全部工作区测试、发布脚本测试与仓库卫生检查。 |
+| `npm run verify` | 根验证：全部工作区类型检查、ESLint、运行时脚本校验、全部工作区测试、发布脚本测试、启动脚本测试与仓库卫生检查。 |
 | `npm run test:release` | 发布脚本单测（版本 tag 校验与 Android `versionCode` 换算）。 |
 | `npm run check:hygiene` | 检查仓库文本不包含本机绝对路径、用户目录或模型密钥。 |
 | `npm test --workspace=@tripatlas/core` | 领域规则、契约、渲染器与核心用例测试。 |
