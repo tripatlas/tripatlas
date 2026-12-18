@@ -6,6 +6,7 @@ export {
   hasFeature,
   type AppFeature,
   type AppMode,
+  type CapabilityOptions,
   type CapabilityProfile,
 } from './capabilities.js';
 export type { Clock, IdGenerator } from './ports/clock.js';
@@ -43,10 +44,52 @@ export type {
   LocalSyncConflictCandidate,
   LocalSyncConflictSummary,
   LocalSyncPlanSummary,
+  LocalSyncRuntimeSnapshot,
   LocalSyncStatus,
   LocalSyncReadModel,
   LocalSyncReadModelPort,
 } from './ports/sync.js';
+export {
+  SyncTransportError,
+  type SyncBinaryBody,
+  type SyncAuthMode,
+  type SyncTransportRequest,
+  type SyncTransportResponse,
+  type SyncTransportErrorOptions,
+  type SyncBlobDownloadResult,
+  type SyncTransport,
+} from './ports/syncTransport.js';
+export type {
+  SyncCredentialScope,
+  SyncDeviceCredentialState,
+  SyncDeviceCredentialRecord,
+  SyncSessionRecord,
+  SyncCredentialStore,
+} from './ports/syncCredentials.js';
+export type {
+  SyncConnectionPhase,
+  SyncConnectionAccountView,
+  SyncConnectionDeviceView,
+  SyncConnectionFailureView,
+  SyncConnectionView,
+  SyncRuntimeView,
+  SyncStatusFailureView,
+  SyncStatusView,
+  SyncBindPreviewStatsView,
+  SyncBindConfirmationView,
+  SyncBindPreviewView,
+  SyncBindResultView,
+  SyncPassOutcome,
+  SyncPassFailureView,
+  SyncPassResultView,
+  SyncDeviceView,
+  SyncResolveResultView,
+  SyncUnbindResultView,
+  SyncChangeEvent,
+  SyncNowReason,
+  SyncResolveConflictInput,
+  SyncPort,
+} from './ports/syncPort.js';
 export { createProbeService, type ProbeService, type ProbeServiceDeps } from './services/probe.js';
 export { createWorkspaceApp, type WorkspaceApp, type WorkspaceAppDeps } from './services/workspaceApp.js';
 export {
@@ -145,5 +188,28 @@ export type {
   MaintenancePort,
 } from './services/workspaceAdminServices.js';
 export type { AppServices } from './services/appServices.js';
+
+export {
+  SYNC_API_PREFIX,
+  SYNC_ENDPOINTS,
+  SYNC_DEFAULTS,
+} from './sync/endpoints.js';
+export {
+  classifySyncFailure,
+  type SyncFailureAction,
+  type SyncFailureClassificationInput,
+  type SyncFailureClassification,
+} from './sync/failurePolicy.js';
+export {
+  computeSyncBackoff,
+  SYNC_BACKOFF_BASE_MS,
+  SYNC_BACKOFF_FACTOR,
+  SYNC_BACKOFF_CAP_MS,
+  SYNC_BACKOFF_JITTER_RATIO,
+  SYNC_RETRY_AFTER_MIN_MS,
+  SYNC_RETRY_AFTER_MAX_MS,
+  type SyncBackoffInput,
+  type SyncBackoffResult,
+} from './sync/backoff.js';
 
 export * from './trip-domain.js';

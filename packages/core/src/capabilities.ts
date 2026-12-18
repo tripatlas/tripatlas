@@ -12,6 +12,8 @@ export type AppFeature =
   | 'platformAi'
   | 'mcp'
   | 'sync'
+  | 'remoteConnection'
+  | 'ownPlanSync'
   | 'externalAi'
   | 'maps'
   | 'localExport';
@@ -19,6 +21,15 @@ export type AppFeature =
 export interface CapabilityProfile {
   readonly mode: AppMode;
   readonly features: ReadonlySet<AppFeature>;
+}
+
+/**
+ * 能力开关：仅在组合根确实注入了同步端口时开启，避免出现点不开的入口。
+ * 未提供选项时不包含这两项能力。
+ */
+export interface CapabilityOptions {
+  readonly remoteConnection?: boolean;
+  readonly ownPlanSync?: boolean;
 }
 
 const LOCAL_FEATURES: readonly AppFeature[] = ['externalAi', 'maps', 'localExport'];
@@ -35,10 +46,13 @@ const CLOUD_FEATURES: readonly AppFeature[] = [
   'maps',
 ];
 
-export function createCapabilityProfile(mode: AppMode): CapabilityProfile {
+export function createCapabilityProfile(mode: AppMode, options: CapabilityOptions = {}): CapabilityProfile {
+  const features = new Set<AppFeature>(mode === 'local' ? LOCAL_FEATURES : CLOUD_FEATURES);
+  if (options.remoteConnection === true) features.add('remoteConnection');
+  if (options.ownPlanSync === true) features.add('ownPlanSync');
   return {
     mode,
-    features: new Set(mode === 'local' ? LOCAL_FEATURES : CLOUD_FEATURES),
+    features,
   };
 }
 

@@ -252,7 +252,7 @@ describe('bound command runner', () => {
     expect(titleRows[0]?.['title']).toBe('我方标题');
   });
 
-  it('applies accepted acks into the baseline, removes outbox rows, records receipts and advances cursor', async () => {
+  it('applies accepted acks into the baseline, removes outbox rows and records receipts without advancing pull cursor', async () => {
     const { driver, runner, plan } = await setup();
     const op = await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) =>
       ctx.author([
@@ -276,21 +276,25 @@ describe('bound command runner', () => {
     expect(receipts).toHaveLength(1);
     expect(receipts[0]?.['status']).toBe('accepted');
     const cursor = await driver.query<Row>('SELECT library_seq FROM sync_cursor WHERE id = 1');
-    expect(Number(cursor[0]?.['library_seq'])).toBe(7);
+    expect(cursor).toHaveLength(0);
 
     const model = await runner.read();
     expect(model.status).toBe('idle');
     expect(model.pendingCount).toBe(0);
-    expect(model.cursor.librarySeq).toBe(7);
+    expect(model.cursor.librarySeq).toBe(0);
     expect(model.plans[0]?.lifecycle).not.toBe('absent');
 
     const again = await runner.applyAck({ opId: op.opId, status: 'accepted', librarySeq: 8 });
     expect(again.outcome).toBe('already_recorded');
-    expect(Number((await driver.query<Row>('SELECT library_seq FROM sync_cursor WHERE id = 1'))[0]?.['library_seq'])).toBe(7);
+    expect(await driver.query<Row>('SELECT library_seq FROM sync_cursor WHERE id = 1')).toHaveLength(0);
   });
 
   it('quarantines permanently rejected ops and their causal dependents without blocking independent outbox rows', async () => {
     const { driver, runner, plan } = await setup();
+    const baseline = await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) =>
+      ctx.author([{ register: 'plan/title', value: '基线标题' }]),
+    );
+    await runner.applyAck({ opId: baseline.opId, status: 'accepted', librarySeq: 1, receivedAt: NOW });
     const op1 = await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) =>
       ctx.author([{ register: 'plan/title', value: '第一步' }]),
     );
@@ -327,6 +331,8 @@ describe('bound command runner', () => {
     });
     expect(rejected.outcome).toBe('quarantined');
     expect(rejected.quarantinedDependents).toEqual([op2.opId]);
+    const titles = await driver.query<Row>('SELECT title FROM plans WHERE id = ?', [plan.id]);
+    expect(titles[0]?.['title']).toBe('基线标题');
 
     const rows = await driver.query<Row>('SELECT op_id, state, quarantine_code, depends_on_json FROM sync_outbox');
     const byId = new Map(rows.map((row) => [String(row['op_id']), row]));

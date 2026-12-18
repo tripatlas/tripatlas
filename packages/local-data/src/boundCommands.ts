@@ -8,6 +8,9 @@
  * 读模型：`sync_binding` + 服务端已应用基线（`sync_merge_state`）+ 待发操作覆盖层。
  * 收到 ack：接受/重复 → 推进基线、写已应用记录与回执、移出发件箱；
  * 永久拒绝/孤儿/非法 → 操作进入隔离区，因果依赖它的待发操作一并隔离，不阻塞其他待发操作。
+ *
+ * 绑定读取、基线读写、覆盖层、冲突重算、发件箱、副本序号与 ack 落地由
+ * `boundSyncState.ts` 提供，本文件负责命令编排与读模型组装。
  */
 import type {
   LocalSyncConflictCandidate,
@@ -23,71 +26,48 @@ import {
   authorOp,
   authorResolution,
   createMergeState,
-  isOriginCoveredByContext,
   listConflicts,
   projectPlan,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
   type Conflict,
   type MergeState,
-  type OpOrigin,
   type PlanProjection,
   type SyncOp,
 } from '@tripatlas/sync';
 
-import type { SqliteDriver, SqliteExecutor } from './driver.js';
+import type { SqliteDriver } from './driver.js';
+import {
+  applyAckInTx,
+  applyAcksInTx,
+  assertBoundBinding,
+  BoundSyncError,
+  ensureReplica,
+  isMaintenanceActive,
+  listOutbox,
+  loadBaselineState,
+  loadOverlayOn,
+  parseOutboxEnvelope,
+  readBinding,
+  refreshConflicts,
+  type BindingRow,
+  type SyncAck,
+  type SyncAckResult,
+} from './boundSyncState.js';
 import { materializePlanProjection } from './projectionMaterializer.js';
 import { createSqliteWorkspaceStoreForExecutor } from './workspaceStore.js';
 
+// 公开类型与错误类从共享核重导出，保持既有导入路径不变。
+export {
+  BoundSyncError,
+  type BoundSyncErrorCode,
+  type SyncAck,
+  type SyncAckOutcome,
+  type SyncAckResult,
+  type SyncAckStatus,
+} from './boundSyncState.js';
+
 type Row = Record<string, unknown>;
-
-export type BoundSyncErrorCode =
-  | 'NOT_BOUND'
-  | 'READ_ONLY'
-  | 'MAINTENANCE_ACTIVE'
-  | 'BINDING_GENERATION_MISMATCH'
-  | 'REPLICA_STATE_INVALID'
-  | 'ACK_NOT_FOUND'
-  | 'ACK_APPLY_DEFERRED'
-  | 'ACK_INVALID';
-
-export class BoundSyncError extends Error {
-  constructor(
-    readonly code: BoundSyncErrorCode,
-    message: string,
-    readonly details: Record<string, unknown> = {},
-  ) {
-    super(message);
-    this.name = 'BoundSyncError';
-  }
-}
-
-export type SyncAckStatus =
-  | 'accepted'
-  | 'duplicate'
-  | 'rejected_retryable'
-  | 'rejected_permanent'
-  | 'blocked'
-  | 'orphaned'
-  | 'invalid';
-
-export interface SyncAck {
-  opId: string;
-  status: SyncAckStatus;
-  librarySeq?: number;
-  code?: string;
-  result?: unknown;
-  receivedAt?: string;
-}
-
-export type SyncAckOutcome = 'applied' | 'duplicate' | 'quarantined' | 'retry' | 'already_recorded';
-
-export interface SyncAckResult {
-  opId: string;
-  outcome: SyncAckOutcome;
-  quarantinedDependents: string[];
-  librarySeq?: number;
-}
 
 export interface BoundOpWrite {
   register: string;
@@ -139,212 +119,6 @@ export interface BoundCommandRunner extends LocalSyncReadModelPort {
   run<T>(input: BoundCommandRunInput, work: (ctx: BoundCommandContext) => Promise<T> | T): Promise<T>;
   applyAck(ack: SyncAck): Promise<SyncAckResult>;
   applyAcks(acks: readonly SyncAck[]): Promise<SyncAckResult[]>;
-}
-
-type BindingRow = {
-  state: string;
-  library_id: string | null;
-  account_id: string | null;
-  instance_id: string | null;
-  epoch: number | null;
-  binding_generation: number;
-  replica_id: string | null;
-  read_only: number;
-  bound_at: string | null;
-  updated_at: string;
-};
-
-type PendingOutboxRow = {
-  op_id: string;
-  library_id: string;
-  plan_id: string;
-  replica_id: string;
-  replica_seq: number;
-  lamport: number;
-  envelope_json: string;
-  state: string;
-  depends_on_json: string | null;
-  quarantine_code: string | null;
-  created_at: string;
-};
-
-const STATUS_FINAL_REJECTIONS = new Set<SyncAckStatus>(['rejected_permanent', 'orphaned', 'invalid']);
-
-function parseJsonObject<T>(raw: string): T {
-  const parsed = JSON.parse(raw) as unknown;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('JSON 值不是对象');
-  }
-  return parsed as T;
-}
-
-async function readBinding(tx: SqliteExecutor): Promise<BindingRow | undefined> {
-  const rows = await tx.query<BindingRow>('SELECT * FROM sync_binding WHERE id = 1');
-  return rows[0];
-}
-
-async function isMaintenanceActive(tx: SqliteExecutor): Promise<boolean> {
-  const rows = await tx.query<{ active?: unknown }>('SELECT active FROM sync_maintenance WHERE id = 1');
-  return Number(rows[0]?.active ?? 0) === 1;
-}
-
-function assertBoundBinding(binding: BindingRow | undefined): BindingRow & {
-  state: 'bound';
-  library_id: string;
-  replica_id: string;
-  binding_generation: number;
-} {
-  if (
-    !binding ||
-    binding.state !== 'bound' ||
-    typeof binding.library_id !== 'string' ||
-    binding.library_id.length === 0 ||
-    typeof binding.replica_id !== 'string' ||
-    binding.replica_id.length === 0
-  ) {
-    throw new BoundSyncError('NOT_BOUND', '当前空间尚未绑定同步库，不能生成同步操作');
-  }
-  return binding as BindingRow & {
-    state: 'bound';
-    library_id: string;
-    replica_id: string;
-    binding_generation: number;
-  };
-}
-
-function restoreMergeState(raw: string, expectedLibraryId: string): MergeState {
-  let parsed: MergeState;
-  try {
-    parsed = JSON.parse(raw) as MergeState;
-  } catch {
-    throw new BoundSyncError('REPLICA_STATE_INVALID', '同步合并基线已损坏，无法读取');
-  }
-  if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    parsed.libraryId !== expectedLibraryId ||
-    typeof parsed.maxLamport !== 'number' ||
-    !parsed.knowledge ||
-    !parsed.plans ||
-    !parsed.appliedOps ||
-    !parsed.origins
-  ) {
-    throw new BoundSyncError('REPLICA_STATE_INVALID', '同步合并基线与当前库不匹配或字段缺失');
-  }
-  return parsed;
-}
-
-async function loadBaselineState(tx: SqliteExecutor, libraryId: string): Promise<MergeState> {
-  const rows = await tx.query<Row>('SELECT library_id, state_json FROM sync_merge_state WHERE id = 1');
-  const row = rows[0];
-  if (!row) return createMergeState({ libraryId });
-  if (row['library_id'] !== libraryId) {
-    throw new BoundSyncError('REPLICA_STATE_INVALID', '同步合并基线所属库与当前绑定不一致');
-  }
-  return restoreMergeState(String(row['state_json']), libraryId);
-}
-
-async function persistBaselineState(tx: SqliteExecutor, state: MergeState, now: string): Promise<void> {
-  await tx.execute(
-    `INSERT INTO sync_merge_state (id, library_id, state_json, updated_at) VALUES (1, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET library_id = excluded.library_id,
-       state_json = excluded.state_json, updated_at = excluded.updated_at`,
-    [state.libraryId, JSON.stringify(state), now],
-  );
-}
-
-function parseOutboxEnvelope(row: PendingOutboxRow): SyncOp {
-  try {
-    return parseJsonObject<SyncOp>(row.envelope_json);
-  } catch {
-    throw new BoundSyncError('REPLICA_STATE_INVALID', `发件箱操作 ${row.op_id} 的信封已损坏`);
-  }
-}
-
-async function listOutbox(tx: SqliteExecutor, planId?: string): Promise<PendingOutboxRow[]> {
-  if (planId !== undefined) {
-    return tx.query<PendingOutboxRow>(
-      `SELECT * FROM sync_outbox WHERE plan_id = ?
-       ORDER BY replica_seq ASC, created_at ASC, op_id ASC`,
-      [planId],
-    );
-  }
-  return tx.query<PendingOutboxRow>(
-    'SELECT * FROM sync_outbox ORDER BY plan_id ASC, replica_seq ASC, created_at ASC, op_id ASC',
-  );
-}
-
-async function loadOverlayOn(
-  tx: SqliteExecutor,
-  binding: BindingRow & { state: 'bound'; library_id: string; replica_id: string },
-  baseline: MergeState,
-): Promise<{ overlay: MergeState; pendingOps: Map<string, SyncOp>; pendingRows: PendingOutboxRow[] }> {
-  const overlay = JSON.parse(JSON.stringify(baseline)) as MergeState;
-  const pendingOps = new Map<string, SyncOp>();
-  const pendingRows = (await listOutbox(tx)).filter((row) => row.state === 'pending');
-  for (const row of pendingRows) {
-    const op = parseOutboxEnvelope(row);
-    pendingOps.set(row.op_id, op);
-    if (op.libraryId !== binding.library_id) {
-      throw new BoundSyncError('REPLICA_STATE_INVALID', `待发操作 ${row.op_id} 所属同步库与当前绑定不一致`);
-    }
-    const result = applyOp(overlay, op);
-    if (result.status !== 'applied' && result.status !== 'duplicate') {
-      throw new BoundSyncError('REPLICA_STATE_INVALID', `待发操作 ${row.op_id} 无法应用到覆盖层：${result.code ?? result.status}`);
-    }
-  }
-  return { overlay, pendingOps, pendingRows };
-}
-
-async function refreshConflicts(tx: SqliteExecutor, overlay: MergeState, now: string): Promise<Conflict[]> {
-  const conflicts = listConflicts(overlay);
-  const currentIds = new Set<string>();
-  for (const conflict of conflicts) {
-    currentIds.add(conflict.conflictId);
-    const candidatesJson = JSON.stringify(
-      conflict.candidates.map((candidate) => ({
-        opId: candidate.opId,
-        replicaId: candidate.origin.replicaId,
-        replicaSeq: candidate.origin.replicaSeq,
-        value: candidate.value,
-        valueHash: candidate.valueHash,
-      })),
-    );
-    await tx.execute(
-      `INSERT INTO sync_conflicts (conflict_id, plan_id, register, candidates_json, state, resolution_op_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'open', NULL, ?, ?)
-       ON CONFLICT(conflict_id) DO UPDATE SET candidates_json = excluded.candidates_json,
-         state = 'open', resolution_op_id = NULL, updated_at = excluded.updated_at`,
-      [conflict.conflictId, conflict.planId, conflict.register, candidatesJson, now, now],
-    );
-  }
-  const openRows = await tx.query<{ conflict_id: string }>(
-    "SELECT conflict_id FROM sync_conflicts WHERE state = 'open'",
-  );
-  for (const row of openRows) {
-    if (!currentIds.has(row.conflict_id)) {
-      await tx.execute("UPDATE sync_conflicts SET state = 'resolved', updated_at = ? WHERE conflict_id = ?", [
-        now,
-        row.conflict_id,
-      ]);
-    }
-  }
-  return conflicts;
-}
-
-/** 某个待发操作是否因果依赖指定来源点。 */
-function dependsOnOrigin(op: SyncOp, origin: OpOrigin): boolean {
-  return isOriginCoveredByContext(op.causalContext, origin);
-}
-
-async function ensureReplica(tx: SqliteExecutor, replicaId: string, now: string): Promise<number> {
-  const rows = await tx.query<Row>('SELECT last_seq FROM sync_replica WHERE replica_id = ?', [replicaId]);
-  if (rows[0]) return Number(rows[0]['last_seq'] ?? 0);
-  await tx.execute('INSERT INTO sync_replica (replica_id, created_at, last_seq) VALUES (?, ?, 0)', [
-    replicaId,
-    now,
-  ]);
-  return 0;
 }
 
 export function createSqliteBoundCommandRunner(
@@ -479,128 +253,15 @@ export function createSqliteBoundCommandRunner(
   }
 
   async function applyAck(ack: SyncAck): Promise<SyncAckResult> {
-    return driver.transaction(async (tx) => {
-      const existingReceipt = await tx.query<Row>('SELECT op_id FROM sync_ack_receipts WHERE op_id = ?', [ack.opId]);
-      if (existingReceipt[0]) {
-        return { opId: ack.opId, outcome: 'already_recorded', quarantinedDependents: [] };
-      }
+    const now = clock();
+    return driver.transaction((tx) => applyAckInTx(tx, ack, now));
+  }
 
-      const binding = assertBoundBinding(await readBinding(tx));
-      const rows = await tx.query<PendingOutboxRow>('SELECT * FROM sync_outbox WHERE op_id = ?', [ack.opId]);
-      const outboxRow = rows[0];
-      if (!outboxRow) {
-        throw new BoundSyncError('ACK_NOT_FOUND', `发件箱中不存在操作 ${ack.opId}`, { opId: ack.opId });
-      }
-      const op = parseOutboxEnvelope(outboxRow);
-      const now = ack.receivedAt ?? clock();
-      const baseline = await loadBaselineState(tx, binding.library_id);
-
-      const writeReceipt = async (finalStatus: SyncAckStatus): Promise<void> => {
-        await tx.execute(
-          `INSERT INTO sync_ack_receipts (op_id, library_id, plan_id, library_seq, status, result_json, received_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [
-            ack.opId, binding.library_id, outboxRow.plan_id, ack.librarySeq ?? null, finalStatus,
-            JSON.stringify({
-              code: ack.code ?? null,
-              result: ack.result ?? null,
-              status: ack.status,
-              receivedAt: now,
-            }),
-            now,
-          ],
-        );
-      };
-
-      let outcome: SyncAckOutcome;
-      let quarantinedDependents: string[] = [];
-
-      if (ack.status === 'accepted' || ack.status === 'duplicate') {
-        const appliedResult = applyOp(baseline, op);
-        if (appliedResult.status === 'deferred') {
-          throw new BoundSyncError('ACK_APPLY_DEFERRED', `操作 ${ack.opId} 仍缺少依赖，无法推进基线`);
-        }
-        if (appliedResult.status === 'invalid' || appliedResult.status === 'orphaned') {
-          throw new BoundSyncError('ACK_INVALID', `操作 ${ack.opId} 无法推进基线：${appliedResult.code ?? appliedResult.status}`);
-        }
-        await persistBaselineState(tx, baseline, now);
-        const librarySeq = ack.librarySeq ?? 0;
-        await tx.execute(
-          `INSERT INTO sync_applied_ops (op_id, library_id, plan_id, library_seq, payload_hash, applied_at)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(op_id) DO UPDATE SET library_seq = excluded.library_seq, applied_at = excluded.applied_at`,
-          [ack.opId, binding.library_id, outboxRow.plan_id, librarySeq, op.payloadHash, now],
-        );
-        await tx.execute('DELETE FROM sync_outbox WHERE op_id = ?', [ack.opId]);
-        await writeReceipt(ack.status);
-        // 推进游标：只前进不回退。
-        const cursorRows = await tx.query<Row>('SELECT library_seq FROM sync_cursor WHERE id = 1');
-        const currentSeq = Number(cursorRows[0]?.['library_seq'] ?? 0);
-        await tx.execute(
-          `INSERT INTO sync_cursor (id, library_id, epoch, library_seq, updated_at) VALUES (1, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET library_id = excluded.library_id, epoch = excluded.epoch,
-             library_seq = MAX(sync_cursor.library_seq, excluded.library_seq), updated_at = excluded.updated_at`,
-          [binding.library_id, binding.epoch ?? null, Math.max(currentSeq, librarySeq), now],
-        );
-        outcome = appliedResult.status === 'duplicate' || ack.status === 'duplicate' ? 'duplicate' : 'applied';
-      } else if (STATUS_FINAL_REJECTIONS.has(ack.status)) {
-        await tx.execute(
-          `UPDATE sync_outbox SET state = 'quarantined', quarantine_code = ?, depends_on_json = '[]'
-           WHERE op_id = ?`,
-          [ack.code ?? ack.status, ack.opId],
-        );
-        await writeReceipt(ack.status);
-
-        // 因果依赖被拒绝/隔离操作的待发操作一并隔离（传递闭包），不影响其他操作。
-        const blockers: Array<{ opId: string; origin: OpOrigin }> = [
-          { opId: op.opId, origin: { replicaId: op.replicaId, replicaSeq: op.replicaSeq } },
-        ];
-        const quarantined: string[] = [];
-        let changed = true;
-        while (changed) {
-          changed = false;
-          const others = (await listOutbox(tx)).filter((row) => row.state === 'pending');
-          for (const row of others) {
-            let otherOp: SyncOp;
-            try {
-              otherOp = parseOutboxEnvelope(row);
-            } catch {
-              continue;
-            }
-            const hit = blockers.filter((blocker) => dependsOnOrigin(otherOp, blocker.origin));
-            if (hit.length === 0) continue;
-            await tx.execute(
-              `UPDATE sync_outbox SET state = 'quarantined', quarantine_code = 'DEPENDENCY_QUARANTINED',
-                 depends_on_json = ? WHERE op_id = ?`,
-              [JSON.stringify([...new Set(hit.map((item) => item.opId))].sort()), row.op_id],
-            );
-            quarantined.push(row.op_id);
-            blockers.push({
-              opId: otherOp.opId,
-              origin: { replicaId: otherOp.replicaId, replicaSeq: otherOp.replicaSeq },
-            });
-            changed = true;
-          }
-        }
-        quarantined.sort();
-        quarantinedDependents = quarantined;
-        outcome = 'quarantined';
-      } else {
-        // rejected_retryable / blocked：保留在发件箱等待重试，不写终态回执（仅返回重试结果）。
-        outcome = 'retry';
-        return { opId: ack.opId, outcome, quarantinedDependents, ...(ack.librarySeq !== undefined ? { librarySeq: ack.librarySeq } : {}) };
-      }
-
-      const { overlay } = await loadOverlayOn(tx, binding, baseline);
-      await refreshConflicts(tx, overlay, now);
-      await tx.execute('UPDATE sync_binding SET updated_at = ? WHERE id = 1', [now]);
-      return {
-        opId: ack.opId,
-        outcome,
-        quarantinedDependents,
-        ...(ack.librarySeq !== undefined ? { librarySeq: ack.librarySeq } : {}),
-      };
-    });
+  async function applyAcks(acks: readonly SyncAck[]): Promise<SyncAckResult[]> {
+    if (acks.length === 0) return [];
+    const now = clock();
+    // 单事务批量：任一条抛错整批回滚。
+    return driver.transaction((tx) => applyAcksInTx(tx, acks, now));
   }
 
   async function readModel(): Promise<LocalSyncReadModel> {
@@ -743,11 +404,7 @@ export function createSqliteBoundCommandRunner(
   return {
     run,
     applyAck,
-    async applyAcks(acks) {
-      const results: SyncAckResult[] = [];
-      for (const ack of acks) results.push(await applyAck(ack));
-      return results;
-    },
+    applyAcks,
     read: readModel,
   };
 }

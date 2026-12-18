@@ -71,6 +71,24 @@ export type LocalSyncStatus =
   | 'quarantined'
   | 'idle';
 
+/**
+ * 同步运行时状态只读快照（暂停原因、退避、尝试次数等）。
+ *
+ * 独立于 `LocalSyncStatus`：暂停/退避信息由协调器写入 `sync_runtime_state` 后通过本结构暴露，
+ * 不改变既有 `LocalSyncStatus` 联合，避免破坏已有消费者。
+ */
+export interface LocalSyncRuntimeSnapshot {
+  state: 'idle' | 'syncing' | 'backoff' | 'needs_relogin' | 'blocked' | 'repairing' | 'unbound';
+  reasonCode: string | null;
+  attemptCount: number;
+  retryAfterAt: string | null;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  lastErrorCode: string | null;
+  lastErrorAt: string | null;
+  updatedAt: string | null;
+}
+
 /** 本地同步读模型：基线 + 待发覆盖层的完整推导结果。 */
 export interface LocalSyncReadModel {
   binding: LocalSyncBindingSnapshot;
@@ -79,6 +97,8 @@ export interface LocalSyncReadModel {
   /** 存在只读标记（绑定只读或维护闸门）时为 true。 */
   readOnly: boolean;
   status: LocalSyncStatus;
+  /** 同步运行时状态（可选，尚未接入协调器时为 undefined）。 */
+  runtime?: LocalSyncRuntimeSnapshot;
   pendingCount: number;
   quarantinedCount: number;
   conflicts: LocalSyncConflictSummary[];

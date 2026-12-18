@@ -1,6 +1,6 @@
 # 账号计划库与跨设备同步设计基线
 
-本文是账号计划库与跨设备同步的设计基线与实现契约。当前实现状态：共享同步内核 `packages/sync`、服务端同步库/命令层/同步 API/两阶段绑定/历史回填/彻底删除、本地统一数据模型与同步数据层/绑定命令执行器、Web 冲突查看与解决已落地；Web 各域命令层写路径、客户端同步协调器（`SyncPort`）与移动端同步通道/界面仍待完成，进度以 [TODO.md](../TODO.md) 为准。实现以本文术语、字段、不变量与错误码为准。设计不依赖任何既有同步实现的内部细节。
+本文是账号计划库与跨设备同步的设计基线与实现契约。当前实现状态：共享同步内核 `packages/sync`、服务端同步库/命令层/同步 API/两阶段绑定/历史回填/彻底删除、本地统一数据模型与同步数据层/绑定命令执行器、Web 冲突查看与解决、客户端同步协调器与 `SyncPort`（`packages/local-data/src/syncCoordinator.ts`、`syncPort.ts` 等）已落地；Web 各域命令层写路径、同步传输与凭证适配器/组合根装配以及移动端同步界面尚未完成，进度以 [TODO.md](../TODO.md) 与 [sync-client-coordinator.md](sync-client-coordinator.md) 为准。实现以本文术语、字段、不变量与错误码为准。
 
 ## 0. 术语与基本原则
 
@@ -374,7 +374,7 @@
 - 内核 `exportSnapshot(state)` 产出的 `MergeSnapshot` 是合并层快照切片：`{libraryId, protocolVersion, mergeRulesVersion, knowledge: {frontier, sparse}, maxLamport, plans: {<planId>: {registers: {<register>: Candidate[]}}}, purgedPlanIds}`。它不携带 `library_seq` 与 `epoch`；彻底删除状态以 `purgedPlanIds` 表示，已清除计划不出现在 `plans` 中。
 - 传输与检查点包装层在内核切片之上附加 `library_seq`、`epoch`、purge 水位、设备与副本元数据等；游标推进与 epoch 判定以包装层快照为准。包装层必须保留内核切片的 `knowledge`、`maxLamport` 与 `purgedPlanIds`，不得改写候选与知识。
 - 快照知识使用与操作上下文相同的点状模型 `{frontier, sparse}`；“待发操作已包含在快照中”只测试该操作来源点是否已知，不比较值。
-- 已知限制：内核快照不包含逐操作的 `appliedOps` 与 `origins`，以下两点不能假定裸内核快照单独支持，须由协调器或检查点层处理（具体规则在协调器与检查点设计中确定）：
+- 已知限制：内核快照不包含逐操作的 `appliedOps` 与 `origins`，以下两点不能假定裸内核快照单独支持，须由协调器或检查点层处理（客户端实现见 [sync-client-coordinator.md](sync-client-coordinator.md)）：
   - “已应用但响应丢失”的去重：内核幂等只依据当前状态已应用的 `appliedOps`；来源点已存在于快照知识、但状态中无 `appliedOps` 时，`applyOp` 按 `invalid` / `ORIGIN_EQUIVOCATION` 拒绝而不是返回 `duplicate`。协调器须在推送前用快照 `knowledge` 判断来源点已知并直接视为已包含，或由检查点水合逐操作历史。
   - 解决操作引用只存在于快照中的候选：内核解决校验依赖 `appliedOps` 取得候选的来源点与写入哈希，缺少元信息时按 `UNKNOWN_RESOLVED_CANDIDATE` 拒绝。须由检查点层水合候选的写入元信息，或在协调器/检查点规范中约定基于候选集合的校验与去重规则。
 - 引导完成后游标推进到包装层快照的 `library_seq`。

@@ -402,6 +402,45 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    version: 7,
+    name: 'sync_client_coordinator',
+    statements: [
+      // 回执必须能区分 epoch：旧 epoch 回执不算重复。
+      `ALTER TABLE sync_ack_receipts ADD COLUMN epoch INTEGER`,
+      // 来源点用于「已知包含」去重与「本地领先快照」判定。
+      `ALTER TABLE sync_ack_receipts ADD COLUMN replica_id TEXT`,
+      `ALTER TABLE sync_ack_receipts ADD COLUMN replica_seq INTEGER`,
+      `ALTER TABLE sync_applied_ops ADD COLUMN replica_id TEXT`,
+      `ALTER TABLE sync_applied_ops ADD COLUMN replica_seq INTEGER`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_receipts_library_epoch
+         ON sync_ack_receipts (library_id, epoch, status)`,
+
+      // 快照包装层字段：包装层必须持久化协议与合并规则版本与 purge 水位。
+      `ALTER TABLE sync_snapshot_meta ADD COLUMN purge_watermark INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE sync_snapshot_meta ADD COLUMN protocol_version INTEGER`,
+      `ALTER TABLE sync_snapshot_meta ADD COLUMN merge_rules_version INTEGER`,
+      // 校验持久化 merge_state 与快照一致（sha256 of canonical state_json）。
+      `ALTER TABLE sync_snapshot_meta ADD COLUMN state_hash TEXT`,
+
+      // 运行时状态：暂停原因/退避时间必须跨重启保留（无后台定时器，只记录不自动重试）。
+      `CREATE TABLE IF NOT EXISTS sync_runtime_state (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         state TEXT NOT NULL DEFAULT 'idle'
+           CHECK (state IN ('idle','syncing','backoff','needs_relogin','blocked','repairing','unbound')),
+         reason_code TEXT,
+         library_id TEXT,
+         account_id TEXT,
+         attempt_count INTEGER NOT NULL DEFAULT 0,
+         retry_after_at TEXT,
+         last_attempt_at TEXT,
+         last_success_at TEXT,
+         last_error_code TEXT,
+         last_error_at TEXT,
+         updated_at TEXT NOT NULL
+       )`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -439,6 +478,7 @@ export const SYNC_TABLES: readonly string[] = [
   'sync_blob_cache',
   'sync_snapshot_meta',
   'sync_merge_state',
+  'sync_runtime_state',
 ];
 
 /** 清空 / 恢复时需清理的全部表（业务表 + 同步表），逆序删除以满足外键依赖。 */

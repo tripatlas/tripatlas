@@ -9,3 +9,6 @@ export * from './errorCopy.js';
 export * from './conflictViewModel.js';
 export * from './planSyncMatrix.js';
 export * from './userCopy.js';
+export * from './endpoints.js';
+export * from './failurePolicy.js';
+export * from './backoff.js';

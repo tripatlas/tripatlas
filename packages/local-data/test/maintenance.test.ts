@@ -15,14 +15,18 @@ import {
   cleanupOrphanTempFiles,
   createMemoryAttachmentFileStore,
   createSqliteBackupPort,
+  createSqliteBoundCommandRunner,
   createSqliteMaintenanceCoordinator,
   createSqliteOperatorBindingProvider,
   createSqliteWorkspaceStore,
+  createSyncCoordinator,
   LOCAL_MIGRATIONS,
   migrate,
   resetStaleMaintenance,
 } from '../src/index.js';
 import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+import { authorOp, createMergeState, SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION } from '@tripatlas/sync';
+import { FakeSyncServerTransport } from './support/syncDoubles.js';
 
 const tempDirs: string[] = [];
 const drivers: Array<{ close(): Promise<void> }> = [];
@@ -236,5 +240,66 @@ describe('本地维护闸门', () => {
     );
     expect(count).toBe(3);
     expect(removed).toEqual(['a.tmp', 'b.PARTIAL', 'dir/c.tmp-123.db']);
+  });
+});
+
+describe('维护闸门 × 在途同步竞态', () => {
+  it('备份 runExclusive 能 abort 在途同步并等待完成：outcome=cancelled 且发件箱不变', async () => {
+    const { driver, coordinator, plan } = await setup();
+    const nowIso = '2026-01-01T00:00:00.000Z';
+    await driver.execute(
+      `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
+         replica_id, bound_at, updated_at, read_only)
+       VALUES (1, 'bound', 'lib-maint', 'acct-1', 'inst-1', 1, 3, 'replica-local', ?, ?, 0)`,
+      [nowIso, nowIso],
+    );
+    const boundCommands = createSqliteBoundCommandRunner(driver, { now: () => nowIso });
+    const op = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-maint',
+      planId: plan.id,
+      replicaId: 'rep-1',
+      replicaSeq: 1,
+      actorMemberId: 'mem-owner',
+      writes: [{ register: 'plan/title', value: '在途推送' }],
+      knowledge: createMergeState({ libraryId: 'lib-maint' }).knowledge,
+      maxLamport: 0,
+    });
+    await driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES (?, 'lib-maint', ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?)`,
+      [op.opId, plan.id, op.replicaId, op.replicaSeq, op.lamport, JSON.stringify(op), nowIso],
+    );
+
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/protocol', () => ({
+      status: 200,
+      json: { instance_id: 'i', protocolVersion: SYNC_PROTOCOL_VERSION, mergeRulesVersion: SYNC_MERGE_RULES_VERSION, minClientVersion: '0.2.0' },
+    }));
+    transport.onPost('/api/sync/v1/push', (req) => new Promise((_resolve, reject) => {
+      const signal = req.signal;
+      const fail = (): void => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      if (signal?.aborted) fail();
+      else signal?.addEventListener('abort', fail, { once: true });
+    }));
+    const syncCoordinator = createSyncCoordinator({
+      driver, maintenance: coordinator, transport, boundCommands,
+      clock: { nowIso: () => nowIso }, random: () => 0.5, clientVersion: '0.2.0',
+    });
+
+    const passPromise = syncCoordinator.runSyncPass();
+    for (let i = 0; i < 50 && transport.requests.every((r) => r.path !== '/api/sync/v1/push'); i += 1) {
+      await Promise.resolve();
+    }
+    await coordinator.runExclusive('backup', async () => {
+      // 维护取得独占权时，在途同步已被 abort 并完成（发件箱未被修改）。
+      const rows = await driver.query<{ state: string }>("SELECT state FROM sync_outbox WHERE op_id = ?", [op.opId]);
+      expect(rows[0]?.state).toBe('pending');
+    });
+    const result = await passPromise;
+    expect(result.outcome).toBe('cancelled');
+    const rows = await driver.query<{ total: number }>("SELECT COUNT(*) AS total FROM sync_outbox WHERE state = 'pending'");
+    expect(Number(rows[0]?.total)).toBe(1);
   });
 });

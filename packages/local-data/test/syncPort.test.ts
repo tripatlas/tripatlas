@@ -1,0 +1,820 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { sha256Hex } from '@tripatlas/core/contract';
+import type { SyncChangeEvent, SyncPort } from '@tripatlas/core';
+import { SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION, authorOp, createMergeState, exportSnapshot } from '@tripatlas/sync';
+
+import {
+  createDefaultBoundCommands,
+  createMemoryAttachmentFileStore,
+  createSqliteOperatorBindingProvider,
+  createSqliteWorkspaceStore,
+  createSyncCoordinator,
+  createSyncPort,
+  exportLocalRegisters,
+  LocalRegisterExportError,
+  LOCAL_MIGRATIONS,
+  migrate,
+  SyncPortError,
+} from '../src/index.js';
+import { createSqliteMaintenanceCoordinator } from '../src/index.js';
+import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+import type { SqliteDriver, SqlValue } from '../src/driver.js';
+import { FakeSyncServerTransport, InMemorySyncCredentialStore } from './support/syncDoubles.js';
+
+const tempDirs: string[] = [];
+const drivers: Array<{ close(): Promise<void> }> = [];
+
+afterEach(async () => {
+  for (const driver of drivers.splice(0)) await driver.close().catch(() => undefined);
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+type Row = Record<string, unknown>;
+
+const NOW = '2026-01-01T00:00:00.000Z';
+const INSTANCE = 'inst-1';
+const SERVER = 'https://sync.test';
+
+function protocolOk(): { status: number; json: unknown } {
+  return {
+    status: 200,
+    json: {
+      instance_id: INSTANCE,
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      minClientVersion: '0.2.0',
+    },
+  };
+}
+
+function snapshotBody(
+  libraryId = 'lib-1',
+  epoch = 1,
+  librarySeq = 0,
+): { status: number; json: unknown } {
+  return {
+    status: 200,
+    json: {
+      library_id: libraryId,
+      epoch,
+      library_seq: librarySeq,
+      purge_watermark: 0,
+      protocol_version: SYNC_PROTOCOL_VERSION,
+      merge_rules_version: SYNC_MERGE_RULES_VERSION,
+      snapshot: exportSnapshot(createMergeState({ libraryId })),
+    },
+  };
+}
+
+async function seedPlan(driver: SqliteDriver, planId: string, opts: { withAttachment?: boolean } = {}): Promise<void> {
+  await driver.execute(
+    `INSERT INTO plans (id, title, origin, destinations_json, travelers, preferences_json, member_roles_json, owner_user_id, revision, created_at, updated_at)
+     VALUES (?, '标题', '上海', '["杭州"]', 2, '{}', '[]', 'local-owner', 0, ?, ?)`,
+    [planId, NOW, NOW],
+  );
+  await driver.execute(
+    `INSERT INTO plan_members (plan_id, member_id, role, display_name, joined_at, seq, status)
+     VALUES (?, 'm-owner', 'owner', '所有者', ?, 1, 'active')`,
+    [planId, NOW],
+  );
+  if (opts.withAttachment) {
+    await driver.execute(
+      `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, sha256, created_at, deleted_at)
+       VALUES ('att-1', ?, NULL, 'a.txt', 'text/plain', 3, ?, ?, NULL)`,
+      [planId, sha256Hex('abc'), NOW],
+    );
+  }
+}
+
+interface Harness {
+  driver: SqliteDriver;
+  transport: FakeSyncServerTransport;
+  credentials: InMemorySyncCredentialStore;
+  attachmentFiles: ReturnType<typeof createMemoryAttachmentFileStore>;
+  maintenanceReasons: string[];
+  port: SyncPort;
+  seed(planId: string, opts?: { withAttachment?: boolean }): Promise<void>;
+  bindBound(planId: string): Promise<void>;
+  count(sql: string, params?: readonly SqlValue[]): Promise<number>;
+  registerLogin(accountId?: string): void;
+}
+
+async function createHarness(): Promise<Harness> {
+  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-syncport-'));
+  tempDirs.push(dir);
+  const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+  drivers.push(driver);
+  await driver.open();
+  await migrate(driver, LOCAL_MIGRATIONS);
+
+  const transport = new FakeSyncServerTransport();
+  transport.onGet('/api/sync/v1/snapshot', () => snapshotBody());
+  const credentials = new InMemorySyncCredentialStore();
+  const attachmentFiles = createMemoryAttachmentFileStore();
+  const store = createSqliteWorkspaceStore(driver);
+  const clock = { nowIso: () => NOW };
+  const boundCommands = createDefaultBoundCommands(driver, () => NOW);
+  const realMaintenance = createSqliteMaintenanceCoordinator(driver, { now: () => NOW });
+  const maintenanceReasons: string[] = [];
+  const maintenance = {
+    ...realMaintenance,
+    runExclusive<T>(reason: string, fn: (state: Awaited<ReturnType<typeof realMaintenance.getState>>) => Promise<T>): Promise<T> {
+      maintenanceReasons.push(reason);
+      return realMaintenance.runExclusive(reason, fn);
+    },
+  };
+  const coordinator = createSyncCoordinator({
+    driver, maintenance, transport, boundCommands, clock, random: () => 0.5, clientVersion: '0.2.0',
+  });
+  const port = createSyncPort({
+    driver, coordinator, boundCommands, transport, credentials, maintenance, clock,
+    attachmentFiles, store, operatorBinding: createSqliteOperatorBindingProvider(driver),
+    instanceId: INSTANCE, clientVersion: '0.2.0', random: () => 0.5,
+  });
+
+  return {
+    driver,
+    transport,
+    credentials,
+    attachmentFiles,
+    maintenanceReasons,
+    port,
+    async seed(planId, opts) {
+      await seedPlan(driver, planId, opts);
+      if (opts?.withAttachment) await attachmentFiles.put('att-1', new TextEncoder().encode('abc'));
+    },
+    async bindBound(planId) {
+      await driver.execute(
+        `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation, replica_id, bound_at, updated_at, read_only)
+         VALUES (1, 'bound', 'lib-1', 'acct-1', ?, 1, 2, 'replica-local', ?, ?, 0)`,
+        [INSTANCE, NOW, NOW],
+      );
+      void planId;
+    },
+    async count(sql, params = []) {
+      const rows = await driver.query<Row>(sql, params);
+      return Number(rows[0]?.['total'] ?? 0);
+    },
+    registerLogin() {
+      transport.onPost('/api/auth/login', () => ({ status: 200, json: { token: 'sess-token', user: { id: 'acct-1', displayName: 'A', email: 'a@b.c' } } }));
+      transport.onPost('/api/auth/device-credentials', () => ({ status: 200, json: { credential: { id: 'dev-1', label: '本机' }, token: 'dev-token' } }));
+    },
+  };
+}
+
+describe('localRegisterExport', () => {
+  it('含匿名成员/回收站/多版本/账单/附件的空间通过 validateRegisterValue，两次导出哈希一致', async () => {
+    const h = await createHarness();
+    await seedPlan(h.driver, 'plan-full', { withAttachment: true });
+    await h.driver.execute(
+      `INSERT INTO plan_members (plan_id, member_id, role, display_name, joined_at, seq, status)
+       VALUES ('plan-full', 'm-anon', 'participant', '匿名成员', ?, 2, 'active')`,
+      [NOW],
+    );
+    await h.driver.execute(
+      `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, phases_json, fingerprint, contract_version, renderer_version, source, import_level, title, day_count, deleted_at, created_at)
+       VALUES ('v1', 'plan-full', 1, 1, '{}', '[]', ?, '2.0', '1.5', 'manual', 'L0', 'v1', 1, NULL, ?)`,
+      [`sha256:${sha256Hex('v1')}`, NOW],
+    );
+    await h.driver.execute(
+      `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, phases_json, fingerprint, contract_version, renderer_version, source, import_level, title, day_count, deleted_at, created_at)
+       VALUES ('v2', 'plan-full', 2, 2, '{}', '[]', ?, '2.0', '1.5', 'manual', 'L0', 'v2', 1, ?, ?)`,
+      [`sha256:${sha256Hex('v2')}`, NOW, NOW],
+    );
+    await h.driver.execute(
+      `INSERT INTO expenses (id, plan_id, occurred_on, category, payment_method, payer_id, amount, amount_cny, currency, unit_basis, unit_price, quantity, split_mode, participants_json, shares_json, receipts_json, created_at, updated_at)
+       VALUES ('e1','plan-full','2026-01-01','餐饮','微信','m-owner',1000,1000,'CNY','per_group',1000,'1','equal','["m-owner"]','{}','[]',?,?)`,
+      [NOW, NOW],
+    );
+    // 回收站计划（含 owner，仅软删除）。
+    await seedPlan(h.driver, 'plan-trash');
+    await h.driver.execute('UPDATE plans SET deleted_at = ? WHERE id = ?', [NOW, 'plan-trash']);
+
+    const first = await exportLocalRegisters(h.driver);
+    const second = await exportLocalRegisters(h.driver);
+    expect(first.planIds).toEqual(expect.arrayContaining(['plan-full', 'plan-trash']));
+    expect(first.registersByPlan['plan-full']!.length).toBeGreaterThan(0);
+    expect(first.manifestHash).toBe(second.manifestHash);
+    expect(first.blobRefs).toHaveLength(1);
+  });
+
+  it('owner 缺失与多 owner 返回明确错误码', async () => {
+    const h = await createHarness();
+    // 无 owner。
+    await h.driver.execute(
+      `INSERT INTO plans (id, title, origin, destinations_json, travelers, preferences_json, member_roles_json, owner_user_id, revision, created_at, updated_at)
+       VALUES ('p-no-owner','t','', '[]',1,'{}','[]','local-owner',0,?,?)`,
+      [NOW, NOW],
+    );
+    await h.driver.execute(
+      `INSERT INTO plan_members (plan_id, member_id, role, display_name, joined_at, seq, status) VALUES ('p-no-owner','m1','participant','x',?,1,'active')`,
+      [NOW],
+    );
+    await expect(exportLocalRegisters(h.driver)).rejects.toMatchObject({ code: 'MISSING_LOCAL_OWNER' });
+
+    // 多 owner。
+    await h.driver.execute("UPDATE plan_members SET role = 'owner' WHERE plan_id = 'p-no-owner' AND member_id = 'm1'");
+    await h.driver.execute(
+      `INSERT INTO plan_members (plan_id, member_id, role, display_name, joined_at, seq, status) VALUES ('p-no-owner','m2','owner','y',?,2,'active')`,
+      [NOW],
+    );
+    await expect(exportLocalRegisters(h.driver)).rejects.toBeInstanceOf(LocalRegisterExportError);
+    await expect(exportLocalRegisters(h.driver)).rejects.toMatchObject({ code: 'MULTIPLE_LOCAL_OWNERS' });
+  });
+
+  it('小数指数写法转规范十进制字符串；本地 JSON 列损坏时明确报错而非静默降级', async () => {
+    const h = await createHarness();
+    await seedPlan(h.driver, 'plan-num');
+    await h.driver.execute(
+      `INSERT INTO expenses (id, plan_id, occurred_on, category, payment_method, payer_id, amount, amount_cny, currency, fx_rate, unit_basis, unit_price, quantity, split_mode, participants_json, shares_json, receipts_json, created_at, updated_at)
+       VALUES ('e1','plan-num','2026-01-01','餐饮','微信','m-owner',1000,1000,'CNY',?, 'per_group',1000,?,'equal','["m-owner"]','{"m-owner":1000}','[]',?,?)`,
+      [1e-7, 1e21, NOW, NOW],
+    );
+    const exported = await exportLocalRegisters(h.driver);
+    const revision = exported.localPlans['plan-num']?.['expense/e1/revision'] as Record<string, unknown>;
+    expect(revision['fxRate']).toBe('0.0000001');
+    expect(revision['quantity']).toBe('1000000000000000000000');
+
+    await h.driver.execute("UPDATE plans SET preferences_json = '{broken' WHERE id = 'plan-num'");
+    await expect(exportLocalRegisters(h.driver)).rejects.toMatchObject({ code: 'INVALID_REGISTER_VALUE' });
+  });
+});
+
+describe('SyncPort 绑定会话', () => {
+  it('beginBind 产出 manifest_hash/stats/conflictsIntroduced/quota/确认文案，两次导出哈希一致', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1', { withAttachment: true });
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({
+      status: 200,
+      json: {
+        preview_token: 'pt1', preview_hash: 'ph1',
+        stats: { localPlans: 1, remoteOnlyPlans: 0, localOnlyPlans: 1, sameIdPlans: 0, baselineOps: 2, equalRegisters: 0, localOnlyRegisters: 5, concurrentRegisters: 0 },
+        conflicts_introduced: 0, quota: { max_storage_bytes: 10_000_000, max_blobs: 100 }, expires_at: NOW,
+      },
+    }));
+    await h.port.connect(SERVER);
+    const preview = await h.port.beginBind();
+    expect(preview.manifestHash.length).toBe(64);
+    expect(preview.stats.localPlans).toBe(1);
+    expect(preview.quota.maxStorageBytes).toBe(10_000_000);
+    expect(preview.stagedBlobCount).toBe(1);
+    expect(preview.confirmation.title.length).toBeGreaterThan(0);
+    expect(preview.confirmation.points.length).toBeGreaterThan(0);
+
+    const a = await exportLocalRegisters(h.driver);
+    const b = await exportLocalRegisters(h.driver);
+    expect(a.manifestHash).toBe(preview.manifestHash);
+    expect(a.manifestHash).toBe(b.manifestHash);
+  });
+
+  it('confirmBind 成功：先暂存 blob 后 confirm，绑定态/代次/replica_id/runtime 正确', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1', { withAttachment: true });
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({
+      status: 200,
+      json: { preview_token: 'pt1', preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW },
+    }));
+    h.transport.onPost('/api/sync/v1/bind/bs1/blobs', () => ({ status: 204 }));
+    h.transport.onPost('/api/sync/v1/bind/confirm', () => ({
+      status: 200,
+      json: { library_id: 'lib-1', epoch: 3, library_seq: 7, bound_plan_ids: ['plan-1'], baseline_ops: 2, conflicts: [], idempotent: false },
+    }));
+    h.transport.onGet('/api/sync/v1/snapshot', () => snapshotBody('lib-1', 3, 7));
+    await h.port.connect(SERVER);
+    const preview = await h.port.beginBind();
+    const result = await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash });
+    expect(result.libraryId).toBe('lib-1');
+
+    // 绑定态、代次 +1、replica_id 生成、runtime idle。
+    const binding = await h.driver.query<Row>('SELECT state, binding_generation, replica_id, library_id, epoch FROM sync_binding WHERE id = 1');
+    expect(binding[0]?.['state']).toBe('bound');
+    expect(Number(binding[0]?.['binding_generation'])).toBe(1);
+    expect(typeof binding[0]?.['replica_id']).toBe('string');
+    expect(String(binding[0]?.['replica_id'])).toMatch(/^replica-inst-1-/);
+    expect(Number(binding[0]?.['epoch'])).toBe(3);
+    const runtime = await h.driver.query<Row>('SELECT state FROM sync_runtime_state WHERE id = 1');
+    expect(runtime[0]?.['state']).toBe('idle');
+    // 绑定后以服务端快照初始化权威基线与游标。
+    const meta = await h.driver.query<Row>('SELECT epoch, library_seq, protocol_version, merge_rules_version FROM sync_snapshot_meta WHERE id = 1');
+    expect(Number(meta[0]?.['epoch'])).toBe(3);
+    expect(Number(meta[0]?.['library_seq'])).toBe(7);
+    expect(Number(meta[0]?.['protocol_version'])).toBe(SYNC_PROTOCOL_VERSION);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_merge_state')).toBe(1);
+    const cursor = await h.driver.query<Row>('SELECT epoch, library_seq FROM sync_cursor WHERE id = 1');
+    expect(Number(cursor[0]?.['epoch'])).toBe(3);
+    expect(Number(cursor[0]?.['library_seq'])).toBe(7);
+    expect(h.maintenanceReasons).toContain('bind');
+
+    // 顺序：blob 暂存在 confirm 之前。
+    const paths = h.transport.requests.map((r) => r.path);
+    const blobIndex = paths.indexOf('/api/sync/v1/bind/bs1/blobs');
+    const confirmIndex = paths.indexOf('/api/sync/v1/bind/confirm');
+    expect(blobIndex).toBeGreaterThanOrEqual(0);
+    expect(blobIndex).toBeLessThan(confirmIndex);
+    // 发件箱零新增（基线操作在服务端日志，不入本地发件箱）。
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(0);
+  });
+
+  it('PREVIEW_STALE：旧会话作废、可重新预览、本地发件箱零新增', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_token: 'pt1', preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW } }));
+    h.transport.onPost('/api/sync/v1/bind/confirm', () => ({ status: 409, json: { code: 'PREVIEW_STALE' } }));
+    await h.port.connect(SERVER);
+    const preview = await h.port.beginBind();
+
+    const error = await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncPortError);
+    expect((error as SyncPortError).code).toBe('PREVIEW_STALE');
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(0);
+
+    // 旧会话已作废。
+    await expect(h.port.confirmBind({ bindingSessionId: 'bs1', previewHash: 'ph1' })).rejects.toMatchObject({ code: 'BIND_SESSION_NOT_FOUND' });
+    // 可重新预览。
+    const again = await h.port.beginBind();
+    expect(again.bindingSessionId).toBe('bs1');
+  });
+});
+
+describe('SyncPort 登录/设备/解绑/订阅', () => {
+  it('signOut 只清凭证与会话，四张同步表不变；relogin 后 pass 恢复', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+    await h.driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES ('op1','lib-1','plan-1','r1',1,1,'{}','quarantined',NULL,NULL,?)`,
+      [NOW],
+    );
+    await h.driver.execute("INSERT INTO sync_conflicts (conflict_id, plan_id, register, candidates_json, state, created_at, updated_at) VALUES ('cf1','plan-1','plan/title','[]','open',?,?)", [NOW, NOW]);
+
+    const before = {
+      binding: await h.count('SELECT COUNT(*) AS total FROM sync_binding'),
+      cursor: await h.count('SELECT COUNT(*) AS total FROM sync_cursor'),
+      outbox: await h.count('SELECT COUNT(*) AS total FROM sync_outbox'),
+      conflicts: await h.count('SELECT COUNT(*) AS total FROM sync_conflicts'),
+    };
+    await h.port.signOut();
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_binding')).toBe(before.binding);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_cursor')).toBe(before.cursor);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(before.outbox);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_conflicts')).toBe(before.conflicts);
+
+    await h.port.relogin({ email: 'a@b.c', password: 'p' });
+    h.transport.onGet('/api/sync/v1/pull', () => ({ status: 200, json: { epoch: 1, library_seq: 0, ops: [], next_cursor: 0, has_more: false } }));
+    const pass = await h.port.syncNow({ reason: 'manual' });
+    expect(['idle', 'pulled', 'pushed']).toContain(pass.outcome);
+  });
+
+  it('本机被 revokeDevice 后下一次 pass → needs_relogin 且数据不丢', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onDelete('/api/me/device-credentials/dev-1', () => ({ status: 200 }));
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+    await h.driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES ('op1','lib-1','plan-1','r1',1,1,'{}','pending',NULL,NULL,?)`,
+      [NOW],
+    );
+    await h.port.revokeDevice({ credentialId: 'dev-1' });
+    const pass = await h.port.syncNow({ reason: 'manual' });
+    expect(pass.outcome).toBe('needs_relogin');
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(1);
+  });
+
+  it('unbind online 清同步表/置 unbound 代次+1/业务保留/凭证清除；offline 返回未发送说明', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+    await h.driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES ('op1','lib-1','plan-1','r1',1,1,'{}','pending',NULL,NULL,?)`,
+      [NOW],
+    );
+
+    const offline = await h.port.unbind({ mode: 'offline_clear_pending' });
+    expect(offline.mode).toBe('offline_clear_pending');
+    expect(offline.clearedPendingOps).toBe(1);
+    // 离线不清除。
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(1);
+
+    const online = await h.port.unbind({ mode: 'online' });
+    expect(online.mode).toBe('online');
+    const binding = await h.driver.query<Row>('SELECT state, binding_generation FROM sync_binding WHERE id = 1');
+    expect(binding[0]?.['state']).toBe('unbound');
+    expect(Number(binding[0]?.['binding_generation'])).toBe(3);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(0);
+    expect(await h.count("SELECT COUNT(*) AS total FROM plans WHERE id = 'plan-1'")).toBe(1);
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+  });
+
+  it('subscribe 四类事件可达、退订后静默', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_token: 'pt1', preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW } }));
+    h.transport.onGet('/api/sync/v1/snapshot', () => snapshotBody('lib-1', 1, 1));
+    h.transport.onPost('/api/sync/v1/bind/confirm', () => ({ status: 200, json: { library_id: 'lib-1', epoch: 1, library_seq: 1, bound_plan_ids: ['plan-1'], baseline_ops: 0, conflicts: [], idempotent: false } }));
+    // pull 返回一条操作触发 data-changed。
+    const remoteOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-1',
+      planId: 'plan-1',
+      replicaId: 'replica-remote',
+      replicaSeq: 1,
+      actorMemberId: 'm-owner',
+      writes: [{ register: 'plan/title', value: '远端标题' }],
+      knowledge: createMergeState({ libraryId: 'lib-1' }).knowledge,
+      maxLamport: 0,
+    });
+    h.transport.onGet('/api/sync/v1/pull', () => ({
+      status: 200,
+      json: {
+        epoch: 1,
+        library_seq: 1,
+        ops: [{ library_seq: 1, op: remoteOp }],
+        next_cursor: 1,
+        has_more: false,
+      },
+    }));
+
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    const preview = await h.port.beginBind();
+
+    const events: string[] = [];
+    const unsubscribe = h.port.subscribe((event: SyncChangeEvent) => events.push(event.type));
+    await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash });
+    await h.port.syncNow({ reason: 'manual' });
+    expect(events).toContain('binding');
+    expect(events).toContain('status');
+    expect(events).toContain('data-changed');
+    expect(events).toContain('conflict');
+
+    unsubscribe();
+    const before = events.length;
+    await h.port.syncNow({ reason: 'manual' });
+    expect(events.length).toBe(before);
+  });
+
+  it('服务端拒绝已绑定库 bind → degraded:true 且保留发件箱', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+    // 本地领先：plan-1 不在快照中。
+    h.transport.onGet('/api/sync/v1/snapshot', () => ({
+      status: 200,
+      json: {
+        library_id: 'lib-1', epoch: 1, library_seq: 4, purge_watermark: 0,
+        protocol_version: SYNC_PROTOCOL_VERSION, merge_rules_version: SYNC_MERGE_RULES_VERSION,
+        snapshot: { libraryId: 'lib-1', protocolVersion: SYNC_PROTOCOL_VERSION, mergeRulesVersion: SYNC_MERGE_RULES_VERSION, knowledge: { frontier: {}, sparse: [] }, maxLamport: 0, plans: {}, purgedPlanIds: [] },
+      },
+    }));
+    h.transport.onGet('/api/sync/v1/pull', () => ({ status: 409, json: { code: 'CURSOR_AHEAD' } }));
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 409, json: { code: 'CONFLICT' } }));
+    await h.driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES ('op1','lib-1','plan-1','r1',1,1,'{}','quarantined',NULL,NULL,?)`,
+      [NOW],
+    );
+
+    const pass = await h.port.syncNow({ reason: 'manual' });
+    expect(pass.outcome).toBe('repairing');
+    expect(pass.degraded).toBe(true);
+    expect(pass.degradedReason).toBe('bind_rejected:CONFLICT');
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(1);
+  });
+});
+
+async function registerBindFlow(h: Harness, confirmResponder: () => { status: number; json?: unknown }): Promise<void> {
+  h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+  h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+  h.transport.onPost('/api/sync/v1/bind/preview', () => ({
+    status: 200,
+    json: { preview_token: 'pt1', preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW },
+  }));
+  h.transport.onPost('/api/sync/v1/bind/bs1/blobs', () => ({ status: 204 }));
+  h.transport.onGet('/api/sync/v1/snapshot', () => snapshotBody('lib-1', 1, 1));
+  h.transport.onPost('/api/sync/v1/bind/confirm', confirmResponder);
+}
+
+describe('操作者成员、真实 blob、清空复用与设备契约', () => {
+  it('resolveConflict 使用操作者上下文成员（plan-a → m1），信封 actorMemberId === m1', async () => {
+    const h = await createHarness();
+    await h.seed('plan-a');
+    await h.bindBound('plan-a');
+    await h.driver.execute(
+      "INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES ('plan-a','m1','acct-1')",
+    );
+    const insertPending = async (replicaId: string, value: string): Promise<string> => {
+      const state = createMergeState({ libraryId: 'lib-1' });
+      const op = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION, mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: 'lib-1', planId: 'plan-a', replicaId, replicaSeq: 1, actorMemberId: 'x',
+        writes: [{ register: 'plan/title', value }], knowledge: state.knowledge, maxLamport: 0,
+      });
+      await h.driver.execute(
+        `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+         VALUES (?, 'lib-1','plan-a',?,1,?,?,'pending',NULL,NULL,?)`,
+        [op.opId, op.replicaId, op.lamport, JSON.stringify(op), NOW],
+      );
+      return op.opId;
+    };
+    const id1 = await insertPending('rep-a', 'A');
+    const id2 = await insertPending('rep-b', 'B');
+    const conflicts = await h.port.listConflicts();
+    const conflict = conflicts.find((item) => item.planId === 'plan-a' && item.register === 'plan/title');
+    expect(conflict).toBeDefined();
+
+    const result = await h.port.resolveConflict({
+      planId: 'plan-a', register: 'plan/title', conflictId: conflict!.conflictId,
+      resolvedCandidateIds: [id1, id2], chosen: { candidateId: id1 },
+    });
+    const rows = await h.driver.query<Row>('SELECT envelope_json FROM sync_outbox WHERE op_id = ?', [result.opId]);
+    const envelope = JSON.parse(String(rows[0]?.['envelope_json'])) as { actorMemberId?: string };
+    expect(envelope.actorMemberId).toBe('m1');
+  });
+
+  it('confirmBind 上传真实字节，请求体字节与 sha256 与本地附件一致', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1', { withAttachment: true });
+    await registerBindFlow(h, () => ({ status: 200, json: { library_id: 'lib-1', epoch: 1, library_seq: 1, bound_plan_ids: ['plan-1'] } }));
+    await h.port.connect(SERVER);
+    const preview = await h.port.beginBind();
+    await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash });
+
+    const blobReq = h.transport.requests.find((r) => r.path === '/api/sync/v1/bind/bs1/blobs');
+    expect(blobReq?.body).toBeTruthy();
+    expect(new TextDecoder().decode(blobReq!.body!.bytes)).toBe('abc');
+    expect(blobReq!.body!.sha256).toBe(sha256Hex('abc'));
+    expect(blobReq!.body!.byteSize).toBe(3);
+  });
+
+  it('附件字节缺失 → BLOB_BYTES_MISSING 且不上传、不 confirm', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1', { withAttachment: true });
+    await h.attachmentFiles.delete('att-1');
+    await registerBindFlow(h, () => ({ status: 200, json: { library_id: 'lib-1', epoch: 1, library_seq: 1, bound_plan_ids: ['plan-1'] } }));
+    await h.port.connect(SERVER);
+    const preview = await h.port.beginBind();
+    const error = await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncPortError);
+    expect((error as SyncPortError).code).toBe('BLOB_BYTES_MISSING');
+    expect((error as SyncPortError).details['sha256']).toBe(sha256Hex('abc'));
+    expect(h.transport.requests.some((r) => r.path === '/api/sync/v1/bind/bs1/blobs')).toBe(false);
+    expect(h.transport.requests.some((r) => r.path === '/api/sync/v1/bind/confirm')).toBe(false);
+  });
+
+  it('附件字节与 sha256 不符 → BLOB_INTEGRITY_MISMATCH 且不上传', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1', { withAttachment: true });
+    await h.attachmentFiles.put('att-1', new TextEncoder().encode('xyz'));
+    await registerBindFlow(h, () => ({ status: 200, json: { library_id: 'lib-1', epoch: 1, library_seq: 1, bound_plan_ids: ['plan-1'] } }));
+    await h.port.connect(SERVER);
+    const preview = await h.port.beginBind();
+    const error = await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncPortError);
+    expect((error as SyncPortError).code).toBe('BLOB_INTEGRITY_MISMATCH');
+    expect(h.transport.requests.some((r) => r.path === '/api/sync/v1/bind/bs1/blobs')).toBe(false);
+  });
+
+  it('removeLocalCopy 复用清空入口：业务/同步表清空、binding unbound 且代次递增、凭证清除', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1', { withAttachment: true });
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+    await h.driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES ('op1','lib-1','plan-1','r1',1,1,'{}','pending',NULL,NULL,?)`,
+      [NOW],
+    );
+    await h.driver.execute("INSERT INTO sync_conflicts (conflict_id, plan_id, register, candidates_json, state, created_at, updated_at) VALUES ('cf1','plan-1','plan/title','[]','open',?,?)", [NOW, NOW]);
+
+    await h.port.removeLocalCopy({ confirmed: true });
+    expect(await h.count('SELECT COUNT(*) AS total FROM plans')).toBe(0);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(0);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_conflicts')).toBe(0);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_merge_state')).toBe(0);
+    const binding = await h.driver.query<Row>('SELECT state, binding_generation FROM sync_binding WHERE id = 1');
+    expect(binding[0]?.['state']).toBe('unbound');
+    expect(Number(binding[0]?.['binding_generation'])).toBe(3);
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+  });
+
+  it('listDevices 按真实服务端形状 {items:[…token_hint…]} 解析；字段缺失降级为空列表', async () => {
+    const h = await createHarness();
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    h.transport.onGet('/api/me/device-credentials', () => ({
+      status: 200,
+      json: {
+        items: [
+          { id: 'dev-1', label: '本机', token_hint: 'ttd_…abcd', created_at: NOW, last_used_at: null, revoked_at: null, revoked_reason: null, rotated_from_id: null },
+          { id: 'dev-2', label: '旧机', token_hint: 'ttd_…efgh', created_at: NOW, last_used_at: NOW, revoked_at: NOW, revoked_reason: 'user_revoked', rotated_from_id: null },
+        ],
+      },
+    }));
+    const devices = await h.port.listDevices();
+    expect(devices).toHaveLength(2);
+    expect(devices[0]).toMatchObject({ credentialId: 'dev-1', tokenHint: 'ttd_…abcd', isThisDevice: true });
+    expect(devices[1]).toMatchObject({ credentialId: 'dev-2', revokedAt: NOW, isThisDevice: false });
+
+    // 字段缺失（无 items）→ 降级为空列表，不抛 TypeError。
+    h.transport.onGet('/api/me/device-credentials', () => ({ status: 200, json: { unexpected: true } }));
+    await expect(h.port.listDevices()).resolves.toEqual([]);
+
+    // 设备管理请求携带会话令牌；真实错误体 {error:{code}} 正确映射。
+    const listReq = h.transport.requests.find((r) => r.path === '/api/me/device-credentials');
+    expect(listReq?.headers?.['Authorization']).toBe('Bearer sess-token');
+    h.transport.onDelete('/api/me/device-credentials/dev-1', () => ({
+      status: 403,
+      json: { error: { code: 'FORBIDDEN', message: '无权限', details: {} } },
+    }));
+    await expect(h.port.revokeDevice({ credentialId: 'dev-1' })).rejects.toMatchObject({
+      code: 'INVALID_STATE',
+      details: expect.objectContaining({ status: 403, code: 'FORBIDDEN' }),
+    });
+  });
+});
+
+describe('与服务端 schema 对齐的报文断言', () => {
+  it('protocol 读 camelCase；device-credentials {label}+Authorization；preview 带 preview_token/manifest_hash/local_plans；blob 带 x-preview-token；confirm 读 conflicts 数组；cancel 带 preview_token 且失败抛错', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1', { withAttachment: true });
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW } }));
+    h.transport.onPost('/api/sync/v1/bind/bs1/blobs', () => ({ status: 204 }));
+    h.transport.onPost('/api/sync/v1/bind/confirm', () => ({
+      status: 200,
+      json: { library_id: 'lib-1', epoch: 1, library_seq: 1, bound_plan_ids: ['plan-1'], baseline_ops: 0, conflicts: [{ conflict_id: 'c1' }, { conflict_id: 'c2' }], idempotent: false },
+    }));
+    const remoteOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION, mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-1', planId: 'plan-1', replicaId: 'replica-remote', replicaSeq: 1, actorMemberId: 'm-owner',
+      writes: [{ register: 'plan/title', value: '远端' }], knowledge: createMergeState({ libraryId: 'lib-1' }).knowledge, maxLamport: 0,
+    });
+    // pull 响应不含 library_id，仍应落地。
+    h.transport.onGet('/api/sync/v1/pull', () => ({ status: 200, json: { epoch: 1, library_seq: 1, ops: [{ library_seq: 1, op: remoteOp }], next_cursor: 1, has_more: false } }));
+    h.transport.onPost('/api/sync/v1/bind/cancel', () => ({ status: 200, json: {} }));
+
+    // protocol 走 camelCase；连接成功且读到协议版本。
+    const connection = await h.port.connect(SERVER);
+    expect(connection.protocolVersion).toBe(SYNC_PROTOCOL_VERSION);
+    expect(connection.mergeRulesVersion).toBe(SYNC_MERGE_RULES_VERSION);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+
+    // device-credentials 请求体仅 {label}，会话令牌进 Authorization。
+    const credReq = h.transport.requests.find((r) => r.path === '/api/auth/device-credentials');
+    expect(credReq?.json).toEqual({ label: '本机' });
+    expect(credReq?.headers?.['Authorization']).toBe('Bearer sess-token');
+
+    const preview = await h.port.beginBind();
+    // preview 必填 preview_token + manifest_hash + local_plans。
+    const previewReq = h.transport.requests.find((r) => r.path === '/api/sync/v1/bind/preview');
+    const previewBody = previewReq?.json as Record<string, unknown>;
+    expect(previewBody['preview_token']).toBe('pt1');
+    expect(previewBody['manifest_hash']).toBe(preview.manifestHash);
+    expect(typeof previewBody['local_plans']).toBe('object');
+
+    const result = await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash });
+    // blob 上传带 x-preview-token。
+    const blobReq = h.transport.requests.find((r) => r.path === '/api/sync/v1/bind/bs1/blobs');
+    expect(blobReq?.headers?.['x-preview-token']).toBe('pt1');
+    // confirm 冲突数取 conflicts 数组长度。
+    expect(result.openConflictCount).toBe(2);
+
+    // pull 无 library_id 仍能落地。
+    const pass = await h.port.syncNow({ reason: 'manual' });
+    expect(pass.outcome).toBe('pulled');
+    expect(pass.pulledOps).toBeGreaterThan(0);
+    expect(pass.changedPlanIds).toContain('plan-1');
+
+    // 取消带 preview_token；失败抛明确错误。
+    const preview2 = await h.port.beginBind();
+    await h.port.cancelBind({ bindingSessionId: preview2.bindingSessionId });
+    const cancelReq = h.transport.requests.find((r) => r.path === '/api/sync/v1/bind/cancel');
+    expect((cancelReq?.json as Record<string, unknown>)['preview_token']).toBe('pt1');
+
+    const preview3 = await h.port.beginBind();
+    h.transport.onPost('/api/sync/v1/bind/cancel', () => ({ status: 409, json: { code: 'CONFLICT' } }));
+    await expect(h.port.cancelBind({ bindingSessionId: preview3.bindingSessionId })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+});
+
+describe('SyncPort 账号隔离、凭据暂停与 fork 修复', () => {
+  it('已绑定账号 A 时登录账号 B 被阻断，不覆盖本机凭证与绑定', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/auth/login', () => ({
+      status: 200,
+      json: { token: 'sess-b', user: { id: 'acct-2', display_name: 'B', email: 'b@b.c' } },
+    }));
+    await h.port.connect(SERVER);
+    await h.bindBound('plan-1');
+    await h.driver.execute("UPDATE sync_binding SET account_id = 'acct-1' WHERE id = 1");
+    const error = await h.port.signIn({ email: 'b@b.c', password: 'p' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncPortError);
+    expect((error as SyncPortError).code).toBe('ACCOUNT_SWITCH_BLOCKED');
+    expect(h.transport.requests.some((r) => r.path === '/api/auth/device-credentials')).toBe(false);
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-2' })).toBeNull();
+    const binding = await h.driver.query<Row>('SELECT state, account_id FROM sync_binding WHERE id = 1');
+    expect(binding[0]?.['state']).toBe('bound');
+    expect(binding[0]?.['account_id']).toBe('acct-1');
+  });
+
+  it('signOut 后 syncNow 不发网络请求并返回 needs_relogin；relogin 后恢复', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+    await h.port.signOut();
+    const before = h.transport.requests.length;
+    const paused = await h.port.syncNow({ reason: 'manual' });
+    expect(paused.outcome).toBe('needs_relogin');
+    expect(paused.failure?.code).toBe('SESSION_EXPIRED');
+    expect(h.transport.requests.length).toBe(before);
+
+    await h.port.relogin({ email: 'a@b.c', password: 'p' });
+    h.transport.onGet('/api/sync/v1/pull', () => ({ status: 200, json: { epoch: 1, library_seq: 0, ops: [], next_cursor: 0, has_more: false } }));
+    const pass = await h.port.syncNow({ reason: 'manual' });
+    expect(['idle', 'pushed', 'pulled']).toContain(pass.outcome);
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toMatchObject({ state: 'active' });
+  });
+
+  it('本地领先且服务端允许 fork：自动完成预览确认与快照引导，保留 replica_id 并继续同步', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+    let snapshotCalls = 0;
+    h.transport.onGet('/api/sync/v1/snapshot', () => {
+      snapshotCalls += 1;
+      return snapshotBody('lib-1', 1, snapshotCalls === 1 ? 4 : 5);
+    });
+    let pullCalls = 0;
+    h.transport.onGet('/api/sync/v1/pull', () => {
+      pullCalls += 1;
+      if (pullCalls === 1) return { status: 409, json: { code: 'CURSOR_AHEAD' } };
+      return { status: 200, json: { epoch: 1, library_seq: 5, ops: [], next_cursor: 5, has_more: false } };
+    });
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 201, json: { binding_session_id: 'bs-fork', preview_token: 'pt-fork', library_id: 'lib-1', epoch: 1, library_seq: 4, expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_hash: 'ph-fork', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW } }));
+    h.transport.onPost('/api/sync/v1/bind/confirm', () => ({ status: 200, json: { library_id: 'lib-1', epoch: 1, library_seq: 5, bound_plan_ids: ['plan-1'], baseline_ops: 1, conflicts: [], idempotent: false } }));
+
+    const pass = await h.port.syncNow({ reason: 'manual' });
+    expect(pass.degraded).toBeUndefined();
+    expect(pass.outcome).toBe('idle');
+    const binding = await h.driver.query<Row>('SELECT state, binding_generation, replica_id, epoch FROM sync_binding WHERE id = 1');
+    expect(binding[0]?.['state']).toBe('bound');
+    expect(Number(binding[0]?.['binding_generation'])).toBe(3);
+    expect(binding[0]?.['replica_id']).toBe('replica-local');
+    expect(Number(binding[0]?.['epoch'])).toBe(1);
+    const cursor = await h.driver.query<Row>('SELECT library_seq FROM sync_cursor WHERE id = 1');
+    expect(Number(cursor[0]?.['library_seq'])).toBe(5);
+    expect(snapshotCalls).toBe(2);
+    expect(pullCalls).toBe(2);
+  });
+});
