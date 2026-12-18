@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +13,7 @@ import {
 import {
   MaintenanceError,
   cleanupOrphanTempFiles,
+  collectAttachmentGarbage,
   createMemoryAttachmentFileStore,
   createSqliteBackupPort,
   createSqliteBoundCommandRunner,
@@ -24,7 +25,7 @@ import {
   migrate,
   resetStaleMaintenance,
 } from '../src/index.js';
-import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '../src/nodeDriver.js';
 import { authorOp, createMergeState, SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION } from '@tripatlas/sync';
 import { FakeSyncServerTransport } from './support/syncDoubles.js';
 
@@ -81,7 +82,7 @@ async function setup() {
   const plan = await app.plans.create({
     title: '维护测试', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
   });
-  return { dir, driver, store, app, coordinator, plan, reasons };
+  return { dir, driver, store, app, coordinator, plan, reasons, files };
 }
 
 async function expectAppError(run: () => Promise<unknown>): Promise<AppError> {
@@ -301,5 +302,211 @@ describe('维护闸门 × 在途同步竞态', () => {
     expect(result.outcome).toBe('cancelled');
     const rows = await driver.query<{ total: number }>("SELECT COUNT(*) AS total FROM sync_outbox WHERE state = 'pending'");
     expect(Number(rows[0]?.total)).toBe(1);
+  });
+});
+
+describe('附件 GC 与启动对账', () => {
+  const sha = (n: number): string => n.toString(16).padStart(64, '0');
+
+  it('引用计数覆盖墓碑、冲突候选、待发发件箱与账单回执，隔离/解除引用后回收', async () => {
+    const { driver, files, plan } = await setup();
+    const now = '2026-01-01T00:00:00.000Z';
+    await driver.execute(
+      `INSERT INTO expenses (id, plan_id, occurred_on, category, payment_method, payer_id, amount, amount_cny,
+         unit_basis, split_mode, participants_json, shares_json, receipts_json, created_at, updated_at)
+       VALUES ('exp-1', ?, '2026-01-01', '餐饮', '微信', 'mem-1', 100, 100, 'per_group', 'equal', '[]', '{}', ?, ?, ?)`,
+      [plan.id, JSON.stringify(['att-receipt']), now, now],
+    );
+    const insertAttachment = async (id: string, sha256: string, deletedAt: string | null): Promise<void> => {
+      await driver.execute(
+        `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, sha256, created_at, deleted_at)
+         VALUES (?, ?, NULL, 'x.txt', 'text/plain', 3, ?, ?, ?)`,
+        [id, plan.id, sha256, now, deletedAt],
+      );
+    };
+    await insertAttachment('att-live', sha(1), null);
+    await insertAttachment('att-missing', sha(7), null);
+    await insertAttachment('att-tomb', sha(1), now);
+    await insertAttachment('att-receipt', sha(2), null);
+    await driver.execute(
+      `INSERT INTO sync_conflicts (conflict_id, plan_id, register, candidates_json, state, created_at, updated_at)
+       VALUES ('cf-1', ?, 'attachment/att-conflict/meta', ?, 'open', ?, ?)`,
+      [
+        plan.id,
+        JSON.stringify([
+          { value: { attachmentIds: ['att-conflict-inner'], sha256: sha(3) } },
+          { value: { sha256: `sha256:${sha(4)}` } },
+        ]),
+        now,
+        now,
+      ],
+    );
+    await driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, created_at)
+       VALUES ('op-gc', ?, ?, 'rep-1', 1, 0, ?, 'pending', ?)`,
+      [
+        'lib-gc',
+        plan.id,
+        JSON.stringify({
+          writes: [
+            { register: 'attachment/att-outbox-reg/meta', value: { sha256: sha(5) } },
+            { register: 'expense/exp-1/revision', value: { attachmentIds: ['att-outbox'], sha256: sha(6) } },
+          ],
+        }),
+        now,
+      ],
+    );
+    const cacheStates: Array<[string, string]> = [
+      [sha(1), 'ready'], [sha(2), 'ready'], [sha(3), 'ready'], [sha(4), 'ready'],
+      [sha(5), 'ready'], [sha(6), 'ready'], [sha(7), 'ready'], [sha(8), 'ready'],
+      [sha(9), 'downloading'],
+    ];
+    for (const [value, state] of cacheStates) {
+      await driver.execute(
+        'INSERT INTO sync_blob_cache (sha256, byte_size, state, updated_at) VALUES (?, 3, ?, ?)',
+        [value, state, now],
+      );
+    }
+    const fileIds = ['att-live', 'att-tomb', 'att-receipt', 'att-conflict', 'att-conflict-inner', 'att-outbox', 'att-outbox-reg', 'att-orphan'];
+    for (const id of fileIds) await files.put(id, new Uint8Array([1, 2, 3]));
+
+    const first = await collectAttachmentGarbage({ driver, files });
+    expect(first.deletedAttachmentIds).toEqual(['att-orphan']);
+    expect(first.missingAttachmentIds).toEqual(['att-missing']);
+    expect(first.removedBlobCacheShas).toEqual([sha(8)]);
+    expect(first.retainedAttachmentIds).toEqual([
+      'att-conflict', 'att-conflict-inner', 'att-live', 'att-outbox', 'att-outbox-reg', 'att-receipt', 'att-tomb',
+    ]);
+    expect(await files.listIds()).not.toContain('att-orphan');
+    expect(await files.listIds()).toContain('att-tomb');
+
+    // 墓碑移除、冲突清除、发件箱隔离、回执清空后，相关文件与 blob 缓存被回收。
+    await driver.execute("DELETE FROM sync_conflicts WHERE conflict_id = 'cf-1'");
+    await driver.execute("UPDATE sync_outbox SET state = 'quarantined' WHERE op_id = 'op-gc'");
+    await driver.execute("DELETE FROM attachments WHERE id IN ('att-tomb', 'att-receipt')");
+    await driver.execute("UPDATE expenses SET receipts_json = '[]' WHERE id = 'exp-1'");
+    const second = await collectAttachmentGarbage({ driver, files });
+    expect(second.deletedAttachmentIds).toEqual([
+      'att-conflict', 'att-conflict-inner', 'att-outbox', 'att-outbox-reg', 'att-receipt', 'att-tomb',
+    ]);
+    expect(second.missingAttachmentIds).toEqual(['att-missing']);
+    expect(second.removedBlobCacheShas).toEqual([sha(2), sha(3), sha(4), sha(5), sha(6)]);
+    expect(await files.listIds()).toEqual(['att-live']);
+    const remainingCache = await driver.query<{ sha256: string }>('SELECT sha256 FROM sync_blob_cache ORDER BY sha256');
+    expect(remainingCache.map((row) => row.sha256)).toEqual([sha(1), sha(7), sha(9)]);
+  });
+
+  it('Node 附件存储使用临时文件原子写入并可清理遗留临时文件', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-att-store-'));
+    tempDirs.push(dir);
+    const store = createNodeAttachmentFileStore(join(dir, 'attachments'));
+    const bytes = new Uint8Array([0, 1, 2, 253, 254, 255]);
+    await store.put('a-1', bytes);
+    const root = join(dir, 'attachments');
+    expect(readdirSync(root).sort()).toEqual(['a-1']);
+    writeFileSync(join(root, 'a-1.123.tmp'), bytes);
+    writeFileSync(join(root, 'x.partial'), bytes);
+    writeFileSync(join(root, 'y.TMP-9'), bytes);
+    writeFileSync(join(root, 'keep.db'), bytes);
+    mkdirSync(join(root, 'dir.tmp'));
+    if (!store.cleanupTemp) throw new Error('附件存储未实现 cleanupTemp');
+    expect(await store.cleanupTemp()).toBe(3);
+    expect(readdirSync(root).sort()).toEqual(['a-1', 'dir.tmp', 'keep.db']);
+    expect(await store.listIds()).toEqual(['a-1', 'keep.db']);
+    expect(new Uint8Array((await store.get('a-1'))!)).toEqual(bytes);
+  });
+
+  it('同步协调器在 PLAN_PURGED 提交后回收计划附件文件与 blob 缓存', async () => {
+    const { driver, coordinator, plan, files } = await setup();
+    const nowIso = '2026-01-01T00:00:00.000Z';
+    await driver.execute(
+      `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
+         replica_id, bound_at, updated_at, read_only)
+       VALUES (1, 'bound', 'lib-maint', 'acct-1', 'inst-1', 1, 3, 'replica-local', ?, ?, 0)`,
+      [nowIso, nowIso],
+    );
+    const blobSha = sha(1);
+    await files.put('att-purge', new Uint8Array([1, 2, 3]));
+    await driver.execute(
+      `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, sha256, created_at, deleted_at)
+       VALUES ('att-purge', ?, NULL, 'x.txt', 'text/plain', 3, ?, ?, NULL)`,
+      [plan.id, blobSha, nowIso],
+    );
+    await driver.execute(
+      "INSERT INTO sync_blob_cache (sha256, byte_size, state, updated_at) VALUES (?, 3, 'ready', ?)",
+      [blobSha, nowIso],
+    );
+    const boundCommands = createSqliteBoundCommandRunner(driver, { now: () => nowIso });
+    const op = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-maint',
+      planId: plan.id,
+      replicaId: 'rep-1',
+      replicaSeq: 1,
+      actorMemberId: 'mem-owner',
+      writes: [{ register: 'plan/title', value: '将被清除' }],
+      knowledge: createMergeState({ libraryId: 'lib-maint' }).knowledge,
+      maxLamport: 0,
+    });
+    await driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport, envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES (?, 'lib-maint', ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?)`,
+      [op.opId, plan.id, op.replicaId, op.replicaSeq, op.lamport, JSON.stringify(op), nowIso],
+    );
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/protocol', () => ({
+      status: 200,
+      json: {
+        instance_id: 'i',
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        minClientVersion: '0.2.0',
+      },
+    }));
+    transport.onPost('/api/sync/v1/push', () => ({
+      status: 200,
+      json: {
+        library_seq: 2,
+        epoch: 1,
+        results: [{
+          op_id: op.opId,
+          plan_id: plan.id,
+          status: 'rejected_permanent',
+          code: 'PLAN_PURGED',
+          library_seq: 1,
+        }],
+      },
+    }));
+    transport.onGet('/api/sync/v1/pull', () => ({
+      status: 200,
+      json: { epoch: 1, library_seq: 2, ops: [], next_cursor: 0, has_more: false },
+    }));
+    const syncCoordinator = createSyncCoordinator({
+      driver,
+      maintenance: coordinator,
+      transport,
+      boundCommands,
+      clock: { nowIso: () => nowIso },
+      random: () => 0.5,
+      clientVersion: '0.2.0',
+      attachmentFiles: files,
+    });
+
+    const result = await syncCoordinator.runSyncPass();
+    expect(result.outcome).toBe('pushed');
+    expect(await files.listIds()).not.toContain('att-purge');
+    const attachmentCount = await driver.query<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM attachments WHERE plan_id = ?",
+      [plan.id],
+    );
+    expect(Number(attachmentCount[0]?.total)).toBe(0);
+    const cacheCount = await driver.query<{ total: number }>(
+      'SELECT COUNT(*) AS total FROM sync_blob_cache WHERE sha256 = ?',
+      [blobSha],
+    );
+    expect(Number(cacheCount[0]?.total)).toBe(0);
+    const planCount = await driver.query<{ total: number }>('SELECT COUNT(*) AS total FROM plans WHERE id = ?', [plan.id]);
+    expect(Number(planCount[0]?.total)).toBe(0);
   });
 });

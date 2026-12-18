@@ -1,4 +1,4 @@
-import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -128,19 +128,48 @@ export function createNodeSqliteDriver(location: string, kind = 'node:sqlite'): 
   return driver;
 }
 
-/** 测试/Node 用附件文件存储：把文件存入指定目录，按附件 ID 命名。 */
+function isAttachmentTempFile(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.endsWith('.tmp') || lower.endsWith('.partial') || lower.includes('.tmp-');
+}
+
+/** 测试/Node 用附件文件存储：文件先写临时文件并 fsync，再原子重命名为附件 ID。 */
 export function createNodeAttachmentFileStore(rootDir: string): AttachmentFileStore {
   function pathFor(id: string): string {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('附件 ID 格式不正确');
     return join(rootDir, id);
   }
+  async function tempFiles(): Promise<string[]> {
+    try {
+      const entries = await readdir(rootDir, { withFileTypes: true });
+      return entries
+        .filter((entry) => entry.isFile() && isAttachmentTempFile(entry.name))
+        .map((entry) => entry.name);
+    } catch {
+      return [];
+    }
+  }
   return {
     async put(id, bytes) {
       await mkdir(rootDir, { recursive: true });
       const target = pathFor(id);
-      const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
-      await writeFile(temp, bytes);
-      await rename(temp, target);
+      const temp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+      const handle = await open(temp, 'wx');
+      try {
+        await handle.writeFile(bytes);
+        await handle.sync();
+      } catch (error) {
+        await handle.close().catch(() => undefined);
+        await rm(temp, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      await handle.close();
+      try {
+        await rename(temp, target);
+      } catch (error) {
+        await rm(temp, { force: true }).catch(() => undefined);
+        throw error;
+      }
     },
     async get(id) {
       try {
@@ -156,11 +185,20 @@ export function createNodeAttachmentFileStore(rootDir: string): AttachmentFileSt
       try {
         const entries = await readdir(rootDir, { withFileTypes: true });
         return entries
-          .filter((entry) => entry.isFile() && !entry.name.endsWith('.tmp'))
+          .filter((entry) => entry.isFile() && !isAttachmentTempFile(entry.name))
           .map((entry) => entry.name);
       } catch {
         return [];
       }
+    },
+    async cleanupTemp() {
+      const temps = await tempFiles();
+      let removed = 0;
+      for (const name of temps) {
+        await rm(join(rootDir, name), { force: true });
+        removed += 1;
+      }
+      return removed;
     },
   };
 }

@@ -45,6 +45,7 @@ import type { SqliteDriver } from './driver.js';
 import { createSqliteBoundCommandRunner } from './boundCommands.js';
 import type { BoundCommandRunner } from './boundCommands.js';
 import type { MaintenanceCoordinator } from './maintenance.js';
+import { collectAttachmentGarbage } from './attachmentGc.js';
 import type { SyncCoordinator, SyncPassResult } from './syncCoordinator.js';
 import { updateSyncRuntimeState, updateSyncRuntimeStateInTx } from './syncCoordinator.js';
 import { exportLocalRegisters, type LocalRegisterExportResult } from './localRegisterExport.js';
@@ -196,6 +197,15 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   function normalizeSha(value: string): string {
     const stripped = value.startsWith('sha256:') ? value.slice('sha256:'.length) : value;
     return stripped.toLowerCase();
+  }
+
+  /** 事务提交后的附件回收；失败只影响回收时机，由下次启动对账重试。 */
+  async function collectGarbage(): Promise<void> {
+    try {
+      await collectAttachmentGarbage({ driver, files: attachmentFiles });
+    } catch {
+      // 提交后的 GC 不改变已完成的绑定/解绑/清空结果。
+    }
   }
 
   async function sendJson(request: Parameters<SyncTransport['send']>[0]): Promise<{ status: number; json: unknown }> {
@@ -812,6 +822,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       throw error;
     }
     sessions.delete(session.bindingSessionId);
+    await collectGarbage();
 
     emit({ type: 'binding', state: 'bound', libraryId });
     if (changedPlanIds.length > 0) {
@@ -1215,6 +1226,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         pending = await countPendingOutbox();
         const credentialScope = await resolveScope();
         await coordinator.resetSyncScope({ reason: 'unbind' });
+        await collectGarbage();
         if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
         sessions.clear();
       });
@@ -1265,6 +1277,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
             now,
           );
         });
+        await collectGarbage();
         await credentials.clearSyncCredentials();
         sessions.clear();
         accountId = null;

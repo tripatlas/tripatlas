@@ -13,6 +13,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -33,6 +34,11 @@ public class TriAtlasFilesPlugin extends Plugin {
     private File fileFor(String id) throws IOException {
         if (id == null || !SAFE_ID.matcher(id).matches()) throw new IOException("附件 ID 格式不正确");
         return new File(dir(), id);
+    }
+
+    private static boolean isTempName(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".tmp") || lower.endsWith(".partial") || lower.contains(".tmp-");
     }
 
     @PluginMethod
@@ -132,6 +138,27 @@ public class TriAtlasFilesPlugin extends Plugin {
             call.resolve(ret);
         } catch (Exception e) {
             call.reject("附件列表读取失败: " + e.getMessage(), e);
+        }
+    }
+
+    /** 清理崩溃遗留的临时写入文件（与数据库提交无关的孤儿文件由启动对账清理）。 */
+    @PluginMethod
+    public void cleanupTemp(PluginCall call) {
+        try {
+            int removed = 0;
+            File[] files = dir().listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    if (file.isFile() && isTempName(file.getName()) && file.delete()) {
+                        removed += 1;
+                    }
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("removed", removed);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("临时附件清理失败: " + e.getMessage(), e);
         }
     }
 }

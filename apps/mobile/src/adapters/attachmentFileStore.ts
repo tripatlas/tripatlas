@@ -6,6 +6,7 @@ interface FilesPlugin {
   get(options: { id: string }): Promise<{ base64: string | null }>;
   delete(options: { id: string }): Promise<void>;
   listIds(): Promise<{ ids: string[] }>;
+  cleanupTemp(): Promise<{ removed?: number }>;
 }
 
 const FilesNative = registerPlugin<FilesPlugin>('TriAtlasFiles');
@@ -44,6 +45,10 @@ export function createNativeAttachmentFileStore(): AttachmentFileStore {
     async listIds(): Promise<string[]> {
       const result = await FilesNative.listIds();
       return Array.isArray(result.ids) ? result.ids : [];
+    },
+    async cleanupTemp(): Promise<number> {
+      const result = await FilesNative.cleanupTemp();
+      return typeof result.removed === 'number' ? result.removed : 0;
     },
   };
 }

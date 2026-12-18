@@ -118,12 +118,18 @@ export function createAttachmentService(deps: {
         sha256: sha256Bytes(input.bytes),
         createdAt: clock.nowIso(),
       };
-      await store.attachments.insert(meta);
+      // 先以临时文件 + 原子重命名落盘，再插入数据库：数据库提交是唯一切换点。
+      // 数据库写入前不可见；写入失败则回收刚写出的文件，进程崩溃遗留由启动对账清理。
       try {
         await files.put(id, input.bytes);
       } catch (error) {
-        await store.attachments.deleteById(id).catch(() => undefined);
         throw new AppError('UNAVAILABLE', `附件保存失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+      try {
+        await store.attachments.insert(meta);
+      } catch (error) {
+        await files.delete(id).catch(() => undefined);
+        throw error;
       }
       return meta;
     },

@@ -8,6 +8,7 @@
  * - 除 `PLAN_PURGED` / `LIBRARY_PURGED` / 显式解绑 / 显式移除本机副本，任何错误都不删业务数据、绑定、游标、发件箱、冲突。
  */
 import type {
+  AttachmentFileStore,
   SyncTransport,
   SyncTransportRequest,
   SyncTransportResponse,
@@ -38,6 +39,7 @@ import {
   readBinding,
 } from './boundSyncState.js';
 import type { BoundCommandRunner } from './boundCommands.js';
+import { collectAttachmentGarbage } from './attachmentGc.js';
 import type { MaintenanceCoordinator } from './maintenance.js';
 import { MaintenanceError } from './maintenance.js';
 import { advancePullCursor, applyRemotePage, type RemoteOpEntry } from './remoteApply.js';
@@ -218,6 +220,8 @@ export interface SyncCoordinatorDeps {
   readonly pullPageSize?: number;
   readonly maxPagesPerPass?: number;
   readonly maxOpsPerPass?: number;
+  /** 附件文件存储：purge / 解绑 / 引导事务提交后对账回收无引用文件。 */
+  readonly attachmentFiles?: AttachmentFileStore;
 }
 
 export interface SyncCoordinator extends LocalSyncReadModelPort {
@@ -311,6 +315,18 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
 
   let inFlight: Promise<SyncPassResult> | null = null;
   let activeController: AbortController | null = null;
+
+  /** 事务提交后的 GC；失败不改变同步结果，由下次启动对账重试。 */
+  async function runPostCommitGc(): Promise<void> {
+    try {
+      await collectAttachmentGarbage({
+        driver,
+        ...(deps.attachmentFiles ? { files: deps.attachmentFiles } : {}),
+      });
+    } catch {
+      // GC 是提交后的清理步骤，失败不回滚已提交数据。
+    }
+  }
 
   function emptyResult(outcome: SyncPassResult['outcome'], extra: Partial<SyncPassResult> = {}): SyncPassResult {
     return {
@@ -429,6 +445,7 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
               now: input.now,
             });
           });
+          await runPostCommitGc();
           await updateSyncRuntimeState(
             driver,
             {
@@ -740,6 +757,7 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
           changedPlanIds.add(planId);
           changeReason = 'purge';
         }
+        if (purgePlanIds.size > 0) await runPostCommitGc();
       }
 
       // 拉取：50 条/页，单 pass 在页数与操作条数预算内循环。
@@ -831,6 +849,7 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
         },
         now,
       );
+      await runPostCommitGc();
 
       const outcome: SyncPassResult['outcome'] =
         pulledOps > 0 ? 'pulled' : pushedOps > 0 ? 'pushed' : 'idle';
@@ -973,6 +992,7 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
 
   async function resetSyncScope(input: { reason: 'unbind' | 'library_purged' | 'remove_local_copy'; now?: string }): Promise<void> {
     await resetSyncScopeScoped({ reason: input.reason, now: input.now ?? clock.nowIso() });
+    await runPostCommitGc();
   }
 
   async function prepareAfterStartup(): Promise<void> {

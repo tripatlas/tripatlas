@@ -18,5 +18,8 @@ export function createMemoryAttachmentFileStore(): AttachmentFileStore & { reado
     async listIds() {
       return [...files.keys()];
     },
+    async cleanupTemp() {
+      return 0;
+    },
   };
 }

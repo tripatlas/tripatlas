@@ -134,6 +134,13 @@ export {
 } from './maintenance.js';
 export { createMemoryAttachmentFileStore } from './attachmentFiles.js';
 export {
+  collectAttachmentGarbage,
+  collectAttachmentReferences,
+  type AttachmentGcInput,
+  type AttachmentGcReport,
+  type AttachmentReferenceSet,
+} from './attachmentGc.js';
+export {
   scanLegacyAttachmentHashes,
   type LegacyAttachmentHashScanResult,
   type LegacyAttachmentIssue,

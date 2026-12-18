@@ -104,7 +104,7 @@
 
 1. 校验绑定、代次、快照包装层与主体的结构（库 ID 一致、协议/合并规则版本、非负整数版本字段、知识上下文、计划/候选字段、`purgedPlanIds` 不重复且不与存活计划重叠）；
 2. 水合并覆盖基线，清空 `sync_applied_ops`；
-3. 对 `purgedPlanIds` 执行 `purgePlanScope`：删除该计划业务行、`sync_conflicts`、`sync_member_links`、`sync_applied_ops`；该计划待发发件箱行置 `quarantined`（`ORPHANED_BY_PURGE`）并写回执；仅当该附件 sha256 无其他计划引用时把 `sync_blob_cache` 对应行标为 `missing`；
+3. 对 `purgedPlanIds` 执行 `purgePlanScope`：删除该计划业务行、`sync_conflicts`、`sync_member_links`、`sync_applied_ops`；该计划待发发件箱行置 `quarantined`（`ORPHANED_BY_PURGE`）并写回执；仅当该附件 sha256 无其他计划引用时把 `sync_blob_cache` 对应行标为 `missing`；事务提交后运行附件 GC，回收无引用附件文件与无引用 blob 缓存行；
 4. 在构建覆盖层之前，将来源点已被快照 `knowledge` 覆盖的待发发件箱行删除并写 `duplicate` 回执（`result.reason='bootstrap_covered'`）；
 5. 写 `sync_snapshot_meta`（含水位、协议/合并规则版本与 `state_hash`），把 `sync_binding.epoch` 与游标更新为快照 `epoch` / `library_seq`；
 6. 基于覆盖层物化全部未清除计划、重算冲突，返回 `hydratedPlans`、`purgedPlanIds`、`changedPlanIds` 与 `cursorLibrarySeq`。
@@ -168,6 +168,6 @@
 - 真实原生 HTTPS `SyncTransport`、设备/会话凭证存储适配器与 `apps/mobile`、`apps/web` 组合根装配尚未实现；`createCapabilityProfile('local')` 未传 `options` 时不包含 `remoteConnection`/`ownPlanSync`。
 - 移动端同步页面（登录、绑定预览、同步状态、设备管理、冲突列表与解决）尚未实现。
 - `SyncPort` 的服务端地址、账号显示信息（显示名/邮箱）与绑定预览会话只保存在内存中：进程重启后需要重新 `connect(url)` 并重新开始绑定预览；已持久化的绑定账号作用域可回退用于凭证清理、撤销检测与设备管理会话读取。
-- 快照包装层的 `snapshot_id` 在服务端当前不返回；服务端快照持久化与日志压缩、blob 下载/GC 与远端 blob 对账尚未接入客户端。
+- 快照包装层的 `snapshot_id` 在服务端当前不返回；服务端快照持久化与日志压缩、远端 blob 下载与远端 blob 对账尚未接入客户端。本地附件与 blob 缓存已接入 staging 原子重命名、提交后 GC 与启动对账：`packages/local-data/src/attachmentGc.ts` 按墓碑、账单回执、冲突候选、待发发件箱与合并基线计算附件 ID/sha256 引用，清理无引用文件、无引用 `sync_blob_cache` 行（跳过 `downloading`）与遗留临时文件，并报告活跃附件缺失文件；`SyncCoordinator` 在 purge/成功同步/reset 后调用，`SyncPort` 在绑定确认、解绑与移除本机副本后调用，移动端启动时在打开 Workspace 前执行。
 - 被隔离的操作不提供“更换 `replicaId` 重新编著”流程；界面需展示隔离条目与降级原因，用户可重新登录或重试触发同步。
 - 无后台定时器与常驻同步；同步仅由显式触发（绑定时、手动、回前台、网络恢复等由宿主调用）驱动，退避到点不自动重试。

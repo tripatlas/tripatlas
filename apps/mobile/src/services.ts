@@ -11,6 +11,7 @@ import {
 import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
+  collectAttachmentGarbage,
   createSqliteBackupPort,
   createSqliteMaintenanceCoordinator,
   createSqliteOperatorBindingProvider,
@@ -138,6 +139,22 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const secrets = createNativeSecretStore();
   const files = createNativeAttachmentFileStore();
   const workspaceStore = createSqliteWorkspaceStore(workspaceDriver);
+  // 启动对账：清理崩溃遗留临时文件、无引用附件文件与 blob 缓存；失败不阻塞启动。
+  try {
+    const gc = await collectAttachmentGarbage({ driver: workspaceDriver, files });
+    if (
+      gc.deletedAttachmentIds.length > 0 ||
+      gc.removedBlobCacheShas.length > 0 ||
+      gc.cleanedTempFiles > 0 ||
+      gc.missingAttachmentIds.length > 0
+    ) {
+      log(
+        `workspace.attachment.gc deleted=${gc.deletedAttachmentIds.length} cache=${gc.removedBlobCacheShas.length} temp=${gc.cleanedTempFiles} missing=${gc.missingAttachmentIds.length}`,
+      );
+    }
+  } catch (error) {
+    log(`workspace.attachment.gc.failed=${safeMessage(error)}`);
+  }
   const backup = createSqliteBackupPort(workspaceDriver, clock.nowIso, files);
   const maintenance = createSqliteMaintenanceCoordinator(workspaceDriver);
   const envKey = (import.meta.env.VITE_OPENROUTER_KEY as string | undefined)?.trim() ?? '';
