@@ -42,6 +42,7 @@ import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import type { SessionRepository } from '../auth/repository.js';
 import type { UserRepository } from '../auth/repository.js';
 import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
+import { assertNoIncompleteBackfillBinding } from './backfill.js';
 import {
   DEFAULT_QUOTA,
   buildSnapshotPayload,
@@ -647,6 +648,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         throw stale('manifest_changed');
       }
       const repo = new SyncLibraryRepository(tx);
+      await assertNoIncompleteBackfillBinding(tx, Object.keys(body.local_plans));
       const library = await repo.lockLibrary(session.library_id);
       if (!library) throw stale('library_missing');
       if (library.epoch !== session.epoch || library.library_seq !== session.library_seq) {
@@ -1017,9 +1019,10 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         await repo.bumpQuotaUsage(library.id, Buffer.byteLength(JSON.stringify(op), 'utf8'), now);
       }
       const boundPlanIds = Object.keys(state.plans).sort();
-          for (const planId of boundPlanIds) {
-            assertProjectedEntityLimits(projectPlan(state, planId), config);
-          }
+      await assertNoIncompleteBackfillBinding(tx, boundPlanIds);
+      for (const planId of boundPlanIds) {
+        assertProjectedEntityLimits(projectPlan(state, planId), config);
+      }
       for (const planId of boundPlanIds) {
         await projectAndMaterialize(tx, library, state, planId, actor.userId, now);
         const binding = await repo.findBindingByPlan(planId);

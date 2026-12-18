@@ -40,6 +40,7 @@ const TABLES = [
   'sync_command_receipts',
   'sync_library_states',
   'sync_snapshots',
+  'sync_maintenance_window',
   'sync_conflicts',
   'sync_quota_usage',
   'sync_quota_limits',

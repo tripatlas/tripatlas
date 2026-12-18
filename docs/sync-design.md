@@ -436,9 +436,9 @@
 
 ### 8.6 回填与回滚
 
-- 维护窗口停止写入，只回填符合资格的自有单人计划；每计划原子生成确定性基线操作并记录完成标记，校验投影与旧表等价。
+- 回填在实例级维护窗口内执行：`sync-maintenance-cli` 的 `begin`/`status`/`end` 维护 `sync_maintenance_window` 单行状态；窗口激活时 `maintenanceWindowGuard` 对所有非读取请求返回 `503 MAINTENANCE_WINDOW`，`backfill-cli` 在窗口未激活时拒绝回填。维护窗口只回填符合资格的自有单人计划；每计划原子生成确定性基线操作并记录完成标记，校验投影与旧表等价。
 - 旧票据转为 blob 并校验哈希，输出缺失与损坏报告。
-- 回填幂等可续跑；回填完成前不放行该计划绑定。
+- 回填幂等可续跑；存在未完成回填记录（`backfill_status !== 'complete'`）的计划，绑定预览与确认返回 `409 CONFLICT`（`BACKFILL_INCOMPLETE`），完成前不放行绑定。操作顺序与演练记录见 [sync-backfill-runbook.md](sync-backfill-runbook.md)。
 - 回滚只允许在新版本尚未接受任何同步或命令写入之前进行。一旦接受写入，禁止旧镜像原地启动：只能前滚，或停写恢复切换前备份、提升 `epoch` 并让客户端重新 fork 预览，且明确告知切换后写入丢失。
 
 ### 8.7 计划类型 × 路由 × 能力矩阵

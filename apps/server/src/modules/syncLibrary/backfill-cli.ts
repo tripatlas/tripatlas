@@ -10,6 +10,7 @@
 import { loadConfig } from '../../config.js';
 import { createDatabase } from '../../db/connection.js';
 import { runBackfillForAccount } from './backfill.js';
+import { getMaintenanceWindow } from './maintenanceWindow.js';
 
 function usage(): string {
   return [
@@ -75,6 +76,10 @@ async function main(): Promise<void> {
     ssl: config.dbSsl,
   });
   try {
+    const window = await getMaintenanceWindow(db);
+    if (!window.active) {
+      throw new Error('回填必须在维护窗口停写期间执行，请先运行 sync-maintenance begin');
+    }
     const report = await runBackfillForAccount({
       db,
       dataDir: config.dataDir,

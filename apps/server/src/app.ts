@@ -26,6 +26,7 @@ import type { Database } from './db/driver/types.js';
 import { getMigrationStatus, MIGRATIONS_DIR } from './db/migrate.js';
 import { createCors } from './middleware/cors.js';
 import { createBoundPlanGuard } from './middleware/boundPlanGuard.js';
+import { createMaintenanceWindowGuard } from './middleware/maintenanceWindowGuard.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { requestLogger } from './middleware/requestLogger.js';
@@ -164,6 +165,9 @@ export function createApp(context: AppContext): Express {
     }
     next();
   });
+
+  // 维护窗口停写守卫：先于同步协议路由与所有业务写路由，窗口内仅放行只读方法。
+  app.use(createMaintenanceWindowGuard({ db }));
 
   // 同步域：账号计划库同步协议 v1（设备凭证鉴权，独立 JSON 限制与限流）。
   // 必须挂在通用 JSON 解析之前，避免全局 2MB 限制约束同步批次。

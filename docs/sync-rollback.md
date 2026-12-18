@@ -26,6 +26,7 @@
 
 ## 恢复演练与审计
 
+- 历史回填必须在维护窗口内执行：通过 `npm run sync-maintenance --workspace=@tripatlas/server -- begin --reason backfill --owner <操作者>` 激活窗口后再运行回填，完成后 `end`；窗口期间写请求返回 `503 MAINTENANCE_WINDOW`。具体步骤见 [sync-backfill-runbook.md](sync-backfill-runbook.md)。
 - 恢复操作统一通过 `instance/recover-cli` 执行并保留 `system.recovery_completed` 审计记录（仅元数据）。
 - 恢复前使用备份校验与 dry-run 检查数据库、blob 与 manifest 的缺失或损坏。
 - 每次回滚或受控恢复后运行投影一致性与同步体检工具，确认 `library_seq`、`epoch`、投影与 blob 引用一致。

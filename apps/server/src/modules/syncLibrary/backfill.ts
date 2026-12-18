@@ -1249,6 +1249,34 @@ function projectionEntityCounts(projection: PlanProjection): {
  * 断言计划的回填已完成（`plan_library_bindings.backfill_status = 'complete'`）。
  * 回填完成前不得放行该计划绑定。
  */
+/**
+ * 绑定发布前检查：若计划已有绑定记录，其回填状态必须为 `complete`。
+ * 尚无绑定记录的本地计划正常放行；处于 `pending`/`none` 的记录拒绝绑定发布。
+ */
+export async function assertNoIncompleteBackfillBinding(
+  executor: SqlExecutor,
+  planIds: readonly string[],
+): Promise<void> {
+  const repo = new SyncLibraryRepository(executor);
+  for (const planId of [...new Set(planIds)].sort()) {
+    const binding = await repo.findBindingByPlan(planId);
+    if (binding && binding.backfill_status !== 'complete') {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        {
+          reason: 'BACKFILL_INCOMPLETE',
+          code: 'BACKFILL_INCOMPLETE',
+          plan_id: planId,
+          backfill_status: binding.backfill_status,
+        },
+        '计划回填尚未完成，不能建立绑定',
+      );
+    }
+  }
+}
+
+/** 断言计划已有完整回填的绑定记录（回填完成标记校验）。 */
 export async function assertBackfillCompleteBeforeBinding(
   executor: SqlExecutor,
   planId: string,
