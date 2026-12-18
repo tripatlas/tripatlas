@@ -1,6 +1,6 @@
 # 旧 `/api/sync` 与 `sync_mutations` 退役方案
 
-本文档对应 `TODO.md` 第 3 节与 `docs/sync-design.md` §8.3。结论先行：
+本文档对应 [TODO.md](../TODO.md) 的“服务端收尾”与 `docs/sync-design.md` §8.3。结论先行：
 
 - **旧同步路由采用「先显式 `410`、后删除」两阶段退役**：新同步协议上线并放量后，`/api/sync/push` 与 `/api/sync/pull` 统一返回 `410 Gone`（错误码 `LEGACY_SYNC_RETIRED`），保留一个发布周期的兼容观察窗口，再删除路由、服务与仓储。
 - **`sync_mutations` 表在四处幂等调用全部迁移到新命令层幂等回执之前绝不删除**，也不能与旧路由同批直接 `DROP`。旧路由退役不等于该表可删：它当前还是 4 个在线写接口的幂等存储。
@@ -35,8 +35,8 @@
 
 ### 阶段 0（当前）：保持现状
 
-- 旧 `/api/sync/push`、`/api/sync/pull` 与 `sync_mutations` 原样保留，现有测试继续通过。
-- 新协议开发可以并行进行，但不得修改旧路由语义；新增写接口不得再复用 `sync_mutations`，统一使用新命令层幂等回执表。
+- 旧 `/api/sync/push`、`/api/sync/pull` 与 `sync_mutations` 原样保留，现有测试继续通过；尚未进入 `410` 观察窗口。
+- 新同步协议（账号计划库、命令层、`/api/sync/v1/*`）已实现；已绑定计划的旧推送由 `boundPlanGuard` 拒绝（`PLAN_BOUND_COMMAND_ONLY`）。不得修改旧路由语义；新增写接口不得再复用 `sync_mutations`，统一使用新命令层幂等回执表。
 
 ### 阶段 1：新同步上线 + 旧路由显式 `410`
 
@@ -92,7 +92,7 @@
 
 ## 3. 四处幂等调用迁移方案
 
-目标：把 `apps/server/src/lib/idempotency.ts` 的 `sync_mutations` 依赖替换为新命令层的幂等回执表（设计 §8.4 的「幂等与拒绝回执」，建议表名 `command_receipts` 或 `sync_idempotency_receipts`，由第 6 节服务端计划库迁移创建）。迁移顺序按调用点逐个切换、逐个合并，期间不回退旧路径：
+目标：把 `apps/server/src/lib/idempotency.ts` 的 `sync_mutations` 依赖替换为新命令层的幂等回执表（设计 §8.4 的「幂等与拒绝回执」；表 `sync_command_receipts` 已由 `apps/server/src/db/migrations/007_sync_library.sql` 创建，命令层写路径已使用）。迁移顺序按调用点逐个切换、逐个合并，期间不回退旧路径：
 
 | 顺序 | 调用点 | 入口函数 | 现状关键点 | 迁移验收 |
 | --- | --- | --- | --- | --- |
@@ -115,7 +115,7 @@
 | `apps/server/test/api-contract.test.ts` 中 `/api/sync` 段落 | 旧同步 API 契约与错误码 | 阶段 1：替换为 410 契约断言（状态码、错误码、`details.min_client_version`、`Cache-Control: no-store`）；阶段 2：删除该段落 |
 | `apps/server/test/driver-isolation.test.ts` | 迁移文件/表清单包含 `sync_mutations` | 阶段 3 迁移 `006_retire_sync_mutations.sql` 时从期望表清单移除 `sync_mutations`，并新增断言迁移后表不存在、其他表不受影响 |
 | 幂等四接口现有 API/服务测试（drafts / itinerary / expenses / share） | 断言 `sync_mutations` 行或仅断言行为 | 每个调用点迁移时，把直接查询 `sync_mutations` 的断言改为新幂等回执表；行为断言（同键重复返回首次结果、失败不留键、跨账号冲突）保持不变 |
-| 新同步协议测试（后续第 7 节） | 新同步 API | 不复用旧游标；`@tripatlas/core/sync` 游标单元测试随旧游标一起在阶段 2 删除 |
+| 新同步协议测试（`sync-api`、`sync-limits`、`sync-binding-staging`、`sync-purge` 等，已落地） | 新同步 API | 不复用旧游标；`@tripatlas/core/sync` 游标单元测试随旧游标一起在阶段 2 删除 |
 
 阶段 1 必须新增的回归测试（在替换路由为 410 的同一提交中）：
 

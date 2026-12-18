@@ -1,4 +1,6 @@
-# 统一数据模型迁移说明（TODO 4.1）
+# 统一数据模型迁移说明
+
+> 实现状态：已完成并合入。本文件记录本地与服务端为同步基线准备的结构迁移及旧数据的明确映射 / 拒绝规则；同步首版完成后评估合并进 `docs/sync-design.md`。
 
 本文件记录本地与服务端为同步基线准备的第一批结构迁移，以及旧数据的明确映射 / 拒绝规则。
 
@@ -22,8 +24,8 @@
    - 账号链接拆分到 `plan_member_accounts`：`plan_id, member_id, user_id, contact_type, contact_value`（主键 `(plan_id, member_id)`，级联随成员删除）。
    - 本地备份导出包含两张表；备份恢复会剥离账号链接（`user_id = NULL`、`contact_type = 'none'`、`contact_value = NULL`），`plans.owner_user_id` 归一为 `local-owner`。
 3. **票据 / 附件**
-   - 服务端 `receipts` 补充 `file_name`（旧数据回填为 `id`）、`sha256`、`deleted_at`；`expense_id` 暂保留以兼容现有在线写入，后续由同步命令层接管。
-   - `expenses.receipts_json` 仍是账单的附件 ID 投影列；服务端上传路径在事务内按 `receipts` 活跃记录重建投影并做修订号条件更新。
+   - 服务端 `receipts` 补充 `file_name`（旧数据回填为 `id`）、`sha256`、`deleted_at`；`expense_id` 保留以兼容旧读模型与在线路径，已绑定计划的附件登记与删除由命令层 `attachment.add` / `attachment.delete` 完成，并通过 `sync_blob_refs` 记录引用。
+   - `expenses.receipts_json` 是账单的附件 ID 投影列，由投影物化与旧在线上传路径在事务内按活跃 `receipts` 重建；命令层写入不直接修改该列或账单 `revision`。
    - 本地 `attachments` 补充 `sha256` 与 `deleted_at`；新增/已有附件按内容计算 SHA-256（64 位小写十六进制），移除附件写墓碑并删除私有文件。
 
 ## 旧 `importLevel` 字段映射 / 拒绝规则

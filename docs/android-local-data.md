@@ -1,4 +1,6 @@
-# Android 本地数据保护（TODO 5.4）
+# Android 本地数据保护
+
+> 实现状态：系统备份关闭、迁移前备份、`TriAtlasSecure` 凭证命名空间与 `clearSyncCredentials` 工具已实现；退出/解绑流程的调用方随移动端同步接入（见 [TODO.md](../TODO.md)）。同步首版完成后评估合并进 `docs/sync-design.md`。
 
 ## 关闭系统备份与设备迁移
 
@@ -25,4 +27,4 @@
   - 保持既有 `ai.apiKey` 等本地键不变（`createNativeSecretStore()` 仍直接映射），避免升级丢失 AI Key；
   - 同步凭证使用 `sync:<instanceId>:<accountId>:<key>` 命名空间（`syncCredentialNamespace` 对两段 URI 编码），可用 `createScopedSecretStore(base, namespace)` 包装 `SecretStore`；
   - `clearSyncCredentials(store, scope?)` 仅删除指定 instance+account 或全部 `sync:` 前缀的键，返回删除数量；绝不触碰 `ai.*` 业务键。
-- 退出 / 解绑流程接入时只调用 `clearSyncCredentials`，本地数据、附件、绑定关系与 AI Key 均不受影响；清理原生侧同步 `commit()` 落盘。
+- 退出 / 解绑流程接入后只调用 `clearSyncCredentials`，本地数据、附件、绑定关系与 AI Key 均不受影响；清理原生侧同步 `commit()` 落盘。当前移动端尚无同步退出/解绑流程，接线随 [TODO.md](../TODO.md) 的客户端同步协调器与移动端同步完成。

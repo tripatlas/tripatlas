@@ -1,4 +1,6 @@
-# 统一 blob 存储、上传暂存与旧票据迁移（TODO 4.5）
+# 统一 blob 存储、上传暂存与旧票据迁移
+
+> 实现状态：内容寻址 blob 存储、上传暂存模块、旧票据对账/迁移 CLI 与本地旧附件哈希回填已实现；暂存模块当前用于绑定流程，Web 会话态 blob 上传端点与命令层附件登记 Web 调用链路仍待接入（见 [TODO.md](../TODO.md)）。
 
 ## 1. 内容寻址 blob 存储（`apps/server/src/blob/store.ts`）
 
@@ -22,7 +24,7 @@
 - `stageUploadBytes`：校验会话 `staged` 且未过期，校验大小与（提供的）SHA-256，把暂存内容写入 `.data`（原子写）；不进入正式 blob 存储，不对外可见。
 - `commitUploadStaging`：校验暂存内容大小/哈希 → `writeBlobBytes` 原子写入内容寻址 blob（含大小/哈希预期再次校验）→ 会话标记 `committed`、记录 `blobPath`、清理 `.data`、释放预留；对已 `committed` 会话幂等返回同一 blob。
 - `abortUploadStaging` / `reapExpiredStaging`：取消或过期标记 `aborted` / `expired`，清理暂存内容并释放配额。
-- 命令层接入计划库上传接口时，应使用本暂存模块完成“上传暂存 → 数据库事务提交（唯一切换点）→ commit/清理”流程；旧在线票据路由当前直接以内容寻址 blob + 数据库提交作为切换点，行为与之一致。
+- 绑定流程已使用本暂存模块完成“上传暂存 → 数据库事务提交（唯一切换点）→ commit/清理”；后续 Web 会话态上传接口与命令层附件登记沿用同一流程。旧在线票据路由当前直接以内容寻址 blob + 数据库提交作为切换点，行为与之一致。
 
 ## 3. 旧票据对账与迁移（`apps/server/src/blob/reconcile.ts` + `cli.ts`）
 

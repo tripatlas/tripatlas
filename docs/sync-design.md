@@ -1,6 +1,6 @@
 # 账号计划库与跨设备同步设计基线
 
-本文是账号计划库与跨设备同步的设计基线，也是后续实现的契约。共享同步内核 `packages/sync` 已按本文实现；服务端同步表、本地同步表与新增接口仍为目标设计，尚未实现。实现时以本文术语、字段、不变量与错误码为准。设计不依赖任何既有同步实现的内部细节。
+本文是账号计划库与跨设备同步的设计基线与实现契约。当前实现状态：共享同步内核 `packages/sync`、服务端同步库/命令层/同步 API/两阶段绑定/历史回填/彻底删除、本地统一数据模型与同步数据层/绑定命令执行器、Web 冲突查看与解决已落地；Web 各域命令层写路径、客户端同步协调器（`SyncPort`）与移动端同步通道/界面仍待完成，进度以 [TODO.md](../TODO.md) 为准。实现以本文术语、字段、不变量与错误码为准。设计不依赖任何既有同步实现的内部细节。
 
 ## 0. 术语与基本原则
 
@@ -412,7 +412,7 @@
 
 ### 8.2 迁移器前置
 
-在同步功能启用前必须满足：每个迁移文件在事务内执行；PostgreSQL 使用 advisory lock 防止并发迁移；校验已应用迁移 checksum；SQLite 表重建走明确流程；失败回滚或进入维护态；事务句柄穿透全部仓储与服务，或数据库驱动在既有事务内使用 `SAVEPOINT`，禁止事务内从根连接重建仓储，SQLite 写事务内不做文件或网络 IO；修复既有竞态：`nextVersionNo` 的 `MAX+1`、票据更新不按 revision 条件、邀请接受在事务外计算 `nextSeq`、`setPhases` 非事务、PostgreSQL 序列化失败无重试；相关测试先于同步功能合入。当前 `apps/server/src/db/migrate.ts` 逐文件执行且未提供上述事务、锁与 checksum 校验，这些为改造要求。
+在同步功能启用前必须满足：每个迁移文件在事务内执行；PostgreSQL 使用 advisory lock 防止并发迁移；校验已应用迁移 checksum；SQLite 表重建走明确流程；失败回滚或进入维护态；事务句柄穿透全部仓储与服务，或数据库驱动在既有事务内使用 `SAVEPOINT`，禁止事务内从根连接重建仓储，SQLite 写事务内不做文件或网络 IO；修复既有竞态：`nextVersionNo` 的 `MAX+1`、票据更新不按 revision 条件、邀请接受在事务外计算 `nextSeq`、`setPhases` 非事务、PostgreSQL 序列化失败无重试；相关测试先于同步功能合入。上述迁移器加固、事务穿透与竞态修复已完成（实现与测试见 `apps/server/src/db/` 及旧基础设施测试）；后续迁移变更仍须遵守本节约束。
 
 ### 8.3 资格闸门
 
@@ -467,7 +467,7 @@
 - 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`（备份导出白名单）、`SYNC_TABLES`（同步元数据：绑定、副本身份、绑定代次、发件箱、已应用操作、ack 回执、游标、冲突、快照元数据、blob 缓存状态）、`RESET_TABLES`（清空/恢复时清理范围）；同步元数据不写入 `meta`。
 - `clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清理同步表与同步凭证。
 - 备份导出剥离账号 ID：`plan_members.user_id` 导出为空、`plans.owner_user_id` 导出为本地占位或由 owner 成员重推、`created_by` 统一为计划内成员 ID；恢复与清空清理同步表与凭证；历史 `formatVersion: 1` 备份长期可导入并在导入时再次防御性剥离。
-- 当前本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等及单列 `is_active`、`(plan_id, version_no)` 唯一约束、`receipts_json`、`fx_rate REAL`、`quantity REAL`）；同步所需的表与列以追加迁移实现，不修改已发布迁移，并同步更新白名单与测试。
+- 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，只追加迁移版本、不修改已发布迁移，并同步更新三套表清单与测试。统一数据模型迁移（v2）已解除 `(plan_id, version_no)` 唯一约束、移除 `is_active` 改由 `plans.active_version_id` 单一指针表示、拆分成员账号链接、统一附件模型并补充 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（详见 `docs/unified-data-model-migration.md`）；同步表由后续追加迁移（v3–v6）创建。
 
 ### 9.2 Android 与凭证存储
 

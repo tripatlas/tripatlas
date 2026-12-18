@@ -1,4 +1,6 @@
-# 本地备份兼容与 v2 格式（TODO 4.6）
+# 本地备份兼容与 v2 格式
+
+> 实现状态：已完成并合入；v1/v2 导入兼容规则长期保留，同步首版完成后评估合并进 `docs/sync-design.md`。
 
 共享类型见 `@tripatlas/core` 的 `WorkspaceSnapshot` / `RestoreResult`；实现见 `packages/local-data/src/workspaceStore.ts` 的 `createSqliteBackupPort`。
 
@@ -26,7 +28,7 @@
 - **清同步状态**：恢复在单个数据库事务内先按 `RESET_TABLES` 逆序清空（业务表 + `SYNC_TABLES` 同步元数据表），再仅从 `BACKUP_TABLES` 回填业务表；因此从备份恢复得到的是未绑定/无同步状态的本地空间。`WorkspaceStore.clearAll()` 使用同一 `RESET_TABLES`。
 - 三套清单已从 `localSchema.ts` 导出：
   - `BACKUP_TABLES`：备份导出/导入白名单（当前等于业务表）；
-  - `SYNC_TABLES`：同步元数据表（`localSchema.ts` v3 `sync_state` 迁移创建的 9 张表：`sync_binding` / `sync_replica` / `sync_cursor` / `sync_outbox` / `sync_applied_ops` / `sync_ack_receipts` / `sync_conflicts` / `sync_blob_cache` / `sync_snapshot_meta`；永不出现在备份中）；
+  - `SYNC_TABLES`：同步元数据表（`packages/local-data` 迁移 v3–v6 创建：`sync_binding` / `sync_member_links` / `sync_maintenance` / `sync_replica` / `sync_cursor` / `sync_outbox` / `sync_applied_ops` / `sync_ack_receipts` / `sync_conflicts` / `sync_blob_cache` / `sync_snapshot_meta` / `sync_merge_state`；永不出现在备份中）；
   - `RESET_TABLES = [...SYNC_TABLES, ...LOCAL_TABLES]`：清空/恢复一起清理的范围。
 - 备份导出同样剥离账号 ID：`plans.owner_user_id` 归一为 `local-owner`，`plan_member_accounts` 的 `user_id = NULL`、`contact_type = 'none'`、`contact_value = NULL`；本地 `itinerary_versions.created_by` 统一写计划内 owner 成员 ID。
 - 失败回滚：文件写入失败或数据库插入失败时，恢复原数据库事务与旧附件文件集合；结果返回 `attachments`（恢复的活跃附件元数据数）与 `missingAttachments`（仅元数据、无内容数）。
