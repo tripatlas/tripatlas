@@ -72,6 +72,10 @@ export interface Member {
   joined_at: string;
   /** 成员状态。 */
   status: MemberStatus;
+  /** 匿名成员标记（旧数据或离线成员可缺省为 false）。 */
+  is_anonymous?: boolean;
+  /** 团队排序序号（旧数据可缺省）。 */
+  seq?: number;
 }
 
 /**

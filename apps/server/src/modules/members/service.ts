@@ -54,6 +54,8 @@ export interface MemberView {
   seq: number;
   /** 当前请求者是否是本人（用于前端高亮）。 */
   is_me: boolean;
+  /** 是否为无账号的匿名成员（user_id 为空）。 */
+  is_anonymous: boolean;
 }
 
 /** 创建邀请的入参。 */
@@ -87,6 +89,7 @@ function toView(row: MemberRow, selfMemberId: string | null, canSeeContact: bool
     status: row.status,
     seq: row.seq,
     is_me: row.member_id === selfMemberId,
+    is_anonymous: row.user_id === null,
   };
 }
 

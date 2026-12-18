@@ -22,6 +22,9 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       acceptInvitation: fn,
       updateMemberRole: fn,
       removeMember: fn,
+      addAnonymousMember: fn,
+      updateAnonymousMember: fn,
+      removeAnonymousMember: fn,
     },
     itinerary: {
       listVersions: fn,

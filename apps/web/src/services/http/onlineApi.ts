@@ -485,6 +485,96 @@ export async function removeMember(planId: string, memberId: string, confirm = f
   await memberApi.remove(planId, memberId, confirm);
 }
 
+/** 匿名成员角色：不能是 owner。 */
+export type AnonymousMemberRole = 'admin' | 'participant';
+
+/** 新增匿名成员入参。 */
+export interface AddAnonymousMemberInput {
+  displayName: string;
+  role?: AnonymousMemberRole;
+  seq?: number;
+}
+
+/** 修改匿名成员资料/顺序/角色入参。 */
+export interface UpdateAnonymousMemberInput {
+  displayName?: string;
+  role?: AnonymousMemberRole;
+  seq?: number;
+}
+
+async function executeMemberCommand(
+  planId: string,
+  command: 'member.add' | 'member.update' | 'member.remove',
+  payload: Record<string, unknown>,
+  baseline: SyncBaseline,
+  registers: string[],
+): Promise<void> {
+  await executeSyncCommand(
+    planId,
+    command,
+    payload,
+    String(baseline.revision),
+    undefined,
+    registers.length > 0 ? fieldBaseTokens(baseline, registers) : undefined,
+  );
+}
+
+/** 新增匿名成员（必须走已绑定计划的 member.add 命令）。 */
+export async function addAnonymousMember(
+  planId: string,
+  input: AddAnonymousMemberInput,
+): Promise<void> {
+  const baseline = await getSyncBaseline(planId);
+  const payload: Record<string, unknown> = { display_name: input.displayName };
+  if (input.role !== undefined) payload['role'] = input.role;
+  if (input.seq !== undefined) payload['seq'] = input.seq;
+  await executeMemberCommand(planId, 'member.add', payload, baseline, []);
+}
+
+/**
+ * 修改匿名成员资料/显示名/顺序/角色。
+ * 只提交显式提供的字段并携带对应字段组令牌，不读当前成员行套补丁。
+ */
+export async function updateAnonymousMember(
+  planId: string,
+  memberId: string,
+  patch: UpdateAnonymousMemberInput,
+): Promise<void> {
+  const payload: Record<string, unknown> = { member_id: memberId };
+  const registers: string[] = [];
+  if (patch.displayName !== undefined) {
+    payload['display_name'] = patch.displayName;
+    registers.push(`member/${memberId}/profile`);
+  }
+  if (patch.seq !== undefined) {
+    payload['seq'] = patch.seq;
+    if (!registers.includes(`member/${memberId}/profile`)) {
+      registers.push(`member/${memberId}/profile`);
+    }
+  }
+  if (patch.role !== undefined) {
+    payload['role'] = patch.role;
+    registers.push(`member/${memberId}/role`);
+  }
+  if (registers.length === 0) {
+    throw new ApiError(400, '至少提供一个要修改的成员字段', 'VALIDATION_ERROR');
+  }
+  const baseline = await getSyncBaseline(planId);
+  await executeMemberCommand(planId, 'member.update', payload, baseline, registers);
+}
+
+/** 软删除匿名成员（member.remove 写 lifecycle，不删除历史账单引用）。 */
+export async function removeAnonymousMember(planId: string, memberId: string): Promise<void> {
+  const baseline = await getSyncBaseline(planId);
+  await executeMemberCommand(
+    planId,
+    'member.remove',
+    { member_id: memberId },
+    baseline,
+    [`member/${memberId}/lifecycle`],
+  );
+}
+
 /* ── 账单 ─────────────────────────────────────────────────── */
 
 /** 账单查询参数（透传 `expenseApi`）。 */

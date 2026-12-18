@@ -1,0 +1,148 @@
+/**
+ * 已绑定计划团队页：关闭账号成员邀请、角色变更与所有权转移，保留匿名成员命令管理入口。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+import { TeamTab } from '../src/pages/TeamTab';
+import {
+  addAnonymousMember,
+  getSettlementBalances,
+  listMembers,
+  listShareLinks,
+  removeAnonymousMember,
+  removeMember,
+  updateAnonymousMember,
+} from '../src/services/http/onlineApi';
+import type { Permissions } from '../src/hooks/usePermissions';
+import type { Member } from '@tripatlas/core/types';
+
+vi.mock('../src/services/http/onlineApi', () => ({
+  listExpenses: vi.fn(async () => []),
+  listExpensesAll: vi.fn(async () => []),
+  listDrafts: vi.fn(async () => []),
+  computeShares: vi.fn(() => []),
+  createExpense: vi.fn(async () => undefined),
+  sharesToRecord: vi.fn(() => ({})),
+  createShareLink: vi.fn(),
+  getSettlementBalances: vi.fn(),
+  inviteMember: vi.fn(),
+  listMembers: vi.fn(),
+  listShareLinks: vi.fn(async () => []),
+  removeMember: vi.fn(),
+  revokeShareLink: vi.fn(),
+  transferPlanOwnership: vi.fn(),
+  updateMemberRole: vi.fn(),
+  addAnonymousMember: vi.fn(),
+  updateAnonymousMember: vi.fn(),
+  removeAnonymousMember: vi.fn(),
+}));
+
+const PLAN_ID = 'plan_team';
+const NOW = '2031-01-01T00:00:00.000Z';
+
+function makePermissions(): Permissions {
+  return {
+    role: 'owner',
+    isMember: true,
+    isOwner: true,
+    isAdmin: false,
+    isParticipant: false,
+    isSuperAdmin: false,
+    capabilities: [],
+    can: () => true,
+    canEditExpense: () => true,
+    canDeleteExpense: () => true,
+    members: [],
+    loading: false,
+    error: null,
+    refresh: async () => undefined,
+  } as unknown as Permissions;
+}
+
+const MEMBERS: Member[] = [
+  {
+    id: 'mem_owner', user_id: 'u_owner', plan_id: PLAN_ID, display_name: '拥有者', role: 'owner',
+    contact: 'none', joined_at: NOW, status: 'active', seq: 0, is_anonymous: false,
+  },
+  {
+    id: 'mem_part', user_id: 'u_part', plan_id: PLAN_ID, display_name: '账号成员', role: 'participant',
+    contact: 'none', joined_at: NOW, status: 'active', seq: 1, is_anonymous: false,
+  },
+  {
+    id: 'mem_anon', user_id: '', plan_id: PLAN_ID, display_name: '匿名甲', role: 'participant',
+    contact: 'none', joined_at: NOW, status: 'active', seq: 2, is_anonymous: true,
+  },
+];
+
+describe('TeamTab 已绑定计划成员写入口', () => {
+  beforeEach(() => {
+    vi.mocked(listMembers).mockResolvedValue(MEMBERS);
+    vi.mocked(listShareLinks).mockResolvedValue([]);
+    vi.mocked(getSettlementBalances).mockResolvedValue([]);
+    vi.mocked(removeMember).mockResolvedValue(undefined);
+    vi.mocked(addAnonymousMember).mockResolvedValue(undefined);
+    vi.mocked(updateAnonymousMember).mockResolvedValue(undefined);
+    vi.mocked(removeAnonymousMember).mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  function renderBound(): void {
+    render(
+      <MemoryRouter>
+        <TeamTab planId={PLAN_ID} permissions={makePermissions()} syncBound />
+      </MemoryRouter>,
+    );
+  }
+
+  it('隐藏邀请、转移所有权与账号成员写入口，并显示说明与匿名成员添加入口', async () => {
+    renderBound();
+    await screen.findByTestId('member-row-mem_anon');
+    expect(screen.getByTestId('sync-bound-member-notice').textContent).toContain('已同步计划');
+    expect(screen.queryByTestId('invite-member')).toBeNull();
+    expect(screen.queryByTestId('transfer-ownership')).toBeNull();
+    expect(screen.queryByTestId('member-role-mem_part')).toBeNull();
+    expect(screen.queryByTestId('member-remove-mem_part')).toBeNull();
+    expect(screen.getByTestId('member-edit-mem_anon')).toBeTruthy();
+    expect(screen.getByTestId('member-remove-mem_anon')).toBeTruthy();
+    expect(screen.getByTestId('add-anonymous-member')).toBeTruthy();
+  });
+
+  it('添加与编辑匿名成员走新服务，移除匿名成员不调用账号成员移除', async () => {
+    renderBound();
+    await screen.findByTestId('member-row-mem_anon');
+
+    fireEvent.click(screen.getByTestId('add-anonymous-member'));
+    fireEvent.change(screen.getByTestId('anonymous-member-name'), { target: { value: '匿名乙' } });
+    fireEvent.change(screen.getByTestId('anonymous-member-seq'), { target: { value: '3' } });
+    fireEvent.click(screen.getByTestId('anonymous-member-save'));
+    await waitFor(() =>
+      expect(addAnonymousMember).toHaveBeenCalledWith(PLAN_ID, {
+        displayName: '匿名乙',
+        role: 'participant',
+        seq: 3,
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('member-edit-mem_anon'));
+    fireEvent.change(screen.getByTestId('anonymous-member-name'), { target: { value: '匿名丙' } });
+    fireEvent.click(screen.getByTestId('anonymous-member-save'));
+    await waitFor(() =>
+      expect(updateAnonymousMember).toHaveBeenCalledWith(PLAN_ID, 'mem_anon', {
+        displayName: '匿名丙',
+        role: 'participant',
+        seq: 2,
+      }),
+    );
+
+    fireEvent.click(screen.getByTestId('member-remove-mem_anon'));
+    fireEvent.click(await screen.findByTestId('remove-confirm'));
+    await waitFor(() => expect(removeAnonymousMember).toHaveBeenCalledWith(PLAN_ID, 'mem_anon'));
+    expect(removeMember).not.toHaveBeenCalled();
+  });
+});

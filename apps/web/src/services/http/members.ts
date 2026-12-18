@@ -80,6 +80,8 @@ export function fromMemberWire(raw: unknown): Member {
     status: toStatus(r['status']),
   };
   if (typeof r['avatar'] === 'string') member.avatar = r['avatar'];
+  if (typeof r['seq'] === 'number' && Number.isFinite(r['seq'])) member.seq = r['seq'];
+  if (r['is_anonymous'] === true) member.is_anonymous = true;
   return member;
 }
 

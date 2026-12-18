@@ -50,10 +50,12 @@ export interface TeamTabProps {
   planId: string;
   /** 权限。 */
   permissions: Permissions;
+  /** 计划是否已进入同步库（账号成员与所有权写路径关闭，匿名成员走命令）。 */
+  syncBound?: boolean;
 }
 
 /** 团队 Tab。 */
-export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
+export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps): JSX.Element {
   const services = useOnlineServices();
   /** 手机端「创建分享链接」选项多，用全屏弹窗避免键盘遮挡。 */
   const isMobile = useMediaQuery('(max-width:768px)');
@@ -105,6 +107,16 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
   const [removeBalanceLoading, setRemoveBalanceLoading] = useState(false);
   const [removeBalanceError, setRemoveBalanceError] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  /** 已同步计划的匿名成员新增/编辑弹窗。 */
+  const [anonymousForm, setAnonymousForm] = useState<{
+    mode: 'add' | 'edit';
+    memberId: string | null;
+    displayName: string;
+    role: 'admin' | 'participant';
+    seq: string;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   /** 余额请求序号 + 目标：每次打开 / 关闭弹窗递增，过期请求回来时据此丢弃。 */
   const removeRequestRef = useRef<{ seq: number; memberId: string | null }>({
     seq: 0,
@@ -195,13 +207,64 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
     setRemoveBusy(true);
     setRemoveError(null);
     try {
-      await services.members.removeMember(planId, removeTarget.id, true);
+      if (syncBound && removeTarget.is_anonymous) {
+        await services.members.removeAnonymousMember(planId, removeTarget.id);
+      } else {
+        await services.members.removeMember(planId, removeTarget.id, true);
+      }
       closeRemove();
       await reload();
     } catch (cause) {
       setRemoveError(cause instanceof Error ? cause.message : '移除成员失败');
     } finally {
       setRemoveBusy(false);
+    }
+  };
+
+  /** 保存匿名成员新增/修改（已同步计划走 member.add / member.update）。 */
+  const handleSaveAnonymous = async (): Promise<void> => {
+    if (!anonymousForm) return;
+    const displayName = anonymousForm.displayName.trim();
+    if (displayName.length === 0) {
+      setAnonymousForm({ ...anonymousForm, error: '请填写显示名' });
+      return;
+    }
+    let seq: number | undefined;
+    if (anonymousForm.seq.trim().length > 0) {
+      const parsed = Number(anonymousForm.seq);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        setAnonymousForm({ ...anonymousForm, error: '排序必须是非负整数' });
+        return;
+      }
+      seq = parsed;
+    }
+    setAnonymousForm({ ...anonymousForm, busy: true, error: null });
+    try {
+      if (anonymousForm.mode === 'add') {
+        await services.members.addAnonymousMember(planId, {
+          displayName,
+          role: anonymousForm.role,
+          ...(seq !== undefined ? { seq } : {}),
+        });
+      } else if (anonymousForm.memberId) {
+        await services.members.updateAnonymousMember(planId, anonymousForm.memberId, {
+          displayName,
+          role: anonymousForm.role,
+          ...(seq !== undefined ? { seq } : {}),
+        });
+      }
+      setAnonymousForm(null);
+      await reload();
+    } catch (cause) {
+      setAnonymousForm((prev) =>
+        prev
+          ? {
+              ...prev,
+              busy: false,
+              error: cause instanceof Error ? cause.message : '保存匿名成员失败',
+            }
+          : prev,
+      );
     }
   };
 
@@ -280,12 +343,17 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
           </Button>
         </div>
       ) : null}
+      {syncBound ? (
+        <div className="ta-notice ta-notice--info" data-testid="sync-bound-member-notice">
+          已同步计划：账号成员邀请、角色变更与所有权转移已关闭；可在此管理匿名成员（通过同步命令提交并合并）。
+        </div>
+      ) : null}
       <Paper variant="outlined" sx={{ p: 2 }}>
         <div className="ta-row" style={{ marginBottom: 10, flexWrap: 'wrap', rowGap: 8 }}>
           <b style={{ fontSize: 14 }}>团队与权限</b>
           <Chip size="small" label={`成员 (${rows.filter((m) => m.status === 'active').length})`} />
           <div style={{ flex: 1 }} />
-          {permissions.can('member:manage') ? (
+          {permissions.can('member:manage') && !syncBound ? (
             <Button
               size="small"
               variant="contained"
@@ -298,6 +366,26 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
               ＋ 邀请成员
             </Button>
           ) : null}
+          {syncBound && permissions.can('member:manage') ? (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={() =>
+                setAnonymousForm({
+                  mode: 'add',
+                  memberId: null,
+                  displayName: '',
+                  role: 'participant',
+                  seq: '',
+                  busy: false,
+                  error: null,
+                })
+              }
+              data-testid="add-anonymous-member"
+            >
+              ＋ 添加匿名成员
+            </Button>
+          ) : null}
           {permissions.can('share:manage') ? (
             <Button
               size="small"
@@ -308,7 +396,7 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
               🔗 分享链接
             </Button>
           ) : null}
-          {permissions.can('plan:transfer') ? (
+          {permissions.can('plan:transfer') && !syncBound ? (
             <Button
               size="small"
               variant="outlined"
@@ -341,12 +429,48 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
                   {member.id === permissions.myMemberId ? (
                     <span className="ta-muted ta-small">（我）</span>
                   ) : null}
+                  {member.is_anonymous ? (
+                    <Chip size="small" label="匿名" variant="outlined" />
+                  ) : null}
                   <Chip size="small" label={MEMBER_ROLE_LABELS[member.role]} variant="outlined" />
                   {member.status !== 'active' ? (
                     <Chip size="small" label="已退出" color="default" />
                   ) : null}
                 </div>
-                {canManageMember ? (
+                {syncBound ? (
+                  permissions.can('member:manage') &&
+                  member.is_anonymous &&
+                  member.status === 'active' ? (
+                    <div className="ta-memberrow__actions">
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() =>
+                          setAnonymousForm({
+                            mode: 'edit',
+                            memberId: member.id,
+                            displayName: member.display_name,
+                            role: member.role === 'admin' ? 'admin' : 'participant',
+                            seq: member.seq !== undefined ? String(member.seq) : '',
+                            busy: false,
+                            error: null,
+                          })
+                        }
+                        data-testid={`member-edit-${member.id}`}
+                      >
+                        编辑
+                      </Button>
+                      <Button
+                        size="small"
+                        color="error"
+                        onClick={() => void openRemove(member)}
+                        data-testid={`member-remove-${member.id}`}
+                      >
+                        移除
+                      </Button>
+                    </div>
+                  ) : null
+                ) : canManageMember ? (
                   <div className="ta-memberrow__actions">
                     <TextField
                       select
@@ -477,6 +601,87 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
           ⓘ 分享内容仅含行程，不含任何账单与成员账目信息。链接令牌对创建者一直可见、可随时复制；撤销后立即失效并从列表移除。
         </div>
       </Paper>
+
+      {/* 已同步计划的匿名成员新增 / 编辑（member.add / member.update） */}
+      <Dialog
+        open={anonymousForm !== null}
+        onClose={() => {
+          if (!anonymousForm?.busy) setAnonymousForm(null);
+        }}
+        maxWidth="xs"
+        fullWidth
+        data-testid="anonymous-member-dialog"
+      >
+        <DialogTitle>{anonymousForm?.mode === 'edit' ? '编辑匿名成员' : '添加匿名成员'}</DialogTitle>
+        <DialogContent>
+          <div style={{ display: 'grid', gap: 12, marginTop: 8 }}>
+            <TextField
+              label="显示名"
+              value={anonymousForm?.displayName ?? ''}
+              onChange={(event) =>
+                setAnonymousForm((prev) =>
+                  prev ? { ...prev, displayName: event.target.value, error: null } : prev,
+                )
+              }
+              fullWidth
+              inputProps={{ 'data-testid': 'anonymous-member-name' }}
+            />
+            <TextField
+              select
+              label="角色"
+              value={anonymousForm?.role ?? 'participant'}
+              onChange={(event) =>
+                setAnonymousForm((prev) =>
+                  prev
+                    ? { ...prev, role: event.target.value as 'admin' | 'participant', error: null }
+                    : prev,
+                )
+              }
+              fullWidth
+              SelectProps={{ inputProps: { 'data-testid': 'anonymous-member-role' } }}
+            >
+              {ASSIGNABLE_ROLES.map((role) => (
+                <MenuItem key={role} value={role}>
+                  {MEMBER_ROLE_LABELS[role]}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              label="排序序号（可选，越小越靠前）"
+              value={anonymousForm?.seq ?? ''}
+              onChange={(event) =>
+                setAnonymousForm((prev) =>
+                  prev ? { ...prev, seq: event.target.value, error: null } : prev,
+                )
+              }
+              fullWidth
+              inputProps={{ 'data-testid': 'anonymous-member-seq', inputMode: 'numeric' }}
+            />
+            {anonymousForm?.error ? (
+              <div className="ta-notice ta-notice--danger" data-testid="anonymous-member-error">
+                {anonymousForm.error}
+              </div>
+            ) : null}
+          </div>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setAnonymousForm(null)}
+            disabled={anonymousForm?.busy}
+            data-testid="anonymous-member-cancel"
+          >
+            取消
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => void handleSaveAnonymous()}
+            disabled={anonymousForm?.busy}
+            data-testid="anonymous-member-save"
+          >
+            {anonymousForm?.busy ? '保存中…' : '保存'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* 邀请成员：选角色 → 生成邀请链接 → 复制发送（对方登录后通过链接加入） */}
       <Dialog open={inviteOpen} onClose={() => setInviteOpen(false)} maxWidth="xs" fullWidth>

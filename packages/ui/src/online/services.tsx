@@ -250,6 +250,16 @@ export interface OnlineServices {
     acceptInvitation(token: string): Promise<OnlineMember>;
     updateMemberRole(planId: string, memberId: string, role: MemberRole): Promise<void>;
     removeMember(planId: string, memberId: string, confirm?: boolean): Promise<void>;
+    addAnonymousMember(
+      planId: string,
+      input: { displayName: string; role?: 'admin' | 'participant'; seq?: number },
+    ): Promise<void>;
+    updateAnonymousMember(
+      planId: string,
+      memberId: string,
+      patch: { displayName?: string; role?: 'admin' | 'participant'; seq?: number },
+    ): Promise<void>;
+    removeAnonymousMember(planId: string, memberId: string): Promise<void>;
   };
   itinerary: {
     listVersions(planId: string): Promise<ItineraryVersionSummary[]>;

@@ -442,7 +442,7 @@ export function PlanDetailPage(): JSX.Element {
         {tab === 'expenses' ? (
           <ExpenseTab planId={planId} plan={plan} permissions={permissions} />
         ) : null}
-        {tab === 'team' ? <TeamTab planId={planId} permissions={permissions} /> : null}
+        {tab === 'team' ? <TeamTab planId={planId} permissions={permissions} syncBound={plan.sync_bound === true} /> : null}
         {tab === 'drafts' ? (
           canWriteItinerary ? (
             <DraftsTab
