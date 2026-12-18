@@ -30,3 +30,4 @@
 - 恢复操作统一通过 `instance/recover-cli` 执行并保留 `system.recovery_completed` 审计记录（仅元数据）。
 - 恢复前使用备份校验与 dry-run 检查数据库、blob 与 manifest 的缺失或损坏。
 - 每次回滚或受控恢复后运行投影一致性与同步体检工具，确认 `library_seq`、`epoch`、投影与 blob 引用一致。
+- 自动化演练：`apps/server/test/instance-backup.test.ts` 覆盖“备份 → 同步写入（计划改名、创建计划库）→ dry-run 不改现场 → 受控恢复还原旧状态、epoch+1、撤销设备并写审计”；`sync-maintenance-window.test.ts` 覆盖维护窗口停写→回填→恢复写入。以上为测试环境演练，不作为生产演练记录。

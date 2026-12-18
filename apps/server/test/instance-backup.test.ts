@@ -516,6 +516,81 @@ describe('受控恢复 CLI 核心流程', () => {
     }
   });
 
+  it('回滚演练：同步写入后仅允许受控恢复，备份前的计划与库状态还原且 epoch 提升', async () => {
+    const root = makeTempDir('tripatlas-rollback-drill-');
+    try {
+      const setup = await setupRecoverableInstance(root);
+      const backup = await createServerBackup({
+        databaseUrl: setup.databaseUrl,
+        dataDir: setup.dataDir,
+        backupDir: setup.backupDir,
+        now: new Date('2026-01-02T03:04:05.000Z'),
+      });
+      const liveDb = createDatabase(setup.databaseUrl);
+      try {
+        await liveDb.exec("UPDATE plans SET name = 'SYNCED' WHERE id = 'p1'");
+        await liveDb.exec(
+          `INSERT INTO plan_libraries
+             (id, account_user_id, epoch, library_seq, purge_watermark, protocol_version, merge_rules_version, created_at, updated_at)
+           VALUES ('lib-drill', 'u1', 1, 5, 0, 1, 1, '2026-01-03T00:00:00.000Z', '2026-01-03T00:00:00.000Z')`,
+        );
+      } finally {
+        await liveDb.close();
+      }
+
+      const dryRun = await recoverInstance({
+        backupDir: backup.backupDir,
+        dataDir: setup.dataDir,
+        databaseUrl: setup.databaseUrl,
+        apply: false,
+      });
+      expect(dryRun.nextEpoch).toBe(2);
+      const dryDb = createDatabase(setup.databaseUrl);
+      try {
+        const plan = await dryDb.query<{ name: string }>("SELECT name FROM plans WHERE id = 'p1'");
+        expect(plan.rows[0]?.name).toBe('SYNCED');
+        const library = await dryDb.query<{ total: number }>(
+          "SELECT COUNT(*) AS total FROM plan_libraries WHERE id = 'lib-drill'",
+        );
+        expect(Number(library.rows[0]?.total)).toBe(1);
+      } finally {
+        await dryDb.close();
+      }
+
+      const applied = await recoverInstance({
+        backupDir: backup.backupDir,
+        dataDir: setup.dataDir,
+        databaseUrl: setup.databaseUrl,
+        apply: true,
+        reason: '回滚演练',
+      });
+      expect(applied.nextEpoch).toBe(2);
+      expect(applied.revoked.deviceCredentials).toBe(1);
+      const restoredDb = createDatabase(setup.databaseUrl);
+      try {
+        const plan = await restoredDb.query<{ name: string }>("SELECT name FROM plans WHERE id = 'p1'");
+        expect(plan.rows[0]?.name).toBe('Original Plan');
+        const library = await restoredDb.query<{ total: number }>(
+          "SELECT COUNT(*) AS total FROM plan_libraries WHERE id = 'lib-drill'",
+        );
+        expect(Number(library.rows[0]?.total)).toBe(0);
+        const device = await restoredDb.query<{ revoked_at: string | null }>(
+          "SELECT revoked_at FROM device_credentials WHERE id = 'dc1'",
+        );
+        expect(device.rows[0]?.revoked_at).toBeTruthy();
+        const audit = await restoredDb.query<{ action: string; reason: string }>(
+          'SELECT action, reason FROM audit_log WHERE id = ?',
+          [applied.auditId],
+        );
+        expect(audit.rows[0]).toMatchObject({ action: RECOVERY_AUDIT_ACTION, reason: '回滚演练' });
+      } finally {
+        await restoredDb.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('恢复期间服务端持锁时拒绝恢复；全新数据目录可从备份恢复且 epoch = 备份值 + 1', async () => {
     const root = makeTempDir('tripatlas-recover-fresh-');
     try {

@@ -102,6 +102,7 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     syncRateMaxPerIp: 600,
     syncCheckpointIntervalOps: 100,
     syncMaxOpsPerPlan: 5000,
+    syncLegacyApiRetired: false,
   };
 }
 
@@ -118,10 +119,12 @@ export async function createHarness(
     aiProvider?: AiProviderClient;
     /** 可注入单实例锁替身（测试锁丢失时拒绝写入）。 */
     instanceLock?: { isHeld(): boolean };
+    /** 覆盖测试配置字段（在创建应用前生效）。 */
+    config?: Partial<Config>;
   } = {},
 ): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-test-'));
-  const config = testConfig(dir, options.webDistDir);
+  const config: Config = { ...testConfig(dir, options.webDistDir), ...options.config };
   const logger = createLogger({ level: 'error', format: 'json' });
 
   const db = createDatabase(config.databaseUrl);

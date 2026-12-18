@@ -71,7 +71,7 @@
 - [x] 写操作审计接入：设备注册/撤销/封禁/恢复、命令应用 `plan.command.apply`、绑定确认、回填完成、彻底清除、配额拒绝 `sync.quota.denied` 等（仅元数据，无正文）。
 - [x] 同步体检与历史回填工具：`health-cli`（实例、epoch、各库最新序号、未压缩日志、孤立或缺失 blob、待恢复标记）、`projection-cli`、`backfill-cli`、恢复 CLI（含备份恢复 dry-run）；`blob/reconcile` 默认 dry-run。
 - [x] 服务端既有测试：路由守卫、命令层、同步 API 与限流、绑定暂存、配额限制、历史回填、彻底删除、TLS 与日志脱敏、设备凭证、投影维护、迁移与事务、竞态修复等。
-- [ ] 服务端测试补齐：PostgreSQL 并发专项、回滚演练、Web 回归、旧 `/api/sync` 关闭（`410` 观察窗口）组合、回填维护窗口与命令层全命令矩阵边界。
+- [x] 服务端测试补齐：PostgreSQL 并发专项、回滚演练、Web 回归、旧 `/api/sync` 关闭（`410` 观察窗口）组合、回填维护窗口与命令层全命令矩阵边界。`db-integration.test.ts` 的 PG 并发用例验证 5 个事务经库行锁串行分配 `library_seq` 无重复/死锁（需 `TEST_DATABASE_URL`）；`instance-backup.test.ts` 回滚演练覆盖同步写入后 dry-run 与受控恢复（旧状态还原、epoch+1、撤销设备、审计）；`sync-rollout.test.ts` 覆盖 `SYNC_LEGACY_API_RETIRED=true` 时旧 `/api/sync/*` 任意方法 `410 LEGACY_SYNC_RETIRED`、`Cache-Control: no-store`、无写入且 Web 同源与 API 正常，以及维护窗口内 18 个命令入口统一 503、窗口结束后恢复校验；测试脚手架支持覆盖配置字段。
 
 ### 4. 统一数据模型、投影、版本不可变与附件/票据
 

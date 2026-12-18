@@ -35,8 +35,9 @@
 
 ### 阶段 0（当前）：保持现状
 
-- 旧 `/api/sync/push`、`/api/sync/pull` 与 `sync_mutations` 原样保留，现有测试继续通过；尚未进入 `410` 观察窗口。
+- 旧 `/api/sync/push`、`/api/sync/pull` 与 `sync_mutations` 原样保留，现有测试继续通过；默认未进入 `410` 观察窗口（`SYNC_LEGACY_API_RETIRED=false`）。
 - 新同步协议（账号计划库、命令层、`/api/sync/v1/*`）已实现；已绑定计划的旧推送由 `boundPlanGuard` 拒绝（`PLAN_BOUND_COMMAND_ONLY`）。不得修改旧路由语义；新增写接口不得再复用 `sync_mutations`，统一使用新命令层幂等回执表。
+- 需要进入观察窗口时设置 `SYNC_LEGACY_API_RETIRED=true`：`createLegacySyncRetiredRouter` 接管 `/api/sync/*`（不鉴权、不访问数据库），任意方法均返回 `410 LEGACY_SYNC_RETIRED` 与 `Cache-Control: no-store`；旧路由实现仍保留在仓库中，可关闭开关回滚挂载。
 
 ### 阶段 1：新同步上线 + 旧路由显式 `410`
 

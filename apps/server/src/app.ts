@@ -66,6 +66,7 @@ import { createPublicShareRouter } from './modules/share/routes.js';
 import { createSharePageRouter } from './modules/share/prerender.js';
 import { ShareRepository } from './modules/share/repository.js';
 import { createSyncRouter } from './modules/sync/routes.js';
+import { createLegacySyncRetiredRouter } from './modules/sync/legacyRetired.js';
 import { createSyncCommandRouter } from './modules/syncLibrary/commandRoutes.js';
 import { createSyncV1Router } from './modules/syncLibrary/syncApi.js';
 import { SyncRepository } from './modules/sync/repository.js';
@@ -390,22 +391,25 @@ export function createApp(context: AppContext): Express {
     ),
   );
 
-  // 旧同步路由（未绑定计划保留兼容；已绑定计划由守卫拒绝）
+  // 旧同步路由（未绑定计划保留兼容；已绑定计划由守卫拒绝）。
+  // 退役观察窗口开启时由不鉴权、不访问数据库的 410 路由接管。
   app.use(
     '/api/sync',
-    createSyncRouter(
-      {
-        db,
-        sync: context.sync,
-        members: context.members,
-        plans: context.plans,
-        itinerary: context.itinerary,
-        users: context.users,
-        expenses: context.expenses,
-        logger,
-      },
-      rbacDeps,
-    ),
+    config.syncLegacyApiRetired
+      ? createLegacySyncRetiredRouter()
+      : createSyncRouter(
+          {
+            db,
+            sync: context.sync,
+            members: context.members,
+            plans: context.plans,
+            itinerary: context.itinerary,
+            users: context.users,
+            expenses: context.expenses,
+            logger,
+          },
+          rbacDeps,
+        ),
   );
 
   // 平台治理

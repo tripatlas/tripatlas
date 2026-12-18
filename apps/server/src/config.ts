@@ -143,6 +143,8 @@ export interface Config {
   syncCheckpointIntervalOps: number;
   /** 单个同步计划允许的未压缩操作日志条数上限。 */
   syncMaxOpsPerPlan: number;
+  /** 旧 `/api/sync/*` 是否进入 410 退役观察窗口（不删除旧实现，便于回滚挂载）。 */
+  syncLegacyApiRetired: boolean;
 }
 
 /** 配置加载失败。 */
@@ -452,5 +454,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     syncRateMaxPerIp: readInt(env, 'SYNC_RATE_MAX_PER_IP', 600),
     syncCheckpointIntervalOps: readInt(env, 'SYNC_CHECKPOINT_INTERVAL_OPS', 100),
     syncMaxOpsPerPlan: readInt(env, 'SYNC_MAX_OPS_PER_PLAN', 5000),
+    syncLegacyApiRetired: readBool(env, 'SYNC_LEGACY_API_RETIRED', false),
   };
 }
