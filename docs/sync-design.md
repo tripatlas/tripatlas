@@ -429,7 +429,7 @@
 
 - 已绑定计划的写入必须携带基线令牌：缺少时返回 `400 BASELINE_REQUIRED`；版本字段使用不透明 `base_revision_id` 或字段组修订令牌。`GET /api/plans/:planId/sync-commands/baseline` 返回与投影 `valueHash` 同源计算的 `revision`、`projection_etag`、`tokens` 与各寄存器状态，未解析或缺失寄存器令牌为 `absent`；服务端校验与读取共用同一计算函数。
 - 基线过期或并发冲突返回 `409 CONFLICT`，`details` 携带冲突 ID、候选完整值、当前修订与解决端点；`ApiError` 透传 `details`。
-- Web 提供冲突列表、候选对比、解决与刷新界面；移除 `onlineApi.updatePlan` 的 GET 合并读改写。
+- Web 提供冲突列表、候选对比、解决与刷新界面。计划资料与回收站写入直接读取 `GET /api/plans/:planId/sync-commands/baseline`：已绑定计划的资料修改仅发送受影响字段组的 `base_tokens` 与 `base_revision_id`，日期/预算成对提供完整字段组（空值显式为 `null`），删除/恢复直接发送 `plan.delete`/`plan.restore` 与 `plan/lifecycle` 令牌；仅未绑定计划调用旧 PATCH/DELETE/restore。并发进入绑定时重新读取基线改走命令，不执行 GET 计划合并读改写。
 - 版本创建携带 `expected_active_version_id`，派生阶段版本携带 `base_version_id`。
 - 草稿采纳走命令层单事务且幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计，重试不重复落版本。
 - 已绑定计划首版关闭 MCP 与平台 AI 的正式写回，临时草稿生成可保留。

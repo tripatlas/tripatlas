@@ -83,54 +83,161 @@ export async function createPlan(form: PlanForm): Promise<Plan> {
   return planApi.create(form);
 }
 
+/** 已绑定计划命令基线（与服务端 baseline 端点字段对齐）。 */
+export interface SyncBaseline {
+  plan_id?: string;
+  library_id?: string;
+  epoch?: number;
+  library_seq?: number;
+  revision: number;
+  projection_etag?: string;
+  tokens: Record<string, string>;
+  registers?: unknown;
+}
+
+/** 读取已绑定计划当前字段组修订令牌与基线修订。 */
+export async function getSyncBaseline(planId: string): Promise<SyncBaseline> {
+  return request<SyncBaseline>(
+    `/api/plans/${encodeURIComponent(planId)}/sync-commands/baseline`,
+  );
+}
+
+function isPlanNotBound(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'CONFLICT') return false;
+  const details = error.details;
+  return (
+    typeof details === 'object' &&
+    details !== null &&
+    (details as { reason?: unknown }).reason === 'plan_not_bound'
+  );
+}
+
+/** 读取可选基线：未绑定返回 null，其他错误（鉴权/网络/服务异常）原样抛出。 */
+async function readOptionalSyncBaseline(planId: string): Promise<SyncBaseline | null> {
+  try {
+    return await getSyncBaseline(planId);
+  } catch (error) {
+    if (isPlanNotBound(error)) return null;
+    throw error;
+  }
+}
+
+export interface PlanUpdateCommandPayload {
+  payload: Record<string, unknown>;
+  registers: string[];
+}
+
+/**
+ * 将计划资料补丁转换为命令层完整字段组载荷。
+ * 日期与预算均无 GET 合并来源，必须成对提供；空值明确编码为 null（清除）。
+ */
+export function toPlanUpdateCommandPayload(patch: Partial<PlanForm>): PlanUpdateCommandPayload {
+  const payload: Record<string, unknown> = {};
+  const registers: string[] = [];
+  if (patch.title !== undefined) {
+    payload['title'] = patch.title;
+    registers.push('plan/title');
+  }
+  if (patch.origin !== undefined) {
+    payload['origin'] = patch.origin;
+    registers.push('plan/origin');
+  }
+  if (patch.destinations !== undefined) {
+    payload['destinations'] = patch.destinations;
+    registers.push('plan/destinations');
+  }
+  const hasDateFrom = 'date_from' in patch;
+  const hasDateTo = 'date_to' in patch;
+  if (hasDateFrom || hasDateTo) {
+    if (hasDateFrom !== hasDateTo) {
+      throw new ApiError(400, '更新日期需同时提供 date_from 与 date_to', 'VALIDATION_ERROR');
+    }
+    payload['dates'] = {
+      start_date: patch.date_from ? patch.date_from : null,
+      end_date: patch.date_to ? patch.date_to : null,
+    };
+    registers.push('plan/dates');
+  }
+  if (patch.travelers !== undefined) {
+    payload['travelers'] = patch.travelers;
+    registers.push('plan/travelers');
+  }
+  const hasBudgetMin = 'budget_min' in patch;
+  const hasBudgetMax = 'budget_max' in patch;
+  if (hasBudgetMin || hasBudgetMax) {
+    if (hasBudgetMin !== hasBudgetMax) {
+      throw new ApiError(400, '更新预算需同时提供 budget_min 与 budget_max', 'VALIDATION_ERROR');
+    }
+    const toCents = (value: number | undefined): number | null =>
+      typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null;
+    payload['budget_low_cents'] = toCents(patch.budget_min);
+    payload['budget_high_cents'] = toCents(patch.budget_max);
+    registers.push('plan/budget');
+  }
+  if (patch.preferences !== undefined) {
+    payload['preferences'] = { tags: patch.preferences };
+    registers.push('plan/preferences');
+  }
+  if (patch.accommodation_standard !== undefined) {
+    payload['accommodation_standard'] =
+      patch.accommodation_standard === '' ? null : patch.accommodation_standard;
+    registers.push('plan/accommodationStandard');
+  }
+  if (patch.member_roles !== undefined) {
+    payload['member_roles'] = patch.member_roles;
+    registers.push('plan/memberRoles');
+  }
+  if (patch.notes !== undefined) {
+    payload['notes'] = patch.notes;
+    registers.push('plan/notes');
+  }
+  return { payload, registers };
+}
+
+function fieldBaseTokens(baseline: SyncBaseline, registers: readonly string[]): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  for (const register of registers) {
+    tokens[register] = baseline.tokens?.[register] ?? 'absent';
+  }
+  return tokens;
+}
+
+async function executePlanUpdateCommand(
+  planId: string,
+  prepared: PlanUpdateCommandPayload,
+  baseline: SyncBaseline,
+): Promise<void> {
+  if (prepared.registers.length === 0) return;
+  await executeSyncCommand(
+    planId,
+    'plan.update',
+    prepared.payload,
+    String(baseline.revision),
+    undefined,
+    fieldBaseTokens(baseline, prepared.registers),
+  );
+}
+
 /**
  * 更新计划。
  *
- * 【preferences 整对象替换】服务端 `preferences` 是整对象替换：只补其中一项时，
- * 另外几项要带上原值，否则「改住宿标准」会把偏好标签 / 成员角色清空。
- *
- * @param planId 计划 id。
- * @param patch 变更。
+ * 已绑定计划直接读取基线后提交字段组 `plan.update` 命令，不从计划详情补字段；
+ * 未绑定计划走旧 PATCH；若 PATCH 时并发进入绑定（PLAN_BOUND_COMMAND_ONLY），
+ * 重新读取基线后改走命令，不做 GET 计划合并读改写。
  */
 export async function updatePlan(planId: string, patch: Partial<PlanForm>): Promise<void> {
-  // 直接提交补丁，不再 GET 合并读改写；已绑定计划走命令层并携带当前修订作为基线令牌。
+  const prepared = toPlanUpdateCommandPayload(patch);
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) {
+    await executePlanUpdateCommand(planId, prepared, baseline);
+    return;
+  }
   try {
     await planApi.update(planId, patch);
-    return;
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    await executePlanUpdateCommand(planId, prepared, await getSyncBaseline(planId));
   }
-  const plan = await getPlan(planId);
-  if (!plan) throw new ApiError(404, '计划不存在', 'NOT_FOUND');
-  const payload: Record<string, unknown> = {};
-  if (patch.title !== undefined) payload['title'] = patch.title;
-  if (patch.origin !== undefined) payload['origin'] = patch.origin;
-  if (patch.destinations !== undefined) payload['destinations'] = patch.destinations;
-  if (patch.date_from !== undefined || patch.date_to !== undefined) {
-    const from = patch.date_from !== undefined ? patch.date_from || null : plan.date_from || null;
-    const to = patch.date_to !== undefined ? patch.date_to || null : plan.date_to || null;
-    payload['dates'] = { start_date: from, end_date: to };
-  }
-  if (patch.travelers !== undefined) payload['travelers'] = patch.travelers;
-  if ('budget_min' in patch) {
-    payload['budget_low_cents'] =
-      typeof patch.budget_min === 'number' && Number.isFinite(patch.budget_min)
-        ? Math.round(patch.budget_min * 100)
-        : null;
-  }
-  if ('budget_max' in patch) {
-    payload['budget_high_cents'] =
-      typeof patch.budget_max === 'number' && Number.isFinite(patch.budget_max)
-        ? Math.round(patch.budget_max * 100)
-        : null;
-  }
-  if (patch.preferences !== undefined) payload['preferences'] = { tags: patch.preferences };
-  if (patch.accommodation_standard !== undefined) {
-    payload['accommodation_standard'] = patch.accommodation_standard === '' ? null : patch.accommodation_standard;
-  }
-  if (patch.member_roles !== undefined) payload['member_roles'] = patch.member_roles;
-  if (patch.notes !== undefined) payload['notes'] = patch.notes;
-  await executeSyncCommand(planId, 'plan.update', payload, plan.revision);
 }
 
 /** 同步命令层（已绑定计划写入的统一入口）。 */
@@ -198,28 +305,44 @@ export async function resolveSyncConflict(
   );
 }
 
-/** 软删除计划。 */
-export async function deletePlan(planId: string): Promise<void> {
+async function executePlanLifecycleCommand(
+  planId: string,
+  action: 'delete' | 'restore',
+  baseline: SyncBaseline,
+): Promise<void> {
+  await executeSyncCommand(
+    planId,
+    action === 'delete' ? 'plan.delete' : 'plan.restore',
+    {},
+    String(baseline.revision),
+    undefined,
+    fieldBaseTokens(baseline, ['plan/lifecycle']),
+  );
+}
+
+async function runPlanLifecycle(planId: string, action: 'delete' | 'restore'): Promise<void> {
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) {
+    await executePlanLifecycleCommand(planId, action, baseline);
+    return;
+  }
   try {
-    await planApi.remove(planId);
+    if (action === 'delete') await planApi.remove(planId);
+    else await planApi.restore(planId);
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
-    const plan = await getPlan(planId);
-    if (!plan) throw new ApiError(404, '计划不存在', 'NOT_FOUND');
-    await executeSyncCommand(planId, 'plan.delete', {}, plan.revision);
+    await executePlanLifecycleCommand(planId, action, await getSyncBaseline(planId));
   }
 }
 
-/** 恢复（撤销软删除）计划。 */
+/** 软删除计划（已绑定计划直接带基线走命令层）。 */
+export async function deletePlan(planId: string): Promise<void> {
+  await runPlanLifecycle(planId, 'delete');
+}
+
+/** 恢复（撤销软删除）计划（已绑定计划直接带基线走命令层）。 */
 export async function restorePlan(planId: string): Promise<void> {
-  try {
-    await planApi.restore(planId);
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
-    const plan = await getPlan(planId);
-    if (!plan) throw new ApiError(404, '计划不存在', 'NOT_FOUND');
-    await executeSyncCommand(planId, 'plan.restore', {}, plan.revision);
-  }
+  await runPlanLifecycle(planId, 'restore');
 }
 
 /** 转移计划所有权（薄透传；服务端强制角色变更）。 */

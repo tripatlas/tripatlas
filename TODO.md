@@ -104,7 +104,7 @@
 - [x] 冲突读取与解决 API：共享冲突视图模型与错误码文案；`ApiError` 透传 `details`；`onlineApi` 提供 `listSyncConflicts` / `resolveSyncConflict`，`executeSyncCommand` 支持 `base_revision_id`、`base_tokens`、`idempotency_key`；409 响应携带冲突 ID、候选完整内容、当前修订与解决端点。
 - [x] 冲突列表/解决页 `/plans/:planId/conflicts`（`SyncConflictsPage.tsx`）。
 - [x] 已绑定计划 `updatePlan`、`deletePlan`、`restorePlan` 具备命令层回落路径（先旧路由失败再回退）。
-- [ ] 计划资料字段组修改与回收站：移除 `onlineApi.updatePlan` 的“先旧路由失败再 `getPlan` 回退”流程；已绑定计划直接携带 `base_revision_id` 与字段组 `base_tokens` 发 `plan.update`，`delete`/`restore` 同样直接带基线；禁止无基线覆盖与 GET 合并读改写。
+- [x] 计划资料字段组修改与回收站：移除 `onlineApi.updatePlan` 的“先旧路由失败再 `getPlan` 回退”流程；已绑定计划先读 baseline，直接携带 `base_revision_id` 与受影响字段组 `base_tokens` 发 `plan.update`，`delete`/`restore` 直接带 `plan/lifecycle` 令牌；日期与预算必须成对提供完整字段组，空值显式为 `null`；仅未绑定计划走旧路由，并发绑定后重新读基线改走命令；禁止 GET 合并读改写。`PlanProfilePage` 保存时保留日期/预算键。测试 `plan-sync-write.test.ts` 与 `OnlineProfileDate.test.tsx` 覆盖。
 - [x] 字段组修订令牌读取通道：服务端 `GET /api/plans/:planId/sync-commands/baseline` 经 `derivePlanBaseline` 返回 `revision`、`projection_etag`、字段组 `tokens` 与寄存器状态，校验与读取共用 `deriveRegisterBaselineToken`（与投影 `valueHash` 对齐，未解析/缺失为 `absent`）；`command-layer.test.ts` 覆盖匹配写入、过期令牌 `409 baseline_token_mismatch` 与未绑定拒绝。
 - [ ] 匿名成员与所有权：匿名成员添加、资料/显示名修改、顺序与角色、软删除走 `member.add/update/remove`；账号成员邀请/角色变更与所有权写路径对已绑定计划关闭（服务端守卫已拒绝，Web 需隐藏或给出明确提示，不把 403 暴露为通用错误）。
 - [ ] 版本与阶段：版本创建携带 `expected_active_version_id`；阶段更新走 `version.set_phases` 创建派生版本并携带 `base_version_id`；在线切换生效指针 `version.activate` 与删除墓碑 `version.delete` 走命令层；移除旧 `itineraryApi` 写路径对已绑定计划的调用与回退。

@@ -102,6 +102,20 @@ describe('PlanProfilePage · 日期控件', () => {
     );
   });
 
+  it('保存时携带完整日期与预算字段组键，空值显式保留给命令层清除', async () => {
+    const state = await renderProfile(basePlan);
+    fireEvent.click(screen.getByRole('button', { name: '仅保存' }));
+    await waitFor(() => expect(state.updatePlan).toHaveBeenCalled());
+    const patch = state.updatePlan.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(patch).toMatchObject({ date_from: '', date_to: '' });
+    expect(patch['budget_min']).toBeUndefined();
+    expect(patch['budget_max']).toBeUndefined();
+    expect('date_from' in patch).toBe(true);
+    expect('date_to' in patch).toBe(true);
+    expect('budget_min' in patch).toBe(true);
+    expect('budget_max' in patch).toBe(true);
+  });
+
   it('返回日期早于出发日期时保存仍给出校验提示', async () => {
     const state = await renderProfile({
       ...basePlan,

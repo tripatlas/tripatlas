@@ -125,17 +125,15 @@ export function PlanProfilePage(): JSX.Element {
         title,
         origin: form.origin.trim(),
         destinations: splitDestinations(form.destinations),
+        date_from: form.date_from,
+        date_to: form.date_to,
         travelers: Math.max(1, optionalNumber(form.travelers) ?? 1),
+        budget_min: optionalNumber(form.budget_min),
+        budget_max: optionalNumber(form.budget_max),
         preferences: form.preferences,
         accommodation_standard: form.accommodation_standard,
         notes: form.notes.trim(),
       };
-      if (form.date_from) payload.date_from = form.date_from;
-      if (form.date_to) payload.date_to = form.date_to;
-      const min = optionalNumber(form.budget_min);
-      const max = optionalNumber(form.budget_max);
-      if (min !== undefined) payload.budget_min = min;
-      if (max !== undefined) payload.budget_max = max;
 
       await services.plans.updatePlan(planId, payload);
       setSaved(true);
