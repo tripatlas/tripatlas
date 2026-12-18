@@ -32,7 +32,6 @@ function trip(days = 2): Record<string, unknown> {
     contract_version: '2.0',
     renderer_version: '1.5',
     title: '模型给的标题',
-    subtitle: '杭州 · 2 天',
     meta: { travelers: 9, origin: '错误出发地', destinations: ['错误'], date_from: '', date_to: '', days: 9, nights: 9 },
     overview: { kpis: [], route: [], decisions: [] },
     stays: [],

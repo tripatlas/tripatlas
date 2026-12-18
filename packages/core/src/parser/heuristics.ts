@@ -7,7 +7,6 @@
  * | 启发式 | 产出 | 置信度 |
  * | --- | --- | --- |
  * | `<title>` / 首个 `<h1>` | title | high |
- * | `<h1>` 后的 `<p>` / `.sub` | subtitle | medium |
  * | 标题里的 `2/5`、`2027-02-05`、`2月5日` | days[] | high |
  * | `<h3>/<h4>/<b>/<strong>` 文本 + 同级 `<a href>` | places[] | medium |
  * | 正则 `(-?\d{1,3}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})` | lat/lng | high |
@@ -65,15 +64,6 @@ function extractTitle(html: string): string {
   return '';
 }
 
-/** 从文本中提取副标题。 */
-function extractSubtitle(html: string): string {
-  const sub = /<p[^>]*class="[^"]*sub[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(html);
-  if (sub?.[1]) return stripTags(sub[1]);
-  const afterH1 = /<h1[^>]*>[\s\S]*?<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/i.exec(html);
-  if (afterH1?.[1]) return stripTags(afterH1[1]);
-  return '';
-}
-
 /** 提取坐标候选（`lat, lng`）。 */
 function extractCoordinates(html: string): Array<{ lat: number; lng: number }> {
   const re = /(-?\d{1,3}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/g;
@@ -99,7 +89,6 @@ export function parseFreeHtml(html: string): HeuristicResult {
 
   // 通用启发式
   const title = extractTitle(html);
-  const subtitle = extractSubtitle(html);
   const coordinates = extractCoordinates(html);
   const text = stripTags(html);
 
@@ -136,7 +125,6 @@ export function parseFreeHtml(html: string): HeuristicResult {
       mode: detectSegmentMode(arrowMatch[0] ?? ''),
       from_key: places[0]?.key ?? 'p1',
       to_key: places[1]?.key ?? 'p1',
-      name: `${arrowMatch[1]?.trim()} → ${arrowMatch[2]?.trim()}`,
     });
     arrowMatch = arrowRe.exec(text);
   }
@@ -194,7 +182,6 @@ export function parseFreeHtml(html: string): HeuristicResult {
     contract_version: CONTRACT_VERSION,
     renderer_version: RENDERER_VERSION,
     title: title || '未命名行程',
-    subtitle,
     meta: {
       travelers: 1,
       origin: '',

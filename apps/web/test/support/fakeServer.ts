@@ -456,7 +456,6 @@ function publicDto(plan: FakePlan, link: FakeShareLink): Record<string, unknown>
  const dto: Record<string, unknown> = {
  plan_public: {
  title: (trip['title'] as string) ?? plan.name,
- subtitle: (trip['subtitle'] as string) ?? '',
  meta: {
  headcount: (meta['travelers'] as number) ?? plan.headcount,
  origin: (meta['origin'] as string) ?? plan.origin,
@@ -478,7 +477,6 @@ function publicDto(plan: FakePlan, link: FakeShareLink): Record<string, unknown>
  contract_version: (trip['contract_version'] as string) ?? '2.0',
  renderer_version: (trip['renderer_version'] as string) ?? '1.3',
  title: (trip['title'] as string) ?? plan.name,
- subtitle: (trip['subtitle'] as string) ?? '',
  meta: trip['meta'] ?? {},
  overview: trip['overview'] ?? { kpis: [], route: [], decisions: [] },
  stays: trip['stays'] ?? [],

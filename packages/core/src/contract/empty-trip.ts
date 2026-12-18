@@ -16,7 +16,6 @@ export function createEmptyTrip(title = '行程模板'): TripData {
     contract_version: CONTRACT_VERSION,
     renderer_version: RENDERER_VERSION,
     title,
-    subtitle: '出发地 · 天数 · 日期范围',
     meta: {
       travelers: 1,
       origin: '',

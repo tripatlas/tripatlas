@@ -109,12 +109,12 @@ function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements:
   ];
   if (extraRequirements.trim()) parts.push(`补充要求：${extraRequirements.trim()}`);
   parts.push(
-    `TripData 顶层字段必须齐全：contract_version="${CONTRACT_VERSION}"、renderer_version="${RENDERER_VERSION}"、title、subtitle、` +
+    `TripData 顶层字段必须齐全：contract_version="${CONTRACT_VERSION}"、renderer_version="${RENDERER_VERSION}"、title、` +
       `meta{travelers,origin,destinations,date_from,date_to,days,nights}、overview{kpis:[],route:[],decisions:[]}、stays、reminders、` +
       `days、places、place_infos:{}、ratings:{}、meals:{}、segments、transit_details:{}、budget_items。`,
     `days 必须恰好 ${plan.days} 项（day_no 从 1 到 ${plan.days} 连续不重复），每天 title 与 slots.morning/afternoon/evening 都非空；place_keys 只能引用 places 中已有的 key。`,
     `places 每项含 key、name、type（spot|hotel|air|city|road|food）；没有把握时省略 lat/lng/crs。`,
-    `reminders 可输出 []；需要时 category 只能取：${REMINDER_CATEGORIES.join(' / ')}，并含 title 与 content。`,
+    `reminders 可输出 []；需要时 category 只能取：${REMINDER_CATEGORIES.join(' / ')}，并含 content。`,
     `segments 每项含唯一 id、day_no、mode（air|road|city|walk|within）、from_key、to_key；无需交通段时输出 []。`,
     `budget_items 可输出 []；需要时每项必须含唯一 id、day_no、category（${BUDGET_CATEGORIES.join('|')}）、item、low、high（非负整数元且 low<=high）、count_basis（per_person|per_group|per_item）与 node_key；` +
       `node_key 必须指向当天真实节点：d{day_no}-meal-breakfast|lunch|dinner、d{day_no}-slot-morning|afternoon|evening、d{day_no}-seg-{segment.id}、d{day_no}-spot-{place_key}，不确定时直接输出 []。`,

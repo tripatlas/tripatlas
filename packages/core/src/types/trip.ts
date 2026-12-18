@@ -157,8 +157,6 @@ export interface Segment {
   from_key: string;
   /** 终点地点 key。 */
   to_key: string;
-  /** 路段名。 */
-  name: string;
   /** 怎么坐。 */
   how?: string;
   /** 耗时。 */
@@ -298,8 +296,6 @@ export interface StayCard {
 export interface Reminder {
   /** 分类。 */
   category: ReminderCategory;
-  /** 标题。 */
-  title: string;
   /** 正文。 */
   content: string;
 }
@@ -334,9 +330,7 @@ export interface TripData {
   renderer_version: string;
   /** 行程标题。 */
   title: string;
-  /** 副标题：出发地·天数·日期范围。 */
-  subtitle: string;
-  /** 基础信息。 */
+  /** 基础信息（头部摘要由它生成，不单独维护副标题）。 */
   meta: TripMeta;
   /** 总览 Tab 内容。 */
   overview: TripOverview;

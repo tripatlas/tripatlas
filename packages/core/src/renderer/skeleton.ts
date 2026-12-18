@@ -139,7 +139,9 @@ ${tabRules}
 .decisions li+li{margin-top:6px}
 .decisions li::marker{color:var(--accent);font-weight:700}
 .daycard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius-lg);margin-top:12px;padding:16px 18px;box-shadow:var(--shadow-sm)}
-.dayhd{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.dayhd{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.dayhd-main{min-width:0;display:flex;flex-direction:column;gap:2px}
+.daydate{font-size:11.5px;font-weight:650;color:var(--sub);line-height:1.5;letter-spacing:.01em}
 .dbadge{flex:none;background:var(--accent);color:#fff;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;letter-spacing:.02em;line-height:1.4}
 .dayhd h2{font-size:15px;margin:0;font-weight:700;line-height:1.5;letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
 .slots{list-style:none;margin:0;padding:0}
@@ -177,6 +179,8 @@ ${tabRules}
 .livedetail{list-style:none;margin:4px 0 0;padding:0 0 0 44px;font-size:11.5px;color:var(--sub);line-height:1.7}
 .nodebody .livedetail{padding-left:0;margin-top:0;display:grid;gap:2px}
 .livedetail li{overflow-wrap:anywhere}
+.livedetail-link{color:var(--accent);font-weight:600;text-decoration:none}
+.livedetail-link:hover,.livedetail-link:focus-visible{text-decoration:underline}
 .daynote{margin-top:10px;padding:10px 12px;background:var(--soft);border-radius:10px;font-size:12px;color:var(--body-ink);line-height:1.75}
 .dayfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
 .daysum{flex:1;min-width:0;font-size:12px;color:var(--sub);line-height:1.8}
@@ -491,7 +495,7 @@ export function renderSkeleton(
         `<section class="ovcard" data-testid="cost-overview">` +
         `<div class="secttl">费用概览</div>` +
         `<div class="ovmeta" id="costoverviewmeta">${renderCostOverviewMeta(ctx, data)}</div>` +
-        `<div class="costsum" id="costsum" data-sk="costsum">${renderCostSummary(ctx, data)}</div>` +
+        `<div class="costsum" id="costsum" data-jump-target="budget-total" data-sk="costsum">${renderCostSummary(ctx, data)}</div>` +
         `<details class="scopedet"><summary>计费口径与说明</summary>` +
         `<div class="scope" id="costscope">${renderCostScope(ctx, data)}</div></details>` +
         `</section>` +
@@ -506,9 +510,9 @@ export function renderSkeleton(
     panels.push(
       `<section class="panel" id="staypanel" data-panel="stay" data-sk="panel-stay">` +
         `<div class="secttl">行程总览</div>` +
-        `<div class="kpis" id="kpis" data-sk="kpis">${renderKpis(ctx, data)}</div>` +
+        `<div class="kpis" id="kpis" data-overview-part="kpis" data-sk="kpis">${renderKpis(ctx, data)}</div>` +
         `<div class="routecard">` +
-        `<div class="routebar" id="routebar" data-sk="routebar">${renderRouteBar(ctx, data)}</div>` +
+        `<div class="routebar" id="routebar" data-overview-part="route" data-sk="routebar">${renderRouteBar(ctx, data)}</div>` +
         `${renderDecisions(ctx, data)}` +
         `</div>` +
         `<div class="secttl">住宿安排</div>` +
@@ -519,6 +523,12 @@ export function renderSkeleton(
     );
   }
 
+  const subParts: string[] = [];
+  if (data.meta.origin) subParts.push(`${data.meta.origin} 出发`);
+  if (data.meta.destinations.length > 0) subParts.push(`去往 ${data.meta.destinations.join('、')}`);
+  if (data.meta.days > 0 || data.meta.nights > 0) subParts.push(`${data.meta.days} 天 ${data.meta.nights} 晚`);
+  const tripSub = subParts.join(' · ');
+
   return (
     `<div id="app" data-sk="app" data-layout="${layout}">` +
     `<aside id="side" data-sk="side">` +
@@ -526,7 +536,7 @@ export function renderSkeleton(
     `<div class="sidehead" data-sk="sidehead">` +
     `<button id="sidetoggle" type="button" data-sk="sidetoggle" title="收起侧边栏" aria-label="收起或展开侧边栏">▾ 收起</button>` +
     `<h1>${escapeHtml(data.title)}</h1>` +
-    `<p class="tripsub">${escapeHtml(data.subtitle)}</p>` +
+    `<p class="tripsub">${escapeHtml(tripSub)}</p>` +
     `<div class="tabsrow" data-sk="tabs"><div class="tabs" role="tablist">${tabLabels.join('')}</div></div>` +
     (hasTrip ? tripFilters + tripActions : '') +
     (hasCost ? costFilters : '') +

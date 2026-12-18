@@ -92,7 +92,6 @@ const DEFAULT_QUOTA = {
 };
 
 const BINDING_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
-const PUSH_MAX_BATCH = 100;
 const PULL_DEFAULT_LIMIT = 100;
 const PULL_MAX_LIMIT = 500;
 
@@ -147,11 +146,6 @@ async function loadState(repo: SyncLibraryRepository, library: LibraryRow): Prom
     origins: {},
     purgedPlanIds: [],
   };
-}
-
-function getRegisterValue(projection: PlanProjection, register: string): unknown {
-  const projected = getProjectedRegister(projection, register);
-  return projected.status === 'resolved' ? projected.value : undefined;
 }
 
 function memberIsActive(projection: PlanProjection, memberId: string): boolean {

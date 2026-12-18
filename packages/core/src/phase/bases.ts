@@ -12,12 +12,11 @@
  * - 「最后一天且未确立基地」**不**贡献一晚（当天返程，不产生住宿）。
  * 4. 连续同基地合并为一段住宿，得到 `{place_key, city, nights, start_day_no}`。
  *
- * 城市名推导：取"确立基地那天"**最后一个城际/公路交通段**的路段名右半段
- * （如「龙陵 → 芒市市区」→「芒市」），并做别名归一（景洪 → 西双版纳，
- * 仅当归一目标出现在本行程的城市候选集合中才生效）。
+ * 城市名推导：取其起终点地点名（如「龙陵 → 芒市市区」→「芒市」），并做别名归一
+ * （景洪 → 西双版纳，仅当归一目标出现在本行程的城市候选集合中才生效）。
  */
 
-import type { Segment, TripData } from '../types/index.js';
+import type { Place, Segment, TripData } from '../types/index.js';
 
 /** 住宿基地输入（推导阶段的原料）。 */
 export interface StayBaseInput {
@@ -39,41 +38,66 @@ const CITY_ALIAS: Readonly<Record<string, string>> = {
   勐泐: '西双版纳',
 };
 
-/** 去掉括注与行政后缀，得到城市短名。 */
+/** 去掉括注、店名与行政后缀，得到城市短名（如「云岭·听松客栈（住宿）」→「云岭」）。 */
 function cleanCity(raw: string): string {
   let text = raw.trim();
   text = text.replace(/[（(][^)）]*[)）]/g, '').trim();
+  const dot = text.indexOf('·');
+  if (dot > 0) text = text.slice(0, dot).trim();
   text = text.replace(/(市区|县城|县|镇|景区|古城|古镇|片区|机场|新区|开发区|服务区)$/u, '');
   return text.trim();
 }
 
-/** 收集本行程中出现的所有城市候选（城际/公路交通段的路段名两端）。 */
-export function collectCityCandidates(segments: readonly Segment[]): string[] {
-  const candidates: string[] = [];
+/** 在候选城市里匹配端点名称（如「云岭白鹭机场」→「云岭」）。 */
+function resolveCity(rawName: string, candidates: readonly string[]): string {
+  const cleaned = cleanCity(rawName);
+  if (!cleaned) return '';
+  if (candidates.includes(cleaned)) return cleaned;
+  const matched = candidates
+    .filter((city) => city.length >= 2 && (cleaned.startsWith(city) || cleaned.includes(city)))
+    .sort((a, b) => b.length - a.length)[0];
+  return matched ?? cleaned;
+}
+
+/** 建立地点 key → 地点名索引。 */
+function placeNames(places: readonly Place[] = []): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const place of places) map.set(place.key, place.name);
+  return map;
+}
+
+/** 取交通段某个端点的地点名。 */
+function endpointName(segment: Segment, key: 'from_key' | 'to_key', names: Map<string, string>): string {
+  const placeKey = segment[key];
+  return names.get(placeKey) ?? placeKey;
+}
+
+/** 收集本行程中出现的城市候选：优先住宿 / 城市 / 公路地点，缺失时退回城际交通段两端。 */
+export function collectCityCandidates(segments: readonly Segment[], places: readonly Place[] = []): string[] {
+  const seen = new Set<string>();
+  const push = (value: string): void => {
+    const city = cleanCity(value);
+    if (city && !seen.has(city)) seen.add(city);
+  };
+  for (const place of places) {
+    if (place.type === 'hotel' || place.type === 'city' || place.type === 'road') push(place.name);
+  }
+  if (seen.size > 0) return [...seen];
+  const names = placeNames(places);
   for (const segment of segments) {
     if (segment.mode !== 'air' && segment.mode !== 'road') continue;
-    const name = segment.name ?? '';
-    const index = name.indexOf('→');
-    if (index < 0) continue;
-    const left = cleanCity(name.slice(0, index));
-    const right = cleanCity(name.slice(index + 1));
-    if (left) candidates.push(left);
-    if (right) candidates.push(right);
+    push(endpointName(segment, 'from_key', names));
+    push(endpointName(segment, 'to_key', names));
   }
-  return candidates;
+  return [...seen];
 }
 
 /** 推导出发城市（第一个城际/公路交通段的起点城市）。 */
-export function deriveOriginCity(segments: readonly Segment[]): string | undefined {
-  const interCity = segments.filter(
-    (segment) => segment.mode === 'air' || segment.mode === 'road',
-  );
-  const first = interCity[0];
+export function deriveOriginCity(segments: readonly Segment[], places: readonly Place[] = []): string | undefined {
+  const first = segments.find((segment) => segment.mode === 'air' || segment.mode === 'road');
   if (!first) return undefined;
-  const name = first.name ?? '';
-  const index = name.indexOf('→');
-  const left = index >= 0 ? name.slice(0, index) : name;
-  const city = cleanCity(left);
+  const candidates = collectCityCandidates([first], places);
+  const city = resolveCity(endpointName(first, 'from_key', placeNames(places)), candidates);
   return city || undefined;
 }
 
@@ -82,17 +106,15 @@ export function deriveStayCity(
   segments: readonly Segment[],
   dayNo: number,
   candidates: readonly string[],
+  places: readonly Place[] = [],
 ): string | undefined {
+  const names = placeNames(places);
   const interCity = segments.filter(
-    (segment) =>
-      segment.day_no === dayNo && (segment.mode === 'air' || segment.mode === 'road'),
+    (segment) => segment.day_no === dayNo && (segment.mode === 'air' || segment.mode === 'road'),
   );
   const last = interCity[interCity.length - 1];
   if (!last) return undefined;
-  const name = last.name ?? '';
-  const index = name.indexOf('→');
-  const right = index >= 0 ? name.slice(index + 1) : name;
-  const city = cleanCity(right);
+  const city = resolveCity(endpointName(last, 'to_key', names), candidates);
   if (!city) return undefined;
   const alias = CITY_ALIAS[city];
   if (alias && candidates.includes(alias)) return alias;
@@ -111,7 +133,7 @@ export function deriveStayBases(data: TripData): StayBaseInput[] {
   const hotelKeys = new Set(
     data.places.filter((place) => place.type === 'hotel').map((place) => place.key),
   );
-  const candidates = collectCityCandidates(data.segments);
+  const candidates = collectCityCandidates(data.segments, data.places);
 
   const segmentsByDay = new Map<number, Segment[]>();
   for (const segment of data.segments) {
@@ -144,7 +166,7 @@ export function deriveStayBases(data: TripData): StayBaseInput[] {
   }
 
   return groups.map((group) => {
-    const city = deriveStayCity(data.segments, group.start_day_no, candidates);
+    const city = deriveStayCity(data.segments, group.start_day_no, candidates, data.places);
     return {
       place_key: group.place_key,
       ...(city ? { city } : {}),

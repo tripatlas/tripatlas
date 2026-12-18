@@ -201,11 +201,18 @@ export function AccountPage(): JSX.Element {
         {loading ? (
           <div className="ta-skeleton" style={{ height: 140, marginTop: 12 }} />
         ) : loadError ? (
-          <div className="ta-notice ta-notice--danger" style={{ marginTop: 12 }} data-testid="my-ai-load-error">
-            读取失败：{loadError}
-            <Button size="small" sx={{ ml: 1 }} onClick={() => void load()} data-testid="my-ai-reload">
-              重试
-            </Button>
+          <div className="ta-notice ta-notice--danger ta-notice--stack" style={{ marginTop: 12 }} data-testid="my-ai-load-error">
+            <div className="ta-notice__body">读取失败：{loadError}</div>
+            <div className="ta-notice__actions">
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => void load()}
+                data-testid="my-ai-reload"
+              >
+                重试读取
+              </Button>
+            </div>
           </div>
         ) : (
           <>

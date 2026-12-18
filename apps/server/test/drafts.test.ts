@@ -21,7 +21,6 @@ function buildTrip(): Record<string, unknown> {
     contract_version: '2.0',
     renderer_version: '1.5',
     title: '草稿行程',
-    subtitle: '杭州·2 天',
     meta: {
       travelers: 2,
       origin: '杭州',
@@ -429,12 +428,14 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     expect(days.map((day) => day['day_no'])).toEqual([1, 2]);
     expect(days[0]?.['changed']).toBe(false);
     expect(days[1]?.['changed']).toBe(true);
-    expect(days[1]?.['lines']).toContainEqual({
-      kind: 'value',
-      label: '下午',
-      before: '古村',
-      after: '古城深度',
-    });
+    expect(days[1]?.['lines']).toContainEqual(
+      expect.objectContaining({
+        kind: 'value',
+        label: '下午',
+        before: '古村',
+        after: '古城深度',
+      }),
+    );
   });
 
   it('首版草稿（base_version_no = 0）：diff 为 null，不伪造空行程对比', async () => {

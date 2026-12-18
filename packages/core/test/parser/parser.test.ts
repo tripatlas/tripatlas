@@ -234,7 +234,6 @@ describe('E · 导入只覆盖行程域', () => {
         'renderer_version',
         'segments',
         'stays',
-        'subtitle',
         'title',
         'transit_details',
       ].sort(),

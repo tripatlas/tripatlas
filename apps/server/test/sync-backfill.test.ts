@@ -45,7 +45,6 @@ function buildPayload(title: string): Record<string, unknown> {
     contract_version: '2.0',
     renderer_version: '1.5',
     title,
-    subtitle: '',
     meta: {
       travelers: 2,
       origin: '杭州',

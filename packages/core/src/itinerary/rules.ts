@@ -32,7 +32,6 @@ export const TRIP_TOP_LEVEL_FIELDS: ReadonlySet<string> = new Set([
   'contract_version',
   'renderer_version',
   'title',
-  'subtitle',
   'meta',
   'overview',
   'stays',

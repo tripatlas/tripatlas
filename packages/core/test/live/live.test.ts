@@ -30,7 +30,6 @@ function makeTrip(): TripData {
     contract_version: '2.0',
     renderer_version: '1.5',
     title: '样例',
-    subtitle: '一天',
     meta: {
       date_from: '2027-02-05',
       date_to: '2027-02-05',
@@ -82,7 +81,6 @@ function makeTrip(): TripData {
         mode: 'city',
         from_key: 'p_home',
         to_key: 'p_csx',
-        name: '去机场',
         how: '打车',
       },
       {
@@ -91,7 +89,6 @@ function makeTrip(): TripData {
         mode: 'air',
         from_key: 'p_csx',
         to_key: 'p_airport',
-        name: '航班',
       },
       {
         id: 's3',
@@ -99,7 +96,6 @@ function makeTrip(): TripData {
         mode: 'within',
         from_key: 'p_airport',
         to_key: 'p_hotel',
-        name: '接机',
       },
     ],
     transit_details: {},

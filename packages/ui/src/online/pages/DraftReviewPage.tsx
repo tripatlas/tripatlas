@@ -23,7 +23,7 @@ import { Icon } from '../components/Icon.js';
 import { ImportDraftConfirm } from './ImportDraftConfirm.js';
 import { resolveBackTarget, scrollElementToTop } from '../lib/navigation.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
-import type { TripDiff } from '@tripatlas/core/edit';
+import type { DiffTargets, TripDiff } from '@tripatlas/core/edit';
 
 /** 改动总数（按行计）。 */
 function countChanges(diff: TripDiff | null): number {
@@ -55,6 +55,8 @@ export function DraftReviewPage(): JSX.Element {
   const [itineraryVisited, setItineraryVisited] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [focusTick, setFocusTick] = useState(0);
+  const [jumpTargets, setJumpTargets] = useState<DiffTargets | null>(null);
+  const [jumpKey, setJumpKey] = useState(0);
 
   /** 改前内容：按需加载并按对比目标缓存。 */
   const [beforeRequested, setBeforeRequested] = useState(false);
@@ -95,6 +97,8 @@ export function DraftReviewPage(): JSX.Element {
     setRejectError(null);
     setNotice(null);
     setActiveDay(null);
+    setJumpTargets(null);
+    setJumpKey(0);
     setActiveTab('changes');
     setItineraryVisited(false);
     setBeforeRequested(false);
@@ -185,6 +189,7 @@ export function DraftReviewPage(): JSX.Element {
   /** 切换对比目标。 */
   const handleCompareTargetChange = useCallback(
     (target: DraftCompareTarget): void => {
+      setJumpTargets(null);
       setCompareTarget(target);
       const cached = beforeCacheRef.current;
       if (beforeRequested) {
@@ -255,12 +260,24 @@ export function DraftReviewPage(): JSX.Element {
   const jumpToDay = useCallback((dayNo: number): void => {
     setItineraryVisited(true);
     setActiveTab('itinerary');
+    setJumpTargets(null);
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
   }, []);
 
+  /** 跳到完整行程的具体位置（交通段 / 地点详情 / 预算 / 住宿 / 提醒等）。 */
+  const handleJumpTargets = useCallback((targets: DiffTargets): void => {
+    setItineraryVisited(true);
+    setActiveTab('itinerary');
+    setJumpTargets(targets);
+    setJumpKey((key) => key + 1);
+    const target = targets.after ?? targets.before;
+    if (target && (target.kind === 'day' || target.kind === 'segment')) setActiveDay(target.day_no);
+  }, []);
+
   /** 在完整行程视图里点日期（跳到该天）。 */
   const handleSelectDay = useCallback((dayNo: number | null): void => {
+    setJumpTargets(null);
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
   }, []);
@@ -281,12 +298,20 @@ export function DraftReviewPage(): JSX.Element {
         <div className="ta-review-head">
           <h1>评审改动</h1>
         </div>
-        <div className="ta-notice ta-notice--danger" data-testid="draft-review-load-error">
-          读取失败：{loadError ?? '草稿不存在'}
+        <div className="ta-notice ta-notice--danger ta-notice--stack" data-testid="draft-review-load-error">
+          <div className="ta-notice__body">读取失败：{loadError ?? '草稿不存在'}</div>
+          <div className="ta-notice__actions">
+            <Button
+              type="button"
+              size="small"
+              variant="outlined"
+              onClick={() => void load()}
+              data-testid="draft-review-reload"
+            >
+              重新加载
+            </Button>
+          </div>
         </div>
-        <button type="button" className="ta-chip" onClick={() => void load()} data-testid="draft-review-reload">
-          重新加载
-        </button>
       </div>
     );
   }
@@ -400,26 +425,35 @@ export function DraftReviewPage(): JSX.Element {
             activeDay={activeDay}
             focusKey={focusTick}
             onActiveDayChange={handleSelectDay}
+            jumpTargets={jumpTargets}
+            jumpKey={jumpKey}
+            resetKey={draft.id}
           />
         ) : (
           <>
             <div style={{ display: activeTab === 'changes' ? undefined : 'none' }}>
               {activeDiff ? (
-                <DraftChangeList diff={activeDiff} activeDay={activeDay} onSelectDay={jumpToDay} />
+                <DraftChangeList
+                  diff={activeDiff}
+                  activeDay={activeDay}
+                  onSelectDay={jumpToDay}
+                  onJump={handleJumpTargets}
+                />
               ) : (
                 <section className="ta-card ta-review-changes" data-testid="draft-change-list">
                   <div className="ta-review-side__head">
                     <b>改了什么</b>
                   </div>
                   <p className="ta-muted ta-small">基准版本已删除，暂时无法对比改动，只能查看改后内容。</p>
-                  <button
+                  <Button
                     type="button"
-                    className="ta-chip"
+                    size="small"
+                    variant="outlined"
                     onClick={() => switchTab('itinerary')}
                     data-testid="draft-open-itinerary"
                   >
                     查看完整行程
-                  </button>
+                  </Button>
                 </section>
               )}
             </div>
@@ -442,6 +476,9 @@ export function DraftReviewPage(): JSX.Element {
                   activeDay={activeDay}
                   focusKey={focusTick}
                   onActiveDayChange={handleSelectDay}
+                  jumpTargets={jumpTargets}
+                  jumpKey={jumpKey}
+                  resetKey={draft.id}
                 />
               </div>
             ) : null}

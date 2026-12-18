@@ -220,7 +220,6 @@ describe('接口契约（服务端接口清单）', () => {
         contract_version: '2.0',
         renderer_version: '1.5',
         title: '测试行程',
-        subtitle: '副标题',
         meta: {
           travelers: 1,
           origin: '昆明',
@@ -264,7 +263,6 @@ describe('接口契约（服务端接口清单）', () => {
         contract_version: '2.0',
         renderer_version: '1.5',
         title: '混入账单的行程',
-        subtitle: '',
         meta: {
           travelers: 1,
           origin: '',
@@ -321,7 +319,6 @@ describe('接口契约（服务端接口清单）', () => {
             contract_version: '2.0',
             renderer_version: '1.5',
             title: '生命周期',
-            subtitle: '',
             meta: {
               travelers: 1,
               origin: '',

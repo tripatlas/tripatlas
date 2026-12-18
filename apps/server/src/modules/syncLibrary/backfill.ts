@@ -568,17 +568,6 @@ function parsePlainObjectForRegister(
   return parsed.value;
 }
 
-function parseStringIdArray(raw: unknown, fallback: string[] = []): string[] {
-  if (raw === null || raw === undefined) return fallback;
-  const parsed = parseJsonSafe(raw);
-  if (!parsed.ok || !Array.isArray(parsed.value)) return fallback;
-  const result: string[] = [];
-  for (const item of parsed.value) {
-    if (typeof item === 'string' && item.length > 0) result.push(item);
-  }
-  return result;
-}
-
 /**
  * 从旧表提取一个计划的完整同步寄存器映射。
  *

@@ -30,7 +30,6 @@ function buildTrip(): TripData {
     contract_version: CONTRACT_VERSION,
     renderer_version: RENDERER_VERSION,
     title: '测试行程',
-    subtitle: '杭州出发 · 3 天 2 晚',
     meta: {
       travelers: 2,
       origin: '杭州',
@@ -78,8 +77,8 @@ function buildTrip(): TripData {
       m2_dinner: { id: 'm2_dinner', day_no: 2, slot: 'dinner', text: '烤鱼' },
     },
     segments: [
-      { id: 's1', day_no: 1, mode: 'air', from_key: 'p_a', to_key: 'p_b', name: '航班' },
-      { id: 's2', day_no: 2, mode: 'road', from_key: 'p_b', to_key: 'p_c', name: '包车' },
+      { id: 's1', day_no: 1, mode: 'air', from_key: 'p_a', to_key: 'p_b' },
+      { id: 's2', day_no: 2, mode: 'road', from_key: 'p_b', to_key: 'p_c' },
     ],
     transit_details: {},
     budget_items: [],
@@ -362,7 +361,10 @@ describe('M3 · diffTrips（撤销 / 改动清单）', () => {
     expect(diff.changed_day_nos).toEqual([1]);
     const day1 = diff.days.find((day) => day.day_no === 1)!;
     expect(day1.changed).toBe(true);
-    expect(day1.lines).toEqual([{ kind: 'value', label: '下午', before: '入住', after: '先睡一觉' }]);
+    expect(day1.lines).toEqual([
+      expect.objectContaining({ kind: 'value', label: '下午', before: '入住', after: '先睡一觉' }),
+    ]);
+    expect(day1.lines[0]?.targets?.after).toEqual({ kind: 'day', day_no: 1, part: 'slot', slot: 'afternoon' });
     expect(diff.days.find((day) => day.day_no === 2)!.changed).toBe(false);
     expect(diff.days.find((day) => day.day_no === 3)!.changed).toBe(false);
   });
@@ -384,8 +386,17 @@ describe('M3 · diffTrips（撤销 / 改动清单）', () => {
     const modeOnly = diffTrips(before, setSegmentMode(before, 's1', 'road'));
     expect(modeOnly.changed_day_nos).toEqual([1]);
     expect(modeOnly.days.find((day) => day.day_no === 1)!.lines).toEqual([
-      { kind: 'value', label: '交通 · 方式', before: '航班', after: '城际公路' },
+      expect.objectContaining({
+        kind: 'value',
+        label: '交通 · 机场 → 客栈 · 方式',
+        before: '航班',
+        after: '城际公路',
+      }),
     ]);
+    expect(modeOnly.days.find((day) => day.day_no === 1)!.lines[0]?.targets).toEqual({
+      before: { kind: 'segment', day_no: 1, segment_id: 's1' },
+      after: { kind: 'segment', day_no: 1, segment_id: 's1' },
+    });
 
     const same = diffTrips(before, buildTrip());
     expect(same.has_changes).toBe(false);
@@ -401,14 +412,15 @@ describe('M3 · diffTrips（撤销 / 改动清单）', () => {
     const added = diffTrips(before, extraDay);
     const addedDay = added.days.find((day) => day.day_no === 4)!;
     expect(addedDay.added).toBe(true);
-    expect(addedDay.lines[0]).toEqual({ kind: 'added', label: '新增一天', after: 'D4 加一天' });
+    expect(addedDay.lines[0]).toMatchObject({ kind: 'added', label: '新增一天', after: 'D4 加一天' });
+    expect(addedDay.lines[0]?.targets?.after).toEqual({ kind: 'day', day_no: 4, part: 'day' });
   });
 
   it('餐食 / 备注 / 标题各自单独成行', () => {
     const before = buildTrip();
     const meals = applyTextEdit(before, 'day:2:meal:dinner', '火锅');
     expect(diffTrips(before, meals).days.find((day) => day.day_no === 2)!.lines).toEqual([
-      { kind: 'value', label: '晚餐', before: '烤鱼', after: '火锅' },
+      expect.objectContaining({ kind: 'value', label: '晚餐', before: '烤鱼', after: '火锅' }),
     ]);
 
     const note = applyTextEdit(before, 'day:1:note', '');
@@ -416,7 +428,7 @@ describe('M3 · diffTrips（撤销 / 改动清单）', () => {
 
     const title = applyTextEdit(before, 'day:2:title', 'D2 环洱海');
     expect(diffTrips(before, title).days.find((day) => day.day_no === 2)!.lines).toEqual([
-      { kind: 'value', label: '标题', before: 'D2 环湖', after: 'D2 环洱海' },
+      expect.objectContaining({ kind: 'value', label: '标题', before: 'D2 环湖', after: 'D2 环洱海' }),
     ]);
   });
 });

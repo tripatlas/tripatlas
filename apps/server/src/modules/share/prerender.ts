@@ -81,7 +81,6 @@ export function shareDtoToTripData(dto: PublicPlanDTO): TripData {
     contract_version: it.contract_version,
     renderer_version: it.renderer_version,
     title: it.title,
-    subtitle: it.subtitle,
     meta: it.meta,
     overview: it.overview,
     stays: it.stays,

@@ -223,7 +223,6 @@ function emptyTrip(title: string): TripData {
     contract_version: CONTRACT_VERSION,
     renderer_version: RENDERER_VERSION,
     title,
-    subtitle: '',
     meta: {
       travelers: 1,
       origin: '',
@@ -337,7 +336,6 @@ export function extractNaturalSchedule(text: string): { trip: TripData; issues: 
 
   trip.meta.days = maxDay;
   trip.meta.nights = Math.max(0, maxDay - 1);
-  trip.subtitle = `共 ${maxDay} 天 · 由文字日程整理`;
 
   const issues: InboxIssue[] = [
     {

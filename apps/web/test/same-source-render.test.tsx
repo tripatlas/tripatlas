@@ -19,7 +19,6 @@ import { buildEmptyTrip } from '../src/lib/emptyTrip';
 /** 构造一份最小但非空的行程数据。 */
 function buildSampleTrip(): ReturnType<typeof buildEmptyTrip> {
   const trip = buildEmptyTrip('测试行程');
-  trip.subtitle = '杭州出发 · 2 天 1 晚';
   trip.meta = {
     travelers: 2,
     origin: '杭州',
@@ -56,7 +55,6 @@ function buildSampleTrip(): ReturnType<typeof buildEmptyTrip> {
       mode: 'air',
       from_key: 'csx',
       to_key: 'gz',
-      name: '杭州 → 黄山',
       duration: '2h40',
       cost_text: '¥900–1760/人',
     },

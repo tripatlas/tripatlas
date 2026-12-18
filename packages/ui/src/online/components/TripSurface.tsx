@@ -18,7 +18,7 @@
  * 不会互相覆盖内容，点筛选也不会串台。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import {
   annotateEditableAnchors,
@@ -248,16 +248,24 @@ export function TripSurface({
     [data, isStatic, layout, styleTokens],
   );
 
-  useEffect(() => {
+  /**
+   * 静态只读模式必须在浏览器布局前把共享渲染器 HTML 写入宿主：
+   * 若等到 passive effect 才填充，切换改前/改后时新面板会先以一帧空内容参与布局，
+   * 评审页滚动容器的高度瞬间塌陷，滚动位置被浏览器夹回顶部。
+   */
+  useLayoutEffect(() => {
+    if (!isStatic) return undefined;
     const host = targetRef.current;
     if (!host) return undefined;
+    host.innerHTML = artifacts.fragment;
+    return () => {
+      host.innerHTML = '';
+    };
+  }, [artifacts.fragment, targetRef, isStatic]);
 
-    if (isStatic) {
-      host.innerHTML = artifacts.fragment;
-      return () => {
-        host.innerHTML = '';
-      };
-    }
+  useEffect(() => {
+    const host = targetRef.current;
+    if (!host || isStatic) return undefined;
 
     // 0) 把启动参数（上次的筛选态 / 实际记账数据）挂在根元素上：
     // 动态插入的 `<script>` 由浏览器**排队**执行，宿主这次同步启动可能赶在脚本
@@ -332,6 +340,7 @@ export function TripSurface({
     };
     // actuals 不进依赖：它是「数据更新」而不是「重新挂载」的触发条件（见下方 effect）。
   }, [artifacts.fragment, targetRef, showMapArea, isStatic]);
+  // isStatic 固定时该 effect 直接返回；切换模式会重建产物并重新执行。
 
   /** 实际记账数据变化：只换列数据，不重挂行程（重挂会丢滚动位置与就地编辑焦点）。 */
   useEffect(() => {

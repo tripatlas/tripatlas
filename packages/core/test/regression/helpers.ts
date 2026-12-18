@@ -53,7 +53,6 @@ export function minimalTrip(): TripData {
     contract_version: '2.0',
     renderer_version: '1.5',
     title: '最小可用行程',
-    subtitle: '测试出发地 · 1 天 0 晚',
     meta: {
       travelers: 3,
       origin: '测试出发地',
@@ -95,7 +94,6 @@ export function minimalTrip(): TripData {
         mode: 'walk',
         from_key: 'p1',
         to_key: 'p1',
-        name: '步行段',
         how: '走路',
         duration: '10 分钟',
       },

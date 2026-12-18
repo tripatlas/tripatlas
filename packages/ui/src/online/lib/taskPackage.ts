@@ -126,13 +126,12 @@ function emptyCollections(): Pick<
 /** 保留的头部字段（标题 / 版本 / 基础信息，任何 scope 都要有，用于文件名与上下文）。 */
 function headerFields(trip: TripData): Pick<
   TripData,
-  'contract_version' | 'renderer_version' | 'title' | 'subtitle' | 'meta'
+  'contract_version' | 'renderer_version' | 'title' | 'meta'
 > {
   return {
     contract_version: trip.contract_version,
     renderer_version: trip.renderer_version,
     title: trip.title,
-    subtitle: trip.subtitle,
     meta: trip.meta,
   };
 }

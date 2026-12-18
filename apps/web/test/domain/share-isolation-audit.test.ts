@@ -98,7 +98,7 @@ function makeDto(
   const dto: PublicPlanDTO = {
     plan_public: {
       title: trip.title,
-      subtitle: trip.subtitle,
+      subtitle: '测试副标题',
       meta: {
         headcount: trip.meta.travelers,
         origin: trip.meta.origin,
@@ -115,9 +115,7 @@ function makeDto(
     itinerary: {
       contract_version: trip.contract_version,
       renderer_version: trip.renderer_version,
-      title: trip.title,
-      subtitle: trip.subtitle,
-      meta: trip.meta,
+      title: trip.title,      meta: trip.meta,
       overview: trip.overview,
       stays: trip.stays,
       reminders: trip.reminders,

@@ -19,7 +19,6 @@ function buildTrip(): Record<string, unknown> {
     contract_version: '2.0',
     renderer_version: '1.5',
     title: 'AI 取材行程',
-    subtitle: '昆明 · 3 天 2 晚',
     meta: {
       travelers: 2,
       origin: '昆明',
@@ -33,7 +32,7 @@ function buildTrip(): Record<string, unknown> {
     stays: [
       { city: '大理', nights: 2, area: '古城', price_range: '¥500–1200', reason: '走路可达' },
     ],
-    reminders: [{ category: '订票时机', title: '提前订票', content: '春节城际交通紧张' }],
+    reminders: [{ category: '订票时机', content: '春节城际交通紧张' }],
     days: [
       {
         day_no: 1,
@@ -104,7 +103,7 @@ describe('机器可读纯文本视图（纯函数）', () => {
     expect(text).toContain('## 预算估算（合计，单位：元）');
     expect(text).toContain('- 城际交通 12,400（节俭）— 18,600（舒适）');
     expect(text).toContain('## 特别提醒');
-    expect(text).toContain('- 提前订票（订票时机）：春节城际交通紧张');
+    expect(text).toContain('- 订票时机：春节城际交通紧张');
 
     // 结尾是单个换行
     expect(text.endsWith('\n')).toBe(true);

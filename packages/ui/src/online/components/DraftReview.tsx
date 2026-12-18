@@ -7,6 +7,7 @@
 import Button from '@mui/material/Button';
 import type { DraftView } from '../types/drafts.js';
 import { sanitizeImportCopy } from '../lib/importIssueCopy.js';
+import { DraftConflictNotice } from './DraftConflictNotice.js';
 
 /** 对比目标：基准版本 / 当前最新版本（冲突时看会覆盖什么）。 */
 export type DraftCompareTarget = 'base' | 'current';
@@ -129,30 +130,12 @@ export function DraftReview({
       ) : null}
 
       {conflict && !isFirstVersion && draft.conflict_diff ? (
-        <div className="ta-notice ta-notice--warn ta-review-conflict" data-testid="draft-review-conflict">
-          <div>
-            这份草稿基于 v{conflict.base_version_no}，当前已经更新到 v{conflict.current_version_no}。
-            采纳会整份替换当前版本，与当前版本不同的内容都会被覆盖。默认先看会覆盖什么。
-          </div>
-          <div className="ta-review-conflict__switch">
-            <button
-              type="button"
-              className={compareTarget === 'current' ? 'ta-chip ta-chip--on' : 'ta-chip'}
-              data-testid="compare-target-current"
-              onClick={() => onCompareTargetChange('current')}
-            >
-              和当前版本 v{conflict.current_version_no} 比（看会覆盖什么）
-            </button>
-            <button
-              type="button"
-              className={compareTarget === 'base' ? 'ta-chip ta-chip--on' : 'ta-chip'}
-              data-testid="compare-target-base"
-              onClick={() => onCompareTargetChange('base')}
-            >
-              和原基准 v{conflict.base_version_no} 比
-            </button>
-          </div>
-        </div>
+        <DraftConflictNotice
+          baseVersionNo={conflict.base_version_no}
+          currentVersionNo={conflict.current_version_no}
+          compareTarget={compareTarget}
+          onCompareTargetChange={onCompareTargetChange}
+        />
       ) : null}
 
       {expired ? (
@@ -162,11 +145,13 @@ export function DraftReview({
       ) : null}
 
       {error ? (
-        <div className="ta-notice ta-notice--danger" style={{ marginTop: 10 }} data-testid="draft-review-error">
-          {error}
-          <Button size="small" sx={{ ml: 1 }} onClick={onRetryAdopt} disabled={expired}>
-            重试采纳
-          </Button>
+        <div className="ta-notice ta-notice--danger ta-notice--stack" style={{ marginTop: 10 }} data-testid="draft-review-error">
+          <div className="ta-notice__body">{error}</div>
+          <div className="ta-notice__actions">
+            <Button size="small" variant="outlined" onClick={onRetryAdopt} disabled={expired}>
+              重试采纳
+            </Button>
+          </div>
         </div>
       ) : null}
       {notice ? (

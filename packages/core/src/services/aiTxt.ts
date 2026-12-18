@@ -309,11 +309,9 @@ function appendReminders(lines: string[], reminders: unknown[]): void {
   lines.push('## 特别提醒');
   for (const raw of reminders) {
     const reminder = toRecord(raw);
-    const title = readString(reminder['title']) || '提醒';
-    const category = readString(reminder['category']);
+    const category = readString(reminder['category']) || '提醒';
     const content = readString(reminder['content']);
-    const head = category ? `${title}（${category}）` : title;
-    lines.push(`- ${head}${content ? `：${content}` : ''}`);
+    lines.push(`- ${category}${content ? `：${content}` : ''}`);
   }
   lines.push('');
 }

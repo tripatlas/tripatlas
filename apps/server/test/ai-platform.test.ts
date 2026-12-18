@@ -686,12 +686,14 @@ describe('平台内 AI', () => {
     expect(Number(draft.body['base_version_no'])).toBe(1);
     expect(draft.body['source_channel']).toBe('platform_ai');
     expect(draft.body['diff']['changed_day_nos']).toEqual([2]);
-    expect(draft.body['diff']['days'][1]['lines']).toContainEqual({
-      kind: 'value',
-      label: '下午',
-      before: '游览',
-      after: '洱海骑行',
-    });
+    expect(draft.body['diff']['days'][1]['lines']).toContainEqual(
+      expect.objectContaining({
+        kind: 'value',
+        label: '下午',
+        before: '游览',
+        after: '洱海骑行',
+      }),
+    );
 
     const stale = await harness
       .request()

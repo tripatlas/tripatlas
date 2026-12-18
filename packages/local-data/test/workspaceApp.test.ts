@@ -97,7 +97,7 @@ describe('local workspace app', () => {
       source: 'manual',
       note: '初版',
       trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '成都四日', subtitle: '',
+        contract_version: '2.0', renderer_version: '1.3', title: '成都四日',
         meta: { travelers: 2, origin: '上海', destinations: ['成都'], date_from: '2026-05-01', date_to: '2026-05-04', days: 4, nights: 3 },
         overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
         days: [
@@ -193,7 +193,7 @@ describe('local workspace app', () => {
     });
     const version = await app.itinerary.saveVersion(plan.id, {
       trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '旧数据迁移', subtitle: '',
+        contract_version: '2.0', renderer_version: '1.3', title: '旧数据迁移',
         meta: { travelers: 1, origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', days: 2, nights: 1 },
         overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
         days: [{ day_no: 1, date: '2026-05-01', title: '出发', place_keys: [], slots: { morning: '出发', afternoon: '抵达', evening: '休息' } }],
@@ -226,7 +226,7 @@ describe('local workspace app', () => {
     });
     const trip = await app.itinerary.saveVersion(plan.id, {
       trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '备份测试', subtitle: '',
+        contract_version: '2.0', renderer_version: '1.3', title: '备份测试',
         meta: { travelers: 1, origin: '', destinations: [], date_from: '', date_to: '', days: 1, nights: 0 },
         overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
         days: [{ day_no: 1, title: '第一天', place_keys: [], slots: { morning: '上午', afternoon: '下午', evening: '晚上' } }],
@@ -258,7 +258,7 @@ describe('local workspace app', () => {
     const requests: AiHttpRequest[] = [];
     const tripPayload = {
       trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '杭州两日', subtitle: '',
+        contract_version: '2.0', renderer_version: '1.3', title: '杭州两日',
         meta: { travelers: 1, origin: '上海', destinations: ['杭州'], date_from: '2026-06-01', date_to: '2026-06-02', days: 2, nights: 1 },
         overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
         days: [

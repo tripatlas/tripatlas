@@ -54,7 +54,6 @@ export interface OnlinePublicPlanDTO {
     contract_version: string;
     renderer_version: string;
     title: string;
-    subtitle: string;
     meta: TripMeta;
     overview: TripOverview;
     stays: StayCard[];

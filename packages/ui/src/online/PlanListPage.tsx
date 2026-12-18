@@ -128,14 +128,15 @@ export function PlanListPage(): JSX.Element {
 
       {error && !data ? (
         <div
-          className="ta-notice ta-notice--danger"
+          className="ta-notice ta-notice--danger ta-notice--stack"
           data-testid="plan-list-error"
-          style={{ display: 'flex', alignItems: 'center', gap: 10 }}
         >
-          <span style={{ flex: 1 }}>加载失败：{error.message}</span>
-          <Button size="small" variant="outlined" onClick={() => reload()} data-testid="plan-list-retry">
-            重试
-          </Button>
+          <div className="ta-notice__body">加载失败：{error.message}</div>
+          <div className="ta-notice__actions">
+            <Button size="small" variant="outlined" onClick={() => reload()} data-testid="plan-list-retry">
+              重试
+            </Button>
+          </div>
         </div>
       ) : null}
 

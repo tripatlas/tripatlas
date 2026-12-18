@@ -56,7 +56,7 @@ function TripPreview({ detail }: { detail: ItineraryVersionDetail }) {
   return (
     <div className="ta-trip-preview">
       <p className="ta-muted">
-        {detail.data.subtitle || `${detail.data.meta?.origin || '—'} → ${(detail.data.meta?.destinations ?? []).join(' / ') || '—'}`}
+        {`${detail.data.meta?.origin || '—'} → ${(detail.data.meta?.destinations ?? []).join(' / ') || '—'}`}
       </p>
       {(detail.data.days ?? []).map((day) => (
         <div key={day.day_no} className="ta-day-card">

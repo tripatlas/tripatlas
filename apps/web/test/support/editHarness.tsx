@@ -26,7 +26,6 @@ export function buildEditTrip(): TripData {
  contract_version: CONTRACT_VERSION,
  renderer_version: RENDERER_VERSION,
  title: '就地编辑演示',
- subtitle: '杭州出发 · 2 天 1 晚',
  meta: {
  travelers: 2,
  origin: '杭州',
@@ -70,8 +69,8 @@ export function buildEditTrip(): TripData {
  m2_dinner: { id: 'm2_dinner', day_no: 2, slot: 'dinner', text: '烤鱼' },
  },
  segments: [
- { id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '航班 MU5732' },
- { id: 's2', day_no: 2, mode: 'road', from_key: 'p2', to_key: 'p3', name: '包车' },
+ { id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2' },
+ { id: 's2', day_no: 2, mode: 'road', from_key: 'p2', to_key: 'p3' },
  ],
  transit_details: {},
  budget_items: [],

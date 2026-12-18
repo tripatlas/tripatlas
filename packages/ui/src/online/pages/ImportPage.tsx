@@ -34,6 +34,12 @@ import { ImportPrecheckPanel } from '../components/ImportPrecheckPanel.js';
 import { Icon } from '../components/Icon.js';
 import { buildOriginState, resolveBackTarget } from '../lib/navigation.js';
 import {
+  clearImportSession,
+  peekImportSession,
+  saveImportSession,
+  type ImportSessionSnapshot,
+} from '../lib/importSession.js';
+import {
   allowsKeepAsIs,
   defaultDecisionFor,
   fieldsForIssue,
@@ -93,12 +99,30 @@ export function ImportPage(): JSX.Element {
   const canWrite = permissions.can('itinerary:write');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
+  /** 从确认页返回时恢复的导入表单快照（每个挂载周期只读一次）。 */
+  const initialSessionRef = useRef<{
+    planId: string | undefined;
+    value: ImportSessionSnapshot | null;
+  } | null>(null);
+  if (initialSessionRef.current === null) {
+    initialSessionRef.current = {
+      planId,
+      value: planId ? peekImportSession(planId) : null,
+    };
+  }
+  const initialSession =
+    initialSessionRef.current.planId === planId ? initialSessionRef.current.value : null;
+  const restoredDecisionsRef = useRef<Record<string, AutoFixActionId> | null>(
+    initialSession?.decisions ?? null,
+  );
 
-  const [text, setText] = useState('');
-  const [fileName, setFileName] = useState('');
+  const [text, setText] = useState(initialSession?.text ?? '');
+  const [fileName, setFileName] = useState(initialSession?.fileName ?? '');
   const [phase, setPhase] = useState<Phase>('idle');
   const [analysis, setAnalysis] = useState<ImportAnalysis | null>(null);
-  const [decisions, setDecisions] = useState<Record<string, AutoFixActionId>>({});
+  const [decisions, setDecisions] = useState<Record<string, AutoFixActionId>>(
+    initialSession?.decisions ?? {},
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -155,11 +179,17 @@ export function ImportPage(): JSX.Element {
     if (fileRef.current) fileRef.current.value = '';
   }, [clearRecognizeTimer]);
 
+  /** 挂载后即消费快照：恢复完成，后续手动打开导入页不再回填旧内容。 */
+  useEffect(() => {
+    if (planId) clearImportSession(planId);
+  }, [planId]);
+
   /** 清空按钮：同时清理临时孤儿草稿。 */
   const handleClear = useCallback((): void => {
     discardAttemptDraft();
     resetAll();
-  }, [discardAttemptDraft, resetAll]);
+    clearImportSession(planId);
+  }, [discardAttemptDraft, planId, resetAll]);
 
   /** 读取计划资料与版本列表（决定生效方式）。 */
   useEffect(() => {
@@ -214,8 +244,10 @@ export function ImportPage(): JSX.Element {
       try {
         const next = analyzeImport(raw);
         if (seq !== requestSeqRef.current) return;
+        const restored = restoredDecisionsRef.current ?? {};
+        restoredDecisionsRef.current = null;
         setAnalysis(next);
-        setDecisions(defaultDecisions(next.issues));
+        setDecisions({ ...defaultDecisions(next.issues), ...restored });
         setError(null);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
@@ -464,6 +496,8 @@ export function ImportPage(): JSX.Element {
         const draftId = attempt.draftId;
         // 草稿交给确认页处理，不能在 resetAll 时被当成孤儿清理。
         attemptRef.current = null;
+        // 快照表单，确认页返回时恢复到离开前的粘贴内容与逐条选择。
+        saveImportSession(planId, { text, fileName, decisions });
         resetAll();
         navigate(`/plans/${planId}/drafts/${draftId}`, { state: buildOriginState(location) });
         return;
@@ -471,6 +505,7 @@ export function ImportPage(): JSX.Element {
 
       await services.drafts.adoptDraft(attempt.draftId);
       attemptRef.current = null;
+      clearImportSession(planId);
       resetAll();
       navigate(`/plans/${planId}/itinerary`);
     } catch (cause) {
@@ -636,7 +671,12 @@ export function ImportPage(): JSX.Element {
         >
           返回
         </Button>
-        <h1 className="ta-import-title">导入行程</h1>
+        <div>
+          <h1 className="ta-import-title">导入行程</h1>
+          <p className="ta-muted ta-small ta-review-subtitle">
+            粘贴 AI 的回复或选择文件，先识别、看改动，确认后才会替换正式行程。
+          </p>
+        </div>
       </header>
 
       {/* 整页可拖拽：不要求精确拖到小方框 */}

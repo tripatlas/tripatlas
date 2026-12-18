@@ -88,10 +88,7 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
       }),
     );
   }
-  const requiredStrings: Array<[keyof TripData, string]> = [
-    ['title', '行程标题'],
-    ['subtitle', '副标题'],
-  ];
+  const requiredStrings: Array<[keyof TripData, string]> = [['title', '行程标题']];
   for (const [field, label] of requiredStrings) {
     const value = data[field];
     if (typeof value !== 'string' || value.trim() === '') {
@@ -222,7 +219,7 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
           code: ISSUE_CODES.ENUM_INVALID_SEGMENT_MODE,
           severity: 'blocking',
           category: 'enum',
-          message: `第 ${segment.day_no} 天交通段「${segment.name}」的方式「${segment.mode}」非法`,
+          message: `第 ${segment.day_no} 天交通段（${segment.from_key} → ${segment.to_key}）的方式「${segment.mode}」非法`,
           location: locate(`/trip/segments/${segment.id}/mode`, `第 ${segment.day_no} 天 · 交通方式`, {
             day_no: segment.day_no,
             entity: 'segment',
@@ -383,7 +380,7 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
           code: ISSUE_CODES.XREF_UNKNOWN_SEGMENT_ENDPOINT,
           severity: 'blocking',
           category: 'xref',
-          message: `第 ${segment.day_no} 天交通段「${segment.name}」的起终点不在地点字典中`,
+          message: `第 ${segment.day_no} 天交通段（${segment.from_key} → ${segment.to_key}）的起终点不在地点字典中`,
           location: locate(`/trip/segments/${segment.id}`, `第 ${segment.day_no} 天 · 交通段`, {
             day_no: segment.day_no,
             entity: 'segment',
@@ -599,8 +596,8 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
         severity: isLongHaul ? 'blocking' : 'warn',
         category: 'content',
         message: isLongHaul
-          ? `第 ${segment.day_no} 天的${segment.mode === 'air' ? '航班' : '城际公路'}段「${segment.name}」缺少班次 / 购票渠道`
-          : `第 ${segment.day_no} 天的交通段「${segment.name}」缺少公交 / 班线明细`,
+          ? `第 ${segment.day_no} 天的${segment.mode === 'air' ? '航班' : '城际公路'}段（${segment.from_key} → ${segment.to_key}）缺少班次 / 购票渠道`
+          : `第 ${segment.day_no} 天的交通段（${segment.from_key} → ${segment.to_key}）缺少公交 / 班线明细`,
         location: locate(`/trip/segments/${segment.id}/transit`, `第 ${segment.day_no} 天 · 交通段`, {
           day_no: segment.day_no,
           entity: 'segment',

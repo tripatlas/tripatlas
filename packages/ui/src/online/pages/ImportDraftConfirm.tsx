@@ -11,12 +11,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { IMPORT_DRAFT_NOT_ADOPTABLE_CODE } from '@tripatlas/core';
-import type { TripDiff } from '@tripatlas/core/edit';
+import type { DiffTargets, TripDiff } from '@tripatlas/core/edit';
 import { DraftChangeList } from '../components/DraftChangeList.js';
+import { DraftConflictNotice } from '../components/DraftConflictNotice.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { Icon } from '../components/Icon.js';
 import type { DraftCompareTarget } from '../components/DraftReview.js';
 import { sanitizeImportCopy } from '../lib/importIssueCopy.js';
+import { clearImportSession } from '../lib/importSession.js';
 import { resolveBackTarget, scrollElementToTop } from '../lib/navigation.js';
 import { useOnlineServices } from '../services.js';
 import type { DraftView } from '../types/drafts.js';
@@ -66,6 +68,8 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   const [itineraryVisited, setItineraryVisited] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [focusTick, setFocusTick] = useState(0);
+  const [jumpTargets, setJumpTargets] = useState<DiffTargets | null>(null);
+  const [jumpKey, setJumpKey] = useState(0);
 
   /** 改前内容：按需加载并按对比目标缓存。 */
   const [beforeRequested, setBeforeRequested] = useState(false);
@@ -104,6 +108,8 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
     setItineraryVisited(false);
     setActiveDay(null);
     setFocusTick(0);
+    setJumpTargets(null);
+    setJumpKey(0);
     setActionError(null);
     setBeforeRequested(false);
     setBeforeVersion(null);
@@ -192,6 +198,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
 
   const handleCompareTargetChange = useCallback(
     (target: DraftCompareTarget): void => {
+      setJumpTargets(null);
       setCompareTarget(target);
       const cached = beforeCacheRef.current;
       if (beforeRequested) {
@@ -216,11 +223,22 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   const handleJumpDay = useCallback((dayNo: number): void => {
     setItineraryVisited(true);
     setActiveTab('itinerary');
+    setJumpTargets(null);
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
   }, []);
 
+  const handleJumpTargets = useCallback((targets: DiffTargets): void => {
+    setItineraryVisited(true);
+    setActiveTab('itinerary');
+    setJumpTargets(targets);
+    setJumpKey((key) => key + 1);
+    const target = targets.after ?? targets.before;
+    if (target && (target.kind === 'day' || target.kind === 'segment')) setActiveDay(target.day_no);
+  }, []);
+
   const handleSelectDay = useCallback((dayNo: number | null): void => {
+    setJumpTargets(null);
     setActiveDay(dayNo);
     setFocusTick((tick) => tick + 1);
   }, []);
@@ -231,6 +249,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
     setActionError(null);
     try {
       await services.drafts.adoptDraft(draft.id);
+      clearImportSession(planId);
       navigate(`/plans/${planId}/itinerary`);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -248,6 +267,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
     setActionError(null);
     try {
       await services.drafts.discardDraft(draft.id);
+      clearImportSession(planId);
       setDiscardOpen(false);
       const target = resolveBackTarget(location, `/plans/${planId}/drafts`);
       navigate(target.to, { state: target.state });
@@ -287,6 +307,9 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
       activeDay={activeDay}
       focusKey={focusTick}
       onActiveDayChange={handleSelectDay}
+      jumpTargets={jumpTargets}
+      jumpKey={jumpKey}
+      resetKey={draft.id}
     />
   );
 
@@ -384,30 +407,12 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
       </section>
 
       {draft.conflict && !isFirstVersion && draft.conflict_diff ? (
-        <div className="ta-notice ta-notice--warn ta-review-conflict" data-testid="draft-review-conflict">
-          <div>
-            这份草稿基于 v{draft.conflict.base_version_no}，当前已经更新到 v{draft.conflict.current_version_no}。
-            采纳会整份替换当前版本，与当前版本不同的内容都会被覆盖。默认先看会覆盖什么。
-          </div>
-          <div className="ta-review-conflict__switch">
-            <button
-              type="button"
-              className={compareTarget === 'current' ? 'ta-chip ta-chip--on' : 'ta-chip'}
-              data-testid="compare-target-current"
-              onClick={() => handleCompareTargetChange('current')}
-            >
-              和当前版本 v{draft.conflict.current_version_no} 比（看会覆盖什么）
-            </button>
-            <button
-              type="button"
-              className={compareTarget === 'base' ? 'ta-chip ta-chip--on' : 'ta-chip'}
-              data-testid="compare-target-base"
-              onClick={() => handleCompareTargetChange('base')}
-            >
-              和原基准 v{draft.conflict.base_version_no} 比
-            </button>
-          </div>
-        </div>
+        <DraftConflictNotice
+          baseVersionNo={draft.conflict.base_version_no}
+          currentVersionNo={draft.conflict.current_version_no}
+          compareTarget={compareTarget}
+          onCompareTargetChange={handleCompareTargetChange}
+        />
       ) : null}
 
       {!isFirstVersion ? (
@@ -448,20 +453,26 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
           <>
             <div style={{ display: activeTab === 'changes' ? undefined : 'none' }}>
               {activeDiff ? (
-                <DraftChangeList diff={activeDiff} activeDay={activeDay} onSelectDay={handleJumpDay} />
+                <DraftChangeList
+                  diff={activeDiff}
+                  activeDay={activeDay}
+                  onSelectDay={handleJumpDay}
+                  onJump={handleJumpTargets}
+                />
               ) : (
                 <section className="ta-card ta-review-changes" data-testid="draft-change-list">
                   <p className="ta-muted ta-small" style={{ margin: '0 0 8px' }}>
                     基准版本已删除，暂时无法对比改动，只能查看改后内容。
                   </p>
-                  <button
+                  <Button
                     type="button"
-                    className="ta-chip"
+                    size="small"
+                    variant="outlined"
                     onClick={() => switchTab('itinerary')}
                     data-testid="draft-open-itinerary"
                   >
                     查看完整行程
-                  </button>
+                  </Button>
                 </section>
               )}
             </div>

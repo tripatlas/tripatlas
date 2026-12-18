@@ -6,8 +6,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { buildMcpPrompt } from '../src/lib/aiAccess';
+import { resolveBackTarget } from '../../../packages/ui/src/online/lib/navigation';
 
 const mocks = vi.hoisted(() => ({
   access: {
@@ -256,6 +257,46 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(screen.getByTestId('prompt-text').textContent).toContain('备选计划');
     fireEvent.click(importButton);
     expect(await screen.findByText('导入页占位')).toBeTruthy();
+  });
+
+  it('从外部 AI 的导入入口进入再返回：保留模式、渠道、计划与附加要求', async () => {
+    function ImportProbe(): JSX.Element {
+      const location = useLocation();
+      const navigate = useNavigate();
+      return (
+        <button
+          type="button"
+          data-testid="import-probe-back"
+          onClick={() => {
+            const target = resolveBackTarget(location, '/plans');
+            navigate(target.to, { state: target.state });
+          }}
+        >
+          返回来源页
+        </button>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={['/templates']}>
+        <Routes>
+          <Route path="/templates" element={<TemplatePage />} />
+          <Route path="/plans/:planId/import" element={<ImportProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByTestId('generate-mode-template'));
+    await waitFor(() => expect(screen.getByTestId('template-channel-package')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('template-channel-package'));
+    fireEvent.change(screen.getByTestId('template-extra'), { target: { value: '亲子节奏' } });
+    await waitFor(() => expect(screen.getByTestId('template-import-button')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('template-import-button'));
+    expect(await screen.findByTestId('import-probe-back')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('import-probe-back'));
+    await waitFor(() => expect(screen.getByTestId('generate-mode-template').getAttribute('aria-selected')).toBe('true'));
+    expect(screen.getByTestId('template-channel-package').getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByTestId('template-extra') as HTMLInputElement).value).toBe('亲子节奏');
+    expect(screen.getByTestId('template-import-button').getAttribute('href')).toBe('/plans/plan_new/import');
   });
 
   it('无写入权限时导回区只给说明不给按钮', async () => {

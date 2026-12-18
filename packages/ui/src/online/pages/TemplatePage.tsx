@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
@@ -22,6 +22,7 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from '../services.js';
+import { buildOriginState } from '../lib/navigation.js';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import {
   buildPrompt,
@@ -50,7 +51,8 @@ function planDaysOf(from?: string, to?: string): number | undefined {
 /** 生成行程页：平台内 AI 生成 + 交给外部 AI。 */
 export function TemplatePage(): JSX.Element {
   const services = useOnlineServices();
-  const [searchParams] = useSearchParams();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [mode, setMode] = useState<GenerateMode>(
     searchParams.get('mode') === 'template' ? 'template' : 'platform',
   );
@@ -62,10 +64,15 @@ export function TemplatePage(): JSX.Element {
     reload: reloadPlans,
   } = useAsyncData<OnlinePlanSummary[]>(() => services.plans.listPlans(), [services]);
   const [planId, setPlanId] = useState(initialPlanId);
-  const [extra, setExtra] = useState('');
+  const [extra, setExtra] = useState(() => searchParams.get('extra') ?? '');
   const [copied, setCopied] = useState<string | null>(null);
-  const [externalChannel, setExternalChannel] = useState<ExternalChannel>('template');
-  const [externalChannelPicked, setExternalChannelPicked] = useState(false);
+  const initialChannelParam = searchParams.get('channel');
+  const [externalChannel, setExternalChannel] = useState<ExternalChannel>(
+    initialChannelParam === 'mcp' || initialChannelParam === 'template' ? initialChannelParam : 'template',
+  );
+  const [externalChannelPicked, setExternalChannelPicked] = useState(
+    initialChannelParam === 'mcp' || initialChannelParam === 'template',
+  );
   const mcp = useMcpAccess();
   const mcpAccess = mcp.access;
   const mcpEnabled = Boolean(mcpAccess?.enabled);
@@ -81,6 +88,32 @@ export function TemplatePage(): JSX.Element {
     [plans, planId],
   );
   const selectedPlanId = summary?.id ?? '';
+
+  /**
+   * 把当前模式、计划、外部 AI 渠道与附加要求同步到 URL：
+   * 从导入页返回时（origin 只保存 URL）能原样恢复到离开前的页面状态。
+   */
+  useEffect(() => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (selectedPlanId) next.set('plan', selectedPlanId);
+        else next.delete('plan');
+        if (mode === 'template') {
+          next.set('mode', 'template');
+          next.set('channel', externalChannel);
+          if (extra) next.set('extra', extra);
+          else next.delete('extra');
+        } else {
+          next.delete('mode');
+          next.delete('channel');
+          next.delete('extra');
+        }
+        return next.toString() === prev.toString() ? prev : next;
+      },
+      { replace: true },
+    );
+  }, [mode, selectedPlanId, externalChannel, extra, setSearchParams]);
   const permissions = usePermissions(selectedPlanId || null);
   const canImport = permissions.can('itinerary:write');
 
@@ -180,11 +213,13 @@ export function TemplatePage(): JSX.Element {
 
       {mode === 'platform' ? (
         plansError ? (
-          <div className="ta-notice ta-notice--danger" data-testid="generate-plans-error">
-            读取计划失败：{plansError.message}
-            <Button size="small" sx={{ ml: 1 }} onClick={() => reloadPlans()}>
-              重试
-            </Button>
+          <div className="ta-notice ta-notice--danger ta-notice--stack" data-testid="generate-plans-error">
+            <div className="ta-notice__body">读取计划失败：{plansError.message}</div>
+            <div className="ta-notice__actions">
+              <Button size="small" variant="outlined" onClick={() => reloadPlans()}>
+                重试读取
+              </Button>
+            </div>
           </div>
         ) : plansLoading && !plans ? (
           <div className="ta-skeleton" style={{ height: 160 }} />
@@ -382,6 +417,7 @@ export function TemplatePage(): JSX.Element {
                         variant="contained"
                         component={Link}
                         to={`/plans/${selectedPlanId}/import`}
+                        state={buildOriginState(location)}
                         data-testid="template-import-button"
                       >
                         导入已生成的行程

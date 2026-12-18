@@ -32,7 +32,6 @@ function tripPayload(options: { dayTitle: string; title?: string }): Record<stri
     contract_version: '2.0',
     renderer_version: '1.5',
     title: options.title ?? '滇西七日',
-    subtitle: '昆明 → 腾冲',
     meta: {
       travelers: 2,
       origin: '昆明',

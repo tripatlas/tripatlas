@@ -62,11 +62,10 @@ export interface PublicPlanDTO {
     contract_version: string;
     renderer_version: string;
     title: string;
-    subtitle: string;
     meta: TripMeta;
     overview: TripOverview;
     stays: PublicStay[];
-    reminders: { category: string; title: string; content: string }[];
+    reminders: { category: string; content: string }[];
     days: ItineraryDay[];
     places: Place[];
     place_infos: Record<string, PlaceInfo>;
@@ -206,7 +205,7 @@ function pickStays(value: unknown): PublicStay[] {
 function pickReminders(value: unknown): PublicPlanDTO['itinerary']['reminders'] {
   return arr(value).map((raw) => {
     const reminder = obj(raw);
-    return { category: str(reminder['category']), title: str(reminder['title']), content: str(reminder['content']) };
+    return { category: str(reminder['category']), content: str(reminder['content']) };
   });
 }
 
@@ -308,7 +307,6 @@ function pickSegments(value: unknown): Segment[] {
       mode: str(segment['mode'], 'road') as Segment['mode'],
       from_key: str(segment['from_key']),
       to_key: str(segment['to_key']),
-      name: str(segment['name']),
     };
     if (typeof segment['how'] === 'string') picked.how = segment['how'];
     if (typeof segment['duration'] === 'string') picked.duration = segment['duration'];
@@ -390,7 +388,6 @@ export function buildPublicPlanDTO(input: BuildPublicPlanDTOInput): PublicPlanDT
     contract_version: str(data['contract_version'], input.itinerary?.contractVersion ?? CONTRACT_VERSION),
     renderer_version: str(data['renderer_version'], input.itinerary?.rendererVersion ?? RENDERER_VERSION),
     title: str(data['title'], input.plan.name),
-    subtitle: str(data['subtitle'], input.plan.subtitle ?? ''),
     meta: pickMeta(data['meta']),
     overview: pickOverview(data['overview']),
     stays: pickStays(data['stays']),
@@ -407,7 +404,7 @@ export function buildPublicPlanDTO(input: BuildPublicPlanDTOInput): PublicPlanDT
 
   const planPublic: PublicPlanDTO['plan_public'] = {
     title: str(data['title'], input.plan.name),
-    subtitle: str(data['subtitle'], input.plan.subtitle ?? ''),
+    subtitle: input.plan.subtitle ?? '',
     meta: {
       headcount: input.plan.headcount ?? itinerary.meta.travelers ?? 0,
       origin: input.plan.origin ?? itinerary.meta.origin,

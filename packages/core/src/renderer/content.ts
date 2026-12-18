@@ -169,7 +169,7 @@ export function renderRouteBar(ctx: RenderContext, data: TripData): string {
 export function renderDecisions(ctx: RenderContext, data: TripData): string {
   const decisions = data.overview.decisions;
   if (decisions.length === 0) return '';
-  return `<ul class="decisions">${decisions
+  return `<ul class="decisions" data-overview-part="decisions">${decisions
     .map((text) => `<li>${escapeHtml(text)}</li>`)
     .join('')}</ul>`;
 }
@@ -180,7 +180,7 @@ export function renderDecisions(ctx: RenderContext, data: TripData): string {
 export function renderStayList(ctx: RenderContext, data: TripData): string {
   if (data.stays.length === 0) return '<p class="tiny">暂无住宿安排</p>';
   return data.stays
-    .map((stay) => {
+    .map((stay, index) => {
       const rows: string[] = [];
       if (stay.area) rows.push(`<div class="stayrow"><b>推荐片区</b><div>${escapeHtml(stay.area)}</div></div>`);
       if (stay.price_range) {
@@ -194,7 +194,7 @@ export function renderStayList(ctx: RenderContext, data: TripData): string {
           `<div class="stayrow"><b>参考住宿</b><div>${escapeHtml(stay.hotels.join('、'))}</div></div>`,
         );
       }
-      return `<div class="staycard"><div class="stayhd">${escapeHtml(stay.city)} ${stay.nights} 晚</div>${rows.join('')}</div>`;
+      return `<div class="staycard" data-stay-index="${index}"><div class="stayhd">${escapeHtml(stay.city)} ${stay.nights} 晚</div>${rows.join('')}</div>`;
     })
     .join('');
 }
@@ -206,8 +206,8 @@ export function renderReminderList(ctx: RenderContext, data: TripData): string {
   if (data.reminders.length === 0) return '<p class="tiny">暂无特别提醒</p>';
   return `<ul class="tips">${data.reminders
     .map(
-      (reminder) =>
-        `<li><b>${escapeHtml(reminder.category)}：</b>${escapeHtml(reminder.content)}</li>`,
+      (reminder, index) =>
+        `<li data-reminder-index="${index}"><b>${escapeHtml(reminder.category)}：</b>${escapeHtml(reminder.content)}</li>`,
     )
     .join('')}</ul>`;
 }
@@ -291,7 +291,7 @@ export function segmentHtml(ctx: RenderContext, data: TripData, segment: Segment
     meta +
     (more === ''
       ? ''
-      : `<details class="more2"><summary>怎么坐 / 提醒</summary><div class="more-body">${more}</div></details>`) +
+      : `<details class="more2" data-segment-details><summary>怎么坐 / 提醒</summary><div class="more-body">${more}</div></details>`) +
     `</div>`
   );
 }
@@ -329,16 +329,20 @@ export function renderLiveNode(
     }
     const meta = metaParts.length > 0 ? `<div class="meta2">${metaParts.join('')}</div>` : '';
     const notes = placeNotes(data, placeKey);
+    const info = data.place_infos[placeKey];
+    const guide = info?.guide_url
+      ? `<li><a class="livedetail-link" href="${escapeHtml(info.guide_url)}" target="_blank" rel="noopener noreferrer">详细攻略 ↗</a></li>`
+      : '';
     // 景点标题行已展示评分 / 取舍 / 建议时长 / 门票，展开区只放不重复的长文本说明。
     const more =
-      notes.length === 0
+      notes.length === 0 && guide === ''
         ? ''
-        : `<details class="more2"><summary>看点与贴士</summary><ul class="livedetail">${notes
+        : `<details class="more2" data-place-details><summary>看点与贴士</summary><ul class="livedetail">${notes
             .map((line) => `<li>${escapeHtml(line)}</li>`)
-            .join('')}</ul></details>`;
+            .join('')}${guide}</ul></details>`;
     return (
       `<li class="livenode sub" data-live-node="${escapeHtml(node.key)}" data-kind="spot">` +
-      `<div class="noderow"><div class="nodebody">${spotHtml(data, placeKey)}${meta}${more}</div></div>` +
+      `<div class="noderow"><div class="nodebody" data-place-key="${escapeHtml(placeKey)}">${spotHtml(data, placeKey)}${meta}${more}</div></div>` +
       `</li>`
     );
   }
@@ -424,12 +428,16 @@ export function renderDayCards(ctx: RenderContext, data: TripData, filter?: DayF
         );
       })
       .join('');
-    const note = day.note ? `<div class="daynote">${escapeHtml(day.note)}</div>` : '';
+    const dateText = /^\d{4}-\d{2}-\d{2}$/.test(day.date ?? '')
+      ? `${Number(day.date!.slice(5, 7))}月${Number(day.date!.slice(8, 10))}日`
+      : (day.date ?? '');
+    const dateHtml = dateText ? `<span class="daydate" data-day-date>${escapeHtml(dateText)}</span>` : '';
+    const note = day.note ? `<div class="daynote" data-day-note>${escapeHtml(day.note)}</div>` : '';
     cards.push(
       `<article class="daycard" data-d="${day.day_no}">` +
-        `<header class="dayhd"><span class="dbadge">D${day.day_no}</span><h2>${escapeHtml(
+        `<header class="dayhd" data-day-head><span class="dbadge">D${day.day_no}</span><div class="dayhd-main">${dateHtml}<h2>${escapeHtml(
           day.title,
-        )}</h2></header>` +
+        )}</h2></div></header>` +
         `<ol class="slots">${groupHtml}</ol>` +
         note +
         `<footer class="dayfoot"><span class="daysum" data-live-day-sum></span></footer>` +
@@ -465,10 +473,9 @@ export function buildPlaceCard(data: TripData, key: string): PlaceCard {
   if (rating?.score) ratingParts.push(`口碑 ★${rating.score}`);
   if (rating?.verdict) ratingParts.push(rating.verdict);
   if (rating?.duration) ratingParts.push(`建议 ${rating.duration}`);
+  if (rating?.ticket) ratingParts.push(`门票 ${rating.ticket}`);
   if (ratingParts.length > 0) lines.push(ratingParts.join(' · '));
-  if (info?.desc) lines.push(info.desc);
-  if (info?.food) lines.push(`吃什么：${info.food}`);
-  if (info?.ticket_note) lines.push(`票务：${info.ticket_note}`);
+  for (const note of placeNotes(data, key)) lines.push(note);
   return {
     title: place.name,
     lines,

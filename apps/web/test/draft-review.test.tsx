@@ -18,7 +18,7 @@ import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import { getVersionDetail, listVersions } from '../src/services/http/onlineApi';
 import { copyText } from '../src/lib/clipboard';
 import type { ItineraryVersionDetail } from '../src/data/types';
-import type { TripDiff } from '@tripatlas/core/edit';
+import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
@@ -50,7 +50,6 @@ function buildTrip(days = 4, title = '云岭行程'): TripData {
     contract_version: '2.0',
     renderer_version: '1.5',
     title,
-    subtitle: '杭州出发 · 4 天',
     meta: {
       travelers: 2,
       origin: '杭州',
@@ -131,6 +130,149 @@ function sampleDiff(): TripDiff {
     ],
   };
 }
+
+function buildJumpTrip(): TripData {
+  const trip = buildTrip(3, '跳转测试行程');
+  trip.days[0]!.place_keys = ['p1'];
+  trip.days[0]!.slots.morning = '出发';
+  trip.days[1]!.place_keys = [];
+  trip.places = [{ key: 'p1', name: '古村', type: 'spot', address: '古村路 1 号', open_note: '全天开放' }];
+  trip.place_infos = { p1: { desc: '老村子', food: '米线', guide_url: 'https://example.invalid/guide', ticket_note: '免票' } };
+  trip.ratings = { p1: { place_key: 'p1', score: '4.5', platform: '大众点评', duration: '2 小时', verdict: '必去', evidence: '口碑好' } };
+  trip.segments = [{ id: 's1', day_no: 1, mode: 'road', from_key: 'p1', to_key: 'p1', how: '坐班车', duration: '1h', alert: '早班' }];
+  trip.transit_details = { '1|p1>p1': { ref: '1|p1>p1', line: '1 路', first_last: '06:00–22:00', ticket_channel: '现场' } };
+  trip.stays = [{ city: '云岭', nights: 2, area: '古村' }];
+  trip.reminders = [{ category: '订票时机', content: '提前订票' }];
+  trip.overview = {
+    kpis: [{ label: '预算', value: '¥1000' }],
+    route: [{ name: '杭州', kind: 'origin' }, { name: '云岭', kind: 'city' }],
+    decisions: ['住古村'],
+  };
+  trip.budget_items = [{ id: 'b1', day_no: 1, category: '住宿', item: '客栈', low: 200, high: 400, note: '含早' }];
+  return trip;
+}
+
+describe('改动清单跳转到完整行程的具体位置', () => {
+  it('预算 / 地点详情可定位并自动展开折叠区；仅改前存在的提醒会自动切到改前并加载', async () => {
+    const before = buildJumpTrip();
+    const after = structuredClone(before);
+    after.place_infos['p1']!.food = '饵丝';
+    after.budget_items[0]!.high = 500;
+    after.reminders = [];
+    const beforeVersion = makeVersion(5, before);
+    vi.mocked(getVersionDetail).mockResolvedValue(beforeVersion);
+    const diff = diffTrips(before, after);
+    vi.mocked(draftsApi.get).mockResolvedValue(
+      makeDraft({
+        base_version_no: 5,
+        source_channel: 'inbox_json',
+        payload: after,
+        diff,
+        conflict: null,
+        conflict_diff: null,
+      }),
+    );
+
+    const { container } = renderPage();
+    fireEvent.click(await screen.findByTestId('change-jump-section-budget-0'));
+    await waitFor(() => {
+      const target = container.querySelector('.costitem[data-budget-id="b1"]');
+      expect(target?.classList.contains('ta-draft-changed')).toBe(true);
+    });
+    expect(screen.getByTestId('draft-tab-itinerary').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('preview-pane').getAttribute('data-view')).toBe('after');
+
+    fireEvent.click(screen.getByTestId('draft-tab-changes'));
+    fireEvent.click(screen.getByTestId('change-jump-section-place_infos-0'));
+    await waitFor(() => {
+      const node = container.querySelector('.nodebody[data-place-key="p1"]');
+      expect(node?.classList.contains('ta-draft-changed')).toBe(true);
+      expect(node?.textContent).toContain('饵丝');
+      expect(node?.querySelector('details[data-place-details]')?.hasAttribute('open')).toBe(true);
+    });
+    expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
+
+    // 提醒只在改前存在：定位时自动切到改前并按需加载基准版本
+    fireEvent.click(screen.getByTestId('draft-tab-changes'));
+    fireEvent.click(screen.getByTestId('change-jump-section-reminders-0'));
+    await waitFor(() => {
+      const target = container.querySelector('[data-testid="preview-before"] .tips li[data-reminder-index="0"]');
+      expect(target?.classList.contains('ta-draft-changed')).toBe(true);
+    });
+    expect(screen.getByTestId('preview-pane').getAttribute('data-view')).toBe('before');
+    expect(screen.getByTestId('preview-view-status').textContent).toContain('改前');
+    expect(vi.mocked(listVersions)).toHaveBeenCalledTimes(1);
+  });
+
+  it('定位后切换改前 / 改后保持阅读位置：同一目标对齐原视口位置，不回到顶部也不重复滚动', async () => {
+    const before = buildJumpTrip();
+    const after = structuredClone(before);
+    after.budget_items[0]!.high = 500;
+    const beforeWithChange = structuredClone(before);
+    beforeWithChange.budget_items[0]!.high = 350;
+    vi.mocked(getVersionDetail).mockResolvedValue(makeVersion(5, beforeWithChange));
+    vi.mocked(draftsApi.get).mockResolvedValue(
+      makeDraft({
+        base_version_no: 5,
+        source_channel: 'inbox_json',
+        payload: after,
+        diff: diffTrips(beforeWithChange, after),
+        conflict: null,
+        conflict_diff: null,
+      }),
+    );
+    const scrollSpy = vi.fn();
+    Object.assign(Element.prototype, { scrollIntoView: scrollSpy });
+    const { container } = renderPage();
+    fireEvent.click(await screen.findByTestId('change-jump-section-budget-0'));
+    await waitFor(() => {
+      const target = container.querySelector('[data-testid="preview-after"] .costitem[data-budget-id="b1"]');
+      expect(target?.classList.contains('ta-draft-changed')).toBe(true);
+    });
+
+    const page = screen.getByTestId('import-draft-confirm');
+    page.style.overflowY = 'auto';
+    const makeRect = (top: number): DOMRect =>
+      ({
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        right: 400,
+        bottom: 800,
+        width: 400,
+        height: 800 - top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === page) return makeRect(0);
+      if (this.matches('.costitem[data-budget-id="b1"]')) {
+        return this.closest('[data-testid="preview-before"]') ? makeRect(45) : makeRect(60);
+      }
+      return makeRect(0);
+    });
+    page.scrollTop = 500;
+    scrollSpy.mockClear();
+
+    // 改后（目标在视口 60px）→ 改前（同一目标在 45px）：滚动偏移同步修正 15px，保持在目标位置
+    fireEvent.click(screen.getByTestId('preview-view-before'));
+    await waitFor(() => {
+      const target = container.querySelector('[data-testid="preview-before"] .costitem[data-budget-id="b1"]');
+      expect(target?.classList.contains('ta-draft-changed')).toBe(true);
+    });
+    expect(page.scrollTop).toBe(485);
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    // 改前 → 改后：同样按目标对齐回原来的 500px，而不是落回顶部
+    fireEvent.click(screen.getByTestId('preview-view-after'));
+    await waitFor(() => {
+      const target = container.querySelector('[data-testid="preview-after"] .costitem[data-budget-id="b1"]');
+      expect(target?.classList.contains('ta-draft-changed')).toBe(true);
+    });
+    expect(page.scrollTop).toBe(500);
+    expect(scrollSpy).not.toHaveBeenCalled();
+  });
+});
 
 /** 当前 v7 → 草稿：会覆盖当前版本的第 4 天调整。 */
 function conflictDiff(): TripDiff {
@@ -406,6 +548,16 @@ describe('版本冲突', () => {
 
     const { container } = renderPage();
     expect(await screen.findByTestId('draft-review-conflict')).toBeTruthy();
+    expect(screen.getByTestId('draft-review-conflict').textContent).toContain('当前正式版本已是 v7');
+    const currentOption = screen.getByTestId('compare-target-current');
+    const baseOption = screen.getByTestId('compare-target-base');
+    expect(currentOption.getAttribute('role')).toBe('tab');
+    expect(currentOption.getAttribute('aria-selected')).toBe('true');
+    expect(baseOption.getAttribute('aria-selected')).toBe('false');
+    expect(currentOption.textContent).toContain('当前 v7');
+    expect(currentOption.textContent).toContain('看会覆盖什么');
+    expect(baseOption.textContent).toContain('原基准 v5');
+    expect(baseOption.textContent).toContain('看草稿原来改了什么');
     // 默认当前版本：看到会覆盖的第 4 天
     expect(screen.getByTestId('change-day-4')).toBeTruthy();
     expect(screen.queryByTestId('change-day-2')).toBeNull();
@@ -763,7 +915,7 @@ describe('导入草稿：确认导入页', () => {
     const { container } = renderPage();
     await screen.findByTestId('import-draft-confirm');
     expect(screen.getByTestId('draft-review-tabs')).toBeTruthy();
-    expect(screen.getByTestId('draft-review-conflict').textContent).toContain('当前已经更新到 v7');
+    expect(screen.getByTestId('draft-review-conflict').textContent).toContain('当前正式版本已是 v7');
     expect(screen.getByTestId('draft-change-list')).toBeTruthy();
     // 默认对比当前版本：展示会覆盖掉第 4 天的内容
     expect(screen.getByTestId('draft-change-list').textContent).toContain('当前版本的返程安排');

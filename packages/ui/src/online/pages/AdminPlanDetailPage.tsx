@@ -35,11 +35,13 @@ export function AdminPlanDetailPage(): JSX.Element {
 
       {detail.loading ? <div className="ta-small ta-muted">正在加载…</div> : null}
       {detail.error ? (
-        <div className="ta-notice ta-notice--danger" data-testid="admin-plan-error">
-          加载失败：{detail.error.message}{' '}
-          <Button size="small" onClick={detail.reload}>
-            重试
-          </Button>
+        <div className="ta-notice ta-notice--danger ta-notice--stack" data-testid="admin-plan-error">
+          <div className="ta-notice__body">加载失败：{detail.error.message}</div>
+          <div className="ta-notice__actions">
+            <Button size="small" variant="outlined" onClick={detail.reload}>
+              重试
+            </Button>
+          </div>
         </div>
       ) : null}
 

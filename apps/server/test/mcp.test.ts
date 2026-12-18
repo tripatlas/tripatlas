@@ -13,7 +13,6 @@ function buildTrip(title = 'AI 合成行程'): Record<string, unknown> {
     contract_version: CONTRACT_VERSION,
     renderer_version: RENDERER_VERSION,
     title,
-    subtitle: '昆明 · 2 天',
     meta: {
       travelers: 2,
       origin: '昆明',
@@ -341,12 +340,14 @@ describe('公开 MCP 端点', () => {
     expect(created['diff_summary']).toBeTruthy();
     const diff = created['diff'] as Record<string, unknown>;
     expect(diff['changed_day_nos']).toEqual([1]);
-    expect((diff['days'] as Array<Record<string, unknown>>)[0]?.['lines']).toContainEqual({
-      kind: 'value',
-      label: '下午',
-      before: '飞抵大理',
-      after: '改去喜洲古镇',
-    });
+    expect((diff['days'] as Array<Record<string, unknown>>)[0]?.['lines']).toContainEqual(
+      expect.objectContaining({
+        kind: 'value',
+        label: '下午',
+        before: '飞抵大理',
+        after: '改去喜洲古镇',
+      }),
+    );
 
     // 幂等键重复提交返回同一草稿。
     const again = await callTool(ownerMcpToken, 'create_draft', {

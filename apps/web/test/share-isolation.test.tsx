@@ -54,7 +54,6 @@ function fixedDto(overrides: {
       contract_version: '2.0',
       renderer_version: '1.5',
       title: '合成样例',
-      subtitle: '杭州出发 · 2 天 1 晚',
       meta: {
         travelers: 3,
         origin: '杭州',

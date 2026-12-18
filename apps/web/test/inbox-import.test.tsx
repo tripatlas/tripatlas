@@ -11,8 +11,9 @@
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { SessionProvider } from '../src/hooks/useSession';
+import { resolveBackTarget } from '../../../packages/ui/src/online/lib/navigation';
 import { ImportPage } from '../src/pages/ImportPage';
 import { draftsApi } from '../src/services/http/drafts';
 import { getActiveItinerary, getPlan, listVersions } from '../src/services/http/onlineApi';
@@ -84,7 +85,6 @@ function cleanTrip(): TripData {
     contract_version: '2.0',
     renderer_version: '1.5',
     title: '大理三日',
-    subtitle: '昆明出发 · 3 天',
     meta: {
       travelers: 2,
       origin: '昆明',
@@ -126,9 +126,20 @@ function tripWithOrphanRating(): TripData {
 
 function DraftRouteProbe(): JSX.Element {
   const location = useLocation();
+  const navigate = useNavigate();
   return (
     <div data-testid="draft-route" data-state={JSON.stringify(location.state)}>
       评审页落点
+      <button
+        type="button"
+        data-testid="draft-route-back"
+        onClick={() => {
+          const target = resolveBackTarget(location, '/plans/plan_m4b/drafts');
+          navigate(target.to, { state: target.state });
+        }}
+      >
+        返回导入
+      </button>
     </div>
   );
 }
@@ -383,6 +394,30 @@ describe('导入页 · 逐条选择与草稿', () => {
     fireEvent.click(screen.getByTestId('inbox-review-draft'));
     const route = await screen.findByTestId('draft-route');
     expect(String(route.getAttribute('data-state'))).toContain('/plans/plan_m4b/drafts');
+  });
+
+  it('从确认页返回导入页时恢复粘贴内容与识别结果，并可继续退回更上一层来源', async () => {
+    vi.mocked(listVersions).mockResolvedValue([
+      { id: 'iv_old', plan_id: 'plan_m4b', version_no: 2, summary: '', created_at: '2031-01-02T00:00:00.000Z' } as never,
+    ]);
+    renderPage({
+      pathname: '/plans/plan_m4b/import',
+      state: { origin: ['/plans/plan_m4b/drafts'] },
+    });
+    const raw = JSON.stringify({ trip: cleanTrip() });
+    await pasteAndWait(raw, '能采纳');
+    fireEvent.click(screen.getByTestId('inbox-review-draft'));
+    expect(await screen.findByTestId('draft-route')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('draft-route-back'));
+    await waitFor(() =>
+      expect((screen.getByTestId('import-textarea') as HTMLTextAreaElement).value).toBe(raw),
+    );
+    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳'));
+
+    // 恢复后来源栈仍保留（草稿 Tab），再返回不会丢失上层来源
+    fireEvent.click(screen.getByTestId('import-back'));
+    await waitFor(() => expect(screen.getByText('草稿列表落点')).toBeTruthy());
   });
 
   it('空行程（days: []）：只能保存不可采纳草稿，不提供确认导入', async () => {

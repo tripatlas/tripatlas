@@ -112,7 +112,7 @@ export function buildDegradationReport(
       items.push({
         dimension: 'transit_details',
         entity: `segment:${segment.id}`,
-        label: `${segment.name} · 公交明细未提供`,
+        label: `第 ${segment.day_no} 天交通段 · 公交明细未提供`,
         reason: 'field_absent',
       });
       missingDimensions.add('transit_details');

@@ -142,20 +142,20 @@ export function buildPlatformGenerationPrompt(input: PlatformPromptInput): strin
 export function buildTripDataGuide(): string {
   const lines: string[] = [];
   lines.push(`contract_version 写 "${CONTRACT_VERSION}"，renderer_version 写 "${RENDERER_VERSION}"。`);
-  lines.push('TripData 顶层字段必须齐全：contract_version、renderer_version、title、subtitle、meta、overview、stays、reminders、days、places、place_infos、ratings、meals、segments、transit_details、budget_items。');
+  lines.push('TripData 顶层字段必须齐全：contract_version、renderer_version、title、meta、overview、stays、reminders、days、places、place_infos、ratings、meals、segments、transit_details、budget_items。');
   lines.push('不要包含任何账单、费用流水、结算、成员名单或账目字段；预算只放 budget_items（行程估算）。');
   lines.push('');
   lines.push('【字段与口径】');
   lines.push('- meta：travelers / origin / destinations / date_from / date_to / days / nights；日期未知时留空字符串。');
   lines.push('- overview：kpis（label/value/hint 三字段，value 用可读文本）、route（name/kind=origin|city|home）、decisions（字符串数组）。');
   lines.push('- stays[]：city（住宿城市）、nights（晚数，非负整数）、area（住宿区域）、price_range（价格区间文本）、reason（选址理由）、hotels（酒店名数组，可空）。');
-  lines.push('- reminders[]：category（只用 订票时机 / 避寒 / 穿衣 / 关键节点 / 风险 / 吃食）、title、content。');
-  lines.push('- days[]：day_no、date（日期确定时 YYYY-MM-DD）、title、place_keys、slots（morning/afternoon/evening 三段都必须是非空字符串，按发生顺序写清交通与景点）、meal_ids、note。');
+  lines.push('- reminders[]：category（只用 订票时机 / 避寒 / 穿衣 / 关键节点 / 风险 / 吃食）、content。');
+  lines.push('- days[]：day_no、date（日期确定时 YYYY-MM-DD）、title（当天主题，不要重复日期）、place_keys、slots（morning/afternoon/evening 三段都必须是非空字符串，按发生顺序写清交通与景点）、meal_ids、note。');
   lines.push('- places[]：key（行程内唯一）、name、type（spot|hotel|air|city|road|food）、address、open_note；有把握时才给 lat/lng，且必须显式写 crs（gcj02 或 wgs84），不确定就省略经纬度，禁止猜测坐标。');
   lines.push('- place_infos{}：以地点 key 为键，值含 desc / food / guide_url / ticket_note / dress_note。');
   lines.push('- ratings{}：以地点 key 为键，值含 place_key / score / platform / ticket / duration / verdict（只用 必去 / 值得去 / 可跳过）/ evidence / risk_flag。');
   lines.push('- meals{}：以唯一 id 为键，值含 id / day_no / slot（breakfast|lunch|dinner）/ text；每天尽量三餐齐全。');
-  lines.push('- segments[]：id（行程内唯一）、day_no、mode（air|road|city|walk|within）、from_key、to_key、name、how、duration、cost_text、alert；地点 key 必须存在。');
+  lines.push('- segments[]：id（行程内唯一）、day_no、mode（air|road|city|walk|within）、from_key、to_key、how、duration、cost_text、alert；地点 key 必须存在，线路标题由起点 → 终点自动生成。');
   lines.push('- transit_details{}：ref 形如 `{day_no}|{from_key}>{to_key}`，值含 line / first_last / ticket_channel；城市交通与长途段（city/air/road）应给出可查班线明细，walk/within 可省略。');
   lines.push('- budget_items[]：id（必填，行程内唯一，如 b1、b2）、day_no、category（城际交通|住宿|当地交通|门票|餐饮）、item、low、high（单位元，非负整数且 low <= high）、note、count_basis（per_person|per_group|per_item）、node_key（必填，必须是当天实际行程节点 key：d{day_no}-meal-{breakfast|lunch|dinner} / d{day_no}-slot-{morning|afternoon|evening} / d{day_no}-seg-{segment.id} / d{day_no}-spot-{place_key}）。');
   lines.push('- budget_items 按实际行程节点拆分（每个景点、每段交通、每餐、住宿等可分别成项），禁止按“天 + 类别”合并粗条目；按 day_no 升序、同一天内按当天节点时间轴顺序排列；住宿按 per_group，其余通常按 per_person。');
@@ -270,7 +270,6 @@ const ALLOWED_TRIP_KEYS = new Set([
   'contract_version',
   'renderer_version',
   'title',
-  'subtitle',
   'meta',
   'overview',
   'stays',
@@ -516,8 +515,8 @@ export function parseGenerationOutput(
     ) {
       return { ok: false, message: `提醒分类不合法：${String(reminder['category'] ?? '')}` };
     }
-    if (typeof reminder['title'] !== 'string' || typeof reminder['content'] !== 'string') {
-      return { ok: false, message: '提醒必须包含 title 与 content。' };
+    if (typeof reminder['content'] !== 'string') {
+      return { ok: false, message: '提醒必须包含 content。' };
     }
   }
 
@@ -535,16 +534,11 @@ export function parseGenerationOutput(
     nights,
   };
   const title = typeof trip['title'] === 'string' && trip['title'].trim() ? trip['title'].trim() : plan.title;
-  const subtitle =
-    typeof trip['subtitle'] === 'string' && trip['subtitle'].trim()
-      ? trip['subtitle'].trim()
-      : `${plan.origin || '出发地'} · ${plan.days} 天${plan.date_from && plan.date_to ? ` · ${plan.date_from} – ${plan.date_to}` : ''}`;
 
   const candidate: Record<string, unknown> = {
     contract_version: CONTRACT_VERSION,
     renderer_version: RENDERER_VERSION,
     title,
-    subtitle,
     meta,
     overview: overview ?? { kpis: [], route: [], decisions: [] },
     stays: Array.isArray(trip['stays']) ? trip['stays'] : [],

@@ -33,7 +33,6 @@ function buildLocalRegisters(ownerMemberId: string, title: string): Record<strin
 describe('投影维护与一致性校验（TODO 6.5）', () => {
   let harness: Harness;
   let ownerToken: string;
-  let ownerUserId: string;
   let planId: string;
   let ownerMemberId: string;
   let libraryId: string;
@@ -44,7 +43,6 @@ describe('投影维护与一致性校验（TODO 6.5）', () => {
     harness = await createHarness();
     const user = await registerUser(harness, 'projection@example.com');
     ownerToken = user.token;
-    ownerUserId = user.userId;
     const plan = await createPlan(harness, ownerToken, '投影维护计划');
     planId = plan.planId;
     ownerMemberId = plan.ownerMemberId;

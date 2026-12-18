@@ -28,7 +28,6 @@ const TRIP_PAYLOAD = {
   contract_version: '2.0',
   renderer_version: '1.5',
   title: '云南七日游',
-  subtitle: '昆明 → 西双版纳 → 腾冲',
   meta: {
     travelers: 2,
     origin: '昆明',
@@ -44,7 +43,7 @@ const TRIP_PAYLOAD = {
     decisions: ['除夕放在版纳最暖'],
   },
   stays: [{ city: '西双版纳', nights: 4 }],
-  reminders: [{ category: '订票时机', title: '提前 30 天订票', content: '春节前出行需早订' }],
+  reminders: [{ category: '订票时机', content: '春节前出行需早订' }],
   days: [
     {
       day_no: 1,

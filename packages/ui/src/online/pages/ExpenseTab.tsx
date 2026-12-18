@@ -255,14 +255,16 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
       <div className="ta-expense-page__main">
         {loadError ? (
           <div
-            className="ta-notice ta-notice--danger"
+            className="ta-notice ta-notice--danger ta-notice--stack"
             data-testid="expense-load-error"
-            style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10 }}
+            style={{ marginBottom: 12 }}
           >
-            <span style={{ flex: 1 }}>加载失败：{loadError.message}</span>
-            <Button size="small" variant="outlined" onClick={() => reload()} data-testid="expense-load-retry">
-              重试
-            </Button>
+            <div className="ta-notice__body">加载失败：{loadError.message}</div>
+            <div className="ta-notice__actions">
+              <Button size="small" variant="outlined" onClick={() => reload()} data-testid="expense-load-retry">
+                重试
+              </Button>
+            </div>
           </div>
         ) : null}
         {/* 团队优先：先看结算（每人净额 / 最少转账），再看逐笔账单 */}

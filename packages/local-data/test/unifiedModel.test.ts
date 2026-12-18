@@ -35,7 +35,7 @@ function memorySecrets(): SecretStore {
 
 function minimalTrip(title: string) {
   return {
-    contract_version: '2.0', renderer_version: '1.5', title, subtitle: '',
+    contract_version: '2.0', renderer_version: '1.5', title,
     meta: {
       travelers: 1, origin: '上海', destinations: ['杭州'], date_from: '2026-05-01',
       date_to: '2026-05-02', days: 2, nights: 1,

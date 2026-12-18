@@ -4435,3 +4435,585 @@ article.daycard > .ta-rec__panel {
   background: var(--card);
   box-shadow: 0 6px 20px rgba(20, 24, 28, 0.12);
 }
+
+/* ===== 本轮交互收口：导入页头、提示条按钮、冲突卡、改前改后固定条、定位跳转 ===== */
+
+/* 导入页头部与草稿/确认页一致：返回在上，标题与说明在下，不再与标题并排 */
+.ta-import-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  min-width: 0;
+}
+
+.ta-import-head .ta-import-title {
+  margin: 0;
+  min-width: 0;
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+.ta-import-head .ta-review-subtitle {
+  margin: 3px 0 0;
+}
+
+/* 提示条里的正文与操作按钮分层：正文独占一行，按钮另起一行，不挤压 */
+.ta-notice--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ta-notice__body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ta-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ta-notice__actions .MuiButton-root {
+  min-height: 34px;
+  border-radius: 999px;
+  text-transform: none;
+  font-weight: 600;
+}
+
+/* 版本冲突卡：独立组件，桌面左右等宽选项，手机上下堆叠 */
+.ta-conflict-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px solid #f0c493;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #fffaf3 0%, var(--card) 100%);
+  box-shadow: 0 6px 18px rgba(154, 52, 18, 0.06);
+}
+
+.ta-conflict-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ta-conflict-card__icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #c2410c;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.ta-conflict-card__copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.ta-conflict-card__title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.ta-conflict-card__title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ta-conflict-card__status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid #f0c493;
+  border-radius: 999px;
+  background: #fff1e2;
+  color: #9a3412;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.ta-conflict-card__desc {
+  margin: 5px 0 0;
+  color: var(--body-ink);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.ta-conflict-flow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed #e7b98a;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.ta-conflict-version {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 86px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+}
+
+.ta-conflict-version small {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.ta-conflict-version b {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 750;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.ta-conflict-version--current {
+  border-color: #efb27a;
+  background: #fff5ea;
+}
+
+.ta-conflict-version--current b {
+  color: #9a3412;
+}
+
+.ta-conflict-version--next {
+  border-color: var(--accent-line, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
+}
+
+.ta-conflict-version--next b {
+  color: var(--accent);
+}
+
+.ta-conflict-flow__arrow {
+  flex: none;
+  color: #c98a55;
+}
+
+.ta-conflict-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ta-conflict-compare__label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.ta-conflict-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ta-conflict-option {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 58px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s, background 0.16s, box-shadow 0.16s;
+}
+
+.ta-conflict-option:hover {
+  border-color: var(--accent-line, var(--accent));
+  background: var(--soft);
+}
+
+.ta-conflict-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ta-conflict-option--on,
+.ta-conflict-option--on:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--card));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.ta-conflict-option__mark {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--line-strong, var(--line));
+  border-radius: 50%;
+  background: var(--card);
+  color: #fff;
+}
+
+.ta-conflict-option--on .ta-conflict-option__mark {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.ta-conflict-option__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ta-conflict-option__text b {
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.ta-conflict-option__text small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* 完整行程：头部摘要由 meta 生成，不再堆叠副标题与原始 ISO 日期 */
+.ta-itinerary-doc__head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin: 2px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.ta-itinerary-view--after .ta-itinerary-doc__head {
+  border-left: 3px solid var(--accent);
+}
+
+.ta-itinerary-view--before .ta-itinerary-doc__head {
+  border-left: 3px solid #64748b;
+}
+
+.ta-itinerary-doc__head .ta-itinerary-doc__title {
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 750;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.ta-itinerary-doc__facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ta-itinerary-doc__fact {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--body-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ta-itinerary-doc__fact--dates {
+  background: color-mix(in srgb, var(--accent) 9%, var(--card));
+  color: var(--accent);
+}
+
+/* 改动清单：定位按钮与「看行程」提示 */
+.ta-review-changes__hint {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.ta-change-line__jump {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--accent-line, var(--line));
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s;
+}
+
+.ta-change-line__jump:hover {
+  border-color: var(--accent);
+  background: var(--soft);
+}
+
+.ta-change-line__jump:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 改前 / 改后固定切换条：吸在页签下方，滚动中始终可见并标明当前查看侧 */
+.ta-review-tabs {
+  box-sizing: border-box;
+  height: 54px;
+  min-height: 54px;
+}
+
+/* 评审页切换视图时由脚本按语义锚点恢复滚动，关闭浏览器自动滚动锚定避免二次偏移 */
+.ta-review-page {
+  overflow-anchor: none;
+}
+
+/* 读屏可读、视觉隐藏：仅用于同步当前查看侧的无障碍播报 */
+.ta-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+.ta-itinerary-toolbar {
+  position: sticky;
+  top: 54px;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 8px auto;
+  padding: 4px;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+.ta-itinerary-toolbar .ta-segmented {
+  flex: none;
+  padding: 2px;
+  background: var(--bg);
+  border-color: transparent;
+}
+
+.ta-itinerary-toolbar .ta-segmented__btn {
+  min-height: 34px;
+  padding: 5px 14px;
+}
+
+/* 定位目标高亮与滚动留白：桌面页签 54 + 紧凑切换条 48 + 留白 */
+.ta-review-page .ta-draft-changed,
+.ta-review-page article.daycard.ta-draft-changed,
+.trip-render-host--static .ta-draft-changed {
+  scroll-margin-top: 134px;
+}
+
+.ta-review-page .ta-draft-changed {
+  outline: 3px solid color-mix(in srgb, var(--accent) 62%, transparent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 14%, transparent);
+  border-radius: 10px;
+}
+
+/* 静态「完整行程」：同时展示 行程日 / 费用估算 / 总览·住宿·提醒 三个面板 */
+.trip-render-host.trip-render-host--static .panel,
+.trip-render-host.trip-render-host--static #app[data-layout="embedded"] .panel {
+  display: block !important;
+  padding: 0 !important;
+}
+
+.trip-render-host.trip-render-host--static #costpanel,
+.trip-render-host.trip-render-host--static #staypanel {
+  margin-top: 24px;
+  padding-top: 24px !important;
+  border-top: 1px solid var(--line);
+}
+
+.trip-render-host.trip-render-host--static #staypanel > .secttl:first-child {
+  margin-top: 0;
+}
+
+.trip-render-host.trip-render-host--static .daynote,
+.trip-render-host.trip-render-host--static .livegrp,
+.trip-render-host.trip-render-host--static .staycard,
+.trip-render-host.trip-render-host--static .tips li,
+.trip-render-host.trip-render-host--static .costitem,
+.trip-render-host.trip-render-host--static #kpis,
+.trip-render-host.trip-render-host--static #routebar,
+.trip-render-host.trip-render-host--static .decisions,
+.trip-render-host.trip-render-host--static #costsum {
+  scroll-margin-top: 134px;
+}
+
+.trip-render-host.trip-render-host--static #staypanel .tips li + li {
+  margin-top: 0;
+}
+
+@media (max-width: 768px) {
+  .ta-review-page .ta-draft-changed,
+  .ta-review-page article.daycard.ta-draft-changed,
+  .trip-render-host--static .ta-draft-changed {
+    scroll-margin-top: 134px;
+  }
+
+  .trip-render-host.trip-render-host--static .daynote,
+  .trip-render-host.trip-render-host--static .livegrp,
+  .trip-render-host.trip-render-host--static .staycard,
+  .trip-render-host.trip-render-host--static .tips li,
+  .trip-render-host.trip-render-host--static .costitem,
+  .trip-render-host.trip-render-host--static #kpis,
+  .trip-render-host.trip-render-host--static #routebar,
+  .trip-render-host.trip-render-host--static .decisions,
+  .trip-render-host.trip-render-host--static #costsum {
+    scroll-margin-top: 134px;
+  }
+
+  .ta-import-head {
+    margin-bottom: 12px;
+  }
+
+  .ta-conflict-card {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .ta-conflict-options {
+    grid-template-columns: 1fr;
+  }
+
+  .ta-conflict-option {
+    min-height: 52px;
+    padding: 10px;
+  }
+
+  .ta-conflict-options .ta-conflict-option {
+    width: 100%;
+  }
+
+  .ta-conflict-flow {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .ta-conflict-version {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 6px 7px;
+  }
+
+  .ta-conflict-version small {
+    font-size: 10px;
+  }
+
+  .ta-conflict-version b {
+    font-size: 13px;
+  }
+
+  .ta-itinerary-toolbar {
+    width: 100%;
+    margin: 0 0 8px;
+    padding: 4px;
+    border-radius: 14px;
+  }
+
+  .ta-itinerary-toolbar .ta-segmented {
+    display: flex;
+    flex: 1;
+    width: 100%;
+  }
+
+  .ta-itinerary-toolbar .ta-segmented__btn {
+    flex: 1;
+    min-height: 38px;
+    padding: 6px 8px;
+    white-space: nowrap;
+  }
+
+  .ta-change-line__jump {
+    align-self: flex-start;
+  }
+
+  .ta-change-group__go > span {
+    display: inline;
+  }
+
+  .ta-change-group__go {
+    font-size: 11.5px;
+  }
+
+  .ta-review-changes__hint {
+    display: none;
+  }
+}

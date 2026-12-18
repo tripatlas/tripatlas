@@ -26,7 +26,6 @@ function buildPayload(title: string): Record<string, unknown> {
     contract_version: '2.0',
     renderer_version: '1.5',
     title,
-    subtitle: '',
     meta: {
       travelers: 2,
       origin: '杭州',
@@ -82,7 +81,7 @@ async function seedBoundPlan(
     const library = await repo.ensureLibrary(userId, () => newId('lib'), now);
     libraryId = library.id;
     const existingState = await repo.findState(library.id);
-    let state: MergeState = existingState
+    const state: MergeState = existingState
       ? (JSON.parse(String(existingState.state_json)) as MergeState)
       : createMergeState({
           libraryId: library.id,

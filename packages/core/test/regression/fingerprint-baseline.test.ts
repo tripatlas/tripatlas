@@ -84,9 +84,8 @@ describe('对数据改动不敏感（契约版本兼容策略：版本相同但�
 
   const baseline = computeSkeletonFingerprint(html);
 
-  it('改标题 / 副标题 → 指纹不变', () => {
+  it('改标题 → 指纹不变', () => {
     expect(fingerprintAfter((d) => { d.title = '完全不同的标题'; })).toBe(baseline);
-    expect(fingerprintAfter((d) => { d.subtitle = '完全不同的副标题'; })).toBe(baseline);
   });
 
   it('改地点名称 / 坐标 → 指纹不变', () => {
@@ -123,7 +122,7 @@ describe('对数据改动不敏感（契约版本兼容策略：版本相同但�
     expect(fingerprintAfter((d) => { d.stays.push({ city: '新城市', nights: 1 }); })).toBe(baseline);
     expect(
       fingerprintAfter((d) => {
-        d.reminders.push({ category: '风险', title: '新提醒', content: '正文' });
+        d.reminders.push({ category: '风险', content: '正文' });
       }),
     ).toBe(baseline);
   });

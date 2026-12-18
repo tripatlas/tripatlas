@@ -453,11 +453,15 @@ export function placeNotes(trip: TripData, placeKey: string): string[] {
   const rating: PlaceRating | undefined = trip.ratings[placeKey];
   const info = trip.place_infos[placeKey];
   const lines: string[] = [];
-  if (rating?.evidence) lines.push(rating.evidence);
-  if (rating?.risk_flag) lines.push(`注意 ${rating.risk_flag}`);
+  if (place?.address) lines.push(`地址 ${place.address}`);
+  if (info?.desc) lines.push(info.desc);
+  if (info?.food) lines.push(`吃什么 ${info.food}`);
   if (place?.open_note) lines.push(`开放 ${place.open_note}`);
   if (info?.ticket_note) lines.push(`票务 ${info.ticket_note}`);
   if (info?.dress_note) lines.push(`着装 ${info.dress_note}`);
+  if (rating?.platform) lines.push(`口碑来源 ${rating.platform}`);
+  if (rating?.evidence) lines.push(rating.evidence);
+  if (rating?.risk_flag) lines.push(`注意 ${rating.risk_flag}`);
   return lines;
 }
 

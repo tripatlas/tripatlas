@@ -502,17 +502,20 @@ export function TeamTab({ planId, permissions }: TeamTabProps): JSX.Element {
               —— 这里**不会**立刻多出一个成员。
             </div>
             {inviteResult ? (
-              <div className="ta-notice ta-notice--info" data-testid="invite-link">
-                <div style={{ wordBreak: 'break-all' }}>{inviteResult.url}</div>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => void handleCopyInvite(inviteResult.url)}
-                  sx={{ marginTop: '8px' }}
-                  data-testid="copy-invite-link"
-                >
-                  复制链接
-                </Button>
+              <div className="ta-notice ta-notice--info ta-notice--stack" data-testid="invite-link">
+                <div className="ta-notice__body" style={{ wordBreak: 'break-all' }}>
+                  {inviteResult.url}
+                </div>
+                <div className="ta-notice__actions">
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => void handleCopyInvite(inviteResult.url)}
+                    data-testid="copy-invite-link"
+                  >
+                    复制链接
+                  </Button>
+                </div>
               </div>
             ) : null}
           </div>

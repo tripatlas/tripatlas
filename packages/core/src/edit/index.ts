@@ -41,6 +41,8 @@ export {
   type DayDiff,
   type DiffLine,
   type DiffLineKind,
+  type DiffTarget,
+  type DiffTargets,
   type TripDiff,
   type TripDiffSection,
 } from './diff.js';
