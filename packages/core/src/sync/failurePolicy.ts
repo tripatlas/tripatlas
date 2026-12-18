@@ -127,6 +127,7 @@ export function classifySyncFailure(input: SyncFailureClassificationInput): Sync
       // 只清本库同步元数据，业务数据保留。
       return branch({ action: 'purge_library_scope', code, preserveLocalData: true, resetAttempts: true });
     case 'CURSOR_AHEAD':
+    case 'SNAPSHOT_REQUIRED':
     case 'LIBRARY_EPOCH_CHANGED':
     case 'PREVIEW_STALE':
       return branch({

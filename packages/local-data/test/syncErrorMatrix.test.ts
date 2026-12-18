@@ -40,7 +40,12 @@ const NOW = '2026-01-01T00:00:00.000Z';
 interface Harness {
   driver: SqliteDriver;
   transport: FakeSyncServerTransport;
-  run(): Promise<{ outcome: string; failure: { code: string; retryAfterAt: string | null } | null }>;
+  run(): Promise<{
+    outcome: string;
+    failure: { code: string; retryAfterAt: string | null } | null;
+    changeReason?: string;
+    cursorLibrarySeq?: number;
+  }>;
   insertPlan(id: string): Promise<void>;
   count(sql: string, params?: readonly SqlValue[]): Promise<number>;
   bind(): Promise<void>;
@@ -259,5 +264,41 @@ describe('错误码 → 状态/恢复路径矩阵', () => {
     const result = await h.run();
     expect(result.outcome).toBe('repairing');
     expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(1);
+  });
+
+  it('409 SNAPSHOT_REQUIRED → 拉取快照引导并记录 bootstrap', async () => {
+    const h = await createHarness();
+    await h.bind();
+    h.transport.onGet('/api/sync/v1/protocol', okProtocol);
+    h.transport.onGet('/api/sync/v1/pull', () => ({
+      status: 409,
+      json: {
+        error: {
+          code: 'SNAPSHOT_REQUIRED',
+          message: '同步日志已压缩',
+          details: { reason: 'checkpoint_compacted', snapshot_seq: 4, library_seq: 4, epoch: EPOCH },
+        },
+      },
+    }));
+    h.transport.onGet('/api/sync/v1/snapshot', () => ({
+      status: 200,
+      json: {
+        library_id: LIBRARY_ID,
+        epoch: EPOCH,
+        library_seq: 4,
+        purge_watermark: 0,
+        protocol_version: SYNC_PROTOCOL_VERSION,
+        merge_rules_version: SYNC_MERGE_RULES_VERSION,
+        snapshot_id: 'snap-1',
+        compacted_until: 4,
+        snapshot: exportSnapshot(createMergeState({ libraryId: LIBRARY_ID })),
+      },
+    }));
+
+    const result = await h.run();
+    expect(result.outcome).toBe('idle');
+    expect(result.changeReason).toBe('bootstrap');
+    expect(result.cursorLibrarySeq).toBe(4);
+    expect(h.transport.requests.some((request) => request.path === '/api/sync/v1/snapshot')).toBe(true);
   });
 });

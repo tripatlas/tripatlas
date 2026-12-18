@@ -139,6 +139,10 @@ export interface Config {
   syncRateMaxPerDevice: number;
   /** 窗口内单 IP 最大请求数。 */
   syncRateMaxPerIp: number;
+  /** 未压缩操作日志达到该数量时生成检查点并压缩；0 表示禁用自动压缩。 */
+  syncCheckpointIntervalOps: number;
+  /** 单个同步计划允许的未压缩操作日志条数上限。 */
+  syncMaxOpsPerPlan: number;
 }
 
 /** 配置加载失败。 */
@@ -446,5 +450,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     syncRateWindowMs: readInt(env, 'SYNC_RATE_WINDOW_MS', 60_000),
     syncRateMaxPerDevice: readInt(env, 'SYNC_RATE_MAX_PER_DEVICE', 120),
     syncRateMaxPerIp: readInt(env, 'SYNC_RATE_MAX_PER_IP', 600),
+    syncCheckpointIntervalOps: readInt(env, 'SYNC_CHECKPOINT_INTERVAL_OPS', 100),
+    syncMaxOpsPerPlan: readInt(env, 'SYNC_MAX_OPS_PER_PLAN', 5000),
   };
 }

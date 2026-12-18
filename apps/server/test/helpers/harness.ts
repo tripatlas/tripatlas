@@ -100,6 +100,8 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     syncRateWindowMs: 60_000,
     syncRateMaxPerDevice: 120,
     syncRateMaxPerIp: 600,
+    syncCheckpointIntervalOps: 100,
+    syncMaxOpsPerPlan: 5000,
   };
 }
 

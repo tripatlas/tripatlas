@@ -11,6 +11,7 @@ export type SharedSyncErrorCode =
   | 'BASELINE_REQUIRED'
   | 'CONFLICT'
   | 'CURSOR_AHEAD'
+  | 'SNAPSHOT_REQUIRED'
   | 'DEVICE_REVOKED'
   | 'ACCOUNT_BANNED'
   | 'PLAN_PURGED'
@@ -103,6 +104,14 @@ export const SYNC_ERROR_COPY: Readonly<Record<SyncFailureCode, SyncErrorCopy>> =
     title: '同步进度超出服务端',
     message: '本地记录的同步位置超出服务端当前进度（可能恢复了旧备份），不能直接继续拉取。',
     action: '重新预览并合并，或按账号计划库快照引导',
+    retry: 'repair',
+    preserveLocalData: true,
+  }),
+  SNAPSHOT_REQUIRED: define({
+    code: 'SNAPSHOT_REQUIRED',
+    title: '同步日志已压缩',
+    message: '服务端已压缩较早的同步日志，本机游标无法逐条补齐；需要按最新快照引导后继续同步。',
+    action: '按账号计划库快照引导，未发送的本地修改会保留并继续重放',
     retry: 'repair',
     preserveLocalData: true,
   }),

@@ -390,7 +390,7 @@
 ### 7.3 游标与 epoch
 
 - 拉取游标是账号计划库维度的 `library_seq` keyset；不可见条目（如已无权访问）仍推进游标。
-- 拉取游标超前于服务端（如恢复旧备份）返回 `CURSOR_AHEAD`，走 fork 预览或快照引导，不静默清空。
+- 拉取游标超前于服务端（如恢复旧备份）返回 `CURSOR_AHEAD`，走 fork 预览或快照引导，不静默清空。拉取游标早于服务端最近检查点的压缩前沿（`since < snapshot.library_seq`）返回 `409 SNAPSHOT_REQUIRED`（`details` 含 `snapshot_seq`、`library_seq`、`epoch` 与 `reason='checkpoint_compacted'`）；客户端以快照引导修复并保留待发操作。
 - `epoch` 变化时：若本地存在快照未包含的已确认操作、冲突或发件箱，先做 fork 合并预览，不以快照覆盖；否则走快照引导。
 - 已彻底删除计划的重放：当前状态中已应用操作的精确重放（同 `opId`、同来源点、同 `payloadHash`）因幂等判定在前仍返回 `duplicate`；未应用过的操作以及从快照恢复状态上的重放返回 `orphaned` / `ORPHANED_BY_PURGE`，不复活计划；其他计划的待发操作保留。
 
@@ -398,8 +398,8 @@
 
 - 内核检查点切片（`exportSnapshot`）保留：`knowledge` 的每副本 `frontier + sparse`、`maxLamport`、`purgedPlanIds`，以及每个寄存器活跃候选的 `origin`、`opId`、`value`、`valueHash`（冲突寄存器保留全部候选）。包装检查点在切片之外附加 `library_seq`、`epoch`、purge 水位与设备元数据，并在包装层持久化与切片 `protocolVersion`、`mergeRulesVersion` 一致的协议与合并规则版本。
 - 内核切片不保留逐操作 `appliedOps` / `origins`；需要精确重复判定或解决引用快照内候选的检查点由包装层额外持久化并水合这些历史，具体约定见 7.1 的已知限制。
-- 压缩裁剪已覆盖的历史操作细节，保留因果元数据与本库的稀疏点。
-- 服务端限制单账号设备数与副本向量规模；离线过久的设备通过快照引导并只重放未被快照前沿覆盖的发件箱操作。
+- 压缩裁剪已覆盖的历史操作细节，保留因果元数据与本库的稀疏点。服务端实现（`apps/server/src/modules/syncLibrary/checkpoint.ts`）在 `sync_ops` 数达到 `syncCheckpointIntervalOps`（默认 100，0 关闭）时，在库行锁事务内生成检查点：包装层包含 `snapshot_id`、`library_seq`、`epoch`、`purge_watermark`、`protocol_version`、`merge_rules_version`、`compacted_until`、`replica_ids`、`conflicts`、`purge_tombstones` 与内核 `snapshot`，持久化到 `sync_snapshots`（同库只保留最新一份），删除 `library_seq <= compacted_until` 的 `sync_ops` 并同步扣减 `sync_quota_usage` 的 `op_count`/`storage_bytes`/`snapshot_bytes`。检查点生成前校验 `max_snapshot_bytes`，超限抛 `409 SYNC_QUOTA_EXCEEDED` 并回滚本次操作；服务端 `GET /snapshot` 在最新持久化快照与当前 `epoch`/`library_seq` 一致时直接返回该检查点（含 `snapshot_id`），否则实时生成。`sync_quota_limits` 的库级覆盖值用于 `max_snapshot_bytes`、`max_ops` 与 `max_storage_bytes`；推送与绑定确认还校验单计划日志上限 `syncMaxOpsPerPlan`。合并状态保留 `appliedOps`/`origins`，压缩后重放已应用操作仍返回 `duplicate`；已清除计划的新操作仍返回 `ORPHANED_BY_PURGE`。
+- 服务端限制单账号设备数（`registerDeviceCredential` 按 `syncMaxDevicesPerAccount` 校验活动设备数，超限 `409 DEVICE_LIMIT_REACHED`）与副本向量规模；离线过久的设备通过快照引导并只重放未被快照前沿覆盖的发件箱操作。
 
 ## 8. 服务端计划库、命令层、Web 与回填
 

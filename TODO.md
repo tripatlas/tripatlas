@@ -67,7 +67,7 @@
 - [x] 历史回填服务端：`backfill.ts`、`backfill-cli.ts`，只回填符合资格的自有单人计划，每计划原子生成确定性基线操作并记录完成标记，票据转 blob 并校验哈希输出缺失/损坏报告，迁移 008 暂存，幂等可续跑。
 - [ ] 回填维护窗口停写与切换：`boundPlanGuard` 当前只看绑定行，回填阶段无停写/拒写开关。待补：维护窗口停写机制、回填完成前不放行绑定、校验投影与旧表等价、回填与切换演练记录。
 - [x] 彻底删除屏障（服务端）：`purgeService.ts` 与 `POST /api/plans/:planId/sync-commands/purge`，owner 二次确认串、`library_epoch` 提升、`purge_watermark`、单事务删除计划投影/操作日志/快照/冲突/幂等记录/绑定/草稿与 AI 引用、仅保留无内容墓碑、GC 无引用 blob 与配额回收、元数据审计。
-- [ ] 日志压缩与快照持久化：服务端 `sync_snapshots` 表存在但尚未写入，日志压缩与快照生成未落地；客户端已支持 ack 回执（含 `epoch` 与来源副本信息）和水合服务端快照。待补：服务端检查点持久化（压缩前沿、活跃候选、墓碑、purge 水位、冲突、合并规则版本）、日志压缩裁剪副本向量与设备数限制、离线超期设备重放未覆盖待发操作并返回 `ORPHANED_BY_PURGE`、快照大小与单计划/账号日志数上限、设备数上限。
+- [x] 日志压缩与快照持久化：`apps/server/src/modules/syncLibrary/checkpoint.ts` 在达到 `syncCheckpointIntervalOps` 时持久化包装快照到 `sync_snapshots`（`snapshot_id`、压缩前沿、活跃候选、冲突、purge 墓碑、`purge_watermark`、`replica_ids`、协议与合并规则版本），删除已覆盖的 `sync_ops` 并扣减配额；`GET /snapshot` 命中持久化检查点返回 `snapshot_id`，早于压缩前沿的 `pull` 返回 `409 SNAPSHOT_REQUIRED` 并由客户端修复流程按快照引导；`sync_quota_limits` 生效，校验 `max_snapshot_bytes`、账号 `max_ops` 与单计划 `syncMaxOpsPerPlan`；压缩后重放已应用操作仍为 `duplicate`，已清除计划返回 `ORPHANED_BY_PURGE`。设备数上限由 `registerDeviceCredential` 按 `syncMaxDevicesPerAccount` 强制（`device-credentials.test.ts`），服务端与客户端测试见 `sync-checkpoint.test.ts`、`syncErrorMatrix.test.ts`。
 - [x] 写操作审计接入：设备注册/撤销/封禁/恢复、命令应用 `plan.command.apply`、绑定确认、回填完成、彻底清除、配额拒绝 `sync.quota.denied` 等（仅元数据，无正文）。
 - [x] 同步体检与历史回填工具：`health-cli`（实例、epoch、各库最新序号、未压缩日志、孤立或缺失 blob、待恢复标记）、`projection-cli`、`backfill-cli`、恢复 CLI（含备份恢复 dry-run）；`blob/reconcile` 默认 dry-run。
 - [x] 服务端既有测试：路由守卫、命令层、同步 API 与限流、绑定暂存、配额限制、历史回填、彻底删除、TLS 与日志脱敏、设备凭证、投影维护、迁移与事务、竞态修复等。

@@ -119,7 +119,7 @@
 2. 读取绑定的 `library_generation` 与 `epoch`；未绑定则 `sync_runtime_state='unbound'` 并返回 `unbound`；
 3. 协议协商：发送协议/合并规则/客户端版本查询并校验响应的 `protocolVersion`、`mergeRulesVersion`、`minClientVersion`；不兼容写对应失败码并转 `blocked`；
 4. 推送：读取前 `maxOpsPerPass` 条待发操作批量提交。若响应 `epoch` 与绑定 epoch 不一致，不按旧基线消费 ack，转入修复流程；否则校验结果并调用 `applyAcks`。逐条 `PLAN_PURGED` 仅清理对应 `planId`：从合并基线移除并标记 purged（`purgePlan`），再执行 `purgePlanScope`；
-5. 拉取：每页默认 50 条、单 pass 最多 20 页/1000 条。空可见操作页通过 `advancePullCursor` 持久化游标并按 `has_more` 继续；非空页经 `applyRemotePage` 单事务落地；`409 CURSOR_AHEAD` 或页面 `epoch` 变化进入修复流程；
+5. 拉取：每页默认 50 条、单 pass 最多 20 页/1000 条。空可见操作页通过 `advancePullCursor` 持久化游标并按 `has_more` 继续；非空页经 `applyRemotePage` 单事务落地；`409 CURSOR_AHEAD`、`409 SNAPSHOT_REQUIRED`（游标早于服务端压缩检查点）或页面 `epoch` 变化进入修复流程；
 6. 成功完成写 `sync_runtime_state='idle'`，清零尝试次数并记录 `last_success_at`，返回 `pushed/pulled/idle` 结果与变更计划；
 7. 失败按第 3 节分类落库；`cancelled` 零写入；`purge_library_scope` 调用 `resetSyncScope({ reason:'library_purged' })` 仅清同步元数据并把绑定置 `unbound` 且代次 +1。
 
@@ -168,6 +168,6 @@
 - 真实原生 HTTPS `SyncTransport`、设备/会话凭证存储适配器与 `apps/mobile`、`apps/web` 组合根装配尚未实现；`createCapabilityProfile('local')` 未传 `options` 时不包含 `remoteConnection`/`ownPlanSync`。
 - 移动端同步页面（登录、绑定预览、同步状态、设备管理、冲突列表与解决）尚未实现。
 - `SyncPort` 的服务端地址、账号显示信息（显示名/邮箱）与绑定预览会话只保存在内存中：进程重启后需要重新 `connect(url)` 并重新开始绑定预览；已持久化的绑定账号作用域可回退用于凭证清理、撤销检测与设备管理会话读取。
-- 快照包装层的 `snapshot_id` 在服务端当前不返回；服务端快照持久化与日志压缩、远端 blob 下载与远端 blob 对账尚未接入客户端。本地附件与 blob 缓存已接入 staging 原子重命名、提交后 GC 与启动对账：`packages/local-data/src/attachmentGc.ts` 按墓碑、账单回执、冲突候选、待发发件箱与合并基线计算附件 ID/sha256 引用，清理无引用文件、无引用 `sync_blob_cache` 行（跳过 `downloading`）与遗留临时文件，并报告活跃附件缺失文件；`SyncCoordinator` 在 purge/成功同步/reset 后调用，`SyncPort` 在绑定确认、解绑与移除本机副本后调用，移动端启动时在打开 Workspace 前执行。
+- 服务端已持久化检查点并压缩已覆盖的同步日志（`sync_snapshots`），`GET /snapshot` 返回 `snapshot_id`、`compacted_until`、`replica_ids`、`conflicts`、`purge_tombstones` 等包装字段；早于压缩前沿的拉取游标返回 `409 SNAPSHOT_REQUIRED` 并由协调器走快照修复。远端 blob 下载与远端 blob 对账尚未接入客户端。本地附件与 blob 缓存已接入 staging 原子重命名、提交后 GC 与启动对账：`packages/local-data/src/attachmentGc.ts` 按墓碑、账单回执、冲突候选、待发发件箱与合并基线计算附件 ID/sha256 引用，清理无引用文件、无引用 `sync_blob_cache` 行（跳过 `downloading`）与遗留临时文件，并报告活跃附件缺失文件；`SyncCoordinator` 在 purge/成功同步/reset 后调用，`SyncPort` 在绑定确认、解绑与移除本机副本后调用，移动端启动时在打开 Workspace 前执行。
 - 被隔离的操作不提供“更换 `replicaId` 重新编著”流程；界面需展示隔离条目与降级原因，用户可重新登录或重试触发同步。
 - 无后台定时器与常驻同步；同步仅由显式触发（绑定时、手动、回前台、网络恢复等由宿主调用）驱动，退避到点不自动重试。

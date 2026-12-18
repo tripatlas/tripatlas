@@ -51,6 +51,13 @@ describe('classifySyncFailure 错误矩阵', () => {
     expect(result.preserveLocalData).toBe(true);
   });
 
+  it('409 SNAPSHOT_REQUIRED → 按快照引导修复，保留本地数据', () => {
+    const result = classifySyncFailure({ status: 409, code: 'SNAPSHOT_REQUIRED' });
+    expect(result.action).toBe('refresh_preview');
+    expect(result.requiresRebind).toBe(true);
+    expect(result.preserveLocalData).toBe(true);
+  });
+
   it('409 PREVIEW_STALE → 重新预览合并', () => {
     const result = classifySyncFailure({ status: 409, code: 'PREVIEW_STALE' });
     expect(result.action).toBe('refresh_preview');

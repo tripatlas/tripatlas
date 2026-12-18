@@ -14,6 +14,8 @@ export const SYNC_ERROR_CODES = {
   CONFLICT: 'CONFLICT',
   /** 拉取游标超出服务端已分配位置。 */
   CURSOR_AHEAD: 'CURSOR_AHEAD',
+  /** 拉取游标早于服务端已压缩的检查点，需要按快照引导。 */
+  SNAPSHOT_REQUIRED: 'SNAPSHOT_REQUIRED',
   /** 设备凭证已被撤销，停止同步但保留本地副本。 */
   DEVICE_REVOKED: 'DEVICE_REVOKED',
   /** 账号已被封禁，停止同步但保留本地副本。 */

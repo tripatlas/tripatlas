@@ -155,6 +155,14 @@ export async function purgeBoundPlan(
     await tx.exec('DELETE FROM sync_ops WHERE library_id = ? AND plan_id = ?', [library.id, input.planId]);
     await tx.exec('DELETE FROM sync_op_receipts WHERE library_id = ? AND plan_id = ?', [library.id, input.planId]);
     await tx.exec('DELETE FROM sync_command_receipts WHERE library_id = ? AND plan_id = ?', [library.id, input.planId]);
+    const snapshotRows = await tx.query<{ snapshot_json: string }>(
+      'SELECT snapshot_json FROM sync_snapshots WHERE library_id = ?',
+      [library.id],
+    );
+    let deletedSnapshotBytes = 0;
+    for (const row of snapshotRows.rows) {
+      deletedSnapshotBytes += Buffer.byteLength(String(row.snapshot_json), 'utf8');
+    }
     await tx.exec('DELETE FROM sync_snapshots WHERE library_id = ?', [library.id]);
     await tx.exec('DELETE FROM sync_blob_refs WHERE library_id = ? AND plan_id = ?', [library.id, input.planId]);
     await tx.exec('DELETE FROM plan_library_bindings WHERE plan_id = ?', [input.planId]);
@@ -183,13 +191,15 @@ export async function purgeBoundPlan(
       'UPDATE plan_libraries SET epoch = ?, purge_watermark = ?, updated_at = ? WHERE id = ?',
       [newEpoch, purgeSeq, purgedAt, library.id],
     );
+    const deletedStorageBytes = deletedOpBytes + deletedSnapshotBytes;
     await tx.exec(
       `UPDATE sync_quota_usage
        SET op_count = CASE WHEN op_count > ? THEN op_count - ? ELSE 0 END,
            storage_bytes = CASE WHEN storage_bytes > ? THEN storage_bytes - ? ELSE 0 END,
+           snapshot_bytes = 0,
            updated_at = ?
        WHERE library_id = ?`,
-      [deletedOps, deletedOps, deletedOpBytes, deletedOpBytes, purgedAt, library.id],
+      [deletedOps, deletedOps, deletedStorageBytes, deletedStorageBytes, purgedAt, library.id],
     );
 
     purgePlan(state, input.planId);

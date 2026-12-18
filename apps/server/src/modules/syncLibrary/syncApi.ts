@@ -22,7 +22,6 @@ import {
   SyncKernelError,
   type CausalContext,
   type ForkMergeStats,
-  type MergeSnapshot,
   type MergeState,
   type OpOrigin,
   type PlanProjection,
@@ -43,6 +42,13 @@ import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import type { SessionRepository } from '../auth/repository.js';
 import type { UserRepository } from '../auth/repository.js';
 import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
+import {
+  DEFAULT_QUOTA,
+  buildSnapshotPayload,
+  createCheckpoint,
+  findLatestSnapshot,
+  readQuotaLimits,
+} from './checkpoint.js';
 import { materializeServerPlanProjection } from './projectionMaterializer.js';
 import { assertProjectedEntityLimits } from './entityLimits.js';
 import { SyncLibraryRepository, type LibraryRow } from './repository.js';
@@ -83,13 +89,6 @@ interface BindingSessionRow extends Row {
   confirmed_at: string | null;
   cancelled_at: string | null;
 }
-
-const DEFAULT_QUOTA = {
-  max_storage_bytes: 512 * 1024 * 1024,
-  max_ops: 200_000,
-  max_snapshot_bytes: 64 * 1024 * 1024,
-  max_blobs: 10_000,
-};
 
 const BINDING_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const PULL_DEFAULT_LIMIT = 100;
@@ -459,17 +458,22 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     if (!library) {
       throw new AppError(409, 'CONFLICT', { reason: 'library_not_bound' }, '账号尚未建立同步计划库');
     }
+    const persisted = await findLatestSnapshot(db, library.id);
+    if (
+      persisted &&
+      persisted.epoch === library.epoch &&
+      persisted.librarySeq === library.library_seq
+    ) {
+      res.json(persisted.payload);
+      return;
+    }
     const state = await loadState(repo, library);
-    const snapshot: MergeSnapshot = exportSnapshot(state);
-    res.json({
-      library_id: library.id,
-      epoch: library.epoch,
-      library_seq: library.library_seq,
-      purge_watermark: library.purge_watermark,
-      protocol_version: snapshot.protocolVersion,
-      merge_rules_version: snapshot.mergeRulesVersion,
-      snapshot,
+    const payload = await buildSnapshotPayload(db, {
+      library,
+      state,
+      librarySeq: library.library_seq,
     });
+    res.json(payload);
   });
 
   router.get('/pull', deviceAuth, async (req, res) => {
@@ -493,6 +497,25 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         'CURSOR_AHEAD',
         { cursor: since, library_seq: library.library_seq, epoch: library.epoch },
         '拉取游标超前于服务端计划库',
+      );
+    }
+    const latestSnapshot = await findLatestSnapshot(db, library.id);
+    if (
+      latestSnapshot &&
+      latestSnapshot.epoch === library.epoch &&
+      since < latestSnapshot.librarySeq
+    ) {
+      throw new AppError(
+        409,
+        'SNAPSHOT_REQUIRED',
+        {
+          reason: 'checkpoint_compacted',
+          cursor: since,
+          snapshot_seq: latestSnapshot.librarySeq,
+          library_seq: library.library_seq,
+          epoch: library.epoch,
+        },
+        '同步日志已压缩，请按快照引导后再继续拉取',
       );
     }
     const rows = await db.query<{ library_seq: number | string; plan_id: string; payload_json: string }>(
@@ -567,6 +590,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       const sessionId = newId('bind');
       const previewToken = newToken(32);
       const expiresAt = new Date(Date.now() + BINDING_SESSION_TTL_MS).toISOString();
+      const quota = await readQuotaLimits(tx, library.id);
       await tx.exec(
         `INSERT INTO sync_binding_sessions
            (id, library_id, user_id, device_id, manifest_hash, epoch, library_seq, preview_token_hash, preview_hash,
@@ -583,7 +607,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         merge_rules_version: library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
         preview_token: previewToken,
         expires_at: expiresAt,
-        quota: { ...DEFAULT_QUOTA },
+        quota,
       };
     });
     res.status(201).json(result);
@@ -673,7 +697,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         protocol_version: library.protocol_version ?? SYNC_PROTOCOL_VERSION,
         merge_rules_version: library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
         conflicts_introduced: forkResult.conflictsIntroduced,
-        quota: { ...DEFAULT_QUOTA },
+        quota: await readQuotaLimits(tx, library.id),
       };
     });
     res.json(result);
@@ -907,6 +931,67 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       }
       const state = await loadState(repo, library);
       const baselineOps = session.baseline_ops_json ? (JSON.parse(session.baseline_ops_json) as SyncOp[]) : [];
+      const quotaLimits = await readQuotaLimits(tx, library.id);
+      const quotaRows = await tx.query<Row>(
+        'SELECT storage_bytes, op_count FROM sync_quota_usage WHERE library_id = ?',
+        [library.id],
+      );
+      const quotaUsage = quotaRows.rows[0];
+      let baselineBytes = 0;
+      const baselinePerPlan = new Map<string, number>();
+      for (const op of baselineOps) {
+        baselineBytes += Buffer.byteLength(JSON.stringify(op), 'utf8');
+        baselinePerPlan.set(op.planId, (baselinePerPlan.get(op.planId) ?? 0) + 1);
+      }
+      const currentOpCount = Number(quotaUsage?.['op_count'] ?? 0);
+      const currentStorageBytes = Number(quotaUsage?.['storage_bytes'] ?? 0);
+      if (currentOpCount + baselineOps.length > quotaLimits.max_ops) {
+        throw new AppError(
+          409,
+          'SYNC_QUOTA_EXCEEDED',
+          {
+            reason: 'op_log_limit_exceeded',
+            scope: 'library',
+            op_count: currentOpCount,
+            incoming: baselineOps.length,
+            max_ops: quotaLimits.max_ops,
+          },
+          '账号计划库操作日志数超过上限',
+        );
+      }
+      if (currentStorageBytes + baselineBytes > quotaLimits.max_storage_bytes) {
+        throw new AppError(
+          409,
+          'SYNC_QUOTA_EXCEEDED',
+          {
+            reason: 'storage_quota_exceeded',
+            storage_bytes: currentStorageBytes,
+            incoming_bytes: baselineBytes,
+            max_storage_bytes: quotaLimits.max_storage_bytes,
+          },
+          '账号计划库存储配额不足',
+        );
+      }
+      for (const [planId, incoming] of baselinePerPlan) {
+        const existingPlanOps = await tx.query<{ total: number | string }>(
+          'SELECT COUNT(*) AS total FROM sync_ops WHERE library_id = ? AND plan_id = ?',
+          [library.id, planId],
+        );
+        if (Number(existingPlanOps.rows[0]?.total ?? 0) + incoming > config.syncMaxOpsPerPlan) {
+          throw new AppError(
+            409,
+            'SYNC_QUOTA_EXCEEDED',
+            {
+              reason: 'plan_op_limit_exceeded',
+              scope: 'plan',
+              plan_id: planId,
+              incoming,
+              max_ops_per_plan: config.syncMaxOpsPerPlan,
+            },
+            '单计划操作日志数超过上限',
+          );
+        }
+      }
       for (const op of baselineOps) {
         const applied = applyOp(state, op);
         if (applied.status !== 'applied') {
@@ -986,6 +1071,20 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         stateJson: JSON.stringify(state),
         now,
       });
+      if (config.syncCheckpointIntervalOps > 0) {
+        const uncompressed = await tx.query<{ total: number | string }>(
+          'SELECT COUNT(*) AS total FROM sync_ops WHERE library_id = ?',
+          [library.id],
+        );
+        if (Number(uncompressed.rows[0]?.total ?? 0) >= config.syncCheckpointIntervalOps) {
+          await createCheckpoint(tx, {
+            library,
+            librarySeq: finalSeq,
+            state,
+            now,
+          });
+        }
+      }
       await tx.exec(
         "UPDATE sync_binding_sessions SET status = 'confirmed', confirmed_at = ?, preview_hash = ? WHERE id = ?",
         [now, session.preview_hash, session.id],
@@ -1195,8 +1294,60 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
             return rejected;
           }
           assertProjectedEntityLimits(projectionBefore, config);
-          const seqInfo = await repo.allocateLibrarySeq(library.id, now);
           const payloadJson = JSON.stringify(rawOp);
+          const payloadBytes = Buffer.byteLength(payloadJson, 'utf8');
+          const quotaLimits = await readQuotaLimits(tx, library.id);
+          const quotaRows = await tx.query<Row>(
+            'SELECT storage_bytes, op_count FROM sync_quota_usage WHERE library_id = ?',
+            [library.id],
+          );
+          const quotaUsage = quotaRows.rows[0];
+          const currentOpCount = Number(quotaUsage?.['op_count'] ?? 0);
+          const currentStorageBytes = Number(quotaUsage?.['storage_bytes'] ?? 0);
+          if (currentOpCount >= quotaLimits.max_ops) {
+            throw new AppError(
+              409,
+              'SYNC_QUOTA_EXCEEDED',
+              {
+                reason: 'op_log_limit_exceeded',
+                scope: 'library',
+                op_count: currentOpCount,
+                max_ops: quotaLimits.max_ops,
+              },
+              '账号计划库操作日志数超过上限',
+            );
+          }
+          if (currentStorageBytes + payloadBytes > quotaLimits.max_storage_bytes) {
+            throw new AppError(
+              409,
+              'SYNC_QUOTA_EXCEEDED',
+              {
+                reason: 'storage_quota_exceeded',
+                storage_bytes: currentStorageBytes,
+                incoming_bytes: payloadBytes,
+                max_storage_bytes: quotaLimits.max_storage_bytes,
+              },
+              '账号计划库存储配额不足',
+            );
+          }
+          const planOpRows = await tx.query<{ total: number | string }>(
+            'SELECT COUNT(*) AS total FROM sync_ops WHERE library_id = ? AND plan_id = ?',
+            [library.id, rawOp.planId],
+          );
+          if (Number(planOpRows.rows[0]?.total ?? 0) >= config.syncMaxOpsPerPlan) {
+            throw new AppError(
+              409,
+              'SYNC_QUOTA_EXCEEDED',
+              {
+                reason: 'plan_op_limit_exceeded',
+                scope: 'plan',
+                plan_id: rawOp.planId,
+                max_ops_per_plan: config.syncMaxOpsPerPlan,
+              },
+              '单计划操作日志数超过上限',
+            );
+          }
+          const seqInfo = await repo.allocateLibrarySeq(library.id, now);
           await repo.insertOp({
             libraryId: library.id,
             librarySeq: seqInfo.librarySeq,
@@ -1221,7 +1372,21 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
             stateJson: JSON.stringify(state),
             now,
           });
-          await repo.bumpQuotaUsage(library.id, Buffer.byteLength(payloadJson, 'utf8'), now);
+          await repo.bumpQuotaUsage(library.id, payloadBytes, now);
+          if (config.syncCheckpointIntervalOps > 0) {
+            const uncompressed = await tx.query<{ total: number | string }>(
+              'SELECT COUNT(*) AS total FROM sync_ops WHERE library_id = ?',
+              [library.id],
+            );
+            if (Number(uncompressed.rows[0]?.total ?? 0) >= config.syncCheckpointIntervalOps) {
+              await createCheckpoint(tx, {
+                library,
+                librarySeq: seqInfo.librarySeq,
+                state,
+                now,
+              });
+            }
+          }
           const accepted = {
             ...localResult,
             status: 'accepted',
@@ -1305,18 +1470,19 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
           [library.id],
         );
         const usage = usageRows.rows[0];
+        const limits = await readQuotaLimits(db, library.id);
         if (
           usage &&
-          (Number(usage.blob_count) >= DEFAULT_QUOTA.max_blobs ||
-            Number(usage.storage_bytes) + contentLength > DEFAULT_QUOTA.max_storage_bytes)
+          (Number(usage.blob_count) >= limits.max_blobs ||
+            Number(usage.storage_bytes) + contentLength > limits.max_storage_bytes)
         ) {
           throw new AppError(
             409,
             'SYNC_QUOTA_EXCEEDED',
             {
               reason: 'quota_exceeded',
-              max_storage_bytes: DEFAULT_QUOTA.max_storage_bytes,
-              max_blobs: DEFAULT_QUOTA.max_blobs,
+              max_storage_bytes: limits.max_storage_bytes,
+              max_blobs: limits.max_blobs,
             },
             '同步配额已用尽',
           );
@@ -1358,7 +1524,8 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       const quota = await db.query<Row>('SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?', [library.id]);
       const usedBlobs = Number(quota.rows[0]?.['blob_count'] ?? 0);
       const usedBytes = Number(quota.rows[0]?.['storage_bytes'] ?? 0);
-      if (usedBlobs >= DEFAULT_QUOTA.max_blobs || usedBytes + body.byteLength > DEFAULT_QUOTA.max_storage_bytes) {
+      const limits = await readQuotaLimits(db, library.id);
+      if (usedBlobs >= limits.max_blobs || usedBytes + body.byteLength > limits.max_storage_bytes) {
         throw new AppError(409, 'SYNC_QUOTA_EXCEEDED', { reason: 'quota_exceeded' }, '同步库配额不足');
       }
       let written: { sha256: string; byteSize: number };

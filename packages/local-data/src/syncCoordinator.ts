@@ -772,15 +772,19 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
           signal,
         );
         if (pullResp.status >= 400) {
-          if (pullResp.status === 409 && wireErrorCode(pullResp.json) === 'CURSOR_AHEAD') {
+          const pullErrorCode = wireErrorCode(pullResp.json);
+          if (
+            pullResp.status === 409 &&
+            (pullErrorCode === 'CURSOR_AHEAD' || pullErrorCode === 'SNAPSHOT_REQUIRED')
+          ) {
             return await handleRepair({
               passGeneration,
               now,
               signal,
               bindingLibraryId,
               cursor,
-              triggerCode: 'CURSOR_AHEAD',
-              reasonCode: wireErrorReason(pullResp.json) ?? 'CURSOR_AHEAD',
+              triggerCode: pullErrorCode,
+              reasonCode: wireErrorReason(pullResp.json) ?? pullErrorCode,
             });
           }
           return await failFromResponse(pullResp, now);
