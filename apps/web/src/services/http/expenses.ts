@@ -186,6 +186,90 @@ export function fromExpenseWire(view: ExpenseView): Expense {
   return expense;
 }
 
+/** 命令层返回的账单修订值（camelCase，金额单位分，小数以十进制字符串传递）。 */
+export interface ExpenseRevisionCommandValue {
+  occurredOn: string;
+  phaseId?: string | null;
+  phaseAuto: boolean;
+  category: string;
+  paymentMethod: string;
+  payerId: string;
+  amountCents: number;
+  amountCnyCents: number;
+  currency: string;
+  fxRate: string | null;
+  unitBasis: string;
+  unitPriceCents: number | null;
+  quantity: string | null;
+  splitMode: string;
+  participants: string[];
+  shares: Record<string, number>;
+  note: string | null;
+  attachmentIds?: string[];
+  relatedExpenseId: string | null;
+  budgetItemId: string | null;
+  nodeKey: string | null;
+  createdAt: string;
+}
+
+/** 命令层账单修订值 → 共享 `Expense`。 */
+export function fromExpenseRevision(
+  planId: string,
+  expenseId: string,
+  revision: ExpenseRevisionCommandValue,
+): Expense {
+  const fxRate = revision.fxRate === null ? null : Number(revision.fxRate);
+  const quantity = revision.quantity === null ? null : Number(revision.quantity);
+  return fromExpenseWire({
+    id: expenseId,
+    plan_id: planId,
+    occurred_on: revision.occurredOn,
+    phase_id: revision.phaseId ?? null,
+    phase_auto: revision.phaseAuto,
+    category: revision.category,
+    payment_method: revision.paymentMethod,
+    payer_id: revision.payerId,
+    amount: revision.amountCents,
+    amount_cny: revision.amountCnyCents,
+    currency: revision.currency,
+    fx_rate: typeof fxRate === 'number' && Number.isFinite(fxRate) ? fxRate : null,
+    unit_basis: revision.unitBasis,
+    unit_price: revision.unitPriceCents,
+    quantity: typeof quantity === 'number' && Number.isFinite(quantity) ? quantity : null,
+    split_mode: revision.splitMode,
+    participants: revision.participants,
+    shares: revision.shares,
+    note: revision.note,
+    receipts: revision.attachmentIds ?? [],
+    related_expense_id: revision.relatedExpenseId,
+    budget_item_id: revision.budgetItemId,
+    node_key: revision.nodeKey,
+    revision: 0,
+    deleted_at: null,
+    created_at: revision.createdAt,
+    updated_at: revision.createdAt,
+  });
+}
+
+/** 账单 → `expense.create` 命令载荷（不含幂等键、只读字段与客户端生成的 id）。 */
+export function toCreateExpenseCommandPayload(expense: Expense): Record<string, unknown> {
+  const body = toCreateExpenseBody(expense, '');
+  delete body['client_mutation_id'];
+  if (expense.amount_cny !== undefined) body['amount_cny'] = expense.amount_cny;
+  return body;
+}
+
+/** 账单整修订补丁 → `expense.update` 命令载荷（附带 expense_id）。 */
+export function toUpdateExpenseCommandPayload(
+  expenseId: string,
+  patch: Partial<Expense>,
+): Record<string, unknown> {
+  const body = toUpdateExpenseBody(patch);
+  body['expense_id'] = expenseId;
+  if (patch.amount_cny !== undefined) body['amount_cny'] = patch.amount_cny;
+  return body;
+}
+
 /**
  * 账单 → 服务端创建请求体（**白名单**：剥掉只读字段）。
  *

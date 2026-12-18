@@ -29,7 +29,14 @@ import {
   type UserAiConfigView,
 } from './ai';
 import { draftsApi, type DraftSummary } from './drafts';
-import { expenseApi, type Receipt } from './expenses';
+import {
+  expenseApi,
+  fromExpenseRevision,
+  toCreateExpenseCommandPayload,
+  toUpdateExpenseCommandPayload,
+  type ExpenseRevisionCommandValue,
+  type Receipt,
+} from './expenses';
 import { itineraryApi } from './itinerary';
 import { memberApi, type InvitationResult } from './members';
 import { planApi } from './plans';
@@ -773,28 +780,138 @@ export async function getSettlementBalances(
   return Array.isArray(settlement.balances) ? settlement.balances : [];
 }
 
-/** 新增账单（走服务端分摊引擎，幂等键 `client_mutation_id`）。 */
-export async function createExpense(planId: string, expense: Expense): Promise<Expense> {
-  return expenseApi.create(planId, expense, newId('mut'));
+function expenseFromCommandResult(planId: string, result: Record<string, unknown>): Expense {
+  const expenseId = result['expense_id'];
+  const revision = result['expense'];
+  if (
+    typeof expenseId !== 'string' ||
+    !revision ||
+    typeof revision !== 'object' ||
+    Array.isArray(revision)
+  ) {
+    throw new Error('账单命令响应格式不正确');
+  }
+  return fromExpenseRevision(planId, expenseId, revision as unknown as ExpenseRevisionCommandValue);
 }
 
-/** 更新账单。 */
+async function createExpenseWithBaseline(
+  planId: string,
+  expense: Expense,
+  baseline: SyncBaseline,
+): Promise<Expense> {
+  const result = await executeSyncCommand(
+    planId,
+    'expense.create',
+    toCreateExpenseCommandPayload(expense),
+    String(baseline.revision),
+    newId('mut'),
+  );
+  return expenseFromCommandResult(planId, result);
+}
+
+/** 新增账单（已绑定计划走 `expense.create`，未绑定走旧路由）。 */
+export async function createExpense(planId: string, expense: Expense): Promise<Expense> {
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) return createExpenseWithBaseline(planId, expense, baseline);
+  try {
+    return await expenseApi.create(planId, expense, newId('mut'));
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return createExpenseWithBaseline(planId, expense, await getSyncBaseline(planId));
+  }
+}
+
+async function updateExpenseWithBaseline(
+  planId: string,
+  expenseId: string,
+  patch: Partial<Expense>,
+  baseline: SyncBaseline,
+): Promise<Expense> {
+  const result = await executeSyncCommand(
+    planId,
+    'expense.update',
+    toUpdateExpenseCommandPayload(expenseId, patch),
+    String(baseline.revision),
+    undefined,
+    fieldBaseTokens(baseline, [`expense/${expenseId}/revision`]),
+  );
+  return expenseFromCommandResult(planId, result);
+}
+
+/** 更新账单（已绑定计划走整修订 `expense.update`，未绑定走旧路由）。 */
 export async function updateExpense(
   planId: string,
   expenseId: string,
   patch: Partial<Expense>,
 ): Promise<Expense> {
-  return expenseApi.update(planId, expenseId, patch);
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) return updateExpenseWithBaseline(planId, expenseId, patch, baseline);
+  try {
+    return await expenseApi.update(planId, expenseId, patch);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return updateExpenseWithBaseline(planId, expenseId, patch, await getSyncBaseline(planId));
+  }
 }
 
-/** 软删除账单。 */
+async function deleteExpenseWithBaseline(
+  planId: string,
+  expenseId: string,
+  baseline: SyncBaseline,
+): Promise<void> {
+  await executeSyncCommand(
+    planId,
+    'expense.delete',
+    { expense_id: expenseId },
+    String(baseline.revision),
+    undefined,
+    fieldBaseTokens(baseline, [`expense/${expenseId}/lifecycle`]),
+  );
+}
+
+/** 软删除账单（已绑定计划走 `expense.delete`，未绑定走旧路由）。 */
 export async function deleteExpense(planId: string, expenseId: string): Promise<void> {
-  await expenseApi.remove(planId, expenseId);
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) {
+    await deleteExpenseWithBaseline(planId, expenseId, baseline);
+    return;
+  }
+  try {
+    await expenseApi.remove(planId, expenseId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    await deleteExpenseWithBaseline(planId, expenseId, await getSyncBaseline(planId));
+  }
 }
 
-/** 恢复账单。 */
+async function restoreExpenseWithBaseline(
+  planId: string,
+  expenseId: string,
+  baseline: SyncBaseline,
+): Promise<Expense> {
+  await executeSyncCommand(
+    planId,
+    'expense.restore',
+    { expense_id: expenseId },
+    String(baseline.revision),
+    undefined,
+    fieldBaseTokens(baseline, [`expense/${expenseId}/lifecycle`]),
+  );
+  const restored = (await listExpensesAll(planId)).find((item) => item.id === expenseId);
+  if (!restored) throw new Error('恢复后的账单未找到');
+  return restored;
+}
+
+/** 恢复账单（已绑定计划走 `expense.restore`，未绑定走旧路由）。 */
 export async function restoreExpense(planId: string, expenseId: string): Promise<Expense> {
-  return expenseApi.restore(planId, expenseId);
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) return restoreExpenseWithBaseline(planId, expenseId, baseline);
+  try {
+    return await expenseApi.restore(planId, expenseId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return restoreExpenseWithBaseline(planId, expenseId, await getSyncBaseline(planId));
+  }
 }
 
 /** 为账单上传票据（最多 3 张，单张不超过 5MB）。 */
