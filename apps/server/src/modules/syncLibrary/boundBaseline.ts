@@ -11,9 +11,56 @@ import {
   listConflicts,
   type MergeState,
   type PlanProjection,
+  type ProjectedRegister,
 } from '@tripatlas/sync';
 
 import { AppError } from '../../lib/errors.js';
+
+/** 未解析或缺失寄存器的基线令牌值。 */
+export const ABSENT_BASELINE_TOKEN = 'absent';
+
+/** 单寄存器基线视图。 */
+export interface BaselineRegisterView {
+  status: ProjectedRegister['status'];
+  token: string;
+  value_hash: string | null;
+}
+
+/** 计划当前基线快照（字段组令牌与投影 etag/revision 同源计算）。 */
+export interface PlanBaselineView {
+  revision: number;
+  projectionEtag: string;
+  tokens: Record<string, string>;
+  registers: Record<string, BaselineRegisterView>;
+}
+
+/** 单寄存器基线令牌：仅已解析寄存器使用 valueHash，其余统一为 `absent`。 */
+export function deriveRegisterBaselineToken(register: ProjectedRegister | undefined): string {
+  if (!register || register.status !== 'resolved') return ABSENT_BASELINE_TOKEN;
+  return register.valueHash ?? ABSENT_BASELINE_TOKEN;
+}
+
+/** 读取投影的完整基线：revision、etag、字段组令牌与状态，供 Web 表单提交携带。 */
+export function derivePlanBaseline(projection: PlanProjection): PlanBaselineView {
+  const tokens: Record<string, string> = {};
+  const registers: Record<string, BaselineRegisterView> = {};
+  for (const path of Object.keys(projection.registers).sort()) {
+    const register = projection.registers[path];
+    const token = deriveRegisterBaselineToken(register);
+    tokens[path] = token;
+    registers[path] = {
+      status: register?.status ?? 'absent',
+      token,
+      value_hash: register && register.status === 'resolved' ? (register.valueHash ?? null) : null,
+    };
+  }
+  return {
+    revision: deriveProjectionRevision(projection),
+    projectionEtag: derivePlanProjectionEtag(projection),
+    tokens,
+    registers,
+  };
+}
 
 /** 单寄存器基线令牌校验结果。 */
 export interface BaselineCheckInput {
@@ -82,7 +129,7 @@ export function assertBoundCommandBaseline(input: BaselineCheckInput): void {
     for (const [registerPath, expected] of Object.entries(input.baseTokens)) {
       const register = projection.registers[registerPath];
       const actual = register && register.status === 'resolved' ? register.valueHash ?? null : null;
-      const actualToken = actual ?? 'absent';
+      const actualToken = deriveRegisterBaselineToken(register);
       if (expected !== actualToken) {
         const registerConflict = conflicts.find((item) => item.register === registerPath) ?? null;
         throw new AppError(

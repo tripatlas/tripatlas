@@ -929,4 +929,90 @@ describe('绑定计划命令层（TODO 6.4-6.5）', () => {
       .set('Authorization', `Bearer ${deviceToken}`);
     expect(afterDelete.status).toBe(404);
   });
+
+  it('基线端点返回与投影同源的字段组令牌，匹配令牌可写入、过期令牌返回 409', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '基线通道计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+
+    const detail = await harness
+      .request()
+      .get(`/api/plans/${planId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(detail.status).toBe(200);
+
+    const baseline = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/baseline`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(baseline.status).toBe(200);
+    expect(baseline.body['plan_id']).toBe(planId);
+    expect(baseline.body['revision']).toBe(detail.body['revision']);
+    expect(String(baseline.body['projection_etag'])).toMatch(/^sha256:/);
+    const tokens = baseline.body['tokens'] as Record<string, string>;
+    const registers = baseline.body['registers'] as Record<string, { status: string; token: string; value_hash: string | null }>;
+    const originPath = planRegisterPath('origin');
+    const originRegister = registers[originPath];
+    expect(originRegister?.status).toBe('resolved');
+    expect(originRegister?.token).toBe(originRegister?.value_hash);
+    expect(tokens[originPath]).toBe(originRegister?.token);
+    expect(String(tokens[originPath]).length).toBeGreaterThan(0);
+
+    const updated = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'plan.update',
+        payload: { origin: '贵阳' },
+        base_revision_id: String(baseline.body['revision']),
+        base_tokens: { [originPath]: tokens[originPath] },
+      });
+    expect(updated.status).toBe(200);
+
+    const latest = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/baseline`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(latest.status).toBe(200);
+    const latestTokens = latest.body['tokens'] as Record<string, string>;
+    expect(latestTokens[originPath]).not.toBe(tokens[originPath]);
+
+    const staleToken = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'plan.update',
+        payload: { origin: '成都' },
+        base_revision_id: String(latest.body['revision']),
+        base_tokens: { [originPath]: tokens[originPath] },
+      });
+    expect(staleToken.status).toBe(409);
+    expect(staleToken.body['error']['code']).toBe('CONFLICT');
+    expect(staleToken.body['error']['details']['reason']).toBe('baseline_token_mismatch');
+    expect(staleToken.body['error']['details']['register']).toBe(originPath);
+    expect(staleToken.body['error']['details']['expected_token']).toBe(tokens[originPath]);
+    expect(staleToken.body['error']['details']['current_token']).toBe(latestTokens[originPath]);
+    expect(staleToken.body['error']['details']['current_revision']).toBe(latest.body['revision']);
+
+    const accepted = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'plan.update',
+        payload: { origin: '成都' },
+        base_revision_id: String(latest.body['revision']),
+        base_tokens: { [originPath]: latestTokens[originPath] },
+      });
+    expect(accepted.status).toBe(200);
+
+    const unbound = await createPlan(harness, ownerToken, '未绑定计划');
+    const unboundBaseline = await harness
+      .request()
+      .get(`/api/plans/${unbound.planId}/sync-commands/baseline`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(unboundBaseline.status).toBe(409);
+    expect(unboundBaseline.body['error']['details']['reason']).toBe('plan_not_bound');
+  });
 });

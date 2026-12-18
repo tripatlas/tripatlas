@@ -427,7 +427,7 @@
 
 ### 8.5 Web 写路径
 
-- 已绑定计划的写入必须携带基线令牌：缺少时返回 `400 BASELINE_REQUIRED`；版本字段使用不透明 `base_revision_id` 或字段组修订令牌。
+- 已绑定计划的写入必须携带基线令牌：缺少时返回 `400 BASELINE_REQUIRED`；版本字段使用不透明 `base_revision_id` 或字段组修订令牌。`GET /api/plans/:planId/sync-commands/baseline` 返回与投影 `valueHash` 同源计算的 `revision`、`projection_etag`、`tokens` 与各寄存器状态，未解析或缺失寄存器令牌为 `absent`；服务端校验与读取共用同一计算函数。
 - 基线过期或并发冲突返回 `409 CONFLICT`，`details` 携带冲突 ID、候选完整值、当前修订与解决端点；`ApiError` 透传 `details`。
 - Web 提供冲突列表、候选对比、解决与刷新界面；移除 `onlineApi.updatePlan` 的 GET 合并读改写。
 - 版本创建携带 `expected_active_version_id`，派生阶段版本携带 `base_version_id`。

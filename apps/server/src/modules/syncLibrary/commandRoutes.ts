@@ -26,6 +26,8 @@ import {
   ITINERARY_VERSION_SOURCES,
   PAYMENT_METHODS,
   SPLIT_MODES,
+  SYNC_MERGE_RULES_VERSION,
+  SYNC_PROTOCOL_VERSION,
   UNIT_BASES,
   attachmentRegisterPath,
   expenseRegisterPath,
@@ -34,9 +36,11 @@ import {
   listConflicts,
   memberRegisterPath,
   planRegisterPath,
+  projectPlan,
   type ExpenseRevisionValue,
   type ItineraryVersionContentValue,
   type MemberProfileValue,
+  type MergeState,
   type PlanProjection,
 } from '@tripatlas/sync';
 
@@ -53,6 +57,7 @@ import { requireAuth } from '../../middleware/auth.js';
 import type { RbacDeps } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
 import type { MemberRepository } from '../members/repository.js';
+import { derivePlanBaseline } from './boundBaseline.js';
 import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext } from './commandRunner.js';
 import { SyncLibraryRepository } from './repository.js';
 
@@ -564,6 +569,49 @@ function executeCommand(
 export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
   const router = Router();
   const auth = requireAuth(deps.rbac);
+
+  // 基线读取：返回与命令层校验同源的 revision / projection etag / 字段组令牌。
+  router.get('/:planId/sync-commands/baseline', auth, async (req: Request, res: Response) => {
+    const planId = String(req.params['planId']);
+    const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
+    if (!member || member.status !== 'active') {
+      throw AppError.forbidden({ reason: 'not_plan_member' }, '你不是该计划的成员');
+    }
+    const repo = new SyncLibraryRepository(deps.db);
+    const binding = await repo.findBindingByPlan(planId);
+    if (!binding) {
+      throw new AppError(409, 'CONFLICT', { reason: 'plan_not_bound', plan_id: planId }, '计划尚未绑定同步空间，不能读取同步基线');
+    }
+    const library = await repo.findLibraryById(binding.library_id);
+    if (!library) {
+      throw new AppError(409, 'CONFLICT', { reason: 'library_missing' }, '账号计划库不存在');
+    }
+    const stateRow = await repo.findState(library.id);
+    const state: MergeState = stateRow
+      ? (JSON.parse(String(stateRow.state_json)) as MergeState)
+      : {
+          libraryId: library.id,
+          protocolVersion: Number(library.protocol_version ?? SYNC_PROTOCOL_VERSION),
+          mergeRulesVersion: Number(library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION),
+          knowledge: { frontier: {}, sparse: [] },
+          maxLamport: 0,
+          plans: {},
+          appliedOps: {},
+          origins: {},
+          purgedPlanIds: [],
+        };
+    const baseline = derivePlanBaseline(projectPlan(state, planId));
+    res.status(200).json({
+      plan_id: planId,
+      library_id: library.id,
+      epoch: Number(library.epoch),
+      library_seq: Number(library.library_seq),
+      revision: baseline.revision,
+      projection_etag: baseline.projectionEtag,
+      tokens: baseline.tokens,
+      registers: baseline.registers,
+    });
+  });
 
   // 冲突列表（读取投影后可看到完整候选）。
   router.get('/:planId/sync-commands/conflicts', auth, async (req: Request, res: Response) => {
