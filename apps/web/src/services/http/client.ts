@@ -325,6 +325,36 @@ export async function uploadMultipart<T>(
   return (text ? safeJsonParse(text) : null) as T;
 }
 
+/** 上传原始字节（application/octet-stream 等），由调用方提供内容类型与校验头。 */
+export async function uploadOctets<T>(
+  path: string,
+  body: BodyInit,
+  headers: Record<string, string> = {},
+  signal?: AbortSignal,
+): Promise<T> {
+  const url = apiUrl(path);
+  const requestHeaders: Record<string, string> = { ...headers };
+  if (authToken) requestHeaders['Authorization'] = `Bearer ${authToken}`;
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), { method: 'POST', headers: requestHeaders, body, signal });
+  } catch (error) {
+    throw toTransportError(error, signal?.aborted === true);
+  }
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  if (!response.ok) {
+    const payload = safeJsonParse(text);
+    throw new ApiError(
+      response.status,
+      extractMessage(payload) ?? '上传失败',
+      extractCode(payload),
+      extractDetails(payload),
+    );
+  }
+  return (text ? safeJsonParse(text) : null) as T;
+}
+
 /**
  * 下载需要登录鉴权的二进制资源（例如票据文件）。
  *

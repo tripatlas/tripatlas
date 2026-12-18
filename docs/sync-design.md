@@ -433,6 +433,7 @@
 - Web 匿名成员新增、显示名/顺序/非 owner 角色修改与软删除走 `member.add`/`member.update`/`member.remove` 命令，修改与删除携带受影响字段组令牌，不调用账号成员旧路由；已绑定计划 Web 团队页隐藏账号成员邀请、角色变更与所有权转移入口并显示说明，不把服务端 403 作为通用错误暴露。
 - 版本与阶段写路径：已绑定计划创建版本走 `version.create` 并携带当前 `expected_active_version_id`、`plan/activeVersionId` 令牌（回退版本另带 `base_version_id`）；阶段更新走 `version.set_phases` 以 `base_version_id` 从当前生效版本派生，携带 `plan/activeVersionId` 与基础版本 `content` 字段组令牌；在线切换 `version.activate` 与删除墓碑 `version.delete` 走命令并携带 `plan/activeVersionId` 与目标 `lifecycle` 令牌。仅未绑定计划调用旧 `itineraryApi` 写路由；并发进入绑定时重新读取基线改走命令，不先调用旧写再失败回退。
 - 账单整修订：`expense.create`/`expense.update`/`expense.delete`/`expense.restore` 携带计划基线修订号；更新携带 `expense/<id>/revision` 字段组令牌，删除与恢复携带 `expense/<id>/lifecycle` 令牌，整修订字段白名单不包含 `receipts`、`revision` 与客户端账单 ID，金额（分）与汇率/数量按命令 DTO 数值提交，命令返回的修订映射为前端 `Expense`；未绑定计划才走旧账单路由，并发进入绑定时重读基线改走命令。
+- 附件上传与墓碑删除：Web 会话通过 `POST /api/plans/:planId/sync-commands/attachments/blobs` 上传 blob（解析请求体前校验 active 成员、`expense:create` 能力与绑定库；MIME 白名单、大小与配额；原子写 blob 并登记 `sync_blobs`/配额），成功后发 `attachment.add` 命令带基线；删除走 `attachment.delete` 墓碑命令并携带 `expense/<id>/revision`、`attachment/<id>/lifecycle` 字段组令牌，不直接写 `receipts_json` 或账单 revision。下载走 `GET /api/plans/:planId/sync-commands/attachments/:attachmentId/content`（成员与绑定校验、安全响应头）；未绑定保留旧路由，并发进入绑定时重读基线。ReceiptDialog 提供删除入口。
 - 草稿采纳走命令层单事务且幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计，重试不重复落版本。
 - 已绑定计划首版关闭 MCP 与平台 AI 的正式写回，临时草稿生成可保留。
 

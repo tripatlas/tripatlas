@@ -303,7 +303,8 @@ export interface OnlineServices {
     deleteExpense(planId: string, expenseId: string): Promise<void>;
     restoreExpense(planId: string, expenseId: string): Promise<Expense>;
     uploadReceipt(planId: string, expenseId: string, files: File[]): Promise<Receipt[]>;
-    downloadReceipt(receiptId: string): Promise<Blob>;
+    downloadReceipt(receiptId: string, planId?: string): Promise<Blob>;
+    deleteReceipt(planId: string, expenseId: string, attachmentId: string): Promise<void>;
   };
   drafts: {
     listDrafts(

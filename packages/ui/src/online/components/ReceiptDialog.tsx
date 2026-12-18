@@ -42,6 +42,7 @@ export function ReceiptDialog({
   const [selected, setSelected] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ url: string; mime: string; id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const previewRef = useRef<string | null>(null);
@@ -103,9 +104,29 @@ export function ReceiptDialog({
   };
 
   const loadBlob = async (receiptId: string): Promise<{ blob: Blob; url: string; mime: string }> => {
-    const blob = await services.expenses.downloadReceipt(receiptId);
+    const blob = await services.expenses.downloadReceipt(receiptId, planId);
     const mime = blob.type || uploadedById.get(receiptId)?.mime || '';
     return { blob, url: URL.createObjectURL(blob), mime };
+  };
+
+  const removeReceipt = async (receiptId: string): Promise<void> => {
+    if (!expense) return;
+    setDeletingId(receiptId);
+    setError(null);
+    try {
+      await services.expenses.deleteReceipt(planId, expense.id, receiptId);
+      setReceiptIds((prev) => prev.filter((item) => item !== receiptId));
+      if (preview?.id === receiptId) {
+        if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+        previewRef.current = null;
+        setPreview(null);
+      }
+      await onUploaded();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '票据删除失败');
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const openPreview = async (receiptId: string): Promise<void> => {
@@ -204,6 +225,15 @@ export function ReceiptDialog({
                     data-testid={`receipt-download-${id}`}
                   >
                     下载
+                  </Button>
+                  <Button
+                    size="small"
+                    color="error"
+                    disabled={loadingId === id || deletingId === id}
+                    onClick={() => void removeReceipt(id)}
+                    data-testid={`receipt-delete-${id}`}
+                  >
+                    删除
                   </Button>
                 </li>
               );

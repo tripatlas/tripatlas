@@ -1648,7 +1648,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
   return router;
 }
 
-const ALLOWED_BLOB_MIME_TYPES = new Set([
+export const ALLOWED_BLOB_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
   'image/webp',

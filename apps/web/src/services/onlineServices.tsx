@@ -11,7 +11,6 @@ import {
 } from '@tripatlas/ui/online';
 import { getAiChannels, getAiTxt } from './http/ai';
 import { draftsApi } from './http/drafts';
-import { expenseApi } from './http/expenses';
 import { setSharePassword } from './http/client';
 import * as onlineApi from './http/onlineApi';
 import type { PlanForm } from '../data/types';
@@ -110,7 +109,10 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => onlineApi.restoreExpense(planId, expenseId)),
     uploadReceipt: (planId, expenseId, files) =>
       guarded(() => onlineApi.uploadReceipt(planId, expenseId, files)),
-    downloadReceipt: (receiptId) => guarded(() => expenseApi.downloadReceipt(receiptId)),
+    downloadReceipt: (receiptId, planId) =>
+      guarded(() => onlineApi.downloadReceipt(receiptId, planId)),
+    deleteReceipt: (planId, expenseId, attachmentId) =>
+      guarded(() => onlineApi.deleteAttachment(planId, expenseId, attachmentId)),
   },
   drafts: {
     listDrafts: (planId, status) => guarded(() => onlineApi.listDrafts(planId, status)),

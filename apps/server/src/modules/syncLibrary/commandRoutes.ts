@@ -6,7 +6,7 @@
  * 冲突读取与解决：`GET /api/plans/:planId/sync-commands/conflicts`、
  * `POST /api/plans/:planId/sync-commands/conflicts/:conflictId/resolve`。
  */
-import { Router, type Request, type Response } from 'express';
+import { raw as rawBody, Router, type Request, type Response } from 'express';
 import { z, type ZodTypeAny } from 'zod';
 import {
   CONTRACT_VERSION,
@@ -59,6 +59,10 @@ import { validateBody } from '../../middleware/validate.js';
 import type { MemberRepository } from '../members/repository.js';
 import { derivePlanBaseline } from './boundBaseline.js';
 import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext } from './commandRunner.js';
+import { hasCapability } from '../../lib/capabilities.js';
+import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
+import { readQuotaLimits } from './checkpoint.js';
+import { ALLOWED_BLOB_MIME_TYPES } from './syncApi.js';
 import { SyncLibraryRepository } from './repository.js';
 
 /** 路由依赖。 */
@@ -611,6 +615,158 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
       tokens: baseline.tokens,
       registers: baseline.registers,
     });
+  });
+
+  const requireAttachmentUploader = async (req: Request, res: Response, next: () => void): Promise<void> => {
+    const planId = String(req.params['planId']);
+    const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
+    if (!member || member.status !== 'active') {
+      throw AppError.forbidden({ reason: 'not_plan_member' }, '你不是该计划的成员');
+    }
+    if (!hasCapability(member.role, 'expense:create')) {
+      throw AppError.forbidden({ reason: 'missing_capability', capability: 'expense:create' }, '没有上传附件的权限');
+    }
+    const repo = new SyncLibraryRepository(deps.db);
+    const binding = await repo.findBindingByPlan(planId);
+    if (!binding) {
+      throw new AppError(409, 'CONFLICT', { reason: 'plan_not_bound', plan_id: planId }, '计划尚未绑定同步空间，不能上传附件');
+    }
+    const library = await repo.findLibraryById(binding.library_id);
+    if (!library) {
+      throw new AppError(409, 'CONFLICT', { reason: 'library_missing' }, '账号计划库不存在');
+    }
+    res.locals['attachmentLibraryId'] = library.id;
+    next();
+  };
+
+  // Web 会话附件上传：先完成成员能力与绑定校验，再解析原始字节；刷新/新设备无需设备凭证。
+  router.post(
+    '/:planId/sync-commands/attachments/blobs',
+    auth,
+    requireAttachmentUploader,
+    rawBody({ type: 'application/octet-stream', limit: deps.config.maxUploadBytes }),
+    async (req: Request, res: Response) => {
+      const libraryId = String(res.locals['attachmentLibraryId']);
+      const body: unknown = req.body;
+      if (!Buffer.isBuffer(body) || body.byteLength === 0) {
+        throw AppError.validation({ body: ['需要 application/octet-stream 非空请求体'] });
+      }
+      if (body.byteLength > deps.config.maxUploadBytes) {
+        throw new AppError(413, 'SYNC_QUOTA_EXCEEDED', { reason: 'blob_too_large', max_bytes: deps.config.maxUploadBytes }, '附件超过大小上限');
+      }
+      const rawSha = req.header('x-blob-sha256') ?? '';
+      let sha: string;
+      try {
+        sha = normalizeSha256(rawSha);
+      } catch {
+        throw AppError.validation({ 'x-blob-sha256': ['需要 64 位十六进制 SHA-256'] });
+      }
+      const mimeType = (req.header('x-blob-mime') ?? '').trim().toLowerCase();
+      if (!ALLOWED_BLOB_MIME_TYPES.has(mimeType)) {
+        throw new AppError(400, 'VALIDATION_FAILED', { mime_type: mimeType }, '不支持的附件类型');
+      }
+      const quota = await deps.db.query<Record<string, unknown>>(
+        'SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?',
+        [libraryId],
+      );
+      const usedBlobs = Number(quota.rows[0]?.['blob_count'] ?? 0);
+      const usedBytes = Number(quota.rows[0]?.['storage_bytes'] ?? 0);
+      const limits = await readQuotaLimits(deps.db, libraryId);
+      if (usedBlobs >= limits.max_blobs || usedBytes + body.byteLength > limits.max_storage_bytes) {
+        throw new AppError(409, 'SYNC_QUOTA_EXCEEDED', { reason: 'quota_exceeded' }, '同步库配额不足');
+      }
+      let written: { sha256: string; byteSize: number };
+      try {
+        written = writeBlobBytes(blobRootForDataDir(deps.config.dataDir), new Uint8Array(body), {
+          expectedSha256: sha,
+          expectedSize: body.byteLength,
+          maxBytes: deps.config.maxUploadBytes,
+        });
+      } catch (error) {
+        const code = error instanceof Error ? error.name : 'blob_write_failed';
+        throw new AppError(
+          code === 'BlobStoreError' ? 400 : 500,
+          code === 'BlobStoreError' ? 'VALIDATION_FAILED' : 'INTERNAL_ERROR',
+          { reason: 'blob_write_failed' },
+          '附件写入失败',
+        );
+      }
+      const now = new Date().toISOString();
+      await deps.db.transaction(async (tx) => {
+        const inserted = await tx.exec(
+          `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
+          [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, req.user!.id, now],
+        );
+        if (inserted > 0) {
+          await tx.exec(
+            `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
+             VALUES (?, ?, 0, 0, 1, ?)
+             ON CONFLICT (library_id) DO UPDATE SET storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes, blob_count = sync_quota_usage.blob_count + 1, updated_at = excluded.updated_at`,
+            [libraryId, written.byteSize, now],
+          );
+        }
+      });
+      res.status(201).json({ sha256: written.sha256, byte_size: written.byteSize, mime_type: mimeType });
+    },
+  );
+
+  // Web 会话附件内容下载：经成员、绑定与附件生命周期校验后返回，响应不暴露路径与文件名。
+  router.get('/:planId/sync-commands/attachments/:attachmentId/content', auth, async (req: Request, res: Response) => {
+    const planId = String(req.params['planId']);
+    const attachmentId = String(req.params['attachmentId']);
+    const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
+    if (!member || member.status !== 'active') {
+      throw AppError.forbidden({ reason: 'not_plan_member' }, '你不是该计划的成员');
+    }
+    const repo = new SyncLibraryRepository(deps.db);
+    const binding = await repo.findBindingByPlan(planId);
+    if (!binding) throw AppError.notFound('附件不存在');
+    const library = await repo.findLibraryById(binding.library_id);
+    if (!library) throw AppError.notFound('附件不存在');
+    const stateRow = await repo.findState(library.id);
+    const state: MergeState = stateRow
+      ? (JSON.parse(stateRow.state_json) as MergeState)
+      : {
+          libraryId: library.id,
+          protocolVersion: Number(library.protocol_version ?? SYNC_PROTOCOL_VERSION),
+          mergeRulesVersion: Number(library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION),
+          knowledge: { frontier: {}, sparse: [] },
+          maxLamport: 0,
+          plans: {},
+          appliedOps: {},
+          origins: {},
+          purgedPlanIds: [],
+        };
+    const projection = projectPlan(state, planId);
+    const lifecycle = getProjectedRegister(projection, attachmentRegisterPath(attachmentId, 'lifecycle'));
+    if (lifecycle.status === 'resolved' && (lifecycle.value as { deleted?: unknown }).deleted === true) {
+      throw AppError.notFound('附件不存在');
+    }
+    const meta = getProjectedRegister(projection, attachmentRegisterPath(attachmentId, 'meta'));
+    if (meta.status !== 'resolved') throw AppError.notFound('附件不存在');
+    const metaValue = meta.value as Record<string, unknown>;
+    let sha: string;
+    try {
+      sha = normalizeSha256(String(metaValue['sha256'] ?? ''));
+    } catch {
+      throw AppError.notFound('附件不存在');
+    }
+    const mimeType = String(metaValue['mimeType'] ?? 'application/octet-stream').toLowerCase();
+    let bytes: Uint8Array;
+    try {
+      bytes = readBlobBytes(blobRootForDataDir(deps.config.dataDir), sha);
+    } catch {
+      throw AppError.notFound('附件不存在');
+    }
+    res.setHeader('Content-Type', ALLOWED_BLOB_MIME_TYPES.has(mimeType) ? mimeType : 'application/octet-stream');
+    res.setHeader('Content-Length', String(bytes.byteLength));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!mimeType.startsWith('image/') || mimeType === 'image/svg+xml') {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
+    res.status(200).send(Buffer.from(bytes));
   });
 
   // 冲突列表（读取投影后可看到完整候选）。

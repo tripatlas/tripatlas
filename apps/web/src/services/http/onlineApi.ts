@@ -10,7 +10,7 @@
 
 import type { Expense, Member, Phase, TripData } from '@tripatlas/core/types';
 
-import { ApiError, request } from './client';
+import { ApiError, downloadBlob, request, uploadOctets } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
 import {
   aiApi,
@@ -915,12 +915,130 @@ export async function restoreExpense(planId: string, expenseId: string): Promise
 }
 
 /** 为账单上传票据（最多 3 张，单张不超过 5MB）。 */
+interface UploadedAttachmentBlob {
+  sha256: string;
+  byte_size: number;
+  mime_type: string;
+}
+
+async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function receiptFromAttachment(
+  planId: string,
+  expenseId: string,
+  receipt: UploadedAttachmentBlob & { attachmentId: string; fileName: string; createdAt: string },
+): Receipt {
+  return {
+    id: receipt.attachmentId,
+    plan_id: planId,
+    expense_id: expenseId,
+    file_name: receipt.fileName,
+    mime: receipt.mime_type,
+    size_bytes: receipt.byte_size,
+    sha256: receipt.sha256,
+    created_at: receipt.createdAt,
+    url: `/api/plans/${planId}/sync-commands/attachments/${receipt.attachmentId}/content`,
+  };
+}
+
+async function uploadBoundReceipts(
+  planId: string,
+  expenseId: string,
+  files: File[],
+): Promise<Receipt[]> {
+  const receipts: Receipt[] = [];
+  for (const file of files) {
+    const bytes = await file.arrayBuffer();
+    const sha256 = await sha256Hex(bytes);
+    const mime = (file.type || 'application/octet-stream').toLowerCase();
+    const uploaded = await uploadOctets<UploadedAttachmentBlob>(
+      `/api/plans/${planId}/sync-commands/attachments/blobs`,
+      bytes,
+      {
+        'Content-Type': 'application/octet-stream',
+        'x-blob-sha256': sha256,
+        'x-blob-mime': mime,
+      },
+    );
+    const baseline = await getSyncBaseline(planId);
+    const attachmentId = newId('att');
+    await executeSyncCommand(
+      planId,
+      'attachment.add',
+      {
+        expense_id: expenseId,
+        attachment_id: attachmentId,
+        file_name: file.name,
+        mime_type: uploaded.mime_type,
+        byte_size: uploaded.byte_size,
+        sha256: uploaded.sha256,
+      },
+      String(baseline.revision),
+    );
+    receipts.push(receiptFromAttachment(planId, expenseId, {
+      ...uploaded,
+      attachmentId,
+      fileName: file.name,
+      createdAt: new Date().toISOString(),
+    }));
+  }
+  return receipts;
+}
+
+/**
+ * 上传票据：已绑定计划逐文件上传 blob 后通过 `attachment.add` 命令登记引用；
+ * 未绑定计划沿用旧上传路由，并发进入绑定时重新读取基线改走命令。
+ */
 export async function uploadReceipt(
   planId: string,
   expenseId: string,
   files: File[],
 ): Promise<Receipt[]> {
-  return expenseApi.uploadReceipt(planId, expenseId, files);
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) return uploadBoundReceipts(planId, expenseId, files);
+  try {
+    return await expenseApi.uploadReceipt(planId, expenseId, files);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return uploadBoundReceipts(planId, expenseId, files);
+  }
+}
+
+/** 墓碑删除已绑定计划的附件：通过 `attachment.delete` 命令移除引用并保留审计版本。 */
+export async function deleteAttachment(
+  planId: string,
+  expenseId: string,
+  attachmentId: string,
+): Promise<void> {
+  const baseline = await getSyncBaseline(planId);
+  await executeSyncCommand(
+    planId,
+    'attachment.delete',
+    { expense_id: expenseId, attachment_id: attachmentId },
+    String(baseline.revision),
+    undefined,
+    fieldBaseTokens(baseline, [
+      `expense/${expenseId}/revision`,
+      `attachment/${attachmentId}/lifecycle`,
+    ]),
+  );
+}
+
+/** 下载票据：优先读取绑定计划的附件内容端点，未命中时回退旧票据端点。 */
+export async function downloadReceipt(receiptId: string, planId?: string): Promise<Blob> {
+  if (planId) {
+    try {
+      return await downloadBlob(
+        `/api/plans/${planId}/sync-commands/attachments/${encodeURIComponent(receiptId)}/content`,
+      );
+    } catch (error) {
+      if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 409)) throw error;
+    }
+  }
+  return expenseApi.downloadReceipt(receiptId);
 }
 
 /* ── 分摊 / 结算（口径全部来自 @tripatlas/core/split） ────── */

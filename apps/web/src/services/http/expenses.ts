@@ -52,10 +52,14 @@ export interface Receipt {
   plan_id?: string;
   /** 所属账单 id。 */
   expense_id: string;
+  /** 原始文件名（附件模型）。 */
+  file_name?: string;
   /** 文件类型。 */
   mime?: string;
   /** 文件大小（字节）。 */
   size_bytes?: number;
+  /** 内容 SHA-256（附件模型）。 */
+  sha256?: string;
   /** 票据访问路径（**绝不进入分享页**）。 */
   url?: string;
   /** 上传时间。 */
