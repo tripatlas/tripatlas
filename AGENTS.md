@@ -114,6 +114,5 @@
 | `npm run cap:sync --workspace=@tripatlas/mobile` | 构建并同步 Web 资源到 Android 工程。 |
 | `npm run android:assemble --workspace=@tripatlas/mobile` | 同步后构建 Android debug APK。 |
 
-- Android 构建前将 `JAVA_HOME` 指向 Android Studio 自带的 JBR，将 `ANDROID_HOME` 指向本机安装的 Android SDK；系统默认的旧 JDK 不满足 Gradle/AGP 要求。
 - 本地 SQLite 改动至少运行 `npm test --workspace=@tripatlas/local-data`；该测试使用真实 Node SQLite 驱动覆盖迁移、事务、合同、备份与附件。服务端改动运行 `npm test --workspace=@tripatlas/server`，并保持 PostgreSQL/SQLite 兼容的 SQL 约束；设置 `TEST_DATABASE_URL` 时还必须通过 PostgreSQL 迁移/嵌套事务/实例锁集成测试。同步相关改动还要运行 `npm test --workspace=@tripatlas/sync` 与 `npm test --workspace=@tripatlas/core`，覆盖：未绑定本地行为不变、资格条件与能力矩阵、绑定确认/错误文案/冲突视图模型、备份剥离绑定与同步元数据、服务端单实例锁丢失拒绝写入、`instance_id`/`epoch` 比对与受控恢复（含 `epoch = max(控制值, DB 值, 备份值) + 1`、撤销会话/MCP 令牌/分享链接、轮换分享令牌盐、写审计）以及备份缺失/损坏/哈希校验；最后执行根 `npm run verify`。
-- 真机/模拟器验证：安装 debug APK 后强制停止并重启，确认数据保留；断开网络确认本地读写正常且外部能力明确降级；连接网络验证地图与 AI。Windows 上模拟器默认端口可能被 Hyper-V 保留，启动时使用显式端口（如 `-ports 7400,7401`），并通过 `adb logcat` 查看 `[PROBE]` 标记的启动与诊断日志。
+- 真机/模拟器验证：安装 debug APK 后强制停止并重启，确认数据保留；断开网络确认本地读写正常且外部能力明确降级；连接网络验证地图与 AI；可通过 `adb logcat` 查看 `[PROBE]` 标记的启动与诊断日志。

@@ -11,8 +11,7 @@
  * - 交通段缺公交明细 → dimension `transit_details`
  * - 整个维度为空 → dimension 本身（`reason = dimension_absent`）
  *
- * 参考样例的实测结果：**23 处**
- * = 9 无补充信息 + 10 无口碑 + 4 段城市交通无公交明细（步行与市内短途不要求班线明细）。
+ * 清单项与数量完全由输入数据计算，不依赖固定样例的统计结果。
  */
 import type { TripData } from '../types/index.js';
 import { CONTENT_DIMENSION_LABELS } from './validate.js';

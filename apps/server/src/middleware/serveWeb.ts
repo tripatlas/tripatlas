@@ -82,7 +82,7 @@ export function resolveWebDistDir(fromEnv?: string): string {
  *
  * 【`/` 单独放行】根路径**只有**一个语义：应用入口。浏览器导航会带 `text/html`，
  * 但 `curl`、监控探针、容器健康检查默认带**通配 Accept**（不含 `text/html`）——
- * 若根路径也要求 `text/html`，就会出现「浏览器能打开、`curl /` 却 404」的诡异现象（实测踩到过）。
+ * 若根路径也要求 `text/html`，就会出现「浏览器能打开、`curl /` 却 404」的不一致。
  * 除根路径外的深链仍严格要求 `text/html`：那是「导航 vs 资源」的唯一可靠信号。
  *
  * @param path 请求路径。
@@ -104,7 +104,7 @@ function wantsHtmlDocument(path: string, accept: string | undefined): boolean {
  * - **转小写**：Express 默认 `caseSensitive: false`，`/API/health` 确实命中 API 路由。
  *
  * 不归一化的后果不是安全问题，而是**契约不一致**：同一台服务上
- * `/api/__nope` 是 404 JSON、`/API/__nope` 却是 200 HTML（实测踩到过）。
+ * `/api/__nope` 是 404 JSON、`/API/__nope` 却是 200 HTML。
  */
 function normalizeForNamespace(path: string): string {
   let decoded = path;

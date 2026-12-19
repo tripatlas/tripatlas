@@ -133,8 +133,8 @@ docker compose --profile postgres up -d server-postgres db
 
 Android 构建环境要求：
 
-- `JAVA_HOME` 指向 Android Studio 自带的 JBR（使用其 Gradle Wrapper，不依赖系统默认旧 JDK）；`ANDROID_HOME` 指向本机 Android SDK（需包含 API 37 平台）。
-- 原生工程已处理非 ASCII 仓库路径；首次构建前确认 `apps/mobile/android/local.properties` 指向本机 SDK（该文件不入库）。
+- 使用 JDK 21 及以上版本运行 Gradle（CI 使用 Temurin 21；`JAVA_HOME` 或 `PATH` 中的 `java` 均按此版本要求）；`ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 指向包含 `platforms;android-37.0`、`build-tools;36.0.0` 与 `platform-tools` 的 Android SDK。
+- 原生工程已处理非 ASCII 仓库路径；`apps/mobile/android/local.properties` 是 IDE 生成的机器私有文件（已被 git 忽略），命令行构建通过 `ANDROID_HOME`/`ANDROID_SDK_ROOT` 定位 SDK，无需手动创建。
 - Release 构建使用 `keystore.properties` 中的发布签名（模板见 `apps/mobile/android/keystore.properties.example`；`keystore.properties` 与 `*.jks`/`*.keystore` 已被 git 忽略，不入库）。缺失签名配置时 release 任务会直接报错，不会静默产出未签名包。
 - `npm run android:release --workspace=@tripatlas/mobile` 会依次构建 Web 资源、扫描 `dist`、同步 Android 工程、执行 `assembleRelease` 与 `bundleRelease`，并扫描 `outputs` 下的 APK/AAB 以拦截疑似模型密钥；扫描结果会报告实际检查的文件/条目数量，脚本也可单独运行 `npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>`。
 - Release 流程可用临时测试 keystore 完整验证签名构建与 `apksigner` 校验（见下方发布流程的演练模式）；正式发布使用仓库 Secrets 中的真实 keystore，签名产物、keystore 与 `keystore.properties` 均不入库。
@@ -144,7 +144,7 @@ Android 构建环境要求：
 - 模拟器上可追加故障注入检查：`--faults` 仅允许在模拟器执行，通过隐藏文件输入注入重复主键备份验证恢复失败回滚后数据保持原样、升级失败时显示明确提示并停止加载业务数据且原库保留、恢复原数据库后正常启动；再加 `--low-storage` 可临时填满 `/data`，先用 SAF 导出真实备份并扩充为含 5000 条计划的大备份，再注入恢复以触发磁盘满错误，验证失败提示、清理空间后既有计划完好并可重新创建计划。结束时会尽量清理填充文件与原数据库；故障注入会修改应用数据，请只在可清数据的测试模拟器上使用。
 - 双端同步 HTTPS 设备冒烟：`npm run sync:https:smoke --workspace=@tripatlas/mobile -- --install --clear`（或直接 `node apps/mobile/scripts/sync-https-smoke.mjs`）。需要两个 Android 模拟器（默认 `emulator-5554` / `emulator-5556`，CDP 端口 `9222` / `9223`）与 `adb`；脚本用 `scripts/fixtures/sync-smoke-tls` 的仅测试证书启动 production 模式本地服务端、每设备独立 TLS 代理与临时 SQLite 数据目录，在界面中验证登录不改变远端、首次绑定预览/确认与确认要点、第二端换机拉取与 409 过期后自动重新预览、断网修改恢复收敛、双端并发冲突可见并在界面选择候选解决、冲突页在回前台自动同步后刷新、服务端维护窗口期间同步失败且恢复后成功推送、解绑后本地可用且远端保留、备份恢复后为未绑定空间。测试 CA 仅通过 debug-only Network Security Config 注入 debug APK；Android 17（API 37）访问 `10.0.2.2` 所需的 `ACCESS_LOCAL_NETWORK` 仅声明于 debug manifest 并由冒烟脚本授予；正式包不包含测试证书、信任配置、调试权限、测试地址或该脚本。
 - Android 宿主布局冒烟：`npm run layout:smoke --workspace=@tripatlas/mobile -- --serial emulator-5554 --install --clear`（需已启动的模拟器、`adb` 与 debug APK）。脚本经 CDP 创建计划并导入固定样例行程，断言竖屏/横屏安全区、无横向溢出、共享 UI 与地图浮层的 44px 触控目标、无凭证时地图降级为示意图，以及软键盘弹出时输入框保持在 `visualViewport` 内、收起后布局恢复；不进入自动 CI。
-- `apps/mobile/scripts/run-gradle.mjs` 在 Windows 调用 `gradlew.bat`、在类 Unix 环境通过 `bash gradlew` 执行 Gradle 任务，`android:assemble` 与 `android:release` 可直接在 CI 的 Linux runner 上运行。
+- `apps/mobile/scripts/run-gradle.mjs` 在执行 Gradle 前检查当前 Java 版本不低于 21，低于时直接报错并提示设置 `JAVA_HOME`；脚本在 Windows 调用 `gradlew.bat`、在类 Unix 环境通过 `bash gradlew` 执行 Gradle 任务，`android:assemble` 与 `android:release` 可直接在 CI 的 Linux runner 上运行。
 
 ## 验证
 
