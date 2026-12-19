@@ -331,4 +331,28 @@ describe('Android 本地共享 UI 服务适配器', () => {
 
     await expect(services.members.inviteMember('p', 'participant')).rejects.toThrow('未连接服务端');
   });
+
+  it('共享计划本地副本在计划详情中标记 sync_bound，离线匿名写入仍可用', async () => {
+    const { app, store } = await setup();
+    const created = await app.plans.create({
+      title: '共享计划副本',
+      origin: '上海',
+      destinations: ['杭州'],
+      travelers: 2,
+      preferences: {},
+    });
+    const sync = {
+      readStatus: async () => ({
+        binding: 'unbound',
+        sharedPlanIds: [created.id],
+      }),
+    } as unknown as Parameters<typeof createLocalUiServices>[0]['sync'];
+    const services = createLocalUiServices({ app, store, sync });
+    expect((await services.plans.getPlan(created.id))?.sync_bound).toBe(true);
+    expect((await services.plans.getPlanRecord(created.id))?.sync_bound).toBe(true);
+
+    await services.members.addAnonymousMember(created.id, { displayName: '匿名同行', role: 'participant' });
+    const members = await services.members.listMembers(created.id);
+    expect(members.some((member) => member.is_anonymous && member.display_name === '匿名同行')).toBe(true);
+  });
 });

@@ -499,6 +499,18 @@ export function createRemoteOnlineServices(
       ),
     acceptInvitation: (token: string) =>
       call<unknown>('POST', `/api/invitations/${encodeURIComponent(token)}/accept`).then(mapMember),
+    updateMemberRole: (planId: string, memberId: string, role: MemberRole) =>
+      call<void>(
+        'PATCH',
+        `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}`,
+        { json: { role: role === 'owner' ? 'admin' : role } },
+      ),
+    removeMember: (planId: string, memberId: string, confirm?: boolean) =>
+      call<void>(
+        'DELETE',
+        `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}`,
+        confirm ? { query: { confirm: 'true' } } : {},
+      ),
   };
 
   return { ai, admin, share, mcp, collaboration };
@@ -550,6 +562,14 @@ export function composeOnlineServices(
         isRemoteActive()
           ? remote.collaboration.acceptInvitation(token)
           : local.members.acceptInvitation(token),
+      updateMemberRole: (planId: string, memberId: string, role: MemberRole) =>
+        isRemoteActive() && remote.collaboration.updateMemberRole
+          ? remote.collaboration.updateMemberRole(planId, memberId, role)
+          : local.members.updateMemberRole(planId, memberId, role),
+      removeMember: (planId: string, memberId: string, confirm?: boolean) =>
+        isRemoteActive() && remote.collaboration.removeMember
+          ? remote.collaboration.removeMember(planId, memberId, confirm)
+          : local.members.removeMember(planId, memberId, confirm),
     },
   };
 }

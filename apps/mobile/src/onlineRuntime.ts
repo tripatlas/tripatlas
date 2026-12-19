@@ -225,14 +225,15 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
     }
     if (connection?.serverUrl) void persistServerUrl(connection.serverUrl);
 
-    const bound = status?.binding === 'bound';
+    const bound =
+      status?.binding === 'bound' || (status?.sharedPlanIds?.length ?? 0) > 0;
     const active =
       Boolean(connection && status) &&
       connection!.serverUrl !== null &&
       connection!.phase === 'connected_signed_in' &&
       connection!.clientCompatible &&
       !connection!.requiresRelogin &&
-      status!.binding === 'bound';
+      bound;
 
     if (!active) {
       activeSession = null;

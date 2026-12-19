@@ -73,7 +73,7 @@ function toCorePlanForm(form: OnlinePlanForm): CorePlanForm {
   };
 }
 
-function toUiPlanDetail(plan: Plan): OnlinePlanDetail {
+function toUiPlanDetail(plan: Plan, syncBound = false): OnlinePlanDetail {
   return {
     id: plan.id,
     title: plan.title,
@@ -88,14 +88,14 @@ function toUiPlanDetail(plan: Plan): OnlinePlanDetail {
     accommodation_standard: plan.accommodation_standard ?? '',
     member_roles: plan.member_roles ? [...plan.member_roles] : [],
     notes: plan.notes ?? '',
-    sync_bound: false,
+    sync_bound: syncBound,
     revision: plan.revision,
   };
 }
 
-function toUiPlan(plan: Plan): import('@tripatlas/core/contracts').Plan {
+function toUiPlan(plan: Plan, syncBound = false): import('@tripatlas/core/contracts').Plan {
   return {
-    ...toUiPlanDetail(plan),
+    ...toUiPlanDetail(plan, syncBound),
     accommodation_standard: plan.accommodation_standard ?? '',
     member_roles: plan.member_roles ? [...plan.member_roles] : [],
     notes: plan.notes ?? '',
@@ -104,7 +104,7 @@ function toUiPlan(plan: Plan): import('@tripatlas/core/contracts').Plan {
     created_at: plan.created_at,
     updated_at: plan.updated_at,
     ...(plan.deleted_at ? { deleted_at: plan.deleted_at } : {}),
-    sync_bound: false,
+    sync_bound: syncBound,
     revision: plan.revision,
   };
 }
@@ -262,6 +262,16 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
   const sessionStore = new Map<string, string>();
   const aiJobs = new Map<string, AiGenerationJob>();
 
+  async function isSyncBoundPlan(planId: string): Promise<boolean> {
+    if (!sync) return false;
+    try {
+      const status = await sync.readStatus();
+      return status.binding === 'bound' || status.sharedPlanIds?.includes(planId) === true;
+    } catch {
+      return false;
+    }
+  }
+
   async function withReceipts(
     planId: string,
     expense: import('@tripatlas/core/types').Expense,
@@ -373,11 +383,11 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     },
     async getPlan(planId) {
       const plan = await app.plans.get(planId);
-      return plan ? toUiPlanDetail(plan) : undefined;
+      return plan ? toUiPlanDetail(plan, await isSyncBoundPlan(planId)) : undefined;
     },
     async getPlanRecord(planId) {
       const plan = await app.plans.get(planId);
-      return plan ? toUiPlan(plan) : undefined;
+      return plan ? toUiPlan(plan, await isSyncBoundPlan(planId)) : undefined;
     },
     async updatePlan(planId, patch) {
       const corePatch: Partial<CorePlanForm> = {};

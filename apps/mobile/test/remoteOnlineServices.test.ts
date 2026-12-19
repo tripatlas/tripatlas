@@ -120,6 +120,12 @@ describe('移动远程在线扩展适配器', () => {
       if (request.path === '/api/plans/p1/members/invitations') {
         return { status: 200, json: { url: 'https://x/invite/t', token: 'inv-1', expires_at: '2026-05-02T00:00:00.000Z' } };
       }
+      if (request.path === '/api/plans/p1/members/m2' && request.method === 'PATCH') {
+        return { status: 200, json: { id: 'm2', role: 'admin' } };
+      }
+      if (request.path === '/api/plans/p1/members/m2' && request.method === 'DELETE') {
+        return { status: 204 };
+      }
       if (request.path === '/api/admin/users/u2/ban') return { status: 204 };
       return { status: 404, json: { message: 'not found' } };
     });
@@ -200,6 +206,17 @@ describe('移动远程在线扩展适配器', () => {
     const invite = await remote.collaboration.inviteMember('p1', 'owner');
     expect(invite.token).toBe('inv-1');
     expect(calls[7]?.json).toEqual({ role: 'participant' });
+
+    await remote.collaboration.updateMemberRole?.('p1', 'm2', 'admin');
+    expect(calls.find((call) => call.method === 'PATCH' && call.path === '/api/plans/p1/members/m2')).toMatchObject({
+      json: { role: 'admin' },
+      auth: 'session',
+    });
+    await remote.collaboration.removeMember?.('p1', 'm2', true);
+    expect(calls.find((call) => call.method === 'DELETE' && call.path === '/api/plans/p1/members/m2')).toMatchObject({
+      query: { confirm: 'true' },
+      auth: 'session',
+    });
   });
 
   it('ai.txt 使用二进制响应解码，公开分享 404 归一为 null', async () => {

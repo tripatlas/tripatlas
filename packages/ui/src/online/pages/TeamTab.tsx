@@ -162,6 +162,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
   const handleRoleChange = async (memberId: string, role: MemberRole): Promise<void> => {
     try {
       await services.members.updateMemberRole(planId, memberId, role);
+      if (syncBound) await services.sync?.syncNow({ reason: 'manual' }).catch(() => undefined);
       await reload();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : '修改角色失败');
@@ -219,6 +220,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
         await services.members.removeAnonymousMember(planId, removeTarget.id);
       } else {
         await services.members.removeMember(planId, removeTarget.id, true);
+        if (syncBound) await services.sync?.syncNow({ reason: 'manual' }).catch(() => undefined);
       }
       closeRemove();
       await reload();
@@ -353,7 +355,11 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
       ) : null}
       {syncBound ? (
         <div className="ta-notice ta-notice--info" data-testid="sync-bound-member-notice">
-          已同步计划：账号成员邀请、角色变更与所有权转移已关闭；可在此管理匿名成员（通过同步命令提交并合并）。
+          已同步计划：匿名成员与可离线字段经本地副本同步；
+          {collaborationEnabled
+            ? '账号成员邀请、角色变更与移除经在线同步命令提交；'
+            : '账号成员协作需在线使用，当前离线仅可管理匿名成员；'}
+          所有权转移等尚未接入的能力保持隐藏。
         </div>
       ) : null}
       <Paper variant="outlined" sx={{ p: 2 }}>
@@ -361,7 +367,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
           <b style={{ fontSize: 14 }}>团队与权限</b>
           <Chip size="small" label={`成员 (${rows.filter((m) => m.status === 'active').length})`} />
           <div style={{ flex: 1 }} />
-          {collaborationEnabled && permissions.can('member:manage') && !syncBound ? (
+          {collaborationEnabled && permissions.can('member:manage') ? (
             <Button
               size="small"
               variant="contained"
@@ -426,6 +432,17 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
               permissions.can('member:manage') &&
               member.id !== permissions.myMemberId &&
               member.role !== 'owner';
+            const showAnonymousActions =
+              permissions.can('member:manage') &&
+              member.role !== 'owner' &&
+              member.status === 'active' &&
+              ((syncBound && member.is_anonymous) ||
+                (!syncBound && !collaborationEnabled && (member.is_anonymous || !collaborationEnabled)));
+            const showAccountActions =
+              canManageMember &&
+              member.status === 'active' &&
+              collaborationEnabled &&
+              !(syncBound && member.is_anonymous);
             return (
               <div
                 key={member.id}
@@ -445,41 +462,36 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                     <Chip size="small" label="已退出" color="default" />
                   ) : null}
                 </div>
-                {syncBound || !collaborationEnabled ? (
-                  permissions.can('member:manage') &&
-                  (member.is_anonymous || !collaborationEnabled) &&
-                  member.role !== 'owner' &&
-                  member.status === 'active' ? (
-                    <div className="ta-memberrow__actions">
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() =>
-                          setAnonymousForm({
-                            mode: 'edit',
-                            memberId: member.id,
-                            displayName: member.display_name,
-                            role: member.role === 'admin' ? 'admin' : 'participant',
-                            seq: member.seq !== undefined ? String(member.seq) : '',
-                            busy: false,
-                            error: null,
-                          })
-                        }
-                        data-testid={`member-edit-${member.id}`}
-                      >
-                        编辑
-                      </Button>
-                      <Button
-                        size="small"
-                        color="error"
-                        onClick={() => void openRemove(member)}
-                        data-testid={`member-remove-${member.id}`}
-                      >
-                        移除
-                      </Button>
-                    </div>
-                  ) : null
-                ) : canManageMember ? (
+                {showAnonymousActions ? (
+                  <div className="ta-memberrow__actions">
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() =>
+                        setAnonymousForm({
+                          mode: 'edit',
+                          memberId: member.id,
+                          displayName: member.display_name,
+                          role: member.role === 'admin' ? 'admin' : 'participant',
+                          seq: member.seq !== undefined ? String(member.seq) : '',
+                          busy: false,
+                          error: null,
+                        })
+                      }
+                      data-testid={`member-edit-${member.id}`}
+                    >
+                      编辑
+                    </Button>
+                    <Button
+                      size="small"
+                      color="error"
+                      onClick={() => void openRemove(member)}
+                      data-testid={`member-remove-${member.id}`}
+                    >
+                      移除
+                    </Button>
+                  </div>
+                ) : showAccountActions ? (
                   <div className="ta-memberrow__actions">
                     <TextField
                       select

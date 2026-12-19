@@ -256,6 +256,27 @@ describe('移动在线能力运行时', () => {
     }
   });
 
+  it('仅存在共享计划副本（自有库未绑定）时也激活在线能力与账号会话', async () => {
+    const sharedOnly: SyncStatusView = {
+      ...UNBOUND,
+      canSync: true,
+      sharedPlanIds: ['plan-shared'],
+    };
+    const h = harness({ connection: SIGNED_IN, status: sharedOnly });
+    try {
+      await h.runtime.refresh();
+      const snapshot = h.runtime.getSnapshot();
+      expect(snapshot.bound).toBe(true);
+      expect(snapshot.remoteActive).toBe(true);
+      expect(snapshot.manifest).toEqual(MANIFEST);
+      expect(snapshot.session.token).toBe('session-1');
+      expect(hasFeature(snapshot.capabilities, 'collaboration')).toBe(true);
+      expect(hasFeature(snapshot.capabilities, 'publicShare')).toBe(true);
+    } finally {
+      h.runtime.dispose();
+    }
+  });
+
   it('清单拉取失败时回退本地档案并保留错误', async () => {
     const { runtime, send } = harness({ connection: SIGNED_IN, status: BOUND });
     send.mockResolvedValueOnce({
