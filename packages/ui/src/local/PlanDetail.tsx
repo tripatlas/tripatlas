@@ -13,12 +13,14 @@ import type {
   ItineraryBundle,
   ItineraryVersionDetail,
   MemberView,
+  PaymentMethod,
   PlanSummary,
   PlatformAdapter,
   TemplateRecord,
   WorkspaceApp,
 } from '@tripatlas/core';
-import { EXPENSE_CATEGORIES } from '@tripatlas/core/constants';
+import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from '@tripatlas/core/constants';
+import { parseYuanToCents, todayIso } from '@tripatlas/core/format';
 
 import { ExpenseAttachments } from './ExpenseAttachments.js';
 import { PlanFormFields } from './PlanForm.js';
@@ -36,7 +38,6 @@ import {
 type DetailTab = 'itinerary' | 'expenses' | 'members' | 'drafts' | 'import' | 'ai' | 'export';
 
 const CATEGORIES: readonly ExpenseCategory[] = EXPENSE_CATEGORIES;
-const PAYMENT_METHODS = ['未指定', '现金', '微信', '支付宝', '银行卡', '信用卡', '平台代付'] as const;
 
 function sourceLabel(source: string): string {
   switch (source) {
@@ -234,18 +235,11 @@ function ItineraryTab({
 interface ExpenseFormState {
   occurred_on: string;
   category: ExpenseCategory;
-  payment_method: (typeof PAYMENT_METHODS)[number];
+  payment_method: PaymentMethod;
   payer_id: string;
   amount_yuan: string;
   participants: string[];
   note: string;
-}
-
-function todayLocal(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 function ExpensesTab({
@@ -269,9 +263,9 @@ function ExpensesTab({
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<ExpenseFormState>({
-    occurred_on: todayLocal(),
+    occurred_on: todayIso(),
     category: '餐饮',
-    payment_method: '微信',
+    payment_method: '未指定',
     payer_id: '',
     amount_yuan: '',
     participants: [],
@@ -318,9 +312,9 @@ function ExpensesTab({
   function resetForm() {
     setEditingId(null);
     setForm({
-      occurred_on: todayLocal(),
+      occurred_on: todayIso(),
       category: '餐饮',
-      payment_method: '微信',
+      payment_method: '未指定',
       payer_id: activeMembers[0]?.id ?? '',
       amount_yuan: '',
       participants: activeMembers.map((member) => member.id),
@@ -335,8 +329,8 @@ function ExpensesTab({
     setForm({
       occurred_on: expense.occurred_on,
       category: expense.category,
-      payment_method: PAYMENT_METHODS.includes(expense.payment_method as (typeof PAYMENT_METHODS)[number])
-        ? (expense.payment_method as (typeof PAYMENT_METHODS)[number])
+      payment_method: PAYMENT_METHODS.includes(expense.payment_method)
+        ? expense.payment_method
         : '未指定',
       payer_id: expense.payer_id,
       amount_yuan: (expense.amount / 100).toFixed(2),
@@ -349,12 +343,11 @@ function ExpensesTab({
     event.preventDefault();
     setError(null);
     setNotice(null);
-    const amountYuan = Number(form.amount_yuan);
-    if (!Number.isFinite(amountYuan) || amountYuan < 0) {
+    const amount = parseYuanToCents(form.amount_yuan);
+    if (amount === null) {
       setError('请输入有效的金额');
       return;
     }
-    const amount = Math.round(amountYuan * 100);
     if (!form.payer_id) {
       setError('请选择付款人（需要先有有效成员）');
       return;
@@ -534,7 +527,7 @@ function ExpensesTab({
               </label>
               <label>
                 支付方式
-                <select value={form.payment_method} onChange={(event) => setForm({ ...form, payment_method: event.target.value as ExpenseFormState['payment_method'] })}>
+                <select value={form.payment_method} onChange={(event) => setForm({ ...form, payment_method: event.target.value as PaymentMethod })}>
                   {PAYMENT_METHODS.map((method) => <option key={method} value={method}>{method}</option>)}
                 </select>
               </label>
