@@ -1,41 +1,56 @@
 /**
- * 在线应用根组件（共享 UI + 宿主注入适配器）。
+ * 共享应用根组件（共享 UI + 宿主注入的认证、服务、能力与路由适配器）。
  */
 
+import { useMemo } from 'react';
 import CssBaseline from '@mui/material/CssBaseline';
 import { ThemeProvider } from '@mui/material/styles';
+import type { CapabilityProfile } from '@tripatlas/core';
 import { appTheme } from './theme.js';
 import {
   OnlineAuthProvider,
   SessionProvider,
+  createLocalAuthPort,
   type AuthPort,
 } from './session.js';
 import { OnlineServicesProvider, type OnlineServices } from './services.js';
 import { OnlineRouterProvider } from './AppRouter.js';
+import { CapabilityProvider, CLOUD_CAPABILITIES } from './appCapabilities.js';
 import './styles/global.css';
 
-/** 在线应用根组件属性。 */
+/** 共享应用根组件属性。 */
 export interface OnlineAppProps {
-  /** 宿主认证端口。 */
-  auth: AuthPort;
+  /** 宿主认证端口；本地无账号模式可省略（使用固定本地所有者会话）。 */
+  auth?: AuthPort;
   /** 宿主应用服务端口。 */
   services: OnlineServices;
+  /** 端侧能力档案；缺省为完整在线能力。 */
+  capabilities?: CapabilityProfile;
   /** 可选自定义路由（测试或宿主扩展）。 */
   router?: Parameters<typeof OnlineRouterProvider>[0]['router'];
 }
 
-/** 在线应用根组件。 */
-export function OnlineApp({ auth, services, router }: OnlineAppProps): JSX.Element {
+/** 共享应用根组件。 */
+export function OnlineApp({
+  auth,
+  services,
+  capabilities = CLOUD_CAPABILITIES,
+  router,
+}: OnlineAppProps): JSX.Element {
+  const localAuth = useMemo(() => createLocalAuthPort(), []);
+  const authPort = auth ?? localAuth;
   return (
     <ThemeProvider theme={appTheme}>
       <CssBaseline />
-      <OnlineAuthProvider auth={auth}>
-        <SessionProvider>
-          <OnlineServicesProvider services={services}>
-            <OnlineRouterProvider {...(router ? { router } : {})} />
-          </OnlineServicesProvider>
-        </SessionProvider>
-      </OnlineAuthProvider>
+      <CapabilityProvider capabilities={capabilities}>
+        <OnlineAuthProvider auth={authPort}>
+          <SessionProvider>
+            <OnlineServicesProvider services={services}>
+              <OnlineRouterProvider {...(router ? { router } : {})} />
+            </OnlineServicesProvider>
+          </SessionProvider>
+        </OnlineAuthProvider>
+      </CapabilityProvider>
     </ThemeProvider>
   );
 }

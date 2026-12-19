@@ -55,6 +55,35 @@ export interface AuthPort {
   signOut(): Promise<void>;
 }
 
+/** 本地无账号会话：固定本地所有者身份，不提供登录/注册/退出。 */
+export const LOCAL_OWNER_USER: OnlineUser = {
+  id: 'local-owner',
+  email: '',
+  display_name: '我',
+  platform_role: 'user',
+  status: 'active',
+  created_at: '1970-01-01T00:00:00.000Z',
+};
+
+/** 创建本地无账号认证端口（单机模式始终已登录）。 */
+export function createLocalAuthPort(): AuthPort {
+  const session: OnlineSession = { token: 'local', user: LOCAL_OWNER_USER };
+  return {
+    async restoreSession() {
+      return session;
+    },
+    async signIn() {
+      return session;
+    },
+    async signUp() {
+      return session;
+    },
+    async signOut() {
+      // 本地模式不退出登录
+    },
+  };
+}
+
 const AuthPortContext = createContext<AuthPort | null>(null);
 
 /** 注入认证端口。 */

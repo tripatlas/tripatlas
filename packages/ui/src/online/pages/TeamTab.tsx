@@ -27,6 +27,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useOnlineServices } from '../services.js';
 import { copyText } from '../lib/clipboard.js';
+import { useAppFeature } from '../appCapabilities.js';
 import { MEMBER_ROLE_DESCRIPTIONS, MEMBER_ROLE_LABELS } from '../lib/capabilities.js';
 import { formatRemaining } from '../lib/date.js';
 import { money } from '../lib/format.js';
@@ -57,6 +58,8 @@ export interface TeamTabProps {
 /** 团队 Tab。 */
 export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps): JSX.Element {
   const services = useOnlineServices();
+  const publicShareEnabled = useAppFeature('publicShare');
+  const collaborationEnabled = useAppFeature('collaboration');
   /** 手机端「创建分享链接」选项多，用全屏弹窗避免键盘遮挡。 */
   const isMobile = useMediaQuery('(max-width:768px)');
   const { data: members, reload, error: membersError } = useAsyncData<Member[]>(
@@ -64,8 +67,12 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
     [planId, services],
   );
   const { data: links, reload: reloadLinks, error: linksError } = useAsyncData(
-    () => services.share.listShareLinks(planId),
-    [planId, services],
+    () =>
+      publicShareEnabled && services.share
+        ? services.share.listShareLinks(planId)
+        : Promise.resolve([]),
+    [planId, services, publicShareEnabled],
+    publicShareEnabled,
   );
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteRole, setInviteRole] = useState<MemberRole>('participant');
@@ -127,7 +134,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
   // 撤销的链接记录保留在服务端，但不出现在「可用分享链接」列表里。
   const shareLinks = (links ?? []).filter((link) => !link.revoked);
   /** 读取错误（任一数据源失败都提示）。 */
-  const loadError = membersError ?? linksError;
+  const loadError = membersError ?? (publicShareEnabled ? linksError : null);
 
   /** 邀请成员：生成邀请链接（不发昵称、不立刻加人）。 */
   const handleInvite = async (): Promise<void> => {
@@ -353,7 +360,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
           <b style={{ fontSize: 14 }}>团队与权限</b>
           <Chip size="small" label={`成员 (${rows.filter((m) => m.status === 'active').length})`} />
           <div style={{ flex: 1 }} />
-          {permissions.can('member:manage') && !syncBound ? (
+          {collaborationEnabled && permissions.can('member:manage') && !syncBound ? (
             <Button
               size="small"
               variant="contained"
@@ -366,7 +373,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
               ＋ 邀请成员
             </Button>
           ) : null}
-          {syncBound && permissions.can('member:manage') ? (
+          {(syncBound || !collaborationEnabled) && permissions.can('member:manage') ? (
             <Button
               size="small"
               variant="contained"
@@ -386,7 +393,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
               ＋ 添加匿名成员
             </Button>
           ) : null}
-          {permissions.can('share:manage') ? (
+          {publicShareEnabled && permissions.can('share:manage') ? (
             <Button
               size="small"
               variant="outlined"
@@ -437,9 +444,10 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                     <Chip size="small" label="已退出" color="default" />
                   ) : null}
                 </div>
-                {syncBound ? (
+                {syncBound || !collaborationEnabled ? (
                   permissions.can('member:manage') &&
-                  member.is_anonymous &&
+                  (member.is_anonymous || !collaborationEnabled) &&
+                  member.role !== 'owner' &&
                   member.status === 'active' ? (
                     <div className="ta-memberrow__actions">
                       <Button
@@ -515,6 +523,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
         </div>
       </Paper>
 
+      {publicShareEnabled ? (
       <Paper variant="outlined" sx={{ p: 2 }}>
         <b style={{ fontSize: 14 }}>分享链接</b>
         <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
@@ -601,6 +610,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
           ⓘ 分享内容仅含行程，不含任何账单与成员账目信息。链接令牌对创建者一直可见、可随时复制；撤销后立即失效并从列表移除。
         </div>
       </Paper>
+      ) : null}
 
       {/* 已同步计划的匿名成员新增 / 编辑（member.add / member.update） */}
       <Dialog

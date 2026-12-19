@@ -1,7 +1,10 @@
+export * from './appCapabilities.js';
 export {
   OnlineAuthProvider,
   SessionProvider,
   useSession,
+  createLocalAuthPort,
+  LOCAL_OWNER_USER,
   type AuthPort,
   type OnlinePlatformRole,
   type OnlineSession,
@@ -14,7 +17,11 @@ export { LoginPage } from './LoginPage.js';
 export * from './theme.js';
 export { AppShell, type AppShellProps } from './components/AppShell.js';
 export { OnlineApp, type OnlineAppProps } from './App.js';
-export { createOnlineRouter, OnlineRouterProvider } from './AppRouter.js';
+export {
+  createOnlineRouter,
+  OnlineRouterProvider,
+  type OnlineRouterOptions,
+} from './AppRouter.js';
 export { SharePage } from './pages/SharePage.js';
 export {
   TripSurface,

@@ -1,23 +1,28 @@
 /**
- * 在线应用路由表（共享 UI）。
+ * 共享应用路由表。
  * ---------------------------------------------------------------
  * 页面按路由懒加载：登录、分享、账号、后台与计划详情等页面分别拆包，
- * 首屏只加载应用壳与当前路由页面；在线专属页面不会进入本地壳首屏 chunk。
+ * 首屏只加载应用壳与当前路由页面；在线专属页面不会进入本地首屏 chunk。
+ * 路由表按能力档案裁剪：本地模式不注册登录、邀请协作、公开分享、平台管理路由。
  * 路由守卫只负责体验，每个 API 仍由服务端强制。
  */
 
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import {
   createBrowserRouter,
+  createHashRouter,
   Navigate,
   Outlet,
   RouterProvider,
   useLocation,
+  type RouteObject,
 } from 'react-router-dom';
 import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
+import { hasFeature, type CapabilityProfile } from '@tripatlas/core';
 import { AppShell } from './components/AppShell.js';
 import { useSession } from './session.js';
+import { CLOUD_CAPABILITIES, useCapabilityProfile } from './appCapabilities.js';
 
 const LoginPage = lazy(() => import('./LoginPage.js').then((m) => ({ default: m.LoginPage })));
 const PlanListPage = lazy(() => import('./PlanListPage.js').then((m) => ({ default: m.PlanListPage })));
@@ -32,7 +37,9 @@ const AdminPage = lazy(() => import('./pages/AdminPage.js').then((m) => ({ defau
 const AdminPlanDetailPage = lazy(() =>
   import('./pages/AdminPlanDetailPage.js').then((m) => ({ default: m.AdminPlanDetailPage })),
 );
-const InviteAcceptPage = lazy(() => import('./InviteAcceptPage.js').then((m) => ({ default: m.InviteAcceptPage })));
+const InviteAcceptPage = lazy(() =>
+  import('./InviteAcceptPage.js').then((m) => ({ default: m.InviteAcceptPage })),
+);
 const AccountPage = lazy(() => import('./pages/AccountPage.js').then((m) => ({ default: m.AccountPage })));
 const NotFoundPage = lazy(() => import('./NotFoundPage.js').then((m) => ({ default: m.NotFoundPage })));
 const SyncConflictsPage = lazy(() => import('./pages/SyncConflictsPage.js'));
@@ -62,10 +69,12 @@ function lazyPage(Component: LazyExoticComponent<ComponentType>): JSX.Element {
   );
 }
 
-/** 登录守卫：无会话 → 跳到 `/login`。 */
+/** 登录守卫：有账号能力时无会话跳 `/login`；无账号本地模式直接放行。 */
 function RequireAuth({ children }: { children: ReactNode }): JSX.Element {
+  const profile = useCapabilityProfile();
   const { session, loading } = useSession();
   const location = useLocation();
+  if (!hasFeature(profile, 'accounts')) return <>{children}</>;
   if (loading) return <FullPageLoading />;
   if (!session) {
     const from = `${location.pathname}${location.search}${location.hash}`;
@@ -101,40 +110,67 @@ function AuthedFlushLayout(): JSX.Element {
   );
 }
 
-/** 创建在线应用路由。 */
-export function createOnlineRouter() {
-  return createBrowserRouter([
-    { path: '/login', element: lazyPage(LoginPage) },
-    { path: '/s/:token', element: lazyPage(SharePage) },
-    {
+/** 共享路由创建选项。 */
+export interface OnlineRouterOptions {
+  /** 端侧能力档案；缺省为完整在线能力。 */
+  capabilities?: CapabilityProfile;
+  /** 路由历史实现：浏览器地址栏或 hash（本地 WebView 深链重载安全）。 */
+  history?: 'browser' | 'hash';
+}
+
+/** 创建应用路由（按能力档案裁剪在线专属路由）。 */
+export function createOnlineRouter(options: OnlineRouterOptions = {}) {
+  const profile = options.capabilities ?? CLOUD_CAPABILITIES;
+  const has = (feature: Parameters<typeof hasFeature>[1]): boolean => hasFeature(profile, feature);
+
+  const routes: RouteObject[] = [];
+
+  if (has('accounts')) {
+    routes.push({ path: '/login', element: lazyPage(LoginPage) });
+  }
+  if (has('publicShare')) {
+    routes.push({ path: '/s/:token', element: lazyPage(SharePage) });
+  }
+
+  const authedChildren: RouteObject[] = [
+    { path: '/', element: <Navigate to="/plans" replace /> },
+    { path: '/plans', element: lazyPage(PlanListPage) },
+    { path: '/plans/new', element: lazyPage(PlanFormPage) },
+    { path: '/plans/:planId/profile', element: lazyPage(PlanProfilePage) },
+    { path: '/plans/:planId/conflicts', element: lazyPage(SyncConflictsPage) },
+    { path: '/plans/:planId/import', element: lazyPage(ImportPage) },
+    { path: '/templates', element: lazyPage(TemplatePage) },
+  ];
+  if (has('collaboration')) {
+    authedChildren.push({ path: '/invite/:token', element: lazyPage(InviteAcceptPage) });
+  }
+  if (has('accounts')) {
+    authedChildren.push({ path: '/account', element: lazyPage(AccountPage) });
+  }
+  if (has('platformAdmin')) {
+    authedChildren.push({
       element: (
-        <RequireAuth>
-          <AuthedLayout />
-        </RequireAuth>
+        <RequireSuperAdmin>
+          <Outlet />
+        </RequireSuperAdmin>
       ),
       children: [
-        { path: '/', element: <Navigate to="/plans" replace /> },
-        { path: '/plans', element: lazyPage(PlanListPage) },
-        { path: '/plans/new', element: lazyPage(PlanFormPage) },
-        { path: '/plans/:planId/profile', element: lazyPage(PlanProfilePage) },
-        { path: '/plans/:planId/conflicts', element: lazyPage(SyncConflictsPage) },
-        { path: '/plans/:planId/import', element: lazyPage(ImportPage) },
-        { path: '/templates', element: lazyPage(TemplatePage) },
-        { path: '/invite/:token', element: lazyPage(InviteAcceptPage) },
-        { path: '/account', element: lazyPage(AccountPage) },
-        {
-          element: (
-            <RequireSuperAdmin>
-              <Outlet />
-            </RequireSuperAdmin>
-          ),
-          children: [
-            { path: '/admin', element: lazyPage(AdminPage) },
-            { path: '/admin/plans/:planId', element: lazyPage(AdminPlanDetailPage) },
-          ],
-        },
+        { path: '/admin', element: lazyPage(AdminPage) },
+        { path: '/admin/plans/:planId', element: lazyPage(AdminPlanDetailPage) },
       ],
-    },
+    });
+  }
+
+  routes.push({
+    element: (
+      <RequireAuth>
+        <AuthedLayout />
+      </RequireAuth>
+    ),
+    children: authedChildren,
+  });
+
+  routes.push(
     {
       element: (
         <RequireAuth>
@@ -153,7 +189,9 @@ export function createOnlineRouter() {
       ],
     },
     { path: '*', element: lazyPage(NotFoundPage) },
-  ]);
+  );
+
+  return options.history === 'hash' ? createHashRouter(routes) : createBrowserRouter(routes);
 }
 
 /** 默认路由 Provider。 */

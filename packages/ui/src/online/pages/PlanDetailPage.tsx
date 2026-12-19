@@ -31,6 +31,7 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useOnlineServices } from '../services.js';
+import { useAppFeature } from '../appCapabilities.js';
 import { copyText } from '../lib/clipboard.js';
 import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
@@ -49,6 +50,8 @@ type DetailTab = 'itinerary' | 'expenses' | 'team' | 'drafts';
 /** 计划详情页。 */
 export function PlanDetailPage(): JSX.Element {
   const services = useOnlineServices();
+  const publicShareEnabled = useAppFeature('publicShare');
+  const aiEnabled = useAppFeature('externalAi');
   const { planId, versionId } = useParams<{ planId: string; versionId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -151,6 +154,7 @@ export function PlanDetailPage(): JSX.Element {
   const handleCopyShareLink = async (): Promise<void> => {
     setShareMenuAnchor(null);
     setShareNotice('');
+    if (!publicShareEnabled || !services.share) return;
     try {
       const links = await services.share.listShareLinks(planId);
       const reusable = links.find((link) => !link.revoked && link.token);
@@ -264,7 +268,7 @@ export function PlanDetailPage(): JSX.Element {
                     {shell.state.restoring ? '处理中…' : '设为当前'}
                   </MenuItem>
                 ) : null}
-                {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
+                {aiEnabled && tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
                   <MenuItem
                     onClick={() => {
                       setMenuAnchor(null);
@@ -275,7 +279,7 @@ export function PlanDetailPage(): JSX.Element {
                     和 AI 改
                   </MenuItem>
                 ) : null}
-                {permissions.can('itinerary:export') && version ? (
+                {publicShareEnabled && permissions.can('itinerary:export') && version ? (
                   <MenuItem
                     onClick={() => void handleCopyShareLink()}
                     disabled={!permissions.can('share:manage')}
@@ -284,7 +288,10 @@ export function PlanDetailPage(): JSX.Element {
                     复制分享链接
                   </MenuItem>
                 ) : null}
-                {permissions.can('itinerary:export') && version && !permissions.can('share:manage') ? (
+                {publicShareEnabled &&
+                permissions.can('itinerary:export') &&
+                version &&
+                !permissions.can('share:manage') ? (
                   <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
                     仅拥有者 / 管理可创建分享链接
                   </MenuItem>
@@ -309,7 +316,7 @@ export function PlanDetailPage(): JSX.Element {
                   {...(permissions.can('itinerary:write') ? { onRestore: () => void handleRestore() } : {})}
                 />
               ) : null}
-              {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
+              {aiEnabled && tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
                 <Button
                   size="small"
                   variant="outlined"
@@ -324,7 +331,7 @@ export function PlanDetailPage(): JSX.Element {
                 按钮对所有可导出成员可见；创建与撤销分享链接由 share:manage 能力决定，
                 无权限时菜单项置灰并给出说明，服务端同样强制校验。
               */}
-              {permissions.can('itinerary:export') && version ? (
+              {publicShareEnabled && permissions.can('itinerary:export') && version ? (
                 <Button
                   size="small"
                   variant="outlined"
@@ -334,25 +341,27 @@ export function PlanDetailPage(): JSX.Element {
                   分享
                 </Button>
               ) : null}
-              <Menu
-                anchorEl={shareMenuAnchor}
-                open={shareMenuAnchor !== null}
-                onClose={() => setShareMenuAnchor(null)}
-                data-testid="share-menu"
-              >
-                <MenuItem
-                  onClick={() => void handleCopyShareLink()}
-                  disabled={!permissions.can('share:manage')}
-                  data-testid="copy-share-link"
+              {publicShareEnabled ? (
+                <Menu
+                  anchorEl={shareMenuAnchor}
+                  open={shareMenuAnchor !== null}
+                  onClose={() => setShareMenuAnchor(null)}
+                  data-testid="share-menu"
                 >
-                  复制分享链接
-                </MenuItem>
-                {!permissions.can('share:manage') ? (
-                  <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
-                    仅拥有者 / 管理可创建分享链接
+                  <MenuItem
+                    onClick={() => void handleCopyShareLink()}
+                    disabled={!permissions.can('share:manage')}
+                    data-testid="copy-share-link"
+                  >
+                    复制分享链接
                   </MenuItem>
-                ) : null}
-              </Menu>
+                  {!permissions.can('share:manage') ? (
+                    <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
+                      仅拥有者 / 管理可创建分享链接
+                    </MenuItem>
+                  ) : null}
+                </Menu>
+              ) : null}
               <IconButton
                 size="small"
                 aria-label="更多"
@@ -472,7 +481,7 @@ export function PlanDetailPage(): JSX.Element {
         ) : null}
       </div>
 
-      {tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
+      {aiEnabled && tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
         <AiDrawer
           open={aiOpen}
           onClose={() => setAiOpen(false)}

@@ -16,6 +16,7 @@ import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { useSession } from '../session.js';
+import { useAppFeature } from '../appCapabilities.js';
 import { Icon, type IconName } from './Icon.js';
 
 /** 应用外壳属性。 */
@@ -39,15 +40,18 @@ const NAV: ReadonlyArray<{ to: string; label: string; icon: IconName; match: str
 /** 应用外壳。 */
 export function AppShell({ children, flush = false, actions, title }: AppShellProps): JSX.Element {
   const { session, isSuperAdmin, signOut } = useSession();
+  const accountsEnabled = useAppFeature('accounts');
+  const adminEnabled = useAppFeature('platformAdmin');
   const navigate = useNavigate();
   const location = useLocation();
 
   const isActive = (match: string): boolean => location.pathname.startsWith(match);
   const initial = (session?.user.display_name ?? '游').trim().slice(0, 1);
 
-  const navItems = isSuperAdmin
-    ? [...NAV, { to: '/admin', label: '平台管理', icon: 'users' as IconName, match: '/admin' }]
-    : NAV;
+  const navItems =
+    adminEnabled && isSuperAdmin
+      ? [...NAV, { to: '/admin', label: '平台管理', icon: 'users' as IconName, match: '/admin' }]
+      : NAV;
 
   return (
     <div className="ta-shell">
@@ -80,27 +84,36 @@ export function AppShell({ children, flush = false, actions, title }: AppShellPr
         {actions}
 
         {session ? (
-          <>
-            <Link
-              to="/account"
-              className="ta-user"
-              data-testid="current-user"
-              title={`${session.user.email ?? ''} · 个人管理`}
-              style={{ textDecoration: 'none', color: 'inherit' }}
-            >
+          accountsEnabled ? (
+            <>
+              <Link
+                to="/account"
+                className="ta-user"
+                data-testid="current-user"
+                title={`${session.user.email ?? ''} · 个人管理`}
+                style={{ textDecoration: 'none', color: 'inherit' }}
+              >
+                <span className="ta-avatar" aria-hidden="true">
+                  {initial}
+                </span>
+                <span className="ta-user__name">{session.user.display_name}</span>
+              </Link>
+              <Button
+                size="small"
+                variant="text"
+                onClick={() => void signOut().then(() => navigate('/login'))}
+              >
+                退出
+              </Button>
+            </>
+          ) : (
+            <span className="ta-user" data-testid="current-user">
               <span className="ta-avatar" aria-hidden="true">
                 {initial}
               </span>
               <span className="ta-user__name">{session.user.display_name}</span>
-            </Link>
-            <Button
-              size="small"
-              variant="text"
-              onClick={() => void signOut().then(() => navigate('/login'))}
-            >
-              退出
-            </Button>
-          </>
+            </span>
+          )
         ) : null}
       </header>
 

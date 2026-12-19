@@ -21,6 +21,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Snackbar from '@mui/material/Snackbar';
 import TextField from '@mui/material/TextField';
 import { useAsyncData } from './hooks/useAsyncData.js';
+import { useAppFeature } from './appCapabilities.js';
 import { useOnlineServices, type OnlinePlanSummary } from './services.js';
 import { EmptyState } from './components/EmptyState.js';
 import { Icon } from './components/Icon.js';
@@ -204,6 +205,7 @@ export function PlanListPage(): JSX.Element {
  * 删除还要再过一道确认对话框。
  */
 function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () => void }): JSX.Element {
+  const hasShare = useAppFeature('publicShare') || useAppFeature('collaboration');
   const days = plan.date_from && plan.date_to ? daysBetween(plan.date_from, plan.date_to) : null;
   const hasItinerary = plan.latest_version_no > 0;
   const hasExpense = plan.expense_total_cents > 0;
@@ -266,7 +268,7 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
             记账
           </Button>
           <Button size="small" variant="outlined" component={Link} to={`/plans/${plan.id}/team`}>
-            分享
+            {hasShare ? '分享' : '团队'}
           </Button>
           <span className="ta-grow" />
           <IconButton
