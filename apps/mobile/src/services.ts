@@ -18,6 +18,7 @@ import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
   collectAttachmentGarbage,
+  createSpaceRegistry,
   createSqliteBackupPort,
   createSqliteBoundCommandRunner,
   createSqliteMaintenanceCoordinator,
@@ -35,7 +36,7 @@ import {
 } from '@tripatlas/local-data';
 
 import { runOpenRouterProbe } from './adapters/aiProbe.js';
-import { createNativeAttachmentFileStore } from './adapters/attachmentFileStore.js';
+import { createNativeAttachmentFileStore, removeNativeAttachmentSpace } from './adapters/attachmentFileStore.js';
 import { createCommunitySqliteDriver } from './adapters/communityDriver.js';
 import { createFetchAiTransport } from './adapters/fetchAiTransport.js';
 import { createFallbackAiTransport, createNativeAiTransport } from './adapters/nativeAiTransport.js';
@@ -76,34 +77,80 @@ function sqlString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-async function openWorkspaceDriver(log: (line: string) => void): Promise<SqliteDriver> {
-  const community = createCommunitySqliteDriver('tripatlas_workspace');
+async function openSqliteDriverByName(
+  name: string,
+  label: string,
+  log: (line: string) => void,
+): Promise<SqliteDriver> {
+  const community = createCommunitySqliteDriver(name);
   try {
     await community.open();
     await community.query('SELECT 1 AS ok');
-    log('workspace.driver=community-sqlite');
+    log(`${label}.driver=community-sqlite`);
     return community;
   } catch (error) {
-    log(`workspace.community.open.failed=${safeMessage(error)}`);
+    log(`${label}.community.open.failed=${safeMessage(error)}`);
     await community.close().catch(() => undefined);
   }
-  const native = createNativeSqliteDriver('tripatlas_workspace');
+  const native = createNativeSqliteDriver(name);
   await native.open();
-  log('workspace.driver=native-sqlite');
+  log(`${label}.driver=native-sqlite`);
   return native;
+}
+
+async function openWorkspaceDriver(log: (line: string) => void, name = 'tripatlas_workspace'): Promise<SqliteDriver> {
+  return openSqliteDriverByName(name, 'workspace', log);
+}
+
+/** 设备级空间注册表数据库（不随业务空间清空或恢复备份而改变）。 */
+async function openSpaceRegistryDriver(log: (line: string) => void): Promise<SqliteDriver> {
+  const driver = await openSqliteDriverByName('tripatlas_spaces', 'space-registry', log);
+  await driver.execute(
+    `CREATE TABLE IF NOT EXISTS device_spaces (
+       id TEXT PRIMARY KEY,
+       name TEXT NOT NULL,
+       database_name TEXT NOT NULL UNIQUE,
+       attachment_namespace TEXT,
+       created_at TEXT NOT NULL,
+       updated_at TEXT NOT NULL,
+       last_opened_at TEXT
+     )`,
+  );
+  await driver.execute(
+    `CREATE TABLE IF NOT EXISTS device_space_meta (
+       key TEXT PRIMARY KEY,
+       value TEXT NOT NULL
+     )`,
+  );
+  await driver.execute(
+    `CREATE TABLE IF NOT EXISTS device_space_bindings (
+       space_id TEXT PRIMARY KEY,
+       instance_id TEXT NOT NULL,
+       account_id TEXT NOT NULL,
+       library_id TEXT NOT NULL,
+       updated_at TEXT NOT NULL,
+       UNIQUE(instance_id, account_id)
+     )`,
+  );
+  return driver;
 }
 
 /**
  * 升级前保留可恢复数据库副本。仅在已有数据库且目标迁移版本更高、且已有表版本时可执行。
  * VACUUM INTO 生成一致性快照，失败会中止迁移，原数据库保持不变。
  */
-async function backupBeforeMigration(driver: SqliteDriver, currentVersion: number, log: (line: string) => void): Promise<void> {
+async function backupBeforeMigration(
+  driver: SqliteDriver,
+  currentVersion: number,
+  log: (line: string) => void,
+  spaceId: string,
+): Promise<void> {
   if (currentVersion <= 0) return;
   const latest = LOCAL_MIGRATIONS.reduce((max, item) => Math.max(max, item.version), 0);
   if (currentVersion >= latest) return;
-  // 迁移前一致性副本放入应用私有 no_backup 目录（不进入系统备份 / 设备迁移）。
+  // 迁移前一致性副本放入应用私有 no_backup 目录（不进入系统备份 / 设备迁移）；按空间隔离前缀。
   const { path: backupDir } = await NativeSqlite.noBackupDir();
-  const prefix = 'triatlas_workspace_backup_before_';
+  const prefix = `triatlas_workspace_${spaceId.replace(/[^A-Za-z0-9_-]/g, '_')}_backup_before_`;
   const target = `${backupDir}/${prefix}v${latest}_${Date.now()}.db`;
   await driver.execute(`VACUUM INTO ${sqlString(target)}`);
   // 纳入清理：仅保留最近 3 份迁移前备份，旧文件同步删除。
@@ -159,13 +206,18 @@ export async function createMobileServices(log: (line: string) => void): Promise
     log(`persist.after=${await probeStore.count()}`);
   }
 
-  // 本地业务工作空间数据库
-  const workspaceDriver = await openWorkspaceDriver(log);
+  // 设备级多本地空间注册表，随后打开当前活动空间的独立 SQLite。
+  const registryDriver = await openSpaceRegistryDriver(log);
+  const spaceRegistry = createSpaceRegistry(registryDriver, clock);
+  await spaceRegistry.init();
+  const activeSpace = await spaceRegistry.ensureDefaultSpace();
+  log(`workspace.space=${activeSpace.id} db=${activeSpace.databaseName}`);
+  const workspaceDriver = await openWorkspaceDriver(log, activeSpace.databaseName);
   try {
     const currentVersion = await getUserVersion(workspaceDriver);
     const latestVersion = LOCAL_MIGRATIONS.reduce((max, item) => Math.max(max, item.version), 0);
     log(`workspace.schema.current=${currentVersion} target=${latestVersion}`);
-    await backupBeforeMigration(workspaceDriver, currentVersion, log);
+    await backupBeforeMigration(workspaceDriver, currentVersion, log, activeSpace.id);
     await migrate(workspaceDriver, LOCAL_MIGRATIONS);
     log(`workspace.schema.ready=${await getUserVersion(workspaceDriver)}`);
   } catch (error) {
@@ -178,7 +230,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
   if (staleMaintenance) log(`workspace.maintenance.stale_cleared=${staleMaintenance.reason ?? 'unknown'}`);
 
   const secrets = createNativeSecretStore();
-  const files = createNativeAttachmentFileStore();
+  const files = createNativeAttachmentFileStore(activeSpace.attachmentNamespace ?? undefined);
   const workspaceStore = createSqliteWorkspaceStore(workspaceDriver);
   // 启动对账：清理崩溃遗留临时文件、无引用附件文件与 blob 缓存；失败不阻塞启动。
   try {
@@ -220,7 +272,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     transport: createFallbackAiTransport(createFetchAiTransport(), createNativeAiTransport()),
     backup,
     files,
-    workspaceName: '我的旅行空间',
+    workspaceName: activeSpace.name,
     ownerDisplayName: '我',
     operatorBinding,
     maintenance,
@@ -232,8 +284,10 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const credentials = createMobileSyncCredentialStore(secrets);
   const allowInsecureLocalhost =
     import.meta.env.DEV && import.meta.env.VITE_SYNC_ALLOW_INSECURE_LOCALHOST === 'true';
+  // 默认兼容空间不增加凭证命名空间段，保持旧命名空间；新空间独立命名空间。
+  const credentialSpaceId = activeSpace.id === 'space_default' ? undefined : activeSpace.id;
   const nativeSyncTransport = createNativeSyncTransport({
-    getDeviceToken: () => credentials.readActiveDeviceToken(instanceId),
+    getDeviceToken: () => credentials.readActiveDeviceToken(instanceId, credentialSpaceId),
     allowInsecureLocalhost,
   });
   // WebView fetch 只在开发构建作为明确网络/CORS 错误的回退；正式包仅保留原生 HTTPS 通道。
@@ -241,7 +295,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     ? withDevFetchFallback(
         nativeSyncTransport,
         createFetchSyncTransport({
-          getDeviceToken: () => credentials.readActiveDeviceToken(instanceId),
+          getDeviceToken: () => credentials.readActiveDeviceToken(instanceId, credentialSpaceId),
           allowInsecureLocalhost,
         }),
       )
@@ -274,6 +328,8 @@ export async function createMobileServices(log: (line: string) => void): Promise
       operatorBinding,
       clock,
       instanceId,
+      ...(credentialSpaceId ? { spaceId: credentialSpaceId } : {}),
+      deviceBindingRegistry: spaceRegistry,
       clientVersion: MOBILE_SYNC_CLIENT_VERSION,
     }),
     syncTransport,
@@ -350,7 +406,50 @@ export async function createMobileServices(log: (line: string) => void): Promise
     transport: syncTransport,
     getSnapshot: runtime.getSnapshot,
   });
-  const ui = composeOnlineServices(localUi, remote, () => runtime.getSnapshot().remoteActive);
+  const composedUi = composeOnlineServices(localUi, remote, () => runtime.getSnapshot().remoteActive);
+  const toSpaceView = (space: Awaited<ReturnType<typeof spaceRegistry.listSpaces>>[number]) => ({
+    id: space.id,
+    name: space.name,
+    active: space.active,
+    bound: space.bound,
+    bound_account_id: space.boundAccountId,
+    created_at: space.createdAt,
+    updated_at: space.updatedAt,
+  });
+  if (composedUi.workspace) {
+    const baseWorkspace = composedUi.workspace;
+    composedUi.workspace = {
+      ...baseWorkspace,
+      rename: async (name: string) => {
+        const updated = await baseWorkspace.rename(name);
+        await spaceRegistry.renameSpace(activeSpace.id, updated.name);
+        return updated;
+      },
+      listSpaces: async () => (await spaceRegistry.listSpaces()).map(toSpaceView),
+      createSpace: async (name: string) => toSpaceView(await spaceRegistry.createSpace(name)),
+      switchSpace: async (spaceId: string) => {
+        if (spaceId === activeSpace.id) return;
+        await spaceRegistry.setActiveSpace(spaceId);
+      },
+      renameSpace: async (spaceId: string, name: string) => {
+        if (spaceId === activeSpace.id) {
+          await baseWorkspace.rename(name);
+        }
+        return toSpaceView(await spaceRegistry.renameSpace(spaceId, name));
+      },
+      deleteSpace: async (spaceId: string) => {
+        if (spaceId === activeSpace.id) {
+          throw new Error('不能删除当前正在使用的本地空间');
+        }
+        const removed = await spaceRegistry.removeSpace(spaceId);
+        if (removed.attachmentNamespace) {
+          await removeNativeAttachmentSpace(removed.attachmentNamespace).catch(() => undefined);
+        }
+        await NativeSqlite.remove({ name: removed.databaseName }).catch(() => undefined);
+        await NativeSqlite.remove({ name: `${removed.databaseName}SQLite.db` }).catch(() => undefined);
+      },
+    };
+  }
   return {
     services: {
       capabilities: baseCapabilities,
@@ -360,7 +459,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
       platform,
       sync,
     },
-    ui,
+    ui: composedUi,
     runtime,
   };
 }

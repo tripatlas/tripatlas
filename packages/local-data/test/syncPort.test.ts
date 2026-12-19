@@ -22,7 +22,7 @@ import {
 } from '../src/index.js';
 import { createSqliteMaintenanceCoordinator } from '../src/index.js';
 import { createNodeSqliteDriver } from '../src/nodeDriver.js';
-import type { SqliteDriver, SqlValue } from '../src/driver.js';
+import type { DeviceBindingRegistryPort, SqliteDriver, SqlValue } from '../src/index.js';
 import { FakeSyncServerTransport, InMemorySyncCredentialStore } from './support/syncDoubles.js';
 
 const tempDirs: string[] = [];
@@ -103,7 +103,7 @@ interface Harness {
   registerLogin(accountId?: string): void;
 }
 
-async function createHarness(): Promise<Harness> {
+async function createHarness(deviceBindingRegistry?: DeviceBindingRegistryPort): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-syncport-'));
   tempDirs.push(dir);
   const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -134,6 +134,7 @@ async function createHarness(): Promise<Harness> {
     driver, coordinator, boundCommands, transport, credentials, maintenance, clock,
     attachmentFiles, store, operatorBinding: createSqliteOperatorBindingProvider(driver),
     instanceId: INSTANCE, clientVersion: '0.2.0', random: () => 0.5,
+    ...(deviceBindingRegistry ? { deviceBindingRegistry, spaceId: 'space_current' } : {}),
   });
 
   return {
@@ -321,6 +322,40 @@ describe('SyncPort 绑定会话', () => {
     expect(blobIndex).toBeLessThan(confirmIndex);
     // 发件箱零新增（基线操作在服务端日志，不入本地发件箱）。
     expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(0);
+  });
+
+  it('同账号已在其他本地空间绑定时，confirmBind 拒绝并保持当前空间未绑定', async () => {
+    let claimCalls = 0;
+    const registry: DeviceBindingRegistryPort = {
+      async findConflict() {
+        return {
+          spaceId: 'space_other',
+          instanceId: INSTANCE,
+          accountId: 'acct-1',
+          libraryId: 'lib-other',
+          updatedAt: NOW,
+        };
+      },
+      async claim() {
+        claimCalls += 1;
+      },
+      async release() {},
+    };
+    const h = await createHarness(registry);
+    await h.seed('plan-1');
+    h.transport.onPost('/api/auth/login', () => ({ status: 200, json: { token: 'sess-token', user: { id: 'acct-1', displayName: 'A', email: 'a@b.c' } } }));
+    h.transport.onPost('/api/auth/device-credentials', () => ({ status: 200, json: { credential: { id: 'dev-1', label: '本机' }, token: 'dev-token' } }));
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_token: 'pt1', preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW } }));
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'password-123' });
+    const preview = await h.port.beginBind();
+    const error = await h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncPortError);
+    expect((error as SyncPortError).code).toBe('ACCOUNT_BOUND_IN_OTHER_SPACE');
+    expect(claimCalls).toBe(0);
+    expect((await h.port.readStatus()).binding).toBe('unbound');
   });
 
   it('PREVIEW_STALE：旧会话作废、可重新预览、本地发件箱零新增', async () => {

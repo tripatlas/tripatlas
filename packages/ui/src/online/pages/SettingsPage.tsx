@@ -16,6 +16,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
+import type { WorkspaceSpaceView } from '@tripatlas/core/contracts/services';
 import type { WorkspaceInfo } from '@tripatlas/core';
 import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
 import { useOnlineServices } from '../services.js';
@@ -55,6 +56,14 @@ export function SettingsPage(): JSX.Element {
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  // 多本地空间
+  const [spaces, setSpaces] = useState<WorkspaceSpaceView[]>([]);
+  const [newSpaceName, setNewSpaceName] = useState('');
+  const [spacesBusy, setSpacesBusy] = useState(false);
+  const [spacesNotice, setSpacesNotice] = useState<string | null>(null);
+  const [spacesError, setSpacesError] = useState<string | null>(null);
+  const [deleteSpaceId, setDeleteSpaceId] = useState<string | null>(null);
+
   // 个人 AI
   const [aiConfig, setAiConfig] = useState<UserAiConfigView | null>(null);
   const [aiForm, setAiForm] = useState<AiFormValue>(EMPTY_AI_FORM);
@@ -83,6 +92,15 @@ export function SettingsPage(): JSX.Element {
     }
   }, [workspaceAdmin]);
 
+  const loadSpaces = useCallback(async (): Promise<void> => {
+    if (!workspaceAdmin?.listSpaces) return;
+    try {
+      setSpaces(await workspaceAdmin.listSpaces());
+    } catch (cause) {
+      setSpacesError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [workspaceAdmin]);
+
   const loadAi = useCallback(async (): Promise<void> => {
     setAiLoading(true);
     setAiError(null);
@@ -102,8 +120,64 @@ export function SettingsPage(): JSX.Element {
   }, [loadWorkspace]);
 
   useEffect(() => {
+    void loadSpaces();
+  }, [loadSpaces]);
+
+  useEffect(() => {
     void loadAi();
   }, [loadAi]);
+
+  const handleCreateSpace = async (): Promise<void> => {
+    if (!workspaceAdmin?.createSpace) return;
+    const trimmed = newSpaceName.trim();
+    if (!trimmed) return;
+    setSpacesBusy(true);
+    setSpacesError(null);
+    setSpacesNotice(null);
+    try {
+      const created = await workspaceAdmin.createSpace(trimmed);
+      setNewSpaceName('');
+      setSpaces(await workspaceAdmin.listSpaces?.() ?? []);
+      setSpacesNotice(`已创建本地空间「${created.name}」，切换到该空间后开始独立使用。`);
+    } catch (cause) {
+      setSpacesError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSpacesBusy(false);
+    }
+  };
+
+  const handleSwitchSpace = async (spaceId: string): Promise<void> => {
+    if (!workspaceAdmin?.switchSpace) return;
+    setSpacesBusy(true);
+    setSpacesError(null);
+    setSpacesNotice(null);
+    try {
+      await workspaceAdmin.switchSpace(spaceId);
+      setSpacesNotice('已切换本地空间，正在重新加载…');
+      getHostPort().reloadApp?.();
+    } catch (cause) {
+      setSpacesError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSpacesBusy(false);
+    }
+  };
+
+  const handleDeleteSpace = async (): Promise<void> => {
+    if (!workspaceAdmin?.deleteSpace || !deleteSpaceId) return;
+    setSpacesBusy(true);
+    setSpacesError(null);
+    setSpacesNotice(null);
+    try {
+      await workspaceAdmin.deleteSpace(deleteSpaceId);
+      setDeleteSpaceId(null);
+      setSpaces(await workspaceAdmin.listSpaces?.() ?? []);
+      setSpacesNotice('本地空间已删除。');
+    } catch (cause) {
+      setSpacesError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSpacesBusy(false);
+    }
+  };
 
   const handleRename = async (): Promise<void> => {
     if (!workspaceAdmin) return;
@@ -306,6 +380,102 @@ export function SettingsPage(): JSX.Element {
             </Stack>
             {workspaceError ? <Alert severity="error" sx={{ mt: 1 }}>{workspaceError}</Alert> : null}
             {workspaceNotice ? <Alert severity="success" sx={{ mt: 1 }}>{workspaceNotice}</Alert> : null}
+          </Paper>
+        ) : null}
+
+        {workspaceAdmin?.listSpaces ? (
+          <Paper variant="outlined" sx={{ p: 2 }} data-testid="workspace-spaces-card">
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
+              本地空间
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              每个空间拥有独立的 SQLite 数据库、附件目录、备份与同步凭证命名空间；同一设备上同一账号同一时刻只允许一个空间处于绑定态。
+            </Typography>
+            <Stack spacing={1} sx={{ mb: 1.5 }}>
+              {spaces.map((space) => (
+                <Box
+                  key={space.id}
+                  data-testid={`space-row-${space.id}`}
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 1,
+                    flexWrap: 'wrap',
+                    border: '1px solid var(--line)',
+                    borderRadius: 1,
+                    p: 1,
+                  }}
+                >
+                  <Box>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {space.name}
+                      {space.active ? '（当前）' : ''}
+                      {space.bound ? ' · 已绑定账号' : ''}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      空间 ID：{space.id}
+                    </Typography>
+                  </Box>
+                  <Stack direction="row" spacing={1}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => void handleSwitchSpace(space.id)}
+                      disabled={spacesBusy || space.active}
+                      data-testid={`space-switch-${space.id}`}
+                    >
+                      切换
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="error"
+                      onClick={() => setDeleteSpaceId(space.id)}
+                      disabled={spacesBusy || space.active || space.bound}
+                      data-testid={`space-delete-${space.id}`}
+                    >
+                      删除
+                    </Button>
+                  </Stack>
+                </Box>
+              ))}
+            </Stack>
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+              <TextField
+                size="small"
+                fullWidth
+                label="新空间名称"
+                value={newSpaceName}
+                onChange={(event) => setNewSpaceName(event.target.value)}
+                disabled={spacesBusy}
+                inputProps={{ 'data-testid': 'new-space-name-input', maxLength: 40 }}
+              />
+              <Button
+                variant="contained"
+                onClick={() => void handleCreateSpace()}
+                disabled={spacesBusy || newSpaceName.trim().length === 0}
+                data-testid="space-create-submit"
+              >
+                新建空间
+              </Button>
+            </Stack>
+            {spacesError ? <Alert severity="error" sx={{ mt: 1 }} data-testid="spaces-error">{spacesError}</Alert> : null}
+            {spacesNotice ? <Alert severity="success" sx={{ mt: 1 }} data-testid="spaces-notice">{spacesNotice}</Alert> : null}
+            <Dialog open={Boolean(deleteSpaceId)} onClose={() => setDeleteSpaceId(null)} data-testid="space-delete-dialog">
+              <DialogTitle>删除本地空间</DialogTitle>
+              <DialogContent>
+                <DialogContentText>
+                  将删除该空间的本地数据库与附件，且不可恢复。正在使用的空间或已绑定同步账号的空间不能删除。
+                </DialogContentText>
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setDeleteSpaceId(null)}>取消</Button>
+                <Button color="error" variant="contained" onClick={() => void handleDeleteSpace()} data-testid="space-delete-confirm">
+                  确认删除
+                </Button>
+              </DialogActions>
+            </Dialog>
           </Paper>
         ) : null}
 

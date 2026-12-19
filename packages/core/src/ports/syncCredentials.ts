@@ -5,10 +5,12 @@
  * 本文件为纯类型，不依赖 Node / DOM / React / MUI。
  */
 
-/** 凭证命名空间：同一实例不同账号互不覆盖。 */
+/** 凭证命名空间：同一实例不同账号、不同本地空间互不覆盖。 */
 export interface SyncCredentialScope {
   readonly instanceId: string;
   readonly accountId: string;
+  /** 多本地空间命名空间隔离键；默认兼容空间可省略。 */
+  readonly spaceId?: string;
 }
 
 export type SyncDeviceCredentialState = 'active' | 'revoked' | 'missing';

@@ -60,6 +60,7 @@ import {
   type SharedSyncPassResult,
 } from './sharedSync.js';
 import { SyncCoordinatorError, wireErrorCode, wireErrorReason } from './syncErrors.js';
+import type { DeviceBindingRegistryPort } from './spaceRegistry.js';
 
 type Row = Record<string, unknown>;
 
@@ -76,7 +77,8 @@ export type SyncPortErrorCode =
   | 'ACTOR_MEMBER_UNRESOLVED'
   | 'BLOB_BYTES_MISSING'
   | 'BLOB_INTEGRITY_MISMATCH'
-  | 'ACCOUNT_SWITCH_BLOCKED';
+  | 'ACCOUNT_SWITCH_BLOCKED'
+  | 'ACCOUNT_BOUND_IN_OTHER_SPACE';
 
 export class SyncPortError extends Error {
   constructor(
@@ -105,6 +107,10 @@ export interface SyncPortDeps {
   readonly clock: { nowIso(): string };
   /** 端侧实例 ID（凭证命名空间的一部分）。 */
   readonly instanceId: string;
+  /** 当前本地空间 ID（凭证命名空间与单账号单绑定约束）。 */
+  readonly spaceId?: string;
+  /** 设备级空间绑定注册表：同一账号同一时刻只允许一个空间处于绑定态。 */
+  readonly deviceBindingRegistry?: DeviceBindingRegistryPort;
   readonly clientVersion: string;
   readonly random?: () => number;
 }
@@ -145,6 +151,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   const operatorBinding = deps.operatorBinding;
   const random = deps.random ?? Math.random;
   const instanceId = deps.instanceId;
+  const spaceId = deps.spaceId?.trim() || 'space_default';
+  const scopeSpaceId = deps.spaceId?.trim() || undefined;
+  const bindingRegistry = deps.deviceBindingRegistry;
 
   let serverUrl: string | null = null;
   let protocolVersion: number | null = null;
@@ -187,7 +196,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
 
   async function resolveScope(): Promise<SyncCredentialScope | null> {
     const effective = accountId ?? (await boundAccountId()) ?? (await sharedAccountId());
-    return effective ? { instanceId, accountId: effective } : null;
+    return effective
+      ? { instanceId, accountId: effective, ...(scopeSpaceId ? { spaceId: scopeSpaceId } : {}) }
+      : null;
   }
 
   /**
@@ -688,6 +699,21 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       sessions.delete(session.bindingSessionId);
       throw new SyncPortError('PREVIEW_STALE', '绑定预览已过期，请重新预览');
     }
+    const scopeAccount = accountId ?? (await boundAccountId());
+    if (scopeAccount && bindingRegistry) {
+      const conflict = await bindingRegistry.findConflict({
+        spaceId,
+        instanceId,
+        accountId: scopeAccount,
+      });
+      if (conflict) {
+        throw new SyncPortError(
+          'ACCOUNT_BOUND_IN_OTHER_SPACE',
+          '同一账号在此设备上已有其他处于绑定态的本地空间，请先解绑那个空间',
+          { spaceId: conflict.spaceId, accountId: scopeAccount },
+        );
+      }
+    }
 
     // 先暂存 blob（读取真实字节并校验 size/sha256），再 confirm。
     for (const blob of session.stagedBlobs) {
@@ -795,7 +821,6 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     }
 
     const now = clock.nowIso();
-    const scopeAccount = accountId ?? (await boundAccountId());
     let changedPlanIds: string[] = [];
     try {
       await driver.transaction(async (tx) => {
@@ -878,6 +903,25 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         throw new SyncPortError('INVALID_STATE', `绑定后快照引导失败：${error.message}`, { code: error.code });
       }
       throw error;
+    }
+    if (scopeAccount && bindingRegistry) {
+      try {
+        await bindingRegistry.claim({
+          spaceId,
+          instanceId,
+          accountId: scopeAccount,
+          libraryId,
+        });
+      } catch (error) {
+        const code =
+          error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+        if (code === 'ACCOUNT_BOUND_IN_OTHER_SPACE' || code === 'SPACE_BOUND_OTHER_ACCOUNT') {
+          throw new SyncPortError('ACCOUNT_BOUND_IN_OTHER_SPACE', error instanceof Error ? error.message : '账号已绑定其他本地空间', {
+            code,
+          });
+        }
+        throw error;
+      }
     }
     sessions.delete(session.bindingSessionId);
     await collectGarbage();
@@ -1416,6 +1460,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         await coordinator.resetSyncScope({ reason: 'unbind' });
         await collectGarbage();
         if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
+        if (bindingRegistry) await bindingRegistry.release(spaceId);
         sessions.clear();
         accountId = null;
         account = null;
@@ -1469,6 +1514,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         });
         await collectGarbage();
         await credentials.clearSyncCredentials();
+        if (bindingRegistry) await bindingRegistry.release(spaceId);
         sessions.clear();
         accountId = null;
         account = null;

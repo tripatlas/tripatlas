@@ -42,16 +42,24 @@ export const SYNC_CREDENTIAL_PREFIX = 'sync:';
 export interface SyncCredentialScope {
   instanceId: string;
   accountId: string;
+  /** 多本地空间凭证命名空间；省略时保持旧的实例 × 账号命名空间。 */
+  spaceId?: string;
 }
 
-/** 实例 + 账号命名空间：`sync:<instanceId>:<accountId>:<key>`（对两段做 URI 编码避免分隔符冲突）。 */
+/** 实例 + 空间 + 账号命名空间；空间隔离键与账号均做 URI 编码避免分隔符冲突。 */
 export function syncCredentialNamespace(scope: SyncCredentialScope): string {
   const instanceId = String(scope.instanceId ?? '').trim();
   const accountId = String(scope.accountId ?? '').trim();
+  const spaceId = String(scope.spaceId ?? '').trim();
   if (!instanceId || !accountId) {
     throw new Error('同步凭证命名空间需要非空的实例 ID 与账号 ID');
   }
-  return `${SYNC_CREDENTIAL_PREFIX}${encodeURIComponent(instanceId)}:${encodeURIComponent(accountId)}:`;
+  const instance = encodeURIComponent(instanceId);
+  const account = encodeURIComponent(accountId);
+  if (spaceId) {
+    return `${SYNC_CREDENTIAL_PREFIX}${instance}:${encodeURIComponent(spaceId)}:${account}:`;
+  }
+  return `${SYNC_CREDENTIAL_PREFIX}${instance}:${account}:`;
 }
 
 /** 将任意 SecretStore 包装成带固定命名空间前缀的存储（实例/账号隔离）。 */

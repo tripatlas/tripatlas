@@ -152,6 +152,15 @@ export {
   type LegacyBlobWriter,
 } from './blobMigration.js';
 export {
+  createSpaceRegistry,
+  SpaceRegistryError,
+  type DeviceBindingRegistryPort,
+  type DeviceSpaceBindingRecord,
+  type DeviceSpaceRecord,
+  type DeviceSpaceSummary,
+  type SpaceRegistry,
+} from './spaceRegistry.js';
+export {
   applySharedRemotePage,
   bootstrapSharedCopy,
   hasSharedCopies,

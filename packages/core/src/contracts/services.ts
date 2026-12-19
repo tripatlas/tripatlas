@@ -469,11 +469,28 @@ export interface OnlineStorageServices {
   session: OnlineKeyValueStorage;
 }
 
+/** 本地空间摘要（一个设备上可有多个独立本地空间）。 */
+export interface WorkspaceSpaceView {
+  id: string;
+  name: string;
+  active: boolean;
+  bound: boolean;
+  bound_account_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 /** 本地工作空间管理端口（在线端没有此域，不注入）。 */
 export interface SharedWorkspaceAdminServices {
   info(): Promise<WorkspaceInfo>;
   rename(name: string): Promise<WorkspaceInfo>;
   deleteAllData(): Promise<void>;
+  /** 多本地空间管理；仅支持多空间的宿主注入。 */
+  listSpaces?(): Promise<WorkspaceSpaceView[]>;
+  createSpace?(name: string): Promise<WorkspaceSpaceView>;
+  switchSpace?(spaceId: string): Promise<void>;
+  renameSpace?(spaceId: string, name: string): Promise<WorkspaceSpaceView>;
+  deleteSpace?(spaceId: string): Promise<void>;
 }
 
 /** 本地数据备份恢复与导出端口（在线端不注入）。 */

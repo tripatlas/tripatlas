@@ -17,10 +17,10 @@ const SESSION_KEY = 'session';
 
 export interface MobileSyncCredentialStore extends SyncCredentialStore {
   /**
-   * 解析当前实例下最近签发的活动设备凭证，供原生同步传输按 `auth: 'device'` 附加请求头。
+   * 解析当前实例（可限定当前本地空间）下最近签发的活动设备凭证，供原生同步传输按 `auth: 'device'` 附加请求头。
    * 仅返回 token；不暴露给 UI、日志或业务数据库。无活动凭证时返回 null。
    */
-  readActiveDeviceToken(instanceId: string): Promise<string | null>;
+  readActiveDeviceToken(instanceId: string, spaceId?: string): Promise<string | null>;
 }
 
 function parseRecord(text: string | null): Record<string, unknown> | null {
@@ -132,14 +132,21 @@ export function createMobileSyncCredentialStore(store: NativeSecretStore): Mobil
       return clearSyncCredentials(store, scope);
     },
 
-    async readActiveDeviceToken(instanceId) {
+    async readActiveDeviceToken(instanceId, spaceId) {
       const trimmed = String(instanceId ?? '').trim();
+      const trimmedSpace = String(spaceId ?? '').trim();
       if (!trimmed) return null;
-      const prefix = `${SYNC_CREDENTIAL_PREFIX}${encodeURIComponent(trimmed)}:`;
+      const encodedInstance = encodeURIComponent(trimmed);
+      const prefix = trimmedSpace
+        ? `${SYNC_CREDENTIAL_PREFIX}${encodedInstance}:${encodeURIComponent(trimmedSpace)}:`
+        : `${SYNC_CREDENTIAL_PREFIX}${encodedInstance}:`;
       const keys = await store.listKeys();
       let best: { token: string; issuedAt: string } | null = null;
       for (const key of keys) {
         if (!key.startsWith(prefix) || !key.endsWith(`:${DEVICE_KEY}`)) continue;
+        const remainder = key.slice(prefix.length);
+        // 默认空间（无 spaceId 命名空间）不得误读带空间段的键。
+        if (!trimmedSpace && remainder.split(':').length !== 2) continue;
         const record = parseRecord(await store.get(key));
         if (!record || record['state'] !== 'active') continue;
         const token = stringField(record, 'token');

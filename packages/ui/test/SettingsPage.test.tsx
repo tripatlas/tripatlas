@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { SyncPort } from '@tripatlas/core';
 import {
@@ -86,6 +86,8 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
   return { services, saved };
 }
 
+afterEach(() => cleanup());
+
 describe('共享设置页（本地模式）', () => {
   it('展示工作空间、备份、AI 配置与同步中心，并可改名/保存 AI/导出备份', async () => {
     const { services, saved } = makeServices();
@@ -123,6 +125,89 @@ describe('共享设置页（本地模式）', () => {
 
       expect(await screen.findByTestId('sync-panel')).toBeTruthy();
       expect(screen.getByTestId('sync-connection-summary').textContent).toContain('未绑定');
+    } finally {
+      setHostPort(previousHost);
+    }
+  });
+
+  it('多本地空间：列出空间、新建、切换并确认删除非绑定空间', async () => {
+    const { services } = makeServices();
+    const previousHost = getHostPort();
+    const reloadApp = vi.fn();
+    setHostPort({ ...previousHost, reloadApp });
+    const spaces = [
+      {
+        id: 'space_default',
+        name: '我的旅行空间',
+        active: true,
+        bound: true,
+        bound_account_id: 'acct-a',
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'space_second',
+        name: '家庭空间',
+        active: false,
+        bound: false,
+        bound_account_id: null,
+        created_at: '2026-01-02T00:00:00.000Z',
+        updated_at: '2026-01-02T00:00:00.000Z',
+      },
+    ];
+    const listSpaces = vi.fn(async () => [...spaces]);
+    const createSpace = vi.fn(async (name: string) => {
+      const created = {
+        id: 'space_third',
+        name,
+        active: false,
+        bound: false,
+        bound_account_id: null,
+        created_at: '2026-01-03T00:00:00.000Z',
+        updated_at: '2026-01-03T00:00:00.000Z',
+      };
+      spaces.push(created);
+      return created;
+    });
+    const switchSpace = vi.fn(async () => undefined);
+    const deleteSpace = vi.fn(async (spaceId: string) => {
+      const index = spaces.findIndex((item) => item.id === spaceId);
+      if (index >= 0) spaces.splice(index, 1);
+    });
+    services.workspace = {
+      info: vi.fn(async () => ({ id: 'ws_1', name: '我的旅行空间', createdAt: '2026-01-01T00:00:00.000Z', mode: 'local' as const })),
+      rename: vi.fn(async (name: string) => ({ id: 'ws_1', name, createdAt: '2026-01-01T00:00:00.000Z', mode: 'local' as const })),
+      deleteAllData: vi.fn(async () => undefined),
+      listSpaces,
+      createSpace,
+      switchSpace,
+      deleteSpace,
+    };
+    try {
+      render(
+        <MemoryRouter>
+          <OnlineServicesProvider services={services}>
+            <SettingsPage />
+          </OnlineServicesProvider>
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByTestId('workspace-spaces-card')).toBeTruthy();
+      expect(await screen.findByTestId('space-row-space_second')).toBeTruthy();
+      expect((screen.getByTestId('space-delete-space_default') as HTMLButtonElement).disabled).toBe(true);
+
+      fireEvent.change(screen.getByTestId('new-space-name-input'), { target: { value: '第三空间' } });
+      fireEvent.click(screen.getByTestId('space-create-submit'));
+      await waitFor(() => expect(createSpace).toHaveBeenCalledWith('第三空间'));
+      expect(await screen.findByTestId('space-row-space_third')).toBeTruthy();
+
+      fireEvent.click(screen.getByTestId('space-switch-space_second'));
+      await waitFor(() => expect(switchSpace).toHaveBeenCalledWith('space_second'));
+      expect(reloadApp).toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('space-delete-space_second'));
+      fireEvent.click(await screen.findByTestId('space-delete-confirm'));
+      await waitFor(() => expect(deleteSpace).toHaveBeenCalledWith('space_second'));
     } finally {
       setHostPort(previousHost);
     }

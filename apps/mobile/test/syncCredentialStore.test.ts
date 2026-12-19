@@ -118,6 +118,54 @@ describe('移动端同步凭证存储', () => {
     expect(await credentials.readActiveDeviceToken('missing')).toBeNull();
   });
 
+  it('多本地空间使用独立凭证命名空间与活动凭证扫描', async () => {
+    const store = new MemorySecretStore();
+    const credentials = createMobileSyncCredentialStore(store);
+    const scopeDefault = { instanceId: 'inst-1', accountId: 'acc-a' };
+    const scopeSpaceA = { instanceId: 'inst-1', accountId: 'acc-a', spaceId: 'space_a' };
+    const scopeSpaceB = { instanceId: 'inst-1', accountId: 'acc-a', spaceId: 'space_b' };
+    await credentials.write({
+      scope: scopeSpaceA,
+      deviceId: 'dev-a',
+      token: 'token-space-a',
+      label: '空间 A',
+      issuedAt: '2026-12-19T00:00:00.000Z',
+      state: 'active',
+    });
+    await credentials.write({
+      scope: scopeSpaceB,
+      deviceId: 'dev-b',
+      token: 'token-space-b',
+      label: '空间 B',
+      issuedAt: '2026-12-20T00:00:00.000Z',
+      state: 'active',
+    });
+    await credentials.write({
+      scope: scopeDefault,
+      deviceId: 'dev-default',
+      token: 'token-default',
+      label: '默认空间',
+      issuedAt: '2026-12-21T00:00:00.000Z',
+      state: 'active',
+    });
+
+    expect([...store.data.keys()].sort()).toEqual([
+      'sync:inst-1:acc-a:device',
+      'sync:inst-1:space_a:acc-a:device',
+      'sync:inst-1:space_b:acc-a:device',
+    ]);
+    expect(await credentials.read(scopeSpaceA)).toMatchObject({ token: 'token-space-a' });
+    expect(await credentials.read(scopeSpaceB)).toMatchObject({ token: 'token-space-b' });
+    expect(await credentials.readActiveDeviceToken('inst-1', 'space_a')).toBe('token-space-a');
+    expect(await credentials.readActiveDeviceToken('inst-1', 'space_b')).toBe('token-space-b');
+    expect(await credentials.readActiveDeviceToken('inst-1')).toBe('token-default');
+
+    expect(await credentials.clearSyncCredentials(scopeSpaceA)).toBe(1);
+    expect(await credentials.read(scopeSpaceA)).toBeNull();
+    expect(await credentials.read(scopeSpaceB)).not.toBeNull();
+    expect(await credentials.read(scopeDefault)).not.toBeNull();
+  });
+
   it('只清指定作用域或全部同步凭证，绝不触碰 AI Key', async () => {
     const store = new MemorySecretStore();
     const credentials = createMobileSyncCredentialStore(store);
