@@ -7,6 +7,7 @@
  * 【超管默认禁止项】金额篡改 / 代付 / 删分享链接 / 自助提权 —— 由
  * `lib/superAdminGuard.ts` 判定，命中即**先写审计再 403**。
  */
+import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
 import { writeAudit, writeDeniedAudit } from '../../lib/audit.js';
 import { hashPassword, maskEmail, maskPhone, newToken, sha256 } from '../../lib/crypto.js';
@@ -19,6 +20,8 @@ import { revokeAllUserCredentials } from '../auth/revocation.js';
 import {
   AdminRepository,
   type AdminAuditQuery,
+  type AdminBreakGlassGrantRow,
+  type AdminPlanContent,
   type AdminPlanQuery,
   type AdminUserQuery,
 } from './repository.js';
@@ -35,6 +38,8 @@ export interface AdminServiceDeps {
   sessions: SessionRepository;
   /** 日志器。 */
   logger: Logger;
+  /** 配置（break-glass 默认 TTL）。 */
+  config: Pick<Config, 'adminBreakGlassTtlMinutes'>;
 }
 
 /** 操作者上下文。 */
@@ -642,6 +647,276 @@ export async function forbidShareLinkDelete(
     });
   }
   return granted;
+}
+
+/** break-glass 授权对外视图。 */
+export interface BreakGlassGrantView {
+  grant_id: string;
+  plan_id: string;
+  reason: string;
+  granted_at: string;
+  expires_at: string;
+  ttl_minutes: number;
+}
+
+/** break-glass 计划正文响应。 */
+export interface BreakGlassPlanContentView extends AdminPlanContent {
+  grant: {
+    id: string;
+    plan_id: string;
+    reason: string;
+    granted_at: string;
+    expires_at: string;
+  };
+}
+
+/** break-glass 被拒绝时的审计辅助。 */
+async function auditBreakGlassDenied(
+  deps: AdminServiceDeps,
+  actor: ActorContext,
+  action: string,
+  planId: string | null,
+  reason: string,
+  afterSnapshot?: unknown,
+): Promise<void> {
+  await writeDeniedAudit(deps.db, {
+    actorUserId: actor.userId,
+    actorRole: actor.platformRole,
+    action,
+    targetType: 'plan',
+    targetId: planId,
+    afterSnapshot: afterSnapshot ?? { plan_id: planId, reason },
+    reason,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    requestId: actor.requestId,
+  });
+}
+
+/**
+ * 申请计划正文 break-glass 限时授权。
+ *
+ * 必须显式二次确认（`confirm === true`）并填写原因；授权按 TTL 过期，可由申请人提前撤销。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param input 申请内容。
+ * @param actor 操作者。
+ */
+export async function grantPlanBreakGlass(
+  deps: AdminServiceDeps,
+  planId: string,
+  input: { reason: string; confirm: boolean; ttl_minutes?: number | undefined },
+  actor: ActorContext,
+): Promise<BreakGlassGrantView> {
+  const reason = input.reason.trim();
+  if (!reason) {
+    await auditBreakGlassDenied(deps, actor, 'platform.plan.break_glass.grant', planId, 'reason_required');
+    throw AppError.validation({ fields: { reason: '原因必填' } }, '申请查看计划正文必须填写原因');
+  }
+  const plan = await deps.db.query<{ id: string }>('SELECT id FROM plans WHERE id = ?', [planId]);
+  if (!plan.rows[0]) throw AppError.notFound('计划不存在');
+
+  if (input.confirm !== true) {
+    await auditBreakGlassDenied(deps, actor, 'platform.plan.break_glass.grant', planId, 'confirmation_required');
+    throw AppError.forbidden(
+      { reason: 'break_glass_confirmation_required', plan_id: planId },
+      '查看计划正文需要二次确认',
+    );
+  }
+
+  const defaultTtl = deps.config.adminBreakGlassTtlMinutes;
+  const ttlMinutes = input.ttl_minutes ?? defaultTtl;
+  if (!Number.isInteger(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 120) {
+    throw AppError.validation(
+      { fields: { ttl_minutes: '授权时长必须为 1–120 分钟的整数' } },
+      '授权时长必须为 1–120 分钟的整数',
+    );
+  }
+
+  const grantedAt = nowIso();
+  const expiresAt = new Date(Date.parse(grantedAt) + ttlMinutes * 60_000).toISOString();
+  const grantId = newId('abg');
+  await deps.admin.createBreakGlassGrant({
+    id: grantId,
+    adminUserId: actor.userId,
+    planId,
+    reason,
+    grantedAt,
+    expiresAt,
+  });
+
+  await writeAudit(deps.db, {
+    actorUserId: actor.userId,
+    actorRole: actor.platformRole,
+    action: 'platform.plan.break_glass.grant',
+    targetType: 'plan',
+    targetId: planId,
+    result: 'success',
+    afterSnapshot: { grant_id: grantId, expires_at: expiresAt, ttl_minutes: ttlMinutes },
+    reason,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    requestId: actor.requestId,
+  });
+
+  return {
+    grant_id: grantId,
+    plan_id: planId,
+    reason,
+    granted_at: grantedAt,
+    expires_at: expiresAt,
+    ttl_minutes: ttlMinutes,
+  };
+}
+
+/**
+ * 撤销本人申请的 break-glass 授权。
+ *
+ * @param deps 依赖。
+ * @param grantId 授权 id。
+ * @param actor 操作者。
+ */
+export async function revokePlanBreakGlass(
+  deps: AdminServiceDeps,
+  grantId: string,
+  actor: ActorContext,
+): Promise<{ grant_id: string; plan_id: string; revoked: boolean; revoked_at: string | null }> {
+  const grant = await deps.admin.findBreakGlassGrant(grantId);
+  if (!grant) throw AppError.notFound('break-glass 授权不存在');
+  if (grant.admin_user_id !== actor.userId) {
+    await auditBreakGlassDenied(
+      deps,
+      actor,
+      'platform.plan.break_glass.revoke',
+      grant.plan_id,
+      'grant_owner_mismatch',
+      { grant_id: grantId },
+    );
+    throw AppError.forbidden({ reason: 'break_glass_grant_forbidden' }, '只能撤销本人申请的 break-glass 授权');
+  }
+  if (grant.revoked_at) {
+    return { grant_id: grant.id, plan_id: grant.plan_id, revoked: false, revoked_at: grant.revoked_at };
+  }
+  const revokedAt = nowIso();
+  const updated = await deps.admin.revokeBreakGlassGrant(grant.id, actor.userId, revokedAt);
+  if (!updated) {
+    const latest = await deps.admin.findBreakGlassGrant(grant.id);
+    return { grant_id: grant.id, plan_id: grant.plan_id, revoked: false, revoked_at: latest?.revoked_at ?? null };
+  }
+  await writeAudit(deps.db, {
+    actorUserId: actor.userId,
+    actorRole: actor.platformRole,
+    action: 'platform.plan.break_glass.revoke',
+    targetType: 'plan',
+    targetId: grant.plan_id,
+    result: 'success',
+    afterSnapshot: { grant_id: grant.id, revoked_at: revokedAt },
+    reason: grant.reason,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    requestId: actor.requestId,
+  });
+  return { grant_id: grant.id, plan_id: grant.plan_id, revoked: true, revoked_at: revokedAt };
+}
+
+/** 校验 break-glass 授权可用性；不可用时写拒绝审计并抛错。 */
+async function requireValidBreakGlassGrant(
+  deps: AdminServiceDeps,
+  planId: string,
+  grantId: string,
+  actor: ActorContext,
+): Promise<AdminBreakGlassGrantRow> {
+  const trimmed = grantId.trim();
+  if (!trimmed) {
+    await auditBreakGlassDenied(deps, actor, 'platform.plan.content.view', planId, 'grant_required');
+    throw AppError.forbidden(
+      { reason: 'break_glass_required', plan_id: planId },
+      '查看计划正文需要先申请 break-glass 限时授权',
+    );
+  }
+  const grant = await deps.admin.findBreakGlassGrant(trimmed);
+  if (!grant) {
+    await auditBreakGlassDenied(deps, actor, 'platform.plan.content.view', planId, 'grant_invalid', {
+      grant_id: trimmed,
+    });
+    throw AppError.forbidden({ reason: 'break_glass_grant_invalid', plan_id: planId }, 'break-glass 授权无效');
+  }
+  if (grant.plan_id !== planId || grant.admin_user_id !== actor.userId) {
+    await auditBreakGlassDenied(deps, actor, 'platform.plan.content.view', planId, 'grant_forbidden', {
+      grant_id: grant.id,
+    });
+    throw AppError.forbidden(
+      { reason: 'break_glass_grant_forbidden', plan_id: planId },
+      'break-glass 授权不属于当前超管或目标计划',
+    );
+  }
+  if (grant.revoked_at) {
+    await auditBreakGlassDenied(deps, actor, 'platform.plan.content.view', planId, 'grant_revoked', {
+      grant_id: grant.id,
+    });
+    throw AppError.forbidden({ reason: 'break_glass_grant_revoked', plan_id: planId }, 'break-glass 授权已撤销');
+  }
+  if (Date.parse(grant.expires_at) <= Date.now()) {
+    await auditBreakGlassDenied(deps, actor, 'platform.plan.content.view', planId, 'grant_expired', {
+      grant_id: grant.id,
+      expires_at: grant.expires_at,
+    });
+    throw AppError.forbidden({ reason: 'break_glass_grant_expired', plan_id: planId }, 'break-glass 授权已过期');
+  }
+  return grant;
+}
+
+/**
+ * 在有效 break-glass 授权下读取计划正文，并写入完整审计。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param grantId 授权 id。
+ * @param actor 操作者。
+ */
+export async function getPlanContent(
+  deps: AdminServiceDeps,
+  planId: string,
+  grantId: string,
+  actor: ActorContext,
+): Promise<BreakGlassPlanContentView> {
+  const plan = await deps.db.query<{ id: string }>('SELECT id FROM plans WHERE id = ?', [planId]);
+  if (!plan.rows[0]) throw AppError.notFound('计划不存在');
+  const grant = await requireValidBreakGlassGrant(deps, planId, grantId, actor);
+  const content = await deps.admin.getPlanContent(planId);
+  if (!content) throw AppError.notFound('计划不存在');
+
+  await writeAudit(deps.db, {
+    actorUserId: actor.userId,
+    actorRole: actor.platformRole,
+    action: 'platform.plan.content.view',
+    targetType: 'plan',
+    targetId: planId,
+    result: 'success',
+    afterSnapshot: {
+      grant_id: grant.id,
+      expires_at: grant.expires_at,
+      version_count: content.itinerary_versions.length,
+      expense_count: content.expenses.length,
+      attachment_count: content.attachments.length,
+    },
+    reason: grant.reason,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    requestId: actor.requestId,
+  });
+
+  return {
+    ...content,
+    grant: {
+      id: grant.id,
+      plan_id: grant.plan_id,
+      reason: grant.reason,
+      granted_at: grant.granted_at,
+      expires_at: grant.expires_at,
+    },
+  };
 }
 
 /** 脱敏工具集中出口（预留：供其它模块复用，当前无调用方）。 */

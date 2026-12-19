@@ -437,6 +437,205 @@ export class AdminRepository {
       [input.id, input.planId, input.flag, input.reason, input.createdBy, input.createdAt],
     );
   }
+
+  // ── 计划正文 break-glass 授权与正文读取 ──────────────────────────────────
+
+  /** 记录一次 break-glass 授权。 */
+  async createBreakGlassGrant(input: {
+    id: string;
+    adminUserId: string;
+    planId: string;
+    reason: string;
+    grantedAt: string;
+    expiresAt: string;
+  }): Promise<void> {
+    await this.db.exec(
+      `INSERT INTO admin_break_glass_grants
+         (id, admin_user_id, plan_id, reason, granted_at, expires_at, revoked_at, revoked_by_user_id)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
+      [input.id, input.adminUserId, input.planId, input.reason, input.grantedAt, input.expiresAt],
+    );
+  }
+
+  /** 查找一条 break-glass 授权。 */
+  async findBreakGlassGrant(id: string): Promise<AdminBreakGlassGrantRow | undefined> {
+    const { rows } = await this.db.query<Row>(
+      `SELECT id, admin_user_id, plan_id, reason, granted_at, expires_at, revoked_at, revoked_by_user_id
+         FROM admin_break_glass_grants WHERE id = ?`,
+      [id],
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    return {
+      id: String(row['id']),
+      admin_user_id: String(row['admin_user_id']),
+      plan_id: String(row['plan_id']),
+      reason: String(row['reason']),
+      granted_at: String(row['granted_at']),
+      expires_at: String(row['expires_at']),
+      revoked_at: row['revoked_at'] === null || row['revoked_at'] === undefined ? null : String(row['revoked_at']),
+      revoked_by_user_id:
+        row['revoked_by_user_id'] === null || row['revoked_by_user_id'] === undefined
+          ? null
+          : String(row['revoked_by_user_id']),
+    };
+  }
+
+  /** 撤销一条 break-glass 授权；返回是否实际更新。 */
+  async revokeBreakGlassGrant(id: string, revokedByUserId: string, revokedAt: string): Promise<boolean> {
+    const existing = await this.findBreakGlassGrant(id);
+    if (!existing || existing.revoked_at) return false;
+    await this.db.exec(
+      `UPDATE admin_break_glass_grants
+          SET revoked_at = ?, revoked_by_user_id = ?
+        WHERE id = ? AND revoked_at IS NULL`,
+      [revokedAt, revokedByUserId, id],
+    );
+    return true;
+  }
+
+  /**
+   * 读取计划正文（仅在服务层校验 break-glass 授权后调用）。
+   * 返回计划完整业务字段、全部行程版本（含墓碑）、账单与附件元数据；不返回附件存储路径。
+   */
+  async getPlanContent(planId: string): Promise<AdminPlanContent | undefined> {
+    const planRes = await this.db.query<Row>(
+      `SELECT p.*, u.display_name AS owner_display_name, u.email AS owner_email
+         FROM plans p JOIN users u ON u.id = p.owner_user_id
+        WHERE p.id = ?`,
+      [planId],
+    );
+    const planRow = planRes.rows[0];
+    if (!planRow) return undefined;
+
+    const versionRes = await this.db.query<Row>(
+      `SELECT id, plan_id, version_no, display_order, data_json, phases_json, fingerprint,
+              contract_version, renderer_version, source, import_level, import_report_json,
+              derived_from_version_id, created_by, note, deleted_at, created_at
+         FROM itinerary_versions WHERE plan_id = ?
+        ORDER BY display_order DESC, version_no DESC, created_at DESC, id ASC`,
+      [planId],
+    );
+    const expenseRes = await this.db.query<Row>(
+      `SELECT * FROM expenses WHERE plan_id = ?
+        ORDER BY occurred_on DESC, created_at DESC, id ASC`,
+      [planId],
+    );
+    const receiptRes = await this.db.query<Row>(
+      `SELECT id, plan_id, expense_id, file_name, mime, size_bytes, sha256, created_at, deleted_at
+         FROM receipts WHERE plan_id = ?
+        ORDER BY created_at DESC, id ASC`,
+      [planId],
+    );
+
+    return {
+      plan: {
+        id: String(planRow['id']),
+        name: String(planRow['name']),
+        subtitle: planRow['subtitle'] === null ? null : String(planRow['subtitle'] ?? ''),
+        origin: planRow['origin'] === null ? null : String(planRow['origin'] ?? ''),
+        destinations: parseStringArray(planRow['destinations_json']),
+        headcount: planRow['headcount'] === null ? null : Number(planRow['headcount']),
+        headcount_pending: Number(planRow['headcount_pending'] ?? 0) === 1,
+        start_date: planRow['start_date'] === null ? null : String(planRow['start_date'] ?? ''),
+        end_date: planRow['end_date'] === null ? null : String(planRow['end_date'] ?? ''),
+        days: planRow['days'] === null ? null : Number(planRow['days']),
+        budget_low_cents: planRow['budget_low_cents'] === null ? null : Number(planRow['budget_low_cents']),
+        budget_high_cents: planRow['budget_high_cents'] === null ? null : Number(planRow['budget_high_cents']),
+        currency: String(planRow['currency'] ?? 'CNY'),
+        roles: safeParseText(planRow['roles_json']),
+        preferences: safeParseText(planRow['preferences_json']),
+        must_visit: safeParseText(planRow['must_visit_json']),
+        avoid: safeParseText(planRow['avoid_json']),
+        special_needs: planRow['special_needs'] === null ? null : String(planRow['special_needs'] ?? ''),
+        notes: planRow['notes'] === null ? null : String(planRow['notes'] ?? ''),
+        accommodation_standard:
+          planRow['accommodation_standard'] === null ? null : String(planRow['accommodation_standard'] ?? ''),
+        owner_user_id: String(planRow['owner_user_id']),
+        owner_display_name: String(planRow['owner_display_name']),
+        owner_email_masked: maskEmail(String(planRow['owner_email'])),
+        status: String(planRow['status']),
+        revision: Number(planRow['revision'] ?? 0),
+        deleted_at: planRow['deleted_at'] === null ? null : String(planRow['deleted_at'] ?? ''),
+        created_at: String(planRow['created_at']),
+        updated_at: String(planRow['updated_at']),
+      },
+      itinerary_versions: versionRes.rows.map((row) => ({
+        id: String(row['id']),
+        plan_id: String(row['plan_id']),
+        version_no: Number(row['version_no'] ?? 0),
+        display_order: Number(row['display_order'] ?? 0),
+        data: safeParseText(row['data_json']),
+        phases: safeParseText(row['phases_json']),
+        fingerprint: row['fingerprint'] === null ? null : String(row['fingerprint'] ?? ''),
+        contract_version: row['contract_version'] === null ? null : String(row['contract_version'] ?? ''),
+        renderer_version: row['renderer_version'] === null ? null : String(row['renderer_version'] ?? ''),
+        source: String(row['source']),
+        import_level: String(row['import_level']),
+        import_report: safeParseText(row['import_report_json']),
+        derived_from_version_id:
+          row['derived_from_version_id'] === null ? null : String(row['derived_from_version_id'] ?? ''),
+        created_by: row['created_by'] === null ? null : String(row['created_by'] ?? ''),
+        note: row['note'] === null ? null : String(row['note'] ?? ''),
+        deleted_at: row['deleted_at'] === null ? null : String(row['deleted_at'] ?? ''),
+        created_at: String(row['created_at']),
+      })),
+      expenses: expenseRes.rows.map((row) => ({
+        ...row,
+        participants: safeParseText(row['participants_json']),
+        shares: safeParseText(row['shares_json']),
+        receipts: safeParseText(row['receipts_json']),
+        field_versions: safeParseText(row['field_versions_json']),
+      })),
+      attachments: receiptRes.rows.map((row) => ({
+        id: String(row['id']),
+        plan_id: String(row['plan_id']),
+        expense_id: row['expense_id'] === null ? null : String(row['expense_id'] ?? ''),
+        file_name: String(row['file_name'] ?? ''),
+        mime: String(row['mime'] ?? ''),
+        size_bytes: Number(row['size_bytes'] ?? 0),
+        sha256: row['sha256'] === null ? null : String(row['sha256'] ?? ''),
+        created_at: String(row['created_at']),
+        deleted_at: row['deleted_at'] === null ? null : String(row['deleted_at'] ?? ''),
+      })),
+    };
+  }
+}
+
+/** break-glass 授权行。 */
+export interface AdminBreakGlassGrantRow {
+  id: string;
+  admin_user_id: string;
+  plan_id: string;
+  reason: string;
+  granted_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  revoked_by_user_id: string | null;
+}
+
+/** 计划正文响应（仅超管持有效 break-glass 授权读取）。 */
+export interface AdminPlanContent {
+  plan: Record<string, unknown>;
+  itinerary_versions: Record<string, unknown>[];
+  expenses: Record<string, unknown>[];
+  attachments: Record<string, unknown>[];
+}
+
+/** 解析字符串数组 JSON 字段。 */
+function parseStringArray(text: unknown): string[] {
+  const parsed = safeParseText(text);
+  return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** 安全解析 JSON 文本字段（来源可能是 TEXT 列）。 */
+function safeParseText(text: unknown): unknown {
+  if (typeof text !== 'string' || text.length === 0) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 /** 计划行 → 列表项。 */

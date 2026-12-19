@@ -11,8 +11,11 @@
  * | POST | `/api/admin/users/:userId/password-reset` | 超管 |
  * | POST | `/api/admin/users/:userId/grant-superadmin` | 超管（不能自助提权） |
  * | POST | `/api/admin/users/:userId/revoke-superadmin` | 超管（最后一个超管不可回收） |
- * | GET | `/api/admin/plans/:planId` | 超管（只读） |
+ * | GET | `/api/admin/plans/:planId` | 超管（只读元数据） |
  * | POST | `/api/admin/plans/:planId/flags` | 超管（仅新增标记） |
+ * | POST | `/api/admin/plans/:planId/break-glass` | 超管（二次确认 + 原因必填，限时授权正文） |
+ * | GET | `/api/admin/plans/:planId/content` | 超管（需有效 break-glass 授权） |
+ * | DELETE | `/api/admin/break-glass/:grantId` | 超管（撤销本人授权） |
  * | DELETE | `/api/admin/audit-logs/:id` | **不存在该路由**（404） |
  */
 import { Router, type Request, type Response } from 'express';
@@ -29,12 +32,15 @@ import {
   forbidAmountMutation,
   forbidPaymentAct,
   forbidShareLinkDelete,
+  getPlanContent,
   getPlanDetail,
+  grantPlanBreakGlass,
   grantSuperAdmin,
   listAuditLogs,
   listPlans,
   listUsers,
   passwordReset,
+  revokePlanBreakGlass,
   revokeSuperAdmin,
   unbanUser,
   type ActorContext,
@@ -57,6 +63,15 @@ const flagSchema = z
   .object({
     flag: z.string().trim().min(1, '标记必填').max(64),
     reason: z.string().trim().min(1, '理由必填').max(500),
+  })
+  .strict();
+
+/** break-glass 申请 schema（二次确认 + 原因必填）。 */
+const breakGlassSchema = z
+  .object({
+    reason: z.string().trim().min(1, '原因必填').max(500),
+    confirm: z.boolean(),
+    ttl_minutes: z.number().int().min(1).max(120).optional(),
   })
   .strict();
 
@@ -298,6 +313,47 @@ export function createAdminRouter(deps: AdminServiceDeps): Router {
     async (req: Request, res: Response) => {
       const body = req.body as z.infer<typeof flagSchema>;
       const result = await addPlanFlag(deps, String(req.params['planId']), body.flag, body.reason, actorOf(req));
+      res.status(200).json(result);
+    },
+  );
+
+  // 申请计划正文 break-glass 限时授权
+  router.post(
+    '/plans/:planId/break-glass',
+    auth,
+    guard,
+    validateBody(breakGlassSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof breakGlassSchema>;
+      const result = await grantPlanBreakGlass(
+        deps,
+        String(req.params['planId']),
+        { reason: body.reason, confirm: body.confirm, ttl_minutes: body.ttl_minutes },
+        actorOf(req),
+      );
+      res.status(201).json(result);
+    },
+  );
+
+  // 查看计划正文（需有效 break-glass 授权）
+  router.get(
+    '/plans/:planId/content',
+    auth,
+    guard,
+    async (req: Request, res: Response) => {
+      const grantId = typeof req.query['grant_id'] === 'string' ? req.query['grant_id'] : '';
+      const result = await getPlanContent(deps, String(req.params['planId']), grantId, actorOf(req));
+      res.status(200).json(result);
+    },
+  );
+
+  // 撤销本人的 break-glass 授权
+  router.delete(
+    '/break-glass/:grantId',
+    auth,
+    guard,
+    async (req: Request, res: Response) => {
+      const result = await revokePlanBreakGlass(deps, String(req.params['grantId']), actorOf(req));
       res.status(200).json(result);
     },
   );

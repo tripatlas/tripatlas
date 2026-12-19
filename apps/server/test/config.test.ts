@@ -184,6 +184,14 @@ describe('配置装载', () => {
     expect(() => loadConfig({ ...baseEnv, ACCOUNT_DELETION_SWEEP_INTERVAL_MS: '-1' })).toThrow(ConfigError);
   });
 
+  it('break-glass 授权默认 15 分钟，可由环境变量覆盖并校验范围', () => {
+    const baseEnv = { NODE_ENV: 'test', DATA_DIR: dir, JWT_SECRET: JWT, SECRET_KEY: KEY };
+    expect(loadConfig(baseEnv).adminBreakGlassTtlMinutes).toBe(15);
+    expect(loadConfig({ ...baseEnv, ADMIN_BREAK_GLASS_TTL_MINUTES: '30' }).adminBreakGlassTtlMinutes).toBe(30);
+    expect(() => loadConfig({ ...baseEnv, ADMIN_BREAK_GLASS_TTL_MINUTES: '0' })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...baseEnv, ADMIN_BREAK_GLASS_TTL_MINUTES: '121' })).toThrow(ConfigError);
+  });
+
   it('SQLite 连接串不受 Postgres 口令检查影响', () => {
     expect(() =>
       loadConfig({

@@ -146,6 +146,8 @@ export {
   type OnlineAccountDeletionBlocker,
   type OnlineAccountDeletionServices,
   type OnlineAccountDeletionStatus,
+  type OnlineAdminBreakGlassGrant,
+  type OnlineAdminPlanContent,
   type OnlineAdminPlanDetail,
   type OnlineAdminPlanFlag,
   type OnlineAdminQuery,

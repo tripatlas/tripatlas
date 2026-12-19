@@ -823,6 +823,9 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     ...(sync ? { sync } : {}),
     admin: {
       planDetail: () => fallbackUnavailable('访问平台管理'),
+      grantPlanBreakGlass: () => fallbackUnavailable('访问平台管理'),
+      planContent: () => fallbackUnavailable('访问平台管理'),
+      revokePlanBreakGlass: () => fallbackUnavailable('访问平台管理'),
       listPlans: () => fallbackUnavailable('访问平台管理'),
       listUsers: () => fallbackUnavailable('访问平台管理'),
       listAuditLogs: () => fallbackUnavailable('访问平台管理'),

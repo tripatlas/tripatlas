@@ -41,7 +41,7 @@
 - 在线存量计划未删除才能进入同步库（回收站状态不进入同步库）；本地回收站计划在首次绑定时仍按 fork 规则上传并保留，与账号库同 ID 存活计划形成生命周期冲突；
 - 匿名旅行同伴允许存在。
 
-含账号协作者或公开分享的存量计划保持在线专用，不进入账号计划库。以下能力留到后续阶段：多账号共享计划的同步、邀请、公开分享、所有权转移与平台管理接入。
+含账号协作者或公开分享的存量计划保持在线专用，不进入账号计划库。以下能力留到后续阶段推进：多账号共享计划的同步、所有权转移与生命周期规则。
 
 ### 1.3 明文与端到端加密
 
@@ -524,6 +524,7 @@
 - 无阻塞引用时自动彻底清除：未绑定计划在单事务删除该计划全部投影与依赖行并写 `plan.purge` 审计（`reason=recycle_bin_expired`）；已绑定计划以系统触发走库级清除（`trigger=recycle_bin_expired`）：获取库写锁并提升 `library_epoch` / purge 水位 → 单事务删除该计划投影、该计划全部操作日志、包含该计划的快照、冲突、作用域内幂等记录、草稿与 AI 引用、搜索与花名册 → 仅保留无内容 purge 墓碑（`reason=recycle_bin_expired`、`purged_by_user_id=system:recycle_bin`）→ 禁止该计划 blob 下载，提交后 GC 无引用 blob → 写审计（仅元数据）。owner 仍可在线二次确认立即彻底删除已绑定计划（`reason=owner_purge`）；自动过期清除的审计操作者为 `system:recycle_bin`（角色 `system`）。
 - 其他设备收到 `LIBRARY_EPOCH_CHANGED` 后重拉不含该计划的快照，保留其他计划的发件箱；针对已清除计划的未应用待发操作进入隔离或返回 `orphaned` / `ORPHANED_BY_PURGE`，已应用操作的精确重放仍先返回 `duplicate`；任何情况都不复活该计划。
 - 确认文案必须说明例外：离线设备与已解绑设备上的本地数据、用户已导出的文件、历史备份中的副本不会因此消失。
+- 平台治理与超管审计：平台管理默认只读元数据与治理标记；计划正文（备注、特殊需求、偏好及行程版本、账单、附件元数据）必须由超管通过 break-glass 申请限时授权（`ADMIN_BREAK_GLASS_TTL_MINUTES` 默认 15 分钟，范围 1–120），二次确认且原因必填（`POST /api/admin/plans/:planId/break-glass`），再凭授权读取正文（`GET /api/admin/plans/:planId/content?grant_id=...`），可主动撤销（`DELETE /api/admin/break-glass/:grantId`）。授权、正文查看、撤销及所有拒绝访问均写入平台审计（`platform.plan.break_glass.grant` / `revoke`、`platform.plan.content.view` 及 `_denied`），正文查看审计仅记录授权与结果数量等元数据；既有治理动作保持统一审计且不直接修改同步寄存器。
 - 单条数据物理清除只通过后台合规 / GC 入口执行（`purgeSingleEntity` 与 `npm run compliance --workspace=@tripatlas/server -- purge --plan-id <id> --kind <itinerary_version|expense|attachment> --id <entityId> --reason <text> [--dry-run]`），不提供普通用户 HTTP 路由；普通用户删除保持墓碑。
   - 仅允许清除已墓碑（`deleted_at` 非空）的单条行程版本、账单或附件。清除前执行引用检查：行程版本被生效指针、派生版本、草稿基准/采纳或未撤销冻结分享引用时阻塞；账单被关联账单引用或其附件被其他账单引用时阻塞；附件被其他账单引用时阻塞。`--dry-run` 只返回 `would_purge` / `blocked` 与阻塞计数，不产生写入或审计。
   - 未绑定计划单事务物理删除投影行、关联附件行与在线幂等回执；已绑定计划在同一事务内从合并状态寄存器与 `appliedOps` 写元数据中移除目标实体寄存器、删除对应冲突与 blob 引用、将包含目标实体的命令回执改写为 `{ purged: true, entity_kind, entity_id }` 占位、提升 `library_epoch` 并生成检查点（清空旧操作日志与旧快照，写入仅含脱敏状态的新快照）、更新配额，然后删除投影与附件行；提交后回收无引用的 blob 行/文件及遗留附件文件。
@@ -633,7 +634,6 @@
 
 - 多人协作收尾与计划跨账号所有权转移：已绑定/共享计划的所有权转移在跨账号计划库迁移（日志/快照/投影/blob/配额/epoch/审计）完成前保持关闭。
 - 分享与生命周期完整规则：共享计划删除/恢复/彻底删除规则、冻结分享撤销要求，以及在线显式转协作/共享；同步只在显式操作后开启，不自动回退。
-- 平台管理与超管审计接入计划元数据，正文采用 break-glass 并完整审计。
 - 账号合并首版不做自动合并，仅保留运营核验后的单计划/资源迁移工具；跨实例迁移采用维护窗口离线导出导入包并按约定提升 epoch、撤销凭证与审计。
 - 多本地空间管理（多个独立空间；单设备同账号仅一个绑定空间）；PC / iOS / Linux 客户端（Windows/macOS/Linux 桌面端与 iOS，桌面端首选 Tauri，Linux 同批构建目标优先 AppImage，iOS 单独排期）。
 - 暂不纳入：端到端加密、本地数据库加密、在线无停机回填与双写、多应用实例与共享限流、附件断点续传与分块上传（保持 5 MiB 单请求上限）、后台常驻同步（同步仍仅在回前台、网络恢复与手动操作时触发），以及除 PC / iOS / Linux 外的新客户端壳。

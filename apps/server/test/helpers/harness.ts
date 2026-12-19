@@ -86,6 +86,7 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     recycleBinSweepIntervalMs: 60 * 60 * 1000,
     accountDeletionCoolingOffDays: 7,
     accountDeletionSweepIntervalMs: 60 * 60 * 1000,
+    adminBreakGlassTtlMinutes: 15,
     jsonBodyLimit: 2 * 1024 * 1024,
     shutdownGraceMs: 30_000,
     authLoginMaxFailures: 5,

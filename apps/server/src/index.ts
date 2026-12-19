@@ -141,7 +141,7 @@ async function main(): Promise<void> {
   // 超管白名单：启动时幂等校正（超管的授予方式）；为空则**不产生任何超管**。
   try {
     const granted = await syncSuperAdminWhitelist(
-      { db, admin: context.admin, users: context.users, sessions: context.sessions, logger },
+      { db, admin: context.admin, users: context.users, sessions: context.sessions, logger, config },
       config.superAdminEmails,
     );
     if (granted > 0) logger.info('superadmin.whitelist_synced', { granted });

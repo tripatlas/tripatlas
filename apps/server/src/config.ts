@@ -113,6 +113,8 @@ export interface Config {
   accountDeletionCoolingOffDays: number;
   /** 账号注销到期执行清扫间隔（毫秒）；0 表示禁用后台定时执行（仍可使用 CLI）。 */
   accountDeletionSweepIntervalMs: number;
+  /** 平台超管 break-glass 计划正文授权默认有效时长（分钟）。 */
+  adminBreakGlassTtlMinutes: number;
   /** 请求体大小上限（字节）。 */
   jsonBodyLimit: number;
   /** 优雅停机等待在途请求的时长（毫秒）。 */
@@ -444,6 +446,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  const adminBreakGlassTtlMinutes = readInt(env, 'ADMIN_BREAK_GLASS_TTL_MINUTES', 15);
+  if (adminBreakGlassTtlMinutes < 1 || adminBreakGlassTtlMinutes > 120) {
+    throw new ConfigError(
+      `环境变量 ADMIN_BREAK_GLASS_TTL_MINUTES 必须为 1-120 的整数，收到 "${env.ADMIN_BREAK_GLASS_TTL_MINUTES}"`,
+    );
+  }
+
   return {
     nodeEnv,
     isProduction,
@@ -476,6 +485,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     recycleBinSweepIntervalMs,
     accountDeletionCoolingOffDays,
     accountDeletionSweepIntervalMs,
+    adminBreakGlassTtlMinutes,
     jsonBodyLimit: readInt(env, 'JSON_BODY_LIMIT', 2 * 1024 * 1024),
     shutdownGraceMs: readInt(env, 'SHUTDOWN_GRACE_MS', 30_000),
     authLoginMaxFailures: readInt(env, 'AUTH_LOGIN_MAX_FAILURES', 5),

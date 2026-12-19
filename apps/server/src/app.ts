@@ -419,6 +419,7 @@ export function createApp(context: AppContext): Express {
       users: context.users,
       sessions: context.sessions,
       logger,
+      config,
     }),
   );
 

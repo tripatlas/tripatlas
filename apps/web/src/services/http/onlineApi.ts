@@ -1255,6 +1255,36 @@ export async function adminPlanDetail(planId: string): Promise<AdminPlanDetail> 
   }
 }
 
+/** 申请计划正文 break-glass 限时授权。 */
+export async function adminGrantPlanBreakGlass(
+  planId: string,
+  input: { reason: string; confirm: boolean; ttl_minutes?: number },
+) {
+  try {
+    return await adminApi.grantPlanBreakGlass(planId, input);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 在有效 break-glass 授权下读取计划正文。 */
+export async function adminPlanContent(planId: string, grantId: string) {
+  try {
+    return await adminApi.planContent(planId, grantId);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 撤销本人的 break-glass 授权。 */
+export async function adminRevokePlanBreakGlass(grantId: string) {
+  try {
+    return await adminApi.revokePlanBreakGlass(grantId);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
 /** 读取某计划的平台内生成入口选项。 */
 export async function getAiGenerationOptions(planId: string): Promise<AiGenerationOptionsView> {
   return aiApi.getGenerationOptions(planId);

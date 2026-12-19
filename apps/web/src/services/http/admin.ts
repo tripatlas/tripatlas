@@ -12,7 +12,14 @@
  */
 
 import { request } from './client';
-import type { AdminPlanListItem, AdminUserListItem, AuditLog, PagedResponse } from '@tripatlas/ui/online';
+import type {
+  AdminPlanListItem,
+  AdminUserListItem,
+  AuditLog,
+  OnlineAdminBreakGlassGrant,
+  OnlineAdminPlanContent,
+  PagedResponse,
+} from '@tripatlas/ui/online';
 
 /** 计划治理标记。 */
 export interface AdminPlanFlag {
@@ -261,5 +268,26 @@ export const adminApi = {
     request<{ plan_id: string; flag: string }>(
       `/api/admin/plans/${encodeURIComponent(planId)}/flags`,
       { method: 'POST', body },
+    ),
+  /** 申请计划正文 break-glass 限时授权（二次确认 + 原因必填）。 */
+  grantPlanBreakGlass: (
+    planId: string,
+    body: { reason: string; confirm: boolean; ttl_minutes?: number },
+  ) =>
+    request<OnlineAdminBreakGlassGrant>(
+      `/api/admin/plans/${encodeURIComponent(planId)}/break-glass`,
+      { method: 'POST', body },
+    ),
+  /** 在有效 break-glass 授权下读取计划正文。 */
+  planContent: (planId: string, grantId: string) =>
+    request<OnlineAdminPlanContent>(
+      `/api/admin/plans/${encodeURIComponent(planId)}/content`,
+      { query: { grant_id: grantId } },
+    ),
+  /** 撤销本人的 break-glass 授权。 */
+  revokePlanBreakGlass: (grantId: string) =>
+    request<{ grant_id: string; plan_id: string; revoked: boolean; revoked_at: string | null }>(
+      `/api/admin/break-glass/${encodeURIComponent(grantId)}`,
+      { method: 'DELETE' },
     ),
 };

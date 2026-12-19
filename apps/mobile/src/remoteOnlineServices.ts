@@ -10,6 +10,8 @@ import {
   OnlineApiError,
   type AdminPlanListItem,
   type AdminUserListItem,
+  type OnlineAdminBreakGlassGrant,
+  type OnlineAdminPlanContent,
   type AiChannels,
   type AiConfigInput,
   type AiConnectionTestView,
@@ -392,6 +394,24 @@ export function createRemoteOnlineServices(
   const admin: OnlineServices['admin'] = {
     planDetail: (planId: string) =>
       call<unknown>('GET', `/api/admin/plans/${encodeURIComponent(planId)}`).then(mapPlanDetail),
+    grantPlanBreakGlass: (
+      planId: string,
+      input: { reason: string; confirm: boolean; ttl_minutes?: number },
+    ) =>
+      call<OnlineAdminBreakGlassGrant>(
+        'POST',
+        `/api/admin/plans/${encodeURIComponent(planId)}/break-glass`,
+        { json: input },
+      ),
+    planContent: (planId: string, grantId: string) =>
+      call<OnlineAdminPlanContent>('GET', `/api/admin/plans/${encodeURIComponent(planId)}/content`, {
+        query: { grant_id: grantId },
+      }),
+    revokePlanBreakGlass: (grantId: string) =>
+      call<{ grant_id: string; plan_id: string; revoked: boolean; revoked_at: string | null }>(
+        'DELETE',
+        `/api/admin/break-glass/${encodeURIComponent(grantId)}`,
+      ),
     listPlans: (query?: OnlineAdminQuery) =>
       call<unknown>('GET', '/api/admin/plans', { query }).then((raw) => mapPaged(raw, mapPlan)),
     listUsers: (query?: OnlineAdminQuery) =>

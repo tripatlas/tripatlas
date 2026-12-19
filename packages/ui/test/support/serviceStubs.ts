@@ -59,6 +59,9 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
     },
     admin: {
       planDetail: fn,
+      grantPlanBreakGlass: fn,
+      planContent: fn,
+      revokePlanBreakGlass: fn,
       listPlans: fn,
       listUsers: fn,
       listAuditLogs: fn,

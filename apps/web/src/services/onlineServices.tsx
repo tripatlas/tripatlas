@@ -121,6 +121,12 @@ export const webOnlineServices: OnlineServices = {
   },
   admin: {
     planDetail: (planId: string) => guarded(() => onlineApi.adminPlanDetail(planId)),
+    grantPlanBreakGlass: (planId, input) =>
+      guarded(() => onlineApi.adminGrantPlanBreakGlass(planId, input)),
+    planContent: (planId, grantId) =>
+      guarded(() => onlineApi.adminPlanContent(planId, grantId)),
+    revokePlanBreakGlass: (grantId) =>
+      guarded(() => onlineApi.adminRevokePlanBreakGlass(grantId)),
     listPlans: (query) => guarded(() => onlineApi.adminListPlans(query)),
     listUsers: (query) => guarded(() => onlineApi.adminListUsers(query)),
     listAuditLogs: (query) => guarded(() => onlineApi.adminListAuditLogs(query)),

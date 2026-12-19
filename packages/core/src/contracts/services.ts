@@ -163,6 +163,31 @@ export interface OnlineAdminPlanDetail {
   flags: OnlineAdminPlanFlag[];
 }
 
+/** 超管计划正文 break-glass 限时授权。 */
+export interface OnlineAdminBreakGlassGrant {
+  grant_id: string;
+  plan_id: string;
+  reason: string;
+  granted_at: string;
+  expires_at: string;
+  ttl_minutes: number;
+}
+
+/** 超管在 break-glass 授权下读取的计划正文。 */
+export interface OnlineAdminPlanContent {
+  grant: {
+    id: string;
+    plan_id: string;
+    reason: string;
+    granted_at: string;
+    expires_at: string;
+  };
+  plan: Record<string, unknown>;
+  itinerary_versions: Record<string, unknown>[];
+  expenses: Record<string, unknown>[];
+  attachments: Record<string, unknown>[];
+}
+
 /** 平台分页查询参数。 */
 export interface OnlineAdminQuery {
   page?: number;
@@ -365,6 +390,14 @@ export interface SharedAttachmentServices {
 /** 在线平台管理端口（仅平台超管且能力启用时注入）。 */
 export interface OnlineAdminServices {
   planDetail(planId: string): Promise<OnlineAdminPlanDetail>;
+  grantPlanBreakGlass(
+    planId: string,
+    input: { reason: string; confirm: boolean; ttl_minutes?: number },
+  ): Promise<OnlineAdminBreakGlassGrant>;
+  planContent(planId: string, grantId: string): Promise<OnlineAdminPlanContent>;
+  revokePlanBreakGlass(
+    grantId: string,
+  ): Promise<{ grant_id: string; plan_id: string; revoked: boolean; revoked_at: string | null }>;
   listPlans(query?: OnlineAdminQuery): Promise<PagedResponse<AdminPlanListItem>>;
   listUsers(query?: OnlineAdminQuery): Promise<PagedResponse<AdminUserListItem>>;
   listAuditLogs(query?: OnlineAdminQuery): Promise<PagedResponse<AuditLog>>;
