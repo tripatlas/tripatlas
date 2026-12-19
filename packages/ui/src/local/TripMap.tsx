@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { gcj02ToWgs84 } from '@tripatlas/core/geo';
+import { SHELL_TOKENS } from '@tripatlas/core/styles';
 import type { TripData } from '@tripatlas/core';
 
 export interface MapPoint {
@@ -77,16 +78,16 @@ export function TripMap({ data }: { data: TripData }) {
     tiles.addTo(map);
     const coords: L.LatLngExpression[] = points.map((point) => [point.lat, point.lng]);
     if (coords.length > 1) {
-      L.polyline(coords, { color: '#0f766e', weight: 3, opacity: 0.55, dashArray: '6 6' }).addTo(map);
+      L.polyline(coords, { color: SHELL_TOKENS['--ta-accent'], weight: 3, opacity: 0.55, dashArray: '6 6' }).addTo(map);
     }
     for (const point of points) {
       const label = document.createElement('span');
       label.textContent = point.name;
       L.circleMarker([point.lat, point.lng], {
         radius: 7,
-        color: '#0f766e',
+        color: SHELL_TOKENS['--ta-accent'],
         weight: 2,
-        fillColor: '#14b8a6',
+        fillColor: SHELL_TOKENS['--ta-accent-bright'],
         fillOpacity: 0.9,
       })
         .addTo(map)

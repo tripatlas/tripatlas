@@ -9,6 +9,8 @@ import {
   type WorkspaceInfo,
 } from '@tripatlas/core';
 
+import { shellTokensCss, tokensToCss } from '@tripatlas/core/styles';
+
 import { PlanDetail } from './PlanDetail.js';
 import { PlanFormFields } from './PlanForm.js';
 import { PlanSyncStatusBar } from './PlanSyncStatusBar.js';
@@ -21,6 +23,9 @@ type ShellTab = 'plans' | 'templates' | 'settings';
 type SyncOverlay =
   | { readonly kind: 'center' }
   | { readonly kind: 'conflicts'; readonly returnTo: 'center' | 'plan' };
+
+/** 渲染器基础令牌 + 本地壳语义令牌，由本地壳根节点统一注入。 */
+const LOCAL_SHELL_TOKENS_CSS = `${tokensToCss()}\n${shellTokensCss()}`;
 
 /** 本地/离线模式完整应用壳（仅通过注入的 AppServices 访问业务与平台能力）。 */
 export function WorkspaceApp({
@@ -246,6 +251,10 @@ function WorkspaceShell({
 
   return (
     <div className="ta-app">
+      <style
+        data-testid="local-shell-tokens"
+        dangerouslySetInnerHTML={{ __html: LOCAL_SHELL_TOKENS_CSS }}
+      />
       <header className="ta-header">
         <div>
           <h1 className="ta-brand" onClick={() => { setSelectedPlanId(null); setTab('plans'); setSyncOverlay(null); }}>{title}</h1>

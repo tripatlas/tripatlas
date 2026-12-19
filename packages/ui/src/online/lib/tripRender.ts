@@ -12,45 +12,20 @@
  * 本模块**不新增任何行程内容模板** —— 行程的 HTML 一律来自共享包。
  */
 
-import { scopeCss } from '@tripatlas/core/host';
-import { renderTripHtml, type RenderOptions } from '@tripatlas/core/renderer';
+import {
+  buildTripRenderArtifacts,
+  extractBodyContent,
+  renderTripHtml,
+  type RenderOptions,
+  type TripRenderArtifacts,
+} from '@tripatlas/core/renderer';
 import type { TripData } from '@tripatlas/core/types';
 
 /** 宿主的 CSS 作用域选择器。 */
 export const TRIP_SCOPE = '.trip-render-host';
 
-/** 渲染产物。 */
-export interface TripRenderArtifacts {
-  /** 挂载到 DOM 的片段（渲染器 CSS 块已剥离，样式注入到 `<head>`）。 */
-  fragment: string;
-  /** 已加作用域的渲染器 CSS（含宿主布局修正）。 */
-  scopedCss: string;
-  /** 全局样式令牌块（`:root{...}`），保持全局以便 App 外壳共用同一套配色。 */
-  tokensCss: string;
-}
-
-/** 取出 `<body>` 内层内容。 */
-export function extractBodyContent(documentHtml: string): string {
-  const bodyStart = documentHtml.indexOf('<body>');
-  if (bodyStart === -1) return documentHtml;
-  const contentStart = bodyStart + '<body>'.length;
-  const bodyEnd = documentHtml.lastIndexOf('</body>');
-  if (bodyEnd === -1 || bodyEnd < contentStart) return documentHtml.slice(contentStart);
-  return documentHtml.slice(contentStart, bodyEnd);
-}
-
-/** 取出某个 `<style id="...">…</style>` 块的内容；找不到返回 null。 */
-function extractStyleBlock(html: string, id: string): string | null {
-  const pattern = new RegExp(`<style[^>]*id="${id}"[^>]*>([\\s\\S]*?)</style>`);
-  const match = pattern.exec(html);
-  return match?.[1] ?? null;
-}
-
-/** 移除某个 `<style id="...">…</style>` 块。 */
-function removeStyleBlock(html: string, id: string): string {
-  const pattern = new RegExp(`<style[^>]*id="${id}"[^>]*>[\\s\\S]*?</style>`, 'g');
-  return html.replace(pattern, '');
-}
+export type { TripRenderArtifacts };
+export { extractBodyContent };
 
 /**
  * 构建行程渲染产物。
@@ -63,18 +38,7 @@ export function buildTripArtifacts(
   options: RenderOptions = {},
 ): TripRenderArtifacts {
   // ★ 同源渲染：完整 HTML 文档由共享包生成，body 内容与导出文件逐字相同。
-  const documentHtml = renderTripHtml(data, options);
-  let fragment = extractBodyContent(documentHtml);
-
-  const tokensCss = extractStyleBlock(fragment, 'trip-tokens') ?? '';
-  const rendererCss = extractStyleBlock(fragment, 'trip-css') ?? '';
-
-  // 渲染器 CSS 注入 <head> 并加作用域，避免污染 App 外壳。
-  fragment = removeStyleBlock(fragment, 'trip-css');
-
-  const scopedCss = scopeCss(rendererCss, TRIP_SCOPE);
-
-  return { fragment, scopedCss, tokensCss };
+  return buildTripRenderArtifacts(renderTripHtml(data, options), TRIP_SCOPE);
 }
 
 /**
@@ -84,18 +48,15 @@ export function buildTripArtifacts(
  * 挂载后不启动任何监听、不挂地图，避免在手机上执行重型运行时。
  */
 export function buildStaticTripArtifacts(data: TripData): TripRenderArtifacts {
-  const documentHtml = renderTripHtml(data, {
-    layout: 'embedded',
-    includeRuntime: false,
-    includeData: false,
-    tabs: ['trip', 'cost', 'stay'],
-  });
-  let fragment = extractBodyContent(documentHtml);
-  const tokensCss = extractStyleBlock(fragment, 'trip-tokens') ?? '';
-  const rendererCss = extractStyleBlock(fragment, 'trip-css') ?? '';
-  fragment = removeStyleBlock(fragment, 'trip-css');
-  const scopedCss = scopeCss(rendererCss, TRIP_SCOPE);
-  return { fragment, scopedCss, tokensCss };
+  return buildTripRenderArtifacts(
+    renderTripHtml(data, {
+      layout: 'embedded',
+      includeRuntime: false,
+      includeData: false,
+      tabs: ['trip', 'cost', 'stay'],
+    }),
+    TRIP_SCOPE,
+  );
 }
 
 /**

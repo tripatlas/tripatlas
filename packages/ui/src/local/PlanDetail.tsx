@@ -23,6 +23,7 @@ import { EXPENSE_CATEGORIES } from '@tripatlas/core/constants';
 import { ExpenseAttachments } from './ExpenseAttachments.js';
 import { PlanFormFields } from './PlanForm.js';
 import { TripMap } from './TripMap.js';
+import { TripPreview } from './TripPreview.js';
 import {
   copyText,
   errorMessage,
@@ -45,50 +46,6 @@ function sourceLabel(source: string): string {
     case 'restore': return '恢复';
     default: return source;
   }
-}
-
-function TripPreview({ detail }: { detail: ItineraryVersionDetail }) {
-  const placeNames = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const place of detail.data.places ?? []) map.set(place.key, place.name);
-    return map;
-  }, [detail]);
-  return (
-    <div className="ta-trip-preview">
-      <p className="ta-muted">
-        {`${detail.data.meta?.origin || '—'} → ${(detail.data.meta?.destinations ?? []).join(' / ') || '—'}`}
-      </p>
-      {(detail.data.days ?? []).map((day) => (
-        <div key={day.day_no} className="ta-day-card">
-          <strong>第 {day.day_no} 天{day.date ? ` · ${day.date}` : ''} · {day.title}</strong>
-          <div className="ta-day-slots">
-            <span>上午：{day.slots?.morning || '—'}</span>
-            <span>下午：{day.slots?.afternoon || '—'}</span>
-            <span>晚上：{day.slots?.evening || '—'}</span>
-          </div>
-          {(day.place_keys ?? []).length > 0 && (
-            <div className="ta-muted">
-              地点：{(day.place_keys ?? []).map((key) => placeNames.get(key) ?? key).join('、')}
-            </div>
-          )}
-          {day.note && <div className="ta-muted">备注：{day.note}</div>}
-        </div>
-      ))}
-      {(detail.data.budget_items ?? []).length > 0 && (
-        <div className="ta-muted">
-          预算项：{detail.data.budget_items.length} 条，参考上限合计{' '}
-          {detail.data.budget_items.reduce((sum, item) => sum + item.high, 0).toFixed(2)} 元
-        </div>
-      )}
-      {detail.phases.length > 0 && (
-        <div className="ta-chips">
-          {detail.phases.map((phase) => (
-            <span key={phase.id} className="ta-chip">{phase.name}（第 {phase.start_day_no}–{phase.end_day_no} 天）</span>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function ItineraryTab({
@@ -239,7 +196,7 @@ function ItineraryTab({
               <p className="ta-muted ta-small">
                 保存于 {formatShortTime(detail.createdAt)} · 指纹 {detail.fingerprint.slice(0, 12)} · {detail.dayCount} 天
               </p>
-              <TripPreview detail={detail} />
+              <TripPreview data={detail.data} phases={detail.phases} />
               <TripMap data={detail.data} />
               {!detail.isActive && (
                 <div className="ta-actions">
@@ -917,23 +874,7 @@ function DraftsTab({
                 </div>
                 {expanded && (
                   <div className="ta-draft-preview">
-                    <TripPreview
-                      detail={{
-                        id: draft.id,
-                        planId: draft.planId,
-                        versionNo: draft.baseVersionNo,
-                        source: 'ai',
-                        fingerprint: '',
-                        contractVersion: draft.payload.contract_version,
-                        rendererVersion: draft.payload.renderer_version,
-                        isActive: false,
-                        createdAt: draft.createdAt,
-                        title: draft.payload.title,
-                        dayCount: draft.payload.days?.length ?? 0,
-                        data: draft.payload,
-                        phases: [],
-                      }}
-                    />
+                    <TripPreview data={draft.payload} phases={[]} />
                   </div>
                 )}
               </li>

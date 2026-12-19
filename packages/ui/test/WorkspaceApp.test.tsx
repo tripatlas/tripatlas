@@ -99,7 +99,11 @@ describe('WorkspaceApp (local mode)', () => {
       app: createFakeApp(),
       platform,
     };
-    render(<AppRoot services={services} title="TriAtlas" />);
+    const { container } = render(<AppRoot services={services} title="TriAtlas" />);
+    const tokensCss = container.querySelector('[data-testid="local-shell-tokens"]')?.textContent ?? '';
+    expect(tokensCss).toContain('--ta-accent:#0f766e');
+    expect(tokensCss).toContain('--ta-danger:#b91c1c');
+    expect(tokensCss).toContain('--bg:#f1f5f9');
 
     await waitFor(() => expect(screen.getByText('成都四日')).toBeTruthy());
     expect(screen.getByText(/本地离线模式/)).toBeTruthy();

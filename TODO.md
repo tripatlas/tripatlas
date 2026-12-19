@@ -185,11 +185,11 @@
 
 - [ ] 对账并收窄清单：核对实现与 `README.md`、`AGENTS.md`、`TODO.md` 及 `docs/`，去除已完成或重复条目，修正与最终接口不一致的描述；确认移动端同步 UI、数据变更刷新、Web 冲突界面、ESLint 禁止导入与构建产物扫描确已落地。
 - [ ] 清理已完成改造文档：复核 `docs/version-immutability.md`、`docs/unified-data-model-migration.md`、`docs/local-backup-compat.md`、`docs/android-local-data.md` 等记录已完成改造的文档，仍有长期约束的合并进 `docs/sync-design.md` 或 `AGENTS.md`，其余删除。
-- [ ] 本地行程预览迁移到 core renderer 与共享 trip view model（基于最终不可变版本模型），抽取共享设计 token；地图组件暂不强行统一。
-  - [ ] 在 `@tripatlas/core/renderer` 提供不执行运行时、不挂地图的共享静态预览产物与预览视图模型，在线渲染桥复用同一实现。
-  - [ ] 本地行程页与草稿预览改用共享静态渲染器，保留阶段展示与本机 `TripMap`，移除手写 `TripPreview` 及旧样式。
-  - [ ] 抽取共享 shell 设计 token 并在本地壳根节点注入，移动端样式改用共享 CSS 变量。
-  - [ ] 补充预览迁移测试，确认本地渲染与 core renderer 同源、无运行时脚本且未绑定界面不变。
+- [x] 本地行程预览迁移到 core renderer 与共享 trip view model（基于最终不可变版本模型），抽取共享设计 token；地图组件暂不强行统一。
+  - [x] 在 `@tripatlas/core/renderer` 提供不执行运行时、不挂地图的共享静态预览产物与预览视图模型，在线渲染桥复用同一实现。
+  - [x] 本地行程页与草稿预览改用共享静态渲染器，保留阶段展示与本机 `TripMap`，移除手写 `TripPreview` 及旧样式。
+  - [x] 抽取共享 shell 设计 token 并在本地壳根节点注入，移动端样式改用共享 CSS 变量。
+  - [x] 补充预览迁移测试，确认本地渲染与 core renderer 同源、无运行时脚本且未绑定界面不变。
 - [ ] 若同步实现尚未满足：本地 UI 仅依赖 core 服务接口与 `AppServices`，`createWorkspaceApp` 留在组合根内；以架构目标为准，不为了类型名称做无行为收益的重构。
 - [ ] 核对两端冲突视图模型与错误码文案是否共享或语义一致；不足则抽到不依赖 React/MUI 的共享模块。
   - [ ] 在 `packages/core/src/sync/` 统一错误描述与候选值安全展示辅助，两端冲突页复用。

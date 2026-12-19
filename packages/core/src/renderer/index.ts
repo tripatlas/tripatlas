@@ -13,9 +13,10 @@
  * 地图由前端 `MapView` 注入高德地图 SDK 后渲染（地图实现约束与降级要求）。
  */
 
-import type { TripData } from '../types/index.js';
+import type { Phase, TripData } from '../types/index.js';
 import type { StyleTokenMap } from '../styles/tokens.js';
 import { PROTECTED_TOKENS } from '../styles/tokens.js';
+import { scopeCss } from '../host/index.js';
 import {
   buildDataRegionBlock,
   SKELETON_BEGIN_MARKER,
@@ -165,4 +166,117 @@ export function renderTripHtml(data: TripData, options: RenderOptions = {}): str
     '</html>',
     '',
   ].join('\n');
+}
+
+/** 渲染器作用域选择器（宿主通过该作用域隔离渲染器 CSS）。 */
+export const TRIP_RENDER_SCOPE = '.trip-render-host';
+
+/** 渲染产物：已提取并作用域化的 CSS 与可挂载片段。 */
+export interface TripRenderArtifacts {
+  /** 挂载到 DOM 的片段（渲染器 CSS 块已剥离，样式注入到 `<style>`）。 */
+  fragment: string;
+  /** 已加作用域的渲染器 CSS。 */
+  scopedCss: string;
+  /** 全局样式令牌块内容（`:root{...}`）。 */
+  tokensCss: string;
+}
+
+/** 取出完整文档 `<body>` 内层内容。 */
+export function extractBodyContent(documentHtml: string): string {
+  const bodyStart = documentHtml.indexOf('<body>');
+  if (bodyStart === -1) return documentHtml;
+  const contentStart = bodyStart + '<body>'.length;
+  const bodyEnd = documentHtml.lastIndexOf('</body>');
+  if (bodyEnd === -1 || bodyEnd < contentStart) return documentHtml.slice(contentStart);
+  return documentHtml.slice(contentStart, bodyEnd);
+}
+
+function extractStyleBlock(html: string, id: string): string | null {
+  const pattern = new RegExp(`<style[^>]*id="${id}"[^>]*>([\\s\\S]*?)</style>`);
+  const match = pattern.exec(html);
+  return match?.[1] ?? null;
+}
+
+function removeStyleBlock(html: string, id: string): string {
+  const pattern = new RegExp(`<style[^>]*id="${id}"[^>]*>[\\s\\S]*?</style>`, 'g');
+  return html.replace(pattern, '');
+}
+
+/**
+ * 把完整文档拆成可挂载的共享渲染产物。
+ *
+ * 唯一实现由核心共享包持有，Web 与本地壳只负责挂载，不各自复制样式提取逻辑。
+ */
+export function buildTripRenderArtifacts(
+  documentHtml: string,
+  scope: string = TRIP_RENDER_SCOPE,
+): TripRenderArtifacts {
+  let fragment = extractBodyContent(documentHtml);
+  const tokensCss = extractStyleBlock(fragment, 'trip-tokens') ?? '';
+  const rendererCss = extractStyleBlock(fragment, 'trip-css') ?? '';
+  fragment = removeStyleBlock(fragment, 'trip-css');
+  const scopedCss = scopeCss(rendererCss, scope);
+  return { fragment, scopedCss, tokensCss };
+}
+
+export interface TripStaticPreviewOptions {
+  /** CSS 作用域选择器（默认 `.trip-render-host`）。 */
+  scope?: string;
+  /** 样式令牌覆盖（L3 层）。 */
+  styleTokens?: StyleTokenMap;
+}
+
+/**
+ * 生成只读静态预览产物：不内联数据区与运行时脚本，不启动监听与地图。
+ *
+ * 与交互态共用同一份共享渲染器 HTML / CSS，供草稿评审与本地只读预览使用。
+ */
+export function renderTripStaticArtifacts(
+  data: TripData,
+  options: TripStaticPreviewOptions = {},
+): TripRenderArtifacts {
+  const documentHtml = renderTripHtml(data, {
+    layout: 'embedded',
+    includeRuntime: false,
+    includeData: false,
+    tabs: ['trip', 'cost', 'stay'],
+    ...(options.styleTokens ? { styleTokens: options.styleTokens } : {}),
+  });
+  return buildTripRenderArtifacts(documentHtml, options.scope ?? TRIP_RENDER_SCOPE);
+}
+
+/** 阶段展示项（由不可变版本附带的 phases 派生）。 */
+export interface TripPreviewPhaseView {
+  readonly id: string;
+  readonly name: string;
+  readonly rangeLabel: string;
+  readonly label: string;
+}
+
+/** 共享行程预览视图模型：基于不可变版本数据与阶段，不依赖 React / MUI。 */
+export interface TripPreviewView {
+  readonly artifacts: TripRenderArtifacts;
+  readonly title: string;
+  readonly dayCount: number;
+  readonly placeCount: number;
+  readonly phases: readonly TripPreviewPhaseView[];
+}
+
+export function buildTripPreviewView(
+  input: { readonly data: TripData; readonly phases?: readonly Phase[] },
+  options: TripStaticPreviewOptions = {},
+): TripPreviewView {
+  const data = input.data;
+  return {
+    artifacts: renderTripStaticArtifacts(data, options),
+    title: data.title || '行程',
+    dayCount: data.days.length,
+    placeCount: data.places.length,
+    phases: (input.phases ?? []).map((phase) => ({
+      id: phase.id,
+      name: phase.name,
+      rangeLabel: `第 ${phase.start_day_no}–${phase.end_day_no} 天`,
+      label: `${phase.name}（第 ${phase.start_day_no}–${phase.end_day_no} 天）`,
+    })),
+  };
 }
