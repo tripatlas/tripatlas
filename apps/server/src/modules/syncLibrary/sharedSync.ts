@@ -5,7 +5,7 @@
  * - 读取：仅返回指定计划的快照 / 操作 / 冲突；
  * - 写入：操作进入所有者账号库，按有效成员角色与核心能力矩阵授权。
  */
-import { Router, json, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import { Router, json, raw as expressRaw, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
   applyOp,
@@ -20,13 +20,15 @@ import {
 } from '@tripatlas/sync';
 import { hasCapability, type Capability } from '@tripatlas/core/permissions';
 import type { MemberRole } from '@tripatlas/core';
-import type { Database } from '../../db/driver/types.js';
+import type { Database, Tx } from '../../db/driver/types.js';
+import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
 import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { assertProjectedEntityLimits } from './entityLimits.js';
 import {
+  ALLOWED_BLOB_MIME_TYPES,
   actorFrom,
   memberIsActive,
   loadAccountLinks,
@@ -147,23 +149,92 @@ function denyRegister(planId: string, register: string, reason: string, extra: R
   );
 }
 
+function expenseAttachmentOwner(
+  projection: PlanProjection,
+  writes: ReadonlyArray<{ register: string; value: unknown }>,
+  attachmentId: string,
+): { expenseId: string; payerId?: unknown } | null {
+  for (const [register, projected] of Object.entries(projection.registers)) {
+    if (projected.status !== 'resolved') continue;
+    const match = /^expense\/([^/]+)\/revision$/.exec(register);
+    if (!match) continue;
+    const value = projected.value as { attachmentIds?: unknown; payerId?: unknown } | null;
+    if (value && typeof value === 'object' && Array.isArray(value.attachmentIds) && value.attachmentIds.includes(attachmentId)) {
+      return { expenseId: match[1]!, payerId: value.payerId };
+    }
+  }
+  for (const write of writes) {
+    let descriptor: ReturnType<typeof parseRegisterPath>;
+    try {
+      descriptor = parseRegisterPath(write.register);
+    } catch {
+      continue;
+    }
+    if (descriptor.kind !== 'expense' || descriptor.field !== 'revision') continue;
+    const value = write.value as { attachmentIds?: unknown; payerId?: unknown } | null;
+    if (value && typeof value === 'object' && Array.isArray(value.attachmentIds) && value.attachmentIds.includes(attachmentId)) {
+      return { expenseId: descriptor.entityId, payerId: value.payerId };
+    }
+  }
+  return null;
+}
+
 function attachmentOwner(
   projection: PlanProjection,
   writes: ReadonlyArray<{ register: string; value: unknown }>,
   attachmentId: string,
 ): { payerId?: unknown } | null {
-  for (const projected of Object.values(projection.registers)) {
-    if (projected.status !== 'resolved') continue;
-    const value = projected.value as { attachmentIds?: unknown; payerId?: unknown } | null;
-    if (!value || typeof value !== 'object' || !Array.isArray(value.attachmentIds)) continue;
-    if (value.attachmentIds.includes(attachmentId)) return value;
-  }
+  const owner = expenseAttachmentOwner(projection, writes, attachmentId);
+  return owner ? { payerId: owner.payerId } : null;
+}
+
+async function syncAttachmentBlobRefs(
+  tx: Tx,
+  libraryId: string,
+  planId: string,
+  projectionAfter: PlanProjection,
+  writes: ReadonlyArray<{ register: string; value: unknown }>,
+  now: string,
+): Promise<void> {
   for (const write of writes) {
-    const value = write.value as { attachmentIds?: unknown; payerId?: unknown } | null;
-    if (!value || typeof value !== 'object' || !Array.isArray(value.attachmentIds)) continue;
-    if (value.attachmentIds.includes(attachmentId)) return value;
+    let descriptor: ReturnType<typeof parseRegisterPath>;
+    try {
+      descriptor = parseRegisterPath(write.register);
+    } catch {
+      continue;
+    }
+    if (descriptor.kind !== 'attachment') continue;
+    const attachmentId = descriptor.entityId;
+    if (descriptor.field === 'lifecycle') {
+      const value = write.value as { deleted?: unknown } | null;
+      if (value && value.deleted === true) {
+        await tx.exec(
+          'DELETE FROM sync_blob_refs WHERE library_id = ? AND plan_id = ? AND attachment_id = ?',
+          [libraryId, planId, attachmentId],
+        );
+      }
+      continue;
+    }
+    if (descriptor.field !== 'meta') continue;
+    const meta = write.value as { sha256?: unknown } | null;
+    const rawSha = typeof meta?.sha256 === 'string' ? meta.sha256.replace(/^sha256:/, '') : '';
+    let sha: string;
+    try {
+      sha = normalizeSha256(rawSha);
+    } catch {
+      continue;
+    }
+    const owner = expenseAttachmentOwner(projectionAfter, writes, attachmentId);
+    if (!owner) continue;
+    const blob = await tx.query<{ sha256: string }>('SELECT sha256 FROM sync_blobs WHERE sha256 = ? LIMIT 1', [sha]);
+    if (!blob.rows[0]) continue;
+    await tx.exec(
+      `INSERT INTO sync_blob_refs (ref_id, sha256, library_id, plan_id, attachment_id, expense_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (ref_id) DO NOTHING`,
+      [`${planId}:${attachmentId}:${sha}`, sha, libraryId, planId, attachmentId, owner.expenseId, now],
+    );
   }
-  return null;
 }
 
 function authorizeRegisterWrite(
@@ -356,6 +427,119 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
     });
   }));
 
+  const blobUploadMiddleware = expressRaw({ type: 'application/octet-stream', limit: config.maxUploadBytes });
+
+  router.post('/plans/:planId/blobs', deviceAuth, blobUploadMiddleware, wrap(async (req, res) => {
+    const actor = actorFrom(req);
+    const planId = String(req.params['planId'] ?? '');
+    const membership = requireMembership(await findMembership(db, planId, actor.userId), planId);
+    requireCapability(planId, 'attachment/meta', membership.role, 'expense:create');
+    const body: unknown = req.body;
+    if (!Buffer.isBuffer(body) || body.byteLength === 0) {
+      throw AppError.validation({ body: ['需要 application/octet-stream 非空请求体'] });
+    }
+    if (body.byteLength > config.maxUploadBytes) {
+      throw new AppError(413, 'SYNC_QUOTA_EXCEEDED', {
+        reason: 'blob_too_large',
+        max_bytes: config.maxUploadBytes,
+      }, '附件超过大小上限');
+    }
+    let sha: string;
+    try {
+      sha = normalizeSha256(req.header('x-blob-sha256') ?? '');
+    } catch {
+      throw AppError.validation({ 'x-blob-sha256': ['需要 64 位十六进制 SHA-256'] });
+    }
+    const mimeType = (req.header('x-blob-mime') ?? '').trim().toLowerCase();
+    if (!ALLOWED_BLOB_MIME_TYPES.has(mimeType)) {
+      throw new AppError(400, 'VALIDATION_FAILED', { mime_type: mimeType }, '不支持的附件类型');
+    }
+    const libraryId = membership.library.id;
+    const quota = await db.query<{ blob_count?: number | string; storage_bytes?: number | string }>(
+      'SELECT blob_count, storage_bytes FROM sync_quota_usage WHERE library_id = ?',
+      [libraryId],
+    );
+    const usedBlobs = Number(quota.rows[0]?.blob_count ?? 0);
+    const usedBytes = Number(quota.rows[0]?.storage_bytes ?? 0);
+    const limits = await readQuotaLimits(db, libraryId);
+    if (usedBlobs >= limits.max_blobs || usedBytes + body.byteLength > limits.max_storage_bytes) {
+      throw new AppError(409, 'SYNC_QUOTA_EXCEEDED', { reason: 'quota_exceeded' }, '同步库配额不足');
+    }
+    let written: { sha256: string; byteSize: number };
+    try {
+      written = writeBlobBytes(blobRootForDataDir(config.dataDir), new Uint8Array(body), {
+        expectedSha256: sha,
+        expectedSize: body.byteLength,
+        maxBytes: config.maxUploadBytes,
+      });
+    } catch (error) {
+      const code = error instanceof Error ? error.name : 'blob_write_failed';
+      throw new AppError(
+        code === 'BlobStoreError' ? 400 : 500,
+        code === 'BlobStoreError' ? 'VALIDATION_FAILED' : 'INTERNAL_ERROR',
+        { reason: 'blob_write_failed' },
+        '附件写入失败',
+      );
+    }
+    const now = nowIso();
+    await db.transaction(async (tx) => {
+      const inserted = await tx.exec(
+        `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
+        [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, actor.userId, now],
+      );
+      if (inserted > 0) {
+        await tx.exec(
+          `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
+           VALUES (?, ?, 0, 0, 1, ?)
+           ON CONFLICT (library_id) DO UPDATE SET
+             storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes,
+             blob_count = sync_quota_usage.blob_count + 1,
+             updated_at = excluded.updated_at`,
+          [libraryId, written.byteSize, now],
+        );
+      }
+    });
+    res.status(201).json({ sha256: written.sha256, byte_size: written.byteSize, mime_type: mimeType });
+  }));
+
+  router.get('/plans/:planId/blobs/:sha256', deviceAuth, wrap(async (req, res) => {
+    const actor = actorFrom(req);
+    const planId = String(req.params['planId'] ?? '');
+    const membership = requireMembership(await findMembership(db, planId, actor.userId), planId);
+    let sha: string;
+    try {
+      sha = normalizeSha256(String(req.params['sha256'] ?? ''));
+    } catch {
+      throw AppError.notFound('附件不存在');
+    }
+    const rows = await db.query<{ byte_size: number | string; mime_type: string }>(
+      `SELECT b.byte_size, b.mime_type
+         FROM sync_blobs b
+         JOIN sync_blob_refs r ON r.sha256 = b.sha256
+        WHERE b.sha256 = ? AND r.library_id = ? AND r.plan_id = ?
+        LIMIT 1`,
+      [sha, membership.library.id, planId],
+    );
+    const row = rows.rows[0];
+    if (!row) throw AppError.notFound('附件不存在');
+    let bytes: Uint8Array;
+    try {
+      bytes = readBlobBytes(blobRootForDataDir(config.dataDir), sha);
+    } catch {
+      throw AppError.notFound('附件不存在');
+    }
+    const mimeType = String(row.mime_type ?? 'application/octet-stream').toLowerCase();
+    res.setHeader('Content-Type', ALLOWED_BLOB_MIME_TYPES.has(mimeType) ? mimeType : 'application/octet-stream');
+    res.setHeader('Content-Length', String(bytes.byteLength));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (!mimeType.startsWith('image/') || mimeType === 'image/svg+xml') {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
+    res.status(200).send(Buffer.from(bytes));
+  }));
+
   router.post('/plans/:planId/ops', deviceAuth, wrap(async (req, res) => {
     const actor = actorFrom(req);
     const planId = String(req.params['planId'] ?? '');
@@ -476,6 +660,9 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
             createdAt: now,
           });
           await projectAndMaterialize(tx, library, state, planId, membership.binding.owner_user_id, now);
+          const rawWrites = Array.isArray(rawOp.writes) ? rawOp.writes : [];
+          const projectionAfter = projectPlan(state, planId);
+          await syncAttachmentBlobRefs(tx, library.id, planId, projectionAfter, rawWrites, now);
           await repo.upsertState({
             libraryId: library.id,
             epoch: library.epoch,

@@ -2,6 +2,7 @@
  * 共享计划离线同步 API：成员发现、单计划快照/操作日志读取与按角色授权写入。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 
 import {
   applyOp,
@@ -406,6 +407,74 @@ describe('共享计划同步 API', () => {
     expect(planRegisters['expense/exp_part_1/revision']).toBeTruthy();
     expect(planRegisters['expense/exp_owner_1/revision']).toBeTruthy();
     expect(planRegisters[planRegisterPath('notes')]).toBeTruthy();
+  });
+
+  it('共享附件按成员身份上传下载，并在附件写入后建立可读引用', async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03]);
+    const sha = createHash('sha256').update(bytes).digest('hex');
+
+    const outsiderUpload = await harness
+      .request()
+      .post(`/api/sync/v1/shared/plans/${planId}/blobs`)
+      .set(auth(outsiderDevice))
+      .set('x-blob-sha256', sha)
+      .set('x-blob-mime', 'image/png')
+      .set('Content-Type', 'application/octet-stream')
+      .send(bytes);
+    expect(outsiderUpload.status).toBe(403);
+
+    const upload = await harness
+      .request()
+      .post(`/api/sync/v1/shared/plans/${planId}/blobs`)
+      .set(auth(partDevice))
+      .set('x-blob-sha256', sha)
+      .set('x-blob-mime', 'image/png')
+      .set('Content-Type', 'application/octet-stream')
+      .send(bytes);
+    expect(upload.status).toBe(201);
+    expect(upload.body['sha256']).toBe(sha);
+    expect(upload.body['byte_size']).toBe(bytes.length);
+
+    const beforeReference = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/blobs/${sha}`)
+      .set(auth(partDevice));
+    expect(beforeReference.status).toBe(404);
+
+    const op = pushOp(libraryId, 'm_part', [
+      {
+        register: 'attachment/att_shared_1/meta',
+        value: {
+          fileName: 'receipt.png',
+          mimeType: 'image/png',
+          createdAt: nowIso(),
+          byteSize: bytes.length,
+          sha256: `sha256:${sha}`,
+        },
+      },
+      {
+        register: 'expense/exp_att_1/revision',
+        value: expenseRevision('m_part', 1000, '带附件的早餐', ['att_shared_1']),
+      },
+    ], 'test:att');
+    const pushed = await push(partDevice, [op]);
+    expect((pushed['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
+
+    for (const device of [partDevice, ownerDevice]) {
+      const download = await harness
+        .request()
+        .get(`/api/sync/v1/shared/plans/${planId}/blobs/${sha}`)
+        .set(auth(device));
+      expect(download.status).toBe(200);
+      expect(download.headers['content-type']).toContain('image/png');
+      expect(Buffer.compare(download.body as Buffer, bytes)).toBe(0);
+    }
+
+    const outsiderDownload = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/blobs/${sha}`)
+      .set(auth(outsiderDevice));
+    expect(outsiderDownload.status).toBe(403);
   });
 
   it('重复推送同一操作按幂等返回 duplicate，不重复增长序号', async () => {
