@@ -387,6 +387,50 @@ describe('本地同步中心（SyncCenterView）', () => {
     await waitFor(() => expect(screen.getByTestId('sync-remove-result').textContent).toContain('备份恢复后将保持未绑定'));
   });
 
+  it('维护只读时显示提示并禁用同步、退出、解绑与移除本机副本，维护事件实时生效', async () => {
+    const maintenanceStatus: SyncStatusView = {
+      ...BOUND_STATUS,
+      maintenance: { active: true, reason: 'backup' },
+      readOnly: true,
+      canSync: false,
+    };
+    const first = createFakeSync({ connection: SIGNED_IN, status: maintenanceStatus });
+    render(<SyncCenterView sync={first.sync} onBack={() => {}} onOpenConflicts={() => {}} onDataChanged={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('sync-maintenance-notice').textContent).toContain('backup'));
+    for (const testId of ['sync-now', 'sync-unbind-start', 'sync-remove-start', 'sync-signout']) {
+      expect((screen.getByTestId(testId) as HTMLButtonElement).disabled).toBe(true);
+    }
+    cleanup();
+
+    const second = createFakeSync({ connection: SIGNED_IN, status: BOUND_STATUS });
+    render(<SyncCenterView sync={second.sync} onBack={() => {}} onOpenConflicts={() => {}} onDataChanged={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('sync-now')).toBeTruthy());
+    expect((screen.getByTestId('sync-now') as HTMLButtonElement).disabled).toBe(false);
+    second.state.status = { ...BOUND_STATUS, maintenance: { active: true, reason: 'restore' }, readOnly: true, canSync: false };
+    second.emit({ type: 'maintenance', active: true, reason: 'restore' });
+    await waitFor(() => expect(screen.getByTestId('sync-maintenance-notice').textContent).toContain('restore'));
+    expect((screen.getByTestId('sync-now') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('data-changed 各原因展示对应说明并触发计划数据刷新', async () => {
+    const { sync, emit } = createFakeSync({ connection: SIGNED_IN, status: BOUND_STATUS });
+    const onDataChanged = vi.fn();
+    render(<SyncCenterView sync={sync} onBack={() => {}} onOpenConflicts={() => {}} onDataChanged={onDataChanged} />);
+    await waitFor(() => expect(screen.getByTestId('sync-unbind-start')).toBeTruthy());
+
+    const cases: Array<{ reason: 'bootstrap' | 'purge' | 'pull' | 'unbind'; expected: string }> = [
+      { reason: 'bootstrap', expected: '重新合并 1 个计划' },
+      { reason: 'purge', expected: '清理 1 个计划' },
+      { reason: 'pull', expected: '已拉取并合并远端修改' },
+      { reason: 'unbind', expected: '已解除绑定' },
+    ];
+    for (const item of cases) {
+      emit({ type: 'data-changed', planIds: ['plan-1'], reason: item.reason });
+      await waitFor(() => expect(screen.getByTestId('sync-data-notice').textContent).toContain(item.expected));
+    }
+    expect(onDataChanged).toHaveBeenCalledTimes(4);
+  });
+
   it('已绑定设备撤销当前设备后提示同账号重登恢复，不自动清本机', async () => {
     const { sync } = createFakeSync({ connection: SIGNED_IN, status: BOUND_STATUS });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
@@ -438,6 +482,42 @@ describe('本地冲突视图与计划状态条', () => {
     expect(onDataChanged).toHaveBeenCalled();
   });
 
+  it('冲突页订阅冲突、绑定与数据变更事件后自动重载，无需手动刷新', async () => {
+    const conflict: SyncConflictView = {
+      conflictId: 'conf-1',
+      planId: 'plan-1',
+      register: 'plan/title',
+      registerKind: 'plan',
+      entityId: null,
+      fieldLabel: '计划标题',
+      title: '计划标题存在并发修改',
+      description: '并发修改。',
+      candidates: [
+        { candidateId: 'op-a', opId: 'op-a', originLabel: '来自副本 r1 · 第 1 次操作', summary: '旧标题', value: '旧标题', valueHash: 'h1' },
+        { candidateId: 'op-b', opId: 'op-b', originLabel: '来自副本 r2 · 第 2 次操作', summary: '新标题', value: '新标题', valueHash: 'h2' },
+      ],
+      recommendedCandidateId: null,
+      canResolve: true,
+      resolutionHint: '选择一个候选作为最终内容。',
+    };
+    const { sync, emit } = createFakeSync({ connection: SIGNED_IN, status: BOUND_STATUS });
+    (sync.listConflicts as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce([conflict])
+      .mockResolvedValueOnce([conflict])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+    render(<SyncConflictsView sync={sync} onBack={() => {}} onDataChanged={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('sync-conflict-conf-1')).toBeTruthy());
+
+    emit({ type: 'conflict', openCount: 1 });
+    await waitFor(() => expect(sync.listConflicts).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('sync-conflict-conf-1')).toBeTruthy();
+
+    emit({ type: 'data-changed', planIds: ['plan-1'], reason: 'pull' });
+    await waitFor(() => expect(screen.getByTestId('sync-conflicts-empty')).toBeTruthy());
+    expect(sync.listConflicts).toHaveBeenCalledTimes(3);
+  });
+
   it('候选不足两个时禁用保留按钮，并安全展示不可序列化的候选值', async () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
@@ -481,6 +561,13 @@ describe('本地冲突视图与计划状态条', () => {
     expect(screen.getByTestId('plan-sync-status').textContent).toContain('未解决冲突 1 个');
     fireEvent.click(screen.getByTestId('plan-sync-conflicts'));
     expect(onOpenConflicts).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    const maintenance = createFakeSync({
+      status: { ...BOUND_STATUS, maintenance: { active: true, reason: 'backup' }, readOnly: true },
+    });
+    render(<PlanSyncStatusBar sync={maintenance.sync} planId="plan-1" onOpenConflicts={onOpenConflicts} />);
+    await waitFor(() => expect(screen.getByTestId('plan-sync-status').textContent).toContain('维护只读'));
   });
 });
 
@@ -558,5 +645,65 @@ describe('本地应用壳同步入口', () => {
     expect(back.defaultPrevented).toBe(true);
     await waitFor(() => expect(screen.queryByTestId('sync-center')).toBeNull());
     expect(screen.getByTestId('settings-sync-card')).toBeTruthy();
+  });
+
+  it('data-changed 事件刷新计划列表与当前计划详情；未绑定状态不显示计划同步状态条', async () => {
+    let currentTitle = '成都四日';
+    let listCalls = 0;
+    const baseApp = fakeApp();
+    const app = {
+      ...baseApp,
+      plans: {
+        ...baseApp.plans,
+        async list() {
+          listCalls += 1;
+          return [{ ...plan, title: currentTitle }];
+        },
+      },
+    } as unknown as WorkspaceAppService;
+    const { sync, emit } = createFakeSync({ connection: SIGNED_IN, status: BOUND_STATUS });
+    const services: AppServices = {
+      capabilities: createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true }),
+      probe: { async append() { return {} as never; }, async list() { return []; }, async count() { return 0; } },
+      app: { ...app, workspace: baseApp.workspace, templates: baseApp.templates, itinerary: baseApp.itinerary, ai: baseApp.ai },
+      platform: createFakePlatform(true),
+      sync,
+    };
+    render(<AppRoot services={services} title="TriAtlas" />);
+    await waitFor(() => expect(screen.getByText('成都四日')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '打开' }));
+    await waitFor(() => expect(screen.getByTestId('plan-sync-status')).toBeTruthy());
+
+    const callsBefore = listCalls;
+    currentTitle = '成都五日';
+    emit({ type: 'data-changed', planIds: ['plan-1'], reason: 'pull' });
+    await waitFor(() => expect(listCalls).toBeGreaterThan(callsBefore));
+    await waitFor(() => expect(screen.getAllByText('成都五日').length).toBeGreaterThan(0));
+    cleanup();
+
+    const unbound = createFakeSync({ connection: SIGNED_OUT, status: UNBOUND_STATUS });
+    render(
+      <AppRoot
+        services={{
+          capabilities: createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true }),
+          probe: { async append() { return {} as never; }, async list() { return []; }, async count() { return 0; } },
+          app: {
+            ...baseApp,
+            plans: { ...baseApp.plans, async list() { return [plan]; } },
+            workspace: baseApp.workspace,
+            templates: baseApp.templates,
+            itinerary: baseApp.itinerary,
+            ai: baseApp.ai,
+          } as unknown as WorkspaceAppService,
+          platform: createFakePlatform(true),
+          sync: unbound.sync,
+        }}
+        title="TriAtlas"
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('成都四日')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '打开' }));
+    await waitFor(() => expect(screen.getByText(/还没有行程版本/)).toBeTruthy());
+    expect(screen.queryByTestId('plan-sync-status')).toBeNull();
   });
 });

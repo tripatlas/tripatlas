@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { findSensitiveLogLeaks } from './check-release-secrets.mjs';
+import { SMOKE_SELECTORS } from './smokeSelectors.mjs';
 
 // Vite 5 会把静态 import 的 node:sqlite 当作未知模块，运行时用 require 加载。
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
@@ -325,7 +326,7 @@ async function createPlanWithTitle(evaluate, title) {
 
 /** 确保计划列表中存在至少一个计划，返回其标题。 */
 async function ensureLifecyclePlan(evaluate) {
-  const titles = await evaluate(`[...document.querySelectorAll('.ta-plan-title')].map((el) => (el.textContent || '').trim()).filter(Boolean)`);
+  const titles = await evaluate(`[...document.querySelectorAll(${JSON.stringify(SMOKE_SELECTORS.planTitle)})].map((el) => (el.textContent || '').trim()).filter(Boolean)`);
   if (Array.isArray(titles) && titles.length > 0) return String(titles[0]);
   const title = `设备冒烟计划 ${new Date().toISOString().slice(0, 10)}`;
   return createPlanWithTitle(evaluate, title);
@@ -394,8 +395,8 @@ async function runLowStorageFault(serial, port, check, planTitle) {
     check('生成低存储恢复备份', await clickButton(app.cdp.evaluate, '生成备份快照'));
     await waitForText(app.cdp.evaluate, '已生成备份快照');
     const prepared = await app.cdp.evaluate(`(() => {
-      const preview = document.querySelector('textarea[aria-label="备份内容预览"]');
-      const restore = document.querySelector('textarea[aria-label="恢复备份内容"]');
+      const preview = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupPreview)});
+      const restore = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)});
       if (!preview || !restore) return null;
       const base = JSON.parse(preview.value);
       const template = base.tables?.plans?.[0];
@@ -490,7 +491,7 @@ async function runFaultChecks(options, check, existingTitle) {
     await waitForText(app.cdp.evaluate, '备份与恢复');
     const badBackup = buildDuplicatePlanBackup(planTitle);
     const filled = await app.cdp.evaluate(`(() => {
-      const el = document.querySelector('textarea[aria-label="恢复备份内容"]');
+      const el = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)});
       if (!el) return false;
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
       setter.call(el, ${JSON.stringify(badBackup)});
@@ -640,10 +641,19 @@ export async function runDeviceSmoke(options) {
     if (options.write) {
       check('切到设置 Tab（写检查）', await clickButton(cdp.evaluate, '设置'));
       await waitForText(cdp.evaluate, '备份与恢复');
+      const backupFields = await cdp.evaluate(`(() => ({
+        restore: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)})),
+        syncEntry: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.settingsSyncEntry)})),
+      }))()`);
+      check('设置页恢复文本域与同步入口选择器存在', backupFields.restore && backupFields.syncEntry);
       check('点击生成备份快照', await clickButton(cdp.evaluate, '生成备份快照'));
       await waitForText(cdp.evaluate, '已生成备份快照');
+      check(
+        '备份预览文本域存在',
+        await cdp.evaluate(`Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupPreview)})?.value)`),
+      );
       check('备份快照生成成功', true);
-      const backupLength = await cdp.evaluate(`document.querySelector('textarea[aria-label="备份内容预览"]')?.value?.length ?? 0`);
+      const backupLength = await cdp.evaluate(`document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupPreview)})?.value?.length ?? 0`);
       await cdp.evaluate(`(() => {
         try { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); } catch {}
         return true;

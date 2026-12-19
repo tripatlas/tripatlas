@@ -15,6 +15,34 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { startTestHttpsServer } from './sync-https-server.mjs';
+import { SMOKE_SELECTORS as SEL } from './smokeSelectors.mjs';
+
+function js(selector) {
+  return JSON.stringify(selector);
+}
+
+function setServerMaintenanceWindow(server, active, reason = 'smoke') {
+  const db = new DatabaseSync(server.dbPath);
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO sync_maintenance_window (id, active, reason, owner, started_at, ended_at, updated_at)
+       VALUES (1, ?, ?, 'smoke', ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         active = excluded.active, reason = excluded.reason, owner = excluded.owner,
+         started_at = excluded.started_at, ended_at = excluded.ended_at, updated_at = excluded.updated_at`,
+    ).run(
+      active ? 1 : 0,
+      active ? reason : null,
+      active ? now : null,
+      active ? null : now,
+      now,
+    );
+  } finally {
+    db.close();
+  }
+}
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..', '..', '..');
@@ -243,7 +271,7 @@ function createDeviceDriver(serial, port, cdp, name) {
       const navReady = await evaluate(`Boolean([...document.querySelectorAll('.ta-main-nav button')].find((b) => (b.textContent || '').trim() === '计划'))`);
       if (navReady) return;
       const closed = await evaluate(`(() => {
-        const selectors = ['[data-testid="sync-conflicts-back"]', '[data-testid="sync-center-back"]'];
+        const selectors = ${JSON.stringify([SEL.syncConflictsBack, SEL.syncCenterBack])};
         for (const selector of selectors) {
           const el = document.querySelector(selector);
           if (el) { el.click(); return true; }
@@ -272,24 +300,24 @@ function createDeviceDriver(serial, port, cdp, name) {
 
   async function gotoPlans() {
     await gotoTab('计划');
-    await waitFor(`Boolean(document.querySelector('.ta-plan-title')) || document.body.innerText.includes('我的旅行计划')`, '计划列表');
+    await waitFor(`Boolean(document.querySelector(${js(SEL.planTitle)})) || document.body.innerText.includes('我的旅行计划')`, '计划列表');
   }
 
   async function gotoSettings() {
     await gotoTab('设置');
-    await waitFor(`Boolean(document.querySelector('[data-testid="settings-sync-entry"]'))`, '设置页同步入口');
+    await waitFor(`Boolean(document.querySelector(${js(SEL.settingsSyncEntry)}))`, '设置页同步入口');
   }
 
   async function openSyncCenter() {
-    if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-center"]\'))')) return;
-    if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-conflicts-view"]\'))')) {
-      await clickSelector('[data-testid="sync-conflicts-back"]');
+    if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncCenter)}))`)) return;
+    if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncConflictsView)}))`)) {
+      await clickSelector(SEL.syncConflictsBack);
       await sleep(300);
-      if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-center"]\'))')) return;
+      if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncCenter)}))`)) return;
     }
     await gotoSettings();
-    await clickSelector('[data-testid="settings-sync-entry"]');
-    await waitFor(`Boolean(document.querySelector('[data-testid="sync-center-back"]'))`, '同步中心');
+    await clickSelector(SEL.settingsSyncEntry);
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncCenterBack)}))`, '同步中心');
   }
 
   async function closeOverlays() {
@@ -298,7 +326,7 @@ function createDeviceDriver(serial, port, cdp, name) {
 
   async function openPlanListAndRead() {
     await gotoPlans();
-    return evaluate(`[...document.querySelectorAll('.ta-plan-title')].map((el) => (el.textContent || '').trim())`);
+    return evaluate(`[...document.querySelectorAll(${js(SEL.planTitle)})].map((el) => (el.textContent || '').trim())`);
   }
 
   async function waitPlanTitle(expected, timeoutMs = 60000) {
@@ -306,7 +334,7 @@ function createDeviceDriver(serial, port, cdp, name) {
     const deadline = Date.now() + timeoutMs;
     let titles = [];
     while (Date.now() < deadline) {
-      titles = await evaluate(`[...document.querySelectorAll('.ta-plan-title')].map((el) => (el.textContent || '').trim())`);
+      titles = await evaluate(`[...document.querySelectorAll(${js(SEL.planTitle)})].map((el) => (el.textContent || '').trim())`);
       if (Array.isArray(titles) && titles.includes(expected)) return titles;
       await sleep(400);
     }
@@ -329,7 +357,7 @@ function createDeviceDriver(serial, port, cdp, name) {
   async function openPlan(title) {
     await gotoPlans();
     const opened = await evaluate(`(() => {
-      const target = [...document.querySelectorAll('.ta-plan-title')].find((el) => (el.textContent || '').trim() === ${JSON.stringify(title)});
+      const target = [...document.querySelectorAll(${js(SEL.planTitle)})].find((el) => (el.textContent || '').trim() === ${JSON.stringify(title)});
       if (!target) return false;
       target.click();
       return true;
@@ -353,24 +381,24 @@ function createDeviceDriver(serial, port, cdp, name) {
   async function connectAndLogin(url, email, password, deviceLabel) {
     await openSyncCenter();
     await waitFor(
-      `Boolean(document.querySelector('[data-testid="sync-connect-form"]')) || Boolean(document.querySelector('[data-testid="sync-login-form"]')) || Boolean(document.querySelector('[data-testid="sync-signout"]'))`,
+      `Boolean(document.querySelector(${js(SEL.syncConnectForm)})) || Boolean(document.querySelector(${js(SEL.syncLoginForm)})) || Boolean(document.querySelector(${js(SEL.syncSignout)}))`,
       '同步连接/登录界面',
     );
-    if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-connect-form"]\'))')) {
-      await fill('[data-testid="sync-connect-form"] input[placeholder="https://sync.example.com"]', url);
-      await clickSelector('[data-testid="sync-connect-form"] button[type="submit"]');
+    if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncConnectForm)}))`)) {
+      await fill(`${SEL.syncConnectForm} input[placeholder="https://sync.example.com"]`, url);
+      await clickSelector(`${SEL.syncConnectForm} button[type="submit"]`);
       await waitFor(
-        `Boolean(document.querySelector('[data-testid="sync-login-form"]')) || Boolean(document.querySelector('[data-testid="sync-signout"]'))`,
+        `Boolean(document.querySelector(${js(SEL.syncLoginForm)})) || Boolean(document.querySelector(${js(SEL.syncSignout)}))`,
         '连接协商完成后出现登录表单',
         30000,
       );
     }
-    if (!(await evaluate('Boolean(document.querySelector(\'[data-testid="sync-signout"]\'))'))) {
-      await waitFor(`(() => { const b = document.querySelector('[data-testid="sync-login-form"] button[type="submit"]'); return b && !b.disabled; })()`, '登录表单可提交', 30000);
-      await fill('[data-testid="sync-login-form"] input[type="email"]', email);
-      await fill('[data-testid="sync-login-form"] input[type="password"]', password);
+    if (!(await evaluate(`Boolean(document.querySelector(${js(SEL.syncSignout)}))`))) {
+      await waitFor(`(() => { const b = document.querySelector(${js(`${SEL.syncLoginForm} button[type="submit"]`)}); return b && !b.disabled; })()`, '登录表单可提交', 30000);
+      await fill(`${SEL.syncLoginForm} input[type="email"]`, email);
+      await fill(`${SEL.syncLoginForm} input[type="password"]`, password);
       const labelInput = await evaluate(`(() => {
-        const el = document.querySelector('[data-testid="sync-login-form"] input[placeholder="我的手机"]');
+        const el = document.querySelector(${js(`${SEL.syncLoginForm} input[placeholder="我的手机"]`)});
         if (!el) return false;
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
         setter.call(el, ${JSON.stringify(deviceLabel)});
@@ -380,8 +408,8 @@ function createDeviceDriver(serial, port, cdp, name) {
       if (!labelInput) {
         // 绑定后重新登录不显示设备名称输入框时仍走现有登录流程；设备名由默认值提供。
       }
-      await clickSelector('[data-testid="sync-login-form"] button[type="submit"]');
-      await waitFor(`Boolean(document.querySelector('[data-testid="sync-signout"]'))`, '登录成功（出现退出登录）', 30000);
+      await clickSelector(`${SEL.syncLoginForm} button[type="submit"]`);
+      await waitFor(`Boolean(document.querySelector(${js(SEL.syncSignout)}))`, '登录成功（出现退出登录）', 30000);
       await waitFor(`(document.body.innerText || '').includes('已登录：登录只建立账号会话')`, '登录完成提示', 30000);
     }
     await sleep(300);
@@ -390,48 +418,48 @@ function createDeviceDriver(serial, port, cdp, name) {
 
   async function beginBindPreview() {
     await openSyncCenter();
-    await waitFor(`Boolean(document.querySelector('[data-testid="sync-bind-begin"]'))`, '开始绑定预览按钮', 30000);
-    await clickSelector('[data-testid="sync-bind-begin"]');
-    await waitFor(`Boolean(document.querySelector('[data-testid="sync-bind-preview-token"]'))`, '绑定预览令牌', 40000);
-    const token = (await getText('[data-testid="sync-bind-preview-token"]')).trim();
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncBindBegin)}))`, '开始绑定预览按钮', 30000);
+    await clickSelector(SEL.syncBindBegin);
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncBindPreviewToken)}))`, '绑定预览令牌', 40000);
+    const token = (await getText(SEL.syncBindPreviewToken)).trim();
     const text = await bodyText();
-    const warning = await evaluate(`document.querySelector('[data-testid="sync-rebind-warning"]')?.textContent ?? ''`);
+    const warning = await evaluate(`document.querySelector(${js(SEL.syncRebindWarning)})?.textContent ?? ''`);
     return { token, text, warning: String(warning ?? '') };
   }
 
   async function confirmBindSuccess() {
-    await clickSelector('[data-testid="sync-bind-confirm"]');
-    await waitFor(`Boolean(document.querySelector('[data-testid="sync-bind-result"]'))`, '绑定结果', 180000);
+    await clickSelector(SEL.syncBindConfirm);
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncBindResult)}))`, '绑定结果', 180000);
     await sleep(400);
     const text = await bodyText();
-    await waitFor(`(document.querySelector('[data-testid="sync-status-summary"]')?.textContent || '').includes('已绑定')`, '状态显示已绑定', 60000);
+    await waitFor(`(document.querySelector(${js(SEL.syncStatusSummary)})?.textContent || '').includes('已绑定')`, '状态显示已绑定', 60000);
     return text;
   }
 
   async function confirmBindExpectStale(previousToken) {
-    await clickSelector('[data-testid="sync-bind-confirm"]');
+    await clickSelector(SEL.syncBindConfirm);
     await waitFor(
       `(() => {
-        const err = document.querySelector('[data-testid="sync-error"]')?.textContent || '';
-        const token = (document.querySelector('[data-testid="sync-bind-preview-token"]')?.textContent || '').trim();
+        const err = document.querySelector(${js(SEL.syncError)})?.textContent || '';
+        const token = (document.querySelector(${js(SEL.syncBindPreviewToken)})?.textContent || '').trim();
         return err.includes('绑定预览已失效') && token.length > 0 && token !== ${JSON.stringify(previousToken)};
       })()`,
       '409 PREVIEW_STALE 自动重新预览',
       120000,
     );
-    const token = (await getText('[data-testid="sync-bind-preview-token"]')).trim();
-    const error = await getText('[data-testid="sync-error"]');
+    const token = (await getText(SEL.syncBindPreviewToken)).trim();
+    const error = await getText(SEL.syncError);
     return { token, error };
   }
 
   async function syncNowAndWait() {
     await openSyncCenter();
-    await waitFor(`(() => { const b = document.querySelector('[data-testid="sync-now"]'); return b && !b.disabled; })()`, '可点击立即同步', 30000);
-    await clickSelector('[data-testid="sync-now"]');
+    await waitFor(`(() => { const b = document.querySelector(${js(SEL.syncNow)}); return b && !b.disabled; })()`, '可点击立即同步', 30000);
+    await clickSelector(SEL.syncNow);
     await sleep(400);
     await waitFor(
       `(() => {
-        const b = document.querySelector('[data-testid="sync-now"]');
+        const b = document.querySelector(${js(SEL.syncNow)});
         if (!b) return false;
         const text = (b.textContent || '');
         return !b.disabled && text.includes('立即同步');
@@ -440,22 +468,22 @@ function createDeviceDriver(serial, port, cdp, name) {
       120000,
     );
     await sleep(500);
-    const summary = await getText('[data-testid="sync-status-summary"]');
-    const pass = await getText('[data-testid="sync-pass-result"]');
-    const error = await getText('[data-testid="sync-error"]');
+    const summary = await getText(SEL.syncStatusSummary);
+    const pass = await getText(SEL.syncPassResult);
+    const error = await getText(SEL.syncError);
     return { summary, pass, error, text: await bodyText() };
   }
 
   async function conflictCount() {
-    const text = await getText('[data-testid="sync-status-summary"]');
+    const text = await getText(SEL.syncStatusSummary);
     const match = /冲突[^0-9]*(\d+)/.exec(text);
     return match ? Number(match[1]) : null;
   }
 
   async function openConflicts() {
     await openSyncCenter();
-    await clickSelector('[data-testid="sync-open-conflicts"]');
-    await waitFor(`Boolean(document.querySelector('[data-testid="sync-conflicts-view"]'))`, '冲突列表页');
+    await clickSelector(SEL.syncOpenConflicts);
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncConflictsView)}))`, '冲突列表页');
     await sleep(500);
   }
 
@@ -463,7 +491,7 @@ function createDeviceDriver(serial, port, cdp, name) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const state = await evaluate(`(() => {
-        const items = [...document.querySelectorAll('.ta-sync-conflict')];
+        const items = [...document.querySelectorAll(${js(SEL.conflictItem)})];
         return { count: items.length, text: items.map((el) => el.textContent || '').join('\\n') };
       })()`);
       if (state && state.count > 0) return state;
@@ -474,7 +502,7 @@ function createDeviceDriver(serial, port, cdp, name) {
 
   async function resolveConflictKeeping(title) {
     const clicked = await evaluate(`(() => {
-      const candidates = [...document.querySelectorAll('.ta-sync-candidate')];
+      const candidates = [...document.querySelectorAll(${js(SEL.conflictCandidate)})];
       const target = candidates.find((el) => (el.textContent || '').includes(${JSON.stringify(title)}));
       if (!target) return false;
       const button = target.querySelector('button');
@@ -485,8 +513,8 @@ function createDeviceDriver(serial, port, cdp, name) {
     if (!clicked) throw new Error(`[${name}] 找不到候选「${title}」或按钮不可用`);
     await waitFor(
       `(() => {
-        const items = document.querySelectorAll('.ta-sync-conflict');
-        return items.length === 0 || Boolean(document.querySelector('[data-testid="sync-conflicts-notice"]'));
+        const items = document.querySelectorAll(${js(SEL.conflictItem)});
+        return items.length === 0 || Boolean(document.querySelector(${js(SEL.syncConflictsNotice)}));
       })()`,
       '冲突解决提交完成',
       40000,
@@ -498,34 +526,44 @@ function createDeviceDriver(serial, port, cdp, name) {
   async function ensureConflictsEmpty() {
     await openConflicts();
     await waitFor(
-      `Boolean(document.querySelector('[data-testid="sync-conflicts-empty"]')) || document.querySelectorAll('.ta-sync-conflict').length === 0`,
+      `Boolean(document.querySelector(${js(SEL.syncConflictsEmpty)})) || document.querySelectorAll(${js(SEL.conflictItem)}).length === 0`,
       '冲突列表为空',
       30000,
     );
   }
 
+  async function waitConflictsEmptyOnCurrentPage(timeoutMs = 45000) {
+    await waitFor(
+      `Boolean(document.querySelector(${js(SEL.syncConflictsEmpty)})) || document.querySelectorAll(${js(SEL.conflictItem)}).length === 0`,
+      '当前冲突页自动刷新为空',
+      timeoutMs,
+    );
+    await sleep(400);
+    return bodyText();
+  }
+
   async function unbindOnline() {
     await openSyncCenter();
-    await clickSelector('[data-testid="sync-unbind-start"]');
-    await waitFor(`Boolean(document.querySelector('[data-testid="sync-unbind-confirm"]'))`, '解绑确认框');
-    const points = await getText('[data-testid="sync-unbind-confirm"]');
-    await clickSelector('[data-testid="sync-unbind-confirm"] .ta-danger');
-    await waitFor(`Boolean(document.querySelector('[data-testid="sync-unbind-result"]'))`, '解绑结果', 30000);
-    await waitFor(`(document.querySelector('[data-testid="sync-status-summary"]')?.textContent || '').includes('未绑定')`, '状态变为未绑定', 30000);
-    return { points, text: await bodyText(), summary: await getText('[data-testid="sync-status-summary"]') };
+    await clickSelector(SEL.syncUnbindStart);
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncUnbindConfirm)}))`, '解绑确认框');
+    const points = await getText(SEL.syncUnbindConfirm);
+    await clickSelector(`${SEL.syncUnbindConfirm} .ta-danger`);
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncUnbindResult)}))`, '解绑结果', 30000);
+    await waitFor(`(document.querySelector(${js(SEL.syncStatusSummary)})?.textContent || '').includes('未绑定')`, '状态变为未绑定', 30000);
+    return { points, text: await bodyText(), summary: await getText(SEL.syncStatusSummary) };
   }
 
   async function generateBackupSnapshot() {
     await gotoSettings();
     await clickButtonText('生成备份快照');
-    await waitFor(`Boolean(document.querySelector('textarea[aria-label="备份内容预览"]')?.value)`, '备份快照生成');
-    return String(await evaluate(`document.querySelector('textarea[aria-label="备份内容预览"]')?.value ?? ''`));
+    await waitFor(`Boolean(document.querySelector(${js(SEL.backupPreview)})?.value)`, '备份快照生成');
+    return String(await evaluate(`document.querySelector(${js(SEL.backupPreview)})?.value ?? ''`));
   }
 
   async function restoreBackup(json) {
     await sleep(300);
     const filled = await evaluate(`(() => {
-      const el = document.querySelector('textarea[aria-label="恢复备份内容"]');
+      const el = document.querySelector(${js(SEL.restoreInput)});
       if (!el) return false;
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
       setter.call(el, ${JSON.stringify(json)});
@@ -539,6 +577,13 @@ function createDeviceDriver(serial, port, cdp, name) {
     await waitFor(`(document.body?.innerText ?? '').includes('恢复完成')`, '备份恢复完成', 40000);
     await sleep(800);
     return bodyText();
+  }
+
+  async function foregroundRefresh() {
+    adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
+    await sleep(1200);
+    adb(serial, ['shell', 'am', 'start', '-n', MAIN_ACTIVITY]);
+    await sleep(2500);
   }
 
   return {
@@ -573,11 +618,13 @@ function createDeviceDriver(serial, port, cdp, name) {
     conflictCount,
     openConflicts,
     waitConflictsPresent,
+    waitConflictsEmptyOnCurrentPage,
     resolveConflictKeeping,
     ensureConflictsEmpty,
     unbindOnline,
     generateBackupSnapshot,
     restoreBackup,
+    foregroundRefresh,
   };
 }
 
@@ -777,6 +824,32 @@ async function main() {
     record('设备 B 同步后收敛到断网修改', (await deviceB.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
     record('双端再次一致', JSON.stringify(await deviceA.openPlanListAndRead()) === JSON.stringify(await deviceB.openPlanListAndRead()));
 
+    const maintenanceTitle = `维护窗口修改 ${suffix}`;
+    setServerMaintenanceWindow(server, true, 'smoke');
+    await deviceA.editPlanTitle(offlineTitle, maintenanceTitle);
+    const blockedPass = await deviceA.syncNowAndWait();
+    const blockedText = `${blockedPass.pass}\n${blockedPass.error}`;
+    record(
+      '服务端维护窗口期间同步失败提示且保留本地修改',
+      /服务器|失败|退避|重试/.test(blockedText) && (await deviceA.openPlanListAndRead()).includes(maintenanceTitle),
+      blockedText.replace(/\s+/g, ' ').slice(0, 120),
+    );
+    record('维护窗口期间远端未被修改', (await serverName()) === offlineTitle, String(await serverName()));
+    setServerMaintenanceWindow(server, false);
+    const resumedPass = await deviceA.syncNowAndWait();
+    await waitServerName(maintenanceTitle);
+    record('维护窗口结束后手动同步成功推送', (await serverName()) === maintenanceTitle && resumedPass.error === '', maintenanceTitle);
+    await deviceA.editPlanTitle(maintenanceTitle, offlineTitle);
+    await deviceA.syncNowAndWait();
+    await waitServerName(offlineTitle);
+    await deviceB.syncNowAndWait();
+    await deviceB.waitPlanTitle(offlineTitle, 45000);
+    record(
+      '维护窗口演练后双端恢复到离线修改标题',
+      (await serverName()) === offlineTitle && (await deviceA.openPlanListAndRead()).includes(offlineTitle) && (await deviceB.openPlanListAndRead()).includes(offlineTitle),
+      offlineTitle,
+    );
+
     const conflictARegister = 'plan/title';
     console.log('[7/9] 并发冲突：A 断网期间 B 改名并同步 → A 在未知 B 修改时离线改名后同步形成并发冲突 → 双端可见 → 界面解决 → 双端收敛');
     server.setEnabled(false);
@@ -803,13 +876,11 @@ async function main() {
     await deviceB.openConflicts();
     const conflictsB = await deviceB.waitConflictsPresent(conflictATitle);
     record('设备 B 冲突列表同时保留双方候选', conflictsB.text.includes(conflictATitle) && conflictsB.text.includes(conflictBTitle), `冲突 ${conflictsB.count} 条`);
-    await deviceB.clickSelector('[data-testid="sync-conflicts-back"]');
+    await deviceB.clickSelector(SEL.syncConflictsBack);
     await sleep(300);
     await deviceA.openConflicts();
     const conflictsA = await deviceA.waitConflictsPresent(conflictATitle);
     record('设备 A 也可见同一冲突候选', conflictsA.text.includes(conflictATitle) && conflictsA.text.includes(conflictBTitle), `冲突 ${conflictsA.count} 条`);
-    await deviceA.clickSelector('[data-testid="sync-conflicts-back"]');
-    await sleep(300);
 
     await deviceB.openConflicts();
     await deviceB.waitConflictsPresent(conflictBTitle);
@@ -821,10 +892,12 @@ async function main() {
     record('设备 B 保留候选并解决后本地标题为所选值', (await deviceB.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);
     await waitServerName(conflictBTitle);
 
-    await deviceA.syncNowAndWait();
+    await deviceA.foregroundRefresh();
+    await deviceA.waitConflictsEmptyOnCurrentPage(45000);
+    record('设备 A 回前台自动同步并刷新已打开的冲突页', true, '无需手动刷新冲突页');
+    await deviceA.clickSelector(SEL.syncConflictsBack);
+    await sleep(300);
     await deviceA.waitPlanTitle(conflictBTitle, 45000);
-    await deviceA.openConflicts();
-    await deviceA.ensureConflictsEmpty();
     record('设备 A 拉取解决结果后冲突清空且标题收敛', (await deviceA.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);
     record('双端冲突解决后最终一致', JSON.stringify(await deviceA.openPlanListAndRead()) === JSON.stringify(await deviceB.openPlanListAndRead()), conflictBTitle);
     record('服务端最终计划标题为所选候选', (await serverName()) === conflictBTitle, String(await serverName()));
@@ -846,11 +919,11 @@ async function main() {
     await deviceB.restoreBackup(backupJson);
     await deviceB.openSyncCenter();
     await deviceB.waitFor(
-      `Boolean(document.querySelector('[data-testid="sync-status-summary"]'))`,
+      `Boolean(document.querySelector(${js(SEL.syncStatusSummary)}))`,
       '备份恢复后同步状态加载',
       30000,
     );
-    const restoredSummary = await deviceB.getText('[data-testid="sync-status-summary"]');
+    const restoredSummary = await deviceB.getText(SEL.syncStatusSummary);
     record('备份恢复后同步状态为未绑定', restoredSummary.includes('未绑定'), restoredSummary.replace(/\s+/g, ' ').slice(0, 120));
     await deviceB.waitPlanTitle(conflictBTitle, 30000);
     record('备份恢复后本地计划数据保留', (await deviceB.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);
