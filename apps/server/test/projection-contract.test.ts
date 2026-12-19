@@ -14,7 +14,7 @@ async function makeHarness(): Promise<Harness> {
   return harness;
 }
 
-describe('server projection contract (TODO 4.2)', () => {
+describe('server projection contract', () => {
   it('derives search_text from full plan fields on create and on every searchable patch', async () => {
     const harness = await makeHarness();
     const owner = await registerUser(harness, 'search@example.com', 'password-123', '搜索用户');

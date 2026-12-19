@@ -73,7 +73,7 @@ function createFakeResponse(): Response & { statusCode: number; body: unknown } 
   return res as unknown as Response & { statusCode: number; body: unknown };
 }
 
-describe('同步接口生产 HTTPS 与环境日志安全（TODO 8.3）', () => {
+describe('同步接口生产 HTTPS 与环境日志安全', () => {
   let harness: Harness;
 
   beforeAll(async () => {

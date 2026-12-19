@@ -70,7 +70,7 @@ function buildLocalRegisters(
   };
 }
 
-describe('已绑定计划彻底清除屏障（TODO 8.2）', () => {
+describe('已绑定计划彻底清除屏障', () => {
   let harness: Harness;
 
   beforeAll(async () => {

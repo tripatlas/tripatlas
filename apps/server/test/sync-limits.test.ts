@@ -7,7 +7,7 @@ function shaHeader(): string {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-describe('同步 API 请求体、配额与限流保护（TODO 7.1/8.3）', () => {
+describe('同步 API 请求体、配额与限流保护', () => {
   let harness: Harness;
   let deviceToken: string;
 

@@ -30,7 +30,7 @@ function buildLocalRegisters(ownerMemberId: string, title: string): Record<strin
   };
 }
 
-describe('投影维护与一致性校验（TODO 6.5）', () => {
+describe('投影维护与一致性校验', () => {
   let harness: Harness;
   let ownerToken: string;
   let planId: string;

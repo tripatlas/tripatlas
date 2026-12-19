@@ -32,7 +32,7 @@ function memoryBlobWriter(): LegacyBlobWriter & { blobs: Map<string, Uint8Array>
   };
 }
 
-describe('local legacy attachment hash backfill (TODO 4.5)', () => {
+describe('local legacy attachment hash backfill', () => {
   it('hashes legacy files in resumable batches without overwriting source files, reports missing/corrupt', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tripatlas-blobmig-'));
     tempDirs.push(dir);

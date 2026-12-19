@@ -175,7 +175,7 @@ async function getPlanRevision(harness: Harness, token: string, planId: string):
   return Number(response.body['revision']);
 }
 
-describe('绑定计划命令层（TODO 6.4-6.5）', () => {
+describe('绑定计划命令层', () => {
   let harness: Harness;
   let ownerToken: string;
   let ownerUserId: string;

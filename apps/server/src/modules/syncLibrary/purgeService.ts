@@ -1,7 +1,7 @@
 /**
  * 账号计划库整计划在线彻底清除（首版清除屏障）。
  *
- * 语义（docs/sync-design.md §10.1 / TODO 8.2）：
+ * 语义（docs/sync-design.md §10.1）：
  * - 仅已绑定计划的所有者账号可触发，且必须二次确认计划 ID；
  * - 单事务内提升库 epoch 与 purge 水位、从合并状态移除计划（保留 appliedOps/origins
  *   以便已应用操作的精确重放仍判定为 duplicate），删除该计划的操作日志、回执、冲突、

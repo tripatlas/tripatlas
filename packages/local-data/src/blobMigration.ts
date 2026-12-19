@@ -1,5 +1,5 @@
 /**
- * 本地旧附件哈希回填（TODO 4.5）。
+ * 本地旧附件哈希回填。
  *
  * - 只读旧文件内容（`AttachmentFileStore.get`），计算 SHA-256 后写回 `attachments.sha256`；
  * - 不原地覆盖旧文件；可选通过注入的 `blobWriter` 写入内容寻址 blob 副本；

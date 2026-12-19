@@ -1,5 +1,5 @@
 /**
- * 双驱动迁移等价（TODO 4.7）：SQLite 与 PostgreSQL 执行同一套迁移后，
+ * 双驱动迁移等价：SQLite 与 PostgreSQL 执行同一套迁移后，
  * 关键表列集合与主键约束应一致。PostgreSQL 用例由 TEST_DATABASE_URL 开启。
  */
 import { mkdtempSync, rmSync } from 'node:fs';

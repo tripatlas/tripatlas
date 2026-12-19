@@ -210,8 +210,7 @@ function replaceDirectoryFromBackup(backupRoot: string, dataDir: string, dirName
 }
 
 /**
- * 检测当前 schema 中已存在的设备凭证表（TODO 第 6 节的设备凭证迁移尚未落地，
- * 恢复流程对约定的候选表名保持前向兼容：只要表存在且带 `revoked_at` 列就全部撤销）。
+ * 检测当前 schema 中已存在的设备凭证表（兼容约定的候选表名：只要表存在且带 `revoked_at` 列就全部撤销）。
  */
 async function detectDeviceCredentialTable(db: Database): Promise<string | null> {
   const candidates = ['device_credentials', 'sync_device_credentials', 'user_device_credentials'];

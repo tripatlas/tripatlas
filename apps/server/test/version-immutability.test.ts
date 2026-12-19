@@ -1,5 +1,5 @@
 /**
- * 版本不可变与 version_id 改造（TODO 4.3）。
+ * 版本不可变与 version_id 改造。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -45,7 +45,7 @@ const MANUAL_PHASES = [
   },
 ];
 
-describe('版本不可变与 version_id（TODO 4.3）', () => {
+describe('版本不可变与 version_id', () => {
   let harness: Harness;
   let ownerToken: string;
 

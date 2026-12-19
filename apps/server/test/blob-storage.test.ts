@@ -1,5 +1,5 @@
 /**
- * 统一 blob 存储、上传暂存配额与旧票据对账（TODO 4.5）。
+ * 统一 blob 存储、上传暂存配额与旧票据对账。
  */
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';

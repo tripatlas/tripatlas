@@ -12,7 +12,7 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-describe('同步体检 CLI（TODO 8.4）', () => {
+describe('同步体检 CLI', () => {
   let harness: Harness;
   let userId: string;
   let planId: string;

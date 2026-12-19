@@ -45,7 +45,7 @@ function buildVersionPayload(title: string): Record<string, unknown> {
   };
 }
 
-describe('同步配额实体数量上限（TODO 8.3）', () => {
+describe('同步配额实体数量上限', () => {
   let harness: Harness;
   let ownerToken: string;
   let deviceToken: string;

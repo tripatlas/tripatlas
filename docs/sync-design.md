@@ -1,6 +1,6 @@
 # 账号计划库与跨设备同步设计基线
 
-本文是账号计划库与跨设备同步的设计基线与实现契约。当前实现状态：共享同步内核 `packages/sync`、服务端同步库/命令层/同步 API/两阶段绑定/历史回填/彻底删除、本地统一数据模型与同步数据层/绑定命令执行器（含本地业务写入自动著者桥）、Web 各域命令层写路径与冲突查看/解决、客户端同步协调器与 `SyncPort`、同步传输与凭证适配器/组合根装配、移动端同步界面与双端 HTTPS 设备冒烟均已落地；进度以 [TODO.md](../TODO.md) 与 [sync-client-coordinator.md](sync-client-coordinator.md) 为准。实现以本文术语、字段、不变量与错误码为准。
+本文是账号计划库与跨设备同步的设计基线与实现契约。当前实现状态：共享同步内核 `packages/sync`、服务端同步库/命令层/同步 API/两阶段绑定/历史回填/彻底删除、本地统一数据模型与同步数据层/绑定命令执行器（含本地业务写入自动著者桥）、Web 各域命令层写路径与冲突查看/解决、客户端同步协调器与 `SyncPort`、同步传输与凭证适配器/组合根装配、移动端同步界面与双端 HTTPS 设备冒烟均已落地；待办以 [TODO.md](../TODO.md) 为准。实现以本文术语、字段、不变量与错误码为准。
 
 ## 0. 术语与基本原则
 
@@ -374,7 +374,7 @@
 - 内核 `exportSnapshot(state)` 产出的 `MergeSnapshot` 是合并层快照切片：`{libraryId, protocolVersion, mergeRulesVersion, knowledge: {frontier, sparse}, maxLamport, plans: {<planId>: {registers: {<register>: Candidate[]}}}, purgedPlanIds}`。它不携带 `library_seq` 与 `epoch`；彻底删除状态以 `purgedPlanIds` 表示，已清除计划不出现在 `plans` 中。
 - 传输与检查点包装层在内核切片之上附加 `library_seq`、`epoch`、purge 水位、设备与副本元数据等；游标推进与 epoch 判定以包装层快照为准。包装层必须保留内核切片的 `knowledge`、`maxLamport` 与 `purgedPlanIds`，不得改写候选与知识。
 - 快照知识使用与操作上下文相同的点状模型 `{frontier, sparse}`；“待发操作已包含在快照中”只测试该操作来源点是否已知，不比较值。
-- 已知限制：内核快照不包含逐操作的 `appliedOps` 与 `origins`，以下两点不能假定裸内核快照单独支持，须由协调器或检查点层处理（客户端实现见 [sync-client-coordinator.md](sync-client-coordinator.md)）：
+- 已知限制：内核快照不包含逐操作的 `appliedOps` 与 `origins`，以下两点不能假定裸内核快照单独支持，须由本地同步协调器或检查点层处理：
   - “已应用但响应丢失”的去重：内核幂等只依据当前状态已应用的 `appliedOps`；来源点已存在于快照知识、但状态中无 `appliedOps` 时，`applyOp` 按 `invalid` / `ORIGIN_EQUIVOCATION` 拒绝而不是返回 `duplicate`。协调器须在推送前用快照 `knowledge` 判断来源点已知并直接视为已包含，或由检查点水合逐操作历史。
   - 解决操作引用只存在于快照中的候选：内核解决校验依赖 `appliedOps` 取得候选的来源点与写入哈希，缺少元信息时按 `UNKNOWN_RESOLVED_CANDIDATE` 拒绝。须由检查点层水合候选的写入元信息，或在协调器/检查点规范中约定基于候选集合的校验与去重规则。
 - 引导完成后游标推进到包装层快照的 `library_seq`。
@@ -441,7 +441,7 @@
 
 - 回填在实例级维护窗口内执行：`sync-maintenance-cli` 的 `begin`/`status`/`end` 维护 `sync_maintenance_window` 单行状态；窗口激活时 `maintenanceWindowGuard` 对所有非读取请求返回 `503 MAINTENANCE_WINDOW`，`backfill-cli` 在窗口未激活时拒绝回填。维护窗口只回填符合资格的自有单人计划；每计划原子生成确定性基线操作并记录完成标记，校验投影与旧表等价。
 - 旧票据转为 blob 并校验哈希，输出缺失与损坏报告。
-- 回填幂等可续跑；存在未完成回填记录（`backfill_status !== 'complete'`）的计划，绑定预览与确认返回 `409 CONFLICT`（`BACKFILL_INCOMPLETE`），完成前不放行绑定。操作顺序与演练记录见 [sync-backfill-runbook.md](sync-backfill-runbook.md)。
+- 回填幂等可续跑；存在未完成回填记录（`backfill_status !== 'complete'`）的计划，绑定预览与确认返回 `409 CONFLICT`（`BACKFILL_INCOMPLETE`），完成前不放行绑定。维护窗口与回填命令见 [sync-operations.md](sync-operations.md)。
 - 回滚只允许在新版本尚未接受任何同步或命令写入之前进行。一旦接受写入，禁止旧镜像原地启动：只能前滚，或停写恢复切换前备份、提升 `epoch` 并让客户端重新 fork 预览，且明确告知切换后写入丢失。
 
 ### 8.7 计划类型 × 路由 × 能力矩阵
@@ -470,7 +470,7 @@
 - 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`（备份导出白名单）、`SYNC_TABLES`（同步元数据：绑定、副本身份、绑定代次、发件箱、已应用操作、ack 回执、游标、冲突、快照元数据、blob 缓存状态）、`RESET_TABLES`（清空/恢复时清理范围）；同步元数据不写入 `meta`。
 - `clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清理同步表与同步凭证。
 - 备份导出剥离账号 ID：`plan_members.user_id` 导出为空、`plans.owner_user_id` 导出为本地占位或由 owner 成员重推、`created_by` 统一为计划内成员 ID；恢复与清空清理同步表与凭证；历史 `formatVersion: 1` 备份长期可导入并在导入时再次防御性剥离。
-- 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，只追加迁移版本、不修改已发布迁移，并同步更新三套表清单与测试。统一数据模型迁移（v2）已解除 `(plan_id, version_no)` 唯一约束、移除 `is_active` 改由 `plans.active_version_id` 单一指针表示、拆分成员账号链接、统一附件模型并补充 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（详见 `docs/unified-data-model-migration.md`）；同步表由后续追加迁移（v3–v6）创建。
+- 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，只追加迁移版本、不修改已发布迁移，并同步更新三套表清单与测试。统一数据模型已解除 `(plan_id, version_no)` 唯一约束、移除 `is_active` 改由 `plans.active_version_id` 单一指针表示、拆分成员账号链接、统一附件模型并补充 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（长期约束见 §9.6）；同步表由后续追加迁移（v3–v6）创建。
 
 ### 9.2 Android 与凭证存储
 
@@ -498,6 +498,17 @@
 - 移动端产物不引入 `@tripatlas/ui/online`、MUI、Emotion 与 react-router，也不直接导入 `packages/sync`；UI 只消费 core 返回的可执行操作与错误码文案。新增轻量登录、绑定预览、同步状态、设备管理、冲突列表与解决页面，沿用现有视图切换。
 - 传输以独立原生 HTTPS 同步通道为主：GET/POST、blob 流式上传下载、响应大小上限、取消与超时、TLS-only（调试 localhost 显式开关）、禁止跨源重定向与鉴权头转发、证书错误明确提示。WebView `fetch` 仅作开发回退，且只在明确网络或 CORS 错误时回退。CORS 来源 `https://localhost` 的部署说明写入运维文档。
 - 同步触发时机：回前台、网络恢复、手动触发、绑定与解绑后；不做常驻后台同步。
+
+### 9.6 长期数据模型、版本不可变与本地数据保护
+
+- 版本不可变：`plans.active_version_id` 是生效版本的唯一指针，`itinerary_versions` 不再有 `is_active` 与 `(plan_id, version_no)` 唯一约束；`version_no` / `display_order` 只用于展示与兼容。阶段更新（`setPhases`）、恢复、补丁等一律创建带 `derived_from_version_id` 的新派生版本并切换指针，旧版本内容不再原地修改；删除版本写 `deleted_at` 墓碑，墓碑行使 `version_no` 分配不复用。
+- 版本标识：草稿、AI 编辑、MCP 与冻结分享以 `version_id` 作为版本身份；草稿与 AI 优先接受 `base_version_id`，旧字段 `base_version_no` 仅做兼容映射（基准不存在或已删除返回 409）；采纳记录 `derived_from_version_id` 与 `adopted_version_id`。冻结分享保存 `frozen_version_id`，按 ID 读取包含墓碑版本的内容，阶段更新不改变冻结分享内容。
+- 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用；命令层先撤销分享、转为独立快照或清理草稿并写审计，不直接删除仍被引用的版本行。
+- 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
+- `importLevel`：同步寄存器与命令层要求显式提供 `L0`–`L3` 之一；历史数据库空值或纯空白在迁移 / v1 备份导入时映射为 `L0`，其它非空非法值拒绝迁移或导入并回滚，不静默归一。
+- 本地迁移与备份：`LOCAL_MIGRATIONS` 只追加版本、不修改已发布迁移；`formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，`v1` 与 `v2` 长期可导入且其它版本拒绝。导入校验每个附件的大小、大小上限（5 MiB）与 SHA-256；v1 将成员扁平列拆为 `plan_members` + `plan_member_accounts` 并剥离账号链接、把 `is_active` 映射到 `plans.active_version_id`、补全版本与附件列；矛盾标记、重复/未知文件与哈希不一致拒绝。恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
+- Android 本地数据保护：`allowBackup="false"`，`dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；升级迁移前用 `VACUUM INTO` 生成副本并移入 `no_backup` 目录（按前缀保留最近 3 份），迁移失败停止启动并保留原库与副本。`TriAtlasSecure` 的同步凭证使用 `sync:<instanceId>:<accountId>:<key>` 命名空间，`clearSyncCredentials` 只删除指定或全部 `sync:` 前缀键，不触碰 `ai.*` 等 AI Key；原生安全存储删除同步 `commit()` 落盘。
+- 本地驱动与启动恢复：Android 优先社区 SQLite 驱动、失败回退原生插件，Node 驱动用于测试与工具，驱动与迁移契约测试使用同一套断言；启动时重置遗留维护标记并清理孤立临时文件与无引用附件/blob 缓存，不阻塞业务读取。
 
 ## 10. 删除、彻底删除与错误处理
 
@@ -586,7 +597,7 @@
 
 ## 13. 后续范围
 
-以下能力不在首版内，留待后续单独设计并接入同一账号计划库（与 `TODO.md` 的后续范围一致）：
+以下能力不在当前同步实现范围内，留待后续单独设计并接入同一账号计划库（统一待办见 [TODO.md](../TODO.md)）：
 
 - 多账号共享计划的离线副本与同步：邀请、账号成员绑定、角色变更、所有权转移、权限收回事件与本地清理。
 - 公开分享链接、冻结版本与同步计划删除、回收站、彻底删除的完整关系；同步计划转为协作或共享。

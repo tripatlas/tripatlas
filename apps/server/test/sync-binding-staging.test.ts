@@ -74,7 +74,7 @@ function buildLocalRegisters(
   };
 }
 
-describe('首次绑定 blob 暂存与发布（TODO 6.1 / 7.1）', () => {
+describe('首次绑定 blob 暂存与发布', () => {
   let harness: Harness;
 
   beforeAll(async () => {

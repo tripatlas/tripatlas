@@ -2,19 +2,27 @@
 
 TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自托管 Web 端与服务端。Android App 不登录、不连接任何 TripAtlas 服务即可完整使用，计划、行程、账单、结算和备份都保存在本机 SQLite；用户显式连接自托管服务端并确认绑定后，本地空间可作为账号计划库的完整离线副本，在 Web、绑定设备与新手机之间双向同步。Web 端连接自托管服务端，提供账号、多人协作、公开分享与平台管理能力。
 
-账号计划库同步的领域模型、合并规则、绑定/退出/解绑语义与恢复 runbook 见 [docs/sync-design.md](docs/sync-design.md)；旧 `/api/sync` 与 `sync_mutations` 的退役方案见 [docs/legacy-sync-retirement.md](docs/legacy-sync-retirement.md)。同步各端接入进度以 [TODO.md](TODO.md) 为准；在同步接入完成前，当前构建保持未绑定的纯本地空间行为。
+## 相关文档
+
+| 文档 | 面向读者 | 内容 |
+| --- | --- | --- |
+| [docs/sync-design.md](docs/sync-design.md) | 维护者、评审与测试人员 | 账号计划库与跨设备同步的设计契约、数据模型、错误处理与恢复约束 |
+| [docs/sync-deployment.md](docs/sync-deployment.md) | 自托管部署者与安全人员 | 反向代理、TLS、CORS 与 PostgreSQL SSL 部署要求 |
+| [docs/sync-operations.md](docs/sync-operations.md) | 运维值班与审计人员 | 日志与审计保留、定期演练、维护窗口、回填与回滚 |
+| [AGENTS.md](AGENTS.md) | 开发者与自动化代理 | 仓库架构边界、实现约束与验证要求 |
+| [TODO.md](TODO.md) | 所有协作者 | 尚未完成的事项 |
 
 ## 产品范围
 
 | 端 | 当前能力 |
 | --- | --- |
-| Android App（本地空间） | 计划与成员、行程版本管理、导入解析、账单与结算、模板与草稿、导出独立 HTML 快照、本地附件、整库备份与恢复、AI 草稿生成。首次启动自动创建本地空间，不需要账号或服务端地址；联网可用在线地图与外部模型，断网时核心功能正常、外部能力降级。账号计划库同步（绑定后的离线副本、跨设备同步）按 TODO 接入。 |
+| Android App（本地空间） | 计划与成员、行程版本管理、导入解析、账单与结算、模板与草稿、导出独立 HTML 快照、本地附件、整库备份与恢复、AI 草稿生成。首次启动自动创建本地空间，不需要账号或服务端地址；联网可用在线地图与外部模型，断网时核心功能正常、外部能力降级。账号计划库同步：未绑定时为纯本地离线空间；登录并显式确认绑定后成为账号计划库的完整离线副本，可与 Web、绑定设备及新手机双向同步。 |
 | Web 端（在线模式） | 自托管服务上的账号注册登录、计划与协作邀请、行程版本、账单与收据、结算、模板与草稿、公开分享链接、平台 AI 配置与配额、MCP、超管后台。API 基地址可指向同源、跨源服务或反向代理。 |
 | 服务端 | 提供在线 API、权限控制与 Web 静态资源托管；数据库支持 PostgreSQL 与 SQLite，带单实例锁、实例 `instance_id`/`epoch` 控制、一致性备份与受控恢复 CLI。 |
 
-账号计划库同步的目标能力模型：默认本地空间完整离线可用，不登录、不连接服务端时不上传也不下载任何数据；登录只换取设备凭证、不改变本地空间，只有显式确认「合并此空间并开启同步」才绑定并成为账号计划库的完整离线副本。「绑定」是空间级（一个本地空间只绑定一个账号计划库），「入同步库 / 已同步计划」是计划级。同步首版只支持「仅本人可同步计划」（未删除、当前账号为所有者且绑定唯一 active owner、无其他账号关联成员、无未完成邀请、无存活公开分享链接；允许匿名成员）；含协作者或公开分享的计划保持在线协作，已绑定计划拒绝邀请、账号成员变更、所有权转移、公开分享创建与旧同步推送等直接写入。退出登录只暂停同步并清理本机同步凭证，保留本地副本、绑定、冲突与待发操作；切换账号不推送旧空间；解除绑定保留本地数据为独立空间；移除本机副本与清除远端计划库分开确认。服务端与备份可见明文，首版不做端到端加密。完整规则与用户确认要点见 `docs/sync-design.md` 与 `packages/core/src/sync/`。
+账号计划库同步能力模型：默认本地空间完整离线可用，不登录、不连接服务端时不上传也不下载任何数据；登录只换取设备凭证、不改变本地空间，只有显式确认「合并此空间并开启同步」才绑定并成为账号计划库的完整离线副本。「绑定」是空间级（一个本地空间只绑定一个账号计划库），「入同步库 / 已同步计划」是计划级。当前同步只支持「仅本人可同步计划」（未删除、当前账号为所有者且绑定唯一 active owner、无其他账号关联成员、无未完成邀请、无存活公开分享链接；允许匿名成员）；含协作者或公开分享的计划保持在线协作，已绑定计划拒绝邀请、账号成员变更、所有权转移、公开分享创建与旧同步推送等直接写入。退出登录只暂停同步并清理本机同步凭证，保留本地副本、绑定、冲突与待发操作；切换账号不推送旧空间；解除绑定保留本地数据为独立空间；移除本机副本与清除远端计划库分开确认。服务端与备份可见明文，当前不做端到端加密。完整规则与用户确认要点见 `docs/sync-design.md` 与 `packages/core/src/sync/`。
 
-Android 未绑定本地空间不显示账号计划库相关入口；多人协作、公开分享链接与平台管理等在线能力仍只在连接自托管服务端时可用。Android 与 Web 共用纯 TypeScript 领域核心（`@tripatlas/core`）、core renderer、纯视图模型、错误码文案与设计 token，以及同步内核（`@tripatlas/sync`，仅本地数据层/服务端使用，UI 不直接依赖）；两端 UI 壳保持独立，不抽取共享 MUI/React 组件。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
+Android 未绑定本地空间在计划页不显示同步状态与冲突入口，不自动上传、下载或合并；设置中的「账号同步」入口仅用于连接、登录与显式绑定。多人协作、公开分享链接与平台管理等在线能力仍只在连接自托管服务端时可用。Android 与 Web 共用纯 TypeScript 领域核心（`@tripatlas/core`）、core renderer、纯视图模型、错误码文案与设计 token，以及同步内核（`@tripatlas/sync`，仅本地数据层/服务端使用，UI 不直接依赖）；两端 UI 壳保持独立，不抽取共享 MUI/React 组件。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
 
 ## 运行配置
 
@@ -130,9 +138,9 @@ Android 构建环境要求：
 - Release 流程可用临时测试 keystore 完整验证签名构建与 `apksigner` 校验（见下方发布流程的演练模式）；正式发布使用仓库 Secrets 中的真实 keystore，签名产物、keystore 与 `keystore.properties` 均不入库。
 - 本地调试可使用模拟器或真机安装 debug APK；不要求手机连接任何 TripAtlas 远程服务。最低支持 Android 8.0（API 26），通过 Android Lint `NewApi` 与代码兼容约束保持最低版本兼容，不专门准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免 debug 日志输出安全存储写入的模型 API Key 等敏感参数与返回值。
-- 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。默认只跑基础 10 项检查；同时提供 `--write` 与 `--lifecycle` 时共验证 21 项：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
-- 模拟器上可追加故障注入检查：`--faults` 仅允许在模拟器执行，追加 14 项检查（合计 35 项），验证恢复事务中途失败后数据保持原样、升级失败时显示明确提示并停止加载业务数据且原库保留、恢复原数据库后正常启动；再加 `--low-storage` 追加 8 项检查（与基础、`--write`、`--lifecycle`、`--faults` 全开时共 43 项）并临时填满 `/data`，先在内存中生成一份含大量计划行的有效备份，再用恢复事务强制写入以稳定触发磁盘满错误，验证失败提示、回滚后既有计划完好，并在清理空间后确认可以重新创建计划。脚本通过 `adb push` 临时文件中转写入二进制数据库并在写入后回读校验，快照同时合并 `-wal` 内容，结束时会尽量清理填充文件与原数据库；故障注入会修改应用数据，请只在可清数据的测试模拟器上使用。
-- 双端同步 HTTPS 设备冒烟：`npm run sync:https:smoke --workspace=@tripatlas/mobile -- --install --clear`（或直接 `node apps/mobile/scripts/sync-https-smoke.mjs`）。需要两个 Android 模拟器（默认 `emulator-5554` / `emulator-5556`，CDP 端口 `9222` / `9223`）与 `adb`；脚本用 `scripts/fixtures/sync-smoke-tls` 的仅测试证书启动 production 模式本地服务端、每设备独立 TLS 代理与临时 SQLite 数据目录，在界面中验证登录不改变远端、首次绑定预览/确认与确认要点、第二端换机拉取与 409 过期后自动重新预览、断网修改恢复收敛、双端并发冲突可见并在界面选择候选解决、解绑后本地可用且远端保留、备份恢复后为未绑定空间共 34 项检查。测试 CA 仅通过 debug-only Network Security Config 注入 debug APK；Android 17（API 37）访问 `10.0.2.2` 所需的 `ACCESS_LOCAL_NETWORK` 仅声明于 debug manifest 并由冒烟脚本授予；正式包不包含测试证书、信任配置、调试权限、测试地址或该脚本。
+- 连接模拟器或真机后可执行设备冒烟：`npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --write --lifecycle`（需 `adb` 在 PATH 中并已安装 debug APK；加 `--install` 会先重装默认 APK）。默认只跑基础 11 项检查；同时提供 `--write` 与 `--lifecycle` 时共验证 23 项（含设置页备份/恢复文本域、备份预览文本域与同步入口选择器校验）：首页本地模式、Capacitor 日志关闭、原生插件注册、原生剪贴板写入、主要 Tab、备份快照生成、WebView 剪贴板受限时复制备份 JSON、前后台切换，以及强制停止后重建 WebView 的数据与配置恢复。
+- 模拟器上可追加故障注入检查：`--faults` 仅允许在模拟器执行，追加 14 项检查（与 `--write`、`--lifecycle` 同开时合计 37 项），验证恢复事务中途失败后数据保持原样、升级失败时显示明确提示并停止加载业务数据且原库保留、恢复原数据库后正常启动；再加 `--low-storage` 追加 8 项检查（与基础、`--write`、`--lifecycle`、`--faults` 全开时共 45 项）并临时填满 `/data`，先在内存中生成一份含大量计划行的有效备份，再用恢复事务强制写入以稳定触发磁盘满错误，验证失败提示、回滚后既有计划完好，并在清理空间后确认可以重新创建计划。脚本通过 `adb push` 临时文件中转写入二进制数据库并在写入后回读校验，快照同时合并 `-wal` 内容，结束时会尽量清理填充文件与原数据库；故障注入会修改应用数据，请只在可清数据的测试模拟器上使用。
+- 双端同步 HTTPS 设备冒烟：`npm run sync:https:smoke --workspace=@tripatlas/mobile -- --install --clear`（或直接 `node apps/mobile/scripts/sync-https-smoke.mjs`）。需要两个 Android 模拟器（默认 `emulator-5554` / `emulator-5556`，CDP 端口 `9222` / `9223`）与 `adb`；脚本用 `scripts/fixtures/sync-smoke-tls` 的仅测试证书启动 production 模式本地服务端、每设备独立 TLS 代理与临时 SQLite 数据目录，在界面中验证登录不改变远端、首次绑定预览/确认与确认要点、第二端换机拉取与 409 过期后自动重新预览、断网修改恢复收敛、双端并发冲突可见并在界面选择候选解决、冲突页在回前台自动同步后刷新、服务端维护窗口期间同步失败且恢复后成功推送、解绑后本地可用且远端保留、备份恢复后为未绑定空间共 49 项检查。测试 CA 仅通过 debug-only Network Security Config 注入 debug APK；Android 17（API 37）访问 `10.0.2.2` 所需的 `ACCESS_LOCAL_NETWORK` 仅声明于 debug manifest 并由冒烟脚本授予；正式包不包含测试证书、信任配置、调试权限、测试地址或该脚本。
 - `apps/mobile/scripts/run-gradle.mjs` 在 Windows 调用 `gradlew.bat`、在类 Unix 环境通过 `bash gradlew` 执行 Gradle 任务，`android:assemble` 与 `android:release` 可直接在 CI 的 Linux runner 上运行。
 
 ## 验证
@@ -173,7 +181,7 @@ Android 构建环境要求：
 
 - 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 执行：完整 `npm run verify`（含 PostgreSQL 集成测试）→ 校验 tag 与版本 → 使用正式 keystore 构建 Android Release APK/AAB、`check-release-secrets` 扫描、`apksigner`/`jarsigner` 签名校验并生成 `SHA256SUMS` → 使用 Dockerfile 构建并推送 GHCR 镜像 `ghcr.io/<owner>/<repo>:<version>` 与 `<major>.<minor>`（不维护 `latest`；预发布版本自动标记 prerelease）→ 把 APK、AAB、校验和与 `IMAGE.txt`（镜像标签与 digest）附到 GitHub Release。公开仓库还会为 APK/AAB 生成构建来源证明。
 - 演练发布流程：在 Actions 中手动触发 `Release` workflow 并保持 `dry_run: true`，使用临时测试 keystore 完整构建并校验签名，但不创建 Release、不推送镜像，产物作为 `tripatlas-release-dry-run-<version>` workflow artifact 保留；正式发布可通过推 tag 或手动触发并取消 `dry_run`（要求远端 tag 已指向当前提交）。
-- 发布前验收：在 API 37 模拟器上使用最新构建执行 `npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --install --write --lifecycle --faults --low-storage`（42 项）。设备冒烟依赖本地模拟器与 `run-as`，不进入自动 CI；Release 签名包本身由签名校验与密钥扫描把关。
+- 发布前验收：在 API 37 模拟器上使用最新构建执行 `npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --install --write --lifecycle --faults --low-storage`（45 项）。设备冒烟依赖本地模拟器与 `run-as`，不进入自动 CI；Release 签名包本身由签名校验与密钥扫描把关。
 - 建议在仓库设置中为 `release` environment 配置必需审核人，并为 `v*` tag 配置保护规则；GHCR 镜像可见性跟随仓库/包设置。
 
 发布所需 Repository Secrets：

@@ -1,6 +1,6 @@
 # 同步运维、日志、审计与演练
 
-本文汇总同步首版的服务端日志/审计边界、保留期与演练步骤；部署拓扑见 [sync-deployment.md](sync-deployment.md)，协议与备份恢复流程见 [sync-design.md](sync-design.md)。
+本文汇总同步功能的服务端日志/审计边界、保留期与演练步骤；部署拓扑见 [sync-deployment.md](sync-deployment.md)，协议与备份恢复流程见 [sync-design.md](sync-design.md)。
 
 ## 1. 日志与可观测性
 
@@ -42,3 +42,11 @@
 - PostgreSQL：设置 `TEST_DATABASE_URL=postgres://user:pass@host:5432/db` 后运行 `npm test --workspace=@tripatlas/server`，其中 `db-integration.test.ts`、`dual-driver-equivalence.test.ts` 与事务/实例锁测试会验证 PostgreSQL 方言、并发事务串行化与迁移等价。
 - 大规模数据（大计划、多版本、大量账单、多设备并发）建议在预发布环境按与生产同量级的数据导入后执行上述测试与 `health-cli`/`projection-cli --verify`，关注推送/拉取耗时、检查点生成长度、库行锁等待与数据库增长；不要用生产真实内容做压测。
 - 发现性能退化时先检查是否触发全量投影重建、未压缩日志过多或冲突候选膨胀，再决定调大检查点频率或优化查询，不通过关闭快照上限或审计绕过。
+
+## 5. 维护窗口、历史回填与回滚
+
+- 进入维护窗口（实例级停写，状态保存在 `sync_maintenance_window`）：先构建服务端产物，再执行 `npm run sync-maintenance --workspace=@tripatlas/server -- begin --reason backfill --owner <操作者>`，用 `status` 确认 `active=1`。窗口期间全部非 `GET`/`HEAD`/`OPTIONS` 请求返回 `503 MAINTENANCE_WINDOW`，读取与健康检查仍可访问；CLI 与服务端必须使用同一 `DATABASE_URL`。
+- 历史回填只能在维护窗口内执行：`npm run backfill --workspace=@tripatlas/server -- --account <userId> [--plan <planId>]`。每个计划在单事务内生成确定性基线操作、迁移旧票据到 blob、校验哈希与投影并写入 `backfill_status='complete'`，可幂等续跑；检查报告中的失败计划与缺失/损坏文件。存在未完成回填记录时，绑定预览与确认返回 `409 BACKFILL_INCOMPLETE`。
+- 回填完成后执行 `npm run sync-maintenance --workspace=@tripatlas/server -- end` 并用 `status` 确认 `active=false`。期间若无法继续切换，按下方回滚边界处理。
+- 回滚窗口仅限新版本尚未接受任何同步或命令写入之前：`library_seq` 仍为切换前基线，且无新增 `sync_ops`、已确认绑定、命令回执或对应审计。满足时可停服并恢复切换前数据库备份与 blob 清单（保持或提升 `epoch`）后启动旧版本。
+- 一旦接受过任何同步或命令写入，禁止旧镜像原地启动：只能前滚，或停写后通过 `node apps/server/dist/instance/recover-cli.js --backup <备份目录> --apply` 执行受控恢复（`epoch+1`、撤销全部会话/设备凭证/MCP 令牌、轮换分享令牌盐、写 `system.recovery_completed` 审计）。必须明确告知用户切换后的同步写入、命令层写入与冲突解决会丢失；客户端本地副本不会自动清空，再次同步时按 `LIBRARY_EPOCH_CHANGED` 走 fork 预览或快照引导重新收敛。恢复后运行体检与投影一致性校验。

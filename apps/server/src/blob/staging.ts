@@ -1,5 +1,5 @@
 /**
- * 上传暂存与配额预留（TODO 4.5）。
+ * 上传暂存与配额预留。
  *
  * 每次上传在 `DATA_DIR/blob-staging/` 创建一条暂存会话（JSON 元数据 + `.data` 暂存内容）：
  * - 绑定账号计划库 `libraryId`、`planId`、上传者 `uploaderUserId`；
