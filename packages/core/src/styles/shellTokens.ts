@@ -1,24 +1,27 @@
 /**
- * 本地 UI 壳共享设计令牌（不依赖 React / MUI / DOM）。
+ * 本地 UI 壳语义令牌（不依赖 React / MUI / DOM）。
  *
- * 与渲染器令牌表 `BASE_TOKENS` 同属 `@tripatlas/core/styles` 这一唯一来源；
- * 本地壳在根节点注入这些 CSS 变量，Web 主题与导出渲染器使用同一套基础配色。
+ * `BASE_TOKENS` 是唯一值来源：凡是与渲染器/在线主题语义重合的颜色、圆角与阴影，
+ * 都从 `BASE_TOKENS` 派生，不再二次硬编码。仅把壳层独有的状态色
+ * （危险、成功、强调亮色等）与以 `--ta-` 为前缀的语义别名保留在这里。
  * 令牌名以 `--ta-` 为前缀，避免与渲染器骨架的 `:root` 令牌混用或覆盖。
  */
+import { BASE_TOKENS } from './tokens.js';
 
 export const SHELL_TOKENS = {
-  '--ta-ink': '#0f172a',
-  '--ta-ink-soft': '#334155',
-  '--ta-ink-muted': '#475569',
-  '--ta-sub': '#64748b',
-  '--ta-bg': '#f1f5f9',
-  '--ta-surface': '#ffffff',
-  '--ta-surface-2': '#f8fafc',
-  '--ta-border': '#cbd5e1',
-  '--ta-border-soft': '#e2e8f0',
-  '--ta-accent': '#0f766e',
-  '--ta-accent-soft': '#ccfbf1',
-  '--ta-accent-ink': '#115e59',
+  '--ta-ink': BASE_TOKENS['--ink'],
+  '--ta-ink-soft': BASE_TOKENS['--body-ink'],
+  '--ta-ink-muted': BASE_TOKENS['--sub'],
+  '--ta-sub': BASE_TOKENS['--sub'],
+  '--ta-bg': BASE_TOKENS['--bg'],
+  '--ta-surface': BASE_TOKENS['--card'],
+  '--ta-surface-2': BASE_TOKENS['--surface-2'],
+  '--ta-border': BASE_TOKENS['--line-strong'],
+  '--ta-border-soft': BASE_TOKENS['--line'],
+  '--ta-accent': BASE_TOKENS['--accent'],
+  '--ta-accent-soft': BASE_TOKENS['--soft'],
+  '--ta-accent-ink': BASE_TOKENS['--road'],
+  /* 壳层独有的状态与强调色 */
   '--ta-accent-bright': '#14b8a6',
   '--ta-danger': '#b91c1c',
   '--ta-danger-bg': '#fef2f2',
@@ -27,14 +30,14 @@ export const SHELL_TOKENS = {
   '--ta-success-ink': '#047857',
   '--ta-success-bg': '#ecfdf5',
   '--ta-success-line': '#a7f3d0',
-  '--ta-warning': '#b45309',
-  '--ta-warning-ink': '#92400e',
-  '--ta-warning-bg': '#fffbeb',
+  '--ta-warning': BASE_TOKENS['--city'],
+  '--ta-warning-ink': BASE_TOKENS['--warn-ink'],
+  '--ta-warning-bg': BASE_TOKENS['--warn'],
   '--ta-warning-line': '#fde68a',
-  '--ta-radius-sm': '8px',
-  '--ta-radius': '10px',
-  '--ta-radius-lg': '12px',
-  '--ta-shadow-card': '0 1px 2px rgba(15, 23, 42, 0.04)',
+  '--ta-radius-sm': BASE_TOKENS['--radius-sm'],
+  '--ta-radius': BASE_TOKENS['--radius'],
+  '--ta-radius-lg': BASE_TOKENS['--radius-lg'],
+  '--ta-shadow-card': BASE_TOKENS['--shadow-sm'],
 } as const;
 
 export type ShellTokenName = keyof typeof SHELL_TOKENS;

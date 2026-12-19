@@ -72,8 +72,8 @@ export const appTheme: Theme = createTheme({
         },
         sizeSmall: { minHeight: 32, paddingInline: 11, fontSize: 13 },
         containedPrimary: {
-          boxShadow: 'none',
-          '&:hover': { boxShadow: '0 4px 12px rgba(15,118,110,.24)' },
+          boxShadow: token('--shadow-sm'),
+          '&:hover': { boxShadow: token('--shadow-md') },
         },
         outlined: { borderColor: token('--line-strong') },
       },
@@ -140,7 +140,7 @@ export const appTheme: Theme = createTheme({
     },
     MuiTooltip: {
       styleOverrides: {
-        tooltip: { fontSize: 12, borderRadius: 8, padding: '6px 9px' },
+        tooltip: { fontSize: 12, borderRadius: tokenRadius('--radius-sm'), padding: '6px 9px' },
       },
     },
     MuiSnackbar: {
@@ -179,7 +179,7 @@ export const appTheme: Theme = createTheme({
     MuiPickersDay: {
       styleOverrides: {
         root: {
-          borderRadius: 10,
+          borderRadius: tokenRadius('--radius'),
           fontSize: 13,
           fontWeight: 500,
           color: token('--body-ink'),

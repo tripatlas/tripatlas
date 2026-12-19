@@ -22,7 +22,7 @@
   - [ ] `AppRouter` 改为路由级懒加载与代码拆分，在线专属页面不进入 Android 首屏 chunk。
   - [ ] 抽离浏览器/宿主假设：分享链接基址、路由历史与返回键、剪贴板、下载、确认对话框、地图适配器全部经端口或共享组件；Android 返回键适配到共享路由实例；替换本地 `window.confirm` 与两套剪贴板/下载实现。
   - [ ] 共享 UI 样式与主题自持：将 `apps/web/src/styles/global.css` 中在线壳样式与 `apps/mobile/src/styles.css` 中本地壳样式收拢至 `packages/ui`，由共享入口加载；`apps/web`、`apps/mobile` 只保留 reset、safe-area 与宿主差异。
-  - [ ] 统一设计 token：以 `packages/core/src/styles` 的 `BASE_TOKENS` 为唯一来源派生语义 token，消除 `SHELL_TOKENS` 重复硬编码值；修复主题与 CSS 中硬编码颜色、未定义变量（如 `--radius-md`、`--ta-font-family`），清理 `global.css` 死规则（先审计动态拼接类名，再移除约 50 个未引用类）。
+  - [ ] 收敛样式中的遗留色值与死规则：修复主题与 CSS 中硬编码颜色、未定义变量（如 `--radius-md`、`--ta-font-family`），清理 `global.css` 死规则（先审计动态拼接类名，再移除约 50 个未引用类），组件内联色值统一引用共享 token。
   - [ ] 响应式与触屏适配：按 768px 断点与 44px 触控目标检查计划列表/详情、行程渲染与地图、账单、团队、草稿评审、导入、同步冲突、设置、AI 抽屉与日期选择器；覆盖安全区、键盘遮挡、横竖屏。
 
 - [ ] Android 宿主接入共享 UI
