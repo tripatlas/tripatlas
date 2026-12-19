@@ -8,6 +8,8 @@ import {
   type ProbeService,
   type ProbeStore,
 } from '@tripatlas/core';
+import type { OnlineServices } from '@tripatlas/ui/online';
+import { createLocalUiServices } from './sharedServices.js';
 import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
@@ -131,7 +133,13 @@ async function openProbeDeps(log: (line: string) => void): Promise<ProbeStore> {
   return store;
 }
 
-export async function createMobileServices(log: (line: string) => void): Promise<AppServices> {
+/** 移动端启动组合根输出：本地能力集合 + 共享 UI 服务适配器。 */
+export interface MobileServices {
+  services: AppServices;
+  ui: OnlineServices;
+}
+
+export async function createMobileServices(log: (line: string) => void): Promise<MobileServices> {
   const clock = { nowIso: () => new Date().toISOString() };
   const ids = { newId: () => crypto.randomUUID() };
 
@@ -317,12 +325,16 @@ export async function createMobileServices(log: (line: string) => void): Promise
     runAiProbe: runOpenRouterProbe,
   };
 
+  const ui = createLocalUiServices({ app, store: workspaceStore, sync });
   return {
-    capabilities: createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true }),
-    probe,
-    diagnostics,
-    app,
-    platform,
-    sync,
+    services: {
+      capabilities: createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true }),
+      probe,
+      diagnostics,
+      app,
+      platform,
+      sync,
+    },
+    ui,
   };
 }

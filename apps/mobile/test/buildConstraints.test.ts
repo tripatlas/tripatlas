@@ -22,9 +22,18 @@ function withTempDist(files: Record<string, string>, run: (dir: string) => void)
   }
 }
 
+const VALID_SHARED_UI_FILES: Record<string, string> = {
+  'index.html': '<div id="root"></div>',
+  'assets/index-a.js': 'console.log("ta-shell ta-tabbar");',
+  'assets/index-a.css': '.ta-shell{min-height:100vh}.ta-tabbar{display:flex}',
+  'assets/PlanListPage-a.js': 'export const a = 1;',
+  'assets/PlanDetailPage-a.js': 'export const b = 1;',
+  'assets/SyncConflictsPage-a.js': 'export const c = 1;',
+};
+
 describe('移动端构建产物约束', () => {
-  it('合规产物通过扫描并统计 JS/CSS 大小', () => {
-    withTempDist({ 'index.html': '<div id="root"></div>', 'assets/index-a.js': 'console.log("ok")', 'assets/index-a.css': ':root{}' }, (dir) => {
+  it('共享 UI 壳层与路由懒加载分片合规时通过扫描并统计 JS/CSS 大小', () => {
+    withTempDist(VALID_SHARED_UI_FILES, (dir) => {
       const result = scanBuildDir(dir);
       expect(result.ok).toBe(true);
       expect(result.violations).toEqual([]);
@@ -33,25 +42,18 @@ describe('移动端构建产物约束', () => {
     });
   });
 
-  it('含 MUI/Emotion/react-router/online/同步内核痕迹的产物被拒绝', () => {
+  it('服务端同步内核混入或缺少共享 UI 壳层/路由分片时被拒绝', () => {
     withTempDist(
       {
-        'assets/index-x.js': [
-          'from "@mui/material"',
-          'from "@emotion/react"',
-          'from "react-router-dom"',
-          'from "@tripatlas/ui/online"',
-          '@tripatlas/sync',
-        ].join('\n'),
+        'assets/index-x.js': 'from "@tripatlas/sync"',
       },
       (dir) => {
         const result = scanBuildDir(dir);
         expect(result.ok).toBe(false);
-        expect(result.violations.join('\n')).toMatch(/MUI/);
-        expect(result.violations.join('\n')).toMatch(/Emotion/);
-        expect(result.violations.join('\n')).toMatch(/react-router/);
-        expect(result.violations.join('\n')).toMatch(/online UI/);
-        expect(result.violations.join('\n')).toMatch(/同步内核/);
+        const text = result.violations.join('\n');
+        expect(text).toContain('同步内核');
+        expect(text).toContain('共享 UI 壳层标记');
+        expect(text).toContain('路由懒加载分片');
       },
     );
   });
@@ -60,7 +62,7 @@ describe('移动端构建产物约束', () => {
     withTempDist({ 'assets/huge.js': 'x'.repeat(32) }, (dir) => {
       const result = scanBuildDir(dir, { maxChunkBytes: 16 });
       expect(result.ok).toBe(false);
-      expect(result.violations[0]).toContain('JS chunk 超出预算');
+      expect(result.violations.some((item: string) => item.includes('JS chunk 超出预算'))).toBe(true);
     });
     const missing = scanBuildDir(join(tmpdir(), 'tripatlas-not-exist-build-dir'));
     expect(missing.ok).toBe(false);

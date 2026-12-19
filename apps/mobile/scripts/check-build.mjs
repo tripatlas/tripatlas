@@ -2,23 +2,22 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-/** 单 JS chunk 上限（约 1.25 MiB）：主包超出时必须拆分或移除大依赖。 */
+/** 单 JS chunk 上限（约 1.25 MiB）：首屏主包超出时必须继续拆分或移除大依赖。 */
 export const MOBILE_CHUNK_BUDGET_BYTES = 1_300_000;
-/** 全部 JS 资源上限（约 1.6 MiB）。 */
-export const MOBILE_TOTAL_JS_BUDGET_BYTES = 1_600_000;
-/** 全部 CSS 资源上限（约 128 KiB）。 */
+/** 全部 JS 资源上限（约 1.8 MiB，含共享 UI 与各路由懒加载分片）。 */
+export const MOBILE_TOTAL_JS_BUDGET_BYTES = 1_800_000;
+/** 全部 CSS 资源上限（约 128 KiB，含共享 UI 样式）。 */
 export const MOBILE_TOTAL_CSS_BUDGET_BYTES = 128 * 1024;
 
+// 共享 UI（React + MUI + react-router）已纳入 Android 首屏与路由分片；
+// 仍然禁止服务端同步内核混入。
 const FORBIDDEN_SIGNATURES = [
-  { name: 'MUI', pattern: '@mui/' },
-  { name: 'Emotion', pattern: '@emotion/' },
-  { name: 'react-router', pattern: 'react-router' },
-  { name: 'online UI 入口', pattern: '@tripatlas/ui/online' },
-  { name: 'online 服务注入', pattern: 'OnlineServicesProvider' },
-  { name: 'online 路由布局', pattern: 'AuthedLayout' },
-  { name: 'online 冲突页面', pattern: 'SyncConflictsPage' },
   { name: '服务端同步内核', pattern: '@tripatlas/sync' },
 ];
+
+// 共享 UI 正常打包的标记（壳层类名与路由懒加载分片）。
+const REQUIRED_SHELL_MARKERS = ['ta-shell', 'ta-tabbar'];
+const REQUIRED_LAZY_CHUNKS = ['PlanListPage-', 'PlanDetailPage-', 'SyncConflictsPage-'];
 
 function walkFiles(dir) {
   const files = [];
@@ -60,6 +59,8 @@ export function scanBuildDir(
   let cssTotalBytes = 0;
   let largestChunkBytes = 0;
   let largestChunk = null;
+  const relativeFiles = files.map((file) => relative(root, file).replace(/\\/g, '/'));
+  let shellText = '';
   for (const file of files) {
     const rel = relative(root, file).replace(/\\/g, '/');
     const size = statSync(file).size;
@@ -71,6 +72,7 @@ export function scanBuildDir(
     }
     if (rel.endsWith('.js')) {
       jsTotalBytes += size;
+      shellText += text;
       if (size > largestChunkBytes) {
         largestChunkBytes = size;
         largestChunk = rel;
@@ -80,6 +82,17 @@ export function scanBuildDir(
       }
     } else if (rel.endsWith('.css')) {
       cssTotalBytes += size;
+      shellText += text;
+    }
+  }
+  for (const marker of REQUIRED_SHELL_MARKERS) {
+    if (!shellText.includes(marker)) {
+      violations.push(`产物缺少共享 UI 壳层标记：${marker}`);
+    }
+  }
+  for (const chunkPrefix of REQUIRED_LAZY_CHUNKS) {
+    if (!relativeFiles.some((rel) => rel.includes(`assets/${chunkPrefix}`) && rel.endsWith('.js'))) {
+      violations.push(`产物缺少路由懒加载分片：${chunkPrefix}*.js`);
     }
   }
   if (jsTotalBytes > maxTotalJsBytes) {
