@@ -12,6 +12,7 @@ import {
 } from './session.js';
 import { OnlineServicesProvider, type OnlineServices } from './services.js';
 import { OnlineRouterProvider } from './AppRouter.js';
+import './styles/global.css';
 
 /** 在线应用根组件属性。 */
 export interface OnlineAppProps {

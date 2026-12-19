@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, '..', 'src');
+const SHARED_ONLINE_UI_ROOT = path.resolve(HERE, '..', '..', '..', 'packages', 'ui', 'src', 'online');
 
 /** 递归收集源码文件。 */
 function walk(dir: string, out: string[] = []): string[] {
@@ -22,23 +23,26 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const files = walk(ROOT);
 const tsxFiles = files.filter((file) => file.endsWith('.tsx'));
-const cssFiles = files.filter((file) => file.endsWith('.css'));
+const sharedUiFiles = walk(SHARED_ONLINE_UI_ROOT);
+const sharedTsxFiles = sharedUiFiles.filter((file) => file.endsWith('.tsx'));
+const cssFiles = sharedUiFiles.filter((file) => file.endsWith('.css'));
+const pageTsxFiles = [...tsxFiles, ...sharedTsxFiles];
 
 describe('响应式结构约定', () => {
   it('页面 / 组件不再写内联固定 gridTemplateColumns（统一走 CSS 工具类）', () => {
-    const offenders = tsxFiles.filter((file) =>
+    const offenders = pageTsxFiles.filter((file) =>
       /gridTemplateColumns\s*:/.test(readFileSync(file, 'utf8')),
     );
-    expect(offenders.map((file) => path.relative(ROOT, file))).toEqual([]);
+    expect(offenders.map((file) => path.relative(path.join(HERE, '..', '..', '..'), file))).toEqual([]);
   });
 
   it('所有 <table> 都包在 .ta-tablewrap 横向滚动容器里', () => {
-    for (const file of tsxFiles) {
+    for (const file of pageTsxFiles) {
       const source = readFileSync(file, 'utf8');
       const tables = source.match(/<table\b/g) ?? [];
       if (tables.length === 0) continue;
       const wrapped = source.match(/className="ta-tablewrap"[\s\S]{0,240}<table\b/g) ?? [];
-      expect(wrapped.length, `${path.relative(ROOT, file)} 有未包裹的表格`).toBe(tables.length);
+      expect(wrapped.length, `${path.relative(path.join(HERE, '..', '..', '..'), file)} 有未包裹的表格`).toBe(tables.length);
     }
   });
 

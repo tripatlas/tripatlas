@@ -6,7 +6,6 @@ import { AppRoot } from '@tripatlas/ui';
 
 import { createMobileServices } from './services.js';
 import { installSyncTriggers } from './syncTriggers.js';
-import './styles.css';
 
 const bootMark = performance.now();
 const log = (line: string) => {

@@ -14,7 +14,6 @@ import { configureApiBaseUrl } from './services/http/client';
 import { TOKENS_CSS } from './theme';
 // 注入 Web 宿主地图凭证：必须在首屏渲染地图前执行，否则共享适配器拿不到 key。
 import './lib/mapAdapter';
-import './styles/global.css';
 
 // 启动时注入 API 基地址：请求、上传与下载地址统一由此派生。
 configureApiBaseUrl(import.meta.env.VITE_API_BASE_URL as string | undefined);

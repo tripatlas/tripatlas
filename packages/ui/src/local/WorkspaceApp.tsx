@@ -19,6 +19,7 @@ import { SettingsView } from './SettingsView.js';
 import { SyncCenterView } from './SyncCenterView.js';
 import { SyncConflictsView } from './SyncConflictsView.js';
 import { errorMessage, formatShortTime, yuan } from './uiHelpers.js';
+import './styles.css';
 
 type ShellTab = 'plans' | 'templates' | 'settings';
 type SyncOverlay =
