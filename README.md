@@ -159,6 +159,7 @@ Android 构建环境要求：
 | `npm test --workspace=@tripatlas/server` | 服务端接口与业务测试（SQLite 驱动；设置 `TEST_DATABASE_URL=postgres://...` 时额外执行 PostgreSQL 迁移集成测试）。 |
 | `npm test --workspace=@tripatlas/web` | Web 宿主装配与共享页面流程测试；不需要地图凭证。 |
 | `npm test --workspace=@tripatlas/mobile` | 本地共享 UI 适配器、移动端脚本与设备冒烟辅助单测（不需要连接设备）。 |
+| `npm run visual:test` | 共享 UI 确定性视觉回归比对（独立工具，不进入默认 verify）。 |
 
 ### 持续集成
 
@@ -169,6 +170,14 @@ Android 构建环境要求：
 - PostgreSQL 集成测试：使用 `postgres:16-alpine` 服务并通过 `TEST_DATABASE_URL` 启用服务端 PostgreSQL 迁移集成用例；
 - 应用构建：服务端、Web（注入占位高德凭证，不使用真实密钥）与移动端 Web 资源；
 - Android Debug APK：配置 Temurin JDK 21 与 Android SDK（`platforms;android-37.0`、`build-tools;36.0.0`），执行 `android:assemble` 并上传 APK 产物。
+
+### 共享 UI 视觉回归
+
+独立工具 `tools/visual` 用固定 fixtures、字体、时钟、随机数、动画、视口、时区与能力档案并阻断外部网络，捕获共享 UI 的确定性视觉回归。桌面 1440×900 与移动 411×923 各自维护基线，不比较 Web 与 Android 像素。
+
+- `npm run visual:test` 比对基线；差异截图与 diff 输出到 `tools/visual/artifacts/`（不入库）。
+- `npm run visual:update` 显式更新基线，更新后需人工审核截图变化再提交。
+- CI 的独立 `visual` job 在固定 Playwright 镜像中执行比对。
 
 ### 发布流程
 

@@ -27,3 +27,7 @@ apps/mobile/android/app/src/main/assets/capacitor.plugins.json
 
 # Deepwork local state
 .slim/deepwork/
+
+# 共享 UI 视觉回归临时构建与差异产物
+tools/visual/dist/
+tools/visual/artifacts/

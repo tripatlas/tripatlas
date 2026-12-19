@@ -1,0 +1,36 @@
+/* 固定视觉回归的渲染条件：统一字体、禁用动画与过渡、隐藏滚动条。 */
+:root {
+  --fixture-font-family: 'Noto Sans SC Variable', 'Noto Sans SC', sans-serif;
+}
+
+html,
+body,
+button,
+input,
+textarea,
+select,
+.MuiTypography-root,
+.MuiButtonBase-root,
+.MuiInputBase-root,
+.MuiFormLabel-root,
+.MuiChip-root,
+.MuiTab-root {
+  font-family: var(--fixture-font-family) !important;
+}
+
+*,
+*::before,
+*::after {
+  animation: none !important;
+  transition: none !important;
+  caret-color: transparent !important;
+  scroll-behavior: auto !important;
+}
+
+html {
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+  display: none;
+}

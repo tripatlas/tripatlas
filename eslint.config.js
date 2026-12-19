@@ -158,6 +158,7 @@ export default tseslint.config(
       'scripts/**/*.mjs',
       'packages/core/scripts/**/*.mjs',
       'apps/*/scripts/**/*.mjs',
+      'tools/visual/**/*.mjs',
       'eslint.config.js',
     ],
     languageOptions: {

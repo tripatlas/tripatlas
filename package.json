@@ -22,13 +22,19 @@
     "test:start": "node --test scripts/start/start.test.mjs",
     "check:hygiene": "node scripts/check-hygiene.mjs",
     "verify": "npm run typecheck && npm run lint && npm run check:runtime && npm test && npm run test:release && npm run test:start && npm run check:hygiene && npm run check:architecture",
-    "check:architecture": "node scripts/check-architecture.mjs"
+    "check:architecture": "node scripts/check-architecture.mjs",
+    "visual:test": "node tools/visual/run.mjs",
+    "visual:update": "node tools/visual/run.mjs --update"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
+    "@fontsource-variable/noto-sans-sc": "^5.3.2",
     "@types/node": "^24.0.0",
     "eslint": "^9.17.0",
     "globals": "^15.14.0",
+    "pixelmatch": "^8.0.0",
+    "playwright": "^1.66.1",
+    "pngjs": "^7.0.0",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.18.1",
     "vitest": "^2.1.8"
