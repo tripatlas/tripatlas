@@ -81,6 +81,12 @@ CORS_ORIGINS=https://app.example.com,https://localhost
 - 正式 Android 包同步请求走独立原生 `TriAtlasSyncHttp` 插件，不受 WebView CORS 限制；不要把 `https://localhost` 当作原生通道可用性的前提，也不要将其暴露给不受信任的 Web 页面。
 - 开发机的 `http://localhost:<port>` 仅在显式调试场景按实际端口加入，不写入生产配置。
 
+## 4.1 桌面端与 iOS 来源
+
+- 桌面端（Tauri 2）加载包内 Web 资源，macOS 的 WebView 来源为 `tauri://localhost`，Windows/Linux 为 `http://tauri.localhost`。当桌面端以绝对 `VITE_API_BASE_URL` 访问独立部署的服务端且走 WebView `fetch` 时，需要把对应来源加入 `CORS_ORIGINS`（生产仍要求 HTTPS 服务端地址；同步通道本身由共享 Web 客户端经 HTTPS 发往服务端）。
+- iOS 宿主（Capacitor）本地来源为 `capacitor://localhost`；正式包同步与在线扩展请求走 Swift `TriAtlasSyncHttp` 原生通道，不受 WebView CORS 限制。仅在 WebView 回退或调试场景下按需将本地来源加入白名单。
+- 桌面端与 iOS 都不关闭系统 TLS 校验、不跟随跨源重定向、不把测试服务器地址写入包内；桌面端构建期通过 `VITE_API_BASE_URL` 注入部署地址，iOS 同步服务器地址由用户在应用内显式输入。
+
 ## 5. 移动端 TLS 与调试开关
 
 - 移动端同步通道只接受 HTTPS；自签证书或证书链不受信任时，原生插件以 `TLS_ERROR` 失败并显示证书校验提示，不提供跳过证书校验的选项。测试环境请为测试域名配置受 Android 系统信任的证书（例如测试 CA 签发的证书）；不要为正式包加入放行自签证书的配置。
@@ -95,3 +101,8 @@ CORS_ORIGINS=https://app.example.com,https://localhost
 - 使用私有 CA 或自签服务端证书时，把 CA 证书放入受控文件并通过 Node 的 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 提供给服务进程、备份/恢复 CLI 与 `pg_dump`/`pg_restore`；不要让数据库连接串跳过证书校验。
 - PostgreSQL 的 `sslrootcert` 可通过 `DATABASE_URL` 参数配合 libpq 工具；Node 驱动使用系统信任库或 `NODE_EXTRA_CA_CERTS`。
 - 连接主机名必须与数据库证书 SAN 匹配；不要通过关闭校验或把 `DB_SSL=false` 绕过证书错误。
+
+## 7. 桌面端与 iOS 打包发布
+
+- 桌面端（Tauri 2）：`apps/desktop` 复用 `apps/web` 共享 UI 与宿主桥，Tauri 配置声明 Windows NSIS、macOS DMG、Linux AppImage 目标；`dist:linux` 默认只打 AppImage。构建需 Node 24、Rust 稳定工具链与 Tauri CLI 2，版本号由根 `package.json` 经构建脚本注入。发布工作流 `release.yml` 在 Ubuntu/Windows/macOS 三平台矩阵构建并附加产物；Linux runner 需安装 WebKitGTK 等 Tauri 依赖。
+- iOS 客户端：`apps/ios` 使用 XcodeGen 工程（iOS 16+、Capacitor Swift Package、链接 `libsqlite3`），版本号通过 `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` 从根 `package.json` 注入。`.github/workflows/ios.yml` 仅手动触发（单独排期），在 macOS runner 校验宿主配置、运行测试并生成未签名 `.xcarchive` 产物；正式签名与 App Store 分发需按 Apple 证书流程单独配置。

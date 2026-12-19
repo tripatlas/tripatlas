@@ -1,0 +1,13 @@
+{
+  "appId": "com.tripatlas.app",
+  "appName": "TripAtlas",
+  "webDir": "App/public",
+  "loggingBehavior": "none",
+  "server": {
+    "iosScheme": "capacitor"
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "allowsLinkPreview": false
+  }
+}

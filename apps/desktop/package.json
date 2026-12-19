@@ -1,0 +1,17 @@
+{
+  "name": "@tripatlas/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TripAtlas 桌面客户端（Tauri 2）：复用 Web 共享 UI 与宿主桥，支持 Windows / macOS / Linux AppImage",
+  "scripts": {
+    "typecheck": "node scripts/verify-config.mjs",
+    "test": "node --test test/*.test.mjs",
+    "prepare:web": "npm run build --workspace=@tripatlas/web",
+    "tauri:dev": "cargo tauri dev",
+    "tauri:build": "node scripts/build.mjs",
+    "dist:linux": "node scripts/build.mjs --bundles appimage",
+    "dist:macos": "node scripts/build.mjs --bundles dmg",
+    "dist:windows": "node scripts/build.mjs --bundles nsis"
+  }
+}

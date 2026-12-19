@@ -607,6 +607,7 @@
 - `SyncTransport`：由原生 HTTPS 通道实现，提供 GET/POST、blob 流式上传下载、超时、取消与大小上限。
 - 同步凭证存储：基于 `SecretStore`，按「实例 × 本地空间 × 账号」命名空间存取设备凭证（默认兼容空间保持旧命名空间），新空间凭证与其他空间隔离，不进入 SQLite 或备份。
 - `SyncPort`：暴露连接与登录状态、绑定预览/确认/取消、同步状态与手动触发、设备列表与撤销、冲突列表与解决、维护只读状态与数据变更订阅；动态状态只由 `SyncPort` 提供。
+- 客户端平台宿主：Android Capacitor 宿主位于 `apps/mobile`；Windows/macOS/Linux 桌面端位于 `apps/desktop`（Tauri 2，复用 Web 共享 UI 与 `window.__TRIATLAS_NATIVE_HOST__` 宿主桥，Linux 默认构建 AppImage，Windows NSIS，macOS DMG，发布工作流按三平台矩阵产出）；iOS 宿主位于 `apps/ios`（Capacitor Swift 插件实现 SQLite/Keychain/附件/平台/HTTP 桥，单独手动工作流归档，签名分发单独排期）。桌面端与 iOS 均只复用共享 UI 与端口，不复制业务规则；桌面连接服务端时构建期注入 `VITE_API_BASE_URL`。
 - 多本地空间管理：设备级空间注册表（独立 `tripatlas_spaces` SQLite）记录空间列表、当前活动空间与账号绑定占位；默认兼容空间沿用旧数据库 `tripatlas_workspace`、旧附件根目录与旧同步凭证命名空间，新空间使用独立 `tripatlas_workspace_<spaceId>` 数据库、附件子目录 `triatlas/attachments/<spaceId>` 与独立凭证命名空间。每个空间的数据库迁移、迁移前备份前缀、维护协调器与备份导出独立；移动端设置页提供列出、新建、切换（重载宿主）、删除（禁止删除当前空间、唯一空间或已绑定空间）入口。`SyncPort` 绑定时先经设备级绑定注册表校验同一账号不得已在其他空间处于绑定态（`ACCOUNT_BOUND_IN_OTHER_SPACE`），绑定成功后 `claim`，解绑或移除本机副本后 `release`。
 - 本地协调器：负责推送发件箱、拉取并事务应用远端操作、推进游标、维护待发覆盖层与冲突推导、处理 `ack` 回执与 epoch 变化；不依赖 UI。
 
@@ -639,5 +640,4 @@
 
 以下能力不在当前同步实现范围内，留待后续按 [TODO.md](../TODO.md) 逐项设计与实现：
 
-- PC / iOS / Linux 客户端（Windows/macOS/Linux 桌面端与 iOS，桌面端首选 Tauri，Linux 同批构建目标优先 AppImage，iOS 单独排期）。
-- 暂不纳入：端到端加密、本地数据库加密、在线无停机回填与双写、多应用实例与共享限流、附件断点续传与分块上传（保持 5 MiB 单请求上限）、后台常驻同步（同步仍仅在回前台、网络恢复与手动操作时触发），以及除 PC / iOS / Linux 外的新客户端壳。
+- 仍不纳入：端到端加密、本地数据库加密、在线无停机回填与双写、多应用实例与共享限流、附件断点续传与分块上传（保持 5 MiB 单请求上限）、后台常驻同步（同步仍仅在回前台、网络恢复与手动操作时触发），以及除 Android / iOS / Windows / macOS / Linux 外的新客户端壳。

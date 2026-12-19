@@ -1,0 +1,40 @@
+name: TripAtlas
+options:
+  bundleIdPrefix: com.tripatlas
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  Capacitor:
+    url: https://github.com/ionic-team/capacitor-swift-pm.git
+    from: 9.0.0
+
+targets:
+  TripAtlas:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - public
+          - Info.plist
+    resources:
+      - path: App/public
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tripatlas.app
+        PRODUCT_NAME: TripAtlas
+        INFOPLIST_FILE: App/Info.plist
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        MARKETING_VERSION: "0.0.0"
+        CURRENT_PROJECT_VERSION: "0"
+    dependencies:
+      - package: Capacitor
+        product: Capacitor
+      - sdk: libsqlite3.tbd

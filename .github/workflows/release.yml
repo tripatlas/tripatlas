@@ -266,3 +266,76 @@ jobs:
           name: tripatlas-release-dry-run-${{ needs.verify.outputs.version }}
           path: release-assets/
           if-no-files-found: error
+
+  desktop:
+    name: 桌面客户端（${{ matrix.name }}）
+    needs: [verify, release]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux AppImage
+            os: ubuntu-latest
+            script: dist:linux
+            artifact: '*.AppImage'
+          - name: Windows NSIS
+            os: windows-latest
+            script: dist:windows
+            artifact: '*.exe'
+          - name: macOS DMG
+            os: macos-latest
+            script: dist:macos
+            artifact: '*.dmg'
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: 配置 Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: 安装 Linux WebKit 构建依赖
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: 安装依赖
+        run: npm ci
+      - name: 构建桌面客户端与打包
+        run: npm run ${{ matrix.script }} --workspace=@tripatlas/desktop
+        env:
+          VITE_AMAP_KEY: ${{ secrets.VITE_AMAP_KEY || (needs.verify.outputs.publish != 'true' && 'ci-placeholder-amap-key' || '') }}
+          VITE_AMAP_SECURITY_CODE: ${{ secrets.VITE_AMAP_SECURITY_CODE }}
+          VITE_TMAP_KEY: ${{ secrets.VITE_TMAP_KEY }}
+          VITE_API_BASE_URL: ${{ secrets.DESKTOP_API_BASE_URL }}
+      - name: 整理桌面产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          find apps/desktop/src-tauri/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.exe' -o -name '*.dmg' \) -exec cp {} release-assets/ \;
+          ls -la release-assets
+          (cd release-assets && sha256sum * > SHA256SUMS)
+      - name: 上传桌面产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: tripatlas-desktop-${{ matrix.script }}
+          path: release-assets/
+          if-no-files-found: error
+      - name: 发布桌面产物
+        if: needs.verify.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for file in release-assets/*; do
+            gh release upload "$TAG" "$file" --clobber
+          done

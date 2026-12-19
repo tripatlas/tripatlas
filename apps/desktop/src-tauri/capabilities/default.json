@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "TripAtlas 桌面主窗口默认能力",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

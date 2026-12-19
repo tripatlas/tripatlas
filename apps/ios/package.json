@@ -1,0 +1,13 @@
+{
+  "name": "@tripatlas/ios",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TripAtlas iOS 客户端宿主（Capacitor iOS）：复用共享 UI 与本地优先服务层，Swift 原生插件实现 SQLite/安全存储/附件/平台/HTTP 桥",
+  "scripts": {
+    "typecheck": "node scripts/verify-config.mjs",
+    "test": "node --test test/*.test.mjs",
+    "sync:web": "node scripts/sync-web.mjs",
+    "build": "node scripts/build.mjs"
+  }
+}

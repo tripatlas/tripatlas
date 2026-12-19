@@ -28,6 +28,8 @@
 | `packages/local-data` | 本地 SQLite 数据库的实现细节：迁移、仓储、事务、备份与附件文件存储；通过 `SqliteDriver` 端口支持不同运行环境。Node 驱动只从 `@tripatlas/local-data/node` 子路径导出，供测试和工具使用。 |
 | `packages/ui` | 共享 React UI：Web 与 Android 共用同一套页面、组件、路由、样式与主题；只依赖注入的应用服务与平台端口（含 `@tripatlas/core` 契约与 `@tripatlas/core/sync` 纯视图模型）。共享 UI 自持样式并引用统一 token，不依赖 `apps/web` 或 `apps/mobile` 的全局样式；不得新增第二套平行页面壳。 |
 | `apps/mobile` | Capacitor Android 启动入口、原生插件与适配器装配：挂载共享 UI，注入本地应用服务适配器、本地无账号会话、能力档案与平台端口；只承载宿主能力，不实现业务规则。 |
+| `apps/ios` | Capacitor iOS 宿主（单独排期）：XcodeGen 工程与 Swift 原生插件（SQLite、Keychain、附件、平台文件/剪贴板、HTTP/同步 HTTPS 桥），复用 `apps/mobile` 共享构建产物与共享 UI；只承载宿主能力。 |
+| `apps/desktop` | Tauri 2 桌面宿主（Windows/macOS/Linux）：复用 `apps/web` 共享 UI 与宿主端口，注入原生宿主桥（文件保存/剪贴板/重载）；配置声明 NSIS、DMG、AppImage 打包目标，版本号统一由根 `package.json` 注入。 |
 | `apps/web` | Web 启动入口、HTTP 适配器（`services/http/`）与浏览器能力适配：挂载共享 UI，注入共享领域/在线扩展服务、认证端口与路由；只保留宿主入口与适配器，不保留页面、组件或数据访问的兼容包装。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
@@ -116,3 +118,4 @@
 
 - 本地 SQLite 改动至少运行 `npm test --workspace=@tripatlas/local-data`；该测试使用真实 Node SQLite 驱动覆盖迁移、事务、合同、备份与附件。服务端改动运行 `npm test --workspace=@tripatlas/server`，并保持 PostgreSQL/SQLite 兼容的 SQL 约束；设置 `TEST_DATABASE_URL` 时还必须通过 PostgreSQL 迁移/嵌套事务/实例锁集成测试。同步相关改动还要运行 `npm test --workspace=@tripatlas/sync` 与 `npm test --workspace=@tripatlas/core`，覆盖：未绑定本地行为不变、资格条件与能力矩阵、绑定确认/错误文案/冲突视图模型、备份剥离绑定与同步元数据、服务端单实例锁丢失拒绝写入、`instance_id`/`epoch` 比对与受控恢复（含 `epoch = max(控制值, DB 值, 备份值) + 1`、撤销会话/MCP 令牌/分享链接、轮换分享令牌盐、写审计）以及备份缺失/损坏/哈希校验；最后执行根 `npm run verify`。
 - 真机/模拟器验证：安装 debug APK 后强制停止并重启，确认数据保留；断开网络确认本地读写正常且外部能力明确降级；连接网络验证地图与 AI；可通过 `adb logcat` 查看 `[PROBE]` 标记的启动与诊断日志。
+- 桌面端与 iOS 客户端复用共享 UI 与端口，不新增业务页面或复制业务规则；桌面端通过 `window.__TRIATLAS_NATIVE_HOST__` 宿主桥扩展文件保存/剪贴板，iOS Swift 插件只实现移动端桥接契约；两端版本号统一来自根 `package.json`。

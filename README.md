@@ -1,6 +1,6 @@
 # TripAtlas
 
-TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自托管 Web 端与服务端。Android App 不登录、不连接任何 TripAtlas 服务即可完整使用，计划、行程、账单、结算和备份都保存在本机 SQLite；用户显式连接自托管服务端并确认绑定后，本地空间可作为账号计划库的完整离线副本，在 Web、绑定设备与新手机之间双向同步。Web 端连接自托管服务端，提供账号、多人协作、公开分享与平台管理能力。
+TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、iOS 客户端、Windows/macOS/Linux 桌面客户端（Tauri）、自托管 Web 端与服务端。Android App 不登录、不连接任何 TripAtlas 服务即可完整使用，计划、行程、账单、结算和备份都保存在本机 SQLite；用户显式连接自托管服务端并确认绑定后，本地空间可作为账号计划库的完整离线副本，在 Web、绑定设备与新手机之间双向同步。Web 端连接自托管服务端，提供账号、多人协作、公开分享与平台管理能力。
 
 ## 相关文档
 
@@ -16,13 +16,15 @@ TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自�
 
 | 端 | 当前能力 |
 | --- | --- |
+| 桌面客户端（Tauri，Windows/macOS/Linux） | 复用 Web 共享 UI 与宿主桥（原生文件保存/剪贴板/重载），通过 `VITE_API_BASE_URL` 连接自托管服务端；Linux 同批构建优先输出 AppImage，Windows 输出 NSIS 安装包，macOS 输出 DMG。构建配置位于 `apps/desktop`，版本号来自根 `package.json`，发布工作流按三平台矩阵打包并上传/附加 Release 产物。 |
+| iOS 客户端（单独排期） | 位于 `apps/ios` 的 Capacitor iOS 宿主，复用共享 UI 与 `apps/mobile` 本地优先服务层；Swift 原生插件实现 SQLite、Keychain 安全存储、附件文件、平台文件/剪贴板与 HTTPS 同步/模型请求桥，关闭桥接日志；使用 XcodeGen 工程配置与独立手动工作流 `ios.yml` 在 macOS runner 归档，签名分发按 Apple 证书单独配置。 |
 | Android App（本地空间） | 计划与成员、行程版本管理、导入解析、账单与结算、模板与草稿、导出独立 HTML 快照、本地附件、整库备份与恢复、AI 草稿生成。首次启动自动创建默认本地空间，不需要账号或服务端地址；设置页支持多个独立本地空间（各自独立 SQLite、附件目录、备份、维护锁与同步凭证命名空间），可新建、切换与删除未绑定空间；同一设备上同一账号同一时刻只允许一个空间处于绑定态。联网可用在线地图与外部模型，断网时核心功能正常、外部能力降级。账号计划库同步：未绑定时为纯本地离线空间；登录并显式确认绑定后成为账号计划库的完整离线副本，可与 Web、绑定设备及新手机双向同步。 |
 | Web 端（在线模式） | 自托管服务上的账号注册登录与自助注销、计划与协作邀请、行程版本、账单与收据、结算、模板与草稿、公开分享链接、平台 AI 配置与配额、MCP、超管后台（默认只读元数据，计划正文需二次确认与原因的限时 break-glass 授权并完整审计）。API 基地址可指向同源、跨源服务或反向代理。 |
 | 服务端 | 提供在线 API、权限控制与 Web 静态资源托管；数据库支持 PostgreSQL 与 SQLite，带单实例锁、实例 `instance_id`/`epoch` 控制、一致性备份与受控恢复 CLI；提供维护窗口内的账号离线迁移导出/导入包 CLI（ID 冲突拒绝、凭证撤销、分享重建、库/实例 epoch 提升与审计）及运营核验后的单计划迁移（不做自动账号合并）。 |
 
 账号计划库同步能力模型：默认本地空间完整离线可用，不登录、不连接服务端时不上传也不下载任何数据；登录只换取设备凭证、不改变本地空间，只有显式确认「合并此空间并开启同步」才绑定并成为账号计划库的完整离线副本。「绑定」是空间级（一个本地空间只绑定一个账号计划库），「入同步库 / 已同步计划」是计划级；多本地空间彼此使用独立 SQLite、附件目录、备份、维护锁与同步凭证命名空间，单设备同一账号同一时刻只允许一个空间处于绑定态。当前同步支持仅本人可同步计划与账号成员共享计划：每账号可同步计划在本地维护独立完整副本，支持快照/增量拉取、离线修改、冲突展示与解决及权限收回后的本地清理；已绑定/共享计划通过同步命令层与统一冲突视图协作，成员账号邀请/接受、角色变更/移除、账号链接解绑与主动退出经命令层提交，多设备共享副本按最新成员关系动态鉴权，权限收回或角色降级后自动清理本地共享副本并提示；账单写路由走命令层；公开分享链接管理为服务端独占并写创建/撤销审计，共享计划软删除立即撤销全部公开/冻结分享且恢复不重新生效，彻底删除前先经引用预检（存在未撤销冻结分享或草稿版本引用时返回 409 并记录失败审计），在线 owner 可经统一二次确认路由彻底删除未绑定共享计划或已绑定计划；MCP 与平台 AI 支持读取并按目标计划有效成员身份经命令层正式写回行程版本或采纳草稿；所有权转移改为在线 owner 服务端计划库迁移，其余尚未命令化的旧写路由保持拒绝或入口隐藏。退出登录只暂停同步并清理本机同步凭证，保留本地副本、绑定、冲突与待发操作；切换账号不推送旧空间；解除绑定保留本地数据为独立空间；移除本机副本与清除远端计划库分开确认。服务端与备份可见明文，当前不做端到端加密。完整规则与用户确认要点见 `docs/sync-design.md` 与 `packages/core/src/sync/`。
 
-Android 未绑定本地空间在计划页不显示同步状态与冲突入口，不自动上传、下载或合并；设置中的「账号同步」入口仅用于连接、登录与显式绑定。设置页的「本地空间」卡片可查看空间列表、创建独立空间、切换（重载宿主）或删除非当前且未绑定的空间。多人协作、公开分享链接与平台管理等在线能力仍只在连接自托管服务端时可用；绑定后移动入口从服务端能力清单动态更新能力档案并复用统一账号会话（设备凭证换取普通会话，经同步 HTTPS 通道访问在线扩展），解绑或退出后回退本地静态档案。Android 与 Web 共用同一套 React UI（`@tripatlas/ui/online`）、纯 TypeScript 领域核心（`@tripatlas/core`）、core renderer、纯视图模型、错误码文案与设计 token，以及同步内核（`@tripatlas/sync`，仅本地数据层/服务端使用，UI 不直接依赖）；两端各自提供启动入口、应用服务适配器与平台适配器，按 `CapabilityProfile` 与核心返回的状态裁剪入口。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26），暂不支持 iOS 与桌面客户端。
+Android 未绑定本地空间在计划页不显示同步状态与冲突入口，不自动上传、下载或合并；设置中的「账号同步」入口仅用于连接、登录与显式绑定。设置页的「本地空间」卡片可查看空间列表、创建独立空间、切换（重载宿主）或删除非当前且未绑定的空间。多人协作、公开分享链接与平台管理等在线能力仍只在连接自托管服务端时可用；绑定后移动入口从服务端能力清单动态更新能力档案并复用统一账号会话（设备凭证换取普通会话，经同步 HTTPS 通道访问在线扩展），解绑或退出后回退本地静态档案。Android 与 Web 共用同一套 React UI（`@tripatlas/ui/online`）、纯 TypeScript 领域核心（`@tripatlas/core`）、core renderer、纯视图模型、错误码文案与设计 token，以及同步内核（`@tripatlas/sync`，仅本地数据层/服务端使用，UI 不直接依赖）；两端各自提供启动入口、应用服务适配器与平台适配器，按 `CapabilityProfile` 与核心返回的状态裁剪入口。预算与账单共用统一费用类别（城际交通、住宿、当地交通、门票、餐饮、购物、娱乐、其他），预算项与账单的归属统一由共享规则计算；行程数据只接受当前契约。Android 当前最低支持 Android 8.0（API 26）；桌面端使用 Tauri 2 复用 Web 共享 UI 与原生宿主桥，iOS 宿主采用独立排期的 Capacitor Swift 插件实现，三端共用共享 UI、领域核心与服务端口。
 
 架构上，`packages/ui` 承载 Web 与 Android 共用的页面、组件、路由与样式；共享领域能力由 `packages/core` 定义契约，在线专属能力（账号认证、邀请协作、公开分享、平台管理、平台 AI 配额、MCP 等）作为可选扩展端口，只在能力存在且宿主注入时显示；`apps/web` 与 `apps/mobile` 只提供启动入口与各自适配器（HTTP/浏览器能力与 Capacitor/SQLite/同步/平台端口），差异通过 `CapabilityProfile` 与宿主端口表达。设计 token 以 `packages/core/src/styles` 为唯一来源，共享 UI 样式随 `packages/ui` 维护。
 
@@ -79,6 +81,11 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 | `ADMIN_BREAK_GLASS_TTL_MINUTES` | 超管查看计划正文的 break-glass 限时授权默认有效分钟数（默认 15，允许 1–120）。 |
 
 服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。完整部署变量样例见仓库根 [`.env.example`](.env.example)。
+
+### 桌面端与 iOS 客户端构建
+
+- 桌面端（Tauri 2，复用 Web 共享 UI）：需 Node 24、Rust 工具链与 Tauri CLI 2（`cargo install tauri-cli --version "^2"`）。构建前设置 `VITE_API_BASE_URL=https://<你的服务端地址>`（以及 `VITE_AMAP_KEY` 或 `VITE_TMAP_KEY`），命令：`npm run dist:linux --workspace=@tripatlas/desktop`（Linux 默认只打 AppImage）、`npm run dist:windows --workspace=@tripatlas/desktop`（NSIS）、`npm run dist:macos --workspace=@tripatlas/desktop`（DMG）；`npm run typecheck --workspace=@tripatlas/desktop` 与 `npm test --workspace=@tripatlas/desktop` 可在无 Rust 环境校验配置与工作流。桌面原生宿主桥在 Tauri 初始化脚本中注入 `window.__TRIATLAS_NATIVE_HOST__`，共享 Web 宿主端口优先使用原生文件保存/剪贴板/重载，纯浏览器环境自动退化为浏览器实现。
+- iOS 客户端（单独排期）：位于 `apps/ios`，需 macOS + Xcode + XcodeGen；执行 `npm run build --workspace=@tripatlas/mobile` 后运行 `npm run build --workspace=@tripatlas/ios`（版本号由根 `package.json` 经 `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` 注入，未签名归档默认 `CODE_SIGNING_ALLOWED=NO`）。也可手动触发 `.github/workflows/ios.yml` 在 macOS runner 校验并上传未签名 `.xcarchive` 产物；签名与 App Store 分发需单独配置 Apple 证书与描述文件。
 
 ### 本地一键启动（Windows / macOS / Linux）
 
@@ -194,7 +201,7 @@ Android 构建环境要求：
   git push origin v0.1.0
   ```
 
-- 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 执行：完整 `npm run verify`（含 PostgreSQL 集成测试）→ 校验 tag 与版本 → 使用正式 keystore 构建 Android Release APK/AAB、`check-release-secrets` 扫描、`apksigner`/`jarsigner` 签名校验并生成 `SHA256SUMS` → 使用 Dockerfile 构建并推送 GHCR 镜像 `ghcr.io/<owner>/<repo>:<version>` 与 `<major>.<minor>`（不维护 `latest`；预发布版本自动标记 prerelease）→ 把 APK、AAB、校验和与 `IMAGE.txt`（镜像标签与 digest）附到 GitHub Release。公开仓库还会为 APK/AAB 生成构建来源证明。
+- 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 执行：完整 `npm run verify`（含 PostgreSQL 集成测试）→ 校验 tag 与版本 → 使用正式 keystore 构建 Android Release APK/AAB、`check-release-secrets` 扫描、`apksigner`/`jarsigner` 签名校验并生成 `SHA256SUMS` → 三平台矩阵构建桌面端（Linux AppImage、Windows NSIS、macOS DMG，版本号取自根 `package.json`，依赖 `DESKTOP_API_BASE_URL` 与地图密钥 Secrets）→ 使用 Dockerfile 构建并推送 GHCR 镜像 `ghcr.io/<owner>/<repo>:<version>` 与 `<major>.<minor>`（不维护 `latest`；预发布版本自动标记 prerelease）→ 把 APK、AAB、校验和与 `IMAGE.txt`（镜像标签与 digest）附到 GitHub Release。公开仓库还会为 APK/AAB 生成构建来源证明。
 - 演练发布流程：在 Actions 中手动触发 `Release` workflow 并保持 `dry_run: true`，使用临时测试 keystore 完整构建并校验签名，但不创建 Release、不推送镜像，产物作为 `tripatlas-release-dry-run-<version>` workflow artifact 保留；正式发布可通过推 tag 或手动触发并取消 `dry_run`（要求远端 tag 已指向当前提交）。
 - 发布前验收：在 API 37 模拟器上使用最新构建执行 `npm run device:smoke --workspace=@tripatlas/mobile -- --serial <设备序列号> --install --write --lifecycle --faults --low-storage`。设备冒烟依赖本地模拟器与 `run-as`，不进入自动 CI；Release 签名包本身由签名校验与密钥扫描把关。
 - 建议在仓库设置中为 `release` environment 配置必需审核人，并为 `v*` tag 配置保护规则；GHCR 镜像可见性跟随仓库/包设置。

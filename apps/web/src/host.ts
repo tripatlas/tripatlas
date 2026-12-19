@@ -28,6 +28,25 @@ export function createBrowserOverlayHistory(): OverlayHistoryPort {
   };
 }
 
+/** 桌面原生宿主注入的可选桥（Tauri 初始化脚本挂到 window）；纯 Web 不注入时退化为浏览器实现。 */
+export interface NativeHostBridge {
+  copyText?(text: string): Promise<boolean> | boolean;
+  saveTextFile?(filename: string, text: string, mime?: string): Promise<string | void> | string | void;
+  saveBlob?(filename: string, blob: Blob): Promise<string | void> | string | void;
+  resolveUrl?(pathOrUrl: string): string;
+  reloadApp?(): void;
+}
+
+declare global {
+  interface Window {
+    __TRIATLAS_NATIVE_HOST__?: NativeHostBridge;
+  }
+}
+
+function nativeHostBridge(): NativeHostBridge | undefined {
+  return typeof window !== 'undefined' ? window.__TRIATLAS_NATIVE_HOST__ : undefined;
+}
+
 async function copyWithExecCommand(text: string): Promise<boolean> {
   try {
     const textarea = document.createElement('textarea');
@@ -59,6 +78,14 @@ function triggerDownload(filename: string, url: string): void {
 export function createBrowserHostPort(): UiHostPort {
   return {
     async copyText(text: string): Promise<boolean> {
+      const bridge = nativeHostBridge();
+      if (bridge?.copyText) {
+        try {
+          if (await bridge.copyText(text)) return true;
+        } catch {
+          // 原生桥失败时继续浏览器降级路径。
+        }
+      }
       try {
         if (navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(text);
@@ -74,17 +101,34 @@ export function createBrowserHostPort(): UiHostPort {
       text: string,
       mime = 'text/plain;charset=utf-8',
     ): Promise<void> {
+      const bridge = nativeHostBridge();
+      if (bridge?.saveTextFile) {
+        await bridge.saveTextFile(filename, text, mime);
+        return;
+      }
       const blob = new Blob([text], { type: mime });
       triggerDownload(filename, URL.createObjectURL(blob));
     },
     async saveBlob(filename: string, blob: Blob): Promise<void> {
+      const bridge = nativeHostBridge();
+      if (bridge?.saveBlob) {
+        await bridge.saveBlob(filename, blob);
+        return;
+      }
       triggerDownload(filename, URL.createObjectURL(blob));
     },
     resolveUrl(pathOrUrl: string): string {
+      const bridge = nativeHostBridge();
+      if (bridge?.resolveUrl) return bridge.resolveUrl(pathOrUrl);
       if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
       return `${window.location.origin}${pathOrUrl}`;
     },
     reloadApp(): void {
+      const bridge = nativeHostBridge();
+      if (bridge?.reloadApp) {
+        bridge.reloadApp();
+        return;
+      }
       window.location.reload();
     },
     overlayHistory: createBrowserOverlayHistory(),

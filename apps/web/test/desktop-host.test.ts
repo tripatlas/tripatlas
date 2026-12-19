@@ -1,0 +1,36 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createBrowserHostPort } from '../src/host';
+
+afterEach(() => {
+  delete window.__TRIATLAS_NATIVE_HOST__;
+});
+
+describe('桌面原生宿主桥', () => {
+  it('注入原生桥后优先走原生复制、保存、地址解析与重载', async () => {
+    const saveTextFile = vi.fn(async () => '/downloads/plan.html');
+    const saveBlob = vi.fn(async () => '/downloads/backup.zip');
+    const copyText = vi.fn(async () => true);
+    const resolveUrl = vi.fn((path: string) => `https://sync.example${path}`);
+    const reloadApp = vi.fn();
+    window.__TRIATLAS_NATIVE_HOST__ = { saveTextFile, saveBlob, copyText, resolveUrl, reloadApp };
+
+    const port = createBrowserHostPort();
+    await expect(port.copyText('复制内容')).resolves.toBe(true);
+    expect(copyText).toHaveBeenCalledWith('复制内容');
+    await port.saveTextFile('plan.html', '<html />', 'text/html');
+    expect(saveTextFile).toHaveBeenCalledWith('plan.html', '<html />', 'text/html');
+    const blob = new Blob(['binary'], { type: 'application/octet-stream' });
+    await port.saveBlob('export.bin', blob);
+    expect(saveBlob).toHaveBeenCalledWith('export.bin', blob);
+    expect(port.resolveUrl('/s/token')).toBe('https://sync.example/s/token');
+    port.reloadApp?.();
+    expect(reloadApp).toHaveBeenCalled();
+  });
+
+  it('未注入原生桥时走 Web 浏览器实现', async () => {
+    const port = createBrowserHostPort();
+    expect(port.resolveUrl('/s/token')).toBe(`${window.location.origin}/s/token`);
+    expect(port.resolveUrl('https://example.com/s/token')).toBe('https://example.com/s/token');
+  });
+});
