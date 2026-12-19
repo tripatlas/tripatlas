@@ -19,7 +19,6 @@
 
 ## 文档与验证治理
 
-- [ ] 文档准入：向 AGENTS 追加通用文档治理原则；删除 `docs/android-acceptance.md`、README 中对应链接与一次性检查数量，清理无自动维护价值的手工视觉快照产物。
 - [ ] 能力行为矩阵测试：覆盖 `local-unbound`、`bound-basic`、`bound-full` 与各角色的入口/路由/页面裁剪，能力差异用行为断言而非截图固化。
 - [ ] 共享 UI 确定性视觉回归：独立工具与固定 fixture、capability、视口、字体、时钟、地图替身；桌面与移动分别维护自身基线，显式 `--update` 更新并在独立 CI 任务运行，不比较 Web 与 Android 像素。
 - [ ] Android 宿主布局断言：以模拟器脚本或布局测试覆盖安全区、44px 触控、键盘、横竖屏、无横向溢出与地图降级，不纳入默认 `npm run verify`。
