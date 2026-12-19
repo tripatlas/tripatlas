@@ -119,9 +119,10 @@ export interface OnlineRouterOptions {
   history?: 'browser' | 'hash';
 }
 
-/** 创建应用路由（按能力档案裁剪在线专属路由）。 */
-export function createOnlineRouter(options: OnlineRouterOptions = {}) {
-  const profile = options.capabilities ?? CLOUD_CAPABILITIES;
+/** 构建按能力档案裁剪的共享路由表（供组合根与能力行为矩阵测试使用）。 */
+export function createOnlineRoutes(
+  profile: CapabilityProfile = CLOUD_CAPABILITIES,
+): RouteObject[] {
   const has = (feature: Parameters<typeof hasFeature>[1]): boolean => hasFeature(profile, feature);
 
   const routes: RouteObject[] = [];
@@ -194,6 +195,13 @@ export function createOnlineRouter(options: OnlineRouterOptions = {}) {
     { path: '*', element: lazyPage(NotFoundPage) },
   );
 
+  return routes;
+}
+
+/** 创建应用路由（按能力档案裁剪在线专属路由）。 */
+export function createOnlineRouter(options: OnlineRouterOptions = {}) {
+  const profile = options.capabilities ?? CLOUD_CAPABILITIES;
+  const routes = createOnlineRoutes(profile);
   return options.history === 'hash' ? createHashRouter(routes) : createBrowserRouter(routes);
 }
 

@@ -18,6 +18,7 @@ export * from './theme.js';
 export { AppShell, type AppShellProps } from './components/AppShell.js';
 export { OnlineApp, type OnlineAppProps } from './App.js';
 export {
+  createOnlineRoutes,
   createOnlineRouter,
   OnlineRouterProvider,
   type OnlineRouterOptions,
