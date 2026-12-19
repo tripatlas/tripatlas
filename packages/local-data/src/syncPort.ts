@@ -50,6 +50,14 @@ import type { SyncCoordinator, SyncPassResult } from './syncCoordinator.js';
 import { updateSyncRuntimeState, updateSyncRuntimeStateInTx } from './syncCoordinator.js';
 import { exportLocalRegisters, type LocalRegisterExportResult } from './localRegisterExport.js';
 import { snapshotBootstrapInTx, type SyncSnapshotWrapper } from './snapshotBootstrap.js';
+import {
+  hasSharedCopies,
+  readSharedCopy,
+  readSharedSyncSummary,
+  resolveSharedConflict,
+  runSharedSyncPass,
+  type SharedSyncPassResult,
+} from './sharedSync.js';
 import { SyncCoordinatorError, wireErrorCode, wireErrorReason } from './syncErrors.js';
 
 type Row = Record<string, unknown>;
@@ -168,8 +176,16 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     return typeof value === 'string' && value.length > 0 ? value : null;
   }
 
+  async function sharedAccountId(): Promise<string | null> {
+    const rows = await driver.query<Row>(
+      'SELECT account_id FROM sync_shared_copies WHERE account_id IS NOT NULL LIMIT 1',
+    );
+    const value = rows[0]?.['account_id'];
+    return typeof value === 'string' && value.length > 0 ? value : null;
+  }
+
   async function resolveScope(): Promise<SyncCredentialScope | null> {
-    const effective = accountId ?? (await boundAccountId());
+    const effective = accountId ?? (await boundAccountId()) ?? (await sharedAccountId());
     return effective ? { instanceId, accountId: effective } : null;
   }
 
@@ -183,7 +199,8 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       throw new SyncPortError('ACTOR_MEMBER_UNRESOLVED', '未注入操作者上下文，无法解析命令成员', { planId });
     }
     const binding = await operatorBinding();
-    const memberId = binding.memberIdByPlan?.[planId];
+    const memberId =
+      binding.sharedMemberIdByPlan?.[planId] ?? binding.memberIdByPlan?.[planId];
     if (typeof memberId !== 'string' || memberId.length === 0) {
       throw new SyncPortError('ACTOR_MEMBER_UNRESOLVED', `计划 ${planId} 未映射到当前账号成员`, {
         planId,
@@ -443,7 +460,44 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   }
 
   async function readModel() {
-    return boundCommands.read();
+    const own = await boundCommands.read();
+    const shared = await readSharedSyncSummary(driver, clock.nowIso());
+    if (
+      shared.plans.length === 0 &&
+      shared.conflicts.length === 0 &&
+      shared.pendingCount === 0 &&
+      shared.quarantinedCount === 0
+    ) {
+      return own;
+    }
+    const conflictsById = new Map(own.conflicts.map((conflict) => [conflict.conflictId, conflict]));
+    for (const conflict of shared.conflicts) conflictsById.set(conflict.conflictId, conflict);
+    const conflicts = [...conflictsById.values()];
+    const plansById = new Map(own.plans.map((plan) => [plan.planId, plan]));
+    for (const plan of shared.plans) plansById.set(plan.planId, plan);
+    const plans = [...plansById.values()].sort((a, b) => a.planId.localeCompare(b.planId));
+    const pendingCount = own.pendingCount + shared.pendingCount;
+    const quarantinedCount = own.quarantinedCount + shared.quarantinedCount;
+    const readOnly = own.readOnly;
+    const status = readOnly
+      ? 'read_only'
+      : conflicts.length > 0
+        ? 'conflict'
+        : pendingCount > 0
+          ? 'pending'
+          : quarantinedCount > 0
+            ? 'quarantined'
+            : own.status === 'unbound'
+              ? 'idle'
+              : own.status;
+    return {
+      ...own,
+      status,
+      pendingCount,
+      quarantinedCount,
+      conflicts,
+      plans,
+    };
   }
 
   async function buildStatus(): Promise<SyncStatusView> {
@@ -456,6 +510,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     const quarantinedCount = model.quarantinedCount;
     const openConflictCount = model.conflicts.length;
     const readOnly = model.readOnly || model.binding.readOnly || maintenanceState.active;
+    const hasShared = await hasSharedCopies(driver);
     let failure: SyncStatusView['failure'] = null;
     if (
       runtime.state !== 'idle' &&
@@ -487,7 +542,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       maintenance: { active: maintenanceState.active, reason: maintenanceState.reason },
       readOnly,
       canSync:
-        model.binding.state === 'bound' &&
+        (model.binding.state === 'bound' || hasShared) &&
         !readOnly &&
         runtime.state !== 'blocked' &&
         runtime.state !== 'needs_relogin' &&
@@ -988,13 +1043,14 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     async syncNow(input) {
       const binding = await readBindingRow();
       const bound = Boolean(binding && binding['state'] === 'bound');
+      const sharedCopiesExist = await hasSharedCopies(driver);
       const credentialScope = await resolveScope();
       const credential = credentialScope ? await credentials.read(credentialScope) : null;
       const runtimeBefore = await coordinator.readRuntime();
       const needsRelogin =
         runtimeBefore.state === 'needs_relogin' ||
         (credential !== null && credential.state === 'revoked');
-      if (bound && (needsRelogin || !credential || credential.state !== 'active')) {
+      if ((bound || sharedCopiesExist) && (needsRelogin || !credential || credential.state !== 'active')) {
         const code: SyncFailureCode =
           credential?.state === 'revoked' || runtimeBefore.lastErrorCode === 'DEVICE_REVOKED'
             ? 'DEVICE_REVOKED'
@@ -1042,30 +1098,103 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
           pass = await coordinator.runSyncPass({ reason: input?.reason ?? 'manual' });
         }
       }
-      await markCredentialRevokedIfNeeded(pass.failure?.code ?? null);
+
+      let sharedResult: SharedSyncPassResult | null = null;
+      let sharedChangedPlanIds: string[] = [];
+      let sharedRemovedPlanIds: string[] = [];
+      let sharedFailure: { code: SyncFailureCode; retryAfterAt: string | null } | null = null;
+      if (credential?.state === 'active' && credentialScope) {
+        sharedResult = await runSharedSyncPass({
+          driver,
+          transport,
+          clock,
+          accountId: credentialScope.accountId,
+          generateReplicaId,
+        });
+        sharedChangedPlanIds = [...sharedResult.changedPlanIds];
+        sharedRemovedPlanIds = [...sharedResult.removedPlanIds];
+        const discoveredData =
+          sharedCopiesExist ||
+          sharedChangedPlanIds.length > 0 ||
+          sharedRemovedPlanIds.length > 0 ||
+          sharedResult.pushedOps > 0 ||
+          sharedResult.pulledOps > 0;
+        if (sharedResult.failure && discoveredData) {
+          sharedFailure = {
+            code: sharedResult.failure.code,
+            retryAfterAt: sharedResult.failure.retryAfterAt,
+          };
+        }
+        if (sharedChangedPlanIds.length > 0 || sharedRemovedPlanIds.length > 0) {
+          if (sharedResult.outcome === 'pulled' || sharedRemovedPlanIds.length > 0) {
+            if (pass.outcome === 'idle' || pass.outcome === 'unbound') pass = { ...pass, outcome: 'pulled' };
+          } else if (sharedResult.outcome === 'pushed' && sharedResult.pushedOps > 0) {
+            if (pass.outcome === 'idle' || pass.outcome === 'unbound') pass = { ...pass, outcome: 'pushed' };
+          }
+        }
+        if (sharedFailure && (pass.outcome === 'idle' || pass.outcome === 'unbound')) {
+          const outcome =
+            sharedResult.outcome === 'needs_relogin'
+              ? 'needs_relogin'
+              : sharedResult.outcome === 'blocked'
+                ? 'blocked'
+                : sharedResult.outcome === 'paused'
+                  ? 'paused'
+                  : sharedResult.outcome === 'cancelled'
+                    ? 'cancelled'
+                    : 'backoff';
+          pass = { ...pass, outcome };
+        }
+        if (sharedResult.outcome !== 'idle' && sharedResult.outcome !== 'pulled' && sharedResult.outcome !== 'pushed') {
+          // 共享同步被暂停/阻塞时保留原因，供状态栏与恢复重登提示使用。
+          if (!pass.failure && sharedFailure) pass = { ...pass, failure: sharedFailure };
+        }
+        if (sharedResult.outcome === 'paused' && pass.outcome === 'idle' && forkChangedPlanIds.length === 0) {
+          pass = { ...pass, outcome: 'paused' };
+        }
+      }
+
+      const failureCode = pass.failure?.code ?? sharedFailure?.code ?? null;
+      await markCredentialRevokedIfNeeded(failureCode);
 
       const status = await buildStatus();
-      const changedPlanIds = [...new Set([...forkChangedPlanIds, ...pass.changedPlanIds])].sort();
+      const changedPlanIds = [
+        ...new Set([
+          ...forkChangedPlanIds,
+          ...pass.changedPlanIds,
+          ...sharedChangedPlanIds,
+          ...sharedRemovedPlanIds,
+        ]),
+      ].sort();
       if (changedPlanIds.length > 0) {
         const reason =
-          pass.changeReason ?? (forkChangedPlanIds.length > 0 ? 'bootstrap' : 'pull');
+          sharedRemovedPlanIds.length > 0
+            ? 'purge'
+            : pass.changeReason ?? (forkChangedPlanIds.length > 0 ? 'bootstrap' : 'pull');
         emit({ type: 'data-changed', planIds: changedPlanIds, reason });
       }
       emit({ type: 'status', status });
       emit({ type: 'conflict', openCount: status.openConflictCount });
 
-      const failure = pass.failure
+      const finalFailure = pass.failure ?? sharedFailure;
+      const failure = finalFailure
         ? {
-            code: pass.failure.code,
-            message: describeSyncError(pass.failure.code).message,
-            retryAfterAt: pass.failure.retryAfterAt,
+            code: finalFailure.code,
+            message: describeSyncError(finalFailure.code).message,
+            retryAfterAt: finalFailure.retryAfterAt,
           }
         : null;
+      const outcome =
+        pass.outcome === 'unbound' && (sharedCopiesExist || changedPlanIds.length > 0)
+          ? 'idle'
+          : pass.outcome === 'idle' && forkChangedPlanIds.length > 0
+            ? 'pulled'
+            : pass.outcome;
       return {
-        outcome: pass.outcome === 'idle' && forkChangedPlanIds.length > 0 ? 'pulled' : pass.outcome,
-        pushedOps: pass.pushedOps,
-        acceptedAcks: pass.acceptedAcks,
-        pulledOps: pass.pulledOps,
+        outcome,
+        pushedOps: pass.pushedOps + (sharedResult?.pushedOps ?? 0),
+        acceptedAcks: pass.acceptedAcks + (sharedResult?.acceptedAcks ?? 0),
+        pulledOps: pass.pulledOps + (sharedResult?.pulledOps ?? 0),
         cursorLibrarySeq: pass.cursorLibrarySeq,
         changedPlanIds,
         failure,
@@ -1180,6 +1309,34 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       const actorMemberId = await resolveActorMemberId(input.planId);
       const chosen =
         'candidateId' in input.chosen ? { chosenCandidateId: input.chosen.candidateId } : { chosenValue: input.chosen.value };
+      const sharedCopy = await readSharedCopy(driver, input.planId);
+      if (sharedCopy) {
+        const resolved = await resolveSharedConflict(driver, {
+          planId: input.planId,
+          register: input.register,
+          resolvedCandidateIds: input.resolvedCandidateIds,
+          chosen: 'candidateId' in input.chosen ? { candidateId: input.chosen.candidateId } : { value: input.chosen.value },
+          now: clock.nowIso(),
+        });
+        let pushed = false;
+        const credentialScope = await resolveScope();
+        const credential = credentialScope ? await credentials.read(credentialScope) : null;
+        if (credential?.state === 'active' && credentialScope) {
+          const sharedPass = await runSharedSyncPass({
+            driver,
+            transport,
+            clock,
+            accountId: credentialScope.accountId,
+            generateReplicaId,
+          });
+          await markCredentialRevokedIfNeeded(sharedPass.failure?.code ?? null);
+          pushed = sharedPass.pushedOps > 0 || sharedPass.pulledOps > 0;
+        }
+        const status = await buildStatus();
+        emit({ type: 'status', status });
+        emit({ type: 'conflict', openCount: status.openConflictCount });
+        return { planId: input.planId, register: input.register, conflictId: input.conflictId, opId: resolved.opId, pushed };
+      }
       const op = await boundCommands.run(
         { planId: input.planId, actorMemberId },
         (ctx) =>

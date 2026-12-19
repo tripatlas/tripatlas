@@ -1,0 +1,616 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { resolvePlanOperatorForBinding, type MemberView, type OperatorBindingProvider } from '@tripatlas/core';
+import {
+  applyOp,
+  authorOp,
+  createMergeState,
+  exportSnapshot,
+  SYNC_MERGE_RULES_VERSION,
+  SYNC_PROTOCOL_VERSION,
+  type MergeState,
+  type SyncOp,
+} from '@tripatlas/sync';
+
+import {
+  applySharedRemotePage,
+  bootstrapSharedCopy,
+  createDefaultBoundCommands,
+  createMemoryAttachmentFileStore,
+  createSqliteMaintenanceCoordinator,
+  createSqliteOperatorBindingForExecutor,
+  createSqliteSyncedWorkspaceStore,
+  createSqliteWorkspaceStore,
+  createSyncCoordinator,
+  createSyncPort,
+  listSharedCopies,
+  LOCAL_MIGRATIONS,
+  migrate,
+  readSharedSyncSummary,
+  resolveSharedConflict,
+  runSharedSyncPass,
+  type SharedSyncPassResult,
+} from '../src/index.js';
+import type { SqliteDriver } from '../src/driver.js';
+import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+import { FakeSyncServerTransport, InMemorySyncCredentialStore } from './support/syncDoubles.js';
+
+type Row = Record<string, unknown>;
+
+const tempDirs: string[] = [];
+const drivers: Array<{ close(): Promise<void> }> = [];
+
+afterEach(async () => {
+  for (const driver of drivers.splice(0)) await driver.close().catch(() => undefined);
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const NOW = '2026-01-01T00:00:00.000Z';
+
+interface SeededPlan {
+  state: MergeState;
+  snapshot: Record<string, unknown>;
+  ops: SyncOp[];
+}
+
+async function openDriver(): Promise<SqliteDriver> {
+  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-shared-sync-'));
+  tempDirs.push(dir);
+  const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+  drivers.push(driver);
+  await driver.open();
+  await migrate(driver, LOCAL_MIGRATIONS);
+  return driver;
+}
+
+function baseRegisters(planId: string, title: string, actorMemberId: string): Array<{ register: string; value: unknown }> {
+  const owner = `owner-${planId}`;
+  return [
+    { register: 'plan/title', value: title },
+    { register: 'plan/origin', value: '上海' },
+    { register: 'plan/destinations', value: ['杭州'] },
+    { register: 'plan/travelers', value: 2 },
+    { register: 'plan/preferences', value: {} },
+    { register: 'plan/memberRoles', value: [] },
+    { register: 'plan/lifecycle', value: { deleted: false, deletedAt: null } },
+    { register: `member/${owner}/profile`, value: { displayName: '所有者', seq: 1 } },
+    { register: `member/${owner}/role`, value: 'owner' },
+    { register: `member/${owner}/lifecycle`, value: { status: 'active' } },
+    { register: `member/${actorMemberId}/profile`, value: { displayName: '参与者', seq: 2 } },
+    { register: `member/${actorMemberId}/role`, value: 'participant' },
+    { register: `member/${actorMemberId}/lifecycle`, value: { status: 'active' } },
+  ];
+}
+
+function seedPlanState(
+  planId: string,
+  libraryId: string,
+  title: string,
+  actorMemberId = `part-${planId}`,
+): SeededPlan {
+  const state = createMergeState({
+    libraryId,
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+  });
+  const ops: SyncOp[] = [];
+  let replicaSeq = 0;
+  for (const write of baseRegisters(planId, title, actorMemberId)) {
+    replicaSeq += 1;
+    const op = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId,
+      planId,
+      replicaId: `seed:${planId}`,
+      replicaSeq,
+      actorMemberId,
+      writes: [write],
+      knowledge: state.knowledge,
+      maxLamport: state.maxLamport,
+    });
+    const applied = applyOp(state, op);
+    if (applied.status !== 'applied') throw new Error(`seed failed: ${applied.status}`);
+    ops.push(op);
+  }
+  const full = exportSnapshot(state);
+  const planSnapshot = full.plans[planId];
+  const snapshot = {
+    ...full,
+    plans: planSnapshot ? { [planId]: planSnapshot } : {},
+  } as Record<string, unknown>;
+  return { state, snapshot, ops };
+}
+
+function remoteTitleOp(seeded: SeededPlan, planId: string, title: string, replicaId = 'remote-replica'): SyncOp {
+  return authorOp({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+    libraryId: seeded.state.libraryId,
+    planId,
+    replicaId,
+    replicaSeq: 1,
+    actorMemberId: 'part-' + planId,
+    writes: [{ register: 'plan/title', value: title }],
+    knowledge: seeded.state.knowledge,
+    maxLamport: seeded.state.maxLamport,
+  });
+}
+
+function snapshotResponse(planId: string, libraryId: string, epoch: number, seq: number, plan: SeededPlan) {
+  return {
+    status: 200,
+    json: { plan_id: planId, library_id: libraryId, epoch, library_seq: seq, snapshot: plan.snapshot },
+  };
+}
+
+function deps(driver: SqliteDriver, transport: FakeSyncServerTransport, accountId = 'acct-1') {
+  let counter = 0;
+  return {
+    driver,
+    transport,
+    accountId,
+    clock: { nowIso: () => NOW },
+    generateReplicaId: () => `shared-replica-${++counter}`,
+  };
+}
+
+describe('共享计划本地副本同步', () => {
+  it('发现多个共享计划并拉取快照物化；增量拉取推进每个计划游标', async () => {
+    const driver = await openDriver();
+    const planA = seedPlanState('plan-a', 'lib-a', '计划A');
+    const planB = seedPlanState('plan-b', 'lib-b', '计划B', 'part-plan-b');
+    const transport = new FakeSyncServerTransport();
+    const plans = [
+      { plan_id: 'plan-a', library_id: 'lib-a', epoch: 1, library_seq: planA.ops.length, role: 'owner', member_id: 'part-plan-a' },
+      { plan_id: 'plan-b', library_id: 'lib-b', epoch: 3, library_seq: planB.ops.length, role: 'participant', member_id: 'part-plan-b' },
+    ];
+    transport.onGet('/api/sync/v1/shared/plans', () => ({ status: 200, json: { plans } }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-a/snapshot', () =>
+      snapshotResponse('plan-a', 'lib-a', 1, planA.ops.length, planA),
+    );
+    transport.onGet('/api/sync/v1/shared/plans/plan-b/snapshot', () =>
+      snapshotResponse('plan-b', 'lib-b', 3, planB.ops.length, planB),
+    );
+    const extraOps: Record<string, Array<{ library_seq: number; op: SyncOp }>> = { 'plan-a': [], 'plan-b': [] };
+    for (const planId of ['plan-a', 'plan-b']) {
+      transport.onGet(`/api/sync/v1/shared/plans/${planId}/ops`, (req) => {
+        const since = Number(req.query?.['since'] ?? 0);
+        const all = extraOps[planId] ?? [];
+        const page = all.filter((item) => item.library_seq > since);
+        const next = page.length > 0 ? page[page.length - 1]!.library_seq : since;
+        return {
+          status: 200,
+          json: {
+            plan_id: planId,
+            library_id: planId === 'plan-a' ? 'lib-a' : 'lib-b',
+            epoch: planId === 'plan-a' ? 1 : 3,
+            library_seq: Math.max(next, planId === 'plan-a' ? planA.ops.length : planB.ops.length),
+            ops: page.map((item) => ({ ...item, plan_id: planId })),
+            next_cursor: next,
+            has_more: false,
+          },
+        };
+      });
+    }
+
+    const first: SharedSyncPassResult = await runSharedSyncPass(deps(driver, transport));
+    expect(first.outcome).toBe('pulled');
+    expect(first.changedPlanIds).toEqual(['plan-a', 'plan-b']);
+    expect(first.failure).toBeNull();
+
+    const copies = await listSharedCopies(driver);
+    expect(copies.map((copy) => copy.plan_id)).toEqual(['plan-a', 'plan-b']);
+    expect(copies.map((copy) => copy.account_id)).toEqual(['acct-1', 'acct-1']);
+    const plansRows = await driver.query<Row>('SELECT id, title FROM plans ORDER BY id');
+    expect(plansRows).toEqual([
+      { id: 'plan-a', title: '计划A' },
+      { id: 'plan-b', title: '计划B' },
+    ]);
+    const members = await driver.query<Row>('SELECT member_id, role FROM plan_members WHERE plan_id = ? ORDER BY member_id', ['plan-b']);
+    expect(members).toEqual([
+      { member_id: 'owner-plan-b', role: 'owner' },
+      { member_id: 'part-plan-b', role: 'participant' },
+    ]);
+
+    // 增量操作：远端修改标题后再次 pass。
+    const updateOp = remoteTitleOp(planA, 'plan-a', '计划A-远端更新');
+    extraOps['plan-a']!.push({ library_seq: planA.ops.length + 1, op: updateOp });
+    const second = await runSharedSyncPass(deps(driver, transport));
+    expect(second.pulledOps).toBeGreaterThan(0);
+    expect(second.changedPlanIds).toContain('plan-a');
+    const row = await driver.query<Row>('SELECT title FROM plans WHERE id = ?', ['plan-a']);
+    expect(row[0]?.['title']).toBe('计划A-远端更新');
+    const copyA = (await listSharedCopies(driver)).find((copy) => copy.plan_id === 'plan-a');
+    expect(copyA?.library_seq).toBe(planA.ops.length + 1);
+    expect(copyA?.epoch).toBe(1);
+    const appliedOps = await driver.query<Row>('SELECT op_id FROM sync_shared_applied_ops WHERE plan_id = ?', ['plan-a']);
+    expect(appliedOps.map((item) => item['op_id'])).toContain(updateOp.opId);
+  });
+
+  it('离线业务写入进入共享发件箱并推送成功；拒绝可重试保留、永久拒绝隔离', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-b', 'lib-b', '计划B共享');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-b',
+      accountId: 'acct-1',
+      memberId: 'part-plan-b',
+      role: 'participant',
+      libraryId: 'lib-b',
+      epoch: 2,
+      librarySeq: 10,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-seed',
+    });
+
+    const store = createSqliteSyncedWorkspaceStore(driver, { now: () => NOW });
+    const current = await store.plans.findById('plan-b');
+    expect(current).toBeTruthy();
+    await store.plans.update({ ...current!, title: '计划B-离线改名' });
+    const outbox = await driver.query<Row>('SELECT op_id, envelope_json, state FROM sync_shared_outbox WHERE plan_id = ?', ['plan-b']);
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]?.['state']).toBe('pending');
+    const envelope = JSON.parse(String(outbox[0]?.['envelope_json'])) as SyncOp;
+    expect(envelope.actorMemberId).toBe('part-plan-b');
+    expect(envelope.libraryId).toBe('lib-b');
+    expect(envelope.planId).toBe('plan-b');
+    expect(envelope.writes[0]?.register).toBe('plan/title');
+
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-b',
+            library_id: 'lib-b',
+            epoch: 2,
+            library_seq: 11,
+            role: 'participant',
+            member_id: 'part-plan-b',
+          },
+        ],
+      },
+    }));
+    const pushedOps: SyncOp[] = [];
+    transport.onPost('/api/sync/v1/shared/plans/plan-b/ops', (req) => {
+      const ops = (req.json as { ops: SyncOp[] }).ops;
+      pushedOps.push(...ops);
+      return {
+        status: 200,
+        json: {
+          results: ops.map((op) => ({
+            op_id: op.opId,
+            plan_id: 'plan-b',
+            status: 'accepted',
+            library_seq: 11,
+            epoch: 2,
+          })),
+          library_seq: 11,
+          epoch: 2,
+        },
+      };
+    });
+    transport.onGet('/api/sync/v1/shared/plans/plan-b/ops', (req) => {
+      const since = Number(req.query?.['since'] ?? 0);
+      const ops = since < 11 ? pushedOps.map((op, index) => ({ library_seq: 11 + index, op })) : [];
+      const next = ops.length > 0 ? ops[ops.length - 1]!.library_seq : since;
+      return {
+        status: 200,
+        json: {
+          plan_id: 'plan-b',
+          library_id: 'lib-b',
+          epoch: 2,
+          library_seq: 11,
+          ops: ops.map((item) => ({ ...item, plan_id: 'plan-b' })),
+          next_cursor: next,
+          has_more: false,
+        },
+      };
+    });
+
+    const pass = await runSharedSyncPass(deps(driver, transport));
+    expect(['pushed', 'pulled']).toContain(pass.outcome);
+    expect(pass.pushedOps).toBe(1);
+    expect(pass.acceptedAcks).toBe(1);
+    expect(pushRespOk(transport)).toBe(true);
+    expect(await driver.query<Row>('SELECT op_id FROM sync_shared_outbox WHERE plan_id = ?', ['plan-b'])).toHaveLength(0);
+    const copy = (await listSharedCopies(driver))[0]!;
+    expect(copy.library_seq).toBe(11);
+    const updated = await driver.query<Row>('SELECT title FROM plans WHERE id = ?', ['plan-b']);
+    expect(updated[0]?.['title']).toBe('计划B-离线改名');
+
+    // 永久拒绝隔离到 quarantined。
+    const store2 = createSqliteSyncedWorkspaceStore(driver, { now: () => NOW });
+    const current2 = await store2.plans.findById('plan-b');
+    await store2.plans.update({ ...current2!, title: '计划B-将被拒绝' });
+    transport.onPost('/api/sync/v1/shared/plans/plan-b/ops', (req) => {
+      const ops = (req.json as { ops: SyncOp[] }).ops;
+      return {
+        status: 200,
+        json: {
+          results: ops.map((op) => ({
+            op_id: op.opId,
+            plan_id: 'plan-b',
+            status: 'rejected_permanent',
+            code: 'FORBIDDEN',
+          })),
+          library_seq: 12,
+          epoch: 2,
+        },
+      };
+    });
+    await runSharedSyncPass(deps(driver, transport));
+    const quarantined = await driver.query<Row>(
+      "SELECT state, quarantine_code FROM sync_shared_outbox WHERE plan_id = 'plan-b'",
+    );
+    expect(quarantined).toEqual([{ state: 'quarantined', quarantine_code: 'FORBIDDEN' }]);
+    const summary = await readSharedSyncSummary(driver, NOW);
+    expect(summary.quarantinedCount).toBe(1);
+  });
+
+  it('远端并发修改与本地待发操作形成冲突，读模型展示并可解决', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-c', 'lib-c', '计划C');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-c',
+      accountId: 'acct-1',
+      memberId: 'part-plan-c',
+      role: 'participant',
+      libraryId: 'lib-c',
+      epoch: 1,
+      librarySeq: 10,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-c',
+    });
+    const store = createSqliteSyncedWorkspaceStore(driver, { now: () => NOW });
+    const current = await store.plans.findById('plan-c');
+    await store.plans.update({ ...current!, title: '计划C-本地修改' });
+    const localOutbox = await driver.query<Row>("SELECT op_id FROM sync_shared_outbox WHERE plan_id = 'plan-c' AND state = 'pending'");
+    const localOpId = String(localOutbox[0]?.['op_id']);
+    const remote = remoteTitleOp(plan, 'plan-c', '计划C-远端并发');
+    await applySharedRemotePage(driver, {
+      planId: 'plan-c',
+      epoch: 1,
+      ops: [{ library_seq: 11, op: remote }],
+      nextCursor: 11,
+      now: NOW,
+    });
+    const summary = await readSharedSyncSummary(driver, NOW);
+    expect(summary.conflicts).toHaveLength(1);
+    const conflict = summary.conflicts[0]!;
+    expect(conflict.planId).toBe('plan-c');
+    expect(conflict.register).toBe('plan/title');
+    expect(conflict.candidates).toHaveLength(2);
+    expect(conflict.candidates.find((candidate) => candidate.opId === localOpId)?.pending).toBe(true);
+    expect(summary.plans[0]?.openConflictCount).toBe(1);
+
+    const resolved = await resolveSharedConflict(driver, {
+      planId: 'plan-c',
+      register: conflict.register,
+      resolvedCandidateIds: conflict.candidates.map((candidate) => candidate.opId),
+      chosen: { candidateId: localOpId },
+      now: NOW,
+    });
+    expect(resolved.opId).toBeTruthy();
+    const after = await readSharedSyncSummary(driver, NOW);
+    expect(after.conflicts).toHaveLength(0);
+    const outboxAfter = await driver.query<Row>("SELECT envelope_json FROM sync_shared_outbox WHERE plan_id = 'plan-c' ORDER BY replica_seq");
+    const resolution = JSON.parse(String(outboxAfter[outboxAfter.length - 1]?.['envelope_json'])) as SyncOp;
+    expect(resolution.resolution?.register).toBe('plan/title');
+    expect(resolution.resolution?.chosen).toEqual({ candidateId: localOpId });
+    const title = await driver.query<Row>("SELECT title FROM plans WHERE id = 'plan-c'");
+    expect(title[0]?.['title']).toBe('计划C-本地修改');
+  });
+
+  it('权限收回/计划消失清理本地业务行与共享同步表；共享成员映射按账号角色解析', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-d', 'lib-d', '计划D');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-d',
+      accountId: 'acct-1',
+      memberId: 'part-plan-d',
+      role: 'participant',
+      libraryId: 'lib-d',
+      epoch: 1,
+      librarySeq: 5,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-d',
+    });
+    // 添加附件与冲突，验证清理。
+    await driver.execute(
+      `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, sha256, created_at, deleted_at)
+       VALUES ('att-shared', 'plan-d', NULL, 'a.txt', 'text/plain', 3, ?, ?, NULL)`,
+      ['a'.repeat(64), NOW],
+    );
+    await driver.execute(
+      "INSERT INTO sync_blob_cache (sha256, state, local_key, byte_size, updated_at) VALUES (?, 'ready', 'p', 3, ?)",
+      ['a'.repeat(64), NOW],
+    );
+
+    const provider = createSqliteOperatorBindingForExecutor(driver);
+    const binding = await provider();
+    expect(binding.sharedMemberIdByPlan?.['plan-d']).toBe('part-plan-d');
+    const members: MemberView[] = [
+      {
+        id: 'owner-plan-d', planId: 'plan-d', userId: null, role: 'owner', displayName: '所有者', avatarUrl: null,
+        contactType: 'none', contactValue: null, joinedAt: NOW, seq: 1, status: 'active',
+      },
+      {
+        id: 'part-plan-d', planId: 'plan-d', userId: 'acct-1', role: 'participant', displayName: '参与者', avatarUrl: null,
+        contactType: 'none', contactValue: null, joinedAt: NOW, seq: 2, status: 'active',
+      },
+    ];
+    const access = resolvePlanOperatorForBinding('plan-d', members, binding as Parameters<typeof resolvePlanOperatorForBinding>[2]);
+    expect(access.bindingState).toBe('bound');
+    expect(access.role).toBe('participant');
+    expect(access.source).toBe('bound-account');
+    expect(access.actions).toContain('expense:create');
+    expect(access.actions).not.toContain('plan:transfer');
+    expect(access.actions).not.toContain('share:manage');
+
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          { plan_id: 'plan-d', library_id: 'lib-d', epoch: 1, library_seq: 5, role: 'participant', member_id: 'part-plan-d' },
+        ],
+      },
+    }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-d/ops', () => ({
+      status: 200,
+      json: { plan_id: 'plan-d', library_id: 'lib-d', epoch: 1, library_seq: 5, ops: [], next_cursor: 5, has_more: false },
+    }));
+    await runSharedSyncPass(deps(driver, transport));
+    expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-d'")).toHaveLength(1);
+
+    // 权限收回：发现列表不再包含该计划。
+    transport.onGet('/api/sync/v1/shared/plans', () => ({ status: 200, json: { plans: [] } }));
+    const removed = await runSharedSyncPass(deps(driver, transport));
+    expect(removed.removedPlanIds).toEqual(['plan-d']);
+    expect(removed.changedPlanIds).toEqual([]);
+    for (const table of ['sync_shared_copies', 'sync_shared_outbox', 'sync_shared_conflicts', 'sync_shared_applied_ops']) {
+      const rows = await driver.query<Row>(`SELECT COUNT(*) AS total FROM ${table}`);
+      expect(Number(rows[0]?.['total'] ?? 0)).toBe(0);
+    }
+    expect(await driver.query<Row>("SELECT id FROM plans WHERE id = 'plan-d'")).toHaveLength(0);
+    expect(await driver.query<Row>("SELECT member_id FROM plan_members WHERE plan_id = 'plan-d'")).toHaveLength(0);
+    expect(await driver.query<Row>("SELECT id FROM attachments WHERE plan_id = 'plan-d'")).toHaveLength(0);
+    const cache = await driver.query<Row>('SELECT state FROM sync_blob_cache WHERE sha256 = ?', ['a'.repeat(64)]);
+    expect(cache[0]?.['state']).toBe('missing');
+    void ({} as OperatorBindingProvider);
+  });
+});
+
+describe('SyncPort 共享计划集成', () => {
+  it('syncNow 发现共享计划并展示/解决冲突，离线修改随解决操作推送收敛', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-s', 'lib-s', '共享集成');
+    const transport = new FakeSyncServerTransport();
+    const plansPayload = [
+      { plan_id: 'plan-s', library_id: 'lib-s', epoch: 1, library_seq: 10, role: 'participant', member_id: 'part-plan-s' },
+    ];
+    transport.onGet('/api/sync/v1/shared/plans', () => ({ status: 200, json: { plans: plansPayload } }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-s/snapshot', () =>
+      snapshotResponse('plan-s', 'lib-s', 1, 10, plan),
+    );
+    let serverSeq = 10;
+    transport.onGet('/api/sync/v1/shared/plans/plan-s/ops', (req) => {
+      const since = Number(req.query?.['since'] ?? 0);
+      return {
+        status: 200,
+        json: {
+          plan_id: 'plan-s',
+          library_id: 'lib-s',
+          epoch: 1,
+          library_seq: serverSeq,
+          ops: [],
+          next_cursor: since < serverSeq ? serverSeq : since,
+          has_more: false,
+        },
+      };
+    });
+    transport.onPost('/api/sync/v1/shared/plans/plan-s/ops', (req) => {
+      const ops = (req.json as { ops: SyncOp[] }).ops;
+      const results = ops.map((op) => {
+        serverSeq += 1;
+        return { op_id: op.opId, plan_id: 'plan-s', status: 'accepted', library_seq: serverSeq, epoch: 1 };
+      });
+      return { status: 200, json: { results, library_seq: serverSeq, epoch: 1 } };
+    });
+    const credentials = new InMemorySyncCredentialStore();
+    transport.onGet('/api/sync/v1/protocol', () => ({
+      status: 200,
+      json: {
+        instance_id: 'inst-1',
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        minClientVersion: '0.2.0',
+      },
+    }));
+    transport.onPost('/api/auth/login', () => ({
+      status: 200,
+      json: { token: 'sess-token', user: { id: 'acct-1', displayName: '测试用户', email: 'u@example.com' } },
+    }));
+    transport.onPost('/api/auth/device-credentials', () => ({
+      status: 200,
+      json: { credential: { id: 'dev-1', label: '本机' }, token: 'dev-token' },
+    }));
+    const maintenance = createSqliteMaintenanceCoordinator(driver, { now: () => NOW });
+    const boundCommands = createDefaultBoundCommands(driver, () => NOW);
+    const coordinator = createSyncCoordinator({
+      driver,
+      maintenance,
+      transport,
+      boundCommands,
+      clock: { nowIso: () => NOW },
+      clientVersion: '0.2.0',
+    });
+    const port = createSyncPort({
+      driver,
+      coordinator,
+      boundCommands,
+      transport,
+      credentials,
+      maintenance,
+      attachmentFiles: createMemoryAttachmentFileStore(),
+      store: createSqliteWorkspaceStore(driver),
+      operatorBinding: createSqliteOperatorBindingForExecutor(driver),
+      clock: { nowIso: () => NOW },
+      instanceId: 'inst-1',
+      clientVersion: '0.2.0',
+      random: () => 0.5,
+    });
+    await port.connect('https://sync.test');
+    await port.signIn({ email: 'u@example.com', password: 'p' });
+
+    const pass = await port.syncNow({ reason: 'manual' });
+    expect(pass.outcome).toBe('pulled');
+    expect(pass.changedPlanIds).toEqual(['plan-s']);
+    expect(pass.failure).toBeNull();
+    expect((await listSharedCopies(driver)).map((copy) => copy.plan_id)).toEqual(['plan-s']);
+
+    const store = createSqliteSyncedWorkspaceStore(driver, { now: () => NOW });
+    const current = await store.plans.findById('plan-s');
+    await store.plans.update({ ...current!, title: '集成-本地离线' });
+    const localOutbox = await driver.query<Row>("SELECT op_id FROM sync_shared_outbox WHERE plan_id = 'plan-s' AND state = 'pending'");
+    const localOpId = String(localOutbox[0]?.['op_id']);
+    const remote = remoteTitleOp(plan, 'plan-s', '集成-远端并发');
+    await applySharedRemotePage(driver, {
+      planId: 'plan-s',
+      epoch: 1,
+      ops: [{ library_seq: 11, op: remote }],
+      nextCursor: 11,
+      now: NOW,
+    });
+    const conflicts = await port.listConflicts();
+    expect(conflicts).toHaveLength(1);
+    const conflict = conflicts[0]!;
+    expect(conflict.candidates.some((candidate) => candidate.opId === localOpId)).toBe(true);
+    const resolved = await port.resolveConflict({
+      planId: 'plan-s',
+      register: conflict.register,
+      conflictId: conflict.conflictId,
+      resolvedCandidateIds: conflict.candidates.map((candidate) => candidate.opId),
+      chosen: { candidateId: localOpId },
+    });
+    expect(resolved.pushed).toBe(true);
+    expect(await port.listConflicts()).toHaveLength(0);
+    const title = await driver.query<Row>("SELECT title FROM plans WHERE id = 'plan-s'");
+    expect(title[0]?.['title']).toBe('集成-本地离线');
+    const status = await port.readStatus();
+    expect(status.openConflictCount).toBe(0);
+    expect(status.canSync).toBe(true);
+  });
+});
+
+function pushRespOk(transport: FakeSyncServerTransport): boolean {
+  return transport.count('POST', '/api/sync/v1/shared/plans/plan-b/ops') > 0;
+}

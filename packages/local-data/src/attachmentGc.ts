@@ -117,23 +117,40 @@ export async function collectAttachmentReferences(executor: SqliteExecutor): Pro
     collectValueReferences(parseJson(row['envelope_json']), into);
   }
 
+  const mergeStates: unknown[] = [];
   const mergeRows = await executor.query<Row>('SELECT state_json FROM sync_merge_state WHERE id = 1');
-  const merge = parseJson(mergeRows[0]?.['state_json']);
-  if (merge && typeof merge === 'object' && !Array.isArray(merge)) {
-    const plans = (merge as Record<string, unknown>)['plans'];
-    if (plans && typeof plans === 'object' && !Array.isArray(plans)) {
-      for (const plan of Object.values(plans as Record<string, unknown>)) {
-        const registers =
-          plan && typeof plan === 'object' && !Array.isArray(plan)
-            ? (plan as Record<string, unknown>)['registers']
-            : null;
-        if (!registers || typeof registers !== 'object' || Array.isArray(registers)) continue;
-        for (const [register, candidates] of Object.entries(registers as Record<string, unknown>)) {
-          addAttachmentRegisterReferences(register, into);
-          collectValueReferences(candidates, into);
+  mergeStates.push(parseJson(mergeRows[0]?.['state_json']));
+  const sharedCopies = await executor.query<Row>('SELECT state_json FROM sync_shared_copies');
+  for (const row of sharedCopies) mergeStates.push(parseJson(row['state_json']));
+  for (const merge of mergeStates) {
+    if (merge && typeof merge === 'object' && !Array.isArray(merge)) {
+      const plans = (merge as Record<string, unknown>)['plans'];
+      if (plans && typeof plans === 'object' && !Array.isArray(plans)) {
+        for (const plan of Object.values(plans as Record<string, unknown>)) {
+          const registers =
+            plan && typeof plan === 'object' && !Array.isArray(plan)
+              ? (plan as Record<string, unknown>)['registers']
+              : null;
+          if (!registers || typeof registers !== 'object' || Array.isArray(registers)) continue;
+          for (const [register, candidates] of Object.entries(registers as Record<string, unknown>)) {
+            addAttachmentRegisterReferences(register, into);
+            collectValueReferences(candidates, into);
+          }
         }
       }
     }
+  }
+
+  const sharedConflicts = await executor.query<Row>('SELECT register, candidates_json FROM sync_shared_conflicts');
+  for (const row of sharedConflicts) {
+    addAttachmentRegisterReferences(row['register'], into);
+    collectValueReferences(parseJson(row['candidates_json']), into);
+  }
+  const sharedOutbox = await executor.query<Row>(
+    "SELECT envelope_json FROM sync_shared_outbox WHERE state = 'pending'",
+  );
+  for (const row of sharedOutbox) {
+    collectValueReferences(parseJson(row['envelope_json']), into);
   }
 
   return { attachmentIds: ids, sha256s: shas };

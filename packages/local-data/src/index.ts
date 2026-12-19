@@ -17,7 +17,7 @@ export {
   createSqliteWorkspaceStoreForExecutor,
   createSqliteBackupPort,
 } from './workspaceStore.js';
-export { createSqliteOperatorBindingProvider } from './operatorBinding.js';
+export { createSqliteOperatorBindingProvider, createSqliteOperatorBindingForExecutor } from './operatorBinding.js';
 export {
   createSqliteSyncedWorkspaceStore,
   type SyncedWorkspaceStoreOptions,
@@ -151,3 +151,28 @@ export {
   type LegacyAttachmentIssue,
   type LegacyBlobWriter,
 } from './blobMigration.js';
+export {
+  applySharedRemotePage,
+  bootstrapSharedCopy,
+  hasSharedCopies,
+  listSharedCopies,
+  openSharedTxRuntime,
+  purgeSharedCopy,
+  purgeSharedCopyInTx,
+  readSharedCopy,
+  readSharedSyncSummary,
+  refreshSharedConflicts,
+  resolveSharedConflict,
+  runSharedSyncPass,
+  type ApplySharedRemotePageInput,
+  type ApplySharedRemotePageResult,
+  type BootstrapSharedCopyInput,
+  type ResolveSharedConflictInput,
+  type SharedCopyRow,
+  type SharedOutboxRow,
+  type SharedSyncFailure,
+  type SharedSyncPassDeps,
+  type SharedSyncPassResult,
+  type SharedSyncReadSummary,
+  type SharedTxRuntime,
+} from './sharedSync.js';

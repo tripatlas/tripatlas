@@ -109,12 +109,12 @@ async function countRows(driver: import('../src/driver.js').SqliteDriver, sql: s
   return Number(rows[0]?.['total'] ?? 0);
 }
 
-describe('迁移 v7', () => {
-  it('空库升级到 user_version=7 并补齐外围元数据列与新表', async () => {
+describe('迁移 v7/v8', () => {
+  it('空库升级到 user_version=8 并补齐外围元数据列与新表', async () => {
     const driver = await openDriver();
     await migrate(driver, LOCAL_MIGRATIONS);
 
-    expect(await getUserVersion(driver)).toBe(7);
+    expect(await getUserVersion(driver)).toBe(8);
 
     expect(await columnNames(driver, 'sync_ack_receipts')).toEqual(
       expect.arrayContaining(['epoch', 'replica_id', 'replica_seq']),
@@ -128,26 +128,41 @@ describe('迁移 v7', () => {
     expect(await columnNames(driver, 'sync_runtime_state')).toEqual(
       expect.arrayContaining(['state', 'reason_code', 'attempt_count', 'retry_after_at', 'updated_at']),
     );
+    expect(await columnNames(driver, 'sync_shared_copies')).toEqual(
+      expect.arrayContaining(['plan_id', 'account_id', 'library_id', 'epoch', 'library_seq', 'member_id', 'role', 'state_json']),
+    );
+    for (const table of [
+      'sync_shared_copies',
+      'sync_shared_outbox',
+      'sync_shared_applied_ops',
+      'sync_shared_conflicts',
+    ]) {
+      expect(SYNC_TABLES).toContain(table);
+      expect(BACKUP_TABLES).not.toContain(table);
+    }
   });
 
-  it('v6 库可增量升级到 v7 且幂等', async () => {
+  it('v6 库可增量升级到 v8 且幂等', async () => {
     const driver = await openDriver();
     const upToV6 = LOCAL_MIGRATIONS.filter((migration) => migration.version <= 6);
     await migrate(driver, upToV6);
     expect(await getUserVersion(driver)).toBe(6);
 
     await migrate(driver, LOCAL_MIGRATIONS);
-    expect(await getUserVersion(driver)).toBe(7);
+    expect(await getUserVersion(driver)).toBe(8);
     expect(await columnNames(driver, 'sync_ack_receipts')).toContain('epoch');
+    expect(await columnNames(driver, 'sync_shared_copies')).toContain('account_id');
 
-    // 重复运行不抛错、版本保持 7。
+    // 重复运行不抛错、版本保持 8。
     await migrate(driver, LOCAL_MIGRATIONS);
-    expect(await getUserVersion(driver)).toBe(7);
+    expect(await getUserVersion(driver)).toBe(8);
   });
 
-  it('sync_runtime_state 进 SYNC_TABLES，不进 BACKUP_TABLES', () => {
+  it('sync_runtime_state 与共享副本表进 SYNC_TABLES，不进 BACKUP_TABLES', () => {
     expect(SYNC_TABLES).toContain('sync_runtime_state');
     expect(BACKUP_TABLES).not.toContain('sync_runtime_state');
+    expect(SYNC_TABLES).toContain('sync_shared_copies');
+    expect(BACKUP_TABLES).not.toContain('sync_shared_copies');
   });
 });
 

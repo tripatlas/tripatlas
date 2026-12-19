@@ -19,6 +19,7 @@ import type {
 import { BoundSyncError, openBoundTxRuntime, type BoundOpWrite, type BoundTxRuntime } from './boundCommands.js';
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
 import { exportLocalRegisters, type ExportedRegister } from './localRegisterExport.js';
+import { openSharedTxRuntime, readSharedCopy } from './sharedSync.js';
 import { createSqliteWorkspaceStore, createSqliteWorkspaceStoreForExecutor } from './workspaceStore.js';
 
 export interface SyncedWorkspaceStoreOptions {
@@ -32,11 +33,12 @@ interface TxHooks {
   finalize(): Promise<void>;
 }
 
-function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null): TxHooks {
+function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null, now: string): TxHooks {
   const touched = new Map<string, Map<string, ExportedRegister>>();
 
   async function snapshot(planId: string): Promise<void> {
-    if (!runtime || touched.has(planId)) return;
+    if (touched.has(planId)) return;
+    if (!runtime && !(await readSharedCopy(rawTx, planId))) return;
     const exported = await exportLocalRegisters(rawTx);
     const map = new Map<string, ExportedRegister>();
     for (const register of exported.registersByPlan[planId] ?? []) {
@@ -51,10 +53,12 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null): T
     },
 
     async finalize(): Promise<void> {
-      if (!runtime || touched.size === 0) return;
+      if (touched.size === 0) return;
       const after = await exportLocalRegisters(rawTx);
       const touchedPlanIds = [...touched.keys()].sort();
-      const authoredPlanIds: string[] = [];
+      const ownAuthoredPlanIds: string[] = [];
+      const sharedWrites: Array<{ planId: string; writes: BoundOpWrite[] }> = [];
+      const ownTouchedPlanIds: string[] = [];
       for (const planId of touchedPlanIds) {
         const before = touched.get(planId) ?? new Map<string, ExportedRegister>();
         const registersAfter = after.registersByPlan[planId] ?? [];
@@ -66,6 +70,13 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null): T
           }
         }
         if (writes.length === 0) continue;
+        const sharedCopy = await readSharedCopy(rawTx, planId);
+        if (sharedCopy) {
+          sharedWrites.push({ planId, writes });
+          continue;
+        }
+        if (!runtime) continue;
+        ownTouchedPlanIds.push(planId);
         const accountId = runtime.accountId ?? '';
         const links = await rawTx.query<{ member_id?: unknown }>(
           'SELECT member_id FROM sync_member_links WHERE plan_id = ? AND account_id = ?',
@@ -80,12 +91,26 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null): T
           );
         }
         await runtime.author(planId, memberId, writes);
-        authoredPlanIds.push(planId);
+        ownAuthoredPlanIds.push(planId);
       }
-      for (const planId of touchedPlanIds) {
-        await runtime.materialize(planId);
+      for (const item of sharedWrites) {
+        const sharedRuntime = await openSharedTxRuntime(rawTx, item.planId, now);
+        if (!sharedRuntime) {
+          throw new BoundSyncError('NOT_BOUND', '共享计划本地副本不存在，无法记录同步修改', { planId: item.planId });
+        }
+        await sharedRuntime.author(item.writes);
+        await sharedRuntime.materialize();
+        await sharedRuntime.finalize();
       }
-      await runtime.finalize(authoredPlanIds);
+      if (runtime) {
+        for (const planId of touchedPlanIds) {
+          if (ownTouchedPlanIds.includes(planId)) continue;
+          if (sharedWrites.some((item) => item.planId === planId)) continue;
+          if (await readSharedCopy(rawTx, planId)) continue;
+          await runtime.materialize(planId);
+        }
+        await runtime.finalize(ownAuthoredPlanIds);
+      }
     },
   };
 }
@@ -199,8 +224,9 @@ export function createSqliteSyncedWorkspaceStore(
     work: (store: WorkspaceStore, rawTx: SqliteExecutor) => Promise<T>,
   ): Promise<T> {
     return driver.transaction(async (rawTx) => {
-      const runtime = await openBoundTxRuntime(rawTx, clock());
-      const hooks = createTxHooks(rawTx, runtime);
+      const now = clock();
+      const runtime = await openBoundTxRuntime(rawTx, now);
+      const hooks = createTxHooks(rawTx, runtime, now);
       const txStore = createTxStore(createSqliteWorkspaceStoreForExecutor(rawTx), hooks);
       const result = await work(txStore, rawTx);
       await hooks.finalize();

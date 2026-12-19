@@ -441,6 +441,64 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    version: 8,
+    name: 'shared_plan_copies',
+    statements: [
+      // 账号可同步共享计划：每个计划一份本地完整副本（基线合并状态、副本元数据与增量游标）。
+      `CREATE TABLE IF NOT EXISTS sync_shared_copies (
+        plan_id TEXT PRIMARY KEY NOT NULL,
+        account_id TEXT,
+        library_id TEXT NOT NULL,
+        owner_user_id TEXT,
+        epoch INTEGER NOT NULL,
+        library_seq INTEGER NOT NULL DEFAULT 0,
+        member_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        replica_id TEXT NOT NULL,
+        replica_seq INTEGER NOT NULL DEFAULT 0,
+        protocol_version INTEGER NOT NULL,
+        merge_rules_version INTEGER NOT NULL,
+        purge_watermark INTEGER NOT NULL DEFAULT 0,
+        state_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS sync_shared_outbox (
+        op_id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        library_id TEXT NOT NULL,
+        replica_id TEXT NOT NULL,
+        replica_seq INTEGER NOT NULL,
+        lamport INTEGER NOT NULL DEFAULT 0,
+        envelope_json TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'quarantined')),
+        quarantine_code TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE (replica_id, replica_seq)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_shared_outbox_plan ON sync_shared_outbox (plan_id, replica_seq)`,
+      `CREATE TABLE IF NOT EXISTS sync_shared_applied_ops (
+        op_id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        library_id TEXT NOT NULL,
+        library_seq INTEGER NOT NULL,
+        payload_hash TEXT,
+        applied_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_shared_applied_plan ON sync_shared_applied_ops (plan_id, library_seq)`,
+      `CREATE TABLE IF NOT EXISTS sync_shared_conflicts (
+        conflict_id TEXT PRIMARY KEY NOT NULL,
+        plan_id TEXT NOT NULL,
+        register TEXT NOT NULL,
+        candidates_json TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'resolved')),
+        resolution_op_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_sync_shared_conflicts_plan ON sync_shared_conflicts (plan_id, state, conflict_id)`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -479,6 +537,10 @@ export const SYNC_TABLES: readonly string[] = [
   'sync_snapshot_meta',
   'sync_merge_state',
   'sync_runtime_state',
+  'sync_shared_copies',
+  'sync_shared_outbox',
+  'sync_shared_applied_ops',
+  'sync_shared_conflicts',
 ];
 
 /** 清空 / 恢复时需清理的全部表（业务表 + 同步表），逆序删除以满足外键依赖。 */

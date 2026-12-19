@@ -54,6 +54,8 @@ export interface WorkspaceOperatorBinding {
   readonly accountId?: string | null;
   readonly readOnly?: boolean;
   readonly memberIdByPlan?: Readonly<Record<string, string | null | undefined>>;
+  /** 共享计划本地副本的计划 → 成员映射；命中的计划按绑定账号成员解析（即使本机自有库未绑定）。 */
+  readonly sharedMemberIdByPlan?: Readonly<Record<string, string | null | undefined>>;
 }
 
 export type OperatorBindingProvider = () =>
@@ -153,47 +155,53 @@ export function resolvePlanOperatorForBinding(
   const bindingState: PlanOperatorBindingState = binding.state === 'bound' ? 'bound' : 'unbound';
   const readOnly = binding.readOnly === true;
   const accountId =
-    bindingState === 'bound' && typeof binding.accountId === 'string' && binding.accountId.trim().length > 0
+    typeof binding.accountId === 'string' && binding.accountId.trim().length > 0
       ? binding.accountId.trim()
       : null;
+  const isSharedCopy =
+    binding.sharedMemberIdByPlan !== undefined &&
+    Object.prototype.hasOwnProperty.call(binding.sharedMemberIdByPlan, planId);
+  const effectiveState: PlanOperatorBindingState = isSharedCopy ? 'bound' : bindingState;
 
-  if (bindingState === 'unbound') {
+  if (effectiveState === 'unbound') {
     const activeOwners = members.filter((member) => member.role === 'owner' && member.status === 'active');
     const owner =
       activeOwners.find((member) => member.userId === 'local-owner') ?? activeOwners[0];
-    if (!owner) return deniedAccess(planId, bindingState, accountId, readOnly);
+    if (!owner) return deniedAccess(planId, effectiveState, accountId, readOnly);
     return {
       planId,
-      bindingState,
+      bindingState: effectiveState,
       accountId,
       memberId: owner.id,
       role: owner.role,
       readOnly,
       source: 'local-owner',
       canRead: true,
-      actions: actionsFor(owner.role, bindingState, readOnly),
+      actions: actionsFor(owner.role, effectiveState, readOnly),
     };
   }
 
-  if (!accountId) return deniedAccess(planId, bindingState, accountId, readOnly);
-  const mappedMemberId = binding.memberIdByPlan?.[planId];
+  if (!accountId) return deniedAccess(planId, effectiveState, accountId, readOnly);
+  const mappedMemberId = isSharedCopy
+    ? binding.sharedMemberIdByPlan?.[planId]
+    : binding.memberIdByPlan?.[planId];
   if (typeof mappedMemberId !== 'string' || mappedMemberId.length === 0) {
-    return deniedAccess(planId, bindingState, accountId, readOnly);
+    return deniedAccess(planId, effectiveState, accountId, readOnly);
   }
   const member = members.find(
     (item) => item.id === mappedMemberId && item.status === 'active',
   );
-  if (!member) return deniedAccess(planId, bindingState, accountId, readOnly);
+  if (!member) return deniedAccess(planId, effectiveState, accountId, readOnly);
   return {
     planId,
-    bindingState,
+    bindingState: effectiveState,
     accountId,
     memberId: member.id,
     role: member.role,
     readOnly,
     source: 'bound-account',
     canRead: true,
-    actions: actionsFor(member.role, bindingState, readOnly),
+    actions: actionsFor(member.role, effectiveState, readOnly),
   };
 }
 
