@@ -531,6 +531,8 @@
   - 未绑定计划单事务物理删除投影行、关联附件行与在线幂等回执；已绑定计划在同一事务内从合并状态寄存器与 `appliedOps` 写元数据中移除目标实体寄存器、删除对应冲突与 blob 引用、将包含目标实体的命令回执改写为 `{ purged: true, entity_kind, entity_id }` 占位、提升 `library_epoch` 并生成检查点（清空旧操作日志与旧快照，写入仅含脱敏状态的新快照）、更新配额，然后删除投影与附件行；提交后回收无引用的 blob 行/文件及遗留附件文件。
   - 成功或阻塞均写 `compliance.data.purge` 审计（操作者 `system:compliance`、角色 `system`），仅记录计划、实体类型/ ID、阻塞计数、删除计数与 epoch 等元数据，不记录票据内容或文件名；阻塞原因 `entity_not_tombstoned` / `purge_references_unresolved` 以 `result=failed` 记录。
 - 跨账号所有权转移：未绑定计划保持在线角色互换；已绑定计划由 owner 通过 `POST /api/plans/:planId/transfer-ownership` 发起，服务端在单事务内调用 `ownershipTransfer.ts` 执行计划库迁移。迁移校验目标成员为 active 且已绑定账号、目标与当前 owner 非同一账号、源计划无开放冲突，并按目标库配额限制校验操作数、存储与 blob 上限；随后从源库合并状态提取该计划全部已解析寄存器，交换旧 owner 与目标成员的 `member/<id>/role`（旧 owner 降为 `admin`），通过 fork 合并为目标库生成并追加基线操作，在目标库物化投影、账号链接与冲突，迁移 `sync_blob_refs` 并调整源/目标库 blob 配额；`plan_library_bindings` 迁移到目标账号计划库并记录新基线序号。源库移除该计划并写入 `purgedPlanIds`，清理该计划在源库的命令回执、冲突与同步资格，生成压缩检查点（清空旧快照与已压缩操作日志）；目标库保留基线日志并写入新快照；源库与目标库 `epoch` 各提升 1。审计 `plan.ownership.transfer` 仅记录迁移前后所有者/成员、库与代次、基线操作数与迁移 blob 数等元数据。目标库配额不足（`413 SYNC_QUOTA_EXCEEDED`）、存在开放冲突、目标成员匿名或失效、同一账号均拒绝且整事务回滚；`plan-ownership-transfer.test.ts` 覆盖迁移、幂等冲突回滚与配额拒绝。
+- 运营核验后的单计划迁移：首版不提供自动账号合并。运营人员通过 `npm run migration --workspace=@tripatlas/server -- migrate-plan --plan-id <planId> --from-account <id|email> --to-account <id|email> --confirm-plan-id <planId> --reason <text>` 执行 `migratePlanForOperator`：显式二次确认计划 ID 与原因，校验计划未删除且当前所有者与来源账号一致、目标账号存在且与来源不同；目标账号尚未加入计划时创建新的 active owner 成员档案与账号链接。未绑定计划单事务交换角色并更新 `plans.owner_user_id`；已绑定计划复用上述 `ownershipTransfer.ts` 迁移同步库（目标成员寄存器随基线一起写入，目标库/源库 epoch 各提升 1），并把迁移前后所有者、成员、库与 epoch、基线操作数与迁移 blob 数等元数据写入 `operator.plan.migrate` 审计（操作者 `system:operator_migration`、角色 `system`，不记录计划正文）。
+- 跨实例离线导出/导入包：仅在维护窗口内执行（`assertMaintenanceWindowActive`），CLI 为 `npm run migration --workspace=@tripatlas/server -- export-account --account <id|email> --package-dir <dir> --reason <text>` 与 `import-account --package-dir <dir> --reason <text>`。导出包目录包含 `manifest.json`（格式标识、来源实例、主账号、文件大小与 SHA-256）、`data.json` 及 `files/blobs/*`、`files/attachments/*`；范围覆盖主账号及其名下计划、成员与资源依赖、同步库状态/日志/快照/冲突/配额/blob 引用，不包含口令、会话、设备凭证、MCP 令牌、AI 配置、邀请、访问日志或 share token 明文。导出时撤销主账号全部会话/设备凭证/MCP 令牌并写 `instance.migration.export` 审计；导入前校验清单、路径与文件哈希（篡改或缺失拒绝），在单事务内逐表检查 ID/邮箱等冲突，存在冲突返回 `409 CONFLICT`（`reason=id_conflict`）并写 `instance.migration.import` 失败审计且不落库。导入时账号口令替换为不可用占位并撤销凭证、权限强制降为普通用户；附件与 blob 校验后写入内容寻址存储并改写票据路径；分享链接使用目标实例密钥与盐重建令牌、清零访问/失败计数，返回新的分享 URL；同步库 `epoch`、状态/快照/墓碑内 `epoch` 均提升 1，绑定清空设备会话字段；实例控制文件与 DB 镜像 `epoch` 同步提升 1；成功写 `instance.migration.import` 元数据审计。事务失败清理本次新写入的 blob 文件并回滚；`migration-package.test.ts` 覆盖导出导入往返、凭证撤销、分享重建、epoch 提升、ID 冲突与篡改包拒绝。
 
 ### 10.2 错误处理矩阵
 
@@ -636,6 +638,5 @@
 
 以下能力不在当前同步实现范围内，留待后续按 [TODO.md](../TODO.md) 逐项设计与实现：
 
-- 账号合并首版不做自动合并，仅保留运营核验后的单计划/资源迁移工具；跨实例迁移采用维护窗口离线导出导入包并按约定提升 epoch、撤销凭证与审计。
 - 多本地空间管理（多个独立空间；单设备同账号仅一个绑定空间）；PC / iOS / Linux 客户端（Windows/macOS/Linux 桌面端与 iOS，桌面端首选 Tauri，Linux 同批构建目标优先 AppImage，iOS 单独排期）。
 - 暂不纳入：端到端加密、本地数据库加密、在线无停机回填与双写、多应用实例与共享限流、附件断点续传与分块上传（保持 5 MiB 单请求上限）、后台常驻同步（同步仍仅在回前台、网络恢复与手动操作时触发），以及除 PC / iOS / Linux 外的新客户端壳。

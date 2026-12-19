@@ -120,6 +120,12 @@ export interface BoundPlanOwnershipTransferInput {
   toUserId: string;
   /** 目标成员 id。 */
   toMemberId: string;
+  /** 仅运营单计划迁移且目标账号尚未加入计划时提供：在目标库基线与投影中创建新 owner 成员。 */
+  targetMember?: {
+    memberId: string;
+    displayName: string;
+    seq: number;
+  };
   now: string;
 }
 
@@ -212,6 +218,17 @@ export async function transferBoundPlanOwnership(
     if (projected.status === 'resolved') {
       registers[registerPath] = projected.value;
     }
+  }
+  if (input.targetMember) {
+    const targetMember = input.targetMember;
+    if (!targetMember.memberId || targetMember.memberId === input.fromMemberId) {
+      throw conflict('target_member_invalid', '目标成员不合法');
+    }
+    registers[memberRegisterPath(targetMember.memberId, 'profile')] = {
+      displayName: targetMember.displayName,
+      seq: targetMember.seq,
+    };
+    registers[memberRegisterPath(targetMember.memberId, 'lifecycle')] = { status: 'active' };
   }
   registers[memberRegisterPath(input.fromMemberId, 'role')] = 'admin';
   registers[memberRegisterPath(input.toMemberId, 'role')] = 'owner';
@@ -357,6 +374,9 @@ export async function transferBoundPlanOwnership(
   const accountLinks: Record<string, string> = {};
   for (const row of linkRows.rows) {
     if (row.user_id) accountLinks[row.member_id] = row.user_id;
+  }
+  if (input.targetMember) {
+    accountLinks[input.targetMember.memberId] = input.toUserId;
   }
   await materializeServerPlanProjection(executor, targetProjection, {
     now: input.now,
