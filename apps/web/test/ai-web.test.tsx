@@ -176,7 +176,10 @@ describe('平台内 AI · Web 流程', () => {
       { timeout: 10000 },
     );
     // 默认个人来源；两个来源的说明里不出现“平台已开放”误导。
-    expect((screen.getByTestId('platform-ai-source-personal') as HTMLInputElement).checked).toBe(true);
+    await waitFor(
+      () => expect((screen.getByTestId('platform-ai-source-personal') as HTMLInputElement).checked).toBe(true),
+      { timeout: 10000 },
+    );
     expect(screen.getByTestId('platform-ai-source-note').textContent).toContain('我的 AI 配置');
     expect(screen.getByTestId('platform-ai-source-note').textContent).toContain('my-model');
 
