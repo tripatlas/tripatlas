@@ -1,0 +1,267 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  createWorkspaceApp,
+  type AiTransport,
+  type SecretStore,
+  type WorkspaceStore,
+} from '@tripatlas/core';
+import { createEmptyTrip } from '@tripatlas/core/contract';
+import {
+  LOCAL_MIGRATIONS,
+  createMemoryAttachmentFileStore,
+  createSqliteBackupPort,
+  createSqliteWorkspaceStore,
+  migrate,
+} from '@tripatlas/local-data';
+import { createNodeSqliteDriver } from '@tripatlas/local-data/node';
+import type { SqliteDriver } from '@tripatlas/local-data';
+
+import { createLocalUiServices } from '../src/sharedServices.js';
+
+const tempDirs: string[] = [];
+const drivers: Array<{ close(): Promise<void> }> = [];
+
+afterEach(async () => {
+  for (const driver of drivers.splice(0)) {
+    await driver.close().catch(() => undefined);
+  }
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function memorySecrets(): SecretStore {
+  const values = new Map<string, string>();
+  return {
+    async get(key) { return values.get(key) ?? null; },
+    async set(key, value) { values.set(key, value); },
+    async remove(key) { values.delete(key); },
+  };
+}
+
+async function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-mobile-ui-'));
+  tempDirs.push(dir);
+  const driver: SqliteDriver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+  drivers.push(driver);
+  await driver.open();
+  await migrate(driver, LOCAL_MIGRATIONS);
+  const store: WorkspaceStore = createSqliteWorkspaceStore(driver);
+  const files = createMemoryAttachmentFileStore();
+  let seq = 0;
+  const clock = { nowIso: () => new Date(Date.UTC(2026, 4, 1, 8, 0, seq)).toISOString() };
+  const ids = { newId: () => `id-${(seq += 1)}` };
+  const transport: AiTransport = {
+    async send() {
+      return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) };
+    },
+  };
+  const app = createWorkspaceApp({
+    store,
+    clock,
+    ids,
+    secrets: memorySecrets(),
+    transport,
+    backup: createSqliteBackupPort(driver, clock.nowIso, files),
+    files,
+  });
+  const services = createLocalUiServices({ app, store });
+  return { app, store, files, driver, services };
+}
+
+describe('Android 本地共享 UI 服务适配器', () => {
+  it('计划与成员：创建、更新、列表摘要与匿名成员管理', async () => {
+    const { services } = await setup();
+    const created = await services.plans.createPlan({
+      title: '成都四日',
+      origin: '上海',
+      destinations: ['成都', '乐山'],
+      date_from: '2026-05-01',
+      date_to: '2026-05-04',
+      travelers: 2,
+      preferences: ['美食', '人文'],
+      accommodation_standard: '舒适',
+      member_roles: [],
+      notes: '慢节奏',
+    });
+    const plans = await services.plans.listPlans();
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({ id: created.id, title: '成都四日', my_role: 'owner' });
+
+    const detail = await services.plans.getPlan(created.id);
+    expect(detail?.preferences).toEqual(['美食', '人文']);
+    const record = await services.plans.getPlanRecord(created.id);
+    expect(record?.notes).toBe('慢节奏');
+
+    await services.plans.updatePlan(created.id, { title: '成都乐山四日', preferences: ['美食'] });
+    const updated = await services.plans.getPlan(created.id);
+    expect(updated?.title).toBe('成都乐山四日');
+    expect(updated?.preferences).toEqual(['美食']);
+
+    const owner = (await services.members.listMembers(created.id))[0];
+    expect(owner).toMatchObject({ role: 'owner', display_name: '我', user_id: 'local-owner' });
+
+    await services.members.addAnonymousMember(created.id, { displayName: '小李', role: 'participant' });
+    const members = await services.members.listMembers(created.id);
+    const friend = members.find((member) => member.display_name === '小李');
+    expect(friend).toMatchObject({ role: 'participant', status: 'active' });
+    await services.members.updateAnonymousMember(created.id, friend!.id, { displayName: '李四', role: 'admin' });
+    expect((await services.members.listMembers(created.id)).find((m) => m.id === friend!.id)).toMatchObject({
+      display_name: '李四',
+      role: 'admin',
+    });
+    await services.members.removeAnonymousMember(created.id, friend!.id);
+    expect((await services.members.listMembers(created.id)).find((m) => m.id === friend!.id)?.status).toBe('exited');
+  });
+
+  it('行程版本、账单、结算与票据走核心规则', async () => {
+    const { services, files } = await setup();
+    const { id: planId } = await services.plans.createPlan({
+      title: '测试计划',
+      origin: '',
+      destinations: [],
+      travelers: 2,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+    });
+    await services.members.addAnonymousMember(planId, { displayName: '小李' });
+    const members = await services.members.listMembers(planId);
+    const owner = members.find((m) => m.role === 'owner')!;
+    const friend = members.find((m) => m.display_name === '小李')!;
+
+    const trip = createEmptyTrip('成都四日');
+    const saved = await services.itinerary.saveItineraryVersion({
+      planId,
+      trip,
+      source: 'manual',
+      note: '首版',
+    });
+    expect(saved.version_no).toBe(1);
+    expect(saved.is_active).toBe(true);
+    const bundle = await services.itinerary.getItineraryBundle(planId);
+    expect(bundle.versions).toHaveLength(1);
+    expect(bundle.activeDetail?.data.title).toBe('成都四日');
+    const active = await services.itinerary.getActiveItinerary(planId);
+    expect(active?.id).toBe(saved.id);
+
+    const expense = await services.expenses.createExpense(planId, {
+      id: '',
+      occurred_on: '2026-05-01',
+      phase_auto: true,
+      category: '餐饮',
+      payment_method: '微信',
+      payer_id: owner.id,
+      amount: 12000,
+      currency: 'CNY',
+      unit_basis: 'per_group',
+      split_mode: 'equal',
+      participants: [owner.id, friend.id],
+      shares: {},
+    });
+    expect(expense.amount).toBe(12000);
+    expect(expense.shares).toEqual({ [owner.id]: 6000, [friend.id]: 6000 });
+
+    const listed = await services.expenses.listExpensesAll(planId);
+    expect(listed).toHaveLength(1);
+    const balances = await services.expenses.getSettlementBalances(planId);
+    expect(balances.find((b) => b.member_id === owner.id)?.net).toBe(6000);
+    expect(balances.find((b) => b.member_id === friend.id)?.net).toBe(-6000);
+
+    const updated = await services.expenses.updateExpense(planId, expense.id, { amount: 20000, shares: {} });
+    expect(updated.amount).toBe(20000);
+    await services.expenses.deleteExpense(planId, expense.id);
+    expect(await services.expenses.listExpensesAll(planId)).toHaveLength(0);
+    await services.expenses.restoreExpense(planId, expense.id);
+    expect(await services.expenses.listExpensesAll(planId)).toHaveLength(1);
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'receipt.png', { type: 'image/png' });
+    const bytes = new Uint8Array([1, 2, 3]);
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer });
+    const [receipt] = await services.expenses.uploadReceipt(planId, expense.id, [file]);
+    expect(receipt?.id).toBeTruthy();
+    expect(files.size()).toBe(1);
+    const withReceipt = (await services.expenses.listExpensesAll(planId))[0];
+    expect(withReceipt?.receipts).toContain(receipt!.id);
+    const blob = await services.expenses.downloadReceipt(receipt!.id, planId);
+    expect(blob.size).toBe(3);
+    await services.expenses.deleteReceipt(planId, expense.id, receipt!.id);
+    expect(files.size()).toBe(0);
+  });
+
+  it('草稿：导入草稿创建、查看差异、采纳与放弃', async () => {
+    const { services } = await setup();
+    const { id: planId } = await services.plans.createPlan({
+      title: '草稿测试',
+      origin: '',
+      destinations: [],
+      travelers: 1,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+    });
+    await services.itinerary.saveItineraryVersion({
+      planId,
+      trip: createEmptyTrip('旧标题'),
+      source: 'manual',
+    });
+    const created = await services.drafts.createDraft(planId, {
+      payload: createEmptyTrip('新标题'),
+      source_channel: 'inbox_json',
+      base_version_no: 1,
+      issues: [{ code: 'X', message: '提示' }],
+    });
+    expect(created.status).toBe('pending');
+    expect(created.conflict).toBeNull();
+
+    const view = await services.drafts.getDraft(created.id);
+    expect(view.payload.title).toBe('新标题');
+    expect(view.issues_count).toBe(1);
+    expect(view.diff).not.toBeNull();
+
+    const adopted = await services.drafts.adoptDraft(created.id);
+    expect(adopted.draft.status).toBe('adopted');
+    expect(adopted.draft.adopted_version_id).toBe(adopted.version.id);
+    expect(adopted.version.version_no).toBe(2);
+    expect(adopted.version.data.title).toBe('新标题');
+
+    const second = await services.drafts.createDraft(planId, {
+      payload: createEmptyTrip('要放弃的'),
+      source_channel: 'ai_mcp',
+      base_version_no: 2,
+    });
+    const discarded = await services.drafts.discardDraft(second.id);
+    expect(discarded.status).toBe('discarded');
+  });
+
+  it('AI 配置映射与本地能力桩', async () => {
+    const { services } = await setup();
+    const initial = await services.ai.getMyAiConfig();
+    expect(initial.configured).toBe(false);
+    const saved = await services.ai.saveMyAiConfig({
+      protocol: 'openai_chat',
+      base_url: 'https://example.com/v1',
+      model: 'test-model',
+      api_key: 'sk-test-1234',
+    });
+    expect(saved.configured).toBe(true);
+    expect(saved.has_key).toBe(true);
+    const options = await services.ai.getGenerationOptions();
+    expect(options).toMatchObject({
+      personal_configured: true,
+      personal_model: 'test-model',
+      platform_available: false,
+      default_source: 'personal',
+    });
+    expect((await services.ai.getChannels()).mcp.enabled).toBe(false);
+    expect((await services.mcp.getMcpAccess()).enabled).toBe(false);
+    await services.ai.removeMyAiConfig();
+    expect((await services.ai.getMyAiConfig()).configured).toBe(false);
+
+    await expect(services.members.inviteMember('p', 'participant')).rejects.toThrow('未连接服务端');
+  });
+});
