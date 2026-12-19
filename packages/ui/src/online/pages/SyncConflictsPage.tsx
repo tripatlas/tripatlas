@@ -28,6 +28,7 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import {
   notifySyncConflictsChanged,
   useRefreshOnFocus,
+  useSyncPortRefresh,
 } from '../hooks/useRefreshOnFocus.js';
 import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
 
@@ -51,6 +52,7 @@ export function SyncConflictsPage(): JSX.Element {
   );
 
   useRefreshOnFocus(state.reload, Boolean(planId));
+  useSyncPortRefresh(state.reload, Boolean(planId));
 
   const conflicts: OnlineSyncConflict[] = state.data?.conflicts ?? [];
   const views = buildSyncConflictViews(

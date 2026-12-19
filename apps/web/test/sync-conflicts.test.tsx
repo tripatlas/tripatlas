@@ -8,6 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { SyncChangeEvent } from '@tripatlas/core';
 
 import {
   OnlineServicesProvider,
@@ -132,6 +133,29 @@ describe('同步冲突解决页', () => {
     });
     await screen.findByTestId('sync-conflict-conf-1');
     expect(listSyncConflicts).toHaveBeenCalledTimes(3);
+  });
+
+  it('宿主同步端口报告冲突/数据变化时自动刷新当前冲突页', async () => {
+    const { services, listSyncConflicts } = makeServices();
+    let listener: ((event: SyncChangeEvent) => void) | null = null;
+    const subscribe = vi.fn((next: (event: SyncChangeEvent) => void) => {
+      listener = next;
+      return () => {
+        listener = null;
+      };
+    });
+    (services as { sync?: unknown }).sync = { subscribe };
+    listSyncConflicts.mockResolvedValueOnce([CONFLICT]).mockResolvedValueOnce([]);
+
+    renderPage(services);
+    await screen.findByTestId('sync-conflict-conf-1');
+    expect(subscribe).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      listener?.({ type: 'conflict', openCount: 0 });
+    });
+    await screen.findByTestId('sync-conflicts-empty');
+    expect(listSyncConflicts).toHaveBeenCalledTimes(2);
   });
 
   it('解决冲突失败时保留服务端错误码对应文案', async () => {

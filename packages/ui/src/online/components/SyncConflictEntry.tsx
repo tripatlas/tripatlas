@@ -10,7 +10,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { Link } from 'react-router-dom';
 import { useAsyncData } from '../hooks/useAsyncData.js';
-import { useRefreshOnFocus } from '../hooks/useRefreshOnFocus.js';
+import { useRefreshOnFocus, useSyncPortRefresh } from '../hooks/useRefreshOnFocus.js';
 import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
 
 export interface SyncConflictEntryProps {
@@ -28,6 +28,7 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
     enabled,
   );
   useRefreshOnFocus(state.reload, enabled);
+  useSyncPortRefresh(state.reload, enabled);
 
   if (!enabled) return null;
 

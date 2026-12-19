@@ -7,6 +7,8 @@
 
 import { useEffect, useRef } from 'react';
 
+import { useOnlineServices } from '../services.js';
+
 /** 冲突集合发生变化时在 window 上广播的事件名。 */
 export const SYNC_CONFLICTS_CHANGED_EVENT = 'tripatlas:sync-conflicts-changed';
 
@@ -41,4 +43,26 @@ export function useRefreshOnFocus(reload: () => void, enabled = true): void {
       window.removeEventListener(SYNC_CONFLICTS_CHANGED_EVENT, trigger);
     };
   }, [enabled]);
+}
+
+/**
+ * 订阅宿主同步端口的变更事件（拉到远端修改、解决冲突、绑定/解绑），
+ * 在后台同步或回前台自动同步完成后刷新依赖冲突数据的界面。
+ *
+ * Web 端不注入 `sync` 端口，此时退化为无操作，仍由焦点/可见性刷新兜底。
+ */
+export function useSyncPortRefresh(reload: () => void, enabled = true): void {
+  const services = useOnlineServices();
+  const sync = services.sync;
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+
+  useEffect(() => {
+    if (!enabled || !sync) return undefined;
+    return sync.subscribe((event) => {
+      if (event.type === 'data-changed' || event.type === 'conflict' || event.type === 'binding') {
+        reloadRef.current();
+      }
+    });
+  }, [sync, enabled]);
 }
