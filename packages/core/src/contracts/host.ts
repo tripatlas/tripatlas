@@ -31,4 +31,6 @@ export interface UiHostPort {
   reloadApp?: () => void;
   /** 浮层历史端口；未注入时浮层关闭不写历史，直接回调关闭。 */
   overlayHistory?: OverlayHistoryPort;
+  /** 当前地址 hash（供页面内锚点定位；未注入时返回空串）。 */
+  getLocationHash?: () => string;
 }

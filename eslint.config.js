@@ -29,7 +29,7 @@ export default tseslint.config(
     },
   },
   {
-    // 纯业务核心：不依赖 DOM、Node、React、数据库或平台。
+    // 纯业务核心：不依赖 DOM、Node、React、数据库或平台包。
     files: ['packages/core/src/**/*.ts'],
     rules: {
       'no-restricted-imports': restrictedImports([
@@ -54,7 +54,7 @@ export default tseslint.config(
     },
   },
   {
-    // 共享同步内核：纯 TypeScript，客户端与服务端共用；不依赖 DOM、Node、React、数据库或平台。
+    // 共享同步内核：纯 TypeScript，客户端与服务端共用；不依赖 DOM、Node、React、数据库或平台包。
     files: ['packages/sync/src/**/*.ts'],
     rules: {
       'no-restricted-imports': restrictedImports([
@@ -79,7 +79,8 @@ export default tseslint.config(
     },
   },
   {
-    // UI：只调用注入的服务；不直接联网、不访问本地库、不碰浏览器存储与平台 API。
+    // 共享 UI：只调用注入的服务与宿主端口；不直接联网、不访问本地库或平台存储，
+    // 不直接使用浏览器剪贴板/下载/确认框/历史/地址栏。
     files: ['packages/ui/src/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': restrictedImports([
@@ -88,6 +89,7 @@ export default tseslint.config(
         '@tripatlas/sync',
         '@capacitor/*',
         '**/apps/**',
+        '@tripatlas/ui/online/*',
       ]),
       'no-restricted-globals': [
         'error',
@@ -98,46 +100,41 @@ export default tseslint.config(
         'indexedDB',
         'process',
       ],
+      'no-restricted-properties': [
+        'error',
+        { object: 'window', property: 'confirm', message: '共享 UI 请使用应用内确认对话框，禁止 window.confirm。' },
+        { object: 'window', property: 'history', message: '共享 UI 历史交互请走宿主端口或 react-router。' },
+        { object: 'window', property: 'localStorage', message: '浏览器存储由宿主适配器实现，共享 UI 不直接访问。' },
+        { object: 'window', property: 'sessionStorage', message: '浏览器存储由宿主适配器实现，共享 UI 不直接访问。' },
+        { object: 'window', property: 'indexedDB', message: '浏览器存储由宿主适配器实现，共享 UI 不直接访问。' },
+        { object: 'navigator', property: 'clipboard', message: '剪贴板请走宿主端口 copyText。' },
+        { object: 'document', property: 'execCommand', message: '剪贴板/下载请走宿主端口。' },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "MemberExpression[object.name='window'][property.name='location']",
+          message: '共享 UI 禁止直接访问 window.location（地址解析/刷新走宿主端口或 react-router）。',
+        },
+        {
+          selector: "CallExpression[callee.object.name='document'][callee.property.name='createElement'][arguments.0.value='a']",
+          message: '文件下载请走宿主端口 saveTextFile/saveBlob。',
+        },
+      ],
     },
   },
   {
-    // 本地壳与根入口不得引入在线壳/MUI/Emotion/路由，避免把在线 UI 带进移动端包。
-    files: [
-      'packages/ui/src/index.ts',
-      'packages/ui/src/AppRoot.tsx',
-      'packages/ui/src/local/**/*.{ts,tsx}',
-    ],
-    rules: {
-      'no-restricted-imports': restrictedImports([
-        '@tripatlas/ui/online',
-        '@tripatlas/ui/online/*',
-        '**/online/**',
-        '@mui/*',
-        '@mui',
-        '@emotion/*',
-        '@emotion',
-        'react-router',
-        'react-router-dom',
-        'react-router/*',
-      ]),
-    },
-  },
-  {
-    // 移动端：不引入在线壳/MUI/Emotion/路由，也不直接依赖服务端同步内核包。
+    // 移动端：不直接依赖服务端同步内核包。
     files: ['apps/mobile/src/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': restrictedImports([
-        '@tripatlas/ui/online',
-        '@tripatlas/ui/online/*',
-        '@mui/*',
-        '@mui',
-        '@emotion/*',
-        '@emotion',
-        'react-router',
-        'react-router-dom',
-        'react-router/*',
-        '@tripatlas/sync',
-      ]),
+      'no-restricted-imports': restrictedImports(['@tripatlas/sync']),
+    },
+  },
+  {
+    // Web 宿主：不直接依赖本地数据库或服务端同步内核。
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': restrictedImports(['@tripatlas/local-data', '@tripatlas/sync']),
     },
   },
   {

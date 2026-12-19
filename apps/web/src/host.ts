@@ -88,5 +88,6 @@ export function createBrowserHostPort(): UiHostPort {
       window.location.reload();
     },
     overlayHistory: createBrowserOverlayHistory(),
+    getLocationHash: () => window.location.hash,
   };
 }

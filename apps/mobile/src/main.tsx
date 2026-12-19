@@ -87,6 +87,7 @@ async function boot(): Promise<void> {
         return () => window.removeEventListener('popstate', listener);
       },
     },
+    getLocationHash: () => window.location.hash,
   });
 
   injectTokens();

@@ -15,7 +15,6 @@ import { MapView } from '@tripatlas/ui/online';
 import { buildReferenceTrip } from '../support/data/referenceTrip';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SRC = path.join(HERE, '..', '..', 'src');
 const ONLINE_UI = path.join(HERE, '..', '..', '..', '..', 'packages', 'ui', 'src', 'online');
 
 const BANNED = [

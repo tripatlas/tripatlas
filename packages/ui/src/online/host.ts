@@ -22,6 +22,9 @@ const FALLBACK_HOST: UiHostPort = {
   reloadApp() {
     // 未注入宿主时忽略
   },
+  getLocationHash() {
+    return '';
+  },
 };
 
 let activeHost: UiHostPort = FALLBACK_HOST;

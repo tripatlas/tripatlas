@@ -1,4 +1,4 @@
-# AGENTS.md
+﻿# AGENTS.md
 
 本文件约束 `tripatlas` 单仓内的开发协作与实现边界。产品定位、运行配置、构建发布和验证入口见 [README.md](README.md)，尚未完成的事项见 [TODO.md](TODO.md)。
 
@@ -30,7 +30,7 @@
 - 统一契约与规则：UI 只依赖 core 定义的共享领域契约与按能力注入的在线扩展端口；禁止在 UI 维护与 core 并行的 DTO、权限矩阵、支付方式、金额/分摊/结算规则或常量副本。在线专属能力缺失时不注入、不渲染入口。
 - 平台能力只走端口：剪贴板、文件保存/选择、分享、下载、地图、确认对话框、外链基址、路由历史与返回键必须经端口或共享组件；禁止页面直接使用 `window.confirm`、`navigator.clipboard`、`document.createElement('a')` 下载、`window.location.origin` 拼分享链接或直接操作 `window.history`。需要新能力时先扩展端口并补齐两端实现；页面不得判断 Capacitor/Web 环境来隐藏按钮或改变流程，只读取 `CapabilityProfile` 与核心返回的状态/可执行操作。
 - 样式与构建：共享 UI 样式与主题随 `packages/ui` 维护，MUI 主题与 CSS 变量从 `packages/core/src/styles` 同一语义 token 派生，禁止新增硬编码颜色/圆角；Android 构建打包共享 UI 及其依赖，在线专属页面经路由懒加载不进入首屏，禁止以体积或旧门禁为由复制第二套页面/组件。
-- 需求与上述约束冲突时，先修改对应规范文档（如 `docs/sync-design.md`）与 `TODO.md` 并取得确认，不得先在 `apps/*` 扩散实现。存量违规按 `TODO.md` 的 UI 架构收敛项清理，新增代码不得引入新的违规。
+- 需求与上述约束冲突时，先修改对应规范文档（如 `docs/sync-design.md`）并取得确认，不得先在 `apps/*` 扩散实现。存量违规已按 UI 架构收敛要求清理，ESLint 与 `npm run check:architecture` 拦截新增违规。
 
 - 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`、`@tripatlas/core/sync`）同样指向 `src`。
 - 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验，不保留旧格式迁移、升级或类别重写兼容。
@@ -79,7 +79,7 @@
 ## 在线端与服务端边界
 
 - `apps/server` 使用 Express 处理请求解析、认证、RBAC、审计、幂等与响应映射；服务端必须重新执行权限、计划同步资格、基线校验与合并校验，不能信任前端能力判断。公开分享、邀请协作、平台管理、MCP、平台 AI 配额等在线能力以服务端为权威；账号计划库同步由客户端共享内核（`@tripatlas/sync`）与服务端命令层/合并引擎共同实现，已绑定计划只允许命令层写入，旧 `/api/sync` 推送及直接票据写入由中心守卫拒绝（`PLAN_BOUND_COMMAND_ONLY`）。服务端遵守单实例约束与 `instance_id`/`epoch` 控制文件、受控恢复 CLI 与一致性备份流程，见 `docs/sync-design.md`。
-- `apps/web` 保持现有在线功能与接口契约。共享 UI 位于 `packages/ui`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。不保留旧页面/组件/hooks 的兼容包装或独立数据访问门面副本；迁移期现存包装按 `TODO.md` 删除，不得新增同类包装。
+- `apps/web` 保持现有在线功能与接口契约。共享 UI 位于 `packages/ui`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。不保留旧页面/组件/hooks 的兼容包装或独立数据访问门面副本，不得新增同类包装。
 - Web 的 API 基地址来自 `VITE_API_BASE_URL`（空值表示同源，绝对地址需服务端配置 `CORS_ORIGINS`，相对路径用于反向代理）；下载与导出地址必须与所选基地址一致。
 - Web 生产构建与开发模式要求配置一组在线地图凭证（高德或腾讯）；测试模式跳过凭证校验，组件测试应为地图适配器提供替身或走降级路径。
 - 共享 UI 与两端的测试走生产同路径装配；关键页面保留桌面与 Android WebView 的视觉/截图、触摸尺寸、安全区、键盘、返回键、离线与冷启动验收。
@@ -91,7 +91,8 @@
 | 命令 | 用途 |
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖（Node.js 24+）。 |
-| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、全部工作区测试、发布脚本测试、仓库卫生检查。 |
+| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、全部工作区测试、发布脚本测试、仓库卫生检查与架构门禁。 |
+| `npm run check:architecture` | 架构门禁：无 Web 兼容包装/第二套 UI 壳、共享 UI 不直连浏览器宿主 API、无硬编码颜色、权限映射引用 core、Android 挂载共享应用根。 |
 | `npm run gen:runtime` | 重新生成 `packages/core/src/renderer/runtimeScript.generated.ts`。 |
 | `npm run check:runtime` | 校验已提交的运行时脚本与源码生成结果一致。 |
 | `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |

@@ -16,6 +16,7 @@ import type { McpAccessView } from '../types/ai.js';
 import { buildMcpConfigText } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
 import { formatDateTime } from '../lib/date.js';
+import { getHostPort } from '../host.js';
 
 export function McpAccessCard(): JSX.Element {
   const services = useOnlineServices();
@@ -46,7 +47,7 @@ export function McpAccessCard(): JSX.Element {
 
   // 其他页面通过 `/account#mcp` 跳转过来时定位到本卡片。
   useEffect(() => {
-    if (typeof window === 'undefined' || window.location.hash !== '#mcp') return;
+    if (getHostPort().getLocationHash?.() !== '#mcp') return;
     cardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }, []);
 
