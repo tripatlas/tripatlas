@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 行程子 Tab 的「记一笔」状态（定位 + 账单归集 + 记账）。
  * ---------------------------------------------------------------
  * 【为什么在 Web 端、而不进渲染器】
@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { computeShares, sharesToRecord } from '../lib/expenseShares.js';
 import {
-  useOptionalOnlineServices,
+  useContextAppServices,
   type OnlineKeyValueStorage,
   type OnlineServices,
 } from '../services.js';
@@ -313,7 +313,7 @@ export function useLiveRecord(
   }: UseLiveRecordOptions,
   servicesOverride?: OnlineServices,
 ): LiveRecord {
-  const contextServices = useOptionalOnlineServices();
+  const contextServices = useContextAppServices();
   const services = servicesOverride ?? contextServices;
   if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
   const localStore = services.storage.local;

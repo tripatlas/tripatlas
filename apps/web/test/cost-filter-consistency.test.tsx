@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 费用子 Tab：日期 / 类型筛选联动一致性（4 格汇总 / 明细 / 分类汇总 / 地图事件）。
  * 真实挂载 + 真实点击 chip，覆盖组合筛选、空交集、切回全部。
  */
@@ -7,9 +7,9 @@ import { fireEvent, render, waitFor } from '@testing-library/react';
 import { summarizeBudget } from '@tripatlas/core/budget';
 import { formatYuan } from '@tripatlas/core/money';
 
-import { TripSurface } from '../src/components/TripSurface';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
-import type { TripFilterDetail } from '../src/components/TripSurface';
+import { TripSurface } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
+import type { TripFilterDetail } from '@tripatlas/ui/online';
 
 const trip = buildReferenceTrip();
 

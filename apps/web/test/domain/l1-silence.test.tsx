@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA 独立复核 · L1 静默 / 导入预检面板（任务 C）。
  * ---------------------------------------------------------------
  * 【独立复现路径】
@@ -13,7 +13,7 @@
  * 都是由「哪些交通段缺公交明细」「哪些口碑没有对应地点」**逐条枚举**得到的。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -40,7 +40,7 @@ import type { ImportIssue } from '@tripatlas/core/parser';
 import {
   ImportPrecheckPanel,
   selectPrecheckIssues,
-} from '../../src/components/ImportPrecheckPanel';
+} from '@tripatlas/ui/online';
 
 const trip = buildReferenceTrip();
 

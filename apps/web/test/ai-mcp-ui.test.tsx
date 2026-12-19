@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * MCP 页面入口：管理配置、个人令牌卡片与待审草稿提示。
  */
@@ -60,8 +61,10 @@ vi.mock('../src/services/http/onlineApi', () => ({
   listDrafts: vi.fn(async () => mocks.drafts),
 }));
 
-const { AdminMcpSettings } = await import('../src/components/AdminMcpSettings');
-const { McpAccessCard } = await import('../src/components/McpAccessCard');
+const { AdminMcpSettings: SharedAdminMcpSettings } = await import('@tripatlas/ui/online');
+const AdminMcpSettings = withTestServices(SharedAdminMcpSettings);
+const { McpAccessCard: SharedMcpAccessCard } = await import('@tripatlas/ui/online');
+const McpAccessCard = withTestServices(SharedMcpAccessCard);
 
 let writeTextMock: ReturnType<typeof vi.fn>;
 

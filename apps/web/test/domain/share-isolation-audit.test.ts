@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA 独立复核 · 分享隔离（任务 D）。
  * ---------------------------------------------------------------
  * 【红线】分享响应**只含行程域**（物理隔离）：
@@ -12,7 +12,7 @@
  * 逐个键名与每一个字符串值都过一遍禁集。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -34,8 +34,8 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { derivePhases, deriveStayBases } from '@tripatlas/core/phase';
 import type { Member, Phase, TripData } from '@tripatlas/core/types';
-import { publicDtoToTrip } from '../../src/data/publicDto';
-import type { PublicPlanDTO } from '../../src/data/types';
+import { publicDtoToTrip } from '../support/data/publicDto';
+import type { PublicPlanDTO } from '@tripatlas/ui/online';
 
 const trip = buildReferenceTrip();
 const phases = derivePhases(deriveStayBases(trip), trip.days);

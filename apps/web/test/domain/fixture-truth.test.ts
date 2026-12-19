@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA 独立复核 · 参考 fixture 事实与回归基线。
  * ---------------------------------------------------------------
  * 直接对 `src/data/fixtures/reference-sample.json` 的当前契约数据做统计，
@@ -14,7 +14,7 @@ import { planDayNodes } from '@tripatlas/core/live';
 import { avgOf, perPerson } from '@tripatlas/core/money';
 import { derivePhases, deriveStayBases, findPhaseForDay } from '@tripatlas/core/phase';
 import type { TripData } from '@tripatlas/core/types';
-import rawFixture from '../../src/data/fixtures/reference-sample.json';
+import rawFixture from '../support/data/fixtures/reference-sample.json';
 
 const trip = rawFixture as unknown as TripData;
 

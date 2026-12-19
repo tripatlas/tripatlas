@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 导入前确认面板测试。
  * ---------------------------------------------------------------
  * - 只把阻塞项渲染成单选卡片，提示项只给一行汇总；
@@ -9,8 +9,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { parseImport, type ImportIssue } from '@tripatlas/core/parser';
-import { ImportPrecheckPanel, selectPrecheckIssues } from '../src/components/ImportPrecheckPanel';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { ImportPrecheckPanel, selectPrecheckIssues } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 /** 构造一条问题。 */
 function makeIssue(overrides: Partial<ImportIssue> = {}): ImportIssue {

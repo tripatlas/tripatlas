@@ -54,7 +54,7 @@ import type {
   PublicPlanDTO,
   ShareLinkCreated,
   ShareLinkMeta,
-} from '../../data/types';
+} from '@tripatlas/ui/online';
 import { newId } from '@tripatlas/core/format';
 
 /* ── 计划 ─────────────────────────────────────────────────── */

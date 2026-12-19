@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 「看点」→ 地图联动。
  * ---------------------------------------------------------------
  * 行程卡片里的看点不是装饰：点它，地图必须聚焦到那个地点；再点一次回到当前筛选视野。
@@ -7,8 +7,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render } from '@testing-library/react';
 
-import { TripSurface } from '../src/components/TripSurface';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { TripSurface } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 import type { MapPayload } from '@tripatlas/core/renderer';
 
 const captured = vi.hoisted(() => ({

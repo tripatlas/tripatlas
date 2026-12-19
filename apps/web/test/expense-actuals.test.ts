@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 「实际记账」区块数据通路（宿主侧）：分 → 渲染器 → 精确展示（无浮点中间值）。
  */
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,7 @@ import {
 } from '@tripatlas/core/renderer';
 import type { Expense } from '@tripatlas/core/types';
 
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 function expense(
   id: string,

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA 独立复核 · 共享在线 UI 的「薄透传」与共享包口径**逐位相等**。
  * ---------------------------------------------------------------
  * 本文件验证 `@tripatlas/ui/online` 产出的分摊 / 结算 / 双人均 / 阶段归属
@@ -7,7 +7,7 @@
  * `apps/server/test/share-dto.test.ts` 覆盖。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it } from 'vitest';
 import { derivePhases, deriveStayBases, attributeExpensePhase } from '@tripatlas/core/phase';
 import { summarizeBudget } from '@tripatlas/core/budget';

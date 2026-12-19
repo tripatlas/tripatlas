@@ -11,6 +11,6 @@ import { resolve } from 'node:path';
 describe('Web 入口地图凭证接线', () => {
   it('main.tsx 在渲染前引入 Web 地图适配器包装（注入凭证）', () => {
     const source = readFileSync(resolve(process.cwd(), 'src', 'main.tsx'), 'utf8');
-    expect(source).toMatch(/import\s+['"]\.\/lib\/mapAdapter['"]\s*;/);
+    expect(source).toMatch(/import\s+['"]\.\/mapAdapter['"]\s*;/);
   });
 });

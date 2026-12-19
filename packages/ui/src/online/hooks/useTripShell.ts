@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 行程外壳状态（版本分层 / 筛选 / 折叠 / 地图聚焦）。
  * ---------------------------------------------------------------
  * 【版本分层（服务端契约）】
@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import { applyRendererFilter } from '../lib/tripRender.js';
 import {
-  useOptionalOnlineServices,
+  useContextAppServices,
   type OnlineServices,
 } from '../services.js';
 
@@ -90,7 +90,7 @@ export function useTripShell(
   requestedVersionId?: string | null,
   servicesOverride?: OnlineServices,
 ): TripShell {
-  const contextServices = useOptionalOnlineServices();
+  const contextServices = useContextAppServices();
   const services = servicesOverride ?? contextServices;
   if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
   const hostRef = useRef<HTMLDivElement | null>(null);

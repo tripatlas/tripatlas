@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 已绑定计划团队页：关闭账号成员邀请、角色变更与所有权转移，保留匿名成员命令管理入口。
  */
@@ -5,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-import { TeamTab } from '../src/pages/TeamTab';
+import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
+const TeamTab = withTestServices(SharedTeamTab);
 import {
   addAnonymousMember,
   getSettlementBalances,
@@ -15,7 +17,7 @@ import {
   removeMember,
   updateAnonymousMember,
 } from '../src/services/http/onlineApi';
-import type { Permissions } from '../src/hooks/usePermissions';
+import type { Permissions } from '@tripatlas/ui/online';
 import type { Member } from '@tripatlas/core/types';
 
 vi.mock('../src/services/http/onlineApi', () => ({

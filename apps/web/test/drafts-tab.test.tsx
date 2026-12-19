@@ -1,11 +1,11 @@
-/**
+﻿/**
  * 计划页「草稿」Tab：分组、角标同步、进入详情、放弃与空状态。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { DraftsTab } from '@tripatlas/ui/online';
-import { WebOnlineServices } from '../src/services/onlineServices';
+import { TestServices } from './support/webHarness';
 import { draftsApi } from '../src/services/http/drafts';
 import type { DraftSummary } from '../src/services/http/drafts';
 
@@ -52,7 +52,7 @@ function RouteProbe({ testId, label }: { testId: string; label: string }): JSX.E
 function renderTab(onPendingCountChange?: (count: number) => void): void {
   render(
     <MemoryRouter initialEntries={['/plans/plan_1/drafts']}>
-      <WebOnlineServices>
+      <TestServices>
         <Routes>
           <Route
             path="/plans/:planId/drafts"
@@ -67,7 +67,7 @@ function renderTab(onPendingCountChange?: (count: number) => void): void {
             element={<RouteProbe testId="import-route" label="导入页占位" />}
           />
         </Routes>
-      </WebOnlineServices>
+      </TestServices>
     </MemoryRouter>,
   );
 }

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 结算面板测试。
  * ---------------------------------------------------------------
  * 结算数值全部来自 `@tripatlas/core/split` 的 `settle`，
@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { settle, splitEqual } from '@tripatlas/core/split';
 import type { Member } from '@tripatlas/core/types';
-import { SettlementPanel } from '../src/components/SettlementPanel';
+import { SettlementPanel } from '@tripatlas/ui/online';
 
 
 

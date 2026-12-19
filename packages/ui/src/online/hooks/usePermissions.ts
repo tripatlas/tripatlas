@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 权限 hook（计划级 15 条能力 + 平台级超管）。
  * ---------------------------------------------------------------
  * 只做前端体验层判定（隐藏按钮 / 禁用操作）；每个 API 仍由服务端强制。
@@ -13,7 +13,7 @@ import {
   type CapabilityId,
 } from '../lib/capabilities.js';
 import { useSession } from '../session.js';
-import { useOptionalOnlineServices, type OnlineServices } from '../services.js';
+import { useContextAppServices, type OnlineServices } from '../services.js';
 
 /** 权限上下文值。 */
 export interface Permissions {
@@ -184,7 +184,7 @@ function usePermissionsCore(
 
 /** 读取上下文中的可选服务；包装显式传入时不再要求上下文。 */
 function useOptionalServicesForHook(override?: OnlineServices): OnlineServices | null {
-  const context = useOptionalOnlineServices();
+  const context = useContextAppServices();
   return override ?? context;
 }
 

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 腾讯地图适配器：构建期 key 直连 + `_TMapSecurityConfig` 代理兼容。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,9 +17,9 @@ const PAYLOAD: MapPayload = {
   },
 };
 
-async function loadFresh(): Promise<typeof import('../src/lib/mapAdapter')> {
+async function loadFresh(): Promise<typeof import('../src/mapAdapter')> {
   vi.resetModules();
-  return import('../src/lib/mapAdapter');
+  return import('../src/mapAdapter');
 }
 
 /** 拦截脚本注入并立即触发 onerror，记录注入的脚本元素。 */

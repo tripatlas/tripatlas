@@ -1,3 +1,4 @@
+﻿import { TestAppProviders } from './support/webHarness';
 /**
  * 导入页（检查站）测试。
  * ---------------------------------------------------------------
@@ -12,12 +13,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { SessionProvider } from '../src/hooks/useSession';
+
 import { resolveBackTarget } from '../../../packages/ui/src/online/lib/navigation';
-import { ImportPage } from '../src/pages/ImportPage';
+import { ImportPage } from '@tripatlas/ui/online';
 import { draftsApi } from '../src/services/http/drafts';
 import { adoptDraft, getActiveItinerary, getPlan, listVersions } from '../src/services/http/onlineApi';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 import { exportContractPackage } from '@tripatlas/core/export';
 import type { TripData } from '@tripatlas/core/types';
 
@@ -154,14 +155,14 @@ function renderPage(
 ): void {
   render(
     <MemoryRouter initialEntries={[initialEntry]}>
-      <SessionProvider>
+      <TestAppProviders>
         <Routes>
           <Route path="/plans/:planId/import" element={<ImportPage />} />
           <Route path="/plans/:planId/itinerary" element={<div>行程页落点</div>} />
           <Route path="/plans/:planId/drafts" element={<div>草稿列表落点</div>} />
           <Route path="/plans/:planId/drafts/:draftId" element={<DraftRouteProbe />} />
         </Routes>
-      </SessionProvider>
+      </TestAppProviders>
     </MemoryRouter>,
   );
 }

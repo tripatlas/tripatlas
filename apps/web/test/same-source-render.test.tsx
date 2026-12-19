@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 同源渲染回归测试。
  * ---------------------------------------------------------------
  * 【核心承诺】App 里看到的 = AI 侧预览的 = 导出的 HTML。
@@ -11,8 +11,8 @@
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
 import { buildMapPayload, renderTripHtml } from '@tripatlas/core/renderer';
-import { TripSurface } from '../src/components/TripSurface';
-import { buildEmptyTrip } from '../src/lib/emptyTrip';
+import { TripSurface } from '@tripatlas/ui/online';
+import { buildEmptyTrip } from '@tripatlas/ui/online';
 
 
 

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 就地编辑用例的公共脚手架（**不是测试文件**，文件名不带 `.test`）。
  * ---------------------------------------------------------------
  * 提供四件东西，避免每个用例各抄一遍：
@@ -14,11 +14,11 @@
 import type { TripData } from '@tripatlas/core/types';
 import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
 import { fireEvent, screen } from '@testing-library/react';
-import type { CapabilityId } from '../../src/lib/capabilities';
-import type { ItineraryVersionDetail, Plan } from '../../src/data/types';
-import type { Permissions } from '../../src/hooks/usePermissions';
-import type { TripShell, TripShellState } from '../../src/hooks/useTripShell';
-import { TEXT_INPUT_TESTID } from '../../src/lib/inlineEdit';
+import type { CapabilityId } from '@tripatlas/ui/online';
+import type { ItineraryVersionDetail, Plan } from '@tripatlas/ui/online';
+import type { Permissions } from '@tripatlas/ui/online';
+import type { TripShell, TripShellState } from '@tripatlas/ui/online';
+import { TEXT_INPUT_TESTID } from '@tripatlas/ui/online';
 
 /** 构造一份可编辑的小行程（每天都有正文 / 餐食 / 备注 / 看点）。 */
 export function buildEditTrip(): TripData {

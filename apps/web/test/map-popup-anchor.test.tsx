@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 地图信息卡定位与视野保持：
  * - 信息卡锚定在选中标记旁，贴边时翻转/夹在容器内；
  * - 地图移动时跟随标记更新；
@@ -8,15 +8,15 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { MapPayload } from '@tripatlas/core/renderer';
-import { MapView, positionMapPopup } from '../src/components/MapView';
-import { SketchMap, sketchAnchorPoint } from '../src/components/SketchMap';
+import { MapView, positionMapPopup } from '@tripatlas/ui/online';
+import { SketchMap, sketchAnchorPoint } from '@tripatlas/ui/online';
 import {
   getMapAdapter,
   registerMapAdapter,
   setMapAdapter,
   type MapAnchor,
   type MapInstance,
-} from '../src/lib/mapAdapter';
+} from '../src/mapAdapter';
 
 const PAYLOAD: MapPayload = {
   coordinate_system: 'GCJ-02',

@@ -1,10 +1,8 @@
-/**
+﻿/**
  * Web 宿主在线服务适配：把共享 UI 的 `OnlineServices` 端口接到在线 HTTP 适配器
  * （`services/http/*`：统一传输、鉴权头、错误映射与请求取消）。
  */
-import type { ReactNode } from 'react';
 import {
-  OnlineServicesProvider,
   type OnlinePlanForm,
   type OnlinePublicPlanDTO,
   type OnlineServices,
@@ -187,6 +185,3 @@ export const webOnlineServices: OnlineServices = {
 };
 
 /** 为子树注入 Web 在线服务。 */
-export function WebOnlineServices({ children }: { children: ReactNode }): JSX.Element {
-  return <OnlineServicesProvider services={webOnlineServices}>{children}</OnlineServicesProvider>;
-}

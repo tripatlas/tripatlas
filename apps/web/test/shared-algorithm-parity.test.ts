@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 共享算法薄透传 · 口径一致性回归。
  * ---------------------------------------------------------------
  * 【要保证的事】
@@ -36,7 +36,7 @@ import {
   computeShares,
   sharesToRecord,
 } from '@tripatlas/ui/online';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 /**
  * 行程 —— 用**真实参考样例**（9 天 9 晚，3 个阶段，含 2 个跨阶段日）。

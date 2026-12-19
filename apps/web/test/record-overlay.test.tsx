@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 「记一笔」叠加层：筛选重画后仍可用、面板输入不丢、与 inlineEdit 点击不冲突。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,11 +7,12 @@ import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
 
-import { TripSurface } from '../src/components/TripSurface';
-import { RecordOverlay } from '../src/components/RecordOverlay';
-import { useLiveRecord } from '../src/hooks/useLiveRecord';
-import { attachInlineEdit } from '../src/lib/inlineEdit';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { TripSurface } from '@tripatlas/ui/online';
+import { RecordOverlay } from '@tripatlas/ui/online';
+import { useLiveRecord } from '@tripatlas/ui/online';
+import { webOnlineServices } from './support/webHarness';
+import { attachInlineEdit } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 const store = vi.hoisted(() => ({
   expenses: [] as Expense[],
@@ -47,7 +48,7 @@ function Harness({ trip }: { trip: TripData }): JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [openKey, setOpenKey] = useState('');
-  const live = useLiveRecord({ planId: 'plan-1', trip, userId: 'u1', canRecord: true, myMemberId: 'm1' });
+  const live = useLiveRecord({ planId: 'plan-1', trip, userId: 'u1', canRecord: true, myMemberId: 'm1' }, webOnlineServices);
   useEffect(() => {
     setHost(hostRef.current);
   });

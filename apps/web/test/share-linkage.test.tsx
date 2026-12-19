@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 分享页的联动与 App 内 / 导出 HTML 必须一致：
  * 费用筛选 → 明细 + 地图；看点 / 交通 → 地图；地图点击看板可用。
@@ -7,10 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-import { SharePage } from '../src/pages/SharePage';
+import { SharePage as SharedSharePage } from '@tripatlas/ui/online';
+const SharePage = withTestServices(SharedSharePage);
 import { getPublicPlan } from '../src/services/http/onlineApi';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
-import type { PublicPlanDTO } from '../src/data/types';
+import { buildReferenceTrip } from './support/data/referenceTrip';
+import type { PublicPlanDTO } from '@tripatlas/ui/online';
 import type { TripData } from '@tripatlas/core/types';
 
 /** 由行程数据构造公开 DTO 字面量（分享 DTO 现由服务端产出，这里仅测试用）。 */

@@ -1,3 +1,4 @@
+﻿import { TestAppProviders } from '../support/webHarness';
 /**
  * QA 独立复核 · **已确认过的源码**（回归基线文件）。
  * ---------------------------------------------------------------
@@ -10,7 +11,7 @@
  * 【数据层】服务端直读：`fakeServer` 造 3 成员 + 3 笔账单 + 1 版本，渲染完整页面。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 /** 渲染完整页面 + 真实 fetch 桩，CI 满负载下放宽到 30s（模块级，仅本文件）。 */
@@ -19,11 +20,11 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { splitEqual } from '@tripatlas/core/split';
-import { persistSession } from '../../src/data/session';
-import { SessionProvider, useSession } from '../../src/hooks/useSession';
-import { usePermissions } from '../../src/hooks/usePermissions';
-import { PlanDetailPage } from '../../src/pages/PlanDetailPage';
-import { registerMapAdapter, setMapAdapter } from '../../src/lib/mapAdapter';
+import { persistSession } from '../support/data/session';
+
+import { usePermissions , useSession } from '@tripatlas/ui/online';
+import { PlanDetailPage  } from '@tripatlas/ui/online';
+import { registerMapAdapter, setMapAdapter } from '../../src/mapAdapter';
 import { fakeServer, type FakeExpense } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();
@@ -148,7 +149,7 @@ async function renderPlanDetail(
  signInAs(email);
  const view = render(
  <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/${tab}`]}>
- <SessionProvider>
+ <TestAppProviders>
  <Routes>
  <Route
  path="/plans/:planId/:tab"
@@ -160,7 +161,7 @@ async function renderPlanDetail(
  }
  />
  </Routes>
- </SessionProvider>
+ </TestAppProviders>
  </MemoryRouter>,
  );
  await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA 独立验证（第二道关）——不复用工程师新增的用例，专门针对「测试绿但实测失效」。
  *
  * 覆盖：
@@ -15,16 +15,16 @@ import { describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { buildPlaceCard, renderTripHtml } from '@tripatlas/core/renderer';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
-import { segmentsForFilter, TripSurface } from '../src/components/TripSurface';
+import { buildReferenceTrip } from './support/data/referenceTrip';
+import { segmentsForFilter, TripSurface } from '@tripatlas/ui/online';
 import {
   getMapAdapter,
   registerMapAdapter,
   setMapAdapter,
   type MapAdapter,
   type MapFilter,
-} from '../src/lib/mapAdapter';
-import type { Permissions } from '../src/hooks/usePermissions';
+} from '../src/mapAdapter';
+import type { Permissions } from '@tripatlas/ui/online';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..', '..', '..');

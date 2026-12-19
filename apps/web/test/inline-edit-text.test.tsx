@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 文字级就地编辑（点正文 → 原地输入 → 回车 / Esc）。
  * ---------------------------------------------------------------
@@ -42,9 +43,10 @@ vi.mock('../src/services/http/onlineApi', () => {
   };
 });
 
-const { ItineraryTab } = await import('../src/pages/ItineraryTab');
+const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
+const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
-const { TEXT_INPUT_TESTID } = await import('../src/lib/inlineEdit');
+const { TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
 const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
   await import('./support/editHarness');
 

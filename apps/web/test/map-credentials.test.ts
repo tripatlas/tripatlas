@@ -1,8 +1,8 @@
-/**
+﻿/**
  * 地图凭证「高德 / 腾讯二选一」构建期校验。
  */
 import { describe, expect, it } from 'vitest';
-import { assertMapCredentials } from '../src/lib/mapCredentials';
+import { assertMapCredentials } from '../src/mapCredentials';
 
 describe('地图凭证校验', () => {
   it('两者都未配置 → 抛出缺少凭证错误', () => {

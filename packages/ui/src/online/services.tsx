@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 共享 UI 应用服务上下文（由宿主注入实现）。
  * ---------------------------------------------------------------
  * 服务契约定义在 `@tripatlas/core/contracts`（共享领域端口 + 在线扩展端口）；
@@ -35,7 +35,7 @@ export function useOnlineServices(): OnlineServices {
 }
 
 /** 获取应用服务；未注入时返回 null（供内部 hook 的可选显式覆盖）。 */
-export function useOptionalOnlineServices(): OnlineServices | null {
+export function useContextAppServices(): OnlineServices | null {
   return useContext(OnlineServicesContext);
 }
 

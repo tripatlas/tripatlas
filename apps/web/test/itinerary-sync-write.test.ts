@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Web 行程版本与阶段写路径：已绑定计划直接带基线走 version.* 命令，不调用旧写路由。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import {
   saveItineraryPhases,
   saveItineraryVersion,
 } from '../src/services/http/onlineApi';
-import type { ItineraryVersionDetail } from '../src/data/types';
+import type { ItineraryVersionDetail } from '@tripatlas/ui/online';
 
 interface Recorded {
   method: string;

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 降级条的「重新加载地图」按钮（规格 §2.11 / 业务需求验收项）。
  * ---------------------------------------------------------------
  * 红线 2 的验收原文是「断网 → 示意图 + **重试按钮**」。适配器
@@ -15,14 +15,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { MapPayload } from '@tripatlas/core/renderer';
-import { MapView } from '../src/components/MapView';
+import { MapView } from '@tripatlas/ui/online';
 import {
   isMapConfigured,
   registerMapAdapter,
   setMapAdapter,
   type MapAdapter,
   type MapInstance,
-} from '../src/lib/mapAdapter';
+} from '../src/mapAdapter';
 
 /** 最小可用地图载荷（一个落点、一条线段，字段与渲染器输出同口径）。 */
 const PAYLOAD: MapPayload = {

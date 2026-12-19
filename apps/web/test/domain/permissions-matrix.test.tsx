@@ -1,3 +1,4 @@
+﻿import { TestAppProviders } from '../support/webHarness';
 /**
  * QA 独立复核 · 权限（任务 F）。
  * ---------------------------------------------------------------
@@ -15,7 +16,7 @@
  * 四个用户与计划/成员/账单，渲染**完整页面** + 真实 fetch 桩。不再读写 IndexedDB。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 /** 渲染完整页面 + 真实 fetch 桩，CI 满负载下放宽到 30s（模块级，仅本文件）。 */
@@ -26,17 +27,17 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { splitEqual } from '@tripatlas/core/split';
 import type { MemberRole } from '@tripatlas/core/types';
 import { listPlans } from '../../src/services/http/onlineApi';
-import { persistSession } from '../../src/data/session';
-import { SessionProvider, useSession } from '../../src/hooks/useSession';
-import { usePermissions } from '../../src/hooks/usePermissions';
-import { PlanDetailPage } from '../../src/pages/PlanDetailPage';
-import { PlanListPage } from '../../src/pages/PlanListPage';
+import { persistSession } from '../support/data/session';
+
+import { usePermissions , useSession } from '@tripatlas/ui/online';
+import { PlanDetailPage  } from '@tripatlas/ui/online';
+import { PlanListPage  } from '@tripatlas/ui/online';
 import {
   CAPABILITIES,
   capabilitiesForRole,
   roleHasCapability,
   type CapabilityId,
-} from '../../src/lib/capabilities';
+} from '@tripatlas/ui/online';
 import { fakeServer, type FakeExpense } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();
@@ -199,7 +200,7 @@ async function renderPlanDetail(
   signInAs(userId);
   const view = render(
     <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/${tab}`]}>
-      <SessionProvider>
+      <TestAppProviders>
         <Routes>
           <Route
             path="/plans/:planId/:tab"
@@ -211,7 +212,7 @@ async function renderPlanDetail(
             }
           />
         </Routes>
-      </SessionProvider>
+      </TestAppProviders>
     </MemoryRouter>,
   );
   await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());
@@ -494,11 +495,11 @@ describe('QA · 平台级超管与计划级角色正交', () => {
     signInAs('superAdmin');
     render(
       <MemoryRouter initialEntries={['/plans']}>
-        <SessionProvider>
+        <TestAppProviders>
           <Routes>
             <Route path="/plans" element={<PlanListPage />} />
           </Routes>
-        </SessionProvider>
+        </TestAppProviders>
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByText('还没有旅行计划')).toBeTruthy());

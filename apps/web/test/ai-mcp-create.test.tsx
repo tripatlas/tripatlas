@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 从零生成的外部 AI 接入：
  * - 生成行程页「交给外部 AI」按 MCP 状态给出 MCP 直接生成 / HTML 模板包两条路径；
@@ -7,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { buildMcpPrompt } from '../src/lib/aiAccess';
+import { buildMcpPrompt } from '@tripatlas/ui/online';
 import { resolveBackTarget } from '../../../packages/ui/src/online/lib/navigation';
 
 const mocks = vi.hoisted(() => ({
@@ -107,7 +108,8 @@ vi.mock('../src/services/http/onlineApi', () => ({
   }),
 }));
 
-const { TemplatePage } = await import('../src/pages/TemplatePage');
+const { TemplatePage: SharedTemplatePage } = await import('@tripatlas/ui/online');
+const TemplatePage = withTestServices(SharedTemplatePage);
 
 let writeTextMock: ReturnType<typeof vi.fn>;
 

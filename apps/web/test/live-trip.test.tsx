@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 「记一笔」整合进行程子 Tab 后：三级小计、本地 UI 态、expense:create 权限、真实记账落库。
  * ---------------------------------------------------------------
  * 真实挂载 `TripSurface`（渲染器同源 DOM）+ `RecordOverlay`，点真实按钮与芯片；
@@ -11,10 +11,11 @@ import { buildLiveNodes } from '@tripatlas/core/live';
 import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
 
-import { TripSurface } from '../src/components/TripSurface';
-import { RecordOverlay } from '../src/components/RecordOverlay';
-import { useLiveRecord } from '../src/hooks/useLiveRecord';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { TripSurface } from '@tripatlas/ui/online';
+import { RecordOverlay } from '@tripatlas/ui/online';
+import { useLiveRecord } from '@tripatlas/ui/online';
+import { webOnlineServices } from './support/webHarness';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 const store = vi.hoisted(() => ({
   expenses: [] as Expense[],
@@ -115,7 +116,7 @@ function Harness({
     userId: 'u1',
     canRecord,
     myMemberId: 'm1',
-  });
+  }, webOnlineServices);
   useEffect(() => {
     setHost(hostRef.current);
   });

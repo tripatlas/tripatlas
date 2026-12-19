@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 创建计划必须等服务端成功，并用服务端 id（远程直读，无本地库）。
  * ---------------------------------------------------------------
  * 反证旧实现的「fire-and-forget + 吞错」：服务端 400 时 `createPlan` **必须 reject**，
@@ -7,9 +7,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createPlan, listPlans } from '../src/services/http/onlineApi';
-import { persistSession } from '../src/data/session';
+import { persistSession } from './support/data/session';
 import { fakeServer } from './support/fakeServer';
-import type { PlanForm } from '../src/data/types';
+import type { PlanForm } from '@tripatlas/ui/online';
 
 const FORM: PlanForm = {
   title: '五一婺源三日',

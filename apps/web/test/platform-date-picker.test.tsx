@@ -1,10 +1,10 @@
-/**
+﻿/**
  * 平台统一日期字段：中文展示、日历选择回传 `YYYY-MM-DD`、范围限制、清空与今天。
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import dayjs from 'dayjs';
-import PlatformDatePicker from '../src/components/PlatformDatePicker';
+import { PlatformDatePicker } from '@tripatlas/ui/online';
 
 /** 打开桌面端日历弹层。 */
 function openCalendar(): HTMLElement {

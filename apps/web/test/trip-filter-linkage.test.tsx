@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 行程 / 费用筛选 → 地图聚焦的联动测试。
  * ---------------------------------------------------------------
  * - 纯函数：日期 / 费用类型命中日期集合可各自单独生效，交集为空不兜底；
@@ -9,8 +9,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import type { MapPayload } from '@tripatlas/core/renderer';
 
-import { hasTripFilter, segmentsForFilter, TripSurface } from '../src/components/TripSurface';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { hasTripFilter, segmentsForFilter, TripSurface } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 /** 抓取 TripSurface 传给 MapView 的 focusKeys / empty（不依赖真实地图实现）。 */
 const captured = vi.hoisted(() => ({

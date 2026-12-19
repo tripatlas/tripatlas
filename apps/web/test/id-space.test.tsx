@@ -1,4 +1,4 @@
-/**
+﻿/**
  * id 空间回归测试。
  * ---------------------------------------------------------------
  * 【要防住的 bug】
@@ -51,11 +51,13 @@ const sessionState = {
   isSuperAdmin: false,
 };
 
-vi.mock('../src/hooks/useSession', () => ({
-  useSession: () => sessionState,
-}));
 
-const { usePermissions } = await import('../src/hooks/usePermissions');
+import { usePermissionsWithSession } from '@tripatlas/ui/online';
+import { webOnlineServices } from '../src/services/onlineServices';
+
+function usePermissions(planId: string | null, ownerUserId?: string) {
+  return usePermissionsWithSession(planId, ownerUserId, sessionState.session.user.id, false, webOnlineServices);
+}
 
 /**
  * 构造成员。

@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 权限：没有 itinerary:write 就完全无感。
  * ---------------------------------------------------------------
@@ -29,8 +30,9 @@ vi.mock('../src/services/http/onlineApi', () => ({
   }),
 }));
 
-const { ItineraryTab } = await import('../src/pages/ItineraryTab');
-const { ADD_PLACE_TESTID, TEXT_INPUT_TESTID } = await import('../src/lib/inlineEdit');
+const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
+const ItineraryTab = withTestServices(SharedItineraryTab);
+const { ADD_PLACE_TESTID, TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
 const { buildEditTrip, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
   await import('./support/editHarness');
 

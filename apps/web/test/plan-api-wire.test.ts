@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 计划接口的传输层字段映射。
  * ---------------------------------------------------------------
  * 服务端 schema 是 `.strict`，用本地 DTO 直接 POST 会 400（且旧实现吞掉了错误，
@@ -9,9 +9,9 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { avgOf } from '@tripatlas/core/money';
 import { fromPlanWire, toPlanWireBody } from '../src/services/http/plans';
 import { listPlans } from '../src/services/http/onlineApi';
-import { persistSession } from '../src/data/session';
+import { persistSession } from './support/data/session';
 import { fakeServer } from './support/fakeServer';
-import type { PlanForm } from '../src/data/types';
+import type { PlanForm } from '@tripatlas/ui/online';
 
 describe('计划传输层映射', () => {
   it('创建载荷把本地字段改成服务端契约字段，预算从元换成整数分', () => {

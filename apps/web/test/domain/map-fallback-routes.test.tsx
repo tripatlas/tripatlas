@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA 独立复核 · 地图降级（任务 E）。
  * ---------------------------------------------------------------
  * 四条路径逐条验证（地图降级要求（MAP-1））：
@@ -70,12 +70,12 @@ function makePayload(): MapPayload {
 
 /** 复位模块缓存并重新加载 MapView + mapAdapter（保持同一份适配器注册表）。 */
 async function loadFreshModules(): Promise<{
-  MapView: typeof import('../../src/components/MapView').MapView;
-  mapAdapter: typeof import('../../src/lib/mapAdapter');
+  MapView: typeof import('@tripatlas/ui/online').MapView;
+  mapAdapter: typeof import('../../src/mapAdapter');
 }> {
   vi.resetModules();
-  const mapAdapter = await import('../../src/lib/mapAdapter');
-  const { MapView } = await import('../../src/components/MapView');
+  const mapAdapter = await import('../../src/mapAdapter');
+  const { MapView } = await import('@tripatlas/ui/online');
   return { MapView, mapAdapter };
 }
 

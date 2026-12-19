@@ -1,11 +1,11 @@
-/**
+﻿/**
  * 服务端不可达 → 应用级错误页 + 重试（不再静默降级 / 卡转圈）。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { App } from '../src/App';
-import { persistSession } from '../src/data/session';
+import { persistSession } from './support/data/session';
 import { fakeServer } from './support/fakeServer';
 
 describe('服务端不可达', () => {

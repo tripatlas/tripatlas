@@ -1,4 +1,4 @@
-export * from './appCapabilities.js';
+﻿export * from './appCapabilities.js';
 export {
   OnlineAuthProvider,
   SessionProvider,
@@ -140,7 +140,6 @@ export {
   OnlineApiError,
   OnlineServicesProvider,
   useOnlineServices,
-  useOptionalOnlineServices,
   type OnlineAdminPlanDetail,
   type OnlineAdminPlanFlag,
   type OnlineAdminQuery,

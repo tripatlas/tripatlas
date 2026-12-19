@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 时间轴测试。
  * ---------------------------------------------------------------
  * 时间轴只做两件事：切换「按天 / 按阶段」视图、选某一天。
@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ItineraryDay, Phase } from '@tripatlas/core/types';
-import { Timeline } from '../src/components/Timeline';
+import { Timeline } from '@tripatlas/ui/online';
 
 
 

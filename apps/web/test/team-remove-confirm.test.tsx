@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 团队 Tab · 移除成员二次确认（未结清余额强提示）。
  * ---------------------------------------------------------------
@@ -10,9 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-import { TeamTab } from '../src/pages/TeamTab';
+import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
+const TeamTab = withTestServices(SharedTeamTab);
 import { getSettlementBalances, listMembers, listShareLinks, removeMember } from '../src/services/http/onlineApi';
-import type { Permissions } from '../src/hooks/usePermissions';
+import type { Permissions } from '@tripatlas/ui/online';
 import type { Member } from '@tripatlas/core/types';
 
 vi.mock('../src/services/http/onlineApi', () => ({

@@ -1,10 +1,10 @@
-/**
+﻿/**
  * 空状态组件测试（每个空态都有主行动）。
  */
 
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { EmptyState } from '../src/components/EmptyState';
+import { EmptyState } from '@tripatlas/ui/online';
 
 
 

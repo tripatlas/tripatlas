@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA · 地图用户可见文案去技术化（全站 + 导出 + 分享同源渲染）。
  * 用户只看到「地图 / 示意图」；不出现凭证 / 密钥 / 瓦片 / 底图 / 坐标系 / 供应商 / SDK 等词。
  */
@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { render } from '@testing-library/react';
 import { buildMapPayload, renderTripHtml } from '@tripatlas/core/renderer';
 
-import { TripSurface } from '../../src/components/TripSurface';
-import { MapView } from '../../src/components/MapView';
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { TripSurface } from '@tripatlas/ui/online';
+import { MapView } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, '..', '..', 'src');
@@ -101,7 +101,7 @@ describe('QA · 地图文案去技术化', () => {
     const files = [
       { base: ONLINE_UI, path: 'components/MapView.tsx' },
       { base: ONLINE_UI, path: 'components/SketchMap.tsx' },
-      { base: SRC, path: 'pages/PlanDetailPage.tsx' },
+      { base: ONLINE_UI, path: 'pages/PlanDetailPage.tsx' },
     ];
     for (const { base, path: file } of files) {
       const source = stripComments(readFileSync(path.join(base, file), 'utf8'));

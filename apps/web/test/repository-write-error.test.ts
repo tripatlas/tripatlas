@@ -1,10 +1,10 @@
-/**
+﻿/**
  * 写操作失败必须 reject，且 message 用服务端文案（不再静默成功）。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createExpense } from '../src/services/http/onlineApi';
-import { persistSession } from '../src/data/session';
+import { persistSession } from './support/data/session';
 import { fakeServer } from './support/fakeServer';
 import type { Expense } from '@tripatlas/core/types';
 

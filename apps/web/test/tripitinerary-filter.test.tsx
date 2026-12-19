@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 行程子 Tab：筛选栏只剩日期；点击 chip 联动下方日卡片；新排版按时间顺序展开。
  * ---------------------------------------------------------------
  * `trip:filter` 事件只由渲染器运行时派发；本用例直接点击渲染器产出的 chip，
@@ -7,8 +7,8 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 
-import { TripSurface } from '../src/components/TripSurface';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { TripSurface } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 import { LIVE_SLOT_ORDER } from '@tripatlas/core/live';
 
 /** 当前渲染出的日卡片编号。 */

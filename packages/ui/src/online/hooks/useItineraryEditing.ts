@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 就地编辑缓冲（**乐观更新 + 30 秒窗口合并 + 撤销**）。
  * ---------------------------------------------------------------
  * 【它解决的问题】 要求「失焦即存」「连续编辑 30 秒内只产生 1 个版本」。
@@ -24,7 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TripData } from '@tripatlas/core/types';
 import type { ItineraryVersionDetail } from '../types/domain.js';
 import {
-  useOptionalOnlineServices,
+  useContextAppServices,
   type OnlineServices,
 } from '../services.js';
 
@@ -129,7 +129,7 @@ export function useItineraryEditing(
   options: UseItineraryEditingOptions,
   servicesOverride?: OnlineServices,
 ): ItineraryEditing {
-  const contextServices = useOptionalOnlineServices();
+  const contextServices = useContextAppServices();
   const services = servicesOverride ?? contextServices;
   if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
   const {

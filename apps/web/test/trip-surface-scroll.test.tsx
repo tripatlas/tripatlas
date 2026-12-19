@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 换 data 时保住 `#side` 的滚动位置。
  * ---------------------------------------------------------------
  * 【为什么这条必须存在】`TripSurface` 的 effect 依赖 `artifacts.fragment`，
@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
 
-import { TripSurface } from '../src/components/TripSurface';
+import { TripSurface } from '@tripatlas/ui/online';
 import { buildEditTrip } from './support/editHarness';
 
 /** 取渲染宿主的 `#side` 元素。 */

@@ -1,3 +1,4 @@
+﻿import { TestAppProviders, withTestServices } from './support/webHarness';
 /**
  * 分享出口与快照语义（§2.10）+ 分享页地图开关。
  * ---------------------------------------------------------------
@@ -9,18 +10,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-import { TeamTab } from '../src/pages/TeamTab';
-import { PlanDetailPage } from '../src/pages/PlanDetailPage';
-import { SharePage } from '../src/pages/SharePage';
+import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
+const TeamTab = withTestServices(SharedTeamTab);
+import { PlanDetailPage } from '@tripatlas/ui/online';
+import { SharePage as SharedSharePage } from '@tripatlas/ui/online';
+const SharePage = withTestServices(SharedSharePage);
 import { getPublicPlan } from '../src/services/http/onlineApi';
 import { createShareLink, listShareLinks } from '../src/services/http/onlineApi';
 import { toCreateShareLinkBody } from '../src/services/http/share';
-import { SessionProvider } from '../src/hooks/useSession';
-import { persistSession } from '../src/data/session';
+
+import { persistSession } from './support/data/session';
 import { fakeServer } from './support/fakeServer';
 import { buildEditTrip } from './support/editHarness';
-import type { Permissions } from '../src/hooks/usePermissions';
-import type { PublicPlanDTO } from '../src/data/types';
+import type { Permissions } from '@tripatlas/ui/online';
+import type { PublicPlanDTO } from '@tripatlas/ui/online';
 
 // 只替换分享相关的两三个函数；其余（getPlan / listMembers / getItineraryBundle）保持真实，
 // 让页头用例跑真实数据链路（经 fakeServer）。
@@ -79,7 +82,8 @@ function makeDto(showMap: boolean): PublicPlanDTO {
     itinerary: {
       contract_version: trip.contract_version,
       renderer_version: trip.renderer_version,
-      title: trip.title,      meta: trip.meta,
+      title: trip.title,
+      meta: trip.meta,
       overview: trip.overview,
       stays: trip.stays,
       reminders: trip.reminders,
@@ -138,9 +142,9 @@ describe('分享对话框：快照语义与地图开关', () => {
   it('选「冻结当前版本」+ 关掉「在地图上看」→ createShareLink 收到 mode/show_map', async () => {
     render(
       <MemoryRouter>
-        <SessionProvider>
+        <TestAppProviders>
           <TeamTab planId={PLAN_ID} permissions={makePermissions()} />
-        </SessionProvider>
+        </TestAppProviders>
       </MemoryRouter>,
     );
 
@@ -248,11 +252,11 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
   it('菜单里有「复制分享链接」，没有「下载单文件 HTML」', async () => {
     render(
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/itinerary`]}>
-        <SessionProvider>
+        <TestAppProviders>
           <Routes>
             <Route path="/plans/:planId/:tab" element={<PlanDetailPage />} />
           </Routes>
-        </SessionProvider>
+        </TestAppProviders>
       </MemoryRouter>,
     );
 

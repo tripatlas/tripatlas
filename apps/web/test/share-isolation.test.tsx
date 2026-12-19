@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 分享隔离测试（对**固定服务端 DTO 字面量**断言，不再本地构造）。
  * ---------------------------------------------------------------
  * - 顶层字段集固定为 `{plan_public, itinerary, budget_items, public_meta}`；
@@ -9,9 +9,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { TripSurface } from '../src/components/TripSurface';
-import { publicDtoToTrip } from '../src/data/publicDto';
-import type { PublicPlanDTO } from '../src/data/types';
+import { TripSurface } from '@tripatlas/ui/online';
+import { publicDtoToTrip } from './support/data/publicDto';
+import type { PublicPlanDTO } from '@tripatlas/ui/online';
 
 /** 禁键正则（分享响应里绝不允许出现的账目字段名）。 */
 const FORBIDDEN_KEY = /^(expenses?|settlements?|transfers?|balances?|shares|paid|due|net|payer|receipts?|contacts?|emails?|phones?)$/i;

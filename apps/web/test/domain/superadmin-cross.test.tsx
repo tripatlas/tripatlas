@@ -1,3 +1,4 @@
+﻿import { TestAppProviders } from '../support/webHarness';
 /**
  * QA 独立复核 · 平台级超管 × 计划级角色的**叠加**行为。
  * ---------------------------------------------------------------
@@ -10,7 +11,7 @@
  * 【数据层】服务端直读：`fakeServer` 造超管 + 计划 owner/participant + 计划/版本。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 /** 渲染完整页面 + 真实 fetch 桩，CI 满负载下放宽到 30s（模块级，仅本文件）。 */
@@ -19,10 +20,10 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { adminListAuditLogs, listMembers, listPlans } from '../../src/services/http/onlineApi';
-import { persistSession } from '../../src/data/session';
-import { SessionProvider, useSession } from '../../src/hooks/useSession';
-import { usePermissions } from '../../src/hooks/usePermissions';
-import { PlanDetailPage } from '../../src/pages/PlanDetailPage';
+import { persistSession } from '../support/data/session';
+
+import { usePermissions , useSession } from '@tripatlas/ui/online';
+import { PlanDetailPage  } from '@tripatlas/ui/online';
 import { fakeServer } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();
@@ -123,7 +124,7 @@ describe('QA · 超管 × 计划角色 · UI 叠加行为', () => {
     signInAsSuperAdmin();
     render(
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/itinerary`]}>
-        <SessionProvider>
+        <TestAppProviders>
           <Routes>
             <Route
               path="/plans/:planId/:tab"
@@ -135,7 +136,7 @@ describe('QA · 超管 × 计划角色 · UI 叠加行为', () => {
               }
             />
           </Routes>
-        </SessionProvider>
+        </TestAppProviders>
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());
@@ -158,7 +159,7 @@ describe('QA · 超管 × 计划角色 · UI 叠加行为', () => {
     signInAsSuperAdmin();
     render(
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/team`]}>
-        <SessionProvider>
+        <TestAppProviders>
           <Routes>
             <Route
               path="/plans/:planId/:tab"
@@ -170,7 +171,7 @@ describe('QA · 超管 × 计划角色 · UI 叠加行为', () => {
               }
             />
           </Routes>
-        </SessionProvider>
+        </TestAppProviders>
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());

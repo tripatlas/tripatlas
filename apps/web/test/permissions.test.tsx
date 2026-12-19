@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 权限矩阵测试。
  * ---------------------------------------------------------------
  * 覆盖两层：
@@ -20,7 +20,7 @@ import {
   capabilitiesForRole,
   roleHasCapability,
   type CapabilityId,
-} from '../src/lib/capabilities';
+} from '@tripatlas/ui/online';
 
 const listMembersMock = vi.fn<() => Promise<Member[]>>();
 
@@ -49,12 +49,14 @@ const sessionState = {
   isSuperAdmin: false,
 };
 
-vi.mock('../src/hooks/useSession', () => ({
-  useSession: () => sessionState,
-}));
 
 // 必须在 mock 之后再 import 被测模块。
-const { usePermissions } = await import('../src/hooks/usePermissions');
+import { usePermissionsWithSession } from '@tripatlas/ui/online';
+import { webOnlineServices } from '../src/services/onlineServices';
+
+function usePermissions(planId: string | null, ownerUserId?: string) {
+  return usePermissionsWithSession(planId, ownerUserId, sessionState.session.user.id, false, webOnlineServices);
+}
 
 /** 构造成员。 */
 function makeMember(role: MemberRole, userId = 'u_test'): Member {

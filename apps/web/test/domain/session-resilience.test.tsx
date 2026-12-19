@@ -1,3 +1,4 @@
+﻿import { TestAppProviders } from '../support/webHarness';
 /**
  * QA 独立复核 · 启动健壮性。
  * ---------------------------------------------------------------
@@ -16,10 +17,10 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
-const { LoginPage } = await import('../../src/pages/LoginPage');
-const { PlanListPage } = await import('../../src/pages/PlanListPage');
-const { SessionProvider } = await import('../../src/hooks/useSession');
-const { persistSession } = await import('../../src/data/session');
+const { LoginPage } = await import('@tripatlas/ui/online');
+const { PlanListPage } = await import('@tripatlas/ui/online');
+
+const { persistSession } = await import('../support/data/session');
 const { fakeServer } = await import('../support/fakeServer');
 
 describe('服务端不可达时给出错误态 + 重试（不再永久转圈）', () => {
@@ -40,12 +41,12 @@ describe('服务端不可达时给出错误态 + 重试（不再永久转圈）'
  fakeServer.setOffline(true);
  render(
  <MemoryRouter initialEntries={['/login']}>
- <SessionProvider>
+ <TestAppProviders>
  <Routes>
  <Route path="/login" element={<LoginPage />} />
  <Route path="/plans" element={<PlanListPage />} />
  </Routes>
- </SessionProvider>
+ </TestAppProviders>
  </MemoryRouter>,
  );
 

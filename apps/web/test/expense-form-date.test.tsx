@@ -1,10 +1,10 @@
-/**
+﻿/**
  * 账单表单：执行计划内手动记账时日期默认落在行程日，日期范围限制与提示。
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { BudgetItem, Member } from '@tripatlas/core/types';
-import { ExpenseForm } from '../src/components/ExpenseForm';
+import { ExpenseForm } from '@tripatlas/ui/online';
 
 const members: Member[] = [
   {

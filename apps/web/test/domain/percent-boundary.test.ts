@@ -1,4 +1,4 @@
-/**
+﻿/**
  * QA 独立复核 · 空数据与边界条件（主理人追加的深挖项 4）。
  * ---------------------------------------------------------------
  * 主理人要求覆盖：0 人、负数金额、金额超出 JS 安全整数、
@@ -11,7 +11,7 @@
  * 于是 `2^53` 这类已经**静默丢精度**的整数会被放行。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -27,7 +27,7 @@ import { settle, splitEqual, personalStats } from '@tripatlas/core/split';
 import { validateTripData } from '@tripatlas/core/parser';
 import type { Expense, Member } from '@tripatlas/core/types';
 import { listPlans } from '../../src/services/http/onlineApi';
-import { persistSession } from '../../src/data/session';
+import { persistSession } from '../support/data/session';
 import { fakeServer } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();

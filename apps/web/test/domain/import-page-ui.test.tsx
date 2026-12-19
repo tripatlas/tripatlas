@@ -1,3 +1,4 @@
+﻿import { TestAppProviders } from '../support/webHarness';
 /**
  * 导入页端到端 UI（真实页面 + 真实解析）。
  * ---------------------------------------------------------------
@@ -6,7 +7,7 @@
  * → 改选「先保留」会实时回到要确认，再改回推荐修复又恢复能采纳。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
@@ -38,8 +39,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { parseImport } from '@tripatlas/core/parser';
 import { exportContractPackage } from '@tripatlas/core/export';
-import { SessionProvider } from '../../src/hooks/useSession';
-import { ImportPage } from '../../src/pages/ImportPage';
+
+import { ImportPage } from '@tripatlas/ui/online';
 import { fakeServer } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();
@@ -60,11 +61,11 @@ describe('导入页端到端：自动识别 + 逐条确认', () => {
   it('参考行程自动识别：2 条孤儿口碑按推荐处理，4 条提示不刷屏，界面不出现错误码', async () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/plans/plan_qa_import/import']}>
-        <SessionProvider>
+        <TestAppProviders>
           <Routes>
             <Route path="/plans/:planId/import" element={<ImportPage />} />
           </Routes>
-        </SessionProvider>
+        </TestAppProviders>
       </MemoryRouter>,
     );
 
@@ -124,11 +125,11 @@ describe('导入页端到端：自动识别 + 逐条确认', () => {
   it('改选「先保留」实时变为要确认并切到保存草稿；改回推荐修复恢复能采纳', async () => {
     render(
       <MemoryRouter initialEntries={['/plans/plan_qa_import/import']}>
-        <SessionProvider>
+        <TestAppProviders>
           <Routes>
             <Route path="/plans/:planId/import" element={<ImportPage />} />
           </Routes>
-        </SessionProvider>
+        </TestAppProviders>
       </MemoryRouter>,
     );
 

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 沙箱预览测试。
  * ---------------------------------------------------------------
  * - `sandbox=""`：**禁用全部能力**（含 allow-scripts / allow-same-origin）；
@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
 import { SANDBOX_ATTRS, SANDBOX_CSP } from '@tripatlas/core/parser';
-import { SandboxPreview } from '../src/components/SandboxPreview';
+import { SandboxPreview } from '@tripatlas/ui/online';
 
 
 

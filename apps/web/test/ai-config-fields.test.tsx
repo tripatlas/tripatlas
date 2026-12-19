@@ -1,11 +1,11 @@
-/**
+﻿/**
  * AI 配置字段：服务商分类与排序、从供应商拉取模型并下拉选择。
  */
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import { AI_PRESETS, AiConfigFields, type AiFormValue } from '../src/components/AiConfigFields';
+import { AI_PRESETS, AiConfigFields, type AiFormValue } from '@tripatlas/ui/online';
 import type { AiModelOption } from '../src/services/http/ai';
 
 function Harness({

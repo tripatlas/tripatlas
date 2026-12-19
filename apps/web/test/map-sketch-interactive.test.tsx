@@ -1,10 +1,10 @@
-/**
+﻿/**
  * 降级示意图的交互能力：瓦片平面 + 按钮缩放 / 复位。
  */
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { MapPayload } from '@tripatlas/core/renderer';
-import { SketchMap } from '../src/components/SketchMap';
+import { SketchMap } from '@tripatlas/ui/online';
 
 const PAYLOAD: MapPayload = {
   coordinate_system: 'GCJ-02',

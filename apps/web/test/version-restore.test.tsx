@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 版本语义（Web 侧，服务端直读）。
  * ---------------------------------------------------------------
  * - 切到历史版本 → 页头常驻横幅；「设为当前」→ 版本列表多一条「回退自 vN」并自动切到新版本；
@@ -9,12 +9,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { App } from '../src/App';
 import { router } from '../src/router';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 import { createPlan, saveItineraryVersion } from '../src/services/http/onlineApi';
-import { persistSession } from '../src/data/session';
-import { VersionSwitcher } from '../src/components/VersionSwitcher';
+import { persistSession } from './support/data/session';
+import { VersionSwitcher } from '@tripatlas/ui/online';
 import { fakeServer, type FakeVersion } from './support/fakeServer';
-import type { ItineraryVersionDetail, PlanForm } from '../src/data/types';
+import type { ItineraryVersionDetail, PlanForm } from '@tripatlas/ui/online';
 
 const FORM: PlanForm = {
   title: '版本语义',

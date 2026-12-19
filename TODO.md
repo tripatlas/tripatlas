@@ -8,17 +8,12 @@
 
 迁移期临时规则：
 
-- 先契约后 UI：先统一共享领域契约与两端适配器，不在共享 UI 继续扩展专属 DTO 副本。
-- 存量兼容包装只减不增；确需临时兼容须在本节登记删除条件，经注入适配器实现，不复制页面。
-- 删除旧本地壳前保留可回退开关，完成设备验收后一次性移除旧壳与旧样式，不长期维护双份实现。
-
-- [ ] 统一应用服务契约与领域类型
-  - [ ] 在 `packages/core` 定义共享领域服务接口与视图模型（plans、members、itinerary、expenses、drafts、templates、ai、attachments、sync 等），作为共享 UI 唯一的数据契约。
-  - [ ] 将 `OnlineServices` 拆分为共享领域端口与在线扩展端口（accounts/auth、collaboration、share、platformAi、mcp、admin 等）；在线扩展只在能力存在且宿主注入时可用。
-  - [ ] Web HTTP 适配器（`apps/web/src/services/http/`）实现共享契约与在线扩展，移除 `as unknown as PlanForm` 等强转、旧 `PlanForm` 类型副本与重复 DTO。
+- 先契约后 UI：共享领域契约以 `@tripatlas/core/contracts` 为唯一真源，不在共享 UI 扩展专属 DTO 副本。
+- 禁止新增兼容包装壳或第二套页面；临时适配必须经注入端口实现，并登记删除条件。
+- 旧本地壳在设备验收后一次性移除，不长期维护双份实现。
 
 - [ ] 共享 UI 支持双端与能力裁剪
-  - [ ] 抽离剩余宿主假设：地图浮层历史记录（`window.history`）改走共享路由/宿主端口；Android 返回键适配到共享路由实例；地图适配器接入本地 leaflet/离线降级，移除 `TripMap` 硬编码 OSM。
+  - [ ] 抽离剩余宿主假设：地图浮层历史记录（`window.history`）改走共享路由/宿主端口。
   - [ ] 收敛样式遗留问题：清理 `global.css` 死规则（先审计动态拼接类名，再移除未引用类），组件内联色值统一引用共享 token。
   - [ ] 响应式与触屏适配：按 768px 断点与 44px 触控目标检查计划列表/详情、行程渲染与地图、账单、团队、草稿评审、导入、同步冲突、设置、AI 抽屉与日期选择器；覆盖安全区、键盘遮挡、横竖屏。
 
@@ -26,12 +21,6 @@
   - [ ] 接入在线扩展端口：用户显式连接并绑定服务端后启用登录/协作/公开分享/平台入口（当前本地设置页接入了同步、备份恢复与个人 AI，在线扩展域为占位）。
   - [ ] 移除旧本地壳：验证共享设置页与同步中心后删除 `packages/ui/src/local`、`AppRoot`/`WorkspaceApp` 本地导出与旧本地壳测试；无网络/无凭证地图降级继续由共享地图适配器与示意图承担。
   - [ ] 实测低端/中端 Android WebView 冷启动、首屏与滚动性能并记录（构建门禁与预算已更新）。
-
-- [ ] 清理 Web 兼容包装与迁移中间态
-  - [ ] 删除 `apps/web/src` 下约 67 个页面/组件/hooks/lib 兼容包装（生产未引用、仅测试使用）；删除 `useOptionalOnlineServices`、无参兼容 `SessionProvider`、`WebOnlineServices` 与 `data/types.ts` 中旧 `PlanForm`。
-  - [ ] Web 测试改为共享 UI + 生产同路径装配或统一 test harness（注入 stub 服务），不再依赖包装页与可选服务回落。
-  - [ ] 将纯测试数据（如 `apps/web/src/data/fixtures/reference-sample.json`）移入测试目录或明确测试专用。
-  - [ ] 评估将注入式测试工具沉淀到共享 UI 测试包，供 Web 与 Android 复用。
 
 - [ ] 架构门禁与验收
   - [ ] 更新 ESLint/架构检查：`packages/ui` 不 import `apps/*`，共享 UI 禁止直接调用 `window.confirm`、浏览器剪贴板/下载、`window.location.origin`、`window.history` 与浏览器存储；禁止新增平行页面壳/兼容包装；禁止非 token 文件新增硬编码色值；共享规则与权限映射必须引用 core。

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 生成同源渲染基线快照与期望值。
  * ---------------------------------------------------------------
  * 用法（必须在 `apps/web` 目录下执行）：
@@ -24,7 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { renderTripHtml } from '@tripatlas/core/renderer';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from '../test/support/data/referenceTrip';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUTPUT_DIR = path.resolve(HERE, '..', '..', '..', 'fixtures', 'render-baseline');

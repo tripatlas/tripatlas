@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 「和 AI 改」抽屉：平台 AI 整份改写、外部 AI 通道（MCP / HTML 任务包 / 只读链接）与任务包纯函数。
  */
@@ -6,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { extractDataRegion } from '@tripatlas/core/contract';
 import type { TripData } from '@tripatlas/core/types';
-import type { Permissions } from '../src/hooks/usePermissions';
+import type { Permissions } from '@tripatlas/ui/online';
 
 const aiMock = vi.hoisted(() => ({
   channels: {
@@ -108,8 +109,9 @@ vi.mock('../src/services/http/onlineApi', () => ({
   }),
 }));
 
-const { AiDrawer } = await import('../src/components/AiDrawer');
-const { buildTaskPackage } = await import('../src/lib/taskPackage');
+const { AiDrawer: SharedAiDrawer } = await import('@tripatlas/ui/online');
+const AiDrawer = withTestServices(SharedAiDrawer);
+const { buildTaskPackage } = await import('@tripatlas/ui/online');
 const { buildEditTrip } = await import('./support/editHarness');
 
 let writeTextMock: ReturnType<typeof vi.fn>;

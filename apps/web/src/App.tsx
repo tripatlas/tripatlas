@@ -4,7 +4,7 @@
 
 import { OnlineApp } from '@tripatlas/ui/online';
 import { webOnlineServices } from './services/onlineServices';
-import { webAuthPort } from './hooks/useSession';
+import { webAuthPort } from './auth';
 import { router } from './router';
 
 /** 应用根组件。 */

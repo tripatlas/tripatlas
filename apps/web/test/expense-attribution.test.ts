@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 账单有效归属在节点小计里的落地：
  * - 挂了预算项 → 跟着预算项的类别 + 绑定节点走（改挂别的预算项就从原节点移走）；
  * - 没挂预算项 → 按账单自身 node_key + 类别；
@@ -19,8 +19,8 @@ vi.mock('../src/services/http/onlineApi', () => ({
   listExpenses: vi.fn(async () => []),
 }));
 
-import { buildBillIndex, buildSpendIndex } from '../src/hooks/useLiveRecord';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildBillIndex, buildSpendIndex } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 function expense(id: string, amount: number, occurredOn: string, extra: Partial<Expense>): Expense {
   return {

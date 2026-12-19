@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 高德 SDK 加载超时兜底与失败重试（规格 §7：地图脚本 5 秒未就绪即降级）。
  * ---------------------------------------------------------------
  * 【要证明两件事】
@@ -11,7 +11,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MapPayload } from '@tripatlas/core/renderer';
-import { MAP_SDK_TIMEOUT_MS, amapAdapter } from '../src/lib/mapAdapter';
+import { MAP_SDK_TIMEOUT_MS, amapAdapter } from '../src/mapAdapter';
 
 /** 一份最小地图载荷（本用例只关心 SDK 加载，不关心几何）。 */
 const PAYLOAD: MapPayload = {

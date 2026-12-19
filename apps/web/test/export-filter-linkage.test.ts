@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 导出 HTML 的筛选必须真的改「下面的面板」和「地图」，不能只换 chip 选中态。
  * ---------------------------------------------------------------
  * 这条用例直接执行共享包内联的运行时脚本（与浏览器里同一段代码），
@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent } from '@testing-library/react';
 import { renderTripHtml } from '@tripatlas/core/renderer';
 
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 /** 把完整 HTML 文档挂进 jsdom，并执行渲染器内联脚本。 */
 function mountExportedHtml(): void {

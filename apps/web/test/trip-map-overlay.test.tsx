@@ -1,11 +1,12 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 窄屏全屏地图浮层：跳转目录、选中同步、收起与退出；只读用户也保留地图入口。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { TripSurface } from '../src/components/TripSurface';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { TripSurface } from '@tripatlas/ui/online';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 import type { MapPayload } from '@tripatlas/core/renderer';
 
 const captured = vi.hoisted(() => ({
@@ -41,7 +42,8 @@ vi.mock('../src/services/http/onlineApi', () => ({
   restoreItineraryVersion: vi.fn(async () => undefined),
 }));
 
-const { ItineraryTab } = await import('../src/pages/ItineraryTab');
+const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
+const ItineraryTab = withTestServices(SharedItineraryTab);
 const { buildEditTrip, makePermissions, makePlan, makeShell, makeVersion } =
   await import('./support/editHarness');
 

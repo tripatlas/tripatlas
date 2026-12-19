@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 注册 / 会话的数据层语义（服务端唯一账号体系）。
  * ---------------------------------------------------------------
  * - `signUp` 打 `/api/auth/register`，会话写 `localStorage`（键 `tripatlas.auth.v1`）；
@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { persistSession, restoreSession, signUp } from '../src/data/session';
+import { persistSession, restoreSession, signUp } from './support/data/session';
 import { fakeServer } from './support/fakeServer';
 
 const AUTH_KEY = 'tripatlas.auth.v1';

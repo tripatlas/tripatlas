@@ -1,3 +1,4 @@
+﻿import { TestServices } from '../support/webHarness';
 /**
  * QA 独立复核 · 同源渲染（任务 B）。
  * ---------------------------------------------------------------
@@ -12,7 +13,7 @@
  * 给出文件:行号级证据，而不是只看 `TripSurface.tsx`。
  */
 
-import { buildReferenceTrip } from '../../src/data/referenceTrip';
+import { buildReferenceTrip } from '../support/data/referenceTrip';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -28,12 +29,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { buildMapPayload, renderTripHtml } from '@tripatlas/core/renderer';
-import { TripSurface } from '../../src/components/TripSurface';
-import { ItineraryTab } from '../../src/pages/ItineraryTab';
-import { persistSession } from '../../src/data/session';
+import { TripSurface } from '@tripatlas/ui/online';
+import { ItineraryTab } from '@tripatlas/ui/online';
+import { persistSession } from '../support/data/session';
 import { fakeServer } from '../support/fakeServer';
-import type { Plan } from '../../src/data/types';
-import type { Permissions } from '../../src/hooks/usePermissions';
+import type { Plan } from '@tripatlas/ui/online';
+import type { Permissions } from '@tripatlas/ui/online';
 
 const trip = buildReferenceTrip();
 
@@ -507,7 +508,9 @@ describe('QA · 同源渲染 —— DOM 结构等价', () => {
 
     const { container } = render(
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/itinerary`]}>
-        <ItineraryTab planId={PLAN_ID} plan={plan} versionId={null} permissions={permissions} />
+        <TestServices>
+          <ItineraryTab planId={PLAN_ID} plan={plan} versionId={null} permissions={permissions} />
+        </TestServices>
       </MemoryRouter>,
     );
 
@@ -728,7 +731,7 @@ describe('QA · 反证检查（无 React 重画路径）', () => {
       {
         rel: 'src/components/FakeTrip.tsx',
         lines: [
-          { line: 1, text: "import type { TripData } from '../data/types';" },
+          { line: 1, text: "import type { TripData } from '@tripatlas/ui/online';" },
           { line: 2, text: 'export function FakeTrip({ data }: { data: TripData }) {' },
           { line: 3, text: '  return <ul>' },
           { line: 4, text: '    {data.days.map((day) => (' },

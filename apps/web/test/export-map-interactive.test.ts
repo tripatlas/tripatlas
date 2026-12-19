@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 导出 HTML 的地图不能是一张固定静态图。
  * ---------------------------------------------------------------
  * 执行共享包内联的运行时脚本后，静态 SVG 应升级为可缩放 / 拖拽的瓦片平面；
@@ -9,7 +9,7 @@ import { fireEvent } from '@testing-library/react';
 import { JSDOM } from 'jsdom';
 import { renderTripHtml } from '@tripatlas/core/renderer';
 
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 /** 把完整 HTML 文档挂进 jsdom，并执行渲染器内联脚本。 */
 function mountExportedHtml(html = renderTripHtml(buildReferenceTrip())): void {

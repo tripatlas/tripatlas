@@ -1,7 +1,7 @@
-import { defineConfig } from 'vitest/config';
+﻿import { defineConfig } from 'vitest/config';
 import { loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
-import { assertMapCredentials } from './src/lib/mapCredentials';
+import { assertMapCredentials } from './src/mapCredentials';
 
 /**
  * 地图凭证强制校验插件。

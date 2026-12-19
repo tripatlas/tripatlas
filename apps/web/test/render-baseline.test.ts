@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 同源渲染基线快照。
  * ---------------------------------------------------------------
  * 【要证明的事】
@@ -26,7 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { renderTripHtml } from '@tripatlas/core/renderer';
-import { buildReferenceTrip } from '../src/data/referenceTrip';
+import { buildReferenceTrip } from './support/data/referenceTrip';
 
 interface ExpectedBaseline {
   sha256: string;

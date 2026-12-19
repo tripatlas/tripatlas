@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 草稿页（确认导入 / 评审改动）测试。
  * ---------------------------------------------------------------
@@ -13,11 +14,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { DraftReviewPage } from '../src/pages/DraftReviewPage';
+import { DraftReviewPage as SharedDraftReviewPage } from '@tripatlas/ui/online';
+const DraftReviewPage = withTestServices(SharedDraftReviewPage);
 import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import { adoptDraft, getVersionDetail, listVersions } from '../src/services/http/onlineApi';
-import { copyText } from '../src/lib/clipboard';
-import type { ItineraryVersionDetail } from '../src/data/types';
+import { copyText } from '@tripatlas/ui/online';
+import type { ItineraryVersionDetail } from '@tripatlas/ui/online';
 import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 

@@ -1,3 +1,4 @@
+﻿import { withTestServices } from './support/webHarness';
 /**
  * 新增页面与对话框的行为测试：邀请接受、超管只读计划详情、账单票据。
  */
@@ -7,10 +8,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Expense } from '@tripatlas/core/types';
 
 import { ApiError } from '../src/services/http/client';
-import { ReceiptDialog } from '../src/components/ReceiptDialog';
+import { ReceiptDialog as SharedReceiptDialog } from '@tripatlas/ui/online';
 import { acceptInvitation, adminPlanDetail, uploadReceipt } from '../src/services/http/onlineApi';
-import { AdminPlanDetailPage } from '../src/pages/AdminPlanDetailPage';
-import { InviteAcceptPage } from '../src/pages/InviteAcceptPage';
+import { AdminPlanDetailPage as SharedAdminPlanDetailPage } from '@tripatlas/ui/online';
+import { InviteAcceptPage as SharedInviteAcceptPage } from '@tripatlas/ui/online';
 
 vi.mock('../src/services/http/onlineApi', () => ({
   acceptInvitation: vi.fn(),
@@ -18,6 +19,9 @@ vi.mock('../src/services/http/onlineApi', () => ({
   uploadReceipt: vi.fn(),
 }));
 
+const AdminPlanDetailPage = withTestServices(SharedAdminPlanDetailPage);
+const InviteAcceptPage = withTestServices(SharedInviteAcceptPage);
+const ReceiptDialog = withTestServices(SharedReceiptDialog);
 describe('邀请接受页', () => {
   beforeEach(() => {
     vi.mocked(acceptInvitation).mockReset();
