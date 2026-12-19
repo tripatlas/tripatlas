@@ -6,10 +6,11 @@
  * - session：明文 token 只在签发时返回一次，库里只存 `sha256(token)`；
  * - 封禁即时生效：每次请求都读用户状态（见 `middleware/auth.ts`）。
  */
-import type { Database } from '../../db/driver/types.js';
+import type { Database, Tx } from '../../db/driver/types.js';
 import { hashPassword, newToken, sha256, verifyPassword } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
-import { newId, nowIso } from '../../lib/ids.js';
+import { writeAudit } from '../../lib/audit.js';
+import { addDaysIso, newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { PlanRepository } from '../plans/repository.js';
@@ -38,7 +39,12 @@ export interface AuthServiceDeps {
   loginLockMs?: number;
   /** 登录失败计数窗口（毫秒）。 */
   loginFailureWindowMs?: number;
+  /** 账号自助注销冷静期天数（缺省 7 天）。 */
+  accountDeletionCoolingOffDays?: number;
 }
+
+/** 账号自助注销冷静期默认天数。 */
+export const ACCOUNT_DELETION_COOLING_OFF_DAYS = 7;
 
 /** 登录失败锁定默认值（未注入配置时使用）。 */
 const DEFAULT_LOGIN_MAX_FAILURES = 5;
@@ -96,6 +102,8 @@ export interface PublicUser {
   status: 'active' | 'banned';
   created_at: string;
   last_login_at: string | null;
+  deletion_requested_at: string | null;
+  deletion_scheduled_at: string | null;
 }
 
 /** 登录 / 注册结果。 */
@@ -113,6 +121,8 @@ export function toPublicUser(row: {
   status: 'active' | 'banned';
   created_at: string;
   last_login_at: string | null;
+  deletion_requested_at?: string | null;
+  deletion_scheduled_at?: string | null;
 }): PublicUser {
   return {
     id: row.id,
@@ -122,6 +132,8 @@ export function toPublicUser(row: {
     status: row.status,
     created_at: row.created_at,
     last_login_at: row.last_login_at,
+    deletion_requested_at: row.deletion_requested_at ?? null,
+    deletion_scheduled_at: row.deletion_scheduled_at ?? null,
   };
 }
 
@@ -250,6 +262,193 @@ export async function getMe(
     });
   }
   return { user: toPublicUser(user), memberships };
+}
+
+export interface AccountDeletionBlocker {
+  code: 'owns_plans' | 'super_admin' | string;
+  count: number;
+  message: string;
+  plans?: Array<{ id: string; name: string }>;
+}
+
+/** 账号注销状态视图。 */
+export interface AccountDeletionStatus {
+  status: 'none' | 'pending';
+  requested_at: string | null;
+  scheduled_at: string | null;
+  cooling_off_days: number;
+  blockers: AccountDeletionBlocker[];
+}
+
+/** 账号注销操作的请求上下文（审计用）。 */
+export interface AccountDeletionActor {
+  ip: string;
+  userAgent?: string | null;
+  requestId?: string | null;
+}
+
+function coolingOffDays(deps: AuthServiceDeps): number {
+  const days = deps.accountDeletionCoolingOffDays ?? ACCOUNT_DELETION_COOLING_OFF_DAYS;
+  return Number.isInteger(days) && days >= 1 ? days : ACCOUNT_DELETION_COOLING_OFF_DAYS;
+}
+
+/**
+ * 计算账号注销的前置条件阻塞项：名下仍有计划（含回收站中的计划），
+ * 或仍持有平台超级管理员身份（需先由其他超管回收）。
+ */
+export async function collectAccountDeletionBlockers(
+  deps: { db: Database | Tx },
+  user: { id: string; platform_role: 'user' | 'super_admin' },
+): Promise<AccountDeletionBlocker[]> {
+  const blockers: AccountDeletionBlocker[] = [];
+  const owned = await deps.db.query<{ id: string; name: string }>(
+    'SELECT id, name FROM plans WHERE owner_user_id = ? ORDER BY created_at ASC, id ASC',
+    [user.id],
+  );
+  if (owned.rows.length > 0) {
+    const names = owned.rows
+      .slice(0, 3)
+      .map((row) => row.name)
+      .join('、');
+    blockers.push({
+      code: 'owns_plans',
+      count: owned.rows.length,
+      message: `名下仍有 ${owned.rows.length} 个计划（${names}${owned.rows.length > 3 ? ' 等' : ''}），请先转移所有权或彻底删除后再申请注销`,
+      plans: owned.rows.map((row) => ({ id: row.id, name: row.name })),
+    });
+  }
+  if (user.platform_role === 'super_admin') {
+    blockers.push({
+      code: 'super_admin',
+      count: 1,
+      message: '当前账号仍是平台超级管理员，需先由其他超级管理员回收超管身份',
+    });
+  }
+  return blockers;
+}
+
+async function buildAccountDeletionStatus(
+  deps: AuthServiceDeps,
+  user: NonNullable<Awaited<ReturnType<UserRepository['findById']>>>,
+): Promise<AccountDeletionStatus> {
+  const blockers = await collectAccountDeletionBlockers(deps, user);
+  const pending = Boolean(user.deletion_requested_at && user.deletion_scheduled_at);
+  return {
+    status: pending ? 'pending' : 'none',
+    requested_at: pending ? user.deletion_requested_at : null,
+    scheduled_at: pending ? user.deletion_scheduled_at : null,
+    cooling_off_days: coolingOffDays(deps),
+    blockers,
+  };
+}
+
+/** 读取当前账号的自助注销状态（含当前阻塞项）。 */
+export async function getAccountDeletionStatus(
+  deps: AuthServiceDeps,
+  userId: string,
+): Promise<AccountDeletionStatus> {
+  const user = await deps.users.findById(userId);
+  if (!user) throw AppError.notFound('用户不存在');
+  return buildAccountDeletionStatus(deps, user);
+}
+
+/**
+ * 申请自助注销：前置条件未满足时写失败审计并返回 409（含阻塞项提示）；
+ * 通过后记录冷静期到期时间（默认 7 天），期间可任意撤销。
+ */
+export async function requestAccountDeletion(
+  deps: AuthServiceDeps,
+  userId: string,
+  actor?: AccountDeletionActor,
+): Promise<AccountDeletionStatus> {
+  const user = await deps.users.findById(userId);
+  if (!user) throw AppError.notFound('用户不存在');
+  if (user.deletion_requested_at && user.deletion_scheduled_at) {
+    return buildAccountDeletionStatus(deps, user);
+  }
+  const blockers = await collectAccountDeletionBlockers(deps, user);
+  const days = coolingOffDays(deps);
+  if (blockers.length > 0) {
+    await writeAudit(deps.db, {
+      actorUserId: user.id,
+      actorRole: user.platform_role,
+      action: 'account.deletion.request',
+      targetType: 'user',
+      targetId: user.id,
+      result: 'failed',
+      afterSnapshot: {
+        requested_reason: 'preconditions_unresolved',
+        blockers,
+        cooling_off_days: days,
+      },
+      reason: 'preconditions_unresolved',
+      ip: actor?.ip ?? 'system',
+      userAgent: actor?.userAgent ?? null,
+      requestId: actor?.requestId ?? null,
+    });
+    throw AppError.conflict(
+      { reason: 'account_deletion_blocked', blockers },
+      `无法申请注销：${blockers.map((blocker) => blocker.message).join('；')}`,
+    );
+  }
+  const requestedAt = nowIso();
+  const scheduledAt = addDaysIso(requestedAt, days);
+  await deps.users.setDeletionRequest(user.id, requestedAt, scheduledAt, requestedAt);
+  await writeAudit(deps.db, {
+    actorUserId: user.id,
+    actorRole: user.platform_role,
+    action: 'account.deletion.request',
+    targetType: 'user',
+    targetId: user.id,
+    result: 'success',
+    afterSnapshot: {
+      status: 'pending',
+      requested_at: requestedAt,
+      scheduled_at: scheduledAt,
+      cooling_off_days: days,
+    },
+    reason: null,
+    ip: actor?.ip ?? 'system',
+    userAgent: actor?.userAgent ?? null,
+    requestId: actor?.requestId ?? null,
+  });
+  deps.logger.info('account.deletion.requested', { userId: user.id, scheduledAt, coolingOffDays: days });
+  const refreshed = (await deps.users.findById(user.id)) ?? user;
+  return buildAccountDeletionStatus(deps, refreshed);
+}
+
+/** 撤销注销申请（未申请时幂等返回当前状态）。 */
+export async function cancelAccountDeletion(
+  deps: AuthServiceDeps,
+  userId: string,
+  actor?: AccountDeletionActor,
+): Promise<AccountDeletionStatus> {
+  const user = await deps.users.findById(userId);
+  if (!user) throw AppError.notFound('用户不存在');
+  if (!user.deletion_requested_at && !user.deletion_scheduled_at) {
+    return buildAccountDeletionStatus(deps, user);
+  }
+  const at = nowIso();
+  await deps.users.clearDeletionRequest(user.id, at);
+  await writeAudit(deps.db, {
+    actorUserId: user.id,
+    actorRole: user.platform_role,
+    action: 'account.deletion.cancel',
+    targetType: 'user',
+    targetId: user.id,
+    result: 'success',
+    beforeSnapshot: {
+      requested_at: user.deletion_requested_at,
+      scheduled_at: user.deletion_scheduled_at,
+    },
+    reason: null,
+    ip: actor?.ip ?? 'system',
+    userAgent: actor?.userAgent ?? null,
+    requestId: actor?.requestId ?? null,
+  });
+  deps.logger.info('account.deletion.cancelled', { userId: user.id });
+  const refreshed = (await deps.users.findById(user.id)) ?? { ...user, deletion_requested_at: null, deletion_scheduled_at: null };
+  return buildAccountDeletionStatus(deps, refreshed);
 }
 
 /** `/api/me` 中的成员关系视图。 */

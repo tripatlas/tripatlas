@@ -391,6 +391,30 @@ export interface OnlineShareServices {
   revokeShareLink(planId: string, linkId: string): Promise<void>;
 }
 
+/** 账号注销前置条件阻塞项。 */
+export interface OnlineAccountDeletionBlocker {
+  code: 'owns_plans' | 'super_admin' | string;
+  count: number;
+  message: string;
+  plans?: Array<{ id: string; name: string }>;
+}
+
+/** 当前账号的自助注销状态（含冷静期与当前阻塞项）。 */
+export interface OnlineAccountDeletionStatus {
+  status: 'none' | 'pending';
+  requested_at: string | null;
+  scheduled_at: string | null;
+  cooling_off_days: number;
+  blockers: OnlineAccountDeletionBlocker[];
+}
+
+/** 在线账号自助注销端口（申请 + 冷静期后可撤销；到期由后台清扫执行）。 */
+export interface OnlineAccountDeletionServices {
+  getStatus(): Promise<OnlineAccountDeletionStatus>;
+  request(): Promise<OnlineAccountDeletionStatus>;
+  cancel(): Promise<OnlineAccountDeletionStatus>;
+}
+
 /** 在线 MCP 端口（仅 mcp 能力可用时注入）。 */
 export interface OnlineMcpServices {
   getMcpAccess(): Promise<McpAccessView>;
@@ -446,6 +470,7 @@ export interface OnlineExtensionServices {
   share?: OnlineShareServices;
   mcp?: OnlineMcpServices;
   storage?: OnlineStorageServices;
+  account?: OnlineAccountDeletionServices;
 }
 
 /** 在线应用服务端口（共享领域 + 在线扩展，兼容现有页面调用方式）。 */
@@ -455,6 +480,8 @@ export interface OnlineServices extends SharedAppServices {
   share: OnlineShareServices;
   mcp: OnlineMcpServices;
   storage: OnlineStorageServices;
+  /** 账号自助注销（宿主未接入时不展示入口）。 */
+  account?: OnlineAccountDeletionServices;
 }
 
 /** 宿主成员类型（供需要引用核心 Member 的页面/适配器使用）。 */

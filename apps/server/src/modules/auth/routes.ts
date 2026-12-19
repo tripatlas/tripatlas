@@ -21,11 +21,14 @@ import type { MemberRepository } from '../members/repository.js';
 import type { PlanRepository } from '../plans/repository.js';
 import type { Logger } from '../../logger.js';
 import {
+  cancelAccountDeletion,
+  getAccountDeletionStatus,
   getMe,
   issueSession,
   login,
   logout,
   register,
+  requestAccountDeletion,
   toPublicUser,
   type AuthServiceDeps,
 } from './service.js';
@@ -103,6 +106,30 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
   // 当前用户
   router.get('/me', requireAuth(deps), async (req: Request, res: Response) => {
     const result = await getMe(deps, req.user!.id);
+    res.status(200).json(result);
+  });
+
+  // 账号自助注销：状态 / 申请（7 天冷静期）/ 撤销
+  router.get('/account/deletion', requireAuth(deps), async (req: Request, res: Response) => {
+    const result = await getAccountDeletionStatus(deps, req.user!.id);
+    res.status(200).json(result);
+  });
+
+  router.post('/account/deletion/request', requireAuth(deps), async (req: Request, res: Response) => {
+    const result = await requestAccountDeletion(deps, req.user!.id, {
+      ip: req.ip ?? 'unknown',
+      userAgent: req.header('user-agent') ?? null,
+      requestId: req.requestId ?? null,
+    });
+    res.status(200).json(result);
+  });
+
+  router.post('/account/deletion/cancel', requireAuth(deps), async (req: Request, res: Response) => {
+    const result = await cancelAccountDeletion(deps, req.user!.id, {
+      ip: req.ip ?? 'unknown',
+      userAgent: req.header('user-agent') ?? null,
+      requestId: req.requestId ?? null,
+    });
     res.status(200).json(result);
   });
 

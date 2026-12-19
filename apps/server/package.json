@@ -21,7 +21,8 @@
     "sync-maintenance": "node dist/modules/syncLibrary/sync-maintenance-cli.js",
     "health": "node dist/modules/syncLibrary/health-cli.js",
     "recycle-bin": "node dist/modules/plans/recycle-bin-cli.js",
-    "compliance": "node dist/modules/compliance/cli.js"
+    "compliance": "node dist/modules/compliance/cli.js",
+    "account-deletion": "node dist/modules/auth/account-deletion-cli.js"
   },
   "dependencies": {
     "@tripatlas/core": "*",

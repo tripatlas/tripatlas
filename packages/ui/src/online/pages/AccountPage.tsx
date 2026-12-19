@@ -19,6 +19,7 @@ import { McpAccessCard } from '../components/McpAccessCard.js';
 import { SyncPanel } from './SyncPanel.js';
 import { useSession } from '../session.js';
 import { useOnlineServices } from '../services.js';
+import type { OnlineAccountDeletionStatus } from '../services.js';
 import type { AiConnectionTestView, UserAiConfigView } from '../types/ai.js';
 import { formatDateTime } from '../lib/date.js';
 
@@ -53,6 +54,14 @@ export function AccountPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<AiConnectionTestView | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [deletionStatus, setDeletionStatus] = useState<OnlineAccountDeletionStatus | null>(null);
+  const [deletionLoading, setDeletionLoading] = useState(false);
+  const [deletionLoadError, setDeletionLoadError] = useState<string | null>(null);
+  const [deletionSaving, setDeletionSaving] = useState(false);
+  const [deletionError, setDeletionError] = useState<string | null>(null);
+  const [deletionNotice, setDeletionNotice] = useState<string | null>(null);
+  const [confirmDeletion, setConfirmDeletion] = useState(false);
+  const [confirmCancelDeletion, setConfirmCancelDeletion] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -67,6 +76,64 @@ export function AccountPage(): JSX.Element {
       setLoading(false);
     }
   }, [services]);
+
+  const loadDeletionStatus = useCallback(async (): Promise<void> => {
+    if (!services.account) return;
+    setDeletionLoading(true);
+    setDeletionLoadError(null);
+    try {
+      setDeletionStatus(await services.account.getStatus());
+    } catch (cause) {
+      setDeletionLoadError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDeletionLoading(false);
+    }
+  }, [services]);
+
+  useEffect(() => {
+    void loadDeletionStatus();
+  }, [loadDeletionStatus]);
+
+  const handleRequestDeletion = async (): Promise<void> => {
+    if (!services.account) return;
+    setDeletionSaving(true);
+    setDeletionError(null);
+    setDeletionNotice(null);
+    try {
+      const next = await services.account.request();
+      setDeletionStatus(next);
+      setConfirmDeletion(false);
+      setDeletionNotice('已提交注销申请，冷静期内可随时撤销。');
+    } catch (cause) {
+      setDeletionError(cause instanceof Error ? cause.message : String(cause));
+      setConfirmDeletion(false);
+      try {
+        setDeletionStatus(await services.account.getStatus());
+      } catch {
+        // 刷新阻塞项失败不影响展示本次错误。
+      }
+    } finally {
+      setDeletionSaving(false);
+    }
+  };
+
+  const handleCancelDeletion = async (): Promise<void> => {
+    if (!services.account) return;
+    setDeletionSaving(true);
+    setDeletionError(null);
+    setDeletionNotice(null);
+    try {
+      const next = await services.account.cancel();
+      setDeletionStatus(next);
+      setConfirmCancelDeletion(false);
+      setDeletionNotice('已撤销注销申请，账号保持正常可用。');
+    } catch (cause) {
+      setDeletionError(cause instanceof Error ? cause.message : String(cause));
+      setConfirmCancelDeletion(false);
+    } finally {
+      setDeletionSaving(false);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -191,6 +258,102 @@ export function AccountPage(): JSX.Element {
         </Paper>
       ) : null}
 
+      {services.account ? (
+        <Paper variant="outlined" sx={{ p: 2, mb: 2 }} data-testid="account-deletion-card">
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>账号注销</div>
+          {deletionLoading && !deletionStatus ? (
+            <div className="ta-skeleton" style={{ height: 48 }} />
+          ) : deletionLoadError ? (
+            <div className="ta-notice ta-notice--danger" data-testid="account-deletion-load-error">
+              <div className="ta-notice__body">读取注销状态失败：{deletionLoadError}</div>
+              <div className="ta-notice__actions">
+                <Button size="small" variant="outlined" onClick={() => void loadDeletionStatus()}>
+                  重试读取
+                </Button>
+              </div>
+            </div>
+          ) : deletionStatus ? (
+            <>
+              <div className="ta-small" style={{ marginBottom: 8 }} data-testid="account-deletion-status">
+                {deletionStatus.status === 'pending'
+                  ? `已申请注销 · 预计 ${deletionStatus.scheduled_at ? formatDateTime(deletionStatus.scheduled_at) : '到期日待定'} 正式注销（${deletionStatus.cooling_off_days} 天冷静期，期间可撤销）`
+                  : `未申请注销（冷静期 ${deletionStatus.cooling_off_days} 天）`}
+              </div>
+              {deletionStatus.blockers.length > 0 ? (
+                <div
+                  className="ta-notice ta-notice--danger"
+                  style={{ marginBottom: 10 }}
+                  data-testid="account-deletion-blockers"
+                >
+                  <div className="ta-notice__body">
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>暂不满足注销条件：</div>
+                    <ul style={{ margin: 0, paddingLeft: 18 }}>
+                      {deletionStatus.blockers.map((blocker, index) => (
+                        <li key={`${blocker.code}-${index}`}>
+                          {blocker.message}
+                          {blocker.plans && blocker.plans.length > 0 ? (
+                            <span className="ta-muted">
+                              （{blocker.plans.slice(0, 5).map((plan) => plan.name).join('、')}
+                              {blocker.plans.length > 5 ? '…' : ''}）
+                            </span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              ) : null}
+              <div className="ta-small ta-muted" style={{ marginBottom: 12 }}>
+                注销申请有冷静期，到期后系统会吊销登录态与设备凭证、解除协作账号链接并匿名化账号信息；个人 AI 配置等个人数据会同时清除。
+              </div>
+              {deletionError ? (
+                <div
+                  className="ta-notice ta-notice--danger"
+                  style={{ marginBottom: 10 }}
+                  data-testid="account-deletion-error"
+                >
+                  {deletionError}
+                </div>
+              ) : null}
+              {deletionNotice ? (
+                <div
+                  className="ta-notice ta-notice--info"
+                  style={{ marginBottom: 10 }}
+                  data-testid="account-deletion-notice"
+                >
+                  {deletionNotice}
+                </div>
+              ) : null}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {deletionStatus.status === 'pending' ? (
+                  <Button
+                    variant="outlined"
+                    onClick={() => setConfirmCancelDeletion(true)}
+                    disabled={deletionSaving}
+                    data-testid="account-deletion-cancel"
+                  >
+                    撤销注销申请
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outlined"
+                    color="error"
+                    onClick={() => {
+                      setDeletionError(null);
+                      setConfirmDeletion(true);
+                    }}
+                    disabled={deletionSaving || deletionStatus.blockers.length > 0}
+                    data-testid="account-deletion-request"
+                  >
+                    申请注销账号
+                  </Button>
+                )}
+              </div>
+            </>
+          ) : null}
+        </Paper>
+      ) : null}
+
       <Paper variant="outlined" sx={{ p: 2 }} data-testid="my-ai-card">
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
           <div style={{ fontWeight: 700 }}>我的 AI 服务</div>
@@ -308,6 +471,49 @@ export function AccountPage(): JSX.Element {
           <SyncPanel sync={services.sync} />
         </div>
       ) : null}
+
+      <Dialog open={confirmDeletion} onClose={() => setConfirmDeletion(false)}>
+        <DialogTitle>确认申请注销账号？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            提交后进入 {deletionStatus?.cooling_off_days ?? 7} 天冷静期，期间可随时撤销申请；
+            到期后账号会被匿名化并无法恢复，所有登录态、设备凭证与协作账号链接都会被清除。
+            请确认名下计划已转移或彻底删除。
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmDeletion(false)} disabled={deletionSaving}>
+            取消
+          </Button>
+          <Button
+            color="error"
+            onClick={() => void handleRequestDeletion()}
+            disabled={deletionSaving}
+            data-testid="account-deletion-confirm"
+          >
+            确认申请注销
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={confirmCancelDeletion} onClose={() => setConfirmCancelDeletion(false)}>
+        <DialogTitle>撤销注销申请？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>撤销后账号保持正常可用，之后仍可重新提交注销申请。</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmCancelDeletion(false)} disabled={deletionSaving}>
+            保留申请
+          </Button>
+          <Button
+            onClick={() => void handleCancelDeletion()}
+            disabled={deletionSaving}
+            data-testid="account-deletion-cancel-confirm"
+          >
+            确认撤销
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={confirmRemove} onClose={() => setConfirmRemove(false)}>
         <DialogTitle>清除个人 AI 配置？</DialogTitle>

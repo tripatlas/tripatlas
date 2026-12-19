@@ -32,6 +32,8 @@ export interface OnlineUser {
   banned_until?: string;
   created_at: string;
   last_login_at?: string;
+  deletion_requested_at?: string | null;
+  deletion_scheduled_at?: string | null;
 }
 
 /** 已登录会话。 */

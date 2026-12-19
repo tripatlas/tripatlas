@@ -101,6 +101,71 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
     await waitFor(() => expect(services.ai.removeMyAiConfig).toHaveBeenCalled());
   });
 
+  it('账号注销卡片：展示阻塞项，前置条件解除后申请进入冷静期并可撤销', async () => {
+    let status = {
+      status: 'none' as 'none' | 'pending',
+      requested_at: null as string | null,
+      scheduled_at: null as string | null,
+      cooling_off_days: 7,
+      blockers: [
+        {
+          code: 'owns_plans',
+          count: 1,
+          message: '名下仍有 1 个计划（云南计划），请先转移所有权或彻底删除后再申请注销',
+          plans: [{ id: 'p1', name: '云南计划' }],
+        },
+      ],
+    };
+    const getStatus = vi.fn(async () => status);
+    const request = vi.fn(async () => {
+      status = {
+        status: 'pending',
+        requested_at: '2026-01-01T00:00:00.000Z',
+        scheduled_at: '2026-01-08T00:00:00.000Z',
+        cooling_off_days: 7,
+        blockers: [],
+      };
+      return status;
+    });
+    const cancel = vi.fn(async () => {
+      status = {
+        status: 'none',
+        requested_at: null,
+        scheduled_at: null,
+        cooling_off_days: 7,
+        blockers: [],
+      };
+      return status;
+    });
+    const services: OnlineServices = {
+      ...makeServices(),
+      account: { getStatus, request, cancel },
+    };
+    renderAccount(services);
+
+    await waitFor(() => expect(screen.getByTestId('account-deletion-status').textContent).toContain('未申请注销'));
+    expect(screen.getByTestId('account-deletion-blockers').textContent).toContain('云南计划');
+    expect((screen.getByTestId('account-deletion-request') as HTMLButtonElement).disabled).toBe(true);
+
+    // 前置条件处理后刷新页面（重新读取状态）即可申请。
+    status = { ...status, blockers: [] };
+    cleanup();
+    renderAccount(services);
+    await waitFor(() => expect(screen.getByTestId('account-deletion-request')).toBeTruthy());
+    expect(screen.queryByTestId('account-deletion-blockers')).toBeNull();
+    fireEvent.click(screen.getByTestId('account-deletion-request'));
+    fireEvent.click(await screen.findByTestId('account-deletion-confirm'));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('account-deletion-status').textContent).toContain('已申请注销'));
+    expect(screen.getByTestId('account-deletion-notice').textContent).toContain('撤销');
+    expect(screen.queryByTestId('account-deletion-request')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('account-deletion-cancel'));
+    fireEvent.click(await screen.findByTestId('account-deletion-cancel-confirm'));
+    await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('account-deletion-status').textContent).toContain('未申请注销'));
+  });
+
   it('加载失败展示错误与重试', async () => {
     const services = makeServices({
       ai: { getMyAiConfig: vi.fn().mockRejectedValueOnce(new Error('网络异常')).mockResolvedValueOnce(VIEW) },

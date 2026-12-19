@@ -170,6 +170,11 @@ export const webOnlineServices: OnlineServices = {
     adminGetConfig: () => guarded(() => onlineApi.adminGetMcpConfig()),
     adminSaveConfig: (input) => guarded(() => onlineApi.adminSaveMcpConfig(input)),
   },
+  account: {
+    getStatus: () => guarded(() => onlineApi.getAccountDeletionStatus()),
+    request: () => guarded(() => onlineApi.requestAccountDeletion()),
+    cancel: () => guarded(() => onlineApi.cancelAccountDeletion()),
+  },
   storage: {
     local: {
       getItem: (key) => window.localStorage.getItem(key),

@@ -27,6 +27,7 @@ import { DraftRepository } from './modules/drafts/repository.js';
 import { ItineraryRepository } from './modules/itinerary/repository.js';
 import { InvitationRepository, MemberRepository } from './modules/members/repository.js';
 import { PlanRepository } from './modules/plans/repository.js';
+import { startAccountDeletionScheduler } from './modules/auth/accountDeletionScheduler.js';
 import { startRecycleBinScheduler } from './modules/plans/recycleBinScheduler.js';
 import { ReceiptRepository } from './modules/receipts/repository.js';
 import { ShareRepository } from './modules/share/repository.js';
@@ -155,6 +156,10 @@ async function main(): Promise<void> {
     { db, config, logger },
     { runOnStart: true },
   );
+  const accountDeletionScheduler = startAccountDeletionScheduler(
+    { db, config, logger },
+    { runOnStart: true },
+  );
   const server: Server = app.listen(config.port, config.host, () => {
     logger.info('server.listening', {
       host: config.host,
@@ -170,6 +175,7 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     recycleBinScheduler.stop();
+    accountDeletionScheduler.stop();
     logger.info('server.shutdown_started', { signal });
 
     const forceTimer = setTimeout(() => {

@@ -272,6 +272,7 @@ export function createApp(context: AppContext): Express {
       members: context.members,
       logger,
       credentials: deviceCredentials,
+      accountDeletionCoolingOffDays: config.accountDeletionCoolingOffDays,
     }),
   );
 

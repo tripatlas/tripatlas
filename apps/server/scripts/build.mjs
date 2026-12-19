@@ -30,6 +30,7 @@ await build({
     path.join(root, 'src/modules/syncLibrary/health-cli.ts'),
     path.join(root, 'src/modules/plans/recycle-bin-cli.ts'),
     path.join(root, 'src/modules/compliance/cli.ts'),
+    path.join(root, 'src/modules/auth/account-deletion-cli.ts'),
   ],
   outdir: path.join(root, 'dist'),
   bundle: true,

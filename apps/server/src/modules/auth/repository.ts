@@ -20,6 +20,8 @@ export interface UserRow extends Row {
   search_text: string | null;
   created_at: string;
   last_login_at: string | null;
+  deletion_requested_at: string | null;
+  deletion_scheduled_at: string | null;
   updated_at: string;
   deleted_at: string | null;
 }
@@ -40,7 +42,8 @@ export class UserRepository {
   async findByEmail(email: string): Promise<UserRow | undefined> {
     const { rows } = await this.db.query<UserRow>(
       `SELECT id, email, phone, password_hash, display_name, platform_role, status,
-              banned_until, ban_reason, search_text, created_at, last_login_at, updated_at, deleted_at
+              banned_until, ban_reason, search_text, created_at, last_login_at,
+              deletion_requested_at, deletion_scheduled_at, updated_at, deleted_at
          FROM users
         WHERE email = ? AND deleted_at IS NULL`,
       [email.trim().toLowerCase()],
@@ -52,7 +55,8 @@ export class UserRepository {
   async findById(id: string): Promise<UserRow | undefined> {
     const { rows } = await this.db.query<UserRow>(
       `SELECT id, email, phone, password_hash, display_name, platform_role, status,
-              banned_until, ban_reason, search_text, created_at, last_login_at, updated_at, deleted_at
+              banned_until, ban_reason, search_text, created_at, last_login_at,
+              deletion_requested_at, deletion_scheduled_at, updated_at, deleted_at
          FROM users
         WHERE id = ? AND deleted_at IS NULL`,
       [id],
@@ -116,6 +120,55 @@ export class UserRepository {
       "SELECT COUNT(*) AS total FROM users WHERE platform_role = 'super_admin' AND deleted_at IS NULL",
     );
     return Number(rows[0]?.total ?? 0);
+  }
+
+  /** 记录账号注销申请与冷静期到期时间。 */
+  async setDeletionRequest(userId: string, requestedAt: string, scheduledAt: string, at: string = nowIso()): Promise<void> {
+    await this.db.exec(
+      'UPDATE users SET deletion_requested_at = ?, deletion_scheduled_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+      [requestedAt, scheduledAt, at, userId],
+    );
+  }
+
+  /** 撤销账号注销申请。 */
+  async clearDeletionRequest(userId: string, at: string = nowIso()): Promise<void> {
+    await this.db.exec(
+      'UPDATE users SET deletion_requested_at = NULL, deletion_scheduled_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+      [at, userId],
+    );
+  }
+
+  /** 查询已到达冷静期、等待执行的注销申请。 */
+  async listDueDeletions(now: string, limit: number): Promise<UserRow[]> {
+    const { rows } = await this.db.query<UserRow>(
+      `SELECT id, email, phone, password_hash, display_name, platform_role, status,
+              banned_until, ban_reason, search_text, created_at, last_login_at,
+              deletion_requested_at, deletion_scheduled_at, updated_at, deleted_at
+         FROM users
+        WHERE deleted_at IS NULL
+          AND deletion_scheduled_at IS NOT NULL
+          AND deletion_scheduled_at <= ?
+        ORDER BY deletion_scheduled_at ASC, id ASC
+        LIMIT ?`,
+      [now, limit],
+    );
+    return rows;
+  }
+
+  /** 注销执行完成后匿名化并软删除用户行（释放原邮箱、清除口令与个人信息）。 */
+  async finalizeDeletion(
+    userId: string,
+    input: { email: string; displayName: string; passwordHash: string; deletedAt: string },
+  ): Promise<void> {
+    await this.db.exec(
+      `UPDATE users
+          SET email = ?, phone = NULL, password_hash = ?, display_name = ?,
+              platform_role = 'user', status = 'active', banned_until = NULL, ban_reason = NULL,
+              search_text = NULL, deletion_requested_at = NULL, deletion_scheduled_at = NULL,
+              deleted_at = ?, updated_at = ?
+        WHERE id = ? AND deleted_at IS NULL`,
+      [input.email, input.passwordHash, input.displayName, input.deletedAt, input.deletedAt, userId],
+    );
   }
 }
 

@@ -166,6 +166,24 @@ describe('配置装载', () => {
     expect(() => loadConfig({ ...baseEnv, RECYCLE_BIN_SWEEP_INTERVAL_MS: '-1' })).toThrow(ConfigError);
   });
 
+  it('账号注销冷静期默认 7 天，可由环境变量覆盖并校验非法值', () => {
+    const baseEnv = { NODE_ENV: 'test', DATA_DIR: dir, JWT_SECRET: JWT, SECRET_KEY: KEY };
+    const defaults = loadConfig(baseEnv);
+    expect(defaults.accountDeletionCoolingOffDays).toBe(7);
+    expect(defaults.accountDeletionSweepIntervalMs).toBe(60 * 60 * 1000);
+
+    const overridden = loadConfig({
+      ...baseEnv,
+      ACCOUNT_DELETION_COOLING_OFF_DAYS: '3',
+      ACCOUNT_DELETION_SWEEP_INTERVAL_MS: '0',
+    });
+    expect(overridden.accountDeletionCoolingOffDays).toBe(3);
+    expect(overridden.accountDeletionSweepIntervalMs).toBe(0);
+
+    expect(() => loadConfig({ ...baseEnv, ACCOUNT_DELETION_COOLING_OFF_DAYS: '0' })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...baseEnv, ACCOUNT_DELETION_SWEEP_INTERVAL_MS: '-1' })).toThrow(ConfigError);
+  });
+
   it('SQLite 连接串不受 Postgres 口令检查影响', () => {
     expect(() =>
       loadConfig({

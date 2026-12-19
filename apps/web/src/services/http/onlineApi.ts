@@ -54,6 +54,7 @@ import type {
   PublicPlanDTO,
   ShareLinkCreated,
   ShareLinkMeta,
+  OnlineAccountDeletionStatus,
 } from '@tripatlas/ui/online';
 import { newId } from '@tripatlas/core/format';
 
@@ -1275,6 +1276,21 @@ export async function getAiGeneration(jobId: string): Promise<AiGenerationJob> {
 /** 取消生成任务。 */
 export async function cancelAiGeneration(jobId: string): Promise<AiGenerationJob> {
   return aiApi.cancelGeneration(jobId);
+}
+
+/** 读取当前账号的自助注销状态与前置条件阻塞项。 */
+export async function getAccountDeletionStatus(): Promise<OnlineAccountDeletionStatus> {
+  return request<OnlineAccountDeletionStatus>('/api/account/deletion');
+}
+
+/** 申请账号自助注销（7 天冷静期；存在阻塞项时服务端返回 409）。 */
+export async function requestAccountDeletion(): Promise<OnlineAccountDeletionStatus> {
+  return request<OnlineAccountDeletionStatus>('/api/account/deletion/request', { method: 'POST' });
+}
+
+/** 撤销账号注销申请。 */
+export async function cancelAccountDeletion(): Promise<OnlineAccountDeletionStatus> {
+  return request<OnlineAccountDeletionStatus>('/api/account/deletion/cancel', { method: 'POST' });
 }
 
 /** 读取当前用户的 MCP 访问状态（含可复制的个人令牌）。 */

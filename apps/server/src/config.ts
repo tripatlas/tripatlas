@@ -109,6 +109,10 @@ export interface Config {
   recycleBinRetentionDays: number;
   /** 回收站自动清扫间隔（毫秒）；0 表示禁用后台定时清扫（仍可使用 CLI）。 */
   recycleBinSweepIntervalMs: number;
+  /** 账号自助注销冷静期天数（默认 7 天，期间可撤销申请）。 */
+  accountDeletionCoolingOffDays: number;
+  /** 账号注销到期执行清扫间隔（毫秒）；0 表示禁用后台定时执行（仍可使用 CLI）。 */
+  accountDeletionSweepIntervalMs: number;
   /** 请求体大小上限（字节）。 */
   jsonBodyLimit: number;
   /** 优雅停机等待在途请求的时长（毫秒）。 */
@@ -427,6 +431,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  const accountDeletionCoolingOffDays = readInt(env, 'ACCOUNT_DELETION_COOLING_OFF_DAYS', 7);
+  if (accountDeletionCoolingOffDays < 1) {
+    throw new ConfigError(
+      `环境变量 ACCOUNT_DELETION_COOLING_OFF_DAYS 必须为 >= 1 的整数，收到 "${env.ACCOUNT_DELETION_COOLING_OFF_DAYS}"`,
+    );
+  }
+  const accountDeletionSweepIntervalMs = readInt(env, 'ACCOUNT_DELETION_SWEEP_INTERVAL_MS', 60 * 60 * 1000);
+  if (accountDeletionSweepIntervalMs < 0) {
+    throw new ConfigError(
+      `环境变量 ACCOUNT_DELETION_SWEEP_INTERVAL_MS 必须为 >= 0 的整数，收到 "${env.ACCOUNT_DELETION_SWEEP_INTERVAL_MS}"`,
+    );
+  }
+
   return {
     nodeEnv,
     isProduction,
@@ -457,6 +474,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     shareDefaultDays: readInt(env, 'SHARE_DEFAULT_DAYS', 7),
     recycleBinRetentionDays,
     recycleBinSweepIntervalMs,
+    accountDeletionCoolingOffDays,
+    accountDeletionSweepIntervalMs,
     jsonBodyLimit: readInt(env, 'JSON_BODY_LIMIT', 2 * 1024 * 1024),
     shutdownGraceMs: readInt(env, 'SHUTDOWN_GRACE_MS', 30_000),
     authLoginMaxFailures: readInt(env, 'AUTH_LOGIN_MAX_FAILURES', 5),
