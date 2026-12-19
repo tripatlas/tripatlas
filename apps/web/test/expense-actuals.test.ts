@@ -3,6 +3,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  ACTUAL_SECTION_HEADER,
+  ACTUAL_SECTION_NOTE,
+  buildCostActuals,
+  buildCostActualsForTrip,
   buildRenderContext,
   renderCostDetail,
   renderCostSummary,
@@ -10,12 +14,6 @@ import {
 } from '@tripatlas/core/renderer';
 import type { Expense } from '@tripatlas/core/types';
 
-import {
-  ACTUAL_SECTION_HEADER,
-  ACTUAL_SECTION_NOTE,
-  buildCostActuals,
-  buildCostActualsForTrip,
-} from '../src/lib/expenseActuals';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 
 function expense(

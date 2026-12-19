@@ -43,7 +43,7 @@ import { buildOriginState } from '../lib/navigation.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
 import { attachInlineEdit } from '../lib/inlineEdit.js';
-import { buildCostActualsForTrip } from '../lib/expenseActuals.js';
+import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';

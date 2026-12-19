@@ -1,5 +1,5 @@
 /**
- * 费用面板逐笔账单的数据准备（**宿主侧**唯一实现）。
+ * 费用面板逐笔账单的数据准备（**唯一实现**）。
  * ---------------------------------------------------------------
  * 【数据边界】
  * 预算估算 `BudgetItem`（元，行程域，进 TripData / 导出 / 分享）与实际支出
@@ -12,8 +12,8 @@
  *
  * 【金额单位】账单是「分」，全程保持整数分；展示交给渲染器的 `formatCents`。
  */
-import type { CostActualEntry, CostActuals } from '@tripatlas/core/renderer';
-import type { Expense } from '@tripatlas/core/types';
+import type { Expense } from '../types/index.js';
+import type { CostActualEntry, CostActuals } from './content.js';
 
 /** 区块标题。**必须**带「记账」二字，避免被读成预算。 */
 export const ACTUAL_SECTION_HEADER = '实际记账';

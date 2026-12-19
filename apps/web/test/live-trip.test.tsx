@@ -8,13 +8,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
+import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
 import type { Expense, Member, TripData } from '@tripatlas/core/types';
 
 import { TripSurface } from '../src/components/TripSurface';
 import { RecordOverlay } from '../src/components/RecordOverlay';
 import { useLiveRecord } from '../src/hooks/useLiveRecord';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
-import { buildCostActualsForTrip } from '../src/lib/expenseActuals';
 
 const store = vi.hoisted(() => ({
   expenses: [] as Expense[],

@@ -16,7 +16,6 @@
   - [ ] 在 `packages/core` 定义共享领域服务接口与视图模型（plans、members、itinerary、expenses、drafts、templates、ai、attachments、sync 等），作为共享 UI 唯一的数据契约。
   - [ ] 将 `OnlineServices` 拆分为共享领域端口与在线扩展端口（accounts/auth、collaboration、share、platformAi、mcp、admin 等）；在线扩展只在能力存在且宿主注入时可用。
   - [ ] Web HTTP 适配器（`apps/web/src/services/http/`）实现共享契约与在线扩展，移除 `as unknown as PlanForm` 等强转、旧 `PlanForm` 类型副本与重复 DTO。
-  - [ ] 评估将 `expenseActuals`、`placeEditFields`、`taskPackage` 等纯函数与描述符下沉 core，UI 只保留展示逻辑。
 
 - [ ] 共享 UI 支持双端与能力裁剪
   - [ ] 将在线应用根与路由泛化为共享应用根（可按能力注入本地无账号会话/本地 `AuthPort` 或在线认证端口）；支持 `CapabilityProfile` 驱动路由与导航裁剪，隐藏登录/注册、邀请协作、公开分享、平台管理、平台 AI 配额、MCP 等本地不可用入口。

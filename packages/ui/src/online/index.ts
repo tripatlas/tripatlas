@@ -85,7 +85,6 @@ export { PlatformDatePicker, type PlatformDatePickerProps } from './components/P
 export { ReceiptDialog, type ReceiptDialogProps } from './components/ReceiptDialog.js';
 export { PlaceDetailPanel, type PlaceDetailPanelProps } from './components/PlaceDetailPanel.js';
 export * from './lib/expenseShares.js';
-export * from './lib/expenseActuals.js';
 export * from './lib/inlineEdit.js';
 export * from './lib/placeEditFields.js';
 export * from './lib/taskPackage.js';
