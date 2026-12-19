@@ -74,6 +74,8 @@ export interface SyncStatusView {
   readonly readOnly: boolean;
   readonly canSync: boolean;
   readonly failure: SyncStatusFailureView | null;
+  /** 本机存在共享计划离线副本的计划 id（账号成员发现后建立；自有绑定可为空）。 */
+  readonly sharedPlanIds?: readonly string[];
 }
 
 export interface SyncBindPreviewStatsView {

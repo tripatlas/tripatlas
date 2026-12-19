@@ -112,8 +112,8 @@ function actionsFor(
       if (bindingState === 'unbound') granted.add('itinerary:delete');
     }
     if (hasCapability(role, 'member:manage')) granted.add('member:manage');
-    // 公开分享创建为服务端独占，绑定空间离线不可执行。
-    if (bindingState === 'unbound' && hasCapability(role, 'share:manage')) granted.add('share:manage');
+    // 公开分享创建为服务端独占能力；在线共享计划同样按角色能力开放（离线时由能力档案隐藏入口）。
+    if (hasCapability(role, 'share:manage')) granted.add('share:manage');
     if (hasCapability(role, 'expense:create')) {
       granted.add('expense:create');
       granted.add('attachment:add');

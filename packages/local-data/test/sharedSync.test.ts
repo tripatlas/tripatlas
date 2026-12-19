@@ -439,12 +439,12 @@ describe('共享计划本地副本同步', () => {
     expect(binding.sharedMemberIdByPlan?.['plan-d']).toBe('part-plan-d');
     const members: MemberView[] = [
       {
-        id: 'owner-plan-d', planId: 'plan-d', userId: null, role: 'owner', displayName: '所有者', avatarUrl: null,
-        contactType: 'none', contactValue: null, joinedAt: NOW, seq: 1, status: 'active',
+        id: 'owner-plan-d', planId: 'plan-d', role: 'owner', displayName: '所有者',
+        contactType: 'none', joinedAt: NOW, seq: 1, status: 'active',
       },
       {
-        id: 'part-plan-d', planId: 'plan-d', userId: 'acct-1', role: 'participant', displayName: '参与者', avatarUrl: null,
-        contactType: 'none', contactValue: null, joinedAt: NOW, seq: 2, status: 'active',
+        id: 'part-plan-d', planId: 'plan-d', userId: 'acct-1', role: 'participant', displayName: '参与者',
+        contactType: 'none', joinedAt: NOW, seq: 2, status: 'active',
       },
     ];
     const access = resolvePlanOperatorForBinding('plan-d', members, binding as Parameters<typeof resolvePlanOperatorForBinding>[2]);

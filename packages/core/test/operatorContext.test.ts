@@ -88,7 +88,7 @@ describe('操作者上下文解析（core）', () => {
     expect(planOperatorCan(admin, 'member:manage')).toBe(true);
     expect(planOperatorCan(admin, 'plan:delete')).toBe(false);
     expect(planOperatorCan(admin, 'plan:transfer')).toBe(false);
-    expect(planOperatorCan(admin, 'share:manage')).toBe(false);
+    expect(planOperatorCan(admin, 'share:manage')).toBe(true);
     expect(planOperatorCan(admin, 'itinerary:delete')).toBe(false);
 
     const owner = resolvePlanOperatorForBinding('p1', members(), {
@@ -102,7 +102,7 @@ describe('操作者上下文解析（core）', () => {
     expect(planOperatorCan(owner, 'itinerary:write')).toBe(true);
     expect(planOperatorCan(owner, 'member:manage')).toBe(true);
     expect(planOperatorCan(owner, 'plan:transfer')).toBe(false);
-    expect(planOperatorCan(owner, 'share:manage')).toBe(false);
+    expect(planOperatorCan(owner, 'share:manage')).toBe(true);
     expect(planOperatorCan(owner, 'itinerary:delete')).toBe(false);
   });
 

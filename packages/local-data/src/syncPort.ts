@@ -52,6 +52,7 @@ import { exportLocalRegisters, type LocalRegisterExportResult } from './localReg
 import { snapshotBootstrapInTx, type SyncSnapshotWrapper } from './snapshotBootstrap.js';
 import {
   hasSharedCopies,
+  listSharedCopies,
   readSharedCopy,
   readSharedSyncSummary,
   resolveSharedConflict,
@@ -510,7 +511,8 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     const quarantinedCount = model.quarantinedCount;
     const openConflictCount = model.conflicts.length;
     const readOnly = model.readOnly || model.binding.readOnly || maintenanceState.active;
-    const hasShared = await hasSharedCopies(driver);
+    const sharedPlanIds = (await listSharedCopies(driver)).map((copy) => copy.plan_id).sort();
+    const hasShared = sharedPlanIds.length > 0;
     let failure: SyncStatusView['failure'] = null;
     if (
       runtime.state !== 'idle' &&
@@ -548,6 +550,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         runtime.state !== 'needs_relogin' &&
         credential?.state === 'active',
       failure,
+      ...(sharedPlanIds.length > 0 ? { sharedPlanIds } : {}),
     };
   }
 

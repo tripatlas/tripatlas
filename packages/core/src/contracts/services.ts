@@ -270,6 +270,10 @@ export interface SharedMemberServices {
 export interface OnlineCollaborationServices {
   inviteMember(planId: string, role: MemberRole): Promise<InvitationResult>;
   acceptInvitation(token: string): Promise<OnlineMember>;
+  /** 账号成员角色变更（已绑定/共享计划由服务端命令层处理）。 */
+  updateMemberRole?(planId: string, memberId: string, role: MemberRole): Promise<void>;
+  /** 移除账号成员（未结清余额需确认）。 */
+  removeMember?(planId: string, memberId: string, confirm?: boolean): Promise<void>;
 }
 
 /** 共享行程域端口。 */

@@ -168,7 +168,7 @@ describe('本地操作者上下文与同步状态', () => {
     expect(summary.access?.actions).toContain('plan:update');
     expect(summary.access?.actions).not.toContain('plan:delete');
     expect(summary.access?.actions).not.toContain('plan:transfer');
-    expect(summary.access?.actions).not.toContain('share:manage');
+    expect(summary.access?.actions).toContain('share:manage');
     expect(summary.access?.actions).not.toContain('itinerary:delete');
 
     const version = await app.itinerary.saveVersion(plan.id, { source: 'manual', trip: minimalTrip('管理员版本') });
@@ -406,7 +406,7 @@ describe('本地操作者上下文与同步状态', () => {
       'plan:delete', 'plan:restore', 'itinerary:write', 'member:manage', 'plan:update',
     ]));
     expect(summary.access?.actions).not.toContain('plan:transfer');
-    expect(summary.access?.actions).not.toContain('share:manage');
+    expect(summary.access?.actions).toContain('share:manage');
     expect(summary.access?.actions).not.toContain('itinerary:delete');
 
     const transferError = await captureError(() => app.members.transferOwnership(plan.id, anonymous.id));

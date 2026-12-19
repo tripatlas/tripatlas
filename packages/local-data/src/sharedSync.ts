@@ -27,8 +27,6 @@ import {
   isOriginKnown,
   listConflicts,
   projectPlan,
-  SYNC_MERGE_RULES_VERSION,
-  SYNC_PROTOCOL_VERSION,
   type Conflict,
   type MergeState,
   type OpOrigin,
@@ -913,7 +911,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         const byOpId = new Map<string, SyncOp>();
         for (const op of ops) byOpId.set(op.opId, op);
         const pushNow = clock.nowIso();
-        const stale = await applySharedPushResults(driver, {
+        await applySharedPushResults(driver, {
           planId: plan.planId,
           results,
           opsByOpId: byOpId,
@@ -921,7 +919,6 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         });
         result.pushedOps += ops.length;
         result.acceptedAcks += results.filter((item) => item['status'] === 'accepted' || item['status'] === 'duplicate').length;
-        if (stale) break;
         const remainingPending = (await listSharedOutbox(driver, plan.planId)).filter((row) => row.state === 'pending');
         if (remainingPending.length === 0) break;
         // 如果有 rejected_retryable 条目（非依赖延迟）避免无限重试；下一轮 pull 后再重试。
@@ -1028,15 +1025,14 @@ async function applySharedPushResults(
     opsByOpId: Map<string, SyncOp>;
     now: string;
   },
-): Promise<boolean> {
-  return driver.transaction(async (tx) => {
+): Promise<void> {
+  await driver.transaction(async (tx) => {
     const copy = await readSharedCopy(tx, input.planId);
-    if (!copy) return false;
+    if (!copy) return;
     const state = restoreSharedState(copy);
     const pendingRows = await listSharedOutbox(tx, input.planId);
     const pendingByOpId = new Map(pendingRows.map((row) => [row.op_id, row]));
     const blockers: Array<{ opId: string; origin: OpOrigin }> = [];
-    let stale = false;
 
     for (const item of input.results) {
       const opId = typeof item['op_id'] === 'string' ? item['op_id'] : '';
@@ -1107,7 +1103,6 @@ async function applySharedPushResults(
     const { overlay } = await loadSharedOverlay(tx, updatedCopy, state);
     await materializePlanProjection(tx, projectPlan(overlay, input.planId), { now: input.now });
     await refreshSharedConflicts(tx, input.planId, overlay, input.now);
-    return stale;
   });
 }
 
