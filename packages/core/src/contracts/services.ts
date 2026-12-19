@@ -1,0 +1,428 @@
+/**
+ * 共享 UI 应用服务契约。
+ *
+ * 两端共享的领域端口（计划、成员、行程、账单、草稿、AI、模板、附件）以本文件为唯一真源，
+ * Web 端通过 HTTP 适配器实现，Android 本地端通过核心 WorkspaceApp 适配器实现；
+ * 账号认证、邀请协作、公开分享、平台 AI 配额、MCP 与平台管理属于在线扩展端口，
+ * 仅在能力存在且宿主注入时可用。
+ */
+
+import type { Member, MemberRole, Phase } from '../types/index.js';
+import type { AttachmentInput, AttachmentMeta, TemplateRecord } from '../domain/types.js';
+import type {
+  AdminPlanListItem,
+  AdminUserListItem,
+  AuditLog,
+  Expense,
+  ItineraryVersionDetail,
+  ItineraryVersionSummary,
+  Member as PlanMember,
+  PagedResponse,
+  Plan,
+  PlanForm as PlanFormDTO,
+  ShareLinkCreated,
+  ShareLinkMeta,
+  ShareMode,
+} from './domain.js';
+import type {
+  CreatedDraft,
+  CreateDraftInput,
+  DraftStatus,
+  DraftSummary,
+  DraftView,
+  InvitationResult,
+} from './drafts.js';
+import type { ExpenseQuery, Receipt } from './expenses.js';
+import type {
+  AiChannels,
+  AiConfigInput,
+  AiConnectionTestView,
+  AiGenerationJob,
+  AiGenerationOptionsView,
+  AiModelOption,
+  AiModelsInput,
+  CreateAiGenerationInput,
+  McpAccessView,
+  McpConfigInput,
+  McpConfigView,
+  PlatformAiConfigInput,
+  PlatformAiConfigView,
+  UserAiConfigView,
+} from './ai.js';
+import type { OnlinePublicPlanDTO } from './share.js';
+
+/** 创建 / 更新计划使用的表单（偏好标签以字符串数组表达，适配器负责与存储结构互转）。 */
+export type OnlinePlanForm = PlanFormDTO;
+
+/** 计划摘要（创建后仅需 id 用于跳转）。 */
+export interface OnlineCreatedPlan {
+  id: string;
+}
+
+/** 计划摘要（列表卡片所需字段）。 */
+export interface OnlinePlanSummary {
+  id: string;
+  title: string;
+  origin: string;
+  destinations: string[];
+  date_from?: string;
+  date_to?: string;
+  travelers: number;
+  budget_min?: number;
+  budget_max?: number;
+  my_role: 'owner' | 'admin' | 'participant';
+  latest_version_no: number;
+  expense_total_cents: number;
+  budget_estimate_yuan: number;
+}
+
+/** 计划详情/资料（资料页编辑所需字段）。 */
+export interface OnlinePlanDetail {
+  id: string;
+  title: string;
+  origin: string;
+  destinations: string[];
+  date_from?: string;
+  date_to?: string;
+  travelers: number;
+  budget_min?: number;
+  budget_max?: number;
+  preferences: string[];
+  accommodation_standard: string;
+  member_roles: string[];
+  notes: string;
+  sync_bound?: boolean;
+  revision?: number;
+}
+
+/** 已同步计划的并发冲突候选（来自命令层冲突接口，完整保留原值）。 */
+export interface OnlineSyncConflictCandidate {
+  opId: string;
+  origin: { replicaId: string; replicaSeq: number };
+  value: unknown;
+  valueHash?: string;
+}
+
+/** 已同步计划的并发冲突（冲突 ID + 寄存器 + 全部候选）。 */
+export interface OnlineSyncConflict {
+  conflictId: string;
+  planId: string;
+  register: string;
+  candidates: OnlineSyncConflictCandidate[];
+  resolutionEndpoint?: string;
+}
+
+/** 冲突解决选择：保留某个候选，或显式提交一份新值。 */
+export interface OnlineSyncConflictResolution {
+  candidateId?: string;
+  value?: unknown;
+}
+
+/** 计划内成员（邀请接受后返回）。 */
+export interface OnlineMember {
+  id: string;
+  plan_id: string;
+  display_name: string;
+  role: string;
+}
+
+/** 平台治理标记（只读）。 */
+export interface OnlineAdminPlanFlag {
+  flag: string;
+  reason: string;
+  created_by: string;
+  created_at: string;
+}
+
+/** 平台计划只读详情（不含账单明细与成员联系方式）。 */
+export interface OnlineAdminPlanDetail {
+  id: string;
+  title: string;
+  origin: string;
+  destinations: string[];
+  start_date: string;
+  end_date: string;
+  owner_user_id: string;
+  owner_display_name: string;
+  owner_email_masked: string;
+  created_at: string;
+  updated_at: string;
+  member_count: number;
+  itinerary_version_count: number;
+  has_expenses: boolean;
+  status: 'active' | 'archived' | 'banned_owner';
+  notes: string | null;
+  flags: OnlineAdminPlanFlag[];
+}
+
+/** 平台分页查询参数。 */
+export interface OnlineAdminQuery {
+  page?: number;
+  pageSize?: number;
+  q?: string;
+  sort?: string;
+  order?: 'asc' | 'desc';
+  [key: string]: string | number | undefined;
+}
+
+/** 创建分享链接选项。 */
+export interface OnlineCreateShareLinkOptions {
+  include_budget: boolean;
+  show_members: boolean;
+  include_notes: boolean;
+  expires_at?: string;
+  password?: string;
+  max_views?: number;
+  mode?: ShareMode;
+  show_map?: boolean;
+}
+
+/** 行程打包读取结果。 */
+export interface OnlineItineraryBundle {
+  versions: ItineraryVersionSummary[];
+  active: ItineraryVersionSummary | null;
+  activeDetail: ItineraryVersionDetail | null;
+}
+
+/** 保存行程版本入参。 */
+export interface OnlineSaveItineraryVersionInput {
+  planId: string;
+  trip: ItineraryVersionDetail['data'];
+  source: ItineraryVersionDetail['source'];
+  importLevel?: 'L0' | 'L1' | 'L2';
+  note?: string;
+  baseVersionId?: string;
+}
+
+/** 行程版本写命令结果。 */
+export interface OnlineItineraryVersionMutationResult {
+  versionId: string;
+  activeVersionId: string | null;
+}
+
+/** 宿主键值存储端口（页面不直接访问浏览器存储）。 */
+export interface OnlineKeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** 跨边界错误：宿主把传输客户端错误规整成状态码 + 业务码 + 消息。 */
+export class OnlineApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly details?: unknown;
+
+  constructor(status: number, message: string, code?: string, details?: unknown) {
+    super(message);
+    this.name = 'OnlineApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/** 共享计划域端口（本地与在线共同使用）。 */
+export interface SharedPlanServices {
+  createPlan(form: OnlinePlanForm): Promise<OnlineCreatedPlan>;
+  listPlans(sort?: 'created_at' | 'start_date'): Promise<OnlinePlanSummary[]>;
+  getPlan(planId: string): Promise<OnlinePlanDetail | undefined>;
+  getPlanRecord(planId: string): Promise<Plan | undefined>;
+  updatePlan(planId: string, patch: Partial<OnlinePlanForm>): Promise<void>;
+  deletePlan(planId: string): Promise<void>;
+  restorePlan(planId: string): Promise<void>;
+  transferOwnership(planId: string, toMemberId: string): Promise<void>;
+  listSyncConflicts(planId: string): Promise<OnlineSyncConflict[]>;
+  resolveSyncConflict(
+    planId: string,
+    conflictId: string,
+    resolution: OnlineSyncConflictResolution,
+    idempotencyKey?: string,
+  ): Promise<void>;
+}
+
+/** 共享成员域端口（不含账号邀请；本地匿名成员与在线已绑定成员共用）。 */
+export interface SharedMemberServices {
+  listMembers(planId: string): Promise<PlanMember[]>;
+  updateMemberRole(planId: string, memberId: string, role: MemberRole): Promise<void>;
+  removeMember(planId: string, memberId: string, confirm?: boolean): Promise<void>;
+  addAnonymousMember(
+    planId: string,
+    input: { displayName: string; role?: 'admin' | 'participant'; seq?: number },
+  ): Promise<void>;
+  updateAnonymousMember(
+    planId: string,
+    memberId: string,
+    patch: { displayName?: string; role?: 'admin' | 'participant'; seq?: number },
+  ): Promise<void>;
+  removeAnonymousMember(planId: string, memberId: string): Promise<void>;
+}
+
+/** 在线邀请协作端口（需要账号体系，本地模式不注入）。 */
+export interface OnlineCollaborationServices {
+  inviteMember(planId: string, role: MemberRole): Promise<InvitationResult>;
+  acceptInvitation(token: string): Promise<OnlineMember>;
+}
+
+/** 共享行程域端口。 */
+export interface SharedItineraryServices {
+  listVersions(planId: string): Promise<ItineraryVersionSummary[]>;
+  getItineraryBundle(planId: string): Promise<OnlineItineraryBundle>;
+  getVersionDetail(planId: string, versionId: string): Promise<ItineraryVersionDetail>;
+  getActiveItinerary(planId: string): Promise<ItineraryVersionDetail | null>;
+  saveItineraryVersion(input: OnlineSaveItineraryVersionInput): Promise<ItineraryVersionDetail>;
+  restoreItineraryVersion(
+    planId: string,
+    from: ItineraryVersionDetail,
+  ): Promise<ItineraryVersionDetail>;
+  saveItineraryPhases(
+    planId: string,
+    input: { phases: Phase[]; baseVersionId?: string; expectedActiveVersionId?: string | null },
+  ): Promise<OnlineItineraryVersionMutationResult>;
+  activateItineraryVersion(
+    planId: string,
+    versionId: string,
+  ): Promise<OnlineItineraryVersionMutationResult>;
+  deleteItineraryVersion(
+    planId: string,
+    versionId: string,
+  ): Promise<OnlineItineraryVersionMutationResult>;
+}
+
+/** 共享账单域端口（票据随账单接口提供，附件元数据见附件端口）。 */
+export interface SharedExpenseServices {
+  listExpenses(planId: string, query?: ExpenseQuery): Promise<Expense[]>;
+  listExpensesAll(
+    planId: string,
+    query?: Omit<ExpenseQuery, 'page' | 'pageSize'>,
+  ): Promise<Expense[]>;
+  getSettlementBalances(
+    planId: string,
+  ): Promise<Array<{ member_id: string; due: number; paid: number; net: number }>>;
+  createExpense(planId: string, expense: Expense): Promise<Expense>;
+  updateExpense(planId: string, expenseId: string, patch: Partial<Expense>): Promise<Expense>;
+  deleteExpense(planId: string, expenseId: string): Promise<void>;
+  restoreExpense(planId: string, expenseId: string): Promise<Expense>;
+  uploadReceipt(planId: string, expenseId: string, files: File[]): Promise<Receipt[]>;
+  downloadReceipt(receiptId: string, planId?: string): Promise<Blob>;
+  deleteReceipt(planId: string, expenseId: string, attachmentId: string): Promise<void>;
+}
+
+/** 共享草稿域端口。 */
+export interface SharedDraftServices {
+  listDrafts(planId: string, status?: DraftStatus | 'all'): Promise<DraftSummary[]>;
+  getDraft(draftId: string): Promise<DraftView>;
+  createDraft(planId: string, body: CreateDraftInput): Promise<CreatedDraft>;
+  adoptDraft(draftId: string): Promise<{ draft: DraftView; version: ItineraryVersionDetail }>;
+  rejectDraft(draftId: string, reply?: string): Promise<DraftView>;
+  /** 放弃待确认草稿（不落版本，不再出现在待确认列表）。 */
+  discardDraft(draftId: string): Promise<DraftView>;
+}
+
+/** 共享 AI 端口（个人 AI 配置与行程生成；平台 AI 配额管理在在线管理扩展中）。 */
+export interface SharedAiServices {
+  getMyAiConfig(): Promise<UserAiConfigView>;
+  saveMyAiConfig(input: AiConfigInput): Promise<UserAiConfigView>;
+  removeMyAiConfig(): Promise<void>;
+  testMyAiConfig(input: AiConfigInput): Promise<AiConnectionTestView>;
+  listMyAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
+  getChannels(planId: string): Promise<AiChannels>;
+  getTxt(planId: string): Promise<string>;
+  getGenerationOptions(planId: string): Promise<AiGenerationOptionsView>;
+  startGeneration(planId: string, input: CreateAiGenerationInput): Promise<AiGenerationJob>;
+  getGeneration(jobId: string): Promise<AiGenerationJob>;
+  cancelGeneration(jobId: string): Promise<AiGenerationJob>;
+}
+
+/** 共享模板端口（宿主未实现时不注入）。 */
+export interface SharedTemplateServices {
+  list(): Promise<TemplateRecord[]>;
+  createFromPlan(planId: string, name: string): Promise<TemplateRecord>;
+  rename(templateId: string, name: string): Promise<TemplateRecord>;
+  remove(templateId: string): Promise<void>;
+}
+
+/** 共享附件端口（宿主未实现时不注入）。 */
+export interface SharedAttachmentServices {
+  listByPlan(planId: string): Promise<AttachmentMeta[]>;
+  listByExpense(planId: string, expenseId: string): Promise<AttachmentMeta[]>;
+  add(input: AttachmentInput): Promise<AttachmentMeta>;
+  remove(attachmentId: string): Promise<void>;
+}
+
+/** 在线平台管理端口（仅平台超管且能力启用时注入）。 */
+export interface OnlineAdminServices {
+  planDetail(planId: string): Promise<OnlineAdminPlanDetail>;
+  listPlans(query?: OnlineAdminQuery): Promise<PagedResponse<AdminPlanListItem>>;
+  listUsers(query?: OnlineAdminQuery): Promise<PagedResponse<AdminUserListItem>>;
+  listAuditLogs(query?: OnlineAdminQuery): Promise<PagedResponse<AuditLog>>;
+  banUser(userId: string, reason: string, bannedUntil?: string): Promise<void>;
+  unbanUser(userId: string): Promise<void>;
+  resetPassword(userId: string): Promise<void>;
+  grantSuperadmin(userId: string, reason: string): Promise<void>;
+  revokeSuperadmin(userId: string, reason: string): Promise<void>;
+  getAiConfig(): Promise<PlatformAiConfigView>;
+  saveAiConfig(input: PlatformAiConfigInput): Promise<PlatformAiConfigView>;
+  removeAiConfig(): Promise<void>;
+  testAiConfig(input: AiConfigInput): Promise<AiConnectionTestView>;
+  listAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
+}
+
+/** 在线公开分享端口（仅 publicShare 能力可用时注入）。 */
+export interface OnlineShareServices {
+  /** 拉取公开分享（404/撤销/过期由宿主返回 null，需要密码抛 401/423）。 */
+  getPublicPlan(token: string): Promise<OnlinePublicPlanDTO | null>;
+  /** 设置或清除公开分享访问密码（宿主保管请求状态）。 */
+  setSharePassword(password: string | undefined): void;
+  listShareLinks(planId: string): Promise<ShareLinkMeta[]>;
+  createShareLink(planId: string, options: OnlineCreateShareLinkOptions): Promise<ShareLinkCreated>;
+  revokeShareLink(planId: string, linkId: string): Promise<void>;
+}
+
+/** 在线 MCP 端口（仅 mcp 能力可用时注入）。 */
+export interface OnlineMcpServices {
+  getMcpAccess(): Promise<McpAccessView>;
+  rotateMcpToken(): Promise<McpAccessView>;
+  revokeMcpToken(): Promise<McpAccessView>;
+  adminGetConfig(): Promise<McpConfigView>;
+  adminSaveConfig(input: McpConfigInput): Promise<McpConfigView>;
+}
+
+/** 宿主键值存储端口（按域可选注入）。 */
+export interface OnlineStorageServices {
+  local: OnlineKeyValueStorage;
+  session: OnlineKeyValueStorage;
+}
+
+/** 共享应用服务（两端必须实现；可选域由宿主按需注入）。 */
+export interface SharedAppServices {
+  plans: SharedPlanServices;
+  members: SharedMemberServices;
+  itinerary: SharedItineraryServices;
+  expenses: SharedExpenseServices;
+  drafts: SharedDraftServices;
+  ai: SharedAiServices;
+  templates?: SharedTemplateServices;
+  attachments?: SharedAttachmentServices;
+}
+
+/** 在线扩展端口（本地模式不注入；对应能力缺失时不渲染入口）。 */
+export interface OnlineExtensionServices {
+  members?: OnlineCollaborationServices;
+  admin?: OnlineAdminServices;
+  share?: OnlineShareServices;
+  mcp?: OnlineMcpServices;
+  storage?: OnlineStorageServices;
+}
+
+/** 在线应用服务端口（共享领域 + 在线扩展，兼容现有页面调用方式）。 */
+export interface OnlineServices extends SharedAppServices {
+  members: SharedMemberServices & OnlineCollaborationServices;
+  admin: OnlineAdminServices;
+  share: OnlineShareServices;
+  mcp: OnlineMcpServices;
+  storage: OnlineStorageServices;
+}
+
+/** 宿主成员类型（供需要引用核心 Member 的页面/适配器使用）。 */
+export type MemberEntity = Member;

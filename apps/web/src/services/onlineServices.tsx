@@ -13,7 +13,6 @@ import { getAiChannels, getAiTxt } from './http/ai';
 import { draftsApi } from './http/drafts';
 import { setSharePassword } from './http/client';
 import * as onlineApi from './http/onlineApi';
-import type { PlanForm } from '../data/types';
 
 async function guarded<T>(action: () => Promise<T>): Promise<T> {
   return action();
@@ -24,7 +23,7 @@ export const webOnlineServices: OnlineServices = {
   plans: {
     createPlan: async (form: OnlinePlanForm) =>
       guarded(async () => {
-        const created = await onlineApi.createPlan(form as unknown as PlanForm);
+        const created = await onlineApi.createPlan(form);
         return { id: created.id };
       }),
     listPlans: (sort = 'created_at') =>
@@ -32,7 +31,7 @@ export const webOnlineServices: OnlineServices = {
     getPlan: (planId: string) => guarded(() => onlineApi.getPlan(planId)),
     getPlanRecord: (planId: string) => guarded(() => onlineApi.getPlan(planId)),
     updatePlan: (planId: string, patch: Partial<OnlinePlanForm>) =>
-      guarded(() => onlineApi.updatePlan(planId, patch as unknown as Partial<PlanForm>)),
+      guarded(() => onlineApi.updatePlan(planId, patch)),
     deletePlan: (planId: string) => guarded(() => onlineApi.deletePlan(planId)),
     restorePlan: (planId: string) => guarded(() => onlineApi.restorePlan(planId)),
     transferOwnership: (planId: string, toMemberId: string) =>

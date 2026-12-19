@@ -13,6 +13,34 @@
       "types": "./src/types/index.ts",
       "default": "./src/types/index.ts"
     },
+    "./contracts": {
+      "types": "./src/contracts/index.ts",
+      "default": "./src/contracts/index.ts"
+    },
+    "./contracts/domain": {
+      "types": "./src/contracts/domain.ts",
+      "default": "./src/contracts/domain.ts"
+    },
+    "./contracts/drafts": {
+      "types": "./src/contracts/drafts.ts",
+      "default": "./src/contracts/drafts.ts"
+    },
+    "./contracts/expenses": {
+      "types": "./src/contracts/expenses.ts",
+      "default": "./src/contracts/expenses.ts"
+    },
+    "./contracts/ai": {
+      "types": "./src/contracts/ai.ts",
+      "default": "./src/contracts/ai.ts"
+    },
+    "./contracts/share": {
+      "types": "./src/contracts/share.ts",
+      "default": "./src/contracts/share.ts"
+    },
+    "./contracts/services": {
+      "types": "./src/contracts/services.ts",
+      "default": "./src/contracts/services.ts"
+    },
     "./constants": {
       "types": "./src/constants/index.ts",
       "default": "./src/constants/index.ts"
