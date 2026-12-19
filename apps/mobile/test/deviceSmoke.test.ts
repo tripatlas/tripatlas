@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildBulkPlanBackup,
   buildDuplicatePlanBackup,
   isEmulatorDevice,
   mutateDbForUpgradeFailure,
@@ -87,6 +88,26 @@ describe('设备冒烟故障注入辅助', () => {
     expect(parsed.files).toEqual({});
   });
 
+  it('低存储批量备份以真实导出备份为模板并生成唯一 ID 的大量计划', () => {
+    const template = { id: 'p1', title: '模板计划', owner_user_id: 'u1', created_at: 't', updated_at: 't' };
+    const base = {
+      format: 'tripatlas-local-backup',
+      formatVersion: 2,
+      exportedAt: 't',
+      workspace: { id: 'local', name: '我的旅行空间', createdAt: 't', mode: 'local' },
+      tables: { meta: [], plans: [template] },
+      files: {},
+      missingFiles: [],
+    };
+    const parsed = JSON.parse(buildBulkPlanBackup(base, 3));
+    expect(parsed.formatVersion).toBe(2);
+    expect(parsed.tables.plans).toHaveLength(3);
+    expect(new Set(parsed.tables.plans.map((plan: { id: string }) => plan.id)).size).toBe(3);
+    expect(parsed.tables.plans[0].title).toBe('低存储恢复计划 1');
+    expect(parsed.files).toEqual({});
+    expect(() => buildBulkPlanBackup({ tables: { plans: [] } })).toThrow('计划模板行');
+  });
+
   it('升级失败注入把 user_version 置 0 并制造会导致初始迁移建索引失败的表结构', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tripatlas-upgrade-mutation-'));
     try {
@@ -127,23 +148,24 @@ describe('设备冒烟故障注入辅助', () => {
 });
 
 describe('设备冒烟选择器与场景约束', () => {
-  it('关键选择器与本地 UI 的类名、aria-label 和 data-testid 一致', () => {
-    expect(SMOKE_SELECTORS.planTitle).toBe('.ta-plan-title');
-    expect(SMOKE_SELECTORS.backupPreview).toBe('textarea[aria-label="备份内容预览"]');
-    expect(SMOKE_SELECTORS.restoreInput).toBe('textarea[aria-label="恢复备份内容"]');
-    expect(SMOKE_SELECTORS.syncStatusSummary).toBe('[data-testid="sync-status-summary"]');
-    expect(SMOKE_SELECTORS.syncMaintenanceNotice).toBe('[data-testid="sync-maintenance-notice"]');
-    expect(SMOKE_SELECTORS.syncConflictsView).toBe('[data-testid="sync-conflicts-view"]');
+  it('关键选择器与共享 UI 的类名和 data-testid 一致', () => {
+    expect(SMOKE_SELECTORS.planTitle).toBe('.ta-plancard__title');
+    expect(SMOKE_SELECTORS.backupExport).toBe('[data-testid="backup-export"]');
+    expect(SMOKE_SELECTORS.restoreInput).toBe('[data-testid="backup-restore-input"]');
+    expect(SMOKE_SELECTORS.syncConnectionSummary).toBe('[data-testid="sync-connection-summary"]');
+    expect(SMOKE_SELECTORS.syncBindBegin).toBe('[data-testid="sync-bind-begin"]');
+    expect(SMOKE_SELECTORS.syncConflictsPage).toBe('[data-testid="sync-conflicts-page"]');
+    expect(SMOKE_SELECTORS.syncConflictsEmpty).toBe('[data-testid="sync-conflicts-empty"]');
   });
 
   it('单机与双端冒烟脚本共用选择器，且双端脚本覆盖维护窗口与回前台刷新场景', () => {
     const deviceSmoke = readFileSync(resolve(process.cwd(), 'scripts', 'device-smoke.mjs'), 'utf8');
     const syncSmoke = readFileSync(resolve(process.cwd(), 'scripts', 'sync-https-smoke.mjs'), 'utf8');
     expect(deviceSmoke).toContain('SMOKE_SELECTORS');
-    expect(deviceSmoke).toContain('SMOKE_SELECTORS.backupPreview');
+    expect(deviceSmoke).toContain('SMOKE_SELECTORS.backupExport');
     expect(deviceSmoke).toContain('SMOKE_SELECTORS.restoreInput');
-    expect(deviceSmoke).not.toContain('textarea[aria-label="备份内容预览"]');
-    expect(deviceSmoke).not.toContain('textarea[aria-label="恢复备份内容"]');
+    expect(deviceSmoke).not.toContain('备份内容预览');
+    expect(deviceSmoke).not.toContain('恢复备份内容');
     expect(syncSmoke).toContain('SMOKE_SELECTORS');
     expect(syncSmoke).toContain('SEL.planTitle');
     expect(syncSmoke).toContain('foregroundRefresh');

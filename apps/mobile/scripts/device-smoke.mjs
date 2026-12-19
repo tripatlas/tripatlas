@@ -3,8 +3,10 @@
  *
  * 用法：连接模拟器或真机并启动应用后执行 `npm run device:smoke --workspace=@tripatlas/mobile`。
  * 可选参数：--serial <adb序列号>、--port <调试端口>、--apk <路径>（先 adb install -r）、
- * --install、--write（生成一次备份快照验证写入链路）、--lifecycle（前后台切换与进程重启恢复）、
- * --faults（仅模拟器：升级失败与恢复事务失败故障注入）、--low-storage（需同时给 --faults：填满 /data 验证写入失败与恢复）。
+ * --install、--write（通过系统文件选择器导出备份并注入恢复验证写入链路）、
+ * --lifecycle（前后台切换与进程重启恢复）、
+ * --faults（仅模拟器：升级失败与恢复事务失败故障注入）、
+ * --low-storage（需同时给 --faults：填满 /data 验证写入失败与恢复）。
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -86,6 +88,27 @@ export function buildDuplicatePlanBackup(planTitle = '设备冒烟计划') {
     workspace: { id: 'local', name: '我的旅行空间', createdAt: now, mode: 'local' },
     tables: { plans: [plan, { ...plan, title: `${planTitle}（重复主键）` }] },
     files: {},
+  });
+}
+
+/** 以导出的真实备份为模板，构造包含大量计划行的有效备份，用于低存储恢复事务验证。 */
+export function buildBulkPlanBackup(baseBackup, count = 5000) {
+  const base = typeof baseBackup === 'string' ? JSON.parse(baseBackup) : baseBackup;
+  const template = base?.tables?.plans?.[0];
+  if (!template) throw new Error('导出备份中没有计划模板行');
+  const plans = Array.from({ length: count }, (_, index) => ({
+    ...template,
+    id: `low-storage-bulk-${String(index).padStart(5, '0')}`,
+    title: `低存储恢复计划 ${index + 1}`,
+  }));
+  return JSON.stringify({
+    format: base.format,
+    formatVersion: base.formatVersion,
+    exportedAt: base.exportedAt,
+    workspace: base.workspace,
+    tables: { meta: base.tables.meta ?? [], plans },
+    files: {},
+    missingFiles: [],
   });
 }
 
@@ -271,15 +294,66 @@ async function connectCdp(port, evaluateTimeoutMs = 15000) {
   return { evaluate, close: () => ws.close() };
 }
 
-/** 等待页面文本满足条件。 */
+/** 等待页面文本满足条件（导航期间执行上下文短暂失效会继续重试）。 */
 async function waitForText(evaluate, needle, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
+  let lastError = '';
   while (Date.now() < deadline) {
-    const text = await evaluate('document.body?.innerText ?? ""');
-    if (typeof text === 'string' && text.includes(needle)) return text;
-    await sleep(500);
+    try {
+      const text = await evaluate('document.body?.innerText ?? ""');
+      if (typeof text === 'string' && text.includes(needle)) return text;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    await sleep(400);
   }
-  throw new Error(`等待页面文案超时：${needle}`);
+  throw new Error(`等待页面文案超时：${needle}${lastError ? `（${lastError}）` : ''}`);
+}
+
+async function waitForSelector(evaluate, selector, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const found = await evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+      if (found) return true;
+    } catch {
+      // 页面导航中，继续重试
+    }
+    await sleep(300);
+  }
+  throw new Error(`等待元素超时：${selector}`);
+}
+
+async function waitForSelectorText(evaluate, selector, pattern, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = '';
+  while (Date.now() < deadline) {
+    try {
+      last = String(
+        (await evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`)) ?? '',
+      );
+      if (typeof pattern === 'string' ? last.includes(pattern) : pattern.test(last)) return last;
+    } catch {
+      // 页面导航中，继续重试
+    }
+    await sleep(300);
+  }
+  throw new Error(`等待元素文案超时：${selector} ${String(pattern)}（当前：${last || '空'}）`);
+}
+
+async function waitForInputValue(evaluate, selector, expected, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = '';
+  while (Date.now() < deadline) {
+    try {
+      last = String((await evaluate(`document.querySelector(${JSON.stringify(selector)})?.value ?? ''`)) ?? '');
+      if (last === expected) return true;
+    } catch {
+      // 页面导航中，继续重试
+    }
+    await sleep(300);
+  }
+  throw new Error(`等待输入框值超时：${selector}（期望 ${expected}，当前 ${last}）`);
 }
 
 async function clickButton(evaluate, text) {
@@ -292,24 +366,60 @@ async function clickButton(evaluate, text) {
   })()`);
 }
 
+async function clickSelector(evaluate, selector) {
+  return evaluate(`(() => {
+    const target = document.querySelector(${JSON.stringify(selector)});
+    if (!target) return false;
+    target.click();
+    return true;
+  })()`);
+}
+
+/** 点击共享 UI 底部/顶部导航里的指定 Tab。 */
+async function clickTab(evaluate, label) {
+  return evaluate(`(() => {
+    const links = [...document.querySelectorAll(${JSON.stringify(`${SMOKE_SELECTORS.tabbar} a`)})];
+    const target = links.find((el) => (el.textContent || '').trim().includes(${JSON.stringify(label)}));
+    if (!target) return false;
+    target.click();
+    return true;
+  })()`);
+}
+
 /** 读取 Android 系统剪贴板状态摘要，不输出剪贴板明文。 */
 function readClipboardState(serial) {
   return adb(serial, ['shell', 'dumpsys', 'clipboard']);
 }
 
-/** 校验系统剪贴板最近一次写入来自本应用且内容长度匹配。 */
-function clipboardMatches(serial, length) {
+/** 读取系统剪贴板的文本长度（Android 17 会隐藏来源包名，只断言长度匹配）。 */
+function clipboardTextLength(serial) {
   const state = readClipboardState(serial);
-  return state.includes('Primary Clip Package: com.tripatlas.app') && state.includes(`T(${length})`);
+  const match = /PrimaryClip:[^\n]*\{T\((\d+)\)\}/.exec(state);
+  return match ? Number(match[1]) : null;
 }
 
-/** 通过新建计划表单创建指定标题的计划。 */
+function clipboardMatches(serial, length) {
+  return clipboardTextLength(serial) === length;
+}
+
+async function waitForClipboardLength(serial, length, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (clipboardMatches(serial, length)) return true;
+    await sleep(250);
+  }
+  return false;
+}
+
+/** 通过共享 UI 的新建计划向导创建指定标题的计划，并返回计划列表。 */
 async function createPlanWithTitle(evaluate, title) {
-  await clickButton(evaluate, '新建计划');
-  const ready = await waitForText(evaluate, '新建计划');
-  if (!ready) throw new Error('新建计划表单未打开');
+  await clickTab(evaluate, '我的计划');
+  await waitForText(evaluate, '我的旅行计划');
+  const opened = await clickSelector(evaluate, SMOKE_SELECTORS.createPlan);
+  if (!opened) throw new Error('未找到新建计划按钮');
+  await waitForSelector(evaluate, SMOKE_SELECTORS.wizardTitle);
   const filled = await evaluate(`(() => {
-    const input = document.querySelector('input[placeholder^="例如：成都"]');
+    const input = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.wizardTitle)});
     if (!input) return false;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     setter.call(input, ${JSON.stringify(title)});
@@ -317,31 +427,49 @@ async function createPlanWithTitle(evaluate, title) {
     return true;
   })()`);
   if (!filled) throw new Error('未找到新建计划标题输入框');
-  await clickButton(evaluate, '创建计划');
-  await waitForText(evaluate, title);
-  await clickButton(evaluate, '计划');
+  const submitted = await clickSelector(evaluate, SMOKE_SELECTORS.wizardSubmit);
+  if (!submitted) throw new Error('未找到创建并补充资料按钮');
+  await waitForSelector(evaluate, SMOKE_SELECTORS.profileTitle);
+  await waitForInputValue(evaluate, SMOKE_SELECTORS.profileTitle, title);
+  const saved = await clickSelector(evaluate, SMOKE_SELECTORS.profileSave);
+  if (!saved) throw new Error('未找到保存并去行程按钮');
+  await sleep(600);
+  await clickTab(evaluate, '我的计划');
   await waitForText(evaluate, '我的旅行计划');
+  await waitForText(evaluate, title);
   return title;
 }
 
 /** 确保计划列表中存在至少一个计划，返回其标题。 */
 async function ensureLifecyclePlan(evaluate) {
-  const titles = await evaluate(`[...document.querySelectorAll(${JSON.stringify(SMOKE_SELECTORS.planTitle)})].map((el) => (el.textContent || '').trim()).filter(Boolean)`);
+  await clickTab(evaluate, '我的计划');
+  await waitForText(evaluate, '我的旅行计划');
+  const titles = await evaluate(
+    `[...document.querySelectorAll(${JSON.stringify(SMOKE_SELECTORS.planTitle)})].map((el) => (el.textContent || '').trim()).filter(Boolean)`,
+  );
   if (Array.isArray(titles) && titles.length > 0) return String(titles[0]);
   const title = `设备冒烟计划 ${new Date().toISOString().slice(0, 10)}`;
   return createPlanWithTitle(evaluate, title);
 }
 
 /** 轮询页面上的错误提示元素，直到匹配期望文本。 */
-async function waitForAlert(evaluate, pattern, timeoutMs = 15000) {
+async function waitForSelectorMatch(evaluate, selector, pattern, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   let last = '';
   while (Date.now() < deadline) {
-    last = String((await evaluate(`document.querySelector('[role=alert]')?.textContent ?? ''`)) ?? '');
-    if (last && pattern.test(last)) return last;
-    await sleep(400);
+    try {
+      last = String(
+        (await evaluate(
+          `document.querySelector(${JSON.stringify(selector)})?.textContent ?? document.querySelector('[role=alert]')?.textContent ?? ''`,
+        )) ?? '',
+      );
+      if (last && pattern.test(last)) return last;
+    } catch {
+      // 页面导航中，继续重试
+    }
+    await sleep(350);
   }
-  throw new Error(`等待错误提示超时：${last || '未出现 [role=alert] 文案'}`);
+  throw new Error(`等待错误提示超时：${last || '未出现错误提示'}`);
 }
 
 /** 冷启动应用、建立 CDP 连接并返回进程号与连接。 */
@@ -382,68 +510,156 @@ async function restartAndConnect(serial, port, oldPid) {
   return { pid: newPid, cdp: await connectCdp(port) };
 }
 
+/** 恢复备份触发页面重载后重新连接 CDP（进程未变，只有页面导航）。 */
+async function reconnectAfterReload(serial, port, pid) {
+  await sleep(1800);
+  const currentPid = adb(serial, ['shell', 'pidof', PACKAGE_NAME]);
+  if (currentPid !== pid) throw new Error(`恢复重载期间进程异常变化：old=${pid} new=${currentPid}`);
+  try {
+    adb(serial, ['forward', '--remove', `tcp:${port}`]);
+  } catch {
+    // 端口尚未转发时忽略
+  }
+  adb(serial, ['forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${currentPid}`]);
+  return connectCdp(port);
+}
+
+function dumpDeviceUi(serial) {
+  try {
+    adb(serial, ['shell', 'uiautomator', 'dump', '/sdcard/tripatlas-ui.xml']);
+  } catch {
+    // uiautomator 偶尔在界面动画期间返回非零，继续读取上次 dump 并重试
+  }
+  try {
+    return Buffer.from(adbRaw(serial, ['exec-out', 'cat', '/sdcard/tripatlas-ui.xml'])).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+async function waitForAndroidResource(serial, resourceId, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const xml = dumpDeviceUi(serial);
+    const nodes = xml.match(/<node[^>]*>/g) ?? [];
+    const node = nodes.find((item) => item.includes(`resource-id="${resourceId}"`));
+    if (node) {
+      const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node);
+      if (bounds) {
+        const [, left, top, right, bottom] = bounds.map(Number);
+        return { x: Math.round((left + right) / 2), y: Math.round((top + bottom) / 2), node };
+      }
+    }
+    await sleep(400);
+  }
+  throw new Error(`等待系统界面控件超时：${resourceId}`);
+}
+
+/** 通过设置页「导出备份」触发系统保存界面并读取保存后的 JSON。 */
+async function exportBackupViaSaf(serial, evaluate) {
+  const clicked = await clickSelector(evaluate, SMOKE_SELECTORS.backupExport);
+  if (!clicked) throw new Error('未找到导出备份按钮');
+  const saveButton = await waitForAndroidResource(serial, 'android:id/button1', 15000);
+  adb(serial, ['shell', 'input', 'tap', String(saveButton.x), String(saveButton.y)]);
+  const notice = await waitForSelectorText(
+    evaluate,
+    SMOKE_SELECTORS.backupNotice,
+    /已导出备份：(.+\.json)/,
+    20000,
+  );
+  const match = /已导出备份：(.+\.json)/.exec(notice);
+  if (!match) throw new Error(`未能从备份提示中解析文件名：${notice}`);
+  const filename = match[1].trim();
+  const deadline = Date.now() + 10000;
+  let devicePath = '';
+  let json = '';
+  let parsed;
+  while (Date.now() < deadline && !json) {
+    try {
+      const fallbackPath = adb(
+        serial,
+        ['shell', `find /storage/emulated/0 -maxdepth 3 -name ${filename} 2>/dev/null | head -n 1`],
+      );
+      const primaryPath = `/sdcard/Download/${filename}`;
+      for (const candidate of [primaryPath, fallbackPath]) {
+        if (!candidate) continue;
+        try {
+          const text = Buffer.from(adbRaw(serial, ['exec-out', 'cat', candidate])).toString('utf8');
+          if (text.trim().startsWith('{')) {
+            const value = JSON.parse(text);
+            if (value?.format === 'tripatlas-local-backup') {
+              devicePath = candidate;
+              json = text;
+              parsed = value;
+              break;
+            }
+          }
+        } catch {
+          // 文件可能尚未落盘或路径不存在，继续重试
+        }
+      }
+    } catch {
+      // 查找失败时继续重试
+    }
+    if (!json) await sleep(300);
+  }
+  if (!json || !parsed) throw new Error(`设备存储中未找到导出的备份文件：${filename}`);
+  return { filename, json, parsed, devicePath };
+}
+
+/** 通过隐藏的恢复文件输入框注入备份 JSON（等价于用户选择文件）。 */
+async function injectBackupJson(evaluate, backupJson) {
+  const result = await evaluate(`(() => {
+    const input = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)});
+    if (!input) return { ok: false, reason: '未找到备份恢复文件输入框' };
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([${JSON.stringify(backupJson)}], 'backup.json', { type: 'application/json' }));
+    input.files = dataTransfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, size: input.files?.[0]?.size ?? 0 };
+  })()`);
+  if (!result?.ok) throw new Error(result?.reason ?? '注入备份文件失败');
+  return result;
+}
+
 async function runLowStorageFault(serial, port, check, planTitle) {
   const fillRel = 'files/storage-fill.bin';
   const app = await launchAndConnect(serial, port);
   try {
-    await waitForText(app.cdp.evaluate, 'TriAtlas');
-    check('切到设置 Tab（低存储前）', await clickButton(app.cdp.evaluate, '设置'));
+    await waitForText(app.cdp.evaluate, '我的旅行计划');
+    check('切到设置 Tab（低存储前）', await clickTab(app.cdp.evaluate, '设置'));
+    await waitForSelector(app.cdp.evaluate, SMOKE_SELECTORS.settingsPage);
     await waitForText(app.cdp.evaluate, '备份与恢复');
 
-    // SQLite 可能复用已有的空闲页，写满磁盘后单条小计划仍可能成功。
-    // 先在内存中准备一份包含大量计划行的有效备份，再填满 /data，用恢复事务强制分配新页，稳定触发 SQLITE_FULL。
-    check('生成低存储恢复备份', await clickButton(app.cdp.evaluate, '生成备份快照'));
-    await waitForText(app.cdp.evaluate, '已生成备份快照');
-    const prepared = await app.cdp.evaluate(`(() => {
-      const preview = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupPreview)});
-      const restore = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)});
-      if (!preview || !restore) return null;
-      const base = JSON.parse(preview.value);
-      const template = base.tables?.plans?.[0];
-      if (!template) return null;
-      const plans = Array.from({ length: 3000 }, (_, index) => ({
-        ...template,
-        id: 'low-storage-bulk-' + String(index).padStart(5, '0'),
-        title: '低存储恢复计划 ' + (index + 1),
-      }));
-      const snapshot = {
-        format: base.format,
-        formatVersion: base.formatVersion,
-        exportedAt: base.exportedAt,
-        workspace: base.workspace,
-        tables: { meta: base.tables.meta ?? [], plans },
-        files: {},
-        missingFiles: [],
-      };
-      const text = JSON.stringify(snapshot);
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(restore, text);
-      restore.dispatchEvent(new Event('input', { bubbles: true }));
-      const box = restore.closest('.ta-card')?.querySelector('label.ta-check input[type="checkbox"]');
-      if (box && !box.checked) box.click();
-      return { length: text.length, checked: Boolean(box?.checked) };
-    })()`);
-    check(
-      '准备低存储恢复数据',
-      Boolean(prepared) && prepared.length > 1000000 && prepared.checked,
-      prepared ? `${prepared.length} 字节` : '未找到备份或恢复输入框',
-    );
+    // 先用真实导出备份作为模板，构造包含大量计划行的有效备份，再填满 /data，
+    // 用恢复事务强制分配新页，稳定触发 SQLITE_FULL。
+    const exported = await exportBackupViaSaf(serial, app.cdp.evaluate);
+    check('低存储前通过系统界面导出备份', exported.parsed.tables?.plans?.length > 0, exported.filename);
+    const bulkBackup = buildBulkPlanBackup(exported.parsed, 5000);
+    check('准备低存储恢复数据', bulkBackup.length > 1_000_000, `${bulkBackup.length} 字节`);
 
     const availableKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
     check('读取 /data 可用空间', availableKb > 0, `${availableKb} KB`);
-    const fillKb = availableKb;
-    try {
-      adb(serial, ['shell', `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1024 count=${fillKb}`]);
-    } catch {
-      // 写满文件系统时 dd 以非零状态退出，属于预期
+    // 保留约 1MB 空间：足以容纳日志与界面刷新，但不足以完成 5000 条计划的恢复事务。
+    const fillKb = Math.max(0, availableKb - 1024);
+    const fillBlocks = Math.floor(fillKb / 1024);
+    if (fillBlocks > 0) {
+      try {
+        adb(serial, ['shell', `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1048576 count=${fillBlocks}`]);
+      } catch {
+        // 写满文件系统时 dd 以非零状态退出，属于预期
+      }
+      adb(serial, ['shell', 'sync']);
     }
-    adb(serial, ['shell', 'sync']);
+    const remainingKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
+    check('写入大文件占满 /data 可用空间', remainingKb <= 4096, `剩余 ${remainingKb} KB`);
 
-    check('点击从备份恢复（低存储）', await clickButton(app.cdp.evaluate, '从备份恢复'));
-    const alertText = await waitForAlert(
+    await injectBackupJson(app.cdp.evaluate, bulkBackup);
+    const alertText = await waitForSelectorMatch(
       app.cdp.evaluate,
-      /database or disk is full|code 13|SQLITE_FULL/i,
-      15000,
+      SMOKE_SELECTORS.backupError,
+      /database or disk is full|code 13|SQLITE_FULL|磁盘/i,
+      20000,
     );
     check('低存储写入失败并提示磁盘已满', true, alertText.slice(0, 90));
   } finally {
@@ -458,9 +674,8 @@ async function runLowStorageFault(serial, port, check, planTitle) {
 
   const recovered = await launchAndConnect(serial, port);
   try {
-    await waitForText(recovered.cdp.evaluate, 'TriAtlas');
-    await clickButton(recovered.cdp.evaluate, '计划');
-    const listText = await waitForText(recovered.cdp.evaluate, '我的旅行计划');
+    await waitForText(recovered.cdp.evaluate, '我的旅行计划', 20000);
+    const listText = await waitForText(recovered.cdp.evaluate, planTitle);
     check('低存储故障后既有计划保持完好', listText.includes(planTitle), planTitle);
     const newTitle = `低存储恢复计划 ${Date.now()}`;
     await createPlanWithTitle(recovered.cdp.evaluate, newTitle);
@@ -483,37 +698,24 @@ async function runFaultChecks(options, check, existingTitle) {
   let planTitle = existingTitle;
   const app = await launchAndConnect(serial, port);
   try {
-    await waitForText(app.cdp.evaluate, 'TriAtlas');
+    await waitForText(app.cdp.evaluate, '我的旅行计划');
     planTitle = await ensureLifecyclePlan(app.cdp.evaluate);
     check('故障注入验证计划已就绪', planTitle.length > 0, planTitle);
 
-    check('切到设置 Tab（恢复故障）', await clickButton(app.cdp.evaluate, '设置'));
+    check('切到设置 Tab（恢复故障）', await clickTab(app.cdp.evaluate, '设置'));
+    await waitForSelector(app.cdp.evaluate, SMOKE_SELECTORS.settingsPage);
     await waitForText(app.cdp.evaluate, '备份与恢复');
     const badBackup = buildDuplicatePlanBackup(planTitle);
-    const filled = await app.cdp.evaluate(`(() => {
-      const el = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)});
-      if (!el) return false;
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(el, ${JSON.stringify(badBackup)});
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
-    })()`);
-    check('填入含重复主键的备份 JSON', filled);
-    const checked = await app.cdp.evaluate(`(() => {
-      const box = document.querySelector('label.ta-check input[type="checkbox"]');
-      if (!box) return false;
-      if (!box.checked) box.click();
-      return box.checked;
-    })()`);
-    check('勾选恢复确认', checked);
-    check('点击从备份恢复', await clickButton(app.cdp.evaluate, '从备份恢复'));
-    const alertText = await waitForAlert(
+    const injected = await injectBackupJson(app.cdp.evaluate, badBackup);
+    check('注入含重复主键的备份 JSON', injected.ok && injected.size > 0, `${injected.size} 字节`);
+    const alertText = await waitForSelectorMatch(
       app.cdp.evaluate,
+      SMOKE_SELECTORS.backupError,
       /UNIQUE|constraint|主键|重复|约束/i,
       10000,
     );
     check('恢复事务失败并提示错误', true, alertText.slice(0, 90));
-    check('切回计划 Tab（恢复失败后）', await clickButton(app.cdp.evaluate, '计划'));
+    check('切回计划 Tab（恢复失败后）', await clickTab(app.cdp.evaluate, '我的计划'));
     await waitForText(app.cdp.evaluate, '我的旅行计划');
     const afterRestore = await waitForText(app.cdp.evaluate, planTitle);
     check('恢复失败回滚后既有计划保持不变', afterRestore.includes(planTitle), planTitle);
@@ -596,9 +798,30 @@ export async function runDeviceSmoke(options) {
   adb(serial, ['forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`]);
   const cdp = await connectCdp(port);
   let lifecycleTitle = '';
+  let writePlanTitle = '';
   try {
-    const body = await waitForText(cdp.evaluate, 'TriAtlas');
-    check('首页为本地离线模式', body.includes('本地离线模式') && body.includes('数据仅保存在本机 SQLite'));
+    const body = await waitForText(cdp.evaluate, '我的旅行计划');
+    check('无账号本地模式直接进入共享 UI 计划列表', body.includes('新建计划') && body.includes('我的计划'));
+    const tabs = await cdp.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${SMOKE_SELECTORS.tabbar} a`)})].map((el) => ({
+      label: (el.textContent || '').trim(),
+      href: el.getAttribute('href') || '',
+    }))`);
+    const tabLabels = (tabs ?? []).map((item) => item.label);
+    const tabHrefs = (tabs ?? []).map((item) => item.href);
+    check(
+      '本地模式仅显示我的计划/生成行程/设置导航',
+      tabLabels.length === 3 &&
+        ['我的计划', '生成行程', '设置'].every((label) => tabLabels.includes(label)) &&
+        tabHrefs.every((href) => !href.includes('/admin') && !href.includes('/account') && !href.includes('/login')),
+      tabLabels.map((label, index) => `${label}:${tabHrefs[index]}`).join(' | '),
+    );
+    const localOnly = await cdp.evaluate(`(() => {
+      const controls = [...document.querySelectorAll('a,button')]
+        .map((el) => (el.textContent || '').trim())
+        .filter((text) => /^(登录|注册)$/.test(text));
+      return { loginControls: controls.length, hasPlatformAdmin: document.body.innerText.includes('平台管理') };
+    })()`);
+    check('本地模式无登录注册入口与平台管理入口', localOnly.loginControls === 0 && !localOnly.hasPlatformAdmin);
 
     const runtime = await cdp.evaluate(`(() => ({
       native: window.Capacitor?.isNativePlatform?.() === true,
@@ -615,12 +838,18 @@ export async function runDeviceSmoke(options) {
     check('logcat 不含令牌、密钥或授权头', logLeaks.length === 0, logLeaks.join(','));
 
     const clipboardToken = `tripatlas-smoke-${Date.now()}`;
-    await cdp.evaluate(`window.Capacitor.Plugins.TriAtlasPlatform.copyText({ text: ${JSON.stringify(clipboardToken)} }).then(() => true)`);
-    check('原生剪贴板插件写入系统剪贴板', clipboardMatches(serial, clipboardToken.length), `期望长度 ${clipboardToken.length}`);
+    await cdp.evaluate(
+      `window.Capacitor.Plugins.TriAtlasPlatform.copyText({ text: ${JSON.stringify(clipboardToken)} }).then(() => true)`,
+    );
+    check(
+      '原生剪贴板插件写入系统剪贴板',
+      await waitForClipboardLength(serial, clipboardToken.length),
+      `期望长度 ${clipboardToken.length}`,
+    );
 
     lifecycleTitle = options.lifecycle ? await ensureLifecyclePlan(cdp.evaluate) : '';
     if (options.lifecycle) {
-      await clickButton(cdp.evaluate, '计划');
+      await clickTab(cdp.evaluate, '我的计划');
       await waitForText(cdp.evaluate, '我的旅行计划');
       check('生命周期测试计划已就绪', lifecycleTitle.length > 0, lifecycleTitle);
       adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
@@ -628,45 +857,83 @@ export async function runDeviceSmoke(options) {
       adb(serial, ['shell', 'am', 'start', '-n', MAIN_ACTIVITY]);
       await sleep(1800);
       const resumed = await cdp.evaluate('document.body?.innerText ?? ""');
-      check('应用切到后台再回前台内容保留', typeof resumed === 'string' && resumed.includes('TriAtlas'));
+      check(
+        '应用切到后台再回前台内容保留',
+        typeof resumed === 'string' && resumed.includes('我的旅行计划') && resumed.includes(lifecycleTitle),
+      );
     }
 
-    check('切到模板 Tab', await clickButton(cdp.evaluate, '模板'));
-    await waitForText(cdp.evaluate, '本地行程模板');
-    check('切到设置 Tab', await clickButton(cdp.evaluate, '设置'));
+    check('切到生成行程 Tab', await clickTab(cdp.evaluate, '生成行程'));
+    await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.generateModeTemplate);
+    await waitForText(cdp.evaluate, '生成行程');
+    check('切到交给外部 AI 模式', await clickSelector(cdp.evaluate, SMOKE_SELECTORS.generateModeTemplate));
+    await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.copyPrompt);
+    const promptLength = await (async () => {
+      const deadline = Date.now() + 15000;
+      let length = 0;
+      while (Date.now() < deadline) {
+        length = Number(
+          await cdp.evaluate(
+            `(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.promptText)})?.textContent ?? '').length`,
+          ),
+        );
+        if (length > 100) return length;
+        await sleep(300);
+      }
+      return length;
+    })();
+    check('外部 AI 提示词已生成', promptLength > 100, `${promptLength} 字`);
+    check('点击复制提示词', await clickSelector(cdp.evaluate, SMOKE_SELECTORS.copyPrompt));
+    await waitForText(cdp.evaluate, '已复制');
+    check(
+      '共享 UI 剪贴板端口经原生插件写入系统剪贴板',
+      await waitForClipboardLength(serial, promptLength),
+      `期望长度 ${promptLength}`,
+    );
+
+    check('切到设置 Tab', await clickTab(cdp.evaluate, '设置'));
+    await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.settingsPage);
     await waitForText(cdp.evaluate, '备份与恢复');
-    check('切到计划 Tab', await clickButton(cdp.evaluate, '计划'));
+    const settingsReady = await cdp.evaluate(`({
+      exportButton: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupExport)})),
+      restoreButton: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupRestore)})),
+      restoreInput: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)})),
+      syncPanel: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.syncPanel)})),
+    })`);
+    check(
+      '设置页包含备份导出/恢复与同步中心',
+      settingsReady.exportButton && settingsReady.restoreButton && settingsReady.restoreInput && settingsReady.syncPanel,
+    );
+    check('切回我的计划 Tab', await clickTab(cdp.evaluate, '我的计划'));
     await waitForText(cdp.evaluate, '我的旅行计划');
 
     if (options.write) {
-      check('切到设置 Tab（写检查）', await clickButton(cdp.evaluate, '设置'));
+      writePlanTitle = await ensureLifecyclePlan(cdp.evaluate);
+      check('写检查验证计划已就绪', writePlanTitle.length > 0, writePlanTitle);
+      check('切到设置 Tab（写检查）', await clickTab(cdp.evaluate, '设置'));
+      await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.settingsPage);
       await waitForText(cdp.evaluate, '备份与恢复');
-      const backupFields = await cdp.evaluate(`(() => ({
-        restore: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)})),
-        syncEntry: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.settingsSyncEntry)})),
-      }))()`);
-      check('设置页恢复文本域与同步入口选择器存在', backupFields.restore && backupFields.syncEntry);
-      check('点击生成备份快照', await clickButton(cdp.evaluate, '生成备份快照'));
-      await waitForText(cdp.evaluate, '已生成备份快照');
+      const exported = await exportBackupViaSaf(serial, cdp.evaluate);
+      const exportedPlans = exported.parsed.tables?.plans?.length ?? 0;
       check(
-        '备份预览文本域存在',
-        await cdp.evaluate(`Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupPreview)})?.value)`),
+        '通过系统保存界面导出备份文件',
+        exported.filename.endsWith('.json') && exported.parsed.format === 'tripatlas-local-backup' && exportedPlans > 0,
+        `${exported.filename} · ${exportedPlans} 个计划`,
       );
-      check('备份快照生成成功', true);
-      const backupLength = await cdp.evaluate(`document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupPreview)})?.value?.length ?? 0`);
-      await cdp.evaluate(`(() => {
-        try { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); } catch {}
-        return true;
-      })()`);
-      check('点击复制备份 JSON', await clickButton(cdp.evaluate, '复制备份 JSON'));
-      await waitForText(cdp.evaluate, '备份 JSON 已复制');
-      check(
-        'WebView 剪贴板受限时改走原生剪贴板',
-        clipboardMatches(serial, backupLength),
-        `期望长度 ${backupLength}`,
-      );
-      check('切回计划 Tab', await clickButton(cdp.evaluate, '计划'));
-      await waitForText(cdp.evaluate, '我的旅行计划');
+      const injected = await injectBackupJson(cdp.evaluate, exported.json);
+      check('注入导出的备份文件进行恢复', injected.ok && injected.size > 0, `${injected.size} 字节`);
+      await sleep(1200);
+      cdp.close();
+      const afterReload = await reconnectAfterReload(serial, port, pid);
+      try {
+        await waitForSelector(afterReload.evaluate, SMOKE_SELECTORS.settingsPage, 20000);
+        await clickTab(afterReload.evaluate, '我的计划');
+        await waitForText(afterReload.evaluate, '我的旅行计划', 20000);
+        const restoredText = await waitForText(afterReload.evaluate, writePlanTitle, 20000);
+        check('恢复备份后页面重载且计划数据完整', restoredText.includes(writePlanTitle), writePlanTitle);
+      } finally {
+        afterReload.close();
+      }
     }
 
     if (options.lifecycle) {
@@ -691,7 +958,7 @@ export async function runDeviceSmoke(options) {
   } finally {
     cdp.close();
   }
-  if (options.faults) await runFaultChecks(options, check, lifecycleTitle);
+  if (options.faults) await runFaultChecks(options, check, lifecycleTitle || writePlanTitle);
   return checks;
 }
 
