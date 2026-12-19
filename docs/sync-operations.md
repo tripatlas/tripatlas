@@ -17,7 +17,7 @@
 - 平台与账号：`platform.user.grant_superadmin`、`platform.user.revoke_superadmin`、`platform.user.ban`、`platform.user.unban`、`platform.user.password_reset`、`platform.user.password_sync`、`platform.ai_config.update/delete/test`、`platform.mcp_config.update`、`mcp.tool_call`；
 - 平台只读与治理：`platform.plan.list/view/flag`、`platform.expense.amount_update/payment_act`、`platform.share_link.delete`、`platform.user.list`、`audit_log.view`、`platform.access.denied`；
 - 计划协作：`plan.member.role_change`、`plan.member.remove`、`draft.create/adopt/reject/discard`；
-- 同步域：`device.register/revoke/rotate`、`sync.bind.confirm`、`plan.command.apply`、`sync.quota.denied`、`plan.backfill.complete`、`sync.projection.rebuild`、`plan.purge`（含 owner 确认 `owner_purge`、回收站过期自动清除 `recycle_bin_expired` 及引用未解除跳过 `result=failed, reason=purge_references_unresolved`）；
+- 同步域：`device.register/revoke/rotate`、`sync.bind.confirm`、`plan.command.apply`、`sync.quota.denied`、`plan.backfill.complete`、`sync.projection.rebuild`、`plan.purge`（含 owner 确认 `owner_purge`、回收站过期自动清除 `recycle_bin_expired` 及引用未解除跳过 `result=failed, reason=purge_references_unresolved`）、`compliance.data.purge`（后台单条数据物理清除：成功与阻塞均只记录实体类型/ID、引用阻塞计数、删除计数与库 epoch 等元数据，阻塞以 `result=failed`、`reason=entity_not_tombstoned|purge_references_unresolved` 记录）；
 - 实例恢复：恢复完成写入 `system.recovery_completed` 审计（目标 `system`，记录恢复计划与代次提升），默认管理员种子与口令同步也写审计。
 
 审计快照只记录摘要：敏感键名（password/secret/token/credential/contact/phone/email/note/cookie/authorization 等）打码为 `[redacted]`，数组只记录长度/标量摘要，字符串截断为 200 字符；不保存完整载荷。
@@ -36,6 +36,7 @@
 4. **投影一致性**：`node apps/server/dist/modules/syncLibrary/projection-cli.js --verify` 对合并状态与投影做一致性检查；`--apply` 才从合并状态与操作日志重建投影。`projection-maintenance.test.ts` 覆盖。
 5. **同步一致性恢复**：恢复旧备份、游标超前或账号库代次变化后，设备端按错误矩阵处理（`CURSOR_AHEAD`/`LIBRARY_EPOCH_CHANGED` 本地领先时 fork 预览，否则快照引导并保留待发送修改；`PLAN_PURGED` 只清对应计划；`LIBRARY_PURGED` 清同步状态但保留本地业务数据）。演练后执行 `health-cli` 与 `projection-cli --verify`，并用两台设备确认收敛。
 6. **回收站过期清理**：先执行 `npm run recycle-bin --workspace=@tripatlas/server -- sweep --dry-run` 核对将清除的过期计划；正式执行去掉 `--dry-run`。过期计划若仍存在未撤销冻结分享、草稿基线或已采纳版本引用会被跳过，告警日志事件 `plan.recycle_bin_skipped` 与 `plan.purge`（`result=failed`）审计记录阻塞计数，解除引用后下一轮自动清除；已绑定计划清除会提升库 epoch 并要求离线设备按错误矩阵重新引导。`recycle-bin-expiry.test.ts` 覆盖到期清除、保留天数配置、引用跳过/解除与已绑定计划 epoch 提升。
+7. **单条数据合规清除**：先执行 `npm run compliance --workspace=@tripatlas/server -- purge --plan-id <planId> --kind <itinerary_version|expense|attachment> --id <entityId> --reason <原因> --dry-run` 核对目标是否已墓碑及阻塞引用；确认后去掉 `--dry-run`。仅已墓碑实体可清除，被生效指针、派生版本、草稿、冻结分享或其他账单引用的实体返回阻塞并写 `compliance.data.purge` 失败审计；已绑定计划清除会提升库 epoch 并压缩旧操作日志/快照，提交后回收无引用附件与 blob。`compliance-purge.test.ts` 覆盖引用阻塞、级联附件清理、绑定计划历史脱敏与审计元数据。
 
 ## 4. 规模与性能验证
 

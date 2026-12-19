@@ -524,6 +524,10 @@
 - 无阻塞引用时自动彻底清除：未绑定计划在单事务删除该计划全部投影与依赖行并写 `plan.purge` 审计（`reason=recycle_bin_expired`）；已绑定计划以系统触发走库级清除（`trigger=recycle_bin_expired`）：获取库写锁并提升 `library_epoch` / purge 水位 → 单事务删除该计划投影、该计划全部操作日志、包含该计划的快照、冲突、作用域内幂等记录、草稿与 AI 引用、搜索与花名册 → 仅保留无内容 purge 墓碑（`reason=recycle_bin_expired`、`purged_by_user_id=system:recycle_bin`）→ 禁止该计划 blob 下载，提交后 GC 无引用 blob → 写审计（仅元数据）。owner 仍可在线二次确认立即彻底删除已绑定计划（`reason=owner_purge`）；自动过期清除的审计操作者为 `system:recycle_bin`（角色 `system`）。
 - 其他设备收到 `LIBRARY_EPOCH_CHANGED` 后重拉不含该计划的快照，保留其他计划的发件箱；针对已清除计划的未应用待发操作进入隔离或返回 `orphaned` / `ORPHANED_BY_PURGE`，已应用操作的精确重放仍先返回 `duplicate`；任何情况都不复活该计划。
 - 确认文案必须说明例外：离线设备与已解绑设备上的本地数据、用户已导出的文件、历史备份中的副本不会因此消失。
+- 单条数据物理清除只通过后台合规 / GC 入口执行（`purgeSingleEntity` 与 `npm run compliance --workspace=@tripatlas/server -- purge --plan-id <id> --kind <itinerary_version|expense|attachment> --id <entityId> --reason <text> [--dry-run]`），不提供普通用户 HTTP 路由；普通用户删除保持墓碑。
+  - 仅允许清除已墓碑（`deleted_at` 非空）的单条行程版本、账单或附件。清除前执行引用检查：行程版本被生效指针、派生版本、草稿基准/采纳或未撤销冻结分享引用时阻塞；账单被关联账单引用或其附件被其他账单引用时阻塞；附件被其他账单引用时阻塞。`--dry-run` 只返回 `would_purge` / `blocked` 与阻塞计数，不产生写入或审计。
+  - 未绑定计划单事务物理删除投影行、关联附件行与在线幂等回执；已绑定计划在同一事务内从合并状态寄存器与 `appliedOps` 写元数据中移除目标实体寄存器、删除对应冲突与 blob 引用、将包含目标实体的命令回执改写为 `{ purged: true, entity_kind, entity_id }` 占位、提升 `library_epoch` 并生成检查点（清空旧操作日志与旧快照，写入仅含脱敏状态的新快照）、更新配额，然后删除投影与附件行；提交后回收无引用的 blob 行/文件及遗留附件文件。
+  - 成功或阻塞均写 `compliance.data.purge` 审计（操作者 `system:compliance`、角色 `system`），仅记录计划、实体类型/ ID、阻塞计数、删除计数与 epoch 等元数据，不记录票据内容或文件名；阻塞原因 `entity_not_tombstoned` / `purge_references_unresolved` 以 `result=failed` 记录。
 
 ### 10.2 错误处理矩阵
 

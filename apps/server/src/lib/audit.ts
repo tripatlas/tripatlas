@@ -38,7 +38,8 @@ export type AuditTargetType =
   | 'ai_config'
   | 'ai_generation'
   | 'device_credential'
-  | 'plan_library';
+  | 'plan_library'
+  | 'attachment';
 
 /** 审计条目。 */
 export interface AuditEntry {
