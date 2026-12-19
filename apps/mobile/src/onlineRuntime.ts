@@ -1,0 +1,355 @@
+/**
+ * 移动宿主在线能力与会话运行时。
+ *
+ * - 未绑定（或离线/服务端清单不可用）时使用本地静态能力档案与本地所有者会话；
+ * - 已绑定且连接已登录时用设备凭证读取服务端能力清单并兑换普通账号会话；
+ * - 订阅 SyncPort 事件刷新；解绑、退出登录或连接失效时回退到本地档案。
+ */
+import {
+  hasFeature,
+  withServerCapabilities,
+  type AppFeature,
+  type CapabilityProfile,
+  type ServerCapabilityManifest,
+  type SyncConnectionView,
+  type SyncPort,
+  type SyncStatusView,
+  type SyncTransport,
+  type SyncTransportResponse,
+} from '@tripatlas/core';
+import {
+  LOCAL_OWNER_USER,
+  type AuthPort,
+  type OnlineSession,
+  type OnlineUser,
+} from '@tripatlas/ui/online';
+
+/** 本地元数据存储（保存服务端地址）。 */
+export interface MobileOnlineMeta {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<void>;
+}
+
+/** 在线运行时依赖。 */
+export interface MobileOnlineRuntimeDeps {
+  readonly sync: SyncPort;
+  readonly transport: SyncTransport & { setBaseUrl?(url: string): void };
+  readonly baseCapabilities: CapabilityProfile;
+  readonly meta: MobileOnlineMeta;
+  readonly log?: (line: string) => void;
+}
+
+/** 运行时快照：供 React 根渲染与测试读取。 */
+export interface MobileOnlineSnapshot {
+  readonly capabilities: CapabilityProfile;
+  readonly manifest: ServerCapabilityManifest | null;
+  readonly session: OnlineSession;
+  readonly bound: boolean;
+  readonly remoteActive: boolean;
+  readonly error: string | null;
+}
+
+/** 在线运行时接口。 */
+export interface MobileOnlineRuntime {
+  readonly auth: AuthPort;
+  start(): Promise<void>;
+  refresh(): Promise<void>;
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): MobileOnlineSnapshot;
+  dispose(): void;
+}
+
+export const MOBILE_SERVER_URL_META_KEY = 'sync.server_url';
+
+const LOCAL_SESSION: OnlineSession = Object.freeze({
+  token: 'local',
+  user: LOCAL_OWNER_USER,
+});
+
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function isServerCapabilityManifest(value: unknown): value is ServerCapabilityManifest {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.features) || !record.features.every((item) => typeof item === 'string')) {
+    return false;
+  }
+  if (!Array.isArray(record.plan_capabilities)) return false;
+  const account = record.account;
+  if (!account || typeof account !== 'object') return false;
+  const accountRecord = account as Record<string, unknown>;
+  return (
+    typeof accountRecord.id === 'string' &&
+    typeof accountRecord.email === 'string' &&
+    typeof accountRecord.display_name === 'string' &&
+    (accountRecord.platform_role === 'user' || accountRecord.platform_role === 'super_admin')
+  );
+}
+
+function parseServerUser(value: unknown): OnlineUser | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.id !== 'string' ||
+    typeof record.email !== 'string' ||
+    typeof record.display_name !== 'string' ||
+    (record.platform_role !== 'user' && record.platform_role !== 'super_admin') ||
+    (record.status !== 'active' && record.status !== 'banned') ||
+    typeof record.created_at !== 'string'
+  ) {
+    return null;
+  }
+  return record as unknown as OnlineUser;
+}
+
+function responseError(response: SyncTransportResponse): string {
+  const json = response.json as { error?: { message?: unknown; code?: unknown } } | undefined;
+  const message = typeof json?.error?.message === 'string' ? json.error.message : null;
+  if (message) return `${message}（HTTP ${response.status}）`;
+  return `服务器返回 HTTP ${response.status}`;
+}
+
+/** 当前能力档案下需要校正的 hash 路由；无需校正时返回 null。 */
+export function normalizeCapabilityHash(hash: string, profile: CapabilityProfile): string | null {
+  const path = hash.replace(/^#/, '').split('?')[0] || '/';
+  const accounts = hasFeature(profile, 'accounts');
+  if (accounts && (path === '/settings' || path.startsWith('/settings/'))) return '#/plans';
+  if (!accounts && (path === '/account' || path.startsWith('/account/'))) return '#/settings';
+  return null;
+}
+
+/** 能力集合的稳定键（用于判断是否需要重建路由）。 */
+export function capabilityProfileKey(profile: CapabilityProfile): string {
+  return [...profile.features].sort().join('|');
+}
+
+/** 创建移动端在线运行时。 */
+export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): MobileOnlineRuntime {
+  const { sync, transport, baseCapabilities, meta, log } = deps;
+  const listeners = new Set<() => void>();
+
+  let disposed = false;
+  let started = false;
+  let refreshRunning: Promise<void> | null = null;
+  let refreshQueued = false;
+  let activeSession: OnlineSession | null = null;
+  let snapshot: MobileOnlineSnapshot = {
+    capabilities: baseCapabilities,
+    manifest: null,
+    session: LOCAL_SESSION,
+    bound: false,
+    remoteActive: false,
+    error: null,
+  };
+
+  function emit(): void {
+    for (const listener of listeners) listener();
+  }
+
+  function setSnapshot(next: MobileOnlineSnapshot): void {
+    if (
+      snapshot.capabilities === next.capabilities &&
+      snapshot.manifest === next.manifest &&
+      snapshot.session === next.session &&
+      snapshot.bound === next.bound &&
+      snapshot.remoteActive === next.remoteActive &&
+      snapshot.error === next.error
+    ) {
+      return;
+    }
+    snapshot = next;
+    if (!disposed) emit();
+  }
+
+  async function persistServerUrl(url: string | null): Promise<void> {
+    if (!url) return;
+    try {
+      if ((await meta.get(MOBILE_SERVER_URL_META_KEY)) === url) return;
+      await meta.set(MOBILE_SERVER_URL_META_KEY, url);
+    } catch (cause) {
+      log?.(`online.serverUrl.persist.failed=${errorMessage(cause)}`);
+    }
+  }
+
+  function fallbackSnapshot(bound: boolean, error: string | null): MobileOnlineSnapshot {
+    return {
+      capabilities: baseCapabilities,
+      manifest: null,
+      session: LOCAL_SESSION,
+      bound,
+      remoteActive: false,
+      error,
+    };
+  }
+
+  async function fetchCapabilities(): Promise<ServerCapabilityManifest> {
+    const response = await transport.send({
+      method: 'GET',
+      path: '/api/capabilities',
+      auth: 'device',
+    });
+    if (response.status !== 200) throw new Error(responseError(response));
+    if (!isServerCapabilityManifest(response.json)) throw new Error('服务端能力清单格式无效');
+    return response.json;
+  }
+
+  async function exchangeSession(): Promise<OnlineSession> {
+    const response = await transport.send({
+      method: 'POST',
+      path: '/api/auth/device-session',
+      auth: 'device',
+      json: {},
+    });
+    if (response.status !== 200) throw new Error(responseError(response));
+    const body = response.json as { token?: unknown; user?: unknown } | undefined;
+    const token = typeof body?.token === 'string' ? body.token.trim() : '';
+    const user = parseServerUser(body?.user);
+    if (!token || !user) throw new Error('账号会话响应格式无效');
+    return { token, user };
+  }
+
+  async function refreshOnce(): Promise<void> {
+    let connection: SyncConnectionView | null = null;
+    let status: SyncStatusView | null = null;
+    try {
+      connection = await sync.readConnection();
+    } catch (cause) {
+      log?.(`online.connection.read.failed=${errorMessage(cause)}`);
+    }
+    try {
+      status = await sync.readStatus();
+    } catch (cause) {
+      log?.(`online.status.read.failed=${errorMessage(cause)}`);
+    }
+    if (connection?.serverUrl) void persistServerUrl(connection.serverUrl);
+
+    const bound = status?.binding === 'bound';
+    const active =
+      Boolean(connection && status) &&
+      connection!.serverUrl !== null &&
+      connection!.phase === 'connected_signed_in' &&
+      connection!.clientCompatible &&
+      !connection!.requiresRelogin &&
+      status!.binding === 'bound';
+
+    if (!active) {
+      activeSession = null;
+      setSnapshot(fallbackSnapshot(bound, null));
+      return;
+    }
+
+    try {
+      const serverUrl = connection!.serverUrl!;
+      if (transport.setBaseUrl && transport.baseUrl !== serverUrl) transport.setBaseUrl(serverUrl);
+      const manifest = await fetchCapabilities();
+      let session = activeSession;
+      if (!session || session.user.id !== manifest.account.id) {
+        session = await exchangeSession();
+        activeSession = session;
+      }
+      setSnapshot({
+        capabilities: withServerCapabilities(baseCapabilities, manifest),
+        manifest,
+        session,
+        bound: true,
+        remoteActive: true,
+        error: null,
+      });
+    } catch (cause) {
+      activeSession = null;
+      setSnapshot(fallbackSnapshot(bound, errorMessage(cause)));
+    }
+  }
+
+  function refresh(): Promise<void> {
+    if (disposed) return Promise.resolve();
+    if (refreshRunning) {
+      refreshQueued = true;
+      return refreshRunning;
+    }
+    refreshRunning = (async () => {
+      do {
+        refreshQueued = false;
+        if (!disposed) await refreshOnce();
+      } while (refreshQueued && !disposed);
+    })().finally(() => {
+      refreshRunning = null;
+    });
+    return refreshRunning;
+  }
+
+  const unsubscribeSync = sync.subscribe((event) => {
+    if (disposed) return;
+    if (event.type === 'connection' && event.connection.serverUrl) {
+      void persistServerUrl(event.connection.serverUrl);
+    }
+    if (event.type === 'connection' || event.type === 'status' || event.type === 'binding') {
+      void refresh();
+    }
+  });
+
+  async function start(): Promise<void> {
+    if (started || disposed) return;
+    started = true;
+    let saved: string | null = null;
+    try {
+      saved = await meta.get(MOBILE_SERVER_URL_META_KEY);
+    } catch (cause) {
+      log?.(`online.serverUrl.read.failed=${errorMessage(cause)}`);
+    }
+    if (saved) {
+      try {
+        const current = await sync.readConnection();
+        if (!current.serverUrl) await sync.connect(saved);
+      } catch (cause) {
+        log?.(`online.serverUrl.restore.failed=${errorMessage(cause)}`);
+      }
+    }
+    await refresh();
+  }
+
+  const auth: AuthPort = {
+    async restoreSession(): Promise<OnlineSession | null> {
+      return snapshot.session;
+    },
+    async signIn(email: string, password: string): Promise<OnlineSession> {
+      await sync.signIn({ email, password });
+      await refresh();
+      return snapshot.session;
+    },
+    async signUp(): Promise<OnlineSession> {
+      throw new Error('移动端请在同步连接处登录已有账号；账号注册请使用 Web 端');
+    },
+    async signOut(): Promise<void> {
+      await sync.signOut();
+      activeSession = null;
+      await refresh();
+    },
+  };
+
+  return {
+    auth,
+    start,
+    refresh,
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot(): MobileOnlineSnapshot {
+      return snapshot;
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      unsubscribeSync();
+      listeners.clear();
+    },
+  };
+}
+
+/** 能力特征键（测试/调试用）。 */
+export function capabilityFeatureKeys(profile: CapabilityProfile): readonly AppFeature[] {
+  return [...profile.features].sort();
+}

@@ -1,0 +1,343 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  createCapabilityProfile,
+  hasFeature,
+  type AppFeature,
+  type ServerCapabilityManifest,
+  type SyncChangeEvent,
+  type SyncConnectionView,
+  type SyncPort,
+  type SyncStatusView,
+  type SyncTransportRequest,
+  type SyncTransportResponse,
+} from '@tripatlas/core';
+import { LOCAL_OWNER_USER, type OnlineUser } from '@tripatlas/ui/online';
+
+import {
+  capabilityProfileKey,
+  createMobileOnlineRuntime,
+  MOBILE_SERVER_URL_META_KEY,
+  normalizeCapabilityHash,
+  type MobileOnlineRuntimeDeps,
+} from '../src/onlineRuntime.js';
+
+const BASE = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });
+const SERVER_URL = 'https://sync.example.test';
+
+const DISCONNECTED: SyncConnectionView = {
+  phase: 'disconnected',
+  serverUrl: null,
+  instanceId: 'inst-1',
+  protocolVersion: null,
+  mergeRulesVersion: null,
+  minClientVersion: null,
+  clientCompatible: true,
+  account: null,
+  deviceCredential: null,
+  requiresRelogin: false,
+  failure: null,
+};
+
+const SIGNED_IN: SyncConnectionView = {
+  ...DISCONNECTED,
+  phase: 'connected_signed_in',
+  serverUrl: SERVER_URL,
+  protocolVersion: 1,
+  mergeRulesVersion: 1,
+  minClientVersion: '0.1.0',
+  account: { accountId: 'u1', displayName: '小林', email: 'lin@example.com' },
+  deviceCredential: {
+    deviceId: 'dev-1',
+    label: '我的手机',
+    issuedAt: '2026-05-01T00:00:00.000Z',
+    state: 'active',
+  },
+};
+
+const UNBOUND: SyncStatusView = {
+  binding: 'unbound',
+  libraryId: null,
+  epoch: null,
+  cursorLibrarySeq: 0,
+  runtime: null,
+  pendingCount: 0,
+  quarantinedCount: 0,
+  openConflictCount: 0,
+  maintenance: { active: false, reason: null },
+  readOnly: false,
+  canSync: false,
+  failure: null,
+};
+
+const BOUND: SyncStatusView = {
+  ...UNBOUND,
+  binding: 'bound',
+  libraryId: 'lib-1',
+  epoch: 1,
+  cursorLibrarySeq: 4,
+  runtime: {
+    state: 'idle',
+    reasonCode: null,
+    attemptCount: 0,
+    retryAfterAt: null,
+    lastSuccessAt: '2026-05-01T00:00:00.000Z',
+    lastErrorCode: null,
+  },
+  canSync: true,
+};
+
+const CLOUD_FEATURES: AppFeature[] = [
+  'accounts',
+  'collaboration',
+  'publicShare',
+  'platformAdmin',
+  'platformAi',
+  'mcp',
+  'sync',
+  'externalAi',
+  'maps',
+];
+
+const MANIFEST: ServerCapabilityManifest = {
+  features: CLOUD_FEATURES,
+  account: {
+    id: 'u1',
+    email: 'lin@example.com',
+    display_name: '小林',
+    platform_role: 'user',
+  },
+  plan_capabilities: [],
+};
+
+const SERVER_USER: OnlineUser = {
+  id: 'u1',
+  email: 'lin@example.com',
+  display_name: '小林',
+  platform_role: 'user',
+  status: 'active',
+  created_at: '2026-01-01T00:00:00.000Z',
+};
+
+function harness(initial?: {
+  connection?: SyncConnectionView;
+  status?: SyncStatusView;
+  savedUrl?: string;
+}) {
+  let connection = initial?.connection ?? DISCONNECTED;
+  let status = initial?.status ?? UNBOUND;
+  const listeners = new Set<(event: SyncChangeEvent) => void>();
+  const metaValues = new Map<string, string>();
+  if (initial?.savedUrl) metaValues.set(MOBILE_SERVER_URL_META_KEY, initial.savedUrl);
+
+  const sync = {
+    readConnection: vi.fn(async () => connection),
+    readStatus: vi.fn(async () => status),
+    subscribe: vi.fn((listener: (event: SyncChangeEvent) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    }),
+    connect: vi.fn(async (url: string) => {
+      connection = { ...SIGNED_IN, serverUrl: url };
+      status = BOUND;
+      return connection;
+    }),
+    signIn: vi.fn(async () => {
+      connection = SIGNED_IN;
+      status = BOUND;
+      return connection;
+    }),
+    signOut: vi.fn(async () => {
+      connection = { ...DISCONNECTED, serverUrl: connection.serverUrl };
+      status = UNBOUND;
+      return connection;
+    }),
+  } as unknown as SyncPort;
+
+  let baseUrl = '';
+  const send = vi.fn(async (request: SyncTransportRequest): Promise<SyncTransportResponse> => {
+    if (request.path === '/api/capabilities') return { status: 200, json: MANIFEST };
+    if (request.path === '/api/auth/device-session') {
+      return { status: 200, json: { token: 'session-1', user: SERVER_USER } };
+    }
+    throw new Error(`unexpected request ${request.path}`);
+  });
+  const transport: MobileOnlineRuntimeDeps['transport'] = {
+    get baseUrl() {
+      return baseUrl;
+    },
+    setBaseUrl: vi.fn((url: string) => {
+      baseUrl = url;
+    }),
+    send,
+    download: vi.fn(async () => {
+      throw new Error('not used');
+    }),
+  };
+
+  const meta = {
+    get: vi.fn(async (key: string) => metaValues.get(key) ?? null),
+    set: vi.fn(async (key: string, value: string) => {
+      metaValues.set(key, value);
+    }),
+  };
+
+  const runtime = createMobileOnlineRuntime({
+    sync,
+    transport,
+    baseCapabilities: BASE,
+    meta,
+    log: vi.fn(),
+  });
+
+  function setState(nextConnection: SyncConnectionView, nextStatus: SyncStatusView): void {
+    connection = nextConnection;
+    status = nextStatus;
+  }
+
+  function emit(event: SyncChangeEvent): void {
+    for (const listener of listeners) listener(event);
+  }
+
+  return { runtime, sync, transport, send, meta, metaValues, setState, emit };
+}
+
+describe('移动在线能力运行时', () => {
+  it('未绑定时保持本地静态能力档案与本地所有者会话', async () => {
+    const { runtime, transport } = harness();
+    try {
+      await runtime.refresh();
+      const snapshot = runtime.getSnapshot();
+      expect(snapshot.bound).toBe(false);
+      expect(snapshot.remoteActive).toBe(false);
+      expect(snapshot.error).toBeNull();
+      expect(capabilityProfileKey(snapshot.capabilities)).toBe(capabilityProfileKey(BASE));
+      expect(hasFeature(snapshot.capabilities, 'accounts')).toBe(false);
+      expect(snapshot.session.user).toBe(LOCAL_OWNER_USER);
+      expect(snapshot.session.token).toBe('local');
+      expect(transport.send).not.toHaveBeenCalled();
+      expect(await runtime.auth.restoreSession()).toBe(snapshot.session);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it('已绑定且已登录时拉取服务端清单、兑换账号会话并合并能力', async () => {
+    const { runtime, transport, send, metaValues } = harness({
+      connection: SIGNED_IN,
+      status: BOUND,
+    });
+    try {
+      await runtime.refresh();
+      const snapshot = runtime.getSnapshot();
+      expect(snapshot.bound).toBe(true);
+      expect(snapshot.remoteActive).toBe(true);
+      expect(snapshot.error).toBeNull();
+      expect(snapshot.manifest).toEqual(MANIFEST);
+      expect(snapshot.session.token).toBe('session-1');
+      expect(snapshot.session.user.id).toBe('u1');
+      expect(hasFeature(snapshot.capabilities, 'accounts')).toBe(true);
+      expect(hasFeature(snapshot.capabilities, 'collaboration')).toBe(true);
+      expect(hasFeature(snapshot.capabilities, 'localExport')).toBe(true);
+      expect(transport.setBaseUrl).toHaveBeenCalledWith(SERVER_URL);
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'GET', path: '/api/capabilities', auth: 'device' }),
+      );
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'POST', path: '/api/auth/device-session', auth: 'device' }),
+      );
+      expect(await runtime.auth.restoreSession()).toBe(snapshot.session);
+      await vi.waitFor(() => expect(metaValues.get(MOBILE_SERVER_URL_META_KEY)).toBe(SERVER_URL));
+
+      await runtime.refresh();
+      expect(send.mock.calls.filter(([request]) => request.path === '/api/auth/device-session')).toHaveLength(1);
+      expect(send.mock.calls.filter(([request]) => request.path === '/api/capabilities')).toHaveLength(2);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it('清单拉取失败时回退本地档案并保留错误', async () => {
+    const { runtime, send } = harness({ connection: SIGNED_IN, status: BOUND });
+    send.mockResolvedValueOnce({
+      status: 503,
+      json: { error: { code: 'SERVICE_UNAVAILABLE', message: '服务暂不可用' } },
+    });
+    try {
+      await runtime.refresh();
+      const snapshot = runtime.getSnapshot();
+      expect(snapshot.bound).toBe(true);
+      expect(snapshot.remoteActive).toBe(false);
+      expect(snapshot.manifest).toBeNull();
+      expect(snapshot.session.user).toBe(LOCAL_OWNER_USER);
+      expect(capabilityProfileKey(snapshot.capabilities)).toBe(capabilityProfileKey(BASE));
+      expect(snapshot.error).toContain('服务暂不可用');
+      expect(snapshot.error).toContain('503');
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it('解绑事件额外触发刷新并回退本地档案，signOut 后恢复本地会话', async () => {
+    const h = harness({ connection: SIGNED_IN, status: BOUND });
+    try {
+      await h.runtime.refresh();
+      expect(h.runtime.getSnapshot().remoteActive).toBe(true);
+
+      h.setState({ ...DISCONNECTED, serverUrl: SERVER_URL }, UNBOUND);
+      h.emit({ type: 'binding', state: 'unbound', libraryId: null });
+      await vi.waitFor(() => expect(h.runtime.getSnapshot().remoteActive).toBe(false));
+      expect(h.runtime.getSnapshot().session.user).toBe(LOCAL_OWNER_USER);
+      expect(hasFeature(h.runtime.getSnapshot().capabilities, 'accounts')).toBe(false);
+
+      h.setState(SIGNED_IN, BOUND);
+      await h.runtime.refresh();
+      expect(h.runtime.getSnapshot().remoteActive).toBe(true);
+      await h.runtime.auth.signOut();
+      expect(h.sync.signOut).toHaveBeenCalledTimes(1);
+      expect(h.runtime.getSnapshot().remoteActive).toBe(false);
+      expect(h.runtime.getSnapshot().session.user).toBe(LOCAL_OWNER_USER);
+    } finally {
+      h.runtime.dispose();
+    }
+  });
+
+  it('启动时恢复保存的服务端地址并应用在线清单', async () => {
+    const h = harness({ savedUrl: SERVER_URL });
+    try {
+      await h.runtime.start();
+      expect(h.sync.connect).toHaveBeenCalledWith(SERVER_URL);
+      expect(h.runtime.getSnapshot().remoteActive).toBe(true);
+    } finally {
+      h.runtime.dispose();
+    }
+
+    const alreadyConnected = harness({
+      connection: SIGNED_IN,
+      status: BOUND,
+      savedUrl: SERVER_URL,
+    });
+    try {
+      await alreadyConnected.runtime.start();
+      expect(alreadyConnected.sync.connect).not.toHaveBeenCalled();
+      expect(alreadyConnected.runtime.getSnapshot().remoteActive).toBe(true);
+    } finally {
+      alreadyConnected.runtime.dispose();
+    }
+  });
+
+  it('能力切换时规范账号/设置路由并生成稳定能力键', () => {
+    const local = createCapabilityProfile('local');
+    const cloud = createCapabilityProfile('cloud');
+    expect(normalizeCapabilityHash('#/account', local)).toBe('#/settings');
+    expect(normalizeCapabilityHash('#/plans', local)).toBeNull();
+    expect(normalizeCapabilityHash('#/settings?from=bind', cloud)).toBe('#/plans');
+    expect(normalizeCapabilityHash('#/account', cloud)).toBeNull();
+    expect(capabilityProfileKey(cloud)).toBe([...cloud.features].sort().join('|'));
+    const a = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });
+    const b = createCapabilityProfile('local', { ownPlanSync: true, remoteConnection: true });
+    expect(capabilityProfileKey(a)).toBe(capabilityProfileKey(b));
+    expect(capabilityProfileKey(a)).toContain('remoteConnection');
+    expect(capabilityProfileKey(a)).toContain('ownPlanSync');
+  });
+});

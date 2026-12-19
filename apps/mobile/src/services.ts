@@ -46,6 +46,10 @@ import {
   createNativeSyncTransport,
   withDevFetchFallback,
 } from './adapters/syncTransport.js';
+import {
+  createMobileOnlineRuntime,
+  type MobileOnlineRuntime,
+} from './onlineRuntime.js';
 
 /** 客户端同步协议版本线（服务端最低客户端版本为 0.2.0）。 */
 const MOBILE_SYNC_CLIENT_VERSION = '0.2.0';
@@ -133,10 +137,11 @@ async function openProbeDeps(log: (line: string) => void): Promise<ProbeStore> {
   return store;
 }
 
-/** 移动端启动组合根输出：本地能力集合 + 共享 UI 服务适配器。 */
+/** 移动端启动组合根输出：本地能力集合 + 共享 UI 服务适配器 + 动态在线能力运行时。 */
 export interface MobileServices {
   services: AppServices;
   ui: OnlineServices;
+  runtime: MobileOnlineRuntime;
 }
 
 export async function createMobileServices(log: (line: string) => void): Promise<MobileServices> {
@@ -326,9 +331,20 @@ export async function createMobileServices(log: (line: string) => void): Promise
   };
 
   const ui = createLocalUiServices({ app, store: workspaceStore, sync });
+  const baseCapabilities = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });
+  const runtime = createMobileOnlineRuntime({
+    sync,
+    transport: syncTransport,
+    baseCapabilities,
+    meta: {
+      get: (key) => workspaceStore.meta.get(key),
+      set: (key, value) => workspaceStore.meta.set(key, value),
+    },
+    log,
+  });
   return {
     services: {
-      capabilities: createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true }),
+      capabilities: baseCapabilities,
       probe,
       diagnostics,
       app,
@@ -336,5 +352,6 @@ export async function createMobileServices(log: (line: string) => void): Promise
       sync,
     },
     ui,
+    runtime,
   };
 }

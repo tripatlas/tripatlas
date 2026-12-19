@@ -1,5 +1,5 @@
 import { App as CapacitorApp } from '@capacitor/app';
-import { StrictMode } from 'react';
+import { StrictMode, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import {
@@ -7,10 +7,44 @@ import {
   TOKENS_CSS,
   createOnlineRouter,
   setHostPort,
+  type OnlineServices,
 } from '@tripatlas/ui/online';
 
+import {
+  capabilityProfileKey,
+  normalizeCapabilityHash,
+  type MobileOnlineRuntime,
+} from './onlineRuntime.js';
 import { createMobileServices } from './services.js';
 import { installSyncTriggers } from './syncTriggers.js';
+
+/** 共享 UI 根：能力档案或账号身份变化时重建路由器，并保留各自可用的入口。 */
+function MobileOnlineRoot({
+  runtime,
+  services,
+}: {
+  runtime: MobileOnlineRuntime;
+  services: OnlineServices;
+}): ReactElement {
+  const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
+  const profileKey = capabilityProfileKey(snapshot.capabilities);
+  const sessionKey = `${snapshot.session.user.id}:${snapshot.session.user.platform_role}`;
+  const router = useMemo(() => {
+    const current = runtime.getSnapshot();
+    const target = normalizeCapabilityHash(window.location.hash, current.capabilities);
+    if (target) window.location.hash = target;
+    return createOnlineRouter({ capabilities: current.capabilities, history: 'hash' });
+  }, [profileKey, runtime]);
+  return (
+    <OnlineApp
+      key={`${profileKey}:${sessionKey}`}
+      auth={runtime.auth}
+      services={services}
+      capabilities={snapshot.capabilities}
+      router={router}
+    />
+  );
+}
 
 const bootMark = performance.now();
 const log = (line: string) => {
@@ -29,7 +63,7 @@ function injectTokens(): void {
 async function boot(): Promise<void> {
   const container = document.getElementById('root');
   if (!container) throw new Error('缺少 #root 挂载点');
-  const { services, ui } = await createMobileServices(log);
+  const { services, ui, runtime } = await createMobileServices(log);
   if (services.sync && services.platform) {
     installSyncTriggers({ sync: services.sync, platform: services.platform });
   }
@@ -92,9 +126,6 @@ async function boot(): Promise<void> {
 
   injectTokens();
 
-  const capabilities = services.capabilities;
-  const router = createOnlineRouter({ capabilities, history: 'hash' });
-
   // Android 返回键：优先回退共享路由历史，已到根路由时退出应用。
   void CapacitorApp.addListener('backButton', () => {
     const state = window.history.state as { idx?: number } | null;
@@ -108,9 +139,10 @@ async function boot(): Promise<void> {
 
   createRoot(container).render(
     <StrictMode>
-      <OnlineApp services={ui} capabilities={capabilities} router={router} />
+      <MobileOnlineRoot runtime={runtime} services={ui} />
     </StrictMode>,
   );
+  void runtime.start();
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       log(`boot.toDoubleRafMs=${Math.round(performance.now() - bootMark)}`);

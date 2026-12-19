@@ -16,6 +16,7 @@ import Paper from '@mui/material/Paper';
 import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
 import { McpAccessCard } from '../components/McpAccessCard.js';
+import { SyncPanel } from './SyncPanel.js';
 import { useSession } from '../session.js';
 import { useOnlineServices } from '../services.js';
 import type { AiConnectionTestView, UserAiConfigView } from '../types/ai.js';
@@ -301,6 +302,12 @@ export function AccountPage(): JSX.Element {
       </Paper>
 
       <McpAccessCard />
+
+      {services.sync ? (
+        <div style={{ marginTop: 16 }} data-testid="account-sync-section">
+          <SyncPanel sync={services.sync} />
+        </div>
+      ) : null}
 
       <Dialog open={confirmRemove} onClose={() => setConfirmRemove(false)}>
         <DialogTitle>清除个人 AI 配置？</DialogTitle>

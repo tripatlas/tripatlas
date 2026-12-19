@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { SyncConnectionView, SyncPort, SyncStatusView } from '@tripatlas/core';
 import {
   AccountPage,
   OnlineAuthProvider,
@@ -108,5 +109,53 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
     expect((await screen.findByTestId('my-ai-load-error')).textContent).toContain('网络异常');
     fireEvent.click(screen.getByTestId('my-ai-reload'));
     await waitFor(() => expect(screen.getByTestId('my-ai-status').textContent).toContain('model-a'));
+  });
+
+  it('绑定账号空间时在个人管理页保留同步管理入口', async () => {
+    const connection: SyncConnectionView = {
+      phase: 'connected_signed_in',
+      serverUrl: 'https://sync.example.test',
+      instanceId: 'inst-1',
+      protocolVersion: 1,
+      mergeRulesVersion: 1,
+      minClientVersion: '0.1.0',
+      clientCompatible: true,
+      account: { accountId: 'u1', displayName: '小林', email: 'lin@example.com' },
+      deviceCredential: {
+        deviceId: 'dev-1',
+        label: '我的手机',
+        issuedAt: '2026-01-01T00:00:00.000Z',
+        state: 'active',
+      },
+      requiresRelogin: false,
+      failure: null,
+    };
+    const status: SyncStatusView = {
+      binding: 'bound',
+      libraryId: 'lib-1',
+      epoch: 1,
+      cursorLibrarySeq: 1,
+      runtime: null,
+      pendingCount: 0,
+      quarantinedCount: 0,
+      openConflictCount: 0,
+      maintenance: { active: false, reason: null },
+      readOnly: false,
+      canSync: true,
+      failure: null,
+    };
+    const sync = {
+      readConnection: vi.fn(async () => connection),
+      readStatus: vi.fn(async () => status),
+      listConflicts: vi.fn(async () => []),
+      listDevices: vi.fn(async () => []),
+      subscribe: vi.fn(() => () => undefined),
+    } as unknown as SyncPort;
+    const services: OnlineServices = { ...makeServices(), sync };
+    renderAccount(services);
+    expect(await screen.findByTestId('account-sync-section')).toBeTruthy();
+    expect(await screen.findByTestId('sync-panel')).toBeTruthy();
+    expect(await screen.findByTestId('sync-connection-summary')).toBeTruthy();
+    expect(screen.getByTestId('sync-now')).toBeTruthy();
   });
 });
