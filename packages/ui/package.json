@@ -5,10 +5,6 @@
   "type": "module",
   "description": "共享 React UI：页面与组件只依赖注入的应用服务，不直接访问网络、存储或平台 API",
   "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
-    },
     "./online": {
       "types": "./src/online/index.ts",
       "default": "./src/online/index.ts"
