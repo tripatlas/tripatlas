@@ -46,6 +46,47 @@ export const CAPABILITY_LABELS: Readonly<Record<Capability, string>> = {
   'plan:transfer': '转移所有权',
 };
 
+/** 能力作用域：`plan` 表示作用于整份计划，`self` 表示规则存在但只覆盖自己的记录（由业务层校验）。 */
+export type CapabilityScope = 'plan' | 'self';
+
+/** 能力的作用域说明（供界面与文档共用；实际权限仍由业务层校验）。 */
+export const CAPABILITY_SCOPES: Readonly<Record<Capability, CapabilityScope>> = {
+  'itinerary:read': 'plan',
+  'overview:read': 'plan',
+  'itinerary:write': 'plan',
+  'itinerary:export': 'plan',
+  'expense:create': 'plan',
+  'expense:update': 'self',
+  'expense:delete': 'self',
+  'expense:team_summary': 'plan',
+  'expense:others_detail': 'plan',
+  'settlement:view': 'plan',
+  'settlement:self': 'plan',
+  'member:manage': 'plan',
+  'share:manage': 'plan',
+  'plan:delete': 'plan',
+  'plan:transfer': 'plan',
+};
+
+/** 能力的展示备注（界面说明用，与权限判定无关）。 */
+export const CAPABILITY_NOTES: Readonly<Record<Capability, string>> = {
+  'itinerary:read': '含预算估算',
+  'overview:read': '',
+  'itinerary:write': '',
+  'itinerary:export': '分享访客不可导出',
+  'expense:create': '',
+  'expense:update': '参与角色仅限自己付款的账单',
+  'expense:delete': '参与角色仅限自己付款的账单',
+  'expense:team_summary': '服务端裁剪字段',
+  'expense:others_detail': '',
+  'settlement:view': '',
+  'settlement:self': '',
+  'member:manage': '管理角色不含转移所有权',
+  'share:manage': '',
+  'plan:delete': '仅拥有者',
+  'plan:transfer': '仅拥有者',
+};
+
 /** 全部能力的稳定顺序。 */
 export const ALL_CAPABILITIES: readonly Capability[] = [
   'itinerary:read',
