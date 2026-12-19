@@ -158,3 +158,26 @@ input[type='checkbox'], input[type='radio'] { width: auto; min-height: 0; }
   .ta-grid-2 { grid-template-columns: 1fr; }
   .ta-app { padding: 8px 10px 32px; }
 }
+
+.ta-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--ta-ink) 45%, transparent);
+}
+.ta-modal {
+  width: min(420px, 100%);
+  padding: 18px;
+  background: var(--ta-surface);
+  border: 1px solid var(--ta-border);
+  border-radius: var(--ta-radius-lg);
+  box-shadow: var(--ta-shadow-card);
+}
+.ta-modal-title { margin: 0 0 8px; font-size: 17px; color: var(--ta-ink); }
+.ta-modal-message { margin: 0 0 16px; color: var(--ta-ink-soft); line-height: 1.55; overflow-wrap: anywhere; }
+.ta-modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.ta-modal-actions button { min-height: 44px; }

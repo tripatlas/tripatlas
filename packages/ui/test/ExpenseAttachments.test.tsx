@@ -68,8 +68,10 @@ describe('ExpenseAttachments', () => {
     expect(screen.getAllByText(/receipt\.png/).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/13 B/)).toBeTruthy();
 
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('receipt.png');
+    fireEvent.click(screen.getByTestId('local-confirm-accept'));
     await waitFor(() => expect(screen.getByText('暂无附件')).toBeTruthy());
     expect(added).toHaveLength(1);
   });

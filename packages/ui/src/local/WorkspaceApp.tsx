@@ -11,6 +11,7 @@ import {
 
 import { shellTokensCss, tokensToCss } from '@tripatlas/core/styles';
 
+import { useConfirm } from './ConfirmDialog.js';
 import { PlanDetail } from './PlanDetail.js';
 import { PlanFormFields } from './PlanForm.js';
 import { PlanSyncStatusBar } from './PlanSyncStatusBar.js';
@@ -64,6 +65,7 @@ function WorkspaceShell({
   const [online, setOnline] = useState(true);
   const [syncOverlay, setSyncOverlay] = useState<SyncOverlay | null>(null);
   const [planRefreshKey, setPlanRefreshKey] = useState(0);
+  const { confirm, dialog } = useConfirm();
   const sync = hasFeature(services.capabilities, 'ownPlanSync') ? services.sync : undefined;
 
   // 网络状态由平台适配器提供（浏览器 navigator 事件 / Android 原生 Network 插件），UI 不直接访问平台 API。
@@ -173,7 +175,12 @@ function WorkspaceShell({
   }
 
   async function deletePlan(plan: PlanSummary) {
-    if (!window.confirm(`确定把「${plan.title}」移到回收站？之后可以恢复。`)) return;
+    const ok = await confirm({
+      message: `确定把「${plan.title}」移到回收站？之后可以恢复。`,
+      confirmLabel: '移到回收站',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     try {
@@ -219,7 +226,12 @@ function WorkspaceShell({
   }
 
   async function deleteTemplate(template: TemplateRecord) {
-    if (!window.confirm(`确定删除模板「${template.name}」？`)) return;
+    const ok = await confirm({
+      message: `确定删除模板「${template.name}」？`,
+      confirmLabel: '删除模板',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     try {
@@ -444,6 +456,7 @@ function WorkspaceShell({
         <span>本地优先 · 断网可用计划 / 行程 / 账单 / 结算 / 导入导出</span>
         {services.capabilities.mode === 'local' && <span> · 邀请、多人协作、公开分享链接与平台管理在本地模式不提供</span>}
       </footer>
+      {dialog}
     </div>
   );
 }

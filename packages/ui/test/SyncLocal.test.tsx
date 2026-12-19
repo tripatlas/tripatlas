@@ -433,10 +433,12 @@ describe('本地同步中心（SyncCenterView）', () => {
 
   it('已绑定设备撤销当前设备后提示同账号重登恢复，不自动清本机', async () => {
     const { sync } = createFakeSync({ connection: SIGNED_IN, status: BOUND_STATUS });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<SyncCenterView sync={sync} onBack={() => {}} onOpenConflicts={() => {}} onDataChanged={() => {}} />);
     await waitFor(() => expect(screen.getByTestId('sync-devices-card').textContent).toContain('当前设备'));
     fireEvent.click(screen.getByRole('button', { name: '撤销设备' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('确定撤销当前设备凭证');
+    fireEvent.click(screen.getByTestId('local-confirm-accept'));
     await waitFor(() => expect(sync.revokeDevice).toHaveBeenCalledWith({ credentialId: 'dev-1' }));
     await waitFor(() => expect(screen.getByTestId('sync-notice').textContent).toContain('同账号重新登录后可恢复同步'));
   });

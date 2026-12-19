@@ -22,6 +22,7 @@ import type {
 import { EXPENSE_CATEGORIES, PAYMENT_METHODS } from '@tripatlas/core/constants';
 import { parseYuanToCents, todayIso } from '@tripatlas/core/format';
 
+import { useConfirm } from './ConfirmDialog.js';
 import { ExpenseAttachments } from './ExpenseAttachments.js';
 import { PlanFormFields } from './PlanForm.js';
 import { TripMap } from './TripMap.js';
@@ -65,6 +66,7 @@ function ItineraryTab({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [templateName, setTemplateName] = useState('');
+  const { confirm, dialog } = useConfirm();
 
   useEffect(() => {
     let cancelled = false;
@@ -115,7 +117,12 @@ function ItineraryTab({
   }
 
   async function deleteVersion(versionId: string) {
-    if (!window.confirm('确定删除这个非生效版本？删除后不可恢复。')) return;
+    const ok = await confirm({
+      message: '确定删除这个非生效版本？删除后不可恢复。',
+      confirmLabel: '删除版本',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -228,6 +235,7 @@ function ItineraryTab({
           </div>
         </>
       )}
+      {dialog}
     </div>
   );
 }
@@ -262,6 +270,7 @@ function ExpensesTab({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
   const [form, setForm] = useState<ExpenseFormState>({
     occurred_on: todayIso(),
     category: '餐饮',
@@ -395,7 +404,12 @@ function ExpensesTab({
   }
 
   async function removeExpense(expense: ExpenseRecord) {
-    if (!window.confirm('确定删除这笔账单？删除后可在“显示已删除”中恢复。')) return;
+    const ok = await confirm({
+      message: '确定删除这笔账单？删除后可在“显示已删除”中恢复。',
+      confirmLabel: '删除账单',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -613,6 +627,7 @@ function ExpensesTab({
           </ul>
         )}
       </div>
+      {dialog}
     </div>
   );
 }
@@ -632,6 +647,7 @@ function MembersTab({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
   const reload = useCallback(async () => {
     setError(null);
@@ -665,7 +681,12 @@ function MembersTab({
   }
 
   async function removeMember(member: MemberView) {
-    if (!window.confirm(`确定将「${member.displayName}」移出计划？其历史账单仍会保留。`)) return;
+    const ok = await confirm({
+      message: `确定将「${member.displayName}」移出计划？其历史账单仍会保留。`,
+      confirmLabel: '移出成员',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     try {
@@ -693,7 +714,12 @@ function MembersTab({
   }
 
   async function transfer(member: MemberView) {
-    if (!window.confirm(`确定把所有权转让给「${member.displayName}」？转让后你将成为管理员。`)) return;
+    const ok = await confirm({
+      message: `确定把所有权转让给「${member.displayName}」？转让后你将成为管理员。`,
+      confirmLabel: '转让所有权',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     try {
@@ -759,6 +785,7 @@ function MembersTab({
           ))}
         </ul>
       </div>
+      {dialog}
     </div>
   );
 }

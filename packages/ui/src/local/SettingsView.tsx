@@ -9,6 +9,7 @@ import type {
   WorkspaceInfo,
 } from '@tripatlas/core';
 
+import { useConfirm } from './ConfirmDialog.js';
 import { copyText, errorMessage, formatShortTime, saveTextFile, shareText } from './uiHelpers.js';
 
 const PROTOCOLS: Array<{ value: AiProtocol; label: string }> = [
@@ -49,6 +50,7 @@ export function SettingsView({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
   const reloadConfig = useCallback(async () => {
     try {
@@ -111,7 +113,12 @@ export function SettingsView({
   }
 
   async function removeAi() {
-    if (!window.confirm('确定删除 AI 配置及已保存的密钥？')) return;
+    const ok = await confirm({
+      message: '确定删除 AI 配置及已保存的密钥？',
+      confirmLabel: '删除配置',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -377,6 +384,7 @@ export function SettingsView({
           </div>
         )}
       </div>
+      {dialog}
     </div>
   );
 }

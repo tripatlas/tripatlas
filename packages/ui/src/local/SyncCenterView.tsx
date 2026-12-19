@@ -28,6 +28,7 @@ import {
   localSyncRebindOtherAccountWarning,
 } from '@tripatlas/core/sync';
 
+import { useConfirm } from './ConfirmDialog.js';
 import { formatShortTime } from './uiHelpers.js';
 
 function errorCodeOf(error: unknown): string | null {
@@ -64,6 +65,7 @@ export function SyncCenterView({
   const [dataNotice, setDataNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [online, setOnline] = useState(true);
+  const { confirm, dialog } = useConfirm();
 
   const [showConnectForm, setShowConnectForm] = useState(false);
   const [serverUrl, setServerUrl] = useState('');
@@ -335,15 +337,14 @@ export function SyncCenterView({
   }
 
   async function revokeDevice(device: SyncDeviceView): Promise<void> {
-    if (
-      !window.confirm(
-        device.isThisDevice
-          ? '确定撤销当前设备凭证？撤销后本机同步停止，本地数据与未发送修改不会被自动删除，需要同账号重新登录恢复。'
-          : `确定撤销设备「${device.label}」？该设备将停止同步，但不会自动删除其本地数据。`,
-      )
-    ) {
-      return;
-    }
+    const ok = await confirm({
+      message: device.isThisDevice
+        ? '确定撤销当前设备凭证？撤销后本机同步停止，本地数据与未发送修改不会被自动删除，需要同账号重新登录恢复。'
+        : `确定撤销设备「${device.label}」？该设备将停止同步，但不会自动删除其本地数据。`,
+      confirmLabel: '撤销设备',
+      danger: true,
+    });
+    if (!ok) return;
     await runAction(async () => {
       setNotice(null);
       await sync.revokeDevice({ credentialId: device.credentialId });
@@ -755,6 +756,7 @@ export function SyncCenterView({
       )}
 
       {removeResult && <p role="status" className="ta-notice" data-testid="sync-remove-result">{removeResult}</p>}
+      {dialog}
     </div>
   );
 }

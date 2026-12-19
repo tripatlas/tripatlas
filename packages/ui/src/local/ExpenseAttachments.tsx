@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { MAX_ATTACHMENT_BYTES, type AttachmentMeta, type PlatformAdapter, type WorkspaceApp } from '@tripatlas/core';
 
+import { useConfirm } from './ConfirmDialog.js';
 import { errorMessage } from './uiHelpers.js';
 
 function formatBytes(size: number): string {
@@ -29,6 +30,7 @@ export function ExpenseAttachments({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async () => {
     try {
@@ -68,7 +70,12 @@ export function ExpenseAttachments({
   }
 
   async function removeAttachment(meta: AttachmentMeta) {
-    if (!window.confirm(`确定删除附件「${meta.fileName}」？删除后不可恢复。`)) return;
+    const ok = await confirm({
+      message: `确定删除附件「${meta.fileName}」？删除后不可恢复。`,
+      confirmLabel: '删除附件',
+      danger: true,
+    });
+    if (!ok) return;
     setError(null);
     setNotice(null);
     setBusy(true);
@@ -128,6 +135,7 @@ export function ExpenseAttachments({
           )}
         </div>
       )}
+      {dialog}
     </div>
   );
 }
