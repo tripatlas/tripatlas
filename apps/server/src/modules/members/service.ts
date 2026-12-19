@@ -601,6 +601,7 @@ export async function removeMember(
           result: { member_id: memberId },
           auditBefore: beforeSnapshot,
           auditAfter: { status: 'left', ...(unsettled ? { unsettled_balance_confirmed: true } : {}) },
+          accountLinks: { [memberId]: null },
         };
       },
     );
@@ -610,6 +611,7 @@ export async function removeMember(
 
   await deps.db.transaction(async (tx) => {
     await deps.members.markLeft(planId, memberId);
+    await deps.members.unlinkAccount(planId, memberId);
     await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [nowIso(), planId]);
     await writeAudit(tx, {
       actorUserId: actor.userId,
@@ -628,4 +630,247 @@ export async function removeMember(
   });
 
   await refreshPublicRoster(deps, planId);
+}
+
+/**
+ * 账号成员主动退出计划。
+ *
+ * - owner 需先转移所有权，不能直接退出；
+ * - 有未结清余额时必须带 `confirm`（否则 409 `MEMBER_UNSETTLED_BALANCE`）；
+ * - 退出后成员状态置为 left 并解除账号链接，已绑定计划经 `member.leave` 命令物化。
+ */
+export async function leavePlan(
+  deps: MemberServiceDeps,
+  planId: string,
+  actor: MemberActor,
+  confirm = false,
+): Promise<void> {
+  const target = await deps.members.findByPlanAndUser(planId, actor.userId);
+  if (!target) {
+    throw AppError.forbidden({ reason: 'not_a_member', plan_id: planId }, '你不是该计划的有效成员');
+  }
+  if (target.role === 'owner') {
+    throw AppError.conflict(
+      { reason: 'owner_must_transfer', plan_id: planId },
+      '所有者不能直接退出计划，请先转移所有权',
+    );
+  }
+
+  const balance = await getMemberBalance(deps, planId, target.member_id);
+  const unsettled = balance.net !== 0;
+  if (unsettled && !confirm) {
+    const amountText = balance.to_pay > 0 ? `应付 ${formatCents(balance.to_pay)}` : `应收 ${formatCents(balance.to_receive)}`;
+    throw new AppError(
+      409,
+      'MEMBER_UNSETTLED_BALANCE',
+      {
+        member_id: target.member_id,
+        display_name: target.display_name,
+        net: balance.net,
+        to_pay: balance.to_pay,
+        to_receive: balance.to_receive,
+      },
+      `你尚有未结清余额（${amountText}），退出后账目仍保留，请二次确认`,
+    );
+  }
+
+  const beforeSnapshot = unsettled
+    ? {
+        role: target.role,
+        display_name: target.display_name,
+        balance: { net: balance.net, to_pay: balance.to_pay, to_receive: balance.to_receive },
+      }
+    : { role: target.role, display_name: target.display_name };
+  const reason = unsettled ? '成员尚有未结清余额，已二次确认退出' : null;
+
+  if (await isBoundPlan(deps, planId)) {
+    await executeBoundCommand(
+      { db: deps.db, logger: deps.logger },
+      {
+        planId,
+        opType: 'member.leave',
+        actor: {
+          userId: actor.userId,
+          actorMemberId: target.member_id,
+          platformRole: actor.platformRole,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+          memberRole: target.role,
+        },
+        baseline: { skip: true },
+      },
+      async (ctx) => {
+        const fresh = await deps.members.findByPlanAndMember(ctx.planId, target.member_id);
+        if (!fresh || fresh.status !== 'active') {
+          return { replay: true, result: { member_id: target.member_id, status: 'left' } };
+        }
+        await writeAudit(ctx.tx, {
+          actorUserId: actor.userId,
+          actorRole: actor.platformRole,
+          action: 'plan.member.leave',
+          targetType: 'member',
+          targetId: target.member_id,
+          result: 'success',
+          beforeSnapshot,
+          afterSnapshot: { status: 'left', account_linked: false },
+          reason,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+        });
+        return {
+          writes: [
+            {
+              register: `member/${escapePathSegment(target.member_id)}/lifecycle`,
+              value: { status: 'left' },
+            },
+          ],
+          result: { member_id: target.member_id, status: 'left' },
+          auditBefore: beforeSnapshot,
+          auditAfter: { status: 'left', ...(unsettled ? { unsettled_balance_confirmed: true } : {}) },
+          accountLinks: { [target.member_id]: null },
+        };
+      },
+    );
+    await refreshPublicRoster(deps, planId);
+    return;
+  }
+
+  await deps.db.transaction(async (tx) => {
+    await deps.members.markLeft(planId, target.member_id);
+    await deps.members.unlinkAccount(planId, target.member_id);
+    await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [nowIso(), planId]);
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'plan.member.leave',
+      targetType: 'member',
+      targetId: target.member_id,
+      result: 'success',
+      beforeSnapshot,
+      afterSnapshot: { status: 'left', account_linked: false },
+      reason,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+  });
+
+  await refreshPublicRoster(deps, planId);
+}
+
+/**
+ * 解绑成员的账号链接：保留成员档案、角色与账目引用，转为匿名成员。
+ *
+ * 仅 owner/admin 可操作，owner 成员不可解绑（需先转移所有权）。
+ * 已绑定计划经 `member.unlink` 命令物化并解除 `plan_member_accounts` 链接。
+ */
+export async function unlinkAccountMember(
+  deps: MemberServiceDeps,
+  planId: string,
+  role: PlanRole,
+  memberId: string,
+  actor: MemberActor,
+): Promise<MemberView> {
+  if (!hasCapability(role, 'member:manage')) {
+    throw AppError.forbidden({ capability: 'member:manage', actual_role: role }, '当前角色不可管理成员');
+  }
+  const target = await deps.members.findByPlanAndMember(planId, memberId);
+  if (!target) throw AppError.notFound('成员不存在');
+  if (target.role === 'owner') {
+    throw AppError.forbidden({ reason: 'cannot_unlink_owner' }, '所有者成员不能解绑账号，请先转移所有权');
+  }
+  if (ROLE_RANK[role] <= ROLE_RANK[target.role] && role !== 'owner') {
+    throw AppError.forbidden({ reason: 'role_not_higher' }, '不能解绑角色不低于自己的成员');
+  }
+  if (target.user_id === null) {
+    return toView(target, actor.actorMemberId ?? null, role === 'owner');
+  }
+
+  const beforeSnapshot = { role: target.role, account_linked: true };
+  if (await isBoundPlan(deps, planId)) {
+    await executeBoundCommand(
+      { db: deps.db, logger: deps.logger },
+      {
+        planId,
+        opType: 'member.unlink',
+        actor: {
+          userId: actor.userId,
+          actorMemberId: actor.actorMemberId ?? '',
+          platformRole: actor.platformRole,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+          memberRole: role,
+        },
+        baseline: { skip: true },
+      },
+      async (ctx) => {
+        const fresh = await deps.members.findByPlanAndMember(ctx.planId, memberId);
+        if (!fresh) throw AppError.notFound('成员不存在');
+        if (fresh.role === 'owner') {
+          throw AppError.forbidden({ reason: 'cannot_unlink_owner' }, '所有者成员不能解绑账号，请先转移所有权');
+        }
+        if (fresh.user_id === null) {
+          return { replay: true, result: { member_id: memberId, linked: false } };
+        }
+        await writeAudit(ctx.tx, {
+          actorUserId: actor.userId,
+          actorRole: actor.platformRole,
+          action: 'plan.member.unlink',
+          targetType: 'member',
+          targetId: memberId,
+          result: 'success',
+          beforeSnapshot,
+          afterSnapshot: { member_id: memberId, account_linked: false },
+          reason: null,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+        });
+        const prefix = `member/${escapePathSegment(memberId)}`;
+        const projectedProfile = ctx.projection.registers[`${prefix}/profile`];
+        const profile =
+          projectedProfile?.status === 'resolved'
+            ? projectedProfile.value
+            : { displayName: fresh.display_name, seq: fresh.seq };
+        return {
+          writes: [{ register: `${prefix}/profile`, value: profile }],
+          result: { member_id: memberId, linked: false },
+          auditBefore: beforeSnapshot,
+          auditAfter: { member_id: memberId, account_linked: false },
+          accountLinks: { [memberId]: null },
+        };
+      },
+    );
+
+    const updated = await deps.members.findByPlanAndMember(planId, memberId);
+    if (!updated) throw AppError.notFound('成员不存在');
+    return toView(updated, actor.actorMemberId ?? null, role === 'owner');
+  }
+
+  await deps.db.transaction(async (tx) => {
+    await deps.members.unlinkAccount(planId, memberId);
+    await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [nowIso(), planId]);
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'plan.member.unlink',
+      targetType: 'member',
+      targetId: memberId,
+      result: 'success',
+      beforeSnapshot,
+      afterSnapshot: { member_id: memberId, account_linked: false },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+  });
+
+  await refreshPublicRoster(deps, planId);
+  const updated = await deps.members.findByPlanAndMember(planId, memberId);
+  if (!updated) throw AppError.notFound('成员不存在');
+  return toView(updated, actor.actorMemberId ?? null, role === 'owner');
 }

@@ -627,6 +627,19 @@ export interface SharedSyncFailure {
   retryAfterAt: string | null;
 }
 
+export type SharedPlanRemovalReason = 'membership_removed' | 'plan_unavailable' | 'account_changed';
+
+export interface SharedPlanRemoval {
+  planId: string;
+  reason: SharedPlanRemovalReason;
+}
+
+export interface SharedRoleChange {
+  planId: string;
+  previousRole: string;
+  role: string;
+}
+
 export interface SharedSyncPassResult {
   outcome: 'idle' | 'pushed' | 'pulled' | 'paused' | 'cancelled' | 'blocked' | 'backoff' | 'needs_relogin' | 'repairing';
   pushedOps: number;
@@ -634,6 +647,10 @@ export interface SharedSyncPassResult {
   pulledOps: number;
   changedPlanIds: string[];
   removedPlanIds: string[];
+  /** 被清理共享副本的原因分类（成员移除/解绑、计划不可用、账号切换）。 */
+  removedPlans: SharedPlanRemoval[];
+  /** 服务端成员角色变化（用于提示与权限刷新）。 */
+  roleChanges: SharedRoleChange[];
   failure: SharedSyncFailure | null;
 }
 
@@ -723,11 +740,33 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
     pulledOps: 0,
     changedPlanIds: [],
     removedPlanIds: [],
+    removedPlans: [],
+    roleChanges: [],
     failure: null,
   });
   const result = empty();
   const changed = new Set<string>();
   const removed = new Set<string>();
+  const removedPlans: SharedPlanRemoval[] = [];
+  const roleChanges: SharedRoleChange[] = [];
+
+  function markRemoved(planId: string, reason: SharedPlanRemovalReason): void {
+    if (removed.has(planId)) return;
+    removed.add(planId);
+    removedPlans.push({ planId, reason });
+  }
+
+  function removalReasonFromResponse(
+    status: number,
+    json: unknown,
+    fallback: SharedPlanRemovalReason = 'membership_removed',
+  ): SharedPlanRemovalReason {
+    const wire = readWireError(json);
+    if (wire.reason === 'shared_plan_not_member') return 'membership_removed';
+    if (status === 404) return 'plan_unavailable';
+    if (wire.reason === 'plan_purged' || wire.reason === 'plan_deleted') return 'plan_unavailable';
+    return fallback;
+  }
 
   const existsCopies = await hasSharedCopies(driver);
   if (await isMaintenanceActive(driver)) {
@@ -754,6 +793,8 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
       outcome: outcomeForFailure(failure),
       changedPlanIds: [...changed].sort(),
       removedPlanIds: [...removed].sort(),
+      removedPlans: [...removedPlans],
+      roleChanges: [...roleChanges],
       failure,
     };
   }
@@ -775,8 +816,12 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
     for (const copy of await listSharedCopies(driver)) {
       const stillVisible = visible.get(copy.plan_id);
       if (stillVisible && (copy.account_id === null || copy.account_id === accountId)) continue;
+      const reason: SharedPlanRemovalReason =
+        copy.account_id !== null && copy.account_id !== accountId
+          ? 'account_changed'
+          : 'membership_removed';
       await purgeSharedCopy(driver, copy.plan_id, now0);
-      removed.add(copy.plan_id);
+      markRemoved(copy.plan_id, reason);
     }
 
     for (const plan of [...discovered].sort((a, b) => a.planId.localeCompare(b.planId))) {
@@ -798,7 +843,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         if (snapshotResp.status === 403 || snapshotResp.status === 404) {
           if (copy) {
             await purgeSharedCopy(driver, plan.planId, now);
-            removed.add(plan.planId);
+            markRemoved(plan.planId, removalReasonFromResponse(snapshotResp.status, snapshotResp.json));
           }
           continue;
         }
@@ -819,6 +864,8 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
             outcome: 'blocked',
             changedPlanIds: [...changed].sort(),
             removedPlanIds: [...removed].sort(),
+            removedPlans: [...removedPlans],
+            roleChanges: [...roleChanges],
             failure: { code: 'SERVER_ERROR', retryAfterAt: null },
           };
         }
@@ -848,6 +895,9 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         copy.role !== plan.role ||
         copy.account_id !== accountId
       ) {
+        if (copy.role !== plan.role) {
+          roleChanges.push({ planId: plan.planId, previousRole: copy.role, role: plan.role });
+        }
         await driver.execute(
           `UPDATE sync_shared_copies SET account_id = ?, member_id = ?, role = ?, updated_at = ? WHERE plan_id = ?`,
           [accountId, plan.memberId, plan.role, now, plan.planId],
@@ -881,7 +931,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         });
         if (pushResp.status === 403 || pushResp.status === 404) {
           await purgeSharedCopy(driver, plan.planId, clock.nowIso());
-          removed.add(plan.planId);
+          markRemoved(plan.planId, removalReasonFromResponse(pushResp.status, pushResp.json));
           copy = undefined;
           break;
         }
@@ -900,7 +950,14 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
 
         const pushJson = pushResp.json as Row | undefined;
         if (!pushJson || !Array.isArray(pushJson['results'])) {
-          return { ...result, outcome: 'blocked', failure: { code: 'SERVER_ERROR', retryAfterAt: null } };
+          return {
+            ...result,
+            outcome: 'blocked',
+            removedPlanIds: [...removed].sort(),
+            removedPlans: [...removedPlans],
+            roleChanges: [...roleChanges],
+            failure: { code: 'SERVER_ERROR', retryAfterAt: null },
+          };
         }
         const bodyEpoch = typeof pushJson['epoch'] === 'number' ? pushJson['epoch'] : activeCopy.epoch;
         if (bodyEpoch !== activeCopy.epoch) {
@@ -937,7 +994,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         });
         if (pullResp.status === 403 || pullResp.status === 404) {
           await purgeSharedCopy(driver, plan.planId, clock.nowIso());
-          removed.add(plan.planId);
+          markRemoved(plan.planId, removalReasonFromResponse(pullResp.status, pullResp.json));
           copy = undefined;
           break;
         }
@@ -960,7 +1017,14 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           typeof body['next_cursor'] !== 'number' ||
           typeof body['has_more'] !== 'boolean'
         ) {
-          return { ...result, outcome: 'blocked', failure: { code: 'SERVER_ERROR', retryAfterAt: null } };
+          return {
+            ...result,
+            outcome: 'blocked',
+            removedPlanIds: [...removed].sort(),
+            removedPlans: [...removedPlans],
+            roleChanges: [...roleChanges],
+            failure: { code: 'SERVER_ERROR', retryAfterAt: null },
+          };
         }
         if (body['epoch'] !== copy.epoch) {
           await driver.execute(
@@ -993,6 +1057,8 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
 
     result.changedPlanIds = [...changed].sort();
     result.removedPlanIds = [...removed].sort();
+    result.removedPlans = [...removedPlans];
+    result.roleChanges = [...roleChanges];
     result.outcome =
       result.pulledOps > 0 ? 'pulled' : result.pushedOps > 0 ? 'pushed' : 'idle';
     if (result.outcome === 'idle' && result.removedPlanIds.length > 0) result.outcome = 'pulled';
@@ -1003,7 +1069,13 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
     }
     if (error instanceof SyncCoordinatorError) {
       if (error.code === 'LIBRARY_EPOCH_CHANGED') {
-        return { ...result, outcome: 'idle' };
+        return {
+          ...result,
+          outcome: 'idle',
+          removedPlanIds: [...removed].sort(),
+          removedPlans: [...removedPlans],
+          roleChanges: [...roleChanges],
+        };
       }
     }
     const failure = classifyThrownFailure(error);
@@ -1012,6 +1084,8 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
       outcome: outcomeForFailure(failure),
       changedPlanIds: [...changed].sort(),
       removedPlanIds: [...removed].sort(),
+      removedPlans: [...removedPlans],
+      roleChanges: [...roleChanges],
       failure,
     };
   }

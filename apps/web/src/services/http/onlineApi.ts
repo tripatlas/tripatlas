@@ -639,6 +639,16 @@ export async function removeMember(planId: string, memberId: string, confirm = f
   await memberApi.remove(planId, memberId, confirm);
 }
 
+/** 解除成员账号链接（保留成员为匿名成员）。 */
+export async function unlinkMember(planId: string, memberId: string): Promise<void> {
+  await memberApi.unlinkAccount(planId, memberId);
+}
+
+/** 当前账号成员退出计划（未结清余额需 confirm）。 */
+export async function leavePlan(planId: string, confirm = false): Promise<void> {
+  await memberApi.leavePlan(planId, confirm);
+}
+
 /** 匿名成员角色：不能是 owner。 */
 export type AnonymousMemberRole = 'admin' | 'participant';
 

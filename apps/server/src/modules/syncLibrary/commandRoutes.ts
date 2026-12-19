@@ -30,6 +30,7 @@ import {
   SYNC_PROTOCOL_VERSION,
   UNIT_BASES,
   attachmentRegisterPath,
+  escapePathSegment,
   expenseRegisterPath,
   getProjectedRegister,
   itineraryVersionRegisterPath,
@@ -89,6 +90,8 @@ const COMMANDS = [
   'member.add',
   'member.update',
   'member.remove',
+  'member.leave',
+  'member.unlink',
   'version.create',
   'version.set_phases',
   'version.activate',
@@ -181,6 +184,8 @@ const memberUpdatePayloadSchema = z
   .strict();
 
 const memberRemovePayloadSchema = z.object({ member_id: z.string().min(1).max(120) }).strict();
+const memberLeavePayloadSchema = z.object({}).strict();
+const memberUnlinkPayloadSchema = z.object({ member_id: z.string().min(1).max(120) }).strict();
 
 const versionCreatePayloadSchema = z
   .object({
@@ -946,6 +951,32 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
           );
           break;
         }
+        case 'member.leave': {
+          parsePayload(memberLeavePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildMemberLeave(ctx),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'member.unlink': {
+          const parsed = parsePayload(memberUnlinkPayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildMemberUnlink(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
         case 'version.create': {
           const parsed = parsePayload(versionCreatePayloadSchema, payload);
           result = await executeCommand(
@@ -1279,6 +1310,43 @@ function buildMemberRemove(ctx: BoundCommandContext, payload: z.infer<typeof mem
     ],
     result: { member_id: payload.member_id, status: 'left' },
     auditAfter: { member_id: payload.member_id },
+    accountLinks: { [payload.member_id]: null },
+  };
+}
+
+function buildMemberLeave(ctx: BoundCommandContext) {
+  const memberId = ctx.actorMemberId;
+  requireMutableMember(ctx.projection, memberId);
+  return {
+    writes: [
+      {
+        register: memberRegisterPath(memberId, 'lifecycle'),
+        value: { status: 'left' },
+      },
+    ],
+    result: { member_id: memberId, status: 'left' },
+    auditAfter: { member_id: memberId },
+    accountLinks: { [memberId]: null },
+  };
+}
+
+function buildMemberUnlink(ctx: BoundCommandContext, payload: z.infer<typeof memberUnlinkPayloadSchema>) {
+  requireMutableMember(ctx.projection, payload.member_id);
+  const prefix = `member/${escapePathSegment(payload.member_id)}`;
+  const projected = getProjectedRegister(ctx.projection, memberRegisterPath(payload.member_id, 'profile'));
+  if (projected.status !== 'resolved') {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'member_profile_unresolved', member_id: payload.member_id, status: projected.status },
+      '成员资料存在冲突，无法解绑账号',
+    );
+  }
+  return {
+    writes: [{ register: `${prefix}/profile`, value: projected.value }],
+    result: { member_id: payload.member_id, linked: false },
+    auditAfter: { member_id: payload.member_id, account_linked: false },
+    accountLinks: { [payload.member_id]: null },
   };
 }
 

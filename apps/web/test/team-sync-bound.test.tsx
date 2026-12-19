@@ -15,6 +15,8 @@ import {
   listShareLinks,
   removeAnonymousMember,
   removeMember,
+  leavePlan,
+  unlinkMember,
   updateAnonymousMember,
 } from '../src/services/http/onlineApi';
 import type { Permissions } from '@tripatlas/ui/online';
@@ -39,6 +41,8 @@ vi.mock('../src/services/http/onlineApi', () => ({
   addAnonymousMember: vi.fn(),
   updateAnonymousMember: vi.fn(),
   removeAnonymousMember: vi.fn(),
+  leavePlan: vi.fn(),
+  unlinkMember: vi.fn(),
 }));
 
 const PLAN_ID = 'plan_team';
@@ -87,6 +91,8 @@ describe('TeamTab 已绑定计划成员写入口', () => {
     vi.mocked(addAnonymousMember).mockResolvedValue(undefined);
     vi.mocked(updateAnonymousMember).mockResolvedValue(undefined);
     vi.mocked(removeAnonymousMember).mockResolvedValue(undefined);
+    vi.mocked(leavePlan).mockResolvedValue(undefined);
+    vi.mocked(unlinkMember).mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -113,6 +119,28 @@ describe('TeamTab 已绑定计划成员写入口', () => {
     expect(screen.getByTestId('member-edit-mem_anon')).toBeTruthy();
     expect(screen.getByTestId('member-remove-mem_anon')).toBeTruthy();
     expect(screen.getByTestId('add-anonymous-member')).toBeTruthy();
+  });
+
+  it('解绑账号链接与当前成员退出计划走在线服务并经确认弹窗提交', async () => {
+    renderBound();
+    await screen.findByTestId('member-row-mem_part');
+    fireEvent.click(screen.getByTestId('member-unlink-mem_part'));
+    expect(await screen.findByTestId('unlink-member-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('unlink-confirm'));
+    await waitFor(() => expect(unlinkMember).toHaveBeenCalledWith(PLAN_ID, 'mem_part'));
+
+    cleanup();
+    const selfPermissions = { ...makePermissions(), myMemberId: 'mem_part' } as Permissions;
+    render(
+      <MemoryRouter>
+        <TeamTab planId={PLAN_ID} permissions={selfPermissions} syncBound />
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('member-row-mem_part');
+    fireEvent.click(screen.getByTestId('leave-plan'));
+    expect(await screen.findByTestId('leave-plan-dialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('leave-confirm'));
+    await waitFor(() => expect(leavePlan).toHaveBeenCalledWith(PLAN_ID, false));
   });
 
   it('添加与编辑匿名成员走新服务，移除匿名成员不调用账号成员移除', async () => {

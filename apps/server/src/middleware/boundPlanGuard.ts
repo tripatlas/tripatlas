@@ -7,7 +7,7 @@
  * - 已绑定计划上的临时草稿创建 / 临时 AI 生成（只写草稿，不落版本）；
  * - 草稿放弃 / 打回（只改草稿状态，不写计划）；
  * - 新的同步协议与命令层端点（`/api/sync/v1/*`、计划命令层）；
- * - 成员账号协作路由（邀请创建与接受、角色变更、移除），服务层对已绑定计划走命令层；
+ * - 成员账号协作路由（邀请创建与接受、角色变更、移除、解绑账号、退出计划），服务层对已绑定计划走命令层；
  * - 账单写路由（创建、更新、删除、恢复），路由层对已绑定计划转交命令层生成操作并物化；
  * - 分享链接管理写路由（服务端独占数据，不写同步寄存器）；
  * - 所有权转移（服务层在单事务内迁移计划库、成员角色与 owner）。
@@ -83,6 +83,13 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           restSegments.length === 2 &&
           restSegments[0] === 'members' &&
           restSegments[1] !== 'invitations';
+        const memberAccountUnlink =
+          req.method === 'POST' &&
+          restSegments.length === 3 &&
+          restSegments[0] === 'members' &&
+          restSegments[2] === 'unlink';
+        const memberLeave =
+          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'leave';
         const boundBusinessRoute = restSegments[0] === 'expenses' || restSegments[0] === 'share-links';
         const ownershipTransfer =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
@@ -92,6 +99,8 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           !temporaryAiGeneration &&
           !memberInvitationCreate &&
           !memberMutation &&
+          !memberAccountUnlink &&
+          !memberLeave &&
           !boundBusinessRoute &&
           !ownershipTransfer &&
           (await isPlanBound(deps.db, planId))

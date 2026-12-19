@@ -485,7 +485,66 @@ describe('共享计划本地副本同步', () => {
     expect(await driver.query<Row>("SELECT id FROM attachments WHERE plan_id = 'plan-d'")).toHaveLength(0);
     const cache = await driver.query<Row>('SELECT state FROM sync_blob_cache WHERE sha256 = ?', ['a'.repeat(64)]);
     expect(cache[0]?.['state']).toBe('missing');
+    expect(removed.removedPlans).toEqual([{ planId: 'plan-d', reason: 'membership_removed' }]);
     void ({} as OperatorBindingProvider);
+  });
+
+  it('角色变更记录 roleChanges；账号切换与计划不可用清理带原因分类', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-e', 'lib-e', '计划E');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-e',
+      accountId: 'acct-old',
+      memberId: 'part-plan-e',
+      role: 'participant',
+      libraryId: 'lib-e',
+      epoch: 1,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-e',
+    });
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-e',
+            library_id: 'lib-e',
+            epoch: 1,
+            library_seq: plan.ops.length,
+            role: 'admin',
+            member_id: 'part-plan-e',
+          },
+        ],
+      },
+    }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-e/ops', (req) => {
+      const since = Number(req.query?.['since'] ?? 0);
+      return {
+        status: 200,
+        json: {
+          plan_id: 'plan-e',
+          library_id: 'lib-e',
+          epoch: 1,
+          library_seq: plan.ops.length,
+          ops: [],
+          next_cursor: since,
+          has_more: false,
+        },
+      };
+    });
+    const sameAccount = await runSharedSyncPass(deps(driver, transport, 'acct-old'));
+    expect(sameAccount.roleChanges).toEqual([
+      { planId: 'plan-e', previousRole: 'participant', role: 'admin' },
+    ]);
+    expect(sameAccount.removedPlans).toEqual([]);
+
+    // 切换账号：旧账号的共享副本被清理并标记 account_changed。
+    const switched = await runSharedSyncPass(deps(driver, transport, 'acct-new'));
+    expect(switched.removedPlans).toEqual([{ planId: 'plan-e', reason: 'account_changed' }]);
+    expect(switched.removedPlanIds).toEqual(['plan-e']);
   });
 });
 

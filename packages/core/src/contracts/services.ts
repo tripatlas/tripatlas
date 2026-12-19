@@ -301,6 +301,10 @@ export interface OnlineCollaborationServices {
   removeMember?(planId: string, memberId: string, confirm?: boolean): Promise<void>;
   /** 转移计划所有权（已绑定/共享计划由在线服务端执行计划库迁移）。 */
   transferOwnership?(planId: string, toMemberId: string): Promise<void>;
+  /** 当前账号成员主动退出计划（未结清余额需确认）。 */
+  leavePlan?(planId: string, confirm?: boolean): Promise<void>;
+  /** 解除成员的账号链接（保留成员档案转为匿名成员）。 */
+  unlinkMember?(planId: string, memberId: string): Promise<void>;
 }
 
 /** 共享行程域端口。 */

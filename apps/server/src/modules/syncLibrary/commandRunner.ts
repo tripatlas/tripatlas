@@ -155,6 +155,8 @@ const COMMAND_CAPABILITY: Record<string, Capability> = {
   'member.add': 'member:manage',
   'member.update': 'member:manage',
   'member.remove': 'member:manage',
+  'member.unlink': 'member:manage',
+  'member.leave': 'itinerary:read',
   'version.create': 'itinerary:write',
   'version.set_phases': 'itinerary:write',
   'version.activate': 'itinerary:write',
@@ -351,16 +353,13 @@ export async function executeBoundCommand(
 
     const nextProjection = projectPlan(state, spec.planId);
     const accountLinks = await loadAccountLinksForProjection(tx, spec.planId, nextProjection, binding.owner_user_id);
+    const nextLinks: Record<string, string | null> = { ...accountLinks };
     for (const [memberId, userId] of Object.entries(output.accountLinks ?? {})) {
-      if (userId === null) {
-        delete accountLinks[memberId];
-      } else {
-        accountLinks[memberId] = userId;
-      }
+      nextLinks[memberId] = userId;
     }
     await materializeServerPlanProjection(tx, nextProjection, {
       now,
-      accountLinks,
+      accountLinks: nextLinks,
       fallbackOwnerUserId: binding.owner_user_id,
     });
 

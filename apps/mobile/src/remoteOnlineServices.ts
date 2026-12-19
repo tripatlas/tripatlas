@@ -535,6 +535,15 @@ export function createRemoteOnlineServices(
       call<void>('POST', `/api/plans/${encodeURIComponent(planId)}/transfer-ownership`, {
         json: { to_member_id: toMemberId },
       }),
+    leavePlan: (planId: string, confirm?: boolean) =>
+      call<void>('POST', `/api/plans/${encodeURIComponent(planId)}/leave`, {
+        json: confirm ? { confirm: true } : {},
+      }),
+    unlinkMember: (planId: string, memberId: string) =>
+      call<void>(
+        'POST',
+        `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}/unlink`,
+      ),
   };
 
   return { ai, admin, share, mcp, collaboration };
@@ -599,6 +608,26 @@ export function composeOnlineServices(
             transferOwnership: (planId: string, toMemberId: string) =>
               isRemoteActive()
                 ? remote.collaboration.transferOwnership!(planId, toMemberId)
+                : Promise.reject(
+                    new OnlineApiError(503, '当前离线或未连接同步服务器', 'REMOTE_UNAVAILABLE'),
+                  ),
+          }
+        : {}),
+      ...(remote.collaboration.leavePlan
+        ? {
+            leavePlan: (planId: string, confirm?: boolean) =>
+              isRemoteActive()
+                ? remote.collaboration.leavePlan!(planId, confirm)
+                : Promise.reject(
+                    new OnlineApiError(503, '当前离线或未连接同步服务器', 'REMOTE_UNAVAILABLE'),
+                  ),
+          }
+        : {}),
+      ...(remote.collaboration.unlinkMember
+        ? {
+            unlinkMember: (planId: string, memberId: string) =>
+              isRemoteActive()
+                ? remote.collaboration.unlinkMember!(planId, memberId)
                 : Promise.reject(
                     new OnlineApiError(503, '当前离线或未连接同步服务器', 'REMOTE_UNAVAILABLE'),
                   ),

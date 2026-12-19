@@ -248,12 +248,28 @@ async function materializeMembers(
 
     const link = accountLinks[member.memberId];
     if (link !== undefined) {
-      await executor.exec(
-        `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
-         VALUES (?, ?, ?, 'none', NULL)
-         ON CONFLICT (plan_id, member_id) DO UPDATE SET user_id = excluded.user_id`,
-        [planId, member.memberId, link],
-      );
+      if (link === null) {
+        const cleared = await executor.exec(
+          `UPDATE plan_member_accounts
+              SET user_id = NULL, contact_type = 'none', contact_value = NULL
+            WHERE plan_id = ? AND member_id = ?`,
+          [planId, member.memberId],
+        );
+        if (cleared === 0) {
+          await executor.exec(
+            `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+             VALUES (?, ?, NULL, 'none', NULL)`,
+            [planId, member.memberId],
+          );
+        }
+      } else {
+        await executor.exec(
+          `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+           VALUES (?, ?, ?, 'none', NULL)
+           ON CONFLICT (plan_id, member_id) DO UPDATE SET user_id = excluded.user_id`,
+          [planId, member.memberId, link],
+        );
+      }
     } else if (!existing) {
       await executor.exec(
         `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)

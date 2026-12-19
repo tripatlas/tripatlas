@@ -156,6 +156,16 @@ export class MemberRepository {
     ]);
   }
 
+  /** 解除成员的账号链接（保留成员档案与账目引用，转为匿名成员）。 */
+  async unlinkAccount(planId: string, memberId: string): Promise<void> {
+    await this.db.exec(
+      `UPDATE plan_member_accounts
+          SET user_id = NULL, contact_type = 'none', contact_value = NULL
+        WHERE plan_id = ? AND member_id = ?`,
+      [planId, memberId],
+    );
+  }
+
   /** 恢复成员。 */
   async markActive(planId: string, memberId: string): Promise<void> {
     await this.db.exec("UPDATE plan_members SET status = 'active' WHERE plan_id = ? AND member_id = ?", [

@@ -70,6 +70,8 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => onlineApi.updateMemberRole(planId, memberId, role)),
     removeMember: (planId, memberId, confirm) =>
       guarded(() => onlineApi.removeMember(planId, memberId, confirm)),
+    leavePlan: (planId, confirm) => guarded(() => onlineApi.leavePlan(planId, confirm)),
+    unlinkMember: (planId, memberId) => guarded(() => onlineApi.unlinkMember(planId, memberId)),
     addAnonymousMember: (planId, input) =>
       guarded(() => onlineApi.addAnonymousMember(planId, input)),
     updateAnonymousMember: (planId, memberId, patch) =>

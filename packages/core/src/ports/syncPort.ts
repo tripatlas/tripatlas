@@ -149,6 +149,8 @@ export interface SyncPassResultView {
   /** `repairing` 且服务端拒绝已绑定库 fork 预览时降级为快照引导，标记 true（不静默覆盖）。 */
   readonly degraded?: boolean;
   readonly degradedReason?: string | null;
+  /** 本轮同步产生的权限变更/本地清理提示（角色降级、失去共享计划访问等）。 */
+  readonly notices?: readonly string[];
 }
 
 export interface SyncDeviceView {
@@ -187,6 +189,8 @@ export type SyncChangeEvent =
       readonly type: 'data-changed';
       readonly planIds: readonly string[];
       readonly reason: 'pull' | 'bootstrap' | 'purge' | 'unbind';
+      /** 因成员移除/解绑或计划不可用而被清理的共享计划 id。 */
+      readonly removedPlanIds?: readonly string[];
     }
   | { readonly type: 'binding'; readonly state: 'unbound' | 'bound'; readonly libraryId: string | null }
   | { readonly type: 'conflict'; readonly openCount: number };

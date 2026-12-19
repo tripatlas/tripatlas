@@ -115,4 +115,16 @@ export const memberApi = {
       `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}${confirm ? '?confirm=true' : ''}`,
       { method: 'DELETE' },
     ),
+  /** 解除成员账号链接（成员保留为匿名成员）。 */
+  unlinkAccount: (planId: string, memberId: string) =>
+    request<unknown>(
+      `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}/unlink`,
+      { method: 'POST' },
+    ).then(fromMemberWire),
+  /** 当前账号成员退出计划（未结清余额需 confirm）。 */
+  leavePlan: (planId: string, confirm = false) =>
+    request<void>(`/api/plans/${encodeURIComponent(planId)}/leave`, {
+      method: 'POST',
+      body: { confirm },
+    }),
 };

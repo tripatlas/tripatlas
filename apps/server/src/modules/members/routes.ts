@@ -8,6 +8,8 @@
  * | POST | `/api/invitations/:token/accept` | 登录（受 max_uses 限制） |
  * | PATCH | `/api/plans/:planId/members/:memberId` | member:manage（owner 不可被改角色/移除） |
  * | DELETE | `/api/plans/:planId/members/:memberId` | member:manage（有未结清余额需 `?confirm=true`） |
+ * | POST | `/api/plans/:planId/members/:memberId/unlink` | member:manage（解绑账号链接，owner 成员不可解绑） |
+ * | POST | `/api/plans/:planId/leave` | 当前账号成员退出计划（未结清余额需 confirm） |
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -18,7 +20,15 @@ import { validateBody } from '../../middleware/validate.js';
 import { AppError } from '../../lib/errors.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { MemberServiceDeps } from './service.js';
-import { acceptInvitation, createInvitation, listMembers, removeMember, updateMemberRole } from './service.js';
+import {
+  acceptInvitation,
+  createInvitation,
+  leavePlan,
+  listMembers,
+  removeMember,
+  unlinkAccountMember,
+  updateMemberRole,
+} from './service.js';
 
 /** 创建邀请 schema。 */
 const createInvitationSchema = z
@@ -32,6 +42,9 @@ const createInvitationSchema = z
 
 /** 修改角色 schema。 */
 const updateRoleSchema = z.object({ role: z.enum(['admin', 'participant']) }).strict();
+
+/** 主动退出计划 schema。 */
+const leavePlanSchema = z.object({ confirm: z.boolean().optional() }).strict();
 
 /** 接受邀请 schema。 */
 const acceptSchema = z.object({ display_name: z.string().trim().min(1).optional() }).strip();
@@ -143,6 +156,56 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
           actorMemberId,
         },
         confirm,
+      );
+      res.status(204).end();
+    },
+  );
+
+  // 解绑账号成员链接
+  router.post(
+    '/:planId/members/:memberId/unlink',
+    requireAuth(rbac),
+    requireCapability(rbac, 'member:manage'),
+    async (req: Request, res: Response) => {
+      const actorMemberId = await resolveMemberId(req);
+      const result = await unlinkAccountMember(
+        deps,
+        String(req.params['planId']),
+        req.planRole!,
+        String(req.params['memberId']),
+        {
+          userId: req.user!.id,
+          platformRole: req.user!.platform_role,
+          ip: req.ip ?? 'unknown',
+          userAgent: req.header('user-agent') ?? null,
+          requestId: req.requestId,
+          actorMemberId,
+        },
+      );
+      res.status(200).json(result);
+    },
+  );
+
+  // 当前账号成员主动退出计划
+  router.post(
+    '/:planId/leave',
+    requireAuth(rbac),
+    validateBody(leavePlanSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof leavePlanSchema>;
+      const actorMemberId = await resolveMemberId(req);
+      await leavePlan(
+        deps,
+        String(req.params['planId']),
+        {
+          userId: req.user!.id,
+          platformRole: req.user!.platform_role,
+          ip: req.ip ?? 'unknown',
+          userAgent: req.header('user-agent') ?? null,
+          requestId: req.requestId,
+          actorMemberId,
+        },
+        body.confirm === true,
       );
       res.status(204).end();
     },

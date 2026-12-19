@@ -103,6 +103,20 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  /** 解绑账号确认弹窗。 */
+  const [unlinkTarget, setUnlinkTarget] = useState<Member | null>(null);
+  const [unlinkBusy, setUnlinkBusy] = useState(false);
+  const [unlinkError, setUnlinkError] = useState<string | null>(null);
+  /** 退出计划确认弹窗。 */
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveBusy, setLeaveBusy] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
+  const [leaveBalance, setLeaveBalance] = useState<{
+    net: number;
+    to_pay: number;
+    to_receive: number;
+  } | null>(null);
+  const [leaveBalanceLoading, setLeaveBalanceLoading] = useState(false);
   /** 待移除的成员（打开确认弹窗）；`null` = 关闭。 */
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
   /** 目标成员的未结清余额摘要（`null` = 无余额信息或净额为 0）。 */
@@ -292,6 +306,64 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
       await reload();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  /** 解绑成员账号链接（保留为匿名成员）。 */
+  const handleUnlinkConfirm = async (): Promise<void> => {
+    if (!unlinkTarget || !services.members.unlinkMember) return;
+    setUnlinkBusy(true);
+    setUnlinkError(null);
+    try {
+      await services.members.unlinkMember(planId, unlinkTarget.id);
+      if (syncBound) await services.sync?.syncNow({ reason: 'manual' }).catch(() => undefined);
+      setUnlinkTarget(null);
+      setNotice('已解除账号链接，该成员保留为匿名成员；对方设备将失去共享副本访问权限。');
+      await reload();
+    } catch (cause) {
+      setUnlinkError(cause instanceof Error ? cause.message : '解绑账号失败');
+    } finally {
+      setUnlinkBusy(false);
+    }
+  };
+
+  /** 打开退出计划确认并读取自己的未结清余额。 */
+  const openLeave = async (): Promise<void> => {
+    setLeaveOpen(true);
+    setLeaveError(null);
+    setLeaveBalance(null);
+    setLeaveBalanceLoading(true);
+    try {
+      const balances = await services.expenses.getSettlementBalances(planId);
+      const mine = balances.find((item) => item.member_id === permissions.myMemberId);
+      if (mine && mine.net !== 0) {
+        setLeaveBalance({
+          net: mine.net,
+          to_pay: mine.net < 0 ? -mine.net : 0,
+          to_receive: mine.net > 0 ? mine.net : 0,
+        });
+      }
+    } catch {
+      // 余额读取失败时不阻断退出确认，由服务端在提交时强制校验未结清余额。
+    } finally {
+      setLeaveBalanceLoading(false);
+    }
+  };
+
+  /** 确认退出计划。 */
+  const handleLeaveConfirm = async (): Promise<void> => {
+    if (!services.members.leavePlan) return;
+    setLeaveBusy(true);
+    setLeaveError(null);
+    try {
+      await services.members.leavePlan(planId, leaveBalance !== null);
+      setLeaveOpen(false);
+      setNotice('已退出该计划；本机保留的共享副本会在下次同步时清理。');
+      await reload();
+    } catch (cause) {
+      setLeaveError(cause instanceof Error ? cause.message : '退出计划失败');
+    } finally {
+      setLeaveBusy(false);
     }
   };
 
@@ -517,6 +589,19 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                         </MenuItem>
                       ))}
                     </TextField>
+                    {services.members.unlinkMember && !member.is_anonymous ? (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => {
+                          setUnlinkError(null);
+                          setUnlinkTarget(member);
+                        }}
+                        data-testid={`member-unlink-${member.id}`}
+                      >
+                        解绑账号
+                      </Button>
+                    ) : null}
                     <Button
                       size="small"
                       color="error"
@@ -524,6 +609,22 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                       data-testid={`member-remove-${member.id}`}
                     >
                       移除
+                    </Button>
+                  </div>
+                ) : null}
+                {member.id === permissions.myMemberId &&
+                member.status === 'active' &&
+                member.role !== 'owner' &&
+                services.members.leavePlan ? (
+                  <div className="ta-memberrow__actions">
+                    <Button
+                      size="small"
+                      color="error"
+                      variant="outlined"
+                      onClick={() => void openLeave()}
+                      data-testid="leave-plan"
+                    >
+                      退出计划
                     </Button>
                   </div>
                 ) : null}
@@ -843,6 +944,105 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
             data-testid="remove-confirm"
           >
             {removeBusy ? '移除中…' : '确认移除'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 解绑成员账号链接确认 */}
+      <Dialog
+        open={unlinkTarget !== null}
+        onClose={() => {
+          if (!unlinkBusy) setUnlinkTarget(null);
+        }}
+        maxWidth="xs"
+        fullWidth
+        data-testid="unlink-member-dialog"
+      >
+        <DialogTitle>解绑账号链接</DialogTitle>
+        <DialogContent>
+          <div style={{ marginTop: 8 }}>
+            确认解除「{unlinkTarget?.display_name}」的账号链接？成员档案、角色与账目引用会保留为匿名成员，
+            对方及其所有设备的共享副本访问权限将立即失效。
+          </div>
+          {unlinkError ? (
+            <div className="ta-notice ta-notice--danger" data-testid="unlink-member-error" style={{ marginTop: 10 }}>
+              {unlinkError}
+            </div>
+          ) : null}
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setUnlinkTarget(null)}
+            disabled={unlinkBusy}
+            data-testid="unlink-cancel"
+          >
+            取消
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={() => void handleUnlinkConfirm()}
+            disabled={unlinkBusy}
+            data-testid="unlink-confirm"
+          >
+            {unlinkBusy ? '解绑中…' : '确认解绑'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 退出计划确认（未结清余额强提示 + 二次确认） */}
+      <Dialog
+        open={leaveOpen}
+        onClose={() => {
+          if (!leaveBusy) setLeaveOpen(false);
+        }}
+        maxWidth="xs"
+        fullWidth
+        data-testid="leave-plan-dialog"
+      >
+        <DialogTitle>退出计划</DialogTitle>
+        <DialogContent>
+          {leaveBalanceLoading ? (
+            <div style={{ marginTop: 8 }}>正在核对自己的账目…</div>
+          ) : leaveBalance ? (
+            <div
+              className="ta-notice ta-notice--danger"
+              data-testid="leave-balance-warning"
+              style={{ fontWeight: 600, marginTop: 8 }}
+            >
+              你尚有未结清余额（
+              {leaveBalance.to_pay > 0
+                ? `应付 ${money(leaveBalance.to_pay)}`
+                : `应收 ${money(leaveBalance.to_receive)}`}
+              ）。退出后账目仍保留，仍可继续结算。
+            </div>
+          ) : (
+            <div data-testid="leave-plan-plain" style={{ marginTop: 8 }}>
+              确认退出该计划？退出后将解除账号链接，本机共享副本会在下次同步时清理。
+            </div>
+          )}
+          {leaveError ? (
+            <div className="ta-notice ta-notice--danger" data-testid="leave-plan-error" style={{ marginTop: 10 }}>
+              {leaveError}
+            </div>
+          ) : null}
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setLeaveOpen(false)}
+            disabled={leaveBusy}
+            data-testid="leave-cancel"
+          >
+            取消
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={() => void handleLeaveConfirm()}
+            disabled={leaveBusy || leaveBalanceLoading}
+            data-testid="leave-confirm"
+          >
+            {leaveBusy ? '退出中…' : '确认退出'}
           </Button>
         </DialogActions>
       </Dialog>

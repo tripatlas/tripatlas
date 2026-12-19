@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { SyncBindPreviewView, SyncPort } from '@tripatlas/core';
 import { SyncPanel } from '../src/online/index.js';
@@ -89,6 +89,7 @@ function makeSync() {
 }
 
 describe('SyncPanel 绑定预览过期', () => {
+  afterEach(() => cleanup());
   it('确认时遇到 PREVIEW_STALE 会重新预览并要求再次确认，不静默重试确认', async () => {
     const { sync, beginBind, confirmBind } = makeSync();
     beginBind.mockResolvedValueOnce(makePreview('hash-1')).mockResolvedValueOnce(makePreview('hash-2'));
@@ -116,5 +117,43 @@ describe('SyncPanel 绑定预览过期', () => {
     expect(screen.getByTestId('sync-error').textContent).toContain('绑定预览已过期');
     expect(screen.getByTestId('sync-notice').textContent).toContain('绑定预览已更新');
     expect(screen.getByTestId('sync-bind-confirm')).toBeTruthy();
+  });
+
+  it('手动同步返回清理提示时在面板展示，并继续刷新状态', async () => {
+    const { sync } = makeSync();
+    vi.mocked(sync.readStatus).mockResolvedValue({
+      binding: 'bound',
+      libraryId: 'lib-1',
+      epoch: 1,
+      cursorLibrarySeq: 4,
+      runtime: null,
+      pendingCount: 0,
+      quarantinedCount: 0,
+      openConflictCount: 0,
+      maintenance: { active: false, reason: null },
+      readOnly: false,
+      canSync: true,
+      failure: null,
+    });
+    const syncNow = vi.mocked(sync.syncNow);
+    syncNow.mockResolvedValueOnce({
+      outcome: 'pulled',
+      pushedOps: 0,
+      acceptedAcks: 0,
+      pulledOps: 0,
+      cursorLibrarySeq: 4,
+      changedPlanIds: ['plan-removed'],
+      failure: null,
+      notices: ['计划 plan-removed 的本地共享副本已清理（你已不再是该计划的有效成员或账号已解绑）。'],
+    });
+    render(
+      <MemoryRouter>
+        <SyncPanel sync={sync} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByTestId('sync-now'));
+    await waitFor(() =>
+      expect(screen.getByTestId('sync-notice').textContent).toContain('本地共享副本已清理'),
+    );
   });
 });

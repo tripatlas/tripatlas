@@ -612,28 +612,27 @@
 
 ### 13.1 服务端业务接入
 
-- 账号成员邀请、接受邀请、角色变更与移除在已绑定计划上接入业务层：邀请创建不写寄存器但写 `plan.member.invite` 审计；角色变更写 `member/<id>/role`，移除写 `member/<id>/lifecycle = left`，接受邀请写新成员 `profile/role/lifecycle` 并在同事务递增邀请使用次数、经命令回调建立的账号链接映射物化 `plan_member_accounts`；接受、角色变更与移除同时写入 `plan.member.*` 审计与命令层 `plan.command.apply` 审计。
-- 已绑定计划的账号成员收到设备授权后，经 `/api/sync/v1/shared` 发现可同步计划；成员被移除、角色变更或链接解绑后，该设备后续请求按最新成员关系鉴权，已无权限时返回明确权限错误；成员主动移除自己的本地副本不影响服务端数据。
-- 未绑定计划保持现有在线协作行为；已绑定计划不再允许绕过命令层直接改成员、账单或计划字段。
+- 账号成员邀请、接受邀请、角色变更、移除、主动退出与解绑账号链接在已绑定计划上接入命令层：邀请创建不写寄存器但写 `plan.member.invite` 审计；角色变更写 `member/<id>/role`（`member.update`），移除或主动退出写 `member/<id>/lifecycle = left` 并清除账号链接（`member.remove` / `member.leave`，`plan_member_accounts.user_id` 置空），解绑账号链接写 `member.unlink` 并通过命令层 `accountLinks` 物化清空账号链接、成员保留为匿名有效成员；接受邀请写新成员 `profile/role/lifecycle` 并在同事务递增邀请使用次数。所有成员写操作同时写入 `plan.member.*` 与 `plan.command.apply` 审计。
+- 已绑定计划的账号成员收到设备授权后，经 `/api/sync/v1/shared` 发现可同步计划；多台设备按最新成员关系独立鉴权，成员被移除、主动退出、账号链接解绑或角色降级后，后续发现/快照/推送立即按新身份校验：失去成员身份返回 `shared_plan_not_member`，角色降级后超出新权限的操作在共享推送中按操作返回 `rejected_permanent/FORBIDDEN`（客户端隔离）。成员主动移除自己的本地副本不影响服务端数据。
+- 未绑定计划保持现有在线协作行为：`POST /api/plans/:planId/leave` 供非 owner 成员退出（未结清余额需 `confirm`），`POST /api/plans/:planId/members/:memberId/unlink` 供 owner/admin 解绑非 owner 成员的账号链接；owner 不能直接退出或被解绑，已绑定计划不再允许绕过命令层直接改成员、账单或计划字段。
 
 ### 13.2 客户端本地副本
 
 - 本地新增共享副本表（迁移 v8）：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
-- 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。
+- 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误（`shared_plan_not_member` 等）时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。pass 结果区分 `removedPlans` 原因（`membership_removed` 成员移除/解绑、`plan_unavailable` 计划不可用、`account_changed` 账号切换）并记录 `roleChanges`（成员角色变化）；`SyncPort.syncNow` 将其转为 `notices` 并在 `data-changed` 事件携带 `removedPlanIds`，同步面板展示清理与角色变更提示，提示超出新角色的离线修改会在推送时被隔离。
 - 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离到 `quarantined` 并对其因果依赖传递隔离；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。`SyncPort` 读模型、状态、`syncNow` 与 `resolveConflict` 聚合自有绑定与共享副本；`listConflicts`/`resolveConflict` 对共享计划使用共享运行时与共享同步 pass。
 - 账号切换或解绑不删除本地其他账号/计划副本之外的业务数据；权限收回只清理对应共享计划副本，不影响本机自有计划。
 
 ### 13.3 守卫、能力与统一视图
 
-- 已绑定/共享计划：`boundPlanGuard` 放行成员账号协作（邀请创建/接受、角色变更/移除）、所有权转移（服务端计划库迁移）、旧账单写路由（路由层转交命令层生成操作并物化）与分享链接管理（服务端独占）；仍可能绕过寄存器合并的旧计划/行程/草稿采纳/票据写路由继续拒绝 `PLAN_BOUND_COMMAND_ONLY`，由 Web 命令层或移动端共享副本处理。
+- 已绑定/共享计划：`boundPlanGuard` 放行成员账号协作（邀请创建/接受、角色变更/移除、解绑账号链接、主动退出计划）、所有权转移（服务端计划库迁移）、旧账单写路由（路由层转交命令层生成操作并物化）与分享链接管理（服务端独占）；仍可能绕过寄存器合并的旧计划/行程/草稿采纳/票据写路由继续拒绝 `PLAN_BOUND_COMMAND_ONLY`，由 Web 命令层或移动端共享副本处理。
 - `SyncPort` 读模型、状态与冲突视图聚合自有绑定和共享副本；`SyncStatusView.sharedPlanIds` 暴露共享副本，移动端在线运行时在仅共享副本时也进入在线态并通过 `/api/capabilities` 动态开启协作/分享；本地计划详情对自有绑定或共享副本标记 `sync_bound`，复用同一冲突入口/解决页。
-- 移动端在线扩展接入邀请、接受、角色变更、移除、所有权转移与公开分享；账号成员写操作经统一会话调用服务端命令层（已绑定计划）或旧在线路由（未绑定），已绑定计划的所有权转移经在线扩展调用服务端计划库迁移接口，匿名成员与离线字段写入走共享副本发件箱；离线/未授权时按 `CapabilityProfile` 隐藏入口或给出明确不可用提示，离线状态下所有权转移返回 `REMOTE_UNAVAILABLE` 提示。
+- 移动端在线扩展接入邀请、接受、角色变更、移除、解绑账号链接、主动退出、所有权转移与公开分享；账号成员写操作经统一会话调用服务端命令层（已绑定计划）或在线路由（未绑定），已绑定计划的所有权转移经在线扩展调用服务端计划库迁移接口，匿名成员与离线字段写入走共享副本发件箱；离线/未授权时按 `CapabilityProfile` 隐藏入口或给出明确不可用提示，离线状态下所有权转移/退出/解绑账号链接返回 `REMOTE_UNAVAILABLE` 提示。
 
 ## 14. 后续范围
 
 以下能力不在当前同步实现范围内，留待后续按 [TODO.md](../TODO.md) 逐项设计与实现：
 
-- 多人协作收尾：协作多设备场景、移除成员或角色降级后的本地清理与提示、账号成员链接解绑与退出流程。
 - 分享与生命周期完整规则：共享计划删除/恢复/彻底删除规则、冻结分享撤销要求，以及在线显式转协作/共享；同步只在显式操作后开启，不自动回退。
 - 账号合并首版不做自动合并，仅保留运营核验后的单计划/资源迁移工具；跨实例迁移采用维护窗口离线导出导入包并按约定提升 epoch、撤销凭证与审计。
 - 多本地空间管理（多个独立空间；单设备同账号仅一个绑定空间）；PC / iOS / Linux 客户端（Windows/macOS/Linux 桌面端与 iOS，桌面端首选 Tauri，Linux 同批构建目标优先 AppImage，iOS 单独排期）。

@@ -1106,6 +1106,12 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       let sharedChangedPlanIds: string[] = [];
       let sharedRemovedPlanIds: string[] = [];
       let sharedFailure: { code: SyncFailureCode; retryAfterAt: string | null } | null = null;
+      const sharedRoleLabels: Record<string, string> = {
+        owner: '所有者',
+        admin: '管理员',
+        participant: '参与者',
+      };
+      const sharedNotices: string[] = [];
       if (credential?.state === 'active' && credentialScope) {
         sharedResult = await runSharedSyncPass({
           driver,
@@ -1116,6 +1122,20 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         });
         sharedChangedPlanIds = [...sharedResult.changedPlanIds];
         sharedRemovedPlanIds = [...sharedResult.removedPlanIds];
+        for (const change of sharedResult.roleChanges) {
+          sharedNotices.push(
+            `计划 ${change.planId} 的角色已由 ${sharedRoleLabels[change.previousRole] ?? change.previousRole} 变更为 ${sharedRoleLabels[change.role] ?? change.role}，超出新权限的离线修改将在同步时被隔离。`,
+          );
+        }
+        for (const removal of sharedResult.removedPlans) {
+          const reasonText =
+            removal.reason === 'account_changed'
+              ? '账号已切换'
+              : removal.reason === 'plan_unavailable'
+                ? '共享计划已不可用'
+                : '你已不再是该计划的有效成员或账号已解绑';
+          sharedNotices.push(`计划 ${removal.planId} 的本地共享副本已清理（${reasonText}）。`);
+        }
         const discoveredData =
           sharedCopiesExist ||
           sharedChangedPlanIds.length > 0 ||
@@ -1174,7 +1194,12 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
           sharedRemovedPlanIds.length > 0
             ? 'purge'
             : pass.changeReason ?? (forkChangedPlanIds.length > 0 ? 'bootstrap' : 'pull');
-        emit({ type: 'data-changed', planIds: changedPlanIds, reason });
+        emit({
+          type: 'data-changed',
+          planIds: changedPlanIds,
+          reason,
+          ...(sharedRemovedPlanIds.length > 0 ? { removedPlanIds: sharedRemovedPlanIds } : {}),
+        });
       }
       emit({ type: 'status', status });
       emit({ type: 'conflict', openCount: status.openConflictCount });
@@ -1202,6 +1227,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         changedPlanIds,
         failure,
         ...(degraded ? { degraded: true, degradedReason } : {}),
+        ...(sharedNotices.length > 0 ? { notices: sharedNotices } : {}),
       };
     },
 

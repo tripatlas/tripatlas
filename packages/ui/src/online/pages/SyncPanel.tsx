@@ -108,6 +108,9 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
       if (event.type === 'data-changed' || event.type === 'binding' || event.type === 'conflict') {
         void refreshSafe();
         if (event.type === 'data-changed') {
+          if (event.removedPlanIds && event.removedPlanIds.length > 0) {
+            setNotice(`已清理 ${event.removedPlanIds.length} 个共享计划本地副本（成员移除、账号解绑或计划不可用）。`);
+          }
           void Promise.resolve(onDataChanged?.()).catch(() => undefined);
         }
       } else if (event.type === 'connection') {
@@ -226,7 +229,9 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const handleSyncNow = (): void => {
     void run(async () => {
       setNotice(null);
-      setLastPass(await sync.syncNow({ reason: 'manual' }));
+      const pass = await sync.syncNow({ reason: 'manual' });
+      setLastPass(pass);
+      if (pass.notices && pass.notices.length > 0) setNotice(pass.notices.join(' '));
       await refreshSafe();
     });
   };
