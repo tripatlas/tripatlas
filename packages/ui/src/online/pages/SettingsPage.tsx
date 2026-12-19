@@ -1,0 +1,436 @@
+/**
+ * 本地设置页：工作空间改名、个人 AI 配置、本地备份/恢复与同步中心。
+ * 只在宿主注入本地工作空间/数据端口时展示对应区块；在线端使用个人管理页。
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
+import type { WorkspaceInfo } from '@tripatlas/core';
+import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
+import { useOnlineServices } from '../services.js';
+import type { AiConnectionTestView, UserAiConfigView } from '../types/ai.js';
+import { downloadText } from '../lib/clipboard.js';
+import { getHostPort } from '../host.js';
+import { formatDateTime } from '../lib/date.js';
+import { SyncPanel } from './SyncPanel.js';
+
+const EMPTY_AI_FORM: AiFormValue = {
+  protocol: 'openai_chat',
+  base_url: '',
+  model: '',
+  api_key: '',
+};
+
+function formFromView(view: UserAiConfigView): AiFormValue {
+  return {
+    protocol: view.protocol ?? 'openai_chat',
+    base_url: view.base_url,
+    model: view.model,
+    api_key: '',
+  };
+}
+
+/** 本地设置页。 */
+export function SettingsPage(): JSX.Element {
+  const services = useOnlineServices();
+  const workspaceAdmin = services.workspace;
+  const dataAdmin = services.data;
+  const sync = services.sync;
+
+  // 工作空间
+  const [info, setInfo] = useState<WorkspaceInfo | null>(null);
+  const [name, setName] = useState('');
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  // 个人 AI
+  const [aiConfig, setAiConfig] = useState<UserAiConfigView | null>(null);
+  const [aiForm, setAiForm] = useState<AiFormValue>(EMPTY_AI_FORM);
+  const [aiLoading, setAiLoading] = useState(true);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiTestResult, setAiTestResult] = useState<AiConnectionTestView | null>(null);
+  const [removeAiOpen, setRemoveAiOpen] = useState(false);
+
+  // 本地备份/恢复
+  const [dataBusy, setDataBusy] = useState(false);
+  const [dataNotice, setDataNotice] = useState<string | null>(null);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [clearOpen, setClearOpen] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadWorkspace = useCallback(async (): Promise<void> => {
+    if (!workspaceAdmin) return;
+    try {
+      const next = await workspaceAdmin.info();
+      setInfo(next);
+      setName(next.name);
+    } catch (cause) {
+      setWorkspaceError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [workspaceAdmin]);
+
+  const loadAi = useCallback(async (): Promise<void> => {
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const next = await services.ai.getMyAiConfig();
+      setAiConfig(next);
+      setAiForm(formFromView(next));
+    } catch (cause) {
+      setAiError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAiLoading(false);
+    }
+  }, [services]);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    void loadAi();
+  }, [loadAi]);
+
+  const handleRename = async (): Promise<void> => {
+    if (!workspaceAdmin) return;
+    setWorkspaceBusy(true);
+    setWorkspaceError(null);
+    setWorkspaceNotice(null);
+    try {
+      const updated = await workspaceAdmin.rename(name.trim());
+      setInfo(updated);
+      setName(updated.name);
+      setWorkspaceNotice('空间名称已保存。');
+    } catch (cause) {
+      setWorkspaceError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  };
+
+  const validateAi = (needKey: boolean): string | null => {
+    if (!aiForm.base_url.trim()) return '请填写 Base URL';
+    if (!aiForm.model.trim()) return '请填写模型名称';
+    if (needKey && !aiForm.api_key.trim()) return '请填写 API Key';
+    return null;
+  };
+
+  const handleSaveAi = async (): Promise<void> => {
+    const validation = validateAi(!aiConfig?.has_key);
+    if (validation) {
+      setAiError(validation);
+      return;
+    }
+    setAiBusy(true);
+    setAiNotice(null);
+    setAiError(null);
+    try {
+      const saved = await services.ai.saveMyAiConfig({
+        protocol: aiForm.protocol,
+        base_url: aiForm.base_url.trim(),
+        model: aiForm.model.trim(),
+        ...(aiForm.api_key.trim() ? { api_key: aiForm.api_key.trim() } : {}),
+      });
+      setAiConfig(saved);
+      setAiForm(formFromView(saved));
+      setAiTestResult(null);
+      setAiNotice('已保存个人 AI 配置。');
+    } catch (cause) {
+      setAiError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleTestAi = async (): Promise<void> => {
+    const validation = validateAi(!aiConfig?.has_key);
+    if (validation) {
+      setAiError(validation);
+      return;
+    }
+    setAiBusy(true);
+    setAiNotice(null);
+    setAiError(null);
+    setAiTestResult(null);
+    try {
+      const result = await services.ai.testMyAiConfig({
+        protocol: aiForm.protocol,
+        base_url: aiForm.base_url.trim(),
+        model: aiForm.model.trim(),
+        ...(aiForm.api_key.trim() ? { api_key: aiForm.api_key.trim() } : {}),
+      });
+      setAiTestResult(result);
+      try {
+        setAiConfig(await services.ai.getMyAiConfig());
+      } catch {
+        // 附加信息刷新失败不影响测试结果
+      }
+    } catch (cause) {
+      setAiError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleRemoveAi = async (): Promise<void> => {
+    setAiBusy(true);
+    setAiError(null);
+    setAiNotice(null);
+    try {
+      await services.ai.removeMyAiConfig();
+      setAiConfig({
+        configured: false,
+        protocol: null,
+        base_url: '',
+        model: '',
+        has_key: false,
+        key_hint: null,
+        last_test: { ok: null, code: null, tested_at: null },
+      });
+      setAiForm(EMPTY_AI_FORM);
+      setAiTestResult(null);
+      setRemoveAiOpen(false);
+      setAiNotice('已清除个人 AI 配置。');
+    } catch (cause) {
+      setAiError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleExportBackup = async (): Promise<void> => {
+    if (!dataAdmin) return;
+    setDataBusy(true);
+    setDataError(null);
+    setDataNotice(null);
+    try {
+      const file = await dataAdmin.exportBackup();
+      downloadText(file.filename, file.json, 'application/json;charset=utf-8');
+      setDataNotice(`已导出备份：${file.filename}`);
+    } catch (cause) {
+      setDataError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDataBusy(false);
+    }
+  };
+
+  const handleRestoreFile = async (file: File | undefined): Promise<void> => {
+    if (!dataAdmin || !file) return;
+    setDataBusy(true);
+    setDataError(null);
+    setDataNotice(null);
+    try {
+      const text = await file.text();
+      const result = await dataAdmin.restoreBackup(text);
+      setDataNotice(`恢复完成：${result.plans} 个计划、${result.expenses} 条账单、${result.versions} 个版本。正在重新加载…`);
+      getHostPort().reloadApp?.();
+    } catch (cause) {
+      setDataError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDataBusy(false);
+      if (restoreInputRef.current) restoreInputRef.current.value = '';
+    }
+  };
+
+  const handleClearAll = async (): Promise<void> => {
+    if (!dataAdmin) return;
+    setDataBusy(true);
+    setDataError(null);
+    setDataNotice(null);
+    try {
+      await dataAdmin.clearAllData();
+      setClearOpen(false);
+      setDataNotice('已清空本地数据，正在重新加载…');
+      getHostPort().reloadApp?.();
+    } catch (cause) {
+      setDataError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDataBusy(false);
+    }
+  };
+
+  return (
+    <Box sx={{ maxWidth: 860, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }} data-testid="settings-page">
+      <Stack spacing={2}>
+        <div>
+          <Typography variant="h5" component="h1" sx={{ fontWeight: 700 }}>
+            设置
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            本地空间设置只保存在这台设备；备份可随时导出与恢复。
+          </Typography>
+        </div>
+
+        {workspaceAdmin ? (
+          <Paper variant="outlined" sx={{ p: 2 }} data-testid="workspace-settings-card">
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 1 }}>
+              工作空间
+            </Typography>
+            {info ? (
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                空间 ID：{info.id} · 创建于 {formatDateTime(info.createdAt)}
+              </Typography>
+            ) : null}
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+              <TextField
+                size="small"
+                fullWidth
+                label="空间名称"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                disabled={workspaceBusy}
+                inputProps={{ 'data-testid': 'workspace-name-input', maxLength: 40 }}
+              />
+              <Button
+                variant="contained"
+                onClick={() => void handleRename()}
+                disabled={workspaceBusy || name.trim().length === 0}
+                data-testid="workspace-rename-submit"
+              >
+                保存名称
+              </Button>
+            </Stack>
+            {workspaceError ? <Alert severity="error" sx={{ mt: 1 }}>{workspaceError}</Alert> : null}
+            {workspaceNotice ? <Alert severity="success" sx={{ mt: 1 }}>{workspaceNotice}</Alert> : null}
+          </Paper>
+        ) : null}
+
+        {dataAdmin ? (
+          <Paper variant="outlined" sx={{ p: 2 }} data-testid="backup-settings-card">
+            <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
+              备份与恢复
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              导出包含计划、行程、账单、成员与附件内容的完整备份 JSON；恢复会替换当前本机数据。
+            </Typography>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button variant="contained" onClick={() => void handleExportBackup()} disabled={dataBusy} data-testid="backup-export">
+                导出备份
+              </Button>
+              <Button variant="outlined" onClick={() => restoreInputRef.current?.click()} disabled={dataBusy} data-testid="backup-restore">
+                选择备份恢复
+              </Button>
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept="application/json,.json"
+                style={{ display: 'none' }}
+                data-testid="backup-restore-input"
+                onChange={(event) => void handleRestoreFile(event.target.files?.[0])}
+              />
+              <Button variant="text" color="error" onClick={() => setClearOpen(true)} disabled={dataBusy} data-testid="clear-all-data">
+                清空全部本地数据
+              </Button>
+            </Stack>
+            {dataError ? <Alert severity="error" sx={{ mt: 1 }} data-testid="backup-error">{dataError}</Alert> : null}
+            {dataNotice ? <Alert severity="success" sx={{ mt: 1 }} data-testid="backup-notice">{dataNotice}</Alert> : null}
+          </Paper>
+        ) : null}
+
+        <Paper variant="outlined" sx={{ p: 2 }} data-testid="settings-ai-card">
+          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
+            我的 AI 服务
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Key 只写不读；配置保存在本机安全存储。未配置时可继续离线使用全部本地数据功能。
+          </Typography>
+          {aiLoading ? (
+            <Typography variant="body2" color="text.secondary">正在读取 AI 配置…</Typography>
+          ) : (
+            <>
+              <Typography variant="body2" sx={{ mb: 1.5 }} data-testid="settings-ai-status">
+                {aiConfig?.configured
+                  ? `当前已配置：${aiConfig.protocol ? AI_PROTOCOL_LABELS[aiConfig.protocol as AiProtocol] : ''} · ${aiConfig.model} · Key ${aiConfig.key_hint ?? '••••'}`
+                  : '尚未配置个人 AI 服务'}
+                {aiConfig?.last_test.tested_at
+                  ? ` · 最近测试：${aiConfig.last_test.ok ? '通过' : `失败（${aiConfig.last_test.code ?? '未知原因'}）`}（${formatDateTime(aiConfig.last_test.tested_at)}）`
+                  : ''}
+              </Typography>
+              <AiConfigFields
+                value={aiForm}
+                onChange={(patch) => {
+                  setAiForm((prev) => ({ ...prev, ...patch }));
+                  setAiNotice(null);
+                  setAiError(null);
+                }}
+                hasSavedKey={Boolean(aiConfig?.has_key)}
+                keyHint={aiConfig?.key_hint ?? null}
+                testIdPrefix="settings-ai"
+                disabled={aiBusy}
+                onListModels={(input) => services.ai.listMyAiModels(input)}
+              />
+              {aiError ? <Alert severity="error" sx={{ mt: 1.5 }} data-testid="settings-ai-error">{aiError}</Alert> : null}
+              {aiNotice ? <Alert severity="success" sx={{ mt: 1.5 }} data-testid="settings-ai-notice">{aiNotice}</Alert> : null}
+              {aiTestResult ? (
+                <Alert severity={aiTestResult.ok ? 'success' : 'error'} sx={{ mt: 1.5 }} data-testid="settings-ai-test-result">
+                  {aiTestResult.ok
+                    ? `连接成功（${aiTestResult.latency_ms} ms）`
+                    : `连接失败：${aiTestResult.message}${aiTestResult.code ? `（${aiTestResult.code}）` : ''}`}
+                </Alert>
+              ) : null}
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 2 }}>
+                <Button variant="contained" onClick={() => void handleSaveAi()} disabled={aiBusy} data-testid="settings-ai-save">
+                  {aiBusy ? '处理中…' : '保存配置'}
+                </Button>
+                <Button variant="outlined" onClick={() => void handleTestAi()} disabled={aiBusy} data-testid="settings-ai-test">
+                  测试连接
+                </Button>
+                {aiConfig?.configured ? (
+                  <Button variant="text" color="error" onClick={() => setRemoveAiOpen(true)} disabled={aiBusy} data-testid="settings-ai-remove">
+                    清除配置
+                  </Button>
+                ) : null}
+              </Stack>
+            </>
+          )}
+        </Paper>
+
+        {sync ? <SyncPanel sync={sync} /> : null}
+      </Stack>
+
+      <Dialog open={removeAiOpen} onClose={() => setRemoveAiOpen(false)}>
+        <DialogTitle>清除个人 AI 配置？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>清除后需要重新填写 API Key 才能再次使用 AI 生成。</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRemoveAiOpen(false)} disabled={aiBusy}>取消</Button>
+          <Button color="error" onClick={() => void handleRemoveAi()} disabled={aiBusy} data-testid="settings-ai-remove-confirm">
+            确认清除
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={clearOpen} onClose={() => setClearOpen(false)}>
+        <DialogTitle>清空全部本地数据？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            将删除本机全部计划、行程版本、账单、成员、草稿与附件，且无法撤销；操作前建议先导出备份。
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setClearOpen(false)} disabled={dataBusy}>取消</Button>
+          <Button color="error" onClick={() => void handleClearAll()} disabled={dataBusy} data-testid="clear-all-confirm">
+            确认清空
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+
+export default SettingsPage;

@@ -8,7 +8,15 @@
  */
 
 import type { Member, MemberRole, Phase } from '../types/index.js';
-import type { AttachmentInput, AttachmentMeta, TemplateRecord } from '../domain/types.js';
+import type {
+  AttachmentInput,
+  AttachmentMeta,
+  ExportResult,
+  RestoreResult,
+  TemplateRecord,
+  WorkspaceInfo,
+} from '../domain/types.js';
+import type { SyncPort } from '../ports/syncPort.js';
 import type {
   AdminPlanListItem,
   AdminUserListItem,
@@ -394,6 +402,21 @@ export interface OnlineStorageServices {
   session: OnlineKeyValueStorage;
 }
 
+/** 本地工作空间管理端口（在线端没有此域，不注入）。 */
+export interface SharedWorkspaceAdminServices {
+  info(): Promise<WorkspaceInfo>;
+  rename(name: string): Promise<WorkspaceInfo>;
+  deleteAllData(): Promise<void>;
+}
+
+/** 本地数据备份恢复与导出端口（在线端不注入）。 */
+export interface SharedDataAdminServices {
+  exportHtml(planId: string, versionId?: string): Promise<ExportResult>;
+  exportBackup(): Promise<{ filename: string; json: string }>;
+  restoreBackup(json: string): Promise<RestoreResult>;
+  clearAllData(): Promise<void>;
+}
+
 /** 共享应用服务（两端必须实现；可选域由宿主按需注入）。 */
 export interface SharedAppServices {
   plans: SharedPlanServices;
@@ -404,6 +427,12 @@ export interface SharedAppServices {
   ai: SharedAiServices;
   templates?: SharedTemplateServices;
   attachments?: SharedAttachmentServices;
+  /** 本地工作空间管理（空间改名/清空）；在线端无此域。 */
+  workspace?: SharedWorkspaceAdminServices;
+  /** 本地备份恢复与导出；在线端无此域。 */
+  data?: SharedDataAdminServices;
+  /** 同步端口（本地模式在连接并绑定服务端后可用）；在线端冲突走管理接口。 */
+  sync?: SyncPort;
 }
 
 /** 在线扩展端口（本地模式不注入；对应能力缺失时不渲染入口）。 */

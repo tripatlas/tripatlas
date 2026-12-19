@@ -41,6 +41,7 @@ const InviteAcceptPage = lazy(() =>
   import('./InviteAcceptPage.js').then((m) => ({ default: m.InviteAcceptPage })),
 );
 const AccountPage = lazy(() => import('./pages/AccountPage.js').then((m) => ({ default: m.AccountPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage.js').then((m) => ({ default: m.SettingsPage })));
 const NotFoundPage = lazy(() => import('./NotFoundPage.js').then((m) => ({ default: m.NotFoundPage })));
 const SyncConflictsPage = lazy(() => import('./pages/SyncConflictsPage.js'));
 
@@ -146,6 +147,8 @@ export function createOnlineRouter(options: OnlineRouterOptions = {}) {
   }
   if (has('accounts')) {
     authedChildren.push({ path: '/account', element: lazyPage(AccountPage) });
+  } else {
+    authedChildren.push({ path: '/settings', element: lazyPage(SettingsPage) });
   }
   if (has('platformAdmin')) {
     authedChildren.push({

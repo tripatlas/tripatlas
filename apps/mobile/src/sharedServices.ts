@@ -799,6 +799,18 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       add: (input) => app.attachments.add(input),
       remove: (attachmentId) => app.attachments.remove(attachmentId),
     },
+    workspace: {
+      info: () => app.workspace.info(),
+      rename: (name) => app.workspace.rename(name),
+      deleteAllData: () => app.workspace.deleteAllData(),
+    },
+    data: {
+      exportHtml: (planId, versionId) => app.data.exportHtml(planId, versionId),
+      exportBackup: () => app.data.exportBackup(),
+      restoreBackup: (json) => app.data.restoreBackup(json),
+      clearAllData: () => app.data.clearAllData(),
+    },
+    ...(sync ? { sync } : {}),
     admin: {
       planDetail: () => fallbackUnavailable('访问平台管理'),
       listPlans: () => fallbackUnavailable('访问平台管理'),

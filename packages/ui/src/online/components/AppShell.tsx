@@ -48,10 +48,13 @@ export function AppShell({ children, flush = false, actions, title }: AppShellPr
   const isActive = (match: string): boolean => location.pathname.startsWith(match);
   const initial = (session?.user.display_name ?? '游').trim().slice(0, 1);
 
+  const baseNav = accountsEnabled
+    ? NAV
+    : [...NAV, { to: '/settings', label: '设置', icon: 'settings' as IconName, match: '/settings' }];
   const navItems =
     adminEnabled && isSuperAdmin
-      ? [...NAV, { to: '/admin', label: '平台管理', icon: 'users' as IconName, match: '/admin' }]
-      : NAV;
+      ? [...baseNav, { to: '/admin', label: '平台管理', icon: 'users' as IconName, match: '/admin' }]
+      : baseNav;
 
   return (
     <div className="ta-shell">

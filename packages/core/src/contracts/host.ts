@@ -14,4 +14,6 @@ export interface UiHostPort {
    * 在线端基于当前站点 origin，本地端可返回配置的服务端地址或原样返回。
    */
   resolveUrl(pathOrUrl: string): string;
+  /** 在数据恢复等场景下重新加载应用（宿主实现页面刷新）。 */
+  reloadApp?: () => void;
 }

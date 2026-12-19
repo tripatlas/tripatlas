@@ -1,0 +1,473 @@
+/**
+ * 本地设置页的同步中心面板：连接、登录、绑定预览、手动同步、设备管理、解绑与移除本机副本。
+ * 只通过注入的 SyncPort 访问同步能力；在线端使用管理接口，不渲染本面板。
+ */
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import type {
+  SyncBindPreviewView,
+  SyncBindResultView,
+  SyncChangeEvent,
+  SyncConnectionView,
+  SyncDeviceView,
+  SyncPassResultView,
+  SyncPort,
+  SyncStatusView,
+} from '@tripatlas/core';
+import { describeLocalSyncError, type SyncConflictView } from '@tripatlas/core/sync';
+import { getHostPort } from '../host.js';
+
+/** 同步中心属性。 */
+export interface SyncPanelProps {
+  sync: SyncPort;
+  /** 数据被同步改变后的回调（默认刷新应用）。 */
+  onDataChanged?: () => void | Promise<void>;
+}
+
+/** 同步中心面板。 */
+export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element {
+  const [connection, setConnection] = useState<SyncConnectionView | null>(null);
+  const [status, setStatus] = useState<SyncStatusView | null>(null);
+  const [devices, setDevices] = useState<SyncDeviceView[]>([]);
+  const [conflicts, setConflicts] = useState<SyncConflictView[]>([]);
+  const [preview, setPreview] = useState<SyncBindPreviewView | null>(null);
+  const [bindResult, setBindResult] = useState<SyncBindResultView | null>(null);
+  const [lastPass, setLastPass] = useState<SyncPassResultView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [serverUrl, setServerUrl] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [deviceLabel, setDeviceLabel] = useState('我的手机');
+  const [unbindOpen, setUnbindOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const requestId = useRef(0);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    const id = ++requestId.current;
+    const [nextConnection, nextStatus, nextConflicts] = await Promise.all([
+      sync.readConnection(),
+      sync.readStatus(),
+      sync.listConflicts().catch(() => []),
+    ]);
+    if (id !== requestId.current) return;
+    setConnection(nextConnection);
+    setStatus(nextStatus);
+    setConflicts(nextConflicts);
+    if (nextConnection.serverUrl) setServerUrl((prev) => prev || nextConnection.serverUrl || '');
+    if (nextConnection.phase === 'connected_signed_in' && !nextConnection.requiresRelogin) {
+      try {
+        const nextDevices = await sync.listDevices();
+        if (id === requestId.current) setDevices(nextDevices);
+      } catch {
+        if (id === requestId.current) setDevices([]);
+      }
+    } else {
+      setDevices([]);
+    }
+  }, [sync]);
+
+  const refreshSafe = useCallback(async (): Promise<void> => {
+    try {
+      await refresh();
+    } catch (cause) {
+      setError(describeLocalSyncError(cause));
+    }
+  }, [refresh]);
+
+  useEffect(() => {
+    void refreshSafe();
+  }, [refreshSafe]);
+
+  useEffect(() => {
+    const handle = (event: SyncChangeEvent): void => {
+      if (event.type === 'data-changed' || event.type === 'binding' || event.type === 'conflict') {
+        void refreshSafe();
+        if (event.type === 'data-changed') {
+          void Promise.resolve(onDataChanged?.()).catch(() => undefined);
+        }
+      } else if (event.type === 'connection') {
+        setConnection(event.connection);
+      } else if (event.type === 'status') {
+        setStatus(event.status);
+      }
+    };
+    return sync.subscribe(handle);
+  }, [sync, refreshSafe, onDataChanged]);
+
+  const run = async (action: () => Promise<void>): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (cause) {
+      setError(describeLocalSyncError(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConnect = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    void run(async () => {
+      setNotice(null);
+      const url = serverUrl.trim();
+      if (!url) throw new Error('请输入同步服务器地址（必须为 HTTPS）');
+      const view = await sync.connect(url);
+      setConnection(view);
+      setServerUrl(view.serverUrl ?? url);
+      setNotice('已连接同步服务器；仅连接不会上传、下载或改变本地空间。');
+      await refresh();
+    });
+  };
+
+  const handleSignIn = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    void run(async () => {
+      setNotice(null);
+      if (!email.trim() || !password) throw new Error('请输入账号邮箱与密码');
+      const relogin = connection?.requiresRelogin === true;
+      const view = relogin
+        ? await sync.relogin({ email: email.trim(), password })
+        : await sync.signIn({
+            email: email.trim(),
+            password,
+            ...(deviceLabel.trim() ? { deviceLabel: deviceLabel.trim() } : {}),
+          });
+      setPassword('');
+      setConnection(view);
+      setNotice('登录成功；绑定前不会上传或合并任何数据。');
+      await refresh();
+    });
+  };
+
+  const handleBeginBind = (): void => {
+    void run(async () => {
+      setNotice(null);
+      setBindResult(null);
+      setPreview(await sync.beginBind());
+    });
+  };
+
+  const handleConfirmBind = (): void => {
+    if (!preview) return;
+    void run(async () => {
+      setNotice(null);
+      const result = await sync.confirmBind({
+        bindingSessionId: preview.bindingSessionId,
+        previewHash: preview.previewHash,
+      });
+      setBindResult(result);
+      setPreview(null);
+      setLastPass(await sync.syncNow({ reason: 'bind' }));
+      setNotice('绑定完成，已执行首次同步。');
+      await refresh();
+    });
+  };
+
+  const handleCancelBind = (): void => {
+    if (!preview) return;
+    void run(async () => {
+      await sync.cancelBind({ bindingSessionId: preview.bindingSessionId });
+      setPreview(null);
+    });
+  };
+
+  const handleSyncNow = (): void => {
+    void run(async () => {
+      setNotice(null);
+      setLastPass(await sync.syncNow({ reason: 'manual' }));
+      await refreshSafe();
+    });
+  };
+
+  const handleRevokeDevice = (device: SyncDeviceView): void => {
+    void run(async () => {
+      await sync.revokeDevice({ credentialId: device.credentialId });
+      setNotice(`已撤销设备「${device.label}」。`);
+      await refresh();
+    });
+  };
+
+  const handleUnbind = (): void => {
+    void run(async () => {
+      const online = connection?.phase === 'connected_signed_in';
+      const result = await sync.unbind({ mode: online ? 'online' : 'offline_clear_pending' });
+      setUnbindOpen(false);
+      setNotice(result.note ?? '已解除绑定；本地数据保留为独立空间。');
+      await refresh();
+    });
+  };
+
+  const handleRemoveLocalCopy = (): void => {
+    void run(async () => {
+      await sync.removeLocalCopy({ confirmed: true });
+      setRemoveOpen(false);
+      setNotice('已移除本机副本，正在重新加载…');
+      getHostPort().reloadApp?.();
+    });
+  };
+
+  if (!connection) {
+    return (
+      <Paper variant="outlined" sx={{ p: 2 }} data-testid="sync-panel">
+        <Typography variant="body2" color="text.secondary">
+          正在读取同步状态…
+        </Typography>
+      </Paper>
+    );
+  }
+
+  const signedOut = connection.phase === 'connected_signed_out' || connection.requiresRelogin;
+  const signedIn = connection.phase === 'connected_signed_in' && !connection.requiresRelogin;
+  const bound = status?.binding === 'bound';
+  const conflictPlanId = conflicts[0]?.planId ?? null;
+
+  return (
+    <Paper variant="outlined" sx={{ p: 2 }} data-testid="sync-panel">
+      <Stack spacing={2}>
+        <div>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            同步与备份
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            连接账号并绑定后才会同步；本地独立使用不需要登录或服务器地址。
+          </Typography>
+        </div>
+
+        {error ? (
+          <Alert severity="error" onClose={() => setError(null)} data-testid="sync-error">
+            {error}
+          </Alert>
+        ) : null}
+        {notice ? (
+          <Alert severity="success" onClose={() => setNotice(null)} data-testid="sync-notice">
+            {notice}
+          </Alert>
+        ) : null}
+
+        <Stack spacing={1} data-testid="sync-connection-summary">
+          <Typography variant="body2">
+            服务器：{connection.serverUrl ?? '未连接'}
+            {connection.account ? ` · 账号：${connection.account.displayName || connection.account.email}` : ''}
+          </Typography>
+          <Typography variant="body2">
+            绑定状态：{bound ? `已绑定${status?.libraryId ? `（${status.libraryId}）` : ''}` : '未绑定'}
+            {status ? ` · 待发送 ${status.pendingCount} 条 · 冲突 ${status.openConflictCount} 个` : ''}
+            {status?.readOnly ? ' · 维护中只读' : ''}
+          </Typography>
+        </Stack>
+
+        {connection.phase === 'disconnected' || !connection.serverUrl ? (
+          <Box component="form" onSubmit={handleConnect} data-testid="sync-connect-form">
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+              <TextField
+                size="small"
+                fullWidth
+                label="同步服务器地址"
+                placeholder="https://sync.example.com"
+                value={serverUrl}
+                onChange={(event) => setServerUrl(event.target.value)}
+                disabled={busy}
+                inputProps={{ 'data-testid': 'sync-server-url' }}
+              />
+              <Button type="submit" variant="contained" disabled={busy} data-testid="sync-connect-submit">
+                连接服务器
+              </Button>
+            </Stack>
+          </Box>
+        ) : null}
+
+        {signedOut ? (
+          <Box component="form" onSubmit={handleSignIn} data-testid="sync-signin-form">
+            <Stack spacing={1}>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="邮箱"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  disabled={busy}
+                  inputProps={{ 'data-testid': 'sync-email' }}
+                />
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="密码"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  disabled={busy}
+                  inputProps={{ 'data-testid': 'sync-password' }}
+                />
+              </Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  label="设备名称"
+                  value={deviceLabel}
+                  onChange={(event) => setDeviceLabel(event.target.value)}
+                  disabled={busy}
+                />
+                <Button type="submit" variant="contained" disabled={busy} data-testid="sync-signin-submit">
+                  {connection.requiresRelogin ? '重新登录' : '登录'}
+                </Button>
+              </Stack>
+            </Stack>
+          </Box>
+        ) : null}
+
+        {signedIn ? (
+          <Stack spacing={1.5}>
+            {!bound ? (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button variant="contained" onClick={handleBeginBind} disabled={busy} data-testid="sync-bind-preview">
+                  开始绑定并预览
+                </Button>
+                <Button
+                  variant="text"
+                  onClick={() => void run(async () => { await sync.signOut(); await refresh(); })}
+                  disabled={busy}
+                >
+                  退出登录
+                </Button>
+              </Stack>
+            ) : (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Button variant="contained" onClick={handleSyncNow} disabled={busy || !status?.canSync} data-testid="sync-now">
+                  立即同步
+                </Button>
+                {status?.openConflictCount && conflictPlanId ? (
+                  <Button component={Link} to={`/plans/${encodeURIComponent(conflictPlanId)}/conflicts`} variant="outlined">
+                    查看同步冲突（{status.openConflictCount}）
+                  </Button>
+                ) : null}
+                <Button variant="outlined" color="warning" onClick={() => setUnbindOpen(true)} disabled={busy} data-testid="sync-unbind">
+                  解除绑定
+                </Button>
+              </Stack>
+            )}
+
+            {lastPass ? (
+              <Alert severity={lastPass.failure ? 'warning' : 'info'} data-testid="sync-pass-result">
+                同步结果：{lastPass.outcome} · 推送 {lastPass.pushedOps} · 拉取 {lastPass.pulledOps}
+                {lastPass.failure ? ` · ${lastPass.failure.message}` : ''}
+              </Alert>
+            ) : null}
+          </Stack>
+        ) : null}
+
+        {preview ? (
+          <Alert severity="warning" data-testid="sync-bind-preview">
+            <Stack spacing={1}>
+              <Typography variant="subtitle2">{preview.confirmation.title}</Typography>
+              {preview.confirmation.points.map((point) => (
+                <Typography key={point} variant="body2">
+                  · {point}
+                </Typography>
+              ))}
+              <Typography variant="body2" data-testid="sync-bind-preview-stats">
+                本地计划 {preview.stats.localPlans} · 远端独有 {preview.stats.remoteOnlyPlans} · 同名同 ID {preview.stats.sameIdPlans} ·
+                预计上传 {Math.ceil(preview.estimatedUploadBytes / 1024)} KB · 冲突 {preview.conflictsIntroduced}
+              </Typography>
+              <Stack direction="row" spacing={1}>
+                <Button variant="contained" onClick={handleConfirmBind} disabled={busy} data-testid="sync-bind-confirm">
+                  确认绑定并同步
+                </Button>
+                <Button variant="text" onClick={handleCancelBind} disabled={busy}>
+                  取消
+                </Button>
+              </Stack>
+            </Stack>
+          </Alert>
+        ) : null}
+
+        {bindResult ? (
+          <Alert severity="success" data-testid="sync-bind-result">
+            绑定成功：{bindResult.boundPlanIds.length} 个计划，基线操作 {bindResult.baselineOps} 条，冲突{' '}
+            {bindResult.openConflictCount} 个。
+          </Alert>
+        ) : null}
+
+        {signedIn && devices.length > 0 ? (
+          <Stack spacing={1} data-testid="sync-devices">
+            <Typography variant="subtitle2">已登录设备</Typography>
+            {devices.map((device) => (
+              <Stack key={device.credentialId} direction="row" spacing={1} alignItems="center">
+                <Typography variant="body2" sx={{ flex: 1 }}>
+                  {device.label} {device.isThisDevice ? '（本机）' : ''} · {device.tokenHint}
+                </Typography>
+                {device.revokedAt ? (
+                  <Typography variant="caption" color="text.secondary">
+                    已撤销
+                  </Typography>
+                ) : (
+                  <Button size="small" color="error" onClick={() => handleRevokeDevice(device)} disabled={busy}>
+                    撤销
+                  </Button>
+                )}
+              </Stack>
+            ))}
+          </Stack>
+        ) : null}
+
+        {bound ? (
+          <Button variant="text" color="error" onClick={() => setRemoveOpen(true)} disabled={busy} data-testid="sync-remove-local">
+            移除本机副本
+          </Button>
+        ) : null}
+      </Stack>
+
+      <Dialog open={unbindOpen} onClose={() => setUnbindOpen(false)}>
+        <DialogTitle>解除同步绑定？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            解绑会清理同步游标、冲突与待发修改；本地数据与远端计划库都会保留为独立副本。
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setUnbindOpen(false)} disabled={busy}>
+            取消
+          </Button>
+          <Button color="warning" onClick={handleUnbind} disabled={busy} data-testid="sync-unbind-confirm">
+            确认解绑
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={removeOpen} onClose={() => setRemoveOpen(false)}>
+        <DialogTitle>移除本机副本？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            这会清空本机业务数据与同步凭证（远端已绑定的计划库不受影响）。如只是想停止同步，请使用「解除绑定」。
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRemoveOpen(false)} disabled={busy}>
+            取消
+          </Button>
+          <Button color="error" onClick={handleRemoveLocalCopy} disabled={busy} data-testid="sync-remove-local-confirm">
+            确认移除
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Paper>
+  );
+}
+
+export default SyncPanel;

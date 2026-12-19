@@ -82,6 +82,7 @@ export {
 export type { ImportPrecheckPanelProps } from './components/ImportPrecheckPanel.js';
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
+export { SettingsPage } from './pages/SettingsPage.js';
 export { AdminPage } from './pages/AdminPage.js';
 export { TemplatePage } from './pages/TemplatePage.js';
 export { PlatformAiGeneratePanel, type PlatformAiGeneratePanelProps } from './components/PlatformAiGeneratePanel.js';

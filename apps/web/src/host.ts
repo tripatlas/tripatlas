@@ -60,5 +60,8 @@ export function createBrowserHostPort(): UiHostPort {
       if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
       return `${window.location.origin}${pathOrUrl}`;
     },
+    reloadApp(): void {
+      window.location.reload();
+    },
   };
 }

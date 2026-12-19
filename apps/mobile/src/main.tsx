@@ -64,6 +64,9 @@ async function boot(): Promise<void> {
     resolveUrl(pathOrUrl: string): string {
       return pathOrUrl;
     },
+    reloadApp(): void {
+      window.location.reload();
+    },
   });
 
   injectTokens();

@@ -19,6 +19,9 @@ const FALLBACK_HOST: UiHostPort = {
   resolveUrl(pathOrUrl) {
     return pathOrUrl;
   },
+  reloadApp() {
+    // 未注入宿主时忽略
+  },
 };
 
 let activeHost: UiHostPort = FALLBACK_HOST;

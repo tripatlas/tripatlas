@@ -23,11 +23,9 @@
   - [ ] 响应式与触屏适配：按 768px 断点与 44px 触控目标检查计划列表/详情、行程渲染与地图、账单、团队、草稿评审、导入、同步冲突、设置、AI 抽屉与日期选择器；覆盖安全区、键盘遮挡、横竖屏。
 
 - [ ] Android 宿主接入共享 UI
-  - [ ] 在 `apps/mobile` 基于 `WorkspaceApp`、`packages/local-data` 与 `SyncPort` 实现共享领域契约适配器，保留本地 SQLite、安全存储、附件、备份恢复与同步触发；本地模式不要求登录或服务端地址。
-  - [ ] 接入本地无账号会话/在线扩展端口（用户显式连接并绑定服务端后启用同步与在线能力）。
-  - [ ] 地图适配器化：在线高德/腾讯适配器与本地 leaflet/离线降级统一走地图端口，移除 `TripMap.tsx` 硬编码 OSM 地址与宿主直连；无网络/无凭证降级不阻塞本地数据。
-  - [ ] 更新 Android 构建门禁与预算：`apps/mobile/scripts/check-build.mjs` 移除对 `@tripatlas/ui/online`、MUI、Emotion、react-router 的禁用签名，改为检查共享 UI 正常打包、路由拆分后的首屏/单 chunk 及总 JS/CSS 预算；实测低端/中端 Android WebView 冷启动与滚动性能并记录。
-  - [ ] 小范围页面（计划列表、只读行程、账单、草稿/冲突）先在 Android WebView 通过可回退开关验证，再逐步替换现有本地壳；随后移除 `packages/ui/src/local`、`AppRoot`/`WorkspaceApp` 本地导出与移动端旧样式，完成一次切换。
+  - [ ] 接入在线扩展端口：用户显式连接并绑定服务端后启用登录/协作/公开分享/平台入口（当前本地设置页接入了同步、备份恢复与个人 AI，在线扩展域为占位）。
+  - [ ] 移除旧本地壳：验证共享设置页与同步中心后删除 `packages/ui/src/local`、`AppRoot`/`WorkspaceApp` 本地导出与旧本地壳测试；无网络/无凭证地图降级继续由共享地图适配器与示意图承担。
+  - [ ] 实测低端/中端 Android WebView 冷启动、首屏与滚动性能并记录（构建门禁与预算已更新）。
 
 - [ ] 清理 Web 兼容包装与迁移中间态
   - [ ] 删除 `apps/web/src` 下约 67 个页面/组件/hooks/lib 兼容包装（生产未引用、仅测试使用）；删除 `useOptionalOnlineServices`、无参兼容 `SessionProvider`、`WebOnlineServices` 与 `data/types.ts` 中旧 `PlanForm`。
