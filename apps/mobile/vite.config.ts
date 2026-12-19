@@ -8,6 +8,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // 与 scripts/check-build.mjs 的单 chunk 预算保持一致。
+    chunkSizeWarningLimit: 1300,
   },
   test: {
     environment: 'jsdom',

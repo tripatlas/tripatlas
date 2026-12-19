@@ -35,6 +35,7 @@ import { copyText } from '../lib/clipboard.js';
 import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
 import { VersionSwitcher, versionOptionLabel } from '../components/VersionSwitcher.js';
+import { SyncConflictEntry } from '../components/SyncConflictEntry.js';
 import { ItineraryTab } from './ItineraryTab.js';
 import { ExpenseTab } from './ExpenseTab.js';
 import { TeamTab } from './TeamTab.js';
@@ -374,6 +375,12 @@ export function PlanDetailPage(): JSX.Element {
             </>
           )}
         </div>
+
+        {plan.sync_bound === true ? (
+          <div style={{ marginTop: 8 }} data-testid="plan-sync-conflicts-row">
+            <SyncConflictEntry planId={planId} syncBound />
+          </div>
+        ) : null}
 
         {/*
           历史版本横幅：常驻在页头，滚动行程时也看得见。

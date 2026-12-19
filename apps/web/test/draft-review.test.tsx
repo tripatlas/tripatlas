@@ -15,7 +15,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { DraftReviewPage } from '../src/pages/DraftReviewPage';
 import { draftsApi, type DraftView } from '../src/services/http/drafts';
-import { getVersionDetail, listVersions } from '../src/services/http/onlineApi';
+import { adoptDraft, getVersionDetail, listVersions } from '../src/services/http/onlineApi';
 import { copyText } from '../src/lib/clipboard';
 import type { ItineraryVersionDetail } from '../src/data/types';
 import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
@@ -30,7 +30,7 @@ vi.mock('../../../packages/ui/src/online/lib/clipboard', () => ({
 
 vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/services/http/onlineApi')>();
-  return { ...actual, listVersions: vi.fn(), getVersionDetail: vi.fn() };
+  return { ...actual, listVersions: vi.fn(), getVersionDetail: vi.fn(), adoptDraft: vi.fn() };
 });
 
 vi.mock('../src/services/http/drafts', () => ({
@@ -339,7 +339,7 @@ beforeEach(() => {
   vi.mocked(draftsApi.reject).mockImplementation(async (_id, reply) =>
     makeDraft({ status: 'rejected', reply: reply ?? null }),
   );
-  vi.mocked(draftsApi.adopt).mockResolvedValue({
+  vi.mocked(adoptDraft).mockResolvedValue({
     draft: makeDraft({ status: 'adopted' }),
     version: makeVersion(8),
   });
@@ -615,7 +615,7 @@ describe('首版草稿（AI 生成）', () => {
     expect(vi.mocked(getVersionDetail)).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('draft-review-adopt'));
-    await waitFor(() => expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1'));
+    await waitFor(() => expect(adoptDraft).toHaveBeenCalledWith('draft_1'));
     expect(await screen.findByText('行程页占位')).toBeTruthy();
   });
 
@@ -792,7 +792,7 @@ describe('导入草稿：确认导入页', () => {
     expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为正式行程');
 
     fireEvent.click(screen.getByTestId('draft-review-adopt'));
-    await waitFor(() => expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1'));
+    await waitFor(() => expect(adoptDraft).toHaveBeenCalledWith('draft_1'));
     expect(await screen.findByText('行程页占位')).toBeTruthy();
     expect(draftsApi.create).not.toHaveBeenCalled();
   });
@@ -874,7 +874,7 @@ describe('导入草稿：确认导入页', () => {
     fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
     await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_1'));
     expect(await screen.findByText('草稿列表占位')).toBeTruthy();
-    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    expect(adoptDraft).not.toHaveBeenCalled();
   });
 
   it('导入草稿过期：可查看、可放弃，但不能采纳', async () => {

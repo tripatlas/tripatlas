@@ -6,7 +6,7 @@
   "description": "Android 启动入口：Capacitor 9 壳 + 本地 SQLite 适配器（无 Node、无本地 HTTP 服务）",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "build": "tsc -p tsconfig.json --noEmit && vite build && node scripts/check-build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
     "cap:sync": "npm run build && cap sync android",

@@ -1,19 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type {
-  AppServices,
-  PlanForm,
-  PlanSummary,
-  TemplateRecord,
-  WorkspaceApp as WorkspaceAppService,
-  WorkspaceInfo,
+import {
+  hasFeature,
+  type AppServices,
+  type PlanForm,
+  type PlanSummary,
+  type TemplateRecord,
+  type WorkspaceApp as WorkspaceAppService,
+  type WorkspaceInfo,
 } from '@tripatlas/core';
 
 import { PlanDetail } from './PlanDetail.js';
 import { PlanFormFields } from './PlanForm.js';
+import { PlanSyncStatusBar } from './PlanSyncStatusBar.js';
 import { SettingsView } from './SettingsView.js';
+import { SyncCenterView } from './SyncCenterView.js';
+import { SyncConflictsView } from './SyncConflictsView.js';
 import { errorMessage, formatShortTime, yuan } from './uiHelpers.js';
 
 type ShellTab = 'plans' | 'templates' | 'settings';
+type SyncOverlay =
+  | { readonly kind: 'center' }
+  | { readonly kind: 'conflicts'; readonly returnTo: 'center' | 'plan' };
 
 /** 本地/离线模式完整应用壳（仅通过注入的 AppServices 访问业务与平台能力）。 */
 export function WorkspaceApp({
@@ -50,6 +57,9 @@ function WorkspaceShell({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [online, setOnline] = useState(true);
+  const [syncOverlay, setSyncOverlay] = useState<SyncOverlay | null>(null);
+  const [planRefreshKey, setPlanRefreshKey] = useState(0);
+  const sync = hasFeature(services.capabilities, 'ownPlanSync') ? services.sync : undefined;
 
   // 网络状态由平台适配器提供（浏览器 navigator 事件 / Android 原生 Network 插件），UI 不直接访问平台 API。
   useEffect(() => {
@@ -78,7 +88,15 @@ function WorkspaceShell({
   // 系统返回键由原生层转成可取消的 back 事件：优先收起详情/表单/返回计划页，根页面不取消则由原生退出。
   useEffect(() => {
     const handleBack = (event: Event) => {
-      if (selectedPlanId) {
+      if (syncOverlay) {
+        event.preventDefault();
+        if (syncOverlay.kind === 'conflicts' && syncOverlay.returnTo === 'center') {
+          setSyncOverlay({ kind: 'center' });
+        } else {
+          setSyncOverlay(null);
+          void reloadPlans();
+        }
+      } else if (selectedPlanId) {
         event.preventDefault();
         setSelectedPlanId(null);
         void reloadPlans();
@@ -95,7 +113,7 @@ function WorkspaceShell({
     };
     window.addEventListener('tripatlas:back', handleBack);
     return () => window.removeEventListener('tripatlas:back', handleBack);
-  }, [selectedPlanId, showCreate, showTrash, tab, reloadPlans]);
+  }, [selectedPlanId, showCreate, showTrash, tab, reloadPlans, syncOverlay]);
 
   const reloadAll = useCallback(async () => {
     setError(null);
@@ -116,6 +134,23 @@ function WorkspaceShell({
   useEffect(() => {
     void reloadAll();
   }, [reloadAll]);
+
+  const handleSyncDataChanged = useCallback(async (): Promise<void> => {
+    await reloadAll();
+    setPlanRefreshKey((prev) => prev + 1);
+  }, [reloadAll]);
+
+  // 同步在后台触发（回前台/网络恢复）或冲突解决后：列表与当前计划详情重新读取，已清除计划自动移出。
+  useEffect(() => {
+    if (!sync) return;
+    return sync.subscribe((event) => {
+      if (event.type !== 'data-changed') return;
+      void reloadAll();
+      if (!selectedPlanId || event.planIds.length === 0 || event.planIds.includes(selectedPlanId)) {
+        setPlanRefreshKey((prev) => prev + 1);
+      }
+    });
+  }, [sync, selectedPlanId, reloadAll]);
 
   const activePlans = useMemo(() => plans.filter((plan) => !plan.deleted_at), [plans]);
   const deletedPlans = useMemo(() => plans.filter((plan) => plan.deleted_at), [plans]);
@@ -205,7 +240,7 @@ function WorkspaceShell({
     <div className="ta-app">
       <header className="ta-header">
         <div>
-          <h1 className="ta-brand" onClick={() => { setSelectedPlanId(null); setTab('plans'); }}>{title}</h1>
+          <h1 className="ta-brand" onClick={() => { setSelectedPlanId(null); setTab('plans'); setSyncOverlay(null); }}>{title}</h1>
           <p className="ta-muted ta-small">
             {workspace?.name ?? '…'} · {modeLabel}
             {services.capabilities.mode === 'local' ? ' · 数据仅保存在本机 SQLite' : ''}
@@ -215,7 +250,7 @@ function WorkspaceShell({
             </span>
           </p>
         </div>
-        {!selectedPlan && (
+        {!selectedPlan && !syncOverlay && (
           <nav className="ta-main-nav" aria-label="主导航">
             <button type="button" className={tab === 'plans' ? 'ta-nav-active' : ''} onClick={() => setTab('plans')}>计划</button>
             <button type="button" className={tab === 'templates' ? 'ta-nav-active' : ''} onClick={() => setTab('templates')}>模板</button>
@@ -233,14 +268,41 @@ function WorkspaceShell({
           </p>
         )}
 
-        {selectedPlan ? (
-          <PlanDetail
-            app={app}
-            plan={selectedPlan}
+        {syncOverlay?.kind === 'center' && sync ? (
+          <SyncCenterView
+            sync={sync}
             {...(services.platform ? { platform: services.platform } : {})}
-            onBack={() => { setSelectedPlanId(null); void reloadPlans(); }}
-            onChanged={() => void reloadPlans()}
+            onBack={() => setSyncOverlay(null)}
+            onOpenConflicts={() => setSyncOverlay({ kind: 'conflicts', returnTo: 'center' })}
+            onDataChanged={handleSyncDataChanged}
           />
+        ) : syncOverlay?.kind === 'conflicts' && sync ? (
+          <SyncConflictsView
+            sync={sync}
+            backLabel={syncOverlay.returnTo === 'center' ? '返回同步中心' : '返回计划'}
+            onBack={() => {
+              if (syncOverlay.returnTo === 'center') setSyncOverlay({ kind: 'center' });
+              else setSyncOverlay(null);
+            }}
+            onDataChanged={handleSyncDataChanged}
+          />
+        ) : selectedPlan ? (
+          <div key={planRefreshKey}>
+            {sync && (
+              <PlanSyncStatusBar
+                sync={sync}
+                planId={selectedPlan.id}
+                onOpenConflicts={() => setSyncOverlay({ kind: 'conflicts', returnTo: 'plan' })}
+              />
+            )}
+            <PlanDetail
+              app={app}
+              plan={selectedPlan}
+              {...(services.platform ? { platform: services.platform } : {})}
+              onBack={() => { setSelectedPlanId(null); void reloadPlans(); }}
+              onChanged={() => void reloadPlans()}
+            />
+          </div>
         ) : tab === 'plans' ? (
           <div>
             <div className="ta-toolbar">
@@ -353,6 +415,8 @@ function WorkspaceShell({
             app={app}
             workspace={workspace}
             {...(services.platform ? { platform: services.platform } : {})}
+            syncAvailable={Boolean(sync)}
+            onOpenSyncCenter={() => setSyncOverlay({ kind: 'center' })}
             onWorkspaceChanged={() => void reloadAll()}
             onDataReplaced={dataReplaced}
           />

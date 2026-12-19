@@ -1317,3 +1317,40 @@ export async function listDrafts(
 ): Promise<DraftSummary[]> {
   return draftsApi.list(planId, status);
 }
+
+async function adoptBoundDraft(
+  draftId: string,
+  planId: string,
+  baseline: SyncBaseline,
+): Promise<{ draft: Awaited<ReturnType<typeof draftsApi.get>>; version: ItineraryVersionDetail }> {
+  const expectedActive = await activeVersionId(planId);
+  const result = await executeSyncCommand(
+    planId,
+    'draft.adopt',
+    { draft_id: draftId, expected_active_version_id: expectedActive },
+    String(baseline.revision),
+    newId('mut'),
+    fieldBaseTokens(baseline, ['plan/activeVersionId']),
+  );
+  const version = await getVersionDetail(planId, versionIdFromResult(result));
+  return { draft: await draftsApi.get(draftId), version };
+}
+
+/**
+ * 采纳草稿：已绑定计划带基线与 `expected_active_version_id` 走 `draft.adopt` 命令；
+ * 未绑定计划走旧采纳路由，并发进入绑定时重新读取基线后改走命令。
+ */
+export async function adoptDraft(
+  draftId: string,
+): Promise<{ draft: Awaited<ReturnType<typeof draftsApi.get>>; version: ItineraryVersionDetail }> {
+  const draft = await draftsApi.get(draftId);
+  const planId = draft.plan_id;
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) return adoptBoundDraft(draftId, planId, baseline);
+  try {
+    return await draftsApi.adopt(draftId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return adoptBoundDraft(draftId, planId, await getSyncBaseline(planId));
+  }
+}

@@ -21,6 +21,10 @@ import { newId } from '@tripatlas/core/format';
 import { buildSyncConflictViews, describeSyncError } from '@tripatlas/core/sync';
 
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import {
+  notifySyncConflictsChanged,
+  useRefreshOnFocus,
+} from '../hooks/useRefreshOnFocus.js';
 import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
 
 function errorMessage(error: unknown): string {
@@ -32,7 +36,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '解决冲突失败，请稍后重试';
 }
 
-export default function SyncConflictsPage() {
+export function SyncConflictsPage(): JSX.Element {
   const { planId = '' } = useParams<{ planId: string }>();
   const navigate = useNavigate();
   const services = useOnlineServices();
@@ -50,6 +54,8 @@ export default function SyncConflictsPage() {
     [planId, services],
     Boolean(planId),
   );
+
+  useRefreshOnFocus(state.reload, Boolean(planId));
 
   const conflicts: OnlineSyncConflict[] = state.data?.conflicts ?? [];
   const views = buildSyncConflictViews(
@@ -72,6 +78,7 @@ export default function SyncConflictsPage() {
         newId('mut'),
       );
       state.reload();
+      notifySyncConflictsChanged();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -80,7 +87,10 @@ export default function SyncConflictsPage() {
   }
 
   return (
-    <Box sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }}>
+    <Box
+      sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }}
+      data-testid="sync-conflicts-page"
+    >
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
         <Button variant="text" onClick={() => navigate(`/plans/${encodeURIComponent(planId)}/profile`)}>
           返回计划资料
@@ -88,7 +98,12 @@ export default function SyncConflictsPage() {
         <Typography variant="h5" component="h1" sx={{ flex: 1 }}>
           同步冲突
         </Typography>
-        <Button variant="outlined" onClick={state.reload} disabled={state.loading}>
+        <Button
+          variant="outlined"
+          onClick={state.reload}
+          disabled={state.loading}
+          data-testid="sync-conflicts-refresh"
+        >
           刷新
         </Button>
       </Stack>
@@ -106,13 +121,15 @@ export default function SyncConflictsPage() {
       ) : null}
 
       {state.error ? (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert severity="error" sx={{ mb: 2 }} data-testid="sync-conflicts-error">
           {errorMessage(state.error)}
         </Alert>
       ) : null}
 
       {!state.loading && state.data && views.length === 0 ? (
-        <Alert severity="success">当前没有未解决的同步冲突。</Alert>
+        <Alert severity="success" data-testid="sync-conflicts-empty">
+          当前没有未解决的同步冲突。
+        </Alert>
       ) : null}
 
       <Stack spacing={2}>
@@ -120,7 +137,12 @@ export default function SyncConflictsPage() {
           const conflict = conflicts[index];
           if (!conflict) return null;
           return (
-            <Paper key={view.conflictId} variant="outlined" sx={{ p: 2 }}>
+            <Paper
+              key={view.conflictId}
+              variant="outlined"
+              sx={{ p: 2 }}
+              data-testid={`sync-conflict-${view.conflictId}`}
+            >
               <Stack spacing={1.5}>
                 <Box>
                   <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap">
@@ -164,6 +186,7 @@ export default function SyncConflictsPage() {
                             variant="contained"
                             disabled={busy !== null}
                             onClick={() => void handleResolve(conflict, candidate.opId)}
+                            data-testid={`sync-conflict-candidate-${candidate.opId}`}
                           >
                             {busy === key ? '正在保留…' : '保留此候选'}
                           </Button>
@@ -184,3 +207,5 @@ export default function SyncConflictsPage() {
     </Box>
   );
 }
+
+export default SyncConflictsPage;

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
-import { findSecretKinds, scanReleaseInputs } from '../scripts/check-release-secrets.mjs';
+import { findSecretKinds, findSensitiveLogLeaks, scanReleaseInputs } from '../scripts/check-release-secrets.mjs';
 
 const temps: string[] = [];
 
@@ -18,13 +18,29 @@ afterEach(() => {
 });
 
 describe('发布产物密钥检查', () => {
-  it('识别常见模型密钥格式与构建期注入值', () => {
+  it('识别常见模型密钥、构建期注入值与同步设备凭证', () => {
     expect(findSecretKinds('const key = "sk-or-v1-abcdefghijklmnopqrstuvwx";')).toContain(
       'OpenRouter API Key',
+    );
+    expect(findSecretKinds('Authorization: Bearer ttd_abcdefghijklmnopqrstuvwxyz012345')).toContain(
+      '同步设备凭证',
     );
     expect(findSecretKinds('normal bundle without secrets')).toEqual([]);
     expect(findSecretKinds('prefix-custom-secret-value-suffix', ['custom-secret-value'])).toContain(
       '构建期注入的模型密钥',
+    );
+  });
+
+  it('日志与探针扫描识别令牌、授权头与口令字段', () => {
+    expect(findSensitiveLogLeaks('[PROBE] workspace.schema.ready=7')).toEqual([]);
+    expect(findSensitiveLogLeaks('Authorization: Bearer abcdefghijklmnop123456')).toContain(
+      'Bearer 授权令牌',
+    );
+    expect(findSensitiveLogLeaks('preview_token=abcdefgh12345678')).toContain(
+      '同步预览令牌字段',
+    );
+    expect(findSensitiveLogLeaks('device token ttd_abcdefghijklmnopqrstuvwxyz')).toContain(
+      '同步设备凭证',
     );
   });
 

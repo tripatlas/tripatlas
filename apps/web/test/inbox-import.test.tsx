@@ -16,7 +16,7 @@ import { SessionProvider } from '../src/hooks/useSession';
 import { resolveBackTarget } from '../../../packages/ui/src/online/lib/navigation';
 import { ImportPage } from '../src/pages/ImportPage';
 import { draftsApi } from '../src/services/http/drafts';
-import { getActiveItinerary, getPlan, listVersions } from '../src/services/http/onlineApi';
+import { adoptDraft, getActiveItinerary, getPlan, listVersions } from '../src/services/http/onlineApi';
 import { buildReferenceTrip } from '../src/data/referenceTrip';
 import { exportContractPackage } from '@tripatlas/core/export';
 import type { TripData } from '@tripatlas/core/types';
@@ -65,6 +65,10 @@ vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
     })),
     listVersions: vi.fn(async () => []),
     getActiveItinerary: vi.fn(async () => null),
+    adoptDraft: vi.fn(async () => ({
+      draft: { id: 'draft_1', status: 'adopted' },
+      version: { id: 'iv_1', version_no: 4 },
+    })),
   };
 });
 
@@ -180,6 +184,10 @@ beforeEach(() => {
     draft: { id: 'draft_1' },
     version: { id: 'iv_1', version_no: 1 },
   } as never);
+  vi.mocked(adoptDraft).mockResolvedValue({
+    draft: { id: 'draft_1', status: 'adopted' },
+    version: { id: 'iv_1', version_no: 4 },
+  } as never);
 });
 
 afterEach(() => {
@@ -206,7 +214,7 @@ describe('导入页 · 自动识别与旧按钮移除', () => {
     expect(createArg?.payload).not.toHaveProperty('trip');
     expect(createArg?.source_channel).toBe('inbox_json');
     expect(createArg?.client_mutation_id).toBeTruthy();
-    expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1');
+    expect(adoptDraft).toHaveBeenCalledWith('draft_1');
     await waitFor(() => expect(screen.getByText('行程页落点')).toBeTruthy());
     expect(getPlan).toHaveBeenCalledWith('plan_m4b');
   });
@@ -233,7 +241,7 @@ describe('导入页 · 自动识别与旧按钮移除', () => {
     expect(createArg?.source_channel).toBe('inbox_text');
     expect(createArg?.issues?.some((issue) => issue.code === 'SCHEDULE_PARTIAL')).toBe(true);
     expect(createArg?.issues?.some((issue) => issue.code === 'IMPORT_DRAFT_NOT_ADOPTABLE')).toBe(true);
-    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    expect(adoptDraft).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
   });
 
@@ -293,7 +301,7 @@ describe('导入页 · 逐条选择与草稿', () => {
     );
     expect(createArg?.source_channel).toBe('inbox_json');
     expect(createArg?.issues?.some((issue) => issue.code === 'XREF_ORPHAN_RATING')).toBe(false);
-    expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1');
+    expect(adoptDraft).toHaveBeenCalledWith('draft_1');
   });
 
   it('改选「原样保留」→ 仍是可导入状态，但明确标为已保留；确认时带上保留标记', async () => {
@@ -316,7 +324,7 @@ describe('导入页 · 逐条选择与草稿', () => {
     expect(createArg?.payload.ratings?.['wuming']).toBeTruthy();
     const orphanIssue = createArg?.issues?.find((issue) => issue.code === 'XREF_ORPHAN_RATING');
     expect(orphanIssue?.kept).toBe(true);
-    expect(draftsApi.adopt).toHaveBeenCalledWith('draft_1');
+    expect(adoptDraft).toHaveBeenCalledWith('draft_1');
   });
 
   it('首次导入可点「先存草稿」：只建草稿不采纳，进入确认页', async () => {
@@ -325,7 +333,7 @@ describe('导入页 · 逐条选择与草稿', () => {
     expect(screen.getByTestId('inbox-adopt')).toBeTruthy();
     fireEvent.click(screen.getByTestId('inbox-save-draft'));
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
-    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    expect(adoptDraft).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
   });
 
@@ -341,7 +349,7 @@ describe('导入页 · 逐条选择与草稿', () => {
 
     fireEvent.click(screen.getByTestId('inbox-review-draft'));
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
-    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    expect(adoptDraft).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByText('评审页落点')).toBeTruthy());
   });
 
@@ -430,7 +438,7 @@ describe('导入页 · 逐条选择与草稿', () => {
     await waitFor(() => expect(draftsApi.create).toHaveBeenCalledTimes(1));
     const createArg = vi.mocked(draftsApi.create).mock.calls[0]?.[1];
     expect(createArg?.issues?.some((issue) => issue.code === 'IMPORT_DRAFT_NOT_ADOPTABLE')).toBe(true);
-    expect(draftsApi.adopt).not.toHaveBeenCalled();
+    expect(adoptDraft).not.toHaveBeenCalled();
   });
 
   it('改选「删掉这条口碑」→ 恢复能采纳，导入的行程里不再有这条口碑', async () => {
@@ -495,7 +503,7 @@ describe('导入页 · 逐条选择与草稿', () => {
   });
 
   it('建草稿成功但采纳失败：保留草稿，按钮变「重试采纳」，重试只采纳不重复建草稿', async () => {
-    vi.mocked(draftsApi.adopt).mockRejectedValueOnce(new Error('网络开小差了'));
+    vi.mocked(adoptDraft).mockRejectedValueOnce(new Error('网络开小差了'));
     renderPage();
     await pasteAndWait(JSON.stringify({ trip: cleanTrip() }), '能采纳');
 
@@ -505,8 +513,8 @@ describe('导入页 · 逐条选择与草稿', () => {
     expect(screen.getByTestId('inbox-adopt').textContent).toContain('重试采纳');
 
     fireEvent.click(screen.getByTestId('inbox-adopt'));
-    await waitFor(() => expect(draftsApi.adopt).toHaveBeenCalledTimes(2));
-    expect(draftsApi.adopt).toHaveBeenLastCalledWith('draft_1');
+    await waitFor(() => expect(adoptDraft).toHaveBeenCalledTimes(2));
+    expect(adoptDraft).toHaveBeenLastCalledWith('draft_1');
     expect(draftsApi.create).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByText('行程页落点')).toBeTruthy());
   });

@@ -177,7 +177,7 @@ export async function createShareLink(
   }
 
   const tokenCiphertext = encryptSecret(token, deps.tokenSecret);
-  const passwordHash = input.password ? hashPassword(input.password) : null;
+  const passwordHash = input.password ? await hashPassword(input.password) : null;
   const insertLink = async (db: Database): Promise<void> => {
     await new ShareRepository(db).create({
       id,
@@ -325,7 +325,7 @@ export async function getPublicPlan(
     if (!password) {
       throw new AppError(423, 'PASSWORD_REQUIRED', {}, '该链接需要访问密码');
     }
-    if (!verifyPassword(password, row.password_hash)) {
+    if (!(await verifyPassword(password, row.password_hash))) {
       const maxErrors = deps.maxPasswordErrors ?? 3;
       const state = await deps.share.registerPasswordFailure(row.id, maxErrors, lockMs, nowIso());
       if (state.lockedUntil) {

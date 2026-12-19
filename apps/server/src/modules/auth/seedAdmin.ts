@@ -77,7 +77,7 @@ export async function ensureDefaultAdmin(
       id,
       email,
       phone: null,
-      passwordHash: hashPassword(input.password),
+      passwordHash: await hashPassword(input.password),
       displayName: displayNameFromEmail(email),
       createdAt: now,
     });
@@ -100,9 +100,9 @@ export async function ensureDefaultAdmin(
   }
 
   // ── ② 账号已存在：按环境变量校正口令与角色 ───────────────────────
-  const passwordSynced = !verifyPassword(input.password, existing.password_hash);
+  const passwordSynced = !(await verifyPassword(input.password, existing.password_hash));
   if (passwordSynced) {
-    await deps.users.updatePasswordHash(existing.id, hashPassword(input.password), now);
+    await deps.users.updatePasswordHash(existing.id, await hashPassword(input.password), now);
     // 【为什么清会话】口令被换掉通常意味着「上一次的口令不该再有效」；
     // 保留旧会话等于让口令轮换形同虚设。设备凭证与 MCP 令牌一并吊销。
     await revokeAllUserCredentials(deps.db, existing.id, now, 'password_sync');

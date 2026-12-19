@@ -14,6 +14,7 @@ import { join } from 'node:path';
 
 import { Client } from 'pg';
 
+import { postgresSslConfig } from '../db/driver/postgres.js';
 import type { DriverName } from '../db/driver/types.js';
 
 /** SQLite 锁文件名。 */
@@ -193,7 +194,7 @@ async function acquirePostgresLock(
   const token = randomUUID();
   const client = new Client({
     connectionString: databaseUrl,
-    ssl: ssl ? { rejectUnauthorized: false } : undefined,
+    ssl: postgresSslConfig(ssl),
   });
 
   try {

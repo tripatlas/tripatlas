@@ -13,10 +13,13 @@ import {
   PROBE_MIGRATIONS,
   collectAttachmentGarbage,
   createSqliteBackupPort,
+  createSqliteBoundCommandRunner,
   createSqliteMaintenanceCoordinator,
   createSqliteOperatorBindingProvider,
   createSqliteProbeStore,
   createSqliteWorkspaceStore,
+  createSyncCoordinator,
+  createSyncPort,
   getUserVersion,
   migrate,
   resetStaleMaintenance,
@@ -32,10 +35,30 @@ import { createFallbackAiTransport, createNativeAiTransport } from './adapters/n
 import { createMobilePlatformAdapter } from './adapters/mobilePlatform.js';
 import { NativeSqlite } from './adapters/nativeBridge.js';
 import { createNativeSqliteDriver } from './adapters/nativeDriver.js';
-import { createNativeSecretStore } from './adapters/secureStore.js';
+import { createNativeSecretStore, type NativeSecretStore } from './adapters/secureStore.js';
+import { createMobileSyncCredentialStore } from './adapters/syncCredentialStore.js';
+import {
+  bindTransportToSyncPort,
+  createFetchSyncTransport,
+  createNativeSyncTransport,
+  withDevFetchFallback,
+} from './adapters/syncTransport.js';
+
+/** 客户端同步协议版本线（服务端最低客户端版本为 0.2.0）。 */
+const MOBILE_SYNC_CLIENT_VERSION = '0.2.0';
+const INSTANCE_ID_KEY = 'app.instanceId';
 
 function safeMessage(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+/** 安装级实例 ID：保存在安全存储非 `sync:` 命名空间，解绑/退出清理凭证时不会改变。 */
+async function resolveInstanceId(secrets: NativeSecretStore): Promise<string> {
+  const existing = (await secrets.get(INSTANCE_ID_KEY))?.trim();
+  if (existing) return existing;
+  const created = crypto.randomUUID();
+  await secrets.set(INSTANCE_ID_KEY, created);
+  return created;
 }
 
 function sqlString(value: string): string {
@@ -165,6 +188,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
       ? { protocol: 'openai_chat' as const, baseUrl: envBase, model: envModel, apiKey: envKey }
       : undefined;
 
+  const operatorBinding = createSqliteOperatorBindingProvider(workspaceDriver);
   const app = createWorkspaceApp({
     store: workspaceStore,
     clock,
@@ -175,12 +199,64 @@ export async function createMobileServices(log: (line: string) => void): Promise
     files,
     workspaceName: '我的旅行空间',
     ownerDisplayName: '我',
-    operatorBinding: createSqliteOperatorBindingProvider(workspaceDriver),
+    operatorBinding,
     maintenance,
     ...(defaultAi ? { defaultAi } : {}),
   });
+
+  // 同步通道与协调器：独立原生 HTTPS 插件优先；仅 DEV 且显式开关时允许 localhost HTTP 调试。
+  const instanceId = await resolveInstanceId(secrets);
+  const credentials = createMobileSyncCredentialStore(secrets);
+  const allowInsecureLocalhost =
+    import.meta.env.DEV && import.meta.env.VITE_SYNC_ALLOW_INSECURE_LOCALHOST === 'true';
+  const nativeSyncTransport = createNativeSyncTransport({
+    getDeviceToken: () => credentials.readActiveDeviceToken(instanceId),
+    allowInsecureLocalhost,
+  });
+  // WebView fetch 只在开发构建作为明确网络/CORS 错误的回退；正式包仅保留原生 HTTPS 通道。
+  const syncTransport = import.meta.env.DEV
+    ? withDevFetchFallback(
+        nativeSyncTransport,
+        createFetchSyncTransport({
+          getDeviceToken: () => credentials.readActiveDeviceToken(instanceId),
+          allowInsecureLocalhost,
+        }),
+      )
+    : nativeSyncTransport;
+  const boundCommands = createSqliteBoundCommandRunner(workspaceDriver, { now: clock.nowIso });
+  const coordinator = createSyncCoordinator({
+    driver: workspaceDriver,
+    maintenance,
+    transport: syncTransport,
+    boundCommands,
+    attachmentFiles: files,
+    clock,
+    clientVersion: MOBILE_SYNC_CLIENT_VERSION,
+  });
+  try {
+    await coordinator.prepareAfterStartup();
+  } catch (error) {
+    log(`sync.startup.prepare.failed=${safeMessage(error)}`);
+  }
+  const sync = bindTransportToSyncPort(
+    createSyncPort({
+      driver: workspaceDriver,
+      coordinator,
+      boundCommands,
+      transport: syncTransport,
+      credentials,
+      maintenance,
+      attachmentFiles: files,
+      store: workspaceStore,
+      operatorBinding,
+      clock,
+      instanceId,
+      clientVersion: MOBILE_SYNC_CLIENT_VERSION,
+    }),
+    syncTransport,
+  );
   const workspaceInfo = await app.workspace.info();
-  log(`workspace.info id=${workspaceInfo.id} name=${workspaceInfo.name}`);
+  log(`workspace.info id=${workspaceInfo.id}`);
   const aiConfig = await app.ai.getConfig();
   log(`workspace.ai.configured=${aiConfig.configured} model=${aiConfig.model || 'none'}`);
   const platform = createMobilePlatformAdapter();
@@ -236,10 +312,11 @@ export async function createMobileServices(log: (line: string) => void): Promise
   };
 
   return {
-    capabilities: createCapabilityProfile('local'),
+    capabilities: createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true }),
     probe,
     diagnostics,
     app,
     platform,
+    sync,
   };
 }

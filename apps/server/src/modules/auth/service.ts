@@ -32,6 +32,59 @@ export interface AuthServiceDeps {
   members: MemberRepository;
   /** 日志器。 */
   logger: Logger;
+  /** 登录失败锁定：窗口内允许的最大连续失败次数。 */
+  loginMaxFailures?: number;
+  /** 登录失败锁定时长（毫秒）。 */
+  loginLockMs?: number;
+  /** 登录失败计数窗口（毫秒）。 */
+  loginFailureWindowMs?: number;
+}
+
+/** 登录失败锁定默认值（未注入配置时使用）。 */
+const DEFAULT_LOGIN_MAX_FAILURES = 5;
+const DEFAULT_LOGIN_LOCK_MS = 15 * 60 * 1000;
+const DEFAULT_LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
+
+/**
+ * 固定 dummy 哈希：账号不存在时也执行一次同参数 scrypt，避免通过响应时延枚举邮箱。
+ * 该哈希对应任意随机密码，仅用于恒定工作量校验，不用于任何真实账号。
+ */
+const DUMMY_PASSWORD_HASH =
+  'scrypt$16384$8$1$AQEBAQEBAQEBAQEBAQEBAQ==$qLhujLzY8OI+80yxgnwBbFh4SSaiAuNebN0L50FTOR1X5y/f+OKVYdvT7SrmJ6BgoI+Y24dYVgizaApHQ+eKoQ==';
+
+interface LoginAttemptState {
+  failures: number[];
+  lockedUntil: number;
+}
+
+/** 进程内登录失败记录（单实例部署）：按规范化邮箱计数，不存在账号同样计数以避免枚举。 */
+const loginAttempts = new Map<string, LoginAttemptState>();
+
+function pruneLoginAttempts(now: number, windowMs: number): void {
+  if (loginAttempts.size < 2048) return;
+  for (const [key, state] of loginAttempts) {
+    const expiredFailures = state.failures.every((at) => at <= now - windowMs);
+    if (state.lockedUntil <= now && expiredFailures) loginAttempts.delete(key);
+  }
+  while (loginAttempts.size > 10_000) {
+    const oldest = loginAttempts.keys().next().value as string | undefined;
+    if (oldest === undefined) break;
+    loginAttempts.delete(oldest);
+  }
+}
+
+function throwLoginLocked(lockedUntil: number, now: number): never {
+  const retryAfterMs = Math.max(1000, lockedUntil - now);
+  throw new AppError(
+    429,
+    'RATE_LIMITED',
+    {
+      reason: 'login_locked',
+      retry_after_ms: retryAfterMs,
+      retry_after_seconds: Math.ceil(retryAfterMs / 1000),
+    },
+    '登录失败次数过多，请稍后重试',
+  );
 }
 
 /** 对外的用户视图（不含任何敏感字段）。 */
@@ -91,7 +144,7 @@ export async function register(
 
   const id = newId('user');
   const createdAt = nowIso();
-  const passwordHash = hashPassword(input.password);
+  const passwordHash = await hashPassword(input.password);
 
   await deps.users.create({
     id,
@@ -121,10 +174,33 @@ export async function login(
   deps: AuthServiceDeps,
   input: { email: string; password: string },
 ): Promise<AuthResult> {
-  const user = await deps.users.findByEmail(input.email.trim().toLowerCase());
-  if (!user || !verifyPassword(input.password, user.password_hash)) {
+  const normalizeEmail = input.email.trim().toLowerCase();
+  const maxFailures = Math.max(1, deps.loginMaxFailures ?? DEFAULT_LOGIN_MAX_FAILURES);
+  const lockMs = Math.max(0, deps.loginLockMs ?? DEFAULT_LOGIN_LOCK_MS);
+  const windowMs = Math.max(1, deps.loginFailureWindowMs ?? DEFAULT_LOGIN_FAILURE_WINDOW_MS);
+  const now = Date.now();
+  const attempt = loginAttempts.get(normalizeEmail);
+  if (attempt?.lockedUntil && attempt.lockedUntil > now) {
+    throwLoginLocked(attempt.lockedUntil, now);
+  }
+  if (attempt?.lockedUntil && attempt.lockedUntil <= now) {
+    loginAttempts.delete(normalizeEmail);
+  }
+
+  const user = await deps.users.findByEmail(normalizeEmail);
+  // 账号不存在时仍校验固定 dummy 哈希，保证与错误密码具有相同的 scrypt 工作量。
+  const passwordOk = await verifyPassword(input.password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+  if (!user || !passwordOk) {
+    const previous = loginAttempts.get(normalizeEmail);
+    const cutoff = now - windowMs;
+    const failures = (previous?.failures ?? []).filter((at) => at > cutoff);
+    failures.push(now);
+    const lockedUntil = failures.length >= maxFailures ? now + lockMs : 0;
+    loginAttempts.set(normalizeEmail, { failures, lockedUntil });
+    pruneLoginAttempts(now, windowMs);
     throw AppError.unauthorized('邮箱或密码不正确');
   }
+  loginAttempts.delete(normalizeEmail);
   if (user.status === 'banned') {
     const until = user.banned_until ? `（至 ${user.banned_until}）` : '（永久）';
     throw new AppError(403, 'FORBIDDEN', { reason: 'account_banned' }, `账号已被封禁${until}`);

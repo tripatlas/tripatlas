@@ -43,7 +43,7 @@
 ## 原生桥接规则
 
 - 原生层只提供通用宿主能力：SQLite 执行与事务、安全存储、应用私有文件、文件导出与系统分享、返回键、网络状态、生命周期。业务规则、业务表结构与结算逻辑不进入 Java/原生代码。
-- 现有插件：`TriAtlasSqlite` 负责原生 SQLite 执行与数据库路径（社区驱动不可用时的回退通道），`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择、系统分享与剪贴板，`TriAtlasFiles` 负责附件私有文件，`TriAtlasHttp` 负责模型请求的原生 HTTP 回退；Capacitor 的 `App` 插件只用于返回键事件。
+- 现有插件：`TriAtlasSqlite` 负责原生 SQLite 执行与数据库路径（社区驱动不可用时的回退通道），`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择、系统分享与剪贴板，`TriAtlasFiles` 负责附件私有文件，`TriAtlasHttp` 负责模型请求的原生 HTTP 回退，`TriAtlasSyncHttp` 负责同步专用的 HTTPS 通道（GET/POST/DELETE、二进制上限读取、超时/取消、TLS-only、禁止重定向）；Capacitor 的 `App` 插件用于返回键事件与回前台触发同步。
 - 新增桥接按以下顺序接入：在 `packages/core/src/ports` 定义端口；在 `apps/mobile/src/adapters` 实现适配器；需要原生插件时在插件类和 `MainActivity` 注册；通过 `createWorkspaceApp` 或 `createMobileServices` 注入；补充失败与降级测试。
 - 页面不直接调用 Capacitor 插件。宿主能力缺失时由适配器降级或返回明确错误，不让 UI 感知具体插件。
 - Android 最低 API 26，`compileSdk`/`targetSdk` 37；工程允许中文路径（`android.overridePathCheck=true`）。原生代码保持 Java/Groovy 即可，确需自定义插件时可用 Kotlin。最低版本兼容通过 Android Lint `NewApi` 与代码兼容约束维护，不单独准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。

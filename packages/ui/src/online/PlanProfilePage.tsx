@@ -17,6 +17,7 @@ import Chip from '@mui/material/Chip';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import PlatformDatePicker from './components/PlatformDatePicker.js';
+import { SyncConflictEntry } from './components/SyncConflictEntry.js';
 import { useAsyncData } from './hooks/useAsyncData.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanForm } from './services.js';
 
@@ -189,6 +190,7 @@ export function PlanProfilePage(): JSX.Element {
             这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。
           </p>
         </div>
+        {plan.sync_bound === true ? <SyncConflictEntry planId={planId} syncBound /> : null}
       </div>
 
       <div className="ta-card" style={{ padding: 20 }}>

@@ -12,3 +12,4 @@ export * from './userCopy.js';
 export * from './endpoints.js';
 export * from './failurePolicy.js';
 export * from './backoff.js';
+export * from './localSyncView.js';

@@ -1,0 +1,44 @@
+# 同步运维、日志、审计与演练
+
+本文汇总同步首版的服务端日志/审计边界、保留期与演练步骤；部署拓扑见 [sync-deployment.md](sync-deployment.md)，协议与备份恢复流程见 [sync-design.md](sync-design.md)。
+
+## 1. 日志与可观测性
+
+- 运行日志为单行 JSON（`requestLogger`/`logger`）：只包含时间、级别、事件名、`route`、`method`、`status`、`durationMs`、`requestId`、`actorId`、脱敏 `ip` 与错误码/脱敏原因等元数据。
+- 禁止记录请求/响应正文、令牌、授权头、密码、模型 Key、计划标题、备注、文件名与完整邮箱；`logger.redact` 与 `errorHandler` 只输出白名单字段与截断后的结构化原因。未匹配路由统一记录为 `unmatched`，不记录原始路径。
+- 可观测性指标只允许延迟、数量、字节数与错误码（如 `sync.push`/`sync.pull` 的周期计数、耗时、字节、`code`）；不记录计划内容、附件内容或令牌。
+- 溯源：HTTP 日志与审计用 `requestId` 串联；配额拒绝写审计 `sync.quota.denied` 并只包含元数据。
+- 移动端探针与日志：`console.log('[PROBE] ...')`/原生 `logcat` 不输出令牌、密钥、密码或授权头；`apps/mobile/scripts/check-release-secrets.mjs` 同时提供 `findSecretKinds`（发布产物）与 `findSensitiveLogLeaks`（探针/logcat），`apps/mobile/test/logPrivacy.test.ts` 静态扫描移动端与 Java 源码，`device-smoke.mjs` 在设备冒烟时扫描 `logcat`。
+
+## 2. 审计覆盖清单
+
+审计只能经 `apps/server/src/lib/audit.ts` 的 `writeAudit`/`writeDeniedAudit` 写入，表 `audit_log` 只增不改，应用不提供修改/删除 API。当前覆盖：
+
+- 平台与账号：`platform.user.grant_superadmin`、`platform.user.revoke_superadmin`、`platform.user.ban`、`platform.user.unban`、`platform.user.password_reset`、`platform.user.password_sync`、`platform.ai_config.update/delete/test`、`platform.mcp_config.update`、`mcp.tool_call`；
+- 平台只读与治理：`platform.plan.list/view/flag`、`platform.expense.amount_update/payment_act`、`platform.share_link.delete`、`platform.user.list`、`audit_log.view`、`platform.access.denied`；
+- 计划协作：`plan.member.role_change`、`plan.member.remove`、`draft.create/adopt/reject/discard`；
+- 同步域：`device.register/revoke/rotate`、`sync.bind.confirm`、`plan.command.apply`、`sync.quota.denied`、`plan.backfill.complete`、`sync.projection.rebuild`、`plan.purge`；
+- 实例恢复：恢复完成写入 `system.recovery_completed` 审计（目标 `system`，记录恢复计划与代次提升），默认管理员种子与口令同步也写审计。
+
+审计快照只记录摘要：敏感键名（password/secret/token/credential/contact/phone/email/note/cookie/authorization 等）打码为 `[redacted]`，数组只记录长度/标量摘要，字符串截断为 200 字符；不保存完整载荷。
+
+### 保留期
+
+- 配置项 `AUDIT_RETENTION_DAYS` 默认 365 天，作为部署方的审计保留目标；`audit_log` 在应用内没有删除接口或后台自动清理任务（只增不改）。
+- 达到保留期的归档/清理由部署者在停机维护窗口完成：先按备份流程导出数据库，再对 `audit_log` 做受控归档；不要把生产审计和业务备份混放，不要删除未归档的近期审计。
+- 审计随数据库备份保留；恢复旧备份会恢复备份时点的审计记录，不会恢复备份之后的事件，应在恢复演练中一并核对。
+
+## 3. 定期演练
+
+1. **备份与恢复 dry-run**：按 [sync-design.md](sync-design.md) 使用 `createServerBackup`/`recoverInstance`（CLI：`node apps/server/dist/instance/recover-cli.js --backup <backupDir>`，不带 `--apply`）检查备份清单、缺失/损坏文件与计划提升的 epoch；核对 stdout 报告的 `nextEpoch` 与 `previous` 状态。`instance-backup.test.ts` 覆盖 SQLite/PostgreSQL 备份、dry-run 与 apply。
+2. **同步体检**：`node apps/server/dist/modules/syncLibrary/health-cli.js` 输出库/epoch/最新序号、未压缩日志、孤立或缺失 blob、过期绑定会话与未清理暂存；`health-cli.test.ts` 覆盖健康、缺失与损坏 blob、暂存与状态不一致。
+3. **Blob 对账 dry-run**：`node apps/server/dist/blob/cli.js reconcile`（不带 `--apply`）只报告缺失/损坏/未迁移票据与 blob，修复需显式 `--apply`；`blob-storage.test.ts` 覆盖。
+4. **投影一致性**：`node apps/server/dist/modules/syncLibrary/projection-cli.js --verify` 对合并状态与投影做一致性检查；`--apply` 才从合并状态与操作日志重建投影。`projection-maintenance.test.ts` 覆盖。
+5. **同步一致性恢复**：恢复旧备份、游标超前或账号库代次变化后，设备端按错误矩阵处理（`CURSOR_AHEAD`/`LIBRARY_EPOCH_CHANGED` 本地领先时 fork 预览，否则快照引导并保留待发送修改；`PLAN_PURGED` 只清对应计划；`LIBRARY_PURGED` 清同步状态但保留本地业务数据）。演练后执行 `health-cli` 与 `projection-cli --verify`，并用两台设备确认收敛。
+
+## 4. 规模与性能验证
+
+- SQLite 基线：`apps/server/test/sync-scale.test.ts` 在多设备副本下批量推送并校验落库/拉取计数与耗时上限，作为回归基线。
+- PostgreSQL：设置 `TEST_DATABASE_URL=postgres://user:pass@host:5432/db` 后运行 `npm test --workspace=@tripatlas/server`，其中 `db-integration.test.ts`、`dual-driver-equivalence.test.ts` 与事务/实例锁测试会验证 PostgreSQL 方言、并发事务串行化与迁移等价。
+- 大规模数据（大计划、多版本、大量账单、多设备并发）建议在预发布环境按与生产同量级的数据导入后执行上述测试与 `health-cli`/`projection-cli --verify`，关注推送/拉取耗时、检查点生成长度、库行锁等待与数据库增长；不要用生产真实内容做压测。
+- 发现性能退化时先检查是否触发全量投影重建、未压缩日志过多或冲突候选膨胀，再决定调大检查点频率或优化查询，不通过关闭快照上限或审计绕过。

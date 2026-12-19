@@ -230,7 +230,14 @@ export function createApp(context: AppContext): Express {
   });
 
   // ── 依赖包 ──────────────────────────────────────────────────
-  const authDeps = { db, users: context.users, sessions: context.sessions };
+  const authDeps = {
+    db,
+    users: context.users,
+    sessions: context.sessions,
+    loginMaxFailures: config.authLoginMaxFailures,
+    loginLockMs: config.authLoginLockMs,
+    loginFailureWindowMs: config.authLoginFailureWindowMs,
+  };
   const rbacDeps = { db, users: context.users, sessions: context.sessions, members: context.members };
   const shareCache = new TtlCache(60_000);
   const shareTokenSalt = loadOrCreateShareTokenSalt(config.dataDir);

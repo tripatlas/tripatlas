@@ -38,6 +38,8 @@ npm ci
 
 当 WebView 因 CORS 拦截用户配置的模型地址时，App 会改用原生 HTTP 插件（`TriAtlasHttp`）直连该地址，不经过任何 TripAtlas 平台代理；两个通道都失败时展示合并后的错误原因。系统剪贴板不可用时复制操作会改走原生剪贴板插件。AI 服务配置支持任意 OpenAI 兼容、Anthropic Messages 与 Gemini generateContent 协议地址；使用 OpenCode Go 网关（`https://opencode.ai/inference/go/openai/v1`）时会自动附带稳定的会话标识头。
 
+账号计划库同步使用独立原生 HTTPS 通道（`TriAtlasSyncHttp`），在「设置 → 账号同步」中显式配置服务端地址、登录并确认绑定预览后才上传或下载；同步凭证保存在 `TriAtlasSecure` 的独立命名空间，与 AI Key 隔离，退出/解绑只清理同步凭证。开发期可显式设置 `VITE_SYNC_ALLOW_INSECURE_LOCALHOST=true` 允许回环 HTTP，并可在明确网络/CORS 错误时回退 WebView `fetch`；正式构建仅使用原生 HTTPS 通道。部署与 TLS/CORS 要求见 `docs/sync-deployment.md`。
+
 ### Web 端配置
 
 配置写在 `apps/web/.env.local`，示例见 `apps/web/.env.example`：

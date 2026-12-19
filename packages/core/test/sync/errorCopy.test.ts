@@ -92,6 +92,14 @@ describe('同步错误码文案与状态映射', () => {
     expect(resolveSyncFailureCopy({ network: true, status: 503 }).code).toBe('NETWORK_UNAVAILABLE');
   });
 
+  it('传输层 TLS 与响应上限错误有明确文案且保留本地数据', () => {
+    expect(SYNC_ERROR_COPY.TLS_ERROR.title).toContain('校验');
+    expect(SYNC_ERROR_COPY.TLS_ERROR.message).toContain('证书');
+    expect(SYNC_ERROR_COPY.TLS_ERROR.preserveLocalData).toBe(true);
+    expect(SYNC_ERROR_COPY.SYNC_RESPONSE_TOO_LARGE.message).toContain('上限');
+    expect(SYNC_ERROR_COPY.SYNC_RESPONSE_TOO_LARGE.preserveLocalData).toBe(true);
+  });
+
   it('普通 403/410/5xx/429 可退避重试且不清数据', () => {
     for (const input of [{ status: 403 }, { status: 410 }, { status: 500 }, { status: 429 }]) {
       expect(resolveSyncFailureCopy(input).retry).toBe('backoff');

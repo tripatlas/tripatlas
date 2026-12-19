@@ -1,0 +1,96 @@
+# 同步服务端部署与移动端接入
+
+本文描述 TriAtlas 同步服务端与移动端的 HTTPS 部署要求。字段与协议语义以 [sync-design.md](sync-design.md) 为准。
+
+## 1. 受支持拓扑
+
+- 公网只暴露受支持的反向代理（Caddy 或 Nginx），由代理终止 TLS 并转发到同一主机或私有网络内的 TriAtlas 应用。
+- 应用只监听回环或私有地址（`HOST=127.0.0.1` 或容器/VPN 私网地址，`PORT=8080`），不要将 Node 端口直接暴露到公网，也不要让代理通过明文网络跨主机连接应用。
+- 单实例运行：服务端使用实例锁；不要在同一数据库上启动多个实例。
+- `TRUST_PROXY=true` 仅在确实位于可信反向代理之后启用，并设置 `TRUSTED_PROXY_COUNT=1`（每增加一层受控代理递增）；不要对公网直连的实例启用。
+- 生产环境（`NODE_ENV=production`）下 `/api/auth/*` 与 `/api/sync/*` 在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`；代理需正确转发协议（Caddy 自动处理，Nginx 设置 `X-Forwarded-Proto`）。
+- HSTS 由反向代理设置，确认整站 HTTPS 可用后再启用长 `max-age`。
+
+## 2. Caddy 示例
+
+```caddyfile
+sync.example.com {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+应用进程环境：
+
+```text
+NODE_ENV=production
+HOST=127.0.0.1
+PORT=8080
+TRUST_PROXY=true
+TRUSTED_PROXY_COUNT=1
+CORS_ORIGINS=https://app.example.com,https://localhost
+```
+
+## 3. Nginx 示例
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name sync.example.com;
+
+    ssl_certificate     /etc/ssl/tripatlas/fullchain.pem;
+    ssl_certificate_key /etc/ssl/tripatlas/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_request_buffering off;
+        proxy_read_timeout 180s;
+        client_max_body_size 0;
+    }
+}
+```
+
+`/api/sync/*` 的推送、绑定暂存与快照请求可能超过普通 JSON 体积，代理层不要套用更小的请求体限制或过短的读超时；应用自身负责鉴权、限流、配额与请求体上限。代理与回环/私网之间的 HTTP 转发不得跨越不可信网络。
+
+## 4. CORS 来源
+
+`CORS_ORIGINS` 是逗号分隔的精确来源白名单，生产环境必须显式配置；空列表表示不允许任何跨域来源。需要跨域访问 API 的 Web 前端写其实际 origin（如 `https://app.example.com`）。
+
+Android 端 WebView 的本地 origin 是 `https://localhost`（Capacitor 从包内资源加载）。当使用 WebView 通道（开发期 fetch 回退、浏览器调试或需要 WebView 发起的跨域请求）时，将 `https://localhost` 加入白名单，例如：
+
+```text
+CORS_ORIGINS=https://app.example.com,https://localhost
+```
+
+- 只允许精确 origin，不使用 `*`，也不要加入 `http://localhost` 以外的明文来源。
+- 正式 Android 包同步请求走独立原生 `TriAtlasSyncHttp` 插件，不受 WebView CORS 限制；不要把 `https://localhost` 当作原生通道可用性的前提，也不要将其暴露给不受信任的 Web 页面。
+- 开发机的 `http://localhost:<port>` 仅在显式调试场景按实际端口加入，不写入生产配置。
+
+## 5. 移动端 TLS 与调试开关
+
+- 移动端同步通道只接受 HTTPS；自签证书或证书链不受信任时，原生插件以 `TLS_ERROR` 失败并显示证书校验提示，不提供跳过证书校验的选项。测试环境请为测试域名配置受 Android 系统信任的证书（例如测试 CA 签发的证书）；不要为正式包加入放行自签证书的配置。
+- 调试回环 HTTP 需要开发构建显式设置 `VITE_SYNC_ALLOW_INSECURE_LOCALHOST=true`，且只允许 `localhost` / `127.0.0.1` / `::1`；正式构建忽略该开关。
+- 正式包不内置任何测试服务器地址；服务端地址由用户在设置内显式输入。
+- 应用不接管系统代理或禁用 TLS 校验；原生同步通道禁止跨源重定向，3xx 响应直接拒绝，不向重定向目标转发 `Authorization` 头。
+
+## 6. PostgreSQL SSL
+
+- 生产 PostgreSQL 连接启用 `DB_SSL=true`；驱动对服务端证书执行严格校验（`rejectUnauthorized: true`），不再跳过证书验证。
+- 使用私有 CA 或自签服务端证书时，把 CA 证书放入受控文件并通过 Node 的 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 提供给服务进程、备份/恢复 CLI 与 `pg_dump`/`pg_restore`；不要让数据库连接串跳过证书校验。
+- PostgreSQL 的 `sslrootcert` 可通过 `DATABASE_URL` 参数配合 libpq 工具；Node 驱动使用系统信任库或 `NODE_EXTRA_CA_CERTS`。
+- 连接主机名必须与数据库证书 SAN 匹配；不要通过关闭校验或把 `DB_SSL=false` 绕过证书错误。

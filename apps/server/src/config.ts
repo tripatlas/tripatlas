@@ -109,6 +109,12 @@ export interface Config {
   jsonBodyLimit: number;
   /** 优雅停机等待在途请求的时长（毫秒）。 */
   shutdownGraceMs: number;
+  /** 登录失败锁定：窗口内允许的最大连续失败次数（达到后锁定）。 */
+  authLoginMaxFailures: number;
+  /** 登录失败锁定持续时间（毫秒）。 */
+  authLoginLockMs: number;
+  /** 登录失败计数窗口（毫秒）。 */
+  authLoginFailureWindowMs: number;
   /** 分享链接访问限流：窗口秒数。 */
   shareRateWindowSec: number;
   /** 分享链接访问限流：窗口内最大次数。 */
@@ -437,6 +443,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     shareDefaultDays: readInt(env, 'SHARE_DEFAULT_DAYS', 7),
     jsonBodyLimit: readInt(env, 'JSON_BODY_LIMIT', 2 * 1024 * 1024),
     shutdownGraceMs: readInt(env, 'SHUTDOWN_GRACE_MS', 30_000),
+    authLoginMaxFailures: readInt(env, 'AUTH_LOGIN_MAX_FAILURES', 5),
+    authLoginLockMs: readInt(env, 'AUTH_LOGIN_LOCK_MS', 15 * 60 * 1000),
+    authLoginFailureWindowMs: readInt(env, 'AUTH_LOGIN_FAILURE_WINDOW_MS', 15 * 60 * 1000),
     shareRateWindowSec: readInt(env, 'SHARE_RATE_WINDOW_SEC', 60),
     shareRateMax: readInt(env, 'SHARE_RATE_MAX', 30),
     sharePasswordLockMs: readInt(env, 'SHARE_PASSWORD_LOCK_MS', 30 * 60 * 1000),

@@ -12,7 +12,24 @@ const SECRET_PATTERNS = [
   { label: 'Anthropic API Key', regex: /sk-ant-[A-Za-z0-9_-]{16,}/ },
   { label: 'Google API Key', regex: /AIza[0-9A-Za-z_-]{30,}/ },
   { label: 'OpenAI 风格 API Key', regex: /sk-[A-Za-z0-9_-]{20,}/ },
+  { label: '同步设备凭证', regex: /\bttd_[A-Za-z0-9_-]{20,}/ },
 ];
+
+/** 日志/探针输出中的敏感模式（避免任何令牌、口令或授权头进入 logcat/探针）。 */
+const LOG_SECRET_PATTERNS = [
+  ...SECRET_PATTERNS,
+  { label: 'Bearer 授权令牌', regex: /Bearer\s+[A-Za-z0-9._~+/-]{16,}=*/i },
+  { label: '同步预览令牌字段', regex: /(?:preview_token|device_credential|sessionToken|apiKey|password)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}/i },
+];
+
+/** 扫描日志或探针文本中的敏感信息，只返回命中类型。 */
+export function findSensitiveLogLeaks(text) {
+  const kinds = [];
+  for (const { label, regex } of LOG_SECRET_PATTERNS) {
+    if (regex.test(text)) kinds.push(label);
+  }
+  return kinds;
+}
 
 const TEXT_EXTENSIONS = new Set([
   '.js',

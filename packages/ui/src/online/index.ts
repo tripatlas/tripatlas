@@ -44,6 +44,8 @@ export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
 export { PlanProfilePage } from './PlanProfilePage.js';
 export { PlanDetailPage } from './pages/PlanDetailPage.js';
+export { SyncConflictsPage } from './pages/SyncConflictsPage.js';
+export { SyncConflictEntry, type SyncConflictEntryProps } from './components/SyncConflictEntry.js';
 export { DraftsTab } from './pages/DraftsTab.js';
 export { ExpenseTab, type ExpenseTabProps } from './pages/ExpenseTab.js';
 export { ItineraryTab, type ItineraryTabProps } from './pages/ItineraryTab.js';
@@ -139,6 +141,9 @@ export {
   type OnlinePlanSummary,
   type OnlineSaveItineraryVersionInput,
   type OnlineServices,
+  type OnlineSyncConflict,
+  type OnlineSyncConflictCandidate,
+  type OnlineSyncConflictResolution,
 } from './services.js';
 export type {
   ExpenseQuery,

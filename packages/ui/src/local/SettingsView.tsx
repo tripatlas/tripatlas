@@ -21,12 +21,16 @@ export function SettingsView({
   app,
   workspace,
   platform,
+  syncAvailable = false,
+  onOpenSyncCenter,
   onWorkspaceChanged,
   onDataReplaced,
 }: {
   app: WorkspaceApp;
   workspace: WorkspaceInfo | null;
   platform?: PlatformAdapter;
+  syncAvailable?: boolean;
+  onOpenSyncCenter?: () => void;
   onWorkspaceChanged: () => void;
   onDataReplaced: () => Promise<void>;
 }) {
@@ -234,6 +238,21 @@ export function SettingsView({
           <button type="submit" disabled={busy}>重命名空间</button>
         </form>
       </div>
+
+      {syncAvailable && onOpenSyncCenter && (
+        <div className="ta-card" data-testid="settings-sync-card">
+          <h3>账号同步（自有计划库）</h3>
+          <p className="ta-muted">
+            登录只建立账号连接，不会上传、下载或改变本地空间；需要显式确认“合并此空间并开启同步”才会绑定账号计划库。
+            支持绑定预览、同步状态、设备管理、冲突解决、解除绑定与单独确认的移除本机副本；未绑定时本地功能与界面保持原样。
+          </p>
+          <div className="ta-actions">
+            <button type="button" className="ta-primary" onClick={onOpenSyncCenter} data-testid="settings-sync-entry">
+              打开同步与账号管理
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="ta-card">
         <h3>AI 服务配置</h3>

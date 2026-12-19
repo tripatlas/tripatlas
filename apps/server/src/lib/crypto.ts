@@ -11,7 +11,7 @@ import {
   createDecipheriv,
   createHash,
   randomBytes,
-  scryptSync,
+  scrypt as scryptCallback,
   timingSafeEqual,
 } from 'node:crypto';
 
@@ -112,14 +112,61 @@ export function decryptScopedSecret(payload: string, secret: string, scope: stri
   }
 }
 
+/** scrypt 并发上限：避免登录/注册高峰耗尽 libuv 线程池与内存。 */
+export const SCRYPT_MAX_CONCURRENCY = 2;
+
+let activeScrypt = 0;
+const scryptWaiters: Array<() => void> = [];
+
+async function acquireScryptSlot(): Promise<void> {
+  if (activeScrypt < SCRYPT_MAX_CONCURRENCY) {
+    activeScrypt += 1;
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    scryptWaiters.push(resolve);
+  });
+  activeScrypt += 1;
+}
+
+function releaseScryptSlot(): void {
+  activeScrypt = Math.max(0, activeScrypt - 1);
+  const next = scryptWaiters.shift();
+  if (next) next();
+}
+
+/** 异步 scrypt 派生，经进程内并发闸门限流。 */
+async function scryptDerive(
+  password: string,
+  salt: Buffer,
+  keylen: number,
+  options: { N: number; r: number; p: number },
+): Promise<Buffer> {
+  await acquireScryptSlot();
+  try {
+    return await new Promise<Buffer>((resolve, reject) => {
+      scryptCallback(password, salt, keylen, options, (error, derivedKey) => {
+        if (error) reject(error);
+        else resolve(derivedKey);
+      });
+    });
+  } finally {
+    releaseScryptSlot();
+  }
+}
+
 /**
- * 计算口令哈希。
+ * 计算口令哈希（异步，避免阻塞事件循环）。
  *
  * 格式：`scrypt$N$r$p$<saltBase64>$<hashBase64>` —— 参数随哈希一起存储，便于未来调参而不破坏旧哈希。
  */
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(SCRYPT_SALT_LEN);
-  const derived = scryptSync(password, salt, SCRYPT_KEYLEN, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P });
+  const derived = await scryptDerive(password, salt, SCRYPT_KEYLEN, {
+    N: SCRYPT_N,
+    r: SCRYPT_R,
+    p: SCRYPT_P,
+  });
   return [
     SCRYPT_PREFIX,
     String(SCRYPT_N),
@@ -130,8 +177,8 @@ export function hashPassword(password: string): string {
   ].join('$');
 }
 
-/** 校验口令是否与已存哈希匹配（恒定时间比较）。 */
-export function verifyPassword(password: string, stored: string): boolean {
+/** 校验口令是否与已存哈希匹配（异步 scrypt + 恒定时间比较）。 */
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const parts = stored.split('$');
   if (parts.length !== 6 || parts[0] !== SCRYPT_PREFIX) return false;
   const n = Number.parseInt(parts[1] ?? '', 10);
@@ -139,8 +186,10 @@ export function verifyPassword(password: string, stored: string): boolean {
   const p = Number.parseInt(parts[3] ?? '', 10);
   const salt = Buffer.from(parts[4] ?? '', 'base64');
   const expected = Buffer.from(parts[5] ?? '', 'base64');
-  if (!Number.isFinite(n) || !Number.isFinite(r) || !Number.isFinite(p) || expected.length === 0) return false;
-  const actual = scryptSync(password, salt, expected.length, { N: n, r, p });
+  if (!Number.isFinite(n) || !Number.isFinite(r) || !Number.isFinite(p) || expected.length === 0) {
+    return false;
+  }
+  const actual = await scryptDerive(password, salt, expected.length, { N: n, r, p });
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 

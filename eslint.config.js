@@ -85,6 +85,7 @@ export default tseslint.config(
       'no-restricted-imports': restrictedImports([
         'node:*',
         '@tripatlas/local-data',
+        '@tripatlas/sync',
         '@capacitor/*',
         '**/apps/**',
       ]),
@@ -97,6 +98,46 @@ export default tseslint.config(
         'indexedDB',
         'process',
       ],
+    },
+  },
+  {
+    // 本地壳与根入口不得引入在线壳/MUI/Emotion/路由，避免把在线 UI 带进移动端包。
+    files: [
+      'packages/ui/src/index.ts',
+      'packages/ui/src/AppRoot.tsx',
+      'packages/ui/src/local/**/*.{ts,tsx}',
+    ],
+    rules: {
+      'no-restricted-imports': restrictedImports([
+        '@tripatlas/ui/online',
+        '@tripatlas/ui/online/*',
+        '**/online/**',
+        '@mui/*',
+        '@mui',
+        '@emotion/*',
+        '@emotion',
+        'react-router',
+        'react-router-dom',
+        'react-router/*',
+      ]),
+    },
+  },
+  {
+    // 移动端：不引入在线壳/MUI/Emotion/路由，也不直接依赖服务端同步内核包。
+    files: ['apps/mobile/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': restrictedImports([
+        '@tripatlas/ui/online',
+        '@tripatlas/ui/online/*',
+        '@mui/*',
+        '@mui',
+        '@emotion/*',
+        '@emotion',
+        'react-router',
+        'react-router-dom',
+        'react-router/*',
+        '@tripatlas/sync',
+      ]),
     },
   },
   {

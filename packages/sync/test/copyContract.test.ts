@@ -20,6 +20,8 @@ describe('共享错误文案与同步内核错误码保持一致', () => {
     const transportOnly = new Set([
       'SESSION_EXPIRED',
       'NETWORK_UNAVAILABLE',
+      'TLS_ERROR',
+      'SYNC_RESPONSE_TOO_LARGE',
       'FORBIDDEN',
       'GONE',
       'RATE_LIMITED',

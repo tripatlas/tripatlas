@@ -46,6 +46,8 @@ export type SharedSyncErrorCode =
 export type SyncTransportErrorCode =
   | 'SESSION_EXPIRED'
   | 'NETWORK_UNAVAILABLE'
+  | 'TLS_ERROR'
+  | 'SYNC_RESPONSE_TOO_LARGE'
   | 'FORBIDDEN'
   | 'GONE'
   | 'RATE_LIMITED'
@@ -360,6 +362,22 @@ export const SYNC_ERROR_COPY: Readonly<Record<SyncFailureCode, SyncErrorCopy>> =
     title: '网络不可用',
     message: '当前无法连接到服务器，修改仍保存在本机，稍后会自动重试。',
     action: '等待网络恢复或手动重试',
+    retry: 'backoff',
+    preserveLocalData: true,
+  }),
+  TLS_ERROR: define({
+    code: 'TLS_ERROR',
+    title: '安全连接校验失败',
+    message: '无法验证同步服务器的 HTTPS 证书，连接已中止，本地数据与未发送的修改均已保留。',
+    action: '确认网络可信、系统时间正确并检查服务器证书后重试',
+    retry: 'backoff',
+    preserveLocalData: true,
+  }),
+  SYNC_RESPONSE_TOO_LARGE: define({
+    code: 'SYNC_RESPONSE_TOO_LARGE',
+    title: '同步响应超过大小上限',
+    message: '同步服务器返回的数据超过允许的大小上限，已停止接收，本地数据未受影响。',
+    action: '稍后重试；持续出现时联系服务器管理员',
     retry: 'backoff',
     preserveLocalData: true,
   }),

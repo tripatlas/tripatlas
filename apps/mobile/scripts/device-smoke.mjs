@@ -13,7 +13,9 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// Vite 5 会把静态 import 的 node:sqlite 当作未知模块，运行时经 require 加载。
+import { findSensitiveLogLeaks } from './check-release-secrets.mjs';
+
+// Vite 5 会把静态 import 的 node:sqlite 当作未知模块，运行时用 require 加载。
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -581,6 +583,10 @@ export async function runDeviceSmoke(options) {
     check('Capacitor 桥接日志已关闭', runtime.loggingDisabled);
     check('原生插件均已注册', runtime.plugins);
 
+    const appLogcat = adb(serial, ['logcat', '-d', '--pid', pid, '-t', '1000']);
+    const logLeaks = findSensitiveLogLeaks(appLogcat);
+    check('logcat 不含令牌、密钥或授权头', logLeaks.length === 0, logLeaks.join(','));
+
     const clipboardToken = `tripatlas-smoke-${Date.now()}`;
     await cdp.evaluate(`window.Capacitor.Plugins.TriAtlasPlatform.copyText({ text: ${JSON.stringify(clipboardToken)} }).then(() => true)`);
     check('原生剪贴板插件写入系统剪贴板', clipboardMatches(serial, clipboardToken.length), `期望长度 ${clipboardToken.length}`);
@@ -638,7 +644,7 @@ export async function runDeviceSmoke(options) {
         const runtimeAfter = await restarted.cdp.evaluate(`(() => ({
           native: window.Capacitor?.isNativePlatform?.() === true,
           loggingDisabled: window.Capacitor?.isLoggingEnabled === false,
-          plugins: ['TriAtlasSecure','TriAtlasPlatform','TriAtlasFiles','TriAtlasHttp','CapacitorSQLite']
+          plugins: ['TriAtlasSecure','TriAtlasPlatform','TriAtlasFiles','TriAtlasHttp','TriAtlasSyncHttp','CapacitorSQLite']
             .every((name) => Boolean(window.Capacitor?.Plugins?.[name])),
         }))()`);
         check('WebView 重建后 Capacitor 配置与插件保持', runtimeAfter.native && runtimeAfter.loggingDisabled && runtimeAfter.plugins);

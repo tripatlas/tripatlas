@@ -21,6 +21,11 @@ export interface PostgresOptions {
   ssl?: boolean;
 }
 
+/** Postgres TLS 选项：启用 SSL 时始终校验服务端证书（自签 CA 通过 NODE_EXTRA_CA_CERTS 配置）。 */
+export function postgresSslConfig(ssl: boolean | undefined): { rejectUnauthorized: true } | undefined {
+  return ssl ? { rejectUnauthorized: true } : undefined;
+}
+
 /** Postgres 序列化失败 / 死锁的默认最大尝试次数（含首次）。 */
 const PG_TRANSACTION_MAX_ATTEMPTS = 3;
 
@@ -47,7 +52,7 @@ export function createPostgresDatabase(url: string, options: PostgresOptions = {
   const pool = new Pool({
     connectionString: url,
     max: options.max ?? 10,
-    ssl: options.ssl ? { rejectUnauthorized: false } : undefined,
+    ssl: postgresSslConfig(options.ssl),
   });
 
   /**

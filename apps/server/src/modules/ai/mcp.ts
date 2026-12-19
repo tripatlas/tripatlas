@@ -45,7 +45,7 @@ const MCP_INSTRUCTIONS = [
   '推荐流程：先调用 list_trips 找到目标旅行，再用 get_trip 读取当前生效版本；',
   '若计划还没有行程，get_trip 会返回计划资料、TripData 写作规范与空骨架，请按规范从零生成完整行程；',
   '按用户要求生成或修改完整 TripData，然后调用 create_draft 提交草稿（base_version_id 填 get_trip 返回的 version_id；旧字段 base_version_no 仍兼容，首版为 0），',
-  '最后把返回的 review_path 告诉用户，请用户在 TripAtlas 平台上确认采纳。',
+  '最后把返回的 review_path 告诉用户，请用户在 TripAtlas 平台上确认采纳（已绑定同步空间的计划同样只生成待确认草稿，必须由用户在草稿评审页采纳，经同步命令层写入，不能直接写回正式行程）。',
   '不要只输出 HTML 或整段 JSON 而不调用工具；不要声称草稿已经生效，只有用户在平台上采纳后才会成为新版本。',
 ].join('');
 
