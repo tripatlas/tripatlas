@@ -60,11 +60,15 @@ export function createAttachmentService(deps: {
     return meta;
   }
 
-  async function requireAccess(planId: string, action?: PlanOperatorAction): Promise<Plan> {
-    const plan = await store.plans.findById(planId);
+  async function requireAccess(
+    planId: string,
+    action?: PlanOperatorAction,
+    source: WorkspaceStore = store,
+  ): Promise<Plan> {
+    const plan = await source.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-    const members = await store.members.listByPlan(planId);
-    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    const members = await source.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, source.operatorBinding ?? deps.operatorBinding);
     if (!access.canRead) {
       throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
         reason: 'plan_not_visible',

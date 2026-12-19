@@ -114,19 +114,15 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     };
   }
 
-  async function requirePlan(planId: string): Promise<Plan> {
-    const plan = await store.plans.findById(planId);
-    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-    return plan;
-  }
-
   async function requireOperator(
     planId: string,
     action?: PlanOperatorAction,
+    source: WorkspaceStore = store,
   ): Promise<{ plan: Plan; members: MemberView[]; access: PlanOperatorAccess }> {
-    const plan = await requirePlan(planId);
-    const members = await store.members.listByPlan(planId);
-    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    const plan = await source.plans.findById(planId);
+    if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+    const members = await source.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, source.operatorBinding ?? deps.operatorBinding);
     if (!access.canRead) {
       throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
         reason: 'plan_not_visible',
@@ -151,7 +147,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
       const summaries: PlanSummary[] = [];
       for (const plan of plans) {
         const members = await store.members.listByPlan(plan.id);
-        const access = await resolvePlanOperator(plan.id, members, deps.operatorBinding);
+        const access = await resolvePlanOperator(plan.id, members, store.operatorBinding ?? deps.operatorBinding);
         if (!access.canRead) continue;
         summaries.push(await buildSummary(plan, members, access));
       }
@@ -162,7 +158,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
       const plan = await store.plans.findById(planId);
       if (!plan) return undefined;
       const members = await store.members.listByPlan(planId);
-      const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+      const access = await resolvePlanOperator(planId, members, store.operatorBinding ?? deps.operatorBinding);
       return access.canRead ? plan : undefined;
     },
 

@@ -1,6 +1,6 @@
 import type { OperatorBindingProvider, WorkspaceOperatorBinding } from '@tripatlas/core';
 
-import type { SqliteDriver } from './driver.js';
+import type { SqliteDriver, SqliteExecutor } from './driver.js';
 
 interface BindingRow {
   state?: unknown;
@@ -22,18 +22,20 @@ interface MemberLinkRow {
  * 未绑定（或表尚未写入绑定行）时返回未绑定快照，由 core 解析为本地 owner 成员。
  * 同步表永不进入备份，恢复/清空后绑定自然回到未绑定状态。
  */
-export function createSqliteOperatorBindingProvider(driver: SqliteDriver): OperatorBindingProvider {
+export function createSqliteOperatorBindingForExecutor(
+  executor: Pick<SqliteExecutor, 'query'>,
+): OperatorBindingProvider {
   return async (): Promise<WorkspaceOperatorBinding> => {
     let maintenanceActive = false;
     try {
-      const maintenanceRows = await driver.query<{ active?: unknown }>(
+      const maintenanceRows = await executor.query<{ active?: unknown }>(
         'SELECT active FROM sync_maintenance WHERE id = 1',
       );
       maintenanceActive = Number(maintenanceRows[0]?.active ?? 0) === 1;
     } catch {
       // 旧库尚未迁移出维护表时视为未处于维护状态。
     }
-    const bindingRows = await driver.query<BindingRow>(
+    const bindingRows = await executor.query<BindingRow>(
       'SELECT state, account_id, read_only FROM sync_binding WHERE id = 1',
     );
     const binding = bindingRows[0];
@@ -48,7 +50,7 @@ export function createSqliteOperatorBindingProvider(driver: SqliteDriver): Opera
     if (!accountId) {
       return { state: 'bound', accountId: null, readOnly };
     }
-    const linkRows = await driver.query<MemberLinkRow>(
+    const linkRows = await executor.query<MemberLinkRow>(
       'SELECT plan_id, member_id FROM sync_member_links WHERE account_id = ?',
       [accountId],
     );
@@ -61,4 +63,14 @@ export function createSqliteOperatorBindingProvider(driver: SqliteDriver): Opera
     }
     return { state: 'bound', accountId, readOnly, memberIdByPlan };
   };
+}
+
+/**
+ * 本地 SQLite 空间操作者绑定提供器。
+ * 从同步元数据读取当前空间绑定状态、只读标志与「计划 → 账号成员」映射；
+ * 未绑定（或表尚未写入绑定行）时返回未绑定快照，由 core 解析为本地 owner 成员。
+ * 同步表永不进入备份，恢复/清空后绑定自然回到未绑定状态。
+ */
+export function createSqliteOperatorBindingProvider(driver: SqliteDriver): OperatorBindingProvider {
+  return createSqliteOperatorBindingForExecutor(driver);
 }

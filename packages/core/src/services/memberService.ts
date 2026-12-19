@@ -57,11 +57,12 @@ export function createMemberService(deps: {
   async function requireMemberAccess(
     planId: string,
     action: PlanOperatorAction,
+    source: WorkspaceStore = store,
   ): Promise<{ plan: Plan; members: MemberView[]; access: PlanOperatorAccess }> {
-    const plan = await store.plans.findById(planId);
+    const plan = await source.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-    const members = await store.members.listByPlan(planId);
-    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    const members = await source.members.listByPlan(planId);
+    const access = await resolvePlanOperator(planId, members, source.operatorBinding ?? deps.operatorBinding);
     if (!access.canRead) {
       throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
         reason: 'plan_not_visible',
@@ -85,7 +86,7 @@ export function createMemberService(deps: {
       const plan = await store.plans.findById(planId);
       if (!plan) return [];
       const members = await store.members.listByPlan(planId);
-      const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+      const access = await resolvePlanOperator(planId, members, store.operatorBinding ?? deps.operatorBinding);
       if (!access.canRead) {
         throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
           reason: 'plan_not_visible',

@@ -14,6 +14,8 @@ import {
   LOCAL_MIGRATIONS,
   createMemoryAttachmentFileStore,
   createSqliteBackupPort,
+  createSqliteOperatorBindingProvider,
+  createSqliteSyncedWorkspaceStore,
   createSqliteWorkspaceStore,
   migrate,
 } from '@tripatlas/local-data';
@@ -69,6 +71,39 @@ async function setup() {
   });
   const services = createLocalUiServices({ app, store });
   return { app, store, files, driver, services };
+}
+
+/** 与真机一致：同步写入桥 + 经串行驱动队列读取操作者绑定（事务内权限校验回归）。 */
+async function setupSynced() {
+  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-mobile-ui-synced-'));
+  tempDirs.push(dir);
+  const driver: SqliteDriver = createNodeSqliteDriver(join(dir, 'workspace.db'));
+  drivers.push(driver);
+  await driver.open();
+  await migrate(driver, LOCAL_MIGRATIONS);
+  let seq = 0;
+  const clock = { nowIso: () => new Date(Date.UTC(2026, 4, 1, 8, 0, seq)).toISOString() };
+  const ids = { newId: () => `id-${(seq += 1)}` };
+  const files = createMemoryAttachmentFileStore();
+  const operatorBinding = createSqliteOperatorBindingProvider(driver);
+  const store = createSqliteSyncedWorkspaceStore(driver, { now: clock.nowIso, operatorBinding });
+  const transport: AiTransport = {
+    async send() {
+      return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) };
+    },
+  };
+  const app = createWorkspaceApp({
+    store,
+    clock,
+    ids,
+    secrets: memorySecrets(),
+    transport,
+    backup: createSqliteBackupPort(driver, clock.nowIso, files),
+    files,
+    operatorBinding,
+  });
+  const services = createLocalUiServices({ app, store });
+  return { app, services };
 }
 
 describe('Android 本地共享 UI 服务适配器', () => {
@@ -236,6 +271,38 @@ describe('Android 本地共享 UI 服务适配器', () => {
     });
     const discarded = await services.drafts.discardDraft(second.id);
     expect(discarded.status).toBe('discarded');
+  });
+
+  it('同步写入桥：草稿采纳与模板实例化在事务内校验权限不重入驱动队列', async () => {
+    const { app, services } = await setupSynced();
+    const { id: planId } = await services.plans.createPlan({
+      title: '串行驱动测试',
+      origin: '',
+      destinations: [],
+      travelers: 1,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+    });
+    await services.itinerary.saveItineraryVersion({
+      planId,
+      trip: createEmptyTrip('旧版本'),
+      source: 'manual',
+    });
+    const draft = await services.drafts.createDraft(planId, {
+      payload: createEmptyTrip('草稿版本'),
+      source_channel: 'inbox_json',
+      base_version_no: 1,
+    });
+    const adopted = await services.drafts.adoptDraft(draft.id);
+    expect(adopted.version.version_no).toBe(2);
+    expect(adopted.version.data.title).toBe('草稿版本');
+
+    const template = await app.templates.createFromTrip('模板一', createEmptyTrip('模板版本'));
+    const instantiated = await app.templates.instantiate(template.id, '从模板新建');
+    expect(instantiated.plan.title).toBe('从模板新建');
+    expect(instantiated.version.versionNo).toBe(1);
   });
 
   it('AI 配置映射与本地能力桩', async () => {

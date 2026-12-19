@@ -24,6 +24,7 @@ import type {
   WorkspaceStore,
 } from '@tripatlas/core';
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
+import { createSqliteOperatorBindingForExecutor } from './operatorBinding.js';
 import {
   BACKUP_TABLES,
   LOCAL_MIGRATIONS,
@@ -286,6 +287,7 @@ function mapAiJob(row: Row): AiJobRecord {
 
 function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver): WorkspaceStore {
   const store: WorkspaceStore = {
+    operatorBinding: createSqliteOperatorBindingForExecutor(executor),
     meta: {
       async get(key: string): Promise<string | null> {
         const rows = await executor.query<Row>('SELECT value FROM meta WHERE key = ?', [key]);

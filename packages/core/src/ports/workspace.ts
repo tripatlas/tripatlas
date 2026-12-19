@@ -10,6 +10,7 @@ import type {
   Plan,
   TemplateRecord,
 } from '../domain/types.js';
+import type { OperatorBindingProvider } from '../services/operatorContext.js';
 
 export interface PlanRepository {
   list(includeDeleted?: boolean): Promise<Plan[]>;
@@ -98,6 +99,11 @@ export interface WorkspaceStore {
   readonly templates: TemplateRepository;
   readonly ai: AiRepository;
   readonly attachments: AttachmentRepository;
+  /**
+   * 与当前仓储（含事务）共用同一执行器的操作者绑定读取器。
+   * 事务内校验权限时必须优先使用它，避免经外部驱动队列二次取连接造成重入等待。
+   */
+  readonly operatorBinding?: OperatorBindingProvider;
   transaction<T>(work: (tx: WorkspaceStore) => Promise<T>): Promise<T>;
   /** 清空全部业务表（保留表结构），用于恢复备份前的替换。 */
   clearAll(): Promise<void>;

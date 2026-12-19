@@ -74,7 +74,7 @@ export function createItineraryService(deps: {
     const plan = await source.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
     const members = await source.members.listByPlan(planId);
-    const access = await resolvePlanOperator(planId, members, deps.operatorBinding);
+    const access = await resolvePlanOperator(planId, members, source.operatorBinding ?? deps.operatorBinding);
     if (!access.canRead) {
       throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
         reason: 'plan_not_visible',

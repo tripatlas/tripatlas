@@ -92,6 +92,7 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null): T
 
 function createTxStore(base: WorkspaceStore, hooks: TxHooks): WorkspaceStore {
   const store: WorkspaceStore = {
+    ...(base.operatorBinding ? { operatorBinding: base.operatorBinding } : {}),
     meta: base.meta,
 
     plans: {
@@ -208,6 +209,7 @@ export function createSqliteSyncedWorkspaceStore(
   }
 
   const store: WorkspaceStore = {
+    ...(rootBase.operatorBinding ? { operatorBinding: rootBase.operatorBinding } : {}),
     meta: rootBase.meta,
 
     plans: {
