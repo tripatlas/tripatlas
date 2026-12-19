@@ -18,6 +18,8 @@ import {
   type SyncOp,
 } from '@tripatlas/sync';
 
+import type { MemberRole } from '@tripatlas/core';
+import { hasCapability, type Capability } from '@tripatlas/core/permissions';
 import type { Database, Tx } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
@@ -35,7 +37,7 @@ export interface BoundCommandDeps {
 
 /** 操作者上下文。 */
 export interface BoundCommandActor {
-  /** Web 登录账号（必须为绑定账号 owner）。 */
+  /** Web 登录账号（绑定账号或计划有效成员）。 */
   userId: string;
   /** 计划内成员 id（同步操作信封的 actorMemberId）。 */
   actorMemberId: string;
@@ -45,6 +47,8 @@ export interface BoundCommandActor {
   ip: string;
   userAgent: string | null;
   requestId: string | null;
+  /** 成员在计划内的角色（用于命令能力校验）。 */
+  memberRole: MemberRole;
   /** 设备凭证 id（若由设备凭证发起）。 */
   deviceId?: string | null;
 }
@@ -58,6 +62,7 @@ export interface BoundCommandContext {
   planId: string;
   ownerUserId: string;
   actorMemberId: string;
+  memberRole: MemberRole;
   state: MergeState;
   projection: PlanProjection;
   now: string;
@@ -140,6 +145,28 @@ async function loadAccountLinksForProjection(
   return links;
 }
 
+/** 各类同步命令对应的最低成员能力。 */
+const COMMAND_CAPABILITY: Record<string, Capability> = {
+  'plan.update': 'itinerary:write',
+  'plan.delete': 'plan:delete',
+  'plan.restore': 'plan:delete',
+  'member.add': 'member:manage',
+  'member.update': 'member:manage',
+  'member.remove': 'member:manage',
+  'version.create': 'itinerary:write',
+  'version.set_phases': 'itinerary:write',
+  'version.activate': 'itinerary:write',
+  'version.delete': 'itinerary:write',
+  'expense.create': 'expense:create',
+  'expense.update': 'expense:update',
+  'expense.delete': 'expense:delete',
+  'expense.restore': 'expense:delete',
+  'attachment.add': 'expense:update',
+  'attachment.delete': 'expense:update',
+  'draft.adopt': 'itinerary:write',
+  'conflict.resolve': 'itinerary:write',
+};
+
 /**
  * 执行一条已绑定计划的命令。
  *
@@ -159,8 +186,17 @@ export async function executeBoundCommand(
     if (!binding) {
       throw new AppError(409, 'CONFLICT', { reason: 'plan_not_bound', plan_id: spec.planId }, '计划尚未绑定同步空间，不能使用同步命令层');
     }
-    if (binding.owner_user_id !== spec.actor.userId) {
-      throw AppError.forbidden({ reason: 'bound_plan_owner_only', plan_id: spec.planId }, '已绑定计划仅允许绑定账号本人写入');
+    const requiredCapability = COMMAND_CAPABILITY[spec.opType];
+    if (!requiredCapability || !hasCapability(spec.actor.memberRole, requiredCapability)) {
+      throw AppError.forbidden(
+        {
+          reason: 'bound_plan_capability_denied',
+          plan_id: spec.planId,
+          command: spec.opType,
+          role: spec.actor.memberRole,
+        },
+        '当前角色无权执行该同步命令',
+      );
     }
     const library = await repo.lockLibrary(binding.library_id);
     if (!library) throw new AppError(409, 'CONFLICT', { reason: 'library_missing' }, '账号计划库不存在');
@@ -221,6 +257,7 @@ export async function executeBoundCommand(
       planId: spec.planId,
       ownerUserId: binding.owner_user_id,
       actorMemberId: spec.actor.actorMemberId,
+      memberRole: spec.actor.memberRole,
       state,
       projection,
       now,

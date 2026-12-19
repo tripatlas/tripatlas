@@ -425,6 +425,8 @@
 
 单事务流程：资格与权限校验 → schema 与基线校验 → 生成操作 → 在库行锁下分配 `library_seq` → 追加操作日志 → 共享合并引擎物化 → 投影旧表与读模型 → 写审计 → 写幂等回执。每操作独立事务，批量中某条失败不回滚已接受条目。审计记录操作者成员、设备与操作类型，不记录载荷正文。
 
+命令权限按调用者的有效计划成员角色与核心能力矩阵校验（`owner`/`admin`/`participant`；未知角色无任何能力，一律拒绝）：计划资料、版本与草稿采纳要求 `itinerary:write`，成员管理要求 `member:manage`，删除/恢复计划要求 `plan:delete`，账单与附件按 `expense:create`/`expense:update`/`expense:delete` 校验，冲突解决要求 `itinerary:write`。`participant` 的账单修改、删除、恢复及附件增删只能作用于自己付款的账单（返回 `403 expense_not_own`）；`owner` 与 `admin` 不受自付范围限制。绑定账号身份只用于库归属与投影，不再作为命令写入的唯一主体。
+
 ### 8.5 Web 写路径
 
 - 已绑定计划的写入必须携带基线令牌：缺少时返回 `400 BASELINE_REQUIRED`；版本字段使用不透明 `base_revision_id` 或字段组修订令牌。`GET /api/plans/:planId/sync-commands/baseline` 返回与投影 `valueHash` 同源计算的 `revision`、`projection_etag`、`tokens` 与各寄存器状态，未解析或缺失寄存器令牌为 `absent`；服务端校验与读取共用同一计算函数。

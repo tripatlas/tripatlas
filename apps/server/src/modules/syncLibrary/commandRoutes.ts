@@ -60,6 +60,7 @@ import type { MemberRepository } from '../members/repository.js';
 import { derivePlanBaseline } from './boundBaseline.js';
 import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext } from './commandRunner.js';
 import { hasCapability } from '../../lib/capabilities.js';
+import type { MemberRole } from '@tripatlas/core';
 import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { ALLOWED_BLOB_MIME_TYPES } from './syncApi.js';
@@ -414,10 +415,11 @@ function assertExpectedActiveVersion(
   }
 }
 
-function actorFromRequest(req: Request, memberId: string): BoundCommandActor {
+function actorFromRequest(req: Request, memberId: string, memberRole: MemberRole): BoundCommandActor {
   return {
     userId: req.user!.id,
     actorMemberId: memberId,
+    memberRole,
     platformRole: String(req.user!.platform_role ?? 'user'),
     ip: req.ip ?? req.socket.remoteAddress ?? 'unknown',
     userAgent: req.header('user-agent') ?? null,
@@ -434,7 +436,7 @@ async function resolveActor(
   if (!member || member.status !== 'active') {
     throw AppError.forbidden({ reason: 'bound_plan_owner_member_missing', plan_id: planId }, '你不是该计划的有效成员');
   }
-  return actorFromRequest(req, member.member_id);
+  return actorFromRequest(req, member.member_id, member.role);
 }
 
 function idempotencyKeyFromRequest(req: Request, body: { idempotency_key?: string; client_mutation_id?: string }): string | null {
@@ -1449,6 +1451,20 @@ async function buildVersionDelete(ctx: BoundCommandContext, payload: z.infer<typ
   };
 }
 
+/** 参与成员只能修改/删除/恢复自己付款的账单及其附件；owner/admin 不受自付范围限制。 */
+function assertExpenseSelfScope(
+  ctx: BoundCommandContext,
+  expenseId: string,
+  existing: ExpenseRevisionValue,
+): void {
+  if (ctx.memberRole === 'participant' && existing.payerId !== ctx.actorMemberId) {
+    throw AppError.forbidden(
+      { reason: 'expense_not_own', expense_id: expenseId, payer_id: existing.payerId },
+      '参与成员只能操作自己付款的账单',
+    );
+  }
+}
+
 function buildExpenseUpdate(ctx: BoundCommandContext, payload: z.infer<typeof expenseUpdatePayloadSchema>) {
   const existing = expenseRevision(ctx.projection, payload.expense_id);
   if (!existing) {
@@ -1469,6 +1485,7 @@ function buildExpenseUpdate(ctx: BoundCommandContext, payload: z.infer<typeof ex
   if (expenseDeleted(ctx.projection, payload.expense_id)) {
     throw new AppError(409, 'CONFLICT', { reason: 'expense_deleted', expense_id: payload.expense_id }, '账单已删除，不能更新');
   }
+  assertExpenseSelfScope(ctx, payload.expense_id, existing);
   const revision = buildExpenseRevision(ctx, existing, payload);
   return {
     writes: [{ register: expenseRegisterPath(payload.expense_id, 'revision'), value: revision }],
@@ -1491,6 +1508,7 @@ function buildExpenseLifecycle(ctx: BoundCommandContext, expenseId: string, dele
     }
     throw new AppError(404, 'NOT_FOUND', { reason: 'expense_not_found', expense_id: expenseId }, '账单不存在');
   }
+  assertExpenseSelfScope(ctx, expenseId, existing);
   return {
     writes: [
       {
@@ -1524,6 +1542,7 @@ function requireLiveExpenseRevision(ctx: BoundCommandContext, expenseId: string)
   if (expenseDeleted(ctx.projection, expenseId)) {
     throw new AppError(409, 'CONFLICT', { reason: 'expense_deleted', expense_id: expenseId }, '账单已删除，不能修改附件');
   }
+  assertExpenseSelfScope(ctx, expenseId, existing);
   return existing;
 }
 

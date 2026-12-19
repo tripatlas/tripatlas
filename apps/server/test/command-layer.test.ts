@@ -1016,3 +1016,203 @@ describe('绑定计划命令层', () => {
     expect(unboundBaseline.body['error']['details']['reason']).toBe('plan_not_bound');
   });
 });
+
+describe('绑定计划命令层 · 协作角色权限', () => {
+  let harness: Harness;
+
+  beforeAll(async () => {
+    harness = await createHarness();
+  });
+
+  afterAll(async () => {
+    await harness.cleanup();
+  });
+
+  async function addCollaborator(
+    planId: string,
+    input: { memberId: string; role: 'admin' | 'participant' | 'viewer'; email: string; name: string; seq: number },
+  ): Promise<{ token: string; userId: string }> {
+    const account = await registerUser(harness, input.email, 'password-123', input.name);
+    await harness.db.exec(
+      `INSERT INTO plan_members (plan_id, member_id, role, display_name, avatar_url, joined_at, seq, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [planId, input.memberId, input.role, input.name, null, nowIso(), input.seq, 'active'],
+    );
+    await harness.db.exec(
+      `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+       VALUES (?, ?, ?, ?, ?)`,
+      [planId, input.memberId, account.userId, 'none', null],
+    );
+    return account;
+  }
+
+  it('按角色能力授权并限制参与者只能操作自己付款的账单', async () => {
+    const owner = await registerUser(harness, 'roles-owner@example.com', 'password-123', '所有者');
+    const { planId, ownerMemberId } = await createPlan(harness, owner.token, '协作权限计划');
+    seedBoundPlan(harness, owner.userId, planId, ownerMemberId);
+
+    const admin = await addCollaborator(planId, {
+      memberId: 'm_role_admin',
+      role: 'admin',
+      email: 'roles-admin@example.com',
+      name: '管理员',
+      seq: 1,
+    });
+    const participant = await addCollaborator(planId, {
+      memberId: 'm_role_part',
+      role: 'participant',
+      email: 'roles-part@example.com',
+      name: '参与者',
+      seq: 2,
+    });
+    const viewer = await addCollaborator(planId, {
+      memberId: 'm_role_view',
+      role: 'viewer',
+      email: 'roles-view@example.com',
+      name: '只读成员',
+      seq: 3,
+    });
+
+    const command = (
+      token: string,
+      name: string,
+      payload: Record<string, unknown>,
+      baseRevisionId: string,
+    ) =>
+      harness
+        .request()
+        .post(`/api/plans/${planId}/sync-commands`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ command: name, payload, base_revision_id: baseRevisionId });
+
+    const currentRevision = async (): Promise<string> =>
+      String(await getPlanRevision(harness, owner.token, planId));
+
+    // admin 有 member:manage，可以新增匿名成员。
+    const adminAdd = await command(
+      admin.token,
+      'member.add',
+      { display_name: '同行者', role: 'participant' },
+      await currentRevision(),
+    );
+    expect(adminAdd.status).toBe(200);
+    expect(typeof adminAdd.body['member_id']).toBe('string');
+
+    // participant 与 viewer 没有成员管理能力，命令层明确拒绝。
+    const participantAdd = await command(
+      participant.token,
+      'member.add',
+      { display_name: '不应新增', role: 'participant' },
+      await currentRevision(),
+    );
+    expect(participantAdd.status).toBe(403);
+    expect(participantAdd.body['error']['details']['reason']).toBe('bound_plan_capability_denied');
+
+    const viewerUpdate = await command(
+      viewer.token,
+      'plan.update',
+      { origin: '丽江' },
+      await currentRevision(),
+    );
+    expect(viewerUpdate.status).toBe(403);
+    expect(viewerUpdate.body['error']['details']['reason']).toBe('bound_plan_capability_denied');
+
+    const viewerRead = await harness
+      .request()
+      .get(`/api/plans/${planId}`)
+      .set('Authorization', `Bearer ${viewer.token}`);
+    // 未知角色在权限矩阵中没有任何能力，读取也按 fail-closed 拒绝。
+    expect(viewerRead.status).toBe(403);
+
+    // owner 创建一笔由 owner 付款的账单。
+    const ownerExpenseCreate = await command(
+      owner.token,
+      'expense.create',
+      {
+        occurred_on: '2031-05-01',
+        category: '餐饮',
+        payment_method: '现金',
+        payer_id: ownerMemberId,
+        amount: 12000,
+        unit_basis: 'per_item',
+        split_mode: 'equal',
+        participants: [ownerMemberId],
+        note: 'owner lunch',
+      },
+      await currentRevision(),
+    );
+    expect(ownerExpenseCreate.status).toBe(200);
+    const ownerExpenseId = String(ownerExpenseCreate.body['expense_id']);
+
+    // participant 只能修改/删除自己付款的账单，不能动 owner 的账单。
+    const participantUpdateOwnerExpense = await command(
+      participant.token,
+      'expense.update',
+      { expense_id: ownerExpenseId, amount: 20000, note: '越权修改', split_mode: 'equal' },
+      await currentRevision(),
+    );
+    expect(participantUpdateOwnerExpense.status).toBe(403);
+    expect(participantUpdateOwnerExpense.body['error']['details']['reason']).toBe('expense_not_own');
+
+    const participantDeleteOwnerExpense = await command(
+      participant.token,
+      'expense.delete',
+      { expense_id: ownerExpenseId },
+      await currentRevision(),
+    );
+    expect(participantDeleteOwnerExpense.status).toBe(403);
+    expect(participantDeleteOwnerExpense.body['error']['details']['reason']).toBe('expense_not_own');
+
+    const ownerExpenseStillThere = await harness
+      .request()
+      .get(`/api/plans/${planId}/expenses`)
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(ownerExpenseStillThere.status).toBe(200);
+    expect(ownerExpenseStillThere.body.some((item: { id: string }) => item.id === ownerExpenseId)).toBe(true);
+
+    // participant 可以创建、修改并删除自己付款的账单。
+    const participantExpenseCreate = await command(
+      participant.token,
+      'expense.create',
+      {
+        occurred_on: '2031-05-02',
+        category: '餐饮',
+        payment_method: '现金',
+        payer_id: 'm_role_part',
+        amount: 8000,
+        unit_basis: 'per_item',
+        split_mode: 'equal',
+        participants: ['m_role_part'],
+        note: 'participant lunch',
+      },
+      await currentRevision(),
+    );
+    expect(participantExpenseCreate.status).toBe(200);
+    const participantExpenseId = String(participantExpenseCreate.body['expense_id']);
+
+    const participantUpdateOwn = await command(
+      participant.token,
+      'expense.update',
+      { expense_id: participantExpenseId, amount: 9000, note: '自己的账单', split_mode: 'equal' },
+      await currentRevision(),
+    );
+    expect(participantUpdateOwn.status).toBe(200);
+
+    const participantDeleteOwn = await command(
+      participant.token,
+      'expense.delete',
+      { expense_id: participantExpenseId },
+      await currentRevision(),
+    );
+    expect(participantDeleteOwn.status).toBe(200);
+
+    // admin 具有 expense:update，可以修改他人付款的账单。
+    const adminUpdateOwnerExpense = await command(
+      admin.token,
+      'expense.update',
+      { expense_id: ownerExpenseId, amount: 25000, note: '管理员修正', split_mode: 'equal' },
+      await currentRevision(),
+    );
+    expect(adminUpdateOwnerExpense.status).toBe(200);
+  });
+});

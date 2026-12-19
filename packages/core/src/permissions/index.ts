@@ -137,12 +137,14 @@ export const CAPABILITY_MATRIX: Readonly<Record<PlanRole, ReadonlySet<Capability
 
 /** 判断角色是否拥有某项能力。 */
 export function hasCapability(role: PlanRole, capability: Capability): boolean {
-  return CAPABILITY_MATRIX[role].has(capability);
+  const matrix = (CAPABILITY_MATRIX as Readonly<Record<string, ReadonlySet<Capability>>>)[role];
+  return matrix?.has(capability) ?? false;
 }
 
 /** 列出角色拥有的全部能力。 */
 export function capabilitiesOf(role: PlanRole): Capability[] {
-  return ALL_CAPABILITIES.filter((capability) => CAPABILITY_MATRIX[role].has(capability));
+  const matrix = (CAPABILITY_MATRIX as Readonly<Record<string, ReadonlySet<Capability>>>)[role];
+  return matrix ? ALL_CAPABILITIES.filter((capability) => matrix.has(capability)) : [];
 }
 
 /** 角色层级权重（用于判断谁能管理谁）。 */
