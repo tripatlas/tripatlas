@@ -356,16 +356,6 @@ async function waitForInputValue(evaluate, selector, expected, timeoutMs = 15000
   throw new Error(`等待输入框值超时：${selector}（期望 ${expected}，当前 ${last}）`);
 }
 
-async function clickButton(evaluate, text) {
-  return evaluate(`(() => {
-    const target = [...document.querySelectorAll('button,[role=button]')]
-      .find((el) => (el.textContent || '').trim().includes(${JSON.stringify(text)}));
-    if (!target) return false;
-    target.click();
-    return true;
-  })()`);
-}
-
 async function clickSelector(evaluate, selector) {
   return evaluate(`(() => {
     const target = document.querySelector(${JSON.stringify(selector)});
