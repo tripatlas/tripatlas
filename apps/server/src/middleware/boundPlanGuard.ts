@@ -9,7 +9,8 @@
  * - 新的同步协议与命令层端点（`/api/sync/v1/*`、计划命令层）；
  * - 成员账号协作路由（邀请创建与接受、角色变更、移除），服务层对已绑定计划走命令层；
  * - 账单写路由（创建、更新、删除、恢复），路由层对已绑定计划转交命令层生成操作并物化；
- * - 分享链接管理写路由（服务端独占数据，不写同步寄存器）。
+ * - 分享链接管理写路由（服务端独占数据，不写同步寄存器）；
+ * - 所有权转移（服务层在单事务内迁移计划库、成员角色与 owner）。
  *
  * 新路由默认不在白名单内：只要路径带计划 id 且计划已绑定，就会被拒绝，
  * 避免「逐路由黑名单」漏掉新写入入口。
@@ -83,6 +84,8 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           restSegments[0] === 'members' &&
           restSegments[1] !== 'invitations';
         const boundBusinessRoute = restSegments[0] === 'expenses' || restSegments[0] === 'share-links';
+        const ownershipTransfer =
+          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
         if (
           !commandLayer &&
           !temporaryDraftCreate &&
@@ -90,6 +93,7 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           !memberInvitationCreate &&
           !memberMutation &&
           !boundBusinessRoute &&
+          !ownershipTransfer &&
           (await isPlanBound(deps.db, planId))
         ) {
           rejectBoundPlan(req.method, path, planId);

@@ -531,6 +531,10 @@ export function createRemoteOnlineServices(
         `/api/plans/${encodeURIComponent(planId)}/members/${encodeURIComponent(memberId)}`,
         confirm ? { query: { confirm: 'true' } } : {},
       ),
+    transferOwnership: (planId: string, toMemberId: string) =>
+      call<void>('POST', `/api/plans/${encodeURIComponent(planId)}/transfer-ownership`, {
+        json: { to_member_id: toMemberId },
+      }),
   };
 
   return { ai, admin, share, mcp, collaboration };
@@ -590,6 +594,16 @@ export function composeOnlineServices(
         isRemoteActive() && remote.collaboration.removeMember
           ? remote.collaboration.removeMember(planId, memberId, confirm)
           : local.members.removeMember(planId, memberId, confirm),
+      ...(remote.collaboration.transferOwnership
+        ? {
+            transferOwnership: (planId: string, toMemberId: string) =>
+              isRemoteActive()
+                ? remote.collaboration.transferOwnership!(planId, toMemberId)
+                : Promise.reject(
+                    new OnlineApiError(503, '当前离线或未连接同步服务器', 'REMOTE_UNAVAILABLE'),
+                  ),
+          }
+        : {}),
     },
   };
 }

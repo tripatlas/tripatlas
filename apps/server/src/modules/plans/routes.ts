@@ -165,6 +165,13 @@ export function createPlansRouter(deps: PlanServiceDeps, rbac: RbacDeps): Router
         req.planRole!,
         body.to_member_id,
         null,
+        {
+          userId: req.user!.id,
+          platformRole: req.user!.platform_role ?? 'user',
+          ip: req.ip ?? 'unknown',
+          userAgent: req.header('user-agent') ?? null,
+          requestId: req.requestId ?? null,
+        },
       );
       res.status(200).json(plan);
     },

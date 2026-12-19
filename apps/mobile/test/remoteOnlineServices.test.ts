@@ -126,6 +126,9 @@ describe('移动远程在线扩展适配器', () => {
       if (request.path === '/api/plans/p1/members/m2' && request.method === 'DELETE') {
         return { status: 204 };
       }
+      if (request.path === '/api/plans/p1/transfer-ownership' && request.method === 'POST') {
+        return { status: 200, json: {} };
+      }
       if (request.path === '/api/admin/users/u2/ban') return { status: 204 };
       return { status: 404, json: { message: 'not found' } };
     });
@@ -217,6 +220,12 @@ describe('移动远程在线扩展适配器', () => {
       query: { confirm: 'true' },
       auth: 'session',
     });
+    await remote.collaboration.transferOwnership?.('p1', 'm2');
+    expect(calls.find((call) => call.path === '/api/plans/p1/transfer-ownership')).toMatchObject({
+      method: 'POST',
+      json: { to_member_id: 'm2' },
+      auth: 'session',
+    });
   });
 
   it('ai.txt 使用二进制响应解码，公开分享 404 归一为 null', async () => {
@@ -232,13 +241,14 @@ describe('移动远程在线扩展适配器', () => {
     await expect(remote.share.getPublicPlan('missing')).resolves.toBeNull();
   });
 
-  it('复合服务按在线态切换扩展域，共享域始终保留本地实现', () => {
+  it('复合服务按在线态切换扩展域，共享域始终保留本地实现', async () => {
     const localAi = vi.fn(async () => 'local-ai');
     const remoteAi = vi.fn(async () => 'remote-ai');
     const localInvite = vi.fn(async () => ({ url: '', token: 'local', expires_at: '' }));
     const remoteInvite = vi.fn(async () => ({ url: '', token: 'remote', expires_at: '' }));
     const localShareSet = vi.fn();
     const remoteShareSet = vi.fn();
+    const remoteTransfer = vi.fn(async () => undefined);
     const local = {
       plans: { listPlans: vi.fn() },
       ai: { getMyAiConfig: localAi },
@@ -252,7 +262,11 @@ describe('移动远程在线扩展适配器', () => {
       admin: { listPlans: vi.fn() },
       mcp: { getMcpAccess: vi.fn() },
       share: { getPublicPlan: vi.fn(), setSharePassword: remoteShareSet },
-      collaboration: { inviteMember: remoteInvite, acceptInvitation: vi.fn() },
+      collaboration: {
+        inviteMember: remoteInvite,
+        acceptInvitation: vi.fn(),
+        transferOwnership: remoteTransfer,
+      },
     } as never;
 
     let active = false;
@@ -264,12 +278,18 @@ describe('移动远程在线扩展适配器', () => {
     expect(remoteAi).not.toHaveBeenCalled();
     void composed.members.inviteMember('p1', 'participant');
     expect(localInvite).toHaveBeenCalledTimes(1);
+    await expect(composed.members.transferOwnership?.('p1', 'm2')).rejects.toMatchObject({
+      status: 503,
+      code: 'REMOTE_UNAVAILABLE',
+    });
 
     active = true;
     void composed.ai.getMyAiConfig();
     expect(remoteAi).toHaveBeenCalledTimes(1);
     void composed.members.inviteMember('p1', 'participant');
     expect(remoteInvite).toHaveBeenCalledTimes(1);
+    await composed.members.transferOwnership?.('p1', 'm2');
+    expect(remoteTransfer).toHaveBeenCalledWith('p1', 'm2');
 
     composed.share.setSharePassword('p');
     expect(remoteShareSet).toHaveBeenCalledWith('p');

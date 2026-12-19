@@ -1,6 +1,6 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 已绑定计划团队页：关闭账号成员邀请、角色变更与所有权转移，保留匿名成员命令管理入口。
+ * 已绑定计划团队页：账号成员协作与所有权转移入口可用（所有权转移由服务端执行计划库迁移），保留匿名成员命令管理入口。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -102,12 +102,12 @@ describe('TeamTab 已绑定计划成员写入口', () => {
     );
   }
 
-  it('在线协作入口可用、所有权转移保持隐藏，并显示匿名成员命令编辑入口', async () => {
+  it('在线协作入口可用、所有权转移入口可用，并显示匿名成员命令编辑入口', async () => {
     renderBound();
     await screen.findByTestId('member-row-mem_anon');
-    expect(screen.getByTestId('sync-bound-member-notice').textContent).toContain('已同步计划');
+    expect(screen.getByTestId('sync-bound-member-notice').textContent).toContain('计划库迁移');
     expect(screen.getByTestId('invite-member')).toBeTruthy();
-    expect(screen.queryByTestId('transfer-ownership')).toBeNull();
+    expect(screen.getByTestId('transfer-ownership')).toBeTruthy();
     expect(screen.getByTestId('member-role-mem_part')).toBeTruthy();
     expect(screen.getByTestId('member-remove-mem_part')).toBeTruthy();
     expect(screen.getByTestId('member-edit-mem_anon')).toBeTruthy();

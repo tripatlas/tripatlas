@@ -171,6 +171,8 @@ export interface CreateCheckpointInput {
   state: MergeState;
   now: string;
   snapshotId?: string;
+  /** 仅替换快照，不压缩 <= librarySeq 的操作日志（用于跨账号计划迁移后保留目标库日志）。 */
+  keepOps?: boolean;
 }
 
 export interface CreateCheckpointResult {
@@ -236,20 +238,23 @@ export async function createCheckpoint(
     ],
   );
 
-  const compactedRows = await tx.query<{ payload_json: string }>(
-    'SELECT payload_json FROM sync_ops WHERE library_id = ? AND library_seq <= ?',
-    [input.library.id, input.librarySeq],
-  );
   let deletedOpBytes = 0;
-  for (const row of compactedRows.rows) {
-    deletedOpBytes += Buffer.byteLength(String(row.payload_json), 'utf8');
-  }
-  const compactedOps = compactedRows.rows.length;
-  if (compactedOps > 0) {
-    await tx.exec('DELETE FROM sync_ops WHERE library_id = ? AND library_seq <= ?', [
-      input.library.id,
-      input.librarySeq,
-    ]);
+  let compactedOps = 0;
+  if (!input.keepOps) {
+    const compactedRows = await tx.query<{ payload_json: string }>(
+      'SELECT payload_json FROM sync_ops WHERE library_id = ? AND library_seq <= ?',
+      [input.library.id, input.librarySeq],
+    );
+    for (const row of compactedRows.rows) {
+      deletedOpBytes += Buffer.byteLength(String(row.payload_json), 'utf8');
+    }
+    compactedOps = compactedRows.rows.length;
+    if (compactedOps > 0) {
+      await tx.exec('DELETE FROM sync_ops WHERE library_id = ? AND library_seq <= ?', [
+        input.library.id,
+        input.librarySeq,
+      ]);
+    }
   }
 
   const usageRows = await tx.query<Row>(
@@ -262,7 +267,9 @@ export async function createCheckpoint(
       0,
       Number(usage['storage_bytes'] ?? 0) - previousSnapshotBytes + snapshotBytes - deletedOpBytes,
     );
-    const nextOpCount = Math.max(0, Number(usage['op_count'] ?? 0) - compactedOps);
+    const nextOpCount = input.keepOps
+      ? Number(usage['op_count'] ?? 0)
+      : Math.max(0, Number(usage['op_count'] ?? 0) - compactedOps);
     await tx.exec(
       'UPDATE sync_quota_usage SET storage_bytes = ?, op_count = ?, snapshot_bytes = ?, updated_at = ? WHERE library_id = ?',
       [nextStorage, nextOpCount, snapshotBytes, input.now, input.library.id],

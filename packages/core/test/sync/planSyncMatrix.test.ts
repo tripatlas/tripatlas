@@ -45,11 +45,10 @@ describe('计划类型 × 路由 × 能力矩阵', () => {
     expect(getPlanSyncRouteAccess('localCoreReadWrite', 'onlineOnly').decision).toBe('not_applicable');
   });
 
-  it('已绑定计划拒绝邀请、账号成员变更、所有权转移与公开分享', () => {
+  it('已绑定计划拒绝邀请、账号成员变更与公开分享', () => {
     for (const route of [
       'onlineCollaborationInvite',
       'accountMemberChange',
-      'ownershipTransfer',
       'publicShareCreate',
     ] as const) {
       const access = getPlanSyncRouteAccess(route, 'bound');
@@ -57,6 +56,16 @@ describe('计划类型 × 路由 × 能力矩阵', () => {
       expect(access.code, route).toBe('PLAN_BOUND_COMMAND_ONLY');
     }
     expect(getPlanSyncRouteAccess('onlineCollaborationInvite', 'bound').note).toContain('邀请');
+  });
+
+  it('已绑定计划的所有权转移由在线服务端执行计划库迁移', () => {
+    const access = getPlanSyncRouteAccess('ownershipTransfer', 'bound');
+    expect(access.decision).toBe('online_only');
+    expect(access.code).toBeUndefined();
+    expect(access.requiresBaseline).toBeUndefined();
+    expect(access.note).toContain('迁移');
+    expect(access.note).toContain('epoch');
+    expect(access.note).toContain('审计');
   });
 
   it('已绑定计划的 MCP 与平台 AI 正式写回仅支持读取与命令写回', () => {

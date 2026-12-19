@@ -8,6 +8,7 @@ import { summarizePlanMetrics, validateBudgetRange, validatePlanDateRange } from
 import { derivePublicRosterJson } from '@tripatlas/sync';
 
 import type { Database } from '../../db/driver/types.js';
+import { writeAudit } from '../../lib/audit.js';
 import { runCore } from '../../lib/coreErrors.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
@@ -17,6 +18,10 @@ import type { UserRepository } from '../auth/repository.js';
 import type { ExpenseRepository } from '../expenses/repository.js';
 import type { ItineraryRepository } from '../itinerary/repository.js';
 import type { MemberRepository } from '../members/repository.js';
+import {
+  transferBoundPlanOwnership,
+  type BoundPlanOwnershipTransferResult,
+} from '../syncLibrary/ownershipTransfer.js';
 import { PlanRepository, type PlanRow, type PlanSortField } from './repository.js';
 
 /** 计划服务依赖。 */
@@ -407,14 +412,27 @@ export async function restorePlan(deps: PlanServiceDeps, planId: string, role: P
   return toPlanView(deps, restored, role);
 }
 
+/** 所有权转移审计所需的操作者上下文。 */
+export interface PlanTransferActor {
+  userId: string;
+  platformRole: string;
+  ip: string;
+  userAgent: string | null;
+  requestId: string | null;
+}
+
 /**
  * 转移所有权。
+ *
+ * 未绑定计划只交换成员角色与 owner；已绑定计划在同一事务内迁移同步计划库
+ * （基线日志、快照、投影、blob 引用、配额与双方库代次），失败整体回滚。
  *
  * @param deps 依赖。
  * @param planId 计划 id。
  * @param role 当前角色。
  * @param toMemberId 目标成员 id。
  * @param revision 乐观锁版本。
+ * @param actor 审计操作者上下文。
  */
 export async function transferOwnership(
   deps: PlanServiceDeps,
@@ -422,6 +440,7 @@ export async function transferOwnership(
   role: PlanRole,
   toMemberId: string,
   revision: number | null,
+  actor?: PlanTransferActor,
 ): Promise<PlanView> {
   if (!hasCapability(role, 'plan:transfer')) {
     throw AppError.forbidden({ capability: 'plan:transfer', actual_role: role }, '只有 owner 可以转移所有权');
@@ -432,7 +451,8 @@ export async function transferOwnership(
   const target = await deps.members.findByPlanAndMember(planId, toMemberId);
   if (!target) throw AppError.notFound('目标成员不存在');
   if (target.status !== 'active') throw AppError.conflict({ reason: 'member_left' }, '目标成员已离开计划');
-  if (target.user_id === null) throw AppError.conflict({ reason: 'anonymous_member' }, '匿名成员无法成为 owner');
+  const toUserId = target.user_id;
+  if (toUserId === null) throw AppError.conflict({ reason: 'anonymous_member' }, '匿名成员无法成为 owner');
 
   const currentOwner = await deps.db.query<{ member_id: string; user_id: string | null }>(
     `SELECT m.member_id, a.user_id
@@ -444,25 +464,75 @@ export async function transferOwnership(
   );
   const owner = currentOwner.rows[0];
   if (!owner) throw AppError.conflict({ reason: 'no_owner' }, '计划缺少 owner');
+  const fromUserId = owner.user_id;
+  if (!fromUserId) throw AppError.conflict({ reason: 'no_owner' }, '计划缺少 owner 账号');
+  if (toUserId === fromUserId) {
+    throw AppError.conflict({ reason: 'same_account' }, '目标成员已属于当前所有者账号');
+  }
 
+  const now = nowIso();
+  let migration: BoundPlanOwnershipTransferResult | null = null;
   await deps.db.transaction(async (tx) => {
+    await tx.exec('UPDATE plans SET updated_at = updated_at WHERE id = ?', [planId]);
+    migration = await transferBoundPlanOwnership(tx, {
+      planId,
+      fromUserId,
+      fromMemberId: owner.member_id,
+      toUserId,
+      toMemberId,
+      now,
+    });
     await deps.members.updateRole(planId, owner.member_id, 'admin');
     await deps.members.updateRole(planId, toMemberId, 'owner');
     if (revision !== null) {
       const changed = await tx.exec(
         'UPDATE plans SET owner_user_id = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
-        [target.user_id, nowIso(), planId, revision],
+        [toUserId, now, planId, revision],
       );
       if (changed === 0) {
         throw AppError.conflict({ reason: 'revision_mismatch', expected_revision: revision }, '计划已被他人修改');
       }
     } else {
       await tx.exec('UPDATE plans SET owner_user_id = ?, revision = revision + 1, updated_at = ? WHERE id = ?', [
-        target.user_id,
-        nowIso(),
+        toUserId,
+        now,
         planId,
       ]);
     }
+    const migrated = migration;
+    await writeAudit(tx, {
+      actorUserId: actor?.userId ?? fromUserId,
+      actorRole: actor?.platformRole ?? 'user',
+      action: 'plan.ownership.transfer',
+      targetType: 'plan',
+      targetId: planId,
+      result: 'success',
+      beforeSnapshot: {
+        owner_user_id: fromUserId,
+        owner_member_id: owner.member_id,
+        ...(migrated
+          ? { library_id: migrated.source_library_id, epoch: migrated.source_epoch }
+          : {}),
+      },
+      afterSnapshot: {
+        owner_user_id: toUserId,
+        owner_member_id: toMemberId,
+        ...(migrated
+          ? {
+              source_library_id: migrated.source_library_id,
+              target_library_id: migrated.target_library_id,
+              source_epoch: migrated.source_epoch,
+              target_epoch: migrated.target_epoch,
+              baseline_ops: migrated.baseline_ops,
+              migrated_blobs: migrated.migrated_blobs,
+            }
+          : {}),
+      },
+      reason: null,
+      ip: actor?.ip ?? 'system',
+      userAgent: actor?.userAgent ?? null,
+      requestId: actor?.requestId ?? null,
+    });
   });
 
   const updated = await deps.plans.findById(planId);

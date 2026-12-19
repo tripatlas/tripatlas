@@ -299,6 +299,8 @@ export interface OnlineCollaborationServices {
   updateMemberRole?(planId: string, memberId: string, role: MemberRole): Promise<void>;
   /** 移除账号成员（未结清余额需确认）。 */
   removeMember?(planId: string, memberId: string, confirm?: boolean): Promise<void>;
+  /** 转移计划所有权（已绑定/共享计划由在线服务端执行计划库迁移）。 */
+  transferOwnership?(planId: string, toMemberId: string): Promise<void>;
 }
 
 /** 共享行程域端口。 */

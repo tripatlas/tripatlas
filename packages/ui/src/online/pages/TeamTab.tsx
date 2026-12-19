@@ -282,7 +282,11 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
   const handleTransfer = async (): Promise<void> => {
     if (!transferTarget) return;
     try {
-      await services.plans.transferOwnership(planId, transferTarget);
+      const transfer =
+        syncBound && services.members.transferOwnership
+          ? services.members.transferOwnership.bind(services.members)
+          : services.plans.transferOwnership.bind(services.plans);
+      await transfer(planId, transferTarget);
       setNotice('所有权已转移。');
       setTransferOpen(false);
       await reload();
@@ -359,7 +363,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
           {collaborationEnabled
             ? '账号成员邀请、角色变更与移除经在线同步命令提交；'
             : '账号成员协作需在线使用，当前离线仅可管理匿名成员；'}
-          所有权转移等尚未接入的能力保持隐藏。
+          所有权转移由在线服务端执行计划库迁移。
         </div>
       ) : null}
       <Paper variant="outlined" sx={{ p: 2 }}>
@@ -410,7 +414,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
               🔗 分享链接
             </Button>
           ) : null}
-          {permissions.can('plan:transfer') && !syncBound ? (
+          {permissions.can('plan:transfer') ? (
             <Button
               size="small"
               variant="outlined"

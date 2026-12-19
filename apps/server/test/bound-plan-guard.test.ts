@@ -65,9 +65,14 @@ describe('已绑定计划统一写守卫', () => {
       await api.post(`/api/plans/${bound.planId}/restore`).set(auth),
       `/api/plans/${bound.planId}/restore`,
     );
-    expectBoundOnly(
-      await api.post(`/api/plans/${bound.planId}/transfer-ownership`).set(auth).send({ to_member_id: 'x' }),
-      `/api/plans/${bound.planId}/transfer-ownership`,
+    // 所有权转移已接入服务端计划库迁移，不再被旧写守卫拦截；目标成员不存在时由业务返回 404
+    const boundTransfer = await api
+      .post(`/api/plans/${bound.planId}/transfer-ownership`)
+      .set(auth)
+      .send({ to_member_id: 'x' });
+    expect(boundTransfer.status).toBe(404);
+    expect((boundTransfer.body as { error?: { code?: string } }).error?.code).not.toBe(
+      'PLAN_BOUND_COMMAND_ONLY',
     );
     // 成员、行程、记账、分享、票据、草稿采纳
     // 成员账号邀请与接受已接入命令层，不再被旧写守卫拦截

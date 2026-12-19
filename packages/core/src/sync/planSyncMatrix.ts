@@ -119,7 +119,10 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
   ownershipTransfer: {
     local: NOT_APPLICABLE,
     onlineOnly: EXISTING,
-    bound: DENIED_COMMAND_ONLY,
+    bound: {
+      decision: 'online_only',
+      note: '在线 owner 发起，服务端单事务执行计划库迁移（日志/快照/投影/blob/配额/epoch/审计）',
+    },
   },
   publicShareCreate: {
     local: NOT_APPLICABLE,
