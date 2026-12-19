@@ -420,7 +420,7 @@
 - 已绑定计划拒绝：所有权转移、直接写入 `receipts_json` 或 `revision`。账号成员邀请创建与接受、角色变更、移除已接入业务层：邀请创建写 `plan.member.invite` 审计；接受邀请与角色变更、移除分别经 `member.accept`/`member.update`/`member.remove` 命令写成员寄存器并审计。
 - 已绑定计划的旧账单写路由（创建、更新、删除、恢复）在路由层转交命令层 `expense.create`/`expense.update`/`expense.delete`/`expense.restore`（跳过旧路由基线令牌但保留角色、自付范围与上限校验）并物化投影；公开分享链接管理为服务端独占数据，写路由直接放行且不写同步寄存器。仍可能绕过寄存器合并的旧计划/行程/草稿采纳/票据写路由继续拒绝 `PLAN_BOUND_COMMAND_ONLY`，由在线宿主走命令层或本地共享副本。
 - 未进入同步库的计划保留现有协作与分享行为。
-- 同步仅通过 `/api/sync/v1` 与 `/api/sync/v1/shared` 提供；旧 `/api/sync` 路由不再挂载。`sync_mutations` 独立于新协议，当前用于在线写路由幂等。
+- 同步仅通过 `/api/sync/v1` 与 `/api/sync/v1/shared` 提供。在线写路由（草稿、账单、行程版本、分享链接）的幂等调用统一落在 `online_write_receipts`（按幂等键全局唯一，并记录归属、计划、操作类型与结果 id）；已绑定计划命令层的幂等回执记录在 `sync_command_receipts`。
 
 ### 8.4 命令层
 

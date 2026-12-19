@@ -114,7 +114,7 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
     }
     // 通用迁移：完整初始化 schema + 后续新增功能迁移（Postgres 专属索引在 .pg.sql 中）。
     const generic = migrationFiles.filter((file) => !/\.(pg|sqlite)\.sql$/.test(file));
-    expect(generic).toEqual(['001_init.sql', '003_mcp.sql', '004_server_instance.sql', '005_unified_model.sql', '006_version_pointers.sql', '007_sync_library.sql', '008_sync_binding_staging.sql', '009_sync_maintenance_window.sql']);
+    expect(generic).toEqual(['001_init.sql', '003_mcp.sql', '004_server_instance.sql', '005_unified_model.sql', '006_version_pointers.sql', '007_sync_library.sql', '008_sync_binding_staging.sql', '009_sync_maintenance_window.sql', '011_online_write_receipts.sql']);
   });
 
   it('通用初始化脚本在两个驱动上都执行，方言专属文件只命中对应驱动', () => {
@@ -175,7 +175,7 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
       'share_links',
       'share_access_log',
       'invitations',
-      'sync_mutations',
+      'online_write_receipts',
       'audit_log',
       'plan_flags',
       'password_resets',
@@ -204,6 +204,7 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
     ]) {
       expect(tables, `缺少表 ${expected}`).toContain(expected);
     }
+    expect(tables).not.toContain('sync_mutations');
   });
 
   it('迁移幂等：重复执行不产生新版本', async () => {

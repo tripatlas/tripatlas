@@ -11,7 +11,7 @@ import type { Phase, TripData } from '@tripatlas/core';
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
 import { AppError } from '../../lib/errors.js';
-import { findIdempotentResult, recordIdempotentResult } from '../../lib/idempotency.js';
+import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { PlanRepository } from '../plans/repository.js';
@@ -208,14 +208,7 @@ export async function createVersion(
   const versionId = newId('itin');
   const createdAt = nowIso();
 
-  const result = await deps.db.transaction(async (tx) => {
-    // 先锁计划行，再算 MAX(version_no)+1：并发创建版本时不会分到同一个版本号。
-    await deps.itinerary.lockPlan(planId);
-    if (input.client_mutation_id) {
-      // 幂等：命中已执行的键 → 直接返回首次执行的结果，不重复创建。
-      const existing = await findIdempotentResult(tx, input.client_mutation_id);
-      if (existing) return existing;
-    }
+  const writeVersion = async (): Promise<string> => {
     if (input.expected_active_version_id !== undefined) {
       const planRow = await deps.plans.findById(planId);
       const currentActiveId = planRow?.active_version_id ?? null;
@@ -262,13 +255,32 @@ export async function createVersion(
     // 【新版本即生效】导入 / 手改 / AI 采纳 / 回退都产生新版本，通过唯一切换点
     // plans.active_version_id 指向新版本；版本内容本身不可变。
     await deps.plans.setActiveVersion(planId, versionId);
-    if (input.client_mutation_id) {
-      await recordIdempotentResult(tx, input.client_mutation_id, userId, planId, versionId);
-    }
     return versionId;
-  });
+  };
 
-  const resolvedId = result ?? versionId;
+  let resolvedId = versionId;
+  if (input.client_mutation_id) {
+    const outcome = await runIdempotentWrite(
+      deps.db,
+      {
+        idempotencyKey: input.client_mutation_id,
+        ownerId: userId,
+        planId,
+        operation: WRITE_RECEIPT_OPERATIONS.itineraryCreateVersion,
+      },
+      writeVersion,
+      // 先锁计划行再确认回执：并发创建版本时不会分到同一个版本号，也不会重复落库。
+      { lock: async () => { await deps.itinerary.lockPlan(planId); } },
+    );
+    resolvedId = outcome.resultId;
+  } else {
+    await deps.db.transaction(async () => {
+      // 先锁计划行，再算 MAX(version_no)+1：并发创建版本时不会分到同一个版本号。
+      await deps.itinerary.lockPlan(planId);
+      await writeVersion();
+    });
+  }
+
   const row = await deps.itinerary.findByPlanAndId(planId, resolvedId);
   if (!row) throw AppError.notFound('行程版本不存在');
   return {

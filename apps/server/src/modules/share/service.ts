@@ -17,7 +17,11 @@ import {
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import { hashShareToken } from '../../lib/shareTokens.js';
-import { findIdempotentEntry, recordIdempotentResult } from '../../lib/idempotency.js';
+import {
+  runIdempotentWrite,
+  writeReceiptResultMissingError,
+  WRITE_RECEIPT_OPERATIONS,
+} from '../../lib/writeReceipts.js';
 import { TtlCache, SHARE_CACHE_PREFIX } from '../../lib/cache.js';
 import type { Phase } from '@tripatlas/core';
 import { computePlanShareCacheTag } from '@tripatlas/sync';
@@ -178,8 +182,8 @@ export async function createShareLink(
 
   const tokenCiphertext = encryptSecret(token, deps.tokenSecret);
   const passwordHash = input.password ? await hashPassword(input.password) : null;
-  const insertLink = async (db: Database): Promise<void> => {
-    await new ShareRepository(db).create({
+  const writeLink = async (): Promise<string> => {
+    await deps.share.create({
       id,
       planId,
       tokenHash: hashShareToken(token, deps.shareTokenSalt),
@@ -196,47 +200,34 @@ export async function createShareLink(
       frozenVersionId,
       showMap: input.show_map ?? true,
     });
-    if (input.client_mutation_id) {
-      await recordIdempotentResult(db, input.client_mutation_id, createdBy, planId, id);
-    }
+    return id;
   };
 
   if (!input.client_mutation_id) {
-    await insertLink(deps.db);
+    await writeLink();
   } else {
-    const existing = await findIdempotentEntry(deps.db, input.client_mutation_id);
-    if (existing) return resolveIdempotentShareLink(deps, planId, createdBy, existing);
-    try {
-      await deps.db.transaction(async (tx) => {
-        await insertLink(tx as unknown as Database);
-      });
-    } catch (error) {
-      const raced = await findIdempotentEntry(deps.db, input.client_mutation_id!);
-      if (raced) return resolveIdempotentShareLink(deps, planId, createdBy, raced);
-      throw error;
+    const outcome = await runIdempotentWrite(
+      deps.db,
+      {
+        idempotencyKey: input.client_mutation_id,
+        ownerId: createdBy,
+        planId,
+        operation: WRITE_RECEIPT_OPERATIONS.shareLinkCreate,
+      },
+      writeLink,
+    );
+    if (outcome.replay) {
+      const row = await deps.share.findByPlanAndId(planId, outcome.resultId);
+      if (!row) throw writeReceiptResultMissingError();
+      const replayToken = decryptTokenOrNull(row.token_ciphertext, deps.tokenSecret, deps.logger);
+      if (!replayToken) {
+        throw AppError.conflict({ reason: 'share_token_unrecoverable' }, '原分享链接令牌无法恢复，请重新创建');
+      }
+      return { id: row.id, token: replayToken, url: `/s/${replayToken}`, expires_at: row.expires_at };
     }
   }
 
   return { id, token, url: `/s/${token}`, expires_at: expiresAt };
-}
-
-async function resolveIdempotentShareLink(
-  deps: ShareServiceDeps,
-  planId: string,
-  createdBy: string,
-  entry: { userId: string; resultId: string | null },
-): Promise<CreatedShareLink> {
-  if (entry.userId !== createdBy) {
-    throw AppError.conflict({ reason: 'idempotency_key_owned_by_another_user' }, '幂等键已被其他账号占用');
-  }
-  if (!entry.resultId) throw AppError.conflict({ reason: 'idempotency_in_progress' }, '相同请求正在处理中');
-  const row = await deps.share.findByPlanAndId(planId, entry.resultId);
-  if (!row) throw AppError.conflict({ reason: 'idempotency_key_reused' }, '幂等键已用于其他操作');
-  const token = decryptTokenOrNull(row.token_ciphertext, deps.tokenSecret, deps.logger);
-  if (!token) {
-    throw AppError.conflict({ reason: 'share_token_unrecoverable' }, '原分享链接令牌无法恢复，请重新创建');
-  }
-  return { id: row.id, token, url: `/s/${token}`, expires_at: row.expires_at };
 }
 
 /**

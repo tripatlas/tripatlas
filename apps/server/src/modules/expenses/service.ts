@@ -22,7 +22,11 @@ import { settle, type Share } from '@tripatlas/core';
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
 import { AppError } from '../../lib/errors.js';
-import { findIdempotentEntry, recordIdempotentResult } from '../../lib/idempotency.js';
+import {
+  runIdempotentWrite,
+  writeReceiptResultMissingError,
+  WRITE_RECEIPT_OPERATIONS,
+} from '../../lib/writeReceipts.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import { hasCapability, type PlanRole } from '../../lib/capabilities.js';
 import type { Logger } from '../../logger.js';
@@ -223,9 +227,11 @@ export async function createExpense(
   const id = newId('exp');
   const createdAt = nowIso();
 
-  const insert = async (db: Database): Promise<void> => {
-    const repository = new ExpenseRepository(db);
-    await repository.create({
+  const writeExpense = async (): Promise<string> => {
+    if (input.client_mutation_id && !actorUserId) {
+      throw AppError.forbidden({ reason: 'not_a_member' }, '你不是该旅行的成员');
+    }
+    await deps.expenses.create({
       id,
       planId,
       occurredOn: input.occurred_on,
@@ -251,46 +257,31 @@ export async function createExpense(
       nodeKey: input.node_key ?? null,
       createdAt,
     });
-    if (input.client_mutation_id) {
-      if (!actorUserId) throw AppError.forbidden({ reason: 'not_a_member' }, '你不是该旅行的成员');
-      await recordIdempotentResult(db, input.client_mutation_id, actorUserId, planId, id);
-    }
+    return id;
   };
 
+  let resultId = id;
   if (!input.client_mutation_id) {
-    await insert(deps.db);
+    await writeExpense();
   } else {
-    const existing = await findIdempotentEntry(deps.db, input.client_mutation_id);
-    if (existing) return resolveIdempotentExpense(deps, planId, existing, actorUserId);
-    try {
-      await deps.db.transaction(async (tx) => {
-        await insert(tx as unknown as Database);
-      });
-    } catch (error) {
-      const raced = await findIdempotentEntry(deps.db, input.client_mutation_id);
-      if (raced) return resolveIdempotentExpense(deps, planId, raced, actorUserId);
-      throw error;
-    }
+    const outcome = await runIdempotentWrite(
+      deps.db,
+      {
+        idempotencyKey: input.client_mutation_id,
+        ownerId: actorUserId ?? '',
+        planId,
+        operation: WRITE_RECEIPT_OPERATIONS.expenseCreate,
+      },
+      writeExpense,
+    );
+    resultId = outcome.resultId;
   }
 
-  const row = await deps.expenses.findByPlanAndId(planId, id);
-  if (!row) throw AppError.notFound('账单创建失败');
-  return toExpenseView(row);
-}
-
-async function resolveIdempotentExpense(
-  deps: ExpenseServiceDeps,
-  planId: string,
-  entry: { userId: string; resultId: string | null },
-  actorUserId: string | null,
-): Promise<ExpenseView> {
-  // 幂等键由客户端生成，必须拒绝冒用其他账号的键，否则会读出别人的账单。
-  if (!actorUserId || actorUserId !== entry.userId) {
-    throw AppError.conflict({ reason: 'idempotency_key_owned_by_another_user' }, '幂等键已被其他账号占用');
+  const row = await deps.expenses.findByPlanAndId(planId, resultId);
+  if (!row) {
+    if (input.client_mutation_id) throw writeReceiptResultMissingError();
+    throw AppError.notFound('账单创建失败');
   }
-  if (!entry.resultId) throw AppError.conflict({ reason: 'idempotency_in_progress' }, '相同请求正在处理中');
-  const row = await deps.expenses.findByPlanAndId(planId, entry.resultId);
-  if (!row) throw AppError.conflict({ reason: 'idempotency_key_reused' }, '幂等键已用于其他操作');
   return toExpenseView(row);
 }
 

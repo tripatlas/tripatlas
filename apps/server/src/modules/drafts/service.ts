@@ -31,10 +31,11 @@ import {
 } from '@tripatlas/core';
 import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
 
+import type { Tx } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
 import { addDaysIso, newId, nowIso } from '../../lib/ids.js';
-import { findIdempotentResult, recordIdempotentResult } from '../../lib/idempotency.js';
 import { writeAudit } from '../../lib/audit.js';
+import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
 import {
   createVersion,
   toVersionSummary,
@@ -376,12 +377,8 @@ export async function createDraft(
   const createdAt = nowIso();
   const expiresAt = addDaysIso(createdAt, DRAFT_TTL_DAYS);
 
-  // 3) 草稿写入 + 幂等记录同事务（与 `itinerary/service.ts` 的写法一致）。
-  const resolvedId = await deps.db.transaction(async (tx) => {
-    if (input.client_mutation_id) {
-      const existing = await findIdempotentResult(tx, input.client_mutation_id);
-      if (existing) return existing;
-    }
+  // 3) 草稿写入 + 统一幂等回执同事务。
+  const writeDraft = async (tx: Tx): Promise<string> => {
     await deps.drafts.create({
       id: draftId,
       planId,
@@ -397,9 +394,6 @@ export async function createDraft(
       expiresAt,
       adoptedVersionId: null,
     });
-    if (input.client_mutation_id) {
-      await recordIdempotentResult(tx, input.client_mutation_id, actor.userId, planId, draftId);
-    }
     // 审计与业务写入同事务（`lib/audit.ts` 的既定用法）。
     await writeAudit(tx, {
       actorUserId: actor.userId,
@@ -421,12 +415,29 @@ export async function createDraft(
       requestId: actor.requestId,
     });
     return draftId;
-  });
+  };
+
+  let outcome: { resultId: string; replay: boolean };
+  if (input.client_mutation_id) {
+    outcome = await runIdempotentWrite(
+      deps.db,
+      {
+        idempotencyKey: input.client_mutation_id,
+        ownerId: actor.userId,
+        planId,
+        operation: WRITE_RECEIPT_OPERATIONS.draftCreate,
+      },
+      writeDraft,
+    );
+  } else {
+    await deps.db.transaction(writeDraft);
+    outcome = { resultId: draftId, replay: false };
+  }
 
   // 4) 幂等命中 → 返回首次创建的那条草稿（不重复写审计）。
-  if (resolvedId !== draftId) {
-    const existingRow = await deps.drafts.findById(resolvedId);
-    if (!existingRow) throw AppError.notFound('草稿不存在');
+  if (outcome.replay) {
+    const existingRow = await deps.drafts.findById(outcome.resultId);
+    if (!existingRow || existingRow.plan_id !== planId) throw AppError.notFound('草稿不存在');
     return {
       id: existingRow.id,
       plan_id: existingRow.plan_id,

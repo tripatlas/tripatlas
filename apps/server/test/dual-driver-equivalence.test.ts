@@ -27,7 +27,7 @@ const TABLES = [
   'invitations',
   'audit_log',
   'drafts',
-  'sync_mutations',
+  'online_write_receipts',
   'server_instance_meta',
   'schema_migrations',
   'schema_migration_state',

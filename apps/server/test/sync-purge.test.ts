@@ -209,6 +209,13 @@ describe('已绑定计划彻底清除屏障', () => {
       .send({ confirm: true, confirm_plan_id: 'plan_other' });
     expect(mismatch.status).toBe(400);
 
+    await harness.db.exec(
+      `INSERT INTO online_write_receipts
+         (idempotency_key, owner_id, plan_id, operation, result_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      ['purge-online-receipt-1', ownerUserId, planId, 'draft.create', 'draft_purge_1', '2026-01-01T00:00:00.000Z'],
+    );
+
     const purge = await harness
       .request()
       .post(`/api/plans/${planId}/sync-commands/purge`)
@@ -230,6 +237,9 @@ describe('已绑定计划彻底清除屏障', () => {
     };
 
     expect(await count('SELECT COUNT(*) AS c FROM plans WHERE id = ?', [planId])).toBe(0);
+    expect(
+      await count('SELECT COUNT(*) AS c FROM online_write_receipts WHERE plan_id = ?', [planId]),
+    ).toBe(0);
     expect(
       await count('SELECT COUNT(*) AS c FROM plan_library_bindings WHERE plan_id = ?', [planId]),
     ).toBe(0);

@@ -142,6 +142,7 @@ export async function purgeBoundPlan(
     await tx.exec('DELETE FROM invitations WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM plan_flags WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM drafts WHERE plan_id = ?', [input.planId]);
+    await tx.exec('DELETE FROM online_write_receipts WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM ai_generation_jobs WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM plan_member_accounts WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM receipts WHERE plan_id = ?', [input.planId]);
