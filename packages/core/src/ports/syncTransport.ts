@@ -19,7 +19,7 @@ export type SyncAuthMode = 'none' | 'session' | 'device';
 
 /** 一次同步请求。 */
 export interface SyncTransportRequest {
-  readonly method: 'GET' | 'POST' | 'DELETE';
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** 相对服务端根的路径，形如 `/api/sync/v1/push`；实现拒绝跨源绝对地址。 */
   readonly path: string;
   readonly query?: Readonly<Record<string, string>>;

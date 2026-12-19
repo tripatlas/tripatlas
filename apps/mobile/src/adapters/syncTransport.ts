@@ -16,7 +16,7 @@ export interface NativeSyncHttpBridge {
   request(options: {
     requestId: string;
     url: string;
-    method: 'GET' | 'POST' | 'DELETE';
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     headers: Record<string, string>;
     bodyBase64?: string;
     responseBinary?: boolean;

@@ -133,7 +133,8 @@ public class TriAtlasSyncHttpPlugin extends Plugin {
         }
 
         final String method = call.getString("method", "GET");
-        if (!"GET".equals(method) && !"POST".equals(method) && !"DELETE".equals(method)) {
+        if (!"GET".equals(method) && !"POST".equals(method) && !"PUT".equals(method)
+                && !"PATCH".equals(method) && !"DELETE".equals(method)) {
             call.reject("不支持的请求方法", "INVALID_METHOD");
             return;
         }

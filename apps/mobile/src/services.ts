@@ -11,6 +11,10 @@ import {
 import type { OnlineServices } from '@tripatlas/ui/online';
 import { createLocalUiServices } from './sharedServices.js';
 import {
+  composeOnlineServices,
+  createRemoteOnlineServices,
+} from './remoteOnlineServices.js';
+import {
   LOCAL_MIGRATIONS,
   PROBE_MIGRATIONS,
   collectAttachmentGarbage,
@@ -330,7 +334,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     runAiProbe: runOpenRouterProbe,
   };
 
-  const ui = createLocalUiServices({ app, store: workspaceStore, sync });
+  const localUi = createLocalUiServices({ app, store: workspaceStore, sync });
   const baseCapabilities = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });
   const runtime = createMobileOnlineRuntime({
     sync,
@@ -342,6 +346,11 @@ export async function createMobileServices(log: (line: string) => void): Promise
     },
     log,
   });
+  const remote = createRemoteOnlineServices({
+    transport: syncTransport,
+    getSnapshot: runtime.getSnapshot,
+  });
+  const ui = composeOnlineServices(localUi, remote, () => runtime.getSnapshot().remoteActive);
   return {
     services: {
       capabilities: baseCapabilities,
