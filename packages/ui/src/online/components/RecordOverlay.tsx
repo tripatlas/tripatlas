@@ -693,7 +693,7 @@ export function RecordOverlay({
           <p
             className="ta-small"
             data-testid="record-message"
-            style={{ margin: 0, color: message.ok ? 'var(--accent)' : '#c62828' }}
+            style={{ margin: 0, color: message.ok ? 'var(--accent)' : 'var(--warn-ink)' }}
           >
             {message.text}
           </p>

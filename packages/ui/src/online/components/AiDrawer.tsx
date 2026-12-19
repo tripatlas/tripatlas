@@ -85,9 +85,9 @@ function selectedBoxSx(selected: boolean, disabled = false): Record<string, unkn
     py: 1,
     borderRadius: 1,
     border: '1px solid',
-    borderColor: selected ? 'primary.main' : 'rgba(0,0,0,0.16)',
-    background: selected ? 'rgba(25,118,210,0.10)' : 'transparent',
-    color: disabled ? 'rgba(0,0,0,0.38)' : selected ? 'primary.main' : 'text.primary',
+    borderColor: selected ? 'var(--accent)' : 'var(--line-strong)',
+    background: selected ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent',
+    color: disabled ? 'var(--muted)' : selected ? 'var(--accent)' : 'var(--ink)',
     fontWeight: selected ? 600 : 400,
     fontSize: 13,
     opacity: disabled ? 0.55 : 1,
@@ -778,7 +778,7 @@ export function AiDrawer({
                           data-included={item.included ? 'true' : 'false'}
                           style={{
                             fontSize: 12.5,
-                            color: item.included ? 'inherit' : 'rgba(0,0,0,0.45)',
+                            color: item.included ? 'inherit' : 'var(--muted)',
                           }}
                         >
                           {item.included ? '✓ ' : '— '}

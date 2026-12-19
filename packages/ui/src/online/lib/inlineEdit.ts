@@ -88,7 +88,7 @@ const INJECTED_STYLE =
 
 /** 文字编辑输入框的外观（尽量贴近正文，避免"跳一下"）。 */
 const INPUT_STYLE =
-  'font:inherit;color:inherit;background:#fff;border:1px solid #7aa7ff;' +
+  'font:inherit;color:inherit;background:var(--card);border:1px solid color-mix(in srgb, var(--air) 55%, var(--card));' +
   'border-radius:6px;padding:1px 6px;width:100%;box-sizing:border-box;outline:none;';
 
 /**

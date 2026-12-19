@@ -655,7 +655,7 @@ export function SketchMap({
                     y1={line.y1}
                     x2={line.x2}
                     y2={line.y2}
-                    stroke={active ? '#dc2626' : (payload.mode_colors[line.mode] ?? 'var(--muted)')}
+                    stroke={active ? 'var(--warn-ink)' : (payload.mode_colors[line.mode] ?? 'var(--muted)')}
                     strokeWidth={active ? 8 : 3}
                     strokeLinecap="round"
                     opacity={0.85}
@@ -709,7 +709,7 @@ export function SketchMap({
                     cy={point.y}
                     r={active ? 8 : 5}
                     fill="var(--accent)"
-                    stroke="#fff"
+                    stroke="var(--card)"
                     strokeWidth={active ? 3 : 2}
                     data-key={point.key}
                     style={{ cursor: 'pointer' }}

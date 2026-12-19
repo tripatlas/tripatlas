@@ -31,13 +31,13 @@ import { money, yuan } from './lib/format.js';
 
 /** 封面渐变（按计划 id 稳定取色，同一个计划每次进来颜色不变）。 */
 const COVERS: ReadonlyArray<readonly [string, string]> = [
-  // 双端皆深：白字在两端的最小对比度 ≥ 5.0
-  ['#0f766e', '#115e59'],
-  ['#1d4ed8', '#1e3a8a'],
-  ['#b45309', '#78350f'],
-  ['#6d28d9', '#4c1d95'],
-  ['#be123c', '#881337'],
-  ['#0e7490', '#164e63'],
+  // 双端皆深：白字在两端的最小对比度 ≥ 5.0；全部来自共享 token
+  ['var(--accent)', 'color-mix(in srgb, var(--accent) 72%, var(--ink))'],
+  ['var(--air)', 'color-mix(in srgb, var(--air) 72%, var(--ink))'],
+  ['var(--city)', 'color-mix(in srgb, var(--city) 72%, var(--ink))'],
+  ['var(--within)', 'color-mix(in srgb, var(--within) 72%, var(--ink))'],
+  ['var(--warn-ink)', 'color-mix(in srgb, var(--warn-ink) 72%, var(--ink))'],
+  ['var(--sub)', 'color-mix(in srgb, var(--sub) 72%, var(--ink))'],
 ];
 
 /** 取封面渐变。 */

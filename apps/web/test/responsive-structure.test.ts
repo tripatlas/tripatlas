@@ -60,7 +60,6 @@ describe('响应式结构约定', () => {
       '.ta-grid-auto',
       '.ta-tablewrap',
       '.ta-filterbar',
-      '.ta-rowact',
       '.ta-rec__act',
       '.ta-rec__panel',
     ]) {

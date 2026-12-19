@@ -57,9 +57,9 @@ const INPUT_STYLE: CSSProperties = {
   font: 'inherit',
   fontSize: 13,
   padding: '6px 8px',
-  border: '1px solid rgba(0,0,0,0.23)',
+  border: '1px solid var(--line-strong)',
   borderRadius: 4,
-  background: '#fff',
+  background: 'var(--card)',
   color: 'inherit',
 };
 

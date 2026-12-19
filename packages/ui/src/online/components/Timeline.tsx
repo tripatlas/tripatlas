@@ -156,7 +156,7 @@ function chipStyle(active: boolean): React.CSSProperties {
   return {
     border: `1px solid ${active ? 'var(--accent)' : 'var(--line-strong)'}`,
     background: active ? 'var(--accent)' : 'var(--card)',
-    color: active ? '#fff' : 'var(--body-ink)',
+    color: active ? 'var(--card)' : 'var(--body-ink)',
     borderRadius: 999,
     padding: '4px 11px',
     fontSize: 12.5,

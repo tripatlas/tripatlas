@@ -21,6 +21,7 @@
 
 import { segmentMatchesFilter as sharedSegmentMatchesFilter } from '@tripatlas/core/renderer';
 import type { MapPayload } from '@tripatlas/core/renderer';
+import { BASE_TOKENS } from '@tripatlas/core/styles';
 
 /**
  * 地图 SDK 加载超时（毫秒，**唯一口径**）。
@@ -308,8 +309,8 @@ export const amapAdapter: MapAdapter = {
           title: place.name,
           anchor: 'center',
           content:
-            '<div style="width:10px;height:10px;border-radius:50%;background:#0f766e;' +
-            'border:2px solid #fff;box-shadow:0 1px 3px rgba(16,24,40,.35)"></div>',
+            '<div style="width:10px;height:10px;border-radius:50%;background:var(--accent);' +
+            'border:2px solid var(--card);box-shadow:0 1px 3px color-mix(in srgb, var(--ink) 35%, transparent)"></div>',
         });
         // 点击落点 → 宿主弹看板（参考设计的 InfoWindow）。
         marker.on?.('click', () => onSelectPlace?.(place.key));
@@ -328,7 +329,7 @@ export const amapAdapter: MapAdapter = {
             new sdk.LngLat(segment.from.lng, segment.from.lat),
             new sdk.LngLat(segment.to.lng, segment.to.lat),
           ],
-          strokeColor: payload.mode_colors[segment.mode] ?? '#64748b',
+          strokeColor: payload.mode_colors[segment.mode] ?? BASE_TOKENS['--sub'],
           strokeWeight: 4,
           strokeOpacity: 0.85,
         });
@@ -521,7 +522,7 @@ export const tencentAdapter: MapAdapter = {
 
       /* 落点：一个地点一个圆点，颜色统一取强调色（配色契约在渲染器里，这里只管几何） */
       const markerStyles = {
-        dot: new sdk.MarkerStyle({ width: 14, height: 14, anchor: { x: 7, y: 7 }, color: '#0f766e' }),
+        dot: new sdk.MarkerStyle({ width: 14, height: 14, anchor: { x: 7, y: 7 }, color: BASE_TOKENS['--accent'] }),
       };
       const placeByKey = new Map(
         payload.places.map((place) => [place.key, place] as const),
