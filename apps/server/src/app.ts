@@ -377,7 +377,7 @@ export function createApp(context: AppContext): Express {
   // 记账域
   app.use(
     '/api/plans',
-    createExpensesRouter({ db, expenses: context.expenses, members: context.members, logger }, rbacDeps),
+    createExpensesRouter({ db, config, expenses: context.expenses, members: context.members, logger }, rbacDeps),
   );
 
   // 计划域（ +）

@@ -1895,3 +1895,79 @@ export type { CommandName };
 export type SyncCommandContext = BoundCommandContext;
 export type SyncCommandPhase = Phase;
 export type SyncCommandTripData = TripData;
+
+/** 旧账单路由在已绑定计划上转交命令层所需依赖。 */
+export interface BoundExpenseRouteCommandDeps {
+  db: Database;
+  config: Config;
+  logger: Logger;
+  members: MemberRepository;
+}
+
+export type BoundExpenseRouteCommand =
+  | 'expense.create'
+  | 'expense.update'
+  | 'expense.delete'
+  | 'expense.restore';
+
+/**
+ * 旧账单写路由的已绑定计划适配：按命令层同源 schema/构建器生成同步操作并物化投影。
+ * 旧路由不携带基线令牌，因此跳过基线校验，但仍校验成员角色、自付范围与实体上限。
+ */
+export async function executeBoundExpenseRouteCommand(input: {
+  deps: BoundExpenseRouteCommandDeps;
+  planId: string;
+  actor: BoundCommandActor;
+  command: BoundExpenseRouteCommand;
+  payload: unknown;
+  idempotencyKey?: string | null;
+}): Promise<Record<string, unknown>> {
+  const { deps, planId, actor, command } = input;
+  const execute = (
+    build: Parameters<typeof executeBoundCommand>[2],
+  ): Promise<Record<string, unknown>> =>
+    executeBoundCommand(
+      { db: deps.db, logger: deps.logger },
+      {
+        planId,
+        opType: command,
+        actor,
+        idempotencyKey: input.idempotencyKey ?? null,
+        baseline: { skip: true },
+      },
+      build,
+    );
+
+  switch (command) {
+    case 'expense.create': {
+      const parsed = parsePayload(expenseCreatePayloadSchema, input.payload);
+      return execute((ctx) => {
+        assertEntityCapacity(ctx.projection, deps.config, 'expense');
+        const expenseId = newId('exp');
+        const revision = buildExpenseRevision(ctx, null, parsed);
+        return {
+          writes: [
+            { register: expenseRegisterPath(expenseId, 'revision'), value: revision },
+            {
+              register: expenseRegisterPath(expenseId, 'lifecycle'),
+              value: { deleted: false, deletedAt: null },
+            },
+          ],
+          result: { expense_id: expenseId, expense: revision },
+          auditAfter: { expense_id: expenseId },
+        };
+      });
+    }
+    case 'expense.update': {
+      const parsed = parsePayload(expenseUpdatePayloadSchema, input.payload);
+      return execute((ctx) => buildExpenseUpdate(ctx, parsed));
+    }
+    case 'expense.delete':
+    case 'expense.restore': {
+      const parsed = parsePayload(expenseRefPayloadSchema, input.payload);
+      return execute((ctx) =>
+        buildExpenseLifecycle(ctx, parsed.expense_id, command === 'expense.delete'),
+      );
+    }
+  }
+}

@@ -87,14 +87,7 @@ describe('已绑定计划统一写守卫', () => {
       await api.post(`/api/plans/${bound.planId}/itinerary/versions`).set(auth).send({}),
       `/api/plans/${bound.planId}/itinerary/versions`,
     );
-    expectBoundOnly(
-      await api.post(`/api/plans/${bound.planId}/expenses`).set(auth).send({}),
-      `/api/plans/${bound.planId}/expenses`,
-    );
-    expectBoundOnly(
-      await api.post(`/api/plans/${bound.planId}/share-links`).set(auth).send({}),
-      `/api/plans/${bound.planId}/share-links`,
-    );
+    // 账单与分享链接写路由已接入已绑定计划：账单转交命令层，分享链接为服务端独占。
     expectBoundOnly(
       await api.post(`/api/plans/${bound.planId}/receipts`).set(auth),
       `/api/plans/${bound.planId}/receipts`,

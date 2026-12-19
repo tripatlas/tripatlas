@@ -587,4 +587,72 @@ describe('共享计划同步 API', () => {
       expect(actions.has(action)).toBe(true);
     }
   });
+
+  it('已绑定计划的旧账单写路由转交命令层生成操作，分享链接写路由不再被守卫拒绝', async () => {
+    const api = harness.request();
+    const created = await api
+      .post(`/api/plans/${planId}/expenses`)
+      .set(auth(owner.token))
+      .send({
+        occurred_on: '2027-03-01',
+        category: '餐饮',
+        payment_method: '现金',
+        payer_id: 'm_owner',
+        amount: 1234,
+        unit_basis: 'per_group',
+        split_mode: 'equal',
+        participants: ['m_owner'],
+      });
+    expect(created.status).toBe(201);
+    const expenseId = String(created.body['id']);
+    expect(created.body['amount']).toBe(1234);
+    expect(created.body['amount_cny']).toBe(1234);
+
+    const updated = await api
+      .patch(`/api/plans/${planId}/expenses/${expenseId}`)
+      .set(auth(owner.token))
+      .send({ amount: 2000 });
+    expect(updated.status).toBe(200);
+    expect(updated.body['amount']).toBe(2000);
+
+    const deleted = await api
+      .delete(`/api/plans/${planId}/expenses/${expenseId}`)
+      .set(auth(owner.token));
+    expect(deleted.status).toBe(204);
+    const restored = await api
+      .post(`/api/plans/${planId}/expenses/${expenseId}/restore`)
+      .set(auth(owner.token));
+    expect(restored.status).toBe(200);
+    expect(restored.body['deleted_at']).toBeNull();
+
+    const ops = await harness.db.query<{ op_type: string }>(
+      "SELECT op_type FROM sync_ops WHERE plan_id = ? AND op_type LIKE 'expense.%' ORDER BY library_seq ASC",
+      [planId],
+    );
+    expect(ops.rows.map((row) => row.op_type)).toEqual([
+      'expense.create',
+      'expense.update',
+      'expense.delete',
+      'expense.restore',
+    ]);
+    const row = await harness.db.query<{ amount: number; deleted_at: string | null }>(
+      'SELECT amount, deleted_at FROM expenses WHERE id = ?',
+      [expenseId],
+    );
+    expect(row.rows[0]?.amount).toBe(2000);
+    expect(row.rows[0]?.deleted_at).toBeNull();
+
+    const share = await api
+      .post(`/api/plans/${planId}/share-links`)
+      .set(auth(owner.token))
+      .send({});
+    expect(share.status).toBe(201);
+    expect(typeof share.body['token']).toBe('string');
+    const revoked = await api
+      .delete(`/api/plans/${planId}/share-links/${String(share.body['id'])}`)
+      .set(auth(owner.token));
+    expect(revoked.status).toBe(204);
+    const links = await api.get(`/api/plans/${planId}/share-links`).set(auth(owner.token));
+    expect(links.status).toBe(200);
+  });
 });
