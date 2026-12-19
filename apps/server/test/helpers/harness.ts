@@ -82,6 +82,8 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     maxUploadBytes: 5 * 1024 * 1024,
     maxReceiptsPerExpense: 3,
     shareDefaultDays: 7,
+    recycleBinRetentionDays: 30,
+    recycleBinSweepIntervalMs: 60 * 60 * 1000,
     jsonBodyLimit: 2 * 1024 * 1024,
     shutdownGraceMs: 30_000,
     authLoginMaxFailures: 5,

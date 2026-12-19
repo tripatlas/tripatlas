@@ -19,7 +19,8 @@
     "projection": "node dist/modules/syncLibrary/projection-cli.js",
     "backfill": "node dist/modules/syncLibrary/backfill-cli.js",
     "sync-maintenance": "node dist/modules/syncLibrary/sync-maintenance-cli.js",
-    "health": "node dist/modules/syncLibrary/health-cli.js"
+    "health": "node dist/modules/syncLibrary/health-cli.js",
+    "recycle-bin": "node dist/modules/plans/recycle-bin-cli.js"
   },
   "dependencies": {
     "@tripatlas/core": "*",

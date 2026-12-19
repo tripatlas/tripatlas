@@ -105,6 +105,10 @@ export interface Config {
   maxReceiptsPerExpense: number;
   /** 分享链接默认有效期（天）。 */
   shareDefaultDays: number;
+  /** 回收站自动过期天数（默认 30 天，过期且无阻塞引用时自动彻底清除）。 */
+  recycleBinRetentionDays: number;
+  /** 回收站自动清扫间隔（毫秒）；0 表示禁用后台定时清扫（仍可使用 CLI）。 */
+  recycleBinSweepIntervalMs: number;
   /** 请求体大小上限（字节）。 */
   jsonBodyLimit: number;
   /** 优雅停机等待在途请求的时长（毫秒）。 */
@@ -410,6 +414,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const jwt = resolveSecret(env, 'JWT_SECRET', dataDir, strictSecrets);
   const appSecret = resolveSecret(env, 'SECRET_KEY', dataDir, strictSecrets);
   const defaultAdmin = resolveDefaultAdmin(env);
+  const recycleBinRetentionDays = readInt(env, 'RECYCLE_BIN_RETENTION_DAYS', 30);
+  if (recycleBinRetentionDays < 1) {
+    throw new ConfigError(
+      `环境变量 RECYCLE_BIN_RETENTION_DAYS 必须是 ≥ 1 的整数，收到 "${env.RECYCLE_BIN_RETENTION_DAYS}"`,
+    );
+  }
+  const recycleBinSweepIntervalMs = readInt(env, 'RECYCLE_BIN_SWEEP_INTERVAL_MS', 60 * 60 * 1000);
+  if (recycleBinSweepIntervalMs < 0) {
+    throw new ConfigError(
+      `环境变量 RECYCLE_BIN_SWEEP_INTERVAL_MS 必须是 ≥ 0 的整数，收到 "${env.RECYCLE_BIN_SWEEP_INTERVAL_MS}"`,
+    );
+  }
 
   return {
     nodeEnv,
@@ -439,6 +455,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxUploadBytes: readInt(env, 'MAX_UPLOAD_BYTES', 5 * 1024 * 1024),
     maxReceiptsPerExpense: readInt(env, 'MAX_RECEIPTS_PER_EXPENSE', 3),
     shareDefaultDays: readInt(env, 'SHARE_DEFAULT_DAYS', 7),
+    recycleBinRetentionDays,
+    recycleBinSweepIntervalMs,
     jsonBodyLimit: readInt(env, 'JSON_BODY_LIMIT', 2 * 1024 * 1024),
     shutdownGraceMs: readInt(env, 'SHUTDOWN_GRACE_MS', 30_000),
     authLoginMaxFailures: readInt(env, 'AUTH_LOGIN_MAX_FAILURES', 5),

@@ -148,6 +148,24 @@ describe('配置装载', () => {
     expect(config.databaseUrl).toBe('postgres://trip:secret@db:5432/trip');
   });
 
+  it('回收站保留天数默认 30 天，可由环境变量覆盖并校验非法值', () => {
+    const baseEnv = { NODE_ENV: 'test', DATA_DIR: dir, JWT_SECRET: JWT, SECRET_KEY: KEY };
+    const defaults = loadConfig(baseEnv);
+    expect(defaults.recycleBinRetentionDays).toBe(30);
+    expect(defaults.recycleBinSweepIntervalMs).toBe(60 * 60 * 1000);
+
+    const overridden = loadConfig({
+      ...baseEnv,
+      RECYCLE_BIN_RETENTION_DAYS: '7',
+      RECYCLE_BIN_SWEEP_INTERVAL_MS: '0',
+    });
+    expect(overridden.recycleBinRetentionDays).toBe(7);
+    expect(overridden.recycleBinSweepIntervalMs).toBe(0);
+
+    expect(() => loadConfig({ ...baseEnv, RECYCLE_BIN_RETENTION_DAYS: '0' })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...baseEnv, RECYCLE_BIN_SWEEP_INTERVAL_MS: '-1' })).toThrow(ConfigError);
+  });
+
   it('SQLite 连接串不受 Postgres 口令检查影响', () => {
     expect(() =>
       loadConfig({

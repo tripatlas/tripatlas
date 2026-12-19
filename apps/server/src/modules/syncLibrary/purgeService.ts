@@ -2,7 +2,9 @@
  * 账号计划库整计划在线彻底清除（首版清除屏障）。
  *
  * 语义（docs/sync-design.md §10.1）：
- * - 仅已绑定计划的所有者账号可触发，且必须二次确认计划 ID；
+ * - `owner_purge`：仅已绑定计划的所有者账号可触发，且必须二次确认计划 ID；
+ * - `recycle_bin_expired`：由回收站过期清扫以系统身份触发，要求计划仍处于回收站且已过期，
+ *   不校验 owner 身份，墓碑与审计记录对应触发原因；
  * - 单事务内提升库 epoch 与 purge 水位、从合并状态移除计划（保留 appliedOps/origins
  *   以便已应用操作的精确重放仍判定为 duplicate），删除该计划的操作日志、回执、冲突、
  *   快照、作用域幂等记录、草稿与 AI 引用、旧表投影与绑定，仅保留无内容墓碑；
@@ -34,7 +36,17 @@ export interface PurgeBoundPlanActor {
 export interface PurgeBoundPlanInput {
   planId: string;
   actor: PurgeBoundPlanActor;
+  /**
+   * 触发来源：`owner_purge` 为用户在线二次确认；`recycle_bin_expired` 为回收站过期
+   * 自动清除（系统触发，跳过 owner 身份校验，写入对应墓碑与审计原因）。
+   */
+  trigger?: PurgeBoundPlanTrigger;
+  /** 系统过期清除时要求计划仍处于回收站且删除时间不晚于该截止时间（ISO）。 */
+  deletedBefore?: string;
 }
+
+/** 已绑定计划彻底清除的触发来源。 */
+export type PurgeBoundPlanTrigger = 'owner_purge' | 'recycle_bin_expired';
 
 export interface PurgeBoundPlanResult {
   plan_id: string;
@@ -63,6 +75,8 @@ export async function purgeBoundPlan(
 ): Promise<PurgeBoundPlanResult> {
   const { db, config } = deps;
   const now = nowIso();
+  const trigger: PurgeBoundPlanTrigger = input.trigger ?? 'owner_purge';
+  const systemExpiry = trigger === 'recycle_bin_expired';
 
   const txResult = await db.transaction<PurgeTransactionResult>(async (tx) => {
     const repo = new SyncLibraryRepository(tx);
@@ -74,7 +88,7 @@ export async function purgeBoundPlan(
     );
     const tombstone = existingTombstone.rows[0];
     if (tombstone) {
-      if (String(tombstone['purged_by_user_id'] ?? '') !== input.actor.userId) {
+      if (!systemExpiry && String(tombstone['purged_by_user_id'] ?? '') !== input.actor.userId) {
         throw AppError.notFound('计划不存在');
       }
       return {
@@ -92,13 +106,22 @@ export async function purgeBoundPlan(
     if (!binding) {
       throw AppError.notFound('计划不存在或尚未绑定同步库');
     }
-    if (binding.owner_user_id !== input.actor.userId) {
+    if (!systemExpiry && binding.owner_user_id !== input.actor.userId) {
       throw AppError.forbidden({ reason: 'bound_plan_owner_only' }, '只有计划所有者可以彻底清除已同步计划');
     }
 
     const library = await repo.lockLibrary(binding.library_id);
     if (!library) {
       throw AppError.notFound('账号计划库不存在');
+    }
+    if (systemExpiry) {
+      const stillExpired = await tx.exec(
+        'UPDATE plans SET updated_at = updated_at WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?',
+        [input.planId, input.deletedBefore ?? now],
+      );
+      if (stillExpired === 0) {
+        throw AppError.notFound('计划不在回收站或尚未过期');
+      }
     }
 
     const stateRow = await repo.findState(library.id);
@@ -176,7 +199,7 @@ export async function purgeBoundPlan(
     await tx.exec(
       `INSERT INTO plan_purge_tombstones
          (plan_id, library_id, purged_at, purged_by_user_id, library_epoch, purge_seq, reason, metadata_json)
-       VALUES (?, ?, ?, ?, ?, ?, 'owner_purge', ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (plan_id) DO UPDATE SET
          library_id = excluded.library_id,
          purged_at = excluded.purged_at,
@@ -185,7 +208,7 @@ export async function purgeBoundPlan(
          purge_seq = excluded.purge_seq,
          reason = excluded.reason,
          metadata_json = excluded.metadata_json`,
-      [input.planId, library.id, purgedAt, input.actor.userId, newEpoch, purgeSeq, '{}'],
+      [input.planId, library.id, purgedAt, input.actor.userId, newEpoch, purgeSeq, trigger, '{}'],
     );
 
     await tx.exec(
@@ -226,7 +249,7 @@ export async function purgeBoundPlan(
         deleted_ops: deletedOps,
         candidate_blobs: candidateShas.length,
       },
-      reason: 'owner_purge',
+      reason: trigger,
       ip: input.actor.ip,
       userAgent: input.actor.userAgent,
       requestId: input.actor.requestId,
