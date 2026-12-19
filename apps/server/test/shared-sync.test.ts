@@ -492,4 +492,99 @@ describe('共享计划同步 API', () => {
     expect(Number(secondResult['library_seq'])).toBe(firstSeq);
     expect(Number(second['library_seq'])).toBe(Number(first['library_seq']));
   });
+
+  it('已绑定计划的成员邀请、接受、角色变更与移除走命令层并写入操作日志与审计', async () => {
+    const guest = await registerUser(harness, 'shared-guest@example.com', 'password-123', '受邀成员');
+    const api = harness.request();
+
+    const invite = await api
+      .post(`/api/plans/${planId}/members/invitations`)
+      .set(auth(owner.token))
+      .send({ role: 'participant', max_uses: 1 });
+    expect(invite.status).toBe(201);
+    const inviteToken = String(invite.body['token']);
+
+    const accept = await api
+      .post(`/api/invitations/${inviteToken}/accept`)
+      .set(auth(guest.token))
+      .send({});
+    expect(accept.status).toBe(200);
+    const guestMemberId = String(accept.body['id']);
+    expect(accept.body['role']).toBe('participant');
+
+    // 再接受一次应被拒绝（已用尽/已是成员）
+    const reused = await api.post(`/api/invitations/${inviteToken}/accept`).set(auth(guest.token)).send({});
+    expect([409, 410]).toContain(reused.status);
+
+    const acceptedLink = await harness.db.query<{ user_id: string }>(
+      'SELECT user_id FROM plan_member_accounts WHERE plan_id = ? AND member_id = ?',
+      [planId, guestMemberId],
+    );
+    expect(acceptedLink.rows[0]?.user_id).toBe(guest.userId);
+
+    const guestDeviceRes = await api
+      .post('/api/auth/device-credentials')
+      .set(auth(guest.token))
+      .send({ label: 'guest-device' });
+    expect(guestDeviceRes.status).toBe(201);
+    const guestDevice = String(guestDeviceRes.body['token']);
+    const beforeRole = await api.get('/api/sync/v1/shared/plans').set(auth(guestDevice));
+    expect(beforeRole.status).toBe(200);
+    expect(
+      (beforeRole.body['plans'] as Array<Record<string, unknown>>).some(
+        (entry) => entry['plan_id'] === planId && entry['role'] === 'participant',
+      ),
+    ).toBe(true);
+
+    const roleChange = await api
+      .patch(`/api/plans/${planId}/members/${guestMemberId}`)
+      .set(auth(owner.token))
+      .send({ role: 'admin' });
+    expect(roleChange.status).toBe(200);
+    expect(roleChange.body['role']).toBe('admin');
+
+    const afterRole = await api.get('/api/sync/v1/shared/plans').set(auth(guestDevice));
+    expect(
+      (afterRole.body['plans'] as Array<Record<string, unknown>>).some(
+        (entry) => entry['plan_id'] === planId && entry['role'] === 'admin',
+      ),
+    ).toBe(true);
+
+    const removed = await api
+      .delete(`/api/plans/${planId}/members/${guestMemberId}?confirm=true`)
+      .set(auth(owner.token));
+    expect(removed.status).toBe(204);
+
+    const afterRemove = await api.get('/api/sync/v1/shared/plans').set(auth(guestDevice));
+    expect(afterRemove.status).toBe(200);
+    expect(
+      (afterRemove.body['plans'] as Array<Record<string, unknown>>).some((entry) => entry['plan_id'] === planId),
+    ).toBe(false);
+    const memberRow = await harness.db.query<{ status: string }>(
+      'SELECT status FROM plan_members WHERE plan_id = ? AND member_id = ?',
+      [planId, guestMemberId],
+    );
+    expect(memberRow.rows[0]?.status).toBe('left');
+
+    const ops = await harness.db.query<{ op_type: string; actor_member_id: string }>(
+      "SELECT op_type, actor_member_id FROM sync_ops WHERE plan_id = ? AND op_type LIKE 'member.%' ORDER BY library_seq DESC",
+      [planId],
+    );
+    expect(ops.rows.map((row) => row.op_type)).toEqual(['member.remove', 'member.update', 'member.accept']);
+    expect(ops.rows[2]?.actor_member_id).toBe(guestMemberId);
+
+    const audits = await harness.db.query<{ action: string }>(
+      `SELECT action FROM audit_log WHERE action LIKE 'plan.member.%' OR action = 'plan.command.apply'`,
+    );
+    const actions = new Set(audits.rows.map((row) => row.action));
+    for (const action of [
+      'plan.member.invite',
+      'plan.member.accept',
+      'plan.member.role_change',
+      'plan.member.remove',
+      'plan.command.apply',
+    ]) {
+      expect(actions.has(action)).toBe(true);
+    }
+  });
 });

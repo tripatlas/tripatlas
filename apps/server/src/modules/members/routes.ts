@@ -80,7 +80,14 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
     async (req: Request, res: Response) => {
       const memberId = await resolveMemberId(req);
       const body = req.body as z.infer<typeof createInvitationSchema>;
-      const result = await createInvitation(deps, String(req.params['planId']), memberId, body);
+      const result = await createInvitation(deps, String(req.params['planId']), memberId, body, {
+        userId: req.user!.id,
+        platformRole: req.user!.platform_role,
+        ip: req.ip ?? 'unknown',
+        userAgent: req.header('user-agent') ?? null,
+        requestId: req.requestId,
+        actorMemberId: memberId,
+      });
       res.status(201).json(result);
     },
   );
@@ -93,6 +100,7 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
     validateBody(updateRoleSchema),
     async (req: Request, res: Response) => {
       const body = req.body as z.infer<typeof updateRoleSchema>;
+      const actorMemberId = await resolveMemberId(req);
       const result = await updateMemberRole(
         deps,
         String(req.params['planId']),
@@ -105,6 +113,7 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
           ip: req.ip ?? 'unknown',
           userAgent: req.header('user-agent') ?? null,
           requestId: req.requestId,
+          actorMemberId,
         },
       );
       res.status(200).json(result);
@@ -119,6 +128,7 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
     async (req: Request, res: Response) => {
       const confirmParam = req.query['confirm'];
       const confirm = confirmParam === 'true' || confirmParam === '1';
+      const actorMemberId = await resolveMemberId(req);
       await removeMember(
         deps,
         String(req.params['planId']),
@@ -130,6 +140,7 @@ export function createMembersRouter(deps: MemberRouteDeps, rbac: RbacDeps): Rout
           ip: req.ip ?? 'unknown',
           userAgent: req.header('user-agent') ?? null,
           requestId: req.requestId,
+          actorMemberId,
         },
         confirm,
       );
@@ -157,7 +168,18 @@ export function createInvitationsRouter(deps: MemberRouteDeps, rbac: RbacDeps): 
     async (req: Request, res: Response) => {
       const body = req.body as z.infer<typeof acceptSchema>;
       const displayName = body.display_name ?? req.user!.display_name;
-      const member = await acceptInvitation(deps, String(req.params['token']), req.user!.id, displayName);
+      const member = await acceptInvitation(
+        deps,
+        String(req.params['token']),
+        req.user!.id,
+        displayName,
+        {
+          platformRole: req.user!.platform_role,
+          ip: req.ip ?? 'unknown',
+          userAgent: req.header('user-agent') ?? null,
+          requestId: req.requestId,
+        },
+      );
       res.status(200).json(member);
     },
   );

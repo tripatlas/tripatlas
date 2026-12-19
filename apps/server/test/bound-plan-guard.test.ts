@@ -70,10 +70,15 @@ describe('已绑定计划统一写守卫', () => {
       `/api/plans/${bound.planId}/transfer-ownership`,
     );
     // 成员、行程、记账、分享、票据、草稿采纳
-    expectBoundOnly(
-      await api.post(`/api/plans/${bound.planId}/members/invitations`).set(auth).send({ role: 'participant' }),
-      `/api/plans/${bound.planId}/members/invitations`,
-    );
+    // 成员账号邀请与接受已接入命令层，不再被旧写守卫拦截
+    expect(
+      (
+        await api
+          .post(`/api/plans/${bound.planId}/members/invitations`)
+          .set(auth)
+          .send({ role: 'participant' })
+      ).status,
+    ).toBe(201);
     expectBoundOnly(
       await api.put(`/api/plans/${bound.planId}/phases`).set(auth).send({ phases: [] }),
       `/api/plans/${bound.planId}/phases`,
@@ -129,10 +134,11 @@ describe('已绑定计划统一写守卫', () => {
     expect(invitation.status).toBe(201);
   });
 
-  it('拒绝接受绑定前发出的邀请，且绑定后不能创建新邀请', async () => {
+  it('允许接受绑定前发出的邀请，且绑定后可以创建并接受新邀请', async () => {
     const harness = await setup();
     const owner = await registerUser(harness, 'owner@example.com');
     const guest = await registerUser(harness, 'guest@example.com');
+    const guest2 = await registerUser(harness, 'guest2@example.com');
     const { planId } = await createPlan(harness, owner.token, '计划');
     const api = harness.request();
 
@@ -149,16 +155,21 @@ describe('已绑定计划统一写守卫', () => {
       .post(`/api/invitations/${inviteToken}/accept`)
       .set('Authorization', `Bearer ${guest.token}`)
       .send({});
-    expect(accept.status).toBe(403);
-    expect((accept.body['error'] as { code: string }).code).toBe('PLAN_BOUND_COMMAND_ONLY');
-    expect((accept.body['error'] as { details: { plan_id: string } }).details.plan_id).toBe(planId);
+    expect(accept.status).toBe(200);
+    expect(accept.body['role']).toBe('participant');
 
     const create = await api
       .post(`/api/plans/${planId}/members/invitations`)
       .set('Authorization', `Bearer ${owner.token}`)
       .send({ role: 'participant' });
-    expect(create.status).toBe(403);
-    expect((create.body['error'] as { code: string }).code).toBe('PLAN_BOUND_COMMAND_ONLY');
+    expect(create.status).toBe(201);
+
+    const created = await api
+      .post(`/api/invitations/${String(create.body['token'])}/accept`)
+      .set('Authorization', `Bearer ${guest2.token}`)
+      .send({});
+    expect(created.status).toBe(200);
+    expect(created.body['role']).toBe('participant');
   });
 
   it('拒绝绑定草稿的旧采纳接口，但放行草稿放弃与打回', async () => {

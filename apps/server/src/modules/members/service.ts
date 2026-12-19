@@ -9,7 +9,7 @@
  */
 import { normalizeMemberDisplayName } from '@tripatlas/core';
 import { formatCents } from '@tripatlas/core/money';
-import { derivePublicRosterJson } from '@tripatlas/sync';
+import { escapePathSegment, derivePublicRosterJson } from '@tripatlas/sync';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -22,6 +22,7 @@ import type { Logger } from '../../logger.js';
 import type { ExpenseRepository } from '../expenses/repository.js';
 import { getMemberBalance } from '../expenses/service.js';
 import type { PlanRepository } from '../plans/repository.js';
+import { executeBoundCommand } from '../syncLibrary/commandRunner.js';
 import { InvitationRepository, MemberRepository, type MemberRow } from './repository.js';
 
 /** 成员域服务依赖。 */
@@ -38,6 +39,26 @@ export interface MemberServiceDeps {
   expenses: ExpenseRepository;
   /** 日志器。 */
   logger: Logger;
+}
+
+/** 成员写操作的审计上下文。 */
+export interface MemberActor {
+  userId: string;
+  platformRole: string;
+  ip: string;
+  userAgent: string | null;
+  requestId: string | null;
+  /** 当前操作者在计划内的成员 id（同步命令层 actor）。 */
+  actorMemberId?: string;
+}
+
+/** 计划是否已绑定同步库（已绑定计划走命令层写入）。 */
+async function isBoundPlan(deps: Pick<MemberServiceDeps, 'db'>, planId: string): Promise<boolean> {
+  const rows = await deps.db.query<{ bound: number }>(
+    'SELECT 1 AS bound FROM plan_library_bindings WHERE plan_id = ?',
+    [planId],
+  );
+  return rows.rows.length > 0;
 }
 
 /** 成员视图。 */
@@ -142,6 +163,7 @@ export async function createInvitation(
   planId: string,
   actorMemberId: string,
   input: CreateInvitationInput,
+  actor: MemberActor,
 ): Promise<CreatedInvitation> {
   const token = newShareToken();
   const id = newId('inv');
@@ -149,15 +171,36 @@ export async function createInvitation(
   const expiresAt = new Date(Date.now() + (input.expires_in ?? 86_400) * 1000).toISOString();
   const maxUses = input.max_uses ?? 10;
 
-  await deps.invitations.create({
-    id,
-    planId,
-    role: input.role,
-    tokenHash: sha256(token),
-    createdBy: actorMemberId,
-    expiresAt,
-    maxUses,
-    createdAt,
+  await deps.db.transaction(async (tx) => {
+    await deps.invitations.create({
+      id,
+      planId,
+      role: input.role,
+      tokenHash: sha256(token),
+      createdBy: actorMemberId,
+      expiresAt,
+      maxUses,
+      createdAt,
+    });
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'plan.member.invite',
+      targetType: 'invitation',
+      targetId: id,
+      result: 'success',
+      afterSnapshot: {
+        plan_id: planId,
+        role: input.role,
+        max_uses: maxUses,
+        expires_at: expiresAt,
+        created_by_member_id: actorMemberId,
+      },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
   });
 
   return { id, token, url: `/invite/${token}`, expires_at: expiresAt };
@@ -166,30 +209,117 @@ export async function createInvitation(
 /**
  * 接受邀请。
  *
+ * 已绑定计划走命令层：在同一事务内校验邀请、写成员寄存器（profile/role/lifecycle）、
+ * 建立账号链接、递增使用次数，并物化回成员表；未绑定计划保持原有旧路径。
+ *
  * @param deps 依赖。
  * @param token 明文 token。
  * @param userId 当前用户。
  * @param displayName 加入时展示的昵称。
+ * @param actor 审计上下文。
  */
 export async function acceptInvitation(
   deps: MemberServiceDeps,
   token: string,
   userId: string,
   displayName: string,
+  actor: Pick<MemberActor, 'platformRole' | 'ip' | 'userAgent' | 'requestId'>,
 ): Promise<MemberView> {
   const normalizedName = runCore(() => normalizeMemberDisplayName(displayName));
   const tokenHash = sha256(token);
   const memberId = newId('mem');
   const joinedAt = nowIso();
 
-  // 邀请校验、计划行锁、seq 分配、成员创建与次数递增必须在同一事务内完成：
-  // 并发接受同一邀请时不会拿到相同 seq，也不会超发使用次数或重复加入。
-  let planId = '';
-  await deps.db.transaction(async (tx) => {
-    const initial = await deps.invitations.findByTokenHash(tokenHash);
-    if (!initial) throw AppError.notFound('邀请链接不存在或已失效');
-    planId = initial.plan_id;
+  const initial = await deps.invitations.findByTokenHash(tokenHash);
+  if (!initial) throw AppError.notFound('邀请链接不存在或已失效');
+  const planId = initial.plan_id;
 
+  if (await isBoundPlan(deps, planId)) {
+    await executeBoundCommand(
+      { db: deps.db, logger: deps.logger },
+      {
+        planId,
+        opType: 'member.accept',
+        actor: {
+          userId,
+          actorMemberId: memberId,
+          platformRole: actor.platformRole,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+          memberRole: 'participant',
+        },
+        baseline: { skip: true },
+      },
+      async (ctx) => {
+        const invitation = await deps.invitations.findByTokenHash(tokenHash);
+        if (!invitation || invitation.plan_id !== ctx.planId) {
+          throw AppError.notFound('邀请链接不存在或已失效');
+        }
+        if (new Date(invitation.expires_at).getTime() <= Date.now()) {
+          throw new AppError(410, 'LINK_EXPIRED', {}, '邀请链接已过期');
+        }
+        if (invitation.use_count >= invitation.max_uses) {
+          throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
+        }
+        const existing = await deps.members.findByPlanAndUser(invitation.plan_id, userId);
+        if (existing) {
+          throw AppError.conflict({ reason: 'already_member' }, '你已经是该旅行的成员');
+        }
+
+        const seqRows = await ctx.tx.query<{ next_seq: number }>(
+          'SELECT COALESCE(MAX(seq), -1) + 1 AS next_seq FROM plan_members WHERE plan_id = ?',
+          [ctx.planId],
+        );
+        const seq = Number(seqRows.rows[0]?.next_seq ?? 0);
+        const used = await ctx.tx.exec(
+          'UPDATE invitations SET use_count = use_count + 1 WHERE id = ? AND use_count < max_uses',
+          [invitation.id],
+        );
+        if (used === 0) {
+          throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
+        }
+        const memberRole = invitation.role;
+        await writeAudit(ctx.tx, {
+          actorUserId: userId,
+          actorRole: actor.platformRole,
+          action: 'plan.member.accept',
+          targetType: 'member',
+          targetId: memberId,
+          result: 'success',
+          beforeSnapshot: { invitation_id: invitation.id, plan_role: memberRole },
+          afterSnapshot: { role: memberRole, display_name: normalizedName, seq },
+          reason: null,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+        });
+
+        const prefix = `member/${escapePathSegment(memberId)}`;
+        return {
+          writes: [
+            { register: `${prefix}/profile`, value: { displayName: normalizedName, seq } },
+            { register: `${prefix}/role`, value: memberRole },
+            { register: `${prefix}/lifecycle`, value: { status: 'active' } },
+          ],
+          result: { member_id: memberId, role: memberRole },
+          auditBefore: { invitation_id: invitation.id, plan_role: memberRole },
+          auditAfter: { member_id: memberId, member_role: memberRole },
+          accountLinks: { [memberId]: userId },
+        };
+      },
+    );
+
+    await refreshPublicRoster(deps, planId);
+    const row = await deps.members.findByPlanAndMember(planId, memberId);
+    if (!row) throw AppError.notFound('成员创建失败');
+    return toView(row, memberId, false);
+  }
+
+  // 未绑定计划：邀请校验、计划行锁、seq 分配、成员创建与次数递增必须在同一事务内完成：
+  // 并发接受同一邀请时不会拿到相同 seq，也不会超发使用次数或重复加入。
+  let joinedSeq = 0;
+  await deps.db.transaction(async (tx) => {
     const locked = await deps.members.lockPlan(planId);
     if (!locked) throw AppError.notFound('邀请链接不存在或已失效');
 
@@ -209,6 +339,7 @@ export async function acceptInvitation(
     }
 
     const seq = await deps.members.nextSeq(invitation.plan_id);
+    joinedSeq = seq;
     await deps.members.create({
       planId: invitation.plan_id,
       memberId,
@@ -225,6 +356,20 @@ export async function acceptInvitation(
       throw AppError.conflict({ reason: 'max_uses_reached' }, '邀请链接使用次数已达上限');
     }
     await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [joinedAt, invitation.plan_id]);
+    await writeAudit(tx, {
+      actorUserId: userId,
+      actorRole: actor.platformRole,
+      action: 'plan.member.accept',
+      targetType: 'member',
+      targetId: memberId,
+      result: 'success',
+      beforeSnapshot: { invitation_id: invitation.id, plan_role: invitation.role },
+      afterSnapshot: { role: invitation.role, display_name: normalizedName, seq: joinedSeq },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
   });
 
   await refreshPublicRoster(deps, planId);
@@ -249,11 +394,69 @@ export async function updateMemberRole(
   role: PlanRole,
   memberId: string,
   newRole: 'admin' | 'participant',
-  actor: { userId: string; platformRole: string; ip: string; userAgent: string | null; requestId: string | null },
+  actor: MemberActor,
 ): Promise<MemberView> {
   if (!hasCapability(role, 'member:manage')) {
     throw AppError.forbidden({ capability: 'member:manage', actual_role: role }, '当前角色不可管理成员');
   }
+
+  if (await isBoundPlan(deps, planId)) {
+    await executeBoundCommand(
+      { db: deps.db, logger: deps.logger },
+      {
+        planId,
+        opType: 'member.update',
+        actor: {
+          userId: actor.userId,
+          actorMemberId: actor.actorMemberId ?? '',
+          platformRole: actor.platformRole,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+          memberRole: role,
+        },
+        baseline: { skip: true },
+      },
+      async (ctx) => {
+        const target = await deps.members.findByPlanAndMember(ctx.planId, memberId);
+        if (!target) throw AppError.notFound('成员不存在');
+        if (target.role === 'owner') {
+          throw AppError.forbidden({ reason: 'cannot_change_owner' }, 'owner 的角色不可被直接修改');
+        }
+        if (ROLE_RANK[ctx.memberRole] <= ROLE_RANK[target.role] && ctx.memberRole !== 'owner') {
+          throw AppError.forbidden({ reason: 'role_not_higher' }, '不能修改角色不低于自己的成员');
+        }
+        const before = { role: target.role };
+        await writeAudit(ctx.tx, {
+          actorUserId: actor.userId,
+          actorRole: actor.platformRole,
+          action: 'plan.member.role_change',
+          targetType: 'member',
+          targetId: memberId,
+          result: 'success',
+          beforeSnapshot: before,
+          afterSnapshot: { role: newRole },
+          reason: null,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+        });
+        return {
+          writes: [
+            { register: `member/${escapePathSegment(memberId)}/role`, value: newRole },
+          ],
+          result: { member_id: memberId, role: newRole },
+          auditBefore: before,
+          auditAfter: { member_role: newRole },
+        };
+      },
+    );
+
+    const updated = await deps.members.findByPlanAndMember(planId, memberId);
+    if (!updated) throw AppError.notFound('成员不存在');
+    return toView(updated, null, role === 'owner');
+  }
+
   const target = await deps.members.findByPlanAndMember(planId, memberId);
   if (!target) throw AppError.notFound('成员不存在');
   if (target.role === 'owner') {
@@ -306,7 +509,7 @@ export async function removeMember(
   planId: string,
   role: PlanRole,
   memberId: string,
-  actor: { userId: string; platformRole: string; ip: string; userAgent: string | null; requestId: string | null },
+  actor: MemberActor,
   confirm = false,
 ): Promise<void> {
   if (!hasCapability(role, 'member:manage')) {
@@ -347,6 +550,63 @@ export async function removeMember(
         balance: { net: balance.net, to_pay: balance.to_pay, to_receive: balance.to_receive },
       }
     : { role: target.role, display_name: target.display_name };
+
+  if (await isBoundPlan(deps, planId)) {
+    await executeBoundCommand(
+      { db: deps.db, logger: deps.logger },
+      {
+        planId,
+        opType: 'member.remove',
+        actor: {
+          userId: actor.userId,
+          actorMemberId: actor.actorMemberId ?? '',
+          platformRole: actor.platformRole,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+          memberRole: role,
+        },
+        baseline: { skip: true },
+      },
+      async (ctx) => {
+        const fresh = await deps.members.findByPlanAndMember(ctx.planId, memberId);
+        if (!fresh) {
+          return { replay: true, result: { member_id: memberId } };
+        }
+        if (fresh.role === 'owner') {
+          throw AppError.forbidden({ reason: 'cannot_remove_owner' }, 'owner 不可被移除');
+        }
+        if (ROLE_RANK[ctx.memberRole] <= ROLE_RANK[fresh.role] && ctx.memberRole !== 'owner') {
+          throw AppError.forbidden({ reason: 'role_not_higher' }, '不能移除角色不低于自己的成员');
+        }
+        const reason = unsettled ? '成员尚有未结清余额，已二次确认移除' : null;
+        await writeAudit(ctx.tx, {
+          actorUserId: actor.userId,
+          actorRole: actor.platformRole,
+          action: 'plan.member.remove',
+          targetType: 'member',
+          targetId: memberId,
+          result: 'success',
+          beforeSnapshot,
+          afterSnapshot: { status: 'left' },
+          reason,
+          ip: actor.ip,
+          userAgent: actor.userAgent,
+          requestId: actor.requestId,
+        });
+        return {
+          writes: [
+            { register: `member/${escapePathSegment(memberId)}/lifecycle`, value: { status: 'left' } },
+          ],
+          result: { member_id: memberId },
+          auditBefore: beforeSnapshot,
+          auditAfter: { status: 'left', ...(unsettled ? { unsettled_balance_confirmed: true } : {}) },
+        };
+      },
+    );
+    await refreshPublicRoster(deps, planId);
+    return;
+  }
 
   await deps.db.transaction(async (tx) => {
     await deps.members.markLeft(planId, memberId);

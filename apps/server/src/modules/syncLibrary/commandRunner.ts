@@ -84,6 +84,8 @@ export interface BoundCommandOutput {
   auditBefore?: unknown;
   /** 审计 after 附加摘要（可选，不含载荷正文）。 */
   auditAfter?: Record<string, unknown>;
+  /** 命令建立的成员账号链接（memberId → userId），物化成员档案后写入账号链接表。 */
+  accountLinks?: Readonly<Record<string, string | null>>;
   /** 幂等重放：命令已在此前完成（如草稿已采纳），不生成新操作、不写审计，直接返回既有结果。 */
   replay?: boolean;
 }
@@ -187,7 +189,10 @@ export async function executeBoundCommand(
       throw new AppError(409, 'CONFLICT', { reason: 'plan_not_bound', plan_id: spec.planId }, '计划尚未绑定同步空间，不能使用同步命令层');
     }
     const requiredCapability = COMMAND_CAPABILITY[spec.opType];
-    if (!requiredCapability || !hasCapability(spec.actor.memberRole, requiredCapability)) {
+    if (
+      spec.opType !== 'member.accept' &&
+      (!requiredCapability || !hasCapability(spec.actor.memberRole, requiredCapability))
+    ) {
       throw AppError.forbidden(
         {
           reason: 'bound_plan_capability_denied',
@@ -346,6 +351,13 @@ export async function executeBoundCommand(
 
     const nextProjection = projectPlan(state, spec.planId);
     const accountLinks = await loadAccountLinksForProjection(tx, spec.planId, nextProjection, binding.owner_user_id);
+    for (const [memberId, userId] of Object.entries(output.accountLinks ?? {})) {
+      if (userId === null) {
+        delete accountLinks[memberId];
+      } else {
+        accountLinks[memberId] = userId;
+      }
+    }
     await materializeServerPlanProjection(tx, nextProjection, {
       now,
       accountLinks,

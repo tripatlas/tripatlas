@@ -6,7 +6,8 @@
  * - 新建计划（`POST /api/plans`，尚无 planId）；
  * - 已绑定计划上的临时草稿创建 / 临时 AI 生成（只写草稿，不落版本）；
  * - 草稿放弃 / 打回（只改草稿状态，不写计划）；
- * - 新的同步协议与命令层端点（`/api/sync/v1/*`、计划命令层）。
+ * - 新的同步协议与命令层端点（`/api/sync/v1/*`、计划命令层）；
+ * - 成员账号协作路由（邀请创建与接受、角色变更、移除），服务层对已绑定计划走命令层；
  *
  * 新路由默认不在白名单内：只要路径带计划 id 且计划已绑定，就会被拒绝，
  * 避免「逐路由黑名单」漏掉新写入入口。
@@ -14,7 +15,6 @@
 import type { RequestHandler } from 'express';
 
 import type { Database, Tx } from '../db/driver/types.js';
-import { sha256 } from '../lib/crypto.js';
 import { AppError } from '../lib/errors.js';
 
 /** 守卫依赖。 */
@@ -70,10 +70,22 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'drafts';
         const temporaryAiGeneration =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'ai-generations';
+        const memberInvitationCreate =
+          req.method === 'POST' &&
+          restSegments.length === 2 &&
+          restSegments[0] === 'members' &&
+          restSegments[1] === 'invitations';
+        const memberMutation =
+          (req.method === 'PATCH' || req.method === 'DELETE') &&
+          restSegments.length === 2 &&
+          restSegments[0] === 'members' &&
+          restSegments[1] !== 'invitations';
         if (
           !commandLayer &&
           !temporaryDraftCreate &&
           !temporaryAiGeneration &&
+          !memberInvitationCreate &&
+          !memberMutation &&
           (await isPlanBound(deps.db, planId))
         ) {
           rejectBoundPlan(req.method, path, planId);
@@ -99,20 +111,7 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
       }
 
       // ── 邀请接受：/api/invitations/:token/accept ───────────────────────
-      const inviteAccept = /^\/api\/invitations\/([^/]+)\/accept$/.exec(path);
-      if (inviteAccept && req.method === 'POST') {
-        const token = decodeSegment(inviteAccept[1] ?? '');
-        const invitation = await deps.db.query<{ plan_id: string }>(
-          'SELECT plan_id FROM invitations WHERE token_hash = ?',
-          [sha256(token)],
-        );
-        const planId = invitation.rows[0]?.plan_id;
-        if (planId && (await isPlanBound(deps.db, planId))) {
-          rejectBoundPlan(req.method, path, planId);
-        }
-        next();
-        return;
-      }
+      // 已绑定计划的邀请由成员服务在事务内走命令层接受，这里直接放行到业务路由。
 
       // ── 旧同步推送：/api/sync/push（目标计划已绑定时整批拒绝写入）────────
       if (req.method === 'POST' && path === '/api/sync/push') {
