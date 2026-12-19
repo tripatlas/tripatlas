@@ -19,16 +19,24 @@
 | `packages/core` | 纯 TypeScript 的领域核心：契约、金额、分摊、结算、阶段、导入解析、渲染器、预算、权限矩阵、AI 协议与共享规则，以及平台无关的业务用例和端口定义（计划、成员、行程版本、账单、结算、草稿、模板、附件元数据、数据导入导出、AI 任务）。`@tripatlas/core/sync` 提供不依赖 React/MUI 的同步错误码文案、错误提示映射、冲突视图模型、计划类型×路由×能力矩阵与用户文案。不依赖 React、SQLite 驱动或平台 API。 |
 | `packages/sync` | 客户端与服务端共用的纯 TypeScript 同步内核：规范寄存器、操作信封、因果上下文、确定性合并与冲突、fork 合并、协议版本/最低客户端版本协商、计划同步资格条件与统一同步错误码。只由本地数据层与服务端命令层/同步层使用，UI 不直接依赖；不依赖 React、MUI、Node 或平台 API。 |
 | `packages/local-data` | 本地 SQLite 数据库的实现细节：迁移、仓储、事务、备份与附件文件存储；通过 `SqliteDriver` 端口支持不同运行环境。Node 驱动只从 `@tripatlas/local-data/node` 子路径导出，供测试和工具使用。 |
-| `packages/ui` | 共享 React UI。根入口只导出本地应用（`AppRoot`/`WorkspaceApp`）；在线页面从 `@tripatlas/ui/online` 子路径导出，避免移动端主包引入 MUI 与路由依赖。 |
-| `apps/mobile` | Capacitor Android 启动入口、原生插件与适配器装配，只承载宿主能力，不实现业务规则。 |
-| `apps/web` | Web 启动入口、在线 HTTP 适配器（`services/http/`）与在线页面的薄包装；负责注入 API 基地址、地图凭证、认证端口与 `OnlineServices`。 |
+| `packages/ui` | 共享 React UI：Web 与 Android 共用同一套页面、组件、路由、样式与主题；只依赖注入的应用服务与平台端口（含 `@tripatlas/core` 契约与 `@tripatlas/core/sync` 纯视图模型）。共享 UI 自持样式并引用统一 token，不依赖 `apps/web` 或 `apps/mobile` 的全局样式；不得新增第二套平行页面壳。 |
+| `apps/mobile` | Capacitor Android 启动入口、原生插件与适配器装配：挂载共享 UI，注入本地应用服务适配器、本地无账号会话、能力档案与平台端口；只承载宿主能力，不实现业务规则。 |
+| `apps/web` | Web 启动入口、HTTP 适配器（`services/http/`）与浏览器能力适配：挂载共享 UI，注入共享领域/在线扩展服务、认证端口与路由；只保留宿主入口与适配器，不保留页面、组件或数据访问的兼容包装。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
+
+统一 UI 硬约束：
+
+- 只维护一套页面与组件：Web 与 Android 共用 `packages/ui` 的实现；禁止在 `apps/web`、`apps/mobile` 或新包中复制平行页面/组件/路由/样式。两端差异只允许存在于响应式布局、`CapabilityProfile`、注入的服务/平台端口与少量宿主样式。
+- 统一契约与规则：UI 只依赖 core 定义的共享领域契约与按能力注入的在线扩展端口；禁止在 UI 维护与 core 并行的 DTO、权限矩阵、支付方式、金额/分摊/结算规则或常量副本。在线专属能力缺失时不注入、不渲染入口。
+- 平台能力只走端口：剪贴板、文件保存/选择、分享、下载、地图、确认对话框、外链基址、路由历史与返回键必须经端口或共享组件；禁止页面直接使用 `window.confirm`、`navigator.clipboard`、`document.createElement('a')` 下载、`window.location.origin` 拼分享链接或直接操作 `window.history`。需要新能力时先扩展端口并补齐两端实现；页面不得判断 Capacitor/Web 环境来隐藏按钮或改变流程，只读取 `CapabilityProfile` 与核心返回的状态/可执行操作。
+- 样式与构建：共享 UI 样式与主题随 `packages/ui` 维护，MUI 主题与 CSS 变量从 `packages/core/src/styles` 同一语义 token 派生，禁止新增硬编码颜色/圆角；Android 构建打包共享 UI 及其依赖，在线专属页面经路由懒加载不进入首屏，禁止以体积或旧门禁为由复制第二套页面/组件。
+- 需求与上述约束冲突时，先修改对应规范文档（如 `docs/sync-design.md`）与 `TODO.md` 并取得确认，不得先在 `apps/*` 扩散实现。存量违规按 `TODO.md` 的 UI 架构收敛项清理，新增代码不得引入新的违规。
 
 - 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`、`@tripatlas/core/sync`）同样指向 `src`。
 - 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验，不保留旧格式迁移、升级或类别重写兼容。
 - 导出 HTML 内联的渲染器运行时脚本由 `packages/core` 的 `npm run gen:runtime` 生成到已提交的 `packages/core/src/renderer/runtimeScript.generated.ts`；`npm run check:runtime` 在根校验中比对生成结果。修改 `runtimeProgram` 等运行时源码后必须重新生成并提交。
-- UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件，也不直接 import `@tripatlas/sync` 的操作信封、发件箱或合并引擎。共享在线页面只使用 `OnlineServices`、`AuthPort` 与会话上下文，不直接 import `apps/web` 的数据层或 API 模块。
-- 页面入口由能力档案决定：未绑定本地空间的能力由 `createCapabilityProfile('local')` 声明；账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不在页面复制资格矩阵或判断是否处于 Capacitor 环境来隐藏按钮。
+- UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件，也不直接 import `@tripatlas/sync` 的操作信封、发件箱或合并引擎。共享 UI 只使用注入的共享领域/在线扩展服务、`AuthPort` 与会话/能力上下文，不直接 import `apps/web` 或 `apps/mobile` 的数据层、API 模块或适配器。
+- 页面入口由能力档案决定：未绑定本地空间的能力由 `createCapabilityProfile('local')` 声明，云模式由 `createCapabilityProfile('cloud')` 声明；在线专属能力（账号登录/注册、邀请协作、公开分享链接、平台管理、平台 AI 配额、MCP 等）只在能力存在且对应扩展端口注入时出现。账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不在页面复制资格矩阵或判断是否处于 Capacitor 环境来隐藏按钮。
 
 ## 本地运行、生命周期与隔离
 
@@ -71,9 +79,10 @@
 ## 在线端与服务端边界
 
 - `apps/server` 使用 Express 处理请求解析、认证、RBAC、审计、幂等与响应映射；服务端必须重新执行权限、计划同步资格、基线校验与合并校验，不能信任前端能力判断。公开分享、邀请协作、平台管理、MCP、平台 AI 配额等在线能力以服务端为权威；账号计划库同步由客户端共享内核（`@tripatlas/sync`）与服务端命令层/合并引擎共同实现，已绑定计划只允许命令层写入，旧 `/api/sync` 推送及直接票据写入由中心守卫拒绝（`PLAN_BOUND_COMMAND_ONLY`）。服务端遵守单实例约束与 `instance_id`/`epoch` 控制文件、受控恢复 CLI 与一致性备份流程，见 `docs/sync-design.md`。
-- `apps/web` 保持现有在线功能与接口契约。在线页面位于 `@tripatlas/ui/online`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。Web 侧同名页面/组件/hooks 仅保留共享实现的薄包装，供启动入口与行为测试使用；不保留独立的数据访问门面或 API 模块副本。
+- `apps/web` 保持现有在线功能与接口契约。共享 UI 位于 `packages/ui`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消。不保留旧页面/组件/hooks 的兼容包装或独立数据访问门面副本；迁移期现存包装按 `TODO.md` 删除，不得新增同类包装。
 - Web 的 API 基地址来自 `VITE_API_BASE_URL`（空值表示同源，绝对地址需服务端配置 `CORS_ORIGINS`，相对路径用于反向代理）；下载与导出地址必须与所选基地址一致。
 - Web 生产构建与开发模式要求配置一组在线地图凭证（高德或腾讯）；测试模式跳过凭证校验，组件测试应为地图适配器提供替身或走降级路径。
+- 共享 UI 与两端的测试走生产同路径装配；关键页面保留桌面与 Android WebView 的视觉/截图、触摸尺寸、安全区、键盘、返回键、离线与冷启动验收。
 
 ## 验证
 
