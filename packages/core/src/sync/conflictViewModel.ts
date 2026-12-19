@@ -294,6 +294,21 @@ export function summarizeSyncConflictValue(kind: SyncConflictRegisterKind, field
   return compactJson(value);
 }
 
+/**
+ * 把冲突候选的原始值格式化为界面展示文本。
+ *
+ * 两端冲突页共用同一实现：空值、undefined 与不可序列化对象都有稳定兜底，
+ * 不因单个异常候选导致整个冲突列表渲染失败。
+ */
+export function formatSyncConflictValue(value: unknown): string {
+  try {
+    const encoded = JSON.stringify(value, null, 2);
+    return encoded === undefined ? '（空）' : encoded;
+  } catch {
+    return '（无法展示的内容）';
+  }
+}
+
 function normalizeHash(value: unknown, fallbackSource: unknown): string {
   if (typeof value === 'string' && value.length > 0) return value;
   // 缺少哈希时只展示空串，调用方仍可通过 value 区分候选。
@@ -322,6 +337,7 @@ export function buildSyncConflictView(
   const recommendedCandidateId =
     preferred !== null && candidates.some((candidate) => candidate.candidateId === preferred) ? preferred : null;
 
+  const canResolve = candidates.length >= 2;
   return {
     conflictId: input.conflictId,
     planId: input.planId,
@@ -333,8 +349,10 @@ export function buildSyncConflictView(
     description: `同一项内容在多个端被同时修改，以下是保留的 ${candidates.length} 个候选；在显式选择前不会自动覆盖任何一方。`,
     candidates,
     recommendedCandidateId,
-    canResolve: candidates.length >= 2,
-    resolutionHint: '选择一个候选作为最终内容；后续再有并发修改时会重新形成冲突，候选不会丢失。',
+    canResolve,
+    resolutionHint: canResolve
+      ? '选择一个候选作为最终内容；后续再有并发修改时会重新形成冲突，候选不会丢失。'
+      : '当前冲突候选不足两个，暂时无法选择保留项；请刷新冲突列表后再试。',
   };
 }
 

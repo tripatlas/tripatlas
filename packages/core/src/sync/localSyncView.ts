@@ -13,7 +13,7 @@ import type {
   SyncStatusView,
   SyncUnbindResultView,
 } from '../ports/syncPort.js';
-import { describeSyncError } from './errorCopy.js';
+import { describeSyncError, describeSyncErrorFromUnknown } from './errorCopy.js';
 import {
   SYNC_BIND_CONFIRM_CANCEL_NOTE,
   SYNC_DEVICE_REVOKED_NOTE,
@@ -242,12 +242,13 @@ export function describeLocalSyncError(error: unknown): string {
       ? (error as { code: string }).code
       : null;
   if (code === 'ACCOUNT_SWITCH_BLOCKED') {
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof Error
+        ? error.message
+        : error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
+          ? (error as { message: string }).message
+          : String(error);
     return `${message}。${SYNC_SWITCH_ACCOUNT_NOTE}`;
   }
-  if (code) {
-    const copy = describeSyncError(code);
-    if (copy.code === code) return `${copy.title}：${copy.message}`;
-  }
-  return error instanceof Error ? error.message : String(error);
+  return describeSyncErrorFromUnknown(error);
 }

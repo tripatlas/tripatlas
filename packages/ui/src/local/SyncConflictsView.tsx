@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { SyncPort } from '@tripatlas/core';
 import {
   describeLocalSyncError,
-  describeSyncError,
+  formatSyncConflictValue,
   type SyncConflictView,
 } from '@tripatlas/core/sync';
 
@@ -11,15 +11,6 @@ export interface SyncConflictsViewProps {
   readonly backLabel?: string;
   readonly onBack: () => void;
   readonly onDataChanged: () => Promise<void> | void;
-}
-
-function compactValue(value: unknown): string {
-  try {
-    const encoded = JSON.stringify(value, null, 2);
-    return encoded === undefined ? '（空）' : encoded;
-  } catch {
-    return '（无法展示的内容）';
-  }
 }
 
 /**
@@ -128,12 +119,12 @@ export function SyncConflictsView({ sync, backLabel, onBack, onDataChanged }: Sy
                         <strong>{candidate.summary}</strong>
                         <span className="ta-muted ta-small">{candidate.originLabel}</span>
                       </div>
-                      <pre className="ta-sync-candidate-value">{compactValue(candidate.value)}</pre>
+                      <pre className="ta-sync-candidate-value">{formatSyncConflictValue(candidate.value)}</pre>
                       <div className="ta-actions">
                         <button
                           type="button"
                           className="ta-primary"
-                          disabled={resolving || busyId !== null}
+                          disabled={resolving || busyId !== null || !conflict.canResolve}
                           onClick={() => void resolve(conflict, candidate.candidateId)}
                           data-testid={`sync-conflict-candidate-${candidate.candidateId}`}
                         >
@@ -144,7 +135,9 @@ export function SyncConflictsView({ sync, backLabel, onBack, onDataChanged }: Sy
                   ))}
                 </div>
                 {!conflict.canResolve && (
-                  <p role="alert" className="ta-error">{describeSyncError('CONFLICT').message}</p>
+                  <p role="alert" className="ta-error" data-testid="sync-conflict-unresolvable">
+                    {conflict.resolutionHint}
+                  </p>
                 )}
               </li>
             );

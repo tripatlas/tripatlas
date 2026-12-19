@@ -18,7 +18,11 @@ import {
   Typography,
 } from '@mui/material';
 import { newId } from '@tripatlas/core/format';
-import { buildSyncConflictViews, describeSyncError } from '@tripatlas/core/sync';
+import {
+  buildSyncConflictViews,
+  describeSyncErrorFromUnknown,
+  formatSyncConflictValue,
+} from '@tripatlas/core/sync';
 
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import {
@@ -26,15 +30,6 @@ import {
   useRefreshOnFocus,
 } from '../hooks/useRefreshOnFocus.js';
 import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
-
-function errorMessage(error: unknown): string {
-  const code = (error as { code?: string } | null)?.code;
-  if (code) {
-    const copy = describeSyncError(code);
-    if (copy?.message) return copy.message;
-  }
-  return error instanceof Error ? error.message : '解决冲突失败，请稍后重试';
-}
 
 export function SyncConflictsPage(): JSX.Element {
   const { planId = '' } = useParams<{ planId: string }>();
@@ -80,7 +75,7 @@ export function SyncConflictsPage(): JSX.Element {
       state.reload();
       notifySyncConflictsChanged();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(describeSyncErrorFromUnknown(err));
     } finally {
       setBusy(null);
     }
@@ -122,7 +117,7 @@ export function SyncConflictsPage(): JSX.Element {
 
       {state.error ? (
         <Alert severity="error" sx={{ mb: 2 }} data-testid="sync-conflicts-error">
-          {errorMessage(state.error)}
+          {describeSyncErrorFromUnknown(state.error)}
         </Alert>
       ) : null}
 
@@ -178,13 +173,13 @@ export function SyncConflictsPage(): JSX.Element {
                             fontSize: 12,
                           }}
                         >
-                          {JSON.stringify(candidate.value, null, 2)}
+                          {formatSyncConflictValue(candidate.value)}
                         </Box>
                         <Box>
                           <Button
                             size="small"
                             variant="contained"
-                            disabled={busy !== null}
+                            disabled={busy !== null || !view.canResolve}
                             onClick={() => void handleResolve(conflict, candidate.opId)}
                             data-testid={`sync-conflict-candidate-${candidate.opId}`}
                           >
@@ -196,7 +191,12 @@ export function SyncConflictsPage(): JSX.Element {
                   );
                 })}
 
-                <Typography variant="caption" color="text.secondary">
+                <Typography
+                  variant="caption"
+                  color={view.canResolve ? 'text.secondary' : 'error'}
+                  role={view.canResolve ? undefined : 'alert'}
+                  data-testid={view.canResolve ? undefined : 'sync-conflict-unresolvable'}
+                >
                   {view.resolutionHint}
                 </Typography>
               </Stack>

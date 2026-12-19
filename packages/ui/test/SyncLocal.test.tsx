@@ -438,6 +438,35 @@ describe('本地冲突视图与计划状态条', () => {
     expect(onDataChanged).toHaveBeenCalled();
   });
 
+  it('候选不足两个时禁用保留按钮，并安全展示不可序列化的候选值', async () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const single: SyncConflictView = {
+      conflictId: 'conf-1',
+      planId: 'plan-1',
+      register: 'plan/title',
+      registerKind: 'plan',
+      entityId: null,
+      fieldLabel: '计划标题',
+      title: '计划标题存在并发修改',
+      description: '仅剩 1 个候选。',
+      candidates: [
+        { candidateId: 'op-a', opId: 'op-a', originLabel: '来自副本 r1 · 第 1 次操作', summary: '成都四日', value: cyclic, valueHash: 'h1' },
+      ],
+      recommendedCandidateId: null,
+      canResolve: false,
+      resolutionHint: '当前冲突候选不足两个，暂时无法选择保留项；请刷新冲突列表后再试。',
+    };
+    const { sync } = createFakeSync({ connection: SIGNED_IN, status: BOUND_STATUS });
+    (sync.listConflicts as ReturnType<typeof vi.fn>).mockResolvedValueOnce([single]);
+    render(<SyncConflictsView sync={sync} onBack={() => {}} onDataChanged={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId('sync-conflict-conf-1')).toBeTruthy());
+    const button = screen.getByTestId('sync-conflict-candidate-op-a') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByTestId('sync-conflict-unresolvable').textContent).toContain('不足两个');
+    expect(screen.getByTestId('sync-conflict-conf-1').textContent).toContain('（无法展示的内容）');
+  });
+
   it('计划状态条仅在已绑定时显示，未绑定保持原界面', async () => {
     const onOpenConflicts = vi.fn();
     const unbound = createFakeSync({ status: UNBOUND_STATUS });

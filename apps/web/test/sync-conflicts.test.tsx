@@ -145,9 +145,22 @@ describe('同步冲突解决页', () => {
     await screen.findByTestId('sync-conflict-conf-1');
     fireEvent.click(screen.getByTestId('sync-conflict-candidate-op_a'));
 
-    const alert = await screen.findByText('已同步计划必须携带基线令牌才能修改，你的修改尚未提交。');
+    const alert = await screen.findByText('缺少修改基线：已同步计划必须携带基线令牌才能修改，你的修改尚未提交。');
     expect(alert).toBeTruthy();
     expect(screen.getByTestId('sync-conflict-conf-1')).toBeTruthy();
+  });
+
+  it('候选不足两个时禁用保留按钮并展示共享不可解决提示', async () => {
+    const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
+    listSyncConflicts.mockResolvedValue([{ ...CONFLICT, conflictId: 'conf-single', candidates: [CONFLICT.candidates[0]!] }]);
+
+    renderPage(services);
+    await screen.findByTestId('sync-conflict-conf-single');
+    const button = screen.getByTestId('sync-conflict-candidate-op_a') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.getByTestId('sync-conflict-unresolvable').textContent).toContain('不足两个');
+    fireEvent.click(button);
+    expect(resolveSyncConflict).not.toHaveBeenCalled();
   });
 });
 

@@ -4,6 +4,7 @@ import {
   buildSyncConflictView,
   buildSyncConflictViews,
   describeSyncRegisterPath,
+  formatSyncConflictValue,
   summarizeSyncConflictValue,
 } from '../../src/sync/conflictViewModel';
 
@@ -69,7 +70,19 @@ describe('冲突视图模型', () => {
     expect(buildSyncConflictView(input, { preferredCandidateId: 'b' }).recommendedCandidateId).toBe('b');
     expect(buildSyncConflictView(input, { preferredCandidateId: 'missing' }).recommendedCandidateId).toBeNull();
     expect(buildSyncConflictView(input).candidates[1]?.valueHash).toBe('');
-    expect(buildSyncConflictView({ ...input, candidates: [input.candidates[0]!] }).canResolve).toBe(false);
+    const single = buildSyncConflictView({ ...input, candidates: [input.candidates[0]!] });
+    expect(single.canResolve).toBe(false);
+    expect(single.resolutionHint).toContain('不足两个');
+  });
+
+  it('候选原始值安全格式化：空值、普通值、不可序列化对象都有兜底', () => {
+    expect(formatSyncConflictValue(undefined)).toBe('（空）');
+    expect(formatSyncConflictValue({ title: '成都四日', days: 4 })).toBe(
+      JSON.stringify({ title: '成都四日', days: 4 }, null, 2),
+    );
+    const cyclic: Record<string, unknown> = {};
+    cyclic['self'] = cyclic;
+    expect(formatSyncConflictValue(cyclic)).toBe('（无法展示的内容）');
   });
 
   it('批量构造视图时按冲突 ID 应用推荐候选并保持顺序', () => {

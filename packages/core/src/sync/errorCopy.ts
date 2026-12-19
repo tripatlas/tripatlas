@@ -468,3 +468,27 @@ export function describeSyncError(code: string | null | undefined): SyncErrorCop
   }
   return SYNC_ERROR_COPY.UNKNOWN;
 }
+
+/**
+ * 把任意抛出物（带 `code` 的接口/端口错误、普通 Error、字符串或对象）规整为用户提示。
+ *
+ * 已知错误码统一返回 `标题：说明`，保留与同步错误矩阵一致的语义；
+ * 未知错误码退回原始 `message`，避免丢失服务端或本地补充信息。
+ */
+export function describeSyncErrorFromUnknown(error: unknown): string {
+  const code =
+    error && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code
+      : null;
+  if (code && Object.prototype.hasOwnProperty.call(SYNC_ERROR_COPY, code)) {
+    const copy = SYNC_ERROR_COPY[code as SyncFailureCode];
+    return `${copy.title}：${copy.message}`;
+  }
+  if (error instanceof Error && error.message.trim()) return error.message;
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return SYNC_ERROR_COPY.UNKNOWN.message;
+}

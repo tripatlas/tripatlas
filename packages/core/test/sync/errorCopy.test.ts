@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   describeSyncError,
+  describeSyncErrorFromUnknown,
   resolveSyncFailureCopy,
   SYNC_ERROR_COPY,
   type SharedSyncErrorCode,
@@ -75,6 +76,20 @@ describe('同步错误码文案与状态映射', () => {
     expect(describeSyncError('NO_SUCH_CODE')).toEqual(SYNC_ERROR_COPY.UNKNOWN);
     expect(describeSyncError(null)).toEqual(SYNC_ERROR_COPY.UNKNOWN);
     expect(describeSyncError('DEVICE_REVOKED')).toEqual(SYNC_ERROR_COPY.DEVICE_REVOKED);
+  });
+
+  it('任意抛出物映射为稳定用户提示，已知错误码带标题且保留未知错误原文', () => {
+    expect(describeSyncErrorFromUnknown({ code: 'PREVIEW_STALE' })).toBe(
+      `${SYNC_ERROR_COPY.PREVIEW_STALE.title}：${SYNC_ERROR_COPY.PREVIEW_STALE.message}`,
+    );
+    expect(describeSyncErrorFromUnknown(Object.assign(new Error('服务端附加说明'), { code: 'CONFLICT' }))).toBe(
+      `${SYNC_ERROR_COPY.CONFLICT.title}：${SYNC_ERROR_COPY.CONFLICT.message}`,
+    );
+    expect(describeSyncErrorFromUnknown(Object.assign(new Error('自定义说明'), { code: 'UNKNOWN_CODE' }))).toBe('自定义说明');
+    expect(describeSyncErrorFromUnknown(new Error('本地错误'))).toBe('本地错误');
+    expect(describeSyncErrorFromUnknown('文本错误')).toBe('文本错误');
+    expect(describeSyncErrorFromUnknown({ message: '对象错误' })).toBe('对象错误');
+    expect(describeSyncErrorFromUnknown(null)).toBe(SYNC_ERROR_COPY.UNKNOWN.message);
   });
 
   it('错误码优先于状态码，状态码与网络失败按矩阵映射', () => {
