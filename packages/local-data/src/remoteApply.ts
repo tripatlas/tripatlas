@@ -25,6 +25,7 @@ import {
   persistBaselineState,
   readBinding,
   refreshConflicts,
+  refreshSyncMemberLinksInTx,
 } from './boundSyncState.js';
 import { materializePlanProjection } from './projectionMaterializer.js';
 import { SyncCoordinatorError } from './syncErrors.js';
@@ -287,6 +288,7 @@ export async function applyRemotePage(
       await materializePlanProjection(tx, projection, { now });
     }
     await refreshConflicts(tx, overlay, now);
+    await refreshSyncMemberLinksInTx(tx, binding.account_id);
 
     const cursorLibrarySeq = await advanceCursor(tx, {
       libraryId: binding.library_id,

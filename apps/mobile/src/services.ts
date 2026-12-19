@@ -17,6 +17,7 @@ import {
   createSqliteMaintenanceCoordinator,
   createSqliteOperatorBindingProvider,
   createSqliteProbeStore,
+  createSqliteSyncedWorkspaceStore,
   createSqliteWorkspaceStore,
   createSyncCoordinator,
   createSyncPort,
@@ -189,8 +190,13 @@ export async function createMobileServices(log: (line: string) => void): Promise
       : undefined;
 
   const operatorBinding = createSqliteOperatorBindingProvider(workspaceDriver);
+  // 本地界面写入经同步写入桥：绑定后在同一事务内经寄存器差异生成发件箱操作。
+  const syncedWorkspaceStore = createSqliteSyncedWorkspaceStore(workspaceDriver, {
+    now: clock.nowIso,
+    operatorBinding,
+  });
   const app = createWorkspaceApp({
-    store: workspaceStore,
+    store: syncedWorkspaceStore,
     clock,
     ids,
     secrets,

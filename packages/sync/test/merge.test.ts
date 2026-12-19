@@ -434,6 +434,41 @@ describe('causal readiness and delivery', () => {
     });
     expect(applyOp(state, good).status).toBe('applied');
   });
+
+  it('accepts concurrent lamport after snapshot-style hydration omits compacted origins', () => {
+    const state = freshState();
+    const a1 = writeOp({
+      replicaId: 'rA', replicaSeq: 1,
+      writes: [{ register: 'plan/title', value: 'A1' }],
+      knowledge: EMPTY, maxLamport: 0, opId: 'op-a1',
+    });
+    expect(applyOp(state, a1).status).toBe('applied');
+    const a2 = writeOp({
+      replicaId: 'rA', replicaSeq: 2,
+      writes: [{ register: 'plan/title', value: 'A2' }],
+      knowledge: state.knowledge, maxLamport: state.maxLamport, opId: 'op-a2',
+    });
+    expect(applyOp(state, a2).status).toBe('applied');
+    const b1 = writeOp({
+      replicaId: 'rB', replicaSeq: 1,
+      writes: [{ register: 'plan/title', value: 'B1' }],
+      knowledge: state.knowledge, maxLamport: state.maxLamport, opId: 'op-b1',
+    });
+    expect(applyOp(state, b1).status).toBe('applied');
+    // 模拟快照水合：只保留活跃候选的 origins，被覆盖的 rA#1 不在 origins 中但仍在 knowledge 内。
+    delete state.origins[originKey({ replicaId: 'rA', replicaSeq: 1 })];
+    expect(state.maxLamport).toBe(3);
+    const a3 = writeOp({
+      replicaId: 'rA', replicaSeq: 3,
+      writes: [{ register: 'plan/title', value: 'A3' }],
+      knowledge: { frontier: { rA: 2 }, sparse: [] },
+      maxLamport: 2,
+      opId: 'op-a3',
+    });
+    expect(a3.lamport).toBe(3);
+    expect(applyOp(state, a3).status).toBe('applied');
+    expect(listConflicts(state).map((conflict) => conflict.register)).toEqual(['plan/title']);
+  });
 });
 
 describe('conflicts and candidates', () => {

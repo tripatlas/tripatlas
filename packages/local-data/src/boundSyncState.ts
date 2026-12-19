@@ -32,7 +32,8 @@ export type BoundSyncErrorCode =
   | 'REPLICA_STATE_INVALID'
   | 'ACK_NOT_FOUND'
   | 'ACK_APPLY_DEFERRED'
-  | 'ACK_INVALID';
+  | 'ACK_INVALID'
+  | 'ACTOR_NOT_MAPPED';
 
 export class BoundSyncError extends Error {
   constructor(
@@ -133,6 +134,36 @@ function parseJsonObject<T>(raw: string): T {
 export async function readBinding(tx: SqliteExecutor): Promise<BindingRow | undefined> {
   const rows = await tx.query<BindingRow>('SELECT * FROM sync_binding WHERE id = 1');
   return rows[0];
+}
+
+/**
+ * 按当前本地投影成员重建某账号的计划→成员映射。
+ *
+ * 首版账号库只包含本人自有单人计划：每个计划的唯一 active owner 即该账号
+ * 在计划内的成员；绑定/快照引导/远端拉取物化后调用，供操作者上下文与
+ * 本地写入桥定位 actorMemberId。
+ */
+export async function refreshSyncMemberLinksInTx(
+  tx: SqliteExecutor,
+  accountId: string | null | undefined,
+): Promise<void> {
+  if (typeof accountId !== 'string' || accountId.length === 0) return;
+  await tx.execute('DELETE FROM sync_member_links WHERE account_id = ?', [accountId]);
+  const owners = await tx.query<{ plan_id?: unknown; member_id?: unknown }>(
+    `SELECT pm.plan_id AS plan_id, pm.member_id AS member_id
+       FROM plan_members pm
+      WHERE pm.role = 'owner' AND pm.status = 'active'
+      ORDER BY pm.plan_id ASC`,
+  );
+  for (const owner of owners) {
+    if (typeof owner.plan_id !== 'string' || owner.plan_id.length === 0) continue;
+    if (typeof owner.member_id !== 'string' || owner.member_id.length === 0) continue;
+    await tx.execute(
+      `INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES (?, ?, ?)
+       ON CONFLICT(plan_id, account_id) DO UPDATE SET member_id = excluded.member_id`,
+      [owner.plan_id, owner.member_id, accountId],
+    );
+  }
 }
 
 /** 维护闸门是否处于激活态。 */

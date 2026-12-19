@@ -84,6 +84,7 @@ CORS_ORIGINS=https://app.example.com,https://localhost
 ## 5. 移动端 TLS 与调试开关
 
 - 移动端同步通道只接受 HTTPS；自签证书或证书链不受信任时，原生插件以 `TLS_ERROR` 失败并显示证书校验提示，不提供跳过证书校验的选项。测试环境请为测试域名配置受 Android 系统信任的证书（例如测试 CA 签发的证书）；不要为正式包加入放行自签证书的配置。
+- 本地双端设备冒烟（`apps/mobile/scripts/sync-https-smoke.mjs`）是唯一例外且仅存在于测试构建：同一测试 CA 只通过 `apps/mobile/android/app/src/debug` 的 debug-only Network Security Config 信任（`src/main` 与 release 不包含测试 CA 或该信任配置），服务端与代理使用随机端口/临时数据目录，地址不进入包内。Android 17（API 37）本地网络保护会阻断应用访问 `10.0.2.2` 等本地地址，冒烟脚本使用仅 debug manifest 声明的 `ACCESS_LOCAL_NETWORK` 并在启动后 `pm grant`；release 不声明该权限，生产同步服务器应使用公网可达的 HTTPS 域名（而非 RFC1918/局域网地址）。
 - 调试回环 HTTP 需要开发构建显式设置 `VITE_SYNC_ALLOW_INSECURE_LOCALHOST=true`，且只允许 `localhost` / `127.0.0.1` / `::1`；正式构建忽略该开关。
 - 正式包不内置任何测试服务器地址；服务端地址由用户在设置内显式输入。
 - 应用不接管系统代理或禁用 TLS 校验；原生同步通道禁止跨源重定向，3xx 响应直接拒绝，不向重定向目标转发 `Authorization` 头。

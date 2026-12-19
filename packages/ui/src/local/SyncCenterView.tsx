@@ -82,25 +82,29 @@ export function SyncCenterView({
   const [previousAccountId, setPreviousAccountId] = useState<string | null>(null);
   const connectionRef = useRef<SyncConnectionView | null>(null);
   connectionRef.current = connection;
+  const refreshRequestId = useRef(0);
 
   const refresh = useCallback(async (): Promise<void> => {
+    const requestId = ++refreshRequestId.current;
     const [nextConnection, nextStatus] = await Promise.all([
       sync.readConnection(),
       sync.readStatus(),
     ]);
+    if (requestId !== refreshRequestId.current) return;
     setConnection(nextConnection);
     setStatus(nextStatus);
-    if (nextConnection.serverUrl && !serverUrl) setServerUrl(nextConnection.serverUrl);
+    if (nextConnection.serverUrl) setServerUrl((prev) => prev || nextConnection.serverUrl || '');
     if (nextConnection.phase === 'connected_signed_in' && !nextConnection.requiresRelogin) {
       try {
-        setDevices(await sync.listDevices());
+        const nextDevices = await sync.listDevices();
+        if (requestId === refreshRequestId.current) setDevices(nextDevices);
       } catch {
-        setDevices([]);
+        if (requestId === refreshRequestId.current) setDevices([]);
       }
     } else {
       setDevices([]);
     }
-  }, [sync, serverUrl]);
+  }, [sync]);
 
   const refreshSafe = useCallback(async (): Promise<void> => {
     try {
@@ -167,10 +171,6 @@ export function SyncCenterView({
     };
     return sync.subscribe(handle);
   }, [sync, refreshSafe, onDataChanged]);
-
-  useEffect(() => {
-    if (connection && connection.phase === 'disconnected') setShowConnectForm(true);
-  }, [connection]);
 
   async function runAction(action: () => Promise<void>): Promise<void> {
     setBusy(true);
@@ -604,15 +604,16 @@ export function SyncCenterView({
               当前离线：解除绑定不会清除本机绑定、游标或待发送修改；请联网后再执行在线解除绑定。
             </p>
           )}
-          {unbindSummary && (
-            <div className="ta-sync-result" data-testid="sync-unbind-result">
-              <p><strong>{unbindSummary.modeLabel}</strong></p>
-              <p>{unbindSummary.clearedText}</p>
-              <p>{unbindSummary.retainedText}</p>
-              {unbindSummary.note && <p role="status" className="ta-sync-banner">{unbindSummary.note}</p>}
-            </div>
-          )}
         </section>
+      )}
+
+      {unbindSummary && (
+        <div className="ta-sync-result" data-testid="sync-unbind-result">
+          <p><strong>{unbindSummary.modeLabel}</strong></p>
+          <p>{unbindSummary.clearedText}</p>
+          <p>{unbindSummary.retainedText}</p>
+          {unbindSummary.note && <p role="status" className="ta-sync-banner">{unbindSummary.note}</p>}
+        </div>
       )}
 
       {signedIn && !bound && connectionView?.compatible && (

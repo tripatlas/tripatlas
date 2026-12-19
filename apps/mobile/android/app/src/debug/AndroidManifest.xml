@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  仅 debug 构建：Android 17 (API 37) 对应用访问本地网络默认阻断，
+  模拟器 HTTPS 冒烟访问宿主机 10.0.2.2 前需声明并由冒烟脚本 adb 授予该运行时权限。
+  正式构建不声明该权限，不改变线上同步（访问公网同步服务器）行为。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+</manifest>

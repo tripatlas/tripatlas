@@ -28,6 +28,7 @@ import {
   persistBaselineState,
   readBinding,
   refreshConflicts,
+  refreshSyncMemberLinksInTx,
   type BoundBinding,
 } from './boundSyncState.js';
 import { materializePlanProjection } from './projectionMaterializer.js';
@@ -430,6 +431,7 @@ export async function snapshotBootstrapInTx(
   }
 
   await refreshConflicts(tx, overlay, now);
+  await refreshSyncMemberLinksInTx(tx, binding.account_id);
 
   await tx.execute(
     `INSERT INTO sync_cursor (id, library_id, epoch, library_seq, updated_at) VALUES (1, ?, ?, ?, ?)

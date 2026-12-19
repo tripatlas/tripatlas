@@ -1,0 +1,885 @@
+/**
+ * 双端 HTTPS 同步设备冒烟（本机模拟器 + 可配置 HTTPS 测试服务端）。
+ *
+ * 覆盖：登录不改远端 → 首次绑定预览/确认与确认要点 → 第二端换机预览拉取 →
+ * 预览过期（409）自动重预览 → 双端一致 → 断网本地修改后恢复收敛 →
+ * 双端并发修改冲突可见且在界面选择候选解决 → 解绑后本地仍可用且远端保留 →
+ * 备份恢复后为未绑定空间。
+ *
+ * 测试服务器地址只通过脚本参数传给模拟器界面，不写入正式包或源码常量。
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+
+import { startTestHttpsServer } from './sync-https-server.mjs';
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(scriptDir, '..', '..', '..');
+const PACKAGE_NAME = 'com.tripatlas.app';
+const MAIN_ACTIVITY = `${PACKAGE_NAME}/.MainActivity`;
+
+function sleep(ms) {
+  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
+function parseArgs(argv) {
+  const options = {
+    serialA: 'emulator-5554',
+    serialB: 'emulator-5556',
+    portA: 9222,
+    portB: 9223,
+    apk: resolve(repoRoot, 'apps', 'mobile', 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+    install: false,
+    clear: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--serial-a') options.serialA = argv[++i];
+    else if (arg === '--serial-b') options.serialB = argv[++i];
+    else if (arg === '--port-a') options.portA = Number(argv[++i]);
+    else if (arg === '--port-b') options.portB = Number(argv[++i]);
+    else if (arg === '--apk') options.apk = resolve(argv[++i]);
+    else if (arg === '--install') options.install = true;
+    else if (arg === '--clear') options.clear = true;
+    else if (arg === '--help' || arg === '-h') {
+      console.log('Usage: node scripts/sync-https-smoke.mjs [--serial-a <id>] [--serial-b <id>] [--port-a 9222] [--port-b 9223] [--apk <path>] [--install] [--clear]');
+      process.exit(0);
+    } else {
+      throw new Error(`未知参数：${arg}`);
+    }
+  }
+  return options;
+}
+
+const adbBin =
+  process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT
+    ? join(process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb')
+    : 'adb';
+
+function adb(serial, args, timeout = 120000) {
+  const result = spawnSync(adbBin, ['-s', serial, ...args], {
+    encoding: 'utf8',
+    timeout,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`adb ${args.join(' ')} 失败（${result.status}）：${(result.stderr || result.stdout || '').trim().slice(0, 500)}`);
+  }
+  return result.stdout ?? '';
+}
+
+async function waitForCdpTarget(port, timeoutMs = 120000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json`);
+      if (response.ok) {
+        const targets = await response.json();
+        const target = targets.find((item) => typeof item.url === 'string' && item.url.startsWith('https://localhost'));
+        if (target) return target;
+      }
+      lastError = new Error(`CDP 端点等待 WebView：${port}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(300);
+  }
+  throw lastError instanceof Error ? lastError : new Error(`CDP 端点不可用：${port}`);
+}
+
+async function connectCdp(port, evaluateTimeoutMs = 60000) {
+  const target = await waitForCdpTarget(port);
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolveOpen, rejectOpen) => {
+    ws.addEventListener('open', resolveOpen, { once: true });
+    ws.addEventListener('error', () => rejectOpen(new Error('WebView CDP 连接失败')), { once: true });
+  });
+  let nextId = 0;
+  const pending = new Map();
+  ws.addEventListener('message', (event) => {
+    let message;
+    try {
+      message = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+    if (message.id !== undefined && pending.has(message.id)) {
+      const { resolveCall, rejectCall, timer } = pending.get(message.id);
+      clearTimeout(timer);
+      pending.delete(message.id);
+      if (message.error) rejectCall(new Error(message.error.message ?? 'CDP 错误'));
+      else resolveCall(message.result);
+    }
+  });
+  const send = (method, params) =>
+    new Promise((resolveCall, rejectCall) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        rejectCall(new Error(`CDP 调用超时：${method}`));
+      }, evaluateTimeoutMs);
+      pending.set(id, { resolveCall, rejectCall, timer });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  const evaluate = async (expression) => {
+    const result = await send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (result.exceptionDetails) {
+      throw new Error(result.exceptionDetails.exception?.description ?? '页面脚本执行失败');
+    }
+    return result.result?.value;
+  };
+  return { evaluate, close: () => ws.close() };
+}
+
+function queryServer(server, sql, params = []) {
+  const db = new DatabaseSync(server.dbPath, { readOnly: true });
+  try {
+    return db.prepare(sql).all(...params);
+  } finally {
+    db.close();
+  }
+}
+
+async function waitForServer(predicate, description, timeoutMs = 40000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = predicate();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(400);
+  }
+  throw new Error(`等待服务端状态超时：${description}（最后结果：${last instanceof Error ? last.message : JSON.stringify(last)}）`);
+}
+
+function createDeviceDriver(serial, port, cdp, name) {
+  const evaluate = (expression) => cdp.evaluate(expression);
+
+  async function waitFor(expression, description, timeoutMs = 60000) {
+    const deadline = Date.now() + timeoutMs;
+    let last;
+    while (Date.now() < deadline) {
+      try {
+        last = await evaluate(`(() => { try { return (${expression}); } catch (error) { return null; } })()`);
+        if (last) return last;
+      } catch (error) {
+        last = error.message;
+      }
+      await sleep(300);
+    }
+    const body = await evaluate('document.body?.innerText ?? ""').catch(() => '');
+    throw new Error(`[${name}] 等待超时：${description}\n页面：${String(body).slice(0, 1200)}`);
+  }
+
+  async function bodyText() {
+    return String((await evaluate('document.body?.innerText ?? ""')) ?? '');
+  }
+
+  async function waitText(text, timeoutMs = 60000) {
+    return waitFor(`(document.body?.innerText ?? "").includes(${JSON.stringify(text)})`, `文案「${text}」`, timeoutMs);
+  }
+
+  async function clickSelector(selector, timeoutMs = 60000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const clicked = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el || el.disabled) return false; el.click(); return true; })()`);
+      if (clicked) return true;
+      await sleep(250);
+    }
+    throw new Error(`[${name}] 无法点击元素 ${selector}\n页面：${(await bodyText()).slice(0, 800)}`);
+  }
+
+  async function clickButtonText(text, { exact = false, timeoutMs = 30000 } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const clicked = await evaluate(`(() => {
+        const target = [...document.querySelectorAll('button,[role=button]')].find((el) => {
+          if (el.disabled) return false;
+          const content = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+          return ${exact ? `content === ${JSON.stringify(text)}` : `content.includes(${JSON.stringify(text)})`};
+        });
+        if (!target) return false;
+        target.click();
+        return true;
+      })()`);
+      if (clicked) return true;
+      await sleep(250);
+    }
+    throw new Error(`[${name}] 找不到按钮「${text}」\n页面：${(await bodyText()).slice(0, 800)}`);
+  }
+
+  async function fill(selector, value) {
+    const filled = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return false;
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      setter.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    if (!filled) throw new Error(`[${name}] 找不到输入框 ${selector}`);
+  }
+
+  async function getText(selector) {
+    return String((await evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`)) ?? '');
+  }
+
+  async function ensureNav() {
+    for (let i = 0; i < 10; i += 1) {
+      const navReady = await evaluate(`Boolean([...document.querySelectorAll('.ta-main-nav button')].find((b) => (b.textContent || '').trim() === '计划'))`);
+      if (navReady) return;
+      const closed = await evaluate(`(() => {
+        const selectors = ['[data-testid="sync-conflicts-back"]', '[data-testid="sync-center-back"]'];
+        for (const selector of selectors) {
+          const el = document.querySelector(selector);
+          if (el) { el.click(); return true; }
+        }
+        const back = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').includes('返回计划列表'));
+        if (back) { back.click(); return true; }
+        return false;
+      })()`);
+      if (closed) await sleep(350);
+      else await sleep(250);
+    }
+    throw new Error(`[${name}] 无法回到主导航\n页面：${(await bodyText()).slice(0, 800)}`);
+  }
+
+  async function gotoTab(label) {
+    await ensureNav();
+    const clicked = await evaluate(`(() => {
+      const b = [...document.querySelectorAll('.ta-main-nav button')].find((el) => (el.textContent || '').trim() === ${JSON.stringify(label)});
+      if (!b) return false;
+      b.click();
+      return true;
+    })()`);
+    if (!clicked) throw new Error(`[${name}] 找不到导航「${label}」`);
+    await sleep(500);
+  }
+
+  async function gotoPlans() {
+    await gotoTab('计划');
+    await waitFor(`Boolean(document.querySelector('.ta-plan-title')) || document.body.innerText.includes('我的旅行计划')`, '计划列表');
+  }
+
+  async function gotoSettings() {
+    await gotoTab('设置');
+    await waitFor(`Boolean(document.querySelector('[data-testid="settings-sync-entry"]'))`, '设置页同步入口');
+  }
+
+  async function openSyncCenter() {
+    if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-center"]\'))')) return;
+    if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-conflicts-view"]\'))')) {
+      await clickSelector('[data-testid="sync-conflicts-back"]');
+      await sleep(300);
+      if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-center"]\'))')) return;
+    }
+    await gotoSettings();
+    await clickSelector('[data-testid="settings-sync-entry"]');
+    await waitFor(`Boolean(document.querySelector('[data-testid="sync-center-back"]'))`, '同步中心');
+  }
+
+  async function closeOverlays() {
+    await ensureNav();
+  }
+
+  async function openPlanListAndRead() {
+    await gotoPlans();
+    return evaluate(`[...document.querySelectorAll('.ta-plan-title')].map((el) => (el.textContent || '').trim())`);
+  }
+
+  async function waitPlanTitle(expected, timeoutMs = 60000) {
+    await gotoPlans();
+    const deadline = Date.now() + timeoutMs;
+    let titles = [];
+    while (Date.now() < deadline) {
+      titles = await evaluate(`[...document.querySelectorAll('.ta-plan-title')].map((el) => (el.textContent || '').trim())`);
+      if (Array.isArray(titles) && titles.includes(expected)) return titles;
+      await sleep(400);
+    }
+    throw new Error(`[${name}] 计划列表未出现「${expected}」（当前：${JSON.stringify(titles)}）`);
+  }
+
+  async function createPlan(title) {
+    await gotoPlans();
+    await clickButtonText('新建计划');
+    await waitFor(`Boolean(document.querySelector('input[placeholder^="例如："]'))`, '新建计划表单');
+    await fill('input[placeholder^="例如："]', title);
+    await clickButtonText('创建计划');
+    await waitFor(`Boolean(document.querySelector('input[placeholder^="例如："]')) === false || document.body.innerText.includes(${JSON.stringify(title)})`, '创建计划完成');
+    await waitFor(`(document.body.innerText || '').includes(${JSON.stringify(title)})`, `标题「${title}」`);
+    await waitFor(`Boolean([...document.querySelectorAll('button')].find((b) => (b.textContent || '').includes('编辑计划信息')))`, '计划详情');
+    await gotoPlans();
+    await waitPlanTitle(title);
+  }
+
+  async function openPlan(title) {
+    await gotoPlans();
+    const opened = await evaluate(`(() => {
+      const target = [...document.querySelectorAll('.ta-plan-title')].find((el) => (el.textContent || '').trim() === ${JSON.stringify(title)});
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`);
+    if (!opened) throw new Error(`[${name}] 找不到计划「${title}」`);
+    await waitFor(`Boolean([...document.querySelectorAll('button')].find((b) => (b.textContent || '').includes('编辑计划信息')))`, '计划详情页');
+  }
+
+  async function editPlanTitle(oldTitle, newTitle) {
+    await openPlan(oldTitle);
+    await clickButtonText('编辑计划信息');
+    await waitFor(`Boolean(document.querySelector('input[placeholder^="例如："]'))`, '编辑计划表单');
+    await fill('input[placeholder^="例如："]', newTitle);
+    await clickButtonText('保存修改');
+    await waitFor(`(document.querySelector('.ta-detail-title h2')?.textContent || '').trim() === ${JSON.stringify(newTitle)}`, `保存后的标题「${newTitle}」`);
+    await sleep(500);
+    await gotoPlans();
+    await waitPlanTitle(newTitle);
+  }
+
+  async function connectAndLogin(url, email, password, deviceLabel) {
+    await openSyncCenter();
+    await waitFor(
+      `Boolean(document.querySelector('[data-testid="sync-connect-form"]')) || Boolean(document.querySelector('[data-testid="sync-login-form"]')) || Boolean(document.querySelector('[data-testid="sync-signout"]'))`,
+      '同步连接/登录界面',
+    );
+    if (await evaluate('Boolean(document.querySelector(\'[data-testid="sync-connect-form"]\'))')) {
+      await fill('[data-testid="sync-connect-form"] input[placeholder="https://sync.example.com"]', url);
+      await clickSelector('[data-testid="sync-connect-form"] button[type="submit"]');
+      await waitFor(
+        `Boolean(document.querySelector('[data-testid="sync-login-form"]')) || Boolean(document.querySelector('[data-testid="sync-signout"]'))`,
+        '连接协商完成后出现登录表单',
+        30000,
+      );
+    }
+    if (!(await evaluate('Boolean(document.querySelector(\'[data-testid="sync-signout"]\'))'))) {
+      await waitFor(`(() => { const b = document.querySelector('[data-testid="sync-login-form"] button[type="submit"]'); return b && !b.disabled; })()`, '登录表单可提交', 30000);
+      await fill('[data-testid="sync-login-form"] input[type="email"]', email);
+      await fill('[data-testid="sync-login-form"] input[type="password"]', password);
+      const labelInput = await evaluate(`(() => {
+        const el = document.querySelector('[data-testid="sync-login-form"] input[placeholder="我的手机"]');
+        if (!el) return false;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, ${JSON.stringify(deviceLabel)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      if (!labelInput) {
+        // 绑定后重新登录不显示设备名称输入框时仍走现有登录流程；设备名由默认值提供。
+      }
+      await clickSelector('[data-testid="sync-login-form"] button[type="submit"]');
+      await waitFor(`Boolean(document.querySelector('[data-testid="sync-signout"]'))`, '登录成功（出现退出登录）', 30000);
+      await waitFor(`(document.body.innerText || '').includes('已登录：登录只建立账号会话')`, '登录完成提示', 30000);
+    }
+    await sleep(300);
+    return bodyText();
+  }
+
+  async function beginBindPreview() {
+    await openSyncCenter();
+    await waitFor(`Boolean(document.querySelector('[data-testid="sync-bind-begin"]'))`, '开始绑定预览按钮', 30000);
+    await clickSelector('[data-testid="sync-bind-begin"]');
+    await waitFor(`Boolean(document.querySelector('[data-testid="sync-bind-preview-token"]'))`, '绑定预览令牌', 40000);
+    const token = (await getText('[data-testid="sync-bind-preview-token"]')).trim();
+    const text = await bodyText();
+    const warning = await evaluate(`document.querySelector('[data-testid="sync-rebind-warning"]')?.textContent ?? ''`);
+    return { token, text, warning: String(warning ?? '') };
+  }
+
+  async function confirmBindSuccess() {
+    await clickSelector('[data-testid="sync-bind-confirm"]');
+    await waitFor(`Boolean(document.querySelector('[data-testid="sync-bind-result"]'))`, '绑定结果', 180000);
+    await sleep(400);
+    const text = await bodyText();
+    await waitFor(`(document.querySelector('[data-testid="sync-status-summary"]')?.textContent || '').includes('已绑定')`, '状态显示已绑定', 60000);
+    return text;
+  }
+
+  async function confirmBindExpectStale(previousToken) {
+    await clickSelector('[data-testid="sync-bind-confirm"]');
+    await waitFor(
+      `(() => {
+        const err = document.querySelector('[data-testid="sync-error"]')?.textContent || '';
+        const token = (document.querySelector('[data-testid="sync-bind-preview-token"]')?.textContent || '').trim();
+        return err.includes('绑定预览已失效') && token.length > 0 && token !== ${JSON.stringify(previousToken)};
+      })()`,
+      '409 PREVIEW_STALE 自动重新预览',
+      120000,
+    );
+    const token = (await getText('[data-testid="sync-bind-preview-token"]')).trim();
+    const error = await getText('[data-testid="sync-error"]');
+    return { token, error };
+  }
+
+  async function syncNowAndWait() {
+    await openSyncCenter();
+    await waitFor(`(() => { const b = document.querySelector('[data-testid="sync-now"]'); return b && !b.disabled; })()`, '可点击立即同步', 30000);
+    await clickSelector('[data-testid="sync-now"]');
+    await sleep(400);
+    await waitFor(
+      `(() => {
+        const b = document.querySelector('[data-testid="sync-now"]');
+        if (!b) return false;
+        const text = (b.textContent || '');
+        return !b.disabled && text.includes('立即同步');
+      })()`,
+      '同步完成',
+      120000,
+    );
+    await sleep(500);
+    const summary = await getText('[data-testid="sync-status-summary"]');
+    const pass = await getText('[data-testid="sync-pass-result"]');
+    const error = await getText('[data-testid="sync-error"]');
+    return { summary, pass, error, text: await bodyText() };
+  }
+
+  async function conflictCount() {
+    const text = await getText('[data-testid="sync-status-summary"]');
+    const match = /冲突[^0-9]*(\d+)/.exec(text);
+    return match ? Number(match[1]) : null;
+  }
+
+  async function openConflicts() {
+    await openSyncCenter();
+    await clickSelector('[data-testid="sync-open-conflicts"]');
+    await waitFor(`Boolean(document.querySelector('[data-testid="sync-conflicts-view"]'))`, '冲突列表页');
+    await sleep(500);
+  }
+
+  async function waitConflictsPresent(title, timeoutMs = 30000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const state = await evaluate(`(() => {
+        const items = [...document.querySelectorAll('.ta-sync-conflict')];
+        return { count: items.length, text: items.map((el) => el.textContent || '').join('\\n') };
+      })()`);
+      if (state && state.count > 0) return state;
+      await sleep(400);
+    }
+    throw new Error(`[${name}] 未出现同步冲突（期望候选 ${title}）\n页面：${(await bodyText()).slice(0, 1200)}`);
+  }
+
+  async function resolveConflictKeeping(title) {
+    const clicked = await evaluate(`(() => {
+      const candidates = [...document.querySelectorAll('.ta-sync-candidate')];
+      const target = candidates.find((el) => (el.textContent || '').includes(${JSON.stringify(title)}));
+      if (!target) return false;
+      const button = target.querySelector('button');
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()`);
+    if (!clicked) throw new Error(`[${name}] 找不到候选「${title}」或按钮不可用`);
+    await waitFor(
+      `(() => {
+        const items = document.querySelectorAll('.ta-sync-conflict');
+        return items.length === 0 || Boolean(document.querySelector('[data-testid="sync-conflicts-notice"]'));
+      })()`,
+      '冲突解决提交完成',
+      40000,
+    );
+    await sleep(600);
+    return bodyText();
+  }
+
+  async function ensureConflictsEmpty() {
+    await openConflicts();
+    await waitFor(
+      `Boolean(document.querySelector('[data-testid="sync-conflicts-empty"]')) || document.querySelectorAll('.ta-sync-conflict').length === 0`,
+      '冲突列表为空',
+      30000,
+    );
+  }
+
+  async function unbindOnline() {
+    await openSyncCenter();
+    await clickSelector('[data-testid="sync-unbind-start"]');
+    await waitFor(`Boolean(document.querySelector('[data-testid="sync-unbind-confirm"]'))`, '解绑确认框');
+    const points = await getText('[data-testid="sync-unbind-confirm"]');
+    await clickSelector('[data-testid="sync-unbind-confirm"] .ta-danger');
+    await waitFor(`Boolean(document.querySelector('[data-testid="sync-unbind-result"]'))`, '解绑结果', 30000);
+    await waitFor(`(document.querySelector('[data-testid="sync-status-summary"]')?.textContent || '').includes('未绑定')`, '状态变为未绑定', 30000);
+    return { points, text: await bodyText(), summary: await getText('[data-testid="sync-status-summary"]') };
+  }
+
+  async function generateBackupSnapshot() {
+    await gotoSettings();
+    await clickButtonText('生成备份快照');
+    await waitFor(`Boolean(document.querySelector('textarea[aria-label="备份内容预览"]')?.value)`, '备份快照生成');
+    return String(await evaluate(`document.querySelector('textarea[aria-label="备份内容预览"]')?.value ?? ''`));
+  }
+
+  async function restoreBackup(json) {
+    await sleep(300);
+    const filled = await evaluate(`(() => {
+      const el = document.querySelector('textarea[aria-label="恢复备份内容"]');
+      if (!el) return false;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(el, ${JSON.stringify(json)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      const box = el.closest('.ta-card')?.querySelector('label.ta-check input[type="checkbox"]');
+      if (box && !box.checked) box.click();
+      return Boolean(box?.checked);
+    })()`);
+    if (!filled) throw new Error(`[${name}] 恢复备份表单填充失败`);
+    await clickButtonText('从备份恢复');
+    await waitFor(`(document.body?.innerText ?? '').includes('恢复完成')`, '备份恢复完成', 40000);
+    await sleep(800);
+    return bodyText();
+  }
+
+  return {
+    serial,
+    port,
+    cdp,
+    name,
+    evaluate,
+    waitFor,
+    bodyText,
+    waitText,
+    clickSelector,
+    clickButtonText,
+    fill,
+    getText,
+    ensureNav,
+    gotoTab,
+    gotoPlans,
+    gotoSettings,
+    openSyncCenter,
+    closeOverlays,
+    openPlanListAndRead,
+    waitPlanTitle,
+    createPlan,
+    openPlan,
+    editPlanTitle,
+    connectAndLogin,
+    beginBindPreview,
+    confirmBindSuccess,
+    confirmBindExpectStale,
+    syncNowAndWait,
+    conflictCount,
+    openConflicts,
+    waitConflictsPresent,
+    resolveConflictKeeping,
+    ensureConflictsEmpty,
+    unbindOnline,
+    generateBackupSnapshot,
+    restoreBackup,
+  };
+}
+
+async function launchApp(serial, port, { apk, install, clear }) {
+  adb(serial, ['shell', 'am', 'force-stop', PACKAGE_NAME]);
+  await sleep(500);
+  if (install) {
+    if (!existsSync(apk)) throw new Error(`APK 不存在：${apk}`);
+    const installResult = spawnSync(adbBin, ['-s', serial, 'install', '-r', apk], {
+      encoding: 'utf8',
+      timeout: 180000,
+    });
+    if (installResult.status !== 0) {
+      throw new Error(`安装 APK 失败：${(installResult.stderr || installResult.stdout || '').trim().slice(0, 500)}`);
+    }
+  }
+  if (clear) {
+    try {
+      adb(serial, ['shell', 'pm', 'clear', PACKAGE_NAME]);
+    } catch {
+      // 首次安装前清除失败可忽略。
+    }
+  }
+  adb(serial, ['shell', 'am', 'start', '-n', MAIN_ACTIVITY]);
+  await sleep(6000);
+  // Android 17（API 37）本地网络保护：debug 构建声明，仅本地模拟器冒烟访问 10.0.2.2 前授予。
+  // 安装/清空后包状态可能尚未就绪，启动后再重试授予。
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      adb(serial, ['shell', 'pm', 'grant', PACKAGE_NAME, 'android.permission.ACCESS_LOCAL_NETWORK']);
+      break;
+    } catch {
+      await sleep(500);
+    }
+  }
+  let pid = '';
+  const launchDeadline = Date.now() + 25000;
+  let relaunched = false;
+  while (Date.now() < launchDeadline) {
+    try {
+      const pidOut = adb(serial, ['shell', 'pidof', PACKAGE_NAME]).trim();
+      pid = /^\d+/.exec(pidOut)?.[0] ?? '';
+    } catch {
+      pid = '';
+    }
+    if (pid) break;
+    if (!relaunched && Date.now() > launchDeadline - 18000) {
+      relaunched = true;
+      adb(serial, ['shell', 'am', 'start', '-n', MAIN_ACTIVITY]);
+    }
+    await sleep(500);
+  }
+  if (!pid) throw new Error(`[${serial}] 应用未启动`);
+  try {
+    adb(serial, ['forward', '--remove', `tcp:${port}`]);
+  } catch {
+    // 端口未转发时忽略。
+  }
+  adb(serial, ['forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`]);
+  const cdp = await connectCdp(port);
+  return { pid, cdp };
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const results = [];
+  const record = (name, ok, detail = '') => {
+    results.push({ name, ok, detail });
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+    if (!ok) throw new Error(`检查失败：${name} ${detail}`);
+  };
+
+  console.log('[1/9] 启动可配置 HTTPS 测试服务端（production 模式 + 测试证书 TLS 终止代理）');
+  const server = await startTestHttpsServer();
+  let deviceA;
+  let deviceB;
+  let cdpA;
+  let cdpB;
+  try {
+    const suffix = Date.now().toString(36);
+    const email = `sync-smoke-${suffix}@example.com`;
+    const password = 'SmokePass!12345';
+    const reg = await server.apiRequest('POST', '/api/auth/register', {
+      email,
+      password,
+      display_name: '同步冒烟账号',
+    });
+    if (reg.status !== 201 || !reg.json?.user?.id) {
+      throw new Error(`注册测试账号失败：${reg.status} ${reg.text.slice(0, 400)}`);
+    }
+    const accountId = String(reg.json.user.id);
+    const resetServer = () => {
+      const serverSnapshots = {
+        libraries: Number(queryServer(server, 'SELECT COUNT(*) AS c FROM plan_libraries WHERE account_user_id = ?', [accountId])[0]?.c ?? 0),
+        plans: queryServer(server, 'SELECT id, name FROM plans ORDER BY created_at ASC, id ASC'),
+        ops: Number(queryServer(server, 'SELECT COUNT(*) AS c FROM sync_ops')[0]?.c ?? 0),
+      };
+      return serverSnapshots;
+    };
+    const serverName = () => queryServer(server, 'SELECT name FROM plans ORDER BY created_at ASC, id ASC')[0]?.name ?? null;
+    const waitServerName = (expected, timeoutMs = 45000) =>
+      waitForServer(() => serverName() === expected, `远端计划名为「${expected}」（当前「${serverName()}」）`, timeoutMs);
+
+    console.log(`[2/9] 双端清空数据并安装启动（${options.serialA} / ${options.serialB}）`);
+    const launchedA = await launchApp(options.serialA, options.portA, options);
+    cdpA = launchedA.cdp;
+    const launchedB = await launchApp(options.serialB, options.portB, options);
+    cdpB = launchedB.cdp;
+    deviceA = createDeviceDriver(options.serialA, options.portA, cdpA, 'A');
+    deviceB = createDeviceDriver(options.serialB, options.portB, cdpB, 'B');
+    await deviceA.waitText('TriAtlas', 120000);
+    await deviceB.waitText('TriAtlas', 120000);
+
+    // 设备 A 预置一个本地计划；设备 B 保持干净的新手机空间。
+    const seedTitle = `冒烟计划 ${suffix}`;
+    const boundTitle = `远端初始标题 ${suffix}`;
+    const pulledTitle = `换机拉取标题 ${suffix}`;
+    const offlineTitle = `断网修改标题 ${suffix}`;
+    const conflictATitle = `并发候选A ${suffix}`;
+    const conflictBTitle = `并发候选B ${suffix}`;
+    await deviceA.createPlan(seedTitle);
+    record('设备 A 创建本地计划（绑定前）', (await deviceA.openPlanListAndRead()).includes(seedTitle), seedTitle);
+    const seedTitlesB = await deviceB.openPlanListAndRead();
+    record('设备 B 为空白新手机空间', Array.isArray(seedTitlesB) && seedTitlesB.length === 0, JSON.stringify(seedTitlesB));
+
+    console.log('[3/9] 登录不改变远端：设备 A 连接并登录；本地修改在确认绑定前不上传');
+    const loginTextA = await deviceA.connectAndLogin(server.emulatorUrl, email, password, '冒烟手机A');
+    record('设备 A 登录成功', loginTextA.includes('退出登录') && loginTextA.includes('登录只建立账号会话'), '已建立会话与设备凭证');
+    const afterLoginA = resetServer();
+    record(
+      '仅登录不创建远端计划库/不上传计划',
+      afterLoginA.libraries === 0 && afterLoginA.plans.length === 0 && afterLoginA.ops === 0,
+      `libraries=${afterLoginA.libraries} plans=${afterLoginA.plans.length} ops=${afterLoginA.ops}`,
+    );
+    record('仅登录不改变本地计划', (await deviceA.openPlanListAndRead()).includes(seedTitle));
+    await deviceA.editPlanTitle(seedTitle, boundTitle);
+    const afterPrebindEdit = resetServer();
+    record(
+      '登录后、确认绑定前本地修改不上传远端',
+      afterPrebindEdit.libraries === 0 && afterPrebindEdit.plans.length === 0 && afterPrebindEdit.ops === 0,
+      `libraries=${afterPrebindEdit.libraries} plans=${afterPrebindEdit.plans.length}`,
+    );
+    record('登录前后本地空间保持不变（仅本地改名）', (await deviceA.openPlanListAndRead()).includes(boundTitle), boundTitle);
+
+    console.log('[4/9] 设备 A 首次绑定：预览令牌/配额/合并统计/确认要点 → 确认绑定');
+    const previewA = await deviceA.beginBindPreview();
+    record('设备 A 生成绑定预览令牌', previewA.token.length >= 16, previewA.token.slice(0, 12) + '…');
+    record('预览展示合并统计/配额/上传预计/确认要点', ['合并统计', '配额', '上传预计', '确认要点'].every((word) => previewA.text.includes(word)));
+    record(
+      '存在本地数据时显示整个本地空间上传警告',
+      previewA.warning.includes('整个本地空间') && previewA.warning.includes('上传给新账号'),
+      previewA.warning.slice(0, 42) + '…',
+    );
+    const bindTextA = await deviceA.confirmBindSuccess();
+    record('设备 A 确认绑定成功并显示绑定结果', bindTextA.includes('绑定结果') && bindTextA.includes('基线操作'), '');
+    const afterBindA = await waitForServer(() => {
+      const snapshot = resetServer();
+      return snapshot.libraries === 1 && snapshot.plans.length === 1 && snapshot.ops > 0 ? snapshot : false;
+    }, '设备 A 首次绑定后远端建立库与计划');
+    record(
+      '远端已建立账号计划库并收到初始计划',
+      Boolean(afterBindA) && afterBindA.plans[0]?.name === boundTitle,
+      `libraries=${afterBindA.libraries} ops=${afterBindA.ops} name=${afterBindA.plans[0]?.name}`,
+    );
+    const planId = String(afterBindA.plans[0]?.id ?? '');
+    record('绑定后设备 A 本地计划仍在', (await deviceA.openPlanListAndRead()).includes(boundTitle));
+
+    console.log('[5/9] 设备 B 换机：预览展示远端计划 → A 推送期间确认触发 409 并自动重预览 → 确认后拉取');
+    const proxyB = await server.createProxy();
+    await deviceB.connectAndLogin(proxyB.url, email, password, '冒烟手机B');
+    const previewB1 = await deviceB.beginBindPreview();
+    record('新手机预览显示远端独有计划且本地为 0', /远端[^\n]*1/.test(previewB1.text) || previewB1.text.includes('远端独有'), previewB1.text.match(/合并统计[^\n]*/)?.[0] ?? '');
+    await deviceA.editPlanTitle(boundTitle, pulledTitle);
+    await deviceA.syncNowAndWait();
+    await waitServerName(pulledTitle);
+    record('设备 A 在线修改并同步到远端', (await serverName()) === pulledTitle, pulledTitle);
+
+    const staleB = await deviceB.confirmBindExpectStale(previewB1.token);
+    record('设备 B 旧预览确认触发 409 PREVIEW_STALE 并自动重预览', staleB.token !== previewB1.token && staleB.error.includes('绑定预览已失效'), staleB.error.slice(0, 80));
+    const bindTextB = await deviceB.confirmBindSuccess();
+    record('设备 B 重新预览后确认绑定成功', bindTextB.includes('绑定结果'), '');
+    await deviceB.waitPlanTitle(pulledTitle, 45000);
+    record('设备 B 换机拉取到最新计划', (await deviceB.openPlanListAndRead()).includes(pulledTitle), pulledTitle);
+    record('双端计划列表一致', JSON.stringify(await deviceA.openPlanListAndRead()) === JSON.stringify(await deviceB.openPlanListAndRead()));
+
+    console.log('[6/9] 断网收敛：A 本地修改不丢，网络恢复后同步到服务端与设备 B');
+    server.setEnabled(false);
+    await deviceA.editPlanTitle(pulledTitle, offlineTitle);
+    record('断网时设备 A 本地修改立即可见', (await deviceA.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
+    record('断网期间服务端仍为旧值', (await serverName()) === pulledTitle, String(await serverName()));
+    server.setEnabled(true);
+    await deviceA.syncNowAndWait();
+    await waitServerName(offlineTitle);
+    record('网络恢复后设备 A 待发修改推送到服务端', (await serverName()) === offlineTitle, offlineTitle);
+    await deviceB.syncNowAndWait();
+    await deviceB.waitPlanTitle(offlineTitle, 45000);
+    record('设备 B 同步后收敛到断网修改', (await deviceB.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
+    record('双端再次一致', JSON.stringify(await deviceA.openPlanListAndRead()) === JSON.stringify(await deviceB.openPlanListAndRead()));
+
+    const conflictARegister = 'plan/title';
+    console.log('[7/9] 并发冲突：A 断网期间 B 改名并同步 → A 在未知 B 修改时离线改名后同步形成并发冲突 → 双端可见 → 界面解决 → 双端收敛');
+    server.setEnabled(false);
+    await deviceB.editPlanTitle(offlineTitle, conflictBTitle);
+    record('A 断网期间 B 保留本机修改', (await deviceB.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);
+    await deviceB.syncNowAndWait();
+    await waitServerName(conflictBTitle);
+    record('设备 B 在线推送并发基线修改', (await serverName()) === conflictBTitle, conflictBTitle);
+    record('A 断网期间本地仍为旧内容（未拉取 B 修改）', (await deviceA.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
+
+    await deviceA.editPlanTitle(offlineTitle, conflictATitle);
+    record('设备 A 在未拉取 B 修改时保留离线改名', (await deviceA.openPlanListAndRead()).includes(conflictATitle), conflictATitle);
+    server.setEnabled(true);
+    const aConflictSync = await deviceA.syncNowAndWait();
+    record('设备 A 恢复联网同步未报错', aConflictSync.error === '' && aConflictSync.pass.includes('上次同步结果'), aConflictSync.pass.slice(0, 100));
+    await waitForServer(
+      () => queryServer(server, "SELECT COUNT(*) AS c FROM sync_conflicts WHERE status = 'open' AND register = ?", [conflictARegister])[0]?.c > 0,
+      '服务端记录并发冲突（open）',
+      45000,
+    );
+    const serverConflict = queryServer(server, "SELECT conflict_id, register, status, candidates_json FROM sync_conflicts WHERE status = 'open' AND register = ?", [conflictARegister])[0];
+    record('服务端并发冲突保留双方候选', Boolean(serverConflict) && String(serverConflict.candidates_json).includes(conflictATitle) && String(serverConflict.candidates_json).includes(conflictBTitle), String(serverConflict?.conflict_id ?? ''));
+    await deviceB.syncNowAndWait();
+    await deviceB.openConflicts();
+    const conflictsB = await deviceB.waitConflictsPresent(conflictATitle);
+    record('设备 B 冲突列表同时保留双方候选', conflictsB.text.includes(conflictATitle) && conflictsB.text.includes(conflictBTitle), `冲突 ${conflictsB.count} 条`);
+    await deviceB.clickSelector('[data-testid="sync-conflicts-back"]');
+    await sleep(300);
+    await deviceA.openConflicts();
+    const conflictsA = await deviceA.waitConflictsPresent(conflictATitle);
+    record('设备 A 也可见同一冲突候选', conflictsA.text.includes(conflictATitle) && conflictsA.text.includes(conflictBTitle), `冲突 ${conflictsA.count} 条`);
+    await deviceA.clickSelector('[data-testid="sync-conflicts-back"]');
+    await sleep(300);
+
+    await deviceB.openConflicts();
+    await deviceB.waitConflictsPresent(conflictBTitle);
+    await deviceB.resolveConflictKeeping(conflictBTitle);
+    await deviceB.openConflicts();
+    await deviceB.ensureConflictsEmpty();
+    await deviceB.gotoPlans();
+    await deviceB.waitPlanTitle(conflictBTitle, 30000);
+    record('设备 B 保留候选并解决后本地标题为所选值', (await deviceB.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);
+    await waitServerName(conflictBTitle);
+
+    await deviceA.syncNowAndWait();
+    await deviceA.waitPlanTitle(conflictBTitle, 45000);
+    await deviceA.openConflicts();
+    await deviceA.ensureConflictsEmpty();
+    record('设备 A 拉取解决结果后冲突清空且标题收敛', (await deviceA.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);
+    record('双端冲突解决后最终一致', JSON.stringify(await deviceA.openPlanListAndRead()) === JSON.stringify(await deviceB.openPlanListAndRead()), conflictBTitle);
+    record('服务端最终计划标题为所选候选', (await serverName()) === conflictBTitle, String(await serverName()));
+
+    console.log('[8/9] 解绑：A 在线解绑后本地仍可用且远端保留；本地修改不再上传');
+    const unbindA = await deviceA.unbindOnline();
+    record('解绑确认文案说明保留本地数据与远端计划库', unbindA.points.includes('本地') && unbindA.points.includes('保留'), '');
+    await deviceA.waitPlanTitle(conflictBTitle, 30000);
+    const afterUnbindTitle = `解绑后本地修改 ${suffix}`;
+    await deviceA.editPlanTitle(conflictBTitle, afterUnbindTitle);
+    record('解绑后本地仍可读写', (await deviceA.openPlanListAndRead()).includes(afterUnbindTitle), afterUnbindTitle);
+    await sleep(800);
+    record('解绑后本地修改不上传远端、远端计划库仍保留', (await serverName()) === conflictBTitle, String(await serverName()));
+    record('服务端账号计划库仍存在', resetServer().libraries === 1);
+
+    console.log('[9/9] 备份恢复：B 生成备份并恢复后成为未绑定空间，本地数据保留、远端保留');
+    const backupJson = await deviceB.generateBackupSnapshot();
+    record('设备 B 生成备份快照', backupJson.length > 100 && backupJson.includes('formatVersion'), `${backupJson.length} 字节`);
+    await deviceB.restoreBackup(backupJson);
+    await deviceB.openSyncCenter();
+    await deviceB.waitFor(
+      `Boolean(document.querySelector('[data-testid="sync-status-summary"]'))`,
+      '备份恢复后同步状态加载',
+      30000,
+    );
+    const restoredSummary = await deviceB.getText('[data-testid="sync-status-summary"]');
+    record('备份恢复后同步状态为未绑定', restoredSummary.includes('未绑定'), restoredSummary.replace(/\s+/g, ' ').slice(0, 120));
+    await deviceB.waitPlanTitle(conflictBTitle, 30000);
+    record('备份恢复后本地计划数据保留', (await deviceB.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);
+    record('备份恢复不清除远端账号计划库', resetServer().libraries === 1 && (await serverName()) === conflictBTitle, String(await serverName()));
+
+    console.log(`\n全部通过：${results.length} 项检查`);
+    console.log(`计划 ID=${planId} 账号=${email} 测试服务端=${server.emulatorUrl}`);
+  } finally {
+    try {
+      cdpA?.close();
+    } catch {
+      // 关闭调试连接失败可忽略。
+    }
+    try {
+      cdpB?.close();
+    } catch {
+      // 关闭调试连接失败可忽略。
+    }
+    if (results.length === 0 || results.some((item) => !item.ok)) {
+      console.error('--- 最近测试代理请求 ---');
+      console.error(JSON.stringify(server.requests.slice(-20)));
+      console.error('--- 测试服务端最近日志 ---');
+      console.error(server.logs.slice(-3000));
+    }
+    await server.close().catch(() => undefined);
+  }
+}
+
+main().catch((error) => {
+  console.error(error?.stack || String(error));
+  process.exitCode = 1;
+});

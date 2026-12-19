@@ -19,6 +19,10 @@ export {
 } from './workspaceStore.js';
 export { createSqliteOperatorBindingProvider } from './operatorBinding.js';
 export {
+  createSqliteSyncedWorkspaceStore,
+  type SyncedWorkspaceStoreOptions,
+} from './syncedWorkspaceStore.js';
+export {
   BoundSyncError,
   createSqliteBoundCommandRunner,
   type BoundCommandContext,
@@ -47,6 +51,7 @@ export {
   persistBaselineState,
   readBinding,
   refreshConflicts,
+  refreshSyncMemberLinksInTx,
   restoreMergeState,
   type BindingRow,
   type BoundBinding,

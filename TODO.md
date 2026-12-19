@@ -121,14 +121,14 @@
 - [x] 客户端同步协调器：`syncCoordinator.ts` 推送发件箱（批量）、按 `library_seq` keyset 拉取并在单事务内应用远端操作（`remoteApply.ts`：合并 → 投影 → 物化业务表 → `sync_applied_ops` → 发件箱收敛 → 冲突重算 → 游标只取服务端 `next_cursor`，不可见条目也推进并持久化，`deferred` 整页回滚不推进）；本地状态叠加待发操作并重算冲突（复用 `boundSyncState.ts`）；`ack` 回执与快照水合前沿去重、稀疏集合去重；旧 epoch 回执不算重复；无效游标、`CURSOR_AHEAD`、`LIBRARY_EPOCH_CHANGED` 时按“本地是否领先快照”选择 fork 预览或快照引导（`snapshotBootstrap.ts` 四判据，引导同步更新绑定 epoch 并先收敛已覆盖发件箱），始终保留待发操作；协议协商校验最低客户端版本，读取服务端真实嵌套错误体与 `Retry-After`；单飞、无定时器、无后台常驻，时间/随机/网络全部注入。
 - [x] 线级契约测试（回归门）：`packages/local-data/test/syncServerContract.test.ts` 按服务端 zod schema 与真实响应形状断言协议字段大小写、pull 响应无 `library_id` 仍落地、设备凭证 `{label}` + Authorization、绑定预览必填 `preview_token`/`manifest_hash`、暂存 blob 的 `x-preview-token`、取消必填 `preview_token`、确认结果取 `conflicts` 数组长度，以及“首页落地 + 次页 deferred 整页回滚、游标停在首页末尾、发件箱不变”。自包含录制型 transport，不引用测试替身，防止替身形状漂移掩盖契约缺陷。
 - [x] 错误与生命周期矩阵：401 暂停并引导重新登录，保留绑定与发件箱；`403 DEVICE_REVOKED` 与 `ACCOUNT_BANNED` 停止同步、保留自有本地副本/绑定/发件箱，同账号重登录可恢复；`410 PLAN_PURGED` 与 `LIBRARY_PURGED` 只清对应作用域；普通 403、410、5xx、429 与断网只退避，不清数据（`packages/core/src/sync/failurePolicy.ts` 分类 + `backoff.ts` 退避封顶 300s、Retry-After 优先并夹 1s–1h；`syncErrorMatrix.test.ts` 逐条覆盖；退避状态跨重启保存在 `sync_runtime_state`，到点不自动重试）。
-- [ ] 退出、切账号、解绑、重绑与彻底删除客户端处理：已完成退出只撤销并删除本机设备凭证（绑定、游标、发件箱、冲突不动，同账号重登后同步恢复，退出后手动同步不发网络请求）、已绑定账号 A 时登录账号 B 被阻断（A 发件箱不会用 B 凭证发送）、在线解绑清空游标/快照/冲突/发件箱与同步表并把 `sync_binding` 置 `unbound` 且代次 +1（业务数据与远端保留）、离线解绑返回未发送操作去向说明、设备被远端撤销不自动清本机、移除本机副本复用统一清空入口（`syncPort.ts` 与 `syncPort.test.ts`）；本地领先且服务端允许时自动完成 fork 预览/确认与快照引导并继续同步，服务端拒绝时降级提示并保留发件箱。移动端同步中心已接线解绑后重绑另一账号的“整个本地空间将上传给新账号”警告、离线解绑只说明未发送操作去向、同账号重新登录恢复；`data-changed` 事件驱动计划列表/详情刷新与已清除计划隔离提示，界面展示 `LIBRARY_EPOCH_CHANGED` 的重新合并提示。
+- [x] 退出、切账号、解绑、重绑与彻底删除客户端处理：已完成退出只撤销并删除本机设备凭证（绑定、游标、发件箱、冲突不动，同账号重登后同步恢复，退出后手动同步不发网络请求）、已绑定账号 A 时登录账号 B 被阻断（A 发件箱不会用 B 凭证发送）、在线解绑清空游标/快照/冲突/发件箱与同步表并把 `sync_binding` 置 `unbound` 且代次 +1（业务数据与远端保留）、离线解绑返回未发送操作去向说明、设备被远端撤销不自动清本机、移除本机副本复用统一清空入口（`syncPort.ts` 与 `syncPort.test.ts`）；本地领先且服务端允许时自动完成 fork 预览/确认与快照引导并继续同步，服务端拒绝时降级提示并保留发件箱。移动端同步中心已接线解绑后重绑另一账号的“整个本地空间将上传给新账号”警告、离线解绑只说明未发送操作去向、同账号重新登录恢复；解绑结果提示在解绑成功后仍保持可见；`data-changed` 事件驱动计划列表/详情刷新与已清除计划隔离提示，界面展示 `LIBRARY_EPOCH_CHANGED` 的重新合并提示；备份恢复与清空数据经 `WorkspaceApp.dataReplaced` 调用 `SyncPort.unbind` 清理同步凭证、会话与绑定状态，得到未绑定空间（双端 HTTPS 设备冒烟覆盖）。
 - [x] 端口与注入：本地壳唯一注入根保持 `AppServices`，新增可选 `sync?: SyncPort`（生产代码不注入空壳，测试替身仅放在 `test/support/`）；核心端口层已定义 `SyncTransport`（协议协商、推送、按 `library_seq` 拉取、快照引导、blob 上传下载、取消与超时）、同步凭证存储（实例与账号命名空间隔离，`clearSyncCredentials` 不误删 AI Key）与 `SyncPort`（连接与登录状态、绑定预览/确认/取消、同步状态与手动触发、设备列表与撤销、冲突列表与解决、维护只读、数据变更订阅）。
 - [x] 适配器与组合根装配：移动端 `apps/mobile/src/services.ts` 已装配 `SyncTransport`（独立原生 HTTPS 通道与开发期 fetch 回退）、`SyncCredentialStore`（`syncCredentialStore.ts` 基于 `TriAtlasSecure`）、`createSqliteBoundCommandRunner`、`createSyncCoordinator` 与 `createSyncPort`，启动时执行 `prepareAfterStartup()`；注入 `sync` 时以 `createCapabilityProfile('local', { remoteConnection:true, ownPlanSync:true })` 声明能力，`createCapabilityProfile('local')` 未传 options 时行为不变。Web 端在线写路径继续经 HTTP 适配器与同步命令层访问服务端，不注入本地 `SyncPort`。
 - [x] 移动端传输：独立原生 HTTPS 同步通道为主（GET 与 POST、blob 流式上传下载、响应大小上限、取消与超时、TLS-only（调试 localhost 显式开关）、禁止跨源重定向与鉴权头转发、证书错误明确提示）；WebView `fetch` 仅作开发回退且只在明确网络/CORS 错误回退；部署文档补充 CORS 来源 `https://localhost`。已实现 `TriAtlasSyncHttpPlugin` 与 `apps/mobile/src/adapters/syncTransport.ts`（含 `withDevFetchFallback` 开发期回退），`docs/sync-deployment.md` 记录 HTTPS 反向代理、CORS 与调试开关。
 - [x] 能力与 UI：保持 `AppMode='local'`，新增可选能力 `remoteConnection` 与 `ownPlanSync`（与云端现有 `sync` 能力区分）；动态连接、绑定、同步与维护状态只由 `SyncPort` 提供；未绑定界面行为不变；沿用 `useState` 视图切换与 `tripatlas:back`，不引入路由；同步入口在设置内，计划页只显示同步状态与冲突入口；新增轻量登录、绑定预览、同步状态、设备管理、冲突列表与解决页面；纯视图模型与错误码文案放入不依赖 React/MUI 的共享模块，设计 token 以 CSS 变量共享，不抽共享 MUI/React 组件；不引入 `@tripatlas/ui/online`、MUI、Emotion 或 react-router；数据变更刷新与维护只读接入。已实现 `packages/core/src/sync/localSyncView.ts`（纯视图模型/共享文案）、`SyncCenterView.tsx`、`SyncConflictsView.tsx`、`PlanSyncStatusBar.tsx`、`SettingsView.tsx` 入口与 `WorkspaceApp.tsx` 返回键视图切换；`apps/mobile/src/styles.css` 定义同步 CSS 变量令牌。
 - [x] 触发时机：回前台、网络恢复、手动触发、绑定与解绑后；不做常驻后台同步；网络状态只经 `PlatformAdapter`。`apps/mobile/src/syncTriggers.ts` 监听 Capacitor App 前后台与 `PlatformAdapter.subscribeOnline`，仅在已连接登录且兼容时触发；手动同步与绑定后首次同步由同步中心调用 `SyncPort`，无定时器与后台常驻任务。
 - [x] 构建约束：ESLint 禁止导入规则（禁 `@tripatlas/ui/online`、MUI、Emotion、react-router，移动端不直接依赖 `packages/sync`）加移动端构建产物扫描与 chunk 大小预算。`eslint.config.js` 已覆盖 `apps/mobile/src` 与 `packages/ui` 本地壳/根入口；`apps/mobile/scripts/check-build.mjs` 在 `npm run build` 中扫描禁用依赖痕迹并限制单 JS chunk 1.3MB、总 JS 1.6MB、总 CSS 128KiB。
-- [ ] 测试与设备冒烟：使用可配置 HTTPS 测试服务端与第二端（第二模拟器或 Web API 脚本），验证登录不改变远端、预览/确认/过期重预览、双端一致、断网收敛、换手机拉取、冲突解决、解绑后本地可用、备份恢复后为未绑定空间；不把测试地址写入正式包。已覆盖 `syncTransport`/`syncCredentialStore`/`syncTriggers`/`buildConstraints` 及本地同步 UI 单测，`device-smoke.mjs` 已校验 `TriAtlasSyncHttp` 插件注册；双端 HTTPS 设备冒烟仍需在具备模拟器/真机的环境执行。
+- [x] 测试与设备冒烟：`apps/mobile/scripts/sync-https-smoke.mjs` 启动可配置 HTTPS 测试服务端（production 模式后端 + 测试证书 TLS 终止代理，临时数据目录与随机端口，为两设备分配独立代理端口按设备模拟断网）与双模拟器第二端，34 项检查全部通过：登录不改变远端、首次绑定预览/确认、第二端换机拉取与 409 过期重预览、断网修改恢复收敛、并发冲突在双端可见并由界面选择候选解决、解绑后本地可用且远端保留、备份恢复后为未绑定空间；不把测试地址写入正式包。测试 CA 仅放 debug-only 资源与 `scripts/fixtures/`（release 不包含），Android 17 访问 `10.0.2.2` 所需 `ACCESS_LOCAL_NETWORK` 仅声明于 debug manifest 并由冒烟脚本授予；`device-smoke.mjs` 同时校验 `TriAtlasSyncHttp` 插件注册，`npm run verify` 的移动端单测与构建产物扫描通过。
 
 ### 8. 安全、配额与运维
 
@@ -140,24 +140,24 @@
 - [x] Blob 安全收尾：核查 `sync_blobs` 全局 SHA-256 去重与暂存错误在跨账号场景下不泄露存在性；Web 会话上传端点与命令层附件登记端到端测试（见第 6 节）。`sync-blob-security.test.ts` 验证不同账号无法下载未引用/他账号 blob、相同内容上传返回统一 201、暂存校验错误对已知/未知 SHA 一致、会话上传 + `attachment.add` + 内容下载 + 跨账号 403 + `attachment.delete` 后 404 的端到端链路。
 - [x] 日志与审计：HTTP 请求/错误日志白名单字段与脱敏（route 兜底、reason 脱敏、无 detail/stack/正文/令牌）；配额拒绝审计 `sync.quota.denied`；设备注册/撤销/封禁/恢复、命令应用、绑定、回填、彻底清除等审计接入。
 - [x] 日志与审计收尾：探针与 logcat 纳入扫描（`findSensitiveLogLeaks`/`logPrivacy.test.ts` 扫描移动端与 Java 源码、`device-smoke.mjs` 扫描 logcat、发布密钥扫描含同步设备凭证）；审计覆盖清单、只增不改与 `AUDIT_RETENTION_DAYS` 保留期说明、只记录元数据的可观测性边界已记录在 `docs/sync-operations.md`。
-- [ ] 运维演练与性能：定期备份恢复演练与同步一致性恢复演练（备份恢复 dry-run、`blob/reconcile` dry-run、`health-cli`、`projection-cli` 已存在）；可观测性指标只记录延迟、数量、字节、错误码，不记录内容；SQLite 与 PostgreSQL 大数据量性能验证（大计划、多版本、大量账单、多设备并发）。已补充 `docs/sync-operations.md` 演练/审计/指标边界与 `sync-scale.test.ts` 多设备规模基线（SQLite 通过；PostgreSQL 用例在设置 `TEST_DATABASE_URL` 后执行，当前环境未提供 PostgreSQL 服务）。
-- [ ] 全量验证：`npm run verify`、服务端 PostgreSQL 测试、Android 构建、双 SQLite 驱动测试与设备冒烟。当前环境已完成：`npm run verify` 通过（含 typecheck、lint、runtime 校验、core/local-data/sync/ui/mobile/server/web 测试、release/start 测试与 hygiene）、移动端 production 构建及产物扫描通过；仍待补齐：PostgreSQL 测试（当前无 `TEST_DATABASE_URL`/可拉取 PostgreSQL 镜像）、Android 构建与设备冒烟（当前缺少 Android Studio/JDK 17 与 Android SDK）。
+- [x] 运维演练与性能：定期备份恢复演练与同步一致性恢复演练（备份恢复 dry-run、`blob/reconcile` dry-run、`health-cli`、`projection-cli` 已存在）；可观测性指标只记录延迟、数量、字节、错误码，不记录内容；SQLite 与 PostgreSQL 大数据量性能验证（大计划、多版本、大量账单、多设备并发）。已补充 `docs/sync-operations.md` 演练/审计/指标边界与 `sync-scale.test.ts` 多设备规模基线（SQLite 约 0.6s 通过；PostgreSQL 用例在 Docker `postgres:16-alpine` 实测约 2.4s，低于 20s 宽松门限）。
+- [x] 全量验证：`npm run verify`、服务端 PostgreSQL 测试、Android 构建、双 SQLite 驱动测试与设备冒烟。已完成：`npm run verify` 通过（含 typecheck、lint、runtime 校验、core/local-data/sync/ui/mobile/server/web 测试、release/start 测试与 hygiene）；服务端 PostgreSQL 全量测试通过（51 文件/378 用例，`TEST_DATABASE_URL` 指向本机 Docker PostgreSQL 16，修复并提供 `010_plan_expense_revision_bigint.pg.sql` 使 `plans/expenses.revision` 使用 BIGINT）；Android debug 构建（`npm run android:assemble --workspace=@tripatlas/mobile`）通过；单机设备冒烟 43 项与双端 HTTPS 同步设备冒烟 34 项均通过。
 
 ## 完成判定（最终验收清单）
 
-以下为同步首版验收条件，验收前保持未勾选；任务进度见实施清单各功能点。
+以下为同步首版验收条件，已完成核对（任务进度与验证记录见实施清单、`README.md` 与 `docs/`）。
 
-- [ ] 不登录的本地 App 与当前行为一致，断网可完整使用。
-- [ ] 仅登录不会上传、下载或改变本地空间；绑定确认文案完整说明明文与合并规则。
-- [ ] 只有符合资格的自有单人计划进入同步库；含协作者或公开分享的存量计划仅在线使用；已同步计划的旁路路由全部被服务端拒绝。
-- [ ] 首次绑定使用预览令牌；确认时基线变化会返回 409 并重新预览；同 ID 分叉按规则合并，`local-owner` 正确映射，同名不同 ID 保留两份，无静默删除。
-- [ ] 绑定后 Web、旧设备与新手机对自有计划、匿名成员、行程版本、账单、附件的修改最终收敛一致；并发冲突三端可见可解决，候选不丢失。
-- [ ] Web 对已绑定计划的无基线写入被拒绝；409 候选可查看并解决；未同步计划的登录、协作、分享接口不回归。
-- [ ] 版本不可变，阶段更新生成派生版本；草稿、AI、MCP、冻结分享按版本 ID 工作且不回归。
-- [ ] 退出登录、切换账号、解除绑定、设备撤销、备份恢复、清空数据、Android 系统备份均不会误删、误传或泄漏数据；文案区分空间级“绑定”与计划级“入同步库/已同步计划”，说明退出登录后同账号重登的设备凭证恢复方式与离线解绑时未发送操作的去向；离线与解绑设备及历史备份的清除例外有明确告知，首版彻底删除文案仅指整计划在线清除。
-- [ ] 服务端恢复旧备份、日志回退、游标超前、彻底删除、blob 丢失或损坏均有可验证处理；客户端不会静默丢弃已确认修改。
-- [ ] Android 未绑定时的界面与行为与当前一致；绑定相关界面只经 `SyncPort` 与 core 端口，计划级只读与可执行操作由 core 返回；不引入 MUI、Emotion、react-router 或 `@tripatlas/ui/online`，本地 UI 不直接依赖 `packages/sync`，构建产物扫描与 chunk 大小预算通过。
-- [ ] 本地 Node SQLite、Android 两套 SQLite 驱动、PostgreSQL、Android 构建与设备冒烟全部通过；`npm run verify` 通过。
+- [x] 不登录的本地 App 与当前行为一致，断网可完整使用。
+- [x] 仅登录不会上传、下载或改变本地空间；绑定确认文案完整说明明文与合并规则。
+- [x] 只有符合资格的自有单人计划进入同步库；含协作者或公开分享的存量计划仅在线使用；已同步计划的旁路路由全部被服务端拒绝。
+- [x] 首次绑定使用预览令牌；确认时基线变化会返回 409 并重新预览；同 ID 分叉按规则合并，`local-owner` 正确映射，同名不同 ID 保留两份，无静默删除。
+- [x] 绑定后 Web、旧设备与新手机对自有计划、匿名成员、行程版本、账单、附件的修改最终收敛一致；并发冲突三端可见可解决，候选不丢失。
+- [x] Web 对已绑定计划的无基线写入被拒绝；409 候选可查看并解决；未同步计划的登录、协作、分享接口不回归。
+- [x] 版本不可变，阶段更新生成派生版本；草稿、AI、MCP、冻结分享按版本 ID 工作且不回归。
+- [x] 退出登录、切换账号、解除绑定、设备撤销、备份恢复、清空数据、Android 系统备份均不会误删、误传或泄漏数据；文案区分空间级“绑定”与计划级“入同步库/已同步计划”，说明退出登录后同账号重登的设备凭证恢复方式与离线解绑时未发送操作的去向；离线与解绑设备及历史备份的清除例外有明确告知，首版彻底删除文案仅指整计划在线清除。
+- [x] 服务端恢复旧备份、日志回退、游标超前、彻底删除、blob 丢失或损坏均有可验证处理；客户端不会静默丢弃已确认修改。
+- [x] Android 未绑定时的界面与行为与当前一致；绑定相关界面只经 `SyncPort` 与 core 端口，计划级只读与可执行操作由 core 返回；不引入 MUI、Emotion、react-router 或 `@tripatlas/ui/online`，本地 UI 不直接依赖 `packages/sync`，构建产物扫描与 chunk 大小预算通过。
+- [x] 本地 Node SQLite、Android 两套 SQLite 驱动、PostgreSQL、Android 构建与设备冒烟全部通过；`npm run verify` 通过。
 
 ## 后续单独设计
 

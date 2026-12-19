@@ -36,7 +36,7 @@ import {
   type SyncOp,
 } from '@tripatlas/sync';
 
-import type { SqliteDriver } from './driver.js';
+import type { SqliteDriver, SqliteExecutor } from './driver.js';
 import {
   applyAckInTx,
   applyAcksInTx,
@@ -121,6 +121,134 @@ export interface BoundCommandRunner extends LocalSyncReadModelPort {
   applyAcks(acks: readonly SyncAck[]): Promise<SyncAckResult[]>;
 }
 
+/**
+ * 在同一事务内打开绑定同步运行时（供自动编著业务写入与显式命令共用）。
+ *
+ * 未绑定返回 null；已绑定但维护/只读时抛错；调用方负责在事务结束前调用
+ * `materialize` 与 `finalize`。
+ */
+export interface BoundTxRuntime {
+  readonly libraryId: string;
+  readonly replicaId: string;
+  readonly accountId: string | null;
+  readonly bindingGeneration: number;
+  readonly now: string;
+  getState(): MergeState;
+  getLastSeq(): number;
+  author(
+    planId: string,
+    actorMemberId: string,
+    writes: readonly BoundOpWrite[],
+    resolution?: BoundResolutionInput,
+  ): Promise<SyncOp>;
+  projection(targetPlanId: string): PlanProjection;
+  getActiveConflicts(targetPlanId?: string): Conflict[];
+  materialize(targetPlanId: string): Promise<PlanProjection>;
+  finalize(changedPlanIds: readonly string[]): Promise<void>;
+}
+
+export async function openBoundTxRuntime(
+  tx: SqliteExecutor,
+  now: string,
+): Promise<BoundTxRuntime | null> {
+  const rawBinding = await readBinding(tx);
+  if (!rawBinding || rawBinding.state !== 'bound') return null;
+  const binding = assertBoundBinding(rawBinding);
+  if (await isMaintenanceActive(tx)) {
+    throw new BoundSyncError('MAINTENANCE_ACTIVE', '工作空间正在维护（备份/恢复/清空/绑定），暂不可写入');
+  }
+  if (Number(binding.read_only ?? 0) === 1) {
+    throw new BoundSyncError('READ_ONLY', '当前绑定空间处于只读状态，暂不可写入');
+  }
+  const baseline = await loadBaselineState(tx, binding.library_id);
+  const { overlay } = await loadOverlayOn(tx, binding, baseline);
+  let lastSeq = await ensureReplica(tx, binding.replica_id, now);
+
+  async function authorBy(
+    planId: string,
+    actorMemberId: string,
+    writes: readonly BoundOpWrite[],
+    resolution?: BoundResolutionInput,
+  ): Promise<SyncOp> {
+    const replicaSeq = lastSeq + 1;
+    let op: SyncOp;
+    if (resolution) {
+      if (writes.length !== 1) {
+        throw new BoundSyncError('ACK_INVALID', '解决操作必须且只能写入声明的一个寄存器');
+      }
+      const hasCandidate = resolution.chosenCandidateId !== undefined;
+      const hasValue = resolution.chosenValue !== undefined;
+      if (hasCandidate === hasValue) {
+        throw new BoundSyncError('ACK_INVALID', '解决操作必须且只能提供 chosenCandidateId 或 chosenValue 之一');
+      }
+      op = authorResolution(overlay, {
+        planId,
+        replicaId: binding.replica_id,
+        replicaSeq,
+        actorMemberId,
+        register: resolution.register,
+        resolvedCandidateIds: resolution.resolvedCandidateIds,
+        ...(hasCandidate ? { chosenCandidateId: resolution.chosenCandidateId } : {}),
+        ...(hasValue ? { chosenValue: resolution.chosenValue } : {}),
+        knowledge: overlay.knowledge,
+        maxLamport: overlay.maxLamport,
+      });
+    } else {
+      op = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: binding.library_id,
+        planId,
+        replicaId: binding.replica_id,
+        replicaSeq,
+        actorMemberId,
+        writes: writes.map((write) => ({ register: write.register, value: write.value })),
+        knowledge: overlay.knowledge,
+        maxLamport: overlay.maxLamport,
+      });
+    }
+    const applied = applyOp(overlay, op);
+    if (applied.status !== 'applied') {
+      throw new BoundSyncError('REPLICA_STATE_INVALID', `新生成的操作无法应用到覆盖层：${applied.code ?? applied.status}`);
+    }
+    await tx.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport,
+        envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?)`,
+      [
+        op.opId, op.libraryId, op.planId, op.replicaId, op.replicaSeq, op.lamport,
+        JSON.stringify(op), now,
+      ],
+    );
+    lastSeq = replicaSeq;
+    await tx.execute('UPDATE sync_replica SET last_seq = ? WHERE replica_id = ?', [lastSeq, binding.replica_id]);
+    return op;
+  }
+
+  return {
+    libraryId: binding.library_id,
+    replicaId: binding.replica_id,
+    accountId: typeof binding.account_id === 'string' && binding.account_id.length > 0 ? binding.account_id : null,
+    bindingGeneration: Number(binding.binding_generation ?? 0),
+    now,
+    getState: () => overlay,
+    getLastSeq: () => lastSeq,
+    author: authorBy,
+    projection: (targetPlanId) => projectPlan(overlay, targetPlanId),
+    getActiveConflicts: (targetPlanId) =>
+      listConflicts(overlay).filter((conflict) => targetPlanId === undefined || conflict.planId === targetPlanId),
+    async materialize(targetPlanId: string): Promise<PlanProjection> {
+      const projection = projectPlan(overlay, targetPlanId);
+      await materializePlanProjection(tx, projection, { now });
+      return projection;
+    },
+    async finalize(_changedPlanIds: readonly string[]): Promise<void> {
+      await refreshConflicts(tx, overlay, now);
+      await tx.execute('UPDATE sync_binding SET updated_at = ? WHERE id = 1', [now]);
+    },
+  };
+}
+
 export function createSqliteBoundCommandRunner(
   driver: SqliteDriver,
   options: BoundCommandRunnerOptions = {},
@@ -132,104 +260,36 @@ export function createSqliteBoundCommandRunner(
     work: (ctx: BoundCommandContext) => Promise<T> | T,
   ): Promise<T> {
     return driver.transaction(async (tx) => {
-      const binding = assertBoundBinding(await readBinding(tx));
-      if (await isMaintenanceActive(tx)) {
-        throw new BoundSyncError('MAINTENANCE_ACTIVE', '工作空间正在维护（备份/恢复/清空/绑定），暂不可写入');
-      }
-      if (Number(binding.read_only ?? 0) === 1) {
-        throw new BoundSyncError('READ_ONLY', '当前绑定空间处于只读状态，暂不可写入');
+      const now = input.now ?? clock();
+      const runtime = await openBoundTxRuntime(tx, now);
+      if (!runtime) {
+        throw new BoundSyncError('NOT_BOUND', '当前空间尚未绑定同步库，不能生成同步操作');
       }
       if (
         input.expectedBindingGeneration !== undefined &&
-        input.expectedBindingGeneration !== Number(binding.binding_generation ?? 0)
+        input.expectedBindingGeneration !== runtime.bindingGeneration
       ) {
         throw new BoundSyncError('BINDING_GENERATION_MISMATCH', '绑定代数已变化，请以最新绑定状态重试', {
           expected: input.expectedBindingGeneration,
-          actual: Number(binding.binding_generation ?? 0),
+          actual: runtime.bindingGeneration,
         });
       }
-
-      const now = input.now ?? clock();
-      const baseline = await loadBaselineState(tx, binding.library_id);
-      const { overlay } = await loadOverlayOn(tx, binding, baseline);
-      let lastSeq = await ensureReplica(tx, binding.replica_id, now);
       const store = createSqliteWorkspaceStoreForExecutor(tx);
-
-      const authorInternal = async (writes: readonly BoundOpWrite[], resolution?: BoundResolutionInput): Promise<SyncOp> => {
-        const replicaSeq = lastSeq + 1;
-        let op: SyncOp;
-        if (resolution) {
-          if (writes.length !== 1) {
-            throw new BoundSyncError('ACK_INVALID', '解决操作必须且只能写入声明的一个寄存器');
-          }
-          const hasCandidate = resolution.chosenCandidateId !== undefined;
-          const hasValue = resolution.chosenValue !== undefined;
-          if (hasCandidate === hasValue) {
-            throw new BoundSyncError('ACK_INVALID', '解决操作必须且只能提供 chosenCandidateId 或 chosenValue 之一');
-          }
-          op = authorResolution(overlay, {
-            planId: input.planId,
-            replicaId: binding.replica_id,
-            replicaSeq,
-            actorMemberId: input.actorMemberId,
-            register: resolution.register,
-            resolvedCandidateIds: resolution.resolvedCandidateIds,
-            ...(hasCandidate ? { chosenCandidateId: resolution.chosenCandidateId } : {}),
-            ...(hasValue ? { chosenValue: resolution.chosenValue } : {}),
-            knowledge: overlay.knowledge,
-            maxLamport: overlay.maxLamport,
-          });
-        } else {
-          op = authorOp({
-            protocolVersion: SYNC_PROTOCOL_VERSION,
-            mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
-            libraryId: binding.library_id,
-            planId: input.planId,
-            replicaId: binding.replica_id,
-            replicaSeq,
-            actorMemberId: input.actorMemberId,
-            writes: writes.map((write) => ({ register: write.register, value: write.value })),
-            knowledge: overlay.knowledge,
-            maxLamport: overlay.maxLamport,
-          });
-        }
-        const applied = applyOp(overlay, op);
-        if (applied.status !== 'applied') {
-          throw new BoundSyncError('REPLICA_STATE_INVALID', `新生成的操作无法应用到覆盖层：${applied.code ?? applied.status}`);
-        }
-        await tx.execute(
-          `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport,
-            envelope_json, state, depends_on_json, quarantine_code, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?)`,
-          [
-            op.opId, op.libraryId, op.planId, op.replicaId, op.replicaSeq, op.lamport,
-            JSON.stringify(op), now,
-          ],
-        );
-        lastSeq = replicaSeq;
-        await tx.execute('UPDATE sync_replica SET last_seq = ? WHERE replica_id = ?', [lastSeq, binding.replica_id]);
-        return op;
-      };
-
-      const materialize = async (targetPlanId = input.planId): Promise<PlanProjection> => {
-        const projection = projectPlan(overlay, targetPlanId);
-        await materializePlanProjection(tx, projection, { now });
-        return projection;
-      };
-
       const ctx: BoundCommandContext = {
         planId: input.planId,
-        libraryId: binding.library_id,
-        replicaId: binding.replica_id,
+        libraryId: runtime.libraryId,
+        replicaId: runtime.replicaId,
         actorMemberId: input.actorMemberId,
-        bindingGeneration: Number(binding.binding_generation ?? 0),
+        bindingGeneration: runtime.bindingGeneration,
         now,
         store,
-        getState: () => overlay,
-        getLastSeq: () => lastSeq,
-        author: (writes) => authorInternal(writes),
+        getState: () => runtime.getState(),
+        getLastSeq: () => runtime.getLastSeq(),
+        author: (writes) => runtime.author(input.planId, input.actorMemberId, writes),
         resolve: (resolution) =>
-          authorInternal(
+          runtime.author(
+            input.planId,
+            input.actorMemberId,
             [
               {
                 register: resolution.register,
@@ -238,16 +298,14 @@ export function createSqliteBoundCommandRunner(
             ],
             resolution,
           ),
-        projection: (targetPlanId = input.planId) => projectPlan(overlay, targetPlanId),
-        getActiveConflicts: (targetPlanId = input.planId) =>
-          listConflicts(overlay).filter((conflict) => targetPlanId === undefined || conflict.planId === targetPlanId),
-        materialize,
+        projection: (targetPlanId = input.planId) => runtime.projection(targetPlanId),
+        getActiveConflicts: (targetPlanId = input.planId) => runtime.getActiveConflicts(targetPlanId),
+        materialize: (targetPlanId = input.planId) => runtime.materialize(targetPlanId),
       };
 
       const result = await work(ctx);
-      await materialize(input.planId);
-      await refreshConflicts(tx, overlay, now);
-      await tx.execute('UPDATE sync_binding SET updated_at = ? WHERE id = 1', [now]);
+      await runtime.materialize(input.planId);
+      await runtime.finalize([input.planId]);
       return result;
     });
   }

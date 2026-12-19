@@ -954,6 +954,8 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         await credentials.clearSyncCredentials(credentialScope);
       }
       sessions.clear();
+      accountId = null;
+      account = null;
       const view = await buildConnection('connected_signed_out');
       emit({ type: 'connection', connection: view });
       emit({ type: 'status', status: await buildStatus() });
@@ -1229,6 +1231,8 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         await collectGarbage();
         if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
         sessions.clear();
+        accountId = null;
+        account = null;
       });
       const planRows = await driver.query<{ id: string }>('SELECT id FROM plans ORDER BY id ASC');
       emit({ type: 'binding', state: 'unbound', libraryId: null });

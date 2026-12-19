@@ -1,6 +1,6 @@
 # 账号计划库与跨设备同步设计基线
 
-本文是账号计划库与跨设备同步的设计基线与实现契约。当前实现状态：共享同步内核 `packages/sync`、服务端同步库/命令层/同步 API/两阶段绑定/历史回填/彻底删除、本地统一数据模型与同步数据层/绑定命令执行器、Web 冲突查看与解决、客户端同步协调器与 `SyncPort`（`packages/local-data/src/syncCoordinator.ts`、`syncPort.ts` 等）已落地；Web 各域命令层写路径、同步传输与凭证适配器/组合根装配以及移动端同步界面尚未完成，进度以 [TODO.md](../TODO.md) 与 [sync-client-coordinator.md](sync-client-coordinator.md) 为准。实现以本文术语、字段、不变量与错误码为准。
+本文是账号计划库与跨设备同步的设计基线与实现契约。当前实现状态：共享同步内核 `packages/sync`、服务端同步库/命令层/同步 API/两阶段绑定/历史回填/彻底删除、本地统一数据模型与同步数据层/绑定命令执行器（含本地业务写入自动著者桥）、Web 各域命令层写路径与冲突查看/解决、客户端同步协调器与 `SyncPort`、同步传输与凭证适配器/组合根装配、移动端同步界面与双端 HTTPS 设备冒烟均已落地；进度以 [TODO.md](../TODO.md) 与 [sync-client-coordinator.md](sync-client-coordinator.md) 为准。实现以本文术语、字段、不变量与错误码为准。
 
 ## 0. 术语与基本原则
 

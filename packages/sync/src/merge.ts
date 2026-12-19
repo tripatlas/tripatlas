@@ -748,10 +748,14 @@ function validateLamportAgainstContext(
   // 若上下文包含快照知识中、但当前状态没有逐操作历史的来源点，
   // 无法精确取依赖的最大 Lamport，保守以 state.maxLamport 作为下界。
   let hasUnknownHistory = false;
+  const isKnownOrigin = (origin: OpOrigin): boolean =>
+    hasOwn(state.origins, originKey(origin)) || isOriginKnown(state.knowledge, origin);
   for (const replicaId of Object.keys(op.causalContext.frontier)) {
     const target = getOwn(op.causalContext.frontier, replicaId) ?? 0;
     for (let seq = 1; seq <= target; seq += 1) {
-      if (!hasOwn(state.origins, originKey({ replicaId, replicaSeq: seq }))) {
+      // 快照水合只保留活跃候选的 origins；落在 knowledge 前沿内的已压缩历史仍视为已知，
+      // 避免把并发操作误判为「未知历史」而强制要求 Lamport 超过本地最大并发深度。
+      if (!isKnownOrigin({ replicaId, replicaSeq: seq })) {
         hasUnknownHistory = true;
         break;
       }
@@ -760,7 +764,7 @@ function validateLamportAgainstContext(
   }
   if (!hasUnknownHistory) {
     for (const dot of op.causalContext.sparse) {
-      if (!hasOwn(state.origins, originKey(dot))) {
+      if (!isKnownOrigin(dot)) {
         hasUnknownHistory = true;
         break;
       }

@@ -386,12 +386,50 @@ async function runLowStorageFault(serial, port, check, planTitle) {
   const app = await launchAndConnect(serial, port);
   try {
     await waitForText(app.cdp.evaluate, 'TriAtlas');
-    check('切到计划 Tab（低存储前）', await clickButton(app.cdp.evaluate, '计划'));
-    await waitForText(app.cdp.evaluate, '我的旅行计划');
+    check('切到设置 Tab（低存储前）', await clickButton(app.cdp.evaluate, '设置'));
+    await waitForText(app.cdp.evaluate, '备份与恢复');
+
+    // SQLite 可能复用已有的空闲页，写满磁盘后单条小计划仍可能成功。
+    // 先在内存中准备一份包含大量计划行的有效备份，再填满 /data，用恢复事务强制分配新页，稳定触发 SQLITE_FULL。
+    check('生成低存储恢复备份', await clickButton(app.cdp.evaluate, '生成备份快照'));
+    await waitForText(app.cdp.evaluate, '已生成备份快照');
+    const prepared = await app.cdp.evaluate(`(() => {
+      const preview = document.querySelector('textarea[aria-label="备份内容预览"]');
+      const restore = document.querySelector('textarea[aria-label="恢复备份内容"]');
+      if (!preview || !restore) return null;
+      const base = JSON.parse(preview.value);
+      const template = base.tables?.plans?.[0];
+      if (!template) return null;
+      const plans = Array.from({ length: 3000 }, (_, index) => ({
+        ...template,
+        id: 'low-storage-bulk-' + String(index).padStart(5, '0'),
+        title: '低存储恢复计划 ' + (index + 1),
+      }));
+      const snapshot = {
+        format: base.format,
+        formatVersion: base.formatVersion,
+        exportedAt: base.exportedAt,
+        workspace: base.workspace,
+        tables: { meta: base.tables.meta ?? [], plans },
+        files: {},
+        missingFiles: [],
+      };
+      const text = JSON.stringify(snapshot);
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(restore, text);
+      restore.dispatchEvent(new Event('input', { bubbles: true }));
+      const box = restore.closest('.ta-card')?.querySelector('label.ta-check input[type="checkbox"]');
+      if (box && !box.checked) box.click();
+      return { length: text.length, checked: Boolean(box?.checked) };
+    })()`);
+    check(
+      '准备低存储恢复数据',
+      Boolean(prepared) && prepared.length > 1000000 && prepared.checked,
+      prepared ? `${prepared.length} 字节` : '未找到备份或恢复输入框',
+    );
 
     const availableKb = parseDfAvailableKb(adb(serial, ['shell', 'df', '-k', '/data']));
     check('读取 /data 可用空间', availableKb > 0, `${availableKb} KB`);
-    // 必须把可用空间全部占满：留出十几 KB 时 SQLite 仍可能完成一次小计划写入。
     const fillKb = availableKb;
     try {
       adb(serial, ['shell', `run-as ${PACKAGE_NAME} dd if=/dev/zero of=${fillRel} bs=1024 count=${fillKb}`]);
@@ -400,23 +438,11 @@ async function runLowStorageFault(serial, port, check, planTitle) {
     }
     adb(serial, ['shell', 'sync']);
 
-    check('打开新建计划表单（低存储）', await clickButton(app.cdp.evaluate, '新建计划'));
-    await waitForText(app.cdp.evaluate, '新建计划');
-    const title = `低存储失败计划 ${Date.now()}`;
-    const filled = await app.cdp.evaluate(`(() => {
-      const input = document.querySelector('input[placeholder^="例如：成都"]');
-      if (!input) return false;
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(input, ${JSON.stringify(title)});
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
-    })()`);
-    check('填写低存储测试计划标题', filled);
-    check('点击创建计划（低存储）', await clickButton(app.cdp.evaluate, '创建计划'));
+    check('点击从备份恢复（低存储）', await clickButton(app.cdp.evaluate, '从备份恢复'));
     const alertText = await waitForAlert(
       app.cdp.evaluate,
       /database or disk is full|code 13|SQLITE_FULL/i,
-      10000,
+      15000,
     );
     check('低存储写入失败并提示磁盘已满', true, alertText.slice(0, 90));
   } finally {
@@ -576,7 +602,7 @@ export async function runDeviceSmoke(options) {
     const runtime = await cdp.evaluate(`(() => ({
       native: window.Capacitor?.isNativePlatform?.() === true,
       loggingDisabled: window.Capacitor?.isLoggingEnabled === false,
-      plugins: ['TriAtlasSecure','TriAtlasPlatform','TriAtlasFiles','TriAtlasHttp','CapacitorSQLite']
+      plugins: ['TriAtlasSecure','TriAtlasPlatform','TriAtlasFiles','TriAtlasHttp','TriAtlasSyncHttp','CapacitorSQLite']
         .every((name) => Boolean(window.Capacitor?.Plugins?.[name])),
     }))()`);
     check('Capacitor 运行于原生容器', runtime.native);

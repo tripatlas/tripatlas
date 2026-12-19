@@ -159,6 +159,12 @@
 - `unbind({ mode:'offline_clear_pending' })`：不清理任何数据，返回待发数量与 `note: SYNC_OFFLINE_UNBIND_NOTE`（离线解绑后未发送修改不会自动上传、远端将缺少这些修改）。
 - `removeLocalCopy({ confirmed:true })`：未确认抛 `CONFIRM_REQUIRED`；在 `maintenance.runExclusive('clear')` 内调用 `WorkspaceStore.clearAll()` 清空业务表与同步表，重建 `sync_binding` 的 `unbound` 行（代次变为清理前 +1）与 `unbound` 运行时状态，清理全部同步凭证与内存会话，清空内存账号信息并发出 `binding`/`status`/`connection` 事件。
 
+### 6.4 本地业务写入桥与快照水合边界
+
+- `packages/local-data/src/syncedWorkspaceStore.ts`（`createSqliteSyncedWorkspaceStore`）包装移动端本地业务仓储：已绑定时在单事务内对比写入前后的规范寄存器，有变化才生成一个操作并写入发件箱，随后物化投影与刷新冲突；未绑定空间纯委托本地仓储；维护窗口、只读绑定与账号成员映射缺失会回滚整个事务；草稿、模板、AI、工作空间元数据与 `clearAll` 不生成同步操作。移动端组合根把该仓储注入 `createWorkspaceApp`，本地界面写入因此与显式同步命令共用同一事务语义。
+- `sync_member_links` 由快照引导与远端分页落地后的 `refreshSyncMemberLinksInTx` 按计划唯一 active owner 重建，供操作者上下文、冲突解决与本地写入桥解析 `actorMemberId`。
+- `validateLamportAgainstContext` 将 `knowledge` 前沿内已压缩/水合省略的 origin 视为已知历史，不再强制 Lamport 超过本地并发最大深度；避免新手机快照水合后拉取其他端并发操作时被误判为 `LAMPORT_NOT_MONOTONIC` 而跳过。
+
 ### 6.5 状态视图
 
 `readStatus` 返回绑定状态、库/代次/游标、运行时状态、待发/隔离/冲突计数、维护状态、`readOnly`、`canSync` 与失败文案。`canSync` 要求已绑定、非只读、运行时不在 `blocked`/`needs_relogin` 且存在状态为 `active` 的设备凭证。
@@ -167,7 +173,7 @@
 
 - `apps/mobile/src/adapters/syncTransport.ts`：原生 `TriAtlasSyncHttp` 插件实现 `SyncTransport`（GET/POST/DELETE、JSON/二进制、超时与取消、TLS-only 与调试 localhost 显式开关、禁止重定向、响应大小上限）；`apps/mobile/src/adapters/syncCredentialStore.ts` 基于 `TriAtlasSecure` 安全存储实现 `SyncCredentialStore`（`sync:` 命名空间，退出/解绑/移除本机副本只清同步凭证，不触碰 AI Key）。WebView fetch 只在开发构建作为明确网络/CORS 失败的短期回退，正式构建仅使用原生通道；开发期可用 `VITE_SYNC_ALLOW_INSECURE_LOCALHOST=true` 显式允许回环 HTTP。
 - `apps/mobile/src/services.ts` 组合根创建安装级 `instanceId`（安全存储 `app.instanceId`，不随凭证清理改变）、设备/会话凭证存储、原生同步传输、`createSqliteBoundCommandRunner`、`createSyncCoordinator` 与 `createSyncPort`，启动时执行 `prepareAfterStartup()`，并在注入 `sync` 时以 `createCapabilityProfile('local', { remoteConnection:true, ownPlanSync:true })` 声明能力；`apps/mobile/src/syncTriggers.ts` 在回到前台与网络恢复且已登录兼容时触发 `syncNow`，不注册常驻后台同步或定时器。
-- `packages/core/src/sync/localSyncView.ts` 提供本地壳纯视图模型与共享文案；`packages/ui/src/local/SyncCenterView.tsx`、`SyncConflictsView.tsx`、`PlanSyncStatusBar.tsx` 提供设置内同步中心（连接/登录、绑定预览与确认、同步状态、设备管理、解绑、移除本机副本）、冲突列表与解决，以及计划页同步状态与冲突入口。未绑定计划不显示状态条，本地界面行为保持原样。
+- `packages/core/src/sync/localSyncView.ts` 提供本地壳纯视图模型与共享文案；`packages/ui/src/local/SyncCenterView.tsx`、`SyncConflictsView.tsx`、`PlanSyncStatusBar.tsx` 提供设置内同步中心（连接/登录、绑定预览与确认、同步状态、设备管理、解绑、移除本机副本）、冲突列表与解决，以及计划页同步状态与冲突入口。解绑结果在解绑后保持可见；备份恢复与清空本地数据后由 `WorkspaceApp.dataReplaced` 调用 `SyncPort.unbind` 清理同步凭证/会话并回到未绑定空间。未绑定计划不显示状态条，本地界面行为保持原样。
 - `services.sync` 只在移动端组合根注入；未注入时本地壳不显示同步入口。`connect(url)` 成功后才会写入传输层 baseUrl；`SyncPort` 的服务端地址、账号显示信息（显示名/邮箱）与绑定预览会话只保存在内存中：进程重启后需要重新 `connect(url)` 并重新开始绑定预览；已持久化的绑定账号作用域可回退用于凭证清理、撤销检测与设备管理会话读取。
 - 服务端已持久化检查点并压缩已覆盖的同步日志（`sync_snapshots`），`GET /snapshot` 返回 `snapshot_id`、`compacted_until`、`replica_ids`、`conflicts`、`purge_tombstones` 等包装字段；早于压缩前沿的拉取游标返回 `409 SNAPSHOT_REQUIRED` 并由协调器走快照修复。远端 blob 下载与远端 blob 对账尚未接入客户端。本地附件与 blob 缓存已接入 staging 原子重命名、提交后 GC 与启动对账：`packages/local-data/src/attachmentGc.ts` 按墓碑、账单回执、冲突候选、待发发件箱与合并基线计算附件 ID/sha256 引用，清理无引用文件、无引用 `sync_blob_cache` 行（跳过 `downloading`）与遗留临时文件，并报告活跃附件缺失文件；`SyncCoordinator` 在 purge/成功同步/reset 后调用，`SyncPort` 在绑定确认、解绑与移除本机副本后调用，移动端启动时在打开 Workspace 前执行。
 - 被隔离的操作不提供“更换 `replicaId` 重新编著”流程；界面需展示隔离条目与降级原因，用户可重新登录或重试触发同步。

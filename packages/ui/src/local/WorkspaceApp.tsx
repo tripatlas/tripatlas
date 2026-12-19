@@ -229,6 +229,14 @@ function WorkspaceShell({
   }
 
   async function dataReplaced() {
+    // 备份恢复/清空会清空同步表；同步端口再清理凭证、内存会话与账号状态，确保成为未绑定空间。
+    if (sync) {
+      try {
+        await sync.unbind({ mode: 'online' });
+      } catch (err) {
+        setError(errorMessage(err));
+      }
+    }
     setSelectedPlanId(null);
     setShowTrash(false);
     await reloadAll();
