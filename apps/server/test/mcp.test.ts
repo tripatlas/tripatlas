@@ -277,15 +277,22 @@ describe('公开 MCP 端点', () => {
     expect(notified.text).toBe('');
   });
 
-  it('tools/list 只暴露读取与提交草稿工具，不暴露采纳 / 打回', async () => {
+  it('tools/list 暴露读取、草稿与正式写回工具，并按权限与命令层执行', async () => {
     const response = await rpc(ownerMcpToken, 'tools/list');
     const tools = response.body['result']['tools'] as { name: string; annotations?: Record<string, unknown> }[];
-    expect(tools.map((tool) => tool.name)).toEqual(['list_trips', 'get_trip', 'create_draft', 'check_draft']);
-    for (const tool of tools) {
-      expect(tool.name).not.toMatch(/adopt|publish|reject/i);
-    }
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'list_trips',
+      'get_trip',
+      'create_draft',
+      'create_version',
+      'adopt_draft',
+      'check_draft',
+    ]);
     expect(tools.find((tool) => tool.name === 'get_trip')?.annotations?.['readOnlyHint']).toBe(true);
     expect(tools.find((tool) => tool.name === 'create_draft')?.annotations?.['readOnlyHint']).toBe(false);
+    expect(tools.find((tool) => tool.name === 'create_version')?.annotations?.['readOnlyHint']).toBe(false);
+    expect(tools.find((tool) => tool.name === 'adopt_draft')?.annotations?.['readOnlyHint']).toBe(false);
+    expect(tools.find((tool) => tool.name === 'create_version')?.annotations?.['idempotentHint']).toBe(true);
   });
 
   it('list_trips 只返回当前账号可访问的旅行与角色', async () => {
@@ -453,7 +460,7 @@ describe('公开 MCP 端点', () => {
   });
 
   it('未知工具与未知方法返回 JSON-RPC 错误', async () => {
-    const unknownTool = await callTool(ownerMcpToken, 'adopt_draft', {});
+    const unknownTool = await callTool(ownerMcpToken, 'delete_trip', {});
     expect(unknownTool.body['error']['code']).toBe(-32602);
     const unknownMethod = await rpc(ownerMcpToken, 'resources/list');
     expect(unknownMethod.body['error']['code']).toBe(-32601);

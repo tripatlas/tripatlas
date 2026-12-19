@@ -1971,3 +1971,87 @@ export async function executeBoundExpenseRouteCommand(input: {
     }
   }
 }
+
+/** 程序化（MCP / 平台 AI）命令依赖：复用命令层校验、配额、幂等、审计与冲突错误。 */
+export interface ProgrammaticBoundCommandDeps {
+  db: Database;
+  config: Config;
+  logger: Logger;
+  members: MemberRepository;
+}
+
+/** 程序化调用者：按目标计划当前有效成员解析 actor。 */
+export interface ProgrammaticMemberCommandActor {
+  planId: string;
+  userId: string;
+  platformRole: string;
+  ip: string;
+  userAgent: string | null;
+  requestId: string | null;
+  idempotencyKey?: string | null;
+}
+
+async function resolveProgrammaticMemberActor(
+  deps: ProgrammaticBoundCommandDeps,
+  input: ProgrammaticMemberCommandActor,
+): Promise<BoundCommandActor> {
+  const member = await deps.members.findByPlanAndUser(input.planId, input.userId);
+  if (!member || member.status !== 'active') {
+    throw AppError.forbidden(
+      { reason: 'bound_plan_member_required', plan_id: input.planId },
+      '你不是该计划的有效成员',
+    );
+  }
+  return {
+    userId: input.userId,
+    actorMemberId: member.member_id,
+    memberRole: member.role as MemberRole,
+    platformRole: input.platformRole,
+    ip: input.ip,
+    userAgent: input.userAgent,
+    requestId: input.requestId,
+  };
+}
+
+/** MCP / 平台 AI 对已绑定计划执行 version.create（正式写回行程版本，幂等键可选）。 */
+export async function executeBoundVersionCreateForMember(
+  deps: ProgrammaticBoundCommandDeps,
+  input: ProgrammaticMemberCommandActor & { payload: unknown },
+): Promise<Record<string, unknown>> {
+  const parsed = parsePayload(versionCreatePayloadSchema, input.payload);
+  const actor = await resolveProgrammaticMemberActor(deps, input);
+  return executeBoundCommand(
+    { db: deps.db, logger: deps.logger },
+    {
+      planId: input.planId,
+      opType: 'version.create',
+      actor,
+      idempotencyKey: input.idempotencyKey ?? null,
+      baseline: { skip: true },
+    },
+    (ctx) => {
+      assertEntityCapacity(ctx.projection, deps.config, 'version');
+      return buildVersionCreate(ctx, parsed);
+    },
+  );
+}
+
+/** MCP / 平台 AI 对已绑定计划执行 draft.adopt（草稿正式采纳，幂等键可选）。 */
+export async function executeBoundDraftAdoptForMember(
+  deps: ProgrammaticBoundCommandDeps,
+  input: ProgrammaticMemberCommandActor & { payload: unknown },
+): Promise<Record<string, unknown>> {
+  const parsed = parsePayload(draftAdoptPayloadSchema, input.payload);
+  const actor = await resolveProgrammaticMemberActor(deps, input);
+  return executeBoundCommand(
+    { db: deps.db, logger: deps.logger },
+    {
+      planId: input.planId,
+      opType: 'draft.adopt',
+      actor,
+      idempotencyKey: input.idempotencyKey ?? null,
+      baseline: { skip: true },
+    },
+    (ctx) => buildDraftAdopt(ctx, parsed),
+  );
+}

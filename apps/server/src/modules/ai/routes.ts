@@ -15,6 +15,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 
+import type { Config } from '../../config.js';
 import type { Phase, TripData } from '@tripatlas/core';
 
 import { sha256 } from '../../lib/crypto.js';
@@ -34,6 +35,8 @@ import { buildMcpEndpoint, getMcpConfig, getMcpAccess } from './mcpConfig.js';
 
 /** 取材路由依赖（含成员域 / 行程域 / 分享域，全部只读）。 */
 export interface AiDeps extends RbacDeps {
+  /** 服务配置（MCP / 平台 AI 正式写回复用命令层实体上限与配额）。 */
+  config: Config;
   /** 应用密钥（解密用户 MCP 令牌状态）。 */
   secretKey: string;
   /** 分享令牌哈希盐（兼容旧版裸 sha256 链接）。 */

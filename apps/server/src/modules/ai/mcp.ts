@@ -3,8 +3,8 @@
  *
  * 鉴权：每个用户在账户页生成自己的连接令牌，通过 `Authorization: Bearer <token>` 认证。
  * 权限：令牌只标识用户；每次工具调用按计划成员关系与能力校验，不绑定单一计划。
- * 安全不变量：只暴露读取与创建草稿工具，绝不暴露采纳 / 打回等写正式版本的入口。
- */
+ * 安全不变量：读写均按计划成员关系与有效角色鉴权；已绑定计划的正式写回
+ * （create_version / adopt_draft）仅经命令层执行并复用配额、幂等、审计与冲突错误。 */
 import { Router, type Request, type Response } from 'express';
 
 import { buildTripDataGuide } from '@tripatlas/core/ai';
@@ -17,8 +17,20 @@ import { hasCapability } from '../../lib/capabilities.js';
 import { AppError } from '../../lib/errors.js';
 import { extractBearer } from '../../middleware/auth.js';
 import { loadMembership } from '../../middleware/rbac.js';
-import { createDraft, getDraft, type DraftActor, type DraftSourceChannel, type DraftView } from '../drafts/service.js';
-import { getItinerary } from '../itinerary/service.js';
+import { SyncLibraryRepository } from '../syncLibrary/repository.js';
+import {
+  executeBoundDraftAdoptForMember,
+  executeBoundVersionCreateForMember,
+} from '../syncLibrary/commandRoutes.js';
+import {
+  adoptDraft,
+  createDraft,
+  getDraft,
+  type DraftActor,
+  type DraftSourceChannel,
+  type DraftView,
+} from '../drafts/service.js';
+import { createVersion, getItinerary } from '../itinerary/service.js';
 import { buildPlanSnapshot } from './generationService.js';
 import type { AiDeps } from './routes.js';
 import {
@@ -44,16 +56,25 @@ const MCP_INSTRUCTIONS = [
   'TripAtlas 行程助手：只读写行程数据，不读取或修改账单、结算与成员隐私。',
   '推荐流程：先调用 list_trips 找到目标旅行，再用 get_trip 读取当前生效版本；',
   '若计划还没有行程，get_trip 会返回计划资料、TripData 写作规范与空骨架，请按规范从零生成完整行程；',
-  '按用户要求生成或修改完整 TripData，然后调用 create_draft 提交草稿（base_version_id 填 get_trip 返回的 version_id；旧字段 base_version_no 仍兼容，首版为 0），',
-  '最后把返回的 review_path 告诉用户，请用户在 TripAtlas 平台上确认采纳（已绑定同步空间的计划同样只生成待确认草稿，必须由用户在草稿评审页采纳，经同步命令层写入，不能直接写回正式行程）。',
-  '不要只输出 HTML 或整段 JSON 而不调用工具；不要声称草稿已经生效，只有用户在平台上采纳后才会成为新版本。',
+  '按用户要求生成或修改完整 TripData：草稿流程调用 create_draft（base_version_id 填 get_trip 返回的 version_id；旧字段 base_version_no 仍兼容，首版为 0），由用户在平台确认采纳；',
+  '用户明确要求直接写回正式行程时调用 create_version（提供 base_version_id 与 expected_active_version_id 以检测并发冲突，可带 client_mutation_id 幂等键）；已采纳草稿前可调用 adopt_draft（可带 expected_active_version_id 与 client_mutation_id）；',
+  '已绑定同步空间的计划由命令层写入：create_version 对应 version.create，adopt_draft 对应 draft.adopt，按目标计划当前有效成员身份校验权限并复用配额、幂等回执、审计与冲突错误。',
+  '不要只输出 HTML 或整段 JSON 而不调用工具；不要声称草稿或版本已生效，除非工具已成功返回。',
 ].join('');
 
 /** 工具清单。 */
-export const MCP_TOOL_NAMES = ['list_trips', 'get_trip', 'create_draft', 'check_draft'] as const;
+export const MCP_TOOL_NAMES = [
+  'list_trips',
+  'get_trip',
+  'create_draft',
+  'create_version',
+  'adopt_draft',
+  'check_draft',
+] as const;
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const WRITE_DRAFT = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+const WRITE_FORMAL = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 export const MCP_TOOLS = [
   {
@@ -94,6 +115,51 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
     annotations: WRITE_DRAFT,
+  },
+  {
+    name: 'create_version',
+    title: '正式写回行程版本',
+    description:
+      '把完整 TripData 直接写回为新的生效行程版本（source 默认 ai）。已绑定同步空间的计划经命令层 version.create 写入；通过 expected_active_version_id 检测并发冲突，client_mutation_id 作为幂等键。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        plan_id: { type: 'string', description: '旅行 id（只有一个可访问旅行时可省略）' },
+        payload: { type: 'object', description: '完整 TripData（与 get_trip 返回的 data 同构）' },
+        base_version_id: { type: 'string', nullable: true, description: '派生来源版本 ID（首版省略或 null）' },
+        expected_active_version_id: {
+          type: 'string',
+          nullable: true,
+          description: '期望的当前生效版本 ID；与当前不一致时返回冲突错误（首版为 null）',
+        },
+        note: { type: 'string', nullable: true, description: '版本备注' },
+        client_mutation_id: { type: 'string', description: '幂等键，重复提交同一键返回同一版本' },
+      },
+      required: ['payload'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_FORMAL,
+  },
+  {
+    name: 'adopt_draft',
+    title: '正式采纳草稿',
+    description:
+      '把待确认草稿整份采纳为新的生效行程版本。已绑定同步空间的计划经命令层 draft.adopt 写入；expected_active_version_id 用于并发冲突检测，client_mutation_id 作为幂等键。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        draft_id: { type: 'string', description: '草稿 id' },
+        expected_active_version_id: {
+          type: 'string',
+          nullable: true,
+          description: '期望的当前生效版本 ID；与当前不一致时返回冲突错误',
+        },
+        client_mutation_id: { type: 'string', description: '幂等键，重复提交同一键返回同一采纳结果' },
+      },
+      required: ['draft_id'],
+      additionalProperties: false,
+    },
+    annotations: WRITE_FORMAL,
   },
   {
     name: 'check_draft',
@@ -366,6 +432,189 @@ async function toolCreateDraft(
   };
 }
 
+function readOptionalNullableString(args: Record<string, unknown>, key: string): string | null | undefined {
+  if (!Object.prototype.hasOwnProperty.call(args, key)) return undefined;
+  const value = args[key];
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new ToolFault(`${key} 必须是字符串或 null`);
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function programmaticCommandFields(
+  user: McpTokenUser,
+  req: Request,
+  planId: string,
+  idempotencyKey?: string,
+): {
+  planId: string;
+  userId: string;
+  platformRole: string;
+  ip: string;
+  userAgent: string | null;
+  requestId: string | null;
+  idempotencyKey?: string;
+} {
+  return {
+    planId,
+    userId: user.userId,
+    platformRole: user.platformRole,
+    ip: req.ip ?? req.socket.remoteAddress ?? 'unknown',
+    userAgent: req.header('user-agent') ?? null,
+    requestId: req.requestId ?? null,
+    ...(idempotencyKey ? { idempotencyKey } : {}),
+  };
+}
+
+/** `create_version` 实现：正式写回行程版本（已绑定计划经同步命令层）。 */
+async function toolCreateVersion(
+  deps: AiDeps,
+  user: McpTokenUser,
+  req: Request,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const planId = await resolvePlanId(deps, user, args['plan_id'], 'itinerary:write');
+  const rawPayload = isRecord(args['payload']) ? args['payload'] : null;
+  if (!rawPayload) throw new ToolFault('行程载荷不能为空');
+
+  const current = await deps.itinerary.findActive(planId);
+  let expectedDayCount: number | null = current
+    ? (() => {
+        try {
+          const parsed = JSON.parse(current.data_json) as { days?: unknown };
+          return Array.isArray(parsed.days) ? parsed.days.length : null;
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+  if (!current) {
+    const plan = await deps.plans.findById(planId);
+    if (plan) {
+      try {
+        expectedDayCount = buildPlanSnapshot(plan).days;
+      } catch {
+        expectedDayCount = null;
+      }
+    }
+  }
+  const validated = validateDraftPayload(rawPayload, expectedDayCount);
+  const baseVersionId = readOptionalNullableString(args, 'base_version_id');
+  const expectedActive = readOptionalNullableString(args, 'expected_active_version_id');
+  const mutationId = readString(args['client_mutation_id']);
+  const note = readOptionalNullableString(args, 'note');
+  const commonPayload = {
+    payload: validated.payload,
+    source: 'ai',
+    import_level: 'L0',
+    import_report: { issues: validated.issues },
+    ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
+    ...(expectedActive !== undefined ? { expected_active_version_id: expectedActive } : {}),
+    ...(note !== undefined ? { note } : {}),
+  };
+
+  const binding = await new SyncLibraryRepository(deps.db).findBindingByPlan(planId);
+  if (binding) {
+    const result = await executeBoundVersionCreateForMember(
+      { db: deps.db, config: deps.config, logger: deps.logger, members: deps.members },
+      {
+        ...programmaticCommandFields(user, req, planId, mutationId || undefined),
+        payload: commonPayload,
+      },
+    );
+    const versionId = String(result['version_id'] ?? '');
+    const row = versionId ? await deps.itinerary.findByPlanAndId(planId, versionId) : undefined;
+    return {
+      plan_id: planId,
+      version_id: versionId,
+      active_version_id: String(result['active_version_id'] ?? versionId),
+      version_no: row?.version_no ?? null,
+      source: 'ai',
+      write_path: 'bound_command',
+      library_id: result['library_id'] ?? null,
+      epoch: result['epoch'] ?? null,
+      library_seq: result['library_seq'] ?? null,
+      op_id: result['op_id'] ?? null,
+    };
+  }
+
+  const view = await createVersion(deps, planId, user.userId, {
+    payload: validated.payload,
+    source: 'ai',
+    import_level: 'L0',
+    import_report: { issues: validated.issues },
+    ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
+    ...(expectedActive !== undefined ? { expected_active_version_id: expectedActive } : {}),
+    ...(note !== undefined && note !== null ? { note } : {}),
+    ...(mutationId ? { client_mutation_id: mutationId } : {}),
+  });
+  return {
+    plan_id: planId,
+    version_id: view.id,
+    active_version_id: view.id,
+    version_no: view.version_no,
+    source: view.source,
+    write_path: 'online',
+  };
+}
+
+/** `adopt_draft` 实现：整份采纳草稿（已绑定计划经同步命令层）。 */
+async function toolAdoptDraft(
+  deps: AiDeps,
+  user: McpTokenUser,
+  req: Request,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const draftId = readString(args['draft_id']);
+  if (!draftId) throw new ToolFault('缺少草稿 id');
+  const draft = await getDraft(deps, draftId);
+  await requirePlanAccess(deps, user, draft.plan_id, 'itinerary:write');
+  const planId = draft.plan_id;
+  const expectedActive = readOptionalNullableString(args, 'expected_active_version_id');
+  const mutationId = readString(args['client_mutation_id']);
+  const payload = {
+    draft_id: draftId,
+    ...(expectedActive !== undefined ? { expected_active_version_id: expectedActive } : {}),
+  };
+
+  const binding = await new SyncLibraryRepository(deps.db).findBindingByPlan(planId);
+  if (binding) {
+    const result = await executeBoundDraftAdoptForMember(
+      { db: deps.db, config: deps.config, logger: deps.logger, members: deps.members },
+      {
+        ...programmaticCommandFields(user, req, planId, mutationId || `mcp-adopt:${draftId}`),
+        payload,
+      },
+    );
+    const versionId = String(result['version_id'] ?? '');
+    const row = versionId ? await deps.itinerary.findByPlanAndId(planId, versionId) : undefined;
+    return {
+      plan_id: planId,
+      draft_id: draftId,
+      version_id: versionId,
+      active_version_id: String(result['active_version_id'] ?? versionId),
+      version_no: row?.version_no ?? null,
+      status: 'adopted',
+      write_path: 'bound_command',
+      library_id: result['library_id'] ?? null,
+      epoch: result['epoch'] ?? null,
+      library_seq: result['library_seq'] ?? null,
+      op_id: result['op_id'] ?? null,
+    };
+  }
+
+  const adopted = await adoptDraft(deps, draftId, actorOf(user, req));
+  return {
+    plan_id: planId,
+    draft_id: draftId,
+    version_id: adopted.version.id,
+    active_version_id: adopted.version.id,
+    version_no: adopted.version.version_no,
+    status: adopted.draft.status,
+    write_path: 'online',
+  };
+}
+
 /** `check_draft` 实现（只读状态与影响摘要，不回传完整载荷）。 */
 async function toolCheckDraft(
   deps: AiDeps,
@@ -454,6 +703,14 @@ async function callTool(
         break;
       case 'create_draft':
         payload = await toolCreateDraft(deps, user, req, args);
+        planId = String(payload['plan_id'] ?? '') || planId;
+        break;
+      case 'create_version':
+        payload = await toolCreateVersion(deps, user, req, args);
+        planId = String(payload['plan_id'] ?? '') || planId;
+        break;
+      case 'adopt_draft':
+        payload = await toolAdoptDraft(deps, user, req, args);
         planId = String(payload['plan_id'] ?? '') || planId;
         break;
       case 'check_draft': {

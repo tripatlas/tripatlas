@@ -164,7 +164,10 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
   mcpPlatformAiFormalWrite: {
     local: NOT_APPLICABLE,
     onlineOnly: EXISTING,
-    bound: { decision: 'denied', code: 'PLAN_BOUND_COMMAND_ONLY', note: '首版关闭已同步计划的正式写回' },
+    bound: {
+      decision: 'command_only',
+      note: '首版仅支持读取与 version.create / draft.adopt 命令写回（按目标计划有效成员身份解析 actor）',
+    },
   },
   planPurge: {
     local: { decision: 'allowed', note: '仅本地删除' },

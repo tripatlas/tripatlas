@@ -45,19 +45,28 @@ describe('计划类型 × 路由 × 能力矩阵', () => {
     expect(getPlanSyncRouteAccess('localCoreReadWrite', 'onlineOnly').decision).toBe('not_applicable');
   });
 
-  it('已绑定计划拒绝邀请、账号成员变更、所有权转移、公开分享与正式写回', () => {
+  it('已绑定计划拒绝邀请、账号成员变更、所有权转移与公开分享', () => {
     for (const route of [
       'onlineCollaborationInvite',
       'accountMemberChange',
       'ownershipTransfer',
       'publicShareCreate',
-      'mcpPlatformAiFormalWrite',
     ] as const) {
       const access = getPlanSyncRouteAccess(route, 'bound');
       expect(access.decision, route).toBe('denied');
       expect(access.code, route).toBe('PLAN_BOUND_COMMAND_ONLY');
     }
     expect(getPlanSyncRouteAccess('onlineCollaborationInvite', 'bound').note).toContain('邀请');
+  });
+
+  it('已绑定计划的 MCP 与平台 AI 正式写回仅支持读取与命令写回', () => {
+    const access = getPlanSyncRouteAccess('mcpPlatformAiFormalWrite', 'bound');
+    expect(access.decision).toBe('command_only');
+    expect(access.requiresBaseline).toBeUndefined();
+    expect(access.code).toBeUndefined();
+    expect(access.note).toContain('version.create');
+    expect(access.note).toContain('draft.adopt');
+    expect(requiresPlanSyncCommandLayer('mcpPlatformAiFormalWrite', 'bound')).toBe(true);
   });
 
   it('已绑定计划的实体写入只走命令层并要求基线令牌', () => {

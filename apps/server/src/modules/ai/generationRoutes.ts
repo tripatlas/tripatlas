@@ -6,6 +6,7 @@
  * | GET | `/api/plans/:planId/ai-options` | itinerary:read | 当前用户可用来源 / 默认来源 / 今日剩余次数 |
  * | POST | `/api/plans/:planId/ai-generations` | itinerary:write | 提交生成任务（需幂等键） |
  * | GET | `/api/ai-generations/:jobId` | 发起人 | 轮询任务状态 |
+ * | POST | `/api/ai-generations/:jobId/adopt` | 发起人 + itinerary:write | 正式写回生成草稿（已绑定计划经命令层） |
  * | POST | `/api/ai-generations/:jobId/cancel` | 发起人 | 取消任务 |
  */
 import { Router, type Request, type Response } from 'express';
@@ -18,6 +19,7 @@ import { requireAuth } from '../../middleware/auth.js';
 import { requireCapability, type RbacDeps } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
 import {
+  adoptGenerationDraft,
   createGenerationJob,
   getGenerationJob,
   getGenerationOptions,
@@ -40,6 +42,14 @@ const createGenerationSchema = z
       .optional(),
     days: z.number().int().min(1).max(AI_GENERATION_LIMITS.maxDays).optional(),
     client_mutation_id: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+/** 正式写回生成草稿 schema。 */
+const adoptGenerationSchema = z
+  .object({
+    expected_active_version_id: z.string().trim().min(1).max(128).nullable().optional(),
+    client_mutation_id: z.string().trim().min(1).max(128).optional(),
   })
   .strict();
 
@@ -95,6 +105,35 @@ export function createAiGenerationRouter(deps: AiGenerationRouteDeps): Router {
     const job = await getGenerationJob(deps.generation, String(req.params['jobId']), req.user!.id);
     res.status(200).json(job);
   });
+
+  router.post(
+    '/ai-generations/:jobId/adopt',
+    requireAuth(rbac),
+    validateBody(adoptGenerationSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof adoptGenerationSchema>;
+      const idempotencyKey =
+        req.header('idempotency-key')?.trim() || body.client_mutation_id?.trim() || undefined;
+      const result = await adoptGenerationDraft(
+        deps.generation,
+        String(req.params['jobId']),
+        { id: req.user!.id, platform_role: req.user!.platform_role },
+        {
+          ip: req.ip ?? req.socket.remoteAddress ?? 'unknown',
+          userAgent: req.header('user-agent') ?? null,
+          requestId: req.requestId ?? null,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+        },
+        {
+          ...(body.expected_active_version_id !== undefined
+            ? { expected_active_version_id: body.expected_active_version_id }
+            : {}),
+          ...(body.client_mutation_id ? { client_mutation_id: body.client_mutation_id } : {}),
+        },
+      );
+      res.status(200).json(result);
+    },
+  );
 
   router.post('/ai-generations/:jobId/cancel', requireAuth(rbac), async (req: Request, res: Response) => {
     const job = await deps.runner.cancel(String(req.params['jobId']), req.user!.id);

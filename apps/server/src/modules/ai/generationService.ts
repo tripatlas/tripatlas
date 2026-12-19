@@ -16,20 +16,32 @@ import {
   type PlatformPromptPlan,
 } from '@tripatlas/core/ai';
 
+import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
 import { hasCapability, type PlanRole } from '../../lib/capabilities.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { UserRepository } from '../auth/repository.js';
-import { createDraft, type DraftActor, type DraftServiceDeps } from '../drafts/service.js';
+import {
+  adoptDraft,
+  createDraft,
+  getDraft,
+  type DraftActor,
+  type DraftServiceDeps,
+  type DraftView,
+} from '../drafts/service.js';
+import { getVersion, type ItineraryVersionView } from '../itinerary/service.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { PlanRow } from '../plans/repository.js';
+import { executeBoundDraftAdoptForMember } from '../syncLibrary/commandRoutes.js';
+import { SyncLibraryRepository } from '../syncLibrary/repository.js';
 import type { AiProviderClient } from './providers.js';
 import { AiRepository, type AiJobRow } from './repository.js';
 import { loadPlatformRuntimeConfig, loadUserRuntimeConfig } from './settingsService.js';
 
 /** 生成服务依赖（含草稿域与成员 / 用户仓储）。 */
 export interface AiGenerationDeps extends DraftServiceDeps {
+  config: Config;
   ai: AiRepository;
   provider: AiProviderClient;
   secretKey: string;
@@ -421,6 +433,116 @@ export async function getGenerationJob(
   const row = await deps.ai.findJobById(jobId);
   if (!row || row.user_id !== userId) throw AppError.notFound('生成任务不存在');
   return toJobView(row);
+}
+
+/** 平台 AI 生成结果正式写回入参。 */
+export interface AdoptGenerationInput {
+  expected_active_version_id?: string | null;
+  client_mutation_id?: string;
+}
+
+/** 平台 AI 正式写回：把成功任务的草稿采纳为新版本（已绑定计划经命令层）。 */
+export async function adoptGenerationDraft(
+  deps: AiGenerationDeps,
+  jobId: string,
+  user: { id: string; platform_role?: string | null },
+  context: {
+    ip: string;
+    userAgent: string | null;
+    requestId: string | null;
+    idempotencyKey?: string;
+  },
+  input: AdoptGenerationInput,
+): Promise<{
+  job: AiJobView;
+  draft: DraftView;
+  version: ItineraryVersionView;
+  write_path: 'bound_command' | 'online';
+}> {
+  const job = await deps.ai.findJobById(jobId);
+  if (!job || job.user_id !== user.id) throw AppError.notFound('生成任务不存在');
+  if (job.status !== 'succeeded' || !job.draft_id) {
+    throw AppError.conflict(
+      { reason: 'ai_job_not_succeeded', status: job.status },
+      '生成任务尚未成功完成，无法写回',
+    );
+  }
+  const plan = await deps.plans.findById(job.plan_id);
+  if (!plan) throw AppError.notFound('计划不存在');
+  if (plan.deleted_at) {
+    throw new AppError(410, 'PLAN_DELETED', { plan_id: job.plan_id }, '该旅行在回收站中');
+  }
+  const member = await deps.members.findByPlanAndUser(job.plan_id, user.id);
+  if (!member || member.status !== 'active' || !hasCapability(member.role as PlanRole, 'itinerary:write')) {
+    throw AppError.forbidden(
+      { capability: 'itinerary:write', plan_id: job.plan_id },
+      '当前账号在该旅行中没有执行此操作的权限',
+    );
+  }
+  const draft = await getDraft(deps, job.draft_id);
+  if (draft.plan_id !== job.plan_id) {
+    throw AppError.conflict({ reason: 'draft_plan_mismatch', draft_id: draft.id }, '草稿所属计划与生成任务不一致');
+  }
+  const platformRole = String(user.platform_role ?? 'user');
+  const payload = {
+    draft_id: draft.id,
+    ...(input.expected_active_version_id !== undefined
+      ? { expected_active_version_id: input.expected_active_version_id }
+      : {}),
+  };
+
+  const binding = await new SyncLibraryRepository(deps.db).findBindingByPlan(job.plan_id);
+  let version: ItineraryVersionView;
+  let draftView: DraftView;
+  let writePath: 'bound_command' | 'online';
+  if (binding) {
+    const result = await executeBoundDraftAdoptForMember(
+      { db: deps.db, config: deps.config, logger: deps.logger, members: deps.members },
+      {
+        planId: job.plan_id,
+        userId: user.id,
+        platformRole,
+        ip: context.ip,
+        userAgent: context.userAgent,
+        requestId: context.requestId,
+        idempotencyKey: context.idempotencyKey || `aigen-adopt:${jobId}`,
+        payload,
+      },
+    );
+    const versionId = String(result['version_id'] ?? '');
+    if (!versionId) throw AppError.conflict({ reason: 'adopt_result_missing' }, '采纳结果缺少版本 ID');
+    version = await getVersion(deps, job.plan_id, versionId);
+    draftView = await getDraft(deps, draft.id);
+    writePath = 'bound_command';
+  } else {
+    if (input.expected_active_version_id !== undefined) {
+      const active = await deps.itinerary.findActive(job.plan_id);
+      const currentActiveId = active?.id ?? null;
+      const expected = input.expected_active_version_id ?? null;
+      if (currentActiveId !== expected) {
+        throw AppError.conflict(
+          {
+            reason: 'active_version_mismatch',
+            expected_active_version_id: expected,
+            current_active_version_id: currentActiveId,
+          },
+          '当前生效行程版本已变化，请刷新后重试',
+        );
+      }
+    }
+    const adopted = await adoptDraft(deps, draft.id, {
+      userId: user.id,
+      platformRole,
+      ip: context.ip,
+      userAgent: context.userAgent,
+      requestId: context.requestId,
+    });
+    version = await getVersion(deps, job.plan_id, adopted.version.id);
+    draftView = adopted.draft;
+    writePath = 'online';
+  }
+  const freshJob = await deps.ai.findJobById(jobId);
+  return { job: toJobView(freshJob ?? job), draft: draftView, version, write_path: writePath };
 }
 
 /**

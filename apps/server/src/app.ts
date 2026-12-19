@@ -438,6 +438,7 @@ export function createApp(context: AppContext): Express {
   };
   app.use('/api', createAiSettingsRouter(aiSettingsDeps));
   const generationDeps: AiGenerationDeps = {
+    config,
     db,
     plans: context.plans,
     itinerary: context.itinerary,
@@ -468,6 +469,7 @@ export function createApp(context: AppContext): Express {
   // 只读入口，不是前端 API），必须和业务 API 一起、且在 `serveWeb` / `notFound`
   // 之前注册；`/api/mcp` 也不进上面的 `/api/plans` 分区。
   const aiDeps = {
+    config,
     db,
     secretKey: config.secretKey,
     shareTokenSalt,

@@ -137,7 +137,7 @@ export function buildPlatformGenerationPrompt(input: PlatformPromptInput): strin
 /**
  * TripData 的数据格式与字段口径说明（平台 AI 与外部 MCP 共用）。
  *
- * 只描述数据结构与口径，不规定输出形态（平台 AI 直接回 JSON、MCP 走 create_draft）。
+ * 只描述数据结构与口径，不规定输出形态（平台 AI 直接回 JSON、MCP 走 create_draft / create_version / adopt_draft）。
  */
 export function buildTripDataGuide(): string {
   const lines: string[] = [];
