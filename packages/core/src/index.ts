@@ -4,10 +4,14 @@ export type { ActorContext, PlatformRole } from './context.js';
 export {
   createCapabilityProfile,
   hasFeature,
+  withServerCapabilities,
   type AppFeature,
   type AppMode,
   type CapabilityOptions,
   type CapabilityProfile,
+  type CapabilityAccount,
+  type CapabilityPlanGrant,
+  type ServerCapabilityManifest,
 } from './capabilities.js';
 export type { Clock, IdGenerator } from './ports/clock.js';
 export type { ProbeRecord, ProbeStore } from './ports/probe.js';

@@ -263,8 +263,8 @@ export interface MembershipView {
   plan_deleted: boolean;
 }
 
-/** 签发会话。 */
-async function issueSession(deps: AuthServiceDeps, userId: string): Promise<string> {
+/** 签发普通 Web 会话（登录、注册及设备凭证兑换在线扩展会话共用）。 */
+export async function issueSession(deps: AuthServiceDeps, userId: string): Promise<string> {
   const token = newToken(32);
   const createdAt = nowIso();
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 86_400_000).toISOString();

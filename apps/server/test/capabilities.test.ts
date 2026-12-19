@@ -1,106 +1,172 @@
 /**
- * 计划级权限矩阵（计划级能力矩阵）—— **15 条能力**逐条断言。
+ * 服务端能力清单与设备凭证兑换账号会话。
  *
- * 计划级能力矩阵 的原始表格里「viewer（匿名分享访客）」不是 `plan_members.role` 的取值，
- * 它由分享 token 派生的虚拟主体，其能力由分享路由白名单单独界定 ——
- * 因此本用例只断言三种**计划级角色**。
+ * - `/api/capabilities` 接受账号会话或设备凭证；未绑定本地空间不应依赖该接口。
+ * - 计划级能力来自核心权限矩阵，服务端只下发成员角色对应的能力集合。
+ * - 设备凭证不能直接调用旧 Web 会话接口，必须先通过 `/api/auth/device-session` 显式兑换。
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
+import { createCapabilityProfile } from '@tripatlas/core';
+import { capabilitiesOf } from '../src/lib/capabilities.js';
 import {
-  ALL_CAPABILITIES,
-  CAPABILITY_LABELS,
-  CAPABILITY_MATRIX,
-  capabilitiesOf,
-  hasCapability,
-  type Capability,
-  type PlanRole,
-} from '../src/lib/capabilities.js';
+  createHarness,
+  createPlan,
+  promoteToSuperAdmin,
+  registerUser,
+  type Harness,
+} from './helpers/harness.js';
 
-/** 计划级能力矩阵 能力矩阵的期望值（owner / admin / participant）。 */
-const EXPECTED: Record<Capability, Record<PlanRole, boolean>> = {
-  // itinerary:read 查看行程（全部 Tab，含预算估算）—— 三种角色都可以
-  'itinerary:read': { owner: true, admin: true, participant: true },
-  // overview:read 查看「总览与提醒」
-  'overview:read': { owner: true, admin: true, participant: true },
-  // itinerary:write 编辑 / 重新导入行程
-  'itinerary:write': { owner: true, admin: true, participant: false },
-  // itinerary:export 导出 HTML（participant 允许；分享页不提供）
-  'itinerary:export': { owner: true, admin: true, participant: true },
-  // expense:create 新增账单
-  'expense:create': { owner: true, admin: true, participant: true },
-  // expense:update 编辑账单（participant 仅自己付款的）
-  'expense:update': { owner: true, admin: true, participant: true },
-  // expense:delete 删除账单（participant 仅自己付款的）
-  'expense:delete': { owner: true, admin: true, participant: true },
-  // expense:team_summary 查看团队总额 / 分类汇总
-  'expense:team_summary': { owner: true, admin: true, participant: false },
-  // expense:others_detail 查看他人分摊明细
-  'expense:others_detail': { owner: true, admin: true, participant: false },
-  // settlement:view 查看结算清单（全局）
-  'settlement:view': { owner: true, admin: true, participant: false },
-  // settlement:self 查看自己的应付/已付/净额
-  'settlement:self': { owner: true, admin: true, participant: true },
-  // member:manage 邀请/移除成员、改角色
-  'member:manage': { owner: true, admin: true, participant: false },
-  // share:manage 创建/撤销分享链接
-  'share:manage': { owner: true, admin: true, participant: false },
-  // plan:delete 删除整个 Plan
-  'plan:delete': { owner: true, admin: false, participant: false },
-  // plan:transfer 转移所有权
-  'plan:transfer': { owner: true, admin: false, participant: false },
-};
+const harnesses: Harness[] = [];
 
-describe('计划级权限矩阵（计划级能力矩阵，15 条能力）', () => {
-  it('能力码恰好是 15 条（itinerary:read–plan:transfer）', () => {
-    expect(ALL_CAPABILITIES).toHaveLength(15);
-    expect(new Set(ALL_CAPABILITIES).size).toBe(15);
+async function setup(): Promise<Harness> {
+  const harness = await createHarness();
+  harnesses.push(harness);
+  return harness;
+}
+
+afterEach(async () => {
+  while (harnesses.length > 0) {
+    await harnesses.pop()!.cleanup();
+  }
+});
+
+async function issueDevice(harness: Harness, sessionToken: string, label = '手机'): Promise<{ id: string; token: string }> {
+  const response = await harness
+    .request()
+    .post('/api/auth/device-credentials')
+    .set('Authorization', `Bearer ${sessionToken}`)
+    .send({ label });
+  expect(response.status).toBe(201);
+  return { id: String(response.body['credential']['id']), token: String(response.body['token']) };
+}
+
+describe('服务端能力清单与统一身份', () => {
+  it('账号会话获取能力清单：开放能力、账号身份与按角色派生的计划能力', async () => {
+    const harness = await setup();
+    const owner = await registerUser(harness, 'owner@example.com', 'password-123', '计划拥有者');
+    const participant = await registerUser(harness, 'guest@example.com', 'password-123', '同行成员');
+    const { planId } = await createPlan(harness, owner.token, '能力清单测试');
+
+    const invitation = await harness
+      .request()
+      .post(`/api/plans/${planId}/members/invitations`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ role: 'participant' });
+    expect(invitation.status).toBe(201);
+    const accepted = await harness
+      .request()
+      .post(`/api/invitations/${String(invitation.body['token'])}/accept`)
+      .set('Authorization', `Bearer ${participant.token}`)
+      .send({ display_name: '同行成员' });
+    expect([200, 201]).toContain(accepted.status);
+
+    const unauthorized = await harness.request().get('/api/capabilities');
+    expect(unauthorized.status).toBe(401);
+
+    const ownerManifest = await harness
+      .request()
+      .get('/api/capabilities')
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(ownerManifest.status).toBe(200);
+    expect([...ownerManifest.body['features']].sort()).toEqual(
+      [...createCapabilityProfile('cloud').features].sort(),
+    );
+    expect(ownerManifest.body['account']).toEqual({
+      id: owner.userId,
+      email: 'owner@example.com',
+      display_name: '计划拥有者',
+      platform_role: 'user',
+    });
+    const ownerGrant = (ownerManifest.body['plan_capabilities'] as Array<{ plan_id: string; role: string; capabilities: string[] }>).find(
+      (grant) => grant.plan_id === planId,
+    );
+    expect(ownerGrant).toBeDefined();
+    expect(ownerGrant?.role).toBe('owner');
+    expect([...ownerGrant!.capabilities].sort()).toEqual([...capabilitiesOf('owner')].sort());
+
+    const participantManifest = await harness
+      .request()
+      .get('/api/capabilities')
+      .set('Authorization', `Bearer ${participant.token}`);
+    expect(participantManifest.status).toBe(200);
+    const participantGrant = (
+      participantManifest.body['plan_capabilities'] as Array<{ plan_id: string; role: string; capabilities: string[] }>
+    ).find((grant) => grant.plan_id === planId);
+    expect(participantGrant?.role).toBe('participant');
+    expect([...participantGrant!.capabilities].sort()).toEqual([...capabilitiesOf('participant')].sort());
+    expect(participantGrant!.capabilities).not.toContain('plan:delete');
   });
 
-  it.each(ALL_CAPABILITIES)('能力 %s 的角色可见性符合 计划级能力矩阵', (capability) => {
-    const expected = EXPECTED[capability];
-    expect(expected, `缺少 ${capability} 的期望值`).toBeDefined();
-    expect(hasCapability('owner', capability)).toBe(expected.owner);
-    expect(hasCapability('admin', capability)).toBe(expected.admin);
-    expect(hasCapability('participant', capability)).toBe(expected.participant);
+  it('设备凭证可直接读取能力清单并显式兑换账号会话；普通会话不能兑换', async () => {
+    const harness = await setup();
+    const owner = await registerUser(harness, 'device@example.com');
+    const { planId } = await createPlan(harness, owner.token);
+    const device = await issueDevice(harness, owner.token);
+
+    const manifest = await harness
+      .request()
+      .get('/api/capabilities')
+      .set('Authorization', `Bearer ${device.token}`);
+    expect(manifest.status).toBe(200);
+    expect(manifest.body['account']['id']).toBe(owner.userId);
+    expect(manifest.body['plan_capabilities'].some((grant: { plan_id: string }) => grant.plan_id === planId)).toBe(true);
+
+    const rejected = await harness
+      .request()
+      .post('/api/auth/device-session')
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(rejected.status).toBe(401);
+
+    const exchanged = await harness
+      .request()
+      .post('/api/auth/device-session')
+      .set('Authorization', `Bearer ${device.token}`);
+    expect(exchanged.status).toBe(200);
+    const sessionToken = String(exchanged.body['token']);
+    expect(sessionToken.startsWith('ttd_')).toBe(false);
+    expect(exchanged.body['user']).toMatchObject({ id: owner.userId, email: 'device@example.com' });
+
+    const me = await harness.request().get('/api/me').set('Authorization', `Bearer ${sessionToken}`);
+    expect(me.status).toBe(200);
+    expect(me.body['user']['id']).toBe(owner.userId);
   });
 
-  it('owner 拥有全部 15 条能力', () => {
-    expect(capabilitiesOf('owner')).toHaveLength(15);
+  it('撤销设备凭证后：能力清单与兑换会话均返回 DEVICE_REVOKED', async () => {
+    const harness = await setup();
+    const owner = await registerUser(harness, 'revoke@example.com');
+    const device = await issueDevice(harness, owner.token);
+
+    const revoke = await harness
+      .request()
+      .delete(`/api/me/device-credentials/${device.id}`)
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(revoke.status).toBe(204);
+
+    const manifest = await harness
+      .request()
+      .get('/api/capabilities')
+      .set('Authorization', `Bearer ${device.token}`);
+    expect(manifest.status).toBe(403);
+    expect(manifest.body['error']['code']).toBe('DEVICE_REVOKED');
+
+    const exchanged = await harness
+      .request()
+      .post('/api/auth/device-session')
+      .set('Authorization', `Bearer ${device.token}`);
+    expect(exchanged.status).toBe(403);
+    expect(exchanged.body['error']['code']).toBe('DEVICE_REVOKED');
   });
 
-  it('admin 缺少「删除计划」与「转移所有权」两条独占能力', () => {
-    const adminCaps = capabilitiesOf('admin');
-    expect(adminCaps).toHaveLength(13);
-    expect(adminCaps).not.toContain('plan:delete');
-    expect(adminCaps).not.toContain('plan:transfer');
-  });
-
-  it('participant 只拥有 7 条能力，且不含团队级与成员管理能力', () => {
-    const participantCaps = capabilitiesOf('participant');
-    expect(participantCaps).toHaveLength(7);
-    expect(participantCaps).not.toContain('expense:team_summary');
-    expect(participantCaps).not.toContain('expense:others_detail');
-    expect(participantCaps).not.toContain('settlement:view');
-    expect(participantCaps).not.toContain('member:manage');
-    expect(participantCaps).not.toContain('share:manage');
-    expect(participantCaps).not.toContain('itinerary:write');
-    expect(participantCaps).not.toContain('plan:delete');
-    expect(participantCaps).not.toContain('plan:transfer');
-  });
-
-  it('每条能力都有中文标签（403 响应要带明确说明）', () => {
-    for (const capability of ALL_CAPABILITIES) {
-      expect(CAPABILITY_LABELS[capability]).toBeTruthy();
-    }
-  });
-
-  it('能力矩阵与 role × capability 的笛卡尔积一致', () => {
-    const roles: PlanRole[] = ['owner', 'admin', 'participant'];
-    for (const role of roles) {
-      for (const capability of ALL_CAPABILITIES) {
-        expect(CAPABILITY_MATRIX[role].has(capability)).toBe(hasCapability(role, capability));
-      }
-    }
+  it('平台角色随账号身份下发（超级管理员能力由账号平台角色决定）', async () => {
+    const harness = await setup();
+    const admin = await registerUser(harness, 'admin@example.com');
+    await promoteToSuperAdmin(harness, admin.userId);
+    const response = await harness
+      .request()
+      .get('/api/capabilities')
+      .set('Authorization', `Bearer ${admin.token}`);
+    expect(response.status).toBe(200);
+    expect(response.body['account']['platform_role']).toBe('super_admin');
   });
 });

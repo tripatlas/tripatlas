@@ -47,6 +47,7 @@ import { AiRepository } from './modules/ai/repository.js';
 import { createAiSettingsRouter } from './modules/ai/settingsRoutes.js';
 import { createAuthRouter } from './modules/auth/routes.js';
 import { SessionRepository, UserRepository } from './modules/auth/repository.js';
+import { createCapabilitiesRouter } from './modules/capabilities/routes.js';
 import { DeviceCredentialRepository } from './modules/deviceCredentials/repository.js';
 import { createDeviceCredentialsRouter } from './modules/deviceCredentials/routes.js';
 import { createDraftsRouter } from './modules/drafts/routes.js';
@@ -264,6 +265,7 @@ export function createApp(context: AppContext): Express {
     ),
   );
 
+  const deviceCredentials = new DeviceCredentialRepository(db);
   // 认证域
   app.use(
     '/api',
@@ -272,6 +274,7 @@ export function createApp(context: AppContext): Express {
       plans: context.plans,
       members: context.members,
       logger,
+      credentials: deviceCredentials,
     }),
   );
 
@@ -280,10 +283,21 @@ export function createApp(context: AppContext): Express {
     '/api',
     createDeviceCredentialsRouter({
       db,
-      credentials: new DeviceCredentialRepository(db),
+      credentials: deviceCredentials,
       maxDevicesPerAccount: config.syncMaxDevicesPerAccount,
       logger,
       auth: authDeps,
+    }),
+  );
+
+  // 服务端能力清单（账号会话或设备凭证；未绑定的本地空间不调用）
+  app.use(
+    '/api',
+    createCapabilitiesRouter({
+      auth: authDeps,
+      users: context.users,
+      credentials: deviceCredentials,
+      members: context.members,
     }),
   );
 

@@ -5,6 +5,7 @@
  * | --- | --- | --- |
  * | POST | `/api/auth/register` | 公开 |
  * | POST | `/api/auth/login` | 公开 |
+ * | POST | `/api/auth/device-session` | 设备凭证（兑换在线扩展使用的账号会话） |
  * | POST | `/api/auth/logout` | 需登录 |
  * | GET | `/api/me` | 需登录 |
  */
@@ -12,9 +13,30 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/auth.js';
+import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AppError } from '../../lib/errors.js';
-import { getMe, login, logout, register, type AuthServiceDeps } from './service.js';
+import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
+import type { MemberRepository } from '../members/repository.js';
+import type { PlanRepository } from '../plans/repository.js';
+import type { Logger } from '../../logger.js';
+import {
+  getMe,
+  issueSession,
+  login,
+  logout,
+  register,
+  toPublicUser,
+  type AuthServiceDeps,
+} from './service.js';
+
+/** 认证路由依赖（含设备凭证换会话）。 */
+export interface AuthRouterDeps extends AuthServiceDeps {
+  plans: PlanRepository;
+  members: MemberRepository;
+  logger: Logger;
+  credentials: DeviceCredentialRepository;
+}
 
 /** 注册入参 schema。 */
 const registerSchema = z
@@ -40,7 +62,7 @@ const loginSchema = z
  * @param deps 认证服务依赖。
  * @returns Express Router。
  */
-export function createAuthRouter(deps: AuthServiceDeps): Router {
+export function createAuthRouter(deps: AuthRouterDeps): Router {
   const router = Router();
 
   // 注册
@@ -56,6 +78,18 @@ export function createAuthRouter(deps: AuthServiceDeps): Router {
     const result = await login(deps, body);
     res.status(200).json(result);
   });
+
+  // 设备凭证换取账号会话：设备凭证仍只用于同步协议，在线扩展 API 使用这里签发的普通会话
+  router.post(
+    '/auth/device-session',
+    requireDeviceCredential({ users: deps.users, credentials: deps.credentials }),
+    async (req: Request, res: Response) => {
+      const user = await deps.users.findById(req.user!.id);
+      if (!user) throw AppError.unauthorized('用户不存在');
+      const token = await issueSession(deps, user.id);
+      res.status(200).json({ token, user: toPublicUser(user) });
+    },
+  );
 
   // 登出
   router.post('/auth/logout', requireAuth(deps), async (req: Request, res: Response) => {
