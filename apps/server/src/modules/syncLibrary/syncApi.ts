@@ -104,7 +104,7 @@ function fieldErrors(error: z.ZodError): Record<string, string[]> {
   return fields;
 }
 
-function parseBody<T>(schema: z.ZodType<T>, raw: unknown): T {
+export function parseBody<T>(schema: z.ZodType<T>, raw: unknown): T {
   const parsed = schema.safeParse(raw ?? {});
   if (!parsed.success) {
     throw AppError.validation(fieldErrors(parsed.error), '请求体校验失败');
@@ -112,7 +112,7 @@ function parseBody<T>(schema: z.ZodType<T>, raw: unknown): T {
   return parsed.data;
 }
 
-function parsePositiveIntParam(raw: unknown, field: string): number {
+export function parsePositiveIntParam(raw: unknown, field: string): number {
   const value = typeof raw === 'string' ? Number(raw) : typeof raw === 'number' ? raw : NaN;
   if (!Number.isSafeInteger(value) || value < 0) {
     throw AppError.validation({ [field]: ['必须是非负整数'] });
@@ -120,7 +120,7 @@ function parsePositiveIntParam(raw: unknown, field: string): number {
   return value;
 }
 
-function actorFrom(req: Request): { userId: string; deviceId: string; ip: string; userAgent: string | null; requestId: string } {
+export function actorFrom(req: Request): { userId: string; deviceId: string; ip: string; userAgent: string | null; requestId: string } {
   const credential = req.deviceCredential;
   if (!req.user || !credential) throw AppError.unauthorized();
   return {
@@ -132,7 +132,7 @@ function actorFrom(req: Request): { userId: string; deviceId: string; ip: string
   };
 }
 
-async function loadState(repo: SyncLibraryRepository, library: LibraryRow): Promise<MergeState> {
+export async function loadState(repo: SyncLibraryRepository, library: LibraryRow): Promise<MergeState> {
   const row = await repo.findState(library.id);
   if (row) return JSON.parse(row.state_json) as MergeState;
   return {
@@ -148,7 +148,7 @@ async function loadState(repo: SyncLibraryRepository, library: LibraryRow): Prom
   };
 }
 
-function memberIsActive(projection: PlanProjection, memberId: string): boolean {
+export function memberIsActive(projection: PlanProjection, memberId: string): boolean {
   if (!memberId) return false;
   const lifecycle = getProjectedRegister(projection, `member/${memberId}/lifecycle`);
   if (lifecycle.status === 'resolved') {
@@ -160,7 +160,7 @@ function memberIsActive(projection: PlanProjection, memberId: string): boolean {
   return role.status === 'resolved' || profile.status === 'resolved';
 }
 
-async function loadAccountLinks(
+export async function loadAccountLinks(
   executor: Pick<Database, 'query'>,
   planId: string,
   projection: PlanProjection,
@@ -191,7 +191,7 @@ async function loadAccountLinks(
   return links;
 }
 
-async function projectAndMaterialize(
+export async function projectAndMaterialize(
   tx: Tx,
   library: LibraryRow,
   state: MergeState,
@@ -220,7 +220,7 @@ async function projectAndMaterialize(
   );
 }
 
-async function upsertOpReceipt(
+export async function upsertOpReceipt(
   executor: Pick<Database, 'exec'>,
   input: {
     libraryId: string;

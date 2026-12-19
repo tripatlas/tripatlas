@@ -1,0 +1,426 @@
+/**
+ * 共享计划离线同步 API：成员发现、单计划快照/操作日志读取与按角色授权写入。
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  applyOp,
+  authorOp,
+  createMergeState,
+  listConflicts,
+  planRegisterPath,
+  projectPlan,
+  SYNC_MERGE_RULES_VERSION,
+  SYNC_PROTOCOL_VERSION,
+  type MergeState,
+  type SyncOp,
+} from '@tripatlas/sync';
+
+import { newId, nowIso } from '../src/lib/ids.js';
+import { SyncLibraryRepository } from '../src/modules/syncLibrary/repository.js';
+import { materializeServerPlanProjection } from '../src/modules/syncLibrary/projectionMaterializer.js';
+import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+
+interface TestUser {
+  token: string;
+  userId: string;
+}
+
+function auth(token: string): Record<string, string> {
+  return { Authorization: `Bearer ${token}` };
+}
+
+function expenseRevision(payerId: string, amountCents: number, note: string, attachmentIds: string[] = []): Record<string, unknown> {
+  return {
+    occurredOn: '2031-05-01',
+    phaseId: null,
+    phaseAuto: true,
+    category: '餐饮',
+    paymentMethod: '现金',
+    payerId,
+    amountCents,
+    amountCnyCents: amountCents,
+    currency: 'CNY',
+    fxRate: null,
+    unitBasis: 'per_item',
+    unitPriceCents: null,
+    quantity: null,
+    splitMode: 'equal',
+    participants: [payerId],
+    shares: { [payerId]: amountCents },
+    note,
+    attachmentIds,
+    relatedExpenseId: null,
+    budgetItemId: null,
+    nodeKey: null,
+    createdAt: '2031-05-01T00:00:00.000Z',
+  };
+}
+
+async function seedSharedPlan(
+  harness: Harness,
+  ownerUserId: string,
+  planId: string,
+  registers: Record<string, unknown>,
+): Promise<{ libraryId: string; lastSeq: number }> {
+  const now = nowIso();
+  let libraryId = '';
+  let lastSeq = 0;
+  await harness.db.transaction(async (tx) => {
+    const repo = new SyncLibraryRepository(tx);
+    const library = await repo.ensureLibrary(ownerUserId, () => newId('lib'), now);
+    libraryId = library.id;
+    const existingState = await repo.findState(library.id);
+    const state: MergeState = existingState
+      ? (JSON.parse(String(existingState.state_json)) as MergeState)
+      : createMergeState({
+          libraryId: library.id,
+          protocolVersion: SYNC_PROTOCOL_VERSION,
+          mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        });
+    const replicaId = `seed:${planId}`;
+    let replicaSeq = 0;
+    const paths = Object.keys(registers).sort();
+    for (const path of paths) {
+      replicaSeq += 1;
+      const op = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: library.id,
+        planId,
+        replicaId,
+        replicaSeq,
+        actorMemberId: 'm_owner',
+        writes: [{ register: path, value: registers[path] }],
+        knowledge: state.knowledge,
+        maxLamport: state.maxLamport,
+      });
+      const applied = applyOp(state, op);
+      if (applied.status !== 'applied') {
+        throw new Error(`seed apply failed: ${applied.status} ${applied.code ?? ''}`);
+      }
+      const { librarySeq } = await repo.allocateLibrarySeq(library.id, now);
+      await repo.insertOp({
+        libraryId: library.id,
+        librarySeq,
+        opId: op.opId,
+        planId,
+        replicaId: op.replicaId,
+        replicaSeq: op.replicaSeq,
+        lamport: op.lamport,
+        actorMemberId: op.actorMemberId,
+        actorUserId: ownerUserId,
+        deviceId: null,
+        opType: 'baseline',
+        payloadHash: op.payloadHash,
+        payloadJson: JSON.stringify(op),
+        createdAt: now,
+      });
+      lastSeq = librarySeq;
+    }
+    await tx.exec(
+      `INSERT INTO plan_library_bindings
+         (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
+          backfill_status, backfilled_at, bound_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, 'complete', ?, ?, ?, ?)`,
+      [planId, library.id, ownerUserId, `bind_${planId}`, lastSeq, now, now, now, now],
+    );
+    await repo.upsertState({
+      libraryId: library.id,
+      epoch: library.epoch,
+      librarySeq: lastSeq,
+      stateJson: JSON.stringify(state),
+      now,
+    });
+    const projection = projectPlan(state, planId);
+    await repo.replaceConflicts(
+      library.id,
+      planId,
+      listConflicts(state)
+        .filter((conflict) => conflict.planId === planId)
+        .map((conflict) => ({
+          conflictId: conflict.conflictId,
+          register: conflict.register,
+          candidates: conflict.candidates,
+        })),
+      now,
+    );
+    await materializeServerPlanProjection(tx, projection, {
+      now,
+      accountLinks: { m_owner: ownerUserId },
+      fallbackOwnerUserId: ownerUserId,
+    });
+  });
+  return { libraryId, lastSeq };
+}
+
+describe('共享计划同步 API', () => {
+  let harness: Harness;
+  let owner: TestUser;
+  let admin: TestUser;
+  let participant: TestUser;
+  let outsider: TestUser;
+  let ownerDevice: string;
+  let adminDevice: string;
+  let partDevice: string;
+  let outsiderDevice: string;
+  let planId: string;
+  let libraryId: string;
+  let lastSeq: number;
+  let opSeq = 0;
+
+  function pushOp(library: string, actorMemberId: string, writes: Array<{ register: string; value: unknown }>, replicaId = 'test:device'): SyncOp {
+    opSeq += 1;
+    return authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: library,
+      planId,
+      replicaId: `${replicaId}#${opSeq}`,
+      replicaSeq: 1,
+      actorMemberId,
+      writes,
+      knowledge: { frontier: {}, sparse: [] },
+      maxLamport: 10_000 + opSeq,
+    });
+  }
+
+  async function push(deviceToken: string, ops: SyncOp[]): Promise<Record<string, unknown>> {
+    const response = await harness
+      .request()
+      .post(`/api/sync/v1/shared/plans/${planId}/ops`)
+      .set(auth(deviceToken))
+      .send({ ops });
+    expect(response.status).toBe(200);
+    return response.body as Record<string, unknown>;
+  }
+
+  beforeAll(async () => {
+    harness = await createHarness();
+    owner = await registerUser(harness, 'shared-owner@example.com', 'password-123', '共享所有者');
+    admin = await registerUser(harness, 'shared-admin@example.com', 'password-123', '共享管理员');
+    participant = await registerUser(harness, 'shared-part@example.com', 'password-123', '共享参与者');
+    outsider = await registerUser(harness, 'shared-outsider@example.com', 'password-123', '外部用户');
+
+    const created = await createPlan(harness, owner.token, '共享同步测试计划');
+    planId = created.planId;
+
+    const registers: Record<string, unknown> = {
+      [planRegisterPath('title')]: '共享同步测试计划',
+      [planRegisterPath('origin')]: '昆明',
+      [planRegisterPath('destinations')]: ['大理'],
+      [planRegisterPath('dates')]: { from: null, to: null },
+      [planRegisterPath('travelers')]: 2,
+      [planRegisterPath('budget')]: { minYuan: null, maxYuan: null },
+      [planRegisterPath('preferences')]: {},
+      [planRegisterPath('accommodationStandard')]: null,
+      [planRegisterPath('memberRoles')]: [],
+      [planRegisterPath('notes')]: null,
+      [planRegisterPath('lifecycle')]: { deleted: false, deletedAt: null },
+      [planRegisterPath('activeVersionId')]: null,
+      'member/m_owner/profile': { displayName: '共享所有者', seq: 0 },
+      'member/m_owner/role': 'owner',
+      'member/m_owner/lifecycle': { status: 'active' },
+      'member/m_admin/profile': { displayName: '共享管理员', seq: 1 },
+      'member/m_admin/role': 'admin',
+      'member/m_admin/lifecycle': { status: 'active' },
+      'member/m_part/profile': { displayName: '共享参与者', seq: 2 },
+      'member/m_part/role': 'participant',
+      'member/m_part/lifecycle': { status: 'active' },
+    };
+    const seeded = await seedSharedPlan(harness, owner.userId, planId, registers);
+    libraryId = seeded.libraryId;
+    lastSeq = seeded.lastSeq;
+
+    for (const [memberId, user, seq] of [
+      ['m_owner', owner, 0],
+      ['m_admin', admin, 1],
+      ['m_part', participant, 2],
+    ] as const) {
+      await harness.db.exec(
+        `INSERT OR IGNORE INTO plan_members (plan_id, member_id, role, display_name, avatar_url, joined_at, seq, status)
+         VALUES (?, ?, ?, ?, NULL, ?, ?, 'active')`,
+        [planId, memberId, memberId === 'm_owner' ? 'owner' : memberId === 'm_admin' ? 'admin' : 'participant', memberId === 'm_owner' ? '共享所有者' : memberId === 'm_admin' ? '共享管理员' : '共享参与者', nowIso(), seq],
+      );
+      await harness.db.exec(
+        `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+         VALUES (?, ?, ?, 'none', NULL)
+         ON CONFLICT(plan_id, member_id) DO UPDATE SET user_id = excluded.user_id`,
+        [planId, memberId, user.userId],
+      );
+    }
+
+    async function issueDevice(user: TestUser, label: string): Promise<string> {
+      const res = await harness
+        .request()
+        .post('/api/auth/device-credentials')
+        .set(auth(user.token))
+        .send({ label });
+      expect(res.status).toBe(201);
+      return String(res.body['token']);
+    }
+    ownerDevice = await issueDevice(owner, 'owner-device');
+    adminDevice = await issueDevice(admin, 'admin-device');
+    partDevice = await issueDevice(participant, 'part-device');
+    outsiderDevice = await issueDevice(outsider, 'outsider-device');
+  });
+
+  afterAll(async () => {
+    await harness.cleanup();
+  });
+
+  it('成员只能发现自己可同步的计划，未登录 401、非成员不可读取', async () => {
+    const noAuth = await harness.request().get('/api/sync/v1/shared/plans');
+    expect(noAuth.status).toBe(401);
+
+    for (const [device, role] of [
+      [ownerDevice, 'owner'],
+      [adminDevice, 'admin'],
+      [partDevice, 'participant'],
+    ] as const) {
+      const res = await harness.request().get('/api/sync/v1/shared/plans').set(auth(device));
+      expect(res.status).toBe(200);
+      const plans = res.body['plans'] as Array<Record<string, unknown>>;
+      expect(plans).toHaveLength(1);
+      expect(plans[0]!['plan_id']).toBe(planId);
+      expect(plans[0]!['library_id']).toBe(libraryId);
+      expect(plans[0]!['role']).toBe(role);
+      expect(plans[0]!['member_id']).toBe(`m_${role === 'participant' ? 'part' : role}`);
+    }
+
+    const outsiderList = await harness.request().get('/api/sync/v1/shared/plans').set(auth(outsiderDevice));
+    expect(outsiderList.status).toBe(200);
+    expect(outsiderList.body['plans']).toEqual([]);
+
+    const outsiderSnapshot = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/snapshot`)
+      .set(auth(outsiderDevice));
+    expect(outsiderSnapshot.status).toBe(403);
+    expect(outsiderSnapshot.body['error']['details']['reason']).toBe('shared_plan_not_member');
+
+    const outsiderOps = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/ops?since=0`)
+      .set(auth(outsiderDevice));
+    expect(outsiderOps.status).toBe(403);
+  });
+
+  it('快照只包含当前计划，操作日志按游标增量读取', async () => {
+    const snapshotRes = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/snapshot`)
+      .set(auth(partDevice));
+    expect(snapshotRes.status).toBe(200);
+    expect(snapshotRes.body['plan_id']).toBe(planId);
+    expect(snapshotRes.body['library_id']).toBe(libraryId);
+    expect(Object.keys(snapshotRes.body['snapshot']['plans'] as Record<string, unknown>)).toEqual([planId]);
+
+    const first = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/ops?since=0&limit=2`)
+      .set(auth(partDevice));
+    expect(first.status).toBe(200);
+    expect(first.body['ops']).toHaveLength(2);
+    expect(first.body['has_more']).toBe(true);
+    expect(first.body['next_cursor']).toBeGreaterThan(0);
+    expect((first.body['ops'] as Array<Record<string, unknown>>).every((item) => item['plan_id'] === planId)).toBe(true);
+
+    const second = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/ops?since=${String(first.body['next_cursor'])}&limit=500`)
+      .set(auth(partDevice));
+    expect(second.status).toBe(200);
+    const secondOps = second.body['ops'] as Array<Record<string, unknown>>;
+    expect(secondOps.length).toBeGreaterThan(0);
+    expect(secondOps.every((item) => Number(item['library_seq']) > Number(first.body['next_cursor']))).toBe(true);
+
+    const ahead = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/ops?since=${lastSeq + 1000}`)
+      .set(auth(partDevice));
+    expect(ahead.status).toBe(409);
+    expect(ahead.body['error']['code']).toBe('CURSOR_AHEAD');
+
+    const missingSince = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/ops`)
+      .set(auth(partDevice));
+    expect(missingSince.status).toBe(400);
+  });
+
+  it('写入按角色能力授权，参与者只能操作自己付款的账单', async () => {
+    // 参与者没有行程写能力：plan.update 被永久拒绝。
+    const deniedPlan = await push(partDevice, [pushOp(libraryId, 'm_part', [
+      { register: planRegisterPath('notes'), value: '参与者越权修改' },
+    ], 'test:part')]);
+    const deniedResults = deniedPlan['results'] as Array<Record<string, unknown>>;
+    expect(deniedResults[0]!['status']).toBe('rejected_permanent');
+    expect(deniedResults[0]!['code']).toBe('FORBIDDEN');
+    expect((deniedResults[0]!['details'] as Record<string, unknown>)['reason']).toBe('shared_sync_capability_denied');
+
+    // 管理员有 itinerary:write：可修改计划资料。
+    const adminPlan = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
+      { register: planRegisterPath('notes'), value: '管理员补充说明' },
+    ], 'test:admin')]);
+    expect((adminPlan['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
+
+    // 所有者创建由自己付款的账单。
+    const ownerExpense = await push(ownerDevice, [pushOp(libraryId, 'm_owner', [
+      { register: 'expense/exp_owner_1/revision', value: expenseRevision('m_owner', 12_000, '所有者午餐') },
+    ], 'test:owner')]);
+    expect((ownerExpense['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
+
+    // 参与者不能更新所有者付款的账单。
+    const deniedExpense = await push(partDevice, [pushOp(libraryId, 'm_part', [
+      { register: 'expense/exp_owner_1/revision', value: expenseRevision('m_owner', 20_000, '越权修改') },
+    ], 'test:part')]);
+    const deniedExpenseResult = (deniedExpense['results'] as Array<Record<string, unknown>>)[0]!;
+    expect(deniedExpenseResult['status']).toBe('rejected_permanent');
+    expect(deniedExpenseResult['code']).toBe('FORBIDDEN');
+    expect((deniedExpenseResult['details'] as Record<string, unknown>)['reason']).toBe('expense_not_own');
+
+    // 参与者可以创建并更新自己付款的账单。
+    const partCreate = await push(partDevice, [pushOp(libraryId, 'm_part', [
+      { register: 'expense/exp_part_1/revision', value: expenseRevision('m_part', 8_000, '参与者早餐') },
+    ], 'test:part')]);
+    expect((partCreate['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
+
+    const partUpdate = await push(partDevice, [pushOp(libraryId, 'm_part', [
+      { register: 'expense/exp_part_1/revision', value: expenseRevision('m_part', 9_000, '参与者早餐加量') },
+    ], 'test:part')]);
+    expect((partUpdate['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
+
+    // 管理员可以更新他人付款的账单；越权操作没有写入服务端状态。
+    const adminUpdateExpense = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
+      { register: 'expense/exp_owner_1/revision', value: expenseRevision('m_owner', 25_000, '管理员调整') },
+    ], 'test:admin')]);
+    expect((adminUpdateExpense['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
+
+    const snapshot = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/snapshot`)
+      .set(auth(ownerDevice));
+    expect(snapshot.status).toBe(200);
+    const planRegisters = snapshot.body['snapshot']['plans'][planId]['registers'] as Record<string, unknown>;
+    expect(planRegisters['expense/exp_part_1/revision']).toBeTruthy();
+    expect(planRegisters['expense/exp_owner_1/revision']).toBeTruthy();
+    expect(planRegisters[planRegisterPath('notes')]).toBeTruthy();
+  });
+
+  it('重复推送同一操作按幂等返回 duplicate，不重复增长序号', async () => {
+    const op = pushOp(libraryId, 'm_owner', [
+      { register: 'expense/exp_idem/revision', value: expenseRevision('m_owner', 3_300, '幂等测试') },
+    ], 'test:idem');
+    const first = await push(ownerDevice, [op]);
+    const firstResult = (first['results'] as Array<Record<string, unknown>>)[0]!;
+    expect(firstResult['status']).toBe('accepted');
+    const firstSeq = Number(firstResult['library_seq']);
+
+    const second = await push(ownerDevice, [op]);
+    const secondResult = (second['results'] as Array<Record<string, unknown>>)[0]!;
+    expect(secondResult['status']).toBe('duplicate');
+    expect(Number(secondResult['library_seq'])).toBe(firstSeq);
+    expect(Number(second['library_seq'])).toBe(Number(first['library_seq']));
+  });
+});

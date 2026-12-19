@@ -69,6 +69,7 @@ import { ShareRepository } from './modules/share/repository.js';
 import { createSyncRouter } from './modules/sync/routes.js';
 import { createLegacySyncRetiredRouter } from './modules/sync/legacyRetired.js';
 import { createSyncCommandRouter } from './modules/syncLibrary/commandRoutes.js';
+import { createSharedSyncRouter } from './modules/syncLibrary/sharedSync.js';
 import { createSyncV1Router } from './modules/syncLibrary/syncApi.js';
 import { SyncRepository } from './modules/sync/repository.js';
 
@@ -171,19 +172,20 @@ export function createApp(context: AppContext): Express {
   // 维护窗口停写守卫：先于同步协议路由与所有业务写路由，窗口内仅放行只读方法。
   app.use(createMaintenanceWindowGuard({ db }));
 
+  // 共享计划离线同步：按计划路径读写所有者账号库，必须在 v1 前缀之前挂载。
+  const syncApiDeps = {
+    db,
+    config,
+    logger,
+    users: context.users,
+    sessions: context.sessions,
+    credentials: new DeviceCredentialRepository(db),
+  };
+  app.use('/api/sync/v1/shared', createSharedSyncRouter(syncApiDeps));
+
   // 同步域：账号计划库同步协议 v1（设备凭证鉴权，独立 JSON 限制与限流）。
   // 必须挂在通用 JSON 解析之前，避免全局 2MB 限制约束同步批次。
-  app.use(
-    '/api/sync/v1',
-    createSyncV1Router({
-      db,
-      config,
-      logger,
-      users: context.users,
-      sessions: context.sessions,
-      credentials: new DeviceCredentialRepository(db),
-    }),
-  );
+  app.use('/api/sync/v1', createSyncV1Router(syncApiDeps));
 
   app.use(express.json({ limit: config.jsonBodyLimit }));
   app.use(express.urlencoded({ extended: true, limit: config.jsonBodyLimit }));
