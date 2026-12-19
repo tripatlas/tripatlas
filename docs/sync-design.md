@@ -495,7 +495,7 @@
 ### 9.5 移动端接入
 
 - 保持 `AppMode='local'`；新增可选能力（远程连接、自有计划同步）与 `SyncPort`，动态连接/绑定/同步/维护状态只由 `SyncPort` 提供；未绑定时界面与行为不变。
-- 移动端复用共享 React UI（`@tripatlas/ui`）与统一应用服务契约，不直接导入 `packages/sync` 的操作信封、发件箱或合并引擎；同步状态、可执行操作与错误码文案经 `SyncPort` 与 `@tripatlas/core/sync` 的纯视图模型提供。在线专属能力（账号、协作、公开分享、平台管理等）由 `CapabilityProfile` 与可选扩展端口控制，缺失时不渲染入口。
+- 移动端复用共享 React UI（`@tripatlas/ui/online`）与统一应用服务契约，不直接导入 `packages/sync` 的操作信封、发件箱或合并引擎；同步状态、可执行操作与错误码文案经 `SyncPort` 与 `@tripatlas/core/sync` 的纯视图模型提供。在线专属能力（账号、协作、公开分享、平台管理等）由 `CapabilityProfile` 与可选扩展端口控制，缺失时不渲染入口。
 - 移动端构建打包共享 UI 及其依赖；在线专属页面经路由懒加载不进入本地首屏 chunk，登录、绑定预览、同步状态、设备管理与冲突解决页面复用共享路由与组件，不维护独立视图切换壳；页面不判断 Capacitor/Web 环境。
 - 传输以独立原生 HTTPS 同步通道为主：GET/POST、blob 流式上传下载、响应大小上限、取消与超时、TLS-only（调试 localhost 显式开关）、禁止跨源重定向与鉴权头转发、证书错误明确提示。WebView `fetch` 仅作开发回退，且只在明确网络或 CORS 错误时回退。CORS 来源 `https://localhost` 的部署说明写入运维文档。
 - 同步触发时机：回前台、网络恢复、手动触发、绑定与解绑后；不做常驻后台同步。
