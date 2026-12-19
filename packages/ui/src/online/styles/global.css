@@ -4802,8 +4802,8 @@ article.daycard > .ta-rec__panel{
   padding-right: env(safe-area-inset-right);
 }
 
-@media (max-width: 768px){
-  /* 触屏可点控件至少 44px，避免小按钮难以点中 */
+@media (max-width: 768px), (pointer: coarse){
+  /* 触屏可点控件至少 44px，避免小按钮难以点中（横竖屏一致） */
   .ta-shell .MuiButton-root,
   .ta-shell .MuiIconButton-root,
   .ta-shell .MuiTab-root,
@@ -4816,6 +4816,30 @@ article.daycard > .ta-rec__panel{
     min-width: 44px;
   }
 
+  .ta-shell .ta-nav__item{
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .ta-shell .ta-timeline__chip{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* 渲染器注入的日期筛选与节点记账入口同样遵守 44px 触控目标 */
+  .ta-shell .trip-render-host .chips button,
+  .ta-shell .trip-render-host .ta-rec__act{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .ta-shell .MuiInputBase-root{
     min-height: 44px;
   }
@@ -4824,6 +4848,24 @@ article.daycard > .ta-rec__panel{
     min-height: 44px;
   }
 
+  /* 地图浮层经 Portal 挂到 body，触控目标也不能小于 44px */
+  .ta-sketch__zoom button,
+  .ta-map-overlay__close{
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ta-sketch__clear,
+  .ta-map-sheet__item{
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 768px){
   /* 横向滚动容器保留惯性滚动，避免子元素撑破视口 */
   .ta-shell .ta-tablewrap,
   .ta-shell .ta-plangrid,

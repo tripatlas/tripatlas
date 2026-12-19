@@ -14,6 +14,7 @@
     "check:release-secrets": "node scripts/check-release-secrets.mjs",
     "device:smoke": "node scripts/device-smoke.mjs",
     "sync:https:smoke": "node scripts/sync-https-smoke.mjs",
+    "layout:smoke": "node scripts/layout-smoke.mjs",
     "android:release": "npm run build && node scripts/check-release-secrets.mjs dist && cap sync android && node scripts/run-gradle.mjs assembleRelease bundleRelease && node scripts/check-release-secrets.mjs android/app/build/outputs"
   },
   "dependencies": {

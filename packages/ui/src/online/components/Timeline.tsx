@@ -51,7 +51,7 @@ export function Timeline({
     >
       <div role="group" aria-label="时间轴视图模式" style={{ display: 'flex', gap: 4 }}>
         <button
-          type="button"
+          type="button" className="ta-timeline__chip"
           onClick={() => onModeChange('day')}
           aria-pressed={mode === 'day'}
           style={chipStyle(mode === 'day')}
@@ -60,7 +60,7 @@ export function Timeline({
           按天
         </button>
         <button
-          type="button"
+          type="button" className="ta-timeline__chip"
           onClick={() => onModeChange('phase')}
           aria-pressed={mode === 'phase'}
           style={chipStyle(mode === 'phase')}
@@ -83,7 +83,7 @@ export function Timeline({
         {mode === 'day' ? (
           <>
             <button
-              type="button"
+              type="button" className="ta-timeline__chip"
               onClick={() => onSelectDay(null)}
               style={chipStyle(selectedDay === null)}
               data-testid="timeline-day-all"
@@ -96,7 +96,7 @@ export function Timeline({
               return (
                 <button
                   key={day.day_no}
-                  type="button"
+                  type="button" className="ta-timeline__chip"
                   onClick={() => onSelectDay(active ? null : day.day_no)}
                   style={chipStyle(active)}
                   aria-pressed={active}
@@ -112,7 +112,7 @@ export function Timeline({
         ) : (
           <>
             <button
-              type="button"
+              type="button" className="ta-timeline__chip"
               onClick={() => onSelectDay(null)}
               style={chipStyle(selectedDay === null)}
               data-testid="timeline-phase-all"
@@ -127,7 +127,7 @@ export function Timeline({
               return (
                 <button
                   key={phase.id}
-                  type="button"
+                  type="button" className="ta-timeline__chip"
                   onClick={() => onSelectDay(active ? null : phase.start_day_no)}
                   style={chipStyle(active)}
                   aria-pressed={active}
