@@ -460,7 +460,8 @@
 | 草稿与 AI 临时生成 | 允许 | 允许 | 允许临时生成 |
 | 草稿/AI 正式采纳 | 本地服务 | 现有路径 | 仅命令层单事务采纳 |
 | MCP 与平台 AI 正式写回 | 不适用 | 保持现有行为 | 仅读取 + `version.create` / `draft.adopt` 命令写回（按有效成员身份解析 actor） |
-| 彻底删除整计划 | 仅本地删除 | 现有在线路径 | 在线 owner 二次确认或回收站到期（默认 30 天）自动执行的库级清除 |
+| 计划删除/恢复（回收站） | 仅本地删除 | 在线 owner 路由；删除即撤销全部公开分享链接并审计，恢复不重新生效 | 仅命令层 `plan.delete`/`plan.restore`；同样撤销分享、保留绑定与成员并写生命周期审计 |
+| 彻底删除整计划 | 仅本地删除 | 在线 owner 二次确认（`POST /api/plans/:planId/purge`，先经引用预检；阻塞引用返回 409 并写失败审计） | 在线 owner 二次确认（统一 purge 路由或 `sync-commands/purge`，先经引用预检）或回收站到期（默认 30 天）自动执行的库级清除 |
 | 投影只读与管理视图 | 不适用 | 现有路径 | 由投影与读模型提供 |
 
 说明：绑定标记是服务端判定已绑定计划的唯一依据；所有新增写路由默认需要显式加入白名单才能放行，不允许仅对已知旁路做黑名单拦截。
@@ -507,7 +508,7 @@
 
 - 版本不可变：`plans.active_version_id` 是生效版本的唯一指针，`itinerary_versions` 不再有 `is_active` 与 `(plan_id, version_no)` 唯一约束；`version_no` / `display_order` 只用于展示与兼容。阶段更新（`setPhases`）、恢复、补丁等一律创建带 `derived_from_version_id` 的新派生版本并切换指针，旧版本内容不再原地修改；删除版本写 `deleted_at` 墓碑，墓碑行使 `version_no` 分配不复用。
 - 版本标识：草稿、AI 编辑、MCP 与冻结分享以 `version_id` 作为版本身份；草稿与 AI 优先接受 `base_version_id`，旧字段 `base_version_no` 仅做兼容映射（基准不存在或已删除返回 409）；采纳记录 `derived_from_version_id` 与 `adopted_version_id`。冻结分享保存 `frozen_version_id`，按 ID 读取包含墓碑版本的内容，阶段更新不改变冻结分享内容。
-- 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用；命令层先撤销分享、转为独立快照或清理草稿并写审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
+- 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用；普通软删除时已自动撤销全部公开/冻结分享链接（恢复不重新生效），owner 彻底删除（统一 `POST /api/plans/:planId/purge` 与已绑定 `sync-commands/purge`）在预检存在阻塞引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved`）并写失败审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
 - 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
 - `importLevel`：同步寄存器与命令层要求显式提供 `L0`–`L3` 之一；历史数据库空值或纯空白在迁移 / v1 备份导入时映射为 `L0`，其它非空非法值拒绝迁移或导入并回滚，不静默归一。
 - 本地迁移与备份：`LOCAL_MIGRATIONS` 只追加版本、不修改已发布迁移；`formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，`v1` 与 `v2` 长期可导入且其它版本拒绝。导入校验每个附件的大小、大小上限（5 MiB）与 SHA-256；v1 将成员扁平列拆为 `plan_members` + `plan_member_accounts` 并剥离账号链接、把 `is_active` 映射到 `plans.active_version_id`、补全版本与附件列；矛盾标记、重复/未知文件与哈希不一致拒绝。恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
@@ -518,7 +519,7 @@
 
 ### 10.1 普通删除与彻底删除
 
-- 普通删除为回收站加墓碑寄存器，可恢复。
+- 普通删除为回收站加墓碑寄存器，可恢复；共享/已绑定计划软删除立即撤销全部未撤销公开分享链接（含冻结分享）并写 `plan.lifecycle.delete` 审计，恢复写 `plan.lifecycle.restore` 审计且不自动恢复分享链接，同步绑定与成员关系保持不变。
 - 回收站默认保留 30 天（`RECYCLE_BIN_RETENTION_DAYS` 可配置）；服务端启动后立即执行一次并在 `RECYCLE_BIN_SWEEP_INTERVAL_MS`（默认 1 小时，0 禁用后台定时清扫）周期扫描过期计划，也可用 `npm run recycle-bin --workspace=@tripatlas/server -- sweep [--dry-run] [--now <iso>] [--limit <n>]` 手动执行。
 - 过期计划先经 `collectPlanPurgeReferences` 引用预检：存在未撤销冻结分享、未采纳草稿基线引用或已采纳草稿版本引用时跳过，记录 `plan.recycle_bin_skipped` 告警日志并写 `plan.purge`（`result=failed`、`reason=purge_references_unresolved`）审计，同一回收站周期只写一次跳过审计；引用解除后下一轮继续清除。恢复计划会清除 `deleted_at`，恢复后的计划不再过期。
 - 无阻塞引用时自动彻底清除：未绑定计划在单事务删除该计划全部投影与依赖行并写 `plan.purge` 审计（`reason=recycle_bin_expired`）；已绑定计划以系统触发走库级清除（`trigger=recycle_bin_expired`）：获取库写锁并提升 `library_epoch` / purge 水位 → 单事务删除该计划投影、该计划全部操作日志、包含该计划的快照、冲突、作用域内幂等记录、草稿与 AI 引用、搜索与花名册 → 仅保留无内容 purge 墓碑（`reason=recycle_bin_expired`、`purged_by_user_id=system:recycle_bin`）→ 禁止该计划 blob 下载，提交后 GC 无引用 blob → 写审计（仅元数据）。owner 仍可在线二次确认立即彻底删除已绑定计划（`reason=owner_purge`）；自动过期清除的审计操作者为 `system:recycle_bin`（角色 `system`）。
@@ -614,14 +615,16 @@
 
 - 账号成员邀请、接受邀请、角色变更、移除、主动退出与解绑账号链接在已绑定计划上接入命令层：邀请创建不写寄存器但写 `plan.member.invite` 审计；角色变更写 `member/<id>/role`（`member.update`），移除或主动退出写 `member/<id>/lifecycle = left` 并清除账号链接（`member.remove` / `member.leave`，`plan_member_accounts.user_id` 置空），解绑账号链接写 `member.unlink` 并通过命令层 `accountLinks` 物化清空账号链接、成员保留为匿名有效成员；接受邀请写新成员 `profile/role/lifecycle` 并在同事务递增邀请使用次数。所有成员写操作同时写入 `plan.member.*` 与 `plan.command.apply` 审计。
 - 已绑定计划的账号成员收到设备授权后，经 `/api/sync/v1/shared` 发现可同步计划；多台设备按最新成员关系独立鉴权，成员被移除、主动退出、账号链接解绑或角色降级后，后续发现/快照/推送立即按新身份校验：失去成员身份返回 `shared_plan_not_member`，角色降级后超出新权限的操作在共享推送中按操作返回 `rejected_permanent/FORBIDDEN`（客户端隔离）。成员主动移除自己的本地副本不影响服务端数据。
-- 未绑定计划保持现有在线协作行为：`POST /api/plans/:planId/leave` 供非 owner 成员退出（未结清余额需 `confirm`），`POST /api/plans/:planId/members/:memberId/unlink` 供 owner/admin 解绑非 owner 成员的账号链接；owner 不能直接退出或被解绑，已绑定计划不再允许绕过命令层直接改成员、账单或计划字段。
+- 未绑定计划与退出/解绑在线路由：`POST /api/plans/:planId/leave` 供非 owner 成员退出（未结清余额需 `confirm`），`POST /api/plans/:planId/members/:memberId/unlink` 供 owner/admin 解绑非 owner 成员的账号链接；owner 不能直接退出或被解绑，未绑定计划保留现有在线协作行为；已绑定计划不再允许绕过命令层直接改成员、账单或计划字段。
+- 共享/已绑定计划生命周期：普通删除（回收站）由 owner 通过 `plan.delete` 命令或在线未绑定路由执行，立即撤销该计划全部未撤销公开分享链接（含冻结分享）并写 `plan.lifecycle.delete` 与 `plan.command.apply` 审计；同步绑定、账号成员与本地共享副本保持不变，不自动退出同步库或切回在线专用。恢复由 owner 通过 `plan.restore` 命令或在线未绑定路由执行并写 `plan.lifecycle.restore` 审计，已撤销分享链接不会自动重新生效。在线 owner 可通过 `POST /api/plans/:planId/purge`（`confirm_plan_id` 必须等于计划 ID，需 `plan:delete`）或已绑定计划的 `POST /api/plans/:planId/sync-commands/purge` 二次确认彻底删除；彻底删除前先经 `collectPlanPurgeReferences` 预检，存在未撤销冻结分享、未采纳草稿基线引用或已采纳草稿版本引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved` 及阻塞计数）并写 `plan.purge`（`result=failed`）审计，不删除任何数据；解除引用后未绑定计划单事务删除全部投影与依赖行并写 `plan.purge`（`reason=owner_purge`），已绑定计划走库级清除（见 §10.1）。
+- 在线显式转协作/分享：账号邀请/接受、角色变更、移除与公开分享链接创建/撤销只能通过在线显式操作开启，分别写 `plan.member.*`、`plan.share_link.create` / `plan.share_link.revoke` 审计（不记录令牌或密码）；已绑定/共享计划新增成员或分享链接后保持绑定与同步能力，不自动回退为在线专用，反向也不会自动合并。
 
 ### 13.2 客户端本地副本
 
 - 本地新增共享副本表（迁移 v8）：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
 - 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误（`shared_plan_not_member` 等）时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。pass 结果区分 `removedPlans` 原因（`membership_removed` 成员移除/解绑、`plan_unavailable` 计划不可用、`account_changed` 账号切换）并记录 `roleChanges`（成员角色变化）；`SyncPort.syncNow` 将其转为 `notices` 并在 `data-changed` 事件携带 `removedPlanIds`，同步面板展示清理与角色变更提示，提示超出新角色的离线修改会在推送时被隔离。
 - 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离到 `quarantined` 并对其因果依赖传递隔离；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。`SyncPort` 读模型、状态、`syncNow` 与 `resolveConflict` 聚合自有绑定与共享副本；`listConflicts`/`resolveConflict` 对共享计划使用共享运行时与共享同步 pass。
-- 账号切换或解绑不删除本地其他账号/计划副本之外的业务数据；权限收回只清理对应共享计划副本，不影响本机自有计划。
+- 分享与生命周期边界：公开分享链接的创建/撤销经 `share:manage` 在线显式操作并写 `plan.share_link.create` / `plan.share_link.revoke` 审计（`revoked=1` 的链接公开访问返回 `410 LINK_REVOKED`）；已撤销链接在计划恢复后不会自动重新生效。
 
 ### 13.3 守卫、能力与统一视图
 
@@ -633,7 +636,6 @@
 
 以下能力不在当前同步实现范围内，留待后续按 [TODO.md](../TODO.md) 逐项设计与实现：
 
-- 分享与生命周期完整规则：共享计划删除/恢复/彻底删除规则、冻结分享撤销要求，以及在线显式转协作/共享；同步只在显式操作后开启，不自动回退。
 - 账号合并首版不做自动合并，仅保留运营核验后的单计划/资源迁移工具；跨实例迁移采用维护窗口离线导出导入包并按约定提升 epoch、撤销凭证与审计。
 - 多本地空间管理（多个独立空间；单设备同账号仅一个绑定空间）；PC / iOS / Linux 客户端（Windows/macOS/Linux 桌面端与 iOS，桌面端首选 Tauri，Linux 同批构建目标优先 AppImage，iOS 单独排期）。
 - 暂不纳入：端到端加密、本地数据库加密、在线无停机回填与双写、多应用实例与共享限流、附件断点续传与分块上传（保持 5 MiB 单请求上限）、后台常驻同步（同步仍仅在回前台、网络恢复与手动操作时触发），以及除 PC / iOS / Linux 外的新客户端壳。

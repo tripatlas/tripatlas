@@ -66,6 +66,12 @@ export interface BoundCommandContext {
   state: MergeState;
   projection: PlanProjection;
   now: string;
+  /** 操作者审计上下文（供命令构造器写业务审计）。 */
+  actorUserId: string;
+  actorPlatformRole: string;
+  actorIp: string;
+  actorUserAgent: string | null;
+  actorRequestId: string | null;
 }
 
 /** 回调返回的命令结果。 */
@@ -268,6 +274,11 @@ export async function executeBoundCommand(
       state,
       projection,
       now,
+      actorUserId: spec.actor.userId,
+      actorPlatformRole: spec.actor.platformRole,
+      actorIp: spec.actor.ip,
+      actorUserAgent: spec.actor.userAgent,
+      actorRequestId: spec.actor.requestId,
     });
 
     const writes = output.writes ?? [];

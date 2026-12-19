@@ -175,7 +175,10 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
   planPurge: {
     local: { decision: 'allowed', note: '仅本地删除' },
     onlineOnly: EXISTING,
-    bound: { decision: 'online_only', note: '仅在线 owner 二次确认的库级清除' },
+    bound: {
+      decision: 'online_only',
+      note: '仅在线 owner 二次确认（同步命令 purge 或统一 purge 路由）；先经引用预检，存在未撤销冻结分享或草稿版本引用时拒绝',
+    },
   },
   projectionRead: {
     local: NOT_APPLICABLE,

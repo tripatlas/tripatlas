@@ -388,6 +388,7 @@ export function createApp(context: AppContext): Express {
         itinerary: context.itinerary,
         expenses: context.expenses,
         logger,
+        config,
       },
       rbacDeps,
     ),

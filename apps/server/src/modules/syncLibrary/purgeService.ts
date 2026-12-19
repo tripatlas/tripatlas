@@ -23,6 +23,7 @@ import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
+import { collectPlanPurgeReferences, type PlanPurgeReferences } from '../plans/purgePreflight.js';
 import { SyncLibraryRepository } from './repository.js';
 
 export interface PurgeBoundPlanActor {
@@ -67,6 +68,7 @@ interface PurgeTransactionResult {
   deletedOps: number;
   candidateShas: string[];
   purgedAt: string;
+  blocked?: PlanPurgeReferences;
 }
 
 export async function purgeBoundPlan(
@@ -122,6 +124,40 @@ export async function purgeBoundPlan(
       if (stillExpired === 0) {
         throw AppError.notFound('计划不在回收站或尚未过期');
       }
+    }
+
+    const refs = await collectPlanPurgeReferences(tx, input.planId);
+    if (refs.blockers > 0) {
+      if (!systemExpiry) {
+        await writeAudit(tx, {
+          actorUserId: input.actor.userId,
+          actorRole: input.actor.platformRole,
+          action: 'plan.purge',
+          targetType: 'plan',
+          targetId: input.planId,
+          result: 'failed',
+          afterSnapshot: {
+            library_id: library.id,
+            frozen_share_links: refs.frozenShareLinks.length,
+            draft_baselines: refs.draftBaselines.length,
+            adopted_version_refs: refs.adoptedVersionRefs.length,
+          },
+          reason: 'purge_references_unresolved',
+          ip: input.actor.ip,
+          userAgent: input.actor.userAgent ?? null,
+          requestId: input.actor.requestId,
+        });
+      }
+      return {
+        idempotent: false,
+        libraryId: library.id,
+        newEpoch: Number(library.epoch),
+        purgeSeq: Number(library.purge_watermark),
+        deletedOps: 0,
+        candidateShas: [],
+        purgedAt: now,
+        blocked: refs,
+      };
     }
 
     const stateRow = await repo.findState(library.id);
@@ -265,6 +301,21 @@ export async function purgeBoundPlan(
       purgedAt,
     };
   });
+
+  if (txResult.blocked) {
+    const blocked = txResult.blocked;
+    throw new AppError(
+      409,
+      'CONFLICT',
+      {
+        reason: 'purge_references_unresolved',
+        frozen_share_links: blocked.frozenShareLinks.length,
+        draft_baselines: blocked.draftBaselines.length,
+        adopted_version_refs: blocked.adoptedVersionRefs.length,
+      },
+      '彻底删除前请先解除引用：撤销未撤销的冻结分享，并处理引用行程版本的草稿',
+    );
+  }
 
   if (txResult.idempotent) {
     return {

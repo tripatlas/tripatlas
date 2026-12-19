@@ -250,15 +250,16 @@ export async function listShareLinks(deps: ShareServiceDeps, planId: string): Pr
  * @param planId 计划 id。
  * @param linkId 分享链接 id。
  */
-export async function revokeShareLink(deps: ShareServiceDeps, planId: string, linkId: string): Promise<void> {
+export async function revokeShareLink(deps: ShareServiceDeps, planId: string, linkId: string): Promise<boolean> {
   const row = await deps.share.findByPlanAndId(planId, linkId);
   if (!row) throw AppError.notFound('分享链接不存在');
   const changed = await deps.share.revoke(planId, linkId, nowIso());
   if (!changed) {
     // 幂等：已撤销即视为成功。首次撤销时已 deleteByPrefix 清过整个前缀，重放无需再清。
-    return;
+    return false;
   }
   deps.cache.deleteByPrefix(SHARE_CACHE_PREFIX);
+  return true;
 }
 
 /**

@@ -51,6 +51,7 @@ import { purgeBoundPlan } from './purgeService.js';
 import { assertEntityCapacity } from './entityLimits.js';
 import { runCore } from '../../lib/coreErrors.js';
 import { sha256 } from '../../lib/crypto.js';
+import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { newId } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
@@ -903,7 +904,10 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
             planId,
             command,
             (ctx) =>
-              buildPlanLifecycle(ctx, command === 'plan.delete', { deleted: command === 'plan.delete', deletedAt: command === 'plan.delete' ? ctx.now : null }),
+              buildPlanLifecycle(ctx, command === 'plan.delete', {
+                deleted: command === 'plan.delete',
+                deletedAt: command === 'plan.delete' ? ctx.now : null,
+              }),
             baseline,
             idempotencyKey,
           );
@@ -1210,15 +1214,42 @@ function buildPlanUpdate(ctx: BoundCommandContext, payload: z.infer<typeof planU
   };
 }
 
-function buildPlanLifecycle(
+async function buildPlanLifecycle(
   ctx: BoundCommandContext,
   deleted: boolean,
   lifecycle: { deleted: boolean; deletedAt: string | null },
 ) {
-  void ctx;
+  let revokedShareLinks = 0;
+  if (deleted) {
+    // 共享计划进入回收站：立即撤销所有公开分享链接（冻结分享一并撤销，后续彻底删除无需再解除引用）；
+    // 同步绑定、账号成员与本地副本保持不变，恢复后链接不会自动重新生效。
+    revokedShareLinks = await ctx.tx.exec(
+      'UPDATE share_links SET revoked = 1, revoked_at = ? WHERE plan_id = ? AND revoked = 0',
+      [ctx.now, ctx.planId],
+    );
+  }
+  await writeAudit(ctx.tx, {
+    actorUserId: ctx.actorUserId,
+    actorRole: ctx.actorPlatformRole,
+    action: deleted ? 'plan.lifecycle.delete' : 'plan.lifecycle.restore',
+    targetType: 'plan',
+    targetId: ctx.planId,
+    result: 'success',
+    afterSnapshot: {
+      deleted,
+      deleted_at: lifecycle.deletedAt,
+      revoked_share_links: revokedShareLinks,
+      shared_plan: true,
+    },
+    reason: deleted ? 'shared_plan_soft_delete' : null,
+    ip: ctx.actorIp,
+    userAgent: ctx.actorUserAgent,
+    requestId: ctx.actorRequestId,
+  });
   return {
     writes: [{ register: planRegisterPath('lifecycle'), value: lifecycle }],
-    result: { deleted, deleted_at: lifecycle.deletedAt },
+    result: { deleted, deleted_at: lifecycle.deletedAt, revoked_share_links: revokedShareLinks },
+    auditAfter: { revoked_share_links: revokedShareLinks },
   };
 }
 

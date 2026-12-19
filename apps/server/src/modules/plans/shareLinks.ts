@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCapability, type RbacDeps } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
+import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { ShareServiceDeps } from '../share/service.js';
@@ -68,6 +69,27 @@ export function createShareLinksRouter(deps: ShareLinksDeps, rbac: RbacDeps): Ro
       if (!member) throw AppError.forbidden({ capability: 'share:manage' }, '你不是该旅行的成员');
       const body = req.body as z.infer<typeof createLinkSchema>;
       const result = await createShareLink(deps, planId, member.member_id, body);
+      // 在线显式开启/变更公开分享的审计；不记录令牌、密码或密文。
+      await writeAudit(deps.db, {
+        actorUserId: req.user!.id,
+        actorRole: req.user!.platform_role ?? 'user',
+        action: 'plan.share_link.create',
+        targetType: 'share_link',
+        targetId: result.id,
+        result: 'success',
+        afterSnapshot: {
+          plan_id: planId,
+          mode: body.mode ?? 'latest',
+          expires_at: result.expires_at,
+          has_password: Boolean(body.password),
+          max_views: body.max_views ?? null,
+          show_map: body.show_map ?? true,
+        },
+        reason: null,
+        ip: req.ip ?? 'unknown',
+        userAgent: req.header('user-agent') ?? null,
+        requestId: req.requestId ?? null,
+      });
       res.status(201).json(result);
     },
   );
@@ -89,7 +111,24 @@ export function createShareLinksRouter(deps: ShareLinksDeps, rbac: RbacDeps): Ro
     requireAuth(rbac),
     requireCapability(rbac, 'share:manage'),
     async (req: Request, res: Response) => {
-      await revokeShareLink(deps, String(req.params['planId']), String(req.params['linkId']));
+      const planId = String(req.params['planId']);
+      const linkId = String(req.params['linkId']);
+      const changed = await revokeShareLink(deps, planId, linkId);
+      if (changed) {
+        await writeAudit(deps.db, {
+          actorUserId: req.user!.id,
+          actorRole: req.user!.platform_role ?? 'user',
+          action: 'plan.share_link.revoke',
+          targetType: 'share_link',
+          targetId: linkId,
+          result: 'success',
+          afterSnapshot: { plan_id: planId, revoked: true },
+          reason: null,
+          ip: req.ip ?? 'unknown',
+          userAgent: req.header('user-agent') ?? null,
+          requestId: req.requestId ?? null,
+        });
+      }
       res.status(204).end();
     },
   );

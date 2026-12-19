@@ -54,7 +54,10 @@ interface DraftRefRow extends Row {
 }
 
 /** 盘点计划彻底清除前仍存在的冻结分享、草稿基线与已采纳引用。 */
-export async function collectPlanPurgeReferences(db: Database, planId: string): Promise<PlanPurgeReferences> {
+export async function collectPlanPurgeReferences(
+  db: Pick<Database, 'query'>,
+  planId: string,
+): Promise<PlanPurgeReferences> {
   const shares = await db.query<ShareRefRow>(
     `SELECT id, frozen_version_id
        FROM share_links

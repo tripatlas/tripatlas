@@ -304,18 +304,19 @@ describe('回收站自动过期清扫', () => {
     expect(skipped.scanned).toBe(1);
     expect(skipped.skipped).toBe(1);
     expect(skipped.purged).toBe(0);
+    // 软删除已撤销冻结分享，剩余阻塞引用为草稿基线。
     expect(skipped.plans[0]).toMatchObject({
       plan_id: planId,
       outcome: 'skipped',
-      blockers: 2,
+      blockers: 1,
       reason: 'purge_references_unresolved',
     });
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.message).toBe('plan.recycle_bin_skipped');
     expect(warnings[0]?.fields).toMatchObject({
       planId,
-      blockers: 2,
-      frozenShareLinks: 1,
+      blockers: 1,
+      frozenShareLinks: 0,
       draftBaselines: 1,
       adoptedVersionRefs: 0,
     });

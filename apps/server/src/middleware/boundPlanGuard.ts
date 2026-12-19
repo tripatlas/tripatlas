@@ -93,6 +93,8 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
         const boundBusinessRoute = restSegments[0] === 'expenses' || restSegments[0] === 'share-links';
         const ownershipTransfer =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
+        const planPurge =
+          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'purge';
         if (
           !commandLayer &&
           !temporaryDraftCreate &&
@@ -103,6 +105,7 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           !memberLeave &&
           !boundBusinessRoute &&
           !ownershipTransfer &&
+          !planPurge &&
           (await isPlanBound(deps.db, planId))
         ) {
           rejectBoundPlan(req.method, path, planId);

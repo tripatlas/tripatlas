@@ -382,14 +382,47 @@ export async function updatePlan(
  * @param planId 计划 id。
  * @param role 当前角色。
  */
-export async function deletePlan(deps: PlanServiceDeps, planId: string, role: PlanRole): Promise<void> {
+export async function deletePlan(
+  deps: PlanServiceDeps,
+  planId: string,
+  role: PlanRole,
+  actor?: PlanTransferActor,
+): Promise<void> {
   if (!hasCapability(role, 'plan:delete')) {
     throw AppError.forbidden({ capability: 'plan:delete', actual_role: role }, '只有 owner 可以删除整个计划');
   }
   const row = await deps.plans.findById(planId);
   if (!row) throw AppError.notFound('计划不存在');
-  const ok = await deps.plans.softDelete(planId);
-  if (!ok) throw AppError.conflict({ reason: 'already_deleted' }, '计划已在回收站中');
+  const at = nowIso();
+  let revokedShareLinks = 0;
+  await deps.db.transaction(async (tx) => {
+    const changed = await tx.exec(
+      'UPDATE plans SET deleted_at = ?, status = ?, updated_at = ?, revision = revision + 1 WHERE id = ? AND deleted_at IS NULL',
+      [at, 'archived', at, planId],
+    );
+    if (changed === 0) throw AppError.conflict({ reason: 'already_deleted' }, '计划已在回收站中');
+    revokedShareLinks = await tx.exec(
+      'UPDATE share_links SET revoked = 1, revoked_at = ? WHERE plan_id = ? AND revoked = 0',
+      [at, planId],
+    );
+    await writeAudit(tx, {
+      actorUserId: actor?.userId ?? 'system',
+      actorRole: actor?.platformRole ?? 'system',
+      action: 'plan.lifecycle.delete',
+      targetType: 'plan',
+      targetId: planId,
+      result: 'success',
+      afterSnapshot: {
+        deleted_at: at,
+        revoked_share_links: revokedShareLinks,
+        shared_plan: row.owner_user_id !== null,
+      },
+      reason: 'shared_plan_soft_delete',
+      ip: actor?.ip ?? 'system',
+      userAgent: actor?.userAgent ?? null,
+      requestId: actor?.requestId ?? null,
+    });
+  });
 }
 
 /**
@@ -399,14 +432,38 @@ export async function deletePlan(deps: PlanServiceDeps, planId: string, role: Pl
  * @param planId 计划 id。
  * @param role 当前角色。
  */
-export async function restorePlan(deps: PlanServiceDeps, planId: string, role: PlanRole): Promise<PlanView> {
+export async function restorePlan(
+  deps: PlanServiceDeps,
+  planId: string,
+  role: PlanRole,
+  actor?: PlanTransferActor,
+): Promise<PlanView> {
   if (!hasCapability(role, 'plan:delete')) {
     throw AppError.forbidden({ capability: 'plan:delete', actual_role: role }, '只有 owner 可以恢复计划');
   }
   const row = await deps.plans.findById(planId);
   if (!row) throw AppError.notFound('计划不存在');
-  const ok = await deps.plans.restore(planId);
-  if (!ok) throw AppError.conflict({ reason: 'not_deleted' }, '计划不在回收站中');
+  const at = nowIso();
+  await deps.db.transaction(async (tx) => {
+    const changed = await tx.exec(
+      "UPDATE plans SET deleted_at = NULL, status = 'active', updated_at = ?, revision = revision + 1 WHERE id = ? AND deleted_at IS NOT NULL",
+      [at, planId],
+    );
+    if (changed === 0) throw AppError.conflict({ reason: 'not_deleted' }, '计划不在回收站中');
+    await writeAudit(tx, {
+      actorUserId: actor?.userId ?? 'system',
+      actorRole: actor?.platformRole ?? 'system',
+      action: 'plan.lifecycle.restore',
+      targetType: 'plan',
+      targetId: planId,
+      result: 'success',
+      afterSnapshot: { restored_at: at, share_links_reactivated: false, shared_plan: true },
+      reason: null,
+      ip: actor?.ip ?? 'system',
+      userAgent: actor?.userAgent ?? null,
+      requestId: actor?.requestId ?? null,
+    });
+  });
   const restored = await deps.plans.findById(planId);
   if (!restored) throw AppError.notFound('计划不存在');
   return toPlanView(deps, restored, role);

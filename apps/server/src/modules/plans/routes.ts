@@ -9,16 +9,20 @@
  * | PATCH | `/api/plans/:planId` | itinerary:write | revision 乐观锁 |
  * | DELETE | `/api/plans/:planId` | plan:delete（owner） | 是（软删除） |
  * | POST | `/api/plans/:planId/restore` | plan:delete | 是 |
+ * | POST | `/api/plans/:planId/purge` | plan:delete（owner，confirm_plan_id 二次确认） | 已绑定计划幂等 |
  * | POST | `/api/plans/:planId/transfer-ownership` | plan:transfer | revision |
  */
 import { validateBudgetRange, validatePlanDateRange } from '@tripatlas/core';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
+import type { Config } from '../../config.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCapability, requirePlanRole, type RbacDeps } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
+import { AppError } from '../../lib/errors.js';
 import type { PlanSortField } from './repository.js';
+import { purgeOnlinePlan } from './purgeOnline.js';
 import {
   createPlan,
   deletePlan,
@@ -85,6 +89,18 @@ const transferSchema = z
   .object({ to_member_id: z.string().trim().min(1, '必须指定目标成员') })
   .strict();
 
+/** 彻底删除计划 schema（二次确认计划 ID）。 */
+const purgeSchema = z
+  .object({
+    confirm_plan_id: z.string().trim().min(1, '必须再次输入计划 ID 确认'),
+  })
+  .strict();
+
+/** 计划路由依赖。 */
+export interface PlanRouteDeps extends PlanServiceDeps {
+  config: Config;
+}
+
 /**
  * 创建计划域路由。
  *
@@ -92,7 +108,7 @@ const transferSchema = z
  * @param rbac RBAC 依赖。
  * @returns Express Router。
  */
-export function createPlansRouter(deps: PlanServiceDeps, rbac: RbacDeps): Router {
+export function createPlansRouter(deps: PlanRouteDeps, rbac: RbacDeps): Router {
   const router = Router();
 
   // 计划列表
@@ -135,7 +151,13 @@ export function createPlansRouter(deps: PlanServiceDeps, rbac: RbacDeps): Router
     requireAuth(rbac),
     requireCapability(rbac, 'plan:delete'),
     async (req: Request, res: Response) => {
-      await deletePlan(deps, String(req.params['planId']), req.planRole!);
+      await deletePlan(deps, String(req.params['planId']), req.planRole!, {
+        userId: req.user!.id,
+        platformRole: req.user!.platform_role ?? 'user',
+        ip: req.ip ?? 'unknown',
+        userAgent: req.header('user-agent') ?? null,
+        requestId: req.requestId ?? null,
+      });
       res.status(204).end();
     },
   );
@@ -146,8 +168,43 @@ export function createPlansRouter(deps: PlanServiceDeps, rbac: RbacDeps): Router
     requireAuth(rbac),
     requireCapability(rbac, 'plan:delete', { allowDeleted: true }),
     async (req: Request, res: Response) => {
-      const plan = await restorePlan(deps, String(req.params['planId']), req.planRole!);
+      const plan = await restorePlan(deps, String(req.params['planId']), req.planRole!, {
+        userId: req.user!.id,
+        platformRole: req.user!.platform_role ?? 'user',
+        ip: req.ip ?? 'unknown',
+        userAgent: req.header('user-agent') ?? null,
+        requestId: req.requestId ?? null,
+      });
       res.status(200).json(plan);
+    },
+  );
+
+  // 彻底删除计划（在线 owner 二次确认：未绑定计划直接清除，已绑定计划由服务端执行库级清除）
+  router.post(
+    '/:planId/purge',
+    requireAuth(rbac),
+    requireCapability(rbac, 'plan:delete', { allowDeleted: true }),
+    validateBody(purgeSchema),
+    async (req: Request, res: Response) => {
+      const planId = String(req.params['planId']);
+      const body = req.body as z.infer<typeof purgeSchema>;
+      if (body.confirm_plan_id !== planId) {
+        throw AppError.validation({ confirm_plan_id: ['必须与计划 ID 一致'] });
+      }
+      const result = await purgeOnlinePlan(
+        { db: deps.db, config: deps.config, logger: deps.logger },
+        {
+          planId,
+          actor: {
+            userId: req.user!.id,
+            platformRole: req.user!.platform_role ?? 'user',
+            ip: req.ip ?? 'unknown',
+            userAgent: req.header('user-agent') ?? null,
+            requestId: req.requestId ?? null,
+          },
+        },
+      );
+      res.status(200).json(result);
     },
   );
 
