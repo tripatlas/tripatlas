@@ -129,6 +129,7 @@ export {
   getHostPort,
   resolveShareUrl,
   setHostPort,
+  type OverlayHistoryPort,
   type UiHostPort,
 } from './host.js';
 export * from './hooks/useAsyncData.js';

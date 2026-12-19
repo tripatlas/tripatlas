@@ -3,7 +3,7 @@
  * 共享 UI 只调用这里的端口，真实浏览器或原生物理实现由宿主启动时注入。
  */
 
-import type { UiHostPort } from '@tripatlas/core/contracts/host';
+import type { OverlayHistoryPort, UiHostPort } from '@tripatlas/core/contracts/host';
 
 /** 安全兜底：未注入宿主时保持可渲染，但不执行任何浏览器 API。 */
 const FALLBACK_HOST: UiHostPort = {
@@ -41,4 +41,4 @@ export function resolveShareUrl(pathOrUrl: string): string {
   return /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : activeHost.resolveUrl(pathOrUrl);
 }
 
-export type { UiHostPort };
+export type { OverlayHistoryPort, UiHostPort };

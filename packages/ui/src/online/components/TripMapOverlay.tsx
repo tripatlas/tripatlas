@@ -17,6 +17,7 @@ import {
 import type { PlaceCard } from '@tripatlas/core/renderer';
 import type { TripData } from '@tripatlas/core/types';
 import { MapView } from './MapView.js';
+import { getHostPort } from '../host.js';
 
 /** 浮层筛选条件（与渲染器筛选态 / 地图筛选共用字段）。 */
 export interface TripMapOverlayFilter {
@@ -100,52 +101,51 @@ export function TripMapOverlay({
    * 这样手机返回键、关闭按钮与 Esc 走同一条退出路径。
    */
   const requestClose = useCallback((): void => {
-    if (typeof window === 'undefined') {
-      onCloseRef.current();
-      return;
-    }
-    if (pushedRef.current) {
-      window.history.back();
+    const historyPort = getHostPort().overlayHistory;
+    if (pushedRef.current && historyPort) {
+      historyPort.back();
       return;
     }
     onCloseRef.current();
   }, []);
 
-  /** 浮层打开期间：压入历史记录、监听返回键与 Esc。 */
+  /** 浮层打开期间：通过宿主历史端口压入记录，监听返回键与 Esc。 */
   useEffect(() => {
+    const historyPort = getHostPort().overlayHistory;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      if (pushedRef.current && historyPort) {
+        historyPort.back();
+      } else {
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    if (!historyPort) {
+      return () => {
+        document.removeEventListener('keydown', onKeyDown);
+      };
+    }
     const onPopState = (): void => {
       if (!pushedRef.current) return;
       pushedRef.current = false;
       onCloseRef.current();
     };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      if (pushedRef.current) {
-        window.history.back();
-      } else {
-        onCloseRef.current();
-      }
-    };
+    const unsubscribe = historyPort.subscribe(onPopState);
     try {
-      const current = window.history.state as { __taMapOverlay?: boolean } | null;
-      if (current?.__taMapOverlay === true) {
+      if (historyPort.isPushed()) {
         // 开发态严格模式会重复执行挂载效果：复用已压入的记录，避免叠出多条历史。
         pushedRef.current = true;
-      } else if (typeof window.history?.pushState === 'function') {
-        window.history.pushState(
-          { ...(window.history.state ?? {}), __taMapOverlay: true },
-          '',
-        );
+      } else {
+        historyPort.push();
         pushedRef.current = true;
       }
     } catch {
       pushedRef.current = false;
     }
-    window.addEventListener('popstate', onPopState);
-    document.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('popstate', onPopState);
+      unsubscribe();
       document.removeEventListener('keydown', onKeyDown);
       // 路由切换等外部卸载不主动 back，避免覆盖用户刚发生的导航。
       pushedRef.current = false;

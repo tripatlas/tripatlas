@@ -2,7 +2,31 @@
  * Web 宿主端口实现：剪贴板、文件下载与分享地址解析。
  */
 
-import type { UiHostPort } from '@tripatlas/ui/online';
+import type { OverlayHistoryPort, UiHostPort } from '@tripatlas/ui/online';
+
+/** 浏览器历史实现的浮层历史端口。 */
+export function createBrowserOverlayHistory(): OverlayHistoryPort {
+  return {
+    isPushed(): boolean {
+      const current = window.history.state as { __taMapOverlay?: boolean } | null;
+      return current?.__taMapOverlay === true;
+    },
+    push(): void {
+      if (typeof window.history?.pushState !== 'function') return;
+      window.history.pushState(
+        { ...(window.history.state ?? {}), __taMapOverlay: true },
+        '',
+      );
+    },
+    back(): void {
+      window.history.back();
+    },
+    subscribe(listener: () => void): () => void {
+      window.addEventListener('popstate', listener);
+      return () => window.removeEventListener('popstate', listener);
+    },
+  };
+}
 
 async function copyWithExecCommand(text: string): Promise<boolean> {
   try {
@@ -63,5 +87,6 @@ export function createBrowserHostPort(): UiHostPort {
     reloadApp(): void {
       window.location.reload();
     },
+    overlayHistory: createBrowserOverlayHistory(),
   };
 }

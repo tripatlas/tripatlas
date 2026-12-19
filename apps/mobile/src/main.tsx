@@ -67,6 +67,26 @@ async function boot(): Promise<void> {
     reloadApp(): void {
       window.location.reload();
     },
+    overlayHistory: {
+      isPushed(): boolean {
+        const current = window.history.state as { __taMapOverlay?: boolean } | null;
+        return current?.__taMapOverlay === true;
+      },
+      push(): void {
+        if (typeof window.history?.pushState !== 'function') return;
+        window.history.pushState(
+          { ...(window.history.state ?? {}), __taMapOverlay: true },
+          '',
+        );
+      },
+      back(): void {
+        window.history.back();
+      },
+      subscribe(listener: () => void): () => void {
+        window.addEventListener('popstate', listener);
+        return () => window.removeEventListener('popstate', listener);
+      },
+    },
   });
 
   injectTokens();
