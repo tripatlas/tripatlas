@@ -43,7 +43,7 @@
 - 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验，不保留旧格式迁移、升级或类别重写兼容。
 - 导出 HTML 内联的渲染器运行时脚本由 `packages/core` 的 `npm run gen:runtime` 生成到已提交的 `packages/core/src/renderer/runtimeScript.generated.ts`；`npm run check:runtime` 在根校验中比对生成结果。修改 `runtimeProgram` 等运行时源码后必须重新生成并提交。
 - UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件，也不直接 import `@tripatlas/sync` 的操作信封、发件箱或合并引擎。共享 UI 只使用注入的共享领域/在线扩展服务、`AuthPort` 与会话/能力上下文，不直接 import `apps/web` 或 `apps/mobile` 的数据层、API 模块或适配器。
-- 页面入口由能力档案决定：未绑定本地空间的能力由 `createCapabilityProfile('local')` 声明，云模式由 `createCapabilityProfile('cloud')` 声明；在线专属能力（账号登录/注册、邀请协作、公开分享链接、平台管理、平台 AI 配额、MCP 等）只在能力存在且对应扩展端口注入时出现。账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不在页面复制资格矩阵或判断是否处于 Capacitor 环境来隐藏按钮。
+- 页面入口由能力档案决定：未绑定本地空间的能力由 `createCapabilityProfile('local')` 声明，云模式由 `createCapabilityProfile('cloud')` 声明；绑定并处于统一账号会话时，移动入口从服务端 `GET /api/capabilities` 获取账号与计划级能力清单，用 `withServerCapabilities()` 合并后动态裁剪路由与导航；解绑或退出后回退本地静态档案。统一账号会话由设备凭证经 `POST /api/auth/device-session` 换取普通会话，在线扩展适配器复用该会话并通过同步 HTTP 通道访问服务端。在线专属能力（账号登录/注册、邀请协作、公开分享链接、平台管理、平台 AI 配额、MCP 等）只在能力存在且对应扩展端口注入时出现。账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不在页面复制资格矩阵或判断是否处于 Capacitor 环境来隐藏按钮。
 
 ## 本地运行、生命周期与隔离
 
@@ -58,7 +58,7 @@
 ## 原生桥接规则
 
 - 原生层只提供通用宿主能力：SQLite 执行与事务、安全存储、应用私有文件、文件导出与系统分享、返回键、网络状态、生命周期。业务规则、业务表结构与结算逻辑不进入 Java/原生代码。
-- 现有插件：`TriAtlasSqlite` 负责原生 SQLite 执行与数据库路径（社区驱动不可用时的回退通道），`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择、系统分享与剪贴板，`TriAtlasFiles` 负责附件私有文件，`TriAtlasHttp` 负责模型请求的原生 HTTP 回退，`TriAtlasSyncHttp` 负责同步专用的 HTTPS 通道（GET/POST/DELETE、二进制上限读取、超时/取消、TLS-only、禁止重定向）；Capacitor 的 `App` 插件用于返回键事件与回前台触发同步。
+- 现有插件：`TriAtlasSqlite` 负责原生 SQLite 执行与数据库路径（社区驱动不可用时的回退通道），`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择、系统分享与剪贴板，`TriAtlasFiles` 负责附件私有文件，`TriAtlasHttp` 负责模型请求的原生 HTTP 回退，`TriAtlasSyncHttp` 负责同步与在线扩展专用的 HTTPS 通道（GET/POST/PUT/PATCH/DELETE、二进制上限读取、超时/取消、TLS-only、禁止重定向）；Capacitor 的 `App` 插件用于返回键事件与回前台触发同步。
 - 新增桥接按以下顺序接入：在 `packages/core/src/ports` 定义端口；在 `apps/mobile/src/adapters` 实现适配器；需要原生插件时在插件类和 `MainActivity` 注册；通过 `createWorkspaceApp` 或 `createMobileServices` 注入；补充失败与降级测试。
 - 页面不直接调用 Capacitor 插件。宿主能力缺失时由适配器降级或返回明确错误，不让 UI 感知具体插件。
 - Android 最低 API 26，`compileSdk`/`targetSdk` 37；工程允许中文路径（`android.overridePathCheck=true`）。原生代码保持 Java/Groovy 即可，确需自定义插件时可用 Kotlin。最低版本兼容通过 Android Lint `NewApi` 与代码兼容约束维护，不单独准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。
