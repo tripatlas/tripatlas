@@ -29,6 +29,17 @@ import type {
 import { describeLocalSyncError, type SyncConflictView } from '@tripatlas/core/sync';
 import { getHostPort } from '../host.js';
 
+/** 读取同步失败错误码（SyncPortError 或带 code 的宿主错误）。 */
+function syncErrorCode(cause: unknown): string | null {
+  if (!cause || typeof cause !== 'object') return null;
+  const record = cause as { code?: unknown; details?: { code?: unknown } };
+  if (typeof record.code === 'string') return record.code;
+  if (record.details && typeof record.details === 'object' && typeof record.details.code === 'string') {
+    return record.details.code;
+  }
+  return null;
+}
+
 /** 同步中心属性。 */
 export interface SyncPanelProps {
   sync: SyncPort;
@@ -162,20 +173,46 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
     });
   };
 
+  /**
+   * 确认绑定时若服务端返回 409 PREVIEW_STALE（例如另一台设备刚推送过修改），
+   * 按失败策略自动重新预览，让用户基于最新清单再次确认；不静默重试确认。
+   */
   const handleConfirmBind = (): void => {
     if (!preview) return;
-    void run(async () => {
-      setNotice(null);
-      const result = await sync.confirmBind({
-        bindingSessionId: preview.bindingSessionId,
-        previewHash: preview.previewHash,
-      });
-      setBindResult(result);
-      setPreview(null);
-      setLastPass(await sync.syncNow({ reason: 'bind' }));
-      setNotice('绑定完成，已执行首次同步。');
-      await refresh();
-    });
+    void (async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        setNotice(null);
+        const result = await sync.confirmBind({
+          bindingSessionId: preview.bindingSessionId,
+          previewHash: preview.previewHash,
+        });
+        setBindResult(result);
+        setPreview(null);
+        setLastPass(await sync.syncNow({ reason: 'bind' }));
+        setNotice('绑定完成，已执行首次同步。');
+        await refresh();
+      } catch (cause) {
+        const message = describeLocalSyncError(cause);
+        if (syncErrorCode(cause) === 'PREVIEW_STALE') {
+          setBindResult(null);
+          try {
+            const fresh = await sync.beginBind();
+            setPreview(fresh);
+            setError(message);
+            setNotice('绑定预览已更新，请确认最新清单后再绑定。');
+          } catch (repreviewCause) {
+            setPreview(null);
+            setError(describeLocalSyncError(repreviewCause));
+          }
+        } else {
+          setError(message);
+        }
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   const handleCancelBind = (): void => {
@@ -336,7 +373,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
           <Stack spacing={1.5}>
             {!bound ? (
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                <Button variant="contained" onClick={handleBeginBind} disabled={busy} data-testid="sync-bind-preview">
+                <Button variant="contained" onClick={handleBeginBind} disabled={busy} data-testid="sync-bind-begin">
                   开始绑定并预览
                 </Button>
                 <Button
@@ -373,7 +410,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
         ) : null}
 
         {preview ? (
-          <Alert severity="warning" data-testid="sync-bind-preview">
+          <Alert severity="warning" data-testid="sync-bind-preview" data-preview-hash={preview.previewHash}>
             <Stack spacing={1}>
               <Typography variant="subtitle2">{preview.confirmation.title}</Typography>
               {preview.confirmation.points.map((point) => (
