@@ -30,7 +30,7 @@ body,
 
 body {
   margin: 0;
-  font-family: var(--ta-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-size: 14px;
   line-height: 1.6;
   color: var(--ink);
@@ -114,10 +114,10 @@ p {
   width: 30px;
   height: 30px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #0f766e 0%, #0b5a54 100%);
-  color: #fff;
+  background: linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 82%, var(--ink)) 100%);
+  color: var(--card);
   flex: none;
-  box-shadow: 0 2px 6px rgba(15, 118, 110, 0.28);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .ta-nav {
@@ -168,8 +168,8 @@ p {
   width: 26px;
   height: 26px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #0f766e, #0b5a54);
-  color: #fff;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 82%, var(--ink)));
+  color: var(--card);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -290,7 +290,7 @@ p {
 
 .ta-notice--warn {
   background: var(--warn);
-  border: 1px solid #fed7aa;
+  border: 1px solid color-mix(in srgb, var(--city) 32%, var(--card));
   color: var(--warn-ink);
 }
 
@@ -301,8 +301,8 @@ p {
 }
 
 .ta-notice--danger {
-  background: #fef3f2;
-  border: 1px solid #fecdca;
+  background: color-mix(in srgb, var(--warn-ink) 7%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--warn-ink) 22%, var(--card));
   color: var(--warn-ink);
 }
 
@@ -335,7 +335,7 @@ p {
 .ta-plancard__cover {
   position: relative;
   padding: 16px 16px 14px;
-  color: #fff;
+  color: var(--card);
   min-height: 92px;
   display: flex;
   flex-direction: column;
@@ -357,7 +357,7 @@ p {
 
 .ta-plancard__route {
   font-size: 12.5px;
-  color: rgba(255, 255, 255, 0.88);
+  color: color-mix(in srgb, var(--card) 88%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -375,7 +375,7 @@ p {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--card) 20%, transparent);
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -639,7 +639,7 @@ p {
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  color: #c62828;
+  color: var(--warn-ink);
 }
 
 .ta-editbar__status--error > span {
@@ -974,7 +974,7 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-rec__billdel:hover {
-  color: #c62828;
+  color: var(--warn-ink);
   background: var(--card);
 }
 
@@ -1002,7 +1002,7 @@ article.daycard > .ta-rec__panel {
 .ta-rec__chip.on {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--card);
 }
 
 /* 日期 / 方式 chip —— 与渲染器同一套观感，字重固定，选中只换底色（不跳宽） */
@@ -1039,7 +1039,7 @@ article.daycard > .ta-rec__panel {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--card);
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.18);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 18%, transparent);
   font-size: 12px;
   line-height: 1.65;
   color: var(--body-ink, var(--ink));
@@ -1247,7 +1247,7 @@ article.daycard > .ta-rec__panel {
   font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
 .ta-sketch__zoom button:hover {
@@ -1322,7 +1322,7 @@ article.daycard > .ta-rec__panel {
 
 .ta-skeleton {
   border-radius: var(--radius-sm);
-  background: linear-gradient(90deg, #eef2f6 25%, #f8fafc 37%, #eef2f6 63%);
+  background: linear-gradient(90deg, var(--line) 25%, var(--surface-2) 37%, var(--line) 63%);
   background-size: 400% 100%;
   animation: ta-shimmer 1.4s ease infinite;
 }
@@ -1461,7 +1461,7 @@ article.daycard > .ta-rec__panel {
     position: fixed;
     inset: 0;
     z-index: 49;
-    background: rgba(15, 23, 42, 0.35);
+    background: color-mix(in srgb, var(--ink) 35%, transparent);
   }
 
   .ta-rec__close {
@@ -1650,7 +1650,7 @@ article.daycard > .ta-rec__panel {
   align-items: flex-start;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--ink);
   font: inherit;
@@ -1931,7 +1931,7 @@ article.daycard > .ta-rec__panel {
 .ta-change-line__before {
   color: var(--muted, var(--ink));
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--muted, #888) 70%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent);
 }
 
 .ta-change-line__arrow {
@@ -2012,8 +2012,8 @@ article.daycard > .ta-rec__panel {
   margin-top: 14px;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
-  box-shadow: var(--shadow-lg, 0 -4px 18px rgba(0, 0, 0, 0.08));
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
 }
 
 .ta-review-actions__inner {
@@ -2437,7 +2437,7 @@ article.daycard > .ta-rec__panel {
   background: var(--card);
   border-top: 1px solid var(--line);
   border-radius: 16px 16px 0 0;
-  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 -8px 24px color-mix(in srgb, var(--ink) 16%, transparent);
   padding-bottom: env(safe-area-inset-bottom);
   transition: height 0.18s ease;
 }
@@ -2565,7 +2565,7 @@ article.daycard > .ta-rec__panel {
   padding: 0 6px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--card);
   font-size: 10.5px;
   font-weight: 700;
   line-height: 1.7;
@@ -2800,8 +2800,8 @@ article.daycard > .ta-rec__panel {
   flex-wrap: wrap;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
-  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.08);
+  border-radius: var(--radius);
+  box-shadow: 0 -4px 18px color-mix(in srgb, var(--ink) 8%, transparent);
 }
 
 .ta-import-actions__text {
@@ -2832,7 +2832,7 @@ article.daycard > .ta-rec__panel {
   margin-bottom: 10px;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
 }
 
 .ta-review-tab {
@@ -2852,7 +2852,7 @@ article.daycard > .ta-rec__panel {
 .ta-review-tab--on {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--card);
 }
 
 .ta-review-content {
@@ -2913,7 +2913,7 @@ article.daycard > .ta-rec__panel {
   font-size: 10.5px;
   font-weight: 700;
   background: var(--accent);
-  color: #fff;
+  color: var(--card);
 }
 
 .ta-change-line--removed .ta-change-line__mark {
@@ -3004,7 +3004,7 @@ article.daycard > .ta-rec__panel {
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
   background: var(--card);
   scroll-margin-top: 64px;
 }
@@ -3146,7 +3146,7 @@ article.daycard > .ta-rec__panel {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(15, 23, 42, 0.48);
+  background: color-mix(in srgb, var(--ink) 48%, transparent);
 }
 
 .ta-modal {
@@ -3156,7 +3156,7 @@ article.daycard > .ta-rec__panel {
   overscroll-behavior: contain;
   background: var(--card);
   border-radius: 16px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 20px 60px color-mix(in srgb, var(--ink) 28%, transparent);
 }
 
 .ta-modal__head {
@@ -3298,7 +3298,7 @@ article.daycard > .ta-rec__panel {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--card);
   font-size: 11px;
   line-height: 18px;
   text-align: center;
@@ -3358,7 +3358,7 @@ article.daycard > .ta-rec__panel {
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
   background: var(--card);
 }
 
@@ -3393,7 +3393,7 @@ article.daycard > .ta-rec__panel {
   margin-top: 20px;
   padding: 24px 16px;
   border: 1px dashed var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
   text-align: center;
 }
 
@@ -3534,9 +3534,9 @@ article.daycard > .ta-rec__panel {
 
 .ta-segmented__btn--on,
 .ta-segmented__btn--on:hover {
-  color: #fff;
+  color: var(--card);
   background: var(--accent);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 
 .ta-day-filter {
@@ -3589,7 +3589,7 @@ article.daycard > .ta-rec__panel {
 .ta-day-chip--on:hover {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--card);
 }
 
 .ta-itinerary-toolbar {
@@ -3707,7 +3707,7 @@ article.daycard > .ta-rec__panel {
 .ta-drafts-none {
   padding: 14px 16px;
   border: 1px dashed var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--card) 60%, transparent);
 }
 
@@ -3715,14 +3715,14 @@ article.daycard > .ta-rec__panel {
   align-items: flex-start;
   gap: 12px;
   padding: 13px 14px;
-  border-radius: var(--radius-md, 14px);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
   transition: border-color 0.16s, box-shadow 0.16s, transform 0.16s;
 }
 
 .ta-draft-card:hover {
   border-color: var(--line-strong, var(--line));
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 7%, transparent);
 }
 
 .ta-draft-card__tile {
@@ -3743,13 +3743,13 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-draft-card--ai .ta-draft-card__tile {
-  background: rgba(124, 58, 237, 0.1);
-  color: #6d28d9;
+  background: color-mix(in srgb, var(--within) 10%, transparent);
+  color: var(--within);
 }
 
 .ta-draft-card--platform .ta-draft-card__tile {
-  background: rgba(37, 99, 235, 0.1);
-  color: #2563eb;
+  background: color-mix(in srgb, var(--air) 10%, transparent);
+  color: var(--air);
 }
 
 .ta-draft-card--manual .ta-draft-card__tile {
@@ -3793,7 +3793,7 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-draft-card__issues {
-  color: var(--warn-ink, #9a3412);
+  color: var(--warn-ink);
   font-weight: 600;
 }
 
@@ -3916,7 +3916,7 @@ article.daycard > .ta-rec__panel {
 
 .ta-change-group {
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
   background: var(--card);
   overflow: hidden;
 }
@@ -4035,7 +4035,7 @@ article.daycard > .ta-rec__panel {
   padding: 12px 14px;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius);
 }
 
 .ta-review-changes__head {
@@ -4133,8 +4133,8 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-change-badge--removed {
-  background: color-mix(in srgb, #c0654c 16%, transparent);
-  color: #9c4531;
+  background: color-mix(in srgb, var(--city) 16%, transparent);
+  color: var(--warn-ink);
 }
 
 .ta-change-badge--count {
@@ -4214,8 +4214,8 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-change-line--removed {
-  background: color-mix(in srgb, #c0654c 7%, var(--card));
-  box-shadow: inset 3px 0 0 #c0654c;
+  background: color-mix(in srgb, var(--city) 7%, var(--card));
+  box-shadow: inset 3px 0 0 var(--city);
 }
 
 .ta-change-line__label {
@@ -4261,8 +4261,8 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-change-line__mark--removed {
-  background: color-mix(in srgb, #c0654c 16%, transparent);
-  color: #9c4531;
+  background: color-mix(in srgb, var(--city) 16%, transparent);
+  color: var(--warn-ink);
 }
 
 .ta-change-line__before {
@@ -4270,7 +4270,7 @@ article.daycard > .ta-rec__panel {
   min-width: 0;
   padding: 4px 8px;
   border-radius: 8px;
-  background: color-mix(in srgb, #c0654c 8%, transparent);
+  background: color-mix(in srgb, var(--city) 8%, transparent);
   color: var(--muted);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
@@ -4433,7 +4433,7 @@ article.daycard > .ta-rec__panel {
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--card);
-  box-shadow: 0 6px 20px rgba(20, 24, 28, 0.12);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
 /* ===== 本轮交互收口：导入页头、提示条按钮、冲突卡、改前改后固定条、定位跳转 ===== */
@@ -4492,10 +4492,10 @@ article.daycard > .ta-rec__panel {
   gap: 12px;
   margin-top: 12px;
   padding: 16px;
-  border: 1px solid #f0c493;
+  border: 1px solid color-mix(in srgb, var(--city) 38%, var(--card));
   border-radius: 14px;
-  background: linear-gradient(180deg, #fffaf3 0%, var(--card) 100%);
-  box-shadow: 0 6px 18px rgba(154, 52, 18, 0.06);
+  background: linear-gradient(180deg, var(--warn) 0%, var(--card) 100%);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--warn-ink) 6%, transparent);
 }
 
 .ta-conflict-card__head {
@@ -4514,8 +4514,8 @@ article.daycard > .ta-rec__panel {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: #c2410c;
-  color: #fff;
+  background: var(--warn-ink);
+  color: var(--card);
   font-size: 14px;
   font-weight: 800;
   line-height: 1;
@@ -4547,10 +4547,10 @@ article.daycard > .ta-rec__panel {
   align-items: center;
   min-height: 22px;
   padding: 2px 8px;
-  border: 1px solid #f0c493;
+  border: 1px solid color-mix(in srgb, var(--city) 38%, var(--card));
   border-radius: 999px;
-  background: #fff1e2;
-  color: #9a3412;
+  background: color-mix(in srgb, var(--city) 12%, var(--card));
+  color: var(--warn-ink);
   font-size: 11.5px;
   font-weight: 700;
   line-height: 1.4;
@@ -4570,9 +4570,9 @@ article.daycard > .ta-rec__panel {
   flex-wrap: wrap;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px dashed #e7b98a;
+  border: 1px dashed color-mix(in srgb, var(--city) 30%, var(--card));
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
+  background: color-mix(in srgb, var(--card) 72%, transparent);
 }
 
 .ta-conflict-version {
@@ -4606,12 +4606,12 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-conflict-version--current {
-  border-color: #efb27a;
-  background: #fff5ea;
+  border-color: color-mix(in srgb, var(--city) 42%, var(--card));
+  background: color-mix(in srgb, var(--city) 9%, var(--card));
 }
 
 .ta-conflict-version--current b {
-  color: #9a3412;
+  color: var(--warn-ink);
 }
 
 .ta-conflict-version--next {
@@ -4625,7 +4625,7 @@ article.daycard > .ta-rec__panel {
 
 .ta-conflict-flow__arrow {
   flex: none;
-  color: #c98a55;
+  color: color-mix(in srgb, var(--city) 62%, var(--card));
 }
 
 .ta-conflict-compare {
@@ -4692,7 +4692,7 @@ article.daycard > .ta-rec__panel {
   border: 1.5px solid var(--line-strong, var(--line));
   border-radius: 50%;
   background: var(--card);
-  color: #fff;
+  color: var(--card);
 }
 
 .ta-conflict-option--on .ta-conflict-option__mark {
@@ -4742,7 +4742,7 @@ article.daycard > .ta-rec__panel {
 }
 
 .ta-itinerary-view--before .ta-itinerary-doc__head {
-  border-left: 3px solid #64748b;
+  border-left: 3px solid var(--sub);
 }
 
 .ta-itinerary-doc__head .ta-itinerary-doc__title {
@@ -4858,7 +4858,7 @@ article.daycard > .ta-rec__panel {
   backdrop-filter: blur(8px);
   border: 1px solid var(--line);
   border-radius: 999px;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 8%, transparent);
 }
 
 .ta-itinerary-toolbar .ta-segmented {
