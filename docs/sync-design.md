@@ -611,9 +611,9 @@
 
 ### 13.2 客户端本地副本
 
-- 本地新增共享副本表（迁移 v8）：每计划一行副本元数据与基线合并状态（`plan_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、规范化基线状态），并有共享发件箱；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。
-- 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划拉取单计划快照建立基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表或收到权限错误时清理该计划本地业务数据、同步状态、发件箱与附件引用并回收到期 blob。
-- 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离并提示；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。
+- 本地新增共享副本表（迁移 v8）：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
+- 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。
+- 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离到 `quarantined` 并对其因果依赖传递隔离；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。`SyncPort` 读模型、状态、`syncNow` 与 `resolveConflict` 聚合自有绑定与共享副本；`listConflicts`/`resolveConflict` 对共享计划使用共享运行时与共享同步 pass。
 - 账号切换或解绑不删除本地其他账号/计划副本之外的业务数据；权限收回只清理对应共享计划副本，不影响本机自有计划。
 
 ### 13.3 守卫、能力与统一视图
