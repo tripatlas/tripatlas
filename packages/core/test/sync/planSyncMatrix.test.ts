@@ -17,7 +17,6 @@ const KINDS: readonly PlanSyncKind[] = ['local', 'onlineOnly', 'bound'];
 describe('计划类型 × 路由 × 能力矩阵', () => {
   it('未绑定本地计划允许本地读写与临时生成，不适用在线协作', () => {
     expect(getPlanSyncRouteAccess('localCoreReadWrite', 'local').decision).toBe('allowed');
-    expect(getPlanSyncRouteAccess('legacySyncPush', 'local').decision).toBe('not_applicable');
     expect(getPlanSyncRouteAccess('onlineCollaborationInvite', 'local').decision).toBe('not_applicable');
     expect(getPlanSyncRouteAccess('fieldGroupWrite', 'local').decision).toBe('allowed');
     expect(getPlanSyncRouteAccess('temporaryDraftAiGeneration', 'local').decision).toBe('allowed');
@@ -44,16 +43,14 @@ describe('计划类型 × 路由 × 能力矩阵', () => {
       expect(getPlanSyncRouteAccess(route, 'onlineOnly').decision, route).toBe('existing_behavior');
     }
     expect(getPlanSyncRouteAccess('localCoreReadWrite', 'onlineOnly').decision).toBe('not_applicable');
-    expect(getPlanSyncRouteAccess('legacySyncPush', 'onlineOnly').decision).toBe('not_applicable');
   });
 
-  it('已绑定计划拒绝邀请、账号成员变更、所有权转移、公开分享与旧同步推送', () => {
+  it('已绑定计划拒绝邀请、账号成员变更、所有权转移、公开分享与正式写回', () => {
     for (const route of [
       'onlineCollaborationInvite',
       'accountMemberChange',
       'ownershipTransfer',
       'publicShareCreate',
-      'legacySyncPush',
       'mcpPlatformAiFormalWrite',
     ] as const) {
       const access = getPlanSyncRouteAccess(route, 'bound');

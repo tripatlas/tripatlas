@@ -117,34 +117,6 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
       // ── 邀请接受：/api/invitations/:token/accept ───────────────────────
       // 已绑定计划的邀请由成员服务在事务内走命令层接受，这里直接放行到业务路由。
 
-      // ── 旧同步推送：/api/sync/push（目标计划已绑定时整批拒绝写入）────────
-      if (req.method === 'POST' && path === '/api/sync/push') {
-        const mutations = (req.body as { mutations?: unknown } | undefined)?.mutations;
-        if (Array.isArray(mutations)) {
-          const checked = new Set<string>();
-          for (const raw of mutations) {
-            if (!raw || typeof raw !== 'object') continue;
-            const mutation = raw as { plan_id?: unknown; payload?: Record<string, unknown> };
-            const payload = mutation.payload ?? {};
-            const planId =
-              typeof mutation.plan_id === 'string' && mutation.plan_id.length > 0
-                ? mutation.plan_id
-                : typeof payload['plan_id'] === 'string' && payload['plan_id'].length > 0
-                  ? payload['plan_id']
-                  : typeof payload['id'] === 'string'
-                    ? payload['id']
-                    : '';
-            if (!planId || checked.has(planId)) continue;
-            checked.add(planId);
-            if (await isPlanBound(deps.db, planId)) {
-              rejectBoundPlan(req.method, path, planId);
-            }
-          }
-        }
-        next();
-        return;
-      }
-
       // 其它路径（认证、个人配置、管理、同步协议、AI 临时任务等）放行。
       next();
     } catch (error) {

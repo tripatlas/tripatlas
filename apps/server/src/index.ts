@@ -29,7 +29,6 @@ import { InvitationRepository, MemberRepository } from './modules/members/reposi
 import { PlanRepository } from './modules/plans/repository.js';
 import { ReceiptRepository } from './modules/receipts/repository.js';
 import { ShareRepository } from './modules/share/repository.js';
-import { SyncRepository } from './modules/sync/repository.js';
 
 /** 启动主流程。 */
 async function main(): Promise<void> {
@@ -111,7 +110,6 @@ async function main(): Promise<void> {
     expenses: new ExpenseRepository(db),
     share: new ShareRepository(db),
     receipts: new ReceiptRepository(db),
-    sync: new SyncRepository(db),
     admin: new AdminRepository(db),
     ai: new AiRepository(db),
   };

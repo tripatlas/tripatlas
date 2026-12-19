@@ -36,4 +36,3 @@ export * from './ai/index.js';
 export * from './permissions/index.js';
 export * from './expenses/index.js';
 export * from './itinerary/index.js';
-export * from './sync/cursor.js';

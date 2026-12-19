@@ -37,7 +37,6 @@ export type PlanSyncRoute =
   | 'itineraryVersionWrite'
   | 'expenseWrite'
   | 'attachmentWrite'
-  | 'legacySyncPush'
   | 'temporaryDraftAiGeneration'
   | 'draftAiAdoption'
   | 'mcpPlatformAiFormalWrite'
@@ -70,7 +69,6 @@ export const PLAN_SYNC_ROUTE_LABELS: Readonly<Record<PlanSyncRoute, string>> = {
   itineraryVersionWrite: '行程版本写入',
   expenseWrite: '账单写入',
   attachmentWrite: '附件写入',
-  legacySyncPush: '旧 /api/sync 推送',
   temporaryDraftAiGeneration: '草稿与 AI 临时生成',
   draftAiAdoption: '草稿与 AI 正式采纳',
   mcpPlatformAiFormalWrite: 'MCP 与平台 AI 正式写回',
@@ -152,11 +150,6 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
     local: { decision: 'allowed', note: '本地服务直接写入' },
     onlineOnly: EXISTING,
     bound: COMMAND_ONLY_WITH_BASELINE,
-  },
-  legacySyncPush: {
-    local: NOT_APPLICABLE,
-    onlineOnly: { decision: 'not_applicable', note: '不用于此类计划' },
-    bound: { decision: 'denied', code: 'PLAN_BOUND_COMMAND_ONLY', note: '绑定前旧同步数据不导入新库' },
   },
   temporaryDraftAiGeneration: {
     local: ALLOWED,

@@ -9,7 +9,7 @@
  * | `/api/auth/*`、`/api/me` | 部分公开 | 认证域 |
  * | `/api/plans/*` | 登录 + 计划成员 | 计划 / 行程 / 记账 / 成员 / 分享链接 |
  * | `/api/public/*` | **匿名** | 分享公开读取（独立 router、独立限流、只注册 GET） |
- * | `/api/sync/*` | 登录 | 同步 |
+ * | `/api/sync/v1/*`、`/api/sync/v1/shared/*` | 设备凭证 / 登录 | 账号计划库同步协议与共享计划离线同步 |
  * | `/api/receipts/*` | 登录 | 票据 |
  * | `/api/admin/*` | 登录 + 超级管理员 | 平台治理 |
  * | `/plan/:planId/ai.txt` | 登录 itinerary:read **或** `?share=` | 机器可读纯文本取材出口（**不在 `/api` 下**） |
@@ -66,12 +66,9 @@ import { ReceiptRepository } from './modules/receipts/repository.js';
 import { createPublicShareRouter } from './modules/share/routes.js';
 import { createSharePageRouter } from './modules/share/prerender.js';
 import { ShareRepository } from './modules/share/repository.js';
-import { createSyncRouter } from './modules/sync/routes.js';
-import { createLegacySyncRetiredRouter } from './modules/sync/legacyRetired.js';
 import { createSyncCommandRouter } from './modules/syncLibrary/commandRoutes.js';
 import { createSharedSyncRouter } from './modules/syncLibrary/sharedSync.js';
 import { createSyncV1Router } from './modules/syncLibrary/syncApi.js';
-import { SyncRepository } from './modules/sync/repository.js';
 
 /**
  * 服务端版本号（写进 `/api/health`）。
@@ -109,8 +106,6 @@ export interface AppContext {
   share: ShareRepository;
   /** 票据仓储。 */
   receipts: ReceiptRepository;
-  /** 同步仓储。 */
-  sync: SyncRepository;
   /** 平台治理仓储。 */
   admin: AdminRepository;
   /** AI 配置与生成任务仓储。 */
@@ -412,27 +407,6 @@ export function createApp(context: AppContext): Express {
       },
       rbacDeps,
     ),
-  );
-
-  // 旧同步路由（未绑定计划保留兼容；已绑定计划由守卫拒绝）。
-  // 退役观察窗口开启时由不鉴权、不访问数据库的 410 路由接管。
-  app.use(
-    '/api/sync',
-    config.syncLegacyApiRetired
-      ? createLegacySyncRetiredRouter()
-      : createSyncRouter(
-          {
-            db,
-            sync: context.sync,
-            members: context.members,
-            plans: context.plans,
-            itinerary: context.itinerary,
-            users: context.users,
-            expenses: context.expenses,
-            logger,
-          },
-          rbacDeps,
-        ),
   );
 
   // 平台治理

@@ -27,7 +27,6 @@ import { InvitationRepository, MemberRepository } from '../../src/modules/member
 import { PlanRepository } from '../../src/modules/plans/repository.js';
 import { ReceiptRepository } from '../../src/modules/receipts/repository.js';
 import { ShareRepository } from '../../src/modules/share/repository.js';
-import { SyncRepository } from '../../src/modules/sync/repository.js';
 
 /** 测试脚手架。 */
 export interface Harness {
@@ -105,7 +104,6 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     syncRateMaxPerIp: 600,
     syncCheckpointIntervalOps: 100,
     syncMaxOpsPerPlan: 5000,
-    syncLegacyApiRetired: false,
   };
 }
 
@@ -149,7 +147,6 @@ export async function createHarness(
     expenses: new ExpenseRepository(db),
     share: new ShareRepository(db),
     receipts: new ReceiptRepository(db),
-    sync: new SyncRepository(db),
     admin: new AdminRepository(db),
     ai: new AiRepository(db),
     ...(options.aiProvider ? { aiProviders: options.aiProvider } : {}),

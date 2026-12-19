@@ -191,54 +191,6 @@ describe('已绑定计划统一写守卫', () => {
     expect(discard.status).not.toBe(403);
   });
 
-  it('旧 /api/sync/push 命中已绑定计划时整批拒绝，未绑定计划照常处理', async () => {
-    const harness = await setup();
-    const owner = await registerUser(harness, 'owner@example.com');
-    const bound = await createPlan(harness, owner.token, '已绑定计划');
-    const unbound = await createPlan(harness, owner.token, '未绑定计划');
-    await bindPlan(harness, bound.planId, owner.userId);
-    const api = harness.request();
-    const auth = { Authorization: `Bearer ${owner.token}` };
-
-    const pushBound = await api
-      .post('/api/sync/push')
-      .set(auth)
-      .send({
-        mutations: [
-          {
-            client_mutation_id: 'cm-bound-1',
-            entity: 'plan',
-            op: 'update',
-            plan_id: bound.planId,
-            payload: { id: bound.planId, name: '同步改名' },
-          },
-        ],
-      });
-    expect(pushBound.status).toBe(403);
-    expect((pushBound.body['error'] as { code: string }).code).toBe('PLAN_BOUND_COMMAND_ONLY');
-    expect((pushBound.body['error'] as { details: { plan_id: string } }).details.plan_id).toBe(bound.planId);
-
-    const unboundBefore = await api.get(`/api/plans/${unbound.planId}`).set(auth);
-    const unboundRevision = Number(unboundBefore.body['revision']);
-    const pushUnbound = await api
-      .post('/api/sync/push')
-      .set(auth)
-      .send({
-        mutations: [
-          {
-            client_mutation_id: 'cm-unbound-1',
-            entity: 'plan',
-            op: 'update',
-            plan_id: unbound.planId,
-            payload: { id: unbound.planId, name: '未绑定同步改名' },
-            base_rev: unboundRevision,
-          },
-        ],
-      });
-    expect(pushUnbound.status).toBe(200);
-    expect(pushUnbound.body['results'][0]['status']).toBe('applied');
-  });
-
   it('管理端路径不受计划守卫影响', async () => {
     const harness = await setup();
     const admin = await registerUser(harness, 'admin@example.com');

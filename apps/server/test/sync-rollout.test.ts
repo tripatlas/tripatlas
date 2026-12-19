@@ -1,13 +1,7 @@
 /**
- * 上线切换回归：旧 `/api/sync` 410 退役观察窗口、同源 Web 静态托管与维护窗口命令矩阵。
+ * 上线切换回归：旧 `/api/sync` 路由已下线、同源 Web 静态托管与维护窗口命令矩阵。
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import { afterEach, describe, expect, it } from 'vitest';
-
-import { SYNC_MIN_CLIENT_VERSION, SYNC_PROTOCOL_VERSION } from '@tripatlas/sync';
 
 import {
   beginMaintenanceWindow,
@@ -37,7 +31,6 @@ const COMMANDS = [
 ] as const;
 
 const harnesses: Harness[] = [];
-const tempDirs: string[] = [];
 
 async function setup(options?: Parameters<typeof createHarness>[0]): Promise<Harness> {
   const harness = await createHarness(options);
@@ -47,31 +40,11 @@ async function setup(options?: Parameters<typeof createHarness>[0]): Promise<Har
 
 afterEach(async () => {
   while (harnesses.length > 0) await harnesses.pop()!.cleanup();
-  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
-function buildFakeDist(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'tripatlas-rollout-dist-'));
-  tempDirs.push(dir);
-  writeFileSync(
-    join(dir, 'index.html'),
-    '<!doctype html><html><body><div id="root"></div><script type="module" src="/assets/app.js"></script></body></html>',
-    'utf8',
-  );
-  mkdirSync(join(dir, 'assets'), { recursive: true });
-  writeFileSync(join(dir, 'assets', 'app.js'), 'console.log("rollout");', 'utf8');
-  return dir;
-}
-
-describe('旧 /api/sync 410 观察窗口与 Web 同源回归', () => {
-  it('退役开关开启后旧同步任意路径返回 410 且不写库，Web 与其余 API 保持可用', async () => {
-    const distDir = buildFakeDist();
-    const harness = await setup({
-      webDistDir: distDir,
-      config: { syncLegacyApiRetired: true },
-    });
-
-    const before = await harness.db.query<{ total: number }>('SELECT COUNT(*) AS total FROM sync_mutations');
+describe('旧 /api/sync 路由已下线', () => {
+  it('旧同步任意路径与方法返回 404 且不写库，v1 同步协议仍挂载', async () => {
+    const harness = await setup();
     const attempts = [
       harness.request().post('/api/sync/push').send({ mutations: [] }),
       harness.request().get('/api/sync/pull?since=0'),
@@ -79,41 +52,12 @@ describe('旧 /api/sync 410 观察窗口与 Web 同源回归', () => {
       harness.request().post('/api/sync/unknown/subpath').send({}),
     ];
     for (const response of await Promise.all(attempts)) {
-      expect(response.status).toBe(410);
-      expect(response.headers['cache-control']).toBe('no-store');
-      expect(response.body['error']).toMatchObject({
-        code: 'LEGACY_SYNC_RETIRED',
-        details: {
-          min_client_version: SYNC_MIN_CLIENT_VERSION,
-          protocol_version: SYNC_PROTOCOL_VERSION,
-        },
-      });
-      expect(String(response.body['error']['request_id'] ?? '').length).toBeGreaterThan(0);
+      expect(response.status).toBe(404);
+      expect(response.body['error']['code']).toBe('NOT_FOUND');
     }
-    const after = await harness.db.query<{ total: number }>('SELECT COUNT(*) AS total FROM sync_mutations');
-    expect(Number(after.rows[0]?.total)).toBe(Number(before.rows[0]?.total));
 
-    // Web 深链仍回入口，同源 API 与认证、创建计划不受影响。
-    const deepLink = await harness.request().get('/plans/abc/conflicts').set('Accept', 'text/html');
-    expect(deepLink.status).toBe(200);
-    expect(deepLink.text).toContain('<div id="root">');
-    const asset = await harness.request().get('/assets/app.js');
-    expect(asset.status).toBe(200);
-    expect(asset.headers['content-type']).toContain('javascript');
-    const health = await harness.request().get('/api/health');
-    expect(health.status).toBe(200);
-    const unknownApi = await harness.request().get('/api/__missing').set('Accept', 'text/html');
-    expect(unknownApi.status).toBe(404);
-    expect(unknownApi.body['error']['code']).toBe('NOT_FOUND');
-
-    const owner = await registerUser(harness, 'legacy-retired@example.com');
-    const plan = await createPlan(harness, owner.token, '退役窗口计划');
-    const listed = await harness
-      .request()
-      .get('/api/plans')
-      .set('Authorization', `Bearer ${owner.token}`);
-    expect(listed.status).toBe(200);
-    expect(JSON.stringify(listed.body)).toContain(plan.planId);
+    const protocol = await harness.request().get('/api/sync/v1/protocol');
+    expect(protocol.status).toBe(200);
   });
 });
 

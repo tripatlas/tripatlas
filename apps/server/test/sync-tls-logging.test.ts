@@ -98,10 +98,6 @@ describe('同步接口生产 HTTPS 与环境日志安全', () => {
       expect(syncProtocol.status).toBe(403);
       expect(syncProtocol.body.error.code).toBe('HTTPS_REQUIRED');
 
-      const legacyPush = await harness.request().post('/api/sync/push').send({ mutations: [] });
-      expect(legacyPush.status).toBe(403);
-      expect(legacyPush.body.error.code).toBe('HTTPS_REQUIRED');
-
       const health = await harness.request().get('/api/health');
       expect(health.status).toBe(200);
     } finally {

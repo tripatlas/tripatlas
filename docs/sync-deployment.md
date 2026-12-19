@@ -8,7 +8,7 @@
 - 应用只监听回环或私有地址（`HOST=127.0.0.1` 或容器/VPN 私网地址，`PORT=8080`），不要将 Node 端口直接暴露到公网，也不要让代理通过明文网络跨主机连接应用。
 - 单实例运行：服务端使用实例锁；不要在同一数据库上启动多个实例。
 - `TRUST_PROXY=true` 仅在确实位于可信反向代理之后启用，并设置 `TRUSTED_PROXY_COUNT=1`（每增加一层受控代理递增）；不要对公网直连的实例启用。
-- 生产环境（`NODE_ENV=production`）下 `/api/auth/*` 与 `/api/sync/*` 在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`；代理需正确转发协议（Caddy 自动处理，Nginx 设置 `X-Forwarded-Proto`）。
+- 生产环境（`NODE_ENV=production`）下 `/api/auth/*` 与 `/api/sync/v1/*` 在 `req.secure` 为假时返回 `403 HTTPS_REQUIRED`；代理需正确转发协议（Caddy 自动处理，Nginx 设置 `X-Forwarded-Proto`）。
 - HSTS 由反向代理设置，确认整站 HTTPS 可用后再启用长 `max-age`。
 
 ## 2. Caddy 示例
@@ -65,7 +65,7 @@ server {
 }
 ```
 
-`/api/sync/*` 的推送、绑定暂存与快照请求可能超过普通 JSON 体积，代理层不要套用更小的请求体限制或过短的读超时；应用自身负责鉴权、限流、配额与请求体上限。代理与回环/私网之间的 HTTP 转发不得跨越不可信网络。
+`/api/sync/v1/*` 的推送、绑定暂存与快照请求可能超过普通 JSON 体积，代理层不要套用更小的请求体限制或过短的读超时；应用自身负责鉴权、限流、配额与请求体上限。代理与回环/私网之间的 HTTP 转发不得跨越不可信网络。
 
 ## 4. CORS 来源
 
