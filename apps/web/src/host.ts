@@ -1,0 +1,64 @@
+/**
+ * Web 宿主端口实现：剪贴板、文件下载与分享地址解析。
+ */
+
+import type { UiHostPort } from '@tripatlas/ui/online';
+
+async function copyWithExecCommand(text: string): Promise<boolean> {
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    textarea.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function triggerDownload(filename: string, url: string): void {
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 创建浏览器宿主端口实现。 */
+export function createBrowserHostPort(): UiHostPort {
+  return {
+    async copyText(text: string): Promise<boolean> {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch {
+        // 继续走降级路径
+      }
+      return copyWithExecCommand(text);
+    },
+    async saveTextFile(
+      filename: string,
+      text: string,
+      mime = 'text/plain;charset=utf-8',
+    ): Promise<void> {
+      const blob = new Blob([text], { type: mime });
+      triggerDownload(filename, URL.createObjectURL(blob));
+    },
+    async saveBlob(filename: string, blob: Blob): Promise<void> {
+      triggerDownload(filename, URL.createObjectURL(blob));
+    },
+    resolveUrl(pathOrUrl: string): string {
+      if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
+      return `${window.location.origin}${pathOrUrl}`;
+    },
+  };
+}

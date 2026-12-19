@@ -124,6 +124,12 @@ export * from './lib/format.js';
 export * from './lib/capabilities.js';
 export * from './lib/aiAccess.js';
 export * from './lib/clipboard.js';
+export {
+  getHostPort,
+  resolveShareUrl,
+  setHostPort,
+  type UiHostPort,
+} from './host.js';
 export * from './hooks/useAsyncData.js';
 export * from './hooks/useMcpAccess.js';
 export { EmptyState } from './components/EmptyState.js';

@@ -12,6 +12,7 @@ import DialogTitle from '@mui/material/DialogTitle';
 import type { Expense } from '@tripatlas/core/types';
 import type { Receipt } from '../types/expenses.js';
 import { useOnlineServices } from '../services.js';
+import { downloadBlob } from '../lib/clipboard.js';
 
 const MAX_FILES_PER_EXPENSE = 3;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -150,11 +151,7 @@ export function ReceiptDialog({
     try {
       const { blob, mime } = await loadBlob(receiptId);
       const extension = mime.split('/')[1]?.replace('jpeg', 'jpg').replace('+xml', '') ?? 'bin';
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = `receipt-${receiptId}.${extension}`;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      await downloadBlob(`receipt-${receiptId}.${extension}`, blob);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '票据下载失败');
     } finally {

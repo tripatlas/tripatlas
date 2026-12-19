@@ -34,6 +34,7 @@ import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { McpConnectionPanel } from './McpConnectionPanel.js';
 import { McpPromptBlock } from './McpPromptBlock.js';
 import { copyText, downloadText } from '../lib/clipboard.js';
+import { resolveShareUrl } from '../host.js';
 import { buildMcpPrompt, buildReadonlyLink } from '../lib/aiAccess.js';
 import { buildOriginState } from '../lib/navigation.js';
 import { newId } from '../lib/format.js';
@@ -297,7 +298,7 @@ export function AiDrawer({
         mode: 'latest',
         show_map: false,
       });
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const origin = resolveShareUrl('/').replace(/\/$/, '');
       const url = buildReadonlyLink(planId, created.token, origin);
       setReadonlyUrl(url);
       setToast('只读链接已生成');

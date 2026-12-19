@@ -11,6 +11,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { configureApiBaseUrl } from './services/http/client';
+import { setHostPort } from '@tripatlas/ui/online';
+import { createBrowserHostPort } from './host';
 import { TOKENS_CSS } from './theme';
 // 注入 Web 宿主地图凭证：必须在首屏渲染地图前执行，否则共享适配器拿不到 key。
 import './lib/mapAdapter';
@@ -28,6 +30,7 @@ function injectTokens(): void {
 }
 
 injectTokens();
+setHostPort(createBrowserHostPort());
 
 const container = document.getElementById('root');
 if (!container) throw new Error('缺少 #root 容器，无法挂载应用');

@@ -41,6 +41,10 @@
       "types": "./src/contracts/services.ts",
       "default": "./src/contracts/services.ts"
     },
+    "./contracts/host": {
+      "types": "./src/contracts/host.ts",
+      "default": "./src/contracts/host.ts"
+    },
     "./constants": {
       "types": "./src/constants/index.ts",
       "default": "./src/constants/index.ts"

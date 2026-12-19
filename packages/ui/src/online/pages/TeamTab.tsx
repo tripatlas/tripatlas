@@ -27,6 +27,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useOnlineServices } from '../services.js';
 import { copyText } from '../lib/clipboard.js';
+import { resolveShareUrl } from '../host.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { MEMBER_ROLE_DESCRIPTIONS, MEMBER_ROLE_LABELS } from '../lib/capabilities.js';
 import { formatRemaining } from '../lib/date.js';
@@ -152,7 +153,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
 
   /** 复制邀请链接。 */
   const handleCopyInvite = async (url: string): Promise<void> => {
-    const full = /^https?:\/\//.test(url) ? url : `${window.location.origin}${url}`;
+    const full = resolveShareUrl(url);
     const ok = await copyText(full);
     setNotice(ok ? '邀请链接已复制' : `请手动复制：${full}`);
   };
@@ -546,7 +547,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
             </div>
           ) : null}
           {shareLinks.map((link) => {
-            const url = link.token ? `${window.location.origin}/s/${link.token}` : '';
+            const url = link.token ? resolveShareUrl(`/s/${link.token}`) : '';
             const remaining = link.expires_at ? formatRemaining(link.expires_at) : '';
             const expiryText =
               remaining === '' ? '永久' : remaining === '已过期' ? '已过期' : `剩余 ${remaining}`;

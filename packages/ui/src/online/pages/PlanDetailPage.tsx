@@ -33,6 +33,7 @@ import { useTripShell } from '../hooks/useTripShell.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { copyText } from '../lib/clipboard.js';
+import { resolveShareUrl } from '../host.js';
 import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
 import { VersionSwitcher, versionOptionLabel } from '../components/VersionSwitcher.js';
@@ -159,7 +160,7 @@ export function PlanDetailPage(): JSX.Element {
       const links = await services.share.listShareLinks(planId);
       const reusable = links.find((link) => !link.revoked && link.token);
       if (reusable?.token) {
-        const ok = await copyText(`${window.location.origin}/s/${reusable.token}`);
+        const ok = await copyText(resolveShareUrl(`/s/${reusable.token}`));
         setShareNotice(ok ? '已复制分享链接' : '复制失败，请手动复制');
         return;
       }
@@ -170,7 +171,7 @@ export function PlanDetailPage(): JSX.Element {
         mode: 'latest',
         show_map: true,
       });
-      const url = /^https?:\/\//.test(created.url) ? created.url : `${window.location.origin}${created.url}`;
+      const url = resolveShareUrl(created.url);
       const ok = await copyText(url);
       setShareNotice(ok ? '已复制分享链接' : `已创建：${url}`);
     } catch (cause) {

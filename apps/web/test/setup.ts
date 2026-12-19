@@ -8,6 +8,11 @@
 import { afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 import { fakeServer } from './support/fakeServer';
+import { setHostPort } from '../../../packages/ui/src/online/host';
+import { createBrowserHostPort } from '../src/host';
+
+// 测试环境注入与生产一致的 Web 宿主端口（剪贴板/下载/分享地址解析）。
+setHostPort(createBrowserHostPort());
 
 /**
  * Node 24 + jsdom 环境兼容补丁（vitest#8374）：

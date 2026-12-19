@@ -8,5 +8,6 @@ export {
   type Receipt,
   type SettlementResponse,
 } from './expenses.js';
+export * from './host.js';
 export * from './share.js';
 export * from './services.js';
