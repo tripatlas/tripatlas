@@ -1015,6 +1015,76 @@ describe('绑定计划命令层', () => {
     expect(unboundBaseline.status).toBe(409);
     expect(unboundBaseline.body['error']['details']['reason']).toBe('plan_not_bound');
   });
+
+  it('命令构造校验成员资格、日期与预算区间以及阶段结构', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '业务校验计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    let revision = String(await getPlanRevision(harness, ownerToken, planId));
+    const post = (command: string, payload: Record<string, unknown>) =>
+      harness
+        .request()
+        .post(`/api/plans/${planId}/sync-commands`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ command, payload, base_revision_id: revision });
+
+    const reversedDates = await post('plan.update', {
+      dates: { start_date: '2031-05-03', end_date: '2031-05-01' },
+    });
+    expect(reversedDates.status).toBe(400);
+    const invalidDate = await post('plan.update', {
+      dates: { start_date: '2031-02-31', end_date: '2031-03-01' },
+    });
+    expect(invalidDate.status).toBe(400);
+    const reversedBudget = await post('plan.update', {
+      budget_low_cents: 300,
+      budget_high_cents: 100,
+    });
+    expect(reversedBudget.status).toBe(400);
+
+    const expenseBase = {
+      occurred_on: '2031-05-01',
+      category: '餐饮',
+      payment_method: '现金',
+      payer_id: ownerMemberId,
+      amount: 12000,
+      unit_basis: 'per_item',
+      split_mode: 'equal',
+      participants: [ownerMemberId],
+    };
+    const invalidPayer = await post('expense.create', { ...expenseBase, payer_id: 'mem_unknown' });
+    expect(invalidPayer.status).toBe(400);
+    const invalidParticipant = await post('expense.create', {
+      ...expenseBase,
+      participants: [ownerMemberId, 'mem_unknown'],
+    });
+    expect(invalidParticipant.status).toBe(400);
+    const invalidOccurredOn = await post('expense.create', {
+      ...expenseBase,
+      occurred_on: '2031-02-31',
+    });
+    expect(invalidOccurredOn.status).toBe(400);
+
+    const version = await post('version.create', {
+      payload: buildPayload('阶段校验行程'),
+      expected_active_version_id: null,
+      base_version_id: null,
+      source: 'manual',
+      import_level: 'L0',
+    });
+    expect(version.status).toBe(200);
+    const versionId = String(version.body['version_id']);
+    revision = String(await getPlanRevision(harness, ownerToken, planId));
+    const badPhaseType = await post('version.set_phases', {
+      phases: [{ id: 'ph-1', name: '阶段一', start_day_no: '1', end_day_no: 2, source: 'manual' }],
+      expected_active_version_id: versionId,
+    });
+    expect(badPhaseType.status).toBe(400);
+    const extraPhaseField = await post('version.set_phases', {
+      phases: [{ id: 'ph-1', name: '阶段一', start_day_no: 1, end_day_no: 2, source: 'manual', extra: true }],
+      expected_active_version_id: versionId,
+    });
+    expect(extraPhaseField.status).toBe(400);
+  });
 });
 
 describe('绑定计划命令层 · 协作角色权限', () => {
@@ -1214,5 +1284,131 @@ describe('绑定计划命令层 · 协作角色权限', () => {
       await currentRevision(),
     );
     expect(adminUpdateOwnerExpense.status).toBe(200);
+  });
+
+  it('冲突解决按目标寄存器复用写入权限，禁止仅 itinerary:write 覆盖 owner 专属寄存器', async () => {
+    const owner = await registerUser(harness, 'conflict-owner@example.com', 'password-123', '冲突所有者');
+    const { planId, ownerMemberId } = await createPlan(harness, owner.token, '冲突权限计划');
+    await seedBoundPlan(harness, owner.userId, planId, ownerMemberId);
+    const admin = await addCollaborator(planId, {
+      memberId: 'm_conflict_admin',
+      role: 'admin',
+      email: 'conflict-admin@example.com',
+      name: '冲突管理员',
+      seq: 1,
+    });
+
+    const revision = String(await getPlanRevision(harness, owner.token, planId));
+    const deleted = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ command: 'plan.delete', payload: {}, base_revision_id: revision });
+    expect(deleted.status).toBe(200);
+
+    const now = nowIso();
+    await harness.db.transaction(async (tx) => {
+      const repo = new SyncLibraryRepository(tx);
+      const binding = await repo.findBindingByPlan(planId);
+      if (!binding) throw new Error('missing binding');
+      const library = await repo.lockLibrary(binding.library_id);
+      if (!library) throw new Error('missing library');
+      const stateRow = await repo.findState(library.id);
+      const state = JSON.parse(String(stateRow?.state_json)) as MergeState;
+      const remoteOp: SyncOp = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: library.id,
+        planId,
+        replicaId: 'remote:lifecycle',
+        replicaSeq: 1,
+        actorMemberId: ownerMemberId,
+        writes: [{ register: planRegisterPath('lifecycle'), value: { deleted: false, deletedAt: null } }],
+        knowledge: { frontier: {}, sparse: [] },
+        maxLamport: state.maxLamport,
+      });
+      expect(applyOp(state, remoteOp).status).toBe('applied');
+      const { librarySeq, epoch } = await repo.allocateLibrarySeq(library.id, now);
+      await repo.insertOp({
+        libraryId: library.id,
+        librarySeq,
+        opId: remoteOp.opId,
+        planId,
+        replicaId: remoteOp.replicaId,
+        replicaSeq: remoteOp.replicaSeq,
+        lamport: remoteOp.lamport,
+        actorMemberId: remoteOp.actorMemberId,
+        actorUserId: owner.userId,
+        deviceId: 'device-a',
+        opType: 'remote',
+        payloadHash: remoteOp.payloadHash,
+        payloadJson: JSON.stringify(remoteOp),
+        createdAt: now,
+      });
+      const conflicts = listConflicts(state).filter(
+        (conflict) => conflict.planId === planId && conflict.register === planRegisterPath('lifecycle'),
+      );
+      expect(conflicts).toHaveLength(1);
+      await repo.replaceConflicts(
+        library.id,
+        planId,
+        listConflicts(state)
+          .filter((conflict) => conflict.planId === planId)
+          .map((conflict) => ({
+            conflictId: conflict.conflictId,
+            register: conflict.register,
+            candidates: conflict.candidates,
+          })),
+        now,
+      );
+      await repo.upsertState({
+        libraryId: library.id,
+        epoch,
+        librarySeq,
+        stateJson: JSON.stringify(state),
+        now,
+      });
+      await materializeServerPlanProjection(tx, projectPlan(state, planId), {
+        now,
+        accountLinks: { [ownerMemberId]: owner.userId },
+        fallbackOwnerUserId: owner.userId,
+        libraryId: library.id,
+      });
+    });
+
+    const ownerList = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/conflicts`)
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(ownerList.status).toBe(200);
+    const conflict = (ownerList.body['conflicts'] as Array<Record<string, unknown>>).find(
+      (item) => item['register'] === planRegisterPath('lifecycle'),
+    );
+    expect(conflict).toBeTruthy();
+    const conflictId = String(conflict!['conflict_id']);
+    const chosenOpId = String(((conflict!['candidates'] as Array<{ opId: string }>)[0])?.opId);
+
+    const adminList = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/conflicts`)
+      .set('Authorization', `Bearer ${admin.token}`);
+    expect(adminList.status).toBe(200);
+    expect(adminList.body['conflicts']).toEqual([]);
+
+    const adminResolve = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands/conflicts/${conflictId}/resolve`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ chosen_candidate_id: chosenOpId });
+    expect(adminResolve.status).toBe(403);
+    expect(adminResolve.body['error']['code']).toBe('FORBIDDEN');
+
+    const ownerResolve = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands/conflicts/${conflictId}/resolve`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ chosen_candidate_id: chosenOpId });
+    expect(ownerResolve.status).toBe(200);
+    expect(ownerResolve.body['resolved']).toBe(true);
   });
 });

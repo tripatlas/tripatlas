@@ -174,7 +174,6 @@ const COMMAND_CAPABILITY: Record<string, Capability> = {
   'attachment.add': 'expense:update',
   'attachment.delete': 'expense:update',
   'draft.adopt': 'itinerary:write',
-  'conflict.resolve': 'itinerary:write',
 };
 
 /**
@@ -199,6 +198,7 @@ export async function executeBoundCommand(
     const requiredCapability = COMMAND_CAPABILITY[spec.opType];
     if (
       spec.opType !== 'member.accept' &&
+      spec.opType !== 'conflict.resolve' &&
       (!requiredCapability || !hasCapability(spec.actor.memberRole, requiredCapability))
     ) {
       throw AppError.forbidden(
@@ -372,6 +372,7 @@ export async function executeBoundCommand(
       now,
       accountLinks: nextLinks,
       fallbackOwnerUserId: binding.owner_user_id,
+      libraryId: library.id,
     });
 
     const planConflicts = listConflicts(state).filter((conflict) => conflict.planId === spec.planId);

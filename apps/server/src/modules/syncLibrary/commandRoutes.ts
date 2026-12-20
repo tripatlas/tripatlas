@@ -15,6 +15,9 @@ import {
   fingerprintTripData,
   isDraftExpired,
   prepareTripPayload,
+  validateBudgetRange,
+  validateExpenseBaseFields,
+  validatePlanDateRange,
   validateTripShape,
   type Phase,
   type TripData,
@@ -61,6 +64,8 @@ import { validateBody } from '../../middleware/validate.js';
 import type { MemberRepository } from '../members/repository.js';
 import { derivePlanBaseline } from './boundBaseline.js';
 import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext } from './commandRunner.js';
+import { authorizeRegisterWrite, roleCanWriteRegister } from './registerAuthorization.js';
+import { phaseSchema } from '../itinerary/phaseSchema.js';
 import { hasCapability } from '../../lib/capabilities.js';
 import type { MemberRole } from '@tripatlas/core';
 import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
@@ -202,7 +207,7 @@ const versionCreatePayloadSchema = z
 
 const versionSetPhasesPayloadSchema = z
   .object({
-    phases: z.array(z.record(z.unknown())).max(200),
+    phases: z.array(phaseSchema).max(200),
     base_version_id: z.string().min(1).max(120).nullable().optional(),
     expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
   })
@@ -373,6 +378,27 @@ function activeMembersSorted(projection: PlanProjection): string[] {
   });
 }
 
+async function expenseActiveMemberIds(ctx: BoundCommandContext): Promise<string[]> {
+  const projected = activeMembersSorted(ctx.projection);
+  const seen = new Set(projected);
+  const rows = await ctx.tx.query<{ member_id: string }>(
+    "SELECT member_id FROM plan_members WHERE plan_id = ? AND status = 'active' ORDER BY seq ASC, member_id ASC",
+    [ctx.planId],
+  );
+  const extras: string[] = [];
+  for (const row of rows.rows) {
+    const memberId = row.member_id;
+    if (!memberId || seen.has(memberId)) continue;
+    const lifecycle = resolvedValue(ctx.projection, memberRegisterPath(memberId, 'lifecycle')) as
+      | { status?: string }
+      | undefined;
+    if (lifecycle?.status === 'left') continue;
+    seen.add(memberId);
+    extras.push(memberId);
+  }
+  return [...projected, ...extras];
+}
+
 function versionContent(projection: PlanProjection, versionId: string) {
   const content = resolvedValue(projection, itineraryVersionRegisterPath(versionId, 'content'));
   if (!content || typeof content !== 'object' || Array.isArray(content)) return undefined;
@@ -450,11 +476,11 @@ function idempotencyKeyFromRequest(req: Request, body: { idempotency_key?: strin
   return header?.trim() || body.idempotency_key?.trim() || body.client_mutation_id?.trim() || null;
 }
 
-function buildExpenseRevision(
+async function buildExpenseRevision(
   ctx: BoundCommandContext,
   existing: ExpenseRevisionValue | null,
   payload: z.infer<typeof expenseUpdatePayloadSchema> | z.infer<typeof expenseCreatePayloadSchema>,
-): ExpenseRevisionValue {
+): Promise<ExpenseRevisionValue> {
   const require = <T>(value: T | undefined | null, field: string): T => {
     if (value === undefined || value === null) {
       throw AppError.validation({ [field]: `${field} 必填` });
@@ -468,13 +494,34 @@ function buildExpenseRevision(
   const amount = require(payload.amount ?? existing?.amountCents, 'amount');
   const unitBasis = require(payload.unit_basis ?? existing?.unitBasis, 'unit_basis');
   const splitMode = require(payload.split_mode ?? existing?.splitMode, 'split_mode');
+  const currency = (payload.currency ?? existing?.currency ?? 'CNY').toUpperCase();
+  runCore(() =>
+    validateExpenseBaseFields({
+      occurred_on: occurredOn,
+      amount,
+      category,
+      payment_method: paymentMethod,
+      unit_basis: unitBasis,
+      split_mode: splitMode,
+      currency,
+    }),
+  );
 
+  const memberIds = await expenseActiveMemberIds(ctx);
+  const activeMemberIds = new Set(memberIds);
+  if (!activeMemberIds.has(payerId)) {
+    throw AppError.validation({ fields: { payer_id: '付款人必须是该计划的有效成员' } }, '付款人无效');
+  }
   const participantsRaw = payload.participants ?? existing?.participants ?? [payerId];
+  for (const id of participantsRaw) {
+    if (!activeMemberIds.has(id)) {
+      throw AppError.validation({ fields: { participants: '参与者必须是该计划的有效成员' } }, '参与者无效');
+    }
+  }
   const participants = [...new Set(participantsRaw)];
   if (participants.length === 0) {
     throw AppError.validation({ participants: '至少需要一位参与者' });
   }
-  const memberIds = activeMembersSorted(ctx.projection);
   const order = [...new Set([...memberIds, ...participants])];
   let shares: Record<string, number>;
   try {
@@ -523,7 +570,7 @@ function buildExpenseRevision(
     payerId,
     amountCents: amount,
     amountCnyCents,
-    currency: (payload.currency ?? existing?.currency ?? 'CNY').toUpperCase(),
+    currency,
     fxRate,
     unitBasis,
     unitPriceCents:
@@ -790,7 +837,9 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
       res.status(200).json({ plan_id: planId, conflicts: [] });
       return;
     }
-    const rows = await repo.listOpenConflicts(binding.library_id, planId);
+    const rows = (await repo.listOpenConflicts(binding.library_id, planId)).filter((row) =>
+      roleCanWriteRegister(member.role, row.register),
+    );
     res.status(200).json({
       plan_id: planId,
       library_id: binding.library_id,
@@ -1037,10 +1086,10 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
             req,
             planId,
             command,
-            (ctx) => {
+            async (ctx) => {
               assertEntityCapacity(ctx.projection, deps.config, 'expense');
               const expenseId = newId('exp');
-              const revision = buildExpenseRevision(ctx, null, parsed);
+              const revision = await buildExpenseRevision(ctx, null, parsed);
               return {
                 writes: [
                   { register: expenseRegisterPath(expenseId, 'revision'), value: revision },
@@ -1163,9 +1212,11 @@ function buildPlanUpdate(ctx: BoundCommandContext, payload: z.infer<typeof planU
     writes.push({ register: planRegisterPath('destinations'), value: payload.destinations });
   }
   if (payload.dates !== undefined) {
+    const dates = payload.dates;
+    runCore(() => validatePlanDateRange(dates.start_date, dates.end_date));
     writes.push({
       register: planRegisterPath('dates'),
-      value: { from: payload.dates.start_date, to: payload.dates.end_date },
+      value: { from: dates.start_date, to: dates.end_date },
     });
   }
   if (payload.travelers !== undefined) {
@@ -1182,6 +1233,7 @@ function buildPlanUpdate(ctx: BoundCommandContext, payload: z.infer<typeof planU
         throw AppError.validation({ [name]: '预算必须为整元（分的值需被 100 整除）' });
       }
     }
+    runCore(() => validateBudgetRange(low, high));
     writes.push({
       register: planRegisterPath('budget'),
       value: {
@@ -1564,7 +1616,7 @@ function assertExpenseSelfScope(
   }
 }
 
-function buildExpenseUpdate(ctx: BoundCommandContext, payload: z.infer<typeof expenseUpdatePayloadSchema>) {
+async function buildExpenseUpdate(ctx: BoundCommandContext, payload: z.infer<typeof expenseUpdatePayloadSchema>) {
   const existing = expenseRevision(ctx.projection, payload.expense_id);
   if (!existing) {
     const anyRegister = getProjectedRegister(
@@ -1585,7 +1637,7 @@ function buildExpenseUpdate(ctx: BoundCommandContext, payload: z.infer<typeof ex
     throw new AppError(409, 'CONFLICT', { reason: 'expense_deleted', expense_id: payload.expense_id }, '账单已删除，不能更新');
   }
   assertExpenseSelfScope(ctx, payload.expense_id, existing);
-  const revision = buildExpenseRevision(ctx, existing, payload);
+  const revision = await buildExpenseRevision(ctx, existing, payload);
   return {
     writes: [{ register: expenseRegisterPath(payload.expense_id, 'revision'), value: revision }],
     result: { expense_id: payload.expense_id, expense: revision },
@@ -1973,8 +2025,18 @@ function buildConflictResolve(
     chosen = { value: payload.chosen_value };
     value = payload.chosen_value;
   }
+  const writes = [{ register: conflict.register, value }];
+  authorizeRegisterWrite(
+    ctx.planId,
+    ctx.memberRole,
+    ctx.actorMemberId,
+    ctx.projection,
+    writes,
+    conflict.register,
+    value,
+  );
   return {
-    writes: [{ register: conflict.register, value }],
+    writes,
     resolution: {
       register: conflict.register,
       resolvedCandidateIds,
@@ -2040,10 +2102,10 @@ export async function executeBoundExpenseRouteCommand(input: {
   switch (command) {
     case 'expense.create': {
       const parsed = parsePayload(expenseCreatePayloadSchema, input.payload);
-      return execute((ctx) => {
+      return execute(async (ctx) => {
         assertEntityCapacity(ctx.projection, deps.config, 'expense');
         const expenseId = newId('exp');
-        const revision = buildExpenseRevision(ctx, null, parsed);
+        const revision = await buildExpenseRevision(ctx, null, parsed);
         return {
           writes: [
             { register: expenseRegisterPath(expenseId, 'revision'), value: revision },

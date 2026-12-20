@@ -14,6 +14,7 @@
  * - 未知异常 → 500 且不泄漏堆栈。
  */
 import express from 'express';
+import multer from 'multer';
 import supertest from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -108,5 +109,48 @@ describe('异步错误传递（Express 4 缺口）', () => {
     const response = await supertest(app).get('/no-such-route');
     expect(response.status).toBe(404);
     expect((response.body as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+  });
+
+  it('全局错误处理映射非法 JSON、请求体超限与 MulterError', async () => {
+    const app = express();
+    app.use(express.json({ limit: '32b' }));
+    app.post('/json', (_req, res) => {
+      res.status(200).json({ ok: true });
+    });
+    app.post(
+      '/upload',
+      multer({ storage: multer.memoryStorage(), limits: { fileSize: 4, files: 1 } }).single('file'),
+      (_req, res) => {
+        res.status(200).json({ ok: true });
+      },
+    );
+    app.use(errorHandler(createLogger({ level: 'error', format: 'json' })));
+
+    const badJson = await supertest(app)
+      .post('/json')
+      .set('Content-Type', 'application/json')
+      .send('{"a":');
+    expect(badJson.status).toBe(400);
+    expect(badJson.body.error.details.reason).toBe('invalid_json');
+
+    const tooLarge = await supertest(app)
+      .post('/json')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ pad: 'x'.repeat(128) }));
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.body.error.details.reason).toBe('request_body_too_large');
+
+    const tooManyFiles = await supertest(app)
+      .post('/upload')
+      .attach('file', Buffer.from('a'), 'a.txt')
+      .attach('file', Buffer.from('b'), 'b.txt');
+    expect(tooManyFiles.status).toBe(400);
+    expect(tooManyFiles.body.error.details.reason).toBe('upload_invalid');
+
+    const tooBigFile = await supertest(app)
+      .post('/upload')
+      .attach('file', Buffer.alloc(32, 1), 'big.bin');
+    expect(tooBigFile.status).toBe(413);
+    expect(tooBigFile.body.error.details.reason).toBe('file_too_large');
   });
 });

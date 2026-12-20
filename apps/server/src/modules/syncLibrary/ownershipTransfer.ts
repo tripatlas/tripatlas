@@ -366,7 +366,7 @@ export async function transferBoundPlanOwnership(
     await repo.bumpQuotaUsage(targetLibrary.id, Buffer.byteLength(payloadJson, 'utf8'), input.now);
   }
 
-  // 目标库投影与冲突：以目标库新状态重新物化计划与成员角色。
+  // 目标库投影与冲突：先切换绑定归属，再以目标库新状态重新物化计划与成员角色。
   const linkRows = await executor.query<{ member_id: string; user_id: string | null }>(
     'SELECT member_id, user_id FROM plan_member_accounts WHERE plan_id = ?',
     [input.planId],
@@ -378,10 +378,20 @@ export async function transferBoundPlanOwnership(
   if (input.targetMember) {
     accountLinks[input.targetMember.memberId] = input.toUserId;
   }
+  await executor.exec(
+    `UPDATE plan_library_bindings
+        SET library_id = ?, owner_user_id = ?, binding_session_id = ?, bound_by_device_id = NULL,
+            baseline_seq = ?, backfill_status = 'complete', backfilled_at = COALESCE(backfilled_at, ?),
+            bound_at = ?, updated_at = ?
+      WHERE plan_id = ?`,
+    [targetLibrary.id, input.toUserId, bindingSessionId, lastSeq, input.now, input.now, input.now, input.planId],
+  );
   await materializeServerPlanProjection(executor, targetProjection, {
     now: input.now,
     accountLinks,
     fallbackOwnerUserId: input.toUserId,
+    libraryId: targetLibrary.id,
+    allowOwnerChange: true,
   });
   await repo.replaceConflicts(
     targetLibrary.id,
@@ -405,16 +415,6 @@ export async function transferBoundPlanOwnership(
     projection: targetProjection,
     now: input.now,
   });
-
-  // 更新绑定行指向目标库与新 owner。
-  await executor.exec(
-    `UPDATE plan_library_bindings
-        SET library_id = ?, owner_user_id = ?, binding_session_id = ?, bound_by_device_id = NULL,
-            baseline_seq = ?, backfill_status = 'complete', backfilled_at = COALESCE(backfilled_at, ?),
-            bound_at = ?, updated_at = ?
-      WHERE plan_id = ?`,
-    [targetLibrary.id, input.toUserId, bindingSessionId, lastSeq, input.now, input.now, input.now, input.planId],
-  );
 
   // 源库清理：移除计划状态、冲突、命令回执与资格记录，提升代次并重建干净快照。
   // 操作日志由 createCheckpoint 统一压缩并同步扣减配额，避免手工删除导致配额失真。

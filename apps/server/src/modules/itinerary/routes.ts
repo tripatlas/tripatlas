@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { requireAuth } from '../../middleware/auth.js';
 import { requireCapability, type RbacDeps } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
+import { phaseSchema } from './phaseSchema.js';
 import type { ItineraryServiceDeps } from './service.js';
 import {
   createVersion,
@@ -26,21 +27,6 @@ import {
   getVersion,
   setPhases,
 } from './service.js';
-
-/** 阶段 schema（与 `@tripatlas/core` 的 `Phase` 对齐）。 */
-const phaseSchema = z
-  .object({
-    id: z.string().min(1),
-    name: z.string().min(1),
-    city: z.string().optional(),
-    start_day_no: z.number().int().min(1),
-    end_day_no: z.number().int().min(1),
-    nights: z.number().int().min(0).optional(),
-    source: z.enum(['auto_derived', 'manual']),
-    budget_total_low: z.number().optional(),
-    budget_total_high: z.number().optional(),
-  })
-  .strict();
 
 /** 创建版本 schema。 */
 const createVersionSchema = z

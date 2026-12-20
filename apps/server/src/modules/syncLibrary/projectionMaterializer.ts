@@ -22,6 +22,7 @@ import {
 
 import type { ProjectedPlanMember } from '@tripatlas/sync';
 import type { Database, Row, SqlParam, Tx } from '../../db/driver/types.js';
+import { AppError } from '../../lib/errors.js';
 
 /** 事务内/外 SQL 执行器。 */
 type SqlExecutor = Pick<Database, 'query' | 'exec'>;
@@ -34,6 +35,10 @@ export interface MaterializeServerPlanOptions {
   accountLinks?: Readonly<Record<string, string | null | undefined>>;
   /** 新建计划行时的 owner 账号（当 accountLinks 未命中时兜底）。 */
   fallbackOwnerUserId?: string | null;
+  /** 当前调用所属的计划库；提供时校验既有计划绑定归属。 */
+  libraryId?: string;
+  /** 显式所有权转移：允许在受信事务内改写既有计划的 owner。 */
+  allowOwnerChange?: boolean;
 }
 
 function text(value: unknown): string | null {
@@ -98,6 +103,19 @@ async function materializePlanRow(
   const planId = projection.planId;
   const existingRows = await executor.query<Row>('SELECT * FROM plans WHERE id = ?', [planId]);
   const existing = existingRows.rows[0];
+  const bindingRows = await executor.query<{ library_id: string; owner_user_id: string }>(
+    'SELECT library_id, owner_user_id FROM plan_library_bindings WHERE plan_id = ?',
+    [planId],
+  );
+  const binding = bindingRows.rows[0];
+  if (binding && options.libraryId !== undefined && binding.library_id !== options.libraryId) {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      { reason: 'plan_bound_to_other_library', plan_id: planId },
+      '计划已绑定到其他同步计划库',
+    );
+  }
   const columns = derivePlanProjectionColumns(projection, { accountLinks });
 
   const name = columns.name ?? (existing ? String(existing['name'] ?? '') : '（未命名计划）');
@@ -122,6 +140,43 @@ async function materializePlanRow(
       : options.fallbackOwnerUserId ?? '');
   if (ownerUserId.length === 0) {
     throw new Error('已绑定计划缺少 owner 账号链接');
+  }
+  if (existing) {
+    const existingOwner = typeof existing['owner_user_id'] === 'string' ? existing['owner_user_id'] : '';
+    const trustedOwner =
+      binding && (options.libraryId === undefined || binding.library_id === options.libraryId)
+        ? binding.owner_user_id
+        : options.fallbackOwnerUserId ?? '';
+    if (!options.allowOwnerChange) {
+      if (existingOwner.length > 0 && ownerUserId !== existingOwner) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          { reason: 'plan_owned_by_other_account', plan_id: planId },
+          '禁止覆盖其他账号的计划',
+        );
+      }
+      if (existingOwner.length > 0 && trustedOwner.length > 0 && existingOwner !== trustedOwner) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          { reason: 'plan_owned_by_other_account', plan_id: planId },
+          '禁止覆盖其他账号的计划',
+        );
+      }
+      if (
+        options.fallbackOwnerUserId &&
+        trustedOwner.length > 0 &&
+        ownerUserId !== options.fallbackOwnerUserId
+      ) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          { reason: 'plan_owned_by_other_account', plan_id: planId },
+          '禁止覆盖其他账号的计划',
+        );
+      }
+    }
   }
   const revision = columns.revision;
 

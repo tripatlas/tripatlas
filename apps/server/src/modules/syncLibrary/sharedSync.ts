@@ -10,7 +10,6 @@ import { z } from 'zod';
 import {
   applyOp,
   exportSnapshot,
-  getProjectedRegister,
   parseRegisterPath,
   projectPlan,
   SyncKernelError,
@@ -27,6 +26,7 @@ import { nowIso } from '../../lib/ids.js';
 import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { assertProjectedEntityLimits } from './entityLimits.js';
+import { authorizeSharedOp, roleCanWriteRegister } from './registerAuthorization.js';
 import {
   ALLOWED_BLOB_MIME_TYPES,
   actorFrom,
@@ -122,11 +122,6 @@ function requireMembership(membership: SharedMembership | null, planId: string):
   return membership;
 }
 
-function resolvedValue(projection: PlanProjection, register: string): unknown {
-  const item = getProjectedRegister(projection, register);
-  return item.status === 'resolved' ? item.value : undefined;
-}
-
 function requireCapability(planId: string, register: string, role: MemberRole, capability: Capability): void {
   if (!hasCapability(role, capability)) {
     throw AppError.forbidden(
@@ -140,13 +135,6 @@ function requireCapability(planId: string, register: string, role: MemberRole, c
       '当前角色无权写入该寄存器',
     );
   }
-}
-
-function denyRegister(planId: string, register: string, reason: string, extra: Record<string, unknown> = {}): never {
-  throw AppError.forbidden(
-    { reason, plan_id: planId, register, ...extra },
-    reason === 'expense_not_own' ? '参与成员只能操作自己付款的账单' : '当前角色无权写入该寄存器',
-  );
 }
 
 function expenseAttachmentOwner(
@@ -177,15 +165,6 @@ function expenseAttachmentOwner(
     }
   }
   return null;
-}
-
-function attachmentOwner(
-  projection: PlanProjection,
-  writes: ReadonlyArray<{ register: string; value: unknown }>,
-  attachmentId: string,
-): { payerId?: unknown } | null {
-  const owner = expenseAttachmentOwner(projection, writes, attachmentId);
-  return owner ? { payerId: owner.payerId } : null;
 }
 
 async function syncAttachmentBlobRefs(
@@ -234,86 +213,6 @@ async function syncAttachmentBlobRefs(
        ON CONFLICT (ref_id) DO NOTHING`,
       [`${planId}:${attachmentId}:${sha}`, sha, libraryId, planId, attachmentId, owner.expenseId, now],
     );
-  }
-}
-
-function authorizeRegisterWrite(
-  planId: string,
-  role: MemberRole,
-  actorMemberId: string,
-  projectionBefore: PlanProjection,
-  writes: ReadonlyArray<{ register: string; value: unknown }>,
-  register: string,
-  value: unknown,
-): void {
-  const descriptor = parseRegisterPath(register);
-  switch (descriptor.kind) {
-    case 'plan': {
-      requireCapability(planId, register, role, descriptor.field === 'lifecycle' ? 'plan:delete' : 'itinerary:write');
-      return;
-    }
-    case 'member': {
-      const existingRole = resolvedValue(projectionBefore, `member/${descriptor.entityId}/role`);
-      if (existingRole === 'owner') denyRegister(planId, register, 'owner_member_immutable');
-      if (descriptor.field === 'role' && value === 'owner') denyRegister(planId, register, 'owner_role_forbidden');
-      requireCapability(planId, register, role, 'member:manage');
-      return;
-    }
-    case 'itineraryVersion': {
-      requireCapability(planId, register, role, 'itinerary:write');
-      return;
-    }
-    case 'attachment': {
-      requireCapability(planId, register, role, 'expense:update');
-      if (role === 'participant') {
-        const owner = attachmentOwner(projectionBefore, writes, descriptor.entityId);
-        if (owner && owner.payerId !== actorMemberId) {
-          denyRegister(planId, register, 'expense_not_own', { attachment_id: descriptor.entityId });
-        }
-      }
-      return;
-    }
-    case 'expense': {
-      const existing = resolvedValue(projectionBefore, `expense/${descriptor.entityId}/revision`);
-      const hasExisting = existing !== null && typeof existing === 'object';
-      const capability: Capability = descriptor.field === 'lifecycle'
-        ? 'expense:delete'
-        : hasExisting ? 'expense:update' : 'expense:create';
-      requireCapability(planId, register, role, capability);
-      if (role === 'participant' && hasExisting) {
-        const payerId = (existing as { payerId?: unknown }).payerId;
-        if (payerId !== actorMemberId) {
-          denyRegister(planId, register, 'expense_not_own', {
-            expense_id: descriptor.entityId,
-            payer_id: payerId ?? null,
-          });
-        }
-      }
-      return;
-    }
-  }
-}
-
-function authorizeSharedOp(
-  planId: string,
-  role: MemberRole,
-  actorMemberId: string,
-  projectionBefore: PlanProjection,
-  op: SyncOp,
-): void {
-  const writes = Array.isArray(op.writes) ? op.writes : [];
-  const seen = new Set<string>();
-  for (const write of writes) {
-    const register = String(write.register);
-    seen.add(register);
-    authorizeRegisterWrite(planId, role, actorMemberId, projectionBefore, writes, register, write.value);
-  }
-  if (op.resolution) {
-    const register = op.resolution.register;
-    if (!seen.has(register)) {
-      const chosen = 'value' in op.resolution.chosen ? op.resolution.chosen.value : undefined;
-      authorizeRegisterWrite(planId, role, actorMemberId, projectionBefore, writes, register, chosen);
-    }
   }
 }
 
@@ -417,7 +316,9 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
     const planId = String(req.params['planId'] ?? '');
     const membership = requireMembership(await findMembership(db, planId, actor.userId), planId);
     const repo = new SyncLibraryRepository(db);
-    const conflicts = await repo.listOpenConflicts(membership.library.id, planId);
+    const conflicts = (await repo.listOpenConflicts(membership.library.id, planId)).filter((row) =>
+      roleCanWriteRegister(membership.role, row.register),
+    );
     res.json({
       plan_id: planId,
       library_id: membership.library.id,
@@ -618,7 +519,8 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
           }
 
           authorizeSharedOp(planId, membership.role, membership.memberId, projectionBefore, rawOp);
-          assertProjectedEntityLimits(projectionBefore, config);
+          const projectionAfter = projectPlan(state, planId);
+          assertProjectedEntityLimits(projectionAfter, config);
 
           const payloadJson = JSON.stringify(rawOp);
           const payloadBytes = Buffer.byteLength(payloadJson, 'utf8');
@@ -661,7 +563,6 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
           });
           await projectAndMaterialize(tx, library, state, planId, membership.binding.owner_user_id, now);
           const rawWrites = Array.isArray(rawOp.writes) ? rawOp.writes : [];
-          const projectionAfter = projectPlan(state, planId);
           await syncAttachmentBlobRefs(tx, library.id, planId, projectionAfter, rawWrites, now);
           await repo.upsertState({
             libraryId: library.id,

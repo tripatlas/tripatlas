@@ -5,9 +5,50 @@
  * **不向客户端泄漏堆栈与内部细节**（堆栈只进结构化日志）。
  */
 import type { ErrorRequestHandler, Request, RequestHandler } from 'express';
+import multer from 'multer';
 
 import { AppError, type ErrorCode } from '../lib/errors.js';
 import type { Logger } from '../logger.js';
+
+function normalizeRequestError(error: unknown): AppError | null {
+  if (error instanceof AppError) return error;
+  const record =
+    error !== null && typeof error === 'object'
+      ? (error as { type?: unknown; status?: unknown; code?: unknown; field?: unknown; name?: unknown })
+      : null;
+  const type = typeof record?.type === 'string' ? record.type : null;
+  if (type === 'entity.too.large' || (record?.status === 413 && record?.name === 'PayloadTooLargeError')) {
+    return new AppError(413, 'VALIDATION_FAILED', { reason: 'request_body_too_large' }, '请求体超过大小上限');
+  }
+  if (
+    type === 'entity.parse.failed' ||
+    (error instanceof SyntaxError && record?.status === 400)
+  ) {
+    return new AppError(400, 'VALIDATION_FAILED', { reason: 'invalid_json' }, '请求 JSON 格式不合法');
+  }
+  if (type === 'encoding.unsupported' || type === 'charset.unsupported') {
+    return new AppError(415, 'VALIDATION_FAILED', { reason: 'content_encoding_not_supported' }, '不支持的内容编码');
+  }
+  if (error instanceof multer.MulterError || record?.name === 'MulterError') {
+    const code = typeof record?.code === 'string' ? record.code : 'UPLOAD_ERROR';
+    const field = typeof record?.field === 'string' ? record.field : null;
+    if (code === 'LIMIT_FILE_SIZE') {
+      return new AppError(
+        413,
+        'VALIDATION_FAILED',
+        { reason: 'file_too_large', ...(field ? { field } : {}) },
+        '上传文件超过大小上限',
+      );
+    }
+    return new AppError(
+      400,
+      'VALIDATION_FAILED',
+      { reason: 'upload_invalid', code, ...(field ? { field } : {}) },
+      '上传请求不合法',
+    );
+  }
+  return null;
+}
 
 function safeRoute(req: Request): string {
   return req.route?.path ? `${req.baseUrl ?? ''}${req.route.path}` : 'unmatched';
@@ -44,10 +85,10 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
       return;
     }
 
-    const isAppError = error instanceof AppError;
-    const status = isAppError ? error.status : 500;
-    const code: ErrorCode = isAppError ? error.code : 'INTERNAL_ERROR';
-    const message = isAppError ? error.message : '服务内部错误';
+    const mapped = normalizeRequestError(error);
+    const status = mapped ? mapped.status : 500;
+    const code: ErrorCode = mapped ? mapped.code : 'INTERNAL_ERROR';
+    const message = mapped ? mapped.message : '服务内部错误';
 
     const logFields = {
       requestId: req.requestId,
@@ -57,7 +98,7 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
       code,
       actorId: req.user?.id,
       ip: req.ip,
-      reason: safeReason(error),
+      reason: safeReason(mapped ?? error),
     };
     if (status >= 500) {
       logger.error('http.error', logFields);
@@ -69,7 +110,7 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
       error: {
         code,
         message,
-        details: isAppError ? error.details : {},
+        details: mapped ? mapped.details : {},
         request_id: req.requestId,
       },
     });

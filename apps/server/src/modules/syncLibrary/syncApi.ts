@@ -206,6 +206,7 @@ export async function projectAndMaterialize(
     now,
     accountLinks,
     fallbackOwnerUserId: ownerUserId,
+    libraryId: library.id,
   });
   const planConflicts = listConflicts(state).filter((conflict) => conflict.planId === planId);
   await repo.replaceConflicts(
@@ -254,6 +255,82 @@ export async function upsertOpReceipt(
       input.now,
     ],
   );
+}
+
+async function assertPlanBindableByAccount(
+  executor: Pick<Database, 'query'>,
+  planId: string,
+  libraryId: string,
+  actorUserId: string,
+): Promise<void> {
+  const bindings = await executor.query<{ library_id: string }>(
+    'SELECT library_id FROM plan_library_bindings WHERE plan_id = ?',
+    [planId],
+  );
+  const boundLibraryId = bindings.rows[0]?.library_id;
+  if (boundLibraryId && boundLibraryId !== libraryId) {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      { reason: 'plan_bound_to_other_library', plan_id: planId },
+      '计划已绑定到其他同步计划库',
+    );
+  }
+  const plans = await executor.query<{ owner_user_id: string }>(
+    'SELECT owner_user_id FROM plans WHERE id = ?',
+    [planId],
+  );
+  const ownerUserId = plans.rows[0]?.owner_user_id;
+  if (ownerUserId && ownerUserId !== actorUserId) {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      { reason: 'plan_owned_by_other_account', plan_id: planId },
+      '计划属于其他账号',
+    );
+  }
+}
+
+/** 推送前校验目标计划属于当前库账号或已绑定当前库；返回拒绝原因或 null。 */
+async function pushPlanAccessDenial(
+  executor: Pick<Database, 'query'>,
+  planId: string,
+  libraryId: string,
+  actorUserId: string,
+): Promise<{ reason: string; message: string } | null> {
+  const bindings = await executor.query<{ library_id: string }>(
+    'SELECT library_id FROM plan_library_bindings WHERE plan_id = ?',
+    [planId],
+  );
+  const boundLibraryId = bindings.rows[0]?.library_id;
+  if (boundLibraryId && boundLibraryId !== libraryId) {
+    return { reason: 'plan_bound_to_other_library', message: '计划已绑定到其他同步计划库' };
+  }
+  if (boundLibraryId !== libraryId) {
+    const plans = await executor.query<{ owner_user_id: string }>(
+      'SELECT owner_user_id FROM plans WHERE id = ?',
+      [planId],
+    );
+    const ownerUserId = plans.rows[0]?.owner_user_id;
+    if (ownerUserId && ownerUserId !== actorUserId) {
+      return { reason: 'plan_owned_by_other_account', message: '禁止写入其他账号的计划' };
+    }
+  }
+  return null;
+}
+
+function projectionHasActiveOwner(projection: PlanProjection): boolean {
+  for (const [path, register] of Object.entries(projection.registers)) {
+    if (!path.endsWith('/role') || register.status !== 'resolved' || register.value !== 'owner') continue;
+    const lifecyclePath = `${path.slice(0, -'/role'.length)}/lifecycle`;
+    const lifecycle = getProjectedRegister(projection, lifecyclePath);
+    if (lifecycle.status === 'resolved') {
+      const value = lifecycle.value as { status?: unknown } | null;
+      if (value && typeof value === 'object' && value.status === 'left') continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 function readStringField(raw: Record<string, unknown>, field: string): string | null {
@@ -651,6 +728,9 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       await assertNoIncompleteBackfillBinding(tx, Object.keys(body.local_plans));
       const library = await repo.lockLibrary(session.library_id);
       if (!library) throw stale('library_missing');
+      for (const planId of Object.keys(body.local_plans)) {
+        await assertPlanBindableByAccount(tx, planId, library.id, actor.userId);
+      }
       if (library.epoch !== session.epoch || library.library_seq !== session.library_seq) {
         await markSessionExpired(tx, session.id, now);
         throw stale('library_changed', {
@@ -933,6 +1013,13 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       }
       const state = await loadState(repo, library);
       const baselineOps = session.baseline_ops_json ? (JSON.parse(session.baseline_ops_json) as SyncOp[]) : [];
+      const planIdsToBind = new Set<string>([
+        ...Object.keys(state.plans),
+        ...baselineOps.map((op) => op.planId),
+      ]);
+      for (const planId of planIdsToBind) {
+        await assertPlanBindableByAccount(tx, planId, library.id, actor.userId);
+      }
       const quotaLimits = await readQuotaLimits(tx, library.id);
       const quotaRows = await tx.query<Row>(
         'SELECT storage_bytes, op_count FROM sync_quota_usage WHERE library_id = ?',
@@ -1239,6 +1326,27 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
             }
             return rejected;
           }
+          const targetPlanId = typeof rawOp.planId === 'string' && rawOp.planId.length > 0 ? rawOp.planId : null;
+          if (targetPlanId) {
+            const denial = await pushPlanAccessDenial(tx, targetPlanId, library.id, actor.userId);
+            if (denial) {
+              const rejected = {
+                ...localResult,
+                status: 'rejected_permanent',
+                code: 'FORBIDDEN',
+                details: { reason: denial.reason },
+                message: denial.message,
+              };
+              if (opId) {
+                await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'rejected_permanent', code: 'FORBIDDEN', librarySeq: null, receipt: rejected, now });
+              }
+              return rejected;
+            }
+          }
+          const projectionBefore = targetPlanId ? projectPlan(state, targetPlanId) : null;
+          const planExistedBefore = targetPlanId
+            ? Object.prototype.hasOwnProperty.call(state.plans, targetPlanId)
+            : false;
           const applied = applyOp(state, rawOp);
           if (applied.status === 'invalid' || applied.status === 'orphaned') {
             const code = applied.code ?? (applied.status === 'orphaned' ? 'ORPHANED_BY_PURGE' : 'INVALID_OP');
@@ -1281,22 +1389,23 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
             }
             return duplicate;
           }
-          // applied：执行成员与账号绑定权限校验（服务端独立重新校验）
-          const targetPlanId = rawOp.planId;
-          const projectionBefore = projectPlan(state, targetPlanId);
-          // 注意：state 已经是应用后的状态，成员移除自身等场景下用应用后的投影判定仍可接受；
-          // 对于新增成员等操作，应用后的投影包含该成员。
-          const links = await loadAccountLinks(tx, targetPlanId, projectionBefore, actor.userId);
-          const actorMemberId = rawOp.actorMemberId;
-          const allowed = memberIsActive(projectionBefore, actorMemberId) && links[actorMemberId] === actor.userId;
-          if (!allowed) {
-            const rejected = { ...localResult, status: 'rejected_permanent', code: 'FORBIDDEN' };
-            if (opId) {
-              await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'rejected_permanent', code: 'FORBIDDEN', librarySeq: null, receipt: rejected, now });
-            }
-            return rejected;
+          // applied：基于应用前投影执行成员与账号绑定权限校验；新计划首次建立所有者前允许初始化。
+          if (!targetPlanId || !projectionBefore) {
+            throw new AppError(400, 'SYNC_INVALID_OP', { reason: 'plan_id_required' }, '同步操作缺少 planId');
           }
-          assertProjectedEntityLimits(projectionBefore, config);
+          if (planExistedBefore && projectionHasActiveOwner(projectionBefore)) {
+            const links = await loadAccountLinks(tx, targetPlanId, projectionBefore, actor.userId);
+            const actorMemberId = rawOp.actorMemberId;
+            const allowed = memberIsActive(projectionBefore, actorMemberId) && links[actorMemberId] === actor.userId;
+            if (!allowed) {
+              const rejected = { ...localResult, status: 'rejected_permanent', code: 'FORBIDDEN' };
+              if (opId) {
+                await upsertOpReceipt(tx, { libraryId: library.id, opId, planId, status: 'rejected_permanent', code: 'FORBIDDEN', librarySeq: null, receipt: rejected, now });
+              }
+              return rejected;
+            }
+          }
+          assertProjectedEntityLimits(projectPlan(state, targetPlanId), config);
           const payloadJson = JSON.stringify(rawOp);
           const payloadBytes = Buffer.byteLength(payloadJson, 'utf8');
           const quotaLimits = await readQuotaLimits(tx, library.id);
@@ -1405,6 +1514,8 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       } catch (error) {
         if (error instanceof AppError && error.status === 409) {
           result = { op_id: opId, plan_id: planId, status: 'rejected_retryable', code: error.code };
+        } else if (error instanceof AppError && error.status === 403) {
+          result = { op_id: opId, plan_id: planId, status: 'rejected_permanent', code: 'FORBIDDEN' };
         } else if (error instanceof SyncKernelError) {
           result = { op_id: opId, plan_id: planId, status: 'rejected_permanent', code: error.code, message: error.message };
         } else {

@@ -1572,6 +1572,7 @@ export async function backfillPlanForBinding(input: BackfillPlanInput): Promise<
         now,
         accountLinks,
         fallbackOwnerUserId: input.ownerUserId,
+        libraryId: library.id,
       });
 
       const planConflicts = listConflicts(state).filter((conflict) => conflict.planId === input.planId);

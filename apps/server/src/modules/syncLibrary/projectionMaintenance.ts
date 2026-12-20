@@ -446,6 +446,7 @@ export async function rebuildLibraryProjection(
         now,
         accountLinks,
         fallbackOwnerUserId: binding?.owner_user_id ?? library.account_user_id,
+        libraryId,
       });
       await repository.replaceConflicts(
         libraryId,

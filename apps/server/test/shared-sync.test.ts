@@ -18,6 +18,7 @@ import {
 } from '@tripatlas/sync';
 
 import { newId, nowIso } from '../src/lib/ids.js';
+import { countProjectionEntities } from '../src/modules/syncLibrary/entityLimits.js';
 import { SyncLibraryRepository } from '../src/modules/syncLibrary/repository.js';
 import { materializeServerPlanProjection } from '../src/modules/syncLibrary/projectionMaterializer.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
@@ -654,5 +655,34 @@ describe('共享计划同步 API', () => {
     expect(revoked.status).toBe(204);
     const links = await api.get(`/api/plans/${planId}/share-links`).set(auth(owner.token));
     expect(links.status).toBe(200);
+  });
+
+  it('实体数量上限按应用后投影判定，拒绝使成员数超限的操作', async () => {
+    const stateRow = await harness.db.query<{ state_json: string }>(
+      'SELECT state_json FROM sync_library_states WHERE library_id = ?',
+      [libraryId],
+    );
+    const state = JSON.parse(String(stateRow.rows[0]?.state_json)) as MergeState;
+    const activeCount = countProjectionEntities(projectPlan(state, planId)).members;
+    const originalLimit = harness.config.syncMaxMembersPerPlan;
+    harness.config.syncMaxMembersPerPlan = activeCount;
+    try {
+      const op = pushOp(libraryId, 'm_owner', [
+        { register: 'member/m_limit_over/profile', value: { displayName: '超限成员', seq: 99 } },
+        { register: 'member/m_limit_over/role', value: 'participant' },
+        { register: 'member/m_limit_over/lifecycle', value: { status: 'active' } },
+      ], 'test:limit');
+      const result = await push(ownerDevice, [op]);
+      const first = (result['results'] as Array<Record<string, unknown>>)[0]!;
+      expect(first['status']).toBe('rejected_retryable');
+      expect(first['code']).toBe('SYNC_QUOTA_EXCEEDED');
+      const members = await harness.db.query<{ member_id: string }>(
+        'SELECT member_id FROM plan_members WHERE plan_id = ? AND member_id = ?',
+        [planId, 'm_limit_over'],
+      );
+      expect(members.rows).toHaveLength(0);
+    } finally {
+      harness.config.syncMaxMembersPerPlan = originalLimit;
+    }
   });
 });
