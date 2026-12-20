@@ -643,19 +643,22 @@ function validateExpenseRevision(value: CanonicalValue): CanonicalValue {
   expectEnum(object['category'], EXPENSE_CATEGORIES, 'expense/revision.category');
   expectEnum(object['paymentMethod'], PAYMENT_METHODS, 'expense/revision.paymentMethod');
   expectNonEmptyString(object['payerId'], 'expense/revision.payerId');
-  expectInteger(object['amountCents'], 'expense/revision.amountCents');
-  expectInteger(object['amountCnyCents'], 'expense/revision.amountCnyCents');
+  expectInteger(object['amountCents'], 'expense/revision.amountCents', 0);
+  expectInteger(object['amountCnyCents'], 'expense/revision.amountCnyCents', 0);
   expectNonEmptyString(object['currency'], 'expense/revision.currency');
   if (object['fxRate'] !== null) expectDecimalString(object['fxRate'], 'expense/revision.fxRate');
   expectEnum(object['unitBasis'], UNIT_BASES, 'expense/revision.unitBasis');
-  expectNullableInteger(object['unitPriceCents'], 'expense/revision.unitPriceCents');
+  const unitPriceCents = expectNullableInteger(object['unitPriceCents'], 'expense/revision.unitPriceCents');
+  if (unitPriceCents !== null && unitPriceCents < 0) {
+    throw invalidValue('expense/revision.unitPriceCents 不能为负数');
+  }
   if (object['quantity'] !== null) expectDecimalString(object['quantity'], 'expense/revision.quantity');
   expectEnum(object['splitMode'], SPLIT_MODES, 'expense/revision.splitMode');
   expectIdArray(object['participants'], 'expense/revision.participants');
   const shares = expectPlainObject(object['shares'] ?? null, 'expense/revision.shares');
   for (const key of Object.keys(shares)) {
     if (key.length === 0) throw invalidValue('expense/revision.shares 成员 ID 不能为空');
-    expectInteger(shares[key], `expense/revision.shares.${key}`);
+    expectInteger(shares[key], `expense/revision.shares.${key}`, 0);
   }
   expectNullableString(object['note'], 'expense/revision.note');
   expectIdArray(object['attachmentIds'], 'expense/revision.attachmentIds');

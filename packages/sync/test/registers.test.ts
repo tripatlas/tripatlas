@@ -291,6 +291,10 @@ describe('expense revision validation', () => {
 
   it('rejects non-integer cents, bad decimals and bad enums', () => {
     expectInvalid('expense/e-1/revision', expenseRevision({ amountCents: 120.5 }));
+    expectInvalid('expense/e-1/revision', expenseRevision({ amountCents: -1 }));
+    expectInvalid('expense/e-1/revision', expenseRevision({ amountCnyCents: -1 }));
+    expectInvalid('expense/e-1/revision', expenseRevision({ unitPriceCents: -1 }));
+    expectInvalid('expense/e-1/revision', expenseRevision({ shares: { 'm-1': -1 } }));
     expectInvalid('expense/e-1/revision', expenseRevision({ amountCnyCents: '12000' }));
     expectInvalid('expense/e-1/revision', expenseRevision({ unitPriceCents: 1.5 }));
     expectInvalid('expense/e-1/revision', expenseRevision({ fxRate: 7.1 }));
