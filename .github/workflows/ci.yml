@@ -96,6 +96,37 @@ jobs:
           VITE_AMAP_KEY: ci-placeholder-amap-key
       - run: npm run build --workspace=@tripatlas/mobile
 
+  docker:
+    name: Docker 镜像与 Compose 校验
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+      - run: POSTGRES_PASSWORD=ci-postgres-password docker compose --profile postgres config --quiet
+      - run: docker build -t tripatlas:ci --build-arg VITE_AMAP_KEY=ci-placeholder-amap-key .
+
+  desktop:
+    name: 桌面端配置与 Rust 编译检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 安装 Tauri 系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci
+      - run: npm test --workspace=@tripatlas/desktop
+      - run: cargo check --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+        env:
+          VITE_API_BASE_URL: https://sync.example.test
+
   android-debug:
     name: Android Debug APK
     runs-on: ubuntu-latest
@@ -115,6 +146,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run android:assemble --workspace=@tripatlas/mobile
+      - run: npm run android:lint --workspace=@tripatlas/mobile
       - uses: actions/upload-artifact@v4
         with:
           name: tripatlas-debug-apk
