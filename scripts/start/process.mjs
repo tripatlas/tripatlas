@@ -183,10 +183,7 @@ function normalizeSlashes(value) {
 
 /**
  * 判断命令行是否属于本仓库的 `apps/server/dist/index.js`。
- *
- * 支持两类启动方式：
- * - 新脚本：传入绝对入口路径；
- * - 旧脚本/手工：在 apps/server 下以相对 `dist/index.js` 启动。
+ * 只匹配绝对入口路径，避免把其他项目以相对 `dist/index.js` 启动的进程误判为本服务。
  */
 export function isOurServerCommand(commandLine, serverDir, platform = process.platform) {
   if (typeof commandLine !== 'string' || commandLine.trim() === '') return false;
@@ -197,8 +194,7 @@ export function isOurServerCommand(commandLine, serverDir, platform = process.pl
     command = command.toLowerCase();
     entry = entry.toLowerCase();
   }
-  if (command.includes(entry)) return true;
-  return /(?:^|[\s"'])dist\/index\.js(?=$|[\s"'])/.test(command);
+  return command.includes(entry);
 }
 
 export function pidFilePath(dataDir) {

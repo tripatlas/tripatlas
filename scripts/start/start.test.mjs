@@ -196,6 +196,10 @@ test('assertSafeClearTargets 拒绝危险目录与数据库位置', (t) => {
     { dataDir, backupDir: path.join(dataDir, 'secrets'), sqliteFile: null },
     { dataDir, backupDir, sqliteFile: path.join(dataDir, 'secrets', 'jwt') },
     { dataDir, backupDir, sqliteFile: path.join(repoRoot, 'package.json') },
+    { dataDir: path.join(repoRoot, 'apps', 'web'), backupDir, sqliteFile: null },
+    { dataDir: path.join(serverDir, 'src'), backupDir, sqliteFile: null },
+    { dataDir, backupDir: path.join(repoRoot, 'packages', 'core'), sqliteFile: null },
+    { dataDir, backupDir, sqliteFile: path.join(serverDir, 'dist', 'index.js') },
   ]) {
     assert.throws(() => assertSafeClearTargets({ repoRoot, serverDir, ...bad }), /拒绝|不能|仅支持/);
   }
@@ -235,7 +239,7 @@ test('clearHistoricalData 支持自定义 SQLite 文件与兄弟文件', (t) => 
   const { repoRoot, serverDir } = makeTempRepo(t);
   const dataDir = path.join(serverDir, 'data');
   const backupDir = path.join(serverDir, 'backups');
-  const customDir = path.join(serverDir, 'custom-db');
+  const customDir = path.join(path.dirname(repoRoot), 'custom-db');
   const sqliteFile = path.join(customDir, 'other.db');
   mkdirSync(customDir, { recursive: true });
   for (const file of [sqliteFile, `${sqliteFile}-wal`, `${sqliteFile}-journal`]) {
@@ -270,8 +274,8 @@ test('isOurServerCommand 只识别本项目的服务端入口', (t) => {
   const { serverDir } = makeTempRepo(t);
   const entry = path.join(serverDir, 'dist', 'index.js');
   assert.equal(isOurServerCommand(`"${process.execPath}" "${entry}"`, serverDir), true);
-  assert.equal(isOurServerCommand('node --env-file=.env dist/index.js', serverDir), true);
-  assert.equal(isOurServerCommand('node --env-file=.env "dist/index.js"', serverDir), true);
+  assert.equal(isOurServerCommand('node --env-file=.env dist/index.js', serverDir), false);
+  assert.equal(isOurServerCommand('node --env-file=.env "dist/index.js"', serverDir), false);
   assert.equal(isOurServerCommand('node /other-project/dist/index.js', serverDir), false);
   assert.equal(isOurServerCommand('node other.js', serverDir), false);
   assert.equal(isOurServerCommand('', serverDir), false);

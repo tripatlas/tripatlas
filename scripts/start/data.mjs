@@ -47,7 +47,12 @@ export function isSameOrAncestor(candidate, target) {
   return isSameOrAncestorByKey(compareKey(candidate), compareKey(target));
 }
 
-function assertSafeDirectory(dir, label, { repoRoot, serverDir }) {
+function isInside(candidate, root) {
+  const rel = path.relative(root, candidate);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+function assertSafeDirectory(dir, label, { repoRoot, serverDir, allowedRepoDirs = [] }) {
   const resolved = path.resolve(dir);
   if (path.parse(resolved).root === resolved) {
     throw new Error(`${label} 不能指向文件系统根目录：${resolved}`);
@@ -57,6 +62,15 @@ function assertSafeDirectory(dir, label, { repoRoot, serverDir }) {
   const serverKey = compareKey(serverDir);
   if (isSameOrAncestorByKey(key, repoKey) || isSameOrAncestorByKey(key, serverKey)) {
     throw new Error(`${label} 不能指向仓库目录、服务端目录或其上级目录：${resolved}`);
+  }
+  if (isInside(key, repoKey) || key === repoKey) {
+    const allowed = allowedRepoDirs.some((candidate) => {
+      const candidateKey = compareKey(candidate);
+      return key === candidateKey || isInside(key, candidateKey);
+    });
+    if (!allowed) {
+      throw new Error(`${label} 位于仓库内且不在允许的数据目录内，拒绝清理：${resolved}`);
+    }
   }
   if (existsSync(resolved) && !statSync(resolved).isDirectory()) {
     throw new Error(`${label} 已存在但不是目录：${resolved}`);
@@ -77,10 +91,12 @@ export function assertSafeClearTargets({ repoRoot, serverDir, dataDir, backupDir
   const safeDataDir = assertSafeDirectory(dataDir, 'DATA_DIR', {
     repoRoot: safeRepoRoot,
     serverDir: safeServerDir,
+    allowedRepoDirs: [path.join(safeServerDir, 'data')],
   });
   const safeBackupDir = assertSafeDirectory(backupDir, 'BACKUP_DIR', {
     repoRoot: safeRepoRoot,
     serverDir: safeServerDir,
+    allowedRepoDirs: [path.join(safeServerDir, 'backups'), path.join(safeServerDir, 'data'), safeDataDir],
   });
 
   const secretsDir = path.join(safeDataDir, 'secrets');
@@ -97,8 +113,8 @@ export function assertSafeClearTargets({ repoRoot, serverDir, dataDir, backupDir
     if (isSameOrAncestorByKey(dbKey, repoKey) || isSameOrAncestorByKey(dbKey, serverKey)) {
       throw new Error(`SQLite 数据库路径不能指向仓库目录、服务端目录或其上级目录：${safeSqliteFile}`);
     }
-    if (isSameOrAncestorByKey(repoKey, dbKey) && !isSameOrAncestorByKey(serverKey, dbKey)) {
-      throw new Error(`SQLite 数据库位于仓库内但不在 apps/server 下，拒绝清理：${safeSqliteFile}`);
+    if (isInside(dbKey, repoKey) && !isInside(dbKey, compareKey(safeDataDir))) {
+      throw new Error(`SQLite 数据库位于仓库内但不在 DATA_DIR 下，拒绝清理：${safeSqliteFile}`);
     }
     if (isSameOrAncestorByKey(compareKey(secretsDir), dbKey)) {
       throw new Error(`SQLite 数据库不能位于 DATA_DIR/secrets 内：${safeSqliteFile}`);
