@@ -17,7 +17,7 @@
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative as pathRelative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
@@ -95,13 +95,27 @@ function buildFixtureApp() {
   if (result.status !== 0) throw new Error(`视觉 fixture 构建失败（exit ${result.status}）`);
 }
 
+function relativeFromDist(file) {
+  const rel = pathRelative(DIST_DIR, file);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
+  return rel;
+}
+
+function readMaxDiffPixels() {
+  const raw = (process.env.VISUAL_MAX_DIFF_PIXELS ?? '0').trim();
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`VISUAL_MAX_DIFF_PIXELS 必须是非负整数：${raw}`);
+  }
+  return Number(raw);
+}
+
 function startStaticServer() {
   const server = createServer((req, res) => {
     try {
       const pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname);
       const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
       const file = resolve(DIST_DIR, relative);
-      if (!file.startsWith(DIST_DIR) || !existsSync(file)) {
+      if (relativeFromDist(file) === null || !existsSync(file)) {
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
         res.end('not found');
         return;
@@ -133,7 +147,7 @@ function readPng(file) {
   return PNG.sync.read(readFileSync(file));
 }
 
-function comparePng(actualFile, baselineFile, diffFile) {
+function comparePng(actualFile, baselineFile, diffFile, maxDiff) {
   const actual = readPng(actualFile);
   const baseline = readPng(baselineFile);
   if (actual.width !== baseline.width || actual.height !== baseline.height) {
@@ -150,7 +164,6 @@ function comparePng(actualFile, baselineFile, diffFile) {
     alpha: 0.5,
     diffColor: [255, 0, 0],
   });
-  const maxDiff = Number(process.env.VISUAL_MAX_DIFF_PIXELS ?? 0);
   if (diffPixels > maxDiff) {
     mkdirSync(dirname(diffFile), { recursive: true });
     writeFileSync(diffFile, PNG.sync.write(diff));
@@ -161,6 +174,10 @@ function comparePng(actualFile, baselineFile, diffFile) {
 
 async function run() {
   const options = parseArgs(process.argv.slice(2));
+  const maxDiff = readMaxDiffPixels();
+  if (options.update && process.env.VISUAL_CHANNEL) {
+    throw new Error('--update 仅允许使用 Playwright 内置 Chromium 生成基线，禁止设置 VISUAL_CHANNEL');
+  }
   const targets = TARGETS.filter((item) => !options.targets || options.targets.includes(item.name));
   const pages = PAGES.filter((item) => !options.pages || options.pages.includes(item.name));
   if (targets.length === 0 || pages.length === 0) throw new Error('没有匹配的视觉目标或页面');
@@ -252,7 +269,7 @@ async function run() {
               });
             } else {
               const diffFile = join(ARTIFACT_DIR, target.name, `${pageDef.name}.diff.png`);
-              const compared = comparePng(artifactActual, baselineFile, diffFile);
+              const compared = comparePng(artifactActual, baselineFile, diffFile, maxDiff);
               results.push({
                 ok: compared.ok,
                 label: `${target.name}/${pageDef.name}`,
