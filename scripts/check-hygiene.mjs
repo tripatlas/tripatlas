@@ -29,8 +29,20 @@ const RULES = [
     re: new RegExp('Users' + '[\\\\/]' + '[A-Za-z0-9._-]+' + '[\\\\/]' + '(AppData|Desktop|Documents|Downloads)'),
   },
   {
+    name: 'posix-home-path',
+    re: new RegExp('(?:^|[\\s"\'`(])' + '/(?:Users|home|root)/' + '[A-Za-z0-9._-]+/'),
+  },
+  {
     name: 'model-api-secret',
     re: new RegExp(['s', 'k', '-or-v1-'].join('') + '[0-9a-fA-F]{40,}'),
+  },
+  {
+    name: 'github-token',
+    re: new RegExp('gh' + '[pousr]_' + '[A-Za-z0-9]{36,}'),
+  },
+  {
+    name: 'aws-access-key-id',
+    re: new RegExp('AK' + 'IA[0-9A-Z]{16}'),
   },
 ];
 
@@ -46,7 +58,7 @@ function walk(dir) {
       walk(full);
       continue;
     }
-    if (!TEXT_EXT.test(entry)) continue;
+    if (!TEXT_EXT.test(entry) && !/^(?:\.env(?:\..+)?|Dockerfile(?:\..+)?)$/.test(entry)) continue;
     const text = readFileSync(full, 'utf8');
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {
