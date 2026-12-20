@@ -1,5 +1,5 @@
 import { App as CapacitorApp } from '@capacitor/app';
-import { StrictMode, useMemo, useSyncExternalStore, type ReactElement } from 'react';
+import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import {
@@ -35,8 +35,21 @@ function MobileOnlineRoot({
   services: OnlineServices;
 }): ReactElement {
   const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
+  const [syncRevision, setSyncRevision] = useState(0);
   const profileKey = capabilityProfileKey(snapshot.capabilities);
   const sessionKey = `${snapshot.session.user.id}:${snapshot.session.user.platform_role}`;
+  useEffect(() => {
+    const sync = services.sync;
+    if (!sync) return undefined;
+    return sync.subscribe((event) => {
+      if (
+        event.type === 'data-changed'
+        && (event.reason === 'pull' || event.reason === 'bootstrap' || event.reason === 'purge')
+      ) {
+        setSyncRevision((value) => value + 1);
+      }
+    });
+  }, [services]);
   const router = useMemo(() => {
     const current = runtime.getSnapshot();
     const target = normalizeCapabilityHash(window.location.hash, current.capabilities);
@@ -45,7 +58,7 @@ function MobileOnlineRoot({
   }, [profileKey, runtime]);
   return (
     <OnlineApp
-      key={`${profileKey}:${sessionKey}`}
+      key={`${profileKey}:${sessionKey}:${syncRevision}`}
       auth={runtime.auth}
       services={services}
       capabilities={snapshot.capabilities}
