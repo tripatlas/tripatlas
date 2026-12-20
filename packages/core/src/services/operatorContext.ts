@@ -1,5 +1,5 @@
 import type { MemberRole, MemberView } from '../domain/types.js';
-import { hasCapability } from '../permissions/index.js';
+import { hasCapability, isSelfScopedCapability, type Capability } from '../permissions/index.js';
 
 /**
  * 计划级可执行操作。
@@ -218,6 +218,26 @@ export async function resolvePlanOperator(
 /** 当前操作者是否可执行指定计划级操作。 */
 export function planOperatorCan(access: PlanOperatorAccess, action: PlanOperatorAction): boolean {
   return access.canRead && access.actions.includes(action);
+}
+
+/** 受账单付款人归属约束的操作；`attachment:remove` 复用 `expense:update` 能力。 */
+export type PlanOperatorExpenseAction = 'expense:update' | 'expense:delete' | 'attachment:remove';
+
+/**
+ * 当前操作者能否操作指定付款人的账单。
+ *
+ * `self` 作用域能力仅限制参与角色改删/处理自己付款的账单；owner/admin 不受付款人限制。
+ */
+export function planOperatorCanActOnExpense(
+  access: PlanOperatorAccess,
+  action: PlanOperatorExpenseAction,
+  payerId: string | null | undefined,
+): boolean {
+  if (!planOperatorCan(access, action)) return false;
+  const capability: Capability = action === 'expense:delete' ? 'expense:delete' : 'expense:update';
+  if (!isSelfScopedCapability(capability) || access.role !== 'participant') return true;
+  if (!access.memberId || !payerId) return false;
+  return access.memberId === payerId;
 }
 
 /** 计划是否处于只读 / 不可访问状态（只读横幅等 UI 消费）。 */

@@ -6,8 +6,10 @@ import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import {
   planOperatorCan,
+  planOperatorCanActOnExpense,
   resolvePlanOperator,
   type OperatorBindingProvider,
+  type PlanOperatorAccess,
   type PlanOperatorAction,
 } from './operatorContext.js';
 
@@ -64,7 +66,7 @@ export function createAttachmentService(deps: {
     planId: string,
     action?: PlanOperatorAction,
     source: WorkspaceStore = store,
-  ): Promise<Plan> {
+  ): Promise<{ plan: Plan; access: PlanOperatorAccess }> {
     const plan = await source.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
     const members = await source.members.listByPlan(planId);
@@ -84,7 +86,7 @@ export function createAttachmentService(deps: {
         readOnly: access.readOnly,
       });
     }
-    return plan;
+    return { plan, access };
   }
 
   return {
@@ -99,7 +101,7 @@ export function createAttachmentService(deps: {
     },
 
     async add(input: AttachmentInput): Promise<AttachmentMeta> {
-      const plan = await requireAccess(input.planId, 'attachment:add');
+      const { plan } = await requireAccess(input.planId, 'attachment:add');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能添加附件，请先恢复');
       if (input.expenseId) {
         const expense: ExpenseRecord | undefined = await store.expenses.findById(input.planId, input.expenseId);
@@ -153,7 +155,24 @@ export function createAttachmentService(deps: {
 
     async remove(attachmentId: string): Promise<void> {
       const meta = await requireMeta(attachmentId);
-      await requireAccess(meta.planId, 'attachment:remove');
+      const { access } = await requireAccess(meta.planId, 'attachment:remove');
+      let payerId: string | null = null;
+      if (meta.expenseId) {
+        const expense = await store.expenses.findById(meta.planId, meta.expenseId);
+        if (!expense) throw new AppError('NOT_FOUND', '账单不存在');
+        payerId = expense.payer_id;
+      }
+      if (!planOperatorCanActOnExpense(access, 'attachment:remove', payerId)) {
+        throw new AppError('FORBIDDEN', '只能移除自己付款账单的附件', {
+          reason: 'not_own_expense',
+          action: 'attachment:remove',
+          capability: 'expense:update',
+          role: access.role,
+          memberId: access.memberId,
+          bindingState: access.bindingState,
+          readOnly: access.readOnly,
+        });
+      }
       await store.attachments.deleteById(attachmentId);
       await files.delete(attachmentId).catch(() => undefined);
     },

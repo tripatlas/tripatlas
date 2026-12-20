@@ -842,18 +842,17 @@ export function locateNode(
   if (nodes.length === 0) return null;
   if (location) {
     const sameDay = nodes.filter((node) => node.day_no === location.day_no);
-    if (sameDay.length > 0) {
-      if (location.key) {
-        const hit = sameDay.find((node) => node.key === location.key);
-        if (hit) return hit;
-      }
-      if (location.slot) {
-        const inSlot = sameDay.find((node) => node.slot === location.slot);
-        if (inSlot) return inSlot;
-      }
-      const lead = sameDay.find((node) => node.position === 'lead');
-      return lead ?? sameDay[0] ?? null;
+    if (sameDay.length === 0) return null;
+    if (location.key) {
+      const hit = sameDay.find((node) => node.key === location.key);
+      if (hit) return hit;
     }
+    if (location.slot) {
+      const inSlot = sameDay.find((node) => node.slot === location.slot);
+      if (inSlot) return inSlot;
+    }
+    const lead = sameDay.find((node) => node.position === 'lead');
+    return lead ?? sameDay[0] ?? null;
   }
   return nodes[0] ?? null;
 }

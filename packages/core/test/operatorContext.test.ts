@@ -5,6 +5,7 @@ import {
   PLAN_OPERATOR_READ_ACTIONS,
   isPlanOperatorReadOnly,
   planOperatorCan,
+  planOperatorCanActOnExpense,
   resolvePlanOperatorForBinding,
   type WorkspaceOperatorBinding,
 } from '../src/services/operatorContext';
@@ -151,5 +152,37 @@ describe('操作者上下文解析（core）', () => {
     expect(access.canRead).toBe(false);
     expect(access.source).toBe('none');
     expect(access.actions).toEqual([]);
+  });
+
+  it('self 作用域仅允许参与角色改删自己付款的账单，owner/admin 不受付款人限制', () => {
+    const participant = resolvePlanOperatorForBinding('p1', members(), {
+      state: 'bound',
+      accountId: 'acct-part',
+      memberIdByPlan: { p1: 'm-part' },
+    });
+    expect(planOperatorCanActOnExpense(participant, 'expense:update', 'm-part')).toBe(true);
+    expect(planOperatorCanActOnExpense(participant, 'expense:delete', 'm-part')).toBe(true);
+    expect(planOperatorCanActOnExpense(participant, 'attachment:remove', 'm-part')).toBe(true);
+    expect(planOperatorCanActOnExpense(participant, 'expense:update', 'm-owner')).toBe(false);
+    expect(planOperatorCanActOnExpense(participant, 'expense:delete', 'm-owner')).toBe(false);
+    expect(planOperatorCanActOnExpense(participant, 'attachment:remove', 'm-owner')).toBe(false);
+    expect(planOperatorCanActOnExpense(participant, 'attachment:remove', null)).toBe(false);
+
+    const admin = resolvePlanOperatorForBinding('p1', members(), {
+      state: 'bound',
+      accountId: 'acct-admin',
+      memberIdByPlan: { p1: 'm-admin' },
+    });
+    expect(planOperatorCanActOnExpense(admin, 'expense:update', 'm-part')).toBe(true);
+    expect(planOperatorCanActOnExpense(admin, 'expense:delete', 'm-part')).toBe(true);
+    expect(planOperatorCanActOnExpense(admin, 'attachment:remove', 'm-part')).toBe(true);
+
+    const readOnlyOwner = resolvePlanOperatorForBinding('p1', members(), {
+      state: 'bound',
+      accountId: 'acct-owner',
+      readOnly: true,
+      memberIdByPlan: { p1: 'm-owner' },
+    });
+    expect(planOperatorCanActOnExpense(readOnlyOwner, 'expense:update', 'm-owner')).toBe(false);
   });
 });

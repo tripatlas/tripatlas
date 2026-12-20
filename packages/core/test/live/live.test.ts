@@ -294,10 +294,13 @@ describe('locateNode / 定位三级区间', () => {
     expect(locateNode(nodes, { day_no: 1 })?.key).toBe('d1-meal-breakfast');
   });
 
-  it('定位不跨天：那天没有节点时退回序列第一个', () => {
+  it('定位不跨天：那天没有节点时返回 null，不回落其他天', () => {
     const trip = makeTrip();
     const nodes = buildLiveNodes(trip);
-    expect(locateNode(nodes, { day_no: 9 })?.day_no).toBe(1);
+    expect(locateNode(nodes, { day_no: 9 })).toBeNull();
+    expect(locateNode(nodes, { day_no: 9, slot: 'morning' })).toBeNull();
+    // 未给定位时仍回落到序列第一个节点
+    expect(locateNode(nodes, null)?.day_no).toBe(1);
   });
 
   it('pickCurrentNodeKey 优先用定位，定位为空时按此刻时间推断', () => {

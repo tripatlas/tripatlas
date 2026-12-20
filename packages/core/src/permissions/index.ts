@@ -141,6 +141,11 @@ export function hasCapability(role: PlanRole, capability: Capability): boolean {
   return matrix?.has(capability) ?? false;
 }
 
+/** 判断能力是否受 `self` 作用域限制（仅覆盖当前成员自己的记录，由业务层比较归属）。 */
+export function isSelfScopedCapability(capability: Capability): boolean {
+  return CAPABILITY_SCOPES[capability] === 'self';
+}
+
 /** 列出角色拥有的全部能力。 */
 export function capabilitiesOf(role: PlanRole): Capability[] {
   const matrix = (CAPABILITY_MATRIX as Readonly<Record<string, ReadonlySet<Capability>>>)[role];

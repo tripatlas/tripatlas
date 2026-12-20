@@ -27,14 +27,17 @@ import type {
   ExpenseWithPhase,
   MemberView,
   Phase,
+  Plan,
   TripData,
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import {
   planOperatorCan,
+  planOperatorCanActOnExpense,
   resolvePlanOperator,
   type OperatorBindingProvider,
+  type PlanOperatorAccess,
   type PlanOperatorAction,
 } from './operatorContext.js';
 import { isValidDateString } from './validation.js';
@@ -192,7 +195,7 @@ export function createExpenseService(deps: {
     planId: string,
     action?: PlanOperatorAction,
     source: WorkspaceStore = store,
-  ): Promise<void> {
+  ): Promise<{ plan: Plan; access: PlanOperatorAccess }> {
     const plan = await source.plans.findById(planId);
     if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
     const members = await source.members.listByPlan(planId);
@@ -208,6 +211,26 @@ export function createExpenseService(deps: {
         reason: 'operator_action_denied',
         action,
         role: access.role,
+        bindingState: access.bindingState,
+        readOnly: access.readOnly,
+      });
+    }
+    return { plan, access };
+  }
+
+  function requireExpenseOwnership(
+    access: PlanOperatorAccess,
+    action: 'expense:update' | 'expense:delete',
+    record: ExpenseRecord,
+    message: string,
+  ): void {
+    if (!planOperatorCanActOnExpense(access, action, record.payer_id)) {
+      throw new AppError('FORBIDDEN', message, {
+        reason: 'not_own_expense',
+        action,
+        capability: action,
+        role: access.role,
+        memberId: access.memberId,
         bindingState: access.bindingState,
         readOnly: access.readOnly,
       });
@@ -300,9 +323,7 @@ export function createExpenseService(deps: {
     },
 
     async create(planId: string, input: ExpenseInput): Promise<ExpenseWithPhase> {
-      const plan = await store.plans.findById(planId);
-      if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
-      await requireAccess(planId, 'expense:create');
+      const { plan } = await requireAccess(planId, 'expense:create');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能记账，请先恢复');
       const ctx = await loadContext(planId);
       const currency = (input.currency ?? 'CNY').toUpperCase();
@@ -382,8 +403,10 @@ export function createExpenseService(deps: {
     },
 
     async update(planId: string, expenseId: string, patch: ExpensePatch): Promise<ExpenseWithPhase> {
-      await requireAccess(planId, 'expense:update');
+      const { plan, access } = await requireAccess(planId, 'expense:update');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能编辑账单，请先恢复');
       const existing = await requireRecord(planId, expenseId);
+      requireExpenseOwnership(access, 'expense:update', existing, '只能编辑自己付款的账单');
       if (existing.deletedAt) throw new AppError('CONFLICT', '已删除的账单不能编辑，请先恢复');
       const ctx = await loadContext(planId);
       const currency = (patch.currency ?? existing.currency ?? 'CNY').toUpperCase();
@@ -484,16 +507,20 @@ export function createExpenseService(deps: {
     },
 
     async delete(planId: string, expenseId: string): Promise<void> {
-      await requireAccess(planId, 'expense:delete');
+      const { plan, access } = await requireAccess(planId, 'expense:delete');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能删除账单，请先恢复');
       const existing = await requireRecord(planId, expenseId);
+      requireExpenseOwnership(access, 'expense:delete', existing, '只能删除自己付款的账单');
       if (existing.deletedAt) return;
       const now = clock.nowIso();
       await store.expenses.update({ ...existing, deletedAt: now, updatedAt: now, revision: existing.revision + 1 });
     },
 
     async restore(planId: string, expenseId: string): Promise<ExpenseWithPhase> {
-      await requireAccess(planId, 'expense:delete');
+      const { plan, access } = await requireAccess(planId, 'expense:delete');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能恢复账单，请先恢复');
       const existing = await requireRecord(planId, expenseId);
+      requireExpenseOwnership(access, 'expense:delete', existing, '只能恢复自己付款的账单');
       if (!existing.deletedAt) {
         const activeTrip = (await store.itinerary.findActive(planId)) ?? null;
         return decorate(existing, activeTrip ? { data: activeTrip.data, phases: activeTrip.phases } : null);

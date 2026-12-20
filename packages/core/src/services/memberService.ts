@@ -138,7 +138,8 @@ export function createMemberService(deps: {
     },
 
     async update(planId: string, memberId: string, patch: UpdateMemberInput): Promise<MemberView> {
-      const { members, access } = await requireMemberAccess(planId, 'member:manage');
+      const { plan, members, access } = await requireMemberAccess(planId, 'member:manage');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能修改成员，请先恢复');
       const member = await requireMember(planId, memberId);
       if (access.bindingState === 'bound') {
         if (member.userId) {
@@ -195,7 +196,8 @@ export function createMemberService(deps: {
     },
 
     async remove(planId: string, memberId: string): Promise<void> {
-      const { access } = await requireMemberAccess(planId, 'member:manage');
+      const { plan, access } = await requireMemberAccess(planId, 'member:manage');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能移除成员，请先恢复');
       const member = await requireMember(planId, memberId);
       if (access.bindingState === 'bound' && member.userId) {
         throw new AppError('FORBIDDEN', '绑定空间不能移除账号成员，账号成员状态由服务端维护', {

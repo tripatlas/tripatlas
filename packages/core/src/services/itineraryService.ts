@@ -224,7 +224,8 @@ export function createItineraryService(deps: {
     },
 
     async deleteVersion(planId: string, versionId: string): Promise<void> {
-      await requireAccess(planId, 'itinerary:delete');
+      const { plan } = await requireAccess(planId, 'itinerary:delete');
+      if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能删除行程版本，请先恢复');
       const existing = await requireDetail(planId, versionId);
       if (existing.isActive) throw new AppError('CONFLICT', '当前生效版本不能删除，请先切换到其他版本');
       const all = await store.itinerary.listByPlan(planId);
