@@ -17,9 +17,10 @@ const PAYLOAD: MapPayload = {
   },
 };
 
-async function loadFresh(): Promise<typeof import('../src/mapAdapter')> {
+async function loadFresh(): Promise<typeof import('@tripatlas/ui/online')> {
   vi.resetModules();
-  return import('../src/mapAdapter');
+  await import('../src/mapProvider');
+  return import('@tripatlas/ui/online');
 }
 
 /** 拦截脚本注入并立即触发 onerror，记录注入的脚本元素。 */

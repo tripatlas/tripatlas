@@ -1,4 +1,5 @@
-﻿import { TestAppProviders } from '../support/webHarness';
+import '../../src/mapProvider';
+import { TestAppProviders } from '../support/webHarness';
 /**
  * QA 独立复核 · **已确认过的源码**（回归基线文件）。
  * ---------------------------------------------------------------
@@ -24,7 +25,7 @@ import { persistSession } from '../support/data/session';
 
 import { usePermissions , useSession } from '@tripatlas/ui/online';
 import { PlanDetailPage  } from '@tripatlas/ui/online';
-import { registerMapAdapter, setMapAdapter } from '../../src/mapAdapter';
+import { registerMapAdapter, setMapAdapter } from '@tripatlas/ui/online';
 import { fakeServer, type FakeExpense } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();

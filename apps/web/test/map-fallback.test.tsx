@@ -1,4 +1,5 @@
-﻿/**
+import '../src/mapProvider';
+/**
  * 地图降级路径测试（红线 2：地图可降级）。
  * ---------------------------------------------------------------
  * - 未配置地图凭证 → 降级为「自带示意图」（公开瓦片 + 纯 SVG），
@@ -19,7 +20,7 @@ import {
   mapBackendLabel,
   registerMapAdapter,
   setMapAdapter,
-} from '../src/mapAdapter';
+} from '@tripatlas/ui/online';
 
 /** 构造一份地图载荷。 */
 const PAYLOAD: MapPayload = {

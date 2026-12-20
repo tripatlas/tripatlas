@@ -1,4 +1,5 @@
-﻿/**
+import '../src/mapProvider';
+/**
  * 地图信息卡定位与视野保持：
  * - 信息卡锚定在选中标记旁，贴边时翻转/夹在容器内；
  * - 地图移动时跟随标记更新；
@@ -16,7 +17,7 @@ import {
   setMapAdapter,
   type MapAnchor,
   type MapInstance,
-} from '../src/mapAdapter';
+} from '@tripatlas/ui/online';
 
 const PAYLOAD: MapPayload = {
   coordinate_system: 'GCJ-02',

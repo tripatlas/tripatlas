@@ -67,14 +67,15 @@ function makePayload(): MapPayload {
   };
 }
 
-/** 复位模块缓存并重新加载 MapView + mapAdapter（保持同一份适配器注册表）。 */
+/** 复位模块缓存并重新加载地图凭证、适配器与 MapView。 */
 async function loadFreshModules(): Promise<{
   MapView: typeof import('@tripatlas/ui/online').MapView;
-  mapAdapter: typeof import('../../src/mapAdapter');
+  mapAdapter: typeof import('@tripatlas/ui/online');
 }> {
   vi.resetModules();
-  const mapAdapter = await import('../../src/mapAdapter');
-  const { MapView } = await import('@tripatlas/ui/online');
+  await import('../../src/mapProvider');
+  const mapAdapter = await import('@tripatlas/ui/online');
+  const { MapView } = mapAdapter;
   return { MapView, mapAdapter };
 }
 
