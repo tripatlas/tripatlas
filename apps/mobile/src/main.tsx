@@ -7,6 +7,7 @@ import {
   TOKENS_CSS,
   createOnlineRouter,
   setHostPort,
+  setMapCredentialProvider,
   type OnlineServices,
 } from '@tripatlas/ui/online';
 
@@ -17,6 +18,13 @@ import {
 } from './onlineRuntime.js';
 import { createMobileServices } from './services.js';
 import { installSyncTriggers } from './syncTriggers.js';
+
+// 在线底图凭证走构建期 Vite 环境变量；未配置时共享地图自动降级为示意图。
+setMapCredentialProvider(() => ({
+  amapKey: (import.meta.env.VITE_AMAP_KEY as string | undefined) ?? '',
+  tmapKey: (import.meta.env.VITE_TMAP_KEY as string | undefined) ?? '',
+  amapSecurityCode: (import.meta.env.VITE_AMAP_SECURITY_CODE as string | undefined) ?? '',
+}));
 
 /** 共享 UI 根：能力档案或账号身份变化时重建路由器，并保留各自可用的入口。 */
 function MobileOnlineRoot({

@@ -323,6 +323,8 @@ describe('Android 本地共享 UI 服务适配器', () => {
       personal_model: 'test-model',
       platform_available: false,
       default_source: 'personal',
+      max_days: 30,
+      max_extra_requirements: 2000,
     });
     expect((await services.ai.getChannels()).mcp.enabled).toBe(false);
     expect((await services.mcp.getMcpAccess()).enabled).toBe(false);

@@ -24,6 +24,7 @@ import {
   type WorkspaceApp,
   type WorkspaceStore,
 } from '@tripatlas/core';
+import { AI_GENERATION_LIMITS } from '@tripatlas/core/ai';
 import { diffTrips } from '@tripatlas/core/edit';
 import type {
   AiConfigInput as UiAiConfigInput,
@@ -724,8 +725,8 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         platform_remaining: null,
         default_source: config.configured ? 'personal' : null,
         can_generate: config.configured,
-        max_days: 30,
-        max_extra_requirements: 10,
+        max_days: AI_GENERATION_LIMITS.maxDays,
+        max_extra_requirements: AI_GENERATION_LIMITS.maxExtraRequirements,
       };
     },
     async startGeneration(planId, input): Promise<AiGenerationJob> {

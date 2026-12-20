@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与共享主题 token 保持一致：--accent / --ink（packages/core/src/styles/tokens.ts）。 -->
+    <color name="colorPrimary">#0f766e</color>
+    <color name="colorPrimaryDark">#1f2933</color>
+    <color name="colorAccent">#0f766e</color>
+</resources>
