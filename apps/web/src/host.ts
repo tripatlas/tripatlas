@@ -47,6 +47,17 @@ function nativeHostBridge(): NativeHostBridge | undefined {
   return typeof window !== 'undefined' ? window.__TRIATLAS_NATIVE_HOST__ : undefined;
 }
 
+function configuredShareOrigin(): string | null {
+  const raw = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (!raw) return null;
+  try {
+    const absolute = raw.startsWith('/') ? `${window.location.origin}${raw}` : raw;
+    return new URL(absolute).origin;
+  } catch {
+    return null;
+  }
+}
+
 async function copyWithExecCommand(text: string): Promise<boolean> {
   try {
     const textarea = document.createElement('textarea');
@@ -118,9 +129,11 @@ export function createBrowserHostPort(): UiHostPort {
       triggerDownload(filename, URL.createObjectURL(blob));
     },
     resolveUrl(pathOrUrl: string): string {
+      if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
+      const configured = configuredShareOrigin();
+      if (configured) return `${configured}${pathOrUrl}`;
       const bridge = nativeHostBridge();
       if (bridge?.resolveUrl) return bridge.resolveUrl(pathOrUrl);
-      if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
       return `${window.location.origin}${pathOrUrl}`;
     },
     reloadApp(): void {

@@ -72,7 +72,22 @@ async function boot(): Promise<void> {
   const container = document.getElementById('root');
   if (!container) throw new Error('缺少 #root 挂载点');
   const { services, ui, runtime } = await createMobileServices(log);
+  let shareOrigin = '';
+  const syncService = services.sync;
+  const refreshShareOrigin = async (): Promise<void> => {
+    if (!syncService) return;
+    try {
+      const connection = await syncService.readConnection();
+      shareOrigin = connection.serverUrl ? new URL(connection.serverUrl).origin : '';
+    } catch {
+      shareOrigin = '';
+    }
+  };
   if (services.sync && services.platform) {
+    void refreshShareOrigin();
+    runtime.subscribe(() => {
+      void refreshShareOrigin();
+    });
     installSyncTriggers({ sync: services.sync, platform: services.platform });
   }
 
@@ -104,7 +119,8 @@ async function boot(): Promise<void> {
       throw new Error('本地模式暂不支持直接保存该类型的二进制文件');
     },
     resolveUrl(pathOrUrl: string): string {
-      return pathOrUrl;
+      if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
+      return shareOrigin ? `${shareOrigin}${pathOrUrl}` : pathOrUrl;
     },
     reloadApp(): void {
       window.location.reload();

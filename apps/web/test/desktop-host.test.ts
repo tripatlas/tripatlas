@@ -4,6 +4,7 @@ import { createBrowserHostPort } from '../src/host';
 
 afterEach(() => {
   delete window.__TRIATLAS_NATIVE_HOST__;
+  vi.unstubAllEnvs();
 });
 
 describe('桌面原生宿主桥', () => {
@@ -32,5 +33,11 @@ describe('桌面原生宿主桥', () => {
     const port = createBrowserHostPort();
     expect(port.resolveUrl('/s/token')).toBe(`${window.location.origin}/s/token`);
     expect(port.resolveUrl('https://example.com/s/token')).toBe('https://example.com/s/token');
+  });
+
+  it('配置跨源 API 基地址时分享链接指向 API 源而不是前端静态源', () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://sync.example.test/prefix');
+    const port = createBrowserHostPort();
+    expect(port.resolveUrl('/s/token')).toBe('https://sync.example.test/s/token');
   });
 });
