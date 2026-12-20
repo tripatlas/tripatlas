@@ -201,6 +201,14 @@ function mapHttpError(status: number): AppError {
   if (status === 404) {
     return new AppError(502, 'AI_MODEL_NOT_FOUND', {}, 'AI 服务或模型不存在，请检查地址与模型名称');
   }
+  if (status === 402) {
+    return new AppError(
+      402,
+      'AI_PAYMENT_REQUIRED',
+      {},
+      'AI 服务账户余额不足或当前模型不在订阅范围内，请检查服务商账户或更换模型',
+    );
+  }
   if (status === 429) {
     return new AppError(429, 'AI_RATE_LIMITED', {}, 'AI 服务限流或额度不足，请稍后重试');
   }

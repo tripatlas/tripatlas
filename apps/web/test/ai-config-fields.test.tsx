@@ -45,6 +45,15 @@ describe('AI 配置字段', () => {
       expect(labels, category).toEqual([...labels].sort((a, b) => a.localeCompare(b, 'zh-CN')));
     }
     expect(AI_PRESETS.some((preset) => preset.id === 'opencode' && preset.category === 'aggregator')).toBe(true);
+    expect(
+      AI_PRESETS.some(
+        (preset) =>
+          preset.id === 'opencode-go' &&
+          preset.category === 'aggregator' &&
+          preset.protocol === 'openai_chat' &&
+          preset.base_url === 'https://opencode.ai/inference/go/openai/v1',
+      ),
+    ).toBe(true);
     expect(AI_PRESETS.some((preset) => preset.id === 'xai' && preset.category === 'vendor')).toBe(true);
     expect(AI_PRESETS.some((preset) => preset.id === 'groq' && preset.category === 'aggregator')).toBe(true);
   });

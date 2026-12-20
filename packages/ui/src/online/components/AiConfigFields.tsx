@@ -56,6 +56,7 @@ const UNSORTED_PRESETS: AiPreset[] = [
   { id: 'mistral', label: 'Mistral AI', category: 'vendor', protocol: 'openai_chat', base_url: 'https://api.mistral.ai/v1', modelHint: '例如 mistral-small-latest' },
   { id: 'xai', label: 'xAI Grok', category: 'vendor', protocol: 'openai_chat', base_url: 'https://api.x.ai/v1', modelHint: '例如 grok-4' },
   { id: 'opencode', label: 'OpenCode Zen', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://opencode.ai/zen/v1', modelHint: '例如 deepseek-v4.1-flash' },
+  { id: 'opencode-go', label: 'OpenCode Go', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://opencode.ai/inference/go/openai/v1', modelHint: '例如 deepseek-v4.1-flash' },
   { id: 'openrouter', label: 'OpenRouter', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://openrouter.ai/api/v1', modelHint: '例如 openai/gpt-4o-mini' },
   { id: 'groq', label: 'Groq', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://api.groq.com/openai/v1', modelHint: '例如 llama-3.3-70b-versatile' },
   { id: 'siliconflow', label: '硅基流动 SiliconFlow', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://api.siliconflow.cn/v1', modelHint: '例如 deepseek-ai/DeepSeek-V3' },

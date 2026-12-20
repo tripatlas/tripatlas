@@ -185,8 +185,9 @@ describe('AI 供应商协议适配', () => {
     expect(body.messages[0]?.content).not.toContain('AI 规划测试');
   });
 
-  it('429 / 404 / 5xx / 异常结构映射为稳定错误码', async () => {
+  it('402 / 429 / 404 / 5xx / 异常结构映射为稳定错误码', async () => {
     const cases: Array<[JsonResponse, string]> = [
+      [{ status: 402, json: {}, bytes: 10 }, 'AI_PAYMENT_REQUIRED'],
       [{ status: 429, json: {}, bytes: 10 }, 'AI_RATE_LIMITED'],
       [{ status: 404, json: {}, bytes: 10 }, 'AI_MODEL_NOT_FOUND'],
       [{ status: 502, json: {}, bytes: 10 }, 'AI_UPSTREAM_ERROR'],
