@@ -270,78 +270,37 @@ describe('local unified data model migration (v2)', () => {
     expect(await store.attachments.findById(meta.id)).toBeUndefined();
   });
 
-  it('imports legacy v1 backups (old columns) and strips account links', async () => {
+  it('rejects legacy v1 backups and strips account links from current backups', async () => {
     const { app, store } = await openApp();
-    const createdAt = '2026-01-01T00:00:00.000Z';
-    const legacySnapshot = {
-      format: 'tripatlas-local-backup',
-      formatVersion: 1,
-      exportedAt: createdAt,
-      workspace: { id: 'local', name: '我的旅行空间', createdAt, mode: 'local' },
-      tables: {
-        plans: [{
-          id: 'p-old', title: '旧备份计划', origin: '上海', destinations_json: '["杭州"]',
-          date_from: null, date_to: null, travelers: 1, budget_min: null, budget_max: null,
-          preferences_json: '{}', accommodation_standard: null, member_roles_json: '[]', notes: null,
-          owner_user_id: 'real-account-id', revision: 1, deleted_at: null,
-          created_at: createdAt, updated_at: createdAt,
-        }],
-        plan_members: [
-          {
-            plan_id: 'p-old', member_id: 'm-old', user_id: 'real-account-id', display_name: '我',
-            role: 'owner', avatar_url: null, contact_type: 'email', contact_value: 'me@example.com',
-            joined_at: createdAt, seq: 1, status: 'active',
-          },
-        ],
-        itinerary_versions: [{
-          id: 'v-old-1', plan_id: 'p-old', version_no: 1, data_json: JSON.stringify(minimalTrip('旧备份版本')),
-          phases_json: '[]', fingerprint: 'sha256:legacy', contract_version: '2.0', renderer_version: '1.5',
-          source: 'manual', import_level: null, import_report_json: null, is_active: 1,
-          created_by: 'local-owner', note: null, title: '旧备份版本', day_count: 1, created_at: createdAt,
-        }],
-        attachments: [],
-        meta: [],
-      },
+    const plan = await app.plans.create({
+      title: '备份计划', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
+    });
+    await app.itinerary.saveVersion(plan.id, { trip: minimalTrip('版本一') });
+    const backup = JSON.parse((await app.data.exportBackup()).json) as {
+      formatVersion: number;
+      tables: Record<string, Array<Record<string, unknown>>>;
     };
-    const parsed = JSON.parse(JSON.stringify(legacySnapshot)) as {
-      tables: Record<string, unknown[]>;
-    };
-    parsed.tables['attachments'] = [
-      {
-        id: 'att-old', plan_id: 'p-old', expense_id: null, file_name: 'old.png', mime_type: 'image/png',
-        byte_size: 3, created_at: createdAt,
-      },
-    ];
-    const snapshotWithFile = parsed as unknown as Record<string, unknown>;
-    snapshotWithFile['files'] = { 'att-old': encodeBase64(new TextEncoder().encode('abc')) };
+    expect(backup.formatVersion).toBe(2);
+    expect(backup.tables['plan_member_accounts']).toHaveLength(1);
+    expect(backup.tables['plan_members']?.[0]).not.toHaveProperty('user_id');
+    expect(backup.tables['itinerary_versions']?.[0]).not.toHaveProperty('is_active');
 
-    const restored = await app.data.restoreBackup(JSON.stringify(snapshotWithFile));
+    const legacy = { ...backup, formatVersion: 1 };
+    await expect(app.data.restoreBackup(JSON.stringify(legacy))).rejects.toMatchObject({ code: 'VALIDATION' });
+
+    backup.tables['plans']![0]!['owner_user_id'] = 'real-account-id';
+    backup.tables['plan_member_accounts']![0]!['user_id'] = 'real-account-id';
+    backup.tables['plan_member_accounts']![0]!['contact_type'] = 'email';
+    backup.tables['plan_member_accounts']![0]!['contact_value'] = 'me@example.com';
+    const restored = await app.data.restoreBackup(JSON.stringify(backup));
     expect(restored.restored).toBe(true);
 
     const planRows = await store.plans.list(true);
-    expect(planRows[0]?.owner_user_id).toBe('local-owner');
-    const members = await store.members.listByPlan('p-old');
+    expect(planRows.find((item) => item.id === plan.id)?.owner_user_id).toBe('local-owner');
+    const members = await store.members.listByPlan(plan.id);
     expect(members[0]?.userId).toBeUndefined();
     expect(members[0]?.contactType).toBe('none');
     expect(members[0]?.contactValue).toBeUndefined();
-    const active = await app.itinerary.getActive('p-old');
-    expect(active?.id).toBe('v-old-1');
-    expect(active?.isActive).toBe(true);
-    expect(active?.displayOrder).toBe(1);
-    expect(active?.importLevel).toBe('L0');
-    const attachments = await store.attachments.listByPlan('p-old');
-    expect(attachments[0]?.sha256).toBe(createHash('sha256').update(Buffer.from('abc')).digest('hex'));
-    expect(restored.missingAttachments).toBe(0);
-    expect(await app.attachments.read('att-old')).toMatchObject({ attachment: { id: 'att-old' } });
-
-    // 新格式备份包含拆分后的表，且恢复同样剥离账号链接。
-    const exported = JSON.parse((await app.data.exportBackup()).json) as {
-      tables: Record<string, Array<Record<string, unknown>>>;
-    };
-    expect(exported.tables['plan_member_accounts']).toHaveLength(1);
-    expect(exported.tables['plan_members']?.[0]).not.toHaveProperty('user_id');
-    expect(exported.tables['itinerary_versions']?.[0]).toHaveProperty('display_order');
-    expect(exported.tables['itinerary_versions']?.[0]).not.toHaveProperty('is_active');
   });
 
   it('stores sync metadata in the same DB, excludes it from backups, strips account IDs and clears sync state on reset', async () => {

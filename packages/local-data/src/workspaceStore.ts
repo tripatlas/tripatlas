@@ -863,13 +863,9 @@ export function createSqliteBackupPort(
     async importSnapshot(snapshot: unknown): Promise<RestoreResult> {
       if (!snapshot || typeof snapshot !== 'object') throw new Error('备份内容格式不正确');
       const data = snapshot as Partial<WorkspaceSnapshot>;
-      if (
-        data.format !== 'tripatlas-local-backup'
-        || (data.formatVersion !== 1 && data.formatVersion !== 2)
-      ) {
+      if (data.format !== 'tripatlas-local-backup' || data.formatVersion !== 2) {
         throw new Error('备份文件格式或版本不受支持');
       }
-      const formatVersion = data.formatVersion;
       const rawTables = data.tables;
       if (!rawTables || typeof rawTables !== 'object' || Array.isArray(rawTables)) {
         throw new Error('备份文件缺少数据表');
@@ -885,76 +881,29 @@ export function createSqliteBackupPort(
         tables[table] = rows.map((row) => ({ ...(row as Row) }));
       }
 
-      // 旧版（formatVersion 1 早期结构）备份兼容：转换为当前列集合并剥离账号链接信息。
+      // 恢复时防御性剥离账号链接信息（导出已剥离，此处对导入内容再次强制）。
       const hasOwn = (row: Row, column: string): boolean => Object.prototype.hasOwnProperty.call(row, column);
-      const versionRows = tables['itinerary_versions'] ?? [];
-      const legacyVersionColumns = versionRows.some((row) => hasOwn(row, 'is_active'));
-      const activeVersionByPlan = new Map<string, { versionNo: number; id: string }>();
-      if (legacyVersionColumns) {
-        for (const row of versionRows) {
-          const active = row['is_active'];
-          if (active !== 1 && active !== '1' && active !== true) continue;
-          const planId = String(row['plan_id'] ?? '');
-          const id = String(row['id'] ?? '');
-          const versionNo = Number(row['version_no'] ?? 0);
-          const existing = activeVersionByPlan.get(planId);
-          if (!existing || versionNo > existing.versionNo || (versionNo === existing.versionNo && id < existing.id)) {
-            activeVersionByPlan.set(planId, { versionNo, id });
-          }
-        }
-      }
-      for (const row of versionRows) {
-        if (hasOwn(row, 'is_active')) delete row['is_active'];
-        if (row['display_order'] === undefined) row['display_order'] = Number(row['version_no'] ?? 0);
-        if (row['derived_from_version_id'] === undefined) row['derived_from_version_id'] = null;
-        if (row['deleted_at'] === undefined) row['deleted_at'] = null;
+      for (const row of tables['itinerary_versions'] ?? []) {
         const level = typeof row['import_level'] === 'string' ? row['import_level'].trim() : '';
         if (level && level !== 'L0' && level !== 'L1' && level !== 'L2' && level !== 'L3') {
           throw new Error(`备份行程版本含无效 import_level：${level}`);
         }
         row['import_level'] = level || 'L0';
       }
-      tables['plans'] = (tables['plans'] ?? []).map((row) => {
-        const next: Row = { ...row };
-        next['owner_user_id'] = 'local-owner';
-        if (next['active_version_id'] === undefined) {
-          next['active_version_id'] = activeVersionByPlan.get(String(row['id'] ?? ''))?.id ?? null;
+      tables['plans'] = (tables['plans'] ?? []).map((row) => ({
+        ...row,
+        owner_user_id: 'local-owner',
+      }));
+      tables['plan_member_accounts'] = (tables['plan_member_accounts'] ?? []).map((row) => ({
+        ...row,
+        user_id: null,
+        contact_type: 'none',
+        contact_value: null,
+      }));
+      for (const row of tables['plan_members'] ?? []) {
+        if (hasOwn(row, 'user_id') || hasOwn(row, 'contact_type') || hasOwn(row, 'contact_value')) {
+          throw new Error('备份成员表包含账号列，结构不受支持');
         }
-        return next;
-      });
-      const memberRows = tables['plan_members'] ?? [];
-      const legacyMemberColumns = memberRows.some(
-        (row) => hasOwn(row, 'user_id') || hasOwn(row, 'contact_type') || hasOwn(row, 'contact_value'),
-      );
-      if (legacyMemberColumns) {
-        const accounts: Row[] = [];
-        tables['plan_members'] = memberRows.map((row) => {
-          accounts.push({
-            plan_id: row['plan_id'] ?? null,
-            member_id: row['member_id'] ?? null,
-            user_id: null,
-            contact_type: 'none',
-            contact_value: null,
-          });
-          return {
-            plan_id: row['plan_id'] ?? null,
-            member_id: row['member_id'] ?? null,
-            role: row['role'] ?? null,
-            display_name: row['display_name'] ?? null,
-            avatar_url: row['avatar_url'] ?? null,
-            joined_at: row['joined_at'] ?? null,
-            seq: row['seq'] ?? null,
-            status: row['status'] ?? null,
-          };
-        });
-        tables['plan_member_accounts'] = accounts;
-      } else {
-        tables['plan_member_accounts'] = (tables['plan_member_accounts'] ?? []).map((row) => ({
-          ...row,
-          user_id: null,
-          contact_type: 'none',
-          contact_value: null,
-        }));
       }
       tables['attachments'] = (tables['attachments'] ?? []).map((row) => ({
         ...row,
@@ -972,7 +921,7 @@ export function createSqliteBackupPort(
         }
       }
 
-      // 附件完整性校验：仅未删除附件需要处理；v2 允许在 missingFiles 中显式声明“元数据有、内容未下载”。
+      // 附件完整性校验：仅未删除附件需要处理；missingFiles 显式声明“元数据有、内容未下载”。
       const attachmentRows = tables['attachments'] ?? [];
       const activeAttachmentRows = attachmentRows.filter((row) => row['deleted_at'] === null || row['deleted_at'] === undefined);
       const expected = new Map<string, { size: number; row: Row }>();
@@ -993,7 +942,6 @@ export function createSqliteBackupPort(
       const rawFiles = (rawFilesInput ?? {}) as Record<string, unknown>;
       const missingIds = new Set<string>();
       if (data.missingFiles !== undefined) {
-        if (formatVersion < 2) throw new Error('旧版备份不支持未下载附件标记');
         if (!Array.isArray(data.missingFiles) || data.missingFiles.some((id) => typeof id !== 'string')) {
           throw new Error('备份中未下载附件列表格式不正确');
         }

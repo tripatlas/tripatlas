@@ -389,7 +389,7 @@ describe('local workspace app', () => {
     expect((await app.attachments.read(meta.id)).bytes).toEqual(original);
     expect(await app.plans.list(true)).toHaveLength(1);
 
-    // 旧版（无 files 字段且无附件）备份仍可恢复，并清理当前附件文件
+    // 无附件且省略 files 字段的当前格式备份可恢复，并清理当前附件文件
     const withoutFiles = structuredClone(parsed) as {
       files?: Record<string, string>;
       tables: Record<string, unknown>;
