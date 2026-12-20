@@ -1,14 +1,14 @@
 /**
- * 迁移执行器（迁移脚本的双库同源约定 + 迁移执行器加固）。
+ * 迁移执行器：双库同源约定与失败回滚。
  *
  * 规则：
- * 1. 文件命名 `NNN_name.sql`，按**文件名**升序执行；
- * 2. **同一套 `.sql` 在 SQLite 与 Postgres 上执行** —— 方言差异通过
+ * 1. 文件命名 `NNN_name.sql`，按**文件名**升序执行；当前通用结构基线为 `001_init.sql`；
+ * 2. **同一套 `.sql` 在 SQLite 与 PostgreSQL 上执行** —— 方言差异通过
  * `NNN_name.pg.sql` / `NNN_name.sqlite.sql` 表达：
  * - 存在同基名的通用文件时，driver 专属文件**覆盖**通用文件；
  * - 没有同基名通用文件时，driver 专属文件作为该驱动专属增量执行；
  * **每个 driver 最多命中一个同基名文件**；
- * 3. 幂等：DDL 使用 `IF NOT EXISTS` / `IF EXISTS`；数据回填用 `WHERE ... IS NULL` 保护；
+ * 3. 结构基线使用 `IF NOT EXISTS` 保证幂等；
  * 4. **每个迁移文件在单个事务内原子执行**：DDL + 版本记录一起提交或一起回滚；
  * - PostgreSQL：事务内先取 `pg_advisory_xact_lock`，多实例并发迁移时串行化，
  *   拿到锁后重查版本表，已应用的迁移直接跳过；

@@ -1,17 +1,16 @@
 -- ============================================================================
--- 001_init.sql —— 完整初始化 schema
+-- 001_init.sql — 当前服务端完整结构基线
 --
--- 方言中立：本文件在 SQLite 与 Postgres 上原样执行。
--- - 不使用 AUTOINCREMENT / SERIAL / BIGSERIAL / ILIKE / RETURNING /
---   DO $$ / ENUM / 数组类型 / JSONB
+-- 方言中立：本文件在 SQLite 与 PostgreSQL 上原样执行。
+-- - 不使用 AUTOINCREMENT / SERIAL / BIGSERIAL / ILIKE / RETURNING / DO $$ 等方言语法
 -- - 主键一律为应用层生成的 UUID 文本
--- - 布尔一律用 INTEGER 0/1；时间一律用 ISO 8601 UTC 文本；金额一律用整数（分）
+-- - 布尔一律用 INTEGER 0/1；时间一律为 ISO 8601 UTC 文本；金额一律为整数（分）
+-- - revision 使用 BIGINT，确保 52 位确定性哈希修订号在两种数据库上都能保存
 --
--- Postgres 专属的 trigram 搜索索引位于 002_plan_search_trgm.pg.sql。
+-- PostgreSQL 专属的 trigram 搜索索引位于 002_plan_search_trgm.pg.sql。
 -- ============================================================================
 
--- ── 平台级主体 ────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS users (
+CREATE TABLE users (
   id            TEXT PRIMARY KEY, -- 应用层生成的 UUID
   email         TEXT NOT NULL UNIQUE, -- 展示一律脱敏
   phone         TEXT, -- 展示一律脱敏
@@ -26,25 +25,16 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at TEXT,
   updated_at    TEXT NOT NULL,
   deleted_at    TEXT -- 软删除
-);
-CREATE INDEX IF NOT EXISTS ix_users_status_created ON users(status, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_users_last_login     ON users(last_login_at DESC);
-CREATE INDEX IF NOT EXISTS ix_users_deleted_created ON users(deleted_at, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_users_platform_role  ON users(platform_role);
-CREATE INDEX IF NOT EXISTS ix_users_role_created   ON users(platform_role, created_at DESC, id ASC);
+, deletion_requested_at TEXT, deletion_scheduled_at TEXT);
 
--- ── 登录态 ────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY, -- sha256(token)，明文不落库
   user_id    TEXT NOT NULL REFERENCES users(id),
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_sessions_user    ON sessions(user_id);
-CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions(expires_at);
 
--- ── 旅行计划 ──────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS plans (
+CREATE TABLE plans (
   id                 TEXT PRIMARY KEY,
   owner_user_id      TEXT NOT NULL REFERENCES users(id),
   name               TEXT NOT NULL,
@@ -70,62 +60,13 @@ CREATE TABLE IF NOT EXISTS plans (
   search_text        TEXT, -- 小写拼接：计划名+目的地+备注
   -- 可公开花名册：成员模块维护，分享模块只读这一列，避免查询 plan_members 表。
   public_roster_json TEXT NOT NULL DEFAULT '[]',
-  revision           INTEGER NOT NULL DEFAULT 0,
+  revision           BIGINT NOT NULL DEFAULT 0,
   deleted_at         TEXT, -- 软删除（回收站 30 天）
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_plans_owner          ON plans(owner_user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_plans_active         ON plans(deleted_at);
-CREATE INDEX IF NOT EXISTS ix_plans_owner_created  ON plans(owner_user_id, created_at DESC, id ASC);
-CREATE INDEX IF NOT EXISTS ix_plans_status_created ON plans(status, created_at DESC, id ASC);
-CREATE INDEX IF NOT EXISTS ix_plans_updated        ON plans(updated_at DESC, id ASC);
-CREATE INDEX IF NOT EXISTS ix_plans_name           ON plans(name ASC, id ASC);
-CREATE INDEX IF NOT EXISTS ix_plans_deleted_created ON plans(deleted_at, created_at DESC, id ASC);
+, accommodation_standard TEXT);
 
--- ── 计划成员（计划级角色，与平台级角色分表正交）────────────────────────────
-CREATE TABLE IF NOT EXISTS plan_members (
-  plan_id       TEXT NOT NULL REFERENCES plans(id),
-  member_id     TEXT NOT NULL,
-  user_id       TEXT REFERENCES users(id), -- 匿名成员可为空
-  role          TEXT NOT NULL, -- owner | admin | participant
-  display_name  TEXT NOT NULL,
-  avatar_url    TEXT,
-  contact_type  TEXT NOT NULL DEFAULT 'none', -- phone | email | none
-  contact_value TEXT,
-  joined_at     TEXT NOT NULL, -- 「加入后不追溯」依据
-  seq           INTEGER NOT NULL, -- 成员固定顺序（余数分配唯一来源）
-  status        TEXT NOT NULL DEFAULT 'active', -- active | left
-  PRIMARY KEY (plan_id, member_id)
-);
-CREATE INDEX IF NOT EXISTS ix_members_user    ON plan_members(user_id, status);
-CREATE INDEX IF NOT EXISTS ix_members_plan    ON plan_members(plan_id, seq);
-CREATE INDEX IF NOT EXISTS ix_members_planusr ON plan_members(plan_id, user_id);
-
--- ── 行程版本 ──────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS itinerary_versions (
-  id                 TEXT PRIMARY KEY,
-  plan_id            TEXT NOT NULL REFERENCES plans(id),
-  version_no         INTEGER NOT NULL,
-  data_json          TEXT NOT NULL, -- TripData
-  phases_json        TEXT NOT NULL DEFAULT '[]', -- Phase[]
-  fingerprint        TEXT NOT NULL,
-  contract_version   TEXT NOT NULL,
-  renderer_version   TEXT NOT NULL,
-  source             TEXT NOT NULL, -- import | manual | ai | restore
-  import_level       TEXT, -- L0 | L1 | L2
-  import_report_json TEXT,
-  is_active          INTEGER NOT NULL DEFAULT 0,
-  created_by         TEXT,
-  note               TEXT, -- 版本备注
-  created_at         TEXT NOT NULL,
-  UNIQUE (plan_id, version_no)
-);
-CREATE INDEX IF NOT EXISTS ix_itin_plan    ON itinerary_versions(plan_id, version_no DESC);
-CREATE INDEX IF NOT EXISTS ix_itin_active ON itinerary_versions(plan_id, is_active);
-
--- ── 账单（记账域；金额一律整数「分」）─────────────────────────────────────
-CREATE TABLE IF NOT EXISTS expenses (
+CREATE TABLE expenses (
   id                   TEXT PRIMARY KEY,
   plan_id              TEXT NOT NULL REFERENCES plans(id),
   occurred_on          TEXT NOT NULL, -- YYYY-MM-DD
@@ -149,32 +90,14 @@ CREATE TABLE IF NOT EXISTS expenses (
   related_expense_id   TEXT,
   budget_item_id       TEXT, -- 关联行程预算项（BudgetItem.id）
   node_key             TEXT, -- 关联行程节点 key
-  revision             INTEGER NOT NULL DEFAULT 0,
+  revision             BIGINT NOT NULL DEFAULT 0,
   field_versions_json  TEXT NOT NULL DEFAULT '{}',
   deleted_at           TEXT,
   created_at           TEXT NOT NULL,
   updated_at           TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_exp_plan_date  ON expenses(plan_id, occurred_on);
-CREATE INDEX IF NOT EXISTS ix_exp_plan_payer ON expenses(plan_id, payer_id);
-CREATE INDEX IF NOT EXISTS ix_exp_phase      ON expenses(plan_id, phase_id);
-CREATE INDEX IF NOT EXISTS ix_exp_deleted    ON expenses(plan_id, deleted_at);
 
--- ── 票据 ──────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS receipts (
-  id           TEXT PRIMARY KEY,
-  plan_id      TEXT NOT NULL REFERENCES plans(id),
-  expense_id   TEXT,
-  storage_path TEXT NOT NULL, -- data/uploads/...
-  mime         TEXT,
-  size_bytes   INTEGER,
-  created_at   TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_receipts_plan ON receipts(plan_id);
-CREATE INDEX IF NOT EXISTS ix_receipts_exp  ON receipts(expense_id);
-
--- ── 分享链接（明文 token 不落库；密文仅用于创建者再次复制）────────────────
-CREATE TABLE IF NOT EXISTS share_links (
+CREATE TABLE share_links (
   id                TEXT PRIMARY KEY,
   plan_id           TEXT NOT NULL REFERENCES plans(id),
   token_hash        TEXT NOT NULL UNIQUE, -- sha256(token)
@@ -197,22 +120,16 @@ CREATE TABLE IF NOT EXISTS share_links (
   created_at        TEXT NOT NULL,
   revoked_at        TEXT
 );
-CREATE INDEX IF NOT EXISTS ix_share_plan ON share_links(plan_id, revoked);
-CREATE INDEX IF NOT EXISTS ix_share_hash ON share_links(token_hash);
 
--- ── 分享访问日志 ──────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS share_access_log (
+CREATE TABLE share_access_log (
   id            TEXT PRIMARY KEY,
   share_link_id TEXT NOT NULL REFERENCES share_links(id),
   visited_at    TEXT NOT NULL,
   ip_prefix     TEXT, -- 截断 IP（保留 3 段）
   user_agent    TEXT
 );
-CREATE INDEX IF NOT EXISTS ix_sharelog_time ON share_access_log(visited_at);
-CREATE INDEX IF NOT EXISTS ix_sharelog_link ON share_access_log(share_link_id);
 
--- ── 邀请 ──────────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS invitations (
+CREATE TABLE invitations (
   id         TEXT PRIMARY KEY,
   plan_id    TEXT NOT NULL REFERENCES plans(id),
   role       TEXT NOT NULL,
@@ -223,21 +140,8 @@ CREATE TABLE IF NOT EXISTS invitations (
   use_count  INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_invitations_plan ON invitations(plan_id);
 
--- ── 同步幂等表 ────────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS sync_mutations (
-  client_mutation_id TEXT PRIMARY KEY,
-  user_id            TEXT NOT NULL,
-  plan_id            TEXT,
-  result_id          TEXT, -- 首次应用产生的业务对象 id，重复推送时原样返回
-  applied_at         TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ix_sync_user ON sync_mutations(user_id);
-
--- ── 审计日志（只增不改、不可删除）─────────────────────────────────────────
--- 本表没有 UPDATE / DELETE 的合法写入口，唯一写入口是 src/lib/audit.ts。
-CREATE TABLE IF NOT EXISTS audit_log (
+CREATE TABLE audit_log (
   id              TEXT PRIMARY KEY,
   actor_user_id   TEXT NOT NULL,
   actor_role      TEXT NOT NULL, -- 操作发生时的角色快照
@@ -258,15 +162,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
   is_read         INTEGER NOT NULL DEFAULT 0,
   created_at      TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_audit_created        ON audit_log(created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS ix_audit_actor_created  ON audit_log(actor_user_id, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS ix_audit_target_created ON audit_log(target_type, target_id, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS ix_audit_action_created ON audit_log(action, created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS ix_audit_actor          ON audit_log(actor_user_id, created_at);
-CREATE INDEX IF NOT EXISTS ix_audit_action         ON audit_log(action, created_at);
 
--- ── 平台治理标记 ──────────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS plan_flags (
+CREATE TABLE plan_flags (
   id         TEXT PRIMARY KEY,
   plan_id    TEXT NOT NULL REFERENCES plans(id),
   flag       TEXT NOT NULL,
@@ -274,10 +171,8 @@ CREATE TABLE IF NOT EXISTS plan_flags (
   created_by TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_plan_flags_plan ON plan_flags(plan_id, created_at DESC);
 
--- ── 管理员生成的密码重置链接（30 分钟有效，单次使用）──────────────────────
-CREATE TABLE IF NOT EXISTS password_resets (
+CREATE TABLE password_resets (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users(id),
   token_hash  TEXT NOT NULL UNIQUE,
@@ -286,14 +181,11 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_by  TEXT NOT NULL,
   created_at  TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_password_resets_user ON password_resets(user_id);
 
--- ── 行程草稿（AI / 收件箱 / 外部通道的待确认内容）─────────────────────────
--- 草稿不写入 itinerary_versions，只有采纳后才生成正式行程版本。
-CREATE TABLE IF NOT EXISTS drafts (
+CREATE TABLE drafts (
   id                 TEXT PRIMARY KEY,
   plan_id            TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
-  base_version_no    INTEGER NOT NULL,
+  version_no    INTEGER NOT NULL,
   payload            TEXT NOT NULL, -- TripData JSON
   issues             TEXT, -- JSON 数组：待处理提示
   source_channel     TEXT NOT NULL, -- inbox_html | inbox_json | inbox_text | ai_mcp | manual | platform_ai
@@ -303,12 +195,9 @@ CREATE TABLE IF NOT EXISTS drafts (
   created_at         TEXT NOT NULL,
   expires_at         TEXT NOT NULL, -- created_at + 30 天
   adopted_version_id TEXT
-);
-CREATE INDEX IF NOT EXISTS ix_drafts_plan_status ON drafts(plan_id, status);
-CREATE INDEX IF NOT EXISTS ix_drafts_expires     ON drafts(expires_at);
+, base_version_id TEXT);
 
--- ── AI 配置与生成任务 ─────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS user_ai_configs (
+CREATE TABLE user_ai_configs (
   user_id            TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   protocol           TEXT NOT NULL,
   base_url           TEXT NOT NULL,
@@ -322,7 +211,7 @@ CREATE TABLE IF NOT EXISTS user_ai_configs (
   updated_at         TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS platform_ai_config (
+CREATE TABLE platform_ai_config (
   id                 TEXT PRIMARY KEY,
   enabled            INTEGER NOT NULL DEFAULT 0,
   protocol           TEXT NOT NULL,
@@ -340,7 +229,7 @@ CREATE TABLE IF NOT EXISTS platform_ai_config (
   updated_by         TEXT
 );
 
-CREATE TABLE IF NOT EXISTS ai_generation_jobs (
+CREATE TABLE ai_generation_jobs (
   id                  TEXT PRIMARY KEY,
   plan_id             TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
   user_id             TEXT NOT NULL REFERENCES users(id),
@@ -359,6 +248,431 @@ CREATE TABLE IF NOT EXISTS ai_generation_jobs (
   finished_at         TEXT,
   UNIQUE (user_id, client_mutation_id)
 );
-CREATE INDEX IF NOT EXISTS ix_ai_jobs_status_created ON ai_generation_jobs(status, created_at, id);
-CREATE INDEX IF NOT EXISTS ix_ai_jobs_user_created   ON ai_generation_jobs(user_id, created_at);
-CREATE INDEX IF NOT EXISTS ix_ai_jobs_plan_created   ON ai_generation_jobs(plan_id, created_at);
+
+CREATE TABLE platform_mcp_config (
+  id                    TEXT PRIMARY KEY,
+  enabled               INTEGER NOT NULL DEFAULT 0,
+  public_base_url       TEXT,
+  rate_limit_per_minute INTEGER NOT NULL DEFAULT 60,
+  updated_at            TEXT,
+  updated_by            TEXT
+);
+
+CREATE TABLE user_mcp_tokens (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash       TEXT NOT NULL UNIQUE,
+  token_ciphertext TEXT NOT NULL,
+  token_hint       TEXT NOT NULL,
+  created_at       TEXT NOT NULL,
+  last_used_at     TEXT,
+  revoked_at       TEXT
+);
+
+CREATE TABLE server_instance_meta (
+  id          INTEGER PRIMARY KEY,
+  instance_id TEXT NOT NULL,
+  epoch       INTEGER NOT NULL,
+  checksum    TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE itinerary_versions (
+  id                     TEXT PRIMARY KEY,
+  plan_id                TEXT NOT NULL REFERENCES plans(id),
+  version_no             INTEGER NOT NULL,
+  display_order          INTEGER NOT NULL DEFAULT 0,
+  data_json              TEXT NOT NULL,
+  phases_json            TEXT NOT NULL DEFAULT '[]',
+  fingerprint            TEXT NOT NULL,
+  contract_version       TEXT NOT NULL,
+  renderer_version       TEXT NOT NULL,
+  source                 TEXT NOT NULL,
+  import_level           TEXT NOT NULL CHECK (import_level IN ('L0', 'L1', 'L2', 'L3')),
+  import_report_json     TEXT,
+  derived_from_version_id TEXT,
+  created_by             TEXT,
+  note                   TEXT,
+  deleted_at             TEXT,
+  created_at             TEXT NOT NULL
+);
+
+CREATE TABLE plan_members (
+  plan_id      TEXT NOT NULL REFERENCES plans(id),
+  member_id    TEXT NOT NULL,
+  role         TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  avatar_url   TEXT,
+  joined_at    TEXT NOT NULL,
+  seq          INTEGER NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'active',
+  PRIMARY KEY (plan_id, member_id)
+);
+
+CREATE TABLE plan_member_accounts (
+  plan_id       TEXT NOT NULL,
+  member_id     TEXT NOT NULL,
+  user_id       TEXT REFERENCES users(id),
+  contact_type  TEXT NOT NULL DEFAULT 'none',
+  contact_value TEXT,
+  PRIMARY KEY (plan_id, member_id),
+  FOREIGN KEY (plan_id, member_id) REFERENCES plan_members(plan_id, member_id) ON DELETE CASCADE
+);
+
+CREATE TABLE receipts (
+  id           TEXT PRIMARY KEY,
+  plan_id      TEXT NOT NULL REFERENCES plans(id),
+  expense_id   TEXT,
+  storage_path TEXT NOT NULL,
+  file_name    TEXT NOT NULL,
+  mime         TEXT,
+  size_bytes   INTEGER,
+  sha256       TEXT,
+  created_at   TEXT NOT NULL,
+  deleted_at   TEXT
+);
+
+CREATE TABLE plan_libraries (
+  id                  TEXT PRIMARY KEY,
+  account_user_id     TEXT NOT NULL UNIQUE REFERENCES users(id),
+  epoch               INTEGER NOT NULL DEFAULT 1,
+  library_seq         INTEGER NOT NULL DEFAULT 0,
+  purge_watermark     INTEGER NOT NULL DEFAULT 0,
+  protocol_version    INTEGER NOT NULL DEFAULT 1,
+  merge_rules_version INTEGER NOT NULL DEFAULT 1,
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL
+);
+
+CREATE TABLE plan_library_bindings (
+  plan_id             TEXT PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+  library_id          TEXT NOT NULL REFERENCES plan_libraries(id),
+  owner_user_id       TEXT NOT NULL REFERENCES users(id),
+  binding_session_id  TEXT,
+  bound_by_device_id  TEXT,
+  baseline_seq        INTEGER NOT NULL DEFAULT 0,
+  bound_at            TEXT NOT NULL,
+  created_at          TEXT NOT NULL,
+  updated_at          TEXT NOT NULL
+);
+
+CREATE TABLE plan_sync_eligibility (
+  plan_id        TEXT PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+  user_id        TEXT NOT NULL,
+  eligible       INTEGER NOT NULL,
+  reasons_json   TEXT NOT NULL,
+  evaluated_at   TEXT NOT NULL
+);
+
+CREATE TABLE device_credentials (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL REFERENCES users(id),
+  label            TEXT NOT NULL,
+  token_hash       TEXT NOT NULL UNIQUE,
+  token_hint       TEXT NOT NULL,
+  created_at       TEXT NOT NULL,
+  last_used_at     TEXT,
+  revoked_at       TEXT,
+  revoked_reason   TEXT,
+  rotated_from_id  TEXT
+);
+
+CREATE TABLE sync_ops (
+  library_id       TEXT NOT NULL REFERENCES plan_libraries(id),
+  library_seq      INTEGER NOT NULL,
+  op_id            TEXT NOT NULL UNIQUE,
+  plan_id          TEXT NOT NULL,
+  replica_id       TEXT NOT NULL,
+  replica_seq      INTEGER NOT NULL,
+  lamport          INTEGER NOT NULL,
+  actor_member_id  TEXT NOT NULL,
+  actor_user_id    TEXT NOT NULL,
+  device_id        TEXT,
+  op_type          TEXT NOT NULL,
+  payload_hash     TEXT NOT NULL,
+  payload_json     TEXT NOT NULL,
+  created_at       TEXT NOT NULL,
+  PRIMARY KEY (library_id, library_seq),
+  UNIQUE (library_id, replica_id, replica_seq)
+);
+
+CREATE TABLE sync_op_receipts (
+  library_id   TEXT NOT NULL REFERENCES plan_libraries(id),
+  op_id        TEXT NOT NULL,
+  plan_id      TEXT NOT NULL,
+  status       TEXT NOT NULL,
+  code         TEXT,
+  library_seq  INTEGER,
+  receipt_json TEXT,
+  created_at   TEXT NOT NULL,
+  PRIMARY KEY (library_id, op_id)
+);
+
+CREATE TABLE sync_command_receipts (
+  library_id       TEXT NOT NULL REFERENCES plan_libraries(id),
+  idempotency_key  TEXT NOT NULL,
+  plan_id          TEXT NOT NULL,
+  op_type          TEXT NOT NULL,
+  status           TEXT NOT NULL,
+  code             TEXT,
+  op_id            TEXT,
+  library_seq      INTEGER,
+  response_json    TEXT,
+  created_at       TEXT NOT NULL,
+  PRIMARY KEY (library_id, idempotency_key)
+);
+
+CREATE TABLE sync_library_states (
+  library_id   TEXT PRIMARY KEY REFERENCES plan_libraries(id),
+  epoch        INTEGER NOT NULL,
+  library_seq  INTEGER NOT NULL,
+  state_json   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE sync_snapshots (
+  id              TEXT PRIMARY KEY,
+  library_id      TEXT NOT NULL REFERENCES plan_libraries(id),
+  epoch           INTEGER NOT NULL,
+  library_seq     INTEGER NOT NULL,
+  purge_watermark INTEGER NOT NULL DEFAULT 0,
+  snapshot_json   TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+
+CREATE TABLE sync_conflicts (
+  library_id        TEXT NOT NULL REFERENCES plan_libraries(id),
+  plan_id           TEXT NOT NULL,
+  register          TEXT NOT NULL,
+  conflict_id       TEXT NOT NULL,
+  candidates_json   TEXT NOT NULL,
+  status            TEXT NOT NULL CHECK (status IN ('open', 'resolved')),
+  resolution_op_id  TEXT,
+  created_at        TEXT NOT NULL,
+  updated_at        TEXT NOT NULL,
+  resolved_at       TEXT,
+  PRIMARY KEY (library_id, plan_id, register)
+);
+
+CREATE TABLE sync_quota_usage (
+  library_id        TEXT PRIMARY KEY REFERENCES plan_libraries(id),
+  storage_bytes     INTEGER NOT NULL DEFAULT 0,
+  op_count          INTEGER NOT NULL DEFAULT 0,
+  snapshot_bytes    INTEGER NOT NULL DEFAULT 0,
+  blob_count        INTEGER NOT NULL DEFAULT 0,
+  updated_at        TEXT NOT NULL
+);
+
+CREATE TABLE sync_quota_limits (
+  library_id         TEXT PRIMARY KEY REFERENCES plan_libraries(id),
+  max_storage_bytes  INTEGER NOT NULL,
+  max_ops            INTEGER NOT NULL,
+  max_snapshot_bytes INTEGER NOT NULL,
+  max_blobs          INTEGER NOT NULL,
+  updated_at         TEXT NOT NULL
+);
+
+CREATE TABLE plan_purge_tombstones (
+  plan_id            TEXT PRIMARY KEY,
+  library_id         TEXT NOT NULL REFERENCES plan_libraries(id),
+  purged_at          TEXT NOT NULL,
+  purged_by_user_id  TEXT NOT NULL,
+  library_epoch      INTEGER NOT NULL,
+  purge_seq          INTEGER NOT NULL,
+  reason             TEXT,
+  metadata_json      TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE sync_blobs (
+  sha256              TEXT PRIMARY KEY,
+  byte_size           INTEGER NOT NULL,
+  mime_type           TEXT NOT NULL,
+  storage_path        TEXT NOT NULL,
+  created_by_user_id  TEXT NOT NULL,
+  created_at          TEXT NOT NULL
+);
+
+CREATE TABLE sync_blob_refs (
+  ref_id         TEXT PRIMARY KEY,
+  sha256         TEXT NOT NULL REFERENCES sync_blobs(sha256),
+  library_id     TEXT NOT NULL REFERENCES plan_libraries(id),
+  plan_id        TEXT NOT NULL,
+  attachment_id  TEXT NOT NULL,
+  expense_id     TEXT,
+  created_at     TEXT NOT NULL
+);
+
+CREATE TABLE sync_binding_sessions (
+  id                  TEXT PRIMARY KEY,
+  library_id          TEXT NOT NULL REFERENCES plan_libraries(id),
+  user_id             TEXT NOT NULL REFERENCES users(id),
+  device_id           TEXT NOT NULL,
+  manifest_hash       TEXT NOT NULL,
+  epoch               INTEGER NOT NULL,
+  library_seq         INTEGER NOT NULL,
+  preview_token_hash  TEXT NOT NULL,
+  preview_hash        TEXT NOT NULL,
+  status              TEXT NOT NULL CHECK (status IN ('begun', 'previewed', 'confirmed', 'cancelled', 'expired')),
+  merge_stats_json    TEXT,
+  baseline_ops_json   TEXT,
+  created_at          TEXT NOT NULL,
+  expires_at          TEXT NOT NULL,
+  confirmed_at        TEXT,
+  cancelled_at        TEXT
+);
+
+CREATE TABLE sync_binding_staged_blobs (
+  binding_session_id TEXT NOT NULL REFERENCES sync_binding_sessions(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL,
+  byte_size INTEGER NOT NULL,
+  mime_type TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (binding_session_id, sha256)
+);
+
+CREATE TABLE online_write_receipts (
+  idempotency_key TEXT PRIMARY KEY,
+  owner_id        TEXT NOT NULL,
+  plan_id         TEXT NOT NULL,
+  operation       TEXT NOT NULL,
+  result_id       TEXT NOT NULL,
+  created_at      TEXT NOT NULL
+);
+
+CREATE TABLE admin_break_glass_grants (
+  id                 TEXT PRIMARY KEY,
+  admin_user_id      TEXT NOT NULL REFERENCES users(id),
+  plan_id            TEXT NOT NULL REFERENCES plans(id),
+  reason             TEXT NOT NULL,
+  granted_at         TEXT NOT NULL,
+  expires_at         TEXT NOT NULL,
+  revoked_at         TEXT,
+  revoked_by_user_id TEXT
+);
+
+CREATE INDEX ix_users_status_created ON users(status, created_at DESC);
+
+CREATE INDEX ix_users_last_login     ON users(last_login_at DESC);
+
+CREATE INDEX ix_users_deleted_created ON users(deleted_at, created_at DESC);
+
+CREATE INDEX ix_users_platform_role  ON users(platform_role);
+
+CREATE INDEX ix_users_role_created   ON users(platform_role, created_at DESC, id ASC);
+
+CREATE INDEX ix_sessions_user    ON sessions(user_id);
+
+CREATE INDEX ix_sessions_expires ON sessions(expires_at);
+
+CREATE INDEX ix_plans_owner          ON plans(owner_user_id, created_at DESC);
+
+CREATE INDEX ix_plans_active         ON plans(deleted_at);
+
+CREATE INDEX ix_plans_owner_created  ON plans(owner_user_id, created_at DESC, id ASC);
+
+CREATE INDEX ix_plans_status_created ON plans(status, created_at DESC, id ASC);
+
+CREATE INDEX ix_plans_updated        ON plans(updated_at DESC, id ASC);
+
+CREATE INDEX ix_plans_name           ON plans(name ASC, id ASC);
+
+CREATE INDEX ix_plans_deleted_created ON plans(deleted_at, created_at DESC, id ASC);
+
+CREATE INDEX ix_exp_plan_date  ON expenses(plan_id, occurred_on);
+
+CREATE INDEX ix_exp_plan_payer ON expenses(plan_id, payer_id);
+
+CREATE INDEX ix_exp_phase      ON expenses(plan_id, phase_id);
+
+CREATE INDEX ix_exp_deleted    ON expenses(plan_id, deleted_at);
+
+CREATE INDEX ix_share_plan ON share_links(plan_id, revoked);
+
+CREATE INDEX ix_share_hash ON share_links(token_hash);
+
+CREATE INDEX ix_sharelog_time ON share_access_log(visited_at);
+
+CREATE INDEX ix_sharelog_link ON share_access_log(share_link_id);
+
+CREATE INDEX ix_invitations_plan ON invitations(plan_id);
+
+CREATE INDEX ix_audit_created        ON audit_log(created_at DESC, id DESC);
+
+CREATE INDEX ix_audit_actor_created  ON audit_log(actor_user_id, created_at DESC, id DESC);
+
+CREATE INDEX ix_audit_target_created ON audit_log(target_type, target_id, created_at DESC, id DESC);
+
+CREATE INDEX ix_audit_action_created ON audit_log(action, created_at DESC, id DESC);
+
+CREATE INDEX ix_audit_actor          ON audit_log(actor_user_id, created_at);
+
+CREATE INDEX ix_audit_action         ON audit_log(action, created_at);
+
+CREATE INDEX ix_plan_flags_plan ON plan_flags(plan_id, created_at DESC);
+
+CREATE INDEX ix_password_resets_user ON password_resets(user_id);
+
+CREATE INDEX ix_drafts_plan_status ON drafts(plan_id, status);
+
+CREATE INDEX ix_drafts_expires     ON drafts(expires_at);
+
+CREATE INDEX ix_ai_jobs_status_created ON ai_generation_jobs(status, created_at, id);
+
+CREATE INDEX ix_ai_jobs_user_created   ON ai_generation_jobs(user_id, created_at);
+
+CREATE INDEX ix_ai_jobs_plan_created   ON ai_generation_jobs(plan_id, created_at);
+
+CREATE INDEX ix_user_mcp_tokens_user ON user_mcp_tokens(user_id, revoked_at);
+
+CREATE INDEX ix_user_mcp_tokens_last_used ON user_mcp_tokens(last_used_at DESC);
+
+CREATE INDEX ix_itin_plan    ON itinerary_versions(plan_id, version_no DESC);
+
+CREATE INDEX ix_itin_display ON itinerary_versions(plan_id, display_order);
+
+CREATE INDEX ix_itin_derived ON itinerary_versions(plan_id, derived_from_version_id);
+
+CREATE INDEX ix_itin_deleted ON itinerary_versions(plan_id, deleted_at);
+
+CREATE INDEX ix_members_plan              ON plan_members(plan_id, seq);
+
+CREATE INDEX ix_member_accounts_user      ON plan_member_accounts(user_id, plan_id);
+
+CREATE INDEX ix_member_accounts_plan_user ON plan_member_accounts(plan_id, user_id);
+
+CREATE INDEX ix_receipts_plan    ON receipts(plan_id);
+
+CREATE INDEX ix_receipts_exp     ON receipts(expense_id);
+
+CREATE INDEX ix_receipts_deleted ON receipts(plan_id, deleted_at);
+
+CREATE INDEX ix_drafts_base_version ON drafts (base_version_id);
+
+CREATE INDEX ix_plan_library_bindings_library ON plan_library_bindings(library_id);
+
+CREATE INDEX ix_plan_library_bindings_owner ON plan_library_bindings(owner_user_id);
+
+CREATE INDEX ix_device_credentials_user ON device_credentials(user_id, revoked_at);
+
+CREATE INDEX ix_sync_ops_plan ON sync_ops(plan_id, library_seq);
+
+CREATE INDEX ix_sync_snapshots_library ON sync_snapshots(library_id, epoch, library_seq);
+
+CREATE INDEX ix_sync_conflicts_open ON sync_conflicts(library_id, status);
+
+CREATE INDEX ix_sync_blob_refs_sha ON sync_blob_refs(sha256);
+
+CREATE INDEX ix_sync_blob_refs_library ON sync_blob_refs(library_id, plan_id);
+
+CREATE INDEX ix_sync_binding_sessions_library ON sync_binding_sessions(library_id, status);
+
+CREATE INDEX ix_sync_binding_staged_blobs_sha ON sync_binding_staged_blobs (sha256);
+
+CREATE INDEX ix_online_write_receipts_owner ON online_write_receipts(owner_id);
+
+CREATE INDEX ix_online_write_receipts_plan ON online_write_receipts(plan_id);
+
+CREATE INDEX ix_abg_admin_plan_expires ON admin_break_glass_grants(admin_user_id, plan_id, expires_at);
+
+CREATE INDEX ix_abg_plan                 ON admin_break_glass_grants(plan_id);
