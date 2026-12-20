@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createLogger } from '../src/logger.js';
 import { requireDeviceCredential } from '../src/middleware/deviceAuth.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
-import { SessionRepository, UserRepository } from '../src/modules/auth/repository.js';
+import { UserRepository } from '../src/modules/auth/repository.js';
 import { DeviceCredentialRepository } from '../src/modules/deviceCredentials/repository.js';
 import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 
