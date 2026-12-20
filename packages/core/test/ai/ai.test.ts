@@ -152,6 +152,49 @@ describe('平台内 AI 提示词与输出校验', () => {
     (badRating['ratings'] as Record<string, Record<string, unknown>>)['p1']!['verdict'] = '随便';
     expect(parseGenerationOutput(JSON.stringify({ trip: badRating }), { plan: PLAN }).ok).toBe(false);
   });
+
+  it('未定义的地点引用、孤立口碑与无效预算节点会被自动修复并记提示', () => {
+    const raw = trip();
+    const days = raw['days'] as Array<Record<string, unknown>>;
+    days[0]!['place_keys'] = ['p1', 'ghost-place'];
+    (raw['ratings'] as Record<string, unknown>)['ghost-place'] = { place_key: 'ghost-place', verdict: '必去' };
+    raw['segments'] = [
+      { id: 'seg-ok', day_no: 1, mode: 'city', from_key: 'p1', to_key: 'p1' },
+      { id: 'seg-bad', day_no: 1, mode: 'city', from_key: 'p1', to_key: 'ghost-place' },
+    ];
+    const budget = raw['budget_items'] as Array<Record<string, unknown>>;
+    budget[0]!['node_key'] = 'bad-node';
+    budget.push({
+      id: 'b-invalid-day',
+      day_no: 9,
+      category: '餐饮',
+      item: '夜宵',
+      low: 10,
+      high: 20,
+      count_basis: 'per_person',
+      node_key: 'd9-spot-p1',
+    });
+
+    const result = parseGenerationOutput(JSON.stringify({ trip: raw }), { plan: PLAN });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const payload = result.payload as unknown as Record<string, unknown>;
+    expect((payload['days'] as Array<Record<string, unknown>>)[0]!['place_keys']).toEqual(['p1']);
+    expect('ghost-place' in (payload['ratings'] as Record<string, unknown>)).toBe(false);
+    expect((payload['segments'] as Array<Record<string, unknown>>).map((segment) => segment['id'])).toEqual(['seg-ok']);
+    expect((payload['budget_items'] as Array<Record<string, unknown>>).map((item) => item['id'])).toEqual(['b1']);
+    expect((payload['budget_items'] as Array<Record<string, unknown>>)[0]!['node_key']).toBe('');
+    const codes = result.issues.map((issue) => issue.code);
+    expect(codes).toEqual(
+      expect.arrayContaining([
+        'XREF_UNKNOWN_PLACE_REMOVED',
+        'XREF_UNKNOWN_SEGMENT_REMOVED',
+        'XREF_ORPHAN_RATING_REMOVED',
+        'XREF_INVALID_BUDGET_DAY_REMOVED',
+        'XREF_UNKNOWN_BUDGET_NODE_CLEARED',
+      ]),
+    );
+  });
 });
 
 describe('空行程骨架', () => {

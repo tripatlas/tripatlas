@@ -15,6 +15,7 @@ import {
   type AiGenerationSource,
   type PlatformPromptPlan,
 } from '@tripatlas/core/ai';
+import { resolveAiGenerationLimits } from '@tripatlas/core';
 
 import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
@@ -667,9 +668,22 @@ export class AiGenerationRunner {
               plan: snapshot.plan,
               extra_requirements: snapshot.extra_requirements ?? '',
             });
+      const limits = resolveAiGenerationLimits(
+        {
+          reasoning_effort: config.reasoningEffort,
+          max_tokens_mode: config.maxTokensMode,
+          max_tokens: config.maxTokens,
+          timeout_mode: config.timeoutMode,
+          timeout_seconds: config.timeoutSeconds,
+        },
+        snapshot.plan.days,
+      );
       const result = await this.deps.provider.generate(config, prompt, {
         signal,
         maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
+        maxTokens: limits.maxTokens,
+        timeoutMs: limits.timeoutSeconds * 1000,
+        reasoningEffort: limits.reasoningEffort,
       });
       const fresh = await this.deps.ai.findJobById(job.id);
       if (!fresh || fresh.status !== 'running') return;

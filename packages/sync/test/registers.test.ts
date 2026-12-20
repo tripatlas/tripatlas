@@ -173,7 +173,8 @@ describe('plan register validation', () => {
     expectInvalid('plan/budget', { minYuan: 1 });
     expectInvalid('plan/preferences', []);
     expectInvalid('plan/preferences', null);
-    expectInvalid('plan/preferences', { nested: 1.5 });
+    expectValid('plan/preferences', { nested: 1.5 });
+    expectInvalid('plan/preferences', { nested: -0 });
     expectInvalid('plan/accommodationStandard', 5);
     expectInvalid('plan/memberRoles', 'owner');
     expectInvalid('plan/lifecycle', { deleted: 'yes', deletedAt: null });

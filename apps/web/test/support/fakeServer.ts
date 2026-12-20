@@ -152,6 +152,11 @@ export interface FakeAiUserConfig {
  base_url: string;
  model: string;
  api_key: string;
+ reasoning_effort?: string;
+ max_tokens_mode?: string;
+ max_tokens?: number | null;
+ timeout_mode?: string;
+ timeout_seconds?: number | null;
  last_tested_at?: string;
  last_test_ok?: boolean;
  last_test_code?: string | null;
@@ -164,6 +169,11 @@ export interface FakeAiPlatformConfig {
  base_url: string;
  model: string;
  api_key: string;
+ reasoning_effort?: string;
+ max_tokens_mode?: string;
+ max_tokens?: number | null;
+ timeout_mode?: string;
+ timeout_seconds?: number | null;
  daily_limit: number;
  max_concurrency: number;
  last_tested_at?: string;
@@ -563,6 +573,11 @@ function fakeUserAiView(config: FakeAiUserConfig | undefined): Record<string, un
  model: '',
  has_key: false,
  key_hint: null,
+ reasoning_effort: 'provider_default',
+ max_tokens_mode: 'auto',
+ max_tokens: null,
+ timeout_mode: 'auto',
+ timeout_seconds: null,
  last_test: { ok: null, code: null, tested_at: null },
  };
  }
@@ -573,6 +588,11 @@ function fakeUserAiView(config: FakeAiUserConfig | undefined): Record<string, un
  model: config.model,
  has_key: Boolean(config.api_key),
  key_hint: config.api_key.length >= 8 ? `••••${config.api_key.slice(-4)}` : '••••',
+ reasoning_effort: config.reasoning_effort ?? 'provider_default',
+ max_tokens_mode: config.max_tokens_mode ?? 'auto',
+ max_tokens: config.max_tokens ?? null,
+ timeout_mode: config.timeout_mode ?? 'auto',
+ timeout_seconds: config.timeout_seconds ?? null,
  last_test: config.last_tested_at
  ? { ok: Boolean(config.last_test_ok), code: config.last_test_code ?? null, tested_at: config.last_tested_at }
  : { ok: null, code: null, tested_at: null },
@@ -590,6 +610,11 @@ function fakePlatformAiView(config: FakeAiPlatformConfig | null): Record<string,
  model: '',
  has_key: false,
  key_hint: null,
+ reasoning_effort: 'provider_default',
+ max_tokens_mode: 'auto',
+ max_tokens: null,
+ timeout_mode: 'auto',
+ timeout_seconds: null,
  daily_limit: 10,
  max_concurrency: 1,
  last_test: { ok: null, code: null, tested_at: null },
@@ -605,6 +630,11 @@ function fakePlatformAiView(config: FakeAiPlatformConfig | null): Record<string,
  model: config.model,
  has_key: Boolean(config.api_key),
  key_hint: config.api_key.length >= 8 ? `••••${config.api_key.slice(-4)}` : '••••',
+ reasoning_effort: config.reasoning_effort ?? 'provider_default',
+ max_tokens_mode: config.max_tokens_mode ?? 'auto',
+ max_tokens: config.max_tokens ?? null,
+ timeout_mode: config.timeout_mode ?? 'auto',
+ timeout_seconds: config.timeout_seconds ?? null,
  daily_limit: config.daily_limit,
  max_concurrency: config.max_concurrency,
  last_test: config.last_tested_at
@@ -616,6 +646,33 @@ function fakePlatformAiView(config: FakeAiPlatformConfig | null): Record<string,
 }
 
 /** 假连通测试：Key 以 bad 开头则模拟鉴权失败。 */
+function fakeAiGenerationFields(
+  body: Record<string, unknown>,
+  existing?: FakeAiUserConfig | FakeAiPlatformConfig,
+): {
+  reasoning_effort: string;
+  max_tokens_mode: string;
+  max_tokens: number | null;
+  timeout_mode: string;
+  timeout_seconds: number | null;
+} {
+  const reasoning = body['reasoning_effort'] !== undefined ? body['reasoning_effort'] : existing?.reasoning_effort;
+  const maxMode = body['max_tokens_mode'] !== undefined ? body['max_tokens_mode'] : existing?.max_tokens_mode;
+  const timeoutMode = body['timeout_mode'] !== undefined ? body['timeout_mode'] : existing?.timeout_mode;
+  const maxTokens = body['max_tokens'] !== undefined ? body['max_tokens'] : existing?.max_tokens;
+  const timeoutSeconds = body['timeout_seconds'] !== undefined ? body['timeout_seconds'] : existing?.timeout_seconds;
+  return {
+    reasoning_effort:
+      reasoning === 'none' || reasoning === 'low' || reasoning === 'medium' || reasoning === 'high'
+        ? reasoning
+        : 'provider_default',
+    max_tokens_mode: maxMode === 'unlimited' || maxMode === 'custom' ? maxMode : 'auto',
+    max_tokens: typeof maxTokens === 'number' && Number.isInteger(maxTokens) ? maxTokens : null,
+    timeout_mode: timeoutMode === 'unlimited' || timeoutMode === 'custom' ? timeoutMode : 'auto',
+    timeout_seconds: typeof timeoutSeconds === 'number' && Number.isInteger(timeoutSeconds) ? timeoutSeconds : null,
+  };
+}
+
 function fakeAiTest(body: Record<string, unknown>, savedKey?: string): Record<string, unknown> {
  const key = typeof body['api_key'] === 'string' && body['api_key'].trim() ? body['api_key'].trim() : savedKey ?? '';
  if (!key) {
@@ -685,6 +742,7 @@ function fakeUserAiRoute(ctx: Ctx): Response | null {
  base_url: String(body['base_url'] ?? '').replace(/\/+$/, ''),
  model: String(body['model'] ?? ''),
  api_key: apiKey || existing?.api_key || '',
+ ...fakeAiGenerationFields(body, existing),
  });
  return json(fakeUserAiView(state.userAiConfigs.get(userId)));
  }
@@ -1459,6 +1517,7 @@ function adminRoute(ctx: Ctx): Response {
  max_concurrency: typeof ctx.body['max_concurrency'] === 'number' ? ctx.body['max_concurrency'] : 1,
  updated_at: now(),
  updated_by: ctx.userId,
+ ...fakeAiGenerationFields(ctx.body, existing ?? undefined),
  };
  return json(fakePlatformAiView(state.platformAiConfig));
  }

@@ -88,6 +88,11 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
         protocol TEXT NOT NULL,
         base_url TEXT NOT NULL,
         model TEXT NOT NULL,
+        reasoning_effort TEXT NOT NULL DEFAULT 'provider_default',
+        max_tokens_mode TEXT NOT NULL DEFAULT 'auto',
+        max_tokens INTEGER,
+        timeout_mode TEXT NOT NULL DEFAULT 'auto',
+        timeout_seconds INTEGER,
         updated_at TEXT NOT NULL
       )`,
       `CREATE TABLE ai_jobs (
@@ -430,7 +435,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'source_channel', 'status', 'created_at', 'adopted_version_id',
   ],
   templates: ['id', 'name', 'data_json', 'created_at', 'updated_at'],
-  ai_config: ['id', 'protocol', 'base_url', 'model', 'updated_at'],
+  ai_config: ['id', 'protocol', 'base_url', 'model', 'reasoning_effort', 'max_tokens_mode', 'max_tokens', 'timeout_mode', 'timeout_seconds', 'updated_at'],
   ai_jobs: [
     'id', 'plan_id', 'mode', 'status', 'model', 'draft_id', 'error_code',
     'error_message', 'request_json', 'client_mutation_id', 'created_at', 'finished_at',

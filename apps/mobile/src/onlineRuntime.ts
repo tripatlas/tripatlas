@@ -27,7 +27,7 @@ import {
 /** 本地元数据存储（保存服务端地址）。 */
 export interface MobileOnlineMeta {
   get(key: string): Promise<string | null>;
-  set(key: string, value: string): Promise<void>;
+  set(key: string, value: string | null): Promise<void>;
 }
 
 /** 在线运行时依赖。 */
@@ -163,11 +163,9 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
   }
 
   async function persistServerUrl(url: string | null): Promise<void> {
-    const nextUrl = url;
-    if (!nextUrl) return;
     try {
-      if ((await meta.get(MOBILE_SERVER_URL_META_KEY)) === nextUrl) return;
-      await meta.set(MOBILE_SERVER_URL_META_KEY, nextUrl);
+      if ((await meta.get(MOBILE_SERVER_URL_META_KEY)) === url) return;
+      await meta.set(MOBILE_SERVER_URL_META_KEY, url);
     } catch (cause) {
       log?.(`online.serverUrl.persist.failed=${errorMessage(cause)}`);
     }

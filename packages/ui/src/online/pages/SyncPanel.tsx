@@ -70,6 +70,8 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const [deviceLabel, setDeviceLabel] = useState('我的手机');
   const [unbindOpen, setUnbindOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
+  const [changeServerOpen, setChangeServerOpen] = useState(false);
+  const [changeServerUrl, setChangeServerUrl] = useState('');
   const requestId = useRef(0);
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -149,6 +151,28 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
       setConnection(view);
       setServerUrl(view.serverUrl ?? url);
       setNotice('已连接同步服务器；仅连接不会上传、下载或改变本地空间。');
+      await refresh();
+    });
+  };
+
+  const openChangeServer = (): void => {
+    setError(null);
+    setChangeServerUrl(connection?.serverUrl ?? serverUrl);
+    setChangeServerOpen(true);
+  };
+
+  const handleChangeServer = (): void => {
+    void run(async () => {
+      setNotice(null);
+      const url = changeServerUrl.trim();
+      if (!url) throw new Error('请输入同步服务器地址（必须为 HTTPS）');
+      await sync.disconnect();
+      setChangeServerOpen(false);
+      setServerUrl(url);
+      const view = await sync.connect(url);
+      setConnection(view);
+      setServerUrl(view.serverUrl ?? url);
+      setNotice('已更换同步服务器；本地计划与待发送修改仍然保留，请登录并绑定到新服务器。');
       await refresh();
     });
   };
@@ -389,6 +413,23 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
           </Alert>
         ) : null}
 
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={openChangeServer}
+            disabled={busy || bound}
+            data-testid="sync-change-server"
+          >
+            {bound ? '更换服务器（请先解除绑定）' : '更换服务器'}
+          </Button>
+          <Typography variant="caption" color="text.secondary" data-testid="sync-server-change-hint">
+            {bound
+              ? '已绑定状态下需先解除绑定，才能更换同步服务器。'
+              : '断开当前服务器后可重新连接新地址；本地计划与待发送修改不会被删除。'}
+          </Typography>
+        </Stack>
+
         {connection.phase === 'disconnected' || !connection.serverUrl ? (
           <Box component="form" onSubmit={handleConnect} data-testid="sync-connect-form">
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
@@ -585,6 +626,43 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
         </DialogActions>
       </Dialog>
 
+      <Dialog open={changeServerOpen} onClose={() => setChangeServerOpen(false)}>
+        <DialogTitle>更换同步服务器？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            仅断开当前服务器连接并切换到新地址；本地计划、绑定与待发送修改不会被删除。已绑定状态下需先解除绑定。
+          </DialogContentText>
+          {!bound && (status?.pendingCount ?? 0) > 0 ? (
+            <Alert severity="warning" sx={{ mt: 1 }} data-testid="sync-change-server-warning">
+              当前有 {status?.pendingCount} 条待发送修改；更换服务器不会自动上传，如需保留在原服务器请先完成同步。
+            </Alert>
+          ) : null}
+          <TextField
+            size="small"
+            fullWidth
+            margin="dense"
+            label="新的同步服务器地址"
+            placeholder="https://sync.example.com"
+            value={changeServerUrl}
+            onChange={(event) => setChangeServerUrl(event.target.value)}
+            disabled={busy}
+            inputProps={{ 'data-testid': 'sync-change-server-url' }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setChangeServerOpen(false)} disabled={busy}>
+            取消
+          </Button>
+          <Button
+            variant="contained"
+            onClick={handleChangeServer}
+            disabled={busy || bound}
+            data-testid="sync-change-server-confirm"
+          >
+            断开并更换服务器
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 }

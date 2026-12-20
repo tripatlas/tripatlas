@@ -3,8 +3,8 @@
  *
  * 规则：
  * - 对象键按 UTF-8 字节序升序；字符串（含对象键）统一 NFC；
- * - 只允许 null / boolean / 安全整数 / 有限字符串 / 数组 / 普通对象；
- * - 拒绝 undefined、非有限数、非整数浮点、-0、非安全整数、稀疏数组、非普通对象、
+ * - 只允许 null / boolean / 安全整数 / 有限非整数浮点 / 有限字符串 / 数组 / 普通对象；
+ * - 拒绝 undefined、非有限数、-0、非安全整数、稀疏数组、非普通对象、
  *   symbol / function / bigint 与孤立代理项；
  * - 显式 null 是值，缺失键是不存在，二者不互换。
  *
@@ -244,8 +244,10 @@ export function canonicalizeValue(value: unknown): CanonicalValue {
   if (kind === 'number') {
     const num = value as number;
     if (!Number.isFinite(num)) throw new CanonicalError('不允许非有限数字');
-    if (!Number.isSafeInteger(num)) throw new CanonicalError('只允许安全整数，拒绝浮点数或超出安全范围');
     if (Object.is(num, -0)) throw new CanonicalError('不允许 -0');
+    if (Number.isInteger(num) && !Number.isSafeInteger(num)) {
+      throw new CanonicalError('只允许安全整数，超出安全范围');
+    }
     return num;
   }
   if (kind === 'undefined') throw new CanonicalError('不允许 undefined');

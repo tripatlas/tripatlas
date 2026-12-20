@@ -71,7 +71,11 @@ export async function callAiProvider(
   transport: AiTransport,
   config: AiProviderConfig,
   messages: readonly AiChatMessage[],
-  options?: { maxTokens?: number; temperature?: number },
+  options?: {
+    maxTokens?: number;
+    temperature?: number;
+    reasoningEffort?: import('../contracts/ai.js').AiReasoningEffort | null;
+  },
 ): Promise<AiCallResult> {
   const request = buildAiGenerateRequest(
     config,
@@ -79,6 +83,7 @@ export async function callAiProvider(
     {
       maxTokens: options?.maxTokens ?? 4096,
       temperature: options?.temperature ?? 0.4,
+      reasoningEffort: options?.reasoningEffort ?? null,
     },
   );
   const headers = { ...request.headers };

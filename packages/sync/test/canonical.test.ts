@@ -107,12 +107,22 @@ describe('canonical JSON', () => {
   });
 
   it('rejects non-canonical numbers', () => {
-    for (const bad of [NaN, Infinity, -Infinity, 1.5, -0, 2 ** 53, -(2 ** 53), 1e21 + 0.5]) {
+    for (const bad of [NaN, Infinity, -Infinity, -0, 2 ** 53, -(2 ** 53), 1e21 + 0.5]) {
       expect(() => canonicalizeValue(bad)).toThrow(CanonicalError);
     }
     expect(canonicalizeValue(0)).toBe(0);
     expect(canonicalizeValue(Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);
     expect(canonicalizeValue(Number.MIN_SAFE_INTEGER)).toBe(Number.MIN_SAFE_INTEGER);
+  });
+
+  it('canonicalizes finite non-integer numbers deterministically', () => {
+    const value = { lat: 28.16212, lng: 113.047511, negative: -1.5, score: 4.8, small: 0.000001 };
+    const json = canonicalJson(value);
+    expect(json).toBe('{"lat":28.16212,"lng":113.047511,"negative":-1.5,"score":4.8,"small":0.000001}');
+    expect(canonicalJson({ tiny: 1e-7 })).toBe('{"tiny":1e-7}');
+    expect(JSON.parse(json)).toEqual(value);
+    expect(cloneCanonicalValue(canonicalizeValue(value))).toEqual(value);
+    expect(hashCanonicalValue(value)).toBe(hashCanonicalValue({ ...value }));
   });
 
   it('rejects holes, non-plain objects, symbols, functions and bigints', () => {

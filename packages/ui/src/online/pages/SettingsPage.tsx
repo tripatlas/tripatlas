@@ -18,7 +18,13 @@ import Typography from '@mui/material/Typography';
 import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import type { WorkspaceSpaceView } from '@tripatlas/core/contracts/services';
 import type { WorkspaceInfo } from '@tripatlas/core';
-import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
+import {
+  AiConfigFields,
+  DEFAULT_AI_FORM_GENERATION,
+  aiGenerationInputFromForm,
+  validateAiGenerationForm,
+  type AiFormValue,
+} from '../components/AiConfigFields.js';
 import { AppUpdateCard } from '../components/AppUpdateCard.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
@@ -33,6 +39,7 @@ const EMPTY_AI_FORM: AiFormValue = {
   base_url: '',
   model: '',
   api_key: '',
+  ...DEFAULT_AI_FORM_GENERATION,
 };
 
 function formFromView(view: UserAiConfigView): AiFormValue {
@@ -41,6 +48,11 @@ function formFromView(view: UserAiConfigView): AiFormValue {
     base_url: view.base_url,
     model: view.model,
     api_key: '',
+    reasoning_effort: view.reasoning_effort,
+    max_tokens_mode: view.max_tokens_mode,
+    max_tokens: view.max_tokens === null ? '' : String(view.max_tokens),
+    timeout_mode: view.timeout_mode,
+    timeout_seconds: view.timeout_seconds === null ? '' : String(view.timeout_seconds),
   };
 }
 
@@ -203,6 +215,8 @@ export function SettingsPage(): JSX.Element {
     if (!aiForm.base_url.trim()) return '请填写 Base URL';
     if (!aiForm.model.trim()) return '请填写模型名称';
     if (needKey && !aiForm.api_key.trim()) return '请填写 API Key';
+    const generationError = validateAiGenerationForm(aiForm);
+    if (generationError) return generationError;
     return null;
   };
 
@@ -221,6 +235,7 @@ export function SettingsPage(): JSX.Element {
         base_url: aiForm.base_url.trim(),
         model: aiForm.model.trim(),
         ...(aiForm.api_key.trim() ? { api_key: aiForm.api_key.trim() } : {}),
+        ...aiGenerationInputFromForm(aiForm),
       });
       setAiConfig(saved);
       setAiForm(formFromView(saved));
@@ -249,6 +264,7 @@ export function SettingsPage(): JSX.Element {
         base_url: aiForm.base_url.trim(),
         model: aiForm.model.trim(),
         ...(aiForm.api_key.trim() ? { api_key: aiForm.api_key.trim() } : {}),
+        ...aiGenerationInputFromForm(aiForm),
       });
       setAiTestResult(result);
       try {
@@ -276,6 +292,11 @@ export function SettingsPage(): JSX.Element {
         model: '',
         has_key: false,
         key_hint: null,
+        reasoning_effort: 'provider_default',
+        max_tokens_mode: 'auto',
+        max_tokens: null,
+        timeout_mode: 'auto',
+        timeout_seconds: null,
         last_test: { ok: null, code: null, tested_at: null },
       });
       setAiForm(EMPTY_AI_FORM);

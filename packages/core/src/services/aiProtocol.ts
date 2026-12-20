@@ -4,6 +4,7 @@
  */
 import type { AiProtocol } from '@tripatlas/core/ai';
 import { sha256Hex } from '@tripatlas/core/contract';
+import type { AiReasoningEffort } from '../contracts/ai.js';
 
 /** 最小协议配置（不含服务地址解析）。 */
 export interface AiProtocolConfig {
@@ -27,6 +28,8 @@ export interface AiGenerateRequestOptions {
   jsonMode?: boolean;
   /** 可选采样温度；未提供时不下发该字段。 */
   temperature?: number;
+  /** 思考强度；provider_default / 未提供时不额外下发，遵循模型供应商默认。 */
+  reasoningEffort?: AiReasoningEffort | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -69,21 +72,17 @@ export function buildAiGenerateRequest(
   };
 
   if (config.protocol === 'openai_chat') {
-    const model = config.model.trim().toLowerCase();
-    const reasoningModel =
-      model.startsWith('deepseek-v4') ||
-      model.startsWith('deepseek-reasoner') ||
-      model.startsWith('deepseek-r1');
-    const goReasoningModel = Boolean(sessionId && reasoningModel);
+    const reasoningEffort =
+      options.reasoningEffort && options.reasoningEffort !== 'provider_default'
+        ? options.reasoningEffort
+        : undefined;
     return {
       headers: { ...baseHeaders, Authorization: `Bearer ${config.apiKey}` },
       body: JSON.stringify({
         model: config.model,
         messages: [{ role: 'user', content: prompt }],
-        max_tokens: goReasoningModel ? Math.max(maxTokens, 16384) : maxTokens,
-        // OpenCode Go 的 DeepSeek 推理模型默认开启思考，JSON 生成容易被推理耗尽输出额度；
-        // 关闭思考并保留更宽的正文额度，避免只返回推理或正文被截断。
-        ...(goReasoningModel ? { reasoning_effort: 'none' } : {}),
+        max_tokens: maxTokens,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
       }),
     };

@@ -230,12 +230,22 @@ function toAiConfigInput(input: UiAiConfigInput): {
   baseUrl: string;
   model: string;
   apiKey?: string;
+  reasoningEffort?: import('@tripatlas/core/contracts/ai').AiReasoningEffort;
+  maxTokensMode?: import('@tripatlas/core/contracts/ai').AiMaxTokensMode;
+  maxTokens?: number | null;
+  timeoutMode?: import('@tripatlas/core/contracts/ai').AiTimeoutMode;
+  timeoutSeconds?: number | null;
 } {
   return {
     protocol: input.protocol,
     baseUrl: input.base_url,
     model: input.model,
     ...(input.api_key ? { apiKey: input.api_key } : {}),
+    ...(input.reasoning_effort !== undefined ? { reasoningEffort: input.reasoning_effort } : {}),
+    ...(input.max_tokens_mode !== undefined ? { maxTokensMode: input.max_tokens_mode } : {}),
+    ...(input.max_tokens !== undefined ? { maxTokens: input.max_tokens } : {}),
+    ...(input.timeout_mode !== undefined ? { timeoutMode: input.timeout_mode } : {}),
+    ...(input.timeout_seconds !== undefined ? { timeoutSeconds: input.timeout_seconds } : {}),
   };
 }
 
@@ -249,6 +259,11 @@ function toUserAiConfigView(
     model: view.model,
     has_key: view.keyHint !== null,
     key_hint: view.keyHint,
+    reasoning_effort: view.reasoningEffort,
+    max_tokens_mode: view.maxTokensMode,
+    max_tokens: view.maxTokens,
+    timeout_mode: view.timeoutMode,
+    timeout_seconds: view.timeoutSeconds,
     last_test: { ok: null, code: null, tested_at: null },
   };
 }

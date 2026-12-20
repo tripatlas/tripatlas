@@ -262,11 +262,26 @@ function mapAttachment(row: Row): AttachmentMeta {
 }
 
 function mapAiConfig(row: Row): AiConfigRecord {
+  const reasoning = text(row, 'reasoning_effort');
+  const maxTokensMode = text(row, 'max_tokens_mode');
+  const maxTokens = row['max_tokens'];
+  const timeoutMode = text(row, 'timeout_mode');
+  const timeoutSeconds = row['timeout_seconds'];
   return {
     protocol: text(row, 'protocol') as AiConfigRecord['protocol'],
     baseUrl: text(row, 'base_url'),
     model: text(row, 'model'),
     updatedAt: text(row, 'updated_at'),
+    reasoningEffort:
+      reasoning === 'none' || reasoning === 'low' || reasoning === 'medium' || reasoning === 'high'
+        ? reasoning
+        : 'provider_default',
+    maxTokensMode:
+      maxTokensMode === 'unlimited' || maxTokensMode === 'custom' ? maxTokensMode : 'auto',
+    maxTokens: typeof maxTokens === 'number' && Number.isInteger(maxTokens) ? maxTokens : null,
+    timeoutMode: timeoutMode === 'unlimited' || timeoutMode === 'custom' ? timeoutMode : 'auto',
+    timeoutSeconds:
+      typeof timeoutSeconds === 'number' && Number.isInteger(timeoutSeconds) ? timeoutSeconds : null,
   };
 }
 
@@ -609,10 +624,24 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       },
       async saveConfig(config: AiConfigRecord): Promise<void> {
         await executor.execute(
-          `INSERT INTO ai_config (id, protocol, base_url, model, updated_at) VALUES (1, ?, ?, ?, ?)
+          `INSERT INTO ai_config (id, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, updated_at)
+           VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET protocol = excluded.protocol, base_url = excluded.base_url,
-             model = excluded.model, updated_at = excluded.updated_at`,
-          [config.protocol, config.baseUrl, config.model, config.updatedAt],
+             model = excluded.model, reasoning_effort = excluded.reasoning_effort,
+             max_tokens_mode = excluded.max_tokens_mode, max_tokens = excluded.max_tokens,
+             timeout_mode = excluded.timeout_mode, timeout_seconds = excluded.timeout_seconds,
+             updated_at = excluded.updated_at`,
+          [
+            config.protocol,
+            config.baseUrl,
+            config.model,
+            config.reasoningEffort,
+            config.maxTokensMode,
+            config.maxTokens,
+            config.timeoutMode,
+            config.timeoutSeconds,
+            config.updatedAt,
+          ],
         );
       },
       async deleteConfig(): Promise<void> {

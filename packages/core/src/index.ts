@@ -193,6 +193,19 @@ export {
   type AiGenerateRequestOptions,
   type ExtractedAiProviderText,
 } from './services/aiProtocol.js';
+export {
+  AI_MAX_TOKENS_LIMIT,
+  AI_MAX_TOKENS_MIN,
+  AI_TIMEOUT_SECONDS_LIMIT,
+  AI_TIMEOUT_SECONDS_MIN,
+  DEFAULT_AI_GENERATION_PARAMS,
+  isAiMaxTokensMode,
+  isAiReasoningEffort,
+  isAiTimeoutMode,
+  normalizeAiGenerationParams,
+  resolveAiGenerationLimits,
+  type ResolvedAiGenerationLimits,
+} from './services/aiLimits.js';
 export { renderAiTxt } from './services/aiTxt.js';
 export type {
   WorkspaceService,

@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import { AI_PRESETS, AiConfigFields, type AiFormValue } from '@tripatlas/ui/online';
+import { AI_PRESETS, AiConfigFields, DEFAULT_AI_FORM_GENERATION, type AiFormValue } from '@tripatlas/ui/online';
 import type { AiModelOption } from '../src/services/http/ai';
 
 function Harness({
@@ -20,6 +20,7 @@ function Harness({
     base_url: 'https://opencode.ai/zen/v1',
     model: '',
     api_key: 'sk-test',
+    ...DEFAULT_AI_FORM_GENERATION,
     ...initial,
   });
   return (

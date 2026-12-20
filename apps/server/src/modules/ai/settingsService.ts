@@ -8,10 +8,12 @@ import {
   cleanApiKey,
   isAiProtocol,
   keyHintOf,
+  normalizeAiGenerationParams,
   parseModel,
   parseProtocol,
 } from '@tripatlas/core';
 import type { AiProtocol } from '@tripatlas/core/ai';
+import type { AiGenerationConfigInput, AiGenerationParams } from '@tripatlas/core/contracts/ai';
 
 import type { Database } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';
@@ -54,7 +56,7 @@ export interface AiTestStatus {
 }
 
 /** 个人配置视图（不含密文与明文 Key）。 */
-export interface UserAiConfigView {
+export interface UserAiConfigView extends AiGenerationParams {
   configured: boolean;
   protocol: AiProtocol | null;
   base_url: string;
@@ -65,7 +67,7 @@ export interface UserAiConfigView {
 }
 
 /** 平台配置视图（不含密文与明文 Key）。 */
-export interface PlatformAiConfigView {
+export interface PlatformAiConfigView extends AiGenerationParams {
   configured: boolean;
   enabled: boolean;
   protocol: AiProtocol | null;
@@ -81,7 +83,7 @@ export interface PlatformAiConfigView {
 }
 
 /** 配置写入入参（`api_key` 缺省 = 保留已保存的 Key）。 */
-export interface AiConfigWriteInput {
+export interface AiConfigWriteInput extends AiGenerationConfigInput {
   protocol: string;
   base_url: string;
   model: string;
@@ -122,6 +124,51 @@ export const DEFAULT_PLATFORM_MAX_CONCURRENCY = 1;
 
 export { isAiProtocol, parseModel, parseProtocol };
 
+const DEFAULT_VIEW_GENERATION: AiGenerationParams = {
+  reasoning_effort: 'provider_default',
+  max_tokens_mode: 'auto',
+  max_tokens: null,
+  timeout_mode: 'auto',
+  timeout_seconds: null,
+};
+
+function generationOfRow(row: UserAiConfigRow | PlatformAiConfigRow | undefined): AiGenerationParams {
+  if (!row) return DEFAULT_VIEW_GENERATION;
+  return normalizeAiGenerationParams(null, {
+    reasoning_effort: row.reasoning_effort as AiGenerationParams['reasoning_effort'],
+    max_tokens_mode: row.max_tokens_mode as AiGenerationParams['max_tokens_mode'],
+    max_tokens: row.max_tokens,
+    timeout_mode: row.timeout_mode as AiGenerationParams['timeout_mode'],
+    timeout_seconds: row.timeout_seconds,
+  });
+}
+
+function normalizeGenerationInput(
+  input: AiConfigWriteInput,
+  existing: UserAiConfigRow | PlatformAiConfigRow | undefined,
+): AiGenerationParams {
+  return runCore(() =>
+    normalizeAiGenerationParams(
+      {
+        reasoning_effort: input.reasoning_effort,
+        max_tokens_mode: input.max_tokens_mode,
+        max_tokens: input.max_tokens,
+        timeout_mode: input.timeout_mode,
+        timeout_seconds: input.timeout_seconds,
+      },
+      existing
+        ? {
+            reasoning_effort: existing.reasoning_effort as AiGenerationParams['reasoning_effort'],
+            max_tokens_mode: existing.max_tokens_mode as AiGenerationParams['max_tokens_mode'],
+            max_tokens: existing.max_tokens,
+            timeout_mode: existing.timeout_mode as AiGenerationParams['timeout_mode'],
+            timeout_seconds: existing.timeout_seconds,
+          }
+        : undefined,
+    ),
+  );
+}
+
 /** 测试状态视图。 */
 function testStatus(row: UserAiConfigRow | PlatformAiConfigRow | undefined): AiTestStatus {
   if (!row || row.last_test_ok === null) return { ok: null, code: null, tested_at: null };
@@ -142,6 +189,7 @@ function toUserView(row: UserAiConfigRow | undefined): UserAiConfigView {
       model: '',
       has_key: false,
       key_hint: null,
+      ...DEFAULT_VIEW_GENERATION,
       last_test: testStatus(undefined),
     };
   }
@@ -152,6 +200,7 @@ function toUserView(row: UserAiConfigRow | undefined): UserAiConfigView {
     model: row.model,
     has_key: Boolean(row.api_key_ciphertext),
     key_hint: row.key_hint,
+    ...generationOfRow(row),
     last_test: testStatus(row),
   };
 }
@@ -167,6 +216,7 @@ function toPlatformView(row: PlatformAiConfigRow | undefined): PlatformAiConfigV
       model: '',
       has_key: false,
       key_hint: null,
+      ...DEFAULT_VIEW_GENERATION,
       daily_limit: DEFAULT_PLATFORM_DAILY_LIMIT,
       max_concurrency: DEFAULT_PLATFORM_MAX_CONCURRENCY,
       last_test: testStatus(undefined),
@@ -185,6 +235,7 @@ function toPlatformView(row: PlatformAiConfigRow | undefined): PlatformAiConfigV
     daily_limit: Number(row.daily_limit),
     max_concurrency: Number(row.max_concurrency),
     last_test: testStatus(row),
+    ...generationOfRow(row),
     updated_at: row.updated_at,
     updated_by: row.updated_by,
   };
@@ -242,6 +293,7 @@ export async function saveUserConfig(
 ): Promise<UserAiConfigView> {
   const normalized = normalizeConfigInput(input);
   const existing = await deps.ai.getUserConfig(userId);
+  const generation = normalizeGenerationInput(input, existing);
   const now = nowIso();
   let ciphertext: string;
   let keyHint: string;
@@ -259,6 +311,11 @@ export async function saveUserConfig(
     protocol: normalized.protocol,
     baseUrl: normalized.baseUrl,
     model: normalized.model,
+    reasoningEffort: generation.reasoning_effort,
+    maxTokensMode: generation.max_tokens_mode,
+    maxTokens: generation.max_tokens,
+    timeoutMode: generation.timeout_mode,
+    timeoutSeconds: generation.timeout_seconds,
     apiKeyCiphertext: ciphertext,
     keyHint,
     createdAt: existing?.created_at ?? now,
@@ -360,6 +417,7 @@ export async function savePlatformConfig(
 ): Promise<PlatformAiConfigView> {
   const normalized = normalizeConfigInput(input);
   const existing = await deps.ai.getPlatformConfig();
+  const generation = normalizeGenerationInput(input, existing);
   const now = nowIso();
   let ciphertext: string;
   let keyHint: string;
@@ -377,6 +435,11 @@ export async function savePlatformConfig(
     protocol: normalized.protocol,
     baseUrl: normalized.baseUrl,
     model: normalized.model,
+    reasoningEffort: generation.reasoning_effort,
+    maxTokensMode: generation.max_tokens_mode,
+    maxTokens: generation.max_tokens,
+    timeoutMode: generation.timeout_mode,
+    timeoutSeconds: generation.timeout_seconds,
     apiKeyCiphertext: ciphertext,
     keyHint,
     dailyLimit: input.daily_limit,
@@ -550,6 +613,11 @@ export async function loadUserRuntimeConfig(
     baseUrl: row.base_url,
     model: row.model,
     apiKey,
+    reasoningEffort: generationOfRow(row).reasoning_effort,
+    maxTokensMode: generationOfRow(row).max_tokens_mode,
+    maxTokens: generationOfRow(row).max_tokens,
+    timeoutMode: generationOfRow(row).timeout_mode,
+    timeoutSeconds: generationOfRow(row).timeout_seconds,
   };
 }
 
@@ -568,5 +636,10 @@ export async function loadPlatformRuntimeConfig(
     baseUrl: row.base_url,
     model: row.model,
     apiKey,
+    reasoningEffort: generationOfRow(row).reasoning_effort,
+    maxTokensMode: generationOfRow(row).max_tokens_mode,
+    maxTokens: generationOfRow(row).max_tokens,
+    timeoutMode: generationOfRow(row).timeout_mode,
+    timeoutSeconds: generationOfRow(row).timeout_seconds,
   };
 }

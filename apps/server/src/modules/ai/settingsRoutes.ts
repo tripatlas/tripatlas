@@ -51,6 +51,23 @@ const aiConfigSchema = z
     protocol: z.enum(AI_PROTOCOLS),
     base_url: z.string().trim().min(1, 'Base URL 必填').max(500),
     model: z.string().trim().min(1, '模型名称必填').max(200),
+    reasoning_effort: z.enum(['provider_default', 'none', 'low', 'medium', 'high']).optional(),
+    max_tokens_mode: z.enum(['auto', 'unlimited', 'custom']).optional(),
+    max_tokens: z
+      .number()
+      .int('最大输出需为整数')
+      .min(1024, '最大输出至少 1024')
+      .max(65536, '最大输出最多 65536')
+      .nullable()
+      .optional(),
+    timeout_mode: z.enum(['auto', 'unlimited', 'custom']).optional(),
+    timeout_seconds: z
+      .number()
+      .int('超时需为整数秒')
+      .min(15, '超时至少 15 秒')
+      .max(600, '超时最多 600 秒')
+      .nullable()
+      .optional(),
     api_key: z.string().trim().max(4096).optional(),
   })
   .strict();

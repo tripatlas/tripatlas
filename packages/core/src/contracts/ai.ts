@@ -15,7 +15,29 @@ export interface AiTestStatus {
 }
 
 /** 用户个人 AI 配置视图（Key 只写不读）。 */
-export interface UserAiConfigView {
+export type AiReasoningEffort = 'provider_default' | 'none' | 'low' | 'medium' | 'high';
+
+export type AiMaxTokensMode = 'auto' | 'unlimited' | 'custom';
+
+export type AiTimeoutMode = 'auto' | 'unlimited' | 'custom';
+
+export interface AiGenerationConfigInput {
+  reasoning_effort?: AiReasoningEffort;
+  max_tokens_mode?: AiMaxTokensMode;
+  max_tokens?: number | null;
+  timeout_mode?: AiTimeoutMode;
+  timeout_seconds?: number | null;
+}
+
+export interface AiGenerationParams {
+  reasoning_effort: AiReasoningEffort;
+  max_tokens_mode: AiMaxTokensMode;
+  max_tokens: number | null;
+  timeout_mode: AiTimeoutMode;
+  timeout_seconds: number | null;
+}
+
+export interface UserAiConfigView extends AiGenerationParams {
   configured: boolean;
   protocol: AiProtocol | null;
   base_url: string;
@@ -26,7 +48,7 @@ export interface UserAiConfigView {
 }
 
 /** 保存/测试个人 AI 配置的输入。 */
-export interface AiConfigInput {
+export interface AiConfigInput extends AiGenerationConfigInput {
   protocol: AiProtocol;
   base_url: string;
   model: string;
@@ -68,7 +90,7 @@ export interface McpAccessView {
 }
 
 /** 平台全局 AI 配置。 */
-export interface PlatformAiConfigView {
+export interface PlatformAiConfigView extends AiGenerationParams {
   configured: boolean;
   enabled: boolean;
   protocol: AiProtocol | null;

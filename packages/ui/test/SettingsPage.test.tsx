@@ -36,6 +36,11 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
     model: '',
     has_key: false,
     key_hint: null,
+    reasoning_effort: 'provider_default',
+    max_tokens_mode: 'auto',
+    max_tokens: null,
+    timeout_mode: 'auto',
+    timeout_seconds: null,
     last_test: { ok: null, code: null, tested_at: null },
   };
   const configured: UserAiConfigView = {
@@ -45,6 +50,11 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
     model: 'test-model',
     has_key: true,
     key_hint: '••••1234',
+    reasoning_effort: 'provider_default',
+    max_tokens_mode: 'auto',
+    max_tokens: null,
+    timeout_mode: 'auto',
+    timeout_seconds: null,
     last_test: { ok: null, code: null, tested_at: null },
   };
   const saved = vi.fn(async () => configured);
@@ -121,6 +131,11 @@ describe('共享设置页（本地模式）', () => {
         base_url: 'https://example.com/v1',
         model: 'test-model',
         api_key: 'sk-1234',
+        reasoning_effort: 'provider_default',
+        max_tokens_mode: 'auto',
+        max_tokens: null,
+        timeout_mode: 'auto',
+        timeout_seconds: null,
       }));
 
       expect(await screen.findByTestId('sync-panel')).toBeTruthy();

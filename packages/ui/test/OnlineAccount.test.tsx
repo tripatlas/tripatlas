@@ -23,6 +23,11 @@ const VIEW: UserAiConfigView = {
   model: 'model-a',
   has_key: true,
   key_hint: '****1234',
+  reasoning_effort: 'provider_default',
+  max_tokens_mode: 'auto',
+  max_tokens: null,
+  timeout_mode: 'auto',
+  timeout_seconds: null,
   last_test: { ok: null, code: null, tested_at: null },
 };
 

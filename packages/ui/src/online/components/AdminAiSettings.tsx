@@ -18,8 +18,13 @@ import TextField from '@mui/material/TextField';
 import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import type { AiConnectionTestView, PlatformAiConfigView } from '../types/ai.js';
 import { useOnlineServices } from '../services.js';
-import type { AiFormValue } from './AiConfigFields.js';
-import { AiConfigFields } from './AiConfigFields.js';
+import {
+  AiConfigFields,
+  DEFAULT_AI_FORM_GENERATION,
+  aiGenerationInputFromForm,
+  validateAiGenerationForm,
+  type AiFormValue,
+} from './AiConfigFields.js';
 import { formatDateTime } from '../lib/date.js';
 
 const EMPTY_FORM: AiFormValue = {
@@ -27,6 +32,7 @@ const EMPTY_FORM: AiFormValue = {
   base_url: '',
   model: '',
   api_key: '',
+  ...DEFAULT_AI_FORM_GENERATION,
 };
 
 /** 平台 AI 配置面板。 */
@@ -52,6 +58,11 @@ export function AdminAiSettings(): JSX.Element {
       base_url: next.base_url,
       model: next.model,
       api_key: '',
+      reasoning_effort: next.reasoning_effort,
+      max_tokens_mode: next.max_tokens_mode,
+      max_tokens: next.max_tokens === null ? '' : String(next.max_tokens),
+      timeout_mode: next.timeout_mode,
+      timeout_seconds: next.timeout_seconds === null ? '' : String(next.timeout_seconds),
     });
     setEnabled(next.enabled);
     setDailyLimit(String(next.daily_limit));
@@ -93,6 +104,11 @@ export function AdminAiSettings(): JSX.Element {
       setError('请填写 API Key。');
       return null;
     }
+    const generationError = validateAiGenerationForm(form);
+    if (generationError) {
+      setError(generationError);
+      return null;
+    }
     const daily = Number(dailyLimit);
     if (!Number.isInteger(daily) || daily < 1 || daily > 100) {
       setError('每人每日次数必须是 1–100 的整数。');
@@ -119,6 +135,7 @@ export function AdminAiSettings(): JSX.Element {
         base_url: form.base_url.trim(),
         model: form.model.trim(),
         ...(form.api_key.trim() ? { api_key: form.api_key.trim() } : {}),
+        ...aiGenerationInputFromForm(form),
         daily_limit: limits.daily,
         max_concurrency: limits.concurrency,
       });
@@ -147,6 +164,7 @@ export function AdminAiSettings(): JSX.Element {
         base_url: form.base_url.trim(),
         model: form.model.trim(),
         ...(form.api_key.trim() ? { api_key: form.api_key.trim() } : {}),
+        ...aiGenerationInputFromForm(form),
       });
       setTestResult(result);
       if (config?.has_key && !form.api_key.trim()) {

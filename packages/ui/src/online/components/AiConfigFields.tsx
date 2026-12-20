@@ -11,7 +11,13 @@ import ListSubheader from '@mui/material/ListSubheader';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import { AI_PROTOCOLS, AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
-import type { AiModelOption } from '../types/ai.js';
+import type {
+  AiGenerationConfigInput,
+  AiMaxTokensMode,
+  AiModelOption,
+  AiReasoningEffort,
+  AiTimeoutMode,
+} from '../types/ai.js';
 
 /** 表单值。 */
 export interface AiFormValue {
@@ -19,6 +25,45 @@ export interface AiFormValue {
   base_url: string;
   model: string;
   api_key: string;
+  reasoning_effort: AiReasoningEffort;
+  max_tokens_mode: AiMaxTokensMode;
+  max_tokens: string;
+  timeout_mode: AiTimeoutMode;
+  timeout_seconds: string;
+}
+
+export const DEFAULT_AI_FORM_GENERATION = {
+  reasoning_effort: 'provider_default' as const,
+  max_tokens_mode: 'auto' as const,
+  max_tokens: '',
+  timeout_mode: 'auto' as const,
+  timeout_seconds: '',
+};
+
+export function validateAiGenerationForm(form: AiFormValue): string | null {
+  if (form.max_tokens_mode === 'custom') {
+    const value = Number(form.max_tokens);
+    if (!Number.isInteger(value) || value < 1024 || value > 65536) {
+      return '自定义最大输出需填写 1024–65536 之间的整数。';
+    }
+  }
+  if (form.timeout_mode === 'custom') {
+    const value = Number(form.timeout_seconds);
+    if (!Number.isInteger(value) || value < 15 || value > 600) {
+      return '自定义生成超时需填写 15–600 之间的整数秒。';
+    }
+  }
+  return null;
+}
+
+export function aiGenerationInputFromForm(form: AiFormValue): AiGenerationConfigInput {
+  return {
+    reasoning_effort: form.reasoning_effort,
+    max_tokens_mode: form.max_tokens_mode,
+    max_tokens: form.max_tokens_mode === 'custom' ? Number(form.max_tokens) : null,
+    timeout_mode: form.timeout_mode,
+    timeout_seconds: form.timeout_mode === 'custom' ? Number(form.timeout_seconds) : null,
+  };
 }
 
 /** 服务商分类。 */
@@ -297,6 +342,90 @@ export function AiConfigFields({
           {modelsError}
         </div>
       ) : null}
+
+      <div style={{ marginTop: 4, fontWeight: 600, fontSize: 13 }}>生成参数（高级）</div>
+      <div style={{ fontSize: 12, color: 'var(--sub)', lineHeight: 1.6 }}>
+        默认跟随模型供应商的思考强度；自动档按行程天数分配输出预算并叠加思考预留。不限档仍受内置上限 65536 tokens 与 600 秒约束，测试连接固定使用小额度。
+      </div>
+      <div style={{ display: 'grid', gap: 10 }}>
+        <TextField
+          select
+          size="small"
+          label="思考强度"
+          value={value.reasoning_effort}
+          onChange={(event) =>
+            onChange({ reasoning_effort: event.target.value as AiFormValue['reasoning_effort'] })
+          }
+          disabled={disabled || value.protocol !== 'openai_chat'}
+          helperText="仅 OpenAI 兼容协议会下发思考强度；其他协议跟随供应商默认。"
+          SelectProps={{ native: true }}
+          inputProps={{ 'data-testid': `${testIdPrefix}-reasoning-effort` }}
+        >
+          <option value="provider_default">跟随模型供应商（默认）</option>
+          <option value="none">关闭思考（none）</option>
+          <option value="low">低（low）</option>
+          <option value="medium">中（medium）</option>
+          <option value="high">高（high）</option>
+        </TextField>
+        <TextField
+          select
+          size="small"
+          label="最大输出"
+          value={value.max_tokens_mode}
+          onChange={(event) =>
+            onChange({ max_tokens_mode: event.target.value as AiFormValue['max_tokens_mode'] })
+          }
+          disabled={disabled}
+          helperText="自动：1–7 天 16384 / 8–15 天 32768 / 16 天以上 49152，并叠加思考预留（low +4096、medium +8192、high 或供应商默认 +16384）。"
+          SelectProps={{ native: true }}
+          inputProps={{ 'data-testid': `${testIdPrefix}-max-tokens-mode` }}
+        >
+          <option value="auto">自动（按行程天数）</option>
+          <option value="unlimited">不限（内置上限 65536）</option>
+          <option value="custom">自定义</option>
+        </TextField>
+        {value.max_tokens_mode === 'custom' ? (
+          <TextField
+            size="small"
+            type="number"
+            label="自定义最大输出（tokens）"
+            value={value.max_tokens}
+            onChange={(event) => onChange({ max_tokens: event.target.value })}
+            disabled={disabled}
+            helperText="范围 1024–65536"
+            inputProps={{ 'data-testid': `${testIdPrefix}-max-tokens-custom` }}
+          />
+        ) : null}
+        <TextField
+          select
+          size="small"
+          label="生成超时"
+          value={value.timeout_mode}
+          onChange={(event) =>
+            onChange({ timeout_mode: event.target.value as AiFormValue['timeout_mode'] })
+          }
+          disabled={disabled}
+          helperText="自动档按输出预算估算（180–600 秒）；不限档受内置上限 600 秒约束。"
+          SelectProps={{ native: true }}
+          inputProps={{ 'data-testid': `${testIdPrefix}-timeout-mode` }}
+        >
+          <option value="auto">自动</option>
+          <option value="unlimited">不限（内置上限 600 秒）</option>
+          <option value="custom">自定义</option>
+        </TextField>
+        {value.timeout_mode === 'custom' ? (
+          <TextField
+            size="small"
+            type="number"
+            label="自定义超时（秒）"
+            value={value.timeout_seconds}
+            onChange={(event) => onChange({ timeout_seconds: event.target.value })}
+            disabled={disabled}
+            helperText="范围 15–600 秒"
+            inputProps={{ 'data-testid': `${testIdPrefix}-timeout-custom` }}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -151,6 +151,11 @@ function harness(initial?: {
       status = UNBOUND;
       return connection;
     }),
+    disconnect: vi.fn(async () => {
+      connection = DISCONNECTED;
+      status = UNBOUND;
+      return connection;
+    }),
   } as unknown as SyncPort;
 
   let baseUrl = '';
@@ -176,8 +181,9 @@ function harness(initial?: {
 
   const meta = {
     get: vi.fn(async (key: string) => metaValues.get(key) ?? null),
-    set: vi.fn(async (key: string, value: string) => {
-      metaValues.set(key, value);
+    set: vi.fn(async (key: string, value: string | null) => {
+      if (value === null) metaValues.delete(key);
+      else metaValues.set(key, value);
     }),
   };
 
@@ -202,6 +208,31 @@ function harness(initial?: {
 }
 
 describe('移动在线能力运行时', () => {
+  it('断开服务器后清除持久化的服务端地址，下次启动不再自动重连', async () => {
+    const h = harness({ connection: SIGNED_IN, status: BOUND, savedUrl: SERVER_URL });
+    try {
+      await h.runtime.start();
+      expect(h.sync.connect).not.toHaveBeenCalled();
+      expect(h.metaValues.get(MOBILE_SERVER_URL_META_KEY)).toBe(SERVER_URL);
+      expect(h.runtime.getSnapshot().remoteActive).toBe(true);
+      await h.sync.disconnect();
+      h.emit({ type: 'connection', connection: DISCONNECTED });
+      await vi.waitFor(() => expect(h.metaValues.has(MOBILE_SERVER_URL_META_KEY)).toBe(false));
+      await vi.waitFor(() => expect(h.runtime.getSnapshot().remoteActive).toBe(false));
+      expect(h.runtime.getSnapshot().bound).toBe(false);
+    } finally {
+      h.runtime.dispose();
+    }
+    const restarted = harness();
+    try {
+      await restarted.runtime.start();
+      expect(restarted.sync.connect).not.toHaveBeenCalled();
+      expect(restarted.runtime.getSnapshot().remoteActive).toBe(false);
+    } finally {
+      restarted.runtime.dispose();
+    }
+  });
+
   it('未绑定时保持本地静态能力档案与本地所有者会话', async () => {
     const { runtime, transport } = harness();
     try {

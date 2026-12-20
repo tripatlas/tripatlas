@@ -7,6 +7,7 @@
  */
 import { buildAiGenerateRequest, extractAiProviderText } from '@tripatlas/core';
 import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/core/ai';
+import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '@tripatlas/core/contracts/ai';
 
 import { AppError } from '../../lib/errors.js';
 import {
@@ -23,6 +24,11 @@ export interface AiRuntimeConfig {
   baseUrl: string;
   model: string;
   apiKey: string;
+  reasoningEffort?: AiReasoningEffort;
+  maxTokensMode?: AiMaxTokensMode;
+  maxTokens?: number | null;
+  timeoutMode?: AiTimeoutMode;
+  timeoutSeconds?: number | null;
 }
 
 /** 连通测试结果。 */
@@ -65,7 +71,13 @@ export interface AiProviderClient {
   generate(
     config: AiRuntimeConfig,
     prompt: string,
-    options?: { signal?: AbortSignal; maxOutputChars?: number },
+    options?: {
+      signal?: AbortSignal;
+      maxOutputChars?: number;
+      maxTokens?: number;
+      timeoutMs?: number;
+      reasoningEffort?: AiReasoningEffort | null;
+    },
   ): Promise<{ text: string }>;
 }
 
@@ -241,6 +253,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       maxBytes: number;
       jsonMode: boolean;
       signal?: AbortSignal;
+      reasoningEffort?: AiReasoningEffort | null;
     },
   ): Promise<string> {
     assertProtocol(config.protocol);
@@ -251,6 +264,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
     const request = buildAiGenerateRequest(config, prompt, {
       maxTokens: callOptions.maxTokens,
       jsonMode: callOptions.jsonMode,
+      reasoningEffort: callOptions.reasoningEffort ?? null,
     });
     const response = await requester({
       url,
@@ -335,10 +349,11 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
 
     async generate(config, prompt, generateOptions = {}) {
       const text = await call(config, prompt, {
-        maxTokens: 8192,
-        timeoutMs: generateTimeoutMs,
+        maxTokens: generateOptions.maxTokens ?? 8192,
+        timeoutMs: generateOptions.timeoutMs ?? generateTimeoutMs,
         maxBytes: 2 * 1024 * 1024,
         jsonMode: true,
+        reasoningEffort: generateOptions.reasoningEffort ?? null,
         ...(generateOptions.signal ? { signal: generateOptions.signal } : {}),
       });
       if (generateOptions.maxOutputChars && text.length > generateOptions.maxOutputChars) {

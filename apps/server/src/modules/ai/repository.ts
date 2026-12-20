@@ -12,6 +12,11 @@ export interface UserAiConfigRow extends Row {
   protocol: string;
   base_url: string;
   model: string;
+  reasoning_effort: string;
+  max_tokens_mode: string;
+  max_tokens: number | null;
+  timeout_mode: string;
+  timeout_seconds: number | null;
   api_key_ciphertext: string;
   key_hint: string;
   last_tested_at: string | null;
@@ -28,6 +33,11 @@ export interface PlatformAiConfigRow extends Row {
   protocol: string;
   base_url: string;
   model: string;
+  reasoning_effort: string;
+  max_tokens_mode: string;
+  max_tokens: number | null;
+  timeout_mode: string;
+  timeout_seconds: number | null;
   api_key_ciphertext: string;
   key_hint: string;
   daily_limit: number;
@@ -69,6 +79,11 @@ export interface UserAiConfigWrite {
   protocol: string;
   baseUrl: string;
   model: string;
+  reasoningEffort: string;
+  maxTokensMode: string;
+  maxTokens: number | null;
+  timeoutMode: string;
+  timeoutSeconds: number | null;
   apiKeyCiphertext: string;
   keyHint: string;
   createdAt: string;
@@ -81,6 +96,11 @@ export interface PlatformAiConfigWrite {
   protocol: string;
   baseUrl: string;
   model: string;
+  reasoningEffort: string;
+  maxTokensMode: string;
+  maxTokens: number | null;
+  timeoutMode: string;
+  timeoutSeconds: number | null;
   apiKeyCiphertext: string;
   keyHint: string;
   dailyLimit: number;
@@ -123,13 +143,18 @@ export class AiRepository {
   async upsertUserConfig(input: UserAiConfigWrite): Promise<void> {
     await this.db.exec(
       `INSERT INTO user_ai_configs
-         (user_id, protocol, base_url, model, api_key_ciphertext, key_hint,
+         (user_id, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, api_key_ciphertext, key_hint,
           last_tested_at, last_test_ok, last_test_code, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
        ON CONFLICT (user_id) DO UPDATE SET
          protocol = excluded.protocol,
          base_url = excluded.base_url,
          model = excluded.model,
+         reasoning_effort = excluded.reasoning_effort,
+         max_tokens_mode = excluded.max_tokens_mode,
+         max_tokens = excluded.max_tokens,
+         timeout_mode = excluded.timeout_mode,
+         timeout_seconds = excluded.timeout_seconds,
          api_key_ciphertext = excluded.api_key_ciphertext,
          key_hint = excluded.key_hint,
          last_tested_at = NULL,
@@ -141,6 +166,11 @@ export class AiRepository {
         input.protocol,
         input.baseUrl,
         input.model,
+        input.reasoningEffort,
+        input.maxTokensMode,
+        input.maxTokens,
+        input.timeoutMode,
+        input.timeoutSeconds,
         input.apiKeyCiphertext,
         input.keyHint,
         input.createdAt,
@@ -172,15 +202,20 @@ export class AiRepository {
   async upsertPlatformConfig(input: PlatformAiConfigWrite): Promise<void> {
     await this.db.exec(
       `INSERT INTO platform_ai_config
-         (id, enabled, protocol, base_url, model, api_key_ciphertext, key_hint,
+         (id, enabled, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, api_key_ciphertext, key_hint,
           daily_limit, max_concurrency, last_tested_at, last_test_ok, last_test_code,
           created_at, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          enabled = excluded.enabled,
          protocol = excluded.protocol,
          base_url = excluded.base_url,
          model = excluded.model,
+         reasoning_effort = excluded.reasoning_effort,
+         max_tokens_mode = excluded.max_tokens_mode,
+         max_tokens = excluded.max_tokens,
+         timeout_mode = excluded.timeout_mode,
+         timeout_seconds = excluded.timeout_seconds,
          api_key_ciphertext = excluded.api_key_ciphertext,
          key_hint = excluded.key_hint,
          daily_limit = excluded.daily_limit,
@@ -196,6 +231,11 @@ export class AiRepository {
         input.protocol,
         input.baseUrl,
         input.model,
+        input.reasoningEffort,
+        input.maxTokensMode,
+        input.maxTokens,
+        input.timeoutMode,
+        input.timeoutSeconds,
         input.apiKeyCiphertext,
         input.keyHint,
         input.dailyLimit,

@@ -14,7 +14,7 @@ import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import Paper from '@mui/material/Paper';
 import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
-import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
+import { AiConfigFields, DEFAULT_AI_FORM_GENERATION, aiGenerationInputFromForm, validateAiGenerationForm, type AiFormValue } from '../components/AiConfigFields.js';
 import { McpAccessCard } from '../components/McpAccessCard.js';
 import { AppUpdateCard } from '../components/AppUpdateCard.js';
 import { ClientDownloadCard } from '../components/ClientDownloadCard.js';
@@ -30,6 +30,7 @@ const EMPTY_FORM: AiFormValue = {
   base_url: '',
   model: '',
   api_key: '',
+  ...DEFAULT_AI_FORM_GENERATION,
 };
 
 /** 把已保存配置转成表单值（Key 永远不回填）。 */
@@ -39,6 +40,11 @@ function formFromView(view: UserAiConfigView): AiFormValue {
     base_url: view.base_url,
     model: view.model,
     api_key: '',
+    reasoning_effort: view.reasoning_effort,
+    max_tokens_mode: view.max_tokens_mode,
+    max_tokens: view.max_tokens === null ? '' : String(view.max_tokens),
+    timeout_mode: view.timeout_mode,
+    timeout_seconds: view.timeout_seconds === null ? '' : String(view.timeout_seconds),
   };
 }
 
@@ -152,6 +158,8 @@ export function AccountPage(): JSX.Element {
     if (!form.base_url.trim()) return '请填写 Base URL。';
     if (!form.model.trim()) return '请填写模型名称。';
     if (needKey && !form.api_key.trim()) return '请填写 API Key。';
+    const generationError = validateAiGenerationForm(form);
+    if (generationError) return generationError;
     return null;
   };
 
@@ -171,6 +179,7 @@ export function AccountPage(): JSX.Element {
         base_url: form.base_url.trim(),
         model: form.model.trim(),
         ...(form.api_key.trim() ? { api_key: form.api_key.trim() } : {}),
+        ...aiGenerationInputFromForm(form),
       };
       const saved = await services.ai.saveMyAiConfig(body);
       setConfig(saved);
@@ -201,6 +210,7 @@ export function AccountPage(): JSX.Element {
         base_url: form.base_url.trim(),
         model: form.model.trim(),
         ...(form.api_key.trim() ? { api_key: form.api_key.trim() } : {}),
+        ...aiGenerationInputFromForm(form),
       });
       setTestResult(result);
       // 用已保存配置测试时，服务端会刷新最近测试时间；同步一下展示。
@@ -232,6 +242,11 @@ export function AccountPage(): JSX.Element {
         has_key: false,
         key_hint: null,
         last_test: { ok: null, code: null, tested_at: null },
+        reasoning_effort: 'provider_default',
+        max_tokens_mode: 'auto',
+        max_tokens: null,
+        timeout_mode: 'auto',
+        timeout_seconds: null,
       });
       setForm(EMPTY_FORM);
       setTestResult(null);

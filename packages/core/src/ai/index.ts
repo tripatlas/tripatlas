@@ -14,6 +14,7 @@ import {
 } from '../constants/enums.js';
 import { CONTRACT_VERSION, RENDERER_VERSION } from '../contract/version.js';
 import { parseImport } from '../parser/index.js';
+import { planDayNodes } from '../live/index.js';
 import type { TripData } from '../types/index.js';
 
 /** 支持的协议适配器。 */
@@ -436,6 +437,33 @@ export function parseGenerationOutput(
   }
   trip['places'] = cleanedPlaces;
 
+  // 模型偶尔会引用未在 places 中定义的地点键；生成阶段自动忽略这些悬空引用，
+  // 而不是让整次生成因为交叉引用校验失败。
+  const definedPlaceKeys = new Set<string>();
+  for (const rawPlace of cleanedPlaces) {
+    const place = asRecord(rawPlace);
+    const key = place?.['key'];
+    if (typeof key === 'string' && key !== '') definedPlaceKeys.add(key);
+  }
+  const removedPlaceRefs: string[] = [];
+  const normalizedDays = days.map((rawDay) => {
+    const day = rawDay as Record<string, unknown>;
+    const refs = Array.isArray(day['place_keys']) ? day['place_keys'] : [];
+    const kept: string[] = [];
+    for (const ref of refs) {
+      if (typeof ref === 'string' && definedPlaceKeys.has(ref)) kept.push(ref);
+      else removedPlaceRefs.push(String(ref));
+    }
+    return { ...day, place_keys: kept };
+  });
+  if (removedPlaceRefs.length > 0) {
+    issues.push({
+      code: 'XREF_UNKNOWN_PLACE_REMOVED',
+      message: `已忽略未定义的地点引用：${removedPlaceRefs.slice(0, 8).join('、')}`,
+      fields: ['days.place_keys'],
+    });
+  }
+
   const segments = Array.isArray(trip['segments']) ? trip['segments'] : [];
   if (segments.length > AI_GENERATION_LIMITS.maxSegments) {
     return { ok: false, message: `交通段数量超过上限（${AI_GENERATION_LIMITS.maxSegments} 条）。` };
@@ -448,7 +476,31 @@ export function parseGenerationOutput(
       return { ok: false, message: '交通段缺少合法归属日。' };
     }
   }
-  trip['segments'] = segments;
+  const keptSegments: unknown[] = [];
+  const droppedSegments: string[] = [];
+  for (const rawSegment of segments) {
+    const seg = rawSegment as Record<string, unknown>;
+    const fromKey = seg['from_key'];
+    const toKey = seg['to_key'];
+    if (
+      typeof fromKey === 'string' &&
+      typeof toKey === 'string' &&
+      definedPlaceKeys.has(fromKey) &&
+      definedPlaceKeys.has(toKey)
+    ) {
+      keptSegments.push(rawSegment);
+    } else {
+      droppedSegments.push(`${String(fromKey ?? '')} → ${String(toKey ?? '')}`);
+    }
+  }
+  if (droppedSegments.length > 0) {
+    issues.push({
+      code: 'XREF_UNKNOWN_SEGMENT_REMOVED',
+      message: `已忽略起终点未定义的交通段：${droppedSegments.slice(0, 6).join('、')}`,
+      fields: ['segments'],
+    });
+  }
+  trip['segments'] = keptSegments;
 
   const budgetItems = Array.isArray(trip['budget_items']) ? trip['budget_items'] : [];
   if (budgetItems.length > AI_GENERATION_LIMITS.maxBudgetItems) {
@@ -507,6 +559,24 @@ export function parseGenerationOutput(
   }
 
   const reminders = Array.isArray(trip['reminders']) ? trip['reminders'] : [];
+  const normalizedRatings: Record<string, unknown> = {};
+  const removedRatings: string[] = [];
+  if (ratings) {
+    for (const [key, rawRating] of Object.entries(ratings)) {
+      const rating = rawRating as Record<string, unknown>;
+      const placeRef =
+        typeof rating['place_key'] === 'string' && rating['place_key'] !== '' ? rating['place_key'] : key;
+      if (definedPlaceKeys.has(placeRef)) normalizedRatings[key] = rawRating;
+      else removedRatings.push(key);
+    }
+  }
+  if (removedRatings.length > 0) {
+    issues.push({
+      code: 'XREF_ORPHAN_RATING_REMOVED',
+      message: `已忽略未关联有效地点的口碑：${removedRatings.slice(0, 8).join('、')}`,
+      fields: ['ratings'],
+    });
+  }
   for (const rawReminder of reminders) {
     const reminder = asRecord(rawReminder);
     if (!reminder) return { ok: false, message: '提醒格式不正确。' };
@@ -544,12 +614,12 @@ export function parseGenerationOutput(
     overview: overview ?? { kpis: [], route: [], decisions: [] },
     stays: Array.isArray(trip['stays']) ? trip['stays'] : [],
     reminders,
-    days,
+    days: normalizedDays,
     places: cleanedPlaces,
     place_infos: asRecord(trip['place_infos']) ?? {},
-    ratings: ratings ?? {},
+    ratings: normalizedRatings,
     meals: meals ?? {},
-    segments,
+    segments: keptSegments,
     transit_details: asRecord(trip['transit_details']) ?? {},
     budget_items: budgetItems,
   };
@@ -557,6 +627,55 @@ export function parseGenerationOutput(
   for (const key of LEDGER_KEYS) {
     if (key in trip) candidate[key] = trip[key];
   }
+
+  // 预算项的归属日或节点键可能指向不存在的行程节点；清理后再进入导入校验。
+  const validDayNos = new Set<number>();
+  const nodeKeysByDay = new Map<number, Set<string>>();
+  for (const rawDay of normalizedDays) {
+    const day = rawDay as Record<string, unknown>;
+    const dayNo = day['day_no'];
+    if (typeof dayNo !== 'number' || !Number.isInteger(dayNo)) continue;
+    validDayNos.add(dayNo);
+    const nodes = planDayNodes(
+      candidate as unknown as Parameters<typeof planDayNodes>[0],
+      rawDay as unknown as Parameters<typeof planDayNodes>[1],
+    );
+    nodeKeysByDay.set(dayNo, new Set(nodes.map((node) => node.key)));
+  }
+  const sanitizedBudgetItems: unknown[] = [];
+  const droppedBudgetIds: string[] = [];
+  const clearedBudgetNodes: string[] = [];
+  for (const rawItem of budgetItems) {
+    const item = rawItem as Record<string, unknown>;
+    const dayNo = item['day_no'] as number;
+    if (!validDayNos.has(dayNo)) {
+      droppedBudgetIds.push(String(item['id'] ?? ''));
+      continue;
+    }
+    const nodeKey = item['node_key'] as string;
+    if (!nodeKeysByDay.get(dayNo)?.has(nodeKey)) {
+      sanitizedBudgetItems.push({ ...item, node_key: '' });
+      clearedBudgetNodes.push(`${String(item['id'] ?? '')}（${nodeKey}）`);
+    } else {
+      sanitizedBudgetItems.push(rawItem);
+    }
+  }
+  if (droppedBudgetIds.length > 0) {
+    issues.push({
+      code: 'XREF_INVALID_BUDGET_DAY_REMOVED',
+      message: `已忽略归属日无效的预算项：${droppedBudgetIds.slice(0, 8).join('、')}`,
+      fields: ['budget_items.day_no'],
+    });
+  }
+  if (clearedBudgetNodes.length > 0) {
+    issues.push({
+      code: 'XREF_UNKNOWN_BUDGET_NODE_CLEARED',
+      message: `已清除预算项的无效节点引用：${clearedBudgetNodes.slice(0, 8).join('、')}`,
+      fields: ['budget_items.node_key'],
+    });
+  }
+  candidate['budget_items'] = sanitizedBudgetItems;
+  trip['budget_items'] = sanitizedBudgetItems;
 
   const parsed = parseImport(JSON.stringify({ trip: candidate }));
   if (!parsed.recognizable || parsed.level === 'L3' || parsed.level === 'L2' || !parsed.payload?.trip) {

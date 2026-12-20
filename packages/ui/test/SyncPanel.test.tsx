@@ -68,6 +68,32 @@ function makeSync() {
     listConflicts: vi.fn(async () => []),
     listDevices: vi.fn(async () => []),
     subscribe: vi.fn(() => () => undefined),
+    connect: vi.fn(async (serverUrl: string) => ({
+      phase: 'connected_signed_out',
+      serverUrl,
+      instanceId: 'inst',
+      protocolVersion: 1,
+      mergeRulesVersion: 1,
+      minClientVersion: '0.1.0',
+      clientCompatible: true,
+      account: null,
+      deviceCredential: null,
+      requiresRelogin: false,
+      failure: null,
+    })),
+    disconnect: vi.fn(async () => ({
+      phase: 'disconnected',
+      serverUrl: null,
+      instanceId: null,
+      protocolVersion: null,
+      mergeRulesVersion: null,
+      minClientVersion: null,
+      clientCompatible: false,
+      account: null,
+      deviceCredential: null,
+      requiresRelogin: false,
+      failure: null,
+    })),
     beginBind,
     confirmBind,
     syncNow: vi.fn(async () => ({
@@ -154,6 +180,77 @@ describe('SyncPanel 绑定预览过期', () => {
     fireEvent.click(await screen.findByTestId('sync-now'));
     await waitFor(() =>
       expect(screen.getByTestId('sync-notice').textContent).toContain('本地共享副本已清理'),
+    );
+  });
+});
+
+describe('SyncPanel 更换服务器', () => {
+  afterEach(() => cleanup());
+
+  it('已绑定计划时禁用更换服务器按钮并提示先解除绑定', async () => {
+    const { sync } = makeSync();
+    vi.mocked(sync.readStatus).mockResolvedValue({
+      binding: 'bound',
+      libraryId: 'lib-1',
+      epoch: 1,
+      cursorLibrarySeq: 4,
+      runtime: null,
+      pendingCount: 0,
+      quarantinedCount: 0,
+      openConflictCount: 0,
+      maintenance: { active: false, reason: null },
+      readOnly: false,
+      canSync: true,
+      failure: null,
+    });
+    render(
+      <MemoryRouter>
+        <SyncPanel sync={sync} />
+      </MemoryRouter>,
+    );
+
+    const change = await screen.findByTestId('sync-change-server');
+    expect(change.hasAttribute('disabled')).toBe(true);
+    expect(change.textContent).toContain('请先解除绑定');
+    expect(screen.getByTestId('sync-server-change-hint').textContent).toContain('先解除绑定');
+  });
+
+  it('未绑定时可修改服务器地址，断开旧服务器后连接新地址并提示待发送修改', async () => {
+    const { sync } = makeSync();
+    const connection = await sync.readConnection();
+    vi.mocked(sync.connect).mockImplementation(async (url: string) => {
+      const next = {
+        ...connection,
+        serverUrl: url,
+        phase: 'connected_signed_out' as const,
+        account: null,
+        deviceCredential: null,
+      };
+      vi.mocked(sync.readConnection).mockResolvedValue(next);
+      return next;
+    });
+    render(
+      <MemoryRouter>
+        <SyncPanel sync={sync} />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByTestId('sync-change-server'));
+    expect((await screen.findByTestId('sync-change-server-warning')).textContent).toContain(
+      '3 条待发送修改',
+    );
+    const input = screen.getByTestId('sync-change-server-url') as HTMLInputElement;
+    expect(input.value).toBe('https://sync.example.com');
+    fireEvent.change(input, { target: { value: 'https://new.example.com' } });
+    fireEvent.click(screen.getByTestId('sync-change-server-confirm'));
+
+    await waitFor(() => expect(sync.disconnect).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(sync.connect).toHaveBeenCalledWith('https://new.example.com'));
+    await waitFor(() =>
+      expect(screen.getByTestId('sync-notice').textContent).toContain('已更换同步服务器'),
+    );
+    expect(screen.getByTestId('sync-connection-summary').textContent).toContain(
+      'https://new.example.com',
     );
   });
 });

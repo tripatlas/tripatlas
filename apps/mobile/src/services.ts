@@ -410,8 +410,8 @@ export async function createMobileServices(log: (line: string) => void): Promise
     transport: syncTransport,
     baseCapabilities,
     meta: {
-      get: (key) => workspaceStore.meta.get(key),
-      set: (key, value) => workspaceStore.meta.set(key, value),
+      get: async (key) => (await workspaceStore.meta.get(key)) || null,
+      set: (key, value) => workspaceStore.meta.set(key, value ?? ''),
     },
     log,
   });

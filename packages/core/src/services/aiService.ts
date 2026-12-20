@@ -10,6 +10,8 @@ import { normalizeTripCrs } from '@tripatlas/core/geo';
 
 import { AppError } from '../errors.js';
 import { cleanApiKey, parseModel, parseProtocol } from './aiRules.js';
+import { normalizeAiGenerationParams, resolveAiGenerationLimits } from './aiLimits.js';
+import type { AiGenerationParams } from '../contracts/ai.js';
 import type {
   AiConfigInput,
   AiConfigRecord,
@@ -34,6 +36,34 @@ import {
 import { optionalTrimmed, planDaysFromDates, requireNonEmpty } from './validation.js';
 
 export const AI_SECRET_KEY = 'ai.apiKey';
+
+const DEFAULT_RECORD_GENERATION = {
+  reasoningEffort: 'provider_default' as const,
+  maxTokensMode: 'auto' as const,
+  maxTokens: null,
+  timeoutMode: 'auto' as const,
+  timeoutSeconds: null,
+};
+
+function recordParamsOf(config: AiConfigRecord): AiGenerationParams {
+  return {
+    reasoning_effort: config.reasoningEffort,
+    max_tokens_mode: config.maxTokensMode,
+    max_tokens: config.maxTokens,
+    timeout_mode: config.timeoutMode,
+    timeout_seconds: config.timeoutSeconds,
+  };
+}
+
+function recordGenerationOf(params: AiGenerationParams) {
+  return {
+    reasoningEffort: params.reasoning_effort,
+    maxTokensMode: params.max_tokens_mode,
+    maxTokens: params.max_tokens,
+    timeoutMode: params.timeout_mode,
+    timeoutSeconds: params.timeout_seconds,
+  };
+}
 
 export interface AiTestInput {
   protocol?: AiProtocol;
@@ -181,6 +211,7 @@ export function createAiService(deps: {
       baseUrl: normalizeBaseUrl(deps.defaultAi.baseUrl),
       model: deps.defaultAi.model,
       updatedAt: clock.nowIso(),
+      ...DEFAULT_RECORD_GENERATION,
     });
     if (deps.defaultAi.apiKey && !existingKey) {
       await secrets.set(AI_SECRET_KEY, deps.defaultAi.apiKey);
@@ -198,6 +229,7 @@ export function createAiService(deps: {
         model: '',
         keyHint: null,
         updatedAt: null,
+        ...DEFAULT_RECORD_GENERATION,
       };
     }
     return {
@@ -207,6 +239,7 @@ export function createAiService(deps: {
       model: config.model,
       keyHint: key.length >= 4 ? `…${key.slice(-4)}` : key ? '已配置' : null,
       updatedAt: config.updatedAt,
+      ...recordGenerationOf(normalizeAiGenerationParams(null, recordParamsOf(config))),
     };
   }
 
@@ -221,12 +254,31 @@ export function createAiService(deps: {
       const baseUrl = normalizeBaseUrl(requireNonEmpty(input.baseUrl, '服务地址不能为空'));
       if (!/^https?:\/\//i.test(baseUrl)) throw new AppError('VALIDATION', '服务地址必须以 http:// 或 https:// 开头');
       const model = parseModel(input.model);
+      const existing = await store.ai.getConfig();
+      let generation: ReturnType<typeof recordGenerationOf>;
+      try {
+        generation = recordGenerationOf(
+          normalizeAiGenerationParams(
+            {
+              reasoning_effort: input.reasoningEffort,
+              max_tokens_mode: input.maxTokensMode,
+              max_tokens: input.maxTokens,
+              timeout_mode: input.timeoutMode,
+              timeout_seconds: input.timeoutSeconds,
+            },
+            existing ? recordParamsOf(existing) : undefined,
+          ),
+        );
+      } catch (error) {
+        throw new AppError('VALIDATION', error instanceof Error ? error.message : '生成参数无效');
+      }
       const apiKey = cleanApiKey(input.apiKey);
       if (apiKey) await secrets.set(AI_SECRET_KEY, apiKey);
       await store.ai.saveConfig({
         protocol,
         baseUrl,
         model,
+        ...generation,
         updatedAt: clock.nowIso(),
       });
       return buildConfigView();
@@ -350,11 +402,12 @@ export function createAiService(deps: {
       );
 
       try {
+        const limits = resolveAiGenerationLimits(recordParamsOf(config), promptPlan.days);
         const response = await callAiProvider(
           transport,
           { ...config, apiKey },
           [{ role: 'user', content: prompt }],
-          { maxTokens: 8192, temperature: 0.3 },
+          { maxTokens: limits.maxTokens, temperature: 0.3, reasoningEffort: limits.reasoningEffort },
         );
         const validation = parseGenerationOutput(response.text, { plan: promptPlan });
         if (!validation.ok) {

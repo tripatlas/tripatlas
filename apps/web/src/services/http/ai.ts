@@ -115,6 +115,26 @@ export async function getAiTxt(planId: string): Promise<string> {
 
 export type { AiGenerationSource, AiProtocol, PlatformPromptPlan };
 
+export type AiReasoningEffort = 'provider_default' | 'none' | 'low' | 'medium' | 'high';
+export type AiMaxTokensMode = 'auto' | 'unlimited' | 'custom';
+export type AiTimeoutMode = 'auto' | 'unlimited' | 'custom';
+
+export interface AiGenerationConfigInput {
+  reasoning_effort?: AiReasoningEffort;
+  max_tokens_mode?: AiMaxTokensMode;
+  max_tokens?: number | null;
+  timeout_mode?: AiTimeoutMode;
+  timeout_seconds?: number | null;
+}
+
+export interface AiGenerationParams {
+  reasoning_effort: AiReasoningEffort;
+  max_tokens_mode: AiMaxTokensMode;
+  max_tokens: number | null;
+  timeout_mode: AiTimeoutMode;
+  timeout_seconds: number | null;
+}
+
 /** 最近一次连通测试。 */
 export interface AiTestStatus {
   ok: boolean | null;
@@ -123,7 +143,7 @@ export interface AiTestStatus {
 }
 
 /** 个人 AI 配置（Key 只返回末四位提示）。 */
-export interface UserAiConfigView {
+export interface UserAiConfigView extends AiGenerationParams {
   configured: boolean;
   protocol: AiProtocol | null;
   base_url: string;
@@ -134,7 +154,7 @@ export interface UserAiConfigView {
 }
 
 /** 平台全局 AI 配置。 */
-export interface PlatformAiConfigView {
+export interface PlatformAiConfigView extends AiGenerationParams {
   configured: boolean;
   enabled: boolean;
   protocol: AiProtocol | null;
@@ -150,7 +170,7 @@ export interface PlatformAiConfigView {
 }
 
 /** 个人 / 通用配置写入。`api_key` 省略 = 保留旧 Key。 */
-export interface AiConfigInput {
+export interface AiConfigInput extends AiGenerationConfigInput {
   protocol: AiProtocol;
   base_url: string;
   model: string;

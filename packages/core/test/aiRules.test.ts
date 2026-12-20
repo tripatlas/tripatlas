@@ -121,35 +121,50 @@ describe('共享核心 AI 协议请求与响应规则', () => {
     expect(regular.headers['x-opencode-session']).toBeUndefined();
   });
 
-  it('OpenCode Go 的 DeepSeek 推理模型关闭思考并提高输出额度，其他模型与网关不附加', () => {
+  it('请求构造按显式思考强度与输出上限下发，默认跟随模型供应商', () => {
     const goConfig = {
       protocol: 'openai_chat' as const,
       baseUrl: 'https://opencode.ai/inference/go/openai/v1',
       model: 'deepseek-v4.1-flash',
       apiKey: 'oc_sk_test_key',
     };
-    const flashBody = JSON.parse(buildAiGenerateRequest(goConfig, '生成行程', { maxTokens: 8192 }).body);
-    expect(flashBody.reasoning_effort).toBe('none');
-    expect(flashBody.max_tokens).toBe(16384);
-    const reasonerBody = JSON.parse(
-      buildAiGenerateRequest({ ...goConfig, model: 'deepseek-reasoner' }, 'x', { maxTokens: 8192 }).body,
+    const baseRequest = buildAiGenerateRequest(goConfig, '生成行程', { maxTokens: 8192 });
+    const baseBody = JSON.parse(baseRequest.body);
+    expect(baseBody.reasoning_effort).toBeUndefined();
+    expect(baseBody.max_tokens).toBe(8192);
+
+    const defaultEffort = JSON.parse(
+      buildAiGenerateRequest(goConfig, 'x', { maxTokens: 8192, reasoningEffort: 'provider_default' }).body,
     );
-    expect(reasonerBody.reasoning_effort).toBe('none');
-    expect(reasonerBody.max_tokens).toBe(16384);
-    const otherBody = JSON.parse(
-      buildAiGenerateRequest({ ...goConfig, model: 'subq-savant-1.4-free' }, 'x', { maxTokens: 8192 }).body,
-    );
-    expect(otherBody.reasoning_effort).toBeUndefined();
-    expect(otherBody.max_tokens).toBe(8192);
+    expect(defaultEffort.reasoning_effort).toBeUndefined();
+
     expect(
-      JSON.parse(
-        buildAiGenerateRequest(
-          { ...goConfig, baseUrl: 'https://api.example.com/v1' },
-          '生成行程',
-          { maxTokens: 8192 },
-        ).body,
-      ).reasoning_effort,
-    ).toBeUndefined();
+      JSON.parse(buildAiGenerateRequest(goConfig, 'x', { maxTokens: 8192, reasoningEffort: 'none' }).body)
+        .reasoning_effort,
+    ).toBe('none');
+    expect(
+      JSON.parse(buildAiGenerateRequest(goConfig, 'x', { maxTokens: 8192, reasoningEffort: 'low' }).body)
+        .reasoning_effort,
+    ).toBe('low');
+    expect(
+      JSON.parse(buildAiGenerateRequest(goConfig, 'x', { maxTokens: 20000, reasoningEffort: 'high' }).body),
+    ).toMatchObject({ max_tokens: 20000, reasoning_effort: 'high' });
+    expect(baseRequest.headers['x-opencode-session']).toMatch(/^ses_[0-9a-f]{32}$/);
+
+    const anthropicBody = JSON.parse(
+      buildAiGenerateRequest(
+        {
+          protocol: 'anthropic_messages',
+          baseUrl: 'https://api.anthropic.com/v1',
+          model: 'claude-sonnet-4-5',
+          apiKey: 'sk-ant',
+        },
+        '生成行程',
+        { maxTokens: 12000, reasoningEffort: 'low' },
+      ).body,
+    );
+    expect(anthropicBody.reasoning_effort).toBeUndefined();
+    expect(anthropicBody.max_tokens).toBe(12000);
   });
 
   it('按协议提取响应文本，结构不符标记为 malformed', () => {

@@ -7,9 +7,11 @@ import type {
 } from '@tripatlas/core/types';
 import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/core/ai';
 import type { PlanOperatorAccess } from '../services/operatorContext.js';
+import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '../contracts/ai.js';
 
 export type { Expense, ExpenseCategory, MemberRole, Phase, TripData };
 export type { AiProtocol, PlatformPromptPlan };
+export type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode };
 
 export type ItineraryVersionSource = 'manual' | 'import' | 'ai' | 'restore';
 export type ItineraryImportLevel = 'L0' | 'L1' | 'L2' | 'L3';
@@ -200,7 +202,7 @@ export interface WorkspaceInfo {
   mode: 'local';
 }
 
-export interface AiConfigView {
+export interface AiConfigView extends AiGenerationState {
   configured: boolean;
   protocol: AiProtocol;
   baseUrl: string;
@@ -209,18 +211,26 @@ export interface AiConfigView {
   updatedAt: string | null;
 }
 
-export interface AiConfigInput {
+export interface AiConfigInput extends Partial<AiGenerationState> {
   protocol: AiProtocol;
   baseUrl: string;
   model: string;
   apiKey?: string;
 }
 
-export interface AiConfigRecord {
+export interface AiConfigRecord extends AiGenerationState {
   protocol: AiProtocol;
   baseUrl: string;
   model: string;
   updatedAt: string;
+}
+
+export interface AiGenerationState {
+  reasoningEffort: AiReasoningEffort;
+  maxTokensMode: AiMaxTokensMode;
+  maxTokens: number | null;
+  timeoutMode: AiTimeoutMode;
+  timeoutSeconds: number | null;
 }
 
 export interface AiConnectionTestView {
