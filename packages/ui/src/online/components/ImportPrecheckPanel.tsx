@@ -35,10 +35,6 @@ export interface ImportPrecheckPanelProps {
   onDecide: (issue: ImportIssue, actionId: AutoFixActionId) => void;
   /** 修复并重新校验后仍存在的问题；用于标出哪些已处理 / 已保留 / 需改原文。 */
   remainingIssues?: readonly ImportIssue[];
-  /** 兼容旧调用，已不再渲染底部按钮。 */
-  onCancel?: () => void;
-  onConfirm?: () => void;
-  busy?: boolean;
 }
 
 type CardState = 'resolved' | 'kept' | 'unresolved' | 'hard';

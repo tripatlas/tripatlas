@@ -29,8 +29,6 @@ export interface DraftActionBarProps {
   replyBaseLabel?: string;
   /** 打开打回弹层时清掉旧错误。 */
   onOpenReject?: () => void;
-  /** 兼容旧调用，已不再渲染。 */
-  onPreview?: () => void;
 }
 
 /** 快捷原因（可多选，点一下加入 / 取消）。 */

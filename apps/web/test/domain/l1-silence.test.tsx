@@ -160,8 +160,6 @@ describe('QA · 预检面板只显示 L2（L1 静默）', () => {
         issues={result.issues}
         decisions={{}}
         onDecide={() => undefined}
-        onCancel={() => undefined}
-        onConfirm={() => undefined}
       />,
     );
 
@@ -187,8 +185,6 @@ describe('QA · 预检面板只显示 L2（L1 静默）', () => {
         issues={result.issues}
         decisions={{}}
         onDecide={() => undefined}
-        onCancel={() => undefined}
-        onConfirm={() => undefined}
       />,
     );
     const panelText = screen.getByTestId('import-precheck-panel').textContent ?? '';
@@ -204,8 +200,6 @@ describe('QA · 预检面板只显示 L2（L1 静默）', () => {
         issues={result.issues.filter((issue) => issue.severity === 'warn')}
         decisions={{}}
         onDecide={() => undefined}
-        onCancel={() => undefined}
-        onConfirm={() => undefined}
       />,
     );
     expect(screen.queryByTestId('import-precheck-panel')).toBeNull();
