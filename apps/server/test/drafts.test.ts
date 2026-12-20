@@ -14,47 +14,35 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
-/** 最小可用的 TripData 载荷（两天 + 一段航班 + 一条预算）。 */
+/** 最小可用的 Trip v1 载荷（两天、杭州往返云岭、一晚住宿）。 */
 function buildTrip(): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title: '草稿行程',
-    meta: {
-      travelers: 2,
-      origin: '杭州',
-      destinations: ['云岭'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-02',
-      days: 2,
-      nights: 1,
+  const trip = buildTripV1('草稿行程', {
+    days: 2,
+    origin: '杭州',
+    destination: '云岭',
+    spotName: '云岭古村',
+    nightCost: { low: 500, high: 1000 },
+  });
+  const day1 = trip.days[0]!;
+  day1.title = 'D1 出发';
+  day1.steps[0]!.do = '机场集合';
+  day1.steps[0]!.slot = 'morning';
+  const day2 = trip.days[1]!;
+  day2.title = 'D2 云岭';
+  day2.steps = [
+    { id: 'd2-1', place: 'sight', do: '上山', slot: 'morning' },
+    { id: 'd2-2', place: 'sight', do: '古村', slot: 'afternoon' },
+    {
+      id: 'd2-3',
+      place: 'home',
+      do: '返程',
+      slot: 'evening',
+      move: { mode: 'rail', how: '高铁 云岭→杭州', duration_min: 60 },
     },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [
-      {
-        day_no: 1,
-        title: 'D1 出发',
-        place_keys: ['p1', 'p2'],
-        slots: { morning: '机场集合', afternoon: '飞抵', evening: '入住' },
-      },
-      {
-        day_no: 2,
-        title: 'D2 云岭',
-        place_keys: ['p2', 'p3'],
-        slots: { morning: '上山', afternoon: '古村', evening: '夜游' },
-      },
-    ],
-    places: [],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: [{ id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '航班' }],
-    transit_details: {},
-    budget_items: [{ id: 'b1', day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000 }],
-  };
+  ];
+  return trip as unknown as Record<string, unknown>;
 }
 
 /** 深拷贝一份载荷（避免用例之间互相污染）。 */
@@ -65,7 +53,7 @@ function clone(value: Record<string, unknown>): Record<string, unknown> {
 /** 取出第 N 天（1 起）。 */
 function dayOf(payload: Record<string, unknown>, dayNo: number): Record<string, unknown> {
   const days = payload['days'] as Array<Record<string, unknown>>;
-  const day = days.find((item) => Number(item['day_no']) === dayNo);
+  const day = days[dayNo - 1];
   if (!day) throw new Error(`载荷里没有第 ${dayNo} 天`);
   return day;
 }
@@ -115,7 +103,7 @@ describe('草稿与提案', () => {
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: modifiedTrip(), source_channel: 'ai_mcp', ...body });
+      .send({ trip: modifiedTrip(), source_channel: 'ai_mcp', ...body });
     expect(response.status).toBe(201);
     return response.body as Record<string, unknown>;
   }
@@ -192,7 +180,7 @@ function activeIdOf(view: Record<string, unknown>): unknown {
 
   it('草稿内容与当前版本完全一致：采纳返回 409，不生成新版本', async () => {
     const { planId } = await planWithVersion();
-    const draft = await createDraft(planId, { payload: buildTrip() });
+    const draft = await createDraft(planId, { trip: buildTrip() });
     const adopted = await harness
       .request()
       .post(`/api/drafts/${String(draft['id'])}/adopt`)
@@ -271,14 +259,14 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source_channel: 'ai_mcp', base_version_no: 1 });
+      .send({ trip: buildTrip(), source_channel: 'ai_mcp', base_version_no: 1 });
     expect(legacy.status).toBe(400);
 
     const missing = await harness
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source_channel: 'ai_mcp', base_version_id: 'missing-version-id' });
+      .send({ trip: buildTrip(), source_channel: 'ai_mcp', base_version_id: 'missing-version-id' });
     expect(missing.status).toBe(409);
 
     // 手工造一条引用不存在基准版本的草稿，采纳被拒绝且不污染真源。
@@ -316,7 +304,7 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source_channel: 'manual', base_version_id: String(removed.body['id']) });
+      .send({ trip: buildTrip(), source_channel: 'manual', base_version_id: String(removed.body['id']) });
     expect(deletedBase.status).toBe(409);
     expect(versionId).toBeTruthy();
   });
@@ -399,25 +387,23 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     expect((await readItinerary(planId))['versions']).toHaveLength(1);
   });
 
-  it('记账域字段被剥离（R-3）：不入库、记 issues、采纳后的版本里也没有', async () => {
+  it('未知顶层字段被规范化丢弃：不入库、采纳后的版本里也没有', async () => {
     const { planId } = await planWithVersion();
-    const payload = { ...modifiedTrip(), expenses: [{ id: 'e1' }], amount: 12345, payer_id: 'm1' };
-    const draft = await createDraft(planId, { payload });
+    const trip = { ...modifiedTrip(), expenses: [{ id: 'e1' }], amount: 12345, payer_id: 'm1' };
+    const draft = await createDraft(planId, { trip });
 
     const detail = await harness
       .request()
       .get(`/api/drafts/${String(draft['id'])}`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(detail.status).toBe(200);
+    const storedTrip = detail.body['trip'] as Record<string, unknown>;
+    expect(storedTrip['expenses']).toBeUndefined();
+    expect(storedTrip['amount']).toBeUndefined();
+    expect(storedTrip['payer_id']).toBeUndefined();
     const storedPayload = detail.body['payload'] as Record<string, unknown>;
     expect(storedPayload['expenses']).toBeUndefined();
     expect(storedPayload['amount']).toBeUndefined();
-    expect(storedPayload['payer_id']).toBeUndefined();
-
-    const issues = detail.body['issues'] as Array<Record<string, unknown>>;
-    expect(issues).toHaveLength(1);
-    expect(issues[0]?.['code']).toBe('LEDGER_FIELD_STRIPPED');
-    expect([...(issues[0]?.['fields'] as string[])].sort()).toEqual(['amount', 'expenses', 'payer_id']);
 
     const adopted = await harness
       .request()
@@ -431,6 +417,8 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .get(`/api/plans/${planId}/itinerary/versions/${versionId}`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(version.status).toBe(200);
+    expect(version.body['trip']['expenses']).toBeUndefined();
+    expect(version.body['trip']['amount']).toBeUndefined();
     expect(version.body['data']['expenses']).toBeUndefined();
     expect(version.body['data']['amount']).toBeUndefined();
   });
@@ -438,8 +426,9 @@ function activeIdOf(view: Record<string, unknown>): unknown {
   it('改动对比：diff 按天给出「原值 → 新值」', async () => {
     const { planId } = await planWithVersion();
     const payload = clone(buildTrip());
-    dayOf(payload, 2)['slots'] = { morning: '上山', afternoon: '古城深度', evening: '夜游' };
-    const draft = await createDraft(planId, { payload });
+    const steps = dayOf(payload, 2)['steps'] as Array<Record<string, unknown>>;
+    steps.find((step) => step['id'] === 'd2-2')!['do'] = '古城深度';
+    const draft = await createDraft(planId, { trip: payload });
 
     const detail = await harness
       .request()
@@ -459,8 +448,8 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       expect.objectContaining({
         kind: 'value',
         label: '下午',
-        before: '古村',
-        after: '古城深度',
+        before: expect.stringContaining('古村'),
+        after: expect.stringContaining('古城深度'),
       }),
     );
   });
@@ -508,7 +497,7 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${participantToken}`)
-      .send({ payload: buildTrip(), source_channel: 'manual' });
+      .send({ trip: buildTrip(), source_channel: 'manual' });
     expect(create.status).toBe(403);
 
     const adopt = await harness
@@ -559,7 +548,7 @@ describe('放弃草稿（discard）', () => {
       .request()
       .post(`/api/plans/${plan.planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: modifiedTrip(), source_channel: 'inbox_text' });
+      .send({ trip: modifiedTrip(), source_channel: 'manual' });
     expect(draft.status).toBe(201);
     return { planId: plan.planId, draftId: String(draft.body['id']), versionCount: 1 };
   }
@@ -677,46 +666,27 @@ describe('放弃草稿（discard）', () => {
     expect(response.status).toBe(200);
     const row = (response.body as Array<Record<string, unknown>>).find((item) => item['id'] === draftId);
     expect(row?.['title']).toBe('草稿行程');
-    expect(row?.['trip_summary']).toEqual({ days: 2, places: 0, budget_items: 1 });
+    // 编译视图：3 个作者态地点 + 合成出发点 + 合成住地 = 5；预算项 2（去程高铁 + 住宿）。
+    expect(row?.['trip_summary']).toEqual({ days: 2, places: 5, budget_items: 2 });
   });
 
-  it('导入草稿带“不可采纳”标记或没有每日安排时，采纳返回 409', async () => {
+  it('没有每日安排的草稿在创建时即被拒绝（400），不落库', async () => {
     const { planId } = await planWithDraft();
-    const marked = await harness
-      .request()
-      .post(`/api/plans/${planId}/drafts`)
-      .set('Authorization', `Bearer ${ownerToken}`)
-      .send({
-        payload: buildTrip(),
-        source_channel: 'inbox_text',
-        issues: [{ code: 'IMPORT_DRAFT_NOT_ADOPTABLE', message: '只认出文字日程，只能查看。' }],
-      });
-    expect(marked.status).toBe(201);
-    const adoptMarked = await harness
-      .request()
-      .post(`/api/drafts/${String(marked.body['id'])}/adopt`)
-      .set('Authorization', `Bearer ${ownerToken}`);
-    expect(adoptMarked.status).toBe(409);
-    expect(String(adoptMarked.body['error']['message'])).toContain('不能采纳');
-
     const emptyTrip = buildTrip();
     emptyTrip['days'] = [];
     const empty = await harness
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: emptyTrip, source_channel: 'inbox_json' });
-    expect(empty.status).toBe(201);
-    const adoptEmpty = await harness
+      .send({ trip: emptyTrip, source_channel: 'manual' });
+    expect(empty.status).toBe(400);
+
+    const all = await harness
       .request()
-      .post(`/api/drafts/${String(empty.body['id'])}/adopt`)
+      .get(`/api/plans/${planId}/drafts?status=all`)
       .set('Authorization', `Bearer ${ownerToken}`);
-    expect(adoptEmpty.status).toBe(409);
-    const itinerary = await harness
-      .request()
-      .get(`/api/plans/${planId}/itinerary`)
-      .set('Authorization', `Bearer ${ownerToken}`);
-    expect((itinerary.body['versions'] as unknown[]).length).toBe(1);
+    const titles = (all.body as Array<Record<string, unknown>>).map((item) => item['title']);
+    expect(titles).toEqual(['草稿行程']);
   });
 
   it('过期草稿仍可放弃（从待确认列表清理），但不能采纳', async () => {

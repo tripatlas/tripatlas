@@ -7,7 +7,7 @@ import type { AiProviderClient, AiRuntimeConfig } from '../src/modules/ai/provid
 import { decryptScopedSecret } from '../src/lib/crypto.js';
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 
-/** 构造 N 天的合法 Trip v3 输出（出发地杭州、目的地云岭，2 人）。 */
+/** 构造 N 天的合法 Trip v1 输出（出发地杭州、目的地云岭，2 人）。 */
 function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown> {
   const places: Record<string, unknown> = {
     home: { name: '杭州', type: 'city', city: '杭州' },
@@ -70,6 +70,9 @@ function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown>
         move: { mode: 'rail', how: '高铁 云岭→杭州', duration_min: 90, cost: { low: 100, high: 150, basis: 'per_person' } },
       });
     }
+    steps.forEach((step, index) => {
+      step['id'] = `d${dayNo}-${index + 1}`;
+    });
     dayList.push({
       title: `D${dayNo} 云岭`,
       steps,
@@ -83,7 +86,7 @@ function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown>
     });
   }
   return {
-    v: 3,
+    v: 1,
     title,
     summary: ['住古城一晚', '高铁往返'],
     places,
@@ -706,7 +709,7 @@ describe('平台内 AI', () => {
     await harness.request().delete('/api/admin/ai-config').set('Authorization', `Bearer ${adminToken}`);
   });
 
-  it('基于当前行程整份改写：提示词带基准版本与当前行程，草稿衔接版本冲突检测', async () => {
+  it('基于当前行程局部补丁改写：只发相关切片并要求补丁，草稿衔接版本冲突检测', async () => {
     const created = await harness
       .request()
       .post('/api/plans')
@@ -721,7 +724,7 @@ describe('平台内 AI', () => {
       });
     expect(created.status).toBe(201);
     const editPlanId = String(created.body['id']);
-    // 先生成一版 Trip v3 并采纳为基准版本 v1
+    // 先生成一版 Trip v1 并采纳为基准版本 v1
     fake.setResponder(() => JSON.stringify(tripForDays(2, '原始行程')));
     const genSubmit = await harness
       .request()
@@ -738,11 +741,13 @@ describe('平台内 AI', () => {
     expect(adoptedBase.status).toBe(201);
     const baseVersionId = String(adoptedBase.body['version']['id']);
 
-    const edited = JSON.parse(JSON.stringify(tripForDays(2, '改写后的行程'))) as {
-      days: Array<{ steps: Array<{ do: string }> }>;
-    };
-    edited.days[1]!.steps[1]!.do = '洱海骑行';
-    fake.setResponder(() => JSON.stringify(edited));
+    // AI 编辑只回补丁（一组 TripOp），不再回吐整份行程。
+    fake.setResponder(() =>
+      JSON.stringify({
+        reply: '第二天下午改为洱海骑行',
+        ops: [{ op: 'setStepDo', step_id: 'd2-2', do: '洱海骑行' }],
+      }),
+    );
     fake.generateCalls.length = 0;
 
     const submitted = await harness
@@ -762,10 +767,15 @@ describe('平台内 AI', () => {
     expect(job['draft_id']).toBeTruthy();
 
     const prompt = fake.generateCalls.at(-1)!.prompt;
-    expect(prompt).toContain('【当前行程（Trip v3，版本 v1）】');
-    expect(prompt).toContain('原始行程');
+    // 只发相关切片：带基准版本号、第 2 天的步骤与涉及地点，不含无关第 1 天正文。
+    expect(prompt).toContain('相关切片');
+    expect(prompt).toContain('"version_no":1');
+    expect(prompt).toContain('d2-2');
+    expect(prompt).toContain('云岭公园');
     expect(prompt).toContain('第二天下午改成洱海骑行');
+    expect(prompt).not.toContain('D1 云岭');
     expect(prompt).not.toContain('expenses');
+    expect(fake.generateCalls).toHaveLength(1);
 
     const draft = await harness
       .request()
@@ -810,6 +820,11 @@ describe('平台内 AI', () => {
       .get(`/api/plans/${editPlanId}/itinerary/versions/${versionId}`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(activeDetail.status).toBe(200);
-    expect(activeDetail.body['data']['title']).toBe('改写后的行程');
+    expect(activeDetail.body['data']['title']).toBe('原始行程');
+    expect(activeDetail.body['data']['days'][1]['slots']['afternoon']).toContain('洱海骑行');
+    // 版本真源是应用补丁后的 Trip v1：步骤 id 稳定不变，do 已更新。
+    expect(activeDetail.body['trip']['v']).toBe(1);
+    expect(activeDetail.body['trip']['days'][1]['steps'][1]['id']).toBe('d2-2');
+    expect(activeDetail.body['trip']['days'][1]['steps'][1]['do']).toBe('洱海骑行');
   });
 });

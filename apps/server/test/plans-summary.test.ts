@@ -10,6 +10,7 @@ import { summarizeBudget } from '@tripatlas/core/budget';
 import type { BudgetItem } from '@tripatlas/core';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 /** 摘要视图里本任务新增的字段。 */
 interface SummaryRow {
@@ -24,37 +25,26 @@ interface SummaryRow {
   budget_estimate_yuan: number;
 }
 
-/** 行程载荷：只关心 budget_items（用于预算估算均价）。 */
+/**
+ * 编译后的预算项金额（与 Trip v1 夹具一一对应）：
+ * - 第 1 天去程城际交通按组 500–1200；
+ * - 第 1 晚住宿按组 1000–2000。
+ * 合计 1500–3200，均价 2350。
+ */
 const BUDGET_ITEMS: BudgetItem[] = [
-  { id: 'b1', day_no: 1, category: '城际交通', item: '往返城际交通', low: 500, high: 1200 },
-  { id: 'b2', day_no: 2, category: '住宿', item: '酒店', low: 1000, high: 2000 },
+  { id: 'b1', day_no: 1, category: '城际交通', item: '城际交通', low: 500, high: 1200 },
+  { id: 'b2', day_no: 1, category: '住宿', item: '住宿', low: 1000, high: 2000 },
 ];
 
-const TRIP_PAYLOAD = {
-  contract_version: '2.0',
-  renderer_version: '1.5',
-  title: '云南七日游',
-  meta: {
-    travelers: 2,
-    origin: '昆明',
-    destinations: ['西双版纳', '腾冲'],
-    date_from: '2027-02-01',
-    date_to: '2027-02-07',
-    days: 7,
-    nights: 6,
-  },
-  overview: { kpis: [], route: [], decisions: [] },
-  stays: [],
-  reminders: [],
-  days: [],
-  places: [],
-  place_infos: {},
-  ratings: {},
-  meals: {},
-  segments: [],
-  transit_details: {},
-  budget_items: BUDGET_ITEMS,
-};
+/** Trip v1 夹具：2 天、1 晚，费用写在 move.cost / night.cost 上。 */
+const TRIP_V1 = buildTripV1('云南七日游', {
+  days: 2,
+  origin: '昆明',
+  destination: '西双版纳',
+  spotName: '告庄西双景',
+  nightCost: { low: 1000, high: 2000 },
+  outboundCost: { low: 500, high: 1200, basis: 'per_group' },
+}) as unknown as Record<string, unknown>;
 
 /** 在 响应里取指定计划的摘要行。 */
 async function fetchSummary(harness: Harness, token: string, planId: string): Promise<SummaryRow | undefined> {
@@ -120,12 +110,12 @@ describe('计划列表摘要字段', () => {
       .send({ budget_low_cents: 100000, budget_high_cents: 200000 });
     expect(patched.status).toBe(200);
 
-    // 写入一个带 budget_items 的行程版本（新建版本即生效，无需额外激活）。
+    // 写入一个带费用的 Trip v1 行程版本（新建版本即生效，无需额外激活）。
     const version = await harness
       .request()
       .post(`/api/plans/${planId}/itinerary/versions`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: TRIP_PAYLOAD, source: 'import', client_mutation_id: 'itin-1' });
+      .send({ payload: TRIP_V1, source: 'import', client_mutation_id: 'itin-1' });
     expect(version.status).toBe(201);
 
     // 账单 A：owner 付款，owner + member 平摊（member 参与）。

@@ -10,6 +10,7 @@ import { derivePublicRosterJson } from '@tripatlas/sync';
 import type { Database } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';
 import { runCore } from '../../lib/coreErrors.js';
+import { compileStoredTripText } from '../../lib/storedTrip.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import { hasCapability, type PlanRole } from '../../lib/capabilities.js';
@@ -198,7 +199,9 @@ export async function listPlans(
       memberCount: await deps.members.countActive(row.id),
       itineraryVersionCount: await deps.itinerary.countByPlan(row.id),
       latestVersionNo: await deps.itinerary.currentVersionNo(row.id),
-      activeVersionData: activeVersion?.data_json,
+      activeVersionData: activeVersion
+        ? compileStoredTripText(activeVersion.data_json, row).data
+        : undefined,
       travelers: row.headcount ?? 1,
       expenseTotalCents: expenseTotal,
     });

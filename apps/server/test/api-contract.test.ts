@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 describe('接口契约（服务端接口清单）', () => {
   let harness: Harness;
@@ -216,31 +217,11 @@ describe('接口契约（服务端接口清单）', () => {
 
   describe('行程域 ', () => {
     it('创建版本（幂等键）→ 201；重复提交返回同一版本', async () => {
-      const payload = {
-        contract_version: '2.0',
-        renderer_version: '1.5',
-        title: '测试行程',
-        meta: {
-          travelers: 1,
-          origin: '昆明',
-          destinations: ['版纳'],
-          date_from: '2027-02-01',
-          date_to: '2027-02-03',
-          days: 3,
-          nights: 2,
-        },
-        overview: { kpis: [], route: [], decisions: [] },
-        stays: [],
-        reminders: [],
-        days: [],
-        places: [],
-        place_infos: {},
-        ratings: {},
-        meals: {},
-        segments: [],
-        transit_details: {},
-        budget_items: [],
-      };
+      const payload = buildTripV1('测试行程', {
+        days: 3,
+        origin: '昆明',
+        destination: '版纳',
+      }) as unknown as Record<string, unknown>;
 
       const first = await harness
         .request()
@@ -258,31 +239,13 @@ describe('接口契约（服务端接口清单）', () => {
       expect(second.body['id']).toBe(first.body['id']);
     });
 
-    it('导入载荷里的记账域字段被剥离并记录 UNKNOWN_FIELD_IGNORED', async () => {
+    it('导入 Trip v1 里的记账域顶层字段被剥离、不落库', async () => {
       const payload = {
-        contract_version: '2.0',
-        renderer_version: '1.5',
-        title: '混入账单的行程',
-        meta: {
-          travelers: 1,
-          origin: '',
-          destinations: [],
-          date_from: '2027-02-01',
-          date_to: '2027-02-02',
+        ...(buildTripV1('混入账单的行程', {
           days: 2,
-          nights: 1,
-        },
-        overview: { kpis: [], route: [], decisions: [] },
-        stays: [],
-        reminders: [],
-        days: [],
-        places: [],
-        place_infos: {},
-        ratings: {},
-        meals: {},
-        segments: [],
-        transit_details: {},
-        budget_items: [],
+          origin: '杭州',
+          destination: '云岭',
+        }) as unknown as Record<string, unknown>),
         amount: 100,
         payer_id: 'x',
       };
@@ -293,20 +256,32 @@ describe('接口契约（服务端接口清单）', () => {
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ payload, source: 'manual' });
       expect(response.status).toBe(201);
-      const issues = (response.body['import_report'] as { issues: { code: string; fields: string[] }[] }).issues;
-      const ignored = issues.find((issue) => issue.code === 'UNKNOWN_FIELD_IGNORED');
-      expect(ignored).toBeDefined();
-      expect(ignored?.fields).toContain('amount');
-      expect(ignored?.fields).toContain('payer_id');
+      // 只保留 Trip v1 已知字段：记账域顶层字段被规范化丢弃，作者态与编译视图都不出现。
+      const storedTrip = response.body['trip'] as Record<string, unknown>;
+      expect(storedTrip['v']).toBe(1);
+      expect(storedTrip['amount']).toBeUndefined();
+      expect(storedTrip['payer_id']).toBeUndefined();
+      const view = response.body['data'] as Record<string, unknown>;
+      expect(view['amount']).toBeUndefined();
+      expect(view['payer_id']).toBeUndefined();
     });
 
-    it('未知非记账域字段 → 400', async () => {
-      const response = await harness
+    it('非 Trip v1 载荷（未知字段 / 缺 days）→ 400', async () => {
+      const unknown = await harness
         .request()
         .post(`/api/plans/${planId}/itinerary/versions`)
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ payload: { 不认识的字段: 1 }, source: 'manual' });
-      expect(response.status).toBe(400);
+      expect(unknown.status).toBe(400);
+
+      const missingDays = buildTripV1('缺天数', { days: 1 }) as unknown as Record<string, unknown>;
+      delete missingDays['days'];
+      const invalid = await harness
+        .request()
+        .post(`/api/plans/${planId}/itinerary/versions`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ payload: missingDays, source: 'manual' });
+      expect(invalid.status).toBe(400);
     });
 
     it('行程读取、激活、删除', async () => {
@@ -315,31 +290,11 @@ describe('接口契约（服务端接口清单）', () => {
         .post(`/api/plans/${planId}/itinerary/versions`)
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({
-          payload: {
-            contract_version: '2.0',
-            renderer_version: '1.5',
-            title: '生命周期',
-            meta: {
-              travelers: 1,
-              origin: '',
-              destinations: [],
-              date_from: '2027-02-01',
-              date_to: '2027-02-02',
-              days: 2,
-              nights: 1,
-            },
-            overview: { kpis: [], route: [], decisions: [] },
-            stays: [],
-            reminders: [],
-            days: [],
-            places: [],
-            place_infos: {},
-            ratings: {},
-            meals: {},
-            segments: [],
-            transit_details: {},
-            budget_items: [],
-          },
+          payload: buildTripV1('生命周期', {
+            days: 2,
+            origin: '杭州',
+            destination: '云岭',
+          }) as unknown as Record<string, unknown>,
           source: 'manual',
         });
       const versionId = String(created.body['id']);
@@ -367,7 +322,7 @@ describe('接口契约（服务端接口清单）', () => {
         .request()
         .post(`/api/plans/${planId}/itinerary/versions`)
         .set('Authorization', `Bearer ${memberToken}`)
-        .send({ payload: {}, source: 'manual' });
+        .send({ payload: buildTripV1('无权限', { days: 1 }) as unknown as Record<string, unknown>, source: 'manual' });
       expect(response.status).toBe(403);
     });
   });

@@ -10,6 +10,9 @@ import {
   saveItineraryVersion,
 } from '../src/services/http/onlineApi';
 import type { ItineraryVersionDetail } from '@tripatlas/ui/online';
+import { buildEditTripV1 } from './support/editHarness';
+
+const TRIP_V1 = buildEditTripV1();
 
 interface Recorded {
   method: string;
@@ -79,6 +82,7 @@ function installFetch(options: { bound?: boolean } = {}): Recorded[] {
           source: 'manual',
           created_at: '2026-01-02T00:00:00Z',
           is_active: true,
+          trip: TRIP_V1,
           data: { days: [] },
           phases: [],
         });
@@ -90,6 +94,7 @@ function installFetch(options: { bound?: boolean } = {}): Recorded[] {
           source: 'manual',
           created_at: '2026-01-02T00:00:00Z',
           is_active: true,
+          trip: TRIP_V1,
           data: { days: [] },
           phases: [],
         });
@@ -112,6 +117,7 @@ const from: ItineraryVersionDetail = {
   source: 'manual',
   created_at: '2026-01-01T00:00:00Z',
   is_active: false,
+  trip: TRIP_V1,
   data: { days: [] } as unknown as ItineraryVersionDetail['data'],
   phases: [],
 };
@@ -126,7 +132,7 @@ describe('Web 行程版本同步命令写路径', () => {
     const calls = installFetch();
     const detail = await saveItineraryVersion({
       planId: 'p1',
-      trip: { days: [] } as unknown as ItineraryVersionDetail['data'],
+      trip: TRIP_V1,
       source: 'manual',
       note: '手改',
     });
@@ -160,11 +166,13 @@ describe('Web 行程版本同步命令写路径', () => {
     expect(command.command).toBe('version.create');
     expect(command.payload['base_version_id']).toBe('v-old');
     expect(command.payload['source']).toBe('restore');
+    // 回退提交的是基准版本完整的 Trip v1 作者态（不是编译后的只读视图）。
+    expect(command.payload['payload']).toEqual(TRIP_V1);
 
     const legacyCalls = installFetch({ bound: false });
     const legacy = await saveItineraryVersion({
       planId: 'p1',
-      trip: { days: [] } as unknown as ItineraryVersionDetail['data'],
+      trip: TRIP_V1,
       source: 'manual',
     });
     expect(legacy.id).toBe('v-legacy');

@@ -4,12 +4,19 @@
  * 【行程域 ≠ 记账域】导入只覆盖行程域；账单永不被导入影响（上传 HTML 与 App 数据的双向同步（谁是真源））。
  * 【幂等】 接受 `client_mutation_id`，重复提交返回首次结果。
  */
-import { derivePhasesFromStays, fingerprintTripData, prepareTripPayload, validateTripShape } from '@tripatlas/core';
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core';
-import type { Phase, StayCard, TripData } from '@tripatlas/core';
+import {
+  applyTripOps,
+  compileStoredTrip,
+  fingerprintTripData,
+  isTripV1,
+  prepareStoredTrip,
+  TripOpError,
+  CONTRACT_VERSION,
+  RENDERER_VERSION,
+} from '@tripatlas/core';
+import type { Phase, Trip, TripData, TripOp } from '@tripatlas/core';
 
 import type { Database } from '../../db/driver/types.js';
-import { runCore } from '../../lib/coreErrors.js';
 import { AppError } from '../../lib/errors.js';
 import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
 import { newId, nowIso } from '../../lib/ids.js';
@@ -49,7 +56,10 @@ export interface ItineraryVersionSummary {
 
 /** 行程版本详情。 */
 export interface ItineraryVersionView extends ItineraryVersionSummary {
-  data: TripData | Record<string, unknown>;
+  /** Trip v1 作者态（唯一真源，编辑操作作用于它）。 */
+  trip: Trip;
+  /** 编译后的只读视图（渲染 / 导出 / 分享用）。 */
+  data: TripData;
   phases: Phase[];
   import_report: unknown;
 }
@@ -58,16 +68,12 @@ export interface ItineraryVersionView extends ItineraryVersionSummary {
 export interface ItineraryView {
   versions: ItineraryVersionSummary[];
   active: ItineraryVersionSummary | null;
-  data: TripData | Record<string, unknown> | null;
+  /** Trip v1 作者态；无生效版本时为 null。 */
+  trip: Trip | null;
+  /** 编译后的只读视图；无生效版本时为 null。 */
+  data: TripData | null;
   phases: Phase[];
 }
-
-export {
-  LEDGER_DOMAIN_FIELDS,
-  normalizeTripPayloadCrs,
-  sanitizeTripPayload,
-  type TripPayloadSanitization,
-} from '@tripatlas/core/itinerary';
 
 /**
  * 行程版本行 → 摘要（**对外复用**：草稿域采纳后返回的「新版本摘要」用它，
@@ -114,6 +120,29 @@ function parseJson<T>(text: string | null | undefined, fallback: T): T {
   }
 }
 
+/** 把存储的 Trip v1 编译成只读视图；损坏或旧格式数据直接报错。 */
+function compileStoredRow(
+  row: Pick<ItineraryVersionRow, 'data_json'>,
+  plan: unknown,
+): { trip: Trip; data: TripData; phases: Phase[] } {
+  const raw = parseJson<unknown>(row.data_json, null);
+  try {
+    const compiled = compileStoredTrip(raw, plan);
+    return { trip: compiled.trip, data: compiled.view, phases: compiled.phases };
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'trip_compile_failed' },
+      error instanceof Error ? error.message : '行程版本数据无法编译',
+    );
+  }
+}
+
+/** 读取阶段：优先保留版本上显式覆盖的阶段，否则用编译结果。 */
+function resolvePhases(row: Pick<ItineraryVersionRow, 'phases_json'>, compiled: Phase[]): Phase[] {
+  const stored = parseJson<Phase[]>(row.phases_json, []);
+  return stored.length > 0 ? stored : compiled;
+}
+
 /**
  * 读取行程。
  *
@@ -121,14 +150,21 @@ function parseJson<T>(text: string | null | undefined, fallback: T): T {
  * @param planId 计划 id。
  */
 export async function getItinerary(deps: ItineraryServiceDeps, planId: string): Promise<ItineraryView> {
+  const plan = await deps.plans.findById(planId);
+  if (!plan) throw AppError.notFound('计划不存在');
   const rows = await deps.itinerary.listByPlan(planId);
   const versions = rows.map(toVersionSummary);
   const activeRow = rows.find((row) => row.is_active === 1);
+  if (!activeRow) {
+    return { versions, active: null, trip: null, data: null, phases: [] };
+  }
+  const compiled = compileStoredRow(activeRow, plan);
   return {
     versions,
-    active: activeRow ? toVersionSummary(activeRow) : null,
-    data: activeRow ? parseJson<Record<string, unknown>>(activeRow.data_json, {}) : null,
-    phases: activeRow ? parseJson<Phase[]>(activeRow.phases_json, []) : [],
+    active: toVersionSummary(activeRow),
+    trip: compiled.trip,
+    data: compiled.data,
+    phases: resolvePhases(activeRow, compiled.phases),
   };
 }
 
@@ -146,10 +182,14 @@ export async function getVersion(
 ): Promise<ItineraryVersionView> {
   const row = await deps.itinerary.findByPlanAndId(planId, versionId);
   if (!row) throw AppError.notFound('行程版本不存在');
+  const plan = await deps.plans.findById(planId);
+  if (!plan) throw AppError.notFound('计划不存在');
+  const compiled = compileStoredRow(row, plan);
   return {
     ...toVersionSummary(row),
-    data: parseJson<Record<string, unknown>>(row.data_json, {}),
-    phases: parseJson<Phase[]>(row.phases_json, []),
+    trip: compiled.trip,
+    data: compiled.data,
+    phases: resolvePhases(row, compiled.phases),
     import_report: parseJson<unknown>(row.import_report_json, null),
   };
 }
@@ -167,9 +207,10 @@ export async function createVersion(
   planId: string,
   userId: string,
   input: {
-    payload: Record<string, unknown>;
-    /** Trip v3 作者态（AI 生成/采纳/编辑时随编译视图一起落库）。 */
-    author_v3?: Record<string, unknown> | null;
+    /** Trip v1 作者态整份（导入 / 恢复 / AI 采纳）。 */
+    payload?: Record<string, unknown>;
+    /** 相对基准版本的语义操作（就地编辑 / AI 补丁）。 */
+    ops?: Record<string, unknown>[];
     source?: string;
     import_level?: string | null;
     import_report?: unknown;
@@ -181,27 +222,58 @@ export async function createVersion(
     expected_active_version_id?: string | null;
   },
 ): Promise<ItineraryVersionView> {
-  // 共享核心入口规则：净化未知/记账域字段 → CRS 归一化 → 推导阶段。
-  const { payload, phases, ledgerFields, unknownFields: fatalFields } = prepareTripPayload(
-    input.payload,
-  );
-  if (fatalFields.length > 0) {
+  const hasOps = Array.isArray(input.ops);
+  if (hasOps === (input.payload !== undefined)) {
     throw AppError.validation(
-      { unknown_fields: fatalFields },
-      `导入载荷包含未知字段：${fatalFields.join(', ')}`,
+      { reason: 'payload_or_ops_required' },
+      '创建版本必须且只能提供 payload（Trip v1）或 ops 之一',
     );
   }
-  runCore(() => validateTripShape(payload));
-  // Trip v3 编译视图：阶段直接由住宿分站卡（stays）推导，与卡片晚数一一对应；
-  // 不再用旧版「扫描 segments 猜住宿基地」去覆盖编译结果。
-  const storedPhases: Phase[] =
-    input.author_v3 && Array.isArray((payload as { stays?: unknown }).stays)
-      ? derivePhasesFromStays(
-          (payload as { stays: StayCard[] }).stays,
-          Array.isArray((payload as { days?: unknown }).days) ? (payload as { days: unknown[] }).days.length : 0,
-        )
-      : phases;
-  const fingerprint = fingerprintTripData(payload);
+  const planRow = await deps.plans.findById(planId);
+  if (!planRow) throw AppError.notFound('计划不存在');
+
+  let rawTrip: unknown;
+  let derivedFrom = input.base_version_id ?? null;
+  if (hasOps) {
+    const baseRow = input.base_version_id
+      ? await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true)
+      : await deps.itinerary.findActive(planId);
+    if (!baseRow) {
+      throw AppError.conflict(
+        { reason: 'base_version_missing', base_version_id: input.base_version_id ?? null },
+        input.base_version_id ? '基准行程版本不存在' : '当前计划还没有行程版本，无法应用编辑操作',
+      );
+    }
+    derivedFrom = baseRow.id;
+    const baseTrip = parseJson<unknown>(baseRow.data_json, null);
+    if (!isTripV1(baseTrip)) {
+      throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是 Trip v1 作者态');
+    }
+    try {
+      rawTrip = applyTripOps(baseTrip, input.ops as unknown as TripOp[]);
+    } catch (error) {
+      if (error instanceof TripOpError) {
+        throw AppError.validation({ reason: 'trip_op_invalid' }, error.message);
+      }
+      throw error;
+    }
+  } else {
+    rawTrip = input.payload;
+  }
+
+  let prepared: ReturnType<typeof prepareStoredTrip>;
+  try {
+    prepared = prepareStoredTrip(rawTrip, planRow);
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '行程未通过 Trip v1 校验',
+    );
+  }
+  const trip = prepared.trip;
+  const view = prepared.view;
+  const phases = prepared.phases;
+  const fingerprint = fingerprintTripData(view);
 
   const reportInput =
     typeof input.import_report === 'object' && input.import_report !== null
@@ -212,7 +284,12 @@ export async function createVersion(
     ...reportInput,
     issues: [
       ...existingIssues,
-      ...(ledgerFields.length > 0 ? [{ code: 'UNKNOWN_FIELD_IGNORED', fields: ledgerFields }] : []),
+      ...prepared.validation.map((issue) => ({
+        code: issue.code,
+        severity: issue.severity,
+        message: issue.message,
+        path: issue.path,
+      })),
     ],
   };
 
@@ -221,8 +298,8 @@ export async function createVersion(
 
   const writeVersion = async (): Promise<string> => {
     if (input.expected_active_version_id !== undefined) {
-      const planRow = await deps.plans.findById(planId);
-      const currentActiveId = planRow?.active_version_id ?? null;
+      const planRowNow = await deps.plans.findById(planId);
+      const currentActiveId = planRowNow?.active_version_id ?? null;
       const expected = input.expected_active_version_id ?? null;
       if (currentActiveId !== expected) {
         throw AppError.conflict(
@@ -235,7 +312,17 @@ export async function createVersion(
         );
       }
     }
-    if (input.base_version_id) {
+    if (input.base_version_id && input.base_version_id !== derivedFrom) {
+      const baseRow = await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true);
+      if (!baseRow) {
+        throw AppError.conflict(
+          { reason: 'base_version_missing', base_version_id: input.base_version_id },
+          '基准行程版本不存在',
+        );
+      }
+    }
+    // payload 分支的 derivedFrom 直接取自入参，不能据此认定基准版本已校验：独立确认版本存在。
+    if (!hasOps && input.base_version_id) {
       const baseRow = await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true);
       if (!baseRow) {
         throw AppError.conflict(
@@ -249,17 +336,16 @@ export async function createVersion(
       id: versionId,
       planId,
       versionNo,
-      dataJson: JSON.stringify(payload),
-      authorJson: input.author_v3 ? JSON.stringify(input.author_v3) : null,
-      phasesJson: JSON.stringify(storedPhases),
+      dataJson: JSON.stringify(trip),
+      phasesJson: JSON.stringify(phases),
       fingerprint,
-      contractVersion: typeof payload['contract_version'] === 'string' ? (payload['contract_version'] as string) : CONTRACT_VERSION,
-      rendererVersion: typeof payload['renderer_version'] === 'string' ? (payload['renderer_version'] as string) : RENDERER_VERSION,
+      contractVersion: view.contract_version ?? CONTRACT_VERSION,
+      rendererVersion: view.renderer_version ?? RENDERER_VERSION,
       source: input.source ?? 'import',
-      // 规范寄存器要求 importLevel 显式非空；在线 HTTP 写入缺省时按 L0 固化（结构与数据完整）。
+      // 规范寄存器要求 importLevel 显式非空；缺省时按 L0 固化。
       importLevel: normalizeImportLevel(input.import_level),
       importReportJson: JSON.stringify(importReport),
-      derivedFromVersionId: input.base_version_id ?? null,
+      derivedFromVersionId: derivedFrom,
       note: input.note?.trim() ? input.note.trim() : null,
       createdBy: userId,
       createdAt,
@@ -295,10 +381,12 @@ export async function createVersion(
 
   const row = await deps.itinerary.findByPlanAndId(planId, resolvedId);
   if (!row) throw AppError.notFound('行程版本不存在');
+  const compiled = compileStoredRow(row, planRow);
   return {
     ...toVersionSummary(row),
-    data: parseJson<Record<string, unknown>>(row.data_json, {}),
-    phases: parseJson<Phase[]>(row.phases_json, []),
+    trip: compiled.trip,
+    data: compiled.data,
+    phases: resolvePhases(row, compiled.phases),
     import_report: parseJson<unknown>(row.import_report_json, null),
   };
 }
@@ -371,7 +459,6 @@ export async function setPhases(
       planId,
       versionNo,
       dataJson: active.data_json,
-      authorJson: active.author_json ?? null,
       phasesJson: JSON.stringify(phases),
       fingerprint: active.fingerprint,
       contractVersion: active.contract_version,

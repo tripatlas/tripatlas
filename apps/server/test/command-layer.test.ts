@@ -20,33 +20,10 @@ import { newId, nowIso } from '../src/lib/ids.js';
 import { SyncLibraryRepository } from '../src/modules/syncLibrary/repository.js';
 import { materializeServerPlanProjection } from '../src/modules/syncLibrary/projectionMaterializer.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 function buildPayload(title: string): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title,
-    meta: {
-      travelers: 2,
-      origin: '杭州',
-      destinations: ['云岭'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [],
-    places: [],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: {},
-    transit_details: {},
-    budget_items: [],
-  };
+  return buildTripV1(title, { days: 2, origin: '昆明', destination: '大理' }) as unknown as Record<string, unknown>;
 }
 
 async function seedBoundPlan(

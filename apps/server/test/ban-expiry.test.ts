@@ -14,6 +14,7 @@ import { errorHandler } from '../src/middleware/errorHandler.js';
 import { UserRepository } from '../src/modules/auth/repository.js';
 import { DeviceCredentialRepository } from '../src/modules/deviceCredentials/repository.js';
 import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 function buildProbe(harness: Harness): express.Express {
   const probe = express();
@@ -27,31 +28,7 @@ function buildProbe(harness: Harness): express.Express {
 }
 
 function minimalTripPayload(): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title: '封禁到期取材',
-    meta: {
-      travelers: 1,
-      origin: '昆明',
-      destinations: ['大理'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-01',
-      days: 1,
-      nights: 0,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [],
-    places: [],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: [],
-    transit_details: {},
-    budget_items: [],
-  };
+  return buildTripV1('封禁到期取材', { days: 1, origin: '昆明', destination: '大理' }) as unknown as Record<string, unknown>;
 }
 
 describe('临时封禁到期自动恢复', () => {

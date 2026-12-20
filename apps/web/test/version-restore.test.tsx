@@ -14,7 +14,39 @@ import { createPlan, saveItineraryVersion } from '../src/services/http/onlineApi
 import { persistSession } from './support/data/session';
 import { VersionSwitcher } from '@tripatlas/ui/online';
 import { fakeServer, type FakeVersion } from './support/fakeServer';
+import type { Trip } from '@tripatlas/core';
 import type { ItineraryVersionDetail, PlanForm } from '@tripatlas/ui/online';
+
+/** 合法 Trip v1 作者态：杭州当日往返婺源。 */
+const TRIP_V1: Trip = {
+  v: 1,
+  title: '婺源一日',
+  places: {
+    home: { name: '杭州', type: 'city', city: '杭州' },
+    wuyuan: { name: '婺源', type: 'spot', city: '婺源' },
+  },
+  days: [
+    {
+      title: '杭州往返婺源',
+      steps: [
+        {
+          id: 'd1-1',
+          place: 'wuyuan',
+          slot: 'morning',
+          do: '游览婺源',
+          move: { mode: 'rail', how: '高铁 杭州→婺源' },
+        },
+        {
+          id: 'd1-2',
+          place: 'home',
+          slot: 'evening',
+          do: '返回杭州',
+          move: { mode: 'rail', how: '高铁 婺源→杭州' },
+        },
+      ],
+    },
+  ],
+};
 
 const FORM: PlanForm = {
   title: '版本语义',
@@ -34,6 +66,7 @@ function fakeVersion(versionNo: number, source: ItineraryVersionDetail['source']
     plan_id: 'plan_test',
     version_no: versionNo,
     data: buildReferenceTrip(),
+    trip: TRIP_V1,
     phases: [],
     created_at: '2031-05-01T00:00:00.000Z',
     source,
@@ -58,9 +91,8 @@ describe('版本横幅与「设为当前」（服务端直读）', () => {
     persistSession({ token, user });
 
     const plan = await createPlan(FORM);
-    const trip = buildReferenceTrip();
-    await saveItineraryVersion({ planId: plan.id, trip, source: 'import' });
-    await saveItineraryVersion({ planId: plan.id, trip: { ...trip, title: '第二版' }, source: 'import' });
+    await saveItineraryVersion({ planId: plan.id, trip: TRIP_V1, source: 'import' });
+    await saveItineraryVersion({ planId: plan.id, trip: { ...TRIP_V1, title: '第二版' }, source: 'import' });
 
     const versions = fakeServer.state.versions.filter((v) => v.plan_id === plan.id);
     const v1 = versions.find((v) => v.version_no === 1) as FakeVersion;

@@ -1,0 +1,252 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyTripOps,
+  compileTrip,
+  effectiveStepSlot,
+  isSyntheticSegmentId,
+  nextMoveMode,
+  nextStepId,
+  normalizeTrip,
+  opsForAddPlaceToDay,
+  opsForCycleSegmentMode,
+  opsForMovePlaceToDay,
+  opsForRemovePlaceFromDay,
+  opsForReorderPlace,
+  opsForTextEdit,
+  TripOpError,
+  validateTrip,
+  type Trip,
+  type TripOp,
+} from '../../src/trip/index.js';
+import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../../src/trip/golden/zhangjiajie.js';
+
+function golden(): Trip {
+  return JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN)) as Trip;
+}
+
+function compiled(trip: Trip) {
+  return compileTrip(normalizeTrip(trip, ZHANGJIAJIE_PLAN), ZHANGJIAJIE_PLAN);
+}
+
+describe('Trip v1 语义操作 applyTripOps', () => {
+  it('不修改入参，按顺序应用多个操作', () => {
+    const base = golden();
+    const before = JSON.stringify(base);
+    const next = applyTripOps(base, [
+      { op: 'setTitle', title: '张家界慢游' },
+      { op: 'setDayTitle', day_no: 2, title: '袁家界与杨家界' },
+      { op: 'setDayNote', day_no: 2, note: null },
+      { op: 'setSummary', summary: ['少换酒店', '预算内'] },
+    ]);
+    expect(JSON.stringify(base)).toBe(before);
+    expect(next.title).toBe('张家界慢游');
+    expect(next.days[1]?.title).toBe('袁家界与杨家界');
+    expect(next.days[1]?.note).toBeUndefined();
+    expect(next.summary).toEqual(['少换酒店', '预算内']);
+    expect(validateTrip(next, ZHANGJIAJIE_PLAN).filter((i) => i.severity === 'blocking')).toEqual([]);
+  });
+
+  it('setSlotText 把合成文案按「；」拆回同一时段的步骤并去掉编译器附加的规范名', () => {
+    const base = golden();
+    // 第 1 天下午有 d1-2、d1-3 两个步骤：合成文案应能拆回两步
+    const next = applyTripOps(base, [
+      { op: 'setSlotText', day_no: 1, slot: 'afternoon', text: '乘大巴到武陵源放行李；步行去标志门踩点' },
+    ]);
+    const afternoonSteps =
+      next.days[0]?.steps.filter((s, i) => effectiveStepSlot(next.days[0]!, i) === 'afternoon') ?? [];
+    expect(afternoonSteps.map((s) => s.do)).toEqual(['乘大巴到武陵源放行李', '步行去标志门踩点']);
+    const viewAfter = compiled(next).view;
+    expect(viewAfter.days[0]?.slots.afternoon).toContain('乘大巴到武陵源放行李');
+    expect(viewAfter.days[0]?.slots.afternoon).toContain('步行去标志门踩点');
+    // 只有一个步骤的时段（第 1 天上午）：整段文案落到该步骤
+    const single = applyTripOps(base, [
+      { op: 'setSlotText', day_no: 1, slot: 'morning', text: '清早坐高铁去张家界' },
+    ]);
+    expect(single.days[0]?.steps[0]?.do).toBe('清早坐高铁去张家界');
+    // 空文案把该时段各步骤置为「自由安排」，不破坏结构
+    const cleared = applyTripOps(base, [{ op: 'setSlotText', day_no: 1, slot: 'afternoon', text: '' }]);
+    expect(cleared.days[0]?.steps.filter((s, i) => effectiveStepSlot(cleared.days[0]!, i) === 'afternoon').every((s) => s.do === '自由安排')).toBe(true);
+  });
+
+  it('setMeal 支持改写文本、保留/删除费用与删除餐食', () => {
+    const base = golden();
+    const kept = applyTripOps(base, [{ op: 'setMeal', day_no: 1, slot: 'lunch', text: '土家腊肉饭' }]);
+    expect(kept.days[0]?.meals?.lunch?.text).toBe('土家腊肉饭');
+    expect(kept.days[0]?.meals?.lunch?.cost).toBeDefined();
+    const cleared = applyTripOps(base, [
+      { op: 'setMeal', day_no: 1, slot: 'lunch', text: '土家腊肉饭', cost: null },
+      { op: 'setMeal', day_no: 1, slot: 'dinner', text: '' },
+    ]);
+    expect(cleared.days[0]?.meals?.lunch?.cost).toBeUndefined();
+    expect(cleared.days[0]?.meals?.dinner).toBeUndefined();
+  });
+
+  it('setStepMoveMode 切换交通方式并同步默认 how，setStepMove 可清除 move', () => {
+    const base = golden();
+    const next = applyTripOps(base, [
+      { op: 'setStepMoveMode', step_id: 'd1-1', mode: 'bus' },
+      { op: 'setStepMove', step_id: 'd4-4', move: null },
+    ]);
+    expect(next.days[0]?.steps[0]?.move?.mode).toBe('bus');
+    expect(next.days[0]?.steps[0]?.move?.how).toBe('大巴');
+    expect(next.days[3]?.steps[3]?.move).toBeUndefined();
+    // 末日失去返程交通后校验必须阻断
+    expect(validateTrip(next, ZHANGJIAJIE_PLAN).some((i) => i.code === 'TRIP_MISSING_RETURN')).toBe(true);
+  });
+
+  it('addStep/removeStep/moveStep 维护步骤 id 唯一且链式视图随编译器重算', () => {
+    const base = golden();
+    const addedId = nextStepId(base, 2);
+    const added = applyTripOps(base, [
+      { op: 'addStep', day_no: 2, after_step_id: 'd2-2', step: { place: 'shili-gallery', do: '顺路看十里画廊' } },
+    ]);
+    const day2 = added.days[1]!;
+    expect(day2.steps.some((s) => s.id === addedId)).toBe(true);
+    expect(day2.steps[day2.steps.findIndex((s) => s.id === 'd2-2') + 1]?.do).toBe('顺路看十里画廊');
+    expect(validateTrip(added, ZHANGJIAJIE_PLAN).filter((i) => i.severity === 'blocking')).toEqual([]);
+    const removed = applyTripOps(added, [{ op: 'removeStep', step_id: addedId }]);
+    expect(removed.days[1]?.steps.some((s) => s.id === addedId)).toBe(false);
+    const moved = applyTripOps(base, [{ op: 'moveStep', step_id: 'd2-3', to_day_no: 3, to_index: 0 }]);
+    expect(moved.days[2]?.steps[0]?.id).toBe('d2-3');
+    expect(moved.days[1]?.steps.some((s) => s.id === 'd2-3')).toBe(false);
+    expect(() => applyTripOps(base, [{ op: 'removeStep', step_id: 'missing' }])).toThrow(TripOpError);
+    expect(() => applyTripOps(base, [{ op: 'setDayTitle', day_no: 1, title: '  ' }])).toThrow(TripOpError);
+  });
+
+  it('updatePlace 支持嵌套补丁与 null 删除，removePlace 拒绝仍被引用的地点', () => {
+    const base = golden();
+    const next = applyTripOps(base, [
+      {
+        op: 'updatePlace',
+        place_id: 'senlin',
+        patch: {
+          rating: { verdict: '必去', duration: '全天', evidence: '峰林核心' },
+          tips: { dress: '防滑鞋' },
+        },
+      },
+      { op: 'updatePlace', place_id: 'senlin', patch: { tips: { dress: null }, open_note: '东门进' } },
+      { op: 'setPlaceName', place_id: 'zjj-city', name: '张家界市区' },
+    ]);
+    expect(next.places['senlin']?.rating?.verdict).toBe('必去');
+    expect(next.places['senlin']?.tips?.dress).toBeUndefined();
+    expect(next.places['senlin']?.open_note).toBe('东门进');
+    expect(next.places['zjj-city']?.name).toBe('张家界市区');
+    expect(() => applyTripOps(base, [{ op: 'removePlace', place_id: 'senlin' }])).toThrow(/仍被/);
+    const extra = applyTripOps(base, [
+      { op: 'upsertPlace', place_id: 'daguantai', place: { name: '大观台', type: 'spot', city: '张家界' } },
+    ]);
+    const pruned = applyTripOps(extra, [{ op: 'removePlace', place_id: 'daguantai' }]);
+    expect(pruned.places['daguantai']).toBeUndefined();
+    // 先移除步骤引用，再移除地点：编译视图同步消失
+    const prunedView = applyTripOps(base, [
+      ...opsForRemovePlaceFromDay(base, 3, 'shili-gallery'),
+      { op: 'removePlace', place_id: 'shili-gallery' },
+    ]);
+    const after = compiled(prunedView);
+    expect(after.view.days[2]?.place_keys).not.toContain('shili-gallery');
+  });
+
+  it('setNight 修改住宿晚数与预算，编译后的住宿卡与阶段自动一致', () => {
+    const base = golden();
+    const next = applyTripOps(base, [
+      {
+        op: 'setNight',
+        day_no: 2,
+        night: { area: 'zjj-city', cost: { low: 150, high: 260, basis: 'per_group' }, reason: '第二晚就进市区' },
+      },
+      {
+        op: 'setNight',
+        day_no: 3,
+        night: { area: 'zjj-city', cost: { low: 150, high: 260, basis: 'per_group' } },
+      },
+    ]);
+    const result = compiled(next);
+    expect(result.stays.map((s) => `${s.area}:${s.nights}`)).toEqual(['武陵源区:1', '张家界市区:2']);
+    expect(result.phases.map((p) => `${p.start_day_no}-${p.end_day_no}`)).toEqual(['1-2', '2-4']);
+    // 给最后一天加住宿会收到校验警告（末日应返程而不是再住一晚），删掉后恢复干净
+    const extraNight = applyTripOps(base, [
+      { op: 'setNight', day_no: 4, night: { area: 'zjj-city', cost: { low: 1, high: 2 } } },
+    ]);
+    expect(validateTrip(extraNight, ZHANGJIAJIE_PLAN).some((i) => i.code === 'TRIP_LAST_DAY_NIGHT')).toBe(true);
+    expect(
+      validateTrip(applyTripOps(extraNight, [{ op: 'setNight', day_no: 4, night: null }]), ZHANGJIAJIE_PLAN).some(
+        (i) => i.code === 'TRIP_LAST_DAY_NIGHT',
+      ),
+    ).toBe(false);
+    expect(() => applyTripOps(base, [{ op: 'setNight', day_no: 9, night: null }])).toThrow(TripOpError);
+  });
+});
+
+describe('Trip v1 语义操作 helpers', () => {
+  it('nextMoveMode 按固定顺序循环', () => {
+    expect(nextMoveMode('air')).toBe('rail');
+    expect(nextMoveMode('rail')).toBe('bus');
+    expect(nextMoveMode('walk')).toBe('air');
+  });
+
+  it('opsForTextEdit 翻译标题/时段/餐食/备注/地点名文本编辑', () => {
+    const base = golden();
+    const cases: Array<[string, string, string, (trip: Trip) => string | undefined]> = [
+      ['day:1:title', '新的第一天', '新的第一天', (t) => t.days[0]?.title],
+      ['day:2:note', '带好干粮', '带好干粮', (t) => t.days[1]?.note],
+      ['day:2:meal:breakfast', '酒店早餐', '酒店早餐', (t) => t.days[1]?.meals?.breakfast?.text],
+      [
+        'day:3:slot:morning',
+        '早起进园；坐索道上山',
+        '坐索道上山',
+        (t) => t.days[2]?.steps.find((s) => s.id === 'd3-2')?.do,
+      ],
+      ['day:2:spot:senlin', '森林公园东门', '森林公园东门', (t) => t.places['senlin']?.name],
+    ];
+    for (const [eid, text, expected, read] of cases) {
+      const ops = opsForTextEdit(base, eid, text);
+      const next = applyTripOps(base, ops);
+      expect(read(next), eid).toContain(expected);
+      expect(validateTrip(next, ZHANGJIAJIE_PLAN).filter((i) => i.severity === 'blocking'), eid).toEqual([]);
+    }
+    expect(() => opsForTextEdit(base, 'seg:d2-2', 'x')).toThrow(TripOpError);
+  });
+
+  it('排序、跨天移动、添加与移除地点都产出可执行 ops', () => {
+    const base = golden();
+    const reordered = applyTripOps(base, opsForReorderPlace(base, 2, 0, 2));
+    expect(reordered.days[1]?.steps.map((s) => s.id)).toEqual(['d2-2', 'd2-3', 'd2-1']);
+    const moved = applyTripOps(base, opsForMovePlaceToDay(base, 2, 'yangjiajie', 3));
+    expect(moved.days[1]?.steps.some((s) => s.place === 'yangjiajie')).toBe(false);
+    expect(moved.days[2]?.steps.some((s) => s.place === 'yangjiajie')).toBe(true);
+    const added = applyTripOps(base, opsForAddPlaceToDay(base, 2, { name: '大观台', type: 'spot', city: '张家界' }));
+    const addedId = Object.keys(added.places).find((k) => added.places[k]?.name === '大观台');
+    expect(addedId).toBeTruthy();
+    expect(added.days[1]?.steps.at(-1)?.place).toBe(addedId);
+    const removed = applyTripOps(base, [
+      ...opsForRemovePlaceFromDay(base, 2, 'yangjiajie'),
+      ...opsForRemovePlaceFromDay(base, 4, 'zjj-west'),
+    ]);
+    expect(removed.days[1]?.steps.some((s) => s.place === 'yangjiajie')).toBe(false);
+    expect(removed.days[3]?.steps.some((s) => s.place === 'zjj-west')).toBe(false);
+    // 当天只剩一个步骤时拒绝移除
+    const single = applyTripOps(base, [
+      { op: 'removeStep', step_id: 'd4-1' },
+      { op: 'removeStep', step_id: 'd4-2' },
+      { op: 'removeStep', step_id: 'd4-3' },
+    ]);
+    expect(() => opsForRemovePlaceFromDay(single, 4, 'changsha-city')).toThrow(TripOpError);
+  });
+
+  it('opsForCycleSegmentMode 只接受真实步骤 id，合成接驳段拒绝', () => {
+    const base = golden();
+    const ops = opsForCycleSegmentMode(base, 'd2-2');
+    expect(ops[0]?.op).toBe('setStepMoveMode');
+    const next = applyTripOps(base, ops);
+    expect(next.days[1]?.steps.find((s) => s.id === 'd2-2')?.move?.mode).toBe('boat');
+    expect(isSyntheticSegmentId('__stay-2')).toBe(true);
+    expect(isSyntheticSegmentId('d2-2')).toBe(false);
+    expect(() => opsForCycleSegmentMode(base, '__stay-2')).toThrow(TripOpError);
+  });
+
+  it('非法 op 载荷在执行时拒绝而不是静默忽略', () => {
+    const base = golden();
+    const bad = [{ op: 'setStepDo', step_id: 'd1-1', do: '' }] as unknown as TripOp[];
+    expect(() => applyTripOps(base, bad)).toThrow(TripOpError);
+  });
+});

@@ -9,69 +9,12 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
-/** 两天合法行程（与 MCP/导入用例同构）。 */
+/** 两天合法行程。 */
 function buildTrip(title = '幂等回执行程'): Record<string, unknown> {
-  return {
-    contract_version: CONTRACT_VERSION,
-    renderer_version: RENDERER_VERSION,
-    title,
-    meta: {
-      travelers: 2,
-      origin: '昆明',
-      destinations: ['大理'],
-      date_from: '2032-06-01',
-      date_to: '2032-06-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [
-      {
-        day_no: 1,
-        date: '2032-06-01',
-        title: '出发',
-        place_keys: ['p1', 'p2'],
-        slots: { morning: '机场集合', afternoon: '飞抵大理', evening: '入住古城' },
-        meal_ids: ['m1', 'm2', 'm3'],
-        note: '',
-      },
-      {
-        day_no: 2,
-        date: '2032-06-02',
-        title: '古城',
-        place_keys: ['p2'],
-        slots: { morning: '古城漫步', afternoon: '喜洲古镇', evening: '返回昆明' },
-        meal_ids: ['m4', 'm5', 'm6'],
-        note: '',
-      },
-    ],
-    places: [
-      { key: 'p1', name: '昆明', type: 'city' },
-      { key: 'p2', name: '大理', type: 'city' },
-    ],
-    place_infos: {},
-    ratings: {},
-    meals: {
-      m1: { id: 'm1', day_no: 1, slot: 'breakfast', text: '早餐' },
-      m2: { id: 'm2', day_no: 1, slot: 'lunch', text: '午餐' },
-      m3: { id: 'm3', day_no: 1, slot: 'dinner', text: '晚餐' },
-      m4: { id: 'm4', day_no: 2, slot: 'breakfast', text: '早餐' },
-      m5: { id: 'm5', day_no: 2, slot: 'lunch', text: '午餐' },
-      m6: { id: 'm6', day_no: 2, slot: 'dinner', text: '晚餐' },
-    },
-    segments: [
-      { id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '昆明—大理', how: '飞机' },
-    ],
-    transit_details: {},
-    budget_items: [
-      { id: 'b1', day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000, count_basis: 'per_person' },
-    ],
-  };
+  return buildTripV1(title, { days: 2, origin: '昆明', destination: '大理' }) as unknown as Record<string, unknown>;
 }
 
 function expenseBody(payerId: string, clientMutationId: string): Record<string, unknown> {
@@ -149,7 +92,7 @@ describe('在线写路由统一幂等回执', () => {
     ).toBe(1);
 
     // 2) 草稿创建（不重复写草稿与审计）
-    const draftPayload = { payload: buildTrip(), source_channel: 'manual', client_mutation_id: 'idem-draft-1' };
+    const draftPayload = { trip: buildTrip(), source_channel: 'manual', client_mutation_id: 'idem-draft-1' };
     const draft1 = await harness
       .request()
       .post(`/api/plans/${planA.planId}/drafts`)
@@ -273,7 +216,7 @@ describe('在线写路由统一幂等回执', () => {
         .request()
         .post(`/api/plans/${planB.planId}/drafts`)
         .set('Authorization', `Bearer ${otherToken}`)
-        .send({ payload: buildTrip(), source_channel: 'manual', client_mutation_id: 'idem-draft-1' }),
+        .send({ trip: buildTrip(), source_channel: 'manual', client_mutation_id: 'idem-draft-1' }),
       harness
         .request()
         .post(`/api/plans/${planB.planId}/itinerary/versions`)

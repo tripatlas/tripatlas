@@ -1,16 +1,11 @@
 /** 草稿接口视图类型。 */
 import type { TripDiff } from '../edit/index.js';
 import type { TripData } from '../types/index.js';
+import type { Trip } from '../trip/types.js';
 
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
 
-export type DraftSourceChannel =
-  | 'inbox_html'
-  | 'inbox_json'
-  | 'inbox_text'
-  | 'ai_mcp'
-  | 'platform_ai'
-  | 'manual';
+export type DraftSourceChannel = 'ai_mcp' | 'platform_ai' | 'manual';
 
 export interface DraftIssue {
   code: string;
@@ -47,7 +42,10 @@ export interface DraftSummary {
 }
 
 export interface DraftView extends DraftSummary {
+  /** 编译后的只读视图（渲染 / 对比用）。 */
   payload: TripData;
+  /** Trip v1 作者态（唯一真源）。 */
+  trip: Trip;
   issues: DraftIssue[];
   reply: string | null;
   created_by: string | null;
@@ -57,7 +55,8 @@ export interface DraftView extends DraftSummary {
 }
 
 export interface CreateDraftInput {
-  payload: TripData;
+  /** Trip v1 作者态。 */
+  trip: Trip;
   source_channel: DraftSourceChannel;
   /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */
   base_version_id?: string | null;
@@ -67,7 +66,7 @@ export interface CreateDraftInput {
 
 export type CreatedDraft = Omit<
   DraftView,
-  'payload' | 'issues' | 'reply' | 'created_by' | 'diff' | 'conflict_diff'
+  'payload' | 'trip' | 'issues' | 'reply' | 'created_by' | 'diff' | 'conflict_diff'
 >;
 
 export interface InvitationResult {

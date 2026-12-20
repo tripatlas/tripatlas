@@ -22,13 +22,17 @@ vi.mock('../src/services/http/onlineApi', () => {
     listVersions: vi.fn(async () => []),
     listMembers: vi.fn(async () => []),
     saveItineraryVersion: vi.fn(
-      async (input: { planId: string; trip: unknown; source: string }) => {
+      async (input: { planId: string; ops?: unknown[]; source: string }) => {
         seq += 1;
+        const { applyTripOps } = await import('@tripatlas/core');
+        const { buildEditTripV1, compileEditTrip } = await import('./support/editHarness');
+        const trip = applyTripOps(buildEditTripV1(), (input.ops ?? []) as Parameters<typeof applyTripOps>[1]);
         return {
           id: `iv_saved_${seq}`,
           plan_id: input.planId,
           version_no: 10 + seq,
-          data: input.trip,
+          trip,
+          data: compileEditTrip(trip),
           phases: [],
           created_at: '2031-05-01T00:00:00.000Z',
           source: input.source,

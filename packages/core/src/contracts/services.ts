@@ -8,6 +8,7 @@
  */
 
 import type { Member, MemberRole, Phase } from '../types/index.js';
+import type { Trip, TripOp } from '../trip/index.js';
 import type {
   AttachmentInput,
   AttachmentMeta,
@@ -218,14 +219,20 @@ export interface OnlineItineraryBundle {
   activeDetail: ItineraryVersionDetail | null;
 }
 
-/** 保存行程版本入参。 */
+/** 保存行程版本入参：提交一组 Trip v1 语义操作（就地编辑），或整份 Trip v1（导入 / 回退）。 */
 export interface OnlineSaveItineraryVersionInput {
   planId: string;
-  trip: ItineraryVersionDetail['data'];
   source: ItineraryVersionDetail['source'];
-  importLevel?: 'L0' | 'L1' | 'L2';
+  /** 相对于基准版本（缺省为当前生效版本）要应用的语义操作。 */
+  ops?: TripOp[];
+  /** 整份 Trip v1 作者态（导入 / 恢复等无基准场景）。 */
+  trip?: Trip;
+  importLevel?: 'L0' | 'L1' | 'L2' | 'L3';
   note?: string;
-  baseVersionId?: string;
+  /** 基准版本 ID（ops 的基准；缺省为当前生效版本）。 */
+  baseVersionId?: string | null;
+  /** 乐观并发：仅当当前生效版本等于该值时才允许写入。 */
+  expectedActiveVersionId?: string | null;
 }
 
 /** 行程版本写命令结果。 */

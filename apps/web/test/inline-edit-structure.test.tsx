@@ -5,7 +5,7 @@
  * 验收口径（规格 结构级 + 属性级）：
  * - 地点 chip 拖拽 → 当天 `place_keys` 顺序变化；
  * - 拖到另一天卡片 → 跨天移动；
- * - 点交通段的「方式」标签 → 循环切换 `mode`（`air → road → city → walk → within`）；
+ * - 点交通段的「方式」标签 → 按 Trip v1 语义方式循环切换（air → rail → bus → drive → cableway → shuttle → boat → taxi → transit → walk → air），视图标签同步变化；
  * - 看点行尾「+」→ 输入名称 → 回车新增地点；
  * - 点地点 chip → 右侧详情栏，改名称后行程上的 chip 立刻变。
  *
@@ -85,21 +85,38 @@ describe('结构级就地编辑', () => {
     expect(spotTexts(container, 2)).toEqual(['洱海生态廊道', '长水机场']);
   });
 
-  it('点交通段「方式」标签 → 循环切换（air → road → city → walk → within → air）', () => {
+  it('点交通段「方式」标签 → 按 v1 语义方式循环切换，视图配色与标签同步', () => {
     const { container } = renderTab();
 
-    /** 当前 D1 交通段的 `data-mode`。 */
-    const currentMode = (): string =>
-      container.querySelector('.mini[data-segment-id="s1"]')?.getAttribute('data-mode') ?? '';
+    /** 当前 D1 交通段的展示信息（视图 mode + 中文标签）。 */
+    const current = (): { mode: string; label: string } => {
+      const seg = container.querySelector('.mini[data-segment-id="s1"]');
+      return {
+        mode: seg?.getAttribute('data-mode') ?? '',
+        label: seg?.querySelector('.mini-mode')?.textContent?.trim() ?? '',
+      };
+    };
 
-    // 夹具里 s1 是 air（下一档 road），逐次点标签走完一整圈。
-    const expected = ['road', 'city', 'walk', 'within', 'air'];
-    for (const mode of expected) {
+    // 夹具里 s1 是 air。每次点击切到下一档语义方式：
+    // air → rail(高铁/火车) → bus → drive → cableway → shuttle → boat → taxi → transit → walk → air
+    const expected: Array<{ mode: string; label: string }> = [
+      { mode: 'road', label: '火车' },
+      { mode: 'road', label: '大巴' },
+      { mode: 'road', label: '自驾' },
+      { mode: 'within', label: '索道' },
+      { mode: 'within', label: '景区车' },
+      { mode: 'within', label: '游船' },
+      { mode: 'city', label: '打车' },
+      { mode: 'city', label: '公共交通' },
+      { mode: 'walk', label: '步行' },
+      { mode: 'air', label: '飞机' },
+    ];
+    for (const want of expected) {
       const label = container.querySelector('.mini[data-segment-id="s1"] .mini-mode');
       expect(label).not.toBeNull();
       fireEvent.click(label!);
-      expect(currentMode()).toBe(mode);
-      expect(SEGMENT_MODES).toContain(mode);
+      expect(current()).toEqual(want);
+      expect(SEGMENT_MODES).toContain(want.mode);
     }
   });
 
@@ -134,9 +151,10 @@ describe('结构级就地编辑', () => {
 
     expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈（新馆）']);
 
-    // 「从这天移除」只解除当天引用。
+    // 当晚住宿（p2）仍会作为夜间住地留在当天；改选机场（p1）验证「从这天移除」。
+    fireEvent.click(spotAt(container, 1, 0));
     fireEvent.click(screen.getByTestId('place-remove-from-day'));
-    expect(spotTexts(container, 1)).toEqual(['长水机场']);
+    expect(spotTexts(container, 1)).toEqual(['听松客栈（新馆）']);
   });
 
   it('详情栏改口碑取舍 → 全国三值枚举，落到地点 chip 的「可跳过」样式上', () => {

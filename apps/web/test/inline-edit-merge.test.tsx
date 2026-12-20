@@ -26,13 +26,17 @@ vi.mock('../src/services/http/onlineApi', () => {
     listVersions: vi.fn(async () => []),
     listMembers: vi.fn(async () => []),
     saveItineraryVersion: vi.fn(
-      async (input: { planId: string; trip: unknown; source: string; note?: string }) => {
+      async (input: { planId: string; ops?: unknown[]; source: string; note?: string }) => {
         seq += 1;
+        const { applyTripOps } = await import('@tripatlas/core');
+        const { buildEditTripV1, compileEditTrip } = await import('./support/editHarness');
+        const trip = applyTripOps(buildEditTripV1(), (input.ops ?? []) as Parameters<typeof applyTripOps>[1]);
         return {
           id: `iv_saved_${seq}`,
           plan_id: input.planId,
           version_no: 10 + seq,
-          data: input.trip,
+          trip,
+          data: compileEditTrip(trip),
           phases: [],
           created_at: '2031-05-01T00:00:00.000Z',
           source: input.source,
@@ -126,12 +130,16 @@ describe('30 秒窗口合并为一个版本', () => {
     const payload = saveMock.mock.calls[0]![0];
     expect(payload.source).toBe('manual');
     expect(payload.note).toBe(EDIT_SAVE_NOTE);
-    // 五处改动都在同一个版本里。
-    const saved = payload.trip;
+    // 五处改动以 TripOp 列表提交，落在同一个版本里（服务端对基准 v1 应用同一批 ops）。
+    expect(payload.ops && payload.ops.length).toBe(5);
+    expect(payload.baseVersionId).toBe('iv_1');
+    const { applyTripOps } = await import('@tripatlas/core');
+    const { buildEditTripV1, compileEditTrip } = await import('./support/editHarness');
+    const saved = compileEditTrip(applyTripOps(buildEditTripV1(), payload.ops ?? []));
     expect(saved.days[0]!.slots.morning).toBe('清早飞大理');
     expect(saved.days[0]!.slots.afternoon).toBe('午后入住');
     expect(saved.days[0]!.note).toBe('记得带外套与防晒');
-    expect(saved.meals['m1_lunch']!.text).toBe('过桥米线');
+    expect(saved.meals['m1-lunch']!.text).toBe('过桥米线');
     expect(saved.days[1]!.title).toBe('2/6 洱海骑行');
 
     // 落库后缓冲清空，「未保存」提示消失。
@@ -154,6 +162,12 @@ describe('30 秒窗口合并为一个版本', () => {
       vi.advanceTimersByTime(DEFAULT_MERGE_WINDOW_MS);
     });
     expect(saveMock).toHaveBeenCalledTimes(2);
-    expect(saveMock.mock.calls[1]![0].trip.days[1]!.slots.morning).toBe('第二次改动');
+    const second = saveMock.mock.calls[1]![0];
+    const { applyTripOps } = await import('@tripatlas/core');
+    const { buildEditTripV1, compileEditTrip } = await import('./support/editHarness');
+    // 第 2 天上午只有景区步骤，编译器会在正文后补地点名。
+    expect(compileEditTrip(applyTripOps(buildEditTripV1(), second.ops ?? [])).days[1]!.slots.morning).toBe(
+      '第二次改动（洱海生态廊道）',
+    );
   });
 });

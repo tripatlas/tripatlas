@@ -7,6 +7,7 @@ import {
   DRAFT_TTL_DAYS,
   buildDraftConflict,
   isDraftExpired,
+  prepareStoredTrip,
   renderAiTxt,
   type AttachmentMeta,
   type DraftIssue,
@@ -145,6 +146,7 @@ function toUiVersionDetail(version: CoreVersionDetail): import('@tripatlas/core/
   return {
     ...toUiVersionSummary(version),
     plan_id: version.planId,
+    trip: version.trip,
     data: version.data,
     phases: version.phases,
   };
@@ -360,6 +362,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     return {
       ...toDraftSummary(record),
       payload: record.payload,
+      trip: record.trip,
       issues,
       reply: null,
       created_by: null,
@@ -536,7 +539,9 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     },
     async saveItineraryVersion(input) {
       const saved = await app.itinerary.saveVersion(input.planId, {
-        trip: input.trip,
+        ...(input.trip !== undefined ? { trip: input.trip } : {}),
+        ...(input.ops !== undefined ? { ops: input.ops } : {}),
+        ...(input.baseVersionId !== undefined ? { baseVersionId: input.baseVersionId } : {}),
         source: input.source,
         ...(input.importLevel ? { importLevel: input.importLevel } : {}),
         ...(input.note ? { note: input.note } : {}),
@@ -550,7 +555,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       const active = await app.itinerary.getActive(planId);
       if (!active) throw new Error('当前计划还没有可编辑的行程');
       const saved = await app.itinerary.saveVersion(planId, {
-        trip: active.data,
+        trip: active.trip,
         source: 'manual',
         note: '更新行程阶段',
       });
@@ -676,12 +681,19 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         baseVersionId = active?.id ?? null;
         baseVersionNo = active?.versionNo ?? 0;
       }
+      let prepared: ReturnType<typeof prepareStoredTrip>;
+      try {
+        prepared = prepareStoredTrip(body.trip, plan);
+      } catch (error) {
+        throw new Error(error instanceof Error ? error.message : '草稿不是有效的 Trip v1 行程');
+      }
       const record: DraftRecord = {
         id: newId('draft'),
         planId,
         baseVersionId,
         baseVersionNo,
-        payload: body.payload,
+        trip: prepared.trip,
+        payload: prepared.view,
         issues: body.issues ?? [],
         sourceChannel: body.source_channel,
         status: 'pending',
@@ -742,7 +754,6 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     async getChannels() {
       return {
         mcp: { enabled: false, endpoint: '', token_ready: false },
-        html: true,
         readonly_text: true,
       };
     },

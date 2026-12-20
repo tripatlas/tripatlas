@@ -7,9 +7,8 @@
  * - 只有「采纳」才由行程域 `createVersion` 落一个**新版本**（`source = 'ai'`，
  * `note = 采纳自草稿（基于 vN）`），人确认才生效（规格 §2.5）。
  *
- * 【载荷口径复用】草稿的 `payload` 必须能通过与落版本**同一套**校验 ——
- * 因此这里直接复用 `itinerary/service.ts` 的 `sanitizeTripPayload`（R-2 / R-3），
- * 绝不新写一份字段口径。
+ * 【载荷口径复用】草稿的 `payload` 存 Trip v1 作者态，必须通过与落版本**同一套**校验 ——
+ * 这里直接复用共享的 `prepareStoredTrip`，读取时再编译成只读视图。
  *
  * 【TTL 30 天】过期不是错误状态，而是**时间推导**：
  * - 读取（GET）→ `200` + `status: 'expired'` / `expired: true`；
@@ -19,15 +18,17 @@ import {
   DRAFT_SOURCE_CHANNELS,
   DRAFT_STATUSES,
   DRAFT_TTL_DAYS,
-  IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
   buildDraftConflict,
+  compileStoredTrip,
   isDraftExpired,
-  ledgerStrippedIssue,
-  prepareTripPayload,
+  isTripV1,
+  prepareStoredTrip,
   type DraftConflict,
   type DraftIssue,
   type DraftSourceChannel,
   type DraftStatus,
+  type Trip,
+  type TripData,
 } from '@tripatlas/core';
 import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
 
@@ -83,8 +84,10 @@ export interface DraftSummary {
 
 /** 草稿详情（`GET /api/drafts/:id`）。 */
 export interface DraftView extends DraftSummary {
-  /** 完整 `TripData`（与真源同构）。 */
-  payload: Record<string, unknown>;
+  /** 编译后的只读视图（渲染 / 对比用）。 */
+  payload: TripData;
+  /** Trip v1 作者态（唯一真源）。 */
+  trip: Trip;
   /** 提示项全文。 */
   issues: DraftIssue[];
   /** 打回时给 AI 的回话。 */
@@ -99,8 +102,6 @@ export interface DraftView extends DraftSummary {
   diff: TripDiff | null;
   /** 基准落后于当前版本时，当前版本与草稿的差异（用户真正会覆盖的内容）；无冲突时为 `null`。 */
   conflict_diff: TripDiff | null;
-  /** Trip v3 作者态（AI 草稿才有；普通导入/手改草稿为 null）。 */
-  trip_v3?: Record<string, unknown> | null;
 }
 
 /** 创建草稿的响应（`POST /api/plans/:planId/drafts`）。 */
@@ -141,10 +142,8 @@ export interface DraftServiceDeps extends ItineraryServiceDeps {
 
 /** 创建草稿入参。 */
 export interface DraftCreateInput {
-  /** 完整行程载荷（可含记账域字段 → 会被剥离）。 */
-  payload: Record<string, unknown>;
-  /** Trip v3 作者态（AI 生成/编辑草稿传入；采纳后随版本一起落库）。 */
-  author_v3?: Record<string, unknown>;
+  /** Trip v1 作者态（唯一真源；采纳后原样落库）。 */
+  trip: Record<string, unknown>;
   /** 来源通道。 */
   source_channel: DraftSourceChannel;
   /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */
@@ -185,26 +184,52 @@ function parseIssues(text: string | null | undefined): DraftIssue[] {
     .filter((item): item is DraftIssue => item !== null);
 }
 
-/** 从草稿载荷里取标题（脏数据降级为空字符串）。 */
+/** 从草稿载荷里取标题（Trip v1 的 title；脏数据降级为空字符串）。 */
 function draftTitleOf(row: DraftRow): string {
-  const payload = parseJson<Record<string, unknown>>(row.payload, {});
-  return typeof payload['title'] === 'string' ? payload['title'].trim() : '';
+  const payload = parseJson<unknown>(row.payload, null);
+  return isTripV1(payload) ? payload.title.trim() : '';
 }
 
-/** 从草稿载荷里取行程摘要（脏数据降级为 0）。 */
-function draftTripSummaryOf(row: DraftRow): { days: number; places: number; budget_items: number } {
-  const payload = parseJson<Record<string, unknown>>(row.payload, {});
-  const count = (key: string): number => {
-    const value = payload[key];
-    return Array.isArray(value) ? value.length : 0;
-  };
-  return { days: count('days'), places: count('places'), budget_items: count('budget_items') };
+/** 从草稿载荷里取行程摘要（Trip v1 编译后统计；脏数据降级为 0）。 */
+function draftTripSummaryOf(
+  row: DraftRow,
+  plan?: unknown,
+): { days: number; places: number; budget_items: number } {
+  const payload = parseJson<unknown>(row.payload, null);
+  if (!isTripV1(payload)) return { days: 0, places: 0, budget_items: 0 };
+  if (plan !== undefined) {
+    try {
+      const compiled = compileStoredTrip(payload, plan);
+      return {
+        days: compiled.view.days.length,
+        places: compiled.view.places.length,
+        budget_items: compiled.view.budget_items.length,
+      };
+    } catch {
+      // 回退为 v1 结构统计
+    }
+  }
+  return { days: payload.days.length, places: Object.keys(payload.places).length, budget_items: 0 };
+}
+
+/** 把存储的 Trip v1 编译成只读视图。 */
+function compileDraftPayload(raw: string, plan: unknown): { trip: Trip; data: TripData } {
+  const parsed = parseJson<unknown>(raw, null);
+  try {
+    const compiled = compileStoredTrip(parsed, plan);
+    return { trip: compiled.trip, data: compiled.view };
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'draft_not_trip_v1' },
+      error instanceof Error ? error.message : '草稿不是有效的 Trip v1 数据',
+    );
+  }
 }
 
 // ── 构造响应 ───────────────────────────────────────────────────────────
 
 /** 行 → 摘要。 */
-function toSummary(row: DraftRow, at: string): DraftSummary {
+function toSummary(row: DraftRow, at: string, plan?: unknown): DraftSummary {
   const expired = isDraftExpired(row.status, row.expires_at, at);
   return {
     id: row.id,
@@ -219,7 +244,7 @@ function toSummary(row: DraftRow, at: string): DraftSummary {
     expired,
     adopted_version_id: row.adopted_version_id ?? null,
     issues_count: parseIssues(row.issues).length,
-    trip_summary: draftTripSummaryOf(row),
+    trip_summary: draftTripSummaryOf(row, plan),
   };
 }
 
@@ -246,13 +271,15 @@ function draftConflictOf(
  */
 async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView> {
   const at = nowIso();
-  const summary = toSummary(row, at);
+  const plan = await deps.plans.findById(row.plan_id);
+  if (!plan) throw AppError.notFound('计划不存在');
+  const summary = toSummary(row, at, plan);
   const versions = await deps.itinerary.listByPlan(row.plan_id);
   const active = await deps.itinerary.findActive(row.plan_id);
   const currentRow = active ?? versions[0];
   const currentVersionNo = Number(currentRow?.version_no ?? 0);
   const currentVersionId = currentRow?.id ?? null;
-  const payload = parseJson<Record<string, unknown>>(row.payload, {});
+  const draftCompiled = compileDraftPayload(row.payload, plan);
 
   let baseline: ItineraryVersionRow | undefined;
   if (summary.base_version_id) {
@@ -265,20 +292,20 @@ async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView>
     summary.base_version_no,
     currentVersionNo,
   );
-  const baselineData = baseline ? parseJson<Record<string, unknown> | null>(baseline.data_json, null) : null;
+  const baselineData = baseline ? compileDraftPayload(baseline.data_json, plan).data : null;
   const currentData =
-    conflict && currentRow ? parseJson<Record<string, unknown> | null>(currentRow.data_json, null) : null;
+    conflict && currentRow ? compileDraftPayload(currentRow.data_json, plan).data : null;
 
   return {
     ...summary,
-    payload,
+    payload: draftCompiled.data,
+    trip: draftCompiled.trip,
     issues: parseIssues(row.issues),
     reply: row.reply ?? null,
     created_by: row.created_by ?? null,
     conflict,
-    diff: baselineData ? diffTrips(baselineData, payload) : null,
-    conflict_diff: currentData ? diffTrips(currentData, payload) : null,
-    ...(row.author_json ? { trip_v3: parseJson<Record<string, unknown> | null>(row.author_json, null) } : {}),
+    diff: baselineData ? diffTrips(baselineData, draftCompiled.data) : null,
+    conflict_diff: currentData ? diffTrips(currentData, draftCompiled.data) : null,
   };
 }
 
@@ -313,12 +340,16 @@ export async function createDraft(
   actor: DraftActor,
   input: DraftCreateInput,
 ): Promise<DraftCreated> {
-  // 1) 载荷口径与落版本完全一致：复用共享核心的净化与 CRS 归一化规则。
-  const prepared = prepareTripPayload(input.payload, { derivePhases: false });
-  if (prepared.unknownFields.length > 0) {
+  // 1) 载荷口径与落版本完全一致：Trip v1 写入前校验 → 规范化 → 编译。
+  const plan = await deps.plans.findById(planId);
+  if (!plan) throw AppError.notFound('计划不存在');
+  let prepared: ReturnType<typeof prepareStoredTrip>;
+  try {
+    prepared = prepareStoredTrip(input.trip, plan);
+  } catch (error) {
     throw AppError.validation(
-      { unknown_fields: prepared.unknownFields },
-      `草稿载荷包含未知字段：${prepared.unknownFields.join(', ')}`,
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '草稿不是有效的 Trip v1 行程',
     );
   }
 
@@ -353,9 +384,13 @@ export async function createDraft(
   const baseVersionId = baseVersionRow?.id ?? null;
   const baseVersionNo = versionNoOf(baseVersionRow);
 
-  const issues: DraftIssue[] = [...(input.issues ?? [])];
-  if (prepared.ledgerFields.length > 0) issues.push(ledgerStrippedIssue(prepared.ledgerFields));
-  const payload = prepared.payload;
+  const issues: DraftIssue[] = [
+    ...(input.issues ?? []),
+    ...prepared.validation
+      .filter((issue) => issue.severity === 'warn')
+      .map((issue) => ({ code: issue.code, message: issue.message, fields: [issue.path], kept: true })),
+  ];
+  const payload = prepared.trip;
 
   const draftId = newId('draft');
   const createdAt = nowIso();
@@ -369,7 +404,6 @@ export async function createDraft(
       versionNo: baseVersionNo,
       baseVersionId,
       payloadJson: JSON.stringify(payload),
-      authorJson: input.author_v3 ? JSON.stringify(input.author_v3) : null,
       issuesJson: issues.length > 0 ? JSON.stringify(issues) : null,
       sourceChannel: input.source_channel,
       status: 'pending',
@@ -481,8 +515,9 @@ export async function listDrafts(
   filter: DraftStatus | 'expired' | 'all' = 'pending',
 ): Promise<DraftSummary[]> {
   const at = nowIso();
+  const plan = await deps.plans.findById(planId);
   const rows = await deps.drafts.listByPlan(planId, filter === 'all' || filter === 'expired' ? undefined : filter);
-  const summaries = rows.map((row) => toSummary(row, at));
+  const summaries = rows.map((row) => toSummary(row, at, plan));
   if (filter === 'expired') return summaries.filter((item) => item.expired);
   return summaries;
 }
@@ -540,18 +575,6 @@ export async function adoptDraft(
     }
     if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
 
-    // 导入草稿的内容门禁：只保留文字 / 空行程 / 用户未处理完的草稿不能写成正式版本。
-    const lockedIssues = parseIssues(row.issues);
-    if (
-      row.source_channel.startsWith('inbox_') &&
-      lockedIssues.some((issue) => issue.code === IMPORT_DRAFT_NOT_ADOPTABLE_CODE)
-    ) {
-      throw AppError.conflict(
-        { reason: 'draft_not_adoptable', draft_id: row.id },
-        '这份导入草稿内容不完整，只能查看，不能采纳为正式行程',
-      );
-    }
-
     const active = await deps.itinerary.findActive(row.plan_id);
     const versions = await deps.itinerary.listByPlan(row.plan_id);
     const currentRow = active ?? versions[0];
@@ -561,22 +584,15 @@ export async function adoptDraft(
     // 基准落后（或基准版本 ID 已不是当前生效版本）仍允许采纳，但响应里带 `conflict`
     // （前端提示「基于 v5，当前 v7」）；版本冲突以 version_id 为唯一依据。
     const conflict = draftConflictOf(baseVersionId, currentVersionId, baseVersionNo, currentVersionNo);
-    const payload = parseJson<Record<string, unknown>>(row.payload, {});
-    if (row.source_channel.startsWith('inbox_')) {
-      const days = payload['days'];
-      if (!Array.isArray(days) || days.length === 0) {
-        throw AppError.conflict(
-          { reason: 'draft_empty_itinerary', draft_id: row.id },
-          '这份导入草稿没有每日安排，不能采纳为正式行程',
-        );
-      }
-    }
+    const plan = await deps.plans.findById(row.plan_id);
+    if (!plan) throw AppError.notFound('计划不存在');
+    const draftCompiled = compileDraftPayload(row.payload, plan);
 
     // 与当前生效版本内容完全一致 → 不生成新版本（避免“什么都没改也升级版本”）。
     if (currentVersionNo > 0) {
       if (currentRow) {
-        const currentData = parseJson<Record<string, unknown>>(currentRow.data_json, {});
-        if (!diffTrips(currentData, payload).has_changes) {
+        const currentData = compileDraftPayload(currentRow.data_json, plan).data;
+        if (!diffTrips(currentData, draftCompiled.data).has_changes) {
           throw AppError.conflict(
             { reason: 'draft_no_changes', draft_id: row.id, current_version_no: currentVersionNo },
             '内容和当前版本相同，不会生成新版本',
@@ -587,9 +603,8 @@ export async function adoptDraft(
 
     // 嵌套事务在驱动层退化为 SAVEPOINT，仍属于当前外层事务；失败会整体回滚。
     const version = await createVersion(deps, row.plan_id, actor.userId, {
-      payload,
-      ...(row.author_json ? { author_v3: parseJson<Record<string, unknown> | null>(row.author_json, null) } : {}),
-      source: 'ai',
+      payload: draftCompiled.trip as unknown as Record<string, unknown>,
+      source: row.source_channel === 'manual' ? 'manual' : 'ai',
       note: baseVersionId === null ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
       base_version_id: baseVersionId,
     });

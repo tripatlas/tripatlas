@@ -25,14 +25,12 @@ export interface AiChannels {
     endpoint: string;
     token_ready: boolean;
   };
-  html: boolean;
   readonly_text: boolean;
 }
 
-/** 默认值：MCP 未开启，HTML 与只读文本可用。 */
+/** 默认值：MCP 未开启，只读文本可用。 */
 const FALLBACK_CHANNELS: AiChannels = {
   mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-  html: true,
   readonly_text: true,
 };
 
@@ -51,7 +49,6 @@ function normalizeChannels(raw: unknown): AiChannels {
       endpoint: typeof mcpRaw['endpoint'] === 'string' ? mcpRaw['endpoint'] : '/api/mcp',
       token_ready: mcpRaw['token_ready'] === true,
     },
-    html: record['html'] !== false,
     readonly_text: record['readonly_text'] !== false,
   };
 }

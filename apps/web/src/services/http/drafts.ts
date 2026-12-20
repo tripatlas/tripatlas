@@ -11,12 +11,13 @@ import { request } from './client';
 import type { ItineraryVersionDetail } from '@tripatlas/ui/online';
 import type { TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
+import type { Trip } from '@tripatlas/core';
 
 /** 界面可见的三档（与服务端 `tier` 无关，这里只用于文案）。 */
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
 
 /** 草稿来源通道。 */
-export type DraftSourceChannel = 'inbox_html' | 'inbox_json' | 'inbox_text' | 'ai_mcp' | 'platform_ai' | 'manual';
+export type DraftSourceChannel = 'ai_mcp' | 'platform_ai' | 'manual';
 
 /** 一条草稿提示。 */
 export interface DraftIssue {
@@ -56,7 +57,10 @@ export interface DraftSummary {
 
 /** 草稿详情。 */
 export interface DraftView extends DraftSummary {
+  /** 编译后的只读视图（渲染 / 对比用）。 */
   payload: TripData;
+  /** Trip v1 作者态（唯一真源）。 */
+  trip: Trip;
   issues: DraftIssue[];
   reply: string | null;
   created_by: string | null;
@@ -67,9 +71,9 @@ export interface DraftView extends DraftSummary {
   conflict_diff: TripDiff | null;
 }
 
-/** 新建草稿入参。 */
+/** 新建草稿入参（Trip v1 作者态）。 */
 export interface CreateDraftInput {
-  payload: TripData;
+  trip: Trip;
   source_channel: DraftSourceChannel;
   /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */
   base_version_id?: string | null;
@@ -81,7 +85,7 @@ export interface CreateDraftInput {
 export const draftsApi = {
   /** 新建草稿（**不落版本**）。 */
   create: (planId: string, body: CreateDraftInput) =>
-    request<Omit<DraftView, 'payload' | 'issues' | 'reply' | 'created_by' | 'diff' | 'conflict_diff'>>(
+    request<Omit<DraftView, 'payload' | 'trip' | 'issues' | 'reply' | 'created_by' | 'diff' | 'conflict_diff'>>(
       `/api/plans/${encodeURIComponent(planId)}/drafts`,
       { method: 'POST', body },
     ),

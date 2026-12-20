@@ -1,21 +1,19 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 「和 AI 改」抽屉：平台 AI 整份改写、外部 AI 通道（MCP / HTML 任务包 / 只读链接）与任务包纯函数。
+ * 「和 AI 改」抽屉：平台 AI 生成修改草稿与外部 AI 接入（MCP / 只读文本 / 只读链接 / 导入入口）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { extractDataRegion } from '@tripatlas/core/contract';
-import type { TripData } from '@tripatlas/core/types';
 import type { Permissions } from '@tripatlas/ui/online';
 
 const aiMock = vi.hoisted(() => ({
   channels: {
     mcp: { enabled: false, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: false },
-    html: true,
     readonly_text: true,
   },
   txt: '# 只读行程\n第 1 天 抵达大理',
+  txtError: false,
 }));
 
 const repoMock = vi.hoisted(() => ({
@@ -68,7 +66,10 @@ const repoMock = vi.hoisted(() => ({
 
 vi.mock('../src/services/http/ai', () => ({
   getAiChannels: vi.fn(async () => aiMock.channels),
-  getAiTxt: vi.fn(async () => aiMock.txt),
+  getAiTxt: vi.fn(async () => {
+    if (aiMock.txtError) throw new Error('只读文本暂不可用');
+    return aiMock.txt;
+  }),
 }));
 
 vi.mock('../src/services/http/onlineApi', () => ({
@@ -111,7 +112,6 @@ vi.mock('../src/services/http/onlineApi', () => ({
 
 const { AiDrawer: SharedAiDrawer } = await import('@tripatlas/ui/online');
 const AiDrawer = withTestServices(SharedAiDrawer);
-const { buildTaskPackage } = await import('@tripatlas/ui/online');
 const { buildEditTrip } = await import('./support/editHarness');
 
 let writeTextMock: ReturnType<typeof vi.fn>;
@@ -136,14 +136,6 @@ function makePermissions(capabilities: string[]): Permissions {
     error: null,
     refresh: async () => undefined,
   };
-}
-
-function parseTripFromHtml(html: string): TripData {
-  const region = extractDataRegion(html);
-  expect(region.found).toBe(true);
-  const parsed = JSON.parse(region.raw ?? '{}') as { trip?: TripData };
-  if (!parsed.trip) throw new Error('数据区缺少 trip');
-  return parsed.trip;
 }
 
 function blobText(blob: Blob): Promise<string> {
@@ -197,12 +189,26 @@ function renderDrawer(options: { permissions?: Permissions; baseVersionId?: stri
   return container;
 }
 
+function enableMcp(tokens: { ready: true } | { ready: false } = { ready: true }): void {
+  aiMock.channels = {
+    mcp: { enabled: true, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: tokens.ready },
+    readonly_text: true,
+  };
+  repoMock.mcp = {
+    ...repoMock.mcp,
+    enabled: true,
+    has_token: tokens.ready,
+    token: tokens.ready ? 'tmcp_secret' : null,
+    token_hint: tokens.ready ? 'cret' : null,
+  };
+}
+
 beforeEach(() => {
   aiMock.channels = {
     mcp: { enabled: false, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: false },
-    html: true,
     readonly_text: true,
   };
+  aiMock.txtError = false;
   repoMock.options = {
     personal_configured: true,
     personal_model: 'deepseek-chat',
@@ -247,7 +253,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('平台 AI 整份改写', () => {
+describe('平台 AI 生成修改草稿', () => {
   it('只开放整份范围，局部范围置灰', async () => {
     renderDrawer();
     const dayScope = await screen.findByTestId('ai-scope-day');
@@ -257,7 +263,7 @@ describe('平台 AI 整份改写', () => {
     expect(screen.getByTestId('ai-scope-all').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('提交后带当前版本 ID 与场景要求发起整份改写，并跳转草稿评审', async () => {
+  it('提交后带当前版本 ID 与场景要求发起生成，并跳转草稿评审', async () => {
     renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
     await waitFor(() =>
       expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
@@ -286,7 +292,7 @@ describe('平台 AI 整份改写', () => {
     expect(String(draftRoute.getAttribute('data-state'))).toContain('"origin":["/"]');
   });
 
-  it('没有编辑权限时禁用改写并给出说明', async () => {
+  it('没有编辑权限时禁用生成并给出说明', async () => {
     renderDrawer({ permissions: makePermissions(['itinerary:read']) });
     expect(await screen.findByTestId('ai-write-disabled')).toBeTruthy();
     expect((screen.getByTestId('ai-platform-submit') as HTMLButtonElement).disabled).toBe(true);
@@ -307,53 +313,27 @@ describe('平台 AI 整份改写', () => {
 });
 
 describe('外部 AI 接入', () => {
-  it('默认展示精简任务包开关；下载的任务包含完整数据并跳过预算', async () => {
-    const trip = buildEditTrip();
-    trip.budget_items = [
-      { id: 'b1', day_no: 1, category: '门票', item: '洱海骑行', low: 50, high: 80, node_key: `d1-spot-${trip.places[0]?.key ?? 'p1'}` },
-      { id: 'b2', day_no: 2, category: '餐饮', item: '烤鱼', low: 80, high: 120, node_key: 'd2-meal-dinner' },
-    ];
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <AiDrawer
-          open
-          onClose={() => undefined}
-          trip={trip}
-          planId="plan_edit"
-          baseVersionId="ver_active"
-          baseVersionNo={2}
-          permissions={makePermissions(['itinerary:read', 'itinerary:write'])}
-        />
-      </MemoryRouter>,
-    );
+  it('MCP 未开启时只展示说明，不再出现任务包下载与渠道选择', async () => {
+    renderDrawer();
     fireEvent.click(screen.getByTestId('ai-mode-external'));
-    expect(await screen.findByTestId('ai-mcp-card')).toBeTruthy();
-    expect(screen.getByTestId('ai-mcp-card').textContent).toContain('尚未在平台管理中开启');
-    expect(screen.queryByTestId('ai-compact')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('ai-check-budget'));
-    fireEvent.click(screen.getByTestId('ai-generate'));
-    await waitFor(() => expect(createObjectURLMock).toHaveBeenCalledTimes(1));
-    const html = await blobText(lastBlob as Blob);
-    expect(parseTripFromHtml(html).budget_items).toHaveLength(0);
-    const budgetItem = await screen.findByTestId('ai-check-item-budget');
-    expect(budgetItem.getAttribute('data-included')).toBe('false');
-    expect(await screen.findByText(/开场白已复制/)).toBeTruthy();
+    const card = await screen.findByTestId('ai-mcp-card');
+    expect(card.textContent).toContain('平台暂未开启外部 AI 接入（MCP）');
+    const buttonLabels = screen
+      .queryAllByRole('button')
+      .map((button) => button.textContent ?? '')
+      .join('|');
+    expect(buttonLabels).not.toContain('任务包');
+    expect(buttonLabels).not.toContain('材料包');
+    expect(screen.queryAllByRole('checkbox')).toEqual([]);
+    expect(screen.queryByText('带走清单')).toBeNull();
+    expect(screen.queryByText(/单文件 HTML/)).toBeNull();
+    expect(screen.queryByText('这次会带走什么')).toBeNull();
+    expect(screen.getByTestId('ai-readonly-card')).toBeTruthy();
+    expect(screen.getByTestId('ai-import-entry-card')).toBeTruthy();
   });
 
-  it('MCP 开启且有令牌时默认选中 MCP，可复制配置与带场景/修改要求的提示词', async () => {
-    aiMock.channels = {
-      mcp: { enabled: true, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: true },
-      html: true,
-      readonly_text: true,
-    };
-    repoMock.mcp = {
-      ...repoMock.mcp,
-      enabled: true,
-      has_token: true,
-      token: 'tmcp_secret',
-      token_hint: 'cret',
-    };
+  it('MCP 开启且有令牌时展示连接配置与带场景/修改要求的提示词', async () => {
+    enableMcp();
     renderDrawer();
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     // 修改要求在外部 AI 模式下同样可见、可用。
@@ -361,9 +341,14 @@ describe('外部 AI 接入', () => {
     fireEvent.change(screen.getByTestId('ai-edit-requirement'), {
       target: { value: '第二天下午改成洱海骑行' },
     });
-    expect(await screen.findByTestId('ai-channel-mcp')).toBeTruthy();
-    expect(screen.getByTestId('ai-channel-mcp').getAttribute('aria-pressed')).toBe('true');
     expect(await screen.findByTestId('mcp-copy-config')).toBeTruthy();
+    expect(screen.queryByText('用哪种方式交给外部 AI')).toBeNull();
+    expect(
+      screen
+        .queryAllByRole('button')
+        .map((button) => button.textContent ?? '')
+        .join('|'),
+    ).not.toContain('任务包');
     expect((screen.getByTestId('mcp-endpoint') as HTMLInputElement).value).toBe(
       'https://tripatlas.example.test/api/mcp',
     );
@@ -387,21 +372,10 @@ describe('外部 AI 接入', () => {
     expect(promptText).toContain('第二天下午改成洱海骑行');
     expect(promptText).toContain('必须调用上述 TripAtlas MCP 工具');
     expect(promptText).not.toContain('tmcp_secret');
-
-    // 可切回材料包，任务包开场白也带上修改要求。
-    fireEvent.click(screen.getByTestId('ai-channel-package'));
-    fireEvent.click(await screen.findByTestId('ai-generate'));
-    await waitFor(() => expect(writeTextMock).toHaveBeenCalled());
-    expect(String(writeTextMock.mock.calls.at(-1)![0])).toContain('我的补充要求：第二天下午改成洱海骑行');
   });
 
   it('MCP 已开启但没有令牌时默认展示连接引导，一键生成并复制配置', async () => {
-    aiMock.channels = {
-      mcp: { enabled: true, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: false },
-      html: true,
-      readonly_text: true,
-    };
-    repoMock.mcp = { ...repoMock.mcp, enabled: true };
+    enableMcp({ ready: false });
     renderDrawer();
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     fireEvent.click(await screen.findByTestId('mcp-create-token'));
@@ -430,6 +404,20 @@ describe('外部 AI 接入', () => {
 
     fireEvent.click(screen.getByTestId('ai-readonly'));
     await waitFor(() => expect(createObjectURLMock).toHaveBeenCalled());
+    expect(await blobText(lastBlob as Blob)).toBe(aiMock.txt);
+    expect((await screen.findByTestId('ai-toast')).textContent).toContain('只读文件已下载');
+  });
+
+  it('只读文本获取失败时提示稍后再试', async () => {
+    aiMock.txtError = true;
+    renderDrawer({
+      permissions: makePermissions(['itinerary:read', 'itinerary:write']),
+    });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    fireEvent.click(await screen.findByTestId('ai-readonly'));
+    const toast = await screen.findByTestId('ai-toast');
+    expect(toast.textContent).toBe('暂时拿不到只读材料，请稍后再试');
+    expect(toast.textContent).not.toContain('任务包');
   });
 
   it('无分享权限时禁用只读链接生成', async () => {
@@ -438,7 +426,7 @@ describe('外部 AI 接入', () => {
     expect((await screen.findByTestId('ai-readonly-link') as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('材料包模式下有「导入 AI 改好的内容」入口，点击进入导入页并带上来源', async () => {
+  it('外部 AI 模式有「导入 AI 改好的内容」入口，点击进入导入页并带上来源', async () => {
     renderDrawer();
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     const entry = await screen.findByTestId('ai-import-entry');
@@ -451,21 +439,10 @@ describe('外部 AI 接入', () => {
   });
 
   it('MCP 模式下同样能看到导入入口', async () => {
-    aiMock.channels = {
-      mcp: { enabled: true, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: true },
-      html: true,
-      readonly_text: true,
-    };
-    repoMock.mcp = {
-      ...repoMock.mcp,
-      enabled: true,
-      has_token: true,
-      token: 'tmcp_secret',
-      token_hint: 'cret',
-    };
+    enableMcp();
     renderDrawer();
     fireEvent.click(screen.getByTestId('ai-mode-external'));
-    expect(await screen.findByTestId('ai-channel-mcp')).toBeTruthy();
+    expect(await screen.findByTestId('mcp-copy-config')).toBeTruthy();
     expect(screen.getByTestId('ai-import-entry')).toBeTruthy();
   });
 
@@ -475,22 +452,5 @@ describe('外部 AI 接入', () => {
     const entry = await screen.findByTestId('ai-import-entry');
     expect((entry as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('ai-import-entry-card').textContent).toContain('需要行程编辑权限');
-  });
-});
-
-describe('taskPackage 纯函数', () => {
-  it('任务包默认精简且数据区完整，导入仍能还原同一行程', () => {
-    const trip = buildEditTrip();
-    const pkg = buildTaskPackage({
-      trip,
-      scope: 'all',
-      scenario: 'recolor',
-      includeBudget: true,
-      includeMembers: false,
-    });
-    expect(pkg.html).not.toContain('trip-contract-doc');
-    expect(pkg.html).not.toContain('trip-map-data');
-    expect(parseTripFromHtml(pkg.html).title).toBe(trip.title);
-    expect(pkg.opening).toContain('完整文件');
   });
 });

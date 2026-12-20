@@ -692,12 +692,8 @@ describe('QA · 反证检查（无 React 重画路径）', () => {
   it('renderTripHtml / renderTripFragment 只在同源渲染桥与导出入口被引用', () => {
     const allowed = new Set([
       'packages/ui/src/online/lib/tripRender.ts',
-      'packages/ui/src/online/lib/taskPackage.ts',
       'packages/ui/src/online/pages/SharePage.tsx',
       'src/pages/PlanDetailPage.tsx',
-      // 任务包（「和 AI 改」取材出口）只能经同源渲染器产出单文件 HTML，
-      // 是合法消费者；本文件只做数据层裁剪，绝不自造外壳。
-      'src/lib/taskPackage.ts',
     ]);
     const hits: string[] = [];
     for (const { rel: r, lines } of sourceFiles) {

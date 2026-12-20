@@ -24,6 +24,7 @@ import type {
   TripMeta,
   TripOverview,
 } from '../types/index.js';
+import type { Trip } from '../trip/types.js';
 
 /** 平台级角色（与计划内角色**互不推导**）。 */
 export type PlatformRole = 'user' | 'super_admin';
@@ -134,7 +135,9 @@ export interface ItineraryVersionSummary {
 export interface ItineraryVersionDetail extends ItineraryVersionSummary {
   /** 所属计划 id（服务端版本视图不含该字段，故可选，消费方不依赖）。 */
   plan_id?: string;
-  /** 行程正文。 */
+  /** Trip v1 作者态（唯一真源；编辑操作作用于它）。 */
+  trip: Trip;
+  /** 编译后的只读视图（渲染 / 导出 / 账单节点共用）。 */
   data: TripData;
   /** 派生阶段。 */
   phases: Phase[];

@@ -10,7 +10,18 @@
  * expenses / share-links / public / admin / drafts / AI 配置与生成任务。
  */
 
-import { createEmptyTrip } from '@tripatlas/core/contract';
+import {
+  applyTripOps,
+  compileStoredTrip,
+  isTripV1,
+  tripPlanContextFromPlan,
+  TripOpError,
+  type Trip,
+  type TripMove,
+  type TripOp,
+  type TripPlace,
+  type TripStep,
+} from '@tripatlas/core';
 import { diffTrips } from '@tripatlas/core/edit';
 import { avgOf } from '@tripatlas/core/money';
 
@@ -77,6 +88,8 @@ export interface FakeVersion {
  created_at: string;
  data: Record<string, unknown>;
  phases: unknown[];
+ /** Trip v1 作者态真源；旧 view-only 种子数据可省略。 */
+ trip?: Trip;
 }
 
 export interface FakeExpense {
@@ -140,6 +153,7 @@ export interface FakeDraft {
  expires_at: string;
  expired: boolean;
  adopted_version_id: string | null;
+ trip: Trip;
  payload: Record<string, unknown>;
  issues: Array<{ code: string; message: string; fields?: string[] }>;
  reply: string | null;
@@ -303,6 +317,25 @@ function activeVersion(planId: string): FakeVersion | undefined {
  return state.versions.find((v) => v.plan_id === planId && v.is_active);
 }
 
+/** 由假计划行构造 Trip v1 编译上下文。 */
+function planContextOf(plan: FakePlan) {
+ return tripPlanContextFromPlan({
+ title: plan.name,
+ origin: plan.origin,
+ destinations: plan.destinations,
+ start_date: plan.start_date,
+ end_date: plan.end_date,
+ headcount: plan.headcount,
+ budget_low_cents: plan.budget_low_cents,
+ budget_high_cents: plan.budget_high_cents,
+ });
+}
+
+/** 编译 Trip v1 作者态（与真实服务端同一套 core 管线）。 */
+function compileForPlan(trip: Trip, plan: FakePlan) {
+ return compileStoredTrip(trip, planContextOf(plan));
+}
+
 /** 成员视图。 */
 function memberView(m: FakeMember, selfId: string | null): Record<string, unknown> {
  const isMe = m.id === selfId;
@@ -340,7 +373,7 @@ function versionSummary(v: FakeVersion): Record<string, unknown> {
 
 /** 版本详情与当前版本。 */
 function versionDetail(v: FakeVersion): Record<string, unknown> {
- return { ...versionSummary(v), data: v.data, phases: v.phases, import_report: {} };
+ return { ...versionSummary(v), data: v.data, trip: v.trip, phases: v.phases, import_report: {} };
 }
 
 /** 计划详情视图（PlanView）。 */
@@ -553,6 +586,7 @@ function draftView(d: FakeDraft): Record<string, unknown> {
  expires_at: d.expires_at,
  expired: d.expired,
  adopted_version_id: d.adopted_version_id,
+ trip: d.trip,
  payload: d.payload,
  issues: d.issues,
  reply: d.reply,
@@ -695,8 +729,8 @@ function fakeAiJobView(job: FakeAiJob): Record<string, unknown> {
  return { ...job };
 }
 
-/** 为计划生成一份假的第一版 / 下一版行程载荷。 */
-function buildFakeGeneratedTrip(plan: FakePlan, daysInput?: number): Record<string, unknown> {
+/** 为计划生成一份假的 Trip v1 作者态行程（AI 生成草稿用）。 */
+function buildFakeGeneratedTripV1(plan: FakePlan, daysInput?: number): Trip {
  let days = 2;
  if (plan.start_date && plan.end_date) {
  const diff = Date.parse(`${plan.end_date}T00:00:00Z`) - Date.parse(`${plan.start_date}T00:00:00Z`);
@@ -704,26 +738,58 @@ function buildFakeGeneratedTrip(plan: FakePlan, daysInput?: number): Record<stri
  } else if (typeof daysInput === 'number' && daysInput >= 1) {
  days = daysInput;
  }
- const trip = createEmptyTrip(plan.name) as unknown as Record<string, unknown>;
- trip['meta'] = {
- travelers: plan.headcount,
- origin: plan.origin,
- destinations: plan.destinations,
- date_from: plan.start_date ?? '',
- date_to: plan.end_date ?? '',
- days,
- nights: Math.max(0, days - 1),
+ const origin = plan.origin || '出发地';
+ const destName = plan.destinations[0] ?? '目的地';
+ const places: Record<string, TripPlace> = {
+ home: { name: origin, type: 'city', city: origin },
+ dest: { name: destName, type: 'area', city: destName },
+ stay: { name: `${destName}住宿片区`, type: 'area', city: destName },
  };
- trip['days'] = Array.from({ length: days }, (_, i) => ({
- day_no: i + 1,
- title: `第 ${i + 1} 天`,
- place_keys: [],
- slots: { morning: `${plan.destinations[0] ?? '目的地'}游览`, afternoon: '自由活动', evening: '休息' },
- }));
- trip['budget_items'] = [
- { day_no: 1, category: '餐饮', item: '餐费', low: 100, high: 200, count_basis: 'per_person' },
+ const rail = (from: string, to: string): TripMove => ({
+ mode: 'rail',
+ how: `高铁 ${from}→${to}`,
+ cost: { low: 100, high: 200, basis: 'per_person' },
+ });
+ const list: Trip['days'] = [];
+ for (let i = 0; i < days; i++) {
+ const dayNo = i + 1;
+ const isLast = i === days - 1;
+ if (!isLast) {
+ const steps: TripStep[] = [
+ {
+ id: `d${dayNo}-1`,
+ place: 'dest',
+ slot: 'morning',
+ do: i === 0 ? `${destName}游览` : `${destName}深度游览`,
+ ...(i === 0 ? { move: rail(origin, destName) } : {}),
+ },
+ { id: `d${dayNo}-2`, place: 'stay', slot: 'evening', do: '入住休息' },
  ];
- return trip;
+ list.push({
+ title: i === 0 ? `抵达${destName}` : `第 ${dayNo} 天`,
+ steps,
+ meals: { dinner: { text: '当地晚餐', cost: { low: 50, high: 100, basis: 'per_person' } } },
+ night: { area: 'stay', cost: { low: 150, high: 300, basis: 'per_group' } },
+ });
+ } else if (days === 1) {
+ list.push({
+ title: `往返${destName}`,
+ steps: [
+ { id: `d${dayNo}-1`, place: 'dest', slot: 'morning', do: `${destName}游览`, move: rail(origin, destName) },
+ { id: `d${dayNo}-2`, place: 'home', slot: 'evening', do: `返回${origin}`, move: rail(destName, origin) },
+ ],
+ });
+ } else {
+ list.push({
+ title: `返回${origin}`,
+ steps: [
+ { id: `d${dayNo}-1`, place: 'dest', slot: 'morning', do: `${destName}自由活动` },
+ { id: `d${dayNo}-2`, place: 'home', slot: 'evening', do: `返回${origin}`, move: rail(destName, origin) },
+ ],
+ });
+ }
+ }
+ return { v: 1, title: plan.name, places, days: list };
 }
 
 /** 个人 AI 配置子路由（已登录）。 */
@@ -867,6 +933,17 @@ function fakeAiGenerationRoute(ctx: Ctx): Response | null {
  const baseVersion = requestedBaseId
    ? versions.find((v) => v.id === requestedBaseId)
    : activeVersion(planId);
+ let generated: Trip;
+ try {
+ generated = compileForPlan(buildFakeGeneratedTripV1(plan, daysInput), plan).trip;
+ } catch (error) {
+ job.status = 'failed';
+ job.error_code = 'AI_OUTPUT_INVALID';
+ job.error_message = error instanceof Error ? error.message : '生成结果无效';
+ job.finished_at = now();
+ return;
+ }
+ const compiled = compileForPlan(generated, plan);
  const draft: FakeDraft = {
  id: nextId('draft'),
  plan_id: planId,
@@ -878,7 +955,8 @@ function fakeAiGenerationRoute(ctx: Ctx): Response | null {
  expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
  expired: false,
  adopted_version_id: null,
- payload: buildFakeGeneratedTrip(plan, daysInput),
+ trip: compiled.trip,
+ payload: compiled.view as unknown as Record<string, unknown>,
  issues: [],
  reply: null,
  created_by: member.id,
@@ -1097,6 +1175,7 @@ async function route(ctx: Ctx): Promise<Response> {
  versions: versions.map(versionSummary),
  active: active ? versionSummary(active) : null,
  data: active?.data ?? null,
+ trip: active?.trip ?? null,
  phases: active?.phases ?? [],
  });
  }
@@ -1288,13 +1367,36 @@ function applyPlanPatch(plan: FakePlan, body: Record<string, unknown>): void {
  plan.updated_at = now();
 }
 
-/** 新建行程版本（扁平 payload）。 */
+/** 新建行程版本：接受 ops（相对基准作者态）或整份 Trip v1 payload。 */
 function createVersion(planId: string, body: Record<string, unknown>, userId: string): Response {
  const plan = state.plans.find((p) => p.id === planId);
  if (!plan) return errorRes(404, 'NOT_FOUND', '计划不存在');
- const payload = (body['payload'] as Record<string, unknown>) ?? {};
- const maxNo = state.versions.filter((v) => v.plan_id === planId).reduce((m, v) => Math.max(m, v.version_no), 0);
- state.versions.filter((v) => v.plan_id === planId).forEach((v) => { v.is_active = false; });
+ const versions = state.versions.filter((v) => v.plan_id === planId);
+ const ops = Array.isArray(body['ops']) ? (body['ops'] as TripOp[]) : null;
+ const payload = body['payload'];
+ let baseTrip: Trip | null = null;
+ if (ops) {
+ const requestedBaseId = typeof body['base_version_id'] === 'string' ? body['base_version_id'] : null;
+ const base = requestedBaseId ? versions.find((v) => v.id === requestedBaseId) : activeVersion(planId);
+ if (!base?.trip) return errorRes(409, 'CONFLICT', '基准版本没有可用的 Trip v1 作者态');
+ try {
+ baseTrip = applyTripOps(base.trip, ops);
+ } catch (error) {
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof TripOpError ? error.message : '补丁无法应用');
+ }
+ } else if (isTripV1(payload)) {
+ baseTrip = payload;
+ } else {
+ return errorRes(400, 'VALIDATION_FAILED', '请求必须提供 Trip v1 payload 或 ops 补丁');
+ }
+ let compiled: ReturnType<typeof compileForPlan>;
+ try {
+ compiled = compileForPlan(baseTrip, plan);
+ } catch (error) {
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
+ }
+ const maxNo = versions.reduce((m, v) => Math.max(m, v.version_no), 0);
+ versions.forEach((v) => { v.is_active = false; });
  const created: FakeVersion = {
  id: nextId('itin'),
  plan_id: planId,
@@ -1303,21 +1405,24 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
  ...(typeof body['import_level'] === 'string' ? { import_level: body['import_level'] as 'L0' | 'L1' | 'L2' } : {}),
  ...(typeof body['note'] === 'string' ? { note: body['note'] } : {}),
  fingerprint: `fp_${maxNo + 1}`,
- contract_version: String(payload['contract_version'] ?? '2.0'),
- renderer_version: String(payload['renderer_version'] ?? '1.3'),
+ contract_version: String(compiled.view.contract_version),
+ renderer_version: String(compiled.view.renderer_version),
  is_active: true,
  created_by: userId,
  created_at: now(),
- data: payload,
- phases: [],
+ data: compiled.view as unknown as Record<string, unknown>,
+ phases: compiled.phases,
+ trip: compiled.trip,
  };
  state.versions.push(created);
  plan.updated_at = now();
  return json(versionDetail(created), 201);
 }
 
-/** 创建草稿。 */
+/** 创建草稿：只接受 Trip v1 作者态，payload 由服务端编译。 */
 function createDraft(planId: string, body: Record<string, unknown>, userId: string): Response {
+ const plan = state.plans.find((p) => p.id === planId);
+ if (!plan) return errorRes(404, 'NOT_FOUND', '计划不存在');
  const versions = state.versions.filter((v) => v.plan_id === planId);
  const requestedBaseId = typeof body['base_version_id'] === 'string' ? body['base_version_id'] : null;
  const base = requestedBaseId
@@ -1326,18 +1431,27 @@ function createDraft(planId: string, body: Record<string, unknown>, userId: stri
  if (requestedBaseId && !base) {
    return errorRes(409, 'CONFLICT', '草稿基准版本不存在');
  }
+ const input = body['trip'];
+ if (!isTripV1(input)) return errorRes(400, 'VALIDATION_FAILED', '草稿必须提供 Trip v1 作者态 trip');
+ let compiled: ReturnType<typeof compileForPlan>;
+ try {
+ compiled = compileForPlan(input, plan);
+ } catch (error) {
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
+ }
  const draft: FakeDraft = {
  id: nextId('draft'),
  plan_id: planId,
  base_version_id: base?.id ?? null,
  base_version_no: base?.version_no ?? 0,
  status: 'pending',
- source_channel: String(body['source_channel'] ?? 'inbox_text'),
+ source_channel: String(body['source_channel'] ?? 'manual'),
  created_at: now(),
  expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
  expired: false,
  adopted_version_id: null,
- payload: (body['payload'] as Record<string, unknown> | undefined) ?? {},
+ trip: compiled.trip,
+ payload: compiled.view as unknown as Record<string, unknown>,
  issues: Array.isArray(body['issues']) ? (body['issues'] as FakeDraft['issues']) : [],
  reply: null,
  created_by: userId,
@@ -1352,21 +1466,28 @@ function adoptDraft(draftId: string): Response {
  if (!d) return errorRes(404, 'NOT_FOUND', '草稿不存在');
  const plan = state.plans.find((p) => p.id === d.plan_id);
  if (!plan) return errorRes(404, 'NOT_FOUND', '计划不存在');
+ let compiled: ReturnType<typeof compileForPlan>;
+ try {
+ compiled = compileForPlan(d.trip, plan);
+ } catch (error) {
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
+ }
  const maxNo = state.versions.filter((v) => v.plan_id === d.plan_id).reduce((m, v) => Math.max(m, v.version_no), 0);
  state.versions.filter((v) => v.plan_id === d.plan_id).forEach((v) => { v.is_active = false; });
  const created: FakeVersion = {
  id: nextId('itin'),
  plan_id: d.plan_id,
  version_no: maxNo + 1,
- source: 'ai',
+ source: d.source_channel === 'manual' ? 'manual' : 'ai',
  fingerprint: `fp_${maxNo + 1}`,
- contract_version: '2.0',
- renderer_version: '1.5',
+ contract_version: String(compiled.view.contract_version),
+ renderer_version: String(compiled.view.renderer_version),
  is_active: true,
  created_by: d.created_by,
  created_at: now(),
- data: d.payload,
- phases: [],
+ data: compiled.view as unknown as Record<string, unknown>,
+ phases: compiled.phases,
+ trip: compiled.trip,
  };
  state.versions.push(created);
  d.status = 'adopted';

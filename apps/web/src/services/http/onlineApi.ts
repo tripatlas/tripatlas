@@ -9,6 +9,7 @@
  */
 
 import type { Expense, Member, Phase, TripData } from '@tripatlas/core/types';
+import type { Trip, TripOp } from '@tripatlas/core';
 
 import { ApiError, downloadBlob, request, uploadOctets } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
@@ -386,6 +387,7 @@ export async function getItineraryBundle(planId: string): Promise<ItineraryBundl
   const activeDetail: ItineraryVersionDetail | null = bundle.active
     ? {
         ...bundle.active,
+        trip: bundle.activeTrip ?? ({} as Trip),
         data: bundle.activeData ?? ({} as TripData),
         phases: bundle.activePhases,
       }
@@ -432,15 +434,24 @@ async function runBoundVersionCreate(
   input: SaveItineraryVersionInput,
   baseline: SyncBaseline,
 ): Promise<ItineraryVersionDetail> {
-  const expectedActive = await activeVersionId(planId);
+  const expectedActive =
+    input.expectedActiveVersionId !== undefined
+      ? input.expectedActiveVersionId
+      : await activeVersionId(planId);
   const payload: Record<string, unknown> = {
-    payload: input.trip,
     source: input.source,
     expected_active_version_id: expectedActive,
   };
+  if (input.ops !== undefined) {
+    payload['ops'] = input.ops;
+    const baseVersionId = input.baseVersionId !== undefined ? input.baseVersionId : expectedActive;
+    if (baseVersionId) payload['base_version_id'] = baseVersionId;
+  } else if (input.trip !== undefined) {
+    payload['payload'] = input.trip;
+    if (input.baseVersionId) payload['base_version_id'] = input.baseVersionId;
+  }
   if (input.importLevel) payload['import_level'] = input.importLevel;
   if (input.note) payload['note'] = input.note;
-  if (input.baseVersionId) payload['base_version_id'] = input.baseVersionId;
   const result = await executeSyncCommand(
     planId,
     'version.create',
@@ -463,7 +474,12 @@ export async function saveItineraryVersion(input: SaveItineraryVersionInput): Pr
   if (baseline) return runBoundVersionCreate(input.planId, input, baseline);
   try {
     return await itineraryApi.createVersion(input.planId, {
-      trip: input.trip,
+      ...(input.ops !== undefined ? { ops: input.ops } : {}),
+      ...(input.trip !== undefined ? { trip: input.trip } : {}),
+      ...(input.baseVersionId !== undefined ? { baseVersionId: input.baseVersionId } : {}),
+      ...(input.expectedActiveVersionId !== undefined
+        ? { expectedActiveVersionId: input.expectedActiveVersionId }
+        : {}),
       source: input.source,
       ...(input.importLevel ? { importLevel: input.importLevel } : {}),
       ...(input.note ? { note: input.note } : {}),
@@ -476,15 +492,20 @@ export async function saveItineraryVersion(input: SaveItineraryVersionInput): Pr
   }
 }
 
-/** 版本保存入参。 */
+/** 版本保存入参：提交 Trip v1 语义操作（就地编辑 / AI 补丁）或整份 Trip v1（导入 / 回退）。 */
 export interface SaveItineraryVersionInput {
   planId: string;
-  trip: TripData;
+  /** 相对基准版本的 Trip v1 语义操作。 */
+  ops?: TripOp[];
+  /** 整份 Trip v1 作者态。 */
+  trip?: Trip;
   source: ItineraryVersionDetail['source'];
-  importLevel?: 'L0' | 'L1' | 'L2';
+  importLevel?: 'L0' | 'L1' | 'L2' | 'L3';
   note?: string;
-  /** 回退/派生来源版本 ID（命令层 `base_version_id`）。 */
-  baseVersionId?: string;
+  /** 基准 / 派生来源版本 ID（命令层 `base_version_id`）。 */
+  baseVersionId?: string | null;
+  /** 乐观并发：仅当当前生效版本等于该值时才允许写入。 */
+  expectedActiveVersionId?: string | null;
 }
 
 /**
@@ -497,7 +518,7 @@ export async function restoreItineraryVersion(
 ): Promise<ItineraryVersionDetail> {
   return saveItineraryVersion({
     planId,
-    trip: from.data,
+    trip: from.trip,
     source: 'restore',
     note: `回退自 v${from.version_no}`,
     baseVersionId: from.id,

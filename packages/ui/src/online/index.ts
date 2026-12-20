@@ -46,7 +46,6 @@ export type { OnlinePublicPlanDTO } from './types/share.js';
 export * from './types/domain.js';
 export * from './types/drafts.js';
 export * from './hooks/usePermissions.js';
-export * from './lib/importMerge.js';
 export { NotFoundPage } from './NotFoundPage.js';
 export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
@@ -74,12 +73,6 @@ export {
 } from './components/DraftActionBar.js';
 export { DraftChangeList, type DraftChangeListProps } from './components/DraftChangeList.js';
 export { SandboxPreview, type SandboxPreviewProps } from './components/SandboxPreview.js';
-export {
-  ImportPrecheckPanel,
-  selectPrecheckIssues,
-  issueKey,
-} from './components/ImportPrecheckPanel.js';
-export type { ImportPrecheckPanelProps } from './components/ImportPrecheckPanel.js';
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
 export { SettingsPage } from './pages/SettingsPage.js';
@@ -87,7 +80,6 @@ export { SyncPanel } from './pages/SyncPanel.js';
 export { AdminPage } from './pages/AdminPage.js';
 export { TemplatePage } from './pages/TemplatePage.js';
 export { PlatformAiGeneratePanel, type PlatformAiGeneratePanelProps } from './components/PlatformAiGeneratePanel.js';
-export * from './lib/promptTemplate.js';
 export * from './lib/emptyTrip.js';
 export { ExpenseForm, type ExpenseFormProps } from './components/ExpenseForm.js';
 export { PlatformDatePicker, type PlatformDatePickerProps } from './components/PlatformDatePicker.js';
@@ -96,7 +88,6 @@ export { PlaceDetailPanel, type PlaceDetailPanelProps } from './components/Place
 export * from './lib/expenseShares.js';
 export * from './lib/inlineEdit.js';
 export * from './lib/placeEditFields.js';
-export * from './lib/taskPackage.js';
 export * from './hooks/useTripShell.js';
 export * from './hooks/useItineraryEditing.js';
 export * from './hooks/useLiveRecord.js';

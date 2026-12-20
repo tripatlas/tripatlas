@@ -15,6 +15,7 @@ import {
 import { createMemoryAttachmentFileStore, LOCAL_MIGRATIONS, migrate } from '../src/index.js';
 import { createSqliteBackupPort, createSqliteWorkspaceStore } from '../src/workspaceStore.js';
 import { createNodeSqliteDriver } from '../src/nodeDriver.js';
+import { minimalTrip } from './support/tripV1.js';
 
 const tempDirs: string[] = [];
 const drivers: Array<{ close(): Promise<void> }> = [];
@@ -30,21 +31,6 @@ function memorySecrets(): SecretStore {
     async get(key) { return values.get(key) ?? null; },
     async set(key, value) { values.set(key, value); },
     async remove(key) { values.delete(key); },
-  };
-}
-
-function minimalTrip(title: string) {
-  return {
-    contract_version: '2.0', renderer_version: '1.5', title,
-    meta: {
-      travelers: 1, origin: '上海', destinations: ['杭州'], date_from: '2026-05-01',
-      date_to: '2026-05-02', days: 2, nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
-    days: [
-      { day_no: 1, date: '2026-05-01', title: '第一天', place_keys: [], slots: { morning: '西湖', afternoon: '灵隐', evening: '休息' } },
-    ],
-    places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
   };
 }
 

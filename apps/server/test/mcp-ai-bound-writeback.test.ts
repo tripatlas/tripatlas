@@ -8,9 +8,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AiProviderClient } from '../src/modules/ai/providers.js';
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 
-function buildTripV3(title = 'AI 写回行程'): Record<string, unknown> {
+function buildTrip(title = 'AI 写回行程'): Record<string, unknown> {
   return {
-    v: 3,
+    v: 1,
     title,
     summary: ['高铁往返昆明与大理', '住大理古城一晚'],
     places: {
@@ -24,18 +24,20 @@ function buildTripV3(title = 'AI 写回行程'): Record<string, unknown> {
         title: '出发',
         steps: [
           {
+            id: 'd1-1',
             place: 'station',
             slot: 'morning',
             do: '高铁抵达大理站',
             move: { mode: 'rail', how: '高铁 昆明→大理', duration_min: 120, cost: { low: 145, high: 180, basis: 'per_person' } },
           },
           {
+            id: 'd1-2',
             place: 'dali',
             slot: 'afternoon',
             do: '飞抵大理后入住古城',
             move: { mode: 'bus', how: '公交/大巴进城', duration_min: 40, cost: { low: 5, high: 15, basis: 'per_person' } },
           },
-          { place: 'food', slot: 'evening', do: '古城小吃', move: { mode: 'walk', how: '步行', duration_min: 8 } },
+          { id: 'd1-3', place: 'food', slot: 'evening', do: '古城小吃', move: { mode: 'walk', how: '步行', duration_min: 8 } },
         ],
         meals: {
           lunch: { text: '古城简餐', cost: { low: 25, high: 40, basis: 'per_person' } },
@@ -46,14 +48,16 @@ function buildTripV3(title = 'AI 写回行程'): Record<string, unknown> {
       {
         title: '古城',
         steps: [
-          { place: 'dali', slot: 'morning', do: '古城漫步', move: { mode: 'walk', how: '步行', duration_min: 10 } },
+          { id: 'd2-1', place: 'dali', slot: 'morning', do: '古城漫步', move: { mode: 'walk', how: '步行', duration_min: 10 } },
           {
+            id: 'd2-2',
             place: 'station',
             slot: 'afternoon',
             do: '喜洲古镇后去大理站',
             move: { mode: 'taxi', how: '打车到站', duration_min: 35, cost: { low: 40, high: 60, basis: 'per_group' } },
           },
           {
+            id: 'd2-3',
             place: 'home',
             slot: 'evening',
             do: '高铁返回昆明',
@@ -67,53 +71,6 @@ function buildTripV3(title = 'AI 写回行程'): Record<string, unknown> {
     ],
     reminders: [{ category: '订票时机', text: '高铁票提前购买' }],
     extras: [],
-  };
-}
-
-function buildTrip(title = 'AI 写回行程'): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title,
-    meta: {
-      travelers: 2,
-      origin: '昆明',
-      destinations: ['大理'],
-      date_from: '2032-06-01',
-      date_to: '2032-06-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [
-      {
-        day_no: 1,
-        date: '2032-06-01',
-        title: '出发',
-        place_keys: ['p1'],
-        slots: { morning: '机场集合', afternoon: '飞抵大理', evening: '入住古城' },
-        meal_ids: [],
-        note: '',
-      },
-      {
-        day_no: 2,
-        date: '2032-06-02',
-        title: '古城',
-        place_keys: ['p1'],
-        slots: { morning: '古城漫步', afternoon: '喜洲古镇', evening: '返回昆明' },
-        meal_ids: [],
-        note: '',
-      },
-    ],
-    places: [{ key: 'p1', name: '大理', type: 'city' }],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: [],
-    transit_details: {},
-    budget_items: [],
   };
 }
 
@@ -201,7 +158,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
         return { ok: true, code: null, message: '连接成功', latency_ms: 1 };
       },
       async generate() {
-        return { text: JSON.stringify({ trip: buildTripV3('平台 AI 写回行程') }) };
+        return { text: JSON.stringify({ trip: buildTrip('平台 AI 写回行程') }) };
       },
       async listModels() {
         return [];
@@ -333,7 +290,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     const payload = buildTrip('MCP 首版行程');
     const first = await callTool(ownerMcpToken, 'create_version', {
       plan_id: planId,
-      payload,
+      trip: payload,
       base_version_id: null,
       expected_active_version_id: null,
       note: 'MCP 首版',
@@ -350,7 +307,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     // 幂等重放：同键返回同一版本与操作，不新增操作/审计
     const replay = await callTool(ownerMcpToken, 'create_version', {
       plan_id: planId,
-      payload,
+      trip: payload,
       base_version_id: null,
       expected_active_version_id: null,
       note: 'MCP 首版',
@@ -369,7 +326,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     // 并发冲突：期望生效版本不匹配 -> 命令层 CONFLICT
     const conflict = await callTool(ownerMcpToken, 'create_version', {
       plan_id: planId,
-      payload: buildTrip('并发写入'),
+      trip: buildTrip('并发写入'),
       base_version_id: versionId,
       expected_active_version_id: 'itin_wrong',
       client_mutation_id: 'mcp-version-conflict',
@@ -380,7 +337,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
 
     const second = await callTool(ownerMcpToken, 'create_version', {
       plan_id: planId,
-      payload: buildTrip('MCP 第二版'),
+      trip: buildTrip('MCP 第二版'),
       base_version_id: versionId,
       expected_active_version_id: versionId,
       note: 'MCP 修订',
@@ -399,7 +356,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     // 非成员禁止正式写回
     const forbidden = await callTool(otherMcpToken, 'create_version', {
       plan_id: planId,
-      payload: buildTrip('越权写入'),
+      trip: buildTrip('越权写入'),
     });
     expect(forbidden.isError).toBe(true);
   });
@@ -410,7 +367,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
 
     const draft = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planId,
-      payload: buildTrip('MCP 草稿采纳'),
+      trip: buildTrip('MCP 草稿采纳'),
       base_version_id: activeVersionId,
       client_mutation_id: 'mcp-draft-adopt-1',
     });
@@ -538,7 +495,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
 
     const first = await callTool(ownerMcpToken, 'create_version', {
       plan_id: unboundPlanId,
-      payload: buildTrip('未绑定首版'),
+      trip: buildTrip('未绑定首版'),
       client_mutation_id: 'online-version-1',
     });
     expect(first.isError).toBe(false);
@@ -547,7 +504,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     expect(versionId).not.toBe('');
     const replay = await callTool(ownerMcpToken, 'create_version', {
       plan_id: unboundPlanId,
-      payload: buildTrip('未绑定首版'),
+      trip: buildTrip('未绑定首版'),
       client_mutation_id: 'online-version-1',
     });
     expect(replay.isError).toBe(false);
@@ -555,7 +512,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
 
     const draft = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: unboundPlanId,
-      payload: buildTrip('未绑定的草稿'),
+      trip: buildTrip('未绑定的草稿'),
       base_version_id: versionId,
       client_mutation_id: 'online-draft-1',
     });

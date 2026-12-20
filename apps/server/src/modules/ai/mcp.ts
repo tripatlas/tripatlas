@@ -7,10 +7,8 @@
  * （create_version / adopt_draft）仅经命令层执行并复用配额、幂等、审计与冲突错误。 */
 import { Router, type Request, type Response } from 'express';
 
-import { buildTripDataGuide } from '@tripatlas/core/ai';
-import { createEmptyTrip } from '@tripatlas/core/contract';
+import { buildTripGenerationPrompt } from '@tripatlas/core';
 import { summarizeTripDiff } from '@tripatlas/core/edit';
-import { parseImport } from '@tripatlas/core/parser';
 
 import { writeAudit } from '../../lib/audit.js';
 import { hasCapability } from '../../lib/capabilities.js';
@@ -28,7 +26,7 @@ import {
   createDraft,
   getDraft,
   type DraftActor,
-  type DraftSourceChannel,
+  type DraftCreateInput,
   type DraftView,
 } from '../drafts/service.js';
 import { createVersion, getItinerary } from '../itinerary/service.js';
@@ -89,7 +87,7 @@ export const MCP_TOOLS = [
     name: 'get_trip',
     title: '读取行程或生成资料',
     description:
-      '读取指定旅行当前生效版本的完整行程数据与版本号；若计划还没有行程，返回计划基础信息（plan）、TripData 写作规范（guide）与空骨架（skeleton），供从零生成后提交草稿。只有一个可访问旅行时可省略 plan_id。',
+      '读取指定旅行当前生效版本的 Trip v1 作者态（trip，唯一真源）与编译视图（data）及版本号；若计划还没有行程，返回计划基础信息（plan）与 Trip v1 写作规范（guide），供从零生成后提交草稿。只有一个可访问旅行时可省略 plan_id。',
     inputSchema: {
       type: 'object',
       properties: { plan_id: { type: 'string', description: '旅行 id（可省略，仅在只有一个可访问旅行时生效）' } },
@@ -101,17 +99,17 @@ export const MCP_TOOLS = [
     name: 'create_draft',
     title: '提交行程草稿',
     description:
-      '提交一份完整行程草稿供用户在平台确认（计划尚无行程时即首版草稿，base_version_id 传 get_trip 返回的 version_id，首版省略或 null）；不会直接修改正式行程。',
+      '提交一份完整 Trip v1 行程草稿供用户在平台确认（计划尚无行程时即首版草稿，base_version_id 传 get_trip 返回的 version_id，首版省略或 null）；不会直接修改正式行程。',
     inputSchema: {
       type: 'object',
       properties: {
         plan_id: { type: 'string', description: '旅行 id（只有一个可访问旅行时可省略）' },
-        payload: { type: 'object', description: '完整 TripData（与 get_trip 返回的 data 同构；空计划按 guide / skeleton 生成，包含全部行程日）' },
+        trip: { type: 'object', description: '完整 Trip v1 行程对象（以 v:1 开头；空计划按 guide 生成，包含全部行程日）' },
         base_version_id: { type: 'string', description: '草稿基于的版本 ID（使用 get_trip 返回的 version_id；首版省略或 null）' },
         source_channel: { type: 'string', description: '来源标记，默认 ai_mcp' },
         client_mutation_id: { type: 'string', description: '幂等键，重复提交同一键返回同一草稿' },
       },
-      required: ['payload'],
+      required: ['trip'],
       additionalProperties: false,
     },
     annotations: WRITE_DRAFT,
@@ -120,12 +118,12 @@ export const MCP_TOOLS = [
     name: 'create_version',
     title: '正式写回行程版本',
     description:
-      '把完整 TripData 直接写回为新的生效行程版本（source 默认 ai）。已绑定同步空间的计划经命令层 version.create 写入；通过 expected_active_version_id 检测并发冲突，client_mutation_id 作为幂等键。',
+      '把完整 Trip v1 直接写回为新的生效行程版本（source 默认 ai）。已绑定同步空间的计划经命令层 version.create 写入；通过 expected_active_version_id 检测并发冲突，client_mutation_id 作为幂等键。',
     inputSchema: {
       type: 'object',
       properties: {
         plan_id: { type: 'string', description: '旅行 id（只有一个可访问旅行时可省略）' },
-        payload: { type: 'object', description: '完整 TripData（与 get_trip 返回的 data 同构）' },
+        trip: { type: 'object', description: '完整 Trip v1 行程对象（与 get_trip 返回的 trip 同构）' },
         base_version_id: { type: 'string', nullable: true, description: '派生来源版本 ID（首版省略或 null）' },
         expected_active_version_id: {
           type: 'string',
@@ -135,7 +133,7 @@ export const MCP_TOOLS = [
         note: { type: 'string', nullable: true, description: '版本备注' },
         client_mutation_id: { type: 'string', description: '幂等键，重复提交同一键返回同一版本' },
       },
-      required: ['payload'],
+      required: ['trip'],
       additionalProperties: false,
     },
     annotations: WRITE_FORMAL,
@@ -304,56 +302,41 @@ async function toolGetTrip(
   const plan = await deps.plans.findById(planId);
   if (!plan) throw new ToolFault('旅行不存在，或你不是该旅行的成员');
   const view = await getItinerary(deps, planId);
-  if (view.active && view.data) {
+  if (view.active && view.trip && view.data) {
     return {
       plan_id: planId,
       title: plan.name,
       has_active_trip: true,
       version_id: view.active.id,
       version_no: view.active.version_no,
+      trip: view.trip,
       data: view.data,
     };
   }
-  // 空计划：返回计划资料、写作规范与空骨架，让外部 AI 能从零生成首版草稿。
+  // 空计划：返回计划资料与 Trip v1 写作规范，让外部 AI 能从零生成首版草稿。
   // 计划资料不全时 buildPlanSnapshot 抛出带中文提示的 AppError（由 callTool 转成工具错误）。
   const planSnapshot = buildPlanSnapshot(plan);
+  const guide = buildTripGenerationPrompt({
+    plan: {
+      ...planSnapshot,
+      date_from: planSnapshot.date_from ?? undefined,
+      date_to: planSnapshot.date_to ?? undefined,
+      budget_min_yuan: planSnapshot.budget_min_yuan ?? null,
+      budget_max_yuan: planSnapshot.budget_max_yuan ?? null,
+    },
+    extra_requirements: '',
+  });
   return {
     plan_id: planId,
     title: plan.name,
     has_active_trip: false,
     version_id: null,
     version_no: 0,
+    trip: null,
     data: null,
     plan: planSnapshot,
-    skeleton: createEmptyTrip(planSnapshot.title),
-    guide: buildTripDataGuide(),
+    guide,
   };
-}
-
-/** 校验草稿载荷并补出问题清单。 */
-function validateDraftPayload(
-  payload: Record<string, unknown>,
-  currentDayCount: number | null,
-): { payload: Record<string, unknown>; issues: Array<{ code: string; message: string; fields?: string[] }> } {
-  if (Object.keys(payload).length === 0) throw new ToolFault('草稿载荷不能为空');
-  const parsed = parseImport(JSON.stringify({ trip: payload }));
-  const firstBlocking = parsed.issues.find((issue) => issue.severity === 'blocking');
-  if (!parsed.recognizable || parsed.level === 'L3' || parsed.level === 'L2' || !parsed.payload?.trip) {
-    throw new ToolFault(firstBlocking?.message ?? '行程数据不完整或格式不正确，未创建草稿');
-  }
-  const trip = parsed.payload.trip as unknown as Record<string, unknown>;
-  const days = Array.isArray(trip['days']) ? trip['days'] : [];
-  if (days.length === 0) throw new ToolFault('行程数据缺少行程日，未创建草稿');
-  if (currentDayCount !== null && days.length !== currentDayCount) {
-    throw new ToolFault(
-      `行程天数为 ${days.length} 天，与要求的 ${currentDayCount} 天不一致；请返回完整行程`,
-    );
-  }
-  const issues = parsed.issues.map((issue) => ({
-    code: issue.code,
-    message: issue.message,
-  }));
-  return { payload: trip, issues };
 }
 
 /** `create_draft` 实现（只写草稿，不落版本）。 */
@@ -364,44 +347,14 @@ async function toolCreateDraft(
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const planId = await resolvePlanId(deps, user, args['plan_id'], 'itinerary:write');
-  const rawPayload = isRecord(args['payload']) ? args['payload'] : null;
-  if (!rawPayload) throw new ToolFault('草稿载荷不能为空');
+  const rawTrip = isRecord(args['trip']) ? args['trip'] : null;
+  if (!rawTrip) throw new ToolFault('行程数据（trip）不能为空');
 
-  const current = await deps.itinerary.findActive(planId);
-  let expectedDayCount: number | null = current
-    ? (() => {
-        try {
-          const parsed = JSON.parse(current.data_json) as { days?: unknown };
-          return Array.isArray(parsed.days) ? parsed.days.length : null;
-        } catch {
-          return null;
-        }
-      })()
-    : null;
-  if (!current) {
-    // 首版草稿：天数与计划资料保持一致；计划资料不完整时不在这里拦截，交给草稿校验。
-    const plan = await deps.plans.findById(planId);
-    if (plan) {
-      try {
-        expectedDayCount = buildPlanSnapshot(plan).days;
-      } catch {
-        expectedDayCount = null;
-      }
-    }
-  }
-  const validated = validateDraftPayload(rawPayload, expectedDayCount);
-
-  const sourceChannel: DraftSourceChannel = 'ai_mcp';
-  const input = {
-    payload: validated.payload,
-    source_channel: sourceChannel,
-    issues: validated.issues,
-  } as {
-    payload: Record<string, unknown>;
-    source_channel: DraftSourceChannel;
-    issues: Array<{ code: string; message: string; fields?: string[] }>;
-    base_version_id?: string;
-    client_mutation_id?: string;
+  // 草稿校验与落版本共用同一套 Trip v1 规则（在 createDraft 内完成）。
+  const input: DraftCreateInput = {
+    trip: rawTrip,
+    source_channel: 'ai_mcp',
+    issues: [],
   };
   const baseVersionId = readString(args['base_version_id']);
   if (baseVersionId) input.base_version_id = baseVersionId;
@@ -465,40 +418,16 @@ async function toolCreateVersion(
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const planId = await resolvePlanId(deps, user, args['plan_id'], 'itinerary:write');
-  const rawPayload = isRecord(args['payload']) ? args['payload'] : null;
-  if (!rawPayload) throw new ToolFault('行程载荷不能为空');
-
-  const current = await deps.itinerary.findActive(planId);
-  let expectedDayCount: number | null = current
-    ? (() => {
-        try {
-          const parsed = JSON.parse(current.data_json) as { days?: unknown };
-          return Array.isArray(parsed.days) ? parsed.days.length : null;
-        } catch {
-          return null;
-        }
-      })()
-    : null;
-  if (!current) {
-    const plan = await deps.plans.findById(planId);
-    if (plan) {
-      try {
-        expectedDayCount = buildPlanSnapshot(plan).days;
-      } catch {
-        expectedDayCount = null;
-      }
-    }
-  }
-  const validated = validateDraftPayload(rawPayload, expectedDayCount);
+  const rawTrip = isRecord(args['trip']) ? args['trip'] : null;
+  if (!rawTrip) throw new ToolFault('行程数据（trip）不能为空');
   const baseVersionId = readOptionalNullableString(args, 'base_version_id');
   const expectedActive = readOptionalNullableString(args, 'expected_active_version_id');
   const mutationId = readString(args['client_mutation_id']);
   const note = readOptionalNullableString(args, 'note');
   const commonPayload = {
-    payload: validated.payload,
+    payload: rawTrip,
     source: 'ai',
     import_level: 'L0',
-    import_report: { issues: validated.issues },
     ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
     ...(expectedActive !== undefined ? { expected_active_version_id: expectedActive } : {}),
     ...(note !== undefined ? { note } : {}),
@@ -530,10 +459,9 @@ async function toolCreateVersion(
   }
 
   const view = await createVersion(deps, planId, user.userId, {
-    payload: validated.payload,
+    payload: rawTrip,
     source: 'ai',
     import_level: 'L0',
-    import_report: { issues: validated.issues },
     ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
     ...(expectedActive !== undefined ? { expected_active_version_id: expectedActive } : {}),
     ...(note !== undefined && note !== null ? { note } : {}),

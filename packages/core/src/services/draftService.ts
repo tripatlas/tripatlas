@@ -41,10 +41,10 @@ export function createDraftService(deps: {
         const version = await itinerary.saveVersion(
           draft.planId,
           {
-            trip: draft.payload,
+            trip: draft.trip,
             source: 'ai',
-            note: draft.sourceChannel === 'local_ai_edit' ? '采纳 AI 编辑草稿' : '采纳 AI 生成草稿',
             baseVersionId: draft.baseVersionId,
+            note: draft.sourceChannel === 'local_ai_edit' ? '采纳 AI 编辑草稿' : '采纳 AI 生成草稿',
           },
           tx,
         );

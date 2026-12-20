@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { authorOp } from '@tripatlas/sync';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 function buildLocalRegisters(ownerMemberId: string): Record<string, unknown> {
   return {
@@ -24,25 +25,7 @@ function buildLocalRegisters(ownerMemberId: string): Record<string, unknown> {
 }
 
 function buildVersionPayload(title: string): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title,
-    meta: {
-      travelers: 2,
-      budget_min: null,
-      budget_max: null,
-      preferences: [],
-      accommodation_standard: '',
-      member_roles: [],
-    },
-    overview: {},
-    stays: [],
-    reminders: [],
-    days: [],
-    places: [],
-    budget_items: [],
-  };
+  return buildTripV1(title, { origin: '昆明', destination: '大理' }) as unknown as Record<string, unknown>;
 }
 
 describe('同步配额实体数量上限', () => {

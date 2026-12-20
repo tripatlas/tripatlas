@@ -2,20 +2,18 @@
  * 「和 AI 改」抽屉。
  *
  * 两种方式：
- * 1. 平台 AI：基于当前行程整份改写，生成待审草稿后进入评审页；
- * 2. 外部 AI：按通道展示 MCP 直接连接、HTML 任务包、只读文本与只读链接。
+ * 1. 平台 AI：基于当前行程生成修改草稿，进入评审页；
+ * 2. 外部 AI：MCP 直连（平台开启时），以及只读文本与只读链接。
  *
- * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持整份改写，统一置灰。
+ * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持，统一置灰。
  */
 import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Checkbox from '@mui/material/Checkbox';
 import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -39,14 +37,30 @@ import { resolveShareUrl } from '../host.js';
 import { buildMcpPrompt, buildReadonlyLink } from '../lib/aiAccess.js';
 import { buildOriginState } from '../lib/navigation.js';
 import { newId } from '../lib/format.js';
-import {
-  buildTaskPackage,
-  SCENARIO_GUIDE,
-  SCENARIO_LABELS,
-  type ScenarioId,
-  type TaskPackage,
-} from '../lib/taskPackage.js';
 import type { Permissions } from '../hooks/usePermissions.js';
+
+/** 场景卡 ID。 */
+type ScenarioId = 'plan' | 'tired' | 'rain' | 'budget' | 'restyle' | 'recolor';
+
+/** 场景卡文案（选中即用，点卡片即选中）。 */
+const SCENARIO_LABELS: Readonly<Record<ScenarioId, string>> = {
+  plan: '帮我排一版',
+  tired: '这天太赶了',
+  rain: '下雨备选',
+  budget: '预算超了',
+  restyle: '换个风格',
+  recolor: '只调颜色',
+};
+
+/** 场景卡对应的修改诉求句。 */
+const SCENARIO_GUIDE: Readonly<Record<ScenarioId, string>> = {
+  plan: '帮我重新排一版更省心的安排',
+  tired: '这一天太赶了，帮我安排得宽松顺路一些',
+  rain: '帮我准备一个下雨时的备选方案',
+  budget: '预算超了，帮我把整体花费压下来',
+  restyle: '帮我换一个更合我口味的内容风格',
+  recolor: '只调整整体配色，内容不要改',
+};
 
 /** 抽屉属性。 */
 export interface AiDrawerProps {
@@ -76,7 +90,6 @@ const DISABLED_SCOPES: ReadonlyArray<{ value: string; label: string }> = [
 /** 默认通道状态。 */
 const DEFAULT_CHANNELS: AiChannels = {
   mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-  html: true,
   readonly_text: true,
 };
 
@@ -116,11 +129,7 @@ export function AiDrawer({
   const isMobile = useMediaQuery('(max-width:768px)');
   const [mode, setMode] = useState<'platform' | 'external'>('platform');
   const [scenario, setScenario] = useState<ScenarioId>('plan');
-  const [includeBudget, setIncludeBudget] = useState(true);
-  const [includeMembers, setIncludeMembers] = useState(false);
   const [channels, setChannels] = useState<AiChannels>(DEFAULT_CHANNELS);
-  const [externalChannel, setExternalChannel] = useState<'mcp' | 'package'>('package');
-  const [channelPicked, setChannelPicked] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
   const services = useOnlineServices();
   const mcp = useMcpAccess(open);
@@ -132,7 +141,6 @@ export function AiDrawer({
   const [platformError, setPlatformError] = useState<string | null>(null);
   const [platformStatus, setPlatformStatus] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
-  const [result, setResult] = useState<TaskPackage | null>(null);
   const [readonlyUrl, setReadonlyUrl] = useState<string | null>(null);
   const [readonlyBusy, setReadonlyBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -209,11 +217,11 @@ export function AiDrawer({
         if (job.status === 'failed' || job.status === 'cancelled') {
           setJobId(null);
           setPlatformBusy(false);
-          setPlatformError(job.error_message ?? (job.status === 'cancelled' ? '已取消本次改写' : '改写失败，请稍后重试'));
+          setPlatformError(job.error_message ?? (job.status === 'cancelled' ? '已取消本次生成' : '生成失败，请稍后重试'));
           setPlatformStatus('');
           return;
         }
-        setPlatformStatus(job.status === 'queued' ? '已提交，排队中…' : '正在改写整份行程，请稍候…');
+        setPlatformStatus(job.status === 'queued' ? '已提交，排队中…' : '正在基于当前行程生成修改草稿，请稍候…');
       } catch (cause) {
         if (stopped) return;
         setJobId(null);
@@ -251,35 +259,13 @@ export function AiDrawer({
         client_mutation_id: newId('mut'),
       });
       setJobId(job.id);
-      setPlatformStatus(job.status === 'queued' ? '已提交，排队中…' : '正在改写整份行程，请稍候…');
+      setPlatformStatus(job.status === 'queued' ? '已提交，排队中…' : '正在基于当前行程生成修改草稿，请稍候…');
     } catch (cause) {
       setPlatformBusy(false);
       setPlatformStatus('');
-      setPlatformError(cause instanceof Error ? cause.message : '提交改写任务失败');
+      setPlatformError(cause instanceof Error ? cause.message : '提交生成任务失败');
     }
   }, [baseVersionId, planId, platformBusy, requirement, scenario, scenarioRequirement, source]);
-
-  const handleGenerate = useCallback(async (): Promise<void> => {
-    setBusy(true);
-    try {
-      const pkg = buildTaskPackage({
-        trip,
-        scope: 'all',
-        scenario,
-        requirement: requirement.trim(),
-        includeBudget,
-        includeMembers,
-      });
-      await downloadText(pkg.fileName, pkg.html, 'text/html;charset=utf-8');
-      const copied = await copyText(pkg.opening);
-      setResult(pkg);
-      setToast(copied ? '开场白已复制，任务包已下载' : '任务包已下载，开场白请手动复制');
-    } catch (cause) {
-      setToast(cause instanceof Error ? cause.message : '生成材料失败');
-    } finally {
-      setBusy(false);
-    }
-  }, [includeBudget, includeMembers, requirement, scenario, trip]);
 
   const handleReadonly = useCallback(async (): Promise<void> => {
     setBusy(true);
@@ -289,7 +275,7 @@ export function AiDrawer({
       await downloadText(`${base}-只读.txt`, text, 'text/plain;charset=utf-8');
       setToast('只读文件已下载');
     } catch {
-      setToast('暂时拿不到只读材料，请先用「下载任务包」');
+      setToast('暂时拿不到只读材料，请稍后再试');
     } finally {
       setBusy(false);
     }
@@ -335,12 +321,6 @@ export function AiDrawer({
       }),
     [mcpEndpoint, mcpRequirement, planId, planTitle],
   );
-
-  useEffect(() => {
-    if (mode !== 'external') return;
-    if (channelPicked) return;
-    setExternalChannel(mcpEnabled ? 'mcp' : 'package');
-  }, [mode, channelPicked, mcpEnabled]);
 
   useEffect(() => {
     setPromptCopied(false);
@@ -404,12 +384,12 @@ export function AiDrawer({
               和 AI 改
             </Typography>
             <Typography sx={{ mt: 0.5, fontSize: 12.5, color: 'text.secondary' }}>
-              可以直接让平台 AI 整份改写，也可以把材料交给外部 AI 处理。
+              可以直接让平台 AI 基于当前行程生成修改草稿，也可以用 MCP 连接外部 AI 或提供只读材料。
             </Typography>
           </Box>
         ) : (
           <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-            可以直接让平台 AI 整份改写，也可以把材料交给外部 AI 处理。
+            可以直接让平台 AI 基于当前行程生成修改草稿，也可以用 MCP 连接外部 AI 或提供只读材料。
           </Typography>
         )}
 
@@ -440,7 +420,7 @@ export function AiDrawer({
 
         <Divider />
 
-        {/* 改哪儿：目前只支持整份改写，其余置灰。 */}
+        {/* 改哪儿：目前只支持按当前行程整体生成修改草稿，其余置灰。 */}
         <Box>
           <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>改哪儿</Typography>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
@@ -453,7 +433,7 @@ export function AiDrawer({
                 role="button"
                 aria-disabled="true"
                 data-testid={`ai-scope-${option.value}`}
-                title="暂不支持局部改写，先按整份行程修改"
+                title="暂不支持局部修改，当前基于整份行程生成修改草稿"
                 sx={selectedBoxSx(false, true)}
               >
                 {option.label}
@@ -461,7 +441,7 @@ export function AiDrawer({
             ))}
           </Box>
           <Typography sx={{ mt: 0.5, fontSize: 11.5, color: 'text.secondary' }}>
-            局部改写与按天合并暂未开放，当前按整份行程修改并生成新版本。
+            当前会基于当前行程生成修改草稿并生成新版本。
           </Typography>
         </Box>
 
@@ -543,7 +523,7 @@ export function AiDrawer({
             </Box>
 
             <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.7 }}>
-              会基于当前行程（v{baseVersionNo ?? '—'}）整份改写并生成待审草稿；计划名称、日期、人数与账单不受影响，采纳前可在评审页查看改动，旧版本保留可恢复。
+              会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；计划名称、日期、人数与账单不受影响，采纳前可在评审页查看改动，旧版本保留可恢复。
             </Typography>
 
             {!canWrite ? (
@@ -574,46 +554,12 @@ export function AiDrawer({
               disabled={!platformAvailable || platformBusy || jobId !== null}
               onClick={() => void handlePlatformSubmit()}
             >
-              {platformBusy ? '改写中…' : '让平台 AI 改写整份行程'}
+              {platformBusy ? '生成中…' : '让平台 AI 生成修改草稿'}
             </Button>
           </>
         ) : (
           <>
             {mcpEnabled ? (
-              <Box>
-                <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>用哪种方式交给外部 AI</Typography>
-                <Box sx={{ display: 'flex', gap: 1 }}>
-                  <Box
-                    role="button"
-                    data-testid="ai-channel-mcp"
-                    aria-pressed={externalChannel === 'mcp'}
-                    onClick={() => {
-                      setChannelPicked(true);
-                      setExternalChannel('mcp');
-                    }}
-                    sx={{ ...selectedBoxSx(externalChannel === 'mcp'), flex: 1 }}
-                  >
-                    MCP 直连
-                    <span style={{ display: 'block', fontSize: 11, fontWeight: 400 }}>推荐 · 直接提交待审草稿</span>
-                  </Box>
-                  <Box
-                    role="button"
-                    data-testid="ai-channel-package"
-                    aria-pressed={externalChannel === 'package'}
-                    onClick={() => {
-                      setChannelPicked(true);
-                      setExternalChannel('package');
-                    }}
-                    sx={{ ...selectedBoxSx(externalChannel === 'package'), flex: 1 }}
-                  >
-                    材料包
-                    <span style={{ display: 'block', fontSize: 11, fontWeight: 400 }}>无需配置 · 手动导回</span>
-                  </Box>
-                </Box>
-              </Box>
-            ) : null}
-
-            {mcpEnabled && externalChannel === 'mcp' ? (
               <>
                 <Box data-testid="ai-mcp-card" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>
                   <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.75 }}>① 连接 MCP</Typography>
@@ -647,77 +593,15 @@ export function AiDrawer({
                 />
               </>
             ) : (
-              <>
-                {!mcpEnabled ? (
-                  <Box data-testid="ai-mcp-card">
-                    <McpConnectionPanel
-                      access={mcpAccess}
-                      loading={mcp.loading}
-                      error={mcp.error}
-                      busy={mcp.busy}
-                      isSuperAdmin={permissions.isSuperAdmin}
-                      onGenerateToken={async () => null}
-                      onCopy={(text, okMessage) => void handleCopy(text, okMessage)}
-                    />
-                  </Box>
-                ) : null}
-
-                {/* 单文件 HTML 任务包 */}
-                <Box data-testid="ai-html-card" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 700 }}>单文件 HTML 任务包</Typography>
-                  <Typography sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-                    下载后交给外部 AI 修改，改完回到平台导入并评审。
-                  </Typography>
-                  <Button
-                    variant="contained"
-                    fullWidth
-                    data-testid="ai-generate"
-                    disabled={!canRead || busy}
-                    onClick={() => void handleGenerate()}
-                    sx={{ mt: 1 }}
-                  >
-                    下载任务包
-                  </Button>
-                </Box>
-
-                {/* 带走清单 */}
-                <Box>
-                  <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.25 }}>带走清单</Typography>
-                  <FormControlLabel
-                    control={<Checkbox size="small" checked disabled data-testid="ai-check-itinerary" />}
-                    label={<span style={{ fontSize: 13 }}>行程内容（固定带走）</span>}
-                  />
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        size="small"
-                        checked={includeBudget}
-                        inputProps={{ 'data-testid': 'ai-check-budget' } as InputHTMLAttributes<HTMLInputElement>}
-                        onChange={(event) => setIncludeBudget(event.target.checked)}
-                      />
-                    }
-                    label={<span style={{ fontSize: 13 }}>预算估算</span>}
-                  />
-                  <FormControlLabel
-                    control={<Checkbox size="small" checked disabled data-testid="ai-check-coords" />}
-                    label={<span style={{ fontSize: 13 }}>地点坐标</span>}
-                  />
-                  <FormControlLabel
-                    control={<Checkbox size="small" checked disabled data-testid="ai-check-style" />}
-                    label={<span style={{ fontSize: 13 }}>样式</span>}
-                  />
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        size="small"
-                        checked={includeMembers}
-                        inputProps={{ 'data-testid': 'ai-check-members' } as InputHTMLAttributes<HTMLInputElement>}
-                        onChange={(event) => setIncludeMembers(event.target.checked)}
-                      />
-                    }
-                    label={<span style={{ fontSize: 13 }}>成员姓名（默认不带）</span>}
-                  />
-                </Box>
+              <Box
+                data-testid="ai-mcp-card"
+                sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}
+              >
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.6 }}>
+                  平台暂未开启外部 AI 接入（MCP），可复制只读文本或生成只读链接给外部 AI 参考。
+                </Typography>
+              </Box>
+            )}
 
                 {/* 只读材料与链接 */}
                 <Box data-testid="ai-readonly-card" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>
@@ -770,33 +654,6 @@ export function AiDrawer({
                     </Box>
                   ) : null}
                 </Box>
-
-                {/* 最终清单 */}
-                {result ? (
-                  <Box data-testid="ai-final-checklist">
-                    <Typography sx={{ fontSize: 12.5, fontWeight: 600, mb: 0.5 }}>
-                      这次会带走什么
-                    </Typography>
-                    <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-                      {result.checklist.map((item) => (
-                        <li
-                          key={item.key}
-                          data-testid={`ai-check-item-${item.key}`}
-                          data-included={item.included ? 'true' : 'false'}
-                          style={{
-                            fontSize: 12.5,
-                            color: item.included ? 'inherit' : 'var(--muted)',
-                          }}
-                        >
-                          {item.included ? '✓ ' : '— '}
-                          {item.label}
-                        </li>
-                      ))}
-                    </Box>
-                  </Box>
-                ) : null}
-              </>
-            )}
 
             <Box
               data-testid="ai-import-entry-card"

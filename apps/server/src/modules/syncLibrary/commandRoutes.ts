@@ -10,17 +10,19 @@ import { raw as rawBody, Router, type Request, type Response } from 'express';
 import { z, type ZodTypeAny } from 'zod';
 import {
   CONTRACT_VERSION,
-  IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
   RENDERER_VERSION,
+  applyTripOps,
   fingerprintTripData,
   isDraftExpired,
-  prepareTripPayload,
+  isTripV1,
+  prepareStoredTrip,
+  TripOpError,
   validateBudgetRange,
   validateExpenseBaseFields,
   validatePlanDateRange,
-  validateTripShape,
   type Phase,
   type TripData,
+  type TripOp,
 } from '@tripatlas/core';
 import { computeExpenseAmountCny, computeExpenseShares } from '@tripatlas/core/expenses';
 import {
@@ -195,7 +197,10 @@ const memberUnlinkPayloadSchema = z.object({ member_id: z.string().min(1).max(12
 
 const versionCreatePayloadSchema = z
   .object({
-    payload: z.record(z.string(), z.unknown()),
+    /** Trip v1 作者态整份（导入 / 回退 / AI 采纳）。 */
+    payload: z.record(z.string(), z.unknown()).optional(),
+    /** 相对基准版本的语义操作（就地编辑 / AI 补丁）；与 payload 二选一。 */
+    ops: z.array(z.record(z.string(), z.unknown())).min(1).max(500).optional(),
     base_version_id: z.string().min(1).max(120).nullable().optional(),
     expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
     source: z.enum(ITINERARY_VERSION_SOURCES).optional(),
@@ -203,7 +208,10 @@ const versionCreatePayloadSchema = z
     import_report: z.unknown().optional(),
     note: z.string().max(2000).nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => (value.payload !== undefined) !== (value.ops !== undefined), {
+    message: '必须且只能提供 payload（Trip v1）或 ops 之一',
+  });
 
 const versionSetPhasesPayloadSchema = z
   .object({
@@ -1433,63 +1441,108 @@ function buildMemberUnlink(ctx: BoundCommandContext, payload: z.infer<typeof mem
   };
 }
 
+/** 从同步投影的计划寄存器重建 Trip v1 编译所需的计划上下文。 */
+function projectedPlanContext(projection: PlanProjection): Record<string, unknown> {
+  const valueOf = (field: Parameters<typeof planRegisterPath>[0]): unknown => {
+    const register = getProjectedRegister(projection, planRegisterPath(field));
+    return register.status === 'resolved' ? register.value : undefined;
+  };
+  const dates = valueOf('dates') as { from?: string | null; to?: string | null } | undefined;
+  const budget = valueOf('budget') as { minYuan?: number | null; maxYuan?: number | null } | undefined;
+  return {
+    title: valueOf('title'),
+    origin: valueOf('origin'),
+    destinations: valueOf('destinations'),
+    date_from: dates?.from ?? undefined,
+    date_to: dates?.to ?? undefined,
+    travelers: valueOf('travelers'),
+    budget_min: budget?.minYuan ?? undefined,
+    budget_max: budget?.maxYuan ?? undefined,
+  };
+}
+
 function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof versionCreatePayloadSchema>) {
   assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'version.create');
-  if (payload.base_version_id) {
-    const base = versionContent(ctx.projection, payload.base_version_id);
-    if (!base || versionDeleted(ctx.projection, payload.base_version_id)) {
+  const planContext = projectedPlanContext(ctx.projection);
+  let rawTrip: unknown;
+  if (payload.ops) {
+    const baseId =
+      payload.base_version_id ??
+      (ctx.projection.activeVersionId && ctx.projection.activeVersionStatus === 'active'
+        ? ctx.projection.activeVersionId
+        : null);
+    const base = baseId ? versionContent(ctx.projection, baseId) : undefined;
+    if (!baseId || !base || versionDeleted(ctx.projection, baseId)) {
       throw new AppError(
         409,
         'CONFLICT',
-        { reason: 'base_version_missing', base_version_id: payload.base_version_id },
+        { reason: 'base_version_missing', base_version_id: baseId },
         '基准行程版本不存在',
       );
     }
+    const baseTrip = base.data as unknown;
+    if (!isTripV1(baseTrip)) {
+      throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是 Trip v1 作者态');
+    }
+    try {
+      rawTrip = applyTripOps(baseTrip, payload.ops as unknown as TripOp[]);
+    } catch (error) {
+      if (error instanceof TripOpError) {
+        throw AppError.validation({ reason: 'trip_op_invalid' }, error.message);
+      }
+      throw error;
+    }
+  } else {
+    if (payload.base_version_id) {
+      const base = versionContent(ctx.projection, payload.base_version_id);
+      if (!base || versionDeleted(ctx.projection, payload.base_version_id)) {
+        throw new AppError(
+          409,
+          'CONFLICT',
+          { reason: 'base_version_missing', base_version_id: payload.base_version_id },
+          '基准行程版本不存在',
+        );
+      }
+    }
+    rawTrip = payload.payload;
   }
-  const prepared = prepareTripPayload(payload.payload);
-  if (prepared.unknownFields.length > 0) {
+  let prepared: ReturnType<typeof prepareStoredTrip>;
+  try {
+    prepared = prepareStoredTrip(rawTrip, planContext);
+  } catch (error) {
     throw AppError.validation(
-      { unknown_fields: prepared.unknownFields },
-      `导入载荷包含未知字段：${prepared.unknownFields.join(', ')}`,
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '行程未通过 Trip v1 校验',
     );
   }
-  const tripData = prepared.payload;
-  runCore(() => validateTripShape(tripData));
-  const fingerprint = fingerprintTripData(tripData);
+  const trip = prepared.trip;
+  const view = prepared.view;
+  const fingerprint = fingerprintTripData(view);
   const reportInput =
     typeof payload.import_report === 'object' && payload.import_report !== null && !Array.isArray(payload.import_report)
       ? (payload.import_report as Record<string, unknown>)
       : {};
   const issues = [
     ...(Array.isArray(reportInput['issues']) ? (reportInput['issues'] as unknown[]) : []),
-    ...(prepared.ledgerFields.length > 0
-      ? [{ code: 'UNKNOWN_FIELD_IGNORED', fields: prepared.ledgerFields }]
-      : []),
+    ...prepared.validation.map((issue) => ({
+      code: issue.code,
+      severity: issue.severity,
+      message: issue.message,
+      path: issue.path,
+    })),
   ];
   const importReport: Record<string, unknown> = { ...reportInput, issues };
   const versionId = newId('itin');
-  const dataRecord = tripData as unknown as Record<string, unknown>;
-  const rawDays = dataRecord['days'];
-  const dayCount = Array.isArray(rawDays) ? rawDays.length : prepared.phases.length;
-  const title =
-    typeof dataRecord['title'] === 'string' && dataRecord['title'].trim().length > 0
-      ? dataRecord['title'].trim()
-      : '未命名行程';
-  const phases = prepared.phases as unknown as Record<string, unknown>[];
+  const title = trip.title.trim().length > 0 ? trip.title.trim() : '未命名行程';
   const content: ItineraryVersionContentValue = {
     title,
-    dayCount,
-    data: tripData as unknown as ItineraryVersionContentValue['data'],
-    phases: phases as unknown as ItineraryVersionContentValue['phases'],
+    dayCount: trip.days.length,
+    // 只存 Trip v1 作者态（唯一真源）；只读视图由读取方编译。
+    data: trip as unknown as ItineraryVersionContentValue['data'],
+    phases: prepared.phases as unknown as ItineraryVersionContentValue['phases'],
     fingerprint,
-    contractVersion:
-      typeof dataRecord['contract_version'] === 'string' && dataRecord['contract_version'].trim().length > 0
-        ? dataRecord['contract_version']
-        : CONTRACT_VERSION,
-    rendererVersion:
-      typeof dataRecord['renderer_version'] === 'string' && dataRecord['renderer_version'].trim().length > 0
-        ? dataRecord['renderer_version']
-        : RENDERER_VERSION,
+    contractVersion: view.contract_version ?? CONTRACT_VERSION,
+    rendererVersion: view.renderer_version ?? RENDERER_VERSION,
     source: payload.source ?? 'import',
     importLevel: payload.import_level ?? 'L0',
     importReport: importReport as unknown as ItineraryVersionContentValue['importReport'],
@@ -1883,19 +1936,6 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
         issues = [];
       }
     }
-    const channel = typeof row['source_channel'] === 'string' ? row['source_channel'] : '';
-    const isInboxChannel = channel.startsWith('inbox_');
-    if (
-      isInboxChannel &&
-      issues.some(
-        (issue) =>
-          issue !== null &&
-          typeof issue === 'object' &&
-          (issue as Record<string, unknown>)['code'] === IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
-      )
-    ) {
-      throw AppError.conflict({ reason: 'draft_not_adoptable', draft_id: draftId }, '该草稿内容不完整，只能查看不能采纳');
-    }
     if (typeof row['payload'] !== 'string') {
       throw AppError.validation({ payload: '草稿载荷格式不正确' });
     }
@@ -1909,45 +1949,33 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
     } catch {
       throw AppError.validation({ payload: '草稿载荷格式不正确' });
     }
-    if (isInboxChannel && Array.isArray(draftPayload['days']) && draftPayload['days'].length === 0) {
-      throw AppError.conflict({ reason: 'draft_empty_itinerary', draft_id: draftId }, '草稿行程为空，不能采纳');
-    }
     assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'draft.adopt');
 
-    const prepared = prepareTripPayload(draftPayload);
-    if (prepared.unknownFields.length > 0) {
+    let prepared: ReturnType<typeof prepareStoredTrip>;
+    try {
+      prepared = prepareStoredTrip(draftPayload, projectedPlanContext(ctx.projection));
+    } catch (error) {
       throw AppError.validation(
-        { unknown_fields: prepared.unknownFields },
-        `草稿载荷包含未知字段：${prepared.unknownFields.join(', ')}`,
+        { reason: 'trip_v1_invalid' },
+        error instanceof Error ? error.message : '草稿不是有效的 Trip v1 行程',
       );
     }
-    const tripData = prepared.payload;
-    runCore(() => validateTripShape(tripData));
-    const fingerprint = fingerprintTripData(tripData);
-    const dataRecord = tripData as unknown as Record<string, unknown>;
-    const rawDays = dataRecord['days'];
-    const dayCount = Array.isArray(rawDays) ? rawDays.length : prepared.phases.length;
-    const title =
-      typeof dataRecord['title'] === 'string' && dataRecord['title'].trim().length > 0
-        ? dataRecord['title'].trim()
-        : '未命名行程';
+    const trip = prepared.trip;
+    const view = prepared.view;
+    const fingerprint = fingerprintTripData(view);
+    const title = trip.title.trim().length > 0 ? trip.title.trim() : '未命名行程';
     const baseVersionNo = Number(row['version_no'] ?? 0);
     const baseVersionId = typeof row['base_version_id'] === 'string' ? row['base_version_id'] : null;
     const versionId = `itin_${sha256(`tripatlas.sync.draft-version.v1\n${ctx.planId}\n${draftId}`).slice(0, 32)}`;
     const content: ItineraryVersionContentValue = {
       title,
-      dayCount,
-      data: tripData as unknown as ItineraryVersionContentValue['data'],
+      dayCount: trip.days.length,
+      // 只存 Trip v1 作者态（唯一真源）；只读视图由读取方编译。
+      data: trip as unknown as ItineraryVersionContentValue['data'],
       phases: prepared.phases as unknown as ItineraryVersionContentValue['phases'],
       fingerprint,
-      contractVersion:
-        typeof dataRecord['contract_version'] === 'string' && dataRecord['contract_version'].trim().length > 0
-          ? dataRecord['contract_version']
-          : CONTRACT_VERSION,
-      rendererVersion:
-        typeof dataRecord['renderer_version'] === 'string' && dataRecord['renderer_version'].trim().length > 0
-          ? dataRecord['renderer_version']
-          : RENDERER_VERSION,
+      contractVersion: view.contract_version ?? CONTRACT_VERSION,
+      rendererVersion: view.renderer_version ?? RENDERER_VERSION,
       source: 'ai',
       importLevel: 'L0',
       importReport: { issues } as unknown as ItineraryVersionContentValue['importReport'],
@@ -1982,7 +2010,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
         status,
         base_version_id: baseVersionId,
         version_no: baseVersionNo,
-        source_channel: channel,
+        source_channel: typeof row['source_channel'] === 'string' ? row['source_channel'] : null,
       },
       auditAfter: { draft_id: draftId, version_id: versionId },
     };

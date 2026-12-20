@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { sha256 } from '../src/lib/crypto.js';
 import { createHarness, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 /** 分享接口的物理隔离 的禁键正则。 */
 const FORBIDDEN_KEY = /^(expenses?|settlements?|transfers?|balances?|shares|paid|due|net|payer|receipts?|contacts?|emails?|phones?)$/i;
@@ -21,47 +22,18 @@ const FORBIDDEN_KEY = /^(expenses?|settlements?|transfers?|balances?|shares|paid
 const OWNER_NAME = '孟长风';
 const MEMBER_NAME = '林檎柠檬';
 
-/** 预算项备注（刻意取得独特，用于断言 include_notes=false 时被剥掉）。 */
+/** 预算项备注（刻意取得独特，用于断言 include_notes=false 时被剥掉；写在去程 move.cost.note 上）。 */
 const BUDGET_NOTE = '含双早与接送机';
 
-/** 行程载荷（只含行程域字段）。 */
-const TRIP_PAYLOAD = {
-  contract_version: '2.0',
-  renderer_version: '1.5',
-  title: '云南七日游',
-  meta: {
-    travelers: 2,
-    origin: '昆明',
-    destinations: ['西双版纳', '腾冲'],
-    date_from: '2027-02-01',
-    date_to: '2027-02-07',
-    days: 7,
-    nights: 6,
-  },
-  overview: {
-    kpis: [{ label: '总天数', value: '7 天' }],
-    route: [{ name: '昆明', kind: 'origin' }],
-    decisions: ['除夕放在版纳最暖'],
-  },
-  stays: [{ city: '西双版纳', nights: 4 }],
-  reminders: [{ category: '订票时机', content: '春节前出行需早订' }],
-  days: [
-    {
-      day_no: 1,
-      title: '2/1 抵达版纳',
-      place_keys: ['p1'],
-      slots: { morning: '抵达', afternoon: '入住', evening: '夜市' },
-      note: '记得带防晒',
-    },
-  ],
-  places: [{ key: 'p1', name: '告庄西双景', type: 'spot', lat: 22.0, lng: 100.9 }],
-  place_infos: {},
-  ratings: {},
-  meals: {},
-  segments: [],
-  transit_details: {},
-  budget_items: [{ id: 'b1', day_no: 1, category: '住宿', item: '酒店', low: 500, high: 1200, note: BUDGET_NOTE }],
-};
+/** Trip v1 行程夹具（费用挂在 move.cost / night.cost 上，由编译器汇总出预算项）。 */
+const TRIP_PAYLOAD = buildTripV1('云南七日游', {
+  days: 2,
+  origin: '昆明',
+  destination: '西双版纳',
+  spotName: '告庄西双景',
+  nightCost: { low: 500, high: 1200 },
+  outboundCost: { low: 500, high: 1200, note: BUDGET_NOTE },
+}) as unknown as Record<string, unknown>;
 
 /** 递归扫描：收集所有键名与所有字符串值。 */
 function walk(node: unknown, keys: string[], strings: string[]): void {

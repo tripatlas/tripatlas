@@ -14,6 +14,7 @@ import {
 } from '../src/modules/plans/recycleBin.js';
 import { startRecycleBinScheduler } from '../src/modules/plans/recycleBinScheduler.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -32,31 +33,7 @@ afterEach(async () => {
 });
 
 function buildPayload(title: string): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title,
-    meta: {
-      travelers: 2,
-      origin: '杭州',
-      destinations: ['云岭'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [],
-    places: [],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: {},
-    transit_details: {},
-    budget_items: [],
-  };
+  return buildTripV1(title, { days: 2 }) as unknown as Record<string, unknown>;
 }
 
 async function createVersion(harness: Harness, token: string, planId: string): Promise<string> {
@@ -139,7 +116,7 @@ describe('回收站自动过期清扫', () => {
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${token}`)
       .send({
-        payload: buildPayload('无基准草稿'),
+        trip: buildPayload('无基准草稿'),
         source_channel: 'manual',
       });
     expect(draft.status, JSON.stringify(draft.body)).toBe(201);
@@ -286,7 +263,7 @@ describe('回收站自动过期清扫', () => {
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${token}`)
       .send({
-        payload: buildPayload('带基准的草稿'),
+        trip: buildPayload('带基准的草稿'),
         source_channel: 'manual',
         base_version_id: versionId,
       });

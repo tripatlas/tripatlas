@@ -22,6 +22,47 @@ import {
 } from '@tripatlas/core/constants';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
+import type { Trip, TripOp, TripPlacePatch, TripPlaceRatingPatch, TripPlaceType } from '@tripatlas/core';
+
+/** 只读视图的旧地点类型 → Trip v1 地点类型。 */
+const LEGACY_TO_TRIP_PLACE_TYPE: Record<string, TripPlaceType> = {
+  spot: 'spot',
+  food: 'food',
+  city: 'city',
+  hotel: 'hotel',
+  air: 'airport',
+  road: 'station',
+};
+
+/** 详情栏「地点属性」提交 → Trip v1 `updatePlace` 操作。 */
+export function opForAttrsPatch(trip: Trip, placeId: string, patch: PlaceAttrsPatch): TripOp {
+  if (placeId.startsWith('__')) throw new Error('合成地点不可编辑');
+  if (!trip.places[placeId]) throw new Error('地点不存在');
+  if (patch.lat !== undefined || patch.lng !== undefined) {
+    throw new Error('坐标由地名库维护，不支持手动修改');
+  }
+  const next: TripPlacePatch = {};
+  if (patch.name !== undefined) next.name = patch.name;
+  if (patch.type !== undefined) next.type = LEGACY_TO_TRIP_PLACE_TYPE[patch.type] ?? 'spot';
+  if ('address' in patch) next.address = patch.address ?? null;
+  if ('open_note' in patch) next.open_note = patch.open_note ?? null;
+  return { op: 'updatePlace', place_id: placeId, patch: next };
+}
+
+/** 详情栏「口碑」提交 → Trip v1 `updatePlace` 操作（只保留 verdict / duration / evidence）。 */
+export function opForRatingPatch(trip: Trip, placeId: string, patch: RatingPatch): TripOp {
+  if (!trip.places[placeId]) throw new Error('地点不存在');
+  if ('score' in patch || 'platform' in patch || 'ticket' in patch) {
+    throw new Error('评分 / 平台 / 门票文本不在 Trip v1 中维护');
+  }
+  const rating: TripPlaceRatingPatch = {};
+  if ('verdict' in patch) rating.verdict = patch.verdict ?? null;
+  if ('duration' in patch) rating.duration = patch.duration ?? null;
+  if ('evidence' in patch) rating.evidence = patch.evidence ?? null;
+  if (Object.keys(rating).length === 0) throw new Error('没有可保存的修改');
+  if (rating.evidence != null) rating.evidence = rating.evidence.trim();
+  return { op: 'updatePlace', place_id: placeId, patch: { rating } };
+}
 
 /** 属性文本字段的 key。 */
 export type PlaceAttrFieldKey = 'name' | 'lat' | 'lng' | 'address' | 'open_note';
@@ -82,20 +123,6 @@ export function parseNumberField(text: string): ParsedNumber {
 export function placeAttrTextFields(place: Place): EditTextField[] {
   return [
     { key: 'name', label: '名称', testId: 'place-attr-name', value: place.name },
-    {
-      key: 'lat',
-      label: '纬度',
-      testId: 'place-attr-lat',
-      value: place.lat === undefined ? '' : String(place.lat),
-      placeholder: '如 25.6065',
-    },
-    {
-      key: 'lng',
-      label: '经度',
-      testId: 'place-attr-lng',
-      value: place.lng === undefined ? '' : String(place.lng),
-      placeholder: '如 100.2676',
-    },
     { key: 'address', label: '地址', testId: 'place-attr-address', value: place.address ?? '' },
     {
       key: 'open_note',
@@ -108,23 +135,14 @@ export function placeAttrTextFields(place: Place): EditTextField[] {
 }
 
 /**
- * 口碑的文本表单项。
+ * 口碑的文本表单项（Trip v1 只保留判断类字段：时长 / 取舍依据）。
  *
  * @param rating 口碑条目（可缺省）
- * @returns 表单项（评分 / 时长 / 平台 / 门票 / 依据）
+ * @returns 表单项
  */
 export function placeRatingTextFields(rating?: PlaceRating): EditTextField[] {
   return [
-    {
-      key: 'score',
-      label: '评分区间',
-      testId: 'place-rating-score',
-      value: rating?.score ?? '',
-      placeholder: '如 4.5–5.0',
-    },
     { key: 'duration', label: '建议时长', testId: 'place-rating-duration', value: rating?.duration ?? '' },
-    { key: 'platform', label: '平台与点评量', testId: 'place-rating-platform', value: rating?.platform ?? '' },
-    { key: 'ticket', label: '门票', testId: 'place-rating-ticket', value: rating?.ticket ?? '' },
     { key: 'evidence', label: '口碑依据', testId: 'place-rating-evidence', value: rating?.evidence ?? '' },
   ];
 }
@@ -194,18 +212,6 @@ export function toAttrsPatch(key: string, text: string, place: Place): PlaceAttr
       if (name === '' || name === place.name) return null;
       return { name };
     }
-    case 'lat': {
-      const lat = parseNumberField(text);
-      if (lat === null) return null;
-      if (lat === place.lat) return null;
-      return { lat };
-    }
-    case 'lng': {
-      const lng = parseNumberField(text);
-      if (lng === null) return null;
-      if (lng === place.lng) return null;
-      return { lng };
-    }
     case 'address': {
       const address = text.trim() === '' ? undefined : text;
       if (address === place.address) return null;
@@ -244,14 +250,8 @@ export function toRatingPatch(key: string, text: string, rating?: PlaceRating): 
   const next = trimmed === '' ? undefined : text;
 
   switch (key) {
-    case 'score':
-      return next === rating?.score ? null : { score: next };
     case 'duration':
       return next === rating?.duration ? null : { duration: next };
-    case 'platform':
-      return next === rating?.platform ? null : { platform: next };
-    case 'ticket':
-      return next === rating?.ticket ? null : { ticket: next };
     case 'evidence':
       return next === rating?.evidence ? null : { evidence: next };
     default:

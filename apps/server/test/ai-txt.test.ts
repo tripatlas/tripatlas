@@ -11,76 +11,94 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 import { renderAiTxt } from '../src/modules/ai/txt.js';
-import type { Phase, TripData } from '@tripatlas/core';
+import { compileStoredTrip, type Phase, type Trip, type TripData } from '@tripatlas/core';
+import { buildTripV1, cloneTrip } from './helpers/tripV1.js';
 
-/** 三天行程 fixture（含地点 / 口碑 / 餐食 / 交通 / 住宿 / 预算 / 提醒）。 */
-function buildTrip(): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title: 'AI 取材行程',
-    meta: {
-      travelers: 2,
-      origin: '昆明',
-      destinations: ['大理'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-03',
-      days: 3,
-      nights: 2,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [
-      { city: '大理', nights: 2, area: '古城', price_range: '¥500–1200', reason: '走路可达' },
-    ],
-    reminders: [{ category: '订票时机', content: '春节城际交通紧张' }],
-    days: [
-      {
-        day_no: 1,
-        title: '抵达大理',
-        place_keys: ['p3'],
-        slots: { morning: '长水机场集合', afternoon: '飞抵大理', evening: '古城散步' },
-        note: '带薄外套',
-      },
-      {
-        day_no: 2,
-        title: '环洱海',
-        place_keys: ['p2'],
-        slots: { morning: '骑行', afternoon: '双廊', evening: '回古城' },
-      },
-      {
-        day_no: 3,
-        title: '返程',
-        place_keys: ['p1'],
-        slots: { morning: '收拾行李', afternoon: '返回昆明', evening: '' },
-      },
-    ],
-    places: [
-      { key: 'p1', name: '昆明', type: 'city' },
-      { key: 'p2', name: '洱海', type: 'spot' },
-      { key: 'p3', name: '大理古城', type: 'spot' },
-    ],
-    place_infos: {},
-    ratings: { p3: { place_key: 'p3', verdict: '必去', score: '4.6' } },
-    meals: { m1: { id: 'm1', day_no: 1, slot: 'breakfast', text: '小锅米线' } },
-    segments: [
-      { id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '昆明—大理', duration: '1h10m', cost_text: '¥900/人' },
-    ],
-    transit_details: {},
-    budget_items: [{ id: 'b1', day_no: 1, category: '城际交通', item: '往返', low: 12400, high: 18600 }],
+/** 三天 Trip v1 夹具（含地点 / 口碑 / 餐食 / 交通 / 住宿费用 / 预算 / 提醒）。 */
+function buildTrip(): Trip {
+  const trip = buildTripV1('AI 取材行程', {
+    days: 3,
+    origin: '昆明',
+    destination: '大理',
+    spotName: '大理古城',
+    nightCost: { low: 500, high: 1200 },
+    outboundCost: { low: 900, high: 900 },
+  });
+  // 作者态（Trip v1）只保留地点与行程；预算、交通段、住宿卡片由编译器生成。
+  trip.places = {
+    sight: { name: '大理古城', type: 'spot', city: '大理', rating: { verdict: '必去' } },
+    erhai: { name: '洱海', type: 'spot', city: '大理' },
+    stay: { name: '古城片区', type: 'area', city: '大理' },
+    home: { name: '昆明', type: 'city', city: '昆明' },
   };
+  trip.days = [
+    {
+      title: '抵达大理',
+      steps: [
+        {
+          id: 'd1-1',
+          place: 'sight',
+          slot: 'morning',
+          do: '游览大理古城',
+          move: {
+            mode: 'air',
+            how: '飞机 昆明→大理',
+            duration_min: 70,
+            cost: { low: 900, high: 900, basis: 'per_person' },
+          },
+        },
+        { id: 'd1-2', place: 'erhai', slot: 'afternoon', do: '骑行洱海' },
+        { id: 'd1-3', place: 'sight', slot: 'evening', do: '古城散步' },
+      ],
+      meals: {
+        breakfast: { text: '小锅米线' },
+        dinner: { text: '当地晚餐', cost: { low: 50, high: 80 } },
+      },
+      night: { area: 'stay', cost: { low: 500, high: 1200 }, reason: '走路可达' },
+      note: '带薄外套',
+    },
+    {
+      title: '环洱海',
+      steps: [
+        { id: 'd2-1', place: 'erhai', slot: 'morning', do: '骑行洱海' },
+        { id: 'd2-2', place: 'sight', slot: 'afternoon', do: '游览大理古城' },
+      ],
+      night: { area: 'stay', cost: { low: 500, high: 1200 }, reason: '走路可达' },
+    },
+    {
+      title: '返程',
+      steps: [
+        { id: 'd3-1', place: 'home', slot: 'morning', do: '返程', move: { mode: 'rail', how: '高铁 大理→昆明', duration_min: 120 } },
+      ],
+    },
+  ];
+  trip.reminders = [{ category: '订票时机', text: '春节城际交通紧张' }];
+  return trip;
+}
+
+/** 按计划上下文把 Trip v1 编译成 AI 取材视图（与读路径一致）。 */
+function compiledFixture(): { data: TripData; phases: Phase[] } {
+  const compiled = compileStoredTrip(buildTrip(), {
+    title: 'AI 取材',
+    origin: '昆明',
+    destinations: ['大理'],
+    date_from: '2031-05-01',
+    date_to: '2031-05-03',
+    days: 3,
+    travelers: 2,
+  });
+  return { data: compiled.view, phases: compiled.phases };
 }
 
 describe('机器可读纯文本视图（纯函数）', () => {
   it('三天 fixture → 标题 / 每天 / 餐食 / 交通 / 预算 / 提醒齐全', () => {
-    const phases: Phase[] = [
-      { id: 'ph1', name: '大理 2 晚', city: '大理', start_day_no: 1, end_day_no: 3, nights: 2, source: 'auto_derived' },
-    ];
-    const text = renderAiTxt(buildTrip() as unknown as TripData, phases);
+    const { data, phases } = compiledFixture();
+    const text = renderAiTxt(data, phases);
 
     expect(text.startsWith('# 行程：AI 取材行程')).toBe(true);
     expect(text).toContain('> 出发地 昆明 · 3 天 2 晚 · 2031-05-01—2031-05-03 · 2 人');
     expect(text).toContain('## 阶段');
-    expect(text).toContain('- 大理 2 晚（第1–3天，2 晚）');
+    expect(text).toContain('- 古城片区 2 晚（第1–3天，2 晚）');
 
     expect(text).toContain('## 第 1 天 2031-05-01');
     expect(text).toContain('## 第 2 天 2031-05-02'); // 日期由 date_from + day_no 推导
@@ -91,17 +109,20 @@ describe('机器可读纯文本视图（纯函数）', () => {
     expect(text).toContain('### 晚上');
     expect(text).toContain('### 餐食');
     expect(text).toContain('- 早餐：小锅米线');
+    expect(text).toContain('- 晚餐：当地晚餐');
     expect(text).toContain('### 当日交通');
-    expect(text).toContain('- 飞机 昆明 → 洱海（1h10m，¥900/人）');
+    expect(text).toContain('- 飞机 昆明 → 大理古城（约 1 小时 10 分钟，¥900/人）');
     expect(text).toContain('### 看点');
-    expect(text).toContain('- 大理古城（必去 · ★4.6）');
+    expect(text).toContain('- 大理古城（必去）');
     expect(text).toContain('### 备注');
     expect(text).toContain('带薄外套');
 
     expect(text).toContain('## 住宿');
-    expect(text).toContain('- 大理 2 晚（古城，¥500–1200）：走路可达');
+    expect(text).toContain('- 大理 2 晚（古城片区，约 ¥500–¥1,200/晚）：走路可达');
     expect(text).toContain('## 预算估算（合计，单位：元）');
-    expect(text).toContain('- 城际交通 12,400（节俭）— 18,600（舒适）');
+    expect(text).toContain('- 城际交通 1,800（节俭）— 1,800（舒适）');
+    expect(text).toContain('- 住宿 1,000（节俭）— 2,400（舒适）');
+    expect(text).toContain('- 餐饮 100（节俭）— 160（舒适）');
     expect(text).toContain('## 特别提醒');
     expect(text).toContain('- 订票时机：春节城际交通紧张');
 
@@ -111,7 +132,8 @@ describe('机器可读纯文本视图（纯函数）', () => {
   });
 
   it('纯文本、无 HTML 壳，且永不含账目与成员字段', () => {
-    const text = renderAiTxt(buildTrip() as unknown as TripData);
+    const { data, phases } = compiledFixture();
+    const text = renderAiTxt(data, phases);
 
     expect(text).not.toContain('<html');
     expect(text).not.toContain('<div');
@@ -132,12 +154,25 @@ describe('GET /plan/:planId/ai.txt', () => {
     ownerToken = owner.token;
     const plan = await createPlan(harness, ownerToken, 'AI 取材');
     planId = plan.planId;
+    // 补齐计划资料（出发地 / 人数 / 日期），让编译视图的出现地与每日日期来自计划上下文。
+    const patched = await harness
+      .request()
+      .patch(`/api/plans/${planId}`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        origin: '昆明',
+        destinations: ['大理'],
+        headcount: 2,
+        start_date: '2031-05-01',
+        end_date: '2031-05-03',
+      });
+    expect(patched.status).toBe(200);
 
     const created = await harness
       .request()
       .post(`/api/plans/${planId}/itinerary/versions`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source: 'import' });
+      .send({ payload: buildTrip() as unknown as Record<string, unknown>, source: 'import' });
     expect(created.status).toBe(201);
   });
 
@@ -155,6 +190,11 @@ describe('GET /plan/:planId/ai.txt', () => {
     expect(response.headers['content-type']).toBe('text/plain; charset=utf-8');
     expect(response.text).toContain('# 行程：AI 取材行程');
     expect(response.text).toContain('## 第 1 天 2031-05-01');
+    // 存储的 Trip v1 经编译器产出完整文本（阶段 / 住宿由 night 聚合派生）。
+    expect(response.text).toContain('## 阶段');
+    expect(response.text).toContain('- 古城片区 2 晚（第1–3天，2 晚）');
+    expect(response.text).toContain('## 住宿');
+    expect(response.text).toContain('- 大理 2 晚（古城片区，约 ¥500–¥1,200/晚）：走路可达');
     expect(response.text).not.toContain('拥有者');
     expect(response.text).not.toContain('expenses');
     expect(response.text).not.toContain('payer');
@@ -204,17 +244,14 @@ describe('GET /plan/:planId/ai.txt', () => {
 
   it('分享令牌遵守 frozen 快照，并按次消耗 max_views', async () => {
     const plan = await createPlan(harness, ownerToken, '冻结取材计划');
-    const v1Payload = { ...buildTrip(), title: 'V1 旧行程' };
+    const v1Payload = cloneTrip(buildTrip());
+    v1Payload.title = 'V1 旧行程';
     const v1 = await harness
       .request()
       .post(`/api/plans/${plan.planId}/itinerary/versions`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: v1Payload, source: 'import' });
+      .send({ payload: v1Payload as unknown as Record<string, unknown>, source: 'import' });
     expect(v1.status).toBe(201);
-    await harness
-      .request()
-      .post(`/api/plans/${plan.planId}/itinerary/versions/${String(v1.body['id'])}/activate`)
-      .set('Authorization', `Bearer ${ownerToken}`);
 
     const frozenLink = await harness
       .request()
@@ -225,12 +262,13 @@ describe('GET /plan/:planId/ai.txt', () => {
     const frozenToken = String(frozenLink.body['token']);
     const frozenLinkId = String(frozenLink.body['id']);
 
-    const v2Payload = { ...buildTrip(), title: 'V2 新行程' };
+    const v2Payload = cloneTrip(buildTrip());
+    v2Payload.title = 'V2 新行程';
     const v2 = await harness
       .request()
       .post(`/api/plans/${plan.planId}/itinerary/versions`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: v2Payload, source: 'import' });
+      .send({ payload: v2Payload as unknown as Record<string, unknown>, source: 'import' });
     expect(v2.status).toBe(201);
     await harness
       .request()
@@ -283,7 +321,7 @@ describe('GET /api/plans/:planId/ai-channels', () => {
     await harness?.cleanup();
   });
 
-  it('默认关闭 MCP，HTML 与只读文本可用', async () => {
+  it('默认关闭 MCP，只读文本可用，不再暴露 HTML 任务包通道', async () => {
     const response = await harness
       .request()
       .get(`/api/plans/${planId}/ai-channels`)
@@ -291,7 +329,7 @@ describe('GET /api/plans/:planId/ai-channels', () => {
 
     expect(response.status).toBe(200);
     expect(response.body['mcp']).toMatchObject({ enabled: false, token_ready: false });
-    expect(response.body['html']).toBe(true);
+    expect(response.body['html']).toBeUndefined();
     expect(response.body['readonly_text']).toBe(true);
     expect(String(response.body['mcp']['endpoint'])).toContain('/api/mcp');
     // 旧版内部分级字段不再暴露给前端。

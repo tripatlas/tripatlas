@@ -13,14 +13,18 @@ import {
   type PlatformPromptPlan,
 } from '@tripatlas/core/ai';
 import {
-  TRIP_V3_JSON_SCHEMA,
-  buildTripV3EditPrompt,
-  buildTripV3GenerationPrompt,
-  parseTripV3Output,
+  TRIP_JSON_SCHEMA,
+  TRIP_PATCH_JSON_SCHEMA,
+  buildTripGenerationPrompt,
+  buildTripPatchPrompt,
+  isTripV1,
+  parseTripOutput,
+  parseTripPatchOutput,
   resolveAiGenerationLimits,
   type AiProviderUsage,
-  type TripV3Issue,
-  type TripV3PromptInput,
+  type Trip,
+  type TripIssue,
+  type TripPromptInput,
 } from '@tripatlas/core';
 
 import type { Config } from '../../config.js';
@@ -72,6 +76,10 @@ export interface AiJobView {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** 累计 token 用量（prompt / completion / reasoning / total / calls），未产生调用时为 null。 */
+  usage: Record<string, unknown> | null;
+  /** 每次模型调用的阶段、耗时与校验问题摘要。 */
+  attempts: unknown[] | null;
 }
 
 /** 生成入口选项。 */
@@ -106,7 +114,8 @@ interface RequestSnapshot {
   base_version_id?: string;
   /** 基准版本号（仅用于提示词展示）。 */
   version_no?: number;
-  base_trip?: Record<string, unknown>;
+  /** 基准版本的 Trip v1 作者态（编辑补丁的基准）。 */
+  base_trip?: Trip;
 }
 
 /** 安全解析 JSON。 */
@@ -142,6 +151,8 @@ function toJobView(row: AiJobRow): AiJobView {
     created_at: row.created_at,
     started_at: row.started_at ?? null,
     finished_at: row.finished_at ?? null,
+    usage: parseJson<Record<string, unknown> | null>(row.usage_json, null),
+    attempts: parseJson<unknown[] | null>(row.attempts_json, null),
   };
 }
 
@@ -313,12 +324,12 @@ export async function createGenerationJob(
         '行程已更新，请刷新后重试',
       );
     }
-    let baseTrip: Record<string, unknown>;
+    let baseTrip: Trip;
     try {
-      // 优先使用 Trip v3 作者态；手工编辑产生的旧版本没有作者态时退回编译视图
-      const parsed = JSON.parse(active.author_json || active.data_json) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid');
-      baseTrip = parsed as Record<string, unknown>;
+      // 版本 data_json 只存 Trip v1 作者态。
+      const parsed = JSON.parse(active.data_json) as unknown;
+      if (!isTripV1(parsed)) throw new Error('invalid');
+      baseTrip = parsed;
     } catch {
       throw new AppError(500, 'INTERNAL_ERROR', {}, '当前行程数据损坏，无法发起改写');
     }
@@ -679,20 +690,21 @@ export class AiGenerationRunner {
       if (!snapshot?.plan) {
         throw new AppError(500, 'AI_OUTPUT_INVALID', {}, '生成任务内容损坏，请重新发起');
       }
-      const trip3Plan = toTrip3Plan(snapshot.plan);
-      const basePrompt =
-        snapshot.mode === 'edit' && snapshot.base_trip && typeof snapshot.version_no === 'number'
-          ? buildTripV3EditPrompt({
-              plan: trip3Plan,
-              version_no: snapshot.version_no,
-              current_trip: snapshot.base_trip,
-              extra_requirements: snapshot.extra_requirements ?? '',
-            })
-          : buildTripV3GenerationPrompt({
-              plan: trip3Plan,
-              extra_requirements: snapshot.extra_requirements ?? '',
-            });
-      // 统一跟随供应商时，Trip v3 生成按 low 思考强度运行：既保留规划推理，又避免思考耗尽输出额度。
+      const tripPlan = toTripPlan(snapshot.plan);
+      const isEdit = snapshot.mode === 'edit' && snapshot.base_trip !== undefined && typeof snapshot.version_no === 'number';
+      const baseTrip = isEdit ? (snapshot.base_trip as Trip) : null;
+      const basePrompt = isEdit && baseTrip
+        ? buildTripPatchPrompt({
+            plan: tripPlan,
+            version_no: snapshot.version_no as number,
+            current_trip: baseTrip,
+            extra_requirements: snapshot.extra_requirements ?? '',
+          })
+        : buildTripGenerationPrompt({
+            plan: tripPlan,
+            extra_requirements: snapshot.extra_requirements ?? '',
+          });
+      // 统一跟随供应商时，Trip v1 生成按 low 思考强度运行：既保留规划推理，又避免思考耗尽输出额度。
       const effectiveEffort = config.reasoningEffort === 'provider_default' ? 'low' : config.reasoningEffort;
       const limits = resolveAiGenerationLimits(
         {
@@ -708,7 +720,10 @@ export class AiGenerationRunner {
       const maxCalls = 3;
       let prompt = basePrompt;
       let useSchema = true;
-      let validation: ReturnType<typeof parseTripV3Output> | null = null;
+      let validation:
+        | ReturnType<typeof parseTripOutput>
+        | ReturnType<typeof parseTripPatchOutput>
+        | null = null;
       let lastError: AppError | null = null;
       let repairCount = 0;
       for (let callIndex = 0; callIndex < maxCalls; callIndex += 1) {
@@ -722,10 +737,19 @@ export class AiGenerationRunner {
             maxTokens: limits.maxTokens,
             timeoutMs: limits.timeoutSeconds * 1000,
             reasoningEffort: limits.reasoningEffort,
-            ...(useSchema ? { jsonSchema: { name: 'trip_v3', schema: TRIP_V3_JSON_SCHEMA, strict: false } } : {}),
+            ...(useSchema
+              ? {
+                  jsonSchema: isEdit && baseTrip
+                    ? { name: 'trip_patch', schema: TRIP_PATCH_JSON_SCHEMA, strict: false }
+                    : { name: 'trip', schema: TRIP_JSON_SCHEMA, strict: false },
+                }
+              : {}),
           });
           accumulateUsage(usage, result.usage);
-          const candidate = parseTripV3Output(result.text, { plan: trip3Plan });
+          const candidate =
+            isEdit && baseTrip
+              ? parseTripPatchOutput(result.text, { plan: tripPlan, base_trip: baseTrip })
+              : parseTripOutput(result.text, { plan: tripPlan });
           const entry: Record<string, unknown> = {
             attempt: attemptNo,
             schema: useSchema,
@@ -740,18 +764,25 @@ export class AiGenerationRunner {
           attempts.push({ ...entry, ok: false, code: 'AI_OUTPUT_INVALID', message: candidate.message.slice(0, 300) });
           lastError = new AppError(502, 'AI_OUTPUT_INVALID', {}, candidate.message);
           const blocking = candidate.issues.filter((issue) => issue.severity === 'blocking');
-          if (candidate.parsed && blocking.length > 0 && repairCount < 2 && callIndex < maxCalls - 1) {
+          const fixable = blocking.length > 0 || isEdit;
+          if (candidate.parsed && fixable && repairCount < 2 && callIndex < maxCalls - 1) {
             repairCount += 1;
+            const problemLines =
+              blocking.length > 0
+                ? blocking.slice(0, 8).map((issue: TripIssue) => `- ${issue.path}：${issue.message}`)
+                : [`- ${candidate.message}`];
             prompt = [
               basePrompt,
               '',
               '【上一次输出（未通过校验，仅供参考）】',
-              result.text.length > 24000 ? `${result.text.slice(0, 24000)}\n…（已截断）` : result.text,
+              result.text.length > 12000 ? `${result.text.slice(0, 12000)}\n…（已截断）` : result.text,
               '',
               '【校验未通过的问题（逐条修正）】',
-              ...blocking.slice(0, 8).map((issue: TripV3Issue) => `- ${issue.path}：${issue.message}`),
+              ...problemLines,
               '',
-              '请只修正上述问题并重新输出完整的 Trip v3 JSON 对象（以 {"v":3 开头，不要解释、不要代码围栏）。',
+              isEdit
+                ? '请只修正上述问题并重新输出完整的补丁 JSON 对象（{"reply":"…","ops":[…]}，不要解释、不要代码围栏）。'
+                : '请只修正上述问题并重新输出完整的 Trip v1 JSON 对象（以 {"v":1 开头，不要解释、不要代码围栏）。',
             ].join('\n');
             continue;
           }
@@ -816,8 +847,7 @@ export class AiGenerationRunner {
       let draftId: string;
       try {
         const draft = await createDraft(this.deps, job.plan_id, actor, {
-          payload: accepted.view as unknown as Record<string, unknown>,
-          author_v3: accepted.trip as unknown as Record<string, unknown>,
+          trip: accepted.trip as unknown as Record<string, unknown>,
           source_channel: 'platform_ai',
           issues: accepted.issues.map((issue) => ({
             code: issue.code,
@@ -873,8 +903,8 @@ function accumulateUsage(acc: UsageAccumulator, usage: AiProviderUsage | undefin
   acc.total_tokens += usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
 }
 
-/** 把平台快照计划转成 Trip v3 提示词入参（null 日期转 undefined）。 */
-function toTrip3Plan(plan: PlatformPromptPlan): TripV3PromptInput['plan'] {
+/** 把平台快照计划转成 Trip v1 提示词入参（null 日期转 undefined）。 */
+function toTripPlan(plan: PlatformPromptPlan): TripPromptInput['plan'] {
   return {
     ...plan,
     date_from: plan.date_from ?? undefined,

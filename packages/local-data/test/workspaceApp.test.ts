@@ -25,6 +25,7 @@ import {
 } from '../src/index.js';
 import { createMemoryAttachmentFileStore } from '../src/index.js';
 import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '../src/nodeDriver.js';
+import { minimalTrip } from './support/tripV1.js';
 
 const tempDirs: string[] = [];
 const drivers: Array<{ close(): Promise<void> }> = [];
@@ -102,22 +103,18 @@ describe('local workspace app', () => {
     const trip = await app.itinerary.saveVersion(plan.id, {
       source: 'manual',
       note: '初版',
-      trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '成都四日',
-        meta: { travelers: 2, origin: '上海', destinations: ['成都'], date_from: '2026-05-01', date_to: '2026-05-04', days: 4, nights: 3 },
-        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
-        days: [
-          { day_no: 1, date: '2026-05-01', title: '抵达', place_keys: [], slots: { morning: '出发', afternoon: '入住', evening: '火锅' } },
-        ],
-        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {},
-        budget_items: [
-          { id: 'b1', day_no: 1, category: '住宿', item: '酒店', low: 300, high: 500, count_basis: 'per_group' },
-          { id: 'b2', day_no: 1, category: '餐饮', item: '正餐', low: 100, high: 200, count_basis: 'per_person' },
-        ],
-      },
+      trip: minimalTrip('成都四日', {
+        days: 4,
+        origin: '上海',
+        destination: '成都',
+        spotName: '宽窄巷子',
+        nightCost: { low: 100, high: 200 },
+        dinnerCost: { low: 50, high: 100 },
+      }),
     });
     expect(trip.versionNo).toBe(1);
     expect(trip.isActive).toBe(true);
+    expect(trip.trip.v).toBe(1);
 
     const expense = await app.expenses.create(plan.id, {
       occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信',
@@ -147,8 +144,9 @@ describe('local workspace app', () => {
     expect(summaries).toHaveLength(1);
     expect(summaries[0]?.itinerary_version_count).toBe(1);
     expect(summaries[0]?.expense_total_cents).toBe(10000);
-    // 预算估算口径：avgOf(300+100, 500+200) = 550（与服务端摘要一致，不是逐项 high 相加 700）
-    expect(summaries[0]?.budget_estimate_yuan).toBe(550);
+    // 预算估算口径：去程高铁 73–100/人 ×2（146–200）+ 3 晚 100–200/组（300–600）
+    // + 第 1 天晚餐 50–100/人 ×2（100–200）= 546–1000，估算取 avg(546, 1000) = 773。
+    expect(summaries[0]?.budget_estimate_yuan).toBe(773);
     await reopened.close();
   });
 
@@ -192,31 +190,36 @@ describe('local workspace app', () => {
     ).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
-  it('不自动迁移旧行程数据，并拒绝旧分类输入', async () => {
+  it('拒绝旧 TripData 格式作为作者态，并拒绝旧分类输入', async () => {
     const { app, store, driver } = await setup();
     const plan = await app.plans.create({
       title: '旧数据', origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', travelers: 1, preferences: {},
     });
+    const legacyView = {
+      contract_version: '2.0', renderer_version: '1.3', title: '旧数据视图',
+      meta: { travelers: 1, origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', days: 2, nights: 1 },
+      overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
+      days: [{ day_no: 1, date: '2026-05-01', title: '出发', place_keys: [], slots: { morning: '出发', afternoon: '抵达', evening: '休息' } }],
+      places: [], place_infos: {}, ratings: {}, meals: {}, segments: {}, transit_details: {}, budget_items: [],
+    };
+    await expect(
+      app.itinerary.saveVersion(plan.id, { trip: legacyView as never }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+
     const version = await app.itinerary.saveVersion(plan.id, {
-      trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '旧数据迁移',
-        meta: { travelers: 1, origin: '上海', destinations: ['北京'], date_from: '2026-05-01', date_to: '2026-05-02', days: 2, nights: 1 },
-        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
-        days: [{ day_no: 1, date: '2026-05-01', title: '出发', place_keys: [], slots: { morning: '出发', afternoon: '抵达', evening: '休息' } }],
-        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {},
-        budget_items: [{ id: 'b1', day_no: 1, category: '城际交通', item: '机票', low: 1000, high: 1500, count_basis: 'per_person' }],
-      },
+      source: 'manual',
+      trip: minimalTrip('两日行程', { days: 2, origin: '上海', destination: '北京', spotName: '故宫' }),
     });
     await driver.execute('UPDATE itinerary_versions SET data_json = ? WHERE id = ?', [
-      JSON.stringify({
-        ...version.data,
-        budget_items: [{ day_no: 1, category: '机票', item: '机票', low: 1000, high: 1500, count_basis: 'per_person' }],
-      }),
+      JSON.stringify(legacyView),
       version.id,
     ]);
-    const loaded = await store.itinerary.findById(plan.id, version.id);
-    expect(loaded?.data.budget_items?.[0]?.category).toBe('机票');
-    expect(loaded?.data.budget_items?.[0]?.id).toBeUndefined();
+    await expect(store.itinerary.findById(plan.id, version.id)).rejects.toThrow();
+    // 恢复 v1 真源，避免后续读取活动版本时受损坏数据影响。
+    await driver.execute('UPDATE itinerary_versions SET data_json = ? WHERE id = ?', [
+      JSON.stringify(version.trip),
+      version.id,
+    ]);
 
     const owner = (await app.members.list(plan.id))[0]!;
     await expect(app.expenses.create(plan.id, {
@@ -228,16 +231,10 @@ describe('local workspace app', () => {
   it('exports standalone HTML, backs up and restores the whole workspace', async () => {
     const { app } = await setup();
     const plan = await app.plans.create({
-      title: '备份测试', origin: '', destinations: [], travelers: 1, preferences: {},
+      title: '备份测试', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
     });
     const trip = await app.itinerary.saveVersion(plan.id, {
-      trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '备份测试',
-        meta: { travelers: 1, origin: '', destinations: [], date_from: '', date_to: '', days: 1, nights: 0 },
-        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
-        days: [{ day_no: 1, title: '第一天', place_keys: [], slots: { morning: '上午', afternoon: '下午', evening: '晚上' } }],
-        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
-      },
+      trip: minimalTrip('备份测试'),
     });
     const exported = await app.data.exportHtml(plan.id);
     expect(exported.filename).toContain('备份测试');
@@ -263,16 +260,7 @@ describe('local workspace app', () => {
   it('generates a local AI draft through the injected transport and adopts it', async () => {
     const requests: AiHttpRequest[] = [];
     const tripPayload = {
-      trip: {
-        contract_version: '2.0', renderer_version: '1.3', title: '杭州两日',
-        meta: { travelers: 1, origin: '上海', destinations: ['杭州'], date_from: '2026-06-01', date_to: '2026-06-02', days: 2, nights: 1 },
-        overview: { kpis: [], route: [], decisions: [] }, stays: [], reminders: [],
-        days: [
-          { day_no: 1, title: '第一天', place_keys: [], slots: { morning: '西湖', afternoon: '灵隐', evening: '河坊街' } },
-          { day_no: 2, title: '第二天', place_keys: [], slots: { morning: '早餐', afternoon: '返程', evening: '休息' } },
-        ],
-        places: [], place_infos: {}, ratings: {}, meals: {}, segments: [], transit_details: {}, budget_items: [],
-      },
+      trip: minimalTrip('杭州两日', { days: 2, origin: '上海', destination: '杭州' }),
     };
     const { app, secrets } = await setup({
       async send(request) {
@@ -302,12 +290,15 @@ describe('local workspace app', () => {
     const again = await app.ai.generate(plan.id, { clientMutationId: 'm-1' });
     expect(again.job.id).toBe(result.job.id);
     expect(requests.length).toBe(2);
-    const generationBody = requests[1]?.body ?? '';
-    expect(generationBody).toContain('node_key');
-    expect(generationBody).toContain('1.5');
+    const generationBody = JSON.parse(requests[1]?.body ?? '{}') as { messages?: Array<{ content?: string }> };
+    const promptText = generationBody.messages?.[0]?.content ?? '';
+    expect(promptText).toContain('Trip v1');
+    expect(promptText).toContain('"v": 1');
+    expect(result.draft?.trip.v).toBe(1);
 
     const version = await app.drafts.adopt(result.draft!.id);
     expect(version.source).toBe('ai');
+    expect(version.trip.v).toBe(1);
     expect(version.data.days).toHaveLength(2);
     expect((await app.drafts.get(result.draft!.id)).status).toBe('adopted');
   });

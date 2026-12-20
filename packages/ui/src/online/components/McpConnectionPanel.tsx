@@ -71,7 +71,7 @@ export function McpConnectionPanel({
     return (
       <div className="ta-mcp-panel ta-mcp-panel--disabled" data-testid="mcp-panel-disabled">
         <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.6 }}>
-          管理员尚未在平台管理中开启 MCP 接入，当前可以先使用无需配置的方式（HTML 模板包 / 任务包）。
+          管理员尚未在平台管理中开启 MCP 接入。
         </Typography>
         {isSuperAdmin ? (
           <Link to="/admin?tab=mcp" className="ta-small" data-testid="mcp-admin-link">

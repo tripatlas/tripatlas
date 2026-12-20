@@ -4,10 +4,12 @@ import {
   type PlatformPromptPlan,
 } from '@tripatlas/core/ai';
 import {
-  buildTripV3EditPrompt,
-  buildTripV3GenerationPrompt,
-  parseTripV3Output,
-} from '../trip3/index.js';
+  buildTripGenerationPrompt,
+  buildTripPatchPrompt,
+  parseTripOutput,
+  parseTripPatchOutput,
+  type Trip,
+} from '../trip/index.js';
 
 import { AppError } from '../errors.js';
 import { cleanApiKey, parseModel, parseProtocol } from './aiRules.js';
@@ -112,7 +114,7 @@ function toPromptPlan(plan: Plan, days: number): PlatformPromptPlan {
 }
 
 function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements: string): string {
-  return buildTripV3GenerationPrompt({
+  return buildTripGenerationPrompt({
     plan: {
       ...plan,
       date_from: plan.date_from ?? undefined,
@@ -127,10 +129,10 @@ function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements:
 function buildLocalEditPrompt(
   plan: PlatformPromptPlan,
   versionNo: number,
-  currentTrip: Record<string, unknown>,
+  currentTrip: Trip,
   extraRequirements: string,
 ): string {
-  return buildTripV3EditPrompt({
+  return buildTripPatchPrompt({
     plan: {
       ...plan,
       date_from: plan.date_from ?? undefined,
@@ -320,6 +322,7 @@ export function createAiService(deps: {
       let prompt: string;
       let baseVersionId: string | null = null;
       let baseVersionNo = 0;
+      let baseTrip: Trip | null = null;
 
       if (mode === 'edit') {
         const base =
@@ -332,14 +335,10 @@ export function createAiService(deps: {
         }
         baseVersionId = base.id;
         baseVersionNo = base.versionNo;
-        const days = base.data.days.length;
+        baseTrip = base.trip;
+        const days = base.trip.days.length;
         promptPlan = toPromptPlan(plan, days);
-        prompt = buildLocalEditPrompt(
-          promptPlan,
-          baseVersionNo,
-          base.data as unknown as Record<string, unknown>,
-          extra,
-        );
+        prompt = buildLocalEditPrompt(promptPlan, baseVersionNo, base.trip, extra);
       } else {
         const rangeDays = planDaysFromDates(plan.date_from, plan.date_to);
         const days = rangeDays ?? input.days ?? (active?.data.days.length ?? 0);
@@ -384,15 +383,17 @@ export function createAiService(deps: {
           [{ role: 'user', content: prompt }],
           { maxTokens: limits.maxTokens, temperature: 0.3, reasoningEffort: limits.reasoningEffort },
         );
-        const validation = parseTripV3Output(response.text, {
-          plan: {
-            ...promptPlan,
-            date_from: promptPlan.date_from ?? undefined,
-            date_to: promptPlan.date_to ?? undefined,
-            budget_min_yuan: promptPlan.budget_min_yuan ?? null,
-            budget_max_yuan: promptPlan.budget_max_yuan ?? null,
-          },
-        });
+        const planContext = {
+          ...promptPlan,
+          date_from: promptPlan.date_from ?? undefined,
+          date_to: promptPlan.date_to ?? undefined,
+          budget_min_yuan: promptPlan.budget_min_yuan ?? null,
+          budget_max_yuan: promptPlan.budget_max_yuan ?? null,
+        };
+        const validation =
+          mode === 'edit' && baseTrip
+            ? parseTripPatchOutput(response.text, { plan: planContext, base_trip: baseTrip })
+            : parseTripOutput(response.text, { plan: planContext });
         if (!validation.ok) {
           const failed: AiJobRecord = {
             ...job,
@@ -410,14 +411,15 @@ export function createAiService(deps: {
           fields: [issue.path],
           ...(issue.severity === 'warn' ? { kept: true } : {}),
         }));
-        const trip = validation.view as TripData;
+        const view = validation.view as TripData;
         const draftId = ids.newId();
         const draft: DraftRecord = {
           id: draftId,
           planId,
           baseVersionId,
           baseVersionNo,
-          payload: trip,
+          trip: validation.trip,
+          payload: view,
           ...(validationIssues.length > 0 ? { issues: validationIssues } : {}),
           sourceChannel: mode === 'edit' ? 'local_ai_edit' : 'local_ai_create',
           status: 'pending',

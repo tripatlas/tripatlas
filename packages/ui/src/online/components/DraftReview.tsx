@@ -6,7 +6,6 @@
  */
 import Button from '@mui/material/Button';
 import type { DraftView } from '../types/drafts.js';
-import { sanitizeImportCopy } from '../lib/importIssueCopy.js';
 import { DraftConflictNotice } from './DraftConflictNotice.js';
 
 /** 对比目标：基准版本 / 当前最新版本（冲突时看会覆盖什么）。 */
@@ -34,9 +33,7 @@ export interface DraftReviewProps {
 export function draftSourceLabel(channel: string): string {
   if (channel === 'platform_ai') return '平台内生成';
   if (channel === 'ai_mcp') return '外部 AI';
-  if (channel === 'manual') return '手动整理';
-  if (channel.startsWith('inbox_')) return '导入待确认';
-  return '导入';
+  return '手动整理';
 }
 
 /** 状态文案。 */
@@ -111,7 +108,7 @@ export function DraftReview({
               const dayNo = issueDay(issue.fields);
               return (
                 <li key={`${issue.code}-${index}`} data-testid="draft-review-issue">
-                  <span>{sanitizeImportCopy(issue.message)}</span>
+                  <span>{issue.message}</span>
                   {dayNo !== null && onSelectIssueDay ? (
                     <button
                       type="button"

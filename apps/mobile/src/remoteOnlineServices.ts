@@ -60,7 +60,6 @@ export interface RemoteOnlineExtensionServices {
 
 const FALLBACK_CHANNELS: AiChannels = {
   mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-  html: true,
   readonly_text: true,
 };
 
@@ -113,7 +112,6 @@ function normalizeChannels(raw: unknown): AiChannels {
       endpoint: typeof mcp['endpoint'] === 'string' ? mcp['endpoint'] : '/api/mcp',
       token_ready: mcp['token_ready'] === true,
     },
-    html: record['html'] !== false,
     readonly_text: record['readonly_text'] !== false,
   };
 }

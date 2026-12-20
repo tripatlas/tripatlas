@@ -138,12 +138,7 @@ export {
   validateBudgetRange,
   validatePlanDateRange,
 } from './services/validation.js';
-export {
-  prepareTripPayload,
-  validateTripShape,
-  type PrepareTripPayloadOptions,
-  type PreparedTripPayload,
-} from './services/itineraryRules.js';
+export { validateTripShape } from './services/itineraryRules.js';
 export { fingerprintTripData } from './contract/index.js';
 export type { MemberService, AddMemberInput, UpdateMemberInput } from './services/memberService.js';
 export {
@@ -166,10 +161,8 @@ export {
   DRAFT_TTL_DAYS,
   DRAFT_STATUSES,
   DRAFT_SOURCE_CHANNELS,
-  IMPORT_DRAFT_NOT_ADOPTABLE_CODE,
   buildDraftConflict,
   isDraftExpired,
-  ledgerStrippedIssue,
   type DraftStatus,
   type DraftEffectiveStatus,
   type DraftSourceChannel,

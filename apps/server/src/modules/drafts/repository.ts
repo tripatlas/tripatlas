@@ -20,13 +20,11 @@ export interface DraftRow extends Row {
   version_no: number;
   /** 草稿基准版本的稳定 ID（基线与冲突定位的唯一依据；首版草稿为 null）。 */
   base_version_id: string | null;
-  /** 完整 `TripData` 的 JSON（编译后的只读视图）。 */
+  /** Trip v1 作者态 JSON（唯一真源；读取时编译成只读视图）。 */
   payload: string;
-  /** Trip v3 作者态 JSON（AI 草稿才有）。 */
-  author_json?: string | null;
   /** 提示项 JSON 数组（可空）。 */
   issues: string | null;
-  /** 来源通道（`inbox_html` / `inbox_json` / `inbox_text` / `ai_mcp` / `platform_ai` / `manual`）。 */
+  /** 来源通道（`ai_mcp` / `platform_ai` / `manual`）。 */
   source_channel: string;
   /** 状态：`pending` / `adopted` / `rejected`（过期由 `expires_at` 推导，不落库）。 */
   status: string;
@@ -48,8 +46,8 @@ export interface DraftInsert {
   planId: string;
   versionNo: number;
   baseVersionId: string | null;
+  /** Trip v1 作者态 JSON。 */
   payloadJson: string;
-  authorJson?: string | null;
   issuesJson: string | null;
   sourceChannel: string;
   status: string;
@@ -98,16 +96,15 @@ export class DraftRepository {
   /** 插入草稿。 */
   async create(input: DraftInsert): Promise<void> {
     await this.db.exec(
-      `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, author_json, issues, source_channel, status,
+      `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, issues, source_channel, status,
                            reply, created_by, created_at, expires_at, adopted_version_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.planId,
         input.versionNo,
         input.baseVersionId,
         input.payloadJson,
-        input.authorJson ?? null,
         input.issuesJson,
         input.sourceChannel,
         input.status,

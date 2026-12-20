@@ -20,7 +20,6 @@ import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { Icon } from '../components/Icon.js';
-import { ImportDraftConfirm } from './ImportDraftConfirm.js';
 import { resolveBackTarget, scrollElementToTop } from '../lib/navigation.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import type { DiffTargets, TripDiff } from '@tripatlas/core/edit';
@@ -123,7 +122,6 @@ export function DraftReviewPage(): JSX.Element {
     void load();
   }, [load]);
 
-  const isImportDraft = (draft?.source_channel ?? '').startsWith('inbox_');
   const isFirstVersion = draft?.base_version_id === null;
 
   /** 当前最新版本号（冲突用；无需额外请求）。 */
@@ -314,11 +312,6 @@ export function DraftReviewPage(): JSX.Element {
         </div>
       </div>
     );
-  }
-
-  /* 导入草稿：走轻量的「确认导入」页。 */
-  if (isImportDraft) {
-    return <ImportDraftConfirm planId={planId} draft={draft} onReload={() => void load()} />;
   }
 
   const tripTitle = (draft.payload && typeof draft.payload.title === 'string' && draft.payload.title.trim()) || '我的行程';

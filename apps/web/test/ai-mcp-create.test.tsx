@@ -1,15 +1,14 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
  * 从零生成的外部 AI 接入：
- * - 生成行程页「交给外部 AI」按 MCP 状态给出 MCP 直接生成 / HTML 模板包两条路径；
+ * - 生成行程页「交给外部 AI」通过 MCP 直接生成待审草稿；
  * - MCP 从零提示词包含计划资料步骤、天数与用户要求，且不含令牌；
- * - 未开启 MCP 时保持模板包流程。
+ * - 未开启 MCP 时说明原因与开启方式。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { buildMcpPrompt } from '@tripatlas/ui/online';
-import { resolveBackTarget } from '../../../packages/ui/src/online/lib/navigation';
 
 const mocks = vi.hoisted(() => ({
   access: {
@@ -192,13 +191,11 @@ describe('buildMcpPrompt 从零 / 修改两种场景', () => {
 });
 
 describe('生成行程页 · 交给外部 AI', () => {
-  it('MCP 已开启：默认 MCP 直接生成，一键生成令牌并复制配置，再复制从零提示词', async () => {
+  it('MCP 已开启：展示连接与从零提示词，一键生成令牌后可复制提示词', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByTestId('template-channels')).toBeTruthy());
-    // 默认渠道取决于 MCP 接入状态（异步读取），需等待状态到位后再断言。
-    await waitFor(() =>
-      expect(screen.getByTestId('template-channel-mcp').getAttribute('aria-pressed')).toBe('true'),
-    );
+    await waitFor(() => expect(screen.getByTestId('template-mcp-panel')).toBeTruthy());
+    expect(screen.queryByTestId('template-channels')).toBeNull();
+    expect(screen.queryByTestId('template-channel-package')).toBeNull();
     expect(await screen.findByTestId('mcp-create-token')).toBeTruthy();
     expect((screen.getByTestId('template-mcp-copy-prompt') as HTMLButtonElement).disabled).toBe(true);
 
@@ -226,92 +223,29 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(promptText).not.toContain('tmcp_created_secret');
   });
 
-  it('已连接 MCP 时可切回 HTML 模板包，提示词 / 模板 / 导回与切换提示都在', async () => {
+  it('带 plan 参数进入时预选该计划，提示词对应该计划', async () => {
     mocks.access = { ...mocks.rotated };
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId('template-channels')).toBeTruthy());
-    fireEvent.click(screen.getByTestId('template-channel-package'));
-    expect(await screen.findByTestId('prompt-text')).toBeTruthy();
-    expect(screen.getByTestId('prompt-text').textContent).toContain('单文件 HTML');
-    expect(screen.getByTestId('template-mcp-hint')).toBeTruthy();
-    expect(screen.getByTestId('download-template')).toBeTruthy();
-    expect(screen.getByTestId('copy-all')).toBeTruthy();
-    expect(screen.queryByTestId('copy-appendix')).toBeNull();
-    expect(screen.queryByText(/契约附录/)).toBeNull();
-    const importPanel = screen.getByTestId('template-import-panel');
-    expect(importPanel.textContent).toContain('③ 导回行程');
-    const usageSteps = screen.getByTestId('template-usage-steps');
-    expect(usageSteps.textContent).toContain('打开任意可用的外部 AI 对话');
-    expect(usageSteps.textContent).toContain('回到「③ 导回行程」导入');
-    expect(usageSteps.textContent).not.toContain('Claude');
-    expect(
-      importPanel.compareDocumentPosition(usageSteps) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    fireEvent.click(screen.getByTestId('template-import-button'));
-    expect(await screen.findByText('导入页占位')).toBeTruthy();
-  });
-
-  it('带 plan 参数进入时「交给外部 AI」预选该计划，导回入口指向它', async () => {
     renderPage('/templates?mode=template&plan=plan_other');
-    await waitFor(() => expect(screen.getByTestId('template-channel-package')).toBeTruthy());
-    fireEvent.click(screen.getByTestId('template-channel-package'));
-    const importButton = await screen.findByTestId('template-import-button');
-    expect(importButton.getAttribute('href')).toBe('/plans/plan_other/import');
-    expect(screen.getByTestId('prompt-text').textContent).toContain('备选计划');
-    fireEvent.click(importButton);
-    expect(await screen.findByText('导入页占位')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('template-plan-select')).toBeTruthy());
+    await waitFor(() => {
+      const preview = screen.getByTestId('template-mcp-prompt-preview').textContent ?? '';
+      expect(preview).toContain('备选计划');
+      expect(preview).toContain('plan_other');
+      expect(preview).toContain('共 3 天');
+    });
   });
 
-  it('从外部 AI 的导入入口进入再返回：保留模式、渠道、计划与附加要求', async () => {
-    function ImportProbe(): JSX.Element {
-      const location = useLocation();
-      const navigate = useNavigate();
-      return (
-        <button
-          type="button"
-          data-testid="import-probe-back"
-          onClick={() => {
-            const target = resolveBackTarget(location, '/plans');
-            navigate(target.to, { state: target.state });
-          }}
-        >
-          返回来源页
-        </button>
-      );
-    }
-    render(
-      <MemoryRouter initialEntries={['/templates']}>
-        <Routes>
-          <Route path="/templates" element={<TemplatePage />} />
-          <Route path="/plans/:planId/import" element={<ImportProbe />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+  it('从平台内切到交给外部 AI：保留计划与附加要求', async () => {
+    mocks.access = { ...mocks.rotated };
+    renderPage('/templates?plan=plan_other&extra=亲子节奏');
     fireEvent.click(await screen.findByTestId('generate-mode-template'));
-    await waitFor(() => expect(screen.getByTestId('template-channel-package')).toBeTruthy());
-    fireEvent.click(screen.getByTestId('template-channel-package'));
-    fireEvent.change(screen.getByTestId('template-extra'), { target: { value: '亲子节奏' } });
-    await waitFor(() => expect(screen.getByTestId('template-import-button')).toBeTruthy());
-    fireEvent.click(screen.getByTestId('template-import-button'));
-    expect(await screen.findByTestId('import-probe-back')).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId('import-probe-back'));
-    await waitFor(() => expect(screen.getByTestId('generate-mode-template').getAttribute('aria-selected')).toBe('true'));
-    expect(screen.getByTestId('template-channel-package').getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(screen.getByTestId('template-mcp-panel')).toBeTruthy());
     expect((screen.getByTestId('template-extra') as HTMLInputElement).value).toBe('亲子节奏');
-    expect(screen.getByTestId('template-import-button').getAttribute('href')).toBe('/plans/plan_new/import');
+    expect(screen.getByTestId('template-mcp-prompt-preview').textContent).toContain('亲子节奏');
+    expect(screen.getByTestId('template-mcp-prompt-preview').textContent).toContain('备选计划');
   });
 
-  it('无写入权限时导回区只给说明不给按钮', async () => {
-    mocks.canWrite = false;
-    renderPage();
-    await waitFor(() => expect(screen.getByTestId('template-channel-package')).toBeTruthy());
-    fireEvent.click(screen.getByTestId('template-channel-package'));
-    expect(await screen.findByTestId('template-import-no-permission')).toBeTruthy();
-    expect(screen.queryByTestId('template-import-button')).toBeNull();
-  });
-
-  it('MCP 未开启：不展示渠道选择，保持模板包流程并说明原因', async () => {
+  it('MCP 未开启：不展示连接与提示词，说明原因与开启方式', async () => {
     mocks.access = {
       enabled: false,
       endpoint: 'https://tripatlas.example.test/api/mcp',
@@ -322,8 +256,9 @@ describe('生成行程页 · 交给外部 AI', () => {
       last_used_at: null,
     };
     renderPage();
-    expect(await screen.findByTestId('prompt-text')).toBeTruthy();
-    expect(screen.queryByTestId('template-channels')).toBeNull();
-    expect(screen.getByTestId('template-mcp-disabled-note').textContent).toContain('平台暂未开启 MCP 接入');
+    expect(await screen.findByTestId('template-mcp-disabled-note')).toBeTruthy();
+    expect(screen.getByTestId('template-mcp-disabled-note').textContent).toContain('平台暂未开启外部 AI 接入（MCP）');
+    expect(screen.queryByTestId('template-mcp-panel')).toBeNull();
+    expect(screen.queryByText(/HTML 模板/)).toBeNull();
   });
 });

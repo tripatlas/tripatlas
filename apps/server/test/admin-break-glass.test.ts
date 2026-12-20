@@ -7,33 +7,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 function buildPayload(title: string): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title,
-    meta: {
-      travelers: 2,
-      origin: '杭州',
-      destinations: ['云岭'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [],
-    places: [],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: {},
-    transit_details: {},
-    budget_items: [],
-  };
+  return buildTripV1(title, { days: 2, origin: '杭州', destination: '云岭' }) as unknown as Record<string, unknown>;
 }
 
 async function auditRows(
@@ -214,6 +191,8 @@ describe('平台计划正文 break-glass', () => {
     expect(versions).toHaveLength(1);
     const version = versions[0] as Record<string, unknown>;
     expect(version['id']).toBe(versionId);
+    // break-glass 直接返回存储的 Trip v1 作者态（data_json）。
+    expect((version['data'] as Record<string, unknown>)['v']).toBe(1);
     expect((version['data'] as Record<string, unknown>)['title']).toBe('敏感行程正文');
     const expenses = content.body['expenses'] as Array<Record<string, unknown>>;
     expect(expenses).toHaveLength(1);

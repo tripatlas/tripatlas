@@ -4,34 +4,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 import { collectPlanPurgeReferences } from '../src/modules/plans/purgePreflight.js';
 
 function buildPayload(title: string): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title,
-    meta: {
-      travelers: 2,
-      origin: '杭州',
-      destinations: ['云岭'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [],
-    places: [],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: {},
-    transit_details: {},
-    budget_items: [],
-  };
+  return buildTripV1(title, { days: 2 }) as unknown as Record<string, unknown>;
 }
 
 const MANUAL_PHASES = [
@@ -201,7 +178,7 @@ describe('版本不可变与 version_id', () => {
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        payload: { ...buildPayload('草稿基准版'), title: '草稿改写版' },
+        trip: { ...buildPayload('草稿基准版'), title: '草稿改写版' },
         source_channel: 'manual',
         base_version_id: v1Id,
       });
@@ -225,7 +202,7 @@ describe('版本不可变与 version_id', () => {
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        payload: buildPayload('旧字段'),
+        trip: buildPayload('旧字段'),
         source_channel: 'manual',
         base_version_no: 1,
       });
@@ -235,7 +212,7 @@ describe('版本不可变与 version_id', () => {
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        payload: buildPayload('不存在基准'),
+        trip: buildPayload('不存在基准'),
         source_channel: 'manual',
         base_version_id: 'missing-version-id',
       });
@@ -350,7 +327,7 @@ describe('版本不可变与 version_id', () => {
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        payload: buildPayload('待采纳'),
+        trip: buildPayload('待采纳'),
         source_channel: 'manual',
         base_version_id: v1Id,
       });
@@ -361,7 +338,7 @@ describe('版本不可变与 version_id', () => {
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        payload: buildPayload('将采纳'),
+        trip: buildPayload('将采纳'),
         source_channel: 'manual',
         base_version_id: v1Id,
       });

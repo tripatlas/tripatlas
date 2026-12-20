@@ -1,26 +1,28 @@
 ﻿/**
  * 就地编辑缓冲（**乐观更新 + 30 秒窗口合并 + 撤销**）。
  * ---------------------------------------------------------------
- * 【它解决的问题】 要求「失焦即存」「连续编辑 30 秒内只产生 1 个版本」。
- * 如果每次失焦都直接落版本，改 5 处就产生 5 个版本，版本列表立刻变成噪音；
- * 如果等用户点「保存」又违背「失焦即存」。所以中间放一层**编辑缓冲**：
+ * 【真源与视图】版本的真源是 Trip v1（`version.trip`）；界面渲染的是编译器产出的只读
+ * TripData 视图。所有编辑都以语义操作（TripOp）表达：本地 `applyTripOps` + `compileTrip`
+ * 立即得到新视图，落库时只提交操作列表（服务端以基准版本重新应用并编译校验）。
  *
  * | 时机 | 行为 |
  * |---|---|
- * | 提交点（失焦 / Enter） | `apply` → 只改本地 `pending`，立刻反映到界面（乐观） |
+ * | 提交点（失焦 / Enter） | `apply` → 把返回的 op 应用到本地 `pendingTrip`，立即反映到界面（乐观） |
  * | 第一次改动起 30 秒 | 期间所有 `apply` 合并到同一个窗口，不落库 |
- * | 窗口到期 / `flush` | 落库一次（`source = 'manual'`），成功后清 `pending` |
+ * | 窗口到期 / `flush` | 提交累积的 ops（`baseVersionId = 当前版本`）落一个新版本 |
  * | 落库失败 | `pending` 回滚为 `null`（界面回到真源版本）+ 交 `onError` |
  * | 撤销 | 用 `restoreItineraryVersion` 把**保存前那版**重新落成新版本 |
- *
- * 【为什么撤销走 restore 而不是删版本】：删版本会让「当前 = 版本号最大」失效，
- * 且用户看不到「我撤回过」。落新版本既保留痕迹，又让真源单调前进。
- *
- * 【计时器可注入】`timers` 缺省用 `globalThis.setTimeout`（运行时取，所以
- * `vi.useFakeTimers` 可直接控制）；测试也可以直接传假计时器，两种方式都行。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  applyTripOps,
+  compileTrip,
+  tripPlanContextFromPlan,
+  type Trip,
+  type TripOp,
+  type TripPlanContext,
+} from '@tripatlas/core';
 import type { TripData } from '@tripatlas/core/types';
 import type { ItineraryVersionDetail } from '../types/domain.js';
 import {
@@ -62,6 +64,8 @@ const DEFAULT_TIMERS: EditTimers = {
 export interface UseItineraryEditingOptions {
   /** 计划 id。 */
   planId: string;
+  /** 计划资料（编译 pendingTrip 用；缺省时从版本视图 meta 回退推导）。 */
+  plan?: unknown;
   /** 当前查看的版本（= 真源）。 */
   version: ItineraryVersionDetail | null;
   /** 是否拥有编辑能力（`itinerary:write`）。为 `false` 时一切 `apply` 为 no-op。 */
@@ -78,9 +82,9 @@ export interface UseItineraryEditingOptions {
 
 /** 编辑缓冲 hook 返回值。 */
 export interface ItineraryEditing {
-  /** 界面应当渲染的数据：`pending ?? version.data`（**唯一渲染输入**）。 */
+  /** 界面应当渲染的只读视图：`pending（编译结果） ?? committed ?? version.data`。 */
   data: TripData | null;
-  /** 本地未落库的编辑结果（`null` = 与真源一致）。 */
+  /** 本地未落库的只读视图（`null` = 与真源一致）。 */
   pending: TripData | null;
   /** 是否有未落库改动。 */
   dirty: boolean;
@@ -95,28 +99,38 @@ export interface ItineraryEditing {
   /** 错误文案（空串 = 无错误）。 */
   error: string;
   /**
-   * 提交一处改动：只在**提交点**（失焦 / Enter / 拖拽落位 / 点选枚举）调用，
-   * 不要在每次按键时调用。
+   * 提交一处改动：只在**提交点**（失焦 / Enter / 拖拽落位 / 点选枚举）调用。
    *
-   * `mutate` 抛错时本函数原样抛出（界面层据此还原 DOM），不会写入 `pending`。
+   * `mutate` 返回要施加到 Trip v1 真源上的语义操作（可多个）；抛错时本函数原样抛出
+   * （界面层据此还原 DOM），不会写入 `pending`。
    */
-  apply: (mutate: (trip: TripData) => TripData) => void;
+  apply: (mutate: (trip: Trip) => TripOp | TripOp[]) => void;
   /** 立刻落库（切版本 / 切 Tab / 卸载前调用）。 */
   flush: () => Promise<void>;
   /** 撤销最近一次保存（落一个新版本，`source = 'restore'`）。 */
   undo: () => Promise<void>;
-  /**
-   * 重试上次失败的落库（把回滚掉的那份改动重新提交）。
-   *
-   * 【为什么保留失败快照】失败即回滚是为了「界面显示的一定是真源」，
-   * 但把用户刚输的 5 处改动直接丢掉并不友好 —— 快照留在内存里，
-   * 顶部红条的「重试」可以一键再来一次。
-   */
+  /** 重试上次失败的落库（把回滚掉的那组操作重新提交）。 */
   retry: () => Promise<void>;
   /** 是否还有可重试的失败快照。 */
   canRetry: boolean;
   /** 清掉错误提示。 */
   clearError: () => void;
+}
+
+/** 把 Trip v1 编译成只读视图（计划资料缺省时由当前版本视图的 meta 回退推导）。 */
+function compilePendingView(trip: Trip, plan: unknown, fallback: TripData | null): TripData {
+  const context: TripPlanContext = plan
+    ? tripPlanContextFromPlan(plan)
+    : ({
+        title: fallback?.title ?? trip.title,
+        origin: fallback?.meta?.origin ?? '',
+        destinations: fallback?.meta?.destinations ?? [],
+        ...(fallback?.meta?.date_from ? { date_from: fallback.meta.date_from } : {}),
+        ...(fallback?.meta?.date_to ? { date_to: fallback.meta.date_to } : {}),
+        days: trip.days.length,
+        travelers: fallback?.meta?.travelers ?? 1,
+      } as TripPlanContext);
+  return compileTrip(trip, context).view;
 }
 
 /**
@@ -134,20 +148,20 @@ export function useItineraryEditing(
   if (!services) throw new Error('在线页面缺少应用服务，请先挂载 <OnlineServicesProvider>');
   const {
     planId,
+    plan,
     version,
     enabled,
     mergeWindowMs = DEFAULT_MERGE_WINDOW_MS,
     timers = DEFAULT_TIMERS,
   } = options;
 
+  /** 未落库的 Trip v1 真源（ops 依次应用后的结果）。 */
+  const [, setPendingTrip] = useState<Trip | null>(null);
+  /** 未落库的只读视图（由 pendingTrip 编译）。 */
   const [pending, setPending] = useState<TripData | null>(null);
   /**
-   * 最近一次**已成功落库**的数据。
-   *
-   * 【为什么它也要参与渲染】落库成功后 `pending` 立刻清空，而新版本要等页面的
-   * `onSaved → reload` 把版本列表拉回来才成为 `version`。这段空档里如果只看
-   * `version.data`，刚改好的文字会**闪回旧值**再跳回来。所以保存结果先顶在这里，
-   * 等 `version.id` 追上新版本（或页面换了版本）时再撤掉。
+   * 最近一次**已成功落库**的只读视图：落库成功后 pending 立刻清空，而新版本要等
+   * 页面的 `onSaved → reload` 拉回来才成为 `version`，先顶在这里避免闪回旧值。
    */
   const [committedData, setCommittedData] = useState<TripData | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -158,11 +172,13 @@ export function useItineraryEditing(
   const [canRetry, setCanRetry] = useState(false);
   const [error, setError] = useState('');
 
-  // 回调与最新 props 一律走 ref：DOM 事件委托里拿到的是**当帧最新**的那份，
-  // 不会因为闭包捕获旧 `version` 而把改动落到过期数据上。
+  // 回调与最新 props 一律走 ref：DOM 事件委托里拿到的是当帧最新的那份。
   const versionRef = useRef<ItineraryVersionDetail | null>(version);
   versionRef.current = version;
-  const pendingRef = useRef<TripData | null>(null);
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const pendingTripRef = useRef<Trip | null>(null);
+  const pendingOpsRef = useRef<TripOp[]>([]);
   const timerRef = useRef<unknown>(null);
   const timersRef = useRef<EditTimers>(timers);
   timersRef.current = timers;
@@ -172,8 +188,8 @@ export function useItineraryEditing(
   onErrorRef.current = options.onError;
   /** 撤销目标：最近一次保存**之前**那一版（撤销 = 把它重新落成新版本）。 */
   const undoSourceRef = useRef<ItineraryVersionDetail | null>(null);
-  /** 最近一次落库失败的那份数据（供「重试」按钮再提交一次）。 */
-  const failedSnapshotRef = useRef<TripData | null>(null);
+  /** 最近一次落库失败的修改（供「重试」按钮再提交一次）。 */
+  const failedSnapshotRef = useRef<{ trip: Trip; ops: TripOp[] } | null>(null);
 
   /** 清掉窗口定时器。 */
   const clearTimer = useCallback((): void => {
@@ -184,19 +200,19 @@ export function useItineraryEditing(
   }, []);
 
   /**
-   * 落库当前 `pending`（窗口到期 / `flush` 共用同一条路径）。
-   *
-   * 【状态机】先清 `pending` 再发请求：中途再来的改动会开新窗口、下一轮再落，
-   * 不会被这一轮的成功回调覆盖成旧值。
+   * 落库当前 pending 的 ops（窗口到期 / `flush` 共用同一条路径）。
    */
   const commit = useCallback(async (): Promise<void> => {
     clearTimer();
-    const snapshot = pendingRef.current;
+    const snapshotTrip = pendingTripRef.current;
+    const ops = pendingOpsRef.current;
     const current = versionRef.current;
-    if (!snapshot || !current) return;
+    if (!snapshotTrip || !current || ops.length === 0) return;
 
     undoSourceRef.current = current;
-    pendingRef.current = null;
+    pendingTripRef.current = null;
+    pendingOpsRef.current = [];
+    setPendingTrip(null);
     setPending(null);
     setDirty(false);
     setSaving(true);
@@ -205,22 +221,25 @@ export function useItineraryEditing(
     try {
       const saved = await services.itinerary.saveItineraryVersion({
         planId,
-        trip: snapshot,
+        ops,
+        baseVersionId: current.id,
         source: 'manual',
         note: EDIT_SAVE_NOTE,
       });
       failedSnapshotRef.current = null;
       setCanRetry(false);
-      setCommittedData(snapshot);
+      setCommittedData(saved.data);
       setLastCommittedVersionId(saved.id);
       setLastSaved(saved);
       setCanUndo(undoSourceRef.current !== null);
       onSavedRef.current?.(saved);
     } catch (cause) {
-      // 回滚：真源没变，本地缓冲一律作废（宁可让用户重改，也不留半成品）。
+      // 回滚：真源没变，本地缓冲一律作废；失败的操作保留供重试。
       undoSourceRef.current = null;
-      pendingRef.current = null;
-      failedSnapshotRef.current = snapshot;
+      pendingTripRef.current = null;
+      pendingOpsRef.current = [];
+      failedSnapshotRef.current = { trip: snapshotTrip, ops };
+      setPendingTrip(null);
       setPending(null);
       setDirty(false);
       setCanUndo(false);
@@ -247,17 +266,24 @@ export function useItineraryEditing(
 
   /** 提交一处改动（只在提交点调用）。 */
   const apply = useCallback(
-    (mutate: (trip: TripData) => TripData): void => {
+    (mutate: (trip: Trip) => TripOp | TripOp[]): void => {
       if (!enabled) return;
-      const base = pendingRef.current ?? versionRef.current?.data ?? null;
-      if (!base) return;
+      const current = versionRef.current;
+      const baseTrip = pendingTripRef.current ?? current?.trip ?? null;
+      if (!baseTrip || !current) return;
       // `mutate` 抛错时直接向上抛（界面层据此还原 DOM），不写入 pending。
-      const next = mutate(base);
-      pendingRef.current = next;
-      // 新的改动一旦开始，上一次失败的快照就过期了（重试它会覆盖用户刚输的内容）。
+      const produced = mutate(baseTrip);
+      const ops = Array.isArray(produced) ? produced : [produced];
+      if (ops.length === 0) return;
+      const nextTrip = applyTripOps(baseTrip, ops);
+      const nextView = compilePendingView(nextTrip, planRef.current, current.data);
+      pendingTripRef.current = nextTrip;
+      pendingOpsRef.current = [...pendingOpsRef.current, ...ops];
+      // 新的改动一旦开始，上一次失败的快照就过期了。
       failedSnapshotRef.current = null;
       setCanRetry(false);
-      setPending(next);
+      setPendingTrip(nextTrip);
+      setPending(nextView);
       setDirty(true);
       setError('');
       scheduleWindow();
@@ -268,7 +294,7 @@ export function useItineraryEditing(
   /** 立刻落库。 */
   const flush = useCallback(async (): Promise<void> => {
     if (!enabled) return;
-    if (pendingRef.current === null) {
+    if (pendingTripRef.current === null) {
       clearTimer();
       return;
     }
@@ -284,7 +310,9 @@ export function useItineraryEditing(
     setError('');
     try {
       const created = await services.itinerary.restoreItineraryVersion(planId, target);
-      pendingRef.current = null;
+      pendingTripRef.current = null;
+      pendingOpsRef.current = [];
+      setPendingTrip(null);
       setPending(null);
       setDirty(false);
       setCommittedData(created.data);
@@ -303,14 +331,17 @@ export function useItineraryEditing(
 
   const clearError = useCallback((): void => setError(''), []);
 
-  /** 重试上次失败的落库（把回滚掉的那份改动重新提交）。 */
+  /** 重试上次失败的落库（把回滚掉的那组操作重新提交）。 */
   const retry = useCallback(async (): Promise<void> => {
     const snapshot = failedSnapshotRef.current;
-    if (!enabled || !snapshot) return;
+    const current = versionRef.current;
+    if (!enabled || !snapshot || !current) return;
     failedSnapshotRef.current = null;
     setCanRetry(false);
-    pendingRef.current = snapshot;
-    setPending(snapshot);
+    pendingTripRef.current = snapshot.trip;
+    pendingOpsRef.current = snapshot.ops;
+    setPendingTrip(snapshot.trip);
+    setPending(compilePendingView(snapshot.trip, planRef.current, current.data));
     setDirty(true);
     await commit();
   }, [commit, enabled]);
@@ -318,16 +349,29 @@ export function useItineraryEditing(
   // 卸载时清掉窗口定时器（不落库：宿主会在卸载前自己 `flush`）。
   useEffect(() => clearTimer, [clearTimer]);
 
-  // 没有 `pending` 时清空「已保存」提示不归这里管：页面按 `canUndo` 展示撤销入口。
-
   /**
-   * 页面切到「刚落库的那一版」后，`committedData` 就没用了（内容与 `version.data` 相同）。
-   * 及时撤掉，避免它长期遮蔽后来从服务端拉回来的真源。
+   * 页面切到「刚落库的那一版」后，committedData 就没用了（内容与 version.data 相同）。
    */
   useEffect(() => {
     if (!committedData) return;
     if (lastCommittedVersionId && version?.id === lastCommittedVersionId) setCommittedData(null);
   }, [committedData, lastCommittedVersionId, version]);
+
+  // 外部换了版本（切版本 / 重新加载）：本地未落库的 Trip v1 缓冲作废，避免串版。
+  const versionId = version?.id ?? null;
+  const pendingBaseVersionRef = useRef<string | null>(null);
+  if (pendingTripRef.current === null) pendingBaseVersionRef.current = versionId;
+  useEffect(() => {
+    if (pendingTripRef.current && pendingBaseVersionRef.current !== versionId) {
+      pendingTripRef.current = null;
+      pendingOpsRef.current = [];
+      setPendingTrip(null);
+      setPending(null);
+      setDirty(false);
+      clearTimer();
+    }
+    pendingBaseVersionRef.current = versionId;
+  }, [versionId, clearTimer]);
 
   const data = useMemo(
     () => pending ?? committedData ?? version?.data ?? null,

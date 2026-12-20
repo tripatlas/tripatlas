@@ -22,6 +22,38 @@ import { copyText } from '@tripatlas/ui/online';
 import type { ItineraryVersionDetail } from '@tripatlas/ui/online';
 import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
+import type { Trip } from '@tripatlas/core';
+
+/** 合法 Trip v1 作者态（仅用于满足版本/草稿视图的 trip 字段，渲染仍用 data/payload）。 */
+const TRIP_V1: Trip = {
+  v: 1,
+  title: '大理行程',
+  places: {
+    home: { name: '昆明', type: 'city', city: '昆明' },
+    dali: { name: '大理古城', type: 'spot', city: '大理' },
+  },
+  days: [
+    {
+      title: '昆明往返大理',
+      steps: [
+        {
+          id: 'd1-1',
+          place: 'dali',
+          slot: 'morning',
+          do: '游览大理古城',
+          move: { mode: 'rail', how: '高铁 昆明→大理' },
+        },
+        {
+          id: 'd1-2',
+          place: 'home',
+          slot: 'evening',
+          do: '返回昆明',
+          move: { mode: 'rail', how: '高铁 大理→昆明' },
+        },
+      ],
+    },
+  ],
+};
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
@@ -87,6 +119,7 @@ function makeVersion(versionNo: number, data: TripData = buildTrip()): Itinerary
     plan_id: 'plan_1',
     version_no: versionNo,
     data,
+    trip: TRIP_V1,
     phases: [],
     created_at: '2031-05-01T00:00:00.000Z',
     source: 'import',
@@ -167,7 +200,7 @@ describe('改动清单跳转到完整行程的具体位置', () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
         base_version_no: 5,
-        source_channel: 'inbox_json',
+        source_channel: 'manual',
         payload: after,
         diff,
         conflict: null,
@@ -216,7 +249,7 @@ describe('改动清单跳转到完整行程的具体位置', () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
         base_version_no: 5,
-        source_channel: 'inbox_json',
+        source_channel: 'manual',
         payload: after,
         diff: diffTrips(beforeWithChange, after),
         conflict: null,
@@ -232,7 +265,7 @@ describe('改动清单跳转到完整行程的具体位置', () => {
       expect(target?.classList.contains('ta-draft-changed')).toBe(true);
     });
 
-    const page = screen.getByTestId('import-draft-confirm');
+    const page = screen.getByTestId('draft-review-page');
     page.style.overflowY = 'auto';
     const makeRect = (top: number): DOMRect =>
       ({
@@ -311,6 +344,7 @@ function makeDraft(overrides: Partial<DraftView> = {}): DraftView {
     adopted_version_id: null,
     issues_count: 0,
     payload: buildTrip(),
+    trip: TRIP_V1,
     issues: [],
     reply: null,
     created_by: 'u1',
@@ -759,255 +793,7 @@ describe('打回流程：基准版本与错误提示', () => {
   });
 });
 
-describe('导入草稿：确认导入页', () => {
-  function importDraft(overrides: Partial<DraftView> = {}): DraftView {
-    return makeDraft({
-      base_version_id: null,
-      base_version_no: 0,
-      diff: null,
-      conflict_diff: null,
-      source_channel: 'inbox_json',
-      payload: buildTrip(2, '导入行程'),
-      issues: [
-        { code: 'CONTENT_TRANSIT_MISSING', message: '有一段交通缺少班次信息，不影响导入。', fields: ['segments'] },
-      ],
-      issues_count: 1,
-      ...overrides,
-    });
-  }
-
-  it('首版导入：完整行程 + 留意事项 + 采纳 / 放弃；没有改前对比、导出原文与 AI 打回', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(importDraft());
-    const { container } = renderPage();
-
-    expect(await screen.findByTestId('import-draft-confirm')).toBeTruthy();
-    expect(screen.getByTestId('draft-review-source').textContent).toContain('导入');
-    expect(screen.getByTestId('draft-review-source').textContent).not.toContain('导入待确认');
-    expect(screen.getByTestId('preview-after').textContent).toContain('导入行程');
-    expect(screen.getByTestId('draft-review-issues').textContent).toContain('缺少班次信息');
-    expect(screen.queryByTestId('draft-review-tabs')).toBeNull();
-    expect(screen.queryByTestId('draft-review-reject')).toBeNull();
-    expect(screen.queryByTestId('preview-view-before')).toBeNull();
-    expect(screen.queryByTestId('draft-change-list')).toBeNull();
-    expect(screen.queryByTestId('preview-toggle-raw')).toBeNull();
-    expect(screen.queryByText('修改草稿')).toBeNull();
-    expect(container.querySelector('.trip-render-host--static')).toBeTruthy();
-    expect(container.querySelector('script#trip-renderer')).toBeNull();
-    expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
-    expect(vi.mocked(getVersionDetail)).not.toHaveBeenCalled();
-    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为正式行程');
-
-    fireEvent.click(screen.getByTestId('draft-review-adopt'));
-    await waitFor(() => expect(adoptDraft).toHaveBeenCalledWith('draft_1'));
-    expect(await screen.findByText('行程页占位')).toBeTruthy();
-    expect(draftsApi.create).not.toHaveBeenCalled();
-  });
-
-  it('保留项单独列出，采纳按钮保持简洁', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(
-      importDraft({
-        issues: [
-          { code: 'XREF_ORPHAN_RATING', message: '口碑「无名渡口」没有对应的地点。', kept: true },
-          { code: 'CONTENT_TRANSIT_MISSING', message: '有一段交通缺少班次信息。' },
-        ],
-        issues_count: 2,
-      }),
-    );
-    renderPage();
-    await screen.findByTestId('import-draft-confirm');
-    expect(screen.getByTestId('draft-review-kept').textContent).toContain('无名渡口');
-    expect(screen.getByTestId('draft-review-kept').textContent).toContain('1 项');
-    expect(screen.getByTestId('draft-review-issues').textContent).not.toContain('无名渡口');
-    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为正式行程');
-    expect(screen.getByTestId('draft-review-adopt').textContent).not.toContain('保留');
-  });
-
-  it('导入草稿与当前版本完全一致：提示无需采纳、按钮禁用并引导放弃', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(
-      importDraft({
-        base_version_id: 'iv_2',
-        base_version_no: 2,
-        diff: { has_changes: false, changed_day_nos: [], days: [], sections: [] },
-        conflict: null,
-        conflict_diff: null,
-        issues: [],
-        issues_count: 0,
-      }),
-    );
-    renderPage();
-    await screen.findByTestId('import-draft-confirm');
-    expect(screen.getByTestId('draft-no-changes').textContent).toContain('不会生成新版本');
-    const adopt = screen.getByTestId('draft-review-adopt') as HTMLButtonElement;
-    expect(adopt.disabled).toBe(true);
-    expect(adopt.textContent).toContain('无需采纳');
-    const back = screen.getByTestId('draft-review-back');
-    expect(back.textContent?.trim()).toBe('返回');
-    expect(back.getAttribute('href')).toBeNull();
-    expect(screen.queryByTestId('draft-review-base')).toBeNull();
-    expect(screen.getByTestId('draft-action-bar').textContent).not.toContain('没有需要特别留意的事项');
-  });
-
-  it('只有文字日程的不可采纳草稿：只显示参考说明与放弃，没有采纳按钮', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(
-      importDraft({
-        source_channel: 'inbox_text',
-        issues: [
-          { code: 'IMPORT_DRAFT_NOT_ADOPTABLE', message: '只识别出日程文字，只能查看。' },
-          { code: 'SCHEDULE_PARTIAL', message: '只认出了日程文字，地点、日期、交通和预算还没识别到。' },
-        ],
-        issues_count: 2,
-      }),
-    );
-    renderPage();
-    await screen.findByTestId('import-draft-confirm');
-    expect(screen.getByTestId('draft-review-reference-notice').textContent).toContain('只能查看');
-    expect(screen.queryByTestId('draft-review-adopt')).toBeNull();
-    expect(screen.getByTestId('draft-discard')).toBeTruthy();
-    expect(screen.getByTestId('draft-review-issues').textContent).not.toContain('只能查看，不能');
-  });
-
-  it('放弃草稿：先弹确认框，取消不调用接口；确认后调用放弃接口并返回草稿列表', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(importDraft());
-    renderPage();
-    await screen.findByTestId('import-draft-confirm');
-
-    fireEvent.click(screen.getByTestId('draft-discard'));
-    expect(await screen.findByTestId('draft-discard-dialog')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('draft-discard-cancel'));
-    expect(screen.queryByTestId('draft-discard-dialog')).toBeNull();
-    expect(draftsApi.discard).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByTestId('draft-discard'));
-    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
-    await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_1'));
-    expect(await screen.findByText('草稿列表占位')).toBeTruthy();
-    expect(adoptDraft).not.toHaveBeenCalled();
-  });
-
-  it('导入草稿过期：可查看、可放弃，但不能采纳', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(importDraft({ expired: true }));
-    renderPage();
-    expect(await screen.findByTestId('draft-review-expired-banner')).toBeTruthy();
-    expect((screen.getByTestId('draft-review-adopt') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('preview-after')).toBeTruthy();
-    expect(screen.getByTestId('draft-discard')).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId('draft-discard'));
-    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
-    await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_1'));
-    expect(await screen.findByText('草稿列表占位')).toBeTruthy();
-  });
-
-  it('导入草稿过期（接口推导为 expired 状态）：同样显示过期提示并可放弃', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(
-      importDraft({ status: 'expired', expired: true }),
-    );
-    renderPage();
-    expect(await screen.findByTestId('draft-review-expired-banner')).toBeTruthy();
-    expect((screen.getByTestId('draft-review-adopt') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('draft-discard')).toBeTruthy();
-  });
-
-  it('已有行程的导入草稿：显示改动、冲突提醒与正确目标版本，默认对比当前版本', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(
-      importDraft({
-        base_version_id: 'iv_5',
-        base_version_no: 5,
-        conflict: { base_version_id: 'iv_5', current_version_id: 'iv_7', base_version_no: 5, current_version_no: 7 },
-        diff: sampleDiff(),
-        conflict_diff: conflictDiff(),
-        issues: [],
-        issues_count: 0,
-      }),
-    );
-    const { container } = renderPage();
-    await screen.findByTestId('import-draft-confirm');
-    expect(screen.getByTestId('draft-review-tabs')).toBeTruthy();
-    expect(screen.getByTestId('draft-review-conflict').textContent).toContain('当前正式版本已是 v7');
-    expect(screen.getByTestId('draft-change-list')).toBeTruthy();
-    // 默认对比当前版本：展示会覆盖掉第 4 天的内容
-    expect(screen.getByTestId('draft-change-list').textContent).toContain('当前版本的返程安排');
-    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为 v8');
-    // 确认页只在底部操作栏说明一次目标版本，不再重复「基于 v5…」与概览说明
-    expect(screen.queryByTestId('draft-review-base')).toBeNull();
-    expect(screen.getByTestId('draft-action-bar').textContent).toContain('替换当前 v7');
-    expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByTestId('compare-target-base'));
-    await waitFor(() =>
-      expect(screen.getByTestId('draft-change-list').textContent).toContain('喜洲古镇骑行'),
-    );
-
-    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
-    expect(await screen.findByTestId('preview-after')).toBeTruthy();
-    expect(screen.queryByTestId('preview-toggle-raw')).toBeNull();
-    expect(container.querySelector('script#trip-renderer')).toBeNull();
-
-    fireEvent.click(screen.getByTestId('preview-view-before'));
-    await waitFor(() => expect(listVersions).toHaveBeenCalled());
-    expect(await screen.findByTestId('preview-before')).toBeTruthy();
-  });
-
-  it('放弃失败时在页面提示错误，不离开页面', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(importDraft());
-    vi.mocked(draftsApi.discard).mockRejectedValueOnce(new Error('草稿状态已变化'));
-    renderPage();
-    await screen.findByTestId('import-draft-confirm');
-    fireEvent.click(screen.getByTestId('draft-discard'));
-    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
-    await waitFor(() => expect(screen.getByTestId('draft-review-error').textContent).toContain('草稿状态已变化'));
-    expect(screen.queryByText('行程页占位')).toBeNull();
-    expect(screen.getByTestId('import-draft-confirm')).toBeTruthy();
-  });
-});
-
 describe('返回按进入来源逐层退回', () => {
-  it('导入草稿确认页：从导入页进来，返回与放弃都回到导入页', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(
-      makeDraft({
-        base_version_id: null,
-        base_version_no: 0,
-        diff: null,
-        conflict_diff: null,
-        source_channel: 'inbox_json',
-        payload: buildTrip(2, '导入行程'),
-        issues: [],
-        issues_count: 0,
-      }),
-    );
-    renderPage({
-      pathname: '/plans/plan_1/drafts/draft_1',
-      state: { origin: ['/plans/plan_1/drafts', '/plans/plan_1/import'] },
-    });
-    await screen.findByTestId('import-draft-confirm');
-    fireEvent.click(screen.getByTestId('draft-review-back'));
-    expect(await screen.findByText('导入页占位')).toBeTruthy();
-  });
-
-  it('导入草稿确认页：放弃成功后按来源栈回到上层', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(
-      makeDraft({
-        base_version_id: null,
-        base_version_no: 0,
-        diff: null,
-        conflict_diff: null,
-        source_channel: 'inbox_json',
-        payload: buildTrip(2, '导入行程'),
-        issues: [],
-        issues_count: 0,
-      }),
-    );
-    renderPage({
-      pathname: '/plans/plan_1/drafts/draft_1',
-      state: { origin: ['/plans/plan_1/drafts', '/plans/plan_1/import'] },
-    });
-    await screen.findByTestId('import-draft-confirm');
-    fireEvent.click(screen.getByTestId('draft-discard'));
-    fireEvent.click(await screen.findByTestId('draft-discard-confirm'));
-    await waitFor(() => expect(draftsApi.discard).toHaveBeenCalledWith('draft_1'));
-    expect(await screen.findByText('导入页占位')).toBeTruthy();
-  });
-
   it('AI 草稿评审页：从外部 AI 抽屉进入时返回到导入页', async () => {
     renderPage({
       pathname: '/plans/plan_1/drafts/draft_1',

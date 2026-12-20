@@ -30,7 +30,7 @@ function summary(overrides: Partial<DraftSummary>): DraftSummary {
     base_version_id: 'iv_1',
     base_version_no: 1,
     status: 'pending',
-    source_channel: 'inbox_json',
+    source_channel: 'manual',
     created_at: '2031-05-01T10:00:00.000Z',
     expires_at: '2031-05-31T10:00:00.000Z',
     expired: false,
@@ -83,7 +83,7 @@ afterEach(() => {
 
 describe('草稿 Tab', () => {
   const rows: DraftSummary[] = [
-    summary({ id: 'draft_pending', title: '待确认导入', status: 'pending', source_channel: 'inbox_json' }),
+    summary({ id: 'draft_pending', title: '待确认导入', status: 'pending', source_channel: 'manual' }),
     summary({ id: 'draft_expired', title: '过期草稿', status: 'expired', expired: true }),
     summary({
       id: 'draft_rejected',

@@ -88,7 +88,7 @@ describe('移动远程在线扩展适配器', () => {
         return { status: 200, json: { models: [{ id: 'demo-model', label: 'Demo' }] } };
       }
       if (request.path === '/api/plans/p1/ai-channels') {
-        return { status: 200, json: { html: true } };
+        return { status: 200, json: { readonly_text: true } };
       }
       if (request.path === '/api/admin/plans') {
         return {
@@ -153,7 +153,6 @@ describe('移动远程在线扩展适配器', () => {
     const channels = await remote.ai.getChannels('p1');
     expect(channels).toEqual({
       mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-      html: true,
       readonly_text: true,
     });
 

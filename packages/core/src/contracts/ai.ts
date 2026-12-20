@@ -124,7 +124,6 @@ export interface AiChannels {
     endpoint: string;
     token_ready: boolean;
   };
-  html: boolean;
   readonly_text: boolean;
 }
 

@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 /** 成员展示名（刻意独特，便于断言「不出现在分享 HTML 里」）。 */
 const OWNER_NAME = '欧阳独行';
@@ -26,44 +27,18 @@ const DAY1_TITLE = 'D1 落地长水机场';
 /** 第二个版本独有的文本。 */
 const V2_ONLY_TEXT = 'D1 换成了抚仙湖环湖';
 
-/** 行程载荷工厂（可换标题 / 换第 1 天文案，用于区分版本）。 */
+/** Trip v1 行程夹具工厂（可换标题 / 换第 1 天标题，用于区分版本）。 */
 function tripPayload(options: { dayTitle: string; title?: string }): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title: options.title ?? '滇西七日',
-    meta: {
-      travelers: 2,
-      origin: '昆明',
-      destinations: ['腾冲'],
-      date_from: '2028-03-01',
-      date_to: '2028-03-07',
-      days: 7,
-      nights: 6,
-    },
-    overview: {
-      kpis: [{ label: '总天数', value: '7 天' }],
-      route: [{ name: '昆明', kind: 'origin' }],
-      decisions: ['腾冲放在后半程'],
-    },
-    stays: [{ city: '腾冲', nights: 4 }],
-    reminders: [{ category: '订票时机', title: '提前订温泉酒店', content: '周末房紧张' }],
-    days: [
-      {
-        day_no: 1,
-        title: options.dayTitle,
-        place_keys: ['p1'],
-        slots: { morning: '抵达', afternoon: '入住', evening: '散步' },
-      },
-    ],
-    places: [{ key: 'p1', name: '和顺古镇', type: 'spot', lat: 25.01, lng: 98.49 }],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: [],
-    transit_details: {},
-    budget_items: [{ id: 'b1', day_no: 1, category: '住宿', item: '客栈', low: 400, high: 900 }],
-  };
+  const trip = buildTripV1(options.title ?? '滇西七日', {
+    days: 1,
+    origin: '昆明',
+    destination: '腾冲',
+    spotName: '和顺古镇',
+    nightCost: { low: 400, high: 900 },
+  });
+  trip.summary = ['腾冲放在后半程'];
+  trip.days[0]!.title = options.dayTitle;
+  return trip as unknown as Record<string, unknown>;
 }
 
 describe('分享页静态预渲染', () => {

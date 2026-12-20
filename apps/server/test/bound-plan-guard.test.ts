@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
 const harnesses: Harness[] = [];
 
@@ -104,9 +105,9 @@ describe('已绑定计划统一写守卫', () => {
     const beforeBindDraft = await api
       .post(`/api/plans/${bound.planId}/drafts`)
       .set(auth)
-      .send({ data: {} });
-    // 临时草稿创建在白名单内：不返回 PLAN_BOUND_COMMAND_ONLY（由路由做参数校验）
-    expect(beforeBindDraft.status).not.toBe(403);
+      .send({ trip: buildTripV1('临时草稿', { days: 1 }), source_channel: 'ai_mcp' });
+    // 临时草稿创建在白名单内：合法 Trip v1 请求可创建（不返回 PLAN_BOUND_COMMAND_ONLY）
+    expect(beforeBindDraft.status).toBe(201);
     expect((beforeBindDraft.body as { error?: { code?: string } }).error?.code).not.toBe(
       'PLAN_BOUND_COMMAND_ONLY',
     );
@@ -180,10 +181,25 @@ describe('已绑定计划统一写守卫', () => {
     const api = harness.request();
     const auth = { Authorization: `Bearer ${owner.token}` };
 
+    // 非法 Trip v1（没有地点/步骤）→ 400；旧字段 payload 不再接受。
+    const invalidV1 = await api
+      .post(`/api/plans/${planId}/drafts`)
+      .set(auth)
+      .send({
+        trip: { v: 1, title: '非法草稿', places: {}, days: [] },
+        source_channel: 'manual',
+      });
+    expect(invalidV1.status).toBe(400);
+    const legacyBody = await api
+      .post(`/api/plans/${planId}/drafts`)
+      .set(auth)
+      .send({ payload: buildTripV1('旧字段草稿', { days: 1 }), source_channel: 'manual' });
+    expect(legacyBody.status).toBe(400);
+
     const draft = await api
       .post(`/api/plans/${planId}/drafts`)
       .set(auth)
-      .send({ payload: { days: [] }, source_channel: 'inbox_json' });
+      .send({ trip: buildTripV1('导入草稿', { days: 1 }), source_channel: 'manual' });
     expect(draft.status).toBe(201);
     const draftId = String(draft.body['id']);
 

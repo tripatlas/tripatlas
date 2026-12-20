@@ -1,9 +1,11 @@
-import { createEmptyTrip, CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
-import { normalizeTripCrs } from '@tripatlas/core/geo';
-import { mergeImportedTrip } from '@tripatlas/core/merge';
-import { parseImport, type AutoFixActionId } from '@tripatlas/core/parser';
 import { renderTripHtml } from '@tripatlas/core/renderer';
-import type { TripData } from '@tripatlas/core/types';
+import {
+  compileStoredTrip,
+  isTripV1,
+  prepareStoredTrip,
+  tripPlanContextFromTrip,
+  type Trip,
+} from '../trip/index.js';
 
 import { AppError } from '../errors.js';
 import type {
@@ -15,7 +17,6 @@ import type {
   Plan,
   RestoreResult,
   TemplateRecord,
-  TripData as TripDataType,
   WorkspaceBackupPort,
   WorkspaceInfo,
   WorkspaceSnapshot,
@@ -106,19 +107,15 @@ export function createWorkspaceService(deps: {
 export interface TemplateService {
   list(): Promise<TemplateRecord[]>;
   createFromPlan(planId: string, name: string): Promise<TemplateRecord>;
-  createFromTrip(name: string, data: TripData): Promise<TemplateRecord>;
+  createFromTrip(name: string, data: Trip): Promise<TemplateRecord>;
   rename(templateId: string, name: string): Promise<TemplateRecord>;
   remove(templateId: string): Promise<void>;
   instantiate(templateId: string, name?: string): Promise<{ plan: Plan; version: ItineraryVersionDetail }>;
 }
 
-function validateTripInput(trip: unknown): TripData {
-  if (!trip || typeof trip !== 'object') throw new AppError('VALIDATION', '模板行程数据格式不正确');
-  const data = trip as Partial<TripData>;
-  if (typeof data.title !== 'string' || !Array.isArray(data.days) || !Array.isArray(data.places)) {
-    throw new AppError('VALIDATION', '模板行程数据缺少必要字段');
-  }
-  return data as TripData;
+function validateTripInput(trip: unknown): Trip {
+  if (!isTripV1(trip)) throw new AppError('VALIDATION', '模板行程必须是 Trip v1 JSON');
+  return trip;
 }
 
 export function createTemplateService(deps: {
@@ -136,14 +133,21 @@ export function createTemplateService(deps: {
     return template;
   }
 
-  async function insertTemplate(name: string, data: TripData): Promise<TemplateRecord> {
+  async function insertTemplate(name: string, tripInput: Trip): Promise<TemplateRecord> {
     const normalized = requireNonEmpty(name, '模板名称不能为空');
     if (normalized.length > 60) throw new AppError('VALIDATION', '模板名称不能超过 60 字');
+    let compiled: ReturnType<typeof compileStoredTrip>;
+    try {
+      compiled = compileStoredTrip(tripInput, tripPlanContextFromTrip(tripInput));
+    } catch (error) {
+      throw new AppError('VALIDATION', error instanceof Error ? error.message : '模板行程数据未通过校验');
+    }
     const now = clock.nowIso();
     const record: TemplateRecord = {
       id: ids.newId(),
       name: normalized,
-      data: normalizeTripCrs(data) as TripData,
+      trip: compiled.trip,
+      data: compiled.view,
       createdAt: now,
       updatedAt: now,
     };
@@ -160,10 +164,10 @@ export function createTemplateService(deps: {
     async createFromPlan(planId: string, name: string): Promise<TemplateRecord> {
       const active = await itinerary.getActive(planId);
       if (!active) throw new AppError('VALIDATION', '当前计划还没有行程，无法存为模板');
-      return insertTemplate(name, active.data);
+      return insertTemplate(name, active.trip);
     },
 
-    async createFromTrip(name: string, data: TripData): Promise<TemplateRecord> {
+    async createFromTrip(name: string, data: Trip): Promise<TemplateRecord> {
       return insertTemplate(name, validateTripInput(data));
     },
 
@@ -185,7 +189,7 @@ export function createTemplateService(deps: {
       return store.transaction(async (tx) => {
         const template = await tx.templates.findById(templateId);
         if (!template) throw new AppError('NOT_FOUND', '模板不存在');
-        const data = normalizeTripCrs(template.data) as TripData;
+        const data = template.data;
         const planName = optionalTrimmed(name) ?? template.name;
         const plan = await plans.create(
           {
@@ -199,7 +203,7 @@ export function createTemplateService(deps: {
           },
           tx,
         );
-        const trip: TripData = { ...data, title: planName };
+        const trip: Trip = { ...template.trip, title: planName };
         const version = await itinerary.saveVersion(
           plan.id,
           {
@@ -216,8 +220,26 @@ export function createTemplateService(deps: {
 }
 
 export interface ImportIntoPlanOptions {
-  applyFixes?: AutoFixActionId[];
   note?: string;
+}
+
+/** 解析粘贴/上传的 Trip v1 JSON（允许 ```json 围栏与 {trip:{...}} 包装）。 */
+function parseTripV1Json(raw: string): { ok: true; trip: Trip } | { ok: false; message: string } {
+  let text = raw.trim();
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
+  if (fence?.[1]) text = fence[1].trim();
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { ok: false, message: '不是合法的 JSON，请粘贴 Trip v1 JSON 行程' };
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if (record['v'] !== 1 && record['trip'] && typeof record['trip'] === 'object') value = record['trip'];
+  }
+  if (!isTripV1(value)) return { ok: false, message: '仅支持 Trip v1 行程（v: 1）' };
+  return { ok: true, trip: value };
 }
 
 export interface ImportIntoPlanResult {
@@ -229,7 +251,7 @@ export interface ImportIntoPlanResult {
 
 export interface DataService {
   exportHtml(planId: string, versionId?: string): Promise<ExportResult>;
-  parseImport(raw: string, options?: { applyFixes?: AutoFixActionId[] }): ImportResult;
+  parseImport(raw: string): ImportResult;
   importIntoPlan(planId: string, raw: string, options?: ImportIntoPlanOptions): Promise<ImportIntoPlanResult>;
   exportBackup(): Promise<{ filename: string; json: string }>;
   restoreBackup(json: string): Promise<RestoreResult>;
@@ -276,91 +298,71 @@ export function createDataService(deps: {
       };
     },
 
-    parseImport(raw: string, options?: { applyFixes?: AutoFixActionId[] }): ImportResult {
+    parseImport(raw: string): ImportResult {
       const text = raw ?? '';
       if (!text.trim()) {
-        return { ok: false, issues: [], message: '请粘贴要导入的行程内容（HTML / JSON / 文本）' };
+        return { ok: false, issues: [], message: '请粘贴 Trip v1 JSON 行程' };
       }
-      const parsed = parseImport(text, options?.applyFixes ? { applyFixes: options.applyFixes } : {});
-      const trip = parsed.payload?.trip;
-      const issues = parsed.issues.map((issue) => ({
-        code: issue.code,
-        severity: issue.severity,
-        message: issue.message,
-        ...(issue.autoFix ? { autoFixAction: issue.autoFix.actionId, autoFixLabel: issue.autoFix.label } : {}),
-      }));
-      if (!parsed.recognizable || !trip) {
+      const parsed = parseTripV1Json(text);
+      if (!parsed.ok) {
+        return { ok: false, issues: [], message: parsed.message };
+      }
+      try {
+        const compiled = compileStoredTrip(parsed.trip, tripPlanContextFromTrip(parsed.trip));
+        return {
+          ok: true,
+          trip: compiled.view,
+          issues: compiled.validation.map((issue) => ({
+            code: issue.code,
+            severity: issue.severity,
+            message: issue.message,
+          })),
+          summary: `${compiled.trip.days.length} 天 · ${Object.keys(compiled.trip.places).length} 地点`,
+          message: '已识别为 Trip v1 行程',
+        };
+      } catch (error) {
         return {
           ok: false,
-          issues,
-          ...(parsed.summary ? { summary: `${parsed.summary.days} 天 / ${parsed.summary.places} 地点` } : {}),
-          message: parsed.rejection?.reason ?? '未识别到可导入的行程，请检查内容是否包含行程数据或 TRIP-DATA 区块',
+          issues: [],
+          message: error instanceof Error ? error.message : '行程未通过 Trip v1 校验',
         };
       }
-      return {
-        ok: true,
-        trip,
-        issues,
-        summary: `${trip.days.length} 天 · ${trip.places.length} 地点 · ${trip.budget_items.length} 条预算`,
-        message: `已识别为 ${parsed.level} 级导入内容`,
-      };
     },
 
     async importIntoPlan(planId: string, raw: string, options?: ImportIntoPlanOptions): Promise<ImportIntoPlanResult> {
-      // 导入行程：计划读取、校验、解析合并与保存版本必须处于同一事务。
+      // 导入行程：计划读取、校验与保存版本必须处于同一事务。
       return store.transaction(async (tx) => {
         const plan = await tx.plans.findById(planId);
         if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
         if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能导入行程，请先恢复');
         const text = raw ?? '';
-        if (!text.trim()) throw new AppError('VALIDATION', '请粘贴要导入的行程内容');
-        const parsed = parseImport(text, options?.applyFixes ? { applyFixes: options.applyFixes } : {});
-        const payloadTrip = parsed.payload?.trip;
-        if (!parsed.recognizable || !payloadTrip) {
-          throw new AppError(
-            'VALIDATION',
-            parsed.rejection?.reason ?? '未识别到可导入的行程，请检查内容',
-          );
+        if (!text.trim()) throw new AppError('VALIDATION', '请粘贴 Trip v1 JSON 行程');
+        const parsed = parseTripV1Json(text);
+        if (!parsed.ok) throw new AppError('VALIDATION', parsed.message);
+        let prepared: ReturnType<typeof prepareStoredTrip>;
+        try {
+          prepared = prepareStoredTrip(parsed.trip, plan);
+        } catch (error) {
+          throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
         }
-        const merged = mergeImportedTrip(
-          {
-            title: plan.title,
-            origin: plan.origin,
-            destinations: plan.destinations,
-            travelers: plan.travelers,
-            ...(plan.date_from ? { date_from: plan.date_from } : {}),
-            ...(plan.date_to ? { date_to: plan.date_to } : {}),
-          },
-          payloadTrip,
-        );
-        const trip = normalizeTripCrs(merged.trip) as TripData;
-        const level = parsed.level as ItineraryImportLevel;
+        const level: ItineraryImportLevel = 'L0';
+        const issues = prepared.validation.map((issue) => ({
+          code: issue.code,
+          severity: issue.severity,
+          message: issue.message,
+        }));
         const version = await itinerary.saveVersion(
           planId,
           {
-            trip,
+            trip: prepared.trip,
             source: 'import',
             importLevel: level,
-            note: optionalTrimmed(options?.note) ?? `导入行程（${level}）`,
-            importReport: {
-              channel: parsed.channel,
-              level,
-              issues: parsed.issues,
-              mergeWarnings: merged.warnings,
-            },
+            note: optionalTrimmed(options?.note) ?? '导入 Trip v1 行程',
+            importReport: { channel: 'json', level, issues, mergeWarnings: [] },
           },
           tx,
         );
-        return {
-          version,
-          issues: parsed.issues.map((issue) => ({
-            code: issue.code,
-            severity: issue.severity,
-            message: issue.message,
-          })),
-          mergeWarnings: merged.warnings,
-          level,
-        };
+        return { version, issues, mergeWarnings: [], level };
       });
     },
 
@@ -405,15 +407,6 @@ export function createDataService(deps: {
       if (deps.maintenance) return deps.maintenance.runExclusive('clear', run);
       return run();
     },
-  };
-}
-
-export function createEmptyLocalTrip(title = '我的行程'): TripDataType {
-  const trip = createEmptyTrip(title);
-  return {
-    ...trip,
-    contract_version: CONTRACT_VERSION || trip.contract_version,
-    renderer_version: RENDERER_VERSION || trip.renderer_version,
   };
 }
 

@@ -182,20 +182,34 @@ CREATE TABLE password_resets (
   created_at  TEXT NOT NULL
 );
 
+-- Web 登录态一次性移交给 Android 客户端的短时凭据：仅保存 code 的 sha256，不保存明文。
+CREATE TABLE auth_handoff_codes (
+  code_hash                  TEXT PRIMARY KEY,
+  user_id                    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  instance_id                TEXT,
+  created_at                 TEXT NOT NULL,
+  expires_at                 TEXT NOT NULL,
+  consumed_at                TEXT,
+  consumed_by_credential_id  TEXT,
+  created_ip                 TEXT,
+  user_agent                 TEXT
+);
+
 CREATE TABLE drafts (
   id                 TEXT PRIMARY KEY,
   plan_id            TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
-  version_no    INTEGER NOT NULL,
-  payload            TEXT NOT NULL, -- TripData JSON
+  version_no         INTEGER NOT NULL,
+  payload            TEXT NOT NULL, -- Trip v1 JSON（作者态单一真源；读取时编译为只读视图）
   issues             TEXT, -- JSON 数组：待处理提示
-  source_channel     TEXT NOT NULL, -- inbox_html | inbox_json | inbox_text | ai_mcp | manual | platform_ai
+  source_channel     TEXT NOT NULL, -- ai_mcp | platform_ai | manual
   status             TEXT NOT NULL, -- pending | adopted | rejected；过期由 expires_at 推导
   reply              TEXT,
   created_by         TEXT,
   created_at         TEXT NOT NULL,
   expires_at         TEXT NOT NULL, -- created_at + 30 天
-  adopted_version_id TEXT
-, base_version_id TEXT);
+  adopted_version_id TEXT,
+  base_version_id    TEXT
+);
 
 CREATE TABLE user_ai_configs (
   user_id            TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -207,6 +221,11 @@ CREATE TABLE user_ai_configs (
   last_tested_at     TEXT,
   last_test_ok       INTEGER,
   last_test_code     TEXT,
+  reasoning_effort   TEXT NOT NULL DEFAULT 'provider_default',
+  max_tokens_mode    TEXT NOT NULL DEFAULT 'auto',
+  max_tokens         INTEGER,
+  timeout_mode       TEXT NOT NULL DEFAULT 'auto',
+  timeout_seconds    INTEGER,
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL
 );
@@ -224,6 +243,11 @@ CREATE TABLE platform_ai_config (
   last_tested_at     TEXT,
   last_test_ok       INTEGER,
   last_test_code     TEXT,
+  reasoning_effort   TEXT NOT NULL DEFAULT 'provider_default',
+  max_tokens_mode    TEXT NOT NULL DEFAULT 'auto',
+  max_tokens         INTEGER,
+  timeout_mode       TEXT NOT NULL DEFAULT 'auto',
+  timeout_seconds    INTEGER,
   created_at         TEXT NOT NULL,
   updated_at         TEXT NOT NULL,
   updated_by         TEXT
@@ -246,6 +270,8 @@ CREATE TABLE ai_generation_jobs (
   created_at          TEXT NOT NULL,
   started_at          TEXT,
   finished_at         TEXT,
+  usage_json          TEXT, -- token 用量（prompt / completion / reasoning / total）
+  attempts_json       TEXT, -- 每次尝试的耗时、结果与用量
   UNIQUE (user_id, client_mutation_id)
 );
 
@@ -282,7 +308,7 @@ CREATE TABLE itinerary_versions (
   plan_id                TEXT NOT NULL REFERENCES plans(id),
   version_no             INTEGER NOT NULL,
   display_order          INTEGER NOT NULL DEFAULT 0,
-  data_json              TEXT NOT NULL,
+  data_json              TEXT NOT NULL, -- Trip v1 JSON（作者态单一真源；读取时编译为只读视图）
   phases_json            TEXT NOT NULL DEFAULT '[]',
   fingerprint            TEXT NOT NULL,
   contract_version       TEXT NOT NULL,
@@ -612,6 +638,10 @@ CREATE INDEX ix_audit_action         ON audit_log(action, created_at);
 CREATE INDEX ix_plan_flags_plan ON plan_flags(plan_id, created_at DESC);
 
 CREATE INDEX ix_password_resets_user ON password_resets(user_id);
+
+CREATE INDEX idx_auth_handoff_codes_user ON auth_handoff_codes (user_id);
+
+CREATE INDEX idx_auth_handoff_codes_expires ON auth_handoff_codes (expires_at);
 
 CREATE INDEX ix_drafts_plan_status ON drafts(plan_id, status);
 

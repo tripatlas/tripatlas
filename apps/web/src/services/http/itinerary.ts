@@ -21,6 +21,7 @@ import type {
   ItineraryVersionSummary,
 } from '@tripatlas/ui/online';
 import type { Phase, TripData } from '@tripatlas/core/types';
+import type { Trip, TripOp } from '@tripatlas/core';
 
 /** 是否为普通对象（非数组、非 null）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -102,26 +103,34 @@ export function fromVersionSummaryWire(raw: unknown): ItineraryVersionSummary {
 export function fromVersionDetailWire(raw: unknown): ItineraryVersionDetail {
   const r = asRecord(raw);
   const data = isRecord(r['data']) ? (r['data'] as unknown as TripData) : ({} as TripData);
+  const trip = isRecord(r['trip']) ? (r['trip'] as unknown as Trip) : ({} as Trip);
   const phases = Array.isArray(r['phases']) ? (r['phases'] as Phase[]) : [];
   return {
     ...fromVersionSummaryWire(r),
+    trip,
     data,
     phases,
   };
 }
 
-/** 新建版本的入参（Web 侧形态）。 */
+/** 新建版本的入参（Web 侧形态）：提交语义操作（ops）或整份 Trip v1（trip）。 */
 export interface CreateVersionInput {
-  /** 行程正文（服务端直接作为扁平 `payload` 净化后入库）。 */
-  trip: TripData;
+  /** 相对基准版本的 Trip v1 语义操作。 */
+  ops?: TripOp[];
+  /** 整份 Trip v1 作者态（导入 / 回退等）。 */
+  trip?: Trip;
+  /** 基准版本 ID（ops 的基准；缺省为当前生效版本）。 */
+  baseVersionId?: string | null;
   /** 版本来源（缺省 `import`）。 */
   source?: ItineraryVersionSource;
-  /** 导入级别（服务端 enum 只接受 L0–L2；缺省发送 L0）。 */
-  importLevel?: 'L0' | 'L1' | 'L2';
+  /** 导入级别（缺省发送 L0）。 */
+  importLevel?: 'L0' | 'L1' | 'L2' | 'L3';
   /** 版本备注（如「回退自 v3」）。 */
   note?: string;
   /** 幂等键。 */
   clientMutationId?: string;
+  /** 乐观并发：仅当当前生效版本等于该值时才允许写入。 */
+  expectedActiveVersionId?: string | null;
 }
 
 /**
@@ -132,11 +141,15 @@ export interface CreateVersionInput {
  */
 function toCreateVersionBody(input: CreateVersionInput): Record<string, unknown> {
   const body: Record<string, unknown> = {
-    payload: input.trip,
     source: input.source ?? 'import',
-    // 服务端 schema 仅接受 L0–L2；缺省按 L0 发送。
     import_level: input.importLevel ?? 'L0',
   };
+  if (input.ops !== undefined) body['ops'] = input.ops;
+  if (input.trip !== undefined) body['payload'] = input.trip;
+  if (input.baseVersionId !== undefined) body['base_version_id'] = input.baseVersionId;
+  if (input.expectedActiveVersionId !== undefined) {
+    body['expected_active_version_id'] = input.expectedActiveVersionId;
+  }
   if (input.note && input.note.trim()) body['note'] = input.note.trim();
   if (input.clientMutationId) body['client_mutation_id'] = input.clientMutationId;
   return body;
@@ -148,8 +161,10 @@ export interface ItineraryBundle {
   versions: ItineraryVersionSummary[];
   /** 当前生效版本摘要（无版本为 null）。 */
   active: ItineraryVersionSummary | null;
-  /** 当前生效版本的正文（无版本时 null）。 */
+  /** 当前生效版本的正文（只读视图，无版本时 null）。 */
   activeData: TripData | null;
+  /** 当前生效版本的 Trip v1 作者态（无版本时 null）。 */
+  activeTrip: Trip | null;
   /** 当前生效版本的阶段。 */
   activePhases: Phase[];
 }
@@ -164,8 +179,9 @@ export const itineraryApi = {
       const activeRaw = r['active'];
       const active = isRecord(activeRaw) ? fromVersionSummaryWire(activeRaw) : null;
       const activeData = isRecord(r['data']) ? (r['data'] as unknown as TripData) : null;
+      const activeTrip = isRecord(r['trip']) ? (r['trip'] as unknown as Trip) : null;
       const activePhases = Array.isArray(r['phases']) ? (r['phases'] as Phase[]) : [];
-      return { versions, active, activeData, activePhases };
+      return { versions, active, activeData, activeTrip, activePhases };
     }),
   /** 读取指定版本详情。 */
   version: (planId: string, versionId: string) =>

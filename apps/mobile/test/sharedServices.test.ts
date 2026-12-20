@@ -7,9 +7,9 @@ import {
   createWorkspaceApp,
   type AiTransport,
   type SecretStore,
+  type Trip,
   type WorkspaceStore,
 } from '@tripatlas/core';
-import { createEmptyTrip } from '@tripatlas/core/contract';
 import {
   LOCAL_MIGRATIONS,
   createMemoryAttachmentFileStore,
@@ -26,6 +26,48 @@ import { createLocalUiServices } from '../src/sharedServices.js';
 
 const tempDirs: string[] = [];
 const drivers: Array<{ close(): Promise<void> }> = [];
+
+/** 合法 Trip v1 作者态：上海往返杭州 2 天 1 晚。 */
+function tripV1(title: string): Trip {
+  return {
+    v: 1,
+    title,
+    places: {
+      home: { name: '上海', type: 'city', city: '上海' },
+      spot: { name: '西湖', type: 'spot', city: '杭州' },
+      stay: { name: '西湖片区', type: 'area', city: '杭州' },
+    },
+    days: [
+      {
+        title: '第一天',
+        steps: [
+          {
+            id: 'd1-1',
+            place: 'spot',
+            slot: 'morning',
+            do: '游览西湖',
+            move: { mode: 'rail', how: '高铁 上海→杭州' },
+          },
+          { id: 'd1-2', place: 'stay', slot: 'evening', do: '入住休息' },
+        ],
+        night: { area: 'stay', cost: { low: 100, high: 200, basis: 'per_group' } },
+      },
+      {
+        title: '第二天',
+        steps: [
+          { id: 'd2-1', place: 'spot', slot: 'morning', do: '西湖漫步' },
+          {
+            id: 'd2-2',
+            place: 'home',
+            slot: 'evening',
+            do: '返回上海',
+            move: { mode: 'rail', how: '高铁 杭州→上海' },
+          },
+        ],
+      },
+    ],
+  };
+}
 
 afterEach(async () => {
   for (const driver of drivers.splice(0)) {
@@ -197,7 +239,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
     const owner = members.find((m) => m.role === 'owner')!;
     const friend = members.find((m) => m.display_name === '小李')!;
 
-    const trip = createEmptyTrip('成都四日');
+    const trip = tripV1('成都四日');
     const saved = await services.itinerary.saveItineraryVersion({
       planId,
       trip,
@@ -206,9 +248,12 @@ describe('Android 本地共享 UI 服务适配器', () => {
     });
     expect(saved.version_no).toBe(1);
     expect(saved.is_active).toBe(true);
+    expect(saved.trip.v).toBe(1);
+    expect(saved.data.title).toBe('成都四日');
     const bundle = await services.itinerary.getItineraryBundle(planId);
     expect(bundle.versions).toHaveLength(1);
     expect(bundle.activeDetail?.data.title).toBe('成都四日');
+    expect(bundle.activeDetail?.trip.title).toBe('成都四日');
     const active = await services.itinerary.getActiveItinerary(planId);
     expect(active?.id).toBe(saved.id);
 
@@ -270,12 +315,12 @@ describe('Android 本地共享 UI 服务适配器', () => {
     });
     const v1 = await services.itinerary.saveItineraryVersion({
       planId,
-      trip: createEmptyTrip('旧标题'),
+      trip: tripV1('旧标题'),
       source: 'manual',
     });
     const created = await services.drafts.createDraft(planId, {
-      payload: createEmptyTrip('新标题'),
-      source_channel: 'inbox_json',
+      trip: tripV1('新标题'),
+      source_channel: 'manual',
       base_version_id: v1.id,
       issues: [{ code: 'X', message: '提示' }],
     });
@@ -285,6 +330,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
     expect(created.conflict).toBeNull();
 
     const view = await services.drafts.getDraft(created.id);
+    expect(view.trip.title).toBe('新标题');
     expect(view.payload.title).toBe('新标题');
     expect(view.issues_count).toBe(1);
     expect(view.diff).not.toBeNull();
@@ -294,9 +340,10 @@ describe('Android 本地共享 UI 服务适配器', () => {
     expect(adopted.draft.adopted_version_id).toBe(adopted.version.id);
     expect(adopted.version.version_no).toBe(2);
     expect(adopted.version.data.title).toBe('新标题');
+    expect(adopted.version.trip.title).toBe('新标题');
 
     const second = await services.drafts.createDraft(planId, {
-      payload: createEmptyTrip('要放弃的'),
+      trip: tripV1('要放弃的'),
       source_channel: 'ai_mcp',
       base_version_id: adopted.version.id,
     });
@@ -320,19 +367,19 @@ describe('Android 本地共享 UI 服务适配器', () => {
     });
     const v1 = await services.itinerary.saveItineraryVersion({
       planId,
-      trip: createEmptyTrip('旧版本'),
+      trip: tripV1('旧版本'),
       source: 'manual',
     });
     const draft = await services.drafts.createDraft(planId, {
-      payload: createEmptyTrip('草稿版本'),
-      source_channel: 'inbox_json',
+      trip: tripV1('草稿版本'),
+      source_channel: 'manual',
       base_version_id: v1.id,
     });
     const adopted = await services.drafts.adoptDraft(draft.id);
     expect(adopted.version.version_no).toBe(2);
     expect(adopted.version.data.title).toBe('草稿版本');
 
-    const template = await app.templates.createFromTrip('模板一', createEmptyTrip('模板版本'));
+    const template = await app.templates.createFromTrip('模板一', tripV1('模板版本'));
     const instantiated = await app.templates.instantiate(template.id, '从模板新建');
     expect(instantiated.plan.title).toBe('从模板新建');
     expect(instantiated.version.versionNo).toBe(1);

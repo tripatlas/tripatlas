@@ -24,17 +24,21 @@ vi.mock('../src/services/http/onlineApi', () => {
     listVersions: vi.fn(async () => []),
     listMembers: vi.fn(async () => []),
     saveItineraryVersion: vi.fn(
-      async (input: { planId: string; trip: unknown; source: string }) => {
+      async (input: { planId: string; ops?: unknown[]; source: string }) => {
         if (failNext) {
           failNext = false;
           throw new Error('网络断了');
         }
         seq += 1;
+        const { applyTripOps } = await import('@tripatlas/core');
+        const { buildEditTripV1, compileEditTrip } = await import('./support/editHarness');
+        const trip = applyTripOps(buildEditTripV1(), (input.ops ?? []) as Parameters<typeof applyTripOps>[1]);
         return {
           id: `iv_saved_${seq}`,
           plan_id: input.planId,
           version_no: 10 + seq,
-          data: input.trip,
+          trip,
+          data: compileEditTrip(trip),
           phases: [],
           created_at: '2031-05-01T00:00:00.000Z',
           source: input.source,
@@ -107,7 +111,9 @@ describe('保存失败回滚', () => {
       await Promise.resolve();
     });
     expect(saveMock).toHaveBeenCalledTimes(2);
-    expect(saveMock.mock.calls[1]![0].trip.days[0]!.slots.morning).toBe('改成了一句会失败的话');
+    expect(saveMock.mock.calls[1]![0].ops).toEqual([
+      { op: 'setSlotText', day_no: 1, slot: 'morning', text: '改成了一句会失败的话' },
+    ]);
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('改成了一句会失败的话');
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
   });

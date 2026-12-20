@@ -113,9 +113,9 @@
       "types": "./src/ai/index.ts",
       "default": "./src/ai/index.ts"
     },
-    "./trip3": {
-      "types": "./src/trip3/index.ts",
-      "default": "./src/trip3/index.ts"
+    "./trip": {
+      "types": "./src/trip/index.ts",
+      "default": "./src/trip/index.ts"
     },
     "./permissions": {
       "types": "./src/permissions/index.ts",
@@ -124,10 +124,6 @@
     "./expenses": {
       "types": "./src/expenses/index.ts",
       "default": "./src/expenses/index.ts"
-    },
-    "./itinerary": {
-      "types": "./src/itinerary/index.ts",
-      "default": "./src/itinerary/index.ts"
     },
     "./sync": {
       "types": "./src/sync/index.ts",

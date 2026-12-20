@@ -24,6 +24,7 @@ import {
 import { TtlCache, SHARE_CACHE_PREFIX } from '../../lib/cache.js';
 import type { Phase } from '@tripatlas/core';
 import { computePlanShareCacheTag } from '@tripatlas/sync';
+import { compileStoredTripText } from '../../lib/storedTrip.js';
 import type { Database } from '../../db/driver/types.js';
 import type { Logger } from '../../logger.js';
 import { buildPublicPlanDTO, type PublicPlanDTO } from './publicDto.js';
@@ -336,10 +337,15 @@ export async function getPublicPlan(
   }
 
   const itineraryRow = await findSharedItinerary(deps, row);
-  const itinerary = itineraryRow
+  const compiledItinerary = itineraryRow
+    ? compileStoredTripText(itineraryRow.data_json, plan)
+    : null;
+  // 版本上显式覆盖过的阶段（如手动调整住宿阶段）优先，其次才是编译器推导结果。
+  const explicitPhases = itineraryRow ? safeParseArray<Phase>(itineraryRow.phases_json) : [];
+  const itinerary = itineraryRow && compiledItinerary
     ? {
-        data: safeParseObject(itineraryRow.data_json),
-        phases: safeParseArray<Phase>(itineraryRow.phases_json),
+        data: compiledItinerary.data as unknown as Record<string, unknown>,
+        phases: explicitPhases.length > 0 ? explicitPhases : compiledItinerary.phases,
         contractVersion: itineraryRow.contract_version,
         rendererVersion: itineraryRow.renderer_version,
       }
@@ -546,16 +552,6 @@ export async function findSharedItinerary(
     return deps.share.findItineraryByVersionId(row.plan_id, row.frozen_version_id);
   }
   return deps.share.findActiveItinerary(row.plan_id);
-}
-
-/** 安全解析 JSON 对象。 */
-function safeParseObject(text: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
 }
 
 /** 安全解析 JSON 数组。 */

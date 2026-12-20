@@ -3,76 +3,68 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
-
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1, cloneTrip, type Trip } from './helpers/tripV1.js';
 
-/** 两天合法行程（含地点 / 交通 / 餐食 / 预算）。 */
-function buildTrip(title = 'AI 合成行程'): Record<string, unknown> {
-  return {
-    contract_version: CONTRACT_VERSION,
-    renderer_version: RENDERER_VERSION,
-    title,
-    meta: {
-      travelers: 2,
-      origin: '昆明',
-      destinations: ['大理'],
-      date_from: '2032-06-01',
-      date_to: '2032-06-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [
-      {
-        day_no: 1,
-        date: '2032-06-01',
-        title: '出发',
-        place_keys: ['p1', 'p2'],
-        slots: { morning: '机场集合', afternoon: '飞抵大理', evening: '入住古城' },
-        meal_ids: ['m1', 'm2', 'm3'],
-        note: '',
+/** 两天合法 Trip v1 行程（含地点 / 交通 / 餐食 / 住宿费用）。 */
+function buildTrip(title = 'AI 合成行程'): Trip {
+  const trip = buildTripV1(title, {
+    days: 2,
+    origin: '昆明',
+    destination: '大理',
+    spotName: '洱海',
+    nightCost: { low: 500, high: 1200 },
+    outboundCost: { low: 100, high: 180 },
+  });
+  trip.days = [
+    {
+      title: '出发',
+      steps: [
+        {
+          id: 'd1-1',
+          place: 'sight',
+          slot: 'morning',
+          do: '乘高铁到大理',
+          move: {
+            mode: 'rail',
+            how: '高铁 昆明→大理',
+            duration_min: 120,
+            cost: { low: 100, high: 180 },
+            line: 'D1234',
+            first_last: '08:00-10:00',
+            ticket_channel: '12306',
+          },
+        },
+        { id: 'd1-2', place: 'sight', slot: 'afternoon', do: '游览洱海' },
+        { id: 'd1-3', place: 'sight', slot: 'evening', do: '洱海夜游' },
+      ],
+      meals: {
+        breakfast: { text: '早餐' },
+        lunch: { text: '午餐' },
+        dinner: { text: '晚餐' },
       },
-      {
-        day_no: 2,
-        date: '2032-06-02',
-        title: '古城',
-        place_keys: ['p2'],
-        slots: { morning: '古城漫步', afternoon: '喜洲古镇', evening: '返回昆明' },
-        meal_ids: ['m4', 'm5', 'm6'],
-        note: '',
-      },
-    ],
-    places: [
-      { key: 'p1', name: '昆明', type: 'city' },
-      { key: 'p2', name: '大理', type: 'city' },
-    ],
-    place_infos: {},
-    ratings: {},
-    meals: {
-      m1: { id: 'm1', day_no: 1, slot: 'breakfast', text: '早餐' },
-      m2: { id: 'm2', day_no: 1, slot: 'lunch', text: '午餐' },
-      m3: { id: 'm3', day_no: 1, slot: 'dinner', text: '晚餐' },
-      m4: { id: 'm4', day_no: 2, slot: 'breakfast', text: '早餐' },
-      m5: { id: 'm5', day_no: 2, slot: 'lunch', text: '午餐' },
-      m6: { id: 'm6', day_no: 2, slot: 'dinner', text: '晚餐' },
+      night: { area: 'stay', cost: { low: 500, high: 1200 }, reason: '靠近洱海' },
     },
-    segments: [
-      { id: 's1', day_no: 1, mode: 'air', from_key: 'p1', to_key: 'p2', name: '昆明—大理', how: '飞机' },
-    ],
-    transit_details: {
-      '1|p1>p2': { line: 'MU1234', first_last: '08:00-09:10', ticket_channel: '航司官网' },
+    {
+      title: '古城',
+      steps: [
+        { id: 'd2-1', place: 'sight', slot: 'morning', do: '洱海漫步' },
+        {
+          id: 'd2-2',
+          place: 'home',
+          slot: 'evening',
+          do: '返程',
+          move: { mode: 'rail', how: '高铁 大理→昆明', duration_min: 120 },
+        },
+      ],
     },
-    budget_items: [
-      { id: 'b1', day_no: 1, category: '城际交通', item: '往返', low: 1000, high: 2000, count_basis: 'per_person' },
-    ],
-  };
+  ];
+  return trip;
 }
 
-function clone(value: Record<string, unknown>): Record<string, unknown> {
-  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+/** 作为 MCP 工具参数时把 Trip v1 转成 JSON 对象记录。 */
+function tripArg(trip: Trip | Record<string, unknown>): Record<string, unknown> {
+  return trip as unknown as Record<string, unknown>;
 }
 
 describe('公开 MCP 端点', () => {
@@ -139,7 +131,7 @@ describe('公开 MCP 端点', () => {
         .request()
         .post(`/api/plans/${planId}/itinerary/versions`)
         .set('Authorization', `Bearer ${token}`)
-        .send({ payload: buildTrip(), source: 'import' });
+        .send({ payload: tripArg(buildTrip()), source: 'import' });
       expect(response.status).toBe(201);
       return String(response.body['id']);
     };
@@ -319,7 +311,11 @@ describe('公开 MCP 端点', () => {
     const payload = ok.body['result']['structuredContent'];
     expect(payload['plan_id']).toBe(planA);
     expect(payload['version_no']).toBe(1);
+    // 返回 Trip v1 作者态与编译后的只读视图。
+    expect(payload['trip']['v']).toBe(1);
+    expect(payload['trip']['title']).toBe('AI 合成行程');
     expect(payload['data']['title']).toBe('AI 合成行程');
+    expect(payload['data']['meta']['days']).toBe(2);
 
     const participantRead = await callTool(participantMcpToken, 'get_trip', {});
     expect(participantRead.body['result']['structuredContent']['plan_id']).toBe(planA);
@@ -330,13 +326,12 @@ describe('公开 MCP 端点', () => {
   });
 
   it('create_draft 校验完整数据与天数，只落草稿并返回评审地址', async () => {
-    const payload = clone(buildTrip());
-    const days = payload['days'] as Record<string, unknown>[];
-    (days[0]!['slots'] as Record<string, unknown>)['afternoon'] = '改去喜洲古镇';
+    const changed = cloneTrip(buildTrip());
+    changed.days[0]!.steps[1]!.do = '环洱海骑行';
 
     const response = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planA,
-      payload,
+      trip: tripArg(changed),
       base_version_id: planAVersionId,
       client_mutation_id: 'mcp-draft-1',
     });
@@ -354,15 +349,15 @@ describe('公开 MCP 端点', () => {
       expect.objectContaining({
         kind: 'value',
         label: '下午',
-        before: '飞抵大理',
-        after: '改去喜洲古镇',
+        before: '游览洱海',
+        after: '环洱海骑行',
       }),
     );
 
     // 幂等键重复提交返回同一草稿。
     const again = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planA,
-      payload,
+      trip: tripArg(changed),
       base_version_id: planAVersionId,
       client_mutation_id: 'mcp-draft-1',
     });
@@ -376,16 +371,23 @@ describe('公开 MCP 端点', () => {
     expect((itinerary.body['versions'] as unknown[]).length).toBe(1);
 
     // 天数与当前版本不一致 → 工具错误。
-    const partial = clone(buildTrip());
-    partial['days'] = [(partial['days'] as Record<string, unknown>[])[0]];
-    const wrongDays = await callTool(ownerMcpToken, 'create_draft', { plan_id: planA, payload: partial });
+    const partial = cloneTrip(buildTrip());
+    partial.days = [partial.days[0]!];
+    const wrongDays = await callTool(ownerMcpToken, 'create_draft', { plan_id: planA, trip: tripArg(partial) });
     expect(wrongDays.body['result']['isError']).toBe(true);
     expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('2 天');
+
+    // 不合法的 Trip v1（缺 days）→ 工具错误。
+    const broken = tripArg(cloneTrip(buildTrip()));
+    delete broken['days'];
+    const invalid = await callTool(ownerMcpToken, 'create_draft', { plan_id: planA, trip: broken });
+    expect(invalid.body['result']['isError']).toBe(true);
+    expect(String(invalid.body['result']['content'][0]['text'])).toContain('days');
 
     // 不存在的基准版本 ID → 草稿域错误转工具错误。
     const ahead = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planA,
-      payload: buildTrip(),
+      trip: tripArg(buildTrip()),
       base_version_id: 'missing-version-id',
     });
     expect(ahead.body['result']['isError']).toBe(true);
@@ -394,32 +396,36 @@ describe('公开 MCP 端点', () => {
   it('participant 只读：可看草稿但不能提交修改', async () => {
     const forbidden = await callTool(participantMcpToken, 'create_draft', {
       plan_id: planA,
-      payload: buildTrip(),
+      trip: tripArg(buildTrip()),
     });
     expect(forbidden.body['result']['isError']).toBe(true);
     expect(String(forbidden.body['result']['content'][0]['text'])).toContain('权限');
   });
 
-  it('空计划从零生成：get_trip 返回计划资料 / 写作规范 / 空骨架，create_draft 提交首版草稿', async () => {
+  it('空计划从零生成：get_trip 返回计划资料 / Trip v1 写作规范，create_draft 提交首版草稿', async () => {
     const brief = await callTool(ownerMcpToken, 'get_trip', { plan_id: planB });
     expect(brief.body['result']['isError']).toBe(false);
     const info = brief.body['result']['structuredContent'] as Record<string, unknown>;
     expect(info['plan_id']).toBe(planB);
     expect(info['has_active_trip']).toBe(false);
     expect(info['version_no']).toBe(0);
+    expect(info['trip']).toBeNull();
     expect(info['data']).toBeNull();
     const plan = info['plan'] as Record<string, unknown>;
     expect(plan['title']).toBe('云南行程 B');
     expect(plan['days']).toBe(2);
     expect(plan['destinations']).toEqual(['大理']);
-    expect((info['skeleton'] as Record<string, unknown>)['days']).toEqual([]);
-    expect(String(info['guide'])).toContain('TripData 顶层字段必须齐全');
-    expect(String(info['guide'])).not.toContain('只输出一个 JSON');
+    const guide = String(info['guide']);
+    expect(guide).toContain('Trip v1 结构');
+    expect(guide).toContain('"v": 1');
+    expect(guide).toContain('硬规则');
+    expect(guide).toContain('不要写 meta/stays/segments/budget_items/overview');
+    expect(guide).not.toContain('需现场确认');
 
     const generated = buildTrip('从零生成的行程');
     const created = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planB,
-      payload: generated,
+      trip: tripArg(generated),
     });
     expect(created.body['result']['isError']).toBe(false);
     const draft = created.body['result']['structuredContent'] as Record<string, unknown>;
@@ -429,23 +435,26 @@ describe('公开 MCP 端点', () => {
     expect(String(draft['diff_summary'])).toContain('没有可对比的旧版本');
 
     // 首版草稿同样校验天数必须与计划一致。
-    const partial = clone(generated);
-    partial['days'] = [(partial['days'] as Record<string, unknown>[])[0]];
-    const wrongDays = await callTool(ownerMcpToken, 'create_draft', { plan_id: planB, payload: partial });
+    const partial = cloneTrip(generated);
+    partial.days = [partial.days[0]!];
+    const wrongDays = await callTool(ownerMcpToken, 'create_draft', { plan_id: planB, trip: tripArg(partial) });
     expect(wrongDays.body['result']['isError']).toBe(true);
-    expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('要求的 2 天');
+    expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('2 天');
+    expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('实际为 1 天');
 
     // 已有生效版本后，get_trip 回到读取当前版本。
     const after = await callTool(ownerMcpToken, 'get_trip', { plan_id: planA });
     const afterInfo = after.body['result']['structuredContent'] as Record<string, unknown>;
     expect(afterInfo['has_active_trip']).toBe(true);
+    expect((afterInfo['trip'] as Record<string, unknown>)['v']).toBe(1);
+    expect((afterInfo['trip'] as Record<string, unknown>)['title']).toBe('AI 合成行程');
     expect((afterInfo['data'] as Record<string, unknown>)['title']).toBe('AI 合成行程');
   });
 
   it('check_draft 返回版本冲突、改动摘要和评审地址，且禁止跨账号查看', async () => {
     const created = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planA,
-      payload: buildTrip(),
+      trip: tripArg(buildTrip()),
     });
     const draftId = String(created.body['result']['structuredContent']['draft_id']);
 

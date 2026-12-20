@@ -1,7 +1,5 @@
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
-import { fingerprintTripData } from '@tripatlas/core/contract';
-import type { TripData } from '@tripatlas/core/types';
-import { prepareTripPayload, validateTripShape } from './itineraryRules.js';
+import { CONTRACT_VERSION, RENDERER_VERSION, fingerprintTripData } from '@tripatlas/core/contract';
+import { applyTripOps, prepareStoredTrip, TripOpError, type Trip, type TripOp } from '../trip/index.js';
 
 import { AppError } from '../errors.js';
 import type {
@@ -36,16 +34,8 @@ export interface ItineraryService {
 }
 
 function toSummary(detail: ItineraryVersionDetail): ItineraryVersionSummary {
-  const { data: _data, phases: _phases, importReport: _report, ...summary } = detail;
+  const { data: _data, trip: _trip, phases: _phases, importReport: _report, ...summary } = detail;
   return summary;
-}
-
-function normalizeTrip(trip: TripData): TripData {
-  const copy = { ...trip };
-  copy.contract_version = typeof copy.contract_version === 'string' && copy.contract_version ? copy.contract_version : CONTRACT_VERSION;
-  copy.renderer_version = typeof copy.renderer_version === 'string' && copy.renderer_version ? copy.renderer_version : RENDERER_VERSION;
-  if (!copy.meta || typeof copy.meta !== 'object') copy.meta = {} as TripData['meta'];
-  return copy;
 }
 
 export function createItineraryService(deps: {
@@ -95,8 +85,9 @@ export function createItineraryService(deps: {
 
   async function createVersion(
     planId: string,
-    tripInput: TripData,
     options: {
+      trip?: Trip;
+      ops?: TripOp[];
       source: SaveItineraryVersionInput['source'];
       importLevel?: SaveItineraryVersionInput['importLevel'];
       note?: string;
@@ -105,15 +96,42 @@ export function createItineraryService(deps: {
     },
     existing?: WorkspaceStore,
   ): Promise<ItineraryVersionDetail> {
-    validateTripShape(tripInput);
-    const prepared = prepareTripPayload(tripInput as unknown as Record<string, unknown>);
-    if (prepared.unknownFields.length > 0) {
-      throw new AppError('VALIDATION', `行程数据包含无法识别的字段：${prepared.unknownFields.join('、')}`);
-    }
     const activeStore = existing ?? store;
     const { plan, access } = await requireAccess(planId, 'itinerary:write', activeStore);
     if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能保存行程，请先恢复');
-    const trip = normalizeTrip(prepared.payload as unknown as TripData);
+
+    const hasOps = Array.isArray(options.ops);
+    if (hasOps === (options.trip !== undefined)) {
+      throw new AppError('VALIDATION', '保存行程必须且只能提供 ops 或 trip 之一');
+    }
+
+    let rawTrip: Trip;
+    if (hasOps) {
+      const baseVersionId = options.baseVersionId ?? null;
+      const base = baseVersionId
+        ? await requireDetail(planId, baseVersionId, activeStore)
+        : await activeStore.itinerary.findActive(planId);
+      if (!base) {
+        throw new AppError('VALIDATION', '当前计划还没有行程版本，无法应用编辑操作');
+      }
+      try {
+        rawTrip = applyTripOps(base.trip, options.ops as TripOp[]);
+      } catch (error) {
+        if (error instanceof TripOpError) throw new AppError('VALIDATION', error.message);
+        throw error;
+      }
+    } else {
+      rawTrip = options.trip as Trip;
+    }
+
+    let prepared: ReturnType<typeof prepareStoredTrip>;
+    try {
+      prepared = prepareStoredTrip(rawTrip, plan);
+    } catch (error) {
+      throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程数据未通过校验');
+    }
+    const trip = prepared.trip;
+    const view = prepared.view;
     const phases = prepared.phases;
     const now = clock.nowIso();
     const versionId = ids.newId();
@@ -124,16 +142,17 @@ export function createItineraryService(deps: {
       versionNo: 0,
       source: options.source ?? 'manual',
       ...(options.importLevel ? { importLevel: options.importLevel } : {}),
-      fingerprint: fingerprintTripData(trip),
-      contractVersion: trip.contract_version,
-      rendererVersion: trip.renderer_version,
+      fingerprint: fingerprintTripData(view),
+      contractVersion: view.contract_version ?? CONTRACT_VERSION,
+      rendererVersion: view.renderer_version ?? RENDERER_VERSION,
       isActive: true,
       createdBy: 'local-owner',
       ...(note ? { note } : {}),
       createdAt: now,
       title: trip.title || plan.title,
       dayCount: trip.days.length,
-      data: trip,
+      trip,
+      data: view,
       phases,
       ...(options.importReport !== undefined ? { importReport: options.importReport } : {}),
       ...(options.baseVersionId ? { derivedFromVersionId: options.baseVersionId } : {}),
@@ -205,8 +224,9 @@ export function createItineraryService(deps: {
     ): Promise<ItineraryVersionDetail> {
       return createVersion(
         planId,
-        input.trip,
         {
+          ...(input.trip !== undefined ? { trip: input.trip } : {}),
+          ...(input.ops !== undefined ? { ops: input.ops } : {}),
           source: input.source ?? 'manual',
           ...(input.importLevel ? { importLevel: input.importLevel } : {}),
           ...(input.note ? { note: input.note } : {}),
@@ -220,7 +240,8 @@ export function createItineraryService(deps: {
     async restoreVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail> {
       await requireAccess(planId, 'itinerary:write');
       const existing = await requireDetail(planId, versionId);
-      return createVersion(planId, existing.data, {
+      return createVersion(planId, {
+        trip: existing.trip,
         source: 'restore',
         note: `恢复自 v${existing.versionNo}`,
       });

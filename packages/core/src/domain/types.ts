@@ -8,8 +8,9 @@ import type {
 import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/core/ai';
 import type { PlanOperatorAccess } from '../services/operatorContext.js';
 import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '../contracts/ai.js';
+import type { Trip, TripOp } from '../trip/index.js';
 
-export type { Expense, ExpenseCategory, MemberRole, Phase, TripData };
+export type { Expense, ExpenseCategory, MemberRole, Phase, Trip, TripData, TripOp };
 export type { AiProtocol, PlatformPromptPlan };
 export type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode };
 
@@ -91,6 +92,9 @@ export interface ItineraryVersionSummary {
 }
 
 export interface ItineraryVersionDetail extends ItineraryVersionSummary {
+  /** Trip v1 作者态（唯一真源）。 */
+  trip: Trip;
+  /** 编译后的只读视图。 */
   data: TripData;
   phases: Phase[];
   importReport?: unknown;
@@ -104,12 +108,15 @@ export interface ItineraryBundle {
 }
 
 export interface SaveItineraryVersionInput {
-  trip: TripData;
+  /** 整份 Trip v1 作者态（导入 / 回退等）；与 ops 二选一。 */
+  trip?: Trip;
+  /** 相对于基准版本（baseVersionId 或当前生效版本）的语义操作。 */
+  ops?: TripOp[];
   source?: ItineraryVersionSource;
   importLevel?: ItineraryImportLevel;
   note?: string;
   importReport?: unknown;
-  /** 派生来源版本 ID（采纳草稿或回退版本时记录）。 */
+  /** 派生来源版本 ID（ops 的基准版本、采纳草稿或回退版本时记录）。 */
   baseVersionId?: string | null;
 }
 
@@ -179,6 +186,9 @@ export interface DraftRecord {
   baseVersionId: string | null;
   /** 基准版本号（仅用于展示）。 */
   baseVersionNo: number;
+  /** Trip v1 作者态（唯一真源）。 */
+  trip: Trip;
+  /** 编译后的只读视图（展示 / 对比用）。 */
   payload: TripData;
   issues?: unknown;
   sourceChannel: string;
@@ -190,6 +200,9 @@ export interface DraftRecord {
 export interface TemplateRecord {
   id: string;
   name: string;
+  /** 模板的 Trip v1 作者态。 */
+  trip: Trip;
+  /** 编译后的只读视图（模板列表展示用）。 */
   data: TripData;
   createdAt: string;
   updatedAt: string;

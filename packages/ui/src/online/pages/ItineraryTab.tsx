@@ -21,19 +21,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
+import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 import {
-  addPlaceToDay,
-  applyTextEdit,
-  movePlace,
-  movePlaceToDay,
-  nextSegmentMode,
-  removePlaceFromDay,
-  setSegmentMode,
-  updatePlaceAttrs,
-  updateRating,
-  type PlaceAttrsPatch,
-  type RatingPatch,
-} from '@tripatlas/core/edit';
+  opsForAddPlaceToDay,
+  opsForCycleSegmentMode,
+  opsForMovePlaceToDay,
+  opsForRemovePlaceFromDay,
+  opsForReorderPlace,
+  opsForTextEdit,
+} from '@tripatlas/core';
 import { TripSurface, type TripNodeDetail } from '../components/TripSurface.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
 import { PlaceDetailPanel } from '../components/PlaceDetailPanel.js';
@@ -43,6 +39,7 @@ import { buildOriginState } from '../lib/navigation.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
 import { attachInlineEdit } from '../lib/inlineEdit.js';
+import { opForAttrsPatch, opForRatingPatch } from '../lib/placeEditFields.js';
 import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
@@ -86,6 +83,7 @@ function ImportOriginLink({ planId }: { planId: string }): JSX.Element {
 /** 行程 Tab。 */
 export function ItineraryTab({
   planId,
+  plan,
   permissions,
   shell: injected,
   versionId = null,
@@ -109,6 +107,7 @@ export function ItineraryTab({
 
   const editing = useItineraryEditing({
     planId,
+    plan,
     version,
     enabled,
     onSaved: (saved) => {
@@ -206,18 +205,15 @@ export function ItineraryTab({
       enabled,
       getData: () => editingRef.current.data,
       onTextCommit: (eid, text) =>
-        editingRef.current.apply((trip) => applyTextEdit(trip, eid, text)),
+        editingRef.current.apply((trip) => opsForTextEdit(trip, eid, text)),
       onReorder: (dayNo, fromIndex, toIndex) =>
-        editingRef.current.apply((trip) => movePlace(trip, dayNo, fromIndex, toIndex)),
+        editingRef.current.apply((trip) => opsForReorderPlace(trip, dayNo, fromIndex, toIndex)),
       onMoveToDay: (fromDayNo, placeKey, toDayNo) =>
-        editingRef.current.apply((trip) => movePlaceToDay(trip, fromDayNo, placeKey, toDayNo)),
+        editingRef.current.apply((trip) => opsForMovePlaceToDay(trip, fromDayNo, placeKey, toDayNo)),
       onAddPlace: (dayNo, name) =>
-        editingRef.current.apply((trip) => addPlaceToDay(trip, dayNo, { name })),
+        editingRef.current.apply((trip) => opsForAddPlaceToDay(trip, dayNo, { name })),
       onCycleSegmentMode: (segmentId) =>
-        editingRef.current.apply((trip) => {
-          const segment = trip.segments.find((item) => item.id === segmentId);
-          return setSegmentMode(trip, segmentId, nextSegmentMode(segment?.mode));
-        }),
+        editingRef.current.apply((trip) => opsForCycleSegmentMode(trip, segmentId)),
       onSelectPlace: (dayNo, placeKey) => setSelected({ dayNo, placeKey }),
     });
   }, [enabled, shell.hostRef]);
@@ -250,7 +246,7 @@ export function ItineraryTab({
     (patch: PlaceAttrsPatch): void => {
       const target = selected;
       if (!target) return;
-      editingRef.current.apply((trip) => updatePlaceAttrs(trip, target.placeKey, patch));
+      editingRef.current.apply((trip) => opForAttrsPatch(trip, target.placeKey, patch));
     },
     [selected],
   );
@@ -259,7 +255,7 @@ export function ItineraryTab({
     (patch: RatingPatch): void => {
       const target = selected;
       if (!target) return;
-      editingRef.current.apply((trip) => updateRating(trip, target.placeKey, patch));
+      editingRef.current.apply((trip) => opForRatingPatch(trip, target.placeKey, patch));
     },
     [selected],
   );
@@ -267,7 +263,7 @@ export function ItineraryTab({
   const handleRemoveFromDay = useCallback((): void => {
     const target = selected;
     if (!target) return;
-    editingRef.current.apply((trip) => removePlaceFromDay(trip, target.dayNo, target.placeKey));
+    editingRef.current.apply((trip) => opsForRemovePlaceFromDay(trip, target.dayNo, target.placeKey));
     setSelected(null);
   }, [selected]);
 

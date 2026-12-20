@@ -87,6 +87,12 @@ function seedStore() {
   ];
   const makeVersion = (id: string, versionNo: number, isActive: boolean): ItineraryVersionDetail => {
     const trip = loadReferenceTrip();
+    const tripV1: ItineraryVersionDetail['trip'] = {
+      v: 1,
+      title: '测试行程',
+      places: { westlake: { name: '西湖', type: 'spot', city: '杭州' } },
+      days: [{ title: '第一天', steps: [{ id: 'd1-1', place: 'westlake', do: '游览西湖' }] }],
+    };
     return {
       id,
       planId: 'p1',
@@ -99,6 +105,7 @@ function seedStore() {
       createdAt: NOW,
       title: trip.title,
       dayCount: trip.days.length,
+      trip: tripV1,
       data: trip,
       phases: [],
     };

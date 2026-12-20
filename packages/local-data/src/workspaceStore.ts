@@ -4,6 +4,13 @@ import {
   encodeBase64,
 } from '@tripatlas/core';
 import { sha256Bytes } from '@tripatlas/core/contract';
+import {
+  compileStoredTrip,
+  isTripV1,
+  tripPlanContextFromTrip,
+  type Trip,
+  type TripData,
+} from '@tripatlas/core';
 import type {
   AttachmentFileStore,
   AttachmentMeta,
@@ -16,7 +23,6 @@ import type {
   MemberView,
   Plan,
   TemplateRecord,
-  TripData,
   WorkspaceBackupPort,
   WorkspaceInfo,
   WorkspaceSnapshot,
@@ -70,8 +76,17 @@ function parseJson<T>(value: unknown, fallback: T): T {
   }
 }
 
-function parseTrip(value: unknown): TripData {
-  return parseJson<TripData>(value, {} as TripData);
+function parseStoredTrip(value: unknown): Trip {
+  const raw = typeof value === 'string' ? parseJson<unknown>(value, null) : value;
+  if (!isTripV1(raw)) throw new Error('存储的行程数据不是 Trip v1 作者态（v:1），无法读取');
+  return raw;
+}
+
+/** 把存储列中的 Trip v1 真源编译成只读视图 + 真源。 */
+function readStoredTrip(value: unknown, plan: Plan | undefined): { trip: Trip; data: TripData; phases: ItineraryVersionDetail['phases'] } {
+  const trip = parseStoredTrip(value);
+  const compiled = compileStoredTrip(trip, plan ?? tripPlanContextFromTrip(trip));
+  return { trip: compiled.trip, data: compiled.view, phases: compiled.phases };
 }
 
 const MEMBER_SELECT = `SELECT m.plan_id, m.member_id, a.user_id, m.display_name, m.role,
@@ -139,7 +154,8 @@ function mapMember(row: Row): MemberView {
   return member;
 }
 
-function mapVersion(row: Row): ItineraryVersionDetail {
+function mapVersion(row: Row, plan: Plan | undefined): ItineraryVersionDetail {
+  const stored = readStoredTrip(row['data_json'], plan);
   const detail: ItineraryVersionDetail = {
     id: text(row, 'id'),
     planId: text(row, 'plan_id'),
@@ -150,10 +166,11 @@ function mapVersion(row: Row): ItineraryVersionDetail {
     rendererVersion: text(row, 'renderer_version'),
     isActive: bool(row, 'is_active'),
     createdAt: text(row, 'created_at'),
-    title: text(row, 'title'),
-    dayCount: num(row, 'day_count'),
-    data: parseTrip(row['data_json']),
-    phases: parseJson<ItineraryVersionDetail['phases']>(row['phases_json'], []),
+    title: text(row, 'title') || stored.trip.title,
+    dayCount: num(row, 'day_count') || stored.trip.days.length,
+    trip: stored.trip,
+    data: stored.data,
+    phases: stored.phases,
   };
   const importLevel = optText(row, 'import_level');
   const note = optText(row, 'note');
@@ -215,13 +232,15 @@ function mapExpense(row: Row): ExpenseRecord {
   return record;
 }
 
-function mapDraft(row: Row): DraftRecord {
+function mapDraft(row: Row, plan: Plan | undefined): DraftRecord {
+  const stored = readStoredTrip(row['payload_json'], plan);
   const draft: DraftRecord = {
     id: text(row, 'id'),
     planId: text(row, 'plan_id'),
     baseVersionId: optText(row, 'base_version_id') ?? null,
     baseVersionNo: num(row, 'version_no'),
-    payload: parseJson<TripData>(row['payload_json'], {} as TripData),
+    trip: stored.trip,
+    payload: stored.data,
     sourceChannel: text(row, 'source_channel'),
     status: text(row, 'status') as DraftRecord['status'],
     createdAt: text(row, 'created_at'),
@@ -234,10 +253,12 @@ function mapDraft(row: Row): DraftRecord {
 }
 
 function mapTemplate(row: Row): TemplateRecord {
+  const stored = readStoredTrip(row['data_json'], undefined);
   return {
     id: text(row, 'id'),
     name: text(row, 'name'),
-    data: parseTrip(row['data_json']),
+    trip: stored.trip,
+    data: stored.data,
     createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
   };
@@ -302,6 +323,11 @@ function mapAiJob(row: Row): AiJobRecord {
 }
 
 function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver): WorkspaceStore {
+  async function planOf(planId: string): Promise<Plan | undefined> {
+    const rows = await executor.query<Row>('SELECT * FROM plans WHERE id = ?', [planId]);
+    return rows[0] ? mapPlan(rows[0]) : undefined;
+  }
+
   const store: WorkspaceStore = {
     operatorBinding: createSqliteOperatorBindingForExecutor(executor),
     meta: {
@@ -432,7 +458,8 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
            ORDER BY v.version_no DESC, v.id ASC`,
           [planId],
         );
-        return rows.map(mapVersion);
+        const plan = await planOf(planId);
+        return rows.map((row) => mapVersion(row, plan));
       },
       async findById(planId: string, versionId: string): Promise<ItineraryVersionDetail | undefined> {
         const rows = await executor.query<Row>(
@@ -440,7 +467,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
           [planId, versionId],
         );
         const row = rows[0];
-        return row ? mapVersion(row) : undefined;
+        return row ? mapVersion(row, await planOf(planId)) : undefined;
       },
       async findActive(planId: string): Promise<ItineraryVersionDetail | undefined> {
         const rows = await executor.query<Row>(
@@ -449,7 +476,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
           [planId],
         );
         const row = rows[0];
-        return row ? mapVersion(row) : undefined;
+        return row ? mapVersion(row, await planOf(planId)) : undefined;
       },
       async maxVersionNo(planId: string): Promise<number> {
         const rows = await executor.query<Row>(
@@ -467,7 +494,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             version.id, version.planId, version.versionNo, version.displayOrder ?? version.versionNo,
-            JSON.stringify(version.data), JSON.stringify(version.phases ?? []),
+            JSON.stringify(version.trip), JSON.stringify(version.phases ?? []),
             version.fingerprint, version.contractVersion, version.rendererVersion, version.source,
             version.importLevel ?? 'L0',
             version.importReport !== undefined ? JSON.stringify(version.importReport) : null,
@@ -555,12 +582,14 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
           'SELECT * FROM drafts WHERE plan_id = ? ORDER BY created_at DESC',
           [planId],
         );
-        return rows.map(mapDraft);
+        const plan = await planOf(planId);
+        return rows.map((row) => mapDraft(row, plan));
       },
       async findById(id: string): Promise<DraftRecord | undefined> {
         const rows = await executor.query<Row>('SELECT * FROM drafts WHERE id = ?', [id]);
         const row = rows[0];
-        return row ? mapDraft(row) : undefined;
+        if (!row) return undefined;
+        return mapDraft(row, await planOf(text(row, 'plan_id')));
       },
       async insert(draft: DraftRecord): Promise<void> {
         await executor.execute(
@@ -569,7 +598,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             draft.id, draft.planId, draft.baseVersionId, draft.baseVersionNo,
-            JSON.stringify(draft.payload),
+            JSON.stringify(draft.trip),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
             draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
           ],
@@ -580,7 +609,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
           `UPDATE drafts SET base_version_id = ?, version_no = ?, payload_json = ?, issues_json = ?,
             source_channel = ?, status = ?, created_at = ?, adopted_version_id = ? WHERE id = ?`,
           [
-            draft.baseVersionId, draft.baseVersionNo, JSON.stringify(draft.payload),
+            draft.baseVersionId, draft.baseVersionNo, JSON.stringify(draft.trip),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
             draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
             draft.id,
@@ -602,13 +631,13 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       async insert(template: TemplateRecord): Promise<void> {
         await executor.execute(
           'INSERT INTO templates (id, name, data_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-          [template.id, template.name, JSON.stringify(template.data), template.createdAt, template.updatedAt],
+          [template.id, template.name, JSON.stringify(template.trip), template.createdAt, template.updatedAt],
         );
       },
       async update(template: TemplateRecord): Promise<void> {
         await executor.execute(
           'UPDATE templates SET name = ?, data_json = ?, updated_at = ? WHERE id = ?',
-          [template.name, JSON.stringify(template.data), template.updatedAt, template.id],
+          [template.name, JSON.stringify(template.trip), template.updatedAt, template.id],
         );
       },
       async deleteById(id: string): Promise<void> {

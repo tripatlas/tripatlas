@@ -9,34 +9,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { buildTripV1 } from './helpers/tripV1.js';
 
-/** 最小可用的 TripData 载荷。 */
+/** 最小可用的 Trip v1 作者态载荷（2 天）。 */
 function buildPayload(title: string): Record<string, unknown> {
-  return {
-    contract_version: '2.0',
-    renderer_version: '1.5',
-    title,
-    meta: {
-      travelers: 2,
-      origin: '杭州',
-      destinations: ['云岭'],
-      date_from: '2031-05-01',
-      date_to: '2031-05-02',
-      days: 2,
-      nights: 1,
-    },
-    overview: { kpis: [], route: [], decisions: [] },
-    stays: [],
-    reminders: [],
-    days: [],
-    places: [],
-    place_infos: {},
-    ratings: {},
-    meals: {},
-    segments: {},
-    transit_details: {},
-    budget_items: [],
-  };
+  return buildTripV1(title, { days: 2, origin: '杭州', destination: '云岭' }) as unknown as Record<string, unknown>;
 }
 
 describe('版本语义', () => {

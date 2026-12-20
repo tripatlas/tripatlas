@@ -5,7 +5,8 @@
  *
  * | 子路径 | 内容 |
  * |---|---|
- * | `./types` | 行程域 / 记账域类型（两个**分离**的数据域） |
+ * | `./trip` | Trip v1 作者态（唯一真源）、编译为 TripData 只读视图、语义操作与 AI 局部补丁 |
+ * | `./types` | 行程域视图（TripData）/ 记账域类型（两个**分离**的数据域） |
  * | `./constants` | 全部枚举常量与合法性判定 |
  * | `./contract` | 契约版本、数据区标记、骨架指纹、TemplateMeta |
  * | `./styles` | 样式令牌（受保护配色契约 + L3 覆盖） |
@@ -14,8 +15,8 @@
  * | `./phase` | 住宿基地与阶段推导、账单阶段归属 |
  * | `./budget` | 预算估算汇总（与实际支出完全隔离） |
  * | `./renderer` | 同源渲染器（App / 导出 HTML 共用同一份实现） |
- * | `./parser` | 导入解析器（7 维校验、L0–L3） |
- * | `./export` | 契约包 HTML 导出 |
+ * | `./parser` | 只读视图导入校验（7 维校验、L0–L3） |
+ * | `./export` | 契约包 HTML 导出（只读视图） |
  *
  * 【零运行时平台依赖】：顶层不触碰 `window` / `document`，不加载任何 CDN。
  */
@@ -33,7 +34,6 @@ export * from './parser/index.js';
 export * from './export/index.js';
 export * from './geo/index.js';
 export * from './ai/index.js';
-export * from './trip3/index.js';
+export * from './trip/index.js';
 export * from './permissions/index.js';
 export * from './expenses/index.js';
-export * from './itinerary/index.js';

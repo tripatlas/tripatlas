@@ -15,23 +15,10 @@ export type DraftStatus = (typeof DRAFT_STATUSES)[number];
 export type DraftEffectiveStatus = DraftStatus | 'expired';
 
 /** 草稿来源通道。 */
-export const DRAFT_SOURCE_CHANNELS = [
-  'inbox_html',
-  'inbox_json',
-  'inbox_text',
-  'ai_mcp',
-  'platform_ai',
-  'manual',
-] as const;
+export const DRAFT_SOURCE_CHANNELS = ['ai_mcp', 'platform_ai', 'manual'] as const;
 export type DraftSourceChannel = (typeof DRAFT_SOURCE_CHANNELS)[number];
 
-/**
- * 导入草稿里“内容不完整、只能查看不能采纳”的标记问题码。
- * 由导入页写入草稿提示项，服务端采纳时据此拒绝（例如只认出文字日程、空行程）。
- */
-export const IMPORT_DRAFT_NOT_ADOPTABLE_CODE = 'IMPORT_DRAFT_NOT_ADOPTABLE';
-
-/** 草稿提示项（导入 / 接入侧说明）。 */
+/** 草稿提示项（校验 / 接入侧说明）。 */
 export interface DraftIssue {
   code: string;
   message: string;
@@ -73,13 +60,4 @@ export function isDraftExpired(
 ): boolean {
   if (status !== 'pending') return false;
   return Date.parse(expiresAt) <= Date.parse(at);
-}
-
-/** 记账域字段被剥离时写入草稿提示项。 */
-export function ledgerStrippedIssue(fields: readonly string[]): DraftIssue {
-  return {
-    code: 'LEDGER_FIELD_STRIPPED',
-    message: `已忽略记账域字段（${fields.join('、')}）：账单永不被行程草稿影响`,
-    fields: [...fields],
-  };
 }

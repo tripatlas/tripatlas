@@ -31,7 +31,10 @@ import {
 /** 创建版本 schema。 */
 const createVersionSchema = z
   .object({
-    payload: z.record(z.string(), z.unknown()),
+    /** Trip v1 作者态整份（导入 / 回退 / AI 采纳）。 */
+    payload: z.record(z.string(), z.unknown()).optional(),
+    /** 相对基准版本的语义操作（就地编辑 / AI 补丁）；与 payload 二选一。 */
+    ops: z.array(z.record(z.string(), z.unknown())).min(1).max(500).optional(),
     // `restore` = 回退产生的版本；`ai` = 采纳 AI 草稿产生的版本。
     source: z.enum(['import', 'manual', 'ai', 'restore']).optional(),
     import_level: z.enum(['L0', 'L1', 'L2', 'L3']).optional(),
@@ -44,7 +47,10 @@ const createVersionSchema = z
     /** 仅当当前生效指针等于该值时才允许创建（版本级乐观并发校验）。 */
     expected_active_version_id: z.string().trim().min(1).max(128).nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => (value.payload !== undefined) !== (value.ops !== undefined), {
+    message: '必须且只能提供 payload（Trip v1）或 ops 之一',
+  });
 
 /** 阶段覆盖 schema。 */
 const phasesSchema = z

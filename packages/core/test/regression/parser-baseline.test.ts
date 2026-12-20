@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { applyAutoFixes, parseImport } from '../../src/parser/index.js';
+import { parseImport } from '../../src/parser/index.js';
 import { exportContractPackage } from '../../src/export/index.js';
 import { ISSUE_CODES } from '../../src/parser/issues.js';
 import type { ImportIssue } from '../../src/parser/types.js';
@@ -215,19 +215,6 @@ describe('L2：孤儿口碑 → 预检面板（两条必须写死的差异化校
     for (const alt of orphan?.alternatives ?? []) actions.add(alt.actionId);
     expect(actions.size).toBeGreaterThanOrEqual(3);
     expect(actions.has('create_placeholder_place')).toBe(true);
-  });
-
-  it('create_placeholder_place 必须真的可执行：补建后该地点出现在地点字典中', () => {
-    const orphan = result.issues.find((i) => i.code === ISSUE_CODES.XREF_ORPHAN_RATING);
-    const fixed = applyAutoFixes(result.payload!.trip, result.issues, [
-      ISSUE_CODES.XREF_ORPHAN_RATING,
-    ]);
-    expect(fixed.places.map((p) => p.key)).toContain(orphan?.location.place_key);
-    // 补建后口碑不再悬空
-    const reparsed = parseImport(exportContractPackage(fixed));
-    expect(
-      reparsed.issues.filter((i) => i.code === ISSUE_CODES.XREF_ORPHAN_RATING),
-    ).toHaveLength(0);
   });
 
   it('5.11：预检条目要显示地点名与评分（不能只有 key）', () => {

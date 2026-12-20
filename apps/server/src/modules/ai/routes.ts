@@ -27,6 +27,7 @@ import { loadMembership, requireCapability, type RbacDeps } from '../../middlewa
 import { restoreExpiredBanIfNeeded } from '../auth/service.js';
 import type { DraftRepository } from '../drafts/repository.js';
 import type { ItineraryRepository } from '../itinerary/repository.js';
+import { compileStoredTripText } from '../../lib/storedTrip.js';
 import { getItinerary } from '../itinerary/service.js';
 import type { PlanRepository } from '../plans/repository.js';
 import type { ShareRepository } from '../share/repository.js';
@@ -61,7 +62,6 @@ export interface AiChannels {
     endpoint: string;
     token_ready: boolean;
   };
-  html: boolean;
   readonly_text: boolean;
 }
 
@@ -79,7 +79,6 @@ export async function buildAiChannels(
       endpoint: buildMcpEndpoint(config.public_base_url, origin),
       token_ready: access.has_token,
     },
-    html: true,
     readonly_text: true,
   };
 }
@@ -101,28 +100,6 @@ async function resolveBearerUserId(deps: AiDeps, token: string): Promise<string>
   return user.id;
 }
 
-/** 安全解析 JSON 对象。 */
-function parseObject(text: string): Record<string, unknown> {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-/** 安全解析 JSON 数组。 */
-function parseArray(text: string): unknown[] {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 /** 读取 query 里的字符串值（数组 / 对象一律视为缺省）。 */
 function readQueryString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -130,7 +107,7 @@ function readQueryString(value: unknown): string {
 
 /** `ai.txt` 读取结果（渲染所需的最小输入）。 */
 interface AiTxtSource {
-  data: Record<string, unknown>;
+  data: TripData;
   phases: Phase[];
 }
 
@@ -152,7 +129,7 @@ async function loadForMember(deps: AiDeps, planId: string, userId: string): Prom
 
   const view = await getItinerary(deps, planId);
   if (!view.active || !view.data) throw AppError.notFound('该行程还没有可读取的版本');
-  return { data: view.data as Record<string, unknown>, phases: view.phases };
+  return { data: view.data, phases: view.phases };
 }
 
 /**
@@ -183,11 +160,14 @@ async function loadForShareToken(
   const itineraryRow = await findSharedItinerary(deps, row);
   if (!itineraryRow) throw AppError.notFound('该行程还没有可读取的版本');
 
+  const plan = await deps.plans.findById(planId);
+  if (!plan) throw AppError.notFound('计划不存在');
+  const compiled = compileStoredTripText(itineraryRow.data_json, plan);
   const consumed = await recordShareView(deps, row.id, ip, userAgent);
   if (!consumed) throw AppError.notFound('分享链接不存在或已失效');
   return {
-    data: parseObject(itineraryRow.data_json),
-    phases: parseArray(itineraryRow.phases_json) as unknown as Phase[],
+    data: compiled.data,
+    phases: compiled.phases,
   };
 }
 

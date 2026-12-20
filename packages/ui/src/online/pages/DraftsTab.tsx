@@ -41,13 +41,12 @@ function statusChip(draft: DraftSummary): { label: string; className: string } {
 /** 来源的卡片展示：短标签 + 图标块配色（不暴露内部通道名）。 */
 function sourceMeta(channel: DraftSummary['source_channel']): {
   label: string;
-  kind: 'import' | 'ai' | 'platform' | 'manual';
+  kind: 'ai' | 'platform' | 'manual';
   icon: IconName;
 } {
   if (channel === 'ai_mcp') return { label: '外部 AI', kind: 'ai', icon: 'pencil' };
   if (channel === 'platform_ai') return { label: '平台 AI', kind: 'platform', icon: 'sparkles' };
-  if (channel === 'manual') return { label: '手动整理', kind: 'manual', icon: 'file-text' };
-  return { label: '导入', kind: 'import', icon: 'upload' };
+  return { label: '手动整理', kind: 'manual', icon: 'file-text' };
 }
 
 /** 草稿 Tab。 */
@@ -125,9 +124,7 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
     const canDiscard = allowDiscard && (draft.status === 'pending' || draft.status === 'expired');
     const openLabel =
       draft.status === 'pending'
-        ? draft.source_channel.startsWith('inbox_')
-          ? '继续确认'
-          : '去评审'
+        ? '去评审'
         : draft.status === 'rejected'
           ? '查看回话'
           : '查看';

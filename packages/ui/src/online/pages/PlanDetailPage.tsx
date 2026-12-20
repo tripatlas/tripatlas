@@ -152,8 +152,6 @@ export function PlanDetailPage(): JSX.Element {
    *
    * 【行为】已有可用链接就复制它（令牌对创建者一直可见），没有再创建一条，
    * 免得每次点「复制分享链接」都多出一条一次性链接。
-   * 【下载单文件 HTML 只由「和 AI 改」抽屉产出】用途是交给 AI 改，
-   * 不放在分享菜单里。
    */
   const handleCopyShareLink = async (): Promise<void> => {
     setShareMenuAnchor(null);

@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TripData } from '@tripatlas/core/types';
+import type { Trip } from '@tripatlas/core';
 import {
   ImportPage,
   OnlineAuthProvider,
@@ -15,22 +15,52 @@ import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
 
-const TRIP: TripData = {
-  contract_version: '2.0',
-  renderer_version: '1.5',
+/** 合法 Trip v1：昆明 → 大理 3 天 2 晚（与计划日期一致）。 */
+const TRIP: Trip = {
+  v: 1,
   title: '大理三日',
-  meta: { travelers: 2, origin: '昆明', destinations: ['大理'], date_from: '', date_to: '', days: 1, nights: 0 },
-  overview: { kpis: [], route: [], decisions: [] },
-  stays: [],
-  reminders: [],
-  days: [{ day_no: 1, title: '抵达大理', place_keys: [], slots: { morning: '集合', afternoon: '古城', evening: '夜游' } }],
-  places: [],
-  place_infos: {},
-  ratings: {},
-  meals: {},
-  segments: [],
-  transit_details: {},
-  budget_items: [],
+  places: {
+    home: { name: '昆明', type: 'city', city: '昆明' },
+    dali: { name: '大理古城', type: 'spot', city: '大理' },
+    stay: { name: '大理古城片区', type: 'area', city: '大理' },
+  },
+  days: [
+    {
+      title: '抵达大理',
+      steps: [
+        {
+          id: 'd1-1',
+          place: 'dali',
+          slot: 'morning',
+          do: '游览大理古城',
+          move: { mode: 'rail', how: '高铁 昆明→大理', cost: { low: 80, high: 120, basis: 'per_person' } },
+        },
+        { id: 'd1-2', place: 'stay', slot: 'evening', do: '入住休息' },
+      ],
+      night: { area: 'stay', cost: { low: 200, high: 400, basis: 'per_group' } },
+    },
+    {
+      title: '古城慢游',
+      steps: [
+        { id: 'd2-1', place: 'dali', slot: 'morning', do: '古城漫步' },
+        { id: 'd2-2', place: 'stay', slot: 'evening', do: '返回住处' },
+      ],
+      night: { area: 'stay', cost: { low: 200, high: 400, basis: 'per_group' } },
+    },
+    {
+      title: '返回昆明',
+      steps: [
+        { id: 'd3-1', place: 'dali', slot: 'morning', do: '自由活动' },
+        {
+          id: 'd3-2',
+          place: 'home',
+          slot: 'evening',
+          do: '返回昆明',
+          move: { mode: 'rail', how: '高铁 大理→昆明', cost: { low: 80, high: 120, basis: 'per_person' } },
+        },
+      ],
+    },
+  ],
 };
 
 const auth: AuthPort = {
@@ -63,8 +93,7 @@ function makeServices(): OnlineServices {
     },
     itinerary: {
       ...base.itinerary,
-      listVersions: vi.fn(async () => []),
-      getActiveItinerary: vi.fn(async () => null),
+      getItineraryBundle: vi.fn(async () => ({ versions: [], active: null, activeDetail: null })),
     },
     members: {
       ...base.members,
@@ -77,7 +106,7 @@ function makeServices(): OnlineServices {
       ...base.drafts,
       createDraft: vi.fn(async () => ({
         id: 'draft-1', plan_id: 'plan-1', base_version_id: null, base_version_no: 0, status: 'pending' as const,
-        source_channel: 'inbox_json' as const, created_at: '2031-01-01T00:00:00.000Z',
+        source_channel: 'manual' as const, created_at: '2031-01-01T00:00:00.000Z',
         expires_at: '2031-01-02T00:00:00.000Z', expired: false, adopted_version_id: null, issues_count: 0,
         conflict: null,
       })),
@@ -86,8 +115,8 @@ function makeServices(): OnlineServices {
   };
 }
 
-describe('共享在线页面 · 导入检查站', () => {
-  it('只通过注入服务读取计划、创建并采纳草稿后跳转行程页', async () => {
+describe('共享在线页面 · Trip v1 JSON 导入', () => {
+  it('只通过注入服务读取计划、以 Trip v1 作者态创建并采纳草稿后跳转行程页', async () => {
     const services = makeServices();
     render(
       <OnlineAuthProvider auth={auth}>
@@ -104,19 +133,27 @@ describe('共享在线页面 · 导入检查站', () => {
       </OnlineAuthProvider>,
     );
 
-    fireEvent.change(await screen.findByTestId('import-textarea'), {
-      target: { value: JSON.stringify({ trip: TRIP }) },
-    });
-    await waitFor(() => expect(screen.getByTestId('inbox-tier').textContent).toBe('能采纳'));
-    await waitFor(() => expect(screen.getByTestId('inbox-adopt').hasAttribute('disabled')).toBe(false));
-    fireEvent.click(screen.getByTestId('inbox-adopt'));
+    const textarea = await screen.findByPlaceholderText(/v": 1/);
+    fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: TRIP }) } });
+    const result = await screen.findByTestId('import-result');
+    expect(result.textContent).toContain('大理三日');
+    expect(result.textContent).toContain('已通过 Trip v1 校验：3 天 · 3 个地点');
+    await waitFor(() => expect(screen.getByText(/当前计划尚无行程/)).toBeTruthy());
+
+    const adoptButton = screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement;
+    expect(adoptButton.disabled).toBe(false);
+    fireEvent.click(adoptButton);
 
     await waitFor(() => expect(services.plans.getPlan).toHaveBeenCalledWith('plan-1'));
+    await waitFor(() => expect(services.drafts.adoptDraft).toHaveBeenCalledWith('draft-1'));
     expect(services.drafts.createDraft).toHaveBeenCalledWith(
       'plan-1',
-      expect.objectContaining({ payload: expect.objectContaining({ title: '样例计划' }) }),
+      expect.objectContaining({
+        trip: expect.objectContaining({ v: 1, title: '大理三日' }),
+        source_channel: 'manual',
+        base_version_id: null,
+      }),
     );
-    expect(services.drafts.adoptDraft).toHaveBeenCalledWith('draft-1');
     expect(await screen.findByText('行程页落点')).toBeTruthy();
   });
 });

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   AppError,
   normalizePlanForm,
-  prepareTripPayload,
   validateBudgetRange,
   validateExpenseBaseFields,
   validatePlanDateRange,
@@ -14,7 +13,6 @@ import {
   summarizePlanMetrics,
   buildDraftConflict,
   isDraftExpired,
-  ledgerStrippedIssue,
   DRAFT_TTL_DAYS,
 } from '../src/index.js';
 
@@ -57,44 +55,8 @@ describe('共享核心计划校验规则', () => {
   });
 });
 
-describe('共享核心行程入口规则', () => {
-  it('prepareTripPayload 剥离记账域字段并返回未知字段', () => {
-    const result = prepareTripPayload(
-      {
-        title: '样例',
-        days: [],
-        places: [],
-        expenses: [{ id: 'exp-1' }],
-        unknown_field: true,
-      },
-      { derivePhases: false },
-    );
-
-    expect(result.ledgerFields).toEqual(['expenses']);
-    expect(result.unknownFields).toEqual(['unknown_field']);
-    expect(result.payload).not.toHaveProperty('expenses');
-    // 未知字段保留在载荷中但由 unknownFields 报告，调用方必须拒绝整个请求。
-    expect(result.payload['unknown_field']).toBe(true);
-  });
-
-  it('不再改写历史分类或补写预算项 id', () => {
-    const result = prepareTripPayload(
-      {
-        title: '样例',
-        days: [],
-        places: [],
-        budget_items: [{ category: '机票', item: '往返机票', amount: 1200 }],
-      },
-      { derivePhases: false },
-    );
-    const items = result.payload['budget_items'] as Array<{ id?: string; category?: string }>;
-    expect(items[0]?.id).toBeUndefined();
-    expect(items[0]?.category).toBe('机票');
-  });
-});
-
 describe('共享核心草稿规则', () => {
-  it('基准冲突、过期推导与记账字段剥离提示保持统一口径', () => {
+  it('基准冲突与过期推导保持统一口径', () => {
     expect(
       buildDraftConflict('ver_2', 'ver_4', 2, 4),
     ).toEqual({
@@ -110,11 +72,6 @@ describe('共享核心草稿规则', () => {
     expect(isDraftExpired('pending', '2026-05-02T00:00:00.000Z', at)).toBe(false);
     expect(isDraftExpired('adopted', '2026-04-01T00:00:00.000Z', at)).toBe(false);
     expect(DRAFT_TTL_DAYS).toBe(30);
-    expect(ledgerStrippedIssue(['expenses', 'receipts'])).toEqual({
-      code: 'LEDGER_FIELD_STRIPPED',
-      message: '已忽略记账域字段（expenses、receipts）：账单永不被行程草稿影响',
-      fields: ['expenses', 'receipts'],
-    });
   });
 });
 
