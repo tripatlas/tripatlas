@@ -268,7 +268,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
       member_roles: [],
       notes: '',
     });
-    await services.itinerary.saveItineraryVersion({
+    const v1 = await services.itinerary.saveItineraryVersion({
       planId,
       trip: createEmptyTrip('旧标题'),
       source: 'manual',
@@ -276,9 +276,11 @@ describe('Android 本地共享 UI 服务适配器', () => {
     const created = await services.drafts.createDraft(planId, {
       payload: createEmptyTrip('新标题'),
       source_channel: 'inbox_json',
-      base_version_no: 1,
+      base_version_id: v1.id,
       issues: [{ code: 'X', message: '提示' }],
     });
+    expect(created.base_version_id).toBe(v1.id);
+    expect(created.base_version_no).toBe(1);
     expect(created.status).toBe('pending');
     expect(created.conflict).toBeNull();
 
@@ -296,8 +298,10 @@ describe('Android 本地共享 UI 服务适配器', () => {
     const second = await services.drafts.createDraft(planId, {
       payload: createEmptyTrip('要放弃的'),
       source_channel: 'ai_mcp',
-      base_version_no: 2,
+      base_version_id: adopted.version.id,
     });
+    expect(second.base_version_id).toBe(adopted.version.id);
+    expect(second.base_version_no).toBe(2);
     const discarded = await services.drafts.discardDraft(second.id);
     expect(discarded.status).toBe('discarded');
   });
@@ -314,7 +318,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
       member_roles: [],
       notes: '',
     });
-    await services.itinerary.saveItineraryVersion({
+    const v1 = await services.itinerary.saveItineraryVersion({
       planId,
       trip: createEmptyTrip('旧版本'),
       source: 'manual',
@@ -322,7 +326,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
     const draft = await services.drafts.createDraft(planId, {
       payload: createEmptyTrip('草稿版本'),
       source_channel: 'inbox_json',
-      base_version_no: 1,
+      base_version_id: v1.id,
     });
     const adopted = await services.drafts.adoptDraft(draft.id);
     expect(adopted.version.version_no).toBe(2);

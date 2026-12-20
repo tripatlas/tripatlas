@@ -154,7 +154,7 @@ export interface AiGenerationJob {
 export interface CreateAiGenerationInput {
   source: AiGenerationSource;
   mode?: 'create' | 'edit';
-  base_version_no?: number;
+  base_version_id?: string;
   extra_requirements?: string;
   days?: number;
   client_mutation_id: string;

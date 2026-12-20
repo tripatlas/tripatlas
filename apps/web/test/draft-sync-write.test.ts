@@ -23,6 +23,7 @@ const draftWire = {
   id: 'draft-1',
   plan_id: 'p1',
   title: '草稿',
+  base_version_id: null,
   base_version_no: 0,
   status: 'pending',
   source_channel: 'ai_mcp',

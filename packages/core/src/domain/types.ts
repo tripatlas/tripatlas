@@ -107,6 +107,8 @@ export interface SaveItineraryVersionInput {
   importLevel?: ItineraryImportLevel;
   note?: string;
   importReport?: unknown;
+  /** 派生来源版本 ID（采纳草稿或回退版本时记录）。 */
+  baseVersionId?: string | null;
 }
 
 export interface ExpenseInput {
@@ -171,6 +173,9 @@ export interface ExpenseWithPhase extends ExpenseRecord {
 export interface DraftRecord {
   id: string;
   planId: string;
+  /** 基准版本 ID；首版草稿为 null。 */
+  baseVersionId: string | null;
+  /** 基准版本号（仅用于展示）。 */
   baseVersionNo: number;
   payload: TripData;
   issues?: unknown;
@@ -243,7 +248,7 @@ export interface AiJobRecord {
 
 export interface AiJobInput {
   mode?: AiJobMode;
-  baseVersionNo?: number;
+  baseVersionId?: string;
   days?: number;
   extraRequirements?: string;
   clientMutationId?: string;

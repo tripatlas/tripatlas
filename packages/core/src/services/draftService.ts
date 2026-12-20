@@ -44,6 +44,7 @@ export function createDraftService(deps: {
             trip: draft.payload,
             source: 'ai',
             note: draft.sourceChannel === 'local_ai_edit' ? '采纳 AI 编辑草稿' : '采纳 AI 生成草稿',
+            baseVersionId: draft.baseVersionId,
           },
           tx,
         );

@@ -26,8 +26,10 @@ export interface DraftIssue {
   kept?: boolean;
 }
 
-/** 基准版本冲突。 */
+/** 基准版本冲突；版本 ID 用于定位，版本号仅用于展示。 */
 export interface DraftConflict {
+  base_version_id: string;
+  current_version_id: string;
   base_version_no: number;
   current_version_no: number;
 }
@@ -37,6 +39,9 @@ export interface DraftSummary {
   id: string;
   plan_id: string;
   title?: string;
+  /** 草稿基准版本 ID；首版草稿为 null。 */
+  base_version_id: string | null;
+  /** 基准版本号（仅用于展示）。 */
   base_version_no: number;
   status: DraftStatus;
   source_channel: DraftSourceChannel;
@@ -56,7 +61,7 @@ export interface DraftView extends DraftSummary {
   reply: string | null;
   created_by: string | null;
   conflict: DraftConflict | null;
-  /** 与基准版本的结构化差异；首版草稿（base_version_no = 0）或基准缺失时为 null。 */
+  /** 与基准版本的结构化差异；首版草稿（base_version_id 为 null）或基准缺失时为 null。 */
   diff: TripDiff | null;
   /** 基准版本落后当前版本时，当前版本与草稿的差异；无冲突时为 null。 */
   conflict_diff: TripDiff | null;
@@ -66,7 +71,8 @@ export interface DraftView extends DraftSummary {
 export interface CreateDraftInput {
   payload: TripData;
   source_channel: DraftSourceChannel;
-  base_version_no?: number;
+  /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */
+  base_version_id?: string | null;
   issues?: DraftIssue[];
   client_mutation_id?: string;
 }

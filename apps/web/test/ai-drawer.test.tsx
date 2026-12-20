@@ -164,7 +164,7 @@ function LocationProbe({ testId, label }: { testId: string; label: string }): JS
   );
 }
 
-function renderDrawer(options: { permissions?: Permissions; baseVersionNo?: number } = {}): HTMLElement {
+function renderDrawer(options: { permissions?: Permissions; baseVersionId?: string; baseVersionNo?: number } = {}): HTMLElement {
   const permissions = options.permissions ?? makePermissions(['itinerary:read', 'itinerary:write']);
   const { container } = render(
     <MemoryRouter initialEntries={['/']}>
@@ -177,6 +177,7 @@ function renderDrawer(options: { permissions?: Permissions; baseVersionNo?: numb
               onClose={() => undefined}
               trip={buildEditTrip()}
               planId="plan_edit"
+              baseVersionId={options.baseVersionId ?? 'ver_active'}
               baseVersionNo={options.baseVersionNo ?? 2}
               permissions={permissions}
             />
@@ -256,8 +257,8 @@ describe('平台 AI 整份改写', () => {
     expect(screen.getByTestId('ai-scope-all').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('提交后带当前版本号与场景要求发起整份改写，并跳转草稿评审', async () => {
-    renderDrawer({ baseVersionNo: 2 });
+  it('提交后带当前版本 ID 与场景要求发起整份改写，并跳转草稿评审', async () => {
+    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
     await waitFor(() =>
       expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
     );
@@ -273,8 +274,9 @@ describe('平台 AI 整份改写', () => {
     expect(call).toMatchObject({
       source: 'personal',
       mode: 'edit',
-      base_version_no: 2,
+      base_version_id: 'ver_active',
     });
+    expect(call).not.toHaveProperty('base_version_no');
     expect(String(call['extra_requirements'])).toContain('太赶');
     expect(String(call['extra_requirements'])).toContain('第二天下午改成洱海骑行');
     expect(String(call['client_mutation_id'])).toMatch(/^mut_/);
@@ -318,6 +320,7 @@ describe('外部 AI 接入', () => {
           onClose={() => undefined}
           trip={trip}
           planId="plan_edit"
+          baseVersionId="ver_active"
           baseVersionNo={2}
           permissions={makePermissions(['itinerary:read', 'itinerary:write'])}
         />

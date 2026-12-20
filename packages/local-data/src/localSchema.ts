@@ -67,7 +67,8 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE TABLE drafts (
         id TEXT PRIMARY KEY NOT NULL,
         plan_id TEXT NOT NULL,
-        base_version_no INTEGER NOT NULL DEFAULT 0,
+        base_version_id TEXT,
+        version_no INTEGER NOT NULL DEFAULT 0,
         payload_json TEXT NOT NULL,
         issues_json TEXT,
         source_channel TEXT NOT NULL,
@@ -425,7 +426,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'node_key', 'revision', 'deleted_at', 'created_at', 'updated_at',
   ],
   drafts: [
-    'id', 'plan_id', 'base_version_no', 'payload_json', 'issues_json',
+    'id', 'plan_id', 'base_version_id', 'version_no', 'payload_json', 'issues_json',
     'source_channel', 'status', 'created_at', 'adopted_version_id',
   ],
   templates: ['id', 'name', 'data_json', 'created_at', 'updated_at'],

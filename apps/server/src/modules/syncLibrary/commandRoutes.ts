@@ -1832,7 +1832,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
   const draftId = payload.draft_id;
   return (async () => {
     const result = await ctx.tx.query<Record<string, unknown>>(
-      `SELECT id, plan_id, base_version_no, base_version_id, payload, issues, source_channel, status, expires_at, adopted_version_id
+      `SELECT id, plan_id, version_no, base_version_id, payload, issues, source_channel, status, expires_at, adopted_version_id
        FROM drafts WHERE id = ? AND plan_id = ?`,
       [draftId, ctx.planId],
     );
@@ -1931,7 +1931,8 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
       typeof dataRecord['title'] === 'string' && dataRecord['title'].trim().length > 0
         ? dataRecord['title'].trim()
         : '未命名行程';
-    const baseVersionNo = Number(row['base_version_no'] ?? 0);
+    const baseVersionNo = Number(row['version_no'] ?? 0);
+    const baseVersionId = typeof row['base_version_id'] === 'string' ? row['base_version_id'] : null;
     const versionId = `itin_${sha256(`tripatlas.sync.draft-version.v1\n${ctx.planId}\n${draftId}`).slice(0, 32)}`;
     const content: ItineraryVersionContentValue = {
       title,
@@ -1950,7 +1951,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
       source: 'ai',
       importLevel: 'L0',
       importReport: { issues } as unknown as ItineraryVersionContentValue['importReport'],
-      note: baseVersionNo === 0 ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
+      note: baseVersionId === null ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
       createdByMemberId: ctx.actorMemberId,
     };
     const updated = await ctx.tx.exec(
@@ -1979,7 +1980,8 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
       auditBefore: {
         draft_id: draftId,
         status,
-        base_version_no: baseVersionNo,
+        base_version_id: baseVersionId,
+        version_no: baseVersionNo,
         source_channel: channel,
       },
       auditAfter: { draft_id: draftId, version_id: versionId },

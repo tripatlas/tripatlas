@@ -125,7 +125,7 @@ function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements:
 
 function buildLocalEditPrompt(
   plan: PlatformPromptPlan,
-  baseVersionNo: number,
+  versionNo: number,
   currentTrip: Record<string, unknown>,
   extraRequirements: string,
 ): string {
@@ -133,7 +133,7 @@ function buildLocalEditPrompt(
   return [
     `请按修改要求更新下面的行程，只输出一个合法 JSON 对象 {"trip": {...TripData...}}，不要输出 Markdown、解释或思考过程。`,
     compactPlanSummary(plan),
-    `当前版本：v${baseVersionNo}`,
+    `当前版本：v${versionNo}`,
     `当前行程 JSON：${JSON.stringify(currentTrip)}`,
     `修改要求：${requirement}`,
     `要求：以当前行程为基准返回完整 TripData，保持 days 恰好 ${plan.days} 天；保留未要求修改的内容与地点 key；` +
@@ -295,15 +295,20 @@ export function createAiService(deps: {
 
       let promptPlan: PlatformPromptPlan;
       let prompt: string;
-      let baseVersionNo = 1;
+      let baseVersionId: string | null = null;
+      let baseVersionNo = 0;
 
       if (mode === 'edit') {
         const base =
-          input.baseVersionNo !== undefined
-            ? await store.itinerary.findById(planId, await resolveVersionIdByNo(store, planId, input.baseVersionNo))
+          input.baseVersionId !== undefined
+            ? await store.itinerary.findById(planId, input.baseVersionId)
             : active;
-        if (!base) throw new AppError('VALIDATION', '当前计划没有可修改的行程版本');
-        baseVersionNo = input.baseVersionNo ?? base.versionNo;
+        if (!base) {
+          if (input.baseVersionId !== undefined) throw new AppError('NOT_FOUND', '行程版本不存在');
+          throw new AppError('VALIDATION', '当前计划没有可修改的行程版本');
+        }
+        baseVersionId = base.id;
+        baseVersionNo = base.versionNo;
         const days = base.data.days.length;
         promptPlan = toPromptPlan(plan, days);
         prompt = buildLocalEditPrompt(
@@ -320,6 +325,7 @@ export function createAiService(deps: {
         }
         promptPlan = toPromptPlan(plan, days);
         prompt = buildLocalGenerationPrompt(promptPlan, extra);
+        baseVersionId = active?.id ?? null;
         baseVersionNo = active?.versionNo ?? 0;
       }
 
@@ -339,7 +345,7 @@ export function createAiService(deps: {
       };
       await store.ai.insertJob(
         job,
-        { ...input, mode, baseVersionNo, extraRequirements: extra },
+        { ...input, mode, baseVersionId: baseVersionId ?? undefined, extraRequirements: extra },
         mutationId,
       );
 
@@ -367,6 +373,7 @@ export function createAiService(deps: {
         const draft: DraftRecord = {
           id: draftId,
           planId,
+          baseVersionId,
           baseVersionNo,
           payload: trip,
           ...(validation.issues.length > 0 ? { issues: validation.issues } : {}),
@@ -406,11 +413,4 @@ export function createAiService(deps: {
       return store.ai.findJob(jobId);
     },
   };
-}
-
-async function resolveVersionIdByNo(store: WorkspaceStore, planId: string, versionNo: number): Promise<string> {
-  const versions = await store.itinerary.listByPlan(planId);
-  const found = versions.find((version) => version.versionNo === versionNo);
-  if (!found) throw new AppError('NOT_FOUND', `行程版本 v${versionNo} 不存在`);
-  return found.id;
 }

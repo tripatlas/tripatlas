@@ -137,12 +137,13 @@ function activeIdOf(view: Record<string, unknown>): unknown {
   }
 
   it('创建草稿不写版本列表（核心不变量）', async () => {
-    const { planId } = await planWithVersion();
+    const { planId, versionId } = await planWithVersion();
     const before = await readItinerary(planId);
     expect(before['versions']).toHaveLength(1);
 
     const draft = await createDraft(planId);
     expect(draft['status']).toBe('pending');
+    expect(draft['base_version_id']).toBe(versionId);
     expect(Number(draft['base_version_no'])).toBe(1);
     expect(draft['conflict']).toBeNull();
     expect(String(draft['expires_at'])).not.toBe('');
@@ -226,8 +227,8 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     expect(Number(audit.rows[0]?.total)).toBe(1);
   });
 
-  it('基准版本落后：允许采纳，但响应与详情都带 conflict', async () => {
-    const { planId } = await planWithVersion();
+  it('基准版本落后：允许采纳，但响应与详情都带 conflict（按版本 ID 定位）', async () => {
+    const { planId, versionId } = await planWithVersion();
     const draft = await createDraft(planId);
 
     // 草稿创建后真源又前进了一个版本（v2）
@@ -238,13 +239,19 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .send({ payload: buildTrip(), source: 'manual' });
     expect(advanced.status).toBe(201);
     expect(Number(advanced.body['version_no'])).toBe(2);
+    const conflict = {
+      base_version_id: versionId,
+      current_version_id: String(advanced.body['id']),
+      base_version_no: 1,
+      current_version_no: 2,
+    };
 
     const detail = await harness
       .request()
       .get(`/api/drafts/${String(draft['id'])}`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(detail.status).toBe(200);
-    expect(detail.body['conflict']).toEqual({ base_version_no: 1, current_version_no: 2 });
+    expect(detail.body['conflict']).toEqual(conflict);
     expect(detail.body['diff']).not.toBeNull();
     expect(detail.body['conflict_diff']).not.toBeNull();
 
@@ -253,25 +260,36 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .post(`/api/drafts/${String(draft['id'])}/adopt`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(adopted.status).toBe(201);
-    expect((adopted.body['draft'] as Record<string, unknown>)['conflict']).toEqual({
-      base_version_no: 1,
-      current_version_no: 2,
-    });
+    expect((adopted.body['draft'] as Record<string, unknown>)['conflict']).toEqual(conflict);
     expect(Number((adopted.body['version'] as Record<string, unknown>)['version_no'])).toBe(3);
   });
 
-  it('基准版本超前：数据异常 → 409（中文提示）', async () => {
-    const { planId } = await planWithVersion();
+  it('只接受 base_version_id：旧数字字段 400，不存在的基准版本 409', async () => {
+    const { planId, versionId } = await planWithVersion();
 
-    // 手工造一条「基准 = 当前 + 1」的草稿（正常创建路径会直接拒绝这种输入）。
-    const draftId = 'draft_ahead_0001';
+    const legacy = await harness
+      .request()
+      .post(`/api/plans/${planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: buildTrip(), source_channel: 'ai_mcp', base_version_no: 1 });
+    expect(legacy.status).toBe(400);
+
+    const missing = await harness
+      .request()
+      .post(`/api/plans/${planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: buildTrip(), source_channel: 'ai_mcp', base_version_id: 'missing-version-id' });
+    expect(missing.status).toBe(409);
+
+    // 手工造一条引用不存在基准版本的草稿，采纳被拒绝且不污染真源。
+    const draftId = 'draft_missing_base_0001';
     const createdAt = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     await harness.db.exec(
-      `INSERT INTO drafts (id, plan_id, base_version_no, payload, issues, source_channel, status,
+      `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, issues, source_channel, status,
                            reply, created_by, created_at, expires_at, adopted_version_id)
-       VALUES (?, ?, ?, ?, NULL, 'ai_mcp', 'pending', NULL, NULL, ?, ?, NULL)`,
-      [draftId, planId, 99, JSON.stringify(buildTrip()), createdAt, expiresAt],
+       VALUES (?, ?, 1, 'missing-version-id', ?, NULL, 'ai_mcp', 'pending', NULL, NULL, ?, ?, NULL)`,
+      [draftId, planId, JSON.stringify(buildTrip()), createdAt, expiresAt],
     );
 
     const adopted = await harness
@@ -280,18 +298,27 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(adopted.status).toBe(409);
     expect(adopted.body['error']['code']).toBe('CONFLICT');
-    expect(String(adopted.body['error']['message'])).toContain('草稿基准版本高于当前版本');
-
-    // 真源没有被污染：仍然只有一个版本。
     expect((await readItinerary(planId))['versions']).toHaveLength(1);
 
-    // 创建路径也不接受「基准超前」。
-    const rejected = await harness
+    // 引用已删除版本同样拒绝创建。
+    const removed = await harness
+      .request()
+      .post(`/api/plans/${planId}/itinerary/versions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: buildTrip(), source: 'manual' });
+    expect(removed.status).toBe(201);
+    const deleted = await harness
+      .request()
+      .delete(`/api/plans/${planId}/itinerary/versions/${String(removed.body['id'])}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(deleted.status).toBe(204);
+    const deletedBase = await harness
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source_channel: 'ai_mcp', base_version_no: 99 });
-    expect(rejected.status).toBe(409);
+      .send({ payload: buildTrip(), source_channel: 'manual', base_version_id: String(removed.body['id']) });
+    expect(deletedBase.status).toBe(409);
+    expect(versionId).toBeTruthy();
   });
 
   it('打回：status=rejected + reply 落库；已打回草稿不能再采纳（409）', async () => {
@@ -438,7 +465,7 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     );
   });
 
-  it('首版草稿（base_version_no = 0）：diff 为 null，不伪造空行程对比', async () => {
+  it('首版草稿（base_version_id = null）：diff 为 null，不伪造空行程对比', async () => {
     const plan = await createPlan(harness, ownerToken, '首版草稿');
     const draft = await createDraft(plan.planId);
 
@@ -447,6 +474,7 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .get(`/api/drafts/${String(draft['id'])}`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(detail.status).toBe(200);
+    expect(detail.body['base_version_id']).toBeNull();
     expect(Number(detail.body['base_version_no'])).toBe(0);
     expect(detail.body['diff']).toBeNull();
     expect(detail.body['conflict_diff']).toBeNull();
@@ -531,7 +559,7 @@ describe('放弃草稿（discard）', () => {
       .request()
       .post(`/api/plans/${plan.planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: modifiedTrip(), source_channel: 'inbox_text', base_version_no: 1 });
+      .send({ payload: modifiedTrip(), source_channel: 'inbox_text' });
     expect(draft.status).toBe(201);
     return { planId: plan.planId, draftId: String(draft.body['id']), versionCount: 1 };
   }
@@ -661,7 +689,6 @@ describe('放弃草稿（discard）', () => {
       .send({
         payload: buildTrip(),
         source_channel: 'inbox_text',
-        base_version_no: 1,
         issues: [{ code: 'IMPORT_DRAFT_NOT_ADOPTABLE', message: '只认出文字日程，只能查看。' }],
       });
     expect(marked.status).toBe(201);
@@ -678,7 +705,7 @@ describe('放弃草稿（discard）', () => {
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: emptyTrip, source_channel: 'inbox_json', base_version_no: 1 });
+      .send({ payload: emptyTrip, source_channel: 'inbox_json' });
     expect(empty.status).toBe(201);
     const adoptEmpty = await harness
       .request()

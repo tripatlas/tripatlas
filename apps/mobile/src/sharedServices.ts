@@ -301,6 +301,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       id: record.id,
       plan_id: record.planId,
       title: payload?.title,
+      base_version_id: record.baseVersionId,
       base_version_no: record.baseVersionNo,
       status: record.status,
       source_channel: record.sourceChannel as import('@tripatlas/core/contracts').DraftSourceChannel,
@@ -321,14 +322,20 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     const issues = Array.isArray(record.issues) ? (record.issues as DraftIssue[]) : [];
     const versions = await app.itinerary.listVersions(record.planId).catch(() => []);
     const active = versions.find((version) => version.isActive) ?? null;
-    const base = versions.find((version) => version.versionNo === record.baseVersionNo) ?? null;
-    const conflict = active
-      ? buildDraftConflict(record.baseVersionNo, active.versionNo)
+    const base = record.baseVersionId
+      ? versions.find((version) => version.id === record.baseVersionId) ?? null
       : null;
-    const baseDetail =
-      base && record.baseVersionNo > 0
-        ? await app.itinerary.getVersion(record.planId, base.id).catch(() => null)
-        : null;
+    const conflict = active
+      ? buildDraftConflict(
+          record.baseVersionId,
+          active.id,
+          record.baseVersionNo,
+          active.versionNo,
+        )
+      : null;
+    const baseDetail = base
+      ? await app.itinerary.getVersion(record.planId, base.id).catch(() => null)
+      : null;
     const currentDetail =
       conflict && active
         ? await app.itinerary.getVersion(record.planId, active.id).catch(() => null)
@@ -639,16 +646,23 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       const now = new Date().toISOString();
       const plan = await app.plans.get(planId);
       if (!plan) throw new Error('计划不存在或已被删除');
-      const active = await app.itinerary.getActive(planId).catch(() => null);
-      const baseVersionNo =
-        body.base_version_no !== undefined
-          ? body.base_version_no
-          : active
-            ? active.versionNo
-            : 0;
+      const versions = await app.itinerary.listVersions(planId).catch(() => []);
+      const active = versions.find((version) => version.isActive) ?? null;
+      let baseVersionId: string | null;
+      let baseVersionNo: number;
+      if (body.base_version_id !== undefined && body.base_version_id !== null) {
+        const base = versions.find((version) => version.id === body.base_version_id);
+        if (!base) throw new Error('草稿基准版本不存在');
+        baseVersionId = base.id;
+        baseVersionNo = base.versionNo;
+      } else {
+        baseVersionId = active?.id ?? null;
+        baseVersionNo = active?.versionNo ?? 0;
+      }
       const record: DraftRecord = {
         id: newId('draft'),
         planId,
+        baseVersionId,
         baseVersionNo,
         payload: body.payload,
         issues: body.issues ?? [],
@@ -658,7 +672,12 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       };
       await store.drafts.insert(record);
       const summary = toDraftSummary(record, now);
-      const conflict = buildDraftConflict(baseVersionNo, active ? active.versionNo : 0);
+      const conflict = buildDraftConflict(
+        baseVersionId,
+        active?.id ?? null,
+        baseVersionNo,
+        active?.versionNo ?? 0,
+      );
       return { ...summary, conflict };
     },
     async adoptDraft(draftId) {
@@ -735,7 +754,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       }
       const result = await app.ai.generate(planId, {
         mode: input.mode ?? 'create',
-        ...(input.base_version_no !== undefined ? { baseVersionNo: input.base_version_no } : {}),
+        ...(input.base_version_id !== undefined ? { baseVersionId: input.base_version_id } : {}),
         ...(input.days !== undefined ? { days: input.days } : {}),
         ...(input.extra_requirements ? { extraRequirements: input.extra_requirements } : {}),
         clientMutationId: input.client_mutation_id,

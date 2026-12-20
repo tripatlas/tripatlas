@@ -351,7 +351,6 @@ async function collectBlockers(
   }
 
   if (input.kind === 'itinerary_version') {
-    const versionNo = target.versionNo ?? 0;
     const planRows = await tx.query<{ active_version_id: string | null }>(
       'SELECT active_version_id FROM plans WHERE id = ?',
       [input.planId],
@@ -374,8 +373,8 @@ async function collectBlockers(
     const drafts = await tx.query<{ total: number }>(
       `SELECT COUNT(*) AS total FROM drafts
         WHERE plan_id = ?
-          AND (adopted_version_id = ? OR base_version_id = ? OR (base_version_id IS NULL AND base_version_no = ?))`,
-      [input.planId, input.entityId, input.entityId, versionNo],
+          AND (adopted_version_id = ? OR base_version_id = ?)`,
+      [input.planId, input.entityId, input.entityId],
     );
     addBlocker(acc, 'draft_version_reference', Number(drafts.rows[0]?.total ?? 0));
 

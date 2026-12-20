@@ -40,19 +40,28 @@ export interface DraftIssue {
   kept?: boolean;
 }
 
-/** 基准版本落后当前版本时的冲突提示。 */
+/** 基准版本落后当前版本时的冲突提示；版本 ID 用于定位，版本号仅用于展示。 */
 export interface DraftConflict {
+  base_version_id: string;
+  current_version_id: string;
   base_version_no: number;
   current_version_no: number;
 }
 
-/** 仅在基准版本落后于当前版本时返回冲突。 */
+/** 仅在基准版本 ID 与当前版本 ID 不一致时返回冲突。 */
 export function buildDraftConflict(
+  baseVersionId: string | null,
+  currentVersionId: string | null,
   baseVersionNo: number,
   currentVersionNo: number,
 ): DraftConflict | null {
-  return baseVersionNo < currentVersionNo
-    ? { base_version_no: baseVersionNo, current_version_no: currentVersionNo }
+  return baseVersionId !== null && currentVersionId !== null && baseVersionId !== currentVersionId
+    ? {
+        base_version_id: baseVersionId,
+        current_version_id: currentVersionId,
+        base_version_no: baseVersionNo,
+        current_version_no: currentVersionNo,
+      }
     : null;
 }
 

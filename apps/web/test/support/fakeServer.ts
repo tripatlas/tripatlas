@@ -132,6 +132,7 @@ export interface FakeShareLink {
 export interface FakeDraft {
  id: string;
  plan_id: string;
+ base_version_id: string | null;
  base_version_no: number;
  status: 'pending' | 'adopted' | 'rejected' | 'expired';
  source_channel: string;
@@ -514,18 +515,27 @@ function expenseView(e: FakeExpense): Record<string, unknown> {
 /** 草稿视图（与服务端一致：首版 diff 为 null；冲突时给出 conflict_diff）。 */
 function draftView(d: FakeDraft): Record<string, unknown> {
  const versions = state.versions.filter((v) => v.plan_id === d.plan_id);
- const currentVersionNo = versions.reduce((max, v) => Math.max(max, v.version_no), 0);
+ const currentRow = activeVersion(d.plan_id) ?? versions.reduce<FakeVersion | undefined>(
+   (latest, v) => (!latest || v.version_no > latest.version_no ? v : latest),
+   undefined,
+ );
  const conflict =
-   d.base_version_no > 0 && d.base_version_no < currentVersionNo
-     ? { base_version_no: d.base_version_no, current_version_no: currentVersionNo }
+   d.base_version_id !== null && currentRow && d.base_version_id !== currentRow.id
+     ? {
+         base_version_id: d.base_version_id,
+         current_version_id: currentRow.id,
+         base_version_no: d.base_version_no,
+         current_version_no: currentRow.version_no,
+       }
      : null;
- const baseRow = d.base_version_no > 0
-   ? versions.find((v) => v.version_no === d.base_version_no)
+ const baseRow = d.base_version_id
+   ? versions.find((v) => v.id === d.base_version_id)
    : undefined;
- const currentRow = conflict ? versions.find((v) => v.version_no === currentVersionNo) : undefined;
+ const currentConflictRow = conflict ? currentRow : undefined;
  return {
  id: d.id,
  plan_id: d.plan_id,
+ base_version_id: d.base_version_id,
  base_version_no: d.base_version_no,
  status: d.status,
  source_channel: d.source_channel,
@@ -539,7 +549,7 @@ function draftView(d: FakeDraft): Record<string, unknown> {
  created_by: d.created_by,
  conflict,
  diff: baseRow ? diffTrips(baseRow.data, d.payload) : null,
- conflict_diff: currentRow ? diffTrips(currentRow.data, d.payload) : null,
+ conflict_diff: currentConflictRow ? diffTrips(currentConflictRow.data, d.payload) : null,
  };
 }
 
@@ -795,11 +805,15 @@ function fakeAiGenerationRoute(ctx: Ctx): Response | null {
  setTimeout(() => {
  if (job.status !== 'running') return;
  const versions = state.versions.filter((v) => v.plan_id === planId);
- const baseVersionNo = versions.reduce((max, v) => Math.max(max, v.version_no), 0);
+ const requestedBaseId = typeof body['base_version_id'] === 'string' ? body['base_version_id'] : null;
+ const baseVersion = requestedBaseId
+   ? versions.find((v) => v.id === requestedBaseId)
+   : activeVersion(planId);
  const draft: FakeDraft = {
  id: nextId('draft'),
  plan_id: planId,
- base_version_no: baseVersionNo,
+ base_version_id: baseVersion?.id ?? null,
+ base_version_no: baseVersion?.version_no ?? 0,
  status: 'pending',
  source_channel: 'platform_ai',
  created_at: now(),
@@ -1232,11 +1246,19 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
 
 /** 创建草稿。 */
 function createDraft(planId: string, body: Record<string, unknown>, userId: string): Response {
- const active = activeVersion(planId);
+ const versions = state.versions.filter((v) => v.plan_id === planId);
+ const requestedBaseId = typeof body['base_version_id'] === 'string' ? body['base_version_id'] : null;
+ const base = requestedBaseId
+   ? versions.find((v) => v.id === requestedBaseId)
+   : activeVersion(planId);
+ if (requestedBaseId && !base) {
+   return errorRes(409, 'CONFLICT', '草稿基准版本不存在');
+ }
  const draft: FakeDraft = {
  id: nextId('draft'),
  plan_id: planId,
- base_version_no: active?.version_no ?? 0,
+ base_version_id: base?.id ?? null,
+ base_version_no: base?.version_no ?? 0,
  status: 'pending',
  source_channel: String(body['source_channel'] ?? 'inbox_text'),
  created_at: now(),

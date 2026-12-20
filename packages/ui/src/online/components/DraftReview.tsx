@@ -19,7 +19,7 @@ export interface DraftReviewProps {
   expired: boolean;
   error: string | null;
   notice: string | null;
-  /** 首版草稿（base_version_no = 0）：没有“改前”，不展示基准对比。 */
+  /** 首版草稿（base_version_id 为 null）：没有“改前”，不展示基准对比。 */
   isFirstVersion: boolean;
   /** 与当前版本内容一致：无需采纳、不会升级版本。 */
   noChanges?: boolean;
@@ -98,7 +98,7 @@ export function DraftReview({
       <div className="ta-small ta-muted" data-testid="draft-review-base">
         {isFirstVersion
           ? '首版行程（首次导入）：采纳后作为 v1 生效。'
-          : draft.base_version_no > 0
+          : draft.base_version_id
             ? `基于版本：v${draft.base_version_no}${hasConflict && currentVersionNo !== null ? ` · 当前最新 v${currentVersionNo}` : ''}`
             : '基准版本已删除，只能查看改后内容。'}
       </div>

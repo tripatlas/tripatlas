@@ -124,7 +124,7 @@ export function DraftReviewPage(): JSX.Element {
   }, [load]);
 
   const isImportDraft = (draft?.source_channel ?? '').startsWith('inbox_');
-  const isFirstVersion = draft?.base_version_no === 0;
+  const isFirstVersion = draft?.base_version_id === null;
 
   /** 当前最新版本号（冲突用；无需额外请求）。 */
   const currentVersionNo = useMemo<number | null>(() => {
@@ -168,9 +168,9 @@ export function DraftReviewPage(): JSX.Element {
           summaries = await services.itinerary.listVersions(planId);
           summariesRef.current = summaries;
         }
-        const versionNo =
-          target === 'current' && draft.conflict ? draft.conflict.current_version_no : draft.base_version_no;
-        const summary = summaries.find((version) => version.version_no === versionNo);
+        const versionId =
+          target === 'current' && draft.conflict ? draft.conflict.current_version_id : draft.base_version_id;
+        const summary = summaries.find((version) => version.id === versionId);
         let detail: ItineraryVersionDetail | null = null;
         if (summary) detail = await services.itinerary.getVersionDetail(planId, summary.id);
         beforeCacheRef.current[target] = detail;

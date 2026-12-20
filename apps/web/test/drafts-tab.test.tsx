@@ -27,6 +27,7 @@ function summary(overrides: Partial<DraftSummary>): DraftSummary {
     id: 'draft_1',
     plan_id: 'plan_1',
     title: '云岭行程',
+    base_version_id: 'iv_1',
     base_version_no: 1,
     status: 'pending',
     source_channel: 'inbox_json',

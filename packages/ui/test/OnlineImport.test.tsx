@@ -76,7 +76,7 @@ function makeServices(): OnlineServices {
     drafts: {
       ...base.drafts,
       createDraft: vi.fn(async () => ({
-        id: 'draft-1', plan_id: 'plan-1', base_version_no: 0, status: 'pending' as const,
+        id: 'draft-1', plan_id: 'plan-1', base_version_id: null, base_version_no: 0, status: 'pending' as const,
         source_channel: 'inbox_json' as const, created_at: '2031-01-01T00:00:00.000Z',
         expires_at: '2031-01-02T00:00:00.000Z', expired: false, adopted_version_id: null, issues_count: 0,
         conflict: null,

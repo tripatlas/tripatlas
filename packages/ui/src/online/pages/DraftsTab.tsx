@@ -120,7 +120,7 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
     const chip = statusChip(draft);
     const title = draft.title?.trim() || '未命名行程';
     const source = sourceMeta(draft.source_channel);
-    const baseText = draft.base_version_no === 0 ? '首版' : `基于 v${draft.base_version_no}`;
+    const baseText = draft.base_version_id === null ? '首版' : `基于 v${draft.base_version_no}`;
     const summary = draft.trip_summary;
     const canDiscard = allowDiscard && (draft.status === 'pending' || draft.status === 'expired');
     const openLabel =

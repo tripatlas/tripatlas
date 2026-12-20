@@ -206,7 +206,7 @@ const TABLE_COLUMNS: Record<Exclude<TableName, 'users'>, readonly string[]> = {
   drafts: [
     'id',
     'plan_id',
-    'base_version_no',
+    'version_no',
     'payload',
     'issues',
     'source_channel',

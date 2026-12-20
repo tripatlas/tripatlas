@@ -219,18 +219,17 @@ describe('版本不可变与 version_id', () => {
     expect(detail.body['conflict']).toBeNull();
     expect(detail.body['diff']).not.toBeNull();
 
-    // 同时传不一致的数字版本号 → 400；不存在的版本 ID → 409。
-    const mismatch = await harness
+    // 旧字段 base_version_no 不再被接受（严格校验拒绝）；不存在的版本 ID → 409。
+    const legacy = await harness
       .request()
       .post(`/api/plans/${planId}/drafts`)
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
-        payload: buildPayload('不一致'),
+        payload: buildPayload('旧字段'),
         source_channel: 'manual',
-        base_version_id: v1Id,
-        base_version_no: 9,
+        base_version_no: 1,
       });
-    expect(mismatch.status).toBe(400);
+    expect(legacy.status).toBe(400);
     const missing = await harness
       .request()
       .post(`/api/plans/${planId}/drafts`)
@@ -243,12 +242,17 @@ describe('版本不可变与 version_id', () => {
     expect(missing.status).toBe(409);
 
     // 新版本产生后，草稿基于旧版本 → conflict 按版本 ID 识别。
-    await createTripVersion(planId, '新的生效版本');
+    const advanced = await createTripVersion(planId, '新的生效版本');
     const conflicted = await harness
       .request()
       .get(`/api/drafts/${draftId}`)
       .set('Authorization', `Bearer ${ownerToken}`);
-    expect(conflicted.body['conflict']).toEqual({ base_version_no: 1, current_version_no: 2 });
+    expect(conflicted.body['conflict']).toEqual({
+      base_version_id: v1Id,
+      current_version_id: String(advanced['id']),
+      base_version_no: 1,
+      current_version_no: 2,
+    });
 
     const adopted = await harness
       .request()

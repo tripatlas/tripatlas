@@ -410,6 +410,7 @@ describe('平台内 AI', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(draftRes.status).toBe(200);
     expect(draftRes.body['status']).toBe('pending');
+    expect(draftRes.body['base_version_id']).toBeNull();
     expect(Number(draftRes.body['base_version_no'])).toBe(0);
     expect(draftRes.body['source_channel']).toBe('platform_ai');
     // 首版草稿没有改前版本，不生成对比。
@@ -648,6 +649,7 @@ describe('平台内 AI', () => {
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({ payload: tripForDays(2, '原始行程'), source: 'import' });
     expect(base.status).toBe(201);
+    const baseVersionId = String(base.body['id']);
 
     const edited = tripForDays(2, '改写后的行程');
     const days = edited['days'] as Record<string, unknown>[];
@@ -662,7 +664,7 @@ describe('平台内 AI', () => {
       .send({
         source: 'personal',
         mode: 'edit',
-        base_version_no: 1,
+        base_version_id: baseVersionId,
         extra_requirements: '第二天下午改成洱海骑行',
         client_mutation_id: 'owner-edit-1',
       });
@@ -683,6 +685,7 @@ describe('平台内 AI', () => {
       .get(`/api/drafts/${String(job['draft_id'])}`)
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(draft.status).toBe(200);
+    expect(draft.body['base_version_id']).toBe(baseVersionId);
     expect(Number(draft.body['base_version_no'])).toBe(1);
     expect(draft.body['source_channel']).toBe('platform_ai');
     expect(draft.body['diff']['changed_day_nos']).toEqual([2]);
@@ -702,7 +705,7 @@ describe('平台内 AI', () => {
       .send({
         source: 'personal',
         mode: 'edit',
-        base_version_no: 99,
+        base_version_id: 'missing-version-id',
         client_mutation_id: 'owner-edit-stale',
       });
     expect(stale.status).toBe(409);

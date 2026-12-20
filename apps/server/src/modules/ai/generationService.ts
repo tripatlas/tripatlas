@@ -84,10 +84,8 @@ export interface AiGenerationOptionsView {
 export interface CreateGenerationInput {
   source: string;
   mode?: 'create' | 'edit';
-  /** 基准版本 ID（优先；编辑模式必须等于当前生效版本 id）。 */
+  /** 基准版本 ID（编辑模式必须等于当前生效版本 id）。 */
   base_version_id?: string;
-  /** 基准版本号（展示与兼容字段；编辑模式必须等于当前生效版本号）。 */
-  base_version_no?: number;
   extra_requirements?: string;
   days?: number;
   client_mutation_id: string;
@@ -99,7 +97,8 @@ interface RequestSnapshot {
   extra_requirements: string;
   mode?: 'create' | 'edit';
   base_version_id?: string;
-  base_version_no?: number;
+  /** 基准版本号（仅用于提示词展示）。 */
+  version_no?: number;
   base_trip?: Record<string, unknown>;
 }
 
@@ -300,22 +299,10 @@ export async function createGenerationJob(
     if (!active) {
       throw AppError.conflict({ reason: 'no_itinerary' }, '该旅行还没有可修改的行程版本');
     }
-    const baseVersionNo = Number(active.version_no);
     const baseVersionId = active.id;
     if (input.base_version_id !== undefined && input.base_version_id !== baseVersionId) {
       throw AppError.conflict(
         { reason: 'version_mismatch', base_version_id: input.base_version_id, current_version_id: baseVersionId },
-        '行程已更新，请刷新后重试',
-      );
-    }
-    if (input.base_version_no !== undefined && input.base_version_no !== baseVersionNo) {
-      throw AppError.conflict(
-        {
-          reason: 'version_mismatch',
-          base_version_no: input.base_version_no,
-          current_version_no: baseVersionNo,
-          current_version_id: baseVersionId,
-        },
         '行程已更新，请刷新后重试',
       );
     }
@@ -329,7 +316,7 @@ export async function createGenerationJob(
     }
     snapshot.mode = 'edit';
     snapshot.base_version_id = baseVersionId;
-    snapshot.base_version_no = baseVersionNo;
+    snapshot.version_no = Number(active.version_no);
     snapshot.base_trip = baseTrip;
   }
 
@@ -659,10 +646,10 @@ export class AiGenerationRunner {
         throw new AppError(500, 'AI_OUTPUT_INVALID', {}, '生成任务内容损坏，请重新发起');
       }
       const prompt =
-        snapshot.mode === 'edit' && snapshot.base_trip && typeof snapshot.base_version_no === 'number'
+        snapshot.mode === 'edit' && snapshot.base_trip && typeof snapshot.version_no === 'number'
           ? buildPlatformEditPrompt({
               plan: snapshot.plan,
-              base_version_no: snapshot.base_version_no,
+              version_no: snapshot.version_no,
               current_trip: snapshot.base_trip,
               extra_requirements: snapshot.extra_requirements ?? '',
             })
@@ -706,9 +693,6 @@ export class AiGenerationRunner {
           payload: validation.payload as unknown as Record<string, unknown>,
           source_channel: 'platform_ai',
           issues: validation.issues,
-          ...(snapshot.mode === 'edit' && typeof snapshot.base_version_no === 'number'
-            ? { base_version_no: snapshot.base_version_no }
-            : {}),
           ...(snapshot.mode === 'edit' && typeof snapshot.base_version_id === 'string'
             ? { base_version_id: snapshot.base_version_id }
             : {}),

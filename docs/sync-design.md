@@ -507,7 +507,7 @@
 ### 9.6 长期数据模型、版本不可变与本地数据保护
 
 - 版本不可变：`plans.active_version_id` 是生效版本的唯一指针；`version_no` / `display_order` 仅用于展示。阶段更新（`setPhases`）、恢复、补丁等一律创建带 `derived_from_version_id` 的新派生版本并切换指针，版本内容不可原地修改；删除版本写 `deleted_at` 墓碑，墓碑行使 `version_no` 分配不复用。
-- 版本标识：草稿、AI 编辑、MCP 与冻结分享以 `version_id` 作为版本身份；草稿与 AI 接受 `base_version_id`（基准不存在或已删除返回 409）；采纳记录 `derived_from_version_id` 与 `adopted_version_id`。冻结分享保存 `frozen_version_id`，按 ID 读取包含墓碑版本的内容，阶段更新不改变冻结分享内容。
+- 版本标识：草稿、AI 编辑、MCP 与冻结分享以 `version_id` 作为版本身份；草稿与 AI 仅以 `base_version_id` 定位基准版本（基准不存在或已删除返回 409；首版草稿为 `null`），数字版本号仅用于展示与版本编号，不参与基线定位；采纳记录 `derived_from_version_id` 与 `adopted_version_id`。冻结分享保存 `frozen_version_id`，按 ID 读取包含墓碑版本的内容，阶段更新不改变冻结分享内容。
 - 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用；普通软删除时已自动撤销全部公开/冻结分享链接（恢复不重新生效），owner 彻底删除（统一 `POST /api/plans/:planId/purge` 与已绑定 `sync-commands/purge`）在预检存在阻塞引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved`）并写失败审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
 - 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
 - `importLevel`：同步寄存器、导入与命令层要求显式提供 `L0`–`L3` 之一，缺失或非法值拒绝导入/迁移并回滚，不设默认值、不静默归一。

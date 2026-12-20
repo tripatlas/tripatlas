@@ -101,6 +101,7 @@ export function createItineraryService(deps: {
       importLevel?: SaveItineraryVersionInput['importLevel'];
       note?: string;
       importReport?: unknown;
+      baseVersionId?: string | null;
     },
     existing?: WorkspaceStore,
   ): Promise<ItineraryVersionDetail> {
@@ -135,6 +136,7 @@ export function createItineraryService(deps: {
       data: trip,
       phases,
       ...(options.importReport !== undefined ? { importReport: options.importReport } : {}),
+      ...(options.baseVersionId ? { derivedFromVersionId: options.baseVersionId } : {}),
     };
 
     const saved = await activeStore.transaction(async (tx) => {
@@ -209,6 +211,7 @@ export function createItineraryService(deps: {
           ...(input.importLevel ? { importLevel: input.importLevel } : {}),
           ...(input.note ? { note: input.note } : {}),
           ...(input.importReport !== undefined ? { importReport: input.importReport } : {}),
+          ...(input.baseVersionId !== undefined ? { baseVersionId: input.baseVersionId } : {}),
         },
         existing,
       );

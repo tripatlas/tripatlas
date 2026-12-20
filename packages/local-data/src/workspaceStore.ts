@@ -219,7 +219,8 @@ function mapDraft(row: Row): DraftRecord {
   const draft: DraftRecord = {
     id: text(row, 'id'),
     planId: text(row, 'plan_id'),
-    baseVersionNo: num(row, 'base_version_no'),
+    baseVersionId: optText(row, 'base_version_id') ?? null,
+    baseVersionNo: num(row, 'version_no'),
     payload: parseJson<TripData>(row['payload_json'], {} as TripData),
     sourceChannel: text(row, 'source_channel'),
     status: text(row, 'status') as DraftRecord['status'],
@@ -548,11 +549,12 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       },
       async insert(draft: DraftRecord): Promise<void> {
         await executor.execute(
-          `INSERT INTO drafts (id, plan_id, base_version_no, payload_json, issues_json,
+          `INSERT INTO drafts (id, plan_id, base_version_id, version_no, payload_json, issues_json,
             source_channel, status, created_at, adopted_version_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            draft.id, draft.planId, draft.baseVersionNo, JSON.stringify(draft.payload),
+            draft.id, draft.planId, draft.baseVersionId, draft.baseVersionNo,
+            JSON.stringify(draft.payload),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
             draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
           ],
@@ -560,10 +562,10 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       },
       async update(draft: DraftRecord): Promise<void> {
         await executor.execute(
-          `UPDATE drafts SET base_version_no = ?, payload_json = ?, issues_json = ?,
+          `UPDATE drafts SET base_version_id = ?, version_no = ?, payload_json = ?, issues_json = ?,
             source_channel = ?, status = ?, created_at = ?, adopted_version_id = ? WHERE id = ?`,
           [
-            draft.baseVersionNo, JSON.stringify(draft.payload),
+            draft.baseVersionId, draft.baseVersionNo, JSON.stringify(draft.payload),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
             draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
             draft.id,

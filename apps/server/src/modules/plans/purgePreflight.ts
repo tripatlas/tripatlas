@@ -3,7 +3,7 @@
  *
  * 版本行在物理清除前可能仍被以下投影/记录引用，“彻底删除计划”必须显式处理这些引用：
  * - 未撤销的冻结分享（`share_links.mode = 'frozen' AND revoked = 0`）；
- * - 未采纳草稿的基准版本引用（`drafts.base_version_id` / 兼容 `base_version_no > 0`）；
+ * - 未采纳草稿的基准版本引用（`drafts.base_version_id` 非空）；
  * - 已采纳草稿的落成版本引用（`drafts.adopted_version_id`）。
  *
  * 本模块只做只读盘点，不删除任何数据；后续 purge 命令层依据结果先撤销/快照分享、
@@ -21,8 +21,7 @@ export interface PurgeFrozenShareRef {
 export interface PurgeDraftBaselineRef {
   id: string;
   status: string;
-  base_version_id: string | null;
-  base_version_no: number;
+  base_version_id: string;
 }
 
 /** 已采纳草稿的落成版本引用。 */
@@ -49,7 +48,6 @@ interface DraftRefRow extends Row {
   id: string;
   status: string;
   base_version_id: string | null;
-  base_version_no: number;
   adopted_version_id: string | null;
 }
 
@@ -66,7 +64,7 @@ export async function collectPlanPurgeReferences(
     [planId],
   );
   const drafts = await db.query<DraftRefRow>(
-    `SELECT id, status, base_version_id, base_version_no, adopted_version_id
+    `SELECT id, status, base_version_id, adopted_version_id
        FROM drafts
       WHERE plan_id = ?
       ORDER BY created_at ASC, id ASC`,
@@ -82,12 +80,11 @@ export async function collectPlanPurgeReferences(
   for (const row of drafts.rows) {
     if (row.adopted_version_id) {
       adoptedVersionRefs.push({ id: row.id, adopted_version_id: row.adopted_version_id });
-    } else if (row.base_version_id || Number(row.base_version_no) > 0) {
+    } else if (row.base_version_id) {
       draftBaselines.push({
         id: row.id,
         status: row.status,
-        base_version_id: row.base_version_id ?? null,
-        base_version_no: Number(row.base_version_no),
+        base_version_id: row.base_version_id,
       });
     }
   }

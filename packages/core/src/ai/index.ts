@@ -75,7 +75,8 @@ export interface PlatformPromptInput {
 /** 基于当前行程整份改写的提示词入参。 */
 export interface PlatformEditPromptInput {
   plan: PlatformPromptPlan;
-  base_version_no: number;
+  /** 基准版本号（仅用于提示词展示）。 */
+  version_no: number;
   current_trip: Record<string, unknown>;
   extra_requirements: string;
 }
@@ -192,7 +193,7 @@ export function buildPlatformEditPrompt(input: PlatformEditPromptInput): string 
   lines.push(`- 行程天数：${plan.days} 天`);
   lines.push(`- 出行人数：${plan.travelers} 人`);
   lines.push('');
-  lines.push(`【当前行程（基准版本 v${input.base_version_no}）】`);
+  lines.push(`【当前行程（基准版本 v${input.version_no}）】`);
   lines.push(JSON.stringify(input.current_trip));
   lines.push('');
   lines.push('【修改要求】');

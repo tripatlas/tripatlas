@@ -63,7 +63,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
     draft.conflict ? 'current' : 'base',
   );
   const [activeTab, setActiveTab] = useState<'changes' | 'itinerary'>(() =>
-    draft.base_version_no > 0 ? 'changes' : 'itinerary',
+    draft.base_version_id !== null ? 'changes' : 'itinerary',
   );
   const [itineraryVisited, setItineraryVisited] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
@@ -104,7 +104,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   /* 切到另一份草稿时重置本地视图状态。 */
   useEffect(() => {
     setCompareTarget(draft.conflict ? 'current' : 'base');
-    setActiveTab(draft.base_version_no > 0 ? 'changes' : 'itinerary');
+    setActiveTab(draft.base_version_id !== null ? 'changes' : 'itinerary');
     setItineraryVisited(false);
     setActiveDay(null);
     setFocusTick(0);
@@ -118,7 +118,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
     summariesRef.current = null;
     beforeCacheRef.current = {};
     beforeSeqRef.current += 1;
-  }, [draft.id, draft.conflict, draft.base_version_no]);
+  }, [draft.id, draft.conflict, draft.base_version_id]);
 
   const trip = draft.payload;
   const placeCount = trip?.places?.length ?? 0;
@@ -126,7 +126,7 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
   const budgetCount = trip?.budget_items?.length ?? 0;
   const days = trip?.days?.length ?? 0;
   const status = statusText(draft);
-  const isFirstVersion = draft.base_version_no === 0;
+  const isFirstVersion = draft.base_version_id === null;
   const isExpired = draft.expired || draft.status === 'expired';
   /** 过期草稿在仓储里仍是 pending，可以放弃；已采纳/已打回/已放弃不可放弃。 */
   const isPendingStored = draft.status === 'pending' || draft.status === 'expired';
@@ -178,9 +178,9 @@ export function ImportDraftConfirm({ planId, draft, onReload }: ImportDraftConfi
           summaries = await services.itinerary.listVersions(planId);
           summariesRef.current = summaries;
         }
-        const versionNo =
-          target === 'current' && draft.conflict ? draft.conflict.current_version_no : draft.base_version_no;
-        const summary = summaries.find((version) => version.version_no === versionNo);
+        const versionId =
+          target === 'current' && draft.conflict ? draft.conflict.current_version_id : draft.base_version_id;
+        const summary = summaries.find((version) => version.id === versionId);
         let detail: ItineraryVersionDetail | null = null;
         if (summary) detail = await services.itinerary.getVersionDetail(planId, summary.id);
         beforeCacheRef.current[target] = detail;

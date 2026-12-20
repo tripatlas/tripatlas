@@ -85,6 +85,7 @@ describe('公开 MCP 端点', () => {
   let otherMcpToken: string;
   let adminToken: string;
   let planA: string;
+  let planAVersionId: string;
   let planB: string;
   let foreignPlan: string;
 
@@ -133,18 +134,19 @@ describe('公开 MCP 端点', () => {
       expect(response.status).toBe(201);
       return String(response.body['id']);
     };
-    const saveTrip = async (token: string, planId: string): Promise<void> => {
+    const saveTrip = async (token: string, planId: string): Promise<string> => {
       const response = await harness
         .request()
         .post(`/api/plans/${planId}/itinerary/versions`)
         .set('Authorization', `Bearer ${token}`)
         .send({ payload: buildTrip(), source: 'import' });
       expect(response.status).toBe(201);
+      return String(response.body['id']);
     };
 
     planA = await createPlan(ownerToken, '云南行程 A');
     planB = await createPlan(ownerToken, '云南行程 B');
-    await saveTrip(ownerToken, planA);
+    planAVersionId = await saveTrip(ownerToken, planA);
     foreignPlan = await createPlan(otherToken, '别人的行程');
     await saveTrip(otherToken, foreignPlan);
 
@@ -335,13 +337,14 @@ describe('公开 MCP 端点', () => {
     const response = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planA,
       payload,
-      base_version_no: 1,
+      base_version_id: planAVersionId,
       client_mutation_id: 'mcp-draft-1',
     });
     expect(response.body['result']['isError']).toBe(false);
     const created = response.body['result']['structuredContent'] as Record<string, unknown>;
     expect(String(created['draft_id'])).toMatch(/^draft_/);
     expect(created['status']).toBe('pending');
+    expect(created['base_version_id']).toBe(planAVersionId);
     expect(created['base_version_no']).toBe(1);
     expect(created['review_path']).toBe(`/plans/${planA}/drafts/${String(created['draft_id'])}`);
     expect(created['diff_summary']).toBeTruthy();
@@ -360,7 +363,7 @@ describe('公开 MCP 端点', () => {
     const again = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planA,
       payload,
-      base_version_no: 1,
+      base_version_id: planAVersionId,
       client_mutation_id: 'mcp-draft-1',
     });
     expect(again.body['result']['structuredContent']['draft_id']).toBe(created['draft_id']);
@@ -379,11 +382,11 @@ describe('公开 MCP 端点', () => {
     expect(wrongDays.body['result']['isError']).toBe(true);
     expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('2 天');
 
-    // 基准版本高于当前版本 → 草稿域错误转工具错误。
+    // 不存在的基准版本 ID → 草稿域错误转工具错误。
     const ahead = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planA,
       payload: buildTrip(),
-      base_version_no: 99,
+      base_version_id: 'missing-version-id',
     });
     expect(ahead.body['result']['isError']).toBe(true);
   });
@@ -417,10 +420,10 @@ describe('公开 MCP 端点', () => {
     const created = await callTool(ownerMcpToken, 'create_draft', {
       plan_id: planB,
       payload: generated,
-      base_version_no: 0,
     });
     expect(created.body['result']['isError']).toBe(false);
     const draft = created.body['result']['structuredContent'] as Record<string, unknown>;
+    expect(draft['base_version_id']).toBeNull();
     expect(draft['base_version_no']).toBe(0);
     expect(draft['diff']).toBeNull();
     expect(String(draft['diff_summary'])).toContain('没有可对比的旧版本');

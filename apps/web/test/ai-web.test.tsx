@@ -199,6 +199,7 @@ describe('平台内 AI · Web 流程', () => {
     // 采纳前真源没有版本。
     expect(fakeServer.state.versions).toHaveLength(0);
     expect(fakeServer.state.drafts).toHaveLength(1);
+    expect(fakeServer.state.drafts[0]?.base_version_id).toBeNull();
     expect(fakeServer.state.drafts[0]?.base_version_no).toBe(0);
 
     fireEvent.click(screen.getByTestId('draft-review-adopt'));

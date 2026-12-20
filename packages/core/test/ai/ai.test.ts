@@ -71,7 +71,7 @@ describe('平台内 AI 提示词与输出校验', () => {
     current['title'] = '当前版本标题';
     const prompt = buildPlatformEditPrompt({
       plan: PLAN,
-      base_version_no: 3,
+      version_no: 3,
       current_trip: current,
       extra_requirements: '第二天下午改去古村骑行',
     });

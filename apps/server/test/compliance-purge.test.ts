@@ -315,7 +315,7 @@ describe('后台合规单条数据物理清除', () => {
     await harness.db.exec('UPDATE plans SET active_version_id = ? WHERE id = ?', ['ver_target', planId]);
     await harness.db.exec(
       `INSERT INTO drafts
-         (id, plan_id, base_version_no, base_version_id, payload, source_channel, status, created_at, expires_at)
+         (id, plan_id, version_no, base_version_id, payload, source_channel, status, created_at, expires_at)
        VALUES ('draft_ref', ?, 1, ?, '{}', 'manual', 'pending', '2026-01-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')`,
       [planId, 'ver_target'],
     );

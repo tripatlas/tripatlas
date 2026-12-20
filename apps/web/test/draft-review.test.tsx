@@ -301,6 +301,7 @@ function makeDraft(overrides: Partial<DraftView> = {}): DraftView {
   return {
     id: 'draft_1',
     plan_id: 'plan_1',
+    base_version_id: 'iv_5',
     base_version_no: 5,
     status: 'pending',
     source_channel: 'ai_mcp',
@@ -519,7 +520,7 @@ describe('完整行程与按需加载改前', () => {
   });
 
   it('基准版本缺失：改动页说明无法对比；只可看改后，不出现改前入口', async () => {
-    vi.mocked(draftsApi.get).mockResolvedValue(makeDraft({ base_version_no: 3, diff: null }));
+    vi.mocked(draftsApi.get).mockResolvedValue(makeDraft({ base_version_no: 3, base_version_id: 'iv_3', diff: null }));
     const { container } = renderPage();
 
     expect(await screen.findByTestId('draft-change-list')).toBeTruthy();
@@ -540,7 +541,7 @@ describe('版本冲突', () => {
     currentData.days[3]!.slots.morning = '当前版本的返程安排';
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
-        conflict: { base_version_no: 5, current_version_no: 7 },
+        conflict: { base_version_id: 'iv_5', current_version_id: 'iv_7', base_version_no: 5, current_version_no: 7 },
         conflict_diff: conflictDiff(),
       }),
     );
@@ -596,6 +597,7 @@ describe('首版草稿（AI 生成）', () => {
   it('没有对比与改动清单：不请求版本，按钮为「采纳为首版」，采纳后跳转', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
+        base_version_id: null,
         base_version_no: 0,
         diff: null,
         conflict_diff: null,
@@ -624,6 +626,7 @@ describe('首版草稿（AI 生成）', () => {
   it('首版打回在弹层里完成，话术不依赖改动清单', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
+        base_version_id: null,
         base_version_no: 0,
         diff: null,
         conflict_diff: null,
@@ -731,7 +734,7 @@ describe('打回流程：基准版本与错误提示', () => {
   it('冲突草稿默认对比当前版本时，回话引用当前版本号而不是旧基准', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
-        conflict: { base_version_no: 5, current_version_no: 7 },
+        conflict: { base_version_id: 'iv_5', current_version_id: 'iv_7', base_version_no: 5, current_version_no: 7 },
         conflict_diff: conflictDiff(),
       }),
     );
@@ -759,6 +762,7 @@ describe('打回流程：基准版本与错误提示', () => {
 describe('导入草稿：确认导入页', () => {
   function importDraft(overrides: Partial<DraftView> = {}): DraftView {
     return makeDraft({
+      base_version_id: null,
       base_version_no: 0,
       diff: null,
       conflict_diff: null,
@@ -821,6 +825,7 @@ describe('导入草稿：确认导入页', () => {
   it('导入草稿与当前版本完全一致：提示无需采纳、按钮禁用并引导放弃', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       importDraft({
+        base_version_id: 'iv_2',
         base_version_no: 2,
         diff: { has_changes: false, changed_day_nos: [], days: [], sections: [] },
         conflict: null,
@@ -906,8 +911,9 @@ describe('导入草稿：确认导入页', () => {
   it('已有行程的导入草稿：显示改动、冲突提醒与正确目标版本，默认对比当前版本', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       importDraft({
+        base_version_id: 'iv_5',
         base_version_no: 5,
-        conflict: { base_version_no: 5, current_version_no: 7 },
+        conflict: { base_version_id: 'iv_5', current_version_id: 'iv_7', base_version_no: 5, current_version_no: 7 },
         diff: sampleDiff(),
         conflict_diff: conflictDiff(),
         issues: [],
@@ -959,6 +965,7 @@ describe('返回按进入来源逐层退回', () => {
   it('导入草稿确认页：从导入页进来，返回与放弃都回到导入页', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
+        base_version_id: null,
         base_version_no: 0,
         diff: null,
         conflict_diff: null,
@@ -980,6 +987,7 @@ describe('返回按进入来源逐层退回', () => {
   it('导入草稿确认页：放弃成功后按来源栈回到上层', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
+        base_version_id: null,
         base_version_no: 0,
         diff: null,
         conflict_diff: null,

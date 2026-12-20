@@ -56,7 +56,7 @@ const MCP_INSTRUCTIONS = [
   'TripAtlas 行程助手：只读写行程数据，不读取或修改账单、结算与成员隐私。',
   '推荐流程：先调用 list_trips 找到目标旅行，再用 get_trip 读取当前生效版本；',
   '若计划还没有行程，get_trip 会返回计划资料、TripData 写作规范与空骨架，请按规范从零生成完整行程；',
-  '按用户要求生成或修改完整 TripData：草稿流程调用 create_draft（base_version_id 填 get_trip 返回的 version_id；旧字段 base_version_no 仍兼容，首版为 0），由用户在平台确认采纳；',
+  '按用户要求生成或修改完整 TripData：草稿流程调用 create_draft（base_version_id 填 get_trip 返回的 version_id，首版省略或 null），由用户在平台确认采纳；',
   '用户明确要求直接写回正式行程时调用 create_version（提供 base_version_id 与 expected_active_version_id 以检测并发冲突，可带 client_mutation_id 幂等键）；已采纳草稿前可调用 adopt_draft（可带 expected_active_version_id 与 client_mutation_id）；',
   '已绑定同步空间的计划由命令层写入：create_version 对应 version.create，adopt_draft 对应 draft.adopt，按目标计划当前有效成员身份校验权限并复用配额、幂等回执、审计与冲突错误。',
   '不要只输出 HTML 或整段 JSON 而不调用工具；不要声称草稿或版本已生效，除非工具已成功返回。',
@@ -100,14 +100,13 @@ export const MCP_TOOLS = [
     name: 'create_draft',
     title: '提交行程草稿',
     description:
-      '提交一份完整行程草稿供用户在平台确认（计划尚无行程时即首版草稿，base_version_id 传 get_trip 返回的 version_id；旧字段 base_version_no 仍兼容，首版为 0）；不会直接修改正式行程。',
+      '提交一份完整行程草稿供用户在平台确认（计划尚无行程时即首版草稿，base_version_id 传 get_trip 返回的 version_id，首版省略或 null）；不会直接修改正式行程。',
     inputSchema: {
       type: 'object',
       properties: {
         plan_id: { type: 'string', description: '旅行 id（只有一个可访问旅行时可省略）' },
         payload: { type: 'object', description: '完整 TripData（与 get_trip 返回的 data 同构；空计划按 guide / skeleton 生成，包含全部行程日）' },
         base_version_id: { type: 'string', description: '草稿基于的版本 ID（使用 get_trip 返回的 version_id；首版省略或 null）' },
-        base_version_no: { type: 'number', description: '兼容字段：草稿基于的版本号（使用 get_trip 返回的 version_no；首版为 0）' },
         source_channel: { type: 'string', description: '来源标记，默认 ai_mcp' },
         client_mutation_id: { type: 'string', description: '幂等键，重复提交同一键返回同一草稿' },
       },
@@ -200,12 +199,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function readString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-function readOptionalInt(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  const rounded = Math.trunc(value);
-  return rounded >= 0 ? rounded : undefined;
 }
 
 function jsonRpcError(id: unknown, code: number, message: string): Record<string, unknown> {
@@ -407,13 +400,10 @@ async function toolCreateDraft(
     source_channel: DraftSourceChannel;
     issues: Array<{ code: string; message: string; fields?: string[] }>;
     base_version_id?: string;
-    base_version_no?: number;
     client_mutation_id?: string;
   };
   const baseVersionId = readString(args['base_version_id']);
   if (baseVersionId) input.base_version_id = baseVersionId;
-  const baseVersionNo = readOptionalInt(args['base_version_no']);
-  if (baseVersionNo !== undefined) input.base_version_no = baseVersionNo;
   const mutationId = readString(args['client_mutation_id']);
   if (mutationId) input.client_mutation_id = mutationId;
 

@@ -202,8 +202,8 @@ describe('分享与计划生命周期', () => {
     const now = new Date().toISOString();
     const expires = new Date(Date.now() + 86_400_000).toISOString();
     await harness.db.exec(
-      `INSERT INTO drafts (id, plan_id, base_version_no, base_version_id, payload, issues, source_channel, status, created_by, created_at, expires_at)
-       VALUES (?, ?, 1, NULL, '{}', '[]', 'import', 'pending', ?, ?, ?)`,
+      `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, issues, source_channel, status, created_by, created_at, expires_at)
+       VALUES (?, ?, 1, 'itin_lifecycle_ref', '{}', '[]', 'import', 'pending', ?, ?, ?)`,
       ['draft_lifecycle_blocker', planId, owner.userId, now, expires],
     );
     const blocked = await api

@@ -163,8 +163,9 @@ describe('buildMcpPrompt 从零 / 修改两种场景', () => {
     expect(prompt).toContain('plan_new');
     expect(prompt).toContain('has_active_trip');
     expect(prompt).toContain('共 2 天');
-    expect(prompt).toContain('base_version_no');
-    expect(prompt).toContain('首版为 0');
+    expect(prompt).toContain('base_version_id');
+    expect(prompt).toContain('version_id');
+    expect(prompt).not.toContain('base_version_no');
     expect(prompt).toContain('多安排自然风光');
     expect(prompt).toContain('必须调用上述 TripAtlas MCP 工具');
     expect(prompt).toContain('review_path');

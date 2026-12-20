@@ -122,6 +122,7 @@ function draftFor(planId: string, title: string): DraftRecord {
   return {
     id: 'draft-1',
     planId,
+    baseVersionId: null,
     baseVersionNo: 0,
     payload: minimalTrip(title),
     sourceChannel: 'ai_generate',

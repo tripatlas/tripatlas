@@ -75,7 +75,7 @@ vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
 
 vi.mock('../src/services/http/drafts', () => ({
   draftsApi: {
-    create: vi.fn(async () => ({ id: 'draft_1', base_version_no: 3, status: 'pending' })),
+    create: vi.fn(async () => ({ id: 'draft_1', base_version_id: 'iv_base', base_version_no: 3, status: 'pending' })),
     adopt: vi.fn(async () => ({ draft: { id: 'draft_1' }, version: { id: 'iv_1', version_no: 4 } })),
     get: vi.fn(),
     list: vi.fn(async () => []),
@@ -180,7 +180,7 @@ beforeEach(() => {
   vi.mocked(listVersions).mockResolvedValue([]);
   vi.mocked(getActiveItinerary).mockResolvedValue(null);
   vi.mocked(draftsApi.discard).mockResolvedValue({} as never);
-  vi.mocked(draftsApi.create).mockResolvedValue({ id: 'draft_1', base_version_no: 0, status: 'pending' } as never);
+  vi.mocked(draftsApi.create).mockResolvedValue({ id: 'draft_1', base_version_id: null, base_version_no: 0, status: 'pending' } as never);
   vi.mocked(draftsApi.adopt).mockResolvedValue({
     draft: { id: 'draft_1' },
     version: { id: 'iv_1', version_no: 1 },

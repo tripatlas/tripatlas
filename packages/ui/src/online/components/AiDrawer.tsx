@@ -53,7 +53,9 @@ export interface AiDrawerProps {
   onClose: () => void;
   trip: TripData;
   planId: string;
-  /** 当前生效版本号；基于当前行程改写时作为基准版本。 */
+  /** 当前生效版本 ID；基于当前行程改写时作为基准版本。 */
+  baseVersionId?: string;
+  /** 当前生效版本号（仅用于界面展示）。 */
   baseVersionNo?: number;
   permissions: Permissions;
 }
@@ -101,6 +103,7 @@ export function AiDrawer({
   onClose,
   trip,
   planId,
+  baseVersionId,
   baseVersionNo,
   permissions,
 }: AiDrawerProps): JSX.Element {
@@ -239,7 +242,7 @@ export function AiDrawer({
       const job = await services.ai.startGeneration(planId, {
         source,
         mode: 'edit',
-        ...(baseVersionNo !== undefined ? { base_version_no: baseVersionNo } : {}),
+        ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
         extra_requirements: parts.join('\n') || SCENARIO_GUIDE[scenario],
         client_mutation_id: newId('mut'),
       });
@@ -250,7 +253,7 @@ export function AiDrawer({
       setPlatformStatus('');
       setPlatformError(cause instanceof Error ? cause.message : '提交改写任务失败');
     }
-  }, [baseVersionNo, planId, platformBusy, requirement, scenario, scenarioRequirement, source]);
+  }, [baseVersionId, planId, platformBusy, requirement, scenario, scenarioRequirement, source]);
 
   const handleGenerate = useCallback(async (): Promise<void> => {
     setBusy(true);

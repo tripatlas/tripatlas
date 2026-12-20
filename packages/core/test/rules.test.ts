@@ -95,8 +95,16 @@ describe('共享核心行程入口规则', () => {
 
 describe('共享核心草稿规则', () => {
   it('基准冲突、过期推导与记账字段剥离提示保持统一口径', () => {
-    expect(buildDraftConflict(2, 4)).toEqual({ base_version_no: 2, current_version_no: 4 });
-    expect(buildDraftConflict(4, 4)).toBeNull();
+    expect(
+      buildDraftConflict('ver_2', 'ver_4', 2, 4),
+    ).toEqual({
+      base_version_id: 'ver_2',
+      current_version_id: 'ver_4',
+      base_version_no: 2,
+      current_version_no: 4,
+    });
+    expect(buildDraftConflict('ver_4', 'ver_4', 4, 4)).toBeNull();
+    expect(buildDraftConflict(null, 'ver_4', 0, 4)).toBeNull();
     const at = '2026-05-01T00:00:00.000Z';
     expect(isDraftExpired('pending', '2026-05-01T00:00:00.000Z', at)).toBe(true);
     expect(isDraftExpired('pending', '2026-05-02T00:00:00.000Z', at)).toBe(false);

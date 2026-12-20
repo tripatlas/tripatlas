@@ -488,6 +488,7 @@ export function PlanDetailPage(): JSX.Element {
           onClose={() => setAiOpen(false)}
           trip={version.data}
           planId={planId}
+          baseVersionId={version.id}
           baseVersionNo={version.version_no}
           permissions={permissions}
         />
