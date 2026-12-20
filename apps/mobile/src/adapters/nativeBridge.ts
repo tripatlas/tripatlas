@@ -22,5 +22,5 @@ export interface NativeSqlitePlugin {
   remove(options: { name: string }): Promise<void>;
 }
 
-/** 原生 SQLite 桥接的 JS 侧入口（原生实现见 android/app/src/main/java/.../TriAtlasSqlitePlugin.java）。 */
+/** 原生 SQLite 桥接的 JS 侧入口（Android 实现见 android/app/src/main/java/.../TriAtlasSqlitePlugin.java，iOS 实现见 apps/ios/App/Plugins/TriAtlasSqlitePlugin.swift）。 */
 export const NativeSqlite = registerPlugin<NativeSqlitePlugin>('TriAtlasSqlite');

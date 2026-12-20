@@ -4,10 +4,10 @@ export interface PlatformFile {
   bytes: Uint8Array;
 }
 
-/** 宿主能力端口：由 Web / Android 各自实现，UI 与用例只通过它调用平台能力。 */
+/** 宿主能力端口：由 Web、桌面与移动端宿主各自实现，UI 与用例只通过它调用平台能力。 */
 export interface PlatformAdapter {
   isOnline(): Promise<boolean>;
-  /** 可选：订阅系统网络状态变化，返回取消订阅函数（Android 走原生 Network 插件）。 */
+  /** 可选：订阅系统网络状态变化，返回取消订阅函数（移动端走 Capacitor Network 插件）。 */
   subscribeOnline?(listener: (online: boolean) => void): () => void;
   saveTextFile(input: { name: string; mimeType: string; content: string }): Promise<{ uri: string }>;
   shareText(input: { title: string; text: string }): Promise<void>;

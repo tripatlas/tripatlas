@@ -27,7 +27,7 @@ test('构建脚本默认在 Linux 打 AppImage 并读取根版本号', () => {
   assert.equal(pkg.scripts['dist:windows'], 'node scripts/build.mjs --bundles nsis');
 });
 
-test('桌面原生宿主桥与 Rust 保存命令存在且发布工作流覆盖三平台', () => {
+test('桌面原生宿主桥与 Rust 保存命令存在，宿主骨架不进入正式发布流程', () => {
   const rust = readFileSync(path.join(desktopRoot, 'src-tauri/src/main.rs'), 'utf8');
   assert.match(rust, /desktop_save_file/);
   assert.match(rust, /host\.js/);
@@ -37,12 +37,9 @@ test('桌面原生宿主桥与 Rust 保存命令存在且发布工作流覆盖�
   const host = readFileSync(path.join(desktopRoot, 'src-tauri/host.js'), 'utf8');
   assert.match(host, /__TRIATLAS_NATIVE_HOST__/);
   assert.doesNotMatch(host, /if \(!internals \|\| typeof internals\.invoke !== 'function'\) return;/);
-  const workflowPath = path.join(repoRoot, '.github/workflows/release.yml');
-  const workflow = readFileSync(workflowPath, 'utf8');
-  assert.match(workflow, /ubuntu-latest/);
-  assert.match(workflow, /windows-latest/);
-  assert.match(workflow, /macos-latest/);
-  assert.match(workflow, /desktop:build:linux|dist:linux/);
-  assert.match(workflow, /tauri/);
+  const releaseWorkflow = readFileSync(path.join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  assert.doesNotMatch(releaseWorkflow, /dist:linux|dist:windows|dist:macos|tauri/);
+  const ciWorkflow = readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(ciWorkflow, /cargo check --locked --manifest-path apps\/desktop\/src-tauri\/Cargo\.toml/);
   assert.ok(existsSync(path.join(repoRoot, '.github/workflows/ios.yml')));
 });

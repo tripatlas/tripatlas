@@ -110,17 +110,11 @@ jobs:
       - name: 视觉回归
         run: npm run visual:test
 
-  release:
-    name: 构建并发布
+  android:
+    name: Android 构建与签名校验
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: release
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-      attestations: write
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -178,7 +172,7 @@ jobs:
         if: always()
         working-directory: apps/mobile/android
         run: rm -f release.keystore keystore.properties
-      - name: 整理发布产物
+      - name: 整理 Android 发布产物
         shell: bash
         env:
           VERSION: ${{ needs.verify.outputs.version }}
@@ -188,6 +182,24 @@ jobs:
           cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "release-assets/tripatlas-${VERSION}.apk"
           cp apps/mobile/android/app/build/outputs/bundle/release/app-release.aab "release-assets/tripatlas-${VERSION}.aab"
           (cd release-assets && sha256sum "tripatlas-${VERSION}.apk" "tripatlas-${VERSION}.aab" > SHA256SUMS)
+      - name: 上传 Android 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-assets
+          path: release-assets/
+          if-no-files-found: error
+
+  image:
+    name: 服务端镜像（GHCR）
+    needs: [verify, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
       - name: 配置 Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: 登录 GHCR
@@ -225,20 +237,53 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: ${{ needs.verify.outputs.publish == 'true' && 'mode=max' || false }}
       - name: 记录镜像信息
-        if: needs.verify.outputs.publish == 'true'
         shell: bash
         env:
+          PUBLISH: ${{ needs.verify.outputs.publish }}
           VERSION: ${{ needs.verify.outputs.version }}
           IMAGE_REPOSITORY: ghcr.io/${{ github.repository }}
           IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           set -euo pipefail
+          mkdir -p release-assets
           {
-            printf 'GHCR 镜像（%s）\n' "$VERSION"
-            printf '%s\n' "$IMAGE_TAGS"
-            printf '%s@%s\n' "$IMAGE_REPOSITORY" "$IMAGE_DIGEST"
+            if [ "$PUBLISH" = "true" ]; then
+              printf 'GHCR 镜像（%s）\n' "$VERSION"
+              printf '%s\n' "$IMAGE_TAGS"
+              printf '%s@%s\n' "$IMAGE_REPOSITORY" "$IMAGE_DIGEST"
+            else
+              printf '演练模式：未推送 GHCR 镜像（%s）\n' "$VERSION"
+            fi
           } > release-assets/IMAGE.txt
+      - name: 上传镜像信息
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-release-info
+          path: release-assets/IMAGE.txt
+          if-no-files-found: error
+
+  publish:
+    name: 汇总并发布 GitHub Release
+    needs: [verify, android, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: 下载 Android 产物
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release-assets
+          path: release-assets
+      - name: 下载镜像信息
+        uses: actions/download-artifact@v4
+        with:
+          name: server-release-info
+          path: release-assets
       - name: 产物来源证明
         if: needs.verify.outputs.publish == 'true' && !github.event.repository.private
         uses: actions/attest-build-provenance@v4
@@ -270,76 +315,3 @@ jobs:
           name: tripatlas-release-dry-run-${{ needs.verify.outputs.version }}
           path: release-assets/
           if-no-files-found: error
-
-  desktop:
-    name: 桌面客户端（${{ matrix.name }}）
-    needs: [verify, release]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux AppImage
-            os: ubuntu-latest
-            script: dist:linux
-            artifact: '*.AppImage'
-          - name: Windows NSIS
-            os: windows-latest
-            script: dist:windows
-            artifact: '*.exe'
-          - name: macOS DMG
-            os: macos-latest
-            script: dist:macos
-            artifact: '*.dmg'
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-      - name: 配置 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - name: 配置 Rust
-        uses: dtolnay/rust-toolchain@stable
-      - name: 安装 Linux WebKit 构建依赖
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - name: 安装依赖
-        run: npm ci
-      - name: 构建桌面客户端与打包
-        run: npm run ${{ matrix.script }} --workspace=@tripatlas/desktop
-        env:
-          VITE_AMAP_KEY: ${{ secrets.VITE_AMAP_KEY || (needs.verify.outputs.publish != 'true' && 'ci-placeholder-amap-key' || '') }}
-          VITE_AMAP_SECURITY_CODE: ${{ secrets.VITE_AMAP_SECURITY_CODE }}
-          VITE_TMAP_KEY: ${{ secrets.VITE_TMAP_KEY }}
-          VITE_API_BASE_URL: ${{ secrets.DESKTOP_API_BASE_URL }}
-      - name: 整理桌面产物
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p release-assets
-          find apps/desktop/src-tauri/target/release/bundle -type f \( -name '*.AppImage' -o -name '*.exe' -o -name '*.dmg' \) -exec cp {} release-assets/ \;
-          ls -la release-assets
-          (cd release-assets && sha256sum * > SHA256SUMS)
-      - name: 上传桌面产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: tripatlas-desktop-${{ matrix.script }}
-          path: release-assets/
-          if-no-files-found: error
-      - name: 发布桌面产物
-        if: needs.verify.outputs.publish == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.verify.outputs.tag }}
-        run: |
-          set -euo pipefail
-          for file in release-assets/*; do
-            gh release upload "$TAG" "$file" --clobber
-          done

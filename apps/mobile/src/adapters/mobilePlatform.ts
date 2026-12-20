@@ -23,7 +23,7 @@ interface PlatformPlugin {
 
 const PlatformNative = registerPlugin<PlatformPlugin>('TriAtlasPlatform');
 
-/** Android 平台文件保存（系统文件选择器）、系统分享与附件选择适配器。 */
+/** 移动端平台文件保存（系统文件选择器）、系统分享与附件选择适配器（Android/iOS 共享契约）。 */
 export function createMobilePlatformAdapter(): PlatformAdapter {
   return {
     async isOnline(): Promise<boolean> {

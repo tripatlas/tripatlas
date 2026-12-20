@@ -456,7 +456,7 @@ async function runBoundVersionCreate(
  * 保存一个新的行程版本（导入 / 手改 / 回退 / 采纳 AI 草稿都走这里）。
  *
  * 已绑定计划直接带 `expected_active_version_id` 与基线发 `version.create`；
- * 未绑定计划走旧版本写路由。返回**详情**（已生效）。
+ * 未绑定计划走在线行程路由。返回**详情**（已生效）。
  */
 export async function saveItineraryVersion(input: SaveItineraryVersionInput): Promise<ItineraryVersionDetail> {
   const baseline = await readOptionalSyncBaseline(input.planId);
@@ -511,7 +511,7 @@ export interface SaveItineraryPhasesInput {
   expectedActiveVersionId?: string | null;
 }
 
-/** 更新阶段：已绑定计划走 `version.set_phases` 派生新版本；未绑定计划走旧阶段路由。 */
+/** 更新阶段：已绑定计划走 `version.set_phases` 派生新版本；未绑定计划走在线阶段路由。 */
 export async function saveItineraryPhases(
   planId: string,
   input: SaveItineraryPhasesInput,

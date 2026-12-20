@@ -473,11 +473,11 @@
 - 备份导出剥离账号 ID：`plan_members.user_id` 导出为空、`plans.owner_user_id` 导出为本地占位或由 owner 成员重推、`created_by` 统一为计划内成员 ID；恢复与清空清理同步表与凭证。备份导出 `formatVersion: 2`，恢复只接受版本 2。
 - 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，单版本基线一次建好当前结构，并同步更新三套表清单与测试。统一数据模型以 `plans.active_version_id` 单一指针表示生效版本，成员账号链接拆分为 `plan_members` 与 `plan_member_accounts`，附件统一模型包含 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（长期约束见 §9.6）。
 
-### 9.2 Android 与凭证存储
+### 9.2 客户端凭证存储与本地数据保护
 
-- `allowBackup="false"`，并配置 `dataExtractionRules` 与 `fullBackupContent` 排除云备份与设备迁移。
+- Android 端 `allowBackup="false"`，并配置 `dataExtractionRules` 与 `fullBackupContent` 排除云备份与设备迁移；iOS 端通过 Keychain 仅保存本机可用的安全存储项。
 - 迁移前 `VACUUM INTO` 生成的副本移入 `no_backup` 目录并纳入清理，避免进入系统备份。
-- `TriAtlasSecure` 中的凭证按实例与账号命名空间隔离；退出登录与解绑只清理同步凭证，不误删 AI Key。
+- Android 使用 `TriAtlasSecure`（Keystore + AES-GCM），iOS 使用 Keychain 插件保存凭证，按实例、空间与账号命名空间隔离；退出登录与解绑只清理同步凭证，不误删 AI Key。
 
 ### 9.3 操作者上下文、读模型与维护闸门
 
@@ -493,7 +493,7 @@
 
 服务端独占（仅在线）：账号绑定、owner 角色与账号成员状态、所有权转移、邀请、公开分享、永久彻底删除（在线确认或回收站到期自动清除）；显式切换生效版本指针与删除版本仅在在线命令中提供。公开分享链接管理在已绑定/共享计划上按角色开放（`share:manage` 且在线能力可用时显示）；所有权转移由在线 owner 发起并由服务端执行计划库迁移（要求计划无开放冲突、目标成员有效且目标库配额充足）；永久彻底删除不提供离线入口（仅在线 owner 命令或回收站到期自动清除）。
 
-### 9.5 移动端接入
+### 9.5 客户端接入（移动端）
 
 - 保持 `AppMode='local'`；新增可选能力（远程连接、自有计划同步）与 `SyncPort`，动态连接/绑定/同步/维护状态只由 `SyncPort` 提供；未绑定时界面与行为不变。
 - 移动端复用共享 React UI（`@tripatlas/ui/online`）与统一应用服务契约，不直接导入 `packages/sync` 的操作信封、发件箱或合并引擎；同步状态、可执行操作与错误码文案经 `SyncPort` 与 `@tripatlas/core/sync` 的纯视图模型提供。在线专属能力（账号、协作、公开分享、平台管理等）由 `CapabilityProfile` 与可选扩展端口控制，缺失时不渲染入口。
@@ -509,7 +509,7 @@
 - 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
 - `importLevel`：同步寄存器、导入与命令层要求显式提供 `L0`–`L3` 之一，缺失或非法值拒绝导入/迁移并回滚，不设默认值、不静默归一。
 - 本地迁移与备份：`LOCAL_MIGRATIONS` 以单版本基线定义当前结构；备份格式 `formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，恢复只接受版本 `2` 并拒绝其它版本。恢复校验每个附件的大小、大小上限（5 MiB）与 SHA-256，拒绝重复/未知/矛盾文件与哈希不一致；恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
-- Android 本地数据保护：`allowBackup="false"`，`dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；升级迁移前用 `VACUUM INTO` 生成副本并移入 `no_backup` 目录（按前缀保留最近 3 份），迁移失败停止启动并保留原库与副本。`TriAtlasSecure` 的同步凭证使用 `sync:<instanceId>:<accountId>:<key>` 命名空间，`clearSyncCredentials` 只删除指定或全部 `sync:` 前缀键，不触碰 `ai.*` 等 AI Key；原生安全存储删除同步 `commit()` 落盘。
+- Android 本地数据保护：`allowBackup="false"`，`dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；升级迁移前用 `VACUUM INTO` 生成副本并移入 `no_backup` 目录（按前缀保留最近 3 份），迁移失败停止启动并保留原库与副本。同步凭证使用 `sync:<instanceId>[:<spaceId>]:<accountId>:<key>` 命名空间，`clearSyncCredentials` 只删除指定或全部 `sync:` 前缀键，不触碰 `ai.*` 等 AI Key；原生安全存储删除同步 `commit()` 落盘。
 - 本地驱动与启动恢复：Android 优先社区 SQLite 驱动、失败回退原生插件，Node 驱动用于测试与工具，驱动与迁移契约测试使用同一套断言；启动时重置维护标记并清理孤立临时文件与无引用附件/blob 缓存，不阻塞业务读取。
 
 ## 10. 删除、彻底删除与错误处理
@@ -603,9 +603,9 @@
 ### 12.2 客户端端口
 
 - `SyncTransport`：由原生 HTTPS 通道实现，提供 GET/POST、blob 流式上传下载、超时、取消与大小上限。
-- 同步凭证存储：基于 `SecretStore`，按「实例 × 账号」键 `sync:<instanceId>:<accountId>:<key>` 存取设备凭证，不进入 SQLite 或备份。
+- 同步凭证存储：基于 `SecretStore`，按实例、空间与账号命名空间（`sync:<instanceId>[:<spaceId>]:<accountId>:<key>`）存取设备凭证，不进入 SQLite 或备份。
 - `SyncPort`：暴露连接与登录状态、绑定预览/确认/取消、同步状态与手动触发、设备列表与撤销、冲突列表与解决、维护只读状态与数据变更订阅；动态状态只由 `SyncPort` 提供。
-- 客户端平台宿主：Android Capacitor 宿主位于 `apps/mobile`；Windows/macOS/Linux 桌面端位于 `apps/desktop`（Tauri 2，复用 Web 共享 UI 与 `window.__TRIATLAS_NATIVE_HOST__` 宿主桥，Linux 默认构建 AppImage，Windows NSIS，macOS DMG，发布工作流按三平台矩阵产出）；iOS 宿主位于 `apps/ios`（Capacitor Swift 插件实现 SQLite/Keychain/附件/平台/HTTP 桥，单独手动工作流归档，签名分发单独排期）。桌面端与 iOS 均只复用共享 UI 与端口，不复制业务规则；桌面连接服务端时构建期注入 `VITE_API_BASE_URL`。
+- 客户端平台宿主：当前正式支持 Android，Capacitor 宿主位于 `apps/mobile`（同时提供 Android/iOS 共享的移动 JS 运行时与构建产物）；iOS 宿主骨架位于 `apps/ios`（Capacitor Swift 插件实现 SQLite/Keychain/附件/平台/HTTP 桥），待 Xcode 编译、真机冒烟并逐项对标 Android 后再纳入当前方案；桌面宿主骨架位于 `apps/desktop`（Tauri 2，当前仅复用 Web 在线共享 UI 与 `window.__TRIATLAS_NATIVE_HOST__` 宿主桥，尚未提供本地优先能力，暂不纳入当前方案）。两端骨架只复用共享 UI 与端口，不复制业务规则；后续完善时以 Android 为功能基线。
 - 多本地空间管理：设备级空间注册表（独立 `tripatlas_spaces` SQLite）记录空间列表、当前活动空间与账号绑定占位；每个空间拥有独立 SQLite 数据库、附件子目录、迁移前备份前缀、维护协调器、备份导出与同步凭证命名空间（默认空间使用根数据库与根附件目录，其他空间使用 `tripatlas_workspace_<spaceId>` 数据库与 `triatlas/attachments/<spaceId>`）。移动端设置页提供列出、新建、切换（重载宿主）、删除（禁止删除当前空间、唯一空间或已绑定空间）入口。`SyncPort` 绑定时先经设备级绑定注册表校验同一账号不得已在其他空间处于绑定态（`ACCOUNT_BOUND_IN_OTHER_SPACE`），绑定成功后 `claim`，解绑或移除本机副本后 `release`。
 - 本地协调器：负责推送发件箱、拉取并事务应用远端操作、推进游标、维护待发覆盖层与冲突推导、处理 `ack` 回执与 epoch 变化；不依赖 UI。
 
@@ -638,4 +638,4 @@
 
 以下能力不在当前同步实现范围内，按 [TODO.md](../TODO.md) 跟踪：
 
-- 仍不纳入：端到端加密、本地数据库加密、在线无停机回填与双写、多应用实例与共享限流、附件断点续传与分块上传（保持 5 MiB 单请求上限）、后台常驻同步（同步仍仅在回前台、网络恢复与手动操作时触发），以及除 Android / iOS / Windows / macOS / Linux 外的新客户端壳。
+- 仍不纳入：端到端加密、本地数据库加密、在线无停机回填与双写、多应用实例与共享限流、附件断点续传与分块上传（保持 5 MiB 单请求上限）、后台常驻同步（同步仍仅在回前台、网络恢复与手动操作时触发），以及 PC 桌面端完整本地优先能力、iOS 真机验收/签名分发等列在 [TODO.md](../TODO.md)「暂不纳入当前方案」的事项。

@@ -26,19 +26,19 @@
 | `packages/core` | 纯 TypeScript 的领域核心：契约、金额、分摊、结算、阶段、导入解析、渲染器、预算、权限矩阵、AI 协议与共享规则，以及平台无关的业务用例和端口定义（计划、成员、行程版本、账单、结算、草稿、模板、附件元数据、数据导入导出、AI 任务）。`@tripatlas/core/sync` 提供不依赖 React/MUI 的同步错误码文案、错误提示映射、冲突视图模型、计划类型×路由×能力矩阵与用户文案。不依赖 React、SQLite 驱动或平台 API。 |
 | `packages/sync` | 客户端与服务端共用的纯 TypeScript 同步内核：规范寄存器、操作信封、因果上下文、确定性合并与冲突、fork 合并、协议版本/最低客户端版本协商、计划同步资格条件与统一同步错误码。只由本地数据层与服务端命令层/同步层使用，UI 不直接依赖；不依赖 React、MUI、Node 或平台 API。 |
 | `packages/local-data` | 本地 SQLite 数据库的实现细节：迁移、仓储、事务、备份与附件文件存储；通过 `SqliteDriver` 端口支持不同运行环境。Node 驱动只从 `@tripatlas/local-data/node` 子路径导出，供测试和工具使用。 |
-| `packages/ui` | 共享 React UI：Web 与 Android 共用同一套页面、组件、路由、样式与主题；只依赖注入的应用服务与平台端口（含 `@tripatlas/core` 契约与 `@tripatlas/core/sync` 纯视图模型）。共享 UI 自持样式并引用统一 token，不依赖 `apps/web` 或 `apps/mobile` 的全局样式；不得新增第二套平行页面壳。 |
-| `apps/mobile` | Capacitor Android 启动入口、原生插件与适配器装配：挂载共享 UI，注入本地应用服务适配器、本地无账号会话、能力档案与平台端口；只承载宿主能力，不实现业务规则。 |
-| `apps/ios` | Capacitor iOS 宿主（单独排期）：XcodeGen 工程与 Swift 原生插件（SQLite、Keychain、附件、平台文件/剪贴板、HTTP/同步 HTTPS 桥），复用 `apps/mobile` 共享构建产物与共享 UI；只承载宿主能力。 |
-| `apps/desktop` | Tauri 2 桌面宿主（Windows/macOS/Linux）：复用 `apps/web` 共享 UI 与宿主端口，注入原生宿主桥（文件保存/剪贴板/重载）；配置声明 NSIS、DMG、AppImage 打包目标，版本号统一由根 `package.json` 注入。 |
+| `packages/ui` | 共享 React UI：Web 与移动端（Android/iOS）共用同一套页面、组件、路由、样式与主题；只依赖注入的应用服务与平台端口（含 `@tripatlas/core` 契约与 `@tripatlas/core/sync` 纯视图模型）。共享 UI 自持样式并引用统一 token，不依赖 `apps/web` 或 `apps/mobile` 的全局样式；不得新增第二套平行页面壳。 |
+| `apps/mobile` | 移动端共享 JS 运行时与 Capacitor Android 启动入口、原生插件与适配器装配：挂载共享 UI，注入本地应用服务适配器、本地无账号会话、能力档案与平台端口；只承载宿主能力，不实现业务规则。 |
+| `apps/ios` | Capacitor iOS 宿主骨架（暂不纳入当前方案，待真机验收与签名分发）：XcodeGen 工程与 Swift 原生插件（SQLite、Keychain、附件、平台文件/剪贴板、HTTP/同步 HTTPS 桥），复用 `apps/mobile` 共享构建产物与共享 UI；只承载宿主能力。 |
+| `apps/desktop` | Tauri 2 桌面宿主骨架（暂不纳入当前方案）：复用 `apps/web` 在线共享 UI 与宿主端口，注入原生宿主桥（文件保存/剪贴板/重载）；本地优先能力尚未对标 Android，配置声明 NSIS、DMG、AppImage 打包目标，版本号统一由根 `package.json` 注入。 |
 | `apps/web` | Web 启动入口、HTTP 适配器（`services/http/`）与浏览器能力适配：挂载共享 UI，注入共享领域/在线扩展服务、认证端口与路由；只承载宿主入口与适配器，页面、组件与数据访问全部位于共享 UI 与注入服务。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
 统一 UI 硬约束：
 
-- 只维护一套页面与组件：Web 与 Android 共用 `packages/ui` 的实现；禁止在 `apps/web`、`apps/mobile` 或新包中复制平行页面/组件/路由/样式。两端差异只允许存在于响应式布局、`CapabilityProfile`、注入的服务/平台端口与少量宿主样式。
+- 只维护一套页面与组件：Web 与移动端（Android/iOS）共用 `packages/ui` 的实现；禁止在 `apps/web`、`apps/mobile` 或新包中复制平行页面/组件/路由/样式。差异只允许存在于响应式布局、`CapabilityProfile`、注入的服务/平台端口与少量宿主样式。后续完善或新增客户端以 Android 为能力基线，复用共享 UI 与端口设计，不复制业务规则或维护平行页面。
 - 统一契约与规则：UI 只依赖 core 定义的共享领域契约与按能力注入的在线扩展端口；禁止在 UI 维护与 core 并行的 DTO、权限矩阵、支付方式、金额/分摊/结算规则或常量副本。在线专属能力缺失时不注入、不渲染入口。
 - 平台能力只走端口：剪贴板、文件保存/选择、分享、下载、地图、确认对话框、外链基址、路由历史与返回键必须经端口或共享组件；禁止页面直接使用 `window.confirm`、`navigator.clipboard`、`document.createElement('a')` 下载、`window.location.origin` 拼分享链接或直接操作 `window.history`。需要新能力时先扩展端口并补齐两端实现；页面不得判断 Capacitor/Web 环境来隐藏按钮或改变流程，只读取 `CapabilityProfile` 与核心返回的状态/可执行操作。
-- 样式与构建：共享 UI 样式与主题随 `packages/ui` 维护，MUI 主题与 CSS 变量从 `packages/core/src/styles` 同一语义 token 派生，禁止新增硬编码颜色/圆角；Android 构建打包共享 UI 及其依赖，在线专属页面经路由懒加载不进入首屏，禁止复制第二套页面/组件。
+- 样式与构建：共享 UI 样式与主题随 `packages/ui` 维护，MUI 主题与 CSS 变量从 `packages/core/src/styles` 同一语义 token 派生，禁止新增硬编码颜色/圆角；移动端构建打包共享 UI 及其依赖，在线专属页面经路由懒加载不进入首屏，禁止复制第二套页面/组件。
 - 需求与上述约束冲突时，先修改对应规范文档（如 `docs/sync-design.md`）并取得确认，不得先在 `apps/*` 扩散实现。ESLint 与 `npm run check:architecture` 拦截违规。
 
 - 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`、`@tripatlas/core/sync`）同样指向 `src`。
@@ -49,7 +49,7 @@
 
 ## 本地运行、生命周期与隔离
 
-- Android App 不运行 Node，也不启动本地 HTTP 服务。WebView 加载随包构建的 React 资源，React UI 与 `packages/core` 在 WebView 内运行，SQLite 通过 Capacitor 原生插件读写。
+- 移动端客户端不运行 Node，也不启动本地 HTTP 服务。WebView 加载随包构建的 React 资源，React UI 与 `packages/core` 在 WebView 内运行，SQLite 通过 Capacitor 原生插件读写。
 - App 不内置任何 TriAtlas 远程服务端地址。未登录、未绑定账号计划库时，应用不向任何 TriAtlas 服务发请求，仅按需访问地图瓦片和用户配置的外部 AI 服务；账号计划库同步只允许连接用户显式配置的自托管服务端地址，且只有用户显式确认「合并此空间并开启同步」后才建立绑定、上传或下载数据。登录、连接服务端本身不改变本地空间、不上传任何数据；同步请求必须经注入的同步端口/服务发出，并遵守 `docs/sync-design.md` 的离线优先、退出只暂停同步、切换账号不推送旧空间等不变量。
 - 启动入口是 `apps/mobile/src/services.ts`：打开业务工作空间数据库（优先社区 SQLite 驱动，失败回退原生 SQLite 插件），检查并迁移结构，最后创建应用服务并加载 UI。开发构建在启动时会向独立 `app_probe` 库追加诊断记录；正式构建的探针只保存在内存中，不额外创建诊断数据库。
 - 打开数据库、迁移或创建服务失败时，启动流程必须抛出明确错误并停止加载业务数据；禁止吞掉错误后以空库继续启动，禁止自动删除或重建数据库。`apps/mobile/src/main.tsx` 负责展示启动失败原因。
@@ -81,7 +81,7 @@
 - 数据库备份由 `createSqliteBackupPort` 生成一致快照（`format: "tripatlas-local-backup"`，`formatVersion: 2`），在事务内按列白名单读取业务数据，并把可读取的附件文件以 Base64 内嵌到 `files`；元数据存在但内容未取回的活跃附件记录在 `missingFiles`。不允许在数据库运行期间直接复制数据库与 WAL 文件作为备份。
 - 恢复只接受 `formatVersion: 2`，拒绝其它版本；`missingFiles` 记录元数据存在但内容未取回的附件，允许仅元数据恢复。恢复前校验表名、列白名单、附件大小与哈希，拒绝重复/未知/矛盾文件；恢复时先缓存现有附件，写入新附件并在事务中替换数据库，任一步失败都要回滚数据库并恢复原有附件。恢复与清空同时清理 `SYNC_TABLES`，得到未绑定空间。
 - 附件元数据存 SQLite，文件实际存放在应用私有目录 `files/triatlas/attachments`。单个附件最大 5 MiB，写入前校验所属计划与账单未删除、清理文件名并检查 MIME；文件写入失败时回滚元数据。删除数据或清空空间时同时清理不再引用的附件文件。
-- AI API Key 等敏感凭证只允许通过 `SecretStore` 读写。Android 端由 `TriAtlasSecure` 使用 Android Keystore 主密钥 + AES-GCM 加密后存放在应用私有 SharedPreferences；密钥不得进入 SQLite 明文字段、备份 JSON、日志、诊断输出、文档、测试或仓库。Capacitor 配置固定 `loggingBehavior: 'none'`，禁止桥接日志打印插件参数与返回值（会包含安全存储写入的密钥）。非密钥的 AI 配置（协议、地址、模型）存业务数据库，生成任务状态与结果存任务表。同步设备凭证存放在 `TriAtlasSecure` 的 `sync:<instanceId>:<accountId>:<key>` 命名空间，退出、解绑与移除本机副本只清理同步凭证，不触碰 AI Key；Android 关闭系统云备份与设备迁移，详见 `docs/sync-design.md` §9.6。
+- AI API Key 等敏感凭证只允许通过 `SecretStore` 读写。Android 端由 `TriAtlasSecure` 使用 Android Keystore 主密钥 + AES-GCM 加密后存放在应用私有 SharedPreferences；密钥不得进入 SQLite 明文字段、备份 JSON、日志、诊断输出、文档、测试或仓库。Capacitor 配置固定 `loggingBehavior: 'none'`，禁止桥接日志打印插件参数与返回值（会包含安全存储写入的密钥）。非密钥的 AI 配置（协议、地址、模型）存业务数据库，生成任务状态与结果存任务表。同步设备凭证通过 `SecretStore` 按实例、空间与账号命名空间（`sync:<instanceId>[:<spaceId>]:<accountId>:<key>`）存放，退出、解绑与移除本机副本只清理同步凭证，不触碰 AI Key；Android 关闭系统云备份与设备迁移，详见 `docs/sync-design.md` §9.6。
 - AI 生成由本地核心直接调用用户配置的外部模型地址，不经过平台代理；请求超时、输出格式不合法或未返回正文时记录为失败任务并在界面给出原因，不伪装成功。连接测试使用较小输出上限，避免推理模型耗尽输出额度。
 - 构建期 `VITE_OPENROUTER_KEY` 等变量会被 Vite 内联进 WebView 资源。`.env.local` 已被忽略，但包含密钥的构建产物或 APK 不能对外分享；分享前删除密钥配置重新构建，或吊销并更换密钥。用户也可以不配置构建变量，直接在 App 设置的 AI 服务配置中填写，密钥只进入安全存储。
 
@@ -91,7 +91,7 @@
 - `apps/web` 保持现有在线功能与接口契约。共享 UI 位于 `packages/ui`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消，不新增页面/组件/hooks 兼容包装或独立数据访问门面副本。
 - Web 的 API 基地址来自 `VITE_API_BASE_URL`（空值表示同源，绝对地址需服务端配置 `CORS_ORIGINS`，相对路径用于反向代理）；下载与导出地址必须与所选基地址一致。
 - Web 生产构建与开发模式要求配置一组在线地图凭证（高德或腾讯）；测试模式跳过凭证校验，组件测试应为地图适配器提供替身或走降级路径。
-- 共享 UI 与两端的测试走生产同路径装配；关键页面保留桌面与 Android WebView 的视觉/截图、触摸尺寸、安全区、键盘、返回键、离线与冷启动验收。
+- 共享 UI 与各宿主的测试走生产同路径装配；关键页面保留桌面布局与移动端 WebView 的视觉/截图、触摸尺寸、安全区、键盘、返回键、离线与冷启动验收。
 
 ## 验证
 
@@ -101,7 +101,7 @@
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖（Node.js 24+）。 |
 | `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、全部工作区测试、发布脚本测试、仓库卫生检查与架构门禁。 |
-| `npm run check:architecture` | 架构门禁：无 Web 兼容包装/第二套 UI 壳、共享 UI 不直连浏览器宿主 API、无硬编码颜色、权限映射引用 core、Android 挂载共享应用根。 |
+| `npm run check:architecture` | 架构门禁：无 Web 兼容包装/第二套 UI 壳、共享 UI 不直连浏览器宿主 API、无硬编码颜色、权限映射引用 core、移动端挂载共享应用根。 |
 | `npm run gen:runtime` | 重新生成 `packages/core/src/renderer/runtimeScript.generated.ts`。 |
 | `npm run check:runtime` | 校验已提交的运行时脚本与源码生成结果一致。 |
 | `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |
@@ -118,4 +118,4 @@
 
 - 本地 SQLite 改动至少运行 `npm test --workspace=@tripatlas/local-data`；该测试使用真实 Node SQLite 驱动覆盖迁移、事务、合同、备份与附件。服务端改动运行 `npm test --workspace=@tripatlas/server`，并保持 PostgreSQL/SQLite 兼容的 SQL 约束；设置 `TEST_DATABASE_URL` 时还必须通过 PostgreSQL 迁移/嵌套事务/实例锁集成测试。同步相关改动还要运行 `npm test --workspace=@tripatlas/sync` 与 `npm test --workspace=@tripatlas/core`，覆盖：未绑定本地行为不变、资格条件与能力矩阵、绑定确认/错误文案/冲突视图模型、备份剥离绑定与同步元数据、服务端单实例锁丢失拒绝写入、`instance_id`/`epoch` 比对与受控恢复（含 `epoch = max(控制值, DB 值, 备份值) + 1`、撤销会话/MCP 令牌/分享链接、轮换分享令牌盐、写审计）以及备份缺失/损坏/哈希校验；最后执行根 `npm run verify`。
 - 真机/模拟器验证：安装 debug APK 后强制停止并重启，确认数据保留；断开网络确认本地读写正常且外部能力明确降级；连接网络验证地图与 AI；可通过 `adb logcat` 查看 `[PROBE]` 标记的启动与诊断日志。
-- 桌面端与 iOS 客户端复用共享 UI 与端口，不新增业务页面或复制业务规则；桌面端通过 `window.__TRIATLAS_NATIVE_HOST__` 宿主桥扩展文件保存/剪贴板，iOS Swift 插件只实现移动端桥接契约；两端版本号统一来自根 `package.json`。
+- iOS 与桌面端宿主暂不纳入当前方案，复用共享 UI 与端口，不新增业务页面或复制业务规则；桌面端通过 `window.__TRIATLAS_NATIVE_HOST__` 宿主桥扩展文件保存/剪贴板，iOS Swift 插件只实现移动端桥接契约；版本号统一来自根 `package.json`。后续补齐客户端能力时以 Android 为功能基线。

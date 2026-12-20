@@ -129,7 +129,7 @@ function toMeta(row: ShareLinkRow, tokenSecret: string, logger: Logger): ShareLi
     revoked: row.revoked === 1,
     created_at: row.created_at,
     revoked_at: row.revoked_at,
-    // 存量链接（迁移前创建）由列默认值补齐为 `latest` / 显示地图 —— 语义不变。
+    // 分享模式缺省按 latest 处理，显示地图缺省开启。
     mode: row.mode === 'frozen' ? 'frozen' : 'latest',
     frozen_version_id: row.frozen_version_id ?? null,
     show_map: row.show_map !== 0,

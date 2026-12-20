@@ -35,7 +35,7 @@ async function countProbe(driver: SqliteDriver): Promise<number> {
 }
 
 /**
- * 驱动契约套件：同一份场景在 Node（node:sqlite 单测）与 Android 真机（两种驱动探针）上运行，
+ * 驱动契约套件：同一份场景在 Node（node:sqlite 单测）与移动端真机（两种驱动探针）上运行，
  * 产出同一格式的结果，便于横向对比选型。
  */
 export async function runDriverContract(target: DriverContractTarget): Promise<ContractReport> {

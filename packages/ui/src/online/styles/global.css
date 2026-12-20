@@ -4772,7 +4772,7 @@ article.daycard > .ta-rec__panel{
   }
 }
 
-/* ══════════ Android WebView / 触屏适配（768px 以下 44px 触控目标 + 安全区） ══════════ */
+/* ══════════ 移动端 WebView（Android/iOS）/ 触屏适配（768px 以下 44px 触控目标 + 安全区） ══════════ */
 
 .ta-topbar{
   height: calc(var(--ta-header-h) + env(safe-area-inset-top));

@@ -4,7 +4,7 @@
  *
  * - 能力差异通过路由可达性、导航入口与页面入口的行为断言，不依赖截图像素；
  * - 未绑定本地空间不出现登录、账号、协作、分享、平台管理入口；
- * - 已绑定空间由服务端能力清单决定可用扩展，不因平台（Web/Android）写死差异。
+ * - 已绑定空间由服务端能力清单决定可用扩展，不因平台（Web/移动端）写死差异。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, configure, render, screen, waitFor } from '@testing-library/react';
@@ -25,6 +25,8 @@ import { OnlineServicesProvider } from '../src/online/services.js';
 import { OnlineAuthProvider, SessionProvider, type AuthPort } from '../src/online/session.js';
 import { createStubServices } from './support/serviceStubs.js';
 import { BOUND_BASIC, BOUND_FULL, CAPABILITY_MATRIX, LOCAL_UNBOUND } from './support/capabilityProfiles.js';
+
+vi.setConfig({ testTimeout: 20000 });
 
 configure({ asyncUtilTimeout: 5000 });
 

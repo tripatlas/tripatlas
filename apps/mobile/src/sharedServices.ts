@@ -1,6 +1,6 @@
 /**
- * Android 本地宿主适配器：把 `@tripatlas/core` 的 WorkspaceApp 适配成共享 UI 的
- * 应用服务契约。共享 UI 只感知 `OnlineServices`，本地数据仍走核心服务与 SQLite。
+ * 移动端本地宿主适配器（Android/iOS 共用）：把 `@tripatlas/core` 的 WorkspaceApp
+ * 适配成共享 UI 的应用服务契约。共享 UI 只感知 `OnlineServices`，本地数据仍走核心服务与 SQLite。
  */
 
 import {

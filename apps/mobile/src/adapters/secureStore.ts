@@ -9,7 +9,7 @@ interface SecureStorePlugin {
   keys(): Promise<{ keys: string[] }>;
 }
 
-/** 原生 Android Keystore + AES-GCM 加密存储插件（见 TriAtlasSecurePlugin.java）。 */
+/** 原生安全存储插件：Android 使用 Keystore + AES-GCM，iOS 使用 Keychain（见对应 TriAtlasSecurePlugin 实现）。 */
 const SecureStoreNative = registerPlugin<SecureStorePlugin>('TriAtlasSecure');
 
 export interface NativeSecretStore extends SecretStore {
@@ -42,7 +42,7 @@ export const SYNC_CREDENTIAL_PREFIX = 'sync:';
 export interface SyncCredentialScope {
   instanceId: string;
   accountId: string;
-  /** 多本地空间凭证命名空间；省略时保持旧的实例 × 账号命名空间。 */
+  /** 多本地空间凭证命名空间；省略时使用默认空间的实例 × 账号命名空间。 */
   spaceId?: string;
 }
 

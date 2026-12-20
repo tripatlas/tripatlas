@@ -18,7 +18,7 @@
     "targets": ["nsis", "dmg", "appimage"],
     "category": "Travel",
     "shortDescription": "TripAtlas 桌面客户端",
-    "longDescription": "TripAtlas 旅行规划桌面客户端：复用共享 UI、本地优先工作流与自托管同步服务端连接能力。",
+    "longDescription": "TripAtlas 桌面客户端宿主骨架：复用 Web 共享 UI 与自托管服务端连接能力，本地优先能力待后续补齐。",
     "linux": {
       "appimage": {
         "bundleMediaFramework": false

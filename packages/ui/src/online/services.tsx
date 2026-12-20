@@ -3,8 +3,8 @@
  * ---------------------------------------------------------------
  * 服务契约定义在 `@tripatlas/core/contracts`（共享领域端口 + 在线扩展端口）；
  * 页面/组件只通过 `useOnlineServices()` 调用用例，不直接 import HTTP 客户端，
- * 不拼接 URL、不读取鉴权令牌；Web 宿主把端口接到 HTTP 适配器，Android 宿主把
- * 共享领域端口接到本地数据适配器，页面不感知实现。
+ * 不拼接 URL、不读取鉴权令牌；Web/桌面宿主把端口接到 HTTP 适配器，移动端宿主
+ * 把共享领域端口接到本地数据适配器，页面不感知实现。
  */
 
 import { createContext, useContext, type ReactNode } from 'react';

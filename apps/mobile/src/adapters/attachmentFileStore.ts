@@ -29,7 +29,7 @@ export function base64ToBytes(text: string): Uint8Array {
   return out;
 }
 
-/** Android 私有目录附件存储（见 TriAtlasFilesPlugin.java）；`spaceId` 隔离不同本地空间的附件目录。 */
+/** 移动端应用私有目录附件存储（Android/iOS 原生文件插件）；`spaceId` 隔离不同本地空间的附件目录。 */
 export function createNativeAttachmentFileStore(spaceId?: string): AttachmentFileStore {
   const scoped = spaceId?.trim() ? { spaceId: spaceId.trim() } : {};
   return {

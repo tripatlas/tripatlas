@@ -16,7 +16,7 @@ export interface SqliteExecutor {
 
 /**
  * 本地 SQLite 驱动端口。
- * 领域层与仓储只依赖这个接口；Android 可以接社区插件或自写原生插件，Node 用内置 node:sqlite 跑契约测试。
+ * 领域层与仓储只依赖这个接口；移动端（Android/iOS）可以接社区插件或原生插件，Node 用内置 node:sqlite 跑契约测试。
  */
 export interface SqliteDriver extends SqliteExecutor {
   readonly kind: string;

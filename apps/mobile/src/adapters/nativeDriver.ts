@@ -30,7 +30,7 @@ async function queryOn<T extends Record<string, unknown>>(
   return (result.rows ?? []).map((row) => ({ ...row }) as T);
 }
 
-/** 原生 SQLite 驱动（直接调用 Android 系统 SQLiteDatabase 的薄桥接）。 */
+/** 原生 SQLite 驱动（直接调用平台系统 SQLite 接口的薄桥接，Android/iOS 共用 JS 侧契约）。 */
 export function createNativeSqliteDriver(
   name: string,
   bridge: NativeSqliteTransport = NativeSqlite,
