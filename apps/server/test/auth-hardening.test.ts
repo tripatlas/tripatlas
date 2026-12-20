@@ -31,7 +31,7 @@ describe('认证加固：异步限并发 scrypt、登录失败锁定与防时序
 
   it('登录失败达到阈值后锁定，过期后同一账号可重新登录；不存在账号同等锁定避免枚举', async () => {
     const harness = await createHarness({
-      config: { authLoginMaxFailures: 2, authLoginLockMs: 120, authLoginFailureWindowMs: 60_000 },
+      config: { authLoginMaxFailures: 2, authLoginLockMs: 500, authLoginFailureWindowMs: 60_000 },
     });
     try {
       const email = 'lockout@example.com';
@@ -77,7 +77,7 @@ describe('认证加固：异步限并发 scrypt、登录失败锁定与防时序
       expect(ghostLocked.status).toBe(429);
       expect(ghostLocked.body.error.details.reason).toBe('login_locked');
 
-      await sleep(160);
+      await sleep(560);
       const recovered = await harness
         .request()
         .post('/api/auth/login')
