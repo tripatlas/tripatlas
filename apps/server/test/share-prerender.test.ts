@@ -233,6 +233,77 @@ describe('分享页静态预渲染', () => {
     expect(page.text).not.toContain('和 AI 改');
     expect(page.text).not.toContain('data-eid');
   });
+
+  it('预渲染立即计入访问次数：无 JS 客户端也受 max_views 约束', async () => {
+    const token = await createLink({ max_views: 1 });
+    const first = await fetchPage(token);
+    expect(first.status).toBe(200);
+    expect(first.text).toContain('滇西七日');
+
+    const second = await fetchPage(token);
+    expect(second.status).toBe(410);
+    expect(second.text).not.toContain('滇西七日');
+
+    const api = await harness.request().get(`/api/public/plans/${token}`);
+    expect(api.status).toBe(410);
+    expect((api.body as { error: { details: { reason: string } } }).error.details.reason).toBe('max_views');
+  });
+
+  it('预渲染签发一次性查看凭证：同一浏览器预渲染 + SPA API 只计一次', async () => {
+    const created = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ max_views: 1 });
+    expect(created.status).toBe(201);
+    const token = String(created.body['token']);
+    const linkId = String(created.body['id']);
+
+    const page = await harness.request().get(`/s/${token}`).set('Accept', 'text/html');
+    expect(page.status).toBe(200);
+    const rawSetCookie = page.headers['set-cookie'];
+    const setCookie = Array.isArray(rawSetCookie) ? String(rawSetCookie[0] ?? '') : String(rawSetCookie ?? '');
+    expect(setCookie).toContain('tripatlas_share_view=');
+    expect(setCookie).toContain('HttpOnly');
+    const cookiePair = setCookie.split(';')[0] ?? '';
+    expect(cookiePair).toContain('tripatlas_share_view=');
+
+    const countOf = async (): Promise<number> => {
+      const { rows } = await harness.db.query<{ view_count: number }>(
+        'SELECT view_count FROM share_links WHERE id = ?',
+        [linkId],
+      );
+      return Number(rows[0]?.view_count ?? 0);
+    };
+    expect(await countOf()).toBe(1);
+
+    // SPA 随后用同一 Cookie 读取 DTO：跳过重复计数，并清除一次性凭证。
+    const api = await harness.request().get(`/api/public/plans/${token}`).set('Cookie', cookiePair);
+    expect(api.status).toBe(200);
+    expect(String(api.headers['set-cookie'] ?? '')).toContain('Max-Age=0');
+    expect(await countOf()).toBe(1);
+
+    // 凭证已消费：重放或新请求都不再跳过计数，max_views=1 已用尽。
+    const replay = await harness.request().get(`/api/public/plans/${token}`).set('Cookie', cookiePair);
+    expect(replay.status).toBe(410);
+    expect((replay.body as { error: { details: { reason: string } } }).error.details.reason).toBe('max_views');
+    expect(await countOf()).toBe(1);
+  });
+
+  it('预渲染入口限流：同一 IP 超出窗口上限返回 429', async () => {
+    const limitedHarness = await createHarness();
+    try {
+      for (let i = 0; i < 30; i += 1) {
+        const response = await limitedHarness.request().get('/s/not-a-real-token');
+        expect(response.status).toBe(404);
+      }
+      const limited = await limitedHarness.request().get('/s/not-a-real-token');
+      expect(limited.status).toBe(429);
+      expect(limited.body.error.code).toBe('RATE_LIMITED');
+    } finally {
+      await limitedHarness.cleanup();
+    }
+  });
 });
 
 /**
@@ -332,5 +403,42 @@ describe('分享页预渲染与 SPA 外壳（不出现两份内容）', () => {
     // （`DAY1_TITLE` 会出现两次是正常的：一次是可见正文，一次是数据区 JSON 载荷）
     expect(html.split('<div id="root">').length - 1).toBe(1);
     expect(html.split('<div id="app"').length - 1).toBe(1);
+  });
+
+  it('标题与正文含 $$ / $` 等替换模式时不破坏外壳 HTML', async () => {
+    const tricky = '折$$与$`特价';
+    const plan = await shellHarness
+      .request()
+      .post('/api/plans')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: '注入测试', destinations: ['腾冲'], headcount: 2 });
+    expect(plan.status).toBe(201);
+    const trickyPlanId = String(plan.body['id']);
+    const version = await shellHarness
+      .request()
+      .post(`/api/plans/${trickyPlanId}/itinerary/versions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: tripPayload({ dayTitle: tricky, title: tricky }), source: 'import' });
+    expect(version.status).toBe(201);
+    await shellHarness
+      .request()
+      .post(`/api/plans/${trickyPlanId}/itinerary/versions/${String(version.body['id'])}/activate`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    const created = await shellHarness
+      .request()
+      .post(`/api/plans/${trickyPlanId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    const token = String(created.body['token']);
+
+    const page = await shellHarness.request().get(`/s/${token}`).set('Accept', 'text/html');
+    expect(page.status).toBe(200);
+    const html = page.text;
+    expect(html).toContain(`<title>${tricky}</title>`);
+    expect(html).toContain(`<meta property="og:title" content="${tricky}">`);
+    expect(html).toContain(tricky);
+    expect(html.match(/<html/g)?.length).toBe(1);
+    expect(html.match(/<\/html>/g)?.length).toBe(1);
+    expect(html.split('<div id="root">').length - 1).toBe(1);
   });
 });

@@ -10,6 +10,7 @@ import { sha256 } from '../lib/crypto.js';
 import { AppError } from '../lib/errors.js';
 import type { Database } from '../db/driver/types.js';
 import { UserRepository, type SessionRepository } from '../modules/auth/repository.js';
+import { restoreExpiredBanIfNeeded } from '../modules/auth/service.js';
 
 /** 认证中间件依赖。 */
 export interface AuthDeps {
@@ -49,8 +50,9 @@ export function requireAuth(deps: AuthDeps): RequestHandler {
         throw AppError.unauthorized('登录态已过期');
       }
 
-      const user = await deps.users.findById(session.user_id);
-      if (!user) throw AppError.unauthorized('用户不存在');
+      const found = await deps.users.findById(session.user_id);
+      if (!found) throw AppError.unauthorized('用户不存在');
+      const user = await restoreExpiredBanIfNeeded(deps, found);
       if (user.status === 'banned') {
         const until = user.banned_until ? `（至 ${user.banned_until}）` : '（永久）';
         throw new AppError(403, 'FORBIDDEN', { reason: 'account_banned', banned_until: user.banned_until }, `账号已被封禁${until}`);

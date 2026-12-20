@@ -273,8 +273,23 @@ export async function unbanUser(
   return { id: userId, status: 'active' };
 }
 
+/** 管理员发起密码重置的结果（一次性令牌只在本次响应返回）。 */
+export interface PasswordResetResult {
+  reset_sent: true;
+  expires_in: number;
+  /** 一次性重置令牌（仅本次响应返回，不写审计）。 */
+  reset_token: string;
+}
+
+/** 公开消费密码重置令牌的结果。 */
+export interface ConsumePasswordResetResult {
+  reset: true;
+  user_id: string;
+}
+
 /**
- * 重置密码—— 一次性链接，30 分钟 / 1 次；**审计不含任何口令信息**。
+ * 重置密码—— 签发一次性重置令牌（30 分钟有效，仅本次响应返回）；
+ * 同时吊销目标账号的全部现有凭据。**审计不含任何口令 / 令牌信息**。
  *
  * @param deps 依赖。
  * @param userId 目标用户。
@@ -284,19 +299,22 @@ export async function passwordReset(
   deps: AdminServiceDeps,
   userId: string,
   actor: ActorContext,
-): Promise<{ reset_sent: true; expires_in: number }> {
+): Promise<PasswordResetResult> {
   const target = await deps.users.findById(userId);
   if (!target) throw AppError.notFound('用户不存在');
 
   const token = newToken(32);
-  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+  const now = nowIso();
+  const expiresAt = new Date(Date.parse(now) + 30 * 60 * 1000).toISOString();
+  // 新令牌生效时作废旧令牌，避免历史重置令牌仍可消费。
+  await deps.db.exec('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', [now, userId]);
   await deps.db.exec(
     'INSERT INTO password_resets (id, user_id, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [newId('preset'), userId, sha256(token), expiresAt, actor.userId, nowIso()],
+    [newId('preset'), userId, sha256(token), expiresAt, actor.userId, now],
   );
-  await revokeAllUserCredentials(deps.db, userId, nowIso(), 'password_reset');
+  await revokeAllUserCredentials(deps.db, userId, now, 'password_reset');
 
-  // 审计只记「发了一个重置链接」，**不记任何口令 / 令牌内容**。
+  // 审计只记「发了一个重置令牌」，**不记任何口令 / 令牌内容**。
   await writeAudit(deps.db, {
     actorUserId: actor.userId,
     actorRole: actor.platformRole,
@@ -311,7 +329,69 @@ export async function passwordReset(
     requestId: actor.requestId,
   });
 
-  return { reset_sent: true, expires_in: 1800 };
+  return { reset_sent: true, expires_in: 1800, reset_token: token };
+}
+
+/**
+ * 消费一次性密码重置令牌并更新密码。
+ *
+ * 令牌只能成功消费一次；过期、已使用、并发竞争失败都按同一「无效或已过期」拒绝。
+ * 成功后在事务内更新密码、作废该用户其余重置令牌并吊销全部既有凭据。
+ *
+ * @param deps 依赖。
+ * @param input 重置令牌与新密码。
+ */
+export async function consumePasswordReset(
+  deps: AdminServiceDeps,
+  input: { reset_token: string; new_password: string },
+): Promise<ConsumePasswordResetResult> {
+  const token = input.reset_token.trim();
+  if (!token) {
+    throw new AppError(400, 'VALIDATION_FAILED', { reason: 'reset_token_invalid' }, '重置令牌无效或已过期');
+  }
+  if (input.new_password.length < 8) {
+    throw AppError.validation({ fields: { new_password: '密码至少 8 位' } }, '密码至少 8 位');
+  }
+  const tokenHash = sha256(token);
+  const newPasswordHash = await hashPassword(input.new_password);
+  const now = nowIso();
+
+  const outcome = await deps.db.transaction(async (tx): Promise<{ ok: true; userId: string } | { ok: false }> => {
+    const resetRes = await tx.query<{ id: string; user_id: string; expires_at: string; used_at: string | null }>(
+      'SELECT id, user_id, expires_at, used_at FROM password_resets WHERE token_hash = ?',
+      [tokenHash],
+    );
+    const resetRow = resetRes.rows[0];
+    if (!resetRow || resetRow.used_at !== null || Date.parse(resetRow.expires_at) <= Date.parse(now)) {
+      return { ok: false };
+    }
+    const userRes = await tx.query<{ id: string }>(
+      'SELECT id FROM users WHERE id = ? AND deleted_at IS NULL',
+      [resetRow.user_id],
+    );
+    if (!userRes.rows[0]) return { ok: false };
+
+    // 条件更新保证并发下只有一个请求能占用该令牌。
+    const consumed = await tx.exec(
+      'UPDATE password_resets SET used_at = ? WHERE id = ? AND used_at IS NULL',
+      [now, resetRow.id],
+    );
+    if (consumed === 0) return { ok: false };
+
+    await tx.exec('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL', [
+      newPasswordHash,
+      now,
+      resetRow.user_id,
+    ]);
+    await tx.exec('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL', [now, resetRow.user_id]);
+    await revokeAllUserCredentials(tx, resetRow.user_id, now, 'password_reset_consumed');
+    return { ok: true, userId: resetRow.user_id };
+  });
+
+  if (!outcome.ok) {
+    throw new AppError(400, 'VALIDATION_FAILED', { reason: 'reset_token_invalid' }, '重置令牌无效或已过期');
+  }
+  return { reset: true, user_id: outcome.userId };
 }
 
 /**
@@ -381,15 +461,55 @@ export async function revokeSuperAdmin(
   reason: string,
   actor: ActorContext,
 ): Promise<{ id: string; platform_role: string }> {
-  const target = await deps.users.findById(userId);
-  if (!target) throw AppError.notFound('用户不存在');
+  type RevokeOutcome =
+    | { kind: 'not_found' }
+    | { kind: 'not_super_admin' }
+    | { kind: 'last_super_admin' }
+    | { kind: 'self' }
+    | { kind: 'revoked'; beforeRole: string };
 
-  // 【判定顺序】先判「最后一个超管不可被回收」，再判「不能回收自己」。
-  // 原因：最后一个超管是**平台级不变量**，比「不能自回收」更强 ——
-  // 当操作者本人就是最后一个超管时，返回 LAST_SUPER_ADMIN_PROTECTED 更能说明真实约束；
-  // 反过来（还有别的超管时自回收）才落到 cannot_revoke_self。
-  const superAdminCount = await deps.users.countSuperAdmins();
-  if (superAdminCount <= 1) {
+  // 校验、最后一个超管计数与降级写在同一个事务里；条件更新只允许
+  // 「目标仍是 super_admin 且系统里还有别的超管」时生效，PostgreSQL 下用
+  // serializable 防止两个并发事务同时读到对方尚未降级的快照而把超管清零。
+  const outcome = await deps.db.transaction(
+    async (tx): Promise<RevokeOutcome> => {
+      const targetRes = await tx.query<{ id: string; platform_role: string }>(
+        'SELECT id, platform_role FROM users WHERE id = ? AND deleted_at IS NULL',
+        [userId],
+      );
+      const target = targetRes.rows[0];
+      if (!target) return { kind: 'not_found' };
+      if (target.platform_role !== 'super_admin') return { kind: 'not_super_admin' };
+
+      // 【判定顺序】先判「最后一个超管不可被回收」，再判「不能回收自己」。
+      // 原因：最后一个超管是**平台级不变量**，比「不能自回收」更强。
+      const countRes = await tx.query<{ total: number }>(
+        "SELECT COUNT(*) AS total FROM users WHERE platform_role = 'super_admin' AND deleted_at IS NULL",
+      );
+      if (Number(countRes.rows[0]?.total ?? 0) <= 1) return { kind: 'last_super_admin' };
+      if (userId === actor.userId) return { kind: 'self' };
+
+      const changed = await tx.exec(
+        `UPDATE users
+            SET platform_role = 'user', updated_at = ?
+          WHERE id = ?
+            AND deleted_at IS NULL
+            AND platform_role = 'super_admin'
+            AND (SELECT COUNT(*) FROM users u2
+                  WHERE u2.platform_role = 'super_admin' AND u2.deleted_at IS NULL) > 1`,
+        [nowIso(), userId],
+      );
+      if (changed === 0) return { kind: 'last_super_admin' };
+      return { kind: 'revoked', beforeRole: target.platform_role };
+    },
+    { isolation: 'serializable' },
+  );
+
+  if (outcome.kind === 'not_found') throw AppError.notFound('用户不存在');
+  if (outcome.kind === 'not_super_admin') {
+    throw AppError.conflict({ reason: 'not_super_admin' }, '该用户不是超级管理员');
+  }
+  if (outcome.kind === 'last_super_admin') {
     await writeDeniedAudit(deps.db, {
       actorUserId: actor.userId,
       actorRole: actor.platformRole,
@@ -403,8 +523,7 @@ export async function revokeSuperAdmin(
     });
     throw new AppError(403, 'LAST_SUPER_ADMIN_PROTECTED', {}, '最后一个超级管理员不可被回收');
   }
-
-  if (userId === actor.userId) {
+  if (outcome.kind === 'self') {
     await writeDeniedAudit(deps.db, {
       actorUserId: actor.userId,
       actorRole: actor.platformRole,
@@ -419,7 +538,6 @@ export async function revokeSuperAdmin(
     throw AppError.forbidden({ reason: 'cannot_revoke_self' }, '不能回收自己的超级管理员角色');
   }
 
-  await deps.users.setPlatformRole(userId, 'user');
   await writeAudit(deps.db, {
     actorUserId: actor.userId,
     actorRole: actor.platformRole,
@@ -427,7 +545,7 @@ export async function revokeSuperAdmin(
     targetType: 'user',
     targetId: userId,
     result: 'success',
-    beforeSnapshot: { platform_role: target.platform_role },
+    beforeSnapshot: { platform_role: outcome.beforeRole },
     afterSnapshot: { platform_role: 'user' },
     reason,
     ip: actor.ip,

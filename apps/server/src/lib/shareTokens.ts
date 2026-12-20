@@ -1,22 +1,20 @@
 /**
  * 分享令牌哈希与盐管理。
  *
- * 新链接使用 `HMAC-SHA256(shareTokenSalt, token)` 存储为 `token_hash`（前缀 `v1$`）；
- * 已有旧链接仍是裸 `sha256(token)`，查询侧保留一次回退，保证升级后旧链接继续可读。
+ * 分享令牌使用 `HMAC-SHA256(shareTokenSalt, token)` 存储为 `token_hash`（前缀 `v1$`）；
+ * 盐是必需输入，缺失时直接报错，不对未加盐哈希做查询回退。
  * 受控恢复会轮换 `DATA_DIR/secrets/share_token_salt` 并撤销全部分享链接。
  */
 import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { sha256 } from './crypto.js';
-
 /** 分享令牌盐文件名（位于 DATA_DIR/secrets）。 */
 export const SHARE_TOKEN_SALT_FILENAME = 'share_token_salt';
 
-/** 计算令牌哈希；无盐时退化为旧版裸 sha256。 */
-export function hashShareToken(token: string, salt?: string): string {
-  if (!salt) return sha256(token);
+/** 计算加盐令牌哈希；盐为空时拒绝计算，避免静默落入未加盐哈希。 */
+export function hashShareToken(token: string, salt: string): string {
+  if (!salt) throw new Error('分享令牌哈希盐不能为空');
   return `v1$${createHmac('sha256', salt).update(token, 'utf8').digest('hex')}`;
 }
 

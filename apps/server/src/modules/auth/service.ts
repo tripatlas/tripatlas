@@ -14,7 +14,7 @@ import { addDaysIso, newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { PlanRepository } from '../plans/repository.js';
-import type { SessionRepository, UserRepository } from './repository.js';
+import type { SessionRepository, UserRepository, UserRow } from './repository.js';
 
 /** 会话有效期（天）。 */
 export const SESSION_TTL_DAYS = 30;
@@ -138,6 +138,42 @@ export function toPublicUser(row: {
 }
 
 /**
+ * 判断账号的临时封禁是否已到期（永久封禁 `banned_until = null` 永不到期）。
+ *
+ * @param user 用户行（或含状态与封禁截止时间的视图）。
+ * @param nowMs 当前时间戳（毫秒，测试可注入）。
+ */
+export function isBanExpired(
+  user: { status: 'active' | 'banned'; banned_until: string | null },
+  nowMs: number = Date.now(),
+): boolean {
+  if (user.status !== 'banned' || !user.banned_until) return false;
+  const untilMs = Date.parse(user.banned_until);
+  return Number.isFinite(untilMs) && untilMs <= nowMs;
+}
+
+/**
+ * 临时封禁到期后自动恢复为 active。
+ *
+ * 登录、会话鉴权与设备鉴权都走这里：已到期的 `banned_until` 不会让账号永久停留在 banned。
+ *
+ * @param deps 依赖（只需要用户仓储）。
+ * @param user 用户行。
+ * @param nowMs 当前时间戳（毫秒，测试可注入）。
+ * @returns 恢复后的用户行；未到期或未封禁时原样返回。
+ */
+export async function restoreExpiredBanIfNeeded<T extends Pick<UserRow, 'id' | 'status' | 'banned_until'>>(
+  deps: { users: UserRepository },
+  user: T,
+  nowMs: number = Date.now(),
+): Promise<T> {
+  if (!isBanExpired(user, nowMs)) return user;
+  const at = new Date(nowMs).toISOString();
+  await deps.users.setBanned(user.id, false, null, null, at);
+  return { ...user, status: 'active', banned_until: null, ban_reason: null, updated_at: at };
+}
+
+/**
  * 注册用户并签发会话。
  *
  * @param deps 依赖。
@@ -213,14 +249,15 @@ export async function login(
     throw AppError.unauthorized('邮箱或密码不正确');
   }
   loginAttempts.delete(normalizeEmail);
-  if (user.status === 'banned') {
-    const until = user.banned_until ? `（至 ${user.banned_until}）` : '（永久）';
+  const activeUser = await restoreExpiredBanIfNeeded(deps, user);
+  if (activeUser.status === 'banned') {
+    const until = activeUser.banned_until ? `（至 ${activeUser.banned_until}）` : '（永久）';
     throw new AppError(403, 'FORBIDDEN', { reason: 'account_banned' }, `账号已被封禁${until}`);
   }
 
-  const token = await issueSession(deps, user.id);
-  await deps.users.touchLastLogin(user.id);
-  const refreshed = (await deps.users.findById(user.id)) ?? user;
+  const token = await issueSession(deps, activeUser.id);
+  await deps.users.touchLastLogin(activeUser.id);
+  const refreshed = (await deps.users.findById(activeUser.id)) ?? activeUser;
   return { token, user: toPublicUser(refreshed) };
 }
 

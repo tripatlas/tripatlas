@@ -33,8 +33,14 @@ import type { TripData } from '@tripatlas/core';
 
 import { AppError } from '../../lib/errors.js';
 import type { Logger } from '../../logger.js';
+import { createRateLimiter } from '../../middleware/rateLimit.js';
 import type { PublicPlanDTO } from './publicDto.js';
-import { getPublicPlan, type ShareServiceDeps } from './service.js';
+import {
+  buildShareViewCookie,
+  getPublicPlan,
+  issueShareViewDedup,
+  type ShareServiceDeps,
+} from './service.js';
 
 /** 预渲染路由依赖。 */
 export interface SharePageDeps extends ShareServiceDeps {
@@ -165,12 +171,14 @@ function injectIntoShell(
 ): string {
   let html = shell;
 
+  // 所有替换一律用函数形式：替换值里可能含用户文本（`$&` / `$'` / `$`` / `$$`），
+  // 字符串替换值会把它们当成替换模式，破坏外壳与注入正文。
   // 1) `<title>` 换成真实标题（没有就补一个）。
   const meta = buildHeadMeta({ title: options.title, description: options.description });
   if (/<title>[\s\S]*?<\/title>/i.test(html)) {
-    html = html.replace(/<title>[\s\S]*?<\/title>/i, meta);
+    html = html.replace(/<title>[\s\S]*?<\/title>/i, () => meta);
   } else if (/<\/head>/i.test(html)) {
-    html = html.replace(/<\/head>/i, `${meta}</head>`);
+    html = html.replace(/<\/head>/i, () => `${meta}</head>`);
   } else {
     html = `${meta}${html}`;
   }
@@ -178,9 +186,9 @@ function injectIntoShell(
   // 2) 预渲染正文放进 SPA 根节点**内部**（前端挂载时整体替换，不会出现两份内容）。
   const rootPattern = /<div\s+id="root"[^>]*>[\s\S]*?<\/div>/i;
   if (rootPattern.test(html)) {
-    html = html.replace(rootPattern, `<div id="root">${options.body}</div>`);
+    html = html.replace(rootPattern, () => `<div id="root">${options.body}</div>`);
   } else if (/<\/body>/i.test(html)) {
-    html = html.replace(/<\/body>/i, `<div id="root">${options.body}</div></body>`);
+    html = html.replace(/<\/body>/i, () => `<div id="root">${options.body}</div></body>`);
   } else {
     html = `${html}<div id="root">${options.body}</div>`;
   }
@@ -277,59 +285,74 @@ function loadShell(distDir: string | undefined): string {
  * @param logger 日志器。
  * @returns Express Router。
  */
-export function createSharePageRouter(deps: SharePageDeps, logger: Logger): Router {
+export function createSharePageRouter(
+  deps: SharePageDeps,
+  logger: Logger,
+  options: { windowMs: number; max: number } = { windowMs: 60_000, max: 30 },
+): Router {
   const router = Router();
   const shell = loadShell(deps.webDistDir);
 
-  router.get('/s/:token', async (req: Request, res: Response) => {
-    const token = String(req.params['token'] ?? '');
-    /** 统一的「纯文本状态页」发送器（不缓存，避免状态页内容被 CDN / 微信留存）。 */
-    const sendState = (status: number, title: string, message: string): void => {
-      res.status(status);
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(buildStateDocument({ title, message, shell }));
-    };
+  router.get(
+    '/s/:token',
+    createRateLimiter({
+      windowMs: options.windowMs,
+      max: options.max,
+      message: '访问过于频繁，请稍后再试',
+    }),
+    async (req: Request, res: Response) => {
+      const token = String(req.params['token'] ?? '');
+      /** 统一的「纯文本状态页」发送器（不缓存，避免状态页内容被 CDN / 微信留存）。 */
+      const sendState = (status: number, title: string, message: string): void => {
+        res.status(status);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.send(buildStateDocument({ title, message, shell }));
+      };
 
-    try {
-      // 预渲染发生在页面请求上：**不计入**访问数，真正的计数由随后的 API 请求完成
-      // （浏览器里 SPA 一定会再取一次 DTO），否则一次访问会被算成两次。
-      const dto = await getPublicPlan(
-        deps,
-        token,
-        null,
-        req.ip ?? 'unknown',
-        req.header('user-agent') ?? null,
-        { countView: false },
-      );
-      const html = buildShareDocument({ dto, shell, showMap: dto.public_meta.show_map });
-      res.status(200);
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(html);
-    } catch (error) {
-      if (error instanceof AppError) {
-        // 需要口令：只给入口页（正文与摘要都不出），口令校验仍由前端走 API 完成。
-        if (error.status === 423) {
-          logger.info('share.prerender_password_gate', { code: error.code });
-          sendState(200, '旅行计划（需要访问密码）', '该链接需要访问密码，请在页面中输入。');
-          return;
+      try {
+        // 预渲染发生在页面请求上并立即计数（无 JS 客户端也受 max_views 约束）；
+        // 同时签发一次性查看凭证，浏览器随后由 SPA 发起的同源 API 请求凭该凭证
+        // 跳过重复计数，保证「预渲染 + SPA」仍只算一次访问。
+        const dto = await getPublicPlan(
+          deps,
+          token,
+          null,
+          req.ip ?? 'unknown',
+          req.header('user-agent') ?? null,
+          { countView: true },
+        );
+        const html = buildShareDocument({ dto, shell, showMap: dto.public_meta.show_map });
+        const viewDedupNonce = issueShareViewDedup(deps, dto.public_meta.share_id);
+        res.status(200);
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Set-Cookie', buildShareViewCookie(viewDedupNonce));
+        res.send(html);
+      } catch (error) {
+        if (error instanceof AppError) {
+          // 需要口令：只给入口页（正文与摘要都不出），口令校验仍由前端走 API 完成。
+          if (error.status === 423) {
+            logger.info('share.prerender_password_gate', { code: error.code });
+            sendState(200, '旅行计划（需要访问密码）', '该链接需要访问密码，请在页面中输入。');
+            return;
+          }
+          // 撤销 / 过期 / 超次数 / 计划已删：410 且不回显标题。
+          if (error.status === 410) {
+            sendState(410, '链接已失效', '该分享链接已失效。');
+            return;
+          }
+          if (error.status === 404) {
+            sendState(404, '链接不存在', '该分享链接不存在。');
+            return;
+          }
         }
-        // 撤销 / 过期 / 超次数 / 计划已删：410 且不回显标题。
-        if (error.status === 410) {
-          sendState(410, '链接已失效', '该分享链接已失效。');
-          return;
-        }
-        if (error.status === 404) {
-          sendState(404, '链接不存在', '该分享链接不存在。');
-          return;
-        }
+        throw error;
       }
-      throw error;
-    }
-  });
+    },
+  );
 
   return router;
 }

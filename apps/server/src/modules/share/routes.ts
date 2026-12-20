@@ -16,7 +16,12 @@ import { Router, type Request, type Response } from 'express';
 import { AppError } from '../../lib/errors.js';
 import { createRateLimiter } from '../../middleware/rateLimit.js';
 import type { ShareServiceDeps } from './service.js';
-import { getPublicPlan } from './service.js';
+import {
+  SHARE_VIEW_COOKIE_NAME,
+  buildClearShareViewCookie,
+  getPublicPlan,
+  readCookieValue,
+} from './service.js';
 
 /**
  * 创建分享公开路由。
@@ -43,7 +48,17 @@ export function createPublicShareRouter(
   router.get('/plans/:token', async (req: Request, res: Response) => {
     const token = String(req.params['token'] ?? '');
     const password = req.header('x-share-password') ?? null;
-    const dto = await getPublicPlan(deps, token, password, req.ip ?? 'unknown', req.header('user-agent') ?? null);
+    const viewDedup = readCookieValue(req.header('cookie'), SHARE_VIEW_COOKIE_NAME);
+    const dto = await getPublicPlan(
+      deps,
+      token,
+      password,
+      req.ip ?? 'unknown',
+      req.header('user-agent') ?? null,
+      { viewDedup },
+    );
+    // 查看凭证是一次性的：API 读取后立即清除，避免浏览器再次请求时继续跳过计数。
+    if (viewDedup) res.setHeader('Set-Cookie', buildClearShareViewCookie());
     res.status(200).json(dto);
   });
 

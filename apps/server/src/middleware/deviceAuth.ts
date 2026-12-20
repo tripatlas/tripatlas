@@ -13,6 +13,7 @@ import { sha256 } from '../lib/crypto.js';
 import { AppError } from '../lib/errors.js';
 import { nowIso } from '../lib/ids.js';
 import type { UserRepository } from '../modules/auth/repository.js';
+import { restoreExpiredBanIfNeeded } from '../modules/auth/service.js';
 import type { DeviceCredentialRepository } from '../modules/deviceCredentials/repository.js';
 import { extractBearer } from './auth.js';
 
@@ -42,8 +43,9 @@ export function requireDeviceCredential(deps: DeviceAuthDeps): RequestHandler {
         );
       }
 
-      const user = await deps.users.findById(row.user_id);
-      if (!user) throw AppError.unauthorized('用户不存在');
+      const found = await deps.users.findById(row.user_id);
+      if (!found) throw AppError.unauthorized('用户不存在');
+      const user = await restoreExpiredBanIfNeeded(deps, found);
       if (user.status === 'banned') {
         throw new AppError(
           403,

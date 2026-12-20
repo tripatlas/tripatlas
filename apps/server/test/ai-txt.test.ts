@@ -201,6 +201,65 @@ describe('GET /plan/:planId/ai.txt', () => {
     const response = await harness.request().get(`/plan/${other.planId}/ai.txt?share=${token}`);
     expect(response.status).toBe(404);
   });
+
+  it('分享令牌遵守 frozen 快照，并按次消耗 max_views', async () => {
+    const plan = await createPlan(harness, ownerToken, '冻结取材计划');
+    const v1Payload = { ...buildTrip(), title: 'V1 旧行程' };
+    const v1 = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/itinerary/versions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: v1Payload, source: 'import' });
+    expect(v1.status).toBe(201);
+    await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/itinerary/versions/${String(v1.body['id'])}/activate`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+
+    const frozenLink = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ mode: 'frozen', max_views: 1 });
+    expect(frozenLink.status).toBe(201);
+    const frozenToken = String(frozenLink.body['token']);
+    const frozenLinkId = String(frozenLink.body['id']);
+
+    const v2Payload = { ...buildTrip(), title: 'V2 新行程' };
+    const v2 = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/itinerary/versions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: v2Payload, source: 'import' });
+    expect(v2.status).toBe(201);
+    await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/itinerary/versions/${String(v2.body['id'])}/activate`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+
+    const first = await harness.request().get(`/plan/${plan.planId}/ai.txt?share=${frozenToken}`);
+    expect(first.status).toBe(200);
+    expect(first.text).toContain('V1 旧行程');
+    expect(first.text).not.toContain('V2 新行程');
+    const viewRow = await harness.db.query<{ view_count: number }>(
+      'SELECT view_count FROM share_links WHERE id = ?',
+      [frozenLinkId],
+    );
+    expect(Number(viewRow.rows[0]?.view_count)).toBe(1);
+
+    const second = await harness.request().get(`/plan/${plan.planId}/ai.txt?share=${frozenToken}`);
+    expect(second.status).toBe(404);
+
+    const latestLink = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ mode: 'latest' });
+    const latest = await harness.request().get(`/plan/${plan.planId}/ai.txt?share=${String(latestLink.body['token'])}`);
+    expect(latest.status).toBe(200);
+    expect(latest.text).toContain('V2 新行程');
+    expect(latest.text).not.toContain('V1 旧行程');
+  });
 });
 
 describe('GET /api/plans/:planId/ai-channels', () => {

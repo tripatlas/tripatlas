@@ -8,7 +8,8 @@
  * | GET | `/api/admin/audit-logs` | 超管（**只有 GET**） |
  * | POST | `/api/admin/users/:userId/ban` | 超管（不能禁自己） |
  * | POST | `/api/admin/users/:userId/unban` | 超管 |
- * | POST | `/api/admin/users/:userId/password-reset` | 超管 |
+ * | POST | `/api/admin/users/:userId/password-reset` | 超管（返回一次性重置令牌） |
+ * | POST | `/api/admin/password-reset/consume` | 公开（凭一次性重置令牌设置新密码） |
  * | POST | `/api/admin/users/:userId/grant-superadmin` | 超管（不能自助提权） |
  * | POST | `/api/admin/users/:userId/revoke-superadmin` | 超管（最后一个超管不可回收） |
  * | GET | `/api/admin/plans/:planId` | 超管（只读元数据） |
@@ -29,6 +30,7 @@ import type { AdminAuditQuery, AdminPlanQuery, AdminUserQuery } from './reposito
 import {
   addPlanFlag,
   banUser,
+  consumePasswordReset,
   forbidAmountMutation,
   forbidPaymentAct,
   forbidShareLinkDelete,
@@ -57,6 +59,14 @@ const banSchema = z
 
 /** 授予/回收超管 schema。 */
 const reasonSchema = z.object({ reason: z.string().trim().min(1, '理由必填').max(500) }).strict();
+
+/** 消费密码重置令牌 schema。 */
+const consumePasswordResetSchema = z
+  .object({
+    reset_token: z.string().trim().min(1, '重置令牌必填').max(200),
+    new_password: z.string().min(8, '密码至少 8 位').max(200),
+  })
+  .strict();
 
 /** 治理标记 schema。 */
 const flagSchema = z
@@ -143,6 +153,16 @@ export function createAdminRouter(deps: AdminServiceDeps): Router {
     ip: req.ip ?? 'unknown',
     userAgent: req.header('user-agent') ?? null,
     requestId: req.requestId,
+  });
+
+  // 公开消费一次性密码重置令牌（不要求登录；凭管理员本次响应返回的 reset_token）
+  router.post('/password-reset/consume', validateBody(consumePasswordResetSchema), async (req: Request, res: Response) => {
+    const body = req.body as z.infer<typeof consumePasswordResetSchema>;
+    const result = await consumePasswordReset(deps, {
+      reset_token: body.reset_token,
+      new_password: body.new_password,
+    });
+    res.status(200).json(result);
   });
 
   // 平台计划列表

@@ -11,6 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { sha256 } from '../src/lib/crypto.js';
 import { createHarness, registerUser, type Harness } from './helpers/harness.js';
 
 /** 分享接口的物理隔离 的禁键正则。 */
@@ -335,6 +336,26 @@ describe('分享 DTO 白名单（分享接口的物理隔离 / 分享接口零�
     expect(serialized).not.toContain('"token"');
     expect(serialized).not.toContain('token_hash');
     expect(serialized).not.toContain('token_ciphertext');
+  });
+
+  it('分享令牌只按加盐 HMAC 存储，未加盐裸 sha256 哈希不再可读', async () => {
+    const created = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    const token = String(created.body['token']);
+    const linkId = String(created.body['id']);
+    const stored = await harness.db.query<{ token_hash: string }>(
+      'SELECT token_hash FROM share_links WHERE id = ?',
+      [linkId],
+    );
+    expect(stored.rows[0]?.token_hash.startsWith('v1$')).toBe(true);
+    expect(stored.rows[0]?.token_hash).not.toBe(sha256(token));
+
+    await harness.db.exec('UPDATE share_links SET token_hash = ? WHERE id = ?', [sha256(token), linkId]);
+    const legacy = await harness.request().get(`/api/public/plans/${token}`);
+    expect(legacy.status).toBe(404);
   });
 
   it('participant 无权管理分享链接（share:manage）', async () => {

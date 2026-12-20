@@ -845,6 +845,14 @@ describe('接口契约（服务端接口清单）', () => {
       expect(response.status).toBe(200);
       expect(response.body['reset_sent']).toBe(true);
       expect(response.body['expires_in']).toBe(1800);
+      // 一次性重置令牌只在本次响应返回，不落审计。
+      const resetToken = String(response.body['reset_token'] ?? '');
+      expect(resetToken.length).toBeGreaterThanOrEqual(20);
+      const audit = await harness.db.query<{ after_snapshot: string | null; payload_summary: string | null }>(
+        "SELECT after_snapshot, payload_summary FROM audit_log WHERE action = 'platform.user.password_reset' ORDER BY created_at DESC LIMIT 1",
+      );
+      expect(String(audit.rows[0]?.after_snapshot ?? '')).not.toContain(resetToken);
+      expect(String(audit.rows[0]?.payload_summary ?? '')).not.toContain(resetToken);
     });
 
     it('授予超管（不能自助提权）', async () => {

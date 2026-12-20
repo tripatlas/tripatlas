@@ -19,17 +19,18 @@ import type { Config } from '../../config.js';
 import type { Phase, TripData } from '@tripatlas/core';
 
 import { sha256 } from '../../lib/crypto.js';
-import { hashShareToken } from '../../lib/shareTokens.js';
 import { hasCapability } from '../../lib/capabilities.js';
 import { AppError } from '../../lib/errors.js';
 import type { Logger } from '../../logger.js';
 import { extractBearer, requireAuth } from '../../middleware/auth.js';
 import { loadMembership, requireCapability, type RbacDeps } from '../../middleware/rbac.js';
+import { restoreExpiredBanIfNeeded } from '../auth/service.js';
 import type { DraftRepository } from '../drafts/repository.js';
 import type { ItineraryRepository } from '../itinerary/repository.js';
 import { getItinerary } from '../itinerary/service.js';
 import type { PlanRepository } from '../plans/repository.js';
 import type { ShareRepository } from '../share/repository.js';
+import { findShareLinkByToken, findSharedItinerary, recordShareView } from '../share/service.js';
 import { renderAiTxt } from './txt.js';
 import { buildMcpEndpoint, getMcpConfig, getMcpAccess } from './mcpConfig.js';
 
@@ -39,8 +40,8 @@ export interface AiDeps extends RbacDeps {
   config: Config;
   /** 应用密钥（解密用户 MCP 令牌状态）。 */
   secretKey: string;
-  /** 分享令牌哈希盐（兼容旧版裸 sha256 链接）。 */
-  shareTokenSalt?: string;
+  /** 分享令牌哈希盐（必需；分享令牌只按加盐 HMAC 查询）。 */
+  shareTokenSalt: string;
   /** 日志器。 */
   logger: Logger;
   /** 计划仓储。 */
@@ -91,8 +92,9 @@ async function resolveBearerUserId(deps: AiDeps, token: string): Promise<string>
     await deps.sessions.delete(session.token_hash);
     throw AppError.unauthorized('登录态已过期');
   }
-  const user = await deps.users.findById(session.user_id);
-  if (!user) throw AppError.unauthorized('用户不存在');
+  const found = await deps.users.findById(session.user_id);
+  if (!found) throw AppError.unauthorized('用户不存在');
+  const user = await restoreExpiredBanIfNeeded(deps, found);
   if (user.status === 'banned') {
     throw new AppError(403, 'FORBIDDEN', { reason: 'account_banned' }, '账号已被封禁');
   }
@@ -153,22 +155,40 @@ async function loadForMember(deps: AiDeps, planId: string, userId: string): Prom
   return { data: view.data as Record<string, unknown>, phases: view.phases };
 }
 
-/** 分享令牌路径：只读、只给行程（不带成员姓名 / 账目）。 */
-async function loadForShareToken(deps: AiDeps, planId: string, token: string): Promise<AiTxtSource> {
-  let row = await deps.share.findByTokenHash(hashShareToken(token, deps.shareTokenSalt));
-  if (!row && deps.shareTokenSalt) row = await deps.share.findByTokenHash(sha256(token));
+/**
+ * 分享令牌路径：只读、只给行程（不带成员姓名 / 账目）。
+ *
+ * 与公开分享读取共用同一套语义：遵守 frozen 快照（复用 `findSharedItinerary`），
+ * 成功读取时原子消耗一次 max_views 访问额度并记录访问日志。
+ */
+async function loadForShareToken(
+  deps: AiDeps,
+  planId: string,
+  token: string,
+  ip: string,
+  userAgent: string | null,
+): Promise<AiTxtSource> {
+  const row = await findShareLinkByToken(deps, token);
   const unusable =
     !row ||
     row.plan_id !== planId ||
     row.revoked === 1 ||
     Boolean(row.password_hash) ||
-    (row.expires_at !== null && Date.parse(row.expires_at) <= Date.now()) ||
-    (row.max_views !== null && row.view_count >= row.max_views);
+    (row.expires_at !== null && Date.parse(row.expires_at) <= Date.now());
   if (unusable || !row) throw AppError.notFound('分享链接不存在或已失效');
+  if (row.max_views !== null && row.view_count >= row.max_views) {
+    throw AppError.notFound('分享链接不存在或已失效');
+  }
 
-  const active = await deps.share.findActiveItinerary(planId);
-  if (!active) throw AppError.notFound('该行程还没有可读取的版本');
-  return { data: parseObject(active.data_json), phases: parseArray(active.phases_json) as unknown as Phase[] };
+  const itineraryRow = await findSharedItinerary(deps, row);
+  if (!itineraryRow) throw AppError.notFound('该行程还没有可读取的版本');
+
+  const consumed = await recordShareView(deps, row.id, ip, userAgent);
+  if (!consumed) throw AppError.notFound('分享链接不存在或已失效');
+  return {
+    data: parseObject(itineraryRow.data_json),
+    phases: parseArray(itineraryRow.phases_json) as unknown as Phase[],
+  };
 }
 
 /** 解析 `ai.txt` 的凭据（Bearer 优先，其次分享令牌，都没有 → 401）。 */
@@ -180,7 +200,15 @@ async function loadAiTxtSource(deps: AiDeps, req: Request, planId: string): Prom
   }
 
   const shareToken = readQueryString(req.query['share']);
-  if (shareToken) return loadForShareToken(deps, planId, shareToken);
+  if (shareToken) {
+    return loadForShareToken(
+      deps,
+      planId,
+      shareToken,
+      req.ip ?? 'unknown',
+      req.header('user-agent') ?? null,
+    );
+  }
 
   throw AppError.unauthorized('缺少登录取材凭证或分享令牌');
 }

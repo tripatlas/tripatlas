@@ -11,7 +11,6 @@ import {
   ipPrefix,
   newShareToken,
   newToken,
-  sha256,
   verifyPassword,
 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
@@ -42,8 +41,8 @@ export interface ShareServiceDeps {
   cache: TtlCache;
   /** 应用密钥（解密分享令牌密文；与 JWT_SECRET 独立）。 */
   tokenSecret: string;
-  /** 分享令牌哈希盐（缺省时退化为旧版裸 sha256，仅测试/兼容用）。 */
-  shareTokenSalt?: string;
+  /** 分享令牌哈希盐（必需；由应用启动时从 DATA_DIR/secrets 加载或生成）。 */
+  shareTokenSalt: string;
   /** 允许的密码错误次数（默认 3）。 */
   maxPasswordErrors?: number;
   /** 密码锁定时长（毫秒，默认 30 分钟）。 */
@@ -276,8 +275,9 @@ export async function revokeShareLink(deps: ShareServiceDeps, planId: string, li
  * @param password 可选的访问密码。
  * @param ip 客户端 IP。
  * @param userAgent User-Agent。
- * @param options `countView = false` 时不累加访问计数 / 不写访问日志
- * （服务端静态预渲染与随后的 API 请求是**同一次**访问，不能算两次）。
+ * @param options `countView = false` 时不累加访问计数 / 不写访问日志；
+ * `viewDedup` 是预渲染签发的一次性查看凭证，匹配当前链接时说明本次 API 读取
+ * 与刚完成的预渲染是**同一次**访问，跳过计数并解除 max_views 的重复拦截。
  * @returns 分享响应 DTO。
  */
 export async function getPublicPlan(
@@ -286,23 +286,20 @@ export async function getPublicPlan(
   password: string | null,
   ip: string,
   userAgent: string | null,
-  options: { countView?: boolean } = {},
+  options: { countView?: boolean; viewDedup?: string | null } = {},
 ): Promise<PublicPlanDTO> {
-  let tokenHash = hashShareToken(token, deps.shareTokenSalt);
-  let row = await deps.share.findByTokenHash(tokenHash);
-  if (!row && deps.shareTokenSalt) {
-    // 兼容升级前创建的旧链接（裸 sha256 存储）。
-    const legacyHash = sha256(token);
-    row = await deps.share.findByTokenHash(legacyHash);
-    if (row) tokenHash = legacyHash;
-  }
+  const tokenHash = hashShareToken(token, deps.shareTokenSalt);
+  const row = await deps.share.findByTokenHash(tokenHash);
   if (!row) throw new AppError(404, 'LINK_NOT_FOUND', {}, '分享链接不存在');
 
   if (row.revoked === 1) throw new AppError(410, 'LINK_REVOKED', {}, '链接已被撤销');
   if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) {
     throw new AppError(410, 'LINK_EXPIRED', {}, '链接已过期');
   }
-  if (row.max_views !== null && row.view_count >= row.max_views) {
+
+  // 预渲染刚为同一次访问计过数：仅首次 API 读取可使用该一次性凭证跳过重复计数。
+  const deduped = options.viewDedup ? consumeShareViewDedup(deps, options.viewDedup, row.id) : false;
+  if (!deduped && row.max_views !== null && row.view_count >= row.max_views) {
     throw new AppError(410, 'LINK_EXPIRED', { reason: 'max_views' }, '链接访问次数已达上限');
   }
 
@@ -366,9 +363,10 @@ export async function getPublicPlan(
     itineraryFingerprint: itineraryRow?.fingerprint ?? null,
   });
   const cacheKey = `${SHARE_CACHE_PREFIX}${tokenHash}:${cacheTag}`;
+  const countView = options.countView !== false && !deduped;
   const cached = deps.cache.get<PublicPlanDTO>(cacheKey);
   if (cached) {
-    await finishView(deps, row.id, ip, userAgent, options);
+    if (countView) await finishView(deps, row.id, ip, userAgent);
     return cached;
   }
 
@@ -405,24 +403,95 @@ export async function getPublicPlan(
   });
 
   deps.cache.set(cacheKey, dto);
-  await finishView(deps, row.id, ip, userAgent, options);
+  if (countView) await finishView(deps, row.id, ip, userAgent);
   return dto;
 }
 
-/** 记录一次有效访问：原子占用额度后写访问日志，缓存命中与未命中走同一条路径。 */
-async function finishView(
-  deps: ShareServiceDeps,
+/** 预渲染签发的一次性查看凭证 Cookie 名。 */
+export const SHARE_VIEW_COOKIE_NAME = 'tripatlas_share_view';
+
+/** 预渲染查看凭证 Cookie 只在公开分享 API 路径上回传。 */
+export const SHARE_VIEW_COOKIE_PATH = '/api/public';
+
+/** 预渲染查看凭证的有效期（秒）。 */
+export const SHARE_VIEW_COOKIE_MAX_AGE_SECONDS = 60;
+
+const SHARE_VIEW_DEDUP_PREFIX = 'share:view:';
+
+/**
+ * 为一次已计数的预渲染读取签发一次性查看凭证（存在进程内缓存，只能消费一次）。
+ *
+ * @param deps 依赖（使用分享缓存）。
+ * @param linkId 分享链接 id。
+ * @returns 随机凭证串（写入 HttpOnly Cookie）。
+ */
+export function issueShareViewDedup(deps: Pick<ShareServiceDeps, 'cache'>, linkId: string): string {
+  const nonce = newToken(16);
+  deps.cache.set(
+    `${SHARE_VIEW_DEDUP_PREFIX}${nonce}`,
+    linkId,
+    SHARE_VIEW_COOKIE_MAX_AGE_SECONDS * 1000,
+  );
+  return nonce;
+}
+
+/** 消费一次性查看凭证：仅当未过期且绑定到同一链接时返回 true（同步读取并删除，不会被重放）。 */
+function consumeShareViewDedup(
+  deps: Pick<ShareServiceDeps, 'cache'>,
+  nonce: string,
+  linkId: string,
+): boolean {
+  const key = `${SHARE_VIEW_DEDUP_PREFIX}${nonce}`;
+  const boundLinkId = deps.cache.get<string>(key);
+  if (!boundLinkId || boundLinkId !== linkId) return false;
+  deps.cache.delete(key);
+  return true;
+}
+
+/** 构造预渲染成功响应里的 Set-Cookie 头。 */
+export function buildShareViewCookie(nonce: string): string {
+  return (
+    `${SHARE_VIEW_COOKIE_NAME}=${encodeURIComponent(nonce)}; Path=${SHARE_VIEW_COOKIE_PATH}; ` +
+    `Max-Age=${SHARE_VIEW_COOKIE_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax`
+  );
+}
+
+/** 构造清除查看凭证的 Set-Cookie 头。 */
+export function buildClearShareViewCookie(): string {
+  return `${SHARE_VIEW_COOKIE_NAME}=; Path=${SHARE_VIEW_COOKIE_PATH}; Max-Age=0; HttpOnly; SameSite=Lax`;
+}
+
+/** 从 Cookie 请求头里读取指定 Cookie 值。 */
+export function readCookieValue(header: string | undefined, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
+    const raw = part.slice(eq + 1).trim();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * 记录一次有效访问：原子占用额度后写访问日志，缓存命中与未命中走同一条路径。
+ *
+ * @returns 是否成功占用额度并写入访问日志。
+ */
+export async function recordShareView(
+  deps: Pick<ShareServiceDeps, 'share'>,
   linkId: string,
   ip: string,
   userAgent: string | null,
-  options: { countView?: boolean },
-): Promise<void> {
-  if (options.countView === false) return;
+): Promise<boolean> {
   const at = nowIso();
   const consumed = await deps.share.consumeView(linkId, at, at);
-  if (!consumed) {
-    throw new AppError(410, 'LINK_EXPIRED', { reason: 'max_views' }, '链接访问次数已达上限');
-  }
+  if (!consumed) return false;
   await deps.share.logAccess({
     id: newId('slog'),
     linkId,
@@ -430,6 +499,34 @@ async function finishView(
     ipPrefix: ipPrefix(ip),
     userAgent,
   });
+  return true;
+}
+
+/** 记录一次有效访问；额度用尽时按统一公开口径抛 410。 */
+async function finishView(
+  deps: Pick<ShareServiceDeps, 'share'>,
+  linkId: string,
+  ip: string,
+  userAgent: string | null,
+): Promise<void> {
+  const consumed = await recordShareView(deps, linkId, ip, userAgent);
+  if (!consumed) {
+    throw new AppError(410, 'LINK_EXPIRED', { reason: 'max_views' }, '链接访问次数已达上限');
+  }
+}
+
+/**
+ * 按加盐 HMAC 令牌哈希查找分享链接（不做状态校验）。
+ *
+ * @param deps 依赖（令牌盐与分享仓储）。
+ * @param token 明文令牌。
+ * @returns 分享链接行（不存在则 undefined）。
+ */
+export async function findShareLinkByToken(
+  deps: Pick<ShareServiceDeps, 'share' | 'shareTokenSalt'>,
+  token: string,
+): Promise<ShareLinkRow | undefined> {
+  return deps.share.findByTokenHash(hashShareToken(token, deps.shareTokenSalt));
 }
 
 /**
@@ -439,8 +536,8 @@ async function finishView(
  * @param row 分享链接行。
  * @returns 行程版本行（没有则 undefined）。
  */
-async function findSharedItinerary(
-  deps: ShareServiceDeps,
+export async function findSharedItinerary(
+  deps: Pick<ShareServiceDeps, 'share'>,
   row: ShareLinkRow,
 ): Promise<Awaited<ReturnType<ShareRepository['findActiveItinerary']>>> {
   if (row.mode === 'frozen') {
