@@ -118,7 +118,7 @@ const commandEnvelopeSchema = z
     command: z.enum(COMMANDS),
     payload: z.unknown().optional(),
     base_revision_id: z.string().min(1).max(256).nullish(),
-    base_tokens: z.record(z.string()).optional(),
+    base_tokens: z.record(z.string(), z.string()).optional(),
     client_mutation_id: z.string().trim().min(1).max(128).optional(),
     idempotency_key: z.string().trim().min(1).max(128).optional(),
   })
@@ -165,7 +165,7 @@ const planUpdatePayloadSchema = z
     travelers: safeInt({ min: 0, max: 1_000_000 }).optional(),
     budget_low_cents: safeInt({ min: 0 }).nullable().optional(),
     budget_high_cents: safeInt({ min: 0 }).nullable().optional(),
-    preferences: z.record(z.unknown()).optional(),
+    preferences: z.record(z.string(), z.unknown()).optional(),
     accommodation_standard: z.string().max(200).nullable().optional(),
     member_roles: z.array(z.string().max(60)).max(50).optional(),
     notes: z.string().max(5000).nullable().optional(),
@@ -195,7 +195,7 @@ const memberUnlinkPayloadSchema = z.object({ member_id: z.string().min(1).max(12
 
 const versionCreatePayloadSchema = z
   .object({
-    payload: z.record(z.unknown()),
+    payload: z.record(z.string(), z.unknown()),
     base_version_id: z.string().min(1).max(120).nullable().optional(),
     expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
     source: z.enum(ITINERARY_VERSION_SOURCES).optional(),
@@ -244,8 +244,8 @@ const expenseCreatePayloadSchema = z
     quantity: z.number().nonnegative().nullable().optional(),
     split_mode: z.enum(SPLIT_MODES),
     participants: z.array(z.string().min(1).max(120)).max(300).optional(),
-    shares: z.record(safeIntSchema).optional(),
-    ratios: z.record(z.number().positive()).optional(),
+    shares: z.record(z.string(), safeIntSchema).optional(),
+    ratios: z.record(z.string(), z.number().positive()).optional(),
     note: z.string().max(2000).nullable().optional(),
     attachment_ids: z.array(z.string().min(1).max(120)).max(100).optional(),
     related_expense_id: z.string().min(1).max(120).nullable().optional(),
@@ -272,8 +272,8 @@ const expenseUpdatePayloadSchema = z
     quantity: z.number().nonnegative().nullable().optional(),
     split_mode: z.enum(SPLIT_MODES).optional(),
     participants: z.array(z.string().min(1).max(120)).max(300).optional(),
-    shares: z.record(safeIntSchema).optional(),
-    ratios: z.record(z.number().positive()).optional(),
+    shares: z.record(z.string(), safeIntSchema).optional(),
+    ratios: z.record(z.string(), z.number().positive()).optional(),
     note: z.string().max(2000).nullable().optional(),
     attachment_ids: z.array(z.string().min(1).max(120)).max(100).optional(),
     related_expense_id: z.string().min(1).max(120).nullable().optional(),

@@ -696,7 +696,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       binding_session_id: z.string().min(1),
       preview_token: z.string().min(1),
       manifest_hash: z.string().min(1).max(200),
-      local_plans: z.record(z.record(z.unknown())),
+      local_plans: z.record(z.string(), z.record(z.string(), z.unknown())),
     })
     .strict();
 
@@ -1256,7 +1256,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
 
   const pushSchema = z
     .object({
-      ops: z.array(z.record(z.unknown())).min(1).max(config.syncPushMaxBatch),
+      ops: z.array(z.record(z.string(), z.unknown())).min(1).max(config.syncPushMaxBatch),
     })
     .strict();
 

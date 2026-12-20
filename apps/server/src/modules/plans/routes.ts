@@ -46,7 +46,7 @@ const planFormBase = z.object({
   days: z.number().int().min(1).max(365).nullish(),
   notes: z.string().max(4000).nullish(),
   special_needs: z.string().max(2000).nullish(),
-  preferences: z.record(z.unknown()).optional(),
+  preferences: z.record(z.string(), z.unknown()).optional(),
   must_visit: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
   avoid: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
   budget_low_cents: z.number().int().min(0).nullish(),

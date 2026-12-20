@@ -48,7 +48,7 @@ const issueSchema = z
 const createDraftSchema = z
   .object({
     /** 完整行程载荷（与 `itinerary_versions.data_json` 同构）。 */
-    payload: z.record(z.unknown()),
+    payload: z.record(z.string(), z.unknown()),
     source_channel: z.enum(DRAFT_SOURCE_CHANNELS),
     /** 基准版本 ID（优先；数字版本号仅兼容旧客户端）。 */
     base_version_id: z.string().trim().min(1).max(128).nullable().optional(),

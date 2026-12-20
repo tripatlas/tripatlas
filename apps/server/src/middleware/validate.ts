@@ -15,7 +15,7 @@ import type { ZodTypeAny } from 'zod';
 import { AppError } from '../lib/errors.js';
 
 /** 把 zod 的 issue 列表压成字段级错误映射。 */
-function toFieldErrors(error: { issues: { path: (string | number)[]; message: string }[] }): Record<string, string[]> {
+function toFieldErrors(error: { issues: { path: readonly PropertyKey[]; message: string }[] }): Record<string, string[]> {
   const fields: Record<string, string[]> = {};
   for (const issue of error.issues) {
     const key = issue.path.length > 0 ? issue.path.map(String).join('.') : '_root';

@@ -394,7 +394,7 @@ export function createAdminRouter(deps: AdminServiceDeps): Router {
           amount: z.number().int(),
           amount_cny: z.number().int().optional(),
           unit_price: z.number().int().optional(),
-          shares: z.record(z.number().int()).optional(),
+          shares: z.record(z.string(), z.number().int()).optional(),
         })
         .strict(),
     ),
