@@ -54,7 +54,7 @@ import {
   type SyncAck,
   type SyncAckResult,
 } from './boundSyncState.js';
-import { materializePlanProjection } from './projectionMaterializer.js';
+import { materializePlanProjection, ownerAccountLinks } from './projectionMaterializer.js';
 import { createSqliteWorkspaceStoreForExecutor } from './workspaceStore.js';
 
 // 公开类型与错误类从共享核重导出，保持既有导入路径不变。
@@ -239,7 +239,13 @@ export async function openBoundTxRuntime(
       listConflicts(overlay).filter((conflict) => targetPlanId === undefined || conflict.planId === targetPlanId),
     async materialize(targetPlanId: string): Promise<PlanProjection> {
       const projection = projectPlan(overlay, targetPlanId);
-      await materializePlanProjection(tx, projection, { now });
+      await materializePlanProjection(tx, projection, {
+        now,
+        accountLinks: ownerAccountLinks(
+          projection,
+          typeof binding.account_id === 'string' ? binding.account_id : undefined,
+        ),
+      });
       return projection;
     },
     async finalize(_changedPlanIds: readonly string[]): Promise<void> {

@@ -27,7 +27,7 @@ type Row = Record<string, unknown>;
 export interface MaterializePlanOptions {
   /** 新建行缺少时间戳时使用的 ISO 时间。 */
   now: string;
-  /** 成员账号链接（本地通常为空，由账号表单独维护）。 */
+  /** 成员账号链接（按成员 ID 索引；传入时视为完整映射，缺省成员会清空账号链接）。 */
   accountLinks?: Readonly<Record<string, string | null | undefined>>;
 }
 
@@ -173,9 +173,15 @@ async function materializePlanRow(
   }
 }
 
-async function materializeMembers(executor: SqliteExecutor, projection: PlanProjection, now: string): Promise<void> {
+async function materializeMembers(
+  executor: SqliteExecutor,
+  projection: PlanProjection,
+  now: string,
+  accountLinks?: Readonly<Record<string, string | null | undefined>>,
+): Promise<void> {
   const planId = projection.planId;
   const members = collectProjectedMembers(projection);
+  const authoritativeLinks = accountLinks !== undefined;
   for (const member of members) {
     const existingRows = await executor.query<Row>(
       'SELECT * FROM plan_members WHERE plan_id = ? AND member_id = ?',
@@ -201,17 +207,42 @@ async function materializeMembers(executor: SqliteExecutor, projection: PlanProj
          VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`,
         [planId, member.memberId, role, displayName, now, seq, status],
       );
-      await executor.execute(
-        `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
-         VALUES (?, ?, NULL, 'none', NULL)
-         ON CONFLICT(plan_id, member_id) DO NOTHING`,
-        [planId, member.memberId],
-      );
     } else {
       await executor.execute(
         `UPDATE plan_members SET role = ?, display_name = ?, seq = ?, status = ?
          WHERE plan_id = ? AND member_id = ?`,
         [role, displayName, seq, status, planId, member.memberId],
+      );
+    }
+
+    if (!authoritativeLinks) {
+      if (!existing) {
+        await executor.execute(
+          `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+           VALUES (?, ?, NULL, 'none', NULL)
+           ON CONFLICT(plan_id, member_id) DO NOTHING`,
+          [planId, member.memberId],
+        );
+      }
+      continue;
+    }
+
+    const rawLink = accountLinks[member.memberId];
+    const link = typeof rawLink === 'string' && rawLink.length > 0 ? rawLink : null;
+    if (link === null) {
+      await executor.execute(
+        `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+         VALUES (?, ?, NULL, 'none', NULL)
+         ON CONFLICT(plan_id, member_id) DO UPDATE SET
+           user_id = NULL, contact_type = 'none', contact_value = NULL`,
+        [planId, member.memberId],
+      );
+    } else {
+      await executor.execute(
+        `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+         VALUES (?, ?, ?, 'none', NULL)
+         ON CONFLICT(plan_id, member_id) DO UPDATE SET user_id = excluded.user_id`,
+        [planId, member.memberId, link],
       );
     }
   }
@@ -467,6 +498,18 @@ async function materializeExpenses(executor: SqliteExecutor, projection: PlanPro
   }
 }
 
+/** 账号模式下把投影中的 active owner 映射到当前账号，供绑定计划的本地物化使用。 */
+export function ownerAccountLinks(
+  projection: PlanProjection,
+  accountId: string | null | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (typeof accountId !== 'string' || accountId.length === 0) return undefined;
+  const owner = collectProjectedMembers(projection).find(
+    (member) => member.status === 'active' && member.role === 'owner',
+  );
+  return owner ? { [owner.memberId]: accountId } : {};
+}
+
 /**
  * 将单个计划的投影物化到本地业务表。
  *
@@ -480,7 +523,7 @@ export async function materializePlanProjection(
   options: MaterializePlanOptions,
 ): Promise<void> {
   await materializePlanRow(executor, projection, options);
-  await materializeMembers(executor, projection, options.now);
+  await materializeMembers(executor, projection, options.now, options.accountLinks);
   await materializeVersions(executor, projection, options.now);
   await materializeAttachments(executor, projection, options.now);
   await materializeExpenses(executor, projection, options.now);

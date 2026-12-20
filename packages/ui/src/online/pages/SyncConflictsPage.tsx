@@ -6,7 +6,7 @@
  */
 
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -24,16 +24,19 @@ import {
   formatSyncConflictValue,
 } from '@tripatlas/core/sync';
 
+import { Icon } from '../components/Icon.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import {
   notifySyncConflictsChanged,
   useRefreshOnFocus,
   useSyncPortRefresh,
 } from '../hooks/useRefreshOnFocus.js';
+import { resolveBackTarget } from '../lib/navigation.js';
 import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
 
 export function SyncConflictsPage(): JSX.Element {
   const { planId = '' } = useParams<{ planId: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const services = useOnlineServices();
   const [busy, setBusy] = useState<string | null>(null);
@@ -64,6 +67,11 @@ export function SyncConflictsPage(): JSX.Element {
     })),
   );
 
+  function handleBack() {
+    const target = resolveBackTarget(location, `/plans/${encodeURIComponent(planId)}/profile`);
+    navigate(target.to, { state: target.state });
+  }
+
   async function handleResolve(conflict: OnlineSyncConflict, candidateId: string) {
     setBusy(`${conflict.conflictId}:${candidateId}`);
     setError(null);
@@ -89,8 +97,15 @@ export function SyncConflictsPage(): JSX.Element {
       data-testid="sync-conflicts-page"
     >
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Button variant="text" onClick={() => navigate(`/plans/${encodeURIComponent(planId)}/profile`)}>
-          返回计划资料
+        <Button
+          variant="outlined"
+          size="small"
+          className="ta-back-button"
+          startIcon={<Icon name="arrow-left" size={16} />}
+          onClick={handleBack}
+          data-testid="sync-conflicts-back"
+        >
+          返回
         </Button>
         <Typography variant="h5" component="h1" sx={{ flex: 1 }}>
           同步冲突

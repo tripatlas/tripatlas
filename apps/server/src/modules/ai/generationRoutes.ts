@@ -5,6 +5,7 @@
  * |---|---|---|---|
  * | GET | `/api/plans/:planId/ai-options` | itinerary:read | 当前用户可用来源 / 默认来源 / 今日剩余次数 |
  * | POST | `/api/plans/:planId/ai-generations` | itinerary:write | 提交生成任务（需幂等键） |
+ * | GET | `/api/plans/:planId/ai-generations/active` | itinerary:read | 当前用户在该计划进行中的生成任务 |
  * | GET | `/api/ai-generations/:jobId` | 发起人 | 轮询任务状态 |
  * | POST | `/api/ai-generations/:jobId/adopt` | 发起人 + itinerary:write | 正式写回生成草稿（已绑定计划经命令层） |
  * | POST | `/api/ai-generations/:jobId/cancel` | 发起人 | 取消任务 |
@@ -21,6 +22,7 @@ import { validateBody } from '../../middleware/validate.js';
 import {
   adoptGenerationDraft,
   createGenerationJob,
+  getActiveGenerationJob,
   getGenerationJob,
   getGenerationOptions,
   type AiGenerationDeps,
@@ -97,6 +99,16 @@ export function createAiGenerationRouter(deps: AiGenerationRouteDeps): Router {
         deps.runner,
       );
       res.status(result.created ? 202 : 200).json(result.job);
+    },
+  );
+
+  router.get(
+    '/plans/:planId/ai-generations/active',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:read'),
+    async (req: Request, res: Response) => {
+      const job = await getActiveGenerationJob(deps.generation, String(req.params['planId']), req.user!.id);
+      res.status(200).json({ job });
     },
   );
 

@@ -252,6 +252,10 @@ export const aiApi = {
 
   getGenerationOptions: (planId: string) =>
     request<AiGenerationOptionsView>(`/api/plans/${encodeURIComponent(planId)}/ai-options`),
+  getActiveGeneration: (planId: string) =>
+    request<{ job: AiGenerationJob | null }>(`/api/plans/${encodeURIComponent(planId)}/ai-generations/active`).then(
+      (r) => r.job,
+    ),
   createGeneration: (planId: string, body: CreateAiGenerationInput) =>
     request<AiGenerationJob>(`/api/plans/${encodeURIComponent(planId)}/ai-generations`, {
       method: 'POST',

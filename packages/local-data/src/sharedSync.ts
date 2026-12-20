@@ -155,6 +155,83 @@ export async function hasSharedCopies(executor: SqliteExecutor): Promise<boolean
   return Number(rows[0]?.total ?? 0) > 0;
 }
 
+/** 规范化共享副本的成员→账号链接：忽略空值，并保证当前账号只对应自己在计划内的成员。 */
+export function normalizeSharedAccountLinks(
+  copy: Pick<SharedCopyRow, 'account_id' | 'member_id'>,
+  links?: Readonly<Record<string, string | null | undefined>>,
+): Record<string, string> {
+  const normalized: Record<string, string> = {};
+  if (links) {
+    for (const [memberId, accountId] of Object.entries(links)) {
+      if (!memberId || typeof accountId !== 'string' || accountId.length === 0) continue;
+      normalized[memberId] = accountId;
+    }
+  }
+  const currentAccount = typeof copy.account_id === 'string' && copy.account_id.length > 0 ? copy.account_id : null;
+  if (currentAccount && copy.member_id) {
+    for (const [memberId, accountId] of Object.entries(normalized)) {
+      if (accountId === currentAccount && memberId !== copy.member_id) delete normalized[memberId];
+    }
+    normalized[copy.member_id] = currentAccount;
+  }
+  return normalized;
+}
+
+function sameAccountLinkMap(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
+async function readStoredSharedAccountLinks(
+  executor: SqliteExecutor,
+  planId: string,
+): Promise<Record<string, string>> {
+  const rows = await executor.query<{ member_id?: unknown; account_id?: unknown }>(
+    'SELECT member_id, account_id FROM sync_member_links WHERE plan_id = ? ORDER BY member_id ASC',
+    [planId],
+  );
+  const links: Record<string, string> = {};
+  for (const row of rows) {
+    if (typeof row.member_id !== 'string' || row.member_id.length === 0) continue;
+    if (typeof row.account_id !== 'string' || row.account_id.length === 0) continue;
+    links[row.member_id] = row.account_id;
+  }
+  return links;
+}
+
+/** 写入共享副本的成员账号链接；返回链接映射是否发生变化。 */
+async function replaceSharedPlanAccountLinks(
+  executor: SqliteExecutor,
+  planId: string,
+  links: Readonly<Record<string, string>>,
+): Promise<boolean> {
+  const existing = await readStoredSharedAccountLinks(executor, planId);
+  if (sameAccountLinkMap(existing, links)) return false;
+  await executor.execute('DELETE FROM sync_member_links WHERE plan_id = ?', [planId]);
+  for (const memberId of Object.keys(links).sort()) {
+    const accountId = links[memberId];
+    if (!accountId) continue;
+    await executor.execute(
+      'INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES (?, ?, ?)',
+      [planId, memberId, accountId],
+    );
+  }
+  return true;
+}
+
+async function sharedAccountLinksFor(
+  executor: SqliteExecutor,
+  planId: string,
+  copy: Pick<SharedCopyRow, 'account_id' | 'member_id'>,
+): Promise<Record<string, string>> {
+  return normalizeSharedAccountLinks(copy, await readStoredSharedAccountLinks(executor, planId));
+}
+
 async function listSharedOutbox(
   executor: SqliteExecutor,
   planId: string,
@@ -246,6 +323,7 @@ async function deleteSharedBusinessRows(tx: SqliteExecutor, planId: string): Pro
   await tx.execute('DELETE FROM expenses WHERE plan_id = ?', [planId]);
   await tx.execute('DELETE FROM attachments WHERE plan_id = ?', [planId]);
   await tx.execute('DELETE FROM itinerary_versions WHERE plan_id = ?', [planId]);
+  await tx.execute('DELETE FROM sync_member_links WHERE plan_id = ?', [planId]);
   await tx.execute('DELETE FROM plan_member_accounts WHERE plan_id = ?', [planId]);
   await tx.execute('DELETE FROM plan_members WHERE plan_id = ?', [planId]);
   await tx.execute('DELETE FROM drafts WHERE plan_id = ?', [planId]);
@@ -380,7 +458,8 @@ export async function openSharedTxRuntime(
     getActiveConflicts: () => listConflicts(overlay).filter((conflict) => conflict.planId === planId),
     async materialize(): Promise<PlanProjection> {
       const projection = projectPlan(overlay, planId);
-      await materializePlanProjection(tx, projection, { now });
+      const accountLinks = await sharedAccountLinksFor(tx, planId, sharedCopy);
+      await materializePlanProjection(tx, projection, { now, accountLinks });
       return projection;
     },
     async finalize(): Promise<void> {
@@ -401,6 +480,7 @@ export interface BootstrapSharedCopyInput {
   snapshot: Record<string, unknown>;
   now: string;
   replicaId: string;
+  accountLinks?: Readonly<Record<string, string | null | undefined>>;
 }
 
 function sharedWrapper(input: BootstrapSharedCopyInput): SyncSnapshotWrapper {
@@ -476,8 +556,10 @@ export async function bootstrapSharedCopy(
     );
 
     const updatedCopy = (await readSharedCopy(tx, input.planId))!;
+    const accountLinks = normalizeSharedAccountLinks(updatedCopy, input.accountLinks);
+    await replaceSharedPlanAccountLinks(tx, input.planId, accountLinks);
     const { overlay } = await loadSharedOverlay(tx, updatedCopy, state);
-    await materializePlanProjection(tx, projectPlan(overlay, input.planId), { now: input.now });
+    await materializePlanProjection(tx, projectPlan(overlay, input.planId), { now: input.now, accountLinks });
     await refreshSharedConflicts(tx, input.planId, overlay, input.now);
     await markBlobsMissing(tx, shas, input.now);
     return { changedPlanIds: [input.planId] };
@@ -563,7 +645,8 @@ export async function applySharedRemotePage(
     );
     const updatedCopy = (await readSharedCopy(tx, input.planId))!;
     const { overlay } = await loadSharedOverlay(tx, updatedCopy, state);
-    await materializePlanProjection(tx, projectPlan(overlay, input.planId), { now: input.now });
+    const accountLinks = await sharedAccountLinksFor(tx, input.planId, updatedCopy);
+    await materializePlanProjection(tx, projectPlan(overlay, input.planId), { now: input.now, accountLinks });
     await refreshSharedConflicts(tx, input.planId, overlay, input.now);
     return { applied, duplicate, skipped, librarySeq: nextLibrarySeq };
   });
@@ -669,6 +752,21 @@ interface DiscoveryPlan {
   librarySeq: number;
   role: string;
   memberId: string;
+  accountLinks: Record<string, string | null>;
+}
+
+function parseAccountLinks(value: unknown): Record<string, string | null> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const links: Record<string, string | null> = {};
+  for (const [memberId, accountId] of Object.entries(value as Row)) {
+    if (!memberId) continue;
+    if (accountId === null) {
+      links[memberId] = null;
+      continue;
+    }
+    if (typeof accountId === 'string' && accountId.length > 0) links[memberId] = accountId;
+  }
+  return links;
 }
 
 function parseDiscovery(json: unknown): DiscoveryPlan[] {
@@ -696,9 +794,27 @@ function parseDiscovery(json: unknown): DiscoveryPlan[] {
       librarySeq: row['library_seq'],
       role: row['role'],
       memberId: row['member_id'],
+      accountLinks: parseAccountLinks(row['account_links']),
     });
   }
   return plans;
+}
+
+/** 成员账号链接变化后，用现有副本状态重新物化本地业务表。 */
+async function rematerializeSharedCopy(
+  driver: SqliteDriver,
+  planId: string,
+  now: string,
+): Promise<void> {
+  await driver.transaction(async (tx) => {
+    const copy = await readSharedCopy(tx, planId);
+    if (!copy) return;
+    const state = restoreSharedState(copy);
+    const { overlay } = await loadSharedOverlay(tx, copy, state);
+    const accountLinks = await sharedAccountLinksFor(tx, planId, copy);
+    await materializePlanProjection(tx, projectPlan(overlay, planId), { now, accountLinks });
+    await refreshSharedConflicts(tx, planId, overlay, now);
+  });
 }
 
 function classifyThrownFailure(error: unknown): SharedSyncFailure {
@@ -880,6 +996,7 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
           snapshot: body['snapshot'] as Record<string, unknown>,
           now,
           replicaId: copy?.library_id === plan.libraryId ? copy.replica_id : deps.generateReplicaId(),
+          accountLinks: { ...parseAccountLinks(body['account_links']), ...plan.accountLinks },
         });
         copy = await readSharedCopy(driver, plan.planId);
         changed.add(plan.planId);
@@ -890,11 +1007,13 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
       if (!copy) continue;
 
       // 成员身份/角色刷新（同一计划、同库；成员移除会导致下一轮发现不再返回并清理副本）。
+      let identityChanged = false;
       if (
         copy.member_id !== plan.memberId ||
         copy.role !== plan.role ||
         copy.account_id !== accountId
       ) {
+        identityChanged = true;
         if (copy.role !== plan.role) {
           roleChanges.push({ planId: plan.planId, previousRole: copy.role, role: plan.role });
         }
@@ -905,6 +1024,12 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         copy = (await readSharedCopy(driver, plan.planId))!;
       }
       if (!copy) continue;
+      const desiredAccountLinks = normalizeSharedAccountLinks(copy, plan.accountLinks);
+      const accountLinksChanged = await replaceSharedPlanAccountLinks(driver, plan.planId, desiredAccountLinks);
+      if (identityChanged || accountLinksChanged) {
+        await rematerializeSharedCopy(driver, plan.planId, now);
+        changed.add(plan.planId);
+      }
       const activeCopy = copy;
 
       // 推送待发操作（循环批量直到清空或遇到重试类）。
@@ -1189,7 +1314,8 @@ async function applySharedPushResults(
     );
     const updatedCopy = (await readSharedCopy(tx, input.planId))!;
     const { overlay } = await loadSharedOverlay(tx, updatedCopy, state);
-    await materializePlanProjection(tx, projectPlan(overlay, input.planId), { now: input.now });
+    const accountLinks = await sharedAccountLinksFor(tx, input.planId, updatedCopy);
+    await materializePlanProjection(tx, projectPlan(overlay, input.planId), { now: input.now, accountLinks });
     await refreshSharedConflicts(tx, input.planId, overlay, input.now);
   });
 }

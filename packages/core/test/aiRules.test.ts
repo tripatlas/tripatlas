@@ -121,6 +121,37 @@ describe('共享核心 AI 协议请求与响应规则', () => {
     expect(regular.headers['x-opencode-session']).toBeUndefined();
   });
 
+  it('OpenCode Go 的 DeepSeek 推理模型关闭思考并提高输出额度，其他模型与网关不附加', () => {
+    const goConfig = {
+      protocol: 'openai_chat' as const,
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'deepseek-v4.1-flash',
+      apiKey: 'oc_sk_test_key',
+    };
+    const flashBody = JSON.parse(buildAiGenerateRequest(goConfig, '生成行程', { maxTokens: 8192 }).body);
+    expect(flashBody.reasoning_effort).toBe('none');
+    expect(flashBody.max_tokens).toBe(16384);
+    const reasonerBody = JSON.parse(
+      buildAiGenerateRequest({ ...goConfig, model: 'deepseek-reasoner' }, 'x', { maxTokens: 8192 }).body,
+    );
+    expect(reasonerBody.reasoning_effort).toBe('none');
+    expect(reasonerBody.max_tokens).toBe(16384);
+    const otherBody = JSON.parse(
+      buildAiGenerateRequest({ ...goConfig, model: 'subq-savant-1.4-free' }, 'x', { maxTokens: 8192 }).body,
+    );
+    expect(otherBody.reasoning_effort).toBeUndefined();
+    expect(otherBody.max_tokens).toBe(8192);
+    expect(
+      JSON.parse(
+        buildAiGenerateRequest(
+          { ...goConfig, baseUrl: 'https://api.example.com/v1' },
+          '生成行程',
+          { maxTokens: 8192 },
+        ).body,
+      ).reasoning_effort,
+    ).toBeUndefined();
+  });
+
   it('按协议提取响应文本，结构不符标记为 malformed', () => {
     expect(
       extractAiProviderText('openai_chat', {
@@ -146,5 +177,60 @@ describe('共享核心 AI 协议请求与响应规则', () => {
     expect(extractAiProviderText('gemini_generate', { candidates: [] })).toMatchObject({
       malformed: true,
     });
+  });
+
+  it('区分推理耗尽、仅返回推理与拒绝回答，不误报结构无法识别', () => {
+    expect(
+      extractAiProviderText('openai_chat', {
+        choices: [{ message: { content: null, reasoning_content: '想了很久' }, finish_reason: 'length' }],
+      }),
+    ).toMatchObject({ text: '', truncated: true });
+    expect(
+      extractAiProviderText('openai_chat', {
+        choices: [{ message: { content: null, reasoning_content: '只推理' }, finish_reason: 'stop' }],
+      }),
+    ).toMatchObject({ text: '', reasoningOnly: true });
+    expect(
+      extractAiProviderText('openai_chat', {
+        choices: [
+          {
+            message: {
+              content: [
+                { type: 'reasoning', text: '推理' },
+                { type: 'text', text: '正文' },
+              ],
+            },
+            finish_reason: 'stop',
+          },
+        ],
+      }),
+    ).toEqual({ text: '正文' });
+    expect(
+      extractAiProviderText('anthropic_messages', {
+        content: [{ type: 'thinking', thinking: '想' }],
+        stop_reason: 'max_tokens',
+      }),
+    ).toMatchObject({ text: '', truncated: true });
+    expect(
+      extractAiProviderText('anthropic_messages', {
+        content: [{ type: 'thinking', thinking: '想' }],
+        stop_reason: 'end_turn',
+      }),
+    ).toMatchObject({ text: '', reasoningOnly: true });
+    expect(
+      extractAiProviderText('gemini_generate', {
+        candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ thought: true, text: '想' }] } }],
+      }),
+    ).toMatchObject({ text: '', truncated: true });
+    expect(
+      extractAiProviderText('gemini_generate', {
+        candidates: [{ content: { parts: [{ thought: true, text: '想' }] } }],
+      }),
+    ).toMatchObject({ text: '', reasoningOnly: true });
+    expect(
+      extractAiProviderText('openai_chat', {
+        choices: [{ message: { content: null, refusal: '不能帮助' }, finish_reason: 'stop' }],
+      }),
+    ).toMatchObject({ text: '', error: '模型拒绝回答：不能帮助' });
   });
 });

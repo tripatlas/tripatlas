@@ -449,14 +449,20 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     cleanup();
 
     await renderPlanDetail('admin', 'itinerary');
-    fireEvent.click(screen.getByTestId('detail-more'));
-    await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+    const adminMore = screen.queryByTestId('detail-more');
+    if (adminMore) {
+      fireEvent.click(adminMore);
+      await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+    }
     expect(screen.queryByTestId('delete-plan')).toBeNull();
     cleanup();
 
     await renderPlanDetail('participant', 'itinerary');
-    fireEvent.click(screen.getByTestId('detail-more'));
-    await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+    const participantMore = screen.queryByTestId('detail-more');
+    if (participantMore) {
+      fireEvent.click(participantMore);
+      await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
+    }
     expect(screen.queryByTestId('delete-plan')).toBeNull();
     cleanup();
   });

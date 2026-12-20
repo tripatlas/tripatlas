@@ -7,7 +7,7 @@
  * - 已绑定空间由服务端能力清单决定可用扩展，不因平台（Web/移动端）写死差异。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, configure, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, configure, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { hasFeature, type CapabilityProfile } from '@tripatlas/core';
 import type {
@@ -98,8 +98,14 @@ function makeServices(plans: OnlinePlanSummary[] = []) {
   return services;
 }
 
-function AppRoutes({ capabilities }: { capabilities: CapabilityProfile }): JSX.Element | null {
-  return useRoutes(createOnlineRoutes(capabilities));
+function AppRoutes({
+  capabilities,
+  localSettings,
+}: {
+  capabilities: CapabilityProfile;
+  localSettings?: boolean;
+}): JSX.Element | null {
+  return useRoutes(createOnlineRoutes(capabilities, { localSettings }));
 }
 
 function renderAt(
@@ -108,7 +114,12 @@ function renderAt(
   {
     session = SESSION_USER,
     services = makeServices(),
-  }: { session?: Session | null; services?: ReturnType<typeof makeServices> } = {},
+    localSettings = false,
+  }: {
+    session?: Session | null;
+    services?: ReturnType<typeof makeServices>;
+    localSettings?: boolean;
+  } = {},
 ) {
   const view = render(
     <CapabilityProvider capabilities={capabilities}>
@@ -116,7 +127,7 @@ function renderAt(
         <SessionProvider>
           <OnlineServicesProvider services={services}>
             <MemoryRouter initialEntries={[path]}>
-              <AppRoutes capabilities={capabilities} />
+              <AppRoutes capabilities={capabilities} localSettings={localSettings} />
             </MemoryRouter>
           </OnlineServicesProvider>
         </SessionProvider>
@@ -144,17 +155,28 @@ describe('能力行为矩阵 · 档案能力集合', () => {
 });
 
 describe('能力行为矩阵 · 未绑定本地空间（local-unbound）', () => {
-  it('只保留本地导航、设置页与本地计划入口，不渲染账号/退出/管理入口', async () => {
-    renderAt(LOCAL_UNBOUND, '/plans', { session: null });
+  it('只保留本地导航、齿轮设置入口与本地计划入口，不渲染头像/账号/退出/管理入口', async () => {
+    renderAt(LOCAL_UNBOUND, '/plans');
 
     expect(await screen.findByText('我的旅行计划')).toBeTruthy();
     expect(screen.getAllByRole('link', { name: '我的计划' })).toHaveLength(2);
     expect(screen.getAllByRole('link', { name: '生成行程' })).toHaveLength(2);
-    expect(screen.getAllByRole('link', { name: '设置' })).toHaveLength(2);
     expect(screen.queryByRole('link', { name: '平台管理' })).toBeNull();
     expect(screen.queryByText('退出')).toBeNull();
     expect(document.querySelector('[data-testid="admin-entry"]')).toBeNull();
-    expect(document.querySelector('[data-testid="current-user"]')?.tagName).not.toBe('A');
+    for (const nav of screen.getAllByRole('navigation')) {
+      expect(within(nav).queryByRole('link', { name: '设置' })).toBeNull();
+      expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+        '我的计划',
+        '生成行程',
+      ]);
+    }
+    const currentUser = screen.getByTestId('current-user');
+    expect(currentUser.tagName).toBe('A');
+    expect(currentUser.getAttribute('href')).toBe('/settings');
+    expect(currentUser.getAttribute('aria-label')).toBe('设置');
+    expect(currentUser.querySelector('.ta-avatar')).toBeNull();
+    expect(currentUser.textContent).toBe('');
   });
 
   it('无账号能力时绕过登录守卫，/settings 可达，账号/协作/分享/管理路由不存在', async () => {
@@ -207,6 +229,15 @@ describe('能力行为矩阵 · 已绑定基础能力（bound-basic）', () => {
 
     renderAt(BOUND_BASIC, '/settings', { session: SESSION_USER });
     await expectNotFound();
+  });
+
+  it('宿主开启本地设置路由时，账号模式下 /settings 仍可达且不进入主导航', async () => {
+    const view = renderAt(BOUND_BASIC, '/settings', { session: SESSION_USER, localSettings: true });
+    expect(await screen.findByTestId('settings-page')).toBeTruthy();
+    for (const nav of screen.getAllByRole('navigation')) {
+      expect(within(nav).queryByRole('link', { name: '设置' })).toBeNull();
+    }
+    view.unmount();
   });
 
   it.each(['/invite/token-1', '/s/token-1', '/admin'])(

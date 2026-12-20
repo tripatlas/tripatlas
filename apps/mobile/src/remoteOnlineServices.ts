@@ -370,6 +370,10 @@ export function createRemoteOnlineServices(
       call<string>('GET', `/plan/${encodeURIComponent(planId)}/ai.txt`, { text: true }),
     getGenerationOptions: (planId: string) =>
       call<AiGenerationOptionsView>('GET', `/api/plans/${encodeURIComponent(planId)}/ai-options`),
+    getActiveGeneration: (planId: string) =>
+      call<{ job: AiGenerationJob | null }>('GET', `/api/plans/${encodeURIComponent(planId)}/ai-generations/active`).then(
+        (r) => r.job ?? null,
+      ),
     startGeneration: (planId: string, input: CreateAiGenerationInput) =>
       call<AiGenerationJob>('POST', `/api/plans/${encodeURIComponent(planId)}/ai-generations`, {
         json: input,

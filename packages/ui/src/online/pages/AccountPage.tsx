@@ -258,6 +258,26 @@ export function AccountPage(): JSX.Element {
         </Paper>
       ) : null}
 
+      {services.sync || services.workspace || services.data ? (
+        <Paper variant="outlined" sx={{ p: 2, mb: 2 }} data-testid="account-settings-entry">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>设置</div>
+              <div className="ta-small ta-muted">工作区、个人 AI 配置、本地备份与同步与备份。</div>
+            </div>
+            <Button
+              component={Link}
+              to="/settings"
+              variant="outlined"
+              size="small"
+              data-testid="account-settings-link"
+            >
+              打开设置
+            </Button>
+          </div>
+        </Paper>
+      ) : null}
+
       {services.account ? (
         <Paper variant="outlined" sx={{ p: 2, mb: 2 }} data-testid="account-deletion-card">
           <div style={{ fontWeight: 700, marginBottom: 8 }}>账号注销</div>

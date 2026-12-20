@@ -545,6 +545,18 @@ describe('平台内 AI', () => {
     expect(submitted.status).toBe(202);
     const jobId = String(submitted.body['id']);
 
+    const active = await harness
+      .request()
+      .get(`/api/plans/${planId}/ai-generations/active`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(active.status).toBe(200);
+    expect((active.body['job'] as { id?: string } | null)?.id).toBe(jobId);
+    const foreignActive = await harness
+      .request()
+      .get(`/api/plans/${planId}/ai-generations/active`)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect([403, 404]).toContain(foreignActive.status);
+
     const intruder = await harness
       .request()
       .get(`/api/ai-generations/${jobId}`)
@@ -564,6 +576,12 @@ describe('平台内 AI', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(final.body['status']).toBe('cancelled');
     expect(final.body['draft_id']).toBeNull();
+    const activeAfter = await harness
+      .request()
+      .get(`/api/plans/${planId}/ai-generations/active`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(activeAfter.status).toBe(200);
+    expect(activeAfter.body['job']).toBeNull();
 
     // Fake provider 不感知 signal：执行器在落草稿前必须检查取消状态并丢弃结果。
     const drafts = await harness

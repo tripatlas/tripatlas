@@ -352,7 +352,7 @@ describe('移动在线能力运行时', () => {
     const cloud = createCapabilityProfile('cloud');
     expect(normalizeCapabilityHash('#/account', local)).toBe('#/settings');
     expect(normalizeCapabilityHash('#/plans', local)).toBeNull();
-    expect(normalizeCapabilityHash('#/settings?from=bind', cloud)).toBe('#/plans');
+    expect(normalizeCapabilityHash('#/settings?from=bind', cloud)).toBeNull();
     expect(normalizeCapabilityHash('#/account', cloud)).toBeNull();
     expect(capabilityProfileKey(cloud)).toBe([...cloud.features].sort().join('|'));
     const a = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });

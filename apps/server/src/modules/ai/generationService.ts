@@ -422,6 +422,16 @@ export async function getGenerationJob(
   return toJobView(row);
 }
 
+/** 读取当前用户在某计划上进行中的生成任务（用于跨页面/设备接续展示）。 */
+export async function getActiveGenerationJob(
+  deps: Pick<AiGenerationDeps, 'ai'>,
+  planId: string,
+  userId: string,
+): Promise<AiJobView | null> {
+  const row = await deps.ai.findActiveJob(userId, planId);
+  return row ? toJobView(row) : null;
+}
+
 /** 平台 AI 生成结果正式写回入参。 */
 export interface AdoptGenerationInput {
   expected_active_version_id?: string | null;

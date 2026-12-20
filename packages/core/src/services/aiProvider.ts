@@ -101,7 +101,10 @@ export async function callAiProvider(
     throw new AiProviderHttpError(response.status, message || `HTTP ${response.status}`);
   }
   if (extracted.malformed) {
-    throw new AiProviderHttpError(response.status, '模型返回的内容结构无法识别');
+    throw new AiProviderHttpError(
+      response.status,
+      '模型返回的内容结构无法识别，请检查协议与 Base URL 是否匹配（OpenAI 兼容需支持 /chat/completions）',
+    );
   }
   if (extracted.error && !extracted.text) {
     throw new AiProviderHttpError(response.status, extracted.error);
@@ -111,7 +114,9 @@ export async function callAiProvider(
       response.status,
       extracted.truncated
         ? '模型输出达到长度上限且未返回正文（推理模型可能耗尽输出额度）；请更换模型或提高输出额度后重试'
-        : '模型返回了空内容',
+        : extracted.reasoningOnly
+          ? '模型只返回了推理过程，没有给出最终回答；请更换非推理模型或提高输出额度后重试'
+          : '模型返回了空内容',
     );
   }
   return {

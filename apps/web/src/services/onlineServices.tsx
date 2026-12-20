@@ -166,6 +166,8 @@ export const webOnlineServices: OnlineServices = {
     getTxt: (planId: string) => guarded(() => getAiTxt(planId)),
     getGenerationOptions: (planId: string) =>
       guarded(() => onlineApi.getAiGenerationOptions(planId)),
+    getActiveGeneration: (planId: string) =>
+      guarded(() => onlineApi.getAiGenerationActive(planId)),
     startGeneration: (planId, input) =>
       guarded(() => onlineApi.startAiGeneration(planId, input)),
     getGeneration: (jobId: string) => guarded(() => onlineApi.getAiGeneration(jobId)),

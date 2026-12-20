@@ -27,7 +27,7 @@ import {
   refreshConflicts,
   refreshSyncMemberLinksInTx,
 } from './boundSyncState.js';
-import { materializePlanProjection } from './projectionMaterializer.js';
+import { materializePlanProjection, ownerAccountLinks } from './projectionMaterializer.js';
 import { SyncCoordinatorError } from './syncErrors.js';
 
 type Row = Record<string, unknown>;
@@ -285,7 +285,10 @@ export async function applyRemotePage(
     const { overlay } = await loadOverlayOn(tx, binding, state);
     for (const planId of affected) {
       const projection = projectPlan(overlay, planId);
-      await materializePlanProjection(tx, projection, { now });
+      await materializePlanProjection(tx, projection, {
+        now,
+        accountLinks: ownerAccountLinks(projection, binding.account_id),
+      });
     }
     await refreshConflicts(tx, overlay, now);
     await refreshSyncMemberLinksInTx(tx, binding.account_id);

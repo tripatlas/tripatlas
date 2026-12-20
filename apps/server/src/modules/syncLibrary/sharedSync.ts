@@ -68,6 +68,24 @@ function roleOf(raw: unknown): MemberRole {
   return raw === 'owner' || raw === 'admin' || raw === 'participant' ? raw : ('unknown' as MemberRole);
 }
 
+/** 计划有效成员及其账号链接（未绑定账号的成员映射为 null，供离线副本还原匿名/账号身份）。 */
+async function loadPlanAccountLinks(executor: SqlReader, planId: string): Promise<Record<string, string | null>> {
+  const rows = await executor.query<{ member_id: string; user_id: string | null }>(
+    `SELECT pm.member_id, pma.user_id
+       FROM plan_members pm
+       LEFT JOIN plan_member_accounts pma
+         ON pma.plan_id = pm.plan_id AND pma.member_id = pm.member_id
+      WHERE pm.plan_id = ? AND pm.status = 'active'
+      ORDER BY pm.seq ASC, pm.member_id ASC`,
+    [planId],
+  );
+  const links: Record<string, string | null> = {};
+  for (const row of rows.rows) {
+    links[row.member_id] = typeof row.user_id === 'string' && row.user_id.length > 0 ? row.user_id : null;
+  }
+  return links;
+}
+
 async function findMembership(executor: SqlReader, planId: string, userId: string): Promise<SharedMembership | null> {
   const bindingRows = await executor.query<BindingRow>('SELECT * FROM plan_library_bindings WHERE plan_id = ?', [planId]);
   const binding = bindingRows.rows[0];
@@ -237,6 +255,7 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
         library_seq: membership.library.library_seq,
         role: membership.role,
         member_id: membership.memberId,
+        account_links: await loadPlanAccountLinks(db, membership.planId),
       });
     }
     res.json({ plans });
@@ -260,6 +279,7 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
       epoch: membership.library.epoch,
       library_seq: membership.library.library_seq,
       snapshot,
+      account_links: await loadPlanAccountLinks(db, planId),
     });
   }));
 

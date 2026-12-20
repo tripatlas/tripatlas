@@ -30,6 +30,7 @@ import type {
   AiGenerationSource,
 } from '../types/ai.js';
 import { useOnlineServices } from '../services.js';
+import { useAppFeature } from '../appCapabilities.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { McpConnectionPanel } from './McpConnectionPanel.js';
 import { McpPromptBlock } from './McpPromptBlock.js';
@@ -109,6 +110,9 @@ export function AiDrawer({
 }: AiDrawerProps): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
+  const accountsEnabled = useAppFeature('accounts');
+  const accountTarget = accountsEnabled ? '/account' : '/settings';
+  const accountLabel = accountsEnabled ? '个人管理' : '设置';
   const isMobile = useMediaQuery('(max-width:768px)');
   const [mode, setMode] = useState<'platform' | 'external'>('platform');
   const [scenario, setScenario] = useState<ScenarioId>('plan');
@@ -549,7 +553,7 @@ export function AiDrawer({
             ) : null}
             {sourceHint ? (
               <Alert severity="info" data-testid="ai-no-source">
-                {sourceHint} 可前往 <Link to="/account">个人管理</Link> 配置个人 AI。
+                {sourceHint} 可前往 <Link to={accountTarget}>{accountLabel}</Link> 配置个人 AI。
               </Alert>
             ) : null}
             {platformError ? (

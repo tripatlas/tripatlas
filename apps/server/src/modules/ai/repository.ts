@@ -254,11 +254,23 @@ export class AiRepository {
     return rows[0];
   }
 
-  /** 某用户某来源正在占用并发槽的任务数。 */
+  /** 某用户在某计划上进行中的任务（排队、执行或收尾）。 */
+  async findActiveJob(userId: string, planId: string): Promise<AiJobRow | undefined> {
+    const { rows } = await this.db.query<AiJobRow>(
+      `SELECT * FROM ai_generation_jobs
+        WHERE user_id = ? AND plan_id = ? AND status IN ('queued', 'running', 'finalizing')
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1`,
+      [userId, planId],
+    );
+    return rows[0];
+  }
+
+  /** 某用户某来源正在占用并发槽的任务数（排队中的提交同样计入，避免连续点击绕过并发限制）。 */
   async countActiveJobs(userId: string, source: string): Promise<number> {
     const { rows } = await this.db.query<{ count: number | string }>(
       `SELECT COUNT(*) AS count FROM ai_generation_jobs
-        WHERE user_id = ? AND source = ? AND status IN ('running', 'finalizing')`,
+        WHERE user_id = ? AND source = ? AND status IN ('queued', 'running', 'finalizing')`,
       [userId, source],
     );
     return Number(rows[0]?.count ?? 0);

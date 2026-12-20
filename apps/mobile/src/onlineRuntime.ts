@@ -115,7 +115,6 @@ function responseError(response: SyncTransportResponse): string {
 export function normalizeCapabilityHash(hash: string, profile: CapabilityProfile): string | null {
   const path = hash.replace(/^#/, '').split('?')[0] || '/';
   const accounts = hasFeature(profile, 'accounts');
-  if (accounts && (path === '/settings' || path.startsWith('/settings/'))) return '#/plans';
   if (!accounts && (path === '/account' || path.startsWith('/account/'))) return '#/settings';
   return null;
 }

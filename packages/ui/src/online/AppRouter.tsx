@@ -117,11 +117,14 @@ export interface OnlineRouterOptions {
   capabilities?: CapabilityProfile;
   /** 路由历史实现：浏览器地址栏或 hash（本地 WebView 深链重载安全）。 */
   history?: 'browser' | 'hash';
+  /** 账号模式下是否保留本地设置页（移动端在个人管理页提供设置入口）。 */
+  localSettings?: boolean;
 }
 
 /** 构建按能力档案裁剪的共享路由表（供组合根与能力行为矩阵测试使用）。 */
 export function createOnlineRoutes(
   profile: CapabilityProfile = CLOUD_CAPABILITIES,
+  options: { localSettings?: boolean } = {},
 ): RouteObject[] {
   const has = (feature: Parameters<typeof hasFeature>[1]): boolean => hasFeature(profile, feature);
 
@@ -148,7 +151,8 @@ export function createOnlineRoutes(
   }
   if (has('accounts')) {
     authedChildren.push({ path: '/account', element: lazyPage(AccountPage) });
-  } else {
+  }
+  if (!has('accounts') || options.localSettings === true) {
     authedChildren.push({ path: '/settings', element: lazyPage(SettingsPage) });
   }
   if (has('platformAdmin')) {
@@ -201,7 +205,7 @@ export function createOnlineRoutes(
 /** 创建应用路由（按能力档案裁剪在线专属路由）。 */
 export function createOnlineRouter(options: OnlineRouterOptions = {}) {
   const profile = options.capabilities ?? CLOUD_CAPABILITIES;
-  const routes = createOnlineRoutes(profile);
+  const routes = createOnlineRoutes(profile, { localSettings: options.localSettings === true });
   return options.history === 'hash' ? createHashRouter(routes) : createBrowserRouter(routes);
 }
 

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 双端 HTTPS 同步设备冒烟（本机模拟器 + 可配置 HTTPS 测试服务端）。
  *
  * 覆盖：登录不改远端 → 首次绑定预览/确认与确认要点 → 第二端换机预览拉取 →
@@ -286,7 +286,7 @@ function createDeviceDriver(serial, port, cdp, name) {
       const closed = await evaluate(`(() => {
         const back = [...document.querySelectorAll('button,[role=button]')].find((b) => {
           const text = (b.textContent || '').trim();
-          return text.includes('返回计划资料') || text.includes('返回计划列表');
+          return text.includes('返回') || text.includes('返回计划列表');
         });
         if (back) { back.click(); return true; }
         return false;
@@ -326,7 +326,7 @@ function createDeviceDriver(serial, port, cdp, name) {
   async function openSyncCenter() {
     if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncPanel)}))`)) return;
     if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncConflictsPage)}))`)) {
-      await clickButtonText('返回计划资料');
+      await clickButtonText('返回');
       await waitFor(`Boolean(document.querySelector(${js(SEL.syncConflictsPage)})) === false`, '离开冲突页');
       await sleep(300);
     }
@@ -977,7 +977,7 @@ async function main() {
     await deviceB.openConflicts();
     const conflictsB = await deviceB.waitConflictsPresent(conflictATitle);
     record('设备 B 冲突列表同时保留双方候选', conflictsB.text.includes(conflictATitle) && conflictsB.text.includes(conflictBTitle), `冲突 ${conflictsB.count} 条`);
-    await deviceB.clickButtonText('返回计划资料');
+    await deviceB.clickButtonText('返回');
     await sleep(300);
     await deviceA.openConflicts();
     const conflictsA = await deviceA.waitConflictsPresent(conflictATitle);
@@ -995,7 +995,7 @@ async function main() {
     await deviceA.foregroundRefresh();
     await deviceA.waitConflictsEmptyOnCurrentPage(45000);
     record('设备 A 回前台自动同步并刷新已打开的冲突页', true, '无需手动刷新冲突页');
-    await deviceA.clickButtonText('返回计划资料');
+    await deviceA.clickButtonText('返回');
     await sleep(300);
     await deviceA.waitPlanTitle(conflictBTitle, 45000);
     record('设备 A 拉取解决结果后冲突清空且标题收敛', (await deviceA.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);

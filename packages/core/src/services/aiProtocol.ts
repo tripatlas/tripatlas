@@ -69,12 +69,21 @@ export function buildAiGenerateRequest(
   };
 
   if (config.protocol === 'openai_chat') {
+    const model = config.model.trim().toLowerCase();
+    const reasoningModel =
+      model.startsWith('deepseek-v4') ||
+      model.startsWith('deepseek-reasoner') ||
+      model.startsWith('deepseek-r1');
+    const goReasoningModel = Boolean(sessionId && reasoningModel);
     return {
       headers: { ...baseHeaders, Authorization: `Bearer ${config.apiKey}` },
       body: JSON.stringify({
         model: config.model,
         messages: [{ role: 'user', content: prompt }],
-        max_tokens: maxTokens,
+        max_tokens: goReasoningModel ? Math.max(maxTokens, 16384) : maxTokens,
+        // OpenCode Go 的 DeepSeek 推理模型默认开启思考，JSON 生成容易被推理耗尽输出额度；
+        // 关闭思考并保留更宽的正文额度，避免只返回推理或正文被截断。
+        ...(goReasoningModel ? { reasoning_effort: 'none' } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
       }),
     };
@@ -112,6 +121,8 @@ export interface ExtractedAiProviderText {
   text: string;
   error?: string;
   truncated?: boolean;
+  /** 只返回了推理 / 思考内容，没有最终正文。 */
+  reasoningOnly?: boolean;
   /** 响应结构不符合协议约定（调用方映射为 AI_BAD_RESPONSE）。 */
   malformed?: boolean;
 }
@@ -128,6 +139,8 @@ export function extractAiProviderText(
     const first = Array.isArray(choices) ? asRecord(choices[0]) : null;
     const message = asRecord(first?.['message']);
     const content = message?.['content'];
+    const finishReason = typeof first?.['finish_reason'] === 'string' ? first['finish_reason'] : undefined;
+    const truncated = finishReason === 'length';
     const errorValue = root['error'];
     const errorText =
       typeof errorValue === 'string'
@@ -135,23 +148,59 @@ export function extractAiProviderText(
         : typeof asRecord(errorValue)?.['message'] === 'string'
           ? String(asRecord(errorValue)?.['message'])
           : undefined;
+    const reasoningText =
+      typeof message?.['reasoning_content'] === 'string'
+        ? message['reasoning_content']
+        : typeof message?.['reasoning'] === 'string'
+          ? message['reasoning']
+          : '';
+    const refusalText = typeof message?.['refusal'] === 'string' ? message['refusal'] : '';
     if (typeof content === 'string') {
       return {
         text: content,
         ...(errorText ? { error: errorText } : {}),
-        ...(first?.['finish_reason'] === 'length' ? { truncated: true } : {}),
+        ...(truncated ? { truncated: true } : {}),
       };
     }
     if (Array.isArray(content)) {
-      const text = content
-        .map((part) => {
-          const block = asRecord(part);
-          return typeof block?.['text'] === 'string' ? block['text'] : '';
-        })
-        .join('');
-      if (text) return { text };
+      let text = '';
+      let sawReasoning = false;
+      for (const part of content) {
+        const block = asRecord(part);
+        if (!block) continue;
+        const type = block['type'];
+        if (type === 'reasoning' || type === 'thinking' || type === 'reasoning_text') {
+          sawReasoning = true;
+          continue;
+        }
+        if (typeof block['text'] === 'string') text += block['text'];
+      }
+      if (text) {
+        return {
+          text,
+          ...(errorText ? { error: errorText } : {}),
+          ...(truncated ? { truncated: true } : {}),
+        };
+      }
+      if (truncated) {
+        return { text: '', truncated: true, ...(errorText ? { error: errorText } : {}) };
+      }
+      if (sawReasoning || reasoningText) {
+        return { text: '', reasoningOnly: true, ...(errorText ? { error: errorText } : {}) };
+      }
+      if (errorText) return { text: '', error: errorText };
+      return { text: '', malformed: true };
     }
-    if (typeof first?.['text'] === 'string') return { text: first['text'] };
+    if (typeof first?.['text'] === 'string') {
+      return { text: first['text'], ...(truncated ? { truncated: true } : {}) };
+    }
+    if (truncated) {
+      return { text: '', truncated: true, ...(errorText ? { error: errorText } : {}) };
+    }
+    if (refusalText) return { text: '', error: `模型拒绝回答：${refusalText}` };
+    if (reasoningText) {
+      return { text: '', reasoningOnly: true, ...(errorText ? { error: errorText } : {}) };
+    }
     if (errorText) return { text: '', error: errorText };
     return { text: '', malformed: true };
   }
@@ -160,6 +209,8 @@ export function extractAiProviderText(
     const root = asRecord(json);
     if (!root) return { text: '', malformed: true };
     const content = root['content'];
+    const stopReason = typeof root['stop_reason'] === 'string' ? root['stop_reason'] : undefined;
+    const truncated = stopReason === 'max_tokens';
     const errorValue = root['error'];
     const errorText =
       typeof asRecord(errorValue)?.['message'] === 'string'
@@ -168,15 +219,25 @@ export function extractAiProviderText(
     if (!Array.isArray(content)) {
       return errorText ? { text: '', error: errorText } : { text: '', malformed: true };
     }
-    const text = content
-      .map((part) => {
-        const block = asRecord(part);
-        return block?.['type'] === 'text' && typeof block['text'] === 'string'
-          ? block['text']
-          : '';
-      })
-      .join('');
-    return text ? { text } : { text: '', ...(errorText ? { error: errorText } : {}) };
+    let text = '';
+    let sawReasoning = false;
+    for (const part of content) {
+      const block = asRecord(part);
+      if (!block) continue;
+      if (block['type'] === 'text' && typeof block['text'] === 'string') {
+        text += block['text'];
+      } else if (block['type'] === 'thinking' || block['type'] === 'reasoning') {
+        sawReasoning = true;
+      }
+    }
+    if (text) return { text, ...(truncated ? { truncated: true } : {}) };
+    if (truncated) {
+      return { text: '', truncated: true, ...(errorText ? { error: errorText } : {}) };
+    }
+    if (sawReasoning) {
+      return { text: '', reasoningOnly: true, ...(errorText ? { error: errorText } : {}) };
+    }
+    return { text: '', ...(errorText ? { error: errorText } : {}) };
   }
 
   const root = asRecord(json);
@@ -185,20 +246,34 @@ export function extractAiProviderText(
   const first = Array.isArray(candidates) ? asRecord(candidates[0]) : null;
   const content = asRecord(first?.['content']);
   const parts = content?.['parts'];
+  const finishReason = typeof first?.['finishReason'] === 'string' ? first['finishReason'] : undefined;
+  const truncated = finishReason === 'MAX_TOKENS';
   const errorValue = root['error'];
   const errorText =
     typeof asRecord(errorValue)?.['message'] === 'string'
       ? String(asRecord(errorValue)?.['message'])
       : undefined;
+  const promptFeedback = asRecord(root['promptFeedback']);
+  const blockReason =
+    typeof promptFeedback?.['blockReason'] === 'string' ? promptFeedback['blockReason'] : undefined;
   if (!Array.isArray(parts)) {
-    return errorText ? { text: '', error: errorText } : { text: '', malformed: true };
+    if (errorText) return { text: '', error: errorText };
+    if (blockReason) return { text: '', error: `请求被安全策略拦截（${blockReason}）` };
+    return { text: '', malformed: true };
   }
-  return {
-    text: parts
-      .map((part) => {
-        const block = asRecord(part);
-        return typeof block?.['text'] === 'string' ? block['text'] : '';
-      })
-      .join(''),
-  };
+  let text = '';
+  let sawReasoning = false;
+  for (const part of parts) {
+    const block = asRecord(part);
+    if (!block) continue;
+    if (block['thought'] === true) {
+      sawReasoning = true;
+      continue;
+    }
+    if (typeof block['text'] === 'string') text += block['text'];
+  }
+  if (text) return { text, ...(truncated ? { truncated: true } : {}) };
+  if (truncated) return { text: '', truncated: true, ...(errorText ? { error: errorText } : {}) };
+  if (sawReasoning) return { text: '', reasoningOnly: true, ...(errorText ? { error: errorText } : {}) };
+  return { text: '', ...(errorText ? { error: errorText } : {}) };
 }

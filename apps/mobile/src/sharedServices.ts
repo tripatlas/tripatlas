@@ -462,7 +462,9 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
 
   const members: OnlineServices['members'] = {
     async listMembers(planId) {
-      return (await app.members.list(planId)).map(toUiMember);
+      return (await app.members.list(planId))
+        .filter((member) => member.status !== 'left')
+        .map(toUiMember);
     },
     async inviteMember() {
       return fallbackUnavailable('生成邀请链接');
@@ -747,6 +749,12 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         max_days: AI_GENERATION_LIMITS.maxDays,
         max_extra_requirements: AI_GENERATION_LIMITS.maxExtraRequirements,
       };
+    },
+    async getActiveGeneration(planId) {
+      for (const job of aiJobs.values()) {
+        if (job.plan_id === planId && (job.status === 'queued' || job.status === 'running')) return job;
+      }
+      return null;
     },
     async startGeneration(planId, input): Promise<AiGenerationJob> {
       if (input.source !== 'personal') {

@@ -20,7 +20,7 @@ import {
 } from '@tripatlas/sync';
 
 import type { SqliteExecutor } from './driver.js';
-import { materializePlanProjection } from './projectionMaterializer.js';
+import { materializePlanProjection, ownerAccountLinks } from './projectionMaterializer.js';
 
 type Row = Record<string, unknown>;
 
@@ -148,11 +148,16 @@ export async function refreshSyncMemberLinksInTx(
   accountId: string | null | undefined,
 ): Promise<void> {
   if (typeof accountId !== 'string' || accountId.length === 0) return;
-  await tx.execute('DELETE FROM sync_member_links WHERE account_id = ?', [accountId]);
+  await tx.execute(
+    `DELETE FROM sync_member_links
+      WHERE account_id = ? AND plan_id NOT IN (SELECT plan_id FROM sync_shared_copies)`,
+    [accountId],
+  );
   const owners = await tx.query<{ plan_id?: unknown; member_id?: unknown }>(
     `SELECT pm.plan_id AS plan_id, pm.member_id AS member_id
        FROM plan_members pm
       WHERE pm.role = 'owner' AND pm.status = 'active'
+        AND pm.plan_id NOT IN (SELECT plan_id FROM sync_shared_copies)
       ORDER BY pm.plan_id ASC`,
   );
   for (const owner of owners) {
@@ -493,7 +498,11 @@ export async function applyAckInTx(tx: SqliteExecutor, ack: SyncAck, now: string
   const { overlay } = await loadOverlayOn(tx, binding, baseline);
   await refreshConflicts(tx, overlay, receivedAt);
   for (const planId of [...affectedPlanIds].filter((id) => id.length > 0).sort()) {
-    await materializePlanProjection(tx, projectPlan(overlay, planId), { now: receivedAt });
+    const projection = projectPlan(overlay, planId);
+    await materializePlanProjection(tx, projection, {
+      now: receivedAt,
+      accountLinks: ownerAccountLinks(projection, binding.account_id),
+    });
   }
   await tx.execute('UPDATE sync_binding SET updated_at = ? WHERE id = 1', [receivedAt]);
   const finalOutcome: SyncAckOutcome = reEval ? 're-evaluated' : outcome;

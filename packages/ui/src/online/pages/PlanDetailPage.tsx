@@ -36,6 +36,7 @@ import { copyText } from '../lib/clipboard.js';
 import { resolveShareUrl } from '../host.js';
 import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
+import { DeletePlanDialog } from '../components/DeletePlanDialog.js';
 import { VersionSwitcher, versionOptionLabel } from '../components/VersionSwitcher.js';
 import { SyncConflictEntry } from '../components/SyncConflictEntry.js';
 import { ItineraryTab } from './ItineraryTab.js';
@@ -63,6 +64,8 @@ export function PlanDetailPage(): JSX.Element {
   const [shareNotice, setShareNotice] = useState('');
   /** 「和 AI 改」抽屉开合（入口在页头「导入」旁；只读成员也能取材）。 */
   const [aiOpen, setAiOpen] = useState(false);
+  /** 删除计划确认对话框。 */
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const { data: plan, loading, error: planError, reload: reloadPlan } = useAsyncData<Plan | undefined>(
     () => (planId ? services.plans.getPlanRecord(planId) : Promise.resolve(undefined)),
@@ -189,16 +192,31 @@ export function PlanDetailPage(): JSX.Element {
     }
   };
 
-  /** 删除计划（软删除）。 */
+  /** 删除计划（软删除；列表页接续 10 秒撤销提示）。 */
   const handleDelete = async (): Promise<void> => {
     setMenuAnchor(null);
+    setDeleteConfirmOpen(false);
     try {
       await services.plans.deletePlan(planId);
-      navigate('/plans');
+      navigate('/plans', { state: { undoPlanId: planId } });
     } catch (cause) {
       setShareNotice(cause instanceof Error ? cause.message : '删除失败，请重试');
     }
   };
+
+  const canDeletePlan = permissions.can('plan:delete');
+  const showVersionGroup = tab === 'itinerary' && shell.state.versions.length > 0;
+  const showRestoreItem =
+    tab === 'itinerary' && shell.state.isViewingHistory && permissions.can('itinerary:write');
+  const showAiItem =
+    aiEnabled && tab === 'itinerary' && Boolean(version) && permissions.can('itinerary:read');
+  const showShareItem =
+    publicShareEnabled && permissions.can('itinerary:export') && Boolean(version);
+  const showShareHint = showShareItem && !permissions.can('share:manage');
+  const mobileLeadingItems =
+    showVersionGroup || showRestoreItem || showAiItem || showShareItem || showShareHint;
+  const mobileHasMenu = mobileLeadingItems || canDeletePlan;
+  const desktopHasMenu = canDeletePlan;
 
   const tabPath = (next: DetailTab): string => `/plans/${planId}/${next}`;
 
@@ -214,96 +232,102 @@ export function PlanDetailPage(): JSX.Element {
           </div>
           {isMobile ? (
             <>
-              <IconButton
-                size="small"
-                aria-label="更多"
-                onClick={(event) => setMenuAnchor(event.currentTarget)}
-                data-testid="detail-more"
-              >
-                <Icon name="more" size={18} />
-              </IconButton>
-              {/*
-                窄屏「更多」菜单：版本切换、导入、AI 改写、复制分享链接、删除计划
-                全部收进来，页头只保留标题与这一个入口，不再换行占首屏。
-              */}
-              <Menu
-                anchorEl={menuAnchor}
-                open={menuAnchor !== null}
-                onClose={() => setMenuAnchor(null)}
-                data-testid="detail-more-menu"
-                PaperProps={{ sx: { minWidth: 220, maxWidth: 'calc(100vw - 24px)' } }}
-              >
-                {tab === 'itinerary' && shell.state.versions.length > 0 ? (
-                  <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important', py: 0.25 }}>
-                    切换版本
-                  </MenuItem>
-                ) : null}
-                {tab === 'itinerary'
-                  ? shell.state.versions.map((item) => (
+              <SyncConflictEntry planId={planId} syncBound={plan.sync_bound === true} />
+              {mobileHasMenu ? (
+                <>
+                  <IconButton
+                    size="small"
+                    aria-label="更多"
+                    onClick={(event) => setMenuAnchor(event.currentTarget)}
+                    data-testid="detail-more"
+                  >
+                    <Icon name="more" size={18} />
+                  </IconButton>
+                  {/*
+                    窄屏「更多」菜单：版本切换、AI 改写、复制分享链接、删除计划
+                    按权限动态出现；没有可用项时不渲染入口，避免空白菜单。
+                  */}
+                  <Menu
+                    anchorEl={menuAnchor}
+                    open={menuAnchor !== null}
+                    onClose={() => setMenuAnchor(null)}
+                    data-testid="detail-more-menu"
+                    PaperProps={{ sx: { minWidth: 220, maxWidth: 'calc(100vw - 24px)' } }}
+                  >
+                    {showVersionGroup ? (
+                      <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important', py: 0.25 }}>
+                        切换版本
+                      </MenuItem>
+                    ) : null}
+                    {showVersionGroup
+                      ? shell.state.versions.map((item) => (
+                          <MenuItem
+                            key={item.id}
+                            selected={item.id === shell.state.versionId}
+                            onClick={() => {
+                              shell.selectVersion(item.id);
+                              setMenuAnchor(null);
+                            }}
+                            data-testid={`version-option-${item.id}`}
+                            sx={{ fontSize: 13 }}
+                          >
+                            {versionOptionLabel(item, item.id === activeVersion?.id)}
+                          </MenuItem>
+                        ))
+                      : null}
+                    {showRestoreItem ? (
                       <MenuItem
-                        key={item.id}
-                        selected={item.id === shell.state.versionId}
                         onClick={() => {
-                          shell.selectVersion(item.id);
                           setMenuAnchor(null);
+                          void handleRestore();
                         }}
-                        data-testid={`version-option-${item.id}`}
+                        disabled={shell.state.restoring}
+                        data-testid="menu-version-restore"
                         sx={{ fontSize: 13 }}
                       >
-                        {versionOptionLabel(item, item.id === activeVersion?.id)}
+                        {shell.state.restoring ? '处理中…' : '设为当前'}
                       </MenuItem>
-                    ))
-                  : null}
-                {tab === 'itinerary' &&
-                shell.state.isViewingHistory &&
-                permissions.can('itinerary:write') ? (
-                  <MenuItem
-                    onClick={() => {
-                      setMenuAnchor(null);
-                      void handleRestore();
-                    }}
-                    disabled={shell.state.restoring}
-                    data-testid="menu-version-restore"
-                    sx={{ fontSize: 13 }}
-                  >
-                    {shell.state.restoring ? '处理中…' : '设为当前'}
-                  </MenuItem>
-                ) : null}
-                {aiEnabled && tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
-                  <MenuItem
-                    onClick={() => {
-                      setMenuAnchor(null);
-                      setAiOpen(true);
-                    }}
-                    data-testid="menu-ai-open"
-                  >
-                    和 AI 改
-                  </MenuItem>
-                ) : null}
-                {publicShareEnabled && permissions.can('itinerary:export') && version ? (
-                  <MenuItem
-                    onClick={() => void handleCopyShareLink()}
-                    disabled={!permissions.can('share:manage')}
-                    data-testid="menu-copy-share-link"
-                  >
-                    复制分享链接
-                  </MenuItem>
-                ) : null}
-                {publicShareEnabled &&
-                permissions.can('itinerary:export') &&
-                version &&
-                !permissions.can('share:manage') ? (
-                  <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
-                    仅拥有者 / 管理可创建分享链接
-                  </MenuItem>
-                ) : null}
-                {permissions.can('plan:delete') ? <Divider /> : null}
-                {permissions.can('plan:delete') ? (
-                  <MenuItem onClick={() => void handleDelete()} data-testid="delete-plan">
-                    删除计划
-                  </MenuItem>
-                ) : null}
-              </Menu>
+                    ) : null}
+                    {showAiItem ? (
+                      <MenuItem
+                        onClick={() => {
+                          setMenuAnchor(null);
+                          setAiOpen(true);
+                        }}
+                        data-testid="menu-ai-open"
+                      >
+                        和 AI 改
+                      </MenuItem>
+                    ) : null}
+                    {showShareItem ? (
+                      <MenuItem
+                        onClick={() => void handleCopyShareLink()}
+                        disabled={!permissions.can('share:manage')}
+                        data-testid="menu-copy-share-link"
+                      >
+                        复制分享链接
+                      </MenuItem>
+                    ) : null}
+                    {showShareHint ? (
+                      <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
+                        仅拥有者 / 管理可创建分享链接
+                      </MenuItem>
+                    ) : null}
+                    {canDeletePlan && mobileLeadingItems ? <Divider /> : null}
+                    {canDeletePlan ? (
+                      <MenuItem
+                        onClick={() => {
+                          setMenuAnchor(null);
+                          setDeleteConfirmOpen(true);
+                        }}
+                        data-testid="delete-plan"
+                      >
+                        删除计划
+                      </MenuItem>
+                    ) : null}
+                  </Menu>
+                </>
+              ) : null}
             </>
           ) : (
             <>
@@ -363,34 +387,38 @@ export function PlanDetailPage(): JSX.Element {
                   ) : null}
                 </Menu>
               ) : null}
-              <IconButton
-                size="small"
-                aria-label="更多"
-                onClick={(event) => setMenuAnchor(event.currentTarget)}
-                data-testid="detail-more"
-              >
-                <Icon name="more" size={18} />
-              </IconButton>
-              <Menu
-                anchorEl={menuAnchor}
-                open={menuAnchor !== null}
-                onClose={() => setMenuAnchor(null)}
-              >
-                {permissions.can('plan:delete') ? (
-                  <MenuItem onClick={() => void handleDelete()} data-testid="delete-plan">
-                    删除计划
-                  </MenuItem>
-                ) : null}
-              </Menu>
+              <SyncConflictEntry planId={planId} syncBound={plan.sync_bound === true} />
+              {desktopHasMenu ? (
+                <>
+                  <IconButton
+                    size="small"
+                    aria-label="更多"
+                    onClick={(event) => setMenuAnchor(event.currentTarget)}
+                    data-testid="detail-more"
+                  >
+                    <Icon name="more" size={18} />
+                  </IconButton>
+                  <Menu
+                    anchorEl={menuAnchor}
+                    open={menuAnchor !== null}
+                    onClose={() => setMenuAnchor(null)}
+                    data-testid="detail-more-menu"
+                  >
+                    <MenuItem
+                      onClick={() => {
+                        setMenuAnchor(null);
+                        setDeleteConfirmOpen(true);
+                      }}
+                      data-testid="delete-plan"
+                    >
+                      删除计划
+                    </MenuItem>
+                  </Menu>
+                </>
+              ) : null}
             </>
           )}
         </div>
-
-        {plan.sync_bound === true ? (
-          <div style={{ marginTop: 8 }} data-testid="plan-sync-conflicts-row">
-            <SyncConflictEntry planId={planId} syncBound />
-          </div>
-        ) : null}
 
         {/*
           历史版本横幅：常驻在页头，滚动行程时也看得见。
@@ -493,6 +521,13 @@ export function PlanDetailPage(): JSX.Element {
           permissions={permissions}
         />
       ) : null}
+
+      <DeletePlanDialog
+        open={deleteConfirmOpen}
+        planTitle={plan.title}
+        onClose={() => setDeleteConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
 
       {/* 复制/创建分享链接的结果用 Snackbar 回显，不再挤进页头按钮行。 */}
       <Snackbar

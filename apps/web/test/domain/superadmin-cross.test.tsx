@@ -17,7 +17,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 /** 渲染完整页面 + 真实 fetch 桩，CI 满负载下放宽到 30s（模块级，仅本文件）。 */
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { adminListAuditLogs, listMembers, listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../support/data/session';
@@ -148,10 +148,7 @@ describe('QA · 超管 × 计划角色 · UI 叠加行为', () => {
     expect(screen.queryByTestId('import-button')).toBeNull();
     expect(screen.queryByTestId('delete-plan')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('trip-render-host')).toBeTruthy());
-
-    fireEvent.click(screen.getByTestId('detail-more'));
-    await waitFor(() => expect(screen.getByRole('menu')).toBeTruthy());
-    expect(screen.queryByTestId('delete-plan')).toBeNull();
+    expect(screen.queryByTestId('detail-more')).toBeNull();
     cleanup();
   });
 

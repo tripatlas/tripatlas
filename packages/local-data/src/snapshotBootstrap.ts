@@ -31,7 +31,7 @@ import {
   refreshSyncMemberLinksInTx,
   type BoundBinding,
 } from './boundSyncState.js';
-import { materializePlanProjection } from './projectionMaterializer.js';
+import { materializePlanProjection, ownerAccountLinks } from './projectionMaterializer.js';
 import { SyncCoordinatorError } from './syncErrors.js';
 
 type Row = Record<string, unknown>;
@@ -471,7 +471,10 @@ export async function snapshotBootstrapInTx(
   for (const planId of [...planIds].sort()) {
     if (purged.has(planId)) continue;
     const projection = projectPlan(overlay, planId);
-    await materializePlanProjection(tx, projection, { now });
+    await materializePlanProjection(tx, projection, {
+      now,
+      accountLinks: ownerAccountLinks(projection, binding.account_id),
+    });
     materializedPlanIds.push(planId);
   }
 

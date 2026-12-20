@@ -7,14 +7,10 @@
  * - 删除为软删除，10 秒内可撤销。
  */
 
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
-import Dialog from '@mui/material/Dialog';
-import DialogActions from '@mui/material/DialogActions';
-import DialogContent from '@mui/material/DialogContent';
-import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
@@ -23,6 +19,7 @@ import TextField from '@mui/material/TextField';
 import { useAsyncData } from './hooks/useAsyncData.js';
 import { useAppFeature } from './appCapabilities.js';
 import { useOnlineServices, type OnlinePlanSummary } from './services.js';
+import { DeletePlanDialog } from './components/DeletePlanDialog.js';
 import { EmptyState } from './components/EmptyState.js';
 import { Icon } from './components/Icon.js';
 import { MEMBER_ROLE_LABELS } from './lib/capabilities.js';
@@ -52,13 +49,23 @@ function coverOf(id: string): string {
 export function PlanListPage(): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
+  const location = useLocation();
   const [sort, setSort] = useState<'created_at' | 'start_date'>('created_at');
   const { data, loading, reload, error } = useAsyncData<OnlinePlanSummary[]>(
     () => services.plans.listPlans(sort),
     [sort, services],
   );
   const [undoId, setUndoId] = useState<string | null>(null);
+  const [confirmPlan, setConfirmPlan] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  /** 从详情页删除后跳到列表时，接续 10 秒撤销提示。 */
+  useEffect(() => {
+    const state = location.state as { undoPlanId?: string } | null;
+    if (!state?.undoPlanId) return;
+    setUndoId(state.undoPlanId);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [location.pathname, location.state, navigate]);
 
   /** 软删除计划（10 秒内可撤销）。 */
   const handleDelete = async (planId: string): Promise<void> => {
@@ -165,9 +172,24 @@ export function PlanListPage(): JSX.Element {
 
       <div className="ta-plangrid">
         {(data ?? []).map((plan) => (
-          <PlanCard key={plan.id} plan={plan} onDelete={() => void handleDelete(plan.id)} />
+          <PlanCard
+            key={plan.id}
+            plan={plan}
+            onDelete={() => setConfirmPlan({ id: plan.id, title: plan.title })}
+          />
         ))}
       </div>
+
+      <DeletePlanDialog
+        open={confirmPlan !== null}
+        planTitle={confirmPlan?.title ?? ''}
+        onClose={() => setConfirmPlan(null)}
+        onConfirm={() => {
+          const target = confirmPlan;
+          setConfirmPlan(null);
+          if (target) void handleDelete(target.id);
+        }}
+      />
 
       <Snackbar
         open={undoId !== null}
@@ -211,7 +233,6 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
   const hasExpense = plan.expense_total_cents > 0;
   const navigate = useNavigate();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
 
   return (
     <article className="ta-plancard" data-testid={`plan-card-${plan.id}`}>
@@ -300,7 +321,7 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
             <MenuItem
               onClick={() => {
                 setAnchor(null);
-                setConfirmOpen(true);
+                onDelete();
               }}
               sx={{ color: 'var(--warn-ink)' }}
               data-testid="plan-delete"
@@ -308,28 +329,6 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
               删除计划…
             </MenuItem>
           </Menu>
-          <Dialog open={confirmOpen} onClose={() => setConfirmOpen(false)} maxWidth="xs">
-            <DialogTitle sx={{ fontSize: 17, fontWeight: 700 }}>删除「{plan.title}」？</DialogTitle>
-            <DialogContent>
-              <p style={{ fontSize: 13.5, color: 'var(--sub)', lineHeight: 1.7 }}>
-                删除后 10 秒内可以在提示条上撤销；超过 10 秒，行程与账单将不再出现在列表里。
-              </p>
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setConfirmOpen(false)}>取消</Button>
-              <Button
-                color="error"
-                variant="contained"
-                data-testid="plan-delete-confirm"
-                onClick={() => {
-                  setConfirmOpen(false);
-                  onDelete();
-                }}
-              >
-                确认删除
-              </Button>
-            </DialogActions>
-          </Dialog>
         </div>
       </div>
     </article>

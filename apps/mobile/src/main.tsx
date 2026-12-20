@@ -60,7 +60,7 @@ function MobileOnlineRoot({
     const current = runtime.getSnapshot();
     const target = normalizeCapabilityHash(window.location.hash, current.capabilities);
     if (target) window.location.hash = target;
-    return createOnlineRouter({ capabilities: current.capabilities, history: 'hash' });
+    return createOnlineRouter({ capabilities: current.capabilities, history: 'hash', localSettings: true });
   }, [profileKey, runtime]);
   return (
     <OnlineApp

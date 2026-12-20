@@ -1312,6 +1312,11 @@ export async function getAiGenerationOptions(planId: string): Promise<AiGenerati
   return aiApi.getGenerationOptions(planId);
 }
 
+/** 读取当前用户在某计划上进行中的生成任务。 */
+export async function getAiGenerationActive(planId: string): Promise<AiGenerationJob | null> {
+  return aiApi.getActiveGeneration(planId);
+}
+
 /** 提交平台内生成任务。 */
 export async function startAiGeneration(
   planId: string,

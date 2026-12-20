@@ -101,6 +101,17 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
     await waitFor(() => expect(services.ai.removeMyAiConfig).toHaveBeenCalled());
   });
 
+  it('仅在注入本地端口时显示设置入口，链接到本地设置页', async () => {
+    renderAccount(makeServices());
+    await waitFor(() => expect(screen.getByTestId('my-ai-status').textContent).toContain('model-a'));
+    expect(screen.queryByTestId('account-settings-entry')).toBeNull();
+    cleanup();
+
+    renderAccount({ ...makeServices(), workspace: {} as never });
+    await waitFor(() => expect(screen.getByTestId('account-settings-entry')).toBeTruthy());
+    expect(screen.getByTestId('account-settings-link').getAttribute('href')).toBe('/settings');
+  });
+
   it('账号注销卡片：展示阻塞项，前置条件解除后申请进入冷静期并可撤销', async () => {
     let status = {
       status: 'none' as 'none' | 'pending',

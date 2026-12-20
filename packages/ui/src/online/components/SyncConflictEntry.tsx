@@ -1,26 +1,36 @@
 /**
- * 已同步计划的冲突入口。
+ * 已同步计划的冲突与手动同步入口。
  * ---------------------------------------------------------------
- * 只对已绑定同步空间的计划显示；进入冲突列表页，也可就地刷新冲突数量。
- * 未绑定计划不发起冲突查询，保持原有页面行为不变。
+ * 只在已绑定同步空间且存在未解决冲突时显示冲突图标；
+ * 移动端有同步端口时同时提供手动同步图标（同步后刷新冲突数量）；
+ * Web 无同步端口，不显示同步图标。
  */
 
-import Button from '@mui/material/Button';
+import { useState } from 'react';
+import Badge from '@mui/material/Badge';
+import CircularProgress from '@mui/material/CircularProgress';
+import IconButton from '@mui/material/IconButton';
+import Snackbar from '@mui/material/Snackbar';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
-import { Link } from 'react-router-dom';
+import Tooltip from '@mui/material/Tooltip';
+import { Link, useLocation } from 'react-router-dom';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useRefreshOnFocus, useSyncPortRefresh } from '../hooks/useRefreshOnFocus.js';
+import { buildOriginState } from '../lib/navigation.js';
 import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
+import { Icon } from './Icon.js';
 
 export interface SyncConflictEntryProps {
   planId: string;
   syncBound: boolean;
 }
 
-/** 冲突入口：显示未解决冲突数量、跳转链接与刷新按钮。 */
+/** 冲突与同步入口：有冲突时显示图标；有同步端口时显示手动同步图标。 */
 export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps): JSX.Element | null {
   const services = useOnlineServices();
+  const location = useLocation();
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState('');
   const enabled = Boolean(planId && syncBound);
   const state = useAsyncData<OnlineSyncConflict[]>(
     () => (enabled ? services.plans.listSyncConflicts(planId) : Promise.resolve([])),
@@ -32,42 +42,67 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
 
   if (!enabled) return null;
 
-  const conflicts = state.data ?? [];
-  const count = conflicts.length;
-  const loadingFirst = state.loading && state.data === null;
+  const count = state.data?.length ?? 0;
+  const syncPort = services.sync;
+  if (count === 0) return null;
+
+  const handleSync = async (): Promise<void> => {
+    if (!syncPort || syncing) return;
+    setSyncing(true);
+    setSyncError('');
+    try {
+      await syncPort.syncNow({ reason: 'manual' });
+      state.reload();
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : '同步失败，请重试');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   return (
-    <Stack
-      direction="row"
-      spacing={1}
-      alignItems="center"
-      flexWrap="wrap"
-      useFlexGap
-      data-testid="sync-conflict-entry"
-    >
-      <Button
-        component={Link}
-        to={`/plans/${encodeURIComponent(planId)}/conflicts`}
-        size="small"
-        variant={count > 0 ? 'contained' : 'outlined'}
-        color={count > 0 ? 'warning' : 'primary'}
-        data-testid="sync-conflict-link"
-      >
-        {loadingFirst ? '同步冲突…' : count > 0 ? `同步冲突 (${count})` : '同步冲突'}
-      </Button>
-      <Button
-        size="small"
-        variant="text"
-        onClick={state.reload}
-        disabled={state.loading}
-        data-testid="sync-conflict-refresh"
-      >
-        刷新
-      </Button>
-      {state.error ? (
-        <Typography variant="caption" color="error" data-testid="sync-conflict-error">
-          冲突状态加载失败，请刷新重试
-        </Typography>
-      ) : null}
-    </Stack>
+    <>
+      <Stack direction="row" spacing={0.25} alignItems="center" data-testid="sync-conflict-entry">
+        {count > 0 ? (
+          <Tooltip title={`查看同步冲突（${count}）`}>
+            <IconButton
+              component={Link}
+              to={`/plans/${encodeURIComponent(planId)}/conflicts`}
+              state={buildOriginState(location)}
+              size="small"
+              aria-label={`同步冲突 ${count} 个`}
+              data-testid="sync-conflict-link"
+              sx={{ color: 'var(--warn-ink)' }}
+            >
+              <Badge badgeContent={count} color="warning" max={99} overlap="circular">
+                <Icon name="alert" size={18} />
+              </Badge>
+            </IconButton>
+          </Tooltip>
+        ) : null}
+        {syncPort ? (
+          <Tooltip title="立即同步">
+            <span>
+              <IconButton
+                size="small"
+                aria-label="立即同步"
+                disabled={syncing || state.loading}
+                onClick={() => void handleSync()}
+                data-testid="sync-conflict-sync"
+              >
+                {syncing ? <CircularProgress size={16} /> : <Icon name="sync" size={18} />}
+              </IconButton>
+            </span>
+          </Tooltip>
+        ) : null}
+      </Stack>
+      <Snackbar
+        open={Boolean(syncError)}
+        autoHideDuration={3200}
+        message={`同步失败：${syncError}`}
+        onClose={() => setSyncError('')}
+        sx={{ bottom: { xs: 76, sm: 24 } }}
+      />
+    </>
   );
 }

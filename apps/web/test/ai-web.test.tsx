@@ -209,6 +209,44 @@ describe('平台内 AI · Web 流程', () => {
     expect(plan.id).toBe('plan_ai');
   });
 
+  it('另一页面已发起的生成任务会自动显示为生成中，并跟随完成后进入草稿评审', { timeout: 45000 }, async () => {
+    const { userId, token } = loginAt('owner@example.com');
+    seedPlan(userId);
+    fakeServer.state.userAiConfigs.set(userId, {
+      protocol: 'openai_chat',
+      base_url: 'https://api.example.com/v1',
+      model: 'my-model',
+      api_key: 'sk-my-secret-12345678',
+    });
+    fakeServer.setAiJobDelay(4000);
+    const created = await fetch('/api/plans/plan_ai/ai-generations', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ source: 'personal', client_mutation_id: 'mut_other_page', extra_requirements: '' }),
+    });
+    expect(created.status).toBe(202);
+    const createdBody = (await created.json()) as { job?: { status: string }; status?: string };
+    expect(createdBody.status).toBe('queued');
+
+    await openAppAt('/templates?mode=platform&plan=plan_ai');
+    await waitFor(() => expect(screen.getByTestId('platform-ai-panel')).toBeTruthy(), { timeout: 10000 });
+    // 未在本页点击生成，也应自动发现同一账号在该计划上已进行中的任务。
+    await waitFor(() => expect(screen.getByTestId('platform-ai-job')).toBeTruthy(), { timeout: 8000 });
+    expect(screen.getByTestId('platform-ai-job').textContent).toContain('正在生成行程');
+    const submitCalls = fakeServer.requests.filter(
+      (req) => req.method === 'POST' && req.path === '/api/plans/plan_ai/ai-generations',
+    );
+    expect(submitCalls).toHaveLength(1);
+    expect(
+      fakeServer.requests.some(
+        (req) => req.method === 'GET' && req.path === '/api/plans/plan_ai/ai-generations/active',
+      ),
+    ).toBe(true);
+
+    await waitFor(() => expect(screen.getByTestId('draft-review-page')).toBeTruthy(), { timeout: 15000 });
+    expect(fakeServer.state.aiJobs[0]?.status).toBe('succeeded');
+  });
+
   it('个人与平台来源都不可用时，生成页给出配置引导且不能提交', { timeout: 40000 }, async () => {
     const { userId } = loginAt('platform-user@example.com');
     seedPlan(userId);

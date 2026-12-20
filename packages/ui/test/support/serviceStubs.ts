@@ -92,6 +92,7 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       getChannels: fn,
       getTxt: fn,
       getGenerationOptions: fn,
+      getActiveGeneration: fn,
       startGeneration: fn,
       getGeneration: fn,
       cancelGeneration: fn,

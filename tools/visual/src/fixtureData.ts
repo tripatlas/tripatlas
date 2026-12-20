@@ -276,6 +276,7 @@ export function createFixtureServices(): OnlineServices {
         reason: null,
         limits: {},
       }),
+      getActiveGeneration: async () => null,
       startGeneration: unsupported,
       getGeneration: unsupported,
       cancelGeneration: unsupported,

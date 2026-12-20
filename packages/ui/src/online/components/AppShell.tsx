@@ -6,7 +6,8 @@
  * 超管在普通用户界面中看到的旅行页面与普通用户**完全一致**（无超管专属按钮）。
  *
  * 【导航层级】
- * - 顶栏（桌面）/ 底部 Tab Bar（移动）= 全局一级导航；
+ * - 顶栏（桌面）/ 底部 Tab Bar（移动）= 全局一级导航（我的计划、生成行程；超管桌面/移动另有平台管理）；
+ * - 设置与个人管理收在右上角入口：账号模式显示头像进个人管理页，本地模式直接显示齿轮进设置页；
  * - 计划详情页的「行程 / 记账 / 团队」= 计划内二级导航（页面内 Tab）；
  * - 行程渲染器自带的「行程 / 费用 / 总览」= 三级视图（分段控件）。
  * 三层形态刻意不同，避免「两层一模一样的 Tab」这种困惑。
@@ -15,6 +16,7 @@
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
+import IconButton from '@mui/material/IconButton';
 import { useSession } from '../session.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { Icon, type IconName } from './Icon.js';
@@ -48,13 +50,10 @@ export function AppShell({ children, flush = false, actions, title }: AppShellPr
   const isActive = (match: string): boolean => location.pathname.startsWith(match);
   const initial = (session?.user.display_name ?? '游').trim().slice(0, 1);
 
-  const baseNav = accountsEnabled
-    ? NAV
-    : [...NAV, { to: '/settings', label: '设置', icon: 'settings' as IconName, match: '/settings' }];
   const navItems =
     adminEnabled && isSuperAdmin
-      ? [...baseNav, { to: '/admin', label: '平台管理', icon: 'users' as IconName, match: '/admin' }]
-      : baseNav;
+      ? [...NAV, { to: '/admin', label: '平台管理', icon: 'users' as IconName, match: '/admin' }]
+      : NAV;
 
   return (
     <div className="ta-shell">
@@ -110,12 +109,16 @@ export function AppShell({ children, flush = false, actions, title }: AppShellPr
               </Button>
             </>
           ) : (
-            <span className="ta-user" data-testid="current-user">
-              <span className="ta-avatar" aria-hidden="true">
-                {initial}
-              </span>
-              <span className="ta-user__name">{session.user.display_name}</span>
-            </span>
+            <IconButton
+              component={Link}
+              to="/settings"
+              data-testid="current-user"
+              title="设置"
+              aria-label="设置"
+              sx={{ color: 'var(--sub)', '&:hover': { color: 'var(--ink)' } }}
+            >
+              <Icon name="settings" size={20} />
+            </IconButton>
           )
         ) : null}
       </header>

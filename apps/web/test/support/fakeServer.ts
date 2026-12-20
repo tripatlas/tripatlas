@@ -834,6 +834,20 @@ function fakeAiGenerationRoute(ctx: Ctx): Response | null {
  return json(fakeAiJobView(job), 202);
  }
 
+ const active = /^\/api\/plans\/([^/]+)\/ai-generations\/active$/.exec(path);
+ if (active && method === 'GET') {
+ const planId = active[1]!;
+ const member = memberOf(planId, userId);
+ if (!member) return errorRes(403, 'FORBIDDEN', '你不是该旅行的成员');
+ const job = state.aiJobs.find(
+ (j) =>
+ j.user_id === userId &&
+ j.plan_id === planId &&
+ (j.status === 'queued' || j.status === 'running' || (j.status as string) === 'finalizing'),
+ );
+ return json({ job: job ? fakeAiJobView(job) : null });
+ }
+
  const jobGet = /^\/api\/ai-generations\/([^/]+)$/.exec(path);
  if (jobGet && method === 'GET') {
  const job = state.aiJobs.find((j) => j.id === jobGet[1] && j.user_id === userId);

@@ -2,7 +2,8 @@
  * 同步冲突页与已绑定计划冲突入口。
  * ---------------------------------------------------------------
  * - 冲突页展示候选并调用命令层解决，解决后重新拉取；
- * - 冲突入口只对已绑定计划显示，支持手动、前台聚焦与变更事件刷新；
+ * - 冲突入口只对已绑定且有未解决冲突的计划显示图标与数量，支持手动同步、前台聚焦与变更事件刷新；
+ * - 冲突页返回按钮优先回到来源页面，直接打开时回到计划资料页；
  * - 计划资料页接入入口，未绑定计划不发起冲突查询、保持原协作路径。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -77,11 +78,50 @@ describe('同步冲突解决页', () => {
         <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/conflicts`]}>
           <Routes>
             <Route path="/plans/:planId/conflicts" element={<SyncConflictsPage />} />
+            <Route path="/plans/:planId/profile" element={<div data-testid="profile-fallback">计划资料页</div>} />
           </Routes>
         </MemoryRouter>
       </OnlineServicesProvider>,
     );
   }
+
+  it('返回按钮优先回到来源页面，直接打开时回到计划资料页', async () => {
+    const { services, listSyncConflicts } = makeServices();
+    listSyncConflicts.mockResolvedValue([]);
+    const routes = (
+      <Routes>
+        <Route path="/plans/:planId/conflicts" element={<SyncConflictsPage />} />
+        <Route path="/plans/:planId/itinerary" element={<div data-testid="itinerary-origin">来源行程页</div>} />
+        <Route path="/plans/:planId/profile" element={<div data-testid="profile-fallback">计划资料页</div>} />
+      </Routes>
+    );
+
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter
+          initialEntries={[
+            {
+              pathname: `/plans/${PLAN_ID}/conflicts`,
+              search: '',
+              hash: '',
+              state: { origin: [`/plans/${PLAN_ID}/itinerary?from=home`] },
+            },
+          ]}
+        >
+          {routes}
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+    const back = await screen.findByTestId('sync-conflicts-back');
+    expect(back.textContent).toContain('返回');
+    fireEvent.click(back);
+    expect(await screen.findByTestId('itinerary-origin')).toBeTruthy();
+    cleanup();
+
+    renderPage(services);
+    fireEvent.click(await screen.findByTestId('sync-conflicts-back'));
+    expect(await screen.findByTestId('profile-fallback')).toBeTruthy();
+  });
 
   it('展示全部候选，保留候选时调用命令层并刷新列表', async () => {
     const { services, listSyncConflicts, resolveSyncConflict, getPlan } = makeServices();
@@ -189,8 +229,13 @@ describe('同步冲突解决页', () => {
 });
 
 describe('已同步计划冲突入口', () => {
-  it('显示未解决冲突数量并可刷新、跳转冲突页', async () => {
+  it('显示未解决冲突图标与数量，手动同步后刷新并可跳转冲突页', async () => {
     const { services, listSyncConflicts } = makeServices();
+    const syncNow = vi.fn(async () => undefined);
+    (services as { sync?: unknown }).sync = {
+      subscribe: vi.fn(() => () => undefined),
+      syncNow,
+    };
     listSyncConflicts
       .mockResolvedValueOnce([CONFLICT])
       .mockResolvedValueOnce([
@@ -211,15 +256,36 @@ describe('已同步计划冲突入口', () => {
     );
 
     const link = await screen.findByTestId('sync-conflict-link');
-    expect(link.textContent).toContain('同步冲突 (1)');
+    expect(link.getAttribute('aria-label')).toBe('同步冲突 1 个');
+    expect(link.textContent?.trim()).toBe('1');
     expect(link.getAttribute('href')).toBe(`/plans/${PLAN_ID}/conflicts`);
+    expect(screen.queryByTestId('sync-conflict-refresh')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('sync-conflict-refresh'));
-    await waitFor(() => expect(screen.getByTestId('sync-conflict-link').textContent).toContain('(2)'));
+    fireEvent.click(screen.getByTestId('sync-conflict-sync'));
+    await waitFor(() => expect(syncNow).toHaveBeenCalledWith({ reason: 'manual' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('sync-conflict-link').getAttribute('aria-label')).toBe('同步冲突 2 个'),
+    );
     expect(listSyncConflicts).toHaveBeenCalledTimes(2);
   });
 
-  it('窗口重新聚焦时刷新冲突数量', async () => {
+  it('没有未解决冲突时不渲染入口', async () => {
+    const { services, listSyncConflicts } = makeServices();
+    listSyncConflicts.mockResolvedValue([]);
+
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter>
+          <SyncConflictEntry planId={PLAN_ID} syncBound />
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+
+    await waitFor(() => expect(listSyncConflicts).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('sync-conflict-entry')).toBeNull();
+  });
+
+  it('窗口重新聚焦时刷新冲突数量，冲突清零后隐藏入口', async () => {
     const { services, listSyncConflicts } = makeServices();
     listSyncConflicts.mockResolvedValueOnce([CONFLICT]).mockResolvedValueOnce([]);
 
@@ -231,11 +297,12 @@ describe('已同步计划冲突入口', () => {
       </OnlineServicesProvider>,
     );
 
-    await waitFor(() => expect(screen.getByTestId('sync-conflict-link').textContent).toContain('(1)'));
+    const link = await screen.findByTestId('sync-conflict-link');
+    expect(link.getAttribute('aria-label')).toBe('同步冲突 1 个');
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    await waitFor(() => expect(screen.getByTestId('sync-conflict-link').textContent).not.toContain('(1)'));
+    await waitFor(() => expect(screen.queryByTestId('sync-conflict-entry')).toBeNull());
     expect(listSyncConflicts).toHaveBeenCalledTimes(2);
   });
 
@@ -269,7 +336,28 @@ describe('已同步计划冲突入口', () => {
 
     const link = await screen.findByTestId('sync-conflict-link');
     expect(link.getAttribute('href')).toBe(`/plans/${PLAN_ID}/conflicts`);
-    expect(link.textContent).toContain('(1)');
+    expect(link.getAttribute('aria-label')).toBe('同步冲突 1 个');
+    expect(link.textContent?.trim()).toBe('1');
+  });
+
+  it('从计划资料页进入冲突页后，返回按钮回到来源页面', async () => {
+    const { services, listSyncConflicts } = makeServices(true);
+    listSyncConflicts.mockResolvedValue([CONFLICT]);
+
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/profile`]}>
+          <Routes>
+            <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
+            <Route path="/plans/:planId/conflicts" element={<SyncConflictsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId('sync-conflict-link'));
+    fireEvent.click(await screen.findByTestId('sync-conflicts-back'));
+    expect(await screen.findByTestId('profile-title')).toBeTruthy();
   });
 
   it('计划资料页对未同步计划保持原有页面，不请求冲突或同步基线', async () => {

@@ -148,7 +148,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
       role: 'admin',
     });
     await services.members.removeAnonymousMember(created.id, friend!.id);
-    expect((await services.members.listMembers(created.id)).find((m) => m.id === friend!.id)?.status).toBe('exited');
+    expect((await services.members.listMembers(created.id)).some((m) => m.id === friend!.id)).toBe(false);
   });
 
   it('更新计划时可显式清空日期与预算', async () => {

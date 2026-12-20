@@ -16,6 +16,7 @@ import Typography from '@mui/material/Typography';
 import type { McpAccessView } from '../types/ai.js';
 import { buildMcpConfigText } from '../lib/aiAccess.js';
 import { formatDateTime } from '../lib/date.js';
+import { useAppFeature } from '../appCapabilities.js';
 
 /** 连接面板属性。 */
 export interface McpConnectionPanelProps {
@@ -41,6 +42,10 @@ export function McpConnectionPanel({
   isSuperAdmin = false,
 }: McpConnectionPanelProps): JSX.Element {
   const [generating, setGenerating] = useState(false);
+  const accountsEnabled = useAppFeature('accounts');
+  const mcpTarget = accountsEnabled ? '/account#mcp' : '/settings';
+  const accountEntryLabel = accountsEnabled ? '去个人管理 → MCP 接入' : '去设置 → MCP 接入';
+  const accountReadyLabel = accountsEnabled ? '在个人管理查看 / 重置' : '在设置查看 / 重置';
 
   const handleGenerate = async (): Promise<void> => {
     setGenerating(true);
@@ -94,8 +99,8 @@ export function McpConnectionPanel({
           >
             {busy || generating ? '生成中…' : '生成连接令牌并复制配置'}
           </Button>
-          <Link to="/account#mcp" className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
-            去个人管理 → MCP 接入
+          <Link to={mcpTarget} className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
+            {accountEntryLabel}
           </Link>
         </div>
         {error ? (
@@ -128,8 +133,8 @@ export function McpConnectionPanel({
         >
           复制 MCP 配置
         </Button>
-        <Link to="/account#mcp" className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
-          在个人管理查看 / 重置
+        <Link to={mcpTarget} className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
+          {accountReadyLabel}
         </Link>
       </div>
       <Typography

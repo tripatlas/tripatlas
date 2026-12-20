@@ -16,6 +16,7 @@ import RadioGroup from '@mui/material/RadioGroup';
 import TextField from '@mui/material/TextField';
 import type { AiGenerationSource } from '@tripatlas/core/ai';
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import { useAppFeature } from '../appCapabilities.js';
 import {
   OnlineApiError,
   useOnlineServices,
@@ -86,6 +87,9 @@ export function PlatformAiGeneratePanel({
   initialPlanId = '',
 }: PlatformAiGeneratePanelProps): JSX.Element {
   const services = useOnlineServices();
+  const accountsEnabled = useAppFeature('accounts');
+  const accountTarget = accountsEnabled ? '/account' : '/settings';
+  const accountLabel = accountsEnabled ? '个人管理' : '设置';
   const jobStorage = services.storage.session;
   const navigate = useNavigate();
   const [planId, setPlanId] = useState('');
@@ -157,6 +161,30 @@ export function PlatformAiGeneratePanel({
       cancelled = true;
     };
   }, [planId, navigate, services, jobStorage]);
+
+  /** 其他页面或设备发起生成时，自动接上进行中的任务并展示生成中状态。 */
+  useEffect(() => {
+    if (!planId || isActiveJob(job)) return undefined;
+    let cancelled = false;
+    const discover = async (): Promise<void> => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const next = await services.ai.getActiveGeneration(planId);
+        if (cancelled || !next || (next.status !== 'queued' && next.status !== 'running')) return;
+        writeStoredJobId(jobStorage, planId, next.id);
+        setJob((previous) => (isActiveJob(previous) ? previous : next));
+        setActionError(null);
+      } catch {
+        // 发现失败不打断当前页面，继续等待下一次轮询。
+      }
+    };
+    void discover();
+    const timer = window.setInterval(() => void discover(), 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [planId, job, services, jobStorage]);
 
   useEffect(() => {
     if (!options) return;
@@ -367,7 +395,7 @@ export function PlatformAiGeneratePanel({
             ))}
           </TextField>
           <div style={{ flex: 1 }} />
-          <Button variant="outlined" component={Link} to="/account" size="small">
+          <Button variant="outlined" component={Link} to={accountTarget} size="small">
             个人 AI 配置
           </Button>
         </div>
@@ -442,7 +470,7 @@ export function PlatformAiGeneratePanel({
             {!options.personal_configured && !options.platform_available ? (
               <div className="ta-notice ta-notice--info" style={{ marginBottom: 12 }} data-testid="platform-ai-no-source">
                 <span>
-                  还没有可用的 AI 服务。你可以先到 <Link to="/account">个人管理</Link>{' '}
+                  还没有可用的 AI 服务。你可以先到 <Link to={accountTarget}>{accountLabel}</Link>{' '}
                   配置自己的 API Key；平台 AI 若已开放会显示在这里。
                 </span>
               </div>
