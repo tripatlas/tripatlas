@@ -16,10 +16,13 @@ WORKDIR /build
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/core/package.json packages/core/tsconfig.json packages/core/
 COPY packages/local-data/package.json packages/local-data/tsconfig.json packages/local-data/
+COPY packages/sync/package.json packages/sync/tsconfig.json packages/sync/
 COPY packages/ui/package.json packages/ui/tsconfig.json packages/ui/
 COPY apps/server/package.json apps/server/tsconfig.json apps/server/
 COPY apps/web/package.json apps/web/tsconfig.json apps/web/vite.config.ts apps/web/index.html apps/web/
 COPY apps/mobile/package.json apps/mobile/tsconfig.json apps/mobile/vite.config.ts apps/mobile/index.html apps/mobile/
+COPY apps/desktop/package.json apps/desktop/
+COPY apps/ios/package.json apps/ios/
 RUN npm ci --no-audit --no-fund
 
 COPY packages ./packages
@@ -46,10 +49,13 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/package.json
 COPY packages/local-data/package.json packages/local-data/package.json
+COPY packages/sync/package.json packages/sync/package.json
 COPY packages/ui/package.json packages/ui/package.json
 COPY apps/server/package.json apps/server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/mobile/package.json apps/mobile/package.json
+COPY apps/desktop/package.json apps/desktop/package.json
+COPY apps/ios/package.json apps/ios/package.json
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 COPY --from=builder /build/apps/server/dist /app/apps/server/dist
@@ -66,7 +72,7 @@ RUN set -e; \
 USER root
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["node", "apps/server/dist/index.js"]

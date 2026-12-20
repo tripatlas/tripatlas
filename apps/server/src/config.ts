@@ -82,8 +82,6 @@ export interface Config {
   logLevel: LogLevel;
   /** 日志格式。 */
   logFormat: LogFormat;
-  /** 是否启用限流。 */
-  rateLimitEnabled: boolean;
   /** 超管白名单邮箱（逗号分隔，启动时幂等同步授予）。 */
   superAdminEmails: string[];
   /**
@@ -95,10 +93,6 @@ export interface Config {
   defaultAdminEmail: string | null;
   /** 默认管理员口令（`DEFAULT_PASSWORD`，只在启动种子时使用，绝不写日志/审计）。 */
   defaultAdminPassword: string | null;
-  /** 是否启用容器内定时备份。 */
-  backupEnabled: boolean;
-  /** 审计保留天数（要求 ≥ 365）。 */
-  auditRetentionDays: number;
   /** 单个票据文件大小上限（字节）。 */
   maxUploadBytes: number;
   /** 单笔账单允许的票据数量上限。 */
@@ -472,12 +466,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustedProxyCount: readInt(env, 'TRUSTED_PROXY_COUNT', 0),
     logLevel: readEnum(env, 'LOG_LEVEL', ['debug', 'info', 'warn', 'error'] as const, 'info'),
     logFormat: readEnum(env, 'LOG_FORMAT', ['json', 'pretty'] as const, 'json'),
-    rateLimitEnabled: readBool(env, 'RATE_LIMIT_ENABLED', true),
     superAdminEmails: readList(env, 'SUPERADMIN_EMAILS').concat(readList(env, 'SUPER_ADMIN_EMAILS')),
     defaultAdminEmail: defaultAdmin.email,
     defaultAdminPassword: defaultAdmin.password,
-    backupEnabled: readBool(env, 'BACKUP_ENABLED', true),
-    auditRetentionDays: readInt(env, 'AUDIT_RETENTION_DAYS', 365),
     maxUploadBytes: readInt(env, 'MAX_UPLOAD_BYTES', 5 * 1024 * 1024),
     maxReceiptsPerExpense: readInt(env, 'MAX_RECEIPTS_PER_EXPENSE', 3),
     shareDefaultDays: readInt(env, 'SHARE_DEFAULT_DAYS', 7),

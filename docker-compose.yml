@@ -4,13 +4,68 @@
 # 默认形态：单容器 server + 内嵌 SQLite + 数据卷：
 #   docker compose up -d
 # 可选形态：双容器 server + postgres：
-#   docker compose --profile postgres up -d server-postgres db
+#   POSTGRES_PASSWORD=<强口令> docker compose --profile postgres up -d server-postgres db
 #
 # 前端地图凭证在构建镜像时通过 build args 注入：写入仓库根 .env 后执行
 # `docker compose up -d --build`（高德 / 腾讯二选一）。
 # 服务端密钥 JWT_SECRET / SECRET_KEY 留空时会自动生成并持久化到数据卷。
+# 服务端口默认只绑定宿主机回环地址 127.0.0.1，生产环境须经 HTTPS 反向代理访问
+# （见 docs/sync-deployment.md）；直接对外暴露 8080 端口不符合生产 HTTPS 要求。
+# 自动备份不由容器内置，请由宿主机/编排定时调用 docker/backup.sh。
 # ============================================================================
 name: tripatlas
+
+x-server-env: &server-env
+  NODE_ENV: production
+  PORT: "8080"
+  HOST: 0.0.0.0
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  JWT_SECRET: ${JWT_SECRET:-}
+  SECRET_KEY: ${SECRET_KEY:-}
+  REQUIRE_EXPLICIT_SECRETS: ${REQUIRE_EXPLICIT_SECRETS:-false}
+  DATA_DIR: /app/data
+  BACKUP_DIR: /app/backups
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  TRUST_PROXY: ${TRUST_PROXY:-false}
+  TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
+  SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
+  DEFAULT_ADMIN: ${DEFAULT_ADMIN:-}
+  DEFAULT_PASSWORD: ${DEFAULT_PASSWORD:-}
+  DB_POOL_MAX: ${DB_POOL_MAX:-10}
+  DB_SSL: ${DB_SSL:-false}
+  MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-5242880}
+  MAX_RECEIPTS_PER_EXPENSE: ${MAX_RECEIPTS_PER_EXPENSE:-3}
+  SHARE_DEFAULT_DAYS: ${SHARE_DEFAULT_DAYS:-7}
+  JSON_BODY_LIMIT: ${JSON_BODY_LIMIT:-2097152}
+  SHUTDOWN_GRACE_MS: ${SHUTDOWN_GRACE_MS:-30000}
+  SHARE_RATE_WINDOW_SEC: ${SHARE_RATE_WINDOW_SEC:-60}
+  SHARE_RATE_MAX: ${SHARE_RATE_MAX:-30}
+  SHARE_PASSWORD_LOCK_MS: ${SHARE_PASSWORD_LOCK_MS:-1800000}
+  SHARE_PASSWORD_MAX_ERRORS: ${SHARE_PASSWORD_MAX_ERRORS:-3}
+  RECYCLE_BIN_RETENTION_DAYS: ${RECYCLE_BIN_RETENTION_DAYS:-30}
+  RECYCLE_BIN_SWEEP_INTERVAL_MS: ${RECYCLE_BIN_SWEEP_INTERVAL_MS:-3600000}
+  ACCOUNT_DELETION_COOLING_OFF_DAYS: ${ACCOUNT_DELETION_COOLING_OFF_DAYS:-7}
+  ACCOUNT_DELETION_SWEEP_INTERVAL_MS: ${ACCOUNT_DELETION_SWEEP_INTERVAL_MS:-3600000}
+  ADMIN_BREAK_GLASS_TTL_MINUTES: ${ADMIN_BREAK_GLASS_TTL_MINUTES:-15}
+  AUTH_LOGIN_MAX_FAILURES: ${AUTH_LOGIN_MAX_FAILURES:-5}
+  AUTH_LOGIN_LOCK_MS: ${AUTH_LOGIN_LOCK_MS:-900000}
+  AUTH_LOGIN_FAILURE_WINDOW_MS: ${AUTH_LOGIN_FAILURE_WINDOW_MS:-900000}
+  SYNC_MAX_DEVICES_PER_ACCOUNT: ${SYNC_MAX_DEVICES_PER_ACCOUNT:-10}
+  SYNC_MAX_MEMBERS_PER_PLAN: ${SYNC_MAX_MEMBERS_PER_PLAN:-100}
+  SYNC_MAX_VERSIONS_PER_PLAN: ${SYNC_MAX_VERSIONS_PER_PLAN:-200}
+  SYNC_MAX_EXPENSES_PER_PLAN: ${SYNC_MAX_EXPENSES_PER_PLAN:-5000}
+  SYNC_PUSH_MAX_OP_BYTES: ${SYNC_PUSH_MAX_OP_BYTES:-262144}
+  SYNC_PUSH_BODY_LIMIT: ${SYNC_PUSH_BODY_LIMIT:-4194304}
+  SYNC_JSON_DEPTH: ${SYNC_JSON_DEPTH:-32}
+  SYNC_PUSH_MAX_BATCH: ${SYNC_PUSH_MAX_BATCH:-100}
+  SYNC_RATE_WINDOW_MS: ${SYNC_RATE_WINDOW_MS:-60000}
+  SYNC_RATE_MAX_PER_DEVICE: ${SYNC_RATE_MAX_PER_DEVICE:-120}
+  SYNC_RATE_MAX_PER_IP: ${SYNC_RATE_MAX_PER_IP:-600}
+  SYNC_CHECKPOINT_INTERVAL_OPS: ${SYNC_CHECKPOINT_INTERVAL_OPS:-100}
+  SYNC_MAX_OPS_PER_PLAN: ${SYNC_MAX_OPS_PER_PLAN:-5000}
 
 services:
   # ── 默认：单容器 + 内嵌 SQLite ──────────────────────────────────────────
@@ -25,38 +80,17 @@ services:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
     image: tripatlas:${IMAGE_TAG:-dev}
     environment:
-      NODE_ENV: production
-      PORT: "8080"
-      HOST: 0.0.0.0
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
+      <<: *server-env
       DATABASE_URL: file:/app/data/trip.db
-      JWT_SECRET: ${JWT_SECRET:-}
-      SECRET_KEY: ${SECRET_KEY:-}
-      REQUIRE_EXPLICIT_SECRETS: ${REQUIRE_EXPLICIT_SECRETS:-false}
-      DATA_DIR: /app/data
-      BACKUP_DIR: /app/backups
-      BACKUP_ENABLED: ${BACKUP_ENABLED:-true}
-      CORS_ORIGINS: ${CORS_ORIGINS:-}
-      LOG_FORMAT: ${LOG_FORMAT:-json}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      TRUST_PROXY: ${TRUST_PROXY:-false}
-      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
-      SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
-      DEFAULT_ADMIN: ${DEFAULT_ADMIN:-}
-      DEFAULT_PASSWORD: ${DEFAULT_PASSWORD:-}
-      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-365}
-      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
-      DB_POOL_MAX: ${DB_POOL_MAX:-10}
     volumes:
       - "tripdata:/app/data"
       - "tripbackups:/app/backups"
     ports:
-      - "${HOST_PORT:-8080}:8080"
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8080}:8080"
     restart: unless-stopped
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: ${HEALTHCHECK_INTERVAL:-30s}
       timeout: 5s
       retries: 3
@@ -78,39 +112,17 @@ services:
       db:
         condition: service_healthy
     environment:
-      NODE_ENV: production
-      PORT: "8080"
-      HOST: 0.0.0.0
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
+      <<: *server-env
       DATABASE_URL: postgres://${POSTGRES_USER:-trip}:${POSTGRES_PASSWORD:-}@db:5432/${POSTGRES_DB:-trip}
-      JWT_SECRET: ${JWT_SECRET:-}
-      SECRET_KEY: ${SECRET_KEY:-}
-      REQUIRE_EXPLICIT_SECRETS: ${REQUIRE_EXPLICIT_SECRETS:-false}
-      DATA_DIR: /app/data
-      BACKUP_DIR: /app/backups
-      BACKUP_ENABLED: ${BACKUP_ENABLED:-true}
-      CORS_ORIGINS: ${CORS_ORIGINS:-}
-      LOG_FORMAT: ${LOG_FORMAT:-json}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      DB_SSL: ${DB_SSL:-false}
-      DB_POOL_MAX: ${DB_POOL_MAX:-10}
-      TRUST_PROXY: ${TRUST_PROXY:-false}
-      TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-0}
-      SUPERADMIN_EMAILS: ${SUPERADMIN_EMAILS:-}
-      DEFAULT_ADMIN: ${DEFAULT_ADMIN:-}
-      DEFAULT_PASSWORD: ${DEFAULT_PASSWORD:-}
-      AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-365}
-      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
     volumes:
       - "tripdata:/app/data"
       - "tripbackups:/app/backups"
     ports:
-      - "${HOST_PORT_PG:-8081}:8080"
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT_PG:-8081}:8080"
     restart: unless-stopped
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: ${HEALTHCHECK_INTERVAL:-30s}
       timeout: 5s
       retries: 3
@@ -123,6 +135,15 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-trip}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-trip}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$POSTGRES_PASSWORD" ]; then
+          echo "POSTGRES_PASSWORD is required for the postgres profile" >&2
+          exit 1
+        fi
+        exec docker-entrypoint.sh postgres
     volumes:
       - "pgdata:/var/lib/postgresql/data"
     healthcheck:

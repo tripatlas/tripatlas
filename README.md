@@ -114,14 +114,16 @@ node scripts/start.mjs --clear-data
 ```bash
 # 1. 准备仓库根 .env：至少填写一组前端地图凭证（高德或腾讯）；
 #    服务端密钥 JWT_SECRET / SECRET_KEY 可留空，首次启动会自动生成并持久化到数据卷。
-# 2. 默认形态：单容器 + 内嵌 SQLite（宿主端口 8080）
+# 2. 默认形态：单容器 + 内嵌 SQLite（宿主端口默认只绑定 127.0.0.1:8080）
 docker compose up -d --build
-curl -fsS http://localhost:8080/readyz
+curl -fsS http://127.0.0.1:8080/readyz
 
-# 3. 可选形态：双容器 server + PostgreSQL（宿主端口 8081，需要 POSTGRES_PASSWORD）
-docker compose --profile postgres up -d server-postgres db
+# 3. 可选形态：双容器 server + PostgreSQL（宿主端口 127.0.0.1:8081，必须设置非空 POSTGRES_PASSWORD）
+POSTGRES_PASSWORD=<强口令> docker compose --profile postgres up -d server-postgres db
 ```
 
+- 生产环境对登录与同步接口强制 HTTPS，默认编排只把服务端口发布到宿主机回环地址；必须按 [`docs/sync-deployment.md`](docs/sync-deployment.md) 配置 HTTPS 反向代理（设置 `TRUST_PROXY=true`、`TRUSTED_PROXY_COUNT` 与 `CORS_ORIGINS`）后再对外提供访问，不要把 8080 端口直接暴露到公网。
+- 容器内不内置自动备份定时器；请在宿主机或编排层定时调用 `docker/backup.sh`，并自行清理过期备份。
 - 前端 `VITE_API_BASE_URL` 留空表示同源；跨源部署时需填写绝对地址并配置服务端 `CORS_ORIGINS`。
 - Web 产物在镜像构建阶段生成，地图凭证通过 `build.args` 传入（见 `docker-compose.yml`）。
 - 数据卷 `tripdata` 持久化数据库、票据、实例控制文件与自动生成的密钥，`tripbackups` 持久化备份；`docker/backup.sh` 调用服务端备份 CLI，生成包含数据库一致性副本（SQLite `VACUUM INTO` / PostgreSQL `pg_dump -Fc`）、`uploads` 票据与 blob、`secrets` 密钥、实例控制元数据与 `manifest.json`（大小与 SHA-256）的备份目录，并在发布前校验完整性。服务端内置迁移、单实例锁、实例 epoch 控制文件与 `/healthz`、`/readyz` 探针。
