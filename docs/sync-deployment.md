@@ -4,7 +4,8 @@
 
 ## 1. 受支持拓扑
 
-- 公网只暴露受支持的反向代理（Caddy 或 Nginx），由代理终止 TLS 并转发到同一主机或私有网络内的 TriAtlas 应用。
+- 仓库根 Docker Compose 默认只把服务端口发布到宿主机 `127.0.0.1`（SQLite 形态 `127.0.0.1:8080`，`postgres` profile `127.0.0.1:8081`）；`postgres` profile 必须设置非空 `POSTGRES_PASSWORD`。容器健康检查使用 `/readyz`，`/healthz` 为存活探针。
+- 公网只暴露受支持的反向代理（Caddy 或 Nginx），由代理终止 TLS 并转发到同一主机或私有网络内的 TriAtlas 应用；生产环境必须经 HTTPS 反向代理对外提供访问，不要把默认的 8080 端口直接暴露到公网。
 - 应用只监听回环或私有地址（`HOST=127.0.0.1` 或容器/VPN 私网地址，`PORT=8080`），不要将 Node 端口直接暴露到公网，也不要让代理通过明文网络跨主机连接应用。
 - 单实例运行：服务端使用实例锁；不要在同一数据库上启动多个实例。
 - `TRUST_PROXY=true` 仅在确实位于可信反向代理之后启用，并设置 `TRUSTED_PROXY_COUNT=1`（每增加一层受控代理递增）；不要对公网直连的实例启用。
@@ -97,7 +98,7 @@ CORS_ORIGINS=https://app.example.com,https://localhost
 
 ## 6. PostgreSQL SSL
 
-- 生产 PostgreSQL 连接启用 `DB_SSL=true`；驱动对服务端证书执行严格校验（`rejectUnauthorized: true`），不再跳过证书验证。
+- 生产 PostgreSQL 连接启用 `DB_SSL=true`；驱动对服务端证书执行严格校验（`rejectUnauthorized: true`）。
 - 使用私有 CA 或自签服务端证书时，把 CA 证书放入受控文件并通过 Node 的 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 提供给服务进程、备份/恢复 CLI 与 `pg_dump`/`pg_restore`；不要让数据库连接串跳过证书校验。
 - PostgreSQL 的 `sslrootcert` 可通过 `DATABASE_URL` 参数配合 libpq 工具；Node 驱动使用系统信任库或 `NODE_EXTRA_CA_CERTS`。
 - 连接主机名必须与数据库证书 SAN 匹配；不要通过关闭校验或把 `DB_SSL=false` 绕过证书错误。
