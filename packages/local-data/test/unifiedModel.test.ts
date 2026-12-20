@@ -412,27 +412,38 @@ describe('local unified data model migration (v2)', () => {
       contact_value: null,
     });
 
-    // 恢复备份：业务数据恢复，同步表全部清空（得到未绑定空间）。
+    const expectResetSyncTables = async (expectedGeneration: number): Promise<void> => {
+      const bindingRows = await driver.query<Record<string, unknown>>(
+        'SELECT state, library_id, account_id, binding_generation FROM sync_binding WHERE id = 1',
+      );
+      expect(bindingRows[0]).toEqual({
+        state: 'unbound',
+        library_id: null,
+        account_id: null,
+        binding_generation: expectedGeneration,
+      });
+      for (const table of syncTables.filter((name) => name !== 'sync_binding')) {
+        expect(await syncCount(table)).toBe(0);
+      }
+    };
+
+    // 恢复备份：业务数据恢复，同步表清空并重建未绑定行，绑定代次单调递增。
     await app.data.restoreBackup(JSON.stringify(backup));
-    for (const table of syncTables) expect(await syncCount(table)).toBe(0);
+    await expectResetSyncTables(2);
     const restoredAccount = await driver.query<Record<string, unknown>>(
       'SELECT user_id, contact_type, contact_value FROM plan_member_accounts WHERE plan_id = ?',
       [plan.id],
     );
     expect(restoredAccount[0]).toEqual({ user_id: null, contact_type: 'none', contact_value: null });
 
-    // 两条清空入口都统一清理同步表。
+    // 两条清空入口都统一清理同步表，并保留递增代次的未绑定行。
     await seedSyncState();
     await app.workspace.deleteAllData();
-    expect(await syncCount('sync_binding')).toBe(0);
-    expect(await syncCount('sync_cursor')).toBe(0);
-    expect(await syncCount('sync_outbox')).toBe(0);
+    await expectResetSyncTables(2);
 
     await seedSyncState();
     await app.data.clearAllData();
-    expect(await syncCount('sync_binding')).toBe(0);
-    expect(await syncCount('sync_cursor')).toBe(0);
-    expect(await syncCount('sync_outbox')).toBe(0);
+    await expectResetSyncTables(2);
   });
 
   it('v2 backup records metadata-only (undownloaded/missing) attachments in missingFiles without failing', async () => {

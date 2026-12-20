@@ -283,26 +283,37 @@ export function createSpaceRegistry(
 
     async removeSpace(spaceId) {
       await init();
-      const existing = await readSpace(spaceId);
-      const activeId = await readMeta(ACTIVE_SPACE_META_KEY);
-      if (activeId === existing.id) {
-        throw new SpaceRegistryError('SPACE_ACTIVE', '不能删除当前正在使用的本地空间');
-      }
-      const rows = await listRows();
-      if (rows.length <= 1) {
-        throw new SpaceRegistryError('SPACE_LAST', '至少保留一个本地空间');
-      }
-      const binding = await readBinding(existing.id);
-      if (binding) {
-        throw new SpaceRegistryError('SPACE_BOUND', '已绑定同步账号的本地空间需先解绑后才能删除', {
-          spaceId: existing.id,
-          accountId: binding.accountId,
-        });
-      }
+      let existing: DeviceSpaceRecord | null = null;
       await driver.transaction(async (tx) => {
-        await tx.execute('DELETE FROM device_space_bindings WHERE space_id = ?', [existing.id]);
-        await tx.execute('DELETE FROM device_spaces WHERE id = ?', [existing.id]);
+        const spaceRows = await tx.query<Row>('SELECT * FROM device_spaces WHERE id = ?', [spaceId]);
+        if (!spaceRows[0]) {
+          throw new SpaceRegistryError('SPACE_NOT_FOUND', '本地空间不存在', { spaceId });
+        }
+        const record = toSpaceRecord(spaceRows[0]);
+        const activeRows = await tx.query<Row>('SELECT value FROM device_space_meta WHERE key = ?', [
+          ACTIVE_SPACE_META_KEY,
+        ]);
+        if (activeRows[0]?.['value'] === record.id) {
+          throw new SpaceRegistryError('SPACE_ACTIVE', '不能删除当前正在使用的本地空间');
+        }
+        const countRows = await tx.query<Row>('SELECT COUNT(*) AS total FROM device_spaces');
+        if (Number(countRows[0]?.['total'] ?? 0) <= 1) {
+          throw new SpaceRegistryError('SPACE_LAST', '至少保留一个本地空间');
+        }
+        const bindingRows = await tx.query<Row>('SELECT * FROM device_space_bindings WHERE space_id = ?', [
+          record.id,
+        ]);
+        if (bindingRows[0]) {
+          throw new SpaceRegistryError('SPACE_BOUND', '已绑定同步账号的本地空间需先解绑后才能删除', {
+            spaceId: record.id,
+            accountId: String(bindingRows[0]['account_id']),
+          });
+        }
+        await tx.execute('DELETE FROM device_space_bindings WHERE space_id = ?', [record.id]);
+        await tx.execute('DELETE FROM device_spaces WHERE id = ?', [record.id]);
+        existing = record;
       });
+      if (!existing) throw new SpaceRegistryError('SPACE_NOT_FOUND', '本地空间不存在', { spaceId });
       return existing;
     },
 

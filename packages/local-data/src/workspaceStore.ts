@@ -721,9 +721,19 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
 
     async clearAll(): Promise<void> {
       const run = async (tx: SqliteExecutor) => {
+        const generationRows = await tx.query<{ binding_generation?: number | string }>(
+          'SELECT binding_generation FROM sync_binding WHERE id = 1',
+        );
+        const generation = Number(generationRows[0]?.binding_generation ?? 0) + 1;
         for (const table of [...RESET_TABLES].reverse()) {
           await tx.execute(`DELETE FROM "${table}"`);
         }
+        await tx.execute(
+          `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
+             replica_id, bound_at, updated_at, read_only)
+           VALUES (1, 'unbound', NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, 0)`,
+          [generation, new Date().toISOString()],
+        );
       };
       if (rootDriver && executor === (rootDriver as SqliteExecutor)) {
         await rootDriver.transaction(run);
@@ -1048,10 +1058,20 @@ export function createSqliteBackupPort(
 
       try {
         await driver.transaction(async (tx) => {
-          // 清空业务表与同步元数据表（恢复得到未绑定的本地空间）；仅回填备份白名单业务表。
+          const generationRows = await tx.query<{ binding_generation?: number | string }>(
+            'SELECT binding_generation FROM sync_binding WHERE id = 1',
+          );
+          const generation = Number(generationRows[0]?.binding_generation ?? 0) + 1;
+          // 清空业务表与同步元数据表（恢复得到未绑定且代次递增的本地空间）；仅回填备份白名单业务表。
           for (const table of [...RESET_TABLES].reverse()) {
             await tx.execute(`DELETE FROM "${table}"`);
           }
+          await tx.execute(
+            `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
+               replica_id, bound_at, updated_at, read_only)
+             VALUES (1, 'unbound', NULL, NULL, NULL, NULL, ?, NULL, NULL, ?, 0)`,
+            [generation, new Date().toISOString()],
+          );
           for (const table of BACKUP_TABLES) {
             const rows = tables[table] ?? [];
             const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
