@@ -420,6 +420,10 @@ export async function createMobileServices(log: (line: string) => void): Promise
     const baseWorkspace = composedUi.workspace;
     composedUi.workspace = {
       ...baseWorkspace,
+      deleteAllData: async () => {
+        await baseWorkspace.deleteAllData();
+        await spaceRegistry.release(activeSpace.id).catch(() => undefined);
+      },
       rename: async (name: string) => {
         const updated = await baseWorkspace.rename(name);
         await spaceRegistry.renameSpace(activeSpace.id, updated.name);
@@ -447,6 +451,21 @@ export async function createMobileServices(log: (line: string) => void): Promise
         }
         await NativeSqlite.remove({ name: removed.databaseName }).catch(() => undefined);
         await NativeSqlite.remove({ name: `${removed.databaseName}SQLite.db` }).catch(() => undefined);
+      },
+    };
+  }
+  if (composedUi.data) {
+    const baseData = composedUi.data;
+    composedUi.data = {
+      ...baseData,
+      clearAllData: async () => {
+        await baseData.clearAllData();
+        await spaceRegistry.release(activeSpace.id).catch(() => undefined);
+      },
+      restoreBackup: async (json: string) => {
+        const result = await baseData.restoreBackup(json);
+        await spaceRegistry.release(activeSpace.id).catch(() => undefined);
+        return result;
       },
     };
   }
