@@ -52,6 +52,19 @@ describe('计划传输层映射', () => {
     expect(body).not.toHaveProperty('travelers');
   });
 
+  it('显式清空日期和预算时把 null 写入载荷，而不是省略字段', () => {
+    const body = toPlanWireBody({
+      date_from: '',
+      date_to: '',
+      budget_min: undefined,
+      budget_max: undefined,
+    });
+    expect(body['start_date']).toBeNull();
+    expect(body['end_date']).toBeNull();
+    expect(body['budget_low_cents']).toBeNull();
+    expect(body['budget_high_cents']).toBeNull();
+  });
+
   it('服务端计划视图能还原成本地 DTO（名称 / 日期 / 人数 / 预算）', () => {
     const plan = fromPlanWire(
       {

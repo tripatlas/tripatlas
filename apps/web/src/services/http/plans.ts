@@ -66,8 +66,8 @@ export function toPlanWireBody(form: Partial<PlanForm>): Record<string, unknown>
   if (form.title !== undefined) body['name'] = form.title;
   if (form.origin !== undefined) body['origin'] = form.origin;
   if (form.destinations !== undefined) body['destinations'] = form.destinations;
-  if (form.date_from !== undefined && form.date_from !== '') body['start_date'] = form.date_from;
-  if (form.date_to !== undefined && form.date_to !== '') body['end_date'] = form.date_to;
+  if (form.date_from !== undefined) body['start_date'] = form.date_from === '' ? null : form.date_from;
+  if (form.date_to !== undefined) body['end_date'] = form.date_to === '' ? null : form.date_to;
   if (form.travelers !== undefined) body['headcount'] = form.travelers;
   if (form.notes !== undefined) body['notes'] = form.notes;
 
@@ -79,10 +79,8 @@ export function toPlanWireBody(form: Partial<PlanForm>): Record<string, unknown>
   if (form.member_roles !== undefined) preferences['member_roles'] = form.member_roles;
   if (Object.keys(preferences).length > 0) body['preferences'] = preferences;
 
-  const low = yuanToCents(form.budget_min);
-  const high = yuanToCents(form.budget_max);
-  if (low !== undefined) body['budget_low_cents'] = low;
-  if (high !== undefined) body['budget_high_cents'] = high;
+  if ('budget_min' in form) body['budget_low_cents'] = yuanToCents(form.budget_min) ?? null;
+  if ('budget_max' in form) body['budget_high_cents'] = yuanToCents(form.budget_max) ?? null;
   return body;
 }
 

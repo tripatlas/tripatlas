@@ -151,6 +151,35 @@ describe('Android 本地共享 UI 服务适配器', () => {
     expect((await services.members.listMembers(created.id)).find((m) => m.id === friend!.id)?.status).toBe('exited');
   });
 
+  it('更新计划时可显式清空日期与预算', async () => {
+    const { services } = await setup();
+    const created = await services.plans.createPlan({
+      title: '可清空字段',
+      origin: '上海',
+      destinations: ['杭州'],
+      date_from: '2026-06-01',
+      date_to: '2026-06-03',
+      travelers: 2,
+      budget_min: 1000,
+      budget_max: 2000,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+    });
+    await services.plans.updatePlan(created.id, {
+      date_from: '',
+      date_to: '',
+      budget_min: undefined,
+      budget_max: undefined,
+    });
+    const record = await services.plans.getPlanRecord(created.id);
+    expect(record?.date_from).toBeUndefined();
+    expect(record?.date_to).toBeUndefined();
+    expect(record?.budget_min).toBeUndefined();
+    expect(record?.budget_max).toBeUndefined();
+  });
+
   it('行程版本、账单、结算与票据走核心规则', async () => {
     const { services, files } = await setup();
     const { id: planId } = await services.plans.createPlan({

@@ -398,8 +398,8 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       if (patch.date_from !== undefined) corePatch.date_from = patch.date_from;
       if (patch.date_to !== undefined) corePatch.date_to = patch.date_to;
       if (patch.travelers !== undefined) corePatch.travelers = patch.travelers;
-      if (patch.budget_min !== undefined) corePatch.budget_min = patch.budget_min;
-      if (patch.budget_max !== undefined) corePatch.budget_max = patch.budget_max;
+      if ('budget_min' in patch) corePatch.budget_min = patch.budget_min;
+      if ('budget_max' in patch) corePatch.budget_max = patch.budget_max;
       if (patch.preferences !== undefined) corePatch.preferences = { tags: [...patch.preferences] };
       if (patch.accommodation_standard !== undefined) {
         corePatch.accommodation_standard = patch.accommodation_standard;
