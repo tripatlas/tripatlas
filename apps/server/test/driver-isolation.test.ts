@@ -112,9 +112,10 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
       // 同一序号最多一个 driver 覆盖文件（迁移脚本的双库同源约定 分叉约定）
       expect(hasPg && hasSqlite, `${base} 同时存在两个 driver 覆盖文件`).toBe(false);
     }
-    // 通用迁移：完整初始化 schema + 后续新增功能迁移（Postgres 专属索引在 .pg.sql 中）。
+    // 迁移基线 001 保持完整初始化；后续新增功能以通用增量迁移追加。
     const generic = migrationFiles.filter((file) => !/\.(pg|sqlite)\.sql$/.test(file));
-    expect(generic).toEqual(['001_init.sql']);
+    expect(generic[0]).toBe('001_init.sql');
+    expect(generic).toEqual([...generic].sort());
   });
 
   it('通用初始化脚本在两个驱动上都执行，方言专属文件只命中对应驱动', () => {

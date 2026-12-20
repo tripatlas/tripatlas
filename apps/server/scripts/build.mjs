@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+const workspaceRoot = path.resolve(root, '..', '..');
+const workspacePkg = JSON.parse(readFileSync(path.join(workspaceRoot, 'package.json'), 'utf8'));
 const external = [
   ...Object.keys(pkg.dependencies ?? {}),
   ...Object.keys(pkg.devDependencies ?? {}),
@@ -38,6 +40,9 @@ await build({
   target: 'node24',
   sourcemap: true,
   external,
+  define: {
+    __TRIPATLAS_SERVER_VERSION__: JSON.stringify(workspacePkg.version),
+  },
   logLevel: 'info',
 });
 console.log('[build] 已打包服务端入口到 dist');

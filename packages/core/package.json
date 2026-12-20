@@ -129,6 +129,14 @@
       "types": "./src/sync/index.ts",
       "default": "./src/sync/index.ts"
     },
+    "./clientDownload": {
+      "types": "./src/clientDownload.ts",
+      "default": "./src/clientDownload.ts"
+    },
+    "./appUpdate": {
+      "types": "./src/appUpdate.ts",
+      "default": "./src/appUpdate.ts"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

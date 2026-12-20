@@ -274,6 +274,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
       - name: 下载 Android 产物
         uses: actions/download-artifact@v4
         with:
@@ -284,6 +286,21 @@ jobs:
         with:
           name: server-release-info
           path: release-assets
+      - name: 生成更新清单与固定入口
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RELEASED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          node scripts/release/manifest.mjs \
+            --assets release-assets \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --repository "$REPOSITORY" \
+            --released-at "$RELEASED_AT"
       - name: 产物来源证明
         if: needs.verify.outputs.publish == 'true' && !github.event.repository.private
         uses: actions/attest-build-provenance@v4

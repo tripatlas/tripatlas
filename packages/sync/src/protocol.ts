@@ -12,7 +12,7 @@ export const SYNC_PROTOCOL_VERSION = 1;
 export const SYNC_MERGE_RULES_VERSION = 1;
 
 /** 首版同步客户端的最低版本（语义化版本）。低于该版本的客户端不得绑定或同步。 */
-export const SYNC_MIN_CLIENT_VERSION = '0.2.0';
+export const SYNC_MIN_CLIENT_VERSION = '0.1.0';
 
 export type SyncNegotiationErrorCode =
   | 'UNSUPPORTED_PROTOCOL_VERSION'

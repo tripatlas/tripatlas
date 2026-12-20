@@ -4,12 +4,13 @@
  * 全部同步数据端点在设备凭证鉴权下工作；以账号计划库为边界，
  * 推送逐操作独立事务，拉取按 library_seq keyset 推进，首次绑定采用 begin/preview/confirm/cancel。
  */
-import express, { Router, type NextFunction, type Request, type Response } from 'express';
+import express, { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 
 import {
   applyOp,
   checkSyncProtocolCompatibility,
+  compareClientVersions,
   computeSnapshotForkMerge,
   currentSyncProtocolDescriptor,
   exportSnapshot,
@@ -36,6 +37,7 @@ import { readInstanceControlLenient } from '../../instance/identity.js';
 import { writeAudit } from '../../lib/audit.js';
 import { newToken, sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
+import { SERVER_VERSION } from '../../version.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
@@ -413,7 +415,38 @@ function remotePlansFromState(state: MergeState): Record<string, RemotePlanEntry
 export function createSyncV1Router(deps: SyncApiDeps): Router {
   const router = Router();
   const { db, config, logger, users, credentials } = deps;
-  const deviceAuth = requireDeviceCredential({ users, credentials });
+  const enforceClientVersion: RequestHandler = (req, _res, next) => {
+    const raw = req.header('x-tripatlas-client-version');
+    const clientVersion = typeof raw === 'string' ? raw.trim() : '';
+    if (!clientVersion) {
+      // 旧版客户端尚未携带版本请求头，继续走协议协商兜底。
+      next();
+      return;
+    }
+    const descriptor = currentSyncProtocolDescriptor();
+    const comparison = compareClientVersions(clientVersion, descriptor.minClientVersion);
+    if (comparison === null || comparison < 0) {
+      const server = {
+        ...descriptor,
+        serverVersion: SERVER_VERSION,
+        recommendedClientVersion: SERVER_VERSION,
+      };
+      next(
+        new AppError(
+          400,
+          'CLIENT_VERSION_TOO_OLD',
+          { server, serverVersion: SERVER_VERSION, recommendedClientVersion: SERVER_VERSION, reason: 'CLIENT_VERSION_TOO_OLD' },
+          '当前应用版本低于同步要求的最低版本',
+        ),
+      );
+      return;
+    }
+    next();
+  };
+  const deviceAuth: RequestHandler[] = [
+    requireDeviceCredential({ users, credentials }),
+    enforceClientVersion,
+  ];
 
   // 同步端点独立于全局 JSON 限制：先拒绝压缩请求体，再按同步上限解析 JSON。
   router.use((req: Request, _res: Response, next: NextFunction) => {
@@ -505,7 +538,11 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     if (!parsedQuery.success) {
       throw AppError.validation(fieldErrors(parsedQuery.error));
     }
-    const descriptor = currentSyncProtocolDescriptor();
+    const descriptor = {
+      ...currentSyncProtocolDescriptor(),
+      serverVersion: SERVER_VERSION,
+      recommendedClientVersion: SERVER_VERSION,
+    };
     if (
       parsedQuery.data.protocol_version !== undefined ||
       parsedQuery.data.merge_rules_version !== undefined ||
@@ -517,7 +554,22 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         clientVersion: parsedQuery.data.client_version ?? descriptor.minClientVersion,
       });
       if (!compatibility.compatible) {
-        throw new AppError(400, compatibility.code, { server: compatibility.server, reason: compatibility.code }, compatibility.message);
+        const server = {
+          ...compatibility.server,
+          serverVersion: SERVER_VERSION,
+          recommendedClientVersion: SERVER_VERSION,
+        };
+        throw new AppError(
+          400,
+          compatibility.code,
+          {
+            server,
+            serverVersion: SERVER_VERSION,
+            recommendedClientVersion: SERVER_VERSION,
+            reason: compatibility.code,
+          },
+          compatibility.message,
+        );
       }
     }
     const control = readInstanceControlLenient(config.dataDir);
@@ -528,7 +580,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     });
   });
 
-  router.get('/snapshot', deviceAuth, async (req, res) => {
+  router.get('/snapshot', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const repo = new SyncLibraryRepository(db);
     const library = await repo.findLibraryByAccount(actor.userId);
@@ -553,7 +605,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     res.json(payload);
   });
 
-  router.get('/pull', deviceAuth, async (req, res) => {
+  router.get('/pull', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     if (req.query['since'] === undefined) {
       throw AppError.validation({ since: ['必须提供 since'] });
@@ -621,7 +673,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     });
   });
 
-  router.get('/conflicts', deviceAuth, async (req, res) => {
+  router.get('/conflicts', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const repo = new SyncLibraryRepository(db);
     const library = await repo.findLibraryByAccount(actor.userId);
@@ -656,7 +708,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     })
     .strict();
 
-  router.post('/bind/begin', deviceAuth, async (req, res) => {
+  router.post('/bind/begin', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const body = parseBody(beginSchema, req.body);
     const now = nowIso();
@@ -699,7 +751,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     })
     .strict();
 
-  router.post('/bind/preview', deviceAuth, async (req, res) => {
+  router.post('/bind/preview', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const body = parseBody(previewSchema, req.body);
     const result = await db.transaction(async (tx) => {
@@ -886,7 +938,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
   const bindingBlobUploadMiddleware = express.raw({ type: 'application/octet-stream', limit: config.maxUploadBytes });
   router.post(
     '/bind/:bindingSessionId/blobs',
-    deviceAuth,
+    ...deviceAuth,
     bindingStagedUploadPrecheck,
     bindingBlobUploadMiddleware,
     async (req, res) => {
@@ -930,7 +982,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     },
   );
 
-  router.post('/bind/confirm', deviceAuth, async (req, res) => {
+  router.post('/bind/confirm', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const body = parseBody(confirmSchema, req.body);
     const preSession = await readSessionById(db, body.binding_session_id);
@@ -1221,7 +1273,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     })
     .strict();
 
-  router.post('/bind/cancel', deviceAuth, async (req, res) => {
+  router.post('/bind/cancel', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const body = parseBody(cancelSchema, req.body);
     const now = nowIso();
@@ -1256,7 +1308,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     })
     .strict();
 
-  router.post('/push', deviceAuth, async (req, res) => {
+  router.post('/push', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const body = parseBody(pushSchema, req.body);
     for (const rawOp of body.ops) {
@@ -1606,7 +1658,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
   const blobUploadMiddleware = express.raw({ type: 'application/octet-stream', limit: config.maxUploadBytes });
   router.post(
     '/blobs',
-    deviceAuth,
+    ...deviceAuth,
     blobPrecheck,
     blobUploadMiddleware,
     async (req, res) => {
@@ -1669,7 +1721,7 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
     },
   );
   // Blob 下载：仅当前账号计划库存在引用且未被彻底删除时可读；响应不暴露文件名。
-  router.get('/blobs/:sha256', deviceAuth, async (req, res) => {
+  router.get('/blobs/:sha256', ...deviceAuth, async (req, res) => {
     const actor = actorFrom(req);
     const rawSha = String(req.params['sha256'] ?? '');
     let sha: string;

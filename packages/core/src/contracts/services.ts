@@ -58,6 +58,7 @@ import type {
   UserAiConfigView,
 } from './ai.js';
 import type { OnlinePublicPlanDTO } from './share.js';
+import type { ClientDownloadArtifact, ClientDownloadRoute, ClientPlatformId } from '../clientDownload.js';
 
 /** 创建 / 更新计划使用的表单（偏好标签以字符串数组表达，适配器负责与存储结构互转）。 */
 export type OnlinePlanForm = PlanFormDTO;
@@ -521,6 +522,47 @@ export interface SharedAppServices {
   sync?: SyncPort;
 }
 
+/** Web 下载客户端视图（仅宿主注入客户端下载服务时可用）。 */
+export interface ClientDownloadView {
+  status: 'unsupported' | 'idle' | 'probing' | 'ready';
+  platform: ClientPlatformId | null;
+  artifact: Pick<ClientDownloadArtifact, 'platform' | 'kind' | 'fileName' | 'version' | 'sha256' | 'size' | 'notesUrl'> | null;
+  routes: ClientDownloadRoute[];
+  selectedSourceId: string | null;
+  selectedUrl: string | null;
+  canOpenApp: boolean;
+  appOpening: boolean;
+  error: string | null;
+}
+
+/** Web 客户端下载与打开已安装 App 的宿主服务。 */
+export interface ClientDownloadServices {
+  getView(): ClientDownloadView;
+  subscribe(listener: () => void): () => void;
+  probe(force?: boolean): Promise<void>;
+  selectSource(sourceId: string): void;
+  download(): void;
+  openApp(): Promise<void>;
+}
+
+/** App 内网页登录移交确认视图。 */
+export interface AppHandoffView {
+  pending: boolean;
+  serverUrl: string | null;
+  phase: 'idle' | 'confirming' | 'exchanging' | 'done' | 'error';
+  error: string | null;
+  boundConflict: boolean;
+}
+
+/** 移动宿主接收深链并在用户确认后完成登录移交的服务。 */
+export interface AppHandoffServices {
+  getView(): AppHandoffView;
+  subscribe(listener: () => void): () => void;
+  receive(url: string): Promise<void>;
+  confirm(): Promise<void>;
+  dismiss(): void;
+}
+
 /** 在线扩展端口（本地模式不注入；对应能力缺失时不渲染入口）。 */
 export interface OnlineExtensionServices {
   members?: OnlineCollaborationServices;
@@ -529,6 +571,9 @@ export interface OnlineExtensionServices {
   mcp?: OnlineMcpServices;
   storage?: OnlineStorageServices;
   account?: OnlineAccountDeletionServices;
+  clientDownload?: ClientDownloadServices;
+  appUpdate?: import('../appUpdate.js').AppUpdateService;
+  appHandoff?: AppHandoffServices;
 }
 
 /** 在线应用服务端口（共享领域 + 在线扩展，兼容现有页面调用方式）。 */
@@ -540,6 +585,12 @@ export interface OnlineServices extends SharedAppServices {
   storage: OnlineStorageServices;
   /** 账号自助注销（宿主未接入时不展示入口）。 */
   account?: OnlineAccountDeletionServices;
+  /** Web 客户端下载（仅 Web 宿主注入）。 */
+  clientDownload?: ClientDownloadServices;
+  /** Android 客户端更新（仅移动宿主注入）。 */
+  appUpdate?: import('../appUpdate.js').AppUpdateService;
+  /** 网页登录态移交给 App（仅移动宿主注入）。 */
+  appHandoff?: AppHandoffServices;
 }
 
 /** 宿主成员类型（供需要引用核心 Member 的页面/适配器使用）。 */

@@ -19,7 +19,9 @@ import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import type { WorkspaceSpaceView } from '@tripatlas/core/contracts/services';
 import type { WorkspaceInfo } from '@tripatlas/core';
 import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
+import { AppUpdateCard } from '../components/AppUpdateCard.js';
 import { useOnlineServices } from '../services.js';
+import { useAppFeature } from '../appCapabilities.js';
 import type { AiConnectionTestView, UserAiConfigView } from '../types/ai.js';
 import { downloadText } from '../lib/clipboard.js';
 import { getHostPort, pickHostFiles } from '../host.js';
@@ -48,6 +50,8 @@ export function SettingsPage(): JSX.Element {
   const workspaceAdmin = services.workspace;
   const dataAdmin = services.data;
   const sync = services.sync;
+  // 账号模式下更新入口在个人管理页；仅账号能力缺失（本地模式）时在设置页展示，避免重复。
+  const showAppUpdate = useAppFeature('appUpdate') && !useAppFeature('accounts');
 
   // 工作空间
   const [info, setInfo] = useState<WorkspaceInfo | null>(null);
@@ -568,6 +572,7 @@ export function SettingsPage(): JSX.Element {
           )}
         </Paper>
 
+        {showAppUpdate ? <AppUpdateCard /> : null}
         {sync ? <SyncPanel sync={sync} /> : null}
       </Stack>
 

@@ -19,7 +19,9 @@ export type AppFeature =
   | 'ownPlanSync'
   | 'externalAi'
   | 'maps'
-  | 'localExport';
+  | 'localExport'
+  | 'clientDownload'
+  | 'appUpdate';
 
 export interface CapabilityProfile {
   readonly mode: AppMode;
@@ -33,6 +35,10 @@ export interface CapabilityProfile {
 export interface CapabilityOptions {
   readonly remoteConnection?: boolean;
   readonly ownPlanSync?: boolean;
+  /** 宿主可提供客户端下载入口并注入下载服务时开启（不在云端默认能力中）。 */
+  readonly clientDownload?: boolean;
+  /** 宿主可检查并安装客户端更新时开启（仅移动端开启，不在云端默认能力中）。 */
+  readonly appUpdate?: boolean;
 }
 
 const LOCAL_FEATURES: readonly AppFeature[] = ['externalAi', 'maps', 'localExport'];
@@ -53,6 +59,8 @@ export function createCapabilityProfile(mode: AppMode, options: CapabilityOption
   const features = new Set<AppFeature>(mode === 'local' ? LOCAL_FEATURES : CLOUD_FEATURES);
   if (options.remoteConnection === true) features.add('remoteConnection');
   if (options.ownPlanSync === true) features.add('ownPlanSync');
+  if (options.clientDownload === true) features.add('clientDownload');
+  if (options.appUpdate === true) features.add('appUpdate');
   return {
     mode,
     features,

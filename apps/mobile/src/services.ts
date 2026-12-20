@@ -1,5 +1,6 @@
 import {
   createCapabilityProfile,
+  createAppUpdateController,
   createProbeService,
   createWorkspaceApp,
   type AppServices,
@@ -8,7 +9,8 @@ import {
   type ProbeService,
   type ProbeStore,
 } from '@tripatlas/core';
-import type { OnlineServices } from '@tripatlas/ui/online';
+import type { OnlineServices, AppHandoffServices } from '@tripatlas/ui/online';
+import type { AppUpdateService } from '@tripatlas/core';
 import { createLocalUiServices } from './sharedServices.js';
 import {
   composeOnlineServices,
@@ -51,13 +53,17 @@ import {
   createNativeSyncTransport,
   withDevFetchFallback,
 } from './adapters/syncTransport.js';
+import { MOBILE_APP_VERSION } from './appVersion.js';
 import {
-  createMobileOnlineRuntime,
+  createLocalStorageUpdatePrefsStore,
+  createNativeAppUpdatePort,
+  resolveMobileUpdateSources,
+} from './adapters/appUpdate.js';
+import { createMobileAppHandoffService } from './appHandoff.js';
+import { createMobileOnlineRuntime,
   type MobileOnlineRuntime,
 } from './onlineRuntime.js';
 
-/** 客户端同步协议版本线（服务端最低客户端版本为 0.2.0）。 */
-const MOBILE_SYNC_CLIENT_VERSION = '0.2.0';
 const INSTANCE_ID_KEY = 'app.instanceId';
 
 function safeMessage(error: unknown): string {
@@ -190,7 +196,10 @@ async function openProbeDeps(log: (line: string) => void): Promise<ProbeStore> {
 
 /** 移动端启动组合根输出：本地能力集合 + 共享 UI 服务适配器 + 动态在线能力运行时。 */
 export interface MobileServices {
-  services: AppServices;
+  services: AppServices & {
+    appUpdate: AppUpdateService;
+    appHandoff: AppHandoffServices;
+  };
   ui: OnlineServices;
   runtime: MobileOnlineRuntime;
 }
@@ -308,7 +317,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     boundCommands,
     attachmentFiles: files,
     clock,
-    clientVersion: MOBILE_SYNC_CLIENT_VERSION,
+    clientVersion: MOBILE_APP_VERSION,
   });
   try {
     await coordinator.prepareAfterStartup();
@@ -330,7 +339,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
       instanceId,
       ...(credentialSpaceId ? { spaceId: credentialSpaceId } : {}),
       deviceBindingRegistry: spaceRegistry,
-      clientVersion: MOBILE_SYNC_CLIENT_VERSION,
+      clientVersion: MOBILE_APP_VERSION,
     }),
     syncTransport,
   );
@@ -391,7 +400,11 @@ export async function createMobileServices(log: (line: string) => void): Promise
   };
 
   const localUi = createLocalUiServices({ app, store: workspaceStore, sync });
-  const baseCapabilities = createCapabilityProfile('local', { remoteConnection: true, ownPlanSync: true });
+  const baseCapabilities = createCapabilityProfile('local', {
+    remoteConnection: true,
+    ownPlanSync: true,
+    appUpdate: true,
+  });
   const runtime = createMobileOnlineRuntime({
     sync,
     transport: syncTransport,
@@ -407,6 +420,24 @@ export async function createMobileServices(log: (line: string) => void): Promise
     getSnapshot: runtime.getSnapshot,
   });
   const composedUi = composeOnlineServices(localUi, remote, () => runtime.getSnapshot().remoteActive);
+  const updateSources = resolveMobileUpdateSources(
+    import.meta.env.VITE_APP_UPDATE_MIRROR_PREFIXES as string | undefined,
+  );
+  const appUpdate = createAppUpdateController({
+    port: createNativeAppUpdatePort(),
+    prefs: createLocalStorageUpdatePrefsStore(),
+    clientVersion: MOBILE_APP_VERSION,
+    ...(updateSources ? { sources: updateSources } : {}),
+    log,
+  });
+  const appHandoff = createMobileAppHandoffService({
+    sync,
+    transport: syncTransport,
+    allowInsecureLocalhost,
+    log,
+  });
+  composedUi.appUpdate = appUpdate;
+  composedUi.appHandoff = appHandoff;
   const toSpaceView = (space: Awaited<ReturnType<typeof spaceRegistry.listSpaces>>[number]) => ({
     id: space.id,
     name: space.name,
@@ -477,6 +508,8 @@ export async function createMobileServices(log: (line: string) => void): Promise
       app,
       platform,
       sync,
+      appUpdate,
+      appHandoff,
     },
     ui: composedUi,
     runtime,

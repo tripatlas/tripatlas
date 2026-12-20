@@ -8,6 +8,7 @@ import type {
   AttachmentFileStore,
   OperatorBindingProvider,
   SyncBindPreviewView,
+  SyncVersionIssueView,
   SyncBindResultView,
   SyncChangeEvent,
   SyncConnectionView,
@@ -63,6 +64,43 @@ import { SyncCoordinatorError, wireErrorCode, wireErrorReason } from './syncErro
 import type { DeviceBindingRegistryPort } from './spaceRegistry.js';
 
 type Row = Record<string, unknown>;
+
+function versionIssueView(issue: SyncVersionIssue): SyncVersionIssueView {
+  return {
+    clientVersion: issue.clientVersion,
+    minClientVersion: issue.minClientVersion,
+    recommendedClientVersion: issue.recommendedClientVersion,
+    serverVersion: issue.serverVersion,
+    protocolVersion: issue.protocolVersion,
+    mergeRulesVersion: issue.mergeRulesVersion,
+  };
+}
+
+interface SyncVersionIssue {
+  clientVersion?: string | null;
+  minClientVersion?: string | null;
+  recommendedClientVersion?: string | null;
+  serverVersion?: string | null;
+  protocolVersion?: number | null;
+  mergeRulesVersion?: number | null;
+}
+
+function versionIssueFromError(json: unknown, code: string): SyncVersionIssue & { code: string } {
+  const root = isRecord(json) ? json : {};
+  const nested = isRecord(root['error']) ? root['error'] : root;
+  const details = isRecord(nested['details']) ? nested['details'] : {};
+  const server = isRecord(details['server']) ? details['server'] : {};
+  return {
+    code,
+    clientVersion: asString(details['clientVersion']),
+    minClientVersion: asString(server['minClientVersion']) ?? asString(details['minClientVersion']),
+    recommendedClientVersion:
+      asString(server['recommendedClientVersion']) ?? asString(details['recommendedClientVersion']),
+    serverVersion: asString(server['serverVersion']) ?? asString(details['serverVersion']),
+    protocolVersion: asNumber(server['protocolVersion']) ?? asNumber(details['protocolVersion']),
+    mergeRulesVersion: asNumber(server['mergeRulesVersion']) ?? asNumber(details['mergeRulesVersion']),
+  };
+}
 
 /** SyncPort 编排层错误（风格对齐 BoundSyncError / SyncCoordinatorError）。 */
 export type SyncPortErrorCode =
@@ -159,6 +197,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
   let protocolVersion: number | null = null;
   let mergeRulesVersion: number | null = null;
   let minClientVersion: string | null = null;
+  let serverVersion: string | null = null;
+  let recommendedClientVersion: string | null = null;
+  let negotiationIssue: (SyncVersionIssue & { code: string }) | null = null;
   let accountId: string | null = null;
   let account: { accountId: string; displayName: string; email: string } | null = null;
   const sessions = new Map<string, BindSession>();
@@ -283,40 +324,82 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       timeoutMs: 15_000,
     });
     if (status >= 400 || !isRecord(json)) {
+      const code = errorCodeOf(json) ?? 'PROTOCOL_INCOMPATIBLE';
+      const issue = versionIssueFromError(json, code);
+      negotiationIssue = issue;
       throw new SyncPortError('PROTOCOL_INCOMPATIBLE', '同步协议协商失败', {
         status,
-        code: errorCodeOf(json),
         reason: errorReasonOf(json),
+        ...issue,
+        code: errorCodeOf(json) ?? code,
       });
     }
     const nextProtocol = asNumber(json['protocolVersion']);
     const nextMergeRules = asNumber(json['mergeRulesVersion']);
     const nextMinClient = asString(json['minClientVersion']);
+    const nextServerVersion = asString(json['serverVersion']);
+    const nextRecommended = asString(json['recommendedClientVersion']);
     if (nextProtocol !== SYNC_PROTOCOL_VERSION) {
+      const code = 'UNSUPPORTED_PROTOCOL_VERSION';
+      negotiationIssue = {
+        code,
+        clientVersion: deps.clientVersion,
+        minClientVersion: nextMinClient,
+        recommendedClientVersion: nextRecommended,
+        serverVersion: nextServerVersion,
+        protocolVersion: nextProtocol,
+        mergeRulesVersion: nextMergeRules,
+      };
       throw new SyncPortError('PROTOCOL_INCOMPATIBLE', '客户端与服务器同步协议版本不兼容', {
-        code: 'UNSUPPORTED_PROTOCOL_VERSION',
         protocolVersion: nextProtocol,
         expectedProtocolVersion: SYNC_PROTOCOL_VERSION,
+        ...negotiationIssue,
+        code,
       });
     }
     if (nextMergeRules !== SYNC_MERGE_RULES_VERSION) {
+      const code = 'UNSUPPORTED_MERGE_RULES_VERSION';
+      negotiationIssue = {
+        code,
+        clientVersion: deps.clientVersion,
+        minClientVersion: nextMinClient,
+        recommendedClientVersion: nextRecommended,
+        serverVersion: nextServerVersion,
+        protocolVersion: nextProtocol,
+        mergeRulesVersion: nextMergeRules,
+      };
       throw new SyncPortError('PROTOCOL_INCOMPATIBLE', '客户端与服务器合并规则版本不兼容', {
-        code: 'UNSUPPORTED_MERGE_RULES_VERSION',
         mergeRulesVersion: nextMergeRules,
         expectedMergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        ...negotiationIssue,
+        code,
       });
     }
     const comparison = nextMinClient === null ? null : compareClientVersions(deps.clientVersion, nextMinClient);
     if (nextMinClient === null || comparison === null || comparison < 0) {
-      throw new SyncPortError('PROTOCOL_INCOMPATIBLE', '当前客户端版本低于同步最低版本要求', {
-        code: 'CLIENT_VERSION_TOO_OLD',
+      const code = 'CLIENT_VERSION_TOO_OLD';
+      negotiationIssue = {
+        code,
         clientVersion: deps.clientVersion,
         minClientVersion: nextMinClient,
+        recommendedClientVersion: nextRecommended,
+        serverVersion: nextServerVersion,
+        protocolVersion: nextProtocol,
+        mergeRulesVersion: nextMergeRules,
+      };
+      throw new SyncPortError('PROTOCOL_INCOMPATIBLE', '当前客户端版本低于同步最低版本要求', {
+        clientVersion: deps.clientVersion,
+        minClientVersion: nextMinClient,
+        ...negotiationIssue,
+        code,
       });
     }
     protocolVersion = nextProtocol;
     mergeRulesVersion = nextMergeRules;
     minClientVersion = nextMinClient;
+    serverVersion = nextServerVersion;
+    recommendedClientVersion = nextRecommended;
+    negotiationIssue = null;
   }
 
   async function buildConnection(phaseOverride?: SyncConnectionView['phase']): Promise<SyncConnectionView> {
@@ -324,7 +407,25 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     const credential = credentialScope ? await credentials.read(credentialScope) : null;
     const runtime = await coordinator.readRuntime().catch(() => null);
     const signedIn = Boolean(credential && credential.state === 'active');
+    const clientCompatible =
+      protocolVersion === SYNC_PROTOCOL_VERSION &&
+      mergeRulesVersion === SYNC_MERGE_RULES_VERSION &&
+      minClientVersion !== null &&
+      (() => {
+        const comparison = compareClientVersions(deps.clientVersion, minClientVersion);
+        return comparison !== null && comparison >= 0;
+      })();
     let failure: SyncConnectionView['failure'] = null;
+    const versionContext = negotiationIssue
+      ? negotiationIssue
+      : {
+          clientVersion: deps.clientVersion,
+          minClientVersion,
+          recommendedClientVersion,
+          serverVersion,
+          protocolVersion,
+          mergeRulesVersion,
+        };
     if (credential && credential.state === 'revoked') {
       const copy = resolveSyncFailureCopy({ code: 'DEVICE_REVOKED' });
       failure = { code: copy.code, message: copy.message, retry: copy.retry };
@@ -334,7 +435,25 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       typeof runtime.lastErrorCode === 'string'
     ) {
       const copy = resolveSyncFailureCopy({ code: runtime.lastErrorCode });
-      failure = { code: copy.code, message: copy.message, retry: copy.retry };
+      const isVersionIssue =
+        runtime.lastErrorCode === 'CLIENT_VERSION_TOO_OLD' ||
+        runtime.lastErrorCode === 'UNSUPPORTED_PROTOCOL_VERSION' ||
+        runtime.lastErrorCode === 'UNSUPPORTED_MERGE_RULES_VERSION' ||
+        runtime.lastErrorCode === 'PROTOCOL_INCOMPATIBLE';
+      failure = {
+        code: copy.code,
+        message: copy.message,
+        retry: copy.retry,
+        ...(isVersionIssue ? versionIssueView(versionContext) : {}),
+      };
+    } else if (!clientCompatible && negotiationIssue) {
+      const copy = resolveSyncFailureCopy({ code: negotiationIssue.code });
+      failure = {
+        code: copy.code,
+        message: copy.message,
+        retry: copy.retry,
+        ...versionIssueView(negotiationIssue),
+      };
     }
     const requiresRelogin =
       (credential?.state === 'revoked') || runtime?.state === 'needs_relogin';
@@ -345,14 +464,6 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       phase = 'connected_paused';
     } else if (signedIn) phase = 'connected_signed_in';
     else phase = 'connected_signed_out';
-    const clientCompatible =
-      protocolVersion === SYNC_PROTOCOL_VERSION &&
-      mergeRulesVersion === SYNC_MERGE_RULES_VERSION &&
-      minClientVersion !== null &&
-      (() => {
-        const comparison = compareClientVersions(deps.clientVersion, minClientVersion);
-        return comparison !== null && comparison >= 0;
-      })();
     const accountView =
       account ??
       (signedIn && credentialScope
@@ -365,6 +476,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       protocolVersion,
       mergeRulesVersion,
       minClientVersion,
+      recommendedClientVersion,
+      serverVersion,
+      clientVersion: deps.clientVersion,
       clientCompatible,
       account: accountView,
       deviceCredential: credential
@@ -533,7 +647,20 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       typeof runtime.lastErrorCode === 'string'
     ) {
       const copy = resolveSyncFailureCopy({ code: runtime.lastErrorCode });
-      failure = { code: copy.code, message: copy.message };
+      failure = {
+        code: copy.code,
+        message: copy.message,
+        ...versionIssueView(
+          negotiationIssue ?? {
+            clientVersion: deps.clientVersion,
+            minClientVersion,
+            recommendedClientVersion,
+            serverVersion,
+            protocolVersion,
+            mergeRulesVersion,
+          },
+        ),
+      };
     } else if (credential && credential.state === 'revoked') {
       const copy = describeSyncError('DEVICE_REVOKED');
       failure = { code: copy.code, message: copy.message };
@@ -1046,25 +1173,36 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     emit({ type: 'connection', connection: await buildConnection() });
   }
 
-  return {
-    async connect(url: string): Promise<SyncConnectionView> {
-      const previousServerUrl = serverUrl;
-      const previousProtocol = protocolVersion;
-      const previousMerge = mergeRulesVersion;
-      const previousMin = minClientVersion;
-      serverUrl = url;
-      try {
-        await negotiateInternal();
-      } catch (error) {
+  async function connectInternal(url: string): Promise<SyncConnectionView> {
+    const previousServerUrl = serverUrl;
+    const previousProtocol = protocolVersion;
+    const previousMerge = mergeRulesVersion;
+    const previousMin = minClientVersion;
+    const previousServerVersion = serverVersion;
+    const previousRecommended = recommendedClientVersion;
+    serverUrl = url;
+    negotiationIssue = null;
+    try {
+      await negotiateInternal();
+    } catch (error) {
+      if (previousServerUrl) {
         serverUrl = previousServerUrl;
         protocolVersion = previousProtocol;
         mergeRulesVersion = previousMerge;
         minClientVersion = previousMin;
-        throw error;
+        serverVersion = previousServerVersion;
+        recommendedClientVersion = previousRecommended;
       }
-      const view = await buildConnection();
-      emit({ type: 'connection', connection: view });
-      return view;
+      throw error;
+    }
+    const view = await buildConnection();
+    emit({ type: 'connection', connection: view });
+    return view;
+  }
+
+  return {
+    async connect(url: string): Promise<SyncConnectionView> {
+      return connectInternal(url);
     },
 
     async negotiate(): Promise<SyncConnectionView> {
@@ -1076,12 +1214,59 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       return doSignIn(input.email, input.password, input.deviceLabel);
     },
 
+    async adoptDeviceCredential(input): Promise<SyncConnectionView> {
+      if (!input.serverUrl.trim() || !input.token.trim() || !input.deviceId.trim() || !input.account.accountId) {
+        throw new SyncPortError('NOT_SIGNED_IN', '登录移交信息不完整', {});
+      }
+      const boundAccount = await boundAccountId();
+      if (boundAccount && boundAccount !== input.account.accountId) {
+        throw new SyncPortError('ACCOUNT_SWITCH_BLOCKED', '当前本地空间已绑定其他账号，请先解绑后再登录新账号', {
+          boundAccountId: boundAccount,
+          nextAccountId: input.account.accountId,
+        });
+      }
+      const targetUrl = input.serverUrl.replace(/\/+$/, '');
+      if (serverUrl !== targetUrl) {
+        await connectInternal(targetUrl);
+      } else if (protocolVersion === null) {
+        await negotiateInternal();
+      }
+      accountId = input.account.accountId;
+      account = { ...input.account };
+      const scopeValue = credentialScopeFor(input.account.accountId);
+      await credentials.write({
+        scope: scopeValue,
+        deviceId: input.deviceId,
+        token: input.token,
+        label: input.label?.trim() || 'Android 客户端（网页登录移交）',
+        issuedAt: input.issuedAt ?? clock.nowIso(),
+        state: 'active',
+      });
+      const runtime = await coordinator.readRuntime();
+      if (runtime.state === 'needs_relogin') {
+        await updateSyncRuntimeState(
+          driver,
+          {
+            state: 'idle',
+            reasonCode: null,
+            attemptCount: 0,
+            retryAfterAt: null,
+            lastErrorCode: null,
+          },
+          clock.nowIso(),
+        );
+      }
+      const view = await buildConnection('connected_signed_in');
+      emit({ type: 'connection', connection: view });
+      emit({ type: 'status', status: await buildStatus() });
+      return view;
+    },
+
     async relogin(input): Promise<SyncConnectionView> {
       return doSignIn(input.email, input.password, undefined);
     },
 
     async signOut(): Promise<SyncConnectionView> {
-      // 只撤销并删除本机设备凭证与会话；四张同步表一律不动。
       const credentialScope = await resolveScope();
       if (credentialScope) {
         await credentials.clearSyncCredentials(credentialScope);
@@ -1090,6 +1275,27 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       accountId = null;
       account = null;
       const view = await buildConnection('connected_signed_out');
+      emit({ type: 'connection', connection: view });
+      emit({ type: 'status', status: await buildStatus() });
+      return view;
+    },
+
+    async disconnect(): Promise<SyncConnectionView> {
+      const credentialScope = await resolveScope();
+      if (credentialScope) {
+        await credentials.clearSyncCredentials(credentialScope);
+      }
+      sessions.clear();
+      accountId = null;
+      account = null;
+      serverUrl = null;
+      protocolVersion = null;
+      mergeRulesVersion = null;
+      minClientVersion = null;
+      serverVersion = null;
+      recommendedClientVersion = null;
+      negotiationIssue = null;
+      const view = await buildConnection('disconnected');
       emit({ type: 'connection', connection: view });
       emit({ type: 'status', status: await buildStatus() });
       return view;

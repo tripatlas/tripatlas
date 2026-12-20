@@ -50,7 +50,7 @@
 ## 本地运行、生命周期与隔离
 
 - 移动端客户端不运行 Node，也不启动本地 HTTP 服务。WebView 加载随包构建的 React 资源，React UI 与 `packages/core` 在 WebView 内运行，SQLite 通过 Capacitor 原生插件读写。
-- App 不内置任何 TriAtlas 远程服务端地址。未登录、未绑定账号计划库时，应用不向任何 TriAtlas 服务发请求，仅按需访问地图瓦片和用户配置的外部 AI 服务；账号计划库同步只允许连接用户显式配置的自托管服务端地址，且只有用户显式确认「合并此空间并开启同步」后才建立绑定、上传或下载数据。登录、连接服务端本身不改变本地空间、不上传任何数据；同步请求必须经注入的同步端口/服务发出，并遵守 `docs/sync-design.md` 的离线优先、退出只暂停同步、切换账号不推送旧空间等不变量。
+- App 不内置任何 TriAtlas 远程服务端地址。未登录、未绑定账号计划库时，应用不向任何 TriAtlas 服务发请求，仅按需访问地图瓦片、用户配置的外部 AI 服务，以及为客户端更新检查与下载访问公开的 GitHub Releases 与配置的镜像地址（仅版本相关 GET，不携带账号或行程数据，不经过自托管服务端；自动检查可在「版本与更新」中关闭）；账号计划库同步只允许连接用户显式配置的自托管服务端地址，且只有用户显式确认「合并此空间并开启同步」后才建立绑定、上传或下载数据。登录、连接服务端本身不改变本地空间、不上传任何数据；同步请求必须经注入的同步端口/服务发出，并遵守 `docs/sync-design.md` 的离线优先、退出只暂停同步、切换账号不推送旧空间等不变量。
 - 启动入口是 `apps/mobile/src/services.ts`：打开业务工作空间数据库（优先社区 SQLite 驱动，失败回退原生 SQLite 插件），检查并迁移结构，最后创建应用服务并加载 UI。开发构建在启动时会向独立 `app_probe` 库追加诊断记录；正式构建的探针只保存在内存中，不额外创建诊断数据库。
 - 打开数据库、迁移或创建服务失败时，启动流程必须抛出明确错误并停止加载业务数据；禁止吞掉错误后以空库继续启动，禁止自动删除或重建数据库。`apps/mobile/src/main.tsx` 负责展示启动失败原因。
 - 用户数据写入必须经过业务用例并提交到 SQLite/附件目录后才算完成；不要依赖常驻后台进程执行未等待的写操作。WebView 重建或进程被回收后，已提交的数据必须保留。
@@ -60,7 +60,7 @@
 ## 原生桥接规则
 
 - 原生层只提供通用宿主能力：SQLite 执行与事务、安全存储、应用私有文件、文件导出与系统分享、返回键、网络状态、生命周期。业务规则、业务表结构与结算逻辑不进入 Java/原生代码。
-- 现有插件：`TriAtlasSqlite` 负责原生 SQLite 执行与数据库路径（社区驱动不可用时的回退通道），`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择、系统分享与剪贴板，`TriAtlasFiles` 负责附件私有文件，`TriAtlasHttp` 负责模型请求的原生 HTTP 回退，`TriAtlasSyncHttp` 负责同步与在线扩展专用的 HTTPS 通道（GET/POST/PUT/PATCH/DELETE、二进制上限读取、超时/取消、TLS-only、禁止重定向）；Capacitor 的 `App` 插件用于返回键事件与回前台触发同步。
+- 现有插件：`TriAtlasSqlite` 负责原生 SQLite 执行与数据库路径（社区驱动不可用时的回退通道），`TriAtlasSecure` 负责密钥安全存储，`TriAtlasPlatform` 负责文件保存/选择、系统分享与剪贴板，`TriAtlasFiles` 负责附件私有文件，`TriAtlasHttp` 负责模型请求的原生 HTTP 回退，`TriAtlasSyncHttp` 负责同步与在线扩展专用的 HTTPS 通道（GET/POST/PUT/PATCH/DELETE、二进制上限读取、超时/取消、TLS-only、禁止重定向），`TriAtlasUpdater` 负责读取安装版本、白名单 HTTPS 清单文本与测速探测、带 SHA-256 校验的 APK 流式下载、打开未知来源安装权限设置与调起系统安装器；Capacitor 的 `App` 插件用于返回键事件、深链打开与回前台触发同步/更新检查。
 - 新增桥接按以下顺序接入：在 `packages/core/src/ports` 定义端口；在 `apps/mobile/src/adapters` 实现适配器；需要原生插件时在插件类和 `MainActivity` 注册；通过 `createWorkspaceApp` 或 `createMobileServices` 注入；补充失败与降级测试。
 - 页面不直接调用 Capacitor 插件。宿主能力缺失时由适配器降级或返回明确错误，不让 UI 感知具体插件。
 - Android 最低 API 26，`compileSdk`/`targetSdk` 37；工程允许中文路径（`android.overridePathCheck=true`）。原生代码保持 Java/Groovy 即可，确需自定义插件时可用 Kotlin。最低版本兼容通过 Android Lint `NewApi` 与代码兼容约束维护，不单独准备 API 26 模拟器；设备实测覆盖 API 37 模拟器。

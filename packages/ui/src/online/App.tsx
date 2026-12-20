@@ -16,6 +16,7 @@ import {
 import { OnlineServicesProvider, type OnlineServices } from './services.js';
 import { OnlineRouterProvider } from './AppRouter.js';
 import { CapabilityProvider, CLOUD_CAPABILITIES } from './appCapabilities.js';
+import { AppHandoffPrompt } from './components/AppHandoffPrompt.js';
 import './styles/global.css';
 
 /** 共享应用根组件属性。 */
@@ -47,6 +48,7 @@ export function OnlineApp({
           <SessionProvider>
             <OnlineServicesProvider services={services}>
               <OnlineRouterProvider {...(router ? { router } : {})} />
+              <AppHandoffPrompt />
             </OnlineServicesProvider>
           </SessionProvider>
         </OnlineAuthProvider>

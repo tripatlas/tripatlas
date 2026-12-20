@@ -138,13 +138,18 @@ export * from './hooks/useMcpAccess.js';
 export { EmptyState } from './components/EmptyState.js';
 export { Icon } from './components/Icon.js';
 export type { IconName } from './components/Icon.js';
+export { AppHandoffPrompt } from './components/AppHandoffPrompt.js';
 export {
   OnlineApiError,
   OnlineServicesProvider,
   useOnlineServices,
+  type AppHandoffServices,
+  type AppHandoffView,
   type OnlineAccountDeletionBlocker,
   type OnlineAccountDeletionServices,
   type OnlineAccountDeletionStatus,
+  type ClientDownloadServices,
+  type ClientDownloadView,
   type OnlineAdminBreakGlassGrant,
   type OnlineAdminPlanContent,
   type OnlineAdminPlanDetail,

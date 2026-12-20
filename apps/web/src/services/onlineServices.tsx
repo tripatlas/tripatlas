@@ -11,6 +11,13 @@ import { getAiChannels, getAiTxt } from './http/ai';
 import { draftsApi } from './http/drafts';
 import { setSharePassword } from './http/client';
 import * as onlineApi from './http/onlineApi';
+import { createDefaultWebClientDownloadService } from '../clientDownload';
+import { resolveWebClientDownloadConfig } from '../clientDownloadConfig';
+
+/** Web 宿主客户端下载服务（仅注入 Web 能力档案启用时展示）。 */
+export const webClientDownloadService = createDefaultWebClientDownloadService(
+  resolveWebClientDownloadConfig(),
+);
 
 async function guarded<T>(action: () => Promise<T>): Promise<T> {
   return action();
@@ -185,6 +192,7 @@ export const webOnlineServices: OnlineServices = {
     request: () => guarded(() => onlineApi.requestAccountDeletion()),
     cancel: () => guarded(() => onlineApi.cancelAccountDeletion()),
   },
+  clientDownload: webClientDownloadService,
   storage: {
     local: {
       getItem: (key) => window.localStorage.getItem(key),

@@ -13,11 +13,11 @@ describe('同步协议版本协商', () => {
   it('协议与合并规则版本常量为首版基线值', () => {
     expect(SYNC_PROTOCOL_VERSION).toBe(1);
     expect(SYNC_MERGE_RULES_VERSION).toBe(1);
-    expect(SYNC_MIN_CLIENT_VERSION).toBe('0.2.0');
+    expect(SYNC_MIN_CLIENT_VERSION).toBe('0.1.0');
     expect(currentSyncProtocolDescriptor()).toEqual({
       protocolVersion: 1,
       mergeRulesVersion: 1,
-      minClientVersion: '0.2.0',
+      minClientVersion: '0.1.0',
     });
   });
 
@@ -35,11 +35,11 @@ describe('同步协议版本协商', () => {
       checkSyncProtocolCompatibility({
         protocolVersion: 1,
         mergeRulesVersion: 1,
-        clientVersion: '0.2.0',
+        clientVersion: '0.1.0',
       }),
     ).toEqual({
       compatible: true,
-      server: { protocolVersion: 1, mergeRulesVersion: 1, minClientVersion: '0.2.0' },
+      server: { protocolVersion: 1, mergeRulesVersion: 1, minClientVersion: '0.1.0' },
     });
     expect(
       checkSyncProtocolCompatibility({
@@ -75,7 +75,7 @@ describe('同步协议版本协商', () => {
   });
 
   it('低于最低客户端版本或版本格式非法的客户端被拒绝', () => {
-    for (const clientVersion of ['0.1.9', '0.1.0', '', 'not-a-version']) {
+    for (const clientVersion of ['0.0.9', '', 'not-a-version', 'v0.1.0']) {
       const result = checkSyncProtocolCompatibility({
         protocolVersion: 1,
         mergeRulesVersion: 1,

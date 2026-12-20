@@ -16,6 +16,8 @@ import Paper from '@mui/material/Paper';
 import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.js';
 import { McpAccessCard } from '../components/McpAccessCard.js';
+import { AppUpdateCard } from '../components/AppUpdateCard.js';
+import { ClientDownloadCard } from '../components/ClientDownloadCard.js';
 import { SyncPanel } from './SyncPanel.js';
 import { useSession } from '../session.js';
 import { useOnlineServices } from '../services.js';
@@ -277,6 +279,9 @@ export function AccountPage(): JSX.Element {
           </div>
         </Paper>
       ) : null}
+
+      <AppUpdateCard />
+      <ClientDownloadCard />
 
       {services.account ? (
         <Paper variant="outlined" sx={{ p: 2, mb: 2 }} data-testid="account-deletion-card">

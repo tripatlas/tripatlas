@@ -15,6 +15,7 @@ import { parseImport } from '@tripatlas/core/parser';
 import { writeAudit } from '../../lib/audit.js';
 import { hasCapability } from '../../lib/capabilities.js';
 import { AppError } from '../../lib/errors.js';
+import { SERVER_VERSION } from '../../version.js';
 import { extractBearer } from '../../middleware/auth.js';
 import { loadMembership } from '../../middleware/rbac.js';
 import { SyncLibraryRepository } from '../syncLibrary/repository.js';
@@ -44,8 +45,8 @@ import {
 /** 服务端自报名称。 */
 const MCP_SERVER_NAME = 'tripatlas-itinerary';
 
-/** 服务端自报版本（与 app 的版本保持同步，不直接 import 以避免循环依赖）。 */
-const MCP_SERVER_VERSION = '0.3.1';
+/** 服务端自报版本（与健康检查一致，由根 package.json 构建期注入）。 */
+const MCP_SERVER_VERSION = SERVER_VERSION;
 
 /** 支持的 MCP 协议版本（按客户端请求回退到默认）。 */
 const SUPPORTED_PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18'];

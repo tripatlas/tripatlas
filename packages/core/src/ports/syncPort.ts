@@ -27,7 +27,16 @@ export interface SyncConnectionDeviceView {
   readonly state: 'active' | 'revoked' | 'missing';
 }
 
-export interface SyncConnectionFailureView {
+export interface SyncVersionIssueView {
+  readonly clientVersion?: string | null;
+  readonly minClientVersion?: string | null;
+  readonly recommendedClientVersion?: string | null;
+  readonly serverVersion?: string | null;
+  readonly protocolVersion?: number | null;
+  readonly mergeRulesVersion?: number | null;
+}
+
+export interface SyncConnectionFailureView extends SyncVersionIssueView {
   readonly code: SyncFailureCode;
   readonly message: string;
   readonly retry: SyncErrorRetryPolicy;
@@ -40,6 +49,9 @@ export interface SyncConnectionView {
   readonly protocolVersion: number | null;
   readonly mergeRulesVersion: number | null;
   readonly minClientVersion: string | null;
+  readonly recommendedClientVersion?: string | null;
+  readonly serverVersion?: string | null;
+  readonly clientVersion?: string;
   readonly clientCompatible: boolean;
   readonly account: SyncConnectionAccountView | null;
   readonly deviceCredential: SyncConnectionDeviceView | null;
@@ -56,7 +68,7 @@ export interface SyncRuntimeView {
   readonly lastErrorCode: string | null;
 }
 
-export interface SyncStatusFailureView {
+export interface SyncStatusFailureView extends SyncVersionIssueView {
   readonly code: SyncFailureCode;
   readonly message: string;
 }
@@ -132,7 +144,7 @@ export type SyncPassOutcome =
   | 'cancelled'
   | 'unbound';
 
-export interface SyncPassFailureView {
+export interface SyncPassFailureView extends SyncVersionIssueView {
   readonly code: SyncFailureCode;
   readonly message: string;
   readonly retryAfterAt: string | null;
@@ -215,10 +227,21 @@ export interface SyncPort {
   connect(serverUrl: string): Promise<SyncConnectionView>;
   negotiate(): Promise<SyncConnectionView>;
   signIn(input: { email: string; password: string; deviceLabel?: string }): Promise<SyncConnectionView>;
+  /** 接收由 Web 一次性移交码兑换得到的设备凭证并建立连接；不绕过已有绑定账号保护。 */
+  adoptDeviceCredential(input: {
+    serverUrl: string;
+    deviceId: string;
+    token: string;
+    label?: string;
+    issuedAt?: string;
+    account: { accountId: string; displayName: string; email: string };
+  }): Promise<SyncConnectionView>;
   /** 只撤销并删除本机设备凭证与会话；保留绑定、游标、冲突与发件箱。 */
   signOut(): Promise<SyncConnectionView>;
   /** 同账号重新登录后换取新设备凭证并恢复同步。 */
   relogin(input: { email: string; password: string }): Promise<SyncConnectionView>;
+  /** 断开当前同步服务器：清服务端地址、协议状态、会话缓存与设备凭证；保留本地计划、绑定、游标、冲突与发件箱，供更换服务器使用。 */
+  disconnect(): Promise<SyncConnectionView>;
   readConnection(): Promise<SyncConnectionView>;
 
   /* ── 绑定：只有 confirmBind 才建立同步关系 ───────────── */

@@ -199,6 +199,25 @@ async function boot(): Promise<void> {
   });
   log('native.backButton=registered');
 
+  // 客户端更新：启动后静默检查（24 小时节流、可关闭），回到前台再次检查；失败不打扰用户。
+  void services.appUpdate
+    .initialize()
+    .then(() => services.appUpdate.autoCheckIfDue())
+    .catch((error: unknown) => log(`appUpdate.autoCheck.failed=${error instanceof Error ? error.message : String(error)}`));
+  // 深链登录移交：冷启动与已在运行时的 appUrlOpen 都交给共享确认弹窗，用户确认后才兑换。
+  void CapacitorApp.getLaunchUrl()
+    .then((launch) => {
+      if (launch?.url) return services.appHandoff.receive(launch.url);
+      return undefined;
+    })
+    .catch(() => undefined);
+  void CapacitorApp.addListener('appUrlOpen', (event) => {
+    if (event.url) void services.appHandoff.receive(event.url);
+  });
+  void CapacitorApp.addListener('appStateChange', (state) => {
+    if (state.isActive) void services.appUpdate.autoCheckIfDue();
+  });
+
   createRoot(container).render(
     <StrictMode>
       <MobileOnlineRoot runtime={runtime} services={ui} />

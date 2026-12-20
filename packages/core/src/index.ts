@@ -13,6 +13,14 @@ export {
   type CapabilityPlanGrant,
   type ServerCapabilityManifest,
 } from './capabilities.js';
+export * from './clientDownload.js';
+export * from './appUpdate.js';
+export type {
+  AppUpdateAppInfo,
+  AppUpdateProbeResult,
+  AppUpdateDownloadResult,
+  AppUpdatePort,
+} from './ports/appUpdate.js';
 export type { Clock, IdGenerator } from './ports/clock.js';
 export type { ProbeRecord, ProbeStore } from './ports/probe.js';
 export type { AiHttpRequest, AiHttpResponse, AiTransport } from './ports/ai.js';
@@ -71,6 +79,7 @@ export type {
   SyncCredentialStore,
 } from './ports/syncCredentials.js';
 export type {
+  SyncVersionIssueView,
   SyncConnectionPhase,
   SyncConnectionAccountView,
   SyncConnectionDeviceView,

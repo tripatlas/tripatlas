@@ -16,6 +16,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import { useSession } from './session.js';
+import { ClientDownloadLink } from './components/ClientDownloadCard.js';
 
 /** 当前表单：登录 or 注册。 */
 type AuthTab = 'login' | 'register';
@@ -293,6 +294,7 @@ export function LoginPage(): JSX.Element {
             数据保存在服务端，登录后各设备同步可见。
           </div>
         </div>
+        <ClientDownloadLink />
       </Paper>
     </div>
   );

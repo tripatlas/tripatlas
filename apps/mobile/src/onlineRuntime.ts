@@ -163,10 +163,11 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
   }
 
   async function persistServerUrl(url: string | null): Promise<void> {
-    if (!url) return;
+    const nextUrl = url;
+    if (!nextUrl) return;
     try {
-      if ((await meta.get(MOBILE_SERVER_URL_META_KEY)) === url) return;
-      await meta.set(MOBILE_SERVER_URL_META_KEY, url);
+      if ((await meta.get(MOBILE_SERVER_URL_META_KEY)) === nextUrl) return;
+      await meta.set(MOBILE_SERVER_URL_META_KEY, nextUrl);
     } catch (cause) {
       log?.(`online.serverUrl.persist.failed=${errorMessage(cause)}`);
     }
@@ -222,7 +223,7 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
     } catch (cause) {
       log?.(`online.status.read.failed=${errorMessage(cause)}`);
     }
-    if (connection?.serverUrl) void persistServerUrl(connection.serverUrl);
+    void persistServerUrl(connection?.serverUrl ?? null);
 
     const bound =
       status?.binding === 'bound' || (status?.sharedPlanIds?.length ?? 0) > 0;
@@ -282,7 +283,7 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
 
   const unsubscribeSync = sync.subscribe((event) => {
     if (disposed) return;
-    if (event.type === 'connection' && event.connection.serverUrl) {
+    if (event.type === 'connection') {
       void persistServerUrl(event.connection.serverUrl);
     }
     if (event.type === 'connection' || event.type === 'status' || event.type === 'binding') {

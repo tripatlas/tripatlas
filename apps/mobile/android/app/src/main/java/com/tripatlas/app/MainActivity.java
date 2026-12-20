@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(TriAtlasFilesPlugin.class);
         registerPlugin(TriAtlasHttpPlugin.class);
         registerPlugin(TriAtlasSyncHttpPlugin.class);
+        registerPlugin(TriAtlasUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

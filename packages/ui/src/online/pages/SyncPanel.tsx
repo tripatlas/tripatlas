@@ -16,18 +16,21 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type {
-  SyncBindPreviewView,
-  SyncBindResultView,
-  SyncChangeEvent,
-  SyncConnectionView,
-  SyncDeviceView,
-  SyncPassResultView,
-  SyncPort,
-  SyncStatusView,
+import {
+  compareSemverVersions,
+  type SyncBindPreviewView,
+  type SyncBindResultView,
+  type SyncChangeEvent,
+  type SyncConnectionView,
+  type SyncDeviceView,
+  type SyncPassResultView,
+  type SyncPort,
+  type SyncStatusView,
 } from '@tripatlas/core';
 import { describeLocalSyncError, type SyncConflictView } from '@tripatlas/core/sync';
 import { getHostPort } from '../host.js';
+import { useContextAppServices } from '../services.js';
+import { useAppFeature } from '../appCapabilities.js';
 
 /** 读取同步失败错误码（SyncPortError 或带 code 的宿主错误）。 */
 function syncErrorCode(cause: unknown): string | null {
@@ -49,6 +52,8 @@ export interface SyncPanelProps {
 
 /** 同步中心面板。 */
 export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element {
+  const services = useContextAppServices();
+  const canUpdateClient = useAppFeature('appUpdate') && Boolean(services?.appUpdate);
   const [connection, setConnection] = useState<SyncConnectionView | null>(null);
   const [status, setStatus] = useState<SyncStatusView | null>(null);
   const [devices, setDevices] = useState<SyncDeviceView[]>([]);
@@ -277,6 +282,30 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const signedIn = connection.phase === 'connected_signed_in' && !connection.requiresRelogin;
   const bound = status?.binding === 'bound';
   const conflictPlanId = conflicts[0]?.planId ?? null;
+  const failure = connection.failure ?? status?.failure ?? lastPass?.failure ?? null;
+  const failureCode = failure?.code ?? null;
+  const clientVersion = connection.clientVersion ?? failure?.clientVersion ?? null;
+  const minClientVersion = failure?.minClientVersion ?? connection.minClientVersion ?? null;
+  const recommendedClientVersion =
+    failure?.recommendedClientVersion ?? connection.recommendedClientVersion ?? null;
+  const clientVsMin =
+    clientVersion && minClientVersion ? compareSemverVersions(clientVersion, minClientVersion) : null;
+  const clientTooOld =
+    failureCode === 'CLIENT_VERSION_TOO_OLD' ||
+    (!connection.clientCompatible &&
+      clientVsMin !== null &&
+      clientVsMin < 0 &&
+      failureCode !== 'UNSUPPORTED_PROTOCOL_VERSION' &&
+      failureCode !== 'UNSUPPORTED_MERGE_RULES_VERSION');
+  const serverTooOld =
+    failureCode === 'UNSUPPORTED_PROTOCOL_VERSION' ||
+    failureCode === 'UNSUPPORTED_MERGE_RULES_VERSION';
+  const clientVsRecommended =
+    clientVersion && recommendedClientVersion
+      ? compareSemverVersions(clientVersion, recommendedClientVersion)
+      : null;
+  const recommendedNewer =
+    !clientTooOld && clientVsRecommended !== null && clientVsRecommended < 0;
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }} data-testid="sync-panel">
@@ -312,6 +341,53 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
             {status?.readOnly ? ' · 维护中只读' : ''}
           </Typography>
         </Stack>
+
+        {clientTooOld ? (
+          <Alert severity="warning" data-testid="sync-version-block">
+            <div>
+              服务端要求客户端版本 ≥ {minClientVersion ?? '未知'}
+              {clientVersion ? `，当前 v${clientVersion}` : ''}。请升级客户端后再开启同步；本地数据与离线功能不受影响。
+            </div>
+            {canUpdateClient ? (
+              <Button
+                size="small"
+                variant="outlined"
+                sx={{ mt: 1 }}
+                onClick={() => void services?.appUpdate?.checkNow()}
+                data-testid="sync-version-upgrade"
+              >
+                检查客户端更新
+              </Button>
+            ) : null}
+          </Alert>
+        ) : null}
+
+        {serverTooOld ? (
+          <Alert severity="warning" data-testid="sync-version-server-old">
+            当前服务端的同步协议版本较旧，请联系服务管理员升级服务端后再试；本地数据不受影响。
+            {connection.serverVersion ? `（服务端 v${connection.serverVersion}）` : ''}
+          </Alert>
+        ) : null}
+
+        {recommendedNewer && recommendedClientVersion ? (
+          <Alert severity="info" data-testid="sync-version-recommended">
+            <div>
+              服务端推荐升级客户端到 v{recommendedClientVersion}
+              {clientVersion ? `（当前 v${clientVersion}）` : ''}；不升级也可以继续同步。
+            </div>
+            {canUpdateClient ? (
+              <Button
+                size="small"
+                variant="outlined"
+                sx={{ mt: 1 }}
+                onClick={() => void services?.appUpdate?.checkNow()}
+                data-testid="sync-version-upgrade-recommended"
+              >
+                检查客户端更新
+              </Button>
+            ) : null}
+          </Alert>
+        ) : null}
 
         {connection.phase === 'disconnected' || !connection.serverUrl ? (
           <Box component="form" onSubmit={handleConnect} data-testid="sync-connect-form">
@@ -508,6 +584,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
           </Button>
         </DialogActions>
       </Dialog>
+
     </Paper>
   );
 }

@@ -1,6 +1,17 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const rootPackage = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as {
+  version: string;
+};
+
 export default defineConfig({
+  define: {
+    __TRIPATLAS_SERVER_VERSION__: JSON.stringify(rootPackage.version),
+  },
   test: {
     include: ['test/**/*.test.ts'],
     environment: 'node',

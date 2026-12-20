@@ -58,7 +58,7 @@ WebView 因 CORS 拦截模型地址时，App 改用原生 HTTP 插件（`TriAtla
 | `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE` | 高德在线地图凭证，与腾讯地图二选一。 |
 | `VITE_TMAP_KEY` | 腾讯在线地图凭证，与高德地图二选一。 |
 
-Web 的开发与生产构建必须配置且只能配置一组在线地图凭证；测试模式不要求凭证。API 基地址在构建时注入，部署到不同地址需要重新构建。
+Web 的开发与生产构建必须配置且只能配置一组在线地图凭证；测试模式不要求凭证。API 基地址在构建时注入，部署到不同地址需要重新构建。Web「下载 Android 客户端」固定指向 `github.com/tripatlas/tripatlas` 最新稳定 Release，内置 GitHub 直连与公开镜像前缀并在可用线路间测速选择，镜像列表随代码维护，无需环境变量。
 
 ### 服务端配置
 

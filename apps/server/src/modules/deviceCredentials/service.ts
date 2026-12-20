@@ -4,7 +4,7 @@
  * 设备凭证独立于 Web 登录会话：由 Web 登录态一次性换取，明文只在签发/轮换响应里出现一次，
  * 服务端只保存哈希。同步协议端点只接受设备凭证，不接受 Web 会话令牌。
  */
-import type { Database } from '../../db/driver/types.js';
+import type { Database, Tx } from '../../db/driver/types.js';
 import { writeAudit } from '../../lib/audit.js';
 import { newToken, sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
@@ -78,6 +78,57 @@ function normalizeLabel(label: string | undefined): string {
 }
 
 /**
+ * 在已有事务中签发设备凭证（供 Web 登录态签发与深链移交兑换共用）。
+ */
+export async function issueDeviceCredentialInTransaction(
+  tx: Tx,
+  options: { maxDevicesPerAccount: number },
+  actor: DeviceCredentialActor,
+  rawLabel?: string,
+): Promise<IssuedDeviceCredential> {
+  const label = normalizeLabel(rawLabel);
+  const repo = new DeviceCredentialRepository(tx);
+  const active = await repo.countActiveByUser(actor.userId);
+  if (active >= options.maxDevicesPerAccount) {
+    throw new AppError(
+      409,
+      'DEVICE_LIMIT_REACHED',
+      { limit: options.maxDevicesPerAccount, active },
+      `设备凭证数量已达上限（${options.maxDevicesPerAccount} 个），请先撤销不再使用的设备`,
+    );
+  }
+  const issued = issueToken();
+  const credentialId = newId('devcred');
+  const createdAt = nowIso();
+  await repo.create({
+    id: credentialId,
+    userId: actor.userId,
+    label,
+    tokenHash: issued.tokenHash,
+    tokenHint: issued.tokenHint,
+    createdAt,
+    rotatedFromId: null,
+  });
+  await writeAudit(tx, {
+    actorUserId: actor.userId,
+    actorRole: 'user',
+    action: 'device.register',
+    targetType: 'device_credential',
+    targetId: credentialId,
+    result: 'success',
+    beforeSnapshot: null,
+    afterSnapshot: { label, token_hint: issued.tokenHint },
+    reason: null,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    requestId: actor.requestId,
+  });
+  const created = await repo.findById(credentialId);
+  if (!created) throw new Error('设备凭证创建后读取失败');
+  return { credential: toView(created), token: issued.token };
+}
+
+/**
  * 用当前 Web 登录态换取一个设备凭证（一次性返回明文）。
  */
 export async function registerDeviceCredential(
@@ -85,50 +136,11 @@ export async function registerDeviceCredential(
   actor: DeviceCredentialActor,
   input: { label?: string },
 ): Promise<IssuedDeviceCredential> {
-  const label = normalizeLabel(input.label);
-  const { id, row, token } = await deps.db.transaction(async (tx) => {
-    const repo = new DeviceCredentialRepository(tx);
-    const active = await repo.countActiveByUser(actor.userId);
-    if (active >= deps.maxDevicesPerAccount) {
-      throw new AppError(
-        409,
-        'DEVICE_LIMIT_REACHED',
-        { limit: deps.maxDevicesPerAccount, active },
-        `设备凭证数量已达上限（${deps.maxDevicesPerAccount} 个），请先撤销不再使用的设备`,
-      );
-    }
-    const issued = issueToken();
-    const credentialId = newId('devcred');
-    const createdAt = nowIso();
-    await repo.create({
-      id: credentialId,
-      userId: actor.userId,
-      label,
-      tokenHash: issued.tokenHash,
-      tokenHint: issued.tokenHint,
-      createdAt,
-      rotatedFromId: null,
-    });
-    await writeAudit(tx, {
-      actorUserId: actor.userId,
-      actorRole: 'user',
-      action: 'device.register',
-      targetType: 'device_credential',
-      targetId: credentialId,
-      result: 'success',
-      beforeSnapshot: null,
-      afterSnapshot: { label, token_hint: issued.tokenHint },
-      reason: null,
-      ip: actor.ip,
-      userAgent: actor.userAgent,
-      requestId: actor.requestId,
-    });
-    const created = await repo.findById(credentialId);
-    if (!created) throw new Error('设备凭证创建后读取失败');
-    return { id: credentialId, row: created, token: issued.token };
-  });
-  deps.logger.info('设备凭证已签发', { credentialId: id, userId: actor.userId });
-  return { credential: toView(row), token };
+  const issued = await deps.db.transaction((tx) =>
+    issueDeviceCredentialInTransaction(tx, { maxDevicesPerAccount: deps.maxDevicesPerAccount }, actor, input.label),
+  );
+  deps.logger.info('设备凭证已签发', { credentialId: issued.credential.id, userId: actor.userId });
+  return issued;
 }
 
 /** 列出当前账号的全部设备凭证。 */

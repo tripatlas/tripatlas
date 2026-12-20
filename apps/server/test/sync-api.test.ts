@@ -159,16 +159,31 @@ describe('同步协议 v1 API', () => {
     expect(protocol.status).toBe(200);
     expect(protocol.body['protocolVersion']).toBe(SYNC_PROTOCOL_VERSION);
     expect(protocol.body['mergeRulesVersion']).toBe(SYNC_MERGE_RULES_VERSION);
-    expect(protocol.body['minClientVersion']).toBe('0.2.0');
+    expect(protocol.body['minClientVersion']).toBe('0.1.0');
+    expect(typeof protocol.body['serverVersion']).toBe('string');
+    expect(protocol.body['serverVersion']).not.toBe('0.3.1');
     expect(protocol.body['quota']['max_ops']).toBeGreaterThan(0);
+
+    const compatible = await api().get('/api/sync/v1/protocol?protocol_version=1&merge_rules_version=1&client_version=0.1.0');
+    expect(compatible.status).toBe(200);
 
     const incompatible = await api().get('/api/sync/v1/protocol?protocol_version=99&client_version=0.3.0');
     expect(incompatible.status).toBe(400);
     expect(incompatible.body['error']['code']).toBe('UNSUPPORTED_PROTOCOL_VERSION');
+    expect(incompatible.body['error']['details']['server']['serverVersion']).toBe(protocol.body['serverVersion']);
 
-    const tooOld = await api().get('/api/sync/v1/protocol?client_version=0.1.0');
+    const tooOld = await api().get('/api/sync/v1/protocol?client_version=0.0.9');
     expect(tooOld.status).toBe(400);
     expect(tooOld.body['error']['code']).toBe('CLIENT_VERSION_TOO_OLD');
+    expect(tooOld.body['error']['details']['server']['minClientVersion']).toBe('0.1.0');
+    expect(tooOld.body['error']['details']['server']['serverVersion']).toBe(protocol.body['serverVersion']);
+
+    const headerTooOld = await api()
+      .get('/api/sync/v1/snapshot')
+      .set(auth(deviceToken))
+      .set('x-tripatlas-client-version', '0.0.9');
+    expect(headerTooOld.status).toBe(400);
+    expect(headerTooOld.body['error']['code']).toBe('CLIENT_VERSION_TOO_OLD');
 
     const noAuth = await api().get('/api/sync/v1/snapshot');
     expect(noAuth.status).toBe(401);

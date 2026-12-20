@@ -45,6 +45,7 @@ import { createAiProviderClient, type AiProviderClient } from './modules/ai/prov
 import { AiRepository } from './modules/ai/repository.js';
 import { createAiSettingsRouter } from './modules/ai/settingsRoutes.js';
 import { createAuthRouter } from './modules/auth/routes.js';
+import { createHandoffRouter } from './modules/auth/handoff.js';
 import { SessionRepository, UserRepository } from './modules/auth/repository.js';
 import { createCapabilitiesRouter } from './modules/capabilities/routes.js';
 import { DeviceCredentialRepository } from './modules/deviceCredentials/repository.js';
@@ -67,15 +68,14 @@ import { createSharePageRouter } from './modules/share/prerender.js';
 import { ShareRepository } from './modules/share/repository.js';
 import { createSyncCommandRouter } from './modules/syncLibrary/commandRoutes.js';
 import { createSharedSyncRouter } from './modules/syncLibrary/sharedSync.js';
+import { SERVER_VERSION } from './version.js';
 import { createSyncV1Router } from './modules/syncLibrary/syncApi.js';
 
 /**
- * 服务端版本号（写进 `/api/health`）。
- *
- * 【必须跟着发布走】发布 tag 时一起改 —— 它是「线上到底跑的是哪版」的唯一凭据，
- * 落后于 package.json 会让排障时误判「线上到底跑的是哪版」。
+ * 服务端版本号（写进 `/api/health` 与 MCP 自报信息）。
+ * 由构建期从根 `package.json` 注入，不再单独维护常量。
  */
-export const SERVER_VERSION = '0.3.1';
+export { SERVER_VERSION };
 
 /** 应用上下文 —— 全部依赖的聚合。 */
 export interface AppContext {
@@ -269,6 +269,20 @@ export function createApp(context: AppContext): Express {
       logger,
       credentials: deviceCredentials,
       accountDeletionCoolingOffDays: config.accountDeletionCoolingOffDays,
+    }),
+  );
+
+  // Web 登录态 → Android 客户端的一次性登录移交码
+  app.use(
+    '/api',
+    createHandoffRouter({
+      db,
+      users: context.users,
+      logger,
+      maxDevicesPerAccount: config.syncMaxDevicesPerAccount,
+      dataDir: config.dataDir,
+      auth: authDeps,
+      credentials: deviceCredentials,
     }),
   );
 
