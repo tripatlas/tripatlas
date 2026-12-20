@@ -44,4 +44,14 @@ export function resolveShareUrl(pathOrUrl: string): string {
   return /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : activeHost.resolveUrl(pathOrUrl);
 }
 
+/** 经宿主端口选择文件；宿主未实现时返回空列表。 */
+export async function pickHostFiles(options?: {
+  accept?: string;
+  multiple?: boolean;
+  maxBytes?: number;
+}): Promise<File[]> {
+  if (!activeHost.pickFiles) return [];
+  return activeHost.pickFiles(options);
+}
+
 export type { OverlayHistoryPort, UiHostPort };

@@ -22,6 +22,8 @@ export interface UiHostPort {
   saveTextFile(filename: string, text: string, mime?: string): Promise<void>;
   /** 保存二进制文件（票据等）。 */
   saveBlob(filename: string, blob: Blob): Promise<void>;
+  /** 选择本地文件；由宿主实现系统文件选择器，共享 UI 不直接渲染文件输入框。 */
+  pickFiles?(options?: { accept?: string; multiple?: boolean; maxBytes?: number }): Promise<File[]>;
   /**
    * 把相对路径（如 `/s/<token>`）解析成可分享的绝对地址。
    * 在线端基于当前站点 origin，本地端可返回配置的服务端地址或原样返回。

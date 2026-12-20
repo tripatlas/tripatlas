@@ -2,7 +2,7 @@
  * 本地设置页：工作空间改名、个人 AI 配置、本地备份/恢复与同步中心。
  * 只在宿主注入本地工作空间/数据端口时展示对应区块；在线端使用个人管理页。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -22,7 +22,7 @@ import { AiConfigFields, type AiFormValue } from '../components/AiConfigFields.j
 import { useOnlineServices } from '../services.js';
 import type { AiConnectionTestView, UserAiConfigView } from '../types/ai.js';
 import { downloadText } from '../lib/clipboard.js';
-import { getHostPort } from '../host.js';
+import { getHostPort, pickHostFiles } from '../host.js';
 import { formatDateTime } from '../lib/date.js';
 import { SyncPanel } from './SyncPanel.js';
 
@@ -79,7 +79,6 @@ export function SettingsPage(): JSX.Element {
   const [dataNotice, setDataNotice] = useState<string | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
-  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadWorkspace = useCallback(async (): Promise<void> => {
     if (!workspaceAdmin) return;
@@ -316,7 +315,15 @@ export function SettingsPage(): JSX.Element {
       setDataError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setDataBusy(false);
-      if (restoreInputRef.current) restoreInputRef.current.value = '';
+    }
+  };
+
+  const chooseRestoreFile = async (): Promise<void> => {
+    try {
+      const files = await pickHostFiles({ accept: 'application/json,.json', multiple: false });
+      await handleRestoreFile(files[0]);
+    } catch (cause) {
+      setDataError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
@@ -491,17 +498,9 @@ export function SettingsPage(): JSX.Element {
               <Button variant="contained" onClick={() => void handleExportBackup()} disabled={dataBusy} data-testid="backup-export">
                 导出备份
               </Button>
-              <Button variant="outlined" onClick={() => restoreInputRef.current?.click()} disabled={dataBusy} data-testid="backup-restore">
+              <Button variant="outlined" onClick={() => void chooseRestoreFile()} disabled={dataBusy} data-testid="backup-restore">
                 选择备份恢复
               </Button>
-              <input
-                ref={restoreInputRef}
-                type="file"
-                accept="application/json,.json"
-                style={{ display: 'none' }}
-                data-testid="backup-restore-input"
-                onChange={(event) => void handleRestoreFile(event.target.files?.[0])}
-              />
               <Button variant="text" color="error" onClick={() => setClearOpen(true)} disabled={dataBusy} data-testid="clear-all-data">
                 清空全部本地数据
               </Button>

@@ -128,6 +128,26 @@ export function createBrowserHostPort(): UiHostPort {
       }
       triggerDownload(filename, URL.createObjectURL(blob));
     },
+    pickFiles(options = {}): Promise<File[]> {
+      return new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        if (options.accept) input.accept = options.accept;
+        input.multiple = options.multiple === true;
+        input.style.display = 'none';
+        document.body.appendChild(input);
+        let settled = false;
+        const finish = (files: File[]): void => {
+          if (settled) return;
+          settled = true;
+          input.remove();
+          resolve(files);
+        };
+        input.addEventListener('change', () => finish(Array.from(input.files ?? [])));
+        input.addEventListener('cancel', () => finish([]));
+        input.click();
+      });
+    },
     resolveUrl(pathOrUrl: string): string {
       if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
       const configured = configuredShareOrigin();

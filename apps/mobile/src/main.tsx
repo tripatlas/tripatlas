@@ -152,6 +152,14 @@ async function boot(): Promise<void> {
       }
       throw new Error('本地模式暂不支持直接保存该类型的二进制文件');
     },
+    async pickFiles(options = {}): Promise<File[]> {
+      if (!services.platform?.pickFile) return [];
+      const picked = await services.platform.pickFile({
+        maxBytes: options.maxBytes ?? 5 * 1024 * 1024,
+      });
+      if (!picked) return [];
+      return [new File([new Uint8Array(picked.bytes).buffer], picked.name, { type: picked.mimeType })];
+    },
     resolveUrl(pathOrUrl: string): string {
       if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
       return shareOrigin ? `${shareOrigin}${pathOrUrl}` : pathOrUrl;

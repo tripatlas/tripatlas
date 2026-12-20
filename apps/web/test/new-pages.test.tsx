@@ -8,6 +8,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Expense } from '@tripatlas/core/types';
 
 import { ApiError } from '../src/services/http/client';
+import { createBrowserHostPort } from '../src/host';
+import { setHostPort } from '../../../packages/ui/src/online/host';
 import { ReceiptDialog as SharedReceiptDialog } from '@tripatlas/ui/online';
 import { acceptInvitation, adminPlanDetail, uploadReceipt } from '../src/services/http/onlineApi';
 import { AdminPlanDetailPage as SharedAdminPlanDetailPage } from '@tripatlas/ui/online';
@@ -197,9 +199,14 @@ describe('账单票据对话框', () => {
     );
 
     expect(screen.getByTestId('receipt-item-rcpt_old')).toBeTruthy();
-    const input = screen.getByTestId('receipt-file-input');
     const file = new File(['data'], 'bill.png', { type: 'image/png' });
-    fireEvent.change(input, { target: { files: [file] } });
+    const pickFiles = vi.fn(async () => [file]);
+    setHostPort({ ...createBrowserHostPort(), pickFiles });
+    fireEvent.click(screen.getByTestId('receipt-file-pick'));
+    await waitFor(() => expect(pickFiles).toHaveBeenCalled());
+    await waitFor(() =>
+      expect((screen.getByTestId('receipt-upload-submit') as HTMLButtonElement).disabled).toBe(false),
+    );
     fireEvent.click(screen.getByTestId('receipt-upload-submit'));
 
     await waitFor(() => expect(screen.getByTestId('receipt-item-rcpt_new')).toBeTruthy());
@@ -207,7 +214,7 @@ describe('账单票据对话框', () => {
     expect(onUploaded).toHaveBeenCalled();
   });
 
-  it('拒绝超过单笔上限的文件选择', () => {
+  it('拒绝超过单笔上限的文件选择', async () => {
     render(
       <ReceiptDialog
         open
@@ -222,9 +229,10 @@ describe('账单票据对话框', () => {
     const files = Array.from({ length: 3 }, (_, index) =>
       new File(['x'], `bill-${index}.png`, { type: 'image/png' }),
     );
-    fireEvent.change(screen.getByTestId('receipt-file-input'), { target: { files } });
+    setHostPort({ ...createBrowserHostPort(), pickFiles: vi.fn(async () => files) });
+    fireEvent.click(screen.getByTestId('receipt-file-pick'));
 
-    expect(screen.getByTestId('receipt-error').textContent).toContain('最多 3 张');
+    expect((await screen.findByTestId('receipt-error')).textContent).toContain('最多 3 张');
     expect((screen.getByTestId('receipt-upload-submit') as HTMLButtonElement).disabled).toBe(true);
   });
 });

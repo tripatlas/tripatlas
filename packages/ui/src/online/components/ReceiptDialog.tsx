@@ -13,6 +13,7 @@ import type { Expense } from '@tripatlas/core/types';
 import type { Receipt } from '../types/expenses.js';
 import { useOnlineServices } from '../services.js';
 import { downloadBlob } from '../lib/clipboard.js';
+import { pickHostFiles } from '../host.js';
 
 const MAX_FILES_PER_EXPENSE = 3;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -70,9 +71,9 @@ export function ReceiptDialog({
 
   const uploadedById = useMemo(() => new Map(uploaded.map((item) => [item.id, item])), [uploaded]);
 
-  const pickFiles = (files: FileList | null): void => {
+  const pickFiles = (files: readonly File[]): void => {
     setError(null);
-    const list = files ? Array.from(files) : [];
+    const list = [...files];
     if (list.length > remainingSlots) {
       setError(`每笔账单最多 ${MAX_FILES_PER_EXPENSE} 张票据，当前还可上传 ${remainingSlots} 张。`);
       setSelected([]);
@@ -85,6 +86,19 @@ export function ReceiptDialog({
       return;
     }
     setSelected(list);
+  };
+
+  const chooseFiles = async (): Promise<void> => {
+    try {
+      const files = await pickHostFiles({
+        accept: 'image/jpeg,image/png,image/webp,image/heic,application/pdf',
+        multiple: true,
+        maxBytes: MAX_FILE_BYTES,
+      });
+      pickFiles(files);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '选择文件失败');
+    }
   };
 
   const submitUpload = async (): Promise<void> => {
@@ -261,17 +275,12 @@ export function ReceiptDialog({
 
         {canUpload && remainingSlots > 0 ? (
           <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-            <label className="ta-small" htmlFor="receipt-file-input" style={{ display: 'block', marginBottom: 6 }}>
+            <div className="ta-small" style={{ marginBottom: 6 }}>
               选择票据文件（还可上传 {remainingSlots} 张，单张不超过 5MB）
-            </label>
-            <input
-              id="receipt-file-input"
-              type="file"
-              multiple
-              accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"
-              onChange={(event) => pickFiles(event.target.files)}
-              data-testid="receipt-file-input"
-            />
+            </div>
+            <Button variant="outlined" size="small" onClick={() => void chooseFiles()} data-testid="receipt-file-pick">
+              选择票据文件…
+            </Button>
             {selected.length > 0 ? (
               <div className="ta-small ta-muted" style={{ marginTop: 6 }}>
                 已选择：{selected.map((file) => file.name).join('、')}

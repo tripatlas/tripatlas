@@ -14,6 +14,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { pickHostFiles } from '../host.js';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
@@ -97,7 +98,6 @@ export function ImportPage(): JSX.Element {
   const location = useLocation();
   const permissions = usePermissions(planId ?? null);
   const canWrite = permissions.can('itinerary:write');
-  const fileRef = useRef<HTMLInputElement | null>(null);
   const resultRef = useRef<HTMLDivElement | null>(null);
   /** 从确认页返回时恢复的导入表单快照（每个挂载周期只读一次）。 */
   const initialSessionRef = useRef<{
@@ -176,7 +176,6 @@ export function ImportPage(): JSX.Element {
     setError(null);
     setPendingDraftId(null);
     attemptRef.current = null;
-    if (fileRef.current) fileRef.current.value = '';
   }, [clearRecognizeTimer]);
 
   /** 挂载后即消费快照：恢复完成，后续手动打开导入页不再回填旧内容。 */
@@ -281,6 +280,10 @@ export function ImportPage(): JSX.Element {
   /** 读文件：同步亮出「识别中」，读完再交给自动识别。 */
   const handleFile = async (file: File | undefined): Promise<void> => {
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setError('所选文件超过 5MB 上限');
+      return;
+    }
     const readSeq = fileReadSeqRef.current + 1;
     fileReadSeqRef.current = readSeq;
     setFileName(file.name);
@@ -297,6 +300,15 @@ export function ImportPage(): JSX.Element {
     }
     if (readSeq !== fileReadSeqRef.current) return;
     setText(raw);
+  };
+
+  const chooseFile = async (): Promise<void> => {
+    try {
+      const files = await pickHostFiles({ accept: '.html,.htm,.json,.txt,.md', multiple: false, maxBytes: 5 * 1024 * 1024 });
+      await handleFile(files[0]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '选择文件失败');
+    }
   };
 
   /** 对某条问题改选处理方式（旧的临时草稿作废并清理）。 */
@@ -697,17 +709,9 @@ export function ImportPage(): JSX.Element {
         <Paper variant="outlined" className="ta-import-input-card">
           <div className="ta-import-input-head">
             <div className="ta-import-input-head__left">
-              <Button size="small" variant="outlined" onClick={() => fileRef.current?.click()}>
+              <Button size="small" variant="outlined" onClick={() => void chooseFile()} data-testid="import-file-pick">
                 选文件
               </Button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".html,.htm,.json,.txt,.md"
-                style={{ display: 'none' }}
-                onChange={(event) => void handleFile(event.target.files?.[0])}
-                data-testid="import-file"
-              />
               <span className="ta-muted ta-small">把 AI 的整段回复粘进来，或把文件拖到这一页的任何位置。</span>
             </div>
             <div className="ta-import-input-head__right">

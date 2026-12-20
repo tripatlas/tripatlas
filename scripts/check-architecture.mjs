@@ -74,6 +74,7 @@ export function checkArchitecture(root = process.cwd()) {
     { re: /\bindexedDB\b/, label: 'indexedDB' },
     { re: /document\.execCommand\b/, label: 'document.execCommand' },
     { re: /createElement\(\s*['"]a['"]\s*\)/, label: "document.createElement('a')" },
+    { re: /<input\b[^>]*\btype\s*=\s*['"]file['"]/, label: '<input type="file">' },
   ];
   for (const file of uiFiles) {
     if (!/\.(ts|tsx)$/.test(file)) continue;
