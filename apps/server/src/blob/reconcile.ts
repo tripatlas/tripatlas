@@ -1,22 +1,20 @@
 /**
- * 旧票据对账与 blob 迁移。
+ * 票据对账与 blob 存储校验。
  *
  * 对账范围：
  * - `receipts` 活跃行与文件：缺失 / 哈希不符 / 大小不符 / 缺少 SHA-256；
- * - 旧绝对 `storage_path`（例如 `DATA_DIR/uploads/...`）：复制到内容寻址 blob 并原子更新元数据，不原地覆盖旧文件；
  * - `expenses.receipts_json` 投影：补齐活跃票据 ID、剔除悬空 / 墓碑 / 不属于该账单的 ID；
- * - `receipt.expense_id` 指向不存在或无权限账单时的异常记录。
+ * - `receipt.expense_id` 指向不存在或不属于同一计划的异常记录。
  *
+ * `storage_path` 优先指向内容寻址 blob；仅保存 `blob:<sha256>` 或路径缺失时按 `sha256` 定位 blob 文件。
  * 默认 dry-run 只输出报告；`apply: true` 时逐项修复可修复问题（文件缺失 / 损坏保持未解决并上报）。
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 
 import type { Database, Row } from '../db/driver/types.js';
 import {
   blobPath,
   blobRootForDataDir,
-  isPathInsideBlobStore,
   sha256HexOfBytes,
   tryNormalizeSha256,
   writeBlobBytes,
@@ -27,7 +25,6 @@ export type ReceiptReconcileIssueCode =
   | 'HASH_MISMATCH'
   | 'HASH_MISSING'
   | 'SIZE_MISMATCH'
-  | 'LEGACY_PATH'
   | 'PROJECTION_MISSING_ID'
   | 'PROJECTION_DANGLING_ID'
   | 'RECEIPT_EXPENSE_MISSING';
@@ -96,10 +93,6 @@ function parseReceiptIds(text: string | null | undefined): string[] {
   }
 }
 
-function samePath(a: string, b: string): boolean {
-  return resolve(a) === resolve(b);
-}
-
 /**
  * 对账并可选修复票据与投影。
  */
@@ -142,7 +135,7 @@ export async function reconcileReceipts(
     issues.push({ ...issue, fixed: false });
   };
 
-  // 1) 逐张票据校验文件、哈希与旧路径。
+  // 1) 逐张票据校验文件、哈希与大小。
   for (const receipt of receipts) {
     if (receipt.deleted_at) continue;
     const planId = receipt.plan_id;
@@ -232,7 +225,7 @@ export async function reconcileReceipts(
         plan_id: planId,
         receipt_id: receipt.id,
         expense_id: expenseId,
-        message: '票据缺少 SHA-256，需回填',
+        message: '票据缺少 SHA-256',
         fixable: true,
         details: { actual: actualHash },
       });
@@ -256,22 +249,6 @@ export async function reconcileReceipts(
       continue;
     }
 
-    const canonical = blobPath(blobRoot, actualHash);
-    const pathIsCanonical = samePath(effectivePath, canonical) && samePath(receipt.storage_path, canonical)
-      && isPathInsideBlobStore(blobRoot, receipt.storage_path);
-    if (!pathIsCanonical) {
-      push({
-        code: 'LEGACY_PATH',
-        plan_id: planId,
-        receipt_id: receipt.id,
-        expense_id: expenseId,
-        message: '票据仍使用旧路径或非内容寻址路径，需迁移到 blob 存储',
-        fixable: true,
-        details: { from: receipt.storage_path, to: canonical },
-      });
-      receiptFixableIssues += 1;
-    }
-
     if (receiptFixableIssues > 0) {
       if (apply) {
         writeBlobBytes(blobRoot, new Uint8Array(bytes), {
@@ -280,8 +257,8 @@ export async function reconcileReceipts(
         });
         await db.transaction(async (tx) => {
           await tx.exec(
-            'UPDATE receipts SET storage_path = ?, sha256 = ?, size_bytes = ? WHERE id = ?',
-            [canonical, actualHash, actualSize, receipt.id],
+            'UPDATE receipts SET sha256 = ?, size_bytes = ? WHERE id = ?',
+            [actualHash, actualSize, receipt.id],
           );
         });
         fixed += receiptFixableIssues;

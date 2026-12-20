@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS plan_libraries (
   updated_at          TEXT NOT NULL
 );
 
--- 已绑定计划：服务端判定「已绑定」的唯一依据，同时记录回填与绑定会话元数据。
+-- 已绑定计划：服务端判定「已绑定」的唯一依据，同时记录绑定会话元数据。
 CREATE TABLE IF NOT EXISTS plan_library_bindings (
   plan_id             TEXT PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
   library_id          TEXT NOT NULL REFERENCES plan_libraries(id),
@@ -22,8 +22,6 @@ CREATE TABLE IF NOT EXISTS plan_library_bindings (
   binding_session_id  TEXT,
   bound_by_device_id  TEXT,
   baseline_seq        INTEGER NOT NULL DEFAULT 0,
-  backfill_status     TEXT NOT NULL DEFAULT 'none' CHECK (backfill_status IN ('none', 'pending', 'complete')),
-  backfilled_at       TEXT,
   bound_at            TEXT NOT NULL,
   created_at          TEXT NOT NULL,
   updated_at          TEXT NOT NULL
@@ -31,7 +29,7 @@ CREATE TABLE IF NOT EXISTS plan_library_bindings (
 CREATE INDEX IF NOT EXISTS ix_plan_library_bindings_library ON plan_library_bindings(library_id);
 CREATE INDEX IF NOT EXISTS ix_plan_library_bindings_owner ON plan_library_bindings(owner_user_id);
 
--- 计划资格判定快照（预览、回填与切换前校验使用）。
+-- 计划资格判定快照（预览与切换前校验使用）。
 CREATE TABLE IF NOT EXISTS plan_sync_eligibility (
   plan_id        TEXT PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
   user_id        TEXT NOT NULL,

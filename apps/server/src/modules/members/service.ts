@@ -210,7 +210,7 @@ export async function createInvitation(
  * 接受邀请。
  *
  * 已绑定计划走命令层：在同一事务内校验邀请、写成员寄存器（profile/role/lifecycle）、
- * 建立账号链接、递增使用次数，并物化回成员表；未绑定计划保持原有旧路径。
+ * 建立账号链接、递增使用次数，并物化回成员表；未绑定计划走在线成员表写入。
  *
  * @param deps 依赖。
  * @param token 明文 token。

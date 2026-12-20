@@ -123,9 +123,9 @@ async function seedSharedPlan(
     await tx.exec(
       `INSERT INTO plan_library_bindings
          (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
-          backfill_status, backfilled_at, bound_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, NULL, ?, 'complete', ?, ?, ?, ?)`,
-      [planId, library.id, ownerUserId, `bind_${planId}`, lastSeq, now, now, now, now],
+          bound_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+      [planId, library.id, ownerUserId, `bind_${planId}`, lastSeq, now, now, now],
     );
     await repo.upsertState({
       libraryId: library.id,
@@ -589,58 +589,58 @@ describe('共享计划同步 API', () => {
     }
   });
 
-  it('已绑定计划的旧账单写路由转交命令层生成操作，分享链接写路由不再被守卫拒绝', async () => {
+  it('已绑定计划的账单写路由被守卫拒绝，命令层账单写入生成操作，分享链接写路由放行', async () => {
     const api = harness.request();
+    const expenseBody = {
+      occurred_on: '2027-03-01',
+      category: '餐饮',
+      payment_method: '现金',
+      payer_id: 'm_owner',
+      amount: 1234,
+      unit_basis: 'per_group',
+      split_mode: 'equal',
+      participants: ['m_owner'],
+    };
+    for (const response of [
+      await api.post(`/api/plans/${planId}/expenses`).set(auth(owner.token)).send(expenseBody),
+      await api.patch(`/api/plans/${planId}/expenses/exp_missing`).set(auth(owner.token)).send({ amount: 2000 }),
+      await api.delete(`/api/plans/${planId}/expenses/exp_missing`).set(auth(owner.token)),
+      await api.post(`/api/plans/${planId}/expenses/exp_missing/restore`).set(auth(owner.token)),
+    ]) {
+      expect(response.status).toBe(403);
+      expect(response.body['error']['code']).toBe('PLAN_BOUND_COMMAND_ONLY');
+    }
+    const beforeRead = await api.get(`/api/plans/${planId}/expenses`).set(auth(owner.token));
+    expect(beforeRead.status).toBe(200);
+
+    const baseline = await api
+      .get(`/api/plans/${planId}/sync-commands/baseline`)
+      .set(auth(owner.token));
+    expect(baseline.status).toBe(200);
+    const revision = await api.get(`/api/plans/${planId}`).set(auth(owner.token));
     const created = await api
-      .post(`/api/plans/${planId}/expenses`)
+      .post(`/api/plans/${planId}/sync-commands`)
       .set(auth(owner.token))
       .send({
-        occurred_on: '2027-03-01',
-        category: '餐饮',
-        payment_method: '现金',
-        payer_id: 'm_owner',
-        amount: 1234,
-        unit_basis: 'per_group',
-        split_mode: 'equal',
-        participants: ['m_owner'],
+        command: 'expense.create',
+        payload: expenseBody,
+        base_revision_id: String(baseline.body['revision']),
+        idempotency_key: 'shared-sync-expense-create',
       });
-    expect(created.status).toBe(201);
-    const expenseId = String(created.body['id']);
-    expect(created.body['amount']).toBe(1234);
-    expect(created.body['amount_cny']).toBe(1234);
-
-    const updated = await api
-      .patch(`/api/plans/${planId}/expenses/${expenseId}`)
-      .set(auth(owner.token))
-      .send({ amount: 2000 });
-    expect(updated.status).toBe(200);
-    expect(updated.body['amount']).toBe(2000);
-
-    const deleted = await api
-      .delete(`/api/plans/${planId}/expenses/${expenseId}`)
-      .set(auth(owner.token));
-    expect(deleted.status).toBe(204);
-    const restored = await api
-      .post(`/api/plans/${planId}/expenses/${expenseId}/restore`)
-      .set(auth(owner.token));
-    expect(restored.status).toBe(200);
-    expect(restored.body['deleted_at']).toBeNull();
-
+    expect(created.status).toBe(200);
+    const expenseId = String(created.body['expense_id']);
+    expect(expenseId.length).toBeGreaterThan(0);
+    expect(revision.status).toBe(200);
     const ops = await harness.db.query<{ op_type: string }>(
       "SELECT op_type FROM sync_ops WHERE plan_id = ? AND op_type LIKE 'expense.%' ORDER BY library_seq ASC",
       [planId],
     );
-    expect(ops.rows.map((row) => row.op_type)).toEqual([
-      'expense.create',
-      'expense.update',
-      'expense.delete',
-      'expense.restore',
-    ]);
+    expect(ops.rows.map((row) => row.op_type)).toEqual(['expense.create']);
     const row = await harness.db.query<{ amount: number; deleted_at: string | null }>(
       'SELECT amount, deleted_at FROM expenses WHERE id = ?',
       [expenseId],
     );
-    expect(row.rows[0]?.amount).toBe(2000);
+    expect(row.rows[0]?.amount).toBe(1234);
     expect(row.rows[0]?.deleted_at).toBeNull();
 
     const share = await api

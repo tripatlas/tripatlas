@@ -61,7 +61,7 @@ export interface UploadedReceiptFile {
 
 /**
  * 清理本次上传生成的文件：内容寻址 blob 可能被同内容的其他票据去重共享，
- * 只有确认没有 receipts 行引用时才删除；旧上传路径（非 blob）没有引用时按旧行为清理。
+ * 确认没有 receipts 行引用后才删除，避免误删同内容去重共享的 blob。
  */
 export async function cleanupUploadedReceiptFiles(
   deps: ReceiptServiceDeps,

@@ -233,7 +233,7 @@ export async function executeBoundCommand(
       }
     }
 
-    // 读取合并状态（不存在时以空状态起步；正常情况下绑定/回填会先建立状态）。
+    // 读取合并状态（不存在时以空状态起步；正常情况下绑定会先建立状态）。
     const stateRow = await repo.findState(library.id);
     let state: MergeState;
     if (stateRow) {

@@ -94,10 +94,10 @@ export function toVersionSummary(row: ItineraryVersionRow): ItineraryVersionSumm
 }
 
 /**
- * 旧在线写入的 importLevel 缺省映射：空值统一回填为 `L0`。
+ * 在线 HTTP 写入的 importLevel 缺省归一：未提供时固定为 `L0`。
  *
- * 新同步命令层仍按规范寄存器严格校验（缺失或非 L0–L3 拒绝），
- * 此处只服务旧 HTTP 路由与历史数据的兼容归一。
+ * 同步命令层按规范寄存器严格校验（缺失或非 L0–L3 拒绝），
+ * 在线 HTTP 路由保持表单缺省时的写入行为。
  */
 function normalizeImportLevel(value: string | null | undefined): string {
   const normalized = typeof value === 'string' ? value.trim() : '';
@@ -244,7 +244,7 @@ export async function createVersion(
       contractVersion: typeof payload['contract_version'] === 'string' ? (payload['contract_version'] as string) : CONTRACT_VERSION,
       rendererVersion: typeof payload['renderer_version'] === 'string' ? (payload['renderer_version'] as string) : RENDERER_VERSION,
       source: input.source ?? 'import',
-      // 规范寄存器要求 importLevel 显式非空；旧 HTTP 写入缺省时按 L0 处理（结构与数据完整）。
+      // 规范寄存器要求 importLevel 显式非空；在线 HTTP 写入缺省时按 L0 固化（结构与数据完整）。
       importLevel: normalizeImportLevel(input.import_level),
       importReportJson: JSON.stringify(importReport),
       derivedFromVersionId: input.base_version_id ?? null,

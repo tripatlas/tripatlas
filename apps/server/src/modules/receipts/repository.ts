@@ -1,7 +1,7 @@
 /**
  * 票据（统一附件模型）域仓储。
  *
- * 元数据包含文件名、MIME、大小、SHA-256 与墓碑；`expense_id` 仅作为旧在线账单
+ * 元数据包含文件名、MIME、大小、SHA-256 与墓碑；`expense_id` 作为在线账单
  * 附件列表的关联键，`expenses.receipts_json` 是由本表派生的投影。
  */
 import type { Database, Row } from '../../db/driver/types.js';

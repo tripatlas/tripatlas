@@ -45,7 +45,6 @@ export interface SyncHealthLibrary {
   snapshot_count: number;
   purge_watermark: number;
   open_conflicts: number;
-  pending_bindings: number;
   expired_binding_sessions: number;
   staged_blobs: number;
 }
@@ -190,14 +189,6 @@ export async function runSyncHealthCheck(db: Database, config: Config, now = now
     );
     const openConflicts = Number(conflictRows.rows[0]?.count ?? 0);
 
-    const pendingBindingRows = await db.query<{ plan_id: string }>(
-      "SELECT plan_id FROM plan_library_bindings WHERE library_id = ? AND backfill_status <> 'complete' ORDER BY plan_id",
-      [libraryId],
-    );
-    for (const binding of pendingBindingRows.rows) {
-      issues.push({ code: 'backfill_pending', library_id: libraryId, plan_id: String(binding.plan_id) });
-    }
-
     const expiredSessionRows = await db.query<{ id: string }>(
       "SELECT id FROM sync_binding_sessions WHERE library_id = ? AND status IN ('begun', 'previewed') AND expires_at <= ? ORDER BY id",
       [libraryId, now],
@@ -253,7 +244,6 @@ export async function runSyncHealthCheck(db: Database, config: Config, now = now
       snapshot_count: snapshotCount,
       purge_watermark: Math.max(Number(row.purge_watermark), snapshotPurgeWatermark),
       open_conflicts: openConflicts,
-      pending_bindings: pendingBindingRows.rows.length,
       expired_binding_sessions: expiredSessionRows.rows.length,
       staged_blobs: stagedBlobs,
     });

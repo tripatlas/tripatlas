@@ -1,7 +1,7 @@
 /**
  * 跨实例离线迁移包与运营单计划迁移。
  *
- * 覆盖维护窗口要求、导出凭证撤销、导入 ID 冲突拒绝、附件/blob 落盘、分享令牌重建、
+ * 覆盖导出凭证撤销、导入 ID 冲突拒绝、附件/blob 落盘、分享令牌重建、
  * 同步库/实例 epoch 提升、包文件篡改拒绝，以及运营核验后的已绑定/未绑定单计划迁移。
  */
 import { createHash } from 'node:crypto';
@@ -21,7 +21,6 @@ import {
   importAccountPackage,
 } from '../src/modules/migration/accountPackage.js';
 import { migratePlanForOperator } from '../src/modules/migration/operatorMigrate.js';
-import { beginMaintenanceWindow, endMaintenanceWindow } from '../src/modules/syncLibrary/maintenanceWindow.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
 
 const harnesses: Harness[] = [];
@@ -233,15 +232,6 @@ describe('跨实例离线迁移包', () => {
     );
     const packageDir = join(source.dir, 'account-migration-package');
 
-    // 维护窗口未激活时拒绝导出。
-    await expect(
-      exportAccountPackage(
-        { db: source.db, config: source.config, logger: logger() },
-        { account: owner.userId, packageDir, reason: '运营核验导出' },
-      ),
-    ).rejects.toMatchObject({ code: 'MAINTENANCE_WINDOW_REQUIRED' });
-
-    await beginMaintenanceWindow(source.db, { reason: '迁移导出', owner: 'ops' });
     const exported = await exportAccountPackage(
       { db: source.db, config: source.config, logger: logger() },
       { account: 'migrate-owner@example.com', packageDir, reason: '运营核验导出' },
@@ -264,13 +254,7 @@ describe('跨实例离线迁移包', () => {
       .set(auth(bound.deviceToken));
     expect([401, 403]).toContain(deviceSnapshot.status);
 
-    // 导入也要求维护窗口。
     const importDeps = { db: target.db, config: target.config, logger: logger() };
-    await expect(
-      importAccountPackage(importDeps, { packageDir, reason: '运营核验导入' }),
-    ).rejects.toMatchObject({ code: 'MAINTENANCE_WINDOW_REQUIRED' });
-
-    await beginMaintenanceWindow(target.db, { reason: '迁移导入', owner: 'ops' });
     const imported = await importAccountPackage(importDeps, { packageDir, reason: '运营核验导入' });
     expect(imported.primary_user_id).toBe(owner.userId);
     expect(imported.plans_count).toBe(1);
@@ -310,8 +294,6 @@ describe('跨实例离线迁移包', () => {
     expect(Number(snapshotRow?.epoch)).toBe(seedEpoch + 1);
     expect(JSON.parse(String(snapshotRow?.snapshot_json)).epoch).toBe(seedEpoch + 1);
 
-    // 结束维护窗口后验证登录、计划与分享访问。
-    await endMaintenanceWindow(target.db);
     // 导入用户口令被替换为不可用占位，不能直接用旧密码登录。
     const oldLogin = await target
       .request()
@@ -358,7 +340,6 @@ describe('跨实例离线迁移包', () => {
     expect(existsSync(blobPath(blobRootForDataDir(target.config.dataDir), bound.sha256))).toBe(true);
 
     // 同一包再次导入时 ID 冲突拒绝并写失败审计，数据保持不变。
-    await beginMaintenanceWindow(target.db, { reason: '重复导入', owner: 'ops' });
     const conflict = await importAccountPackage(importDeps, { packageDir, reason: '重复导入' }).catch((error) => error);
     expect(conflict).toMatchObject({ status: 409, code: 'CONFLICT' });
     expect(conflict.details.reason).toBe('id_conflict');
@@ -390,7 +371,6 @@ describe('跨实例离线迁移包', () => {
     const target = await setup();
     const owner = await registerUser(source, 'tamper-owner@example.com', 'password-123', '篡改测试');
     await createPlan(source, owner.token, '篡改校验计划');
-    await beginMaintenanceWindow(source.db, { reason: '导出', owner: 'ops' });
     const packageDir = join(source.dir, 'tamper-package');
     await exportAccountPackage(
       { db: source.db, config: source.config, logger: logger() },
@@ -401,7 +381,6 @@ describe('跨实例离线迁移包', () => {
     const dataPath = join(packageDir, MIGRATION_PACKAGE_DATA);
     writeFileSync(dataPath, `${readFileSync(dataPath, 'utf8')} `);
 
-    await beginMaintenanceWindow(target.db, { reason: '导入', owner: 'ops' });
     const tampered = await importAccountPackage(
       { db: target.db, config: target.config, logger: logger() },
       { packageDir, reason: '导入校验' },

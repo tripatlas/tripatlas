@@ -26,7 +26,6 @@ import type { Database } from './db/driver/types.js';
 import { getMigrationStatus, MIGRATIONS_DIR } from './db/migrate.js';
 import { createCors } from './middleware/cors.js';
 import { createBoundPlanGuard } from './middleware/boundPlanGuard.js';
-import { createMaintenanceWindowGuard } from './middleware/maintenanceWindowGuard.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import { requestLogger } from './middleware/requestLogger.js';
@@ -164,9 +163,6 @@ export function createApp(context: AppContext): Express {
     next();
   });
 
-  // 维护窗口停写守卫：先于同步协议路由与所有业务写路由，窗口内仅放行只读方法。
-  app.use(createMaintenanceWindowGuard({ db }));
-
   // 共享计划离线同步：按计划路径读写所有者账号库，必须在 v1 前缀之前挂载。
   const syncApiDeps = {
     db,
@@ -185,7 +181,7 @@ export function createApp(context: AppContext): Express {
   app.use(express.json({ limit: config.jsonBodyLimit }));
   app.use(express.urlencoded({ extended: true, limit: config.jsonBodyLimit }));
 
-  // 已绑定计划的统一写守卫（白名单）：旧写路由对已绑定计划返回 PLAN_BOUND_COMMAND_ONLY。
+  // 已绑定计划的统一写守卫（白名单）：未接入命令层的写路由对已绑定计划返回 PLAN_BOUND_COMMAND_ONLY。
   app.use(createBoundPlanGuard({ db }));
 
   // ── 健康检查（健康检查端点约定）────────────────────────────────────────
@@ -373,7 +369,7 @@ export function createApp(context: AppContext): Express {
   // 记账域
   app.use(
     '/api/plans',
-    createExpensesRouter({ db, config, expenses: context.expenses, members: context.members, logger }, rbacDeps),
+    createExpensesRouter({ db, expenses: context.expenses, members: context.members, logger }, rbacDeps),
   );
 
   // 计划域（ +）

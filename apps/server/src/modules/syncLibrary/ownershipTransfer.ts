@@ -381,10 +381,9 @@ export async function transferBoundPlanOwnership(
   await executor.exec(
     `UPDATE plan_library_bindings
         SET library_id = ?, owner_user_id = ?, binding_session_id = ?, bound_by_device_id = NULL,
-            baseline_seq = ?, backfill_status = 'complete', backfilled_at = COALESCE(backfilled_at, ?),
-            bound_at = ?, updated_at = ?
+            baseline_seq = ?, bound_at = ?, updated_at = ?
       WHERE plan_id = ?`,
-    [targetLibrary.id, input.toUserId, bindingSessionId, lastSeq, input.now, input.now, input.now, input.planId],
+    [targetLibrary.id, input.toUserId, bindingSessionId, lastSeq, input.now, input.now, input.planId],
   );
   await materializeServerPlanProjection(executor, targetProjection, {
     now: input.now,

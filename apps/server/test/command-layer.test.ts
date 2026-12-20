@@ -133,9 +133,9 @@ async function seedBoundPlan(
     await tx.exec(
       `INSERT INTO plan_library_bindings
          (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
-          backfill_status, backfilled_at, bound_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, NULL, ?, 'complete', ?, ?, ?, ?)`,
-      [planId, library.id, userId, bindingSessionId, lastSeq, now, now, now, now],
+          bound_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+      [planId, library.id, userId, bindingSessionId, lastSeq, now, now, now],
     );
     await repo.upsertState({
       libraryId: library.id,

@@ -17,8 +17,6 @@
     "migrate": "node dist/db/migrate-cli.js",
     "wait-for-db": "node dist/db/wait-for-db.js",
     "projection": "node dist/modules/syncLibrary/projection-cli.js",
-    "backfill": "node dist/modules/syncLibrary/backfill-cli.js",
-    "sync-maintenance": "node dist/modules/syncLibrary/sync-maintenance-cli.js",
     "health": "node dist/modules/syncLibrary/health-cli.js",
     "recycle-bin": "node dist/modules/plans/recycle-bin-cli.js",
     "compliance": "node dist/modules/compliance/cli.js",

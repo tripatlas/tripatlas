@@ -1,16 +1,16 @@
 /**
  * 已绑定计划的统一写守卫（白名单模型）。
  *
- * 只要计划在 `plan_library_bindings` 中存在绑定记录，旧路由对该计划的写入一律拒绝：
+ * 只要计划在 `plan_library_bindings` 中存在绑定记录，未接入命令层的业务写路由对该计划的写入一律拒绝：
  * `403 PLAN_BOUND_COMMAND_ONLY`。仅以下写操作在白名单内：
  * - 新建计划（`POST /api/plans`，尚无 planId）；
  * - 已绑定计划上的临时草稿创建 / 临时 AI 生成（只写草稿，不落版本）；
  * - 草稿放弃 / 打回（只改草稿状态，不写计划）；
- * - 新的同步协议与命令层端点（`/api/sync/v1/*`、计划命令层）；
+ * - 同步协议与命令层端点（`/api/sync/v1/*`、计划命令层）；
  * - 成员账号协作路由（邀请创建与接受、角色变更、移除、解绑账号、退出计划），服务层对已绑定计划走命令层；
- * - 账单写路由（创建、更新、删除、恢复），路由层对已绑定计划转交命令层生成操作并物化；
  * - 分享链接管理写路由（服务端独占数据，不写同步寄存器）；
- * - 所有权转移（服务层在单事务内迁移计划库、成员角色与 owner）。
+ * - 所有权转移（服务层在单事务内迁移计划库、成员角色与 owner）；
+ * - 彻底删除计划（服务端计划库清除或在线计划清除）。
  *
  * 新路由默认不在白名单内：只要路径带计划 id 且计划已绑定，就会被拒绝，
  * 避免「逐路由黑名单」漏掉新写入入口。
@@ -68,7 +68,7 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
       if (planMatch) {
         const planId = decodeSegment(planMatch[1] ?? '');
         const restSegments = (planMatch[2] ?? '').split('/').filter((item) => item.length > 0);
-        const commandLayer = restSegments[0] === 'sync-commands' || restSegments[0] === 'commands';
+        const commandLayer = restSegments[0] === 'sync-commands';
         const temporaryDraftCreate =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'drafts';
         const temporaryAiGeneration =
@@ -90,7 +90,7 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           restSegments[2] === 'unlink';
         const memberLeave =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'leave';
-        const boundBusinessRoute = restSegments[0] === 'expenses' || restSegments[0] === 'share-links';
+        const serverOwnedRoute = restSegments[0] === 'share-links';
         const ownershipTransfer =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
         const planPurge =
@@ -103,7 +103,7 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           !memberMutation &&
           !memberAccountUnlink &&
           !memberLeave &&
-          !boundBusinessRoute &&
+          !serverOwnedRoute &&
           !ownershipTransfer &&
           !planPurge &&
           (await isPlanBound(deps.db, planId))

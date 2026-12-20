@@ -29,8 +29,6 @@ export interface BindingRow extends Row {
   binding_session_id: string | null;
   bound_by_device_id: string | null;
   baseline_seq: number;
-  backfill_status: 'none' | 'pending' | 'complete';
-  backfilled_at: string | null;
   bound_at: string;
   created_at: string;
   updated_at: string;

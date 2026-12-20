@@ -250,9 +250,9 @@ describe('同步计划归属与绑定防护', () => {
     await harness.db.exec(
       `INSERT INTO plan_library_bindings
          (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
-          backfill_status, backfilled_at, bound_at, created_at, updated_at)
-       VALUES (?, ?, ?, NULL, NULL, 0, 'complete', ?, ?, ?, ?)`,
-      [attackerPlan.planId, victimBinding.libraryId, attacker.userId, nowIso(), nowIso(), nowIso(), nowIso()],
+          bound_at, created_at, updated_at)
+       VALUES (?, ?, ?, NULL, NULL, 0, ?, ?, ?)`,
+      [attackerPlan.planId, victimBinding.libraryId, attacker.userId, nowIso(), nowIso(), nowIso()],
     );
     const previewOtherLibrary = await harness
       .request()

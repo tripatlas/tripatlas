@@ -21,29 +21,6 @@ function js(selector) {
   return JSON.stringify(selector);
 }
 
-function setServerMaintenanceWindow(server, active, reason = 'smoke') {
-  const db = new DatabaseSync(server.dbPath);
-  try {
-    db.exec('PRAGMA busy_timeout = 5000');
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO sync_maintenance_window (id, active, reason, owner, started_at, ended_at, updated_at)
-       VALUES (1, ?, ?, 'smoke', ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         active = excluded.active, reason = excluded.reason, owner = excluded.owner,
-         started_at = excluded.started_at, ended_at = excluded.ended_at, updated_at = excluded.updated_at`,
-    ).run(
-      active ? 1 : 0,
-      active ? reason : null,
-      active ? now : null,
-      active ? null : now,
-      now,
-    );
-  } finally {
-    db.close();
-  }
-}
-
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..', '..', '..');
 const PACKAGE_NAME = 'com.tripatlas.app';
@@ -969,32 +946,6 @@ async function main() {
     await deviceB.waitPlanTitle(offlineTitle, 45000);
     record('设备 B 同步后收敛到断网修改', (await deviceB.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
     record('双端再次一致', JSON.stringify(await deviceA.openPlanListAndRead()) === JSON.stringify(await deviceB.openPlanListAndRead()));
-
-    const maintenanceTitle = `维护窗口修改 ${suffix}`;
-    setServerMaintenanceWindow(server, true, 'smoke');
-    await deviceA.editPlanTitle(offlineTitle, maintenanceTitle);
-    const blockedPass = await deviceA.syncNowAndWait();
-    const blockedText = `${blockedPass.pass}\n${blockedPass.error}`;
-    record(
-      '服务端维护窗口期间同步失败提示且保留本地修改',
-      /服务器|失败|退避|重试/.test(blockedText) && (await deviceA.openPlanListAndRead()).includes(maintenanceTitle),
-      blockedText.replace(/\s+/g, ' ').slice(0, 120),
-    );
-    record('维护窗口期间远端未被修改', (await serverName()) === offlineTitle, String(await serverName()));
-    setServerMaintenanceWindow(server, false);
-    const resumedPass = await deviceA.syncNowAndWait();
-    await waitServerName(maintenanceTitle);
-    record('维护窗口结束后手动同步成功推送', (await serverName()) === maintenanceTitle && resumedPass.error === '', maintenanceTitle);
-    await deviceA.editPlanTitle(maintenanceTitle, offlineTitle);
-    await deviceA.syncNowAndWait();
-    await waitServerName(offlineTitle);
-    await deviceB.syncNowAndWait();
-    await deviceB.waitPlanTitle(offlineTitle, 45000);
-    record(
-      '维护窗口演练后双端恢复到离线修改标题',
-      (await serverName()) === offlineTitle && (await deviceA.openPlanListAndRead()).includes(offlineTitle) && (await deviceB.openPlanListAndRead()).includes(offlineTitle),
-      offlineTitle,
-    );
 
     const conflictARegister = 'plan/title';
     console.log('[7/9] 并发冲突：A 断网期间 B 改名并同步 → A 在未知 B 修改时离线改名后同步形成并发冲突 → 双端可见 → 界面解决 → 双端收敛');

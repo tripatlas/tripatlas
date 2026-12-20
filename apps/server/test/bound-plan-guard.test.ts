@@ -1,5 +1,5 @@
 /**
- * 已绑定计划的统一写守卫：旧路由一律 403 PLAN_BOUND_COMMAND_ONLY，
+ * 已绑定计划的统一写守卫：未接入命令层的业务写路由一律 403 PLAN_BOUND_COMMAND_ONLY，
  * 临时草稿 / 临时 AI 生成 / 草稿放弃打回 / 读接口不受影响，未绑定计划行为不变。
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -42,7 +42,7 @@ function expectBoundOnly(response: { status: number; body: Record<string, unknow
 }
 
 describe('已绑定计划统一写守卫', () => {
-  it('拒绝旧写路由，同时放行读接口与未绑定计划', async () => {
+  it('拒绝未接入命令层的写路由，同时放行读接口与未绑定计划', async () => {
     const harness = await setup();
     const owner = await registerUser(harness, 'owner@example.com');
     const bound = await createPlan(harness, owner.token, '已绑定计划');
@@ -52,7 +52,7 @@ describe('已绑定计划统一写守卫', () => {
     const api = harness.request();
     const auth = { Authorization: `Bearer ${owner.token}` };
 
-    // 旧计划写入
+    // 计划写路由
     expectBoundOnly(
       await api.patch(`/api/plans/${bound.planId}`).set(auth).send({ name: '改名', revision: 1 }),
       `/api/plans/${bound.planId}`,
@@ -65,7 +65,7 @@ describe('已绑定计划统一写守卫', () => {
       await api.post(`/api/plans/${bound.planId}/restore`).set(auth),
       `/api/plans/${bound.planId}/restore`,
     );
-    // 所有权转移已接入服务端计划库迁移，不再被旧写守卫拦截；目标成员不存在时由业务返回 404
+    // 所有权转移由服务端执行计划库迁移，不在守卫拒绝范围；目标成员不存在时由业务返回 404
     const boundTransfer = await api
       .post(`/api/plans/${bound.planId}/transfer-ownership`)
       .set(auth)
@@ -75,7 +75,7 @@ describe('已绑定计划统一写守卫', () => {
       'PLAN_BOUND_COMMAND_ONLY',
     );
     // 成员、行程、记账、分享、票据、草稿采纳
-    // 成员账号邀请与接受已接入命令层，不再被旧写守卫拦截
+    // 成员账号邀请与接受已接入命令层，不在守卫拒绝范围
     expect(
       (
         await api
@@ -92,7 +92,10 @@ describe('已绑定计划统一写守卫', () => {
       await api.post(`/api/plans/${bound.planId}/itinerary/versions`).set(auth).send({}),
       `/api/plans/${bound.planId}/itinerary/versions`,
     );
-    // 账单与分享链接写路由已接入已绑定计划：账单转交命令层，分享链接为服务端独占。
+    expectBoundOnly(
+      await api.post(`/api/plans/${bound.planId}/expenses`).set(auth).send({}),
+      `/api/plans/${bound.planId}/expenses`,
+    );
     expectBoundOnly(
       await api.post(`/api/plans/${bound.planId}/receipts`).set(auth),
       `/api/plans/${bound.planId}/receipts`,
@@ -117,7 +120,7 @@ describe('已绑定计划统一写守卫', () => {
     expect((await api.get(`/api/plans/${bound.planId}/members`).set(auth)).status).toBe(200);
     expect((await api.get(`/api/plans/${bound.planId}/expenses`).set(auth)).status).toBe(200);
 
-    // 未绑定计划保持旧行为
+    // 未绑定计划保持在线行为
     const unboundBefore = await api.get(`/api/plans/${unbound.planId}`).set(auth);
     const unboundRevision = Number(unboundBefore.body['revision']);
     const update = await api
@@ -170,7 +173,7 @@ describe('已绑定计划统一写守卫', () => {
     expect(created.body['role']).toBe('participant');
   });
 
-  it('拒绝绑定草稿的旧采纳接口，但放行草稿放弃与打回', async () => {
+  it('拒绝绑定计划的草稿在线采纳接口，但放行草稿放弃与打回', async () => {
     const harness = await setup();
     const owner = await registerUser(harness, 'owner@example.com');
     const { planId } = await createPlan(harness, owner.token, '计划');

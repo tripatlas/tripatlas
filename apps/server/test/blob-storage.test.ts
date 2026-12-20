@@ -1,5 +1,5 @@
 /**
- * 统一 blob 存储、上传暂存配额与旧票据对账。
+ * 统一 blob 存储、上传暂存配额与票据对账。
  */
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -93,18 +93,18 @@ describe('content-addressed blob store', () => {
     expect(existsSync(join(root, 'tmp')) ? readdirSync(join(root, 'tmp')) : []).toEqual([]);
   });
 
-  it('migrates a local file into the blob store without overwriting the source file', () => {
+  it('writes a local file into the blob store without overwriting the source file', () => {
     const dataDir = tempDir('tripatlas-blob-file-');
     const sourceDir = join(dataDir, 'uploads');
     mkdirSync(sourceDir, { recursive: true });
-    const sourcePath = join(sourceDir, 'legacy.png');
-    writeFileSync(sourcePath, Buffer.from('legacy-file-bytes'));
+    const sourcePath = join(sourceDir, 'source.png');
+    writeFileSync(sourcePath, Buffer.from('source-file-bytes'));
     const root = blobRootForDataDir(dataDir);
 
     const result = writeBlobFromFile(root, sourcePath);
-    expect(result.sha256).toBe(sha256Text('legacy-file-bytes'));
+    expect(result.sha256).toBe(sha256Text('source-file-bytes'));
     expect(result.path).toBe(blobPath(root, result.sha256));
-    expect(readFileSync(sourcePath, 'utf8')).toBe('legacy-file-bytes');
+    expect(readFileSync(sourcePath, 'utf8')).toBe('source-file-bytes');
     expect(verifyBlob(root, result.sha256).valid).toBe(true);
   });
 });
@@ -209,8 +209,8 @@ describe('upload staging bound to library/plan/uploader with quota reservation',
   });
 });
 
-describe('legacy receipt reconciliation and blob migration', () => {
-  it('reports dry-run issues, then apply migrates legacy paths, backfills hashes/sizes and repairs projections', async () => {
+describe('receipt reconciliation and projection repair', () => {
+  it('reports dry-run issues, then apply repairs hashes/sizes/projections and keeps missing/corrupt unresolved', async () => {
     const harness = await createHarness();
     harnesses.push(harness);
     const owner = await registerUser(harness, 'reconcile@example.com', 'password-123', '对账用户');
@@ -237,35 +237,40 @@ describe('legacy receipt reconciliation and blob migration', () => {
 
     const uploads = join(harness.dir, 'uploads');
     mkdirSync(uploads, { recursive: true });
-    const legacyFile = join(uploads, 'legacy-receipt.png');
-    const legacyBytes = Buffer.from('legacy-receipt-bytes');
-    writeFileSync(legacyFile, legacyBytes);
-    const extraFile = join(uploads, 'extra-receipt.png');
-    const extraBytes = Buffer.from('extra-receipt-bytes');
-    writeFileSync(extraFile, extraBytes);
+    const blobRoot = blobRootForDataDir(harness.dir);
+    const now = '2026-01-01T00:00:00.000Z';
+
+    const missingHashBytes = Buffer.from('hash-missing-bytes');
+    const missingHash = sha256HexOfBytes(new Uint8Array(missingHashBytes));
+    const missingHashBlob = writeBlobBytes(blobRoot, new Uint8Array(missingHashBytes), { expectedSha256: missingHash });
+    const sizeBytes = Buffer.from('size-mismatch-bytes');
+    const sizeHash = sha256HexOfBytes(new Uint8Array(sizeBytes));
+    const sizeBlob = writeBlobBytes(blobRoot, new Uint8Array(sizeBytes), { expectedSha256: sizeHash });
+    const blobRefBytes = Buffer.from('blob-ref-bytes');
+    const blobRefHash = sha256HexOfBytes(new Uint8Array(blobRefBytes));
+    writeBlobBytes(blobRoot, new Uint8Array(blobRefBytes), { expectedSha256: blobRefHash });
     const corruptFile = join(uploads, 'corrupt-receipt.png');
     writeFileSync(corruptFile, Buffer.from('tampered-bytes'));
-
-    const legacyHash = sha256HexOfBytes(new Uint8Array(legacyBytes));
-    const extraHash = sha256HexOfBytes(new Uint8Array(extraBytes));
-    const expectedCorruptHash = sha256Text('original-content');
-    const now = '2026-01-01T00:00:00.000Z';
+    const expectedCorruptHash = sha256Text('expected-bytes');
+    const missingFile = join(uploads, 'missing.png');
 
     await harness.db.exec(
       `INSERT INTO receipts (id, plan_id, expense_id, storage_path, file_name, mime, size_bytes, sha256, created_at)
-       VALUES (?, ?, ?, ?, 'legacy.png', 'image/png', ?, NULL, ?),
-              (?, ?, ?, ?, 'extra.png', 'image/png', ?, NULL, ?),
+       VALUES (?, ?, ?, ?, 'hash-missing.png', 'image/png', ?, NULL, ?),
+              (?, ?, ?, ?, 'size-bad.png', 'image/png', 1, ?, ?),
               (?, ?, ?, ?, 'corrupt.png', 'image/png', ?, ?, ?),
-              (?, ?, ?, ?, 'missing.png', 'image/png', 5, ?, ?)`,
+              (?, ?, ?, ?, 'missing.png', 'image/png', 5, ?, ?),
+              (?, ?, ?, ?, 'blob-ref.png', 'image/png', ?, ?, ?)`,
       [
-        'rcpt_legacy', planId, expenseId, legacyFile, legacyBytes.length, now,
-        'rcpt_extra', planId, expenseId, extraFile, extraBytes.length, '2026-01-01T00:00:01.000Z',
+        'rcpt_hash_missing', planId, expenseId, missingHashBlob.path, missingHashBytes.length, now,
+        'rcpt_size_bad', planId, expenseId, sizeBlob.path, sizeHash, '2026-01-01T00:00:01.000Z',
         'rcpt_corrupt', planId, expenseId, corruptFile, Buffer.byteLength('tampered-bytes'), expectedCorruptHash, '2026-01-01T00:00:02.000Z',
-        'rcpt_missing', planId, expenseId, join(uploads, 'missing.png'), sha256Text('missing'), '2026-01-01T00:00:03.000Z',
+        'rcpt_missing', planId, expenseId, missingFile, sha256Text('missing'), '2026-01-01T00:00:03.000Z',
+        'rcpt_blob_ref', planId, expenseId, `blob:${blobRefHash}`, blobRefBytes.length, blobRefHash, '2026-01-01T00:00:04.000Z',
       ],
     );
     await harness.db.exec('UPDATE expenses SET receipts_json = ? WHERE id = ?', [
-      JSON.stringify(['rcpt_legacy', 'rcpt_corrupt', 'rcpt_missing', 'ghost-id']),
+      JSON.stringify(['rcpt_hash_missing', 'rcpt_corrupt', 'rcpt_missing', 'ghost-id']),
       expenseId,
     ]);
 
@@ -278,40 +283,62 @@ describe('legacy receipt reconciliation and blob migration', () => {
     const codes = dryRun.issues.map((issue) => `${issue.code}:${issue.receipt_id ?? issue.expense_id ?? ''}`);
     expect(codes).toContain('FILE_MISSING:rcpt_missing');
     expect(codes).toContain('HASH_MISMATCH:rcpt_corrupt');
-    expect(codes).toContain('HASH_MISSING:rcpt_legacy');
-    expect(codes).toContain('LEGACY_PATH:rcpt_legacy');
-    expect(codes).toContain('LEGACY_PATH:rcpt_extra');
+    expect(codes).toContain('HASH_MISSING:rcpt_hash_missing');
+    expect(codes).toContain('SIZE_MISMATCH:rcpt_size_bad');
     expect(codes).toContain(`PROJECTION_DANGLING_ID:${expenseId}`);
     expect(codes).toContain(`PROJECTION_MISSING_ID:${expenseId}`);
+    expect(codes.some((code) => code.endsWith(':rcpt_blob_ref'))).toBe(false);
 
-    // dry-run 不改库、不复制文件。
-    const beforeRow = await harness.db.query<{ storage_path: string; sha256: string | null }>(
-      'SELECT storage_path, sha256 FROM receipts WHERE id = ?',
-      ['rcpt_legacy'],
+    // dry-run 不改库。
+    const beforeHash = await harness.db.query<{ storage_path: string; sha256: string | null; size_bytes: number }>(
+      'SELECT storage_path, sha256, size_bytes FROM receipts WHERE id = ?',
+      ['rcpt_hash_missing'],
     );
-    expect(beforeRow.rows[0]?.storage_path).toBe(legacyFile);
-    expect(beforeRow.rows[0]?.sha256).toBeNull();
+    expect(beforeHash.rows[0]).toEqual({
+      storage_path: missingHashBlob.path,
+      sha256: null,
+      size_bytes: missingHashBytes.length,
+    });
+    const beforeSize = await harness.db.query<{ size_bytes: number }>(
+      'SELECT size_bytes FROM receipts WHERE id = ?',
+      ['rcpt_size_bad'],
+    );
+    expect(Number(beforeSize.rows[0]?.size_bytes)).toBe(1);
 
     const applied = await reconcileReceipts(harness.db, { dataDir: harness.dir, apply: true });
     expect(applied.dryRun).toBe(false);
-    expect(applied.summary.fixed).toBeGreaterThan(0);
+    expect(applied.summary.fixed).toBe(4);
     // 缺失与损坏保持未解决，其余可修复项已清理。
     expect(applied.summary.unresolved).toBe(2);
 
-    const blobRoot = blobRootForDataDir(harness.dir);
-    const legacyAfter = await harness.db.query<{ storage_path: string; sha256: string | null; size_bytes: number }>(
+    const hashAfter = await harness.db.query<{ storage_path: string; sha256: string | null; size_bytes: number }>(
       'SELECT storage_path, sha256, size_bytes FROM receipts WHERE id = ?',
-      ['rcpt_legacy'],
+      ['rcpt_hash_missing'],
     );
-    expect(legacyAfter.rows[0]).toEqual({
-      storage_path: blobPath(blobRoot, legacyHash),
-      sha256: legacyHash,
-      size_bytes: legacyBytes.length,
+    expect(hashAfter.rows[0]).toEqual({
+      storage_path: missingHashBlob.path,
+      sha256: missingHash,
+      size_bytes: missingHashBytes.length,
     });
-    expect(verifyBlob(blobRoot, legacyHash).valid).toBe(true);
-    // 旧源文件没有被原地覆盖 / 删除。
-    expect(readFileSync(legacyFile)).toEqual(legacyBytes);
-    expect(verifyBlob(blobRoot, extraHash).valid).toBe(true);
+    expect(verifyBlob(blobRoot, missingHash).valid).toBe(true);
+    const sizeAfter = await harness.db.query<{ storage_path: string; sha256: string | null; size_bytes: number }>(
+      'SELECT storage_path, sha256, size_bytes FROM receipts WHERE id = ?',
+      ['rcpt_size_bad'],
+    );
+    expect(sizeAfter.rows[0]).toEqual({
+      storage_path: sizeBlob.path,
+      sha256: sizeHash,
+      size_bytes: sizeBytes.length,
+    });
+    const blobRefAfter = await harness.db.query<{ storage_path: string; sha256: string | null; size_bytes: number }>(
+      'SELECT storage_path, sha256, size_bytes FROM receipts WHERE id = ?',
+      ['rcpt_blob_ref'],
+    );
+    expect(blobRefAfter.rows[0]).toEqual({
+      storage_path: `blob:${blobRefHash}`,
+      sha256: blobRefHash,
+      size_bytes: blobRefBytes.length,
+    });
 
     // 损坏票据保持原样，未被错误地“修复”为错误哈希。
     const corruptAfter = await harness.db.query<{ storage_path: string; sha256: string }>(
@@ -326,10 +353,9 @@ describe('legacy receipt reconciliation and blob migration', () => {
       [expenseId],
     );
     const ids = JSON.parse(projection.rows[0]?.receipts_json ?? '[]') as string[];
-    expect(ids).toContain('rcpt_legacy');
-    expect(ids).toContain('rcpt_extra');
-    expect(ids).toContain('rcpt_corrupt');
-    expect(ids).toContain('rcpt_missing');
+    for (const id of ['rcpt_hash_missing', 'rcpt_size_bad', 'rcpt_corrupt', 'rcpt_missing', 'rcpt_blob_ref']) {
+      expect(ids).toContain(id);
+    }
     expect(ids).not.toContain('ghost-id');
     expect(Number(projection.rows[0]?.revision)).toBe(1);
 

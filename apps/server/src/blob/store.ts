@@ -247,9 +247,3 @@ export function verifyBlob(blobRootDir: string, sha256: string): BlobVerificatio
     return { sha256: normalized, path, exists: true, valid: false, byteSize: null, actualSha256: null };
   }
 }
-
-/** 判断路径是否位于 blob 存储目录内。 */
-export function isPathInsideBlobStore(blobRootDir: string, path: string): boolean {
-  const root = blobRootDir.replace(/[\\/]+$/, '').toLowerCase();
-  return path.replace(/\\/g, '/').toLowerCase().startsWith(`${root.replace(/\\/g, '/')}/`);
-}

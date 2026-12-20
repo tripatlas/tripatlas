@@ -158,7 +158,7 @@ describe('设备冒烟选择器与场景约束', () => {
     expect(SMOKE_SELECTORS.syncConflictsEmpty).toBe('[data-testid="sync-conflicts-empty"]');
   });
 
-  it('单机与双端冒烟脚本共用选择器，且双端脚本覆盖维护窗口与回前台刷新场景', () => {
+  it('单机与双端冒烟脚本共用选择器，且双端脚本覆盖离线收敛与回前台刷新场景', () => {
     const deviceSmoke = readFileSync(resolve(process.cwd(), 'scripts', 'device-smoke.mjs'), 'utf8');
     const syncSmoke = readFileSync(resolve(process.cwd(), 'scripts', 'sync-https-smoke.mjs'), 'utf8');
     expect(deviceSmoke).toContain('SMOKE_SELECTORS');
@@ -170,7 +170,7 @@ describe('设备冒烟选择器与场景约束', () => {
     expect(syncSmoke).toContain('SEL.planTitle');
     expect(syncSmoke).toContain('foregroundRefresh');
     expect(syncSmoke).toContain('waitConflictsEmptyOnCurrentPage');
-    expect(syncSmoke).toContain('setServerMaintenanceWindow');
+    expect(syncSmoke).not.toContain('sync_maintenance_window');
     expect(syncSmoke).not.toContain('textarea[aria-label="恢复备份内容"]');
   });
 });

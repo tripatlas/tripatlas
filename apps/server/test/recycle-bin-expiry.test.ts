@@ -402,8 +402,8 @@ describe('回收站自动过期清扫', () => {
     );
     await harness.db.exec(
       `INSERT INTO plan_library_bindings
-         (plan_id, library_id, owner_user_id, baseline_seq, backfill_status, bound_at, created_at, updated_at)
-       VALUES (?, ?, ?, 0, 'complete', ?, ?, ?)`,
+         (plan_id, library_id, owner_user_id, baseline_seq, bound_at, created_at, updated_at)
+       VALUES (?, ?, ?, 0, ?, ?, ?)`,
       [planId, libraryId, userId, now, now, now],
     );
 

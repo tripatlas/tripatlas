@@ -280,17 +280,15 @@ describe('计划跨账号所有权转移', () => {
       owner_user_id: string;
       binding_session_id: string | null;
       baseline_seq: number;
-      backfill_status: string;
     }>(
       harness,
-      'SELECT library_id, owner_user_id, binding_session_id, baseline_seq, backfill_status FROM plan_library_bindings WHERE plan_id = ?',
+      'SELECT library_id, owner_user_id, binding_session_id, baseline_seq FROM plan_library_bindings WHERE plan_id = ?',
       [planId],
     );
     expect(binding).toBeDefined();
     expect(binding!.library_id).not.toBe(bound.libraryId);
     expect(binding!.owner_user_id).toBe(target.userId);
     expect(binding!.binding_session_id).toMatch(/^bind/);
-    expect(binding!.backfill_status).toBe('complete');
     const targetLibraryId = binding!.library_id;
 
     const sourceLibrary = await queryOne<{ account_user_id: string; epoch: number; library_seq: number }>(

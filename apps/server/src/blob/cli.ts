@@ -1,5 +1,5 @@
 /**
- * 旧票据对账 / blob 迁移 CLI。
+ * 票据对账 / blob 存储校验 CLI。
  *
  * 用法：
  *   node dist/blob/cli.js reconcile [--apply]

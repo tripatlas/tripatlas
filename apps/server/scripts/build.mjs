@@ -25,8 +25,6 @@ await build({
     path.join(root, 'src/instance/recover-cli.ts'),
     path.join(root, 'src/blob/cli.ts'),
     path.join(root, 'src/modules/syncLibrary/projection-cli.ts'),
-    path.join(root, 'src/modules/syncLibrary/backfill-cli.ts'),
-    path.join(root, 'src/modules/syncLibrary/sync-maintenance-cli.ts'),
     path.join(root, 'src/modules/syncLibrary/health-cli.ts'),
     path.join(root, 'src/modules/plans/recycle-bin-cli.ts'),
     path.join(root, 'src/modules/compliance/cli.ts'),

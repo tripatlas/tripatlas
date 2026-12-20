@@ -1,34 +1,9 @@
 /**
- * 上线切换回归：旧 `/api/sync` 路由已下线、同源 Web 静态托管与维护窗口命令矩阵。
+ * 上线切换回归：旧 `/api/sync` 路由已下线、同源 Web 静态托管与同步协议 v1 挂载。
  */
 import { afterEach, describe, expect, it } from 'vitest';
 
-import {
-  beginMaintenanceWindow,
-  endMaintenanceWindow,
-} from '../src/modules/syncLibrary/maintenanceWindow.js';
-import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
-
-const COMMANDS = [
-  'plan.update',
-  'plan.delete',
-  'plan.restore',
-  'member.add',
-  'member.update',
-  'member.remove',
-  'version.create',
-  'version.set_phases',
-  'version.activate',
-  'version.delete',
-  'expense.create',
-  'expense.update',
-  'expense.delete',
-  'expense.restore',
-  'attachment.add',
-  'attachment.delete',
-  'draft.adopt',
-  'conflict.resolve',
-] as const;
+import { createHarness, type Harness } from './helpers/harness.js';
 
 const harnesses: Harness[] = [];
 
@@ -58,51 +33,5 @@ describe('旧 /api/sync 路由已下线', () => {
 
     const protocol = await harness.request().get('/api/sync/v1/protocol');
     expect(protocol.status).toBe(200);
-  });
-});
-
-describe('维护窗口与同步命令全矩阵边界', () => {
-  it('窗口内所有命令入口统一 503，结束后命令校验恢复且不返回 5xx', async () => {
-    const harness = await setup();
-    const owner = await registerUser(harness, 'matrix-owner@example.com');
-    const plan = await createPlan(harness, owner.token, '命令矩阵计划');
-    const now = '2026-12-18T10:00:00.000Z';
-    await beginMaintenanceWindow(harness.db, { reason: 'matrix-drill', owner: 'ops', now });
-
-    expect(COMMANDS).toHaveLength(18);
-    for (const command of COMMANDS) {
-      const blocked = await harness
-        .request()
-        .post(`/api/plans/${plan.planId}/sync-commands`)
-        .set('Authorization', `Bearer ${owner.token}`)
-        .send({ command, payload: {} });
-      expect(blocked.status, command).toBe(503);
-      expect(blocked.body['error']['code']).toBe('MAINTENANCE_WINDOW');
-    }
-    const blockedLegacy = await harness
-      .request()
-      .patch(`/api/plans/${plan.planId}`)
-      .set('Authorization', `Bearer ${owner.token}`)
-      .send({ name: '窗口内不改名' });
-    expect(blockedLegacy.status).toBe(503);
-
-    await endMaintenanceWindow(harness.db, '2026-12-18T10:05:00.000Z');
-    for (const command of COMMANDS) {
-      const response = await harness
-        .request()
-        .post(`/api/plans/${plan.planId}/sync-commands`)
-        .set('Authorization', `Bearer ${owner.token}`)
-        .send({ command, payload: {} });
-      expect(response.status, command).toBeGreaterThanOrEqual(400);
-      expect(response.status, command).toBeLessThan(500);
-      expect(response.status, command).not.toBe(503);
-      expect(response.body['error']?.code, command).toBeTruthy();
-    }
-    const unknown = await harness
-      .request()
-      .post(`/api/plans/${plan.planId}/sync-commands`)
-      .set('Authorization', `Bearer ${owner.token}`)
-      .send({ command: 'no.such.command', payload: {} });
-    expect(unknown.status).toBe(400);
   });
 });

@@ -42,7 +42,6 @@ import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import type { SessionRepository } from '../auth/repository.js';
 import type { UserRepository } from '../auth/repository.js';
 import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
-import { assertNoIncompleteBackfillBinding } from './backfill.js';
 import {
   DEFAULT_QUOTA,
   buildSnapshotPayload,
@@ -725,7 +724,6 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         throw stale('manifest_changed');
       }
       const repo = new SyncLibraryRepository(tx);
-      await assertNoIncompleteBackfillBinding(tx, Object.keys(body.local_plans));
       const library = await repo.lockLibrary(session.library_id);
       if (!library) throw stale('library_missing');
       for (const planId of Object.keys(body.local_plans)) {
@@ -1106,7 +1104,6 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
         await repo.bumpQuotaUsage(library.id, Buffer.byteLength(JSON.stringify(op), 'utf8'), now);
       }
       const boundPlanIds = Object.keys(state.plans).sort();
-      await assertNoIncompleteBackfillBinding(tx, boundPlanIds);
       for (const planId of boundPlanIds) {
         assertProjectedEntityLimits(projectPlan(state, planId), config);
       }
@@ -1117,18 +1114,17 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
           await tx.exec(
             `UPDATE plan_library_bindings
                 SET library_id = ?, owner_user_id = ?, binding_session_id = ?, bound_by_device_id = ?,
-                    baseline_seq = ?, backfill_status = 'complete', backfilled_at = COALESCE(backfilled_at, ?),
-                    bound_at = COALESCE(bound_at, ?), updated_at = ?
+                    baseline_seq = ?, bound_at = COALESCE(bound_at, ?), updated_at = ?
               WHERE plan_id = ?`,
-            [library.id, actor.userId, session.id, actor.deviceId, library.library_seq, now, now, now, planId],
+            [library.id, actor.userId, session.id, actor.deviceId, library.library_seq, now, now, planId],
           );
         } else {
           await tx.exec(
             `INSERT INTO plan_library_bindings
                (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
-                backfill_status, backfilled_at, bound_at, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'complete', ?, ?, ?, ?)`,
-            [planId, library.id, actor.userId, session.id, actor.deviceId, library.library_seq, now, now, now, now],
+                bound_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [planId, library.id, actor.userId, session.id, actor.deviceId, library.library_seq, now, now, now],
           );
         }
         // 绑定后旧协作邀请全部失效（标记过期），避免旧邀请继续进入已绑定计划。

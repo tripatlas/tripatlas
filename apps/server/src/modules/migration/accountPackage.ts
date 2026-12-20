@@ -1,5 +1,5 @@
 /**
- * 跨实例离线账号导出/导入包（维护窗口内执行）。
+ * 跨实例离线账号导出/导入包。
  *
  * 导出包只包含主账号及其名下计划、计划资源与同步库数据；不包含口令、会话、
  * 设备凭证、MCP 令牌、AI 配置、邀请与访问日志等凭证类数据。导入时执行 ID 冲突拒绝、
@@ -43,7 +43,6 @@ import { newUuid, nowIso } from '../../lib/ids.js';
 import { hashShareToken, loadOrCreateShareTokenSalt } from '../../lib/shareTokens.js';
 import type { Logger } from '../../logger.js';
 import { revokeAllUserCredentials } from '../auth/revocation.js';
-import { assertMaintenanceWindowActive } from '../syncLibrary/maintenanceWindow.js';
 
 export const MIGRATION_PACKAGE_FORMAT = 'tripatlas-migration-package';
 export const MIGRATION_PACKAGE_FORMAT_VERSION = 1;
@@ -260,8 +259,6 @@ const TABLE_COLUMNS: Record<Exclude<TableName, 'users'>, readonly string[]> = {
     'binding_session_id',
     'bound_by_device_id',
     'baseline_seq',
-    'backfill_status',
-    'backfilled_at',
     'bound_at',
     'created_at',
     'updated_at',
@@ -584,7 +581,7 @@ function instanceSnapshot(dataDir: string): { instanceId: string | null; epoch: 
 }
 
 /**
- * 导出账号离线迁移包（需维护窗口激活）。
+ * 导出账号离线迁移包。
  */
 export async function exportAccountPackage(
   deps: AccountPackageDeps,
@@ -592,7 +589,6 @@ export async function exportAccountPackage(
 ): Promise<ExportAccountPackageResult> {
   const reason = validateReason(input.reason);
   const now = input.now ?? nowIso();
-  await assertMaintenanceWindowActive(deps.db, '跨实例导出');
 
   const primary = await resolvePrimaryUser(deps.db, input.account);
   const primaryUserId = String(primary.id);
@@ -916,7 +912,7 @@ function stringOrNull(value: unknown): string | null {
 }
 
 /**
- * 导入账号离线迁移包（需维护窗口激活）。
+ * 导入账号离线迁移包。
  */
 export async function importAccountPackage(
   deps: AccountPackageDeps,
@@ -934,7 +930,6 @@ export async function importAccountPackage(
   if (data.primaryUserId !== manifest.primaryUserId) {
     throw invalidPackage('清单与 data.json 的主账号不一致');
   }
-  await assertMaintenanceWindowActive(deps.db, '跨实例导入');
 
   const sourceTables = data.tables;
   const librariesById = new Map<string, number>();
