@@ -139,6 +139,7 @@
     "check:runtime": "node scripts/gen-runtime-script.mjs --check"
   },
   "devDependencies": {
+    "@tripatlas/sync": "*",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^24.0.0",
     "esbuild": "^0.21.5",

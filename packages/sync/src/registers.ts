@@ -10,8 +10,8 @@
  * - `expense/<id>/{revision|lifecycle}`
  * - `attachment/<id>/{meta|lifecycle}`
  *
- * 服务端派生或旧表中重复存储的字段（owner_user_id、账号关联/联系方式、is_active、
- * 整数 revision、receipts_json、search_text、public_roster_json、numeric version_no）
+ * 服务端派生的冗余字段（owner_user_id、账号关联/联系方式、整数 revision、
+ * receipts_json、search_text、public_roster_json、numeric version_no）
  * 不是寄存器，出现即按未知路径拒绝。
  */
 
