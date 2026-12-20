@@ -21,5 +21,8 @@
   "dependencies": {
     "@tripatlas/core": "*",
     "@tripatlas/sync": "*"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
   }
 }

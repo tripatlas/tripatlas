@@ -75,137 +75,50 @@ async function openApp() {
   return { dir, driver, store, app, files, capabilities: createCapabilityProfile('local') };
 }
 
-describe('local unified data model migration (v2)', () => {
-  it('migrates v1 data to pointer/split-member/version-metadata/attachment schema', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-mig-'));
+describe('local schema baseline', () => {
+  it('creates the current schema in one baseline migration without legacy columns', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-baseline-'));
     tempDirs.push(dir);
     const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
     drivers.push(driver);
     await driver.open();
-    await migrate(driver, LOCAL_MIGRATIONS.filter((item) => item.version === 1));
-
-    const createdAt = '2026-01-01T00:00:00.000Z';
-    await driver.execute(
-      `INSERT INTO plans (id, title, origin, destinations_json, date_from, date_to, travelers,
-        budget_min, budget_max, preferences_json, accommodation_standard, member_roles_json,
-        notes, owner_user_id, revision, deleted_at, created_at, updated_at)
-       VALUES ('p1', '旧计划', '上海', '["杭州"]', NULL, NULL, 1, NULL, NULL, '{}', NULL, '[]',
-        NULL, 'local-owner', 2, NULL, ?, ?)`,
-      [createdAt, createdAt],
-    );
-    await driver.execute(
-      `INSERT INTO plan_members (plan_id, member_id, user_id, display_name, role, avatar_url,
-        contact_type, contact_value, joined_at, seq, status)
-       VALUES ('p1', 'm1', 'local-owner', '我', 'owner', NULL, 'none', NULL, ?, 1, 'active')`,
-      [createdAt],
-    );
-    await driver.execute(
-      `INSERT INTO plan_members (plan_id, member_id, user_id, display_name, role, avatar_url,
-        contact_type, contact_value, joined_at, seq, status)
-       VALUES ('p1', 'm2', 'account-xyz', '好友', 'participant', NULL, 'phone', '13800000000', ?, 2, 'active')`,
-      [createdAt],
-    );
-    const versionColumns = `(id, plan_id, version_no, data_json, phases_json, fingerprint,
-      contract_version, renderer_version, source, import_level, import_report_json, is_active,
-      created_by, note, title, day_count, created_at)`;
-    await driver.execute(
-      `INSERT INTO itinerary_versions ${versionColumns}
-       VALUES ('v1', 'p1', 1, '{}', '[]', 'sha256:old1', '2.0', '1.5', 'manual', NULL, NULL, 1, 'local-owner', NULL, '旧版', 1, ?)`,
-      [createdAt],
-    );
-    await driver.execute(
-      `INSERT INTO itinerary_versions ${versionColumns}
-       VALUES ('v2', 'p1', 2, '{}', '[]', 'sha256:old2', '2.0', '1.5', 'manual', '', NULL, 1, 'local-owner', NULL, '新版', 1, ?)`,
-      [createdAt],
-    );
-    await driver.execute(
-      `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, created_at)
-       VALUES ('a1', 'p1', NULL, 'old.png', 'image/png', 12, ?)`,
-      [createdAt],
-    );
-
+    await migrate(driver, LOCAL_MIGRATIONS);
+    const version = await driver.query<{ user_version: number }>('PRAGMA user_version');
+    expect(version[0]?.user_version).toBe(1);
     await migrate(driver, LOCAL_MIGRATIONS);
 
-    const planRows = await driver.query<Record<string, unknown>>('SELECT * FROM plans WHERE id = ?', ['p1']);
-    expect(planRows[0]?.['active_version_id']).toBe('v2');
-
+    const planColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plans)')).map((row) => row.name);
+    expect(planColumns).toContain('active_version_id');
     const memberColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plan_members)')).map((row) => row.name);
     expect(memberColumns).not.toContain('user_id');
     expect(memberColumns).not.toContain('contact_type');
-    const accounts = await driver.query<Record<string, unknown>>(
-      'SELECT * FROM plan_member_accounts WHERE plan_id = ? ORDER BY member_id',
-      ['p1'],
-    );
-    expect(accounts.map((row) => [row['member_id'], row['user_id'], row['contact_type'], row['contact_value']])).toEqual([
-      ['m1', 'local-owner', 'none', null],
-      ['m2', 'account-xyz', 'phone', '13800000000'],
-    ]);
-
-    const versions = await driver.query<Record<string, unknown>>(
-      'SELECT * FROM itinerary_versions WHERE plan_id = ? ORDER BY id',
-      ['p1'],
-    );
-    expect(versions).toHaveLength(2);
-    for (const version of versions) {
-      expect(version['is_active']).toBeUndefined();
-      expect(version['import_level']).toBe('L0');
-      expect(version['display_order']).toBe(version['version_no']);
-      expect(version['derived_from_version_id']).toBeNull();
-      expect(version['deleted_at']).toBeNull();
-    }
-
-    // 解除 (plan_id, version_no) 唯一约束：允许同 version_no 的派生/展示版本并存。
-    await driver.execute(
-      `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, phases_json,
-        fingerprint, contract_version, renderer_version, source, import_level, import_report_json,
-        derived_from_version_id, created_by, note, title, day_count, deleted_at, created_at)
-       VALUES ('v3', 'p1', 2, 2, '{}', '[]', 'sha256:new', '2.0', '1.5', 'manual', 'L1', NULL,
-        'v2', 'local-owner', NULL, '派生的同号版本', 1, NULL, ?)`,
-      [createdAt],
-    );
-    const duplicateNo = await driver.query<{ total: number }>(
-      'SELECT COUNT(*) AS total FROM itinerary_versions WHERE plan_id = ? AND version_no = 2',
-      ['p1'],
-    );
-    expect(Number(duplicateNo[0]?.total)).toBe(2);
-
+    const versionColumns = (await driver.query<{ name: string }>('PRAGMA table_info(itinerary_versions)')).map((row) => row.name);
+    expect(versionColumns).not.toContain('is_active');
+    expect(versionColumns).toEqual(expect.arrayContaining(['display_order', 'derived_from_version_id', 'deleted_at']));
     const attachmentColumns = (await driver.query<{ name: string }>('PRAGMA table_info(attachments)')).map((row) => row.name);
     expect(attachmentColumns).toEqual(expect.arrayContaining(['sha256', 'deleted_at']));
-    const attachmentRows = await driver.query<Record<string, unknown>>('SELECT * FROM attachments WHERE id = ?', ['a1']);
-    expect(attachmentRows[0]?.['sha256']).toBeNull();
-    expect(attachmentRows[0]?.['deleted_at']).toBeNull();
-  });
+    const syncTables = (await driver.query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
+    expect(syncTables).toEqual(expect.arrayContaining(['sync_binding', 'sync_runtime_state', 'sync_shared_copies']));
 
-  it('rolls back the whole v2 migration and rejects invalid legacy import_level values', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-mig-bad-'));
-    tempDirs.push(dir);
-    const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
-    drivers.push(driver);
-    await driver.open();
-    await migrate(driver, LOCAL_MIGRATIONS.filter((item) => item.version === 1));
     const createdAt = '2026-01-01T00:00:00.000Z';
     await driver.execute(
       `INSERT INTO plans (id, title, origin, destinations_json, travelers, preferences_json,
         member_roles_json, owner_user_id, revision, created_at, updated_at)
-       VALUES ('p1', '坏数据', '', '[]', 1, '{}', '[]', 'local-owner', 0, ?, ?)`,
+       VALUES ('p1', '基线计划', '', '[]', 1, '{}', '[]', 'local-owner', 0, ?, ?)`,
       [createdAt, createdAt],
     );
-    await driver.execute(
-      `INSERT INTO itinerary_versions (id, plan_id, version_no, data_json, phases_json, fingerprint,
-        contract_version, renderer_version, source, import_level, is_active, created_by, title,
-        day_count, created_at)
-       VALUES ('v-bad', 'p1', 1, '{}', '[]', 'sha256:bad', '2.0', '1.5', 'manual', 'L9', 1,
-        'local-owner', '坏版本', 0, ?)`,
-      [createdAt],
-    );
-
-    await expect(migrate(driver, LOCAL_MIGRATIONS)).rejects.toThrow();
-    const version = await driver.query<{ user_version: number }>('PRAGMA user_version');
-    expect(version[0]?.user_version).toBe(1);
-    const planColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plans)')).map((row) => row.name);
-    expect(planColumns).not.toContain('active_version_id');
-    const versionColumns = (await driver.query<{ name: string }>('PRAGMA table_info(itinerary_versions)')).map((row) => row.name);
-    expect(versionColumns).toContain('is_active');
+    const insertVersion = (id: string): Promise<unknown> =>
+      driver.execute(
+        `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, phases_json,
+          fingerprint, contract_version, renderer_version, source, import_level, created_by, title,
+          day_count, created_at)
+         VALUES (?, 'p1', 2, 2, '{}', '[]', 'sha256:x', '2.0', '1.5', 'manual', 'L1', 'local-owner', '版本', 0, ?)`,
+        [id, createdAt],
+      );
+    await insertVersion('v1');
+    await insertVersion('v2');
+    const count = await driver.query<{ total: number }>('SELECT COUNT(*) AS total FROM itinerary_versions');
+    expect(Number(count[0]?.total)).toBe(2);
   });
 
   it('uses plans.active_version_id as the single active pointer and tombstones deleted versions', async () => {

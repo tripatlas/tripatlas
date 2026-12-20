@@ -109,12 +109,12 @@ async function countRows(driver: import('../src/driver.js').SqliteDriver, sql: s
   return Number(rows[0]?.['total'] ?? 0);
 }
 
-describe('迁移 v7/v8', () => {
-  it('空库升级到 user_version=8 并补齐外围元数据列与新表', async () => {
+describe('本地数据库基线', () => {
+  it('空库一次创建当前结构与外围元数据列', async () => {
     const driver = await openDriver();
     await migrate(driver, LOCAL_MIGRATIONS);
 
-    expect(await getUserVersion(driver)).toBe(8);
+    expect(await getUserVersion(driver)).toBe(1);
 
     expect(await columnNames(driver, 'sync_ack_receipts')).toEqual(
       expect.arrayContaining(['epoch', 'replica_id', 'replica_seq']),
@@ -142,20 +142,15 @@ describe('迁移 v7/v8', () => {
     }
   });
 
-  it('v6 库可增量升级到 v8 且幂等', async () => {
+  it('基线迁移创建同步元数据表且重复执行幂等', async () => {
     const driver = await openDriver();
-    const upToV6 = LOCAL_MIGRATIONS.filter((migration) => migration.version <= 6);
-    await migrate(driver, upToV6);
-    expect(await getUserVersion(driver)).toBe(6);
-
     await migrate(driver, LOCAL_MIGRATIONS);
-    expect(await getUserVersion(driver)).toBe(8);
+    expect(await getUserVersion(driver)).toBe(1);
     expect(await columnNames(driver, 'sync_ack_receipts')).toContain('epoch');
     expect(await columnNames(driver, 'sync_shared_copies')).toContain('account_id');
 
-    // 重复运行不抛错、版本保持 8。
     await migrate(driver, LOCAL_MIGRATIONS);
-    expect(await getUserVersion(driver)).toBe(8);
+    expect(await getUserVersion(driver)).toBe(1);
   });
 
   it('sync_runtime_state 与共享副本表进 SYNC_TABLES，不进 BACKUP_TABLES', () => {

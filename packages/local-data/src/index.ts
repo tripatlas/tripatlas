@@ -146,12 +146,6 @@ export {
   type AttachmentReferenceSet,
 } from './attachmentGc.js';
 export {
-  scanLegacyAttachmentHashes,
-  type LegacyAttachmentHashScanResult,
-  type LegacyAttachmentIssue,
-  type LegacyBlobWriter,
-} from './blobMigration.js';
-export {
   createSpaceRegistry,
   SpaceRegistryError,
   type DeviceBindingRegistryPort,
