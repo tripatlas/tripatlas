@@ -91,6 +91,27 @@ async function boot(): Promise<void> {
     installSyncTriggers({ sync: services.sync, platform: services.platform });
   }
 
+  const overlayHistory = {
+    isPushed(): boolean {
+      const current = window.history.state as { __taMapOverlay?: boolean } | null;
+      return current?.__taMapOverlay === true;
+    },
+    push(): void {
+      if (typeof window.history?.pushState !== 'function') return;
+      window.history.pushState(
+        { ...(window.history.state ?? {}), __taMapOverlay: true },
+        '',
+      );
+    },
+    back(): void {
+      window.history.back();
+    },
+    subscribe(listener: () => void): () => void {
+      window.addEventListener('popstate', listener);
+      return () => window.removeEventListener('popstate', listener);
+    },
+  };
+
   // 本地宿主端口：剪贴板与文件保存走原生适配器，分享链接在未绑定服务端时保持相对路径。
   setHostPort({
     async copyText(text: string): Promise<boolean> {
@@ -125,33 +146,18 @@ async function boot(): Promise<void> {
     reloadApp(): void {
       window.location.reload();
     },
-    overlayHistory: {
-      isPushed(): boolean {
-        const current = window.history.state as { __taMapOverlay?: boolean } | null;
-        return current?.__taMapOverlay === true;
-      },
-      push(): void {
-        if (typeof window.history?.pushState !== 'function') return;
-        window.history.pushState(
-          { ...(window.history.state ?? {}), __taMapOverlay: true },
-          '',
-        );
-      },
-      back(): void {
-        window.history.back();
-      },
-      subscribe(listener: () => void): () => void {
-        window.addEventListener('popstate', listener);
-        return () => window.removeEventListener('popstate', listener);
-      },
-    },
+    overlayHistory,
     getLocationHash: () => window.location.hash,
   });
 
   injectTokens();
 
-  // Android 返回键：优先回退共享路由历史，已到根路由时退出应用。
+  // Android 返回键：优先关闭压入历史的浮层，其次回退共享路由历史，已到根路由时退出应用。
   void CapacitorApp.addListener('backButton', () => {
+    if (overlayHistory.isPushed()) {
+      overlayHistory.back();
+      return;
+    }
     const state = window.history.state as { idx?: number } | null;
     if (typeof state?.idx === 'number' && state.idx > 0) {
       window.history.back();

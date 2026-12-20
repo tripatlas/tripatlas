@@ -104,10 +104,10 @@ export function ReceiptDialog({
     }
   };
 
-  const loadBlob = async (receiptId: string): Promise<{ blob: Blob; url: string; mime: string }> => {
+  const fetchBlob = async (receiptId: string): Promise<{ blob: Blob; mime: string }> => {
     const blob = await services.expenses.downloadReceipt(receiptId, planId);
     const mime = blob.type || uploadedById.get(receiptId)?.mime || '';
-    return { blob, url: URL.createObjectURL(blob), mime };
+    return { blob, mime };
   };
 
   const removeReceipt = async (receiptId: string): Promise<void> => {
@@ -134,8 +134,9 @@ export function ReceiptDialog({
     setLoadingId(receiptId);
     setError(null);
     try {
-      const { url, mime } = await loadBlob(receiptId);
+      const { blob, mime } = await fetchBlob(receiptId);
       if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      const url = URL.createObjectURL(blob);
       previewRef.current = url;
       setPreview({ url, mime, id: receiptId });
     } catch (cause) {
@@ -149,7 +150,7 @@ export function ReceiptDialog({
     setLoadingId(receiptId);
     setError(null);
     try {
-      const { blob, mime } = await loadBlob(receiptId);
+      const { blob, mime } = await fetchBlob(receiptId);
       const extension = mime.split('/')[1]?.replace('jpeg', 'jpg').replace('+xml', '') ?? 'bin';
       await downloadBlob(`receipt-${receiptId}.${extension}`, blob);
     } catch (cause) {

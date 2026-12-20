@@ -84,9 +84,6 @@ public class TriAtlasSyncHttpPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionData
 
     @objc func cancel(_ call: CAPPluginCall) {
         let requestId = call.getString("requestId") ?? ""
-        lock.lock()
-        pending.removeValue(forKey: requestId)
-        lock.unlock()
         session.getAllTasks { tasks in
             for task in tasks where task.taskDescription == requestId {
                 task.cancel()
@@ -97,6 +94,11 @@ public class TriAtlasSyncHttpPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionData
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         // 禁止跟随重定向，避免鉴权头被转发到其他来源。
+        let requestId = task.taskDescription ?? ""
+        lock.lock()
+        let entry = pending.removeValue(forKey: requestId)
+        lock.unlock()
+        entry?.call.reject("服务器重定向已经被拒绝", "REDIRECT_BLOCKED")
         completionHandler(nil)
     }
 
@@ -136,15 +138,31 @@ public class TriAtlasSyncHttpPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionData
         lock.unlock()
         guard let entry else { return }
         if entry.tooLarge {
-            entry.call.reject("SYNC_RESPONSE_TOO_LARGE：同步响应超过大小上限")
+            entry.call.reject("同步响应超过大小上限", "SYNC_RESPONSE_TOO_LARGE")
             return
         }
-        if let error, (error as NSError).code != NSURLErrorCancelled {
-            entry.call.reject(error.localizedDescription)
+        if let error {
+            let nsError = error as NSError
+            switch nsError.code {
+            case NSURLErrorCancelled:
+                entry.call.reject("请求已取消", "CANCELLED")
+            case NSURLErrorTimedOut:
+                entry.call.reject("同步请求超时", "TIMEOUT")
+            case NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasBadDate,
+                 NSURLErrorServerCertificateNotYetValid,
+                 NSURLErrorServerCertificateHasUnknownRoot,
+                 NSURLErrorSecureConnectionFailed,
+                 NSURLErrorClientCertificateRejected,
+                 NSURLErrorClientCertificateRequired:
+                entry.call.reject("TLS 证书校验失败，无法建立安全连接", "TLS_ERROR")
+            default:
+                entry.call.reject("网络请求失败：" + error.localizedDescription, "NETWORK_UNAVAILABLE")
+            }
             return
         }
         guard let http = entry.response ?? (task.response as? HTTPURLResponse) else {
-            entry.call.reject("未收到同步响应")
+            entry.call.reject("未收到同步响应", "NETWORK_UNAVAILABLE")
             return
         }
         var payload: [String: Any] = ["status": http.statusCode]
