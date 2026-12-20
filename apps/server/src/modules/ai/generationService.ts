@@ -677,6 +677,7 @@ export class AiGenerationRunner {
           timeout_seconds: config.timeoutSeconds,
         },
         snapshot.plan.days,
+        { protocol: config.protocol, baseUrl: config.baseUrl, model: config.model },
       );
       const result = await this.deps.provider.generate(config, prompt, {
         signal,

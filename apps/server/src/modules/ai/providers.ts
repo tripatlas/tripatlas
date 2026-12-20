@@ -5,7 +5,11 @@
  * Anthropic Messages、Google Gemini generateContent 三条路径覆盖主流供应商。
  * Key 只放进请求头，绝不进 URL；上游错误正文不回传、不记录。
  */
-import { buildAiGenerateRequest, extractAiProviderText } from '@tripatlas/core';
+import {
+  buildAiGenerateRequest,
+  extractAiProviderText,
+  extractOpenAiSseText,
+} from '@tripatlas/core';
 import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/core/ai';
 import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '@tripatlas/core/contracts/ai';
 
@@ -13,9 +17,11 @@ import { AppError } from '../../lib/errors.js';
 import {
   buildEndpointUrl,
   requestHttpsJson,
+  requestHttpsText,
   resolvePublicHttpsTarget,
   type JsonRequester,
   type SafeTarget,
+  type TextRequester,
 } from './safeHttp.js';
 
 /** 运行时凭据（只在服务端内存中使用）。 */
@@ -45,6 +51,8 @@ export interface AiProviderClientOptions {
   resolveTarget?: (baseUrl: string) => Promise<SafeTarget>;
   /** 出站 JSON 请求；缺省用钉住已校验地址的 HTTPS 实现。 */
   requester?: JsonRequester;
+  /** 出站文本请求（SSE 流式生成）；缺省用钉住已校验地址的 HTTPS 实现。 */
+  textRequester?: TextRequester;
   /** 用于单测断言请求构造。 */
   generateTimeoutMs?: number;
   testTimeoutMs?: number;
@@ -241,6 +249,18 @@ function mapHttpError(status: number): AppError {
 export function createAiProviderClient(options: AiProviderClientOptions = {}): AiProviderClient {
   const resolveTarget = options.resolveTarget ?? ((baseUrl: string) => resolvePublicHttpsTarget(baseUrl));
   const requester = options.requester ?? requestHttpsJson;
+  const textRequester: TextRequester =
+    options.textRequester ??
+    (options.requester
+      ? async (input) => {
+          const response = await options.requester!(input);
+          return {
+            status: response.status,
+            bodyText: JSON.stringify(response.json),
+            bytes: response.bytes,
+          };
+        }
+      : requestHttpsText);
   const testTimeoutMs = options.testTimeoutMs ?? 15_000;
   const generateTimeoutMs = options.generateTimeoutMs ?? 180_000;
 
@@ -254,6 +274,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       jsonMode: boolean;
       signal?: AbortSignal;
       reasoningEffort?: AiReasoningEffort | null;
+      stream?: boolean;
     },
   ): Promise<string> {
     assertProtocol(config.protocol);
@@ -265,19 +286,38 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       maxTokens: callOptions.maxTokens,
       jsonMode: callOptions.jsonMode,
       reasoningEffort: callOptions.reasoningEffort ?? null,
+      ...(callOptions.stream ? { stream: true } : {}),
     });
-    const response = await requester({
+    const requestInput = {
       url,
-      method: 'POST',
+      method: 'POST' as const,
       headers: request.headers,
       body: request.body,
       timeoutMs: callOptions.timeoutMs,
       maxBytes: callOptions.maxBytes,
       addresses: target.addresses,
       ...(callOptions.signal ? { signal: callOptions.signal } : {}),
-    });
-    if (response.status < 200 || response.status >= 300) throw mapHttpError(response.status);
-    const extracted = extractAiProviderText(config.protocol, response.json);
+    };
+    let extracted: ReturnType<typeof extractAiProviderText>;
+    if (callOptions.stream === true && config.protocol === 'openai_chat') {
+      const response = await textRequester(requestInput);
+      if (response.status < 200 || response.status >= 300) throw mapHttpError(response.status);
+      const trimmed = response.bodyText.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        // 部分兼容网关会忽略 stream 参数直接返回完整 JSON。
+        try {
+          extracted = extractAiProviderText(config.protocol, JSON.parse(trimmed) as unknown);
+        } catch {
+          extracted = { text: '', malformed: true };
+        }
+      } else {
+        extracted = extractOpenAiSseText(response.bodyText);
+      }
+    } else {
+      const response = await requester(requestInput);
+      if (response.status < 200 || response.status >= 300) throw mapHttpError(response.status);
+      extracted = extractAiProviderText(config.protocol, response.json);
+    }
     if (extracted.malformed) {
       throw new AppError(
         502,
@@ -354,6 +394,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
         maxBytes: 2 * 1024 * 1024,
         jsonMode: true,
         reasoningEffort: generateOptions.reasoningEffort ?? null,
+        ...(config.protocol === 'openai_chat' ? { stream: true } : {}),
         ...(generateOptions.signal ? { signal: generateOptions.signal } : {}),
       });
       if (generateOptions.maxOutputChars && text.length > generateOptions.maxOutputChars) {

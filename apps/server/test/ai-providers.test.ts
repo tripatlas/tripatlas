@@ -361,4 +361,86 @@ describe('AI 模型列表', () => {
       client.listModels({ protocol: 'openai_chat', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-x' }),
     ).rejects.toMatchObject({ code: 'AI_AUTH_FAILED', message: expect.not.stringContaining('sk-leaked') });
   });
+
+  it('OpenAI 兼容生成使用流式 SSE 请求并只累积最终正文', async () => {
+    const textRequests: JsonRequestInput[] = [];
+    const client = createAiProviderClient({
+      resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+      requester: async () => {
+        throw new Error('SSE 生成不应走 JSON 请求器');
+      },
+      textRequester: async (input) => {
+        textRequests.push(input);
+        return {
+          status: 200,
+          bytes: 200,
+          bodyText: [
+            'data: {"choices":[{"delta":{"reasoning_content":"思考中"}}]}',
+            '',
+            'data: {"choices":[{"delta":{"content":"{\\"trip\\":"}}]}',
+            '',
+            'data: {"choices":[{"delta":{"content":"{}}"},"finish_reason":"stop"}]}',
+            '',
+            'data: [DONE]',
+            '',
+          ].join('\n'),
+        };
+      },
+    });
+    const result = await client.generate(
+      {
+        protocol: 'openai_chat',
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        model: 'deepseek-v4.1-flash',
+        apiKey: 'sk-secret',
+      },
+      '生成行程',
+      { maxTokens: 8192, reasoningEffort: 'none' },
+    );
+    expect(result.text).toBe('{"trip":{}}');
+    const request = textRequests[0]!;
+    expect(request.headers['Accept']).toBe('text/event-stream');
+    expect(request.headers['x-opencode-session']).toMatch(/^ses_[0-9a-f]{32}$/);
+    expect(JSON.parse(request.body ?? '{}')).toMatchObject({
+      stream: true,
+      max_tokens: 8192,
+      reasoning_effort: 'none',
+    });
+
+    // 当前模型不支持的中间档位不会下发。
+    await client.generate(
+      {
+        protocol: 'openai_chat',
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        model: 'deepseek-v4.1-flash',
+        apiKey: 'sk-secret',
+      },
+      '再次生成',
+      { maxTokens: 8192, reasoningEffort: 'medium' },
+    );
+    expect(JSON.parse(textRequests[1]!.body ?? '{}')).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('流式响应只返回推理或上游报错时映射为可读错误', async () => {
+    const createClient = (bodyText: string, status = 200) =>
+      createAiProviderClient({
+        resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+        textRequester: async () => ({ status, bodyText, bytes: bodyText.length }),
+      });
+    const config = {
+      protocol: 'openai_chat' as const,
+      baseUrl: 'https://api.example.com/v1',
+      model: 'reasoning-model',
+      apiKey: 'sk-x',
+    };
+    await expect(
+      createClient(
+        'data: {"choices":[{"delta":{"reasoning_content":"只思考"},"finish_reason":"stop"}]}\ndata: [DONE]\n',
+      ).generate(config, 'x', {}),
+    ).rejects.toMatchObject({ code: 'AI_BAD_RESPONSE', message: expect.stringContaining('只返回了推理过程') });
+    await expect(createClient('rate limited', 429).generate(config, 'x', {})).rejects.toMatchObject({
+      code: 'AI_RATE_LIMITED',
+      status: 429,
+    });
+  });
 });

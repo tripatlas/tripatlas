@@ -5,6 +5,10 @@ import type {
   AiReasoningEffort,
   AiTimeoutMode,
 } from '../contracts/ai.js';
+import {
+  normalizeAiReasoningEffort,
+  type AiReasoningCapabilityInput,
+} from './aiReasoning.js';
 
 /** 内置上限：max_tokens 计入思考与正文输出，不包含输入提示词。 */
 export const AI_MAX_TOKENS_LIMIT = 65_536;
@@ -172,8 +176,12 @@ export interface ResolvedAiGenerationLimits {
 export function resolveAiGenerationLimits(
   params: Partial<AiGenerationParams> | null | undefined,
   days: number,
+  capability?: AiReasoningCapabilityInput,
 ): ResolvedAiGenerationLimits {
   const normalized = normalizeAiGenerationParams(null, params);
+  if (capability) {
+    normalized.reasoning_effort = normalizeAiReasoningEffort(normalized.reasoning_effort, capability);
+  }
   const dayCount = Number.isFinite(days) && days > 0 ? Math.ceil(days) : 1;
   const baseBudget =
     dayCount <= 7

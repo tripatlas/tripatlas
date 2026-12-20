@@ -275,125 +275,6 @@ export function AccountPage(): JSX.Element {
         </Paper>
       ) : null}
 
-      {services.sync || services.workspace || services.data ? (
-        <Paper variant="outlined" sx={{ p: 2, mb: 2 }} data-testid="account-settings-entry">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ flex: 1, minWidth: 180 }}>
-              <div style={{ fontWeight: 700, marginBottom: 4 }}>设置</div>
-              <div className="ta-small ta-muted">工作区、个人 AI 配置、本地备份与同步与备份。</div>
-            </div>
-            <Button
-              component={Link}
-              to="/settings"
-              variant="outlined"
-              size="small"
-              data-testid="account-settings-link"
-            >
-              打开设置
-            </Button>
-          </div>
-        </Paper>
-      ) : null}
-
-      <AppUpdateCard />
-      <ClientDownloadCard />
-
-      {services.account ? (
-        <Paper variant="outlined" sx={{ p: 2, mb: 2 }} data-testid="account-deletion-card">
-          <div style={{ fontWeight: 700, marginBottom: 8 }}>账号注销</div>
-          {deletionLoading && !deletionStatus ? (
-            <div className="ta-skeleton" style={{ height: 48 }} />
-          ) : deletionLoadError ? (
-            <div className="ta-notice ta-notice--danger" data-testid="account-deletion-load-error">
-              <div className="ta-notice__body">读取注销状态失败：{deletionLoadError}</div>
-              <div className="ta-notice__actions">
-                <Button size="small" variant="outlined" onClick={() => void loadDeletionStatus()}>
-                  重试读取
-                </Button>
-              </div>
-            </div>
-          ) : deletionStatus ? (
-            <>
-              <div className="ta-small" style={{ marginBottom: 8 }} data-testid="account-deletion-status">
-                {deletionStatus.status === 'pending'
-                  ? `已申请注销 · 预计 ${deletionStatus.scheduled_at ? formatDateTime(deletionStatus.scheduled_at) : '到期日待定'} 正式注销（${deletionStatus.cooling_off_days} 天冷静期，期间可撤销）`
-                  : `未申请注销（冷静期 ${deletionStatus.cooling_off_days} 天）`}
-              </div>
-              {deletionStatus.blockers.length > 0 ? (
-                <div
-                  className="ta-notice ta-notice--danger"
-                  style={{ marginBottom: 10 }}
-                  data-testid="account-deletion-blockers"
-                >
-                  <div className="ta-notice__body">
-                    <div style={{ fontWeight: 600, marginBottom: 4 }}>暂不满足注销条件：</div>
-                    <ul style={{ margin: 0, paddingLeft: 18 }}>
-                      {deletionStatus.blockers.map((blocker, index) => (
-                        <li key={`${blocker.code}-${index}`}>
-                          {blocker.message}
-                          {blocker.plans && blocker.plans.length > 0 ? (
-                            <span className="ta-muted">
-                              （{blocker.plans.slice(0, 5).map((plan) => plan.name).join('、')}
-                              {blocker.plans.length > 5 ? '…' : ''}）
-                            </span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              ) : null}
-              <div className="ta-small ta-muted" style={{ marginBottom: 12 }}>
-                注销申请有冷静期，到期后系统会吊销登录态与设备凭证、解除协作账号链接并匿名化账号信息；个人 AI 配置等个人数据会同时清除。
-              </div>
-              {deletionError ? (
-                <div
-                  className="ta-notice ta-notice--danger"
-                  style={{ marginBottom: 10 }}
-                  data-testid="account-deletion-error"
-                >
-                  {deletionError}
-                </div>
-              ) : null}
-              {deletionNotice ? (
-                <div
-                  className="ta-notice ta-notice--info"
-                  style={{ marginBottom: 10 }}
-                  data-testid="account-deletion-notice"
-                >
-                  {deletionNotice}
-                </div>
-              ) : null}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {deletionStatus.status === 'pending' ? (
-                  <Button
-                    variant="outlined"
-                    onClick={() => setConfirmCancelDeletion(true)}
-                    disabled={deletionSaving}
-                    data-testid="account-deletion-cancel"
-                  >
-                    撤销注销申请
-                  </Button>
-                ) : (
-                  <Button
-                    variant="outlined"
-                    color="error"
-                    onClick={() => {
-                      setDeletionError(null);
-                      setConfirmDeletion(true);
-                    }}
-                    disabled={deletionSaving || deletionStatus.blockers.length > 0}
-                    data-testid="account-deletion-request"
-                  >
-                    申请注销账号
-                  </Button>
-                )}
-              </div>
-            </>
-          ) : null}
-        </Paper>
-      ) : null}
-
       <Paper variant="outlined" sx={{ p: 2 }} data-testid="my-ai-card">
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
           <div style={{ fontWeight: 700 }}>我的 AI 服务</div>
@@ -510,6 +391,127 @@ export function AccountPage(): JSX.Element {
         <div style={{ marginTop: 16 }} data-testid="account-sync-section">
           <SyncPanel sync={services.sync} />
         </div>
+      ) : null}
+
+      {services.workspace || services.data ? (
+        <Paper variant="outlined" sx={{ p: 2, mt: 2 }} data-testid="account-settings-entry">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 180 }}>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>本机空间与备份</div>
+              <div className="ta-small ta-muted">管理仅保存在这台设备上的本地空间、工作区名称与备份恢复。</div>
+            </div>
+            <Button
+              component={Link}
+              to="/settings"
+              variant="outlined"
+              size="small"
+              data-testid="account-settings-link"
+            >
+              管理本机数据
+            </Button>
+          </div>
+        </Paper>
+      ) : null}
+
+      <div style={{ marginTop: 16 }}>
+        <AppUpdateCard />
+        <ClientDownloadCard />
+      </div>
+
+      {services.account ? (
+        <Paper variant="outlined" sx={{ p: 2, mb: 2 }} data-testid="account-deletion-card">
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>账号注销</div>
+          {deletionLoading && !deletionStatus ? (
+            <div className="ta-skeleton" style={{ height: 48 }} />
+          ) : deletionLoadError ? (
+            <div className="ta-notice ta-notice--danger" data-testid="account-deletion-load-error">
+              <div className="ta-notice__body">读取注销状态失败：{deletionLoadError}</div>
+              <div className="ta-notice__actions">
+                <Button size="small" variant="outlined" onClick={() => void loadDeletionStatus()}>
+                  重试读取
+                </Button>
+              </div>
+            </div>
+          ) : deletionStatus ? (
+            <>
+              <div className="ta-small" style={{ marginBottom: 8 }} data-testid="account-deletion-status">
+                {deletionStatus.status === 'pending'
+                  ? `已申请注销 · 预计 ${deletionStatus.scheduled_at ? formatDateTime(deletionStatus.scheduled_at) : '到期日待定'} 正式注销（${deletionStatus.cooling_off_days} 天冷静期，期间可撤销）`
+                  : `未申请注销（冷静期 ${deletionStatus.cooling_off_days} 天）`}
+              </div>
+              {deletionStatus.blockers.length > 0 ? (
+                <div
+                  className="ta-notice ta-notice--danger"
+                  style={{ marginBottom: 10 }}
+                  data-testid="account-deletion-blockers"
+                >
+                  <div className="ta-notice__body">
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>暂不满足注销条件：</div>
+                    <ul style={{ margin: 0, paddingLeft: 18 }}>
+                      {deletionStatus.blockers.map((blocker, index) => (
+                        <li key={`${blocker.code}-${index}`}>
+                          {blocker.message}
+                          {blocker.plans && blocker.plans.length > 0 ? (
+                            <span className="ta-muted">
+                              （{blocker.plans.slice(0, 5).map((plan) => plan.name).join('、')}
+                              {blocker.plans.length > 5 ? '…' : ''}）
+                            </span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              ) : null}
+              <div className="ta-small ta-muted" style={{ marginBottom: 12 }}>
+                注销申请有冷静期，到期后系统会吊销登录态与设备凭证、解除协作账号链接并匿名化账号信息；个人 AI 配置等个人数据会同时清除。
+              </div>
+              {deletionError ? (
+                <div
+                  className="ta-notice ta-notice--danger"
+                  style={{ marginBottom: 10 }}
+                  data-testid="account-deletion-error"
+                >
+                  {deletionError}
+                </div>
+              ) : null}
+              {deletionNotice ? (
+                <div
+                  className="ta-notice ta-notice--info"
+                  style={{ marginBottom: 10 }}
+                  data-testid="account-deletion-notice"
+                >
+                  {deletionNotice}
+                </div>
+              ) : null}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {deletionStatus.status === 'pending' ? (
+                  <Button
+                    variant="outlined"
+                    onClick={() => setConfirmCancelDeletion(true)}
+                    disabled={deletionSaving}
+                    data-testid="account-deletion-cancel"
+                  >
+                    撤销注销申请
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outlined"
+                    color="error"
+                    onClick={() => {
+                      setDeletionError(null);
+                      setConfirmDeletion(true);
+                    }}
+                    disabled={deletionSaving || deletionStatus.blockers.length > 0}
+                    data-testid="account-deletion-request"
+                  >
+                    申请注销账号
+                  </Button>
+                )}
+              </div>
+            </>
+          ) : null}
+        </Paper>
       ) : null}
 
       <Dialog open={confirmDeletion} onClose={() => setConfirmDeletion(false)}>

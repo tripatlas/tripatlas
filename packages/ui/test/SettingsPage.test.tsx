@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter } from 'react-router-dom';
 import type { SyncPort } from '@tripatlas/core';
 import {
+  CapabilityProvider,
   OnlineServicesProvider,
   SettingsPage,
   getHostPort,
@@ -12,6 +13,19 @@ import {
   type UserAiConfigView,
 } from '../src/online/index.js';
 import { createStubServices } from './support/serviceStubs.js';
+import { BOUND_BASIC, LOCAL_UNBOUND } from './support/capabilityProfiles.js';
+
+function renderSettings(services: OnlineServices, capabilities = LOCAL_UNBOUND) {
+  return render(
+    <CapabilityProvider capabilities={capabilities}>
+      <MemoryRouter>
+        <OnlineServicesProvider services={services}>
+          <SettingsPage />
+        </OnlineServicesProvider>
+      </MemoryRouter>
+    </CapabilityProvider>,
+  );
+}
 
 function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi.fn> } {
   const services = createStubServices(async () => {
@@ -105,13 +119,7 @@ describe('共享设置页（本地模式）', () => {
     const saveTextFile = vi.fn(async () => undefined);
     setHostPort({ ...previousHost, saveTextFile });
     try {
-      render(
-        <MemoryRouter>
-          <OnlineServicesProvider services={services}>
-            <SettingsPage />
-          </OnlineServicesProvider>
-        </MemoryRouter>,
-      );
+      renderSettings(services);
 
       expect(await screen.findByTestId('workspace-settings-card')).toBeTruthy();
       const nameInput = await screen.findByTestId('workspace-name-input');
@@ -199,13 +207,7 @@ describe('共享设置页（本地模式）', () => {
       deleteSpace,
     };
     try {
-      render(
-        <MemoryRouter>
-          <OnlineServicesProvider services={services}>
-            <SettingsPage />
-          </OnlineServicesProvider>
-        </MemoryRouter>,
-      );
+      renderSettings(services);
 
       expect(await screen.findByTestId('workspace-spaces-card')).toBeTruthy();
       expect(await screen.findByTestId('space-row-space_second')).toBeTruthy();
@@ -226,5 +228,20 @@ describe('共享设置页（本地模式）', () => {
     } finally {
       setHostPort(previousHost);
     }
+  });
+
+  it('账号模式下只保留本机空间与备份，隐藏重复的 AI、同步与更新设置', async () => {
+    const { services } = makeServices();
+    renderSettings(services, BOUND_BASIC);
+
+    expect(await screen.findByTestId('settings-page')).toBeTruthy();
+    expect(screen.getByText('本机空间与备份')).toBeTruthy();
+    expect(await screen.findByTestId('workspace-settings-card')).toBeTruthy();
+    expect(await screen.findByTestId('backup-settings-card')).toBeTruthy();
+    expect(screen.queryByTestId('settings-ai-card')).toBeNull();
+    expect(screen.queryByTestId('sync-panel')).toBeNull();
+    expect(screen.queryByTestId('app-update-card')).toBeNull();
+    expect(services.ai.getMyAiConfig).not.toHaveBeenCalled();
+    expect(services.sync!.readConnection).not.toHaveBeenCalled();
   });
 });

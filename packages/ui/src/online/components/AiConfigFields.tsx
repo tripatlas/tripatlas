@@ -10,7 +10,13 @@ import Button from '@mui/material/Button';
 import ListSubheader from '@mui/material/ListSubheader';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
-import { AI_PROTOCOLS, AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
+import {
+  AI_PROTOCOLS,
+  AI_PROTOCOL_LABELS,
+  normalizeAiReasoningEffort,
+  resolveAiReasoningCapability,
+  type AiProtocol,
+} from '@tripatlas/core/ai';
 import type {
   AiGenerationConfigInput,
   AiMaxTokensMode,
@@ -157,6 +163,25 @@ export function AiConfigFields({
   const [modelsError, setModelsError] = useState<string | null>(null);
   const presetValue = chosenPreset ?? matchPreset(value);
   const currentPreset = AI_PRESETS.find((preset) => preset.id === presetValue) ?? AI_PRESETS[AI_PRESETS.length - 1]!;
+  const reasoningInput = {
+    protocol: value.protocol,
+    baseUrl: value.base_url,
+    model: value.model,
+  };
+  const reasoningCapability = resolveAiReasoningCapability(reasoningInput);
+  const reasoningEffort = normalizeAiReasoningEffort(value.reasoning_effort, reasoningInput);
+
+  /** 切换协议 / 地址 / 模型时同步收敛思考强度，避免保留当前模型不支持的档位。 */
+  const patchValue = (patch: Partial<AiFormValue>): void => {
+    const next = { ...value, ...patch };
+    const nextInput = {
+      protocol: next.protocol,
+      baseUrl: next.base_url,
+      model: next.model,
+    };
+    const normalized = normalizeAiReasoningEffort(next.reasoning_effort, nextInput);
+    onChange(normalized === next.reasoning_effort ? patch : { ...patch, reasoning_effort: normalized });
+  };
 
   const pickPreset = (id: string): void => {
     setChosenPreset(id);
@@ -164,7 +189,7 @@ export function AiConfigFields({
     setModelsError(null);
     const preset = AI_PRESETS.find((item) => item.id === id);
     if (!preset || preset.id === 'custom') return;
-    onChange({ protocol: preset.protocol, base_url: preset.base_url });
+    patchValue({ protocol: preset.protocol, base_url: preset.base_url });
   };
 
   const handleFetchModels = async (): Promise<void> => {
@@ -198,7 +223,7 @@ export function AiConfigFields({
   const pickModel = (id: string): void => {
     const picked = models.find((item) => item.id === id);
     if (!picked) return;
-    onChange(picked.protocol ? { model: picked.id, protocol: picked.protocol } : { model: picked.id });
+    patchValue(picked.protocol ? { model: picked.id, protocol: picked.protocol } : { model: picked.id });
   };
 
   const presetGroups = PRESET_CATEGORIES.map((category) => ({
@@ -240,7 +265,7 @@ export function AiConfigFields({
             setChosenPreset(null);
             setModels([]);
             setModelsError(null);
-            onChange({ protocol: event.target.value as AiProtocol });
+            patchValue({ protocol: event.target.value as AiProtocol });
           }}
           disabled={disabled}
           sx={{ flex: '1 1 200px', minWidth: 0 }}
@@ -262,7 +287,7 @@ export function AiConfigFields({
           setChosenPreset(null);
           setModels([]);
           setModelsError(null);
-          onChange({ base_url: event.target.value });
+          patchValue({ base_url: event.target.value });
         }}
         disabled={disabled}
         placeholder="https://api.example.com/v1"
@@ -276,7 +301,7 @@ export function AiConfigFields({
           size="small"
           label="模型"
           value={value.model}
-          onChange={(event) => onChange({ model: event.target.value })}
+          onChange={(event) => patchValue({ model: event.target.value })}
           disabled={disabled}
           placeholder={currentPreset.modelHint}
           sx={{ flex: '1 1 220px', minWidth: 0 }}
@@ -352,20 +377,22 @@ export function AiConfigFields({
           select
           size="small"
           label="思考强度"
-          value={value.reasoning_effort}
+          value={reasoningEffort}
           onChange={(event) =>
-            onChange({ reasoning_effort: event.target.value as AiFormValue['reasoning_effort'] })
+            onChange({
+              reasoning_effort: normalizeAiReasoningEffort(event.target.value, reasoningInput),
+            })
           }
-          disabled={disabled || value.protocol !== 'openai_chat'}
-          helperText="仅 OpenAI 兼容协议会下发思考强度；其他协议跟随供应商默认。"
+          disabled={disabled || !reasoningCapability.supported}
+          helperText={reasoningCapability.hint}
           SelectProps={{ native: true }}
           inputProps={{ 'data-testid': `${testIdPrefix}-reasoning-effort` }}
         >
-          <option value="provider_default">跟随模型供应商（默认）</option>
-          <option value="none">关闭思考（none）</option>
-          <option value="low">低（low）</option>
-          <option value="medium">中（medium）</option>
-          <option value="high">高（high）</option>
+          {reasoningCapability.options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
         </TextField>
         <TextField
           select

@@ -30,6 +30,14 @@ export const AI_PROTOCOL_LABELS: Readonly<Record<AiProtocol, string>> = {
   gemini_generate: 'Google Gemini',
 };
 
+export {
+  normalizeAiReasoningEffort,
+  resolveAiReasoningCapability,
+  type AiReasoningCapability,
+  type AiReasoningCapabilityInput,
+  type AiReasoningEffortOption,
+} from '../services/aiReasoning.js';
+
 /** 凭据来源。 */
 export const AI_GENERATION_SOURCES = ['personal', 'platform'] as const;
 

@@ -4808,8 +4808,15 @@ article.daycard > .ta-rec__panel{
   .ta-shell .MuiIconButton-root,
   .ta-shell .MuiTab-root,
   .ta-shell .MuiMenuItem-root,
-  .ta-shell .MuiButtonBase-root:not(.MuiChip-root){
+  /* 开关 / 复选 / 单选的内部按钮自带定位几何，强制 44px 高度会让滑块与轨道错位 */
+  .ta-shell .MuiButtonBase-root:not(.MuiChip-root):not(.MuiSwitch-switchBase):not(.MuiCheckbox-root):not(.MuiRadio-root){
     min-height: 44px;
+  }
+
+  /* 用外层 label 保证开关 / 复选 / 单选的触控热区仍不小于 44px */
+  .ta-shell .MuiFormControlLabel-root{
+    min-height: 44px;
+    align-items: center;
   }
 
   .ta-shell .MuiIconButton-root{

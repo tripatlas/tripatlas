@@ -188,11 +188,19 @@ export type { AiService, AiTestInput } from './services/aiService.js';
 export {
   buildAiGenerateRequest,
   extractAiProviderText,
+  extractOpenAiSseText,
   type AiProtocolConfig,
   type AiProtocolRequest,
   type AiGenerateRequestOptions,
   type ExtractedAiProviderText,
 } from './services/aiProtocol.js';
+export {
+  normalizeAiReasoningEffort,
+  resolveAiReasoningCapability,
+  type AiReasoningCapability,
+  type AiReasoningCapabilityInput,
+  type AiReasoningEffortOption,
+} from './services/aiReasoning.js';
 export {
   AI_MAX_TOKENS_LIMIT,
   AI_MAX_TOKENS_MIN,

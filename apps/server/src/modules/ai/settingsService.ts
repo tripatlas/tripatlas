@@ -9,6 +9,7 @@ import {
   isAiProtocol,
   keyHintOf,
   normalizeAiGenerationParams,
+  normalizeAiReasoningEffort,
   parseModel,
   parseProtocol,
 } from '@tripatlas/core';
@@ -134,13 +135,21 @@ const DEFAULT_VIEW_GENERATION: AiGenerationParams = {
 
 function generationOfRow(row: UserAiConfigRow | PlatformAiConfigRow | undefined): AiGenerationParams {
   if (!row) return DEFAULT_VIEW_GENERATION;
-  return normalizeAiGenerationParams(null, {
+  const normalized = normalizeAiGenerationParams(null, {
     reasoning_effort: row.reasoning_effort as AiGenerationParams['reasoning_effort'],
     max_tokens_mode: row.max_tokens_mode as AiGenerationParams['max_tokens_mode'],
     max_tokens: row.max_tokens,
     timeout_mode: row.timeout_mode as AiGenerationParams['timeout_mode'],
     timeout_seconds: row.timeout_seconds,
   });
+  return {
+    ...normalized,
+    reasoning_effort: normalizeAiReasoningEffort(normalized.reasoning_effort, {
+      protocol: row.protocol,
+      baseUrl: row.base_url,
+      model: row.model,
+    }),
+  };
 }
 
 function normalizeGenerationInput(
@@ -294,6 +303,11 @@ export async function saveUserConfig(
   const normalized = normalizeConfigInput(input);
   const existing = await deps.ai.getUserConfig(userId);
   const generation = normalizeGenerationInput(input, existing);
+  generation.reasoning_effort = normalizeAiReasoningEffort(generation.reasoning_effort, {
+    protocol: normalized.protocol,
+    baseUrl: normalized.baseUrl,
+    model: normalized.model,
+  });
   const now = nowIso();
   let ciphertext: string;
   let keyHint: string;
@@ -418,6 +432,11 @@ export async function savePlatformConfig(
   const normalized = normalizeConfigInput(input);
   const existing = await deps.ai.getPlatformConfig();
   const generation = normalizeGenerationInput(input, existing);
+  generation.reasoning_effort = normalizeAiReasoningEffort(generation.reasoning_effort, {
+    protocol: normalized.protocol,
+    baseUrl: normalized.baseUrl,
+    model: normalized.model,
+  });
   const now = nowIso();
   let ciphertext: string;
   let keyHint: string;

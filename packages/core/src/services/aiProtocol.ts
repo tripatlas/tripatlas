@@ -5,6 +5,7 @@
 import type { AiProtocol } from '@tripatlas/core/ai';
 import { sha256Hex } from '@tripatlas/core/contract';
 import type { AiReasoningEffort } from '../contracts/ai.js';
+import { normalizeAiReasoningEffort } from './aiReasoning.js';
 
 /** 最小协议配置（不含服务地址解析）。 */
 export interface AiProtocolConfig {
@@ -30,6 +31,8 @@ export interface AiGenerateRequestOptions {
   temperature?: number;
   /** 思考强度；provider_default / 未提供时不额外下发，遵循模型供应商默认。 */
   reasoningEffort?: AiReasoningEffort | null;
+  /** 仅 OpenAI 兼容协议：请求流式 SSE 响应。 */
+  stream?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -72,16 +75,25 @@ export function buildAiGenerateRequest(
   };
 
   if (config.protocol === 'openai_chat') {
+    const normalizedReasoning = normalizeAiReasoningEffort(options.reasoningEffort, {
+      protocol: config.protocol,
+      baseUrl: config.baseUrl,
+      model: config.model,
+    });
     const reasoningEffort =
-      options.reasoningEffort && options.reasoningEffort !== 'provider_default'
-        ? options.reasoningEffort
-        : undefined;
+      normalizedReasoning !== 'provider_default' ? normalizedReasoning : undefined;
+    const stream = options.stream === true;
     return {
-      headers: { ...baseHeaders, Authorization: `Bearer ${config.apiKey}` },
+      headers: {
+        ...baseHeaders,
+        ...(stream ? { Accept: 'text/event-stream' } : {}),
+        Authorization: `Bearer ${config.apiKey}`,
+      },
       body: JSON.stringify({
         model: config.model,
         messages: [{ role: 'user', content: prompt }],
         max_tokens: maxTokens,
+        ...(stream ? { stream: true } : {}),
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
       }),
@@ -275,4 +287,132 @@ export function extractAiProviderText(
   if (truncated) return { text: '', truncated: true, ...(errorText ? { error: errorText } : {}) };
   if (sawReasoning) return { text: '', reasoningOnly: true, ...(errorText ? { error: errorText } : {}) };
   return { text: '', ...(errorText ? { error: errorText } : {}) };
+}
+
+function errorTextOf(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value;
+  const record = asRecord(value);
+  if (record && typeof record['message'] === 'string' && record['message'].trim()) {
+    return record['message'];
+  }
+  return undefined;
+}
+
+/**
+ * 解析 OpenAI 兼容协议的流式 SSE 响应：只累积最终正文（不拼接 reasoning_content），
+ * 同时保留 finish_reason=length 截断与错误事件信息。
+ */
+export function extractOpenAiSseText(bodyText: string): ExtractedAiProviderText {
+  let text = '';
+  let sawReasoning = false;
+  let sawValidChunk = false;
+  let sawDone = false;
+  let error: string | undefined;
+  let refusal: string | undefined;
+  let truncated = false;
+  let malformedChunk = false;
+
+  for (const rawLine of bodyText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload) continue;
+    if (payload === '[DONE]') {
+      sawDone = true;
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      malformedChunk = true;
+      continue;
+    }
+    const root = asRecord(parsed);
+    if (!root) {
+      malformedChunk = true;
+      continue;
+    }
+    const rootError = errorTextOf(root['error']);
+    if (rootError) {
+      if (!error) error = rootError;
+      continue;
+    }
+    const choices = root['choices'];
+    if (!Array.isArray(choices)) {
+      // 有些兼容实现会单独发送 usage 帧或心跳帧。
+      if (root['usage'] !== undefined || root['object'] === 'chat.completion.chunk') {
+        sawValidChunk = true;
+      } else {
+        malformedChunk = true;
+      }
+      continue;
+    }
+    if (choices.length === 0) {
+      sawValidChunk = true;
+      continue;
+    }
+    const first = asRecord(choices[0]);
+    if (!first) {
+      malformedChunk = true;
+      continue;
+    }
+    if (typeof first['finish_reason'] === 'string' && first['finish_reason'] === 'length') {
+      truncated = true;
+    }
+    const delta = asRecord(first['delta']) ?? asRecord(first['message']);
+    if (delta) {
+      sawValidChunk = true;
+      const content = delta['content'];
+      if (typeof content === 'string') {
+        text += content;
+      } else if (Array.isArray(content)) {
+        for (const part of content) {
+          const block = asRecord(part);
+          if (!block) continue;
+          const type = block['type'];
+          if (type === 'reasoning' || type === 'thinking' || type === 'reasoning_text') {
+            sawReasoning = true;
+            continue;
+          }
+          if (typeof block['text'] === 'string') text += block['text'];
+        }
+      }
+      const reasoning =
+        typeof delta['reasoning_content'] === 'string'
+          ? delta['reasoning_content']
+          : typeof delta['reasoning'] === 'string'
+            ? delta['reasoning']
+            : '';
+      if (reasoning) sawReasoning = true;
+      if (typeof delta['refusal'] === 'string' && delta['refusal']) refusal = delta['refusal'];
+      continue;
+    }
+    if (typeof first['text'] === 'string') {
+      sawValidChunk = true;
+      text += first['text'];
+      continue;
+    }
+    if (typeof first['finish_reason'] === 'string') {
+      sawValidChunk = true;
+      continue;
+    }
+    malformedChunk = true;
+  }
+
+  if (text) {
+    return { text, ...(error ? { error } : {}), ...(truncated ? { truncated: true } : {}) };
+  }
+  if (error) return { text: '', error };
+  if (truncated) return { text: '', truncated: true };
+  if (sawReasoning) return { text: '', reasoningOnly: true };
+  if (refusal) return { text: '', error: `模型拒绝回答：${refusal}` };
+  if (!sawValidChunk) {
+    return bodyText.trim() || malformedChunk ? { text: '', malformed: true } : { text: '' };
+  }
+  if (!sawDone) {
+    // 合法 chunk 但没有任何正文：让上层按空响应处理，不误判为协议错误。
+    return { text: '' };
+  }
+  return { text: '' };
 }

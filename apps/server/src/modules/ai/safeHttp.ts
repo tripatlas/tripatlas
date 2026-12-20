@@ -51,6 +51,16 @@ export interface JsonResponse {
 /** 传输函数类型（协议适配器单测可替换）。 */
 export type JsonRequester = (input: JsonRequestInput) => Promise<JsonResponse>;
 
+/** 出站文本响应（用于 SSE 等流式协议正文）。 */
+export interface TextResponse {
+  status: number;
+  bodyText: string;
+  bytes: number;
+}
+
+/** 文本传输函数类型（协议适配器单测可替换）。 */
+export type TextRequester = (input: JsonRequestInput) => Promise<TextResponse>;
+
 const BLOCKED_V4 = new BlockList();
 for (const [network, prefix] of [
   ['0.0.0.0', 8],
@@ -204,12 +214,12 @@ export async function resolvePublicHttpsTarget(
 }
 
 /**
- * 发起一次受控的 HTTPS JSON 请求。
+ * 发起一次受控的 HTTPS 请求并返回原始文本响应（SSE 等流式协议使用）。
  *
  * 地址固定为已校验的 IP（SNI 仍用原主机名），不跟随 3xx；GET 请求不携带正文。
  */
-export function requestHttpsJson(input: JsonRequestInput): Promise<JsonResponse> {
-  return new Promise<JsonResponse>((resolve, reject) => {
+export function requestHttpsText(input: JsonRequestInput): Promise<TextResponse> {
+  return new Promise<TextResponse>((resolve, reject) => {
     if (input.signal?.aborted) {
       reject(new AppError(499, 'AI_CANCELLED', {}, '生成已取消'));
       return;
@@ -281,19 +291,8 @@ export function requestHttpsJson(input: JsonRequestInput): Promise<JsonResponse>
         });
         res.on('end', () => {
           if (settled) return;
-          const text = Buffer.concat(chunks).toString('utf8');
-          let json: unknown = null;
-          if (text) {
-            try {
-              json = JSON.parse(text) as unknown;
-            } catch {
-              if (status >= 200 && status < 300) {
-                finish(() => reject(new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回了无法解析的内容')));
-                return;
-              }
-            }
-          }
-          finish(() => resolve({ status, json, bytes }));
+          const bodyText = Buffer.concat(chunks).toString('utf8');
+          finish(() => resolve({ status, bodyText, bytes }));
         });
         res.on('error', () => {
           finish(() => reject(new AppError(502, 'AI_UNREACHABLE', {}, '无法连接 AI 服务，请检查地址或网络')));
@@ -323,6 +322,24 @@ export function requestHttpsJson(input: JsonRequestInput): Promise<JsonResponse>
     if (bodyBuffer) req.end(bodyBuffer);
     else req.end();
   });
+}
+
+/**
+ * 发起一次受控的 HTTPS JSON 请求（复用文本请求的安全边界并解析 JSON）。
+ */
+export async function requestHttpsJson(input: JsonRequestInput): Promise<JsonResponse> {
+  const { status, bodyText, bytes } = await requestHttpsText(input);
+  let json: unknown = null;
+  if (bodyText) {
+    try {
+      json = JSON.parse(bodyText) as unknown;
+    } catch {
+      if (status >= 200 && status < 300) {
+        throw new AppError(502, 'AI_BAD_RESPONSE', {}, 'AI 服务返回了无法解析的内容');
+      }
+    }
+  }
+  return { status, json, bytes };
 }
 
 /** 读取协议对应的默认端点路径（不含 Base URL 的 path 前缀拼接）。 */

@@ -402,7 +402,11 @@ export function createAiService(deps: {
       );
 
       try {
-        const limits = resolveAiGenerationLimits(recordParamsOf(config), promptPlan.days);
+        const limits = resolveAiGenerationLimits(recordParamsOf(config), promptPlan.days, {
+          protocol: config.protocol,
+          baseUrl: config.baseUrl,
+          model: config.model,
+        });
         const response = await callAiProvider(
           transport,
           { ...config, apiKey },

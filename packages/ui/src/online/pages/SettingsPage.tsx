@@ -1,6 +1,6 @@
 /**
- * 本地设置页：工作空间改名、个人 AI 配置、本地备份/恢复与同步中心。
- * 只在宿主注入本地工作空间/数据端口时展示对应区块；在线端使用个人管理页。
+ * 本地设置页：本地空间/工作区、备份恢复，以及本地模式下完整的 AI / 更新 / 同步设置。
+ * 账号模式下仅保留本机空间与备份，个人 AI 与同步统一在个人管理页，避免重复配置。
  */
 import { useCallback, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
@@ -62,8 +62,9 @@ export function SettingsPage(): JSX.Element {
   const workspaceAdmin = services.workspace;
   const dataAdmin = services.data;
   const sync = services.sync;
+  const accountsEnabled = useAppFeature('accounts');
   // 账号模式下更新入口在个人管理页；仅账号能力缺失（本地模式）时在设置页展示，避免重复。
-  const showAppUpdate = useAppFeature('appUpdate') && !useAppFeature('accounts');
+  const showAppUpdate = useAppFeature('appUpdate') && !accountsEnabled;
 
   // 工作空间
   const [info, setInfo] = useState<WorkspaceInfo | null>(null);
@@ -139,8 +140,12 @@ export function SettingsPage(): JSX.Element {
   }, [loadSpaces]);
 
   useEffect(() => {
+    if (accountsEnabled) {
+      setAiLoading(false);
+      return;
+    }
     void loadAi();
-  }, [loadAi]);
+  }, [accountsEnabled, loadAi]);
 
   const handleCreateSpace = async (): Promise<void> => {
     if (!workspaceAdmin?.createSpace) return;
@@ -374,10 +379,12 @@ export function SettingsPage(): JSX.Element {
       <Stack spacing={2}>
         <div>
           <Typography variant="h5" component="h1" sx={{ fontWeight: 700 }}>
-            设置
+            {accountsEnabled ? '本机空间与备份' : '设置'}
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            本地空间设置只保存在这台设备；备份可随时导出与恢复。
+            {accountsEnabled
+              ? '仅管理保存在这台设备上的本地空间、工作区名称与备份恢复。'
+              : '本地空间设置只保存在这台设备；备份可随时导出与恢复。'}
           </Typography>
         </div>
 
@@ -535,6 +542,7 @@ export function SettingsPage(): JSX.Element {
           </Paper>
         ) : null}
 
+        {!accountsEnabled ? (
         <Paper variant="outlined" sx={{ p: 2 }} data-testid="settings-ai-card">
           <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
             我的 AI 服务
@@ -592,11 +600,13 @@ export function SettingsPage(): JSX.Element {
             </>
           )}
         </Paper>
+        ) : null}
 
         {showAppUpdate ? <AppUpdateCard /> : null}
-        {sync ? <SyncPanel sync={sync} /> : null}
+        {!accountsEnabled && sync ? <SyncPanel sync={sync} /> : null}
       </Stack>
 
+      {!accountsEnabled ? (
       <Dialog open={removeAiOpen} onClose={() => setRemoveAiOpen(false)}>
         <DialogTitle>清除个人 AI 配置？</DialogTitle>
         <DialogContent>
@@ -609,6 +619,7 @@ export function SettingsPage(): JSX.Element {
           </Button>
         </DialogActions>
       </Dialog>
+      ) : null}
 
       <Dialog open={clearOpen} onClose={() => setClearOpen(false)}>
         <DialogTitle>清空全部本地数据？</DialogTitle>
