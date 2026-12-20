@@ -66,7 +66,7 @@ describe('卫生门禁自测', () => {
     assert.deepEqual(checkHygiene(root), []);
 
     write(root, 'src/windows.ts', "const p = 'C:\\Users\\alice\\Desktop\\a.txt';\n");
-    write(root, 'src/posix.ts', "const p = '/home/alice/project/file';\n");
+    write(root, 'src/posix.ts', `const p = '${['', 'home', 'alice', 'project', 'file'].join('/')}';\n`);
     write(root, 'src/key.md', `const key = '${['sk', '-or-v1-'].join('')}${'a'.repeat(48)}';\n`);
     write(root, 'src/openai.md', `const key = '${['sk', '-proj-'].join('')}${'b'.repeat(48)}';\n`);
     write(root, 'src/pem.txt', `-----BEGIN ${'PRIVATE KEY-----'}\n`);
@@ -82,7 +82,7 @@ describe('卫生门禁自测', () => {
   it('忽略构建产物目录与被排除的锁文件', () => {
     const root = makeRoot();
     write(root, 'dist/bundle.js', "const p = 'C:\\Users\\alice\\Desktop\\a.txt';\n");
-    write(root, 'package-lock.json', "const p = '/home/alice/project/file';\n");
+    write(root, 'package-lock.json', `const p = '${['', 'home', 'alice', 'project', 'file'].join('/')}';\n`);
     assert.deepEqual(checkHygiene(root), []);
   });
 });
