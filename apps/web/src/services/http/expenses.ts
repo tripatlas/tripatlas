@@ -13,7 +13,12 @@
 
 import { downloadBlob, request, uploadMultipart } from './client';
 import type { Expense } from '@tripatlas/ui/online';
-import { COST_CATEGORIES } from '@tripatlas/core/constants';
+import {
+  COST_CATEGORIES,
+  PAYMENT_METHODS as CORE_PAYMENT_METHODS,
+  SPLIT_MODES as CORE_SPLIT_MODES,
+  UNIT_BASES as CORE_UNIT_BASES,
+} from '@tripatlas/core/constants';
 import type {
   ExpenseCategory,
   PaymentMethod,
@@ -115,22 +120,9 @@ interface ExpenseView {
 
 /* ── 枚举收窄（不使用 `as` 硬转） ───────────────────────────────── */
 
-/** 支付方式白名单。 */
-const PAYMENT_METHODS: ReadonlySet<string> = new Set([
-  '未指定',
-  '现金',
-  '微信',
-  '支付宝',
-  '银行卡',
-  '信用卡',
-  '平台代付',
-]);
-
-/** 分摊方式白名单。 */
-const SPLIT_MODES: ReadonlySet<string> = new Set(['equal', 'by_amount', 'by_ratio', 'exclude_all']);
-
-/** 口径标记白名单。 */
-const UNIT_BASES: ReadonlySet<string> = new Set(['per_person', 'per_group', 'per_item']);
+const PAYMENT_METHODS: ReadonlySet<string> = new Set(CORE_PAYMENT_METHODS);
+const SPLIT_MODES: ReadonlySet<string> = new Set(CORE_SPLIT_MODES);
+const UNIT_BASES: ReadonlySet<string> = new Set(CORE_UNIT_BASES);
 
 /** 收窄费用类别（合法类别直接取用，未知值退化为「其他」）。 */
 function toCategory(value: unknown): ExpenseCategory {
