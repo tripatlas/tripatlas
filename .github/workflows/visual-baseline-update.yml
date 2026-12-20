@@ -1,0 +1,28 @@
+name: Visual Baseline Update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: 更新视觉回归基线
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node tools/visual/run.mjs --update
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visual-baseline
+          path: tools/visual/baseline
+          if-no-files-found: error

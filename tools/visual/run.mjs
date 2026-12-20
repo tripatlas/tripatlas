@@ -17,6 +17,7 @@
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, extname, isAbsolute, join, relative as pathRelative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -84,8 +85,15 @@ function parseArgs(argv) {
   return options;
 }
 
+function resolveViteBin() {
+  // vite 声明在 apps/web；npm 可能把它提升到根 node_modules，也可能留在 apps/web/node_modules
+  const webRequire = createRequire(join(REPO_ROOT, 'apps', 'web', 'package.json'));
+  const viteRoot = dirname(webRequire.resolve('vite/package.json'));
+  return join(viteRoot, 'bin', 'vite.js');
+}
+
 function buildFixtureApp() {
-  const viteBin = join(REPO_ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
+  const viteBin = resolveViteBin();
   const result = spawnSync(process.execPath, [viteBin, 'build', '--logLevel', 'warn'], {
     cwd: HERE,
     stdio: 'inherit',

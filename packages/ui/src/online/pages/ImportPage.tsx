@@ -78,9 +78,13 @@ export function ImportPage(): JSX.Element {
     if (!planId) return undefined;
     let alive = true;
     void (async () => {
+      const bundlePromise =
+        typeof services.itinerary.getItineraryBundle === 'function'
+          ? services.itinerary.getItineraryBundle(planId).catch(() => null)
+          : Promise.resolve(null);
       const [plan, bundle] = await Promise.all([
         services.plans.getPlan(planId).catch(() => undefined),
-        services.itinerary.getItineraryBundle(planId).catch(() => null),
+        bundlePromise,
       ]);
       if (!alive) return;
       setPlanContext(plan ?? null);
@@ -157,7 +161,11 @@ export function ImportPage(): JSX.Element {
   );
 
   return (
-    <div className="ta-import-page" style={{ padding: 20, maxWidth: 880, margin: '0 auto' }}>
+    <div
+      className="ta-import-page"
+      data-testid="import-page"
+      style={{ padding: 20, maxWidth: 880, margin: '0 auto' }}
+    >
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
         <Button variant="text" onClick={() => navigate(`/plans/${planId}/itinerary`)}>
           返回行程
