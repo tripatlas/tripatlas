@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { App } from '../src/App';
-import { router } from '../src/router';
+import { router } from '../src/App';
 import { buildReferenceTrip } from './support/data/referenceTrip';
 import { createPlan, saveItineraryVersion } from '../src/services/http/onlineApi';
 import { persistSession } from './support/data/session';

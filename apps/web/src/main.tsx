@@ -11,9 +11,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { configureApiBaseUrl } from './services/http/client';
-import { setHostPort } from '@tripatlas/ui/online';
+import { setHostPort, TOKENS_CSS } from '@tripatlas/ui/online';
 import { createBrowserHostPort } from './host';
-import { TOKENS_CSS } from './theme';
 // 注入 Web 宿主地图凭证：必须在首屏渲染地图前执行，否则共享适配器拿不到 key。
 import './mapAdapter';
 

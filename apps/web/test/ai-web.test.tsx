@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { App } from '../src/App';
-import { router } from '../src/router';
+import { router } from '../src/App';
 import { persistSession } from './support/data/session';
 import { fakeServer, type FakePlan, type FakeMember } from './support/fakeServer';
 
