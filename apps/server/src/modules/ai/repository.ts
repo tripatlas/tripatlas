@@ -71,6 +71,10 @@ export interface AiJobRow extends Row {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** token 用量 JSON（成功或失败尝试累计）。 */
+  usage_json?: string | null;
+  /** 尝试记录 JSON 数组（每次调用耗时、错误码、用量）。 */
+  attempts_json?: string | null;
 }
 
 /** 个人配置写入入参。 */
@@ -371,6 +375,15 @@ export class AiRepository {
       [draftId, finishedAt, jobId],
     );
     return changed === 1;
+  }
+
+  /** 记录 token 用量与尝试明细（不改变任务状态，任何状态都可写）。 */
+  async recordTelemetry(jobId: string, usageJson: string | null, attemptsJson: string | null): Promise<void> {
+    await this.db.exec('UPDATE ai_generation_jobs SET usage_json = ?, attempts_json = ? WHERE id = ?', [
+      usageJson,
+      attemptsJson,
+      jobId,
+    ]);
   }
 
   /** 运行 / 保存阶段失败：只改仍在进行的任务，已被取消的任务保持取消。 */

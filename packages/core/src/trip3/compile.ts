@@ -1,0 +1,1065 @@
+/**
+ * Trip v3 编译器：把作者态 TripV3 确定性地编译成只读渲染视图（TripData 兼容结构）。
+ *
+ * 所有「程序能算的」都在这里算：
+ * - 住宿卡片与晚数（按 night 聚合，连续同一住处合并）；
+ * - 预算（按 move.cost / ticket / meals.*.cost / night.cost / extras 汇总，per_person × 人数）；
+ * - 总览 KPI / 路线条 / 阶段；
+ * - 交通段（steps 链式派生，起终点不可能写错）、节点 key（与 planDayNodes 约定一致）；
+ * - 地图坐标与规范名（来自本地地名词典，AI 不输出坐标）。
+ */
+import type {
+  BudgetCategory,
+  BudgetItem,
+  DaySlotKey,
+  ItineraryDay,
+  Meal,
+  Place,
+  PlaceInfo,
+  PlaceRating,
+  Phase,
+  Reminder,
+  RouteNodeKind,
+  Segment,
+  SegmentMode,
+  StayCard,
+  TransitDetail,
+  TripData,
+  TripMeta,
+  OverviewKpi,
+  OverviewRouteNode,
+} from '../types/index.js';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '../contract/version.js';
+import { summarizeBudget, type BudgetSummary } from '../budget/index.js';
+import { lookupCityCoords, lookupGazetteer } from './gazetteer.js';
+import {
+  TRIP_V3_MEAL_SLOTS,
+  TRIP_V3_SLOTS,
+  type TripV3,
+  type TripV3Basis,
+  type TripV3BudgetCategory,
+  type TripV3Cost,
+  type TripV3Day,
+  type TripV3Extra,
+  type TripV3MealSlot,
+  type TripV3Move,
+  type TripV3MoveMode,
+  type TripV3Night,
+  type TripV3Place,
+  type TripV3PlaceType,
+  type TripV3Reminder,
+  type TripV3Slot,
+  type TripV3Step,
+} from './types.js';
+import { normalizePlace, type TripV3Issue, type TripV3PlanContext } from './validate.js';
+
+export type TripV3BudgetStatus = 'within' | 'partial' | 'over' | 'unset';
+
+export interface TripV3BudgetCheck {
+  status: TripV3BudgetStatus;
+  /** 计划预算下限（元）；未设置为 null。 */
+  plan_min: number | null;
+  /** 计划预算上限（元）；未设置为 null。 */
+  plan_max: number | null;
+  /** 超出计划上限的金额（元）；未超出为 0。 */
+  over_by: number;
+  /** 给 KPI hint / 校验提示用的一句话结论。 */
+  message: string;
+}
+
+export interface ResolvedPlace {
+  id: string;
+  /** 规范化后的名称（词典命中时用规范名）。 */
+  name: string;
+  /** 原始名称。 */
+  originalName: string;
+  /** v3 类型。 */
+  type: TripV3PlaceType;
+  /** v2 地点类型。 */
+  legacyType: Place['type'];
+  city: string;
+  matched: boolean;
+  hasCoords: boolean;
+  lat?: number;
+  lng?: number;
+  /** 仅合成住地（没有真实酒店时的片区落脚点）。 */
+  synthetic: boolean;
+}
+
+export interface CompileTripV3Result {
+  /** 规范化后的 v3（已去除 AI 坐标与未知字段）。 */
+  trip: TripV3;
+  /** 渲染器 / UI 消费的只读视图（TripData 兼容）。 */
+  view: TripData;
+  phases: Phase[];
+  stays: StayCard[];
+  budget: TripV3BudgetCheck;
+  summary: BudgetSummary;
+  issues: TripV3Issue[];
+  places: Record<string, ResolvedPlace>;
+}
+
+const ORIGIN_PLACE_KEY = '__origin';
+const SYNTHETIC_STAY_PREFIX = '__stay_';
+const BUDGET_CATEGORY_ORDER: readonly BudgetCategory[] = ['城际交通', '住宿', '当地交通', '门票', '餐饮'];
+const SLOT_ORDER: readonly TripV3Slot[] = TRIP_V3_SLOTS;
+const MEAL_ORDER: readonly TripV3MealSlot[] = TRIP_V3_MEAL_SLOTS;
+const MEAL_LABEL: Record<TripV3MealSlot, string> = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' };
+
+function legacyPlaceType(type: TripV3PlaceType): Place['type'] {
+  switch (type) {
+    case 'area':
+    case 'station':
+      return 'city';
+    case 'airport':
+      return 'air';
+    case 'hotel':
+      return 'hotel';
+    case 'food':
+      return 'food';
+    case 'spot':
+      return 'spot';
+    case 'city':
+      return 'city';
+  }
+}
+
+function formatYuan(amount: number): string {
+  return `¥${Math.round(amount).toLocaleString('en-US')}`;
+}
+
+function formatRange(low: number, high: number): string {
+  return low === high ? formatYuan(low) : `${formatYuan(low)}–${formatYuan(high)}`;
+}
+
+function formatDuration(minutes: number): string {
+  if (minutes < 60) return `约 ${minutes} 分钟`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `约 ${h} 小时` : `约 ${h} 小时 ${m} 分钟`;
+}
+
+function truncate(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
+}
+
+function isPerPerson(basis: unknown, fallback: TripV3Basis): boolean {
+  if (basis === 'per_person') return true;
+  if (basis === 'per_group') return false;
+  return fallback === 'per_person';
+}
+
+/** 取费用原始口径下的 [low, high] 与口径。 */
+function costOf(cost: TripV3Cost | undefined, fallbackBasis: TripV3Basis): { low: number; high: number; basis: TripV3Basis } {
+  if (!cost) return { low: 0, high: 0, basis: fallbackBasis };
+  return { low: cost.low, high: cost.high, basis: cost.basis ?? fallbackBasis };
+}
+
+/** v3 预算类别（未显式给时按方式与起终点城市推导）。 */
+function moveCategory(move: TripV3Move, from: ResolvedPlace | undefined, to: ResolvedPlace | undefined): TripV3BudgetCategory {
+  if (move.category) return move.category;
+  if (move.mode === 'air' || move.mode === 'rail') return '城际交通';
+  if (move.mode === 'bus' || move.mode === 'drive' || move.mode === 'boat') {
+    const a = from?.city ?? '';
+    const b = to?.city ?? '';
+    return a && b && a !== b ? '城际交通' : '当地交通';
+  }
+  return '当地交通';
+}
+
+function routeKind(kind: 'origin' | 'city' | 'home'): RouteNodeKind {
+  return kind;
+}
+
+function addDaysIso(dateFrom: string | undefined, offset: number): string | undefined {
+  if (!dateFrom) return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateFrom);
+  if (!match) return undefined;
+  const base = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (Number.isNaN(base)) return undefined;
+  const d = new Date(base + offset * 86_400_000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+interface MoveStyle {
+  mode: SegmentMode;
+  label: string;
+}
+
+function moveStyle(move: TripV3Move): MoveStyle {
+  const how = move.how ?? '';
+  switch (move.mode) {
+    case 'air':
+      return { mode: 'air', label: '飞机' };
+    case 'rail': {
+      if (/高铁|G\d+/i.test(how)) return { mode: 'road', label: '高铁' };
+      if (/动车|D\d+/i.test(how)) return { mode: 'road', label: '动车' };
+      return { mode: 'road', label: '火车' };
+    }
+    case 'bus':
+      // 跨城/景区线路大巴统一用公路色与「大巴」标签；市内公交请用 transit
+      return { mode: 'road', label: '大巴' };
+    case 'drive': {
+      if (/包车/.test(how)) return { mode: 'road', label: '包车' };
+      if (/自驾/.test(how)) return { mode: 'road', label: '自驾' };
+      return { mode: 'road', label: '驾车' };
+    }
+    case 'cableway':
+      return { mode: 'within', label: '索道' };
+    case 'shuttle':
+      return { mode: 'within', label: /环保车/.test(how) ? '环保车' : '景区车' };
+    case 'boat':
+      return { mode: 'within', label: '游船' };
+    case 'taxi':
+      return { mode: 'city', label: '打车' };
+    case 'transit': {
+      if (/地铁/.test(how)) return { mode: 'city', label: '地铁' };
+      if (/公交/.test(how)) return { mode: 'city', label: '公交' };
+      return { mode: 'city', label: '公共交通' };
+    }
+    case 'walk':
+      return { mode: 'walk', label: '步行' };
+  }
+}
+
+const MOVE_MODES: readonly TripV3MoveMode[] = [
+  'air',
+  'rail',
+  'bus',
+  'drive',
+  'cableway',
+  'shuttle',
+  'boat',
+  'taxi',
+  'transit',
+  'walk',
+];
+
+/**
+ * 规范化 v3 输入（只保留已知字段、去空白、去除 AI 坐标），不修改原对象。
+ * 校验由 `validateTripV3` 完成；这里假设结构基本可读（调用方在 parse 阶段已做）。
+ */
+export function normalizeTripV3(raw: TripV3, plan: TripV3PlanContext): TripV3 {
+  const places: Record<string, TripV3Place> = {};
+  for (const [id, rawPlace] of Object.entries(raw.places ?? {})) {
+    if (!rawPlace || typeof rawPlace !== 'object') continue;
+    const place = rawPlace as TripV3Place;
+    places[id] = normalizePlace({
+      ...place,
+      name: typeof place.name === 'string' ? place.name : '',
+      type: (TRIP_V3_PLACE_TYPES_SET.has(place.type) ? place.type : 'spot') as TripV3PlaceType,
+    });
+  }
+  const days: TripV3Day[] = (Array.isArray(raw.days) ? raw.days : []).map((rawDay) => {
+    const day = rawDay as TripV3Day;
+    const steps: TripV3Step[] = (Array.isArray(day.steps) ? day.steps : []).map((rawStep) => {
+      const step = rawStep as TripV3Step;
+      const move = step.move;
+      const normalizedMove: TripV3Move | undefined =
+        move && typeof move === 'object'
+          ? {
+              mode: (MOVE_MODES.includes(move.mode) ? move.mode : 'transit') as TripV3MoveMode,
+              how: typeof move.how === 'string' ? move.how.trim() : '',
+              ...(typeof move.duration_min === 'number' ? { duration_min: move.duration_min } : {}),
+              ...(move.cost ? { cost: normalizeCost(move.cost) } : {}),
+              ...(move.category ? { category: move.category } : {}),
+              ...(move.line?.trim() ? { line: move.line.trim() } : {}),
+              ...(move.first_last?.trim() ? { first_last: move.first_last.trim() } : {}),
+              ...(move.ticket_channel?.trim() ? { ticket_channel: move.ticket_channel.trim() } : {}),
+              ...(move.alert?.trim() ? { alert: move.alert.trim() } : {}),
+            }
+          : undefined;
+      return {
+        place: typeof step.place === 'string' ? step.place.trim() : '',
+        ...(step.slot && (SLOT_ORDER as readonly string[]).includes(step.slot) ? { slot: step.slot } : {}),
+        do: typeof step.do === 'string' ? step.do.trim() : '',
+        ...(normalizedMove ? { move: normalizedMove } : {}),
+      };
+    });
+    const meals: TripV3Day['meals'] = {};
+    if (day.meals && typeof day.meals === 'object') {
+      for (const slot of MEAL_ORDER) {
+        const meal = day.meals[slot];
+        if (meal && typeof meal.text === 'string' && meal.text.trim()) {
+          meals[slot] = {
+            text: meal.text.trim(),
+            ...(meal.cost ? { cost: normalizeCost(meal.cost) } : {}),
+          };
+        }
+      }
+    }
+    let night: TripV3Night | undefined;
+    if (day.night && typeof day.night === 'object') {
+      const n = day.night;
+      night = {
+        area: typeof n.area === 'string' ? n.area.trim() : '',
+        ...(typeof n.hotel === 'string' && n.hotel.trim() ? { hotel: n.hotel.trim() } : {}),
+        ...(n.cost ? { cost: normalizeCost(n.cost) } : { cost: { low: 0, high: 0 } }),
+        ...(n.reason?.trim() ? { reason: n.reason.trim() } : {}),
+        ...(n.note?.trim() ? { note: n.note.trim() } : {}),
+      };
+    }
+    return {
+      title: typeof day.title === 'string' ? day.title.trim() : '',
+      steps,
+      ...(Object.keys(meals).length > 0 ? { meals } : {}),
+      ...(night ? { night } : {}),
+      ...(day.note?.trim() ? { note: day.note.trim() } : {}),
+    };
+  });
+  const summary = Array.isArray(raw.summary)
+    ? raw.summary.filter((item): item is string => typeof item === 'string' && item.trim() !== '').map((item) => item.trim())
+    : [];
+  const reminders: TripV3Reminder[] = Array.isArray(raw.reminders)
+    ? raw.reminders
+        .filter((item): item is TripV3Reminder => Boolean(item) && typeof item.text === 'string' && item.text.trim() !== '')
+        .map((item) => ({ category: item.category, text: item.text.trim() }))
+    : [];
+  const extras: TripV3Extra[] = Array.isArray(raw.extras)
+    ? raw.extras
+        .filter((item): item is TripV3Extra => Boolean(item) && typeof item.label === 'string' && item.label.trim() !== '')
+        .map((item) => ({
+          label: item.label.trim(),
+          low: typeof item.low === 'number' ? item.low : 0,
+          high: typeof item.high === 'number' ? item.high : 0,
+          ...(typeof item.day === 'number' ? { day: item.day } : {}),
+          ...(item.category ? { category: item.category } : {}),
+          ...(item.note?.trim() ? { note: item.note.trim() } : {}),
+        }))
+    : [];
+  const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : plan.title;
+  return {
+    v: 3,
+    title,
+    ...(summary.length > 0 ? { summary } : {}),
+    places,
+    days,
+    ...(reminders.length > 0 ? { reminders } : {}),
+    ...(extras.length > 0 ? { extras } : {}),
+  };
+}
+
+const TRIP_V3_PLACE_TYPES_SET = new Set<string>(['spot', 'food', 'city', 'area', 'station', 'airport', 'hotel']);
+
+function normalizeCost(cost: TripV3Cost): TripV3Cost {
+  return {
+    low: typeof cost.low === 'number' ? cost.low : 0,
+    high: typeof cost.high === 'number' ? cost.high : 0,
+    ...(cost.basis === 'per_person' || cost.basis === 'per_group' ? { basis: cost.basis } : {}),
+    ...(typeof (cost as { note?: unknown }).note === 'string' && (cost as { note?: string }).note?.trim()
+      ? { note: (cost as { note: string }).note.trim() }
+      : {}),
+  };
+}
+
+interface BudgetDraft {
+  day_no: number;
+  category: BudgetCategory;
+  item: string;
+  low: number;
+  high: number;
+  note?: string;
+  count_basis: TripV3Basis;
+  node_key: string;
+}
+
+/**
+ * 编译 Trip v3（输入应已通过 `validateTripV3` 且完成 `normalizeTripV3`）。
+ */
+export function compileTrip(rawTrip: TripV3, plan: TripV3PlanContext): CompileTripV3Result {
+  const trip = normalizeTripV3(rawTrip, plan);
+  const issues: TripV3Issue[] = [];
+  const travelers = plan.travelers && plan.travelers > 0 ? Math.floor(plan.travelers) : 1;
+  const dayCount = plan.days;
+
+  /* ── 1. 地点解析（词典回填规范名 + 坐标） ─────────────────────────── */
+  const resolved: Record<string, ResolvedPlace> = {};
+  const syntheticOrder: string[] = [];
+
+  const resolveOne = (id: string, place: TripV3Place, synthetic = false): ResolvedPlace => {
+    const originalName = place.name.trim();
+    // 先按声明类型找；类型标错时退回不限类型匹配（例如把「溪布街」标成 area/food）
+    const hit = lookupGazetteer(originalName, place.type) ?? lookupGazetteer(originalName);
+    let name = hit?.name ?? originalName;
+    let city = place.city?.trim() || hit?.city || '';
+    let lat = hit?.lat;
+    let lng = hit?.lng;
+    let matched = Boolean(hit);
+    if (!hit && !synthetic && (place.type === 'city' || place.type === 'area')) {
+      const cityHit = lookupCityCoords(originalName) ?? lookupCityCoords(city);
+      if (cityHit) {
+        lat = cityHit.lat;
+        lng = cityHit.lng;
+        matched = true;
+        if (!name) name = cityHit.canonical;
+        if (!city) city = cityHit.canonical;
+      }
+    }
+    if (!city && place.type === 'city') city = name;
+    const hasCoords = typeof lat === 'number' && Number.isFinite(lat) && typeof lng === 'number' && Number.isFinite(lng);
+    return {
+      id,
+      name: name || id,
+      originalName,
+      type: place.type,
+      legacyType: legacyPlaceType(place.type),
+      city,
+      matched,
+      hasCoords,
+      ...(hasCoords ? { lat, lng } : {}),
+      synthetic,
+    };
+  };
+
+  for (const [id, place] of Object.entries(trip.places)) {
+    resolved[id] = resolveOne(id, place, false);
+  }
+
+  const ensureSyntheticStay = (areaId: string, night: TripV3Night): string => {
+    const areaPlace = trip.places[areaId];
+    if (!areaPlace) return areaId;
+    if (areaPlace.type === 'hotel') return areaId;
+    if (night.hotel) return night.hotel;
+    const key = `${SYNTHETIC_STAY_PREFIX}${areaId}`;
+    if (!trip.places[key]) {
+      const areaResolved = resolved[areaId];
+      const stayPlace: TripV3Place = {
+        name: areaResolved?.name ?? areaPlace.name,
+        type: 'hotel',
+        ...(areaResolved?.city || areaPlace.city ? { city: areaResolved?.city || areaPlace.city } : {}),
+      };
+      trip.places[key] = stayPlace;
+      resolved[key] = {
+        id: key,
+        name: stayPlace.name,
+        originalName: stayPlace.name,
+        type: 'hotel',
+        legacyType: 'hotel',
+        city: stayPlace.city ?? '',
+        matched: areaResolved?.matched ?? false,
+        hasCoords: areaResolved?.hasCoords ?? false,
+        ...(areaResolved?.hasCoords ? { lat: areaResolved.lat, lng: areaResolved.lng } : {}),
+        synthetic: true,
+      };
+      syntheticOrder.push(key);
+    }
+    return key;
+  };
+
+  /* ── 2. 逐日编译：steps → 段落 / 预算 / 视图日 ───────────────────── */
+  const segments: Segment[] = [];
+  const transitDetails: Record<string, TransitDetail> = {};
+  const budgetDrafts: BudgetDraft[] = [];
+  let budgetSeq = 0;
+  const nextBudgetId = (): string => {
+    budgetSeq += 1;
+    return `b${budgetSeq}`;
+  };
+  const pushBudget = (draft: BudgetDraft): void => {
+    if (draft.low === 0 && draft.high === 0) return;
+    budgetDrafts.push(draft);
+  };
+  const scale = (low: number, high: number, basis: TripV3Basis): { low: number; high: number } => {
+    if (isPerPerson(basis, 'per_person')) {
+      return { low: low * travelers, high: high * travelers };
+    }
+    return { low, high };
+  };
+
+  const ticketCharged = new Set<string>();
+  const days: ItineraryDay[] = [];
+  const mealsOut: Record<string, Meal> = {};
+  const staysDraft: Array<{
+    key: string;
+    areaId: string;
+    areaName: string;
+    city: string;
+    nights: number;
+    hotelNames: string[];
+    reasons: string[];
+    prices: Array<{ low: number; high: number; basis: TripV3Basis }>;
+    startDayNo: number;
+  }> = [];
+  let previousNightKey: string | null = null;
+  let previousNightAreaId: string | null = null;
+  let previousNightHotelId: string | null = null;
+
+  // 先确定 D1 是否有首段，以便提前登记出发点地点
+  const firstStepHasMove = Boolean(trip.days[0]?.steps[0]?.move);
+  let originResolved: ResolvedPlace | null = null;
+  if (firstStepHasMove) {
+    const cityHit = lookupCityCoords(plan.origin);
+    originResolved = {
+      id: ORIGIN_PLACE_KEY,
+      name: plan.origin,
+      originalName: plan.origin,
+      type: 'city',
+      legacyType: 'city',
+      city: plan.origin,
+      matched: Boolean(cityHit),
+      hasCoords: Boolean(cityHit),
+      ...(cityHit ? { lat: cityHit.lat, lng: cityHit.lng } : {}),
+      synthetic: false,
+    };
+    resolved[ORIGIN_PLACE_KEY] = originResolved;
+  }
+
+  for (let d = 0; d < trip.days.length; d += 1) {
+    const day = trip.days[d];
+    if (!day) continue;
+    const dayNo = d + 1;
+    const isLast = dayNo === dayCount;
+    const daySegments: Segment[] = [];
+    const placeKeys: string[] = [];
+    const slotTexts: Record<TripV3Slot, string[]> = { morning: [], afternoon: [], evening: [] };
+    const mealIds: string[] = [];
+    const steps = day.steps;
+
+    let prevKey: string | null = dayNo === 1 ? (firstStepHasMove ? ORIGIN_PLACE_KEY : null) : previousNightKey;
+
+    const addPlaceKey = (key: string): void => {
+      if (!placeKeys.includes(key)) placeKeys.push(key);
+    };
+
+    /* 2a. 住宿落点预解析（当天最后需要一段到住地） */
+    let nightPlaceKey: string | null = null;
+    const nightInfo: TripV3Night | undefined = !isLast ? day.night : undefined;
+    let areaPlace: TripV3Place | undefined;
+    if (nightInfo) {
+      areaPlace = trip.places[nightInfo.area];
+      nightPlaceKey = ensureSyntheticStay(nightInfo.area, nightInfo);
+    }
+
+    for (let s = 0; s < steps.length; s += 1) {
+      const step = steps[s];
+      if (!step) continue;
+      const placeKey = step.place;
+      const place = resolved[placeKey];
+      if (!place) continue;
+      const slot: TripV3Slot = step.slot ?? (s === 0 ? 'morning' : s === steps.length - 1 ? 'evening' : 'afternoon');
+      addPlaceKey(placeKey);
+
+      // 交通段
+      if (step.move && prevKey && prevKey !== placeKey) {
+        const from = resolved[prevKey];
+        const move = step.move;
+        const style = moveStyle(move);
+        const segId = `s${dayNo}-${s + 1}`;
+        const cost = costOf(move.cost, 'per_person');
+        const seg: Segment = {
+          id: segId,
+          day_no: dayNo,
+          mode: style.mode,
+          mode_label: style.label,
+          from_key: prevKey,
+          to_key: placeKey,
+          how: move.how,
+          ...(typeof move.duration_min === 'number' ? { duration: formatDuration(move.duration_min) } : {}),
+          ...(move.cost && !(cost.low === 0 && cost.high === 0)
+            ? {
+                cost_text: `${cost.low === cost.high ? '' : '约 '}${formatRange(cost.low, cost.high)}${
+                  isPerPerson(cost.basis, 'per_person') ? '/人' : '/组'
+                }`,
+              }
+            : {}),
+          ...(move.alert?.trim() ? { alert: move.alert.trim() } : {}),
+        };
+        segments.push(seg);
+        daySegments.push(seg);
+        // 长途/公路段必须带班线或购票明细（v2 导入校验的硬约束）；无明细时给空 ref 占位，
+        // 不编造线路与首末班时间。
+        if (
+          style.mode === 'air' ||
+          style.mode === 'road' ||
+          move.line ||
+          move.first_last ||
+          move.ticket_channel
+        ) {
+          const ref = `${dayNo}|${prevKey}>${placeKey}`;
+          transitDetails[ref] = {
+            ...transitDetails[ref],
+            ref,
+            ...(move.line ? { line: move.line } : {}),
+            ...(move.first_last ? { first_last: move.first_last } : {}),
+            ...(move.ticket_channel ? { ticket_channel: move.ticket_channel } : {}),
+          };
+        }
+        if (move.cost && !(cost.low === 0 && cost.high === 0)) {
+          const category = moveCategory(move, from, place);
+          const scaled = scale(cost.low, cost.high, cost.basis);
+          pushBudget({
+            day_no: dayNo,
+            category,
+            item: `${style.label} ${from?.name ?? prevKey} → ${place.name}`,
+            low: scaled.low,
+            high: scaled.high,
+            ...(move.cost.note?.trim() ? { note: move.cost.note.trim() } : {}),
+            count_basis: cost.basis,
+            node_key: `d${dayNo}-seg-${segId}`,
+          });
+        }
+      }
+
+      // 门票（同一地点只收一次，记在首次到访日）
+      if (place.type !== 'hotel' && !ticketCharged.has(placeKey)) {
+        const ticket = trip.places[placeKey]?.ticket;
+        if (ticket) {
+          ticketCharged.add(placeKey);
+          const basis: TripV3Basis = ticket.basis ?? 'per_person';
+          const c = costOf(ticket, 'per_person');
+          if (!(c.low === 0 && c.high === 0)) {
+            const scaled = scale(c.low, c.high, basis);
+            const noteParts: string[] = [];
+            if (ticket.note?.trim()) noteParts.push(ticket.note.trim());
+            if (ticket.optional) noteParts.push('可选消费');
+            pushBudget({
+              day_no: dayNo,
+              category: '门票',
+              item: `${place.name}门票${ticket.optional ? '（可选）' : ''}`,
+              low: scaled.low,
+              high: scaled.high,
+              ...(noteParts.length > 0 ? { note: noteParts.join('；') } : {}),
+              count_basis: basis,
+              node_key: `d${dayNo}-spot-${placeKey}`,
+            });
+          }
+        }
+      }
+
+      // 时段正文
+      const nameMentioned = step.do.includes(place.name) || step.do.includes(place.originalName);
+      slotTexts[slot].push(nameMentioned ? step.do : `${step.do}（${place.name}）`);
+      prevKey = placeKey;
+    }
+
+    // 当天返回住地：若最后一步不是当晚住地 place，补一个隐式接驳步骤
+    if (nightInfo && nightPlaceKey && nightInfo.area) {
+      const nightResolved = resolved[nightPlaceKey];
+      const lastKey: string | null = prevKey;
+      if (nightResolved && lastKey !== nightPlaceKey) {
+        const stayName = nightInfo.hotel
+          ? resolved[nightInfo.hotel]?.name ?? nightResolved.name
+          : areaPlace?.name ?? nightResolved.name;
+        const segId = `s${dayNo}-${steps.length + 1}`;
+        const seg: Segment = {
+          id: segId,
+          day_no: dayNo,
+          mode: 'within',
+          mode_label: '接驳',
+          from_key: lastKey ?? nightPlaceKey,
+          to_key: nightPlaceKey,
+          how: nightInfo.hotel ? `前往${stayName}` : `返回${stayName}住宿`,
+        };
+        if (seg.from_key !== seg.to_key) {
+          segments.push(seg);
+          daySegments.push(seg);
+        }
+        addPlaceKey(nightPlaceKey);
+        slotTexts.evening.push(nightInfo.hotel ? `入住${stayName}` : `返回${stayName}住宿`);
+      } else {
+        addPlaceKey(nightPlaceKey);
+      }
+    }
+
+    // 餐食
+    if (day.meals) {
+      for (const slot of MEAL_ORDER) {
+        const meal = day.meals[slot];
+        if (!meal) continue;
+        const mealId = `m${dayNo}-${slot}`;
+        mealsOut[mealId] = { id: mealId, day_no: dayNo, slot, text: meal.text };
+        mealIds.push(mealId);
+        if (meal.cost) {
+          const basis: TripV3Basis = meal.cost.basis ?? 'per_person';
+          const c = costOf(meal.cost, 'per_person');
+          const scaled = scale(c.low, c.high, basis);
+          pushBudget({
+            day_no: dayNo,
+            category: '餐饮',
+            item: `${MEAL_LABEL[slot]}：${truncate(meal.text, 20)}`,
+            low: scaled.low,
+            high: scaled.high,
+            ...(meal.cost.note?.trim() ? { note: meal.cost.note.trim() } : {}),
+            count_basis: basis,
+            node_key: `d${dayNo}-meal-${slot}`,
+          });
+        }
+      }
+    }
+
+    // 住宿预算 + 聚合草稿
+    if (nightInfo && nightPlaceKey && nightInfo.area) {
+      const stayKey: string = nightPlaceKey;
+      const stayResolved = resolved[stayKey];
+      const areaResolved = resolved[nightInfo.area];
+      const stayName = nightInfo.hotel ? resolved[nightInfo.hotel]?.name ?? stayResolved?.name ?? stayKey : areaResolved?.name ?? stayResolved?.name ?? stayKey;
+      const basis: TripV3Basis = nightInfo.cost.basis ?? 'per_group';
+      const c = costOf(nightInfo.cost, 'per_group');
+      const scaled = scale(c.low, c.high, basis);
+      pushBudget({
+        day_no: dayNo,
+        category: '住宿',
+        item: `住宿 · ${stayName}`,
+        low: scaled.low,
+        high: scaled.high,
+        ...(nightInfo.note?.trim() ? { note: nightInfo.note.trim() } : {}),
+        count_basis: basis,
+        node_key: `d${dayNo}-spot-${stayKey}`,
+      });
+
+      const last = staysDraft[staysDraft.length - 1];
+      const canMerge =
+        last &&
+        last.key === stayKey &&
+        last.areaId === nightInfo.area &&
+        last.startDayNo + last.nights === dayNo;
+      const hotelName = nightInfo.hotel ? resolved[nightInfo.hotel]?.name : undefined;
+      const areaName = areaResolved?.name ?? stayName;
+      const city = areaResolved?.city || stayResolved?.city || plan.destinations[0] || '';
+      const reason = [nightInfo.reason, nightInfo.note].filter((item): item is string => Boolean(item && item.trim())).join('；');
+      if (canMerge && last) {
+        last.nights += 1;
+        if (hotelName && !last.hotelNames.includes(hotelName)) last.hotelNames.push(hotelName);
+        if (reason && !last.reasons.includes(reason)) last.reasons.push(reason);
+        last.prices.push({ low: c.low, high: c.high, basis });
+      } else {
+        staysDraft.push({
+          key: stayKey,
+          areaId: nightInfo.area,
+          areaName,
+          city,
+          nights: 1,
+          hotelNames: hotelName ? [hotelName] : [],
+          reasons: reason ? [reason] : [],
+          prices: [{ low: c.low, high: c.high, basis }],
+          startDayNo: dayNo,
+        });
+      }
+      previousNightKey = stayKey;
+      previousNightAreaId = nightInfo.area;
+      previousNightHotelId = nightInfo.hotel ?? null;
+    } else if (isLast) {
+      previousNightKey = null;
+    }
+
+    // 组装 v2 日
+    const date = addDaysIso(plan.date_from, d);
+    const title = day.title || `第 ${dayNo} 天`;
+    const slots: Record<DaySlotKey, string> = {
+      morning: slotTexts.morning.length > 0 ? slotTexts.morning.join('；') : '自由安排',
+      afternoon: slotTexts.afternoon.length > 0 ? slotTexts.afternoon.join('；') : '自由安排',
+      evening: slotTexts.evening.length > 0 ? slotTexts.evening.join('；') : '自由安排',
+    };
+    days.push({
+      day_no: dayNo,
+      ...(date ? { date } : {}),
+      title,
+      place_keys: placeKeys,
+      slots,
+      ...(mealIds.length > 0 ? { meal_ids: mealIds } : {}),
+      ...(day.note ? { note: day.note } : {}),
+    });
+    void daySegments;
+    void previousNightAreaId;
+    void previousNightHotelId;
+  }
+
+  /* ── 3. 可选消费（extras）────────────────────────────────────────── */
+  for (const extra of trip.extras ?? []) {
+    const dayNo = Math.min(Math.max(extra.day ?? 1, 1), Math.max(dayCount, 1));
+    const category: BudgetCategory = extra.category ?? '当地交通';
+    pushBudget({
+      day_no: dayNo,
+      category: BUDGET_CATEGORY_ORDER.includes(category) ? category : '当地交通',
+      item: extra.label,
+      low: extra.low,
+      high: extra.high,
+      ...(extra.note ? { note: extra.note } : {}),
+      count_basis: 'per_group',
+      node_key: '',
+    });
+  }
+
+  /* ── 4. 预算项与汇总 ─────────────────────────────────────────────── */
+  const budgetItems: BudgetItem[] = budgetDrafts
+    .map((draft) => ({
+      id: nextBudgetId(),
+      day_no: draft.day_no,
+      category: draft.category,
+      item: draft.item,
+      low: draft.low,
+      high: draft.high,
+      ...(draft.note ? { note: draft.note } : {}),
+      count_basis: draft.count_basis,
+      ...(draft.node_key ? { node_key: draft.node_key } : {}),
+    }))
+    .sort((a, b) => a.day_no - b.day_no);
+  const summary = summarizeBudget(budgetItems, travelers);
+  const planMin = typeof plan.budget_min_yuan === 'number' && plan.budget_min_yuan > 0 ? plan.budget_min_yuan : null;
+  const planMax = typeof plan.budget_max_yuan === 'number' && plan.budget_max_yuan > 0 ? plan.budget_max_yuan : null;
+  const budget = buildBudgetCheck(summary, planMin, planMax);
+
+  /* ── 5. 住宿卡片 / 阶段 ──────────────────────────────────────────── */
+  const stays: StayCard[] = staysDraft.map((draft) => {
+    const lows = draft.prices.map((p) => p.low);
+    const highs = draft.prices.map((p) => p.high);
+    const low = Math.min(...lows);
+    const high = Math.max(...highs);
+    const basis = draft.prices[0]?.basis ?? 'per_group';
+    const unit = basis === 'per_person' ? '/人/晚' : '/晚';
+    const priceRange = `约 ${formatRange(low, high)}${unit}`;
+    return {
+      city: draft.city,
+      nights: draft.nights,
+      area: draft.areaName,
+      price_range: priceRange,
+      ...(draft.reasons.length > 0 ? { reason: draft.reasons.join('；') } : {}),
+      ...(draft.hotelNames.length > 0 ? { hotels: draft.hotelNames } : {}),
+    };
+  });
+
+  const phases = derivePhasesFromStays(stays, dayCount);
+
+  /* ── 6. 地点 / 口碑 / 补充信息 ───────────────────────────────────── */
+  const placesOut: Place[] = [];
+  const ratingsOut: Record<string, PlaceRating> = {};
+  const placeInfosOut: Record<string, PlaceInfo> = {};
+  const pushPlaceOut = (id: string, place: TripV3Place): void => {
+    const r = resolved[id];
+    if (!r) return;
+    const legacy: Place = {
+      key: id,
+      name: r.name,
+      type: r.legacyType,
+      ...(r.hasCoords ? { lat: r.lat, lng: r.lng, crs: 'gcj02' as const } : {}),
+      ...(place.address?.trim() ? { address: place.address.trim() } : {}),
+      ...(place.open_note?.trim()
+        ? { open_note: place.open_note.trim() }
+        : r.type === 'station'
+          ? { open_note: '车站' }
+          : r.type === 'airport'
+            ? { open_note: '机场' }
+            : {}),
+    };
+    placesOut.push(legacy);
+
+    const ticket = place.ticket;
+    const rating = place.rating;
+    if (rating || ticket) {
+      const ticketParts: string[] = [];
+      if (ticket && !(ticket.low === 0 && ticket.high === 0)) {
+        ticketParts.push(
+          `${ticket.low === ticket.high ? '' : '约 '}${formatRange(ticket.low, ticket.high)}${
+            (ticket.basis ?? 'per_person') === 'per_person' ? '/人' : '/组'
+          }${ticket.optional ? '（可选）' : ''}`,
+        );
+      }
+      if (ticket?.note?.trim()) ticketParts.push(ticket.note.trim());
+      ratingsOut[id] = {
+        place_key: id,
+        name: r.name,
+        ...(rating?.verdict ? { verdict: rating.verdict } : {}),
+        ...(rating?.duration?.trim() ? { duration: rating.duration.trim() } : {}),
+        ...(rating?.evidence?.trim() ? { evidence: rating.evidence.trim() } : {}),
+        ...(rating?.risk?.trim() ? { risk_flag: rating.risk.trim() } : {}),
+        ...(ticketParts.length > 0 ? { ticket: ticketParts.join('；') } : {}),
+      };
+    }
+
+    const tips = place.tips;
+    const descParts: string[] = [];
+    if (tips?.note?.trim()) descParts.push(tips.note.trim());
+    if (tips?.getting_there?.trim()) descParts.push(`怎么到：${tips.getting_there.trim()}`);
+    const ticketNoteParts: string[] = [];
+    if (ticket?.note?.trim()) ticketNoteParts.push(ticket.note.trim());
+    if (ticket && ticket.low > 0) {
+      ticketNoteParts.push(
+        `门票约 ${formatRange(ticket.low, ticket.high)}${(ticket.basis ?? 'per_person') === 'per_person' ? '/人' : '/组'}`,
+      );
+    }
+    const info: PlaceInfo = {};
+    if (descParts.length > 0) info.desc = descParts.join('；');
+    if (tips?.food?.trim()) info.food = tips.food.trim();
+    if (tips?.dress?.trim()) info.dress_note = tips.dress.trim();
+    if (ticketNoteParts.length > 0) info.ticket_note = ticketNoteParts.join('；');
+    if (Object.keys(info).length > 0) placeInfosOut[id] = info;
+  };
+
+  if (originResolved) {
+    const originPlace: TripV3Place = { name: originResolved.name, type: 'city', city: originResolved.city };
+    pushPlaceOut(ORIGIN_PLACE_KEY, originPlace);
+  }
+  for (const [id, place] of Object.entries(trip.places)) {
+    if (id.startsWith(SYNTHETIC_STAY_PREFIX)) continue;
+    pushPlaceOut(id, place);
+  }
+  for (const id of syntheticOrder) {
+    pushPlaceOut(id, trip.places[id] as TripV3Place);
+  }
+
+  /* ── 7. 总览 / KPI / 路线条 / 提醒 ──────────────────────────────── */
+  const phaseLabels = staysDraft.map((draft) => draft.areaName || draft.city).filter((v, i, arr) => v && arr.indexOf(v) === i);
+  const decisions = (trip.summary && trip.summary.length > 0 ? trip.summary : []).slice(0, 6);
+  if (decisions.length === 0) {
+    if (stays.length > 0) {
+      decisions.push(stays.map((stay) => `${stay.area ?? stay.city}住 ${stay.nights} 晚`).join('，'));
+    }
+    decisions.push(budget.message);
+  }
+  const kpis: OverviewKpi[] = [
+    {
+      label: '行程天数',
+      value: `${dayCount} 天 ${Math.max(0, dayCount - 1)} 晚`,
+      ...(plan.date_from && plan.date_to ? { hint: `${plan.date_from} 至 ${plan.date_to}` } : {}),
+    },
+    { label: '出行人数', value: `${travelers} 人` },
+    {
+      label: '预算估算',
+      value: summary.low === summary.high ? formatYuan(summary.low) : `${formatYuan(summary.low)}–${formatYuan(summary.high)}`,
+      hint: budget.message,
+    },
+  ];
+  if (phaseLabels.length > 0) {
+    kpis.push({
+      label: '核心区域',
+      value: phaseLabels.join(' + '),
+      hint: phases.map((phase) => phase.name).join('，'),
+    });
+  }
+  const route: OverviewRouteNode[] = [{ name: plan.origin || '出发地', kind: routeKind('origin') }];
+  for (const stay of stays) {
+    const name = stay.area ?? stay.city;
+    const last = route[route.length - 1];
+    if (name && (!last || last.name !== name)) route.push({ name, kind: routeKind('city') });
+  }
+  route.push({ name: plan.origin || '出发地', kind: routeKind('home') });
+
+  const reminders: Reminder[] = (trip.reminders ?? []).map((item) => ({
+    category: item.category,
+    content: item.text,
+  }));
+
+  /* ── 8. meta & 视图 ─────────────────────────────────────────────── */
+  const meta: TripMeta = {
+    travelers,
+    origin: plan.origin,
+    destinations: plan.destinations,
+    date_from: plan.date_from ?? '',
+    date_to: plan.date_to ?? '',
+    days: dayCount,
+    nights: Math.max(0, dayCount - 1),
+  };
+  const view: TripData = {
+    contract_version: CONTRACT_VERSION,
+    renderer_version: RENDERER_VERSION,
+    title: trip.title || plan.title,
+    meta,
+    overview: { kpis, route, decisions },
+    stays,
+    reminders,
+    days,
+    places: placesOut,
+    place_infos: placeInfosOut,
+    ratings: ratingsOut,
+    meals: mealsOut,
+    segments,
+    transit_details: transitDetails,
+    budget_items: budgetItems,
+  };
+
+  /* ── 9. 未解析提醒（不阻塞） ────────────────────────────────────── */
+  for (const [id, r] of Object.entries(resolved)) {
+    if (r.synthetic || id === ORIGIN_PLACE_KEY) continue;
+    if (!r.matched) {
+      issues.push({
+        severity: 'warn',
+        code: 'TRIP3_PLACE_UNRESOLVED',
+        path: `places.${id}.name`,
+        message: `地点「${r.originalName}」未在本地地名库命中：保留原名、无坐标（可在后续版本补充词典）`,
+      });
+    } else if (!r.hasCoords) {
+      issues.push({
+        severity: 'warn',
+        code: 'TRIP3_PLACE_NO_COORDS',
+        path: `places.${id}`,
+        message: `地点「${r.name}」缺少坐标，地图只显示有坐标的地点`,
+      });
+    }
+  }
+
+  return { trip, view, phases, stays, budget, summary, issues, places: resolved };
+}
+
+/**
+ * 由住宿分站卡（编译产物，已按连续住处聚合）直接推导阶段：
+ * 阶段名与晚数和 stays 卡片一一对应，不再扫描 segments 猜基地。
+ */
+export function derivePhasesFromStays(stays: readonly StayCard[], dayCount: number): Phase[] {
+  const phases: Phase[] = [];
+  let cursor = 1;
+  for (let i = 0; i < stays.length; i += 1) {
+    const stay = stays[i];
+    if (!stay) continue;
+    const nights = Math.max(1, Math.floor(stay.nights) || 1);
+    const start = cursor;
+    const end = Math.min(dayCount, start + nights);
+    const label = stay.area || stay.city || `第 ${i + 1} 段`;
+    phases.push({
+      id: `phase-${i + 1}`,
+      name: `${label} ${nights} 晚`,
+      ...(stay.city ? { city: stay.city } : {}),
+      start_day_no: start,
+      end_day_no: end,
+      nights,
+      source: 'auto_derived',
+    });
+    cursor = start + nights;
+  }
+  return phases;
+}
+
+function buildBudgetCheck(summary: BudgetSummary, planMin: number | null, planMax: number | null): TripV3BudgetCheck {
+  const low = summary.low;
+  const high = summary.high;
+  if (planMax === null) {
+    return {
+      status: 'unset',
+      plan_min: planMin,
+      plan_max: null,
+      over_by: 0,
+      message: `预计花费 ${formatRange(low, high)}（计划未设置预算上限）`,
+    };
+  }
+  if (low > planMax) {
+    return {
+      status: 'over',
+      plan_min: planMin,
+      plan_max: planMax,
+      over_by: low - planMax,
+      message: `超出计划预算上限 ${formatYuan(planMax)}：节俭估算 ${formatYuan(low)}，超出 ${formatYuan(low - planMax)}`,
+    };
+  }
+  if (high > planMax) {
+    return {
+      status: 'partial',
+      plan_min: planMin,
+      plan_max: planMax,
+      over_by: high - planMax,
+      message: `节俭估算 ${formatYuan(low)} 在计划内，舒适估算 ${formatYuan(high)} 超出上限 ${formatYuan(planMax)}（超出 ${formatYuan(high - planMax)}）`,
+    };
+  }
+  const rangeText = planMin !== null ? `${formatYuan(planMin)}–${formatYuan(planMax)}` : `上限 ${formatYuan(planMax)}`;
+  return {
+    status: 'within',
+    plan_min: planMin,
+    plan_max: planMax,
+    over_by: 0,
+    message: `预计花费 ${formatRange(low, high)}，在计划预算 ${rangeText} 内`,
+  };
+}
+
+export { formatRange };

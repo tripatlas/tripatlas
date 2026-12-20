@@ -4,9 +4,9 @@
  * 【行程域 ≠ 记账域】导入只覆盖行程域；账单永不被导入影响（上传 HTML 与 App 数据的双向同步（谁是真源））。
  * 【幂等】 接受 `client_mutation_id`，重复提交返回首次结果。
  */
-import { fingerprintTripData, prepareTripPayload, validateTripShape } from '@tripatlas/core';
+import { derivePhasesFromStays, fingerprintTripData, prepareTripPayload, validateTripShape } from '@tripatlas/core';
 import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core';
-import type { Phase, TripData } from '@tripatlas/core';
+import type { Phase, StayCard, TripData } from '@tripatlas/core';
 
 import type { Database } from '../../db/driver/types.js';
 import { runCore } from '../../lib/coreErrors.js';
@@ -168,6 +168,8 @@ export async function createVersion(
   userId: string,
   input: {
     payload: Record<string, unknown>;
+    /** Trip v3 作者态（AI 生成/采纳/编辑时随编译视图一起落库）。 */
+    author_v3?: Record<string, unknown> | null;
     source?: string;
     import_level?: string | null;
     import_report?: unknown;
@@ -190,6 +192,15 @@ export async function createVersion(
     );
   }
   runCore(() => validateTripShape(payload));
+  // Trip v3 编译视图：阶段直接由住宿分站卡（stays）推导，与卡片晚数一一对应；
+  // 不再用旧版「扫描 segments 猜住宿基地」去覆盖编译结果。
+  const storedPhases: Phase[] =
+    input.author_v3 && Array.isArray((payload as { stays?: unknown }).stays)
+      ? derivePhasesFromStays(
+          (payload as { stays: StayCard[] }).stays,
+          Array.isArray((payload as { days?: unknown }).days) ? (payload as { days: unknown[] }).days.length : 0,
+        )
+      : phases;
   const fingerprint = fingerprintTripData(payload);
 
   const reportInput =
@@ -239,7 +250,8 @@ export async function createVersion(
       planId,
       versionNo,
       dataJson: JSON.stringify(payload),
-      phasesJson: JSON.stringify(phases),
+      authorJson: input.author_v3 ? JSON.stringify(input.author_v3) : null,
+      phasesJson: JSON.stringify(storedPhases),
       fingerprint,
       contractVersion: typeof payload['contract_version'] === 'string' ? (payload['contract_version'] as string) : CONTRACT_VERSION,
       rendererVersion: typeof payload['renderer_version'] === 'string' ? (payload['renderer_version'] as string) : RENDERER_VERSION,
@@ -359,6 +371,7 @@ export async function setPhases(
       planId,
       versionNo,
       dataJson: active.data_json,
+      authorJson: active.author_json ?? null,
       phasesJson: JSON.stringify(phases),
       fingerprint: active.fingerprint,
       contractVersion: active.contract_version,

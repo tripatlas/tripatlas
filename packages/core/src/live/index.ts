@@ -704,7 +704,7 @@ export function planDayNodes(trip: TripData, day: ItineraryDay): LiveNode[] {
       key: `d${day.day_no}-seg-${segment.id}`,
       day_no: day.day_no,
       kind: 'segment',
-      label: MODE_LABELS[segment.mode] ?? segment.mode,
+      label: segment.mode_label ?? MODE_LABELS[segment.mode] ?? segment.mode,
       text: `${from.name} → ${to.name}${segment.how ? ` · ${segment.how}` : ''}`,
       position: 'sub',
       category: segment.mode === 'air' || segment.mode === 'road' ? '城际交通' : '当地交通',

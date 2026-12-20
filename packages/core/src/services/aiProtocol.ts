@@ -33,6 +33,8 @@ export interface AiGenerateRequestOptions {
   reasoningEffort?: AiReasoningEffort | null;
   /** 仅 OpenAI 兼容协议：请求流式 SSE 响应。 */
   stream?: boolean;
+  /** 结构化输出：OpenAI 兼容 response_format / Gemini responseSchema。 */
+  jsonSchema?: { name: string; schema: Record<string, unknown>; strict?: boolean };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -96,6 +98,18 @@ export function buildAiGenerateRequest(
         ...(stream ? { stream: true } : {}),
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
+        ...(options.jsonSchema
+          ? {
+              response_format: {
+                type: 'json_schema',
+                json_schema: {
+                  name: options.jsonSchema.name,
+                  strict: options.jsonSchema.strict ?? false,
+                  schema: options.jsonSchema.schema,
+                },
+              },
+            }
+          : {}),
       }),
     };
   }
@@ -120,10 +134,70 @@ export function buildAiGenerateRequest(
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       generationConfig: {
         maxOutputTokens: maxTokens,
-        ...(options.jsonMode ? { responseMimeType: 'application/json' } : {}),
+        ...(options.jsonSchema
+          ? { responseMimeType: 'application/json', responseSchema: options.jsonSchema.schema }
+          : options.jsonMode
+            ? { responseMimeType: 'application/json' }
+            : {}),
         ...(temperature !== undefined ? { temperature } : {}),
       },
     }),
+  };
+}
+
+/** 供应商返回的 token 用量（用于成本核算与参数调优）。 */
+export interface AiProviderUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  reasoningTokens?: number;
+}
+
+function nonNegNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function extractUsageFromRoot(protocol: AiProtocol, root: Record<string, unknown>): AiProviderUsage | undefined {
+  if (protocol === 'anthropic_messages') {
+    const usage = asRecord(root['usage']);
+    if (!usage) return undefined;
+    const prompt = nonNegNumber(usage['input_tokens']);
+    const completion = nonNegNumber(usage['output_tokens']);
+    if (prompt === undefined && completion === undefined) return undefined;
+    return {
+      ...(prompt !== undefined ? { promptTokens: prompt } : {}),
+      ...(completion !== undefined ? { completionTokens: completion } : {}),
+      ...(prompt !== undefined && completion !== undefined ? { totalTokens: prompt + completion } : {}),
+    };
+  }
+  if (protocol === 'gemini_generate') {
+    const usage = asRecord(root['usageMetadata']);
+    if (!usage) return undefined;
+    const prompt = nonNegNumber(usage['promptTokenCount']);
+    const completion = nonNegNumber(usage['candidatesTokenCount']);
+    const total = nonNegNumber(usage['totalTokenCount']);
+    const reasoning = nonNegNumber(usage['thoughtsTokenCount']);
+    if (prompt === undefined && completion === undefined && total === undefined) return undefined;
+    return {
+      ...(prompt !== undefined ? { promptTokens: prompt } : {}),
+      ...(completion !== undefined ? { completionTokens: completion } : {}),
+      ...(total !== undefined ? { totalTokens: total } : {}),
+      ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+    };
+  }
+  const usage = asRecord(root['usage']);
+  if (!usage) return undefined;
+  const prompt = nonNegNumber(usage['prompt_tokens']);
+  const completion = nonNegNumber(usage['completion_tokens']);
+  const total = nonNegNumber(usage['total_tokens']);
+  const completionDetails = asRecord(usage['completion_tokens_details']);
+  const reasoning = nonNegNumber(completionDetails?.['reasoning_tokens']);
+  if (prompt === undefined && completion === undefined && total === undefined) return undefined;
+  return {
+    ...(prompt !== undefined ? { promptTokens: prompt } : {}),
+    ...(completion !== undefined ? { completionTokens: completion } : {}),
+    ...(total !== undefined ? { totalTokens: total } : {}),
+    ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
   };
 }
 
@@ -136,10 +210,22 @@ export interface ExtractedAiProviderText {
   reasoningOnly?: boolean;
   /** 响应结构不符合协议约定（调用方映射为 AI_BAD_RESPONSE）。 */
   malformed?: boolean;
+  /** token 用量（若供应商返回）。 */
+  usage?: AiProviderUsage;
 }
 
 /** 从各协议响应 JSON 提取文本；不抛错，由调用方映射错误模型。 */
 export function extractAiProviderText(
+  protocol: AiProtocol,
+  json: unknown,
+): ExtractedAiProviderText {
+  const extracted = extractAiProviderTextCore(protocol, json);
+  const root = asRecord(json);
+  const usage = root ? extractUsageFromRoot(protocol, root) : undefined;
+  return usage ? { ...extracted, usage } : extracted;
+}
+
+function extractAiProviderTextCore(
   protocol: AiProtocol,
   json: unknown,
 ): ExtractedAiProviderText {
@@ -311,6 +397,7 @@ export function extractOpenAiSseText(bodyText: string): ExtractedAiProviderText 
   let refusal: string | undefined;
   let truncated = false;
   let malformedChunk = false;
+  let usage: AiProviderUsage | undefined;
 
   for (const rawLine of bodyText.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -338,6 +425,8 @@ export function extractOpenAiSseText(bodyText: string): ExtractedAiProviderText 
       if (!error) error = rootError;
       continue;
     }
+    const frameUsage = extractUsageFromRoot('openai_chat', root);
+    if (frameUsage) usage = frameUsage;
     const choices = root['choices'];
     if (!Array.isArray(choices)) {
       // 有些兼容实现会单独发送 usage 帧或心跳帧。
@@ -400,19 +489,21 @@ export function extractOpenAiSseText(bodyText: string): ExtractedAiProviderText 
     malformedChunk = true;
   }
 
+  const withUsage = (result: ExtractedAiProviderText): ExtractedAiProviderText =>
+    usage ? { ...result, usage } : result;
   if (text) {
-    return { text, ...(error ? { error } : {}), ...(truncated ? { truncated: true } : {}) };
+    return withUsage({ text, ...(error ? { error } : {}), ...(truncated ? { truncated: true } : {}) });
   }
-  if (error) return { text: '', error };
-  if (truncated) return { text: '', truncated: true };
-  if (sawReasoning) return { text: '', reasoningOnly: true };
-  if (refusal) return { text: '', error: `模型拒绝回答：${refusal}` };
+  if (error) return withUsage({ text: '', error });
+  if (truncated) return withUsage({ text: '', truncated: true });
+  if (sawReasoning) return withUsage({ text: '', reasoningOnly: true });
+  if (refusal) return withUsage({ text: '', error: `模型拒绝回答：${refusal}` });
   if (!sawValidChunk) {
-    return bodyText.trim() || malformedChunk ? { text: '', malformed: true } : { text: '' };
+    return withUsage(bodyText.trim() || malformedChunk ? { text: '', malformed: true } : { text: '' });
   }
   if (!sawDone) {
     // 合法 chunk 但没有任何正文：让上层按空响应处理，不误判为协议错误。
-    return { text: '' };
+    return withUsage({ text: '' });
   }
-  return { text: '' };
+  return withUsage({ text: '' });
 }

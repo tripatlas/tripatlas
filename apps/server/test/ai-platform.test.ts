@@ -3,34 +3,94 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createEmptyTrip } from '@tripatlas/core/contract';
-
 import type { AiProviderClient, AiRuntimeConfig } from '../src/modules/ai/providers.js';
 import { decryptScopedSecret } from '../src/lib/crypto.js';
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 
-/** 构造 N 天的合法行程输出。 */
+/** 构造 N 天的合法 Trip v3 输出（出发地杭州、目的地云岭，2 人）。 */
 function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown> {
-  const trip = createEmptyTrip(title) as unknown as Record<string, unknown>;
-  trip['meta'] = {
-    travelers: 2,
-    origin: '杭州',
-    destinations: ['云岭'],
-    date_from: '2031-05-01',
-    date_to: '2031-05-02',
-    days,
-    nights: Math.max(0, days - 1),
+  const places: Record<string, unknown> = {
+    home: { name: '杭州', type: 'city', city: '杭州' },
+    dest: { name: '云岭古城', type: 'area', city: '云岭' },
+    park: {
+      name: '云岭公园',
+      type: 'spot',
+      city: '云岭',
+      ticket: { low: 50, high: 80, basis: 'per_person' },
+      rating: { verdict: '值得去', duration: '2 小时', evidence: '核心景区' },
+    },
+    station: { name: '云岭站', type: 'station', city: '云岭' },
   };
-  trip['days'] = Array.from({ length: days }, (_, i) => ({
-    day_no: i + 1,
-    title: `D${i + 1} 云岭`,
-    place_keys: [],
-    slots: { morning: '出发', afternoon: '游览', evening: '休息' },
-  }));
-  trip['budget_items'] = [
-    { id: 'b1', day_no: 1, category: '餐饮', item: '餐费', low: 100, high: 200, count_basis: 'per_person', node_key: 'd1-slot-morning' },
-  ];
-  return trip;
+  const dayList: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < days; i += 1) {
+    const dayNo = i + 1;
+    const isLast = dayNo === days;
+    const steps: Array<Record<string, unknown>> = [];
+    if (dayNo === 1) {
+      steps.push({
+        place: 'station',
+        slot: 'morning',
+        do: '高铁抵达云岭站',
+        move: { mode: 'rail', how: '高铁 杭州→云岭', duration_min: 90, cost: { low: 100, high: 150, basis: 'per_person' } },
+      });
+      steps.push({
+        place: 'dest',
+        slot: 'afternoon',
+        do: '进城入住',
+        move: { mode: 'bus', how: '公交进城', duration_min: 25, cost: { low: 5, high: 10, basis: 'per_person' } },
+      });
+    } else {
+      steps.push({
+        place: 'park',
+        slot: 'morning',
+        do: '游览云岭公园',
+        move: { mode: 'walk', how: '步行前往', duration_min: 15 },
+      });
+      steps.push({
+        place: 'park',
+        slot: 'afternoon',
+        do: '游览',
+        move: { mode: 'walk', how: '园内步行', duration_min: 5 },
+      });
+    }
+    if (dayNo === 1) {
+      steps.push({ place: 'park', slot: 'evening', do: '傍晚散步', move: { mode: 'walk', how: '步行', duration_min: 10 } });
+    }
+    if (isLast) {
+      steps.push({
+        place: 'station',
+        slot: 'afternoon',
+        do: '返回云岭站',
+        move: { mode: 'taxi', how: '打车到站', duration_min: 20, cost: { low: 20, high: 30, basis: 'per_group' } },
+      });
+      steps.push({
+        place: 'home',
+        slot: 'evening',
+        do: '高铁返回杭州',
+        move: { mode: 'rail', how: '高铁 云岭→杭州', duration_min: 90, cost: { low: 100, high: 150, basis: 'per_person' } },
+      });
+    }
+    dayList.push({
+      title: `D${dayNo} 云岭`,
+      steps,
+      meals: {
+        lunch: { text: '当地简餐', cost: { low: 30, high: 50, basis: 'per_person' } },
+        dinner: { text: '当地晚餐', cost: { low: 40, high: 70, basis: 'per_person' } },
+      },
+      ...(isLast
+        ? {}
+        : { night: { area: 'dest', cost: { low: 200, high: 300, basis: 'per_group' }, reason: '住古城方便游览' } }),
+    });
+  }
+  return {
+    v: 3,
+    title,
+    summary: ['住古城一晚', '高铁往返'],
+    places,
+    days: dayList,
+    reminders: [{ category: '订票时机', text: '高铁票提前购买' }],
+    extras: [],
+  };
 }
 
 interface FakeProvider extends AiProviderClient {
@@ -661,18 +721,28 @@ describe('平台内 AI', () => {
       });
     expect(created.status).toBe(201);
     const editPlanId = String(created.body['id']);
-    const base = await harness
+    // 先生成一版 Trip v3 并采纳为基准版本 v1
+    fake.setResponder(() => JSON.stringify(tripForDays(2, '原始行程')));
+    const genSubmit = await harness
       .request()
-      .post(`/api/plans/${editPlanId}/itinerary/versions`)
+      .post(`/api/plans/${editPlanId}/ai-generations`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: tripForDays(2, '原始行程'), source: 'import' });
-    expect(base.status).toBe(201);
-    const baseVersionId = String(base.body['id']);
+      .send({ source: 'personal', client_mutation_id: 'owner-edit-base' });
+    expect(genSubmit.status).toBe(202);
+    const genJob = await waitForJob(harness, ownerToken, String(genSubmit.body['id']));
+    expect(genJob['status']).toBe('succeeded');
+    const adoptedBase = await harness
+      .request()
+      .post(`/api/drafts/${String(genJob['draft_id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adoptedBase.status).toBe(201);
+    const baseVersionId = String(adoptedBase.body['version']['id']);
 
-    const edited = tripForDays(2, '改写后的行程');
-    const days = edited['days'] as Record<string, unknown>[];
-    (days[1]!['slots'] as Record<string, unknown>)['afternoon'] = '洱海骑行';
-    fake.setResponder(() => JSON.stringify({ trip: edited }));
+    const edited = JSON.parse(JSON.stringify(tripForDays(2, '改写后的行程'))) as {
+      days: Array<{ steps: Array<{ do: string }> }>;
+    };
+    edited.days[1]!.steps[1]!.do = '洱海骑行';
+    fake.setResponder(() => JSON.stringify(edited));
     fake.generateCalls.length = 0;
 
     const submitted = await harness
@@ -692,10 +762,9 @@ describe('平台内 AI', () => {
     expect(job['draft_id']).toBeTruthy();
 
     const prompt = fake.generateCalls.at(-1)!.prompt;
-    expect(prompt).toContain('【当前行程（基准版本 v1）】');
+    expect(prompt).toContain('【当前行程（Trip v3，版本 v1）】');
     expect(prompt).toContain('原始行程');
     expect(prompt).toContain('第二天下午改成洱海骑行');
-    expect(prompt).toContain('全部 2 个行程日');
     expect(prompt).not.toContain('expenses');
 
     const draft = await harness
@@ -707,14 +776,10 @@ describe('平台内 AI', () => {
     expect(Number(draft.body['base_version_no'])).toBe(1);
     expect(draft.body['source_channel']).toBe('platform_ai');
     expect(draft.body['diff']['changed_day_nos']).toEqual([2]);
-    expect(draft.body['diff']['days'][1]['lines']).toContainEqual(
-      expect.objectContaining({
-        kind: 'value',
-        label: '下午',
-        before: '游览',
-        after: '洱海骑行',
-      }),
+    const afternoonLine = (draft.body['diff']['days'][1]['lines'] as Array<Record<string, unknown>>).find(
+      (line) => line['label'] === '下午' && line['kind'] === 'value',
     );
+    expect(String(afternoonLine?.['after'] ?? '')).toContain('洱海骑行');
 
     const stale = await harness
       .request()

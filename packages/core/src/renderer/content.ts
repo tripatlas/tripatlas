@@ -286,7 +286,7 @@ export function segmentHtml(ctx: RenderContext, data: TripData, segment: Segment
     ` data-segment-id="${escapeHtml(segment.id)}"` +
     ` data-from="${escapeHtml(segment.from_key)}" data-to="${escapeHtml(segment.to_key)}">` +
     `<div class="top"><span class="mini-mode">${escapeHtml(
-      ctx.segmentModeLabels[segment.mode] ?? segment.mode,
+      segment.mode_label ?? ctx.segmentModeLabels[segment.mode] ?? segment.mode,
     )}</span><span class="mini-route">${escapeHtml(fromName)}<i class="arr" aria-hidden="true">→</i>${escapeHtml(toName)}</span></div>` +
     meta +
     (more === ''

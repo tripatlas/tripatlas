@@ -33,6 +33,7 @@ export * from './parser/index.js';
 export * from './export/index.js';
 export * from './geo/index.js';
 export * from './ai/index.js';
+export * from './trip3/index.js';
 export * from './permissions/index.js';
 export * from './expenses/index.js';
 export * from './itinerary/index.js';

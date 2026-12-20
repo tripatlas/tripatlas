@@ -15,6 +15,8 @@ export interface ItineraryVersionRow extends Row {
   version_no: number;
   display_order: number;
   data_json: string;
+  /** Trip v3 作者态 JSON（AI 生成/编辑的版本才有；手工编辑的版本为 null）。 */
+  author_json?: string | null;
   phases_json: string;
   fingerprint: string;
   contract_version: string;
@@ -33,7 +35,7 @@ export interface ItineraryVersionRow extends Row {
 }
 
 const VERSION_SELECT = `
-  SELECT v.id, v.plan_id, v.version_no, v.display_order, v.data_json, v.phases_json, v.fingerprint,
+  SELECT v.id, v.plan_id, v.version_no, v.display_order, v.data_json, v.author_json, v.phases_json, v.fingerprint,
          v.contract_version, v.renderer_version, v.source, v.import_level, v.import_report_json,
          v.derived_from_version_id, v.created_by, v.note, v.deleted_at, v.created_at,
          CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
@@ -124,6 +126,7 @@ export class ItineraryRepository {
     versionNo: number;
     displayOrder?: number;
     dataJson: string;
+    authorJson?: string | null;
     phasesJson: string;
     fingerprint: string;
     contractVersion: string;
@@ -137,16 +140,17 @@ export class ItineraryRepository {
     createdAt: string;
   }): Promise<void> {
     await this.db.exec(
-      `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, phases_json, fingerprint,
+      `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, author_json, phases_json, fingerprint,
                                        contract_version, renderer_version, source, import_level,
                                        import_report_json, derived_from_version_id, created_by, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.planId,
         input.versionNo,
         input.displayOrder ?? input.versionNo,
         input.dataJson,
+        input.authorJson ?? null,
         input.phasesJson,
         input.fingerprint,
         input.contractVersion,

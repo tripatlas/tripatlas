@@ -113,6 +113,10 @@
       "types": "./src/ai/index.ts",
       "default": "./src/ai/index.ts"
     },
+    "./trip3": {
+      "types": "./src/trip3/index.ts",
+      "default": "./src/trip3/index.ts"
+    },
     "./permissions": {
       "types": "./src/permissions/index.ts",
       "default": "./src/permissions/index.ts"

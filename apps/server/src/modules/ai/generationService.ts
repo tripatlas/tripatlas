@@ -9,13 +9,19 @@
  */
 import {
   AI_GENERATION_LIMITS,
-  buildPlatformEditPrompt,
-  buildPlatformGenerationPrompt,
-  parseGenerationOutput,
   type AiGenerationSource,
   type PlatformPromptPlan,
 } from '@tripatlas/core/ai';
-import { resolveAiGenerationLimits } from '@tripatlas/core';
+import {
+  TRIP_V3_JSON_SCHEMA,
+  buildTripV3EditPrompt,
+  buildTripV3GenerationPrompt,
+  parseTripV3Output,
+  resolveAiGenerationLimits,
+  type AiProviderUsage,
+  type TripV3Issue,
+  type TripV3PromptInput,
+} from '@tripatlas/core';
 
 import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
@@ -309,7 +315,8 @@ export async function createGenerationJob(
     }
     let baseTrip: Record<string, unknown>;
     try {
-      const parsed = JSON.parse(active.data_json) as unknown;
+      // 优先使用 Trip v3 作者态；手工编辑产生的旧版本没有作者态时退回编译视图
+      const parsed = JSON.parse(active.author_json || active.data_json) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid');
       baseTrip = parsed as Record<string, unknown>;
     } catch {
@@ -647,6 +654,22 @@ export class AiGenerationRunner {
   }
 
   private async runJob(job: AiJobRow, signal: AbortSignal): Promise<void> {
+    const usage: UsageAccumulator = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reasoning_tokens: 0, calls: 0 };
+    const attempts: Array<Record<string, unknown>> = [];
+    const flushTelemetry = async (): Promise<void> => {
+      try {
+        await this.deps.ai.recordTelemetry(
+          job.id,
+          attempts.length > 0 ? JSON.stringify(usage) : null,
+          attempts.length > 0 ? JSON.stringify(attempts) : null,
+        );
+      } catch (error) {
+        this.deps.logger.warn('ai.generation.telemetry_failed', {
+          jobId: job.id,
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
+    };
     try {
       const config =
         job.source === 'platform'
@@ -656,21 +679,24 @@ export class AiGenerationRunner {
       if (!snapshot?.plan) {
         throw new AppError(500, 'AI_OUTPUT_INVALID', {}, '生成任务内容损坏，请重新发起');
       }
-      const prompt =
+      const trip3Plan = toTrip3Plan(snapshot.plan);
+      const basePrompt =
         snapshot.mode === 'edit' && snapshot.base_trip && typeof snapshot.version_no === 'number'
-          ? buildPlatformEditPrompt({
-              plan: snapshot.plan,
+          ? buildTripV3EditPrompt({
+              plan: trip3Plan,
               version_no: snapshot.version_no,
               current_trip: snapshot.base_trip,
               extra_requirements: snapshot.extra_requirements ?? '',
             })
-          : buildPlatformGenerationPrompt({
-              plan: snapshot.plan,
+          : buildTripV3GenerationPrompt({
+              plan: trip3Plan,
               extra_requirements: snapshot.extra_requirements ?? '',
             });
+      // 统一跟随供应商时，Trip v3 生成按 low 思考强度运行：既保留规划推理，又避免思考耗尽输出额度。
+      const effectiveEffort = config.reasoningEffort === 'provider_default' ? 'low' : config.reasoningEffort;
       const limits = resolveAiGenerationLimits(
         {
-          reasoning_effort: config.reasoningEffort,
+          reasoning_effort: effectiveEffort,
           max_tokens_mode: config.maxTokensMode,
           max_tokens: config.maxTokens,
           timeout_mode: config.timeoutMode,
@@ -679,20 +705,95 @@ export class AiGenerationRunner {
         snapshot.plan.days,
         { protocol: config.protocol, baseUrl: config.baseUrl, model: config.model },
       );
-      const result = await this.deps.provider.generate(config, prompt, {
-        signal,
-        maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
-        maxTokens: limits.maxTokens,
-        timeoutMs: limits.timeoutSeconds * 1000,
-        reasoningEffort: limits.reasoningEffort,
-      });
+      const maxCalls = 3;
+      let prompt = basePrompt;
+      let useSchema = true;
+      let validation: ReturnType<typeof parseTripV3Output> | null = null;
+      let lastError: AppError | null = null;
+      let repairCount = 0;
+      for (let callIndex = 0; callIndex < maxCalls; callIndex += 1) {
+        if (signal.aborted) return;
+        const attemptNo = attempts.length + 1;
+        const started = Date.now();
+        try {
+          const result = await this.deps.provider.generate(config, prompt, {
+            signal,
+            maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
+            maxTokens: limits.maxTokens,
+            timeoutMs: limits.timeoutSeconds * 1000,
+            reasoningEffort: limits.reasoningEffort,
+            ...(useSchema ? { jsonSchema: { name: 'trip_v3', schema: TRIP_V3_JSON_SCHEMA, strict: false } } : {}),
+          });
+          accumulateUsage(usage, result.usage);
+          const candidate = parseTripV3Output(result.text, { plan: trip3Plan });
+          const entry: Record<string, unknown> = {
+            attempt: attemptNo,
+            schema: useSchema,
+            duration_ms: Date.now() - started,
+            ...(result.usage ? { usage: result.usage } : {}),
+          };
+          if (candidate.ok) {
+            attempts.push({ ...entry, ok: true });
+            validation = candidate;
+            break;
+          }
+          attempts.push({ ...entry, ok: false, code: 'AI_OUTPUT_INVALID', message: candidate.message.slice(0, 300) });
+          lastError = new AppError(502, 'AI_OUTPUT_INVALID', {}, candidate.message);
+          const blocking = candidate.issues.filter((issue) => issue.severity === 'blocking');
+          if (candidate.parsed && blocking.length > 0 && repairCount < 2 && callIndex < maxCalls - 1) {
+            repairCount += 1;
+            prompt = [
+              basePrompt,
+              '',
+              '【上一次输出（未通过校验，仅供参考）】',
+              result.text.length > 24000 ? `${result.text.slice(0, 24000)}\n…（已截断）` : result.text,
+              '',
+              '【校验未通过的问题（逐条修正）】',
+              ...blocking.slice(0, 8).map((issue: TripV3Issue) => `- ${issue.path}：${issue.message}`),
+              '',
+              '请只修正上述问题并重新输出完整的 Trip v3 JSON 对象（以 {"v":3 开头，不要解释、不要代码围栏）。',
+            ].join('\n');
+            continue;
+          }
+          break;
+        } catch (error) {
+          const appError =
+            error instanceof AppError ? error : new AppError(500, 'INTERNAL_ERROR', {}, '生成失败，请稍后重试');
+          attempts.push({
+            attempt: attemptNo,
+            ok: false,
+            schema: useSchema,
+            code: appError.code,
+            duration_ms: Date.now() - started,
+            message: appError.message.slice(0, 300),
+          });
+          lastError = appError;
+          if (signal.aborted) return;
+          // 网关不支持 response_format：退回纯提示词约束重试一次
+          if (useSchema && appError.code === 'AI_REQUEST_REJECTED') {
+            useSchema = false;
+            continue;
+          }
+          // 网络 / 上游 / 限流：短退避后重试一次
+          if (
+            (appError.code === 'AI_UNREACHABLE' ||
+              appError.code === 'AI_UPSTREAM_ERROR' ||
+              appError.code === 'AI_RATE_LIMITED') &&
+            callIndex === 0
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            continue;
+          }
+          break;
+        }
+      }
+      await flushTelemetry();
       const fresh = await this.deps.ai.findJobById(job.id);
       if (!fresh || fresh.status !== 'running') return;
-
-      const validation = parseGenerationOutput(result.text, { plan: snapshot.plan });
-      if (!validation.ok) {
-        throw new AppError(502, 'AI_OUTPUT_INVALID', {}, validation.message);
+      if (!validation || !validation.ok) {
+        throw lastError ?? new AppError(502, 'AI_BAD_RESPONSE', {}, '生成失败，请稍后重试');
       }
+      const accepted = validation;
 
       const plan = await this.deps.plans.findById(job.plan_id);
       if (!plan || plan.deleted_at) {
@@ -715,9 +816,15 @@ export class AiGenerationRunner {
       let draftId: string;
       try {
         const draft = await createDraft(this.deps, job.plan_id, actor, {
-          payload: validation.payload as unknown as Record<string, unknown>,
+          payload: accepted.view as unknown as Record<string, unknown>,
+          author_v3: accepted.trip as unknown as Record<string, unknown>,
           source_channel: 'platform_ai',
-          issues: validation.issues,
+          issues: accepted.issues.map((issue) => ({
+            code: issue.code,
+            message: issue.message,
+            fields: [issue.path],
+            ...(issue.severity === 'warn' ? { kept: true } : {}),
+          })),
           ...(snapshot.mode === 'edit' && typeof snapshot.base_version_id === 'string'
             ? { base_version_id: snapshot.base_version_id }
             : {}),
@@ -736,13 +843,43 @@ export class AiGenerationRunner {
         planId: job.plan_id,
         source: job.source,
         draftId,
+        calls: attempts.length,
       });
     } catch (error) {
+      await flushTelemetry();
       if (signal.aborted) return;
       const code = error instanceof AppError ? error.code : 'INTERNAL_ERROR';
       const message = error instanceof AppError ? error.message : '生成失败，请稍后重试';
       await this.deps.ai.markFailed(job.id, code, message, nowIso());
-      this.deps.logger.warn('ai.generation.failed', { jobId: job.id, code });
+      this.deps.logger.warn('ai.generation.failed', { jobId: job.id, code, calls: attempts.length });
     }
   }
+}
+
+interface UsageAccumulator {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  reasoning_tokens: number;
+  calls: number;
+}
+
+function accumulateUsage(acc: UsageAccumulator, usage: AiProviderUsage | undefined): void {
+  acc.calls += 1;
+  if (!usage) return;
+  acc.prompt_tokens += usage.promptTokens ?? 0;
+  acc.completion_tokens += usage.completionTokens ?? 0;
+  acc.reasoning_tokens += usage.reasoningTokens ?? 0;
+  acc.total_tokens += usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
+}
+
+/** 把平台快照计划转成 Trip v3 提示词入参（null 日期转 undefined）。 */
+function toTrip3Plan(plan: PlatformPromptPlan): TripV3PromptInput['plan'] {
+  return {
+    ...plan,
+    date_from: plan.date_from ?? undefined,
+    date_to: plan.date_to ?? undefined,
+    budget_min_yuan: plan.budget_min_yuan ?? null,
+    budget_max_yuan: plan.budget_max_yuan ?? null,
+  };
 }

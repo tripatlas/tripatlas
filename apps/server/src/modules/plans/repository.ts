@@ -114,6 +114,8 @@ export class PlanRepository {
     preferences: Record<string, unknown>;
     mustVisit: string[];
     avoid: string[];
+    budgetLowCents: number | null;
+    budgetHighCents: number | null;
     createdAt: string;
   }): Promise<void> {
     const searchText = derivePlanSearchText({
@@ -126,8 +128,9 @@ export class PlanRepository {
       `INSERT INTO plans (id, owner_user_id, name, subtitle, origin, destinations_json, headcount,
                           headcount_pending, start_date, end_date, days, currency, roles_json,
                           preferences_json, must_visit_json, avoid_json, special_needs, notes,
+                          budget_low_cents, budget_high_cents,
                           status, search_text, revision, created_at, updated_at, public_roster_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'CNY', '[]', ?, ?, ?, ?, ?, 'active', ?, 0, ?, ?, '[]')`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'CNY', '[]', ?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, ?, ?, '[]')`,
       [
         input.id,
         input.ownerUserId,
@@ -144,6 +147,8 @@ export class PlanRepository {
         JSON.stringify(input.avoid),
         input.specialNeeds,
         input.notes,
+        input.budgetLowCents,
+        input.budgetHighCents,
         searchText,
         input.createdAt,
         input.createdAt,

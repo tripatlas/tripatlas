@@ -9,6 +9,8 @@ import {
   buildAiGenerateRequest,
   extractAiProviderText,
   extractOpenAiSseText,
+  type AiProviderUsage,
+  type ExtractedAiProviderText,
 } from '@tripatlas/core';
 import { AI_PROTOCOLS, type AiProtocol } from '@tripatlas/core/ai';
 import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '@tripatlas/core/contracts/ai';
@@ -85,8 +87,10 @@ export interface AiProviderClient {
       maxTokens?: number;
       timeoutMs?: number;
       reasoningEffort?: AiReasoningEffort | null;
+      /** 结构化输出 JSON Schema（OpenAI 兼容 response_format / Gemini responseSchema）。 */
+      jsonSchema?: { name: string; schema: Record<string, unknown>; strict?: boolean };
     },
-  ): Promise<{ text: string }>;
+  ): Promise<{ text: string; usage?: AiProviderUsage }>;
 }
 
 /** 协议断言（防止绕过路由校验直接调用适配器）。 */
@@ -275,8 +279,9 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       signal?: AbortSignal;
       reasoningEffort?: AiReasoningEffort | null;
       stream?: boolean;
+      jsonSchema?: { name: string; schema: Record<string, unknown>; strict?: boolean };
     },
-  ): Promise<string> {
+  ): Promise<ExtractedAiProviderText> {
     assertProtocol(config.protocol);
     if (!config.apiKey) throw new AppError(400, 'AI_KEY_MISSING', {}, '缺少 API Key');
     if (!config.model.trim()) throw new AppError(400, 'AI_CONFIG_INVALID', { field: 'model' }, '模型名称不能为空');
@@ -286,6 +291,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       maxTokens: callOptions.maxTokens,
       jsonMode: callOptions.jsonMode,
       reasoningEffort: callOptions.reasoningEffort ?? null,
+      ...(callOptions.jsonSchema ? { jsonSchema: callOptions.jsonSchema } : {}),
       ...(callOptions.stream ? { stream: true } : {}),
     });
     const requestInput = {
@@ -338,7 +344,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
             : 'AI 服务返回了空内容',
       );
     }
-    return extracted.text;
+    return extracted;
   }
 
   return {
@@ -388,19 +394,21 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
     },
 
     async generate(config, prompt, generateOptions = {}) {
-      const text = await call(config, prompt, {
+      const extracted = await call(config, prompt, {
         maxTokens: generateOptions.maxTokens ?? 8192,
         timeoutMs: generateOptions.timeoutMs ?? generateTimeoutMs,
         maxBytes: 2 * 1024 * 1024,
         jsonMode: true,
         reasoningEffort: generateOptions.reasoningEffort ?? null,
+        ...(generateOptions.jsonSchema ? { jsonSchema: generateOptions.jsonSchema } : {}),
         ...(config.protocol === 'openai_chat' ? { stream: true } : {}),
         ...(generateOptions.signal ? { signal: generateOptions.signal } : {}),
       });
+      const text = extracted.text;
       if (generateOptions.maxOutputChars && text.length > generateOptions.maxOutputChars) {
         throw new AppError(502, 'AI_OUTPUT_INVALID', {}, '模型返回内容过长，未生成草稿');
       }
-      return { text };
+      return { text, ...(extracted.usage ? { usage: extracted.usage } : {}) };
     },
   };
 }

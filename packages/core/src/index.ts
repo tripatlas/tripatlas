@@ -193,6 +193,7 @@ export {
   type AiProtocolRequest,
   type AiGenerateRequestOptions,
   type ExtractedAiProviderText,
+  type AiProviderUsage,
 } from './services/aiProtocol.js';
 export {
   normalizeAiReasoningEffort,

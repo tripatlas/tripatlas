@@ -1,12 +1,13 @@
 import {
   AI_PROTOCOLS,
-  parseGenerationOutput,
   type AiProtocol,
   type PlatformPromptPlan,
 } from '@tripatlas/core/ai';
-import { BUDGET_CATEGORIES, REMINDER_CATEGORIES } from '@tripatlas/core/constants';
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
-import { normalizeTripCrs } from '@tripatlas/core/geo';
+import {
+  buildTripV3EditPrompt,
+  buildTripV3GenerationPrompt,
+  parseTripV3Output,
+} from '../trip3/index.js';
 
 import { AppError } from '../errors.js';
 import { cleanApiKey, parseModel, parseProtocol } from './aiRules.js';
@@ -110,47 +111,17 @@ function toPromptPlan(plan: Plan, days: number): PlatformPromptPlan {
   };
 }
 
-function compactPlanSummary(plan: PlatformPromptPlan): string {
-  const dates = plan.date_from && plan.date_to ? `${plan.date_from} 至 ${plan.date_to}` : '日期未定';
-  const budget =
-    plan.budget_min_yuan !== null || plan.budget_max_yuan !== null
-      ? `${plan.budget_min_yuan ?? '未定'}–${plan.budget_max_yuan ?? '未定'} 元`
-      : '未定';
-  const lines = [
-    `标题：${plan.title}`,
-    `出发地：${plan.origin || '未定'}；目的地：${plan.destinations.join('、') || '未定'}`,
-    `日期：${dates}；天数：${plan.days} 天；人数：${plan.travelers} 人`,
-    `预算：${budget}`,
-  ];
-  if (plan.preferences.length > 0) lines.push(`偏好：${plan.preferences.join('、')}`);
-  if (plan.accommodation_standard) lines.push(`住宿标准：${plan.accommodation_standard}`);
-  if (plan.notes) lines.push(`备注：${plan.notes}`);
-  return lines.join('\n');
-}
-
-/**
- * 本地直连模型提示词：携带计划摘要与当前契约的关键字段约束
- * （契约版本、提醒分类、预算 node_key 等），输出由共享 parseGenerationOutput 严格校验。
- */
 function buildLocalGenerationPrompt(plan: PlatformPromptPlan, extraRequirements: string): string {
-  const parts = [
-    `请为下面的旅行计划生成完整的 ${plan.days} 天行程。只输出一个合法 JSON 对象 {"trip": {...TripData...}}，不要输出 Markdown、解释或思考过程。`,
-    compactPlanSummary(plan),
-  ];
-  if (extraRequirements.trim()) parts.push(`补充要求：${extraRequirements.trim()}`);
-  parts.push(
-    `TripData 顶层字段必须齐全：contract_version="${CONTRACT_VERSION}"、renderer_version="${RENDERER_VERSION}"、title、` +
-      `meta{travelers,origin,destinations,date_from,date_to,days,nights}、overview{kpis:[],route:[],decisions:[]}、stays、reminders、` +
-      `days、places、place_infos:{}、ratings:{}、meals:{}、segments、transit_details:{}、budget_items。`,
-    `days 必须恰好 ${plan.days} 项（day_no 从 1 到 ${plan.days} 连续不重复），每天 title 与 slots.morning/afternoon/evening 都非空；place_keys 只能引用 places 中已有的 key。`,
-    `places 每项含 key、name、type（spot|hotel|air|city|road|food）；没有把握时省略 lat/lng/crs。`,
-    `reminders 可输出 []；需要时 category 只能取：${REMINDER_CATEGORIES.join(' / ')}，并含 content。`,
-    `segments 每项含唯一 id、day_no、mode（air|road|city|walk|within）、from_key、to_key；无需交通段时输出 []。`,
-    `budget_items 可输出 []；需要时每项必须含唯一 id、day_no、category（${BUDGET_CATEGORIES.join('|')}）、item、low、high（非负整数元且 low<=high）、count_basis（per_person|per_group|per_item）与 node_key；` +
-      `node_key 必须指向当天真实节点：d{day_no}-meal-breakfast|lunch|dinner、d{day_no}-slot-morning|afternoon|evening、d{day_no}-seg-{segment.id}、d{day_no}-spot-{place_key}，不确定时直接输出 []。`,
-    '只包含行程字段，不包含账单、成员或结算字段；只输出一个合法 JSON 对象 {"trip": {...}}，不要 Markdown、解释或思考过程。',
-  );
-  return parts.join('\n');
+  return buildTripV3GenerationPrompt({
+    plan: {
+      ...plan,
+      date_from: plan.date_from ?? undefined,
+      date_to: plan.date_to ?? undefined,
+      budget_min_yuan: plan.budget_min_yuan ?? null,
+      budget_max_yuan: plan.budget_max_yuan ?? null,
+    },
+    extra_requirements: extraRequirements,
+  });
 }
 
 function buildLocalEditPrompt(
@@ -159,18 +130,18 @@ function buildLocalEditPrompt(
   currentTrip: Record<string, unknown>,
   extraRequirements: string,
 ): string {
-  const requirement = extraRequirements.trim() || '在不改变结构的前提下优化行程安排';
-  return [
-    `请按修改要求更新下面的行程，只输出一个合法 JSON 对象 {"trip": {...TripData...}}，不要输出 Markdown、解释或思考过程。`,
-    compactPlanSummary(plan),
-    `当前版本：v${versionNo}`,
-    `当前行程 JSON：${JSON.stringify(currentTrip)}`,
-    `修改要求：${requirement}`,
-    `要求：以当前行程为基准返回完整 TripData，保持 days 恰好 ${plan.days} 天；保留未要求修改的内容与地点 key；` +
-      `新地点/交通变化必须同步更新 places 等引用；每个预算项保留或分配唯一 id，并保留指向当天真实节点的 node_key（不确定则移除该项）；` +
-      `contract_version="${CONTRACT_VERSION}"、renderer_version="${RENDERER_VERSION}"；reminders 分类只能取 ${REMINDER_CATEGORIES.join(' / ')}；` +
-      '只包含行程字段，不包含账单或成员字段；内容精简。',
-  ].join('\n');
+  return buildTripV3EditPrompt({
+    plan: {
+      ...plan,
+      date_from: plan.date_from ?? undefined,
+      date_to: plan.date_to ?? undefined,
+      budget_min_yuan: plan.budget_min_yuan ?? null,
+      budget_max_yuan: plan.budget_max_yuan ?? null,
+    },
+    version_no: versionNo,
+    current_trip: currentTrip,
+    extra_requirements: extraRequirements,
+  });
 }
 
 function toJobRecord(row: AiJobRecord): AiJobRecord {
@@ -413,7 +384,15 @@ export function createAiService(deps: {
           [{ role: 'user', content: prompt }],
           { maxTokens: limits.maxTokens, temperature: 0.3, reasoningEffort: limits.reasoningEffort },
         );
-        const validation = parseGenerationOutput(response.text, { plan: promptPlan });
+        const validation = parseTripV3Output(response.text, {
+          plan: {
+            ...promptPlan,
+            date_from: promptPlan.date_from ?? undefined,
+            date_to: promptPlan.date_to ?? undefined,
+            budget_min_yuan: promptPlan.budget_min_yuan ?? null,
+            budget_max_yuan: promptPlan.budget_max_yuan ?? null,
+          },
+        });
         if (!validation.ok) {
           const failed: AiJobRecord = {
             ...job,
@@ -425,7 +404,13 @@ export function createAiService(deps: {
           await store.ai.updateJob(failed);
           return { job: failed, draft: null };
         }
-        const trip = normalizeTripCrs(validation.payload) as TripData;
+        const validationIssues = validation.issues.map((issue) => ({
+          code: issue.code,
+          message: issue.message,
+          fields: [issue.path],
+          ...(issue.severity === 'warn' ? { kept: true } : {}),
+        }));
+        const trip = validation.view as TripData;
         const draftId = ids.newId();
         const draft: DraftRecord = {
           id: draftId,
@@ -433,7 +418,7 @@ export function createAiService(deps: {
           baseVersionId,
           baseVersionNo,
           payload: trip,
-          ...(validation.issues.length > 0 ? { issues: validation.issues } : {}),
+          ...(validationIssues.length > 0 ? { issues: validationIssues } : {}),
           sourceChannel: mode === 'edit' ? 'local_ai_edit' : 'local_ai_create',
           status: 'pending',
           createdAt: clock.nowIso(),

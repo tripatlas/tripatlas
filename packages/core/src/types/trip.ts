@@ -153,6 +153,8 @@ export interface Segment {
   day_no: number;
   /** 交通方式，决定地图线段配色。 */
   mode: SegmentMode;
+  /** 交通方式的中文显示标签（如「高铁」「索道」「环保车」）；缺省回退到 mode 的通用标签。 */
+  mode_label?: string;
   /** 起点地点 key。 */
   from_key: string;
   /** 终点地点 key。 */

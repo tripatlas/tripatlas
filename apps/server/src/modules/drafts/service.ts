@@ -99,6 +99,8 @@ export interface DraftView extends DraftSummary {
   diff: TripDiff | null;
   /** 基准落后于当前版本时，当前版本与草稿的差异（用户真正会覆盖的内容）；无冲突时为 `null`。 */
   conflict_diff: TripDiff | null;
+  /** Trip v3 作者态（AI 草稿才有；普通导入/手改草稿为 null）。 */
+  trip_v3?: Record<string, unknown> | null;
 }
 
 /** 创建草稿的响应（`POST /api/plans/:planId/drafts`）。 */
@@ -141,6 +143,8 @@ export interface DraftServiceDeps extends ItineraryServiceDeps {
 export interface DraftCreateInput {
   /** 完整行程载荷（可含记账域字段 → 会被剥离）。 */
   payload: Record<string, unknown>;
+  /** Trip v3 作者态（AI 生成/编辑草稿传入；采纳后随版本一起落库）。 */
+  author_v3?: Record<string, unknown>;
   /** 来源通道。 */
   source_channel: DraftSourceChannel;
   /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */
@@ -274,6 +278,7 @@ async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView>
     conflict,
     diff: baselineData ? diffTrips(baselineData, payload) : null,
     conflict_diff: currentData ? diffTrips(currentData, payload) : null,
+    ...(row.author_json ? { trip_v3: parseJson<Record<string, unknown> | null>(row.author_json, null) } : {}),
   };
 }
 
@@ -364,6 +369,7 @@ export async function createDraft(
       versionNo: baseVersionNo,
       baseVersionId,
       payloadJson: JSON.stringify(payload),
+      authorJson: input.author_v3 ? JSON.stringify(input.author_v3) : null,
       issuesJson: issues.length > 0 ? JSON.stringify(issues) : null,
       sourceChannel: input.source_channel,
       status: 'pending',
@@ -582,6 +588,7 @@ export async function adoptDraft(
     // 嵌套事务在驱动层退化为 SAVEPOINT，仍属于当前外层事务；失败会整体回滚。
     const version = await createVersion(deps, row.plan_id, actor.userId, {
       payload,
+      ...(row.author_json ? { author_v3: parseJson<Record<string, unknown> | null>(row.author_json, null) } : {}),
       source: 'ai',
       note: baseVersionId === null ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
       base_version_id: baseVersionId,

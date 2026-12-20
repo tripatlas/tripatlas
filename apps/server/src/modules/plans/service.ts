@@ -255,9 +255,12 @@ export async function createPlan(
     preferences?: Record<string, unknown>;
     must_visit?: string[];
     avoid?: string[];
+    budget_low_cents?: number | null;
+    budget_high_cents?: number | null;
   },
 ): Promise<PlanView> {
   runCore(() => validatePlanDateRange(input.start_date, input.end_date));
+  runCore(() => validateBudgetRange(input.budget_low_cents, input.budget_high_cents));
   const planId = newId('plan');
   const memberId = newId('mem');
   const createdAt = nowIso();
@@ -281,6 +284,8 @@ export async function createPlan(
       preferences: input.preferences ?? {},
       mustVisit: input.must_visit ?? [],
       avoid: input.avoid ?? [],
+      budgetLowCents: input.budget_low_cents ?? null,
+      budgetHighCents: input.budget_high_cents ?? null,
       createdAt,
     });
     await deps.members.create({

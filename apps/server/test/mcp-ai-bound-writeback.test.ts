@@ -5,15 +5,75 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core/contract';
-
 import type { AiProviderClient } from '../src/modules/ai/providers.js';
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 
+function buildTripV3(title = 'AI 写回行程'): Record<string, unknown> {
+  return {
+    v: 3,
+    title,
+    summary: ['高铁往返昆明与大理', '住大理古城一晚'],
+    places: {
+      home: { name: '昆明', type: 'city', city: '昆明' },
+      station: { name: '大理站', type: 'station', city: '大理' },
+      dali: { name: '大理古城', type: 'area', city: '大理' },
+      food: { name: '古城小吃', type: 'food', city: '大理' },
+    },
+    days: [
+      {
+        title: '出发',
+        steps: [
+          {
+            place: 'station',
+            slot: 'morning',
+            do: '高铁抵达大理站',
+            move: { mode: 'rail', how: '高铁 昆明→大理', duration_min: 120, cost: { low: 145, high: 180, basis: 'per_person' } },
+          },
+          {
+            place: 'dali',
+            slot: 'afternoon',
+            do: '飞抵大理后入住古城',
+            move: { mode: 'bus', how: '公交/大巴进城', duration_min: 40, cost: { low: 5, high: 15, basis: 'per_person' } },
+          },
+          { place: 'food', slot: 'evening', do: '古城小吃', move: { mode: 'walk', how: '步行', duration_min: 8 } },
+        ],
+        meals: {
+          lunch: { text: '古城简餐', cost: { low: 25, high: 40, basis: 'per_person' } },
+          dinner: { text: '白族菜', cost: { low: 50, high: 80, basis: 'per_person' } },
+        },
+        night: { area: 'dali', cost: { low: 180, high: 280, basis: 'per_group' }, reason: '住古城方便游览' },
+      },
+      {
+        title: '古城',
+        steps: [
+          { place: 'dali', slot: 'morning', do: '古城漫步', move: { mode: 'walk', how: '步行', duration_min: 10 } },
+          {
+            place: 'station',
+            slot: 'afternoon',
+            do: '喜洲古镇后去大理站',
+            move: { mode: 'taxi', how: '打车到站', duration_min: 35, cost: { low: 40, high: 60, basis: 'per_group' } },
+          },
+          {
+            place: 'home',
+            slot: 'evening',
+            do: '高铁返回昆明',
+            move: { mode: 'rail', how: '高铁 大理→昆明', duration_min: 120, cost: { low: 145, high: 180, basis: 'per_person' } },
+          },
+        ],
+        meals: {
+          lunch: { text: '喜洲简餐', cost: { low: 25, high: 40, basis: 'per_person' } },
+        },
+      },
+    ],
+    reminders: [{ category: '订票时机', text: '高铁票提前购买' }],
+    extras: [],
+  };
+}
+
 function buildTrip(title = 'AI 写回行程'): Record<string, unknown> {
   return {
-    contract_version: CONTRACT_VERSION,
-    renderer_version: RENDERER_VERSION,
+    contract_version: '2.0',
+    renderer_version: '1.5',
     title,
     meta: {
       travelers: 2,
@@ -141,7 +201,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
         return { ok: true, code: null, message: '连接成功', latency_ms: 1 };
       },
       async generate() {
-        return { text: JSON.stringify({ trip: buildTrip('平台 AI 写回行程') }) };
+        return { text: JSON.stringify({ trip: buildTripV3('平台 AI 写回行程') }) };
       },
       async listModels() {
         return [];
