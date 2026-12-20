@@ -36,6 +36,9 @@ if (appVersionMinor > 999 || appVersionPatch > 999) {
     throw new GradleException("根 package.json version 的次版本与修订版本均不能超过 999：${appVersionName}")
 }
 def appVersionCode = appVersionMajor * 1000000 + appVersionMinor * 1000 + appVersionPatch
+if (appVersionCode < 1 || appVersionCode > 2100000000) {
+    throw new GradleException("根 package.json version 换算的 Android versionCode 超出允许范围：${appVersionCode}")
+}
 
 android {
     namespace = "com.tripatlas.app"

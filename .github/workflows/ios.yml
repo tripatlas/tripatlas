@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           ROOT_VERSION="$(node -p "require('../../package.json').version")"
-          BUILD_NUMBER="$(node -e "const v=require('../../package.json').version.split('-')[0].split('.').map(Number);console.log(v[0]*1000000+v[1]*1000+v[2])")"
+          BUILD_NUMBER="$(node --input-type=module -e "import { computeAndroidVersionCode } from '../../scripts/release/version.mjs'; console.log(computeAndroidVersionCode(process.argv[1]));" "$ROOT_VERSION")"
           xcodebuild -project TripAtlas.xcodeproj -scheme TripAtlas -configuration Release \
             -sdk iphoneos -archivePath build/TripAtlas.xcarchive \
             MARKETING_VERSION="$ROOT_VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
