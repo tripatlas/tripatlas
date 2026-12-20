@@ -105,7 +105,9 @@ CORS_ORIGINS=https://app.example.com,https://localhost
 - PostgreSQL 的 `sslrootcert` 可通过 `DATABASE_URL` 参数配合 libpq 工具；Node 驱动使用系统信任库或 `NODE_EXTRA_CA_CERTS`。
 - 连接主机名必须与数据库证书 SAN 匹配；不要通过关闭校验或把 `DB_SSL=false` 绕过证书错误。
 
-## 7. 预留客户端宿主打包骨架（暂不纳入当前方案）
+## 7. 预留客户端宿主骨架（暂不纳入当前方案）
 
-- 桌面端（Tauri 2）：`apps/desktop` 当前仅复用 `apps/web` 在线共享 UI 与宿主桥，尚未提供本地 SQLite、离线空间与同步能力。Tauri 配置声明 Windows NSIS、macOS DMG、Linux AppImage 目标；`dist:linux` 默认只打 AppImage。构建需 Node 24、Rust 稳定工具链与 Tauri CLI 2，版本号由根 `package.json` 经构建脚本注入。CI 仅执行配置测试与 `cargo check`；正式发布流程不包含桌面产物。
-- iOS 宿主：`apps/ios` 使用 XcodeGen 工程（iOS 16+、Capacitor Swift Package、链接 `libsqlite3`），版本号通过 `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` 从根 `package.json` 注入。`.github/workflows/ios.yml` 仅手动触发，在 macOS runner 校验宿主配置、运行测试并生成未签名 `.xcarchive` 产物；真机冒烟、正式签名与 App Store 分发待逐项对标 Android 后补充。
+两端仅保留骨架代码与本地静态测试，不维护独立 CI 或发布流水线，也不进入正式发布流程；后续接入任务与顺序见 [TODO.md](../TODO.md)。
+
+- 桌面端旧骨架（Tauri 2）：`apps/desktop` 当前仅复用 `apps/web` 在线共享 UI 与宿主桥，尚未提供本地 SQLite、离线空间与同步能力，后续计划改用 Electron + 共享本地客户端运行时重构。
+- iOS 宿主：`apps/ios` 使用 XcodeGen 工程（iOS 16+、Capacitor Swift Package、链接 `libsqlite3`），版本号通过 `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` 从根 `package.json` 注入。当前仅支持本地 macOS 构建验证；补齐原生插件、真机冒烟、签名与 App Store 分发后再恢复独立 iOS CI 与发布流程。

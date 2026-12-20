@@ -16,8 +16,8 @@ TripAtlas 是本地优先的旅行规划工具，单仓包含 Android App、自�
 
 | 端 | 当前能力 |
 | --- | --- |
-| 桌面客户端骨架（Tauri 2，Windows/macOS/Linux，暂不纳入当前方案） | 当前仅复用 Web 在线共享 UI 与原生宿主桥（文件保存/剪贴板/重载），通过 `VITE_API_BASE_URL` 连接自托管服务端；尚未提供本地 SQLite、离线本地空间与同步能力。保留 AppImage/NSIS/DMG 打包配置与 CI 编译检查，后续排期时以 Android 为能力基线补齐本地优先能力。 |
-| iOS 客户端骨架（暂不纳入当前方案） | 位于 `apps/ios` 的 Capacitor 宿主，复用共享 UI 与移动本地服务层，Swift 插件提供 SQLite、Keychain、附件、平台文件/剪贴板与同步 HTTPS 桥；使用 XcodeGen 工程与独立手动工作流归档未签名产物。尚未完成 Xcode 编译、真机冒烟、签名与商店分发，待逐项对标 Android 后再纳入当前方案。 |
+| 桌面客户端骨架（暂不纳入当前方案） | 当前 `apps/desktop` 为 Tauri 2 在线 Web 壳（文件保存/剪贴板/重载），尚未提供本地 SQLite、离线本地空间与同步能力。仅保留骨架代码与本地静态测试，不维护独立 CI 或发布流水线。后续计划改用 Electron + 共享本地客户端运行时并按 Android 能力基线重构（见 [TODO.md](TODO.md)）。 |
+| iOS 客户端骨架（暂不纳入当前方案） | 位于 `apps/ios` 的 Capacitor 宿主，复用共享 UI 与移动本地服务层，Swift 插件提供 SQLite、Keychain、附件、平台文件/剪贴板与同步 HTTPS 桥；保留 XcodeGen 工程与静态测试，不维护独立 CI 或发布流水线。尚未完成 Xcode 编译、真机冒烟、签名与商店分发，待逐项对标 Android 后再纳入当前方案。 |
 | Android App（本地空间） | 默认本地空间无需账号或服务端即可完整离线使用；设置页支持多个独立本地空间（各自 SQLite、附件目录、备份、维护锁与同步凭证命名空间），可新建、切换与删除未绑定空间，同一设备同一账号同一时刻只允许一个空间处于绑定态。显式绑定后成为账号计划库的完整离线副本，可与 Web、绑定设备及新手机双向同步；在线地图与外部模型可选，断网核心功能正常、外部能力降级。 |
 | Web 端（在线模式） | 自托管服务上的账号注册登录与自助注销、计划与协作邀请、行程版本、账单与收据、结算、模板与草稿、公开分享链接、平台 AI 配置与配额、MCP、超管后台（默认只读元数据，计划正文需二次确认与原因的限时 break-glass 授权并审计）。API 基地址支持同源、跨源或反向代理。 |
 | 服务端 | 在线 API、权限控制、审计与 Web 静态资源托管；数据库支持 PostgreSQL 与 SQLite，带单实例锁、实例 `instance_id`/`epoch` 控制、一致性备份与受控恢复 CLI；提供账号离线迁移导出/导入包 CLI（ID 冲突拒绝、凭证撤销、分享重建、库/实例 epoch 提升与审计）及运营核验后的单计划迁移（不自动合并账号）。 |
@@ -80,10 +80,10 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 ### 桌面端与 iOS 宿主骨架
 
-两端当前仅作为后续宿主骨架保留，未纳入正式发布流程；后续补齐能力时以 Android 为功能基线，复用共享 UI 与端口设计。
+两端当前仅作为后续宿主骨架保留，未纳入当前方案，也不维护独立 CI 或发布流水线；只保留骨架代码与随 `npm test --workspaces` 运行的本地静态测试。后续补齐能力时以 Android 为功能基线，复用共享 UI 与端口设计；PC 端计划改用 Electron 方案（详见 [TODO.md](TODO.md)）。
 
-- 桌面端（Tauri 2）：需 Node 24、Rust 工具链与 Tauri CLI 2（`cargo install tauri-cli --version "^2"`）。构建前设置 `VITE_API_BASE_URL=https://<服务端地址>` 以及一组地图凭证，可执行 `npm run dist:linux|dist:windows|dist:macos --workspace=@tripatlas/desktop` 验证骨架打包；`npm run typecheck`、`npm test --workspace=@tripatlas/desktop` 与 CI 的 `cargo check` 校验配置和 Rust 编译。
-- iOS 宿主：位于 `apps/ios`，需 macOS + Xcode + XcodeGen；执行 `npm run build --workspace=@tripatlas/mobile` 后运行 `npm run build --workspace=@tripatlas/ios`（版本号由根 `package.json` 注入，未签名归档默认 `CODE_SIGNING_ALLOWED=NO`）。手动工作流仅作骨架验证，签名与 App Store 分发待后续配置。
+- 桌面端（Tauri 2 旧骨架）：需 Node 24、Rust 工具链与 Tauri CLI 2（`cargo install tauri-cli --version "^2"`）。可在本地设置 `VITE_API_BASE_URL=https://<服务端地址>` 与一组地图凭证后执行 `npm run dist:linux|dist:windows|dist:macos --workspace=@tripatlas/desktop` 验证骨架打包；CI 不再执行 Rust 编译检查。
+- iOS 宿主：位于 `apps/ios`，需 macOS + Xcode + XcodeGen 才能在本地生成工程与构建；版本号由根 `package.json` 注入，未签名归档默认 `CODE_SIGNING_ALLOWED=NO`。仓库不运行 iOS 流水线，签名与 App Store 分发待后续配置。
 
 ### 本地一键启动（Windows / macOS / Linux）
 
@@ -158,7 +158,7 @@ Android 构建环境与约定：
 
 - 版本号唯一来源是根 `package.json` 的 `version`，发布 tag 为 `v<version>`；Android `versionName` 直接使用该版本，`versionCode` 由构建脚本按 `主*1000000 + 次*1000 + 修订` 换算。
 - 提交与 PR 标题遵循 Conventional Commits（`feat:`、`fix:`、`perf:` 等，描述用中文）。Release Please 维护发布 PR、`CHANGELOG.md` 与 tag；也可手动推送匹配根版本号的带注释 tag。
-- 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 执行完整 `npm run verify` 与视觉回归、校验 tag 与版本；内部拆分为 `android`、`server`、`publish` 等独立 job：构建并签名校验 Android Release APK/AAB，构建并推送 Docker 镜像到 GHCR，最后统一创建或更新同一个 GitHub Release 并附加全部产物与校验和。桌面端与 iOS 宿主骨架不进入正式发布流程，仅在 CI 或手动工作流中做编译/配置检查。`dry_run: true` 可演练完整构建与签名校验而不创建 Release 或推送镜像。
+- 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 执行完整 `npm run verify` 与视觉回归、校验 tag 与版本；内部拆分为 `android`、`server`、`publish` 等独立 job：构建并签名校验 Android Release APK/AAB，构建并推送 Docker 镜像到 GHCR，最后统一创建或更新同一个 GitHub Release 并附加全部产物与校验和。桌面端与 iOS 宿主骨架不进入正式发布流程，也不维护独立 CI 流水线，仅保留本地静态测试。`dry_run: true` 可演练完整构建与签名校验而不创建 Release 或推送镜像。
 - 发布所需 Repository Secrets：
 
 | Secret | 用途 |

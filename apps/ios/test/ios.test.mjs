@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const iosRoot = path.resolve(here, '..');
-const repoRoot = path.resolve(iosRoot, '../..');
 
 test('iOS 宿主配置关闭桥接日志并声明 iOS 16+ 与 SQLite 链接', () => {
   const config = JSON.parse(readFileSync(path.join(iosRoot, 'capacitor.config.json'), 'utf8'));
@@ -37,15 +36,10 @@ test('Swift 原生插件覆盖移动端桥接名称与核心方法', () => {
   assert.match(plist, /\$\(CURRENT_PROJECT_VERSION\)/);
 });
 
-test('iOS 使用独立手动工作流（单独排期）且在非 macOS 校验不依赖 Xcode', () => {
-  const workflowPath = path.join(repoRoot, '.github/workflows/ios.yml');
-  assert.ok(existsSync(workflowPath));
-  const workflow = readFileSync(workflowPath, 'utf8');
-  assert.match(workflow, /workflow_dispatch/);
-  assert.doesNotMatch(workflow, /push:\s*\n\s*tags/);
-  assert.match(workflow, /macos-latest/);
-  assert.match(workflow, /xcodegen/);
+test('iOS 宿主骨架仅保留静态配置与测试入口，不维护独立流水线', () => {
   const pkg = JSON.parse(readFileSync(path.join(iosRoot, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts.typecheck, 'node scripts/verify-config.mjs');
   assert.equal(pkg.scripts.test, 'node --test test/*.test.mjs');
+  const repoRoot = path.resolve(iosRoot, '../..');
+  assert.equal(existsSync(path.join(repoRoot, '.github/workflows/ios.yml')), false);
 });

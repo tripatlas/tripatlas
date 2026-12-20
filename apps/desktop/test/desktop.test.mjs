@@ -40,6 +40,6 @@ test('桌面原生宿主桥与 Rust 保存命令存在，宿主骨架不进入�
   const releaseWorkflow = readFileSync(path.join(repoRoot, '.github/workflows/release.yml'), 'utf8');
   assert.doesNotMatch(releaseWorkflow, /dist:linux|dist:windows|dist:macos|tauri/);
   const ciWorkflow = readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
-  assert.match(ciWorkflow, /cargo check --locked --manifest-path apps\/desktop\/src-tauri\/Cargo\.toml/);
-  assert.ok(existsSync(path.join(repoRoot, '.github/workflows/ios.yml')));
+  assert.doesNotMatch(ciWorkflow, /apps\/desktop|cargo check/);
+  assert.equal(existsSync(path.join(repoRoot, '.github/workflows/ios.yml')), false);
 });
