@@ -7,12 +7,15 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { resolveReleaseVersion } from '../../../scripts/release/version.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const desktopRoot = path.resolve(here, '..');
 const repoRoot = path.resolve(desktopRoot, '../..');
 const rootPkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
-const version = String(rootPkg.version ?? '').trim();
-if (!version) throw new Error('根 package.json 缺少版本号');
+const rawVersion = String(rootPkg.version ?? '').trim();
+if (!rawVersion) throw new Error('根 package.json 缺少版本号');
+const { version } = resolveReleaseVersion(rawVersion);
 
 const args = process.argv.slice(2);
 const hasBundles = args.some((arg) => arg === '--bundles' || arg.startsWith('--bundles='));
@@ -27,7 +30,6 @@ const result = spawnSync('cargo', tauriArgs, {
   cwd: desktopRoot,
   stdio: 'inherit',
   env: process.env,
-  shell: process.platform === 'win32',
 });
 if (result.error) {
   console.error(`[desktop] 无法启动 cargo tauri：${result.error.message}`);

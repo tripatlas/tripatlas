@@ -61,7 +61,7 @@ async function main(argv) {
   }
 
   const npmCli = findNpmCli();
-  ensureWorkspaceDependencies({ repoRoot: REPO_ROOT, npmCli, skipInstall: config.skipInstall });
+  ensureWorkspaceDependencies({ repoRoot: REPO_ROOT });
   buildWorkspaces({ repoRoot: REPO_ROOT, npmCli, skipBuild: config.skipBuild });
   await stopExistingService({ config });
 

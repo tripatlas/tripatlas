@@ -126,35 +126,17 @@ function runCommand(command, args, { cwd, env = process.env } = {}) {
 }
 
 /**
- * 检查并按需补齐 workspace 依赖链接。
+ * 检查 workspace 依赖链接是否完整；启动器不隐式执行安装。
  *
- * @param {{ repoRoot: string, npmCli: string, skipInstall?: boolean, log?: (line: string) => void }} options
+ * @param {{ repoRoot: string }} options
  */
-export function ensureWorkspaceDependencies({ repoRoot, npmCli, skipInstall = false, log = console.log }) {
+export function ensureWorkspaceDependencies({ repoRoot }) {
   const nodeModulesDir = path.join(repoRoot, 'node_modules');
   const missing = missingWorkspaceLinks(repoRoot, nodeModulesDir);
   if (missing.length === 0) return { installed: false, missing: [] };
-
-  if (skipInstall) {
-    throw new Error(
-      `缺少工作区依赖链接：${missing.join('、')}。请先运行 npm install，或去掉 --skip-install。`,
-    );
-  }
-
-  const hasNodeModules = existsSync(nodeModulesDir);
-  const args = hasNodeModules
-    ? ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false']
-    : ['ci', '--no-audit', '--no-fund'];
-  log(
-    `[启动] 检测到依赖链接不完整（${missing.join('、')}），正在${hasNodeModules ? '补齐依赖链接' : '执行 npm ci'}…`,
+  throw new Error(
+    `缺少工作区依赖链接：${missing.join('、')}。请先在仓库根目录运行 npm ci 或 npm install。`,
   );
-  runCommand(process.execPath, [npmCli, ...args], { cwd: repoRoot });
-
-  const stillMissing = missingWorkspaceLinks(repoRoot, nodeModulesDir);
-  if (stillMissing.length > 0) {
-    throw new Error(`依赖安装完成后仍缺少工作区链接：${stillMissing.join('、')}。`);
-  }
-  return { installed: true, missing };
 }
 
 /**

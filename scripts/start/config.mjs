@@ -35,7 +35,6 @@ export const START_HELP = `TripAtlas 本地一键启动
   --log-level <value>      日志级别：debug / info / warn / error
   --log-format <value>     日志格式：json / pretty
   --clear-data             清空历史数据后启动（仅 SQLite；保留 secrets）
-  --skip-install           缺少工作区依赖链接时不自动安装
   --skip-build             跳过服务端与 Web 构建
   --foreground             前台运行，Ctrl+C 停止服务
   -h, --help               显示本帮助
@@ -61,7 +60,6 @@ const OPTION_SPECS = {
   'log-level': { type: 'string' },
   'log-format': { type: 'string' },
   'clear-data': { type: 'boolean' },
-  'skip-install': { type: 'boolean' },
   'skip-build': { type: 'boolean' },
   foreground: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
@@ -107,7 +105,6 @@ export function parseStartArgs(argv) {
     logLevel: values['log-level'],
     logFormat: values['log-format'],
     clearData: values['clear-data'] === true,
-    skipInstall: values['skip-install'] === true,
     skipBuild: values['skip-build'] === true,
     foreground: values.foreground === true,
   };
@@ -308,7 +305,6 @@ export function resolveStartupConfig(args, options = {}) {
     logLevel,
     logFormat,
     clearData: args.clearData === true,
-    skipInstall: args.skipInstall === true,
     skipBuild: args.skipBuild === true,
     foreground: args.foreground === true,
   };

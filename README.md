@@ -95,7 +95,7 @@ node scripts/start.mjs --clear-data
 ```
 
 - 默认读取 `apps/server/.env`；优先级为命令行参数 > 当前进程环境变量 > `.env` 文件 > 内置默认值。相对路径中 `--env-file` 相对仓库根目录，`DATA_DIR`、`BACKUP_DIR` 与 `DATABASE_URL` 的 `file:` 路径相对 `apps/server` 解析。
-- 常用参数：`--env-file <path>`、`--port <n>`、`--host <addr>`、`--database-url <url>`、`--data-dir <path>`、`--backup-dir <path>`、`--admin-email <value>`、`--admin-password <value>`、`--cors-origins <value>`、`--log-level <value>`、`--log-format <value>`、`--clear-data`、`--skip-install`、`--skip-build`、`--foreground`、`--help`。
+- 常用参数：`--env-file <path>`、`--port <n>`、`--host <addr>`、`--database-url <url>`、`--data-dir <path>`、`--backup-dir <path>`、`--admin-email <value>`、`--admin-password <value>`、`--cors-origins <value>`、`--log-level <value>`、`--log-format <value>`、`--clear-data`、`--skip-build`、`--foreground`、`--help`。
 - 默认后台运行，日志写入 `DATA_DIR/server.out.log` 与 `DATA_DIR/server.err.log`；加 `--foreground` 可在当前终端前台运行并用 `Ctrl+C` 停止。
 - `--clear-data` 仅支持 SQLite：停止服务后删除 `DATA_DIR` 下除 `secrets` 外的全部内容、`BACKUP_DIR` 内容，以及 SQLite 主库与 `-wal`、`-shm`、`-journal` 文件，操作不可恢复；默认不清理。
 - 自动停止前会校验进程命令行，只停止 `apps/server/dist/index.js` 对应的本项目 Node 进程；端口被其他进程占用时直接报错。
