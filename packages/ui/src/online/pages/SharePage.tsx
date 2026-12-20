@@ -27,11 +27,25 @@ export function SharePage(): JSX.Element {
   const [message, setMessage] = useState('');
   const [password, setPassword] = useState('');
 
+  const applySharePassword = useCallback(
+    (password: string | undefined): void => {
+      try {
+        const pending = services.share.setSharePassword(password) as unknown;
+        if (pending && typeof (pending as PromiseLike<void>).then === 'function') {
+          void Promise.resolve(pending).catch(() => undefined);
+        }
+      } catch {
+        // 宿主未实现分享口令时忽略
+      }
+    },
+    [services],
+  );
+
   /** 拉取分享数据。 */
   const load = useCallback(
     async (pwd?: string): Promise<void> => {
       setStatus('loading');
-      services.share.setSharePassword(pwd);
+      if (pwd !== undefined) applySharePassword(pwd);
       try {
         const result = await services.share.getPublicPlan(token);
         if (!result) {
@@ -51,7 +65,7 @@ export function SharePage(): JSX.Element {
         setMessage(cause instanceof Error ? cause.message : String(cause));
       }
     },
-    [services, token],
+    [applySharePassword, services, token],
   );
 
   // 首次加载（URL 上带 `locked=1` 表示需要口令）。
@@ -59,8 +73,8 @@ export function SharePage(): JSX.Element {
     void load();
   }, []);
 
-  // 离开分享页时清除口令，避免残留到后续请求。
-  useEffect(() => () => services.share.setSharePassword(undefined), [services]);
+  // 离开分享页时尽力清除口令；宿主未提供口令设置时忽略。
+  useEffect(() => () => applySharePassword(undefined), [applySharePassword]);
 
   if (status === 'loading') {
     return <div className="ta-share-page ta-muted ta-small">加载中…</div>;

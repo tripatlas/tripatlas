@@ -1024,8 +1024,7 @@ export async function deleteAttachment(
   expenseId: string,
   attachmentId: string,
 ): Promise<void> {
-  const deleteBound = async (): Promise<void> => {
-    const baseline = await getSyncBaseline(planId);
+  const deleteBound = async (baseline: NonNullable<Awaited<ReturnType<typeof readOptionalSyncBaseline>>>): Promise<void> => {
     await executeSyncCommand(
       planId,
       'attachment.delete',
@@ -1040,14 +1039,14 @@ export async function deleteAttachment(
   };
   const baseline = await readOptionalSyncBaseline(planId);
   if (baseline) {
-    await deleteBound();
+    await deleteBound(baseline);
     return;
   }
   try {
     await expenseApi.deleteReceipt(planId, attachmentId);
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
-    await deleteBound();
+    await deleteBound(await getSyncBaseline(planId));
   }
 }
 
