@@ -474,7 +474,7 @@
 - 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`（备份导出白名单）、`SYNC_TABLES`（同步元数据：绑定、副本身份、绑定代次、发件箱、已应用操作、ack 回执、游标、冲突、快照元数据、blob 缓存状态）、`RESET_TABLES`（清空/恢复时清理范围）；同步元数据不写入 `meta`。
 - `clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清理同步表与同步凭证。
 - 备份导出剥离账号 ID：`plan_members.user_id` 导出为空、`plans.owner_user_id` 导出为本地占位或由 owner 成员重推、`created_by` 统一为计划内成员 ID；恢复与清空清理同步表与凭证。备份导出 `formatVersion: 2`，恢复只接受版本 2。
-- 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，只追加迁移版本、不修改已发布迁移，并同步更新三套表清单与测试。统一数据模型以 `plans.active_version_id` 单一指针表示生效版本，成员账号链接拆分为 `plan_members` 与 `plan_member_accounts`，附件统一模型包含 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（长期约束见 §9.6）。
+- 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，单版本基线一次建好当前结构，并同步更新三套表清单与测试。统一数据模型以 `plans.active_version_id` 单一指针表示生效版本，成员账号链接拆分为 `plan_members` 与 `plan_member_accounts`，附件统一模型包含 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（长期约束见 §9.6）。
 
 ### 9.2 Android 与凭证存储
 
@@ -511,7 +511,7 @@
 - 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用；普通软删除时已自动撤销全部公开/冻结分享链接（恢复不重新生效），owner 彻底删除（统一 `POST /api/plans/:planId/purge` 与已绑定 `sync-commands/purge`）在预检存在阻塞引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved`）并写失败审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
 - 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
 - `importLevel`：同步寄存器、导入与命令层要求显式提供 `L0`–`L3` 之一，缺失或非法值拒绝导入/迁移并回滚，不设默认值、不静默归一。
-- 本地迁移与备份：`LOCAL_MIGRATIONS` 只追加版本、不修改已发布迁移；备份格式 `formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，恢复只接受版本 `2` 并拒绝其它版本。恢复校验每个附件的大小、大小上限（5 MiB）与 SHA-256，拒绝重复/未知/矛盾文件与哈希不一致；恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
+- 本地迁移与备份：`LOCAL_MIGRATIONS` 以单版本基线定义当前结构；备份格式 `formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，恢复只接受版本 `2` 并拒绝其它版本。恢复校验每个附件的大小、大小上限（5 MiB）与 SHA-256，拒绝重复/未知/矛盾文件与哈希不一致；恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
 - Android 本地数据保护：`allowBackup="false"`，`dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；升级迁移前用 `VACUUM INTO` 生成副本并移入 `no_backup` 目录（按前缀保留最近 3 份），迁移失败停止启动并保留原库与副本。`TriAtlasSecure` 的同步凭证使用 `sync:<instanceId>:<accountId>:<key>` 命名空间，`clearSyncCredentials` 只删除指定或全部 `sync:` 前缀键，不触碰 `ai.*` 等 AI Key；原生安全存储删除同步 `commit()` 落盘。
 - 本地驱动与启动恢复：Android 优先社区 SQLite 驱动、失败回退原生插件，Node 驱动用于测试与工具，驱动与迁移契约测试使用同一套断言；启动时重置维护标记并清理孤立临时文件与无引用附件/blob 缓存，不阻塞业务读取。
 
@@ -626,7 +626,7 @@
 
 ### 13.2 客户端本地副本
 
-- 本地新增共享副本表（迁移 v8）：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
+- 本地共享副本表：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
 - 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误（`shared_plan_not_member` 等）时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。pass 结果区分 `removedPlans` 原因（`membership_removed` 成员移除/解绑、`plan_unavailable` 计划不可用、`account_changed` 账号切换）并记录 `roleChanges`（成员角色变化）；`SyncPort.syncNow` 将其转为 `notices` 并在 `data-changed` 事件携带 `removedPlanIds`，同步面板展示清理与角色变更提示，提示超出新角色的离线修改会在推送时被隔离。
 - 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离到 `quarantined` 并对其因果依赖传递隔离；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。`SyncPort` 读模型、状态、`syncNow` 与 `resolveConflict` 聚合自有绑定与共享副本；`listConflicts`/`resolveConflict` 对共享计划使用共享运行时与共享同步 pass。
 - 分享与生命周期边界：公开分享链接的创建/撤销经 `share:manage` 在线显式操作并写 `plan.share_link.create` / `plan.share_link.revoke` 审计（`revoked=1` 的链接公开访问返回 `410 LINK_REVOKED`）；已撤销链接在计划恢复后不会自动重新生效。公开分享 API、`/s/:token` 预渲染与 `ai.txt` 分享读取共用 `frozen` 版本、撤销/过期、最大访问次数与访问计数规则，令牌只存带盐 HMAC 哈希，详见 §11.1。

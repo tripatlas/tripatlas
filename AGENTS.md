@@ -76,7 +76,7 @@
 
 ## 数据、迁移、备份与安全
 
-- 本地业务表结构、迁移和查询全部由 `packages/local-data` 管理，页面与 `packages/core` 不持有 SQL。迁移定义在 `LOCAL_MIGRATIONS`，每个版本在事务中执行并写入 `PRAGMA user_version`；后续结构变更只追加新版本，不修改已经发布的迁移。改动业务表时同步更新 `LOCAL_TABLES`、`LOCAL_TABLE_COLUMNS` 与相应测试。版本不可变（`plans.active_version_id` 单指针、派生版本与墓碑）、统一成员/附件/账单模型与 `importLevel` 规则等长期约束见 `docs/sync-design.md` §9.6。
+- 本地业务表结构、迁移和查询全部由 `packages/local-data` 管理，页面与 `packages/core` 不持有 SQL。迁移定义在 `LOCAL_MIGRATIONS`，每个版本在事务中执行并写入 `PRAGMA user_version`；结构基线在单个版本内一次建好，结构变更直接更新基线与对应测试。改动业务表时同步更新 `LOCAL_TABLES`、`LOCAL_TABLE_COLUMNS` 与相应测试。版本不可变（`plans.active_version_id` 单指针、派生版本与墓碑）、统一成员/附件/账单模型与 `importLevel` 规则等长期约束见 `docs/sync-design.md` §9.6。
 - 已有数据库需要升级时，先通过 `VACUUM INTO` 在应用私有 `no_backup/triatlas` 目录生成可恢复副本 `tripatlas_workspace_backup_before_v<目标版本>_<时间戳>.db`，再执行迁移（按前缀保留最近 3 份备份）。备份或迁移失败时抛出中文错误并停止服务启动，保留原数据库与备份，提示用户不要卸载或清除应用数据。
 - 数据库备份由 `createSqliteBackupPort` 生成一致快照（`format: "tripatlas-local-backup"`，`formatVersion: 2`），在事务内按列白名单读取业务数据，并把可读取的附件文件以 Base64 内嵌到 `files`；元数据存在但内容未取回的活跃附件记录在 `missingFiles`。不允许在数据库运行期间直接复制数据库与 WAL 文件作为备份。
 - 恢复只接受 `formatVersion: 2`，拒绝其它版本；`missingFiles` 记录元数据存在但内容未取回的附件，允许仅元数据恢复。恢复前校验表名、列白名单、附件大小与哈希，拒绝重复/未知/矛盾文件；恢复时先缓存现有附件，写入新附件并在事务中替换数据库，任一步失败都要回滚数据库并恢复原有附件。恢复与清空同时清理 `SYNC_TABLES`，得到未绑定空间。
