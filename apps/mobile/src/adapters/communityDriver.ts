@@ -46,10 +46,21 @@ export interface CommunitySqliteConnection {
   closeConnection(database: string, readonly: boolean): Promise<void>;
 }
 
+/**
+ * 全部社区 SQLite 驱动共用同一个 SQLiteConnection 实例。
+ *
+ * 插件在 JS 侧按 SQLiteConnection 实例维护连接字典，而原生侧的
+ * `checkConnectionsConsistency` / `closeAllConnections` 作用于全局连接表：
+ * 若每个驱动各自 `new SQLiteConnection`，后打开的驱动会因字典里缺少先前连接
+ * 而触发原生 `closeAllConnections()`，把已打开的其它数据库（例如空间注册表
+ * `tripatlas_spaces`）一并关掉。共享同一实例后，连接字典与原生连接表始终一致。
+ */
+const sharedConnection = new SQLiteConnection(CapacitorSQLite);
+
 /** 社区 SQLite 驱动（@capacitor-community/sqlite 9.0.0，支持 SQLCipher）。 */
 export function createCommunitySqliteDriver(
   database: string,
-  connection: CommunitySqliteConnection = new SQLiteConnection(CapacitorSQLite),
+  connection: CommunitySqliteConnection = sharedConnection,
 ): SqliteDriver {
   let db: SQLiteDBConnection | null = null;
   const queue = createSerialQueue();
