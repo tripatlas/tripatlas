@@ -4,8 +4,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** 单 JS chunk 上限（约 1.25 MiB）：首屏主包超出时必须继续拆分或移除大依赖。 */
 export const MOBILE_CHUNK_BUDGET_BYTES = 1_300_000;
-/** 全部 JS 资源上限（约 1.8 MiB，含共享 UI 与各路由懒加载分片）。 */
-export const MOBILE_TOTAL_JS_BUDGET_BYTES = 1_800_000;
+/** 全部 JS 资源上限（约 1.9 MB，含共享 UI、生成参数与同步管理界面及路由懒加载分片）。 */
+export const MOBILE_TOTAL_JS_BUDGET_BYTES = 1_900_000;
 /** 全部 CSS 资源上限（约 128 KiB，含共享 UI 样式）。 */
 export const MOBILE_TOTAL_CSS_BUDGET_BYTES = 128 * 1024;
 
