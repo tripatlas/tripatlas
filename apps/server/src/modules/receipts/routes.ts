@@ -4,6 +4,7 @@
  * | 方法 | 路径 | 权限 |
  * |---|---|---|
  * | POST | `/api/plans/:planId/receipts` | `expense:create`（multipart，≤5MB，≤3 张/笔） |
+ * | DELETE | `/api/plans/:planId/receipts/:receiptId` | `expense:update`（participant 仅自己付款账单） |
  * | GET | `/api/receipts/:receiptId` | 需登录（仅计划成员） |
  */
 import { createReadStream, mkdirSync, statSync } from 'node:fs';
@@ -23,6 +24,7 @@ import type { MemberRepository } from '../members/repository.js';
 import type { ReceiptServiceDeps } from './service.js';
 import {
   cleanupUploadedReceiptFiles,
+  deleteReceipt,
   readReceipt,
   resolveReceiptFilePath,
   saveReceipts,
@@ -145,6 +147,24 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
         await cleanupUploadedReceiptFiles(deps, stored);
         throw error;
       }
+    },
+  );
+
+  router.delete(
+    '/plans/:planId/receipts/:receiptId',
+    requireAuth(rbac),
+    requireCapability(rbac, 'expense:update'),
+    async (req: Request, res: Response) => {
+      const member = await deps.memberRepo.findByPlanAndUser(String(req.params['planId']), req.user!.id);
+      if (!member) throw AppError.forbidden({ capability: 'plan:membership' }, '你不是该旅行的成员');
+      await deleteReceipt(
+        deps,
+        String(req.params['planId']),
+        req.planRole ?? member.role,
+        member.member_id,
+        String(req.params['receiptId']),
+      );
+      res.status(204).end();
     },
   );
 

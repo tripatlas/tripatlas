@@ -392,6 +392,12 @@ export const expenseApi = {
     for (const file of files) form.append('files', file);
     return uploadMultipart<Receipt[]>(`/api/plans/${encodeURIComponent(planId)}/receipts`, form);
   },
+  /** 删除未绑定计划的票据（软删除并重算账单票据投影）。 */
+  deleteReceipt: (planId: string, receiptId: string) =>
+    request<void>(
+      `/api/plans/${encodeURIComponent(planId)}/receipts/${encodeURIComponent(receiptId)}`,
+      { method: 'DELETE' },
+    ),
   /** 读取票据二进制流（**需登录**；分享永不返回票据 URL）。 */
   receiptUrl: (receiptId: string) => `/api/receipts/${encodeURIComponent(receiptId)}`,
   /** 下载票据（携带登录凭证）。 */

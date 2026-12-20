@@ -244,6 +244,56 @@ export async function saveReceipt(
 }
 
 /**
+ * 墓碑删除票据并重建账单的 `receipts_json` 投影。
+ * participant 只能删除自己付款账单下的票据；未关联账单的票据仅 owner/admin 可删。
+ */
+export async function deleteReceipt(
+  deps: ReceiptServiceDeps,
+  planId: string,
+  role: 'owner' | 'admin' | 'participant',
+  memberId: string,
+  receiptId: string,
+): Promise<void> {
+  const deletedAt = new Date().toISOString();
+  await deps.db.transaction(async (tx) => {
+    const found = await tx.query<ReceiptRow>(
+      'SELECT * FROM receipts WHERE id = ? AND plan_id = ? AND deleted_at IS NULL',
+      [receiptId, planId],
+    );
+    const receipt = found.rows[0];
+    if (!receipt) throw AppError.notFound('票据不存在');
+    if (!receipt.expense_id) {
+      if (role === 'participant') {
+        throw AppError.forbidden({ capability: 'expense:update' }, '当前角色不可删除该票据');
+      }
+      await tx.exec('UPDATE receipts SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', [deletedAt, receiptId]);
+      return;
+    }
+    const expenseRows = await tx.query<{ id: string; payer_id: string; revision: number | string }>(
+      'SELECT id, payer_id, revision FROM expenses WHERE id = ? AND plan_id = ?',
+      [receipt.expense_id, planId],
+    );
+    const expense = expenseRows.rows[0];
+    if (role === 'participant' && (!expense || expense.payer_id !== memberId)) {
+      throw AppError.forbidden({ capability: 'expense:update', reason: 'not_own_expense' }, '只能删除自己付款账单的票据');
+    }
+    await tx.exec('UPDATE receipts SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL', [deletedAt, receiptId]);
+    if (expense) {
+      const active = await tx.query<{ id: string }>(
+        `SELECT id FROM receipts
+          WHERE plan_id = ? AND expense_id = ? AND deleted_at IS NULL
+          ORDER BY created_at ASC, id ASC`,
+        [planId, receipt.expense_id],
+      );
+      await tx.exec(
+        'UPDATE expenses SET receipts_json = ?, updated_at = ?, revision = ? WHERE plan_id = ? AND id = ?',
+        [JSON.stringify(active.rows.map((row) => row.id)), deletedAt, Number(expense.revision ?? 0) + 1, planId, receipt.expense_id],
+      );
+    }
+  });
+}
+
+/**
  * 读取票据 —— 必须登录，且必须是该计划的成员。
  */
 export async function readReceipt(

@@ -1018,24 +1018,37 @@ export async function uploadReceipt(
   }
 }
 
-/** 墓碑删除已绑定计划的附件：通过 `attachment.delete` 命令移除引用并保留审计版本。 */
+/** 墓碑删除附件：已绑定计划走 `attachment.delete` 命令，未绑定计划回退旧票据删除接口。 */
 export async function deleteAttachment(
   planId: string,
   expenseId: string,
   attachmentId: string,
 ): Promise<void> {
-  const baseline = await getSyncBaseline(planId);
-  await executeSyncCommand(
-    planId,
-    'attachment.delete',
-    { expense_id: expenseId, attachment_id: attachmentId },
-    String(baseline.revision),
-    undefined,
-    fieldBaseTokens(baseline, [
-      `expense/${expenseId}/revision`,
-      `attachment/${attachmentId}/lifecycle`,
-    ]),
-  );
+  const deleteBound = async (): Promise<void> => {
+    const baseline = await getSyncBaseline(planId);
+    await executeSyncCommand(
+      planId,
+      'attachment.delete',
+      { expense_id: expenseId, attachment_id: attachmentId },
+      String(baseline.revision),
+      undefined,
+      fieldBaseTokens(baseline, [
+        `expense/${expenseId}/revision`,
+        `attachment/${attachmentId}/lifecycle`,
+      ]),
+    );
+  };
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) {
+    await deleteBound();
+    return;
+  }
+  try {
+    await expenseApi.deleteReceipt(planId, attachmentId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    await deleteBound();
+  }
 }
 
 /** 下载票据：优先读取绑定计划的附件内容端点，未命中时回退旧票据端点。 */
