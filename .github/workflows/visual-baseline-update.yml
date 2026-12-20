@@ -1,0 +1,23 @@
+name: Visual baseline update (temp)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node tools/visual/run.mjs --update
+      - uses: actions/upload-artifact@v4
+        with:
+          name: visual-baseline
+          path: tools/visual/baseline
+          if-no-files-found: error
