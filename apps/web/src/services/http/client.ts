@@ -80,12 +80,16 @@ export function apiUrl(path: string): URL {
   return new URL(`${API_BASE_URL.replace(/\/+$/, '')}${normalizedPath}`);
 }
 
-/** 分享页口令（通过请求头传递，绝不放进 URL）。 */
+/** 分享页口令（通过请求头传递，绝不放进 URL；仅公开分享接口携带）。 */
 let sharePassword: string | undefined;
 
 /** 设置分享口令。 */
 export function setSharePassword(password: string | undefined): void {
   sharePassword = password;
+}
+
+function shareHeaderFor(path: string): Record<string, string> {
+  return sharePassword && path.startsWith('/api/public/') ? { 'x-share-password': sharePassword } : {};
 }
 
 let authToken: string | null = null;
@@ -157,7 +161,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
-  if (sharePassword) headers['x-share-password'] = sharePassword;
+  Object.assign(headers, shareHeaderFor(path));
 
   const controller = new AbortController();
   const external = options.signal;
@@ -205,7 +209,7 @@ export async function requestText(
   const url = apiUrl(path);
   const headers: Record<string, string> = { Accept: accept };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
-  if (sharePassword) headers['x-share-password'] = sharePassword;
+  Object.assign(headers, shareHeaderFor(path));
 
   const controller = new AbortController();
   const abortFromExternal = (): void => controller.abort();
@@ -303,7 +307,7 @@ export async function uploadMultipart<T>(
   const url = apiUrl(path);
   const headers: Record<string, string> = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
-  if (sharePassword) headers['x-share-password'] = sharePassword;
+  Object.assign(headers, shareHeaderFor(path));
 
   let response: Response;
   try {

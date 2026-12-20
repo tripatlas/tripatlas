@@ -42,20 +42,24 @@ describe('在线 HTTP 适配器', () => {
     expect(apiError.message).toBe('没有计划权限');
   });
 
-  it('请求统一携带鉴权头与分享口令头，上传与下载同样基于注入的 API 基地址', async () => {
+  it('鉴权头统一携带，分享口令只随公开分享接口发送', async () => {
     configureApiBaseUrl('https://api.example.test/prefix');
     setAuthToken('token-1');
     setSharePassword('secret');
-    const fetchMock = vi.fn(async () => new Response('[]', { status: 200 }));
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
 
+    await request('/api/public/plans/token-1');
     await request('/api/plans');
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://api.example.test/prefix/api/plans');
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer token-1');
-    expect((init.headers as Record<string, string>)['x-share-password']).toBe('secret');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [publicUrl, publicInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(publicUrl).toBe('https://api.example.test/prefix/api/public/plans/token-1');
+    expect((publicInit.headers as Record<string, string>).Authorization).toBe('Bearer token-1');
+    expect((publicInit.headers as Record<string, string>)['x-share-password']).toBe('secret');
+    const [plansUrl, plansInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(plansUrl).toBe('https://api.example.test/prefix/api/plans');
+    expect((plansInit.headers as Record<string, string>)['x-share-password']).toBeUndefined();
     expect(apiUrl('/plan/p1/ai.txt').toString()).toBe('https://api.example.test/prefix/plan/p1/ai.txt');
   });
 

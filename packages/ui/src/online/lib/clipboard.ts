@@ -13,15 +13,13 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** 保存一段文本为文件（下载/导出）。 */
-export function downloadText(
+/** 保存一段文本为文件（下载/导出）；取消或写入失败会抛出。 */
+export async function downloadText(
   filename: string,
   text: string,
   mime = 'text/plain;charset=utf-8',
-): void {
-  void getHostPort()
-    .saveTextFile(filename, text, mime)
-    .catch(() => undefined);
+): Promise<void> {
+  await getHostPort().saveTextFile(filename, text, mime);
 }
 
 /** 保存二进制文件。 */

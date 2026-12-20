@@ -31,7 +31,7 @@ export function SharePage(): JSX.Element {
   const load = useCallback(
     async (pwd?: string): Promise<void> => {
       setStatus('loading');
-      if (pwd !== undefined) services.share.setSharePassword(pwd);
+      services.share.setSharePassword(pwd);
       try {
         const result = await services.share.getPublicPlan(token);
         if (!result) {
@@ -58,6 +58,9 @@ export function SharePage(): JSX.Element {
   useEffect(() => {
     void load();
   }, []);
+
+  // 离开分享页时清除口令，避免残留到后续请求。
+  useEffect(() => () => services.share.setSharePassword(undefined), [services]);
 
   if (status === 'loading') {
     return <div className="ta-share-page ta-muted ta-small">加载中…</div>;

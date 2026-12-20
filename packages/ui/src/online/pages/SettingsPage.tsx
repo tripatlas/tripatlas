@@ -293,7 +293,7 @@ export function SettingsPage(): JSX.Element {
     setDataNotice(null);
     try {
       const file = await dataAdmin.exportBackup();
-      downloadText(file.filename, file.json, 'application/json;charset=utf-8');
+      await downloadText(file.filename, file.json, 'application/json;charset=utf-8');
       setDataNotice(`已导出备份：${file.filename}`);
     } catch (cause) {
       setDataError(cause instanceof Error ? cause.message : String(cause));

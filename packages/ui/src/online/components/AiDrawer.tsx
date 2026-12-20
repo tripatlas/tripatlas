@@ -263,7 +263,7 @@ export function AiDrawer({
         includeBudget,
         includeMembers,
       });
-      downloadText(pkg.fileName, pkg.html, 'text/html;charset=utf-8');
+      await downloadText(pkg.fileName, pkg.html, 'text/html;charset=utf-8');
       const copied = await copyText(pkg.opening);
       setResult(pkg);
       setToast(copied ? '开场白已复制，任务包已下载' : '任务包已下载，开场白请手动复制');
@@ -279,7 +279,7 @@ export function AiDrawer({
     try {
       const text = await services.ai.getTxt(planId);
       const base = (trip.title ?? '').trim() || '我的行程';
-      downloadText(`${base}-只读.txt`, text, 'text/plain;charset=utf-8');
+      await downloadText(`${base}-只读.txt`, text, 'text/plain;charset=utf-8');
       setToast('只读文件已下载');
     } catch {
       setToast('暂时拿不到只读材料，请先用「下载任务包」');

@@ -66,6 +66,7 @@ export function TemplatePage(): JSX.Element {
   const [planId, setPlanId] = useState(initialPlanId);
   const [extra, setExtra] = useState(() => searchParams.get('extra') ?? '');
   const [copied, setCopied] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const initialChannelParam = searchParams.get('channel');
   const [externalChannel, setExternalChannel] = useState<ExternalChannel>(
     initialChannelParam === 'mcp' || initialChannelParam === 'template' ? initialChannelParam : 'template',
@@ -389,17 +390,25 @@ export function TemplatePage(): JSX.Element {
                     size="small"
                     variant="contained"
                     style={{ marginTop: 12 }}
-                    onClick={() =>
-                      downloadText(
+                    onClick={() => {
+                      setDownloadError(null);
+                      void downloadText(
                         `${summary?.title ?? '行程'}-模板.html`,
                         templateHtml,
                         'text/html;charset=utf-8',
-                      )
-                    }
+                      ).catch((cause: unknown) => {
+                        setDownloadError(cause instanceof Error ? cause.message : String(cause));
+                      });
+                    }}
                     data-testid="download-template"
                   >
                     下载 .html
                   </Button>
+                  {downloadError ? (
+                    <div className="ta-notice ta-notice--danger" role="alert">
+                      下载失败：{downloadError}
+                    </div>
+                  ) : null}
                 </Paper>
 
               </div>
