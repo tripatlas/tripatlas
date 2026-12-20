@@ -22,8 +22,10 @@ import {
   type TripData,
   type TripIssue,
 } from '@tripatlas/core';
+import { DraftItineraryView } from '../components/DraftItineraryView.js';
+import { PageHeader } from '../components/PageHeader.js';
 import { pickHostFiles } from '../host.js';
-import { buildOriginState } from '../lib/navigation.js';
+import { buildOriginState, resolveBackTarget } from '../lib/navigation.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useOnlineServices } from '../services.js';
 
@@ -40,13 +42,15 @@ function parseTripV1Json(raw: string): { ok: true; trip: Trip } | { ok: false; m
   try {
     value = JSON.parse(text);
   } catch {
-    return { ok: false, message: '不是合法的 JSON，请粘贴 Trip v1 行程对象' };
+    return { ok: false, message: '不是合法的 JSON，请粘贴外部 AI 返回的完整行程 JSON' };
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
     if (record['v'] !== 1 && record['trip'] && typeof record['trip'] === 'object') value = record['trip'];
   }
-  if (!isTripV1(value)) return { ok: false, message: '仅支持 Trip v1 行程（v: 1）' };
+  if (!isTripV1(value)) {
+    return { ok: false, message: '不是有效的行程数据：请粘贴外部 AI 按提示词生成的完整行程 JSON' };
+  }
   return { ok: true, trip: value };
 }
 
@@ -72,6 +76,7 @@ export function ImportPage(): JSX.Element {
   const [activeLoaded, setActiveLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [previewDay, setPreviewDay] = useState<number | null>(null);
   const mutationRef = useRef<{ key: string; id: string }>({ key: '', id: '' });
 
   useEffect(() => {
@@ -101,7 +106,7 @@ export function ImportPage(): JSX.Element {
     const base = parseTripV1Json(text);
     if (!base.ok) return base;
     try {
-      const compiled = prepareStoredTrip(base.trip, planContext ?? { days: base.trip.days.length });
+      const compiled = prepareStoredTrip(base.trip, planContext ?? { title: base.trip.title, origin: '', destinations: [], days: base.trip.days.length, travelers: 1 });
       return {
         ok: true,
         trip: compiled.trip,
@@ -111,7 +116,13 @@ export function ImportPage(): JSX.Element {
         places: Object.keys(compiled.trip.places).length,
       };
     } catch (cause) {
-      return { ok: false, message: cause instanceof Error ? cause.message : '行程未通过 Trip v1 校验' };
+      const rawMessage = cause instanceof Error ? cause.message : '';
+      return {
+        ok: false,
+        message: rawMessage
+          ? rawMessage.replace(/Trip v1\s*/g, '')
+          : '行程校验未通过，请检查内容后重试',
+      };
     }
   }, [text, planContext]);
 
@@ -161,21 +172,20 @@ export function ImportPage(): JSX.Element {
   );
 
   return (
-    <div
-      className="ta-import-page"
-      data-testid="import-page"
-      style={{ padding: 20, maxWidth: 880, margin: '0 auto' }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-        <Button variant="text" onClick={() => navigate(`/plans/${planId}/itinerary`)}>
-          返回行程
-        </Button>
-        <h1 style={{ fontSize: 20, margin: 0 }}>导入 Trip v1 行程</h1>
-      </div>
+    <div className="ta-import-page" data-testid="import-page">
+      <PageHeader
+        title="导入行程"
+        subtitle="粘贴或选择行程 JSON 文件；确认前可在本页完整预览，校验通过后再写入计划。"
+        onBack={() => {
+          const target = resolveBackTarget(location, `/plans/${planId}/itinerary`);
+          navigate(target.to, { state: target.state });
+        }}
+        backTestId="import-back"
+      />
 
-      <Paper style={{ padding: 16, marginBottom: 16 }}>
+      <Paper variant="outlined" style={{ padding: 16, marginBottom: 16 }}>
         <Typography color="text.secondary" sx={{ mt: 0, mb: 1 }}>
-          粘贴 Trip v1 JSON（以 <code>"v": 1</code> 开头），或选择一个 <code>.json</code> 文件。
+          粘贴外部 AI 按提示词生成的完整行程 JSON，或选择一个 <code>.json</code> 文件。
           {activeLoaded && activeVersionId
             ? ' 当前计划已有行程：导入会先生成草稿，确认后再生效。'
             : ' 当前计划尚无行程：可直接确认导入。'}
@@ -199,7 +209,7 @@ export function ImportPage(): JSX.Element {
             setError('');
             setText(event.target.value);
           }}
-          placeholder='{"v": 1, "title": "…", "places": {…}, "days": […]}'
+          placeholder="粘贴完整行程 JSON（包含标题、地点与每日安排）"
         />
       </Paper>
 
@@ -207,9 +217,11 @@ export function ImportPage(): JSX.Element {
         <Paper style={{ padding: 16, marginBottom: 16 }} data-testid="import-result">
           {parsed.ok ? (
             <>
-              <Typography sx={{ fontWeight: 600, mb: 0.75 }}>{parsed.trip.title}</Typography>
+              <Typography sx={{ fontWeight: 600, mb: 0.75 }} data-testid="import-preview-title">
+                {parsed.trip.title}
+              </Typography>
               <Typography color="text.secondary">
-                已通过 Trip v1 校验：{parsed.days} 天 · {parsed.places} 个地点
+                行程校验通过：{parsed.days} 天 · {parsed.places} 个地点
                 {parsed.warnings.length > 0 ? ` · ${parsed.warnings.length} 条提示` : ''}
               </Typography>
               {parsed.warnings.length > 0 ? (
@@ -225,6 +237,26 @@ export function ImportPage(): JSX.Element {
               {parsed.message}
             </Alert>
           )}
+        </Paper>
+      ) : null}
+
+      {parsed?.ok ? (
+        <Paper
+          variant="outlined"
+          style={{ padding: 16, marginBottom: 16 }}
+          data-testid="import-preview"
+          aria-label="行程预览"
+        >
+          <Typography sx={{ fontWeight: 600, mb: 1 }}>行程预览（确认导入前可完整查看）</Typography>
+          <DraftItineraryView
+            payload={parsed.view}
+            beforePayload={null}
+            beforeLabel=""
+            showCompare={false}
+            activeDay={previewDay}
+            onActiveDayChange={setPreviewDay}
+            resetKey={`${parsed.trip.title}:${parsed.trip.days.length}:${parsed.trip.days[0]?.title ?? ''}`}
+          />
         </Paper>
       ) : null}
 

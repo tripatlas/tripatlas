@@ -501,7 +501,7 @@ export function PlanDetailPage(): JSX.Element {
                 variant="contained"
                 style={{ marginTop: 12 }}
               >
-                返回行程
+                查看行程
               </Button>
             </div>
           )
@@ -513,6 +513,8 @@ export function PlanDetailPage(): JSX.Element {
           open={aiOpen}
           onClose={() => setAiOpen(false)}
           trip={version.data}
+          baseTrip={version.trip}
+          plan={plan}
           planId={planId}
           baseVersionId={version.id}
           baseVersionNo={version.version_no}

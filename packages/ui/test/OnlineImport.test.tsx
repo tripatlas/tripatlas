@@ -133,11 +133,11 @@ describe('共享在线页面 · Trip v1 JSON 导入', () => {
       </OnlineAuthProvider>,
     );
 
-    const textarea = await screen.findByPlaceholderText(/v": 1/);
+    const textarea = await screen.findByPlaceholderText(/粘贴完整行程 JSON/);
     fireEvent.change(textarea, { target: { value: JSON.stringify({ trip: TRIP }) } });
     const result = await screen.findByTestId('import-result');
     expect(result.textContent).toContain('大理三日');
-    expect(result.textContent).toContain('已通过 Trip v1 校验：3 天 · 3 个地点');
+    expect(result.textContent).toContain('行程校验通过：3 天 · 3 个地点');
     await waitFor(() => expect(screen.getByText(/当前计划尚无行程/)).toBeTruthy());
 
     const adoptButton = screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement;

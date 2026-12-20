@@ -53,10 +53,10 @@ export function buildMcpPrompt(input: McpPromptInput): string {
     return [
       `请通过 TripAtlas MCP 服务（${input.endpoint}）为我的旅行《${input.planTitle}》（plan_id: ${input.planId}）从零生成一份完整行程，并提交为待审草稿。`,
       '步骤：',
-      `1. 调用 get_trip（plan_id: ${input.planId}）读取计划基础信息（plan）、TripData 写作规范（guide）与空骨架（skeleton）；若返回 has_active_trip 为 false，说明这是首版行程，请严格按计划资料从零规划整份行程；`,
-      `2. 按 get_trip 返回的 plan / guide / skeleton 和下面的要求生成完整 TripData（${daysText}day_no 从 1 开始，每天都有非空时段与三餐，字段齐全）；`,
-      `3. 调用 create_draft 提交草稿（plan_id 使用上面的 id，payload 传完整 TripData，base_version_id 填 get_trip 返回的 version_id，首版省略或 null）；`,
-      '4. 调用 check_draft 确认冲突与改动摘要，并把返回的 review_path 发给我，由我到平台确认采纳。',
+      `1. 调用 get_trip（plan_id: ${input.planId}）读取计划基础信息（plan）与行程写作规范（guide）；若返回 has_active_trip 为 false，说明这是首版行程，请严格按计划资料和 guide 从零规划整份行程；`,
+      `2. 按 plan、guide 和下面的要求生成完整的行程 JSON（${daysText}以 "v": 1 开头，包含 places、按顺序的 days 与 steps、每晚 night 等字段；不要写 HTML、不要写 meta/stays/segments/budget_items）；`,
+      `3. 调用 create_draft 提交草稿（plan_id 使用上面的 id，trip 传完整的行程 JSON，base_version_id 填 get_trip 返回的 version_id，首版省略或 null）；`,
+      '4. 调用 check_draft 确认冲突与改动摘要，并把返回的 review_path 发给我，由我到平台预览并确认采纳。',
       '要求：必须调用上述 TripAtlas MCP 工具完成生成和提交；不要只输出 HTML、代码块或整份 JSON；如果找不到这些工具，请提醒我先检查 MCP 客户端是否加载了配置。不要声称行程已经生效，也不要修改账单、成员或结算信息。',
       `我的要求：${task}`,
     ].join('\n');
@@ -65,10 +65,10 @@ export function buildMcpPrompt(input: McpPromptInput): string {
   return [
     `请通过 TripAtlas MCP 服务（${input.endpoint}）修改我的旅行《${input.planTitle}》（plan_id: ${input.planId}）。`,
     '步骤：',
-    `1. 先调用 get_trip（plan_id: ${input.planId}）读取当前生效版本，记下返回的 version_id；`,
-    '2. 在保留完整 TripData 结构和未要求修改内容的前提下，按下面的要求修改整份行程；只改要求涉及的部分；',
-    '3. 调用 create_draft 提交草稿（plan_id 使用上面的 id，payload 传完整行程，base_version_id 填刚读取的 version_id）；',
-    '4. 调用 check_draft 确认冲突与改动摘要，并把返回的 review_path 发给我，由我到平台确认采纳。',
+    `1. 先调用 get_trip（plan_id: ${input.planId}）读取当前生效版本，记下返回的 version_id、编辑用的行程 JSON（trip）与写作规范（guide）；`,
+    '2. 在保留完整行程结构（"v": 1 及未要求修改的步骤、id、地点、住宿、价格）的前提下，按下面的要求修改整份行程；只改要求涉及的部分；',
+    '3. 调用 create_draft 提交草稿（plan_id 使用上面的 id，trip 传修改后的完整行程 JSON，base_version_id 填刚读取的 version_id）；',
+    '4. 调用 check_draft 确认冲突与改动摘要，并把返回的 review_path 发给我，由我到平台预览并确认采纳。',
     '要求：必须调用上述 TripAtlas MCP 工具完成修改和提交；不要只输出 HTML、代码块或整份 JSON；如果找不到这些工具，请提醒我先检查 MCP 客户端是否加载了配置。不要声称行程已经生效，也不要修改账单、成员或结算信息。',
     `我的要求：${task}`,
   ].join('\n');

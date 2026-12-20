@@ -53,7 +53,7 @@ export function opForAttrsPatch(trip: Trip, placeId: string, patch: PlaceAttrsPa
 export function opForRatingPatch(trip: Trip, placeId: string, patch: RatingPatch): TripOp {
   if (!trip.places[placeId]) throw new Error('地点不存在');
   if ('score' in patch || 'platform' in patch || 'ticket' in patch) {
-    throw new Error('评分 / 平台 / 门票文本不在 Trip v1 中维护');
+    throw new Error('评分 / 平台 / 门票文本不支持在此处修改');
   }
   const rating: TripPlaceRatingPatch = {};
   if ('verdict' in patch) rating.verdict = patch.verdict ?? null;

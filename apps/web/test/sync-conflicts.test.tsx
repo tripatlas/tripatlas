@@ -113,7 +113,8 @@ describe('同步冲突解决页', () => {
       </OnlineServicesProvider>,
     );
     const back = await screen.findByTestId('sync-conflicts-back');
-    expect(back.textContent).toContain('返回');
+    expect(back.getAttribute('aria-label')).toBe('返回');
+    expect(back.textContent?.trim()).toBe('');
     fireEvent.click(back);
     expect(await screen.findByTestId('itinerary-origin')).toBeTruthy();
     cleanup();

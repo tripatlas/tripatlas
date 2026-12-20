@@ -152,12 +152,12 @@ export interface StoredTripResult extends CompileTripResult {
 export function compileStoredTrip(raw: unknown, plan: unknown): StoredTripResult {
   const context = tripPlanContextFromPlan(plan);
   if (!isTripV1(raw)) {
-    throw new Error('行程数据不是 Trip v1 作者态（v:1），拒绝按旧格式解析');
+    throw new Error('行程数据格式无效，无法读取');
   }
   const validation = validateTrip(raw, context);
   const blocking = validation.filter((issue) => issue.severity === 'blocking');
   if (blocking.length > 0) {
-    throw new Error(`行程数据未通过 Trip v1 校验：${blocking.slice(0, 2).map((i) => `${i.path}：${i.message}`).join('；')}`);
+    throw new Error(`行程数据校验未通过：${blocking.slice(0, 2).map((i) => `${i.path}：${i.message}`).join('；')}`);
   }
   const normalized = normalizeTrip(raw, context);
   return { ...compileTrip(normalized, context), validation };
@@ -167,12 +167,12 @@ export function compileStoredTrip(raw: unknown, plan: unknown): StoredTripResult
 export function prepareStoredTrip(raw: unknown, plan: unknown): StoredTripResult {
   const context = tripPlanContextFromPlan(plan);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('行程数据必须是 Trip v1 JSON 对象');
+    throw new Error('行程数据格式无效');
   }
   const validation = validateTrip(raw, context);
   const blocking = validation.filter((issue) => issue.severity === 'blocking');
   if (blocking.length > 0) {
-    throw new Error(`行程未通过 Trip v1 校验：${blocking.slice(0, 3).map((i) => `${i.path}：${i.message}`).join('；')}`);
+    throw new Error(`行程校验未通过：${blocking.slice(0, 3).map((i) => `${i.path}：${i.message}`).join('；')}`);
   }
   const normalized = normalizeTrip(raw as Trip, context);
   return { ...compileTrip(normalized, context), validation };
@@ -181,6 +181,6 @@ export function prepareStoredTrip(raw: unknown, plan: unknown): StoredTripResult
 /** 用基准 v1 应用一组语义操作（读取 → 应用 → 写入前校验编译由上层完成）。 */
 export function normalizeStoredTrip(raw: unknown, plan: unknown): Trip {
   const context = tripPlanContextFromPlan(plan);
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('行程数据必须是 Trip v1 JSON 对象');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('行程数据格式无效');
   return normalizeTrip(raw as Trip, context);
 }

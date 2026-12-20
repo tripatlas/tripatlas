@@ -202,14 +202,14 @@ describe('Trip v1 存储真源的编译与校验', () => {
     expect(compiled.provenance.segments['__stay-1']?.step_id).toBeNull();
     const legacyView = compiled.view as unknown;
     expect(isTripV1(legacyView)).toBe(false);
-    expect(() => compileStoredTrip(legacyView, ZHANGJIAJIE_PLAN)).toThrow(/Trip v1/);
+    expect(() => compileStoredTrip(legacyView, ZHANGJIAJIE_PLAN)).toThrow(/行程数据格式无效/);
     expect(() => prepareStoredTrip(legacyView, ZHANGJIAJIE_PLAN)).toThrow();
   });
 
   it('prepareStoredTrip 拒绝 blocking 问题并规范化可修复的缺省字段', () => {
     const broken = golden();
     broken.days[0]!.steps[0]!.id = 'd1-2';
-    expect(() => prepareStoredTrip(broken, ZHANGJIAJIE_PLAN)).toThrow(/Trip v1 校验/);
+    expect(() => prepareStoredTrip(broken, ZHANGJIAJIE_PLAN)).toThrow(/行程校验未通过/);
 
     const messy = golden() as unknown as Record<string, unknown>;
     (messy['extra_root'] as unknown) = 'drop me';

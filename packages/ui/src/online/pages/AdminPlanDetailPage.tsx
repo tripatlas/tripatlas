@@ -5,7 +5,7 @@
  * break-glass 二次确认、填写原因并取得限时授权后才能读取，查看与撤销全程审计。
  */
 import { useState, type InputHTMLAttributes } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
@@ -20,6 +20,7 @@ import type {
   OnlineAdminBreakGlassGrant,
   OnlineAdminPlanContent,
 } from '@tripatlas/core/contracts/services';
+import { PageHeader } from '../components/PageHeader.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { formatDateTime } from '../lib/date.js';
 import { useOnlineServices } from '../services.js';
@@ -129,12 +130,7 @@ export function AdminPlanDetailPage(): JSX.Element {
 
   return (
     <div style={{ maxWidth: 960, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-        <h1 style={{ fontSize: 20, margin: 0, flex: 1 }}>计划只读详情</h1>
-        <Button component={Link} to="/admin" size="small">
-          返回平台管理
-        </Button>
-      </div>
+      <PageHeader title="计划只读详情" backTo="/admin" backTestId="admin-plan-back" />
 
       {detail.loading ? <div className="ta-small ta-muted">正在加载…</div> : null}
       {detail.error ? (

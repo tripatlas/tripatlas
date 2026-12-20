@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
+import { PageHeader } from './components/PageHeader.js';
 import { OnlineApiError, useOnlineServices, type OnlineMember } from './services.js';
 
 /** 把接受邀请失败翻译成用户可理解的提示。 */
@@ -44,7 +45,7 @@ export function InviteAcceptPage(): JSX.Element {
   return (
     <div style={{ maxWidth: 520, margin: '40px auto', padding: '0 16px' }}>
       <Paper variant="outlined" sx={{ p: 3 }}>
-        <h1 style={{ fontSize: 20, marginTop: 0 }}>接受旅行邀请</h1>
+        <PageHeader title="接受旅行邀请" backTo="/plans" backTestId="invite-back" />
         {joined ? (
           <div data-testid="invite-accepted">
             <div className="ta-notice ta-notice--info" style={{ marginBottom: 16 }}>
@@ -81,9 +82,6 @@ export function InviteAcceptPage(): JSX.Element {
                 data-testid="invite-accept"
               >
                 {pending ? '正在加入…' : '接受邀请'}
-              </Button>
-              <Button component={Link} to="/plans">
-                返回我的计划
               </Button>
             </div>
           </>

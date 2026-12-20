@@ -1,0 +1,62 @@
+/**
+ * 二级页面页头：左侧统一为纯箭头返回按钮，后接标题与可选副标题，右侧可放操作区。
+ * 所有带返回的页面共用同一布局与间距，避免各页自行摆放「返回」文字按钮。
+ */
+import type { ReactNode } from 'react';
+import IconButton from '@mui/material/IconButton';
+import { Link } from 'react-router-dom';
+import { Icon } from './Icon.js';
+
+export interface PageHeaderProps {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  /** 返回目标路径（使用路由链接）。 */
+  backTo?: string;
+  /** 返回动作（自定义回退逻辑，与 backTo 二选一）。 */
+  onBack?: () => void;
+  /** 返回按钮 testid（供测试定位）。 */
+  backTestId?: string;
+  /** 右侧操作区。 */
+  actions?: ReactNode;
+}
+
+export function PageHeader({
+  title,
+  subtitle,
+  backTo,
+  onBack,
+  backTestId,
+  actions,
+}: PageHeaderProps): JSX.Element {
+  return (
+    <header className="ta-page-header">
+      {typeof onBack === 'function' ? (
+        <IconButton
+          className="ta-back-button"
+          aria-label="返回"
+          title="返回"
+          data-testid={backTestId}
+          onClick={onBack}
+        >
+          <Icon name="arrow-left" size={20} />
+        </IconButton>
+      ) : backTo ? (
+        <IconButton
+          className="ta-back-button"
+          aria-label="返回"
+          title="返回"
+          data-testid={backTestId}
+          component={Link}
+          to={backTo}
+        >
+          <Icon name="arrow-left" size={20} />
+        </IconButton>
+      ) : null}
+      <div className="ta-page-header__titles">
+        <h1 className="ta-page-header__title">{title}</h1>
+        {subtitle ? <p className="ta-page-header__subtitle">{subtitle}</p> : null}
+      </div>
+      {actions ? <div className="ta-page-header__actions">{actions}</div> : null}
+    </header>
+  );
+}

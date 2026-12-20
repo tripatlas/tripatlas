@@ -1,4 +1,4 @@
-﻿import { withTestServices } from './support/webHarness';
+import { withTestServices } from './support/webHarness';
 /**
  * 草稿页（确认导入 / 评审改动）测试。
  * ---------------------------------------------------------------
@@ -757,7 +757,8 @@ describe('无改动不升级版本', () => {
     expect(adopt.disabled).toBe(true);
     expect(adopt.textContent).toContain('无需采纳');
     const back = screen.getByTestId('draft-review-back');
-    expect(back.textContent?.trim()).toBe('返回');
+    expect(back.getAttribute('aria-label')).toBe('返回');
+    expect(back.textContent?.trim()).toBe('');
     expect(back.getAttribute('href')).toBeNull();
     fireEvent.click(back);
     expect(await screen.findByText('草稿列表占位')).toBeTruthy();
@@ -801,7 +802,8 @@ describe('返回按进入来源逐层退回', () => {
     });
     await screen.findByTestId('draft-change-list');
     const back = screen.getByTestId('draft-review-back');
-    expect(back.textContent?.trim()).toBe('返回');
+    expect(back.getAttribute('aria-label')).toBe('返回');
+    expect(back.textContent?.trim()).toBe('');
     fireEvent.click(back);
     expect(await screen.findByText('导入页占位')).toBeTruthy();
   });

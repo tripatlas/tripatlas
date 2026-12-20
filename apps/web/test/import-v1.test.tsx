@@ -82,7 +82,7 @@ async function openImportPage(): Promise<HTMLTextAreaElement> {
   render(<App />);
   await waitFor(() => expect(screen.getByText('我的旅行计划')).toBeTruthy(), { timeout: 10000 });
   await router.navigate(`/plans/${PLAN_ID}/import`);
-  return (await screen.findByPlaceholderText(/v": 1/)) as HTMLTextAreaElement;
+  return (await screen.findByPlaceholderText(/粘贴完整行程 JSON/)) as HTMLTextAreaElement;
 }
 
 describe('Trip v1 JSON 导入页', () => {
@@ -102,13 +102,19 @@ describe('Trip v1 JSON 导入页', () => {
     const userId = loginAt('owner@example.com');
     seedPlan(userId);
     const textarea = await openImportPage();
-    await waitFor(() => expect(textarea.placeholder).toContain('"v": 1'));
+    await waitFor(() => expect(textarea.placeholder).toContain('粘贴完整行程 JSON'));
     fireEvent.change(textarea, { target: { value: JSON.stringify(TRIP_V1) } });
 
     const result = await screen.findByTestId('import-result');
     expect(result.textContent).toContain('婺源一日');
-    expect(result.textContent).toContain('已通过 Trip v1 校验：1 天 · 2 个地点');
+    expect(result.textContent).toContain('行程校验通过：1 天 · 2 个地点');
     expect(document.body.textContent).toContain('当前计划尚无行程：可直接确认导入。');
+    // 导入前完整只读预览（同源渲染器），而不是只看标题和校验摘要
+    const preview = await screen.findByTestId('import-preview');
+    expect(preview.textContent).toContain('行程预览');
+    expect(preview.textContent).toContain('婺源');
+    expect(preview.textContent).toContain('杭州往返婺源');
+    expect(preview.querySelector('[data-testid="preview-after"]')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '确认导入' }));
     await waitFor(() => expect(fakeServer.state.versions).toHaveLength(1), { timeout: 10000 });
@@ -130,7 +136,7 @@ describe('Trip v1 JSON 导入页', () => {
     const base = await saveItineraryVersion({ planId: PLAN_ID, trip: TRIP_V1, source: 'import' });
 
     const textarea = await openImportPage();
-    await waitFor(() => expect(textarea.placeholder).toContain('"v": 1'));
+    await waitFor(() => expect(textarea.placeholder).toContain('粘贴完整行程 JSON'));
     await waitFor(() => expect(screen.getByText(/当前计划已有行程：导入会先生成草稿/)).toBeTruthy());
     fireEvent.change(textarea, {
       target: { value: JSON.stringify({ ...TRIP_V1, title: '婺源慢游', days: [{ ...TRIP_V1.days[0]!, title: '慢游婺源' }] }) },
@@ -175,6 +181,7 @@ describe('Trip v1 JSON 导入页', () => {
     fireEvent.change(textarea, { target: { value: '不是 JSON' } });
     const result = await screen.findByTestId('import-result');
     expect(result.textContent).toContain('不是合法的 JSON');
+    expect(screen.queryByTestId('import-preview')).toBeNull();
     expect((screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '先存草稿' }) as HTMLButtonElement).disabled).toBe(true);
 
@@ -190,7 +197,7 @@ describe('Trip v1 JSON 导入页', () => {
         }),
       },
     });
-    await waitFor(() => expect(screen.getByTestId('import-result').textContent).toContain('仅支持 Trip v1 行程'));
+    await waitFor(() => expect(screen.getByTestId('import-result').textContent).toContain('不是有效的行程数据'));
     expect((screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement).disabled).toBe(true);
 
     // 校验失败（末日没有返程交通）→ 展示具体校验信息，不能提交
@@ -199,7 +206,7 @@ describe('Trip v1 JSON 导入页', () => {
       days: [{ title: '没有返程', steps: [TRIP_V1.days[0]!.steps[0]!] }],
     };
     fireEvent.change(textarea, { target: { value: JSON.stringify(broken) } });
-    await waitFor(() => expect(screen.getByTestId('import-result').textContent).toContain('Trip v1 校验'));
+    await waitFor(() => expect(screen.getByTestId('import-result').textContent).toContain('校验未通过'));
     expect((screen.getByRole('button', { name: '确认导入' }) as HTMLButtonElement).disabled).toBe(true);
     expect(fakeServer.state.drafts).toHaveLength(0);
     expect(fakeServer.state.versions).toHaveLength(0);

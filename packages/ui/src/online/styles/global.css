@@ -1703,23 +1703,7 @@ article.daycard > .ta-rec__panel{
   padding: 40px;
 }
 
-.ta-review-head{
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 12px;
-}
 
-
-
-.ta-review-title{
-  margin: 0;
-  font-size: 20px;
-}
-
-.ta-review-subtitle{
-  margin-top: 2px;
-}
 
 .ta-review-summary{
   display: flex;
@@ -2506,7 +2490,7 @@ article.daycard > .ta-rec__panel{
 .ta-import-page{
   max-width: 900px;
   margin: 0 auto;
-  padding: 0 12px 104px;
+  padding: 20px 16px 104px;
 }
 
 .ta-import-title{
@@ -3299,29 +3283,62 @@ article.daycard > .ta-rec__panel{
   }
 }
 
-/* ── 草稿页 / 确认页：返回按钮、分段控件、与行程一致的日期筛选 ── */
-.ta-back-button.MuiButton-root{
-  align-self: flex-start;
-  min-height: 36px;
-  padding: 5px 12px 5px 9px;
-  border-radius: 999px;
-  border-color: var(--line-strong, var(--line));
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
-  text-transform: none;
-  background: var(--card);
+/* ── 二级页面页头：统一纯箭头返回按钮 + 标题 + 右侧操作区；分段控件与日期筛选 ── */
+.ta-page-header{
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 16px;
 }
 
-.ta-back-button.MuiButton-root:hover{
+.ta-page-header__titles{
+  flex: 1;
+  min-width: 0;
+}
+
+.ta-page-header__title{
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+
+.ta-page-header__subtitle{
+  margin: 2px 0 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ta-page-header__actions{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 36px;
+}
+
+.ta-back-button.MuiIconButton-root{
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  margin-left: -6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+}
+
+.ta-back-button.MuiIconButton-root:hover{
   border-color: var(--accent-line);
   background: var(--soft);
   color: var(--accent);
-}
-
-.ta-review-head{
-  gap: 10px;
-  margin-bottom: 14px;
 }
 
 .ta-segmented{
@@ -3650,7 +3667,13 @@ article.daycard > .ta-rec__panel{
 }
 
 @media (max-width: 768px){
-  .ta-back-button.MuiButton-root{
+  .ta-back-button.MuiIconButton-root{
+    width: 44px;
+    height: 44px;
+  }
+
+  .ta-page-header__title,
+  .ta-page-header__actions{
     min-height: 44px;
   }
 

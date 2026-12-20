@@ -685,7 +685,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       try {
         prepared = prepareStoredTrip(body.trip, plan);
       } catch (error) {
-        throw new Error(error instanceof Error ? error.message : '草稿不是有效的 Trip v1 行程');
+        throw new Error(error instanceof Error ? error.message : '草稿内容不是有效的行程数据');
       }
       const record: DraftRecord = {
         id: newId('draft'),

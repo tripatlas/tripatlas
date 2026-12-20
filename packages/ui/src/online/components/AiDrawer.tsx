@@ -3,7 +3,8 @@
  *
  * 两种方式：
  * 1. 平台 AI：基于当前行程生成修改草稿，进入评审页；
- * 2. 外部 AI：MCP 直连（平台开启时），以及只读文本与只读链接。
+ * 2. 外部 AI：MCP 直连（平台开启时）、复制局部补丁提示词后粘贴 {reply, ops} 生成草稿，
+ *    以及只读文本与只读链接。
  *
  * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持，统一置灰。
  */
@@ -20,6 +21,14 @@ import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { Icon } from './Icon.js';
 
+import {
+  buildTripPatchPrompt,
+  isTripV1,
+  parseTripPatchOutput,
+  tripPlanContextFromPlan,
+  tripPlanContextFromTrip,
+  type Trip,
+} from '@tripatlas/core';
 import type { TripData } from '@tripatlas/core/types';
 
 import type {
@@ -67,6 +76,10 @@ export interface AiDrawerProps {
   open: boolean;
   onClose: () => void;
   trip: TripData;
+  /** 当前生效版本的 Trip v1 真源；用于生成外部 AI 可用的局部补丁提示词。 */
+  baseTrip?: Trip;
+  /** 计划资料（可选），用于给补丁提示词补充出发地/日期/预算约束。 */
+  plan?: unknown;
   planId: string;
   /** 当前生效版本 ID；基于当前行程改写时作为基准版本。 */
   baseVersionId?: string;
@@ -116,6 +129,8 @@ export function AiDrawer({
   open,
   onClose,
   trip,
+  baseTrip,
+  plan,
   planId,
   baseVersionId,
   baseVersionNo,
@@ -145,6 +160,11 @@ export function AiDrawer({
   const [readonlyBusy, setReadonlyBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
+  const [patchPromptCopied, setPatchPromptCopied] = useState(false);
+  const [externalPatchText, setExternalPatchText] = useState('');
+  const [externalPatchBusy, setExternalPatchBusy] = useState(false);
+  const [externalPatchError, setExternalPatchError] = useState<string | null>(null);
+  const [externalPatchReply, setExternalPatchReply] = useState<string | null>(null);
 
   const canRead = permissions.can('itinerary:read');
   const canWrite = permissions.can('itinerary:write');
@@ -239,9 +259,10 @@ export function AiDrawer({
     };
   }, [jobId, navigate, onClose, planId, services]);
 
-  const handleCopy = useCallback(async (text: string, message: string): Promise<void> => {
+  const handleCopy = useCallback(async (text: string, message: string): Promise<boolean> => {
     const ok = await copyText(text);
     setToast(ok ? message : '复制失败，请手动复制');
+    return ok;
   }, []);
 
   const handlePlatformSubmit = useCallback(async (): Promise<void> => {
@@ -326,6 +347,84 @@ export function AiDrawer({
     setPromptCopied(false);
   }, [mcpPrompt]);
 
+  /** 只有结构合法的 Trip 真源才能编辑；接口降级/旧数据传入的空对象或视图一律视为不可编辑。 */
+  const editableBaseTrip = useMemo(() => (baseTrip && isTripV1(baseTrip) ? baseTrip : null), [baseTrip]);
+
+  /** 补丁提示词使用的计划上下文：优先用计划资料，退而用当前行程真源推导。 */
+  const editPlanContext = useMemo(() => {
+    if (plan !== undefined && plan !== null) return tripPlanContextFromPlan(plan);
+    return editableBaseTrip ? tripPlanContextFromTrip(editableBaseTrip) : null;
+  }, [editableBaseTrip, plan]);
+
+  /** 不依赖 MCP 的局部补丁提示词：外部 AI 只需回 {reply, ops}。 */
+  const externalPatchPrompt = useMemo(() => {
+    if (!editableBaseTrip || !editPlanContext) return '';
+    return buildTripPatchPrompt({
+      plan: editPlanContext,
+      version_no: baseVersionNo ?? 1,
+      current_trip: editableBaseTrip,
+      extra_requirements: mcpRequirement,
+    });
+  }, [editableBaseTrip, baseVersionNo, editPlanContext, mcpRequirement]);
+
+  useEffect(() => {
+    setPatchPromptCopied(false);
+  }, [externalPatchPrompt]);
+
+  /** 应用外部 AI 返回的补丁：校验后先落成待审草稿，再进评审页完整预览。 */
+  const handleApplyExternalPatch = useCallback(async (): Promise<void> => {
+    setExternalPatchError(null);
+    setExternalPatchReply(null);
+    if (!editableBaseTrip || !editPlanContext) {
+      setExternalPatchError('当前版本缺少可编辑的行程数据，无法应用补丁；请刷新页面后重试。');
+      return;
+    }
+    if (!canWrite) {
+      setExternalPatchError('需要行程编辑权限才能应用补丁并生成草稿。');
+      return;
+    }
+    const raw = externalPatchText.trim();
+    if (!raw) {
+      setExternalPatchError('请先粘贴外部 AI 返回的 JSON 补丁');
+      return;
+    }
+    const parsed = parseTripPatchOutput(raw, { plan: editPlanContext, base_trip: editableBaseTrip });
+    if (!parsed.ok) {
+      setExternalPatchError(parsed.message);
+      return;
+    }
+    if (parsed.ops.length === 0) {
+      setExternalPatchReply(parsed.reply || '外部 AI 没有给出需要应用的改动。');
+      return;
+    }
+    setExternalPatchBusy(true);
+    try {
+      const created = await services.drafts.createDraft(planId, {
+        trip: parsed.trip,
+        source_channel: 'manual',
+        base_version_id: baseVersionId,
+        client_mutation_id: newId('mut'),
+      });
+      onClose();
+      navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
+    } catch (cause) {
+      setExternalPatchError(cause instanceof Error ? cause.message : '保存补丁草稿失败，请稍后重试');
+    } finally {
+      setExternalPatchBusy(false);
+    }
+  }, [
+    editableBaseTrip,
+    baseVersionId,
+    canWrite,
+    editPlanContext,
+    externalPatchText,
+    location,
+    navigate,
+    onClose,
+    planId,
+    services,
+  ]);
+
   const platformAvailable = Boolean(
     options?.can_generate && canWrite && source && (source === 'personal' ? options.personal_configured : options.platform_available),
   );
@@ -384,12 +483,12 @@ export function AiDrawer({
               和 AI 改
             </Typography>
             <Typography sx={{ mt: 0.5, fontSize: 12.5, color: 'text.secondary' }}>
-              可以直接让平台 AI 基于当前行程生成修改草稿，也可以用 MCP 连接外部 AI 或提供只读材料。
+              可以直接让平台 AI 基于当前行程生成修改草稿，也可以把修改提示词复制给外部 AI 后粘贴补丁，或用 MCP 连接外部 AI、提供只读材料。
             </Typography>
           </Box>
         ) : (
           <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-            可以直接让平台 AI 基于当前行程生成修改草稿，也可以用 MCP 连接外部 AI 或提供只读材料。
+            可以直接让平台 AI 基于当前行程生成修改草稿，也可以把修改提示词复制给外部 AI 后粘贴补丁，或用 MCP 连接外部 AI、提供只读材料。
           </Typography>
         )}
 
@@ -602,6 +701,92 @@ export function AiDrawer({
                 </Typography>
               </Box>
             )}
+
+                {/* 任意外部 AI 的局部补丁通道（不依赖 MCP） */}
+                <Box
+                  data-testid="ai-external-patch-card"
+                  sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}
+                >
+                  <Typography sx={{ fontSize: 13, fontWeight: 700 }}>复制修改提示词给任意外部 AI</Typography>
+                  <Typography sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
+                    不依赖 MCP：复制下面的提示词（含当前行程的相关切片与可用操作）发给任意外部 AI，AI 只回一个
+                    {' '}
+                    <code>{'{"reply","ops"}'}</code>
+                    {' '}
+                    补丁 JSON。把它的回复粘贴到下面，应用后会先生成待审草稿，在评审页可以完整预览改动并确认采纳。
+                  </Typography>
+                  {editableBaseTrip && externalPatchPrompt ? (
+                    <>
+                      <TextField
+                        sx={{ mt: 1 }}
+                        multiline
+                        fullWidth
+                        minRows={4}
+                        value={externalPatchPrompt}
+                        InputProps={{ readOnly: true }}
+                        inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
+                      />
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        sx={{ mt: 1 }}
+                        data-testid="ai-external-prompt-copy"
+                        onClick={() => {
+                          void handleCopy(externalPatchPrompt, '修改提示词已复制').then((ok) => {
+                            setPatchPromptCopied(ok);
+                          });
+                        }}
+                      >
+                        {patchPromptCopied ? '已复制' : '复制修改提示词'}
+                      </Button>
+                      <TextField
+                        sx={{ mt: 1.5 }}
+                        multiline
+                        fullWidth
+                        minRows={3}
+                        label="粘贴外部 AI 返回的补丁 JSON"
+                        placeholder='{"reply":"…","ops":[…]}'
+                        value={externalPatchText}
+                        onChange={(event) => {
+                          setExternalPatchText(event.target.value);
+                          setExternalPatchError(null);
+                          setExternalPatchReply(null);
+                        }}
+                        inputProps={{ 'data-testid': 'ai-external-patch-input' }}
+                      />
+                      <Button
+                        size="small"
+                        variant="contained"
+                        fullWidth
+                        sx={{ mt: 1 }}
+                        data-testid="ai-external-patch-apply"
+                        disabled={!canWrite || externalPatchBusy || !externalPatchText.trim()}
+                        onClick={() => void handleApplyExternalPatch()}
+                      >
+                        {externalPatchBusy ? '正在应用…' : '应用补丁并预览草稿'}
+                      </Button>
+                      {!canWrite ? (
+                        <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
+                          需要行程编辑权限才能应用补丁并生成草稿。
+                        </Typography>
+                      ) : null}
+                      {externalPatchError ? (
+                        <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-error">
+                          {externalPatchError}
+                        </Alert>
+                      ) : null}
+                      {externalPatchReply ? (
+                        <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-reply">
+                          {externalPatchReply}
+                        </Alert>
+                      ) : null}
+                    </>
+                  ) : (
+                    <Typography sx={{ mt: 1, fontSize: 12, color: 'text.secondary' }} data-testid="ai-external-prompt-missing">
+                      当前版本缺少可编辑的行程数据，暂时无法生成修改提示词；请刷新到最新版本。
+                    </Typography>
+                  )}
+                </Box>
 
                 {/* 只读材料与链接 */}
                 <Box data-testid="ai-readonly-card" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>

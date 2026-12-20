@@ -11,11 +11,12 @@
  */
 
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
+import { PageHeader } from './components/PageHeader.js';
 import PlatformDatePicker from './components/PlatformDatePicker.js';
 import { SyncConflictEntry } from './components/SyncConflictEntry.js';
 import { useAsyncData } from './hooks/useAsyncData.js';
@@ -78,6 +79,7 @@ export function PlanProfilePage(): JSX.Element {
   const services = useOnlineServices();
   const { planId = '' } = useParams<{ planId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { data: plan, loading, error: planError, reload: reloadPlan } = useAsyncData<OnlinePlanDetail | undefined>(
     () => (planId ? services.plans.getPlan(planId) : Promise.resolve(undefined)),
     [planId, services],
@@ -181,17 +183,17 @@ export function PlanProfilePage(): JSX.Element {
 
   return (
     <div className="ta-page" style={{ maxWidth: 720 }}>
-      <div className="ta-pagehead">
-        <div>
-          <h1 className="ta-pagehead__title" style={{ fontSize: 24 }}>
-            补充计划资料
-          </h1>
-          <p className="ta-pagehead__sub">
-            这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。
-          </p>
-        </div>
-        {plan.sync_bound === true ? <SyncConflictEntry planId={planId} syncBound /> : null}
-      </div>
+      <PageHeader
+        title="补充计划资料"
+        subtitle="这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。"
+        onBack={() => {
+          if (location.key && location.key !== 'default') navigate(-1);
+          else navigate(`/plans/${planId}/itinerary`);
+        }}
+        backTestId="profile-back"
+        actions={plan.sync_bound === true ? <SyncConflictEntry planId={planId} syncBound /> : null}
+      />
+
 
       <div className="ta-card" style={{ padding: 20 }}>
         <div style={{ display: 'grid', gap: 16 }}>

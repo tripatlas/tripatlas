@@ -1,23 +1,28 @@
 /**
- * 生成行程页：平台内 AI 生成 + 交给外部 AI（MCP 直接生成）。
+ * 生成行程页：平台内 AI 生成 + 交给外部 AI。
  * ---------------------------------------------------------------
  * 平台内方式（默认）由服务端异步任务产出待审草稿。
- * 外部方式通过 MCP 让外部 AI 读取计划资料并提交待审草稿，不用下载或导回文件。
+ * 外部方式有两条并行通道：
+ * 1. MCP 直连（平台开启时）：外部 AI 读取计划资料并直接提交待审草稿；
+ * 2. 复制 Trip v1 提示词：任意外部 AI 返回 Trip v1 JSON，用户带到导入页
+ *    粘贴后在同一渲染器里完整预览、校验并采纳或存草稿。
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
+import { buildTripGenerationPrompt, tripPlanContextFromPlan } from '@tripatlas/core';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from '../services.js';
 import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
+import { PageHeader } from '../components/PageHeader.js';
 import { PlatformAiGeneratePanel } from '../components/PlatformAiGeneratePanel.js';
 import { McpConnectionPanel } from '../components/McpConnectionPanel.js';
 import { McpPromptBlock } from '../components/McpPromptBlock.js';
@@ -37,6 +42,8 @@ function planDaysOf(from?: string, to?: string): number | undefined {
 /** 生成行程页：平台内 AI 生成 + 交给外部 AI。 */
 export function TemplatePage(): JSX.Element {
   const services = useOnlineServices();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [mode, setMode] = useState<GenerateMode>(
     searchParams.get('mode') === 'template' ? 'template' : 'platform',
@@ -77,7 +84,6 @@ export function TemplatePage(): JSX.Element {
           next.delete('mode');
           next.delete('extra');
         }
-        next.delete('channel');
         return next.toString() === prev.toString() ? prev : next;
       },
       { replace: true },
@@ -104,25 +110,36 @@ export function TemplatePage(): JSX.Element {
     });
   }, [detail, extra, mcpAccess?.endpoint, selectedPlanId, summary]);
 
+  /** 任意外部 AI 可用的 Trip v1 整份生成提示词（不依赖 MCP）。 */
+  const generationPrompt = useMemo(() => {
+    const base = detail ?? summary;
+    if (!base) return '';
+    return buildTripGenerationPrompt({
+      plan: tripPlanContextFromPlan(base),
+      extra_requirements: extra.trim(),
+    });
+  }, [detail, extra, summary]);
+
   /** 复制。 */
   const handleCopy = async (text: string, key: string): Promise<void> => {
     const ok = await copyText(text);
     setCopied(ok ? key : null);
   };
 
+  /** 返回上一级；直接打开本页（无上级历史）时回到计划列表。 */
+  const handleBack = (): void => {
+    if (location.key && location.key !== 'default') navigate(-1);
+    else navigate('/plans');
+  };
+
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          marginBottom: 16,
-          flexWrap: 'wrap',
-        }}
-      >
-        <h1 style={{ margin: 0, fontSize: 20 }}>生成行程</h1>
-      </div>
+      <PageHeader
+        title="生成行程"
+        subtitle="用平台内 AI 或任意外部 AI 生成行程草稿，确认后再生效。"
+        onBack={handleBack}
+        backTestId="template-back"
+      />
 
       <Tabs
         value={mode}
@@ -176,6 +193,44 @@ export function TemplatePage(): JSX.Element {
               inputProps={{ 'data-testid': 'template-extra' }}
             />
           </div>
+
+          <Paper variant="outlined" sx={{ p: 2, mb: '14px' }} data-testid="template-prompt-card">
+            <div style={{ fontWeight: 700, marginBottom: 8 }}>用任意外部 AI 生成行程</div>
+            <p className="ta-small ta-muted" style={{ marginTop: 0 }} data-testid="template-prompt-steps">
+              不用配置 MCP：复制下面的完整提示词发给任意外部 AI，AI 只需返回一份完整行程 JSON
+              （不要 HTML 页面）。拿到回复后点「去导入并预览」，在导入页粘贴 JSON
+              即可在同源渲染器里完整预览、校验，再确认导入或先存草稿。
+            </p>
+            <TextField
+              multiline
+              fullWidth
+              minRows={6}
+              value={generationPrompt}
+              placeholder="请先选择计划"
+              inputProps={{ readOnly: true, 'data-testid': 'template-prompt-text' }}
+            />
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <Button
+                variant="contained"
+                size="small"
+                disabled={!generationPrompt}
+                onClick={() => void handleCopy(generationPrompt, 'generation-prompt')}
+                data-testid="template-prompt-copy"
+              >
+                {copied === 'generation-prompt' ? '已复制' : '复制生成提示词'}
+              </Button>
+              <Button
+                component={Link}
+                to={selectedPlanId ? `/plans/${selectedPlanId}/import` : '/plans'}
+                variant="outlined"
+                size="small"
+                disabled={!selectedPlanId}
+                data-testid="template-prompt-import"
+              >
+                去导入并预览
+              </Button>
+            </div>
+          </Paper>
 
           {mcpEnabled ? (
             <div className="ta-template-mcp" data-testid="template-mcp-panel">

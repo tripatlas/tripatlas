@@ -5,7 +5,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import type { Trip } from '@tripatlas/core';
 import type { Permissions } from '@tripatlas/ui/online';
+
+const draftMock = vi.hoisted(() => ({
+  calls: [] as Array<{ planId: string; body: Record<string, unknown> }>,
+}));
 
 const aiMock = vi.hoisted(() => ({
   channels: {
@@ -72,6 +77,19 @@ vi.mock('../src/services/http/ai', () => ({
   }),
 }));
 
+vi.mock('../src/services/http/drafts', () => ({
+  draftsApi: {
+    create: vi.fn(async (planId: string, body: Record<string, unknown>) => {
+      draftMock.calls.push({ planId, body });
+      return { id: 'draft_ext_1', plan_id: planId, status: 'pending' };
+    }),
+    get: vi.fn(),
+    reject: vi.fn(),
+    discard: vi.fn(),
+    list: vi.fn(),
+  },
+}));
+
 vi.mock('../src/services/http/onlineApi', () => ({
   getAiGenerationOptions: vi.fn(async () => repoMock.options),
   startAiGeneration: vi.fn(async (_planId: string, input: Record<string, unknown>) => {
@@ -112,7 +130,23 @@ vi.mock('../src/services/http/onlineApi', () => ({
 
 const { AiDrawer: SharedAiDrawer } = await import('@tripatlas/ui/online');
 const AiDrawer = withTestServices(SharedAiDrawer);
-const { buildEditTrip } = await import('./support/editHarness');
+const { buildEditTrip, buildEditTripV1 } = await import('./support/editHarness');
+
+/** 带末日返程高铁的 v1 基准（供外部 AI 补丁通过语义校验）。 */
+function editableBaseTrip(): Trip {
+  const base = buildEditTripV1();
+  base.places['p4'] = { name: '杭州', type: 'city', city: '杭州' };
+  base.days[1]?.steps.push({
+    id: 's5',
+    place: 'p4',
+    do: '高铁返回杭州',
+    slot: 'evening',
+    move: { mode: 'rail', how: '高铁 大理→杭州' },
+  });
+  return base;
+}
+
+const EDIT_PLAN = { title: '大理两日', origin: '杭州', destinations: ['大理'], days: 2, travelers: 2 };
 
 let writeTextMock: ReturnType<typeof vi.fn>;
 let createObjectURLMock: ReturnType<typeof vi.fn>;
@@ -156,7 +190,15 @@ function LocationProbe({ testId, label }: { testId: string; label: string }): JS
   );
 }
 
-function renderDrawer(options: { permissions?: Permissions; baseVersionId?: string; baseVersionNo?: number } = {}): HTMLElement {
+function renderDrawer(
+  options: {
+    permissions?: Permissions;
+    baseVersionId?: string;
+    baseVersionNo?: number;
+    baseTrip?: Trip;
+    plan?: unknown;
+  } = {},
+): HTMLElement {
   const permissions = options.permissions ?? makePermissions(['itinerary:read', 'itinerary:write']);
   const { container } = render(
     <MemoryRouter initialEntries={['/']}>
@@ -168,6 +210,8 @@ function renderDrawer(options: { permissions?: Permissions; baseVersionId?: stri
               open
               onClose={() => undefined}
               trip={buildEditTrip()}
+              baseTrip={options.baseTrip ?? editableBaseTrip()}
+              plan={options.plan ?? EDIT_PLAN}
               planId="plan_edit"
               baseVersionId={options.baseVersionId ?? 'ver_active'}
               baseVersionNo={options.baseVersionNo ?? 2}
@@ -232,6 +276,7 @@ beforeEach(() => {
   };
   repoMock.rotateCalls = 0;
   repoMock.shareCalls = [];
+  draftMock.calls = [];
 
   writeTextMock = vi.fn(async () => undefined);
   Object.defineProperty(navigator, 'clipboard', {
@@ -452,5 +497,87 @@ describe('外部 AI 接入', () => {
     const entry = await screen.findByTestId('ai-import-entry');
     expect((entry as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('ai-import-entry-card').textContent).toContain('需要行程编辑权限');
+  });
+
+  it('不依赖 MCP：外部 AI 补丁提示词包含当前行程切片与操作规范，可复制', async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    const prompt = (screen.getByTestId('ai-external-prompt-text') as HTMLTextAreaElement).value;
+    expect(prompt).toContain('相关切片');
+    expect(prompt).toContain('ops');
+    expect(prompt).toContain('setStepDo');
+    expect(prompt).toContain('s4');
+    expect(prompt).toContain('addReminder');
+    fireEvent.click(screen.getByTestId('ai-external-prompt-copy'));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith(prompt));
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-external-prompt-copy').textContent).toContain('已复制'),
+    );
+  });
+
+  it('粘贴合法补丁 JSON：应用后生成待审草稿并跳到评审页预览', async () => {
+    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    const patch = JSON.stringify({
+      reply: '第二天下午改为环湖骑行',
+      ops: [{ op: 'setStepDo', step_id: 's4', do: '环湖骑行' }],
+    });
+    fireEvent.change(screen.getByTestId('ai-external-patch-input'), { target: { value: patch } });
+    fireEvent.click(screen.getByTestId('ai-external-patch-apply'));
+    const route = await screen.findByTestId('draft-route');
+    expect(route).toBeTruthy();
+    expect(draftMock.calls).toHaveLength(1);
+    expect(draftMock.calls[0]?.planId).toBe('plan_edit');
+    expect(draftMock.calls[0]?.body['source_channel']).toBe('manual');
+    expect(draftMock.calls[0]?.body['base_version_id']).toBe('ver_active');
+    const trip = draftMock.calls[0]?.body['trip'] as Trip;
+    expect(trip.v).toBe(1);
+    expect(trip.days[1]?.steps[0]?.do).toBe('环湖骑行');
+    expect(String(draftMock.calls[0]?.body['client_mutation_id'] ?? '').length).toBeGreaterThan(0);
+  });
+
+  it('粘贴非 JSON 补丁：显示错误且不创建草稿', async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    fireEvent.change(screen.getByTestId('ai-external-patch-input'), { target: { value: '不是 JSON' } });
+    fireEvent.click(screen.getByTestId('ai-external-patch-apply'));
+    const error = await screen.findByTestId('ai-external-patch-error');
+    expect(error.textContent).toContain('补丁');
+    expect(draftMock.calls).toHaveLength(0);
+    expect(screen.queryByTestId('draft-route')).toBeNull();
+  });
+
+  it('外部 AI 只返回回答（空 ops）：展示 reply，不创建草稿', async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    fireEvent.change(screen.getByTestId('ai-external-patch-input'), {
+      target: { value: JSON.stringify({ reply: '配色请在界面主题中调整，行程内容无需改动', ops: [] }) },
+    });
+    fireEvent.click(screen.getByTestId('ai-external-patch-apply'));
+    const reply = await screen.findByTestId('ai-external-patch-reply');
+    expect(reply.textContent).toContain('配色请在界面主题中调整');
+    expect(draftMock.calls).toHaveLength(0);
+  });
+
+  it('没有编辑权限时禁用应用补丁按钮并说明原因', async () => {
+    renderDrawer({ permissions: makePermissions(['itinerary:read']) });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    expect((screen.getByTestId('ai-external-patch-apply') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('ai-external-patch-card').textContent).toContain(
+      '需要行程编辑权限才能应用补丁并生成草稿',
+    );
+  });
+
+  it('当前版本缺少有效行程数据时：不崩溃，提示刷新并隐藏补丁输入', async () => {
+    renderDrawer({ baseTrip: {} as Trip });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    expect(await screen.findByTestId('ai-external-prompt-missing')).toBeTruthy();
+    expect(screen.queryByTestId('ai-external-prompt-text')).toBeNull();
+    expect(screen.queryByTestId('ai-external-patch-apply')).toBeNull();
   });
 });

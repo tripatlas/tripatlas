@@ -111,7 +111,7 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
   if (blocking.length > 0) {
     return {
       ok: false,
-      message: `Trip v1 校验未通过：${formatTripIssues(blocking)}`,
+      message: `行程校验未通过：${formatTripIssues(blocking)}`,
       issues: validationIssues,
       parsed: true,
     };
@@ -134,7 +134,7 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
     ];
     return {
       ok: false,
-      message: `Trip v1 编译视图未通过结构校验：${first?.message ?? '未知错误'}`,
+      message: `行程视图未通过结构校验：${first?.message ?? '未知错误'}`,
       issues,
       parsed: true,
     };

@@ -1,9 +1,7 @@
 /**
  * 草稿页（`/plans/:planId/drafts/:draftId`）。
  * ---------------------------------------------------------------
- * 按来源分流：
- * - 导入草稿（粘贴 / 文件）：轻量的「确认导入」页，只能采纳或放弃；
- * - AI / MCP / 手动草稿：单栏两视图（改动 / 完整行程），移动端与桌面共用一套布局。
+ * 单栏两视图（改动 / 完整行程）展示 AI / MCP / 手动整理的待审草稿，移动端与桌面共用一套布局。
  *
  * 性能约束：首屏只读草稿本身，不请求版本列表与版本内容；
  * 只有用户主动切到「改前」时才按需读取对应版本。行程正文由共享渲染器以
@@ -19,7 +17,7 @@ import { DraftReview, type DraftCompareTarget } from '../components/DraftReview.
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
-import { Icon } from '../components/Icon.js';
+import { PageHeader } from '../components/PageHeader.js';
 import { resolveBackTarget, scrollElementToTop } from '../lib/navigation.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import type { DiffTargets, TripDiff } from '@tripatlas/core/edit';
@@ -293,9 +291,7 @@ export function DraftReviewPage(): JSX.Element {
   if (loadError || !draft) {
     return (
       <div data-testid="draft-review-page" className="ta-review-page">
-        <div className="ta-review-head">
-          <h1>评审改动</h1>
-        </div>
+        <PageHeader title="评审改动" onBack={handleBack} backTestId="draft-review-back" />
         <div className="ta-notice ta-notice--danger ta-notice--stack" data-testid="draft-review-load-error">
           <div className="ta-notice__body">读取失败：{loadError ?? '草稿不存在'}</div>
           <div className="ta-notice__actions">
@@ -327,26 +323,16 @@ export function DraftReviewPage(): JSX.Element {
 
   return (
     <div ref={pageRef} data-testid="draft-review-page" className="ta-review-page">
-      <header className="ta-review-head">
-        <Button
-          variant="outlined"
-          size="small"
-          className="ta-back-button"
-          startIcon={<Icon name="arrow-left" size={16} />}
-          data-testid="draft-review-back"
-          onClick={handleBack}
-        >
-          返回
-        </Button>
-        <div>
-          <h1 className="ta-review-title">{isFirstVersion ? '首版行程' : '修改草稿'}</h1>
-          <p className="ta-muted ta-small ta-review-subtitle">
-            {isFirstVersion
-              ? `《${tripTitle}》首次生成：先完整看看内容，采纳后就会成为正式行程。`
-              : `《${tripTitle}》的修改草稿：先看改了什么，再决定采纳或打回。`}
-          </p>
-        </div>
-      </header>
+      <PageHeader
+        title={isFirstVersion ? '首版行程' : '修改草稿'}
+        subtitle={
+          isFirstVersion
+            ? `《${tripTitle}》首次生成：先完整看看内容，采纳后就会成为正式行程。`
+            : `《${tripTitle}》的修改草稿：先看改了什么，再决定采纳或打回。`
+        }
+        onBack={handleBack}
+        backTestId="draft-review-back"
+      />
 
       {draft.expired ? (
         <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="draft-review-expired-banner">

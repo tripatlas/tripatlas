@@ -24,7 +24,7 @@ import {
   formatSyncConflictValue,
 } from '@tripatlas/core/sync';
 
-import { Icon } from '../components/Icon.js';
+import { PageHeader } from '../components/PageHeader.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import {
   notifySyncConflictsChanged,
@@ -96,29 +96,22 @@ export function SyncConflictsPage(): JSX.Element {
       sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }}
       data-testid="sync-conflicts-page"
     >
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Button
-          variant="outlined"
-          size="small"
-          className="ta-back-button"
-          startIcon={<Icon name="arrow-left" size={16} />}
-          onClick={handleBack}
-          data-testid="sync-conflicts-back"
-        >
-          返回
-        </Button>
-        <Typography variant="h5" component="h1" sx={{ flex: 1 }}>
-          同步冲突
-        </Typography>
-        <Button
-          variant="outlined"
-          onClick={state.reload}
-          disabled={state.loading}
-          data-testid="sync-conflicts-refresh"
-        >
-          刷新
-        </Button>
-      </Stack>
+      <PageHeader
+        title="同步冲突"
+        onBack={handleBack}
+        backTestId="sync-conflicts-back"
+        actions={
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={state.reload}
+            disabled={state.loading}
+            data-testid="sync-conflicts-refresh"
+          >
+            刷新
+          </Button>
+        }
+      />
 
       {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>

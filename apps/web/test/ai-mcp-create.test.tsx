@@ -169,6 +169,12 @@ describe('buildMcpPrompt 从零 / 修改两种场景', () => {
     expect(prompt).toContain('必须调用上述 TripAtlas MCP 工具');
     expect(prompt).toContain('review_path');
     expect(prompt).not.toContain('请只输出一个 JSON');
+    // 工具参数与作者态一致：create_draft 传 trip（完整行程 JSON），不再提 TripData / skeleton / payload
+    expect(prompt).toContain('"v": 1');
+    expect(prompt).toContain('trip');
+    expect(prompt).not.toContain('TripData');
+    expect(prompt).not.toContain('skeleton');
+    expect(prompt).not.toContain('payload');
   });
 
   it('修改行程：未填要求时提醒补充，填了则原样带上', () => {
@@ -187,6 +193,9 @@ describe('buildMcpPrompt 从零 / 修改两种场景', () => {
     expect(filled).toContain('太赶了：第一天下午轻松一点');
     expect(filled).toContain('get_trip');
     expect(filled).toContain('create_draft');
+    expect(filled).toContain('"v": 1');
+    expect(filled).not.toContain('TripData');
+    expect(filled).not.toContain('payload');
   });
 });
 
@@ -260,5 +269,40 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(screen.getByTestId('template-mcp-disabled-note').textContent).toContain('平台暂未开启外部 AI 接入（MCP）');
     expect(screen.queryByTestId('template-mcp-panel')).toBeNull();
     expect(screen.queryByText(/HTML 模板/)).toBeNull();
+  });
+
+  it('MCP 未开启：仍可复制完整生成提示词，并去导入页粘贴 JSON 预览', async () => {
+    mocks.access = {
+      enabled: false,
+      endpoint: 'https://tripatlas.example.test/api/mcp',
+      has_token: false,
+      token: null,
+      token_hint: null,
+      created_at: null,
+      last_used_at: null,
+    };
+    renderPage('/templates?mode=template&plan=plan_new&extra=亲子节奏');
+    const card = await screen.findByTestId('template-prompt-card');
+    expect(card.textContent).toContain('用任意外部 AI 生成行程');
+    await waitFor(() =>
+      expect((screen.getByTestId('template-prompt-text') as HTMLTextAreaElement).value).toContain('"v": 1'),
+    );
+    const prompt = (screen.getByTestId('template-prompt-text') as HTMLTextAreaElement).value;
+    expect(prompt).toContain('云岭两日');
+    expect(prompt).toContain('亲子节奏');
+    expect(prompt).not.toContain('HTML');
+
+    fireEvent.change(screen.getByTestId('template-extra'), { target: { value: '多安排自然风光' } });
+    await waitFor(() =>
+      expect((screen.getByTestId('template-prompt-text') as HTMLTextAreaElement).value).toContain('多安排自然风光'),
+    );
+    fireEvent.click(screen.getByTestId('template-prompt-copy'));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(1));
+    expect(String(writeTextMock.mock.calls[0]![0])).toContain('多安排自然风光');
+    await waitFor(() =>
+      expect(screen.getByTestId('template-prompt-copy').textContent).toContain('已复制'),
+    );
+    const importLink = screen.getByTestId('template-prompt-import');
+    expect(importLink.getAttribute('href')).toBe('/plans/plan_new/import');
   });
 });
