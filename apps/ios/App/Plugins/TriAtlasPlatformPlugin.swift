@@ -8,6 +8,7 @@ public class TriAtlasPlatformPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPick
     public let jsName = "TriAtlasPlatform"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "saveTextFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "saveBinaryFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "shareText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "copyText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pickFile", returnType: CAPPluginReturnPromise),
@@ -43,6 +44,40 @@ public class TriAtlasPlatformPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPick
                 let safeName = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
                 let target = exports.appendingPathComponent(safeName)
                 try content.write(to: target, atomically: true, encoding: .utf8)
+                guard let presenter = self.topViewController() else {
+                    call.reject("无法显示系统分享面板")
+                    return
+                }
+                let activity = UIActivityViewController(activityItems: [target], applicationActivities: nil)
+                activity.popoverPresentationController?.sourceView = presenter.view
+                presenter.present(activity, animated: true)
+                call.resolve(["uri": target.absoluteString, "mimeType": mimeType])
+            } catch {
+                call.reject("保存文件失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func saveBinaryFile(_ call: CAPPluginCall) {
+        let name = call.getString("name") ?? "tripatlas.bin"
+        let mimeType = call.getString("mimeType") ?? "application/octet-stream"
+        guard let base64 = call.getString("base64"), let data = Data(base64Encoded: base64) else {
+            call.reject("缺少或无法解析文件内容")
+            return
+        }
+        DispatchQueue.main.async {
+            do {
+                let documents = try FileManager.default.url(
+                    for: .documentDirectory,
+                    in: .userDomainMask,
+                    appropriateFor: nil,
+                    create: true
+                )
+                let exports = documents.appendingPathComponent("Exports", isDirectory: true)
+                try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+                let safeName = name.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+                let target = exports.appendingPathComponent(safeName)
+                try data.write(to: target, options: .atomic)
                 guard let presenter = self.topViewController() else {
                     call.reject("无法显示系统分享面板")
                     return

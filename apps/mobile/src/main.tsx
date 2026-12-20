@@ -1,4 +1,5 @@
 import { App as CapacitorApp } from '@capacitor/app';
+import { registerPlugin } from '@capacitor/core';
 import { StrictMode, useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -18,6 +19,11 @@ import {
 } from './onlineRuntime.js';
 import { createMobileServices } from './services.js';
 import { installSyncTriggers } from './syncTriggers.js';
+import { bytesToBase64 } from './adapters/attachmentFileStore.js';
+
+const BinaryFileNative = registerPlugin<{
+  saveBinaryFile(options: { name: string; mimeType: string; base64: string }): Promise<{ uri: string }>;
+}>('TriAtlasPlatform');
 
 // 在线底图凭证走构建期 Vite 环境变量；未配置时共享地图自动降级为示意图。
 setMapCredentialProvider(() => ({
@@ -150,7 +156,12 @@ async function boot(): Promise<void> {
         });
         return;
       }
-      throw new Error('本地模式暂不支持直接保存该类型的二进制文件');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      await BinaryFileNative.saveBinaryFile({
+        name: filename,
+        mimeType: blob.type || 'application/octet-stream',
+        base64: bytesToBase64(bytes),
+      });
     },
     async pickFiles(options = {}): Promise<File[]> {
       if (!services.platform?.pickFile) return [];

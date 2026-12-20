@@ -68,6 +68,51 @@ public class TriAtlasPlatformPlugin extends Plugin {
         startActivityForResult(call, intent, "saveFileResult");
     }
 
+    @PluginMethod
+    public void saveBinaryFile(PluginCall call) {
+        String base64 = call.getString("base64");
+        if (base64 == null) {
+            call.reject("缺少文件内容");
+            return;
+        }
+        String mimeType = call.getString("mimeType", "application/octet-stream");
+        String name = safeName(call.getString("name", "tripatlas.bin"));
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeType);
+        intent.putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, intent, "saveBinaryFileResult");
+    }
+
+    @ActivityCallback
+    private void saveBinaryFileResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK) {
+            call.reject("已取消保存");
+            return;
+        }
+        Intent data = result.getData();
+        Uri uri = data == null ? null : data.getData();
+        if (uri == null) {
+            call.reject("未选择保存位置");
+            return;
+        }
+        try {
+            byte[] bytes = Base64.decode(call.getString("base64", ""), Base64.DEFAULT);
+            String mimeType = call.getString("mimeType", "application/octet-stream");
+            try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "w")) {
+                if (out == null) throw new IllegalStateException("无法打开输出流");
+                out.write(bytes);
+            }
+            JSObject ret = new JSObject();
+            ret.put("uri", uri.toString());
+            ret.put("mimeType", mimeType);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("保存文件失败: " + e.getMessage(), e);
+        }
+    }
+
     @ActivityCallback
     private void saveFileResult(PluginCall call, ActivityResult result) {
         if (call == null) return;
