@@ -1,12 +1,12 @@
 /**
- * QA · E. 导入解析器：四级判定 + 7 维校验（AI 产出质量不可控时的容错与校验策略、两条必须写死的差异化校验规则、内容缺失处的总数与分级构成、导入校验结果码表 + 验收清单的「孤儿口碑的三个处理选项」到「内容缺失分级与不刷屏」条目）
+ * 回归 · E. 导入解析器：四级判定 + 7 维校验（AI 产出质量不可控时的容错与校验策略、两条必须写死的差异化校验规则、内容缺失处的总数与分级构成、导入校验结果码表 + 验收清单的「孤儿口碑的三个处理选项」到「内容缺失分级与不刷屏」条目）
  * ---------------------------------------------------------------
  * 期望值来源：
  * - AI 产出质量不可控时的容错与校验策略 四级判定表：L0 直接导入 / L1 允许导入 + 降级报告 / L2 预检面板 / L3 拒绝 + 3 条下一步；
  * - 两条必须写死的差异化校验规则 规则一：孤儿口碑 → `XREF_ORPHAN_RATING` → **L2**，默认动作 = `create_placeholder_place`；
  * - 两条必须写死的差异化校验规则 规则二 + 验收清单的「无公交明细段落的静默降级」条目：8 段无公交明细（walk 4 / city 4）→ **L1 静默降级**，不进预检；
  * - 验收清单的「内容缺失分级与不刷屏」条目：内容缺失共 **27 处**（9 无补充 + 10 无口碑 + 8 无公交明细），**预检面板仅 2 条**；
- * - 平台仓根 README 的「回归基线」章节的「无公交明细段落的 mode 分布」、「这 8 条不得出现在预检面板」、「长途段缺失才升级」条目：8 段的 mode 分布与"长途段才升级"的反向断言。
+ * - 数值基线中的「无公交明细段落的 mode 分布」、「这 8 条不得出现在预检面板」、「长途段缺失才升级」条目：8 段的 mode 分布与"长途段才升级"的反向断言。
  */
 import { describe, expect, it } from 'vitest';
 
@@ -26,7 +26,7 @@ function preflightItems(issues: ImportIssue[]): ImportIssue[] {
   return issues.filter((issue) => issue.severity === 'blocking');
 }
 
-describe('L0：内容完整 → 直接导入（AI 产出质量不可控时的容错与校验策略 L0 行 / 平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目）', () => {
+describe('L0：内容完整 → 直接导入（AI 产出质量不可控时的容错与校验策略 L0 行 / 数值基线中的「最小行程导入判定与均价取偶」条目）', () => {
   it('8 个内容维度齐全的最小行程 → level === L0，无 blocking、无 warn', () => {
     const result = parseImport(exportContractPackage(minimalTrip()));
     expect(result.level).toBe('L0');
@@ -38,7 +38,7 @@ describe('L0：内容完整 → 直接导入（AI 产出质量不可控时的容
     expect(result.payload?.trip).toBeDefined();
   });
 
-  it('L0 仍可往返无损（平台仓根 README 的「回归基线」章节的「最小行程往返 diff」条目）', () => {
+  it('L0 仍可往返无损（数值基线中的「最小行程往返 diff」条目）', () => {
     const trip = minimalTrip();
     const first = exportContractPackage(trip);
     const back = parseImport(first).payload?.trip;
@@ -46,7 +46,7 @@ describe('L0：内容完整 → 直接导入（AI 产出质量不可控时的容
     expect(JSON.parse(JSON.stringify(back))).toEqual(JSON.parse(JSON.stringify(trip)));
   });
 
-  it('平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目：low=100,high=101 → 均价 100（.5 取偶）', () => {
+  it('数值基线中的「最小行程导入判定与均价取偶」条目：low=100,high=101 → 均价 100（.5 取偶）', () => {
     const trip = minimalTrip();
     const summary = parseImport(exportContractPackage(trip)).summary;
     expect(summary.days).toBe(1);
@@ -91,7 +91,7 @@ describe('L1：缺内容维度 → 允许导入 + 降级报告（AI 产出质量
   });
 });
 
-describe('8 段无公交明细（两条必须写死的差异化校验规则 规则二 / 验收清单的「无公交明细段落的静默降级」条目 / 平台仓根 README 的「回归基线」章节的「无公交明细段落的 mode 分布」条目）', () => {
+describe('8 段无公交明细（两条必须写死的差异化校验规则 规则二 / 验收清单的「无公交明细段落的静默降级」条目 / 数值基线中的「无公交明细段落的 mode 分布」条目）', () => {
   const trip = referenceTrip();
 
   it('缺失 transit_details 的段恰为 8 段，mode 分布 = walk 4 + city 4，air/road 各 0', () => {
@@ -109,7 +109,7 @@ describe('8 段无公交明细（两条必须写死的差异化校验规则 规�
     expect(modes['road'] ?? 0).toBe(0);
   });
 
-  it('8 段的 ref 清单与平台仓根 README 的「回归基线」章节的「无公交明细段落的 mode 分布」条目 完全一致', () => {
+  it('8 段的 ref 清单与数值基线中的「无公交明细段落的 mode 分布」条目 完全一致', () => {
     const refs = trip.segments
       .filter((s) => !trip.transit_details[`${s.day_no}|${s.from_key}>${s.to_key}`])
       .map((s) => `${s.day_no}|${s.from_key}>${s.to_key}`)
@@ -137,13 +137,13 @@ describe('8 段无公交明细（两条必须写死的差异化校验规则 规�
     }
   });
 
-  it('这 8 段不得使导入结果升到 L2（平台仓根 README 的「回归基线」章节的「这 8 条不得出现在预检面板」条目 ③）', () => {
+  it('这 8 段不得使导入结果升到 L2（数值基线中的「这 8 条不得出现在预检面板」条目 ③）', () => {
     const result = parseImport(exportContractPackage(referenceTripWithoutOrphanRatings()));
     expect(result.level).not.toBe('L2');
     expect(result.level).toBe('L1');
   });
 
-  it('反向断言（平台仓根 README 的「回归基线」章节的「长途段缺失才升级」条目）：mode = air 且无 transit_details → 升级并进 L2', () => {
+  it('反向断言（数值基线中的「长途段缺失才升级」条目）：mode = air 且无 transit_details → 升级并进 L2', () => {
     const tampered = clone(referenceTripWithoutOrphanRatings());
     // 删除第 1 天航班的公交明细（长途段）
     const airRef = tampered.segments.find((s) => s.mode === 'air');
@@ -181,7 +181,7 @@ describe('8 段无公交明细（两条必须写死的差异化校验规则 规�
   });
 });
 
-describe('L2：孤儿口碑 → 预检面板（两条必须写死的差异化校验规则 规则一 / 验收清单的「孤儿口碑的三个处理选项」条目 / 平台仓根 README 的「回归基线」章节（已知数据特征基线））', () => {
+describe('L2：孤儿口碑 → 预检面板（两条必须写死的差异化校验规则 规则一 / 验收清单的「孤儿口碑的三个处理选项」条目 / 数值基线（已知数据特征基线））', () => {
   const result = parseImport(exportContractPackage(referenceTrip()));
 
   it('参考数据判为 L2（不是 L3 拒绝）', () => {
@@ -191,7 +191,7 @@ describe('L2：孤儿口碑 → 预检面板（两条必须写死的差异化校
     expect(result.payload?.trip).toBeDefined();
   });
 
-  it('恰好命中 2 条 XREF_ORPHAN_RATING，key 为 star / liuguo（平台仓根 README 的「回归基线」章节（已知数据特征基线））', () => {
+  it('恰好命中 2 条 XREF_ORPHAN_RATING，key 为 star / liuguo（数值基线（已知数据特征基线））', () => {
     const orphans = result.issues.filter((i) => i.code === ISSUE_CODES.XREF_ORPHAN_RATING);
     expect(orphans).toHaveLength(2);
     expect(orphans.map((i) => i.location.place_key).sort()).toEqual(['laohuai', 'wuming']);

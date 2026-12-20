@@ -1,7 +1,7 @@
 import '../../src/mapProvider';
 import { TestAppProviders } from '../support/webHarness';
 /**
- * QA 独立复核 · **已确认过的源码**（回归基线文件）。
+ * 回归复核 · **已确认过的源码**（固定样例文件）。
  * ---------------------------------------------------------------
  * 覆盖（全部已修复，断言全部为绿，防回归）：
  * （participant 视图泄露团队总额与全局结算清单）、
@@ -61,7 +61,7 @@ function makeExpense(id: string, payerId: string, yuan: number): FakeExpense {
  split_mode: 'equal',
  participants,
  shares: shareMap,
- note: `QA ${id}`,
+ note: `复核 ${id}`,
  receipts: [],
  revision: 1,
  created_at: NOW,

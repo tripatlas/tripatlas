@@ -159,7 +159,7 @@ export interface ShareLink {
   created_by: string;
 }
 
-/** 结算转账建议（平台仓根 README 的「核心口径」章节（结算算法口径）中的第 5 步）。 */
+/** 结算转账建议（结算口径中的第 5 步）。 */
 export interface SettlementTransfer {
   /** 付款方成员 id（净额 < 0）。 */
   from: string;
@@ -169,7 +169,7 @@ export interface SettlementTransfer {
   amount: number;
 }
 
-/** 结算结果（平台仓根 README 的「核心口径」章节（结算算法口径））。 */
+/** 结算结果（结算口径）。 */
 export interface Settlement {
   /** 每人应付（Σ 其份额），单位：分。 */
   due: Record<string, number>;

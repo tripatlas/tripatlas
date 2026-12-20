@@ -1,6 +1,6 @@
 ﻿import { TestServices } from '../support/webHarness';
 /**
- * QA 独立复核 · 同源渲染（任务 B）。
+ * 回归测试 · 同源渲染（任务 B）。
  * ---------------------------------------------------------------
  * 【与实现者测试完全独立】
  * 实现者的 `test/same-source-render.test.tsx` 比的是**侧栏 innerHTML 字符串**。

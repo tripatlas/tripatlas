@@ -11,7 +11,7 @@
  *   （不是挂载后的 fragment，也不是加了 CSS 作用域的版本）；
  * - `expected.json`：快照的 sha256 与字节数。
  *
- * 【与回归基线同源】直接复用 `src/data/referenceTrip.ts` 导出的
+ * 【与参考样例同源】直接复用 `test/support/data/referenceTrip.ts` 导出的
  * `buildReferenceTrip()`；核心包与 Web 端测试都读取这同一份快照与期望值。
  *
  * 【为什么要用 vite-node】因为要复用 TS 源码里的 `buildReferenceTrip()`，

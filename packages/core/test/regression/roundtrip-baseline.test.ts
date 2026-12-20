@@ -1,9 +1,9 @@
 /**
- * QA · G. 往返无损（上传 HTML 与 App 数据的双向同步（谁是真源） 硬性规定 3 / 平台仓根 README 的「回归基线」章节的「往返无损」、「最小行程往返 diff」条目）
+ * 回归 · G. 往返无损（上传 HTML 与 App 数据的双向同步（谁是真源） 硬性规定 3 / 数值基线中的「往返无损」、「最小行程往返 diff」条目）
  * ---------------------------------------------------------------
  * 上传 HTML 与 App 数据的双向同步（谁是真源） 原文：「往返无损（round-trip）是可测指标：对 3 套真实 AI 产物做
  * 「导入 → 导出 → 再导入」，两次导入的结构化数据 diff 必须为空。」
- * 平台仓根 README 的「回归基线」章节的「往返无损」条目：`diffTripData(a, b)` = `[]`。
+ * 数值基线中的「往返无损」条目：`diffTripData(a, b)` = `[]`。
  *
  * 本文件用**参考样例**与**最小行程**两套数据验证，diff 采用结构化深比较，
  * 并显式忽略易变字段（`generated_at` 等时间戳）。
@@ -41,7 +41,7 @@ function diffTripData(a: unknown, b: unknown, path = '$'): string[] {
   return [`${path} (${JSON.stringify(a)} vs ${JSON.stringify(b)})`];
 }
 
-describe('参考样例往返（上传 HTML 与 App 数据的双向同步（谁是真源） / 平台仓根 README 的「回归基线」章节的「往返无损」条目）', () => {
+describe('参考样例往返（上传 HTML 与 App 数据的双向同步（谁是真源） / 数值基线中的「往返无损」条目）', () => {
   const original = referenceTrip();
   const firstExport = exportContractPackage(original);
   const parsed = parseImport(firstExport);
@@ -53,7 +53,7 @@ describe('参考样例往返（上传 HTML 与 App 数据的双向同步（谁�
     expect(parsed.channel).toBe('P1');
   });
 
-  it('结构化 diff 为空（平台仓根 README 的「回归基线」章节的「往返无损」条目：diffTripData(a, b) = []）', () => {
+  it('结构化 diff 为空（数值基线中的「往返无损」条目：diffTripData(a, b) = []）', () => {
     expect(reparsed).toBeDefined();
     expect(diffTripData(clone(original), clone(reparsed))).toEqual([]);
   });
@@ -76,14 +76,14 @@ describe('参考样例往返（上传 HTML 与 App 数据的双向同步（谁�
     expect(Object.keys(back.place_infos)).toHaveLength(Object.keys(original.place_infos).length);
   });
 
-  it('往返后预算基线不变（平台仓根 README 的「回归基线」章节（预算与费用基线））', () => {
+  it('往返后预算基线不变（数值基线（预算与费用基线））', () => {
     const low = reparsed!.budget_items.reduce((acc, item) => acc + item.low, 0);
     const high = reparsed!.budget_items.reduce((acc, item) => acc + item.high, 0);
     expect(low).toBe(14180);
     expect(high).toBe(24520);
   });
 
-  it('往返后阶段推导结果不变（平台仓根 README 的「回归基线」章节（内容量基线））', () => {
+  it('往返后阶段推导结果不变（数值基线（内容量基线））', () => {
     const phases = parsed.payload?.phases;
     expect(phases).toBeDefined();
     expect(phases?.map((p) => p.name)).toEqual(['云岭 4 晚', '白露 3 晚', '霜溪 1 晚']);
@@ -91,7 +91,7 @@ describe('参考样例往返（上传 HTML 与 App 数据的双向同步（谁�
   });
 });
 
-describe('最小行程往返（平台仓根 README 的「回归基线」章节的「最小行程往返 diff」条目：diff = []）', () => {
+describe('最小行程往返（数值基线中的「最小行程往返 diff」条目：diff = []）', () => {
   it('1 天 / 1 地点 / 1 预算项的最小行程往返无损', () => {
     const original = minimalTrip();
     const first = exportContractPackage(original);

@@ -1,5 +1,5 @@
 ﻿/**
- * QA 独立复核 · 参考 fixture 事实与回归基线。
+ * 回归复核 · 参考 fixture 事实与固定样例。
  * ---------------------------------------------------------------
  * 直接对 `src/data/fixtures/reference-sample.json` 的当前契约数据做统计，
  * 再与共享包算法输出对拍，避免测试只复述实现结果。
@@ -18,7 +18,7 @@ import rawFixture from '../support/data/fixtures/reference-sample.json';
 
 const trip = rawFixture as unknown as TripData;
 
-describe('QA · 参考 fixture 数量基线', () => {
+describe('回归 · 参考 fixture 数量基线', () => {
   it('9 天 / 32 地点 / 38 交通段 / 38 预算项 / 27 餐食 / 24 口碑', () => {
     expect(trip.days).toHaveLength(9);
     expect(trip.days.map((day) => day.day_no).sort((a, b) => a - b)).toEqual([
@@ -107,7 +107,7 @@ describe('QA · 参考 fixture 数量基线', () => {
   });
 });
 
-describe('QA · 行程日期与阶段推导', () => {
+describe('回归 · 行程日期与阶段推导', () => {
   it('行程日期区间为 2031-05-01 至 2031-05-09', () => {
     expect(trip.meta.date_from).toBe('2031-05-01');
     expect(trip.meta.date_to).toBe('2031-05-09');

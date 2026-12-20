@@ -1,21 +1,12 @@
 /**
- * QA 独立测试夹具（与工程师的 `test/helpers/fixture.ts` **物理隔离**）。
- * ---------------------------------------------------------------
- * 本文件只提供"数据构造"，**不含任何断言**；所有期望值一律写在各自的
- * `.test.ts` 里，并在注释中标明来源（产品基线条款 / 回归基线断言编号）。
- *
- * 【QA 纪律】
- * 1. 期望值只能来自产品基线与回归基线（基线数值记录在仓库根 README 的
- *    「回归基线」章节），不得由实现反推；
- * 2. 严禁把"跑一遍看输出是什么"当作期望值 —— 那会把 bug 固化成规格；
- * 3. 工程师的测试文件（`test/{budget,contract,export,money,parser,phase,renderer,split}/`）
- *    **只读**，一律不修改。
+ * 共享回归测试夹具
+ * 提供参考样例读取与克隆工具；数值断言写在各自的测试文件中。
  */
 import { readFileSync } from 'node:fs';
 
 import type { TripData } from '../../src/types/index.js';
 
-/** 参考样例 fixture（平台仓根 README 的「回归基线」章节 的唯一权威真值来源）。 */
+/** 参考样例 fixture（数值基线 的唯一权威真值来源）。 */
 const FIXTURE_PATH = new URL('../../src/__fixtures__/reference-sample.json', import.meta.url);
 
 /** 参考行程（3 人出行）。 */
@@ -40,12 +31,12 @@ export function referenceTripWithoutOrphanRatings(): TripData {
 }
 
 /**
- * 最小可用行程（平台仓根 README 的「回归基线」章节 基线 2：1 天 / 1 地点 / 1 预算项）。
+ * 最小可用行程（数值基线 基线 2：1 天 / 1 地点 / 1 预算项）。
  *
  * 8 个内容维度全部非空 —— 这是 AI 产出质量不可控时的容错与校验策略「内容维度完整性」维度不报缺失的前提，
- * 也是平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目「导入判定 L0」的样本。
+ * 也是数值基线中的「最小行程导入判定与均价取偶」条目「导入判定 L0」的样本。
  *
- * 预算项刻意取 low=100 / high=101 —— 平台仓根 README 的「回归基线」章节的「最小行程导入判定与均价取偶」条目 明确要求验证
+ * 预算项刻意取 low=100 / high=101 —— 数值基线中的「最小行程导入判定与均价取偶」条目 明确要求验证
  * 「.5 取偶」：avgOf(100, 101) = 100.5 → 100（取偶）。
  */
 export function minimalTrip(): TripData {
