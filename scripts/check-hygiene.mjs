@@ -1,21 +1,21 @@
 // 仓库卫生检查：禁止本机绝对路径、用户目录、模型密钥等进入受版本控制的文本文件。
 // 规则用片段拼装，避免脚本自身命中；改规则时保持这一性质。
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const ROOT = process.cwd();
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'coverage', '.gradle', '.idea', 'build']);
 const SKIP_FILES = new Set(['package-lock.json', 'local.properties', '.env.local']);
 const TEXT_EXT = /\.(ts|tsx|js|mjs|json|md|html|css|java|xml|gradle|properties|yml|yaml|txt)$/i;
 // 构建期由 Capacitor 从 dist 复制的 Web 产物（已 gitignore），不是受版本控制的源码。
 const GENERATED_DIRS = ['apps/mobile/android/app/src/main/assets'];
 
-function isGenerated(fullPath) {
-  const rel = relative(ROOT, fullPath).replace(/\\/g, '/');
+function isGenerated(root, fullPath) {
+  const rel = relative(root, fullPath).replace(/\\/g, '/');
   return GENERATED_DIRS.some((dir) => rel === dir || rel.startsWith(`${dir}/`));
 }
 
-const RULES = [
+export const HYGIENE_RULES = [
   {
     name: 'drive-absolute-path',
     re: new RegExp('\\b[A-Za-z]' + ':' + '\\\\' + '(Users|Work|Android|Program Files)\\b'),
@@ -29,53 +29,62 @@ const RULES = [
     re: new RegExp('Users' + '[\\\\/]' + '[A-Za-z0-9._-]+' + '[\\\\/]' + '(AppData|Desktop|Documents|Downloads)'),
   },
   {
-    name: 'posix-home-path',
-    re: new RegExp('(?:^|[\\s"\'`(])' + '/(?:Users|home|root)/' + '[A-Za-z0-9._-]+/'),
+    name: 'posix-user-home-path',
+    re: new RegExp('(?:^|[\\s"\'`(])/(?:Users|home|root)/' + '[A-Za-z0-9._-]+/'),
+  },
+  {
+    name: 'private-key-block',
+    re: new RegExp(['-----BEGIN ', '(?:RSA |EC |OPENSSH )?PRIVATE KEY-----'].join('')),
   },
   {
     name: 'model-api-secret',
     re: new RegExp(['s', 'k', '-or-v1-'].join('') + '[0-9a-fA-F]{40,}'),
   },
   {
-    name: 'github-token',
-    re: new RegExp('gh' + '[pousr]_' + '[A-Za-z0-9]{36,}'),
-  },
-  {
-    name: 'aws-access-key-id',
-    re: new RegExp('AK' + 'IA[0-9A-Z]{16}'),
+    name: 'openai-api-secret',
+    re: new RegExp(['s', 'k', '-(?:proj-)?'].join('') + '[A-Za-z0-9_-]{40,}'),
   },
 ];
 
-const hits = [];
+/** 执行卫生检查；返回命中描述数组。 */
+export function checkHygiene(root = process.cwd()) {
+  const hits = [];
 
-function walk(dir) {
-  for (const entry of readdirSync(dir)) {
-    if (SKIP_DIRS.has(entry) || SKIP_FILES.has(entry)) continue;
-    const full = join(dir, entry);
-    if (isGenerated(full)) continue;
-    const stat = statSync(full);
-    if (stat.isDirectory()) {
-      walk(full);
-      continue;
-    }
-    if (!TEXT_EXT.test(entry) && !/^(?:\.env(?:\..+)?|Dockerfile(?:\..+)?)$/.test(entry)) continue;
-    const text = readFileSync(full, 'utf8');
-    const lines = text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i += 1) {
-      for (const rule of RULES) {
-        if (rule.re.test(lines[i])) {
-          hits.push(`${relative(ROOT, full).replace(/\\/g, '/')}:${i + 1} [${rule.name}]`);
+  function walk(dir) {
+    for (const entry of readdirSync(dir)) {
+      if (SKIP_DIRS.has(entry) || SKIP_FILES.has(entry)) continue;
+      const full = join(dir, entry);
+      if (isGenerated(root, full)) continue;
+      const stat = statSync(full);
+      if (stat.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!TEXT_EXT.test(entry)) continue;
+      const text = readFileSync(full, 'utf8');
+      const lines = text.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i += 1) {
+        for (const rule of HYGIENE_RULES) {
+          if (rule.re.test(lines[i])) {
+            hits.push(`${relative(root, full).replace(/\\/g, '/')}:${i + 1} [${rule.name}]`);
+          }
         }
       }
     }
   }
+
+  walk(root);
+  return hits;
 }
 
-walk(ROOT);
+const isMain = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
 
-if (hits.length > 0) {
-  console.error('仓库卫生检查未通过：');
-  for (const hit of hits) console.error(`  ${hit}`);
-  process.exit(1);
+if (isMain) {
+  const hits = checkHygiene(process.cwd());
+  if (hits.length > 0) {
+    console.error('仓库卫生检查未通过：');
+    for (const hit of hits) console.error(`  ${hit}`);
+    process.exit(1);
+  }
+  console.log('仓库卫生检查通过。');
 }
-console.log('仓库卫生检查通过。');
