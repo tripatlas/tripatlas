@@ -1,8 +1,12 @@
 /* global window, navigator, TextEncoder */
 (() => {
-  const internals = window.__TAURI_INTERNALS__;
-  if (!internals || typeof internals.invoke !== 'function') return;
-  const invoke = internals.invoke.bind(internals);
+  const invokeDesktop = (command, args) => {
+    const internals = window.__TAURI_INTERNALS__;
+    if (!internals || typeof internals.invoke !== 'function') {
+      return Promise.reject(new Error('桌面原生桥未就绪'));
+    }
+    return internals.invoke(command, args);
+  };
 
   const toBytes = async (blob) => Array.from(new Uint8Array(await blob.arrayBuffer()));
 
@@ -17,11 +21,11 @@
     },
     async saveTextFile(filename, text) {
       const bytes = Array.from(new TextEncoder().encode(text));
-      return invoke('desktop_save_file', { filename, contents: bytes });
+      return invokeDesktop('desktop_save_file', { filename, contents: bytes });
     },
     async saveBlob(filename, blob) {
       const contents = await toBytes(blob);
-      return invoke('desktop_save_file', { filename, contents });
+      return invokeDesktop('desktop_save_file', { filename, contents });
     },
     resolveUrl(pathOrUrl) {
       if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;

@@ -69,9 +69,13 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![desktop_save_file])
         .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.eval(include_str!("../host.js"));
-            }
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+                .title("TripAtlas")
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(960.0, 640.0)
+                .resizable(true)
+                .initialization_script(include_str!("../host.js"))
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -31,8 +31,12 @@ test('桌面原生宿主桥与 Rust 保存命令存在且发布工作流覆盖�
   const rust = readFileSync(path.join(desktopRoot, 'src-tauri/src/main.rs'), 'utf8');
   assert.match(rust, /desktop_save_file/);
   assert.match(rust, /host\.js/);
+  assert.match(rust, /initialization_script/);
+  const config = JSON.parse(readFileSync(path.join(desktopRoot, 'src-tauri/tauri.conf.json'), 'utf8'));
+  assert.equal(config.app.windows, undefined);
   const host = readFileSync(path.join(desktopRoot, 'src-tauri/host.js'), 'utf8');
   assert.match(host, /__TRIATLAS_NATIVE_HOST__/);
+  assert.doesNotMatch(host, /if \(!internals \|\| typeof internals\.invoke !== 'function'\) return;/);
   const workflowPath = path.join(repoRoot, '.github/workflows/release.yml');
   const workflow = readFileSync(workflowPath, 'utf8');
   assert.match(workflow, /ubuntu-latest/);
