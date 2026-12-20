@@ -35,10 +35,14 @@ function text(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-function safeNumberString(value: unknown): number | null {
+function safeDecimalString(value: unknown): string | null {
   if (value === null || value === undefined) return null;
-  const parsed = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed) ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return null;
 }
 
 function resolvedValue(projection: PlanProjection, register: string): { status: ProjectedRegister['status']; value: unknown } {
@@ -415,10 +419,10 @@ async function materializeExpenses(executor: SqliteExecutor, projection: PlanPro
         typeof revision['amountCents'] === 'number' ? Math.trunc(revision['amountCents']) : 0,
         typeof revision['amountCnyCents'] === 'number' ? Math.trunc(revision['amountCnyCents']) : 0,
         String(revision['currency'] ?? 'CNY'),
-        safeNumberString(revision['fxRate']),
+        safeDecimalString(revision['fxRate']),
         String(revision['unitBasis'] ?? 'per_item'),
         typeof revision['unitPriceCents'] === 'number' ? Math.trunc(revision['unitPriceCents']) : null,
-        safeNumberString(revision['quantity']),
+        safeDecimalString(revision['quantity']),
         String(revision['splitMode'] ?? 'equal'),
         JSON.stringify(stringIds(revision['participants'])),
         JSON.stringify(asObject(revision['shares']) ?? {}),
