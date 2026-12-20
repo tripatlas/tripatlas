@@ -1,4 +1,4 @@
-﻿/** 会话管理兼容包装：实现位于 `services/http/session.ts`。 */
+﻿/** 测试侧转发会话管理，实现位于 `services/http/session.ts`。 */
 export {
   loadStoredSession,
   persistSession,

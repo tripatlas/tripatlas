@@ -1,7 +1,5 @@
 /**
- * 空行程骨架（页面兼容入口）。
- *
- * 结构与契约版本由共享包唯一维护；这里只保留页面既有的调用签名。
+ * 空行程骨架：委托 core 契约构造，供共享页面统一调用。
  */
 import { createEmptyTrip } from '@tripatlas/core/contract';
 import type { TripData } from '@tripatlas/core/types';

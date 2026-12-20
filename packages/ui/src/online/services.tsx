@@ -39,5 +39,5 @@ export function useContextAppServices(): OnlineServices | null {
   return useContext(OnlineServicesContext);
 }
 
-/** 兼容别名：共享领域端口类型。 */
+/** 共享领域端口类型别名。 */
 export type AppServicesContract = SharedAppServices;

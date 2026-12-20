@@ -62,7 +62,7 @@ export function resolveRole(
  *
  * @param planId 计划 id（null 表示不加载）
  * @param ownerUserId 计划拥有者的平台用户 id（用于兜底判定 owner）
- * @param servicesOverride 宿主兼容包装可显式传入服务
+ * @param servicesOverride 测试或独立宿主可显式传入服务
  */
 export function usePermissions(
   planId: string | null,
@@ -82,7 +82,7 @@ export function usePermissions(
   );
 }
 
-/** 以显式会话与服务计算权限（宿主兼容包装用，避免绕过宿主会话桩）。 */
+/** 以显式会话与服务计算权限（供测试或独立宿主直接传入会话）。 */
 export function usePermissionsWithSession(
   planId: string | null,
   ownerUserId: string | undefined,

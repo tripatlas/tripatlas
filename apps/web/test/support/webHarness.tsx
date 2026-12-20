@@ -1,6 +1,6 @@
 /**
  * Web 测试装配工具：与生产一致的共享 UI Provider 栈（认证端口 + 在线服务 + 会话上下文），
- * 测试不再依赖 apps/web/src 下的兼容包装。
+ * 直接使用生产在线服务与会话端口，不引入额外包装层。
  */
 import type { ComponentType, ReactNode } from 'react';
 import {
@@ -27,7 +27,7 @@ export function TestSession({ children }: { children: ReactNode }): JSX.Element 
   );
 }
 
-/** 把共享组件包装为自带在线服务注入的测试组件（替代已删除的 Web 兼容包装）。 */
+/** 把共享组件包装为自带在线服务注入的测试组件。 */
 export function withTestServices<P extends object>(
   Component: ComponentType<P>,
 ): ComponentType<P> {
