@@ -103,7 +103,10 @@ interface Harness {
   registerLogin(accountId?: string): void;
 }
 
-async function createHarness(deviceBindingRegistry?: DeviceBindingRegistryPort): Promise<Harness> {
+async function createHarness(
+  deviceBindingRegistry?: DeviceBindingRegistryPort,
+  options: { spaceId?: string } = {},
+): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-syncport-'));
   tempDirs.push(dir);
   const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -130,11 +133,13 @@ async function createHarness(deviceBindingRegistry?: DeviceBindingRegistryPort):
   const coordinator = createSyncCoordinator({
     driver, maintenance, transport, boundCommands, clock, random: () => 0.5, clientVersion: '0.2.0',
   });
+  const spaceId = options.spaceId ?? (deviceBindingRegistry ? 'space_current' : undefined);
   const port = createSyncPort({
     driver, coordinator, boundCommands, transport, credentials, maintenance, clock,
     attachmentFiles, store, operatorBinding: createSqliteOperatorBindingProvider(driver),
     instanceId: INSTANCE, clientVersion: '0.2.0', random: () => 0.5,
-    ...(deviceBindingRegistry ? { deviceBindingRegistry, spaceId: 'space_current' } : {}),
+    ...(deviceBindingRegistry ? { deviceBindingRegistry } : {}),
+    ...(spaceId ? { spaceId } : {}),
   });
 
   return {
@@ -225,6 +230,39 @@ describe('localRegisterExport', () => {
     );
     await expect(exportLocalRegisters(h.driver)).rejects.toBeInstanceOf(LocalRegisterExportError);
     await expect(exportLocalRegisters(h.driver)).rejects.toMatchObject({ code: 'MULTIPLE_LOCAL_OWNERS' });
+  });
+
+  it('blobRefs 过滤已软删除附件，同一 sha256 优先活跃附件', async () => {
+    const h = await createHarness();
+    await seedPlan(h.driver, 'plan-1');
+    const activeSha = sha256Hex('active');
+    const deletedOnlySha = sha256Hex('deleted-only');
+    const insertAttachment = async (
+      id: string,
+      sha: string,
+      deletedAt: string | null,
+    ): Promise<void> => {
+      await h.driver.execute(
+        `INSERT INTO attachments (id, plan_id, expense_id, file_name, mime_type, byte_size, sha256, created_at, deleted_at)
+         VALUES (?, 'plan-1', NULL, 'a.txt', 'text/plain', 3, ?, ?, ?)`,
+        [id, sha, NOW, deletedAt],
+      );
+    };
+    // 墓碑 id 字典序更小：若未过滤墓碑会先选中已删除附件，导致首次绑定 BLOB_BYTES_MISSING。
+    await insertAttachment('att-000-deleted', activeSha, NOW);
+    await insertAttachment('att-zzz-active', activeSha, null);
+    await insertAttachment('att-deleted-only', deletedOnlySha, NOW);
+
+    const exported = await exportLocalRegisters(h.driver);
+    expect(exported.blobRefs).toEqual([
+      {
+        sha256: activeSha,
+        byteSize: 3,
+        mimeType: 'text/plain',
+        attachmentId: 'att-zzz-active',
+        planId: 'plan-1',
+      },
+    ]);
   });
 
   it('小数指数写法转规范十进制字符串；本地 JSON 列损坏时明确报错而非静默降级', async () => {
@@ -358,6 +396,52 @@ describe('SyncPort 绑定会话', () => {
     expect((await h.port.readStatus()).binding).toBe('unbound');
   });
 
+  it('claim 阶段冲突：不提交本地绑定/快照数据，清理残留会话', async () => {
+    let claimCalls = 0;
+    const registry: DeviceBindingRegistryPort = {
+      async findConflict() {
+        return null;
+      },
+      async claim() {
+        claimCalls += 1;
+        throw Object.assign(new Error('同一账号已有其他绑定空间'), { code: 'ACCOUNT_BOUND_IN_OTHER_SPACE' });
+      },
+      async release() {},
+    };
+    const h = await createHarness(registry);
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/sync/v1/bind/begin', () => ({ status: 200, json: { binding_session_id: 'bs1', preview_token: 'pt1', expires_at: NOW, quota: { max_storage_bytes: 1, max_blobs: 1 } } }));
+    h.transport.onPost('/api/sync/v1/bind/preview', () => ({ status: 200, json: { preview_token: 'pt1', preview_hash: 'ph1', stats: {}, conflicts_introduced: 0, quota: { max_storage_bytes: 1, max_blobs: 1 }, expires_at: NOW } }));
+    h.transport.onPost('/api/sync/v1/bind/confirm', () => ({
+      status: 200,
+      json: { library_id: 'lib-1', epoch: 3, library_seq: 7, bound_plan_ids: ['plan-1'], baseline_ops: 0, conflicts: [], idempotent: false },
+    }));
+    h.transport.onGet('/api/sync/v1/snapshot', () => snapshotBody('lib-1', 3, 7));
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'password-123' });
+    const preview = await h.port.beginBind();
+    const error = await h.port
+      .confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SyncPortError);
+    expect((error as SyncPortError).code).toBe('ACCOUNT_BOUND_IN_OTHER_SPACE');
+    expect(claimCalls).toBe(1);
+    // 本地绑定与快照引导数据均未提交，原有计划未被覆盖。
+    expect(await h.count("SELECT COUNT(*) AS total FROM sync_binding WHERE state = 'bound'")).toBe(0);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_merge_state')).toBe(0);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_cursor')).toBe(0);
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_snapshot_meta')).toBe(0);
+    const plans = await h.driver.query<Row>("SELECT title FROM plans WHERE id = 'plan-1'");
+    expect(plans).toEqual([{ title: '标题' }]);
+    expect((await h.port.readStatus()).binding).toBe('unbound');
+    // 残留会话已清理。
+    await expect(
+      h.port.confirmBind({ bindingSessionId: preview.bindingSessionId, previewHash: preview.previewHash }),
+    ).rejects.toMatchObject({ code: 'BIND_SESSION_NOT_FOUND' });
+  });
+
   it('PREVIEW_STALE：旧会话作废、可重新预览、本地发件箱零新增', async () => {
     const h = await createHarness();
     await h.seed('plan-1');
@@ -413,6 +497,44 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
     h.transport.onGet('/api/sync/v1/pull', () => ({ status: 200, json: { epoch: 1, library_seq: 0, ops: [], next_cursor: 0, has_more: false } }));
     const pass = await h.port.syncNow({ reason: 'manual' });
     expect(['idle', 'pulled', 'pushed']).toContain(pass.outcome);
+  });
+
+  it('非默认空间登录：设备凭证与会话使用带 spaceId 的 scope 键，可被同 scope 读回', async () => {
+    const h = await createHarness(undefined, { spaceId: 'space_b' });
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    const view = await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    expect(view.phase).toBe('connected_signed_in');
+    const scoped = { instanceId: INSTANCE, accountId: 'acct-1', spaceId: 'space_b' };
+    expect(await h.credentials.read(scoped)).toMatchObject({ state: 'active', deviceId: 'dev-1' });
+    expect(await h.credentials.readSession(scoped)).toMatchObject({ sessionToken: 'sess-token' });
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+    expect(await h.credentials.readSession({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+  });
+
+  it('removeLocalCopy 只清当前空间凭证，不影响同账号其他空间凭证', async () => {
+    const h = await createHarness(undefined, { spaceId: 'space_b' });
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    const otherScope = { instanceId: INSTANCE, accountId: 'acct-1', spaceId: 'space_a' };
+    await h.credentials.write({
+      scope: otherScope, deviceId: 'dev-other', token: 'tok-other', label: '其他空间', issuedAt: NOW, state: 'active',
+    });
+    await h.credentials.writeSession({
+      scope: otherScope, sessionToken: 'sess-other', accountId: 'acct-1', issuedAt: NOW,
+    });
+    await h.bindBound('plan-1');
+
+    await h.port.removeLocalCopy({ confirmed: true });
+
+    const currentScope = { instanceId: INSTANCE, accountId: 'acct-1', spaceId: 'space_b' };
+    expect(await h.credentials.read(currentScope)).toBeNull();
+    expect(await h.credentials.readSession(currentScope)).toBeNull();
+    expect(await h.credentials.read(otherScope)).toMatchObject({ deviceId: 'dev-other', state: 'active' });
+    expect(await h.credentials.readSession(otherScope)).toMatchObject({ sessionToken: 'sess-other' });
   });
 
   it('本机被 revokeDevice 后下一次 pass → needs_relogin 且数据不丢', async () => {

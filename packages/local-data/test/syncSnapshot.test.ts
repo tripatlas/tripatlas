@@ -315,6 +315,50 @@ describe('purge 作用域与快照水合', () => {
     expect(result.changedPlanIds).toContain('plan-b');
   });
 
+  it('拒绝 epoch 早于当前绑定或同 epoch library_seq 早于本地游标的旧快照，且不修改本地状态', async () => {
+    const driver = await openBoundDriver();
+    const { snapshot } = buildSnapshot(['plan-b']);
+
+    // 当前绑定 epoch=4 且无游标：epoch=3 的旧快照直接拒绝。
+    const staleBeforeCursor = wrapperFor(snapshot, { librarySeq: 20 });
+    staleBeforeCursor.epoch = EPOCH - 1;
+    await expect(
+      snapshotBootstrap(driver, { wrapper: staleBeforeCursor, passGeneration: GEN, now: NOW }),
+    ).rejects.toMatchObject({ code: 'SNAPSHOT_INVALID' });
+    expect(await countRows(driver, 'SELECT COUNT(*) AS total FROM sync_cursor')).toBe(0);
+    expect(await countRows(driver, 'SELECT COUNT(*) AS total FROM sync_snapshot_meta')).toBe(0);
+    expect(await countRows(driver, 'SELECT COUNT(*) AS total FROM plans')).toBe(0);
+
+    // 正常引导到 epoch=4、library_seq=10。
+    await snapshotBootstrap(driver, { wrapper: wrapperFor(snapshot, { librarySeq: 10 }), passGeneration: GEN, now: NOW });
+    const stateBefore = await driver.query<Row>('SELECT state_json FROM sync_merge_state WHERE id = 1');
+
+    // 旧 epoch 拒绝。
+    await expect(
+      snapshotBootstrap(driver, { wrapper: staleBeforeCursor, passGeneration: GEN, now: NOW }),
+    ).rejects.toMatchObject({ code: 'SNAPSHOT_INVALID' });
+    // 同 epoch 但 library_seq 回退拒绝。
+    await expect(
+      snapshotBootstrap(driver, { wrapper: wrapperFor(snapshot, { librarySeq: 9 }), passGeneration: GEN, now: NOW }),
+    ).rejects.toMatchObject({ code: 'SNAPSHOT_INVALID' });
+
+    const binding = await driver.query<Row>('SELECT epoch FROM sync_binding WHERE id = 1');
+    expect(Number(binding[0]?.['epoch'])).toBe(EPOCH);
+    const cursor = await driver.query<Row>('SELECT epoch, library_seq FROM sync_cursor WHERE id = 1');
+    expect(Number(cursor[0]?.['epoch'])).toBe(EPOCH);
+    expect(Number(cursor[0]?.['library_seq'])).toBe(10);
+    const meta = await driver.query<Row>('SELECT epoch, library_seq FROM sync_snapshot_meta WHERE id = 1');
+    expect(Number(meta[0]?.['epoch'])).toBe(EPOCH);
+    expect(Number(meta[0]?.['library_seq'])).toBe(10);
+    const stateAfter = await driver.query<Row>('SELECT state_json FROM sync_merge_state WHERE id = 1');
+    expect(stateAfter[0]?.['state_json']).toBe(stateBefore[0]?.['state_json']);
+
+    // 同 epoch 更新游标可正常引导。
+    await snapshotBootstrap(driver, { wrapper: wrapperFor(snapshot, { librarySeq: 11 }), passGeneration: GEN, now: NOW });
+    const advanced = await driver.query<Row>('SELECT library_seq FROM sync_cursor WHERE id = 1');
+    expect(Number(advanced[0]?.['library_seq'])).toBe(11);
+  });
+
   it('快照包装层与主体库 ID 不一致或协议版本不兼容 → SNAPSHOT_INVALID', async () => {
     const driver = await openBoundDriver();
     const { snapshot } = buildSnapshot(['plan-b']);

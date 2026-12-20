@@ -38,7 +38,7 @@ export function createFixedRandom(value = 0.5): () => number {
 }
 
 function scopeKey(scope: SyncCredentialScope): string {
-  return `${scope.instanceId}::${scope.accountId}`;
+  return `${scope.instanceId}::${scope.spaceId?.trim() ?? ''}::${scope.accountId}`;
 }
 
 /** 内存凭证存储（设备凭证 + 会话 + 撤销标记）。 */

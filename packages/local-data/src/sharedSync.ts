@@ -1117,17 +1117,31 @@ async function applySharedPushResults(
       if (!op) continue;
       if (status === 'accepted' || status === 'duplicate') {
         const result = applyOp(state, op);
-        if (result.status === 'applied' || result.status === 'duplicate') {
-          const seq = typeof item['library_seq'] === 'number' ? item['library_seq'] : 0;
-          await writeSharedAppliedOp(tx, {
+        if (result.status === 'deferred') {
+          // 依赖尚未包含在基线中：整批回滚，保留发件箱待下一轮拉取补齐依赖后重试。
+          throw new SyncCoordinatorError('ACK_APPLY_DEFERRED', `共享操作 ${opId} 仍缺少依赖，保留发件箱并回滚`, {
             opId,
-            planId: input.planId,
-            libraryId: copy.library_id,
-            librarySeq: seq,
-            payloadHash: op.payloadHash,
-            now: input.now,
           });
         }
+        if (result.status !== 'applied' && result.status !== 'duplicate') {
+          // 服务端已接受但本地无法应用：隔离并保留信封以便恢复/排查，不静默丢弃。
+          const code = typeof result.code === 'string' && result.code.length > 0 ? result.code : result.status;
+          await tx.execute(
+            "UPDATE sync_shared_outbox SET state = 'quarantined', quarantine_code = ? WHERE op_id = ?",
+            [code, opId],
+          );
+          blockers.push({ opId, origin: { replicaId: op.replicaId, replicaSeq: op.replicaSeq } });
+          continue;
+        }
+        const seq = typeof item['library_seq'] === 'number' ? item['library_seq'] : 0;
+        await writeSharedAppliedOp(tx, {
+          opId,
+          planId: input.planId,
+          libraryId: copy.library_id,
+          librarySeq: seq,
+          payloadHash: op.payloadHash,
+          now: input.now,
+        });
         await tx.execute('DELETE FROM sync_shared_outbox WHERE op_id = ?', [opId]);
       } else if (status === 'rejected_permanent' || status === 'invalid' || status === 'orphaned' || status === 'blocked') {
         const code = typeof item['code'] === 'string' ? item['code'] : status;

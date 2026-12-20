@@ -384,6 +384,49 @@ function assertSnapshotWrapper(wrapper: SyncSnapshotWrapper, binding: BoundBindi
   }
 }
 
+function assertSnapshotMonotonic(
+  wrapper: SyncSnapshotWrapper,
+  binding: BoundBinding,
+  cursor: Row | undefined,
+): void {
+  const bindingEpoch = typeof binding.epoch === 'number' && Number.isFinite(binding.epoch) ? binding.epoch : null;
+  if (bindingEpoch !== null && wrapper.epoch < bindingEpoch) {
+    throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照 epoch 早于当前绑定 epoch，拒绝回退', {
+      bindingEpoch,
+      snapshotEpoch: wrapper.epoch,
+    });
+  }
+  if (!cursor) return;
+  const cursorLibrary = typeof cursor['library_id'] === 'string' ? (cursor['library_id'] as string) : null;
+  if (cursorLibrary !== null && cursorLibrary !== wrapper.library_id) return;
+  const rawEpoch = cursor['epoch'];
+  const cursorEpoch =
+    typeof rawEpoch === 'number' && Number.isFinite(rawEpoch)
+      ? rawEpoch
+      : rawEpoch === null || rawEpoch === undefined
+        ? null
+        : Number.isFinite(Number(rawEpoch))
+          ? Number(rawEpoch)
+          : null;
+  const cursorSeq = Number(cursor['library_seq'] ?? 0);
+  if (cursorEpoch !== null) {
+    if (wrapper.epoch < cursorEpoch) {
+      throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照 epoch 早于本地游标 epoch，拒绝回退', {
+        cursorEpoch,
+        snapshotEpoch: wrapper.epoch,
+      });
+    }
+    if (wrapper.epoch === cursorEpoch && wrapper.library_seq < cursorSeq) {
+      throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照 library_seq 早于本地同 epoch 游标，拒绝回退', {
+        cursorEpoch,
+        cursorLibrarySeq: cursorSeq,
+        snapshotEpoch: wrapper.epoch,
+        snapshotLibrarySeq: wrapper.library_seq,
+      });
+    }
+  }
+}
+
 /**
  * 快照引导：用快照水合权威状态，清 `sync_applied_ops`，执行 purge 作用域，写快照元数据，
  * 物化全部（非 purged）计划，更新绑定 epoch，推进游标到 `snapshot.library_seq`，保留发件箱。
@@ -401,6 +444,8 @@ export async function snapshotBootstrapInTx(
     });
   }
   assertSnapshotWrapper(wrapper, binding);
+  const cursorRows = await tx.query<Row>('SELECT library_id, epoch, library_seq FROM sync_cursor WHERE id = 1');
+  assertSnapshotMonotonic(wrapper, binding, cursorRows[0]);
 
   const state = buildHydratedState(wrapper);
   await persistBaselineState(tx, state, now);

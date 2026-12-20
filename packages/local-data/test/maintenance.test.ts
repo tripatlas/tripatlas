@@ -308,7 +308,7 @@ describe('维护闸门 × 在途同步竞态', () => {
 describe('附件 GC 与启动对账', () => {
   const sha = (n: number): string => n.toString(16).padStart(64, '0');
 
-  it('引用计数覆盖墓碑、冲突候选、待发发件箱与账单回执，隔离/解除引用后回收', async () => {
+  it('引用计数覆盖活跃附件、冲突候选、待发发件箱与账单回执；墓碑文件可回收，解除引用后回收', async () => {
     const { driver, files, plan } = await setup();
     const now = '2026-01-01T00:00:00.000Z';
     await driver.execute(
@@ -371,23 +371,25 @@ describe('附件 GC 与启动对账', () => {
     for (const id of fileIds) await files.put(id, new Uint8Array([1, 2, 3]));
 
     const first = await collectAttachmentGarbage({ driver, files });
-    expect(first.deletedAttachmentIds).toEqual(['att-orphan']);
+    expect(first.deletedAttachmentIds).toEqual(['att-orphan', 'att-tomb']);
     expect(first.missingAttachmentIds).toEqual(['att-missing']);
     expect(first.removedBlobCacheShas).toEqual([sha(8)]);
     expect(first.retainedAttachmentIds).toEqual([
-      'att-conflict', 'att-conflict-inner', 'att-live', 'att-outbox', 'att-outbox-reg', 'att-receipt', 'att-tomb',
+      'att-conflict', 'att-conflict-inner', 'att-live', 'att-outbox', 'att-outbox-reg', 'att-receipt',
     ]);
     expect(await files.listIds()).not.toContain('att-orphan');
-    expect(await files.listIds()).toContain('att-tomb');
+    expect(await files.listIds()).not.toContain('att-tomb');
+    // 同 sha 仍有活跃附件引用，blob 缓存保留。
+    expect(await driver.query('SELECT state FROM sync_blob_cache WHERE sha256 = ?', [sha(1)])).toEqual([{ state: 'ready' }]);
 
-    // 墓碑移除、冲突清除、发件箱隔离、回执清空后，相关文件与 blob 缓存被回收。
+    // 冲突清除、发件箱隔离、回执清空后，相关文件与 blob 缓存被回收。
     await driver.execute("DELETE FROM sync_conflicts WHERE conflict_id = 'cf-1'");
     await driver.execute("UPDATE sync_outbox SET state = 'quarantined' WHERE op_id = 'op-gc'");
     await driver.execute("DELETE FROM attachments WHERE id IN ('att-tomb', 'att-receipt')");
     await driver.execute("UPDATE expenses SET receipts_json = '[]' WHERE id = 'exp-1'");
     const second = await collectAttachmentGarbage({ driver, files });
     expect(second.deletedAttachmentIds).toEqual([
-      'att-conflict', 'att-conflict-inner', 'att-outbox', 'att-outbox-reg', 'att-receipt', 'att-tomb',
+      'att-conflict', 'att-conflict-inner', 'att-outbox', 'att-outbox-reg', 'att-receipt',
     ]);
     expect(second.missingAttachmentIds).toEqual(['att-missing']);
     expect(second.removedBlobCacheShas).toEqual([sha(2), sha(3), sha(4), sha(5), sha(6)]);

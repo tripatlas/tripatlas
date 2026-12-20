@@ -1,9 +1,9 @@
 /**
  * 本地附件文件与 blob 缓存引用对账（GC）。
  *
- * 引用根：全部 `attachments` 行（含墓碑）、账单 `receipts_json`、冲突候选、待发发件箱、
+ * 引用根：活跃 `attachments` 行（墓碑不保护文件）、账单 `receipts_json`、冲突候选、待发发件箱、
  * 同步合并基线中的附件寄存器/值。GC 只回收不再被任何引用根指向的文件与 `sync_blob_cache` 行；
- * 活跃附件缺文件只报告，不修改元数据。文件操作在数据库读取之后执行，失败不会破坏已提交数据。
+ * 活跃附件缺文件只报告，不修改元数据。删除前在同一事务内重新收集引用，避免误删刚新增的活跃引用。
  */
 import type { AttachmentFileStore } from '@tripatlas/core';
 
@@ -85,7 +85,7 @@ export async function collectAttachmentReferences(executor: SqliteExecutor): Pro
   const shas = new Set<string>();
   const into = { ids, shas };
 
-  const attachments = await executor.query<Row>('SELECT id, sha256 FROM attachments');
+  const attachments = await executor.query<Row>('SELECT id, sha256 FROM attachments WHERE deleted_at IS NULL');
   for (const row of attachments) {
     if (typeof row['id'] === 'string') ids.add(row['id']);
     if (typeof row['sha256'] === 'string') {
@@ -166,58 +166,59 @@ export interface AttachmentGcInput {
  * 并报告活跃附件缺失文件。可重复执行。
  */
 export async function collectAttachmentGarbage(input: AttachmentGcInput): Promise<AttachmentGcReport> {
-  const refs = await collectAttachmentReferences(input.driver);
-  const protectedIds = new Set(refs.attachmentIds);
-  const protectedShas = new Set(refs.sha256s);
-
-  const cacheRows = await input.driver.query<Row>('SELECT sha256, state FROM sync_blob_cache');
-  const removableShas: string[] = [];
-  for (const row of cacheRows) {
-    if (typeof row['sha256'] !== 'string') continue;
-    // 下载中的条目可能正被并发写入，留给下次对账处理。
-    if (row['state'] === 'downloading') continue;
-    const normalized = normalizeSha256(row['sha256']);
-    if (!normalized || protectedShas.has(normalized)) continue;
-    removableShas.push(row['sha256']);
-  }
-  for (const sha256 of removableShas) {
-    await input.driver.execute('DELETE FROM sync_blob_cache WHERE sha256 = ?', [sha256]);
-  }
-
+  const files = input.files;
+  const presentSet = new Set(files ? await files.listIds() : []);
   const report = {
-    protectedAttachmentIds: [...protectedIds].sort(),
+    protectedAttachmentIds: [] as string[],
     retainedAttachmentIds: [] as string[],
     deletedAttachmentIds: [] as string[],
     missingAttachmentIds: [] as string[],
-    removedBlobCacheShas: removableShas.map((sha) => normalizeSha256(sha) ?? sha).sort(),
+    removedBlobCacheShas: [] as string[],
     cleanedTempFiles: 0,
   };
 
-  if (input.files) {
-    const files = input.files;
-    const present = await files.listIds();
-    const presentSet = new Set(present);
-    for (const id of [...presentSet].sort()) {
-      if (protectedIds.has(id)) {
-        report.retainedAttachmentIds.push(id);
-        continue;
-      }
-      await files.delete(id);
-      report.deletedAttachmentIds.push(id);
+  await input.driver.transaction(async (tx) => {
+    // 删除前在事务内重新收集引用：期间新写入的活跃附件/待发操作不会被误删。
+    const refs = await collectAttachmentReferences(tx);
+    const protectedIds = new Set(refs.attachmentIds);
+    const protectedShas = new Set(refs.sha256s);
+    report.protectedAttachmentIds = [...protectedIds].sort();
+
+    const cacheRows = await tx.query<Row>('SELECT sha256, state FROM sync_blob_cache');
+    const removableShas: string[] = [];
+    for (const row of cacheRows) {
+      if (typeof row['sha256'] !== 'string') continue;
+      // 下载中的条目可能正被并发写入，留给下次对账处理。
+      if (row['state'] === 'downloading') continue;
+      const normalized = normalizeSha256(row['sha256']);
+      if (!normalized || protectedShas.has(normalized)) continue;
+      removableShas.push(row['sha256']);
     }
-
-    const activeRows = await input.driver.query<Row>(
-      'SELECT id FROM attachments WHERE deleted_at IS NULL',
-    );
-    for (const row of activeRows) {
-      if (typeof row['id'] === 'string' && !presentSet.has(row['id'])) {
-        report.missingAttachmentIds.push(row['id']);
-      }
+    for (const sha256 of removableShas) {
+      await tx.execute('DELETE FROM sync_blob_cache WHERE sha256 = ?', [sha256]);
     }
-    report.missingAttachmentIds.sort();
+    report.removedBlobCacheShas = removableShas.map((sha) => normalizeSha256(sha) ?? sha).sort();
 
-    if (files.cleanupTemp) report.cleanedTempFiles = await files.cleanupTemp();
-  }
+    if (files) {
+      for (const id of [...presentSet].sort()) {
+        if (protectedIds.has(id)) {
+          report.retainedAttachmentIds.push(id);
+          continue;
+        }
+        await files.delete(id);
+        report.deletedAttachmentIds.push(id);
+      }
 
+      const activeRows = await tx.query<Row>('SELECT id FROM attachments WHERE deleted_at IS NULL');
+      for (const row of activeRows) {
+        if (typeof row['id'] === 'string' && !presentSet.has(row['id'])) {
+          report.missingAttachmentIds.push(row['id']);
+        }
+      }
+      report.missingAttachmentIds.sort();
+    }
+  });
+
+  if (files?.cleanupTemp) report.cleanedTempFiles = await files.cleanupTemp();
   return report;
 }

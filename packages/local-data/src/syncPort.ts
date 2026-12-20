@@ -194,11 +194,13 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     return typeof value === 'string' && value.length > 0 ? value : null;
   }
 
+  function credentialScopeFor(targetAccountId: string): SyncCredentialScope {
+    return { instanceId, accountId: targetAccountId, ...(scopeSpaceId ? { spaceId: scopeSpaceId } : {}) };
+  }
+
   async function resolveScope(): Promise<SyncCredentialScope | null> {
     const effective = accountId ?? (await boundAccountId()) ?? (await sharedAccountId());
-    return effective
-      ? { instanceId, accountId: effective, ...(scopeSpaceId ? { spaceId: scopeSpaceId } : {}) }
-      : null;
+    return effective ? credentialScopeFor(effective) : null;
   }
 
   /**
@@ -434,7 +436,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       displayName: asString(user['displayName']) ?? asString(user['display_name']) ?? '',
       email: asString(user['email']) ?? email,
     };
-    const scopeValue: SyncCredentialScope = { instanceId, accountId: nextAccountId };
+    const scopeValue: SyncCredentialScope = credentialScopeFor(nextAccountId);
     await credentials.write({
       scope: scopeValue,
       deviceId,
@@ -820,6 +822,50 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       });
     }
 
+    // 先做本地绑定前置校验，避免 claim 成功后才发现本地库/账号冲突。
+    const preBinding = await readBindingRow();
+    const preExistingBound = Boolean(preBinding && preBinding['state'] === 'bound');
+    const preExistingLibrary =
+      typeof preBinding?.['library_id'] === 'string' ? (preBinding['library_id'] as string) : null;
+    const preExistingAccount =
+      typeof preBinding?.['account_id'] === 'string' ? (preBinding['account_id'] as string) : null;
+    if (preExistingBound && preExistingLibrary && preExistingLibrary !== libraryId) {
+      throw new SyncPortError('INVALID_STATE', '当前本地空间已绑定其他账号计划库，不能直接切换', {
+        boundLibraryId: preExistingLibrary,
+        nextLibraryId: libraryId,
+      });
+    }
+    if (preExistingBound && preExistingAccount && scopeAccount && preExistingAccount !== scopeAccount) {
+      throw new SyncPortError('ACCOUNT_SWITCH_BLOCKED', '当前本地空间已绑定其他账号，不能直接用该凭证绑定', {
+        boundAccountId: preExistingAccount,
+        nextAccountId: scopeAccount,
+      });
+    }
+
+    // 设备级绑定占位必须在本地绑定事务提交之前成功；claim 冲突不留下本地已绑定状态。
+    let claimed = false;
+    if (scopeAccount && bindingRegistry) {
+      try {
+        await bindingRegistry.claim({
+          spaceId,
+          instanceId,
+          accountId: scopeAccount,
+          libraryId,
+        });
+        claimed = true;
+      } catch (error) {
+        sessions.delete(session.bindingSessionId);
+        const code =
+          error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+        if (code === 'ACCOUNT_BOUND_IN_OTHER_SPACE' || code === 'SPACE_BOUND_OTHER_ACCOUNT') {
+          throw new SyncPortError('ACCOUNT_BOUND_IN_OTHER_SPACE', error instanceof Error ? error.message : '账号已绑定其他本地空间', {
+            code,
+          });
+        }
+        throw error;
+      }
+    }
+
     const now = clock.nowIso();
     let changedPlanIds: string[] = [];
     try {
@@ -899,29 +945,14 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         );
       });
     } catch (error) {
+      // 本地事务失败时回滚本次新占用的设备级绑定；原本已绑定的空间保留原占位。
+      if (claimed && !preExistingBound && bindingRegistry) {
+        await bindingRegistry.release(spaceId).catch(() => undefined);
+      }
       if (error instanceof SyncCoordinatorError) {
         throw new SyncPortError('INVALID_STATE', `绑定后快照引导失败：${error.message}`, { code: error.code });
       }
       throw error;
-    }
-    if (scopeAccount && bindingRegistry) {
-      try {
-        await bindingRegistry.claim({
-          spaceId,
-          instanceId,
-          accountId: scopeAccount,
-          libraryId,
-        });
-      } catch (error) {
-        const code =
-          error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
-        if (code === 'ACCOUNT_BOUND_IN_OTHER_SPACE' || code === 'SPACE_BOUND_OTHER_ACCOUNT') {
-          throw new SyncPortError('ACCOUNT_BOUND_IN_OTHER_SPACE', error instanceof Error ? error.message : '账号已绑定其他本地空间', {
-            code,
-          });
-        }
-        throw error;
-      }
     }
     sessions.delete(session.bindingSessionId);
     await collectGarbage();
@@ -1483,6 +1514,8 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       if (!input.confirmed) throw new SyncPortError('CONFIRM_REQUIRED', '移除本机副本需要显式确认');
       await maintenance.runExclusive('clear', async () => {
         // 复用既有统一清空入口（WorkspaceStore.clearAll 同时清业务表与同步表）。
+        // clearAll 会删除 sync_binding，必须先解析当前空间凭证 scope，避免误清其他空间凭证。
+        const credentialScope = await resolveScope();
         const rows = await driver.query<Row>('SELECT binding_generation FROM sync_binding WHERE id = 1');
         const generation = Number(rows[0]?.['binding_generation'] ?? 0) + 1;
         await store.clearAll();
@@ -1513,7 +1546,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
           );
         });
         await collectGarbage();
-        await credentials.clearSyncCredentials();
+        if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
         if (bindingRegistry) await bindingRegistry.release(spaceId);
         sessions.clear();
         accountId = null;

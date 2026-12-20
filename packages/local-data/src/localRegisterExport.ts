@@ -273,9 +273,10 @@ export async function exportLocalRegisters(executor: SqliteExecutor): Promise<Lo
     localPlans[planId] = collector.values;
   }
 
-  // blob 引用：所有带 sha256 的附件（按 sha256 去重，保留首个 id 与 planId）。
+  // blob 引用：仅活跃附件（过滤墓碑），同一 sha256 去重时优先活跃附件（按 sha256、id 稳定排序）。
   const attachmentRows = await executor.query<Row>(
-    'SELECT id, plan_id, sha256, byte_size, mime_type FROM attachments WHERE sha256 IS NOT NULL ORDER BY sha256 ASC, id ASC',
+    `SELECT id, plan_id, sha256, byte_size, mime_type FROM attachments
+      WHERE sha256 IS NOT NULL AND deleted_at IS NULL ORDER BY sha256 ASC, id ASC`,
   );
   const seen = new Set<string>();
   const blobRefs: LocalBlobRef[] = [];

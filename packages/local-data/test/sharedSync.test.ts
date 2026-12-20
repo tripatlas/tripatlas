@@ -353,6 +353,167 @@ describe('共享计划本地副本同步', () => {
     expect(summary.quarantinedCount).toBe(1);
   });
 
+  it('推送 accepted 但本地应用 deferred：整批回滚，发件箱保留待重试且状态不落盘', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-def', 'lib-def', '计划Def');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-def',
+      accountId: 'acct-1',
+      memberId: 'part-plan-def',
+      role: 'participant',
+      libraryId: 'lib-def',
+      epoch: 2,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-def',
+    });
+    const deferredOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-def',
+      planId: 'plan-def',
+      replicaId: 'shared-local-def',
+      replicaSeq: 1,
+      actorMemberId: 'part-plan-def',
+      writes: [{ register: 'plan/title', value: '依赖缺失的本地修改' }],
+      knowledge: { frontier: { ghost: 5 }, sparse: [] },
+      maxLamport: 9,
+    });
+    await driver.execute(
+      `INSERT INTO sync_shared_outbox
+         (op_id, plan_id, library_id, replica_id, replica_seq, lamport, envelope_json, state, quarantine_code, created_at)
+       VALUES (?, 'plan-def', 'lib-def', ?, ?, ?, ?, 'pending', NULL, ?)`,
+      [deferredOp.opId, deferredOp.replicaId, deferredOp.replicaSeq, deferredOp.lamport, JSON.stringify(deferredOp), NOW],
+    );
+    const copyBefore = (await driver.query<Row>("SELECT * FROM sync_shared_copies WHERE plan_id = 'plan-def'"))[0]!;
+
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          { plan_id: 'plan-def', library_id: 'lib-def', epoch: 2, library_seq: plan.ops.length, role: 'participant', member_id: 'part-plan-def' },
+        ],
+      },
+    }));
+    transport.onPost('/api/sync/v1/shared/plans/plan-def/ops', (req) => {
+      const ops = (req.json as { ops: SyncOp[] }).ops;
+      return {
+        status: 200,
+        json: {
+          results: ops.map((op) => ({ op_id: op.opId, plan_id: 'plan-def', status: 'accepted', library_seq: plan.ops.length + 1, epoch: 2 })),
+          library_seq: plan.ops.length + 1,
+          epoch: 2,
+        },
+      };
+    });
+
+    const pass = await runSharedSyncPass(deps(driver, transport));
+    expect(pass.failure).not.toBeNull();
+    expect(pass.pushedOps).toBe(0);
+    const outbox = await driver.query<Row>("SELECT state, envelope_json FROM sync_shared_outbox WHERE plan_id = 'plan-def'");
+    expect(outbox).toEqual([{ state: 'pending', envelope_json: JSON.stringify(deferredOp) }]);
+    const copyAfter = (await driver.query<Row>("SELECT * FROM sync_shared_copies WHERE plan_id = 'plan-def'"))[0]!;
+    expect(copyAfter['state_json']).toBe(copyBefore['state_json']);
+    expect(Number(copyAfter['library_seq'])).toBe(Number(copyBefore['library_seq']));
+    expect(Number(copyAfter['replica_seq'])).toBe(Number(copyBefore['replica_seq']));
+    expect(await driver.query<Row>("SELECT op_id FROM sync_shared_applied_ops WHERE plan_id = 'plan-def'")).toHaveLength(0);
+    const title = await driver.query<Row>("SELECT title FROM plans WHERE id = 'plan-def'");
+    expect(title[0]?.['title']).toBe('计划Def');
+  });
+
+  it('推送 accepted 但本地应用 invalid：隔离并保留信封，不删除发件箱也不推进状态', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-inv', 'lib-inv', '计划Inv');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-inv',
+      accountId: 'acct-1',
+      memberId: 'part-plan-inv',
+      role: 'participant',
+      libraryId: 'lib-inv',
+      epoch: 2,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-inv',
+    });
+    const validOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-inv',
+      planId: 'plan-inv',
+      replicaId: 'shared-local-inv',
+      replicaSeq: 1,
+      actorMemberId: 'part-plan-inv',
+      writes: [{ register: 'plan/title', value: '非法载荷的本地修改' }],
+      knowledge: plan.state.knowledge,
+      maxLamport: plan.state.maxLamport,
+    });
+    const invalidOp = { ...validOp, payloadHash: 'not-a-valid-hash' } as unknown as SyncOp;
+    const envelope = JSON.stringify(invalidOp);
+    await driver.execute(
+      `INSERT INTO sync_shared_outbox
+         (op_id, plan_id, library_id, replica_id, replica_seq, lamport, envelope_json, state, quarantine_code, created_at)
+       VALUES (?, 'plan-inv', 'lib-inv', ?, ?, ?, ?, 'pending', NULL, ?)`,
+      [validOp.opId, validOp.replicaId, validOp.replicaSeq, validOp.lamport, envelope, NOW],
+    );
+    const copyBefore = (await driver.query<Row>("SELECT * FROM sync_shared_copies WHERE plan_id = 'plan-inv'"))[0]!;
+
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          { plan_id: 'plan-inv', library_id: 'lib-inv', epoch: 2, library_seq: plan.ops.length, role: 'participant', member_id: 'part-plan-inv' },
+        ],
+      },
+    }));
+    transport.onPost('/api/sync/v1/shared/plans/plan-inv/ops', (req) => {
+      const ops = (req.json as { ops: SyncOp[] }).ops;
+      return {
+        status: 200,
+        json: {
+          results: ops.map((op) => ({ op_id: op.opId, plan_id: 'plan-inv', status: 'accepted', library_seq: plan.ops.length + 1, epoch: 2 })),
+          library_seq: plan.ops.length + 1,
+          epoch: 2,
+        },
+      };
+    });
+    transport.onGet('/api/sync/v1/shared/plans/plan-inv/ops', (req) => {
+      const since = Number(req.query?.['since'] ?? 0);
+      return {
+        status: 200,
+        json: {
+          plan_id: 'plan-inv',
+          library_id: 'lib-inv',
+          epoch: 2,
+          library_seq: plan.ops.length,
+          ops: [],
+          next_cursor: since,
+          has_more: false,
+        },
+      };
+    });
+
+    await runSharedSyncPass(deps(driver, transport));
+    const outbox = await driver.query<Row>(
+      "SELECT state, quarantine_code, envelope_json FROM sync_shared_outbox WHERE plan_id = 'plan-inv'",
+    );
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]?.['state']).toBe('quarantined');
+    expect(outbox[0]?.['quarantine_code']).toBe('PAYLOAD_HASH_MISMATCH');
+    expect(outbox[0]?.['envelope_json']).toBe(envelope);
+    const copyAfter = (await driver.query<Row>("SELECT * FROM sync_shared_copies WHERE plan_id = 'plan-inv'"))[0]!;
+    expect(copyAfter['state_json']).toBe(copyBefore['state_json']);
+    expect(Number(copyAfter['library_seq'])).toBe(Number(copyBefore['library_seq']));
+    expect(await driver.query<Row>("SELECT op_id FROM sync_shared_applied_ops WHERE plan_id = 'plan-inv'")).toHaveLength(0);
+    const title = await driver.query<Row>("SELECT title FROM plans WHERE id = 'plan-inv'");
+    expect(title[0]?.['title']).toBe('计划Inv');
+    const summary = await readSharedSyncSummary(driver, NOW);
+    expect(summary.quarantinedCount).toBe(1);
+  });
+
   it('远端并发修改与本地待发操作形成冲突，读模型展示并可解决', async () => {
     const driver = await openDriver();
     const plan = seedPlanState('plan-c', 'lib-c', '计划C');
