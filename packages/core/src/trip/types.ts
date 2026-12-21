@@ -47,12 +47,17 @@ export interface TripTicket extends TripCost {
   optional?: boolean;
 }
 
+/** 坐标来源：用于区分人工/导入锁定坐标与可失效的 provider / 行政区近似坐标。 */
+export type TripCoordsSource = 'manual' | 'provider' | 'offline_admin' | 'import';
+
 export interface TripCoords {
   lat: number;
   lng: number;
   crs: 'gcj02' | 'wgs84';
   /** 坐标精度；缺省视为 exact。 */
   precision?: 'exact' | 'approximate';
+  /** 坐标来源；缺省视为可信显式坐标（改名/改地址/改城市不会自动清除）。 */
+  source?: TripCoordsSource;
 }
 
 export interface TripPlace {

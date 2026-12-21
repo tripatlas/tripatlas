@@ -37,15 +37,28 @@ const LEGACY_TO_TRIP_PLACE_TYPE: Record<string, TripPlaceType> = {
 /** 详情栏「地点属性」提交 → 行程 `updatePlace` 操作。 */
 export function opForAttrsPatch(trip: Trip, placeId: string, patch: PlaceAttrsPatch): TripOp {
   if (placeId.startsWith('__')) throw new Error('合成地点不可编辑');
-  if (!trip.places[placeId]) throw new Error('地点不存在');
-  if (patch.lat !== undefined || patch.lng !== undefined) {
-    throw new Error('坐标由地名库维护，不支持手动修改');
-  }
+  const current = trip.places[placeId];
+  if (!current) throw new Error('地点不存在');
   const next: TripPlacePatch = {};
   if (patch.name !== undefined) next.name = patch.name;
   if (patch.type !== undefined) next.type = LEGACY_TO_TRIP_PLACE_TYPE[patch.type] ?? 'spot';
   if ('address' in patch) next.address = patch.address ?? null;
   if ('open_note' in patch) next.open_note = patch.open_note ?? null;
+  const hasLat = Object.prototype.hasOwnProperty.call(patch, 'lat');
+  const hasLng = Object.prototype.hasOwnProperty.call(patch, 'lng');
+  if (hasLat || hasLng) {
+    // 清空任一坐标输入即清除整组坐标；数值坐标与已有另一维合并为人工补点。
+    if ((hasLat && patch.lat === undefined) || (hasLng && patch.lng === undefined)) {
+      next.coords = null;
+    } else {
+      const lat = hasLat ? patch.lat : current.coords?.lat;
+      const lng = hasLng ? patch.lng : current.coords?.lng;
+      if (typeof lat !== 'number' || typeof lng !== 'number') {
+        throw new Error('需要同时提供纬度和经度');
+      }
+      next.coords = { lat, lng, crs: 'gcj02', precision: 'exact', source: 'manual' };
+    }
+  }
   return { op: 'updatePlace', place_id: placeId, patch: next };
 }
 
@@ -123,6 +136,20 @@ export function parseNumberField(text: string): ParsedNumber {
 export function placeAttrTextFields(place: Place): EditTextField[] {
   return [
     { key: 'name', label: '名称', testId: 'place-attr-name', value: place.name },
+    {
+      key: 'lat',
+      label: '纬度（GCJ-02）',
+      testId: 'place-attr-lat',
+      value: typeof place.lat === 'number' ? String(place.lat) : '',
+      placeholder: '如 29.1171',
+    },
+    {
+      key: 'lng',
+      label: '经度（GCJ-02）',
+      testId: 'place-attr-lng',
+      value: typeof place.lng === 'number' ? String(place.lng) : '',
+      placeholder: '如 110.4792',
+    },
     { key: 'address', label: '地址', testId: 'place-attr-address', value: place.address ?? '' },
     {
       key: 'open_note',
@@ -132,6 +159,14 @@ export function placeAttrTextFields(place: Place): EditTextField[] {
       placeholder: '如 8:00–18:30',
     },
   ];
+}
+
+/** 详情栏坐标输入的两个描述器（纬度 / 经度）。 */
+export function placeCoordTextFields(place: Place): [EditTextField, EditTextField] {
+  const fields = placeAttrTextFields(place);
+  const lat = fields.find((field) => field.key === 'lat') as EditTextField;
+  const lng = fields.find((field) => field.key === 'lng') as EditTextField;
+  return [lat, lng];
 }
 
 /**
@@ -221,6 +256,21 @@ export function toAttrsPatch(key: string, text: string, place: Place): PlaceAttr
       const openNote = text.trim() === '' ? undefined : text;
       if (openNote === place.open_note) return null;
       return { open_note: openNote };
+    }
+    case 'lat':
+    case 'lng': {
+      const trimmed = text.trim();
+      if (trimmed === '') {
+        if (place.lat === undefined && place.lng === undefined) return null;
+        return { lat: undefined, lng: undefined };
+      }
+      const value = parseNumberField(trimmed);
+      if (value === null || value === undefined) return null;
+      const lat = key === 'lat' ? value : place.lat;
+      const lng = key === 'lng' ? value : place.lng;
+      if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+      if (lat === place.lat && lng === place.lng) return null;
+      return { lat, lng };
     }
     case 'type': {
       if (text === '' || text === place.type) return null;

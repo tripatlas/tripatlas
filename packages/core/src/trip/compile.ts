@@ -445,13 +445,18 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     const originalName = place.name.trim();
     // 先按声明类型找；类型标错时退回不限类型匹配（例如把「溪布街」标成 area/food）
     const hit = lookupGazetteer(originalName, place.type) ?? lookupGazetteer(originalName);
+    const explicitCoords = place.coords;
     let name = hit?.name ?? originalName;
     let city = place.city?.trim() || hit?.city || '';
-    let lat = hit?.lat;
-    let lng = hit?.lng;
-    let matched = Boolean(hit);
-    let precision: ResolvedPlace['precision'] = hit ? 'exact' : undefined;
-    if (!hit && (place.type === 'city' || place.type === 'area')) {
+    let lat = explicitCoords?.lat ?? hit?.lat;
+    let lng = explicitCoords?.lng ?? hit?.lng;
+    let matched = Boolean(explicitCoords) || Boolean(hit);
+    let precision: ResolvedPlace['precision'] = explicitCoords
+      ? explicitCoords.precision ?? 'exact'
+      : hit
+        ? 'exact'
+        : undefined;
+    if (!explicitCoords && !hit && (place.type === 'city' || place.type === 'area')) {
       const cityHit = lookupCityCoords(originalName) ?? lookupCityCoords(city);
       if (cityHit) {
         lat = cityHit.lat;

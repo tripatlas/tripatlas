@@ -144,6 +144,30 @@ export function parseTripOutput(raw: string, options: ParseTripOptions): ParseTr
   return parseTripValue(parsedValue, options);
 }
 
+/** AI 输出的坐标不可信：校验前剥离 places 里的 coords / lat / lng / crs 等模型自造坐标。 */
+function stripModelCoords(root: unknown): unknown {
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return root;
+  const record = root as Record<string, unknown>;
+  const places = record['places'];
+  if (!places || typeof places !== 'object' || Array.isArray(places)) return root;
+  const nextPlaces: Record<string, unknown> = {};
+  for (const [id, rawPlace] of Object.entries(places as Record<string, unknown>)) {
+    if (!rawPlace || typeof rawPlace !== 'object' || Array.isArray(rawPlace)) {
+      nextPlaces[id] = rawPlace;
+      continue;
+    }
+    const place = { ...(rawPlace as Record<string, unknown>) };
+    delete place['coords'];
+    delete place['lat'];
+    delete place['lng'];
+    delete place['crs'];
+    delete place['precision'];
+    delete place['source'];
+    nextPlaces[id] = place;
+  }
+  return { ...record, places: nextPlaces };
+}
+
 /** 解析已经解析成 JS 值的 v1（也供服务端/编辑场景复用）。 */
 export function parseTripValue(value: unknown, options: ParseTripOptions): ParseTripResult {
   const { plan } = options;
@@ -155,6 +179,8 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
       root = record['trip'];
     }
   }
+  // AI 通道继续禁止坐标：模型即使输出了经纬度也不可信，入口先剥离，再由统一坐标管线解析。
+  root = stripModelCoords(root);
   // 完整行程允许模型自造提醒分类：校验前先归一到允许分类（补丁 addReminder 不走这里）。
   const prepared = coerceReminderCategories(root);
   const validationIssues = validateTrip(prepared, plan);

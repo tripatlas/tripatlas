@@ -14,13 +14,15 @@
  * 因此**不认识**行程正文字段，也不存在"React 另画一套行程内容"的路径（R-1）。
  */
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import Button from '@mui/material/Button';
 import Drawer from '@mui/material/Drawer';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 import {
+  parseNumberField,
   placeAttrTextFields,
+  placeCoordTextFields,
   placeRatingTextFields,
   placeTypeField,
   ratingVerdictField,
@@ -108,6 +110,75 @@ function DraftField(props: {
   );
 }
 
+/** 坐标成对输入：两项都有效时一起提交（空 = 清除整组坐标），避免只写半组经纬度。 */
+function CoordFields(props: {
+  latField: EditTextField;
+  lngField: EditTextField;
+  onCommit: (patch: PlaceAttrsPatch) => void;
+}): JSX.Element {
+  const { latField, lngField, onCommit } = props;
+  const [lat, setLat] = useState(latField.value);
+  const [lng, setLng] = useState(lngField.value);
+
+  useEffect(() => {
+    setLat(latField.value);
+    setLng(lngField.value);
+  }, [latField.value, lngField.value, latField.testId]);
+
+  const commit = (): void => {
+    const latText = lat.trim();
+    const lngText = lng.trim();
+    const oldLat = parseNumberField(latField.value);
+    const oldLng = parseNumberField(lngField.value);
+    if (latText === '' && lngText === '') {
+      if (oldLat === undefined && oldLng === undefined) return;
+      onCommit({ lat: undefined, lng: undefined });
+      return;
+    }
+    const nextLat = parseNumberField(latText);
+    const nextLng = parseNumberField(lngText);
+    if (nextLat === null || nextLat === undefined || nextLng === null || nextLng === undefined) return;
+    if (nextLat === oldLat && nextLng === oldLng) return;
+    onCommit({ lat: nextLat, lng: nextLng });
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+    }
+  };
+
+  return (
+    <>
+      <FieldRow label={latField.label}>
+        <input
+          style={INPUT_STYLE}
+          data-testid={latField.testId}
+          value={lat}
+          placeholder={latField.placeholder ?? ''}
+          inputMode="decimal"
+          onChange={(event) => setLat(event.target.value)}
+          onBlur={commit}
+          onKeyDown={onKeyDown}
+        />
+      </FieldRow>
+      <FieldRow label={lngField.label}>
+        <input
+          style={INPUT_STYLE}
+          data-testid={lngField.testId}
+          value={lng}
+          placeholder={lngField.placeholder ?? ''}
+          inputMode="decimal"
+          onChange={(event) => setLng(event.target.value)}
+          onBlur={commit}
+          onKeyDown={onKeyDown}
+        />
+      </FieldRow>
+    </>
+  );
+}
+
 /**
  * 下拉字段：选中即提交（选一次就是一次明确的提交点，不需要再等失焦）。
  *
@@ -173,9 +244,23 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
 
         {place ? (
           <div style={{ flex: 1, overflowY: 'auto' }}>
-            {placeAttrTextFields(place).map((field) => (
-              <DraftField key={field.testId} field={field} onCommit={commitAttrs} />
-            ))}
+            {(() => {
+              const [latField, lngField] = placeCoordTextFields(place);
+              return placeAttrTextFields(place).map((field) => {
+                if (field.key === 'lat') {
+                  return (
+                    <CoordFields
+                      key="coords"
+                      latField={latField}
+                      lngField={lngField}
+                      onCommit={onAttrsChange}
+                    />
+                  );
+                }
+                if (field.key === 'lng') return null;
+                return <DraftField key={field.testId} field={field} onCommit={commitAttrs} />;
+              });
+            })()}
             <SelectField field={placeTypeField(place)} onCommit={commitAttrs} />
 
             <div style={{ margin: '16px 0 8px', fontSize: 13, fontWeight: 600 }}>口碑与取舍</div>

@@ -362,6 +362,30 @@ export interface ParseTripPatchSuccess extends CompileTripResult {
 
 export type ParseTripPatchResult = ParseTripPatchSuccess | ParseTripFailure;
 
+/** AI 补丁不信任模型坐标：移除手动补点操作并剥离 updatePlace / upsertPlace 中的 coords。 */
+function stripModelCoordsFromOps(ops: TripOp[]): TripOp[] {
+  const out: TripOp[] = [];
+  for (const op of ops) {
+    if (!op || typeof op !== 'object') {
+      out.push(op);
+      continue;
+    }
+    if (op.op === 'setPlaceCoords') continue;
+    if (op.op === 'updatePlace' && op.patch && typeof op.patch === 'object' && 'coords' in op.patch) {
+      const { coords: _coords, ...patch } = op.patch;
+      out.push({ ...op, patch });
+      continue;
+    }
+    if (op.op === 'upsertPlace' && op.place && typeof op.place === 'object' && 'coords' in op.place) {
+      const { coords: _coords, ...place } = op.place;
+      out.push({ ...op, place });
+      continue;
+    }
+    out.push(op);
+  }
+  return out;
+}
+
 /** 解析模型返回的补丁 JSON，应用到基准 v1，做语义校验与编译。 */
 export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptions): ParseTripPatchResult {
   let root: unknown = value;
@@ -415,7 +439,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       failure_kind: 'shape',
     };
   }
-  const ops = rawOps as TripOp[];
+  const ops = stripModelCoordsFromOps(rawOps as TripOp[]);
   const reply = typeof patch['reply'] === 'string' ? patch['reply'].trim() : '';
   let updated: Trip;
   try {

@@ -13,6 +13,7 @@ import {
   TRIP_SLOTS,
   TRIP_STEP_ID_PATTERN,
   type TripCost,
+  type TripCoords,
   type TripDay,
   type TripExtra,
   type TripMeal,
@@ -29,6 +30,7 @@ import {
   type Trip,
 } from './types.js';
 import { lookupGazetteer } from './gazetteer.js';
+import { normalizeTripCoords } from './validate.js';
 
 /** 操作非法（引用的天/步骤/地点不存在，或空标题等）时抛出。 */
 export class TripOpError extends Error {
@@ -59,6 +61,8 @@ export interface TripPlacePatch {
   city?: string | null;
   address?: string | null;
   open_note?: string | null;
+  /** 可信坐标；null 清除，WGS-84 会在写入时归一为 GCJ-02。 */
+  coords?: TripCoords | null;
   ticket?: TripTicket | null;
   rating?: TripPlaceRatingPatch | null;
   tips?: TripPlaceTipsPatch | null;
@@ -86,6 +90,7 @@ export type TripOp =
   | { op: 'setStepMove'; step_id: string; move: TripMove | null }
   | { op: 'setStepMoveMode'; step_id: string; mode: TripMoveMode }
   | { op: 'setPlaceName'; place_id: string; name: string }
+  | { op: 'setPlaceCoords'; place_id: string; coords: TripCoords | null }
   | { op: 'updatePlace'; place_id: string; patch: TripPlacePatch }
   | { op: 'upsertPlace'; place_id: string; place: TripPlace; overwrite?: boolean }
   | { op: 'removePlace'; place_id: string }
@@ -171,7 +176,28 @@ function cleanNullable(value: string | null): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+/** 改名/改地址/改城市后，provider / 行政区中心坐标失效；人工与导入显式坐标保留。 */
+function invalidateProviderCoords(target: TripPlace): void {
+  const source = target.coords?.source;
+  if (source === 'provider' || source === 'offline_admin') delete target.coords;
+}
+
+function applyCoordsValue(target: TripPlace, coords: TripCoords | null, defaultSource?: TripCoords['source']): void {
+  if (coords === null) {
+    delete target.coords;
+    return;
+  }
+  const normalized = normalizeTripCoords(coords, defaultSource);
+  if (!normalized) {
+    throw new TripOpError('坐标不合法：需要 lat(-90–90) / lng(-180–180)，crs 为 gcj02 或 wgs84');
+  }
+  target.coords = normalized;
+}
+
 function applyPlacePatch(target: TripPlace, patch: TripPlacePatch): void {
+  const beforeName = target.name;
+  const beforeCity = target.city ?? '';
+  const beforeAddress = target.address ?? '';
   if (patch.name !== undefined) target.name = requireText(patch.name, '地点名称');
   if (patch.type !== undefined) {
     if (!(TRIP_PLACE_TYPES as readonly string[]).includes(patch.type)) {
@@ -188,6 +214,15 @@ function applyPlacePatch(target: TripPlace, patch: TripPlacePatch): void {
     const value = cleanNullable(patch.address);
     if (value) target.address = value;
     else delete target.address;
+  }
+  if (patch.coords !== undefined) {
+    applyCoordsValue(target, patch.coords, 'manual');
+  } else if (
+    target.name !== beforeName ||
+    (target.city ?? '') !== beforeCity ||
+    (target.address ?? '') !== beforeAddress
+  ) {
+    invalidateProviderCoords(target);
   }
   if (patch.open_note !== undefined) {
     const value = cleanNullable(patch.open_note);
@@ -415,7 +450,17 @@ function applyOne(trip: Trip, op: TripOp): void {
     case 'setPlaceName': {
       const place = trip.places[op.place_id];
       if (!place) throw new TripOpError(`找不到地点「${op.place_id}」`);
-      place.name = requireText(op.name, '地点名称');
+      const nextName = requireText(op.name, '地点名称');
+      if (nextName !== place.name) {
+        place.name = nextName;
+        invalidateProviderCoords(place);
+      }
+      return;
+    }
+    case 'setPlaceCoords': {
+      const place = trip.places[op.place_id];
+      if (!place) throw new TripOpError(`找不到地点「${op.place_id}」`);
+      applyCoordsValue(place, op.coords, 'manual');
       return;
     }
     case 'updatePlace': {
@@ -429,8 +474,16 @@ function applyOne(trip: Trip, op: TripOp): void {
       if (trip.places[op.place_id] && !op.overwrite) throw new TripOpError(`地点「${op.place_id}」已存在`);
       if (!op.place || typeof op.place.name !== 'string' || !op.place.name.trim()) throw new TripOpError('地点名称不能为空');
       if (!(TRIP_PLACE_TYPES as readonly string[]).includes(op.place.type)) throw new TripOpError('不支持的地点类型');
-      const { coords: _coords, ...rest } = op.place;
-      trip.places[op.place_id] = { ...rest, name: op.place.name.trim() };
+      const { coords: rawCoords, ...rest } = op.place;
+      let coords: TripCoords | undefined;
+      if (rawCoords !== undefined) {
+        const normalized = normalizeTripCoords(rawCoords);
+        if (!normalized) {
+          throw new TripOpError('坐标不合法：需要 lat(-90–90) / lng(-180–180)，crs 为 gcj02 或 wgs84');
+        }
+        coords = normalized;
+      }
+      trip.places[op.place_id] = { ...rest, name: op.place.name.trim(), ...(coords ? { coords } : {}) };
       return;
     }
     case 'removePlace': {

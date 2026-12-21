@@ -12,8 +12,11 @@ import {
   TRIP_SLOTS,
   TRIP_STEP_ID_PATTERN,
   type TripBasis,
+  type TripCoords,
+  type TripCoordsSource,
   type TripPlace,
 } from './types.js';
+import { normalizePlaceCrs } from '../geo/crs.js';
 
 export interface TripIssue {
   severity: 'blocking' | 'warn';
@@ -55,6 +58,50 @@ const CLOCK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** 合法的 24 小时制时刻（HH:MM）。 */
 export function isClockTime(value: unknown): value is string {
   return typeof value === 'string' && CLOCK_TIME_RE.test(value);
+}
+
+const COORD_SOURCES: readonly TripCoordsSource[] = ['manual', 'provider', 'offline_admin', 'import'];
+
+/** 归一坐标 CRS 标记：支持 gcj02 / wgs84 及 WGS-84 等常见写法；其余返回 null。 */
+export function normalizeCoordsCrs(value: unknown): 'gcj02' | 'wgs84' | null {
+  if (value === undefined || value === null) return 'gcj02';
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  if (cleaned === 'gcj02') return 'gcj02';
+  if (cleaned === 'wgs84') return 'wgs84';
+  return null;
+}
+
+/**
+ * 归一可选坐标：校验范围/格式，并一次性把 WGS-84 纠偏为 GCJ-02。
+ * 非法输入返回 null。`defaultSource` 用于新写入来源（如手动补点默认 manual）；
+ * 原始对象显式带合法 source 时优先保留。
+ */
+export function normalizeTripCoords(raw: unknown, defaultSource?: TripCoordsSource): TripCoords | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const lat = record['lat'];
+  const lng = record['lng'];
+  if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90) return null;
+  if (typeof lng !== 'number' || !Number.isFinite(lng) || lng < -180 || lng > 180) return null;
+  const crs = normalizeCoordsCrs(record['crs']);
+  if (!crs) return null;
+  const rawPrecision = record['precision'];
+  if (rawPrecision !== undefined && rawPrecision !== 'exact' && rawPrecision !== 'approximate') return null;
+  const rawSource = record['source'];
+  let source: TripCoordsSource | undefined = defaultSource;
+  if (rawSource !== undefined) {
+    if (typeof rawSource !== 'string' || !(COORD_SOURCES as readonly string[]).includes(rawSource)) return null;
+    source = rawSource as TripCoordsSource;
+  }
+  const normalized = normalizePlaceCrs({ lat, lng, crs });
+  return {
+    lat: normalized.lat,
+    lng: normalized.lng,
+    crs: 'gcj02',
+    precision: rawPrecision === 'approximate' ? 'approximate' : 'exact',
+    ...(source ? { source } : {}),
+  };
 }
 
 function validateCost(
@@ -165,6 +212,67 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
       placeType.set(id, type);
     }
     if (place['ticket'] !== undefined) validateCost(place['ticket'], `${path}.ticket`, issues, { allowOptional: true });
+    const rawCoords = place['coords'];
+    if (rawCoords !== undefined) {
+      const coords = asRecord(rawCoords);
+      if (!coords) {
+        issues.push({
+          severity: 'blocking',
+          code: 'TRIP_PLACE_COORDS',
+          path: `${path}.coords`,
+          message: '地点坐标必须是包含 lat / lng 的对象',
+        });
+      } else {
+        const lat = coords['lat'];
+        const lng = coords['lng'];
+        if (
+          typeof lat !== 'number' ||
+          !Number.isFinite(lat) ||
+          lat < -90 ||
+          lat > 90 ||
+          typeof lng !== 'number' ||
+          !Number.isFinite(lng) ||
+          lng < -180 ||
+          lng > 180
+        ) {
+          issues.push({
+            severity: 'blocking',
+            code: 'TRIP_PLACE_COORDS',
+            path: `${path}.coords`,
+            message: '坐标 lat/lng 必须是合法数值（lat -90–90，lng -180–180）',
+          });
+        }
+        if (coords['crs'] !== undefined && normalizeCoordsCrs(coords['crs']) === null) {
+          issues.push({
+            severity: 'blocking',
+            code: 'TRIP_PLACE_COORDS',
+            path: `${path}.coords.crs`,
+            message: 'coords.crs 只能是 gcj02 或 wgs84',
+          });
+        }
+        const precision = coords['precision'];
+        if (precision !== undefined && precision !== 'exact' && precision !== 'approximate') {
+          issues.push({
+            severity: 'blocking',
+            code: 'TRIP_PLACE_COORDS',
+            path: `${path}.coords.precision`,
+            message: 'coords.precision 只能是 exact 或 approximate',
+          });
+        }
+        const source = coords['source'];
+        if (
+          source !== undefined &&
+          (typeof source !== 'string' || !(COORD_SOURCES as readonly string[]).includes(source))
+        ) {
+          issues.push({
+            severity: 'blocking',
+            code: 'TRIP_PLACE_COORDS',
+            path: `${path}.coords.source`,
+            message: 'coords.source 只能是 manual / provider / offline_admin / import',
+          });
+        }
+      }
+    }
     const rating = place['rating'];
     if (rating !== undefined) {
       if (!asRecord(rating)) {
@@ -523,12 +631,15 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
   return issues;
 }
 
-/** 把地点原始对象收敛成已知字段（丢弃 AI 坐标与未知字段）。 */
+/** 把地点原始对象收敛成已知字段（保留并归一合法坐标；未知字段丢弃）。 */
 export function normalizePlace(place: TripPlace): TripPlace {
+  const rawCoords = (place as unknown as { coords?: unknown }).coords;
+  const coords = normalizeTripCoords(rawCoords);
   return {
     name: place.name.trim(),
     type: place.type,
     ...(place.city?.trim() ? { city: place.city.trim() } : {}),
+    ...(coords ? { coords } : {}),
     ...(place.address?.trim() ? { address: place.address.trim() } : {}),
     ...(place.open_note?.trim() ? { open_note: place.open_note.trim() } : {}),
     ...(place.ticket ? { ticket: place.ticket } : {}),
