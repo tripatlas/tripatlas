@@ -18,7 +18,7 @@ import {
   type Trip,
   type TripOp,
 } from '../../src/trip/index.js';
-import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../../src/trip/golden/zhangjiajie.js';
+import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../fixtures/zhangjiajie.js';
 
 function golden(): Trip {
   return JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN)) as Trip;

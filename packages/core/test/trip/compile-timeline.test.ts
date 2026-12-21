@@ -7,7 +7,7 @@ import {
   type Trip,
 } from '../../src/trip/index.js';
 import type { TripPlanContext } from '../../src/trip/validate.js';
-import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../../src/trip/golden/zhangjiajie.js';
+import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../fixtures/zhangjiajie.js';
 
 const TEST_PLAN: TripPlanContext = {
   title: '时间轴测试',

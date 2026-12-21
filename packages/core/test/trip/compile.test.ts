@@ -7,7 +7,7 @@ import {
   buildTripGenerationPrompt,
   TRIP_JSON_SCHEMA,
 } from '../../src/trip/index.js';
-import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../../src/trip/golden/zhangjiajie.js';
+import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../fixtures/zhangjiajie.js';
 import { planDayNodes } from '../../src/live/index.js';
 import { renderTripHtml, buildMapPayload } from '../../src/renderer/index.js';
 

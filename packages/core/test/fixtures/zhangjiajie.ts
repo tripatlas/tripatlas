@@ -1,5 +1,5 @@
-import type { TripPromptInput } from '../prompt.js';
-import type { Trip } from '../types.js';
+import type { TripPromptInput } from '../../src/trip/prompt.js';
+import type { Trip } from '../../src/trip/types.js';
 
 /** 黄金样例对应的计划上下文（长沙 → 张家界，4 天 3 晚，1 人，预算 1000–2000 元）。 */
 export const ZHANGJIAJIE_PLAN: TripPromptInput['plan'] = {

@@ -7,7 +7,7 @@ import {
   summarizeTripPatch,
   type Trip,
 } from '../../src/trip/index.js';
-import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../../src/trip/golden/zhangjiajie.js';
+import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../fixtures/zhangjiajie.js';
 import { REAL_MODEL_OUTPUT_SAMPLES } from './realModelSamples.js';
 
 function golden(): Trip {

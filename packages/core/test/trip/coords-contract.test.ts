@@ -11,7 +11,7 @@ import {
   type Trip,
 } from '../../src/trip/index.js';
 import { wgs84ToGcj02 } from '../../src/geo/crs.js';
-import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../../src/trip/golden/zhangjiajie.js';
+import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../fixtures/zhangjiajie.js';
 
 function goldenClone(): any {
   return JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN));
