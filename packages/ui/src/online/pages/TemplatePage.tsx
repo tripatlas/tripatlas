@@ -22,6 +22,7 @@ import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from '../services.js';
 import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
+import { buildOriginState } from '../lib/navigation.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { PlatformAiGeneratePanel } from '../components/PlatformAiGeneratePanel.js';
 import { ExternalAiScopeChips, ExternalAiSteps } from '../components/ExternalAiGuide.js';
@@ -231,18 +232,23 @@ export function TemplatePage(): JSX.Element {
           <Paper variant="outlined" sx={{ p: 2, mb: '14px' }} data-testid="template-prompt-card">
             <div style={{ fontWeight: 700, marginBottom: 8 }}>用任意外部 AI 生成行程</div>
             <p className="ta-small ta-muted" style={{ marginTop: 0 }} data-testid="template-prompt-steps">
-              不用配置 MCP：复制下面的完整提示词发给任意外部 AI，AI 只需返回一份完整行程 JSON
+              无需 MCP 也能生成：复制下面的完整提示词发给任意外部 AI，AI 返回一份完整行程 JSON
               （不要 HTML 页面）。拿到回复后点「去导入并预览」，在导入页粘贴 JSON
               即可在同源渲染器里完整预览、校验，再确认导入或先存草稿。
+              {mcpEnabled ? ' 已开启 MCP 时也可以在下方连接，让 AI 直接提交待审草稿。' : ''}
             </p>
-            <TextField
-              multiline
-              fullWidth
-              minRows={6}
-              value={generationPrompt}
-              placeholder="请先选择计划"
-              inputProps={{ readOnly: true, 'data-testid': 'template-prompt-text' }}
-            />
+            <details className="ta-ai-prompt-details" data-testid="template-prompt-details">
+              <summary>查看完整生成提示词（约 {generationPrompt.length} 字）</summary>
+              <TextField
+                sx={{ mt: 1 }}
+                multiline
+                fullWidth
+                minRows={6}
+                value={generationPrompt}
+                placeholder="请先选择计划"
+                inputProps={{ readOnly: true, 'data-testid': 'template-prompt-text' }}
+              />
+            </details>
             <ExternalAiScopeChips items={generationScope} testId="template-prompt-scope" />
             <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
               <Button
@@ -257,6 +263,7 @@ export function TemplatePage(): JSX.Element {
               <Button
                 component={Link}
                 to={selectedPlanId ? `/plans/${selectedPlanId}/import` : '/plans'}
+                state={buildOriginState(location)}
                 variant="outlined"
                 size="small"
                 disabled={!selectedPlanId}

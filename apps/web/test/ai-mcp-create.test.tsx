@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { buildMcpPrompt } from '@tripatlas/ui/online';
 
 const mocks = vi.hoisted(() => ({
@@ -112,13 +112,22 @@ const TemplatePage = withTestServices(SharedTemplatePage);
 
 let writeTextMock: ReturnType<typeof vi.fn>;
 
+function ImportProbe(): JSX.Element {
+  const location = useLocation();
+  return (
+    <div data-testid="import-route" data-state={JSON.stringify(location.state)}>
+      导入页占位
+    </div>
+  );
+}
+
 function renderPage(entry = '/templates?mode=template'): void {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/templates" element={<TemplatePage />} />
         <Route path="/plans" element={<div>计划列表占位</div>} />
-        <Route path="/plans/:planId/import" element={<div>导入页占位</div>} />
+        <Route path="/plans/:planId/import" element={<ImportProbe />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -316,5 +325,9 @@ describe('生成行程页 · 交给外部 AI', () => {
       expect((screen.getByTestId('template-prompt-text') as HTMLTextAreaElement).value).toContain('改成安静古镇路线'),
     );
     expect(await screen.findByTestId('template-prompt-dirty')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('template-prompt-import'));
+    const importRoute = await screen.findByTestId('import-route');
+    expect(String(importRoute.getAttribute('data-state'))).toContain('/templates?mode=template');
   });
 });

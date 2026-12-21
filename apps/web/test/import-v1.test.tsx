@@ -212,3 +212,33 @@ describe('Trip v1 JSON 导入页', () => {
     expect(fakeServer.state.versions).toHaveLength(0);
   });
 });
+
+describe('导入页导航与返回来源', () => {
+  beforeEach(() => {
+    fakeServer.install();
+    fakeServer.reset();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    fakeServer.uninstall();
+  });
+
+  it('导入页导航高亮归属生成行程，返回按钮按来源回到生成行程页', { timeout: 30000 }, async () => {
+    const userId = loginAt('owner@example.com');
+    seedPlan(userId);
+    render(<App />);
+    await waitFor(() => expect(document.querySelector('.ta-shell')).toBeTruthy(), { timeout: 10000 });
+    await router.navigate(`/plans/${PLAN_ID}/import`, {
+      state: { origin: ['/templates?mode=template&plan=plan_import'] },
+    });
+    expect(await screen.findByTestId('import-page')).toBeTruthy();
+    const activeLinks = Array.from(document.querySelectorAll('a[aria-current="page"]'));
+    expect(activeLinks.length).toBeGreaterThan(0);
+    expect(activeLinks.every((link) => (link.textContent ?? '').includes('生成行程'))).toBe(true);
+    fireEvent.click(screen.getByTestId('import-back'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/templates'), { timeout: 10000 });
+    expect(router.state.location.search).toContain('plan=plan_import');
+  });
+});

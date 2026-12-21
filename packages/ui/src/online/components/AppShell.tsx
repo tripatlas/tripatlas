@@ -47,7 +47,13 @@ export function AppShell({ children, flush = false, actions, title }: AppShellPr
   const navigate = useNavigate();
   const location = useLocation();
 
-  const isActive = (match: string): boolean => location.pathname.startsWith(match);
+  /** `/plans/:planId/import` 属于「生成行程」流程，导航高亮归到「生成行程」。 */
+  const isImportRoute = /^\/plans\/[^/]+\/import(?:\/|$)/.test(location.pathname);
+  const isActive = (match: string): boolean => {
+    if (match === '/templates') return location.pathname.startsWith('/templates') || isImportRoute;
+    if (match === '/plans') return location.pathname.startsWith('/plans') && !isImportRoute;
+    return location.pathname.startsWith(match);
+  };
   const initial = (session?.user.display_name ?? '游').trim().slice(0, 1);
 
   const navItems =

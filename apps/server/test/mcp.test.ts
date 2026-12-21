@@ -455,7 +455,8 @@ describe('公开 MCP 端点', () => {
     expect(plan['days']).toBe(2);
     expect(plan['destinations']).toEqual(['大理']);
     const guide = String(info['guide']);
-    expect(guide).toContain('Trip v1 结构');
+    expect(guide).toContain('行程 JSON 结构');
+    expect(guide).toContain('"v" 固定为 1');
     expect(guide).toContain('"v": 1');
     expect(guide).toContain('硬规则');
     expect(guide).toContain('不要写 meta/stays/segments/budget_items/overview');

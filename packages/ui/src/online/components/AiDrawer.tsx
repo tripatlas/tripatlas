@@ -914,7 +914,7 @@ export function AiDrawer({
                           data-testid="ai-external-mode-full"
                           onClick={() => setPatchMode('full')}
                         >
-                          整份 Trip v1 JSON
+                          整份行程 JSON
                         </Button>
                       </Box>
                       {patchMode === 'patch' ? (
@@ -1040,7 +1040,7 @@ export function AiDrawer({
                       ) : (
                         <>
                           <Typography sx={{ mt: 0.75, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-                            适合大改或 AI 不按补丁格式回复时使用：复制整份修改提示词，让外部 AI 返回完整 Trip v1 行程 JSON，粘贴回来后先校验再生成待审草稿。
+                            适合大改或 AI 不按补丁格式回复时使用：复制整份修改提示词，让外部 AI 返回完整行程 JSON，粘贴回来后先校验再生成待审草稿。
                           </Typography>
                           <details className="ta-ai-prompt-details" data-testid="ai-external-full-prompt-details">
                             <summary>查看整份修改提示词（约 {externalFullPrompt.length} 字）</summary>
@@ -1092,7 +1092,7 @@ export function AiDrawer({
                             multiline
                             fullWidth
                             minRows={3}
-                            label="粘贴外部 AI 返回的完整 Trip v1 行程 JSON"
+                            label="粘贴外部 AI 返回的完整行程 JSON"
                             placeholder='{"v":1,"title":"…","places":{…},"days":[…]}'
                             value={fullJsonText}
                             onChange={(event) => {

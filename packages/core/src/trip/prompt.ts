@@ -20,7 +20,7 @@ export interface TripPromptInput {
   extra_requirements?: string;
 }
 
-const FIELD_GUIDE = `Trip v1 结构（只输出一个 JSON 对象，不要代码围栏、不要解释）：
+const FIELD_GUIDE = `行程 JSON 结构（顶层 "v" 固定为 1；只输出一个 JSON 对象，不要代码围栏、不要解释）：
 {
   "v": 1,
   "title": "行程标题（含目的地与天数）",
@@ -121,7 +121,7 @@ export function buildTripGenerationPrompt(input: TripPromptInput): string {
   const lines = planLines(input.plan);
   const extra = input.extra_requirements?.trim();
   return [
-    '你是一位熟悉中国交通与景区实操的旅行规划师兼预算会计。请根据下面的需求直接产出 Trip v1 行程 JSON。',
+    '你是一位熟悉中国交通与景区实操的旅行规划师兼预算会计。请根据下面的需求直接产出一份完整的行程 JSON（顶层版本字段 v 固定为 1）。',
     '',
     '【旅行需求】',
     ...lines,
@@ -135,7 +135,7 @@ export function buildTripGenerationPrompt(input: TripPromptInput): string {
     '',
     EXAMPLE,
     '',
-    '现在只输出符合 Trip v1 的 JSON 对象（以 {"v":1 开头，不要任何解释或 Markdown 代码围栏）。',
+    '现在只输出符合上述结构的完整行程 JSON 对象（以 {"v":1 开头，不要任何解释或 Markdown 代码围栏）。',
   ].join('\n');
 }
 
