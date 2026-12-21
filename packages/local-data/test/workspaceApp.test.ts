@@ -292,7 +292,7 @@ describe('local workspace app', () => {
     expect(requests.length).toBe(2);
     const generationBody = JSON.parse(requests[1]?.body ?? '{}') as { messages?: Array<{ content?: string }> };
     const promptText = generationBody.messages?.[0]?.content ?? '';
-    expect(promptText).toContain('Trip v1');
+    expect(promptText).toContain('行程 JSON 结构');
     expect(promptText).toContain('"v": 1');
     expect(result.draft?.trip.v).toBe(1);
 
