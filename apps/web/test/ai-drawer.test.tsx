@@ -1,6 +1,6 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 「和 AI 改」抽屉：平台 AI 生成修改草稿与外部 AI 接入（MCP / 只读文本 / 只读链接 / 导入入口）。
+ * 「和 AI 改」抽屉：平台 AI 生成修改草稿与外部 AI 接入（MCP / 复制提示词并粘贴回复）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -15,10 +15,7 @@ const draftMock = vi.hoisted(() => ({
 const aiMock = vi.hoisted(() => ({
   channels: {
     mcp: { enabled: false, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: false },
-    readonly_text: true,
   },
-  txt: '# 只读行程\n第 1 天 抵达大理',
-  txtError: false,
 }));
 
 const repoMock = vi.hoisted(() => ({
@@ -53,7 +50,6 @@ const repoMock = vi.hoisted(() => ({
     last_used_at: null as string | null,
   },
   rotateCalls: 0,
-  shareCalls: [] as Array<Record<string, unknown>>,
   job: {
     id: 'aigen_1',
     plan_id: 'plan_edit',
@@ -71,10 +67,6 @@ const repoMock = vi.hoisted(() => ({
 
 vi.mock('../src/services/http/ai', () => ({
   getAiChannels: vi.fn(async () => aiMock.channels),
-  getAiTxt: vi.fn(async () => {
-    if (aiMock.txtError) throw new Error('只读文本暂不可用');
-    return aiMock.txt;
-  }),
 }));
 
 vi.mock('../src/services/http/drafts', () => ({
@@ -106,26 +98,6 @@ vi.mock('../src/services/http/onlineApi', () => ({
     repoMock.rotateCalls += 1;
     return repoMock.rotated;
   }),
-  createShareLink: vi.fn(async (_planId: string, options: Record<string, unknown>) => {
-    repoMock.shareCalls.push(options);
-    return {
-      id: 'share_1',
-      plan_id: 'plan_edit',
-      token: 'share-tok',
-      url: '/s/share-tok',
-      include_budget: true,
-      show_members: false,
-      include_notes: false,
-      has_password: false,
-      view_count: 0,
-      revoked: false,
-      created_at: '2031-05-01T00:00:00.000Z',
-      created_by: '',
-      mode: 'latest',
-      frozen_version_id: null,
-      show_map: false,
-    };
-  }),
 }));
 
 const { AiDrawer: SharedAiDrawer } = await import('@tripatlas/ui/online');
@@ -149,8 +121,6 @@ function editableBaseTrip(): Trip {
 const EDIT_PLAN = { title: '大理两日', origin: '杭州', destinations: ['大理'], days: 2, travelers: 2 };
 
 let writeTextMock: ReturnType<typeof vi.fn>;
-let createObjectURLMock: ReturnType<typeof vi.fn>;
-let lastBlob: Blob | null;
 
 function makePermissions(capabilities: string[]): Permissions {
   return {
@@ -170,15 +140,6 @@ function makePermissions(capabilities: string[]): Permissions {
     error: null,
     refresh: async () => undefined,
   };
-}
-
-function blobText(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error ?? new Error('读取 Blob 失败'));
-    reader.readAsText(blob);
-  });
 }
 
 function LocationProbe({ testId, label }: { testId: string; label: string }): JSX.Element {
@@ -223,10 +184,6 @@ function renderDrawer(
           path="/plans/:planId/drafts/:draftId"
           element={<LocationProbe testId="draft-route" label="草稿评审页" />}
         />
-        <Route
-          path="/plans/:planId/import"
-          element={<LocationProbe testId="import-route" label="导入行程页" />}
-        />
       </Routes>
     </MemoryRouter>,
   );
@@ -236,7 +193,6 @@ function renderDrawer(
 function enableMcp(tokens: { ready: true } | { ready: false } = { ready: true }): void {
   aiMock.channels = {
     mcp: { enabled: true, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: tokens.ready },
-    readonly_text: true,
   };
   repoMock.mcp = {
     ...repoMock.mcp,
@@ -250,9 +206,7 @@ function enableMcp(tokens: { ready: true } | { ready: false } = { ready: true })
 beforeEach(() => {
   aiMock.channels = {
     mcp: { enabled: false, endpoint: 'https://tripatlas.example.test/api/mcp', token_ready: false },
-    readonly_text: true,
   };
-  aiMock.txtError = false;
   repoMock.options = {
     personal_configured: true,
     personal_model: 'deepseek-chat',
@@ -275,7 +229,6 @@ beforeEach(() => {
     last_used_at: null,
   };
   repoMock.rotateCalls = 0;
-  repoMock.shareCalls = [];
   draftMock.calls = [];
 
   writeTextMock = vi.fn(async () => undefined);
@@ -283,14 +236,6 @@ beforeEach(() => {
     configurable: true,
     value: { writeText: writeTextMock },
   });
-  lastBlob = null;
-  createObjectURLMock = vi.fn((blob: Blob) => {
-    lastBlob = blob;
-    return 'blob:mock';
-  });
-  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURLMock });
-  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -373,8 +318,10 @@ describe('外部 AI 接入', () => {
     expect(screen.queryByText('带走清单')).toBeNull();
     expect(screen.queryByText(/单文件 HTML/)).toBeNull();
     expect(screen.queryByText('这次会带走什么')).toBeNull();
-    expect(screen.getByTestId('ai-readonly-card')).toBeTruthy();
-    expect(screen.getByTestId('ai-import-entry-card')).toBeTruthy();
+    expect(screen.queryByTestId('ai-other-methods')).toBeNull();
+    expect(screen.queryByTestId('ai-readonly-card')).toBeNull();
+    expect(screen.queryByTestId('ai-import-entry-card')).toBeNull();
+    expect(screen.queryByTestId('ai-import-entry')).toBeNull();
   });
 
   it('MCP 开启时可在 MCP 直连与复制提示词两条通道间切换，只展示当前通道', async () => {
@@ -451,74 +398,6 @@ describe('外部 AI 接入', () => {
     const copied = String(writeTextMock.mock.calls.at(-1)![0]);
     expect(copied).toContain('Bearer tmcp_new_token');
     expect((screen.getByTestId('ai-mcp-copy-prompt') as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it('有分享权限时可生成并复制只读链接，下载只读文本', async () => {
-    renderDrawer({
-      permissions: makePermissions(['itinerary:read', 'itinerary:write', 'share:manage']),
-    });
-    fireEvent.click(screen.getByTestId('ai-mode-external'));
-    fireEvent.click(await screen.findByTestId('ai-readonly-link'));
-    await waitFor(() => expect(repoMock.shareCalls).toHaveLength(1));
-    expect(repoMock.shareCalls[0]).toMatchObject({ mode: 'latest', include_budget: true, show_members: false });
-    const input = (await screen.findByTestId('ai-readonly-url')) as HTMLInputElement;
-    expect(input.value).toContain('/plan/plan_edit/ai.txt?share=share-tok');
-    expect(input.value.startsWith('http')).toBe(true);
-
-    fireEvent.click(screen.getByTestId('ai-copy-readonly-link'));
-    await waitFor(() => expect(writeTextMock).toHaveBeenCalled());
-    expect(String(writeTextMock.mock.calls.at(-1)![0])).toBe(input.value);
-
-    fireEvent.click(screen.getByTestId('ai-readonly'));
-    await waitFor(() => expect(createObjectURLMock).toHaveBeenCalled());
-    expect(await blobText(lastBlob as Blob)).toBe(aiMock.txt);
-    expect((await screen.findByTestId('ai-toast')).textContent).toContain('只读文件已下载');
-  });
-
-  it('只读文本获取失败时提示稍后再试', async () => {
-    aiMock.txtError = true;
-    renderDrawer({
-      permissions: makePermissions(['itinerary:read', 'itinerary:write']),
-    });
-    fireEvent.click(screen.getByTestId('ai-mode-external'));
-    fireEvent.click(await screen.findByTestId('ai-readonly'));
-    const toast = await screen.findByTestId('ai-toast');
-    expect(toast.textContent).toBe('暂时拿不到只读材料，请稍后再试');
-    expect(toast.textContent).not.toContain('任务包');
-  });
-
-  it('无分享权限时禁用只读链接生成', async () => {
-    renderDrawer({ permissions: makePermissions(['itinerary:read', 'itinerary:write']) });
-    fireEvent.click(screen.getByTestId('ai-mode-external'));
-    expect((await screen.findByTestId('ai-readonly-link') as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('外部 AI 模式有「导入 AI 改好的内容」入口，点击进入导入页并带上来源', async () => {
-    renderDrawer();
-    fireEvent.click(screen.getByTestId('ai-mode-external'));
-    const entry = await screen.findByTestId('ai-import-entry');
-    expect((entry as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByTestId('ai-import-entry-card').textContent).toContain('导入 AI 改好的内容');
-    fireEvent.click(entry);
-    const route = await screen.findByTestId('import-route');
-    expect(route.textContent).toContain('导入行程页');
-    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
-  });
-
-  it('MCP 模式下同样能看到导入入口', async () => {
-    enableMcp();
-    renderDrawer();
-    fireEvent.click(screen.getByTestId('ai-mode-external'));
-    expect(await screen.findByTestId('mcp-copy-config')).toBeTruthy();
-    expect(screen.getByTestId('ai-import-entry')).toBeTruthy();
-  });
-
-  it('没有编辑权限时禁用导入入口并给出说明', async () => {
-    renderDrawer({ permissions: makePermissions(['itinerary:read']) });
-    fireEvent.click(screen.getByTestId('ai-mode-external'));
-    const entry = await screen.findByTestId('ai-import-entry');
-    expect((entry as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('ai-import-entry-card').textContent).toContain('需要行程编辑权限');
   });
 
   it('不依赖 MCP：外部 AI 补丁提示词包含当前行程切片与操作规范，可复制', async () => {

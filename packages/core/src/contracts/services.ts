@@ -392,7 +392,6 @@ export interface SharedAiServices {
   testMyAiConfig(input: AiConfigTestInput): Promise<AiConnectionTestView>;
   listMyAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
   getChannels(planId: string): Promise<AiChannels>;
-  getTxt(planId: string): Promise<string>;
   getGenerationOptions(planId: string): Promise<AiGenerationOptionsView>;
   /** 当前用户在该计划上进行中的生成任务（用于跨页面/设备接续展示）。 */
   getActiveGeneration(planId: string): Promise<AiGenerationJob | null>;

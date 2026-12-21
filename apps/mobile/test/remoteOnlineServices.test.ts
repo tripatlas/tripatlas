@@ -88,7 +88,7 @@ describe('移动远程在线扩展适配器', () => {
         return { status: 200, json: { models: [{ id: 'demo-model', label: 'Demo' }] } };
       }
       if (request.path === '/api/plans/p1/ai-channels') {
-        return { status: 200, json: { readonly_text: true } };
+        return { status: 200, json: {} };
       }
       if (request.path === '/api/admin/plans') {
         return {
@@ -153,7 +153,6 @@ describe('移动远程在线扩展适配器', () => {
     const channels = await remote.ai.getChannels('p1');
     expect(channels).toEqual({
       mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-      readonly_text: true,
     });
 
     const paged = await remote.admin.listPlans({ page: 1, pageSize: 20, status: 'active' });
@@ -227,16 +226,12 @@ describe('移动远程在线扩展适配器', () => {
     });
   });
 
-  it('ai.txt 使用二进制响应解码，公开分享 404 归一为 null', async () => {
+  it('公开分享 404 归一为 null，其他错误照常抛出', async () => {
     const { transport } = createTransport((request) => {
-      if (request.path === '/plan/p1/ai.txt') {
-        return { status: 200, bytes: new TextEncoder().encode('行程提示文本') };
-      }
       if (request.path === '/api/public/plans/missing') return { status: 404, json: {} };
       return { status: 500, json: { error: { code: 'BANG', message: '坏了' } } };
     });
     const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
-    await expect(remote.ai.getTxt('p1')).resolves.toBe('行程提示文本');
     await expect(remote.share.getPublicPlan('missing')).resolves.toBeNull();
   });
 

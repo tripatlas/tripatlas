@@ -5126,49 +5126,6 @@ article.daycard > .ta-rec__panel{
   line-height: 1.4;
   color: var(--ink);
 }
-.ta-other-methods{
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--card);
-  padding: 0 14px 14px;
-}
-.ta-other-methods > summary{
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  list-style: none;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--sub);
-  user-select: none;
-}
-.ta-other-methods > summary::-webkit-details-marker{
-  display: none;
-}
-.ta-other-methods > summary::after{
-  content: '展开';
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--accent);
-}
-.ta-other-methods[open] > summary::after{
-  content: '收起';
-}
-.ta-other-methods[open] > summary{
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--line);
-}
-.ta-other-methods > .ta-generate-block{
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-}
-.ta-other-methods > .ta-generate-block + .ta-generate-block{
-  margin-top: 10px;
-}
 .ta-drawer-sheet{
   width: 400px;
   max-width: 94vw;

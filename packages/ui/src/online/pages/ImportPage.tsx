@@ -214,6 +214,7 @@ export function ImportPage(): JSX.Element {
           <TextField
             multiline
             minRows={10}
+            maxRows={18}
             fullWidth
             value={text}
             onChange={(event) => {

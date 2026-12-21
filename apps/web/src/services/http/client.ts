@@ -200,46 +200,6 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return payload as T;
 }
 
-/** 发起一次返回纯文本的请求（如只读 `ai.txt`），复用鉴权头与取消控制。 */
-export async function requestText(
-  path: string,
-  accept: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  const url = apiUrl(path);
-  const headers: Record<string, string> = { Accept: accept };
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
-  Object.assign(headers, shareHeaderFor(path));
-
-  const controller = new AbortController();
-  const abortFromExternal = (): void => controller.abort();
-  if (signal) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener('abort', abortFromExternal, { once: true });
-  }
-  activeControllers.add(controller);
-
-  let response: Response;
-  try {
-    response = await fetch(url.toString(), { method: 'GET', headers, signal: controller.signal });
-  } catch (error) {
-    throw toTransportError(error, controller.signal.aborted);
-  } finally {
-    activeControllers.delete(controller);
-    signal?.removeEventListener('abort', abortFromExternal);
-  }
-  if (!response.ok) {
-    const payload = safeJsonParse(await response.text());
-    throw new ApiError(
-      response.status,
-      extractMessage(payload) ?? `请求失败（HTTP ${response.status}）`,
-      extractCode(payload),
-      extractDetails(payload),
-    );
-  }
-  return response.text();
-}
-
 /** 宽松 JSON 解析。 */
 function safeJsonParse(text: string): unknown {
   try {

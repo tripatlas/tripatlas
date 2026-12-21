@@ -8,7 +8,6 @@ import {
   buildDraftConflict,
   isDraftExpired,
   prepareStoredTrip,
-  renderAiTxt,
   type AttachmentMeta,
   type DraftIssue,
   type DraftRecord,
@@ -795,13 +794,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     async getChannels() {
       return {
         mcp: { enabled: false, endpoint: '', token_ready: false },
-        readonly_text: true,
       };
-    },
-    async getTxt(planId) {
-      const active = await app.itinerary.getActive(planId);
-      if (!active) throw new Error('当前计划还没有可取材的行程');
-      return renderAiTxt(active.data, active.phases);
     },
     async getGenerationOptions() {
       const config = await app.ai.getConfig();

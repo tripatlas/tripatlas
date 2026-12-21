@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OnlineApiError } from '@tripatlas/ui/online';
 import { webOnlineServices } from '../src/services/onlineServices';
 import {
-  apiUrl,
   cancelPendingRequests,
   configureApiBaseUrl,
   request,
@@ -60,7 +59,6 @@ describe('在线 HTTP 适配器', () => {
     const [plansUrl, plansInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
     expect(plansUrl).toBe('https://api.example.test/prefix/api/plans');
     expect((plansInit.headers as Record<string, string>)['x-share-password']).toBeUndefined();
-    expect(apiUrl('/plan/p1/ai.txt').toString()).toBe('https://api.example.test/prefix/plan/p1/ai.txt');
   });
 
   it('外部取消信号中止请求并抛出统一取消错误', async () => {

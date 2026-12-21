@@ -208,7 +208,6 @@ export {
   resolveAiGenerationLimits,
   type ResolvedAiGenerationLimits,
 } from './services/aiLimits.js';
-export { renderAiTxt } from './services/aiTxt.js';
 export type {
   WorkspaceService,
   TemplateService,

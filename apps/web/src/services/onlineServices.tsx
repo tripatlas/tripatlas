@@ -7,7 +7,7 @@ import {
   type OnlinePublicPlanDTO,
   type OnlineServices,
 } from '@tripatlas/ui/online';
-import { getAiChannels, getAiTxt } from './http/ai';
+import { getAiChannels } from './http/ai';
 import { draftsApi } from './http/drafts';
 import { setSharePassword } from './http/client';
 import * as onlineApi from './http/onlineApi';
@@ -184,7 +184,6 @@ export const webOnlineServices: OnlineServices = {
     testMyAiConfig: (input) => guarded(() => onlineApi.testMyAiConfig(input)),
     listMyAiModels: (input) => guarded(() => onlineApi.listMyAiModels(input)),
     getChannels: (planId: string) => guarded(() => getAiChannels(planId)),
-    getTxt: (planId: string) => guarded(() => getAiTxt(planId)),
     getGenerationOptions: (planId: string) =>
       guarded(() => onlineApi.getAiGenerationOptions(planId)),
     getActiveGeneration: (planId: string) =>

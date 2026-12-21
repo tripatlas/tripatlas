@@ -266,10 +266,8 @@ export function createFixtureServices(): OnlineServices {
       testMyAiConfig: unsupported,
       listMyAiModels: async () => [],
       getChannels: async () => ({
-        html: { enabled: true, readonly: true },
-        mcp: { enabled: false, readonly: true },
+        mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
       }),
-      getTxt: async () => '',
       getGenerationOptions: async () => ({
         personalAvailable: true,
         platformAvailable: false,

@@ -3,8 +3,7 @@
  *
  * 两种方式：
  * 1. 平台 AI：基于当前行程生成修改草稿，进入评审页；
- * 2. 外部 AI：MCP 直连（平台开启时）、复制局部补丁提示词后粘贴 {reply, ops} 生成草稿，
- *    以及只读文本与只读链接。
+ * 2. 外部 AI：MCP 直连（平台开启时），或复制修改提示词后粘贴 {reply, ops} / 完整行程生成草稿。
  *
  * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持，统一置灰。
  */
@@ -45,9 +44,9 @@ import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { McpConnectionPanel } from './McpConnectionPanel.js';
 import { McpPromptBlock } from './McpPromptBlock.js';
 import { ExternalAiScopeChips, ExternalAiSteps } from './ExternalAiGuide.js';
-import { copyText, downloadText } from '../lib/clipboard.js';
-import { pickHostFiles, resolveShareUrl } from '../host.js';
-import { buildMcpPrompt, buildReadonlyLink } from '../lib/aiAccess.js';
+import { copyText } from '../lib/clipboard.js';
+import { pickHostFiles } from '../host.js';
+import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { parseTripV1Json } from '../lib/tripJson.js';
 import { buildOriginState } from '../lib/navigation.js';
 import { newId } from '../lib/format.js';
@@ -108,7 +107,6 @@ const DISABLED_SCOPES: ReadonlyArray<{ value: string; label: string }> = [
 /** 默认通道状态。 */
 const DEFAULT_CHANNELS: AiChannels = {
   mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-  readonly_text: true,
 };
 
 type ParsedFullTrip =
@@ -147,9 +145,6 @@ export function AiDrawer({
   const [platformError, setPlatformError] = useState<string | null>(null);
   const [platformStatus, setPlatformStatus] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
-  const [readonlyUrl, setReadonlyUrl] = useState<string | null>(null);
-  const [readonlyBusy, setReadonlyBusy] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
   const [copiedPatchPrompt, setCopiedPatchPrompt] = useState<string | null>(null);
   const [copiedFullPrompt, setCopiedFullPrompt] = useState<string | null>(null);
@@ -165,9 +160,7 @@ export function AiDrawer({
   const [fullJsonBusy, setFullJsonBusy] = useState(false);
   const [fullJsonPickedName, setFullJsonPickedName] = useState('');
 
-  const canRead = permissions.can('itinerary:read');
   const canWrite = permissions.can('itinerary:write');
-  const canShare = permissions.can('share:manage');
 
   const planTitle = (trip.title ?? '').trim() || '我的行程';
 
@@ -292,41 +285,6 @@ export function AiDrawer({
       setPlatformError(cause instanceof Error ? cause.message : '提交生成任务失败');
     }
   }, [baseVersionId, planId, platformBusy, requirement, scenario, scenarioRequirement, source]);
-
-  const handleReadonly = useCallback(async (): Promise<void> => {
-    setBusy(true);
-    try {
-      const text = await services.ai.getTxt(planId);
-      const base = (trip.title ?? '').trim() || '我的行程';
-      await downloadText(`${base}-只读.txt`, text, 'text/plain;charset=utf-8');
-      setToast('只读文件已下载');
-    } catch {
-      setToast('暂时拿不到只读材料，请稍后再试');
-    } finally {
-      setBusy(false);
-    }
-  }, [planId, trip.title]);
-
-  const handleCreateReadonlyLink = useCallback(async (): Promise<void> => {
-    setReadonlyBusy(true);
-    try {
-      const created = await services.share.createShareLink(planId, {
-        include_budget: true,
-        show_members: false,
-        include_notes: false,
-        mode: 'latest',
-        show_map: false,
-      });
-      const origin = resolveShareUrl('/').replace(/\/$/, '');
-      const url = buildReadonlyLink(planId, created.token, origin);
-      setReadonlyUrl(url);
-      setToast('只读链接已生成');
-    } catch (cause) {
-      setToast(cause instanceof Error ? cause.message : '生成只读链接失败');
-    } finally {
-      setReadonlyBusy(false);
-    }
-  }, [planId]);
 
   const mcpAccess = mcp.access;
   const mcpEndpoint = mcpAccess?.endpoint ?? channels.mcp.endpoint;
@@ -706,6 +664,7 @@ export function AiDrawer({
                 onChange={(event) => setRequirement(event.target.value)}
                 multiline
                 minRows={2}
+                maxRows={6}
                 size="small"
                 fullWidth
                 inputProps={{ 'data-testid': 'ai-edit-requirement', maxLength: 2000 } as InputHTMLAttributes<HTMLInputElement>}
@@ -856,7 +815,7 @@ export function AiDrawer({
               <Paper variant="outlined" className="ta-generate-block" data-testid="ai-mcp-card">
                 <div className="ta-notice ta-notice--info">
                   <div className="ta-notice__body">
-                    平台暂未开启外部 AI 接入（MCP），可复制提示词给任意外部 AI，或使用下方的只读材料。
+                    平台暂未开启外部 AI 接入（MCP），可复制提示词给任意外部 AI 再粘贴回复。
                   </div>
                 </div>
               </Paper>
@@ -901,6 +860,7 @@ export function AiDrawer({
                               multiline
                               fullWidth
                               minRows={4}
+                              maxRows={10}
                               value={externalPatchPrompt}
                               InputProps={{ readOnly: true }}
                               inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
@@ -949,6 +909,7 @@ export function AiDrawer({
                               multiline
                               fullWidth
                               minRows={3}
+                              maxRows={10}
                               value={externalFullPrompt}
                               InputProps={{ readOnly: true }}
                               inputProps={{ 'data-testid': 'ai-external-full-prompt-text' }}
@@ -1009,6 +970,7 @@ export function AiDrawer({
                           multiline
                           fullWidth
                           minRows={3}
+                          maxRows={10}
                           label="粘贴外部 AI 返回的补丁 JSON"
                           placeholder='{"reply":"…","ops":[…]}'
                           value={externalPatchText}
@@ -1094,6 +1056,7 @@ export function AiDrawer({
                           multiline
                           fullWidth
                           minRows={3}
+                          maxRows={10}
                           label="粘贴外部 AI 返回的完整行程 JSON"
                           placeholder='{"v":1,"title":"…","places":{…},"days":[…]}'
                           value={fullJsonText}
@@ -1143,80 +1106,6 @@ export function AiDrawer({
               </div>
             ) : null}
 
-            <details className="ta-other-methods" data-testid="ai-other-methods">
-              <summary>其他方式：只读材料与导入已有行程</summary>
-              <div className="ta-generate-block" data-testid="ai-readonly-card">
-                <div className="ta-layer-card__title">只读文本 / 只读链接</div>
-                <p className="ta-generate-block__hint">
-                  纯文本视图，适合给外部 AI 参考阅读，不是可导回的完整数据。
-                </p>
-                <div className="ta-generate-actions">
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    data-testid="ai-readonly"
-                    disabled={!canRead || busy}
-                    onClick={() => void handleReadonly()}
-                  >
-                    下载只读文本
-                  </Button>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    data-testid="ai-readonly-link"
-                    disabled={!canShare || readonlyBusy}
-                    onClick={() => void handleCreateReadonlyLink()}
-                  >
-                    {readonlyBusy ? '生成中…' : '生成只读链接'}
-                  </Button>
-                </div>
-                {!canShare ? (
-                  <p className="ta-ai-muted-note">生成只读链接需要分享管理权限。</p>
-                ) : null}
-                {readonlyUrl ? (
-                  <div style={{ marginTop: 10 }}>
-                    <TextField
-                      size="small"
-                      fullWidth
-                      value={readonlyUrl}
-                      InputProps={{ readOnly: true }}
-                      inputProps={{ 'data-testid': 'ai-readonly-url' } as InputHTMLAttributes<HTMLInputElement>}
-                    />
-                    <Button
-                      size="small"
-                      sx={{ mt: 0.75 }}
-                      data-testid="ai-copy-readonly-link"
-                      onClick={() => void handleCopy(readonlyUrl, '只读链接已复制')}
-                    >
-                      复制链接
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="ta-generate-block" data-testid="ai-import-entry-card">
-                <div className="ta-layer-card__title">已经拿到改好的行程？</div>
-                <p className="ta-generate-block__hint">把外部 AI 改好的内容导入进来，先看改动再决定采纳。</p>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  fullWidth
-                  startIcon={<Icon name="upload" size={16} />}
-                  data-testid="ai-import-entry"
-                  disabled={!canWrite}
-                  onClick={() => {
-                    onClose();
-                    navigate(`/plans/${planId}/import`, { state: buildOriginState(location) });
-                  }}
-                  sx={{ mt: 1 }}
-                >
-                  导入 AI 改好的内容
-                </Button>
-                {!canWrite ? (
-                  <p className="ta-ai-muted-note">需要行程编辑权限才能导入。</p>
-                ) : null}
-              </div>
-            </details>
           </>
         )}
         </div>

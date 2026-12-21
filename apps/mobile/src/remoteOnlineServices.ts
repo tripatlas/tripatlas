@@ -67,8 +67,11 @@ export interface RemoteOnlineExtensionServices {
 
 const FALLBACK_CHANNELS: AiChannels = {
   mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-  readonly_text: true,
 };
+
+function fallbackChannels(): AiChannels {
+  return { mcp: { ...FALLBACK_CHANNELS.mcp } };
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -119,7 +122,6 @@ function normalizeChannels(raw: unknown): AiChannels {
       endpoint: typeof mcp['endpoint'] === 'string' ? mcp['endpoint'] : '/api/mcp',
       token_ready: mcp['token_ready'] === true,
     },
-    readonly_text: record['readonly_text'] !== false,
   };
 }
 
@@ -317,7 +319,6 @@ export function createRemoteOnlineServices(
       json?: unknown;
       anonymous?: boolean;
       sharePasswordHeader?: boolean;
-      text?: boolean;
     } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {};
@@ -333,16 +334,10 @@ export function createRemoteOnlineServices(
       headers,
       ...(options.query ? { query: compactQuery(options.query) } : {}),
       ...(options.json !== undefined ? { json: options.json } : {}),
-      ...(options.text ? { responseShape: 'binary' as const } : {}),
     };
     const response = await transport.send(request);
     if (response.status < 200 || response.status >= 300) {
       throw errorFromResponse(response);
-    }
-    if (options.text) {
-      if (response.bytes) return new TextDecoder().decode(response.bytes) as unknown as T;
-      if (typeof response.json === 'string') return response.json as unknown as T;
-      return '' as unknown as T;
     }
     if (response.status === 204) return undefined as T;
     return response.json as T;
@@ -379,11 +374,9 @@ export function createRemoteOnlineServices(
         const raw = await call<unknown>('GET', `/api/plans/${encodeURIComponent(planId)}/ai-channels`);
         return normalizeChannels(raw);
       } catch {
-        return { ...FALLBACK_CHANNELS, mcp: { ...FALLBACK_CHANNELS.mcp } };
+        return fallbackChannels();
       }
     },
-    getTxt: (planId: string) =>
-      call<string>('GET', `/plan/${encodeURIComponent(planId)}/ai.txt`, { text: true }),
     getGenerationOptions: (planId: string) =>
       call<AiGenerationOptionsView>('GET', `/api/plans/${encodeURIComponent(planId)}/ai-options`),
     getActiveGeneration: (planId: string) =>

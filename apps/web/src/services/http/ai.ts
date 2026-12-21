@@ -1,14 +1,5 @@
 ﻿/**
- * 取材出口接口。
- * ---------------------------------------------------------------
- * 与服务端两个端点严格对齐：
- * - `GET /api/plans/:id/ai-channels` → 当前用户可见的接入方式状态（MCP / HTML / 只读文本）；
- * - `GET /plan/:id/ai.txt` → 机器可读纯文本（`text/plain`，**不在 `/api` 前缀下**）。
- *
- * 【为什么要单独 fetch】`ai.txt` 返回的是 `text/plain`，不是 JSON；
- * `client.ts` 的 `request` 固定按 JSON 解析响应体，直接复用会把纯文本解析成 `null`。
- * 因此这里**复用** `API_BASE_URL` 与 `getAuthToken` 的同一套 baseUrl / 鉴权逻辑，
- * 只把「解析方式」换成 `.text`，不新造任何 baseUrl 规则。
+ * 外部 AI 接入状态接口：`GET /api/plans/:id/ai-channels` → 当前计划可用的 MCP 接入状态。
  */
 
 import type {
@@ -16,7 +7,7 @@ import type {
   AiProtocol,
   PlatformPromptPlan,
 } from '@tripatlas/core/ai';
-import { request, requestText } from './client';
+import { request } from './client';
 
 /** 外部 AI 接入方式状态（与服务端 `AiChannels` 一致）。 */
 export interface AiChannels {
@@ -25,20 +16,23 @@ export interface AiChannels {
     endpoint: string;
     token_ready: boolean;
   };
-  readonly_text: boolean;
 }
 
-/** 默认值：MCP 未开启，只读文本可用。 */
+/** 默认值：MCP 未开启。 */
 const FALLBACK_CHANNELS: AiChannels = {
   mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
-  readonly_text: true,
 };
+
+/** 返回一份全新的默认通道状态，避免调用方共享可变对象。 */
+function fallbackChannels(): AiChannels {
+  return { mcp: { ...FALLBACK_CHANNELS.mcp } };
+}
 
 /**
  * 把服务端返回的任意对象收敛成 `AiChannels`（缺字段一律给安全默认值）。
  */
 function normalizeChannels(raw: unknown): AiChannels {
-  if (raw === null || typeof raw !== 'object') return { ...FALLBACK_CHANNELS, mcp: { ...FALLBACK_CHANNELS.mcp } };
+  if (raw === null || typeof raw !== 'object') return fallbackChannels();
   const record = raw as Record<string, unknown>;
   const mcpRaw = record['mcp'] && typeof record['mcp'] === 'object'
     ? (record['mcp'] as Record<string, unknown>)
@@ -49,7 +43,6 @@ function normalizeChannels(raw: unknown): AiChannels {
       endpoint: typeof mcpRaw['endpoint'] === 'string' ? mcpRaw['endpoint'] : '/api/mcp',
       token_ready: mcpRaw['token_ready'] === true,
     },
-    readonly_text: record['readonly_text'] !== false,
   };
 }
 
@@ -83,31 +76,18 @@ export interface McpConfigInput {
 }
 
 /**
- * 读取通道分级（进抽屉时调用一次）。
+ * 读取外部 AI 接入状态（进抽屉时调用一次）。
  *
  * @param planId 计划 id
- * @returns 通道分级；请求失败时回落到「只有文件 / 链接」档，绝不抛错打断抽屉
+ * @returns MCP 通道状态；请求失败时回落到 MCP 关闭状态，绝不抛错打断抽屉
  */
 export async function getAiChannels(planId: string): Promise<AiChannels> {
   try {
     const parsed = await request<unknown>(`/api/plans/${encodeURIComponent(planId)}/ai-channels`);
     return normalizeChannels(parsed);
   } catch {
-    return { ...FALLBACK_CHANNELS };
+    return fallbackChannels();
   }
-}
-
-/**
- * 读取只读纯文本视图（`GET /plan/:id/ai.txt`，`text/plain`）。
- *
- * 【关键】**不要** `JSON.parse` —— 这是机器可读的纯文本，原样返回。
- *
- * @param planId 计划 id
- * @returns 纯文本全文
- * @throws {ApiError} 非 2xx 时抛出（UI 侧据此提示）
- */
-export async function getAiTxt(planId: string): Promise<string> {
-  return requestText(`/plan/${encodeURIComponent(planId)}/ai.txt`, 'text/plain');
 }
 
 /* ── 平台内 AI：配置 / 连通测试 / 生成任务 ─────────────────── */

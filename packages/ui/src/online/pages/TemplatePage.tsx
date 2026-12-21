@@ -313,6 +313,7 @@ export function TemplatePage(): JSX.Element {
                 multiline
                 fullWidth
                 minRows={6}
+                maxRows={12}
                 value={generationPrompt}
                 placeholder="请先选择计划"
                 inputProps={{ readOnly: true, 'data-testid': 'template-prompt-text' }}

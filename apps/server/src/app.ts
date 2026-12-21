@@ -12,8 +12,7 @@
  * | `/api/sync/v1/*`、`/api/sync/v1/shared/*` | 设备凭证 / 登录 | 账号计划库同步协议与共享计划离线同步 |
  * | `/api/receipts/*` | 登录 | 票据 |
  * | `/api/admin/*` | 登录 + 超级管理员 | 平台治理 |
- * | `/plan/:planId/ai.txt` | 登录 itinerary:read **或** `?share=` | 机器可读纯文本取材出口（**不在 `/api` 下**） |
- * | `/api/plans/:planId/ai-channels` | 登录 + 计划成员 | 通道分级 |
+ * | `/api/plans/:planId/ai-channels` | 登录 + 计划成员 | 外部 AI 接入状态（MCP） |
  * | `/api/me/ai-config*`、`/api/admin/ai-config*` | 登录 / 超管 | 个人与平台 AI 配置、连通测试 |
  * | `/api/plans/:planId/ai-options`、`/api/plans/:planId/ai-generations`、`/api/ai-generations/:id*` | 登录 + 计划能力 / 发起人 | 平台内 AI 生成任务 |
  * | `/api/mcp` | Bearer 令牌 | 最小取材端点（第一档，JSON-RPC） |
@@ -37,7 +36,7 @@ import { loadOrCreateShareTokenSalt } from './lib/shareTokens.js';
 import type { Logger } from './logger.js';
 import { createAdminRouter } from './modules/admin/routes.js';
 import { AdminRepository } from './modules/admin/repository.js';
-import { createAiChannelsRouter, createAiTxtRouter } from './modules/ai/routes.js';
+import { createAiChannelsRouter } from './modules/ai/routes.js';
 import { createMcpRouter } from './modules/ai/mcp.js';
 import { createAiGenerationRouter } from './modules/ai/generationRoutes.js';
 import { AiGenerationRunner, type AiGenerationDeps } from './modules/ai/generationService.js';
@@ -476,10 +475,9 @@ export function createApp(context: AppContext): Express {
   );
   void aiRunner.start();
 
-  // ── 取材出口 / 通道分级 / 最小取材端点──────────────────────
-  // 【位置是契约】`/plan/:planId/ai.txt` **不带 `/api` 前缀**（它是给 AI 的
-  // 只读入口，不是前端 API），必须和业务 API 一起、且在 `serveWeb` / `notFound`
-  // 之前注册；`/api/mcp` 也不进上面的 `/api/plans` 分区。
+  // ── 通道分级 / MCP 端点─────────────────────────────────────
+  // `/api/mcp` 不进上面的 `/api/plans` 分区，必须和业务 API 一起、且在
+  // `serveWeb` / `notFound` 之前注册。
   const aiDeps = {
     config,
     db,
@@ -495,7 +493,6 @@ export function createApp(context: AppContext): Express {
     drafts: context.drafts,
   };
   app.use('/api/plans', createAiChannelsRouter(aiDeps, rbacDeps));
-  app.use(createAiTxtRouter(aiDeps));
   app.use('/api/mcp', createMcpRouter(aiDeps));
 
   // ── 分享页静态预渲染────────────────────────────────────────────

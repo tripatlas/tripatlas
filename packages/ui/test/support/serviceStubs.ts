@@ -104,7 +104,6 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       testMyAiConfig: fn,
       listMyAiModels: fn,
       getChannels: fn,
-      getTxt: fn,
       getGenerationOptions: fn,
       getActiveGeneration: fn,
       startGeneration: fn,

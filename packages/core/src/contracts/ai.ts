@@ -168,7 +168,6 @@ export interface AiChannels {
     endpoint: string;
     token_ready: boolean;
   };
-  readonly_text: boolean;
 }
 
 /** 平台 MCP 配置视图。 */

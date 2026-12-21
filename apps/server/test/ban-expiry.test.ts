@@ -1,6 +1,6 @@
 /**
  * 临时封禁到期自动恢复：
- * 登录、会话鉴权（requireAuth）、设备鉴权（requireDeviceCredential）与 ai.txt Bearer
+ * 登录、会话鉴权（requireAuth）与设备鉴权（requireDeviceCredential）
  * 在发现 banned_until 已到期时自动把账号恢复为 active 并同步落库；
  * 永久封禁（banned_until 为空）与未到期临时封禁仍然拒绝。
  */
@@ -13,8 +13,7 @@ import { requireDeviceCredential } from '../src/middleware/deviceAuth.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
 import { UserRepository } from '../src/modules/auth/repository.js';
 import { DeviceCredentialRepository } from '../src/modules/deviceCredentials/repository.js';
-import { createHarness, createPlan, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
-import { buildTripV1 } from './helpers/tripV1.js';
+import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 
 function buildProbe(harness: Harness): express.Express {
   const probe = express();
@@ -25,10 +24,6 @@ function buildProbe(harness: Harness): express.Express {
   });
   probe.use(errorHandler(createLogger({ level: 'error', format: 'json' })));
   return probe;
-}
-
-function minimalTripPayload(): Record<string, unknown> {
-  return buildTripV1('封禁到期取材', { days: 1, origin: '昆明', destination: '大理' }) as unknown as Record<string, unknown>;
 }
 
 describe('临时封禁到期自动恢复', () => {
@@ -131,34 +126,6 @@ describe('临时封禁到期自动恢复', () => {
     expect(recovered.status).toBe(200);
     expect(recovered.body.status).toBe('active');
     expect(await userState(target.userId)).toMatchObject({ status: 'active', banned_until: null });
-  });
-
-  it('ai.txt Bearer 鉴权：到期封禁自动恢复并可读取', async () => {
-    const owner = await registerUser(harness, 'ban-ai@example.com', 'password-123', '取材封禁');
-    const plan = await createPlan(harness, owner.token, '封禁取材计划');
-    const version = await harness
-      .request()
-      .post(`/api/plans/${plan.planId}/itinerary/versions`)
-      .set('Authorization', `Bearer ${owner.token}`)
-      .send({ payload: minimalTripPayload(), source: 'import' });
-    expect(version.status).toBe(201);
-    await harness
-      .request()
-      .post(`/api/plans/${plan.planId}/itinerary/versions/${String(version.body['id'])}/activate`)
-      .set('Authorization', `Bearer ${owner.token}`);
-
-    const past = new Date(Date.now() - 60_000).toISOString();
-    await harness.db.exec(
-      "UPDATE users SET status = 'banned', banned_until = ?, ban_reason = 'test' WHERE id = ?",
-      [past, owner.userId],
-    );
-    const response = await harness
-      .request()
-      .get(`/plan/${plan.planId}/ai.txt`)
-      .set('Authorization', `Bearer ${owner.token}`);
-    expect(response.status).toBe(200);
-    expect(response.text).toContain('# 行程：封禁到期取材');
-    expect(await userState(owner.userId)).toMatchObject({ status: 'active', banned_until: null });
   });
 
   it('永久封禁不会自动恢复', async () => {

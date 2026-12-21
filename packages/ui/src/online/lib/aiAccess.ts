@@ -1,5 +1,5 @@
 /**
- * 外部 AI 接入文案构造：MCP 配置片段、使用提示词与只读链接。
+ * 外部 AI 接入文案构造：MCP 配置片段与使用提示词。
  * 纯函数便于单测，不把令牌硬编码进任何全局配置。
  */
 
@@ -74,8 +74,3 @@ export function buildMcpPrompt(input: McpPromptInput): string {
   ].join('\n');
 }
 
-/** 构造公开的只读纯文本链接（由分享令牌授权）。 */
-export function buildReadonlyLink(planId: string, token: string, origin: string): string {
-  const base = origin.replace(/\/+$/, '');
-  return `${base}/plan/${encodeURIComponent(planId)}/ai.txt?share=${encodeURIComponent(token)}`;
-}

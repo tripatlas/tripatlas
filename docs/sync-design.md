@@ -563,7 +563,7 @@
 - 设备凭证独立签发与撤销；改密、管理员重置密码、封禁与恢复备份撤销全部会话、设备凭证与 MCP 令牌；Web 退出只撤销当前会话。管理员在 `POST /api/admin/users/:userId/password-reset` 只于本次响应返回一次性 `reset_token`，公开端点 `POST /api/admin/password-reset/consume` 凭令牌设置新密码并撤销全部凭证。临时封禁到期后，登录、会话鉴权与设备鉴权自动恢复账号为 `active` 并清除封禁字段；永久封禁（`banned_until` 为空）不自动恢复。
 - TLS 由受支持的反向代理（Caddy 或 Nginx）终止，应用只监听私有地址或回环；`TRUST_PROXY` 配置精确代理层数；生产 `/api/auth`、`/api/sync/v1` 与 blob 端点非 HTTPS fail-closed；HSTS 在代理层设置；PostgreSQL 连接启用 SSL 证书校验。
 - 登录：失败限流与锁定、防时序枚举、scrypt 限并发；限流始终启用，不提供关闭配置项。
-- 分享：令牌只存 `HMAC-SHA256(shareTokenSalt, token)` 哈希（前缀 `v1$`），盐缺失或为空时拒绝查询，不回退无盐哈希；受控恢复轮换盐，跨实例迁移使用目标实例盐重建令牌。公开分享 API（`GET /api/public/plans/:token`）、`/s/:token` 预渲染与 `/plan/:planId/ai.txt?share=` 分享读取统一遵守链接 `frozen` 版本、撤销/过期、最大访问次数与访问计数；同一次预渲染与 API 访问通过一次性去重凭证只计一次，`ai.txt` 分享读取仅适用于无密码链接并消耗一次访问额度；`/s/:token` 与公开分享 API 各自按 IP 限流且只接受 GET。
+- 分享：令牌只存 `HMAC-SHA256(shareTokenSalt, token)` 哈希（前缀 `v1$`），盐缺失或为空时拒绝查询，不回退无盐哈希；受控恢复轮换盐，跨实例迁移使用目标实例盐重建令牌。公开分享 API（`GET /api/public/plans/:token`）与 `/s/:token` 预渲染统一遵守链接 `frozen` 版本、撤销/过期、最大访问次数与访问计数；同一次预渲染与 API 访问通过一次性去重凭证只计一次；`/s/:token` 与公开分享 API 各自按 IP 限流且只接受 GET。
 - Blob：上传前完成鉴权、配额与成员能力校验再解析请求体；流式写临时文件、校验大小与哈希后原子重命名；MIME 白名单（禁止 SVG 与 HTML）；响应带 `X-Content-Type-Options: nosniff`，非图片强制 `Content-Disposition: attachment`，文件名不拼入响应头；下载同时校验计划引用与当前权限；跨账号去重不泄露存在性。
 - 日志按事件白名单字段并做值级脱敏，不记录令牌、密码、载荷正文、标题、备注、文件名与邮箱；错误日志只含错误码、requestId 与脱敏原因；探针与 logcat 纳入扫描。审计覆盖绑定/解绑、设备注册/撤销、改密/封禁、恢复与 epoch 提升、彻底删除、配额与平台操作；审计保留期由部署方落实。
 
@@ -626,7 +626,7 @@
 - 本地共享副本表：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
 - 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误（`shared_plan_not_member` 等）时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。pass 结果区分 `removedPlans` 原因（`membership_removed` 成员移除/解绑、`plan_unavailable` 计划不可用、`account_changed` 账号切换）并记录 `roleChanges`（成员角色变化）；`SyncPort.syncNow` 将其转为 `notices` 并在 `data-changed` 事件携带 `removedPlanIds`，同步面板展示清理与角色变更提示，提示超出新角色的离线修改会在推送时被隔离。
 - 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离到 `quarantined` 并对其因果依赖传递隔离；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。`SyncPort` 读模型、状态、`syncNow` 与 `resolveConflict` 聚合自有绑定与共享副本；`listConflicts`/`resolveConflict` 对共享计划使用共享运行时与共享同步 pass。
-- 分享与生命周期边界：公开分享链接的创建/撤销经 `share:manage` 在线显式操作并写 `plan.share_link.create` / `plan.share_link.revoke` 审计（`revoked=1` 的链接公开访问返回 `410 LINK_REVOKED`）；已撤销链接在计划恢复后不会自动重新生效。公开分享 API、`/s/:token` 预渲染与 `ai.txt` 分享读取共用 `frozen` 版本、撤销/过期、最大访问次数与访问计数规则，令牌只存带盐 HMAC 哈希，详见 §11.1。
+- 分享与生命周期边界：公开分享链接的创建/撤销经 `share:manage` 在线显式操作并写 `plan.share_link.create` / `plan.share_link.revoke` 审计（`revoked=1` 的链接公开访问返回 `410 LINK_REVOKED`）；已撤销链接在计划恢复后不会自动重新生效。公开分享 API 与 `/s/:token` 预渲染共用 `frozen` 版本、撤销/过期、最大访问次数与访问计数规则，令牌只存带盐 HMAC 哈希，详见 §11.1。
 
 ### 13.3 守卫、能力与统一视图
 
