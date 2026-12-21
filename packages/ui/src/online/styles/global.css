@@ -4980,3 +4980,121 @@ article.daycard > .ta-rec__panel{
     box-shadow: 0 -1px 0 var(--line);
   }
 }
+
+/* 生成行程页：外部 AI 流程（设置 → 方式切换 → 步骤 → 操作卡） */
+.ta-generate-ext{
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ta-generate-block{
+  padding: 16px;
+}
+.ta-generate-block__head{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.ta-generate-block__title{
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.ta-generate-block__hint{
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.ta-generate-setup__grid{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+.ta-generate-channel{
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ta-generate-channel__tabs{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ta-generate-channel__tab{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color .12s ease, background .12s ease, box-shadow .12s ease;
+}
+.ta-generate-channel__tab:hover{
+  border-color: var(--accent);
+}
+.ta-generate-channel__tab--active{
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.ta-generate-channel__title{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.ta-generate-channel__desc{
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.ta-generate-chip-recommend{
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.ta-generate-steps{
+  margin: 0;
+}
+.ta-template-mcp.ta-generate-mcp{
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ta-generate-actions{
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.ta-generate-dirty{
+  margin: 8px 0 0;
+}
+.ta-generate-ext .ta-ai-prompt-details{
+  margin-top: 10px;
+}
+@media (max-width: 768px){
+  .ta-generate-channel__tabs{
+    grid-template-columns: 1fr;
+  }
+  .ta-generate-actions > *{
+    flex: 1 1 100%;
+  }
+}

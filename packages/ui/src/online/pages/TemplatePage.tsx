@@ -200,82 +200,112 @@ export function TemplatePage(): JSX.Element {
         )
       ) : (
         <>
-          <div style={{ marginBottom: 14 }}>
+          <div className="ta-generate-ext">
+          <Paper variant="outlined" className="ta-generate-block" data-testid="template-setup-card">
+            <div className="ta-generate-block__head">
+              <div>
+                <div className="ta-generate-block__title">计划与补充要求</div>
+                <p className="ta-generate-block__hint">计划和这里的补充要求会一起写进给 AI 的提示词。</p>
+              </div>
+            </div>
+            <div className="ta-generate-setup__grid">
+              <TextField
+                select
+                size="small"
+                label="选择计划"
+                value={summary?.id ?? ''}
+                onChange={(event) => setPlanId(event.target.value)}
+                sx={{ width: { xs: '100%', sm: 260 }, flex: { xs: '1 1 100%', sm: '0 0 260px' } }}
+                SelectProps={{ inputProps: { 'data-testid': 'template-plan-select' } }}
+              >
+                {(plans ?? []).map((item) => (
+                  <MenuItem key={item.id} value={item.id}>
+                    {item.title}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                size="small"
+                label="补充要求（可选）"
+                value={extra}
+                onChange={(event) => setExtra(event.target.value)}
+                sx={{ flex: 1, minWidth: { xs: 0, sm: 240 } }}
+                inputProps={{ 'data-testid': 'template-extra' }}
+              />
+            </div>
+          </Paper>
+
+          {mcpEnabled ? (
+            <section className="ta-generate-channel" data-testid="template-channels" aria-label="选择外部 AI 接入方式">
+              <div className="ta-generate-block__title">选择接入方式</div>
+              <div className="ta-generate-channel__tabs" role="tablist" aria-label="外部 AI 接入方式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={externalChannel === 'mcp'}
+                  className={
+                    externalChannel === 'mcp'
+                      ? 'ta-generate-channel__tab ta-generate-channel__tab--active'
+                      : 'ta-generate-channel__tab'
+                  }
+                  data-testid="template-channel-mcp"
+                  onClick={() => {
+                    setChannelPicked(true);
+                    setExternalChannel('mcp');
+                  }}
+                >
+                  <span className="ta-generate-channel__title">
+                    MCP 直连
+                    <span className="ta-generate-chip-recommend">推荐</span>
+                  </span>
+                  <span className="ta-generate-channel__desc">连接后由 AI 直接读取计划并提交待审草稿</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={externalChannel === 'prompt'}
+                  className={
+                    externalChannel === 'prompt'
+                      ? 'ta-generate-channel__tab ta-generate-channel__tab--active'
+                      : 'ta-generate-channel__tab'
+                  }
+                  data-testid="template-channel-prompt"
+                  onClick={() => {
+                    setChannelPicked(true);
+                    setExternalChannel('prompt');
+                  }}
+                >
+                  <span className="ta-generate-channel__title">复制提示词手动导入</span>
+                  <span className="ta-generate-channel__desc">把提示词发给任意外部 AI，再粘贴返回的 JSON 导入</span>
+                </button>
+              </div>
+            </section>
+          ) : null}
+
+          <section className="ta-generate-steps" aria-label="当前方式的操作步骤">
             <ExternalAiSteps
               steps={
                 mcpEnabled && externalChannel === 'mcp'
-                  ? ['选择计划并填写要求', '连接 MCP 并复制提示词', 'AI 调用工具提交草稿', '在草稿页确认采纳']
-                  : ['选择计划并填写要求', '复制提示词给外部 AI', 'AI 生成并回复 JSON', '粘贴 JSON 预览并采纳']
+                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页确认采纳']
+                  : ['复制生成提示词', 'AI 返回完整行程 JSON', '粘贴 JSON 预览并采纳']
               }
               active={copied === 'generation-prompt' || copied === 'mcp-prompt' ? 1 : 0}
               testId="template-steps"
             />
-          </div>
-          <div className="ta-filterbar" style={{ marginBottom: 14 }}>
-            <TextField
-              select
-              size="small"
-              label="选择计划"
-              value={summary?.id ?? ''}
-              onChange={(event) => setPlanId(event.target.value)}
-              sx={{ width: { xs: '100%', sm: 260 } }}
-              SelectProps={{ inputProps: { 'data-testid': 'template-plan-select' } }}
-            >
-              {(plans ?? []).map((item) => (
-                <MenuItem key={item.id} value={item.id}>
-                  {item.title}
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              size="small"
-              label="用户附加要求"
-              value={extra}
-              onChange={(event) => setExtra(event.target.value)}
-              sx={{ flex: 1, minWidth: { xs: 0, sm: 240 } }}
-              inputProps={{ 'data-testid': 'template-extra' }}
-            />
-          </div>
-
-          {mcpEnabled ? (
-            <div
-              className="ta-filterbar"
-              style={{ marginBottom: 14, alignItems: 'center' }}
-              data-testid="template-channels"
-            >
-              <Button
-                size="small"
-                variant={externalChannel === 'mcp' ? 'contained' : 'outlined'}
-                data-testid="template-channel-mcp"
-                onClick={() => {
-                  setChannelPicked(true);
-                  setExternalChannel('mcp');
-                }}
-              >
-                MCP 直连（推荐）
-              </Button>
-              <Button
-                size="small"
-                variant={externalChannel === 'prompt' ? 'contained' : 'outlined'}
-                data-testid="template-channel-prompt"
-                onClick={() => {
-                  setChannelPicked(true);
-                  setExternalChannel('prompt');
-                }}
-              >
-                复制提示词手动导入
-              </Button>
-            </div>
-          ) : null}
+          </section>
 
           {!mcpEnabled || externalChannel === 'prompt' ? (
-          <Paper variant="outlined" sx={{ p: 2, mb: '14px' }} data-testid="template-prompt-card">
-            <div style={{ fontWeight: 700, marginBottom: 8 }}>用任意外部 AI 生成行程</div>
-            <p className="ta-small ta-muted" style={{ marginTop: 0 }} data-testid="template-prompt-steps">
-              复制下面的完整提示词发给任意外部 AI，AI 返回一份完整行程 JSON
-              （不要 HTML 页面）。拿到回复后点「去导入并预览」，在导入页粘贴 JSON
-              即可在同源渲染器里完整预览、校验，再确认导入或先存草稿。
-            </p>
+          <Paper variant="outlined" className="ta-generate-block" data-testid="template-prompt-card">
+            <div className="ta-generate-block__head">
+              <div>
+                <div className="ta-generate-block__title">复制生成提示词</div>
+                <p className="ta-generate-block__hint" data-testid="template-prompt-steps">
+                  把完整提示词发给任意外部 AI，它会返回一份完整行程 JSON（不要 HTML 页面）。
+                  拿到回复后点「去导入并预览」，粘贴并确认即可。
+                </p>
+              </div>
+            </div>
+            <ExternalAiScopeChips items={generationScope} testId="template-prompt-scope" />
             <details className="ta-ai-prompt-details" data-testid="template-prompt-details">
               <summary>查看完整生成提示词（约 {generationPrompt.length} 字）</summary>
               <TextField
@@ -288,8 +318,7 @@ export function TemplatePage(): JSX.Element {
                 inputProps={{ readOnly: true, 'data-testid': 'template-prompt-text' }}
               />
             </details>
-            <ExternalAiScopeChips items={generationScope} testId="template-prompt-scope" />
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+            <div className="ta-generate-actions">
               <Button
                 variant="contained"
                 size="small"
@@ -312,7 +341,7 @@ export function TemplatePage(): JSX.Element {
               </Button>
             </div>
             {generationPromptDirty ? (
-              <p className="ta-small ta-muted" style={{ marginTop: 8, marginBottom: 0 }} data-testid="template-prompt-dirty">
+              <p className="ta-small ta-muted ta-generate-dirty" data-testid="template-prompt-dirty">
                 附加要求已更新，提示词已重新生成，请重新复制。
               </p>
             ) : null}
@@ -320,9 +349,14 @@ export function TemplatePage(): JSX.Element {
           ) : null}
 
           {mcpEnabled && externalChannel === 'mcp' ? (
-            <div className="ta-template-mcp" data-testid="template-mcp-panel">
-              <Paper variant="outlined" sx={{ p: 2 }}>
-                <div style={{ fontWeight: 700, marginBottom: 8 }}>① 连接 MCP</div>
+            <div className="ta-template-mcp ta-generate-mcp" data-testid="template-mcp-panel">
+              <Paper variant="outlined" className="ta-generate-block">
+                <div className="ta-generate-block__head">
+                  <div>
+                    <div className="ta-generate-block__title">① 连接 MCP</div>
+                    <p className="ta-generate-block__hint">生成连接令牌并粘贴到支持 MCP 的 AI 客户端（Claude / ChatGPT / Cursor 等）。</p>
+                  </div>
+                </div>
                 <McpConnectionPanel
                   access={mcpAccess}
                   loading={mcp.loading}
@@ -333,7 +367,7 @@ export function TemplatePage(): JSX.Element {
                 />
               </Paper>
 
-              <Paper variant="outlined" sx={{ p: 2, mt: '14px' }}>
+              <Paper variant="outlined" className="ta-generate-block">
                 <McpPromptBlock
                   prefix="template-mcp"
                   prompt={mcpPrompt}
@@ -353,11 +387,11 @@ export function TemplatePage(): JSX.Element {
                   </p>
                 ) : null}
                 <p className="ta-small ta-muted" style={{ marginTop: 10 }}>
-                  把提示词发给已连接的 AI；它提交后会返回一个评审链接，也可以回到计划页的「草稿」Tab 里确认采纳。
+                  AI 提交后会返回评审链接，也可以回到计划页的「草稿」Tab 里确认采纳。
                 </p>
               </Paper>
               {mcpPromptDirty ? (
-                <p className="ta-small ta-muted" data-testid="template-mcp-prompt-dirty">
+                <p className="ta-small ta-muted ta-generate-dirty" data-testid="template-mcp-prompt-dirty">
                   附加要求已更新，MCP 提示词已重新生成，请重新复制。
                 </p>
               ) : null}
@@ -368,11 +402,12 @@ export function TemplatePage(): JSX.Element {
             </div>
           ) : null}
 
-          {mode === 'template' && !selectedPlanId ? (
-            <p className="ta-small ta-muted" style={{ marginTop: 12 }}>
+          {!selectedPlanId ? (
+            <p className="ta-small ta-muted" style={{ marginTop: 4 }}>
               还没有可用计划？先到 <Link to="/plans">计划列表</Link> 新建一个计划，再回来生成行程。
             </p>
           ) : null}
+          </div>
         </>
       )}
     </div>

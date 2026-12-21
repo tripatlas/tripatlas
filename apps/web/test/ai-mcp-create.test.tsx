@@ -242,6 +242,9 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(promptText).not.toContain('tmcp_created_secret');
 
     // MCP 开启时只展示当前所选通道；可切换到手动复制提示词。
+    const channels = screen.getByTestId('template-channels');
+    const steps = screen.getByTestId('template-steps');
+    expect(channels.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId('template-channel-prompt'));
     expect(await screen.findByTestId('template-prompt-card')).toBeTruthy();
     expect(screen.queryByTestId('template-mcp-panel')).toBeNull();
@@ -302,7 +305,7 @@ describe('生成行程页 · 交给外部 AI', () => {
     };
     renderPage('/templates?mode=template&plan=plan_new&extra=亲子节奏');
     const card = await screen.findByTestId('template-prompt-card');
-    expect(card.textContent).toContain('用任意外部 AI 生成行程');
+    expect(card.textContent).toContain('复制生成提示词');
     await waitFor(() =>
       expect((screen.getByTestId('template-prompt-text') as HTMLTextAreaElement).value).toContain('"v": 1'),
     );
@@ -323,7 +326,7 @@ describe('生成行程页 · 交给外部 AI', () => {
     );
     const importLink = screen.getByTestId('template-prompt-import');
     expect(importLink.getAttribute('href')).toBe('/plans/plan_new/import');
-    expect(screen.getByTestId('template-steps-step-1').textContent).toContain('选择计划');
+    expect(screen.getByTestId('template-steps-step-1').textContent).toContain('复制生成提示词');
     const scope = screen.getByTestId('template-prompt-scope');
     expect(scope.textContent).toContain('共 2 天');
     expect(scope.textContent).toContain('1 个目的地：云岭');
