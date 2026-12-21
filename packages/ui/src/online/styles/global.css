@@ -4964,3 +4964,19 @@ article.daycard > .ta-rec__panel{
 .ta-external-scope__label{
   color: var(--muted);
 }
+
+/* 外部 AI 长提示词折叠与移动端补丁应用操作固定 */
+.ta-ai-prompt-details > summary{
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--accent);
+  user-select: none;
+}
+@media (max-width: 768px){
+  .ta-shell .ta-ai-external-actions{
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    box-shadow: 0 -1px 0 var(--line);
+  }
+}

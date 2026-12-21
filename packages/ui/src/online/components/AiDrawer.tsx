@@ -919,15 +919,18 @@ export function AiDrawer({
                       </Box>
                       {patchMode === 'patch' ? (
                         <>
-                          <TextField
-                            sx={{ mt: 1 }}
-                            multiline
-                            fullWidth
-                            minRows={4}
-                            value={externalPatchPrompt}
-                            InputProps={{ readOnly: true }}
-                            inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
-                          />
+                          <details className="ta-ai-prompt-details" data-testid="ai-external-prompt-details">
+                            <summary>查看提示词（约 {externalPatchPrompt.length} 字）</summary>
+                            <TextField
+                              sx={{ mt: 1 }}
+                              multiline
+                              fullWidth
+                              minRows={4}
+                              value={externalPatchPrompt}
+                              InputProps={{ readOnly: true }}
+                              inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
+                            />
+                          </details>
                           <ExternalAiScopeChips items={patchPromptScope} testId="ai-external-prompt-scope" />
                           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
                             <Button
@@ -999,6 +1002,7 @@ export function AiDrawer({
                             size="small"
                             variant="contained"
                             fullWidth
+                            className="ta-ai-external-actions"
                             sx={{ mt: 1 }}
                             data-testid="ai-external-patch-apply"
                             disabled={!canWrite || externalPatchBusy || !externalPatchText.trim()}
@@ -1038,15 +1042,18 @@ export function AiDrawer({
                           <Typography sx={{ mt: 0.75, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
                             适合大改或 AI 不按补丁格式回复时使用：复制整份修改提示词，让外部 AI 返回完整 Trip v1 行程 JSON，粘贴回来后先校验再生成待审草稿。
                           </Typography>
-                          <TextField
-                            sx={{ mt: 1 }}
-                            multiline
-                            fullWidth
-                            minRows={3}
-                            value={externalFullPrompt}
-                            InputProps={{ readOnly: true }}
-                            inputProps={{ 'data-testid': 'ai-external-full-prompt-text' }}
-                          />
+                          <details className="ta-ai-prompt-details" data-testid="ai-external-full-prompt-details">
+                            <summary>查看整份修改提示词（约 {externalFullPrompt.length} 字）</summary>
+                            <TextField
+                              sx={{ mt: 1 }}
+                              multiline
+                              fullWidth
+                              minRows={3}
+                              value={externalFullPrompt}
+                              InputProps={{ readOnly: true }}
+                              inputProps={{ 'data-testid': 'ai-external-full-prompt-text' }}
+                            />
+                          </details>
                           <Button
                             size="small"
                             variant="outlined"
@@ -1110,6 +1117,7 @@ export function AiDrawer({
                             size="small"
                             variant="contained"
                             fullWidth
+                            className="ta-ai-external-actions"
                             sx={{ mt: 1 }}
                             data-testid="ai-external-full-apply"
                             disabled={!canWrite || fullJsonBusy || !fullJsonText.trim()}
