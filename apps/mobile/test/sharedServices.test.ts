@@ -323,6 +323,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
       source_channel: 'manual',
       base_version_id: v1.id,
       issues: [{ code: 'X', message: '提示' }],
+      ai_reply: '  第二天改为慢游  ',
     });
     expect(created.base_version_id).toBe(v1.id);
     expect(created.base_version_no).toBe(1);
@@ -334,6 +335,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
     expect(view.payload.title).toBe('新标题');
     expect(view.issues_count).toBe(1);
     expect(view.diff).not.toBeNull();
+    expect(view.ai_reply).toBe('第二天改为慢游');
 
     const adopted = await services.drafts.adoptDraft(created.id);
     expect(adopted.draft.status).toBe('adopted');

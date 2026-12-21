@@ -191,6 +191,8 @@ export interface DraftRecord {
   /** 编译后的只读视图（展示 / 对比用）。 */
   payload: TripData;
   issues?: unknown;
+  /** AI 提交草稿时附带的修改说明（可选）。 */
+  aiReply?: string | null;
   sourceChannel: string;
   status: 'pending' | 'adopted' | 'rejected' | 'discarded';
   createdAt: string;

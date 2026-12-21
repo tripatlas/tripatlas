@@ -71,6 +71,7 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
         version_no INTEGER NOT NULL DEFAULT 0,
         payload_json TEXT NOT NULL,
         issues_json TEXT,
+        ai_reply TEXT,
         source_channel TEXT NOT NULL,
         status TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -431,7 +432,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'node_key', 'revision', 'deleted_at', 'created_at', 'updated_at',
   ],
   drafts: [
-    'id', 'plan_id', 'base_version_id', 'version_no', 'payload_json', 'issues_json',
+    'id', 'plan_id', 'base_version_id', 'version_no', 'payload_json', 'issues_json', 'ai_reply',
     'source_channel', 'status', 'created_at', 'adopted_version_id',
   ],
   templates: ['id', 'name', 'data_json', 'created_at', 'updated_at'],

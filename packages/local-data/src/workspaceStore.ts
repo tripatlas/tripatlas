@@ -78,7 +78,7 @@ function parseJson<T>(value: unknown, fallback: T): T {
 
 function parseStoredTrip(value: unknown): Trip {
   const raw = typeof value === 'string' ? parseJson<unknown>(value, null) : value;
-  if (!isTripV1(raw)) throw new Error('存储的行程数据不是行程作者态（v:1），无法读取');
+  if (!isTripV1(raw)) throw new Error('存储的行程数据不是有效的行程作者态（v:1），无法读取');
   return raw;
 }
 
@@ -247,8 +247,10 @@ function mapDraft(row: Row, plan: Plan | undefined): DraftRecord {
   };
   const issues = optText(row, 'issues_json');
   const adopted = optText(row, 'adopted_version_id');
+  const aiReply = optText(row, 'ai_reply');
   if (issues) draft.issues = parseJson<unknown>(issues, undefined);
   if (adopted) draft.adoptedVersionId = adopted;
+  if (aiReply) draft.aiReply = aiReply;
   return draft;
 }
 
@@ -593,24 +595,26 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       },
       async insert(draft: DraftRecord): Promise<void> {
         await executor.execute(
-          `INSERT INTO drafts (id, plan_id, base_version_id, version_no, payload_json, issues_json,
+          `INSERT INTO drafts (id, plan_id, base_version_id, version_no, payload_json, issues_json, ai_reply,
             source_channel, status, created_at, adopted_version_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             draft.id, draft.planId, draft.baseVersionId, draft.baseVersionNo,
             JSON.stringify(draft.trip),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
+            draft.aiReply ?? null,
             draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
           ],
         );
       },
       async update(draft: DraftRecord): Promise<void> {
         await executor.execute(
-          `UPDATE drafts SET base_version_id = ?, version_no = ?, payload_json = ?, issues_json = ?,
+          `UPDATE drafts SET base_version_id = ?, version_no = ?, payload_json = ?, issues_json = ?, ai_reply = ?,
             source_channel = ?, status = ?, created_at = ?, adopted_version_id = ? WHERE id = ?`,
           [
             draft.baseVersionId, draft.baseVersionNo, JSON.stringify(draft.trip),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
+            draft.aiReply ?? null,
             draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
             draft.id,
           ],

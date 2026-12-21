@@ -157,6 +157,7 @@ export interface FakeDraft {
  payload: Record<string, unknown>;
  issues: Array<{ code: string; message: string; fields?: string[] }>;
  reply: string | null;
+ ai_reply?: string | null;
  created_by: string | null;
 }
 
@@ -590,6 +591,7 @@ function draftView(d: FakeDraft): Record<string, unknown> {
  payload: d.payload,
  issues: d.issues,
  reply: d.reply,
+ ai_reply: d.ai_reply ?? null,
  created_by: d.created_by,
  conflict,
  diff: baseRow ? diffTrips(baseRow.data, d.payload) : null,
@@ -729,7 +731,7 @@ function fakeAiJobView(job: FakeAiJob): Record<string, unknown> {
  return { ...job };
 }
 
-/** 为计划生成一份假的行程作者态行程（AI 生成草稿用）。 */
+/** 为计划生成一份假的行程作者态数据（AI 生成草稿用）。 */
 function buildFakeGeneratedTripV1(plan: FakePlan, daysInput?: number): Trip {
  let days = 2;
  if (plan.start_date && plan.end_date) {
@@ -1393,7 +1395,7 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
  try {
  compiled = compileForPlan(baseTrip, plan);
  } catch (error) {
- return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过行程校验');
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程校验未通过');
  }
  const maxNo = versions.reduce((m, v) => Math.max(m, v.version_no), 0);
  versions.forEach((v) => { v.is_active = false; });
@@ -1437,8 +1439,12 @@ function createDraft(planId: string, body: Record<string, unknown>, userId: stri
  try {
  compiled = compileForPlan(input, plan);
  } catch (error) {
- return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过行程校验');
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程校验未通过');
  }
+ const aiReply =
+  typeof body['ai_reply'] === 'string' && body['ai_reply'].trim()
+   ? body['ai_reply'].trim().slice(0, 2000)
+   : null;
  const draft: FakeDraft = {
  id: nextId('draft'),
  plan_id: planId,
@@ -1454,6 +1460,7 @@ function createDraft(planId: string, body: Record<string, unknown>, userId: stri
  payload: compiled.view as unknown as Record<string, unknown>,
  issues: Array.isArray(body['issues']) ? (body['issues'] as FakeDraft['issues']) : [],
  reply: null,
+ ai_reply: aiReply,
  created_by: userId,
  };
  state.drafts.push(draft);
@@ -1470,7 +1477,7 @@ function adoptDraft(draftId: string): Response {
  try {
  compiled = compileForPlan(d.trip, plan);
  } catch (error) {
- return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过行程校验');
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程校验未通过');
  }
  const maxNo = state.versions.filter((v) => v.plan_id === d.plan_id).reduce((m, v) => Math.max(m, v.version_no), 0);
  state.versions.filter((v) => v.plan_id === d.plan_id).forEach((v) => { v.is_active = false; });

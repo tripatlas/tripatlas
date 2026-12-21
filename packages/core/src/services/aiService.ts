@@ -413,6 +413,10 @@ export function createAiService(deps: {
         }));
         const view = validation.view as TripData;
         const draftId = ids.newId();
+        const aiReply =
+          'reply' in validation && typeof validation.reply === 'string' && validation.reply.trim()
+            ? validation.reply.trim().slice(0, 2000)
+            : null;
         const draft: DraftRecord = {
           id: draftId,
           planId,
@@ -421,6 +425,7 @@ export function createAiService(deps: {
           trip: validation.trip,
           payload: view,
           ...(validationIssues.length > 0 ? { issues: validationIssues } : {}),
+          ...(aiReply ? { aiReply } : {}),
           sourceChannel: mode === 'edit' ? 'local_ai_edit' : 'local_ai_create',
           status: 'pending',
           createdAt: clock.nowIso(),

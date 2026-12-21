@@ -365,6 +365,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       trip: record.trip,
       issues,
       reply: null,
+      ai_reply: record.aiReply ?? null,
       created_by: null,
       conflict,
       diff,
@@ -687,6 +688,8 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       } catch (error) {
         throw new Error(error instanceof Error ? error.message : '草稿内容不是有效的行程数据');
       }
+      const aiReply =
+        typeof body.ai_reply === 'string' && body.ai_reply.trim() ? body.ai_reply.trim().slice(0, 2000) : null;
       const record: DraftRecord = {
         id: newId('draft'),
         planId,
@@ -695,6 +698,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         trip: prepared.trip,
         payload: prepared.view,
         issues: body.issues ?? [],
+        ...(aiReply ? { aiReply } : {}),
         sourceChannel: body.source_channel,
         status: 'pending',
         createdAt: now,
