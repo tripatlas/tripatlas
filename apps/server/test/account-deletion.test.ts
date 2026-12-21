@@ -184,8 +184,8 @@ describe('账号自助注销（申请 + 7 天冷静期 + 到期执行）', () =>
       ['mcp-del-1', user.userId, `mcp-hash-${user.userId}`, new Date().toISOString()],
     );
     await h.db.exec(
-      `INSERT INTO user_ai_configs (user_id, protocol, base_url, model, api_key_ciphertext, key_hint, created_at, updated_at)
-       VALUES (?, 'openai_chat', 'https://ai.example.test/v1', 'model', 'cipher', '****1234', ?, ?)`,
+      `INSERT INTO user_ai_configs (id, user_id, name, enabled, protocol, base_url, model, api_key_ciphertext, key_hint, created_at, updated_at)
+       VALUES ('aiconf-del-1', ?, '默认配置', 1, 'openai_chat', 'https://ai.example.test/v1', 'model', 'cipher', '****1234', ?, ?)`,
       [user.userId, new Date().toISOString(), new Date().toISOString()],
     );
     await h.db.exec(

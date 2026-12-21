@@ -218,6 +218,9 @@ export interface WorkspaceInfo {
 }
 
 export interface AiConfigView extends AiGenerationState {
+  id: string;
+  name: string;
+  enabled: boolean;
   configured: boolean;
   protocol: AiProtocol;
   baseUrl: string;
@@ -227,6 +230,7 @@ export interface AiConfigView extends AiGenerationState {
 }
 
 export interface AiConfigInput extends Partial<AiGenerationState> {
+  name?: string;
   protocol: AiProtocol;
   baseUrl: string;
   model: string;
@@ -234,9 +238,13 @@ export interface AiConfigInput extends Partial<AiGenerationState> {
 }
 
 export interface AiConfigRecord extends AiGenerationState {
+  id: string;
+  name: string;
+  enabled: boolean;
   protocol: AiProtocol;
   baseUrl: string;
   model: string;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -263,6 +271,7 @@ export interface AiJobRecord {
   planId: string;
   mode: AiJobMode;
   status: AiJobStatus;
+  configId: string | null;
   model: string;
   draftId: string | null;
   errorCode: string | null;

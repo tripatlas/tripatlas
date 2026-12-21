@@ -16,6 +16,9 @@ import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
 import {
   aiApi,
   type AiConfigInput,
+  type AiConfigProfileInput,
+  type AiConfigProfileView,
+  type AiConfigTestInput,
   type AiConnectionTestView,
   type AiModelOption,
   type AiModelsInput,
@@ -26,7 +29,11 @@ import {
   type McpConfigInput,
   type McpConfigView,
   type PlatformAiConfigInput,
+  type PlatformAiConfigProfileInput,
+  type PlatformAiConfigProfileView,
   type PlatformAiConfigView,
+  type PlatformAiSettingsInput,
+  type PlatformAiSettingsView,
   type UserAiConfigView,
 } from './ai';
 import { draftsApi, type DraftSummary } from './drafts';
@@ -1234,8 +1241,33 @@ export async function removeMyAiConfig(): Promise<void> {
   await aiApi.deleteMyConfig();
 }
 
-/** 测试个人 AI 连通性（可测试未保存表单）。 */
-export async function testMyAiConfig(input: AiConfigInput): Promise<AiConnectionTestView> {
+/** 读取当前用户的全部个人 AI 配置。 */
+export async function getMyAiConfigs(): Promise<AiConfigProfileView[]> {
+  return aiApi.getMyConfigs();
+}
+
+export async function createMyAiConfig(input: AiConfigProfileInput): Promise<AiConfigProfileView> {
+  return aiApi.createMyConfig(input);
+}
+
+export async function updateMyAiConfig(id: string, input: AiConfigProfileInput): Promise<AiConfigProfileView> {
+  return aiApi.updateMyConfig(id, input);
+}
+
+export async function deleteMyAiConfig(id: string): Promise<void> {
+  await aiApi.deleteMyConfigById(id);
+}
+
+export async function enableMyAiConfig(id: string): Promise<AiConfigProfileView> {
+  return aiApi.enableMyConfig(id);
+}
+
+export async function disableMyAiConfig(id: string): Promise<AiConfigProfileView> {
+  return aiApi.disableMyConfig(id);
+}
+
+/** 测试个人 AI 连通性（可测试未保存表单；带 config_id 复用该配置已保存的 Key）。 */
+export async function testMyAiConfig(input: AiConfigTestInput): Promise<AiConnectionTestView> {
   return aiApi.testMyConfig(input);
 }
 
@@ -1271,8 +1303,73 @@ export async function adminRemoveAiConfig(): Promise<void> {
   }
 }
 
+/** 读取平台全部 AI 配置（超管）。 */
+export async function adminGetAiConfigs(): Promise<PlatformAiConfigProfileView[]> {
+  try {
+    return await aiApi.adminGetConfigs();
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+export async function adminCreateAiConfig(input: PlatformAiConfigProfileInput): Promise<PlatformAiConfigProfileView> {
+  try {
+    return await aiApi.adminCreateConfig(input);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+export async function adminUpdateAiConfig(id: string, input: PlatformAiConfigProfileInput): Promise<PlatformAiConfigProfileView> {
+  try {
+    return await aiApi.adminUpdateConfig(id, input);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+export async function adminDeleteAiConfig(id: string): Promise<void> {
+  try {
+    await aiApi.adminDeleteConfigById(id);
+  } catch (error) {
+    mapAdminError(error);
+  }
+}
+
+export async function adminEnableAiConfig(id: string): Promise<PlatformAiConfigProfileView> {
+  try {
+    return await aiApi.adminEnableConfig(id);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+export async function adminDisableAiConfig(id: string): Promise<PlatformAiConfigProfileView> {
+  try {
+    return await aiApi.adminDisableConfig(id);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+export async function adminGetAiSettings(): Promise<PlatformAiSettingsView> {
+  try {
+    return await aiApi.adminGetSettings();
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+export async function adminSaveAiSettings(input: PlatformAiSettingsInput): Promise<PlatformAiSettingsView> {
+  try {
+    return await aiApi.adminSaveSettings(input);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
 /** 测试平台 AI 连通性（超管）。 */
-export async function adminTestAiConfig(input: AiConfigInput): Promise<AiConnectionTestView> {
+export async function adminTestAiConfig(input: AiConfigTestInput): Promise<AiConnectionTestView> {
   try {
     return await aiApi.adminTestConfig(input);
   } catch (error) {

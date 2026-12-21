@@ -1,7 +1,8 @@
-/**
- * AI 凭据配置服务：个人配置、平台全局配置、连通测试与运行时凭据解析。
+﻿/**
+ * AI 凭据配置服务：个人配置、平台配置、全局配额、连通测试与运行时凭据解析。
  *
- * Key 只写不读：响应只返回末四位提示；密文用 SECRET_KEY 派生密钥并绑定作用域，
+ * Key 只写不读：响应只返回末四位提示；密文用 SECRET_KEY 派生密钥并绑定作用域
+ * （个人 `user_ai:<userId>:<configId>`，平台 `platform_ai:<configId>`），
  * 管理员读不到个人 Key，普通用户也读不到平台 Key。
  */
 import {
@@ -21,12 +22,14 @@ import { writeAudit } from '../../lib/audit.js';
 import { runCore } from '../../lib/coreErrors.js';
 import { decryptScopedSecret, encryptScopedSecret } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
-import { nowIso } from '../../lib/ids.js';
+import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import type { AiModelOption, AiProviderClient, AiRuntimeConfig } from './providers.js';
 import {
   AiRepository,
+  type AiConfigProfileFields,
   type PlatformAiConfigRow,
+  type PlatformAiSettingsRow,
   type UserAiConfigRow,
 } from './repository.js';
 import { normalizeBaseUrl } from './safeHttp.js';
@@ -67,6 +70,15 @@ export interface UserAiConfigView extends AiGenerationParams {
   last_test: AiTestStatus;
 }
 
+/** 个人配置项视图。 */
+export interface AiConfigProfileView extends UserAiConfigView {
+  id: string;
+  name: string;
+  enabled: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 /** 平台配置视图（不含密文与明文 Key）。 */
 export interface PlatformAiConfigView extends AiGenerationParams {
   configured: boolean;
@@ -83,6 +95,25 @@ export interface PlatformAiConfigView extends AiGenerationParams {
   updated_by: string | null;
 }
 
+/** 平台配置项视图。 */
+export interface PlatformAiConfigProfileView extends AiConfigProfileView {
+  updated_by: string | null;
+}
+
+/** 平台全局 AI 配额视图。 */
+export interface PlatformAiSettingsView {
+  daily_limit: number;
+  max_concurrency: number;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+/** 平台全局 AI 配额写入入参。 */
+export interface PlatformAiSettingsInput {
+  daily_limit: number;
+  max_concurrency: number;
+}
+
 /** 配置写入入参（`api_key` 缺省 = 保留已保存的 Key）。 */
 export interface AiConfigWriteInput extends AiGenerationConfigInput {
   protocol: string;
@@ -91,11 +122,21 @@ export interface AiConfigWriteInput extends AiGenerationConfigInput {
   api_key?: string;
 }
 
-/** 平台配置写入入参。 */
+/** 配置项写入入参。 */
+export interface AiConfigProfileWriteInput extends AiConfigWriteInput {
+  name?: string;
+}
+
+/** 兼容旧单配置入口的平台写入入参。 */
 export interface PlatformAiConfigWriteInput extends AiConfigWriteInput {
   enabled: boolean;
   daily_limit: number;
   max_concurrency: number;
+}
+
+/** 连通测试入参（可指定已保存配置复用其 Key）。 */
+export interface AiConfigTestInput extends AiConfigWriteInput {
+  config_id?: string;
 }
 
 /** 查询可选模型的入参。 */
@@ -103,6 +144,7 @@ export interface AiModelListInput {
   protocol: string;
   base_url: string;
   api_key?: string;
+  config_id?: string;
 }
 
 /** 查询可选模型的结果。 */
@@ -119,7 +161,7 @@ export interface AiConnectionTestView {
   tested_at: string;
 }
 
-/** 默认平台配额（未保存过全局配置时返回）。 */
+/** 默认平台配额（未保存过全局设置时返回）。 */
 export const DEFAULT_PLATFORM_DAILY_LIMIT = 10;
 export const DEFAULT_PLATFORM_MAX_CONCURRENCY = 1;
 
@@ -214,8 +256,26 @@ function toUserView(row: UserAiConfigRow | undefined): UserAiConfigView {
   };
 }
 
-/** 行 → 平台视图。 */
-function toPlatformView(row: PlatformAiConfigRow | undefined): PlatformAiConfigView {
+/** 行 → 个人配置项视图。 */
+function toUserProfileView(row: UserAiConfigRow): AiConfigProfileView {
+  return {
+    ...toUserView(row),
+    id: row.id,
+    name: row.name,
+    enabled: Number(row.enabled) === 1,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+/** 行 + 全局配额 → 平台视图。 */
+function toPlatformView(
+  row: PlatformAiConfigRow | undefined,
+  settings: PlatformAiSettingsInput = {
+    daily_limit: DEFAULT_PLATFORM_DAILY_LIMIT,
+    max_concurrency: DEFAULT_PLATFORM_MAX_CONCURRENCY,
+  },
+): PlatformAiConfigView {
   if (!row) {
     return {
       configured: false,
@@ -226,8 +286,8 @@ function toPlatformView(row: PlatformAiConfigRow | undefined): PlatformAiConfigV
       has_key: false,
       key_hint: null,
       ...DEFAULT_VIEW_GENERATION,
-      daily_limit: DEFAULT_PLATFORM_DAILY_LIMIT,
-      max_concurrency: DEFAULT_PLATFORM_MAX_CONCURRENCY,
+      daily_limit: settings.daily_limit,
+      max_concurrency: settings.max_concurrency,
       last_test: testStatus(undefined),
       updated_at: null,
       updated_by: null,
@@ -241,10 +301,30 @@ function toPlatformView(row: PlatformAiConfigRow | undefined): PlatformAiConfigV
     model: row.model,
     has_key: Boolean(row.api_key_ciphertext),
     key_hint: row.key_hint,
-    daily_limit: Number(row.daily_limit),
-    max_concurrency: Number(row.max_concurrency),
+    daily_limit: settings.daily_limit,
+    max_concurrency: settings.max_concurrency,
     last_test: testStatus(row),
     ...generationOfRow(row),
+    updated_at: row.updated_at,
+    updated_by: row.updated_by,
+  };
+}
+
+/** 行 → 平台配置项视图。 */
+function toPlatformProfileView(row: PlatformAiConfigRow): PlatformAiConfigProfileView {
+  return {
+    configured: true,
+    enabled: Number(row.enabled) === 1,
+    protocol: isAiProtocol(row.protocol) ? row.protocol : 'openai_chat',
+    base_url: row.base_url,
+    model: row.model,
+    has_key: Boolean(row.api_key_ciphertext),
+    key_hint: row.key_hint,
+    ...generationOfRow(row),
+    last_test: testStatus(row),
+    id: row.id,
+    name: row.name,
+    created_at: row.created_at,
     updated_at: row.updated_at,
     updated_by: row.updated_by,
   };
@@ -274,54 +354,52 @@ function normalizeModelListInput(input: AiModelListInput): { protocol: AiProtoco
   }));
 }
 
-/** 解析列表查询使用的 Key：优先使用表单临时 Key，否则解密已保存 Key。 */
-function resolveModelListKey(apiKey: string | undefined, savedCiphertext: string | null, secretKey: string, scope: string): string {
-  if (apiKey) return apiKey;
-  if (!savedCiphertext) {
-    throw new AppError(400, 'AI_KEY_MISSING', { field: 'api_key' }, '请先填写 API Key');
+/** 配置项名称：新建未填时使用“配置 N”，过长拒绝。 */
+function normalizeProfileName(raw: string | undefined, fallback: string): string {
+  if (raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (trimmed.length > 60) {
+    throw AppError.validation({ name: '配置名称最多 60 个字符' }, '配置名称最多 60 个字符');
   }
-  const decrypted = decryptScopedSecret(savedCiphertext, secretKey, scope);
-  if (!decrypted) {
-    throw new AppError(409, 'AI_KEY_UNREADABLE', { field: 'api_key' }, '已保存的 API Key 无法解密，请重新填写');
-  }
-  return decrypted;
+  return trimmed;
 }
 
-/* ── 个人配置 ───────────────────────────────────────────── */
-
-/** 读取当前用户的个人 AI 配置。 */
-export async function getUserConfigView(deps: AiSettingsDeps, userId: string): Promise<UserAiConfigView> {
-  return toUserView(await deps.ai.getUserConfig(userId));
+function userKeyScope(userId: string, configId: string): string {
+  return `user_ai:${userId}:${configId}`;
 }
 
-/** 保存个人配置；未填 Key 时保留旧 Key。 */
-export async function saveUserConfig(
-  deps: AiSettingsDeps,
-  userId: string,
-  input: AiConfigWriteInput,
-): Promise<UserAiConfigView> {
-  const normalized = normalizeConfigInput(input);
-  const existing = await deps.ai.getUserConfig(userId);
-  const generation = normalizeGenerationInput(input, existing);
-  generation.reasoning_effort = normalizeAiReasoningEffort(generation.reasoning_effort, {
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
-    model: normalized.model,
-  });
-  const now = nowIso();
-  let ciphertext: string;
+function platformKeyScope(configId: string): string {
+  return `platform_ai:${configId}`;
+}
+
+function configNotFound(id: string): AppError {
+  return new AppError(404, 'NOT_FOUND', { id, resource: 'ai_config' }, 'AI 配置不存在');
+}
+
+/** 组装配置行公共字段；未填 Key 时沿用旧密文。 */
+function buildProfileFields(
+  normalized: ReturnType<typeof normalizeConfigInput>,
+  generation: AiGenerationParams,
+  name: string,
+  existing: UserAiConfigRow | PlatformAiConfigRow | undefined,
+  scope: string,
+  secretKey: string,
+  now: string,
+): AiConfigProfileFields {
+  let apiKeyCiphertext: string;
   let keyHint: string;
   if (normalized.apiKey) {
-    ciphertext = encryptScopedSecret(normalized.apiKey, deps.secretKey, `user_ai:${userId}`);
+    apiKeyCiphertext = encryptScopedSecret(normalized.apiKey, secretKey, scope);
     keyHint = keyHintOf(normalized.apiKey);
   } else if (existing) {
-    ciphertext = existing.api_key_ciphertext;
+    apiKeyCiphertext = existing.api_key_ciphertext;
     keyHint = existing.key_hint;
   } else {
     throw new AppError(400, 'AI_KEY_MISSING', { field: 'api_key' }, '首次配置必须填写 API Key');
   }
-  await deps.ai.upsertUserConfig({
-    userId,
+  return {
+    name,
     protocol: normalized.protocol,
     baseUrl: normalized.baseUrl,
     model: normalized.model,
@@ -330,221 +408,117 @@ export async function saveUserConfig(
     maxTokens: generation.max_tokens,
     timeoutMode: generation.timeout_mode,
     timeoutSeconds: generation.timeout_seconds,
-    apiKeyCiphertext: ciphertext,
+    apiKeyCiphertext,
     keyHint,
-    createdAt: existing?.created_at ?? now,
     updatedAt: now,
+  };
+}
+
+/** 覆盖推理强度以匹配新模型。 */
+function alignReasoning(generation: AiGenerationParams, normalized: ReturnType<typeof normalizeConfigInput>): AiGenerationParams {
+  return {
+    ...generation,
+    reasoning_effort: normalizeAiReasoningEffort(generation.reasoning_effort, {
+      protocol: normalized.protocol,
+      baseUrl: normalized.baseUrl,
+      model: normalized.model,
+    }),
+  };
+}
+
+/* ── 个人配置项 ─────────────────────────────────────────── */
+
+export async function listUserConfigs(deps: AiSettingsDeps, userId: string): Promise<AiConfigProfileView[]> {
+  const rows = await deps.ai.listUserConfigs(userId);
+  return rows.map(toUserProfileView);
+}
+
+export async function createUserConfig(
+  deps: AiSettingsDeps,
+  userId: string,
+  input: AiConfigProfileWriteInput,
+): Promise<AiConfigProfileView> {
+  const normalized = normalizeConfigInput(input);
+  const existingRows = await deps.ai.listUserConfigs(userId);
+  const generation = alignReasoning(normalizeGenerationInput(input, undefined), normalized);
+  const now = nowIso();
+  const id = newId('aiconf');
+  const name = normalizeProfileName(input.name, `配置 ${existingRows.length + 1}`);
+  const fields = buildProfileFields(normalized, generation, name, undefined, userKeyScope(userId, id), deps.secretKey, now);
+  await deps.ai.createUserConfig({ ...fields, id, userId, createdAt: now });
+  const row = await deps.ai.getUserConfigById(userId, id);
+  if (!row) throw configNotFound(id);
+  return toUserProfileView(row);
+}
+
+export async function updateUserConfig(
+  deps: AiSettingsDeps,
+  userId: string,
+  id: string,
+  input: AiConfigProfileWriteInput,
+): Promise<AiConfigProfileView> {
+  const existing = await deps.ai.getUserConfigById(userId, id);
+  if (!existing) throw configNotFound(id);
+  const normalized = normalizeConfigInput(input);
+  const generation = alignReasoning(normalizeGenerationInput(input, existing), normalized);
+  const now = nowIso();
+  const name = normalizeProfileName(input.name, existing.name);
+  const fields = buildProfileFields(normalized, generation, name, existing, userKeyScope(userId, id), deps.secretKey, now);
+  const ok = await deps.ai.updateUserConfig(userId, id, fields);
+  if (!ok) throw configNotFound(id);
+  const row = await deps.ai.getUserConfigById(userId, id);
+  if (!row) throw configNotFound(id);
+  return toUserProfileView(row);
+}
+
+export async function enableUserConfig(deps: AiSettingsDeps, userId: string, id: string): Promise<AiConfigProfileView> {
+  const existing = await deps.ai.getUserConfigById(userId, id);
+  if (!existing) throw configNotFound(id);
+  await deps.db.transaction(async (tx) => {
+    const ai = new AiRepository(tx as unknown as Database);
+    await ai.clearEnabledUserConfigs(userId);
+    const ok = await ai.setUserConfigEnabled(userId, id, true);
+    if (!ok) throw configNotFound(id);
   });
-  return getUserConfigView(deps, userId);
+  const row = await deps.ai.getUserConfigById(userId, id);
+  if (!row) throw configNotFound(id);
+  return toUserProfileView(row);
 }
 
-/** 删除个人配置。 */
-export async function deleteUserConfig(deps: AiSettingsDeps, userId: string): Promise<void> {
-  await deps.ai.deleteUserConfig(userId);
+export async function disableUserConfig(deps: AiSettingsDeps, userId: string, id: string): Promise<AiConfigProfileView> {
+  const existing = await deps.ai.getUserConfigById(userId, id);
+  if (!existing) throw configNotFound(id);
+  await deps.ai.setUserConfigEnabled(userId, id, false);
+  const row = await deps.ai.getUserConfigById(userId, id);
+  if (!row) throw configNotFound(id);
+  return toUserProfileView(row);
 }
 
-/** 测试个人配置（可测未保存的表单；未填 Key 用已保存 Key）。 */
+export async function deleteUserConfigById(deps: AiSettingsDeps, userId: string, id: string): Promise<void> {
+  const existing = await deps.ai.getUserConfigById(userId, id);
+  if (!existing) throw configNotFound(id);
+  const activeJobs = await deps.ai.countActiveJobsByConfig(id);
+  if (activeJobs > 0) {
+    throw new AppError(409, 'CONFLICT', { id, reason: 'config_in_use' }, '该配置仍有未完成的生成任务，暂时不能删除');
+  }
+  await deps.ai.deleteUserConfigById(userId, id);
+}
+
+/** 测试个人配置（可测未保存的表单；`config_id` 指定复用哪条配置的已保存 Key）。 */
 export async function testUserConfig(
   deps: AiSettingsDeps,
   userId: string,
-  input: AiConfigWriteInput,
+  input: AiConfigTestInput,
 ): Promise<AiConnectionTestView> {
   const normalized = normalizeConfigInput(input);
-  const existing = await deps.ai.getUserConfig(userId);
+  const existing = input.config_id
+    ? await deps.ai.getUserConfigById(userId, input.config_id)
+    : await deps.ai.getUserConfig(userId);
+  if (input.config_id && !existing) throw configNotFound(input.config_id);
   let apiKey = normalized.apiKey;
   const usingSavedKey = !apiKey;
   if (!apiKey && existing) {
-    apiKey = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, `user_ai:${userId}`) ?? undefined;
-    if (!apiKey) {
-      return {
-        ok: false,
-        code: 'AI_KEY_UNREADABLE',
-        message: '已保存的 API Key 无法解密，请重新填写',
-        latency_ms: 0,
-        tested_at: nowIso(),
-      };
-    }
-  }
-  if (!apiKey) {
-    return {
-      ok: false,
-      code: 'AI_KEY_MISSING',
-      message: '请先填写 API Key',
-      latency_ms: 0,
-      tested_at: nowIso(),
-    };
-  }
-  const runtime: AiRuntimeConfig = {
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
-    model: normalized.model,
-    apiKey,
-  };
-  const result = await deps.provider.testConnection(runtime);
-  const testedAt = nowIso();
-  const matchesSaved =
-    existing &&
-    usingSavedKey &&
-    existing.protocol === normalized.protocol &&
-    existing.base_url === normalized.baseUrl &&
-    existing.model === normalized.model;
-  if (matchesSaved) {
-    await deps.ai.updateUserTest(userId, result.ok, result.code, testedAt);
-  }
-  return { ...result, tested_at: testedAt };
-}
-
-/** 读取个人凭据下可用的模型列表（未填 Key 时复用已保存 Key）。 */
-export async function listUserModels(
-  deps: AiSettingsDeps,
-  userId: string,
-  input: AiModelListInput,
-): Promise<AiModelListView> {
-  const normalized = normalizeModelListInput(input);
-  const existing = await deps.ai.getUserConfig(userId);
-  const apiKey = resolveModelListKey(
-    normalized.apiKey,
-    existing?.api_key_ciphertext ?? null,
-    deps.secretKey,
-    `user_ai:${userId}`,
-  );
-  const models = await deps.provider.listModels({
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
-    apiKey,
-  });
-  return { models };
-}
-
-/* ── 平台全局配置 ───────────────────────────────────────── */
-
-/** 读取平台 AI 配置（超管）。 */
-export async function getPlatformConfigView(deps: AiSettingsDeps): Promise<PlatformAiConfigView> {
-  return toPlatformView(await deps.ai.getPlatformConfig());
-}
-
-/** 保存平台 AI 配置。 */
-export async function savePlatformConfig(
-  deps: AiSettingsDeps,
-  actor: AiConfigActor,
-  input: PlatformAiConfigWriteInput,
-): Promise<PlatformAiConfigView> {
-  const normalized = normalizeConfigInput(input);
-  const existing = await deps.ai.getPlatformConfig();
-  const generation = normalizeGenerationInput(input, existing);
-  generation.reasoning_effort = normalizeAiReasoningEffort(generation.reasoning_effort, {
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
-    model: normalized.model,
-  });
-  const now = nowIso();
-  let ciphertext: string;
-  let keyHint: string;
-  if (normalized.apiKey) {
-    ciphertext = encryptScopedSecret(normalized.apiKey, deps.secretKey, 'platform_ai');
-    keyHint = keyHintOf(normalized.apiKey);
-  } else if (existing) {
-    ciphertext = existing.api_key_ciphertext;
-    keyHint = existing.key_hint;
-  } else {
-    throw new AppError(400, 'AI_KEY_MISSING', { field: 'api_key' }, '首次配置必须填写 API Key');
-  }
-  await deps.ai.upsertPlatformConfig({
-    enabled: input.enabled,
-    protocol: normalized.protocol,
-    baseUrl: normalized.baseUrl,
-    model: normalized.model,
-    reasoningEffort: generation.reasoning_effort,
-    maxTokensMode: generation.max_tokens_mode,
-    maxTokens: generation.max_tokens,
-    timeoutMode: generation.timeout_mode,
-    timeoutSeconds: generation.timeout_seconds,
-    apiKeyCiphertext: ciphertext,
-    keyHint,
-    dailyLimit: input.daily_limit,
-    maxConcurrency: input.max_concurrency,
-    createdAt: existing?.created_at ?? now,
-    updatedAt: now,
-    updatedBy: actor.userId,
-  });
-  await writeAudit(deps.db, {
-    actorUserId: actor.userId,
-    actorRole: actor.platformRole,
-    action: 'platform.ai_config.update',
-    targetType: 'ai_config',
-    targetId: 'global',
-    result: 'success',
-    beforeSnapshot: existing
-      ? {
-          enabled: Number(existing.enabled) === 1,
-          protocol: existing.protocol,
-          model: existing.model,
-          base_url_host: safeHost(existing.base_url),
-          daily_limit: Number(existing.daily_limit),
-          max_concurrency: Number(existing.max_concurrency),
-        }
-      : null,
-    afterSnapshot: {
-      enabled: input.enabled,
-      protocol: normalized.protocol,
-      model: normalized.model,
-      base_url_host: safeHost(normalized.baseUrl),
-      daily_limit: input.daily_limit,
-      max_concurrency: input.max_concurrency,
-      key_changed: Boolean(normalized.apiKey),
-    },
-    ip: actor.ip,
-    userAgent: actor.userAgent,
-    requestId: actor.requestId,
-  });
-  return getPlatformConfigView(deps);
-}
-
-/** 仅取主机名进审计摘要，避免把网关路径里的意外信息写进日志。 */
-function safeHost(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return '';
-  }
-}
-
-/** 清除平台 AI 配置（同时关闭平台生成）。 */
-export async function deletePlatformConfig(deps: AiSettingsDeps, actor: AiConfigActor): Promise<void> {
-  const existing = await deps.ai.getPlatformConfig();
-  if (!existing) return;
-  await deps.ai.deletePlatformConfig();
-  await writeAudit(deps.db, {
-    actorUserId: actor.userId,
-    actorRole: actor.platformRole,
-    action: 'platform.ai_config.delete',
-    targetType: 'ai_config',
-    targetId: 'global',
-    result: 'success',
-    beforeSnapshot: {
-      enabled: Number(existing.enabled) === 1,
-      protocol: existing.protocol,
-      model: existing.model,
-      base_url_host: safeHost(existing.base_url),
-    },
-    ip: actor.ip,
-    userAgent: actor.userAgent,
-    requestId: actor.requestId,
-  });
-}
-
-/** 测试平台配置（可测未保存的表单；未填 Key 用已保存 Key）。 */
-export async function testPlatformConfig(
-  deps: AiSettingsDeps,
-  actor: AiConfigActor,
-  input: AiConfigWriteInput,
-): Promise<AiConnectionTestView> {
-  const normalized = normalizeConfigInput(input);
-  const existing = await deps.ai.getPlatformConfig();
-  let apiKey = normalized.apiKey;
-  const usingSavedKey = !apiKey;
-  if (!apiKey && existing) {
-    apiKey = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, 'platform_ai') ?? undefined;
+    apiKey = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, userKeyScope(userId, existing.id)) ?? undefined;
     if (!apiKey) {
       return {
         ok: false,
@@ -577,37 +551,34 @@ export async function testPlatformConfig(
     existing.protocol === normalized.protocol &&
     existing.base_url === normalized.baseUrl &&
     existing.model === normalized.model;
-  if (matchesSaved) {
-    await deps.ai.updatePlatformTest(result.ok, result.code, testedAt);
+  if (matchesSaved && existing) {
+    await deps.ai.updateUserTest(userId, existing.id, result.ok, result.code, testedAt);
   }
-  await writeAudit(deps.db, {
-    actorUserId: actor.userId,
-    actorRole: actor.platformRole,
-    action: 'platform.ai_config.test',
-    targetType: 'ai_config',
-    targetId: 'global',
-    result: 'success',
-    afterSnapshot: { ok: result.ok, code: result.code, latency_ms: result.latency_ms, model: normalized.model },
-    ip: actor.ip,
-    userAgent: actor.userAgent,
-    requestId: actor.requestId,
-  });
   return { ...result, tested_at: testedAt };
 }
 
-/** 读取平台凭据下可用的模型列表（未填 Key 时复用已保存 Key）。 */
-export async function listPlatformModels(
+/** 读取个人凭据下可用的模型列表（未填 Key 时复用指定项或当前启用项的已保存 Key）。 */
+export async function listUserModels(
   deps: AiSettingsDeps,
+  userId: string,
   input: AiModelListInput,
 ): Promise<AiModelListView> {
   const normalized = normalizeModelListInput(input);
-  const existing = await deps.ai.getPlatformConfig();
-  const apiKey = resolveModelListKey(
-    normalized.apiKey,
-    existing?.api_key_ciphertext ?? null,
-    deps.secretKey,
-    'platform_ai',
-  );
+  const existing = input.config_id
+    ? await deps.ai.getUserConfigById(userId, input.config_id)
+    : await deps.ai.getUserConfig(userId);
+  if (input.config_id && !existing) throw configNotFound(input.config_id);
+  let apiKey = normalized.apiKey;
+  if (!apiKey) {
+    if (!existing) {
+      throw new AppError(400, 'AI_KEY_MISSING', { field: 'api_key' }, '请先填写 API Key');
+    }
+    const decrypted = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, userKeyScope(userId, existing.id));
+    if (!decrypted) {
+      throw new AppError(409, 'AI_KEY_UNREADABLE', { field: 'api_key' }, '已保存的 API Key 无法解密，请重新填写');
+    }
+    apiKey = decrypted;
+  }
   const models = await deps.provider.listModels({
     protocol: normalized.protocol,
     baseUrl: normalized.baseUrl,
@@ -616,49 +587,411 @@ export async function listPlatformModels(
   return { models };
 }
 
-/* ── 运行时凭据解析（只在服务端内存使用） ─────────────── */
+/* ── 个人单配置兼容入口（指向当前启用项） ─────────────── */
 
-/** 解密个人 Key，供生成任务使用。 */
-export async function loadUserRuntimeConfig(
-  deps: Pick<AiSettingsDeps, 'ai' | 'secretKey'>,
+export async function getUserConfigView(deps: AiSettingsDeps, userId: string): Promise<UserAiConfigView> {
+  return toUserView(await deps.ai.getUserConfig(userId));
+}
+
+export async function saveUserConfig(
+  deps: AiSettingsDeps,
   userId: string,
-): Promise<AiRuntimeConfig> {
-  const row = await deps.ai.getUserConfig(userId);
-  if (!row) throw new AppError(409, 'AI_NOT_CONFIGURED', { source: 'personal' }, '尚未配置个人 AI 服务');
-  const apiKey = decryptScopedSecret(row.api_key_ciphertext, deps.secretKey, `user_ai:${userId}`);
-  if (!apiKey) throw new AppError(409, 'AI_KEY_UNREADABLE', {}, 'API Key 无法解密，请重新填写');
+  input: AiConfigWriteInput,
+): Promise<UserAiConfigView> {
+  const active = await deps.ai.getUserConfig(userId);
+  if (active) {
+    await updateUserConfig(deps, userId, active.id, input);
+  } else {
+    const created = await createUserConfig(deps, userId, input);
+    await enableUserConfig(deps, userId, created.id);
+  }
+  return getUserConfigView(deps, userId);
+}
+
+export async function deleteUserConfig(deps: AiSettingsDeps, userId: string): Promise<void> {
+  const active = await deps.ai.getUserConfig(userId);
+  if (active) await deleteUserConfigById(deps, userId, active.id);
+}
+
+/* ── 平台全局配额设置 ───────────────────────────────────── */
+
+export async function getPlatformSettingsView(deps: AiSettingsDeps): Promise<PlatformAiSettingsView> {
+  const row = await deps.ai.getPlatformSettings();
   return {
-    protocol: isAiProtocol(row.protocol) ? row.protocol : runCore(() => parseProtocol(row.protocol)),
-    baseUrl: row.base_url,
-    model: row.model,
-    apiKey,
-    reasoningEffort: generationOfRow(row).reasoning_effort,
-    maxTokensMode: generationOfRow(row).max_tokens_mode,
-    maxTokens: generationOfRow(row).max_tokens,
-    timeoutMode: generationOfRow(row).timeout_mode,
-    timeoutSeconds: generationOfRow(row).timeout_seconds,
+    daily_limit: row ? Number(row.daily_limit) : DEFAULT_PLATFORM_DAILY_LIMIT,
+    max_concurrency: row ? Number(row.max_concurrency) : DEFAULT_PLATFORM_MAX_CONCURRENCY,
+    updated_at: row?.updated_at ?? null,
+    updated_by: row?.updated_by ?? null,
   };
 }
 
-/** 解密平台 Key；关闭或未配置时拒绝。 */
-export async function loadPlatformRuntimeConfig(
-  deps: Pick<AiSettingsDeps, 'ai' | 'secretKey'>,
-): Promise<AiRuntimeConfig> {
-  const row = await deps.ai.getPlatformConfig();
-  if (!row || Number(row.enabled) !== 1) {
-    throw new AppError(409, 'AI_NOT_CONFIGURED', { source: 'platform' }, '平台 AI 生成暂未开放');
+function settingsInputOf(row: PlatformAiSettingsRow | undefined): PlatformAiSettingsInput {
+  return {
+    daily_limit: row ? Number(row.daily_limit) : DEFAULT_PLATFORM_DAILY_LIMIT,
+    max_concurrency: row ? Number(row.max_concurrency) : DEFAULT_PLATFORM_MAX_CONCURRENCY,
+  };
+}
+
+export async function savePlatformSettings(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  input: PlatformAiSettingsInput,
+): Promise<PlatformAiSettingsView> {
+  if (!Number.isInteger(input.daily_limit) || input.daily_limit < 1 || input.daily_limit > 100) {
+    throw AppError.validation({ daily_limit: '每日次数需为 1–100 的整数' }, '每日次数需为 1–100 的整数');
   }
-  const apiKey = decryptScopedSecret(row.api_key_ciphertext, deps.secretKey, 'platform_ai');
-  if (!apiKey) throw new AppError(409, 'AI_KEY_UNREADABLE', {}, '平台 API Key 无法解密，请联系管理员重新配置');
+  if (!Number.isInteger(input.max_concurrency) || input.max_concurrency < 1 || input.max_concurrency > 5) {
+    throw AppError.validation({ max_concurrency: '并发上限需为 1–5 的整数' }, '并发上限需为 1–5 的整数');
+  }
+  const before = settingsInputOf(await deps.ai.getPlatformSettings());
+  const now = nowIso();
+  await deps.ai.upsertPlatformSettings({
+    dailyLimit: input.daily_limit,
+    maxConcurrency: input.max_concurrency,
+    updatedAt: now,
+    updatedBy: actor.userId,
+  });
+  await writeAudit(deps.db, {
+    actorUserId: actor.userId,
+    actorRole: actor.platformRole,
+    action: 'platform.ai_settings.update',
+    targetType: 'system',
+    targetId: 'ai_settings',
+    result: 'success',
+    beforeSnapshot: before,
+    afterSnapshot: { daily_limit: input.daily_limit, max_concurrency: input.max_concurrency },
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    requestId: actor.requestId,
+  });
+  return getPlatformSettingsView(deps);
+}
+
+/* ── 平台配置项 ─────────────────────────────────────────── */
+
+/** 仅取主机名进审计摘要，避免把网关路径里的意外信息写进日志。 */
+function safeHost(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return '';
+  }
+}
+
+function profileAudit(row: PlatformAiConfigRow, extra?: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id: row.id,
+    name: row.name,
+    enabled: Number(row.enabled) === 1,
+    protocol: row.protocol,
+    model: row.model,
+    base_url_host: safeHost(row.base_url),
+    ...extra,
+  };
+}
+
+async function auditPlatformProfile(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  action: string,
+  targetId: string,
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+): Promise<void> {
+  await writeAudit(deps.db, {
+    actorUserId: actor.userId,
+    actorRole: actor.platformRole,
+    action,
+    targetType: 'ai_config',
+    targetId,
+    result: 'success',
+    beforeSnapshot: before,
+    afterSnapshot: after,
+    ip: actor.ip,
+    userAgent: actor.userAgent,
+    requestId: actor.requestId,
+  });
+}
+
+export async function listPlatformConfigs(deps: AiSettingsDeps): Promise<PlatformAiConfigProfileView[]> {
+  const rows = await deps.ai.listPlatformConfigs();
+  return rows.map(toPlatformProfileView);
+}
+
+export async function getPlatformConfigByIdView(deps: AiSettingsDeps, id: string): Promise<PlatformAiConfigProfileView> {
+  const row = await deps.ai.getPlatformConfigById(id);
+  if (!row) throw configNotFound(id);
+  return toPlatformProfileView(row);
+}
+
+export async function createPlatformConfig(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  input: AiConfigProfileWriteInput,
+): Promise<PlatformAiConfigProfileView> {
+  const normalized = normalizeConfigInput(input);
+  const existingRows = await deps.ai.listPlatformConfigs();
+  const generation = alignReasoning(normalizeGenerationInput(input, undefined), normalized);
+  const now = nowIso();
+  const id = newId('aiconf');
+  const name = normalizeProfileName(input.name, `配置 ${existingRows.length + 1}`);
+  const fields = buildProfileFields(normalized, generation, name, undefined, platformKeyScope(id), deps.secretKey, now);
+  await deps.ai.createPlatformConfig({ ...fields, id, createdAt: now, updatedBy: actor.userId });
+  const row = await deps.ai.getPlatformConfigById(id);
+  if (!row) throw configNotFound(id);
+  await auditPlatformProfile(deps, actor, 'platform.ai_config.create', id, null, profileAudit(row, { key_changed: true }));
+  return toPlatformProfileView(row);
+}
+
+export async function updatePlatformConfig(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  id: string,
+  input: AiConfigProfileWriteInput,
+): Promise<PlatformAiConfigProfileView> {
+  const existing = await deps.ai.getPlatformConfigById(id);
+  if (!existing) throw configNotFound(id);
+  const normalized = normalizeConfigInput(input);
+  const generation = alignReasoning(normalizeGenerationInput(input, existing), normalized);
+  const now = nowIso();
+  const name = normalizeProfileName(input.name, existing.name);
+  const fields = buildProfileFields(normalized, generation, name, existing, platformKeyScope(id), deps.secretKey, now);
+  const ok = await deps.ai.updatePlatformConfig(id, fields, actor.userId);
+  if (!ok) throw configNotFound(id);
+  const row = await deps.ai.getPlatformConfigById(id);
+  if (!row) throw configNotFound(id);
+  await auditPlatformProfile(
+    deps,
+    actor,
+    'platform.ai_config.update',
+    id,
+    profileAudit(existing),
+    profileAudit(row, { key_changed: Boolean(normalized.apiKey) }),
+  );
+  return toPlatformProfileView(row);
+}
+
+export async function enablePlatformConfig(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  id: string,
+): Promise<PlatformAiConfigProfileView> {
+  const previous = await deps.ai.getPlatformConfig();
+  const existing = await deps.ai.getPlatformConfigById(id);
+  if (!existing) throw configNotFound(id);
+  await deps.db.transaction(async (tx) => {
+    const ai = new AiRepository(tx as unknown as Database);
+    await ai.clearEnabledPlatformConfigs();
+    const ok = await ai.setPlatformConfigEnabled(id, true);
+    if (!ok) throw configNotFound(id);
+  });
+  const row = await deps.ai.getPlatformConfigById(id);
+  if (!row) throw configNotFound(id);
+  await auditPlatformProfile(
+    deps,
+    actor,
+    'platform.ai_config.enable',
+    id,
+    previous && previous.id !== id ? profileAudit(previous) : profileAudit(existing),
+    profileAudit(row, previous && previous.id !== id ? { disabled_id: previous.id } : undefined),
+  );
+  return toPlatformProfileView(row);
+}
+
+export async function disablePlatformConfig(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  id: string,
+): Promise<PlatformAiConfigProfileView> {
+  const existing = await deps.ai.getPlatformConfigById(id);
+  if (!existing) throw configNotFound(id);
+  await deps.ai.setPlatformConfigEnabled(id, false);
+  const row = await deps.ai.getPlatformConfigById(id);
+  if (!row) throw configNotFound(id);
+  await auditPlatformProfile(deps, actor, 'platform.ai_config.disable', id, profileAudit(existing), profileAudit(row));
+  return toPlatformProfileView(row);
+}
+
+export async function deletePlatformConfigById(deps: AiSettingsDeps, actor: AiConfigActor, id: string): Promise<void> {
+  const existing = await deps.ai.getPlatformConfigById(id);
+  if (!existing) throw configNotFound(id);
+  const activeJobs = await deps.ai.countActiveJobsByConfig(id);
+  if (activeJobs > 0) {
+    throw new AppError(409, 'CONFLICT', { id, reason: 'config_in_use' }, '该配置仍有未完成的生成任务，暂时不能删除');
+  }
+  await deps.ai.deletePlatformConfigById(id);
+  await auditPlatformProfile(deps, actor, 'platform.ai_config.delete', id, profileAudit(existing), null);
+}
+
+/** 测试平台配置（可测未保存表单；`config_id` 指定复用哪条配置的已保存 Key）。 */
+export async function testPlatformConfig(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  input: AiConfigTestInput,
+): Promise<AiConnectionTestView> {
+  const normalized = normalizeConfigInput(input);
+  const existing = input.config_id
+    ? await deps.ai.getPlatformConfigById(input.config_id)
+    : await deps.ai.getPlatformConfig();
+  if (input.config_id && !existing) throw configNotFound(input.config_id);
+  let apiKey = normalized.apiKey;
+  const usingSavedKey = !apiKey;
+  if (!apiKey && existing) {
+    apiKey = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, platformKeyScope(existing.id)) ?? undefined;
+    if (!apiKey) {
+      return {
+        ok: false,
+        code: 'AI_KEY_UNREADABLE',
+        message: '已保存的 API Key 无法解密，请重新填写',
+        latency_ms: 0,
+        tested_at: nowIso(),
+      };
+    }
+  }
+  if (!apiKey) {
+    return {
+      ok: false,
+      code: 'AI_KEY_MISSING',
+      message: '请先填写 API Key',
+      latency_ms: 0,
+      tested_at: nowIso(),
+    };
+  }
+  const result = await deps.provider.testConnection({
+    protocol: normalized.protocol,
+    baseUrl: normalized.baseUrl,
+    model: normalized.model,
+    apiKey,
+  });
+  const testedAt = nowIso();
+  const matchesSaved =
+    existing &&
+    usingSavedKey &&
+    existing.protocol === normalized.protocol &&
+    existing.base_url === normalized.baseUrl &&
+    existing.model === normalized.model;
+  if (matchesSaved && existing) {
+    await deps.ai.updatePlatformTest(existing.id, result.ok, result.code, testedAt);
+  }
+  await auditPlatformProfile(
+    deps,
+    actor,
+    'platform.ai_config.test',
+    existing?.id ?? 'unsaved',
+    null,
+    { ok: result.ok, code: result.code, latency_ms: result.latency_ms, model: normalized.model, config_id: existing?.id ?? null },
+  );
+  return { ...result, tested_at: testedAt };
+}
+
+/** 读取平台凭据下可用的模型列表（未填 Key 时复用指定项或当前启用项的已保存 Key）。 */
+export async function listPlatformModels(
+  deps: AiSettingsDeps,
+  input: AiModelListInput,
+): Promise<AiModelListView> {
+  const normalized = normalizeModelListInput(input);
+  const existing = input.config_id
+    ? await deps.ai.getPlatformConfigById(input.config_id)
+    : await deps.ai.getPlatformConfig();
+  if (input.config_id && !existing) throw configNotFound(input.config_id);
+  let apiKey = normalized.apiKey;
+  if (!apiKey) {
+    if (!existing) {
+      throw new AppError(400, 'AI_KEY_MISSING', { field: 'api_key' }, '请先填写 API Key');
+    }
+    const decrypted = decryptScopedSecret(existing.api_key_ciphertext, deps.secretKey, platformKeyScope(existing.id));
+    if (!decrypted) {
+      throw new AppError(409, 'AI_KEY_UNREADABLE', { field: 'api_key' }, '已保存的 API Key 无法解密，请重新填写');
+    }
+    apiKey = decrypted;
+  }
+  const models = await deps.provider.listModels({
+    protocol: normalized.protocol,
+    baseUrl: normalized.baseUrl,
+    apiKey,
+  });
+  return { models };
+}
+
+/* ── 平台单配置兼容入口（指向当前启用项） ─────────────── */
+
+export async function getPlatformConfigView(deps: AiSettingsDeps): Promise<PlatformAiConfigView> {
+  const [row, settings] = await Promise.all([deps.ai.getPlatformConfig(), deps.ai.getPlatformSettings()]);
+  return toPlatformView(row, settingsInputOf(settings));
+}
+
+export async function savePlatformConfig(
+  deps: AiSettingsDeps,
+  actor: AiConfigActor,
+  input: PlatformAiConfigWriteInput,
+): Promise<PlatformAiConfigView> {
+  await savePlatformSettings(deps, actor, {
+    daily_limit: input.daily_limit,
+    max_concurrency: input.max_concurrency,
+  });
+  const active = await deps.ai.getPlatformConfig();
+  if (active) {
+    await updatePlatformConfig(deps, actor, active.id, input);
+    if (input.enabled) await enablePlatformConfig(deps, actor, active.id);
+    else await disablePlatformConfig(deps, actor, active.id);
+  } else {
+    const created = await createPlatformConfig(deps, actor, input);
+    if (input.enabled) await enablePlatformConfig(deps, actor, created.id);
+  }
+  return getPlatformConfigView(deps);
+}
+
+export async function deletePlatformConfig(deps: AiSettingsDeps, actor: AiConfigActor): Promise<void> {
+  const active = await deps.ai.getPlatformConfig();
+  if (active) await deletePlatformConfigById(deps, actor, active.id);
+}
+
+/* ── 运行时凭据解析（只在服务端内存使用） ─────────────── */
+
+function rowToRuntime(row: UserAiConfigRow | PlatformAiConfigRow, apiKey: string): AiRuntimeConfig {
+  const generation = generationOfRow(row);
   return {
     protocol: isAiProtocol(row.protocol) ? row.protocol : runCore(() => parseProtocol(row.protocol)),
     baseUrl: row.base_url,
     model: row.model,
     apiKey,
-    reasoningEffort: generationOfRow(row).reasoning_effort,
-    maxTokensMode: generationOfRow(row).max_tokens_mode,
-    maxTokens: generationOfRow(row).max_tokens,
-    timeoutMode: generationOfRow(row).timeout_mode,
-    timeoutSeconds: generationOfRow(row).timeout_seconds,
+    reasoningEffort: generation.reasoning_effort,
+    maxTokensMode: generation.max_tokens_mode,
+    maxTokens: generation.max_tokens,
+    timeoutMode: generation.timeout_mode,
+    timeoutSeconds: generation.timeout_seconds,
   };
+}
+
+/** 解密个人 Key，供生成任务使用；指定 `configId` 时按任务配置读取（不要求仍启用）。 */
+export async function loadUserRuntimeConfig(
+  deps: Pick<AiSettingsDeps, 'ai' | 'secretKey'>,
+  userId: string,
+  configId?: string,
+): Promise<AiRuntimeConfig> {
+  const row = configId
+    ? await deps.ai.getUserConfigById(userId, configId)
+    : await deps.ai.getUserConfig(userId);
+  if (!row) {
+    throw new AppError(409, 'AI_NOT_CONFIGURED', { source: 'personal' }, configId ? '任务对应的个人 AI 配置不存在或已删除' : '尚未启用个人 AI 配置');
+  }
+  const apiKey = decryptScopedSecret(row.api_key_ciphertext, deps.secretKey, userKeyScope(userId, row.id));
+  if (!apiKey) throw new AppError(409, 'AI_KEY_UNREADABLE', {}, 'API Key 无法解密，请重新填写');
+  return rowToRuntime(row, apiKey);
+}
+
+/** 解密平台 Key；未指定 `configId` 时要求存在启用项。 */
+export async function loadPlatformRuntimeConfig(
+  deps: Pick<AiSettingsDeps, 'ai' | 'secretKey'>,
+  configId?: string,
+): Promise<AiRuntimeConfig> {
+  const row = configId
+    ? await deps.ai.getPlatformConfigById(configId)
+    : await deps.ai.getPlatformConfig();
+  if (!row) {
+    throw new AppError(409, 'AI_NOT_CONFIGURED', { source: 'platform' }, configId ? '任务对应的平台 AI 配置不存在或已删除' : '平台 AI 生成暂未开放');
+  }
+  const apiKey = decryptScopedSecret(row.api_key_ciphertext, deps.secretKey, platformKeyScope(row.id));
+  if (!apiKey) throw new AppError(409, 'AI_KEY_UNREADABLE', {}, '平台 API Key 无法解密，请联系管理员重新配置');
+  return rowToRuntime(row, apiKey);
 }

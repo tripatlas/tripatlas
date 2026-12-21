@@ -291,9 +291,13 @@ function mapAiConfig(row: Row): AiConfigRecord {
   const timeoutMode = text(row, 'timeout_mode');
   const timeoutSeconds = row['timeout_seconds'];
   return {
+    id: text(row, 'id'),
+    name: text(row, 'name'),
+    enabled: Number(row['enabled']) === 1,
     protocol: text(row, 'protocol') as AiConfigRecord['protocol'],
     baseUrl: text(row, 'base_url'),
     model: text(row, 'model'),
+    createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
     reasoningEffort:
       reasoning === 'none' || reasoning === 'low' || reasoning === 'medium' || reasoning === 'high'
@@ -314,6 +318,7 @@ function mapAiJob(row: Row): AiJobRecord {
     planId: text(row, 'plan_id'),
     mode: text(row, 'mode') as AiJobRecord['mode'],
     status: text(row, 'status') as AiJobRecord['status'],
+    configId: optText(row, 'config_id') ?? null,
     model: text(row, 'model'),
     draftId: optText(row, 'draft_id') ?? null,
     errorCode: optText(row, 'error_code') ?? null,
@@ -324,6 +329,16 @@ function mapAiJob(row: Row): AiJobRecord {
   return job;
 }
 
+const AI_CONFIG_COLS = 'id, name, enabled, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, created_at, updated_at';
+const AI_Q = (n: number) => Array(n).fill('?').join(', ');
+const AI_CONFIG_Q = AI_Q(13);
+const AI_CONFIG_INSERT = 'INSERT INTO ai_configs (' + AI_CONFIG_COLS + ') VALUES (' + AI_CONFIG_Q + ')';
+const AI_CONFIG_UPDATE = 'UPDATE ai_configs SET name = ?, enabled = ?, protocol = ?, base_url = ?, model = ?, reasoning_effort = ?, max_tokens_mode = ?, max_tokens = ?, timeout_mode = ?, timeout_seconds = ?, created_at = ?, updated_at = ? WHERE id = ?';
+const AI_JOB_INSERT = 'INSERT INTO ai_jobs (id, plan_id, mode, status, config_id, model, draft_id, error_code, error_message, request_json, client_mutation_id, created_at, finished_at) VALUES (' + AI_Q(13) + ')';
+function aiConfigParams(c: AiConfigRecord): Array<string | number | null> {
+  return [c.name, c.enabled ? 1 : 0, c.protocol, c.baseUrl, c.model, c.reasoningEffort, c.maxTokensMode,
+    c.maxTokens, c.timeoutMode, c.timeoutSeconds, c.createdAt, c.updatedAt];
+}
 function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver): WorkspaceStore {
   async function planOf(planId: string): Promise<Plan | undefined> {
     const rows = await executor.query<Row>('SELECT * FROM plans WHERE id = ?', [planId]);
@@ -650,79 +665,57 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
     },
 
     ai: {
-      async getConfig(): Promise<AiConfigRecord | undefined> {
-        const rows = await executor.query<Row>('SELECT * FROM ai_config WHERE id = 1');
+      async listConfigs(): Promise<AiConfigRecord[]> {
+        const rows = await executor.query<Row>('SELECT * FROM ai_configs ORDER BY created_at ASC, id ASC');
+        return rows.map(mapAiConfig);
+      },
+      async getConfigById(id: string): Promise<AiConfigRecord | undefined> {
+        const rows = await executor.query<Row>('SELECT * FROM ai_configs WHERE id = ?', [id]);
         const row = rows[0];
         return row ? mapAiConfig(row) : undefined;
       },
-      async saveConfig(config: AiConfigRecord): Promise<void> {
-        await executor.execute(
-          `INSERT INTO ai_config (id, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, updated_at)
-           VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET protocol = excluded.protocol, base_url = excluded.base_url,
-             model = excluded.model, reasoning_effort = excluded.reasoning_effort,
-             max_tokens_mode = excluded.max_tokens_mode, max_tokens = excluded.max_tokens,
-             timeout_mode = excluded.timeout_mode, timeout_seconds = excluded.timeout_seconds,
-             updated_at = excluded.updated_at`,
-          [
-            config.protocol,
-            config.baseUrl,
-            config.model,
-            config.reasoningEffort,
-            config.maxTokensMode,
-            config.maxTokens,
-            config.timeoutMode,
-            config.timeoutSeconds,
-            config.updatedAt,
-          ],
-        );
+      async getConfig(): Promise<AiConfigRecord | undefined> {
+        const rows = await executor.query<Row>('SELECT * FROM ai_configs WHERE enabled = 1');
+        const row = rows[0];
+        return row ? mapAiConfig(row) : undefined;
       },
-      async deleteConfig(): Promise<void> {
-        await executor.execute('DELETE FROM ai_config WHERE id = 1');
+      async createConfig(c: AiConfigRecord): Promise<void> {
+        await executor.execute(AI_CONFIG_INSERT, [c.id, ...aiConfigParams(c)]);
+      },
+      async updateConfig(c: AiConfigRecord): Promise<void> {
+        await executor.execute(AI_CONFIG_UPDATE, [...aiConfigParams(c), c.id]);
+      },
+      async deleteConfig(id: string): Promise<void> {
+        await executor.execute('DELETE FROM ai_configs WHERE id = ?', [id]);
+      },
+      async clearEnabledConfigs(): Promise<void> {
+        await executor.execute('UPDATE ai_configs SET enabled = 0 WHERE enabled = 1');
+      },
+      async setConfigEnabled(id: string, enabled: boolean): Promise<void> {
+        await executor.execute('UPDATE ai_configs SET enabled = ? WHERE id = ?', [enabled ? 1 : 0, id]);
       },
       async findJob(id: string): Promise<AiJobRecord | undefined> {
         const rows = await executor.query<Row>('SELECT * FROM ai_jobs WHERE id = ?', [id]);
-        const row = rows[0];
-        return row ? mapAiJob(row) : undefined;
+        return rows[0] ? mapAiJob(rows[0]) : undefined;
       },
       async findJobByMutation(planId: string, mutationId: string): Promise<{ job: AiJobRecord; input: AiJobInput } | undefined> {
-        const rows = await executor.query<Row>(
-          'SELECT * FROM ai_jobs WHERE plan_id = ? AND client_mutation_id = ?',
-          [planId, mutationId],
-        );
+        const rows = await executor.query<Row>('SELECT * FROM ai_jobs WHERE plan_id = ? AND client_mutation_id = ?', [planId, mutationId]);
         const row = rows[0];
-        if (!row) return undefined;
-        return {
-          job: mapAiJob(row),
-          input: parseJson<AiJobInput>(row['request_json'], {}),
-        };
+        return row ? { job: mapAiJob(row), input: parseJson<AiJobInput>(row['request_json'], {}) } : undefined;
       },
       async insertJob(job: AiJobRecord, input: AiJobInput, mutationId?: string): Promise<void> {
-        await executor.execute(
-          `INSERT INTO ai_jobs (id, plan_id, mode, status, model, draft_id, error_code,
-            error_message, request_json, client_mutation_id, created_at, finished_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            job.id, job.planId, job.mode, job.status, job.model, job.draftId,
-            job.errorCode, job.errorMessage, JSON.stringify(input), mutationId ?? null,
-            job.createdAt, job.finishedAt,
-          ],
-        );
+        await executor.execute(AI_JOB_INSERT, [job.id, job.planId, job.mode, job.status, job.configId, job.model,
+          job.draftId, job.errorCode, job.errorMessage, JSON.stringify(input), mutationId ?? null, job.createdAt, job.finishedAt]);
       },
       async updateJob(job: AiJobRecord): Promise<void> {
-        await executor.execute(
-          `UPDATE ai_jobs SET status = ?, model = ?, draft_id = ?, error_code = ?,
-            error_message = ?, finished_at = ? WHERE id = ?`,
-          [job.status, job.model, job.draftId, job.errorCode, job.errorMessage, job.finishedAt, job.id],
-        );
+        await executor.execute('UPDATE ai_jobs SET status = ?, config_id = ?, model = ?, draft_id = ?, error_code = ?, error_message = ?, finished_at = ? WHERE id = ?',
+          [job.status, job.configId, job.model, job.draftId, job.errorCode, job.errorMessage, job.finishedAt, job.id]);
       },
       async listJobs(planId: string): Promise<AiJobRecord[]> {
-        const rows = await executor.query<Row>(
-          'SELECT * FROM ai_jobs WHERE plan_id = ? ORDER BY created_at DESC',
-          [planId],
-        );
+        const rows = await executor.query<Row>('SELECT * FROM ai_jobs WHERE plan_id = ? ORDER BY created_at DESC', [planId]);
         return rows.map(mapAiJob);
       },
+      // AI_REPO_MARKER
     },
 
     attachments: {

@@ -39,6 +39,7 @@ import {
 import { optionalTrimmed, planDaysFromDates, requireNonEmpty } from './validation.js';
 
 export const AI_SECRET_KEY = 'ai.apiKey';
+export const LOCAL_DEFAULT_CONFIG_ID = 'local_default';
 
 const DEFAULT_RECORD_GENERATION = {
   reasoningEffort: 'provider_default' as const,
@@ -69,6 +70,7 @@ function recordGenerationOf(params: AiGenerationParams) {
 }
 
 export interface AiTestInput {
+  configId?: string;
   protocol?: AiProtocol;
   baseUrl?: string;
   model?: string;
@@ -79,6 +81,12 @@ export interface AiService {
   getConfig(): Promise<AiConfigView>;
   saveConfig(input: AiConfigInput): Promise<AiConfigView>;
   removeConfig(): Promise<void>;
+  listConfigs(): Promise<AiConfigView[]>;
+  createConfig(input: AiConfigInput): Promise<AiConfigView>;
+  updateConfig(id: string, input: AiConfigInput): Promise<AiConfigView>;
+  deleteConfig(id: string): Promise<void>;
+  enableConfig(id: string): Promise<AiConfigView>;
+  disableConfig(id: string): Promise<AiConfigView>;
   testConnection(input?: AiTestInput): Promise<AiConnectionTestView>;
   generate(planId: string, input: AiJobInput): Promise<AiJobResult>;
   listJobs(planId: string): Promise<AiJobRecord[]>;
@@ -160,112 +168,146 @@ export function createAiService(deps: {
 }): AiService {
   const { store, clock, ids, secrets, transport } = deps;
 
-  async function requireApiKey(apiKey?: string): Promise<string> {
-    const key = (apiKey ?? (await secrets.get(AI_SECRET_KEY)) ?? '').trim();
-    if (!key) throw new AppError('VALIDATION', '尚未配置 AI 密钥');
-    return key;
+  const secretKeyOf = (id: string) => `${AI_SECRET_KEY}:${id}`;
+  function validateConfigInput(input: AiConfigInput) {
+    const protocol = parseProtocol(input.protocol);
+    const baseUrl = normalizeBaseUrl(requireNonEmpty(input.baseUrl, '服务地址不能为空'));
+    if (!/^https?:\/\//i.test(baseUrl)) throw new AppError('VALIDATION', '服务地址必须是 http:// 或 https:// 地址');
+    const model = parseModel(input.model);
+    return { protocol, baseUrl, model };
   }
-
-  async function readConfigOrThrow(): Promise<{ config: AiConfigRecord; apiKey: string }> {
+  function generationInputOf(input: AiConfigInput) {
+    return { reasoning_effort: input.reasoningEffort, max_tokens_mode: input.maxTokensMode, max_tokens: input.maxTokens,
+      timeout_mode: input.timeoutMode, timeout_seconds: input.timeoutSeconds };
+  }
+  function generationOf(input: AiConfigInput, existing?: AiConfigRecord) {
+    try {
+      return recordGenerationOf(normalizeAiGenerationParams(generationInputOf(input), existing ? recordParamsOf(existing) : undefined));
+    } catch (error) {
+      throw new AppError('VALIDATION', error instanceof Error ? error.message : '生成参数无效');
+    }
+  }
+  function cleanName(name: string | undefined, fallback: string): string {
+    const value = (name ?? '').trim();
+    if (!value) return fallback;
+    if (value.length > 60) throw new AppError('VALIDATION', '配置名称不能超过 60 个字符');
+    return value;
+  }
+  async function apiKeyOf(id: string): Promise<string> {
+    return (await secrets.get(secretKeyOf(id)))?.trim() ?? '';
+  }
+  async function viewOf(config: AiConfigRecord): Promise<AiConfigView> {
+    const key = await apiKeyOf(config.id);
+    return { id: config.id, name: config.name, enabled: config.enabled, configured: key.length > 0,
+      protocol: config.protocol, baseUrl: config.baseUrl, model: config.model,
+      keyHint: key.length >= 4 ? `…${key.slice(-4)}` : key ? '…' : null, updatedAt: config.updatedAt,
+      ...recordGenerationOf(normalizeAiGenerationParams(null, recordParamsOf(config))) };
+  }
+  function emptyView(): AiConfigView {
+    return { id: '', name: '', enabled: false, configured: false, protocol: 'openai_chat', baseUrl: '', model: '',
+      keyHint: null, updatedAt: null, ...DEFAULT_RECORD_GENERATION };
+  }
+  async function configOrThrow(id: string): Promise<AiConfigRecord> {
+    const config = await store.ai.getConfigById(id);
+    if (!config) throw new AppError('NOT_FOUND', 'AI 配置不存在');
+    return config;
+  }
+  async function ensureDefaultConfig(): Promise<void> {
+    const configs = await store.ai.listConfigs();
+    if (configs.length === 0) {
+      if (!deps.defaultAi) return;
+      const now = clock.nowIso();
+      const id = LOCAL_DEFAULT_CONFIG_ID;
+      await store.ai.createConfig({ id, name: '默认配置', enabled: true, protocol: deps.defaultAi.protocol,
+        baseUrl: normalizeBaseUrl(deps.defaultAi.baseUrl), model: deps.defaultAi.model,
+        createdAt: now, updatedAt: now, ...DEFAULT_RECORD_GENERATION });
+      if (deps.defaultAi.apiKey) await secrets.set(secretKeyOf(id), deps.defaultAi.apiKey);
+      return;
+    }
+    const legacy = (await secrets.get(AI_SECRET_KEY))?.trim();
+    if (!legacy) return;
+    for (const config of configs) {
+      if (await apiKeyOf(config.id)) continue;
+      await secrets.set(secretKeyOf(config.id), legacy);
+      await secrets.remove(AI_SECRET_KEY);
+      break;
+    }
+  }
+  async function buildConfigView(): Promise<AiConfigView> {
+    await ensureDefaultConfig();
     const config = await store.ai.getConfig();
-    if (!config) throw new AppError('VALIDATION', '请先配置 AI 服务地址、模型与密钥');
-    const apiKey = (await secrets.get(AI_SECRET_KEY))?.trim() ?? '';
+    return config ? viewOf(config) : emptyView();
+  }
+  async function listConfigs(): Promise<AiConfigView[]> {
+    await ensureDefaultConfig();
+    return Promise.all((await store.ai.listConfigs()).map(viewOf));
+  }
+  async function readConfigOrThrow(): Promise<{ config: AiConfigRecord; apiKey: string }> {
+    await ensureDefaultConfig();
+    const config = await store.ai.getConfig();
+    if (!config) throw new AppError('VALIDATION', '请先启用一个 AI 配置');
+    const apiKey = await apiKeyOf(config.id);
     if (!apiKey) throw new AppError('VALIDATION', 'AI 密钥缺失，请重新保存配置');
     return { config, apiKey };
   }
-
-  async function ensureDefaultConfig(): Promise<void> {
-    if (!deps.defaultAi) return;
-    const existing = await store.ai.getConfig();
-    const existingKey = await secrets.get(AI_SECRET_KEY);
-    if (existing && existingKey) return;
-    await store.ai.saveConfig({
-      protocol: deps.defaultAi.protocol,
-      baseUrl: normalizeBaseUrl(deps.defaultAi.baseUrl),
-      model: deps.defaultAi.model,
-      updatedAt: clock.nowIso(),
-      ...DEFAULT_RECORD_GENERATION,
-    });
-    if (deps.defaultAi.apiKey && !existingKey) {
-      await secrets.set(AI_SECRET_KEY, deps.defaultAi.apiKey);
-    }
-  }
-
-  async function buildConfigView(): Promise<AiConfigView> {
-    const config = await store.ai.getConfig();
-    const key = (await secrets.get(AI_SECRET_KEY))?.trim() ?? '';
-    if (!config) {
-      return {
-        configured: false,
-        protocol: 'openai_chat',
-        baseUrl: '',
-        model: '',
-        keyHint: null,
-        updatedAt: null,
-        ...DEFAULT_RECORD_GENERATION,
-      };
-    }
-    return {
-      configured: key.length > 0,
-      protocol: config.protocol,
-      baseUrl: config.baseUrl,
-      model: config.model,
-      keyHint: key.length >= 4 ? `…${key.slice(-4)}` : key ? '已配置' : null,
-      updatedAt: config.updatedAt,
-      ...recordGenerationOf(normalizeAiGenerationParams(null, recordParamsOf(config))),
-    };
-  }
-
   return {
-    async getConfig(): Promise<AiConfigView> {
+    getConfig: buildConfigView,
+    listConfigs,
+    async createConfig(input: AiConfigInput): Promise<AiConfigView> {
       await ensureDefaultConfig();
-      return buildConfigView();
-    },
-
-    async saveConfig(input: AiConfigInput): Promise<AiConfigView> {
-      const protocol = parseProtocol(input.protocol);
-      const baseUrl = normalizeBaseUrl(requireNonEmpty(input.baseUrl, '服务地址不能为空'));
-      if (!/^https?:\/\//i.test(baseUrl)) throw new AppError('VALIDATION', '服务地址必须以 http:// 或 https:// 开头');
-      const model = parseModel(input.model);
-      const existing = await store.ai.getConfig();
-      let generation: ReturnType<typeof recordGenerationOf>;
-      try {
-        generation = recordGenerationOf(
-          normalizeAiGenerationParams(
-            {
-              reasoning_effort: input.reasoningEffort,
-              max_tokens_mode: input.maxTokensMode,
-              max_tokens: input.maxTokens,
-              timeout_mode: input.timeoutMode,
-              timeout_seconds: input.timeoutSeconds,
-            },
-            existing ? recordParamsOf(existing) : undefined,
-          ),
-        );
-      } catch (error) {
-        throw new AppError('VALIDATION', error instanceof Error ? error.message : '生成参数无效');
-      }
+      const { protocol, baseUrl, model } = validateConfigInput(input);
       const apiKey = cleanApiKey(input.apiKey);
-      if (apiKey) await secrets.set(AI_SECRET_KEY, apiKey);
-      await store.ai.saveConfig({
-        protocol,
-        baseUrl,
-        model,
-        ...generation,
-        updatedAt: clock.nowIso(),
-      });
-      return buildConfigView();
+      if (!apiKey) throw new AppError('VALIDATION', '新配置必须填写 API Key');
+      const existing = await store.ai.listConfigs();
+      const now = clock.nowIso();
+      const id = ids.newId();
+      const record: AiConfigRecord = { id, name: cleanName(input.name, `配置 ${existing.length + 1}`), enabled: false,
+        protocol, baseUrl, model, ...generationOf(input), createdAt: now, updatedAt: now };
+      await store.ai.createConfig(record);
+      await secrets.set(secretKeyOf(id), apiKey);
+      return viewOf(record);
     },
-
+    async updateConfig(id: string, input: AiConfigInput): Promise<AiConfigView> {
+      await ensureDefaultConfig();
+      const config = await configOrThrow(id);
+      const { protocol, baseUrl, model } = validateConfigInput(input);
+      const apiKey = cleanApiKey(input.apiKey);
+      if (apiKey) await secrets.set(secretKeyOf(id), apiKey);
+      const next: AiConfigRecord = { ...config, name: cleanName(input.name, config.name), protocol, baseUrl, model,
+        ...generationOf(input, config), updatedAt: clock.nowIso() };
+      await store.ai.updateConfig(next);
+      return viewOf(next);
+    },
+    async deleteConfig(id: string): Promise<void> {
+      await configOrThrow(id);
+      await store.ai.deleteConfig(id);
+      await secrets.remove(secretKeyOf(id));
+    },
+    async enableConfig(id: string): Promise<AiConfigView> {
+      await configOrThrow(id);
+      await store.transaction(async (tx) => { await tx.ai.clearEnabledConfigs(); await tx.ai.setConfigEnabled(id, true); });
+      return viewOf(await configOrThrow(id));
+    },
+    async disableConfig(id: string): Promise<AiConfigView> {
+      await configOrThrow(id);
+      await store.ai.setConfigEnabled(id, false);
+      return viewOf(await configOrThrow(id));
+    },
+    async saveConfig(input: AiConfigInput): Promise<AiConfigView> {
+      await ensureDefaultConfig();
+      const active = await store.ai.getConfig();
+      if (active) return this.updateConfig(active.id, input);
+      const created = await this.createConfig(input);
+      return this.enableConfig(created.id);
+    },
     async removeConfig(): Promise<void> {
-      await store.ai.deleteConfig();
-      await secrets.remove(AI_SECRET_KEY);
+      const active = await store.ai.getConfig();
+      if (active) await this.deleteConfig(active.id);
     },
-
     async testConnection(input?: AiTestInput): Promise<AiConnectionTestView> {
       const startedAt = Date.now();
       try {
-        const config = await store.ai.getConfig();
+        const config = input?.configId ? await store.ai.getConfigById(input.configId) : await store.ai.getConfig();
         if (input?.protocol && !AI_PROTOCOLS.includes(input.protocol)) {
           return { ok: false, status: null, latencyMs: 0, detail: '不支持的 AI 协议' };
         }
@@ -275,7 +317,8 @@ export function createAiService(deps: {
         if (!protocol || !baseUrl || !model) {
           return { ok: false, status: null, latencyMs: 0, detail: '请先填写协议、服务地址与模型' };
         }
-        const apiKey = await requireApiKey(optionalTrimmed(input?.apiKey));
+        const apiKey = (optionalTrimmed(input?.apiKey) ?? (config ? await apiKeyOf(config.id) : '') ?? '').trim();
+        if (!apiKey) throw new AppError('VALIDATION', '请先填写 API Key');
         const result = await callAiProvider(
           transport,
           { protocol, baseUrl, model, apiKey },
@@ -356,6 +399,7 @@ export function createAiService(deps: {
       const job: AiJobRecord = {
         id: jobId,
         planId,
+        configId: config.id,
         mode,
         status: 'running',
         model: config.model,

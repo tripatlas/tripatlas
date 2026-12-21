@@ -213,7 +213,10 @@ CREATE TABLE drafts (
 );
 
 CREATE TABLE user_ai_configs (
-  user_id            TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  id                 TEXT PRIMARY KEY,
+  user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name               TEXT NOT NULL,
+  enabled            INTEGER NOT NULL DEFAULT 0,
   protocol           TEXT NOT NULL,
   base_url           TEXT NOT NULL,
   model              TEXT NOT NULL,
@@ -231,16 +234,18 @@ CREATE TABLE user_ai_configs (
   updated_at         TEXT NOT NULL
 );
 
+CREATE UNIQUE INDEX ux_user_ai_configs_enabled ON user_ai_configs (user_id) WHERE enabled = 1;
+CREATE INDEX ix_user_ai_configs_user ON user_ai_configs (user_id, created_at, id);
+
 CREATE TABLE platform_ai_config (
   id                 TEXT PRIMARY KEY,
+  name               TEXT NOT NULL,
   enabled            INTEGER NOT NULL DEFAULT 0,
   protocol           TEXT NOT NULL,
   base_url           TEXT NOT NULL,
   model              TEXT NOT NULL,
   api_key_ciphertext TEXT NOT NULL,
   key_hint           TEXT NOT NULL,
-  daily_limit        INTEGER NOT NULL DEFAULT 10,
-  max_concurrency    INTEGER NOT NULL DEFAULT 1,
   last_tested_at     TEXT,
   last_test_ok       INTEGER,
   last_test_code     TEXT,
@@ -254,11 +259,23 @@ CREATE TABLE platform_ai_config (
   updated_by         TEXT
 );
 
+CREATE UNIQUE INDEX ux_platform_ai_config_enabled ON platform_ai_config (enabled) WHERE enabled = 1;
+CREATE INDEX ix_platform_ai_config_created ON platform_ai_config (created_at, id);
+
+CREATE TABLE platform_ai_settings (
+  id              TEXT PRIMARY KEY,
+  daily_limit     INTEGER NOT NULL DEFAULT 10,
+  max_concurrency INTEGER NOT NULL DEFAULT 1,
+  updated_at      TEXT,
+  updated_by      TEXT
+);
+
 CREATE TABLE ai_generation_jobs (
   id                  TEXT PRIMARY KEY,
   plan_id             TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
   user_id             TEXT NOT NULL REFERENCES users(id),
   source              TEXT NOT NULL,
+  config_id           TEXT,
   protocol            TEXT NOT NULL,
   base_url            TEXT NOT NULL,
   model               TEXT NOT NULL,
@@ -654,6 +671,7 @@ CREATE INDEX ix_ai_jobs_status_created ON ai_generation_jobs(status, created_at,
 CREATE INDEX ix_ai_jobs_user_created   ON ai_generation_jobs(user_id, created_at);
 
 CREATE INDEX ix_ai_jobs_plan_created   ON ai_generation_jobs(plan_id, created_at);
+CREATE INDEX ix_ai_generation_jobs_config ON ai_generation_jobs(config_id, status);
 
 CREATE INDEX ix_user_mcp_tokens_user ON user_mcp_tokens(user_id, revoked_at);
 

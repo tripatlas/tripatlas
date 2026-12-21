@@ -48,7 +48,12 @@ import { executeBoundDraftAdoptForMember } from '../syncLibrary/commandRoutes.js
 import { SyncLibraryRepository } from '../syncLibrary/repository.js';
 import type { AiProviderClient } from './providers.js';
 import { AiRepository, type AiJobRow } from './repository.js';
-import { loadPlatformRuntimeConfig, loadUserRuntimeConfig } from './settingsService.js';
+import {
+  DEFAULT_PLATFORM_DAILY_LIMIT,
+  DEFAULT_PLATFORM_MAX_CONCURRENCY,
+  loadPlatformRuntimeConfig,
+  loadUserRuntimeConfig,
+} from './settingsService.js';
 
 /** 生成服务依赖（含草稿域与成员 / 用户仓储）。 */
 export interface AiGenerationDeps extends DraftServiceDeps {
@@ -69,7 +74,8 @@ export interface AiJobView {
   plan_id: string;
   status: AiJobPublicStatus;
   source: AiGenerationSource;
-  model: string;
+  /** 个人任务返回本人模型；平台任务不向普通用户暴露具体模型。 */
+  model: string | null;
   draft_id: string | null;
   error_code: string | null;
   error_message: string | null;
@@ -87,7 +93,6 @@ export interface AiGenerationOptionsView {
   personal_configured: boolean;
   personal_model: string | null;
   platform_available: boolean;
-  platform_model: string | null;
   platform_remaining: number | null;
   default_source: AiGenerationSource | null;
   can_generate: boolean;
@@ -144,7 +149,7 @@ function toJobView(row: AiJobRow): AiJobView {
     plan_id: row.plan_id,
     status,
     source: row.source === 'platform' ? 'platform' : 'personal',
-    model: row.model,
+    model: row.source === 'platform' ? null : row.model,
     draft_id: row.draft_id ?? null,
     error_code: row.error_code ?? null,
     error_message: row.error_message ?? null,
@@ -250,15 +255,16 @@ export async function getGenerationOptions(
   const platform = await deps.ai.getPlatformConfig();
   const platformAvailable = Boolean(platform && Number(platform.enabled) === 1);
   let platformRemaining: number | null = null;
-  if (platform && platformAvailable) {
+  if (platformAvailable) {
+    const settings = await deps.ai.getPlatformSettings();
+    const dailyLimit = settings ? Number(settings.daily_limit) : DEFAULT_PLATFORM_DAILY_LIMIT;
     const used = await deps.ai.countPlatformJobsSince(userId, utcDayStartIso());
-    platformRemaining = Math.max(0, Number(platform.daily_limit) - used);
+    platformRemaining = Math.max(0, dailyLimit - used);
   }
   return {
     personal_configured: Boolean(personal),
     personal_model: personal?.model ?? null,
     platform_available: platformAvailable,
-    platform_model: platform ? platform.model : null,
     platform_remaining: platformRemaining,
     default_source: personal ? 'personal' : platformAvailable ? 'platform' : null,
     can_generate: canGenerate,
@@ -356,18 +362,20 @@ export async function createGenerationJob(
             return;
           }
 
+          let configId: string;
           let protocol: string;
           let baseUrl: string;
           let model: string;
           if (source === 'personal') {
             const config = await ai.getUserConfig(userId);
             if (!config) {
-              throw new AppError(409, 'AI_NOT_CONFIGURED', { source }, '尚未配置个人 AI 服务，请先到个人管理填写');
+              throw new AppError(409, 'AI_NOT_CONFIGURED', { source }, '尚未启用个人 AI 配置，请先到个人管理启用');
             }
             const active = await ai.countActiveJobs(userId, 'personal');
             if (active >= 1) {
               throw new AppError(409, 'AI_BUSY', { source }, '你还有生成任务在进行中，请等它结束');
             }
+            configId = config.id;
             protocol = config.protocol;
             baseUrl = config.base_url;
             model = config.model;
@@ -376,20 +384,25 @@ export async function createGenerationJob(
             if (!config || Number(config.enabled) !== 1) {
               throw new AppError(409, 'AI_NOT_CONFIGURED', { source }, '平台 AI 生成暂未开放');
             }
+            const settings = await ai.getPlatformSettings();
+            const dailyLimit = settings ? Number(settings.daily_limit) : DEFAULT_PLATFORM_DAILY_LIMIT;
             const used = await ai.countPlatformJobsSince(userId, utcDayStartIso());
-            if (used >= Number(config.daily_limit)) {
+            if (used >= dailyLimit) {
               throw new AppError(
                 429,
                 'AI_QUOTA_EXCEEDED',
-                { limit: Number(config.daily_limit), used },
-                `今日平台生成次数已用完（每人每天 ${Number(config.daily_limit)} 次）`,
+                { limit: dailyLimit, used },
+                `今日平台生成次数已用完（每人每天 ${dailyLimit} 次）`,
               );
             }
-            const maxConcurrency = Math.max(1, Number(config.max_concurrency));
+            const maxConcurrency = settings
+              ? Math.max(1, Number(settings.max_concurrency))
+              : DEFAULT_PLATFORM_MAX_CONCURRENCY;
             const active = await ai.countActiveJobs(userId, 'platform');
             if (active >= maxConcurrency) {
               throw new AppError(409, 'AI_BUSY', { source }, '你还有平台生成任务在进行中，请等它结束');
             }
+            configId = config.id;
             protocol = config.protocol;
             baseUrl = config.base_url;
             model = config.model;
@@ -400,6 +413,7 @@ export async function createGenerationJob(
             planId,
             userId,
             source,
+            configId,
             protocol,
             baseUrl,
             model,
@@ -636,8 +650,10 @@ export class AiGenerationRunner {
     for (;;) {
       let job: AiJobRow | undefined;
       try {
-        const platform = await this.deps.ai.getPlatformConfig();
-        const maxPlatformConcurrency = platform ? Math.max(1, Number(platform.max_concurrency)) : 1;
+        const settings = await this.deps.ai.getPlatformSettings();
+        const maxPlatformConcurrency = settings
+          ? Math.max(1, Number(settings.max_concurrency))
+          : DEFAULT_PLATFORM_MAX_CONCURRENCY;
         job = await this.deps.ai.claimNextQueued(maxPlatformConcurrency, nowIso());
       } catch (error) {
         this.deps.logger.error('ai.generation.claim_failed', {
@@ -684,8 +700,8 @@ export class AiGenerationRunner {
     try {
       const config =
         job.source === 'platform'
-          ? await loadPlatformRuntimeConfig(this.deps)
-          : await loadUserRuntimeConfig(this.deps, job.user_id);
+          ? await loadPlatformRuntimeConfig(this.deps, job.config_id ?? undefined)
+          : await loadUserRuntimeConfig(this.deps, job.user_id, job.config_id ?? undefined);
       const snapshot = parseJson<RequestSnapshot | null>(job.request_json, null);
       if (!snapshot?.plan) {
         throw new AppError(500, 'AI_OUTPUT_INVALID', {}, '生成任务内容损坏，请重新发起');

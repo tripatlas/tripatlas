@@ -275,8 +275,8 @@ describe('local workspace app', () => {
     await app.ai.saveConfig({
       protocol: 'openai_chat', baseUrl: 'https://openrouter.ai/api/v1', model: 'demo/free', apiKey: 'sk-or-test-secret',
     });
-    expect(secrets.values.get('ai.apiKey')).toBe('sk-or-test-secret');
     const config = await app.ai.getConfig();
+    expect(secrets.values.get(`ai.apiKey:${config.id}`)).toBe('sk-or-test-secret');
     expect(config.configured).toBe(true);
     expect(config.keyHint).toBe('…cret');
 

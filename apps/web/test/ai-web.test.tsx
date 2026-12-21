@@ -75,20 +75,23 @@ describe('平台内 AI · Web 流程', () => {
     await waitFor(() => expect(screen.getByTestId('account-page')).toBeTruthy(), { timeout: 8000 });
     await waitFor(() => expect(screen.getByTestId('my-ai-base-url')).toBeTruthy(), { timeout: 8000 });
     expect(screen.getByTestId('current-user').getAttribute('href')).toBe('/account');
-    expect(screen.getByTestId('my-ai-status').textContent).toContain('尚未配置');
+    expect(screen.getByTestId('my-ai-status').textContent).toContain('尚未配置 AI 服务');
 
     fireEvent.change(screen.getByTestId('my-ai-base-url'), { target: { value: 'https://api.example.com/v1' } });
     fireEvent.change(screen.getByTestId('my-ai-model'), { target: { value: 'my-model' } });
     fireEvent.change(screen.getByTestId('my-ai-api-key'), { target: { value: 'sk-my-secret-12345678' } });
+    fireEvent.click(screen.getByTestId('my-ai-enabled'));
     fireEvent.click(screen.getByTestId('my-ai-save'));
 
     await waitFor(() => expect(screen.getByTestId('my-ai-notice').textContent).toContain('已保存'), { timeout: 8000 });
-    expect(fakeServer.state.userAiConfigs.get(userId)?.api_key).toBe('sk-my-secret-12345678');
-    expect(fakeServer.state.userAiConfigs.get(userId)?.base_url).toBe('https://api.example.com/v1');
+    const personal = fakeServer.state.userAiConfigs.get(userId)?.[0];
+    expect(personal?.api_key).toBe('sk-my-secret-12345678');
+    expect(personal?.base_url).toBe('https://api.example.com/v1');
+    expect(personal?.enabled).toBe(true);
     // 明文不回显：Key 输入框被清空、页面正文不含完整 Key。
     expect((screen.getByTestId('my-ai-api-key') as HTMLInputElement).value).toBe('');
     expect(document.body.textContent ?? '').not.toContain('sk-my-secret-12345678');
-    expect(screen.getByTestId('my-ai-status').textContent).toContain('当前已配置');
+    expect(screen.getByTestId('my-ai-status').textContent).toContain('已启用');
     expect(screen.getByTestId('my-ai-status').textContent).toContain('••••5678');
 
     // 留空 Key 测试：使用已保存 Key。
@@ -98,7 +101,8 @@ describe('平台内 AI · Web 流程', () => {
     });
     const testCall = fakeServer.requests.filter((req) => req.path === '/api/me/ai-config/test').at(-1);
     expect(testCall?.body).not.toHaveProperty('api_key');
-    expect(fakeServer.state.userAiConfigs.get(userId)?.last_test_ok).toBe(true);
+    expect(testCall?.body).toHaveProperty('config_id');
+    expect(fakeServer.state.userAiConfigs.get(userId)?.[0]?.last_test_ok).toBe(true);
 
     // 用未保存的坏 Key 测试：不覆盖已保存 Key。
     fireEvent.change(screen.getByTestId('my-ai-api-key'), { target: { value: 'bad-key-000000' } });
@@ -106,18 +110,20 @@ describe('平台内 AI · Web 流程', () => {
     await waitFor(() => expect(screen.getByTestId('my-ai-test-result').textContent).toContain('鉴权失败'), {
       timeout: 8000,
     });
-    expect(fakeServer.state.userAiConfigs.get(userId)?.api_key).toBe('sk-my-secret-12345678');
+    expect(fakeServer.state.userAiConfigs.get(userId)?.[0]?.api_key).toBe('sk-my-secret-12345678');
 
     fireEvent.click(screen.getByTestId('my-ai-remove'));
     await waitFor(() => expect(screen.getByTestId('my-ai-remove-confirm')).toBeTruthy());
     fireEvent.click(screen.getByTestId('my-ai-remove-confirm'));
-    await waitFor(() => expect(screen.getByTestId('my-ai-status').textContent).toContain('尚未配置'), {
+    await waitFor(() => expect(screen.getByTestId('my-ai-status').textContent).toContain('尚未配置 AI 服务'), {
       timeout: 8000,
     });
-    expect(fakeServer.state.userAiConfigs.has(userId)).toBe(false);
+    expect(fakeServer.state.userAiConfigs.get(userId) ?? []).toHaveLength(0);
 
-    // 刷新页面后仍能读取空配置（没有假成功）。
-    expect(fakeServer.requests.some((req) => req.method === 'DELETE' && req.path === '/api/me/ai-config')).toBe(true);
+    // 删除走多配置端点（没有假成功）。
+    expect(
+      fakeServer.requests.some((req) => req.method === 'DELETE' && req.path.startsWith('/api/me/ai-configs/')),
+    ).toBe(true);
   });
 
   it('管理员：平台管理里配置全局 AI、连通测试，Key 不回显', { timeout: 30000 }, async () => {
@@ -127,7 +133,7 @@ describe('平台内 AI · Web 流程', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: '平台管理' })).toBeTruthy(), { timeout: 8000 });
     fireEvent.click(screen.getByRole('tab', { name: 'AI 配置' }));
     await waitFor(() => expect(screen.getByTestId('admin-ai-settings')).toBeTruthy(), { timeout: 8000 });
-    expect(screen.getByTestId('admin-ai-status').textContent).toContain('未配置');
+    expect(screen.getByTestId('admin-ai-status').textContent).toContain('尚未配置 AI 服务');
 
     fireEvent.change(screen.getByTestId('admin-ai-base-url'), { target: { value: 'https://api.example.com/v1' } });
     fireEvent.change(screen.getByTestId('admin-ai-model'), { target: { value: 'platform-model' } });
@@ -139,9 +145,9 @@ describe('平台内 AI · Web 流程', () => {
     await waitFor(() => expect(screen.getByTestId('admin-ai-notice').textContent).toContain('启用'), {
       timeout: 8000,
     });
-    const saved = fakeServer.state.platformAiConfig;
+    const saved = fakeServer.state.platformAiProfiles[0];
     expect(saved?.enabled).toBe(true);
-    expect(saved?.daily_limit).toBe(2);
+    expect(fakeServer.state.platformAiSettings.daily_limit).toBe(2);
     expect(saved?.api_key).toBe('sk-platform-secret-9876');
     expect((screen.getByTestId('admin-ai-api-key') as HTMLInputElement).value).toBe('');
     expect(document.body.textContent ?? '').not.toContain('sk-platform-secret-9876');
@@ -155,17 +161,21 @@ describe('平台内 AI · Web 流程', () => {
     });
     const testCall = fakeServer.requests.filter((req) => req.path === '/api/admin/ai-config/test').at(-1);
     expect(testCall?.body).not.toHaveProperty('api_key');
+    expect(testCall?.body).toHaveProperty('config_id');
   });
 
   it('平台内生成：个人来源 → 轮询 → 待审草稿（首版）→ 采纳落 v1', { timeout: 40000 }, async () => {
     const { userId } = loginAt('owner@example.com');
     const { plan } = seedPlan(userId);
-    fakeServer.state.userAiConfigs.set(userId, {
+    fakeServer.state.userAiConfigs.set(userId, [{
+      id: 'aiconf_u_1',
+      name: '默认配置',
+      enabled: true,
       protocol: 'openai_chat',
       base_url: 'https://api.example.com/v1',
       model: 'my-model',
       api_key: 'sk-my-secret-12345678',
-    });
+    }]);
     await openAppAt('/plans/plan_ai/itinerary');
 
     // 空行程通过「生成行程」入口进入，带上当前计划。
@@ -214,12 +224,15 @@ describe('平台内 AI · Web 流程', () => {
   it('另一页面已发起的生成任务会自动显示为生成中，并跟随完成后进入草稿评审', { timeout: 45000 }, async () => {
     const { userId, token } = loginAt('owner@example.com');
     seedPlan(userId);
-    fakeServer.state.userAiConfigs.set(userId, {
+    fakeServer.state.userAiConfigs.set(userId, [{
+      id: 'aiconf_u_1',
+      name: '默认配置',
+      enabled: true,
       protocol: 'openai_chat',
       base_url: 'https://api.example.com/v1',
       model: 'my-model',
       api_key: 'sk-my-secret-12345678',
-    });
+    }]);
     fakeServer.setAiJobDelay(4000);
     const created = await fetch('/api/plans/plan_ai/ai-generations', {
       method: 'POST',

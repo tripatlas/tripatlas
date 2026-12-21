@@ -745,8 +745,8 @@ export function AiDrawer({
                 >
                   <span className="ta-generate-channel__title">平台 AI</span>
                   <span className="ta-generate-channel__desc">
-                    {options?.platform_model
-                      ? `${options.platform_model}${options.platform_remaining !== null ? ` · 今日剩余 ${options.platform_remaining} 次` : ''}`
+                    {options?.platform_available
+                      ? `${'由平台统一提供'}${options.platform_remaining !== null ? ` · 今日剩余 ${options.platform_remaining} 次` : ''}`
                       : '由平台统一提供'}
                   </span>
                 </button>

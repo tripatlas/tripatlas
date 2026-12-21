@@ -14,6 +14,9 @@ import {
   type OnlineAdminPlanContent,
   type AiChannels,
   type AiConfigInput,
+  type AiConfigProfileInput,
+  type AiConfigProfileView,
+  type AiConfigTestInput,
   type AiConnectionTestView,
   type AiGenerationJob,
   type AiGenerationOptionsView,
@@ -35,7 +38,11 @@ import {
   type OnlineServices,
   type PagedResponse,
   type PlatformAiConfigInput,
+  type PlatformAiConfigProfileInput,
+  type PlatformAiConfigProfileView,
   type PlatformAiConfigView,
+  type PlatformAiSettingsInput,
+  type PlatformAiSettingsView,
   type ShareLinkCreated,
   type ShareLinkMeta,
   type UserAiConfigView,
@@ -346,7 +353,18 @@ export function createRemoteOnlineServices(
     saveMyAiConfig: (input: AiConfigInput) =>
       call<UserAiConfigView>('PUT', '/api/me/ai-config', { json: input }),
     removeMyAiConfig: () => call<void>('DELETE', '/api/me/ai-config'),
-    testMyAiConfig: (input: AiConfigInput) =>
+    getMyAiConfigs: () => call<AiConfigProfileView[]>('GET', '/api/me/ai-configs'),
+    createMyAiConfig: (input: AiConfigProfileInput) =>
+      call<AiConfigProfileView>('POST', '/api/me/ai-configs', { json: input }),
+    updateMyAiConfig: (id: string, input: AiConfigProfileInput) =>
+      call<AiConfigProfileView>('PUT', `/api/me/ai-configs/${encodeURIComponent(id)}`, { json: input }),
+    deleteMyAiConfig: (id: string) =>
+      call<void>('DELETE', `/api/me/ai-configs/${encodeURIComponent(id)}`),
+    enableMyAiConfig: (id: string) =>
+      call<AiConfigProfileView>('POST', `/api/me/ai-configs/${encodeURIComponent(id)}/enable`, { json: {} }),
+    disableMyAiConfig: (id: string) =>
+      call<AiConfigProfileView>('POST', `/api/me/ai-configs/${encodeURIComponent(id)}/disable`, { json: {} }),
+    testMyAiConfig: (input: AiConfigTestInput) =>
       call<AiConnectionTestView>('POST', '/api/me/ai-config/test', { json: input }),
     listMyAiModels: async (input: AiModelsInput) => {
       const raw = await call<{ models?: AiModelOption[] } | AiModelOption[]>(
@@ -444,7 +462,21 @@ export function createRemoteOnlineServices(
     saveAiConfig: (input: PlatformAiConfigInput) =>
       call<PlatformAiConfigView>('PUT', '/api/admin/ai-config', { json: input }),
     removeAiConfig: () => call<void>('DELETE', '/api/admin/ai-config'),
-    testAiConfig: (input: AiConfigInput) =>
+    getAiConfigs: () => call<PlatformAiConfigProfileView[]>('GET', '/api/admin/ai-configs'),
+    createAiConfig: (input: PlatformAiConfigProfileInput) =>
+      call<PlatformAiConfigProfileView>('POST', '/api/admin/ai-configs', { json: input }),
+    updateAiConfig: (id: string, input: PlatformAiConfigProfileInput) =>
+      call<PlatformAiConfigProfileView>('PUT', `/api/admin/ai-configs/${encodeURIComponent(id)}`, { json: input }),
+    deleteAiConfig: (id: string) =>
+      call<void>('DELETE', `/api/admin/ai-configs/${encodeURIComponent(id)}`),
+    enableAiConfig: (id: string) =>
+      call<PlatformAiConfigProfileView>('POST', `/api/admin/ai-configs/${encodeURIComponent(id)}/enable`, { json: {} }),
+    disableAiConfig: (id: string) =>
+      call<PlatformAiConfigProfileView>('POST', `/api/admin/ai-configs/${encodeURIComponent(id)}/disable`, { json: {} }),
+    getAiSettings: () => call<PlatformAiSettingsView>('GET', '/api/admin/ai-settings'),
+    saveAiSettings: (input: PlatformAiSettingsInput) =>
+      call<PlatformAiSettingsView>('PUT', '/api/admin/ai-settings', { json: input }),
+    testAiConfig: (input: AiConfigTestInput) =>
       call<AiConnectionTestView>('POST', '/api/admin/ai-config/test', { json: input }),
     listAiModels: async (input: AiModelsInput) => {
       const raw = await call<{ models?: AiModelOption[] } | AiModelOption[]>(

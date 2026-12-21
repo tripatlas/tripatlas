@@ -60,9 +60,14 @@ export interface TemplateRepository {
 }
 
 export interface AiRepository {
+  listConfigs(): Promise<AiConfigRecord[]>;
+  getConfigById(id: string): Promise<AiConfigRecord | undefined>;
   getConfig(): Promise<AiConfigRecord | undefined>;
-  saveConfig(config: AiConfigRecord): Promise<void>;
-  deleteConfig(): Promise<void>;
+  createConfig(config: AiConfigRecord): Promise<void>;
+  updateConfig(config: AiConfigRecord): Promise<void>;
+  deleteConfig(id: string): Promise<void>;
+  clearEnabledConfigs(): Promise<void>;
+  setConfigEnabled(id: string, enabled: boolean): Promise<void>;
   findJob(id: string): Promise<AiJobRecord | undefined>;
   findJobByMutation(planId: string, mutationId: string): Promise<{ job: AiJobRecord; input: AiJobInput } | undefined>;
   insertJob(job: AiJobRecord, input: AiJobInput, mutationId?: string): Promise<void>;

@@ -3,12 +3,17 @@
  *
  * 【方言中立】占位符统一 `?`，不访问驱动实现，不写方言分支。
  * 【密钥】这里只搬运密文与末四位提示，不接触明文。
+ * 【多组配置】个人 / 平台配置按 id 存储；同一范围最多一条启用项，
+ * 由服务层事务内「先清空再启用」并配合数据库部分唯一索引保证。
  */
 import type { Database, Row } from '../../db/driver/types.js';
 
 /** 个人 AI 配置行。 */
 export interface UserAiConfigRow extends Row {
+  id: string;
   user_id: string;
+  name: string;
+  enabled: number;
   protocol: string;
   base_url: string;
   model: string;
@@ -26,9 +31,10 @@ export interface UserAiConfigRow extends Row {
   updated_at: string;
 }
 
-/** 平台全局 AI 配置行。 */
+/** 平台 AI 配置行（每日次数与并发上限在 PlatformAiSettingsRow）。 */
 export interface PlatformAiConfigRow extends Row {
   id: string;
+  name: string;
   enabled: number;
   protocol: string;
   base_url: string;
@@ -40,13 +46,20 @@ export interface PlatformAiConfigRow extends Row {
   timeout_seconds: number | null;
   api_key_ciphertext: string;
   key_hint: string;
-  daily_limit: number;
-  max_concurrency: number;
   last_tested_at: string | null;
   last_test_ok: number | null;
   last_test_code: string | null;
   created_at: string;
   updated_at: string;
+  updated_by: string | null;
+}
+
+/** 平台全局 AI 配额设置行。 */
+export interface PlatformAiSettingsRow extends Row {
+  id: string;
+  daily_limit: number;
+  max_concurrency: number;
+  updated_at: string | null;
   updated_by: string | null;
 }
 
@@ -59,6 +72,8 @@ export interface AiJobRow extends Row {
   plan_id: string;
   user_id: string;
   source: string;
+  /** 任务提交时对应的配置项 id；迁移前的历史任务可能为 null。 */
+  config_id: string | null;
   protocol: string;
   base_url: string;
   model: string;
@@ -77,9 +92,9 @@ export interface AiJobRow extends Row {
   attempts_json?: string | null;
 }
 
-/** 个人配置写入入参。 */
-export interface UserAiConfigWrite {
-  userId: string;
+/** 配置项公共写入字段。 */
+export interface AiConfigProfileFields {
+  name: string;
   protocol: string;
   baseUrl: string;
   model: string;
@@ -90,28 +105,29 @@ export interface UserAiConfigWrite {
   timeoutSeconds: number | null;
   apiKeyCiphertext: string;
   keyHint: string;
-  createdAt: string;
   updatedAt: string;
 }
 
-/** 平台配置写入入参。 */
-export interface PlatformAiConfigWrite {
-  enabled: boolean;
-  protocol: string;
-  baseUrl: string;
-  model: string;
-  reasoningEffort: string;
-  maxTokensMode: string;
-  maxTokens: number | null;
-  timeoutMode: string;
-  timeoutSeconds: number | null;
-  apiKeyCiphertext: string;
-  keyHint: string;
+/** 个人配置新建入参（新配置默认不启用）。 */
+export interface UserAiConfigCreate extends AiConfigProfileFields {
+  id: string;
+  userId: string;
+  createdAt: string;
+}
+
+/** 平台配置新建入参（新配置默认不启用）。 */
+export interface PlatformAiConfigCreate extends AiConfigProfileFields {
+  id: string;
+  createdAt: string;
+  updatedBy: string;
+}
+
+/** 平台全局配额写入入参。 */
+export interface PlatformAiSettingsWrite {
   dailyLimit: number;
   maxConcurrency: number;
   updatedAt: string;
   updatedBy: string;
-  createdAt: string;
 }
 
 /** 任务写入入参。 */
@@ -120,6 +136,7 @@ export interface AiJobCreate {
   planId: string;
   userId: string;
   source: string;
+  configId: string | null;
   protocol: string;
   baseUrl: string;
   model: string;
@@ -128,8 +145,8 @@ export interface AiJobCreate {
   createdAt: string;
 }
 
-/** 平台配置单例主键。 */
-export const PLATFORM_AI_CONFIG_ID = 'global';
+/** 平台全局配额单例主键。 */
+export const PLATFORM_AI_SETTINGS_ID = 'global';
 
 /** AI 仓储。 */
 export class AiRepository {
@@ -137,128 +154,183 @@ export class AiRepository {
 
   /* ── 个人配置 ─────────────────────────────────────────── */
 
-  async getUserConfig(userId: string): Promise<UserAiConfigRow | undefined> {
-    const { rows } = await this.db.query<UserAiConfigRow>('SELECT * FROM user_ai_configs WHERE user_id = ?', [
-      userId,
-    ]);
+  async listUserConfigs(userId: string): Promise<UserAiConfigRow[]> {
+    const { rows } = await this.db.query<UserAiConfigRow>(
+      'SELECT * FROM user_ai_configs WHERE user_id = ? ORDER BY created_at ASC, id ASC',
+      [userId],
+    );
+    return rows;
+  }
+
+  async getUserConfigById(userId: string, id: string): Promise<UserAiConfigRow | undefined> {
+    const { rows } = await this.db.query<UserAiConfigRow>(
+      'SELECT * FROM user_ai_configs WHERE user_id = ? AND id = ?',
+      [userId, id],
+    );
     return rows[0];
   }
 
-  async upsertUserConfig(input: UserAiConfigWrite): Promise<void> {
+  /** 当前启用项；没有启用项时返回 undefined。 */
+  async getUserConfig(userId: string): Promise<UserAiConfigRow | undefined> {
+    const { rows } = await this.db.query<UserAiConfigRow>(
+      'SELECT * FROM user_ai_configs WHERE user_id = ? AND enabled = 1',
+      [userId],
+    );
+    return rows[0];
+  }
+
+  async createUserConfig(input: UserAiConfigCreate): Promise<void> {
     await this.db.exec(
-      `INSERT INTO user_ai_configs
-         (user_id, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, api_key_ciphertext, key_hint,
-          last_tested_at, last_test_ok, last_test_code, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
-       ON CONFLICT (user_id) DO UPDATE SET
-         protocol = excluded.protocol,
-         base_url = excluded.base_url,
-         model = excluded.model,
-         reasoning_effort = excluded.reasoning_effort,
-         max_tokens_mode = excluded.max_tokens_mode,
-         max_tokens = excluded.max_tokens,
-         timeout_mode = excluded.timeout_mode,
-         timeout_seconds = excluded.timeout_seconds,
-         api_key_ciphertext = excluded.api_key_ciphertext,
-         key_hint = excluded.key_hint,
-         last_tested_at = NULL,
-         last_test_ok = NULL,
-         last_test_code = NULL,
-         updated_at = excluded.updated_at`,
+      `INSERT INTO user_ai_configs (id, user_id, name, enabled,
+         protocol, base_url, model, reasoning_effort, max_tokens_mode,
+         max_tokens, timeout_mode, timeout_seconds, api_key_ciphertext,
+         key_hint, created_at, updated_at)
+       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?)
+      `,
       [
-        input.userId,
-        input.protocol,
-        input.baseUrl,
-        input.model,
-        input.reasoningEffort,
-        input.maxTokensMode,
-        input.maxTokens,
-        input.timeoutMode,
-        input.timeoutSeconds,
-        input.apiKeyCiphertext,
-        input.keyHint,
-        input.createdAt,
-        input.updatedAt,
+        input.id, input.userId, input.name, input.protocol, input.baseUrl, input.model,
+        input.reasoningEffort, input.maxTokensMode, input.maxTokens,
+        input.timeoutMode, input.timeoutSeconds, input.apiKeyCiphertext,
+        input.keyHint, input.createdAt, input.updatedAt,
       ],
     );
   }
 
-  async deleteUserConfig(userId: string): Promise<void> {
-    await this.db.exec('DELETE FROM user_ai_configs WHERE user_id = ?', [userId]);
+  async updateUserConfig(userId: string, id: string, input: AiConfigProfileFields): Promise<boolean> {
+    const changed = await this.db.exec(
+      `UPDATE user_ai_configs SET name = ?, protocol = ?, base_url = ?, model = ?,
+         reasoning_effort = ?, max_tokens_mode = ?, max_tokens = ?, timeout_mode = ?,
+         timeout_seconds = ?, api_key_ciphertext = ?, key_hint = ?,
+         last_tested_at = NULL, last_test_ok = NULL, last_test_code = NULL, updated_at = ?
+       WHERE user_id = ? AND id = ?`,
+      [
+        input.name, input.protocol, input.baseUrl, input.model,
+        input.reasoningEffort, input.maxTokensMode, input.maxTokens,
+        input.timeoutMode, input.timeoutSeconds, input.apiKeyCiphertext,
+        input.keyHint, input.updatedAt, userId, id,
+      ],
+    );
+    return changed === 1;
   }
 
-  async updateUserTest(userId: string, ok: boolean, code: string | null, testedAt: string): Promise<void> {
+  async deleteUserConfigById(userId: string, id: string): Promise<boolean> {
+    const changed = await this.db.exec('DELETE FROM user_ai_configs WHERE user_id = ? AND id = ?', [userId, id]);
+    return changed === 1;
+  }
+
+  async clearEnabledUserConfigs(userId: string): Promise<void> {
+    await this.db.exec('UPDATE user_ai_configs SET enabled = 0 WHERE user_id = ? AND enabled = 1', [userId]);
+  }
+
+  async setUserConfigEnabled(userId: string, id: string, enabled: boolean): Promise<boolean> {
+    const changed = await this.db.exec('UPDATE user_ai_configs SET enabled = ? WHERE user_id = ? AND id = ?', [
+      enabled ? 1 : 0,
+      userId,
+      id,
+    ]);
+    return changed === 1;
+  }
+
+  async updateUserTest(userId: string, id: string, ok: boolean, code: string | null, testedAt: string): Promise<void> {
     await this.db.exec(
-      'UPDATE user_ai_configs SET last_tested_at = ?, last_test_ok = ?, last_test_code = ? WHERE user_id = ?',
-      [testedAt, ok ? 1 : 0, code, userId],
+      'UPDATE user_ai_configs SET last_tested_at = ?, last_test_ok = ?, last_test_code = ? WHERE user_id = ? AND id = ?',
+      [testedAt, ok ? 1 : 0, code, userId, id],
     );
   }
 
   /* ── 平台全局配置 ─────────────────────────────────────── */
 
-  async getPlatformConfig(): Promise<PlatformAiConfigRow | undefined> {
-    const { rows } = await this.db.query<PlatformAiConfigRow>('SELECT * FROM platform_ai_config WHERE id = ?', [
-      PLATFORM_AI_CONFIG_ID,
-    ]);
+  async listPlatformConfigs(): Promise<PlatformAiConfigRow[]> {
+    const { rows } = await this.db.query<PlatformAiConfigRow>(
+      'SELECT * FROM platform_ai_config ORDER BY created_at ASC, id ASC',
+    );
+    return rows;
+  }
+
+  async getPlatformConfigById(id: string): Promise<PlatformAiConfigRow | undefined> {
+    const { rows } = await this.db.query<PlatformAiConfigRow>('SELECT * FROM platform_ai_config WHERE id = ?', [id]);
     return rows[0];
   }
 
-  async upsertPlatformConfig(input: PlatformAiConfigWrite): Promise<void> {
+  async getPlatformConfig(): Promise<PlatformAiConfigRow | undefined> {
+    const { rows } = await this.db.query<PlatformAiConfigRow>('SELECT * FROM platform_ai_config WHERE enabled = 1');
+    return rows[0];
+  }
+
+  async createPlatformConfig(input: PlatformAiConfigCreate): Promise<void> {
     await this.db.exec(
       `INSERT INTO platform_ai_config
-         (id, enabled, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, api_key_ciphertext, key_hint,
-          daily_limit, max_concurrency, last_tested_at, last_test_ok, last_test_code,
-          created_at, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET
-         enabled = excluded.enabled,
-         protocol = excluded.protocol,
-         base_url = excluded.base_url,
-         model = excluded.model,
-         reasoning_effort = excluded.reasoning_effort,
-         max_tokens_mode = excluded.max_tokens_mode,
-         max_tokens = excluded.max_tokens,
-         timeout_mode = excluded.timeout_mode,
-         timeout_seconds = excluded.timeout_seconds,
-         api_key_ciphertext = excluded.api_key_ciphertext,
-         key_hint = excluded.key_hint,
-         daily_limit = excluded.daily_limit,
-         max_concurrency = excluded.max_concurrency,
-         last_tested_at = NULL,
-         last_test_ok = NULL,
-         last_test_code = NULL,
-         updated_at = excluded.updated_at,
-         updated_by = excluded.updated_by`,
+         (id, name, enabled, protocol, base_url, model, reasoning_effort,
+          max_tokens_mode, max_tokens, timeout_mode, timeout_seconds,
+          api_key_ciphertext, key_hint, created_at, updated_at, updated_by)
+       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?,
+         ?, ?, ?, ?, ?, ?, ?)
+      `,
       [
-        PLATFORM_AI_CONFIG_ID,
-        input.enabled ? 1 : 0,
-        input.protocol,
-        input.baseUrl,
-        input.model,
-        input.reasoningEffort,
-        input.maxTokensMode,
-        input.maxTokens,
-        input.timeoutMode,
-        input.timeoutSeconds,
-        input.apiKeyCiphertext,
-        input.keyHint,
-        input.dailyLimit,
-        input.maxConcurrency,
-        input.createdAt,
-        input.updatedAt,
-        input.updatedBy,
+        input.id, input.name, input.protocol, input.baseUrl, input.model,
+        input.reasoningEffort, input.maxTokensMode, input.maxTokens,
+        input.timeoutMode, input.timeoutSeconds, input.apiKeyCiphertext,
+        input.keyHint, input.createdAt, input.updatedAt, input.updatedBy,
       ],
     );
   }
 
-  async deletePlatformConfig(): Promise<void> {
-    await this.db.exec('DELETE FROM platform_ai_config WHERE id = ?', [PLATFORM_AI_CONFIG_ID]);
+  async updatePlatformConfig(id: string, input: AiConfigProfileFields, updatedBy: string): Promise<boolean> {
+    const changed = await this.db.exec(
+      `UPDATE platform_ai_config SET name = ?, protocol = ?, base_url = ?, model = ?,
+         reasoning_effort = ?, max_tokens_mode = ?, max_tokens = ?, timeout_mode = ?,
+         timeout_seconds = ?, api_key_ciphertext = ?, key_hint = ?,
+         last_tested_at = NULL, last_test_ok = NULL, last_test_code = NULL, updated_at = ?, updated_by = ?
+       WHERE id = ?`,
+      [
+        input.name, input.protocol, input.baseUrl, input.model,
+        input.reasoningEffort, input.maxTokensMode, input.maxTokens,
+        input.timeoutMode, input.timeoutSeconds, input.apiKeyCiphertext,
+        input.keyHint, input.updatedAt, updatedBy, id,
+      ],
+    );
+    return changed === 1;
   }
 
-  async updatePlatformTest(ok: boolean, code: string | null, testedAt: string): Promise<void> {
+  async deletePlatformConfigById(id: string): Promise<boolean> {
+    const changed = await this.db.exec('DELETE FROM platform_ai_config WHERE id = ?', [id]);
+    return changed === 1;
+  }
+
+  async clearEnabledPlatformConfigs(): Promise<void> {
+    await this.db.exec('UPDATE platform_ai_config SET enabled = 0 WHERE enabled = 1');
+  }
+
+  async setPlatformConfigEnabled(id: string, enabled: boolean): Promise<boolean> {
+    const changed = await this.db.exec('UPDATE platform_ai_config SET enabled = ? WHERE id = ?', [
+      enabled ? 1 : 0,
+      id,
+    ]);
+    return changed === 1;
+  }
+
+  async updatePlatformTest(id: string, ok: boolean, code: string | null, testedAt: string): Promise<void> {
     await this.db.exec(
       'UPDATE platform_ai_config SET last_tested_at = ?, last_test_ok = ?, last_test_code = ? WHERE id = ?',
-      [testedAt, ok ? 1 : 0, code, PLATFORM_AI_CONFIG_ID],
+      [testedAt, ok ? 1 : 0, code, id],
+    );
+  }
+
+  async getPlatformSettings(): Promise<PlatformAiSettingsRow | undefined> {
+    const { rows } = await this.db.query<PlatformAiSettingsRow>('SELECT * FROM platform_ai_settings WHERE id = ?', [
+      PLATFORM_AI_SETTINGS_ID,
+    ]);
+    return rows[0];
+  }
+
+  async upsertPlatformSettings(input: PlatformAiSettingsWrite): Promise<void> {
+    await this.db.exec(
+      `INSERT INTO platform_ai_settings (id, daily_limit, max_concurrency, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET daily_limit = excluded.daily_limit,
+         max_concurrency = excluded.max_concurrency, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [PLATFORM_AI_SETTINGS_ID, input.dailyLimit, input.maxConcurrency, input.updatedAt, input.updatedBy],
     );
   }
 
@@ -267,14 +339,15 @@ export class AiRepository {
   async createJob(input: AiJobCreate): Promise<void> {
     await this.db.exec(
       `INSERT INTO ai_generation_jobs
-         (id, plan_id, user_id, source, protocol, base_url, model, request_json, status,
+         (id, plan_id, user_id, source, config_id, protocol, base_url, model, request_json, status,
           draft_id, error_code, error_message, client_mutation_id, created_at, started_at, finished_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, NULL, NULL, ?, ?, NULL, NULL)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', NULL, NULL, NULL, ?, ?, NULL, NULL)`,
       [
         input.id,
         input.planId,
         input.userId,
         input.source,
+        input.configId,
         input.protocol,
         input.baseUrl,
         input.model,
@@ -316,6 +389,16 @@ export class AiRepository {
       `SELECT COUNT(*) AS count FROM ai_generation_jobs
         WHERE user_id = ? AND source = ? AND status IN ('queued', 'running', 'finalizing')`,
       [userId, source],
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** 引用某配置项且尚未结束（排队、执行或收尾）的任务数；用于阻止删除使用中的配置。 */
+  async countActiveJobsByConfig(configId: string): Promise<number> {
+    const { rows } = await this.db.query<{ count: number | string }>(
+      `SELECT COUNT(*) AS count FROM ai_generation_jobs
+        WHERE config_id = ? AND status IN ('queued', 'running', 'finalizing')`,
+      [configId],
     );
     return Number(rows[0]?.count ?? 0);
   }

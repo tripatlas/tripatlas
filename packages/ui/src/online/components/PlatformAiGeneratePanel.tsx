@@ -351,7 +351,6 @@ export function PlatformAiGeneratePanel({
 
   const selectedSourceModel = useMemo(() => {
     if (source === 'personal') return options?.personal_model ?? '';
-    if (source === 'platform') return options?.platform_model ?? '';
     return '';
   }, [source, options]);
 
@@ -514,7 +513,7 @@ export function PlatformAiGeneratePanel({
                       <span className="ta-small">
                         平台 AI
                         {options.platform_available
-                          ? `（${options.platform_model ?? '已配置'} · 今日剩余 ${options.platform_remaining ?? 0} 次）`
+                          ? `（由平台统一提供 · 今日剩余 ${options.platform_remaining ?? 0} 次）`
                           : '（暂未开放）'}
                       </span>
                     }
@@ -595,7 +594,7 @@ export function PlatformAiGeneratePanel({
                 {job.status === 'queued' || job.status === 'running' ? (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                     <CircularProgress size={16} />
-                    {job.status === 'queued' ? '已提交，排队中…' : '正在生成行程，请稍候…'}（{sourceLabel(job.source)} · {job.model}）
+                    {job.status === 'queued' ? '已提交，排队中…' : '正在生成行程，请稍候…'}（{sourceLabel(job.source)}{job.source === 'personal' && job.model ? ` · ${job.model}` : ''}）
                   </span>
                 ) : job.status === 'succeeded' ? (
                   '生成成功，正在打开待审草稿…'

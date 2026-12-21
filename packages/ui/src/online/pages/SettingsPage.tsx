@@ -15,46 +15,16 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
 import type { WorkspaceSpaceView } from '@tripatlas/core/contracts/services';
 import type { WorkspaceInfo } from '@tripatlas/core';
-import {
-  AiConfigFields,
-  DEFAULT_AI_FORM_GENERATION,
-  aiGenerationInputFromForm,
-  validateAiGenerationForm,
-  type AiFormValue,
-} from '../components/AiConfigFields.js';
+import { AiConfigProfiles } from '../components/AiConfigProfiles.js';
 import { AppUpdateCard } from '../components/AppUpdateCard.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
-import type { AiConnectionTestView, UserAiConfigView } from '../types/ai.js';
 import { downloadText } from '../lib/clipboard.js';
 import { getHostPort, pickHostFiles } from '../host.js';
 import { formatDateTime } from '../lib/date.js';
 import { SyncPanel } from './SyncPanel.js';
-
-const EMPTY_AI_FORM: AiFormValue = {
-  protocol: 'openai_chat',
-  base_url: '',
-  model: '',
-  api_key: '',
-  ...DEFAULT_AI_FORM_GENERATION,
-};
-
-function formFromView(view: UserAiConfigView): AiFormValue {
-  return {
-    protocol: view.protocol ?? 'openai_chat',
-    base_url: view.base_url,
-    model: view.model,
-    api_key: '',
-    reasoning_effort: view.reasoning_effort,
-    max_tokens_mode: view.max_tokens_mode,
-    max_tokens: view.max_tokens === null ? '' : String(view.max_tokens),
-    timeout_mode: view.timeout_mode,
-    timeout_seconds: view.timeout_seconds === null ? '' : String(view.timeout_seconds),
-  };
-}
 
 /** 本地设置页。 */
 export function SettingsPage(): JSX.Element {
@@ -80,16 +50,6 @@ export function SettingsPage(): JSX.Element {
   const [spacesNotice, setSpacesNotice] = useState<string | null>(null);
   const [spacesError, setSpacesError] = useState<string | null>(null);
   const [deleteSpaceId, setDeleteSpaceId] = useState<string | null>(null);
-
-  // 个人 AI
-  const [aiConfig, setAiConfig] = useState<UserAiConfigView | null>(null);
-  const [aiForm, setAiForm] = useState<AiFormValue>(EMPTY_AI_FORM);
-  const [aiLoading, setAiLoading] = useState(true);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiNotice, setAiNotice] = useState<string | null>(null);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiTestResult, setAiTestResult] = useState<AiConnectionTestView | null>(null);
-  const [removeAiOpen, setRemoveAiOpen] = useState(false);
 
   // 本地备份/恢复
   const [dataBusy, setDataBusy] = useState(false);
@@ -117,20 +77,6 @@ export function SettingsPage(): JSX.Element {
     }
   }, [workspaceAdmin]);
 
-  const loadAi = useCallback(async (): Promise<void> => {
-    setAiLoading(true);
-    setAiError(null);
-    try {
-      const next = await services.ai.getMyAiConfig();
-      setAiConfig(next);
-      setAiForm(formFromView(next));
-    } catch (cause) {
-      setAiError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setAiLoading(false);
-    }
-  }, [services]);
-
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
@@ -138,14 +84,6 @@ export function SettingsPage(): JSX.Element {
   useEffect(() => {
     void loadSpaces();
   }, [loadSpaces]);
-
-  useEffect(() => {
-    if (accountsEnabled) {
-      setAiLoading(false);
-      return;
-    }
-    void loadAi();
-  }, [accountsEnabled, loadAi]);
 
   const handleCreateSpace = async (): Promise<void> => {
     if (!workspaceAdmin?.createSpace) return;
@@ -215,129 +153,6 @@ export function SettingsPage(): JSX.Element {
       setWorkspaceBusy(false);
     }
   };
-
-  const validateAi = (needKey: boolean): string | null => {
-    if (!aiForm.base_url.trim()) return '请填写 Base URL';
-    if (!aiForm.model.trim()) return '请填写模型名称';
-    if (needKey && !aiForm.api_key.trim()) return '请填写 API Key';
-    const generationError = validateAiGenerationForm(aiForm);
-    if (generationError) return generationError;
-    return null;
-  };
-
-  const handleSaveAi = async (): Promise<void> => {
-    const validation = validateAi(!aiConfig?.has_key);
-    if (validation) {
-      setAiError(validation);
-      return;
-    }
-    setAiBusy(true);
-    setAiNotice(null);
-    setAiError(null);
-    try {
-      const saved = await services.ai.saveMyAiConfig({
-        protocol: aiForm.protocol,
-        base_url: aiForm.base_url.trim(),
-        model: aiForm.model.trim(),
-        ...(aiForm.api_key.trim() ? { api_key: aiForm.api_key.trim() } : {}),
-        ...aiGenerationInputFromForm(aiForm),
-      });
-      setAiConfig(saved);
-      setAiForm(formFromView(saved));
-      setAiTestResult(null);
-      setAiNotice('已保存个人 AI 配置。');
-    } catch (cause) {
-      setAiError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setAiBusy(false);
-    }
-  };
-
-  const handleTestAi = async (): Promise<void> => {
-    const validation = validateAi(!aiConfig?.has_key);
-    if (validation) {
-      setAiError(validation);
-      return;
-    }
-    setAiBusy(true);
-    setAiNotice(null);
-    setAiError(null);
-    setAiTestResult(null);
-    try {
-      const result = await services.ai.testMyAiConfig({
-        protocol: aiForm.protocol,
-        base_url: aiForm.base_url.trim(),
-        model: aiForm.model.trim(),
-        ...(aiForm.api_key.trim() ? { api_key: aiForm.api_key.trim() } : {}),
-        ...aiGenerationInputFromForm(aiForm),
-      });
-      setAiTestResult(result);
-      try {
-        setAiConfig(await services.ai.getMyAiConfig());
-      } catch {
-        // 附加信息刷新失败不影响测试结果
-      }
-    } catch (cause) {
-      setAiError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setAiBusy(false);
-    }
-  };
-
-  const handleRemoveAi = async (): Promise<void> => {
-    setAiBusy(true);
-    setAiError(null);
-    setAiNotice(null);
-    try {
-      await services.ai.removeMyAiConfig();
-      setAiConfig({
-        configured: false,
-        protocol: null,
-        base_url: '',
-        model: '',
-        has_key: false,
-        key_hint: null,
-        reasoning_effort: 'provider_default',
-        max_tokens_mode: 'auto',
-        max_tokens: null,
-        timeout_mode: 'auto',
-        timeout_seconds: null,
-        last_test: { ok: null, code: null, tested_at: null },
-      });
-      setAiForm(EMPTY_AI_FORM);
-      setAiTestResult(null);
-      setRemoveAiOpen(false);
-      setAiNotice('已清除个人 AI 配置。');
-    } catch (cause) {
-      setAiError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setAiBusy(false);
-    }
-  };
-
-  const savedAiSnapshot = aiConfig
-    ? JSON.stringify({
-        protocol: aiConfig.protocol ?? 'openai_chat',
-        base_url: aiConfig.base_url.trim(),
-        model: aiConfig.model.trim(),
-        reasoning_effort: aiConfig.reasoning_effort,
-        max_tokens_mode: aiConfig.max_tokens_mode,
-        max_tokens: aiConfig.max_tokens_mode === 'custom' && aiConfig.max_tokens !== null ? String(aiConfig.max_tokens) : '',
-        timeout_mode: aiConfig.timeout_mode,
-        timeout_seconds: aiConfig.timeout_mode === 'custom' && aiConfig.timeout_seconds !== null ? String(aiConfig.timeout_seconds) : '',
-      })
-    : '';
-  const aiFormSnapshot = JSON.stringify({
-    protocol: aiForm.protocol,
-    base_url: aiForm.base_url.trim(),
-    model: aiForm.model.trim(),
-    reasoning_effort: aiForm.reasoning_effort,
-    max_tokens_mode: aiForm.max_tokens_mode,
-    max_tokens: aiForm.max_tokens_mode === 'custom' ? aiForm.max_tokens : '',
-    timeout_mode: aiForm.timeout_mode,
-    timeout_seconds: aiForm.timeout_mode === 'custom' ? aiForm.timeout_seconds : '',
-  });
-  const aiDirty = Boolean(aiConfig) && (aiForm.api_key.trim() !== '' || aiFormSnapshot !== savedAiSnapshot);
 
   const handleExportBackup = async (): Promise<void> => {
     if (!dataAdmin) return;
@@ -570,98 +385,32 @@ export function SettingsPage(): JSX.Element {
         <Paper variant="outlined" className="ta-generate-block" data-testid="settings-ai-card">
           <div className="ta-generate-block__head">
             <div>
-              <div className="ta-generate-block__title">我的 AI 服务</div>
+              <div className="ta-generate-block__title">?? AI ??</div>
               <p className="ta-generate-block__hint">
-                Key 只写不读；配置保存在本机安全存储。未配置时可继续离线使用全部本地数据功能。
+                ????? AI ??????????????Key ???????????????????????????????????
               </p>
             </div>
           </div>
-          {aiLoading ? (
-            <Typography variant="body2" color="text.secondary">正在读取 AI 配置…</Typography>
-          ) : (
-            <>
-              <div className="ta-meta-chips" data-testid="settings-ai-status">
-                {aiConfig?.configured ? (
-                  <>
-                    <span className="ta-meta-chip ta-meta-chip--ok">当前已配置</span>
-                    {aiConfig.protocol ? (
-                      <span className="ta-meta-chip">{AI_PROTOCOL_LABELS[aiConfig.protocol as AiProtocol]}</span>
-                    ) : null}
-                    <span className="ta-meta-chip">{aiConfig.model}</span>
-                    <span className="ta-meta-chip">Key {aiConfig.key_hint ?? '••••'}</span>
-                  </>
-                ) : (
-                  <span className="ta-meta-chip">尚未配置个人 AI 服务</span>
-                )}
-                {aiConfig?.last_test.tested_at ? (
-                  <span className={aiConfig.last_test.ok ? 'ta-meta-chip ta-meta-chip--ok' : 'ta-meta-chip ta-meta-chip--warn'}>
-                    最近测试：{aiConfig.last_test.ok ? '通过' : `失败（${aiConfig.last_test.code ?? '未知原因'}）`}（{formatDateTime(aiConfig.last_test.tested_at)}）
-                  </span>
-                ) : null}
-              </div>
-              <AiConfigFields
-                value={aiForm}
-                onChange={(patch) => {
-                  setAiForm((prev) => ({ ...prev, ...patch }));
-                  setAiNotice(null);
-                  setAiError(null);
-                }}
-                hasSavedKey={Boolean(aiConfig?.has_key)}
-                keyHint={aiConfig?.key_hint ?? null}
-                testIdPrefix="settings-ai"
-                disabled={aiBusy}
-                onListModels={(input) => services.ai.listMyAiModels(input)}
-              />
-              {aiError ? <Alert severity="error" sx={{ mt: 1.5 }} data-testid="settings-ai-error">{aiError}</Alert> : null}
-              {aiNotice ? <Alert severity="success" sx={{ mt: 1.5 }} data-testid="settings-ai-notice">{aiNotice}</Alert> : null}
-              {aiTestResult ? (
-                <Alert severity={aiTestResult.ok ? 'success' : 'error'} sx={{ mt: 1.5 }} data-testid="settings-ai-test-result">
-                  {aiTestResult.ok
-                    ? `连接成功（${aiTestResult.latency_ms} ms）`
-                    : `连接失败：${aiTestResult.message}${aiTestResult.code ? `（${aiTestResult.code}）` : ''}`}
-                </Alert>
-              ) : null}
-              <div className="ta-generate-actions">
-                <Button variant="contained" onClick={() => void handleSaveAi()} disabled={aiBusy} data-testid="settings-ai-save">
-                  {aiBusy ? '处理中…' : '保存配置'}
-                </Button>
-                <Button variant="outlined" onClick={() => void handleTestAi()} disabled={aiBusy} data-testid="settings-ai-test">
-                  测试连接
-                </Button>
-                {aiConfig?.configured ? (
-                  <Button variant="text" color="error" onClick={() => setRemoveAiOpen(true)} disabled={aiBusy} data-testid="settings-ai-remove">
-                    清除配置
-                  </Button>
-                ) : null}
-              </div>
-              {aiDirty ? (
-                <p className="ta-generate-dirty ta-small ta-muted" data-testid="settings-ai-dirty">
-                  有未保存的修改。
-                </p>
-              ) : null}
-            </>
-          )}
+          <AiConfigProfiles
+            scope="personal"
+            testIdPrefix="settings-ai"
+            adapter={{
+              list: () => services.ai.getMyAiConfigs(),
+              create: (input) => services.ai.createMyAiConfig(input),
+              update: (id, input) => services.ai.updateMyAiConfig(id, input),
+              remove: (id) => services.ai.deleteMyAiConfig(id),
+              enable: (id) => services.ai.enableMyAiConfig(id),
+              disable: (id) => services.ai.disableMyAiConfig(id),
+              test: (input) => services.ai.testMyAiConfig(input),
+              listModels: (input) => services.ai.listMyAiModels(input),
+            }}
+          />
         </Paper>
         ) : null}
 
         {showAppUpdate ? <AppUpdateCard /> : null}
         {!accountsEnabled && sync ? <SyncPanel sync={sync} /> : null}
       </Stack>
-
-      {!accountsEnabled ? (
-      <Dialog open={removeAiOpen} onClose={() => setRemoveAiOpen(false)}>
-        <DialogTitle>清除个人 AI 配置？</DialogTitle>
-        <DialogContent>
-          <DialogContentText>清除后需要重新填写 API Key 才能再次使用 AI 生成。</DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRemoveAiOpen(false)} disabled={aiBusy}>取消</Button>
-          <Button color="error" onClick={() => void handleRemoveAi()} disabled={aiBusy} data-testid="settings-ai-remove-confirm">
-            确认清除
-          </Button>
-        </DialogActions>
-      </Dialog>
-      ) : null}
 
       <Dialog open={clearOpen} onClose={() => setClearOpen(false)}>
         <DialogTitle>清空全部本地数据？</DialogTitle>

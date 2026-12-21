@@ -29,6 +29,9 @@ import { AI_GENERATION_LIMITS } from '@tripatlas/core/ai';
 import { diffTrips } from '@tripatlas/core/edit';
 import type {
   AiConfigInput as UiAiConfigInput,
+  AiConfigProfileInput,
+  AiConfigProfileView,
+  AiConfigTestInput,
   AiConnectionTestView,
   AiGenerationJob,
   OnlineItineraryBundle,
@@ -227,7 +230,8 @@ function attachmentToReceipt(meta: AttachmentMeta): import('@tripatlas/core/cont
   };
 }
 
-function toAiConfigInput(input: UiAiConfigInput): {
+function toAiConfigInput(input: AiConfigProfileInput | UiAiConfigInput): {
+  name?: string;
   protocol: import('@tripatlas/core').AiProtocol;
   baseUrl: string;
   model: string;
@@ -239,6 +243,7 @@ function toAiConfigInput(input: UiAiConfigInput): {
   timeoutSeconds?: number | null;
 } {
   return {
+    ...('name' in input && input.name !== undefined ? { name: input.name } : {}),
     protocol: input.protocol,
     baseUrl: input.base_url,
     model: input.model,
@@ -267,6 +272,17 @@ function toUserAiConfigView(
     timeout_mode: view.timeoutMode,
     timeout_seconds: view.timeoutSeconds,
     last_test: { ok: null, code: null, tested_at: null },
+  };
+}
+
+function toAiConfigProfileView(view: Awaited<ReturnType<WorkspaceApp['ai']['getConfig']>>): AiConfigProfileView {
+  return {
+    ...toUserAiConfigView(view),
+    id: view.id,
+    name: view.name,
+    enabled: view.enabled,
+    created_at: view.updatedAt,
+    updated_at: view.updatedAt,
   };
 }
 
@@ -742,8 +758,29 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
     async removeMyAiConfig() {
       await app.ai.removeConfig();
     },
-    async testMyAiConfig(input): Promise<AiConnectionTestView> {
-      const result = await app.ai.testConnection(toAiConfigInput(input));
+    async getMyAiConfigs() {
+      return (await app.ai.listConfigs()).map(toAiConfigProfileView);
+    },
+    async createMyAiConfig(input) {
+      return toAiConfigProfileView(await app.ai.createConfig(toAiConfigInput(input)));
+    },
+    async updateMyAiConfig(id, input) {
+      return toAiConfigProfileView(await app.ai.updateConfig(id, toAiConfigInput(input)));
+    },
+    async deleteMyAiConfig(id) {
+      await app.ai.deleteConfig(id);
+    },
+    async enableMyAiConfig(id) {
+      return toAiConfigProfileView(await app.ai.enableConfig(id));
+    },
+    async disableMyAiConfig(id) {
+      return toAiConfigProfileView(await app.ai.disableConfig(id));
+    },
+    async testMyAiConfig(input: AiConfigTestInput): Promise<AiConnectionTestView> {
+      const result = await app.ai.testConnection({
+        ...toAiConfigInput(input),
+        ...(input.config_id ? { configId: input.config_id } : {}),
+      });
       return {
         ok: result.ok,
         code: result.ok ? null : 'AI_CONNECTION_FAILED',
@@ -772,7 +809,6 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         personal_configured: config.configured,
         personal_model: config.configured ? config.model : null,
         platform_available: false,
-        platform_model: null,
         platform_remaining: null,
         default_source: config.configured ? 'personal' : null,
         can_generate: config.configured,
@@ -895,6 +931,14 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       getAiConfig: () => fallbackUnavailable('访问平台管理'),
       saveAiConfig: () => fallbackUnavailable('访问平台管理'),
       removeAiConfig: () => fallbackUnavailable('访问平台管理'),
+      getAiConfigs: () => fallbackUnavailable('访问平台管理'),
+      createAiConfig: () => fallbackUnavailable('访问平台管理'),
+      updateAiConfig: () => fallbackUnavailable('访问平台管理'),
+      deleteAiConfig: () => fallbackUnavailable('访问平台管理'),
+      enableAiConfig: () => fallbackUnavailable('访问平台管理'),
+      disableAiConfig: () => fallbackUnavailable('访问平台管理'),
+      getAiSettings: () => fallbackUnavailable('访问平台管理'),
+      saveAiSettings: () => fallbackUnavailable('访问平台管理'),
       testAiConfig: () => fallbackUnavailable('访问平台管理'),
       listAiModels: () => fallbackUnavailable('访问平台管理'),
     },

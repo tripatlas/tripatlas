@@ -10,13 +10,16 @@ import {
   SessionProvider,
   type AuthPort,
   type OnlineServices,
-  type UserAiConfigView,
+  type AiConfigProfileView,
 } from '../src/online/index.js';
 import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
 
-const VIEW: UserAiConfigView = {
+const PROFILE: AiConfigProfileView = {
+  id: 'cfg-1',
+  name: '????',
+  enabled: true,
   configured: true,
   protocol: 'openai_chat',
   base_url: 'https://ai.example.test/v1',
@@ -29,6 +32,8 @@ const VIEW: UserAiConfigView = {
   timeout_mode: 'auto',
   timeout_seconds: null,
   last_test: { ok: null, code: null, tested_at: null },
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z',
 };
 
 function makeServices(overrides: { ai?: Partial<OnlineServices['ai']>; mcp?: Partial<OnlineServices['mcp']> } = {}): OnlineServices {
@@ -40,9 +45,8 @@ function makeServices(overrides: { ai?: Partial<OnlineServices['ai']>; mcp?: Par
     ...base,
     ai: {
       ...base.ai,
-      getMyAiConfig: vi.fn(async () => VIEW),
-      saveMyAiConfig: vi.fn(async () => VIEW),
-      removeMyAiConfig: vi.fn(async () => undefined),
+      getMyAiConfigs: vi.fn(async () => [PROFILE]),
+      deleteMyAiConfig: vi.fn(async () => undefined),
       testMyAiConfig: vi.fn(async () => ({ ok: true, code: null, message: 'ok', latency_ms: 12, tested_at: '2026-01-01T00:00:00.000Z' })),
       listMyAiModels: vi.fn(async () => []),
       ...overrides.ai,
@@ -103,7 +107,7 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
 
     fireEvent.click(screen.getByTestId('my-ai-remove'));
     fireEvent.click(await screen.findByTestId('my-ai-remove-confirm'));
-    await waitFor(() => expect(services.ai.removeMyAiConfig).toHaveBeenCalled());
+    await waitFor(() => expect(services.ai.deleteMyAiConfig).toHaveBeenCalledWith('cfg-1'));
   });
 
   it('仅在注入本地端口时显示设置入口，链接到本地设置页', async () => {
@@ -184,7 +188,7 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
 
   it('加载失败展示错误与重试', async () => {
     const services = makeServices({
-      ai: { getMyAiConfig: vi.fn().mockRejectedValueOnce(new Error('网络异常')).mockResolvedValueOnce(VIEW) },
+      ai: { getMyAiConfigs: vi.fn().mockRejectedValueOnce(new Error('网络异常')).mockResolvedValueOnce([PROFILE]) },
     });
     renderAccount(services);
     expect((await screen.findByTestId('my-ai-load-error')).textContent).toContain('网络异常');

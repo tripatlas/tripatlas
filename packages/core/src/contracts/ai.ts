@@ -55,11 +55,53 @@ export interface AiConfigInput extends AiGenerationConfigInput {
   api_key?: string;
 }
 
+/** 连接测试输入：`config_id` 指向编辑中的配置，未填 Key 时复用该配置的已保存 Key。 */
+export interface AiConfigTestInput extends AiConfigInput {
+  config_id?: string;
+}
+
 /** 拉取可用模型列表的输入。 */
 export interface AiModelsInput {
   protocol: AiProtocol;
   base_url: string;
   api_key?: string;
+  config_id?: string;
+}
+
+/** 多组 AI 配置中的一项（个人 / 平台共用视图字段；Key 只写不读）。 */
+export interface AiConfigProfileView extends UserAiConfigView {
+  id: string;
+  name: string;
+  enabled: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** 平台 AI 配置项视图（仅管理员可见）。 */
+export interface PlatformAiConfigProfileView extends AiConfigProfileView {
+  updated_by: string | null;
+}
+
+/** 新增 / 编辑配置项输入；`name` 缺省时沿用原名或自动命名。 */
+export interface AiConfigProfileInput extends AiConfigInput {
+  name?: string;
+}
+
+/** 平台配置项输入。 */
+export type PlatformAiConfigProfileInput = AiConfigProfileInput;
+
+/** 平台全局配额设置（对所有平台配置项共同生效）。 */
+export interface PlatformAiSettingsView {
+  daily_limit: number;
+  max_concurrency: number;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+/** 平台全局配额写入。 */
+export interface PlatformAiSettingsInput {
+  daily_limit: number;
+  max_concurrency: number;
 }
 
 /** 模型下拉选项。 */
@@ -153,7 +195,6 @@ export interface AiGenerationOptionsView {
   personal_configured: boolean;
   personal_model: string | null;
   platform_available: boolean;
-  platform_model: string | null;
   platform_remaining: number | null;
   default_source: AiGenerationSource | null;
   can_generate: boolean;
@@ -167,7 +208,8 @@ export interface AiGenerationJob {
   plan_id: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   source: AiGenerationSource;
-  model: string;
+  /** 平台来源不向普通用户暴露模型名称，固定为 null；个人来源为本人配置的模型。 */
+  model: string | null;
   draft_id: string | null;
   error_code: string | null;
   error_message: string | null;

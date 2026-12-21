@@ -176,11 +176,50 @@ export interface AiConfigInput extends AiGenerationConfigInput {
   api_key?: string;
 }
 
-/** 平台配置写入。 */
+/** 平台配置写入（兼容旧单配置入口）。 */
 export interface PlatformAiConfigInput extends AiConfigInput {
   enabled: boolean;
   daily_limit: number;
   max_concurrency: number;
+}
+
+/** 多配置写入入参。 */
+export interface AiConfigProfileInput extends AiConfigInput {
+  name?: string;
+}
+
+export type PlatformAiConfigProfileInput = AiConfigProfileInput;
+
+/** 个人 AI 配置项。 */
+export interface AiConfigProfileView extends UserAiConfigView {
+  id: string;
+  name: string;
+  enabled: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/** 平台 AI 配置项。 */
+export interface PlatformAiConfigProfileView extends AiConfigProfileView {
+  updated_by: string | null;
+}
+
+/** 平台全局 AI 设置。 */
+export interface PlatformAiSettingsView {
+  daily_limit: number;
+  max_concurrency: number;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export interface PlatformAiSettingsInput {
+  daily_limit: number;
+  max_concurrency: number;
+}
+
+/** 连通测试入参（`config_id` 复用该配置已保存的 Key）。 */
+export interface AiConfigTestInput extends AiConfigInput {
+  config_id?: string;
 }
 
 /** 从供应商读取可选模型的入参（`api_key` 省略 = 复用已保存 Key）。 */
@@ -188,6 +227,7 @@ export interface AiModelsInput {
   protocol: AiProtocol;
   base_url: string;
   api_key?: string;
+  config_id?: string;
 }
 
 /** 供应商模型选项（同一网关可按模型返回建议协议与入口地址）。 */
@@ -217,7 +257,6 @@ export interface AiGenerationOptionsView {
   personal_configured: boolean;
   personal_model: string | null;
   platform_available: boolean;
-  platform_model: string | null;
   platform_remaining: number | null;
   default_source: AiGenerationSource | null;
   can_generate: boolean;
@@ -231,7 +270,7 @@ export interface AiGenerationJob {
   plan_id: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   source: AiGenerationSource;
-  model: string;
+  model: string | null;
   draft_id: string | null;
   error_code: string | null;
   error_message: string | null;
@@ -256,7 +295,18 @@ export const aiApi = {
   saveMyConfig: (body: AiConfigInput) =>
     request<UserAiConfigView>('/api/me/ai-config', { method: 'PUT', body }),
   deleteMyConfig: () => request<void>('/api/me/ai-config', { method: 'DELETE' }),
-  testMyConfig: (body: AiConfigInput) =>
+  getMyConfigs: () => request<AiConfigProfileView[]>('/api/me/ai-configs'),
+  createMyConfig: (body: AiConfigProfileInput) =>
+    request<AiConfigProfileView>('/api/me/ai-configs', { method: 'POST', body }),
+  updateMyConfig: (id: string, body: AiConfigProfileInput) =>
+    request<AiConfigProfileView>(`/api/me/ai-configs/${encodeURIComponent(id)}`, { method: 'PUT', body }),
+  deleteMyConfigById: (id: string) =>
+    request<void>(`/api/me/ai-configs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  enableMyConfig: (id: string) =>
+    request<AiConfigProfileView>(`/api/me/ai-configs/${encodeURIComponent(id)}/enable`, { method: 'POST', body: {} }),
+  disableMyConfig: (id: string) =>
+    request<AiConfigProfileView>(`/api/me/ai-configs/${encodeURIComponent(id)}/disable`, { method: 'POST', body: {} }),
+  testMyConfig: (body: AiConfigTestInput) =>
     request<AiConnectionTestView>('/api/me/ai-config/test', { method: 'POST', body }),
   listMyModels: (body: AiModelsInput) =>
     request<AiModelsView>('/api/me/ai-models', { method: 'POST', body }),
@@ -265,7 +315,21 @@ export const aiApi = {
   adminSaveConfig: (body: PlatformAiConfigInput) =>
     request<PlatformAiConfigView>('/api/admin/ai-config', { method: 'PUT', body }),
   adminDeleteConfig: () => request<void>('/api/admin/ai-config', { method: 'DELETE' }),
-  adminTestConfig: (body: AiConfigInput) =>
+  adminGetConfigs: () => request<PlatformAiConfigProfileView[]>('/api/admin/ai-configs'),
+  adminCreateConfig: (body: PlatformAiConfigProfileInput) =>
+    request<PlatformAiConfigProfileView>('/api/admin/ai-configs', { method: 'POST', body }),
+  adminUpdateConfig: (id: string, body: PlatformAiConfigProfileInput) =>
+    request<PlatformAiConfigProfileView>(`/api/admin/ai-configs/${encodeURIComponent(id)}`, { method: 'PUT', body }),
+  adminDeleteConfigById: (id: string) =>
+    request<void>(`/api/admin/ai-configs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminEnableConfig: (id: string) =>
+    request<PlatformAiConfigProfileView>(`/api/admin/ai-configs/${encodeURIComponent(id)}/enable`, { method: 'POST', body: {} }),
+  adminDisableConfig: (id: string) =>
+    request<PlatformAiConfigProfileView>(`/api/admin/ai-configs/${encodeURIComponent(id)}/disable`, { method: 'POST', body: {} }),
+  adminGetSettings: () => request<PlatformAiSettingsView>('/api/admin/ai-settings'),
+  adminSaveSettings: (body: PlatformAiSettingsInput) =>
+    request<PlatformAiSettingsView>('/api/admin/ai-settings', { method: 'PUT', body }),
+  adminTestConfig: (body: AiConfigTestInput) =>
     request<AiConnectionTestView>('/api/admin/ai-config/test', { method: 'POST', body }),
   adminListModels: (body: AiModelsInput) =>
     request<AiModelsView>('/api/admin/ai-models', { method: 'POST', body }),

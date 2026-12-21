@@ -10,7 +10,7 @@ import {
   getHostPort,
   setHostPort,
   type OnlineServices,
-  type UserAiConfigView,
+  type AiConfigProfileView,
 } from '../src/online/index.js';
 import { createStubServices } from './support/serviceStubs.js';
 import { BOUND_BASIC, LOCAL_UNBOUND } from './support/capabilityProfiles.js';
@@ -43,37 +43,28 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
     restoreBackup: vi.fn(async () => ({ restored: true as const, plans: 1, expenses: 0, versions: 0 })),
     clearAllData: vi.fn(async () => undefined),
   };
-  const notConfigured: UserAiConfigView = {
-    configured: false,
-    protocol: null,
-    base_url: '',
-    model: '',
-    has_key: false,
-    key_hint: null,
-    reasoning_effort: 'provider_default',
-    max_tokens_mode: 'auto',
-    max_tokens: null,
-    timeout_mode: 'auto',
-    timeout_seconds: null,
-    last_test: { ok: null, code: null, tested_at: null },
-  };
-  const configured: UserAiConfigView = {
+  const created: AiConfigProfileView = {
+    id: 'cfg-1',
+    name: '?? 1',
+    enabled: false,
     configured: true,
     protocol: 'openai_chat',
     base_url: 'https://example.com/v1',
     model: 'test-model',
     has_key: true,
-    key_hint: '••••1234',
+    key_hint: '????1234',
     reasoning_effort: 'provider_default',
     max_tokens_mode: 'auto',
     max_tokens: null,
     timeout_mode: 'auto',
     timeout_seconds: null,
     last_test: { ok: null, code: null, tested_at: null },
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
   };
-  const saved = vi.fn(async () => configured);
-  services.ai.getMyAiConfig = vi.fn(async () => notConfigured);
-  services.ai.saveMyAiConfig = saved;
+  const saved = vi.fn(async () => created);
+  services.ai.getMyAiConfigs = vi.fn(async () => []);
+  services.ai.createMyAiConfig = saved;
   services.ai.listMyAiModels = vi.fn(async () => []);
   const sync = {
     readConnection: vi.fn(async () => ({
@@ -241,7 +232,7 @@ describe('共享设置页（本地模式）', () => {
     expect(screen.queryByTestId('settings-ai-card')).toBeNull();
     expect(screen.queryByTestId('sync-panel')).toBeNull();
     expect(screen.queryByTestId('app-update-card')).toBeNull();
-    expect(services.ai.getMyAiConfig).not.toHaveBeenCalled();
+    expect(services.ai.getMyAiConfigs).not.toHaveBeenCalled();
     expect(services.sync!.readConnection).not.toHaveBeenCalled();
   });
 });

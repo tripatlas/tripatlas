@@ -31,16 +31,31 @@ import {
   saveMcpConfig,
 } from './mcpConfig.js';
 import {
+  createPlatformConfig,
+  createUserConfig,
   deletePlatformConfig,
+  deletePlatformConfigById,
   deleteUserConfig,
+  deleteUserConfigById,
+  disablePlatformConfig,
+  disableUserConfig,
+  enablePlatformConfig,
+  enableUserConfig,
+  getPlatformConfigByIdView,
   getPlatformConfigView,
+  getPlatformSettingsView,
   getUserConfigView,
+  listPlatformConfigs,
   listPlatformModels,
+  listUserConfigs,
   listUserModels,
   savePlatformConfig,
+  savePlatformSettings,
   saveUserConfig,
   testPlatformConfig,
   testUserConfig,
+  updatePlatformConfig,
+  updateUserConfig,
   type AiConfigActor,
   type AiSettingsDeps,
 } from './settingsService.js';
@@ -69,8 +84,14 @@ const aiConfigSchema = z
       .nullable()
       .optional(),
     api_key: z.string().trim().max(4096).optional(),
+    config_id: z.string().trim().min(1).max(100).optional(),
   })
   .strict();
+
+/** 配置项写入 schema（多组配置）。 */
+const aiConfigProfileSchema = aiConfigSchema
+  .omit({ config_id: true })
+  .extend({ name: z.string().trim().max(60).optional() });
 
 /** 模型列表查询 schema（不需要已选模型）。 */
 const aiModelsSchema = z
@@ -78,6 +99,15 @@ const aiModelsSchema = z
     protocol: z.enum(AI_PROTOCOLS),
     base_url: z.string().trim().min(1, 'Base URL 必填').max(500),
     api_key: z.string().trim().max(4096).optional(),
+    config_id: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict();
+
+/** 平台全局配额 schema。 */
+const platformAiSettingsSchema = z
+  .object({
+    daily_limit: z.number().int().min(1, '每日次数至少 1').max(100, '每日次数最多 100'),
+    max_concurrency: z.number().int().min(1, '并发至少 1').max(5, '并发最多 5'),
   })
   .strict();
 
@@ -154,6 +184,33 @@ export function createAiSettingsRouter(deps: AiSettingsRouteDeps): Router {
     res.status(200).json(await listUserModels(deps, req.user!.id, body));
   });
 
+  router.get('/me/ai-configs', auth, async (req: Request, res: Response) => {
+    res.status(200).json(await listUserConfigs(deps, req.user!.id));
+  });
+
+  router.post('/me/ai-configs', auth, validateBody(aiConfigProfileSchema), async (req: Request, res: Response) => {
+    const body = req.body as z.infer<typeof aiConfigProfileSchema>;
+    res.status(201).json(await createUserConfig(deps, req.user!.id, body));
+  });
+
+  router.put('/me/ai-configs/:id', auth, validateBody(aiConfigProfileSchema), async (req: Request, res: Response) => {
+    const body = req.body as z.infer<typeof aiConfigProfileSchema>;
+    res.status(200).json(await updateUserConfig(deps, req.user!.id, req.params.id!, body));
+  });
+
+  router.delete('/me/ai-configs/:id', auth, async (req: Request, res: Response) => {
+    await deleteUserConfigById(deps, req.user!.id, req.params.id!);
+    res.status(204).end();
+  });
+
+  router.post('/me/ai-configs/:id/enable', auth, async (req: Request, res: Response) => {
+    res.status(200).json(await enableUserConfig(deps, req.user!.id, req.params.id!));
+  });
+
+  router.post('/me/ai-configs/:id/disable', auth, async (req: Request, res: Response) => {
+    res.status(200).json(await disableUserConfig(deps, req.user!.id, req.params.id!));
+  });
+
   /* ── 平台全局配置 ─────────────────────────────────────── */
 
   router.get('/admin/ai-config', auth, guard, async (_req: Request, res: Response) => {
@@ -195,6 +252,64 @@ export function createAiSettingsRouter(deps: AiSettingsRouteDeps): Router {
     async (req: Request, res: Response) => {
       const body = req.body as z.infer<typeof aiModelsSchema>;
       res.status(200).json(await listPlatformModels(deps, body));
+    },
+  );
+
+  router.get('/admin/ai-configs', auth, guard, async (_req: Request, res: Response) => {
+    res.status(200).json(await listPlatformConfigs(deps));
+  });
+
+  router.post(
+    '/admin/ai-configs',
+    auth,
+    guard,
+    validateBody(aiConfigProfileSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof aiConfigProfileSchema>;
+      res.status(201).json(await createPlatformConfig(deps, actorOf(req), body));
+    },
+  );
+
+  router.get('/admin/ai-configs/:id', auth, guard, async (req: Request, res: Response) => {
+    res.status(200).json(await getPlatformConfigByIdView(deps, req.params.id!));
+  });
+
+  router.put(
+    '/admin/ai-configs/:id',
+    auth,
+    guard,
+    validateBody(aiConfigProfileSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof aiConfigProfileSchema>;
+      res.status(200).json(await updatePlatformConfig(deps, actorOf(req), req.params.id!, body));
+    },
+  );
+
+  router.delete('/admin/ai-configs/:id', auth, guard, async (req: Request, res: Response) => {
+    await deletePlatformConfigById(deps, actorOf(req), req.params.id!);
+    res.status(204).end();
+  });
+
+  router.post('/admin/ai-configs/:id/enable', auth, guard, async (req: Request, res: Response) => {
+    res.status(200).json(await enablePlatformConfig(deps, actorOf(req), req.params.id!));
+  });
+
+  router.post('/admin/ai-configs/:id/disable', auth, guard, async (req: Request, res: Response) => {
+    res.status(200).json(await disablePlatformConfig(deps, actorOf(req), req.params.id!));
+  });
+
+  router.get('/admin/ai-settings', auth, guard, async (_req: Request, res: Response) => {
+    res.status(200).json(await getPlatformSettingsView(deps));
+  });
+
+  router.put(
+    '/admin/ai-settings',
+    auth,
+    guard,
+    validateBody(platformAiSettingsSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof platformAiSettingsSchema>;
+      res.status(200).json(await savePlatformSettings(deps, actorOf(req), body));
     },
   );
 

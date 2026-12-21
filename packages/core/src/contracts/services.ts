@@ -45,6 +45,9 @@ import type { ExpenseQuery, Receipt } from './expenses.js';
 import type {
   AiChannels,
   AiConfigInput,
+  AiConfigProfileInput,
+  AiConfigProfileView,
+  AiConfigTestInput,
   AiConnectionTestView,
   AiGenerationJob,
   AiGenerationOptionsView,
@@ -55,7 +58,11 @@ import type {
   McpConfigInput,
   McpConfigView,
   PlatformAiConfigInput,
+  PlatformAiConfigProfileInput,
+  PlatformAiConfigProfileView,
   PlatformAiConfigView,
+  PlatformAiSettingsInput,
+  PlatformAiSettingsView,
   UserAiConfigView,
 } from './ai.js';
 import type { OnlinePublicPlanDTO } from './share.js';
@@ -372,10 +379,18 @@ export interface SharedDraftServices {
 
 /** 共享 AI 端口（个人 AI 配置与行程生成；平台 AI 配额管理在在线管理扩展中）。 */
 export interface SharedAiServices {
+  /** 兼容旧单配置入口：当前启用项（无启用项时返回未配置视图）。 */
   getMyAiConfig(): Promise<UserAiConfigView>;
   saveMyAiConfig(input: AiConfigInput): Promise<UserAiConfigView>;
   removeMyAiConfig(): Promise<void>;
-  testMyAiConfig(input: AiConfigInput): Promise<AiConnectionTestView>;
+  /** 多组配置管理。 */
+  getMyAiConfigs(): Promise<AiConfigProfileView[]>;
+  createMyAiConfig(input: AiConfigProfileInput): Promise<AiConfigProfileView>;
+  updateMyAiConfig(id: string, input: AiConfigProfileInput): Promise<AiConfigProfileView>;
+  deleteMyAiConfig(id: string): Promise<void>;
+  enableMyAiConfig(id: string): Promise<AiConfigProfileView>;
+  disableMyAiConfig(id: string): Promise<AiConfigProfileView>;
+  testMyAiConfig(input: AiConfigTestInput): Promise<AiConnectionTestView>;
   listMyAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
   getChannels(planId: string): Promise<AiChannels>;
   getTxt(planId: string): Promise<string>;
@@ -422,10 +437,20 @@ export interface OnlineAdminServices {
   resetPassword(userId: string): Promise<void>;
   grantSuperadmin(userId: string, reason: string): Promise<void>;
   revokeSuperadmin(userId: string, reason: string): Promise<void>;
+  /** 兼容旧单配置入口：当前启用的平台配置项（无启用项时返回未配置视图）。 */
   getAiConfig(): Promise<PlatformAiConfigView>;
   saveAiConfig(input: PlatformAiConfigInput): Promise<PlatformAiConfigView>;
   removeAiConfig(): Promise<void>;
-  testAiConfig(input: AiConfigInput): Promise<AiConnectionTestView>;
+  /** 多组平台配置与全局配额。 */
+  getAiConfigs(): Promise<PlatformAiConfigProfileView[]>;
+  createAiConfig(input: PlatformAiConfigProfileInput): Promise<PlatformAiConfigProfileView>;
+  updateAiConfig(id: string, input: PlatformAiConfigProfileInput): Promise<PlatformAiConfigProfileView>;
+  deleteAiConfig(id: string): Promise<void>;
+  enableAiConfig(id: string): Promise<PlatformAiConfigProfileView>;
+  disableAiConfig(id: string): Promise<PlatformAiConfigProfileView>;
+  getAiSettings(): Promise<PlatformAiSettingsView>;
+  saveAiSettings(input: PlatformAiSettingsInput): Promise<PlatformAiSettingsView>;
+  testAiConfig(input: AiConfigTestInput): Promise<AiConnectionTestView>;
   listAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
 }
 

@@ -318,12 +318,12 @@ describe('平台内 AI', () => {
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({ protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'gpt-test', api_key: 'sk-owner-12345678' });
     expect(ok.status).toBe(200);
-    const { rows } = await harness.db.query<{ api_key_ciphertext: string }>(
-      'SELECT api_key_ciphertext FROM user_ai_configs WHERE user_id = ?',
+    const { rows } = await harness.db.query<{ id: string; api_key_ciphertext: string }>(
+      'SELECT id, api_key_ciphertext FROM user_ai_configs WHERE user_id = ?',
       [ownerUserId],
     );
     const cipher = String(rows[0]?.api_key_ciphertext ?? '');
-    expect(decryptScopedSecret(cipher, harness.config.secretKey, `user_ai:${ownerUserId}`)).toBe('sk-owner-12345678');
+    expect(decryptScopedSecret(cipher, harness.config.secretKey, `user_ai:${ownerUserId}:${rows[0]?.id}`)).toBe('sk-owner-12345678');
     expect(decryptScopedSecret(cipher, harness.config.secretKey, 'user_ai:someone-else')).toBeNull();
   });
 
@@ -357,9 +357,15 @@ describe('平台内 AI', () => {
         max_concurrency: 1,
       });
     expect(saved.status).toBe(200);
-    expect(saved.body['configured']).toBe(true);
     expect(saved.body['enabled']).toBe(false);
     expect(JSON.stringify(saved.body)).not.toContain('platform-secret-key-1234');
+    const listed = await harness
+      .request()
+      .get('/api/admin/ai-configs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(listed.status).toBe(200);
+    const profileId = String((Array.isArray(listed.body) ? listed.body[0]?.id : listed.body['items']?.[0]?.id) ?? '');
+    expect(profileId).toBeTruthy();
 
     const tested = await harness
       .request()
@@ -369,6 +375,7 @@ describe('平台内 AI', () => {
         protocol: 'gemini_generate',
         base_url: 'https://generativelanguage.googleapis.com/v1beta',
         model: 'gemini-test',
+        config_id: profileId,
       });
     expect(tested.status).toBe(200);
     expect(tested.body['ok']).toBe(true);

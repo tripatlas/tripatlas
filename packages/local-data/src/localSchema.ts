@@ -357,6 +357,33 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX idx_sync_shared_conflicts_plan ON sync_shared_conflicts (plan_id, state, conflict_id)`,
     ],
   },
+  {
+    version: 2,
+    name: 'ai_config_profiles',
+    statements: [
+      `CREATE TABLE ai_configs (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        protocol TEXT NOT NULL,
+        base_url TEXT NOT NULL,
+        model TEXT NOT NULL,
+        reasoning_effort TEXT NOT NULL DEFAULT 'provider_default',
+        max_tokens_mode TEXT NOT NULL DEFAULT 'auto',
+        max_tokens INTEGER,
+        timeout_mode TEXT NOT NULL DEFAULT 'auto',
+        timeout_seconds INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `INSERT INTO ai_configs (id, name, enabled, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, created_at, updated_at)
+       SELECT 'local_default', '默认配置', 1, protocol, base_url, model, reasoning_effort, max_tokens_mode, max_tokens, timeout_mode, timeout_seconds, updated_at, updated_at FROM ai_config WHERE id = 1`,
+      `DROP TABLE ai_config`,
+      `ALTER TABLE ai_jobs ADD COLUMN config_id TEXT`,
+      `CREATE UNIQUE INDEX idx_local_ai_configs_enabled ON ai_configs (enabled) WHERE enabled = 1`,
+      `CREATE INDEX idx_local_ai_jobs_config ON ai_jobs (config_id, created_at DESC)`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -369,7 +396,7 @@ export const LOCAL_TABLES: readonly string[] = [
   'expenses',
   'drafts',
   'templates',
-  'ai_config',
+  'ai_configs',
   'ai_jobs',
   'attachments',
 ];
@@ -436,9 +463,9 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'source_channel', 'status', 'created_at', 'adopted_version_id',
   ],
   templates: ['id', 'name', 'data_json', 'created_at', 'updated_at'],
-  ai_config: ['id', 'protocol', 'base_url', 'model', 'reasoning_effort', 'max_tokens_mode', 'max_tokens', 'timeout_mode', 'timeout_seconds', 'updated_at'],
+  ai_configs: ['id', 'name', 'enabled', 'protocol', 'base_url', 'model', 'reasoning_effort', 'max_tokens_mode', 'max_tokens', 'timeout_mode', 'timeout_seconds', 'created_at', 'updated_at'],
   ai_jobs: [
-    'id', 'plan_id', 'mode', 'status', 'model', 'draft_id', 'error_code',
+    'id', 'plan_id', 'mode', 'status', 'config_id', 'model', 'draft_id', 'error_code',
     'error_message', 'request_json', 'client_mutation_id', 'created_at', 'finished_at',
   ],
   attachments: [
