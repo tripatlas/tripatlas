@@ -1,5 +1,5 @@
 /**
- * 持久化 Trip v1 的读写辅助：
+ * 持久化行程的读写辅助：
  * - 写入前：校验 + 规范化 + 编译（拿只读视图与阶段）
  * - 读取时：把存储的 v1 真源编译成只读 TripData 视图（渲染器 / UI / 导出 / 分享共用）
  */
@@ -7,7 +7,7 @@ import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripR
 import type { Trip } from './types.js';
 import { validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
 
-/** 判断未知值是否是 Trip v1 作者态（唯一支持的持久化格式）。 */
+/** 判断未知值是否是行程作者态（唯一支持的持久化格式）。 */
 export function isTripV1(raw: unknown): raw is Trip {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
   const record = raw as Record<string, unknown>;
@@ -109,7 +109,7 @@ export function tripPlanContextFromPlan(plan: unknown): TripPlanContext {
 }
 
 /**
- * 从 Trip v1 自身推导一个中性的计划上下文（模板 / 无计划归属的草稿展示用）。
+ * 从行程自身推导一个中性的计划上下文（模板 / 无计划归属的草稿展示用）。
  * 天数取 days.length，出发地留空（回程校验只要求有返程交通步骤）。
  */
 export function tripPlanContextFromTrip(trip: Trip): TripPlanContext {
@@ -147,7 +147,7 @@ export interface StoredTripResult extends CompileTripResult {
 
 /**
  * 读取持久化的 v1 真源并编译成只读视图。
- * 存储里只允许 Trip v1；其它形状（旧格式 / 损坏数据）直接抛错，不做兼容回退。
+ * 存储里只允许行程；其它形状（旧格式 / 损坏数据）直接抛错，不做兼容回退。
  */
 export function compileStoredTrip(raw: unknown, plan: unknown): StoredTripResult {
   const context = tripPlanContextFromPlan(plan);

@@ -56,7 +56,7 @@ export interface ItineraryVersionSummary {
 
 /** 行程版本详情。 */
 export interface ItineraryVersionView extends ItineraryVersionSummary {
-  /** Trip v1 作者态（唯一真源，编辑操作作用于它）。 */
+  /** 行程作者态（唯一真源，编辑操作作用于它）。 */
   trip: Trip;
   /** 编译后的只读视图（渲染 / 导出 / 分享用）。 */
   data: TripData;
@@ -68,7 +68,7 @@ export interface ItineraryVersionView extends ItineraryVersionSummary {
 export interface ItineraryView {
   versions: ItineraryVersionSummary[];
   active: ItineraryVersionSummary | null;
-  /** Trip v1 作者态；无生效版本时为 null。 */
+  /** 行程作者态；无生效版本时为 null。 */
   trip: Trip | null;
   /** 编译后的只读视图；无生效版本时为 null。 */
   data: TripData | null;
@@ -120,7 +120,7 @@ function parseJson<T>(text: string | null | undefined, fallback: T): T {
   }
 }
 
-/** 把存储的 Trip v1 编译成只读视图；损坏或旧格式数据直接报错。 */
+/** 把存储的行程编译成只读视图；损坏或旧格式数据直接报错。 */
 function compileStoredRow(
   row: Pick<ItineraryVersionRow, 'data_json'>,
   plan: unknown,
@@ -207,7 +207,7 @@ export async function createVersion(
   planId: string,
   userId: string,
   input: {
-    /** Trip v1 作者态整份（导入 / 恢复 / AI 采纳）。 */
+    /** 行程作者态整份（导入 / 恢复 / AI 采纳）。 */
     payload?: Record<string, unknown>;
     /** 相对基准版本的语义操作（就地编辑 / AI 补丁）。 */
     ops?: Record<string, unknown>[];
@@ -226,7 +226,7 @@ export async function createVersion(
   if (hasOps === (input.payload !== undefined)) {
     throw AppError.validation(
       { reason: 'payload_or_ops_required' },
-      '创建版本必须且只能提供 payload（Trip v1）或 ops 之一',
+      '创建版本必须且只能提供 payload（行程）或 ops 之一',
     );
   }
   const planRow = await deps.plans.findById(planId);
@@ -247,7 +247,7 @@ export async function createVersion(
     derivedFrom = baseRow.id;
     const baseTrip = parseJson<unknown>(baseRow.data_json, null);
     if (!isTripV1(baseTrip)) {
-      throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是 Trip v1 作者态');
+      throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是行程作者态');
     }
     try {
       rawTrip = applyTripOps(baseTrip, input.ops as unknown as TripOp[]);
@@ -267,7 +267,7 @@ export async function createVersion(
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },
-      error instanceof Error ? error.message : '行程未通过 Trip v1 校验',
+      error instanceof Error ? error.message : '行程未通过行程校验',
     );
   }
   const trip = prepared.trip;

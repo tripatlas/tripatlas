@@ -1,5 +1,5 @@
 /**
- * 外部 AI 返回的完整 Trip v1 JSON 解析工具。
+ * 外部 AI 返回的完整行程 JSON 解析工具。
  *
  * - 允许 ```json 围栏与 {trip:{...}} 包装；
  * - 只做 JSON 提取与 `isTripV1` 结构判断，语义校验交给 `prepareStoredTrip`；
@@ -9,7 +9,7 @@ import { isTripV1, type Trip } from '@tripatlas/core';
 
 export type ParsedTripV1Json = { ok: true; trip: Trip } | { ok: false; message: string };
 
-/** 解析 Trip v1 JSON 文本（允许 ```json 围栏与 {trip:{...}} 包装）。 */
+/** 解析行程 JSON 文本（允许 ```json 围栏与 {trip:{...}} 包装）。 */
 export function parseTripV1Json(raw: string): ParsedTripV1Json {
   let text = raw.trim();
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);

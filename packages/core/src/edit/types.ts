@@ -1,6 +1,6 @@
 /**
- * 地点编辑面板提交的字段补丁类型（UI 表单 → Trip v1 语义操作）。
- * 只描述「用户改了哪些字段」；真正落到 Trip v1 由 `trip/ops.ts` 完成。
+ * 地点编辑面板提交的字段补丁类型（UI 表单 → 行程语义操作）。
+ * 只描述「用户改了哪些字段」；真正落到行程由 `trip/ops.ts` 完成。
  */
 
 import type { PlaceType, Verdict } from '../types/index.js';

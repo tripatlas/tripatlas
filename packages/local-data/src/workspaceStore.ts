@@ -78,11 +78,11 @@ function parseJson<T>(value: unknown, fallback: T): T {
 
 function parseStoredTrip(value: unknown): Trip {
   const raw = typeof value === 'string' ? parseJson<unknown>(value, null) : value;
-  if (!isTripV1(raw)) throw new Error('存储的行程数据不是 Trip v1 作者态（v:1），无法读取');
+  if (!isTripV1(raw)) throw new Error('存储的行程数据不是行程作者态（v:1），无法读取');
   return raw;
 }
 
-/** 把存储列中的 Trip v1 真源编译成只读视图 + 真源。 */
+/** 把存储列中的行程真源编译成只读视图 + 真源。 */
 function readStoredTrip(value: unknown, plan: Plan | undefined): { trip: Trip; data: TripData; phases: ItineraryVersionDetail['phases'] } {
   const trip = parseStoredTrip(value);
   const compiled = compileStoredTrip(trip, plan ?? tripPlanContextFromTrip(trip));

@@ -27,7 +27,7 @@ import { createLocalUiServices } from '../src/sharedServices.js';
 const tempDirs: string[] = [];
 const drivers: Array<{ close(): Promise<void> }> = [];
 
-/** 合法 Trip v1 作者态：上海往返杭州 2 天 1 晚。 */
+/** 合法行程作者态：上海往返杭州 2 天 1 晚。 */
 function tripV1(title: string): Trip {
   return {
     v: 1,

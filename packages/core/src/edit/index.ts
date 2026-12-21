@@ -1,7 +1,7 @@
 /**
  * 行程编译视图的差异对比（`@tripatlas/core/edit`）。
  *
- * Trip v1 的编辑已经收口到 `trip/ops.ts`（作者态语义操作），这里只保留
+ * 行程的编辑已经收口到 `trip/ops.ts`（作者态语义操作），这里只保留
  * 草稿评审页需要的只读视图对比：`diffTrips(before, after)` 与摘要函数。
  */
 

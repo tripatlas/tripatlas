@@ -1,5 +1,5 @@
 /**
- * 导入页（Trip v1 JSON 唯一入口）Web 流程：
+ * 导入页（行程 JSON 唯一入口）Web 流程：
  * 粘贴/选择 JSON → 本地校验预览 → 无生效版本可直接采纳或先存草稿；已有行程只生成草稿进确认页；
  * 非法 JSON 与非 v1 载荷被明确拦截。
  */
@@ -85,7 +85,7 @@ async function openImportPage(): Promise<HTMLTextAreaElement> {
   return (await screen.findByPlaceholderText(/粘贴完整行程 JSON/)) as HTMLTextAreaElement;
 }
 
-describe('Trip v1 JSON 导入页', () => {
+describe('行程 JSON 导入页', () => {
   beforeEach(async () => {
     fakeServer.install();
     fakeServer.reset();
@@ -120,7 +120,7 @@ describe('Trip v1 JSON 导入页', () => {
     await waitFor(() => expect(fakeServer.state.versions).toHaveLength(1), { timeout: 10000 });
     const version = fakeServer.state.versions[0]!;
     expect(version.version_no).toBe(1);
-    // 真源只存 Trip v1；展示视图由编译产出
+    // 真源只存行程；展示视图由编译产出
     expect(version.trip?.v).toBe(1);
     expect(version.trip?.title).toBe('婺源一日');
     expect(version.data['title']).toBe('婺源一日');

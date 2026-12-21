@@ -1,5 +1,5 @@
 /**
- * Trip v1：行程的唯一作者态结构（AI 生成 / 草稿 / 版本持久化都用它）。
+ * 行程：行程的唯一作者态结构（AI 生成 / 草稿 / 版本持久化都用它）。
  *
  * 设计原则：
  * - 单一事实源：价格挂在产生它的对象上（move.cost / ticket / meals.*.cost / night.cost / extras），
@@ -156,7 +156,7 @@ export interface Trip {
   extras?: TripExtra[];
 }
 
-/** 固定的 trip v1 预算类别（与渲染器预算类别一致）。 */
+/** 固定的行程预算类别（与渲染器预算类别一致）。 */
 export const TRIP_BUDGET_CATEGORIES: readonly TripBudgetCategory[] = [
   '城际交通',
   '住宿',

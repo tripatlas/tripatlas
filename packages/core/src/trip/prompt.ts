@@ -1,6 +1,6 @@
 /**
- * Trip v1 提示词（整份生成；局部编辑见 patch.ts）。
- * 只描述 Trip v1 一份结构：价格挂在所属对象上、步骤链式衔接、住宿按天给 night。
+ * 行程提示词（整份生成；局部编辑见 patch.ts）。
+ * 只描述行程一份结构：价格挂在所属对象上、步骤链式衔接、住宿按天给 night。
  * 不写「不确定就标注需现场确认」这种会污染全文的兜底。
  */
 import type { TripPlanContext } from './validate.js';

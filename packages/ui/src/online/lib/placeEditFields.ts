@@ -24,7 +24,7 @@ import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 import type { Trip, TripOp, TripPlacePatch, TripPlaceRatingPatch, TripPlaceType } from '@tripatlas/core';
 
-/** 只读视图的旧地点类型 → Trip v1 地点类型。 */
+/** 只读视图的旧地点类型 → 行程地点类型。 */
 const LEGACY_TO_TRIP_PLACE_TYPE: Record<string, TripPlaceType> = {
   spot: 'spot',
   food: 'food',
@@ -34,7 +34,7 @@ const LEGACY_TO_TRIP_PLACE_TYPE: Record<string, TripPlaceType> = {
   road: 'station',
 };
 
-/** 详情栏「地点属性」提交 → Trip v1 `updatePlace` 操作。 */
+/** 详情栏「地点属性」提交 → 行程 `updatePlace` 操作。 */
 export function opForAttrsPatch(trip: Trip, placeId: string, patch: PlaceAttrsPatch): TripOp {
   if (placeId.startsWith('__')) throw new Error('合成地点不可编辑');
   if (!trip.places[placeId]) throw new Error('地点不存在');
@@ -49,7 +49,7 @@ export function opForAttrsPatch(trip: Trip, placeId: string, patch: PlaceAttrsPa
   return { op: 'updatePlace', place_id: placeId, patch: next };
 }
 
-/** 详情栏「口碑」提交 → Trip v1 `updatePlace` 操作（只保留 verdict / duration / evidence）。 */
+/** 详情栏「口碑」提交 → 行程 `updatePlace` 操作（只保留 verdict / duration / evidence）。 */
 export function opForRatingPatch(trip: Trip, placeId: string, patch: RatingPatch): TripOp {
   if (!trip.places[placeId]) throw new Error('地点不存在');
   if ('score' in patch || 'platform' in patch || 'ticket' in patch) {
@@ -135,7 +135,7 @@ export function placeAttrTextFields(place: Place): EditTextField[] {
 }
 
 /**
- * 口碑的文本表单项（Trip v1 只保留判断类字段：时长 / 取舍依据）。
+ * 口碑的文本表单项（行程只保留判断类字段：时长 / 取舍依据）。
  *
  * @param rating 口碑条目（可缺省）
  * @returns 表单项

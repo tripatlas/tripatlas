@@ -219,13 +219,13 @@ export interface OnlineItineraryBundle {
   activeDetail: ItineraryVersionDetail | null;
 }
 
-/** 保存行程版本入参：提交一组 Trip v1 语义操作（就地编辑），或整份 Trip v1（导入 / 回退）。 */
+/** 保存行程版本入参：提交一组行程语义操作（就地编辑），或整份行程（导入 / 回退）。 */
 export interface OnlineSaveItineraryVersionInput {
   planId: string;
   source: ItineraryVersionDetail['source'];
   /** 相对于基准版本（缺省为当前生效版本）要应用的语义操作。 */
   ops?: TripOp[];
-  /** 整份 Trip v1 作者态（导入 / 恢复等无基准场景）。 */
+  /** 整份行程作者态（导入 / 恢复等无基准场景）。 */
   trip?: Trip;
   importLevel?: 'L0' | 'L1' | 'L2' | 'L3';
   note?: string;

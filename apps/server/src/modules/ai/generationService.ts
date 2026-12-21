@@ -114,7 +114,7 @@ interface RequestSnapshot {
   base_version_id?: string;
   /** 基准版本号（仅用于提示词展示）。 */
   version_no?: number;
-  /** 基准版本的 Trip v1 作者态（编辑补丁的基准）。 */
+  /** 基准版本的行程作者态（编辑补丁的基准）。 */
   base_trip?: Trip;
 }
 
@@ -326,7 +326,7 @@ export async function createGenerationJob(
     }
     let baseTrip: Trip;
     try {
-      // 版本 data_json 只存 Trip v1 作者态。
+      // 版本 data_json 只存行程作者态。
       const parsed = JSON.parse(active.data_json) as unknown;
       if (!isTripV1(parsed)) throw new Error('invalid');
       baseTrip = parsed;
@@ -704,7 +704,7 @@ export class AiGenerationRunner {
             plan: tripPlan,
             extra_requirements: snapshot.extra_requirements ?? '',
           });
-      // 统一跟随供应商时，Trip v1 生成按 low 思考强度运行：既保留规划推理，又避免思考耗尽输出额度。
+      // 统一跟随供应商时，行程生成按 low 思考强度运行：既保留规划推理，又避免思考耗尽输出额度。
       const effectiveEffort = config.reasoningEffort === 'provider_default' ? 'low' : config.reasoningEffort;
       const limits = resolveAiGenerationLimits(
         {
@@ -782,7 +782,7 @@ export class AiGenerationRunner {
               '',
               isEdit
                 ? '请只修正上述问题并重新输出完整的补丁 JSON 对象（{"reply":"…","ops":[…]}，不要解释、不要代码围栏）。'
-                : '请只修正上述问题并重新输出完整的 Trip v1 JSON 对象（以 {"v":1 开头，不要解释、不要代码围栏）。',
+                : '请只修正上述问题并重新输出完整的行程 JSON 对象（以 {"v":1 开头，不要解释、不要代码围栏）。',
             ].join('\n');
             continue;
           }
@@ -906,7 +906,7 @@ function accumulateUsage(acc: UsageAccumulator, usage: AiProviderUsage | undefin
   acc.total_tokens += usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
 }
 
-/** 把平台快照计划转成 Trip v1 提示词入参（null 日期转 undefined）。 */
+/** 把平台快照计划转成行程提示词入参（null 日期转 undefined）。 */
 function toTripPlan(plan: PlatformPromptPlan): TripPromptInput['plan'] {
   return {
     ...plan,

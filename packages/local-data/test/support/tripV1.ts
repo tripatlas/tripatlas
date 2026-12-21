@@ -10,7 +10,7 @@ export interface TripFixtureOptions {
   dinnerCost?: TripCost;
 }
 
-/** 生成一份最小但可通过 Trip v1 校验的行程（含去程/返程城际交通与住宿）。 */
+/** 生成一份最小但可通过行程校验的行程（含去程/返程城际交通与住宿）。 */
 export function minimalTrip(title: string, options: TripFixtureOptions = {}): Trip {
   const {
     days = 1,

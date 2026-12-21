@@ -24,7 +24,7 @@ import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 import type { Trip } from '@tripatlas/core';
 
-/** 合法 Trip v1 作者态（仅用于满足版本/草稿视图的 trip 字段，渲染仍用 data/payload）。 */
+/** 合法行程作者态（仅用于满足版本/草稿视图的 trip 字段，渲染仍用 data/payload）。 */
 const TRIP_V1: Trip = {
   v: 1,
   title: '大理行程',

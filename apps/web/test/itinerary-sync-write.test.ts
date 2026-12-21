@@ -166,7 +166,7 @@ describe('Web 行程版本同步命令写路径', () => {
     expect(command.command).toBe('version.create');
     expect(command.payload['base_version_id']).toBe('v-old');
     expect(command.payload['source']).toBe('restore');
-    // 回退提交的是基准版本完整的 Trip v1 作者态（不是编译后的只读视图）。
+    // 回退提交的是基准版本完整的行程作者态（不是编译后的只读视图）。
     expect(command.payload['payload']).toEqual(TRIP_V1);
 
     const legacyCalls = installFetch({ bound: false });

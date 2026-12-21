@@ -44,7 +44,7 @@ export interface DraftSummary {
 export interface DraftView extends DraftSummary {
   /** 编译后的只读视图（渲染 / 对比用）。 */
   payload: TripData;
-  /** Trip v1 作者态（唯一真源）。 */
+  /** 行程作者态（唯一真源）。 */
   trip: Trip;
   issues: DraftIssue[];
   reply: string | null;
@@ -57,7 +57,7 @@ export interface DraftView extends DraftSummary {
 }
 
 export interface CreateDraftInput {
-  /** Trip v1 作者态。 */
+  /** 行程作者态。 */
   trip: Trip;
   source_channel: DraftSourceChannel;
   /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */

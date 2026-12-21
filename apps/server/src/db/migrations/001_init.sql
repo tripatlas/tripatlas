@@ -199,7 +199,7 @@ CREATE TABLE drafts (
   id                 TEXT PRIMARY KEY,
   plan_id            TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
   version_no         INTEGER NOT NULL,
-  payload            TEXT NOT NULL, -- Trip v1 JSON（作者态单一真源；读取时编译为只读视图）
+  payload            TEXT NOT NULL, -- 行程 JSON（作者态单一真源；读取时编译为只读视图）
   issues             TEXT, -- JSON 数组：待处理提示
   source_channel     TEXT NOT NULL, -- ai_mcp | platform_ai | manual
   status             TEXT NOT NULL, -- pending | adopted | rejected；过期由 expires_at 推导
@@ -310,7 +310,7 @@ CREATE TABLE itinerary_versions (
   plan_id                TEXT NOT NULL REFERENCES plans(id),
   version_no             INTEGER NOT NULL,
   display_order          INTEGER NOT NULL DEFAULT 0,
-  data_json              TEXT NOT NULL, -- Trip v1 JSON（作者态单一真源；读取时编译为只读视图）
+  data_json              TEXT NOT NULL, -- 行程 JSON（作者态单一真源；读取时编译为只读视图）
   phases_json            TEXT NOT NULL DEFAULT '[]',
   fingerprint            TEXT NOT NULL,
   contract_version       TEXT NOT NULL,

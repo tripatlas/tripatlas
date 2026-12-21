@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 import { buildTripV1, cloneTrip, type Trip } from './helpers/tripV1.js';
 
-/** 两天合法 Trip v1 行程（含地点 / 交通 / 餐食 / 住宿费用）。 */
+/** 两天合法行程（含地点 / 交通 / 餐食 / 住宿费用）。 */
 function buildTrip(title = 'AI 合成行程'): Trip {
   const trip = buildTripV1(title, {
     days: 2,
@@ -62,7 +62,7 @@ function buildTrip(title = 'AI 合成行程'): Trip {
   return trip;
 }
 
-/** 作为 MCP 工具参数时把 Trip v1 转成 JSON 对象记录。 */
+/** 作为 MCP 工具参数时把行程转成 JSON 对象记录。 */
 function tripArg(trip: Trip | Record<string, unknown>): Record<string, unknown> {
   return trip as unknown as Record<string, unknown>;
 }
@@ -350,7 +350,7 @@ describe('公开 MCP 端点', () => {
     const payload = ok.body['result']['structuredContent'];
     expect(payload['plan_id']).toBe(planA);
     expect(payload['version_no']).toBe(1);
-    // 返回 Trip v1 作者态与编译后的只读视图。
+    // 返回行程作者态与编译后的只读视图。
     expect(payload['trip']['v']).toBe(1);
     expect(payload['trip']['title']).toBe('AI 合成行程');
     expect(payload['data']['title']).toBe('AI 合成行程');
@@ -416,7 +416,7 @@ describe('公开 MCP 端点', () => {
     expect(wrongDays.body['result']['isError']).toBe(true);
     expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('2 天');
 
-    // 不合法的 Trip v1（缺 days）→ 工具错误。
+    // 不合法的行程（缺 days）→ 工具错误。
     const broken = tripArg(cloneTrip(buildTrip()));
     delete broken['days'];
     const invalid = await callTool(ownerMcpToken, 'create_draft', { plan_id: planA, trip: broken });
@@ -441,7 +441,7 @@ describe('公开 MCP 端点', () => {
     expect(String(forbidden.body['result']['content'][0]['text'])).toContain('权限');
   });
 
-  it('空计划从零生成：get_trip 返回计划资料 / Trip v1 写作规范，create_draft 提交首版草稿', async () => {
+  it('空计划从零生成：get_trip 返回计划资料 / 行程写作规范，create_draft 提交首版草稿', async () => {
     const brief = await callTool(ownerMcpToken, 'get_trip', { plan_id: planB });
     expect(brief.body['result']['isError']).toBe(false);
     const info = brief.body['result']['structuredContent'] as Record<string, unknown>;

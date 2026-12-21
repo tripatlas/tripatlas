@@ -5,7 +5,7 @@
  * 验收口径（规格 结构级 + 属性级）：
  * - 地点 chip 拖拽 → 当天 `place_keys` 顺序变化；
  * - 拖到另一天卡片 → 跨天移动；
- * - 点交通段的「方式」标签 → 按 Trip v1 语义方式循环切换（air → rail → bus → drive → cableway → shuttle → boat → taxi → transit → walk → air），视图标签同步变化；
+ * - 点交通段的「方式」标签 → 按行程语义方式循环切换（air → rail → bus → drive → cableway → shuttle → boat → taxi → transit → walk → air），视图标签同步变化；
  * - 看点行尾「+」→ 输入名称 → 回车新增地点；
  * - 点地点 chip → 右侧详情栏，改名称后行程上的 chip 立刻变。
  *

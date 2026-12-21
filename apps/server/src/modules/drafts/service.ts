@@ -7,7 +7,7 @@
  * - 只有「采纳」才由行程域 `createVersion` 落一个**新版本**（`source = 'ai'`，
  * `note = 采纳自草稿（基于 vN）`），人确认才生效（规格 §2.5）。
  *
- * 【载荷口径复用】草稿的 `payload` 存 Trip v1 作者态，必须通过与落版本**同一套**校验 ——
+ * 【载荷口径复用】草稿的 `payload` 存行程作者态，必须通过与落版本**同一套**校验 ——
  * 这里直接复用共享的 `prepareStoredTrip`，读取时再编译成只读视图。
  *
  * 【TTL 30 天】过期不是错误状态，而是**时间推导**：
@@ -86,7 +86,7 @@ export interface DraftSummary {
 export interface DraftView extends DraftSummary {
   /** 编译后的只读视图（渲染 / 对比用）。 */
   payload: TripData;
-  /** Trip v1 作者态（唯一真源）。 */
+  /** 行程作者态（唯一真源）。 */
   trip: Trip;
   /** 提示项全文。 */
   issues: DraftIssue[];
@@ -144,7 +144,7 @@ export interface DraftServiceDeps extends ItineraryServiceDeps {
 
 /** 创建草稿入参。 */
 export interface DraftCreateInput {
-  /** Trip v1 作者态（唯一真源；采纳后原样落库）。 */
+  /** 行程作者态（唯一真源；采纳后原样落库）。 */
   trip: Record<string, unknown>;
   /** 来源通道。 */
   source_channel: DraftSourceChannel;
@@ -188,13 +188,13 @@ function parseIssues(text: string | null | undefined): DraftIssue[] {
     .filter((item): item is DraftIssue => item !== null);
 }
 
-/** 从草稿载荷里取标题（Trip v1 的 title；脏数据降级为空字符串）。 */
+/** 从草稿载荷里取标题（行程的 title；脏数据降级为空字符串）。 */
 function draftTitleOf(row: DraftRow): string {
   const payload = parseJson<unknown>(row.payload, null);
   return isTripV1(payload) ? payload.title.trim() : '';
 }
 
-/** 从草稿载荷里取行程摘要（Trip v1 编译后统计；脏数据降级为 0）。 */
+/** 从草稿载荷里取行程摘要（行程编译后统计；脏数据降级为 0）。 */
 function draftTripSummaryOf(
   row: DraftRow,
   plan?: unknown,
@@ -216,7 +216,7 @@ function draftTripSummaryOf(
   return { days: payload.days.length, places: Object.keys(payload.places).length, budget_items: 0 };
 }
 
-/** 把存储的 Trip v1 编译成只读视图。 */
+/** 把存储的行程编译成只读视图。 */
 function compileDraftPayload(raw: string, plan: unknown): { trip: Trip; data: TripData } {
   const parsed = parseJson<unknown>(raw, null);
   try {
@@ -225,7 +225,7 @@ function compileDraftPayload(raw: string, plan: unknown): { trip: Trip; data: Tr
   } catch (error) {
     throw AppError.validation(
       { reason: 'draft_not_trip_v1' },
-      error instanceof Error ? error.message : '草稿不是有效的 Trip v1 数据',
+      error instanceof Error ? error.message : '草稿不是有效的行程数据',
     );
   }
 }
@@ -345,7 +345,7 @@ export async function createDraft(
   actor: DraftActor,
   input: DraftCreateInput,
 ): Promise<DraftCreated> {
-  // 1) 载荷口径与落版本完全一致：Trip v1 写入前校验 → 规范化 → 编译。
+  // 1) 载荷口径与落版本完全一致：行程写入前校验 → 规范化 → 编译。
   const plan = await deps.plans.findById(planId);
   if (!plan) throw AppError.notFound('计划不存在');
   let prepared: ReturnType<typeof prepareStoredTrip>;
@@ -354,7 +354,7 @@ export async function createDraft(
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },
-      error instanceof Error ? error.message : '草稿不是有效的 Trip v1 行程',
+      error instanceof Error ? error.message : '草稿不是有效的行程',
     );
   }
 

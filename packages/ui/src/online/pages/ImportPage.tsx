@@ -1,10 +1,10 @@
 /**
- * 导入页（Trip v1 JSON 唯一入口）。
+ * 导入页（行程 JSON 唯一入口）。
  * ---------------------------------------------------------------
- * - 粘贴或选择 `.json` 文件，浏览器本地解析并做 Trip v1 校验（带计划上下文编译预览）；
+ * - 粘贴或选择 `.json` 文件，浏览器本地解析并做行程校验（带计划上下文编译预览）；
  * - 计划尚无行程：可直接「确认导入」生效，或「先存草稿」；
  * - 计划已有行程：一律先生成草稿，在草稿页对比后再采纳；
- * - 草稿与版本只保存 Trip v1 作者态，展示使用编译器产出的只读视图。
+ * - 草稿与版本只保存行程作者态，展示使用编译器产出的只读视图。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -98,9 +98,7 @@ export function ImportPage(): JSX.Element {
       const rawMessage = cause instanceof Error ? cause.message : '';
       return {
         ok: false,
-        message: rawMessage
-          ? rawMessage.replace(/Trip v1\s*/g, '')
-          : '行程校验未通过，请检查内容后重试',
+        message: rawMessage || '行程校验未通过，请检查内容后重试',
       };
     }
   }, [text, planContext]);

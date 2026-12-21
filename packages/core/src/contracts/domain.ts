@@ -135,7 +135,7 @@ export interface ItineraryVersionSummary {
 export interface ItineraryVersionDetail extends ItineraryVersionSummary {
   /** 所属计划 id（服务端版本视图不含该字段，故可选，消费方不依赖）。 */
   plan_id?: string;
-  /** Trip v1 作者态（唯一真源；编辑操作作用于它）。 */
+  /** 行程作者态（唯一真源；编辑操作作用于它）。 */
   trip: Trip;
   /** 编译后的只读视图（渲染 / 导出 / 账单节点共用）。 */
   data: TripData;

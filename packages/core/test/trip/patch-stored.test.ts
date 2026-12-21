@@ -24,7 +24,7 @@ function golden(): Trip {
   return JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN)) as Trip;
 }
 
-describe('Trip v1 局部编辑切片与补丁解析', () => {
+describe('行程局部编辑切片与补丁解析', () => {
   it('sliceTripForEdit 只挑相关天与涉及地点，并附上全部住宿与预算摘要', () => {
     const slice = sliceTripForEdit(golden(), ZHANGJIAJIE_PLAN, '把第二天下午的袁家界改成慢慢走');
     expect(slice.related_days).toEqual([2]);
@@ -296,11 +296,11 @@ describe('Trip v1 局部编辑切片与补丁解析', () => {
     });
     expect(full).toContain('整体放慢节奏');
     expect(full).toContain('"version_no":2');
-    expect(full).toContain('完整 Trip v1 JSON');
+    expect(full).toContain('完整行程 JSON');
   });
 });
 
-describe('Trip v1 存储真源的编译与校验', () => {
+describe('行程存储真源的编译与校验', () => {
   it('compileStoredTrip 编译真源并拒绝旧 TripData 视图', () => {
     const compiled = compileStoredTrip(golden(), ZHANGJIAJIE_PLAN);
     expect(compiled.trip.v).toBe(1);

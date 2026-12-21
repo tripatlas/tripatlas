@@ -1,5 +1,5 @@
 /**
- * Trip v1 语义校验（编译器之前）。
+ * 行程语义校验（编译器之前）。
  * 关注「跨字段一致性」：v2 的 validate 只查引用与枚举，这里把住宿/交通链/预算的语义
  * 变成结构化检查项，blocking 项交给上层做一次带 issue 的修复重试。
  */
@@ -106,7 +106,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
     return [{ severity: 'blocking', code: 'TRIP_NOT_OBJECT', path: '/', message: '行程必须是 JSON 对象' }];
   }
   if (root['v'] !== 1) {
-    issues.push({ severity: 'blocking', code: 'TRIP_VERSION', path: 'v', message: '行程必须是 Trip v1（v: 1）' });
+    issues.push({ severity: 'blocking', code: 'TRIP_VERSION', path: 'v', message: '行程版本必须为 v: 1' });
   }
   if (typeof root['title'] !== 'string' || !root['title'].trim()) {
     issues.push({ severity: 'blocking', code: 'TRIP_TITLE', path: 'title', message: '缺少行程标题' });

@@ -621,13 +621,13 @@ describe('外部 AI 接入', () => {
     expect(repair).toContain('{"reply"');
   });
 
-  it('整份 Trip v1 JSON 模式：复制整份提示词、预检并生成待审草稿', async () => {
+  it('整份行程 JSON 模式：复制整份提示词、预检并生成待审草稿', async () => {
     renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     await screen.findByTestId('ai-external-patch-card');
     fireEvent.click(screen.getByTestId('ai-external-mode-full'));
     const prompt = (screen.getByTestId('ai-external-full-prompt-text') as HTMLTextAreaElement).value;
-    expect(prompt).toContain('完整 Trip v1 JSON');
+    expect(prompt).toContain('完整行程 JSON');
     expect(prompt).toContain('"v":1');
     expect(prompt).toContain('"version_no":2');
     const modified = { ...editableBaseTrip(), title: '环湖慢游两日' };

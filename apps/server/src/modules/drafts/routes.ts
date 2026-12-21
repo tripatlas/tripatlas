@@ -47,7 +47,7 @@ const issueSchema = z
 /** 创建草稿 schema（`POST /api/plans/:planId/drafts`）。 */
 const createDraftSchema = z
   .object({
-    /** Trip v1 作者态（与 `itinerary_versions.data_json` 同构）。 */
+    /** 行程作者态（与 `itinerary_versions.data_json` 同构）。 */
     trip: z.record(z.string(), z.unknown()),
     source_channel: z.enum(DRAFT_SOURCE_CHANNELS),
     /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */

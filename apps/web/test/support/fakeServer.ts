@@ -88,7 +88,7 @@ export interface FakeVersion {
  created_at: string;
  data: Record<string, unknown>;
  phases: unknown[];
- /** Trip v1 作者态真源；旧 view-only 种子数据可省略。 */
+ /** 行程作者态真源；旧 view-only 种子数据可省略。 */
  trip?: Trip;
 }
 
@@ -317,7 +317,7 @@ function activeVersion(planId: string): FakeVersion | undefined {
  return state.versions.find((v) => v.plan_id === planId && v.is_active);
 }
 
-/** 由假计划行构造 Trip v1 编译上下文。 */
+/** 由假计划行构造行程编译上下文。 */
 function planContextOf(plan: FakePlan) {
  return tripPlanContextFromPlan({
  title: plan.name,
@@ -331,7 +331,7 @@ function planContextOf(plan: FakePlan) {
  });
 }
 
-/** 编译 Trip v1 作者态（与真实服务端同一套 core 管线）。 */
+/** 编译行程作者态（与真实服务端同一套 core 管线）。 */
 function compileForPlan(trip: Trip, plan: FakePlan) {
  return compileStoredTrip(trip, planContextOf(plan));
 }
@@ -729,7 +729,7 @@ function fakeAiJobView(job: FakeAiJob): Record<string, unknown> {
  return { ...job };
 }
 
-/** 为计划生成一份假的 Trip v1 作者态行程（AI 生成草稿用）。 */
+/** 为计划生成一份假的行程作者态行程（AI 生成草稿用）。 */
 function buildFakeGeneratedTripV1(plan: FakePlan, daysInput?: number): Trip {
  let days = 2;
  if (plan.start_date && plan.end_date) {
@@ -1367,7 +1367,7 @@ function applyPlanPatch(plan: FakePlan, body: Record<string, unknown>): void {
  plan.updated_at = now();
 }
 
-/** 新建行程版本：接受 ops（相对基准作者态）或整份 Trip v1 payload。 */
+/** 新建行程版本：接受 ops（相对基准作者态）或整份行程 payload。 */
 function createVersion(planId: string, body: Record<string, unknown>, userId: string): Response {
  const plan = state.plans.find((p) => p.id === planId);
  if (!plan) return errorRes(404, 'NOT_FOUND', '计划不存在');
@@ -1378,7 +1378,7 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
  if (ops) {
  const requestedBaseId = typeof body['base_version_id'] === 'string' ? body['base_version_id'] : null;
  const base = requestedBaseId ? versions.find((v) => v.id === requestedBaseId) : activeVersion(planId);
- if (!base?.trip) return errorRes(409, 'CONFLICT', '基准版本没有可用的 Trip v1 作者态');
+ if (!base?.trip) return errorRes(409, 'CONFLICT', '基准版本没有可用的行程作者态');
  try {
  baseTrip = applyTripOps(base.trip, ops);
  } catch (error) {
@@ -1387,13 +1387,13 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
  } else if (isTripV1(payload)) {
  baseTrip = payload;
  } else {
- return errorRes(400, 'VALIDATION_FAILED', '请求必须提供 Trip v1 payload 或 ops 补丁');
+ return errorRes(400, 'VALIDATION_FAILED', '请求必须提供行程 payload 或 ops 补丁');
  }
  let compiled: ReturnType<typeof compileForPlan>;
  try {
  compiled = compileForPlan(baseTrip, plan);
  } catch (error) {
- return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过行程校验');
  }
  const maxNo = versions.reduce((m, v) => Math.max(m, v.version_no), 0);
  versions.forEach((v) => { v.is_active = false; });
@@ -1419,7 +1419,7 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
  return json(versionDetail(created), 201);
 }
 
-/** 创建草稿：只接受 Trip v1 作者态，payload 由服务端编译。 */
+/** 创建草稿：只接受行程作者态，payload 由服务端编译。 */
 function createDraft(planId: string, body: Record<string, unknown>, userId: string): Response {
  const plan = state.plans.find((p) => p.id === planId);
  if (!plan) return errorRes(404, 'NOT_FOUND', '计划不存在');
@@ -1432,12 +1432,12 @@ function createDraft(planId: string, body: Record<string, unknown>, userId: stri
    return errorRes(409, 'CONFLICT', '草稿基准版本不存在');
  }
  const input = body['trip'];
- if (!isTripV1(input)) return errorRes(400, 'VALIDATION_FAILED', '草稿必须提供 Trip v1 作者态 trip');
+ if (!isTripV1(input)) return errorRes(400, 'VALIDATION_FAILED', '草稿必须提供行程作者态 trip');
  let compiled: ReturnType<typeof compileForPlan>;
  try {
  compiled = compileForPlan(input, plan);
  } catch (error) {
- return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过行程校验');
  }
  const draft: FakeDraft = {
  id: nextId('draft'),
@@ -1470,7 +1470,7 @@ function adoptDraft(draftId: string): Response {
  try {
  compiled = compileForPlan(d.trip, plan);
  } catch (error) {
- return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
+ return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程未通过行程校验');
  }
  const maxNo = state.versions.filter((v) => v.plan_id === d.plan_id).reduce((m, v) => Math.max(m, v.version_no), 0);
  state.versions.filter((v) => v.plan_id === d.plan_id).forEach((v) => { v.is_active = false; });

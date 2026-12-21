@@ -11,7 +11,7 @@ import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../../src/trip/golden/zhan
 import { planDayNodes } from '../../src/live/index.js';
 import { renderTripHtml, buildMapPayload } from '../../src/renderer/index.js';
 
-describe('Trip v1 编译器（张家界黄金样例）', () => {
+describe('行程编译器（张家界黄金样例）', () => {
   it('黄金样例通过语义校验并零 blocking 编译', () => {
     const issues = validateTrip(ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN);
     expect(issues.filter((i) => i.severity === 'blocking')).toEqual([]);

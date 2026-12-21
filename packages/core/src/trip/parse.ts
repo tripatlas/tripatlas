@@ -1,5 +1,5 @@
 /**
- * Trip v1 输出解析：提取 JSON → 语义校验 → 编译器编译 → 用只读导入校验兜底。
+ * 行程输出解析：提取 JSON → 语义校验 → 编译器编译 → 用只读导入校验兜底。
  * 任何 blocking 问题都返回带路径的 issue，供上层做「带错修复」重试或展示给用户。
  */
 import { validateTripData } from '../parser/validate.js';
@@ -111,7 +111,7 @@ export function formatTripIssues(issues: readonly TripIssue[]): string {
 }
 
 /**
- * 解析模型输出的 Trip v1 文本。
+ * 解析模型输出的行程文本。
  */
 export function parseTripOutput(raw: string, options: ParseTripOptions): ParseTripResult {
   const jsonText = extractJsonObject(raw);

@@ -31,7 +31,7 @@ import {
 /** 创建版本 schema。 */
 const createVersionSchema = z
   .object({
-    /** Trip v1 作者态整份（导入 / 回退 / AI 采纳）。 */
+    /** 行程作者态整份（导入 / 回退 / AI 采纳）。 */
     payload: z.record(z.string(), z.unknown()).optional(),
     /** 相对基准版本的语义操作（就地编辑 / AI 补丁）；与 payload 二选一。 */
     ops: z.array(z.record(z.string(), z.unknown())).min(1).max(500).optional(),
@@ -49,7 +49,7 @@ const createVersionSchema = z
   })
   .strict()
   .refine((value) => (value.payload !== undefined) !== (value.ops !== undefined), {
-    message: '必须且只能提供 payload（Trip v1）或 ops 之一',
+    message: '必须且只能提供 payload（行程）或 ops 之一',
   });
 
 /** 阶段覆盖 schema。 */

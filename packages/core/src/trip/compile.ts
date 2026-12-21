@@ -1,5 +1,5 @@
 /**
- * Trip v1 编译器：把作者态 Trip 确定性地编译成只读渲染视图（TripData 兼容结构）。
+ * 行程编译器：把作者态 Trip 确定性地编译成只读渲染视图（TripData 兼容结构）。
  *
  * 所有「程序能算的」都在这里算：
  * - 住宿卡片与晚数（按 night 聚合，连续同一住处合并）；
@@ -412,7 +412,7 @@ interface BudgetDraft {
 }
 
 /**
- * 编译 Trip v1（输入应已通过 `validateTrip` 且完成 `normalizeTrip`）。
+ * 编译行程（输入应已通过 `validateTrip` 且完成 `normalizeTrip`）。
  */
 export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripResult {
   const trip = normalizeTrip(rawTrip, plan);

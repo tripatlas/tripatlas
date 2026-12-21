@@ -95,7 +95,7 @@ export const MCP_TOOLS = [
     name: 'get_trip',
     title: '读取行程或生成资料',
     description:
-      '读取指定旅行当前生效版本的 Trip v1 作者态（trip，唯一真源）与编译视图（data）及版本号；若计划还没有行程，返回计划基础信息（plan）与 Trip v1 写作规范（guide），供从零生成后提交草稿。只有一个可访问旅行时可省略 plan_id。',
+      '读取指定旅行当前生效版本的行程作者态（trip，唯一真源）与编译视图（data）及版本号；若计划还没有行程，返回计划基础信息（plan）与行程写作规范（guide），供从零生成后提交草稿。只有一个可访问旅行时可省略 plan_id。',
     inputSchema: {
       type: 'object',
       properties: { plan_id: { type: 'string', description: '旅行 id（可省略，仅在只有一个可访问旅行时生效）' } },
@@ -107,12 +107,12 @@ export const MCP_TOOLS = [
     name: 'create_draft',
     title: '提交行程草稿',
     description:
-      '提交一份完整 Trip v1 行程草稿供用户在平台确认（计划尚无行程时即首版草稿，base_version_id 传 get_trip 返回的 version_id，首版省略或 null）；不会直接修改正式行程。',
+      '提交一份完整行程草稿供用户在平台确认（计划尚无行程时即首版草稿，base_version_id 传 get_trip 返回的 version_id，首版省略或 null）；不会直接修改正式行程。',
     inputSchema: {
       type: 'object',
       properties: {
         plan_id: { type: 'string', description: '旅行 id（只有一个可访问旅行时可省略）' },
-        trip: { type: 'object', description: '完整 Trip v1 行程对象（以 v:1 开头；空计划按 guide 生成，包含全部行程日）' },
+        trip: { type: 'object', description: '完整行程对象（以 v:1 开头；空计划按 guide 生成，包含全部行程日）' },
         base_version_id: { type: 'string', description: '草稿基于的版本 ID（使用 get_trip 返回的 version_id；首版省略或 null）' },
         source_channel: { type: 'string', description: '来源标记，默认 ai_mcp' },
         ai_reply: { type: 'string', description: '可选：一句话修改说明（评审页展示给用户）' },
@@ -127,12 +127,12 @@ export const MCP_TOOLS = [
     name: 'create_version',
     title: '正式写回行程版本',
     description:
-      '把完整 Trip v1 直接写回为新的生效行程版本（source 默认 ai）。已绑定同步空间的计划经命令层 version.create 写入；通过 expected_active_version_id 检测并发冲突，client_mutation_id 作为幂等键。',
+      '把完整行程直接写回为新的生效行程版本（source 默认 ai）。已绑定同步空间的计划经命令层 version.create 写入；通过 expected_active_version_id 检测并发冲突，client_mutation_id 作为幂等键。',
     inputSchema: {
       type: 'object',
       properties: {
         plan_id: { type: 'string', description: '旅行 id（只有一个可访问旅行时可省略）' },
-        trip: { type: 'object', description: '完整 Trip v1 行程对象（与 get_trip 返回的 trip 同构）' },
+        trip: { type: 'object', description: '完整行程对象（与 get_trip 返回的 trip 同构）' },
         base_version_id: { type: 'string', nullable: true, description: '派生来源版本 ID（首版省略或 null）' },
         expected_active_version_id: {
           type: 'string',
@@ -322,7 +322,7 @@ async function toolGetTrip(
       data: view.data,
     };
   }
-  // 空计划：返回计划资料与 Trip v1 写作规范，让外部 AI 能从零生成首版草稿。
+  // 空计划：返回计划资料与行程写作规范，让外部 AI 能从零生成首版草稿。
   // 计划资料不全时 buildPlanSnapshot 抛出带中文提示的 AppError（由 callTool 转成工具错误）。
   const planSnapshot = buildPlanSnapshot(plan);
   const guide = buildTripGenerationPrompt({
@@ -359,7 +359,7 @@ async function toolCreateDraft(
   const rawTrip = isRecord(args['trip']) ? args['trip'] : null;
   if (!rawTrip) throw new ToolFault('行程数据（trip）不能为空');
 
-  // 草稿校验与落版本共用同一套 Trip v1 规则（在 createDraft 内完成）。
+  // 草稿校验与落版本共用同一套行程规则（在 createDraft 内完成）。
   const input: DraftCreateInput = {
     trip: rawTrip,
     source_channel: 'ai_mcp',

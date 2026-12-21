@@ -197,7 +197,7 @@ const memberUnlinkPayloadSchema = z.object({ member_id: z.string().min(1).max(12
 
 const versionCreatePayloadSchema = z
   .object({
-    /** Trip v1 作者态整份（导入 / 回退 / AI 采纳）。 */
+    /** 行程作者态整份（导入 / 回退 / AI 采纳）。 */
     payload: z.record(z.string(), z.unknown()).optional(),
     /** 相对基准版本的语义操作（就地编辑 / AI 补丁）；与 payload 二选一。 */
     ops: z.array(z.record(z.string(), z.unknown())).min(1).max(500).optional(),
@@ -210,7 +210,7 @@ const versionCreatePayloadSchema = z
   })
   .strict()
   .refine((value) => (value.payload !== undefined) !== (value.ops !== undefined), {
-    message: '必须且只能提供 payload（Trip v1）或 ops 之一',
+    message: '必须且只能提供 payload（行程）或 ops 之一',
   });
 
 const versionSetPhasesPayloadSchema = z
@@ -1441,7 +1441,7 @@ function buildMemberUnlink(ctx: BoundCommandContext, payload: z.infer<typeof mem
   };
 }
 
-/** 从同步投影的计划寄存器重建 Trip v1 编译所需的计划上下文。 */
+/** 从同步投影的计划寄存器重建行程编译所需的计划上下文。 */
 function projectedPlanContext(projection: PlanProjection): Record<string, unknown> {
   const valueOf = (field: Parameters<typeof planRegisterPath>[0]): unknown => {
     const register = getProjectedRegister(projection, planRegisterPath(field));
@@ -1482,7 +1482,7 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
     }
     const baseTrip = base.data as unknown;
     if (!isTripV1(baseTrip)) {
-      throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是 Trip v1 作者态');
+      throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是行程作者态');
     }
     try {
       rawTrip = applyTripOps(baseTrip, payload.ops as unknown as TripOp[]);
@@ -1512,7 +1512,7 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },
-      error instanceof Error ? error.message : '行程未通过 Trip v1 校验',
+      error instanceof Error ? error.message : '行程未通过行程校验',
     );
   }
   const trip = prepared.trip;
@@ -1537,7 +1537,7 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
   const content: ItineraryVersionContentValue = {
     title,
     dayCount: trip.days.length,
-    // 只存 Trip v1 作者态（唯一真源）；只读视图由读取方编译。
+    // 只存行程作者态（唯一真源）；只读视图由读取方编译。
     data: trip as unknown as ItineraryVersionContentValue['data'],
     phases: prepared.phases as unknown as ItineraryVersionContentValue['phases'],
     fingerprint,
@@ -1957,7 +1957,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
     } catch (error) {
       throw AppError.validation(
         { reason: 'trip_v1_invalid' },
-        error instanceof Error ? error.message : '草稿不是有效的 Trip v1 行程',
+        error instanceof Error ? error.message : '草稿不是有效的行程',
       );
     }
     const trip = prepared.trip;
@@ -1970,7 +1970,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
     const content: ItineraryVersionContentValue = {
       title,
       dayCount: trip.days.length,
-      // 只存 Trip v1 作者态（唯一真源）；只读视图由读取方编译。
+      // 只存行程作者态（唯一真源）；只读视图由读取方编译。
       data: trip as unknown as ItineraryVersionContentValue['data'],
       phases: prepared.phases as unknown as ItineraryVersionContentValue['phases'],
       fingerprint,

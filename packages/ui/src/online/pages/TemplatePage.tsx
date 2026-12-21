@@ -4,7 +4,7 @@
  * 平台内方式（默认）由服务端异步任务产出待审草稿。
  * 外部方式有两条并行通道：
  * 1. MCP 直连（平台开启时）：外部 AI 读取计划资料并直接提交待审草稿；
- * 2. 复制 Trip v1 提示词：任意外部 AI 返回 Trip v1 JSON，用户带到导入页
+ * 2. 复制行程提示词：任意外部 AI 返回行程 JSON，用户带到导入页
  *    粘贴后在同一渲染器里完整预览、校验并采纳或存草稿。
  */
 
@@ -113,7 +113,7 @@ export function TemplatePage(): JSX.Element {
     });
   }, [detail, extra, mcpAccess?.endpoint, selectedPlanId, summary]);
 
-  /** 任意外部 AI 可用的 Trip v1 整份生成提示词（不依赖 MCP）。 */
+  /** 任意外部 AI 可用的行程整份生成提示词（不依赖 MCP）。 */
   const generationPrompt = useMemo(() => {
     const base = detail ?? summary;
     if (!base) return '';

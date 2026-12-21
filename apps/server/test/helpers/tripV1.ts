@@ -1,7 +1,7 @@
 /**
- * 服务端测试共用的 Trip v1 作者态夹具。
+ * 服务端测试共用的行程作者态夹具。
  *
- * 生成一份最小但能通过 Trip v1 校验的行程：
+ * 生成一份最小但能通过行程校验的行程：
  * - 1 天：去程城际交通 + 景点 + 返程；其它天数：前 N-1 天景点 + 住宿（第 1 天带去程交通），第 N 天返程；
  * - 默认参数与 `createPlan` 的默认计划（无日期、无预算）兼容；计划有明确天数时请传 `days` 对齐。
  */
@@ -22,7 +22,7 @@ export interface TripV1Options {
   outboundCost?: TripCost;
 }
 
-/** 生成一份可通过校验的 Trip v1（默认 1 天、上海→杭州）。 */
+/** 生成一份可通过校验的行程（默认 1 天、上海→杭州）。 */
 export function buildTripV1(title: string, options: TripV1Options = {}): Trip {
   const {
     days = 1,

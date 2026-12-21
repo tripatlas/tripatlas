@@ -14,7 +14,7 @@ import { renderAiTxt } from '../src/modules/ai/txt.js';
 import { compileStoredTrip, type Phase, type Trip, type TripData } from '@tripatlas/core';
 import { buildTripV1, cloneTrip } from './helpers/tripV1.js';
 
-/** 三天 Trip v1 夹具（含地点 / 口碑 / 餐食 / 交通 / 住宿费用 / 预算 / 提醒）。 */
+/** 三天行程夹具（含地点 / 口碑 / 餐食 / 交通 / 住宿费用 / 预算 / 提醒）。 */
 function buildTrip(): Trip {
   const trip = buildTripV1('AI 取材行程', {
     days: 3,
@@ -24,7 +24,7 @@ function buildTrip(): Trip {
     nightCost: { low: 500, high: 1200 },
     outboundCost: { low: 900, high: 900 },
   });
-  // 作者态（Trip v1）只保留地点与行程；预算、交通段、住宿卡片由编译器生成。
+  // 作者态（行程）只保留地点与行程；预算、交通段、住宿卡片由编译器生成。
   trip.places = {
     sight: { name: '大理古城', type: 'spot', city: '大理', rating: { verdict: '必去' } },
     erhai: { name: '洱海', type: 'spot', city: '大理' },
@@ -76,7 +76,7 @@ function buildTrip(): Trip {
   return trip;
 }
 
-/** 按计划上下文把 Trip v1 编译成 AI 取材视图（与读路径一致）。 */
+/** 按计划上下文把行程编译成 AI 取材视图（与读路径一致）。 */
 function compiledFixture(): { data: TripData; phases: Phase[] } {
   const compiled = compileStoredTrip(buildTrip(), {
     title: 'AI 取材',
@@ -190,7 +190,7 @@ describe('GET /plan/:planId/ai.txt', () => {
     expect(response.headers['content-type']).toBe('text/plain; charset=utf-8');
     expect(response.text).toContain('# 行程：AI 取材行程');
     expect(response.text).toContain('## 第 1 天 2031-05-01');
-    // 存储的 Trip v1 经编译器产出完整文本（阶段 / 住宿由 night 聚合派生）。
+    // 存储的行程经编译器产出完整文本（阶段 / 住宿由 night 聚合派生）。
     expect(response.text).toContain('## 阶段');
     expect(response.text).toContain('- 古城片区 2 晚（第1–3天，2 晚）');
     expect(response.text).toContain('## 住宿');

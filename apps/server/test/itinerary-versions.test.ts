@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
 import { buildTripV1 } from './helpers/tripV1.js';
 
-/** 最小可用的 Trip v1 作者态载荷（2 天）。 */
+/** 最小可用的行程作者态载荷（2 天）。 */
 function buildPayload(title: string): Record<string, unknown> {
   return buildTripV1(title, { days: 2, origin: '杭州', destination: '云岭' }) as unknown as Record<string, unknown>;
 }

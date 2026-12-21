@@ -92,7 +92,7 @@ export interface ItineraryVersionSummary {
 }
 
 export interface ItineraryVersionDetail extends ItineraryVersionSummary {
-  /** Trip v1 作者态（唯一真源）。 */
+  /** 行程作者态（唯一真源）。 */
   trip: Trip;
   /** 编译后的只读视图。 */
   data: TripData;
@@ -108,7 +108,7 @@ export interface ItineraryBundle {
 }
 
 export interface SaveItineraryVersionInput {
-  /** 整份 Trip v1 作者态（导入 / 回退等）；与 ops 二选一。 */
+  /** 整份行程作者态（导入 / 回退等）；与 ops 二选一。 */
   trip?: Trip;
   /** 相对于基准版本（baseVersionId 或当前生效版本）的语义操作。 */
   ops?: TripOp[];
@@ -186,7 +186,7 @@ export interface DraftRecord {
   baseVersionId: string | null;
   /** 基准版本号（仅用于展示）。 */
   baseVersionNo: number;
-  /** Trip v1 作者态（唯一真源）。 */
+  /** 行程作者态（唯一真源）。 */
   trip: Trip;
   /** 编译后的只读视图（展示 / 对比用）。 */
   payload: TripData;
@@ -200,7 +200,7 @@ export interface DraftRecord {
 export interface TemplateRecord {
   id: string;
   name: string;
-  /** 模板的 Trip v1 作者态。 */
+  /** 模板的行程作者态。 */
   trip: Trip;
   /** 编译后的只读视图（模板列表展示用）。 */
   data: TripData;

@@ -4684,7 +4684,7 @@ article.daycard > .ta-rec__panel{
   border-radius: 10px;
 }
 
-/* 静态「完整行程」：同时展示 行程日 / 费用估算 / 总览·住宿·提醒 三个面板 */
+/* 静态「完整行程」：同时展示行程日 / 费用估算 / 总览·住宿·提醒 三个面板 */
 .trip-render-host.trip-render-host--static .panel, .trip-render-host.trip-render-host--static #app[data-layout="embedded"] .panel{
   display: block !important;
   padding: 0 !important;

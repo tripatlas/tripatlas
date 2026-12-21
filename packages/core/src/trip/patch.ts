@@ -1,5 +1,5 @@
 /**
- * Trip v1 局部编辑：AI 不再回吐整份行程，而是只输出一组 `TripOp`（JSON 补丁）。
+ * 行程局部编辑：AI 不再回吐整份行程，而是只输出一组 `TripOp`（JSON 补丁）。
  * 输入侧只发送与修改要求相关的「切片」（涉及天 + 相关地点 + 全量住宿/预算摘要），
  * 由 `applyTripOps` + `validateTrip` + `compileTrip` 确定性应用并校验。
  */
@@ -159,7 +159,7 @@ export function buildTripPatchPrompt(input: TripPatchPromptInput): string {
     slice,
   };
   return [
-    '你是一位旅行规划师。请对当前 Trip v1 行程按修改要求输出局部补丁（一组 ops），不要回吐整份行程。',
+    '你是一位旅行规划师。请对当前行程按修改要求输出局部补丁（一组 ops），不要回吐整份行程。',
     '',
     '【旅行需求】',
     ...planLines(input.plan),
@@ -181,7 +181,7 @@ export function buildTripPatchPrompt(input: TripPatchPromptInput): string {
   ].join('\n');
 }
 
-/** 整份 Trip v1 编辑提示词入参（AI 不擅长补丁协议时的兜底通道）。 */
+/** 整份行程编辑提示词入参（AI 不擅长补丁协议时的兜底通道）。 */
 export interface TripFullEditPromptInput {
   plan: TripPromptInput['plan'];
   version_no: number;
@@ -189,23 +189,23 @@ export interface TripFullEditPromptInput {
   extra_requirements?: string;
 }
 
-/** 整份 Trip v1 修改提示词：发给外部 AI 要求返回完整 Trip v1 JSON。 */
+/** 整份行程修改提示词：发给外部 AI 要求返回完整行程 JSON。 */
 export function buildTripFullEditPrompt(input: TripFullEditPromptInput): string {
   return [
-    '你是一位旅行规划师。请在当前 Trip v1 行程的基础上按修改要求调整，并输出修改后的完整 Trip v1 行程 JSON。',
+    '你是一位旅行规划师。请在当前行程的基础上按修改要求调整，并输出修改后的完整行程 JSON。',
     '',
     '【旅行需求】',
     ...planLines(input.plan),
     '',
-    '【当前行程 Trip v1（作者态唯一真源）】',
+    '【当前行程（作者态唯一真源）】',
     JSON.stringify({ version_no: input.version_no, trip: input.current_trip }),
     '',
     '【修改要求】',
     input.extra_requirements?.trim() || '（未提供具体修改要求）',
     '',
-    '约束：保持 "v": 1 与 Trip v1 结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变；每天 steps 有序且首尾交通合理，最后一天有 rail/air 返程到出发地，非最后一天有 night；不要输出经纬度，不要编造酒店名/评分/链接。',
+    '约束：保持 "v": 1 与行程结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变；每天 steps 有序且首尾交通合理，最后一天有 rail/air 返程到出发地，非最后一天有 night；不要输出经纬度，不要编造酒店名/评分/链接。',
     '',
-    '只输出一个完整 Trip v1 JSON 对象（以 {"v":1 开头），不要解释、不要 HTML、不要代码围栏。',
+    '只输出一个完整行程 JSON 对象（以 {"v":1 开头），不要解释、不要 HTML、不要代码围栏。',
   ].join('\n');
 }
 
@@ -254,7 +254,7 @@ function dayNoOfStep(trip: Trip, stepId: string): number | null {
  * 汇总一组补丁 op 的改动范围与文案，供粘贴预检、应用前确认与评审说明复用。
  *
  * @param ops 已通过校验的 op 列表。
- * @param baseTrip 应用前的 Trip v1（用于把步骤 id 定位到天）。
+ * @param baseTrip 应用前的行程（用于把步骤 id 定位到天）。
  */
 export function summarizeTripPatch(ops: readonly TripOp[], baseTrip?: Trip): TripPatchSummary {
   const dayNos = new Set<number>();

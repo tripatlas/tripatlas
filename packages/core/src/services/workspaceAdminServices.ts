@@ -114,7 +114,7 @@ export interface TemplateService {
 }
 
 function validateTripInput(trip: unknown): Trip {
-  if (!isTripV1(trip)) throw new AppError('VALIDATION', '模板行程必须是 Trip v1 JSON');
+  if (!isTripV1(trip)) throw new AppError('VALIDATION', '模板行程必须是行程 JSON');
   return trip;
 }
 
@@ -223,7 +223,7 @@ export interface ImportIntoPlanOptions {
   note?: string;
 }
 
-/** 解析粘贴/上传的 Trip v1 JSON（允许 ```json 围栏与 {trip:{...}} 包装）。 */
+/** 解析粘贴/上传的行程 JSON（允许 ```json 围栏与 {trip:{...}} 包装）。 */
 function parseTripV1Json(raw: string): { ok: true; trip: Trip } | { ok: false; message: string } {
   let text = raw.trim();
   const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
@@ -232,13 +232,13 @@ function parseTripV1Json(raw: string): { ok: true; trip: Trip } | { ok: false; m
   try {
     value = JSON.parse(text);
   } catch {
-    return { ok: false, message: '不是合法的 JSON，请粘贴 Trip v1 JSON 行程' };
+    return { ok: false, message: '不是合法的 JSON，请粘贴行程 JSON 行程' };
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
     if (record['v'] !== 1 && record['trip'] && typeof record['trip'] === 'object') value = record['trip'];
   }
-  if (!isTripV1(value)) return { ok: false, message: '仅支持 Trip v1 行程（v: 1）' };
+  if (!isTripV1(value)) return { ok: false, message: '仅支持行程（v: 1）' };
   return { ok: true, trip: value };
 }
 
@@ -301,7 +301,7 @@ export function createDataService(deps: {
     parseImport(raw: string): ImportResult {
       const text = raw ?? '';
       if (!text.trim()) {
-        return { ok: false, issues: [], message: '请粘贴 Trip v1 JSON 行程' };
+        return { ok: false, issues: [], message: '请粘贴行程 JSON 行程' };
       }
       const parsed = parseTripV1Json(text);
       if (!parsed.ok) {
@@ -318,13 +318,13 @@ export function createDataService(deps: {
             message: issue.message,
           })),
           summary: `${compiled.trip.days.length} 天 · ${Object.keys(compiled.trip.places).length} 地点`,
-          message: '已识别为 Trip v1 行程',
+          message: '已识别为行程',
         };
       } catch (error) {
         return {
           ok: false,
           issues: [],
-          message: error instanceof Error ? error.message : '行程未通过 Trip v1 校验',
+          message: error instanceof Error ? error.message : '行程未通过行程校验',
         };
       }
     },
@@ -336,14 +336,14 @@ export function createDataService(deps: {
         if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
         if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能导入行程，请先恢复');
         const text = raw ?? '';
-        if (!text.trim()) throw new AppError('VALIDATION', '请粘贴 Trip v1 JSON 行程');
+        if (!text.trim()) throw new AppError('VALIDATION', '请粘贴行程 JSON 行程');
         const parsed = parseTripV1Json(text);
         if (!parsed.ok) throw new AppError('VALIDATION', parsed.message);
         let prepared: ReturnType<typeof prepareStoredTrip>;
         try {
           prepared = prepareStoredTrip(parsed.trip, plan);
         } catch (error) {
-          throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程未通过 Trip v1 校验');
+          throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程未通过行程校验');
         }
         const level: ItineraryImportLevel = 'L0';
         const issues = prepared.validation.map((issue) => ({
@@ -357,7 +357,7 @@ export function createDataService(deps: {
             trip: prepared.trip,
             source: 'import',
             importLevel: level,
-            note: optionalTrimmed(options?.note) ?? '导入 Trip v1 行程',
+            note: optionalTrimmed(options?.note) ?? '导入行程',
             importReport: { channel: 'json', level, issues, mergeWarnings: [] },
           },
           tx,

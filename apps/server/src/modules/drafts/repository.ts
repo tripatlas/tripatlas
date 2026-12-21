@@ -20,7 +20,7 @@ export interface DraftRow extends Row {
   version_no: number;
   /** 草稿基准版本的稳定 ID（基线与冲突定位的唯一依据；首版草稿为 null）。 */
   base_version_id: string | null;
-  /** Trip v1 作者态 JSON（唯一真源；读取时编译成只读视图）。 */
+  /** 行程作者态 JSON（唯一真源；读取时编译成只读视图）。 */
   payload: string;
   /** 提示项 JSON 数组（可空）。 */
   issues: string | null;
@@ -48,7 +48,7 @@ export interface DraftInsert {
   planId: string;
   versionNo: number;
   baseVersionId: string | null;
-  /** Trip v1 作者态 JSON。 */
+  /** 行程作者态 JSON。 */
   payloadJson: string;
   issuesJson: string | null;
   sourceChannel: string;

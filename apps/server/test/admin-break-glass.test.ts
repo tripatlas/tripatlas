@@ -191,7 +191,7 @@ describe('平台计划正文 break-glass', () => {
     expect(versions).toHaveLength(1);
     const version = versions[0] as Record<string, unknown>;
     expect(version['id']).toBe(versionId);
-    // break-glass 直接返回存储的 Trip v1 作者态（data_json）。
+    // break-glass 直接返回存储的行程作者态（data_json）。
     expect((version['data'] as Record<string, unknown>)['v']).toBe(1);
     expect((version['data'] as Record<string, unknown>)['title']).toBe('敏感行程正文');
     const expenses = content.body['expenses'] as Array<Record<string, unknown>>;

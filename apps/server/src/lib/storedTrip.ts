@@ -1,7 +1,7 @@
 ﻿/**
- * 存储层 Trip v1 → 只读视图的统一编译入口。
+ * 存储层行程 → 只读视图的统一编译入口。
  *
- * 版本 / 草稿 / 分享快照的 `data_json` 只保存 Trip v1 作者态；所有读路径
+ * 版本 / 草稿 / 分享快照的 `data_json` 只保存行程作者态；所有读路径
  * （行程接口、分享页、AI 取材、同步投影、管理端）都通过这里编译成 TripData 视图。
  */
 import { compileStoredTrip, type Phase, type Trip, type TripData } from '@tripatlas/core';
@@ -24,7 +24,7 @@ export function parseStoredJson(text: string | null | undefined): unknown {
   }
 }
 
-/** 编译存储的 Trip v1 文本（供只读展示 / 导出 / 分享使用）。 */
+/** 编译存储的行程文本（供只读展示 / 导出 / 分享使用）。 */
 export function compileStoredTripText(text: string | null | undefined, plan: unknown): CompiledStoredTrip {
   const raw = parseStoredJson(text);
   try {

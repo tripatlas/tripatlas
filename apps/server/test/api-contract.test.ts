@@ -239,7 +239,7 @@ describe('接口契约（服务端接口清单）', () => {
       expect(second.body['id']).toBe(first.body['id']);
     });
 
-    it('导入 Trip v1 里的记账域顶层字段被剥离、不落库', async () => {
+    it('导入行程里的记账域顶层字段被剥离、不落库', async () => {
       const payload = {
         ...(buildTripV1('混入账单的行程', {
           days: 2,
@@ -256,7 +256,7 @@ describe('接口契约（服务端接口清单）', () => {
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ payload, source: 'manual' });
       expect(response.status).toBe(201);
-      // 只保留 Trip v1 已知字段：记账域顶层字段被规范化丢弃，作者态与编译视图都不出现。
+      // 只保留行程已知字段：记账域顶层字段被规范化丢弃，作者态与编译视图都不出现。
       const storedTrip = response.body['trip'] as Record<string, unknown>;
       expect(storedTrip['v']).toBe(1);
       expect(storedTrip['amount']).toBeUndefined();
@@ -266,7 +266,7 @@ describe('接口契约（服务端接口清单）', () => {
       expect(view['payer_id']).toBeUndefined();
     });
 
-    it('非 Trip v1 载荷（未知字段 / 缺 days）→ 400', async () => {
+    it('非行程载荷（未知字段 / 缺 days）→ 400', async () => {
       const unknown = await harness
         .request()
         .post(`/api/plans/${planId}/itinerary/versions`)

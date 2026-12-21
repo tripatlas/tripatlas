@@ -83,7 +83,7 @@ export interface AiDrawerProps {
   open: boolean;
   onClose: () => void;
   trip: TripData;
-  /** 当前生效版本的 Trip v1 真源；用于生成外部 AI 可用的局部补丁提示词。 */
+  /** 当前生效版本的行程真源；用于生成外部 AI 可用的局部补丁提示词。 */
   baseTrip?: Trip;
   /** 计划资料（可选），用于给补丁提示词补充出发地/日期/预算约束。 */
   plan?: unknown;
@@ -389,7 +389,7 @@ export function AiDrawer({
   const patchPromptCopied = externalPatchPrompt !== '' && copiedPatchPrompt === externalPatchPrompt;
   const patchPromptDirty = copiedPatchPrompt !== null && copiedPatchPrompt !== externalPatchPrompt;
 
-  /** 整份 Trip v1 修改提示词：AI 不按补丁格式回复或需要大改时使用。 */
+  /** 整份行程修改提示词：AI 不按补丁格式回复或需要大改时使用。 */
   const externalFullPrompt = useMemo(() => {
     if (!editableBaseTrip || !editPlanContext) return '';
     return buildTripFullEditPrompt({
@@ -435,7 +435,7 @@ export function AiDrawer({
     [editableBaseTrip, parsedExternalPatch],
   );
 
-  /** 整份 Trip v1 JSON 粘贴预检（校验并编译）。 */
+  /** 整份行程 JSON 粘贴预检（校验并编译）。 */
   const parsedFullTrip = useMemo<ParsedFullTrip | null>(() => {
     if (patchMode !== 'full') return null;
     const raw = fullJsonText.trim();
@@ -463,7 +463,7 @@ export function AiDrawer({
     } catch (cause) {
       return {
         ok: false,
-        message: cause instanceof Error ? cause.message.replace(/Trip v1\s*/g, '') : '行程校验未通过，请检查内容后重试',
+        message: cause instanceof Error ? cause.message : '行程校验未通过，请检查内容后重试',
       };
     }
   }, [editPlanContext, fullJsonText, patchMode]);
@@ -525,7 +525,7 @@ export function AiDrawer({
     services,
   ]);
 
-  /** 整份 Trip v1 JSON 兜底：校验通过后基于当前版本生成待审草稿。 */
+  /** 整份行程 JSON 兜底：校验通过后基于当前版本生成待审草稿。 */
   const handleApplyFullTrip = useCallback(async (): Promise<void> => {
     setFullJsonError(null);
     if (!parsedFullTrip) {

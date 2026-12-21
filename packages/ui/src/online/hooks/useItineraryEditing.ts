@@ -1,7 +1,7 @@
 ﻿/**
  * 就地编辑缓冲（**乐观更新 + 30 秒窗口合并 + 撤销**）。
  * ---------------------------------------------------------------
- * 【真源与视图】版本的真源是 Trip v1（`version.trip`）；界面渲染的是编译器产出的只读
+ * 【真源与视图】版本的真源是行程（`version.trip`）；界面渲染的是编译器产出的只读
  * TripData 视图。所有编辑都以语义操作（TripOp）表达：本地 `applyTripOps` + `compileTrip`
  * 立即得到新视图，落库时只提交操作列表（服务端以基准版本重新应用并编译校验）。
  *
@@ -101,7 +101,7 @@ export interface ItineraryEditing {
   /**
    * 提交一处改动：只在**提交点**（失焦 / Enter / 拖拽落位 / 点选枚举）调用。
    *
-   * `mutate` 返回要施加到 Trip v1 真源上的语义操作（可多个）；抛错时本函数原样抛出
+   * `mutate` 返回要施加到行程真源上的语义操作（可多个）；抛错时本函数原样抛出
    * （界面层据此还原 DOM），不会写入 `pending`。
    */
   apply: (mutate: (trip: Trip) => TripOp | TripOp[]) => void;
@@ -117,7 +117,7 @@ export interface ItineraryEditing {
   clearError: () => void;
 }
 
-/** 把 Trip v1 编译成只读视图（计划资料缺省时由当前版本视图的 meta 回退推导）。 */
+/** 把行程编译成只读视图（计划资料缺省时由当前版本视图的 meta 回退推导）。 */
 function compilePendingView(trip: Trip, plan: unknown, fallback: TripData | null): TripData {
   const context: TripPlanContext = plan
     ? tripPlanContextFromPlan(plan)
@@ -155,7 +155,7 @@ export function useItineraryEditing(
     timers = DEFAULT_TIMERS,
   } = options;
 
-  /** 未落库的 Trip v1 真源（ops 依次应用后的结果）。 */
+  /** 未落库的行程真源（ops 依次应用后的结果）。 */
   const [, setPendingTrip] = useState<Trip | null>(null);
   /** 未落库的只读视图（由 pendingTrip 编译）。 */
   const [pending, setPending] = useState<TripData | null>(null);
@@ -357,7 +357,7 @@ export function useItineraryEditing(
     if (lastCommittedVersionId && version?.id === lastCommittedVersionId) setCommittedData(null);
   }, [committedData, lastCommittedVersionId, version]);
 
-  // 外部换了版本（切版本 / 重新加载）：本地未落库的 Trip v1 缓冲作废，避免串版。
+  // 外部换了版本（切版本 / 重新加载）：本地未落库的行程缓冲作废，避免串版。
   const versionId = version?.id ?? null;
   const pendingBaseVersionRef = useRef<string | null>(null);
   if (pendingTripRef.current === null) pendingBaseVersionRef.current = versionId;

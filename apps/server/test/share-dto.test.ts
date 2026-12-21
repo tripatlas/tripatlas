@@ -25,7 +25,7 @@ const MEMBER_NAME = '林檎柠檬';
 /** 预算项备注（刻意取得独特，用于断言 include_notes=false 时被剥掉；写在去程 move.cost.note 上）。 */
 const BUDGET_NOTE = '含双早与接送机';
 
-/** Trip v1 行程夹具（费用挂在 move.cost / night.cost 上，由编译器汇总出预算项）。 */
+/** 行程夹具（费用挂在 move.cost / night.cost 上，由编译器汇总出预算项）。 */
 const TRIP_PAYLOAD = buildTripV1('云南七日游', {
   days: 2,
   origin: '昆明',

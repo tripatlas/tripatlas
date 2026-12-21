@@ -2,7 +2,7 @@
  * 就地编辑用例的公共脚手架（**不是测试文件**，文件名不带 `.test`）。
  * ---------------------------------------------------------------
  * 提供四件东西，避免每个用例各抄一遍：
- * 1. `buildEditTripV1()` —— 一份小而有代表性的 Trip v1 作者态（2 天 / 3 地点 / 1 段交通 / 2 条餐食）；
+ * 1. `buildEditTripV1()` —— 一份小而有代表性的行程作者态（2 天 / 3 地点 / 1 段交通 / 2 条餐食）；
  * 2. `buildEditTrip()` —— 上述 v1 经编译器生成的只读 TripData 视图；
  * 3. `makeVersion()` / `makePlan()` / `makePermissions()` / `makeShell()`；
  * 4. `editTextByEid()` —— 「点正文 → 输入 → 回车」这一串 DOM 操作。
@@ -25,7 +25,7 @@ import type { Permissions } from '@tripatlas/ui/online';
 import type { TripShell, TripShellState } from '@tripatlas/ui/online';
 import { TEXT_INPUT_TESTID } from '@tripatlas/ui/online';
 
-/** 构造一份可编辑的小行程（Trip v1 作者态，唯一真源）。 */
+/** 构造一份可编辑的小行程（行程作者态，唯一真源）。 */
 export function buildEditTripV1(): Trip {
   return {
     v: 1,
@@ -109,7 +109,7 @@ export function buildEditTrip(): TripData {
 /**
  * 构造一个行程版本：`data` 是编译后的只读视图，`trip` 是 v1 真源。
  *
- * @param input Trip v1 真源；缺省或传入视图时使用内置夹具
+ * @param input 行程真源；缺省或传入视图时使用内置夹具
  * @param versionNo 版本号
  * @returns 版本记录
  */

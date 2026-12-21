@@ -28,7 +28,7 @@ function compiled(trip: Trip) {
   return compileTrip(normalizeTrip(trip, ZHANGJIAJIE_PLAN), ZHANGJIAJIE_PLAN);
 }
 
-describe('Trip v1 语义操作 applyTripOps', () => {
+describe('行程语义操作 applyTripOps', () => {
   it('不修改入参，按顺序应用多个操作', () => {
     const base = golden();
     const before = JSON.stringify(base);
@@ -177,7 +177,7 @@ describe('Trip v1 语义操作 applyTripOps', () => {
   });
 });
 
-describe('Trip v1 语义操作 helpers', () => {
+describe('行程语义操作 helpers', () => {
   it('nextMoveMode 按固定顺序循环', () => {
     expect(nextMoveMode('air')).toBe('rail');
     expect(nextMoveMode('rail')).toBe('bus');

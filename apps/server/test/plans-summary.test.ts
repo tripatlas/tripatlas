@@ -26,7 +26,7 @@ interface SummaryRow {
 }
 
 /**
- * 编译后的预算项金额（与 Trip v1 夹具一一对应）：
+ * 编译后的预算项金额（与行程夹具一一对应）：
  * - 第 1 天去程城际交通按组 500–1200；
  * - 第 1 晚住宿按组 1000–2000。
  * 合计 1500–3200，均价 2350。
@@ -36,7 +36,7 @@ const BUDGET_ITEMS: BudgetItem[] = [
   { id: 'b2', day_no: 1, category: '住宿', item: '住宿', low: 1000, high: 2000 },
 ];
 
-/** Trip v1 夹具：2 天、1 晚，费用写在 move.cost / night.cost 上。 */
+/** 行程夹具：2 天、1 晚，费用写在 move.cost / night.cost 上。 */
 const TRIP_V1 = buildTripV1('云南七日游', {
   days: 2,
   origin: '昆明',
@@ -110,7 +110,7 @@ describe('计划列表摘要字段', () => {
       .send({ budget_low_cents: 100000, budget_high_cents: 200000 });
     expect(patched.status).toBe(200);
 
-    // 写入一个带费用的 Trip v1 行程版本（新建版本即生效，无需额外激活）。
+    // 写入一个带费用的行程版本（新建版本即生效，无需额外激活）。
     const version = await harness
       .request()
       .post(`/api/plans/${planId}/itinerary/versions`)

@@ -27,7 +27,7 @@ const DAY1_TITLE = 'D1 落地长水机场';
 /** 第二个版本独有的文本。 */
 const V2_ONLY_TEXT = 'D1 换成了抚仙湖环湖';
 
-/** Trip v1 行程夹具工厂（可换标题 / 换第 1 天标题，用于区分版本）。 */
+/** 行程夹具工厂（可换标题 / 换第 1 天标题，用于区分版本）。 */
 function tripPayload(options: { dayTitle: string; title?: string }): Record<string, unknown> {
   const trip = buildTripV1(options.title ?? '滇西七日', {
     days: 1,

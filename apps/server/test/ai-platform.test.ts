@@ -7,7 +7,7 @@ import type { AiProviderClient, AiRuntimeConfig } from '../src/modules/ai/provid
 import { decryptScopedSecret } from '../src/lib/crypto.js';
 import { createHarness, promoteToSuperAdmin, registerUser, type Harness } from './helpers/harness.js';
 
-/** 构造 N 天的合法 Trip v1 输出（出发地杭州、目的地云岭，2 人）。 */
+/** 构造 N 天的合法行程输出（出发地杭州、目的地云岭，2 人）。 */
 function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown> {
   const places: Record<string, unknown> = {
     home: { name: '杭州', type: 'city', city: '杭州' },
@@ -724,7 +724,7 @@ describe('平台内 AI', () => {
       });
     expect(created.status).toBe(201);
     const editPlanId = String(created.body['id']);
-    // 先生成一版 Trip v1 并采纳为基准版本 v1
+    // 先生成一版行程并采纳为基准版本 v1
     fake.setResponder(() => JSON.stringify(tripForDays(2, '原始行程')));
     const genSubmit = await harness
       .request()
@@ -822,7 +822,7 @@ describe('平台内 AI', () => {
     expect(activeDetail.status).toBe(200);
     expect(activeDetail.body['data']['title']).toBe('原始行程');
     expect(activeDetail.body['data']['days'][1]['slots']['afternoon']).toContain('洱海骑行');
-    // 版本真源是应用补丁后的 Trip v1：步骤 id 稳定不变，do 已更新。
+    // 版本真源是应用补丁后的行程：步骤 id 稳定不变，do 已更新。
     expect(activeDetail.body['trip']['v']).toBe(1);
     expect(activeDetail.body['trip']['days'][1]['steps'][1]['id']).toBe('d2-2');
     expect(activeDetail.body['trip']['days'][1]['steps'][1]['do']).toBe('洱海骑行');

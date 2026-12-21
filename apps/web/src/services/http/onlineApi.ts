@@ -492,12 +492,12 @@ export async function saveItineraryVersion(input: SaveItineraryVersionInput): Pr
   }
 }
 
-/** 版本保存入参：提交 Trip v1 语义操作（就地编辑 / AI 补丁）或整份 Trip v1（导入 / 回退）。 */
+/** 版本保存入参：提交行程语义操作（就地编辑 / AI 补丁）或整份行程（导入 / 回退）。 */
 export interface SaveItineraryVersionInput {
   planId: string;
-  /** 相对基准版本的 Trip v1 语义操作。 */
+  /** 相对基准版本的行程语义操作。 */
   ops?: TripOp[];
-  /** 整份 Trip v1 作者态。 */
+  /** 整份行程作者态。 */
   trip?: Trip;
   source: ItineraryVersionDetail['source'];
   importLevel?: 'L0' | 'L1' | 'L2' | 'L3';

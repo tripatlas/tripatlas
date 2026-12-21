@@ -14,7 +14,7 @@ export interface ItineraryVersionRow extends Row {
   plan_id: string;
   version_no: number;
   display_order: number;
-  /** Trip v1 作者态 JSON（唯一真源）。 */
+  /** 行程作者态 JSON（唯一真源）。 */
   data_json: string;
   phases_json: string;
   fingerprint: string;

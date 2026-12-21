@@ -17,7 +17,7 @@ import { fakeServer, type FakeVersion } from './support/fakeServer';
 import type { Trip } from '@tripatlas/core';
 import type { ItineraryVersionDetail, PlanForm } from '@tripatlas/ui/online';
 
-/** 合法 Trip v1 作者态：杭州当日往返婺源。 */
+/** 合法行程作者态：杭州当日往返婺源。 */
 const TRIP_V1: Trip = {
   v: 1,
   title: '婺源一日',

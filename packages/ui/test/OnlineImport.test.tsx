@@ -15,7 +15,7 @@ import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
 
-/** 合法 Trip v1：昆明 → 大理 3 天 2 晚（与计划日期一致）。 */
+/** 合法行程：昆明 → 大理 3 天 2 晚（与计划日期一致）。 */
 const TRIP: Trip = {
   v: 1,
   title: '大理三日',
@@ -115,8 +115,8 @@ function makeServices(): OnlineServices {
   };
 }
 
-describe('共享在线页面 · Trip v1 JSON 导入', () => {
-  it('只通过注入服务读取计划、以 Trip v1 作者态创建并采纳草稿后跳转行程页', async () => {
+describe('共享在线页面 · 行程 JSON 导入', () => {
+  it('只通过注入服务读取计划、以行程作者态创建并采纳草稿后跳转行程页', async () => {
     const services = makeServices();
     render(
       <OnlineAuthProvider auth={auth}>

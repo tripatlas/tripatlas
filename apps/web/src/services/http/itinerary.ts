@@ -113,11 +113,11 @@ export function fromVersionDetailWire(raw: unknown): ItineraryVersionDetail {
   };
 }
 
-/** 新建版本的入参（Web 侧形态）：提交语义操作（ops）或整份 Trip v1（trip）。 */
+/** 新建版本的入参（Web 侧形态）：提交语义操作（ops）或整份行程（trip）。 */
 export interface CreateVersionInput {
-  /** 相对基准版本的 Trip v1 语义操作。 */
+  /** 相对基准版本的行程语义操作。 */
   ops?: TripOp[];
-  /** 整份 Trip v1 作者态（导入 / 回退等）。 */
+  /** 整份行程作者态（导入 / 回退等）。 */
   trip?: Trip;
   /** 基准版本 ID（ops 的基准；缺省为当前生效版本）。 */
   baseVersionId?: string | null;
@@ -163,7 +163,7 @@ export interface ItineraryBundle {
   active: ItineraryVersionSummary | null;
   /** 当前生效版本的正文（只读视图，无版本时 null）。 */
   activeData: TripData | null;
-  /** 当前生效版本的 Trip v1 作者态（无版本时 null）。 */
+  /** 当前生效版本的行程作者态（无版本时 null）。 */
   activeTrip: Trip | null;
   /** 当前生效版本的阶段。 */
   activePhases: Phase[];
