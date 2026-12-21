@@ -90,7 +90,7 @@ export interface RecordOverlayProps {
   others?: Record<string, string>;
   /** 选择出行方式。 */
   onMode?: (key: string, mode: string) => void;
-  /** 切换景点跳过态。 */
+  /** 切换景点跳过态（仅真实景点节点）。 */
   onToggleSkip?: (key: string) => void;
   /** 写「其他」说明。 */
   onOther?: (key: string, text: string) => void;
@@ -137,6 +137,11 @@ function nodeShortLabel(nodes: readonly LiveNode[], key: string | undefined): st
   if (hit.kind === 'spot') return hit.text;
   if (hit.kind === 'segment') return `${hit.label} ${hit.text.split(' · ')[0] ?? ''}`.trim();
   return hit.label;
+}
+
+/** 只有真实景点节点可「跳过景点」，车站 / 酒店 / 餐饮 / 片区不显示此操作。 */
+function isSkippableSpot(node: LiveNode | null | undefined): node is LiveNode {
+  return Boolean(node && node.kind === 'spot' && node.place_type === 'spot');
 }
 
 /** 预算区间文本（元）。 */
@@ -232,12 +237,15 @@ export function RecordOverlay({
     const api = latest.current;
 
     /* 1) 节点行：小计 + 「记一笔」按钮 + 当前 / 跳过标记 */
+    const nodeByKey = new Map(api.nodes.map((node) => [node.key, node]));
     for (const el of host.querySelectorAll<HTMLElement>('[data-live-node]')) {
       const key = el.getAttribute('data-live-node') ?? '';
       if (key === '') continue;
       const row = el.querySelector<HTMLElement>('.noderow') ?? el;
+      const skippable = isSkippableSpot(nodeByKey.get(key));
+      const skipped = skippable && api.skipped[key] === true;
       el.classList.toggle('ta-rec__node--current', key === api.currentKey);
-      el.classList.toggle('ta-rec__node--skipped', api.skipped[key] === true);
+      el.classList.toggle('ta-rec__node--skipped', skipped);
       // 预留右侧固定槽位给「记一笔」按钮，正文宽度在记账前后保持不变。
       row.classList.toggle('ta-rec__row--actions', api.canRecord);
       const spend = api.spendOfNode(key);
@@ -253,7 +261,7 @@ export function RecordOverlay({
           badge.textContent = '已跳过';
           return badge;
         })();
-      if (api.skipped[key] === true) {
+      if (skipped) {
         if (!skippedBadge.parentElement) el.appendChild(skippedBadge);
       } else if (skippedBadge.parentElement) {
         skippedBadge.remove();
@@ -492,7 +500,8 @@ export function RecordOverlay({
   /** 面板内容（节点 / 当天共用一个表单）。 */
   const panelBody = (node: LiveNode | null, dayNo: number): JSX.Element => {
     const selectedMode = node ? modes[node.key] : undefined;
-    const isSkipped = node ? skipped[node.key] === true : false;
+    const skipNode = isSkippableSpot(node) ? node : null;
+    const isSkipped = skipNode ? skipped[skipNode.key] === true : false;
     const dayBudgetItems = (trip.budget_items ?? []).filter(
       (item) => item.day_no === dayNo && typeof item.id === 'string' && item.id !== '',
     );
@@ -538,12 +547,12 @@ export function RecordOverlay({
             {node ? node.text : `第 ${dayNo} 天`}
           </span>
           <div className="ta-rec__head-actions">
-            {node?.kind === 'spot' ? (
+            {skipNode ? (
               <button
                 type="button"
                 className={isSkipped ? 'ta-rec__chip on' : 'ta-rec__chip'}
                 data-testid="record-skip"
-                onClick={() => onToggleSkip?.(node.key)}
+                onClick={() => onToggleSkip?.(skipNode.key)}
               >
                 {isSkipped ? '取消跳过' : '跳过景点'}
               </button>

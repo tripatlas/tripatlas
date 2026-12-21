@@ -133,8 +133,8 @@ function expenseNodeKey(expense: Expense): string | null {
  * 有效归属由 {@link resolveExpenseAttribution} 给出：
  * - 挂了预算项 → 预算项的类别 + 绑定节点（改挂别的预算项，账单就跟着移走）；
  * - 没挂预算项 → 账单自身类别 + node_key；
- * - 只有「有效节点 = 该节点」且「有效类别 = 节点默认类别」才计入节点小计
- *   （住宿节点记成城际交通不会仍算在住宿节点上）。
+ * - 有效节点指向该节点时即计入节点小计，不因类别与节点默认类别不同而丢弃
+ *   （节点默认类别只用于新账单预填，用户可改记账类别）。
  */
 export function buildBillIndex(
   expenses: readonly Expense[] | null | undefined,
@@ -162,7 +162,6 @@ export function buildBillIndex(
     if (!attr.nodeKey) continue;
     const node = nodeByKey.get(attr.nodeKey);
     if (!node) continue;
-    if (node.category && node.category !== attr.category) continue;
     if (!byNode[node.key]) byNode[node.key] = [];
     byNode[node.key]?.push(expense);
   }

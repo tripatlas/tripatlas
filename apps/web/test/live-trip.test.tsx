@@ -169,7 +169,7 @@ beforeEach(() => {
   nodes = buildLiveNodes(trip);
   morningKey = nodes.find((node) => node.day_no === 1 && node.slot === 'morning' && node.kind === 'slot')!.key;
   segmentNode = nodes.find((node) => node.kind === 'segment' && (node.modes?.length ?? 0) > 0)!;
-  spotNode = nodes.find((node) => node.kind === 'spot')!;
+  spotNode = nodes.find((node) => node.kind === 'spot' && node.place_type === 'spot')!;
 });
 
 describe('记一笔 · 三级小计', () => {
@@ -394,7 +394,9 @@ describe('记一笔 · 真实点击记账', () => {
 
   it('节点预算绑定：默认带出绑定预算项，切分类联动预算项与归属；面板可改分类移出原节点，当天面板可删除', async () => {
     const repo = await import('../src/services/http/onlineApi');
-    const day2Spot = nodes.find((node) => node.day_no === 2 && node.kind === 'spot')!;
+    const day2Spot = nodes.find(
+      (node) => node.day_no === 2 && node.kind === 'spot' && node.place_type === 'spot',
+    )!;
     const ticketItem = trip.budget_items.find((item) => item.day_no === 2 && item.category === '门票')!;
     const foodItem = trip.budget_items.find((item) => item.day_no === 2 && item.category === '餐饮')!;
     expect(ticketItem.id).toBeTruthy();
@@ -455,14 +457,14 @@ describe('记一笔 · 真实点击记账', () => {
       expect(container.querySelectorAll('[data-testid="record-bill"]').length).toBe(1),
     );
 
-    // 已记账单改为没有绑定预算项的「购物」：不关联预算，并从景点节点移走
+    // 已记账单改为没有绑定预算项的「购物」：不关联预算，但有效节点仍是该景点，账单留在节点下
     fireEvent.change(container.querySelector<HTMLSelectElement>('[data-testid="record-bill-category"]')!, {
       target: { value: '购物' },
     });
     await waitFor(() => expect(repo.updateExpense).toHaveBeenCalled());
     expect(store.expenses[0]).toMatchObject({ category: '购物', budget_item_id: null });
     await waitFor(() =>
-      expect(container.querySelectorAll('[data-testid="record-bill"]').length).toBe(0),
+      expect(container.querySelectorAll('[data-testid="record-bill"]').length).toBe(1),
     );
 
     // 当天面板能看到该账单并删除

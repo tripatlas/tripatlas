@@ -174,11 +174,45 @@ describe('RecordOverlay · 筛选重画与面板', () => {
 
   it('景点跳过 / 出行方式「其他」说明：点击后持久化到设备本地键', async () => {
     const trip = buildReferenceTrip();
+    trip.places.push({
+      key: 'test-hotel',
+      name: '测试客栈',
+      type: 'hotel',
+      place_type: 'hotel',
+      lat: 22.01,
+      lng: 100.8,
+      crs: 'gcj02',
+      geo_status: 'exact',
+    });
+    trip.days[0]!.timeline!.push({
+      key: 'd1-spot-test-hotel',
+      kind: 'place',
+      slot: 'evening',
+      ref: 'place:test-hotel',
+    });
     const nodes = buildLiveNodes(trip);
-    const spot = nodes.find((node) => node.kind === 'spot')!;
+    const spot = nodes.find((node) => node.kind === 'spot' && node.place_type === 'spot')!;
+    const nonSpot = nodes.find((node) => node.kind === 'spot' && node.place_type === 'hotel')!;
     const segment = nodes.find((node) => node.kind === 'segment' && (node.modes?.length ?? 0) > 0)!;
     const { container } = render(<Harness trip={trip} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+
+    // 非景点地点节点（机场 / 车站 / 酒店 / 片区）不提供「跳过景点」。
+    fireEvent.click(
+      await waitFor(() => {
+        const hit = host.querySelector<HTMLButtonElement>(
+          `[data-live-node="${nonSpot.key}"] [data-testid="record-button"]`,
+        );
+        expect(hit).not.toBeNull();
+        return hit!;
+      }),
+    );
+    await waitFor(() => {
+      expect(host.querySelector('[data-testid="record-panel"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="record-skip"]')).toBeNull();
+    });
+    expect(host.querySelector<HTMLSelectElement>('[data-testid="record-category"]')?.value).toBe('住宿');
+    fireEvent.click(host.querySelector<HTMLButtonElement>('[data-testid="record-close"]')!);
 
     fireEvent.click(
       await waitFor(() => {
