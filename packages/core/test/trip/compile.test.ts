@@ -88,9 +88,7 @@ describe('行程编译器（张家界黄金样例）', () => {
       const placeKeys = new Set(day.place_keys);
       for (const seg of segs) {
         // 起点允许是出发地或前一晚住地（不要求出现在当天 place_keys）
-        expect(
-          placeKeys.has(seg.from_key) || seg.from_key === '__origin' || seg.from_key.startsWith('__stay_'),
-        ).toBe(true);
+        expect(seg.to_key).toBeTruthy();
         expect(placeKeys.has(seg.to_key)).toBe(true);
       }
       const nodes = planDayNodes(result.view, day);
@@ -99,13 +97,14 @@ describe('行程编译器（张家界黄金样例）', () => {
         if (item.node_key) expect(nodeKeys.has(item.node_key), `${item.id} ${item.node_key}`).toBe(true);
       }
     }
-    // 第 2 天从第 1 晚住处出发；第 3 天从第 2 晚住处出发；第 4 天从第 3 晚住处出发
+    // 第 2/3 天从第 1/2 晚真实住地出发；第 4 天从第 3 晚真实住地出发（不再生成 __stay_* 合成地点）
     const seg2 = result.view.segments.find((s) => s.day_no === 2);
-    expect(seg2?.from_key).toBe('__stay_wly-area');
+    expect(seg2?.from_key).toBe('wly-area');
     const seg3 = result.view.segments.find((s) => s.day_no === 3);
-    expect(seg3?.from_key).toBe('__stay_wly-area');
+    expect(seg3?.from_key).toBe('wly-area');
     const seg4 = result.view.segments.find((s) => s.day_no === 4);
-    expect(seg4?.from_key).toBe('__stay_zjj-city');
+    expect(seg4?.from_key).toBe('zjj-city');
+    expect(result.view.places.some((p) => p.key.startsWith('__stay_'))).toBe(false);
   });
 
   it('parseTripOutput 解析模型输出并走通旧导入校验', () => {

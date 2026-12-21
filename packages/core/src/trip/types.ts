@@ -51,6 +51,8 @@ export interface TripCoords {
   lat: number;
   lng: number;
   crs: 'gcj02' | 'wgs84';
+  /** 坐标精度；缺省视为 exact。 */
+  precision?: 'exact' | 'approximate';
 }
 
 export interface TripPlace {
@@ -101,6 +103,8 @@ export interface TripStep {
   place: string;
   /** 时段；缺省由编译器按顺序补全。 */
   slot?: TripSlot;
+  /** 可选开始时刻（HH:MM，24 小时制）；编译期按它给当天时间轴排序。 */
+  start_time?: string;
   /** 在这里做什么（简短动作，不重复地点名）。 */
   do: string;
   /** 从上一个节点（D1 首步为出发地，之后每天首步为前一晚住处）到这里的交通。 */
@@ -110,6 +114,8 @@ export interface TripStep {
 export interface TripMeal {
   text: string;
   cost?: TripCost;
+  /** 可选开始时刻（HH:MM，24 小时制）；编译期按它给当天时间轴排序。 */
+  start_time?: string;
 }
 
 export interface TripNight {

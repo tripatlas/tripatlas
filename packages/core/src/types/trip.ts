@@ -8,6 +8,7 @@
  *
  * 坐标系：地点 lat/lng 一律为 **GCJ-02**（与高德地图一致，坐标系与地理语义）。
  */
+import type { TripPlaceType } from '../trip/types.js';
 
 /** 地点类型。**与交通方式枚举（SegmentMode）是两套枚举，不可混用**（地点 Place 枚举口径）。 */
 export type PlaceType = 'spot' | 'hotel' | 'air' | 'city' | 'road' | 'food';
@@ -84,8 +85,12 @@ export interface Place {
    * 否则导出基线会变。
    */
   crs?: 'gcj02' | 'wgs84' | 'unknown';
-  /** 地点类型。 */
+  /** 地点类型（旧渲染口径，由 v1 地点类型派生）。 */
   type: PlaceType;
+  /** 原始 v1 地点类型（用于区分片区、车站、机场、酒店等真实语义）。 */
+  place_type?: TripPlaceType;
+  /** 坐标定位状态；无坐标时为 unresolved。 */
+  geo_status?: 'exact' | 'approximate' | 'unresolved';
   /** 文字地址（分享页与列表用）。 */
   address?: string;
   /** 营业时间/开放说明（如 "8:00–18:30"）。 */
@@ -314,10 +319,24 @@ export interface ItineraryDay {
   place_keys: string[];
   /** 三段安排。 */
   slots: Record<DaySlotKey, string>;
+  /** 当天唯一有序时间轴；旧数据可能缺省。 */
+  timeline?: DayTimelineItem[];
   /** 关联 meal 记录 id。 */
   meal_ids?: string[];
   /** 当天特别提示。 */
   note?: string;
+}
+
+/** 当天时间轴项：slot 为时段提示，meal/segment/place 通过 ref 指向行程实体。 */
+export interface DayTimelineItem {
+  /** 当天唯一节点 key（与记账/预算 node_key 对齐）。 */
+  key: string;
+  kind: 'slot' | 'meal' | 'segment' | 'place';
+  slot: 'breakfast' | 'morning' | 'lunch' | 'afternoon' | 'dinner' | 'evening';
+  /** 引用：slot:<slot> / meal:<slot> / segment:<id> / place:<place_key>。 */
+  ref: string;
+  /** 可选开始时刻（HH:MM）。 */
+  time?: string;
 }
 
 /**

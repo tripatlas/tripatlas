@@ -94,6 +94,7 @@ export const TRIP_JSON_SCHEMA: Record<string, unknown> = {
                 id: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,23}$' },
                 place: { type: 'string' },
                 slot: { type: 'string', enum: [...TRIP_SLOTS] },
+                start_time: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
                 do: { type: 'string' },
                 move: {
                   type: 'object',
@@ -127,6 +128,7 @@ export const TRIP_JSON_SCHEMA: Record<string, unknown> = {
                   properties: {
                     text: { type: 'string' },
                     cost: costSchema,
+                    start_time: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' },
                   },
                 },
               ]),

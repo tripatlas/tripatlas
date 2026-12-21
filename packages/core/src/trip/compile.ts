@@ -12,6 +12,7 @@ import type {
   BudgetCategory,
   BudgetItem,
   DaySlotKey,
+  DayTimelineItem,
   ItineraryDay,
   Meal,
   Place,
@@ -52,7 +53,7 @@ import {
   type TripSlot,
   type TripStep,
 } from './types.js';
-import { normalizePlace, type TripIssue, type TripPlanContext } from './validate.js';
+import { normalizePlace, isClockTime, type TripIssue, type TripPlanContext } from './validate.js';
 
 export type TripBudgetStatus = 'within' | 'partial' | 'over' | 'unset';
 
@@ -83,8 +84,8 @@ export interface ResolvedPlace {
   hasCoords: boolean;
   lat?: number;
   lng?: number;
-  /** 仅合成住地（没有真实酒店时的片区落脚点）。 */
-  synthetic: boolean;
+  /** 坐标精度：词典精确命中为 exact，行政区中心兜底为 approximate。 */
+  precision?: 'exact' | 'approximate';
 }
 
 /** 只读视图元素 → v1 真源定位信息（编辑操作据此把 DOM 动作翻译成 v1 语义操作）。 */
@@ -110,11 +111,23 @@ export interface CompileTripResult {
 }
 
 const ORIGIN_PLACE_KEY = '__origin';
-const SYNTHETIC_STAY_PREFIX = '__stay_';
 const BUDGET_CATEGORY_ORDER: readonly BudgetCategory[] = ['城际交通', '住宿', '当地交通', '门票', '餐饮'];
 const SLOT_ORDER: readonly TripSlot[] = TRIP_SLOTS;
 const MEAL_ORDER: readonly TripMealSlot[] = TRIP_MEAL_SLOTS;
 const MEAL_LABEL: Record<TripMealSlot, string> = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' };
+const TIMELINE_SLOT_ANCHORS: Record<DayTimelineItem['slot'], number> = {
+  breakfast: 420,
+  morning: 540,
+  lunch: 720,
+  afternoon: 840,
+  dinner: 1080,
+  evening: 1200,
+};
+
+function minutesOfClock(value: string): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
 
 function legacyPlaceType(type: TripPlaceType): Place['type'] {
   switch (type) {
@@ -323,6 +336,7 @@ export function normalizeTrip(raw: Trip, plan: TripPlanContext): Trip {
         id: stepId,
         place: typeof step.place === 'string' ? step.place.trim() : '',
         ...(step.slot && (SLOT_ORDER as readonly string[]).includes(step.slot) ? { slot: step.slot } : {}),
+        ...(isClockTime(step.start_time) ? { start_time: step.start_time } : {}),
         do: typeof step.do === 'string' ? step.do.trim() : '',
         ...(normalizedMove ? { move: normalizedMove } : {}),
       };
@@ -335,6 +349,7 @@ export function normalizeTrip(raw: Trip, plan: TripPlanContext): Trip {
           meals[slot] = {
             text: meal.text.trim(),
             ...(meal.cost ? { cost: normalizeCost(meal.cost) } : {}),
+            ...(isClockTime(meal.start_time) ? { start_time: meal.start_time } : {}),
           };
         }
       }
@@ -425,11 +440,8 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
 
   /* ── 1. 地点解析（词典回填规范名 + 坐标） ─────────────────────────── */
   const resolved: Record<string, ResolvedPlace> = {};
-  const syntheticOrder: string[] = [];
-  /** 仅用于编译视图的合成住地，不写回作者态 trip.places。 */
-  const syntheticPlaces: Record<string, TripPlace> = {};
 
-  const resolveOne = (id: string, place: TripPlace, synthetic = false): ResolvedPlace => {
+  const resolveOne = (id: string, place: TripPlace): ResolvedPlace => {
     const originalName = place.name.trim();
     // 先按声明类型找；类型标错时退回不限类型匹配（例如把「溪布街」标成 area/food）
     const hit = lookupGazetteer(originalName, place.type) ?? lookupGazetteer(originalName);
@@ -438,12 +450,14 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     let lat = hit?.lat;
     let lng = hit?.lng;
     let matched = Boolean(hit);
-    if (!hit && !synthetic && (place.type === 'city' || place.type === 'area')) {
+    let precision: ResolvedPlace['precision'] = hit ? 'exact' : undefined;
+    if (!hit && (place.type === 'city' || place.type === 'area')) {
       const cityHit = lookupCityCoords(originalName) ?? lookupCityCoords(city);
       if (cityHit) {
         lat = cityHit.lat;
         lng = cityHit.lng;
         matched = true;
+        precision = 'approximate';
         if (!name) name = cityHit.canonical;
         if (!city) city = cityHit.canonical;
       }
@@ -459,45 +473,15 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       city,
       matched,
       hasCoords,
-      ...(hasCoords ? { lat, lng } : {}),
-      synthetic,
+      ...(hasCoords ? { lat, lng, precision: precision ?? 'exact' } : {}),
     };
   };
 
   for (const [id, place] of Object.entries(trip.places)) {
-    resolved[id] = resolveOne(id, place, false);
+    resolved[id] = resolveOne(id, place);
   }
 
-  const ensureSyntheticStay = (areaId: string, night: TripNight): string => {
-    const areaPlace = trip.places[areaId];
-    if (!areaPlace) return areaId;
-    if (areaPlace.type === 'hotel') return areaId;
-    if (night.hotel) return night.hotel;
-    const key = `${SYNTHETIC_STAY_PREFIX}${areaId}`;
-    if (!syntheticPlaces[key]) {
-      const areaResolved = resolved[areaId];
-      const stayPlace: TripPlace = {
-        name: areaResolved?.name ?? areaPlace.name,
-        type: 'hotel',
-        ...(areaResolved?.city || areaPlace.city ? { city: areaResolved?.city || areaPlace.city } : {}),
-      };
-      syntheticPlaces[key] = stayPlace;
-      resolved[key] = {
-        id: key,
-        name: stayPlace.name,
-        originalName: stayPlace.name,
-        type: 'hotel',
-        legacyType: 'hotel',
-        city: stayPlace.city ?? '',
-        matched: areaResolved?.matched ?? false,
-        hasCoords: areaResolved?.hasCoords ?? false,
-        ...(areaResolved?.hasCoords ? { lat: areaResolved.lat, lng: areaResolved.lng } : {}),
-        synthetic: true,
-      };
-      syntheticOrder.push(key);
-    }
-    return key;
-  };
+  const stayPlaceKey = (night: TripNight): string => night.hotel ?? night.area;
 
   /* ── 2. 逐日编译：steps → 段落 / 预算 / 视图日 ───────────────────── */
   const segments: Segment[] = [];
@@ -553,8 +537,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       city: originName,
       matched: Boolean(cityHit),
       hasCoords: Boolean(cityHit),
-      ...(cityHit ? { lat: cityHit.lat, lng: cityHit.lng } : {}),
-      synthetic: false,
+      ...(cityHit ? { lat: cityHit.lat, lng: cityHit.lng, precision: 'approximate' as const } : {}),
     };
     resolved[ORIGIN_PLACE_KEY] = originResolved;
   }
@@ -569,6 +552,17 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     const slotTexts: Record<TripSlot, string[]> = { morning: [], afternoon: [], evening: [] };
     const mealIds: string[] = [];
     const steps = day.steps;
+    type TimelineDraft = {
+      key: string;
+      kind: DayTimelineItem['kind'];
+      slot: DayTimelineItem['slot'];
+      ref: string;
+      time?: string;
+      seq: number;
+    };
+    const timelineDrafts: TimelineDraft[] = [];
+    const seenPlaceKeys = new Set<string>();
+    let timelineSeq = 0;
 
     let prevKey: string | null = dayNo === 1 ? (firstStepHasMove ? ORIGIN_PLACE_KEY : null) : previousNightKey;
 
@@ -582,7 +576,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     let areaPlace: TripPlace | undefined;
     if (nightInfo) {
       areaPlace = trip.places[nightInfo.area];
-      nightPlaceKey = ensureSyntheticStay(nightInfo.area, nightInfo);
+      nightPlaceKey = stayPlaceKey(nightInfo);
     }
 
     for (let s = 0; s < steps.length; s += 1) {
@@ -624,6 +618,14 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
         };
         segments.push(seg);
         daySegments.push(seg);
+        timelineDrafts.push({
+          key: `d${dayNo}-seg-${segId}`,
+          kind: 'segment',
+          slot,
+          ref: `segment:${segId}`,
+          ...(step.start_time ? { time: step.start_time } : {}),
+          seq: timelineSeq++,
+        });
         // 长途/公路段必须带班线或购票明细（v2 导入校验的硬约束）；无明细时给空 ref 占位，
         // 不编造线路与首末班时间。
         if (
@@ -690,6 +692,18 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       const needsName = place.legacyType === 'spot';
       slotTexts[slot].push(!needsName || nameMentioned ? step.do : `${step.do}（${place.name}）`);
       provenance.steps[step.id] = { day_no: dayNo, index: s, place: placeKey, segment_id: stepSegmentId };
+      const placeNodeKey = seenPlaceKeys.has(placeKey)
+        ? `d${dayNo}-spot-${placeKey}-${step.id}`
+        : `d${dayNo}-spot-${placeKey}`;
+      seenPlaceKeys.add(placeKey);
+      timelineDrafts.push({
+        key: placeNodeKey,
+        kind: 'place',
+        slot,
+        ref: `place:${placeKey}`,
+        ...(step.start_time ? { time: step.start_time } : {}),
+        seq: timelineSeq++,
+      });
       prevKey = placeKey;
     }
 
@@ -715,7 +729,25 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
         if (seg.from_key !== seg.to_key) {
           segments.push(seg);
           daySegments.push(seg);
+          timelineDrafts.push({
+            key: `d${dayNo}-seg-${segId}`,
+            kind: 'segment',
+            slot: 'evening',
+            ref: `segment:${segId}`,
+            seq: timelineSeq++,
+          });
         }
+        const stayNodeKey = seenPlaceKeys.has(nightPlaceKey)
+          ? `d${dayNo}-spot-${nightPlaceKey}-__stay-${dayNo}`
+          : `d${dayNo}-spot-${nightPlaceKey}`;
+        seenPlaceKeys.add(nightPlaceKey);
+        timelineDrafts.push({
+          key: stayNodeKey,
+          kind: 'place',
+          slot: 'evening',
+          ref: `place:${nightPlaceKey}`,
+          seq: timelineSeq++,
+        });
         addPlaceKey(nightPlaceKey);
         slotTexts.evening.push(nightInfo.hotel ? `入住${stayName}` : `返回${stayName}住宿`);
       } else {
@@ -731,6 +763,14 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
         const mealId = `m${dayNo}-${slot}`;
         mealsOut[mealId] = { id: mealId, day_no: dayNo, slot, text: meal.text };
         mealIds.push(mealId);
+        timelineDrafts.push({
+          key: `d${dayNo}-meal-${slot}`,
+          kind: 'meal',
+          slot,
+          ref: `meal:${slot}`,
+          ...(meal.start_time ? { time: meal.start_time } : {}),
+          seq: timelineSeq++,
+        });
         if (meal.cost) {
           const basis: TripBasis = meal.cost.basis ?? 'per_person';
           const c = costOf(meal.cost, 'per_person');
@@ -808,16 +848,49 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     const date = addDaysIso(plan.date_from, d);
     const title = day.title || `第 ${dayNo} 天`;
     const slots: Record<DaySlotKey, string> = {
-      morning: slotTexts.morning.length > 0 ? slotTexts.morning.join('；') : '自由安排',
-      afternoon: slotTexts.afternoon.length > 0 ? slotTexts.afternoon.join('；') : '自由安排',
-      evening: slotTexts.evening.length > 0 ? slotTexts.evening.join('；') : '自由安排',
+      morning: slotTexts.morning.length > 0 ? slotTexts.morning.join('；') : '',
+      afternoon: slotTexts.afternoon.length > 0 ? slotTexts.afternoon.join('；') : '',
+      evening: slotTexts.evening.length > 0 ? slotTexts.evening.join('；') : '',
     };
+    const momentOf = (item: TimelineDraft): number => {
+      if (item.time) {
+        const minutes = minutesOfClock(item.time);
+        if (minutes !== null) return minutes;
+      }
+      return TIMELINE_SLOT_ANCHORS[item.slot];
+    };
+    const orderedDrafts = [...timelineDrafts].sort((a, b) => momentOf(a) - momentOf(b) || a.seq - b.seq);
+    const timeline: DayTimelineItem[] = [];
+    const leadEmitted = new Set<string>();
+    for (const item of orderedDrafts) {
+      if (
+        (item.slot === 'morning' || item.slot === 'afternoon' || item.slot === 'evening') &&
+        !leadEmitted.has(item.slot) &&
+        slots[item.slot].trim() !== ''
+      ) {
+        leadEmitted.add(item.slot);
+        timeline.push({
+          key: `d${dayNo}-slot-${item.slot}`,
+          kind: 'slot',
+          slot: item.slot,
+          ref: `slot:${item.slot}`,
+        });
+      }
+      timeline.push({
+        key: item.key,
+        kind: item.kind,
+        slot: item.slot,
+        ref: item.ref,
+        ...(item.time ? { time: item.time } : {}),
+      });
+    }
     days.push({
       day_no: dayNo,
       ...(date ? { date } : {}),
       title,
       place_keys: placeKeys,
       slots,
+      timeline,
       ...(mealIds.length > 0 ? { meal_ids: mealIds } : {}),
       ...(day.note ? { note: day.note } : {}),
     });
@@ -893,6 +966,8 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       key: id,
       name: r.name,
       type: r.legacyType,
+      place_type: r.type,
+      geo_status: r.hasCoords ? (r.precision === 'approximate' ? 'approximate' : 'exact') : 'unresolved',
       ...(r.hasCoords ? { lat: r.lat, lng: r.lng, crs: 'gcj02' as const } : {}),
       ...(place.address?.trim() ? { address: place.address.trim() } : {}),
       ...(place.open_note?.trim()
@@ -953,10 +1028,6 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
   }
   for (const [id, place] of Object.entries(trip.places)) {
     pushPlaceOut(id, place);
-  }
-  for (const id of syntheticOrder) {
-    const syntheticPlace = syntheticPlaces[id];
-    if (syntheticPlace) pushPlaceOut(id, syntheticPlace);
   }
 
   /* ── 7. 总览 / KPI / 路线条 / 提醒 ──────────────────────────────── */
@@ -1031,7 +1102,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
 
   /* ── 9. 未解析提醒（不阻塞） ────────────────────────────────────── */
   for (const [id, r] of Object.entries(resolved)) {
-    if (r.synthetic || id === ORIGIN_PLACE_KEY) continue;
+    if (id === ORIGIN_PLACE_KEY) continue;
     if (!r.matched) {
       issues.push({
         severity: 'warn',

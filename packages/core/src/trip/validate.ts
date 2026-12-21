@@ -50,6 +50,12 @@ function isPositiveInt(value: unknown): value is number {
 }
 
 const PLACEHOLDER_PATTERN = /示例|自行预订|自行比价|附近酒店|酒店（第二晚）|待定酒店|某某酒店/;
+const CLOCK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** 合法的 24 小时制时刻（HH:MM）。 */
+export function isClockTime(value: unknown): value is string {
+  return typeof value === 'string' && CLOCK_TIME_RE.test(value);
+}
 
 function validateCost(
   raw: unknown,
@@ -264,6 +270,14 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
         if (step['slot'] !== undefined && !(TRIP_SLOTS as readonly string[]).includes(String(step['slot']))) {
           issues.push({ severity: 'blocking', code: 'TRIP_STEP_SLOT', path: `${sp}.slot`, message: 'slot 只能是 morning/afternoon/evening' });
         }
+        if (step['start_time'] !== undefined && !isClockTime(step['start_time'])) {
+          issues.push({
+            severity: 'blocking',
+            code: 'TRIP_STEP_TIME',
+            path: `${sp}.start_time`,
+            message: '步骤 start_time 格式应为 HH:MM（24 小时制，如 09:30）',
+          });
+        }
         const move = step['move'];
         if (move !== undefined) {
           const mp = `${sp}.move`;
@@ -344,6 +358,14 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
           }
           allTexts.push(meal['text']);
           if (meal['cost'] !== undefined) validateCost(meal['cost'], `${mp}.cost`, issues);
+          if (meal['start_time'] !== undefined && !isClockTime(meal['start_time'])) {
+            issues.push({
+              severity: 'blocking',
+              code: 'TRIP_MEAL_TIME',
+              path: `${mp}.start_time`,
+              message: '餐食 start_time 格式应为 HH:MM（24 小时制，如 12:30）',
+            });
+          }
         }
       }
     }
