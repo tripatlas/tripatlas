@@ -18,7 +18,7 @@ import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { PageHeader } from '../components/PageHeader.js';
-import { navigateBack, scrollElementToTop } from '../lib/navigation.js';
+import { buildOriginState, navigateBack, scrollElementToTop } from '../lib/navigation.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import type { DiffTargets, TripDiff } from '@tripatlas/core/edit';
 
@@ -331,6 +331,21 @@ export function DraftReviewPage(): JSX.Element {
         }
         onBack={handleBack}
         backTestId="draft-review-back"
+        actions={
+          <Button
+            type="button"
+            size="small"
+            variant="outlined"
+            data-testid="draft-preview-open"
+            onClick={() =>
+              navigate(`/plans/${planId}/drafts/${draftId}/preview`, {
+                state: buildOriginState(location),
+              })
+            }
+          >
+            完整预览
+          </Button>
+        }
       />
 
       {draft.expired ? (
