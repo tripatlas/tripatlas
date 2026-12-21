@@ -2,6 +2,7 @@
  * 视觉回归固定的静态数据：与网络、系统时钟、本机存储无关。
  */
 import type {
+  DraftView,
   Expense,
   ItineraryVersionDetail,
   ItineraryVersionSummary,
@@ -14,6 +15,7 @@ import type {
   Session,
   TripData,
 } from '@tripatlas/core/contracts';
+import { diffTrips } from '@tripatlas/core/edit';
 import type { OnlineServices } from '@tripatlas/ui/online';
 
 import rawReference from '../../../apps/web/test/support/data/fixtures/reference-sample.json';
@@ -101,6 +103,34 @@ export function createFixtureServices(): OnlineServices {
     versions: [versionSummary],
     active: versionSummary,
     activeDetail: versionDetail,
+  };
+
+  const afterData = structuredClone(tripData);
+  afterData.title = `${afterData.title}（调整版）`;
+  const firstDay = afterData.days[0];
+  if (firstDay) firstDay.note = `${firstDay.note ?? ''}傍晚改去望云台看日落。`;
+  const draft: DraftView = {
+    id: 'draft-visual-1',
+    plan_id: 'p1',
+    title: afterData.title,
+    base_version_id: 'v1',
+    base_version_no: 1,
+    status: 'pending',
+    source_channel: 'manual',
+    created_at: '2031-04-21T08:00:00.000Z',
+    expires_at: '2031-05-01T08:00:00.000Z',
+    expired: false,
+    adopted_version_id: null,
+    issues_count: 0,
+    payload: afterData,
+    trip: afterData as unknown as DraftView['trip'],
+    issues: [],
+    reply: null,
+    ai_reply: '调整了行程标题与第一天备注。',
+    created_by: 'u1',
+    conflict: null,
+    diff: diffTrips(tripData, afterData),
+    conflict_diff: null,
   };
 
   const members = [
@@ -253,7 +283,10 @@ export function createFixtureServices(): OnlineServices {
     },
     drafts: {
       listDrafts: async () => [],
-      getDraft: unsupported,
+      getDraft: async (draftId: string) => {
+        if (draftId === draft.id) return draft;
+        throw new Error('视觉回归夹具未找到该草稿');
+      },
       createDraft: unsupported,
       adoptDraft: unsupported,
       rejectDraft: unsupported,

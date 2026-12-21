@@ -46,6 +46,13 @@ const PAGES = [
     path: '/plans/p1/conflicts',
     ready: '[data-testid="sync-conflict-conf-visual-1"]',
   },
+  {
+    name: 'draft',
+    path: '/plans/p1/drafts/draft-visual-1',
+    ready: '[data-testid="draft-review-tabs"]',
+    click: '[data-testid="draft-tab-itinerary"]',
+    afterClickReady: '[data-testid="preview-view-toolbar"]',
+  },
 ];
 
 const MIME = {
@@ -247,6 +254,12 @@ async function run() {
             waitUntil: 'networkidle',
           });
           await page.waitForSelector(pageDef.ready, { timeout: 15000 });
+          if (pageDef.click) {
+            await page.click(pageDef.click);
+            if (pageDef.afterClickReady) {
+              await page.waitForSelector(pageDef.afterClickReady, { timeout: 15000 });
+            }
+          }
           await page.evaluate(async () => {
             await document.fonts.ready;
           });

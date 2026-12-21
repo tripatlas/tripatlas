@@ -582,12 +582,12 @@ export function AiDrawer({
         </header>
 
         <div className="ta-flow-body">
-          <div className="ta-segmented" role="tablist" aria-label="AI 修改方式">
+          <div className="ta-flow-segmented" role="tablist" aria-label="AI 修改方式">
             <button
               type="button"
               role="tab"
               aria-selected={mode === 'platform'}
-              className={`ta-segmented__btn${mode === 'platform' ? ' ta-segmented__btn--active' : ''}`}
+              className={`ta-flow-segmented__btn${mode === 'platform' ? ' ta-flow-segmented__btn--active' : ''}`}
               data-testid="ai-mode-platform"
               onClick={() => setMode('platform')}
             >
@@ -597,7 +597,7 @@ export function AiDrawer({
               type="button"
               role="tab"
               aria-selected={mode === 'external'}
-              className={`ta-segmented__btn${mode === 'external' ? ' ta-segmented__btn--active' : ''}`}
+              className={`ta-flow-segmented__btn${mode === 'external' ? ' ta-flow-segmented__btn--active' : ''}`}
               data-testid="ai-mode-external"
               onClick={() => setMode('external')}
             >
@@ -830,12 +830,12 @@ export function AiDrawer({
                   </p>
                   {editableBaseTrip && externalPatchPrompt ? (
                     <>
-                      <div className="ta-segmented" role="tablist" aria-label="外部 AI 回复格式" style={{ marginTop: 10 }}>
+                      <div className="ta-flow-segmented" role="tablist" aria-label="外部 AI 回复格式" style={{ marginTop: 10 }}>
                         <button
                           type="button"
                           role="tab"
                           aria-selected={patchMode === 'patch'}
-                          className={`ta-segmented__btn${patchMode === 'patch' ? ' ta-segmented__btn--active' : ''}`}
+                          className={`ta-flow-segmented__btn${patchMode === 'patch' ? ' ta-flow-segmented__btn--active' : ''}`}
                           data-testid="ai-external-mode-patch"
                           onClick={() => setPatchMode('patch')}
                         >
@@ -845,7 +845,7 @@ export function AiDrawer({
                           type="button"
                           role="tab"
                           aria-selected={patchMode === 'full'}
-                          className={`ta-segmented__btn${patchMode === 'full' ? ' ta-segmented__btn--active' : ''}`}
+                          className={`ta-flow-segmented__btn${patchMode === 'full' ? ' ta-flow-segmented__btn--active' : ''}`}
                           data-testid="ai-external-mode-full"
                           onClick={() => setPatchMode('full')}
                         >

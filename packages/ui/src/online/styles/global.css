@@ -3355,7 +3355,7 @@ article.daycard > .ta-rec__panel{
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--sub);
+  color: var(--ink);
   min-height: 32px;
   padding: 5px 14px;
   border-radius: 999px;
@@ -5170,7 +5170,7 @@ article.daycard > .ta-rec__panel{
   flex-direction: column;
   gap: 14px;
 }
-.ta-segmented{
+.ta-flow-segmented{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
   gap: 4px;
@@ -5179,7 +5179,7 @@ article.daycard > .ta-rec__panel{
   border-radius: 12px;
   background: var(--bg);
 }
-.ta-segmented__btn{
+.ta-flow-segmented__btn{
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -5197,10 +5197,10 @@ article.daycard > .ta-rec__panel{
   cursor: pointer;
   transition: background .12s ease, color .12s ease, border-color .12s ease, box-shadow .12s ease;
 }
-.ta-segmented__btn:hover{
+.ta-flow-segmented__btn:hover{
   color: var(--ink);
 }
-.ta-segmented__btn--active{
+.ta-flow-segmented__btn--active{
   border-color: var(--line-strong);
   background: var(--card);
   color: var(--ink);
@@ -5517,6 +5517,7 @@ article.daycard > .ta-rec__panel{
 }
 .ta-choice-chip:focus-visible,
 .ta-segmented__btn:focus-visible,
+.ta-flow-segmented__btn:focus-visible,
 .ta-generate-channel__tab:focus-visible,
 .ta-config-advanced > summary:focus-visible,
 .ta-flow-layout .MuiButton-root:focus-visible,
