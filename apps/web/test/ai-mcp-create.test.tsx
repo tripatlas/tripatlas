@@ -212,7 +212,8 @@ describe('生成行程页 · 交给外部 AI', () => {
   it('MCP 已开启：展示连接与从零提示词，一键生成令牌后可复制提示词', async () => {
     renderPage();
     await waitFor(() => expect(screen.getByTestId('template-mcp-panel')).toBeTruthy());
-    expect(screen.queryByTestId('template-channels')).toBeNull();
+    expect(screen.getByTestId('template-channels')).toBeTruthy();
+    expect(screen.queryByTestId('template-prompt-card')).toBeNull();
     expect(screen.queryByTestId('template-channel-package')).toBeNull();
     expect(await screen.findByTestId('mcp-create-token')).toBeTruthy();
     expect((screen.getByTestId('template-mcp-copy-prompt') as HTMLButtonElement).disabled).toBe(true);
@@ -239,6 +240,15 @@ describe('生成行程页 · 交给外部 AI', () => {
     expect(promptText).toContain('从零生成');
     expect(promptText).toContain('多安排自然风光');
     expect(promptText).not.toContain('tmcp_created_secret');
+
+    // MCP 开启时只展示当前所选通道；可切换到手动复制提示词。
+    fireEvent.click(screen.getByTestId('template-channel-prompt'));
+    expect(await screen.findByTestId('template-prompt-card')).toBeTruthy();
+    expect(screen.queryByTestId('template-mcp-panel')).toBeNull();
+    expect(screen.getByTestId('template-prompt-steps').textContent).not.toContain('无需 MCP');
+    fireEvent.click(screen.getByTestId('template-channel-mcp'));
+    expect(await screen.findByTestId('template-mcp-panel')).toBeTruthy();
+    expect(screen.queryByTestId('template-prompt-card')).toBeNull();
   });
 
   it('带 plan 参数进入时预选该计划，提示词对应该计划', async () => {

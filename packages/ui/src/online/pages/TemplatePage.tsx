@@ -61,10 +61,19 @@ export function TemplatePage(): JSX.Element {
   const [extra, setExtra] = useState(() => searchParams.get('extra') ?? '');
   const [copied, setCopied] = useState<string | null>(null);
   const [copiedSnapshot, setCopiedSnapshot] = useState<string | null>(null);
+  /** 外部 AI 方式：MCP 直连（平台开启时默认）/ 复制提示词手动导入。 */
+  const [externalChannel, setExternalChannel] = useState<'mcp' | 'prompt'>('prompt');
+  const [channelPicked, setChannelPicked] = useState(false);
   const mcp = useMcpAccess();
   const mcpAccess = mcp.access;
   const mcpEnabled = Boolean(mcpAccess?.enabled);
   const mcpReady = Boolean(mcpEnabled && mcpAccess?.has_token && mcpAccess?.token);
+
+  useEffect(() => {
+    if (channelPicked) return;
+    if (mcp.loading && !mcpAccess) return;
+    setExternalChannel(mcpEnabled ? 'mcp' : 'prompt');
+  }, [channelPicked, mcp.loading, mcpAccess, mcpEnabled]);
 
   const summary = useMemo(
     () => (plans ?? []).find((item) => item.id === planId) ?? (plans ?? [])[0] ?? null,
@@ -193,12 +202,11 @@ export function TemplatePage(): JSX.Element {
         <>
           <div style={{ marginBottom: 14 }}>
             <ExternalAiSteps
-              steps={[
-                '选择计划并填写要求',
-                '复制提示词给外部 AI',
-                'AI 生成或修改并回复',
-                '粘贴 JSON 预览并采纳',
-              ]}
+              steps={
+                mcpEnabled && externalChannel === 'mcp'
+                  ? ['选择计划并填写要求', '连接 MCP 并复制提示词', 'AI 调用工具提交草稿', '在草稿页确认采纳']
+                  : ['选择计划并填写要求', '复制提示词给外部 AI', 'AI 生成并回复 JSON', '粘贴 JSON 预览并采纳']
+              }
               active={copied === 'generation-prompt' || copied === 'mcp-prompt' ? 1 : 0}
               testId="template-steps"
             />
@@ -229,13 +237,44 @@ export function TemplatePage(): JSX.Element {
             />
           </div>
 
+          {mcpEnabled ? (
+            <div
+              className="ta-filterbar"
+              style={{ marginBottom: 14, alignItems: 'center' }}
+              data-testid="template-channels"
+            >
+              <Button
+                size="small"
+                variant={externalChannel === 'mcp' ? 'contained' : 'outlined'}
+                data-testid="template-channel-mcp"
+                onClick={() => {
+                  setChannelPicked(true);
+                  setExternalChannel('mcp');
+                }}
+              >
+                MCP 直连（推荐）
+              </Button>
+              <Button
+                size="small"
+                variant={externalChannel === 'prompt' ? 'contained' : 'outlined'}
+                data-testid="template-channel-prompt"
+                onClick={() => {
+                  setChannelPicked(true);
+                  setExternalChannel('prompt');
+                }}
+              >
+                复制提示词手动导入
+              </Button>
+            </div>
+          ) : null}
+
+          {!mcpEnabled || externalChannel === 'prompt' ? (
           <Paper variant="outlined" sx={{ p: 2, mb: '14px' }} data-testid="template-prompt-card">
             <div style={{ fontWeight: 700, marginBottom: 8 }}>用任意外部 AI 生成行程</div>
             <p className="ta-small ta-muted" style={{ marginTop: 0 }} data-testid="template-prompt-steps">
-              无需 MCP 也能生成：复制下面的完整提示词发给任意外部 AI，AI 返回一份完整行程 JSON
+              复制下面的完整提示词发给任意外部 AI，AI 返回一份完整行程 JSON
               （不要 HTML 页面）。拿到回复后点「去导入并预览」，在导入页粘贴 JSON
               即可在同源渲染器里完整预览、校验，再确认导入或先存草稿。
-              {mcpEnabled ? ' 已开启 MCP 时也可以在下方连接，让 AI 直接提交待审草稿。' : ''}
             </p>
             <details className="ta-ai-prompt-details" data-testid="template-prompt-details">
               <summary>查看完整生成提示词（约 {generationPrompt.length} 字）</summary>
@@ -278,8 +317,9 @@ export function TemplatePage(): JSX.Element {
               </p>
             ) : null}
           </Paper>
+          ) : null}
 
-          {mcpEnabled ? (
+          {mcpEnabled && externalChannel === 'mcp' ? (
             <div className="ta-template-mcp" data-testid="template-mcp-panel">
               <Paper variant="outlined" sx={{ p: 2 }}>
                 <div style={{ fontWeight: 700, marginBottom: 8 }}>① 连接 MCP</div>
@@ -322,11 +362,11 @@ export function TemplatePage(): JSX.Element {
                 </p>
               ) : null}
             </div>
-          ) : (
+          ) : !mcpEnabled ? (
             <div className="ta-notice ta-notice--info" data-testid="template-mcp-disabled-note">
               平台暂未开启外部 AI 接入（MCP）。管理员可在「平台管理 → MCP 接入」开启后，让外部 AI 读取计划资料并直接提交待审草稿。
             </div>
-          )}
+          ) : null}
 
           {mode === 'template' && !selectedPlanId ? (
             <p className="ta-small ta-muted" style={{ marginTop: 12 }}>
