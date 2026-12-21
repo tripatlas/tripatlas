@@ -12,7 +12,7 @@
  * 翻译成 `@tripatlas/core/edit` 的纯函数变换；
  * 3. 顶部一条轻量状态条（未保存 / 已保存 / 失败重试 / 撤销）。
  *
- * 【版本与筛选】版本切换、导入、导出都在页头（`PlanDetailPage`）；
+ * 【版本与筛选】版本切换、导入、分享都在页头（`PlanDetailPage`）；
  * 日期筛选、Tab 切换都由渲染器自带的控件负责 ——
  * 宿主不画第二套，避免同一个筛选出现两个控件、两份状态。
  */
@@ -129,7 +129,7 @@ export function ItineraryTab({
     canRecord,
     ...(permissions.myMemberId ? { myMemberId: permissions.myMemberId } : {}),
   });
-  /** 「实际记账」区块的数据（宿主注入；导出 / 分享不传 → 产物里连区块都不出现）。 */
+  /** 「实际记账」区块的数据（宿主注入；分享页不传 → 产物里连区块都不出现）。 */
   const actuals = useMemo(
     () => buildCostActualsForTrip(tripData, live.expenses, live.members),
     [tripData, live.expenses, live.members],

@@ -6,7 +6,7 @@
  * 由 `scripts/gen-runtime-script.mjs` 在构建期从 `runtimeProgram.ts` 生成。
  * 不能用 `Function.prototype.toString` 在运行期拼函数源码：压缩后标识符会被改名，
  * 运行时内联必然 `ReferenceError`。字符串常量不受压缩器影响，
- * 因此 dev / 生产构建 / 导出 HTML 三条路径行为一致。
+ * 因此 dev / 生产构建 / 完整渲染页面 三条路径行为一致。
  */
 
 import { safeJsonForScript } from '../contract/jsonScript.js';

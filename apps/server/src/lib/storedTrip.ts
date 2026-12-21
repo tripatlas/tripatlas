@@ -24,7 +24,7 @@ export function parseStoredJson(text: string | null | undefined): unknown {
   }
 }
 
-/** 编译存储的行程文本（供只读展示 / 导出 / 分享使用）。 */
+/** 编译存储的行程文本（供只读展示 / 分享使用）。 */
 export function compileStoredTripText(text: string | null | undefined, plan: unknown): CompiledStoredTrip {
   const raw = parseStoredJson(text);
   try {

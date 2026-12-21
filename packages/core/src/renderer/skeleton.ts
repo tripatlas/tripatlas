@@ -6,7 +6,7 @@
  * 任何一个标记被删除/改名，导入时都会立刻被发现并降级到 通道。
  *
  * 【两种布局（`layout`）】
- * - `standalone`（默认）：独立打开的导出 HTML —— 左栏 + 右侧地图的桌面双栏；
+ * - `standalone`（默认）：独立打开的完整渲染页面 —— 左栏 + 右侧地图的桌面双栏；
  * - `embedded`：被 App / Web 页面嵌进一个定高容器 —— `#app` 改为填满父容器，
  * 隐藏渲染器自带的标题与「收起」按钮（宿主已经有页面标题与导航），
  * 地图退成圆角卡片，避免出现「两层导航 + 两条滚动条」。
@@ -468,7 +468,7 @@ export function renderSkeleton(
    */
   // `#trip-actions` 是宿主（Web 登录态）挂「编辑行程」与保存状态的空槽位：
   // 放在吸顶头部的日期筛选行下方，滚到当天晚上的节点时就地编辑时仍够得着；
-  // 只属于行程子 Tab（切到别的 Tab 由 CSS 隐藏），导出 / 分享里为空且不占位。
+  // 只属于行程子 Tab（切到别的 Tab 由 CSS 隐藏），分享页里为空且不占位。
   const tripActions = hasTrip
     ? `<span id="trip-actions" class="trip-actions" data-host-slot="trip-actions"></span>`
     : '';

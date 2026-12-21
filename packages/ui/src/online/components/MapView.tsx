@@ -15,7 +15,7 @@
  * 不提供「看列表 / 看示意图」切换。
  *
  * 【数据来源】地图数据由共享渲染器的 `buildMapPayload(data)` 从当前行程派生，
- * 宿主与导出 HTML 运行时使用同一份派生逻辑。
+ * 宿主与渲染器运行时使用同一份派生逻辑。
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';

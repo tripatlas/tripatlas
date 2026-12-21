@@ -58,7 +58,7 @@ export interface ItineraryVersionSummary {
 export interface ItineraryVersionView extends ItineraryVersionSummary {
   /** 行程作者态（唯一真源，编辑操作作用于它）。 */
   trip: Trip;
-  /** 编译后的只读视图（渲染 / 导出 / 分享用）。 */
+  /** 编译后的只读视图（渲染 / 分享用）。 */
   data: TripData;
   phases: Phase[];
   import_report: unknown;

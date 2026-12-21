@@ -73,7 +73,6 @@ export {
   type DraftActionBarProps,
 } from './components/DraftActionBar.js';
 export { DraftChangeList, type DraftChangeListProps } from './components/DraftChangeList.js';
-export { SandboxPreview, type SandboxPreviewProps } from './components/SandboxPreview.js';
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
 export { SettingsPage } from './pages/SettingsPage.js';

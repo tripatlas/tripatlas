@@ -1,4 +1,3 @@
-import { renderTripHtml } from '@tripatlas/core/renderer';
 import {
   compileStoredTrip,
   isTripV1,
@@ -10,7 +9,6 @@ import {
 import { AppError } from '../errors.js';
 import type {
   DraftRecord,
-  ExportResult,
   ImportResult,
   ItineraryImportLevel,
   ItineraryVersionDetail,
@@ -250,30 +248,11 @@ export interface ImportIntoPlanResult {
 }
 
 export interface DataService {
-  exportHtml(planId: string, versionId?: string): Promise<ExportResult>;
   parseImport(raw: string): ImportResult;
   importIntoPlan(planId: string, raw: string, options?: ImportIntoPlanOptions): Promise<ImportIntoPlanResult>;
   exportBackup(): Promise<{ filename: string; json: string }>;
   restoreBackup(json: string): Promise<RestoreResult>;
   clearAllData(): Promise<void>;
-}
-
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      i += 1;
-    } else bytes += 3;
-  }
-  return bytes;
-}
-
-function safeFilename(text: string): string {
-  return text.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || '行程';
 }
 
 export function createDataService(deps: {
@@ -287,17 +266,6 @@ export function createDataService(deps: {
   const { store, clock, itinerary, backup } = deps;
 
   return {
-    async exportHtml(planId: string, versionId?: string): Promise<ExportResult> {
-      const version = versionId ? await itinerary.getVersion(planId, versionId) : await itinerary.getActive(planId);
-      if (!version) throw new AppError('NOT_FOUND', '当前计划还没有可导出的行程');
-      const html = renderTripHtml(version.data, { layout: 'standalone' });
-      return {
-        filename: `${safeFilename(version.data.title || version.title)}-v${version.versionNo}.html`,
-        html,
-        bytes: utf8ByteLength(html),
-      };
-    },
-
     parseImport(raw: string): ImportResult {
       const text = raw ?? '';
       if (!text.trim()) {

@@ -169,7 +169,7 @@ export function SharePage(): JSX.Element {
       </div>
 
       <div style={{ flex: 1, minHeight: 420, display: 'flex', flexDirection: 'column' }}>
-        {/* ★ 同源渲染：与 App 内、导出 HTML 完全一致。
+        {/* ★ 同源渲染：与 App 内完全一致。
             「在地图上看」是**链接级开关**（创建者决定）：关掉时分享页不渲染地图区域，
             只留行程文字；开启时加载真实在线地图。
             分享页只展示行程，费用口径由行程 Tab 内的费用面板负责。 */}

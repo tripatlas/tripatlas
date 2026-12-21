@@ -73,17 +73,9 @@
       "types": "./src/budget/index.ts",
       "default": "./src/budget/index.ts"
     },
-    "./parser": {
-      "types": "./src/parser/index.ts",
-      "default": "./src/parser/index.ts"
-    },
     "./renderer": {
       "types": "./src/renderer/index.ts",
       "default": "./src/renderer/index.ts"
-    },
-    "./export": {
-      "types": "./src/export/index.ts",
-      "default": "./src/export/index.ts"
     },
     "./live": {
       "types": "./src/live/index.ts",

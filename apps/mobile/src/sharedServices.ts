@@ -909,7 +909,6 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       deleteAllData: () => app.workspace.deleteAllData(),
     },
     data: {
-      exportHtml: (planId, versionId) => app.data.exportHtml(planId, versionId),
       exportBackup: () => app.data.exportBackup(),
       restoreBackup: (json) => app.data.restoreBackup(json),
       clearAllData: () => app.data.clearAllData(),

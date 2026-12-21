@@ -24,7 +24,7 @@ vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 import { summarizeBudget } from '@tripatlas/core/budget';
 import { assertIntegerAmount, perPerson } from '@tripatlas/core/money';
 import { settle, splitEqual, personalStats } from '@tripatlas/core/split';
-import { validateTripData } from '@tripatlas/core/parser';
+import { validateTripData } from '@tripatlas/core/trip';
 import type { Expense, Member } from '@tripatlas/core/types';
 import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../support/data/session';

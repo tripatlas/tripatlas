@@ -3,7 +3,7 @@ import '../src/mapProvider';
  * 渲染运行时验证：覆盖共享组件在真实挂载与交互下的行为。
  *
  * 覆盖：
- * A. 真实浏览器加载顺序：用 jsdom runScripts:'dangerously' 真执行导出 HTML 内联脚本；
+ * A. 真实浏览器加载顺序：用 jsdom runScripts:'dangerously' 真执行完整渲染页面 内联脚本；
  * B. 费用类型 category → 导出地图线段 / 落点收敛，并覆盖空映射边界；
  * C. 看板同源：宿主不直接读 place_infos/ratings，点击文案等于 buildPlaceCard 输出；
  * D. 分享页三约束（只读 / 只行程 / 高度自适应）——静态源码门禁；
@@ -31,7 +31,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..', '..', '..');
 const ONLINE_UI = path.join(REPO_ROOT, 'packages', 'ui', 'src', 'online');
 
-/** 用「真浏览器语义」加载导出 HTML：内联 script 在 DOM 解析到位时按序执行。 */
+/** 用「真浏览器语义」加载完整渲染页面：内联 script 在 DOM 解析到位时按序执行。 */
 function loadExportedInBrowser(): JSDOM {
   const html = renderTripHtml(buildReferenceTrip());
   return new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true });

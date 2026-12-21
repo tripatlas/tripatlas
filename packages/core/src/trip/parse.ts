@@ -2,7 +2,7 @@
  * 行程输出解析：提取 JSON → 语义校验 → 编译器编译 → 用只读导入校验兜底。
  * 任何 blocking 问题都返回带路径的 issue，供上层做「带错修复」重试或展示给用户。
  */
-import { validateTripData } from '../parser/validate.js';
+import { validateTripData } from './validation/validate.js';
 import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
 import { validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
 import type { Trip } from './types.js';

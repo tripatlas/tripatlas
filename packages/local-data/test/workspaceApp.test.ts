@@ -228,7 +228,7 @@ describe('local workspace app', () => {
     })).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
-  it('exports standalone HTML, backs up and restores the whole workspace', async () => {
+  it('backs up and restores the whole workspace', async () => {
     const { app } = await setup();
     const plan = await app.plans.create({
       title: '备份测试', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
@@ -236,11 +236,6 @@ describe('local workspace app', () => {
     const trip = await app.itinerary.saveVersion(plan.id, {
       trip: minimalTrip('备份测试'),
     });
-    const exported = await app.data.exportHtml(plan.id);
-    expect(exported.filename).toContain('备份测试');
-    expect(exported.html).toContain('<!DOCTYPE html>');
-    expect(exported.bytes).toBeGreaterThan(1000);
-
     const backup = await app.data.exportBackup();
     const parsed = JSON.parse(backup.json) as { format: string; tables: { plans: unknown[] } };
     expect(parsed.format).toBe('tripatlas-local-backup');

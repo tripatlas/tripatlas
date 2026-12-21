@@ -300,7 +300,7 @@ export function TemplatePage(): JSX.Element {
               <div>
                 <div className="ta-generate-block__title">复制生成提示词</div>
                 <p className="ta-generate-block__hint" data-testid="template-prompt-steps">
-                  把完整提示词发给任意外部 AI，它会返回一份完整行程 JSON（不要 HTML 页面）。
+                  把完整提示词发给任意外部 AI，它会返回一份完整行程 JSON。
                   拿到回复后点「去导入并预览」，粘贴并确认即可。
                 </p>
               </div>

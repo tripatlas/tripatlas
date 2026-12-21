@@ -58,7 +58,7 @@ export const LIVE_SLOT_ORDER: readonly LiveSlot[] = [
   'evening',
 ];
 
-/** 时段中文（**唯一一份**；渲染器、Web 叠加层、导出 HTML 共用）。 */
+/** 时段中文（**唯一一份**；渲染器、Web 叠加层、完整渲染页面 共用）。 */
 export const LIVE_SLOT_LABELS: Readonly<Record<LiveSlot, string>> = {
   breakfast: '早餐',
   morning: '上午',
@@ -82,7 +82,7 @@ export const LIVE_KIND_LABELS: Readonly<Record<LiveNodeKind, string>> = {
 /**
  * 交通方式中文（节点短标签）。
  *
- * 导出是为了让导出 HTML 的运行时把它当自由变量内联（见 `renderer/runtimeProgram.ts`）。
+ * 导出是为了让渲染器运行时把它当自由变量内联（见 `renderer/runtimeProgram.ts`）。
  */
 export const MODE_LABELS: Readonly<Record<string, string>> = {
   air: '飞机',
@@ -408,7 +408,7 @@ export function bestSlot(
 export function timeOfText(text: string): string | undefined {
   const trimmed = (text ?? '').trim();
   // 只认行首写法（「12:55 的航班」这种中间出现的时刻是航班时刻，不是节点时刻）。
-  // 正则写成函数内的字面量：本函数会被内联进导出 HTML 的运行时，不能引用模块级常量。
+  // 正则写成函数内的字面量：本函数会被内联进渲染器运行时，不能引用模块级常量。
   const match = /^(\d{1,2})[:：](\d{2})/.exec(trimmed);
   if (!match) return undefined;
   const hour = Number(match[1]);
@@ -503,9 +503,9 @@ export interface ExpenseAttribution {
  *    为主（改挂了别的预算项，账单就跟着预算项走，不再同时算在原节点名下）；
  * 2. 没挂预算项（未关联 / 原预算项已删除）→ 按账单自身的 `category` + `node_key`。
  *
- * 合法类别直接取用，未知值回退 `其他`；函数自包含以满足内联进导出 HTML 运行时的要求。
+ * 合法类别直接取用，未知值回退 `其他`；函数自包含以满足内联进渲染器运行时的要求。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须自包含、不引用模块内其它函数。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须自包含、不引用模块内其它函数。
  */
 export function resolveExpenseAttribution(
   budgetItems: readonly BudgetItem[],

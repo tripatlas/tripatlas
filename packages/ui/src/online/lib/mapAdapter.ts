@@ -90,7 +90,7 @@ export interface MapAdapter {
  * 筛选是否保留某一段。
  *
  * 实现只有一份：`@tripatlas/core/renderer` 的 `segmentMatchesFilter`
- * （导出 HTML 的交互地图用的也是它）。这里转出同名导出，保证「导出页保留下来的段」
+ * （渲染器运行时地图用的也是它）。这里转出同名导出，保证「渲染器里保留下来的段」
  * 与「App 里保留下来的段」不可能不一致。
  */
 export function segmentMatchesFilter(

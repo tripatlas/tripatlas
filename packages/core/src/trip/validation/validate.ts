@@ -1,20 +1,19 @@
 /**
- * 7 维校验。
+ * 行程只读视图的结构校验（供编译产物与 JSON 导入兜底使用）。
  * ---------------------------------------------------------------
- * | 维度 | 校验内容 | 错误码前缀 | 级别倾向 |
- * |---|---|---|---|
- * | 结构完整性 | 必填字段是否齐全、数据区是否存在 | `STRUCT_*` | 缺失 → L1；数据区不存在 → L3 |
- * | 骨架指纹 | 是否为本模板骨架 | `SKELETON_*` / `TOKEN_*` | 不符 → 通道 |
- * | 枚举合法性 | 地点类型、交通方式、类别、时段、取舍 | `ENUM_*` | 非法 → L2（给最近合法值） |
- * | 交叉引用 | 日→地点、段起终点、预算→日、明细→段、口碑→地点 | `XREF_*` | 悬空 → L2 |
- * | 数值合法性 | 金额 ≥ 0、节俭价 ≤ 舒适价、整数金额 | `NUM_*` | 违反 → L2 |
- * | 内容维度完整性 | 8 个内容维度覆盖情况 | `CONTENT_*` | 缺维度 → L1 |
- * | 日期一致性 | 行程日日期是否落在出发—返回区间内 | `DATE_*` | 超出 → L2 |
+ * | 维度 | 校验内容 | 错误码前缀 |
+ * |---|---|---|
+ * | 结构完整性 | 必填字段、版本号、行程日列表 | `STRUCT_*` |
+ * | 枚举合法性 | 地点类型、交通方式、类别、时段、取舍 | `ENUM_*` |
+ * | 交叉引用 | 日→地点、段起终点、预算→日、明细→段、口碑→地点 | `XREF_*` |
+ * | 数值合法性 | 金额 ≥ 0、节俭价 ≤ 舒适价、整数金额 | `NUM_*` |
+ * | 内容维度完整性 | 8 个内容维度覆盖情况 | `CONTENT_*` |
+ * | 日期一致性 | 行程日日期是否落在出发—返回区间内 | `DATE_*` |
  */
 
-import type { TripData } from '../types/index.js';
-import { CONTRACT_VERSION, RENDERER_VERSION } from '../contract/version.js';
-import { planDayNodes } from '../live/index.js';
+import type { TripData } from '../../types/index.js';
+import { CONTRACT_VERSION, RENDERER_VERSION } from '../../contract/version.js';
+import { planDayNodes } from '../../live/index.js';
 import {
   isBudgetCategory,
   isMealSlot,
@@ -22,26 +21,16 @@ import {
   isSegmentMode,
   isVerdict,
   suggestEnumValue,
-} from '../constants/enums.js';
-import { PROTECTED_TOKENS, isStyleTokenName } from '../styles/tokens.js';
-import { compareSkeletonFingerprint } from '../contract/fingerprint.js';
+} from '../../constants/enums.js';
 import { ISSUE_CODES, locate, makeIssue } from './issues.js';
-import type { ContentDimension, ImportIssue } from './types.js';
+import type { ContentDimension, ViewIssue } from './types.js';
 
 /** 校验选项。 */
 export interface ValidateOptions {
-  /** 原始 HTML（用于骨架指纹校验）。 */
-  html?: string;
-  /** 文档声明的指纹。 */
-  declaredFingerprint?: string | null;
-  /** App 已知该 renderer_version 的官方指纹。 */
-  expectedFingerprint?: string | null;
-  /** 计划日期区间（用于）。 */
+  /** 计划日期区间。 */
   planDateRange?: { from?: string; to?: string };
   /** 计划人数（用于人数一致性提示）。 */
   travelers?: number;
-  /** 声明的样式令牌覆盖（用于受保护配色提示）。 */
-  styleTokens?: Record<string, string>;
 }
 
 /** 8 个内容维度（顺序固定，便于展示）。 */
@@ -69,22 +58,22 @@ export const CONTENT_DIMENSION_LABELS: Readonly<Record<ContentDimension, string>
 };
 
 /**
- * 执行 7 维校验，返回全部问题。
+ * 执行视图校验，返回全部问题。
  */
-export function validateTripData(data: TripData, options: ValidateOptions = {}): ImportIssue[] {
-  const issues: ImportIssue[] = [];
+export function validateTripData(data: TripData, options: ValidateOptions = {}): ViewIssue[] {
+  const issues: ViewIssue[] = [];
 
   /* ── 结构完整性 ───────────────────────────────────── */
   if (data.contract_version !== CONTRACT_VERSION || data.renderer_version !== RENDERER_VERSION) {
     issues.push(
       makeIssue({
-        code: ISSUE_CODES.SKELETON_VERSION_UNSUPPORTED,
+        code: ISSUE_CODES.STRUCT_VERSION_UNSUPPORTED,
         severity: 'blocking',
         category: 'structure',
         message: `仅支持 contract_version ${CONTRACT_VERSION} / renderer_version ${RENDERER_VERSION}，当前为 ${String(data.contract_version ?? '缺失')} / ${String(data.renderer_version ?? '缺失')}`,
         location: locate('/trip', '行程 · 版本', { entity: 'trip' }),
         impact: '版本不匹配的行程无法用当前渲染器正确展示',
-        autoFix: { actionId: 'ignore_reference', label: '按原样导入' },
+        autoFix: { actionId: 'ignore_reference', label: '按当前版本展示' },
       }),
     );
   }
@@ -129,63 +118,6 @@ export function validateTripData(data: TripData, options: ValidateOptions = {}):
         impact: '行程时间轴、阶段推导与预算按天挂靠全部不可用',
       }),
     );
-  }
-
-  /* ── 骨架指纹 ─────────────────────────────────────── */
-  if (options.html) {
-    const comparison = compareSkeletonFingerprint(
-      options.html,
-      options.declaredFingerprint ?? null,
-      options.expectedFingerprint ?? null,
-    );
-    if (options.declaredFingerprint && !comparison.matched) {
-      issues.push(
-        makeIssue({
-          code: ISSUE_CODES.SKELETON_TAMPERED,
-          severity: 'blocking',
-          category: 'fingerprint',
-          message: '骨架指纹与文件自身声明不一致：渲染器骨架被改动过',
-          location: locate('/skeleton', '骨架 · 指纹', { entity: 'trip' }),
-          impact: '视觉一致性不再由同源渲染器保证，已降级到 P2 通道处理',
-          autoFix: { actionId: 'ignore_reference', label: '按 P2 尽力解析导入' },
-        }),
-      );
-    } else if (
-      options.expectedFingerprint &&
-      options.declaredFingerprint &&
-      options.declaredFingerprint !== options.expectedFingerprint
-    ) {
-      issues.push(
-        makeIssue({
-          code: ISSUE_CODES.SKELETON_FOREIGN,
-          severity: 'blocking',
-          category: 'fingerprint',
-          message: '骨架指纹不是 App 已知版本的官方指纹',
-          location: locate('/skeleton', '骨架 · 指纹', { entity: 'trip' }),
-          impact: '可能来自其他版本的模板，已降级到 P2 通道处理',
-          autoFix: { actionId: 'ignore_reference', label: '按 P2 尽力解析导入' },
-        }),
-      );
-    }
-  }
-  if (options.styleTokens) {
-    for (const [name, value] of Object.entries(options.styleTokens)) {
-      if (!isStyleTokenName(name)) continue;
-      const protectedValue = PROTECTED_TOKENS[name as keyof typeof PROTECTED_TOKENS];
-      if (protectedValue && value !== protectedValue) {
-        issues.push(
-          makeIssue({
-            code: ISSUE_CODES.TOKEN_PROTECTED_CHANGED,
-            severity: 'info',
-            category: 'fingerprint',
-            message: `受保护配色 ${name} 被改为 ${value}（官方值 ${protectedValue}）`,
-            location: locate('/tokens', `样式令牌 · ${name}`, { entity: 'trip' }),
-            impact: '仅影响配色观感，不影响数据正确性',
-            autoFix: { actionId: 'restore_protected_token' },
-          }),
-        );
-      }
-    }
   }
 
   /* ── 枚举合法性 ───────────────────────────────────── */

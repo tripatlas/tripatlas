@@ -99,7 +99,7 @@ export function avgOf(low: number, high: number): number {
   assertIntegerAmount(low, 'low');
   assertIntegerAmount(high, 'high');
   // low + high 也可能越界：两个安全整数相加未必还是安全整数。
-  // 【为什么用 assertIntegerAmount 而不是私有 helper】导出 HTML 的浏览器运行时会把
+  // 【为什么用 assertIntegerAmount 而不是私有 helper】渲染器运行时会把
   // 本模块的函数**按源码**内联（`Function.prototype.toString`），运行时作用域里
   // 只声明了 INLINE_ENGINE 里的那几个名字 —— 私有 helper 不在其中，浏览器里会直接
   // 抛 "ReferenceError: xxx is not defined"。assertIntegerAmount 已在 INLINE_ENGINE 里 ✓

@@ -51,7 +51,7 @@ function visibleText(html: string): string {
 }
 
 describe('QA · 地图文案去技术化', () => {
-  it('导出 HTML 的可见文字不含禁用技术词，地图只写「地图 · N 个地点」', () => {
+  it('行程视图的可见文字不含禁用技术词，地图只写「地图 · N 个地点」', () => {
     const html = renderTripHtml(buildReferenceTrip());
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     const mapText = parsed.querySelector('#map')?.textContent ?? '';

@@ -1,5 +1,5 @@
 /**
- * 行程编译视图的顶层结构校验（渲染/导出入口复用）。
+ * 行程编译视图的顶层结构校验（渲染入口复用）。
  * 行程作者态的校验与编译见 `trip/stored.ts`。
  */
 import type { TripData } from '@tripatlas/core/types';

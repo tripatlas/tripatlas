@@ -38,7 +38,6 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
     deleteAllData: vi.fn(async () => undefined),
   };
   services.data = {
-    exportHtml: vi.fn(async () => ({ filename: 'trip.html', html: '', bytes: 0 })),
     exportBackup: vi.fn(async () => ({ filename: 'backup.json', json: '{"format":"tripatlas-local-backup"}' })),
     restoreBackup: vi.fn(async () => ({ restored: true as const, plans: 1, expenses: 0, versions: 0 })),
     clearAllData: vi.fn(async () => undefined),

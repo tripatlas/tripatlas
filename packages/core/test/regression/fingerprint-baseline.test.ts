@@ -14,9 +14,7 @@ import {
   buildSkeletonManifest,
   compareSkeletonFingerprint,
   computeSkeletonFingerprint,
-  extractDataRegion,
 } from '../../src/contract/index.js';
-import { exportContractPackage } from '../../src/export/index.js';
 import { renderTripHtml } from '../../src/renderer/index.js';
 import type { TripData } from '../../src/types/index.js';
 import { clone, referenceTrip } from './helpers.js';
@@ -33,12 +31,10 @@ describe('指纹确定性（骨架 Manifest 与指纹算法「纯函数、确定
     expect(computeSkeletonFingerprint(html)).toMatch(/^sha256:[0-9a-f]{64}$/);
   });
 
-  it('同一份数据多次渲染的指纹一致（模板 / 导出 / React 片段三者同指纹）', () => {
+  it('同一份数据多次渲染的指纹一致', () => {
     const a = computeSkeletonFingerprint(renderTripHtml(trip));
     const b = computeSkeletonFingerprint(renderTripHtml(referenceTrip()));
-    const c = computeSkeletonFingerprint(exportContractPackage(trip));
     expect(a).toBe(b);
-    expect(a).toBe(c);
   });
 });
 
@@ -141,28 +137,26 @@ describe('对数据改动不敏感（契约版本兼容策略：版本相同但�
 });
 
 describe('声明 == 复算（推荐方案与理由 原则 3 / 骨架 Manifest 与指纹算法 导入时三重比对）', () => {
-  it('导出产物中声明的指纹，必须能从该产物本身复算出来并相等', () => {
-    const exported = exportContractPackage(trip);
-    const declared = extractDataRegion(exported).markerParams['fingerprint'] ?? null;
+  it('渲染产物中声明的指纹，必须能从该产物本身复算出来并相等', () => {
+    const declared = /fingerprint=(sha256:[0-9a-f]{64})/.exec(html)?.[1] ?? null;
     expect(declared).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(computeSkeletonFingerprint(exported)).toBe(declared);
+    expect(computeSkeletonFingerprint(html)).toBe(declared);
   });
 
   it('比对结果 matched === true，且没有缺失的骨架标记', () => {
-    const exported = exportContractPackage(trip);
-    const declared = extractDataRegion(exported).markerParams['fingerprint'] ?? null;
-    const comparison = compareSkeletonFingerprint(exported, declared);
+    const declared = /fingerprint=(sha256:[0-9a-f]{64})/.exec(html)?.[1] ?? null;
+    const comparison = compareSkeletonFingerprint(html, declared);
     expect(comparison.matched).toBe(true);
     expect(comparison.actual).toBe(declared);
     expect(comparison.missingMarkers).toEqual([]);
   });
 
   it('声明被篡改 → matched === false（能发现"改了骨架却没改声明"）', () => {
-    const tampered = exportContractPackage(trip).replace(
+    const tampered = html.replace(
       /fingerprint=sha256:[0-9a-f]{64}/,
       'fingerprint=sha256:0000000000000000000000000000000000000000000000000000000000000000',
     );
-    const declared = extractDataRegion(tampered).markerParams['fingerprint'] ?? null;
+    const declared = /fingerprint=(sha256:[0-9a-f]{64})/.exec(tampered)?.[1] ?? null;
     expect(compareSkeletonFingerprint(tampered, declared).matched).toBe(false);
   });
 

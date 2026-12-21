@@ -323,7 +323,7 @@ export interface ItineraryDay {
 /**
  * 行程数据根结构（TripData）。
  *
- * 这是**唯一真源**的行程侧载体；导出 HTML / App 内渲染都以本结构为输入。
+ * 这是**唯一真源**的行程侧载体；App 内渲染与分享页都以本结构为输入。
  */
 export interface TripData {
   /** 数据契约版本。 */

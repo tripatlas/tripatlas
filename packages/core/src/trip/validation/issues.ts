@@ -8,7 +8,7 @@
 
 import type {
   AutoFixActionId,
-  ImportIssue,
+  ViewIssue,
   IssueCategory,
   IssueEntity,
   IssueLocation,
@@ -19,20 +19,13 @@ import type {
 export const ISSUE_CODES = {
   /* 结构 */
   STRUCT_MISSING_FIELD: 'STRUCT_MISSING_FIELD',
-  STRUCT_DATA_REGION_ABSENT: 'STRUCT_DATA_REGION_ABSENT',
   STRUCT_DAYS_EMPTY: 'STRUCT_DAYS_EMPTY',
   STRUCT_INVALID_SHAPE: 'STRUCT_INVALID_SHAPE',
   STRUCT_DUPLICATE_MEAL_ID: 'STRUCT_DUPLICATE_MEAL_ID',
   STRUCT_MISSING_BUDGET_ID: 'STRUCT_MISSING_BUDGET_ID',
   STRUCT_DUPLICATE_BUDGET_ID: 'STRUCT_DUPLICATE_BUDGET_ID',
-  DATA_JSON_SYNTAX_ERROR: 'DATA_JSON_SYNTAX_ERROR',
-  DATA_NOT_RECOGNIZABLE: 'DATA_NOT_RECOGNIZABLE',
 
-  /* 指纹 */
-  SKELETON_TAMPERED: 'SKELETON_TAMPERED',
-  SKELETON_FOREIGN: 'SKELETON_FOREIGN',
-  SKELETON_VERSION_UNSUPPORTED: 'SKELETON_VERSION_UNSUPPORTED',
-  TOKEN_PROTECTED_CHANGED: 'TOKEN_PROTECTED_CHANGED',
+  STRUCT_VERSION_UNSUPPORTED: 'STRUCT_VERSION_UNSUPPORTED',
 
   /* 枚举 */
   ENUM_INVALID_PLACE_TYPE: 'ENUM_INVALID_PLACE_TYPE',
@@ -87,7 +80,6 @@ export const AUTO_FIX_LABELS: Readonly<Record<AutoFixActionId, string>> = {
   truncate_days: '裁剪超出区间的行程日',
   drop_invalid_segment: '删除该交通段',
   infer_count_basis: '推断 count_basis',
-  restore_protected_token: '还原受保护令牌',
   keep_as_is: '原样导入（保留为游离口碑）',
 };
 
@@ -101,8 +93,8 @@ export function makeIssue(options: {
   impact: string;
   autoFix?: { actionId: AutoFixActionId; label?: string; note?: string };
   alternatives?: Array<{ actionId: AutoFixActionId; label?: string }>;
-}): ImportIssue {
-  const issue: ImportIssue = {
+}): ViewIssue {
+  const issue: ViewIssue = {
     code: options.code,
     severity: options.severity,
     category: options.category,

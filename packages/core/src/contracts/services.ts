@@ -12,7 +12,6 @@ import type { Trip, TripOp } from '../trip/index.js';
 import type {
   AttachmentInput,
   AttachmentMeta,
-  ExportResult,
   RestoreResult,
   TemplateRecord,
   WorkspaceInfo,
@@ -530,7 +529,6 @@ export interface SharedWorkspaceAdminServices {
 
 /** 本地数据备份恢复与导出端口（在线端不注入）。 */
 export interface SharedDataAdminServices {
-  exportHtml(planId: string, versionId?: string): Promise<ExportResult>;
   exportBackup(): Promise<{ filename: string; json: string }>;
   restoreBackup(json: string): Promise<RestoreResult>;
   clearAllData(): Promise<void>;

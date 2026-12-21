@@ -5,7 +5,7 @@
  * - 同源渲染器自持一份固定的 `renderer.css`，其内容已通过
  *   `src/lib/cssScope.ts` 加上宿主作用域（`.trip-render-host`），
  *   因此这里**不能**引入任何全局 reset，否则会破坏
- *   「App 里看到的 = 导出的 HTML」这一同源承诺。
+ *   「App 里看到的 = 分享页里看到的」这一同源承诺。
  * - Tailwind 的 `preflight` 已在 `tailwind.config.ts` 中关闭。
  *
  * 【颜色】一律走 CSS 变量；变量值由 `src/theme.ts` 在运行时从
@@ -632,7 +632,7 @@ h1, h2, h3, p{
   white-space: nowrap;
 }
 
-/* ══════════ 「记一笔」叠加层（宿主注入，不进入导出产物） ══════════ */
+/* ══════════ 「记一笔」叠加层（宿主注入，不进入分享产物） ══════════ */
 /* 窄屏底部抽屉的遮罩；宽屏面板在文档流里原地展开，不需要遮罩。 */
 .ta-rec__backdrop{
   display: none;
@@ -2473,7 +2473,7 @@ article.daycard > .ta-rec__panel{
     display: inline-flex;
   }
 
-  /* 在线行程页窄屏由全屏地图承接，页内不再显示地图卡片（导出 HTML 与分享页无此按钮，不受影响）。 */
+  /* 在线行程页窄屏由全屏地图承接，页内不再显示地图卡片（完整渲染页面 与分享页无此按钮，不受影响）。 */
   .trip-render-host #app:has([data-testid='itinerary-map-toggle']) #map{
     display: none !important;
   }

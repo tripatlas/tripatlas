@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------
  * 【红线：同源渲染】
  * 行程内容**只有一份实现**（`@tripatlas/core/renderer`），
- * 同时被「App 内渲染」「AI 侧预览」「导出 HTML」使用。
+ * 同时被「App 内渲染」「AI 侧预览」「分享页」使用。
  *
  * 本模块**只做两件事**：
  * 1. 调用 `renderTripHtml(data, options)` 得到完整 HTML 文档；
@@ -37,7 +37,7 @@ export function buildTripArtifacts(
   data: TripData,
   options: RenderOptions = {},
 ): TripRenderArtifacts {
-  // ★ 同源渲染：完整 HTML 文档由共享包生成，body 内容与导出文件逐字相同。
+  // ★ 同源渲染：完整 HTML 文档由共享包生成，body 内容与完整渲染产物逐字相同。
   return buildTripRenderArtifacts(renderTripHtml(data, options), TRIP_SCOPE);
 }
 
@@ -60,7 +60,7 @@ export function buildStaticTripArtifacts(data: TripData): TripRenderArtifacts {
 }
 
 /**
- * 生成**完整独立 HTML 文档**（导出 / 给 AI 改 / 「看原始文件」预览的**唯一**取用处）。
+ * 生成**完整独立 HTML 文档**（同源渲染 / 「看原始文件」预览的**唯一**取用处）。
  *
  * 【为什么放在这里】`renderTripHtml` 只允许在同源渲染桥内被引用（QA 反证检查）；
  * 其它模块需要完整文档字符串时一律经本函数取 —— 绝不在别处再 import 渲染器，

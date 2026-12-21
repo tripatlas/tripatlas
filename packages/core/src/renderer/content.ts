@@ -4,7 +4,7 @@
  * 【同源渲染原则】
  * 本文件是**唯一**的渲染实现：
  * - Node 端：`renderTripHtml` 调用这些函数，产出静态 HTML（App 内 `dangerouslySetInnerHTML` 挂载）；
- * - 浏览器端：导出的 HTML 内联同一批函数的源码，由运行时脚本在用户改动数据区 JSON 后
+ * - 浏览器端：渲染产物内联同一批函数的源码，由运行时脚本在用户改动数据区 JSON 后
  * **重新渲染**；Web 宿主（`TripSurface`）跑的是同一段脚本。
  * 两端跑的是**同一份代码**，因此"App 里看到的"必然等于"AI 侧预览的"。
  *
@@ -18,7 +18,7 @@
  *
  * 【日卡片排版】
  * 一天的正文按「早餐 → 上午 → 午餐 → 下午 → 晚餐 → 晚上」展开，交通段与景点
- * 插入它们所属的时段（归属由 `../live` 的 `planDayNodes` 判定，导出页、Web、App 共用）；
+ * 插入它们所属的时段（归属由 `../live` 的 `planDayNodes` 判定，分享页、Web、App 共用）；
  * 判不出时段的落到「当天其他」。空时段不渲染。
  */
 
@@ -28,7 +28,7 @@ import { escapeHtml, formatYuan } from './format.js';
 import { avgOf, formatCents } from '../money/index.js';
 // 这三个函数在渲染器运行时脚本里以"自由变量"形式被内联（同一份实现），此处显式导入。
 import { budgetItemAvg, filterBudgetItems, summarizeBudget } from '../budget/index.js';
-// 节点投影与时段字典：导出 HTML 的运行时也会内联它们（见 runtimeProgram.ts）。
+// 节点投影与时段字典：渲染器运行时也会内联它们（见 runtimeProgram.ts）。
 import {
   LIVE_OTHER_LABEL,
   LIVE_SLOT_LABELS,
@@ -68,7 +68,7 @@ export interface CostFilter {
  * 【为什么由宿主给，而不是渲染器自己取】
  * 实际支出是账单域（`Expense`，分），**不进 `TripData`**、不进分享 DTO。
  * 渲染器只能消费 `TripData`，因此这一块的数据走「宿主注入逐笔描述符 + 渲染器
- * 统一渲染机制」：区块标题与口径说明也由宿主提供 —— 导出 HTML / 分享页的宿主
+ * 统一渲染机制」：区块标题与口径说明也由宿主提供 —— 分享页的宿主
  * 拿不到账单，自然连这些字样都不会出现在产物里。
  *
  * 【金额单位】全部是**分**（账单域单位）；渲染时经 `formatCents` 先换算再格式化，
@@ -95,7 +95,7 @@ export interface CostActualEntry {
   node_key?: string;
 }
 
-/** 费用面板「实际记账」区块的数据（宿主注入；导出 / 分享不注入）。 */
+/** 费用面板「实际记账」区块的数据（宿主注入；分享页不注入）。 */
 export interface CostActuals {
   /** 区块标题（宿主提供，例如「实际记账」）。 */
   header: string;
@@ -108,7 +108,7 @@ export interface CostActuals {
 /**
  * 建立 key → 地点 的索引。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出，
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出，
  * 且不得引用任何未内联的模块级标识符。
  */
 export function indexPlaces(data: TripData): Record<string, Place> {
@@ -122,7 +122,7 @@ export function indexPlaces(data: TripData): Record<string, Place> {
 /**
  * 取某段交通对应的公交/班线明细。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
 export function transitOf(data: TripData, segment: Segment): string {
   const detail = data.transit_details[`${segment.day_no}|${segment.from_key}>${segment.to_key}`];
@@ -215,7 +215,7 @@ export function renderReminderList(ctx: RenderContext, data: TripData): string {
 /**
  * 渲染一个景点 chip（`.spot[data-key]` 是地图联动与就地编辑的锚点）。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
  * @param data 行程数据
  * @param key 地点 key
@@ -256,7 +256,7 @@ export function spotHtml(data: TripData, key: string): string {
  * `怎么坐 / 班线 / 提醒` 折进 `<details>`：长段默认收起，行高稳定（需求 1.7）。
  * 耗时与费用留在摘要行（扫一眼就知道这一趟多久、多少钱）。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
  * @param ctx 渲染上下文
  * @param data 行程数据
@@ -302,7 +302,7 @@ export function segmentHtml(ctx: RenderContext, data: TripData, segment: Segment
  * 每个节点都带 `data-live-node`：宿主的「记一笔」叠加层按它挂按钮与小计，
  * 因此筛选重画后重新挂载即可自愈（不需要宿主自己维护节点列表）。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
  * @param ctx 渲染上下文
  * @param data 行程数据
@@ -373,7 +373,7 @@ export function renderLiveNode(
 /**
  * 把某天的节点按「时段分组」（空时段不出现；末组可能是「当天其他」）。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
  * @param nodes 当天节点（`planDayNodes` 的产物）
  */
@@ -457,7 +457,7 @@ export interface PlaceCard {
 /**
  * 构建地图点击看板的内容（**唯一一份实现**）。
  *
- * 导出 HTML 的运行时与 App 内的 MapView 都消费这个函数的结果：
+ * 渲染器运行时与 App 内的 MapView 都消费这个函数的结果：
  * 前者生成 InfoWindow，后者以纯文本节点摆放，宿主不直接读行程正文字段。
  *
  * @param data 行程数据（唯一真源）
@@ -486,7 +486,7 @@ export function buildPlaceCard(data: TripData, key: string): PlaceCard {
 /**
  * 费用汇总里的预算筛选。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
  * @param data 行程数据
  * @param filter 日期 / 类别筛选
@@ -505,7 +505,7 @@ export function costFilteredBudget(
  * 把宿主注入的逐笔账单对齐到「有效归属」：挂了预算项 → 预算项的类别 / 节点；
  * 否则 → 账单自身类别（归一化）+ node_key。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
 export function costResolvedEntries(
   data: TripData,
@@ -528,7 +528,7 @@ export function costResolvedEntries(
 /**
  * 当前筛选下的实际账单（日期与有效类别对预算、实际两块同时生效）。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
  * @param data 行程数据（用于解析账单的有效归属）
  * @param actuals 宿主注入的实际数据
@@ -550,7 +550,7 @@ export function costFilteredActualEntries(
 /**
  * 某个预算项已关联的实际金额（分）；没有关联账单时返回 `undefined`。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
 export function actualSumForItem(entries: readonly CostActualEntry[], itemId: string | undefined): number | undefined {
   if (!itemId) return undefined;
@@ -568,7 +568,7 @@ export function actualSumForItem(entries: readonly CostActualEntry[], itemId: st
 /**
  * 某个类别在当前筛选下的实际金额（分，含未关联账单）；没有账单时返回 `undefined`。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
 export function actualSumForCategory(entries: readonly CostActualEntry[], category: string): number | undefined {
   let sum = 0;
@@ -585,7 +585,7 @@ export function actualSumForCategory(entries: readonly CostActualEntry[], catego
 /**
  * 渲染费用概览：预算估算（均价为主 + 区间 + 人均）；有实际数据时并列实际已记。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
 export function renderCostSummary(
   ctx: RenderContext,
@@ -620,7 +620,7 @@ export function renderCostSummary(
 /**
  * 当前筛选下的日期集合（费用筛选「日期 ∩ 类型」的唯一推导实现）。
  *
- * 【为什么收进渲染器】筛选 chip 在渲染器里（导出 HTML 与 Web 共用），
+ * 【为什么收进渲染器】筛选 chip 在渲染器里（分享页与 Web 共用），
  * 地图（宿主）需要同一套「哪些天还在筛选里」——各写一份必然漂移：
  * 明细是三行、地图却画五天的路段。
  *
@@ -649,7 +649,7 @@ export function costFilterDays(data: TripData, filter?: CostFilter): number[] {
  *
  * 传入 `filter.hide_unspent` 时只展示已有关联账单的预算项（开关只作用于明细列表）。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
  * @param ctx 渲染上下文
  * @param data 行程数据
@@ -907,7 +907,7 @@ export function renderCostDetail(
 /**
  * 渲染分类汇总（预算均价 / 区间 + 同类别实际合计）。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
 export function renderCostTypeSummary(
   ctx: RenderContext,
@@ -946,7 +946,7 @@ export function renderCostTypeSummary(
 /**
  * 费用概览里的筛选口径说明：当前筛选命中预算项数与账单笔数。
  *
- * ⚠️ 本函数会被**内联**进导出 HTML 的运行时脚本，因此必须导出。
+ * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  */
 export function renderCostOverviewMeta(
   ctx: RenderContext,

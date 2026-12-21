@@ -5,7 +5,7 @@
  * 本包的渲染器**服务端预渲染**内容（这样 React 端 `dangerouslySetInnerHTML` 挂载后
  * 不依赖 JS 也能看到完整行程），因此文档外壳里含有**随行程变化**的行程日卡片。
  * 若把整段外壳纳入哈希，同一份渲染器在不同行程下会得到不同指纹 —— 这与
- * 「模板与导出用同一个生成函数、指纹必须相同」（模板与导出共用同一个生成函数）冲突。
+ * 「所有渲染产物共用同一个生成函数、指纹必须相同」冲突。
  *
  * 因此本实现把 Manifest 定义为**数据无关**的五元组：
  *
@@ -19,7 +19,7 @@
  *
  * **样式令牌（L3）不在指纹内** —— AI 改 `--accent` 是被允许的行为，不应被判为"骨架被篡改"。
  *
- * 指纹 = `sha256:` + SHA-256(canonicalJson(manifest))，**纯函数、确定性、可在导入时现场复算**。
+ * 指纹 = `sha256:` + SHA-256(canonicalJson(manifest))，**纯函数、确定性、可现场复算**。
  */
 
 import { canonicalJson, normalizeSource } from './canonical-json.js';
@@ -107,7 +107,7 @@ function attrOf(attrs: string, name: string): string | null {
 /**
  * 剥离文档中的**可变区域**（数据区 / meta 区）与三个渲染器资产块，
  * 得到"只含骨架"的文本。锚点与结构都从这里提取，因此
- * **模板、导出文件、React 片段三者的指纹完全一致**。
+ * **完整页面与片段的指纹完全一致**。
  */
 export function stripRegions(html: string): string {
   let out = html;
@@ -166,7 +166,7 @@ const DYNAMIC_CONTAINER_IDS: readonly string[] = [
   'routebar',
   'staylist',
   'reminderlist',
-  // 地图：导出时按坐标画出瓦片 + 落点 + 连线，内容随行程变化。
+  // 地图：渲染时按坐标画出瓦片 + 落点 + 连线，内容随行程变化。
   // 不跳过它的话，「改一个地点的坐标」会改变骨架指纹 —— 而指纹的契约是
   // 「同一 renderer_version 必须与行程数据无关」，否则 App 无法持有官方指纹。
   'map',
@@ -268,8 +268,8 @@ function structuralAttrs(attrs: string): string {
 /**
  * 提取骨架锚点 id。
  *
- * 只统计**带 `data-sk` 标记**的元素上的 id —— 这样契约包里的契约注释区、
- * 令牌表等**非骨架内容**不会影响指纹（模板 / 导出文件 / React 片段三者指纹一致）。
+ * 只统计**带 `data-sk` 标记**的元素上的 id —— 这样注释区、令牌表等
+ * **非骨架内容**不会影响指纹（完整页面与片段指纹一致）。
  */
 export function extractAnchors(html: string): string[] {
   const ids = new Set<string>();

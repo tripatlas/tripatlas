@@ -9,11 +9,8 @@ import {
   buildSkeletonManifest,
   compareSkeletonFingerprint,
   computeSkeletonFingerprint,
-  extractDataRegion,
-  readTemplateMeta,
 } from '../../src/contract/index.js';
-import { exportContractPackage } from '../../src/export/index.js';
-import { renderTripHtml } from '../../src/renderer/index.js';
+import { renderTripFragment, renderTripHtml } from '../../src/renderer/index.js';
 import { loadReferenceTrip } from '../helpers/fixture.js';
 
 const trip = loadReferenceTrip();
@@ -27,18 +24,9 @@ describe('D · 版本双轨（contract_version / renderer_version 独立演进�
     expect(CONTRACT_VERSION).not.toBe(RENDERER_VERSION + '_x');
   });
 
-  it('契约包同时声明两个版本号', () => {
-    const exported = exportContractPackage(trip);
-    expect(exported).toContain(`contract_version=${CONTRACT_VERSION}`);
-    expect(exported).toContain(`renderer_version=${RENDERER_VERSION}`);
-  });
-
-  it('元信息区可读回 TemplateMeta', () => {
-    const exported = exportContractPackage(trip);
-    const meta = readTemplateMeta(exported);
-    expect(meta?.contract_version).toBe(CONTRACT_VERSION);
-    expect(meta?.renderer_version).toBe(RENDERER_VERSION);
-    expect(meta?.fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+  it('渲染产物同时声明两个版本号', () => {
+    expect(html).toContain(`contract_version=${CONTRACT_VERSION}`);
+    expect(html).toContain(`renderer_version=${RENDERER_VERSION}`);
   });
 });
 
@@ -56,9 +44,8 @@ describe('D · 指纹确定性', () => {
     expect(a).toBe(b);
   });
 
-  it('契约包文档与 React 片段的指纹一致', () => {
-    const exported = exportContractPackage(trip);
-    expect(computeSkeletonFingerprint(exported)).toBe(computeSkeletonFingerprint(html));
+  it('完整文档与片段的指纹一致', () => {
+    expect(computeSkeletonFingerprint(renderTripFragment(trip))).toBe(computeSkeletonFingerprint(html));
   });
 });
 
@@ -140,24 +127,21 @@ describe('D · 样式令牌（L3）改动不影响指纹', () => {
   });
 });
 
-describe('D · 指纹比对与数据区提取', () => {
+describe('D · 指纹比对', () => {
   it('声明指纹与复算指纹一致 → matched', () => {
-    const exported = exportContractPackage(trip);
-    const region = extractDataRegion(exported);
-    const declared = region.markerParams['fingerprint'] ?? null;
-    const comparison = compareSkeletonFingerprint(exported, declared);
+    const declared = /fingerprint=(sha256:[0-9a-f]{64})/.exec(html)?.[1] ?? null;
+    const comparison = compareSkeletonFingerprint(html, declared);
     expect(comparison.matched).toBe(true);
     expect(comparison.actual).toBe(declared);
     expect(comparison.missingMarkers).toEqual([]);
   });
 
   it('声明指纹被篡改 → matched = false', () => {
-    const tampered = exportContractPackage(trip).replace(
+    const tampered = html.replace(
       /fingerprint=sha256:[0-9a-f]{64}/,
       'fingerprint=sha256:0000000000000000000000000000000000000000000000000000000000000000',
     );
-    const region = extractDataRegion(tampered);
-    const declared = region.markerParams['fingerprint'] ?? null;
+    const declared = /fingerprint=(sha256:[0-9a-f]{64})/.exec(tampered)?.[1] ?? null;
     const comparison = compareSkeletonFingerprint(tampered, declared);
     expect(comparison.matched).toBe(false);
   });

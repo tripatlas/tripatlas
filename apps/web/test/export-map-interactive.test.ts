@@ -1,5 +1,5 @@
 ﻿/**
- * 导出 HTML 的地图不能是一张固定静态图。
+ * 分享页的地图不能是一张固定静态图。
  * ---------------------------------------------------------------
  * 执行共享包内联的运行时脚本后，静态 SVG 应升级为可缩放 / 拖拽的瓦片平面；
  * 点击「＋」必须真的换到更高 zoom 的瓦片，而不是只放大位图。
@@ -23,7 +23,7 @@ function mountExportedHtml(html = renderTripHtml(buildReferenceTrip())): void {
   new Function(script!.textContent ?? '')();
 }
 
-describe('导出 HTML 交互地图', () => {
+describe('分享页交互地图', () => {
   it('运行时把静态示意图升级为瓦片平面，并提供缩放控件', () => {
     mountExportedHtml();
 
@@ -215,10 +215,10 @@ describe('导出 HTML 交互地图', () => {
 });
 
 /**
- * 真实浏览器时序：JSDOM 直接解析整份导出 HTML 并执行其中的 <script>。
+ * 真实浏览器时序：JSDOM 直接解析整份完整渲染页面 并执行其中的 <script>。
  * 脚本依赖的 DOM 必须在同一次解析里就位，不能先塞 DOM 再单独执行脚本。
  */
-describe('导出 HTML 的真实加载顺序', () => {
+describe('渲染产物的真实加载顺序', () => {
   it('费用日期/类型、看点、交通段在单次解析后就能联动地图', () => {
     const dom = new JSDOM(renderTripHtml(buildReferenceTrip()), {
       runScripts: 'dangerously',

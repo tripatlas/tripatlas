@@ -60,7 +60,7 @@ export interface Config {
   secretKey: string;
   /** 两个密钥各自的来源（启动时据此决定是否打「自动生成」告警）。 */
   secretInfo: { jwtSecret: SecretInfo; secretKey: SecretInfo };
-  /** 数据目录（票据、导入缓存、导出产物）。 */
+  /** 数据目录（票据、导入缓存等）。 */
   dataDir: string;
   /**
    * Web 静态产物目录（同源托管）。

@@ -293,12 +293,6 @@ export interface AiJobResult {
   draft: DraftRecord | null;
 }
 
-export interface ExportResult {
-  filename: string;
-  html: string;
-  bytes: number;
-}
-
 /** 本地附件元数据；文件内容由 AttachmentFileStore 保存在私有目录。 */
 export interface AttachmentMeta {
   id: string;

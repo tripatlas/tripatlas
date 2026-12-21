@@ -81,7 +81,7 @@ function Probe(): JSX.Element {
       <span data-testid="caps">{permissions.capabilities.join(',')}</span>
       {permissions.can('itinerary:write') ? <button data-testid="btn-edit">编辑行程</button> : null}
       {permissions.can('share:manage') ? <button data-testid="btn-share">创建分享链接</button> : null}
-      {permissions.can('itinerary:export') ? <button data-testid="btn-export">导出 HTML</button> : null}
+      {permissions.can('itinerary:export') ? <button data-testid="btn-export">完整渲染页面</button> : null}
       {permissions.can('plan:delete') ? <button data-testid="btn-delete">删除计划</button> : null}
       {permissions.can('settlement:view') ? <button data-testid="btn-settlement">全局结算</button> : null}
       {permissions.can('expense:create') ? <button data-testid="btn-add-expense">记一笔</button> : null}

@@ -10,8 +10,8 @@
  * L2 行程视图 → 渲染器自带的**分段控件**（每日行程 / 预算 / 总览与提醒）
  * L3 筛选 → 渲染器自带的**胶囊 chip**（日期）
  *
- * 【为什么版本切换与导入/导出在页头】
- * 日期选择器只由渲染器自带 chip 提供；版本切换与导入/导出放在页头，
+ * 【为什么版本切换与导入/分享在页头】
+ * 日期选择器只由渲染器自带 chip 提供；版本切换与导入/分享放在页头，
  * 行程外壳状态（`useTripShell`）也提升到页头，避免多套同状态 UI。
  * 窄屏（≤768px）页头只留标题与「更多」菜单，其余入口收进菜单，避免按钮换行挤占首屏。
  */
@@ -58,7 +58,7 @@ export function PlanDetailPage(): JSX.Element {
   const location = useLocation();
   const navigate = useNavigate();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
-  /** 「分享」下拉（导出菜单只剩「复制分享链接」）。 */
+  /** 「分享」下拉（只有「复制分享链接」）。 */
   const [shareMenuAnchor, setShareMenuAnchor] = useState<HTMLElement | null>(null);
   /** 复制结果的即时回显（成功 / 失败原因）。 */
   const [shareNotice, setShareNotice] = useState('');
@@ -351,7 +351,7 @@ export function PlanDetailPage(): JSX.Element {
               ) : null}
               {/*
                 「分享」菜单里**只有**「复制分享链接」一项。
-                按钮对所有可导出成员可见；创建与撤销分享链接由 share:manage 能力决定，
+                按钮对所有可创建分享链接的成员可见；创建与撤销分享链接由 share:manage 能力决定，
                 无权限时菜单项置灰并给出说明，服务端同样强制校验。
               */}
               {publicShareEnabled && permissions.can('itinerary:export') && version ? (

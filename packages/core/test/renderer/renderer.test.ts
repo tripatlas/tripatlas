@@ -4,7 +4,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { PROTECTED_TOKENS } from '../../src/styles/index.js';
-import { exportContractPackage } from '../../src/export/index.js';
 import {
   buildMapPayload,
   renderDayCards,
@@ -36,7 +35,7 @@ describe('G · 渲染确定性', () => {
   });
 });
 
-describe('G · 受保护配色契约（App 与导出 HTML 必须一致）', () => {
+describe('G · 受保护配色契约（App 与分享页 必须一致）', () => {
   const expected: Record<string, string> = {
     '--air': '#2563eb',
     '--road': '#0f766e',
@@ -213,15 +212,14 @@ describe('G · 地图解耦（只输出容器，数据由运行时从数据区�
     expect(payload.mode_colors.within).toBe('#7c3aed');
   });
 
-  it('导出契约包默认精简：无附录、无重复地图脚本，数据区单行', () => {
-    const exported = exportContractPackage(trip);
-    expect(exported).not.toContain('trip-contract-doc');
-    expect(exported).not.toContain('trip-token-table');
-    expect(exported).not.toContain('id="trip-map-data"');
-    expect(exported).not.toContain('TRIP-CONTRACT');
-    const match = /<script type="application\/json" id="trip-data">([\s\S]*?)<\/script>/.exec(exported);
+  it('渲染产物默认精简：无附录、无重复地图脚本，数据区可解析', () => {
+    expect(html).not.toContain('trip-contract-doc');
+    expect(html).not.toContain('trip-token-table');
+    expect(html).not.toContain('id="trip-map-data"');
+    expect(html).not.toContain('TRIP-CONTRACT');
+    const match = /<script type="application\/json" id="trip-data">([\s\S]*?)<\/script>/.exec(html);
     expect(match).not.toBeNull();
-    expect(match![1]).not.toContain('\n');
+    expect(JSON.parse(match![1]!) as unknown).toMatchObject({ trip: { title: trip.title } });
   });
 
   it('日期条在所有宽度换行展示，不隐藏横向溢出', () => {

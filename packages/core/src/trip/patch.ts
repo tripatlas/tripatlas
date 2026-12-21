@@ -9,7 +9,7 @@ import { extractJsonArray, extractJsonObject, formatTripIssues, type ParseTripFa
 import { planLines, type TripPromptInput } from './prompt.js';
 import type { Trip, TripDay, TripPlace } from './types.js';
 import { validateTrip } from './validate.js';
-import { validateTripData } from '../parser/validate.js';
+import { validateTripData } from './validation/validate.js';
 import type { TripIssue } from './validate.js';
 
 export interface TripPatchPromptInput {

@@ -1,6 +1,6 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 分享页的联动与 App 内 / 导出 HTML 必须一致：
+ * 分享页的联动与 App 内 / 完整渲染页面 必须一致：
  * 费用筛选 → 明细 + 地图；看点 / 交通 → 地图；地图点击看板可用。
  * 分享页仍只读、只含行程域，且不再出现预算估算看板。
  */
