@@ -70,11 +70,12 @@ describe('local schema baseline', () => {
     await driver.open();
     await migrate(driver, LOCAL_MIGRATIONS);
     const version = await driver.query<{ user_version: number }>('PRAGMA user_version');
-    expect(version[0]?.user_version).toBe(2);
+    expect(version[0]?.user_version).toBe(3);
     await migrate(driver, LOCAL_MIGRATIONS);
 
     const planColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plans)')).map((row) => row.name);
     expect(planColumns).toContain('active_version_id');
+    expect(planColumns).toContain('origin_coords_json');
     const memberColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plan_members)')).map((row) => row.name);
     expect(memberColumns).not.toContain('user_id');
     expect(memberColumns).not.toContain('contact_type');

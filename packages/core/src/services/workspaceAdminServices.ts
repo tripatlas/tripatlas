@@ -1,7 +1,7 @@
 import {
   compileStoredTrip,
   isTripV1,
-  prepareStoredTrip,
+  prepareStoredTripWithGeometry,
   tripPlanContextFromTrip,
   type Trip,
 } from '../trip/index.js';
@@ -20,6 +20,7 @@ import type {
   WorkspaceSnapshot,
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { PlaceGeocoderPort } from '../ports/geocoder.js';
 import type { AttachmentFileStore } from '../ports/attachments.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import { clearAttachmentFiles } from './attachmentService.js';
@@ -262,6 +263,8 @@ export function createDataService(deps: {
   backup: WorkspaceBackupPort;
   files?: AttachmentFileStore;
   maintenance?: MaintenancePort;
+  placeGeocoder?: PlaceGeocoderPort | null;
+  geocodingMinConfidence?: number;
 }): DataService {
   const { store, clock, itinerary, backup } = deps;
 
@@ -307,11 +310,19 @@ export function createDataService(deps: {
         if (!text.trim()) throw new AppError('VALIDATION', '请粘贴行程 JSON');
         const parsed = parseTripV1Json(text);
         if (!parsed.ok) throw new AppError('VALIDATION', parsed.message);
-        let prepared: ReturnType<typeof prepareStoredTrip>;
+        let prepared: Awaited<ReturnType<typeof prepareStoredTripWithGeometry>>;
         try {
-          prepared = prepareStoredTrip(parsed.trip, plan);
+          prepared = await prepareStoredTripWithGeometry(parsed.trip, plan, {
+            geocoder: deps.placeGeocoder ?? null,
+            ...(deps.geocodingMinConfidence !== undefined
+              ? { minConfidence: deps.geocodingMinConfidence }
+              : {}),
+          });
         } catch (error) {
           throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程校验未通过');
+        }
+        if (prepared.origin_coords) {
+          await tx.plans.update({ ...plan, origin_coords: prepared.origin_coords });
         }
         const level: ItineraryImportLevel = 'L0';
         const issues = prepared.validation.map((issue) => ({

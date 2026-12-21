@@ -694,8 +694,8 @@ describe('放弃草稿（discard）', () => {
     expect(response.status).toBe(200);
     const row = (response.body as Array<Record<string, unknown>>).find((item) => item['id'] === draftId);
     expect(row?.['title']).toBe('草稿行程');
-    // 编译视图：3 个作者态地点 + 合成出发点 + 合成住地 = 5；预算项 2（去程高铁 + 住宿）。
-    expect(row?.['trip_summary']).toEqual({ days: 2, places: 5, budget_items: 2 });
+    // 编译视图：3 个作者态地点 + 合成出发点 = 4（不再生成合成住地）；预算项 2（去程高铁 + 住宿）。
+    expect(row?.['trip_summary']).toEqual({ days: 2, places: 4, budget_items: 2 });
   });
 
   it('没有每日安排的草稿在创建时即被拒绝（400），不落库', async () => {

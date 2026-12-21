@@ -8,7 +8,9 @@ import {
   buildTripPatchPrompt,
   parseTripOutput,
   parseTripPatchOutput,
+  prepareStoredTripWithGeometry,
   type Trip,
+  type TripCoords,
 } from '../trip/index.js';
 
 import { AppError } from '../errors.js';
@@ -29,6 +31,7 @@ import type {
 } from '../domain/types.js';
 import type { AiTransport } from '../ports/ai.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { PlaceGeocoderPort } from '../ports/geocoder.js';
 import type { SecretStore } from '../ports/platform.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import {
@@ -165,6 +168,8 @@ export function createAiService(deps: {
   secrets: SecretStore;
   transport: AiTransport;
   defaultAi?: { protocol: AiProtocol; baseUrl: string; model: string; apiKey?: string };
+  placeGeocoder?: PlaceGeocoderPort | null;
+  geocodingMinConfidence?: number;
 }): AiService {
   const { store, clock, ids, secrets, transport } = deps;
 
@@ -455,7 +460,25 @@ export function createAiService(deps: {
           fields: [issue.path],
           ...(issue.severity === 'warn' ? { kept: true } : {}),
         }));
-        const view = validation.view as TripData;
+        // AI 坐标已在校验前剥离；草稿入库前由统一地理编码管线补全，失败不阻塞。
+        let finalTrip = validation.trip;
+        let finalView = validation.view as TripData;
+        let originCoords: TripCoords | null = null;
+        try {
+          const prepared = await prepareStoredTripWithGeometry(validation.trip, plan, {
+            geocoder: deps.placeGeocoder ?? null,
+            trustExistingCoords: false,
+            ...(deps.geocodingMinConfidence !== undefined
+              ? { minConfidence: deps.geocodingMinConfidence }
+              : {}),
+          });
+          finalTrip = prepared.trip;
+          finalView = prepared.view;
+          originCoords = prepared.origin_coords;
+        } catch {
+          // 几何解析失败不阻塞本地草稿生成，保持未定位状态。
+        }
+        const view = finalView;
         const draftId = ids.newId();
         const aiReply =
           'reply' in validation && typeof validation.reply === 'string' && validation.reply.trim()
@@ -466,7 +489,7 @@ export function createAiService(deps: {
           planId,
           baseVersionId,
           baseVersionNo,
-          trip: validation.trip,
+          trip: finalTrip,
           payload: view,
           ...(validationIssues.length > 0 ? { issues: validationIssues } : {}),
           ...(aiReply ? { aiReply } : {}),
@@ -483,6 +506,18 @@ export function createAiService(deps: {
         await store.transaction(async (tx) => {
           await tx.drafts.insert(draft);
           await tx.ai.updateJob(succeeded);
+          if (originCoords) {
+            const currentPlan = await tx.plans.findById(planId);
+            const existing = currentPlan?.origin_coords;
+            const same =
+              existing &&
+              existing.lat === originCoords.lat &&
+              existing.lng === originCoords.lng &&
+              (existing.precision ?? 'exact') === (originCoords.precision ?? 'exact');
+            if (currentPlan && !same) {
+              await tx.plans.update({ ...currentPlan, origin_coords: originCoords });
+            }
+          }
         });
         return { job: succeeded, draft };
       } catch (error) {

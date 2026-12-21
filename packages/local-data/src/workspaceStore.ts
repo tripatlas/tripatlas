@@ -7,6 +7,7 @@ import { sha256Bytes } from '@tripatlas/core/contract';
 import {
   compileStoredTrip,
   isTripV1,
+  normalizeTripCoords,
   tripPlanContextFromTrip,
   type Trip,
   type TripData,
@@ -128,9 +129,11 @@ function mapPlan(row: Row): Plan {
   if (dateTo) plan.date_to = dateTo;
   if (budgetMin !== null) plan.budget_min = budgetMin;
   if (budgetMax !== null) plan.budget_max = budgetMax;
+  const originCoords = normalizeTripCoords(parseJson<unknown>(row['origin_coords_json'], null));
   if (accommodation) plan.accommodation_standard = accommodation;
   if (notes) plan.notes = notes;
   if (deletedAt) plan.deleted_at = deletedAt;
+  if (originCoords) plan.origin_coords = originCoords;
   return plan;
 }
 
@@ -376,15 +379,15 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
         await executor.execute(
           `INSERT INTO plans (id, title, origin, destinations_json, date_from, date_to, travelers,
             budget_min, budget_max, preferences_json, accommodation_standard, member_roles_json,
-            notes, owner_user_id, revision, deleted_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            notes, owner_user_id, revision, deleted_at, created_at, updated_at, origin_coords_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             plan.id, plan.title, plan.origin, JSON.stringify(plan.destinations ?? []),
             plan.date_from ?? null, plan.date_to ?? null, plan.travelers,
             plan.budget_min ?? null, plan.budget_max ?? null, JSON.stringify(plan.preferences ?? {}),
             plan.accommodation_standard ?? null, JSON.stringify(plan.member_roles ?? []),
             plan.notes ?? null, plan.owner_user_id, plan.revision, plan.deleted_at ?? null,
-            plan.created_at, plan.updated_at,
+            plan.created_at, plan.updated_at, plan.origin_coords ? JSON.stringify(plan.origin_coords) : null,
           ],
         );
       },
@@ -393,14 +396,15 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
           `UPDATE plans SET title = ?, origin = ?, destinations_json = ?, date_from = ?, date_to = ?,
             travelers = ?, budget_min = ?, budget_max = ?, preferences_json = ?,
             accommodation_standard = ?, member_roles_json = ?, notes = ?, owner_user_id = ?,
-            revision = ?, deleted_at = ?, created_at = ?, updated_at = ? WHERE id = ?`,
+            revision = ?, deleted_at = ?, created_at = ?, updated_at = ?, origin_coords_json = ? WHERE id = ?`,
           [
             plan.title, plan.origin, JSON.stringify(plan.destinations ?? []),
             plan.date_from ?? null, plan.date_to ?? null, plan.travelers,
             plan.budget_min ?? null, plan.budget_max ?? null, JSON.stringify(plan.preferences ?? {}),
             plan.accommodation_standard ?? null, JSON.stringify(plan.member_roles ?? []),
             plan.notes ?? null, plan.owner_user_id, plan.revision, plan.deleted_at ?? null,
-            plan.created_at, plan.updated_at, plan.id,
+            plan.created_at, plan.updated_at, plan.origin_coords ? JSON.stringify(plan.origin_coords) : null,
+            plan.id,
           ],
         );
       },

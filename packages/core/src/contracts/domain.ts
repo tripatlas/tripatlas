@@ -24,7 +24,7 @@ import type {
   TripMeta,
   TripOverview,
 } from '../types/index.js';
-import type { Trip } from '../trip/types.js';
+import type { Trip, TripCoords } from '../trip/types.js';
 
 /** 平台级角色（与计划内角色**互不推导**）。 */
 export type PlatformRole = 'user' | 'super_admin';
@@ -61,6 +61,8 @@ export interface PlanForm {
   accommodation_standard: string;
   member_roles: string[];
   notes: string;
+  /** 计划出发地坐标（地理编码解析结果；可选）。 */
+  origin_coords?: TripCoords | null;
 }
 
 /** 计划聚合根。 */

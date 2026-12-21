@@ -53,7 +53,7 @@ import {
   type TripSlot,
   type TripStep,
 } from './types.js';
-import { normalizePlace, isClockTime, type TripIssue, type TripPlanContext } from './validate.js';
+import { normalizePlace, isClockTime, normalizeTripCoords, type TripIssue, type TripPlanContext } from './validate.js';
 
 export type TripBudgetStatus = 'within' | 'partial' | 'over' | 'unset';
 
@@ -532,7 +532,9 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
   let originResolved: ResolvedPlace | null = null;
   if (firstStepHasMove) {
     const originName = plan.origin || '出发地';
-    const cityHit = lookupCityCoords(originName);
+    const explicitOrigin = plan.origin_coords ? normalizeTripCoords(plan.origin_coords) : null;
+    const cityHit = explicitOrigin ? null : lookupCityCoords(originName);
+    const hasCoords = Boolean(explicitOrigin || cityHit);
     originResolved = {
       id: ORIGIN_PLACE_KEY,
       name: originName,
@@ -540,9 +542,13 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       type: 'city',
       legacyType: 'city',
       city: originName,
-      matched: Boolean(cityHit),
-      hasCoords: Boolean(cityHit),
-      ...(cityHit ? { lat: cityHit.lat, lng: cityHit.lng, precision: 'approximate' as const } : {}),
+      matched: hasCoords,
+      hasCoords,
+      ...(explicitOrigin
+        ? { lat: explicitOrigin.lat, lng: explicitOrigin.lng, precision: explicitOrigin.precision ?? 'exact' }
+        : cityHit
+          ? { lat: cityHit.lat, lng: cityHit.lng, precision: 'approximate' as const }
+          : {}),
     };
     resolved[ORIGIN_PLACE_KEY] = originResolved;
   }

@@ -878,6 +878,7 @@ export class AiGenerationRunner {
         const draft = await createDraft(this.deps, job.plan_id, actor, {
           trip: accepted.trip as unknown as Record<string, unknown>,
           source_channel: 'platform_ai',
+          trustExistingCoords: false,
           ...(acceptedReply ? { ai_reply: acceptedReply } : {}),
           issues: accepted.issues.map((issue) => ({
             code: issue.code,

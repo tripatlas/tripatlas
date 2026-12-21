@@ -4,6 +4,7 @@ import type { WorkspaceBackupPort } from '../domain/types.js';
 import type { AiTransport } from '../ports/ai.js';
 import type { AttachmentFileStore } from '../ports/attachments.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { PlaceGeocoderPort } from '../ports/geocoder.js';
 import type { SecretStore } from '../ports/platform.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import { createAiService, type AiService } from './aiService.js';
@@ -60,6 +61,9 @@ export interface WorkspaceAppDeps {
   readonly operatorBinding?: OperatorBindingProvider;
   /** 维护闸门：备份/恢复/清空/绑定/解绑/迁移期间独占并取消在途同步。 */
   readonly maintenance?: MaintenancePort;
+  /** 可选地理编码器（本地/移动端未配置或离线时缺省 null，坐标保持未定位）。 */
+  readonly placeGeocoder?: PlaceGeocoderPort | null;
+  readonly geocodingMinConfidence?: number;
 }
 
 /**
@@ -95,6 +99,10 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     clock: deps.clock,
     ids: deps.ids,
     ...(operatorBinding ? { operatorBinding } : {}),
+    ...(deps.placeGeocoder !== undefined ? { placeGeocoder: deps.placeGeocoder } : {}),
+    ...(deps.geocodingMinConfidence !== undefined
+      ? { geocodingMinConfidence: deps.geocodingMinConfidence }
+      : {}),
   });
   const expenses = createExpenseService({
     store: deps.store,
@@ -117,6 +125,10 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     secrets: deps.secrets,
     transport: deps.transport,
     ...(deps.defaultAi ? { defaultAi: deps.defaultAi } : {}),
+    ...(deps.placeGeocoder !== undefined ? { placeGeocoder: deps.placeGeocoder } : {}),
+    ...(deps.geocodingMinConfidence !== undefined
+      ? { geocodingMinConfidence: deps.geocodingMinConfidence }
+      : {}),
   });
   const attachments = createAttachmentService({
     store: deps.store,
@@ -140,6 +152,10 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     backup,
     ...(files ? { files } : {}),
     ...(maintenance ? { maintenance } : {}),
+    ...(deps.placeGeocoder !== undefined ? { placeGeocoder: deps.placeGeocoder } : {}),
+    ...(deps.geocodingMinConfidence !== undefined
+      ? { geocodingMinConfidence: deps.geocodingMinConfidence }
+      : {}),
   });
   return { workspace, plans, members, itinerary, expenses, drafts, templates, ai, attachments, data };
 }

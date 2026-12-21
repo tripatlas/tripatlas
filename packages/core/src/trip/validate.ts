@@ -36,6 +36,8 @@ export interface TripPlanContext {
   travelers?: number;
   budget_min_yuan?: number | null;
   budget_max_yuan?: number | null;
+  /** 计划出发地坐标（地理编码/离线行政区中心解析后按计划持久化）。 */
+  origin_coords?: TripCoords | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {

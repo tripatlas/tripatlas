@@ -384,6 +384,13 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX idx_local_ai_jobs_config ON ai_jobs (config_id, created_at DESC)`,
     ],
   },
+  {
+    version: 3,
+    name: 'plan_origin_coords',
+    statements: [
+      `ALTER TABLE plans ADD COLUMN origin_coords_json TEXT`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -437,7 +444,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'id', 'title', 'origin', 'destinations_json', 'date_from', 'date_to', 'travelers',
     'budget_min', 'budget_max', 'preferences_json', 'accommodation_standard',
     'member_roles_json', 'notes', 'owner_user_id', 'revision', 'deleted_at',
-    'active_version_id', 'created_at', 'updated_at',
+    'active_version_id', 'created_at', 'updated_at', 'origin_coords_json',
   ],
   plan_members: [
     'plan_id', 'member_id', 'role', 'display_name', 'avatar_url', 'joined_at', 'seq', 'status',

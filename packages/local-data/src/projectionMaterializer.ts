@@ -145,17 +145,18 @@ async function materializePlanRow(
       ? existing['owner_user_id']
       : 'local-owner');
   const revision = deriveProjectionRevision(projection);
+  const originCoordsJson = existing ? (existing['origin_coords_json'] as SqlValue ?? null) : null;
 
   if (!existing) {
     await executor.execute(
       `INSERT INTO plans (id, title, origin, destinations_json, date_from, date_to, travelers,
         budget_min, budget_max, preferences_json, accommodation_standard, member_roles_json,
-        notes, owner_user_id, revision, deleted_at, active_version_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        notes, owner_user_id, revision, deleted_at, active_version_id, created_at, updated_at, origin_coords_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         planId, title, origin, destinationsJson, dateFrom, dateTo, travelers,
         budgetMin, budgetMax, prefsJson, accommodation, rolesJson, notes, ownerUserId,
-        revision, deletedAt, activeVersionId, options.now, options.now,
+        revision, deletedAt, activeVersionId, options.now, options.now, originCoordsJson,
       ],
     );
   } else {
@@ -163,11 +164,11 @@ async function materializePlanRow(
       `UPDATE plans SET title = ?, origin = ?, destinations_json = ?, date_from = ?, date_to = ?,
         travelers = ?, budget_min = ?, budget_max = ?, preferences_json = ?,
         accommodation_standard = ?, member_roles_json = ?, notes = ?, owner_user_id = ?,
-        revision = ?, deleted_at = ?, active_version_id = ?, updated_at = ? WHERE id = ?`,
+        revision = ?, deleted_at = ?, active_version_id = ?, updated_at = ?, origin_coords_json = ? WHERE id = ?`,
       [
         title, origin, destinationsJson, dateFrom, dateTo, travelers, budgetMin, budgetMax,
         prefsJson, accommodation, rolesJson, notes, ownerUserId, revision, deletedAt,
-        activeVersionId, options.now, planId,
+        activeVersionId, options.now, originCoordsJson, planId,
       ],
     );
   }

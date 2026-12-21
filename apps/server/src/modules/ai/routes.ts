@@ -6,6 +6,7 @@
  * | GET | `/api/plans/:planId/ai-channels` | 登录 itinerary:read | 当前用户可见的接入方式状态（MCP） |
  */
 import { Router } from 'express';
+import type { PlaceGeocoderPort } from '@tripatlas/core';
 
 import type { Config } from '../../config.js';
 import type { Logger } from '../../logger.js';
@@ -35,6 +36,9 @@ export interface AiDeps extends RbacDeps {
   itinerary: ItineraryRepository;
   /** 草稿仓储（最小取材端点写 / 读草稿用）。 */
   drafts: DraftRepository;
+  /** 可选地理编码器（AI 写草稿/版本前解析坐标）。 */
+  placeGeocoder?: PlaceGeocoderPort | null;
+  geocodingMinConfidence?: number;
 }
 
 /** 对外 AI 接入方式状态（`GET /api/plans/:planId/ai-channels`）。 */

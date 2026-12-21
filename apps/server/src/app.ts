@@ -19,7 +19,9 @@
  * | `/healthz`、`/readyz`、`/api/health` | 公开 | 健康检查 |
  */
 import express, { type Express } from 'express';
+import type { PlaceGeocoderPort } from '@tripatlas/core';
 
+import { createServerPlaceGeocoder } from './modules/geo/geocoder.js';
 import type { Config } from './config.js';
 import type { Database } from './db/driver/types.js';
 import { getMigrationStatus, MIGRATIONS_DIR } from './db/migrate.js';
@@ -110,6 +112,8 @@ export interface AppContext {
   ai: AiRepository;
   /** 供应商客户端（缺省为真实 HTTPS 适配器；测试可注入确定性替身）。 */
   aiProviders?: AiProviderClient;
+  /** 地理编码器（缺省按服务端配置装配；测试可注入替身或 null 离线降级）。 */
+  placeGeocoder?: PlaceGeocoderPort | null;
   /** 单实例锁句柄（由入口进程注入；锁丢失后拒绝写入并报告未就绪）。 */
   instanceLock?: { isHeld(): boolean };
 }
@@ -122,6 +126,12 @@ export interface AppContext {
  */
 export function createApp(context: AppContext): Express {
   const { db, config, logger } = context;
+  const placeGeocoder =
+    context.placeGeocoder === undefined ? createServerPlaceGeocoder(config) : context.placeGeocoder;
+  const geometryDeps = {
+    placeGeocoder,
+    geocodingMinConfidence: config.geocodingMinConfidence,
+  };
 
   // 【必须最先执行】Express 4 不捕获 async handler 的 rejection —— 打补丁后
   // 路由里的任何异常都会进入统一错误处理，而不是把请求挂到超时。
@@ -366,7 +376,10 @@ export function createApp(context: AppContext): Express {
   // 行程域
   app.use(
     '/api/plans',
-    createItineraryRouter({ db, itinerary: context.itinerary, plans: context.plans, logger }, rbacDeps),
+    createItineraryRouter(
+      { db, itinerary: context.itinerary, plans: context.plans, logger, ...geometryDeps },
+      rbacDeps,
+    ),
   );
 
   // 草稿域—— 挂在 `/api`：既有 `/api/plans/:planId/drafts`，
@@ -374,7 +387,14 @@ export function createApp(context: AppContext): Express {
   app.use(
     '/api',
     createDraftsRouter(
-      { db, itinerary: context.itinerary, plans: context.plans, logger, drafts: context.drafts },
+      {
+        db,
+        itinerary: context.itinerary,
+        plans: context.plans,
+        logger,
+        drafts: context.drafts,
+        ...geometryDeps,
+      },
       rbacDeps,
     ),
   );
@@ -460,6 +480,7 @@ export function createApp(context: AppContext): Express {
     secretKey: config.secretKey,
     members: context.members,
     users: context.users,
+    ...geometryDeps,
   };
   const aiRunner = new AiGenerationRunner(generationDeps);
   app.use(
@@ -491,6 +512,7 @@ export function createApp(context: AppContext): Express {
     share: context.share,
     itinerary: context.itinerary,
     drafts: context.drafts,
+    ...geometryDeps,
   };
   app.use('/api/plans', createAiChannelsRouter(aiDeps, rbacDeps));
   app.use('/api/mcp', createMcpRouter(aiDeps));

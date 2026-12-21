@@ -1,5 +1,5 @@
 import { CONTRACT_VERSION, RENDERER_VERSION, fingerprintTripData } from '@tripatlas/core/contract';
-import { applyTripOps, prepareStoredTrip, TripOpError, type Trip, type TripOp } from '../trip/index.js';
+import { applyTripOps, prepareStoredTripWithGeometry, TripOpError, type Trip, type TripOp } from '../trip/index.js';
 
 import { AppError } from '../errors.js';
 import type {
@@ -9,6 +9,7 @@ import type {
   SaveItineraryVersionInput,
 } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
+import type { PlaceGeocoderPort } from '../ports/geocoder.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import type { Plan } from '../domain/types.js';
 import {
@@ -43,6 +44,8 @@ export function createItineraryService(deps: {
   clock: Clock;
   ids: IdGenerator;
   operatorBinding?: OperatorBindingProvider;
+  placeGeocoder?: PlaceGeocoderPort | null;
+  geocodingMinConfidence?: number;
 }): ItineraryService {
   const { store, clock, ids } = deps;
 
@@ -124,9 +127,14 @@ export function createItineraryService(deps: {
       rawTrip = options.trip as Trip;
     }
 
-    let prepared: ReturnType<typeof prepareStoredTrip>;
+    let prepared: Awaited<ReturnType<typeof prepareStoredTripWithGeometry>>;
     try {
-      prepared = prepareStoredTrip(rawTrip, plan);
+      prepared = await prepareStoredTripWithGeometry(rawTrip, plan, {
+        geocoder: deps.placeGeocoder ?? null,
+        ...(deps.geocodingMinConfidence !== undefined
+          ? { minConfidence: deps.geocodingMinConfidence }
+          : {}),
+      });
     } catch (error) {
       throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程数据未通过校验');
     }
@@ -177,6 +185,7 @@ export function createItineraryService(deps: {
       await tx.itinerary.setActiveVersion(planId, versionId);
       await tx.plans.update({
         ...currentPlan,
+        ...(prepared.origin_coords ? { origin_coords: prepared.origin_coords } : {}),
         updated_at: now,
         revision: currentPlan.revision + 1,
       });

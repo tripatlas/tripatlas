@@ -49,6 +49,8 @@ export interface PlanRow extends Row {
   created_at: string;
   updated_at: string;
   public_roster_json: string;
+  /** 出发地坐标 JSON（可空；计划级持久化的 geo 解析结果）。 */
+  origin_coords_json?: string | null;
 }
 
 /** 计划列表排序白名单（的 `sort` 参数）。 */
@@ -154,6 +156,14 @@ export class PlanRepository {
         input.createdAt,
       ],
     );
+  }
+
+  /** 写入计划出发地坐标（JSON 序列化；null 清除）。 */
+  async updateOriginCoords(planId: string, coords: { lat: number; lng: number; crs: string; precision?: string } | null): Promise<void> {
+    await this.db.exec('UPDATE plans SET origin_coords_json = ? WHERE id = ?', [
+      coords ? JSON.stringify(coords) : null,
+      planId,
+    ]);
   }
 
   /** 更新计划（乐观锁：`revision` 不匹配则抛 409）。 */

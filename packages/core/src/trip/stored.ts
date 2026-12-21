@@ -4,8 +4,10 @@
  * - 读取时：把存储的 v1 真源编译成只读 TripData 视图（渲染器 / UI / 导出 / 分享共用）
  */
 import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
-import type { Trip } from './types.js';
-import { validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
+import { resolveOriginCoords, resolveTripGeometry, type OfflineAdminCenterLookup, type ResolveReportEntry, type ResolveState } from '../geo/resolve.js';
+import type { PlaceGeocoderPort } from '../ports/geocoder.js';
+import type { Trip, TripCoords } from './types.js';
+import { normalizeTripCoords, validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
 
 /** 判断未知值是否是行程作者态（唯一支持的持久化格式）。 */
 export function isTripV1(raw: unknown): raw is Trip {
@@ -87,6 +89,19 @@ export function tripPlanContextFromPlan(plan: unknown): TripPlanContext {
     '';
   const destinations = asStringArray(p['destinations'] ?? p['destinations_json']);
   const travelers = positiveNumber(p['travelers'], p['headcount']) ?? 1;
+  const rawOriginCoords =
+    p['origin_coords'] !== undefined && p['origin_coords'] !== null
+      ? p['origin_coords']
+      : typeof p['origin_coords_json'] === 'string' && p['origin_coords_json'].trim()
+        ? (() => {
+            try {
+              return JSON.parse(p['origin_coords_json'] as string) as unknown;
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+  const originCoords = normalizeTripCoords(rawOriginCoords);
   return {
     title,
     origin,
@@ -97,6 +112,7 @@ export function tripPlanContextFromPlan(plan: unknown): TripPlanContext {
     travelers,
     budget_min_yuan: budgetMin,
     budget_max_yuan: budgetMax,
+    ...(originCoords ? { origin_coords: originCoords } : {}),
     preferences: prefTags,
     member_roles: asStringArray(p['member_roles'] ?? p['roles'] ?? p['roles_json']),
     accommodation_standard:
@@ -185,4 +201,91 @@ export function normalizeStoredTrip(raw: unknown, plan: unknown): Trip {
   const context = tripPlanContextFromPlan(plan);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('行程数据格式无效');
   return normalizeTrip(raw as Trip, context);
+}
+
+export interface PrepareStoredTripWithGeometryOptions {
+  /** 可插拔地理编码器；缺省/离线不解析，仅保留可信显式坐标。 */
+  geocoder?: PlaceGeocoderPort | null;
+  /** 是否信任地点已有可信坐标；AI 补全场景可传 false 覆盖模型假坐标。 */
+  trustExistingCoords?: boolean;
+  /** 接受唯一候选的最低置信度。 */
+  minConfidence?: number;
+  signal?: AbortSignal;
+  offlineAdminCenter?: OfflineAdminCenterLookup;
+  /** 是否解析出发地坐标；默认 true（已有 origin_coords 时不重复请求）。 */
+  resolveOrigin?: boolean;
+}
+
+export interface StoredTripWithGeometryResult extends StoredTripResult {
+  /** 按地点 key 的解析报告（exact / approximate / unresolved / ambiguous）。 */
+  geometry: Record<string, ResolveReportEntry>;
+  /** 本次可持久化到计划侧的出发地坐标（已有或新解析）。 */
+  origin_coords: TripCoords | null;
+  origin_state: ResolveState;
+}
+
+/**
+ * 写入前准备（统一坐标管线版）：校验 → 规范化 → provider 解析 -> 编译。
+ *
+ * - 显式可信坐标优先；provider 失败/歧义不阻塞，降级 unresolved；
+ * - 出发地坐标优先使用计划已有的 origin_coords，否则调用 provider 解析并回报给宿主持久化；
+ * - 不修改入参。
+ */
+export async function prepareStoredTripWithGeometry(
+  raw: unknown,
+  plan: unknown,
+  options: PrepareStoredTripWithGeometryOptions = {},
+): Promise<StoredTripWithGeometryResult> {
+  const context = tripPlanContextFromPlan(plan);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('行程数据格式无效');
+  }
+  const coerced = coerceReminderCategories(raw);
+  const validation = validateTrip(coerced, context);
+  const blocking = validation.filter((issue) => issue.severity === 'blocking');
+  if (blocking.length > 0) {
+    throw new Error(`行程校验未通过：${blocking.slice(0, 3).map((i) => `${i.path}：${i.message}`).join('；')}`);
+  }
+  const normalized = normalizeTrip(coerced as Trip, context);
+  const geocoder = options.geocoder ?? null;
+  const resolved = await resolveTripGeometry(normalized, geocoder, {
+    trustExistingCoords: options.trustExistingCoords ?? true,
+    ...(options.minConfidence !== undefined ? { minConfidence: options.minConfidence } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.offlineAdminCenter ? { offlineAdminCenter: options.offlineAdminCenter } : {}),
+  });
+
+  let originCoords: TripCoords | null = context.origin_coords ? normalizeTripCoords(context.origin_coords) : null;
+  let originState: ResolveState = originCoords
+    ? originCoords.precision === 'approximate'
+      ? 'approximate'
+      : 'exact'
+    : 'unresolved';
+  if (!originCoords && options.resolveOrigin !== false) {
+    const originResult = await resolveOriginCoords(context.origin, geocoder, {
+      ...(options.minConfidence !== undefined ? { minConfidence: options.minConfidence } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    originState = originResult.state;
+    if (originResult.coords) {
+      originCoords = {
+        lat: originResult.coords.lat,
+        lng: originResult.coords.lng,
+        crs: 'gcj02',
+        precision: originResult.coords.precision,
+      };
+    }
+  }
+  const compileContext: TripPlanContext = {
+    ...context,
+    ...(originCoords ? { origin_coords: originCoords } : {}),
+  };
+  const compiled = compileTrip(resolved.trip, compileContext);
+  return {
+    ...compiled,
+    validation,
+    geometry: resolved.report,
+    origin_coords: originCoords,
+    origin_state: originState,
+  };
 }

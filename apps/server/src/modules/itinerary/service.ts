@@ -9,10 +9,11 @@ import {
   compileStoredTrip,
   fingerprintTripData,
   isTripV1,
-  prepareStoredTrip,
   TripOpError,
   CONTRACT_VERSION,
   RENDERER_VERSION,
+  type PlaceGeocoderPort,
+  type StoredTripWithGeometryResult,
 } from '@tripatlas/core';
 import type { Phase, Trip, TripData, TripOp } from '@tripatlas/core';
 
@@ -21,6 +22,7 @@ import { AppError } from '../../lib/errors.js';
 import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
+import { prepareTripWithPlanGeometry } from '../geo/tripGeometry.js';
 import type { PlanRepository } from '../plans/repository.js';
 import { ItineraryRepository, type ItineraryVersionRow } from './repository.js';
 
@@ -34,6 +36,10 @@ export interface ItineraryServiceDeps {
   plans: PlanRepository;
   /** 日志器。 */
   logger: Logger;
+  /** 可选地理编码器（服务端按配置装配；未配置离线降级）。 */
+  placeGeocoder?: PlaceGeocoderPort | null;
+  /** 候选最低置信度配置。 */
+  geocodingMinConfidence?: number;
 }
 
 /** 行程版本摘要。 */
@@ -261,9 +267,9 @@ export async function createVersion(
     rawTrip = input.payload;
   }
 
-  let prepared: ReturnType<typeof prepareStoredTrip>;
+  let prepared: StoredTripWithGeometryResult;
   try {
-    prepared = prepareStoredTrip(rawTrip, planRow);
+    prepared = await prepareTripWithPlanGeometry(deps, planRow, rawTrip);
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },
@@ -381,7 +387,9 @@ export async function createVersion(
 
   const row = await deps.itinerary.findByPlanAndId(planId, resolvedId);
   if (!row) throw AppError.notFound('行程版本不存在');
-  const compiled = compileStoredRow(row, planRow);
+  // 出发地坐标已在本函数内持久化到 plans；重新读取计划上下文，返回视图也使用同一坐标。
+  const freshPlan = (await deps.plans.findById(planId)) ?? planRow;
+  const compiled = compileStoredRow(row, freshPlan);
   return {
     ...toVersionSummary(row),
     trip: compiled.trip,

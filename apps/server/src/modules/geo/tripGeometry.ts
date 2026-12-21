@@ -1,0 +1,70 @@
+/**
+ * 服务端行程坐标解析辅助：统一调用核心 `prepareStoredTripWithGeometry`，
+ * 并把出发地坐标按计划持久化到 `plans.origin_coords_json`（不原地改历史版本）。
+ */
+import {
+  normalizeTripCoords,
+  prepareStoredTripWithGeometry,
+  type PlaceGeocoderPort,
+  type StoredTripWithGeometryResult,
+} from '@tripatlas/core';
+
+export interface GeometryServiceDeps {
+  plans: { updateOriginCoords(planId: string, coords: { lat: number; lng: number; crs: 'gcj02'; precision?: 'exact' | 'approximate' } | null): Promise<void> };
+  /** 可插拔地理编码器；离线/未配置为 null（显式坐标仍保留）。 */
+  placeGeocoder?: PlaceGeocoderPort | null;
+  /** 与配置 GEOCODING_MIN_CONFIDENCE 对齐；缺省由核心用 0.8。 */
+  geocodingMinConfidence?: number;
+}
+
+export interface ResolveTripGeometryForPlanOptions {
+  trustExistingCoords?: boolean;
+  signal?: AbortSignal;
+}
+
+/** plan 可以是 PlanRow（origin_coords_json）或内存 Plan（origin_coords）。 */
+function existingOriginCoords(plan: unknown): ReturnType<typeof normalizeTripCoords> {
+  if (!plan || typeof plan !== 'object') return null;
+  const record = plan as Record<string, unknown>;
+  if (record['origin_coords'] !== undefined) return normalizeTripCoords(record['origin_coords']);
+  if (typeof record['origin_coords_json'] === 'string' && record['origin_coords_json'].trim()) {
+    try {
+      return normalizeTripCoords(JSON.parse(record['origin_coords_json']) as unknown);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function prepareTripWithPlanGeometry(
+  deps: GeometryServiceDeps,
+  plan: unknown,
+  rawTrip: unknown,
+  options: ResolveTripGeometryForPlanOptions = {},
+): Promise<StoredTripWithGeometryResult> {
+  const result = await prepareStoredTripWithGeometry(rawTrip, plan, {
+    geocoder: deps.placeGeocoder ?? null,
+    trustExistingCoords: options.trustExistingCoords ?? true,
+    ...(deps.geocodingMinConfidence !== undefined ? { minConfidence: deps.geocodingMinConfidence } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  const planId = plan && typeof plan === 'object' ? (plan as { id?: unknown }).id : undefined;
+  if (typeof planId === 'string' && result.origin_coords) {
+    const previous = existingOriginCoords(plan);
+    const changed =
+      !previous ||
+      previous.lat !== result.origin_coords.lat ||
+      previous.lng !== result.origin_coords.lng ||
+      (previous.precision ?? 'exact') !== (result.origin_coords.precision ?? 'exact');
+    if (changed) {
+      await deps.plans.updateOriginCoords(planId, {
+        lat: result.origin_coords.lat,
+        lng: result.origin_coords.lng,
+        crs: 'gcj02',
+        precision: result.origin_coords.precision,
+      });
+    }
+  }
+  return result;
+}

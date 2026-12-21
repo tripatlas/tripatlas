@@ -22,11 +22,11 @@ import {
   compileStoredTrip,
   isDraftExpired,
   isTripV1,
-  prepareStoredTrip,
   type DraftConflict,
   type DraftIssue,
   type DraftSourceChannel,
   type DraftStatus,
+  type StoredTripWithGeometryResult,
   type Trip,
   type TripData,
 } from '@tripatlas/core';
@@ -37,6 +37,7 @@ import { AppError } from '../../lib/errors.js';
 import { addDaysIso, newId, nowIso } from '../../lib/ids.js';
 import { writeAudit } from '../../lib/audit.js';
 import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
+import { prepareTripWithPlanGeometry } from '../geo/tripGeometry.js';
 import {
   createVersion,
   toVersionSummary,
@@ -156,6 +157,10 @@ export interface DraftCreateInput {
   ai_reply?: string;
   /** 幂等键。 */
   client_mutation_id?: string;
+  /**
+   * 内部：是否信任输入里已有的坐标（AI 生成草稿传 false 以覆盖模型坐标；默认 true）。
+   */
+  trustExistingCoords?: boolean;
 }
 
 /** 安全解析 JSON。 */
@@ -348,9 +353,13 @@ export async function createDraft(
   // 1) 载荷口径与落版本完全一致：行程写入前校验 → 规范化 → 编译。
   const plan = await deps.plans.findById(planId);
   if (!plan) throw AppError.notFound('计划不存在');
-  let prepared: ReturnType<typeof prepareStoredTrip>;
+  let prepared: StoredTripWithGeometryResult;
   try {
-    prepared = prepareStoredTrip(input.trip, plan);
+    prepared = await prepareTripWithPlanGeometry(deps, plan, input.trip, {
+      ...(input.trustExistingCoords !== undefined
+        ? { trustExistingCoords: input.trustExistingCoords }
+        : {}),
+    });
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },

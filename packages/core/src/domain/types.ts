@@ -8,7 +8,7 @@ import type {
 import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/core/ai';
 import type { PlanOperatorAccess } from '../services/operatorContext.js';
 import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '../contracts/ai.js';
-import type { Trip, TripOp } from '../trip/index.js';
+import type { Trip, TripCoords, TripOp } from '../trip/index.js';
 
 export type { Expense, ExpenseCategory, MemberRole, Phase, Trip, TripData, TripOp };
 export type { AiProtocol, PlatformPromptPlan };
@@ -30,6 +30,8 @@ export interface PlanForm {
   accommodation_standard?: string;
   member_roles?: string[];
   notes?: string;
+  /** 计划出发地坐标（地理编码/离线行政区中心解析后按计划持久化）。 */
+  origin_coords?: TripCoords | null;
 }
 
 export interface Plan extends PlanForm {
