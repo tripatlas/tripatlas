@@ -44,7 +44,7 @@ function summary(overrides: Partial<DraftSummary>): DraftSummary {
 function RouteProbe({ testId, label }: { testId: string; label: string }): JSX.Element {
   const location = useLocation();
   return (
-    <div data-testid={testId} data-state={JSON.stringify(location.state)}>
+    <div data-testid={testId} data-state={JSON.stringify(location.state)} data-search={location.search}>
       {label}
     </div>
   );
@@ -66,6 +66,10 @@ function renderTab(onPendingCountChange?: (count: number) => void): void {
           <Route
             path="/plans/:planId/import"
             element={<RouteProbe testId="import-route" label="导入页占位" />}
+          />
+          <Route
+            path="/templates"
+            element={<RouteProbe testId="template-route" label="生成行程页占位" />}
           />
         </Routes>
       </TestServices>
@@ -180,9 +184,9 @@ describe('草稿 Tab', () => {
     renderTab();
     expect(await screen.findByTestId('drafts-empty')).toBeTruthy();
     expect(screen.getByTestId('drafts-empty').textContent).not.toContain('不会直接改动正式行程');
-    fireEvent.click(screen.getByTestId('drafts-empty-import'));
-    const route = await screen.findByTestId('import-route');
-    expect(route.textContent).toContain('导入页占位');
-    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/plans/plan_1/drafts"]');
+    fireEvent.click(screen.getByTestId('drafts-empty-generate'));
+    const route = await screen.findByTestId('template-route');
+    expect(route.textContent).toContain('生成行程页占位');
+    expect(String(route.getAttribute('data-search'))).toContain('plan=plan_1');
   });
 });

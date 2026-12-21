@@ -213,13 +213,16 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
             <Icon name="file-text" size={28} />
           </span>
           <b>还没有草稿</b>
+          <p className="ta-small ta-muted" style={{ margin: '4px 0 0' }}>
+            让平台内 AI 或外部 AI 基于计划生成一版行程，确认后草稿会出现在这里。
+          </p>
           <Button
             size="small"
             variant="contained"
-            onClick={() => navigate(`/plans/${planId}/import`, { state: buildOriginState(location) })}
-            data-testid="drafts-empty-import"
+            onClick={() => navigate(`/templates?plan=${encodeURIComponent(planId)}`)}
+            data-testid="drafts-empty-generate"
           >
-            去导入行程
+            去生成行程
           </Button>
         </div>
       ) : (
