@@ -72,6 +72,7 @@ export function buildRejectReply(
     `- 被拒的部分：${rejectedPartsText(diff, isFirstVersion)}`,
     `- 原因：${reasonText}`,
     `- 希望怎么改：${expectedText}`,
+    '请只提交待审草稿，不要直接修改正式行程。',
     isFirstVersion
       ? '当前还没有行程（首版），麻烦按上面的意见再改一版。'
       : `${baseLine}，麻烦基于它再改一版。`,

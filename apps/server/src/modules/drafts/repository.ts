@@ -30,6 +30,8 @@ export interface DraftRow extends Row {
   status: string;
   /** 打回时给 AI 的回话。 */
   reply: string | null;
+  /** AI 提交草稿时附带的修改说明。 */
+  ai_reply: string | null;
   /** 创建者成员 id。 */
   created_by: string | null;
   /** 创建时间（ISO 8601 UTC）。 */
@@ -52,6 +54,8 @@ export interface DraftInsert {
   sourceChannel: string;
   status: string;
   reply: string | null;
+  /** AI 提交草稿时附带的修改说明。 */
+  aiReply: string | null;
   createdBy: string | null;
   createdAt: string;
   expiresAt: string;
@@ -97,8 +101,8 @@ export class DraftRepository {
   async create(input: DraftInsert): Promise<void> {
     await this.db.exec(
       `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, issues, source_channel, status,
-                           reply, created_by, created_at, expires_at, adopted_version_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                           reply, ai_reply, created_by, created_at, expires_at, adopted_version_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.planId,
@@ -109,6 +113,7 @@ export class DraftRepository {
         input.sourceChannel,
         input.status,
         input.reply,
+        input.aiReply,
         input.createdBy,
         input.createdAt,
         input.expiresAt,

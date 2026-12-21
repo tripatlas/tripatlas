@@ -822,3 +822,20 @@ describe('文案红线', () => {
     }
   });
 });
+describe('AI 修改说明', () => {
+  it('草稿带 ai_reply 时在评审页展示，未提供时不渲染', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValueOnce(
+      makeDraft({ ai_reply: '第二天下午改为环湖骑行' }),
+    );
+    const first = renderPage();
+    const reply = await screen.findByTestId('draft-review-ai-reply');
+    expect(reply.textContent).toContain('AI 修改说明');
+    expect(reply.textContent).toContain('第二天下午改为环湖骑行');
+    first.unmount();
+
+    vi.mocked(draftsApi.get).mockResolvedValueOnce(makeDraft({ ai_reply: null }));
+    renderPage();
+    await screen.findByTestId('draft-review');
+    expect(screen.queryByTestId('draft-review-ai-reply')).toBeNull();
+  });
+});

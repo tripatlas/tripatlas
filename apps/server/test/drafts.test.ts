@@ -142,6 +142,34 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     expect(activeIdOf(after)).toBe(activeIdOf(before));
   });
 
+  it('创建草稿保存 AI 修改说明 ai_reply，打回回话不覆盖它', async () => {
+    const { planId } = await planWithVersion();
+    const created = await createDraft(planId, { ai_reply: '  第二天下午改为环湖骑行  ' });
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${String(created['id'])}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body['ai_reply']).toBe('第二天下午改为环湖骑行');
+    expect(detail.body['reply']).toBeNull();
+
+    const rejected = await harness
+      .request()
+      .post(`/api/drafts/${String(created['id'])}/reject`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ reply: '太赶了，请放慢节奏' });
+    expect(rejected.status).toBe(200);
+    expect(rejected.body['reply']).toBe('太赶了，请放慢节奏');
+    expect(rejected.body['ai_reply']).toBe('第二天下午改为环湖骑行');
+
+    const tooLong = await harness
+      .request()
+      .post(`/api/plans/${planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ trip: modifiedTrip(), source_channel: 'manual', ai_reply: 'x'.repeat(2001) });
+    expect(tooLong.status).toBe(400);
+  });
+
   it('采纳草稿：落一个新版本（source=ai、note 记基准版本），草稿置 adopted', async () => {
     const { planId } = await planWithVersion();
     const draft = await createDraft(planId);

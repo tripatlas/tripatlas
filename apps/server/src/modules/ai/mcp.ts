@@ -107,6 +107,7 @@ export const MCP_TOOLS = [
         trip: { type: 'object', description: '完整 Trip v1 行程对象（以 v:1 开头；空计划按 guide 生成，包含全部行程日）' },
         base_version_id: { type: 'string', description: '草稿基于的版本 ID（使用 get_trip 返回的 version_id；首版省略或 null）' },
         source_channel: { type: 'string', description: '来源标记，默认 ai_mcp' },
+        ai_reply: { type: 'string', description: '可选：一句话修改说明（评审页展示给用户）' },
         client_mutation_id: { type: 'string', description: '幂等键，重复提交同一键返回同一草稿' },
       },
       required: ['trip'],
@@ -358,6 +359,8 @@ async function toolCreateDraft(
   };
   const baseVersionId = readString(args['base_version_id']);
   if (baseVersionId) input.base_version_id = baseVersionId;
+  const aiReply = readString(args['ai_reply']);
+  if (aiReply) input.ai_reply = aiReply.slice(0, 2000);
   const mutationId = readString(args['client_mutation_id']);
   if (mutationId) input.client_mutation_id = mutationId;
 

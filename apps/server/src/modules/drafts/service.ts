@@ -92,6 +92,8 @@ export interface DraftView extends DraftSummary {
   issues: DraftIssue[];
   /** 打回时给 AI 的回话。 */
   reply: string | null;
+  /** AI 提交草稿时附带的修改说明（评审页展示）。 */
+  ai_reply: string | null;
   created_by: string | null;
   /** 基准版本落后于当前版本时的冲突信息。 */
   conflict: DraftConflict | null;
@@ -150,6 +152,8 @@ export interface DraftCreateInput {
   base_version_id?: string | null;
   /** 导入 / 接入侧的提示项。 */
   issues?: DraftIssue[];
+  /** AI 提交草稿时附带的修改说明（最多 2000 字）。 */
+  ai_reply?: string;
   /** 幂等键。 */
   client_mutation_id?: string;
 }
@@ -302,6 +306,7 @@ async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView>
     trip: draftCompiled.trip,
     issues: parseIssues(row.issues),
     reply: row.reply ?? null,
+    ai_reply: row.ai_reply ?? null,
     created_by: row.created_by ?? null,
     conflict,
     diff: baselineData ? diffTrips(baselineData, draftCompiled.data) : null,
@@ -391,6 +396,7 @@ export async function createDraft(
       .map((issue) => ({ code: issue.code, message: issue.message, fields: [issue.path], kept: true })),
   ];
   const payload = prepared.trip;
+  const aiReply = input.ai_reply?.trim() ? input.ai_reply.trim().slice(0, 2000) : null;
 
   const draftId = newId('draft');
   const createdAt = nowIso();
@@ -408,6 +414,7 @@ export async function createDraft(
       sourceChannel: input.source_channel,
       status: 'pending',
       reply: null,
+      aiReply,
       createdBy: actor.userId,
       createdAt,
       expiresAt,

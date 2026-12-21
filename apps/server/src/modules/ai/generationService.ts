@@ -846,9 +846,12 @@ export class AiGenerationRunner {
       if (!(await this.deps.ai.markFinalizing(job.id))) return;
       let draftId: string;
       try {
+        const acceptedReply =
+          'reply' in accepted && typeof accepted.reply === 'string' ? accepted.reply.trim().slice(0, 2000) : '';
         const draft = await createDraft(this.deps, job.plan_id, actor, {
           trip: accepted.trip as unknown as Record<string, unknown>,
           source_channel: 'platform_ai',
+          ...(acceptedReply ? { ai_reply: acceptedReply } : {}),
           issues: accepted.issues.map((issue) => ({
             code: issue.code,
             message: issue.message,

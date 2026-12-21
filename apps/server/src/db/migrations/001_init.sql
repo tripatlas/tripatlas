@@ -203,7 +203,8 @@ CREATE TABLE drafts (
   issues             TEXT, -- JSON 数组：待处理提示
   source_channel     TEXT NOT NULL, -- ai_mcp | platform_ai | manual
   status             TEXT NOT NULL, -- pending | adopted | rejected；过期由 expires_at 推导
-  reply              TEXT,
+  reply              TEXT, -- 打回时给 AI 的回话
+  ai_reply           TEXT, -- AI 提交草稿时附带的修改说明（评审页展示）
   created_by         TEXT,
   created_at         TEXT NOT NULL,
   expires_at         TEXT NOT NULL, -- created_at + 30 天

@@ -48,6 +48,8 @@ export interface DraftView extends DraftSummary {
   trip: Trip;
   issues: DraftIssue[];
   reply: string | null;
+  /** AI 提交草稿时附带的修改说明（评审页展示）。 */
+  ai_reply?: string | null;
   created_by: string | null;
   conflict: DraftConflict | null;
   diff: TripDiff | null;
@@ -61,6 +63,8 @@ export interface CreateDraftInput {
   /** 基准版本 ID；省略或 null 时默认当前生效版本（无版本时为首版草稿）。 */
   base_version_id?: string | null;
   issues?: DraftIssue[];
+  /** AI 提交草稿时附带的修改说明（最多 2000 字）。 */
+  ai_reply?: string;
   client_mutation_id?: string;
 }
 

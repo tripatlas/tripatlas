@@ -100,6 +100,13 @@ export function DraftReview({
             : '基准版本已删除，只能查看改后内容。'}
       </div>
 
+      {draft.ai_reply ? (
+        <div className="ta-notice ta-notice--info" style={{ marginTop: 10 }} data-testid="draft-review-ai-reply">
+          <b>AI 修改说明：</b>
+          {draft.ai_reply}
+        </div>
+      ) : null}
+
       {draft.issues.length > 0 ? (
         <details className="ta-review-issues" open data-testid="draft-review-issues">
           <summary className="ta-review-issues__title">需要留意（{draft.issues.length} 项）</summary>

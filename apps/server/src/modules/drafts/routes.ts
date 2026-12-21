@@ -54,6 +54,8 @@ const createDraftSchema = z
     base_version_id: z.string().trim().min(1).max(128).nullable().optional(),
     /** 导入 / 接入侧的提示项。 */
     issues: z.array(issueSchema).max(100).optional(),
+    /** AI 修改说明（评审页展示）。 */
+    ai_reply: z.string().trim().max(2000).optional(),
     /** 幂等键（重复提交返回首次结果）。 */
     client_mutation_id: z.string().trim().min(1).max(128).optional(),
   })
