@@ -13,6 +13,12 @@ const GO_DEEPSEEK = {
   model: 'deepseek-v4.1-flash',
 };
 
+const OPENCODE_DEEPSEEK = {
+  protocol: 'openai_chat' as const,
+  baseUrl: 'https://opencode.ai/inference/openai/v1',
+  model: 'deepseek-v4.1-flash',
+};
+
 describe('AI 思考强度能力解析', () => {
   it('非 OpenAI 兼容协议和未知服务商仅开放默认选项', () => {
     expect(resolveAiReasoningCapability({ protocol: 'anthropic_messages', model: 'claude-sonnet-4-5' })).toMatchObject({
@@ -37,6 +43,15 @@ describe('AI 思考强度能力解析', () => {
     ]);
     expect(
       resolveAiReasoningCapability({ ...GO_DEEPSEEK, model: 'other-model' }).options.map((item) => item.value),
+    ).toEqual(['provider_default', 'none', 'low', 'medium', 'high']);
+    expect(resolveAiReasoningCapability(OPENCODE_DEEPSEEK).options.map((item) => item.value)).toEqual([
+      'provider_default',
+      'none',
+      'low',
+      'high',
+    ]);
+    expect(
+      resolveAiReasoningCapability({ ...OPENCODE_DEEPSEEK, model: 'other-model' }).options.map((item) => item.value),
     ).toEqual(['provider_default', 'none', 'low', 'medium', 'high']);
     expect(
       resolveAiReasoningCapability({

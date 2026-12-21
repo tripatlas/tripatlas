@@ -67,6 +67,8 @@ export interface AiModelOption {
   id: string;
   label?: string;
   protocol?: AiProtocol;
+  /** 同一网关按协议拆分的推荐 Base URL（如 OpenCode 各协议入口）。 */
+  base_url?: string;
 }
 
 /** 连接测试结果。 */

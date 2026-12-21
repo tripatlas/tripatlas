@@ -210,75 +210,139 @@ describe('AI 供应商协议适配', () => {
 });
 
 describe('AI 模型列表', () => {
-  it('OpenCode Zen：按模型 API surface 推断协议，过滤不受支持与决策模型并按名称排序', async () => {
+  it('OpenCode：按模型 API surface 推断协议与入口地址，过滤不受支持与决策模型并按名称排序', async () => {
     const requests: JsonRequestInput[] = [];
+    const catalog = {
+      object: 'list',
+      data: [
+        {
+          id: 'deepseek-v4.1-flash',
+          name: 'DeepSeek V4.1 Flash',
+          type: 'chat',
+          recommended_api: 'chat-completions',
+          api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
+        },
+        {
+          id: 'claude-sonnet-5',
+          name: 'Claude Sonnet 5',
+          type: 'chat',
+          recommended_api: 'messages',
+          api: { messages: { base_url: 'https://opencode.ai/inference/anthropic/v1' } },
+        },
+        {
+          id: 'gemini-3.5-flash',
+          name: 'Gemini 3.5 Flash',
+          type: 'chat',
+          recommended_api: 'interactions',
+          api: {
+            'generate-content': { base_url: 'https://opencode.ai/inference/google/v1beta' },
+            interactions: {},
+          },
+        },
+        {
+          id: 'gpt-5',
+          name: 'GPT-5',
+          type: 'chat',
+          recommended_api: 'responses',
+          api: { responses: {} },
+        },
+        {
+          id: 'zeta-hosted',
+          name: 'Zeta Hosted',
+          type: 'chat',
+          recommended_api: 'messages',
+          api: { messages: { base_url: 'https://evil.example/v1' } },
+        },
+        {
+          id: 'jev-1.13',
+          name: 'Jev',
+          type: 'decision',
+          recommended_api: 'systemone',
+          api: { systemone: {} },
+        },
+      ],
+    };
     const client = createAiProviderClient({
       resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
       requester: async (input) => {
         requests.push(input);
-        return {
-          status: 200,
-          json: {
-            object: 'list',
-            data: [
-              {
-                id: 'deepseek-v4.1-flash',
-                name: 'DeepSeek V4.1 Flash',
-                type: 'chat',
-                recommended_api: 'chat-completions',
-                api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/openai/v1' } },
-              },
-              {
-                id: 'claude-sonnet-5',
-                name: 'Claude Sonnet 5',
-                type: 'chat',
-                recommended_api: 'messages',
-                api: { messages: { base_url: 'https://opencode.ai/inference/anthropic/v1' } },
-              },
-              {
-                id: 'gemini-3.5-flash',
-                name: 'Gemini 3.5 Flash',
-                type: 'chat',
-                recommended_api: 'interactions',
-                api: { 'generate-content': {}, interactions: {} },
-              },
-              {
-                id: 'gpt-5',
-                name: 'GPT-5',
-                type: 'chat',
-                recommended_api: 'responses',
-                api: { responses: {} },
-              },
-              {
-                id: 'jev-1.13',
-                name: 'Jev',
-                type: 'decision',
-                recommended_api: 'systemone',
-                api: { systemone: {} },
-              },
-            ],
-          },
-          bytes: 100,
-        };
+        return { status: 200, json: catalog, bytes: 100 };
       },
     });
 
     const models = await client.listModels({
       protocol: 'openai_chat',
-      baseUrl: 'https://opencode.ai/zen/v1',
-      apiKey: 'sk-zen-secret',
+      baseUrl: 'https://opencode.ai/inference/openai/v1',
+      apiKey: 'sk-oc-secret',
     });
     expect(models).toEqual([
-      { id: 'claude-sonnet-5', label: 'Claude Sonnet 5', protocol: 'anthropic_messages' },
-      { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', protocol: 'openai_chat' },
-      { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', protocol: 'gemini_generate' },
+      {
+        id: 'claude-sonnet-5',
+        label: 'Claude Sonnet 5',
+        protocol: 'anthropic_messages',
+        base_url: 'https://opencode.ai/inference/anthropic/v1',
+      },
+      {
+        id: 'deepseek-v4.1-flash',
+        label: 'DeepSeek V4.1 Flash',
+        protocol: 'openai_chat',
+        base_url: 'https://opencode.ai/inference/openai/v1',
+      },
+      {
+        id: 'gemini-3.5-flash',
+        label: 'Gemini 3.5 Flash',
+        protocol: 'gemini_generate',
+        base_url: 'https://opencode.ai/inference/google/v1beta',
+      },
+      { id: 'zeta-hosted', label: 'Zeta Hosted', protocol: 'anthropic_messages' },
     ]);
     const request = requests[0]!;
-    expect(request.url.toString()).toBe('https://opencode.ai/zen/v1/models');
+    expect(request.url.toString()).toBe('https://opencode.ai/inference/v1/models');
     expect(request.method).toBe('GET');
     expect(request.body).toBeUndefined();
-    expect(request.headers['Authorization']).toBe('Bearer sk-zen-secret');
+    expect(request.headers['Authorization']).toBe('Bearer sk-oc-secret');
     expect(request.headers['x-api-key']).toBeUndefined();
+  });
+
+  it('OpenCode：切到 Anthropic / Gemini 入口后仍读取公共模型目录', async () => {
+    const requests: JsonRequestInput[] = [];
+    const catalog = {
+      object: 'list',
+      data: [
+        {
+          id: 'claude-sonnet-5',
+          name: 'Claude Sonnet 5',
+          type: 'chat',
+          recommended_api: 'messages',
+          api: { messages: { base_url: 'https://opencode.ai/inference/anthropic/v1' } },
+        },
+      ],
+    };
+    const client = createAiProviderClient({
+      resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+      requester: async (input) => {
+        requests.push(input);
+        return { status: 200, json: catalog, bytes: 100 };
+      },
+    });
+
+    await client.listModels({
+      protocol: 'anthropic_messages',
+      baseUrl: 'https://opencode.ai/inference/anthropic/v1',
+      apiKey: 'sk-oc-secret',
+    });
+    await client.listModels({
+      protocol: 'gemini_generate',
+      baseUrl: 'https://opencode.ai/inference/google/v1beta',
+      apiKey: 'sk-oc-secret',
+    });
+    expect(requests.map((item) => item.url.toString())).toEqual([
+      'https://opencode.ai/inference/v1/models',
+      'https://opencode.ai/inference/v1/models',
+    ]);
+    expect(requests.every((item) => item.headers['Authorization'] === 'Bearer sk-oc-secret')).toBe(true);
+    expect(requests.every((item) => item.headers['x-api-key'] === undefined)).toBe(true);
+    expect(requests.every((item) => item.headers['x-goog-api-key'] === undefined)).toBe(true);
   });
 
   it('OpenAI 兼容 / Anthropic / Gemini 各自的模型端点、鉴权头与解析', async () => {

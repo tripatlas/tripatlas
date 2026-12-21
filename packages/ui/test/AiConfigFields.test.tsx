@@ -60,6 +60,15 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'other-model' } });
     expect(optionValues(select)).toEqual(['provider_default', 'none', 'low', 'medium', 'high']);
     expect(select.value).toBe('none');
+
+    // OpenCode 按量入口同样开放思考强度。
+    fireEvent.change(screen.getByTestId('t-base-url'), {
+      target: { value: 'https://opencode.ai/inference/openai/v1' },
+    });
+    fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'deepseek-v4.1-flash' } });
+    expect(select.disabled).toBe(false);
+    expect(optionValues(select)).toEqual(['provider_default', 'none', 'low', 'high']);
+    expect(select.value).toBe('none');
   });
 
   it('切换协议到不支持统一参数的协议时回退供应商默认并禁用选择', () => {

@@ -17,7 +17,7 @@ function Harness({
 }): JSX.Element {
   const [value, setValue] = useState<AiFormValue>({
     protocol: 'openai_chat',
-    base_url: 'https://opencode.ai/zen/v1',
+    base_url: 'https://opencode.ai/inference/openai/v1',
     model: '',
     api_key: 'sk-test',
     ...DEFAULT_AI_FORM_GENERATION,
@@ -45,7 +45,18 @@ describe('AI 配置字段', () => {
       const labels = AI_PRESETS.filter((preset) => preset.category === category).map((preset) => preset.label);
       expect(labels, category).toEqual([...labels].sort((a, b) => a.localeCompare(b, 'zh-CN')));
     }
-    expect(AI_PRESETS.some((preset) => preset.id === 'opencode' && preset.category === 'aggregator')).toBe(true);
+    const openCode = AI_PRESETS.find((preset) => preset.id === 'opencode');
+    expect(openCode).toMatchObject({
+      category: 'aggregator',
+      protocol: 'openai_chat',
+      base_url: 'https://opencode.ai/inference/openai/v1',
+    });
+    expect(openCode?.base_urls).toEqual(
+      expect.arrayContaining([
+        'https://opencode.ai/inference/anthropic/v1',
+        'https://opencode.ai/inference/google/v1beta',
+      ]),
+    );
     expect(
       AI_PRESETS.some(
         (preset) =>
@@ -59,10 +70,20 @@ describe('AI 配置字段', () => {
     expect(AI_PRESETS.some((preset) => preset.id === 'groq' && preset.category === 'aggregator')).toBe(true);
   });
 
-  it('获取模型后显示下拉，选择带协议的模型会同步切换协议', async () => {
+  it('获取模型后显示下拉，选择带协议与入口地址的模型会同步切换', async () => {
     const onListModels = vi.fn(async () => [
-      { id: 'claude-sonnet-5', label: 'Claude Sonnet 5', protocol: 'anthropic_messages' as const },
-      { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', protocol: 'openai_chat' as const },
+      {
+        id: 'claude-sonnet-5',
+        label: 'Claude Sonnet 5',
+        protocol: 'anthropic_messages' as const,
+        base_url: 'https://opencode.ai/inference/anthropic/v1',
+      },
+      {
+        id: 'deepseek-v4.1-flash',
+        label: 'DeepSeek V4.1 Flash',
+        protocol: 'openai_chat' as const,
+        base_url: 'https://opencode.ai/inference/openai/v1',
+      },
     ]);
     render(<Harness onListModels={onListModels} />);
 
@@ -70,7 +91,7 @@ describe('AI 配置字段', () => {
     await waitFor(() => expect(screen.getByTestId('test-ai-models-status')).toBeTruthy());
     expect(onListModels).toHaveBeenCalledWith({
       protocol: 'openai_chat',
-      base_url: 'https://opencode.ai/zen/v1',
+      base_url: 'https://opencode.ai/inference/openai/v1',
       api_key: 'sk-test',
     });
 
@@ -81,7 +102,20 @@ describe('AI 配置字段', () => {
 
     expect((screen.getByTestId('test-ai-model') as HTMLInputElement).value).toBe('claude-sonnet-5');
     expect((screen.getByTestId('test-ai-protocol') as HTMLInputElement).value).toBe('anthropic_messages');
+    expect((screen.getByTestId('test-ai-base-url') as HTMLInputElement).value).toBe(
+      'https://opencode.ai/inference/anthropic/v1',
+    );
+    expect((screen.getByTestId('test-ai-preset') as HTMLInputElement).value).toBe('opencode');
     expect(screen.getByTestId('test-ai-models-status')).toBeTruthy();
+
+    fireEvent.mouseDown(select);
+    const reopened = await screen.findByRole('listbox');
+    fireEvent.click(within(reopened).getByText('DeepSeek V4.1 Flash（deepseek-v4.1-flash）'));
+    expect((screen.getByTestId('test-ai-model') as HTMLInputElement).value).toBe('deepseek-v4.1-flash');
+    expect((screen.getByTestId('test-ai-protocol') as HTMLInputElement).value).toBe('openai_chat');
+    expect((screen.getByTestId('test-ai-base-url') as HTMLInputElement).value).toBe(
+      'https://opencode.ai/inference/openai/v1',
+    );
   });
 
   it('获取失败显示错误且保留手填模型输入', async () => {

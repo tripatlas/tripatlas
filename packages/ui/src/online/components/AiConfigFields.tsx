@@ -82,6 +82,8 @@ export interface AiPreset {
   category: AiPresetCategory;
   protocol: AiProtocol;
   base_url: string;
+  /** 同一服务商按协议或入口拆分出的其他 Base URL。 */
+  base_urls?: readonly string[];
   modelHint: string;
 }
 
@@ -106,7 +108,18 @@ const UNSORTED_PRESETS: AiPreset[] = [
   { id: 'minimax', label: 'MiniMax', category: 'vendor', protocol: 'openai_chat', base_url: 'https://api.minimaxi.com/v1', modelHint: '例如 MiniMax-M2.5' },
   { id: 'mistral', label: 'Mistral AI', category: 'vendor', protocol: 'openai_chat', base_url: 'https://api.mistral.ai/v1', modelHint: '例如 mistral-small-latest' },
   { id: 'xai', label: 'xAI Grok', category: 'vendor', protocol: 'openai_chat', base_url: 'https://api.x.ai/v1', modelHint: '例如 grok-4' },
-  { id: 'opencode', label: 'OpenCode Zen', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://opencode.ai/zen/v1', modelHint: '例如 deepseek-v4.1-flash' },
+  {
+    id: 'opencode',
+    label: 'OpenCode Zen',
+    category: 'aggregator',
+    protocol: 'openai_chat',
+    base_url: 'https://opencode.ai/inference/openai/v1',
+    base_urls: [
+      'https://opencode.ai/inference/anthropic/v1',
+      'https://opencode.ai/inference/google/v1beta',
+    ],
+    modelHint: '例如 deepseek-v4.1-flash',
+  },
   { id: 'opencode-go', label: 'OpenCode Go', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://opencode.ai/inference/go/openai/v1', modelHint: '例如 deepseek-v4.1-flash' },
   { id: 'openrouter', label: 'OpenRouter', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://openrouter.ai/api/v1', modelHint: '例如 openai/gpt-4o-mini' },
   { id: 'groq', label: 'Groq', category: 'aggregator', protocol: 'openai_chat', base_url: 'https://api.groq.com/openai/v1', modelHint: '例如 llama-3.3-70b-versatile' },
@@ -136,14 +149,27 @@ export interface AiConfigFieldsProps {
   onListModels?: (input: { protocol: AiProtocol; base_url: string; api_key?: string }) => Promise<AiModelOption[]>;
 }
 
+/** 预设覆盖的全部 Base URL（主入口与按协议拆分的入口）。 */
+function presetBaseUrls(preset: AiPreset): readonly string[] {
+  return preset.base_urls ? [preset.base_url, ...preset.base_urls] : [preset.base_url];
+}
+
 /** 找到与当前值匹配的预设。 */
 function matchPreset(value: AiFormValue): string {
   const matched = AI_PRESETS.find(
-    (preset) => preset.id !== 'custom' && preset.protocol === value.protocol && preset.base_url === value.base_url,
+    (preset) =>
+      preset.id !== 'custom' &&
+      preset.protocol === value.protocol &&
+      presetBaseUrls(preset).includes(value.base_url),
   );
   if (matched) return matched.id;
   // 同一网关的模型可能切换协议（如 OpenCode Zen），Base URL 唯一匹配时仍归到该服务商。
-  const byBase = AI_PRESETS.find((preset) => preset.id !== 'custom' && value.base_url !== '' && preset.base_url === value.base_url);
+  const byBase = AI_PRESETS.find(
+    (preset) =>
+      preset.id !== 'custom' &&
+      value.base_url !== '' &&
+      presetBaseUrls(preset).includes(value.base_url),
+  );
   return byBase?.id ?? 'custom';
 }
 
@@ -223,7 +249,11 @@ export function AiConfigFields({
   const pickModel = (id: string): void => {
     const picked = models.find((item) => item.id === id);
     if (!picked) return;
-    patchValue(picked.protocol ? { model: picked.id, protocol: picked.protocol } : { model: picked.id });
+    patchValue({
+      model: picked.id,
+      ...(picked.protocol ? { protocol: picked.protocol } : {}),
+      ...(picked.base_url ? { base_url: picked.base_url } : {}),
+    });
   };
 
   const presetGroups = PRESET_CATEGORIES.map((category) => ({

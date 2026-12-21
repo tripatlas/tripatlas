@@ -190,11 +190,12 @@ export interface AiModelsInput {
   api_key?: string;
 }
 
-/** 供应商模型选项（同一网关可按模型返回建议协议）。 */
+/** 供应商模型选项（同一网关可按模型返回建议协议与入口地址）。 */
 export interface AiModelOption {
   id: string;
   label?: string;
   protocol?: AiProtocol;
+  base_url?: string;
 }
 
 /** 模型列表响应。 */

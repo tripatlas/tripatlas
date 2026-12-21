@@ -58,7 +58,7 @@ function resolveHost(
   path: string,
   model: string,
 ): readonly AiReasoningEffort[] | null {
-  if (host === 'opencode.ai' && (path.startsWith('/inference/go') || path.startsWith('/zen'))) {
+  if (host === 'opencode.ai' && (path.startsWith('/inference/go') || path.startsWith('/inference/openai'))) {
     return model.startsWith('deepseek-v4.1-flash') ? SWITCH_EFFORTS : ALL_EFFORTS;
   }
   if (host === 'api.openai.com') {

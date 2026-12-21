@@ -66,6 +66,8 @@ export interface AiModelOption {
   label?: string;
   /** 同一网关按模型提供不同协议时的建议协议。 */
   protocol?: AiProtocol;
+  /** 同一网关按模型提供不同协议时的建议入口地址。 */
+  base_url?: string;
 }
 
 /** 模型列表查询入参（不需要已选模型）。 */
@@ -121,9 +123,20 @@ function buildModelsRequest(config: AiModelListConfig): { urlPath: string; heade
   return { urlPath: 'models?pageSize=1000', headers: { 'x-goog-api-key': config.apiKey } };
 }
 
-/** OpenCode Zen 的模型目录带有各 API surface 元数据，据此推断本服务可用的协议。 */
-function isOpenCodeZen(baseUrl: URL): boolean {
-  return baseUrl.hostname.toLowerCase() === 'opencode.ai' && /^\/zen\/v1\/?$/.test(baseUrl.pathname);
+/** OpenCode 模型目录带有各 API surface 元数据，据此推断本服务可用的协议与入口地址。 */
+const OPENCODE_CATALOG_PATHS: ReadonlySet<string> = new Set([
+  '/inference/openai/v1',
+  '/inference/anthropic/v1',
+  '/inference/google/v1beta',
+]);
+
+function isOpenCodeCatalog(baseUrl: URL): boolean {
+  if (baseUrl.hostname.toLowerCase() !== 'opencode.ai') return false;
+  return OPENCODE_CATALOG_PATHS.has(baseUrl.pathname.replace(/\/+$/, ''));
+}
+
+function openCodeCatalogUrl(baseUrl: URL): URL {
+  return new URL('/inference/v1/models', baseUrl.origin);
 }
 
 const OPENCODE_SURFACES: ReadonlyArray<readonly [string, AiProtocol]> = [
@@ -132,19 +145,43 @@ const OPENCODE_SURFACES: ReadonlyArray<readonly [string, AiProtocol]> = [
   ['generate-content', 'gemini_generate'],
 ];
 
-function openCodeProtocolOf(item: Record<string, unknown>): AiProtocol | null {
+interface OpenCodeSurface {
+  protocol: AiProtocol;
+  baseUrl?: string;
+}
+
+/** 只接受 OpenCode 自身推理入口的 Base URL，忽略目录中的其他地址。 */
+function openCodeSurfaceBaseUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' || url.hostname.toLowerCase() !== 'opencode.ai') return undefined;
+  if (!url.pathname.startsWith('/inference/')) return undefined;
+  return url.toString().replace(/\/+$/, '');
+}
+
+function openCodeSurfaceOf(item: Record<string, unknown>): OpenCodeSurface | null {
   const api = asRecord(item['api']);
   if (!api) return null;
-  const available = new Map<string, AiProtocol>();
+  const available = new Map<string, OpenCodeSurface>();
   for (const [surface, protocol] of OPENCODE_SURFACES) {
-    if (asRecord(api[surface])) available.set(surface, protocol);
+    const entry = asRecord(api[surface]);
+    if (entry) {
+      const baseUrl = openCodeSurfaceBaseUrl(entry['base_url']);
+      available.set(surface, { protocol, ...(baseUrl ? { baseUrl } : {}) });
+    }
   }
   if (available.size === 0) return null;
   const recommended = typeof item['recommended_api'] === 'string' ? item['recommended_api'] : '';
   const preferred = available.get(recommended);
   if (preferred) return preferred;
-  for (const [surface, protocol] of OPENCODE_SURFACES) {
-    if (available.get(surface)) return protocol;
+  for (const [surface] of OPENCODE_SURFACES) {
+    const matched = available.get(surface);
+    if (matched) return matched;
   }
   return null;
 }
@@ -158,10 +195,15 @@ function parseOpenCodeModels(json: unknown): AiModelOption[] {
     if (!item || item['type'] === 'decision') continue;
     const id = typeof item['id'] === 'string' ? item['id'].trim() : '';
     if (!id) continue;
-    const protocol = openCodeProtocolOf(item);
-    if (!protocol) continue;
+    const surface = openCodeSurfaceOf(item);
+    if (!surface) continue;
     const name = typeof item['name'] === 'string' && item['name'].trim() ? item['name'].trim() : undefined;
-    options.push({ id, ...(name ? { label: name } : {}), protocol });
+    options.push({
+      id,
+      ...(name ? { label: name } : {}),
+      protocol: surface.protocol,
+      ...(surface.baseUrl ? { base_url: surface.baseUrl } : {}),
+    });
   }
   return options;
 }
@@ -353,9 +395,9 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       if (!config.apiKey) throw new AppError(400, 'AI_KEY_MISSING', {}, '缺少 API Key');
       const target = await resolveTarget(config.baseUrl);
       const base = target.url.toString().replace(/\/+$/, '');
-      const openCode = isOpenCodeZen(target.url);
+      const openCode = isOpenCodeCatalog(target.url);
       const modelsRequest = buildModelsRequest(config);
-      const url = new URL(`${base}/${modelsRequest.urlPath}`);
+      const url = openCode ? openCodeCatalogUrl(target.url) : new URL(`${base}/${modelsRequest.urlPath}`);
       const headers = openCode ? { Authorization: `Bearer ${config.apiKey}` } : modelsRequest.headers;
       const response = await requester({
         url,
