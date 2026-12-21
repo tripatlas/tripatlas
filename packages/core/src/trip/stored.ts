@@ -3,7 +3,7 @@
  * - 写入前：校验 + 规范化 + 编译（拿只读视图与阶段）
  * - 读取时：把存储的 v1 真源编译成只读 TripData 视图（渲染器 / UI / 导出 / 分享共用）
  */
-import { compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
+import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
 import type { Trip } from './types.js';
 import { validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
 
@@ -154,12 +154,13 @@ export function compileStoredTrip(raw: unknown, plan: unknown): StoredTripResult
   if (!isTripV1(raw)) {
     throw new Error('行程数据格式无效，无法读取');
   }
-  const validation = validateTrip(raw, context);
+  const coerced = coerceReminderCategories(raw);
+  const validation = validateTrip(coerced, context);
   const blocking = validation.filter((issue) => issue.severity === 'blocking');
   if (blocking.length > 0) {
     throw new Error(`行程数据校验未通过：${blocking.slice(0, 2).map((i) => `${i.path}：${i.message}`).join('；')}`);
   }
-  const normalized = normalizeTrip(raw, context);
+  const normalized = normalizeTrip(coerced, context);
   return { ...compileTrip(normalized, context), validation };
 }
 
@@ -169,12 +170,13 @@ export function prepareStoredTrip(raw: unknown, plan: unknown): StoredTripResult
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('行程数据格式无效');
   }
-  const validation = validateTrip(raw, context);
+  const coerced = coerceReminderCategories(raw);
+  const validation = validateTrip(coerced, context);
   const blocking = validation.filter((issue) => issue.severity === 'blocking');
   if (blocking.length > 0) {
     throw new Error(`行程校验未通过：${blocking.slice(0, 3).map((i) => `${i.path}：${i.message}`).join('；')}`);
   }
-  const normalized = normalizeTrip(raw as Trip, context);
+  const normalized = normalizeTrip(coerced as Trip, context);
   return { ...compileTrip(normalized, context), validation };
 }
 

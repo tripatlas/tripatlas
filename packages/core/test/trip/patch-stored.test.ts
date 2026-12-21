@@ -194,6 +194,23 @@ describe('Trip v1 局部编辑切片与补丁解析', () => {
     }
   });
 
+  it('失败结果带 failure_kind 分类，便于界面提示与统计', () => {
+    const base = golden();
+    const options = { plan: ZHANGJIAJIE_PLAN, base_trip: base };
+    const kindOf = (result: ReturnType<typeof parseTripPatchOutput>): string | undefined =>
+      result.ok ? undefined : result.failure_kind;
+    expect(kindOf(parseTripPatchOutput('我建议这样改……', options))).toBe('no_json');
+    expect(kindOf(parseTripPatchOutput('{"reply":"x",}', options))).toBe('syntax');
+    expect(kindOf(parseTripPatchValue({ ops: 'not-json' }, options))).toBe('shape');
+    expect(kindOf(parseTripPatchValue(base as unknown, options))).toBe('shape');
+    expect(
+      kindOf(parseTripPatchValue({ ops: [{ op: 'setStepDo', step_id: 'nope', do: 'x' }] }, options)),
+    ).toBe('invalid_op');
+    expect(
+      kindOf(parseTripPatchValue({ ops: [{ op: 'setStepMove', step_id: 'd4-4', move: null }] }, options)),
+    ).toBe('validation');
+  });
+
   it('宽容解析：接受单条 op 对象、根数组、字符串化 ops 与包装对象', () => {
     const base = golden();
     const options = { plan: ZHANGJIAJIE_PLAN, base_trip: base };

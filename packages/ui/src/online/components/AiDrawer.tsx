@@ -176,6 +176,7 @@ export function AiDrawer({
   const [externalPatchText, setExternalPatchText] = useState('');
   const [externalPatchBusy, setExternalPatchBusy] = useState(false);
   const [externalPatchError, setExternalPatchError] = useState<string | null>(null);
+  const [externalPatchFailureKind, setExternalPatchFailureKind] = useState<string | null>(null);
   const [externalPatchReply, setExternalPatchReply] = useState<string | null>(null);
   const [patchMode, setPatchMode] = useState<'patch' | 'full'>('patch');
   const [patchFileName, setPatchFileName] = useState('');
@@ -470,6 +471,7 @@ export function AiDrawer({
   /** 应用外部 AI 返回的补丁：校验后先落成待审草稿，再进评审页完整预览。 */
   const handleApplyExternalPatch = useCallback(async (): Promise<void> => {
     setExternalPatchError(null);
+    setExternalPatchFailureKind(null);
     setExternalPatchReply(null);
     if (!editableBaseTrip || !editPlanContext) {
       setExternalPatchError('当前版本缺少可编辑的行程数据，无法应用补丁；请刷新页面后重试。');
@@ -487,6 +489,7 @@ export function AiDrawer({
     const parsed = parseTripPatchOutput(raw, { plan: editPlanContext, base_trip: editableBaseTrip });
     if (!parsed.ok) {
       setExternalPatchError(parsed.message);
+      setExternalPatchFailureKind(parsed.failure_kind ?? null);
       return;
     }
     if (parsed.ops.length === 0) {
@@ -975,6 +978,7 @@ export function AiDrawer({
                             onChange={(event) => {
                               setExternalPatchText(event.target.value);
                               setExternalPatchError(null);
+                              setExternalPatchFailureKind(null);
                               setExternalPatchReply(null);
                             }}
                             inputProps={{ 'data-testid': 'ai-external-patch-input' }}
@@ -993,7 +997,12 @@ export function AiDrawer({
                                 </Alert>
                               )
                             ) : (
-                              <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-live-error">
+                              <Alert
+                                severity="error"
+                                sx={{ mt: 1, fontSize: 12 }}
+                                data-testid="ai-external-patch-live-error"
+                                {...(parsedExternalPatch.failure_kind ? { 'data-failure-kind': parsedExternalPatch.failure_kind } : {})}
+                              >
                                 {parsedExternalPatch.message}
                               </Alert>
                             )
@@ -1027,7 +1036,12 @@ export function AiDrawer({
                             </Button>
                           ) : null}
                           {externalPatchError ? (
-                            <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-error">
+                            <Alert
+                              severity="error"
+                              sx={{ mt: 1, fontSize: 12 }}
+                              data-testid="ai-external-patch-error"
+                              {...(externalPatchFailureKind ? { 'data-failure-kind': externalPatchFailureKind } : {})}
+                            >
                               {externalPatchError}
                             </Alert>
                           ) : null}

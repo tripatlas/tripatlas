@@ -380,6 +380,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
         message: '编辑结果必须是补丁 {"reply","ops"}，不能回吐整份行程',
         issues: [{ severity: 'blocking', code: 'TRIP_PATCH_SHAPE', path: '/', message: '缺少 ops 数组' }],
         parsed: true,
+        failure_kind: 'shape',
       };
     }
   }
@@ -390,6 +391,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       message: '补丁缺少 ops 数组',
       issues: [{ severity: 'blocking', code: 'TRIP_PATCH_SHAPE', path: 'ops', message: 'ops 必须是数组' }],
       parsed: true,
+      failure_kind: 'shape',
     };
   }
   let rawOps: unknown = patch['ops'];
@@ -410,6 +412,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       message: '补丁缺少 ops 数组',
       issues: [{ severity: 'blocking', code: 'TRIP_PATCH_SHAPE', path: 'ops', message: 'ops 必须是数组' }],
       parsed: true,
+      failure_kind: 'shape',
     };
   }
   const ops = rawOps as TripOp[];
@@ -424,6 +427,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       message: `补丁无法应用：${message}`,
       issues: [{ severity: 'blocking', code: 'TRIP_PATCH_INVALID', path: 'ops', message }],
       parsed: true,
+      failure_kind: 'invalid_op',
     };
   }
   const validationIssues = validateTrip(updated, options.plan);
@@ -434,6 +438,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       message: `修改后校验未通过：${formatTripIssues(blocking)}`,
       issues: validationIssues,
       parsed: true,
+      failure_kind: 'validation',
     };
   }
   let compiled: CompileTripResult;
@@ -446,6 +451,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       message: `修改后编译失败：${message}`,
       issues: [{ severity: 'blocking', code: 'TRIP_COMPILE_FAILED', path: '/', message }],
       parsed: true,
+      failure_kind: 'compile',
     };
   }
   const firstViewBlocking = validateTripData(compiled.view).find((issue) => issue.severity === 'blocking');
@@ -464,6 +470,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       message: `修改后编译视图未通过结构校验：${firstViewBlocking.message}`,
       issues,
       parsed: true,
+      failure_kind: 'view_invalid',
     };
   }
   return {
@@ -490,6 +497,7 @@ export function parseTripPatchOutput(raw: string, options: ParseTripPatchOptions
       message: '模型输出中没有找到可解析的 JSON 补丁对象',
       issues: [{ severity: 'blocking', code: 'TRIP_PATCH_NO_JSON', path: '/', message: '未找到 JSON 对象' }],
       parsed: false,
+      failure_kind: 'no_json',
     };
   }
   let value: unknown;
@@ -502,6 +510,7 @@ export function parseTripPatchOutput(raw: string, options: ParseTripPatchOptions
       message: `补丁 JSON 语法错误：${message}`,
       issues: [{ severity: 'blocking', code: 'TRIP_PATCH_SYNTAX', path: '/', message }],
       parsed: true,
+      failure_kind: 'syntax',
     };
   }
   return parseTripPatchValue(value, options);

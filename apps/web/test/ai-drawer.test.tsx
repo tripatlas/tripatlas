@@ -547,6 +547,7 @@ describe('外部 AI 接入', () => {
     fireEvent.click(screen.getByTestId('ai-external-patch-apply'));
     const error = await screen.findByTestId('ai-external-patch-error');
     expect(error.textContent).toContain('补丁');
+    expect(error.getAttribute('data-failure-kind')).toBe('no_json');
     expect(draftMock.calls).toHaveLength(0);
     expect(screen.queryByTestId('draft-route')).toBeNull();
   });
@@ -612,6 +613,7 @@ describe('外部 AI 接入', () => {
     fireEvent.change(screen.getByTestId('ai-external-patch-input'), { target: { value: '不是 JSON' } });
     const liveError = await screen.findByTestId('ai-external-patch-live-error');
     expect(liveError.textContent).toContain('补丁');
+    expect(liveError.getAttribute('data-failure-kind')).toBe('no_json');
     fireEvent.click(await screen.findByTestId('ai-external-patch-fix-copy'));
     await waitFor(() => expect(writeTextMock).toHaveBeenCalled());
     const repair = String(writeTextMock.mock.calls.at(-1)![0]);

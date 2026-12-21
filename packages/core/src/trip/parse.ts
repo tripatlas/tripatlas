@@ -3,13 +3,23 @@
  * 任何 blocking 问题都返回带路径的 issue，供上层做「带错修复」重试或展示给用户。
  */
 import { validateTripData } from '../parser/validate.js';
-import { compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
+import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
 import { validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
 import type { Trip } from './types.js';
 
 export interface ParseTripOptions {
   plan: TripPlanContext;
 }
+
+/** 输出解析失败类型（用于界面提示与后续失败统计）。 */
+export type TripParseFailureKind =
+  | 'no_json'
+  | 'syntax'
+  | 'shape'
+  | 'invalid_op'
+  | 'validation'
+  | 'compile'
+  | 'view_invalid';
 
 export interface ParseTripFailure {
   ok: false;
@@ -18,6 +28,8 @@ export interface ParseTripFailure {
   issues: TripIssue[];
   /** 是否拿到了可解析的 JSON（用于判断能否带 issue 修复）。 */
   parsed: boolean;
+  /** 失败类型分类（供排障与统计）。 */
+  failure_kind?: TripParseFailureKind;
 }
 
 export interface ParseTripSuccess extends CompileTripResult {
@@ -107,7 +119,13 @@ export function parseTripOutput(raw: string, options: ParseTripOptions): ParseTr
     const issues: TripIssue[] = [
       { severity: 'blocking', code: 'TRIP_NO_JSON', path: '/', message: '输出中没有找到 JSON 对象' },
     ];
-    return { ok: false, message: '模型输出不是合法 JSON 对象', issues, parsed: false };
+    return {
+      ok: false,
+      message: '模型输出不是合法 JSON 对象',
+      issues,
+      parsed: false,
+      failure_kind: 'no_json',
+    };
   }
   let parsedValue: unknown;
   try {
@@ -121,7 +139,7 @@ export function parseTripOutput(raw: string, options: ParseTripOptions): ParseTr
         message: `JSON 语法错误：${error instanceof Error ? error.message : String(error)}`,
       },
     ];
-    return { ok: false, message: '模型输出的 JSON 无法解析', issues, parsed: false };
+    return { ok: false, message: '模型输出的 JSON 无法解析', issues, parsed: false, failure_kind: 'syntax' };
   }
   return parseTripValue(parsedValue, options);
 }
@@ -137,7 +155,9 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
       root = record['trip'];
     }
   }
-  const validationIssues = validateTrip(root, plan);
+  // 完整行程允许模型自造提醒分类：校验前先归一到允许分类（补丁 addReminder 不走这里）。
+  const prepared = coerceReminderCategories(root);
+  const validationIssues = validateTrip(prepared, plan);
   const blocking = blockingOf(validationIssues);
   if (blocking.length > 0) {
     return {
@@ -145,9 +165,10 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
       message: `行程校验未通过：${formatTripIssues(blocking)}`,
       issues: validationIssues,
       parsed: true,
+      failure_kind: 'validation',
     };
   }
-  const normalized = normalizeTrip(root as Trip, plan);
+  const normalized = normalizeTrip(prepared as Trip, plan);
   const compiled = compileTrip(normalized, plan);
   // 用只读渲染视图再走一遍视图契约校验兜底（结构/引用/节点 key 等硬约束）
   const viewIssues = validateTripData(compiled.view);
@@ -168,6 +189,7 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
       message: `行程视图未通过结构校验：${first?.message ?? '未知错误'}`,
       issues,
       parsed: true,
+      failure_kind: 'view_invalid',
     };
   }
   return { ok: true, ...compiled, issues: [...compiled.issues, ...validationIssues.filter((i) => i.severity === 'warn')] };
