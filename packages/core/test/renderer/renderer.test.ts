@@ -206,10 +206,40 @@ describe('G · 地图解耦（只输出容器，数据由运行时从数据区�
     expect(html).not.toContain('id="trip-map-data"');
     const payload = buildMapPayload(trip);
     expect(payload.coordinate_system).toBe('GCJ-02');
-    expect(payload.places).toHaveLength(trip.places.length);
+    // 只保留被行程引用到的地点，参考样例未引用的 sx_6 不进入地图载荷。
+    expect(payload.places).toHaveLength(31);
+    expect(payload.places.some((place) => place.key === 'sx_6')).toBe(false);
     expect(payload.segments).toHaveLength(trip.segments.length);
+    // 被按坐标去重时，交通段端点仍能从全量地点索引取到坐标。
+    for (const segment of payload.segments) {
+      expect(segment.from.lat).not.toBeUndefined();
+      expect(segment.to.lat).not.toBeUndefined();
+    }
     expect(payload.mode_colors.air).toBe('#2563eb');
     expect(payload.mode_colors.within).toBe('#7c3aed');
+  });
+
+  it('地图载荷过滤未引用地点，并按坐标合并重复落点', () => {
+    const data = loadReferenceTrip();
+    const anchorKey = data.days[0]!.place_keys[0]!;
+    const anchor = data.places.find((place) => place.key === anchorKey)!;
+    data.places.push(
+      { key: 'unused-place', name: '未引用地点', lat: 1, lng: 2, type: 'spot' },
+      {
+        key: 'duplicate-point',
+        name: '同坐标重复地点',
+        lat: anchor.lat,
+        lng: anchor.lng,
+        type: 'spot',
+      },
+    );
+    data.days[0]!.place_keys.push('duplicate-point');
+    const payload = buildMapPayload(data);
+    expect(payload.places.some((place) => place.key === 'unused-place')).toBe(false);
+    expect(
+      payload.places.filter((place) => place.lat === anchor.lat && place.lng === anchor.lng),
+    ).toHaveLength(1);
+    expect(payload.places.some((place) => place.key === 'duplicate-point')).toBe(false);
   });
 
   it('渲染产物默认精简：无附录、无重复地图脚本，数据区可解析', () => {

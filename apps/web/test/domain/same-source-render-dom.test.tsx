@@ -648,8 +648,8 @@ describe('QA · 受保护配色出现在渲染产物中', () => {
     expect(payload.mode_colors['city']).toBe(PROTECTED.city);
     expect(payload.mode_colors['walk']).toBe(PROTECTED.walk);
     expect(payload.mode_colors['within']).toBe(PROTECTED.within);
-    // 地图数据确实带上了 32 个地点 / 38 条线段
-    expect(payload.places).toHaveLength(32);
+    // 地图数据带上被引用的 31 个地点（未引用地点已过滤）/ 38 条线段
+    expect(payload.places).toHaveLength(31);
     expect(payload.segments).toHaveLength(38);
   });
 });

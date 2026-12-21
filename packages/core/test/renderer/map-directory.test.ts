@@ -63,6 +63,38 @@ describe('地图跳转目录 mapDirectory', () => {
     );
     expect(after.length).toBeGreaterThan(0);
     expect(after.every((entry) => entry.has_coords === false)).toBe(true);
+    expect(after.every((entry) => entry.geo_status === 'unresolved')).toBe(true);
+  });
+
+  it('目录条目带 geo_status：精确 / 近似 / 未解析，交通段按两端合成', () => {
+    const data = deepClone(trip);
+    const spotKey = data.days[0]!.place_keys[0]!;
+    const spotEntries = (): ReturnType<typeof mapDirectory> =>
+      mapDirectory(data).filter((entry) => entry.kind === 'spot' && entry.place_key === spotKey);
+    expect(spotEntries().every((entry) => entry.geo_status === 'exact')).toBe(true);
+
+    const place = data.places.find((item) => item.key === spotKey)!;
+    place.geo_status = 'approximate';
+    expect(spotEntries().every((entry) => entry.geo_status === 'approximate')).toBe(true);
+
+    const entries = mapDirectory(data);
+    const segment = entries.find((entry) => entry.kind === 'segment');
+    expect(segment).toBeDefined();
+    if (segment && segment.kind === 'segment') {
+      const endpointKey = segment.from_key !== spotKey ? segment.from_key : segment.to_key;
+      const endpoint = data.places.find((item) => item.key === endpointKey)!;
+      endpoint.geo_status = 'approximate';
+      const updatedSegment = mapDirectory(data).find(
+        (entry) => entry.kind === 'segment' && entry.segment_id === segment.segment_id,
+      );
+      expect(updatedSegment?.geo_status).toBe('approximate');
+      delete endpoint.lat;
+      const unresolvedSegment = mapDirectory(data).find(
+        (entry) => entry.kind === 'segment' && entry.segment_id === segment.segment_id,
+      );
+      expect(unresolvedSegment?.has_coords).toBe(false);
+      expect(unresolvedSegment?.geo_status).toBe('unresolved');
+    }
   });
 });
 

@@ -23,6 +23,8 @@ export interface MapDirectoryFilter {
 }
 
 /** 跳转目录条目（景点单点 / 交通段两端）。 */
+export type MapGeoStatus = 'exact' | 'approximate' | 'unresolved';
+
 export type MapDirectoryEntry =
   | {
       kind: 'spot';
@@ -33,6 +35,7 @@ export type MapDirectoryEntry =
       label: string;
       place_key: string;
       has_coords: boolean;
+      geo_status: MapGeoStatus;
     }
   | {
       kind: 'segment';
@@ -46,10 +49,19 @@ export type MapDirectoryEntry =
       from_key: string;
       to_key: string;
       has_coords: boolean;
+      geo_status: MapGeoStatus;
     };
 
 const finite = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value);
+
+function geoStatusOf(place: TripData['places'][number] | undefined): MapGeoStatus {
+  if (!place) return 'unresolved';
+  if (place.geo_status === 'exact' || place.geo_status === 'approximate' || place.geo_status === 'unresolved') {
+    return place.geo_status;
+  }
+  return finite(place.lat) && finite(place.lng) ? 'exact' : 'unresolved';
+}
 
 /**
  * 按行程日卡片顺序派生地图跳转目录。
@@ -85,6 +97,7 @@ export function mapDirectory(
           label: place?.name ?? node.text,
           place_key: placeKey,
           has_coords: Boolean(place && finite(place.lat) && finite(place.lng)),
+          geo_status: geoStatusOf(place),
         });
         continue;
       }
@@ -98,6 +111,16 @@ export function mapDirectory(
       const to = placeIndex.get(segment.to_key);
       const fromName = from?.name ?? segment.from_key;
       const toName = to?.name ?? segment.to_key;
+      const fromStatus = geoStatusOf(from);
+      const toStatus = geoStatusOf(to);
+      const hasCoords = Boolean(
+        from && to && finite(from.lat) && finite(from.lng) && finite(to.lat) && finite(to.lng),
+      );
+      const geoStatus: MapGeoStatus = !hasCoords
+        ? 'unresolved'
+        : fromStatus === 'approximate' || toStatus === 'approximate'
+          ? 'approximate'
+          : 'exact';
       entries.push({
         kind: 'segment',
         id: `segment:${segmentId}`,
@@ -107,9 +130,8 @@ export function mapDirectory(
         segment_id: segmentId,
         from_key: segment.from_key,
         to_key: segment.to_key,
-        has_coords: Boolean(
-          from && to && finite(from.lat) && finite(from.lng) && finite(to.lat) && finite(to.lng),
-        ),
+        has_coords: hasCoords,
+        geo_status: geoStatus,
       });
     }
   }

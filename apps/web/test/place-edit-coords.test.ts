@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Trip, TripPlace } from '@tripatlas/core';
 import type { Place } from '@tripatlas/core/types';
-import { opForAttrsPatch, placeAttrTextFields, toAttrsPatch } from '@tripatlas/ui/online';
+import {
+  PLACE_GEO_STATUS_LABELS,
+  opForAttrsPatch,
+  placeAttrTextFields,
+  placeGeoStatus,
+  toAttrsPatch,
+} from '@tripatlas/ui/online';
 
 const legacyPlace: Place = {
   key: 'p1',
@@ -48,5 +54,16 @@ describe('地点编辑栏 · 手动补点与清除', () => {
     const clear = opForAttrsPatch(tripWith(place), 'p1', { lat: undefined, lng: undefined });
     expect(clear).toMatchObject({ op: 'updatePlace', place_id: 'p1', patch: { coords: null } });
     expect(() => opForAttrsPatch(tripWith(place), 'p1', { lat: 29.12 })).toThrow(/需要同时提供纬度和经度/);
+  });
+
+  it('地点定位状态优先取视图 geo_status，缺省按坐标推断并展示中文标签', () => {
+    expect(placeGeoStatus({ ...legacyPlace, geo_status: 'approximate' })).toBe('approximate');
+    expect(placeGeoStatus(legacyPlace)).toBe('exact');
+    expect(placeGeoStatus({ ...legacyPlace, geo_status: undefined, lat: undefined, lng: undefined })).toBe(
+      'unresolved',
+    );
+    expect(PLACE_GEO_STATUS_LABELS.exact).toContain('精确');
+    expect(PLACE_GEO_STATUS_LABELS.approximate).toContain('近似');
+    expect(PLACE_GEO_STATUS_LABELS.unresolved).toContain('未定位');
   });
 });

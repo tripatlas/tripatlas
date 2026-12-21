@@ -256,6 +256,17 @@ export function ItineraryTab({
     setSelected(null);
   }, [selected]);
 
+  /** 地图浮层「未定位地点」的补全入口：关闭地图并打开地点详情栏填写坐标。 */
+  const handleEditPlaceFromMap = useCallback(
+    (placeKey: string): void => {
+      const day = data?.days.find((item) => item.place_keys.includes(placeKey)) ?? data?.days[0];
+      if (!day) return;
+      setSelected({ dayNo: day.day_no, placeKey });
+      setMapOpen(false);
+    },
+    [data],
+  );
+
   if (shell.state.loading && !version) {
     return (
       <div style={{ padding: 20 }}>
@@ -409,6 +420,7 @@ export function ItineraryTab({
           onNodeSelect={handleNodeSelect}
           mapOpen={mapOpen}
           onMapClose={() => setMapOpen(false)}
+          {...(canWrite ? { onEditPlace: handleEditPlaceFromMap } : {})}
         />
         {/* 「记一笔」叠加层：叠在渲染器画出的真实 DOM 上（不重画任何行程内容）。 */}
         <RecordOverlay

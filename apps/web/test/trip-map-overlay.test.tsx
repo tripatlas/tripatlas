@@ -127,13 +127,24 @@ describe('全屏地图浮层', () => {
     expect(window.history.state?.__taMapOverlay).toBe(true);
   });
 
-  it('没有坐标的条目置灰不可点击', async () => {
+  it('没有坐标的条目置灰不可点击，并在目录顶部提供未定位补全入口', async () => {
     const trip = buildReferenceTrip();
     trip.places = trip.places.map((place) => ({ ...place, lat: undefined, lng: undefined }));
-    render(<TripSurface data={trip} mapOpen />);
+    const targetKey = trip.days[0]!.place_keys[0]!;
+    const target = trip.places.find((place) => place.key === targetKey)!;
+    target.geo_status = 'unresolved';
+    const onEditPlace = vi.fn();
+    render(<TripSurface data={trip} mapOpen onEditPlace={onEditPlace} />);
     const items = await screen.findAllByTestId('map-directory-item');
     expect(items.length).toBeGreaterThan(0);
     expect(items.every((item) => (item as HTMLButtonElement).disabled)).toBe(true);
+    const list = await screen.findByTestId('map-unresolved-list');
+    expect(list.textContent).toContain('未定位地点');
+    expect(screen.getAllByTestId('map-entry-geo-status').some((el) => el.textContent?.includes('未定位'))).toBe(
+      true,
+    );
+    fireEvent.click(screen.getAllByTestId('map-unresolved-edit')[0]!);
+    expect(onEditPlace).toHaveBeenCalledWith(targetKey);
   });
 });
 

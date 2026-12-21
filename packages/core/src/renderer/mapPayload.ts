@@ -32,19 +32,47 @@ export function buildMapPayloadWithColors(
   data: TripData,
   modeColors: Record<SegmentMode, string>,
 ): MapPayload {
+  // 只保留行程实际引用到的地点（timeline / day.place_keys / segment 端点）；
+  // 未在步骤中使用的历史地点不进入地图，避免同坐标叠点。
+  const referenced = new Set<string>();
+  for (const day of data.days ?? []) {
+    for (const key of day.place_keys ?? []) referenced.add(key);
+    for (const item of day.timeline ?? []) {
+      if (item.ref.startsWith('place:')) referenced.add(item.ref.slice('place:'.length));
+    }
+  }
+  for (const segment of data.segments ?? []) {
+    referenced.add(segment.from_key);
+    referenced.add(segment.to_key);
+  }
+
   const placeIndex = new Map<string, { lat?: number; lng?: number }>();
   for (const place of data.places) {
-    placeIndex.set(place.key, { lat: place.lat, lng: place.lng });
+    if (!placeIndex.has(place.key)) placeIndex.set(place.key, { lat: place.lat, lng: place.lng });
   }
-  return {
-    coordinate_system: 'GCJ-02',
-    places: data.places.map((place) => ({
+  const places: MapPayload['places'] = [];
+  const seenKeys = new Set<string>();
+  const seenPoints = new Set<string>();
+  for (const place of data.places) {
+    if (!referenced.has(place.key) || seenKeys.has(place.key)) continue;
+    seenKeys.add(place.key);
+    const hasPoint = typeof place.lat === 'number' && typeof place.lng === 'number';
+    if (hasPoint) {
+      const pointKey = `${place.lat},${place.lng}`;
+      if (seenPoints.has(pointKey)) continue;
+      seenPoints.add(pointKey);
+    }
+    places.push({
       key: place.key,
       name: place.name,
       ...(place.lat !== undefined ? { lat: place.lat } : {}),
       ...(place.lng !== undefined ? { lng: place.lng } : {}),
       type: place.type,
-    })),
+    });
+  }
+  return {
+    coordinate_system: 'GCJ-02',
+    places,
     segments: data.segments.map((segment) => ({
       id: segment.id,
       day_no: segment.day_no,

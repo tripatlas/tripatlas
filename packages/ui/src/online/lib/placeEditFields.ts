@@ -111,6 +111,26 @@ export interface EditSelectField {
   options: Array<{ value: string; label: string }>;
 }
 
+/** 详情栏坐标状态：优先读取视图 geo_status，旧数据按是否有有效经纬度推断。 */
+export type PlaceGeoStatus = 'exact' | 'approximate' | 'unresolved';
+
+export const PLACE_GEO_STATUS_LABELS: Readonly<Record<PlaceGeoStatus, string>> = {
+  exact: '精确',
+  approximate: '近似（行政区/片区中心）',
+  unresolved: '未定位（可填写经纬度补全）',
+};
+
+export function placeGeoStatus(place: Place): PlaceGeoStatus {
+  if (place.geo_status === 'approximate' || place.geo_status === 'unresolved') return place.geo_status;
+  if (place.geo_status === 'exact') return 'exact';
+  const lat = place.lat;
+  const lng = place.lng;
+  if (typeof lat === 'number' && Number.isFinite(lat) && typeof lng === 'number' && Number.isFinite(lng)) {
+    return 'exact';
+  }
+  return 'unresolved';
+}
+
 /** 数字字段的解析结果：`undefined` = 删除该字段，`null` = 输入非法（不提交）。 */
 export type ParsedNumber = number | undefined | null;
 

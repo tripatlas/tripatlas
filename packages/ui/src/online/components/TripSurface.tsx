@@ -115,6 +115,8 @@ export interface TripSurfaceProps {
   mapOpen?: boolean;
   /** 请求关闭全屏地图浮层（返回键 / Esc / 关闭按钮）。 */
   onMapClose?: () => void;
+  /** 从地图未定位列表点「补全坐标」时回调地点 key（可选，宿主持有编辑面板时注入）。 */
+  onEditPlace?: (placeKey: string) => void;
   /**
    * 挂载模式：
    * - `interactive`（默认）：启动渲染器运行时、地图与交互监听；
@@ -192,6 +194,7 @@ export function TripSurface({
   onNodeSelect,
   mapOpen = false,
   onMapClose,
+  onEditPlace,
   mode = 'interactive',
 }: TripSurfaceProps): JSX.Element {
   const isStatic = mode === 'static';
@@ -511,6 +514,7 @@ export function TripSurface({
           onSelectPlace={handleSelectPlace}
           onSelectSegment={handleSelectSegment}
           onClearSpot={handleClearSpot}
+          {...(onEditPlace ? { onEditPlace } : {})}
         />
       ) : null}
     </>

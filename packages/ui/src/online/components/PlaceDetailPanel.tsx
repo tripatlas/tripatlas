@@ -20,9 +20,11 @@ import Drawer from '@mui/material/Drawer';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 import {
+  PLACE_GEO_STATUS_LABELS,
   parseNumberField,
   placeAttrTextFields,
   placeCoordTextFields,
+  placeGeoStatus,
   placeRatingTextFields,
   placeTypeField,
   ratingVerdictField,
@@ -244,6 +246,13 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
 
         {place ? (
           <div style={{ flex: 1, overflowY: 'auto' }}>
+            <div
+              data-testid="place-geo-status"
+              data-geo-status={placeGeoStatus(place)}
+              style={{ fontSize: 12, marginBottom: 10 }}
+            >
+              坐标状态：{PLACE_GEO_STATUS_LABELS[placeGeoStatus(place)]}
+            </div>
             {(() => {
               const [latField, lngField] = placeCoordTextFields(place);
               return placeAttrTextFields(place).map((field) => {
