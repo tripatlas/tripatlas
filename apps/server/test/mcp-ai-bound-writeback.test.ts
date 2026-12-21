@@ -243,7 +243,12 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
       .request()
       .put('/api/admin/mcp-config')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ enabled: true, public_base_url: 'https://tripatlas.example.test', rate_limit_per_minute: 120 });
+      .send({
+        enabled: true,
+        public_base_url: 'https://tripatlas.example.test',
+        rate_limit_per_minute: 120,
+        allow_direct_write: true,
+      });
     expect(mcpConfig.status).toBe(200);
     const ownerTokenRes = await harness
       .request()

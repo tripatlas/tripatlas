@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     enabled: false,
     public_base_url: null as string | null,
     rate_limit_per_minute: 60,
+    allow_direct_write: false,
     updated_at: null as string | null,
     updated_by: null as string | null,
   },
@@ -74,6 +75,7 @@ beforeEach(() => {
     enabled: false,
     public_base_url: null,
     rate_limit_per_minute: 60,
+    allow_direct_write: false,
     updated_at: null,
     updated_by: null,
   };
@@ -111,8 +113,21 @@ describe('AdminMcpSettings', () => {
       enabled: true,
       public_base_url: 'https://mcp.example.test',
       rate_limit_per_minute: 30,
+      allow_direct_write: false,
     });
     expect(await screen.findByTestId('admin-mcp-notice')).toBeTruthy();
+  });
+
+  it('开启直写正式版本开关后保存 allow_direct_write=true，关闭 MCP 时开关禁用', async () => {
+    render(<AdminMcpSettings />);
+    await screen.findByTestId('admin-mcp-settings');
+    expect((screen.getByTestId('admin-mcp-allow-direct-write') as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('admin-mcp-enabled'));
+    fireEvent.click(screen.getByTestId('admin-mcp-allow-direct-write'));
+    fireEvent.click(screen.getByTestId('admin-mcp-save'));
+    await waitFor(() => expect(mocks.saved).toHaveLength(1));
+    expect(mocks.saved[0]).toMatchObject({ enabled: true, allow_direct_write: true });
+    expect(screen.getByTestId('admin-mcp-direct-write-hint').textContent).toContain('create_version');
   });
 
   it('限流非法时在本地拦截并提示', async () => {

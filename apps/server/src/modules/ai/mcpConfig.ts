@@ -24,6 +24,7 @@ interface McpConfigRow extends Row {
   enabled: number;
   public_base_url: string | null;
   rate_limit_per_minute: number;
+  allow_direct_write: number;
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -33,6 +34,8 @@ export interface McpConfigView {
   enabled: boolean;
   public_base_url: string | null;
   rate_limit_per_minute: number;
+  /** 是否允许外部 AI 调用直接写回正式版本的工具（默认关闭）。 */
+  allow_direct_write: boolean;
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -42,6 +45,7 @@ export interface McpConfigInput {
   enabled: boolean;
   public_base_url: string | null;
   rate_limit_per_minute: number;
+  allow_direct_write?: boolean;
 }
 
 /** 操作者上下文。 */
@@ -82,6 +86,7 @@ export async function getMcpConfig(db: Database): Promise<McpConfigView> {
       enabled: false,
       public_base_url: null,
       rate_limit_per_minute: DEFAULT_MCP_RATE_LIMIT,
+      allow_direct_write: false,
       updated_at: null,
       updated_by: null,
     };
@@ -90,6 +95,7 @@ export async function getMcpConfig(db: Database): Promise<McpConfigView> {
     enabled: Number(row.enabled) === 1,
     public_base_url: row.public_base_url,
     rate_limit_per_minute: Number(row.rate_limit_per_minute) || DEFAULT_MCP_RATE_LIMIT,
+    allow_direct_write: Number(row.allow_direct_write ?? 0) === 1,
     updated_at: row.updated_at ?? null,
     updated_by: row.updated_by ?? null,
   };
@@ -130,17 +136,19 @@ export async function saveMcpConfig(
 ): Promise<McpConfigView> {
   const before = await getMcpConfig(db);
   const publicBaseUrl = normalizeMcpPublicBaseUrl(input.public_base_url);
+  const allowDirectWrite = input.allow_direct_write === true;
   const at = nowIso();
   await db.exec(
-    `INSERT INTO platform_mcp_config (id, enabled, public_base_url, rate_limit_per_minute, updated_at, updated_by)
-     VALUES ('singleton', ?, ?, ?, ?, ?)
+    `INSERT INTO platform_mcp_config (id, enabled, public_base_url, rate_limit_per_minute, allow_direct_write, updated_at, updated_by)
+     VALUES ('singleton', ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET
        enabled = excluded.enabled,
        public_base_url = excluded.public_base_url,
        rate_limit_per_minute = excluded.rate_limit_per_minute,
+       allow_direct_write = excluded.allow_direct_write,
        updated_at = excluded.updated_at,
        updated_by = excluded.updated_by`,
-    [input.enabled ? 1 : 0, publicBaseUrl, input.rate_limit_per_minute, at, actor.userId],
+    [input.enabled ? 1 : 0, publicBaseUrl, input.rate_limit_per_minute, allowDirectWrite ? 1 : 0, at, actor.userId],
   );
   await writeAudit(db, {
     actorUserId: actor.userId,
@@ -153,11 +161,13 @@ export async function saveMcpConfig(
       enabled: before.enabled,
       public_base_url: before.public_base_url,
       rate_limit_per_minute: before.rate_limit_per_minute,
+      allow_direct_write: before.allow_direct_write,
     },
     afterSnapshot: {
       enabled: input.enabled,
       public_base_url: publicBaseUrl,
       rate_limit_per_minute: input.rate_limit_per_minute,
+      allow_direct_write: allowDirectWrite,
     },
     reason: null,
     ip: actor.ip,
@@ -288,9 +298,11 @@ export async function resolveMcpToken(db: Database, token: string): Promise<McpT
 }
 
 /** 读取平台的 MCP 配置（用于公开端点开关判定）。 */
-export async function isMcpEnabled(db: Database): Promise<{ enabled: boolean; rateLimit: number }> {
+export async function isMcpEnabled(
+  db: Database,
+): Promise<{ enabled: boolean; rateLimit: number; allowDirectWrite: boolean }> {
   const config = await getMcpConfig(db);
-  return { enabled: config.enabled, rateLimit: config.rate_limit_per_minute };
+  return { enabled: config.enabled, rateLimit: config.rate_limit_per_minute, allowDirectWrite: config.allow_direct_write };
 }
 
 /** 令牌统一前缀。 */

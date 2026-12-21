@@ -281,6 +281,7 @@ CREATE TABLE platform_mcp_config (
   enabled               INTEGER NOT NULL DEFAULT 0,
   public_base_url       TEXT,
   rate_limit_per_minute INTEGER NOT NULL DEFAULT 60,
+  allow_direct_write    INTEGER NOT NULL DEFAULT 0,
   updated_at            TEXT,
   updated_by            TEXT
 );

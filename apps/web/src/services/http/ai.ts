@@ -69,6 +69,7 @@ export interface McpConfigView {
   enabled: boolean;
   public_base_url: string | null;
   rate_limit_per_minute: number;
+  allow_direct_write: boolean;
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -78,6 +79,7 @@ export interface McpConfigInput {
   enabled: boolean;
   public_base_url: string | null;
   rate_limit_per_minute: number;
+  allow_direct_write: boolean;
 }
 
 /**

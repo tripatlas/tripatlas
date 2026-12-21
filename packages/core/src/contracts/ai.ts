@@ -132,6 +132,8 @@ export interface McpConfigView {
   enabled: boolean;
   public_base_url: string | null;
   rate_limit_per_minute: number;
+  /** 是否允许外部 AI 调用直接写回正式版本的工具（默认关闭）。 */
+  allow_direct_write: boolean;
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -141,6 +143,7 @@ export interface McpConfigInput {
   enabled: boolean;
   public_base_url: string | null;
   rate_limit_per_minute: number;
+  allow_direct_write: boolean;
 }
 
 /** 生成入口选项。 */

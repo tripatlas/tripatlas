@@ -271,10 +271,39 @@ describe('公开 MCP 端点', () => {
     expect(notified.text).toBe('');
   });
 
-  it('tools/list 暴露读取、草稿与正式写回工具，并按权限与命令层执行', async () => {
+  it('tools/list 默认只暴露读取与草稿工具；开启直写开关后才暴露正式写回工具', async () => {
     const response = await rpc(ownerMcpToken, 'tools/list');
     const tools = response.body['result']['tools'] as { name: string; annotations?: Record<string, unknown> }[];
     expect(tools.map((tool) => tool.name)).toEqual([
+      'list_trips',
+      'get_trip',
+      'create_draft',
+      'check_draft',
+    ]);
+    expect(tools.find((tool) => tool.name === 'get_trip')?.annotations?.['readOnlyHint']).toBe(true);
+    expect(tools.find((tool) => tool.name === 'create_draft')?.annotations?.['readOnlyHint']).toBe(false);
+
+    // 默认不暴露时直接调用直写工具会被拒绝。
+    const denied = await callTool(ownerMcpToken, 'create_version', { trip: buildTrip('越权'), plan_id: planA });
+    expect(denied.body['result']['isError']).toBe(true);
+    expect(String(denied.body['result']['content'][0]['text'])).toContain('未开启外部 AI 直接写回');
+
+    // 超管显式开启后暴露并可调用。
+    const enabled = await harness
+      .request()
+      .put('/api/admin/mcp-config')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        enabled: true,
+        public_base_url: 'https://tripatlas.example.test',
+        rate_limit_per_minute: 120,
+        allow_direct_write: true,
+      });
+    expect(enabled.status).toBe(200);
+    expect(enabled.body['allow_direct_write']).toBe(true);
+    const withDirect = await rpc(ownerMcpToken, 'tools/list');
+    const allTools = withDirect.body['result']['tools'] as { name: string; annotations?: Record<string, unknown> }[];
+    expect(allTools.map((tool) => tool.name)).toEqual([
       'list_trips',
       'get_trip',
       'create_draft',
@@ -282,11 +311,21 @@ describe('公开 MCP 端点', () => {
       'adopt_draft',
       'check_draft',
     ]);
-    expect(tools.find((tool) => tool.name === 'get_trip')?.annotations?.['readOnlyHint']).toBe(true);
-    expect(tools.find((tool) => tool.name === 'create_draft')?.annotations?.['readOnlyHint']).toBe(false);
-    expect(tools.find((tool) => tool.name === 'create_version')?.annotations?.['readOnlyHint']).toBe(false);
-    expect(tools.find((tool) => tool.name === 'adopt_draft')?.annotations?.['readOnlyHint']).toBe(false);
-    expect(tools.find((tool) => tool.name === 'create_version')?.annotations?.['idempotentHint']).toBe(true);
+    expect(allTools.find((tool) => tool.name === 'create_version')?.annotations?.['readOnlyHint']).toBe(false);
+    expect(allTools.find((tool) => tool.name === 'adopt_draft')?.annotations?.['readOnlyHint']).toBe(false);
+    expect(allTools.find((tool) => tool.name === 'create_version')?.annotations?.['idempotentHint']).toBe(true);
+
+    // 还原默认关闭，避免影响后续用例。
+    await harness
+      .request()
+      .put('/api/admin/mcp-config')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        enabled: true,
+        public_base_url: 'https://tripatlas.example.test',
+        rate_limit_per_minute: 120,
+        allow_direct_write: false,
+      });
   });
 
   it('list_trips 只返回当前账号可访问的旅行与角色', async () => {

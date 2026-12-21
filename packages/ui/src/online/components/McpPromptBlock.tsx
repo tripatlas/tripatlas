@@ -48,6 +48,9 @@ export function McpPromptBlock({
       <pre className="ta-mcp-prompt__pre" data-testid={`${prefix}-prompt-preview`}>
         {prompt}
       </pre>
+      <p className="ta-small ta-muted ta-mcp-prompt__hint" data-testid={`${prefix}-troubleshooting`}>
+        如果 AI 只回了文字而没有调用工具：请确认 MCP 客户端已加载该配置，并把提示词原样重发；它需要先调用 get_trip 读取行程，再用 create_draft 提交待审草稿。直接写回正式版本的工具默认未开启。
+      </p>
     </div>
   );
 }

@@ -94,6 +94,8 @@ const mcpConfigSchema = z
     enabled: z.boolean(),
     public_base_url: z.string().trim().max(500).nullable(),
     rate_limit_per_minute: z.number().int().min(1, '每分钟至少 1 次').max(600, '每分钟最多 600 次'),
+    /** 是否开放正式写回工具；省略时按关闭处理。 */
+    allow_direct_write: z.boolean().optional(),
   })
   .strict();
 

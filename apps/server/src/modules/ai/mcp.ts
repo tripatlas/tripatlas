@@ -50,17 +50,25 @@ const MCP_SERVER_VERSION = SERVER_VERSION;
 const SUPPORTED_PROTOCOL_VERSIONS = ['2024-11-05', '2025-03-26', '2025-06-18'];
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 
-/** 给模型的简短使用指引。 */
-const MCP_INSTRUCTIONS = [
-  'TripAtlas 行程助手：只读写行程数据，不读取或修改账单、结算与成员隐私。',
-  '推荐流程：先调用 list_trips 找到目标旅行，再用 get_trip 读取当前生效版本；',
-  '若计划还没有行程，get_trip 会返回计划资料、TripData 写作规范与空骨架，请按规范从零生成完整行程；',
-  '按用户要求生成或修改完整 TripData：草稿流程调用 create_draft（base_version_id 填 get_trip 返回的 version_id，首版省略或 null），由用户在平台确认采纳；',
-  '用户明确要求直接写回正式行程时调用 create_version（提供 base_version_id 与 expected_active_version_id 以检测并发冲突，可带 client_mutation_id 幂等键）；已采纳草稿前可调用 adopt_draft（可带 expected_active_version_id 与 client_mutation_id）；',
-  '已绑定同步空间的计划由命令层写入：create_version 对应 version.create，adopt_draft 对应 draft.adopt，按目标计划当前有效成员身份校验权限并复用配额、幂等回执、审计与冲突错误。',
-  '不要只输出 HTML 或整段 JSON 而不调用工具；不要声称草稿或版本已生效，除非工具已成功返回。',
-].join('');
+/** 直接写回正式版本的工具名（默认不暴露，需平台显式开启）。 */
+const DIRECT_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(['create_version', 'adopt_draft']);
 
+/** 给模型的简短使用指引（直写开关未开启时不提及正式写回工具）。 */
+function buildMcpInstructions(allowDirectWrite: boolean): string {
+  return [
+    'TripAtlas 行程助手：只读写行程数据，不读取或修改账单、结算与成员隐私。',
+    '推荐流程：先调用 list_trips 找到目标旅行，再用 get_trip 读取当前生效版本；',
+    '若计划还没有行程，get_trip 会返回计划资料、TripData 写作规范与空骨架，请按规范从零生成完整行程；',
+    '按用户要求生成或修改完整 TripData：草稿流程调用 create_draft（base_version_id 填 get_trip 返回的 version_id，首版省略或 null），由用户在平台确认采纳；',
+    ...(allowDirectWrite
+      ? [
+          '用户明确要求直接写回正式行程时调用 create_version（提供 base_version_id 与 expected_active_version_id 以检测并发冲突，可带 client_mutation_id 幂等键）；已采纳草稿前可调用 adopt_draft（可带 expected_active_version_id 与 client_mutation_id）；',
+          '已绑定同步空间的计划由命令层写入：create_version 对应 version.create，adopt_draft 对应 draft.adopt，按目标计划当前有效成员身份校验权限并复用配额、幂等回执、审计与冲突错误。',
+        ]
+      : ['正式写回工具当前未开启：只通过 create_draft 提交待审草稿，由用户在平台预览确认后再采纳。']),
+    '不要只输出 HTML 或整段 JSON 而不调用工具；不要声称草稿或版本已生效，除非工具已成功返回。',
+  ].join('');
+}
 /** 工具清单。 */
 export const MCP_TOOL_NAMES = [
   'list_trips',
@@ -604,6 +612,7 @@ async function callTool(
   user: McpTokenUser,
   req: Request,
   params: Record<string, unknown>,
+  allowDirectWrite: boolean,
 ): Promise<Record<string, unknown>> {
   const name = readString(params['name']);
   if (!name) throw new JsonRpcFault(-32602, '缺少工具名');
@@ -614,6 +623,9 @@ async function callTool(
   let planId = planIdFromArgs(args);
 
   try {
+    if (DIRECT_WRITE_TOOL_NAMES.has(name) && !allowDirectWrite) {
+      throw new ToolFault('平台未开启外部 AI 直接写回正式版本，请改用 create_draft 提交待审草稿，由用户在平台确认。');
+    }
     let payload: Record<string, unknown>;
     switch (name) {
       case 'list_trips':
@@ -672,6 +684,7 @@ async function dispatch(
   req: Request,
   method: string,
   params: Record<string, unknown>,
+  allowDirectWrite: boolean,
 ): Promise<Record<string, unknown> | null> {
   switch (method) {
     case 'initialize':
@@ -679,7 +692,7 @@ async function dispatch(
         protocolVersion: negotiateProtocol(params),
         capabilities: { tools: {} },
         serverInfo: { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
-        instructions: MCP_INSTRUCTIONS,
+        instructions: buildMcpInstructions(allowDirectWrite),
       };
     case 'ping':
       return {};
@@ -687,9 +700,13 @@ async function dispatch(
     case 'notifications/cancelled':
       return null;
     case 'tools/list':
-      return { tools: MCP_TOOLS };
+      return {
+        tools: allowDirectWrite
+          ? MCP_TOOLS
+          : MCP_TOOLS.filter((tool) => !DIRECT_WRITE_TOOL_NAMES.has(tool.name)),
+      };
     case 'tools/call':
-      return callTool(deps, user, req, params);
+      return callTool(deps, user, req, params, allowDirectWrite);
     default:
       throw new JsonRpcFault(-32601, `未知方法：${method}`);
   }
@@ -750,7 +767,7 @@ export function createMcpRouter(deps: AiDeps): Router {
     const params = isRecord(body['params']) ? body['params'] : {};
 
     try {
-      const result = await dispatch(deps, user, req, method, params);
+      const result = await dispatch(deps, user, req, method, params, state.allowDirectWrite);
       if (result === null || isNotification) {
         res.status(202).end();
         return;
