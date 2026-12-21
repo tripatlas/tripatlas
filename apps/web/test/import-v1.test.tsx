@@ -214,11 +214,12 @@ describe('Trip v1 JSON 导入页', () => {
 });
 
 describe('导入页导航与返回来源', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     fakeServer.install();
     fakeServer.reset();
     localStorage.clear();
     sessionStorage.clear();
+    await router.navigate('/plans');
   });
 
   afterEach(() => {
