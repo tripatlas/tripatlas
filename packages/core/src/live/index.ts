@@ -13,18 +13,13 @@
  *
  * 【它不是渲染器】这里不产出任何 HTML/CSS —— 只做**数据投影**。
  *
- * 【节点顺序 = 当天的时间顺序】
- * 交通段与景点在数据结构里**没有时间字段**（`Segment` 只有 `day_no`，
- * `ItineraryDay.place_keys` 只保证「当天集合」），因此只能从「当天三段安排」的
- * 文字里推断归属：名称在「上午 / 下午 / 晚上」哪一段被提到，就落到那一段。
- * 推断不出来的落到当天末尾（`slot` 为 `undefined`，页面显示为「当天其他」）——
- * 宁可不排，不能排错。
+ * 【节点顺序 = 当天时间顺序】
+ * 顺序唯一来自编译器产出的 `ItineraryDay.timeline`（作者步骤顺序 + 可选显式时刻），
+ * 不再从三段正文猜归属。没有时间轴的旧数据不猜测，直接返回空序列。
  *
- * 【只认「名称前缀 / 完整名称」，不认「任意后缀」】
- * 取全部后缀做最长命中会让「长沙黄花国际机场」的片段「机场」（两字通用词）
- * 命中任何一天的正文，把不相关的交通插进别的时段。只认名称前缀
- * （「黄花机场」「植物园」这类中文口语短名本来就是名称前缀）与完整名称；
- * 两字通用词不参与匹配。
+ * 【地点类型保留真实语义】
+ * `LiveNode.place_type` 区分景点 / 餐饮 / 住宿 / 车站 / 机场 / 片区，
+ * 标签与默认记账分类据此映射，不把所有地点都当成景点门票。
  */
 
 import type {
@@ -138,6 +133,8 @@ export interface LiveNode {
   modes?: string[];
   /** 结构引用：`segment:<id>` / `place:<key>`（就地编辑拿它回指数据）。 */
   ref?: string;
+  /** 地点节点的原始类型（spot / food / hotel / station / airport / area / city 等）。 */
+  place_type?: string;
 }
 
 /**
@@ -287,116 +284,9 @@ export function liveLocationKey(session: string, userId: string, planId: string)
   return `${LIVE_LOCATION_KEY_PREFIX}.${session || 'guest'}.${userId || 'anon'}.${planId}`;
 }
 
-/**
- * 名称清洗：去掉括号补充（「告庄西双景（住宿）」→「告庄西双景」）。
- */
-export function stripBracket(name: string): string {
-  return name.replace(/[（(][^）)]*[）)]/g, '').trim();
-}
-
-/**
- * 生成「正文里可能出现的写法」候选（按长度降序、已去重）。
- *
- * 正式名称与行程正文的口语写法经常不同：字典里是「长沙黄花国际机场」
- * 「西双版纳嘎洒国际机场」「星城映象小区」，正文写「黄花机场」「嘎洒机场」
- * 「小区出发」。除了名称自身的连续片段，还要补出这几类别名：
- * - 机场口语名：正式名前两字 + 「机场」（长沙黄花国际 -> 黄花机场）；
- * - 片区别名：小区 / 社区 / 花园 / 公寓等结尾词本身（文本常只说「小区」）；
- * - 通用后缀别名：去掉 景区 / 古镇 / 酒店 / 市区 等后的主干（和顺古镇景区 -> 和顺古镇，芒市市区 -> 芒市）。
- * 两字别名只作为兜底短片段，三字以上正式片段仍优先命中。
- *
- * @param name 地点名
- * @returns 候选片段（按长度降序，已去重）
- */
-export function nameFragments(name: string): string[] {
-  const base = stripBracket(name).replace(/\s+/g, '');
-  if (base.length === 0) return [];
-  const out: string[] = [];
-  const seen: Record<string, boolean> = {};
-  const add = (value: string): void => {
-    if (value.length < 2 || seen[value] === true) return;
-    seen[value] = true;
-    out.push(value);
-  };
-  const min = base.length >= 3 ? 3 : base.length;
-  for (let len = base.length; len >= min; len -= 1) {
-    for (let start = 0; start + len <= base.length; start += 1) {
-      add(base.slice(start, start + len));
-    }
-  }
-  const cjk = base.match(/[\u4e00-\u9fa5]+/g) ?? [];
-  const firstCjk = cjk[0] ?? '';
-  if (firstCjk.length >= 4) {
-    add(firstCjk.slice(0, 2));
-  }
-  const airportBase = base.replace(/(?:国际|国内)/g, '');
-  const airport = /([\u4e00-\u9fa5]{2,})机场/.exec(airportBase);
-  if (airport && airport[1] && airport[1].length >= 2) {
-    const prefix = airport[1];
-    add(prefix.slice(-2) + '机场');
-  }
-  const suffix = /(小区|社区|花园|公寓|大厦)$/.exec(base);
-  if (suffix && suffix[1]) add(suffix[1]);
-  const genericSuffixes = ['景区', '旅游区', '风景区', '度假区', '古镇', '古城', '酒店', '宾馆', '客栈', '民宿', '住宿', '市区', '县城'];
-  for (const word of genericSuffixes) {
-    if (!base.endsWith(word)) continue;
-    const stem = base.slice(0, -word.length);
-    if (stem.length >= 2) add(stem);
-    if (stem.length >= 4) add(stem.slice(0, 2));
-  }
-  if (base.endsWith('县') || base.endsWith('市')) {
-    const stem = base.slice(0, -1);
-    if (stem.length >= 2) add(stem);
-  }
-  return out.sort((a, b) => b.length - a.length);
-}
-
-/**
- * 某段文字对某名称的匹配分（最长命中长度，未命中为 0）。
- *
- * @param text 时段正文（已去空白）
- * @param fragments 名称候选片段（按长度降序，取第一个命中即最长）
- */
-export function mentionScore(text: string, fragments: readonly string[]): number {
-  if (!text) return 0;
-  for (const fragment of fragments) {
-    if (fragment.length >= 2 && text.includes(fragment)) return fragment.length;
-  }
-  return 0;
-}
-
 /** 交通段明细的引用键（与 `trip.transit_details` 的键口径一致）。 */
 export function transitRef(dayNo: number, fromKey: string, toKey: string): string {
   return `${dayNo}|${fromKey}>${toKey}`;
-}
-
-/**
- * 选出「最可能归属」的时段。
- *
- * 打分规则：把名称候选片段在该时段正文里的最长命中长度累加，
- * 取得分最高且 >0 的时段；并列取更早的时段（行程通常先发生）。
- *
- * @param slots 当天三段正文
- * @param fragmentGroups 若干名称的候选片段
- * @returns 时段键；都没命中返回 null
- */
-export function bestSlot(
-  slots: Readonly<Record<'morning' | 'afternoon' | 'evening', string>>,
-  fragmentGroups: ReadonlyArray<readonly string[]>,
-  preferLaterOnTie = false,
-): LiveSlot | null {
-  let best: LiveSlot | null = null;
-  let bestScore = 0;
-  for (const slot of ['morning', 'afternoon', 'evening'] as const) {
-    const text = (slots[slot] ?? '').replace(/\s+/g, '');
-    let score = 0;
-    for (const fragments of fragmentGroups) score += mentionScore(text, fragments);
-    if (score > bestScore || (preferLaterOnTie && score > 0 && score === bestScore)) {
-      bestScore = score;
-      best = slot;
-    }
-  }
-  return best;
 }
 
 /**
@@ -563,220 +453,141 @@ export function resolveExpenseAttribution(
 }
 
 /**
- * 同一组内的顺序：显式时刻升序；没有时刻的按原始序号落位（稳定排序）。
+ * 把**单天**投影成节点序列（严格按编译产出的 `day.timeline` 顺序）。
  *
- * @param nodes 组内节点
- * @returns 排序后的节点（不改入参）
- */
-export function orderInSlot(nodes: readonly LiveNode[]): LiveNode[] {
-  return nodes
-    .map((node, index) => ({ node, index }))
-    .sort((a, b) => {
-      if (a.node.at && b.node.at) return a.node.at < b.node.at ? -1 : a.node.at > b.node.at ? 1 : 0;
-      if (a.node.at) return -1;
-      if (b.node.at) return 1;
-      return a.index - b.index;
-    })
-    .map((item) => item.node);
-}
-
-/**
- * 把**单天**投影成节点序列（按当天时间顺序）。
+ * 不再从时段正文推断归属：时段 lead / 餐食 / 交通段 / 地点都按时间轴的
+ * `ref` 回指对应实体。没有 `timeline` 的旧数据不猜测，返回空数组。
  *
- * 顺序：早餐 → 上午 → 午餐 → 下午 → 晚餐 → 晚上 → 当天其他；
- * 交通段与景点按「在哪个时段的正文里被提到」落到该时段，
- * 推断不出来的落到当天末尾（`slot` 为 `undefined`）。
- * 同一时段内：有显式时刻的按时刻升序，其余保持原始顺序。
- *
- * 【为什么单独导出】渲染器的日卡片与宿主的记账叠加层都要按同一份顺序分组；
+ * 【为什么单独导出】渲染器的日卡片、地图目录与宿主的记账叠加层都用同一份顺序；
  * 各自调用再过滤的话，任何一处加新规则都会漂移。
  *
  * @param trip 行程数据
  * @param day 某一天
- * @returns 该天节点序列（空天返回空数组）
+ * @returns 该天节点序列（无时间轴或空天返回空数组）
  */
 export function planDayNodes(trip: TripData, day: ItineraryDay): LiveNode[] {
-  /** 每个时段的节点桶（按 `LIVE_SLOT_ORDER` 顺序）。 */
-  const buckets = new Map<LiveSlot, LiveNode[]>();
-  for (const slot of LIVE_SLOT_ORDER) buckets.set(slot, []);
-  const tail: LiveNode[] = [];
-  /** 节点 → 在所属时段正文里首次被提到的位置（同一时段内按它排时间顺序）。 */
-  const mentionAt: Record<string, number> = {};
-
-  const placeOf = (key: string): { name: string; fragments: string[] } => {
-    const place = trip.places.find((item) => item.key === key);
-    const name = place?.name ?? key;
-    return { name, fragments: nameFragments(name) };
-  };
-
-  const firstMention = (
-    text: string,
-    fragmentGroups: ReadonlyArray<readonly string[]>,
-  ): number => {
-    const plain = (text ?? '').replace(/\s+/g, '');
-    let earliest = -1;
-    for (const fragments of fragmentGroups) {
-      for (const fragment of fragments) {
-        if (fragment.length < 2) continue;
-        const at = plain.indexOf(fragment);
-        if (at >= 0 && (earliest < 0 || at < earliest)) earliest = at;
-      }
-    }
-    return earliest;
-  };
-
-  /** 桶内排序：时段正文（lead）在前；交通段 / 景点按正文提及位置升序（并列保序）。 */
-  const orderBucket = (items: LiveNode[]): LiveNode[] =>
-    items
-      .map((node, index) => ({ node, index }))
-      .sort((a, b) => {
-        if (a.node.position !== b.node.position) {
-          return a.node.position === 'lead' ? -1 : 1;
-        }
-        const ma = mentionAt[a.node.key];
-        const mb = mentionAt[b.node.key];
-        if (ma !== undefined && mb !== undefined && ma !== mb) return ma - mb;
-        if (a.node.at && b.node.at && a.node.at !== b.node.at) return a.node.at < b.node.at ? -1 : 1;
-        if (a.node.at && !b.node.at) return -1;
-        if (!a.node.at && b.node.at) return 1;
-        return a.index - b.index;
-      })
-      .map((item) => item.node);
-
+  if (!Array.isArray(day.timeline)) return [];
+  const placeIndex = new Map(trip.places.map((place) => [place.key, place]));
+  const segmentIndex = new Map(trip.segments.map((segment) => [segment.id, segment]));
   const meals = (day.meal_ids ?? [])
     .map((id) => trip.meals[id])
     .filter((meal): meal is NonNullable<typeof meal> => Boolean(meal));
-
-  /* ── 1. 三餐与三段安排（时段主线）───────────────────── */
-  const mealSlots: ReadonlyArray<readonly ['breakfast' | 'lunch' | 'dinner', LiveSlot]> = [
-    ['breakfast', 'breakfast'],
-    ['lunch', 'lunch'],
-    ['dinner', 'dinner'],
-  ];
-  for (const [mealSlot, liveSlot] of mealSlots) {
-    const meal = meals.find((item) => item.slot === mealSlot);
-    if (!meal) continue;
-    const at = timeOfText(meal.text);
-    buckets.get(liveSlot)?.push({
-      key: `d${day.day_no}-meal-${mealSlot}`,
-      day_no: day.day_no,
-      kind: 'meal',
-      label: LIVE_SLOT_LABELS[liveSlot],
-      text: meal.text,
-      slot: liveSlot,
-      position: 'lead',
-      ...(at ? { at } : {}),
-      category: '餐饮',
-    });
-  }
-  for (const slotKey of ['morning', 'afternoon', 'evening'] as const) {
-    const text = day.slots[slotKey];
-    if (!text) continue;
-    const at = timeOfText(text);
-    buckets.get(slotKey)?.push({
-      key: `d${day.day_no}-slot-${slotKey}`,
-      day_no: day.day_no,
-      kind: 'slot',
-      label: LIVE_SLOT_LABELS[slotKey],
-      text,
-      slot: slotKey,
-      position: 'lead',
-      ...(at ? { at } : {}),
-    });
-  }
-
-  /* ── 2. 交通段：按「在哪个时段被提到」插入 ─────────── */
-  const arrivedKeys: Record<string, boolean> = {};
-  for (const segment of trip.segments) {
-    if (segment.day_no !== day.day_no) continue;
-    const from = placeOf(segment.from_key);
-    const to = placeOf(segment.to_key);
-    const detail = [segment.how, segment.duration, segment.cost_text, segment.alert].filter(
-      (item): item is string => Boolean(item && item.trim()),
-    );
-    const transit =
-      trip.transit_details[transitRef(day.day_no, segment.from_key, segment.to_key)];
-    if (transit?.line) detail.push(`班线 ${transit.line}`);
-    if (transit?.first_last) detail.push(`首末班 ${transit.first_last}`);
-    if (transit?.ticket_channel) detail.push(`购票 ${transit.ticket_channel}`);
-
-    const node: LiveNode = {
-      key: `d${day.day_no}-seg-${segment.id}`,
-      day_no: day.day_no,
-      kind: 'segment',
-      label: segment.mode_label ?? MODE_LABELS[segment.mode] ?? segment.mode,
-      text: `${from.name} → ${to.name}${segment.how ? ` · ${segment.how}` : ''}`,
-      position: 'sub',
-      category: segment.mode === 'air' || segment.mode === 'road' ? '城际交通' : '当地交通',
-      modes: [...(MODE_OPTIONS[segment.mode] ?? MODE_OPTIONS.within)],
-      ref: `segment:${segment.id}`,
-      ...(detail.length > 0 ? { detail } : {}),
-    };
-    const howText = (segment.how ?? '').replace(/\s+/g, '');
-    const howFragments: string[][] = [];
-    const addHow = (value: string): void => {
-      if (value.length >= 2) howFragments.push([value]);
-    };
-    const genericHow = ['打车', '步行', '地铁', '公交', '大巴', '自驾', '高铁', '动车', '约', '公里', '分钟', '小时', '参考', '送机', '接机'];
-    const isGenericHow = (value: string): boolean =>
-      genericHow.indexOf(value) >= 0 || /分钟|公里|小时/.test(value);
-    for (const token of howText.match(/[A-Za-z0-9]+/g) ?? []) {
-      if (/[A-Za-z]/.test(token) || token.length >= 3) addHow(token);
-    }
-    for (const token of howText.match(/\d{1,2}[:：]\d{2}/g) ?? []) addHow(token.replace('：', ':'));
-    for (const token of howText.match(/[\u4e00-\u9fa5]{2,}/g) ?? []) {
-      if (token.length <= 12 && !isGenericHow(token)) addHow(token);
-    }
-    const chain = arrivedKeys[segment.from_key] === true;
-    const fullGroups = [from.fragments, to.fragments, ...howFragments];
-    const groups = chain ? [to.fragments, ...howFragments] : fullGroups;
-    let slot = bestSlot(day.slots, groups, chain);
-    if (!slot && chain) {
-      slot = bestSlot(day.slots, fullGroups, true);
-      if (slot) {
-        const fallbackText = slot === 'morning' || slot === 'afternoon' || slot === 'evening' ? day.slots[slot] : '';
-        mentionAt[node.key] = firstMention(fallbackText, fullGroups);
-        buckets.get(slot)?.push({ ...node, slot });
-        arrivedKeys[segment.to_key] = true;
-        continue;
-      }
-    }
-    if (slot) {
-      const slotText = slot === 'morning' || slot === 'afternoon' || slot === 'evening' ? day.slots[slot] : '';
-      mentionAt[node.key] = firstMention(slotText, groups);
-      buckets.get(slot)?.push({ ...node, slot });
-    } else tail.push(node);
-    arrivedKeys[segment.to_key] = true;
-  }
-
-  /* ── 3. 景点：同样按提及位置插入 ───────────────────── */
-  for (const placeKey of day.place_keys) {
-    const place = placeOf(placeKey);
-    const detail = detailOfPlace(trip, placeKey);
-    const node: LiveNode = {
-      key: `d${day.day_no}-spot-${placeKey}`,
-      day_no: day.day_no,
-      kind: 'spot',
-      label: '景点',
-      text: place.name,
-      position: 'sub',
-      category: '门票',
-      ref: `place:${placeKey}`,
-      ...(detail.length > 0 ? { detail } : {}),
-    };
-    const slot = bestSlot(day.slots, [place.fragments]);
-    if (slot) {
-      const slotText = slot === 'morning' || slot === 'afternoon' || slot === 'evening' ? day.slots[slot] : '';
-      mentionAt[node.key] = firstMention(slotText, [place.fragments]);
-      buckets.get(slot)?.push({ ...node, slot });
-    } else tail.push(node);
-  }
-
+  const placeLabels: Record<string, string> = {
+    spot: '景点',
+    food: '餐饮',
+    hotel: '住宿',
+    airport: '机场',
+    station: '车站',
+    city: '片区',
+    area: '片区',
+    road: '路段',
+  };
+  const placeCategories: Record<string, CostCategory | undefined> = {
+    spot: '门票',
+    food: '餐饮',
+    hotel: '住宿',
+    airport: '当地交通',
+    station: '当地交通',
+    road: '当地交通',
+  };
   const out: LiveNode[] = [];
-  for (const slot of LIVE_SLOT_ORDER) {
-    out.push(...orderBucket(buckets.get(slot) ?? []));
+
+  for (const item of day.timeline) {
+    if (item.ref.startsWith('slot:')) {
+      const slotKey = item.ref.slice('slot:'.length);
+      if (slotKey !== 'morning' && slotKey !== 'afternoon' && slotKey !== 'evening') continue;
+      const text = day.slots[slotKey] ?? '';
+      if (!text.trim()) continue;
+      const at = item.time ?? timeOfText(text);
+      out.push({
+        key: item.key,
+        day_no: day.day_no,
+        kind: 'slot',
+        label: LIVE_SLOT_LABELS[slotKey],
+        text,
+        slot: slotKey,
+        position: 'lead',
+        ...(at ? { at } : {}),
+      });
+      continue;
+    }
+
+    if (item.ref.startsWith('meal:')) {
+      const mealSlot = item.ref.slice('meal:'.length);
+      const meal =
+        meals.find((entry) => entry.slot === mealSlot && entry.day_no === day.day_no) ??
+        trip.meals[`m${day.day_no}-${mealSlot}`];
+      if (!meal) continue;
+      const slot = item.slot ?? meal.slot;
+      const at = item.time ?? timeOfText(meal.text);
+      out.push({
+        key: item.key,
+        day_no: day.day_no,
+        kind: 'meal',
+        label: LIVE_SLOT_LABELS[slot],
+        text: meal.text,
+        slot,
+        position: 'lead',
+        ...(at ? { at } : {}),
+        category: '餐饮',
+      });
+      continue;
+    }
+
+    if (item.ref.startsWith('segment:')) {
+      const segmentId = item.ref.slice('segment:'.length);
+      const segment = segmentIndex.get(segmentId);
+      if (!segment) continue;
+      const from = placeIndex.get(segment.from_key);
+      const to = placeIndex.get(segment.to_key);
+      const detail = [segment.how, segment.duration, segment.cost_text, segment.alert].filter(
+        (value): value is string => Boolean(value && value.trim()),
+      );
+      const transit = trip.transit_details[transitRef(day.day_no, segment.from_key, segment.to_key)];
+      if (transit?.line) detail.push(`班线 ${transit.line}`);
+      if (transit?.first_last) detail.push(`首末班 ${transit.first_last}`);
+      if (transit?.ticket_channel) detail.push(`购票 ${transit.ticket_channel}`);
+      out.push({
+        key: item.key,
+        day_no: day.day_no,
+        kind: 'segment',
+        label: segment.mode_label ?? MODE_LABELS[segment.mode] ?? segment.mode,
+        text: `${from?.name ?? segment.from_key} → ${to?.name ?? segment.to_key}${segment.how ? ` · ${segment.how}` : ''}`,
+        ...(item.slot ? { slot: item.slot } : {}),
+        position: 'sub',
+        ...(item.time ? { at: item.time } : {}),
+        category: segment.mode === 'air' || segment.mode === 'road' ? '城际交通' : '当地交通',
+        modes: [...(MODE_OPTIONS[segment.mode] ?? MODE_OPTIONS.within)],
+        ref: item.ref,
+        ...(detail.length > 0 ? { detail } : {}),
+      });
+      continue;
+    }
+
+    if (item.ref.startsWith('place:')) {
+      const placeKey = item.ref.slice('place:'.length);
+      const place = placeIndex.get(placeKey);
+      if (!place) continue;
+      const detail = detailOfPlace(trip, placeKey);
+      const rawType = String(place.place_type ?? place.type);
+      const placeType = rawType === 'air' ? 'airport' : rawType;
+      const category = placeCategories[placeType];
+      out.push({
+        key: item.key,
+        day_no: day.day_no,
+        kind: 'spot',
+        label: placeLabels[placeType] ?? '地点',
+        text: place.name,
+        ...(item.slot ? { slot: item.slot } : {}),
+        position: 'sub',
+        ...(item.time ? { at: item.time } : {}),
+        ...(category ? { category } : {}),
+        ref: item.ref,
+        place_type: placeType,
+        ...(detail.length > 0 ? { detail } : {}),
+      });
+    }
   }
-  out.push(...orderInSlot(tail));
   return out;
 }
 
@@ -942,20 +753,28 @@ export interface LiveGroup {
 }
 
 /**
- * 某天的「时段 → 节点」分组（空时段不出现，保持 `LIVE_SLOT_ORDER` 顺序）。
+ * 某天的「时段 → 节点」分组（按时间轴节点顺序连续同 slot 归组）。
+ *
+ * 不再按 `LIVE_SLOT_ORDER` 二次分桶：时间轴若因显式时刻出现
+ * 「上午 → 下午 → 上午」的合法顺序，分组也保持同一顺序。
  *
  * @param nodes 节点序列
  * @param dayNo 行程日
- * @returns 非空分组（最后一组可能是 `slot: undefined` 的「当天其他」）
+ * @returns 非空分组（无 slot 的节点按「当天其他」连续归组）
  */
 export function groupLiveNodes(nodes: readonly LiveNode[], dayNo: number): LiveGroup[] {
-  const dayNodes = dayNodesOf(nodes, dayNo);
   const groups: LiveGroup[] = [];
-  for (const slot of LIVE_SLOT_ORDER) {
-    const items = dayNodes.filter((node) => node.slot === slot);
-    if (items.length > 0) groups.push({ slot, label: LIVE_SLOT_LABELS[slot], nodes: items });
+  for (const node of dayNodesOf(nodes, dayNo)) {
+    const last = groups[groups.length - 1];
+    if (last && last.slot === node.slot) {
+      last.nodes.push(node);
+      continue;
+    }
+    groups.push({
+      ...(node.slot ? { slot: node.slot } : {}),
+      label: node.slot ? LIVE_SLOT_LABELS[node.slot] : LIVE_OTHER_LABEL,
+      nodes: [node],
+    });
   }
-  const loose = dayNodes.filter((node) => node.slot === undefined);
-  if (loose.length > 0) groups.push({ label: LIVE_OTHER_LABEL, nodes: loose });
   return groups;
 }

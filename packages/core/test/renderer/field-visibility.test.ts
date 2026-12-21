@@ -34,6 +34,13 @@ function buildTrip(): TripData {
         title: '抵达云岭',
         place_keys: ['p1'],
         slots: { morning: '出发', afternoon: '古村', evening: '休息' },
+        timeline: [
+          { key: 'd1-slot-morning', kind: 'slot', slot: 'morning', ref: 'slot:morning' },
+          { key: 'd1-slot-afternoon', kind: 'slot', slot: 'afternoon', ref: 'slot:afternoon' },
+          { key: 'd1-seg-s1', kind: 'segment', slot: 'afternoon', ref: 'segment:s1' },
+          { key: 'd1-spot-p1', kind: 'place', slot: 'afternoon', ref: 'place:p1' },
+          { key: 'd1-slot-evening', kind: 'slot', slot: 'evening', ref: 'slot:evening' },
+        ],
       },
       {
         day_no: 2,
@@ -41,6 +48,7 @@ function buildTrip(): TripData {
         title: '返程',
         place_keys: [],
         slots: { morning: '返回', afternoon: '', evening: '' },
+        timeline: [{ key: 'd2-slot-morning', kind: 'slot', slot: 'morning', ref: 'slot:morning' }],
       },
     ],
     places: [

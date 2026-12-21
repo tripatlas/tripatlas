@@ -102,6 +102,10 @@ function buildTrip(days = 4, title = '云岭行程'): TripData {
       title: `D${index + 1} 的安排`,
       place_keys: [],
       slots: { morning: '出发', afternoon: '游览', evening: '' },
+      timeline: [
+        { key: `d${index + 1}-slot-morning`, kind: 'slot', slot: 'morning', ref: 'slot:morning' },
+        { key: `d${index + 1}-slot-afternoon`, kind: 'slot', slot: 'afternoon', ref: 'slot:afternoon' },
+      ],
     })),
     places: [],
     place_infos: {},
@@ -170,6 +174,13 @@ function buildJumpTrip(): TripData {
   const trip = buildTrip(3, '跳转测试行程');
   trip.days[0]!.place_keys = ['p1'];
   trip.days[0]!.slots.morning = '出发';
+  trip.days[0]!.timeline = [
+    { key: 'd1-slot-morning', kind: 'slot', slot: 'morning', ref: 'slot:morning' },
+    { key: 'd1-slot-afternoon', kind: 'slot', slot: 'afternoon', ref: 'slot:afternoon' },
+    { key: 'd1-seg-s1', kind: 'segment', slot: 'afternoon', ref: 'segment:s1' },
+    { key: 'd1-spot-p1', kind: 'place', slot: 'afternoon', ref: 'place:p1' },
+    { key: 'd1-slot-evening', kind: 'slot', slot: 'evening', ref: 'slot:evening' },
+  ];
   trip.days[1]!.place_keys = [];
   trip.places = [{ key: 'p1', name: '古村', type: 'spot', address: '古村路 1 号', open_note: '全天开放' }];
   trip.place_infos = { p1: { desc: '老村子', food: '米线', guide_url: 'https://example.invalid/guide', ticket_note: '免票' } };

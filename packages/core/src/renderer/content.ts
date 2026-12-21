@@ -17,9 +17,8 @@
  * 否则浏览器端会 ReferenceError（回归用例见 `test/renderer/export-selfcontained.test.ts`）。
  *
  * 【日卡片排版】
- * 一天的正文按「早餐 → 上午 → 午餐 → 下午 → 晚餐 → 晚上」展开，交通段与景点
- * 插入它们所属的时段（归属由 `../live` 的 `planDayNodes` 判定，分享页、Web、App 共用）；
- * 判不出时段的落到「当天其他」。空时段不渲染。
+ * 一天的正文严格按编译器产出的 `day.timeline` 展开（`../live` 的 `planDayNodes` 投影，
+ * 分享页、Web、App 共用）；连续相同时段归为一组，不再二次按固定枚举分桶。空时段不渲染。
  */
 
 import type { CostCategory, Place, Segment, SegmentMode, TripData } from '../types/index.js';
@@ -32,7 +31,6 @@ import { budgetItemAvg, filterBudgetItems, summarizeBudget } from '../budget/ind
 import {
   LIVE_OTHER_LABEL,
   LIVE_SLOT_LABELS,
-  LIVE_SLOT_ORDER,
   placeHighlights,
   placeNotes,
   planDayNodes,
@@ -371,7 +369,8 @@ export function renderLiveNode(
 }
 
 /**
- * 把某天的节点按「时段分组」（空时段不出现；末组可能是「当天其他」）。
+ * 把某天的节点按「时段分组」（按时间轴顺序连续同 slot 归组；空时段不出现，
+ * 无 slot 的节点归「当天其他」）。
  *
  * ⚠️ 本函数会被**内联**进渲染器运行时脚本，因此必须导出。
  *
@@ -381,12 +380,19 @@ export function groupDayNodes(
   nodes: readonly LiveNode[],
 ): Array<{ slot: string; label: string; nodes: LiveNode[] }> {
   const groups: Array<{ slot: string; label: string; nodes: LiveNode[] }> = [];
-  for (const slot of LIVE_SLOT_ORDER) {
-    const items = nodes.filter((node) => node.slot === slot);
-    if (items.length > 0) groups.push({ slot, label: LIVE_SLOT_LABELS[slot], nodes: items });
+  for (const node of nodes) {
+    const slot = node.slot ?? 'other';
+    const last = groups[groups.length - 1];
+    if (last && last.slot === slot) {
+      last.nodes.push(node);
+      continue;
+    }
+    groups.push({
+      slot,
+      label: node.slot ? LIVE_SLOT_LABELS[node.slot] : LIVE_OTHER_LABEL,
+      nodes: [node],
+    });
   }
-  const loose = nodes.filter((node) => node.slot === undefined);
-  if (loose.length > 0) groups.push({ slot: 'other', label: LIVE_OTHER_LABEL, nodes: loose });
   return groups;
 }
 

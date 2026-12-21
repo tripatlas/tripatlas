@@ -54,19 +54,13 @@ import {
 import {
   LIVE_OTHER_LABEL,
   LIVE_SLOT_LABELS,
-  LIVE_SLOT_ORDER,
   MODE_LABELS,
   MODE_OPTIONS,
-  bestSlot,
   detailOfPlace,
-  mentionScore,
-  nameFragments,
-  orderInSlot,
   placeHighlights,
   placeNotes,
   planDayNodes,
   resolveExpenseAttribution,
-  stripBracket,
   timeOfText,
   transitRef,
 } from '../live/index.js';
@@ -105,7 +99,6 @@ const INLINE_CONSTANTS: ReadonlyArray<{ name: string; value: unknown }> = [
   // 地图瓦片边长：`worldXY` 的自由变量，导出地图控制器与静态示意图共用同一口径。
   { name: 'TILE', value: 256 },
   // 时段字典与出行方式候选：日卡片渲染与节点投影共用（三端同一份）。
-  { name: 'LIVE_SLOT_ORDER', value: LIVE_SLOT_ORDER },
   { name: 'LIVE_SLOT_LABELS', value: LIVE_SLOT_LABELS },
   { name: 'LIVE_OTHER_LABEL', value: LIVE_OTHER_LABEL },
   { name: 'MODE_LABELS', value: MODE_LABELS },
@@ -124,16 +117,11 @@ const INLINE_RENDERERS = [
   indexPlaces,
   transitOf,
   // 节点投影（日卡片排版与宿主叠加层共用同一份）：连同它依赖的私有 helper 一起内联。
-  stripBracket,
-  nameFragments,
-  mentionScore,
   transitRef,
-  bestSlot,
   timeOfText,
   placeHighlights,
   placeNotes,
   detailOfPlace,
-  orderInSlot,
   planDayNodes,
   // 日卡片与节点
   spotHtml,

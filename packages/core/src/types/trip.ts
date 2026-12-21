@@ -327,12 +327,12 @@ export interface ItineraryDay {
   note?: string;
 }
 
-/** 当天时间轴项：slot 为时段提示，meal/segment/place 通过 ref 指向行程实体。 */
+/** 当天时间轴项：slot 为时段提示，meal/segment/place 通过 ref 指向行程实体；旧数据可能无 slot。 */
 export interface DayTimelineItem {
   /** 当天唯一节点 key（与记账/预算 node_key 对齐）。 */
   key: string;
   kind: 'slot' | 'meal' | 'segment' | 'place';
-  slot: 'breakfast' | 'morning' | 'lunch' | 'afternoon' | 'dinner' | 'evening';
+  slot?: 'breakfast' | 'morning' | 'lunch' | 'afternoon' | 'dinner' | 'evening';
   /** 引用：slot:<slot> / meal:<slot> / segment:<id> / place:<place_key>。 */
   ref: string;
   /** 可选开始时刻（HH:MM）。 */

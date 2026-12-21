@@ -558,10 +558,15 @@ export function opsForReorderPlace(trip: Trip, dayNo: number, fromIndex: number,
   const toStepIndex = day.steps.findIndex((s) => s.place === toKey);
   if (fromStepIndex < 0 || toStepIndex < 0) throw new TripOpError('拖拽地点不在当天');
   const step = day.steps[fromStepIndex] as TripStep;
+  const fromSlot = effectiveStepSlot(day, fromStepIndex);
+  const targetSlot = effectiveStepSlot(day, toStepIndex);
   let target = toStepIndex;
   if (fromStepIndex < toStepIndex) target -= 1;
   if (toIndex > fromIndex) target += 1;
-  return [{ op: 'moveStep', step_id: step.id, to_day_no: dayNo, to_index: target }];
+  const ops: TripOp[] = [{ op: 'moveStep', step_id: step.id, to_day_no: dayNo, to_index: target }];
+  // 时间轴按 slot 排序：跨时段拖动时同步移动步骤的时段，否则界面顺序不会变化。
+  if (fromSlot !== targetSlot) ops.push({ op: 'setStepSlot', step_id: step.id, slot: targetSlot });
+  return ops;
 }
 
 /** 把某天的一个地点（其首个步骤）移动到另一天末尾。 */

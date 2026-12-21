@@ -100,7 +100,74 @@
         "m-d1-dinner"
       ],
       "date": "2031-05-01",
-      "note": "望云台看日落，晚饭在客栈附近解决。"
+      "note": "望云台看日落，晚饭在客栈附近解决。",
+      "timeline": [
+        {
+          "key": "d1-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d1-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d1-seg-d1-qc_home>qc_air",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d1-qc_home>qc_air"
+        },
+        {
+          "key": "d1-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d1-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d1-seg-d1-qc_air>yl_air",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d1-qc_air>yl_air"
+        },
+        {
+          "key": "d1-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d1-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d1-seg-d1-yl_air>yl_hotel",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d1-yl_air>yl_hotel"
+        },
+        {
+          "key": "d1-seg-d1-yl_hotel>yl_1",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d1-yl_hotel>yl_1"
+        },
+        {
+          "key": "d1-spot-yl_1",
+          "kind": "place",
+          "ref": "place:yl_1"
+        }
+      ]
     },
     {
       "day_no": 2,
@@ -121,7 +188,87 @@
         "m-d2-dinner"
       ],
       "date": "2031-05-02",
-      "note": "听松谷 → 青石巷 → 云岭书院，晚饭回客栈。"
+      "note": "听松谷 → 青石巷 → 云岭书院，晚饭回客栈。",
+      "timeline": [
+        {
+          "key": "d2-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d2-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d2-seg-d2-yl_hotel>yl_2",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d2-yl_hotel>yl_2"
+        },
+        {
+          "key": "d2-seg-d2-yl_4>yl_hotel",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d2-yl_4>yl_hotel"
+        },
+        {
+          "key": "d2-spot-yl_2",
+          "kind": "place",
+          "slot": "morning",
+          "ref": "place:yl_2"
+        },
+        {
+          "key": "d2-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d2-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d2-seg-d2-yl_2>yl_3",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d2-yl_2>yl_3"
+        },
+        {
+          "key": "d2-spot-yl_3",
+          "kind": "place",
+          "slot": "afternoon",
+          "ref": "place:yl_3"
+        },
+        {
+          "key": "d2-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d2-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d2-seg-d2-yl_3>yl_4",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d2-yl_3>yl_4"
+        },
+        {
+          "key": "d2-spot-yl_4",
+          "kind": "place",
+          "slot": "evening",
+          "ref": "place:yl_4"
+        }
+      ]
     },
     {
       "day_no": 3,
@@ -142,7 +289,87 @@
         "m-d3-dinner"
       ],
       "date": "2031-05-03",
-      "note": "落霞渡 → 半山茶园 → 茶马集市。"
+      "note": "落霞渡 → 半山茶园 → 茶马集市。",
+      "timeline": [
+        {
+          "key": "d3-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d3-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d3-seg-d3-yl_hotel>yl_5",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d3-yl_hotel>yl_5"
+        },
+        {
+          "key": "d3-seg-d3-yl_7>yl_hotel",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d3-yl_7>yl_hotel"
+        },
+        {
+          "key": "d3-spot-yl_5",
+          "kind": "place",
+          "slot": "morning",
+          "ref": "place:yl_5"
+        },
+        {
+          "key": "d3-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d3-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d3-seg-d3-yl_5>yl_6",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d3-yl_5>yl_6"
+        },
+        {
+          "key": "d3-spot-yl_6",
+          "kind": "place",
+          "slot": "afternoon",
+          "ref": "place:yl_6"
+        },
+        {
+          "key": "d3-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d3-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d3-seg-d3-yl_6>yl_7",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d3-yl_6>yl_7"
+        },
+        {
+          "key": "d3-spot-yl_7",
+          "kind": "place",
+          "slot": "evening",
+          "ref": "place:yl_7"
+        }
+      ]
     },
     {
       "day_no": 4,
@@ -163,7 +390,87 @@
         "m-d4-dinner"
       ],
       "date": "2031-05-04",
-      "note": "溪口湿地 → 云岭老桥 → 竹林栈道。"
+      "note": "溪口湿地 → 云岭老桥 → 竹林栈道。",
+      "timeline": [
+        {
+          "key": "d4-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d4-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d4-seg-d4-yl_hotel>yl_8",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d4-yl_hotel>yl_8"
+        },
+        {
+          "key": "d4-seg-d4-yl_10>yl_hotel",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d4-yl_10>yl_hotel"
+        },
+        {
+          "key": "d4-spot-yl_8",
+          "kind": "place",
+          "slot": "morning",
+          "ref": "place:yl_8"
+        },
+        {
+          "key": "d4-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d4-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d4-seg-d4-yl_8>yl_9",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d4-yl_8>yl_9"
+        },
+        {
+          "key": "d4-spot-yl_9",
+          "kind": "place",
+          "slot": "afternoon",
+          "ref": "place:yl_9"
+        },
+        {
+          "key": "d4-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d4-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d4-seg-d4-yl_9>yl_10",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d4-yl_9>yl_10"
+        },
+        {
+          "key": "d4-spot-yl_10",
+          "kind": "place",
+          "slot": "evening",
+          "ref": "place:yl_10"
+        }
+      ]
     },
     {
       "day_no": 5,
@@ -182,7 +489,68 @@
         "m-d5-dinner"
       ],
       "date": "2031-05-05",
-      "note": "转场白露，傍晚白露湾散步。"
+      "note": "转场白露，傍晚白露湾散步。",
+      "timeline": [
+        {
+          "key": "d5-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d5-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d5-seg-d5-yl_hotel>yl_air",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d5-yl_hotel>yl_air"
+        },
+        {
+          "key": "d5-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d5-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d5-seg-d5-yl_air>bl_air",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d5-yl_air>bl_air"
+        },
+        {
+          "key": "d5-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d5-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d5-seg-d5-bl_air>bl_hotel",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d5-bl_air>bl_hotel"
+        },
+        {
+          "key": "d5-spot-bl_1",
+          "kind": "place",
+          "ref": "place:bl_1"
+        }
+      ]
     },
     {
       "day_no": 6,
@@ -203,7 +571,87 @@
         "m-d6-dinner"
       ],
       "date": "2031-05-06",
-      "note": "白露湾 → 灯塔岬 → 渔火码头。"
+      "note": "白露湾 → 灯塔岬 → 渔火码头。",
+      "timeline": [
+        {
+          "key": "d6-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d6-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d6-seg-d6-bl_hotel>bl_1",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d6-bl_hotel>bl_1"
+        },
+        {
+          "key": "d6-seg-d6-bl_3>bl_hotel",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d6-bl_3>bl_hotel"
+        },
+        {
+          "key": "d6-spot-bl_1",
+          "kind": "place",
+          "slot": "morning",
+          "ref": "place:bl_1"
+        },
+        {
+          "key": "d6-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d6-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d6-seg-d6-bl_1>bl_2",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d6-bl_1>bl_2"
+        },
+        {
+          "key": "d6-spot-bl_2",
+          "kind": "place",
+          "slot": "afternoon",
+          "ref": "place:bl_2"
+        },
+        {
+          "key": "d6-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d6-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d6-seg-d6-bl_2>bl_3",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d6-bl_2>bl_3"
+        },
+        {
+          "key": "d6-spot-bl_3",
+          "kind": "place",
+          "slot": "evening",
+          "ref": "place:bl_3"
+        }
+      ]
     },
     {
       "day_no": 7,
@@ -224,7 +672,87 @@
         "m-d7-dinner"
       ],
       "date": "2031-05-07",
-      "note": "石屋村 → 潮音洞 → 盐田遗址。"
+      "note": "石屋村 → 潮音洞 → 盐田遗址。",
+      "timeline": [
+        {
+          "key": "d7-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d7-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d7-seg-d7-bl_hotel>bl_4",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d7-bl_hotel>bl_4"
+        },
+        {
+          "key": "d7-seg-d7-bl_6>bl_hotel",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d7-bl_6>bl_hotel"
+        },
+        {
+          "key": "d7-spot-bl_4",
+          "kind": "place",
+          "slot": "morning",
+          "ref": "place:bl_4"
+        },
+        {
+          "key": "d7-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d7-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d7-seg-d7-bl_4>bl_5",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d7-bl_4>bl_5"
+        },
+        {
+          "key": "d7-spot-bl_5",
+          "kind": "place",
+          "slot": "afternoon",
+          "ref": "place:bl_5"
+        },
+        {
+          "key": "d7-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d7-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d7-seg-d7-bl_5>bl_6",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d7-bl_5>bl_6"
+        },
+        {
+          "key": "d7-spot-bl_6",
+          "kind": "place",
+          "slot": "evening",
+          "ref": "place:bl_6"
+        }
+      ]
     },
     {
       "day_no": 8,
@@ -244,7 +772,85 @@
         "m-d8-dinner"
       ],
       "date": "2031-05-08",
-      "note": "早市街 → 转场霜溪 → 南塘夜色。"
+      "note": "早市街 → 转场霜溪 → 南塘夜色。",
+      "timeline": [
+        {
+          "key": "d8-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d8-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d8-seg-d8-bl_hotel>bl_7",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d8-bl_hotel>bl_7"
+        },
+        {
+          "key": "d8-spot-bl_7",
+          "kind": "place",
+          "slot": "morning",
+          "ref": "place:bl_7"
+        },
+        {
+          "key": "d8-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d8-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d8-seg-d8-bl_7>bl_hotel",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d8-bl_7>bl_hotel"
+        },
+        {
+          "key": "d8-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d8-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d8-seg-d8-bl_hotel>road_stop",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d8-bl_hotel>road_stop"
+        },
+        {
+          "key": "d8-seg-d8-road_stop>sx_hotel",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d8-road_stop>sx_hotel"
+        },
+        {
+          "key": "d8-seg-d8-sx_hotel>sx_1",
+          "kind": "segment",
+          "ref": "segment:d8-sx_hotel>sx_1"
+        },
+        {
+          "key": "d8-spot-sx_1",
+          "kind": "place",
+          "ref": "place:sx_1"
+        }
+      ]
     },
     {
       "day_no": 9,
@@ -266,7 +872,104 @@
         "m-d9-dinner"
       ],
       "date": "2031-05-09",
-      "note": "书院 → 戏台 → 染坊巷 → 石桥。"
+      "note": "书院 → 戏台 → 染坊巷 → 石桥。",
+      "timeline": [
+        {
+          "key": "d9-meal-breakfast",
+          "kind": "meal",
+          "slot": "breakfast",
+          "ref": "meal:breakfast"
+        },
+        {
+          "key": "d9-slot-morning",
+          "kind": "slot",
+          "slot": "morning",
+          "ref": "slot:morning"
+        },
+        {
+          "key": "d9-seg-d9-sx_hotel>sx_2",
+          "kind": "segment",
+          "slot": "morning",
+          "ref": "segment:d9-sx_hotel>sx_2"
+        },
+        {
+          "key": "d9-spot-sx_2",
+          "kind": "place",
+          "slot": "morning",
+          "ref": "place:sx_2"
+        },
+        {
+          "key": "d9-meal-lunch",
+          "kind": "meal",
+          "slot": "lunch",
+          "ref": "meal:lunch"
+        },
+        {
+          "key": "d9-slot-afternoon",
+          "kind": "slot",
+          "slot": "afternoon",
+          "ref": "slot:afternoon"
+        },
+        {
+          "key": "d9-seg-d9-sx_2>sx_3",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d9-sx_2>sx_3"
+        },
+        {
+          "key": "d9-seg-d9-sx_5>sx_air",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d9-sx_5>sx_air"
+        },
+        {
+          "key": "d9-seg-d9-sx_air>qc_home",
+          "kind": "segment",
+          "slot": "afternoon",
+          "ref": "segment:d9-sx_air>qc_home"
+        },
+        {
+          "key": "d9-spot-sx_3",
+          "kind": "place",
+          "slot": "afternoon",
+          "ref": "place:sx_3"
+        },
+        {
+          "key": "d9-meal-dinner",
+          "kind": "meal",
+          "slot": "dinner",
+          "ref": "meal:dinner"
+        },
+        {
+          "key": "d9-slot-evening",
+          "kind": "slot",
+          "slot": "evening",
+          "ref": "slot:evening"
+        },
+        {
+          "key": "d9-seg-d9-sx_3>sx_4",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d9-sx_3>sx_4"
+        },
+        {
+          "key": "d9-seg-d9-sx_4>sx_5",
+          "kind": "segment",
+          "slot": "evening",
+          "ref": "segment:d9-sx_4>sx_5"
+        },
+        {
+          "key": "d9-spot-sx_4",
+          "kind": "place",
+          "slot": "evening",
+          "ref": "place:sx_4"
+        },
+        {
+          "key": "d9-spot-sx_5",
+          "kind": "place",
+          "ref": "place:sx_5"
+        }
+      ]
     }
   ],
   "places": [

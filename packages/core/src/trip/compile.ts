@@ -115,7 +115,7 @@ const BUDGET_CATEGORY_ORDER: readonly BudgetCategory[] = ['城际交通', '住�
 const SLOT_ORDER: readonly TripSlot[] = TRIP_SLOTS;
 const MEAL_ORDER: readonly TripMealSlot[] = TRIP_MEAL_SLOTS;
 const MEAL_LABEL: Record<TripMealSlot, string> = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' };
-const TIMELINE_SLOT_ANCHORS: Record<DayTimelineItem['slot'], number> = {
+const TIMELINE_SLOT_ANCHORS: Record<NonNullable<DayTimelineItem['slot']>, number> = {
   breakfast: 420,
   morning: 540,
   lunch: 720,
@@ -555,7 +555,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     type TimelineDraft = {
       key: string;
       kind: DayTimelineItem['kind'];
-      slot: DayTimelineItem['slot'];
+      slot: NonNullable<DayTimelineItem['slot']>;
       ref: string;
       time?: string;
       seq: number;

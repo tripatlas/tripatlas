@@ -63,14 +63,15 @@ function spotAt(container: HTMLElement, dayNo: number, index: number): HTMLEleme
 describe('结构级就地编辑', () => {
   it('拖拽 chip 在当天内重排 → 渲染顺序变化', () => {
     const { container } = renderTab();
-    expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈']);
+    // 同一地点 p2 在当天出现两次（下午入住 + 晚上夜游），每次到访都有独立节点。
+    expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈', '听松客栈']);
 
-    // 拖第 1 个到第 2 个的位置上。
+    // 拖第 1 个（长水机场）到第 2 个（听松客栈）的位置上。
     fireEvent.dragStart(spotAt(container, 1, 0));
     fireEvent.drop(spotAt(container, 1, 1));
     fireEvent.dragEnd(spotAt(container, 1, 1));
 
-    expect(spotTexts(container, 1)).toEqual(['听松客栈', '长水机场']);
+    expect(spotTexts(container, 1)).toEqual(['听松客栈', '长水机场', '听松客栈']);
   });
 
   it('拖到另一天卡片 → 该地点从 D1 消失、出现在 D2 末尾', () => {
@@ -81,7 +82,7 @@ describe('结构级就地编辑', () => {
     fireEvent.drop(card2.querySelector('.spots') ?? card2);
     fireEvent.dragEnd(card2);
 
-    expect(spotTexts(container, 1)).toEqual(['听松客栈']);
+    expect(spotTexts(container, 1)).toEqual(['听松客栈', '听松客栈']);
     expect(spotTexts(container, 2)).toEqual(['洱海生态廊道', '长水机场']);
   });
 
@@ -149,12 +150,12 @@ describe('结构级就地编辑', () => {
     fireEvent.change(nameInput, { target: { value: '听松客栈（新馆）' } });
     fireEvent.blur(nameInput);
 
-    expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈（新馆）']);
+    expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈（新馆）', '听松客栈（新馆）']);
 
     // 当晚住宿（p2）仍会作为夜间住地留在当天；改选机场（p1）验证「从这天移除」。
     fireEvent.click(spotAt(container, 1, 0));
     fireEvent.click(screen.getByTestId('place-remove-from-day'));
-    expect(spotTexts(container, 1)).toEqual(['听松客栈（新馆）']);
+    expect(spotTexts(container, 1)).toEqual(['听松客栈（新馆）', '听松客栈（新馆）']);
   });
 
   it('详情栏改口碑取舍 → 全国三值枚举，落到地点 chip 的「可跳过」样式上', () => {
