@@ -153,7 +153,8 @@ describe('行程 JSON 导入页', () => {
     expect(fakeServer.state.drafts[0]?.trip.v).toBe(1);
     expect(fakeServer.state.drafts[0]?.trip.title).toBe('婺源慢游');
     expect(fakeServer.state.versions).toHaveLength(1);
-    await waitFor(() => expect(screen.getByTestId('draft-review-page')).toBeTruthy(), { timeout: 10000 });
+    await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 10000 });
+    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
   });
 
   it('无生效版本选择「先存草稿」：落草稿不落版本，并进入确认页', { timeout: 30000 }, async () => {
@@ -169,7 +170,8 @@ describe('行程 JSON 导入页', () => {
     expect(fakeServer.state.drafts[0]?.status).toBe('pending');
     expect(fakeServer.state.drafts[0]?.base_version_id).toBeNull();
     expect(fakeServer.state.versions).toHaveLength(0);
-    await waitFor(() => expect(screen.getByTestId('draft-review-page')).toBeTruthy(), { timeout: 10000 });
+    await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 10000 });
+    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
   });
 
   it('非法 JSON 与旧格式载荷：明确报错且两个提交按钮都禁用', { timeout: 30000 }, async () => {

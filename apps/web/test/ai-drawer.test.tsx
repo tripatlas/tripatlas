@@ -145,7 +145,7 @@ function makePermissions(capabilities: string[]): Permissions {
 function LocationProbe({ testId, label }: { testId: string; label: string }): JSX.Element {
   const location = useLocation();
   return (
-    <div data-testid={testId} data-state={JSON.stringify(location.state)}>
+    <div data-testid={testId} data-pathname={location.pathname} data-state={JSON.stringify(location.state)}>
       {label}
     </div>
   );
@@ -182,7 +182,11 @@ function renderDrawer(
         />
         <Route
           path="/plans/:planId/drafts/:draftId"
-          element={<LocationProbe testId="draft-route" label="草稿评审页" />}
+          element={<LocationProbe testId="draft-route" label="草稿工作台" />}
+        />
+        <Route
+          path="/plans/:planId/drafts/:draftId/preview"
+          element={<LocationProbe testId="draft-route" label="草稿工作台" />}
         />
       </Routes>
     </MemoryRouter>,
@@ -253,11 +257,14 @@ describe('平台 AI 生成修改草稿', () => {
     expect(screen.getByTestId('ai-scope-all').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('提交后带当前版本 ID 与场景要求发起生成，并跳转草稿评审', async () => {
+  it('提交后带当前版本 ID 与场景要求发起生成，默认打开对比修改', async () => {
     renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
     await waitFor(() =>
       expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
     );
+    expect(screen.getByTestId('ai-open-target-compare').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('ai-open-target').textContent).toContain('进入后仍可切换，两处都能采纳或打回');
     fireEvent.click(screen.getByTestId('ai-scenario-tired'));
     fireEvent.change(screen.getByTestId('ai-edit-requirement'), {
       target: { value: '第二天下午改成洱海骑行' },
@@ -278,8 +285,48 @@ describe('平台 AI 生成修改草稿', () => {
     expect(String(call['client_mutation_id'])).toMatch(/^mut_/);
 
     const draftRoute = await screen.findByTestId('draft-route', {}, { timeout: 4000 });
-    expect(draftRoute).toBeTruthy();
+    expect(draftRoute.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_1');
     expect(String(draftRoute.getAttribute('data-state'))).toContain('"origin":["/"]');
+  });
+
+  it('选择完整预览后提交：生成中锁定打开目标，完成后打开预览模式', async () => {
+    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
+    );
+    fireEvent.click(screen.getByTestId('ai-open-target-preview'));
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('ai-open-target-compare').getAttribute('aria-checked')).toBe('false');
+    await waitFor(() => expect((screen.getByTestId('ai-platform-submit') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('ai-platform-submit'));
+
+    await waitFor(() => expect(repoMock.startCalls).toHaveLength(1));
+    expect((screen.getByTestId('ai-open-target-compare') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('ai-open-target-preview') as HTMLButtonElement).disabled).toBe(true);
+    // 生成中即使点击选择器也不改变提交时绑定的目标。
+    fireEvent.click(screen.getByTestId('ai-open-target-compare'));
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
+
+    const draftRoute = await screen.findByTestId('draft-route', {}, { timeout: 4000 });
+    expect(draftRoute.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_1/preview');
+    expect(String(draftRoute.getAttribute('data-state'))).toContain('"origin":["/"]');
+  });
+
+  it('打开目标选择在平台 AI、外部提示词与补丁/整份格式间保持', async () => {
+    renderDrawer();
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
+    );
+    fireEvent.click(screen.getByTestId('ai-open-target-preview'));
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('ai-external-mode-full'));
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('ai-external-mode-patch'));
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('ai-mode-platform'));
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
   });
 
   it('没有编辑权限时禁用生成并给出说明', async () => {
@@ -344,6 +391,28 @@ describe('外部 AI 接入', () => {
     fireEvent.click(mcpTab);
     await screen.findByTestId('mcp-endpoint');
     expect(screen.queryByTestId('ai-external-patch-card')).toBeNull();
+  });
+
+  it('MCP 通道不显示打开目标选择，切到复制提示词才显示并沿用已选目标', async () => {
+    enableMcp();
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('mcp-endpoint');
+    expect(screen.queryByTestId('ai-open-target')).toBeNull();
+    expect(screen.getByTestId('ai-channel-picker').textContent).toContain('复制提示词');
+
+    fireEvent.click(screen.getByTestId('ai-channel-prompt'));
+    await screen.findByTestId('ai-external-patch-card');
+    expect(screen.getByTestId('ai-open-target-compare').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('ai-open-target-preview'));
+
+    fireEvent.click(screen.getByTestId('ai-channel-mcp'));
+    await screen.findByTestId('mcp-endpoint');
+    expect(screen.queryByTestId('ai-open-target')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ai-channel-prompt'));
+    await screen.findByTestId('ai-external-patch-card');
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
   });
 
   it('MCP 开启且有令牌时展示连接配置与带场景/修改要求的提示词', async () => {
@@ -417,7 +486,7 @@ describe('外部 AI 接入', () => {
     );
   });
 
-  it('粘贴合法补丁 JSON：应用后生成待审草稿并跳到评审页预览', async () => {
+  it('粘贴合法补丁 JSON：应用后生成待审草稿并默认打开对比修改', async () => {
     renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     await screen.findByTestId('ai-external-patch-card');
@@ -426,9 +495,11 @@ describe('外部 AI 接入', () => {
       ops: [{ op: 'setStepDo', step_id: 's4', do: '环湖骑行' }],
     });
     fireEvent.change(screen.getByTestId('ai-external-patch-input'), { target: { value: patch } });
+    expect(screen.getByTestId('ai-external-patch-apply').textContent).toBe('应用补丁并生成草稿');
     fireEvent.click(screen.getByTestId('ai-external-patch-apply'));
     const route = await screen.findByTestId('draft-route');
-    expect(route).toBeTruthy();
+    expect(route.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_ext_1');
+    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
     expect(draftMock.calls).toHaveLength(1);
     expect(draftMock.calls[0]?.planId).toBe('plan_edit');
     expect(draftMock.calls[0]?.body['source_channel']).toBe('manual');
@@ -438,6 +509,23 @@ describe('外部 AI 接入', () => {
     expect(trip.days[1]?.steps[0]?.do).toBe('环湖骑行');
     expect(draftMock.calls[0]?.body['ai_reply']).toBe('第二天下午改为环湖骑行');
     expect(String(draftMock.calls[0]?.body['client_mutation_id'] ?? '').length).toBeGreaterThan(0);
+  });
+
+  it('选择完整预览后应用补丁：生成草稿后打开预览模式', async () => {
+    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    fireEvent.click(screen.getByTestId('ai-open-target-preview'));
+    const patch = JSON.stringify({
+      reply: '第二天下午改为环湖骑行',
+      ops: [{ op: 'setStepDo', step_id: 's4', do: '环湖骑行' }],
+    });
+    fireEvent.change(screen.getByTestId('ai-external-patch-input'), { target: { value: patch } });
+    fireEvent.click(screen.getByTestId('ai-external-patch-apply'));
+    const route = await screen.findByTestId('draft-route');
+    expect(route.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_ext_1/preview');
+    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
+    expect(draftMock.calls).toHaveLength(1);
   });
 
   it('粘贴非 JSON 补丁：显示错误且不创建草稿', async () => {
@@ -522,7 +610,7 @@ describe('外部 AI 接入', () => {
     expect(repair).toContain('{"reply"');
   });
 
-  it('整份行程 JSON 模式：复制整份提示词、预检并生成待审草稿', async () => {
+  it('整份行程 JSON 模式：复制整份提示词、预检并默认打开对比修改', async () => {
     renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     await screen.findByTestId('ai-external-patch-card');
@@ -537,13 +625,34 @@ describe('外部 AI 接入', () => {
     });
     const preview = await screen.findByTestId('ai-external-full-preview');
     expect(preview.textContent).toContain('2 天');
+    expect(screen.getByTestId('ai-external-full-apply').textContent).toBe('应用并生成草稿');
     fireEvent.click(screen.getByTestId('ai-external-full-apply'));
     const route = await screen.findByTestId('draft-route');
-    expect(route).toBeTruthy();
+    expect(route.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_ext_1');
+    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
     expect(draftMock.calls).toHaveLength(1);
     expect(draftMock.calls[0]?.body['base_version_id']).toBe('ver_active');
     const trip = draftMock.calls[0]?.body['trip'] as Trip;
     expect(trip.title).toBe('环湖慢游两日');
+  });
+
+  it('选择完整预览后应用整份 JSON：生成草稿后打开预览模式', async () => {
+    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    fireEvent.click(screen.getByTestId('ai-open-target-preview'));
+    fireEvent.click(screen.getByTestId('ai-external-mode-full'));
+    expect(screen.getByTestId('ai-open-target-preview').getAttribute('aria-checked')).toBe('true');
+    const modified = { ...editableBaseTrip(), title: '环湖慢游两日' };
+    fireEvent.change(screen.getByTestId('ai-external-full-input'), {
+      target: { value: JSON.stringify(modified) },
+    });
+    await screen.findByTestId('ai-external-full-preview');
+    fireEvent.click(screen.getByTestId('ai-external-full-apply'));
+    const route = await screen.findByTestId('draft-route');
+    expect(route.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_ext_1/preview');
+    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
+    expect(draftMock.calls).toHaveLength(1);
   });
 
   it('当前版本缺少有效行程数据时：不崩溃，提示刷新并隐藏补丁输入', async () => {

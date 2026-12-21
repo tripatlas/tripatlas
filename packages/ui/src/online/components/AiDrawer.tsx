@@ -2,12 +2,12 @@
  * 「和 AI 改」抽屉。
  *
  * 两种方式：
- * 1. 平台 AI：基于当前行程生成修改草稿，进入评审页；
+ * 1. 平台 AI：基于当前行程生成修改草稿，生成后按所选方式打开草稿工作台；
  * 2. 外部 AI：MCP 直连（平台开启时），或复制修改提示词后粘贴 {reply, ops} / 完整行程生成草稿。
  *
  * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持，统一置灰。
  */
-import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type InputHTMLAttributes } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -113,6 +113,54 @@ type ParsedFullTrip =
   | { ok: true; trip: Trip; days: number; places: number; warnings: number }
   | { ok: false; message: string };
 
+/** 生成草稿后默认打开草稿工作台的模式。 */
+type DraftOpenTarget = 'compare' | 'preview';
+
+interface DraftOpenTargetPickerProps {
+  value: DraftOpenTarget;
+  onChange: (value: DraftOpenTarget) => void;
+  disabled?: boolean;
+}
+
+/** 生成后打开位置选择：对比修改（默认，先看改了什么）或完整预览（交互式行程）。 */
+function DraftOpenTargetPicker({ value, onChange, disabled = false }: DraftOpenTargetPickerProps): JSX.Element {
+  return (
+    <div
+      className={`ta-open-target${disabled ? ' ta-open-target--disabled' : ''}`}
+      data-testid="ai-open-target"
+    >
+      <div className="ta-open-target__head">
+        <span className="ta-open-target__label">生成后打开</span>
+        <span className="ta-open-target__hint">进入后仍可切换，两处都能采纳或打回</span>
+      </div>
+      <div className="ta-flow-segmented" role="radiogroup" aria-label="生成后打开">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === 'compare'}
+          className={`ta-flow-segmented__btn${value === 'compare' ? ' ta-flow-segmented__btn--active' : ''}`}
+          data-testid="ai-open-target-compare"
+          disabled={disabled}
+          onClick={() => onChange('compare')}
+        >
+          对比修改（推荐）
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === 'preview'}
+          className={`ta-flow-segmented__btn${value === 'preview' ? ' ta-flow-segmented__btn--active' : ''}`}
+          data-testid="ai-open-target-preview"
+          disabled={disabled}
+          onClick={() => onChange('preview')}
+        >
+          完整预览
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** 「和 AI 改」抽屉。 */
 export function AiDrawer({
   open,
@@ -145,6 +193,9 @@ export function AiDrawer({
   const [platformError, setPlatformError] = useState<string | null>(null);
   const [platformStatus, setPlatformStatus] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
+  const [openTarget, setOpenTarget] = useState<DraftOpenTarget>('compare');
+  /** 平台任务提交时绑定的打开目标：轮询成功时读取，不受生成期间界面变化影响。 */
+  const jobTargetRef = useRef<DraftOpenTarget>('compare');
   const [toast, setToast] = useState('');
   const [copiedPatchPrompt, setCopiedPatchPrompt] = useState<string | null>(null);
   const [copiedFullPrompt, setCopiedFullPrompt] = useState<string | null>(null);
@@ -163,6 +214,15 @@ export function AiDrawer({
   const canWrite = permissions.can('itinerary:write');
 
   const planTitle = (trip.title ?? '').trim() || '我的行程';
+
+  /** 生成 / 应用草稿后按所选模式打开草稿工作台。 */
+  const openDraft = useCallback(
+    (id: string, target: DraftOpenTarget): void => {
+      const base = `/plans/${planId}/drafts/${id}`;
+      navigate(target === 'preview' ? `${base}/preview` : base, { state: buildOriginState(location) });
+    },
+    [location, navigate, planId],
+  );
 
   useEffect(() => {
     if (!open) return undefined;
@@ -209,7 +269,7 @@ export function AiDrawer({
     );
   }, [options, source]);
 
-  /** 轮询生成任务，成功后跳到草稿评审。 */
+  /** 轮询生成任务，成功后按提交时绑定的目标打开草稿工作台。 */
   useEffect(() => {
     if (!jobId) return undefined;
     let stopped = false;
@@ -219,11 +279,12 @@ export function AiDrawer({
         const job = await services.ai.getGeneration(jobId);
         if (stopped) return;
         if (job.status === 'succeeded' && job.draft_id) {
+          const target = jobTargetRef.current;
           setJobId(null);
           setPlatformBusy(false);
-          setPlatformStatus('生成完成，正在打开待审草稿…');
+          setPlatformStatus('生成完成，正在打开草稿…');
           onClose();
-          navigate(`/plans/${planId}/drafts/${job.draft_id}`, { state: buildOriginState(location) });
+          openDraft(job.draft_id, target);
           return;
         }
         if (job.status === 'failed' || job.status === 'cancelled') {
@@ -249,7 +310,7 @@ export function AiDrawer({
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [jobId, navigate, onClose, planId, services]);
+  }, [jobId, onClose, openDraft, services]);
 
   const handleCopy = useCallback(async (text: string, message: string): Promise<boolean> => {
     const ok = await copyText(text);
@@ -265,6 +326,7 @@ export function AiDrawer({
 
   const handlePlatformSubmit = useCallback(async (): Promise<void> => {
     if (!source || platformBusy) return;
+    jobTargetRef.current = openTarget;
     setPlatformBusy(true);
     setPlatformError(null);
     setPlatformStatus('正在提交…');
@@ -284,7 +346,7 @@ export function AiDrawer({
       setPlatformStatus('');
       setPlatformError(cause instanceof Error ? cause.message : '提交生成任务失败');
     }
-  }, [baseVersionId, planId, platformBusy, requirement, scenario, scenarioRequirement, source]);
+  }, [baseVersionId, openTarget, planId, platformBusy, requirement, scenario, scenarioRequirement, source]);
 
   const mcpAccess = mcp.access;
   const mcpEndpoint = mcpAccess?.endpoint ?? channels.mcp.endpoint;
@@ -412,7 +474,7 @@ export function AiDrawer({
     }
   }, [editPlanContext, fullJsonText, patchMode]);
 
-  /** 应用外部 AI 返回的补丁：校验后先落成待审草稿，再进评审页完整预览。 */
+  /** 应用外部 AI 返回的补丁：校验后先落成待审草稿，再按所选模式打开草稿工作台。 */
   const handleApplyExternalPatch = useCallback(async (): Promise<void> => {
     setExternalPatchError(null);
     setExternalPatchFailureKind(null);
@@ -450,7 +512,7 @@ export function AiDrawer({
         ...(parsed.reply ? { ai_reply: parsed.reply } : {}),
       });
       onClose();
-      navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
+      openDraft(created.id, openTarget);
     } catch (cause) {
       setExternalPatchError(cause instanceof Error ? cause.message : '保存补丁草稿失败，请稍后重试');
     } finally {
@@ -462,9 +524,9 @@ export function AiDrawer({
     canWrite,
     editPlanContext,
     externalPatchText,
-    location,
-    navigate,
     onClose,
+    openDraft,
+    openTarget,
     planId,
     services,
   ]);
@@ -493,13 +555,13 @@ export function AiDrawer({
         client_mutation_id: newId('mut'),
       });
       onClose();
-      navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
+      openDraft(created.id, openTarget);
     } catch (cause) {
       setFullJsonError(cause instanceof Error ? cause.message : '保存草稿失败，请稍后重试');
     } finally {
       setFullJsonBusy(false);
     }
-  }, [baseVersionId, canWrite, location, navigate, onClose, parsedFullTrip, planId, services]);
+  }, [baseVersionId, canWrite, onClose, openDraft, openTarget, parsedFullTrip, planId, services]);
 
   /** 从本地选择文件填入补丁/整份 JSON 文本框。 */
   const handlePickJsonFile = useCallback(
@@ -711,7 +773,7 @@ export function AiDrawer({
                 </button>
               </div>
               <p className="ta-generate-block__hint" style={{ marginTop: 12 }}>
-                会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；计划名称、日期、人数与账单不受影响，采纳前可在评审页查看改动，旧版本保留可恢复。
+                会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；计划名称、日期、人数与账单不受影响。生成后可选择对比修改或完整预览，两处都能采纳或打回，旧版本保留可恢复。
               </p>
             </Paper>
           </div>
@@ -753,7 +815,7 @@ export function AiDrawer({
             <ExternalAiSteps
               steps={
                 activeChannel === 'mcp' && mcpEnabled
-                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页确认采纳']
+                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页对比或预览后确认采纳']
                   : ['复制提示词给外部 AI', 'AI 返回补丁或完整 JSON', '粘贴回复并生成草稿']
               }
               active={activeChannel === 'mcp' && mcpEnabled ? (promptCopied ? 1 : 0) : externalStepActive}
@@ -806,7 +868,7 @@ export function AiDrawer({
                       该计划已有行程（v{baseVersionNo ?? 1}）：AI 会按计划资料生成一份新的整份草稿，采纳后替换当前版本；不会自动修改正式行程。
                     </p>
                     <p className="ta-ai-muted-note">
-                      AI 提交后会返回评审链接，也可以回到计划页的「草稿」Tab 里确认采纳。
+                      AI 提交后会返回草稿链接，打开后可切换「对比修改 / 完整预览」并确认采纳；也可以回到计划页的「草稿」Tab 查看。
                     </p>
                   </Paper>
                 </div>
@@ -826,7 +888,7 @@ export function AiDrawer({
                 <Paper variant="outlined" className="ta-generate-block">
                   <div className="ta-generate-block__title">① 复制提示词给外部 AI</div>
                   <p className="ta-generate-block__hint">
-                    把提示词发给任意外部 AI，再把它的回复原样粘贴到下一步。校验通过后会先生成待审草稿，在评审页可以完整预览改动并确认采纳。
+                    把提示词发给任意外部 AI，再把它的回复原样粘贴到下一步。校验通过后会先生成待审草稿，生成后可选择对比修改或完整预览，两处都能采纳或打回。
                   </p>
                   {editableBaseTrip && externalPatchPrompt ? (
                     <>
@@ -963,6 +1025,13 @@ export function AiDrawer({
                         ? '粘贴外部 AI 返回的补丁 JSON，校验通过后生成待审草稿。'
                         : '粘贴外部 AI 返回的完整行程 JSON，校验通过后生成待审草稿。'}
                     </p>
+                    <div style={{ marginTop: 12 }}>
+                      <DraftOpenTargetPicker
+                        value={openTarget}
+                        onChange={setOpenTarget}
+                        disabled={externalPatchBusy || fullJsonBusy}
+                      />
+                    </div>
                     {patchMode === 'patch' ? (
                       <>
                         <TextField
@@ -1016,7 +1085,7 @@ export function AiDrawer({
                             disabled={!canWrite || externalPatchBusy || !externalPatchText.trim()}
                             onClick={() => void handleApplyExternalPatch()}
                           >
-                            {externalPatchBusy ? '正在应用…' : '应用补丁并预览草稿'}
+                            {externalPatchBusy ? '正在应用…' : '应用补丁并生成草稿'}
                           </Button>
                         </div>
                         {!canWrite ? (
@@ -1088,7 +1157,7 @@ export function AiDrawer({
                             disabled={!canWrite || fullJsonBusy || !fullJsonText.trim()}
                             onClick={() => void handleApplyFullTrip()}
                           >
-                            {fullJsonBusy ? '正在保存…' : '应用并预览草稿'}
+                            {fullJsonBusy ? '正在保存…' : '应用并生成草稿'}
                           </Button>
                         </div>
                         {!canWrite ? (
@@ -1132,6 +1201,11 @@ export function AiDrawer({
                 {platformStatus}
               </Typography>
             ) : null}
+            <DraftOpenTargetPicker
+              value={openTarget}
+              onChange={setOpenTarget}
+              disabled={platformBusy || jobId !== null}
+            />
             <div className="ta-flow-dock__row">
               <Button
                 variant="contained"

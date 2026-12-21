@@ -14,8 +14,8 @@ import { withTestServices } from './support/webHarness';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { DraftReviewPage as SharedDraftReviewPage } from '@tripatlas/ui/online';
-const DraftReviewPage = withTestServices(SharedDraftReviewPage);
+import { DraftWorkspacePage as SharedDraftWorkspacePage } from '@tripatlas/ui/online';
+const DraftWorkspacePage = withTestServices(SharedDraftWorkspacePage);
 import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import { adoptDraft, getVersionDetail, listVersions } from '../src/services/http/onlineApi';
 import { copyText } from '@tripatlas/ui/online';
@@ -276,7 +276,7 @@ describe('改动清单跳转到完整行程的具体位置', () => {
       expect(target?.classList.contains('ta-draft-changed')).toBe(true);
     });
 
-    const page = screen.getByTestId('draft-review-page');
+    const page = screen.getByTestId('draft-compare-view');
     page.style.overflowY = 'auto';
     const makeRect = (top: number): DOMRect =>
       ({
@@ -375,7 +375,10 @@ function renderPage(
   return render(
     <MemoryRouter initialEntries={initialEntries}>
       <Routes>
-        <Route path="/plans/:planId/drafts/:draftId" element={<DraftReviewPage />} />
+        <Route path="/plans/:planId/drafts/:draftId" element={<DraftWorkspacePage />}>
+          <Route index element={null} />
+          <Route path="preview" element={null} />
+        </Route>
         <Route path="/plans/:planId/drafts" element={<div>草稿列表占位</div>} />
         <Route path="/plans/:planId/import" element={<div>导入页占位</div>} />
         <Route path="/plans/:planId/itinerary" element={<div>行程页占位</div>} />
@@ -424,8 +427,8 @@ describe('更新草稿：改动视图（默认）', () => {
     expect(screen.getByTestId('draft-change-total').textContent).toContain('改了 2 天');
     expect(screen.getByTestId('draft-review-base').textContent).toContain('v5');
     expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为 v6');
-    expect(screen.getByTestId('draft-tab-changes').textContent).toContain('改动 (5)');
-    expect(screen.getByTestId('draft-tab-itinerary').textContent).toContain('完整行程');
+    expect(screen.getByTestId('draft-tab-changes').textContent).toContain('改动清单 (5)');
+    expect(screen.getByTestId('draft-tab-itinerary').textContent).toContain('逐日对比');
 
     // 首屏只读草稿：版本列表与改前内容都不请求；也没有重型预览
     expect(vi.mocked(listVersions)).not.toHaveBeenCalled();
@@ -733,10 +736,47 @@ describe('打回交互', () => {
     );
     expect(await screen.findByTestId('draft-review-status')).toBeTruthy();
     expect(screen.getByTestId('draft-review-status').textContent).toContain('已打回');
-    expect((screen.getByTestId('draft-review-adopt') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId('draft-review-adopt')).toBeNull();
+    expect(screen.getByTestId('draft-review-reject').textContent).toContain('查看回话');
 
     fireEvent.click(screen.getByTestId('reject-copy'));
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(3));
+  });
+});
+
+describe('悬浮决策胶囊与结束状态', () => {
+  it('操作条只保留打回与采纳按钮，不重复展示摘要', async () => {
+    renderPage();
+    const bar = await screen.findByTestId('draft-action-bar');
+    expect(bar.querySelector('[data-testid="draft-action-summary"]')).toBeNull();
+    expect(bar.textContent).not.toContain('改了');
+    expect(bar.querySelector('.ta-decision-bar__buttons')).toBeTruthy();
+    expect(screen.getByTestId('draft-review-reject').textContent).toContain('打回');
+    expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为 v6');
+  });
+
+  it('已打回草稿刷新后仍提示状态，只提供查看回话', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(makeDraft({ status: 'rejected', reply: '上一版回话' }));
+    renderPage();
+    expect((await screen.findByTestId('draft-review-notice')).textContent).toContain('已打回');
+    expect(screen.getByTestId('draft-workspace-status').textContent).toContain('已打回');
+    expect(screen.getByTestId('draft-review-reject').textContent).toContain('查看回话');
+    expect(screen.queryByTestId('draft-review-adopt')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('draft-review-reject'));
+    const reply = (await screen.findByTestId('reject-reply')) as HTMLTextAreaElement;
+    expect(reply.value).toBe('上一版回话');
+  });
+
+  it.each([
+    ['adopted', '已采纳'],
+    ['discarded', '已放弃'],
+  ] as const)('%s 草稿不再显示悬浮操作条，只在页头标明状态', async (status, label) => {
+    vi.mocked(draftsApi.get).mockResolvedValue(makeDraft({ status }));
+    renderPage();
+    await screen.findByTestId('draft-review');
+    expect(screen.getByTestId('draft-workspace-status').textContent).toContain(label);
+    expect(screen.queryByTestId('draft-action-bar')).toBeNull();
   });
 });
 
@@ -789,6 +829,24 @@ describe('打回流程：基准版本与错误提示', () => {
     );
     renderPage();
     await screen.findByTestId('draft-review-conflict');
+    fireEvent.click(screen.getByTestId('draft-review-reject'));
+    fireEvent.click(await screen.findByTestId('reject-copy-only'));
+    const reply = (await screen.findByTestId('reject-reply')) as HTMLTextAreaElement;
+    expect(reply.value).toContain('当前版本 v7');
+    expect(reply.value).not.toContain('基准版本 v5');
+  });
+
+  it('切回原基准对比后打回，回话仍引用当前生效版本号', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(
+      makeDraft({
+        conflict: { base_version_id: 'iv_5', current_version_id: 'iv_7', base_version_no: 5, current_version_no: 7 },
+        conflict_diff: conflictDiff(),
+      }),
+    );
+    renderPage();
+    await screen.findByTestId('draft-review-conflict');
+    fireEvent.click(screen.getByTestId('compare-target-base'));
+    await waitFor(() => expect(screen.getByTestId('change-day-2')).toBeTruthy());
     fireEvent.click(screen.getByTestId('draft-review-reject'));
     fireEvent.click(await screen.findByTestId('reject-copy-only'));
     const reply = (await screen.findByTestId('reject-reply')) as HTMLTextAreaElement;

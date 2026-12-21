@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import { copyText } from '../lib/clipboard.js';
+import { Icon } from './Icon.js';
 import type { DraftView } from '../types/drafts.js';
 import type { TripDiff } from '@tripatlas/core/edit';
 
@@ -110,16 +111,6 @@ export function DraftActionBar({
   const rejected = draft.status === 'rejected';
   const frozen = draft.status === 'adopted' || draft.status === 'discarded';
 
-  const summary = isFirstVersion
-    ? '首版行程 · 采纳后作为 v1 生效'
-    : diff && diff.has_changes
-      ? diff.changed_day_nos.length > 0
-        ? `改了 ${diff.changed_day_nos.length} 天${draft.issues.length > 0 ? ` · ${draft.issues.length} 项需留意` : ''}`
-        : `涉及 ${diff.sections.length} 类内容${draft.issues.length > 0 ? ` · ${draft.issues.length} 项需留意` : ''}`
-      : draft.issues.length > 0
-        ? `${draft.issues.length} 项需留意`
-        : '没有检测到改动';
-
   const adoptLabel = noChanges
     ? '无需采纳'
     : isFirstVersion
@@ -172,45 +163,40 @@ export function DraftActionBar({
     setRejecting((prev) => !prev);
   };
 
+  // 已采纳 / 已放弃的草稿不再有可执行动作，页头状态标签已经说明结果。
+  if (frozen) return <></>;
+
   return (
     <>
-      <div className="ta-review-actions" data-testid="draft-action-bar">
-        <div className="ta-review-actions__inner">
-          <div className="ta-review-actions__summary ta-small" data-testid="draft-action-summary">
-            {rejected
-              ? '已打回：草稿保留，可按回话让 AI 再改一版。'
-              : draft.status === 'adopted'
-                ? '已采纳。'
-                : draft.status === 'discarded'
-                  ? '已放弃。'
-                  : noChanges
-                    ? '与当前版本内容一致，不会生成新版本。'
-                    : summary}
-          </div>
-
-          <div className="ta-review-actions__buttons">
-            {!frozen ? (
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={openReject}
-                disabled={rejected ? false : locked}
-                data-testid="draft-review-reject"
-                aria-expanded={rejecting}
-              >
-                {rejected ? '查看回话' : '打回'}
-              </Button>
-            ) : null}
+      <div
+        className={rejected ? 'ta-decision-bar ta-decision-bar--single' : 'ta-decision-bar'}
+        data-testid="draft-action-bar"
+        role="group"
+        aria-label="草稿操作"
+      >
+        <div className="ta-decision-bar__buttons">
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={openReject}
+            disabled={rejected ? false : locked}
+            data-testid="draft-review-reject"
+            aria-expanded={rejecting}
+          >
+            {rejected ? '查看回话' : '打回'}
+          </Button>
+          {!rejected ? (
             <Button
               size="small"
               variant="contained"
               onClick={onAdopt}
               disabled={locked || noChanges}
+              startIcon={<Icon name="check" size={16} />}
               data-testid="draft-review-adopt"
             >
               {adoptLabel}
             </Button>
-          </div>
+          ) : null}
         </div>
       </div>
 

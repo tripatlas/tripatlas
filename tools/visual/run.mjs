@@ -47,11 +47,21 @@ const PAGES = [
     ready: '[data-testid="sync-conflict-conf-visual-1"]',
   },
   {
+    name: 'draft-changes',
+    path: '/plans/p1/drafts/draft-visual-1',
+    ready: '[data-testid="draft-change-list"]',
+  },
+  {
     name: 'draft',
     path: '/plans/p1/drafts/draft-visual-1',
     ready: '[data-testid="draft-review-tabs"]',
     click: '[data-testid="draft-tab-itinerary"]',
     afterClickReady: '[data-testid="preview-view-toolbar"]',
+  },
+  {
+    name: 'draft-preview',
+    path: '/plans/p1/drafts/draft-visual-1/preview',
+    ready: '[data-testid="draft-preview-view"] article.daycard',
   },
 ];
 
@@ -263,7 +273,7 @@ async function run() {
           await page.evaluate(async () => {
             await document.fonts.ready;
           });
-          if (pageDef.name === 'itinerary') {
+          if (pageDef.name === 'itinerary' || pageDef.name === 'draft-preview') {
             await page.waitForSelector('.ta-detailhead__title, .ta-detailhead', { timeout: 5000 }).catch(() => undefined);
             await page.waitForTimeout(500);
           } else {

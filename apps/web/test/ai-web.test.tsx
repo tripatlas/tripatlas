@@ -204,8 +204,9 @@ describe('平台内 AI · Web 流程', () => {
     expect(submitBody).toMatchObject({ source: 'personal', extra_requirements: '节奏慢一点' });
     expect(String(submitBody?.['client_mutation_id'] ?? '')).not.toBe('');
 
-    // 生成成功 → 自动进入草稿评审页。
-    await waitFor(() => expect(screen.getByTestId('draft-review-page')).toBeTruthy(), { timeout: 10000 });
+    // 生成成功 → 自动进入草稿工作台的对比修改模式。
+    await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 10000 });
+    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
     expect(screen.getByTestId('draft-review-source').textContent).toContain('平台内生成');
     expect(screen.getByTestId('draft-review-base').textContent).toContain('首版');
     // 采纳前真源没有版本。
@@ -221,7 +222,7 @@ describe('平台内 AI · Web 流程', () => {
     expect(plan.id).toBe('plan_ai');
   });
 
-  it('另一页面已发起的生成任务会自动显示为生成中，并跟随完成后进入草稿评审', { timeout: 45000 }, async () => {
+  it('另一页面已发起的生成任务会自动显示为生成中，并跟随完成后进入草稿工作台', { timeout: 45000 }, async () => {
     const { userId, token } = loginAt('owner@example.com');
     seedPlan(userId);
     fakeServer.state.userAiConfigs.set(userId, [{
@@ -258,7 +259,8 @@ describe('平台内 AI · Web 流程', () => {
       ),
     ).toBe(true);
 
-    await waitFor(() => expect(screen.getByTestId('draft-review-page')).toBeTruthy(), { timeout: 15000 });
+    await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 15000 });
+    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
     expect(fakeServer.state.aiJobs[0]?.status).toBe('succeeded');
   });
 

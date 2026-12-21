@@ -4,7 +4,6 @@
  * 只负责「这份草稿是否要确认、有哪些需要留意、版本冲突怎么比」；
  * 改动清单、行程视图与操作栏由页面编排。
  */
-import Button from '@mui/material/Button';
 import type { DraftView } from '../types/drafts.js';
 import { DraftConflictNotice } from './DraftConflictNotice.js';
 
@@ -15,17 +14,13 @@ export type DraftCompareTarget = 'base' | 'current';
 export interface DraftReviewProps {
   draft: DraftView;
   currentVersionNo: number | null;
-  expired: boolean;
-  error: string | null;
-  notice: string | null;
   /** 首版草稿（base_version_id 为 null）：没有“改前”，不展示基准对比。 */
   isFirstVersion: boolean;
   /** 与当前版本内容一致：无需采纳、不会升级版本。 */
   noChanges?: boolean;
   compareTarget: DraftCompareTarget;
   onCompareTargetChange: (target: DraftCompareTarget) => void;
-  onRetryAdopt: () => void;
-  /** 点击某条可定位的留意事项 → 跳到完整行程对应天。 */
+  /** 点击某条可定位的留意事项 → 跳到逐日对比对应天。 */
   onSelectIssueDay?: (dayNo: number) => void;
 }
 
@@ -57,14 +52,10 @@ function issueDay(fields: string[] | undefined): number | null {
 export function DraftReview({
   draft,
   currentVersionNo,
-  expired,
-  error,
-  notice,
   isFirstVersion,
   noChanges = false,
   compareTarget,
   onCompareTargetChange,
-  onRetryAdopt,
   onSelectIssueDay,
 }: DraftReviewProps): JSX.Element {
   const verdict = noChanges ? '无需采纳' : draft.issues.length === 0 ? '能采纳' : '要确认';
@@ -142,27 +133,6 @@ export function DraftReview({
         />
       ) : null}
 
-      {expired ? (
-        <div className="ta-notice ta-notice--warn" style={{ marginTop: 10 }} data-testid="draft-review-expired">
-          这份草稿已过期，仍可查看内容，但不能采纳或打回。
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="ta-notice ta-notice--danger ta-notice--stack" style={{ marginTop: 10 }} data-testid="draft-review-error">
-          <div className="ta-notice__body">{error}</div>
-          <div className="ta-notice__actions">
-            <Button size="small" variant="outlined" onClick={onRetryAdopt} disabled={expired}>
-              重试采纳
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      {notice ? (
-        <div className="ta-notice ta-notice--info" style={{ marginTop: 10 }} data-testid="draft-review-notice">
-          {notice}
-        </div>
-      ) : null}
     </section>
   );
 }

@@ -58,8 +58,7 @@ export { ExpenseTab, type ExpenseTabProps } from './pages/ExpenseTab.js';
 export { ItineraryTab, type ItineraryTabProps } from './pages/ItineraryTab.js';
 export { AiDrawer, type AiDrawerProps } from './components/AiDrawer.js';
 export { ImportPage } from './pages/ImportPage.js';
-export { DraftReviewPage } from './pages/DraftReviewPage.js';
-export { DraftPreviewPage } from './pages/DraftPreviewPage.js';
+export { DraftWorkspacePage } from './pages/DraftWorkspacePage.js';
 export {
   DraftReview,
   draftSourceLabel,

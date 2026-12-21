@@ -30,8 +30,9 @@ const PlanFormPage = lazy(() => import('./PlanFormPage.js').then((m) => ({ defau
 const PlanProfilePage = lazy(() => import('./PlanProfilePage.js').then((m) => ({ default: m.PlanProfilePage })));
 const PlanDetailPage = lazy(() => import('./pages/PlanDetailPage.js').then((m) => ({ default: m.PlanDetailPage })));
 const ImportPage = lazy(() => import('./pages/ImportPage.js').then((m) => ({ default: m.ImportPage })));
-const DraftReviewPage = lazy(() => import('./pages/DraftReviewPage.js').then((m) => ({ default: m.DraftReviewPage })));
-const DraftPreviewPage = lazy(() => import('./pages/DraftPreviewPage.js').then((m) => ({ default: m.DraftPreviewPage })));
+const DraftWorkspacePage = lazy(() =>
+  import('./pages/DraftWorkspacePage.js').then((m) => ({ default: m.DraftWorkspacePage })),
+);
 const TemplatePage = lazy(() => import('./pages/TemplatePage.js').then((m) => ({ default: m.TemplatePage })));
 const SharePage = lazy(() => import('./pages/SharePage.js').then((m) => ({ default: m.SharePage })));
 const AdminPage = lazy(() => import('./pages/AdminPage.js').then((m) => ({ default: m.AdminPage })));
@@ -194,8 +195,14 @@ export function createOnlineRoutes(
         { path: '/plans/:planId/team', element: lazyPage(PlanDetailPage) },
         { path: '/plans/:planId/versions/:versionId', element: lazyPage(PlanDetailPage) },
         { path: '/plans/:planId/drafts', element: lazyPage(PlanDetailPage) },
-        { path: '/plans/:planId/drafts/:draftId', element: lazyPage(DraftReviewPage) },
-        { path: '/plans/:planId/drafts/:draftId/preview', element: lazyPage(DraftPreviewPage) },
+        {
+          path: '/plans/:planId/drafts/:draftId',
+          element: lazyPage(DraftWorkspacePage),
+          children: [
+            { index: true, element: null },
+            { path: 'preview', element: null },
+          ],
+        },
       ],
     },
     { path: '*', element: lazyPage(NotFoundPage) },
