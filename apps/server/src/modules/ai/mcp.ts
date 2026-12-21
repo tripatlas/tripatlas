@@ -58,8 +58,8 @@ function buildMcpInstructions(allowDirectWrite: boolean): string {
   return [
     'TripAtlas 行程助手：只读写行程数据，不读取或修改账单、结算与成员隐私。',
     '推荐流程：先调用 list_trips 找到目标旅行，再用 get_trip 读取当前生效版本；',
-    '若计划还没有行程，get_trip 会返回计划资料、TripData 写作规范与空骨架，请按规范从零生成完整行程；',
-    '按用户要求生成或修改完整 TripData：草稿流程调用 create_draft（base_version_id 填 get_trip 返回的 version_id，首版省略或 null），由用户在平台确认采纳；',
+    '若计划还没有行程，get_trip 会返回计划资料、行程 JSON 写作规范与空骨架，请按规范从零生成完整行程；',
+    '按用户要求生成或修改完整行程 JSON：草稿流程调用 create_draft（base_version_id 填 get_trip 返回的 version_id，首版省略或 null），由用户在平台确认采纳；',
     ...(allowDirectWrite
       ? [
           '用户明确要求直接写回正式行程时调用 create_version（提供 base_version_id 与 expected_active_version_id 以检测并发冲突，可带 client_mutation_id 幂等键）；已采纳草稿前可调用 adopt_draft（可带 expected_active_version_id 与 client_mutation_id）；',

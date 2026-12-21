@@ -24,7 +24,7 @@ function buildTrip(): Trip {
     nightCost: { low: 500, high: 1200 },
     outboundCost: { low: 900, high: 900 },
   });
-  // 作者态（行程）只保留地点与行程；预算、交通段、住宿卡片由编译器生成。
+  // 行程作者态只保留地点与行程；预算、交通段、住宿卡片由编译器生成。
   trip.places = {
     sight: { name: '大理古城', type: 'spot', city: '大理', rating: { verdict: '必去' } },
     erhai: { name: '洱海', type: 'spot', city: '大理' },

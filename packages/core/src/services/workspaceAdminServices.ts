@@ -114,7 +114,7 @@ export interface TemplateService {
 }
 
 function validateTripInput(trip: unknown): Trip {
-  if (!isTripV1(trip)) throw new AppError('VALIDATION', '模板行程必须是行程 JSON');
+  if (!isTripV1(trip)) throw new AppError('VALIDATION', '模板必须是有效的行程 JSON');
   return trip;
 }
 
@@ -232,7 +232,7 @@ function parseTripV1Json(raw: string): { ok: true; trip: Trip } | { ok: false; m
   try {
     value = JSON.parse(text);
   } catch {
-    return { ok: false, message: '不是合法的 JSON，请粘贴行程 JSON 行程' };
+    return { ok: false, message: '不是合法的 JSON，请粘贴行程 JSON' };
   }
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
@@ -301,7 +301,7 @@ export function createDataService(deps: {
     parseImport(raw: string): ImportResult {
       const text = raw ?? '';
       if (!text.trim()) {
-        return { ok: false, issues: [], message: '请粘贴行程 JSON 行程' };
+        return { ok: false, issues: [], message: '请粘贴行程 JSON' };
       }
       const parsed = parseTripV1Json(text);
       if (!parsed.ok) {
@@ -324,7 +324,7 @@ export function createDataService(deps: {
         return {
           ok: false,
           issues: [],
-          message: error instanceof Error ? error.message : '行程未通过行程校验',
+          message: error instanceof Error ? error.message : '行程校验未通过',
         };
       }
     },
@@ -336,14 +336,14 @@ export function createDataService(deps: {
         if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
         if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能导入行程，请先恢复');
         const text = raw ?? '';
-        if (!text.trim()) throw new AppError('VALIDATION', '请粘贴行程 JSON 行程');
+        if (!text.trim()) throw new AppError('VALIDATION', '请粘贴行程 JSON');
         const parsed = parseTripV1Json(text);
         if (!parsed.ok) throw new AppError('VALIDATION', parsed.message);
         let prepared: ReturnType<typeof prepareStoredTrip>;
         try {
           prepared = prepareStoredTrip(parsed.trip, plan);
         } catch (error) {
-          throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程未通过行程校验');
+          throw new AppError('VALIDATION', error instanceof Error ? error.message : '行程校验未通过');
         }
         const level: ItineraryImportLevel = 'L0';
         const issues = prepared.validation.map((issue) => ({

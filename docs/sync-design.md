@@ -438,7 +438,7 @@
 - 账单整修订：`expense.create`/`expense.update`/`expense.delete`/`expense.restore` 携带计划基线修订号；更新携带 `expense/<id>/revision` 字段组令牌，删除与恢复携带 `expense/<id>/lifecycle` 令牌，整修订字段白名单不包含 `receipts`、`revision` 与客户端账单 ID，金额（分）与汇率/数量按命令 DTO 数值提交，命令返回的修订映射为前端 `Expense`；未绑定计划走在线账单路由，并发进入绑定时重读基线改走命令。
 - 附件上传与墓碑删除：Web 会话通过 `POST /api/plans/:planId/sync-commands/attachments/blobs` 上传 blob（解析请求体前校验 active 成员、`expense:create` 能力与绑定库；MIME 白名单、大小与配额；原子写 blob 并登记 `sync_blobs`/配额），成功后发 `attachment.add` 命令带基线；删除走 `attachment.delete` 墓碑命令并携带 `expense/<id>/revision`、`attachment/<id>/lifecycle` 字段组令牌，不直接写 `receipts_json` 或账单 revision。下载走 `GET /api/plans/:planId/sync-commands/attachments/:attachmentId/content`（成员与绑定校验、安全响应头）；未绑定计划使用在线路由，并发进入绑定时重读基线。ReceiptDialog 提供删除入口。
 - 草稿采纳走命令层单事务且幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计，重试不重复落版本。
-- 已绑定计划支持 MCP 与平台 AI 的读取与正式写回：`create_version` / `POST /api/ai-generations/:jobId/adopt` 在已绑定计划上分别执行 `version.create` / `draft.adopt` 命令，按目标计划当前有效成员身份解析 actor，复用命令层实体上限/配额、幂等回执、`plan.command.apply` 审计与 `409 CONFLICT` 冲突错误（不跟随 Web 基线令牌，凭 `expected_active_version_id` 校验并发）；未绑定计划沿用在线服务（版本幂等/草稿采纳）；临时草稿生成保持原路径。
+- 已绑定计划支持 MCP 与平台 AI 的读取与正式写回：`create_version` / `POST /api/ai-generations/:jobId/adopt` 在已绑定计划上分别执行 `version.create` / `draft.adopt` 命令，按目标计划当前有效成员身份解析 actor，复用命令层实体上限/配额、幂等回执、`plan.command.apply` 审计与 `409 CONFLICT` 冲突错误（不跟随 Web 基线令牌，凭 `expected_active_version_id` 校验并发）；未绑定计划沿用在线服务（版本幂等/草稿采纳）；临时草稿生成保持原路径。MCP 直写工具（`create_version` / `adopt_draft`）默认不暴露，需超管在平台 MCP 接入配置中显式开启 `allow_direct_write`，关闭 MCP 接入时不保留该能力。
 
 ### 8.6 受控恢复
 
@@ -456,7 +456,7 @@
 | 字段组、匿名成员、版本、账单、附件写入 | 本地服务 | 现有在线路由 | 仅命令层，带基线令牌 |
 | 草稿与 AI 临时生成 | 允许 | 允许 | 允许临时生成 |
 | 草稿/AI 正式采纳 | 本地服务 | 现有路径 | 仅命令层单事务采纳 |
-| MCP 与平台 AI 正式写回 | 不适用 | 保持现有行为 | 仅读取 + `version.create` / `draft.adopt` 命令写回（按有效成员身份解析 actor） |
+| MCP 与平台 AI 正式写回 | 不适用 | 保持现有行为 | 仅读取 + `version.create` / `draft.adopt` 命令写回（按有效成员身份解析 actor）；MCP 直写工具需平台开启 `allow_direct_write`（默认关闭） |
 | 计划删除/恢复（回收站） | 仅本地删除 | 在线 owner 路由；删除即撤销全部公开分享链接并审计，恢复不重新生效 | 仅命令层 `plan.delete`/`plan.restore`；同样撤销分享、保留绑定与成员并写生命周期审计 |
 | 彻底删除整计划 | 仅本地删除 | 在线 owner 二次确认（`POST /api/plans/:planId/purge`，先经引用预检；阻塞引用返回 409 并写失败审计） | 在线 owner 二次确认（统一 purge 路由或 `sync-commands/purge`，先经引用预检）或回收站到期（默认 30 天）自动执行的库级清除 |
 | 投影只读与管理视图 | 不适用 | 现有路径 | 由投影与读模型提供 |

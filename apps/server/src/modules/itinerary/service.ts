@@ -267,7 +267,7 @@ export async function createVersion(
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },
-      error instanceof Error ? error.message : '行程未通过行程校验',
+      error instanceof Error ? error.message : '行程校验未通过',
     );
   }
   const trip = prepared.trip;
