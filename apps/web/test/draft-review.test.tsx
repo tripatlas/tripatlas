@@ -355,11 +355,14 @@ function makeDraft(overrides: Partial<DraftView> = {}): DraftView {
   };
 }
 
+type DraftReviewEntry = string | { pathname: string; state?: Record<string, unknown> };
+
 function renderPage(
-  initialEntry: string | { pathname: string; state?: Record<string, unknown> } = '/plans/plan_1/drafts/draft_1',
+  initialEntry: DraftReviewEntry | DraftReviewEntry[] = '/plans/plan_1/drafts/draft_1',
 ): ReturnType<typeof render> {
+  const initialEntries = Array.isArray(initialEntry) ? initialEntry : [initialEntry];
   return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
+    <MemoryRouter initialEntries={initialEntries}>
       <Routes>
         <Route path="/plans/:planId/drafts/:draftId" element={<DraftReviewPage />} />
         <Route path="/plans/:planId/drafts" element={<div>草稿列表占位</div>} />
@@ -796,10 +799,13 @@ describe('打回流程：基准版本与错误提示', () => {
 
 describe('返回按进入来源逐层退回', () => {
   it('AI 草稿评审页：从外部 AI 抽屉进入时返回到导入页', async () => {
-    renderPage({
-      pathname: '/plans/plan_1/drafts/draft_1',
-      state: { origin: ['/plans/plan_1/itinerary', '/plans/plan_1/import'] },
-    });
+    renderPage([
+      '/plans/plan_1/import',
+      {
+        pathname: '/plans/plan_1/drafts/draft_1',
+        state: { origin: ['/plans/plan_1/itinerary', '/plans/plan_1/import'] },
+      },
+    ]);
     await screen.findByTestId('draft-change-list');
     const back = screen.getByTestId('draft-review-back');
     expect(back.getAttribute('aria-label')).toBe('返回');

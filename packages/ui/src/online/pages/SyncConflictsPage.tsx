@@ -31,7 +31,7 @@ import {
   useRefreshOnFocus,
   useSyncPortRefresh,
 } from '../hooks/useRefreshOnFocus.js';
-import { resolveBackTarget } from '../lib/navigation.js';
+import { navigateBack } from '../lib/navigation.js';
 import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
 
 export function SyncConflictsPage(): JSX.Element {
@@ -68,8 +68,7 @@ export function SyncConflictsPage(): JSX.Element {
   );
 
   function handleBack() {
-    const target = resolveBackTarget(location, `/plans/${encodeURIComponent(planId)}/profile`);
-    navigate(target.to, { state: target.state });
+    navigateBack(location, navigate, `/plans/${encodeURIComponent(planId)}/profile`);
   }
 
   async function handleResolve(conflict: OnlineSyncConflict, candidateId: string) {

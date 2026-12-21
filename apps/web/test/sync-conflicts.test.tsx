@@ -100,6 +100,7 @@ describe('同步冲突解决页', () => {
       <OnlineServicesProvider services={services}>
         <MemoryRouter
           initialEntries={[
+            `/plans/${PLAN_ID}/itinerary?from=home`,
             {
               pathname: `/plans/${PLAN_ID}/conflicts`,
               search: '',

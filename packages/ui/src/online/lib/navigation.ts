@@ -1,10 +1,12 @@
 /**
- * 深层页面（导入、草稿确认、草稿评审）的来源栈与返回行为。
+ * 深层页面（导入、草稿确认、草稿评审、同步冲突）的来源栈与返回行为。
  * ---------------------------------------------------------------
  * - 进入深层页面时把当前路径压入 `location.state.origin`；
- * - 返回只弹出最近一层，不依赖浏览器历史，刷新 / 直接打开时使用兜底路径；
+ * - 带来源栈返回时直接回退一条历史（不再压入新条目），避免两个页面的返回按钮互相跳转；
+ * - 直接打开 / 刷新没有来源栈时回到兜底路径；
  * - 不改变 URL 结构，只通过路由 state 传递。
  */
+import type { NavigateFunction } from 'react-router-dom';
 
 /** 路由 state 中携带的来源路径栈。 */
 export interface OriginState {
@@ -33,7 +35,23 @@ export function buildOriginState(location: OriginLocation): { origin: string[] }
   return { origin: [...stack, here] };
 }
 
-/** 解析「返回」目标：有来源栈则弹出一层，否则回到兜底路径。 */
+/**
+ * 按来源返回上一层：带 origin 栈时直接回退一条历史（不入栈），
+ * 避免两个页面的返回按钮互相压栈导致反复跳转；直接打开 / 刷新时回到兜底路径。
+ */
+export function navigateBack(
+  location: OriginLocation,
+  navigate: NavigateFunction,
+  fallback: string,
+): void {
+  if (originStackOf(location.state).length > 0) {
+    void navigate(-1);
+    return;
+  }
+  void navigate(fallback);
+}
+
+/** 解析「返回」目标：有来源栈则弹出一层，否则回到兜底路径（供需要显式目标路径的场景使用）。 */
 export function resolveBackTarget(
   location: OriginLocation,
   fallback: string,

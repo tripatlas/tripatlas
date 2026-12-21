@@ -18,7 +18,7 @@ import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { PageHeader } from '../components/PageHeader.js';
-import { resolveBackTarget, scrollElementToTop } from '../lib/navigation.js';
+import { navigateBack, scrollElementToTop } from '../lib/navigation.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import type { DiffTargets, TripDiff } from '@tripatlas/core/edit';
 
@@ -78,11 +78,10 @@ export function DraftReviewPage(): JSX.Element {
     });
   }, []);
 
-  /** 按来源返回上一层；直接打开或刷新时回到草稿列表。 */
+  /** 按来源返回上一层；直接打开或刷新时回到草稿列表；有来源时回退历史避免压栈来回跳。 */
   const handleBack = useCallback((): void => {
     if (!planId) return;
-    const target = resolveBackTarget(location, `/plans/${planId}/drafts`);
-    navigate(target.to, { state: target.state });
+    navigateBack(location, navigate, `/plans/${planId}/drafts`);
   }, [location, navigate, planId]);
 
   /** 读草稿；不预取版本列表 / 版本内容。 */

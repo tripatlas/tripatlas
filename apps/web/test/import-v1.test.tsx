@@ -231,6 +231,7 @@ describe('导入页导航与返回来源', () => {
     seedPlan(userId);
     render(<App />);
     await waitFor(() => expect(document.querySelector('.ta-shell')).toBeTruthy(), { timeout: 10000 });
+    await router.navigate('/templates?mode=template&plan=plan_import');
     await router.navigate(`/plans/${PLAN_ID}/import`, {
       state: { origin: ['/templates?mode=template&plan=plan_import'] },
     });

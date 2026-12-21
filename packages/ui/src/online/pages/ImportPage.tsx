@@ -25,7 +25,7 @@ import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { pickHostFiles } from '../host.js';
 import { parseTripV1Json } from '../lib/tripJson.js';
-import { buildOriginState, resolveBackTarget } from '../lib/navigation.js';
+import { buildOriginState, navigateBack } from '../lib/navigation.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useOnlineServices } from '../services.js';
 
@@ -154,8 +154,7 @@ export function ImportPage(): JSX.Element {
         title="导入行程"
         subtitle="粘贴或选择行程 JSON 文件；确认前可在本页完整预览，校验通过后再写入计划。"
         onBack={() => {
-          const target = resolveBackTarget(location, `/plans/${planId}/itinerary`);
-          navigate(target.to, { state: target.state });
+          navigateBack(location, navigate, `/plans/${planId}/itinerary`);
         }}
         backTestId="import-back"
       />
