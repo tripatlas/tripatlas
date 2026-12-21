@@ -31,6 +31,18 @@ export function tokenRadius(
 /** 全局 CSS 变量块（注入 `<style id="ta-tokens">`，供 Tailwind 的 `var(--…)` 使用）。 */
 export const TOKENS_CSS: string = tokensToCss();
 
+/**
+ * 幂等注入全局令牌样式（`<style id="ta-tokens">`）。
+ * 共享应用根挂载时统一调用，宿主（Web / 移动端 / 视觉回归夹具）无需各自重复注入。
+ */
+export function ensureTokensInjected(): void {
+  if (typeof document === 'undefined' || document.getElementById('ta-tokens')) return;
+  const style = document.createElement('style');
+  style.id = 'ta-tokens';
+  style.textContent = TOKENS_CSS;
+  (document.head ?? document.documentElement).appendChild(style);
+}
+
 /** 中文字体栈（与渲染器一致，保证同一台设备上的观感一致）。 */
 export const FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';

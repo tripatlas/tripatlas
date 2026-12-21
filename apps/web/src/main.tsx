@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------
  * 启动顺序：
  * 1. 注入全局样式令牌（`:root{…}`）—— 值来自 `@tripatlas/core/styles`
- * 的 `BASE_TOKENS`，**不在 CSS 文件里硬编码颜色**；
+ * 的 `BASE_TOKENS`，由共享 `OnlineApp` 挂载前幂等注入，**不在 CSS 文件里硬编码颜色**；
  * 2. 挂载 React 根节点。
  */
 
@@ -11,7 +11,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { configureApiBaseUrl } from './services/http/client';
-import { setHostPort, TOKENS_CSS } from '@tripatlas/ui/online';
+import { setHostPort } from '@tripatlas/ui/online';
 import { createBrowserHostPort } from './host';
 // 注入 Web 宿主地图凭证：必须在首屏渲染地图前执行，否则共享适配器拿不到 key。
 import './mapProvider';
@@ -19,16 +19,6 @@ import './mapProvider';
 // 启动时注入 API 基地址：请求、上传与下载地址统一由此派生。
 configureApiBaseUrl(import.meta.env.VITE_API_BASE_URL as string | undefined);
 
-/** 注入全局令牌样式（幂等）。 */
-function injectTokens(): void {
-  if (document.getElementById('ta-tokens')) return;
-  const style = document.createElement('style');
-  style.id = 'ta-tokens';
-  style.textContent = TOKENS_CSS;
-  document.head.appendChild(style);
-}
-
-injectTokens();
 setHostPort(createBrowserHostPort());
 
 const container = document.getElementById('root');

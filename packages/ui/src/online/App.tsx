@@ -2,11 +2,11 @@
  * 共享应用根组件（共享 UI + 宿主注入的认证、服务、能力与路由适配器）。
  */
 
-import { useMemo } from 'react';
+import { useInsertionEffect, useMemo } from 'react';
 import CssBaseline from '@mui/material/CssBaseline';
 import { ThemeProvider } from '@mui/material/styles';
 import type { CapabilityProfile } from '@tripatlas/core';
-import { appTheme } from './theme.js';
+import { appTheme, ensureTokensInjected } from './theme.js';
 import {
   OnlineAuthProvider,
   SessionProvider,
@@ -38,6 +38,10 @@ export function OnlineApp({
   capabilities = CLOUD_CAPABILITIES,
   router,
 }: OnlineAppProps): JSX.Element {
+  // 首帧绘制前注入共享 CSS 变量，所有宿主与视觉回归夹具共用同一份令牌真源。
+  useInsertionEffect(() => {
+    ensureTokensInjected();
+  }, []);
   const localAuth = useMemo(() => createLocalAuthPort(), []);
   const authPort = auth ?? localAuth;
   return (

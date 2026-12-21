@@ -5,7 +5,6 @@ import { createRoot } from 'react-dom/client';
 
 import {
   OnlineApp,
-  TOKENS_CSS,
   createOnlineRouter,
   setHostPort,
   setMapCredentialProvider,
@@ -77,15 +76,6 @@ const bootMark = performance.now();
 const log = (line: string) => {
   console.log(`[PROBE] ${line}`);
 };
-
-/** 注入共享设计令牌（与 Web 同源，来自 core BASE_TOKENS）。 */
-function injectTokens(): void {
-  if (document.getElementById('ta-tokens')) return;
-  const style = document.createElement('style');
-  style.id = 'ta-tokens';
-  style.textContent = TOKENS_CSS;
-  document.head.appendChild(style);
-}
 
 async function boot(): Promise<void> {
   const container = document.getElementById('root');
@@ -181,8 +171,6 @@ async function boot(): Promise<void> {
     overlayHistory,
     getLocationHash: () => window.location.hash,
   });
-
-  injectTokens();
 
   // Android 返回键：优先关闭压入历史的浮层，其次回退共享路由历史，已到根路由时退出应用。
   void CapacitorApp.addListener('backButton', () => {
