@@ -315,6 +315,30 @@ export function SettingsPage(): JSX.Element {
     }
   };
 
+  const savedAiSnapshot = aiConfig
+    ? JSON.stringify({
+        protocol: aiConfig.protocol ?? 'openai_chat',
+        base_url: aiConfig.base_url.trim(),
+        model: aiConfig.model.trim(),
+        reasoning_effort: aiConfig.reasoning_effort,
+        max_tokens_mode: aiConfig.max_tokens_mode,
+        max_tokens: aiConfig.max_tokens_mode === 'custom' && aiConfig.max_tokens !== null ? String(aiConfig.max_tokens) : '',
+        timeout_mode: aiConfig.timeout_mode,
+        timeout_seconds: aiConfig.timeout_mode === 'custom' && aiConfig.timeout_seconds !== null ? String(aiConfig.timeout_seconds) : '',
+      })
+    : '';
+  const aiFormSnapshot = JSON.stringify({
+    protocol: aiForm.protocol,
+    base_url: aiForm.base_url.trim(),
+    model: aiForm.model.trim(),
+    reasoning_effort: aiForm.reasoning_effort,
+    max_tokens_mode: aiForm.max_tokens_mode,
+    max_tokens: aiForm.max_tokens_mode === 'custom' ? aiForm.max_tokens : '',
+    timeout_mode: aiForm.timeout_mode,
+    timeout_seconds: aiForm.timeout_mode === 'custom' ? aiForm.timeout_seconds : '',
+  });
+  const aiDirty = Boolean(aiConfig) && (aiForm.api_key.trim() !== '' || aiFormSnapshot !== savedAiSnapshot);
+
   const handleExportBackup = async (): Promise<void> => {
     if (!dataAdmin) return;
     setDataBusy(true);
@@ -543,25 +567,38 @@ export function SettingsPage(): JSX.Element {
         ) : null}
 
         {!accountsEnabled ? (
-        <Paper variant="outlined" sx={{ p: 2 }} data-testid="settings-ai-card">
-          <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
-            我的 AI 服务
-          </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Key 只写不读；配置保存在本机安全存储。未配置时可继续离线使用全部本地数据功能。
-          </Typography>
+        <Paper variant="outlined" className="ta-generate-block" data-testid="settings-ai-card">
+          <div className="ta-generate-block__head">
+            <div>
+              <div className="ta-generate-block__title">我的 AI 服务</div>
+              <p className="ta-generate-block__hint">
+                Key 只写不读；配置保存在本机安全存储。未配置时可继续离线使用全部本地数据功能。
+              </p>
+            </div>
+          </div>
           {aiLoading ? (
             <Typography variant="body2" color="text.secondary">正在读取 AI 配置…</Typography>
           ) : (
             <>
-              <Typography variant="body2" sx={{ mb: 1.5 }} data-testid="settings-ai-status">
-                {aiConfig?.configured
-                  ? `当前已配置：${aiConfig.protocol ? AI_PROTOCOL_LABELS[aiConfig.protocol as AiProtocol] : ''} · ${aiConfig.model} · Key ${aiConfig.key_hint ?? '••••'}`
-                  : '尚未配置个人 AI 服务'}
-                {aiConfig?.last_test.tested_at
-                  ? ` · 最近测试：${aiConfig.last_test.ok ? '通过' : `失败（${aiConfig.last_test.code ?? '未知原因'}）`}（${formatDateTime(aiConfig.last_test.tested_at)}）`
-                  : ''}
-              </Typography>
+              <div className="ta-meta-chips" data-testid="settings-ai-status">
+                {aiConfig?.configured ? (
+                  <>
+                    <span className="ta-meta-chip ta-meta-chip--ok">当前已配置</span>
+                    {aiConfig.protocol ? (
+                      <span className="ta-meta-chip">{AI_PROTOCOL_LABELS[aiConfig.protocol as AiProtocol]}</span>
+                    ) : null}
+                    <span className="ta-meta-chip">{aiConfig.model}</span>
+                    <span className="ta-meta-chip">Key {aiConfig.key_hint ?? '••••'}</span>
+                  </>
+                ) : (
+                  <span className="ta-meta-chip">尚未配置个人 AI 服务</span>
+                )}
+                {aiConfig?.last_test.tested_at ? (
+                  <span className={aiConfig.last_test.ok ? 'ta-meta-chip ta-meta-chip--ok' : 'ta-meta-chip ta-meta-chip--warn'}>
+                    最近测试：{aiConfig.last_test.ok ? '通过' : `失败（${aiConfig.last_test.code ?? '未知原因'}）`}（{formatDateTime(aiConfig.last_test.tested_at)}）
+                  </span>
+                ) : null}
+              </div>
               <AiConfigFields
                 value={aiForm}
                 onChange={(patch) => {
@@ -584,7 +621,7 @@ export function SettingsPage(): JSX.Element {
                     : `连接失败：${aiTestResult.message}${aiTestResult.code ? `（${aiTestResult.code}）` : ''}`}
                 </Alert>
               ) : null}
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 2 }}>
+              <div className="ta-generate-actions">
                 <Button variant="contained" onClick={() => void handleSaveAi()} disabled={aiBusy} data-testid="settings-ai-save">
                   {aiBusy ? '处理中…' : '保存配置'}
                 </Button>
@@ -596,7 +633,12 @@ export function SettingsPage(): JSX.Element {
                     清除配置
                   </Button>
                 ) : null}
-              </Stack>
+              </div>
+              {aiDirty ? (
+                <p className="ta-generate-dirty ta-small ta-muted" data-testid="settings-ai-dirty">
+                  有未保存的修改。
+                </p>
+              ) : null}
             </>
           )}
         </Paper>

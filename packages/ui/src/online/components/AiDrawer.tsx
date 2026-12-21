@@ -11,14 +11,12 @@
 import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
-import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
 import IconButton from '@mui/material/IconButton';
+import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import useMediaQuery from '@mui/material/useMediaQuery';
 import { Icon } from './Icon.js';
 
 import {
@@ -113,24 +111,6 @@ const DEFAULT_CHANNELS: AiChannels = {
   readonly_text: true,
 };
 
-function selectedBoxSx(selected: boolean, disabled = false): Record<string, unknown> {
-  return {
-    cursor: disabled ? 'not-allowed' : 'pointer',
-    userSelect: 'none',
-    px: 1.5,
-    py: 1,
-    borderRadius: 1,
-    border: '1px solid',
-    borderColor: selected ? 'var(--accent)' : 'var(--line-strong)',
-    background: selected ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'transparent',
-    color: disabled ? 'var(--muted)' : selected ? 'var(--accent)' : 'var(--ink)',
-    fontWeight: selected ? 600 : 400,
-    fontSize: 13,
-    opacity: disabled ? 0.55 : 1,
-    transition: 'all .12s',
-  };
-}
-
 type ParsedFullTrip =
   | { ok: true; trip: Trip; days: number; places: number; warnings: number }
   | { ok: false; message: string };
@@ -152,8 +132,8 @@ export function AiDrawer({
   const accountsEnabled = useAppFeature('accounts');
   const accountTarget = accountsEnabled ? '/account' : '/settings';
   const accountLabel = accountsEnabled ? '个人管理' : '设置';
-  const isMobile = useMediaQuery('(max-width:768px)');
   const [mode, setMode] = useState<'platform' | 'external'>('platform');
+  const [externalChannel, setExternalChannel] = useState<'mcp' | 'prompt'>('mcp');
   const [scenario, setScenario] = useState<ScenarioId>('plan');
   const [channels, setChannels] = useState<AiChannels>(DEFAULT_CHANNELS);
   const [promptCopied, setPromptCopied] = useState(false);
@@ -283,6 +263,12 @@ export function AiDrawer({
     setToast(ok ? message : '复制失败，请手动复制');
     return ok;
   }, []);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const handlePlatformSubmit = useCallback(async (): Promise<void> => {
     if (!source || platformBusy) return;
@@ -598,6 +584,14 @@ export function AiDrawer({
     await handleCopy(text, '纠错提示词已复制，请发给外部 AI 重新输出');
   }, [externalPatchError, externalPatchText, handleCopy, mcpRequirement, parsedExternalPatch]);
 
+  const activeChannel: 'mcp' | 'prompt' = mcpEnabled ? externalChannel : 'prompt';
+  const externalStepActive =
+    parsedExternalPatch?.ok || parsedFullTrip?.ok
+      ? 2
+      : patchPromptCopied || fullPromptCopied || promptCopied
+        ? 1
+        : 0;
+
   const platformAvailable = Boolean(
     options?.can_generate && canWrite && source && (source === 'personal' ? options.personal_configured : options.platform_available),
   );
@@ -616,188 +610,619 @@ export function AiDrawer({
       open={open}
       onClose={onClose}
       data-testid="ai-drawer"
-      PaperProps={isMobile ? { sx: { width: '100vw' } } : undefined}
+      PaperProps={{ className: 'ta-ai-drawer__paper' }}
     >
-      <Box
-        sx={{
-          width: { xs: '100%', sm: 400 },
-          maxWidth: { xs: '100vw', sm: '94vw' },
-          height: '100%',
-          minHeight: 0,
-          display: 'flex',
-          flexDirection: 'column',
-        }}
-      >
-        {isMobile ? (
-          <Box className="ta-ai-drawer__bar">
-            <Typography component="h2" sx={{ fontSize: 16, fontWeight: 700, m: 0 }}>
-              和 AI 改
-            </Typography>
-            <IconButton size="small" aria-label="关闭" onClick={onClose} data-testid="ai-drawer-close">
-              <Icon name="close" size={20} />
-            </IconButton>
-          </Box>
-        ) : null}
-        <Box
-          sx={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: 'auto',
-            overscrollBehavior: 'contain',
-            p: 2,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 1.5,
-          }}
-        >
-        {!isMobile ? (
-          <Box>
-            <Typography variant="h6" sx={{ fontSize: 17, fontWeight: 700 }}>
-              和 AI 改
-            </Typography>
-            <Typography sx={{ mt: 0.5, fontSize: 12.5, color: 'text.secondary' }}>
-              可以直接让平台 AI 基于当前行程生成修改草稿，也可以把修改提示词复制给外部 AI 后粘贴补丁，或用 MCP 连接外部 AI、提供只读材料。
-            </Typography>
-          </Box>
-        ) : (
-          <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-            可以直接让平台 AI 基于当前行程生成修改草稿，也可以把修改提示词复制给外部 AI 后粘贴补丁，或用 MCP 连接外部 AI、提供只读材料。
-          </Typography>
-        )}
+      <div className="ta-flow-layout ta-drawer-sheet">
+        <header className="ta-flow-head">
+          <div className="ta-flow-head__titles">
+            <h2 className="ta-flow-head__title">和 AI 改</h2>
+            <p className="ta-flow-head__subtitle">基于当前行程生成修改草稿，采纳后才生效。</p>
+          </div>
+          <IconButton size="small" aria-label="关闭" onClick={onClose} data-testid="ai-drawer-close">
+            <Icon name="close" size={20} />
+          </IconButton>
+        </header>
 
-        <Box role="tablist" aria-label="AI 修改方式" sx={{ display: 'flex', gap: 1 }}>
-          <Button
-            role="tab"
-            aria-selected={mode === 'platform'}
-            variant={mode === 'platform' ? 'contained' : 'outlined'}
-            size="small"
-            data-testid="ai-mode-platform"
-            onClick={() => setMode('platform')}
-            sx={{ flex: 1 }}
-          >
-            平台 AI 改写
-          </Button>
-          <Button
-            role="tab"
-            aria-selected={mode === 'external'}
-            variant={mode === 'external' ? 'contained' : 'outlined'}
-            size="small"
-            data-testid="ai-mode-external"
-            onClick={() => setMode('external')}
-            sx={{ flex: 1 }}
-          >
-            外部 AI 接入
-          </Button>
-        </Box>
+        <div className="ta-flow-body">
+          <div className="ta-segmented" role="tablist" aria-label="AI 修改方式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'platform'}
+              className={`ta-segmented__btn${mode === 'platform' ? ' ta-segmented__btn--active' : ''}`}
+              data-testid="ai-mode-platform"
+              onClick={() => setMode('platform')}
+            >
+              平台 AI
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'external'}
+              className={`ta-segmented__btn${mode === 'external' ? ' ta-segmented__btn--active' : ''}`}
+              data-testid="ai-mode-external"
+              onClick={() => setMode('external')}
+            >
+              外部 AI
+            </button>
+          </div>
 
-        <Divider />
+          <Paper variant="outlined" className="ta-generate-block">
+            <div className="ta-flow-field">
+              <div className="ta-flow-field__label">改哪儿</div>
+              <div className="ta-choice-row">
+                <button
+                  type="button"
+                  className="ta-choice-chip ta-choice-chip--selected"
+                  data-testid="ai-scope-all"
+                  aria-pressed="true"
+                >
+                  整份
+                </button>
+                {DISABLED_SCOPES.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="ta-choice-chip"
+                    aria-disabled="true"
+                    disabled
+                    data-testid={`ai-scope-${option.value}`}
+                    title="暂不支持局部修改，当前基于整份行程生成修改草稿"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+              <p className="ta-generate-block__hint" style={{ marginTop: 0 }}>
+                当前会基于当前行程生成修改草稿并生成新版本。
+              </p>
+            </div>
 
-        {/* 改哪儿：目前只支持按当前行程整体生成修改草稿，其余置灰。 */}
-        <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>改哪儿</Typography>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-            <Box role="button" data-testid="ai-scope-all" aria-pressed="true" sx={selectedBoxSx(true)}>
-              整份
-            </Box>
-            {DISABLED_SCOPES.map((option) => (
-              <Box
-                key={option.value}
-                role="button"
-                aria-disabled="true"
-                data-testid={`ai-scope-${option.value}`}
-                title="暂不支持局部修改，当前基于整份行程生成修改草稿"
-                sx={selectedBoxSx(false, true)}
-              >
-                {option.label}
-              </Box>
-            ))}
-          </Box>
-          <Typography sx={{ mt: 0.5, fontSize: 11.5, color: 'text.secondary' }}>
-            当前会基于当前行程生成修改草稿并生成新版本。
-          </Typography>
-        </Box>
+            <div className="ta-flow-field">
+              <div className="ta-flow-field__label">想干什么</div>
+              <div className="ta-scenario-grid ta-ai-scenarios">
+                {SCENARIO_ORDER.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`ta-choice-chip ta-scenario-chip${scenario === id ? ' ta-choice-chip--selected' : ''}`}
+                    data-testid={`ai-scenario-${id}`}
+                    aria-pressed={scenario === id}
+                    onClick={() => {
+                      setScenario(id);
+                      setScenarioRequirement(SCENARIO_GUIDE[id]);
+                    }}
+                  >
+                    {SCENARIO_LABELS[id]}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        {/* 想干什么（场景卡） */}
-        <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>想干什么</Typography>
-          <Box className="ta-chipgrid ta-ai-scenarios">
-            {SCENARIO_ORDER.map((id) => (
-              <Box
-                key={id}
-                role="button"
-                data-testid={`ai-scenario-${id}`}
-                aria-pressed={scenario === id}
-                onClick={() => {
-                  setScenario(id);
-                  setScenarioRequirement(SCENARIO_GUIDE[id]);
-                }}
-                sx={selectedBoxSx(scenario === id)}
-              >
-                {SCENARIO_LABELS[id]}
-              </Box>
-            ))}
-          </Box>
-        </Box>
-
-        <TextField
-          label="修改要求（可选）"
-          value={requirement}
-          onChange={(event) => setRequirement(event.target.value)}
-          multiline
-          minRows={2}
-          size="small"
-          fullWidth
-          inputProps={{ 'data-testid': 'ai-edit-requirement', maxLength: 2000 } as InputHTMLAttributes<HTMLInputElement>}
-          placeholder="例如：第二天下午改去喜洱骑行，整体节奏放慢一点"
-        />
+            <div className="ta-flow-field">
+              <TextField
+                label="修改要求（可选）"
+                value={requirement}
+                onChange={(event) => setRequirement(event.target.value)}
+                multiline
+                minRows={2}
+                size="small"
+                fullWidth
+                inputProps={{ 'data-testid': 'ai-edit-requirement', maxLength: 2000 } as InputHTMLAttributes<HTMLInputElement>}
+                placeholder="例如：第二天下午想换成轻松一点的安排"
+              />
+            </div>
+          </Paper>
 
         {mode === 'platform' ? (
-          <>
-            <Box>
-              <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.75 }}>AI 来源</Typography>
-              <Box sx={{ display: 'flex', gap: 1 }}>
-                <Box
-                  role="button"
+          <div className="ta-flow-stack">
+            <Paper variant="outlined" className="ta-generate-block">
+              <div className="ta-generate-block__title">AI 来源</div>
+              <p className="ta-generate-block__hint">选择用你的个人 AI 配置，或使用平台提供的 AI 生成修改草稿。</p>
+              <div className="ta-generate-channel__tabs" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  className={`ta-generate-channel__tab${source === 'personal' ? ' ta-generate-channel__tab--active' : ''}`}
                   data-testid="ai-source-personal"
                   aria-pressed={source === 'personal'}
                   aria-disabled={!options?.personal_configured}
-                  onClick={() => {
-                    if (options?.personal_configured) setSource('personal');
-                  }}
-                  sx={{ ...selectedBoxSx(source === 'personal', !options?.personal_configured), flex: 1 }}
+                  disabled={!options?.personal_configured}
+                  onClick={() => setSource('personal')}
                 >
-                  我的 AI 配置
-                  {options?.personal_model ? (
-                    <span style={{ display: 'block', fontSize: 11, fontWeight: 400 }}>
-                      {options.personal_model}
-                    </span>
-                  ) : null}
-                </Box>
-                <Box
-                  role="button"
+                  <span className="ta-generate-channel__title">我的 AI 配置</span>
+                  <span className="ta-generate-channel__desc">
+                    {options?.personal_model ?? '使用你在个人管理中保存的 AI 服务'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`ta-generate-channel__tab${source === 'platform' ? ' ta-generate-channel__tab--active' : ''}`}
                   data-testid="ai-source-platform"
                   aria-pressed={source === 'platform'}
                   aria-disabled={!options?.platform_available}
-                  onClick={() => {
-                    if (options?.platform_available) setSource('platform');
-                  }}
-                  sx={{ ...selectedBoxSx(source === 'platform', !options?.platform_available), flex: 1 }}
+                  disabled={!options?.platform_available}
+                  onClick={() => setSource('platform')}
                 >
-                  平台 AI
-                  {options?.platform_model ? (
-                    <span style={{ display: 'block', fontSize: 11, fontWeight: 400 }}>
-                      {options.platform_model}
-                      {options.platform_remaining !== null ? ` · 今日剩余 ${options.platform_remaining} 次` : ''}
+                  <span className="ta-generate-channel__title">平台 AI</span>
+                  <span className="ta-generate-channel__desc">
+                    {options?.platform_model
+                      ? `${options.platform_model}${options.platform_remaining !== null ? ` · 今日剩余 ${options.platform_remaining} 次` : ''}`
+                      : '由平台统一提供'}
+                  </span>
+                </button>
+              </div>
+              <p className="ta-generate-block__hint" style={{ marginTop: 12 }}>
+                会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；计划名称、日期、人数与账单不受影响，采纳前可在评审页查看改动，旧版本保留可恢复。
+              </p>
+            </Paper>
+          </div>
+        ) : (
+          <>
+            {mcpEnabled ? (
+              <div className="ta-generate-channel" data-testid="ai-channel-picker">
+                <div className="ta-generate-block__title">选择外部 AI 接入方式</div>
+                <div className="ta-generate-channel__tabs" role="tablist" aria-label="选择外部 AI 接入方式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeChannel === 'mcp'}
+                    className={`ta-generate-channel__tab${activeChannel === 'mcp' ? ' ta-generate-channel__tab--active' : ''}`}
+                    data-testid="ai-channel-mcp"
+                    onClick={() => setExternalChannel('mcp')}
+                  >
+                    <span className="ta-generate-channel__title">
+                      MCP 直连
+                      <span className="ta-generate-chip-recommend">推荐</span>
                     </span>
-                  ) : null}
-                </Box>
-              </Box>
-            </Box>
+                    <span className="ta-generate-channel__desc">连接后由 AI 直接读取计划并提交待审草稿</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeChannel === 'prompt'}
+                    className={`ta-generate-channel__tab${activeChannel === 'prompt' ? ' ta-generate-channel__tab--active' : ''}`}
+                    data-testid="ai-channel-prompt"
+                    onClick={() => setExternalChannel('prompt')}
+                  >
+                    <span className="ta-generate-channel__title">复制提示词</span>
+                    <span className="ta-generate-channel__desc">把提示词发给任意外部 AI，再粘贴返回的 JSON 导入</span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
 
-            <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.7 }}>
-              会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；计划名称、日期、人数与账单不受影响，采纳前可在评审页查看改动，旧版本保留可恢复。
-            </Typography>
+            <ExternalAiSteps
+              steps={
+                activeChannel === 'mcp' && mcpEnabled
+                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页确认采纳']
+                  : ['复制提示词给外部 AI', 'AI 返回补丁或完整 JSON', '粘贴回复并生成草稿']
+              }
+              active={activeChannel === 'mcp' && mcpEnabled ? (promptCopied ? 1 : 0) : externalStepActive}
+              testId="ai-external-steps"
+            />
 
+            {mcpEnabled ? (
+              activeChannel === 'mcp' ? (
+                <div className="ta-flow-stack">
+                  <Paper variant="outlined" className="ta-generate-block" data-testid="ai-mcp-card">
+                    <div className="ta-generate-block__title">① 连接 MCP</div>
+                    <p className="ta-generate-block__hint">
+                      生成连接令牌并粘贴到支持 MCP 的 AI 客户端（Claude / ChatGPT / Cursor 等）。
+                    </p>
+                    <div style={{ marginTop: 10 }}>
+                      <McpConnectionPanel
+                        access={mcpAccess}
+                        loading={mcp.loading}
+                        error={mcp.error}
+                        busy={mcp.busy}
+                        isSuperAdmin={permissions.isSuperAdmin}
+                        onGenerateToken={async () => {
+                          const next = await mcp.generateToken();
+                          if (next?.enabled) {
+                            setChannels((prev) => ({
+                              ...prev,
+                              mcp: { ...prev.mcp, token_ready: true, endpoint: next.endpoint },
+                            }));
+                          }
+                          return next;
+                        }}
+                        onCopy={(text, okMessage) => void handleCopy(text, okMessage)}
+                      />
+                    </div>
+                  </Paper>
+                  <Paper variant="outlined" className="ta-generate-block">
+                    <McpPromptBlock
+                      prefix="ai-mcp"
+                      title="② 复制使用提示词"
+                      prompt={mcpPrompt}
+                      copied={promptCopied}
+                      onCopy={() => {
+                        void handleCopy(mcpPrompt, '使用提示词已复制').then((ok) => {
+                          if (ok) setPromptCopied(true);
+                        });
+                      }}
+                      disabledHint={!mcpReady ? '先完成上面的连接配置，再复制使用提示词。' : null}
+                    />
+                    <p className="ta-ai-muted-note" data-testid="ai-mcp-existing-note">
+                      该计划已有行程（v{baseVersionNo ?? 1}）：AI 会按计划资料生成一份新的整份草稿，采纳后替换当前版本；不会自动修改正式行程。
+                    </p>
+                    <p className="ta-ai-muted-note">
+                      AI 提交后会返回评审链接，也可以回到计划页的「草稿」Tab 里确认采纳。
+                    </p>
+                  </Paper>
+                </div>
+              ) : null
+            ) : (
+              <Paper variant="outlined" className="ta-generate-block" data-testid="ai-mcp-card">
+                <div className="ta-notice ta-notice--info">
+                  <div className="ta-notice__body">
+                    平台暂未开启外部 AI 接入（MCP），可复制提示词给任意外部 AI，或使用下方的只读材料。
+                  </div>
+                </div>
+              </Paper>
+            )}
+
+            {activeChannel === 'prompt' ? (
+              <div className="ta-flow-stack" data-testid="ai-external-patch-card">
+                <Paper variant="outlined" className="ta-generate-block">
+                  <div className="ta-generate-block__title">① 复制提示词给外部 AI</div>
+                  <p className="ta-generate-block__hint">
+                    把提示词发给任意外部 AI，再把它的回复原样粘贴到下一步。校验通过后会先生成待审草稿，在评审页可以完整预览改动并确认采纳。
+                  </p>
+                  {editableBaseTrip && externalPatchPrompt ? (
+                    <>
+                      <div className="ta-segmented" role="tablist" aria-label="外部 AI 回复格式" style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={patchMode === 'patch'}
+                          className={`ta-segmented__btn${patchMode === 'patch' ? ' ta-segmented__btn--active' : ''}`}
+                          data-testid="ai-external-mode-patch"
+                          onClick={() => setPatchMode('patch')}
+                        >
+                          局部补丁（推荐）
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={patchMode === 'full'}
+                          className={`ta-segmented__btn${patchMode === 'full' ? ' ta-segmented__btn--active' : ''}`}
+                          data-testid="ai-external-mode-full"
+                          onClick={() => setPatchMode('full')}
+                        >
+                          整份行程 JSON
+                        </button>
+                      </div>
+                      {patchMode === 'patch' ? (
+                        <>
+                          <details className="ta-ai-prompt-details" data-testid="ai-external-prompt-details">
+                            <summary>查看提示词（约 {externalPatchPrompt.length} 字）</summary>
+                            <TextField
+                              multiline
+                              fullWidth
+                              minRows={4}
+                              value={externalPatchPrompt}
+                              InputProps={{ readOnly: true }}
+                              inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
+                            />
+                          </details>
+                          <ExternalAiScopeChips items={patchPromptScope} testId="ai-external-prompt-scope" />
+                          <div className="ta-generate-actions">
+                            <Button
+                              size="small"
+                              variant="contained"
+                              data-testid="ai-external-prompt-copy"
+                              onClick={() => {
+                                void handleCopy(externalPatchPrompt, '修改提示词已复制').then((ok) => {
+                                  if (ok) setCopiedPatchPrompt(externalPatchPrompt);
+                                });
+                              }}
+                            >
+                              {patchPromptCopied ? '已复制' : '复制修改提示词'}
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              data-testid="ai-external-patch-file"
+                              onClick={() => void handlePickJsonFile('patch')}
+                            >
+                              选择 JSON 文件
+                            </Button>
+                          </div>
+                          {patchFileName ? (
+                            <p className="ta-ai-file-row__name" style={{ marginTop: 6 }}>{patchFileName}</p>
+                          ) : null}
+                          {patchPromptDirty ? (
+                            <p className="ta-generate-dirty ta-small ta-muted" data-testid="ai-external-prompt-dirty">
+                              修改要求或行程已变化，提示词已更新，请重新复制。
+                            </p>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>
+                          <p className="ta-generate-block__hint" style={{ marginTop: 10 }}>
+                            适合大改或 AI 不按补丁格式回复时使用：复制整份修改提示词，让外部 AI 返回完整行程 JSON，粘贴回来后先校验再生成待审草稿。
+                          </p>
+                          <details className="ta-ai-prompt-details" data-testid="ai-external-full-prompt-details">
+                            <summary>查看整份修改提示词（约 {externalFullPrompt.length} 字）</summary>
+                            <TextField
+                              multiline
+                              fullWidth
+                              minRows={3}
+                              value={externalFullPrompt}
+                              InputProps={{ readOnly: true }}
+                              inputProps={{ 'data-testid': 'ai-external-full-prompt-text' }}
+                            />
+                          </details>
+                          <div className="ta-generate-actions">
+                            <Button
+                              size="small"
+                              variant="contained"
+                              data-testid="ai-external-full-prompt-copy"
+                              onClick={() => {
+                                void handleCopy(externalFullPrompt, '整份修改提示词已复制').then((ok) => {
+                                  if (ok) setCopiedFullPrompt(externalFullPrompt);
+                                });
+                              }}
+                            >
+                              {fullPromptCopied ? '已复制' : '复制整份修改提示词'}
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              data-testid="ai-external-full-file"
+                              onClick={() => void handlePickJsonFile('full')}
+                            >
+                              选择 JSON 文件
+                            </Button>
+                          </div>
+                          {fullJsonPickedName ? (
+                            <p className="ta-ai-file-row__name" style={{ marginTop: 6 }}>{fullJsonPickedName}</p>
+                          ) : null}
+                          {fullPromptDirty ? (
+                            <p className="ta-generate-dirty ta-small ta-muted" data-testid="ai-external-full-prompt-dirty">
+                              修改要求或行程已变化，提示词已更新，请重新复制。
+                            </p>
+                          ) : null}
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <p className="ta-ai-muted-note" style={{ marginTop: 10 }} data-testid="ai-external-prompt-missing">
+                      当前版本缺少可编辑的行程数据，暂时无法生成修改提示词；请刷新到最新版本。
+                    </p>
+                  )}
+                </Paper>
+
+                {editableBaseTrip && externalPatchPrompt ? (
+                  <Paper variant="outlined" className="ta-generate-block">
+                    <div className="ta-generate-block__title">② 粘贴 AI 回复</div>
+                    <p className="ta-generate-block__hint">
+                      {patchMode === 'patch'
+                        ? '粘贴外部 AI 返回的补丁 JSON，校验通过后生成待审草稿。'
+                        : '粘贴外部 AI 返回的完整行程 JSON，校验通过后生成待审草稿。'}
+                    </p>
+                    {patchMode === 'patch' ? (
+                      <>
+                        <TextField
+                          sx={{ mt: 1.5 }}
+                          multiline
+                          fullWidth
+                          minRows={3}
+                          label="粘贴外部 AI 返回的补丁 JSON"
+                          placeholder='{"reply":"…","ops":[…]}'
+                          value={externalPatchText}
+                          onChange={(event) => {
+                            setExternalPatchText(event.target.value);
+                            setExternalPatchError(null);
+                            setExternalPatchFailureKind(null);
+                            setExternalPatchReply(null);
+                          }}
+                          inputProps={{ 'data-testid': 'ai-external-patch-input' }}
+                        />
+                        {parsedExternalPatch ? (
+                          parsedExternalPatch.ok ? (
+                            externalPatchSummary && externalPatchSummary.total > 0 ? (
+                              <Alert severity="success" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-preview">
+                                {externalPatchSummary.text}
+                                {parsedExternalPatch.reply ? ` · AI 说明：${parsedExternalPatch.reply}` : ''}
+                              </Alert>
+                            ) : (
+                              <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-answer">
+                                AI 这次没有给出需要应用的改动
+                                {parsedExternalPatch.reply ? `：${parsedExternalPatch.reply}` : ''}
+                              </Alert>
+                            )
+                          ) : (
+                            <Alert
+                              severity="error"
+                              sx={{ mt: 1, fontSize: 12 }}
+                              data-testid="ai-external-patch-live-error"
+                              {...(parsedExternalPatch.failure_kind ? { 'data-failure-kind': parsedExternalPatch.failure_kind } : {})}
+                            >
+                              {parsedExternalPatch.message}
+                            </Alert>
+                          )
+                        ) : null}
+                        <div className="ta-sticky-action">
+                          <Button
+                            size="small"
+                            variant="contained"
+                            fullWidth
+                            className="ta-ai-external-actions"
+                            data-testid="ai-external-patch-apply"
+                            disabled={!canWrite || externalPatchBusy || !externalPatchText.trim()}
+                            onClick={() => void handleApplyExternalPatch()}
+                          >
+                            {externalPatchBusy ? '正在应用…' : '应用补丁并预览草稿'}
+                          </Button>
+                        </div>
+                        {!canWrite ? (
+                          <p className="ta-ai-muted-note">需要行程编辑权限才能应用补丁并生成草稿。</p>
+                        ) : null}
+                        {(parsedExternalPatch !== null && !parsedExternalPatch.ok) || externalPatchError ? (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            sx={{ mt: 1 }}
+                            data-testid="ai-external-patch-fix-copy"
+                            onClick={() => void handleCopyPatchRepair()}
+                          >
+                            复制纠错提示词让 AI 重试
+                          </Button>
+                        ) : null}
+                        {externalPatchError ? (
+                          <Alert
+                            severity="error"
+                            sx={{ mt: 1, fontSize: 12 }}
+                            data-testid="ai-external-patch-error"
+                            {...(externalPatchFailureKind ? { 'data-failure-kind': externalPatchFailureKind } : {})}
+                          >
+                            {externalPatchError}
+                          </Alert>
+                        ) : null}
+                        {externalPatchReply ? (
+                          <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-reply">
+                            {externalPatchReply}
+                          </Alert>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <TextField
+                          sx={{ mt: 1.5 }}
+                          multiline
+                          fullWidth
+                          minRows={3}
+                          label="粘贴外部 AI 返回的完整行程 JSON"
+                          placeholder='{"v":1,"title":"…","places":{…},"days":[…]}'
+                          value={fullJsonText}
+                          onChange={(event) => {
+                            setFullJsonText(event.target.value);
+                            setFullJsonError(null);
+                          }}
+                          inputProps={{ 'data-testid': 'ai-external-full-input' }}
+                        />
+                        {parsedFullTrip ? (
+                          parsedFullTrip.ok ? (
+                            <Alert severity="success" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-preview">
+                              行程校验通过：{parsedFullTrip.days} 天 · {parsedFullTrip.places} 个地点
+                              {parsedFullTrip.warnings > 0 ? ` · ${parsedFullTrip.warnings} 条提示` : ''}
+                            </Alert>
+                          ) : (
+                            <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-live-error">
+                              {parsedFullTrip.message}
+                            </Alert>
+                          )
+                        ) : null}
+                        <div className="ta-sticky-action">
+                          <Button
+                            size="small"
+                            variant="contained"
+                            fullWidth
+                            className="ta-ai-external-actions"
+                            data-testid="ai-external-full-apply"
+                            disabled={!canWrite || fullJsonBusy || !fullJsonText.trim()}
+                            onClick={() => void handleApplyFullTrip()}
+                          >
+                            {fullJsonBusy ? '正在保存…' : '应用并预览草稿'}
+                          </Button>
+                        </div>
+                        {!canWrite ? (
+                          <p className="ta-ai-muted-note">需要行程编辑权限才能应用并生成草稿。</p>
+                        ) : null}
+                        {fullJsonError ? (
+                          <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-error">
+                            {fullJsonError}
+                          </Alert>
+                        ) : null}
+                      </>
+                    )}
+                  </Paper>
+                ) : null}
+              </div>
+            ) : null}
+
+            <details className="ta-other-methods" data-testid="ai-other-methods">
+              <summary>其他方式：只读材料与导入已有行程</summary>
+              <div className="ta-generate-block" data-testid="ai-readonly-card">
+                <div className="ta-layer-card__title">只读文本 / 只读链接</div>
+                <p className="ta-generate-block__hint">
+                  纯文本视图，适合给外部 AI 参考阅读，不是可导回的完整数据。
+                </p>
+                <div className="ta-generate-actions">
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    data-testid="ai-readonly"
+                    disabled={!canRead || busy}
+                    onClick={() => void handleReadonly()}
+                  >
+                    下载只读文本
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    data-testid="ai-readonly-link"
+                    disabled={!canShare || readonlyBusy}
+                    onClick={() => void handleCreateReadonlyLink()}
+                  >
+                    {readonlyBusy ? '生成中…' : '生成只读链接'}
+                  </Button>
+                </div>
+                {!canShare ? (
+                  <p className="ta-ai-muted-note">生成只读链接需要分享管理权限。</p>
+                ) : null}
+                {readonlyUrl ? (
+                  <div style={{ marginTop: 10 }}>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      value={readonlyUrl}
+                      InputProps={{ readOnly: true }}
+                      inputProps={{ 'data-testid': 'ai-readonly-url' } as InputHTMLAttributes<HTMLInputElement>}
+                    />
+                    <Button
+                      size="small"
+                      sx={{ mt: 0.75 }}
+                      data-testid="ai-copy-readonly-link"
+                      onClick={() => void handleCopy(readonlyUrl, '只读链接已复制')}
+                    >
+                      复制链接
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="ta-generate-block" data-testid="ai-import-entry-card">
+                <div className="ta-layer-card__title">已经拿到改好的行程？</div>
+                <p className="ta-generate-block__hint">把外部 AI 改好的内容导入进来，先看改动再决定采纳。</p>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  fullWidth
+                  startIcon={<Icon name="upload" size={16} />}
+                  data-testid="ai-import-entry"
+                  disabled={!canWrite}
+                  onClick={() => {
+                    onClose();
+                    navigate(`/plans/${planId}/import`, { state: buildOriginState(location) });
+                  }}
+                  sx={{ mt: 1 }}
+                >
+                  导入 AI 改好的内容
+                </Button>
+                {!canWrite ? (
+                  <p className="ta-ai-muted-note">需要行程编辑权限才能导入。</p>
+                ) : null}
+              </div>
+            </details>
+          </>
+        )}
+        </div>
+
+        {mode === 'platform' ? (
+          <div className="ta-flow-dock">
             {!canWrite ? (
               <Alert severity="info" data-testid="ai-write-disabled">
                 当前角色只能查看素材；修改行程需要编辑权限。
@@ -818,437 +1243,26 @@ export function AiDrawer({
                 {platformStatus}
               </Typography>
             ) : null}
-
-            <Button
-              variant="contained"
-              fullWidth
-              data-testid="ai-platform-submit"
-              disabled={!platformAvailable || platformBusy || jobId !== null}
-              onClick={() => void handlePlatformSubmit()}
-            >
-              {platformBusy ? '生成中…' : '让平台 AI 生成修改草稿'}
-            </Button>
-          </>
-        ) : (
-          <>
-            <ExternalAiSteps
-              steps={[
-                '复制提示词给外部 AI',
-                'AI 修改并回复或提交草稿',
-                '把回复粘回或到平台查看',
-                '在评审页确认采纳',
-              ]}
-              active={
-                parsedExternalPatch?.ok || parsedFullTrip?.ok
-                  ? 2
-                  : patchPromptCopied || fullPromptCopied || promptCopied
-                    ? 1
-                    : 0
-              }
-              testId="ai-external-steps"
-            />
-            {mcpEnabled ? (
-              <>
-                <Box data-testid="ai-mcp-card" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.75 }}>① 连接 MCP</Typography>
-                  <McpConnectionPanel
-                    access={mcpAccess}
-                    loading={mcp.loading}
-                    error={mcp.error}
-                    busy={mcp.busy}
-                    isSuperAdmin={permissions.isSuperAdmin}
-                    onGenerateToken={async () => {
-                      const next = await mcp.generateToken();
-                      if (next?.enabled) {
-                        setChannels((prev) => ({
-                          ...prev,
-                          mcp: { ...prev.mcp, token_ready: true, endpoint: next.endpoint },
-                        }));
-                      }
-                      return next;
-                    }}
-                    onCopy={(text, okMessage) => void handleCopy(text, okMessage)}
-                  />
-                </Box>
-                <McpPromptBlock
-                  prefix="ai-mcp"
-                  prompt={mcpPrompt}
-                  copied={promptCopied}
-                  onCopy={() => {
-                    void handleCopy(mcpPrompt, '使用提示词已复制').then(() => setPromptCopied(true));
-                  }}
-                  disabledHint={!mcpReady ? '先完成上面的连接配置，再复制使用提示词。' : null}
-                />
-              </>
-            ) : (
-              <Box
-                data-testid="ai-mcp-card"
-                sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}
-              >
-                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', lineHeight: 1.6 }}>
-                  平台暂未开启外部 AI 接入（MCP），可复制只读文本或生成只读链接给外部 AI 参考。
-                </Typography>
-              </Box>
-            )}
-
-                {/* 任意外部 AI 的补丁 / 整份 JSON 通道（不依赖 MCP） */}
-                <Box
-                  data-testid="ai-external-patch-card"
-                  sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}
-                >
-                  <Typography sx={{ fontSize: 13, fontWeight: 700 }}>不依赖 MCP：复制提示词给任意外部 AI</Typography>
-                  <Typography sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-                    把下面的提示词发给任意外部 AI，再把它的回复原样粘贴回来。校验通过后会先生成待审草稿，在评审页可以完整预览改动并确认采纳。
-                  </Typography>
-                  {editableBaseTrip && externalPatchPrompt ? (
-                    <>
-                      <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                        <Button
-                          size="small"
-                          variant={patchMode === 'patch' ? 'contained' : 'outlined'}
-                          data-testid="ai-external-mode-patch"
-                          onClick={() => setPatchMode('patch')}
-                        >
-                          局部补丁（推荐）
-                        </Button>
-                        <Button
-                          size="small"
-                          variant={patchMode === 'full' ? 'contained' : 'outlined'}
-                          data-testid="ai-external-mode-full"
-                          onClick={() => setPatchMode('full')}
-                        >
-                          整份行程 JSON
-                        </Button>
-                      </Box>
-                      {patchMode === 'patch' ? (
-                        <>
-                          <details className="ta-ai-prompt-details" data-testid="ai-external-prompt-details">
-                            <summary>查看提示词（约 {externalPatchPrompt.length} 字）</summary>
-                            <TextField
-                              sx={{ mt: 1 }}
-                              multiline
-                              fullWidth
-                              minRows={4}
-                              value={externalPatchPrompt}
-                              InputProps={{ readOnly: true }}
-                              inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
-                            />
-                          </details>
-                          <ExternalAiScopeChips items={patchPromptScope} testId="ai-external-prompt-scope" />
-                          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              data-testid="ai-external-prompt-copy"
-                              onClick={() => {
-                                void handleCopy(externalPatchPrompt, '修改提示词已复制').then((ok) => {
-                                  if (ok) setCopiedPatchPrompt(externalPatchPrompt);
-                                });
-                              }}
-                            >
-                              {patchPromptCopied ? '已复制' : '复制修改提示词'}
-                            </Button>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              data-testid="ai-external-patch-file"
-                              onClick={() => void handlePickJsonFile('patch')}
-                            >
-                              选择 JSON 文件
-                            </Button>
-                            {patchFileName ? (
-                              <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>
-                                {patchFileName}
-                              </Typography>
-                            ) : null}
-                          </Box>
-                          {patchPromptDirty ? (
-                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }} data-testid="ai-external-prompt-dirty">
-                              修改要求或行程已变化，提示词已更新，请重新复制。
-                            </Typography>
-                          ) : null}
-                          <TextField
-                            sx={{ mt: 1.5 }}
-                            multiline
-                            fullWidth
-                            minRows={3}
-                            label="粘贴外部 AI 返回的补丁 JSON"
-                            placeholder='{"reply":"…","ops":[…]}'
-                            value={externalPatchText}
-                            onChange={(event) => {
-                              setExternalPatchText(event.target.value);
-                              setExternalPatchError(null);
-                              setExternalPatchFailureKind(null);
-                              setExternalPatchReply(null);
-                            }}
-                            inputProps={{ 'data-testid': 'ai-external-patch-input' }}
-                          />
-                          {parsedExternalPatch ? (
-                            parsedExternalPatch.ok ? (
-                              externalPatchSummary && externalPatchSummary.total > 0 ? (
-                                <Alert severity="success" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-preview">
-                                  {externalPatchSummary.text}
-                                  {parsedExternalPatch.reply ? ` · AI 说明：${parsedExternalPatch.reply}` : ''}
-                                </Alert>
-                              ) : (
-                                <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-answer">
-                                  AI 这次没有给出需要应用的改动
-                                  {parsedExternalPatch.reply ? `：${parsedExternalPatch.reply}` : ''}
-                                </Alert>
-                              )
-                            ) : (
-                              <Alert
-                                severity="error"
-                                sx={{ mt: 1, fontSize: 12 }}
-                                data-testid="ai-external-patch-live-error"
-                                {...(parsedExternalPatch.failure_kind ? { 'data-failure-kind': parsedExternalPatch.failure_kind } : {})}
-                              >
-                                {parsedExternalPatch.message}
-                              </Alert>
-                            )
-                          ) : null}
-                          <Button
-                            size="small"
-                            variant="contained"
-                            fullWidth
-                            className="ta-ai-external-actions"
-                            sx={{ mt: 1 }}
-                            data-testid="ai-external-patch-apply"
-                            disabled={!canWrite || externalPatchBusy || !externalPatchText.trim()}
-                            onClick={() => void handleApplyExternalPatch()}
-                          >
-                            {externalPatchBusy ? '正在应用…' : '应用补丁并预览草稿'}
-                          </Button>
-                          {!canWrite ? (
-                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
-                              需要行程编辑权限才能应用补丁并生成草稿。
-                            </Typography>
-                          ) : null}
-                          {(parsedExternalPatch !== null && !parsedExternalPatch.ok) || externalPatchError ? (
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              sx={{ mt: 1 }}
-                              data-testid="ai-external-patch-fix-copy"
-                              onClick={() => void handleCopyPatchRepair()}
-                            >
-                              复制纠错提示词让 AI 重试
-                            </Button>
-                          ) : null}
-                          {externalPatchError ? (
-                            <Alert
-                              severity="error"
-                              sx={{ mt: 1, fontSize: 12 }}
-                              data-testid="ai-external-patch-error"
-                              {...(externalPatchFailureKind ? { 'data-failure-kind': externalPatchFailureKind } : {})}
-                            >
-                              {externalPatchError}
-                            </Alert>
-                          ) : null}
-                          {externalPatchReply ? (
-                            <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-reply">
-                              {externalPatchReply}
-                            </Alert>
-                          ) : null}
-                        </>
-                      ) : (
-                        <>
-                          <Typography sx={{ mt: 0.75, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-                            适合大改或 AI 不按补丁格式回复时使用：复制整份修改提示词，让外部 AI 返回完整行程 JSON，粘贴回来后先校验再生成待审草稿。
-                          </Typography>
-                          <details className="ta-ai-prompt-details" data-testid="ai-external-full-prompt-details">
-                            <summary>查看整份修改提示词（约 {externalFullPrompt.length} 字）</summary>
-                            <TextField
-                              sx={{ mt: 1 }}
-                              multiline
-                              fullWidth
-                              minRows={3}
-                              value={externalFullPrompt}
-                              InputProps={{ readOnly: true }}
-                              inputProps={{ 'data-testid': 'ai-external-full-prompt-text' }}
-                            />
-                          </details>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            sx={{ mt: 1 }}
-                            data-testid="ai-external-full-prompt-copy"
-                            onClick={() => {
-                              void handleCopy(externalFullPrompt, '整份修改提示词已复制').then((ok) => {
-                                if (ok) setCopiedFullPrompt(externalFullPrompt);
-                              });
-                            }}
-                          >
-                            {fullPromptCopied ? '已复制' : '复制整份修改提示词'}
-                          </Button>
-                          {fullPromptDirty ? (
-                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }} data-testid="ai-external-full-prompt-dirty">
-                              修改要求或行程已变化，提示词已更新，请重新复制。
-                            </Typography>
-                          ) : null}
-                          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              data-testid="ai-external-full-file"
-                              onClick={() => void handlePickJsonFile('full')}
-                            >
-                              选择 JSON 文件
-                            </Button>
-                            {fullJsonPickedName ? (
-                              <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>
-                                {fullJsonPickedName}
-                              </Typography>
-                            ) : null}
-                          </Box>
-                          <TextField
-                            sx={{ mt: 1 }}
-                            multiline
-                            fullWidth
-                            minRows={3}
-                            label="粘贴外部 AI 返回的完整行程 JSON"
-                            placeholder='{"v":1,"title":"…","places":{…},"days":[…]}'
-                            value={fullJsonText}
-                            onChange={(event) => {
-                              setFullJsonText(event.target.value);
-                              setFullJsonError(null);
-                            }}
-                            inputProps={{ 'data-testid': 'ai-external-full-input' }}
-                          />
-                          {parsedFullTrip ? (
-                            parsedFullTrip.ok ? (
-                              <Alert severity="success" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-preview">
-                                行程校验通过：{parsedFullTrip.days} 天 · {parsedFullTrip.places} 个地点
-                                {parsedFullTrip.warnings > 0 ? ` · ${parsedFullTrip.warnings} 条提示` : ''}
-                              </Alert>
-                            ) : (
-                              <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-live-error">
-                                {parsedFullTrip.message}
-                              </Alert>
-                            )
-                          ) : null}
-                          <Button
-                            size="small"
-                            variant="contained"
-                            fullWidth
-                            className="ta-ai-external-actions"
-                            sx={{ mt: 1 }}
-                            data-testid="ai-external-full-apply"
-                            disabled={!canWrite || fullJsonBusy || !fullJsonText.trim()}
-                            onClick={() => void handleApplyFullTrip()}
-                          >
-                            {fullJsonBusy ? '正在保存…' : '应用并预览草稿'}
-                          </Button>
-                          {!canWrite ? (
-                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
-                              需要行程编辑权限才能应用并生成草稿。
-                            </Typography>
-                          ) : null}
-                          {fullJsonError ? (
-                            <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-error">
-                              {fullJsonError}
-                            </Alert>
-                          ) : null}
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <Typography sx={{ mt: 1, fontSize: 12, color: 'text.secondary' }} data-testid="ai-external-prompt-missing">
-                      当前版本缺少可编辑的行程数据，暂时无法生成修改提示词；请刷新到最新版本。
-                    </Typography>
-                  )}
-                </Box>
-
-                {/* 只读材料与链接 */}
-                <Box data-testid="ai-readonly-card" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 700 }}>只读文本 / 只读链接</Typography>
-                  <Typography sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-                    纯文本视图，适合给外部 AI 参考阅读，不是可导回的完整数据。
-                  </Typography>
-                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      data-testid="ai-readonly"
-                      disabled={!canRead || busy}
-                      onClick={() => void handleReadonly()}
-                    >
-                      下载只读文本
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      data-testid="ai-readonly-link"
-                      disabled={!canShare || readonlyBusy}
-                      onClick={() => void handleCreateReadonlyLink()}
-                    >
-                      {readonlyBusy ? '生成中…' : '生成只读链接'}
-                    </Button>
-                  </Box>
-                  {!canShare ? (
-                    <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
-                      生成只读链接需要分享管理权限。
-                    </Typography>
-                  ) : null}
-                  {readonlyUrl ? (
-                    <Box sx={{ mt: 1 }}>
-                      <TextField
-                        size="small"
-                        fullWidth
-                        value={readonlyUrl}
-                        InputProps={{ readOnly: true }}
-                        inputProps={{ 'data-testid': 'ai-readonly-url' } as InputHTMLAttributes<HTMLInputElement>}
-                      />
-                      <Button
-                        size="small"
-                        sx={{ mt: 0.75 }}
-                        data-testid="ai-copy-readonly-link"
-                        onClick={() => void handleCopy(readonlyUrl, '只读链接已复制')}
-                      >
-                        复制链接
-                      </Button>
-                    </Box>
-                  ) : null}
-                </Box>
-
-            <Box
-              data-testid="ai-import-entry-card"
-              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5, mt: 1.5 }}
-            >
-              <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.5 }}>已经拿到改好的行程？</Typography>
-              <Typography sx={{ fontSize: 12, color: 'text.secondary', mb: 1 }}>
-                把外部 AI 改好的内容导入进来，先看改动再决定采纳。
-              </Typography>
+            <div className="ta-flow-dock__row">
               <Button
-                size="small"
-                variant="outlined"
+                variant="contained"
                 fullWidth
-                startIcon={<Icon name="upload" size={16} />}
-                data-testid="ai-import-entry"
-                disabled={!canWrite}
-                onClick={() => {
-                  onClose();
-                  navigate(`/plans/${planId}/import`, { state: buildOriginState(location) });
-                }}
+                data-testid="ai-platform-submit"
+                disabled={!platformAvailable || platformBusy || jobId !== null}
+                onClick={() => void handlePlatformSubmit()}
               >
-                导入 AI 改好的内容
+                {platformBusy ? '生成中…' : '让平台 AI 生成修改草稿'}
               </Button>
-              {!canWrite ? (
-                <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
-                  需要行程编辑权限才能导入。
-                </Typography>
-              ) : null}
-            </Box>
-          </>
-        )}
+            </div>
+          </div>
+        ) : null}
 
         {toast !== '' ? (
-          <Typography role="status" data-testid="ai-toast" sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+          <div role="status" className="ta-flow-toast" data-testid="ai-toast">
             {toast}
-          </Typography>
+          </div>
         ) : null}
-        </Box>
-      </Box>
+      </div>
     </Drawer>
   );
 }

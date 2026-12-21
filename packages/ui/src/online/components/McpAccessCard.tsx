@@ -27,6 +27,7 @@ export function McpAccessCard(): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async (): Promise<void> => {
@@ -58,6 +59,7 @@ export function McpAccessCard(): JSX.Element {
     try {
       const next = await services.mcp.rotateMcpToken();
       setAccess(next);
+      setConfirmRotate(false);
       setNotice(next.has_token ? '已生成新的 MCP 连接令牌；旧令牌已失效。' : '已更新连接令牌。');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -92,14 +94,17 @@ export function McpAccessCard(): JSX.Element {
       id="mcp"
       ref={cardRef}
       variant="outlined"
-      sx={{ p: 2, mt: 2, scrollMarginTop: 12 }}
+      className="ta-generate-block ta-scroll-target"
+      sx={{ mt: 2 }}
       data-testid="my-mcp-card"
     >
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-        <div style={{ fontWeight: 700 }}>MCP 接入</div>
-        <span className="ta-muted ta-small">
-          供外部 AI 通过公开 MCP 服务读取行程并提交草稿；令牌只属于你的账号
-        </span>
+      <div className="ta-generate-block__head">
+        <div>
+          <div className="ta-generate-block__title">MCP 接入</div>
+          <p className="ta-generate-block__hint">
+            供外部 AI 通过公开 MCP 服务读取行程并提交待审草稿；令牌只属于你的账号。
+          </p>
+        </div>
       </div>
       {loading ? (
         <div className="ta-skeleton" style={{ height: 80 }} />
@@ -112,68 +117,106 @@ export function McpAccessCard(): JSX.Element {
         </Alert>
       ) : (
         <>
-          <div className="ta-small" style={{ marginBottom: 8 }} data-testid="my-mcp-status">
-            {access.enabled ? `MCP 已开启 · 端点：${access.endpoint}` : '管理员尚未开启 MCP 接入'}
-            {access.has_token
-              ? ` · 连接令牌：${access.token_hint ? `••••${access.token_hint}` : '已生成'}`
-              : ' · 尚未生成连接令牌'}
+          <div className="ta-meta-chips" style={{ marginTop: 0, marginBottom: 10 }} data-testid="my-mcp-status">
+            <span className={access.enabled ? 'ta-meta-chip ta-meta-chip--ok' : 'ta-meta-chip ta-meta-chip--warn'}>
+              {access.enabled ? 'MCP 已开启' : '管理员尚未开启 MCP 接入'}
+            </span>
+            {access.enabled ? <span className="ta-meta-chip">端点：{access.endpoint}</span> : null}
+            <span className="ta-meta-chip">
+              {access.has_token
+                ? `连接令牌：${access.token_hint ? `••••${access.token_hint}` : '已生成'}`
+                : '尚未生成连接令牌'}
+            </span>
+            {access.last_used_at ? (
+              <span className="ta-meta-chip" data-testid="my-mcp-last-used">
+                最近使用：{formatDateTime(access.last_used_at)}
+              </span>
+            ) : null}
           </div>
           {!access.enabled ? (
             <Alert severity="info" sx={{ mb: 1 }}>
               管理员开启 MCP 接入后，这里的令牌即可用于外部 AI 客户端。
             </Alert>
           ) : null}
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button
-              size="small"
-              variant="contained"
-              disabled={busy}
-              data-testid="my-mcp-generate"
-              onClick={() => void handleRotate()}
-            >
-              {access.has_token ? '重置连接令牌' : '生成连接令牌'}
-            </Button>
+          {access.has_token ? (
+            <p className="ta-ai-muted-note" style={{ marginTop: 0, marginBottom: 10 }}>
+              连接令牌相当于访问凭证，请只粘贴到可信的 AI 客户端，不要发到聊天群或公开页面。
+            </p>
+          ) : null}
+          <div className="ta-generate-actions" style={{ marginTop: 0 }}>
             {access.has_token ? (
+              <>
+                <Button
+                  size="small"
+                  variant="contained"
+                  disabled={busy || !access.token}
+                  data-testid="my-mcp-copy-config"
+                  onClick={() => void handleCopy()}
+                >
+                  复制 MCP 配置
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={busy}
+                  data-testid="my-mcp-generate"
+                  onClick={() => setConfirmRotate(true)}
+                >
+                  重置连接令牌
+                </Button>
+                <Button
+                  size="small"
+                  variant="text"
+                  color="error"
+                  disabled={busy}
+                  data-testid="my-mcp-revoke"
+                  onClick={() => setConfirmRevoke(true)}
+                >
+                  吊销令牌
+                </Button>
+              </>
+            ) : (
               <Button
                 size="small"
-                variant="outlined"
-                disabled={busy || !access.token}
-                data-testid="my-mcp-copy-config"
-                onClick={() => void handleCopy()}
-              >
-                复制 MCP 配置
-              </Button>
-            ) : null}
-            {access.has_token ? (
-              <Button
-                size="small"
-                variant="text"
-                color="error"
+                variant="contained"
                 disabled={busy}
-                data-testid="my-mcp-revoke"
-                onClick={() => setConfirmRevoke(true)}
+                data-testid="my-mcp-generate"
+                onClick={() => void handleRotate()}
               >
-                吊销令牌
+                生成连接令牌
               </Button>
-            ) : null}
+            )}
           </div>
-          {access.last_used_at ? (
-            <div className="ta-small ta-muted" style={{ marginTop: 8 }} data-testid="my-mcp-last-used">
-              最近使用：{formatDateTime(access.last_used_at)}
-            </div>
+          {!access.last_used_at && access.enabled && access.has_token ? (
+            <p className="ta-ai-muted-note">还没有检测到调用：把复制的配置添加到 AI 客户端后即可开始使用。</p>
           ) : null}
           {notice ? (
-            <Alert severity="success" sx={{ mt: 1 }} data-testid="my-mcp-notice">
+            <Alert severity="success" sx={{ mt: 1.5 }} data-testid="my-mcp-notice">
               {notice}
             </Alert>
           ) : null}
           {error ? (
-            <Alert severity="error" sx={{ mt: 1 }} data-testid="my-mcp-error">
+            <Alert severity="error" sx={{ mt: 1.5 }} data-testid="my-mcp-error">
               {error}
             </Alert>
           ) : null}
         </>
       )}
+
+      <Dialog open={confirmRotate} onClose={() => setConfirmRotate(false)}>
+        <DialogTitle>重置 MCP 连接令牌？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>重置后旧令牌立即失效，已配置旧令牌的外部 AI 客户端需要重新粘贴新配置。</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmRotate(false)} disabled={busy}>
+            取消
+          </Button>
+          <Button disabled={busy} data-testid="my-mcp-rotate-confirm" onClick={() => void handleRotate()}>
+            确认重置
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={confirmRevoke} onClose={() => setConfirmRevoke(false)}>
         <DialogTitle>吊销 MCP 连接令牌？</DialogTitle>

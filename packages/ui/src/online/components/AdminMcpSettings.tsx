@@ -5,6 +5,11 @@
 import { useCallback, useEffect, useState, type InputHTMLAttributes } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Paper from '@mui/material/Paper';
 import Switch from '@mui/material/Switch';
@@ -24,6 +29,7 @@ export function AdminMcpSettings(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDirectWrite, setConfirmDirectWrite] = useState(false);
 
   const apply = useCallback((next: McpConfigView): void => {
     setConfig(next);
@@ -76,14 +82,14 @@ export function AdminMcpSettings(): JSX.Element {
 
   if (loading) {
     return (
-      <Paper variant="outlined" sx={{ p: 2 }}>
+      <Paper variant="outlined" className="ta-generate-block">
         <div className="ta-skeleton" style={{ height: 120 }} />
       </Paper>
     );
   }
   if (loadError || !config) {
     return (
-      <Paper variant="outlined" sx={{ p: 2 }}>
+      <Paper variant="outlined" className="ta-generate-block">
         <Alert severity="error" data-testid="admin-mcp-load-error">
           加载失败：{loadError ?? '未知错误'}
         </Alert>
@@ -94,62 +100,86 @@ export function AdminMcpSettings(): JSX.Element {
     );
   }
 
+  const dirty =
+    enabled !== config.enabled ||
+    publicUrl.trim() !== (config.public_base_url ?? '') ||
+    Number(rateLimit) !== config.rate_limit_per_minute ||
+    allowDirectWrite !== (config.allow_direct_write === true);
+
   return (
-    <Paper variant="outlined" sx={{ p: 2 }} data-testid="admin-mcp-settings">
-      <div style={{ fontWeight: 700, marginBottom: 4 }}>MCP 接入</div>
-      <div className="ta-muted ta-small" style={{ lineHeight: 1.8, marginBottom: 10 }}>
-        开启后，用户可在「和 AI 改」中使用自己的连接令牌调用公开端点 <code>/api/mcp</code>。令牌默认只允许读取行程和提交待审草稿；直接写回正式版本的工具需在下方单独开启。
+    <Paper variant="outlined" className="ta-generate-block" data-testid="admin-mcp-settings">
+      <div className="ta-generate-block__head">
+        <div>
+          <div className="ta-generate-block__title">MCP 接入</div>
+          <p className="ta-generate-block__hint">
+            开启后，用户可在「和 AI 改」中使用自己的连接令牌调用公开端点 <code>/api/mcp</code>。令牌默认只允许读取行程和提交待审草稿；直接写回正式版本的工具需在下方单独开启。
+          </p>
+        </div>
       </div>
-      <FormControlLabel
-        control={
-          <Switch
-            checked={enabled}
-            onChange={(event) => {
-              const next = event.target.checked;
-              setEnabled(next);
-              if (!next) setAllowDirectWrite(false);
-            }}
-            inputProps={{ 'data-testid': 'admin-mcp-enabled' } as InputHTMLAttributes<HTMLInputElement>}
+
+      <div className="ta-config-sections">
+        <section className="ta-config-section">
+          <div className="ta-config-section__title">接入开关</div>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={enabled}
+                onChange={(event) => {
+                  const next = event.target.checked;
+                  setEnabled(next);
+                  if (!next) setAllowDirectWrite(false);
+                }}
+                inputProps={{ 'data-testid': 'admin-mcp-enabled' } as InputHTMLAttributes<HTMLInputElement>}
+              />
+            }
+            label={<span style={{ fontSize: 13 }}>开启 MCP 接入</span>}
           />
-        }
-        label={<span style={{ fontSize: 13 }}>开启 MCP 接入</span>}
-      />
-      <FormControlLabel
-        sx={{ display: 'flex', mt: 0.5 }}
-        control={
-          <Switch
-            checked={allowDirectWrite}
-            disabled={!enabled}
-            onChange={(event) => setAllowDirectWrite(event.target.checked)}
-            inputProps={{ 'data-testid': 'admin-mcp-allow-direct-write' } as InputHTMLAttributes<HTMLInputElement>}
+        </section>
+
+        <section className="ta-config-section">
+          <div className="ta-config-section__title">安全与限制</div>
+          <div className="ta-warn-zone">
+            <FormControlLabel
+              sx={{ display: 'flex', m: 0 }}
+              control={
+                <Switch
+                  checked={allowDirectWrite}
+                  disabled={!enabled}
+                  onChange={(event) => {
+                    if (event.target.checked) setConfirmDirectWrite(true);
+                    else setAllowDirectWrite(false);
+                  }}
+                  inputProps={{ 'data-testid': 'admin-mcp-allow-direct-write' } as InputHTMLAttributes<HTMLInputElement>}
+                />
+              }
+              label={<span style={{ fontSize: 13 }}>允许外部 AI 直接写回正式版本（默认关闭）</span>}
+            />
+            <p className="ta-warn-zone__hint" data-testid="admin-mcp-direct-write-hint">
+              开启后外部 AI 可调用 create_version / adopt_draft 直接生成或采纳正式版本，跳过平台草稿预览；仅在你信任所用 AI 客户端并需要由它直接写回时开启。
+            </p>
+          </div>
+          <TextField
+            size="small"
+            fullWidth
+            label="对外公开地址（可选）"
+            value={publicUrl}
+            onChange={(event) => setPublicUrl(event.target.value)}
+            placeholder="https://tripatlas.example.com"
+            helperText="用于生成展示给用户的端点地址；不填则使用当前访问地址。非本地环境需 https。"
+            inputProps={{ 'data-testid': 'admin-mcp-public-url' } as InputHTMLAttributes<HTMLInputElement>}
           />
-        }
-        label={<span style={{ fontSize: 13 }}>允许外部 AI 直接写回正式版本（默认关闭）</span>}
-      />
-      <div className="ta-muted ta-small" style={{ lineHeight: 1.7, marginBottom: 6 }} data-testid="admin-mcp-direct-write-hint">
-        开启后外部 AI 可调用 create_version / adopt_draft 直接生成或采纳正式版本，跳过平台草稿预览；仅在你信任所用 AI 客户端并需要由它直接写回时开启。
+          <TextField
+            size="small"
+            fullWidth
+            type="number"
+            label="每个用户每分钟调用上限"
+            value={rateLimit}
+            onChange={(event) => setRateLimit(event.target.value)}
+            inputProps={{ min: 1, max: 600, 'data-testid': 'admin-mcp-rate-limit' } as InputHTMLAttributes<HTMLInputElement>}
+          />
+        </section>
       </div>
-      <TextField
-        size="small"
-        fullWidth
-        label="对外公开地址（可选）"
-        value={publicUrl}
-        onChange={(event) => setPublicUrl(event.target.value)}
-        placeholder="https://tripatlas.example.com"
-        helperText="用于生成展示给用户的端点地址；不填则使用当前访问地址。非本地环境需 https。"
-        sx={{ mt: 1 }}
-        inputProps={{ 'data-testid': 'admin-mcp-public-url' } as InputHTMLAttributes<HTMLInputElement>}
-      />
-      <TextField
-        size="small"
-        fullWidth
-        type="number"
-        label="每个用户每分钟调用上限"
-        value={rateLimit}
-        onChange={(event) => setRateLimit(event.target.value)}
-        sx={{ mt: 1.5 }}
-        inputProps={{ min: 1, max: 600, 'data-testid': 'admin-mcp-rate-limit' } as InputHTMLAttributes<HTMLInputElement>}
-      />
+
       {notice ? (
         <Alert severity="success" sx={{ mt: 1.5 }} data-testid="admin-mcp-notice">
           {notice}
@@ -160,16 +190,40 @@ export function AdminMcpSettings(): JSX.Element {
           {error}
         </Alert>
       ) : null}
-      <Button
-        variant="contained"
-        size="small"
-        sx={{ mt: 2 }}
-        disabled={busy}
-        data-testid="admin-mcp-save"
-        onClick={() => void save()}
-      >
-        {busy ? '保存中…' : '保存配置'}
-      </Button>
+      <div className="ta-generate-actions">
+        <Button
+          variant="contained"
+          size="small"
+          disabled={busy}
+          data-testid="admin-mcp-save"
+          onClick={() => void save()}
+        >
+          {busy ? '保存中…' : '保存配置'}
+        </Button>
+      </div>
+      {dirty ? (
+        <p className="ta-generate-dirty ta-small ta-muted" data-testid="admin-mcp-dirty">
+          有未保存的修改。
+        </p>
+      ) : null}
+
+      <Dialog open={confirmDirectWrite} onClose={() => setConfirmDirectWrite(false)}>
+        <DialogTitle>允许外部 AI 直接写回正式版本？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            开启后，外部 AI 可通过 create_version / adopt_draft 跳过草稿预览直接生成或采纳正式版本，误操作会立刻影响正式行程。确认仅在可信客户端中临时需要时开启。
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmDirectWrite(false)}>取消</Button>
+          <Button color="warning" data-testid="admin-mcp-direct-write-confirm" onClick={() => {
+            setAllowDirectWrite(true);
+            setConfirmDirectWrite(false);
+          }}>
+            确认开启
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Paper>
   );
 }

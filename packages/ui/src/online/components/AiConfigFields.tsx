@@ -261,9 +261,28 @@ export function AiConfigFields({
     presets: AI_PRESETS.filter((preset) => preset.category === category.id),
   })).filter((group) => group.presets.length > 0);
 
+  const reasoningLabel =
+    reasoningCapability.options.find((option) => option.value === reasoningEffort)?.label ?? '供应商默认';
+  const maxTokensSummary =
+    value.max_tokens_mode === 'auto'
+      ? '自动'
+      : value.max_tokens_mode === 'unlimited'
+        ? '不限'
+        : `自定义 ${value.max_tokens || '—'} tokens`;
+  const timeoutSummary =
+    value.timeout_mode === 'auto'
+      ? '自动'
+      : value.timeout_mode === 'unlimited'
+        ? '不限'
+        : `自定义 ${value.timeout_seconds || '—'} 秒`;
+  const advancedCustomized =
+    reasoningEffort !== 'provider_default' || value.max_tokens_mode !== 'auto' || value.timeout_mode !== 'auto';
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+    <div className="ta-config-sections">
+      <section className="ta-config-section">
+        <div className="ta-config-section__title">连接信息</div>
+        <div className="ta-config-grid">
         <TextField
           select
           size="small"
@@ -271,7 +290,7 @@ export function AiConfigFields({
           value={presetValue}
           onChange={(event) => pickPreset(event.target.value)}
           disabled={disabled}
-          sx={{ flex: '1 1 240px', minWidth: 0 }}
+          sx={{ flex: '1 1 220px', minWidth: 0 }}
           SelectProps={{
             inputProps: { 'data-testid': `${testIdPrefix}-preset` },
             MenuProps: { PaperProps: { sx: { maxHeight: 420 } } },
@@ -298,7 +317,7 @@ export function AiConfigFields({
             patchValue({ protocol: event.target.value as AiProtocol });
           }}
           disabled={disabled}
-          sx={{ flex: '1 1 200px', minWidth: 0 }}
+          sx={{ flex: '1 1 190px', minWidth: 0 }}
           SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-protocol` } }}
         >
           {AI_PROTOCOLS.map((protocol) => (
@@ -307,7 +326,7 @@ export function AiConfigFields({
             </MenuItem>
           ))}
         </TextField>
-      </div>
+        </div>
 
       <TextField
         size="small"
@@ -325,8 +344,11 @@ export function AiConfigFields({
         fullWidth
         inputProps={{ 'data-testid': `${testIdPrefix}-base-url`, autoComplete: 'off' } as InputHTMLAttributes<HTMLInputElement>}
       />
+      </section>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-start' }}>
+      <section className="ta-config-section">
+        <div className="ta-config-section__title">模型与密钥</div>
+        <div className="ta-config-grid">
         <TextField
           size="small"
           label="模型"
@@ -386,7 +408,7 @@ export function AiConfigFields({
           sx={{ flex: '1 1 280px', minWidth: 0 }}
           inputProps={{ 'data-testid': `${testIdPrefix}-api-key`, autoComplete: 'new-password' } as InputHTMLAttributes<HTMLInputElement>}
         />
-      </div>
+        </div>
       {models.length > 0 ? (
         <div className="ta-small ta-muted" data-testid={`${testIdPrefix}-models-status`}>
           已获取 {models.length} 个模型，可从下拉列表选择，也可直接填写模型名称。
@@ -397,12 +419,21 @@ export function AiConfigFields({
           {modelsError}
         </div>
       ) : null}
+      </section>
 
-      <div style={{ marginTop: 4, fontWeight: 600, fontSize: 13 }}>生成参数（高级）</div>
-      <div style={{ fontSize: 12, color: 'var(--sub)', lineHeight: 1.6 }}>
-        默认跟随模型供应商的思考强度；自动档按行程天数分配输出预算并叠加思考预留。不限档仍受内置上限 65536 tokens 与 600 秒约束，测试连接固定使用小额度。
-      </div>
-      <div style={{ display: 'grid', gap: 10 }}>
+      <details className="ta-config-advanced">
+        <summary>
+          生成参数（高级）
+          <span className="ta-config-advanced__summary">
+            {advancedCustomized
+              ? `${reasoningLabel} · 输出 ${maxTokensSummary} · 超时 ${timeoutSummary}`
+              : '跟随模型默认'}
+          </span>
+        </summary>
+        <p className="ta-config-advanced__hint">
+          默认跟随模型供应商的思考强度；自动档按行程天数分配输出预算并叠加思考预留。不限档仍受内置上限 65536 tokens 与 600 秒约束，测试连接固定使用小额度。
+        </p>
+        <div className="ta-config-advanced__body">
         <TextField
           select
           size="small"
@@ -482,7 +513,8 @@ export function AiConfigFields({
             inputProps={{ 'data-testid': `${testIdPrefix}-timeout-custom` }}
           />
         ) : null}
-      </div>
+        </div>
+      </details>
     </div>
   );
 }

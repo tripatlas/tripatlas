@@ -260,6 +260,29 @@ export function AccountPage(): JSX.Element {
   };
 
   const user = session?.user;
+  const savedAiSnapshot = config
+    ? JSON.stringify({
+        protocol: config.protocol ?? 'openai_chat',
+        base_url: config.base_url.trim(),
+        model: config.model.trim(),
+        reasoning_effort: config.reasoning_effort,
+        max_tokens_mode: config.max_tokens_mode,
+        max_tokens: config.max_tokens_mode === 'custom' && config.max_tokens !== null ? String(config.max_tokens) : '',
+        timeout_mode: config.timeout_mode,
+        timeout_seconds: config.timeout_mode === 'custom' && config.timeout_seconds !== null ? String(config.timeout_seconds) : '',
+      })
+    : '';
+  const formAiSnapshot = JSON.stringify({
+    protocol: form.protocol,
+    base_url: form.base_url.trim(),
+    model: form.model.trim(),
+    reasoning_effort: form.reasoning_effort,
+    max_tokens_mode: form.max_tokens_mode,
+    max_tokens: form.max_tokens_mode === 'custom' ? form.max_tokens : '',
+    timeout_mode: form.timeout_mode,
+    timeout_seconds: form.timeout_mode === 'custom' ? form.timeout_seconds : '',
+  });
+  const aiDirty = Boolean(config) && (form.api_key.trim() !== '' || formAiSnapshot !== savedAiSnapshot);
 
   return (
     <div style={{ maxWidth: 860, margin: '0 auto' }} data-testid="account-page">
@@ -275,12 +298,14 @@ export function AccountPage(): JSX.Element {
         </Paper>
       ) : null}
 
-      <Paper variant="outlined" sx={{ p: 2 }} data-testid="my-ai-card">
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
-          <div style={{ fontWeight: 700 }}>我的 AI 服务</div>
-          <span className="ta-muted ta-small">
-            供平台内 AI 生成使用；Key 加密保存，页面与接口都不会回传明文
-          </span>
+      <Paper variant="outlined" className="ta-generate-block" sx={{ mb: 2 }} data-testid="my-ai-card">
+        <div className="ta-generate-block__head">
+          <div>
+            <div className="ta-generate-block__title">我的 AI 服务</div>
+            <p className="ta-generate-block__hint">
+              供平台内 AI 生成使用；Key 加密保存，页面与接口都不会回传明文。
+            </p>
+          </div>
         </div>
 
         {loading ? (
@@ -301,13 +326,24 @@ export function AccountPage(): JSX.Element {
           </div>
         ) : (
           <>
-            <div className="ta-small" style={{ marginBottom: 12 }} data-testid="my-ai-status">
-              {config?.configured
-                ? `当前已配置：${config.protocol ? AI_PROTOCOL_LABELS[config.protocol as AiProtocol] : ''} · ${config.model} · Key ${config.key_hint ?? '••••'}`
-                : '尚未配置个人 AI 服务'}
-              {config?.last_test.tested_at
-                ? ` · 最近测试：${config.last_test.ok ? '通过' : `失败（${config.last_test.code ?? '未知原因'}）`}（${formatDateTime(config.last_test.tested_at)}）`
-                : ''}
+            <div className="ta-meta-chips" data-testid="my-ai-status">
+              {config?.configured ? (
+                <>
+                  <span className="ta-meta-chip ta-meta-chip--ok">当前已配置</span>
+                  {config.protocol ? (
+                    <span className="ta-meta-chip">{AI_PROTOCOL_LABELS[config.protocol as AiProtocol]}</span>
+                  ) : null}
+                  <span className="ta-meta-chip">{config.model}</span>
+                  <span className="ta-meta-chip">Key {config.key_hint ?? '••••'}</span>
+                </>
+              ) : (
+                <span className="ta-meta-chip">尚未配置个人 AI 服务</span>
+              )}
+              {config?.last_test.tested_at ? (
+                <span className={config.last_test.ok ? 'ta-meta-chip ta-meta-chip--ok' : 'ta-meta-chip ta-meta-chip--warn'}>
+                  最近测试：{config.last_test.ok ? '通过' : `失败（${config.last_test.code ?? '未知原因'}）`}（{formatDateTime(config.last_test.tested_at)}）
+                </span>
+              ) : null}
             </div>
 
             <AiConfigFields
@@ -352,7 +388,7 @@ export function AccountPage(): JSX.Element {
               </div>
             ) : null}
 
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+            <div className="ta-generate-actions">
               <Button
                 variant="contained"
                 onClick={() => void handleSave()}
@@ -381,6 +417,11 @@ export function AccountPage(): JSX.Element {
                 </Button>
               ) : null}
             </div>
+            {aiDirty ? (
+              <p className="ta-generate-dirty ta-small ta-muted" data-testid="my-ai-dirty">
+                有未保存的修改。
+              </p>
+            ) : null}
           </>
         )}
       </Paper>

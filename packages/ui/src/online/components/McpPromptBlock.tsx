@@ -4,7 +4,6 @@
  * 提示词只包含端点与任务说明，不包含令牌；生成逻辑在 `lib/aiAccess.ts`。
  */
 import Button from '@mui/material/Button';
-import Typography from '@mui/material/Typography';
 
 /** 提示词块属性。 */
 export interface McpPromptBlockProps {
@@ -16,6 +15,8 @@ export interface McpPromptBlockProps {
   disabledHint?: string | null;
   /** 复制后按钮文案（由宿主传入最近一次复制成功的 key 判断）。 */
   copied?: boolean;
+  /** 标题，宿主按步骤编号传入；默认保留「② 复制使用提示词」。 */
+  title?: string;
 }
 
 /** 使用提示词预览与复制块。 */
@@ -25,11 +26,12 @@ export function McpPromptBlock({
   prefix,
   disabledHint,
   copied = false,
+  title = '② 复制使用提示词',
 }: McpPromptBlockProps): JSX.Element {
   return (
     <div className="ta-mcp-prompt" data-testid={`${prefix}-prompt-block`}>
       <div className="ta-mcp-prompt__head">
-        <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>② 复制使用提示词</Typography>
+        <div className="ta-layer-card__title">{title}</div>
         <Button
           size="small"
           variant="contained"
@@ -41,9 +43,7 @@ export function McpPromptBlock({
         </Button>
       </div>
       {disabledHint ? (
-        <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-          {disabledHint}
-        </Typography>
+        <p className="ta-ai-muted-note" style={{ marginTop: 0 }}>{disabledHint}</p>
       ) : null}
       <pre className="ta-mcp-prompt__pre" data-testid={`${prefix}-prompt-preview`}>
         {prompt}

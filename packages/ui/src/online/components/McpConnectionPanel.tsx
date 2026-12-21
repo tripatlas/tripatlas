@@ -43,9 +43,6 @@ export function McpConnectionPanel({
 }: McpConnectionPanelProps): JSX.Element {
   const [generating, setGenerating] = useState(false);
   const accountsEnabled = useAppFeature('accounts');
-  const mcpTarget = accountsEnabled ? '/account#mcp' : '/settings';
-  const accountEntryLabel = accountsEnabled ? '去个人管理 → MCP 接入' : '去设置 → MCP 接入';
-  const accountReadyLabel = accountsEnabled ? '在个人管理查看 / 重置' : '在设置查看 / 重置';
 
   const handleGenerate = async (): Promise<void> => {
     setGenerating(true);
@@ -99,9 +96,11 @@ export function McpConnectionPanel({
           >
             {busy || generating ? '生成中…' : '生成连接令牌并复制配置'}
           </Button>
-          <Link to={mcpTarget} className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
-            {accountEntryLabel}
-          </Link>
+          {accountsEnabled ? (
+            <Link to="/account#mcp" className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
+              去个人管理 → MCP 接入
+            </Link>
+          ) : null}
         </div>
         {error ? (
           <Typography sx={{ fontSize: 12, color: 'error.main' }} data-testid="mcp-error">
@@ -133,9 +132,11 @@ export function McpConnectionPanel({
         >
           复制 MCP 配置
         </Button>
-        <Link to={mcpTarget} className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
-          {accountReadyLabel}
-        </Link>
+        {accountsEnabled ? (
+          <Link to="/account#mcp" className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
+            在个人管理查看 / 重置
+          </Link>
+        ) : null}
       </div>
       <Typography
         sx={{ fontSize: 11.5, color: access.last_used_at ? 'success.main' : 'text.secondary', lineHeight: 1.55 }}

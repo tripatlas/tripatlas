@@ -14,7 +14,6 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
-import Typography from '@mui/material/Typography';
 import {
   prepareStoredTrip,
   type Trip,
@@ -22,6 +21,8 @@ import {
   type TripIssue,
 } from '@tripatlas/core';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
+import { ExternalAiSteps } from '../components/ExternalAiGuide.js';
+import { Icon } from '../components/Icon.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { pickHostFiles } from '../host.js';
 import { parseTripV1Json } from '../lib/tripJson.js';
@@ -159,110 +160,162 @@ export function ImportPage(): JSX.Element {
         backTestId="import-back"
       />
 
-      <Paper variant="outlined" style={{ padding: 16, marginBottom: 16 }}>
-        <Typography color="text.secondary" sx={{ mt: 0, mb: 1 }}>
-          粘贴外部 AI 按提示词生成的完整行程 JSON，或选择一个 <code>.json</code> 文件。
-          {activeLoaded && activeVersionId
-            ? ' 当前计划已有行程：导入会先生成草稿，确认后再生效。'
-            : ' 当前计划尚无行程：可直接确认导入。'}
-        </Typography>
-        <Box sx={{ display: 'flex', gap: 1, mb: 1, alignItems: 'center' }}>
-          <Button variant="outlined" size="small" onClick={() => void handlePickFile()} disabled={busy}>
-            选择 JSON 文件
-          </Button>
-          {fileName ? (
-            <Typography component="span" color="text.secondary" sx={{ fontSize: 13 }}>
-              {fileName}
-            </Typography>
-          ) : null}
-        </Box>
-        <TextField
-          multiline
-          minRows={10}
-          fullWidth
-          value={text}
-          onChange={(event) => {
-            setError('');
-            setText(event.target.value);
-          }}
-          placeholder="粘贴完整行程 JSON（包含标题、地点与每日安排）"
+      <div className="ta-generate-ext">
+        <ExternalAiSteps
+          steps={['粘贴或选择 JSON 文件', '校验并预览行程', activeVersionId ? '生成草稿并去确认' : '确认导入或先存草稿']}
+          active={busy ? 2 : parsed?.ok ? 1 : 0}
+          testId="import-steps"
         />
-      </Paper>
 
-      {parsed ? (
-        <Paper style={{ padding: 16, marginBottom: 16 }} data-testid="import-result">
-          {parsed.ok ? (
-            <>
-              <Typography sx={{ fontWeight: 600, mb: 0.75 }} data-testid="import-preview-title">
-                {parsed.trip.title}
-              </Typography>
-              <Typography color="text.secondary">
-                行程校验通过：{parsed.days} 天 · {parsed.places} 个地点
-                {parsed.warnings.length > 0 ? ` · ${parsed.warnings.length} 条提示` : ''}
-              </Typography>
-              {parsed.warnings.length > 0 ? (
-                <Box component="ul" sx={{ mt: 1, mb: 0, pl: 2.5 }}>
-                  {parsed.warnings.slice(0, 6).map((issue, index) => (
-                    <li key={`${issue.code}-${index}`}>{issue.message}</li>
-                  ))}
-                </Box>
-              ) : null}
-            </>
-          ) : (
-            <Alert severity="error" role="alert">
-              {parsed.message}
-            </Alert>
-          )}
-        </Paper>
-      ) : null}
-
-      {parsed?.ok ? (
-        <Paper
-          variant="outlined"
-          style={{ padding: 16, marginBottom: 16 }}
-          data-testid="import-preview"
-          aria-label="行程预览"
-        >
-          <Typography sx={{ fontWeight: 600, mb: 1 }}>行程预览（确认导入前可完整查看）</Typography>
-          <DraftItineraryView
-            payload={parsed.view}
-            beforePayload={null}
-            beforeLabel=""
-            showCompare={false}
-            activeDay={previewDay}
-            onActiveDayChange={setPreviewDay}
-            resetKey={`${parsed.trip.title}:${parsed.trip.days.length}:${parsed.trip.days[0]?.title ?? ''}`}
+        <Paper variant="outlined" className="ta-generate-block">
+          <div className="ta-generate-block__head">
+            <div>
+              <div className="ta-generate-block__title">① 粘贴或选择行程 JSON</div>
+              <p className="ta-generate-block__hint">
+                粘贴外部 AI 按提示词生成的完整行程 JSON，或选择一个 <code>.json</code> 文件。
+                {activeLoaded && activeVersionId
+                  ? ' 当前计划已有行程：导入会先生成草稿，确认后再生效。'
+                  : ' 当前计划尚无行程：可直接确认导入。'}
+              </p>
+            </div>
+          </div>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', mb: 1.5 }}>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Icon name="upload" size={16} />}
+              onClick={() => void handlePickFile()}
+              disabled={busy}
+            >
+              选择 JSON 文件
+            </Button>
+            {fileName ? (
+              <span className="ta-meta-chip" data-testid="import-file-name">
+                已选择：{fileName}
+              </span>
+            ) : null}
+            {text ? (
+              <Button
+                variant="text"
+                size="small"
+                disabled={busy}
+                data-testid="import-clear"
+                onClick={() => {
+                  setText('');
+                  setFileName('');
+                  setError('');
+                  setPreviewDay(null);
+                }}
+              >
+                清空内容
+              </Button>
+            ) : null}
+          </Box>
+          <TextField
+            multiline
+            minRows={10}
+            fullWidth
+            value={text}
+            onChange={(event) => {
+              setError('');
+              setText(event.target.value);
+            }}
+            placeholder="粘贴完整行程 JSON（包含标题、地点与每日安排）"
+            inputProps={{ 'data-testid': 'import-input' }}
           />
         </Paper>
-      ) : null}
 
-      {error ? (
-        <Alert severity="error" role="alert" sx={{ mb: 1.5 }}>
-          {error}
-        </Alert>
-      ) : null}
-
-      <div style={{ display: 'flex', gap: 12 }}>
-        {!activeVersionId ? (
-          <Button
-            variant="contained"
-            disabled={!canWrite || busy || !parsed?.ok}
-            onClick={() => void submit('adopt')}
-          >
-            {busy ? '正在导入…' : '确认导入'}
-          </Button>
+        {parsed ? (
+          <Paper variant="outlined" className="ta-generate-block" data-testid="import-result">
+            {parsed.ok ? (
+              <>
+                <div className="ta-generate-block__head">
+                  <div>
+                    <div className="ta-layer-card__title" data-testid="import-preview-title">
+                      {parsed.trip.title}
+                    </div>
+                    <p className="ta-generate-block__hint">
+                      行程校验通过：{parsed.days} 天 · {parsed.places} 个地点
+                      {parsed.warnings.length > 0 ? ` · ${parsed.warnings.length} 条提示` : ''}
+                    </p>
+                  </div>
+                  <span className="ta-meta-chip ta-meta-chip--ok">校验通过</span>
+                </div>
+                {parsed.warnings.length > 0 ? (
+                  <div className="ta-notice ta-notice--warn ta-notice--stack">
+                    <div className="ta-notice__body">
+                      <ul style={{ margin: 0, paddingLeft: 18 }}>
+                        {parsed.warnings.slice(0, 6).map((issue, index) => (
+                          <li key={`${issue.code}-${index}`}>{issue.message}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <Alert severity="error" role="alert">
+                {parsed.message}
+              </Alert>
+            )}
+          </Paper>
         ) : null}
-        <Button
-          variant={activeVersionId ? 'contained' : 'outlined'}
-          disabled={!canWrite || busy || !parsed?.ok}
-          onClick={() => void submit('draft')}
-        >
-          {busy
-            ? '正在保存…'
-            : activeVersionId
-              ? '生成草稿并去确认'
-              : '先存草稿'}
-        </Button>
+
+        {parsed?.ok ? (
+          <Paper
+            variant="outlined"
+            className="ta-generate-block"
+            data-testid="import-preview"
+            aria-label="行程预览"
+          >
+            <div className="ta-generate-block__title" style={{ marginBottom: 4 }}>
+              行程预览（确认导入前可完整查看）
+            </div>
+            <DraftItineraryView
+              payload={parsed.view}
+              beforePayload={null}
+              beforeLabel=""
+              showCompare={false}
+              activeDay={previewDay}
+              onActiveDayChange={setPreviewDay}
+              resetKey={`${parsed.trip.title}:${parsed.trip.days.length}:${parsed.trip.days[0]?.title ?? ''}`}
+            />
+          </Paper>
+        ) : null}
+
+        {error ? (
+          <Alert severity="error" role="alert">
+            {error}
+          </Alert>
+        ) : null}
+
+        <div className="ta-import-actionbar">
+          {!activeVersionId ? (
+            <Button
+              variant="contained"
+              disabled={!canWrite || busy || !parsed?.ok}
+              onClick={() => void submit('adopt')}
+            >
+              {busy ? '正在导入…' : '确认导入'}
+            </Button>
+          ) : null}
+          <Button
+            variant={activeVersionId ? 'contained' : 'outlined'}
+            disabled={!canWrite || busy || !parsed?.ok}
+            onClick={() => void submit('draft')}
+          >
+            {busy
+              ? '正在保存…'
+              : activeVersionId
+                ? '生成草稿并去确认'
+                : '先存草稿'}
+          </Button>
+        </div>
+        {!canWrite ? (
+          <p className="ta-ai-muted-note" style={{ marginTop: -6 }}>
+            需要行程编辑权限才能导入或保存草稿。
+          </p>
+        ) : null}
       </div>
     </div>
   );

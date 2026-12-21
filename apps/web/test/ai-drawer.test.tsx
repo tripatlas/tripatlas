@@ -377,6 +377,28 @@ describe('外部 AI 接入', () => {
     expect(screen.getByTestId('ai-import-entry-card')).toBeTruthy();
   });
 
+  it('MCP 开启时可在 MCP 直连与复制提示词两条通道间切换，只展示当前通道', async () => {
+    enableMcp();
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    expect(await screen.findByTestId('ai-channel-picker')).toBeTruthy();
+    const mcpTab = screen.getByTestId('ai-channel-mcp');
+    const promptTab = screen.getByTestId('ai-channel-prompt');
+    expect(mcpTab.getAttribute('aria-selected')).toBe('true');
+    await screen.findByTestId('mcp-endpoint');
+    expect(screen.queryByTestId('ai-external-patch-card')).toBeNull();
+
+    fireEvent.click(promptTab);
+    await screen.findByTestId('ai-external-patch-card');
+    expect(promptTab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByTestId('mcp-endpoint')).toBeNull();
+    expect(screen.getByTestId('ai-external-steps-step-1').textContent).toContain('复制提示词');
+
+    fireEvent.click(mcpTab);
+    await screen.findByTestId('mcp-endpoint');
+    expect(screen.queryByTestId('ai-external-patch-card')).toBeNull();
+  });
+
   it('MCP 开启且有令牌时展示连接配置与带场景/修改要求的提示词', async () => {
     enableMcp();
     renderDrawer();

@@ -4,6 +4,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { createCapabilityProfile } from '@tripatlas/core';
 
 const mocks = vi.hoisted(() => ({
   config: {
@@ -66,6 +68,10 @@ const { AdminMcpSettings: SharedAdminMcpSettings } = await import('@tripatlas/ui
 const AdminMcpSettings = withTestServices(SharedAdminMcpSettings);
 const { McpAccessCard: SharedMcpAccessCard } = await import('@tripatlas/ui/online');
 const McpAccessCard = withTestServices(SharedMcpAccessCard);
+const {
+  CapabilityProvider,
+  McpConnectionPanel,
+} = await import('@tripatlas/ui/online');
 
 let writeTextMock: ReturnType<typeof vi.fn>;
 
@@ -124,6 +130,7 @@ describe('AdminMcpSettings', () => {
     expect((screen.getByTestId('admin-mcp-allow-direct-write') as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('admin-mcp-enabled'));
     fireEvent.click(screen.getByTestId('admin-mcp-allow-direct-write'));
+    fireEvent.click(await screen.findByTestId('admin-mcp-direct-write-confirm'));
     fireEvent.click(screen.getByTestId('admin-mcp-save'));
     await waitFor(() => expect(mocks.saved).toHaveLength(1));
     expect(mocks.saved[0]).toMatchObject({ enabled: true, allow_direct_write: true });
@@ -160,6 +167,50 @@ describe('McpAccessCard', () => {
     fireEvent.click(await screen.findByTestId('my-mcp-revoke-confirm'));
     await waitFor(() => expect(mocks.revokeCalls).toBe(1));
     expect(screen.getByTestId('my-mcp-status').textContent).toContain('尚未生成');
+  });
+
+  it('已有令牌时重置需要二次确认，确认后才吊销旧令牌', async () => {
+    mocks.access = {
+      ...mocks.access,
+      has_token: true,
+      token: 'tmcp_token_1234',
+      token_hint: '1234',
+    };
+    render(<McpAccessCard />);
+    fireEvent.click(await screen.findByTestId('my-mcp-generate'));
+    expect(await screen.findByTestId('my-mcp-rotate-confirm')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('my-mcp-rotate-confirm'));
+    await waitFor(() => expect(screen.getByTestId('my-mcp-notice')).toBeTruthy());
+  });
+});
+
+describe('McpConnectionPanel 本地模式', () => {
+  it('未启用账号能力时不展示个人管理入口', () => {
+    const access = {
+      enabled: true,
+      endpoint: 'https://tripatlas.example.test/api/mcp',
+      has_token: false,
+      token: null,
+      token_hint: null,
+      created_at: null,
+      last_used_at: null,
+    };
+    render(
+      <CapabilityProvider capabilities={createCapabilityProfile('local')}>
+        <MemoryRouter>
+          <McpConnectionPanel
+            access={access}
+            loading={false}
+            error={null}
+            busy={false}
+            onGenerateToken={async () => null}
+            onCopy={() => undefined}
+          />
+        </MemoryRouter>
+      </CapabilityProvider>,
+    );
+    expect(screen.getByTestId('mcp-panel-setup')).toBeTruthy();
+    expect(screen.queryByTestId('mcp-account-link')).toBeNull();
   });
 });
 
