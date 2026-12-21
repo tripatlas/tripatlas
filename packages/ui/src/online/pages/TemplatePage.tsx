@@ -24,6 +24,7 @@ import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { PlatformAiGeneratePanel } from '../components/PlatformAiGeneratePanel.js';
+import { ExternalAiScopeChips, ExternalAiSteps } from '../components/ExternalAiGuide.js';
 import { McpConnectionPanel } from '../components/McpConnectionPanel.js';
 import { McpPromptBlock } from '../components/McpPromptBlock.js';
 
@@ -58,6 +59,7 @@ export function TemplatePage(): JSX.Element {
   const [planId, setPlanId] = useState(initialPlanId);
   const [extra, setExtra] = useState(() => searchParams.get('extra') ?? '');
   const [copied, setCopied] = useState<string | null>(null);
+  const [copiedSnapshot, setCopiedSnapshot] = useState<string | null>(null);
   const mcp = useMcpAccess();
   const mcpAccess = mcp.access;
   const mcpEnabled = Boolean(mcpAccess?.enabled);
@@ -120,10 +122,30 @@ export function TemplatePage(): JSX.Element {
     });
   }, [detail, extra, summary]);
 
+  /** 生成提示词本次携带的计划范围摘要。 */
+  const generationScope = useMemo(() => {
+    const base = detail ?? summary;
+    if (!base) return [];
+    const context = tripPlanContextFromPlan(base);
+    const items: string[] = [];
+    if (context.days > 0) items.push(`共 ${context.days} 天`);
+    if (context.destinations.length > 0) {
+      items.push(`${context.destinations.length} 个目的地：${context.destinations.slice(0, 3).join('、')}`);
+    }
+    items.push(`${context.travelers} 人`);
+    if (context.budget_min_yuan !== null || context.budget_max_yuan !== null) items.push('预算约束');
+    return items;
+  }, [detail, summary]);
+
+  const generationPromptDirty =
+    copied === 'generation-prompt' && copiedSnapshot !== null && copiedSnapshot !== generationPrompt;
+  const mcpPromptDirty = copied === 'mcp-prompt' && copiedSnapshot !== null && copiedSnapshot !== mcpPrompt;
+
   /** 复制。 */
   const handleCopy = async (text: string, key: string): Promise<void> => {
     const ok = await copyText(text);
     setCopied(ok ? key : null);
+    setCopiedSnapshot(ok ? text : null);
   };
 
   /** 返回上一级；直接打开本页（无上级历史）时回到计划列表。 */
@@ -168,6 +190,18 @@ export function TemplatePage(): JSX.Element {
         )
       ) : (
         <>
+          <div style={{ marginBottom: 14 }}>
+            <ExternalAiSteps
+              steps={[
+                '选择计划并填写要求',
+                '复制提示词给外部 AI',
+                'AI 生成或修改并回复',
+                '粘贴 JSON 预览并采纳',
+              ]}
+              active={copied === 'generation-prompt' || copied === 'mcp-prompt' ? 1 : 0}
+              testId="template-steps"
+            />
+          </div>
           <div className="ta-filterbar" style={{ marginBottom: 14 }}>
             <TextField
               select
@@ -209,6 +243,7 @@ export function TemplatePage(): JSX.Element {
               placeholder="请先选择计划"
               inputProps={{ readOnly: true, 'data-testid': 'template-prompt-text' }}
             />
+            <ExternalAiScopeChips items={generationScope} testId="template-prompt-scope" />
             <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
               <Button
                 variant="contained"
@@ -230,6 +265,11 @@ export function TemplatePage(): JSX.Element {
                 去导入并预览
               </Button>
             </div>
+            {generationPromptDirty ? (
+              <p className="ta-small ta-muted" style={{ marginTop: 8, marginBottom: 0 }} data-testid="template-prompt-dirty">
+                附加要求已更新，提示词已重新生成，请重新复制。
+              </p>
+            ) : null}
           </Paper>
 
           {mcpEnabled ? (
@@ -269,6 +309,11 @@ export function TemplatePage(): JSX.Element {
                   把提示词发给已连接的 AI；它提交后会返回一个评审链接，也可以回到计划页的「草稿」Tab 里确认采纳。
                 </p>
               </Paper>
+              {mcpPromptDirty ? (
+                <p className="ta-small ta-muted" data-testid="template-mcp-prompt-dirty">
+                  附加要求已更新，MCP 提示词已重新生成，请重新复制。
+                </p>
+              ) : null}
             </div>
           ) : (
             <div className="ta-notice ta-notice--info" data-testid="template-mcp-disabled-note">

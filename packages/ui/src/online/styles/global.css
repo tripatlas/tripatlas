@@ -4909,3 +4909,58 @@ article.daycard > .ta-rec__panel{
     overflow-y: auto;
   }
 }
+
+/* 外部 AI 交互引导：步骤条与提示词范围标签（共享 UI token，无硬编码颜色） */
+.ta-external-steps{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ta-external-steps__item{
+  flex: 1 1 140px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: transparent;
+}
+.ta-external-steps__item--active{
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+.ta-external-steps__item--done{
+  color: var(--ink);
+}
+.ta-external-steps__index{
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid currentColor;
+}
+.ta-external-scope{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ta-external-scope__label{
+  color: var(--muted);
+}

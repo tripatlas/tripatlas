@@ -22,9 +22,14 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { Icon } from './Icon.js';
 
 import {
+  buildTripFullEditPrompt,
   buildTripPatchPrompt,
+  buildTripPatchRepairPrompt,
   isTripV1,
   parseTripPatchOutput,
+  prepareStoredTrip,
+  sliceTripForEdit,
+  summarizeTripPatch,
   tripPlanContextFromPlan,
   tripPlanContextFromTrip,
   type Trip,
@@ -41,9 +46,11 @@ import { useAppFeature } from '../appCapabilities.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
 import { McpConnectionPanel } from './McpConnectionPanel.js';
 import { McpPromptBlock } from './McpPromptBlock.js';
+import { ExternalAiScopeChips, ExternalAiSteps } from './ExternalAiGuide.js';
 import { copyText, downloadText } from '../lib/clipboard.js';
-import { resolveShareUrl } from '../host.js';
+import { pickHostFiles, resolveShareUrl } from '../host.js';
 import { buildMcpPrompt, buildReadonlyLink } from '../lib/aiAccess.js';
+import { parseTripV1Json } from '../lib/tripJson.js';
 import { buildOriginState } from '../lib/navigation.js';
 import { newId } from '../lib/format.js';
 import type { Permissions } from '../hooks/usePermissions.js';
@@ -124,6 +131,10 @@ function selectedBoxSx(selected: boolean, disabled = false): Record<string, unkn
   };
 }
 
+type ParsedFullTrip =
+  | { ok: true; trip: Trip; days: number; places: number; warnings: number }
+  | { ok: false; message: string };
+
 /** 「和 AI 改」抽屉。 */
 export function AiDrawer({
   open,
@@ -160,11 +171,18 @@ export function AiDrawer({
   const [readonlyBusy, setReadonlyBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
-  const [patchPromptCopied, setPatchPromptCopied] = useState(false);
+  const [copiedPatchPrompt, setCopiedPatchPrompt] = useState<string | null>(null);
+  const [copiedFullPrompt, setCopiedFullPrompt] = useState<string | null>(null);
   const [externalPatchText, setExternalPatchText] = useState('');
   const [externalPatchBusy, setExternalPatchBusy] = useState(false);
   const [externalPatchError, setExternalPatchError] = useState<string | null>(null);
   const [externalPatchReply, setExternalPatchReply] = useState<string | null>(null);
+  const [patchMode, setPatchMode] = useState<'patch' | 'full'>('patch');
+  const [patchFileName, setPatchFileName] = useState('');
+  const [fullJsonText, setFullJsonText] = useState('');
+  const [fullJsonError, setFullJsonError] = useState<string | null>(null);
+  const [fullJsonBusy, setFullJsonBusy] = useState(false);
+  const [fullJsonPickedName, setFullJsonPickedName] = useState('');
 
   const canRead = permissions.can('itinerary:read');
   const canWrite = permissions.can('itinerary:write');
@@ -367,9 +385,87 @@ export function AiDrawer({
     });
   }, [editableBaseTrip, baseVersionNo, editPlanContext, mcpRequirement]);
 
-  useEffect(() => {
-    setPatchPromptCopied(false);
-  }, [externalPatchPrompt]);
+  const patchPromptCopied = externalPatchPrompt !== '' && copiedPatchPrompt === externalPatchPrompt;
+  const patchPromptDirty = copiedPatchPrompt !== null && copiedPatchPrompt !== externalPatchPrompt;
+
+  /** 整份 Trip v1 修改提示词：AI 不按补丁格式回复或需要大改时使用。 */
+  const externalFullPrompt = useMemo(() => {
+    if (!editableBaseTrip || !editPlanContext) return '';
+    return buildTripFullEditPrompt({
+      plan: editPlanContext,
+      version_no: baseVersionNo ?? 1,
+      current_trip: editableBaseTrip,
+      extra_requirements: mcpRequirement,
+    });
+  }, [editableBaseTrip, baseVersionNo, editPlanContext, mcpRequirement]);
+  const fullPromptCopied = externalFullPrompt !== '' && copiedFullPrompt === externalFullPrompt;
+  const fullPromptDirty = copiedFullPrompt !== null && copiedFullPrompt !== externalFullPrompt;
+
+  /** 本次补丁提示词实际携带的切片范围（与 buildTripPatchPrompt 内部使用同一函数）。 */
+  const editSlice = useMemo(() => {
+    if (!editableBaseTrip || !editPlanContext) return null;
+    return sliceTripForEdit(editableBaseTrip, editPlanContext, mcpRequirement);
+  }, [editableBaseTrip, editPlanContext, mcpRequirement]);
+
+  const patchPromptScope = useMemo(() => {
+    if (!editSlice) return [];
+    return [
+      editSlice.related_days.length > 0 ? `第 ${editSlice.related_days.join('、')} 天` : '整份行程',
+      `${Object.keys(editSlice.places).length} 个地点`,
+      `${editSlice.nights.length} 晚住宿`,
+      '预算摘要',
+      ...(editSlice.reminders && editSlice.reminders.length > 0 ? [`${editSlice.reminders.length} 条提醒`] : []),
+    ];
+  }, [editSlice]);
+
+  /** 粘贴即预检：合法时给出改动摘要，非法时立即显示原因。 */
+  const parsedExternalPatch = useMemo(() => {
+    if (!editableBaseTrip || !editPlanContext || patchMode !== 'patch') return null;
+    const raw = externalPatchText.trim();
+    if (!raw) return null;
+    return parseTripPatchOutput(raw, { plan: editPlanContext, base_trip: editableBaseTrip });
+  }, [editableBaseTrip, editPlanContext, externalPatchText, patchMode]);
+
+  const externalPatchSummary = useMemo(
+    () =>
+      parsedExternalPatch?.ok && editableBaseTrip
+        ? summarizeTripPatch(parsedExternalPatch.ops, editableBaseTrip)
+        : null,
+    [editableBaseTrip, parsedExternalPatch],
+  );
+
+  /** 整份 Trip v1 JSON 粘贴预检（校验并编译）。 */
+  const parsedFullTrip = useMemo<ParsedFullTrip | null>(() => {
+    if (patchMode !== 'full') return null;
+    const raw = fullJsonText.trim();
+    if (!raw) return null;
+    const base = parseTripV1Json(raw);
+    if (!base.ok) return base;
+    try {
+      const compiled = prepareStoredTrip(
+        base.trip,
+        editPlanContext ?? {
+          title: base.trip.title,
+          origin: '',
+          destinations: [],
+          days: base.trip.days.length,
+          travelers: 1,
+        },
+      );
+      return {
+        ok: true,
+        trip: compiled.trip,
+        days: compiled.trip.days.length,
+        places: Object.keys(compiled.trip.places).length,
+        warnings: compiled.validation.filter((issue) => issue.severity === 'warn').length,
+      };
+    } catch (cause) {
+      return {
+        ok: false,
+        message: cause instanceof Error ? cause.message.replace(/Trip v1\s*/g, '') : '行程校验未通过，请检查内容后重试',
+      };
+    }
+  }, [editPlanContext, fullJsonText, patchMode]);
 
   /** 应用外部 AI 返回的补丁：校验后先落成待审草稿，再进评审页完整预览。 */
   const handleApplyExternalPatch = useCallback(async (): Promise<void> => {
@@ -404,6 +500,7 @@ export function AiDrawer({
         source_channel: 'manual',
         base_version_id: baseVersionId,
         client_mutation_id: newId('mut'),
+        ...(parsed.reply ? { ai_reply: parsed.reply } : {}),
       });
       onClose();
       navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
@@ -424,6 +521,79 @@ export function AiDrawer({
     planId,
     services,
   ]);
+
+  /** 整份 Trip v1 JSON 兜底：校验通过后基于当前版本生成待审草稿。 */
+  const handleApplyFullTrip = useCallback(async (): Promise<void> => {
+    setFullJsonError(null);
+    if (!parsedFullTrip) {
+      setFullJsonError('请先粘贴外部 AI 返回的完整行程 JSON');
+      return;
+    }
+    if (!parsedFullTrip.ok) {
+      setFullJsonError(parsedFullTrip.message);
+      return;
+    }
+    if (!canWrite) {
+      setFullJsonError('需要行程编辑权限才能保存草稿。');
+      return;
+    }
+    setFullJsonBusy(true);
+    try {
+      const created = await services.drafts.createDraft(planId, {
+        trip: parsedFullTrip.trip,
+        source_channel: 'manual',
+        base_version_id: baseVersionId,
+        client_mutation_id: newId('mut'),
+      });
+      onClose();
+      navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
+    } catch (cause) {
+      setFullJsonError(cause instanceof Error ? cause.message : '保存草稿失败，请稍后重试');
+    } finally {
+      setFullJsonBusy(false);
+    }
+  }, [baseVersionId, canWrite, location, navigate, onClose, parsedFullTrip, planId, services]);
+
+  /** 从本地选择文件填入补丁/整份 JSON 文本框。 */
+  const handlePickJsonFile = useCallback(
+    async (target: 'patch' | 'full'): Promise<void> => {
+      if (target === 'patch') setExternalPatchError(null);
+      else setFullJsonError(null);
+      try {
+        const files = await pickHostFiles({ accept: '.json,.txt,application/json,text/plain', multiple: false });
+        const file = files[0];
+        if (!file) return;
+        const content = await file.text();
+        if (target === 'patch') {
+          setPatchFileName(file.name);
+          setExternalPatchText(content);
+          setExternalPatchReply(null);
+        } else {
+          setFullJsonPickedName(file.name);
+          setFullJsonText(content);
+        }
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : '读取文件失败';
+        if (target === 'patch') setExternalPatchError(message);
+        else setFullJsonError(message);
+      }
+    },
+    [],
+  );
+
+  /** 把解析/校验错误包装成可直接发给外部 AI 的纠错提示词。 */
+  const handleCopyPatchRepair = useCallback(async (): Promise<void> => {
+    const parsed = parsedExternalPatch;
+    const issues = parsed && !parsed.ok ? parsed.issues.map((issue) => ({ path: issue.path, message: issue.message })) : [];
+    const message = parsed && !parsed.ok ? parsed.message : (externalPatchError ?? undefined);
+    const text = buildTripPatchRepairPrompt({
+      requirement: mcpRequirement,
+      raw_output: externalPatchText,
+      ...(message ? { message } : {}),
+      ...(issues.length > 0 ? { issues } : {}),
+    });
+    await handleCopy(text, '纠错提示词已复制，请发给外部 AI 重新输出');
+  }, [externalPatchError, externalPatchText, handleCopy, mcpRequirement, parsedExternalPatch]);
 
   const platformAvailable = Boolean(
     options?.can_generate && canWrite && source && (source === 'personal' ? options.personal_configured : options.platform_available),
@@ -658,6 +828,22 @@ export function AiDrawer({
           </>
         ) : (
           <>
+            <ExternalAiSteps
+              steps={[
+                '复制提示词给外部 AI',
+                'AI 修改并回复或提交草稿',
+                '把回复粘回或到平台查看',
+                '在评审页确认采纳',
+              ]}
+              active={
+                parsedExternalPatch?.ok || parsedFullTrip?.ok
+                  ? 2
+                  : patchPromptCopied || fullPromptCopied || promptCopied
+                    ? 1
+                    : 0
+              }
+              testId="ai-external-steps"
+            />
             {mcpEnabled ? (
               <>
                 <Box data-testid="ai-mcp-card" sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}>
@@ -702,84 +888,247 @@ export function AiDrawer({
               </Box>
             )}
 
-                {/* 任意外部 AI 的局部补丁通道（不依赖 MCP） */}
+                {/* 任意外部 AI 的补丁 / 整份 JSON 通道（不依赖 MCP） */}
                 <Box
                   data-testid="ai-external-patch-card"
                   sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 1.5 }}
                 >
-                  <Typography sx={{ fontSize: 13, fontWeight: 700 }}>复制修改提示词给任意外部 AI</Typography>
+                  <Typography sx={{ fontSize: 13, fontWeight: 700 }}>不依赖 MCP：复制提示词给任意外部 AI</Typography>
                   <Typography sx={{ mt: 0.5, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-                    不依赖 MCP：复制下面的提示词（含当前行程的相关切片与可用操作）发给任意外部 AI，AI 只回一个
-                    {' '}
-                    <code>{'{"reply","ops"}'}</code>
-                    {' '}
-                    补丁 JSON。把它的回复粘贴到下面，应用后会先生成待审草稿，在评审页可以完整预览改动并确认采纳。
+                    把下面的提示词发给任意外部 AI，再把它的回复原样粘贴回来。校验通过后会先生成待审草稿，在评审页可以完整预览改动并确认采纳。
                   </Typography>
                   {editableBaseTrip && externalPatchPrompt ? (
                     <>
-                      <TextField
-                        sx={{ mt: 1 }}
-                        multiline
-                        fullWidth
-                        minRows={4}
-                        value={externalPatchPrompt}
-                        InputProps={{ readOnly: true }}
-                        inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
-                      />
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        sx={{ mt: 1 }}
-                        data-testid="ai-external-prompt-copy"
-                        onClick={() => {
-                          void handleCopy(externalPatchPrompt, '修改提示词已复制').then((ok) => {
-                            setPatchPromptCopied(ok);
-                          });
-                        }}
-                      >
-                        {patchPromptCopied ? '已复制' : '复制修改提示词'}
-                      </Button>
-                      <TextField
-                        sx={{ mt: 1.5 }}
-                        multiline
-                        fullWidth
-                        minRows={3}
-                        label="粘贴外部 AI 返回的补丁 JSON"
-                        placeholder='{"reply":"…","ops":[…]}'
-                        value={externalPatchText}
-                        onChange={(event) => {
-                          setExternalPatchText(event.target.value);
-                          setExternalPatchError(null);
-                          setExternalPatchReply(null);
-                        }}
-                        inputProps={{ 'data-testid': 'ai-external-patch-input' }}
-                      />
-                      <Button
-                        size="small"
-                        variant="contained"
-                        fullWidth
-                        sx={{ mt: 1 }}
-                        data-testid="ai-external-patch-apply"
-                        disabled={!canWrite || externalPatchBusy || !externalPatchText.trim()}
-                        onClick={() => void handleApplyExternalPatch()}
-                      >
-                        {externalPatchBusy ? '正在应用…' : '应用补丁并预览草稿'}
-                      </Button>
-                      {!canWrite ? (
-                        <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
-                          需要行程编辑权限才能应用补丁并生成草稿。
-                        </Typography>
-                      ) : null}
-                      {externalPatchError ? (
-                        <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-error">
-                          {externalPatchError}
-                        </Alert>
-                      ) : null}
-                      {externalPatchReply ? (
-                        <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-reply">
-                          {externalPatchReply}
-                        </Alert>
-                      ) : null}
+                      <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
+                        <Button
+                          size="small"
+                          variant={patchMode === 'patch' ? 'contained' : 'outlined'}
+                          data-testid="ai-external-mode-patch"
+                          onClick={() => setPatchMode('patch')}
+                        >
+                          局部补丁（推荐）
+                        </Button>
+                        <Button
+                          size="small"
+                          variant={patchMode === 'full' ? 'contained' : 'outlined'}
+                          data-testid="ai-external-mode-full"
+                          onClick={() => setPatchMode('full')}
+                        >
+                          整份 Trip v1 JSON
+                        </Button>
+                      </Box>
+                      {patchMode === 'patch' ? (
+                        <>
+                          <TextField
+                            sx={{ mt: 1 }}
+                            multiline
+                            fullWidth
+                            minRows={4}
+                            value={externalPatchPrompt}
+                            InputProps={{ readOnly: true }}
+                            inputProps={{ 'data-testid': 'ai-external-prompt-text' }}
+                          />
+                          <ExternalAiScopeChips items={patchPromptScope} testId="ai-external-prompt-scope" />
+                          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              data-testid="ai-external-prompt-copy"
+                              onClick={() => {
+                                void handleCopy(externalPatchPrompt, '修改提示词已复制').then((ok) => {
+                                  if (ok) setCopiedPatchPrompt(externalPatchPrompt);
+                                });
+                              }}
+                            >
+                              {patchPromptCopied ? '已复制' : '复制修改提示词'}
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              data-testid="ai-external-patch-file"
+                              onClick={() => void handlePickJsonFile('patch')}
+                            >
+                              选择 JSON 文件
+                            </Button>
+                            {patchFileName ? (
+                              <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>
+                                {patchFileName}
+                              </Typography>
+                            ) : null}
+                          </Box>
+                          {patchPromptDirty ? (
+                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }} data-testid="ai-external-prompt-dirty">
+                              修改要求或行程已变化，提示词已更新，请重新复制。
+                            </Typography>
+                          ) : null}
+                          <TextField
+                            sx={{ mt: 1.5 }}
+                            multiline
+                            fullWidth
+                            minRows={3}
+                            label="粘贴外部 AI 返回的补丁 JSON"
+                            placeholder='{"reply":"…","ops":[…]}'
+                            value={externalPatchText}
+                            onChange={(event) => {
+                              setExternalPatchText(event.target.value);
+                              setExternalPatchError(null);
+                              setExternalPatchReply(null);
+                            }}
+                            inputProps={{ 'data-testid': 'ai-external-patch-input' }}
+                          />
+                          {parsedExternalPatch ? (
+                            parsedExternalPatch.ok ? (
+                              externalPatchSummary && externalPatchSummary.total > 0 ? (
+                                <Alert severity="success" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-preview">
+                                  {externalPatchSummary.text}
+                                  {parsedExternalPatch.reply ? ` · AI 说明：${parsedExternalPatch.reply}` : ''}
+                                </Alert>
+                              ) : (
+                                <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-answer">
+                                  AI 这次没有给出需要应用的改动
+                                  {parsedExternalPatch.reply ? `：${parsedExternalPatch.reply}` : ''}
+                                </Alert>
+                              )
+                            ) : (
+                              <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-live-error">
+                                {parsedExternalPatch.message}
+                              </Alert>
+                            )
+                          ) : null}
+                          <Button
+                            size="small"
+                            variant="contained"
+                            fullWidth
+                            sx={{ mt: 1 }}
+                            data-testid="ai-external-patch-apply"
+                            disabled={!canWrite || externalPatchBusy || !externalPatchText.trim()}
+                            onClick={() => void handleApplyExternalPatch()}
+                          >
+                            {externalPatchBusy ? '正在应用…' : '应用补丁并预览草稿'}
+                          </Button>
+                          {!canWrite ? (
+                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
+                              需要行程编辑权限才能应用补丁并生成草稿。
+                            </Typography>
+                          ) : null}
+                          {(parsedExternalPatch !== null && !parsedExternalPatch.ok) || externalPatchError ? (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              sx={{ mt: 1 }}
+                              data-testid="ai-external-patch-fix-copy"
+                              onClick={() => void handleCopyPatchRepair()}
+                            >
+                              复制纠错提示词让 AI 重试
+                            </Button>
+                          ) : null}
+                          {externalPatchError ? (
+                            <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-error">
+                              {externalPatchError}
+                            </Alert>
+                          ) : null}
+                          {externalPatchReply ? (
+                            <Alert severity="info" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-patch-reply">
+                              {externalPatchReply}
+                            </Alert>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>
+                          <Typography sx={{ mt: 0.75, fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
+                            适合大改或 AI 不按补丁格式回复时使用：复制整份修改提示词，让外部 AI 返回完整 Trip v1 行程 JSON，粘贴回来后先校验再生成待审草稿。
+                          </Typography>
+                          <TextField
+                            sx={{ mt: 1 }}
+                            multiline
+                            fullWidth
+                            minRows={3}
+                            value={externalFullPrompt}
+                            InputProps={{ readOnly: true }}
+                            inputProps={{ 'data-testid': 'ai-external-full-prompt-text' }}
+                          />
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            sx={{ mt: 1 }}
+                            data-testid="ai-external-full-prompt-copy"
+                            onClick={() => {
+                              void handleCopy(externalFullPrompt, '整份修改提示词已复制').then((ok) => {
+                                if (ok) setCopiedFullPrompt(externalFullPrompt);
+                              });
+                            }}
+                          >
+                            {fullPromptCopied ? '已复制' : '复制整份修改提示词'}
+                          </Button>
+                          {fullPromptDirty ? (
+                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }} data-testid="ai-external-full-prompt-dirty">
+                              修改要求或行程已变化，提示词已更新，请重新复制。
+                            </Typography>
+                          ) : null}
+                          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mt: 1 }}>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              data-testid="ai-external-full-file"
+                              onClick={() => void handlePickJsonFile('full')}
+                            >
+                              选择 JSON 文件
+                            </Button>
+                            {fullJsonPickedName ? (
+                              <Typography component="span" sx={{ fontSize: 12, color: 'text.secondary' }}>
+                                {fullJsonPickedName}
+                              </Typography>
+                            ) : null}
+                          </Box>
+                          <TextField
+                            sx={{ mt: 1 }}
+                            multiline
+                            fullWidth
+                            minRows={3}
+                            label="粘贴外部 AI 返回的完整 Trip v1 行程 JSON"
+                            placeholder='{"v":1,"title":"…","places":{…},"days":[…]}'
+                            value={fullJsonText}
+                            onChange={(event) => {
+                              setFullJsonText(event.target.value);
+                              setFullJsonError(null);
+                            }}
+                            inputProps={{ 'data-testid': 'ai-external-full-input' }}
+                          />
+                          {parsedFullTrip ? (
+                            parsedFullTrip.ok ? (
+                              <Alert severity="success" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-preview">
+                                行程校验通过：{parsedFullTrip.days} 天 · {parsedFullTrip.places} 个地点
+                                {parsedFullTrip.warnings > 0 ? ` · ${parsedFullTrip.warnings} 条提示` : ''}
+                              </Alert>
+                            ) : (
+                              <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-live-error">
+                                {parsedFullTrip.message}
+                              </Alert>
+                            )
+                          ) : null}
+                          <Button
+                            size="small"
+                            variant="contained"
+                            fullWidth
+                            sx={{ mt: 1 }}
+                            data-testid="ai-external-full-apply"
+                            disabled={!canWrite || fullJsonBusy || !fullJsonText.trim()}
+                            onClick={() => void handleApplyFullTrip()}
+                          >
+                            {fullJsonBusy ? '正在保存…' : '应用并预览草稿'}
+                          </Button>
+                          {!canWrite ? (
+                            <Typography sx={{ mt: 0.75, fontSize: 11.5, color: 'text.secondary' }}>
+                              需要行程编辑权限才能应用并生成草稿。
+                            </Typography>
+                          ) : null}
+                          {fullJsonError ? (
+                            <Alert severity="error" sx={{ mt: 1, fontSize: 12 }} data-testid="ai-external-full-error">
+                              {fullJsonError}
+                            </Alert>
+                          ) : null}
+                        </>
+                      )}
                     </>
                   ) : (
                     <Typography sx={{ mt: 1, fontSize: 12, color: 'text.secondary' }} data-testid="ai-external-prompt-missing">

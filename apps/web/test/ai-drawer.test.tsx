@@ -535,6 +535,7 @@ describe('外部 AI 接入', () => {
     const trip = draftMock.calls[0]?.body['trip'] as Trip;
     expect(trip.v).toBe(1);
     expect(trip.days[1]?.steps[0]?.do).toBe('环湖骑行');
+    expect(draftMock.calls[0]?.body['ai_reply']).toBe('第二天下午改为环湖骑行');
     expect(String(draftMock.calls[0]?.body['client_mutation_id'] ?? '').length).toBeGreaterThan(0);
   });
 
@@ -571,6 +572,75 @@ describe('外部 AI 接入', () => {
     expect(screen.getByTestId('ai-external-patch-card').textContent).toContain(
       '需要行程编辑权限才能应用补丁并生成草稿',
     );
+  });
+
+  it('外部 AI 步骤条与提示词范围可见，修改要求变化后提示重新复制', async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    expect(screen.getByTestId('ai-external-steps-step-1').textContent).toContain('复制提示词');
+    const scope = screen.getByTestId('ai-external-prompt-scope');
+    expect(scope.textContent).toContain('个地点');
+    expect(scope.textContent).toContain('晚住宿');
+    expect(scope.textContent).toContain('预算摘要');
+    fireEvent.click(screen.getByTestId('ai-external-prompt-copy'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-external-prompt-copy').textContent).toContain('已复制'),
+    );
+    fireEvent.change(screen.getByTestId('ai-edit-requirement'), { target: { value: '第二天下午改成环湖骑行' } });
+    expect(await screen.findByTestId('ai-external-prompt-dirty')).toBeTruthy();
+    expect(screen.getByTestId('ai-external-prompt-copy').textContent).not.toContain('已复制');
+  });
+
+  it('粘贴即预检：合法补丁显示改动摘要与 AI 说明，非法时可复制纠错提示词', async () => {
+    renderDrawer();
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    fireEvent.change(screen.getByTestId('ai-external-patch-input'), {
+      target: {
+        value: JSON.stringify({
+          reply: '第二天下午改为环湖骑行',
+          ops: [{ op: 'setStepDo', step_id: 's4', do: '环湖骑行' }],
+        }),
+      },
+    });
+    const preview = await screen.findByTestId('ai-external-patch-preview');
+    expect(preview.textContent).toContain('第 2 天');
+    expect(preview.textContent).toContain('1 处');
+    expect(preview.textContent).toContain('第二天下午改为环湖骑行');
+
+    fireEvent.change(screen.getByTestId('ai-external-patch-input'), { target: { value: '不是 JSON' } });
+    const liveError = await screen.findByTestId('ai-external-patch-live-error');
+    expect(liveError.textContent).toContain('补丁');
+    fireEvent.click(await screen.findByTestId('ai-external-patch-fix-copy'));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalled());
+    const repair = String(writeTextMock.mock.calls.at(-1)![0]);
+    expect(repair).toContain('不是 JSON');
+    expect(repair).toContain('{"reply"');
+  });
+
+  it('整份 Trip v1 JSON 模式：复制整份提示词、预检并生成待审草稿', async () => {
+    renderDrawer({ baseVersionId: 'ver_active', baseVersionNo: 2 });
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    fireEvent.click(screen.getByTestId('ai-external-mode-full'));
+    const prompt = (screen.getByTestId('ai-external-full-prompt-text') as HTMLTextAreaElement).value;
+    expect(prompt).toContain('完整 Trip v1 JSON');
+    expect(prompt).toContain('"v":1');
+    expect(prompt).toContain('"version_no":2');
+    const modified = { ...editableBaseTrip(), title: '环湖慢游两日' };
+    fireEvent.change(screen.getByTestId('ai-external-full-input'), {
+      target: { value: JSON.stringify(modified) },
+    });
+    const preview = await screen.findByTestId('ai-external-full-preview');
+    expect(preview.textContent).toContain('2 天');
+    fireEvent.click(screen.getByTestId('ai-external-full-apply'));
+    const route = await screen.findByTestId('draft-route');
+    expect(route).toBeTruthy();
+    expect(draftMock.calls).toHaveLength(1);
+    expect(draftMock.calls[0]?.body['base_version_id']).toBe('ver_active');
+    const trip = draftMock.calls[0]?.body['trip'] as Trip;
+    expect(trip.title).toBe('环湖慢游两日');
   });
 
   it('当前版本缺少有效行程数据时：不崩溃，提示刷新并隐藏补丁输入', async () => {

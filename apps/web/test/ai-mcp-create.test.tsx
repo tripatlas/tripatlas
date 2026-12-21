@@ -304,5 +304,17 @@ describe('生成行程页 · 交给外部 AI', () => {
     );
     const importLink = screen.getByTestId('template-prompt-import');
     expect(importLink.getAttribute('href')).toBe('/plans/plan_new/import');
+    expect(screen.getByTestId('template-steps-step-1').textContent).toContain('选择计划');
+    const scope = screen.getByTestId('template-prompt-scope');
+    expect(scope.textContent).toContain('共 2 天');
+    expect(scope.textContent).toContain('1 个目的地：云岭');
+    expect(scope.textContent).toContain('2 人');
+    expect(scope.textContent).toContain('预算约束');
+
+    fireEvent.change(screen.getByTestId('template-extra'), { target: { value: '改成安静古镇路线' } });
+    await waitFor(() =>
+      expect((screen.getByTestId('template-prompt-text') as HTMLTextAreaElement).value).toContain('改成安静古镇路线'),
+    );
+    expect(await screen.findByTestId('template-prompt-dirty')).toBeTruthy();
   });
 });
