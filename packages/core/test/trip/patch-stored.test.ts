@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildTripFullEditPrompt,
   buildTripPatchPrompt,
+  buildTripPatchRepairPrompt,
   compileStoredTrip,
   compileTrip,
   isTripV1,
@@ -9,6 +11,7 @@ import {
   parseTripPatchValue,
   prepareStoredTrip,
   sliceTripForEdit,
+  summarizeTripPatch,
   TRIP_PATCH_JSON_SCHEMA,
   tripPlanContextFromPlan,
   validateTrip,
@@ -189,6 +192,94 @@ describe('Trip v1 局部编辑切片与补丁解析', () => {
       expect(codeOf(none)).toBe('TRIP_PATCH_NO_JSON');
       expect(none.parsed).toBe(false);
     }
+  });
+
+  it('宽容解析：接受单条 op 对象、根数组、字符串化 ops 与包装对象', () => {
+    const base = golden();
+    const options = { plan: ZHANGJIAJIE_PLAN, base_trip: base };
+    const single = parseTripPatchValue(
+      { reply: '改标题', ops: { op: 'setTitle', title: '张家界慢游' } },
+      options,
+    );
+    expect(single.ok).toBe(true);
+    if (single.ok) {
+      expect(single.ops).toHaveLength(1);
+      expect(single.trip.title).toBe('张家界慢游');
+    }
+    const rootArray = parseTripPatchOutput(
+      '```json\n[{"op":"setTitle","title":"张家界五日"}]\n```',
+      options,
+    );
+    expect(rootArray.ok).toBe(true);
+    if (rootArray.ok) {
+      expect(rootArray.ops).toHaveLength(1);
+      expect(rootArray.reply).toBe('');
+      expect(rootArray.trip.title).toBe('张家界五日');
+    }
+    const stringified = parseTripPatchValue(
+      { ops: JSON.stringify([{ op: 'setTitle', title: '张家界六日' }]) },
+      options,
+    );
+    expect(stringified.ok).toBe(true);
+    if (stringified.ok) expect(stringified.trip.title).toBe('张家界六日');
+    const wrapped = parseTripPatchValue(
+      { result: { reply: '包装', ops: [{ op: 'setTitle', title: '张家界七日' }] } },
+      options,
+    );
+    expect(wrapped.ok).toBe(true);
+    if (wrapped.ok) expect(wrapped.trip.title).toBe('张家界七日');
+  });
+
+  it('summarizeTripPatch 汇总改动天、处数与类别，定位步骤所属天', () => {
+    const base = golden();
+    const summary = summarizeTripPatch(
+      [
+        { op: 'setStepDo', step_id: 'd2-3', do: '杨家界慢慢走' },
+        { op: 'addReminder', reminder: { category: '穿衣', text: '穿防滑鞋' } },
+        { op: 'setNight', day_no: 3, night: base.days[2]?.night ?? null },
+      ],
+      base,
+    );
+    expect(summary.total).toBe(3);
+    expect(summary.day_nos).toEqual([2, 3]);
+    expect(summary.labels).toEqual(['步骤正文', '新增提醒', '住宿安排']);
+    expect(summary.text).toContain('第 2、3 天');
+    expect(summary.text).toContain('3 处');
+    const empty = summarizeTripPatch([], base);
+    expect(empty.total).toBe(0);
+    expect(empty.text).toContain('没有');
+  });
+
+  it('buildTripPatchRepairPrompt 带上原要求、上一次输出与问题清单', () => {
+    const text = buildTripPatchRepairPrompt({
+      requirement: '把第二天下午改成杨家界慢线',
+      raw_output: '第二天改为杨家界，其余不变。',
+      issues: [{ path: 'ops', message: '缺少 ops 数组' }],
+    });
+    expect(text).toContain('把第二天下午改成杨家界慢线');
+    expect(text).toContain('第二天改为杨家界，其余不变。');
+    expect(text).toContain('ops：缺少 ops 数组');
+    expect(text).toContain('{"reply":"一句话说明改了什么","ops"');
+    const fallback = buildTripPatchRepairPrompt({ message: '没有找到 JSON' });
+    expect(fallback).toContain('没有找到 JSON');
+    expect(fallback).toContain('（无）');
+    const prompt = buildTripPatchPrompt({
+      plan: ZHANGJIAJIE_PLAN,
+      version_no: 1,
+      current_trip: golden(),
+      extra_requirements: '改标题',
+    });
+    expect(prompt).toContain('【输出示例');
+    expect(prompt).toContain('"reply"');
+    const full = buildTripFullEditPrompt({
+      plan: ZHANGJIAJIE_PLAN,
+      version_no: 2,
+      current_trip: golden(),
+      extra_requirements: '整体放慢节奏',
+    });
+    expect(full).toContain('整体放慢节奏');
+    expect(full).toContain('"version_no":2');
+    expect(full).toContain('完整 Trip v1 JSON');
   });
 });
 

@@ -58,6 +58,37 @@ export function extractJsonObject(raw: string): string | null {
   return null;
 }
 
+/** 从模型输出文本中提取第一个平衡的 JSON 数组（容忍 Markdown 围栏与前后说明文字）。 */
+export function extractJsonArray(raw: string): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const candidates = fenced?.[1] ? [fenced[1].trim(), text] : [text];
+  for (const candidate of candidates) {
+    const start = candidate.indexOf('[');
+    if (start < 0) continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < candidate.length; i += 1) {
+      const ch = candidate[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '[') depth += 1;
+      else if (ch === ']') {
+        depth -= 1;
+        if (depth === 0) return candidate.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
 function blockingOf(issues: readonly TripIssue[]): TripIssue[] {
   return issues.filter((issue) => issue.severity === 'blocking');
 }

@@ -5,7 +5,7 @@
  */
 import { compileTrip, type CompileTripResult } from './compile.js';
 import { applyTripOps, TripOpError, type TripOp } from './ops.js';
-import { extractJsonObject, formatTripIssues, type ParseTripFailure } from './parse.js';
+import { extractJsonArray, extractJsonObject, formatTripIssues, type ParseTripFailure } from './parse.js';
 import { planLines, type TripPromptInput } from './prompt.js';
 import type { Trip, TripDay, TripPlace } from './types.js';
 import { validateTrip } from './validate.js';
@@ -172,9 +172,167 @@ export function buildTripPatchPrompt(input: TripPatchPromptInput): string {
     '',
     OPS_GUIDE,
     '',
+    '【输出示例（内容仅示意格式）】',
+    '{"reply":"第二天下午改走杨家界慢线","ops":[{"op":"setStepDo","step_id":"d2-3","do":"杨家界慢慢走，看天然长城"},{"op":"addReminder","reminder":{"category":"穿衣","text":"穿防滑徒步鞋"}}]}',
+    '',
     '约束：只改与要求相关的部分；修改后仍必须满足：每天 steps 有序且首尾交通合理、最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；不输出经纬度、不编造酒店名/评分/链接；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
     '',
     '只输出一个 JSON 对象，格式：{"reply":"一句话说明改了什么","ops":[…]}（不要解释、不要代码围栏）。',
+  ].join('\n');
+}
+
+/** 整份 Trip v1 编辑提示词入参（AI 不擅长补丁协议时的兜底通道）。 */
+export interface TripFullEditPromptInput {
+  plan: TripPromptInput['plan'];
+  version_no: number;
+  current_trip: Trip;
+  extra_requirements?: string;
+}
+
+/** 整份 Trip v1 修改提示词：发给外部 AI 要求返回完整 Trip v1 JSON。 */
+export function buildTripFullEditPrompt(input: TripFullEditPromptInput): string {
+  return [
+    '你是一位旅行规划师。请在当前 Trip v1 行程的基础上按修改要求调整，并输出修改后的完整 Trip v1 行程 JSON。',
+    '',
+    '【旅行需求】',
+    ...planLines(input.plan),
+    '',
+    '【当前行程 Trip v1（作者态唯一真源）】',
+    JSON.stringify({ version_no: input.version_no, trip: input.current_trip }),
+    '',
+    '【修改要求】',
+    input.extra_requirements?.trim() || '（未提供具体修改要求）',
+    '',
+    '约束：保持 "v": 1 与 Trip v1 结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变；每天 steps 有序且首尾交通合理，最后一天有 rail/air 返程到出发地，非最后一天有 night；不要输出经纬度，不要编造酒店名/评分/链接。',
+    '',
+    '只输出一个完整 Trip v1 JSON 对象（以 {"v":1 开头），不要解释、不要 HTML、不要代码围栏。',
+  ].join('\n');
+}
+
+/** 补丁改动摘要（界面预检与评审提示用）。 */
+export interface TripPatchSummary {
+  total: number;
+  day_nos: number[];
+  labels: string[];
+  text: string;
+}
+
+const OP_KIND_LABELS: Readonly<Record<string, string>> = {
+  setTitle: '标题',
+  setSummary: '决策要点',
+  addSummary: '决策要点',
+  setDayTitle: '每日标题',
+  setSlotText: '时段安排',
+  setMeal: '餐食',
+  setDayNote: '当天备注',
+  setStepDo: '步骤正文',
+  setStepSlot: '步骤时段',
+  addStep: '新增步骤',
+  removeStep: '删除步骤',
+  moveStep: '调整步骤顺序',
+  setStepMove: '交通安排',
+  setStepMoveMode: '交通方式',
+  setPlaceName: '地点名称',
+  updatePlace: '地点信息',
+  upsertPlace: '新增/更新地点',
+  removePlace: '删除地点',
+  setNight: '住宿安排',
+  setReminders: '提醒',
+  addReminder: '新增提醒',
+  setExtras: '可选消费',
+};
+
+/** 查找步骤当前所在天（1 起）；找不到返回 null。 */
+function dayNoOfStep(trip: Trip, stepId: string): number | null {
+  for (let index = 0; index < trip.days.length; index += 1) {
+    if (trip.days[index]?.steps.some((step) => step.id === stepId)) return index + 1;
+  }
+  return null;
+}
+
+/**
+ * 汇总一组补丁 op 的改动范围与文案，供粘贴预检、应用前确认与评审说明复用。
+ *
+ * @param ops 已通过校验的 op 列表。
+ * @param baseTrip 应用前的 Trip v1（用于把步骤 id 定位到天）。
+ */
+export function summarizeTripPatch(ops: readonly TripOp[], baseTrip?: Trip): TripPatchSummary {
+  const dayNos = new Set<number>();
+  const labels: string[] = [];
+  for (const op of ops) {
+    const label = OP_KIND_LABELS[op.op] ?? op.op;
+    if (!labels.includes(label)) labels.push(label);
+    if ('day_no' in op && Number.isInteger(op.day_no)) dayNos.add(op.day_no);
+    if (op.op === 'moveStep') dayNos.add(op.to_day_no);
+    if (
+      baseTrip &&
+      (op.op === 'setStepDo' ||
+        op.op === 'setStepSlot' ||
+        op.op === 'removeStep' ||
+        op.op === 'moveStep' ||
+        op.op === 'setStepMove' ||
+        op.op === 'setStepMoveMode')
+    ) {
+      const located = dayNoOfStep(baseTrip, op.step_id);
+      if (located !== null) dayNos.add(located);
+    }
+  }
+  const sortedDays = [...dayNos].filter((dayNo) => dayNo >= 1).sort((a, b) => a - b);
+  const summary: TripPatchSummary = {
+    total: ops.length,
+    day_nos: sortedDays,
+    labels,
+    text: '没有检测到需要应用的改动',
+  };
+  if (ops.length === 0) return summary;
+  const scope = sortedDays.length > 0 ? `第 ${sortedDays.join('、')} 天` : '整体';
+  const labelText = labels.length > 0 ? ` · 涉及${labels.slice(0, 4).join('、')}${labels.length > 4 ? '等' : ''}` : '';
+  return { ...summary, text: `将改动${scope} · ${ops.length} 处${labelText}` };
+}
+
+/** 外部 AI 补丁纠错提示词入参。 */
+export interface TripPatchRepairInput {
+  /** 本次修改要求（场景指引 + 用户补充）。 */
+  requirement?: string;
+  /** 外部 AI 上一次的原始输出。 */
+  raw_output?: string;
+  /** 第一条错误文案（issues 为空时兜底）。 */
+  message?: string;
+  /** 解析 / 校验返回的 blocking 问题。 */
+  issues?: ReadonlyArray<{ path?: string; message?: string }>;
+}
+
+/**
+ * 生成可直接发给外部 AI 的纠错提示词：带上原要求、上一次输出和具体问题，
+ * 让它只重新输出一个合法的 `{"reply","ops"}` JSON。
+ */
+export function buildTripPatchRepairPrompt(input: TripPatchRepairInput): string {
+  const requirement = input.requirement?.trim() || '（未提供修改要求）';
+  const raw = (input.raw_output ?? '').trim();
+  const excerpt = raw ? (raw.length > 4000 ? `${raw.slice(0, 4000)}\n…（已截断）` : raw) : '（无）';
+  const problems = (input.issues ?? [])
+    .filter((issue) => typeof issue.message === 'string' && issue.message.trim() !== '')
+    .slice(0, 6)
+    .map((issue) => `- ${issue.path ? `${issue.path}：` : ''}${issue.message.trim()}`);
+  if (problems.length === 0) {
+    problems.push(`- ${input.message?.trim() || '输出无法解析为补丁 JSON'}`);
+  }
+  return [
+    '你上一次返回的修改结果无法应用到当前行程，请按下面的问题修正后只重新输出一个合法 JSON 对象。',
+    '',
+    '【本次修改要求】',
+    requirement,
+    '',
+    '【你上一次的输出】',
+    excerpt,
+    '',
+    '【存在的问题】',
+    ...problems,
+    '',
+    '【输出格式要求】',
+    '只输出一个 JSON 对象，不要 Markdown 代码围栏或额外解释：',
+    '{"reply":"一句话说明改了什么","ops":[{"op":"...", ...}]}',
+    '只能使用提示词中列出的 op 与字段；如果无需改动请返回 {"reply":"说明","ops":[]}。',
   ].join('\n');
 }
 
@@ -205,11 +363,16 @@ export type ParseTripPatchResult = ParseTripPatchSuccess | ParseTripFailure;
 
 /** 解析模型返回的补丁 JSON，应用到基准 v1，做语义校验与编译。 */
 export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptions): ParseTripPatchResult {
-  let root = value;
+  let root: unknown = value;
+  // 模型把 ops 数组直接作为根返回时也接受。
+  if (Array.isArray(root)) root = { ops: root };
   if (root && typeof root === 'object' && !Array.isArray(root)) {
     const record = root as Record<string, unknown>;
-    if (record['ops'] === undefined && record['patch'] && typeof record['patch'] === 'object') root = record['patch'];
-    else if (record['ops'] === undefined && record['trip'] && typeof record['trip'] === 'object') {
+    if (record['ops'] === undefined && record['patch'] && typeof record['patch'] === 'object') {
+      root = record['patch'];
+    } else if (record['ops'] === undefined && record['result'] && typeof record['result'] === 'object') {
+      root = record['result'];
+    } else if (record['ops'] === undefined && record['trip'] && typeof record['trip'] === 'object') {
       // 模型误回整份行程：不接受（编辑必须走补丁）
       return {
         ok: false,
@@ -220,7 +383,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
     }
   }
   const patch = root && typeof root === 'object' && !Array.isArray(root) ? (root as Record<string, unknown>) : null;
-  if (!patch || !Array.isArray(patch['ops'])) {
+  if (!patch) {
     return {
       ok: false,
       message: '补丁缺少 ops 数组',
@@ -228,7 +391,27 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       parsed: true,
     };
   }
-  const ops = patch['ops'] as TripOp[];
+  let rawOps: unknown = patch['ops'];
+  // 宽容处理：ops 被写成 JSON 字符串，或只返回了单条 op 对象。
+  if (typeof rawOps === 'string') {
+    try {
+      rawOps = JSON.parse(rawOps) as unknown;
+    } catch {
+      // 保留原值，由下面统一报错
+    }
+  }
+  if (rawOps && typeof rawOps === 'object' && !Array.isArray(rawOps) && typeof (rawOps as Record<string, unknown>)['op'] === 'string') {
+    rawOps = [rawOps];
+  }
+  if (!Array.isArray(rawOps)) {
+    return {
+      ok: false,
+      message: '补丁缺少 ops 数组',
+      issues: [{ severity: 'blocking', code: 'TRIP_PATCH_SHAPE', path: 'ops', message: 'ops 必须是数组' }],
+      parsed: true,
+    };
+  }
+  const ops = rawOps as TripOp[];
   const reply = typeof patch['reply'] === 'string' ? patch['reply'].trim() : '';
   let updated: Trip;
   try {
@@ -293,7 +476,13 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
 
 /** 解析模型输出的补丁文本。 */
 export function parseTripPatchOutput(raw: string, options: ParseTripPatchOptions): ParseTripPatchResult {
-  const extracted = extractJsonObject(raw);
+  // 以「最先出现的 JSON 容器」为准：兼容直接返回 ops 数组，也兼容正常对象。
+  const objectAt = raw.indexOf('{');
+  const arrayAt = raw.indexOf('[');
+  const preferArray = arrayAt >= 0 && (objectAt < 0 || arrayAt < objectAt);
+  const extracted = preferArray
+    ? (extractJsonArray(raw) ?? extractJsonObject(raw))
+    : (extractJsonObject(raw) ?? extractJsonArray(raw));
   if (!extracted) {
     return {
       ok: false,
