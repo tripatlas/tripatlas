@@ -1,0 +1,249 @@
+/**
+ * 统一地理编码解析核心用例：
+ * - 已有可信坐标（显式导入 / 手动补点）→ 保留；
+ * - 否则调用可插拔 PlaceGeocoderPort；
+ * - 候选必须唯一且高置信（默认 ≥ 0.8，领先第二名 ≥ 0.15），否则标记 ambiguous / unresolved，绝不猜测；
+ * - 仅 city / area 类型可回退离线行政区中心（approximate），不得为具体 POI 伪造坐标；
+ * - 入口一次性把 WGS-84 纠偏为 GCJ-02，之后全链路只存 GCJ-02。
+ */
+import type { Trip, TripPlace, TripPlaceType } from '../trip/types.js';
+import { normalizeTripCoords } from '../trip/validate.js';
+import type { GeocodeCandidate, GeocodeQuery, PlaceGeocoderPort } from '../ports/geocoder.js';
+
+export const DEFAULT_GEOCODE_MIN_CONFIDENCE = 0.8;
+export const DEFAULT_GEOCODE_CONFIDENCE_MARGIN = 0.15;
+const DEFAULT_CANDIDATE_CONFIDENCE = 0.5;
+
+export type ResolveState = 'exact' | 'approximate' | 'unresolved' | 'ambiguous';
+
+/** 单个地点的解析结果。 */
+export interface ResolveReportEntry {
+  state: ResolveState;
+  candidate?: GeocodeCandidate;
+  candidateCount?: number;
+}
+
+/** 行程地点坐标解析结果：`trip` 是新对象（不修改入参），`report` 按地点 key 索引。 */
+export interface ResolveTripResult {
+  trip: Trip;
+  report: Record<string, ResolveReportEntry>;
+}
+
+/** 离线行政区中心查询（仅允许 city / area 类型；数据可由宿主以版本化文件/索引提供）。 */
+export interface OfflineAdminCenterLookup {
+  lookup(input: {
+    name: string;
+    city?: string;
+    type: TripPlaceType;
+  }): GeocodeCandidate | null | undefined | Promise<GeocodeCandidate | null | undefined>;
+}
+
+export interface ResolveTripGeometryOptions {
+  /** 是否信任地点已有的显式坐标；默认 true。AI 生成场景传 false 以覆盖模型假坐标。 */
+  trustExistingCoords?: boolean;
+  /** 接受唯一候选所需的最低置信度；默认 0.8。 */
+  minConfidence?: number;
+  signal?: AbortSignal;
+  offlineAdminCenter?: OfflineAdminCenterLookup;
+}
+
+function normalizedConfidence(candidate: GeocodeCandidate): number {
+  return typeof candidate.confidence === 'number' && Number.isFinite(candidate.confidence)
+    ? candidate.confidence
+    : DEFAULT_CANDIDATE_CONFIDENCE;
+}
+
+/** 归一候选（非法坐标丢弃；WGS-84 一次性转 GCJ-02；缺省 precision=exact）。 */
+function normalizeCandidate(raw: GeocodeCandidate): GeocodeCandidate | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const coords = normalizeTripCoords({
+    lat: raw.lat,
+    lng: raw.lng,
+    ...(raw.crs !== undefined ? { crs: raw.crs } : {}),
+    ...(raw.precision !== undefined ? { precision: raw.precision } : {}),
+  });
+  if (!coords) return null;
+  return {
+    ...raw,
+    name: typeof raw.name === 'string' ? raw.name : '',
+    lat: coords.lat,
+    lng: coords.lng,
+    crs: 'gcj02',
+    precision: coords.precision ?? 'exact',
+  };
+}
+
+function rankCandidates(rawCandidates: readonly GeocodeCandidate[]): GeocodeCandidate[] {
+  return rawCandidates
+    .map((candidate) => normalizeCandidate(candidate))
+    .filter((candidate): candidate is GeocodeCandidate => candidate !== null)
+    .sort((a, b) => normalizedConfidence(b) - normalizedConfidence(a));
+}
+
+function clearWinner(
+  candidates: readonly GeocodeCandidate[],
+  minConfidence: number,
+): GeocodeCandidate | undefined {
+  const first = candidates[0];
+  if (!first) return undefined;
+  const firstConfidence = normalizedConfidence(first);
+  if (firstConfidence < minConfidence) return undefined;
+  const second = candidates[1];
+  if (second && firstConfidence - normalizedConfidence(second) < DEFAULT_GEOCODE_CONFIDENCE_MARGIN) {
+    return undefined;
+  }
+  return first;
+}
+
+function toAppliedCoords(candidate: GeocodeCandidate): NonNullable<TripPlace['coords']> {
+  return {
+    lat: candidate.lat,
+    lng: candidate.lng,
+    crs: 'gcj02',
+    precision: candidate.precision ?? 'exact',
+  };
+}
+
+/**
+ * 解析整份行程的所有地点坐标。
+ *
+ * 不修改入参；返回带解析坐标的新 trip 与按地点 key 的解析报告。
+ * provider 异常不抛出，该地点降级 unresolved /（仅 city/area）离线近似。
+ */
+export async function resolveTripGeometry(
+  trip: Trip,
+  geocoder: PlaceGeocoderPort | null,
+  options: ResolveTripGeometryOptions = {},
+): Promise<ResolveTripResult> {
+  const trustExisting = options.trustExistingCoords ?? true;
+  const minConfidence = options.minConfidence ?? DEFAULT_GEOCODE_MIN_CONFIDENCE;
+  const nextPlaces: Record<string, TripPlace> = {};
+  const report: Record<string, ResolveReportEntry> = {};
+
+  for (const [id, place] of Object.entries(trip.places)) {
+    const existing = trustExisting ? normalizeTripCoords(place.coords) : null;
+    if (existing) {
+      nextPlaces[id] = { ...place, coords: existing };
+      const candidate: GeocodeCandidate = {
+        name: place.name,
+        lat: existing.lat,
+        lng: existing.lng,
+        crs: 'gcj02',
+        precision: existing.precision ?? 'exact',
+      };
+      report[id] = {
+        state: existing.precision === 'approximate' ? 'approximate' : 'exact',
+        candidate,
+        candidateCount: 1,
+      };
+      continue;
+    }
+
+    let rawCandidates: GeocodeCandidate[] = [];
+    let providerFailed = false;
+    if (geocoder) {
+      const query: GeocodeQuery = {
+        name: place.name,
+        ...(place.city ? { city: place.city } : {}),
+        ...(place.address ? { address: place.address } : {}),
+      };
+      try {
+        const resolved = await geocoder.resolve(query, options.signal ? { signal: options.signal } : undefined);
+        rawCandidates = Array.isArray(resolved) ? resolved : [];
+      } catch {
+        providerFailed = true;
+        rawCandidates = [];
+      }
+    }
+    const candidates = rankCandidates(rawCandidates).map((candidate) => ({
+      ...candidate,
+      ...(!candidate.providerId && geocoder?.id ? { providerId: geocoder.id } : {}),
+    }));
+    const winner = clearWinner(candidates, minConfidence);
+    if (winner) {
+      nextPlaces[id] = { ...place, coords: toAppliedCoords(winner) };
+      report[id] = {
+        state: (winner.precision ?? 'exact') === 'approximate' ? 'approximate' : 'exact',
+        candidate: winner,
+        candidateCount: candidates.length,
+      };
+      continue;
+    }
+
+    // 仅 city / area 可由离线行政区中心给出近似坐标（具体 POI 不伪造精确点）。
+    if ((place.type === 'city' || place.type === 'area') && options.offlineAdminCenter) {
+      let approxRaw: GeocodeCandidate | null | undefined;
+      try {
+        approxRaw = await options.offlineAdminCenter.lookup({
+          name: place.name,
+          ...(place.city ? { city: place.city } : {}),
+          type: place.type,
+        });
+      } catch {
+        approxRaw = undefined;
+      }
+      const approx = approxRaw ? normalizeCandidate(approxRaw) : null;
+      if (approx) {
+        nextPlaces[id] = {
+          ...place,
+          coords: toAppliedCoords({ ...approx, precision: approx.precision ?? 'approximate' }),
+        };
+        report[id] = {
+          state: 'approximate',
+          candidate: { ...approx, precision: approx.precision ?? 'approximate' },
+          candidateCount: candidates.length,
+        };
+        continue;
+      }
+    }
+
+    const copy: TripPlace = { ...place };
+    delete copy.coords;
+    nextPlaces[id] = copy;
+    report[id] = providerFailed
+      ? { state: 'unresolved', candidateCount: 0 }
+      : candidates.length > 1
+        ? { state: 'ambiguous', candidateCount: candidates.length }
+        : { state: 'unresolved', candidateCount: candidates.length };
+  }
+
+  return { trip: { ...trip, places: nextPlaces }, report };
+}
+
+export interface ResolveOriginOptions {
+  minConfidence?: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * 解析计划出发地坐标（plan.origin_coords 写入计划侧，不再依赖硬编码城市坐标表）。
+ */
+export async function resolveOriginCoords(
+  origin: string,
+  geocoder: PlaceGeocoderPort | null,
+  options: ResolveOriginOptions = {},
+): Promise<{
+  coords?: { lat: number; lng: number; crs: 'gcj02'; precision: 'exact' | 'approximate' };
+  state: ResolveState;
+}> {
+  const name = origin.trim();
+  if (!name || !geocoder) return { state: 'unresolved' };
+  const minConfidence = options.minConfidence ?? DEFAULT_GEOCODE_MIN_CONFIDENCE;
+  let rawCandidates: GeocodeCandidate[] = [];
+  try {
+    const resolved = await geocoder.resolve({ name }, options.signal ? { signal: options.signal } : undefined);
+    rawCandidates = Array.isArray(resolved) ? resolved : [];
+  } catch {
+    return { state: 'unresolved' };
+  }
+  const candidates = rankCandidates(rawCandidates);
+  const winner = clearWinner(candidates, minConfidence);
+  if (!winner) {
+    return { state: candidates.length > 1 ? 'ambiguous' : 'unresolved' };
+  }
+  const precision = winner.precision ?? 'exact';
+  return {
+    coords: { lat: winner.lat, lng: winner.lng, crs: 'gcj02', precision },
+    state: precision === 'approximate' ? 'approximate' : 'exact',
+  };
+}

@@ -176,10 +176,10 @@ function cleanNullable(value: string | null): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/** 改名/改地址/改城市后，provider / 行政区中心坐标失效；人工与导入显式坐标保留。 */
+/** 改名/改地址/改城市后，已解析坐标失效；仅保留人工锁定（manual）与显式导入（import）坐标。 */
 function invalidateProviderCoords(target: TripPlace): void {
   const source = target.coords?.source;
-  if (source === 'provider' || source === 'offline_admin') delete target.coords;
+  if (source !== 'manual' && source !== 'import') delete target.coords;
 }
 
 function applyCoordsValue(target: TripPlace, coords: TripCoords | null, defaultSource?: TripCoords['source']): void {

@@ -242,3 +242,9 @@ export {
 } from './sync/backoff.js';
 
 export * from './trip-domain.js';
+export type {
+  GeocodeQuery,
+  GeocodeCandidate,
+  GeocodeResolveOptions,
+  PlaceGeocoderPort,
+} from './ports/geocoder.js';

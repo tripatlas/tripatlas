@@ -153,6 +153,20 @@ export interface Config {
   syncCheckpointIntervalOps: number;
   /** 单个同步计划允许的未压缩操作日志条数上限。 */
   syncMaxOpsPerPlan: number;
+  /** 服务端地理编码供应商（none = 离线不解析；amap = 高德 Web 服务）。 */
+  geocodingProvider: 'none' | 'amap';
+  /** 服务端地理编码 Web 服务 key（独立于前端地图 JS key，绝不进入前端 bundle）。 */
+  geocodingAmapKey: string;
+  /** 单次地理编码请求超时（毫秒）。 */
+  geocodingTimeoutMs: number;
+  /** 地理编码网络/5xx 失败后的最大重试次数。 */
+  geocodingMaxRetries: number;
+  /** 两次地理编码请求最小间隔（毫秒，简单限流）。 */
+  geocodingMinIntervalMs: number;
+  /** 地理编码结果缓存 TTL（毫秒；0 = 不缓存）。 */
+  geocodingCacheTtlMs: number;
+  /** 地理编码候选接受最低置信度（0–1）。 */
+  geocodingMinConfidence: number;
 }
 
 /** 配置加载失败。 */
@@ -170,6 +184,17 @@ function readInt(env: NodeJS.ProcessEnv, key: string, fallback: number): number 
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed)) {
     throw new ConfigError(`环境变量 ${key} 必须是整数，收到 "${raw}"`);
+  }
+  return parsed;
+}
+
+/** 读取浮点环境变量并校验范围。 */
+function readFloat(env: NodeJS.ProcessEnv, key: string, fallback: number, min: number, max: number): number {
+  const raw = env[key];
+  if (raw === undefined || raw === '') return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new ConfigError(`环境变量 ${key} 必须是 ${min}–${max} 之间的数字，收到 "${raw}"`);
   }
   return parsed;
 }
@@ -447,6 +472,39 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  const geocodingAmapKey = (env.GEOCODING_AMAP_KEY ?? env.AMAP_WEB_SERVICE_KEY ?? '').trim();
+  const geocodingProvider = readEnum(
+    env,
+    'GEOCODING_PROVIDER',
+    ['none', 'amap'] as const,
+    geocodingAmapKey ? 'amap' : 'none',
+  );
+  const geocodingTimeoutMs = readInt(env, 'GEOCODING_TIMEOUT_MS', 5000);
+  if (geocodingTimeoutMs < 100 || geocodingTimeoutMs > 60_000) {
+    throw new ConfigError(
+      `环境变量 GEOCODING_TIMEOUT_MS 必须是 100–60000 的整数，收到 "${env.GEOCODING_TIMEOUT_MS}"`,
+    );
+  }
+  const geocodingMaxRetries = readInt(env, 'GEOCODING_MAX_RETRIES', 1);
+  if (geocodingMaxRetries < 0 || geocodingMaxRetries > 5) {
+    throw new ConfigError(
+      `环境变量 GEOCODING_MAX_RETRIES 必须是 0–5 的整数，收到 "${env.GEOCODING_MAX_RETRIES}"`,
+    );
+  }
+  const geocodingMinIntervalMs = readInt(env, 'GEOCODING_MIN_INTERVAL_MS', 100);
+  if (geocodingMinIntervalMs < 0 || geocodingMinIntervalMs > 60_000) {
+    throw new ConfigError(
+      `环境变量 GEOCODING_MIN_INTERVAL_MS 必须是 0–60000 的整数，收到 "${env.GEOCODING_MIN_INTERVAL_MS}"`,
+    );
+  }
+  const geocodingCacheTtlMs = readInt(env, 'GEOCODING_CACHE_TTL_MS', 7 * 24 * 60 * 60 * 1000);
+  if (geocodingCacheTtlMs < 0) {
+    throw new ConfigError(
+      `环境变量 GEOCODING_CACHE_TTL_MS 必须是 ≥ 0 的整数，收到 "${env.GEOCODING_CACHE_TTL_MS}"`,
+    );
+  }
+  const geocodingMinConfidence = readFloat(env, 'GEOCODING_MIN_CONFIDENCE', 0.8, 0, 1);
+
   return {
     nodeEnv,
     isProduction,
@@ -499,5 +557,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     syncRateMaxPerIp: readInt(env, 'SYNC_RATE_MAX_PER_IP', 600),
     syncCheckpointIntervalOps: readInt(env, 'SYNC_CHECKPOINT_INTERVAL_OPS', 100),
     syncMaxOpsPerPlan: readInt(env, 'SYNC_MAX_OPS_PER_PLAN', 5000),
+    geocodingProvider,
+    geocodingAmapKey,
+    geocodingTimeoutMs,
+    geocodingMaxRetries,
+    geocodingMinIntervalMs,
+    geocodingCacheTtlMs,
+    geocodingMinConfidence,
   };
 }

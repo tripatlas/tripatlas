@@ -106,6 +106,13 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     syncRateMaxPerIp: 600,
     syncCheckpointIntervalOps: 100,
     syncMaxOpsPerPlan: 5000,
+    geocodingProvider: 'none',
+    geocodingAmapKey: '',
+    geocodingTimeoutMs: 5000,
+    geocodingMaxRetries: 1,
+    geocodingMinIntervalMs: 100,
+    geocodingCacheTtlMs: 7 * 24 * 60 * 60 * 1000,
+    geocodingMinConfidence: 0.8,
   };
 }
 

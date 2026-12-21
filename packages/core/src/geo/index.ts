@@ -11,3 +11,21 @@ export {
   normalizeTripCrs,
 } from './crs.js';
 export type { LatLng, CrsPlaceLike, CrsTripLike } from './crs.js';
+export {
+  DEFAULT_GEOCODE_MIN_CONFIDENCE,
+  DEFAULT_GEOCODE_CONFIDENCE_MARGIN,
+  resolveTripGeometry,
+  resolveOriginCoords,
+  type ResolveState,
+  type ResolveReportEntry,
+  type ResolveTripResult,
+  type ResolveTripGeometryOptions,
+  type ResolveOriginOptions,
+  type OfflineAdminCenterLookup,
+} from './resolve.js';
+export type {
+  GeocodeQuery,
+  GeocodeCandidate,
+  GeocodeResolveOptions,
+  PlaceGeocoderPort,
+} from '../ports/geocoder.js';
