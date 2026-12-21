@@ -146,6 +146,8 @@ describe('平台内 AI · Web 流程', () => {
     expect((screen.getByTestId('admin-ai-api-key') as HTMLInputElement).value).toBe('');
     expect(document.body.textContent ?? '').not.toContain('sk-platform-secret-9876');
     expect(screen.getByTestId('admin-ai-status').textContent).toContain('已启用');
+    // 与个人管理一致：状态行只展示已保存 Key 的末四位提示，不回显明文。
+    expect(screen.getByTestId('admin-ai-status').textContent).toContain('Key ••••9876');
 
     fireEvent.click(screen.getByTestId('admin-ai-test'));
     await waitFor(() => expect(screen.getByTestId('admin-ai-test-result').textContent).toContain('连接成功'), {

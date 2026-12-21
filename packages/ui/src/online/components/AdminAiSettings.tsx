@@ -231,6 +231,7 @@ export function AdminAiSettings(): JSX.Element {
         当前状态：{config.configured ? (config.enabled ? '已启用' : '已配置但未启用') : '未配置'}
         {config.configured && config.protocol ? ` · ${AI_PROTOCOL_LABELS[config.protocol as AiProtocol]}` : ''}
         {config.configured && config.model ? ` · ${config.model}` : ''}
+        {config.configured && config.has_key ? ` · Key ${config.key_hint ?? '••••'}` : ''}
         {config.last_test.tested_at
           ? ` · 最近测试：${config.last_test.ok ? '通过' : `失败（${config.last_test.code ?? '未知原因'}）`}（${formatDateTime(config.last_test.tested_at)}）`
           : ''}
