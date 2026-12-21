@@ -311,9 +311,10 @@ export function buildTripPatchRepairPrompt(input: TripPatchRepairInput): string 
   const raw = (input.raw_output ?? '').trim();
   const excerpt = raw ? (raw.length > 4000 ? `${raw.slice(0, 4000)}\n…（已截断）` : raw) : '（无）';
   const problems = (input.issues ?? [])
-    .filter((issue) => typeof issue.message === 'string' && issue.message.trim() !== '')
+    .map((issue) => ({ path: issue.path, message: (issue.message ?? '').trim() }))
+    .filter((issue) => issue.message !== '')
     .slice(0, 6)
-    .map((issue) => `- ${issue.path ? `${issue.path}：` : ''}${issue.message.trim()}`);
+    .map((issue) => `- ${issue.path ? `${issue.path}：` : ''}${issue.message}`);
   if (problems.length === 0) {
     problems.push(`- ${input.message?.trim() || '输出无法解析为补丁 JSON'}`);
   }
