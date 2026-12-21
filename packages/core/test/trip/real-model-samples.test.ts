@@ -108,6 +108,18 @@ describe('真实模型输出回归：整份行程场景', () => {
     expect(normalizeReminderCategory('风险')).toBe('风险');
   });
 
+  it('缺失/空白提醒分类不会被容错吞掉，仍由校验拒绝', () => {
+    const broken = golden() as unknown as Record<string, unknown>;
+    broken['reminders'] = [{ text: '带伞' }, { category: '  ', text: '另一条' }];
+    const parsed = parseTripOutput(JSON.stringify(broken), { plan: ZHANGJIAJIE_PLAN });
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.failure_kind).toBe('validation');
+      expect(parsed.message).toContain('提醒分类不合法');
+    }
+    expect(() => prepareStoredTrip(broken, ZHANGJIAJIE_PLAN)).toThrow(/提醒分类不合法/);
+  });
+
   it('full-edit：第二天下午改为杨家界慢线并追加防滑鞋提醒', () => {
     const sample = fullSamples.find((item) => item.id === 'full-edit');
     expect(sample).toBeTruthy();

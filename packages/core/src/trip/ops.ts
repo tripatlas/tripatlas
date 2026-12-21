@@ -451,6 +451,15 @@ function applyOne(trip: Trip, op: TripOp): void {
       return;
     }
     case 'setReminders': {
+      for (const reminder of op.reminders) {
+        const text =
+          reminder && typeof reminder === 'object' && typeof reminder.text === 'string' ? reminder.text.trim() : '';
+        const category = reminder && typeof reminder === 'object' ? reminder.category : undefined;
+        if (!text) throw new TripOpError('提醒内容不能为空');
+        if (!(TRIP_REMINDER_CATEGORIES as readonly string[]).includes(String(category))) {
+          throw new TripOpError(`提醒类别必须是：${TRIP_REMINDER_CATEGORIES.join('、')}`);
+        }
+      }
       trip.reminders = op.reminders;
       return;
     }

@@ -250,24 +250,22 @@ const MOVE_MODES: readonly TripMoveMode[] = [
 ];
 
 /**
- * 规范化 v1 输入（只保留已知字段、去空白、去除 AI 坐标），不修改原对象。
- * 校验由 `validateTrip` 完成；这里假设结构基本可读（调用方在 parse 阶段已做）。
+ * 把任意提醒分类归到允许的 6 类（完整行程导入宽容处理；补丁 addReminder 仍严格校验）。
  */
-/** 把任意提醒分类归到允许的 6 类（完整行程导入宽容处理；补丁 addReminder 仍严格校验）。 */
 export function normalizeReminderCategory(value: unknown): TripReminder['category'] {
   const raw = typeof value === 'string' ? value.trim() : '';
   if ((TRIP_REMINDER_CATEGORIES as readonly string[]).includes(raw)) {
     return raw as TripReminder['category'];
   }
   if (/订票|购票|预约|门票|车票|抢票/.test(raw)) return '订票时机';
-  if (/衣|鞋|穿|装备|雨具|携带|带/.test(raw)) return '穿衣';
+  if (/衣|鞋|穿|装备|雨具|携带|带上|带好/.test(raw)) return '穿衣';
   if (/寒|冷|热|晒|雨|天气|气温|暖/.test(raw)) return '避寒';
   if (/吃|餐|食|喝|水/.test(raw)) return '吃食';
   if (/节点|时间|返程|出发|行程|赶|末班/.test(raw)) return '关键节点';
   return '风险';
 }
 
-/** 完整行程校验前归一化 reminders.category（模型偶尔会自造「防滑鞋」等分类）。 */
+/** 完整行程校验前归一化 reminders.category（模型偶尔会自造「防滑鞋」等非空分类；缺失/空值仍交给严格校验拒绝）。 */
 export function coerceReminderCategories<T>(raw: T): T {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   const record = raw as Record<string, unknown>;
@@ -276,12 +274,17 @@ export function coerceReminderCategories<T>(raw: T): T {
   const next = reminders.map((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
     const reminder = item as Record<string, unknown>;
+    if (typeof reminder['category'] !== 'string' || reminder['category'].trim() === '') return reminder;
     const category = normalizeReminderCategory(reminder['category']);
     return category === reminder['category'] ? reminder : { ...reminder, category };
   });
   return { ...record, reminders: next } as T;
 }
 
+/**
+ * 规范化 v1 输入（只保留已知字段、去空白、去除 AI 坐标），不修改原对象。
+ * 校验由 `validateTrip` 完成；这里假设结构基本可读（调用方在 parse 阶段已做）。
+ */
 export function normalizeTrip(raw: Trip, plan: TripPlanContext): Trip {
   const places: Record<string, TripPlace> = {};
   for (const [id, rawPlace] of Object.entries(raw.places ?? {})) {

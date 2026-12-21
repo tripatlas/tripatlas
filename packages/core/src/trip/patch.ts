@@ -484,14 +484,8 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
 
 /** 解析模型输出的补丁文本。 */
 export function parseTripPatchOutput(raw: string, options: ParseTripPatchOptions): ParseTripPatchResult {
-  // 以「最先出现的 JSON 容器」为准：兼容直接返回 ops 数组，也兼容正常对象。
-  const objectAt = raw.indexOf('{');
-  const arrayAt = raw.indexOf('[');
-  const preferArray = arrayAt >= 0 && (objectAt < 0 || arrayAt < objectAt);
-  const extracted = preferArray
-    ? (extractJsonArray(raw) ?? extractJsonObject(raw))
-    : (extractJsonObject(raw) ?? extractJsonArray(raw));
-  if (!extracted) {
+  const trimmed = raw.trim();
+  if (!trimmed) {
     return {
       ok: false,
       message: '模型输出中没有找到可解析的 JSON 补丁对象',
@@ -500,18 +494,41 @@ export function parseTripPatchOutput(raw: string, options: ParseTripPatchOptions
       failure_kind: 'no_json',
     };
   }
-  let value: unknown;
-  try {
-    value = JSON.parse(extracted);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      ok: false,
-      message: `补丁 JSON 语法错误：${message}`,
-      issues: [{ severity: 'blocking', code: 'TRIP_PATCH_SYNTAX', path: '/', message }],
-      parsed: true,
-      failure_kind: 'syntax',
-    };
+  // 先尝试把围栏内容 / 整段文本当作完整 JSON 解析（避免说明文字里的 [xxx] 抢占容器选择）；
+  // 失败时再回退到平衡提取器，兼容模型在 JSON 前后附带自然语言说明。
+  const fenced = [...raw.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)]
+    .map((match) => (match[1] ?? '').trim())
+    .filter(Boolean);
+  const candidates = [...fenced, trimmed].filter((text) => text.startsWith('{') || text.startsWith('['));
+  for (const candidate of candidates) {
+    try {
+      return parseTripPatchValue(JSON.parse(candidate) as unknown, options);
+    } catch {
+      // 继续尝试下一个候选 / 回退到提取器
+    }
   }
-  return parseTripPatchValue(value, options);
+  const objectText = extractJsonObject(raw);
+  const arrayText = extractJsonArray(raw);
+  for (const extracted of [objectText, arrayText]) {
+    if (!extracted) continue;
+    try {
+      return parseTripPatchValue(JSON.parse(extracted) as unknown, options);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        message: `补丁 JSON 语法错误：${message}`,
+        issues: [{ severity: 'blocking', code: 'TRIP_PATCH_SYNTAX', path: '/', message }],
+        parsed: true,
+        failure_kind: 'syntax',
+      };
+    }
+  }
+  return {
+    ok: false,
+    message: '模型输出中没有找到可解析的 JSON 补丁对象',
+    issues: [{ severity: 'blocking', code: 'TRIP_PATCH_NO_JSON', path: '/', message: '未找到 JSON 对象' }],
+    parsed: false,
+    failure_kind: 'no_json',
+  };
 }

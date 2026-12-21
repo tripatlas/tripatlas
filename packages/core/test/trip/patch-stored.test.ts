@@ -174,6 +174,16 @@ describe('行程局部编辑切片与补丁解析', () => {
     const ok = parseTripPatchOutput(raw, { plan: ZHANGJIAJIE_PLAN, base_trip: base });
     expect(ok.ok).toBe(true);
     if (ok.ok) expect(ok.trip.title).toBe('张家界 4 日慢游');
+    // 说明文字里出现方括号时仍以完整 JSON 容器为准，不能误取说明文字或对象内部的 ops 数组。
+    const withBrackets = parseTripPatchOutput(
+      '修改如下[共1处说明]：\n```json\n{"reply":"改标题","ops":[{"op":"setTitle","title":"张家界 5 日慢游"}]}\n```',
+      { plan: ZHANGJIAJIE_PLAN, base_trip: base },
+    );
+    expect(withBrackets.ok).toBe(true);
+    if (withBrackets.ok) {
+      expect(withBrackets.reply).toBe('改标题');
+      expect(withBrackets.trip.title).toBe('张家界 5 日慢游');
+    }
     const codeOf = (result: ReturnType<typeof parseTripPatchOutput>): string | undefined =>
       result.ok ? undefined : result.issues.find((i) => i.severity === 'blocking')?.code;
     const bad = parseTripPatchOutput('{not json', { plan: ZHANGJIAJIE_PLAN, base_trip: base });

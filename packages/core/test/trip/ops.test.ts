@@ -250,3 +250,18 @@ describe('行程语义操作 helpers', () => {
     expect(() => applyTripOps(base, bad)).toThrow(TripOpError);
   });
 });
+
+describe('TripOp setReminders 严格校验', () => {
+  it('非法提醒分类抛出 TripOpError，合法分类正常写入', () => {
+    const base = golden();
+    expect(() =>
+      applyTripOps(base, [
+        { op: 'setReminders', reminders: [{ category: '随便' as never, text: '非法分类' }] },
+      ]),
+    ).toThrow(TripOpError);
+    const next = applyTripOps(base, [
+      { op: 'setReminders', reminders: [{ category: '穿衣', text: '穿防滑鞋' }] },
+    ]);
+    expect(next.reminders).toEqual([{ category: '穿衣', text: '穿防滑鞋' }]);
+  });
+});
