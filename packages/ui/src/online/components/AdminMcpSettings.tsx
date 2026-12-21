@@ -104,7 +104,11 @@ export function AdminMcpSettings(): JSX.Element {
         control={
           <Switch
             checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setEnabled(next);
+              if (!next) setAllowDirectWrite(false);
+            }}
             inputProps={{ 'data-testid': 'admin-mcp-enabled' } as InputHTMLAttributes<HTMLInputElement>}
           />
         }

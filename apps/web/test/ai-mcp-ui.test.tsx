@@ -128,6 +128,10 @@ describe('AdminMcpSettings', () => {
     await waitFor(() => expect(mocks.saved).toHaveLength(1));
     expect(mocks.saved[0]).toMatchObject({ enabled: true, allow_direct_write: true });
     expect(screen.getByTestId('admin-mcp-direct-write-hint').textContent).toContain('create_version');
+    fireEvent.click(screen.getByTestId('admin-mcp-enabled'));
+    const directSwitch = screen.getByTestId('admin-mcp-allow-direct-write') as HTMLInputElement;
+    expect(directSwitch.checked).toBe(false);
+    expect(directSwitch.disabled).toBe(true);
   });
 
   it('限流非法时在本地拦截并提示', async () => {

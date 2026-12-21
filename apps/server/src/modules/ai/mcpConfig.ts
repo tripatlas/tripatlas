@@ -91,11 +91,12 @@ export async function getMcpConfig(db: Database): Promise<McpConfigView> {
       updated_by: null,
     };
   }
+  const enabled = Number(row.enabled) === 1;
   return {
-    enabled: Number(row.enabled) === 1,
+    enabled,
     public_base_url: row.public_base_url,
     rate_limit_per_minute: Number(row.rate_limit_per_minute) || DEFAULT_MCP_RATE_LIMIT,
-    allow_direct_write: Number(row.allow_direct_write ?? 0) === 1,
+    allow_direct_write: enabled && Number(row.allow_direct_write ?? 0) === 1,
     updated_at: row.updated_at ?? null,
     updated_by: row.updated_by ?? null,
   };
@@ -136,7 +137,8 @@ export async function saveMcpConfig(
 ): Promise<McpConfigView> {
   const before = await getMcpConfig(db);
   const publicBaseUrl = normalizeMcpPublicBaseUrl(input.public_base_url);
-  const allowDirectWrite = input.allow_direct_write === true;
+  // 关闭总开关时不允许保留直写能力，避免之后重新开启时静默恢复直写。
+  const allowDirectWrite = input.enabled === true && input.allow_direct_write === true;
   const at = nowIso();
   await db.exec(
     `INSERT INTO platform_mcp_config (id, enabled, public_base_url, rate_limit_per_minute, allow_direct_write, updated_at, updated_by)

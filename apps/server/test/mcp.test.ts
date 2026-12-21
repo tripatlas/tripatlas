@@ -315,8 +315,20 @@ describe('公开 MCP 端点', () => {
     expect(allTools.find((tool) => tool.name === 'adopt_draft')?.annotations?.['readOnlyHint']).toBe(false);
     expect(allTools.find((tool) => tool.name === 'create_version')?.annotations?.['idempotentHint']).toBe(true);
 
-    // 还原默认关闭，避免影响后续用例。
-    await harness
+    // 关闭 MCP 时即使传入 allow_direct_write=true 也必须收敛为 false；重新开启不会恢复直写。
+    const disabled = await harness
+      .request()
+      .put('/api/admin/mcp-config')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        enabled: false,
+        public_base_url: 'https://tripatlas.example.test',
+        rate_limit_per_minute: 120,
+        allow_direct_write: true,
+      });
+    expect(disabled.status).toBe(200);
+    expect(disabled.body['allow_direct_write']).toBe(false);
+    const reopened = await harness
       .request()
       .put('/api/admin/mcp-config')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -324,8 +336,16 @@ describe('公开 MCP 端点', () => {
         enabled: true,
         public_base_url: 'https://tripatlas.example.test',
         rate_limit_per_minute: 120,
-        allow_direct_write: false,
       });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body['allow_direct_write']).toBe(false);
+    const after = await rpc(ownerMcpToken, 'tools/list');
+    expect((after.body['result']['tools'] as { name: string }[]).map((tool) => tool.name)).toEqual([
+      'list_trips',
+      'get_trip',
+      'create_draft',
+      'check_draft',
+    ]);
   });
 
   it('list_trips 只返回当前账号可访问的旅行与角色', async () => {
