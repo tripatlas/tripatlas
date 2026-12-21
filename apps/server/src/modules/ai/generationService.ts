@@ -761,7 +761,18 @@ export class AiGenerationRunner {
             validation = candidate;
             break;
           }
-          attempts.push({ ...entry, ok: false, code: 'AI_OUTPUT_INVALID', message: candidate.message.slice(0, 300) });
+          attempts.push({
+            ...entry,
+            ok: false,
+            code: 'AI_OUTPUT_INVALID',
+            failure_kind: candidate.failure_kind ?? null,
+            message: candidate.message.slice(0, 300),
+          });
+          this.deps.logger.warn('ai.generation.validation_failed', {
+            jobId: job.id,
+            attempt: attemptNo,
+            failure_kind: candidate.failure_kind ?? null,
+          });
           lastError = new AppError(502, 'AI_OUTPUT_INVALID', {}, candidate.message);
           const blocking = candidate.issues.filter((issue) => issue.severity === 'blocking');
           const fixable = blocking.length > 0 || isEdit;

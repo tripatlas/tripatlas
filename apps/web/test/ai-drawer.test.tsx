@@ -632,7 +632,7 @@ describe('外部 AI 接入', () => {
     expect(prompt).toContain('"version_no":2');
     const modified = { ...editableBaseTrip(), title: '环湖慢游两日' };
     fireEvent.change(screen.getByTestId('ai-external-full-input'), {
-      target: { value: JSON.stringify(modified) },
+      target: { value: `以下是完整行程 JSON：\n\`\`\`json\n${JSON.stringify(modified, null, 2)}\n\`\`\`` },
     });
     const preview = await screen.findByTestId('ai-external-full-preview');
     expect(preview.textContent).toContain('2 天');
