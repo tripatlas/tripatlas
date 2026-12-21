@@ -326,7 +326,7 @@ export interface AttachmentContent {
 export interface ImportResult {
   ok: boolean;
   trip?: TripData;
-  issues: Array<{ code: string; severity: string; message: string }>;
+  issues: import('../trip/validate.js').TripIssue[];
   summary?: string;
   message: string;
 }

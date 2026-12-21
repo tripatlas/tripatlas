@@ -142,6 +142,7 @@
 | 计划 | `plan/preferences` | 普通对象（内部为规范值） |
 | 计划 | `plan/accommodationStandard` | 非空字符串或 `null` |
 | 计划 | `plan/notes` | 字符串（可为空字符串）或 `null` |
+| 计划 | `plan/originCoords` | `null` 或精确键 `{lat, lng, crs, precision?}`；lat 范围 [-90,90]、lng 范围 [-180,180]、crs 固定 `gcj02`、precision 为 `exact` 或 `approximate` |
 | 计划 | `plan/lifecycle` | 精确键 `{deleted: boolean, deletedAt: 非空字符串或 null}`；软删除与恢复（回收站状态） |
 | 计划 | `plan/activeVersionId` | 非空字符串或 `null`；唯一生效行程版本指针 |
 | 成员 | `member/<id>/profile` | 精确键 `{displayName: 字符串, seq: 非负安全整数}` |

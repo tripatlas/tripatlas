@@ -6,11 +6,13 @@ import {
 import {
   buildTripGenerationPrompt,
   buildTripPatchPrompt,
+  mergeTripIssues,
   parseTripOutput,
   parseTripPatchOutput,
   prepareStoredTripWithGeometry,
   type Trip,
   type TripCoords,
+  type TripIssue,
 } from '../trip/index.js';
 
 import { AppError } from '../errors.js';
@@ -454,12 +456,7 @@ export function createAiService(deps: {
           await store.ai.updateJob(failed);
           return { job: failed, draft: null };
         }
-        const validationIssues = validation.issues.map((issue) => ({
-          code: issue.code,
-          message: issue.message,
-          fields: [issue.path],
-          ...(issue.severity === 'warn' ? { kept: true } : {}),
-        }));
+        let validationIssues: TripIssue[] = mergeTripIssues(validation.issues);
         // AI 坐标已在校验前剥离；草稿入库前由统一地理编码管线补全，失败不阻塞。
         let finalTrip = validation.trip;
         let finalView = validation.view as TripData;
@@ -475,6 +472,7 @@ export function createAiService(deps: {
           finalTrip = prepared.trip;
           finalView = prepared.view;
           originCoords = prepared.origin_coords;
+          validationIssues = mergeTripIssues(prepared.diagnostics.issues);
         } catch {
           // 几何解析失败不阻塞本地草稿生成，保持未定位状态。
         }
@@ -492,6 +490,7 @@ export function createAiService(deps: {
           trip: finalTrip,
           payload: view,
           ...(validationIssues.length > 0 ? { issues: validationIssues } : {}),
+          // 草稿保留完整诊断（含坐标几何摘要由读取侧编译得出）。
           ...(aiReply ? { aiReply } : {}),
           sourceChannel: mode === 'edit' ? 'local_ai_edit' : 'local_ai_create',
           status: 'pending',

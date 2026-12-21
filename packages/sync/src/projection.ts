@@ -296,6 +296,7 @@ export interface PlanProjectionColumns {
   roles_json: string;
   preferences_json: string;
   accommodation_standard: string | null;
+  origin_coords_json: string | null;
   notes: string | null;
   active_version_id: string | null;
   active_version_status: ActiveVersionStatus;
@@ -355,6 +356,11 @@ export function derivePlanProjectionColumns(
   const destinations = destinationsField(projection);
   const notes = nullableStringField(projection, 'notes');
   const accommodation = nullableStringField(projection, 'accommodationStandard');
+  const originCoordsValue = resolvedPlanRegister(projection, 'originCoords')?.value;
+  const originCoordsJson =
+    originCoordsValue && typeof originCoordsValue === 'object' && !Array.isArray(originCoordsValue)
+      ? canonicalJson(originCoordsValue)
+      : null;
 
   const datesValue = resolvedPlanRegister(projection, 'dates')?.value;
   const dates = datesValue && typeof datesValue === 'object' && !Array.isArray(datesValue) ? datesValue : undefined;
@@ -417,6 +423,7 @@ export function derivePlanProjectionColumns(
     roles_json: JSON.stringify(roles),
     preferences_json: preferencesJson,
     accommodation_standard: accommodation,
+    origin_coords_json: originCoordsJson,
     notes,
     active_version_id: projection.activeVersionId,
     active_version_status: projection.activeVersionStatus,

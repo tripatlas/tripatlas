@@ -1,6 +1,5 @@
 export * from './types.js';
 export * from './schema.js';
-export * from './gazetteer.js';
 export * from './validate.js';
 export * from './validation/index.js';
 export * from './compile.js';
@@ -9,3 +8,4 @@ export * from './parse.js';
 export * from './ops.js';
 export * from './patch.js';
 export * from './stored.js';
+export * from './diagnostics.js';

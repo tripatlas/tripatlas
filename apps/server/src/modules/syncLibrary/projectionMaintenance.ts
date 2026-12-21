@@ -203,7 +203,7 @@ async function verifyLibrary(
       if (expected.origin !== null && !sameValue(planRow['origin'], expected.origin)) {
         pushIssue(issues, libraryId, planId, 'plan_origin_mismatch');
       }
-      for (const key of ['destinations_json', 'roles_json', 'preferences_json', 'start_date', 'end_date', 'headcount', 'budget_low_cents', 'budget_high_cents', 'accommodation_standard', 'notes', 'active_version_id', 'public_roster_json', 'search_text'] as const) {
+      for (const key of ['destinations_json', 'roles_json', 'preferences_json', 'start_date', 'end_date', 'headcount', 'budget_low_cents', 'budget_high_cents', 'accommodation_standard', 'notes', 'origin_coords_json', 'active_version_id', 'public_roster_json', 'search_text'] as const) {
         if (!sameValue(planRow[key], expected[key])) {
           pushIssue(issues, libraryId, planId, `plan_${key}_mismatch`, `db=${String(planRow[key])} expected=${String(expected[key])}`);
         }

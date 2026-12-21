@@ -141,6 +141,11 @@ async function collectPlan(executor: SqliteExecutor, plan: Row, out: RegisterCol
   out.add('plan/accommodationStandard', text(plan['accommodation_standard']));
   out.add('plan/memberRoles', parseJsonColumn<unknown>(plan['member_roles_json'], [], 'plans.member_roles_json'));
   out.add('plan/notes', text(plan['notes']));
+  const originCoordsJson = text(plan['origin_coords_json']);
+  out.add(
+    'plan/originCoords',
+    originCoordsJson ? parseJsonColumn<unknown>(originCoordsJson, null, 'plans.origin_coords_json') : null,
+  );
   const deletedAt = text(plan['deleted_at']);
   out.add('plan/lifecycle', { deleted: deletedAt !== null, deletedAt });
   out.add('plan/activeVersionId', text(plan['active_version_id']));

@@ -7,6 +7,7 @@ import {
   prepareStoredTripWithGeometry,
   type PlaceGeocoderPort,
   type StoredTripWithGeometryResult,
+  type TripCoords,
 } from '@tripatlas/core';
 
 export interface GeometryServiceDeps {
@@ -43,28 +44,38 @@ export async function prepareTripWithPlanGeometry(
   rawTrip: unknown,
   options: ResolveTripGeometryForPlanOptions = {},
 ): Promise<StoredTripWithGeometryResult> {
-  const result = await prepareStoredTripWithGeometry(rawTrip, plan, {
+  return prepareStoredTripWithGeometry(rawTrip, plan, {
     geocoder: deps.placeGeocoder ?? null,
     trustExistingCoords: options.trustExistingCoords ?? true,
     ...(deps.geocodingMinConfidence !== undefined ? { minConfidence: deps.geocodingMinConfidence } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });
+}
+
+/**
+ * 在调用方事务内持久化本次解析到的出发地坐标（与写入草稿/版本同事务，失败一起回滚）。
+ * 已有相同坐标时不写库、不递增 revision。
+ */
+export async function persistPreparedOriginCoords(
+  deps: Pick<GeometryServiceDeps, 'plans'>,
+  plan: unknown,
+  coords: TripCoords | null,
+): Promise<void> {
+  if (!coords) return;
   const planId = plan && typeof plan === 'object' ? (plan as { id?: unknown }).id : undefined;
-  if (typeof planId === 'string' && result.origin_coords) {
-    const previous = existingOriginCoords(plan);
-    const changed =
-      !previous ||
-      previous.lat !== result.origin_coords.lat ||
-      previous.lng !== result.origin_coords.lng ||
-      (previous.precision ?? 'exact') !== (result.origin_coords.precision ?? 'exact');
-    if (changed) {
-      await deps.plans.updateOriginCoords(planId, {
-        lat: result.origin_coords.lat,
-        lng: result.origin_coords.lng,
-        crs: 'gcj02',
-        precision: result.origin_coords.precision,
-      });
-    }
+  if (typeof planId !== 'string') return;
+  const previous = existingOriginCoords(plan);
+  const changed =
+    !previous ||
+    previous.lat !== coords.lat ||
+    previous.lng !== coords.lng ||
+    (previous.precision ?? 'exact') !== (coords.precision ?? 'exact');
+  if (changed) {
+    await deps.plans.updateOriginCoords(planId, {
+      lat: coords.lat,
+      lng: coords.lng,
+      crs: 'gcj02',
+      precision: coords.precision,
+    });
   }
-  return result;
 }

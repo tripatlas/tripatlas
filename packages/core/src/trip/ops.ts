@@ -29,7 +29,6 @@ import {
   type TripTicket,
   type Trip,
 } from './types.js';
-import { lookupGazetteer } from './gazetteer.js';
 import { normalizeTripCoords } from './validate.js';
 
 /** 操作非法（引用的天/步骤/地点不存在，或空标题等）时抛出。 */
@@ -163,11 +162,10 @@ export function nextMoveMode(mode: TripMoveMode): TripMoveMode {
   return TRIP_MOVE_MODES[(index + 1) % TRIP_MOVE_MODES.length] as TripMoveMode;
 }
 
-/** 视图里某步骤地点的显示名（词典命中用规范名，否则用原名）。 */
+/** 视图里某步骤地点的显示名。 */
 export function displayPlaceName(place: TripPlace | undefined, fallbackId: string): string {
   if (!place) return fallbackId;
-  const hit = lookupGazetteer(place.name, place.type) ?? lookupGazetteer(place.name);
-  return hit?.name ?? place.name;
+  return place.name || fallbackId;
 }
 
 function cleanNullable(value: string | null): string | undefined {
@@ -176,10 +174,9 @@ function cleanNullable(value: string | null): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/** 改名/改地址/改城市后，已解析坐标失效；仅保留人工锁定（manual）与显式导入（import）坐标。 */
+/** 改名/改地址/改城市后，已解析坐标失效；仅保留人工锁定（manual）坐标。 */
 function invalidateProviderCoords(target: TripPlace): void {
-  const source = target.coords?.source;
-  if (source !== 'manual' && source !== 'import') delete target.coords;
+  if (target.coords?.source !== 'manual') delete target.coords;
 }
 
 function applyCoordsValue(target: TripPlace, coords: TripCoords | null, defaultSource?: TripCoords['source']): void {
@@ -477,7 +474,7 @@ function applyOne(trip: Trip, op: TripOp): void {
       const { coords: rawCoords, ...rest } = op.place;
       let coords: TripCoords | undefined;
       if (rawCoords !== undefined) {
-        const normalized = normalizeTripCoords(rawCoords);
+        const normalized = normalizeTripCoords(rawCoords, 'manual');
         if (!normalized) {
           throw new TripOpError('坐标不合法：需要 lat(-90–90) / lng(-180–180)，crs 为 gcj02 或 wgs84');
         }

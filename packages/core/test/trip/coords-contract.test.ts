@@ -107,7 +107,9 @@ describe('地点坐标契约、归一与编辑链路', () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     expect(parsed.trip.places.tianmen?.coords).toBeUndefined();
-    expect(parsed.view.places.find((place) => place.key === 'tianmen')?.lat).toBeCloseTo(29.053, 2);
+    const tianmen = parsed.view.places.find((place) => place.key === 'tianmen');
+    expect(tianmen?.lat).toBeUndefined();
+    expect(tianmen?.geo_status).toBe('unresolved');
   });
 
   it('编辑操作支持手动补点、更新与清除，并拒绝非法坐标', () => {
@@ -161,7 +163,9 @@ describe('地点坐标契约、归一与编辑链路', () => {
     expect(parsed.ops.some((op) => op.op === 'setPlaceCoords')).toBe(false);
     expect(parsed.trip.places.tianmen?.address).toBe('新地址');
     expect(parsed.trip.places.tianmen?.coords).toBeUndefined();
-    expect(parsed.view.places.find((place) => place.key === 'tianmen')?.lat).toBeCloseTo(29.053, 2);
+    const tianmen = parsed.view.places.find((place) => place.key === 'tianmen');
+    expect(tianmen?.lat).toBeUndefined();
+    expect(tianmen?.geo_status).toBe('unresolved');
   });
 
   it('改名/改地址/改城市使 provider 坐标失效，保留人工锁定坐标', () => {

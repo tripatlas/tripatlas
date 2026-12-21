@@ -33,8 +33,10 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
         revision INTEGER NOT NULL DEFAULT 0,
         deleted_at TEXT,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      , active_version_id TEXT)`,
+        updated_at TEXT NOT NULL,
+        active_version_id TEXT,
+        origin_coords_json TEXT
+      )`,
       `CREATE TABLE expenses (
         id TEXT PRIMARY KEY NOT NULL,
         plan_id TEXT NOT NULL,
@@ -382,13 +384,6 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE ai_jobs ADD COLUMN config_id TEXT`,
       `CREATE UNIQUE INDEX idx_local_ai_configs_enabled ON ai_configs (enabled) WHERE enabled = 1`,
       `CREATE INDEX idx_local_ai_jobs_config ON ai_jobs (config_id, created_at DESC)`,
-    ],
-  },
-  {
-    version: 3,
-    name: 'plan_origin_coords',
-    statements: [
-      `ALTER TABLE plans ADD COLUMN origin_coords_json TEXT`,
     ],
   },
 ];

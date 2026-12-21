@@ -15,11 +15,13 @@ import {
   fingerprintTripData,
   isDraftExpired,
   isTripV1,
+  mergeTripIssues,
   prepareStoredTrip,
   TripOpError,
   validateBudgetRange,
   validateExpenseBaseFields,
   validatePlanDateRange,
+  type TripIssue,
   type Phase,
   type TripData,
   type TripOp,
@@ -169,6 +171,16 @@ const planUpdatePayloadSchema = z
     budget_high_cents: safeInt({ min: 0 }).nullable().optional(),
     preferences: z.record(z.string(), z.unknown()).optional(),
     accommodation_standard: z.string().max(200).nullable().optional(),
+    origin_coords: z
+      .object({
+        lat: z.number().finite().min(-90).max(90),
+        lng: z.number().finite().min(-180).max(180),
+        crs: z.literal('gcj02'),
+        precision: z.enum(['exact', 'approximate']).optional(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     member_roles: z.array(z.string().max(60)).max(50).optional(),
     notes: z.string().max(5000).nullable().optional(),
   })
@@ -1259,6 +1271,9 @@ function buildPlanUpdate(ctx: BoundCommandContext, payload: z.infer<typeof planU
       value: payload.accommodation_standard,
     });
   }
+  if (payload.origin_coords !== undefined) {
+    writes.push({ register: planRegisterPath('originCoords'), value: payload.origin_coords });
+  }
   if (payload.member_roles !== undefined) {
     writes.push({ register: planRegisterPath('memberRoles'), value: payload.member_roles });
   }
@@ -1522,16 +1537,14 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
     typeof payload.import_report === 'object' && payload.import_report !== null && !Array.isArray(payload.import_report)
       ? (payload.import_report as Record<string, unknown>)
       : {};
-  const issues = [
-    ...(Array.isArray(reportInput['issues']) ? (reportInput['issues'] as unknown[]) : []),
-    ...prepared.validation.map((issue) => ({
-      code: issue.code,
-      severity: issue.severity,
-      message: issue.message,
-      path: issue.path,
-    })),
-  ];
-  const importReport: Record<string, unknown> = { ...reportInput, issues };
+  const existingIssues = Array.isArray(reportInput['issues']) ? (reportInput['issues'] as TripIssue[]) : [];
+  const issues = mergeTripIssues(existingIssues, prepared.diagnostics.issues);
+  const importReport: Record<string, unknown> = {
+    ...reportInput,
+    issues,
+    geometry: prepared.diagnostics.geometry,
+    origin_state: prepared.diagnostics.origin_state,
+  };
   const versionId = newId('itin');
   const title = trip.title.trim().length > 0 ? trip.title.trim() : '未命名行程';
   const content: ItineraryVersionContentValue = {
@@ -1927,11 +1940,11 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
     if (isDraftExpired(status, expiresAt, ctx.now)) {
       throw AppError.gone('DRAFT_EXPIRED', { reason: 'draft_expired', draft_id: draftId }, '草稿已过期');
     }
-    let issues: unknown[] = [];
+    let issues: TripIssue[] = [];
     if (typeof row['issues'] === 'string' && row['issues'].trim().length > 0) {
       try {
         const parsedIssues = JSON.parse(row['issues']) as unknown;
-        if (Array.isArray(parsedIssues)) issues = parsedIssues;
+        if (Array.isArray(parsedIssues)) issues = parsedIssues as TripIssue[];
       } catch {
         issues = [];
       }
@@ -1978,7 +1991,11 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
       rendererVersion: view.renderer_version ?? RENDERER_VERSION,
       source: 'ai',
       importLevel: 'L0',
-      importReport: { issues } as unknown as ItineraryVersionContentValue['importReport'],
+      importReport: {
+        issues: mergeTripIssues(issues, prepared.diagnostics.issues),
+        geometry: prepared.diagnostics.geometry,
+        origin_state: prepared.diagnostics.origin_state,
+      } as unknown as ItineraryVersionContentValue['importReport'],
       note: baseVersionId === null ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
       createdByMemberId: ctx.actorMemberId,
     };

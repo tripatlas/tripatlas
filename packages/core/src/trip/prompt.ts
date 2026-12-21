@@ -39,7 +39,7 @@ const FIELD_GUIDE = `行程 JSON 结构（顶层 "v" 固定为 1；只输出一�
       "title": "当天主题",
       "steps": [
         {
-          "id": "步骤 id（全局唯一，如 d1-1；跨修改保持不变）", "place": "地点 id", "slot": "morning|afternoon|evening", "do": "在这里做什么（简短，可含时间/看点）",
+          "id": "步骤 id（全局唯一，如 d1-1；跨修改保持不变）", "place": "地点 id", "slot": "morning|afternoon|evening", "start_time": "可选：HH:MM（如 09:30）", "do": "在这里做什么（简短，可含时间/看点）",
           "move": {
             "mode": "air|rail|bus|drive|cableway|shuttle|boat|taxi|transit|walk",
             "how": "怎么走（如 高铁 长沙南→张家界西）", "duration_min": 150,
@@ -50,9 +50,9 @@ const FIELD_GUIDE = `行程 JSON 结构（顶层 "v" 固定为 1；只输出一�
         }
       ],
       "meals": {
-        "breakfast": { "text": "吃什么（简短）", "cost": { "low": 0, "high": 0, "basis": "per_person" } },
-        "lunch": { "text": "…", "cost": { "low": 0, "high": 0 } },
-        "dinner": { "text": "…", "cost": { "low": 0, "high": 0 } }
+        "breakfast": { "text": "吃什么（简短）", "start_time": "可选：HH:MM", "cost": { "low": 0, "high": 0, "basis": "per_person" } },
+        "lunch": { "text": "…", "start_time": "可选：HH:MM", "cost": { "low": 0, "high": 0 } },
+        "dinner": { "text": "…", "start_time": "可选：HH:MM", "cost": { "low": 0, "high": 0 } }
       },
       "night": { "area": "住地片区地点 id（area/city/hotel）", "hotel": "仅真实酒店 id（可选）", "cost": { "low": 0, "high": 0, "basis": "per_group" }, "reason": "住这里的原因", "note": "可选" },
       "note": "可选：当天关键提示"
@@ -66,7 +66,7 @@ const HARD_RULES = `硬规则（必须全部满足）：
 1. 单一事实源：价格只写在产生它的对象里——交通写 move.cost，门票写 place.ticket，餐食写 meals.<slot>.cost，住宿写 night.cost，其他可选消费写 extras。不要另写预算表，不要写 meta/stays/segments/budget_items/overview。
 2. 金额单位是人民币元整数，low ≤ high。move / ticket / meal 默认 per_person（程序会乘出行人数），night 默认 per_group（一间房/一晚的总价）；如果 night.cost 是每人价，必须写 "basis": "per_person"。
 3. 天数为 days 天就要输出 days 个 day，顺序即第 1..N 天。除了最后一天，每天必须有 night；最后一天不要 night。
-4. 每天 steps 按时间顺序排列；每一个 step.move 表示「从上一个 step（第 1 天首步从出发地；其余每天首步从前一晚住处）到这里」的交通，所以：
+4. 每天 steps 按时间顺序排列，slot 必须单调 morning → afternoon → evening（不能 evening 后再出现 morning/afternoon 步骤）；已知时刻时写 start_time（24 小时制 HH:MM，如 09:30），step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐顺序。每一个 step.move 表示「从上一个 step（第 1 天首步从出发地；其余每天首步从前一晚住处）到这里」的交通，所以：
    - 第 1 天第 1 个 step 必须带 move（从出发地出发的城际交通，终点是到达站/机场/城市）；
    - 到达后游览、换乘、返程车站都要作为 step 写出来；
    - 最后一天的末尾必须有一个带 move（mode=air 或 rail）的 step，其终点是出发地城市（例如长沙），表示返程；
@@ -74,7 +74,7 @@ const HARD_RULES = `硬规则（必须全部满足）：
 5. 交通方式枚举按语义选：飞机 air；高铁/动车/火车 rail；跨城线路大巴/景区大巴 bus（市内公交不要用 bus）；包车/自驾 drive；索道 cableway；景区环保车/摆渡车 shuttle；游船 boat；打车 taxi；市内地铁/公交 transit；步行 walk。高铁绝不能写 air；景区环保车绝不是 city/rail；一个 move 只选一种主要方式（如「公交或打车」按主要方式写并在 how 说明）。
 6. 住宿：night.area 指向片区地点（type=area 或 city，如「武陵源区」「张家界市区」）。hotel 字段只在确定真实酒店名时才给（places 中 type=hotel）；没有把握就省略 hotel，只保留片区与价格区间，禁止编造或写「XX附近酒店」「示例酒店」。
 7. places 的 id 用英文/拼音小写加连字符（如 zjj-west、wly-area、tianmen），全程引用一致；每个 step 的 place 必须存在。每个 step 还必须有全局唯一的 id（1–24 位小写字母、数字或短横线，如 d1-1、d2-3），不要与任何已有步骤 id 重复。
-8. 不要输出经纬度（程序会用本地地名库回填坐标）；不要编造评分、平台、攻略链接。rating 只写 verdict/duration/evidence/risk。
+8. 不要输出坐标或经纬度（lat/lng/coords 均由统一地理编码管线解析）；不要编造评分、平台、攻略链接。rating 只写 verdict/duration/evidence/risk。
 9. 正文（do、slots、tips、reminders）直接写有用信息，不要逐字段复读套话；不确定的票价给合理区间即可，把真正重要的不确定性集中放进 3–6 条 reminders 或对应 move.alert。
 10. 预算：每个 move/ticket/meal/night 都要给出真实量级的估算价格，不要漏掉城际交通和住宿；必须让程序汇总后的 low–high 合计落在给定预算区间内——如果常规方案超上限，优先换成更经济的住宿/餐饮、少选可选项目，把合计压回预算内。
 11. 行前检查：最后一天要预留从景区/住处回到车站或机场并搭上返程交通的时间；索道/天梯等单独收费的项目把费用写在对应 step.move.cost，已含在门票里的在 how 里注明「含在门票内」。`;

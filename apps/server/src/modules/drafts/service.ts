@@ -22,6 +22,7 @@ import {
   compileStoredTrip,
   isDraftExpired,
   isTripV1,
+  mergeTripIssues,
   type DraftConflict,
   type DraftIssue,
   type DraftSourceChannel,
@@ -37,7 +38,10 @@ import { AppError } from '../../lib/errors.js';
 import { addDaysIso, newId, nowIso } from '../../lib/ids.js';
 import { writeAudit } from '../../lib/audit.js';
 import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
-import { prepareTripWithPlanGeometry } from '../geo/tripGeometry.js';
+import {
+  persistPreparedOriginCoords,
+  prepareTripWithPlanGeometry,
+} from '../geo/tripGeometry.js';
 import {
   createVersion,
   toVersionSummary,
@@ -181,14 +185,12 @@ function parseIssues(text: string | null | undefined): DraftIssue[] {
     .map((item): DraftIssue | null => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
       const record = item as Record<string, unknown>;
+      const severity = record['severity'] === 'blocking' || record['severity'] === 'warn' ? record['severity'] : 'warn';
       const code = typeof record['code'] === 'string' ? record['code'] : 'UNKNOWN';
+      const path = typeof record['path'] === 'string' ? record['path'] : '';
       const message = typeof record['message'] === 'string' ? record['message'] : '';
-      const fields = Array.isArray(record['fields'])
-        ? record['fields'].filter((field): field is string => typeof field === 'string')
-        : undefined;
-      const kept = record['kept'] === true ? true : undefined;
-      if (kept) return fields ? { code, message, fields, kept } : { code, message, kept };
-      return fields ? { code, message, fields } : { code, message };
+      if (!message) return null;
+      return { severity, code, path, message };
     })
     .filter((item): item is DraftIssue => item !== null);
 }
@@ -398,12 +400,7 @@ export async function createDraft(
   const baseVersionId = baseVersionRow?.id ?? null;
   const baseVersionNo = versionNoOf(baseVersionRow);
 
-  const issues: DraftIssue[] = [
-    ...(input.issues ?? []),
-    ...prepared.validation
-      .filter((issue) => issue.severity === 'warn')
-      .map((issue) => ({ code: issue.code, message: issue.message, fields: [issue.path], kept: true })),
-  ];
+  const issues: DraftIssue[] = mergeTripIssues(input.issues, prepared.diagnostics.issues);
   const payload = prepared.trip;
   const aiReply = input.ai_reply?.trim() ? input.ai_reply.trim().slice(0, 2000) : null;
 
@@ -413,6 +410,7 @@ export async function createDraft(
 
   // 3) 草稿写入 + 统一幂等回执同事务。
   const writeDraft = async (tx: Tx): Promise<string> => {
+    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords);
     await deps.drafts.create({
       id: draftId,
       planId,

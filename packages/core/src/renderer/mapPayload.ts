@@ -52,16 +52,9 @@ export function buildMapPayloadWithColors(
   }
   const places: MapPayload['places'] = [];
   const seenKeys = new Set<string>();
-  const seenPoints = new Set<string>();
   for (const place of data.places) {
     if (!referenced.has(place.key) || seenKeys.has(place.key)) continue;
     seenKeys.add(place.key);
-    const hasPoint = typeof place.lat === 'number' && typeof place.lng === 'number';
-    if (hasPoint) {
-      const pointKey = `${place.lat},${place.lng}`;
-      if (seenPoints.has(pointKey)) continue;
-      seenPoints.add(pointKey);
-    }
     places.push({
       key: place.key,
       name: place.name,

@@ -260,6 +260,7 @@ export async function createPlan(
     avoid?: string[];
     budget_low_cents?: number | null;
     budget_high_cents?: number | null;
+    origin_coords?: { lat: number; lng: number; crs: 'gcj02'; precision?: 'exact' | 'approximate' } | null;
   },
 ): Promise<PlanView> {
   runCore(() => validatePlanDateRange(input.start_date, input.end_date));
@@ -289,6 +290,7 @@ export async function createPlan(
       avoid: input.avoid ?? [],
       budgetLowCents: input.budget_low_cents ?? null,
       budgetHighCents: input.budget_high_cents ?? null,
+      originCoords: input.origin_coords ?? null,
       createdAt,
     });
     await deps.members.create({

@@ -145,7 +145,10 @@ async function materializePlanRow(
       ? existing['owner_user_id']
       : 'local-owner');
   const revision = deriveProjectionRevision(projection);
-  const originCoordsJson = existing ? (existing['origin_coords_json'] as SqlValue ?? null) : null;
+  const originReg = resolvedValue(projection, 'plan/originCoords');
+  const originCoordsJson: SqlValue = originReg.status === 'resolved'
+    ? (originReg.value === null ? null : JSON.stringify(originReg.value))
+    : existing ? (existing['origin_coords_json'] as SqlValue ?? null) : null;
 
   if (!existing) {
     await executor.execute(

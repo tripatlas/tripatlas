@@ -6,7 +6,7 @@
  * - 仅 city / area 类型可回退离线行政区中心（approximate），不得为具体 POI 伪造坐标；
  * - 入口一次性把 WGS-84 纠偏为 GCJ-02，之后全链路只存 GCJ-02。
  */
-import type { Trip, TripPlace, TripPlaceType } from '../trip/types.js';
+import type { Trip, TripCoords, TripCoordsSource, TripPlace, TripPlaceType } from '../trip/types.js';
 import { normalizeTripCoords } from '../trip/validate.js';
 import type { GeocodeCandidate, GeocodeQuery, PlaceGeocoderPort } from '../ports/geocoder.js';
 
@@ -39,7 +39,7 @@ export interface OfflineAdminCenterLookup {
 }
 
 export interface ResolveTripGeometryOptions {
-  /** 是否信任地点已有的显式坐标；默认 true。AI 生成场景传 false 以覆盖模型假坐标。 */
+  /** 是否信任地点已有的显式坐标；默认 true。AI 编辑场景传 false：无来源标记的坐标视为模型坐标丢弃，但保留 manual/import/provider/offline_admin 等已有可信来源。 */
   trustExistingCoords?: boolean;
   /** 接受唯一候选所需的最低置信度；默认 0.8。 */
   minConfidence?: number;
@@ -95,12 +95,16 @@ function clearWinner(
   return first;
 }
 
-function toAppliedCoords(candidate: GeocodeCandidate): NonNullable<TripPlace['coords']> {
+function toAppliedCoords(
+  candidate: GeocodeCandidate,
+  source: TripCoordsSource,
+): NonNullable<TripPlace['coords']> {
   return {
     lat: candidate.lat,
     lng: candidate.lng,
     crs: 'gcj02',
     precision: candidate.precision ?? 'exact',
+    source,
   };
 }
 
@@ -121,8 +125,9 @@ export async function resolveTripGeometry(
   const report: Record<string, ResolveReportEntry> = {};
 
   for (const [id, place] of Object.entries(trip.places)) {
-    const existing = trustExisting ? normalizeTripCoords(place.coords) : null;
-    if (existing) {
+    const existing = normalizeTripCoords(place.coords);
+    const keepExisting = existing !== null && (trustExisting || existing.source !== undefined);
+    if (keepExisting) {
       nextPlaces[id] = { ...place, coords: existing };
       const candidate: GeocodeCandidate = {
         name: place.name,
@@ -161,7 +166,7 @@ export async function resolveTripGeometry(
     }));
     const winner = clearWinner(candidates, minConfidence);
     if (winner) {
-      nextPlaces[id] = { ...place, coords: toAppliedCoords(winner) };
+      nextPlaces[id] = { ...place, coords: toAppliedCoords(winner, 'provider') };
       report[id] = {
         state: (winner.precision ?? 'exact') === 'approximate' ? 'approximate' : 'exact',
         candidate: winner,
@@ -186,7 +191,7 @@ export async function resolveTripGeometry(
       if (approx) {
         nextPlaces[id] = {
           ...place,
-          coords: toAppliedCoords({ ...approx, precision: approx.precision ?? 'approximate' }),
+          coords: toAppliedCoords({ ...approx, precision: approx.precision ?? 'approximate' }, 'offline_admin'),
         };
         report[id] = {
           state: 'approximate',
@@ -223,7 +228,7 @@ export async function resolveOriginCoords(
   geocoder: PlaceGeocoderPort | null,
   options: ResolveOriginOptions = {},
 ): Promise<{
-  coords?: { lat: number; lng: number; crs: 'gcj02'; precision: 'exact' | 'approximate' };
+  coords?: TripCoords;
   state: ResolveState;
 }> {
   const name = origin.trim();
@@ -243,7 +248,7 @@ export async function resolveOriginCoords(
   }
   const precision = winner.precision ?? 'exact';
   return {
-    coords: { lat: winner.lat, lng: winner.lng, crs: 'gcj02', precision },
+    coords: { lat: winner.lat, lng: winner.lng, crs: 'gcj02', precision, source: 'provider' },
     state: precision === 'approximate' ? 'approximate' : 'exact',
   };
 }

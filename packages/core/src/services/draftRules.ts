@@ -3,6 +3,7 @@
  * 本地核心与服务端共用这些定义，不各自维护一份阈值或状态集合。
  */
 import type { DraftRecord } from '../domain/types.js';
+import type { TripIssue } from '../trip/validate.js';
 
 /** 草稿保留期（天）。 */
 export const DRAFT_TTL_DAYS = 30;
@@ -18,14 +19,8 @@ export type DraftEffectiveStatus = DraftStatus | 'expired';
 export const DRAFT_SOURCE_CHANNELS = ['ai_mcp', 'platform_ai', 'manual'] as const;
 export type DraftSourceChannel = (typeof DRAFT_SOURCE_CHANNELS)[number];
 
-/** 草稿提示项（校验 / 接入侧说明）。 */
-export interface DraftIssue {
-  code: string;
-  message: string;
-  fields?: string[];
-  /** 导入时用户明确选择“原样保留”的项；确认页单独列出。 */
-  kept?: boolean;
-}
+/** 草稿提示项（与核心 `TripIssue` 同一结构：校验 / 编译 / 接入侧说明）。 */
+export type DraftIssue = TripIssue;
 
 /** 基准版本落后当前版本时的冲突提示；版本 ID 用于定位，版本号仅用于展示。 */
 export interface DraftConflict {

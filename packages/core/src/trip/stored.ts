@@ -8,6 +8,7 @@ import { resolveOriginCoords, resolveTripGeometry, type OfflineAdminCenterLookup
 import type { PlaceGeocoderPort } from '../ports/geocoder.js';
 import type { Trip, TripCoords } from './types.js';
 import { normalizeTripCoords, validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
+import { collectTripDiagnostics, type TripDiagnostics } from './diagnostics.js';
 
 /** 判断未知值是否是行程作者态（唯一支持的持久化格式）。 */
 export function isTripV1(raw: unknown): raw is Trip {
@@ -159,6 +160,8 @@ export function tripPlanContextFromTrip(trip: Trip): TripPlanContext {
 export interface StoredTripResult extends CompileTripResult {
   /** 写入前产生的校验问题（读取路径只含 warn）。 */
   validation: TripIssue[];
+  /** 统一诊断：校验/编译 issues 去重 + 坐标解析摘要 + 出发地解析状态。 */
+  diagnostics: TripDiagnostics;
 }
 
 /**
@@ -177,7 +180,17 @@ export function compileStoredTrip(raw: unknown, plan: unknown): StoredTripResult
     throw new Error(`行程数据校验未通过：${blocking.slice(0, 2).map((i) => `${i.path}：${i.message}`).join('；')}`);
   }
   const normalized = normalizeTrip(coerced, context);
-  return { ...compileTrip(normalized, context), validation };
+  const compiled = compileTrip(normalized, context);
+  return {
+    ...compiled,
+    validation,
+    diagnostics: collectTripDiagnostics({
+      validation,
+      issues: compiled.issues,
+      view: compiled.view,
+      origin_coords: context.origin_coords,
+    }),
+  };
 }
 
 /** 写入前准备：校验（blocking 抛错）→ 规范化 → 编译。 */
@@ -193,7 +206,17 @@ export function prepareStoredTrip(raw: unknown, plan: unknown): StoredTripResult
     throw new Error(`行程校验未通过：${blocking.slice(0, 3).map((i) => `${i.path}：${i.message}`).join('；')}`);
   }
   const normalized = normalizeTrip(coerced as Trip, context);
-  return { ...compileTrip(normalized, context), validation };
+  const compiled = compileTrip(normalized, context);
+  return {
+    ...compiled,
+    validation,
+    diagnostics: collectTripDiagnostics({
+      validation,
+      issues: compiled.issues,
+      view: compiled.view,
+      origin_coords: context.origin_coords,
+    }),
+  };
 }
 
 /** 用基准 v1 应用一组语义操作（读取 → 应用 → 写入前校验编译由上层完成）。 */
@@ -284,6 +307,14 @@ export async function prepareStoredTripWithGeometry(
   return {
     ...compiled,
     validation,
+    diagnostics: collectTripDiagnostics({
+      validation,
+      issues: compiled.issues,
+      geometry: resolved.report,
+      view: compiled.view,
+      origin_coords: originCoords,
+      origin_state: originState,
+    }),
     geometry: resolved.report,
     origin_coords: originCoords,
     origin_state: originState,

@@ -4,6 +4,7 @@
  */
 import { validateTripData } from './validation/validate.js';
 import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
+import { mergeTripIssues } from './diagnostics.js';
 import { validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
 import type { Trip } from './types.js';
 
@@ -218,5 +219,5 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
       failure_kind: 'view_invalid',
     };
   }
-  return { ok: true, ...compiled, issues: [...compiled.issues, ...validationIssues.filter((i) => i.severity === 'warn')] };
+  return { ok: true, ...compiled, issues: mergeTripIssues(validationIssues, compiled.issues) };
 }

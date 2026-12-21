@@ -2,6 +2,7 @@ import { AppError } from '../errors.js';
 import type { MemberView, Plan, PlanForm, PlanSummary, WorkspaceDeps } from '../domain/types.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
+import { normalizeTripCoords } from '../trip/validate.js';
 import { summarizePlanMetrics } from './planSummary.js';
 import {
   planOperatorCan,
@@ -59,6 +60,13 @@ export function normalizePlanForm(form: PlanForm): PlanForm {
   const memberRoles = Array.isArray(form.member_roles)
     ? form.member_roles.map((item) => String(item).trim()).filter(Boolean)
     : [];
+  const originCoords =
+    form.origin_coords !== undefined && form.origin_coords !== null
+      ? normalizeTripCoords(form.origin_coords)
+      : null;
+  if (form.origin_coords !== undefined && form.origin_coords !== null && !originCoords) {
+    throw new AppError('VALIDATION', '出发地坐标格式不正确');
+  }
 
   return {
     title,
@@ -75,6 +83,7 @@ export function normalizePlanForm(form: PlanForm): PlanForm {
       : {}),
     ...(memberRoles.length > 0 ? { member_roles: memberRoles } : {}),
     ...(optionalTrimmed(form.notes) ? { notes: optionalTrimmed(form.notes) } : {}),
+    ...(originCoords ? { origin_coords: originCoords } : {}),
   };
 }
 
@@ -202,10 +211,18 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
     async update(planId: string, patch: Partial<PlanForm>): Promise<Plan> {
       const { plan: existing } = await requireOperator(planId, 'plan:update');
       if (existing.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能编辑，请先恢复');
+      const originChanged = patch.origin !== undefined && patch.origin.trim() !== existing.origin;
+      const nextOriginCoords =
+        patch.origin_coords !== undefined
+          ? patch.origin_coords
+          : originChanged
+            ? null
+            : existing.origin_coords;
       const merged: PlanForm = {
         title: patch.title ?? existing.title,
         origin: patch.origin ?? existing.origin,
         destinations: patch.destinations ?? existing.destinations,
+        origin_coords: nextOriginCoords,
         ...(patch.date_from !== undefined ? { date_from: patch.date_from } : existing.date_from ? { date_from: existing.date_from } : {}),
         ...(patch.date_to !== undefined ? { date_to: patch.date_to } : existing.date_to ? { date_to: existing.date_to } : {}),
         travelers: patch.travelers ?? existing.travelers,
@@ -229,6 +246,7 @@ export function createPlanService(deps: PlanServiceDeps): PlanService {
         ...(patch.notes === '' ? { notes: undefined } : {}),
         updated_at: clock.nowIso(),
         revision: existing.revision + 1,
+        ...(nextOriginCoords ? { origin_coords: nextOriginCoords } : { origin_coords: undefined }),
       };
       await store.plans.update(updated);
       return updated;

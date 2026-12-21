@@ -50,7 +50,7 @@ export interface PlanRow extends Row {
   updated_at: string;
   public_roster_json: string;
   /** 出发地坐标 JSON（可空；计划级持久化的 geo 解析结果）。 */
-  origin_coords_json?: string | null;
+  origin_coords_json: string | null;
 }
 
 /** 计划列表排序白名单（的 `sort` 参数）。 */
@@ -118,6 +118,7 @@ export class PlanRepository {
     avoid: string[];
     budgetLowCents: number | null;
     budgetHighCents: number | null;
+    originCoords?: { lat: number; lng: number; crs: string; precision?: string } | null;
     createdAt: string;
   }): Promise<void> {
     const searchText = derivePlanSearchText({
@@ -130,9 +131,9 @@ export class PlanRepository {
       `INSERT INTO plans (id, owner_user_id, name, subtitle, origin, destinations_json, headcount,
                           headcount_pending, start_date, end_date, days, currency, roles_json,
                           preferences_json, must_visit_json, avoid_json, special_needs, notes,
-                          budget_low_cents, budget_high_cents,
+                          origin_coords_json, budget_low_cents, budget_high_cents,
                           status, search_text, revision, created_at, updated_at, public_roster_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'CNY', '[]', ?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, ?, ?, '[]')`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'CNY', '[]', ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, 0, ?, ?, '[]')`,
       [
         input.id,
         input.ownerUserId,
@@ -149,6 +150,7 @@ export class PlanRepository {
         JSON.stringify(input.avoid),
         input.specialNeeds,
         input.notes,
+        input.originCoords ? JSON.stringify(input.originCoords) : null,
         input.budgetLowCents,
         input.budgetHighCents,
         searchText,
@@ -160,10 +162,10 @@ export class PlanRepository {
 
   /** 写入计划出发地坐标（JSON 序列化；null 清除）。 */
   async updateOriginCoords(planId: string, coords: { lat: number; lng: number; crs: string; precision?: string } | null): Promise<void> {
-    await this.db.exec('UPDATE plans SET origin_coords_json = ? WHERE id = ?', [
-      coords ? JSON.stringify(coords) : null,
-      planId,
-    ]);
+    await this.db.exec(
+      'UPDATE plans SET origin_coords_json = ?, updated_at = ?, revision = revision + 1 WHERE id = ?',
+      [coords ? JSON.stringify(coords) : null, new Date().toISOString(), planId],
+    );
   }
 
   /** 更新计划（乐观锁：`revision` 不匹配则抛 409）。 */
@@ -186,6 +188,9 @@ export class PlanRepository {
     if (patch['avoid'] !== undefined) columns['avoid_json'] = JSON.stringify(patch['avoid']);
     if (patch['budget_low_cents'] !== undefined) columns['budget_low_cents'] = patch['budget_low_cents'];
     if (patch['budget_high_cents'] !== undefined) columns['budget_high_cents'] = patch['budget_high_cents'];
+    if (patch['origin_coords'] !== undefined) {
+      columns['origin_coords_json'] = patch['origin_coords'] === null ? null : JSON.stringify(patch['origin_coords']);
+    }
 
     if (touchesSearch) {
       const current = await this.findById(planId);

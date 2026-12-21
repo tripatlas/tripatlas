@@ -51,6 +51,16 @@ const planFormBase = z.object({
   avoid: z.array(z.string().trim().min(1).max(200)).max(100).optional(),
   budget_low_cents: z.number().int().min(0).nullish(),
   budget_high_cents: z.number().int().min(0).nullish(),
+  origin_coords: z
+    .object({
+      lat: z.number().finite().min(-90).max(90),
+      lng: z.number().finite().min(-180).max(180),
+      crs: z.literal('gcj02'),
+      precision: z.enum(['exact', 'approximate']).optional(),
+    })
+    .strict()
+    .nullable()
+    .optional(),
 });
 
 /** 用共享核心规则追加日期区间与预算区间校验。 */

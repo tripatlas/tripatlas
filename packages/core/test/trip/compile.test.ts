@@ -18,7 +18,7 @@ describe('行程编译器（张家界黄金样例）', () => {
     expect(issues.filter((i) => i.code === 'TRIP_PLACE_UNRESOLVED')).toEqual([]);
     const result = compileTrip(normalizeTrip(ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN), ZHANGJIAJIE_PLAN);
     expect(result.view.days).toHaveLength(4);
-    expect(result.view.places.every((p) => typeof p.lat === 'number' && typeof p.lng === 'number')).toBe(true);
+    expect(result.view.places.every((p) => p.geo_status === 'unresolved')).toBe(true);
     expect(result.view.place_infos['senlin']?.guide_url).toBeUndefined();
     const html = renderTripHtml(result.view, { layout: 'standalone' });
     expect(html).toContain('张家界');
@@ -144,7 +144,7 @@ describe('行程编译器（张家界黄金样例）', () => {
     expect(result.view.meta.travelers).toBe(2);
   });
 
-  it('AI 输出的坐标会被剥离，仍由本地词典回填', () => {
+  it('AI 输出的坐标会被剥离，解析入口按未定位处理', () => {
     const withFakeCoords: any = JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN));
     withFakeCoords.places.tianmen.coords = { lat: 0, lng: 0, crs: 'gcj02' };
     const parsed = parseTripOutput(`\`\`\`json\n${JSON.stringify(withFakeCoords)}\n\`\`\``, {
@@ -154,8 +154,8 @@ describe('行程编译器（张家界黄金样例）', () => {
     if (!parsed.ok) return;
     expect(parsed.trip.places.tianmen?.coords).toBeUndefined();
     const tianmen = parsed.view.places.find((p) => p.key === 'tianmen');
-    expect(tianmen?.lat).toBeCloseTo(29.053, 2);
-    expect(tianmen?.lat).not.toBe(0);
+    expect(tianmen?.lat).toBeUndefined();
+    expect(tianmen?.geo_status).toBe('unresolved');
   });
 
   it('提示词包含硬规则与结构说明，JSON Schema 覆盖 v1 必填项', () => {

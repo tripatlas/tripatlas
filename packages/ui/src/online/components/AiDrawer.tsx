@@ -446,7 +446,7 @@ export function AiDrawer({
     if (patchMode !== 'full') return null;
     const raw = fullJsonText.trim();
     if (!raw) return null;
-    const base = parseTripV1Json(raw);
+    const base = parseTripV1Json(raw, { stripCoords: true });
     if (!base.ok) return base;
     try {
       const compiled = prepareStoredTrip(
@@ -464,7 +464,7 @@ export function AiDrawer({
         trip: compiled.trip,
         days: compiled.trip.days.length,
         places: Object.keys(compiled.trip.places).length,
-        warnings: compiled.validation.filter((issue) => issue.severity === 'warn').length,
+        warnings: compiled.diagnostics.issues.length,
       };
     } catch (cause) {
       return {

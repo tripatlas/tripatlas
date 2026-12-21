@@ -56,6 +56,49 @@ function isPositiveInt(value: unknown): value is number {
 
 const PLACEHOLDER_PATTERN = /示例|自行预订|自行比价|附近酒店|酒店（第二晚）|待定酒店|某某酒店/;
 const CLOCK_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const REGION_ADMIN_SUFFIX = /(?:特别行政区|自治区|自治州|自治县|自治旗|省|市|区|县|盟|旗|地区)$/;
+
+function clockMinutes(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const match = CLOCK_TIME_RE.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+/** 去空白并去掉行政区划后缀，用于出发地/目的地名称匹配。 */
+function normalizeRegionName(value: string): string {
+  let normalized = value.replace(/\s+/g, '').trim();
+  while (REGION_ADMIN_SUFFIX.test(normalized) && normalized.length > 2) {
+    const next = normalized.replace(REGION_ADMIN_SUFFIX, '');
+    if (next === normalized) break;
+    normalized = next;
+  }
+  return normalized;
+}
+
+function regionNamesMatch(left: string, right: string): boolean {
+  const a = normalizeRegionName(left);
+  const b = normalizeRegionName(right);
+  if (!a || !b) return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
+function coordsNearOrigin(
+  place: Record<string, unknown> | null,
+  originCoords: TripCoords | null | undefined,
+): boolean {
+  const origin = originCoords ? normalizeTripCoords(originCoords) : null;
+  if (!origin || !place) return false;
+  const coords = normalizeTripCoords(place['coords']);
+  if (!coords) return false;
+  const rad = Math.PI / 180;
+  const dLat = (coords.lat - origin.lat) * rad;
+  const dLng = (coords.lng - origin.lng) * rad;
+  const lat1 = origin.lat * rad;
+  const lat2 = coords.lat * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  const distanceKm = 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+  return distanceKm <= 30;
+}
 
 /** 合法的 24 小时制时刻（HH:MM）。 */
 export function isClockTime(value: unknown): value is string {
@@ -319,11 +362,15 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
   let lastDayReturn = false;
   const allTexts: string[] = [];
   const stepIds = new Set<string>();
+  let firstDayStepCount = 0;
 
   for (let d = 0; d < daysRaw.length; d += 1) {
     const day = asRecord(daysRaw[d]);
     const dp = `days[${d}]`;
     const dayNo = d + 1;
+    let previousSlotIndex = -1;
+    let lastStepTimeMinutes: number | null = null;
+    let lastMealTimeMinutes: number | null = null;
     if (!day) {
       issues.push({ severity: 'blocking', code: 'TRIP_DAY_INVALID', path: dp, message: '每日安排必须是对象' });
       continue;
@@ -377,16 +424,52 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
         } else {
           allTexts.push(step['do']);
         }
-        if (step['slot'] !== undefined && !(TRIP_SLOTS as readonly string[]).includes(String(step['slot']))) {
+        const rawSlot = step['slot'];
+        let effectiveSlotIndex = -1;
+        if (rawSlot !== undefined && !(TRIP_SLOTS as readonly string[]).includes(String(rawSlot))) {
           issues.push({ severity: 'blocking', code: 'TRIP_STEP_SLOT', path: `${sp}.slot`, message: 'slot 只能是 morning/afternoon/evening' });
+        } else if (Array.isArray(steps)) {
+          const inferredSlot =
+            typeof rawSlot === 'string'
+              ? rawSlot
+              : s === 0
+                ? 'morning'
+                : s === steps.length - 1
+                  ? 'evening'
+                  : 'afternoon';
+          effectiveSlotIndex = (TRIP_SLOTS as readonly string[]).indexOf(inferredSlot);
+          if (effectiveSlotIndex < previousSlotIndex) {
+            issues.push({
+              severity: 'warn',
+              code: 'TRIP_STEP_SLOT_ORDER',
+              path: `${sp}.slot`,
+              message: `第 ${dayNo} 天步骤时段倒退：${String(rawSlot ?? '自动推导')} 出现在更晚时段的步骤之后，请按 morning → afternoon → evening 排列`,
+            });
+          }
+          if (effectiveSlotIndex >= 0) previousSlotIndex = effectiveSlotIndex;
         }
-        if (step['start_time'] !== undefined && !isClockTime(step['start_time'])) {
-          issues.push({
-            severity: 'blocking',
-            code: 'TRIP_STEP_TIME',
-            path: `${sp}.start_time`,
-            message: '步骤 start_time 格式应为 HH:MM（24 小时制，如 09:30）',
-          });
+        if (step['start_time'] !== undefined) {
+          if (!isClockTime(step['start_time'])) {
+            issues.push({
+              severity: 'blocking',
+              code: 'TRIP_STEP_TIME',
+              path: `${sp}.start_time`,
+              message: '步骤 start_time 格式应为 HH:MM（24 小时制，如 09:30）',
+            });
+          } else {
+            const minutes = clockMinutes(step['start_time']);
+            if (minutes !== null) {
+              if (lastStepTimeMinutes !== null && minutes < lastStepTimeMinutes) {
+                issues.push({
+                  severity: 'warn',
+                  code: 'TRIP_TIME_ORDER',
+                  path: `${sp}.start_time`,
+                  message: `第 ${dayNo} 天步骤 start_time（${step['start_time']}）早于前一步，请按时间顺序排列`,
+                });
+              }
+              lastStepTimeMinutes = minutes;
+            }
+          }
         }
         const move = step['move'];
         if (move !== undefined) {
@@ -418,7 +501,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
             ) {
               issues.push({ severity: 'blocking', code: 'TRIP_MOVE_CATEGORY', path: `${mp}.category`, message: '预算类别不合法' });
             }
-            if (dayNo === 1 && s === 0) firstDayHasMove = true;
+            if (dayNo === 1) firstDayHasMove = true;
             if (dayNo === expectedDays && (m['mode'] === 'air' || m['mode'] === 'rail')) {
               const place = typeof placeId === 'string' ? asRecord(placesRaw[placeId]) : null;
               const targetName = typeof place?.['name'] === 'string' ? place['name'] : '';
@@ -426,9 +509,9 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
               const originKnown = Boolean(plan.origin) && plan.origin !== '出发地';
               if (
                 !originKnown ||
-                (targetCity && targetCity.includes(plan.origin)) ||
-                (plan.origin && targetName.includes(plan.origin)) ||
-                (place?.['type'] === 'city' && targetName.includes(plan.origin))
+                regionNamesMatch(targetCity, plan.origin) ||
+                regionNamesMatch(targetName, plan.origin) ||
+                coordsNearOrigin(place, plan.origin_coords)
               ) {
                 lastDayReturn = true;
               }
@@ -436,17 +519,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
           }
         }
       }
-      if (dayNo === 1 && steps.length > 0) {
-        const first = asRecord(steps[0]);
-        if (first && !first['move']) {
-          issues.push({
-            severity: 'warn',
-            code: 'TRIP_FIRST_DAY_NO_MOVE',
-            path: `${dp}.steps[0].move`,
-            message: '第 1 天第一步应带 move（从出发地到第一站），否则没有城际交通段',
-          });
-        }
-      }
+      if (dayNo === 1) firstDayStepCount = steps.length;
     }
 
     const meals = day['meals'];
@@ -468,13 +541,28 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
           }
           allTexts.push(meal['text']);
           if (meal['cost'] !== undefined) validateCost(meal['cost'], `${mp}.cost`, issues);
-          if (meal['start_time'] !== undefined && !isClockTime(meal['start_time'])) {
-            issues.push({
-              severity: 'blocking',
-              code: 'TRIP_MEAL_TIME',
-              path: `${mp}.start_time`,
-              message: '餐食 start_time 格式应为 HH:MM（24 小时制，如 12:30）',
-            });
+          if (meal['start_time'] !== undefined) {
+            if (!isClockTime(meal['start_time'])) {
+              issues.push({
+                severity: 'blocking',
+                code: 'TRIP_MEAL_TIME',
+                path: `${mp}.start_time`,
+                message: '餐食 start_time 格式应为 HH:MM（24 小时制，如 12:30）',
+              });
+            } else {
+              const minutes = clockMinutes(meal['start_time']);
+              if (minutes !== null) {
+                if (lastMealTimeMinutes !== null && minutes < lastMealTimeMinutes) {
+                  issues.push({
+                    severity: 'warn',
+                    code: 'TRIP_TIME_ORDER',
+                    path: `${mp}.start_time`,
+                    message: `第 ${dayNo} 天餐食 start_time（${meal['start_time']}）早于前一餐，请按早餐 → 午餐 → 晚餐顺序填写时间`,
+                  });
+                }
+                lastMealTimeMinutes = minutes;
+              }
+            }
           }
         }
       }
@@ -538,8 +626,13 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
     }
   }
 
-  if (daysRaw.length > 0 && !firstDayHasMove) {
-    // 已在上文给出 warn 级提示（首步缺 move），不重复
+  if (firstDayStepCount > 0 && !firstDayHasMove) {
+    issues.push({
+      severity: 'warn',
+      code: 'TRIP_FIRST_DAY_NO_MOVE',
+      path: 'days[0].steps[0].move',
+      message: '第 1 天所有步骤都未带 move（从出发地到第一站），缺少城际交通段',
+    });
   }
   if (daysRaw.length > 0 && daysRaw.length === expectedDays && !lastDayReturn) {
     const originLabel = plan.origin || '出发地';

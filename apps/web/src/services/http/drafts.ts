@@ -19,12 +19,12 @@ export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'ex
 /** 草稿来源通道。 */
 export type DraftSourceChannel = 'ai_mcp' | 'platform_ai' | 'manual';
 
-/** 一条草稿提示。 */
+/** 一条草稿提示（与核心 `TripIssue` 同构）。 */
 export interface DraftIssue {
+  severity: 'blocking' | 'warn';
   code: string;
+  path: string;
   message: string;
-  fields?: string[];
-  kept?: boolean;
 }
 
 /** 基准版本冲突；版本 ID 用于定位，版本号仅用于展示。 */

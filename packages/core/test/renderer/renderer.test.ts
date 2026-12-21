@@ -236,10 +236,8 @@ describe('G · 地图解耦（只输出容器，数据由运行时从数据区�
     data.days[0]!.place_keys.push('duplicate-point');
     const payload = buildMapPayload(data);
     expect(payload.places.some((place) => place.key === 'unused-place')).toBe(false);
-    expect(
-      payload.places.filter((place) => place.lat === anchor.lat && place.lng === anchor.lng),
-    ).toHaveLength(1);
-    expect(payload.places.some((place) => place.key === 'duplicate-point')).toBe(false);
+    expect(payload.places.filter((place) => place.lat === anchor.lat && place.lng === anchor.lng)).toHaveLength(2);
+    expect(payload.places.some((place) => place.key === 'duplicate-point')).toBe(true);
   });
 
   it('渲染产物默认精简：无附录、无重复地图脚本，数据区可解析', () => {

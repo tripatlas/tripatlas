@@ -9,11 +9,13 @@ import {
   compileStoredTrip,
   fingerprintTripData,
   isTripV1,
+  mergeTripIssues,
   TripOpError,
   CONTRACT_VERSION,
   RENDERER_VERSION,
   type PlaceGeocoderPort,
   type StoredTripWithGeometryResult,
+  type TripIssue,
 } from '@tripatlas/core';
 import type { Phase, Trip, TripData, TripOp } from '@tripatlas/core';
 
@@ -22,7 +24,7 @@ import { AppError } from '../../lib/errors.js';
 import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
-import { prepareTripWithPlanGeometry } from '../geo/tripGeometry.js';
+import { persistPreparedOriginCoords, prepareTripWithPlanGeometry } from '../geo/tripGeometry.js';
 import type { PlanRepository } from '../plans/repository.js';
 import { ItineraryRepository, type ItineraryVersionRow } from './repository.js';
 
@@ -285,18 +287,12 @@ export async function createVersion(
     typeof input.import_report === 'object' && input.import_report !== null
       ? (input.import_report as Record<string, unknown>)
       : {};
-  const existingIssues = Array.isArray(reportInput['issues']) ? (reportInput['issues'] as unknown[]) : [];
+  const existingIssues = Array.isArray(reportInput['issues']) ? (reportInput['issues'] as TripIssue[]) : [];
   const importReport: Record<string, unknown> = {
     ...reportInput,
-    issues: [
-      ...existingIssues,
-      ...prepared.validation.map((issue) => ({
-        code: issue.code,
-        severity: issue.severity,
-        message: issue.message,
-        path: issue.path,
-      })),
-    ],
+    issues: mergeTripIssues(existingIssues, prepared.diagnostics.issues),
+    geometry: prepared.diagnostics.geometry,
+    origin_state: prepared.diagnostics.origin_state,
   };
 
   const versionId = newId('itin');
@@ -338,6 +334,7 @@ export async function createVersion(
       }
     }
     const versionNo = await deps.itinerary.nextVersionNo(planId);
+    await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
     await deps.itinerary.create({
       id: versionId,
       planId,

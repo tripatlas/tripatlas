@@ -6,7 +6,7 @@
  * - 预算（按 move.cost / ticket / meals.*.cost / night.cost / extras 汇总，per_person × 人数）；
  * - 总览 KPI / 路线条 / 阶段；
  * - 交通段（steps 链式派生，起终点不可能写错）、节点 key（与 planDayNodes 约定一致）；
- * - 地图坐标与规范名（来自本地地名词典，AI 不输出坐标）。
+ * - 地图坐标与定位状态（来自可信坐标与地理编码结果，AI 不输出坐标）。
  */
 import type {
   BudgetCategory,
@@ -32,7 +32,6 @@ import type {
 } from '../types/index.js';
 import { CONTRACT_VERSION, RENDERER_VERSION } from '../contract/version.js';
 import { summarizeBudget, type BudgetSummary } from '../budget/index.js';
-import { lookupCityCoords, lookupGazetteer } from './gazetteer.js';
 import {
   TRIP_MEAL_SLOTS,
   TRIP_REMINDER_CATEGORIES,
@@ -71,20 +70,18 @@ export interface TripBudgetCheck {
 
 export interface ResolvedPlace {
   id: string;
-  /** 规范化后的名称（词典命中时用规范名）。 */
   name: string;
-  /** 原始名称。 */
   originalName: string;
-  /** v1 类型。 */
+  /** v1 地点类型。 */
   type: TripPlaceType;
-  /** v2 地点类型。 */
+  /** 渲染视图地点类型。 */
   legacyType: Place['type'];
   city: string;
   matched: boolean;
   hasCoords: boolean;
   lat?: number;
   lng?: number;
-  /** 坐标精度：词典精确命中为 exact，行政区中心兜底为 approximate。 */
+  /** 坐标精度：精确坐标为 exact，行政区近似为 approximate。 */
   precision?: 'exact' | 'approximate';
 }
 
@@ -438,47 +435,34 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
   const travelers = plan.travelers && plan.travelers > 0 ? Math.floor(plan.travelers) : 1;
   const dayCount = plan.days > 0 ? plan.days : trip.days.length;
 
-  /* ── 1. 地点解析（词典回填规范名 + 坐标） ─────────────────────────── */
+  /* ── 1. 地点解析（可信坐标，未提供则保持未定位） ───────────────────── */
   const resolved: Record<string, ResolvedPlace> = {};
 
   const resolveOne = (id: string, place: TripPlace): ResolvedPlace => {
     const originalName = place.name.trim();
-    // 先按声明类型找；类型标错时退回不限类型匹配（例如把「溪布街」标成 area/food）
-    const hit = lookupGazetteer(originalName, place.type) ?? lookupGazetteer(originalName);
     const explicitCoords = place.coords;
-    let name = hit?.name ?? originalName;
-    let city = place.city?.trim() || hit?.city || '';
-    let lat = explicitCoords?.lat ?? hit?.lat;
-    let lng = explicitCoords?.lng ?? hit?.lng;
-    let matched = Boolean(explicitCoords) || Boolean(hit);
-    let precision: ResolvedPlace['precision'] = explicitCoords
-      ? explicitCoords.precision ?? 'exact'
-      : hit
-        ? 'exact'
-        : undefined;
-    if (!explicitCoords && !hit && (place.type === 'city' || place.type === 'area')) {
-      const cityHit = lookupCityCoords(originalName) ?? lookupCityCoords(city);
-      if (cityHit) {
-        lat = cityHit.lat;
-        lng = cityHit.lng;
-        matched = true;
-        precision = 'approximate';
-        if (!name) name = cityHit.canonical;
-        if (!city) city = cityHit.canonical;
-      }
-    }
+    const precision = explicitCoords ? explicitCoords.precision ?? 'exact' : undefined;
+    const name = originalName || id;
+    let city = place.city?.trim() || '';
     if (!city && place.type === 'city') city = name;
-    const hasCoords = typeof lat === 'number' && Number.isFinite(lat) && typeof lng === 'number' && Number.isFinite(lng);
+    const hasCoords =
+      explicitCoords !== undefined &&
+      typeof explicitCoords.lat === 'number' &&
+      Number.isFinite(explicitCoords.lat) &&
+      typeof explicitCoords.lng === 'number' &&
+      Number.isFinite(explicitCoords.lng);
     return {
       id,
-      name: name || id,
+      name,
       originalName,
       type: place.type,
       legacyType: legacyPlaceType(place.type),
       city,
-      matched,
+      matched: hasCoords,
       hasCoords,
-      ...(hasCoords ? { lat, lng, precision: precision ?? 'exact' } : {}),
+      ...(hasCoords && explicitCoords
+        ? { lat: explicitCoords.lat, lng: explicitCoords.lng, precision: precision ?? 'exact' }
+        : {}),
     };
   };
 
@@ -524,17 +508,14 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     startDayNo: number;
   }> = [];
   let previousNightKey: string | null = null;
-  let previousNightAreaId: string | null = null;
-  let previousNightHotelId: string | null = null;
 
-  // 先确定 D1 是否有首段，以便提前登记出发点地点
+  // 出发地坐标来自计划的 origin_coords；未解析时仍保留出发地地点，等待补全。
   const firstStepHasMove = Boolean(trip.days[0]?.steps[0]?.move);
   let originResolved: ResolvedPlace | null = null;
   if (firstStepHasMove) {
     const originName = plan.origin || '出发地';
     const explicitOrigin = plan.origin_coords ? normalizeTripCoords(plan.origin_coords) : null;
-    const cityHit = explicitOrigin ? null : lookupCityCoords(originName);
-    const hasCoords = Boolean(explicitOrigin || cityHit);
+    const hasCoords = explicitOrigin !== null;
     originResolved = {
       id: ORIGIN_PLACE_KEY,
       name: originName,
@@ -546,9 +527,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       hasCoords,
       ...(explicitOrigin
         ? { lat: explicitOrigin.lat, lng: explicitOrigin.lng, precision: explicitOrigin.precision ?? 'exact' }
-        : cityHit
-          ? { lat: cityHit.lat, lng: cityHit.lng, precision: 'approximate' as const }
-          : {}),
+        : {}),
     };
     resolved[ORIGIN_PLACE_KEY] = originResolved;
   }
@@ -558,7 +537,6 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     if (!day) continue;
     const dayNo = d + 1;
     const isLast = dayNo === dayCount;
-    const daySegments: Segment[] = [];
     const placeKeys: string[] = [];
     const slotTexts: Record<TripSlot, string[]> = { morning: [], afternoon: [], evening: [] };
     const mealIds: string[] = [];
@@ -583,6 +561,8 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
 
     /* 2a. 住宿落点预解析（当天最后需要一段到住地） */
     let nightPlaceKey: string | null = null;
+    let stayNodeKey: string | null = null;
+    let lastPlaceNodeKey: string | null = null;
     const nightInfo: TripNight | undefined = !isLast ? day.night : undefined;
     let areaPlace: TripPlace | undefined;
     if (nightInfo) {
@@ -628,7 +608,6 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
           ...(move.alert?.trim() ? { alert: move.alert.trim() } : {}),
         };
         segments.push(seg);
-        daySegments.push(seg);
         timelineDrafts.push({
           key: `d${dayNo}-seg-${segId}`,
           kind: 'segment',
@@ -706,6 +685,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       const placeNodeKey = seenPlaceKeys.has(placeKey)
         ? `d${dayNo}-spot-${placeKey}-${step.id}`
         : `d${dayNo}-spot-${placeKey}`;
+      lastPlaceNodeKey = placeNodeKey;
       seenPlaceKeys.add(placeKey);
       timelineDrafts.push({
         key: placeNodeKey,
@@ -739,7 +719,6 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
         };
         if (seg.from_key !== seg.to_key) {
           segments.push(seg);
-          daySegments.push(seg);
           timelineDrafts.push({
             key: `d${dayNo}-seg-${segId}`,
             kind: 'segment',
@@ -748,7 +727,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
             seq: timelineSeq++,
           });
         }
-        const stayNodeKey = seenPlaceKeys.has(nightPlaceKey)
+        stayNodeKey = seenPlaceKeys.has(nightPlaceKey)
           ? `d${dayNo}-spot-${nightPlaceKey}-__stay-${dayNo}`
           : `d${dayNo}-spot-${nightPlaceKey}`;
         seenPlaceKeys.add(nightPlaceKey);
@@ -762,6 +741,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
         addPlaceKey(nightPlaceKey);
         slotTexts.evening.push(nightInfo.hotel ? `入住${stayName}` : `返回${stayName}住宿`);
       } else {
+        stayNodeKey = lastPlaceNodeKey ?? `d${dayNo}-spot-${nightPlaceKey}`;
         addPlaceKey(nightPlaceKey);
       }
     }
@@ -817,7 +797,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
         high: scaled.high,
         ...(nightInfo.note?.trim() ? { note: nightInfo.note.trim() } : {}),
         count_basis: basis,
-        node_key: `d${dayNo}-spot-${stayKey}`,
+        node_key: stayNodeKey ?? `d${dayNo}-spot-${stayKey}`,
       });
 
       const last = staysDraft[staysDraft.length - 1];
@@ -849,8 +829,6 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
         });
       }
       previousNightKey = stayKey;
-      previousNightAreaId = nightInfo.area;
-      previousNightHotelId = nightInfo.hotel ?? null;
     } else if (isLast) {
       previousNightKey = null;
     }
@@ -905,9 +883,6 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       ...(mealIds.length > 0 ? { meal_ids: mealIds } : {}),
       ...(day.note ? { note: day.note } : {}),
     });
-    void daySegments;
-    void previousNightAreaId;
-    void previousNightHotelId;
   }
 
   /* ── 3. 可选消费（extras）────────────────────────────────────────── */
@@ -1111,22 +1086,22 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     budget_items: budgetItems,
   };
 
-  /* ── 9. 未解析提醒（不阻塞） ────────────────────────────────────── */
+  /* ── 9. 未解析/近似坐标提醒（不阻塞） ─────────────────────────────── */
   for (const [id, r] of Object.entries(resolved)) {
     if (id === ORIGIN_PLACE_KEY) continue;
-    if (!r.matched) {
+    if (!r.hasCoords) {
       issues.push({
         severity: 'warn',
         code: 'TRIP_PLACE_UNRESOLVED',
         path: `places.${id}.name`,
-        message: `地点「${r.originalName}」未在本地地名库命中：保留原名、无坐标（可在后续版本补充词典）`,
+        message: `地点「${r.originalName}」未解析坐标：保留名称，可在后续版本补全或重新定位`,
       });
-    } else if (!r.hasCoords) {
+    } else if (r.precision === 'approximate') {
       issues.push({
         severity: 'warn',
-        code: 'TRIP_PLACE_NO_COORDS',
+        code: 'TRIP_PLACE_APPROXIMATE',
         path: `places.${id}`,
-        message: `地点「${r.name}」缺少坐标，地图只显示有坐标的地点`,
+        message: `地点「${r.name}」仅有行政区近似坐标，可补全精确位置`,
       });
     }
   }

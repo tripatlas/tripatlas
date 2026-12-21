@@ -2,17 +2,14 @@
 import type { TripDiff } from '../edit/index.js';
 import type { TripData } from '../types/index.js';
 import type { Trip } from '../trip/types.js';
+import type { TripIssue } from '../trip/validate.js';
 
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
 
 export type DraftSourceChannel = 'ai_mcp' | 'platform_ai' | 'manual';
 
-export interface DraftIssue {
-  code: string;
-  message: string;
-  fields?: string[];
-  kept?: boolean;
-}
+/** 草稿提示项与核心 `TripIssue` 同构（校验/编译诊断统一格式）。 */
+export type DraftIssue = TripIssue;
 
 export interface DraftConflict {
   base_version_id: string;

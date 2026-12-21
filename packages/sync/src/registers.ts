@@ -78,6 +78,7 @@ export const PLAN_REGISTER_FIELDS = [
   'budget',
   'preferences',
   'accommodationStandard',
+  'originCoords',
   'memberRoles',
   'notes',
   'lifecycle',
@@ -529,6 +530,26 @@ function validatePlanField(field: PlanRegisterField, value: CanonicalValue): Can
     case 'accommodationStandard':
       expectNullableString(value, 'plan/accommodationStandard');
       return value;
+    case 'originCoords': {
+      if (value === null) return null;
+      const object = expectPlainObject(value, 'plan/originCoords');
+      checkExactKeys(object, 'plan/originCoords', ['lat', 'lng', 'crs'], ['precision']);
+      const lat = object['lat'];
+      const lng = object['lng'];
+      if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+        throw invalidValue('plan/originCoords.lat 必须是 -90 到 90 的有效数字', 'plan/originCoords');
+      }
+      if (typeof lng !== 'number' || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+        throw invalidValue('plan/originCoords.lng 必须是 -180 到 180 的有效数字', 'plan/originCoords');
+      }
+      if (object['crs'] !== 'gcj02') {
+        throw invalidValue('plan/originCoords.crs 只能是 gcj02', 'plan/originCoords');
+      }
+      if (object['precision'] !== undefined && object['precision'] !== 'exact' && object['precision'] !== 'approximate') {
+        throw invalidValue('plan/originCoords.precision 只能是 exact 或 approximate', 'plan/originCoords');
+      }
+      return value;
+    }
     case 'memberRoles':
       expectStringArray(value, 'plan/memberRoles');
       return value;

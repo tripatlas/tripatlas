@@ -456,7 +456,7 @@ describe('更新草稿：改动视图（默认）', () => {
       makeDraft({
         issues_count: 1,
         issues: [
-          { code: 'X', message: '第二天下午缺少交通方式说明，请确认', fields: ['days.2'] },
+          { severity: 'warn', code: 'X', path: 'days[1]', message: '第二天下午缺少交通方式说明，请确认' },
         ],
       }),
     );

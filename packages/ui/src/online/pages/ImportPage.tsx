@@ -31,7 +31,16 @@ import { usePermissions } from '../hooks/usePermissions.js';
 import { useOnlineServices } from '../services.js';
 
 type ParsedImport =
-  | { ok: true; trip: Trip; view: TripData; warnings: TripIssue[]; days: number; places: number }
+  | {
+      ok: true;
+      trip: Trip;
+      view: TripData;
+      warnings: TripIssue[];
+      days: number;
+      places: number;
+      geometry: { exact: number; approximate: number; unresolved: number; ambiguous: number };
+      originState: 'exact' | 'approximate' | 'ambiguous' | 'unresolved';
+    }
   | { ok: false; message: string };
 
 function makeMutationId(): string {
@@ -91,9 +100,11 @@ export function ImportPage(): JSX.Element {
         ok: true,
         trip: compiled.trip,
         view: compiled.view,
-        warnings: compiled.validation.filter((issue) => issue.severity === 'warn'),
+        warnings: compiled.diagnostics.issues,
         days: compiled.trip.days.length,
         places: Object.keys(compiled.trip.places).length,
+        geometry: compiled.diagnostics.geometry,
+        originState: compiled.diagnostics.origin_state,
       };
     } catch (cause) {
       const rawMessage = cause instanceof Error ? cause.message : '';
@@ -238,6 +249,16 @@ export function ImportPage(): JSX.Element {
                     <p className="ta-generate-block__hint">
                       行程校验通过：{parsed.days} 天 · {parsed.places} 个地点
                       {parsed.warnings.length > 0 ? ` · ${parsed.warnings.length} 条提示` : ''}
+                    </p>
+                    <p className="ta-generate-block__hint" data-testid="import-geometry-summary">
+                      坐标解析：精确 {parsed.geometry.exact} · 近似 {parsed.geometry.approximate} · 待补全{' '}
+                      {parsed.geometry.unresolved}
+                      {parsed.geometry.ambiguous > 0 ? ` · 待确认 ${parsed.geometry.ambiguous}` : ''} · 出发地
+                      {parsed.originState === 'exact'
+                        ? '已定位'
+                        : parsed.originState === 'approximate'
+                          ? '近似定位'
+                          : '待补全'}
                     </p>
                   </div>
                   <span className="ta-meta-chip ta-meta-chip--ok">校验通过</span>

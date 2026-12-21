@@ -114,7 +114,7 @@ describe('本地数据库基线', () => {
     const driver = await openDriver();
     await migrate(driver, LOCAL_MIGRATIONS);
 
-    expect(await getUserVersion(driver)).toBe(3);
+    expect(await getUserVersion(driver)).toBe(2);
 
     expect(await columnNames(driver, 'sync_ack_receipts')).toEqual(
       expect.arrayContaining(['epoch', 'replica_id', 'replica_seq']),
@@ -145,12 +145,12 @@ describe('本地数据库基线', () => {
   it('基线迁移创建同步元数据表且重复执行幂等', async () => {
     const driver = await openDriver();
     await migrate(driver, LOCAL_MIGRATIONS);
-    expect(await getUserVersion(driver)).toBe(3);
+    expect(await getUserVersion(driver)).toBe(2);
     expect(await columnNames(driver, 'sync_ack_receipts')).toContain('epoch');
     expect(await columnNames(driver, 'sync_shared_copies')).toContain('account_id');
 
     await migrate(driver, LOCAL_MIGRATIONS);
-    expect(await getUserVersion(driver)).toBe(3);
+    expect(await getUserVersion(driver)).toBe(2);
   });
 
   it('sync_runtime_state 与共享副本表进 SYNC_TABLES，不进 BACKUP_TABLES', () => {

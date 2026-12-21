@@ -112,6 +112,7 @@ describe('服务端地理编码配置与适配器', () => {
       lng: 113.2345,
       crs: 'gcj02',
       precision: 'exact',
+      source: 'provider',
     });
     expect(urls).toHaveLength(1);
     const url = new URL(urls[0]!);

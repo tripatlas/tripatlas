@@ -791,12 +791,18 @@ export class AiGenerationRunner {
           });
           lastError = new AppError(502, 'AI_OUTPUT_INVALID', {}, candidate.message);
           const blocking = candidate.issues.filter((issue) => issue.severity === 'blocking');
-          const fixable = blocking.length > 0 || isEdit;
+          const repairableWarn = candidate.issues.filter(
+            (issue) =>
+              issue.severity === 'warn' &&
+              (issue.code === 'TRIP_STEP_SLOT_ORDER' || issue.code === 'TRIP_TIME_ORDER'),
+          );
+          const repairable = [...blocking, ...repairableWarn];
+          const fixable = repairable.length > 0 || isEdit;
           if (candidate.parsed && fixable && repairCount < 2 && callIndex < maxCalls - 1) {
             repairCount += 1;
             const problemLines =
-              blocking.length > 0
-                ? blocking.slice(0, 8).map((issue: TripIssue) => `- ${issue.path}：${issue.message}`)
+              repairable.length > 0
+                ? repairable.slice(0, 8).map((issue: TripIssue) => `- ${issue.path}：${issue.message}`)
                 : [`- ${candidate.message}`];
             prompt = [
               basePrompt,
@@ -880,12 +886,6 @@ export class AiGenerationRunner {
           source_channel: 'platform_ai',
           trustExistingCoords: false,
           ...(acceptedReply ? { ai_reply: acceptedReply } : {}),
-          issues: accepted.issues.map((issue) => ({
-            code: issue.code,
-            message: issue.message,
-            fields: [issue.path],
-            ...(issue.severity === 'warn' ? { kept: true } : {}),
-          })),
           ...(snapshot.mode === 'edit' && typeof snapshot.base_version_id === 'string'
             ? { base_version_id: snapshot.base_version_id }
             : {}),

@@ -38,13 +38,18 @@ describe('编译期时间轴与地点语义', () => {
     const station = golden.view.places.find((place) => place.key === 'zjj-west');
     expect(station?.place_type).toBe('station');
     expect(station?.type).toBe('city');
-    expect(station?.geo_status).toBe('exact');
+    expect(station?.geo_status).toBe('unresolved');
 
     const trip: Trip = {
       v: 1,
       title: '定位状态',
       places: {
-        'lodging-area': { name: '甲住宿区', type: 'area', city: '张家界' },
+        'lodging-area': {
+          name: '甲住宿区',
+          type: 'area',
+          city: '张家界',
+          coords: { lat: 29.117, lng: 110.479, crs: 'gcj02', precision: 'approximate' },
+        },
         unknown: { name: '不存在地点甲', type: 'spot' },
       },
       days: [

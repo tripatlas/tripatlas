@@ -74,6 +74,7 @@ describe('统一地理编码核心用例', () => {
       lng: 110.478,
       crs: 'gcj02',
       precision: 'exact',
+      source: 'provider',
     });
     expect(overridden.report.a?.state).toBe('exact');
     expect(overridden.report.a?.candidate?.providerId).toBe('fixture');
@@ -81,6 +82,22 @@ describe('统一地理编码核心用例', () => {
     const offline = await resolveTripGeometry(trip, null, { trustExistingCoords: false });
     expect(offline.trip.places.a?.coords).toBeUndefined();
     expect(offline.report.a?.state).toBe('unresolved');
+  });
+
+  it('trustExistingCoords=false 保留有来源的已有坐标（manual/provider/import），仅忽略无来源模型坐标', async () => {
+    const geocoder = fakeGeocoder(() => []);
+    const trip = tripWith({
+      manual: place({ coords: { lat: 30, lng: 110, crs: 'gcj02', source: 'manual' } }),
+      provider: place({ coords: { lat: 29, lng: 110, crs: 'gcj02', source: 'provider' } }),
+      imported: place({ coords: { lat: 28, lng: 111, crs: 'gcj02', source: 'import' } }),
+      model: place({ coords: { lat: 0, lng: 0, crs: 'gcj02' } }),
+    });
+    const result = await resolveTripGeometry(trip, geocoder, { trustExistingCoords: false });
+    expect(result.trip.places.manual?.coords).toMatchObject({ lat: 30, lng: 110, source: 'manual' });
+    expect(result.trip.places.provider?.coords).toMatchObject({ lat: 29, lng: 110, source: 'provider' });
+    expect(result.trip.places.imported?.coords).toMatchObject({ lat: 28, lng: 111, source: 'import' });
+    expect(result.trip.places.model?.coords).toBeUndefined();
+    expect(result.report.model?.state).toBe('unresolved');
   });
 
   it('唯一高置信候选才采纳，并一次性转换 WGS-84 候选坐标', async () => {
@@ -173,7 +190,7 @@ describe('统一地理编码核心用例', () => {
     });
     const resolved = await resolveOriginCoords(' 长沙市 ', good);
     expect(resolved.state).toBe('exact');
-    expect(resolved.coords).toEqual({ lat: 28.2282, lng: 112.9388, crs: 'gcj02', precision: 'exact' });
+    expect(resolved.coords).toEqual({ lat: 28.2282, lng: 112.9388, crs: 'gcj02', precision: 'exact', source: 'provider' });
 
     const ambiguous = await resolveOriginCoords(
       '长沙',

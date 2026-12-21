@@ -63,8 +63,10 @@ CREATE TABLE plans (
   revision           BIGINT NOT NULL DEFAULT 0,
   deleted_at         TEXT, -- 软删除（回收站 30 天）
   created_at         TEXT NOT NULL,
-  updated_at         TEXT NOT NULL
-, accommodation_standard TEXT);
+  updated_at         TEXT NOT NULL,
+  accommodation_standard TEXT,
+  origin_coords_json TEXT
+);
 
 CREATE TABLE expenses (
   id                   TEXT PRIMARY KEY,

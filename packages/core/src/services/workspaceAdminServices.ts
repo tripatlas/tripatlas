@@ -1,9 +1,11 @@
 import {
   compileStoredTrip,
   isTripV1,
+  mergeTripIssues,
   prepareStoredTripWithGeometry,
   tripPlanContextFromTrip,
   type Trip,
+  type TripIssue,
 } from '../trip/index.js';
 
 import { AppError } from '../errors.js';
@@ -238,12 +240,25 @@ function parseTripV1Json(raw: string): { ok: true; trip: Trip } | { ok: false; m
     if (record['v'] !== 1 && record['trip'] && typeof record['trip'] === 'object') value = record['trip'];
   }
   if (!isTripV1(value)) return { ok: false, message: '仅支持行程（v: 1）' };
-  return { ok: true, trip: value };
+  const places: Record<string, Trip['places'][string]> = {};
+  for (const [id, place] of Object.entries(value.places)) {
+    if (!place || typeof place !== 'object') {
+      places[id] = place;
+      continue;
+    }
+    const coords = place.coords;
+    places[id] = coords && typeof coords === 'object' && !Array.isArray(coords)
+      ? { ...place, coords: { ...(coords as unknown as Record<string, unknown>), source: 'import' } as Trip['places'][string]['coords'] }
+      : place;
+  }
+  return { ok: true, trip: { ...value, places } };
 }
 
 export interface ImportIntoPlanResult {
   version: ItineraryVersionDetail;
-  issues: ImportResult['issues'];
+  issues: TripIssue[];
+  geometry?: import('../trip/diagnostics.js').TripGeometrySummary;
+  origin_state?: import('../trip/diagnostics.js').TripDiagnostics['origin_state'];
   mergeWarnings: string[];
   level: ItineraryImportLevel;
 }
@@ -283,11 +298,7 @@ export function createDataService(deps: {
         return {
           ok: true,
           trip: compiled.view,
-          issues: compiled.validation.map((issue) => ({
-            code: issue.code,
-            severity: issue.severity,
-            message: issue.message,
-          })),
+          issues: compiled.diagnostics.issues,
           summary: `${compiled.trip.days.length} 天 · ${Object.keys(compiled.trip.places).length} 地点`,
           message: '已识别为行程',
         };
@@ -325,11 +336,8 @@ export function createDataService(deps: {
           await tx.plans.update({ ...plan, origin_coords: prepared.origin_coords });
         }
         const level: ItineraryImportLevel = 'L0';
-        const issues = prepared.validation.map((issue) => ({
-          code: issue.code,
-          severity: issue.severity,
-          message: issue.message,
-        }));
+        const diagnostics = prepared.diagnostics;
+        const issues = mergeTripIssues(diagnostics.issues);
         const version = await itinerary.saveVersion(
           planId,
           {
@@ -337,11 +345,18 @@ export function createDataService(deps: {
             source: 'import',
             importLevel: level,
             note: optionalTrimmed(options?.note) ?? '导入行程',
-            importReport: { channel: 'json', level, issues, mergeWarnings: [] },
+            importReport: {
+              channel: 'json',
+              level,
+              issues,
+              geometry: diagnostics.geometry,
+              origin_state: diagnostics.origin_state,
+              mergeWarnings: [],
+            },
           },
           tx,
         );
-        return { version, issues, mergeWarnings: [], level };
+        return { version, issues, geometry: diagnostics.geometry, origin_state: diagnostics.origin_state, mergeWarnings: [], level };
       });
     },
 

@@ -37,10 +37,10 @@ import {
 /** 草稿提示项 schema。 */
 const issueSchema = z
   .object({
+    severity: z.enum(['blocking', 'warn']),
     code: z.string().trim().min(1).max(64),
+    path: z.string().trim().min(1).max(200),
     message: z.string().trim().min(1).max(500),
-    fields: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
-    kept: z.boolean().optional(),
   })
   .strict();
 

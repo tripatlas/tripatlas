@@ -130,6 +130,7 @@ async function materializePlanRow(
   const preferencesJson = columns.preferences_json;
   const accommodation = columns.accommodation_standard;
   const notes = columns.notes;
+  const originCoordsJson = columns.origin_coords_json;
   const activeVersionId = columns.active_version_id;
   const status = columns.status;
   const deletedAt = columns.deleted_at;
@@ -185,9 +186,9 @@ async function materializePlanRow(
       `INSERT INTO plans
          (id, owner_user_id, name, subtitle, origin, destinations_json, headcount, headcount_pending,
           start_date, end_date, days, budget_low_cents, budget_high_cents, currency, roles_json,
-          preferences_json, must_visit_json, avoid_json, special_needs, accommodation_standard, notes, active_version_id,
+          preferences_json, must_visit_json, avoid_json, special_needs, accommodation_standard, notes, origin_coords_json, active_version_id,
           status, search_text, public_roster_json, revision, deleted_at, created_at, updated_at)
-       VALUES (?, ?, ?, NULL, ?, ?, ?, 0, ?, ?, NULL, ?, ?, 'CNY', ?, ?, '[]', '[]', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, NULL, ?, ?, ?, 0, ?, ?, NULL, ?, ?, 'CNY', ?, ?, '[]', '[]', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         planId,
         ownerUserId,
@@ -203,6 +204,7 @@ async function materializePlanRow(
         preferencesJson,
         accommodation,
         notes,
+        originCoordsJson,
         activeVersionId,
         status,
         columns.search_text,
@@ -220,7 +222,7 @@ async function materializePlanRow(
     `UPDATE plans SET
        owner_user_id = ?, name = ?, origin = ?, destinations_json = ?, headcount = ?, start_date = ?,
        end_date = ?, budget_low_cents = ?, budget_high_cents = ?, roles_json = ?, preferences_json = ?,
-       accommodation_standard = ?, notes = ?, active_version_id = ?, status = ?, search_text = ?,
+       accommodation_standard = ?, notes = ?, origin_coords_json = ?, active_version_id = ?, status = ?, search_text = ?,
        public_roster_json = ?, revision = ?, deleted_at = ?, updated_at = ?
      WHERE id = ?`,
     [
@@ -237,6 +239,7 @@ async function materializePlanRow(
       preferencesJson,
       accommodation,
       notes,
+      originCoordsJson,
       activeVersionId,
       status,
       columns.search_text,

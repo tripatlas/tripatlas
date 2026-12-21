@@ -39,13 +39,11 @@ function statusLabel(status: DraftView['status']): string | null {
   return null;
 }
 
-/** 从留意事项的字段里取出可定位的天。 */
-function issueDay(fields: string[] | undefined): number | null {
-  for (const field of fields ?? []) {
-    const match = /^days\.(\d+)$/.exec(field);
-    if (match) return Number(match[1]);
-  }
-  return null;
+/** 从留意事项的字段路径里取出可定位的天（0-based 路径 → 1-based 天号）。 */
+function issueDay(path: string): number | null {
+  const match = /^days(?:\[(\d+)\]|\.(\d+))/.exec(path);
+  if (!match) return null;
+  return Number(match[1] ?? match[2]) + 1;
 }
 
 /** 草稿评审信息卡。 */
@@ -103,7 +101,7 @@ export function DraftReview({
           <summary className="ta-review-issues__title">需要留意（{draft.issues.length} 项）</summary>
           <ul>
             {draft.issues.map((issue, index) => {
-              const dayNo = issueDay(issue.fields);
+              const dayNo = issueDay(issue.path);
               return (
                 <li key={`${issue.code}-${index}`} data-testid="draft-review-issue">
                   <span>{issue.message}</span>

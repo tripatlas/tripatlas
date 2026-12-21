@@ -322,7 +322,7 @@ describe('Android 本地共享 UI 服务适配器', () => {
       trip: tripV1('新标题'),
       source_channel: 'manual',
       base_version_id: v1.id,
-      issues: [{ code: 'X', message: '提示' }],
+      issues: [{ severity: 'warn', code: 'X', path: 'days[0]', message: '提示' }],
       ai_reply: '  第二天改为慢游  ',
     });
     expect(created.base_version_id).toBe(v1.id);
@@ -333,7 +333,8 @@ describe('Android 本地共享 UI 服务适配器', () => {
     const view = await services.drafts.getDraft(created.id);
     expect(view.trip.title).toBe('新标题');
     expect(view.payload.title).toBe('新标题');
-    expect(view.issues_count).toBe(1);
+    expect(view.issues.some((issue) => issue.code === 'X')).toBe(true);
+    expect(view.issues_count).toBe(view.issues.length);
     expect(view.diff).not.toBeNull();
     expect(view.ai_reply).toBe('第二天改为慢游');
 
