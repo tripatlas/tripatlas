@@ -4,7 +4,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { AppError } from '../src/lib/errors.js';
-import { createAiProviderClient } from '../src/modules/ai/providers.js';
+import {
+  AI_GENERATE_MAX_RESPONSE_BYTES,
+  createAiProviderClient,
+} from '../src/modules/ai/providers.js';
 import {
   buildEndpointUrl,
   isPublicAddress,
@@ -465,6 +468,8 @@ describe('AI 模型列表', () => {
     const request = textRequests[0]!;
     expect(request.headers['Accept']).toBe('text/event-stream');
     expect(request.headers['x-opencode-session']).toMatch(/^ses_[0-9a-f]{32}$/);
+    expect(request.maxBytes).toBe(AI_GENERATE_MAX_RESPONSE_BYTES);
+    expect(request.maxBytes).toBeGreaterThan(2 * 1024 * 1024);
     expect(JSON.parse(request.body ?? '{}')).toMatchObject({
       stream: true,
       max_tokens: 8192,

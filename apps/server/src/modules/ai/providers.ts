@@ -48,6 +48,14 @@ export interface AiConnectionTestResult {
   latency_ms: number;
 }
 
+/**
+ * 生成请求的原始响应体上限。
+ * OpenAI 兼容生成走 SSE 流式返回：推理过程与逐帧 JSON 包装会让原始字节数
+ * 远大于最终行程 JSON（历史 4 天行程正文约 16KB，但完成 token 近 1.8 万），
+ * 2MB 会在长行程 + 长推理时提前截断；这里按最大输出预算留足余量。
+ */
+export const AI_GENERATE_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+
 /** 供应商客户端依赖（单测可注入目标解析与传输）。 */
 export interface AiProviderClientOptions {
   /** 解析并校验 Base URL；缺省用公网 HTTPS 解析。 */
@@ -449,7 +457,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       const extracted = await call(config, prompt, {
         maxTokens: generateOptions.maxTokens ?? 8192,
         timeoutMs: generateOptions.timeoutMs ?? generateTimeoutMs,
-        maxBytes: 2 * 1024 * 1024,
+        maxBytes: AI_GENERATE_MAX_RESPONSE_BYTES,
         jsonMode: true,
         reasoningEffort: generateOptions.reasoningEffort ?? null,
         ...(generateOptions.jsonSchema ? { jsonSchema: generateOptions.jsonSchema } : {}),
