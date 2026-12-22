@@ -105,10 +105,8 @@ jobs:
         run: npm run verify
         env:
           TEST_DATABASE_URL: postgres://tripatlas:tripatlas@localhost:5432/tripatlas_test
-      - name: 安装视觉回归浏览器
-        run: npx playwright install --with-deps chromium
-      - name: 视觉回归
-        run: npm run visual:test
+      - name: 视觉回归（固定 Playwright 容器）
+        run: npm run visual:docker:test
 
   android:
     name: Android 构建与签名校验

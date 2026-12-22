@@ -16,7 +16,7 @@ import type {
   TripData,
 } from '@tripatlas/core/contracts';
 import { diffTrips } from '@tripatlas/core/edit';
-import type { OnlineServices } from '@tripatlas/ui/online';
+import type { OnlinePublicPlanDTO, OnlineServices } from '@tripatlas/ui/online';
 
 import rawReference from '../../../apps/web/test/support/data/fixtures/reference-sample.json';
 
@@ -131,6 +131,51 @@ export function createFixtureServices(): OnlineServices {
     conflict: null,
     diff: diffTrips(tripData, afterData),
     conflict_diff: null,
+  };
+
+  const shareDto: OnlinePublicPlanDTO = {
+    plan_public: {
+      title: tripData.title,
+      subtitle: '',
+      meta: {
+        headcount: planDetail.travelers,
+        origin: planDetail.origin,
+        destinations: planDetail.destinations,
+        start_date: planDetail.date_from,
+        end_date: planDetail.date_to,
+        days: tripData.meta.days,
+        nights: tripData.meta.nights,
+      },
+      members: [{ display_name: '小林' }, { display_name: '阿青' }, { display_name: '小周' }],
+    },
+    itinerary: {
+      contract_version: tripData.contract_version,
+      renderer_version: tripData.renderer_version,
+      title: tripData.title,
+      meta: tripData.meta,
+      overview: tripData.overview,
+      stays: tripData.stays,
+      reminders: tripData.reminders,
+      days: tripData.days,
+      places: tripData.places,
+      place_infos: tripData.place_infos,
+      ratings: tripData.ratings,
+      meals: tripData.meals,
+      segments: tripData.segments,
+      transit_details: tripData.transit_details,
+      phases: [],
+    },
+    public_meta: {
+      share_id: 'sl_visual_1',
+      generated_at: '2031-04-22T00:00:00.000Z',
+      includes_budget: false,
+      show_members: true,
+      include_notes: true,
+      show_map: true,
+      renderer_version: tripData.renderer_version,
+      contract_version: tripData.contract_version,
+      read_only: true,
+    },
   };
 
   const members = [
@@ -329,7 +374,7 @@ export function createFixtureServices(): OnlineServices {
       listAiModels: unsupported,
     },
     share: {
-      getPublicPlan: async () => null,
+      getPublicPlan: async (token: string) => (token === 'visual-share' ? shareDto : null),
       setSharePassword: unsupported,
       listShareLinks: async () => [],
       createShareLink: unsupported,

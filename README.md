@@ -148,7 +148,7 @@ Android 构建环境与约定：
 
 - `npm run verify`：类型检查、ESLint、运行时脚本校验、全部工作区测试、发布脚本测试、仓库卫生检查与架构门禁。
 - `npm test --workspace=@tripatlas/<包>`：单包测试；设置 `TEST_DATABASE_URL=postgres://...` 运行服务端 PostgreSQL 迁移集成测试。
-- `npm run visual:test`：共享 UI 确定性视觉回归比对（独立工具，不进入默认 `verify`）；`npm run visual:update` 显式更新基线。
+- `npm run visual:docker:test`：在固定 Playwright 镜像中运行共享 UI 确定性视觉回归（本地与 CI 同环境，不进入默认 `verify`）；`npm run visual:docker:update` 显式更新基线；宿主机直跑用 `visual:test` / `visual:update`。
 
 ### 持续集成
 
