@@ -17,6 +17,8 @@ import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import { useSession } from './session.js';
 import { ClientDownloadLink } from './components/ClientDownloadCard.js';
+import { SlidingTabList } from './components/SlidingTabs.js';
+import { useTabSlide } from './hooks/useTabSlide.js';
 
 /** 当前表单：登录 or 注册。 */
 type AuthTab = 'login' | 'register';
@@ -28,6 +30,7 @@ export function LoginPage(): JSX.Element {
   const location = useLocation();
 
   const [tab, setTab] = useState<AuthTab>('login');
+  const formSlideClass = useTabSlide(tab, ['login', 'register']);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -144,7 +147,7 @@ export function LoginPage(): JSX.Element {
         </div>
 
         {/* 登录 / 注册切换 */}
-        <div role="tablist" style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
+        <SlidingTabList activeKey={tab} role="tablist" style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
           <Button
             role="tab"
             aria-selected={tab === 'login'}
@@ -167,7 +170,7 @@ export function LoginPage(): JSX.Element {
           >
             注册
           </Button>
-        </div>
+        </SlidingTabList>
 
         {/*
           【为什么每个输入框都写 `shrink`】
@@ -178,7 +181,7 @@ export function LoginPage(): JSX.Element {
           标签永远在边框缺口上，不会和输入内容抢同一行。
         */}
         {tab === 'login' ? (
-          <form onSubmit={(event) => void handleSubmit(event)}>
+          <form onSubmit={(event) => void handleSubmit(event)} className={formSlideClass}>
             <div style={{ display: 'grid', gap: 14 }}>
               <TextField
                 label="邮箱"
@@ -219,7 +222,7 @@ export function LoginPage(): JSX.Element {
             </div>
           </form>
         ) : (
-          <form onSubmit={(event) => void handleRegister(event)}>
+          <form onSubmit={(event) => void handleRegister(event)} className={formSlideClass}>
             <div style={{ display: 'grid', gap: 14 }}>
               <TextField
                 label="昵称"

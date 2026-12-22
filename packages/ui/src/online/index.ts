@@ -128,6 +128,8 @@ export {
   type CoordinatePickTargetInfo,
 } from './components/coords/coordinateTargets.js';
 export * from './hooks/useIsNarrowViewport.js';
+export * from './hooks/useTabSlide.js';
+export { SlidingTabList, type SlidingTabListProps } from './components/SlidingTabs.js';
 export * from './lib/expenseShares.js';
 export * from './lib/inlineEdit.js';
 export * from './lib/placeEditFields.js';

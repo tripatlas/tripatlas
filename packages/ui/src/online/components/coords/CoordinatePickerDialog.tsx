@@ -13,6 +13,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import Button from '@mui/material/Button';
+import { SlidingTabList } from '../SlidingTabs.js';
 import {
   formatCoordinatePoint,
   parseCoordinateInput,
@@ -222,7 +223,13 @@ export function CoordinatePickerDialog({
           {step === 'pick' ? (
             <>
               {targets.length > 1 ? (
-                <div className="ta-coord-tabs" role="tablist" aria-label="选择地点">
+                <SlidingTabList
+                  activeKey={activeTarget.key}
+                  className="ta-coord-tabs"
+                  role="tablist"
+                  aria-label="选择地点"
+                  radius={8}
+                >
                   {targets.map((target, index) => {
                     const selected = target.key === activeTarget.key;
                     const role = target.role ?? `地点 ${index + 1}`;
@@ -243,7 +250,7 @@ export function CoordinatePickerDialog({
                       </button>
                     );
                   })}
-                </div>
+                </SlidingTabList>
               ) : null}
 
               {activeTarget.city || activeTarget.address ? (

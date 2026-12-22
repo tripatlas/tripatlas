@@ -19,6 +19,8 @@ import TextField from '@mui/material/TextField';
 import { buildTripGenerationPrompt, tripPlanContextFromPlan } from '@tripatlas/core';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
+import { useTabSlide } from '../hooks/useTabSlide.js';
+import { SlidingTabList } from '../components/SlidingTabs.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from '../services.js';
 import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
@@ -68,6 +70,9 @@ export function TemplatePage(): JSX.Element {
   const mcpAccess = mcp.access;
   const mcpEnabled = Boolean(mcpAccess?.enabled);
   const mcpReady = Boolean(mcpEnabled && mcpAccess?.has_token && mcpAccess?.token);
+  const activeChannel = mcpEnabled ? externalChannel : 'prompt';
+  const modeSlideClass = useTabSlide(mode, ['platform', 'template']);
+  const channelSlideClass = useTabSlide(activeChannel, ['mcp', 'prompt']);
 
   useEffect(() => {
     if (channelPicked) return;
@@ -183,6 +188,7 @@ export function TemplatePage(): JSX.Element {
         <Tab label="交给外部 AI" value="template" data-testid="generate-mode-template" />
       </Tabs>
 
+      <div className={modeSlideClass}>
       {mode === 'platform' ? (
         plansError ? (
           <div className="ta-notice ta-notice--danger ta-notice--stack" data-testid="generate-plans-error">
@@ -238,7 +244,13 @@ export function TemplatePage(): JSX.Element {
           {mcpEnabled ? (
             <section className="ta-generate-channel" data-testid="template-channels" aria-label="选择外部 AI 接入方式">
               <div className="ta-generate-block__title">选择接入方式</div>
-              <div className="ta-generate-channel__tabs" role="tablist" aria-label="外部 AI 接入方式">
+              <SlidingTabList
+                activeKey={externalChannel}
+                className="ta-generate-channel__tabs"
+                role="tablist"
+                aria-label="外部 AI 接入方式"
+                radius={12}
+              >
                 <button
                   type="button"
                   role="tab"
@@ -278,10 +290,11 @@ export function TemplatePage(): JSX.Element {
                   <span className="ta-generate-channel__title">复制提示词手动导入</span>
                   <span className="ta-generate-channel__desc">把提示词发给任意外部 AI，再粘贴返回的 JSON 导入</span>
                 </button>
-              </div>
+              </SlidingTabList>
             </section>
           ) : null}
 
+          <div className={channelSlideClass}>
           <section className="ta-generate-steps" aria-label="当前方式的操作步骤">
             <ExternalAiSteps
               steps={
@@ -402,6 +415,7 @@ export function TemplatePage(): JSX.Element {
               平台暂未开启外部 AI 接入（MCP）。管理员可在「平台管理 → MCP 接入」开启后，让外部 AI 读取计划资料并直接提交待审草稿。
             </div>
           ) : null}
+          </div>
 
           {!selectedPlanId ? (
             <p className="ta-small ta-muted" style={{ marginTop: 4 }}>
@@ -411,6 +425,7 @@ export function TemplatePage(): JSX.Element {
           </div>
         </>
       )}
+      </div>
     </div>
   );
 }

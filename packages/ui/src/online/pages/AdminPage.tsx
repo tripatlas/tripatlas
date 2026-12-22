@@ -22,6 +22,7 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import { useTabSlide } from '../hooks/useTabSlide.js';
 import { useOnlineServices } from '../services.js';
 import { formatDateTime } from '../lib/date.js';
 import { useSession } from '../session.js';
@@ -56,6 +57,7 @@ export function AdminPage(): JSX.Element {
   const [reasonTarget, setReasonTarget] = useState<AdminUserListItem | null>(null);
   const [reason, setReason] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const tabSlideClass = useTabSlide(tab, ADMIN_TABS);
 
   const plans = useAsyncData<PagedResponse<AdminPlanListItem>>(
     () => services.admin.listPlans({ page, pageSize: 20 }),
@@ -158,6 +160,7 @@ export function AdminPage(): JSX.Element {
         </div>
       ) : null}
 
+      <div className={tabSlideClass}>
       {tab === 'ai' ? <AdminAiSettings /> : null}
       {tab === 'mcp' ? <AdminMcpSettings /> : null}
 
@@ -379,6 +382,7 @@ export function AdminPage(): JSX.Element {
           <Pager page={page} total={audits.data?.total ?? 0} onChange={setPage} />
         </Paper>
       ) : null}
+      </div>
 
       <Dialog open={reasonAction !== null} onClose={() => setReasonAction(null)} maxWidth="xs" fullWidth>
         <DialogTitle>

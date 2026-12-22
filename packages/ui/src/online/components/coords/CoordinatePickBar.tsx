@@ -5,6 +5,8 @@
  * 新坐标与来源提示；只有「确认保存」才把候选坐标写为 manual 坐标，
  * 「取消」/ Esc 不写入。所有操作都是原生按钮，可键盘操作。
  */
+import { SlidingTabList } from '../SlidingTabs.js';
+import { useTabSlide } from '../../hooks/useTabSlide.js';
 import {
   coordinateSourceLabel,
   coordinateStatusLabel,
@@ -54,6 +56,7 @@ export function CoordinatePickBar({
 }: CoordinatePickBarProps): JSX.Element | null {
   const tid = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const target = targets.find((item) => item.key === activeKey) ?? targets[0] ?? null;
+  const targetSlideClass = useTabSlide(target?.key ?? '', targets.map((item) => item.key));
   if (!target) return null;
 
   const oldPoint = target.coords ?? null;
@@ -84,7 +87,13 @@ export function CoordinatePickBar({
       </div>
 
       {targets.length > 1 ? (
-        <div className="ta-coord-pick__targets" role="tablist" aria-label="选择地点">
+        <SlidingTabList
+          activeKey={target.key}
+          className="ta-coord-pick__targets"
+          role="tablist"
+          aria-label="选择地点"
+          radius={8}
+        >
           {targets.map((item, index) => {
             const selected = item.key === target.key;
             const role = item.role ?? `地点 ${index + 1}`;
@@ -109,10 +118,10 @@ export function CoordinatePickBar({
               </button>
             );
           })}
-        </div>
+        </SlidingTabList>
       ) : null}
 
-      <div className="ta-coord-pick__place" data-testid={tid('place')}>
+      <div className={`ta-coord-pick__place ${targetSlideClass}`} data-testid={tid('place')}>
         {displayName}
       </div>
 

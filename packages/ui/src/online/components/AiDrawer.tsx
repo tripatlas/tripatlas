@@ -54,6 +54,8 @@ import type {
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { useMcpAccess } from '../hooks/useMcpAccess.js';
+import { useTabSlide } from '../hooks/useTabSlide.js';
+import { SlidingTabList } from './SlidingTabs.js';
 import { McpConnectionPanel } from './McpConnectionPanel.js';
 import { McpPromptBlock } from './McpPromptBlock.js';
 import { ExternalAiScopeChips, ExternalAiSteps } from './ExternalAiGuide.js';
@@ -84,16 +86,9 @@ const SCENARIO_TITLES: Readonly<Record<ScenarioId, string>> = {
   tired: '删减或替换部分安排，留出休息时间（不改变总天数）',
   rain: '把容易受下雨影响的户外安排换成雨天备选',
   budget: '压缩交通、住宿、门票等花费，给出更省钱的安排',
-  addDay: '总天数增加 1 天，并重排每天的节奏、住宿和返程',
-  removeDay: '总天数减少 1 天，并重排每天的节奏、住宿和返程',
+  addDay: '在所选日期里多玩 1 天，具体怎么拆由 AI 根据行程安排；整份范围则整份多 1 天',
+  removeDay: '在所选日期里少玩 1 天，具体并掉或去掉哪部分由 AI 根据行程安排；整份范围则整份少 1 天',
 };
-
-/** 会改变总天数的结构类场景：仅「整份行程」范围可用。 */
-const STRUCTURAL_SCENARIOS: ReadonlySet<ScenarioId> = new Set<ScenarioId>(['addDay', 'removeDay']);
-
-function isStructuralScenario(id: ScenarioId): boolean {
-  return STRUCTURAL_SCENARIOS.has(id);
-}
 
 /** 场景卡对应的修改诉求句（随所选日期范围变化）。 */
 function buildScenarioGuide(id: ScenarioId, scopeDays: number[] | null, dayCount: number): string {
@@ -118,8 +113,17 @@ function buildScenarioGuide(id: ScenarioId, scopeDays: number[] | null, dayCount
         ? `${selected}花费超了，帮我把这几天的花费降下来，其余天保持不变`
         : '预算超了，帮我把整体花费降下来，优先压缩交通、住宿、门票等大项';
     case 'addDay':
+      if (scopeDays) {
+        return `在所选日期（${selected}）里多安排 1 天，具体把哪段行程拆成更多天由你根据节奏决定，并重新安排住宿和返程，其余天保持不变`;
+      }
       return '把整份行程增加 1 天，重新安排每天的节奏、住宿和返程，让新增的一天顺路且不赶';
     case 'removeDay':
+      if (scopeDays) {
+        const lastDayHint = scopeDays.includes(dayCount)
+          ? '；如果删掉的是最后一天，请把新的最后一天补上返程交通'
+          : '';
+        return `从所选日期（${selected}）里少安排 1 天，具体把哪两天并成一天、去掉哪段行程由你根据节奏决定，并重新安排住宿和返程，其余天保持不变${lastDayHint}`;
+      }
       return '把整份行程压缩 1 天，重新安排每天的节奏、住宿和返程，保留核心体验、不要太赶';
   }
 }
@@ -305,11 +309,6 @@ export function AiDrawer({
     [],
   );
 
-  // 结构类场景只允许整份范围；切到具体日期时退回节奏场景。
-  useEffect(() => {
-    if (scopeDays !== null && isStructuralScenario(scenario)) setScenario('tired');
-  }, [scenario, scopeDays]);
-
   const applyScope = useCallback((next: number[] | null): void => {
     setScopeDays(next);
     if (next !== null) setLastCustomScope(next);
@@ -419,6 +418,11 @@ export function AiDrawer({
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onCancel);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // 旧浏览器或测试环境不支持指针捕获时，仍由 window 上的 pointermove/pointerup 兜底。
+      }
       scopeDragRef.current = session;
       setScopeDragActive(true);
     },
@@ -564,7 +568,7 @@ export function AiDrawer({
     const scopeLine =
       scopeDays === null
         ? ''
-        : `修改范围：只改第 ${scopeDays.join('、')} 天，其余天保持不变，不能增减总天数或改动全局字段。`;
+        : `修改范围：只改第 ${scopeDays.join('、')} 天，可在所选日期范围内按需重排、合并或拆分天数（以你返回的方案为准，例如把所选日期扩成更多天或压缩成更少天），其余天和全局字段保持不变。`;
     return [scopeLine, scenarioGuide, requirement.trim()].filter(Boolean).join('\n');
   }, [requirement, scenarioGuide, scopeDays]);
   const mcpPrompt = useMemo(
@@ -835,6 +839,9 @@ export function AiDrawer({
   }, [externalPatchError, externalPatchText, handleCopy, mcpRequirement, parsedExternalPatch]);
 
   const activeChannel: 'mcp' | 'prompt' = mcpEnabled ? externalChannel : 'prompt';
+  const modeSlideClass = useTabSlide(mode, ['platform', 'external']);
+  const channelSlideClass = useTabSlide(activeChannel, ['mcp', 'prompt']);
+  const patchSlideClass = useTabSlide(patchMode, ['patch', 'full']);
   const externalStepActive =
     parsedExternalPatch?.ok || parsedFullTrip?.ok
       ? 2
@@ -874,7 +881,13 @@ export function AiDrawer({
         </header>
 
         <div className="ta-flow-body">
-          <div className="ta-flow-segmented" role="tablist" aria-label="AI 修改方式">
+          <SlidingTabList
+            activeKey={mode}
+            className="ta-flow-segmented"
+            role="tablist"
+            aria-label="AI 修改方式"
+            radius={9}
+          >
             <button
               type="button"
               role="tab"
@@ -895,48 +908,66 @@ export function AiDrawer({
             >
               外部 AI
             </button>
-          </div>
+          </SlidingTabList>
 
           <Paper variant="outlined" className="ta-generate-block">
             <div className="ta-flow-field">
               <div className="ta-scope-head">
                 <div className="ta-scope-head__title">
                   <span className="ta-flow-field__label">改哪儿</span>
-                  <span className="ta-scope-tip">按住日期滑动可多选</span>
+                  <span className="ta-scope-tip">按住日期滑动多选</span>
                 </div>
-                <span className="ta-scope-summary" data-testid="ai-scope-hint">
-                  {scopeDays === null ? `整份行程 · ${dayCount} 天` : `只改第 ${scopeDays.join('、')} 天`}
-                </span>
+                <div className="ta-scope-head__meta">
+                  <span className="ta-scope-summary" data-testid="ai-scope-hint">
+                    {scopeDays === null ? `整份行程 · ${dayCount} 天` : `只改第 ${scopeDays.join('、')} 天`}
+                  </span>
+                  {scopeDays === null && lastCustomScope ? (
+                    <button
+                      type="button"
+                      className="ta-scope-restore-link"
+                      data-testid="ai-scope-restore"
+                      title={`恢复刚才选择的：第 ${lastCustomScope.join('、')} 天`}
+                      onClick={restoreLastScope}
+                    >
+                      恢复第 {lastCustomScope.join('、')} 天
+                    </button>
+                  ) : null}
+                </div>
               </div>
               <div
-                className={`ta-scope-strip${scopeDragActive ? ' ta-scope-strip--dragging' : ''}`}
+                className={`ta-scope-grid${scopeDragActive ? ' ta-scope-grid--dragging' : ''}`}
                 role="group"
                 aria-label="修改范围（按住日期滑动可多选）"
                 title="按住日期滑动可连续多选；点「全选」后可恢复刚才选的日期"
               >
                 <button
                   type="button"
-                  className={`ta-choice-chip${scopeDays === null ? ' ta-choice-chip--selected' : ''}`}
+                  className={`ta-scope-tile ta-scope-tile--all${scopeDays === null ? ' ta-scope-tile--selected' : ''}`}
                   data-testid="ai-scope-all"
                   aria-pressed={scopeDays === null}
                   title={
                     scopeDays === null
                       ? '当前修改整份行程'
-                      : '选择全部日期（之后可点“恢复上次选择”回到刚才选的日期）'
+                      : '选择全部日期（之后可点“恢复第 … 天”回到刚才选的日期）'
                   }
                   onClick={() => setScopeDays(null)}
                 >
-                  全选
+                  {scopeDays === null ? (
+                    <span className="ta-scope-tile__check" aria-hidden="true">
+                      <Icon name="check" size={13} />
+                    </span>
+                  ) : null}
+                  <span className="ta-scope-tile__main">全选</span>
+                  <span className="ta-scope-tile__sub">共 {dayCount} 天</span>
                 </button>
                 {Array.from({ length: Math.max(0, dayCount) }, (_, index) => index + 1).map((dayNo) => {
                   const selected = scopeDays?.includes(dayNo) ?? false;
                   const dateIso = scopeStartDate ? addDaysToIsoDate(scopeStartDate, dayNo - 1) : null;
-                  const label = `第 ${dayNo} 天${dateIso ? ` · ${dateIso.slice(5)}` : ''}`;
                   return (
                     <button
                       key={dayNo}
                       type="button"
-                      className={`ta-choice-chip ta-scope-day${selected ? ' ta-choice-chip--selected' : ''}`}
+                      className={`ta-scope-tile ta-scope-day${selected ? ' ta-scope-tile--selected' : ''}`}
                       data-testid={`ai-scope-day-${dayNo}`}
                       data-scope-day={dayNo}
                       aria-pressed={selected}
@@ -955,49 +986,35 @@ export function AiDrawer({
                         if (event.detail === 0) toggleDayScope(dayNo);
                       }}
                     >
-                      {label}
+                      {selected ? (
+                        <span className="ta-scope-tile__check" aria-hidden="true">
+                          <Icon name="check" size={13} />
+                        </span>
+                      ) : null}
+                      <span className="ta-scope-tile__main">第 {dayNo} 天</span>
+                      {dateIso ? <span className="ta-scope-tile__sub">{dateIso.slice(5)}</span> : null}
                     </button>
                   );
                 })}
-                {scopeDays === null && lastCustomScope ? (
-                  <button
-                    type="button"
-                    className="ta-choice-chip ta-scope-restore"
-                    data-testid="ai-scope-restore"
-                    title={`恢复刚才选择的：第 ${lastCustomScope.join('、')} 天`}
-                    onClick={restoreLastScope}
-                  >
-                    恢复上次选择
-                  </button>
-                ) : null}
               </div>
             </div>
 
             <div className="ta-flow-field">
               <div className="ta-flow-field__label">想干什么</div>
               <div className="ta-scenario-grid ta-ai-scenarios">
-                {SCENARIO_ORDER.map((id) => {
-                  const structuralLocked = scopeDays !== null && isStructuralScenario(id);
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`ta-choice-chip ta-scenario-chip${scenario === id ? ' ta-choice-chip--selected' : ''}`}
-                      data-testid={`ai-scenario-${id}`}
-                      aria-pressed={scenario === id}
-                      disabled={structuralLocked}
-                      aria-disabled={structuralLocked}
-                      title={
-                        structuralLocked
-                          ? '加减天数需要改为修改整份行程（点“全选”）'
-                          : SCENARIO_TITLES[id]
-                      }
-                      onClick={() => setScenario(id)}
-                    >
-                      {SCENARIO_LABELS[id]}
-                    </button>
-                  );
-                })}
+                {SCENARIO_ORDER.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`ta-choice-chip ta-scenario-chip${scenario === id ? ' ta-choice-chip--selected' : ''}`}
+                    data-testid={`ai-scenario-${id}`}
+                    aria-pressed={scenario === id}
+                    title={SCENARIO_TITLES[id]}
+                    onClick={() => setScenario(id)}
+                  >
+                    {SCENARIO_LABELS[id]}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1018,7 +1035,7 @@ export function AiDrawer({
           </Paper>
 
         {mode === 'platform' ? (
-          <div className="ta-flow-stack">
+          <div className={`ta-flow-stack ${modeSlideClass}`}>
             <Paper variant="outlined" className="ta-generate-block">
               <div className="ta-generate-block__title">AI 来源</div>
               <p className="ta-generate-block__hint">选择用你的个人 AI 配置，或使用平台提供的 AI 生成修改草稿。</p>
@@ -1031,7 +1048,13 @@ export function AiDrawer({
                   服务端尚未配置坐标解析（GEOCODING_AMAP_KEY），生成后的地点不会有坐标；可在草稿工作台手动补全坐标，配置并重启服务端后可重新解析。
                 </div>
               ) : null}
-              <div className="ta-generate-channel__tabs" style={{ marginTop: 12 }}>
+              <SlidingTabList
+                activeKey={source}
+                activeSelector=".ta-generate-channel__tab--active"
+                className="ta-generate-channel__tabs"
+                radius={12}
+                style={{ marginTop: 12 }}
+              >
                 <button
                   type="button"
                   className={`ta-generate-channel__tab${source === 'personal' ? ' ta-generate-channel__tab--active' : ''}`}
@@ -1062,7 +1085,7 @@ export function AiDrawer({
                       : '由平台统一提供'}
                   </span>
                 </button>
-              </div>
+              </SlidingTabList>
               <p className="ta-generate-block__hint" style={{ marginTop: 12 }}>
                 会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；当前范围：
                 {scopeDays === null ? '整份行程' : `只改第 ${scopeDays.join('、')} 天`}。生成过程不会修改计划资料；若草稿增减了天数，采纳后才会同步计划返回日期（出发日期不变，返回日期按实际天数重算），预算上限、人数与出发地不会自动调整。生成后打开草稿工作台对比修改，可确认采纳或打回，旧版本保留可恢复。
@@ -1070,11 +1093,17 @@ export function AiDrawer({
             </Paper>
           </div>
         ) : (
-          <>
+          <div className={`ta-flow-panel ${modeSlideClass}`}>
             {mcpEnabled ? (
               <div className="ta-generate-channel" data-testid="ai-channel-picker">
                 <div className="ta-generate-block__title">选择外部 AI 接入方式</div>
-                <div className="ta-generate-channel__tabs" role="tablist" aria-label="选择外部 AI 接入方式">
+                <SlidingTabList
+                  activeKey={activeChannel}
+                  className="ta-generate-channel__tabs"
+                  role="tablist"
+                  aria-label="选择外部 AI 接入方式"
+                  radius={12}
+                >
                   <button
                     type="button"
                     role="tab"
@@ -1100,7 +1129,7 @@ export function AiDrawer({
                     <span className="ta-generate-channel__title">复制提示词</span>
                     <span className="ta-generate-channel__desc">把提示词发给任意外部 AI，再粘贴返回的 JSON 导入</span>
                   </button>
-                </div>
+                </SlidingTabList>
               </div>
             ) : null}
 
@@ -1116,7 +1145,7 @@ export function AiDrawer({
 
             {mcpEnabled ? (
               activeChannel === 'mcp' ? (
-                <div className="ta-flow-stack">
+                <div className={`ta-flow-stack ${channelSlideClass}`}>
                   <Paper variant="outlined" className="ta-generate-block" data-testid="ai-mcp-card">
                     <div className="ta-generate-block__title">① 连接 MCP</div>
                     <p className="ta-generate-block__hint">
@@ -1179,7 +1208,7 @@ export function AiDrawer({
             )}
 
             {activeChannel === 'prompt' ? (
-              <div className="ta-flow-stack" data-testid="ai-external-patch-card">
+              <div className={`ta-flow-stack ${channelSlideClass}`} data-testid="ai-external-patch-card">
                 <Paper variant="outlined" className="ta-generate-block">
                   <div className="ta-generate-block__title">① 复制提示词给外部 AI</div>
                   <p className="ta-generate-block__hint">
@@ -1187,7 +1216,14 @@ export function AiDrawer({
                   </p>
                   {editableBaseTrip && externalPatchPrompt ? (
                     <>
-                      <div className="ta-flow-segmented" role="tablist" aria-label="外部 AI 回复格式" style={{ marginTop: 10 }}>
+                      <SlidingTabList
+                        activeKey={patchMode}
+                        className="ta-flow-segmented"
+                        role="tablist"
+                        aria-label="外部 AI 回复格式"
+                        radius={9}
+                        style={{ marginTop: 10 }}
+                      >
                         <button
                           type="button"
                           role="tab"
@@ -1208,7 +1244,7 @@ export function AiDrawer({
                         >
                           整份行程 JSON
                         </button>
-                      </div>
+                      </SlidingTabList>
                       {patchMode === 'patch' ? (
                         <>
                           <details className="ta-ai-prompt-details" data-testid="ai-external-prompt-details">
@@ -1313,7 +1349,7 @@ export function AiDrawer({
                 </Paper>
 
                 {editableBaseTrip && externalPatchPrompt ? (
-                  <Paper variant="outlined" className="ta-generate-block">
+                  <Paper variant="outlined" className={`ta-generate-block ${patchSlideClass}`}>
                     <div className="ta-generate-block__title">② 粘贴 AI 回复</div>
                     <p className="ta-generate-block__hint">
                       {patchMode === 'patch'
@@ -1463,7 +1499,7 @@ export function AiDrawer({
               </div>
             ) : null}
 
-          </>
+          </div>
         )}
         </div>
 

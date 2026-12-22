@@ -58,15 +58,26 @@ export type RenderLayout = 'standalone' | 'embedded';
  * 该 CSS 属于**受保护的 L2 层**：AI 不得修改（指纹会立刻发现）。
  */
 export function renderSkeletonCss(tabs: readonly TabKey[] = ALL_TABS): string {
-  const tabRules = tabs
-    .map((tab) => {
+  const orderedTabs = ALL_TABS.filter((tab) => tabs.includes(tab));
+  const tabCount = orderedTabs.length;
+  const gliderWidth =
+    tabCount > 0 ? `calc((100% - ${6 + (tabCount - 1) * 2}px) / ${tabCount})` : '0px';
+  const tabRules = orderedTabs
+    .map((tab, index) => {
       const key = tab === 'trip' ? 'trip' : tab === 'cost' ? 'cost' : 'stay';
       return (
-        `#tab-${key}:checked~.panel[data-panel="${key}"]{display:block}\n` +
-        `#tab-${key}:checked~.sidehead .tab[for="tab-${key}"]{color:var(--accent);background:var(--card);box-shadow:var(--shadow-sm)}`
+        `#tab-${key}:checked~.panel[data-panel="${key}"]{display:block;animation:tripatlas-tabpanel-in .24s cubic-bezier(.2,.8,.2,1) both}\n` +
+        `#tab-${key}:checked~.sidehead .tab[for="tab-${key}"]{color:var(--accent)}\n` +
+        `#tab-${key}:checked~.sidehead .tabs::before{transform:translateX(calc(${index} * (100% + 2px)))}`
       );
     })
     .join('\n');
+  const gliderRule =
+    tabCount > 0
+      ? `.tabs{position:relative}\n.tabs::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:${gliderWidth};border-radius:9px;background:var(--card);box-shadow:var(--shadow-sm);pointer-events:none;z-index:0;transition:transform .26s cubic-bezier(.2,.8,.2,1)}`
+      : '';
+  const tabPanelKeyframes =
+    '@keyframes tripatlas-tabpanel-in{from{opacity:.45;transform:translateX(10px)}to{opacity:1;transform:none}}';
 
   return `
 /* ══════════ 基础 ══════════ */
@@ -98,9 +109,10 @@ h1{font-size:19px;margin:0 0 4px;font-weight:700;letter-spacing:-.01em;line-heig
 /* Tab：分段控件（segmented control）—— 一眼看出是「子视图切换」而不是第二层导航 */
 .tabsrow{display:flex;align-items:center;gap:8px;margin:0 0 10px;min-width:0}
 .tabs{flex:1;min-width:0;display:flex;gap:2px;padding:3px;background:var(--bg);border:1px solid var(--line);border-radius:12px}
-.tab{flex:1;min-width:0;border:0;border-radius:9px;padding:6px 6px;background:transparent;color:var(--sub);font-size:13px;font-weight:600;white-space:nowrap;text-align:center;cursor:pointer;line-height:1.35;font-family:inherit;transition:background .16s ease,color .16s ease,box-shadow .16s ease}
+${gliderRule}
+.tab{flex:1;min-width:0;border:0;border-radius:9px;padding:6px 6px;background:transparent;color:var(--sub);font-size:13px;font-weight:600;white-space:nowrap;text-align:center;cursor:pointer;line-height:1.35;font-family:inherit;position:relative;z-index:1;transition:color .16s ease}
 .tab:hover{color:var(--ink)}
-.tab.on{color:var(--accent);background:var(--card);box-shadow:var(--shadow-sm)}
+.tab.on{color:var(--accent)}
 .tabstate{position:absolute;width:0;height:0;opacity:0;pointer-events:none}
 
 /* 筛选 chip */
@@ -384,6 +396,7 @@ details.more2[open]>summary::before{transform:rotate(90deg)}
   .daycard{padding:12px}
 }
 
+${tabPanelKeyframes}
 @media (prefers-reduced-motion:reduce){
   *{transition:none!important;animation:none!important}
 }

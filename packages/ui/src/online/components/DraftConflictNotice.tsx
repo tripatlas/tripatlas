@@ -5,6 +5,7 @@
  * 默认保持紧凑：一行说明 + 两个对比基准按钮，不再用大色块占满首屏。
  */
 import { Icon } from './Icon.js';
+import { SlidingTabList } from './SlidingTabs.js';
 import type { DraftCompareTarget } from './DraftReview.js';
 
 /** 版本冲突提示卡属性。 */
@@ -47,7 +48,13 @@ export function DraftConflictNotice({
       </div>
 
       <div className="ta-conflict-compare">
-        <div className="ta-conflict-options" role="tablist" aria-label="选择对比基准">
+        <SlidingTabList
+          activeKey={currentSelected ? 'current' : 'base'}
+          className="ta-conflict-options"
+          role="tablist"
+          aria-label="选择对比基准"
+          radius={12}
+        >
           <button
             type="button"
             role="tab"
@@ -86,7 +93,7 @@ export function DraftConflictNotice({
               <small>看草稿原来改了什么</small>
             </span>
           </button>
-        </div>
+        </SlidingTabList>
       </div>
     </section>
   );

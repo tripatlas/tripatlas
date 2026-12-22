@@ -13,6 +13,8 @@ import Button from '@mui/material/Button';
 import type { DiffTarget, DiffTargets } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 import { TripSurface } from './TripSurface.js';
+import { SlidingTabList } from './SlidingTabs.js';
+import { useTabSlide } from '../hooks/useTabSlide.js';
 
 /** 选中目标的高亮类名（样式见 global.css，用 outline 呈现，不改变布局）。 */
 const SELECTED_CLASS = 'ta-draft-changed';
@@ -288,6 +290,7 @@ export function DraftItineraryView({
   readOnlyCoords = false,
 }: DraftItineraryViewProps): JSX.Element {
   const [view, setView] = useState<'after' | 'before'>('after');
+  const viewSlideClass = useTabSlide(view, ['after', 'before']);
   /** 是否在卡片上显示坐标图标（可编辑回调或显式只读态任一开启）。 */
   const hasCoordOverlay =
     Boolean(onSaveCoords) || Boolean(onClearCoords) || Boolean(onCoordPickStart) || readOnlyCoords;
@@ -514,7 +517,13 @@ export function DraftItineraryView({
               <span className="ta-sr-only" data-testid="preview-view-status" aria-live="polite">
                 {statusText}
               </span>
-              <div className="ta-segmented" role="tablist" aria-label="行程版本视图">
+              <SlidingTabList
+                activeKey={view}
+                className="ta-segmented"
+                role="tablist"
+                aria-label="行程版本视图"
+                radius={999}
+              >
                 <button
                   type="button"
                   role="tab"
@@ -537,7 +546,7 @@ export function DraftItineraryView({
                   <span className="ta-only-desktop">{beforeLabel}</span>
                   <span className="ta-only-mobile">{beforeLabel.split(/\s+/)[0]}</span>
                 </button>
-              </div>
+              </SlidingTabList>
             </div>
           ) : null}
 
@@ -571,6 +580,7 @@ export function DraftItineraryView({
         {!showingBefore || !beforeReady ? (
           <div
             data-testid="preview-after"
+            className={showingBefore ? undefined : viewSlideClass}
             style={showingBefore ? { visibility: 'hidden' } : undefined}
             aria-hidden={showingBefore ? true : undefined}
           >
@@ -586,7 +596,7 @@ export function DraftItineraryView({
           </div>
         ) : null}
         {showingBefore && beforeReady && beforePayload ? (
-          <div data-testid="preview-before">
+          <div data-testid="preview-before" className={viewSlideClass}>
             <DocHead data={beforePayload} />
             <TripSurface
               data={beforePayload}

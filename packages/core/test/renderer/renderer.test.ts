@@ -288,3 +288,22 @@ describe('G · 运行时脚本（与渲染函数同源）', () => {
     expect(script).toContain('category');
   });
 });
+
+describe('G · Tab 滑动效果', () => {
+  it('渲染 tab 滑块伪元素与面板滑入动画，并保持选中态颜色', () => {
+    const css = renderSkeletonCss(['trip', 'cost', 'stay']);
+    expect(css).toContain('.tabs::before');
+    expect(css).toContain('translateX(calc(1 * (100% + 2px)))');
+    expect(css).toContain('@keyframes tripatlas-tabpanel-in');
+    expect(css).toContain('#tab-cost:checked~.panel[data-panel="cost"]{display:block;animation:tripatlas-tabpanel-in');
+    expect(css).toContain('#tab-stay:checked~.sidehead .tab[for="tab-stay"]{color:var(--accent)}');
+    expect(css).toContain('prefers-reduced-motion:reduce');
+  });
+
+  it('单个 Tab 的滑块宽度按数量计算，被排除的 Tab 不生成规则', () => {
+    const css = renderSkeletonCss(['trip']);
+    expect(css).toContain('width:calc((100% - 6px) / 1)');
+    expect(css).not.toContain('#tab-cost:checked~.sidehead .tabs::before');
+    expect(css).not.toContain('#tab-stay:checked~.sidehead .tabs::before');
+  });
+});

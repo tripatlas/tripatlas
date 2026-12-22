@@ -30,6 +30,7 @@ import { ReceiptDialog } from '../components/ReceiptDialog.js';
 import { SettlementPanel } from '../components/SettlementPanel.js';
 import { EmptyState } from '../components/EmptyState.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import { useTabSlide } from '../hooks/useTabSlide.js';
 import {
   computeExpensePhase,
   computePersonalStats,
@@ -163,6 +164,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
 
   const canSeeTeam = permissions.can('expense:team_summary') && permissions.can('settlement:view');
   const effectiveView = canSeeTeam ? view : 'personal';
+  const listSlideClass = useTabSlide(effectiveView, ['team', 'personal']);
 
   /** 打开「记一笔」（新增）。 */
   const handleOpenCreate = (): void => {
@@ -331,7 +333,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
           </TextField>
         </div>
 
-        <div className="ta-expense-page__list">
+        <div className={`ta-expense-page__list ${listSlideClass}`}>
         {visibleExpenses.length === 0 ? (
           <EmptyState
             compact

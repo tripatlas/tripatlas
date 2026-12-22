@@ -30,6 +30,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
+import { useTabSlide } from '../hooks/useTabSlide.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { copyText } from '../lib/clipboard.js';
@@ -98,6 +99,7 @@ export function PlanDetailPage(): JSX.Element {
     // `/versions/:versionId` 也是行程视图（看历史版本），默认落点就是行程。
     return 'itinerary';
   }, [location.pathname]);
+  const tabSlideClass = useTabSlide(tab, ['itinerary', 'expenses', 'team', 'drafts']);
 
   /**
    * 副标题：窄屏只留天数与日期（去掉出发地与地图标识这类占宽度的说明），
@@ -478,7 +480,7 @@ export function PlanDetailPage(): JSX.Element {
         </Tabs>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <div className={tabSlideClass} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {tab === 'itinerary' ? (
           <ItineraryTab planId={planId} plan={plan} permissions={permissions} shell={shell} />
         ) : null}

@@ -24,6 +24,8 @@ import { useOnlineServices } from '../services.js';
 import { DraftReview, type DraftCompareTarget } from '../components/DraftReview.js';
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
+import { SlidingTabList } from '../components/SlidingTabs.js';
+import { useTabSlide } from '../hooks/useTabSlide.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
 import { DraftGeometryMapPicker } from '../components/DraftGeometryMapPicker.js';
@@ -229,6 +231,7 @@ export function DraftWorkspacePage(): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
   const [compareTarget, setCompareTarget] = useState<DraftCompareTarget>('base');
   const [activeTab, setActiveTab] = useState<'changes' | 'itinerary'>('changes');
+  const reviewSlideClass = useTabSlide(activeTab, ['changes', 'itinerary']);
   /** 逐日对比第一次打开后才挂载；之后切回改动清单时保留其状态（改前 / 改后选择不丢）。 */
   const [itineraryVisited, setItineraryVisited] = useState(false);
   const [activeDay, setActiveDay] = useState<number | null>(null);
@@ -894,8 +897,10 @@ export function DraftWorkspacePage(): JSX.Element {
           />
 
           {!isFirstVersion ? (
-            <div
+            <SlidingTabList
               ref={tabsRef}
+              activeKey={activeTab}
+              variant="underline"
               className="ta-review-tabs"
               role="tablist"
               aria-label="草稿内容视图"
@@ -921,7 +926,7 @@ export function DraftWorkspacePage(): JSX.Element {
               >
                 逐日对比
               </button>
-            </div>
+            </SlidingTabList>
           ) : null}
 
           <div ref={contentRef} className="ta-review-content">
@@ -951,7 +956,10 @@ export function DraftWorkspacePage(): JSX.Element {
                 />
               ) : (
                 <>
-                  <div style={{ display: activeTab === 'changes' ? undefined : 'none' }}>
+                  <div
+                    className={activeTab === 'changes' ? reviewSlideClass : undefined}
+                    style={{ display: activeTab === 'changes' ? undefined : 'none' }}
+                  >
                     {activeDiff ? (
                       <DraftChangeList
                         diff={activeDiff}
@@ -978,7 +986,10 @@ export function DraftWorkspacePage(): JSX.Element {
                     )}
                   </div>
                   {itineraryVisited ? (
-                    <div style={{ display: activeTab === 'itinerary' ? undefined : 'none' }}>
+                    <div
+                      className={activeTab === 'itinerary' ? reviewSlideClass : undefined}
+                      style={{ display: activeTab === 'itinerary' ? undefined : 'none' }}
+                    >
                       <DraftItineraryView
                         payload={draft.payload}
                         beforePayload={beforePayload}
