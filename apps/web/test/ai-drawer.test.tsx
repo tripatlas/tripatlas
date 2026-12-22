@@ -256,40 +256,78 @@ afterEach(() => {
 });
 
 describe('平台 AI 生成修改草稿', () => {
-  it('“改哪儿”默认全选，点日期切为按天并可多选、选满或取消全部回到全选', async () => {
+  it('“改哪儿”默认整份行程，点日期可多选，选满或取消全部回到全选', async () => {
     renderDrawer();
     const all = screen.getByTestId('ai-scope-all') as HTMLButtonElement;
     const day1 = screen.getByTestId('ai-scope-day-1') as HTMLButtonElement;
     const day2 = screen.getByTestId('ai-scope-day-2') as HTMLButtonElement;
     expect(all.getAttribute('aria-pressed')).toBe('true');
     expect(all.disabled).toBe(false);
-    // 全选态日期视觉弱化但可点，不是 disabled
+    // 日期始终可直接点选，不再弱化或禁用
     expect(day1.getAttribute('aria-pressed')).toBe('false');
     expect(day1.disabled).toBe(false);
-    expect(day1.className).toContain('ta-choice-chip--muted');
-    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('将改整份行程');
+    expect(day1.className).not.toContain('ta-choice-chip--muted');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('整份行程');
 
     fireEvent.click(day1);
-    expect(all.disabled).toBe(true);
     expect(all.getAttribute('aria-pressed')).toBe('false');
     expect(day1.getAttribute('aria-pressed')).toBe('true');
-    expect(day1.className).not.toContain('ta-choice-chip--muted');
     expect(day2.disabled).toBe(false);
-    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('将只改第 1 天');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1 天');
 
     // 点亮全部日期 → 自动折叠回全选
     fireEvent.click(day2);
-    expect(all.disabled).toBe(false);
     expect(all.getAttribute('aria-pressed')).toBe('true');
     expect(day1.getAttribute('aria-pressed')).toBe('false');
     expect(day2.getAttribute('aria-pressed')).toBe('false');
 
-    // 取消最后一个已选日期 → 自动回到全选
+    // 全选态点某天 = 只选该天；再点一次取消最后一个日期 → 回到全选
     fireEvent.click(day2);
-    expect(all.disabled).toBe(true);
+    expect(all.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(day2);
-    expect(all.disabled).toBe(false);
     expect(all.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('点「全选」不会丢失刚才的选择：显示恢复上次选择，可一键恢复', () => {
+    renderDrawer({ baseTrip: threeDayBaseTrip() });
+    const all = screen.getByTestId('ai-scope-all');
+    fireEvent.click(screen.getByTestId('ai-scope-day-1'));
+    fireEvent.click(screen.getByTestId('ai-scope-day-3'));
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1、3 天');
+    expect(screen.queryByTestId('ai-scope-restore')).toBeNull();
+
+    fireEvent.click(all);
+    expect(all.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('整份行程');
+    const restore = screen.getByTestId('ai-scope-restore');
+    expect(restore.getAttribute('title')).toContain('第 1、3 天');
+
+    fireEvent.click(restore);
+    expect(all.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('ai-scope-day-1').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('ai-scope-day-2').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('ai-scope-day-3').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1、3 天');
+  });
+
+  it('按住日期滑动可连续多选一段日期', () => {
+    renderDrawer({ baseTrip: threeDayBaseTrip() });
+    const day1 = screen.getByTestId('ai-scope-day-1');
+    const day2 = screen.getByTestId('ai-scope-day-2');
+    const day3 = screen.getByTestId('ai-scope-day-3');
+    fireEvent.pointerDown(day1, { pointerType: 'mouse', button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerEnter(day2);
+    expect(day1.getAttribute('aria-pressed')).toBe('true');
+    expect(day2.getAttribute('aria-pressed')).toBe('true');
+    expect(day3.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1、2 天');
+    fireEvent.pointerUp(window);
+
+    // 松开后保留滑动选区，不因随后的 click 再翻转锚点日期
+    fireEvent.click(day1);
+    expect(day1.getAttribute('aria-pressed')).toBe('true');
+    expect(day2.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1、2 天');
   });
 
   it('多选日期与结构类场景互斥：选中场景后点日期自动切回普通场景', () => {
@@ -299,11 +337,11 @@ describe('平台 AI 生成修改草稿', () => {
     const day3 = screen.getByTestId('ai-scope-day-3');
     fireEvent.click(day1);
     fireEvent.click(day3);
-    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('将只改第 1、3 天');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1、3 天');
     expect((screen.getByTestId('ai-scenario-addDay') as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId('ai-scenario-removeDay') as HTMLButtonElement).disabled).toBe(true);
 
-    // 全选态选“多玩一天”，再点某天 → 自动退回“这天太赶了”并只选该天
+    // 全选态选“多玩一天”，再点某天 → 自动退回“放慢节奏”并只选该天
     fireEvent.click(day1);
     fireEvent.click(day3);
     expect(screen.getByTestId('ai-scope-all').getAttribute('aria-pressed')).toBe('true');
@@ -313,7 +351,17 @@ describe('平台 AI 生成修改草稿', () => {
     expect(screen.getByTestId('ai-scenario-addDay').getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByTestId('ai-scenario-tired').getAttribute('aria-pressed')).toBe('true');
     expect(day2.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('将只改第 2 天');
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 2 天');
+  });
+
+  it('想干什么：去掉重复的“换个写法”，六个候选动作互不重叠', () => {
+    renderDrawer();
+    expect(screen.queryByTestId('ai-scenario-restyle')).toBeNull();
+    const labels = ['plan', 'tired', 'rain', 'budget', 'addDay', 'removeDay'].map(
+      (id) => screen.getByTestId(`ai-scenario-${id}`).textContent,
+    );
+    expect(labels).toEqual(['重新安排', '放慢节奏', '雨天替换方案', '降低花费', '多玩一天', '少玩一天']);
+    expect(new Set(labels).size).toBe(labels.length);
   });
 
   it('按天范围提交平台 AI：scope 为选中日期，场景文案与要求随范围变化', async () => {
