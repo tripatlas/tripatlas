@@ -5,6 +5,7 @@ import {
   normalizeTrip,
   normalizeTripCoords,
   normalizeCoordsCrs,
+  TRIP_JSON_SCHEMA,
   parseTripOutput,
   parseTripPatchValue,
   prepareStoredTrip,
@@ -20,6 +21,22 @@ function goldenClone(): any {
 }
 
 describe('地点坐标契约、归一与编辑链路', () => {
+  it('AI 结构化输出 Schema 允许地点返回 coords', () => {
+    const schema = TRIP_JSON_SCHEMA as any;
+    const placeSchema = schema.properties.places.additionalProperties;
+    expect(placeSchema.additionalProperties).toBe(false);
+    expect(placeSchema.properties.coords).toEqual({
+      type: 'object',
+      additionalProperties: false,
+      required: ['lat', 'lng'],
+      properties: {
+        lat: { type: 'number', minimum: -90, maximum: 90 },
+        lng: { type: 'number', minimum: -180, maximum: 180 },
+        crs: { type: 'string', enum: ['gcj02', 'wgs84', 'bd09'] },
+      },
+    });
+  });
+
   it('校验接受合法坐标，非法 lat/lng/crs/precision/source 阻断', () => {
     const valid = goldenClone();
     valid.places.tianmen.coords = { lat: 29.117, lng: 110.479, crs: 'gcj02', precision: 'approximate' };

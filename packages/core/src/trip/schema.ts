@@ -42,6 +42,16 @@ export const TRIP_JSON_SCHEMA: Record<string, unknown> = {
           type: { type: 'string', enum: [...TRIP_PLACE_TYPES] },
           city: { type: 'string' },
           address: { type: 'string' },
+          coords: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['lat', 'lng'],
+            properties: {
+              lat: { type: 'number', minimum: -90, maximum: 90 },
+              lng: { type: 'number', minimum: -180, maximum: 180 },
+              crs: { type: 'string', enum: ['gcj02', 'wgs84', 'bd09'] },
+            },
+          },
           open_note: { type: 'string' },
           ticket: {
             type: 'object',
