@@ -98,6 +98,7 @@ const platformAiSettingsSchema = z
   .object({
     daily_limit: z.number().int().min(1, '每日次数至少 1').max(100, '每日次数最多 100'),
     max_concurrency: z.number().int().min(1, '并发至少 1').max(5, '并发最多 5'),
+    geocode_during_generation: z.boolean(),
   })
   .strict();
 

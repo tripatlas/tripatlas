@@ -6,7 +6,7 @@ import { assertMapCredentials } from './src/mapCredentials';
 /**
  * 地图凭证强制校验插件。
  *
- * 高德（`VITE_AMAP_KEY`）与腾讯（`VITE_TMAP_KEY`）必须二选一：缺配置会让线上
+ * 高德（`VITE_AMAP_KEY`）与腾讯（`VITE_TENCENT_KEY`）必须二选一：缺配置会让线上
  * 退回示意图，同时配置则供应商依赖隐式优先级。这里在 dev / build 的配置阶段
  * 直接失败，把问题挡在产物之前。
  *
@@ -23,7 +23,7 @@ function mapCredentialsPlugin() {
       const loaded = loadEnv(env.mode, '.', '');
       assertMapCredentials({
         VITE_AMAP_KEY: loaded['VITE_AMAP_KEY'],
-        VITE_TMAP_KEY: loaded['VITE_TMAP_KEY'],
+        VITE_TENCENT_KEY: loaded['VITE_TENCENT_KEY'],
       });
     },
   };
@@ -90,7 +90,7 @@ export default defineConfig({
     env: {
       VITE_AMAP_KEY: '',
       VITE_AMAP_SECURITY_CODE: '',
-      VITE_TMAP_KEY: '',
+      VITE_TENCENT_KEY: '',
       VITE_API_BASE_URL: '',
     },
   },

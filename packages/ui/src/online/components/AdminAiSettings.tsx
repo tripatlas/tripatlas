@@ -36,7 +36,7 @@ export function AdminAiSettings(): JSX.Element {
         }}
       />
       <div className="ta-small ta-muted" style={{ marginTop: 10, lineHeight: 1.8 }}>
-        平台 Key 只用于「平台内生成」，不会下发给用户浏览器；普通用户看不到平台模型名称。每日次数与并发上限对所有平台配置生效，按 UTC 日切分、提交即计入。
+        平台 Key 只用于「平台内生成」，不会下发给用户浏览器；普通用户看不到平台模型名称。每日次数与并发上限对所有平台配置生效，按 UTC 日切分、提交即计入。生成时的在线坐标解析为平台全局开关，与草稿工作台的手动在线解析互不影响。
       </div>
     </Paper>
   );

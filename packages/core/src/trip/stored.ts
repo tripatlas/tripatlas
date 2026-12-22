@@ -266,6 +266,10 @@ export interface PrepareStoredTripWithGeometryOptions {
   offlineAdminCenter?: OfflineAdminCenterLookup | null;
   /** 是否解析出发地坐标；默认 true（已有 origin_coords 时不重复请求）。 */
   resolveOrigin?: boolean;
+  /** 是否重新解析地点已有的非手动/导入近似坐标（失败时保留原近似坐标）。 */
+  reResolveApproximate?: boolean;
+  /** 是否重新解析已有的近似出发地坐标（失败时保留原近似坐标）。 */
+  reResolveOrigin?: boolean;
 }
 
 export interface StoredTripWithGeometryResult extends StoredTripResult {
@@ -308,6 +312,7 @@ export async function prepareStoredTripWithGeometry(
     trustExistingCoords: options.trustExistingCoords ?? true,
     modelCoords: options.modelCoords ?? false,
     ...(options.onlyPlaceKeys ? { onlyPlaceKeys: options.onlyPlaceKeys } : {}),
+    ...(options.reResolveApproximate !== undefined ? { reResolveApproximate: options.reResolveApproximate } : {}),
     ...(options.minConfidence !== undefined ? { minConfidence: options.minConfidence } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(offlineAdminCenter ? { offlineAdminCenter } : {}),
@@ -319,20 +324,30 @@ export async function prepareStoredTripWithGeometry(
       ? 'approximate'
       : 'exact'
     : 'unresolved';
-  if (!originCoords && options.resolveOrigin !== false) {
+  const shouldResolveOrigin = !originCoords && options.resolveOrigin !== false;
+  const shouldReResolveOrigin =
+    originCoords !== null && originCoords.precision === 'approximate' && options.reResolveOrigin === true;
+  if (shouldResolveOrigin || shouldReResolveOrigin) {
+    const previousOrigin = originCoords;
     const originResult = await resolveOriginCoords(context.origin, geocoder, {
       ...(options.minConfidence !== undefined ? { minConfidence: options.minConfidence } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       ...(offlineAdminCenter ? { offlineAdminCenter } : {}),
     });
-    originState = originResult.state;
     if (originResult.coords) {
+      originState = originResult.state;
       originCoords = {
         lat: originResult.coords.lat,
         lng: originResult.coords.lng,
         crs: 'gcj02',
         precision: originResult.coords.precision,
       };
+    } else if (shouldReResolveOrigin) {
+      // 重新解析未成功时保留原近似出发地。
+      originCoords = previousOrigin;
+      originState = 'approximate';
+    } else {
+      originState = originResult.state;
     }
   }
   const compileContext: TripPlanContext = {

@@ -92,6 +92,9 @@ export type PlatformAiConfigProfileInput = AiConfigProfileInput;
 export interface PlatformAiSettingsView {
   daily_limit: number;
   max_concurrency: number;
+  geocode_during_generation: boolean;
+  /** 服务端已配置的在线坐标解析服务（按主备顺序）；只读。 */
+  geocoding_providers: string[];
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -100,6 +103,7 @@ export interface PlatformAiSettingsView {
 export interface PlatformAiSettingsInput {
   daily_limit: number;
   max_concurrency: number;
+  geocode_during_generation: boolean;
 }
 
 /** 模型下拉选项。 */

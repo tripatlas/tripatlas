@@ -153,10 +153,12 @@ export interface Config {
   syncCheckpointIntervalOps: number;
   /** 单个同步计划允许的未压缩操作日志条数上限。 */
   syncMaxOpsPerPlan: number;
-  /** 服务端地理编码供应商（none = 离线不解析；amap = 高德 Web 服务）。 */
-  geocodingProvider: 'none' | 'amap';
+  /** 服务端地理编码主备顺序（按配置数组顺序；空数组 = 离线不解析）。 */
+  geocodingProviders: GeocodingProviderId[];
   /** 服务端地理编码 Web 服务 key（独立于前端地图 JS key，绝不进入前端 bundle）。 */
   geocodingAmapKey: string;
+  /** 腾讯位置服务 WebService key。 */
+  geocodingTencentKey: string;
   /** 单次地理编码请求超时（毫秒）。 */
   geocodingTimeoutMs: number;
   /** 地理编码网络/5xx 失败后的最大重试次数。 */
@@ -168,6 +170,9 @@ export interface Config {
   /** 地理编码候选接受最低置信度（0–1）。 */
   geocodingMinConfidence: number;
 }
+
+/** 支持的服务端地理编码供应商。 */
+export type GeocodingProviderId = 'amap' | 'tencent';
 
 /** 配置加载失败。 */
 export class ConfigError extends Error {
@@ -473,12 +478,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   const geocodingAmapKey = (env.GEOCODING_AMAP_KEY ?? '').trim();
-  const geocodingProvider = readEnum(
-    env,
-    'GEOCODING_PROVIDER',
-    ['none', 'amap'] as const,
-    geocodingAmapKey ? 'amap' : 'none',
-  );
+  const geocodingTencentKey = (env.GEOCODING_TENCENT_KEY ?? '').trim();
+  const providerKeys: Record<GeocodingProviderId, string> = {
+    amap: geocodingAmapKey,
+    tencent: geocodingTencentKey,
+  };
+  const geocodingProviders: GeocodingProviderId[] = [];
+  for (const raw of readList(env, 'GEOCODING_PROVIDERS')) {
+    const provider = raw.toLowerCase();
+    if (provider !== 'amap' && provider !== 'tencent') {
+      throw new ConfigError(
+        `环境变量 GEOCODING_PROVIDERS 只能包含 amap / tencent，收到 "${raw}"`,
+      );
+    }
+    if (providerKeys[provider].length === 0) {
+      throw new ConfigError(
+        `GEOCODING_PROVIDERS 包含 ${provider}，但未配置 ${provider === 'amap' ? 'GEOCODING_AMAP_KEY' : 'GEOCODING_TENCENT_KEY'}`,
+      );
+    }
+    if (!geocodingProviders.includes(provider)) geocodingProviders.push(provider);
+  }
   const geocodingTimeoutMs = readInt(env, 'GEOCODING_TIMEOUT_MS', 5000);
   if (geocodingTimeoutMs < 100 || geocodingTimeoutMs > 60_000) {
     throw new ConfigError(
@@ -557,8 +576,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     syncRateMaxPerIp: readInt(env, 'SYNC_RATE_MAX_PER_IP', 600),
     syncCheckpointIntervalOps: readInt(env, 'SYNC_CHECKPOINT_INTERVAL_OPS', 100),
     syncMaxOpsPerPlan: readInt(env, 'SYNC_MAX_OPS_PER_PLAN', 5000),
-    geocodingProvider,
+    geocodingProviders,
     geocodingAmapKey,
+    geocodingTencentKey,
     geocodingTimeoutMs,
     geocodingMaxRetries,
     geocodingMinIntervalMs,

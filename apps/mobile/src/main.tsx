@@ -27,7 +27,7 @@ const BinaryFileNative = registerPlugin<{
 // 在线底图凭证走构建期 Vite 环境变量；未配置时共享地图自动降级为示意图。
 setMapCredentialProvider(() => ({
   amapKey: (import.meta.env.VITE_AMAP_KEY as string | undefined) ?? '',
-  tmapKey: (import.meta.env.VITE_TMAP_KEY as string | undefined) ?? '',
+  tencentKey: (import.meta.env.VITE_TENCENT_KEY as string | undefined) ?? '',
   amapSecurityCode: (import.meta.env.VITE_AMAP_SECURITY_CODE as string | undefined) ?? '',
 }));
 

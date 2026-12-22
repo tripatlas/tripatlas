@@ -469,6 +469,7 @@ export function createApp(context: AppContext): Express {
     users: context.users,
     sessions: context.sessions,
     members: context.members,
+    geocodingProviders: config.geocodingProviders,
   };
   app.use('/api', createAiSettingsRouter(aiSettingsDeps));
   const generationDeps: AiGenerationDeps = {

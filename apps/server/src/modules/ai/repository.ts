@@ -59,6 +59,7 @@ export interface PlatformAiSettingsRow extends Row {
   id: string;
   daily_limit: number;
   max_concurrency: number;
+  geocode_during_generation: number;
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -126,6 +127,7 @@ export interface PlatformAiConfigCreate extends AiConfigProfileFields {
 export interface PlatformAiSettingsWrite {
   dailyLimit: number;
   maxConcurrency: number;
+  geocodeDuringGeneration: boolean;
   updatedAt: string;
   updatedBy: string;
 }
@@ -326,11 +328,20 @@ export class AiRepository {
 
   async upsertPlatformSettings(input: PlatformAiSettingsWrite): Promise<void> {
     await this.db.exec(
-      `INSERT INTO platform_ai_settings (id, daily_limit, max_concurrency, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO platform_ai_settings (id, daily_limit, max_concurrency, geocode_during_generation, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET daily_limit = excluded.daily_limit,
-         max_concurrency = excluded.max_concurrency, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      [PLATFORM_AI_SETTINGS_ID, input.dailyLimit, input.maxConcurrency, input.updatedAt, input.updatedBy],
+         max_concurrency = excluded.max_concurrency,
+         geocode_during_generation = excluded.geocode_during_generation,
+         updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+      [
+        PLATFORM_AI_SETTINGS_ID,
+        input.dailyLimit,
+        input.maxConcurrency,
+        input.geocodeDuringGeneration ? 1 : 0,
+        input.updatedAt,
+        input.updatedBy,
+      ],
     );
   }
 

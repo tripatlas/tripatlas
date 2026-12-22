@@ -103,6 +103,8 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
   const [enabled, setEnabled] = useState(false);
   const [dailyLimit, setDailyLimit] = useState('10');
   const [maxConcurrency, setMaxConcurrency] = useState('1');
+  const [geocodeDuringGeneration, setGeocodeDuringGeneration] = useState(false);
+  const [geocodingProviders, setGeocodingProviders] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +145,9 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         const settings = await current.getSettings();
         setDailyLimit(String(settings.daily_limit));
         setMaxConcurrency(String(settings.max_concurrency));
+        const providers = settings.geocoding_providers ?? [];
+        setGeocodingProviders(providers);
+        setGeocodeDuringGeneration(providers.length > 0 && settings.geocode_during_generation === true);
       }
     } catch (cause) {
       setLoadError(cause instanceof Error ? cause.message : String(cause));
@@ -216,7 +221,11 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         else await adapter.disable(saved.id);
       }
       if (scope === 'platform' && adapter.saveSettings) {
-        await adapter.saveSettings({ daily_limit: Number(dailyLimit), max_concurrency: Number(maxConcurrency) });
+        await adapter.saveSettings({
+          daily_limit: Number(dailyLimit),
+          max_concurrency: Number(maxConcurrency),
+          geocode_during_generation: geocodingProviders.length > 0 && geocodeDuringGeneration,
+        });
       }
       await load(saved.id);
       setTestResult(null);
@@ -326,9 +335,79 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
   }
 
   const enabledProfile = profiles.find((item) => item.enabled) ?? null;
-
+  const providerLabels: Record<string, string> = { tencent: '腾讯地图', amap: '高德地图' };
+  const providerOrderText = geocodingProviders
+    .map((provider, index) => `${providerLabels[provider] ?? provider}（${index === 0 ? '主' : index === 1 ? '备' : `第 ${index + 1} 顺位`}）`)
+    .join(' → ');
   return (
     <>
+      <div className={scope === 'platform' ? 'ta-config-sections' : undefined} style={scope === 'platform' ? { marginTop: 12 } : undefined}>
+      {scope === 'platform' ? (
+        <section className="ta-config-section" data-testid={`${prefix}-generation-settings`}>
+          <div className="ta-config-section__title">生成设置</div>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={geocodingProviders.length > 0 && geocodeDuringGeneration}
+                onChange={(event) => {
+                  setGeocodeDuringGeneration(event.target.checked);
+                  setNotice(null);
+                  setError(null);
+                }}
+                disabled={busy || geocodingProviders.length === 0}
+                inputProps={{ 'data-testid': `${prefix}-geocode-during-generation` } as InputHTMLAttributes<HTMLInputElement>}
+              />
+            }
+            label="生成时在线解析地点坐标"
+            sx={{ ml: 0, mt: 0.5 }}
+          />
+          <div className="ta-small ta-muted" style={{ lineHeight: 1.8, marginBottom: 6 }}>
+            开启后，平台新建行程会先让模型提取地点清单，由平台地图服务在线核实坐标，再把核实结果交给模型生成完整行程；不是让 AI 自己猜坐标。两阶段沿用同一模型配置，token 与耗时会增加；仅作用于新建生成，编辑行程仍为单阶段。
+          </div>
+          <div className="ta-small ta-muted" data-testid={`${prefix}-geocoding-providers`} style={{ lineHeight: 1.8 }}>
+            {geocodingProviders.length > 0
+              ? `在线坐标解析服务（按主备顺序回退）：${providerOrderText}`
+              : '服务端尚未配置在线坐标解析服务（GEOCODING_PROVIDERS），此开关不可开启；可在草稿的地图选点里手动补全坐标。'}
+          </div>
+          <div className="ta-small ta-muted" style={{ marginTop: 4 }}>
+            此开关为平台全局设置，点击下方「保存配置」时一并保存。
+          </div>
+        </section>
+      ) : null}
+
+      {scope === 'platform' ? (
+        <section className="ta-config-section" data-testid={`${prefix}-quota-settings`}>
+          <div className="ta-config-section__title">配额限制</div>
+          <div className="ta-config-grid">
+            <TextField
+              size="small"
+              type="number"
+              label="每人每日次数上限"
+              value={dailyLimit}
+              onChange={(event) => setDailyLimit(event.target.value)}
+              disabled={busy}
+              inputProps={{ min: 1, max: 100, 'data-testid': `${prefix}-daily-limit` } as InputHTMLAttributes<HTMLInputElement>}
+              sx={{ width: 190 }}
+            />
+            <TextField
+              size="small"
+              type="number"
+              label="每人并发上限"
+              value={maxConcurrency}
+              onChange={(event) => setMaxConcurrency(event.target.value)}
+              disabled={busy}
+              inputProps={{ min: 1, max: 5, 'data-testid': `${prefix}-max-concurrency` } as InputHTMLAttributes<HTMLInputElement>}
+              sx={{ width: 170 }}
+            />
+          </div>
+          <div className="ta-small ta-muted">
+            以上两项对全部平台配置全局生效，保存任意配置时一并保存。
+          </div>
+        </section>
+      ) : null}
+
+      <section className={scope === 'platform' ? 'ta-config-section' : undefined} data-testid={scope === 'platform' ? `${prefix}-model-settings` : undefined}>
+        {scope === 'platform' ? <div className="ta-config-section__title">模型配置</div> : null}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 12 }} data-testid={`${prefix}-profiles`}>
         {profiles.map((profile) => (
           <Button
@@ -416,36 +495,8 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         disabled={busy}
         onListModels={(input) => adapter.listModels({ ...input, ...(selected ? { config_id: selected.id } : {}) })}
       />
-
-      {scope === 'platform' ? (
-        <>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 12 }}>
-            <TextField
-              size="small"
-              type="number"
-              label="每人每日次数上限"
-              value={dailyLimit}
-              onChange={(event) => setDailyLimit(event.target.value)}
-              disabled={busy}
-              inputProps={{ min: 1, max: 100, 'data-testid': `${prefix}-daily-limit` } as InputHTMLAttributes<HTMLInputElement>}
-              sx={{ width: 190 }}
-            />
-            <TextField
-              size="small"
-              type="number"
-              label="每人并发上限"
-              value={maxConcurrency}
-              onChange={(event) => setMaxConcurrency(event.target.value)}
-              disabled={busy}
-              inputProps={{ min: 1, max: 5, 'data-testid': `${prefix}-max-concurrency` } as InputHTMLAttributes<HTMLInputElement>}
-              sx={{ width: 170 }}
-            />
-          </div>
-          <div className="ta-small ta-muted" style={{ marginTop: 8 }}>
-            以上两项对全部平台配置全局生效，保存任意配置时一并保存。
-          </div>
-        </>
-      ) : null}
+      </section>
+      </div>
 
       {scope === 'platform' ? (
         <div className="ta-small ta-muted" style={{ marginTop: 10, lineHeight: 1.8 }}>

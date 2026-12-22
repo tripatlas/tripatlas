@@ -6,7 +6,7 @@
 # 通过数据卷持久化。`docker compose --profile postgres up -d` 可切换 Postgres。
 # 前端在镜像内构建，地图凭证通过 build-arg 传入，不写入镜像层默认值：
 #   高德：--build-arg VITE_AMAP_KEY=xxx [--build-arg VITE_AMAP_SECURITY_CODE=yyy]
-#   腾讯：--build-arg VITE_TMAP_KEY=xxx
+#   腾讯：--build-arg VITE_TENCENT_KEY=xxx
 # ============================================================================
 
 # ─────────────────────────── builder ───────────────────────────
@@ -31,11 +31,11 @@ COPY apps/web ./apps/web
 
 ARG VITE_AMAP_KEY=""
 ARG VITE_AMAP_SECURITY_CODE=""
-ARG VITE_TMAP_KEY=""
+ARG VITE_TENCENT_KEY=""
 ARG VITE_API_BASE_URL=""
 ENV VITE_AMAP_KEY=$VITE_AMAP_KEY \
     VITE_AMAP_SECURITY_CODE=$VITE_AMAP_SECURITY_CODE \
-    VITE_TMAP_KEY=$VITE_TMAP_KEY \
+    VITE_TENCENT_KEY=$VITE_TENCENT_KEY \
     VITE_API_BASE_URL=$VITE_API_BASE_URL
 
 RUN npm run build --workspace=@tripatlas/server \

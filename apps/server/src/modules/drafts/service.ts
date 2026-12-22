@@ -186,6 +186,7 @@ export interface DraftCreateInput {
 /** 草稿坐标补全 / 重新解析入参（与 `@tripatlas/core/contracts` 同构）。 */
 export type DraftGeometryInput =
   | { action: 'resolve' }
+  | { action: 'resolve_approximate' }
   | { action: 'resolve_place'; place_key: string }
   | { action: 'set_coords'; place_key: string; lat: number; lng: number }
   | { action: 'clear_coords'; place_key: string };
@@ -562,6 +563,7 @@ function outcomeFromResolveEntry(entry: ResolveReportEntry | undefined): DraftGe
 interface GeometryPlaceSnapshot {
   name: string;
   validCoords: boolean;
+  approximate: boolean;
   source?: string;
 }
 
@@ -597,6 +599,13 @@ function buildDraftGeometryReport(args: {
     } else if (input.action === 'resolve') {
       attempted = !snapshot.validCoords;
       outcome = attempted ? outcomeFromResolveEntry(geometry[key]) : 'kept';
+    } else if (input.action === 'resolve_approximate') {
+      const eligible =
+        snapshot.approximate &&
+        snapshot.source !== 'manual' &&
+        snapshot.source !== 'import';
+      attempted = eligible;
+      outcome = eligible ? outcomeFromResolveEntry(geometry[key]) : 'kept';
     } else {
       outcome = 'kept';
     }
@@ -637,7 +646,7 @@ function buildDraftGeometryReport(args: {
 
   return {
     action: input.action,
-    ...(input.action === 'resolve' ? {} : { place_key: input.place_key }),
+    ...(input.action === 'resolve' || input.action === 'resolve_approximate' ? {} : { place_key: input.place_key }),
     places,
     summary,
   };
@@ -652,6 +661,8 @@ function buildDraftGeometryReport(args: {
  *   只对没有坐标的地点调用地理编码，不重复消耗额度；
  * - `resolve_place`：只针对单个地点；该地点已有 manual / import 坐标时保留不覆盖，
  *   否则清除该地点坐标后只解析它（其它有来源坐标保留，其它缺失地点本次不处理）；
+ * - `resolve_approximate`：只重新解析非 manual / import 的近似坐标（含近似出发地），
+ *   不处理缺失坐标；解析失败或歧义时保留原近似坐标与候选列表；
  * - 只允许待确认草稿；提示项里与坐标解析相关的旧告警会被移除并按新结果重建；
  *   不写 `itinerary_versions`，采纳口径不变。
  */
@@ -692,13 +703,17 @@ export async function updateDraftGeometry(
     beforePlaces.set(key, {
       name: typeof record['name'] === 'string' ? record['name'] : key,
       validCoords: coords !== null,
+      approximate: coords?.precision === 'approximate',
       ...(coords?.source ? { source: coords.source } : {}),
     });
   }
   let placeName = '';
   let onlyPlaceKeys: string[] | undefined;
   let resolveOrigin: boolean | undefined;
-  const keepExisting = input.action === 'resolve' || input.action === 'resolve_place';
+  let reResolveApproximate: boolean | undefined;
+  let reResolveOrigin: boolean | undefined;
+  let keepExisting =
+    input.action === 'resolve' || input.action === 'resolve_place' || input.action === 'resolve_approximate';
 
   if (input.action === 'set_coords' || input.action === 'clear_coords') {
     const key = input.place_key;
@@ -737,12 +752,30 @@ export async function updateDraftGeometry(
     onlyPlaceKeys = [key];
     resolveOrigin = false;
     // 手动 / 导入坐标不覆盖；其余来源（ai / provider / offline_admin）清空后只重新解析该地点。
+    // 近似坐标保留原值作为解析失败 / 歧义时的回退，不让用户丢失已有近似点。
     if (source !== 'manual' && source !== 'import') {
-      const copy = { ...targetRecord };
-      delete copy['coords'];
-      places[key] = copy;
-      rawTrip['places'] = places;
+      const normalizedTarget = normalizeTripCoords(rawCoords);
+      if (normalizedTarget?.precision === 'approximate') {
+        reResolveApproximate = true;
+      } else {
+        const copy = { ...targetRecord };
+        delete copy['coords'];
+        places[key] = copy;
+        rawTrip['places'] = places;
+      }
     }
+  } else if (input.action === 'resolve_approximate') {
+    const eligibleKeys = [...beforePlaces.entries()]
+      .filter(([, snapshot]) => snapshot.approximate && snapshot.source !== 'manual' && snapshot.source !== 'import')
+      .map(([key]) => key);
+    onlyPlaceKeys = eligibleKeys;
+    const originRaw = plan.origin_coords_json ? parseJson<unknown>(plan.origin_coords_json, null) : null;
+    const originCoords = normalizeTripCoords(originRaw);
+    const originApprox = originCoords?.precision === 'approximate';
+    resolveOrigin = originApprox;
+    reResolveApproximate = true;
+    reResolveOrigin = originApprox;
+    keepExisting = true;
   }
   // resolve：保留全部已有来源坐标，只对没有坐标的地点调用地理编码，不重复消耗额度。
 
@@ -759,6 +792,8 @@ export async function updateDraftGeometry(
         trustExistingCoords: keepExisting,
         ...(onlyPlaceKeys ? { onlyPlaceKeys } : {}),
         ...(resolveOrigin !== undefined ? { resolveOrigin } : {}),
+        ...(reResolveApproximate ? { reResolveApproximate: true } : {}),
+        ...(reResolveOrigin ? { reResolveOrigin: true } : {}),
       },
     );
   } catch (error) {
@@ -797,7 +832,9 @@ export async function updateDraftGeometry(
       result: 'success',
       beforeSnapshot: {
         action: input.action,
-        ...(input.action === 'resolve' ? {} : { place_key: input.place_key }),
+        ...(input.action === 'resolve' || input.action === 'resolve_approximate'
+          ? {}
+          : { place_key: input.place_key }),
       },
       afterSnapshot: {
         action: input.action,

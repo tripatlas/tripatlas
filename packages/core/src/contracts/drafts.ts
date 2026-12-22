@@ -74,9 +74,10 @@ export interface CreateDraftInput {
   defer_geocoding?: boolean;
 }
 
-/** 草稿坐标补全 / 重新解析入参：手动标点、清除坐标、重新解析缺失坐标，或只重新解析单个地点。 */
+/** 草稿坐标补全 / 重新解析入参：手动标点、清除坐标、重新解析缺失坐标、重新解析近似坐标，或只重新解析单个地点。 */
 export type DraftGeometryInput =
   | { action: 'resolve' }
+  | { action: 'resolve_approximate' }
   | { action: 'resolve_place'; place_key: string }
   | { action: 'set_coords'; place_key: string; lat: number; lng: number }
   | { action: 'clear_coords'; place_key: string };

@@ -573,6 +573,19 @@ export function DraftWorkspacePage(): JSX.Element {
     void applyDraftGeometry({ action: 'resolve' });
   }, [applyDraftGeometry]);
 
+  /** 重新在线解析近似坐标（保留失败 / 歧义时的原近似点）。 */
+  const handleResolveApproximate = useCallback((): void => {
+    void applyDraftGeometry({ action: 'resolve_approximate' });
+  }, [applyDraftGeometry]);
+
+  /** 只重新在线解析单个地点。 */
+  const handleResolvePlace = useCallback(
+    (placeKey: string): void => {
+      void applyDraftGeometry({ action: 'resolve_place', place_key: placeKey });
+    },
+    [applyDraftGeometry],
+  );
+
   /** 选用在线解析候选坐标（按手动选点保存）。 */
   const handleUseCandidate = useCallback(
     (placeKey: string, point: { lat: number; lng: number }): void => {
@@ -885,15 +898,9 @@ export function DraftWorkspacePage(): JSX.Element {
 
           <DraftGeometryPanel
             draft={draft}
-            geocodingEnabled={geocodingEnabled}
             busy={geoBusy}
             readOnly={geometryReadOnly}
-            report={geoReport}
-            attemptedKeys={geoAttempted}
-            onResolve={handleResolveAll}
             onOpenMap={openMapPicker}
-            onUseCandidate={handleUseCandidate}
-            onDismissReport={dismissGeometryReport}
           />
 
           {!isFirstVersion ? (
@@ -1051,10 +1058,20 @@ export function DraftWorkspacePage(): JSX.Element {
           key={mapPicker.placeKey ?? '__all__'}
           draft={draft}
           initialPlaceKey={mapPicker.placeKey}
-          error={coordError}
+          error={geoError ?? coordError}
           onClose={closeMapPicker}
           onSave={saveDraftCoords}
           onClear={clearDraftCoords}
+          geocodingEnabled={geocodingEnabled}
+          busy={geoBusy}
+          readOnly={geometryReadOnly}
+          report={geoReport}
+          attemptedKeys={geoAttempted}
+          onResolve={handleResolveAll}
+          onResolveApproximate={handleResolveApproximate}
+          onResolvePlace={handleResolvePlace}
+          onUseCandidate={handleUseCandidate}
+          onDismissReport={dismissGeometryReport}
         />
       ) : null}
     </div>

@@ -683,6 +683,375 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
   }
 }
 
+export interface TencentGeocoderOptions {
+  apiKey: string;
+  timeoutMs?: number;
+  maxRetries?: number;
+  minIntervalMs?: number;
+  fetchImpl?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+function parseTencentLocation(value: unknown): { lng: number; lat: number } | null {
+  const location = asRecord(value);
+  if (!location) return null;
+  const lat = location['lat'];
+  const lng = location['lng'];
+  if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return null;
+  }
+  return { lat, lng };
+}
+
+/** 腾讯位置服务地理编码器（POI 搜索优先，按需回退地理编码；返回 GCJ-02）。 */
+export class TencentPlaceGeocoder implements PlaceGeocoderPort {
+  readonly id = 'tencent';
+  private readonly apiKey: string;
+  private readonly timeoutMs: number;
+  private readonly maxRetries: number;
+  private readonly minIntervalMs: number;
+  private readonly fetchImpl: FetchLike;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
+  private queue: Promise<void> = Promise.resolve();
+  private lastRequestAt: number | null = null;
+  private callCount = 0;
+
+  constructor(options: TencentGeocoderOptions) {
+    if (!options.apiKey.trim()) throw new Error('缺少地理编码服务 API Key');
+    this.apiKey = options.apiKey.trim();
+    this.timeoutMs = options.timeoutMs ?? 5000;
+    this.maxRetries = Math.max(0, options.maxRetries ?? 1);
+    this.minIntervalMs = Math.max(0, options.minIntervalMs ?? 100);
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.sleep = options.sleep ?? defaultSleep;
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  getCallCount(): number {
+    return this.callCount;
+  }
+
+  private async schedule<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(async () => {
+      if (this.minIntervalMs > 0 && this.lastRequestAt !== null) {
+        const wait = this.minIntervalMs - (this.now() - this.lastRequestAt);
+        if (wait > 0) await this.sleep(wait);
+      }
+      this.lastRequestAt = this.now();
+      return task();
+    });
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async fetchResponse(url: URL, signal?: AbortSignal): Promise<Response> {
+    const controller = new AbortController();
+    const onExternalAbort = (): void => controller.abort();
+    if (signal) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      return await this.fetchImpl(url.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        headers: { accept: 'application/json' },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  private backoffMs(attempt: number): number {
+    return 150 * 2 ** attempt;
+  }
+
+  private async requestJson(path: string, params: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
+    const buildUrl = (): URL => {
+      const url = new URL(path, 'https://apis.map.qq.com');
+      url.searchParams.set('key', this.apiKey);
+      for (const [key, value] of Object.entries(params)) {
+        if (value !== '') url.searchParams.set(key, value);
+      }
+      return url;
+    };
+    let lastError = '地理编码服务请求失败';
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      let response: Response;
+      try {
+        response = await this.schedule(() => {
+          this.callCount += 1;
+          return this.fetchResponse(buildUrl(), signal);
+        });
+      } catch (error) {
+        if (signal?.aborted) throw new Error('地理编码请求已取消');
+        lastError = '地理编码服务请求失败';
+        if (attempt < this.maxRetries) {
+          await this.sleep(this.backoffMs(attempt));
+          continue;
+        }
+        throw error instanceof Error && error.message.includes('取消') ? error : new Error(lastError);
+      }
+      if (response.status === 429 || response.status >= 500) {
+        lastError = '地理编码服务暂不可用';
+        if (attempt < this.maxRetries) {
+          await this.sleep(this.backoffMs(attempt));
+          continue;
+        }
+        throw new Error(lastError);
+      }
+      if (!response.ok) throw new Error('地理编码服务请求失败');
+      let data: unknown;
+      try {
+        data = (await response.json()) as unknown;
+      } catch {
+        lastError = '地理编码服务请求失败';
+        if (attempt < this.maxRetries) {
+          await this.sleep(this.backoffMs(attempt));
+          continue;
+        }
+        throw new Error(lastError);
+      }
+      const body = asRecord(data);
+      const status = Number(body?.['status'] ?? 0);
+      if (body && status !== 0) {
+        const message = textOf(body['message']);
+        if (/qps|frequency|limit|频率|限流|配额|quota|频繁/i.test(message) || status === 120) {
+          lastError = '地理编码服务触发限流';
+          if (attempt < this.maxRetries) {
+            await this.sleep(this.backoffMs(attempt));
+            continue;
+          }
+          throw new Error(lastError);
+        }
+        if (/无结果|no result/i.test(message)) return data;
+        throw new Error('地理编码服务请求失败');
+      }
+      return data;
+    }
+    throw new Error(lastError);
+  }
+
+  private async searchPoi(
+    query: GeocodeQuery,
+    keyword: string,
+    signal?: AbortSignal,
+  ): Promise<ScoredPoi[]> {
+    const city = query.city?.trim();
+    const body = asRecord(
+      await this.requestJson(
+        '/ws/place/v1/search',
+        {
+          keyword,
+          boundary: `region(${city || '全国'},0)`,
+          page_size: '5',
+          page_index: '1',
+        },
+        signal,
+      ),
+    );
+    if (!body || Number(body['status'] ?? 0) !== 0) return [];
+    const items = Array.isArray(body['data']) ? body['data'] : [];
+    const scored: ScoredPoi[] = [];
+    for (const raw of items) {
+      const item = asRecord(raw);
+      if (!item) continue;
+      const location = parseTencentLocation(item['location']);
+      if (!location) continue;
+      const candidateName = textOf(item['title']) || keyword;
+      const typeText = [textOf(item['category']), textOf(item['type'])].filter(Boolean).join(' ');
+      const { confidence, category } = scorePoi(query, keyword, candidateName, '', typeText);
+      const formattedAddress = [
+        textOf(item['province']),
+        textOf(item['city']),
+        textOf(item['district']),
+        textOf(item['address']),
+      ]
+        .filter((part, index, all) => part !== '' && all.indexOf(part) === index)
+        .join('');
+      scored.push({
+        category,
+        candidate: {
+          name: candidateName,
+          lat: location.lat,
+          lng: location.lng,
+          crs: 'gcj02',
+          precision: 'exact',
+          confidence,
+          providerId: 'tencent',
+          ...(formattedAddress ? { formattedAddress } : {}),
+        },
+      });
+    }
+    return scored;
+  }
+
+  private async geocodeAddress(
+    query: GeocodeQuery,
+    keyword: string,
+    signal?: AbortSignal,
+  ): Promise<GeocodeCandidate[]> {
+    const parts: string[] = [];
+    for (const raw of [query.city, query.address, keyword]) {
+      const part = raw?.trim();
+      if (!part) continue;
+      const covered = parts.some((existing) => existing.includes(part));
+      if (covered) continue;
+      const next = parts.filter((existing) => !part.includes(existing));
+      next.push(part);
+      parts.length = 0;
+      parts.push(...next);
+    }
+    const address = parts.join('');
+    if (!address) return [];
+    const body = asRecord(
+      await this.requestJson('/ws/geocoder/v1/', { address }, signal),
+    );
+    if (!body || Number(body['status'] ?? 0) !== 0) return [];
+    const result = asRecord(body['result']);
+    if (!result) return [];
+    const location = parseTencentLocation(result['location']);
+    if (!location) return [];
+    const level = Number(result['level'] ?? 0);
+    const exactLevel = Number.isFinite(level) && level >= 7;
+    const adminLevel = Number.isFinite(level) && level >= 1 && level <= 6;
+    if (adminLevel && !allowsAdminApproximate(query)) return [];
+    const confidence = exactLevel ? 0.88 : adminLevel ? 0.82 : 0.6;
+    const formattedAddress = textOf(result['address']) || (() => {
+      const components = asRecord(result['address_components']);
+      if (!components) return '';
+      return ['province', 'city', 'district', 'street', 'street_number']
+        .map((key) => textOf(components[key]))
+        .filter(Boolean)
+        .join('');
+    })();
+    if (query.placeType === 'city' && Number.isFinite(level) && level !== 3) return [];
+    if (query.placeType === 'area' && Number.isFinite(level) && (level < 4 || level > 6)) return [];
+    return [
+      {
+        name: query.name.trim(),
+        lat: location.lat,
+        lng: location.lng,
+        crs: 'gcj02',
+        precision: exactLevel ? 'exact' : 'approximate',
+        confidence,
+        providerId: 'tencent',
+        ...(formattedAddress ? { formattedAddress } : {}),
+      },
+    ];
+  }
+
+  async resolve(query: GeocodeQuery, options?: GeocodeResolveOptions): Promise<GeocodeCandidate[]> {
+    const name = query.name.trim();
+    if (!name) return [];
+    const variants = geocodeKeywordVariants(name);
+    const fallbackKeyword = variants[variants.length - 1] ?? name;
+    const adminPreferred = query.placeType === 'city' || query.placeType === 'area';
+    const signal = options?.signal;
+
+    let best = await this.searchPoi(query, variants[0] ?? name, signal);
+    let bestTop = topConfidenceOf(best);
+    if (!adminPreferred && bestTop >= CLEAR_POI_CONFIDENCE && !hasTiedDifferentType(best, bestTop)) {
+      return toPublicCandidates(best);
+    }
+    if (bestTop < HIGH_CONFIDENCE_POI) {
+      for (const keyword of variants.slice(1)) {
+        const scored = await this.searchPoi(query, keyword, signal);
+        if (scored.length === 0) continue;
+        const top = topConfidenceOf(scored);
+        if (top > bestTop) {
+          best = scored;
+          bestTop = top;
+        }
+        if (top >= HIGH_CONFIDENCE_POI) break;
+      }
+    }
+    const top = topConfidenceOf(best);
+    if (!adminPreferred && top >= CLEAR_POI_CONFIDENCE && !hasTiedDifferentType(best, top)) {
+      return toPublicCandidates(best);
+    }
+    const geocoded = await this.geocodeAddress(query, fallbackKeyword, signal);
+    if (adminPreferred) {
+      const adminCandidates = geocoded.filter(
+        (candidate) => candidate.precision === 'approximate' && (candidate.confidence ?? 0) >= 0.8,
+      );
+      if (adminCandidates.length > 0) return adminCandidates;
+    }
+    return [...toPublicCandidates(best), ...geocoded];
+  }
+}
+
+function candidateConfidence(candidate: GeocodeCandidate): number {
+  const confidence = candidate.confidence;
+  return typeof confidence === 'number' && Number.isFinite(confidence) ? confidence : 0.5;
+}
+
+function candidateDistanceMeters(a: GeocodeCandidate, b: GeocodeCandidate): number {
+  const latRad = (((a.lat + b.lat) / 2) * Math.PI) / 180;
+  const dy = (a.lat - b.lat) * 110_540;
+  const dx = (a.lng - b.lng) * 111_320 * Math.cos(latRad);
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/** 主备模式判定：主供应商有明确唯一高置信候选才算成功，否则切到备用。 */
+function hasClearCandidate(candidates: readonly GeocodeCandidate[], minConfidence: number): boolean {
+  if (candidates.length === 0) return false;
+  const ranked = [...candidates].sort((a, b) => candidateConfidence(b) - candidateConfidence(a));
+  const first = ranked[0]!;
+  const firstConfidence = candidateConfidence(first);
+  if (firstConfidence < minConfidence) return false;
+  const rival = ranked.slice(1).find((candidate) => candidateDistanceMeters(first, candidate) > 500);
+  if (rival && firstConfidence - candidateConfidence(rival) < 0.15) return false;
+  return true;
+}
+
+/** 多供应商主备调度器：按顺序查询，主供应商无明确结果/失败/歧义时降级到下一个。 */
+export class PrimaryBackupPlaceGeocoder implements PlaceGeocoderPort {
+  readonly id: string;
+  private readonly providers: PlaceGeocoderPort[];
+  private readonly minConfidence: number;
+
+  constructor(providers: PlaceGeocoderPort[], minConfidence = 0.8) {
+    if (providers.length === 0) throw new Error('缺少地理编码供应商');
+    this.providers = providers;
+    this.minConfidence = minConfidence;
+    this.id = providers.map((provider) => provider.id ?? 'geocoder').join('+');
+  }
+
+  getCallCount(): number {
+    return this.providers.reduce((sum, provider) => sum + (provider.getCallCount?.() ?? 0), 0);
+  }
+
+  async resolve(query: GeocodeQuery, options?: GeocodeResolveOptions): Promise<GeocodeCandidate[]> {
+    let lastError: unknown = null;
+    let lastNonEmpty: GeocodeCandidate[] = [];
+    for (const provider of this.providers) {
+      try {
+        const candidates = await provider.resolve(query, options);
+        if (candidates.length > 0) {
+          lastNonEmpty = candidates;
+          if (hasClearCandidate(candidates, this.minConfidence)) return candidates;
+        }
+      } catch (error) {
+        if (options?.signal?.aborted) throw error;
+        lastError = error;
+      }
+    }
+    if (lastNonEmpty.length > 0) return lastNonEmpty;
+    if (lastError) throw lastError;
+    return [];
+  }
+}
+
 export interface ServerGeocoderOverrides {
   fetchImpl?: FetchLike;
   sleep?: (ms: number) => Promise<void>;
@@ -692,25 +1061,37 @@ export interface ServerGeocoderOverrides {
 }
 
 /**
- * 按服务端配置装配地理编码器：未配置 provider/key 时返回 null（离线降级，不阻塞）。
+ * 按服务端配置装配地理编码器：按 GEOCODING_PROVIDERS 顺序建立主备链；
+ * 未配置任何 provider/key 时返回 null（离线降级，不阻塞）。
  */
 export function createServerPlaceGeocoder(
   config: Config,
   overrides: ServerGeocoderOverrides = {},
 ): PlaceGeocoderPort | null {
-  if (config.geocodingProvider !== 'amap' || !config.geocodingAmapKey.trim()) return null;
-  const amap = new AmapPlaceGeocoder({
-    apiKey: config.geocodingAmapKey,
+  const cacheOptions = {
+    ttlMs: config.geocodingCacheTtlMs,
+    ...(overrides.now ? { now: overrides.now } : {}),
+    ...(overrides.cacheStore ? { store: overrides.cacheStore } : {}),
+  };
+  const common = {
     timeoutMs: config.geocodingTimeoutMs,
     maxRetries: config.geocodingMaxRetries,
     minIntervalMs: config.geocodingMinIntervalMs,
     ...(overrides.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {}),
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
     ...(overrides.now ? { now: overrides.now } : {}),
-  });
-  return withGeocodeCache(amap, {
-    ttlMs: config.geocodingCacheTtlMs,
-    ...(overrides.now ? { now: overrides.now } : {}),
-    ...(overrides.cacheStore ? { store: overrides.cacheStore } : {}),
-  });
+  };
+  const providers: PlaceGeocoderPort[] = [];
+  for (const providerId of config.geocodingProviders) {
+    if (providerId === 'amap') {
+      providers.push(withGeocodeCache(new AmapPlaceGeocoder({ apiKey: config.geocodingAmapKey, ...common }), cacheOptions));
+    } else {
+      providers.push(
+        withGeocodeCache(new TencentPlaceGeocoder({ apiKey: config.geocodingTencentKey, ...common }), cacheOptions),
+      );
+    }
+  }
+  if (providers.length === 0) return null;
+  if (providers.length === 1) return providers[0]!;
+  return new PrimaryBackupPlaceGeocoder(providers, config.geocodingMinConfidence);
 }

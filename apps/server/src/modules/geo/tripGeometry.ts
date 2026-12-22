@@ -24,8 +24,12 @@ export interface ResolveTripGeometryForPlanOptions {
   modelCoords?: boolean;
   /** 仅对指定地点 key 调用地理编码；缺省处理全部地点。 */
   onlyPlaceKeys?: readonly string[];
+  /** 是否重新解析非 manual/import 的近似坐标。 */
+  reResolveApproximate?: boolean;
   /** 是否解析出发地坐标；默认 true。 */
   resolveOrigin?: boolean;
+  /** 是否重新解析已近似出发地坐标。 */
+  reResolveOrigin?: boolean;
   signal?: AbortSignal;
 }
 
@@ -55,7 +59,9 @@ export async function prepareTripWithPlanGeometry(
     trustExistingCoords: options.trustExistingCoords ?? true,
     ...(options.modelCoords !== undefined ? { modelCoords: options.modelCoords } : {}),
     ...(options.onlyPlaceKeys ? { onlyPlaceKeys: options.onlyPlaceKeys } : {}),
+    ...(options.reResolveApproximate !== undefined ? { reResolveApproximate: options.reResolveApproximate } : {}),
     ...(options.resolveOrigin !== undefined ? { resolveOrigin: options.resolveOrigin } : {}),
+    ...(options.reResolveOrigin !== undefined ? { reResolveOrigin: options.reResolveOrigin } : {}),
     ...(deps.geocodingMinConfidence !== undefined ? { minConfidence: deps.geocodingMinConfidence } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });

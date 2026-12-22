@@ -41,6 +41,8 @@ export interface AiSettingsDeps {
   provider: AiProviderClient;
   secretKey: string;
   logger?: Logger;
+  /** 服务端已配置的在线坐标解析服务（主备顺序），供管理端只读展示。 */
+  geocodingProviders?: readonly string[];
 }
 
 /** 平台配置操作者。 */
@@ -88,6 +90,8 @@ export interface PlatformAiConfigProfileView extends AiConfigProfileView {
 export interface PlatformAiSettingsView {
   daily_limit: number;
   max_concurrency: number;
+  geocode_during_generation: boolean;
+  geocoding_providers: string[];
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -96,6 +100,7 @@ export interface PlatformAiSettingsView {
 export interface PlatformAiSettingsInput {
   daily_limit: number;
   max_concurrency: number;
+  geocode_during_generation: boolean;
 }
 
 /** 配置写入入参（`api_key` 缺省 = 保留已保存的 Key）。 */
@@ -529,6 +534,8 @@ export async function getPlatformSettingsView(deps: AiSettingsDeps): Promise<Pla
   return {
     daily_limit: row ? Number(row.daily_limit) : DEFAULT_PLATFORM_DAILY_LIMIT,
     max_concurrency: row ? Number(row.max_concurrency) : DEFAULT_PLATFORM_MAX_CONCURRENCY,
+    geocode_during_generation: Boolean(row?.geocode_during_generation),
+    geocoding_providers: [...(deps.geocodingProviders ?? [])],
     updated_at: row?.updated_at ?? null,
     updated_by: row?.updated_by ?? null,
   };
@@ -538,6 +545,7 @@ function settingsInputOf(row: PlatformAiSettingsRow | undefined): PlatformAiSett
   return {
     daily_limit: row ? Number(row.daily_limit) : DEFAULT_PLATFORM_DAILY_LIMIT,
     max_concurrency: row ? Number(row.max_concurrency) : DEFAULT_PLATFORM_MAX_CONCURRENCY,
+    geocode_during_generation: Boolean(row?.geocode_during_generation),
   };
 }
 
@@ -554,9 +562,11 @@ export async function savePlatformSettings(
   }
   const before = settingsInputOf(await deps.ai.getPlatformSettings());
   const now = nowIso();
+  const geocodeDuringGeneration = input.geocode_during_generation === true;
   await deps.ai.upsertPlatformSettings({
     dailyLimit: input.daily_limit,
     maxConcurrency: input.max_concurrency,
+    geocodeDuringGeneration,
     updatedAt: now,
     updatedBy: actor.userId,
   });
@@ -568,7 +578,11 @@ export async function savePlatformSettings(
     targetId: 'ai_settings',
     result: 'success',
     beforeSnapshot: before,
-    afterSnapshot: { daily_limit: input.daily_limit, max_concurrency: input.max_concurrency },
+    afterSnapshot: {
+      daily_limit: input.daily_limit,
+      max_concurrency: input.max_concurrency,
+      geocode_during_generation: geocodeDuringGeneration,
+    },
     ip: actor.ip,
     userAgent: actor.userAgent,
     requestId: actor.requestId,

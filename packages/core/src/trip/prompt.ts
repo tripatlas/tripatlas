@@ -19,6 +19,46 @@ export interface TripPromptInput {
     budget_max_yuan?: number | null;
   };
   extra_requirements?: string;
+  /** 两阶段生成时由平台地理编码核实的坐标参考（仅追加到 user 消息，不破坏 system 缓存前缀）。 */
+  coordinate_reference?: string;
+}
+
+/** 地点清单提取结果（两阶段生成第一阶段，不含坐标）。 */
+export interface TripPlaceListEntry {
+  key: string;
+  name: string;
+  type: 'spot' | 'food' | 'city' | 'area' | 'station' | 'airport' | 'hotel';
+  city: string;
+  address: string;
+  search_query: string;
+}
+
+/** 两阶段生成：第一阶段只提取紧凑地点清单，交给平台做地理编码核实。 */
+export function buildTripPlaceListLayeredPrompt(input: TripPromptInput): AiLayeredPrompt {
+  const lines = planLines(input.plan);
+  const extra = input.extra_requirements?.trim();
+  const system = [
+    '你是旅行规划助手，负责在正式规划行程前先提取本次行程涉及的地点清单，供平台用地图服务核实坐标。',
+    '',
+    '【输出结构】只输出一个 JSON 对象（以 {"places":[ 开头，不要任何解释或 Markdown 代码围栏）：',
+    '{"places":[{"key":"home-city","name":"长沙","type":"city","city":"长沙","address":"","search_query":"长沙"}]}',
+    '',
+    '【规则】',
+    '1. 覆盖出发地、返程出发地城市、每天的关键景点/街区/餐饮片区/住宿片区与到达离开的交通枢纽；数量控制在 8–40 个，重点完整而不是堆砌。',
+    '2. type 只能是 spot|food|city|area|station|airport|hotel；name 用地图上可搜索的真实官方或常用名称，不要造占位名或聚合名。',
+    '3. city 填真实城市名；address 尽量填真实道路/门牌/景区入口位置，没有就留空字符串；search_query 填最适合地图检索的名称（通常同 name，可加城市前缀）。',
+    '4. key 用英文/拼音小写 + 连字符，全局唯一；正式生成行程时必须沿用这些 key。',
+    '5. 不要输出坐标（lat/lng/crs），坐标由平台核实；不确定真实存在的地点不要列入。',
+  ].join('\n');
+  return {
+    system,
+    messages: [
+      {
+        role: 'user',
+        content: ['【旅行需求】', ...lines, ...(extra ? ['', `补充要求：${extra}`] : [])].join('\n'),
+      },
+    ],
+  };
 }
 
 const FIELD_GUIDE = `行程 JSON 结构（顶层 "v" 固定为 1；只输出一个 JSON 对象，不要代码围栏、不要解释）：
@@ -143,7 +183,12 @@ export function buildTripGenerationLayeredPrompt(input: TripPromptInput): AiLaye
     messages: [
       {
         role: 'user',
-        content: ['【旅行需求】', ...lines, ...(extra ? ['', `补充要求：${extra}`] : [])].join('\n'),
+        content: [
+          '【旅行需求】',
+          ...lines,
+          ...(extra ? ['', `补充要求：${extra}`] : []),
+          ...(input.coordinate_reference ? ['', input.coordinate_reference] : []),
+        ].join('\n'),
       },
     ],
   };

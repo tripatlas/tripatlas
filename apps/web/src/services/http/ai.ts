@@ -162,6 +162,8 @@ export interface PlatformAiConfigProfileView extends AiConfigProfileView {
 export interface PlatformAiSettingsView {
   daily_limit: number;
   max_concurrency: number;
+  geocode_during_generation: boolean;
+  geocoding_providers: string[];
   updated_at: string | null;
   updated_by: string | null;
 }
@@ -169,6 +171,7 @@ export interface PlatformAiSettingsView {
 export interface PlatformAiSettingsInput {
   daily_limit: number;
   max_concurrency: number;
+  geocode_during_generation: boolean;
 }
 
 /** 连通测试入参（`config_id` 复用该配置已保存的 Key）。 */

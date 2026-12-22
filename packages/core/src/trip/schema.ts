@@ -23,6 +23,33 @@ const costSchema = {
   },
 };
 
+/** 两阶段生成第一阶段：紧凑地点清单（无坐标）。 */
+export const PLACE_LIST_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['places'],
+  properties: {
+    places: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 80,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['key', 'name', 'type'],
+        properties: {
+          key: { type: 'string' },
+          name: { type: 'string' },
+          type: { type: 'string', enum: ['spot', 'food', 'city', 'area', 'station', 'airport', 'hotel'] },
+          city: { type: 'string' },
+          address: { type: 'string' },
+          search_query: { type: 'string' },
+        },
+      },
+    },
+  },
+};
+
 export const TRIP_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,

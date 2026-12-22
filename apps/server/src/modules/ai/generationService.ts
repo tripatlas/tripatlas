@@ -14,27 +14,38 @@ import {
 } from '@tripatlas/core/ai';
 import {
   AI_MAX_TOKENS_LIMIT,
+  PLACE_LIST_JSON_SCHEMA,
   TRIP_JSON_SCHEMA,
   TRIP_PATCH_JSON_SCHEMA,
   buildTripGenerationLayeredPrompt,
   buildTripPatchLayeredPrompt,
+  buildTripPlaceListLayeredPrompt,
   buildTripValidationRepairPrompt,
+  extractJsonObject,
   isTripV1,
+  normalizeTripCoords,
   normalizeTripEditScope,
   parseTripOutput,
   parseTripPatchOutput,
   resolveAiGenerationLimits,
+  selectClearGeocodeCandidate,
   type AiLayeredPrompt,
   type AiPromptMessage,
   type AiProviderUsage,
+  type GeocodeCandidate,
+  type GeocodeQuery,
+  type PlaceGeocoderPort,
   type Trip,
   type TripEditScope,
   type TripIssue,
+  type TripPlaceType,
   type TripPromptInput,
+  type TripPlaceListEntry,
 } from '@tripatlas/core';
 
 import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
+import type { Logger } from '../../logger.js';
 import { hasCapability, type PlanRole } from '../../lib/capabilities.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
@@ -706,6 +717,109 @@ export class AiGenerationRunner {
     }
   }
 
+  /** 两阶段生成第一阶段：同一模型配置下提取紧凑地点清单。 */
+  private async runPlaceStage(input: {
+    jobId: string;
+    config: Parameters<AiProviderClient['generate']>[0];
+    snapshot: RequestSnapshot;
+    tripPlan: TripPromptInput['plan'];
+    limits: ReturnType<typeof resolveAiGenerationLimits>;
+    signal: AbortSignal;
+    usage: UsageAccumulator;
+    attempts: Array<Record<string, unknown>>;
+  }): Promise<TripPlaceListEntry[] | null> {
+    const { jobId, config, snapshot, tripPlan, limits, signal, usage, attempts } = input;
+    const prompt = buildTripPlaceListLayeredPrompt({
+      plan: tripPlan,
+      extra_requirements: snapshot.extra_requirements ?? '',
+    });
+    let useSchema = true;
+    for (let callIndex = 0; callIndex < 2; callIndex += 1) {
+      if (signal.aborted) return null;
+      const attemptNo = attempts.length + 1;
+      const started = Date.now();
+      try {
+        const result = await this.deps.provider.generate(
+          config,
+          {
+            ...(prompt.system ? { system: prompt.system } : {}),
+            messages: [...prompt.messages],
+          },
+          {
+            signal,
+            maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
+            maxTokens: limits.maxTokens,
+            timeoutMs: limits.timeoutSeconds * 1000,
+            reasoningEffort: limits.reasoningEffort,
+            ...(useSchema
+              ? { jsonSchema: { name: 'place_list', schema: PLACE_LIST_JSON_SCHEMA, strict: false } }
+              : {}),
+          },
+        );
+        accumulateUsage(usage, result.usage);
+        const entry: Record<string, unknown> = {
+          attempt: attemptNo,
+          stage: 'places',
+          schema: useSchema,
+          duration_ms: Date.now() - started,
+          ...(result.usage ? { usage: result.usage } : {}),
+        };
+        if (result.truncated) {
+          attempts.push({
+            ...entry,
+            ok: false,
+            code: 'AI_OUTPUT_INVALID',
+            failure_kind: 'truncated',
+            message: '地点清单输出达到长度上限被截断',
+          });
+          return null;
+        }
+        const entries = parsePlaceListOutput(result.text);
+        if (!entries) {
+          attempts.push({
+            ...entry,
+            ok: false,
+            code: 'AI_OUTPUT_INVALID',
+            failure_kind: 'shape',
+            message: '地点清单为空或格式不合法',
+          });
+          return null;
+        }
+        attempts.push({ ...entry, ok: true, place_count: entries.length });
+        return entries;
+      } catch (error) {
+        const appError =
+          error instanceof AppError ? error : new AppError(500, 'INTERNAL_ERROR', {}, '生成失败，请稍后重试');
+        attempts.push({
+          attempt: attemptNo,
+          stage: 'places',
+          ok: false,
+          schema: useSchema,
+          code: appError.code,
+          duration_ms: Date.now() - started,
+          message: appError.message.slice(0, 300),
+        });
+        if (signal.aborted) return null;
+        if (useSchema && appError.code === 'AI_REQUEST_REJECTED') {
+          useSchema = false;
+          continue;
+        }
+        if (
+          (appError.code === 'AI_UNREACHABLE' ||
+            appError.code === 'AI_UPSTREAM_ERROR' ||
+            appError.code === 'AI_RATE_LIMITED') &&
+          callIndex === 0
+        ) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          continue;
+        }
+        this.deps.logger.warn('ai.generation.place_stage_failed', { jobId, code: appError.code });
+        return null;
+      }
+    }
+    return null;
+  }
+
   private async runJob(job: AiJobRow, signal: AbortSignal): Promise<void> {
     const usage: UsageAccumulator = {
       prompt_tokens: 0,
@@ -718,6 +832,7 @@ export class AiGenerationRunner {
       calls: 0,
     };
     const attempts: Array<Record<string, unknown>> = [];
+    let placesStageUsage: UsageAccumulator | null = null;
     const flushTelemetry = async (): Promise<void> => {
       try {
         const usagePayload: Record<string, unknown> = {
@@ -726,6 +841,14 @@ export class AiGenerationRunner {
             ? {
                 cache_hit_rate:
                   Math.round((usage.cached_tokens / usage.prompt_tokens) * 10000) / 10000,
+              }
+            : {}),
+          ...(placesStageUsage
+            ? {
+                stage_usage: {
+                  places: placesStageUsage,
+                  trip: subtractUsage(usage, placesStageUsage),
+                },
               }
             : {}),
         };
@@ -753,18 +876,6 @@ export class AiGenerationRunner {
       const tripPlan = toTripPlan(snapshot.plan);
       const isEdit = snapshot.mode === 'edit' && snapshot.base_trip !== undefined && typeof snapshot.version_no === 'number';
       const baseTrip = isEdit ? (snapshot.base_trip as Trip) : null;
-      const basePrompt: AiLayeredPrompt = isEdit && baseTrip
-        ? buildTripPatchLayeredPrompt({
-            plan: tripPlan,
-            version_no: snapshot.version_no as number,
-            current_trip: baseTrip,
-            extra_requirements: snapshot.extra_requirements ?? '',
-            ...(snapshot.scope !== undefined ? { scope: snapshot.scope } : {}),
-          })
-        : buildTripGenerationLayeredPrompt({
-            plan: tripPlan,
-            extra_requirements: snapshot.extra_requirements ?? '',
-          });
       // 跟随供应商时不改写档位：请求不下发 reasoning_effort，预算按供应商默认预留。
       const limits = resolveAiGenerationLimits(
         {
@@ -780,6 +891,56 @@ export class AiGenerationRunner {
       const maxCalls = 3;
       // 自动档遇到长度截断时按次追加预算；其余模式保持用户设定额度。
       let maxTokens = limits.maxTokens;
+
+      // 平台新建生成可按全局开关启用两阶段流程：先用同一模型配置提取地点清单并核实坐标，
+      // 再把已核实坐标交给第二阶段生成完整行程；第一阶段或解析失败时自动回退单阶段。
+      let coordinateResolutions: Map<string, PlaceStageResolution> | null = null;
+      if (job.source === 'platform' && !isEdit && this.deps.placeGeocoder) {
+        const settings = await this.deps.ai.getPlatformSettings();
+        if (settings?.geocode_during_generation) {
+          const callsBeforePlaces = usage.calls;
+          const entries = await this.runPlaceStage({
+            jobId: job.id,
+            config,
+            snapshot,
+            tripPlan,
+            limits,
+            signal,
+            usage,
+            attempts,
+          });
+          if (usage.calls > callsBeforePlaces) placesStageUsage = snapshotUsage(usage);
+          if (entries) {
+            coordinateResolutions = await resolvePlaceEntries(
+              entries,
+              this.deps.placeGeocoder,
+              this.deps.geocodingMinConfidence ?? 0.8,
+              signal,
+              job.id,
+              this.deps.logger,
+            );
+          } else {
+            this.deps.logger.warn('ai.generation.place_stage_fallback', { jobId: job.id });
+          }
+        }
+      }
+
+      const coordinateReference = coordinateResolutions
+        ? formatCoordinateReference(coordinateResolutions)
+        : undefined;
+      const basePrompt: AiLayeredPrompt = isEdit && baseTrip
+        ? buildTripPatchLayeredPrompt({
+            plan: tripPlan,
+            version_no: snapshot.version_no as number,
+            current_trip: baseTrip,
+            extra_requirements: snapshot.extra_requirements ?? '',
+            ...(snapshot.scope !== undefined ? { scope: snapshot.scope } : {}),
+          })
+        : buildTripGenerationLayeredPrompt({
+            plan: tripPlan,
+            extra_requirements: snapshot.extra_requirements ?? '',
+            ...(coordinateReference ? { coordinate_reference: coordinateReference } : {}),
+          });
       // 稳定 system 始终不变；校验重试只在末尾追加 assistant 上次输出与 user 校验问题，保持前缀缓存命中。
       const messages: AiPromptMessage[] = [...basePrompt.messages];
       let useSchema = true;
@@ -826,6 +987,7 @@ export class AiGenerationRunner {
               : parseTripOutput(result.text, { plan: tripPlan, expectedDays: snapshot.plan.days });
           const entry: Record<string, unknown> = {
             attempt: attemptNo,
+            ...(coordinateResolutions ? { stage: 'trip' } : {}),
             schema: useSchema,
             duration_ms: Date.now() - started,
             ...(result.usage ? { usage: result.usage } : {}),
@@ -910,6 +1072,7 @@ export class AiGenerationRunner {
             error instanceof AppError ? error : new AppError(500, 'INTERNAL_ERROR', {}, '生成失败，请稍后重试');
           attempts.push({
             attempt: attemptNo,
+            ...(coordinateResolutions ? { stage: 'trip' } : {}),
             ok: false,
             schema: useSchema,
             code: appError.code,
@@ -960,6 +1123,18 @@ export class AiGenerationRunner {
         userAgent: null,
         requestId: null,
       };
+
+      if (coordinateResolutions && this.deps.placeGeocoder) {
+        await canonizeTripPlaceCoordinates(
+          accepted.trip,
+          coordinateResolutions,
+          this.deps.placeGeocoder,
+          this.deps.geocodingMinConfidence ?? 0.8,
+          signal,
+          job.id,
+          this.deps.logger,
+        );
+      }
 
       if (!(await this.deps.ai.markFinalizing(job.id))) return;
       let draftId: string;
@@ -1034,5 +1209,264 @@ function toTripPlan(plan: PlatformPromptPlan): TripPromptInput['plan'] {
     date_to: plan.date_to ?? undefined,
     budget_min_yuan: plan.budget_min_yuan ?? null,
     budget_max_yuan: plan.budget_max_yuan ?? null,
+  };
+}
+
+/* ── 两阶段生成：地点清单解析、地理编码与坐标归一 ─────────────────── */
+
+const PLACE_TYPES: readonly TripPlaceType[] = ['spot', 'food', 'city', 'area', 'station', 'airport', 'hotel'];
+
+interface PlaceStageResolution {
+  entry: TripPlaceListEntry;
+  status: 'confirmed' | 'ambiguous' | 'unresolved';
+  candidate?: GeocodeCandidate;
+  candidates: GeocodeCandidate[];
+}
+
+function resolvePlaceType(value: unknown): TripPlaceType | null {
+  return typeof value === 'string' && (PLACE_TYPES as readonly string[]).includes(value)
+    ? (value as TripPlaceType)
+    : null;
+}
+
+function cleanText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 解析第一阶段地点清单；没有合法条目时返回 null，由调用方回退单阶段生成。 */
+function parsePlaceListOutput(raw: string): TripPlaceListEntry[] | null {
+  const extracted = extractJsonObject(raw);
+  if (!extracted) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(extracted) as unknown;
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  const rawPlaces = Array.isArray(record['places']) ? record['places'] : [];
+  const entries: TripPlaceListEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of rawPlaces) {
+    if (!item || typeof item !== 'object') continue;
+    const entryRecord = item as Record<string, unknown>;
+    const name = cleanText(entryRecord['name']);
+    const type = resolvePlaceType(entryRecord['type']);
+    if (!name || !type) continue;
+    let key = cleanText(entryRecord['key']) || `place-${entries.length + 1}`;
+    key = key.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || `place-${entries.length + 1}`;
+    while (seen.has(key)) key = `${key}-${entries.length + 1}`;
+    seen.add(key);
+    const searchQuery = cleanText(entryRecord['search_query']) || name;
+    entries.push({
+      key,
+      name,
+      type,
+      city: cleanText(entryRecord['city']),
+      address: cleanText(entryRecord['address']),
+      search_query: searchQuery,
+    });
+    if (entries.length >= 80) break;
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+function geocodeQueryForPlace(entry: TripPlaceListEntry): GeocodeQuery {
+  const queryName = entry.search_query || entry.name;
+  return {
+    name: queryName,
+    placeType: entry.type,
+    ...(entry.city ? { city: entry.city } : {}),
+    ...(entry.address ? { address: entry.address } : {}),
+  };
+}
+
+async function resolvePlaceEntry(
+  entry: TripPlaceListEntry,
+  geocoder: PlaceGeocoderPort,
+  minConfidence: number,
+  signal?: AbortSignal,
+): Promise<PlaceStageResolution> {
+  try {
+    const resolved = await geocoder.resolve(
+      geocodeQueryForPlace(entry),
+      signal ? { signal } : undefined,
+    );
+    const picked = selectClearGeocodeCandidate(Array.isArray(resolved) ? resolved : [], minConfidence);
+    if (picked.winner) {
+      return { entry, status: 'confirmed', candidate: picked.winner, candidates: picked.candidates.slice(0, 5) };
+    }
+    if (picked.candidates.length > 0) {
+      return { entry, status: 'ambiguous', candidates: picked.candidates.slice(0, 5) };
+    }
+    return { entry, status: 'unresolved', candidates: [] };
+  } catch {
+    return { entry, status: 'unresolved', candidates: [] };
+  }
+}
+
+/** 并发受限地解析地点清单，保持输入顺序返回。 */
+async function resolvePlaceEntries(
+  entries: readonly TripPlaceListEntry[],
+  geocoder: PlaceGeocoderPort,
+  minConfidence: number,
+  signal: AbortSignal,
+  jobId: string,
+  logger: Logger,
+): Promise<Map<string, PlaceStageResolution>> {
+  const results: PlaceStageResolution[] = new Array(entries.length);
+  let cursor = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= entries.length) return;
+      if (signal.aborted) return;
+      results[index] = await resolvePlaceEntry(entries[index]!, geocoder, minConfidence, signal);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, entries.length) }, () => worker()));
+  const resolutions = new Map<string, PlaceStageResolution>();
+  if (signal.aborted) return resolutions;
+  for (const result of results) {
+    if (result) resolutions.set(result.entry.key, result);
+  }
+  const counts = { confirmed: 0, ambiguous: 0, unresolved: 0 };
+  for (const result of resolutions.values()) counts[result.status] += 1;
+  logger.info('ai.generation.places_geocoded', { jobId, total: resolutions.size, ...counts });
+  return resolutions;
+}
+
+function canonicalCoordinates(candidate: GeocodeCandidate): Record<string, unknown> {
+  return {
+    lat: candidate.lat,
+    lng: candidate.lng,
+    crs: 'gcj02',
+    precision: candidate.precision ?? 'exact',
+    source: 'provider',
+  };
+}
+
+function formatCoordinateReference(resolutions: ReadonlyMap<string, PlaceStageResolution>): string {
+  const lines: string[] = [
+    '【平台已核实的地点坐标】',
+    '以下地点已由平台地图服务核实。正式行程中请沿用相同的 place key；状态为「已核实」的地点必须使用给出的坐标；状态为「多候选」的地点只能从列出的候选坐标中选一个作为 coords，不确定就省略；状态为「未核实」的地点请省略 coords。可以补充其他真实地点（使用新的英文/拼音 key），平台会在保存草稿前再次核实新增地点的坐标。',
+  ];
+  for (const [key, resolution] of resolutions) {
+    const { entry } = resolution;
+    const label = `${key}（${entry.name}，${entry.type}${entry.city ? `，${entry.city}` : ''}）`;
+    if (resolution.status === 'confirmed' && resolution.candidate) {
+      const precision = resolution.candidate.precision === 'approximate' ? '近似行政区坐标' : '精确坐标';
+      lines.push(`- ${label}：已核实 ${resolution.candidate.lat.toFixed(6)},${resolution.candidate.lng.toFixed(6)}（${precision}）`);
+    } else if (resolution.status === 'ambiguous') {
+      const options = resolution.candidates
+        .map((candidate, index) => `${index + 1}. ${candidate.name} ${candidate.lat.toFixed(6)},${candidate.lng.toFixed(6)}${candidate.formattedAddress ? ` ${candidate.formattedAddress}` : ''}`)
+        .join('；');
+      lines.push(`- ${label}：多候选，请从候选中选择坐标或省略：${options}`);
+    } else {
+      lines.push(`- ${label}：未核实到坐标，请省略 coords`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function coordinateDistanceMeters(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const latRad = ((aLat + bLat) / 2) * (Math.PI / 180);
+  const dy = (aLat - bLat) * 110_540;
+  const dx = (aLng - bLng) * 111_320 * Math.cos(latRad);
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/**
+ * 第二阶段输出后强制执行平台坐标：
+ * - 第一阶段已核实地点按 key 覆盖为坐标服务返回的规范坐标；
+ * - 多候选地点只接受候选列表内的坐标（200 米容差），否则移除模型坐标；
+ * - 未核实地点移除模型坐标；
+ * - 第二阶段新增地点先在线核实，再写入规范坐标。
+ */
+async function canonizeTripPlaceCoordinates(
+  trip: Trip,
+  resolutions: Map<string, PlaceStageResolution>,
+  geocoder: PlaceGeocoderPort,
+  minConfidence: number,
+  signal: AbortSignal,
+  jobId: string,
+  logger: Logger,
+): Promise<void> {
+  const placeMap = (trip as unknown as { places: Record<string, Record<string, unknown>> }).places ?? {};
+  const newEntries: TripPlaceListEntry[] = [];
+  for (const [key, rawPlace] of Object.entries(placeMap)) {
+    if (resolutions.has(key) || !rawPlace || typeof rawPlace !== 'object') continue;
+    const name = cleanText(rawPlace['name']);
+    const type = resolvePlaceType(rawPlace['type']);
+    if (!name || !type) continue;
+    newEntries.push({
+      key,
+      name,
+      type,
+      city: cleanText(rawPlace['city']),
+      address: cleanText(rawPlace['address']),
+      search_query: name,
+    });
+  }
+  if (newEntries.length > 0) {
+    const extraResolutions = await resolvePlaceEntries(
+      newEntries,
+      geocoder,
+      minConfidence,
+      signal,
+      jobId,
+      logger,
+    );
+    for (const [key, resolution] of extraResolutions) resolutions.set(key, resolution);
+  }
+  const counts = { confirmed: 0, ambiguous: 0, unresolved: 0, newly_geocoded: newEntries.length };
+  for (const [key, rawPlace] of Object.entries(placeMap)) {
+    if (!rawPlace || typeof rawPlace !== 'object') continue;
+    const resolution = resolutions.get(key);
+    if (!resolution) continue;
+    if (resolution.status === 'confirmed' && resolution.candidate) {
+      rawPlace['coords'] = canonicalCoordinates(resolution.candidate);
+      counts.confirmed += 1;
+      continue;
+    }
+    if (resolution.status === 'ambiguous' && resolution.candidates.length > 0) {
+      const modelCoords = normalizeTripCoords(rawPlace['coords']);
+      const matched = modelCoords
+        ? resolution.candidates.find(
+            (candidate) =>
+              coordinateDistanceMeters(modelCoords.lat, modelCoords.lng, candidate.lat, candidate.lng) <= 200,
+          )
+        : undefined;
+      if (matched) {
+        rawPlace['coords'] = canonicalCoordinates(matched);
+        counts.confirmed += 1;
+      } else {
+        delete rawPlace['coords'];
+        counts.ambiguous += 1;
+      }
+      continue;
+    }
+    delete rawPlace['coords'];
+    counts.unresolved += 1;
+  }
+  logger.info('ai.generation.canonical_coords_applied', { jobId, ...counts });
+}
+
+function snapshotUsage(usage: UsageAccumulator): UsageAccumulator {
+  return { ...usage };
+}
+
+function subtractUsage(total: UsageAccumulator, base: UsageAccumulator): UsageAccumulator {
+  return {
+    prompt_tokens: Math.max(0, total.prompt_tokens - base.prompt_tokens),
+    completion_tokens: Math.max(0, total.completion_tokens - base.completion_tokens),
+    total_tokens: Math.max(0, total.total_tokens - base.total_tokens),
+    reasoning_tokens: Math.max(0, total.reasoning_tokens - base.reasoning_tokens),
+    cached_tokens: Math.max(0, total.cached_tokens - base.cached_tokens),
+    cache_write_tokens: Math.max(0, total.cache_write_tokens - base.cache_write_tokens),
+    cache_miss_tokens: Math.max(0, total.cache_miss_tokens - base.cache_miss_tokens),
+    calls: Math.max(0, total.calls - base.calls),
   };
 }

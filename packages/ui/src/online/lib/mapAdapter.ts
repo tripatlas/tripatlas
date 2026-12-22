@@ -194,7 +194,7 @@ interface AMapMapInstance {
 /** 宿主注入的地图凭证（共享 UI 不读取宿主环境变量）。 */
 export interface MapCredentials {
   amapKey?: string;
-  tmapKey?: string;
+  tencentKey?: string;
   amapSecurityCode?: string;
 }
 
@@ -236,8 +236,8 @@ export function getAmapSecurityCode(): string {
  *
  * @returns key（空串 = 未配置腾讯直连凭证）
  */
-export function getTmapKey(): string {
-  return mapCredentialsProvider().tmapKey?.trim() ?? '';
+export function getTencentKey(): string {
+  return mapCredentialsProvider().tencentKey?.trim() ?? '';
 }
 
 /** 是否存在运行时注入的腾讯代理配置（预览环境 / 自建 serviceHost）。 */
@@ -547,7 +547,7 @@ function loadTMap(): Promise<TMapLike | null> {
     const script = document.createElement('script');
     // 代理模式（`_TMapSecurityConfig`）由 serviceHost 附加 key，脚本 URL 不带 key；
     // 直连模式才把构建期 key 放进 query。
-    const key = getTmapKey();
+    const key = getTencentKey();
     script.src = key && !hasTmapSecurityConfig() ? `${TMAP_SRC}&key=${encodeURIComponent(key)}` : TMAP_SRC;
     script.async = true;
     script.onload = () => {
@@ -604,7 +604,7 @@ export const tencentAdapter: MapAdapter = {
    * 有宿主注入的腾讯凭证直连，或有运行时 `_TMapSecurityConfig`（预览环境 / 自建代理）
    * 才算可用。没有凭证时 SDK 会在图上盖「当前产品鉴权失败」水印 —— 宁可不建图，退回自带示意图。
    */
-  isConfigured: () => getTmapKey().length > 0 || hasTmapSecurityConfig(),
+  isConfigured: () => getTencentKey().length > 0 || hasTmapSecurityConfig(),
   createMap: async (
     container: HTMLElement,
     payload: MapPayload,

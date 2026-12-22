@@ -53,35 +53,59 @@ describe('服务端地理编码配置与适配器', () => {
     };
   }
 
-  it('地理编码配置默认离线降级，可显式启用高德并校验非法值', () => {
+  it('地理编码配置默认离线降级，按 GEOCODING_PROVIDERS 顺序启用并校验非法值', () => {
     const defaults = loadConfig(baseEnv());
-    expect(defaults.geocodingProvider).toBe('none');
+    expect(defaults.geocodingProviders).toEqual([]);
     expect(defaults.geocodingAmapKey).toBe('');
+    expect(defaults.geocodingTencentKey).toBe('');
     expect(defaults.geocodingTimeoutMs).toBe(5000);
     expect(defaults.geocodingMaxRetries).toBe(1);
     expect(defaults.geocodingMinIntervalMs).toBe(100);
     expect(defaults.geocodingCacheTtlMs).toBe(7 * 24 * 60 * 60 * 1000);
     expect(defaults.geocodingMinConfidence).toBe(0.8);
 
-    const keyed = loadConfig(baseEnv({ GEOCODING_AMAP_KEY: '  server-web-key  ' }));
-    expect(keyed.geocodingProvider).toBe('amap');
-    expect(keyed.geocodingAmapKey).toBe('server-web-key');
-    const forcedOff = loadConfig(baseEnv({ GEOCODING_PROVIDER: 'none', GEOCODING_AMAP_KEY: 'server-web-key' }));
-    expect(forcedOff.geocodingProvider).toBe('none');
+    const ordered = loadConfig(
+      baseEnv({
+        GEOCODING_PROVIDERS: ' tencent, amap , TENCENT ',
+        GEOCODING_AMAP_KEY: '  server-web-key  ',
+        GEOCODING_TENCENT_KEY: '  tencent-key  ',
+      }),
+    );
+    expect(ordered.geocodingProviders).toEqual(['tencent', 'amap']);
+    expect(ordered.geocodingAmapKey).toBe('server-web-key');
+    expect(ordered.geocodingTencentKey).toBe('tencent-key');
 
+    expect(() =>
+      loadConfig(baseEnv({ GEOCODING_PROVIDERS: 'tencent', GEOCODING_AMAP_KEY: 'k' })),
+    ).toThrow(ConfigError);
+    expect(() =>
+      loadConfig(baseEnv({ GEOCODING_PROVIDERS: 'amap', GEOCODING_AMAP_KEY: 'k', GEOCODING_TENCENT_KEY: 't' })),
+    ).not.toThrow();
+    expect(() => loadConfig(baseEnv({ GEOCODING_PROVIDERS: 'unknown' }))).toThrow(ConfigError);
     expect(() => loadConfig(baseEnv({ GEOCODING_TIMEOUT_MS: '50' }))).toThrow(ConfigError);
     expect(() => loadConfig(baseEnv({ GEOCODING_MAX_RETRIES: '9' }))).toThrow(ConfigError);
     expect(() => loadConfig(baseEnv({ GEOCODING_MIN_CONFIDENCE: '1.2' }))).toThrow(ConfigError);
-    expect(() => loadConfig(baseEnv({ GEOCODING_PROVIDER: 'unknown' }))).toThrow(ConfigError);
   });
 
-  it('未配置 provider / key 时返回 null（不阻塞离线运行）', () => {
+  it('未配置 GEOCODING_PROVIDERS 时返回 null（不阻塞离线运行），多个供应商按顺序主备装配', () => {
     expect(createServerPlaceGeocoder(loadConfig(baseEnv()))).toBeNull();
     expect(
-      createServerPlaceGeocoder(loadConfig(baseEnv({ GEOCODING_PROVIDER: 'none', GEOCODING_AMAP_KEY: 'k' }))),
+      createServerPlaceGeocoder(loadConfig(baseEnv({ GEOCODING_AMAP_KEY: 'k', GEOCODING_TENCENT_KEY: 't' }))),
     ).toBeNull();
-    const enabled = createServerPlaceGeocoder(loadConfig(baseEnv({ GEOCODING_AMAP_KEY: 'k' })));
-    expect(enabled?.id).toBe('amap');
+    const amapOnly = createServerPlaceGeocoder(
+      loadConfig(baseEnv({ GEOCODING_PROVIDERS: 'amap', GEOCODING_AMAP_KEY: 'k' })),
+    );
+    expect(amapOnly?.id).toBe('amap');
+    const primaryBackup = createServerPlaceGeocoder(
+      loadConfig(
+        baseEnv({
+          GEOCODING_PROVIDERS: 'tencent,amap',
+          GEOCODING_AMAP_KEY: 'k',
+          GEOCODING_TENCENT_KEY: 't',
+        }),
+      ),
+    );
+    expect(primaryBackup?.id).toBe('tencent+amap');
   });
 
   it('高德 POI 搜索返回候选并可被 resolveTripGeometry 采纳', async () => {
@@ -103,7 +127,7 @@ describe('服务端地理编码配置与适配器', () => {
       });
     }) as typeof fetch;
     const config = loadConfig(
-      baseEnv({ GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
+      baseEnv({ GEOCODING_PROVIDERS: 'amap', GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
     );
     const geocoder = createServerPlaceGeocoder(config, { fetchImpl })!;
     const result = await resolveTripGeometry(tripWithPlace('东江湖'), geocoder);
@@ -142,7 +166,7 @@ describe('服务端地理编码配置与适配器', () => {
       });
     }) as typeof fetch;
     const config = loadConfig(
-      baseEnv({ GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
+      baseEnv({ GEOCODING_PROVIDERS: 'amap', GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
     );
     const geocoder = createServerPlaceGeocoder(config, { fetchImpl })!;
     const result = await resolveTripGeometry(tripWithPlace('郴州市', 'city'), geocoder);
@@ -208,7 +232,7 @@ describe('服务端地理编码配置与适配器', () => {
       });
     }) as typeof fetch;
     const config = loadConfig(
-      baseEnv({ GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
+      baseEnv({ GEOCODING_PROVIDERS: 'amap', GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
     );
     const provider = new AmapPlaceGeocoder({
       apiKey: 'server-secret-key',
@@ -248,6 +272,7 @@ describe('服务端地理编码配置与适配器', () => {
     let now = 1000;
     const config = loadConfig(
       baseEnv({
+        GEOCODING_PROVIDERS: 'amap',
         GEOCODING_AMAP_KEY: 'server-secret-key',
         GEOCODING_MIN_INTERVAL_MS: '0',
         GEOCODING_CACHE_TTL_MS: '1000',
@@ -534,7 +559,7 @@ describe('服务端地理编码配置与适配器', () => {
       },
     };
     const config = loadConfig(
-      baseEnv({ GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
+      baseEnv({ GEOCODING_PROVIDERS: 'amap', GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
     );
     let callsA = 0;
     let callsB = 0;
@@ -641,5 +666,80 @@ describe('服务端地理编码配置与适配器', () => {
     await keyed.resolve({ name: 'X', placeType: 'city' });
     await keyed.resolve({ name: 'X', placeType: 'spot' });
     expect(calls).toBe(2);
+  });
+});
+
+describe('主备地理编码', () => {
+  it('腾讯为主返回唯一候选时不请求高德；腾讯无结果时按顺序回退高德', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tripatlas-geo-order-'));
+    try {
+      const config = loadConfig({
+        NODE_ENV: 'test',
+        DATA_DIR: dir,
+        JWT_SECRET: JWT,
+        SECRET_KEY: SECRET,
+        GEOCODING_PROVIDERS: 'tencent,amap',
+        GEOCODING_AMAP_KEY: 'amap-key',
+        GEOCODING_TENCENT_KEY: 'tencent-key',
+        GEOCODING_MAX_RETRIES: '0',
+        GEOCODING_MIN_INTERVAL_MS: '0',
+      });
+      const primaryHosts: string[] = [];
+      const primary = createServerPlaceGeocoder(config, {
+        fetchImpl: async (input) => {
+          primaryHosts.push(new URL(String(input)).host);
+          return response({
+            status: 0,
+            data: [
+              {
+                title: '东江湖旅游区',
+                address: '东江湖景区',
+                province: '湖南省',
+                city: '郴州市',
+                district: '资兴市',
+                location: { lat: 25.6789, lng: 113.2345 },
+                category: '风景名胜',
+              },
+            ],
+          });
+        },
+      });
+      const primaryResult = await primary!.resolve({ name: '东江湖', city: '郴州', placeType: 'spot' });
+      expect(primaryResult[0]).toMatchObject({
+        providerId: 'tencent',
+        crs: 'gcj02',
+      });
+      expect(primaryHosts.every((host) => host === 'apis.map.qq.com')).toBe(true);
+
+      const hosts: string[] = [];
+      const fallback = createServerPlaceGeocoder(config, {
+        fetchImpl: async (input) => {
+          const host = new URL(String(input)).host;
+          hosts.push(host);
+          if (host === 'apis.map.qq.com') {
+            return response({ status: 0, data: [] });
+          }
+          return response({
+            status: '1',
+            pois: [
+              {
+                name: '东江湖',
+                location: '113.2345,25.6789',
+                pname: '湖南省',
+                cityname: '郴州市',
+                adname: '资兴市',
+                address: '东江湖景区',
+              },
+            ],
+          });
+        },
+      });
+      const result = await fallback!.resolve({ name: '东江湖', city: '郴州', placeType: 'spot' });
+      expect(hosts[0]).toBe('apis.map.qq.com');
+      expect(hosts).toContain('restapi.amap.com');
+      expect(result.find((item) => item.providerId === 'amap')).toBeTruthy();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

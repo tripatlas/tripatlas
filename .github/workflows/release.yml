@@ -229,7 +229,7 @@ jobs:
           build-args: |
             VITE_AMAP_KEY=${{ secrets.VITE_AMAP_KEY || (needs.verify.outputs.publish != 'true' && 'ci-placeholder-amap-key' || '') }}
             VITE_AMAP_SECURITY_CODE=${{ secrets.VITE_AMAP_SECURITY_CODE }}
-            VITE_TMAP_KEY=${{ secrets.VITE_TMAP_KEY }}
+            VITE_TENCENT_KEY=${{ secrets.VITE_TENCENT_KEY }}
             VITE_API_BASE_URL=${{ secrets.VITE_API_BASE_URL }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

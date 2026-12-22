@@ -50,20 +50,20 @@ describe('腾讯地图适配器', () => {
     delete (window as unknown as { _TMapSecurityConfig?: unknown })._TMapSecurityConfig;
   });
 
-  it('配置 VITE_TMAP_KEY 时选择腾讯并判定已配置', async () => {
+  it('配置 VITE_TENCENT_KEY 时选择腾讯并判定已配置', async () => {
     vi.stubEnv('VITE_AMAP_KEY', '');
-    vi.stubEnv('VITE_TMAP_KEY', ' tmap-key ');
+    vi.stubEnv('VITE_TENCENT_KEY', ' tmap-key ');
     const adapter = await loadFresh();
 
     expect(adapter.getMapAdapter().id).toBe('tencent');
     expect(adapter.getMapAdapter().isConfigured()).toBe(true);
-    expect(adapter.getTmapKey()).toBe('tmap-key');
+    expect(adapter.getTencentKey()).toBe('tmap-key');
     expect(adapter.mapBackendLabel()).toBe('地图');
   });
 
   it('直连时脚本 URL 带 key，加载失败返回 null', async () => {
     vi.stubEnv('VITE_AMAP_KEY', '');
-    vi.stubEnv('VITE_TMAP_KEY', 'tmap-key');
+    vi.stubEnv('VITE_TENCENT_KEY', 'tmap-key');
     const adapter = await loadFresh();
     const scripts = captureFailingScripts();
     const container = document.createElement('div');
@@ -76,7 +76,7 @@ describe('腾讯地图适配器', () => {
 
   it('仅有 `_TMapSecurityConfig` 代理时也启用腾讯，脚本不追加 key', async () => {
     vi.stubEnv('VITE_AMAP_KEY', '');
-    vi.stubEnv('VITE_TMAP_KEY', '');
+    vi.stubEnv('VITE_TENCENT_KEY', '');
     (window as unknown as { _TMapSecurityConfig?: unknown })._TMapSecurityConfig = {
       serviceHost: '/api/_TMapService',
     };

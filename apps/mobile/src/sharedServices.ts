@@ -799,6 +799,8 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         if (source !== 'manual' && source !== 'import') {
           delete place.coords;
         }
+      } else if (input.action === 'resolve_approximate') {
+        // 本地模式没有服务端地理编码器：保留原坐标，不联网覆盖。
       } else {
         // 本地模式没有服务端地理编码器：重新解析只清掉可再生的解析结果，保留手动 / 导入坐标。
         for (const place of Object.values(trip.places)) {
@@ -837,6 +839,12 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
             attempted = true;
             outcome = 'failed';
           }
+        } else if (input.action === 'resolve_approximate') {
+          const coords = draft.trip.places[key]?.coords;
+          const eligible =
+            coords?.precision === 'approximate' && coords.source !== 'manual' && coords.source !== 'import';
+          attempted = eligible;
+          outcome = eligible ? 'failed' : 'kept';
         } else {
           outcome = 'kept';
         }
@@ -882,7 +890,9 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         ...(await toDraftView(updated)),
         geometry_report: {
           action: input.action,
-          ...(input.action === 'resolve' ? {} : { place_key: input.place_key }),
+          ...(input.action === 'resolve' || input.action === 'resolve_approximate'
+            ? {}
+            : { place_key: input.place_key }),
           places: placesReport,
           summary,
         },

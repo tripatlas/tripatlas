@@ -53,6 +53,8 @@ export interface ResolveTripGeometryOptions {
   modelCoords?: boolean;
   /** 仅对指定地点 key 调用地理编码；其它地点保持原状（缺坐标仍缺坐标）。缺省处理全部地点。 */
   onlyPlaceKeys?: readonly string[];
+  /** 是否重新解析非 manual/import 的近似坐标（失败或歧义时保留原近似坐标并返回候选）。 */
+  reResolveApproximate?: boolean;
   /** 接受唯一候选所需的最低置信度；默认 0.8。 */
   minConfidence?: number;
   signal?: AbortSignal;
@@ -127,6 +129,17 @@ function clearWinner(
   return first;
 }
 
+/**
+ * 从单个地点的候选列表中选出「清晰胜出」的候选；供批量地点解析复用同样的阈值与落点归并规则。
+ */
+export function selectClearGeocodeCandidate(
+  rawCandidates: readonly GeocodeCandidate[],
+  minConfidence: number = DEFAULT_GEOCODE_MIN_CONFIDENCE,
+): { winner: GeocodeCandidate | null; candidates: GeocodeCandidate[] } {
+  const candidates = rankCandidates(rawCandidates);
+  return { winner: clearWinner(candidates, minConfidence) ?? null, candidates };
+}
+
 function toAppliedCoords(
   candidate: GeocodeCandidate,
   source: TripCoordsSource,
@@ -162,8 +175,14 @@ export async function resolveTripGeometry(
     const existing = modelCoords
       ? normalizeTripCoords(place.coords, 'ai')
       : normalizeTripCoords(place.coords);
+    const reResolveable =
+      options.reResolveApproximate === true &&
+      existing !== null &&
+      existing.precision === 'approximate' &&
+      existing.source !== 'manual' &&
+      existing.source !== 'import';
     const keepExisting =
-      existing !== null && (modelCoords || trustExisting || existing.source !== undefined);
+      existing !== null && !reResolveable && (modelCoords || trustExisting || existing.source !== undefined);
     if (keepExisting) {
       nextPlaces[id] = { ...place, coords: existing };
       const candidate: GeocodeCandidate = {
@@ -263,6 +282,18 @@ export async function resolveTripGeometry(
         };
         continue;
       }
+    }
+
+    if (reResolveable && existing) {
+      // 重新解析近似坐标失败或歧义时保留原近似坐标，同时返回候选供人工选择。
+      nextPlaces[id] = { ...place, coords: existing };
+      const nearby = candidates.slice(0, 5);
+      report[id] = providerFailed
+        ? { state: 'unresolved', candidateCount: 0, candidates: [], providerFailed: true }
+        : candidates.length > 1
+          ? { state: 'ambiguous', candidateCount: candidates.length, candidates: nearby }
+          : { state: 'unresolved', candidateCount: candidates.length, candidates: nearby };
+      continue;
     }
 
     const copy: TripPlace = { ...place };

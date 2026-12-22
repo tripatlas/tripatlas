@@ -64,6 +64,8 @@ export interface TripMapOverlayProps {
   onPickUnavailable?: () => void;
   /** 抽屉顶部的坐标拾取确认条（由宿主渲染，与桌面端共用同一组件）。 */
   pickBar?: ReactNode;
+  /** 抽屉顶部确认条下方的附加内容（如坐标解析任务面板）。 */
+  sheetTop?: ReactNode;
   /** 抽屉标题（默认行程跳转）。 */
   sheetTitle?: string;
   /** 测试 id 前缀（默认 trip-map，生成 `${prefix}-overlay/close/sheet/sheet-toggle/directory`）。 */
@@ -112,6 +114,7 @@ export function TripMapOverlay({
   onPickPoint,
   onPickUnavailable,
   pickBar = null,
+  sheetTop = null,
   sheetTitle = '行程跳转',
   testIdPrefix = 'trip-map',
   desktopSide = false,
@@ -258,6 +261,11 @@ export function TripMapOverlay({
       {pickBar && !effectiveCollapsed ? (
         <div className="ta-map-sheet__pick" data-testid="map-sheet-pick">
           {pickBar}
+        </div>
+      ) : null}
+      {sheetTop && !effectiveCollapsed ? (
+        <div className="ta-map-sheet__extra" data-testid={`${testIdPrefix}-sheet-extra`}>
+          {sheetTop}
         </div>
       ) : null}
       <div

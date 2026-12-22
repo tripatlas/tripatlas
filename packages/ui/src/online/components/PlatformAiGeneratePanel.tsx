@@ -444,7 +444,7 @@ export function PlatformAiGeneratePanel({
 
             {options.geocoding_enabled === false ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-geocoding-off">
-                服务端尚未配置坐标解析（GEOCODING_AMAP_KEY），生成后的地点不会有坐标；可先生成，再在草稿工作台手动补全坐标，或配置并重启服务端后重新解析。
+                服务端尚未启用在线坐标解析（需配置地理编码服务）；生成后的地点会保留 AI 坐标或离线城市中心，可在草稿的地图选点里手动补全。
               </div>
             ) : null}
 

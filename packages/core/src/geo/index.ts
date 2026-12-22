@@ -17,6 +17,7 @@ export {
   DEFAULT_GEOCODE_CONFIDENCE_MARGIN,
   resolveTripGeometry,
   resolveOriginCoords,
+  selectClearGeocodeCandidate,
   type ResolveState,
   type ResolveReportEntry,
   type ResolveTripResult,

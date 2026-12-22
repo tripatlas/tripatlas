@@ -375,7 +375,7 @@ describe('平台内 AI', () => {
       .request()
       .put('/api/admin/ai-settings')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ daily_limit: 2, max_concurrency: 1 });
+      .send({ daily_limit: 2, max_concurrency: 1, geocode_during_generation: false });
     expect(settings.status).toBe(200);
     expect(settings.body['daily_limit']).toBe(2);
 
@@ -715,7 +715,7 @@ describe('平台内 AI', () => {
       .request()
       .put('/api/admin/ai-settings')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ daily_limit: 1, max_concurrency: 1 });
+      .send({ daily_limit: 1, max_concurrency: 1, geocode_during_generation: false });
     expect(settings.status).toBe(200);
 
     fake.setResponder(() => JSON.stringify({ trip: tripForDays(2, '平台生成') }));
@@ -863,7 +863,7 @@ describe('平台内 AI', () => {
       .request()
       .put('/api/admin/ai-settings')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ daily_limit: 2, max_concurrency: 2 });
+      .send({ daily_limit: 2, max_concurrency: 2, geocode_during_generation: false });
     expect(raceSettings.status).toBe(200);
     fake.setResponder(
       () =>

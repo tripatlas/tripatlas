@@ -6,6 +6,6 @@ import { setMapCredentialProvider } from '@tripatlas/ui/online';
 
 setMapCredentialProvider(() => ({
   amapKey: (import.meta.env.VITE_AMAP_KEY as string | undefined) ?? '',
-  tmapKey: (import.meta.env.VITE_TMAP_KEY as string | undefined) ?? '',
+  tencentKey: (import.meta.env.VITE_TENCENT_KEY as string | undefined) ?? '',
   amapSecurityCode: (import.meta.env.VITE_AMAP_SECURITY_CODE as string | undefined) ?? '',
 }));

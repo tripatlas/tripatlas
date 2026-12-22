@@ -56,7 +56,7 @@ WebView 因 CORS 拦截模型地址时，App 改用原生 HTTP 插件（`TriAtla
 | --- | --- |
 | `VITE_API_BASE_URL` | 服务端 API 基地址。留空使用同源；也可写绝对地址（服务端需配置对应 `CORS_ORIGINS`）或相对路径（用于反向代理）。 |
 | `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE` | 高德在线地图凭证，与腾讯地图二选一。 |
-| `VITE_TMAP_KEY` | 腾讯在线地图凭证，与高德地图二选一。 |
+| `VITE_TENCENT_KEY` | 腾讯在线地图凭证，与高德地图二选一。 |
 
 Web 的开发与生产构建必须配置且只能配置一组在线地图凭证；测试模式不要求凭证。API 基地址在构建时注入，部署到不同地址需要重新构建。Web「下载 Android 客户端」固定指向 `github.com/tripatlas/tripatlas` 最新稳定 Release，内置 GitHub 直连与公开镜像前缀并在可用线路间测速选择，镜像列表随代码维护，无需环境变量。
 
@@ -80,15 +80,18 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 #### 坐标来源与解析（可选）
 
-地点坐标优先由 AI 生成：提示词要求尽量输出 `coords`，优先 `gcj02`，也接受 `wgs84` / `bd09`（入口统一转换并标记来源 `ai`；AI 坐标默认按近似处理，可随时在地图上校正）。AI 生成阶段（平台生成与本地生成）不调用高德，只保留模型给出的坐标；缺失坐标的出发地以及 `city` / `area` 类型地点会先尝试命中内置中国省市中心点表（GCJ-02，标记为 `offline_admin` / 近似；仅收录省级与地级行政区中心，不给具体 POI 伪造坐标；数据来自 Vonng/adcode，CC BY 4.0），未命中的地点留待后续按需解析。草稿中的「在线解析」只解析缺少坐标的地点；对单个地点重新解析时，会清除该地点的 AI / 高德坐标后重新查询（手动 / 导入坐标保留不覆盖）；手动标点和清除坐标本身不调用高德。采纳草稿为正式版本、导入行程以及保存正式行程版本（含编辑后保存）时，会保留已有有效坐标，并对仍缺有效坐标的地点及尚无坐标的出发地调用高德。高德候选需通过置信度与歧义校验；出发地及 `city` / `area` 地点未通过时仍会回退到内置城市中心点，其余地点保持未解析，可稍后重新解析或手动补点。高德解析结果写入持久缓存（SQLite `geocode_cache` 表），同一地点不会重复请求。未配置 key 时以上在线解析自动跳过（AI 坐标与内置城市中心点照常保留，其余地点可在草稿或行程里手动补全）：
+地点坐标优先由 AI 生成：提示词要求尽量输出 `coords`，优先 `gcj02`，也接受 `wgs84` / `bd09`（入口统一转换并标记来源 `ai`；AI 坐标默认按近似处理，可随时在地图上校正）。默认 AI 生成阶段（平台生成与本地生成）不调用在线解析，只保留模型给出的坐标；缺失坐标的出发地以及 `city` / `area` 类型地点会先尝试命中内置中国省市中心点表（GCJ-02，标记为 `offline_admin` / 近似；仅收录省级与地级行政区中心，不给具体 POI 伪造坐标；数据来自 Vonng/adcode，CC BY 4.0），未命中的地点留待后续按需解析。平台管理 AI 配置提供全局开关「生成时在线解析地点坐标」（默认关闭）：开启后新建行程先生成紧凑地点清单，平台按主备顺序在线解析（含候选歧义），再把解析后的坐标作为参考交给同一模型配置生成完整行程，服务端只采纳地图解析出的规范坐标并补全新增地点；编辑行程仍走单次补丁，新增地点在保存草稿前解析；关闭或无可用供应商或地点阶段失败时回退单次生成。
+
+草稿坐标面板只显示精确 / 近似 / 未定位数量概览（含出发地），所有解析与选点操作都在「地图选点」内完成：近似分组「在线解析」只重解析非手动 / 导入的近似坐标，失败或歧义时保留原近似坐标；未定位分组「在线解析」只解析缺失地点；单地点「在线解析」同理，手动 / 导入 / 精确坐标不覆盖。手动标点和清除坐标本身不调用在线解析。采纳草稿为正式版本、导入行程以及保存正式行程版本（含编辑后保存）时，会保留已有有效坐标，并对仍缺有效坐标的地点及尚无坐标的出发地按主备顺序在线解析。候选需通过置信度与歧义校验；出发地及 `city` / `area` 地点未通过时仍会回退到内置城市中心点，其余地点保持未解析，可稍后重新解析或手动补点。解析结果写入持久缓存（SQLite `geocode_cache` 表，按供应商区分），同一地点不会重复请求。未配置任何供应商 key 时以上在线解析自动跳过（AI 坐标与内置城市中心点照常保留，其余地点可在草稿或行程里手动补全）：
 
 | 变量 | 说明 |
 | --- | --- |
-| `GEOCODING_AMAP_KEY` | 高德开放平台的「Web 服务」key。留空 = 不调用高德；填写后默认启用高德解析。**不能**填前端的 `VITE_AMAP_KEY`（Web端 JS API key，调用服务端 Web 服务接口会报 `USERKEY_PLAT_NOMATCH`）。 |
-| `GEOCODING_PROVIDER` | `none` 关闭 / `amap` 启用高德；留空按是否配置 `GEOCODING_AMAP_KEY` 自动决定。 |
-| `GEOCODING_MIN_CONFIDENCE` | 采纳高德候选的最低置信度，默认 `0.8`。 |
+| `GEOCODING_PROVIDERS` | 在线解析供应商主备顺序，逗号分隔，如 `tencent,amap`（腾讯为主、高德为备用）；留空 = 不启用在线解析。主供应商无明确唯一结果、失败或歧义时才按顺序切到备用，不并发合并结果。列出的供应商必须配置对应 key；修改后需重启服务端。 |
+| `GEOCODING_AMAP_KEY` | 高德开放平台的「Web 服务」key。**不能**填前端的 `VITE_AMAP_KEY`（Web端 JS API key，调用服务端 Web 服务接口会报 `USERKEY_PLAT_NOMATCH`）。 |
+| `GEOCODING_TENCENT_KEY` | 腾讯位置服务的 WebService key（需在控制台启用 WebService API）。 |
+| `GEOCODING_MIN_CONFIDENCE` | 采纳解析候选的最低置信度，默认 `0.8`。 |
 
-`GEOCODING_TIMEOUT_MS`、`GEOCODING_MAX_RETRIES`、`GEOCODING_MIN_INTERVAL_MS`、`GEOCODING_CACHE_TTL_MS` 用于调整超时、重试、请求间隔与缓存（样例见 [`.env.example`](.env.example)；批量校准建议将 `GEOCODING_MIN_INTERVAL_MS` 设为 `250` 以上以避免触发 QPS 限制）。修改环境变量后需重启服务端；启动日志的 `geocoding.status` 会显示是否启用（不输出 key）。地图手动标点使用前端地图凭证（`VITE_AMAP_KEY` / `VITE_TMAP_KEY`），与服务端解析 key 互相独立。
+`GEOCODING_TIMEOUT_MS`、`GEOCODING_MAX_RETRIES`、`GEOCODING_MIN_INTERVAL_MS`、`GEOCODING_CACHE_TTL_MS` 用于调整超时、重试、请求间隔与缓存（样例见 [`.env.example`](.env.example)；批量校准建议将 `GEOCODING_MIN_INTERVAL_MS` 设为 `250` 以上以避免触发 QPS 限制）。修改环境变量后需重启服务端；启动日志的 `geocoding.status` 会显示是否启用（不输出 key）。地图手动标点使用前端地图凭证（`VITE_AMAP_KEY` / `VITE_TENCENT_KEY`），与服务端解析 key 互相独立。
 
 ### 桌面端与 iOS 宿主骨架
 
@@ -177,6 +180,6 @@ Android 构建环境与约定：
 | Secret | 用途 |
 | --- | --- |
 | `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` | 正式 Android 发布 keystore 与签名配置 |
-| `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE`、`VITE_TMAP_KEY` | Web 构建地图凭证（高德与腾讯不能同时配置） |
+| `VITE_AMAP_KEY`、`VITE_AMAP_SECURITY_CODE`、`VITE_TENCENT_KEY` | Web 构建地图凭证（高德与腾讯不能同时配置） |
 | `VITE_API_BASE_URL` | Web 静态构建的 API 基地址（可空表示同源） |
 | `RELEASE_PLEASE_TOKEN` | 使 Release Please 创建的发布 PR 能触发 CI 的令牌；未配置时退回 `GITHUB_TOKEN` |

@@ -809,7 +809,7 @@ export function AiDrawer({
                   style={{ marginTop: 10 }}
                   data-testid="ai-drawer-geocoding-off"
                 >
-                  服务端尚未配置坐标解析（GEOCODING_AMAP_KEY），生成后的地点不会有坐标；可在草稿工作台手动补全坐标，配置并重启服务端后可重新解析。
+                  服务端尚未启用在线坐标解析（需配置地理编码服务）；生成后的地点会保留 AI 坐标或离线城市中心，可在草稿的地图选点里手动补全。
                 </div>
               ) : null}
               <SlidingTabList

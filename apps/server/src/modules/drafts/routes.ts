@@ -78,6 +78,7 @@ const rejectDraftSchema = z
 /** 草稿坐标补全 / 重新解析 schema（`POST /api/drafts/:draftId/geocode`）。 */
 const draftGeometrySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('resolve') }).strict(),
+  z.object({ action: z.literal('resolve_approximate') }).strict(),
   z
     .object({
       action: z.literal('resolve_place'),
