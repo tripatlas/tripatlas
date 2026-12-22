@@ -107,7 +107,7 @@ CORS_ORIGINS=https://app.example.com,https://localhost
 
 ## 7. 预留客户端宿主骨架（暂不纳入当前方案）
 
-两端仅保留骨架代码与本地静态测试，不维护独立 CI 或发布流水线，也不进入正式发布流程；后续接入任务与顺序见 [TODO.md](../TODO.md)。
+两端仅保留骨架代码与本地静态测试，不维护独立 CI 或发布流水线，也不进入正式发布流程；后续任务见 [TODO.md](../TODO.md#暂不纳入当前方案)。
 
 - 桌面端旧骨架（Tauri 2）：`apps/desktop` 当前仅复用 `apps/web` 在线共享 UI 与宿主桥，尚未提供本地 SQLite、离线空间与同步能力，后续计划改用 Electron + 共享本地客户端运行时重构。
-- iOS 宿主：`apps/ios` 使用 XcodeGen 工程（iOS 16+、Capacitor Swift Package、链接 `libsqlite3`），版本号通过 `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` 从根 `package.json` 注入。当前仅支持本地 macOS 构建验证；补齐原生插件、真机冒烟、签名与 App Store 分发后再恢复独立 iOS CI 与发布流程。
+- iOS 宿主：`apps/ios` 使用 XcodeGen 工程（iOS 16+、Capacitor Swift Package、链接 `libsqlite3`），版本号由 `scripts/release/version.mjs` 从根 `package.json` 计算，经 `apps/ios/scripts/build.mjs` 以 `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` 注入。当前仅支持本地 macOS 构建验证；补齐原生插件、真机冒烟、签名与 App Store 分发后再恢复独立 iOS CI 与发布流程。

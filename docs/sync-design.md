@@ -537,6 +537,7 @@
 | 情形/错误码 | 客户端处理 | 保留数据 |
 | --- | --- | --- |
 | `401`/会话失效 | 暂停同步，引导重新登录 | 保留绑定、游标、冲突与发件箱 |
+| `400 CLIENT_VERSION_TOO_OLD` | 停止同步并提示升级客户端 | 保留绑定、本地副本与发件箱 |
 | `403 DEVICE_REVOKED`、`ACCOUNT_BANNED` | 停止同步，提示同账号重登可恢复 | 保留自有本地副本、绑定与发件箱；不自动清除 |
 | `410 PLAN_PURGED` | 只清除该计划作用域与相关待发操作 | 保留其他计划与发件箱 |
 | `LIBRARY_PURGED` | 清除本库同步状态，本地按未绑定空间处理 | 不静默删本地；用户另行选择 |
@@ -550,7 +551,7 @@
 
 信封、寄存器、解决操作与首次绑定校验的细粒度错误码由共享内核 `SYNC_ERROR_CODES` 统一定义，服务端不得另起一套名称；推送时按上表归入 `rejected_permanent`，绑定预览/确认时可作为 `4xx` 预览错误返回：
 
-- 版本与信封：`UNSUPPORTED_PROTOCOL_VERSION`、`UNSUPPORTED_MERGE_RULES_VERSION`、`INVALID_OP`、`PAYLOAD_HASH_MISMATCH`、`INVALID_CAUSAL_CONTEXT`、`NON_SEQUENTIAL_REPLICA_SEQ`、`LAMPORT_NOT_MONOTONIC`、`ORIGIN_EQUIVOCATION`、`OP_ID_REUSE`。
+- 版本与信封：`UNSUPPORTED_PROTOCOL_VERSION`、`UNSUPPORTED_MERGE_RULES_VERSION`、`CLIENT_VERSION_TOO_OLD`、`INVALID_OP`、`PAYLOAD_HASH_MISMATCH`、`INVALID_CAUSAL_CONTEXT`、`NON_SEQUENTIAL_REPLICA_SEQ`、`LAMPORT_NOT_MONOTONIC`、`ORIGIN_EQUIVOCATION`、`OP_ID_REUSE`。
 - 寄存器写入：`INVALID_REGISTER_PATH`、`INVALID_REGISTER_VALUE`、`DUPLICATE_WRITE`、`UNSORTED_WRITES`。
 - 冲突解决：`INVALID_RESOLUTION`、`UNKNOWN_RESOLVED_CANDIDATE`、`RESOLUTION_NOT_COVERED`、`CHOSEN_VALUE_MISMATCH`。
 - 首次绑定：`OWNER_MEMBER_ID_COLLISION`、`MISSING_LOCAL_OWNER`、`MULTIPLE_LOCAL_OWNERS`、`MISSING_REMOTE_OWNER`。
@@ -580,7 +581,7 @@
 - 服务端：路由守卫矩阵、跨账号 IDOR、伪造 actor、角色与账号绑定、每操作事务、PostgreSQL 并发、基线缺失与过期、409 候选、草稿并发采纳、受控恢复演练、Web 回归。
 - 本地：真实 Node SQLite 驱动与 Android community/原生回退两驱动覆盖迁移、事务回滚、并发命令与同步应用、备份无账号 ID 与同步状态、恢复与清空全清、绑定态导出再导入、已有数据库升级、附件崩溃恢复。
 - 移动端：Android 构建与设备冒烟（登录不改远端、预览与确认及过期重预览、双端一致、断网收敛、换手机拉取、冲突解决、解绑后本地可用、备份恢复为未绑定空间）；ESLint 导入规则与构建产物扫描。
-- 最终通过根 `npm run verify`、服务端 PostgreSQL 测试、Android 构建与设备冒烟。
+- 最终通过根 `npm run verify`、服务端 PostgreSQL 测试、Android 构建与设备冒烟；机器验证与构建命令以 `.github/workflows/ci.yml` 与 `package.json` scripts 为准。
 
 ## 12. 同步 API 与客户端端口概览
 
@@ -590,7 +591,7 @@
 
 | 端点组 | 语义 |
 | --- | --- |
-| 实例与协议协商 | 返回 `instance_id`、`protocolVersion`、`mergeRulesVersion`、最低客户端版本与配额上限；不匹配时显式拒绝 |
+| 实例与协议协商 | 返回 `instance_id`、`protocolVersion`、`mergeRulesVersion`、最低客户端版本与配额上限；`GET /protocol` 通过查询参数协商，不匹配时显式拒绝 |
 | 设备注册/列表/撤销/轮换 | 使用 Web 会话注册设备并领取设备凭证；撤销与轮换按账号与设备 |
 | 绑定会话 `begin/preview/confirm/cancel` | 固定快照与清单哈希、返回预览令牌与统计；确认时校验基线并发布基线操作；取消或过期清理暂存 |
 | 推送 | 接收操作批次，逐条返回 `accepted/duplicate/rejected_retryable/rejected_permanent/blocked` 与相关回执 |
@@ -599,11 +600,11 @@
 | 冲突读取与解决 | 列出当前冲突（冲突 ID、寄存器、全部候选完整值）；解决通过推送带 `resolution` 的操作完成 |
 | Blob 上传/下载 | 上传先写暂存区并校验哈希与大小；下载校验计划引用与当前权限；已清除计划返回不可用 |
 
-端点约束：请求体解析与解压上限独立于通用 JSON 限制，支持单条与批量上限；限流始终启用，按账号、设备与 IP 限流；配额预检先于大请求体处理；响应与错误只含脱敏信息。
+端点约束：请求体解析与解压上限独立于通用 JSON 限制，支持单条与批量上限；限流始终启用，按账号、设备与 IP 限流；配额预检先于大请求体处理；响应与错误只含脱敏信息。`GET /protocol` 无需设备凭证；自有计划库同步端点（`/api/sync/v1/*`，不含独立路由的 `/api/sync/v1/shared/*`）的设备鉴权链要求携带语义化版本请求头 `x-tripatlas-client-version`，缺失、格式非法或低于最低版本返回 `400 CLIENT_VERSION_TOO_OLD`。共享计划同步端点 `/api/sync/v1/shared/*` 当前不校验该请求头。
 
 ### 12.2 客户端端口
 
-- `SyncTransport`：由原生 HTTPS 通道实现，提供 GET/POST、blob 流式上传下载、超时、取消与大小上限。
+- `SyncTransport`：由原生 HTTPS 通道实现，提供 GET/POST、blob 流式上传下载、超时、取消与大小上限；请求自动携带应用版本的 `x-tripatlas-client-version` 头，调用方已设置时不覆盖。
 - 同步凭证存储：基于 `SecretStore`，按实例、空间与账号命名空间（`sync:<instanceId>[:<spaceId>]:<accountId>:<key>`）存取设备凭证，不进入 SQLite 或备份。
 - `SyncPort`：暴露连接与登录状态、绑定预览/确认/取消、同步状态与手动触发、设备列表与撤销、冲突列表与解决、维护只读状态与数据变更订阅；动态状态只由 `SyncPort` 提供。
 - 客户端平台宿主：当前正式支持 Android，Capacitor 宿主位于 `apps/mobile`（同时提供 Android/iOS 共享的移动 JS 运行时与构建产物）；iOS 宿主骨架位于 `apps/ios`（Capacitor Swift 插件实现 SQLite/Keychain/附件/平台/HTTP 桥），待 Xcode 编译、真机冒烟并逐项对标 Android 后再纳入当前方案；桌面宿主骨架位于 `apps/desktop`（Tauri 2，当前仅复用 Web 在线共享 UI 与 `window.__TRIATLAS_NATIVE_HOST__` 宿主桥，尚未提供本地优先能力，暂不纳入当前方案）。两端骨架只复用共享 UI 与端口，不复制业务规则；后续完善时以 Android 为功能基线。
