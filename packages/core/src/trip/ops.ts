@@ -31,7 +31,13 @@ import {
   type TripEditScope,
 } from './types.js';
 import { normalizeTripCoords } from './validate.js';
-import { normalizeTripEditScope, tripOpScopeViolation, TripOpScopeError } from './scope.js';
+import {
+  normalizeTripEditScope,
+  scopeAfterAddDay,
+  scopeAfterRemoveDay,
+  tripOpScopeViolation,
+  TripOpScopeError,
+} from './scope.js';
 
 export { TripOpScopeError };
 
@@ -688,14 +694,57 @@ export function applyTripOps(trip: Trip, ops: TripOp[], options?: { scope?: Trip
   if (!Array.isArray(ops)) throw new TripOpError('ops 必须是数组');
   const scope = options?.scope ? normalizeTripEditScope(options.scope) : null;
   const next = cloneTrip(trip);
+  /**
+   * 按天范围下，addDay / removeDay 会改变天号：动态维护“当前仍属于所选日期”的日号集合，
+   * 让新增天可继续编辑、后续选中天随插入/删除顺延，而范围外天始终不允许被修改。
+   */
+  let effectiveScope: TripEditScope | null = scope;
   for (let index = 0; index < ops.length; index += 1) {
     const op = ops[index];
     if (!op || typeof op !== 'object' || typeof (op as { op?: unknown }).op !== 'string') {
       throw new TripOpError('操作必须是带 op 字段的对象');
     }
     if (scope) {
-      const violation = tripOpScopeViolation(next, op, scope);
+      if (effectiveScope === null) {
+        throw new TripOpScopeError(
+          `第 ${index + 1} 条操作：所选日期已从行程中删除，没有可继续修改的日期`,
+          scope,
+        );
+      }
+      const violation = tripOpScopeViolation(next, op, effectiveScope);
       if (violation) throw new TripOpScopeError(`第 ${index + 1} 条操作：${violation}`, scope);
+      if (scope.kind === 'days' && effectiveScope.kind === 'days') {
+        if (op.op === 'addDay') {
+          const insertDayNo =
+            typeof op.day_no === 'number' ? op.day_no : next.days.length + 1;
+          applyOne(next, op);
+          effectiveScope = scopeAfterAddDay(effectiveScope, insertDayNo);
+          continue;
+        }
+        if (op.op === 'removeDay') {
+          const removedDayNo = op.day_no;
+          const wasLastDay = removedDayNo === next.days.length;
+          applyOne(next, op);
+          let nextScope = scopeAfterRemoveDay(effectiveScope, removedDayNo);
+          if (wasLastDay && next.days.length > 0) {
+            // 删掉最后一天后，新的最后一天必须能补上返程交通，因此临时纳入可修改范围。
+            const newLastDayNo = next.days.length;
+            if (nextScope === null) {
+              nextScope = { kind: 'days', day_nos: [newLastDayNo] };
+            } else if (
+              nextScope.kind === 'days' &&
+              !nextScope.day_nos.includes(newLastDayNo)
+            ) {
+              nextScope = {
+                kind: 'days',
+                day_nos: [...nextScope.day_nos, newLastDayNo].sort((a, b) => a - b),
+              };
+            }
+          }
+          effectiveScope = nextScope;
+          continue;
+        }
+      }
     }
     applyOne(next, op);
   }

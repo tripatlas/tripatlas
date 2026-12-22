@@ -330,28 +330,50 @@ describe('平台 AI 生成修改草稿', () => {
     expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1、2 天');
   });
 
-  it('多选日期与结构类场景互斥：选中场景后点日期自动切回普通场景', () => {
+  it('按天范围选「多玩一天」：所选一天扩成两天，不锁定整份范围', async () => {
     renderDrawer({ baseTrip: threeDayBaseTrip() });
-    const day1 = screen.getByTestId('ai-scope-day-1');
-    const day2 = screen.getByTestId('ai-scope-day-2');
-    const day3 = screen.getByTestId('ai-scope-day-3');
-    fireEvent.click(day1);
-    fireEvent.click(day3);
-    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1、3 天');
-    expect((screen.getByTestId('ai-scenario-addDay') as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByTestId('ai-scenario-removeDay') as HTMLButtonElement).disabled).toBe(true);
-
-    // 全选态选“多玩一天”，再点某天 → 自动退回“放慢节奏”并只选该天
-    fireEvent.click(day1);
-    fireEvent.click(day3);
-    expect(screen.getByTestId('ai-scope-all').getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByTestId('ai-scenario-addDay'));
-    expect(screen.getByTestId('ai-scenario-addDay').getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(day2);
-    expect(screen.getByTestId('ai-scenario-addDay').getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByTestId('ai-scenario-tired').getAttribute('aria-pressed')).toBe('true');
-    expect(day2.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
+    );
+    const addDay = screen.getByTestId('ai-scenario-addDay') as HTMLButtonElement;
+    const removeDay = screen.getByTestId('ai-scenario-removeDay') as HTMLButtonElement;
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
+    expect(addDay.disabled).toBe(false);
+    expect(removeDay.disabled).toBe(false);
+    fireEvent.click(addDay);
+    expect(addDay.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('ai-scope-day-2').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 2 天');
+
+    fireEvent.click(screen.getByTestId('ai-platform-submit'));
+    await waitFor(() => expect(repoMock.startCalls).toHaveLength(1));
+    const call = repoMock.startCalls[0]!;
+    expect(call['scope']).toEqual({ kind: 'days', day_nos: [2] });
+    expect(String(call['extra_requirements'])).toContain('第 2 天');
+    expect(String(call['extra_requirements'])).toContain('多安排 1 天');
+    expect(String(call['extra_requirements'])).toContain('由你根据节奏决定');
+  });
+
+  it('按天范围选「少玩一天」：所选两天并成一天，单日则去掉该天', async () => {
+    renderDrawer({ baseTrip: threeDayBaseTrip() });
+    fireEvent.click(screen.getByTestId('ai-scope-day-1'));
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
+    fireEvent.click(screen.getByTestId('ai-scenario-removeDay'));
+    fireEvent.click(screen.getByTestId('ai-mode-external'));
+    await screen.findByTestId('ai-external-patch-card');
+    const promptText = () =>
+      (screen.getByTestId('ai-external-prompt-text') as HTMLTextAreaElement).value;
+    expect(screen.getByTestId('ai-scenario-removeDay').getAttribute('aria-pressed')).toBe('true');
+    expect(promptText()).toContain('第 1、2 天');
+    expect(promptText()).toContain('少安排 1 天');
+    expect(promptText()).toContain('并成一天');
+    expect(promptText()).toContain('由你根据节奏决定');
+
+    // 取消第 2 天，只剩第 1 天：仍按所选范围让 AI 决定如何压缩少一天
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
+    expect(screen.getByTestId('ai-scope-hint').textContent).toContain('只改第 1 天');
+    expect(screen.getByTestId('ai-scenario-removeDay').getAttribute('aria-pressed')).toBe('true');
+    expect(promptText()).toContain('所选日期（第 1 天）里少安排 1 天');
   });
 
   it('想干什么：去掉重复的“换个写法”，六个候选动作互不重叠', () => {

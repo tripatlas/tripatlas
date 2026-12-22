@@ -55,9 +55,28 @@ export class TripOpScopeError extends Error {
 
 const GLOBAL_OPS = new Set(['setTitle', 'setSummary', 'addSummary', 'setReminders', 'addReminder', 'setExtras']);
 const DAY_LEVEL_OPS = new Set(['setDayTitle', 'setSlotText', 'setMeal', 'setDayNote', 'addStep', 'setNight', 'replaceDay']);
-const ALL_ONLY_DAY_OPS = new Set(['addDay', 'removeDay', 'reorderDay']);
 const STEP_OPS = new Set(['setStepDo', 'setStepSlot', 'removeStep', 'setStepMove', 'setStepMoveMode']);
 const PLACE_OPS = new Set(['setPlaceName', 'setPlaceCoords', 'updatePlace', 'removePlace', 'upsertPlace']);
+
+/** 按天范围插入一天后的新范围：新天自动纳入范围，位于插入位置及之后的原选中天号顺延 +1。 */
+export function scopeAfterAddDay(scope: TripEditScope, insertDayNo: number): TripEditScope {
+  const normalized = normalizeTripEditScope(scope);
+  if (normalized.kind === 'all') return normalized;
+  const next = new Set<number>();
+  for (const dayNo of normalized.day_nos) next.add(dayNo >= insertDayNo ? dayNo + 1 : dayNo);
+  next.add(insertDayNo);
+  return { kind: 'days', day_nos: [...next].sort((a, b) => a - b) };
+}
+
+/** 按天范围删除一天后的新范围：移除该天，其后天号前移 -1；选中日期全部删完时返回 null（无可继续修改的日期）。 */
+export function scopeAfterRemoveDay(scope: TripEditScope, removedDayNo: number): TripEditScope | null {
+  const normalized = normalizeTripEditScope(scope);
+  if (normalized.kind === 'all') return normalized;
+  const dayNos = normalized.day_nos
+    .filter((dayNo) => dayNo !== removedDayNo)
+    .map((dayNo) => (dayNo > removedDayNo ? dayNo - 1 : dayNo));
+  return dayNos.length > 0 ? { kind: 'days', day_nos: [...new Set(dayNos)].sort((a, b) => a - b) } : null;
+}
 
 /** 某天引用的地点 id（步骤 + 住宿片区/酒店）。 */
 export function dayReferencedPlaceIds(day: TripDay): Set<string> {
@@ -112,8 +131,50 @@ export function tripOpScopeViolation(trip: Trip, op: TripOp, rawScope?: TripEdit
   if (GLOBAL_OPS.has(name)) {
     return `「${name}」是整份行程操作，只在修改范围为整份时可用（当前只改${scopeLabel}）`;
   }
-  if (ALL_ONLY_DAY_OPS.has(name)) {
-    return `「${name}」会增删或重排天数，只在修改范围为整份时可用（当前只改${scopeLabel}）`;
+  if (name === 'reorderDay') {
+    const reorder = op as { from_day_no?: unknown; to_day_no?: unknown };
+    const from = reorder.from_day_no;
+    const to = reorder.to_day_no;
+    if (
+      typeof from !== 'number' ||
+      typeof to !== 'number' ||
+      !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
+      from === to
+    ) {
+      return null; // 交给 applyOne 校验越界或按无变化处理
+    }
+    const low = Math.min(from, to);
+    const high = Math.max(from, to);
+    for (let dayNo = low; dayNo <= high; dayNo += 1) {
+      if (!scoped.has(dayNo)) {
+        return `「reorderDay」只能重排完全落在所选日期内的连续几天（当前只改${scopeLabel}，第 ${dayNo} 天不在范围内）`;
+      }
+    }
+    return null;
+  }
+  if (name === 'addDay') {
+    const rawDayNo = (op as { day_no?: unknown }).day_no;
+    const insertDayNo = rawDayNo === undefined ? trip.days.length + 1 : rawDayNo;
+    if (
+      typeof insertDayNo !== 'number' ||
+      !Number.isInteger(insertDayNo) ||
+      insertDayNo < 1 ||
+      insertDayNo > trip.days.length + 1
+    ) {
+      return null; // 交给 applyOne 报「加天位置不合法」
+    }
+    if (!scoped.has(insertDayNo) && !scoped.has(insertDayNo - 1)) {
+      return `第 ${insertDayNo} 天的插入位置不在修改范围内（当前只改${scopeLabel}，只能在所选日期内或紧邻所选日期之后加一天）`;
+    }
+    return null;
+  }
+  if (name === 'removeDay') {
+    const dayNo = (op as { day_no?: unknown }).day_no;
+    if (typeof dayNo !== 'number' || !scoped.has(dayNo)) {
+      return `第 ${String(dayNo ?? '?')} 天不在修改范围内（当前只改${scopeLabel}）`;
+    }
+    return null;
   }
   if (DAY_LEVEL_OPS.has(name)) {
     const dayNo = (op as { day_no?: unknown }).day_no;
@@ -187,9 +248,144 @@ function sameJson(a: unknown, b: unknown): boolean {
   return deepEqualValue(a ?? null, b ?? null);
 }
 
+type TripExtraList = NonNullable<Trip['extras']>;
+
+interface ScopeDayMatch {
+  /** 每个未选中基准天（1 起）在新行程中的日号（1 起）。 */
+  mapping: Map<number, number>;
+}
+
+/** 把基准天按“选中 / 未选中”拆成：未选中锚点天，以及它们前后的选中天连续段长度。 */
+function scopeAnchorLayout(baseLen: number, scoped: Set<number>) {
+  const anchors: number[] = [];
+  for (let dayNo = 1; dayNo <= baseLen; dayNo += 1) {
+    if (!scoped.has(dayNo)) anchors.push(dayNo);
+  }
+  if (anchors.length === 0) {
+    return { anchors, prefixRun: baseLen, betweenRuns: [] as number[], suffixRun: 0 };
+  }
+  const betweenRuns: number[] = [];
+  for (let index = 0; index < anchors.length - 1; index += 1) {
+    betweenRuns.push(anchors[index + 1]! - anchors[index]! - 1);
+  }
+  const lastAnchor = anchors[anchors.length - 1]!;
+  return {
+    anchors,
+    prefixRun: anchors[0]! - 1,
+    betweenRuns,
+    suffixRun: baseLen - lastAnchor,
+  };
+}
+
 /**
- * 整份行程 JSON 粘贴时的范围校验：按天范围下，范围外天、范围外天引用的地点、
- * 全局字段（标题/决策要点/提醒/额外项）与总天数都不能变。
+ * 按天范围的新旧天对齐：未选中的基准天必须在新行程中按原顺序原样出现；
+ * 相邻未选中天之间的选中天区域可被 AI 自由重排、合并或拆成任意天数（以 AI 返回结果为准）。
+ * 若末尾选中区域被整体删掉、前一未选中天成为新的最后一天，允许改写它以补上返程交通。
+ */
+function matchScopeDays(base: Trip, next: Trip, scoped: Set<number>): ScopeDayMatch | null {
+  const baseLen = base.days.length;
+  const nextLen = next.days.length;
+  if (nextLen === 0) return null;
+  const { anchors, prefixRun, betweenRuns, suffixRun } = scopeAnchorLayout(baseLen, scoped);
+  if (anchors.length === 0) return { mapping: new Map() };
+  const anchorMatches = (anchorIndex: number, nextIndex: number): boolean => {
+    const anchorDayNo = anchors[anchorIndex]!;
+    if (deepEqualValue(base.days[anchorDayNo - 1], next.days[nextIndex])) return true;
+    return (
+      anchorIndex === anchors.length - 1 &&
+      suffixRun > 0 &&
+      nextIndex === nextLen - 1
+    );
+  };
+  const firstLayer = new Map<number, number>(); // next 下标 -> 前一个锚点的 next 下标（-1 表示第一个）
+  for (let pos = 0; pos < nextLen; pos += 1) {
+    if (prefixRun === 0 && pos !== 0) break;
+    if (anchorMatches(0, pos)) firstLayer.set(pos, -1);
+  }
+  if (firstLayer.size === 0) return null;
+  const predecessorLayers: Array<Map<number, number>> = [firstLayer];
+  for (let anchorIndex = 1; anchorIndex < anchors.length; anchorIndex += 1) {
+    const gapSelected = betweenRuns[anchorIndex - 1]!;
+    const nextLayer = new Map<number, number>();
+    for (const prevPos of predecessorLayers[anchorIndex - 1]!.keys()) {
+      if (gapSelected === 0) {
+        const pos = prevPos + 1;
+        if (pos < nextLen && !nextLayer.has(pos) && anchorMatches(anchorIndex, pos)) {
+          nextLayer.set(pos, prevPos);
+        }
+      } else {
+        for (let pos = prevPos + 1; pos < nextLen; pos += 1) {
+          if (!nextLayer.has(pos) && anchorMatches(anchorIndex, pos)) nextLayer.set(pos, prevPos);
+        }
+      }
+    }
+    if (nextLayer.size === 0) return null;
+    predecessorLayers.push(nextLayer);
+  }
+  let finalPos: number | null = null;
+  for (const pos of predecessorLayers[predecessorLayers.length - 1]!.keys()) {
+    if (suffixRun === 0 && pos !== nextLen - 1) continue;
+    finalPos = pos;
+    break;
+  }
+  if (finalPos === null) return null;
+  const mapping = new Map<number, number>();
+  let pos = finalPos;
+  for (let anchorIndex = anchors.length - 1; anchorIndex >= 0; anchorIndex -= 1) {
+    mapping.set(anchors[anchorIndex]!, pos + 1);
+    const prev = predecessorLayers[anchorIndex]!.get(pos);
+    if (prev !== undefined && prev >= 0) pos = prev;
+  }
+  return { mapping };
+}
+
+/** 额外费用（extras）校验：保留条目顺序与除 day 外的内容；选中日期上的条目可删除或调整 day。 */
+function extrasInScopeMatch(base: Trip, next: Trip, scoped: Set<number>, mapping: Map<number, number>): boolean {
+  const baseExtras = base.extras ?? [];
+  const nextExtras = next.extras ?? [];
+  const stripDay = (extra: TripExtraList[number]): Record<string, unknown> => {
+    const copy: Record<string, unknown> = { ...extra };
+    delete copy['day'];
+    return copy;
+  };
+  const entryMatches = (before: TripExtraList[number], after: TripExtraList[number]): boolean => {
+    if (!deepEqualValue(stripDay(before), stripDay(after))) return false;
+    if (before.day === undefined) return after.day === undefined;
+    if (scoped.has(before.day)) {
+      return (
+        typeof after.day === 'number' &&
+        Number.isInteger(after.day) &&
+        after.day >= 1 &&
+        after.day <= next.days.length
+      );
+    }
+    const mapped = mapping.get(before.day);
+    return mapped !== undefined && after.day === mapped;
+  };
+  const dp: boolean[][] = Array.from({ length: baseExtras.length + 1 }, () =>
+    new Array<boolean>(nextExtras.length + 1).fill(false),
+  );
+  dp[0]![0] = true;
+  for (let i = 0; i <= baseExtras.length; i += 1) {
+    for (let j = 0; j <= nextExtras.length; j += 1) {
+      if (!dp[i]![j]) continue;
+      if (i < baseExtras.length) {
+        const extra = baseExtras[i]!;
+        if (extra.day !== undefined && scoped.has(extra.day)) dp[i + 1]![j] = true;
+        if (j < nextExtras.length && entryMatches(extra, nextExtras[j]!)) dp[i + 1]![j + 1] = true;
+      }
+    }
+  }
+  return dp[baseExtras.length]![nextExtras.length] === true;
+}
+
+/**
+ * 整份行程 JSON 粘贴 / 补丁应用后的范围校验。
+ *
+ * 按天范围下：
+ * - 全局字段（标题/决策要点/提醒）不变；额外费用只能随所选日期调整天数或删除所选日期的条目。
+ * - 范围外天（未选中）必须按原顺序原样保留；范围外天引用的地点不能改。
+ * - 相邻未选中天之间的选中天区域可被 AI 自由重排、合并或拆成任意天数，不以固定增删天数或条数写死。
  */
 export function checkTripInEditScope(base: Trip, next: Trip, rawScope?: TripEditScope | null): TripIssue[] {
   const scope = normalizeTripEditScope(rawScope);
@@ -201,22 +397,41 @@ export function checkTripInEditScope(base: Trip, next: Trip, rawScope?: TripEdit
     issues.push({ severity: 'blocking', code: 'TRIP_SCOPE_VIOLATION', path, message });
   };
 
-  if (next.days.length !== base.days.length) {
-    push('days', `当前只允许修改${scopeLabel}，不能改变行程总天数（原 ${base.days.length} 天，新 ${next.days.length} 天）`);
-  }
   if (!sameJson(base.title, next.title)) push('title', `当前只允许修改${scopeLabel}，不能修改行程标题`);
   if (!sameJson(base.summary, next.summary)) push('summary', `当前只允许修改${scopeLabel}，不能修改决策要点`);
   if (!sameJson(base.reminders, next.reminders)) push('reminders', `当前只允许修改${scopeLabel}，不能修改提醒`);
-  if (!sameJson(base.extras, next.extras)) push('extras', `当前只允许修改${scopeLabel}，不能修改额外费用`);
 
-  const maxDays = Math.max(base.days.length, next.days.length);
-  for (let index = 0; index < maxDays; index += 1) {
-    const dayNo = index + 1;
-    if (scoped.has(dayNo)) continue;
-    const before = base.days[index];
-    const after = next.days[index];
-    if (!before || !after || !deepEqualValue(before, after)) {
-      push(`days[${index}]`, `第 ${dayNo} 天不在修改范围内（当前只改${scopeLabel}），内容必须保持不变`);
+  const baseLen = base.days.length;
+  const nextLen = next.days.length;
+  if (baseLen === nextLen) {
+    // 天数不变：给出精确到哪一天的越界提示；选中天可任意改写。
+    let layoutOk = true;
+    for (let index = 0; index < baseLen; index += 1) {
+      const dayNo = index + 1;
+      if (scoped.has(dayNo)) continue;
+      if (!deepEqualValue(base.days[index], next.days[index])) {
+        layoutOk = false;
+        push(`days[${index}]`, `第 ${dayNo} 天不在修改范围内（当前只改${scopeLabel}），内容必须保持不变`);
+      }
+    }
+    if (layoutOk) {
+      const identity = new Map<number, number>();
+      for (let dayNo = 1; dayNo <= baseLen; dayNo += 1) {
+        if (!scoped.has(dayNo)) identity.set(dayNo, dayNo);
+      }
+      if (!extrasInScopeMatch(base, next, scoped, identity)) {
+        push('extras', `当前只允许修改${scopeLabel}，额外费用只能随所选日期调整天数或删除所选日期的条目`);
+      }
+    }
+  } else {
+    const match = matchScopeDays(base, next, scoped);
+    if (!match) {
+      push(
+        'days',
+        `按天修改只能在${scopeLabel}内重排、合并或拆分天数，范围外天必须按原顺序原样保留`,
+      );
+    } else if (!extrasInScopeMatch(base, next, scoped, match.mapping)) {
+      push('extras', `当前只允许修改${scopeLabel}，额外费用只能随所选日期调整天数或删除所选日期的条目`);
     }
   }
 

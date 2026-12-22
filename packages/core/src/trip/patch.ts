@@ -55,7 +55,9 @@ export function describeTripEditScope(scope: TripEditScope | undefined, dayCount
   const normalized = normalizeTripEditScope(scope);
   if (normalized.kind === 'days') {
     const days = normalized.day_nos.filter((n) => n >= 1 && n <= dayCount);
-    if (days.length > 0) return `只修改第 ${days.join('、')} 天（其余天、全局字段与天数保持不变）`;
+    if (days.length > 0) {
+      return `只修改第 ${days.join('、')} 天（可在所选日期范围内按需重排、合并或拆分天数，具体以你返回的方案为准；其余天与全局字段保持不变）`;
+    }
   }
   return '修改整份行程（可增删或重排天数）';
 }
@@ -195,9 +197,9 @@ const OPS_GUIDE = `可用操作（ops 数组按顺序执行，未涉及的内容
 - {"op":"addReminder","reminder":{"category":"订票时机|避寒|穿衣|关键节点|风险|吃食","text":"…"}}（在现有提醒后追加一条；要求「加一条提醒」时必须用它，不要用 setReminders 覆盖已有提醒）
 - {"op":"setExtras","extras":[{"day":2,"label":"…","low":0,"high":0}]}
 - {"op":"replaceDay","day_no":2,"day":{"title":"…","steps":[{"place":"地点 id","do":"…"}],"meals":{},"night":{"area":"片区地点 id","cost":{"low":120,"high":200}},"note":"…"}}（整日替换；只改选中日时可用，新天 steps 至少 1 步、步骤 id 全局唯一可省略由程序生成）
-- {"op":"addDay","day_no":3,"day":{…同上结构…}}（在 day_no 位置插入一天，缺省追加到末尾；仅整份范围可用）
-- {"op":"removeDay","day_no":2}（仅整份范围可用；至少保留 1 天；删除后其余天自动前移、日期与预算重算）
-- {"op":"reorderDay","from_day_no":2,"to_day_no":4}（仅整份范围可用）
+- {"op":"addDay","day_no":3,"day":{…同上结构…}}（在 day_no 位置插入一天，缺省追加到末尾；按天范围可插在所选日期内或紧邻所选日期之后，可多次使用把所选日期扩成更多天，新增天自动纳入范围）
+- {"op":"removeDay","day_no":2}（至少保留 1 天；整份范围可删任意一天；按天范围只能删除所选日期中的天，可按需多次使用压缩所选日期；若删掉的是最后一天，可同步改写新的最后一天补上返程交通；删除后其余天自动前移、日期与预算重算）
+- {"op":"reorderDay","from_day_no":2,"to_day_no":3}（整份范围任意重排；按天范围只能重排完全落在所选日期内的连续几天）
 金额为人民币元整数、low ≤ high；move/ticket/meal 默认按人，night 默认按组。步骤 id 必须全局唯一（新增步骤可省略 id，由程序生成）。可选 start_time 为 24 小时 HH:MM；steps 的 slot 必须单调 morning→afternoon→evening，step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs（系统会转换），不确定就省略，不要编造；地点 name 用地图可搜索的真实名称，禁止编造「XX餐馆聚集区」「XX住宿片区」「XX镇本地餐馆」等聚合名，餐饮无具体店名时用真实街道 / 美食街 / 商圈名。`;
 
 /**
@@ -219,7 +221,7 @@ export function buildTripPatchLayeredPrompt(input: TripPatchPromptInput): AiLaye
       '【输出示例（内容仅示意格式）】',
       '{"reply":"第二天下午改走杨家界慢线","ops":[{"op":"setStepDo","step_id":"d2-3","do":"杨家界慢慢走，看天然长城"},{"op":"addReminder","reminder":{"category":"穿衣","text":"穿防滑徒步鞋"}}]}',
       '',
-      '约束：只改与要求相关的部分；若用户消息给出【修改范围】，只允许修改该范围内的内容，范围外的天、全局字段和整份结构操作会被程序拒绝；要改某天金额请改该天的餐食/住宿/交通或地点门票等真实载体，不要编造价格凑预算，增减天数时同步重排住宿、返程与预算。修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；新增或修改地点时尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
+      '约束：只改与要求相关的部分；若用户消息给出【修改范围】，只允许修改该范围内的内容：按天范围可在所选日期范围内按需重排、合并或拆分天数（用 addDay 时插入位置须在所选日期内或紧邻所选日期之后，可多次 addDay 扩成更多天；用 removeDay 只能删除所选日期中的天，可多次 removeDay 压缩天数；删除最后一天时可同步改写新的最后一天补上返程交通），天数以你返回的方案为准，范围外的天、全局字段与重排范围外天会被程序拒绝；要改某天金额请改该天的餐食/住宿/交通或地点门票等真实载体，不要编造价格凑预算，增减天数时同步重排住宿、返程与预算。修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；新增或修改地点时尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
       '',
       '只输出一个 JSON 对象，格式：{"reply":"一句话说明改了什么","ops":[…]}（不要解释、不要代码围栏）。',
     ].join('\n'),
@@ -275,7 +277,7 @@ export function buildTripFullEditPrompt(input: TripFullEditPromptInput): string 
     '【修改要求】',
     input.extra_requirements?.trim() || '（未提供具体修改要求）',
     '',
-    `约束：保持 "v": 1 与行程结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变${scopedDays ? '；本次只允许改选中日期，其余天、标题/决策要点/提醒/额外开销与总天数必须原样保留' : ''}；每天 steps 有序且首尾交通合理，steps 的 slot 单调 morning→afternoon→evening，已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地，非最后一天有 night；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不要编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）。`,
+    `约束：保持 "v": 1 与行程结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变${scopedDays ? '；本次只允许改选中日期（可在选中日期范围内按需重排、合并或拆分天数，具体以你返回的方案为准；删掉最后一天时可同步改写新的最后一天补上返程交通；范围外天、标题/决策要点/提醒必须原样保留，额外开销的天数随增删同步调整）' : ''}；每天 steps 有序且首尾交通合理，steps 的 slot 单调 morning→afternoon→evening，已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地，非最后一天有 night；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不要编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）。`,
     '',
     '只输出一个完整行程 JSON 对象（以 {"v":1 开头），不要解释、不要 HTML、不要代码围栏。',
   ].join('\n');

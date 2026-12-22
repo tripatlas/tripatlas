@@ -55,7 +55,7 @@ describe('TripEditScope 规范化与范围守卫', () => {
     ).toEqual({ kind: 'days', day_nos: [1, 2, 3] });
     expect(normalizeTripEditScope({ kind: 'days', day_nos: [] })).toEqual({ kind: 'all' });
     expect(describeTripEditScope({ kind: 'days', day_nos: [2, 4] }, 4)).toBe(
-      '只修改第 2、4 天（其余天、全局字段与天数保持不变）',
+      '只修改第 2、4 天（可在所选日期范围内按需重排、合并或拆分天数，具体以你返回的方案为准；其余天与全局字段保持不变）',
     );
     expect(describeTripEditScope({ kind: 'all' }, 4)).toContain('修改整份行程');
   });
@@ -104,18 +104,59 @@ describe('TripEditScope 规范化与范围守卫', () => {
       run([{ op: 'moveStep', step_id: day2Step, to_day_no: 2, to_index: 0 }]).days[1]?.steps[0]?.id,
     ).toBe(day2Step);
 
-    // 全局字段与结构性天级操作仅整份可用
+    // 全局字段与整天重排仅整份可用
     for (const op of [
       { op: 'setTitle', title: '越界' },
       { op: 'setReminders', reminders: [] },
       { op: 'setExtras', extras: [] },
-      { op: 'addDay', day: makeDay(base) },
-      { op: 'removeDay', day_no: 1 },
       { op: 'reorderDay', from_day_no: 1, to_day_no: 2 },
     ] as TripOp[]) {
       expect(() => run([op])).toThrow(TripOpScopeError);
     }
-    expect(() => run([{ op: 'addDay', day: makeDay(base) }])).toThrow(/增删或重排天数/);
+    expect(() => run([{ op: 'reorderDay', from_day_no: 1, to_day_no: 2 }])).toThrow(
+      /只能重排完全落在所选日期内/,
+    );
+
+    // 按天范围也能加减天：只能把所选日期扩成多一天（插在所选日期内或紧邻其后）或从所选日期中删一天
+    expect(() =>
+      run([{ op: 'addDay', day_no: 4, day: makeDay(base, { title: '插在范围外' }) }]),
+    ).toThrow(/第 4 天的插入位置不在修改范围内/);
+    expect(() => run([{ op: 'removeDay', day_no: 1 }])).toThrow(/第 1 天不在修改范围内/);
+    const expanded = run([
+      { op: 'addDay', day_no: 2, day: makeDay(base, { title: '扩出来的新一天' }) },
+      { op: 'setDayTitle', day_no: 2, title: '新天可继续编辑' },
+      { op: 'setDayTitle', day_no: 3, title: '原第 2 天顺延后仍可编辑' },
+    ]);
+    expect(expanded.days).toHaveLength(5);
+    expect(expanded.days[1]?.title).toBe('新天可继续编辑');
+    expect(expanded.days[2]?.title).toBe('原第 2 天顺延后仍可编辑');
+    expect(expanded.days[0]?.title).toBe(base.days[0]?.title);
+    expect(expanded.days[3]?.title).toBe(base.days[2]?.title);
+    expect(() =>
+      run([
+        { op: 'addDay', day_no: 3, day: makeDay(base, { title: '扩展在所选之后' }) },
+        { op: 'setDayTitle', day_no: 1, title: '范围外仍拒绝' },
+      ]),
+    ).toThrow(/第 1 天不在修改范围内/);
+
+    expect(() =>
+      run([
+        { op: 'removeDay', day_no: 2 },
+        { op: 'setDayTitle', day_no: 2, title: '所选日期删完后不可继续改' },
+      ]),
+    ).toThrow(/所选日期已从行程中删除/);
+    const twoDayScope: TripEditScope = { kind: 'days', day_nos: [2, 3] };
+    const merged = applyTripOps(
+      base,
+      [
+        { op: 'removeDay', day_no: 2 },
+        { op: 'setDayTitle', day_no: 2, title: '原第 3 天前移后仍可编辑' },
+      ],
+      { scope: twoDayScope },
+    );
+    expect(merged.days).toHaveLength(3);
+    expect(merged.days[1]?.title).toBe('原第 3 天前移后仍可编辑');
+    expect(merged.days[0]?.title).toBe(base.days[0]?.title);
 
     // 地点被范围外天引用 → 不能改名/删除/覆盖；新地点可建
     expect(() => run([{ op: 'setPlaceName', place_id: day1Place, name: '越界改名' }])).toThrow(
@@ -452,7 +493,8 @@ describe('切片、提示词与补丁的修改范围', () => {
     });
     expect(fullPrompt).toContain('【修改范围】');
     expect(fullPrompt).toContain('只修改第 1、3 天');
-    expect(fullPrompt).toContain('其余天、标题/决策要点/提醒/额外开销与总天数必须原样保留');
+    expect(fullPrompt).toContain('本次只允许改选中日期（可在选中日期范围内按需重排、合并或拆分天数');
+    expect(fullPrompt).toContain('范围外天、标题/决策要点/提醒必须原样保留');
 
     // 第 1 天越界 → invalid_op + TRIP_SCOPE_VIOLATION + 第几条操作说明
     const out = parseTripPatchValue(
@@ -473,15 +515,42 @@ describe('切片、提示词与补丁的修改范围', () => {
       expect(out.issues[0]?.code).toBe('TRIP_SCOPE_VIOLATION');
     }
 
-    // 按天范围增删天 → 范围错误
-    const addDayOut = parseTripPatchValue(
+    // 按天范围不能删范围外的天；但可以把所选一天扩成两天、或删除所选的这一天
+    const removeOutside = parseTripPatchValue(
       { ops: [{ op: 'removeDay', day_no: 1 }] },
       { plan: ZHANGJIAJIE_PLAN, base_trip: base, scope },
     );
-    expect(addDayOut.ok).toBe(false);
-    if (!addDayOut.ok) {
-      expect(addDayOut.failure_kind).toBe('invalid_op');
-      expect(addDayOut.message).toContain('补丁超出修改范围');
+    expect(removeOutside.ok).toBe(false);
+    if (!removeOutside.ok) {
+      expect(removeOutside.failure_kind).toBe('invalid_op');
+      expect(removeOutside.message).toContain('补丁超出修改范围');
+    }
+    const scopedAdd = parseTripPatchValue(
+      {
+        ops: [
+          { op: 'addDay', day_no: 2, day: makeDay(base, { title: '扩出来的第 2 天' }) },
+          { op: 'setDayTitle', day_no: 3, title: '原第 2 天顺延' },
+        ],
+      },
+      { plan: ZHANGJIAJIE_PLAN, base_trip: base, scope },
+    );
+    expect(scopedAdd.ok).toBe(true);
+    if (scopedAdd.ok) {
+      expect(scopedAdd.trip.days).toHaveLength(5);
+      expect(scopedAdd.trip.days[1]?.title).toBe('扩出来的第 2 天');
+      expect(scopedAdd.trip.days[2]?.title).toBe('原第 2 天顺延');
+      expect(scopedAdd.trip.days[0]?.title).toBe(base.days[0]?.title);
+      expect(scopedAdd.view.meta.days).toBe(5);
+    }
+    const scopedRemove = parseTripPatchValue(
+      { ops: [{ op: 'removeDay', day_no: 2 }] },
+      { plan: ZHANGJIAJIE_PLAN, base_trip: base, scope },
+    );
+    expect(scopedRemove.ok).toBe(true);
+    if (scopedRemove.ok) {
+      expect(scopedRemove.trip.days).toHaveLength(3);
+      expect(scopedRemove.trip.days[1]?.title).toBe(base.days[2]?.title);
+      expect(scopedRemove.view.meta.days).toBe(3);
     }
 
     // 只改选中第 2 天 → 通过并重新编译
@@ -512,6 +581,61 @@ describe('切片、提示词与补丁的修改范围', () => {
     }
   });
 
+  it('范围天数不写死：选中区域可被 AI 拆成更多天或合并为更少天，其余天仍原样保留', () => {
+    const base = golden();
+    const scope: TripEditScope = { kind: 'days', day_nos: [2] };
+
+    // 例如选“放慢节奏”后，AI 把所选第 2 天从 1 天拆成 3 天（+2 天）→ 接受
+    const expanded = JSON.parse(JSON.stringify(base)) as Trip;
+    const day2 = base.days[1]!;
+    const pieces = ['第 2 天前半', '第 2 天中段', '第 2 天收尾'].map((title) => {
+      const copy = JSON.parse(JSON.stringify(day2)) as TripDay;
+      copy.title = title;
+      copy.steps = copy.steps.map((step, index) => ({ ...step, id: `split-${index + 1}` }));
+      return copy;
+    });
+    expanded.days.splice(1, 1, ...pieces);
+    expect(expanded.days).toHaveLength(6);
+    expect(checkTripInEditScope(base, expanded, scope)).toEqual([]);
+
+    // 所选第 2 天也可以被整体合并掉（变成 0 天）→ 接受
+    const removed = JSON.parse(JSON.stringify(base)) as Trip;
+    removed.days.splice(1, 1);
+    expect(removed.days).toHaveLength(3);
+    expect(checkTripInEditScope(base, removed, scope)).toEqual([]);
+
+    // 但借机改范围外第 1 天仍被拒绝
+    const bad = JSON.parse(JSON.stringify(expanded)) as Trip;
+    bad.days[0]!.title = '越界改第 1 天';
+    expect(checkTripInEditScope(base, bad, scope).map((i) => i.path)).toContain('days');
+
+    // 补丁协议同样支持多次 addDay/removeDay 任意增减所选区域的天数
+    const extraDayA = makeDay(base, {
+      title: '放慢后的第 2 天',
+      steps: [{ id: 'extra-a', place: base.days[1]!.steps[0]!.place, do: '慢慢逛前半段' }],
+    });
+    const extraDayB = makeDay(base, {
+      title: '放慢后的第 3 天',
+      steps: [{ id: 'extra-b', place: base.days[1]!.steps[0]!.place, do: '慢慢逛后半段' }],
+    });
+    const parsed = parseTripPatchValue(
+      {
+        ops: [
+          { op: 'addDay', day_no: 2, day: extraDayA },
+          { op: 'addDay', day_no: 3, day: extraDayB },
+          { op: 'setDayTitle', day_no: 4, title: '原第 2 天顺延到第 4 天' },
+        ],
+      },
+      { plan: ZHANGJIAJIE_PLAN, base_trip: base, scope },
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.trip.days).toHaveLength(6);
+      expect(parsed.trip.days[3]?.title).toBe('原第 2 天顺延到第 4 天');
+      expect(parsed.trip.days[0]?.title).toBe(base.days[0]?.title);
+    }
+  });
+
   it('checkTripInEditScope：整份 JSON 校验范围外天/全局字段/总天数/共享地点', () => {
     const base = golden();
     const scope: TripEditScope = { kind: 'days', day_nos: [2] };
@@ -528,6 +652,37 @@ describe('切片、提示词与补丁的修改范围', () => {
 
     const dayRemoved = applyTripOps(good, [{ op: 'removeDay', day_no: 4 }]);
     expect(checkTripInEditScope(base, dayRemoved, scope).some((i) => i.path === 'days')).toBe(true);
+
+    // 所选第 2 天扩成 2 天 / 压缩少 1 天：布局合法且通过校验
+    const expanded = applyTripOps(base, [
+      { op: 'addDay', day_no: 2, day: makeDay(base, { title: '扩出来的新一天' }) },
+    ]);
+    expect(checkTripInEditScope(base, expanded, scope)).toEqual([]);
+    const compressed = applyTripOps(base, [{ op: 'removeDay', day_no: 2 }]);
+    expect(checkTripInEditScope(base, compressed, scope)).toEqual([]);
+    // 只选最后一天也能压缩：删掉后允许改写新的最后一天补上返程交通
+    const lastDayScope: TripEditScope = { kind: 'days', day_nos: [4] };
+    const shorterFromLast = applyTripOps(
+      base,
+      [
+        { op: 'removeDay', day_no: 4 },
+        { op: 'setDayTitle', day_no: 3, title: '新的最后一天' },
+      ],
+      { scope: lastDayScope },
+    );
+    expect(shorterFromLast.days).toHaveLength(3);
+    expect(shorterFromLast.days[2]?.title).toBe('新的最后一天');
+    expect(checkTripInEditScope(base, shorterFromLast, lastDayScope)).toEqual([]);
+    // 压缩所选一天却顺手改了范围外第 1 天 → 仍拦截
+    const compressedBad = JSON.parse(JSON.stringify(compressed)) as Trip;
+    compressedBad.days[0]!.title = '顺手越界';
+    expect(checkTripInEditScope(base, compressedBad, scope).map((i) => i.path)).toContain('days');
+    // 多删一天（超出 ±1）→ 拦截
+    const tooShort = applyTripOps(base, [
+      { op: 'removeDay', day_no: 2 },
+      { op: 'removeDay', day_no: 2 },
+    ]);
+    expect(checkTripInEditScope(base, tooShort, scope).some((i) => i.path === 'days')).toBe(true);
 
     const sharedPlaceId = base.days[0]!.steps[0]!.place;
     const sharedChanged = JSON.parse(JSON.stringify(good)) as Trip;
