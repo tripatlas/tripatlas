@@ -243,10 +243,17 @@ describe('分享页三约束（源码门禁）', () => {
     expect(source).toContain('账单不包含在分享内容中');
   });
 
-  it('高度自适应：flex 列布局 + 行程容器 flex:1，不硬编码 calc(100vh - …)', () => {
-    expect(source).toMatch(/minHeight:\s*'100vh'/);
-    expect(source).toMatch(/flexDirection:\s*'column'/);
-    expect(source).toMatch(/flex:\s*1/);
+  it('高度自适应：定高壳层 + 行程容器 flex:1，不硬编码 calc(100vh - …)', () => {
+    const css = readFileSync(path.join(ONLINE_UI, 'styles', 'global.css'), 'utf8');
+    const shellRule = css.match(/\.ta-share-shell\{[^}]*\}/)?.[0] ?? '';
+    const tripRule = css.match(/\.ta-share-trip\{[^}]*\}/)?.[0] ?? '';
+    expect(source).toContain('ta-share-shell');
+    expect(source).toContain('ta-share-trip');
+    expect(shellRule).toMatch(/display:\s*flex/);
+    expect(shellRule).toMatch(/flex-direction:\s*column/);
+    expect(shellRule).toMatch(/100d?vh/);
+    expect(tripRule).toMatch(/flex:\s*1/);
+    expect(tripRule).toMatch(/min-height:\s*0/);
     expect(source).not.toMatch(/calc\(100vh\s*-/);
   });
 });
