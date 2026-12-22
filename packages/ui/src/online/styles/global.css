@@ -5623,7 +5623,9 @@ article.daycard > .ta-rec__panel{
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-  min-height: 32px;
+  min-height: 44px;
+  padding: 8px 12px;
+  box-sizing: border-box;
   list-style: none;
   cursor: pointer;
   font-size: 13px;
@@ -5631,19 +5633,53 @@ article.daycard > .ta-rec__panel{
   line-height: 1.4;
   color: var(--ink);
   user-select: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.ta-config-advanced > summary:hover{
+  border-color: var(--accent-line);
+  background: var(--surface-2);
+}
+.ta-config-advanced[open] > summary{
+  border-color: var(--accent-line);
 }
 .ta-config-advanced > summary::-webkit-details-marker{
   display: none;
 }
-.ta-config-advanced > summary::after{
-  content: '展开';
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--accent);
+.ta-config-advanced__title{
+  color: var(--ink);
 }
-.ta-config-advanced[open] > summary::after{
-  content: '收起';
+.ta-config-advanced__toggle{
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px 8px 3px 10px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.ta-config-advanced__toggle svg{
+  flex: none;
+  transition: transform 0.16s ease;
+}
+.ta-config-advanced__toggle-label--open{
+  display: none;
+}
+.ta-config-advanced[open] .ta-config-advanced__toggle-label--closed{
+  display: none;
+}
+.ta-config-advanced[open] .ta-config-advanced__toggle-label--open{
+  display: inline;
+}
+.ta-config-advanced[open] .ta-config-advanced__toggle svg{
+  transform: rotate(90deg);
 }
 .ta-config-advanced__summary{
   font-size: 12px;
@@ -5656,7 +5692,7 @@ article.daycard > .ta-rec__panel{
   margin-top: 12px;
 }
 .ta-config-advanced__hint{
-  margin: 0;
+  margin: 10px 2px 0;
   font-size: 12px;
   line-height: 1.6;
   color: var(--sub);

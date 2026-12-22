@@ -139,6 +139,16 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
     expect(screen.getByText(/low \+8192、medium \+12288、high 或供应商默认 \+16384/)).toBeTruthy();
   });
 
+  it('高级生成参数折叠入口带明确的展开/收起按钮与箭头', () => {
+    const { container } = render(<Harness initial={baseForm()} />);
+    const summary = container.querySelector('.ta-config-advanced > summary');
+    expect(summary?.querySelector('.ta-config-advanced__title')?.textContent).toBe('生成参数（高级）');
+    const toggle = summary?.querySelector('.ta-config-advanced__toggle');
+    expect(toggle?.textContent).toContain('展开');
+    expect(toggle?.textContent).toContain('收起');
+    expect(toggle?.querySelector('svg')).toBeTruthy();
+  });
+
   it('高级生成参数统一使用平台 MUI 下拉与菜单', () => {
     const { container } = render(<Harness initial={baseForm()} />);
     expect(container.querySelector('select')).toBeNull();

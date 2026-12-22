@@ -24,6 +24,7 @@ import type {
   AiReasoningEffort,
   AiTimeoutMode,
 } from '../types/ai.js';
+import { Icon } from './Icon.js';
 
 /** 表单值。 */
 export interface AiFormValue {
@@ -423,11 +424,20 @@ export function AiConfigFields({
 
       <details className="ta-config-advanced">
         <summary>
-          生成参数（高级）
+          <span className="ta-config-advanced__title">生成参数（高级）</span>
           <span className="ta-config-advanced__summary">
             {advancedCustomized
               ? `${reasoningLabel} · 输出 ${maxTokensSummary} · 超时 ${timeoutSummary}`
               : '跟随模型默认'}
+          </span>
+          <span className="ta-config-advanced__toggle">
+            <span className="ta-config-advanced__toggle-label ta-config-advanced__toggle-label--closed">
+              展开
+            </span>
+            <span className="ta-config-advanced__toggle-label ta-config-advanced__toggle-label--open">
+              收起
+            </span>
+            <Icon name="chevron-right" size={16} />
           </span>
         </summary>
         <p className="ta-config-advanced__hint">
