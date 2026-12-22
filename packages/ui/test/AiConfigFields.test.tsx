@@ -34,16 +34,38 @@ function baseForm(overrides: Partial<AiFormValue> = {}): AiFormValue {
   };
 }
 
-function optionValues(select: HTMLSelectElement): string[] {
-  return Array.from(select.options).map((option) => option.value);
+function optionValues(testId: string): string[] {
+  const combobox = screen.getByTestId(testId).closest('.MuiInputBase-root')?.querySelector<HTMLElement>('[role="combobox"]');
+  if (!combobox) throw new Error(`未找到下拉控件：${testId}`);
+  fireEvent.mouseDown(combobox);
+  const lists = document.querySelectorAll<HTMLElement>('.MuiMenu-list');
+  const list = lists[lists.length - 1];
+  if (!list) throw new Error(`未打开下拉菜单：${testId}`);
+  const values = Array.from(list.querySelectorAll<HTMLElement>('[role="option"]')).map(
+    (option) => option.getAttribute('data-value') ?? '',
+  );
+  const backdrops = document.querySelectorAll<HTMLElement>('.MuiModal-backdrop');
+  const backdrop = backdrops[backdrops.length - 1];
+  if (backdrop) fireEvent.click(backdrop);
+  return values;
+}
+
+function selectedLabel(testId: string): string {
+  return (
+    screen
+      .getByTestId(testId)
+      .closest('.MuiInputBase-root')
+      ?.querySelector('.MuiSelect-select')?.textContent ?? ''
+  );
 }
 
 describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () => {
   it('未知服务商仅允许跟随默认，选择已知网关后开放对应档位', () => {
     render(<Harness initial={baseForm({ base_url: 'https://custom.example.com/v1', model: 'gpt-5' })} />);
-    const select = screen.getByTestId('t-reasoning-effort') as HTMLSelectElement;
+    const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
     expect(select.disabled).toBe(true);
-    expect(optionValues(select)).toEqual(['provider_default']);
+    expect(select.value).toBe('provider_default');
+    expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
     expect(screen.getByText(/未声明统一的思考强度选项/)).toBeTruthy();
 
     fireEvent.change(screen.getByTestId('t-base-url'), {
@@ -51,14 +73,14 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
     });
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'deepseek-v4.1-flash' } });
     expect(select.disabled).toBe(false);
-    expect(optionValues(select)).toEqual(['provider_default', 'none', 'low', 'high']);
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'high']);
 
     fireEvent.change(screen.getByTestId('t-reasoning-effort'), { target: { value: 'none' } });
     expect(select.value).toBe('none');
 
     // 同网关其他模型支持全部档位时保留已选 none。
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'other-model' } });
-    expect(optionValues(select)).toEqual(['provider_default', 'none', 'low', 'medium', 'high']);
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'medium', 'high']);
     expect(select.value).toBe('none');
 
     // OpenCode 按量入口同样开放思考强度。
@@ -67,7 +89,7 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
     });
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'deepseek-v4.1-flash' } });
     expect(select.disabled).toBe(false);
-    expect(optionValues(select)).toEqual(['provider_default', 'none', 'low', 'high']);
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'high']);
     expect(select.value).toBe('none');
   });
 
@@ -82,14 +104,14 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
         })}
       />,
     );
-    const select = screen.getByTestId('t-reasoning-effort') as HTMLSelectElement;
+    const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
     expect(select.value).toBe('high');
 
     // 手动把地址改到不支持统一思考强度的服务商时同样回退。
     fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: 'https://custom.example.com/v1' } });
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
-    expect(optionValues(select)).toEqual(['provider_default']);
+    expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
   });
 
   it('保存过的当前模型不支持档位会归一化显示为默认', () => {
@@ -102,9 +124,9 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
         })}
       />,
     );
-    const select = screen.getByTestId('t-reasoning-effort') as HTMLSelectElement;
+    const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
     expect(select.value).toBe('provider_default');
-    expect(optionValues(select)).toEqual(['provider_default', 'none', 'low', 'high']);
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'high']);
 
     fireEvent.change(screen.getByTestId('t-protocol'), { target: { value: 'anthropic_messages' } });
     expect(select.disabled).toBe(true);
@@ -115,5 +137,17 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
     render(<Harness initial={baseForm()} />);
     expect(screen.getByText(/1–7 天 24576 \/ 8–15 天 32768 \/ 16 天以上 49152/)).toBeTruthy();
     expect(screen.getByText(/low \+8192、medium \+12288、high 或供应商默认 \+16384/)).toBeTruthy();
+  });
+
+  it('高级生成参数统一使用平台 MUI 下拉与菜单', () => {
+    const { container } = render(<Harness initial={baseForm()} />);
+    expect(container.querySelector('select')).toBeNull();
+    for (const testId of ['t-reasoning-effort', 't-max-tokens-mode', 't-timeout-mode']) {
+      const root = screen.getByTestId(testId).closest('.MuiInputBase-root');
+      expect(root?.querySelector('.MuiSelect-select')).toBeTruthy();
+      expect(root?.querySelector('.MuiSelect-icon')).toBeTruthy();
+    }
+    expect(optionValues('t-max-tokens-mode')).toEqual(['auto', 'unlimited', 'custom']);
+    expect(optionValues('t-timeout-mode')).toEqual(['auto', 'unlimited', 'custom']);
   });
 });

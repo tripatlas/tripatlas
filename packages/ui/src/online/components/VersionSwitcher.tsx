@@ -9,6 +9,8 @@
  * （`source = 'restore'`，`note = 回退自 vN`），而不是原地回退。
  */
 
+import MenuItem from '@mui/material/MenuItem';
+import TextField from '@mui/material/TextField';
 import type { ItineraryVersionSummary } from '../types/domain.js';
 
 /** 版本切换器属性。 */
@@ -72,30 +74,22 @@ export function VersionSwitcher({
   const viewingHistory = Boolean(current && activeVersionId && current.id !== activeVersionId);
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <span className="ta-muted ta-small">版本</span>
-        <select
-          value={current?.id ?? ''}
-          disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
-          data-testid="version-switcher"
-          style={{
-            border: '1px solid var(--line)',
-            borderRadius: 'var(--radius-sm)',
-            background: 'var(--card)',
-            color: 'var(--ink)',
-            padding: '4px 8px',
-            fontSize: 12.5,
-            fontFamily: 'inherit',
-          }}
-        >
-          {versions.map((version) => (
-            <option key={version.id} value={version.id} data-source={version.source}>
-              {versionOptionLabel(version, version.id === activeVersionId)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <TextField
+        select
+        size="small"
+        label="版本"
+        value={current?.id ?? ''}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        SelectProps={{ inputProps: { 'data-testid': 'version-switcher' } }}
+        sx={{ minWidth: 170, '& .MuiInputBase-root': { fontSize: 12.5 } }}
+      >
+        {versions.map((version) => (
+          <MenuItem key={version.id} value={version.id} data-source={version.source}>
+            {versionOptionLabel(version, version.id === activeVersionId)}
+          </MenuItem>
+        ))}
+      </TextField>
       {viewingHistory && onRestore ? (
         <button
           type="button"

@@ -121,6 +121,63 @@ export const appTheme: Theme = createTheme({
         },
       },
     },
+    MuiSelect: {
+      styleOverrides: {
+        icon: {
+          color: token('--accent'),
+          fontSize: 24,
+          right: 9,
+          transition: 'transform 150ms ease, color 150ms ease',
+          '&.Mui-disabled': { color: token('--muted') },
+        },
+      },
+    },
+    MuiMenu: {
+      styleOverrides: {
+        paper: {
+          marginTop: 6,
+          border: `1px solid ${token('--line')}`,
+          borderRadius: tokenRadius('--radius-lg'),
+          backgroundColor: token('--card'),
+          boxShadow: token('--shadow-lg'),
+          color: token('--ink'),
+          overflow: 'hidden',
+        },
+        list: {
+          paddingTop: 6,
+          paddingBottom: 6,
+        },
+      },
+    },
+    MuiMenuItem: {
+      styleOverrides: {
+        root: {
+          minHeight: 36,
+          fontSize: 13.5,
+          color: token('--body-ink'),
+          '&:hover': { backgroundColor: token('--surface-2') },
+          '&.Mui-focusVisible': { backgroundColor: token('--soft') },
+          '&.Mui-selected': {
+            backgroundColor: token('--soft'),
+            color: token('--accent'),
+            fontWeight: 600,
+            '&:hover': { backgroundColor: token('--soft') },
+            '&.Mui-focusVisible': { backgroundColor: token('--soft') },
+          },
+        },
+      },
+    },
+    MuiListSubheader: {
+      styleOverrides: {
+        root: {
+          backgroundColor: token('--card'),
+          color: token('--sub'),
+          fontSize: 11.5,
+          fontWeight: 700,
+          lineHeight: '32px',
+        },
+      },
+    },
     MuiTableCell: {
       styleOverrides: {
         root: { borderColor: token('--line'), fontSize: 13 },

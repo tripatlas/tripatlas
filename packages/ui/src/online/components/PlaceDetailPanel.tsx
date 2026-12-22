@@ -19,6 +19,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import Button from '@mui/material/Button';
 import Drawer from '@mui/material/Drawer';
+import MenuItem from '@mui/material/MenuItem';
+import Select from '@mui/material/Select';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 import { CoordinateStatus, readCoordinateSource } from './coords/CoordinateStatus.js';
@@ -113,21 +115,31 @@ function SelectField(props: {
   onCommit: (key: string, value: string) => void;
 }): JSX.Element {
   const { field, onCommit } = props;
+  const labelId = `${field.testId}-label`;
   return (
-    <FieldRow label={field.label}>
-      <select
-        className="ta-form-input"
-        data-testid={field.testId}
+    <div className="ta-form-field">
+      <span className="ta-form-field__label" id={labelId}>
+        {field.label}
+      </span>
+      <Select
+        size="small"
+        labelId={labelId}
+        displayEmpty
         value={field.value}
         onChange={(event) => onCommit(field.key, event.target.value)}
+        inputProps={{ 'data-testid': field.testId }}
+        sx={{
+          fontSize: 13,
+          '& .MuiSelect-select': { py: '7px', pl: '9px' },
+        }}
       >
         {field.options.map((option) => (
-          <option key={option.value} value={option.value}>
+          <MenuItem key={option.value} value={option.value}>
             {option.label}
-          </option>
+          </MenuItem>
         ))}
-      </select>
-    </FieldRow>
+      </Select>
+    </div>
   );
 }
 

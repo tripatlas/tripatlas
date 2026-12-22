@@ -446,13 +446,12 @@ export function AiConfigFields({
           }
           disabled={disabled || !reasoningCapability.supported}
           helperText={reasoningCapability.hint}
-          SelectProps={{ native: true }}
-          inputProps={{ 'data-testid': `${testIdPrefix}-reasoning-effort` }}
+          SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-reasoning-effort` } }}
         >
           {reasoningCapability.options.map((option) => (
-            <option key={option.value} value={option.value}>
+            <MenuItem key={option.value} value={option.value}>
               {option.label}
-            </option>
+            </MenuItem>
           ))}
         </TextField>
         <TextField
@@ -465,12 +464,11 @@ export function AiConfigFields({
           }
           disabled={disabled}
           helperText="自动：1–7 天 24576 / 8–15 天 32768 / 16 天以上 49152，并叠加思考预留（low +8192、medium +12288、high 或供应商默认 +16384）。"
-          SelectProps={{ native: true }}
-          inputProps={{ 'data-testid': `${testIdPrefix}-max-tokens-mode` }}
+          SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-max-tokens-mode` } }}
         >
-          <option value="auto">自动（按行程天数）</option>
-          <option value="unlimited">不限（内置上限 65536）</option>
-          <option value="custom">自定义</option>
+          <MenuItem value="auto">自动（按行程天数）</MenuItem>
+          <MenuItem value="unlimited">不限（内置上限 65536）</MenuItem>
+          <MenuItem value="custom">自定义</MenuItem>
         </TextField>
         {value.max_tokens_mode === 'custom' ? (
           <TextField
@@ -494,12 +492,11 @@ export function AiConfigFields({
           }
           disabled={disabled}
           helperText="自动档按输出预算估算（180–600 秒）；不限档受内置上限 600 秒约束。"
-          SelectProps={{ native: true }}
-          inputProps={{ 'data-testid': `${testIdPrefix}-timeout-mode` }}
+          SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-timeout-mode` } }}
         >
-          <option value="auto">自动</option>
-          <option value="unlimited">不限（内置上限 600 秒）</option>
-          <option value="custom">自定义</option>
+          <MenuItem value="auto">自动</MenuItem>
+          <MenuItem value="unlimited">不限（内置上限 600 秒）</MenuItem>
+          <MenuItem value="custom">自定义</MenuItem>
         </TextField>
         {value.timeout_mode === 'custom' ? (
           <TextField
