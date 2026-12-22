@@ -675,7 +675,7 @@ export function DraftWorkspacePage(): JSX.Element {
   const beforeLabel =
     compareTarget === 'current'
       ? `当前 v${draft.conflict?.current_version_no ?? ''}`
-      : `改前 v${draft.base_version_no}`;
+      : `当前 v${draft.base_version_no}`;
   /** 当前对比目标是否有可看的「改前」。 */
   const canShowBefore = !isFirstVersion && activeDiff !== null;
   const missingBeforeText =

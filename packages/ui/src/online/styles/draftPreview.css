@@ -292,14 +292,19 @@
   height: 48px;
   min-height: 48px;
   padding: 0 2px;
-  margin-bottom: 10px;
+  margin-bottom: 0;
   box-sizing: border-box;
-  background: color-mix(in srgb, var(--card) 94%, transparent);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: var(--card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
+}
+
+/* 改动清单页签不再留全局下边距（给吸顶导航让位），这里补回与下方卡片的间距。 */
+.ta-workspace .ta-review-content .ta-review-changes{
+  margin-top: 10px;
 }
 
 .ta-workspace .ta-review-tab{
@@ -344,20 +349,30 @@
   border-radius: 6px;
 }
 
-/* 逐日对比：改前 / 改后与日期条组成一组导航；桌面随内容滚动，手机整体吸顶。 */
+/* 逐日对比：改后/当前与日期条同一行并整体吸顶（桌面与手机共用；超出时日期横向滚动）。 */
 .ta-workspace .ta-itinerary-nav{
+  position: sticky;
+  top: 0;
+  z-index: 9;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin: 0 -2px 10px;
+  padding: 5px 2px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-workspace .ta-review-tabs ~ .ta-review-content .ta-itinerary-nav{
+  top: 48px;
 }
 
 .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar{
-  margin: 0 0 0 auto;
-}
-
-.ta-workspace .ta-itinerary-nav .ta-day-filter{
+  flex: none;
+  width: auto;
   margin: 0;
+  padding: 0;
 }
 
 .ta-workspace .ta-itinerary-toolbar{
@@ -372,34 +387,70 @@
   box-shadow: none;
 }
 
-.ta-workspace .ta-itinerary-toolbar .ta-segmented{
-  padding: 3px;
-  background: color-mix(in srgb, var(--card) 94%, transparent);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+.ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented{
+  margin: 0;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface-2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   border: 1px solid var(--line);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 7%, transparent);
+  box-shadow: none;
 }
 
-.ta-workspace .ta-itinerary-toolbar .ta-segmented__btn{
+.ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn{
+  min-height: 32px;
+  padding: 4px 10px;
   color: var(--sub);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.ta-workspace .ta-itinerary-toolbar .ta-segmented__btn:hover{
+.ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn:hover{
   background: transparent;
   color: var(--ink);
 }
 
-.ta-workspace .ta-itinerary-toolbar .ta-segmented__btn--on,
-.ta-workspace .ta-itinerary-toolbar .ta-segmented__btn--on:hover{
-  background: var(--soft);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--soft-line);
+.ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn--on,
+.ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn--on:hover{
+  background: var(--accent);
+  color: var(--card);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 16%, transparent);
 }
 
-/* 对比目标条不再吸顶，滚动定位只需避开二级页签。 */
+.ta-workspace .ta-itinerary-nav .ta-day-filter{
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+.ta-workspace .ta-itinerary-nav .ta-day-filter__chips{
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ta-workspace .ta-itinerary-nav .ta-day-filter__chips::-webkit-scrollbar{
+  display: none;
+}
+
+.ta-workspace .ta-itinerary-nav .ta-day-chip{
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 3px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 滚动定位避开吸顶的二级页签（48px）与单行对比导航（约 49px）。 */
 .ta-workspace .ta-workspace__compare article.daycard{
-  scroll-margin-top: 62px;
+  scroll-margin-top: 108px;
 }
 
 .ta-workspace .ta-workspace__compare .ta-draft-changed,
@@ -414,7 +465,7 @@
 .ta-workspace .trip-render-host.trip-render-host--static #routebar,
 .ta-workspace .trip-render-host.trip-render-host--static .decisions,
 .ta-workspace .trip-render-host.trip-render-host--static #costsum{
-  scroll-margin-top: 62px;
+  scroll-margin-top: 108px;
 }
 
 /* 完整预览：交互式行程；桌面滚 `#side`，移动端滚 `.trip-render-host`。 */

@@ -495,9 +495,9 @@ export function DraftItineraryView({
   };
 
   const viewingBefore = view === 'before';
-  const beforeStatusName = beforeLabel.replace(/^改前\s*/, '');
+  const beforeStatusName = beforeLabel.replace(/^(?:改前|当前)\s*/, '');
   const statusText = viewingBefore
-    ? `正在查看改前（${beforeStatusName || '基准版本'}）`
+    ? `正在查看当前版本（${beforeStatusName || '基准版本'}）`
     : '正在查看改后（待采纳草稿）';
 
   return (
@@ -615,7 +615,7 @@ export function DraftItineraryView({
                 className="ta-muted ta-small ta-itinerary-placeholder ta-itinerary-placeholder--overlay"
                 data-testid="preview-before-loading"
               >
-                正在读取改前内容…
+                正在读取当前版本内容…
               </div>
             ) : beforeError ? (
               <div className="ta-notice ta-notice--danger ta-notice--stack" data-testid="preview-before-error">

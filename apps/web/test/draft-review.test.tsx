@@ -246,7 +246,7 @@ describe('改动清单跳转到完整行程的具体位置', () => {
       expect(target?.classList.contains('ta-draft-changed')).toBe(true);
     });
     expect(screen.getByTestId('preview-pane').getAttribute('data-view')).toBe('before');
-    expect(screen.getByTestId('preview-view-status').textContent).toContain('改前');
+    expect(screen.getByTestId('preview-view-status').textContent).toContain('当前');
     expect(vi.mocked(listVersions)).toHaveBeenCalledTimes(1);
   });
 
@@ -630,7 +630,7 @@ describe('版本冲突', () => {
 
     // 完整行程里点改前 → 加载基准 v5
     fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
-    expect(screen.getByTestId('preview-view-before').textContent).toContain('改前 v5');
+    expect(screen.getByTestId('preview-view-before').textContent).toContain('当前 v5');
     fireEvent.click(screen.getByTestId('preview-view-before'));
     expect((await screen.findByTestId('preview-before')).textContent).toContain('基准 v5 行程');
 
