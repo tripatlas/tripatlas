@@ -624,6 +624,11 @@
     padding: 10px 12px;
   }
 
+  /* 改动清单页签不再留全局下边距（给吸顶导航让位），这里单独补回与下方卡片的间距。 */
+  .ta-workspace .ta-review-content .ta-review-changes{
+    margin-top: 10px;
+  }
+
   /* 逐日对比：改前/改后与日期组成紧凑单行并整体吸顶，滚动日程时始终可切换。 */
   .ta-workspace .ta-review-tabs{
     margin-bottom: 0;

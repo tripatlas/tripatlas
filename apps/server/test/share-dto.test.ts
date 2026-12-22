@@ -121,6 +121,16 @@ describe('分享 DTO 白名单（分享接口的物理隔离 / 分享接口零�
     for (const key of Object.keys(response.body as Record<string, unknown>)) {
       expect(['budget_items', 'itinerary', 'plan_public', 'public_meta']).toContain(key);
     }
+    // 分享页与完整预览共用渲染器：日卡正文依赖 timeline，公开 DTO 必须保留（不含任何账单域字段）
+    const itinerary = response.body['itinerary'] as {
+      days?: Array<{ timeline?: Array<Record<string, unknown>> }>;
+    };
+    expect(itinerary.days?.length).toBeGreaterThan(0);
+    const timeline = itinerary.days?.[0]?.timeline ?? [];
+    expect(timeline.length).toBeGreaterThan(0);
+    expect(timeline[0]).toEqual(
+      expect.objectContaining({ key: expect.any(String), kind: expect.any(String), ref: expect.any(String) }),
+    );
   });
 
   it('分享接口零账单字段-2 递归键扫描：不存在任何禁键', async () => {

@@ -138,25 +138,19 @@ export function SharePage(): JSX.Element {
     .join(' · ');
 
   return (
-    /* 顶栏与标题是定高块，行程容器吃掉剩余高度；提示条换行或多一行同行人也不会裁掉地图。 */
+    /* 顶栏与标题是紧凑头部，行程容器吃掉剩余高度；与完整预览共用同一套内容区结构。 */
     <div className="ta-share-shell">
-      <div className="ta-share-banner">
-        <b style={{ fontSize: 13 }}>你正在查看只读分享视图</b>
-        <span className="ta-notice ta-notice--info ta-small" style={{ padding: '2px 8px' }}>
-          ⓘ 账单不包含在分享内容中
-        </span>
-        {searchParams.get('locked') === '1' ? (
-          <span className="ta-small ta-muted">（需要密码）</span>
-        ) : null}
-      </div>
-
       <div className="ta-share-head">
-        <h1 style={{ margin: 0, fontSize: 19 }}>{data.plan_public.title}</h1>
-        <div className="ta-muted ta-small" style={{ marginTop: 2 }} data-testid="share-meta">
-          {metaText}
+        <span className="ta-sr-only">你正在查看只读分享视图</span>
+        <span className="ta-sr-only">账单不包含在分享内容中</span>
+        <h1 className="ta-share-head__title">{data.plan_public.title}</h1>
+        <span className="ta-share-badge">只读分享</span>
+        <div className="ta-share-meta" data-testid="share-meta">
+          {metaText} · 不含账单
+          {searchParams.get('locked') === '1' ? ' · 需要密码' : ''}
         </div>
         {data.public_meta.show_members && data.plan_public.members?.length ? (
-          <div className="ta-small ta-muted" style={{ marginTop: 4 }}>
+          <div className="ta-share-members">
             同行人：{data.plan_public.members.map((member) => member.display_name).join('、')}
           </div>
         ) : null}

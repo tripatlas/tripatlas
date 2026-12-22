@@ -19,6 +19,7 @@
 import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core';
 import type {
   BudgetItem,
+  DayTimelineItem,
   ItineraryDay,
   Meal,
   Phase,
@@ -209,6 +210,27 @@ function pickReminders(value: unknown): PublicPlanDTO['itinerary']['reminders'] 
   });
 }
 
+/** 挑选当天时间轴（渲染器展开日卡正文的唯一依据；只含展示所需引用字段）。 */
+function pickTimeline(value: unknown): DayTimelineItem[] {
+  const slotValues = ['breakfast', 'morning', 'lunch', 'afternoon', 'dinner', 'evening'];
+  return arr(value).map((raw) => {
+    const item = obj(raw);
+    const rawKind = str(item['kind'], 'slot');
+    const kind: DayTimelineItem['kind'] =
+      rawKind === 'meal' || rawKind === 'segment' || rawKind === 'place' ? rawKind : 'slot';
+    const picked: DayTimelineItem = {
+      key: str(item['key']),
+      kind,
+      ref: str(item['ref']),
+    };
+    if (typeof item['slot'] === 'string' && slotValues.includes(item['slot'])) {
+      picked.slot = item['slot'] as NonNullable<DayTimelineItem['slot']>;
+    }
+    if (typeof item['time'] === 'string') picked.time = item['time'];
+    return picked;
+  });
+}
+
 /** 挑选行程日。 */
 function pickDays(value: unknown, includeNotes: boolean): ItineraryDay[] {
   return arr(value).map((raw) => {
@@ -227,6 +249,7 @@ function pickDays(value: unknown, includeNotes: boolean): ItineraryDay[] {
     if (typeof day['date'] === 'string') picked.date = day['date'];
     if (includeNotes && typeof day['note'] === 'string') picked.note = day['note'];
     if (Array.isArray(day['meal_ids'])) picked.meal_ids = strArray(day['meal_ids']);
+    if (Array.isArray(day['timeline'])) picked.timeline = pickTimeline(day['timeline']);
     return picked;
   });
 }
