@@ -3,6 +3,7 @@
  * 只描述行程一份结构：价格挂在所属对象上、步骤链式衔接、住宿按天给 night。
  * 不写「不确定就标注需现场确认」这种会污染全文的兜底。
  */
+import { flattenAiPrompt, type AiLayeredPrompt } from '../services/aiProtocol.js';
 import type { TripPlanContext } from './validate.js';
 
 export interface TripPromptInput {
@@ -118,26 +119,61 @@ export function planLines(plan: TripPromptInput['plan']): string[] {
   return lines;
 }
 
-/** 生成提示词（从零规划）。 */
-export function buildTripGenerationPrompt(input: TripPromptInput): string {
+/**
+ * 分层生成提示词（从零规划）：稳定指令全部在 system，跨计划复用供应商前缀缓存；
+ * 计划资料与本次补充要求只出现在 user 消息中。
+ */
+export function buildTripGenerationLayeredPrompt(input: TripPromptInput): AiLayeredPrompt {
   const lines = planLines(input.plan);
   const extra = input.extra_requirements?.trim();
+  return {
+    system: [
+      '你是一位熟悉中国交通与景区实操的旅行规划师兼预算会计。请根据用户给出的旅行需求直接产出一份完整的行程 JSON（顶层版本字段 v 固定为 1）。',
+      '',
+      '【输出结构】',
+      FIELD_GUIDE,
+      '',
+      '【硬规则】',
+      HARD_RULES,
+      '',
+      EXAMPLE,
+      '',
+      '现在只输出符合上述结构的完整行程 JSON 对象（以 {"v":1 开头，不要任何解释或 Markdown 代码围栏）。',
+    ].join('\n'),
+    messages: [
+      {
+        role: 'user',
+        content: ['【旅行需求】', ...lines, ...(extra ? ['', `补充要求：${extra}`] : [])].join('\n'),
+      },
+    ],
+  };
+}
+
+/** 生成提示词（从零规划）。 */
+export function buildTripGenerationPrompt(input: TripPromptInput): string {
+  return flattenAiPrompt(buildTripGenerationLayeredPrompt(input));
+}
+
+export interface TripValidationRepairInput {
+  /** create=整份行程；edit=局部补丁。 */
+  mode: 'create' | 'edit';
+  /** 逐条校验问题（如 `- 路径：原因`）。 */
+  problems: readonly string[];
+}
+
+/** 校验重试时追加给模型的 user 消息；只追加在对话末尾，不改写之前的缓存前缀。 */
+export function buildTripValidationRepairPrompt(input: TripValidationRepairInput): string {
+  const target =
+    input.mode === 'edit'
+      ? '请只修正上述问题并重新输出完整的补丁 JSON 对象（{"reply":"…","ops":[…]}，不要解释、不要代码围栏）。'
+      : '请只修正上述问题并重新输出完整的行程 JSON 对象（以 {"v":1 开头，不要解释、不要代码围栏）。';
   return [
-    '你是一位熟悉中国交通与景区实操的旅行规划师兼预算会计。请根据下面的需求直接产出一份完整的行程 JSON（顶层版本字段 v 固定为 1）。',
+    '你上一次的输出未通过校验，请逐条修正以下问题后重新输出。',
     '',
-    '【旅行需求】',
-    ...lines,
-    ...(extra ? [`补充要求：${extra}`] : []),
+    '【校验未通过的问题（逐条修正）】',
+    ...input.problems,
     '',
-    '【输出结构】',
-    FIELD_GUIDE,
-    '',
-    '【硬规则】',
-    HARD_RULES,
-    '',
-    EXAMPLE,
-    '',
-    '现在只输出符合上述结构的完整行程 JSON 对象（以 {"v":1 开头，不要任何解释或 Markdown 代码围栏）。',
+    target,
   ].join('\n');
 }
 

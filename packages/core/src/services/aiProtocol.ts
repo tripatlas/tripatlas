@@ -22,6 +22,36 @@ export interface AiProtocolRequest {
   body: string;
 }
 
+/** 对话中的一条消息；稳定指令单独放在 `AiLayeredPrompt.system`。 */
+export interface AiPromptMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * 分层提示词：稳定指令放 `system`，按时间顺序的消息放 `messages`。
+ * 供应商的前缀缓存从第 0 个 token 起匹配，稳定的 `system` 可以跨请求、跨计划复用。
+ */
+export interface AiLayeredPrompt {
+  system?: string;
+  messages: readonly AiPromptMessage[];
+}
+
+/** 生成入参：单字符串提示词，或分层提示词。 */
+export type AiPromptInput = string | AiLayeredPrompt;
+
+/** 把分层提示词扁平化为单字符串（供本地调用与外部复制路径使用）。 */
+export function flattenAiPrompt(prompt: AiPromptInput): string {
+  if (typeof prompt === 'string') return prompt;
+  return [prompt.system, ...prompt.messages.map((message) => message.content)]
+    .filter((part): part is string => typeof part === 'string' && part.length > 0)
+    .join('\n\n');
+}
+
+function layeredOf(prompt: AiPromptInput): AiLayeredPrompt {
+  return typeof prompt === 'string' ? { messages: [{ role: 'user', content: prompt }] } : prompt;
+}
+
 /** 构造请求的选项。 */
 export interface AiGenerateRequestOptions {
   maxTokens?: number;
@@ -33,6 +63,8 @@ export interface AiGenerateRequestOptions {
   reasoningEffort?: AiReasoningEffort | null;
   /** 仅 OpenAI 兼容协议：请求流式 SSE 响应。 */
   stream?: boolean;
+  /** 仅 OpenAI 兼容流式请求：下发 `stream_options.include_usage` 以拿到 usage（含缓存命中）。默认 true。 */
+  includeStreamUsage?: boolean;
   /** 结构化输出：OpenAI 兼容 response_format / Gemini responseSchema。 */
   jsonSchema?: { name: string; schema: Record<string, unknown>; strict?: boolean };
 }
@@ -62,10 +94,14 @@ function opencodeSessionId(config: AiProtocolConfig): string | undefined {
   return `ses_${digest.slice(0, 32)}`;
 }
 
-/** 按协议构造单轮用户提示的生成请求；API Key 只进入鉴权头，不进入 URL。 */
+/**
+ * 按协议构造生成请求；API Key 只进入鉴权头，不进入 URL。
+ * 字符串入参保持单条 user 消息；分层入参把 system 放到协议对应的稳定前缀位置
+ * （OpenAI system 消息 / Anthropic 带缓存断点的 system 块 / Gemini systemInstruction）。
+ */
 export function buildAiGenerateRequest(
   config: AiProtocolConfig,
-  prompt: string,
+  prompt: AiPromptInput,
   options: AiGenerateRequestOptions = {},
 ): AiProtocolRequest {
   const maxTokens = options.maxTokens ?? 4096;
@@ -75,6 +111,12 @@ export function buildAiGenerateRequest(
     'Content-Type': 'application/json',
     ...(sessionId ? { 'x-opencode-session': sessionId } : {}),
   };
+  const layered = layeredOf(prompt);
+  const system = layered.system && layered.system.trim() ? layered.system : undefined;
+  const messages = layered.messages.map((message) => ({
+    role: message.role,
+    content: message.content,
+  }));
 
   if (config.protocol === 'openai_chat') {
     const normalizedReasoning = normalizeAiReasoningEffort(options.reasoningEffort, {
@@ -85,6 +127,7 @@ export function buildAiGenerateRequest(
     const reasoningEffort =
       normalizedReasoning !== 'provider_default' ? normalizedReasoning : undefined;
     const stream = options.stream === true;
+    const includeStreamUsage = stream && options.includeStreamUsage !== false;
     return {
       headers: {
         ...baseHeaders,
@@ -93,9 +136,10 @@ export function buildAiGenerateRequest(
       },
       body: JSON.stringify({
         model: config.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [...(system ? [{ role: 'system', content: system }] : []), ...messages],
         max_tokens: maxTokens,
         ...(stream ? { stream: true } : {}),
+        ...(includeStreamUsage ? { stream_options: { include_usage: true } } : {}),
         ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
         ...(options.jsonSchema
@@ -123,7 +167,11 @@ export function buildAiGenerateRequest(
       body: JSON.stringify({
         model: config.model,
         max_tokens: maxTokens,
-        messages: [{ role: 'user', content: prompt }],
+        // 只在跨请求稳定的 system 块上写缓存；按请求变化的 user 内容不付缓存写入溢价。
+        ...(system
+          ? { system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] }
+          : {}),
+        messages,
         ...(temperature !== undefined ? { temperature } : {}),
       }),
     };
@@ -131,7 +179,11 @@ export function buildAiGenerateRequest(
   return {
     headers: { ...baseHeaders, 'x-goog-api-key': config.apiKey },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      contents: messages.map((message) => ({
+        role: message.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: message.content }],
+      })),
       generationConfig: {
         maxOutputTokens: maxTokens,
         ...(options.jsonSchema
@@ -151,6 +203,12 @@ export interface AiProviderUsage {
   completionTokens?: number;
   totalTokens?: number;
   reasoningTokens?: number;
+  /** 命中供应商前缀缓存的输入 token。 */
+  cachedTokens?: number;
+  /** 写入供应商缓存的输入 token（如 Anthropic cache_creation_input_tokens）。 */
+  cacheWriteTokens?: number;
+  /** 未命中缓存的输入 token（如 DeepSeek prompt_cache_miss_tokens）。 */
+  cacheMissTokens?: number;
 }
 
 function nonNegNumber(value: unknown): number | undefined {
@@ -161,13 +219,20 @@ function extractUsageFromRoot(protocol: AiProtocol, root: Record<string, unknown
   if (protocol === 'anthropic_messages') {
     const usage = asRecord(root['usage']);
     if (!usage) return undefined;
-    const prompt = nonNegNumber(usage['input_tokens']);
-    const completion = nonNegNumber(usage['output_tokens']);
-    if (prompt === undefined && completion === undefined) return undefined;
+    const input = nonNegNumber(usage['input_tokens']);
+    const output = nonNegNumber(usage['output_tokens']);
+    const cacheRead = nonNegNumber(usage['cache_read_input_tokens']);
+    const cacheWrite = nonNegNumber(usage['cache_creation_input_tokens']);
+    const hasPrompt = input !== undefined || cacheRead !== undefined || cacheWrite !== undefined;
+    if (!hasPrompt && output === undefined) return undefined;
+    // Anthropic 的 input_tokens 不含缓存读写，promptTokens 统一为三者之和。
+    const prompt = hasPrompt ? (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0) : undefined;
     return {
       ...(prompt !== undefined ? { promptTokens: prompt } : {}),
-      ...(completion !== undefined ? { completionTokens: completion } : {}),
-      ...(prompt !== undefined && completion !== undefined ? { totalTokens: prompt + completion } : {}),
+      ...(output !== undefined ? { completionTokens: output } : {}),
+      ...(prompt !== undefined && output !== undefined ? { totalTokens: prompt + output } : {}),
+      ...(cacheRead !== undefined ? { cachedTokens: cacheRead } : {}),
+      ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
     };
   }
   if (protocol === 'gemini_generate') {
@@ -177,12 +242,14 @@ function extractUsageFromRoot(protocol: AiProtocol, root: Record<string, unknown
     const completion = nonNegNumber(usage['candidatesTokenCount']);
     const total = nonNegNumber(usage['totalTokenCount']);
     const reasoning = nonNegNumber(usage['thoughtsTokenCount']);
+    const cached = nonNegNumber(usage['cachedContentTokenCount']);
     if (prompt === undefined && completion === undefined && total === undefined) return undefined;
     return {
       ...(prompt !== undefined ? { promptTokens: prompt } : {}),
       ...(completion !== undefined ? { completionTokens: completion } : {}),
       ...(total !== undefined ? { totalTokens: total } : {}),
       ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+      ...(cached !== undefined ? { cachedTokens: cached } : {}),
     };
   }
   const usage = asRecord(root['usage']);
@@ -192,12 +259,20 @@ function extractUsageFromRoot(protocol: AiProtocol, root: Record<string, unknown
   const total = nonNegNumber(usage['total_tokens']);
   const completionDetails = asRecord(usage['completion_tokens_details']);
   const reasoning = nonNegNumber(completionDetails?.['reasoning_tokens']);
+  const promptDetails = asRecord(usage['prompt_tokens_details']);
+  const cached =
+    nonNegNumber(promptDetails?.['cached_tokens']) ?? nonNegNumber(usage['prompt_cache_hit_tokens']);
+  const cacheWrite = nonNegNumber(promptDetails?.['cache_write_tokens']);
+  const cacheMiss = nonNegNumber(usage['prompt_cache_miss_tokens']);
   if (prompt === undefined && completion === undefined && total === undefined) return undefined;
   return {
     ...(prompt !== undefined ? { promptTokens: prompt } : {}),
     ...(completion !== undefined ? { completionTokens: completion } : {}),
     ...(total !== undefined ? { totalTokens: total } : {}),
     ...(reasoning !== undefined ? { reasoningTokens: reasoning } : {}),
+    ...(cached !== undefined ? { cachedTokens: cached } : {}),
+    ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
+    ...(cacheMiss !== undefined ? { cacheMissTokens: cacheMiss } : {}),
   };
 }
 

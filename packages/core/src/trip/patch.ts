@@ -3,6 +3,7 @@
  * 输入侧只发送与修改要求相关的「切片」（涉及天 + 相关地点 + 全量住宿/预算摘要），
  * 由 `applyTripOps` + `validateTrip` + `compileTrip` 确定性应用并校验。
  */
+import { flattenAiPrompt, type AiLayeredPrompt } from '../services/aiProtocol.js';
 import { compileTrip, type CompileTripResult } from './compile.js';
 import { applyTripOps, TripOpError, type TripOp } from './ops.js';
 import { extractJsonArray, extractJsonObject, formatTripIssues, type ParseTripFailure } from './parse.js';
@@ -152,34 +153,50 @@ const OPS_GUIDE = `可用操作（ops 数组按顺序执行，未涉及的内容
 - {"op":"setExtras","extras":[{"day":2,"label":"…","low":0,"high":0}]}
 金额为人民币元整数、low ≤ high；move/ticket/meal 默认按人，night 默认按组。步骤 id 必须全局唯一（新增步骤可省略 id，由程序生成）。可选 start_time 为 24 小时 HH:MM；steps 的 slot 必须单调 morning→afternoon→evening，step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs（系统会转换），不确定就省略，不要编造；地点 name 用地图可搜索的真实名称，禁止编造「XX餐馆聚集区」「XX住宿片区」「XX镇本地餐馆」等聚合名，餐饮无具体店名时用真实街道 / 美食街 / 商圈名。`;
 
-/** AI 编辑提示词：只发相关切片，要求只回补丁。 */
-export function buildTripPatchPrompt(input: TripPatchPromptInput): string {
+/**
+ * 分层编辑提示词：稳定指令全部在 system（跨请求/跨计划复用前缀缓存），
+ * 计划资料、相关切片与本次修改要求只出现在 user 消息中。
+ */
+export function buildTripPatchLayeredPrompt(input: TripPatchPromptInput): AiLayeredPrompt {
   const slice = sliceTripForEdit(input.current_trip, input.plan, input.extra_requirements ?? '');
   const payload = {
     version_no: input.version_no,
     slice,
   };
-  return [
-    '你是一位旅行规划师。请对当前行程按修改要求输出局部补丁（一组 ops），不要回吐整份行程。',
-    '',
-    '【旅行需求】',
-    ...planLines(input.plan),
-    '',
-    '【相关切片（包含标题、决策要点、全部提醒、可能与修改相关的天与地点、全部住宿安排；budget 为程序按当前行程算出的合计）】',
-    JSON.stringify(payload),
-    '',
-    '【修改要求】',
-    input.extra_requirements?.trim() || '（未提供具体修改要求）',
-    '',
-    OPS_GUIDE,
-    '',
-    '【输出示例（内容仅示意格式）】',
-    '{"reply":"第二天下午改走杨家界慢线","ops":[{"op":"setStepDo","step_id":"d2-3","do":"杨家界慢慢走，看天然长城"},{"op":"addReminder","reminder":{"category":"穿衣","text":"穿防滑徒步鞋"}}]}',
-    '',
-    '约束：只改与要求相关的部分；修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；新增或修改地点时尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
-    '',
-    '只输出一个 JSON 对象，格式：{"reply":"一句话说明改了什么","ops":[…]}（不要解释、不要代码围栏）。',
-  ].join('\n');
+  return {
+    system: [
+      '你是一位旅行规划师。请对用户给出的当前行程按修改要求输出局部补丁（一组 ops），不要回吐整份行程。',
+      '',
+      OPS_GUIDE,
+      '',
+      '【输出示例（内容仅示意格式）】',
+      '{"reply":"第二天下午改走杨家界慢线","ops":[{"op":"setStepDo","step_id":"d2-3","do":"杨家界慢慢走，看天然长城"},{"op":"addReminder","reminder":{"category":"穿衣","text":"穿防滑徒步鞋"}}]}',
+      '',
+      '约束：只改与要求相关的部分；修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；新增或修改地点时尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
+      '',
+      '只输出一个 JSON 对象，格式：{"reply":"一句话说明改了什么","ops":[…]}（不要解释、不要代码围栏）。',
+    ].join('\n'),
+    messages: [
+      {
+        role: 'user',
+        content: [
+          '【旅行需求】',
+          ...planLines(input.plan),
+          '',
+          '【相关切片（包含标题、决策要点、全部提醒、可能与修改相关的天与地点、全部住宿安排；budget 为程序按当前行程算出的合计）】',
+          JSON.stringify(payload),
+          '',
+          '【修改要求】',
+          input.extra_requirements?.trim() || '（未提供具体修改要求）',
+        ].join('\n'),
+      },
+    ],
+  };
+}
+
+/** AI 编辑提示词：只发相关切片，要求只回补丁。 */
+export function buildTripPatchPrompt(input: TripPatchPromptInput): string {
+  return flattenAiPrompt(buildTripPatchLayeredPrompt(input));
 }
 
 /** 整份行程编辑提示词入参（AI 不擅长补丁协议时的兜底通道）。 */

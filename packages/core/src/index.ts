@@ -157,6 +157,14 @@ export {
   type ExpenseSummaryGroup,
 } from './services/expenseService.js';
 export type { DraftService } from './services/draftService.js';
+export type {
+  DraftGeometryCandidate,
+  DraftGeometryInput,
+  DraftGeometryOutcome,
+  DraftGeometryPlaceResult,
+  DraftGeometryReport,
+  DraftGeometryResult,
+} from './contracts/drafts.js';
 export {
   DRAFT_TTL_DAYS,
   DRAFT_STATUSES,
@@ -182,11 +190,15 @@ export {
   buildAiGenerateRequest,
   extractAiProviderText,
   extractOpenAiSseText,
+  flattenAiPrompt,
   type AiProtocolConfig,
   type AiProtocolRequest,
   type AiGenerateRequestOptions,
   type ExtractedAiProviderText,
   type AiProviderUsage,
+  type AiPromptMessage,
+  type AiLayeredPrompt,
+  type AiPromptInput,
 } from './services/aiProtocol.js';
 export {
   normalizeAiReasoningEffort,

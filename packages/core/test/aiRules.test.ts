@@ -9,6 +9,8 @@ import {
   parseProtocol,
   buildAiGenerateRequest,
   extractAiProviderText,
+  extractOpenAiSseText,
+  flattenAiPrompt,
 } from '../src/index.js';
 
 function expectValidation(work: () => unknown, messagePart: string, detailsPart?: string): void {
@@ -247,5 +249,172 @@ describe('共享核心 AI 协议请求与响应规则', () => {
         choices: [{ message: { content: null, refusal: '不能帮助' }, finish_reason: 'stop' }],
       }),
     ).toMatchObject({ text: '', error: '模型拒绝回答：不能帮助' });
+  });
+});
+
+
+describe('共享核心 AI 分层提示词与前缀缓存计量', () => {
+  const layered = {
+    system: '稳定系统指令',
+    messages: [
+      { role: 'user' as const, content: '第一轮需求' },
+      { role: 'assistant' as const, content: '上次输出' },
+      { role: 'user' as const, content: '校验问题' },
+    ],
+  };
+
+  it('flattenAiPrompt 兼容字符串与分层提示词', () => {
+    expect(flattenAiPrompt('原样返回')).toBe('原样返回');
+    expect(flattenAiPrompt(layered)).toBe('稳定系统指令\n\n第一轮需求\n\n上次输出\n\n校验问题');
+    expect(flattenAiPrompt({ messages: [{ role: 'user', content: '仅消息' }] })).toBe('仅消息');
+  });
+
+  it('OpenAI 兼容：system 消息在前，多轮消息保持顺序，流式请求带 include_usage 且可关闭', () => {
+    const config = { protocol: 'openai_chat' as const, model: 'gpt-x', apiKey: 'sk-openai' };
+    const body = JSON.parse(buildAiGenerateRequest(config, layered, { maxTokens: 100 }).body);
+    expect(body.messages).toEqual([
+      { role: 'system', content: '稳定系统指令' },
+      { role: 'user', content: '第一轮需求' },
+      { role: 'assistant', content: '上次输出' },
+      { role: 'user', content: '校验问题' },
+    ]);
+    expect(body.stream_options).toBeUndefined();
+
+    const streaming = JSON.parse(
+      buildAiGenerateRequest(config, layered, { maxTokens: 100, stream: true }).body,
+    );
+    expect(streaming.stream).toBe(true);
+    expect(streaming.stream_options).toEqual({ include_usage: true });
+
+    const withoutUsage = JSON.parse(
+      buildAiGenerateRequest(config, layered, {
+        maxTokens: 100,
+        stream: true,
+        includeStreamUsage: false,
+      }).body,
+    );
+    expect(withoutUsage.stream).toBe(true);
+    expect(withoutUsage.stream_options).toBeUndefined();
+
+    // 字符串入参不产生 system 消息，保持旧请求形态。
+    const plain = JSON.parse(buildAiGenerateRequest(config, '生成行程', { stream: true }).body);
+    expect(plain.messages).toEqual([{ role: 'user', content: '生成行程' }]);
+    expect(plain.stream_options).toEqual({ include_usage: true });
+  });
+
+  it('Anthropic：system 块带 ephemeral 缓存断点，消息透传；无 system 时不下发', () => {
+    const config = { protocol: 'anthropic_messages' as const, model: 'claude-x', apiKey: 'sk-ant' };
+    const body = JSON.parse(buildAiGenerateRequest(config, layered, { maxTokens: 512 }).body);
+    expect(body.system).toEqual([
+      { type: 'text', text: '稳定系统指令', cache_control: { type: 'ephemeral' } },
+    ]);
+    expect(body.messages).toEqual([
+      { role: 'user', content: '第一轮需求' },
+      { role: 'assistant', content: '上次输出' },
+      { role: 'user', content: '校验问题' },
+    ]);
+
+    const noSystem = JSON.parse(
+      buildAiGenerateRequest(
+        config,
+        { messages: [{ role: 'user', content: '单轮' }] },
+        { maxTokens: 512 },
+      ).body,
+    );
+    expect(noSystem.system).toBeUndefined();
+    expect(noSystem.messages).toEqual([{ role: 'user', content: '单轮' }]);
+  });
+
+  it('Gemini：systemInstruction 独立，assistant 映射为 model 角色', () => {
+    const config = { protocol: 'gemini_generate' as const, model: 'models/gemini-x', apiKey: 'AIza' };
+    const body = JSON.parse(buildAiGenerateRequest(config, layered, { maxTokens: 1000 }).body);
+    expect(body.systemInstruction).toEqual({ parts: [{ text: '稳定系统指令' }] });
+    expect(body.contents).toEqual([
+      { role: 'user', parts: [{ text: '第一轮需求' }] },
+      { role: 'model', parts: [{ text: '上次输出' }] },
+      { role: 'user', parts: [{ text: '校验问题' }] },
+    ]);
+  });
+
+  it('从各协议 usage 提取缓存命中、缓存写入与未命中 token', () => {
+    const openai = extractAiProviderText('openai_chat', {
+      choices: [{ message: { content: 'ok' } }],
+      usage: {
+        prompt_tokens: 1200,
+        completion_tokens: 30,
+        total_tokens: 1230,
+        prompt_tokens_details: { cached_tokens: 900, cache_write_tokens: 120 },
+      },
+    });
+    expect(openai.usage).toEqual({
+      promptTokens: 1200,
+      completionTokens: 30,
+      totalTokens: 1230,
+      cachedTokens: 900,
+      cacheWriteTokens: 120,
+    });
+
+    // DeepSeek：prompt_tokens = hit + miss。
+    const deepseek = extractAiProviderText('openai_chat', {
+      choices: [{ message: { content: 'ok' } }],
+      usage: {
+        prompt_tokens: 1000,
+        completion_tokens: 20,
+        total_tokens: 1020,
+        prompt_cache_hit_tokens: 700,
+        prompt_cache_miss_tokens: 300,
+      },
+    });
+    expect(deepseek.usage).toMatchObject({ cachedTokens: 700, cacheMissTokens: 300 });
+
+    // Anthropic：input_tokens 不含缓存读写，promptTokens 取三者之和。
+    const anthropic = extractAiProviderText('anthropic_messages', {
+      content: [{ type: 'text', text: 'ok' }],
+      usage: {
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_input_tokens: 800,
+        cache_creation_input_tokens: 50,
+      },
+    });
+    expect(anthropic.usage).toEqual({
+      promptTokens: 950,
+      completionTokens: 20,
+      totalTokens: 970,
+      cachedTokens: 800,
+      cacheWriteTokens: 50,
+    });
+
+    const gemini = extractAiProviderText('gemini_generate', {
+      candidates: [{ content: { parts: [{ text: 'ok' }] } }],
+      usageMetadata: {
+        promptTokenCount: 1000,
+        candidatesTokenCount: 100,
+        totalTokenCount: 1100,
+        cachedContentTokenCount: 600,
+      },
+    });
+    expect(gemini.usage).toEqual({
+      promptTokens: 1000,
+      completionTokens: 100,
+      totalTokens: 1100,
+      cachedTokens: 600,
+    });
+  });
+
+  it('流式 SSE 的末尾 usage 帧同样保留缓存命中字段', () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"{\\"ok\\":1}"},"finish_reason":"stop"}]}',
+      'data: {"choices":[],"usage":{"prompt_tokens":2000,"completion_tokens":10,"total_tokens":2010,"prompt_tokens_details":{"cached_tokens":1500}}}',
+      'data: [DONE]',
+    ].join('\n');
+    const extracted = extractOpenAiSseText(sse);
+    expect(extracted.text).toBe('{"ok":1}');
+    expect(extracted.usage).toEqual({
+      promptTokens: 2000,
+      completionTokens: 10,
+      totalTokens: 2010,
+      cachedTokens: 1500,
+    });
   });
 });

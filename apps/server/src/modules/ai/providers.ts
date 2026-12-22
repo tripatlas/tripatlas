@@ -9,6 +9,7 @@ import {
   buildAiGenerateRequest,
   extractAiProviderText,
   extractOpenAiSseText,
+  type AiPromptInput,
   type AiProviderUsage,
   type ExtractedAiProviderText,
 } from '@tripatlas/core';
@@ -79,10 +80,10 @@ export interface AiProviderClient {
   testConnection(config: AiRuntimeConfig): Promise<AiConnectionTestResult>;
   /** 从供应商读取可用模型列表。 */
   listModels(config: AiModelListConfig): Promise<AiModelOption[]>;
-  /** 生成一次；失败抛 AppError。 */
+  /** 生成一次；失败抛 AppError。支持单字符串或分层提示词（稳定 system + 追加消息）。 */
   generate(
     config: AiRuntimeConfig,
-    prompt: string,
+    prompt: AiPromptInput,
     options?: {
       signal?: AbortSignal;
       maxOutputChars?: number;
@@ -312,7 +313,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
 
   async function call(
     config: AiRuntimeConfig,
-    prompt: string,
+    prompt: AiPromptInput,
     callOptions: {
       maxTokens: number;
       timeoutMs: number;
@@ -329,14 +330,14 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
     if (!config.model.trim()) throw new AppError(400, 'AI_CONFIG_INVALID', { field: 'model' }, '模型名称不能为空');
     const target = await resolveTarget(config.baseUrl);
     const url = buildEndpointUrl(target.url.toString().replace(/\/+$/, ''), config.protocol, config.model);
-    const request = buildAiGenerateRequest(config, prompt, {
+    const requestOptions = {
       maxTokens: callOptions.maxTokens,
       jsonMode: callOptions.jsonMode,
       reasoningEffort: callOptions.reasoningEffort ?? null,
       ...(callOptions.jsonSchema ? { jsonSchema: callOptions.jsonSchema } : {}),
       ...(callOptions.stream ? { stream: true } : {}),
-    });
-    const requestInput = {
+    };
+    const requestInputOf = (request: { headers: Record<string, string>; body: string }) => ({
       url,
       method: 'POST' as const,
       headers: request.headers,
@@ -345,10 +346,19 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       maxBytes: callOptions.maxBytes,
       addresses: target.addresses,
       ...(callOptions.signal ? { signal: callOptions.signal } : {}),
-    };
+    });
+    let request = buildAiGenerateRequest(config, prompt, requestOptions);
     let extracted: ReturnType<typeof extractAiProviderText>;
     if (callOptions.stream === true && config.protocol === 'openai_chat') {
-      const response = await textRequester(requestInput);
+      let response = await textRequester(requestInputOf(request));
+      if (response.status === 400 || response.status === 422) {
+        // 有些兼容网关不识别 stream_options；去掉该字段重试一次，流式生成仍然可用。
+        request = buildAiGenerateRequest(config, prompt, {
+          ...requestOptions,
+          includeStreamUsage: false,
+        });
+        response = await textRequester(requestInputOf(request));
+      }
       if (response.status < 200 || response.status >= 300) throw mapHttpError(response.status);
       const trimmed = response.bodyText.trim();
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -362,7 +372,7 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
         extracted = extractOpenAiSseText(response.bodyText);
       }
     } else {
-      const response = await requester(requestInput);
+      const response = await requester(requestInputOf(request));
       if (response.status < 200 || response.status >= 300) throw mapHttpError(response.status);
       extracted = extractAiProviderText(config.protocol, response.json);
     }

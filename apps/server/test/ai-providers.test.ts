@@ -508,3 +508,171 @@ describe('AI 模型列表', () => {
     });
   });
 });
+
+describe('AI 分层提示词与前缀缓存', () => {
+  function setup(protocol: 'openai_chat' | 'anthropic_messages' | 'gemini_generate', response: JsonResponse) {
+    const requests: JsonRequestInput[] = [];
+    const client = createAiProviderClient({
+      resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+      requester: async (input) => {
+        requests.push(input);
+        return response;
+      },
+    });
+    return { client, requests, protocol };
+  }
+
+  it('分层提示词按协议落到稳定前缀，并透传缓存命中用量', async () => {
+    const layered = {
+      system: '稳定系统指令',
+      messages: [
+        { role: 'user' as const, content: '第一轮需求' },
+        { role: 'assistant' as const, content: '上次输出' },
+        { role: 'user' as const, content: '校验问题' },
+      ],
+    };
+
+    const anthropic = setup('anthropic_messages', {
+      status: 200,
+      json: {
+        content: [{ type: 'text', text: '{"reply":"ok","ops":[]}' }],
+        usage: {
+          input_tokens: 100,
+          output_tokens: 20,
+          cache_read_input_tokens: 800,
+          cache_creation_input_tokens: 50,
+        },
+      },
+      bytes: 120,
+    });
+    const anthropicResult = await anthropic.client.generate(
+      {
+        protocol: 'anthropic_messages',
+        baseUrl: 'https://api.anthropic.com/v1',
+        model: 'claude-x',
+        apiKey: 'sk-ant-secret',
+      },
+      layered,
+      {},
+    );
+    const anthropicBody = JSON.parse(anthropic.requests[0]!.body ?? '{}') as Record<string, unknown>;
+    expect(anthropicBody['system']).toEqual([
+      { type: 'text', text: '稳定系统指令', cache_control: { type: 'ephemeral' } },
+    ]);
+    expect(anthropicBody['messages']).toEqual([
+      { role: 'user', content: '第一轮需求' },
+      { role: 'assistant', content: '上次输出' },
+      { role: 'user', content: '校验问题' },
+    ]);
+    expect(anthropicResult.usage).toMatchObject({ cachedTokens: 800, cacheWriteTokens: 50 });
+
+    const gemini = setup('gemini_generate', {
+      status: 200,
+      json: {
+        candidates: [{ content: { parts: [{ text: '{"trip":{}}' }] } }],
+        usageMetadata: {
+          promptTokenCount: 1000,
+          candidatesTokenCount: 50,
+          totalTokenCount: 1050,
+          cachedContentTokenCount: 600,
+        },
+      },
+      bytes: 120,
+    });
+    const geminiResult = await gemini.client.generate(
+      {
+        protocol: 'gemini_generate',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        model: 'gemini-x',
+        apiKey: 'AIza-secret',
+      },
+      layered,
+      {},
+    );
+    const geminiBody = JSON.parse(gemini.requests[0]!.body ?? '{}') as Record<string, unknown>;
+    expect(geminiBody['systemInstruction']).toEqual({ parts: [{ text: '稳定系统指令' }] });
+    expect(geminiBody['contents']).toEqual([
+      { role: 'user', parts: [{ text: '第一轮需求' }] },
+      { role: 'model', parts: [{ text: '上次输出' }] },
+      { role: 'user', parts: [{ text: '校验问题' }] },
+    ]);
+    expect(geminiResult.usage).toMatchObject({ cachedTokens: 600 });
+
+    const textRequests: JsonRequestInput[] = [];
+    const openai = createAiProviderClient({
+      resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+      textRequester: async (input) => {
+        textRequests.push(input);
+        return {
+          status: 200,
+          bytes: 200,
+          bodyText: [
+            'data: {"choices":[{"delta":{"content":"{\\"reply\\":\\"ok\\",\\"ops\\":[]}"},"finish_reason":"stop"}]}',
+            'data: {"choices":[],"usage":{"prompt_tokens":2000,"completion_tokens":10,"total_tokens":2010,"prompt_tokens_details":{"cached_tokens":1500}}}',
+            'data: [DONE]',
+          ].join('\n'),
+        };
+      },
+    });
+    const openaiResult = await openai.generate(
+      {
+        protocol: 'openai_chat',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-x',
+        apiKey: 'sk-openai-secret',
+      },
+      layered,
+      {},
+    );
+    const openaiBody = JSON.parse(textRequests[0]!.body ?? '{}') as Record<string, unknown>;
+    expect(openaiBody['messages']).toEqual([
+      { role: 'system', content: '稳定系统指令' },
+      { role: 'user', content: '第一轮需求' },
+      { role: 'assistant', content: '上次输出' },
+      { role: 'user', content: '校验问题' },
+    ]);
+    expect(openaiBody['stream_options']).toEqual({ include_usage: true });
+    expect(openaiResult.usage).toMatchObject({ cachedTokens: 1500 });
+  });
+
+  it('网关拒绝 stream_options 时去掉该字段重试一次', async () => {
+    const textRequests: JsonRequestInput[] = [];
+    const client = createAiProviderClient({
+      resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+      textRequester: async (input) => {
+        textRequests.push(input);
+        if (textRequests.length === 1) {
+          return { status: 400, bodyText: '{"error":"unknown field stream_options"}', bytes: 40 };
+        }
+        return {
+          status: 200,
+          bytes: 120,
+          bodyText: [
+            'data: {"choices":[{"delta":{"content":"{\\"trip\\":{}}"},"finish_reason":"stop"}]}',
+            'data: [DONE]',
+          ].join('\n'),
+        };
+      },
+    });
+    const result = await client.generate(
+      {
+        protocol: 'openai_chat',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-x',
+        apiKey: 'sk-secret',
+      },
+      '生成行程',
+      {},
+    );
+    expect(result.text).toBe('{"trip":{}}');
+    expect(textRequests).toHaveLength(2);
+    const first = JSON.parse(textRequests[0]!.body ?? '{}') as Record<string, unknown>;
+    const second = JSON.parse(textRequests[1]!.body ?? '{}') as Record<string, unknown>;
+    expect(first['stream']).toBe(true);
+    expect(first['stream_options']).toEqual({ include_usage: true });
+    expect(second['stream']).toBe(true);
+    expect(second['stream_options']).toBeUndefined();
+    expect(second['messages']).toEqual([{ role: 'user', content: '生成行程' }]);
+  });
+
+});

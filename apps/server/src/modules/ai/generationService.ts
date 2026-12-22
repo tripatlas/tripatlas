@@ -15,12 +15,15 @@ import {
 import {
   TRIP_JSON_SCHEMA,
   TRIP_PATCH_JSON_SCHEMA,
-  buildTripGenerationPrompt,
-  buildTripPatchPrompt,
+  buildTripGenerationLayeredPrompt,
+  buildTripPatchLayeredPrompt,
+  buildTripValidationRepairPrompt,
   isTripV1,
   parseTripOutput,
   parseTripPatchOutput,
   resolveAiGenerationLimits,
+  type AiLayeredPrompt,
+  type AiPromptMessage,
   type AiProviderUsage,
   type Trip,
   type TripIssue,
@@ -684,13 +687,31 @@ export class AiGenerationRunner {
   }
 
   private async runJob(job: AiJobRow, signal: AbortSignal): Promise<void> {
-    const usage: UsageAccumulator = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reasoning_tokens: 0, calls: 0 };
+    const usage: UsageAccumulator = {
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      total_tokens: 0,
+      reasoning_tokens: 0,
+      cached_tokens: 0,
+      cache_write_tokens: 0,
+      cache_miss_tokens: 0,
+      calls: 0,
+    };
     const attempts: Array<Record<string, unknown>> = [];
     const flushTelemetry = async (): Promise<void> => {
       try {
+        const usagePayload: Record<string, unknown> = {
+          ...usage,
+          ...(usage.prompt_tokens > 0
+            ? {
+                cache_hit_rate:
+                  Math.round((usage.cached_tokens / usage.prompt_tokens) * 10000) / 10000,
+              }
+            : {}),
+        };
         await this.deps.ai.recordTelemetry(
           job.id,
-          attempts.length > 0 ? JSON.stringify(usage) : null,
+          attempts.length > 0 ? JSON.stringify(usagePayload) : null,
           attempts.length > 0 ? JSON.stringify(attempts) : null,
         );
       } catch (error) {
@@ -712,14 +733,14 @@ export class AiGenerationRunner {
       const tripPlan = toTripPlan(snapshot.plan);
       const isEdit = snapshot.mode === 'edit' && snapshot.base_trip !== undefined && typeof snapshot.version_no === 'number';
       const baseTrip = isEdit ? (snapshot.base_trip as Trip) : null;
-      const basePrompt = isEdit && baseTrip
-        ? buildTripPatchPrompt({
+      const basePrompt: AiLayeredPrompt = isEdit && baseTrip
+        ? buildTripPatchLayeredPrompt({
             plan: tripPlan,
             version_no: snapshot.version_no as number,
             current_trip: baseTrip,
             extra_requirements: snapshot.extra_requirements ?? '',
           })
-        : buildTripGenerationPrompt({
+        : buildTripGenerationLayeredPrompt({
             plan: tripPlan,
             extra_requirements: snapshot.extra_requirements ?? '',
           });
@@ -737,7 +758,8 @@ export class AiGenerationRunner {
         { protocol: config.protocol, baseUrl: config.baseUrl, model: config.model },
       );
       const maxCalls = 3;
-      let prompt = basePrompt;
+      // 稳定 system 始终不变；校验重试只在末尾追加 assistant 上次输出与 user 校验问题，保持前缀缓存命中。
+      const messages: AiPromptMessage[] = [...basePrompt.messages];
       let useSchema = true;
       let validation:
         | ReturnType<typeof parseTripOutput>
@@ -750,20 +772,27 @@ export class AiGenerationRunner {
         const attemptNo = attempts.length + 1;
         const started = Date.now();
         try {
-          const result = await this.deps.provider.generate(config, prompt, {
-            signal,
-            maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
-            maxTokens: limits.maxTokens,
-            timeoutMs: limits.timeoutSeconds * 1000,
-            reasoningEffort: limits.reasoningEffort,
-            ...(useSchema
-              ? {
-                  jsonSchema: isEdit && baseTrip
-                    ? { name: 'trip_patch', schema: TRIP_PATCH_JSON_SCHEMA, strict: false }
-                    : { name: 'trip', schema: TRIP_JSON_SCHEMA, strict: false },
-                }
-              : {}),
-          });
+          const result = await this.deps.provider.generate(
+            config,
+            {
+              ...(basePrompt.system ? { system: basePrompt.system } : {}),
+              messages: [...messages],
+            },
+            {
+              signal,
+              maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
+              maxTokens: limits.maxTokens,
+              timeoutMs: limits.timeoutSeconds * 1000,
+              reasoningEffort: limits.reasoningEffort,
+              ...(useSchema
+                ? {
+                    jsonSchema: isEdit && baseTrip
+                      ? { name: 'trip_patch', schema: TRIP_PATCH_JSON_SCHEMA, strict: false }
+                      : { name: 'trip', schema: TRIP_JSON_SCHEMA, strict: false },
+                  }
+                : {}),
+            },
+          );
           accumulateUsage(usage, result.usage);
           const candidate =
             isEdit && baseTrip
@@ -807,19 +836,20 @@ export class AiGenerationRunner {
               repairable.length > 0
                 ? repairable.slice(0, 8).map((issue: TripIssue) => `- ${issue.path}：${issue.message}`)
                 : [`- ${candidate.message}`];
-            prompt = [
-              basePrompt,
-              '',
-              '【上一次输出（未通过校验，仅供参考）】',
-              result.text.length > 12000 ? `${result.text.slice(0, 12000)}\n…（已截断）` : result.text,
-              '',
-              '【校验未通过的问题（逐条修正）】',
-              ...problemLines,
-              '',
-              isEdit
-                ? '请只修正上述问题并重新输出完整的补丁 JSON 对象（{"reply":"…","ops":[…]}，不要解释、不要代码围栏）。'
-                : '请只修正上述问题并重新输出完整的行程 JSON 对象（以 {"v":1 开头，不要解释、不要代码围栏）。',
-            ].join('\n');
+            messages.push(
+              {
+                role: 'assistant',
+                content:
+                  result.text.length > 12000 ? `${result.text.slice(0, 12000)}\n…（已截断）` : result.text,
+              },
+              {
+                role: 'user',
+                content: buildTripValidationRepairPrompt({
+                  mode: isEdit ? 'edit' : 'create',
+                  problems: problemLines,
+                }),
+              },
+            );
             continue;
           }
           break;
@@ -926,6 +956,9 @@ interface UsageAccumulator {
   completion_tokens: number;
   total_tokens: number;
   reasoning_tokens: number;
+  cached_tokens: number;
+  cache_write_tokens: number;
+  cache_miss_tokens: number;
   calls: number;
 }
 
@@ -935,6 +968,9 @@ function accumulateUsage(acc: UsageAccumulator, usage: AiProviderUsage | undefin
   acc.prompt_tokens += usage.promptTokens ?? 0;
   acc.completion_tokens += usage.completionTokens ?? 0;
   acc.reasoning_tokens += usage.reasoningTokens ?? 0;
+  acc.cached_tokens += usage.cachedTokens ?? 0;
+  acc.cache_write_tokens += usage.cacheWriteTokens ?? 0;
+  acc.cache_miss_tokens += usage.cacheMissTokens ?? 0;
   acc.total_tokens += usage.totalTokens ?? (usage.promptTokens ?? 0) + (usage.completionTokens ?? 0);
 }
 

@@ -2,6 +2,12 @@
  * 平台内 AI：个人 / 平台配置、连通测试、生成任务与首版草稿。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  flattenAiPrompt,
+  type AiLayeredPrompt,
+  type AiPromptInput,
+  type AiProviderUsage,
+} from '@tripatlas/core';
 
 import type { AiProviderClient, AiRuntimeConfig } from '../src/modules/ai/providers.js';
 import { decryptScopedSecret } from '../src/lib/crypto.js';
@@ -97,16 +103,20 @@ function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown>
 }
 
 interface FakeProvider extends AiProviderClient {
-  generateCalls: Array<{ config: AiRuntimeConfig; prompt: string }>;
+  generateCalls: Array<{ config: AiRuntimeConfig; prompt: AiPromptInput; text: string }>;
   testCalls: AiRuntimeConfig[];
-  setResponder: (fn: (config: AiRuntimeConfig, prompt: string) => Promise<string> | string) => void;
+  setResponder: (
+    fn: (config: AiRuntimeConfig, prompt: AiPromptInput) => Promise<FakeReply> | FakeReply,
+  ) => void;
   setTestResult: (ok: boolean) => void;
 }
 
+type FakeReply = string | { text: string; usage?: AiProviderUsage };
+
 /** 可编程的供应商替身：不访问公网。 */
 function createFakeProvider(): FakeProvider {
-  let responder: (config: AiRuntimeConfig, prompt: string) => Promise<string> | string = () =>
-    JSON.stringify({ trip: tripForDays(2) });
+  let responder: (config: AiRuntimeConfig, prompt: AiPromptInput) => Promise<FakeReply> | FakeReply =
+    () => JSON.stringify({ trip: tripForDays(2) });
   let testOk = true;
   const fake: FakeProvider = {
     generateCalls: [],
@@ -124,8 +134,9 @@ function createFakeProvider(): FakeProvider {
         : { ok: false, code: 'AI_AUTH_FAILED', message: 'AI 服务鉴权失败，请检查 API Key', latency_ms: 3 };
     },
     async generate(config, prompt) {
-      fake.generateCalls.push({ config, prompt });
-      return { text: await responder(config, prompt) };
+      fake.generateCalls.push({ config, prompt, text: flattenAiPrompt(prompt) });
+      const reply = await responder(config, prompt);
+      return typeof reply === 'string' ? { text: reply } : reply;
     },
     async listModels() {
       return [];
@@ -478,7 +489,7 @@ describe('平台内 AI', () => {
     expect(duplicate.body['id']).toBe(submitted.body['id']);
     expect(fake.generateCalls).toHaveLength(1);
 
-    const prompt = fake.generateCalls[0]!.prompt;
+    const prompt = fake.generateCalls[0]!.text;
     expect(prompt).toContain('AI 规划测试');
     expect(prompt).toContain('节奏慢一点，多安排当地美食');
     expect(prompt).not.toContain('ai-owner@example.com');
@@ -521,6 +532,81 @@ describe('平台内 AI', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(after.body['versions']).toHaveLength(1);
     expect(after.body['versions'][0]['version_no']).toBe(1);
+  });
+
+  it('分层提示词与追加式校验重试：稳定前缀不变，重试复用缓存并记录命中率', async () => {
+    fake.generateCalls.length = 0;
+    let call = 0;
+    const badOutput = JSON.stringify({ trip: tripForDays(3) });
+    const goodOutput = JSON.stringify({ trip: tripForDays(2, '修复后') });
+    fake.setResponder(() => {
+      call += 1;
+      if (call === 1) {
+        return {
+          text: badOutput,
+          usage: {
+            promptTokens: 4000,
+            completionTokens: 500,
+            totalTokens: 4500,
+            cachedTokens: 0,
+            cacheWriteTokens: 4000,
+          },
+        };
+      }
+      return {
+        text: goodOutput,
+        usage: {
+          promptTokens: 4500,
+          completionTokens: 500,
+          totalTokens: 5000,
+          cachedTokens: 4000,
+        },
+      };
+    });
+    const submitted = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        source: 'personal',
+        extra_requirements: '节奏慢一点',
+        client_mutation_id: 'owner-gen-repair',
+      });
+    expect(submitted.status).toBe(202);
+    const job = await waitForJob(harness, ownerToken, String(submitted.body['id']));
+    expect(job['status']).toBe('succeeded');
+    expect(fake.generateCalls).toHaveLength(2);
+
+    const first = fake.generateCalls[0]!.prompt as AiLayeredPrompt;
+    const second = fake.generateCalls[1]!.prompt as AiLayeredPrompt;
+    expect(first.system).toContain('【硬规则】');
+    expect(first.system).toContain('【输出结构】');
+    expect(first.system).not.toContain('AI 规划测试');
+    expect(first.system).not.toContain('节奏慢一点');
+    expect(first.messages).toHaveLength(1);
+    expect(first.messages[0]?.role).toBe('user');
+    expect(first.messages[0]?.content).toContain('【旅行需求】');
+    expect(first.messages[0]?.content).toContain('AI 规划测试');
+    expect(first.messages[0]?.content).toContain('补充要求：节奏慢一点');
+
+    // 校验重试只追加 assistant 上次输出与 user 校验问题，system 与首条 user 保持字节一致。
+    expect(second.system).toBe(first.system);
+    expect(second.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(second.messages[0]?.content).toBe(first.messages[0]?.content);
+    expect(second.messages[1]?.content).toBe(badOutput);
+    expect(second.messages[2]?.content).toContain('【校验未通过的问题（逐条修正）】');
+    expect(second.messages[2]?.content).toContain('天数');
+
+    const usage = job['usage'] as Record<string, unknown>;
+    expect(usage['calls']).toBe(2);
+    expect(usage['prompt_tokens']).toBe(8500);
+    expect(usage['cached_tokens']).toBe(4000);
+    expect(usage['cache_write_tokens']).toBe(4000);
+    expect(usage['cache_hit_rate']).toBe(0.4706);
+    const attempts = job['attempts'] as Array<Record<string, unknown>>;
+    expect(attempts).toHaveLength(2);
+    expect((attempts[0]?.['usage'] as Record<string, unknown>)['cacheWriteTokens']).toBe(4000);
+    expect((attempts[1]?.['usage'] as Record<string, unknown>)['cachedTokens']).toBe(4000);
   });
 
   it('输出非法 / 天数不符：任务失败且不产生草稿', async () => {
@@ -814,7 +900,7 @@ describe('平台内 AI', () => {
     expect(job['status']).toBe('succeeded');
     expect(job['draft_id']).toBeTruthy();
 
-    const prompt = fake.generateCalls.at(-1)!.prompt;
+    const prompt = fake.generateCalls.at(-1)!.text;
     // 只发相关切片：带基准版本号、第 2 天的步骤与涉及地点，不含无关第 1 天正文。
     expect(prompt).toContain('相关切片');
     expect(prompt).toContain('"version_no":1');
@@ -824,6 +910,15 @@ describe('平台内 AI', () => {
     expect(prompt).not.toContain('D1 云岭');
     expect(prompt).not.toContain('expenses');
     expect(fake.generateCalls).toHaveLength(1);
+
+    // 编辑提示词同样分层：稳定补丁规则在 system，计划资料/切片/修改要求在 user。
+    const editPrompt = fake.generateCalls.at(-1)!.prompt as AiLayeredPrompt;
+    expect(editPrompt.system).toContain('addReminder');
+    expect(editPrompt.system).not.toContain('AI 改写测试');
+    expect(editPrompt.system).not.toContain('第二天下午改成洱海骑行');
+    expect(editPrompt.messages).toHaveLength(1);
+    expect(editPrompt.messages[0]?.content).toContain('【相关切片');
+    expect(editPrompt.messages[0]?.content).toContain('第二天下午改成洱海骑行');
 
     const draft = await harness
       .request()
