@@ -21,6 +21,11 @@ import {
   type OnlineServices,
 } from '../src/online/index.js';
 import { DraftGeometryPanel } from '../src/online/components/DraftGeometryPanel.js';
+import type {
+  DraftGeometryOutcome,
+  DraftGeometryReport,
+  DraftGeometryResult,
+} from '../src/online/types/drafts.js';
 import {
   registerMapAdapter,
   setMapAdapter,
@@ -179,7 +184,7 @@ describe('坐标来源文案', () => {
   it('五种来源各有统一中文文案', () => {
     expect(coordinateSourceLabel('manual')).toBe('手动标点');
     expect(coordinateSourceLabel('ai')).toBe('AI 估算');
-    expect(coordinateSourceLabel('provider')).toBe('高德解析');
+    expect(coordinateSourceLabel('provider')).toBe('在线解析');
     expect(coordinateSourceLabel('offline_admin')).toBe('离线近似');
     expect(coordinateSourceLabel('import')).toBe('导入');
     expect(coordinateSourceLabel('')).toBe('');
@@ -337,7 +342,7 @@ describe('地点详情栏 · 共享坐标图标与手工输入弹层', () => {
 });
 
 describe('草稿坐标面板', () => {
-  it('统计用 chip 展示，未定位行提供高德解析（单点）与手动标点；未启用时禁用并提示', () => {
+  it('统计用 chip 展示，未定位行默认折叠，展开后提供在线解析（单点）与手动标点；未启用时禁用并提示', () => {
     const onResolve = vi.fn();
     const onResolvePlace = vi.fn();
     const onPickPlace = vi.fn();
@@ -356,6 +361,9 @@ describe('草稿坐标面板', () => {
     expect(summary.textContent).toContain('精确 0');
     expect(summary.textContent).toContain('近似 0');
     expect(summary.textContent).toContain('未定位 2');
+    // 默认折叠：未定位明细不占用首屏篇幅
+    expect(screen.queryByTestId('draft-geo-unresolved-list')).toBeNull();
+    fireEvent.click(screen.getByTestId('draft-geo-toggle'));
     const rows = screen
       .getByTestId('draft-geo-unresolved-list')
       .querySelectorAll('[data-unresolved-place]');
@@ -406,10 +414,41 @@ describe('草稿坐标面板', () => {
     expect(summary.textContent).toContain('精确 1');
     expect(summary.textContent).toContain('近似 1');
     expect(summary.textContent).toContain('未定位 0');
+    fireEvent.click(screen.getByTestId('draft-geo-toggle'));
     expect(screen.getByTestId('draft-geo-all-resolved').textContent).toContain('全部地点已有坐标');
     expect(screen.queryByTestId('draft-geo-unresolved-list')).toBeNull();
     expect((screen.getByTestId('draft-geo-resolve') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('draft-geo-located').textContent).toContain('已定位 2 个');
+  });
+
+  it('不展示编译产生的合成地点（如 __origin），避免不属于草稿的地点报错', () => {
+    const payload = buildPayload([
+      { lat: 28.228304, lng: 112.938882, geo_status: 'approximate' },
+      { lat: 27.92, lng: 112.53, geo_status: 'exact' },
+    ]);
+    payload.places.push({
+      key: '__origin',
+      name: '长沙',
+      type: 'city',
+      place_type: 'city',
+      geo_status: 'unresolved',
+    });
+    const draft = makeDraft(payload, []);
+    render(
+      <DraftGeometryPanel
+        draft={draft}
+        geocodingEnabled
+        busy={false}
+        onResolve={vi.fn()}
+        onResolvePlace={vi.fn()}
+        onPickPlace={vi.fn()}
+      />,
+    );
+    const summary = screen.getByTestId('draft-geometry-summary');
+    expect(summary.textContent).toContain('未定位 0');
+    fireEvent.click(screen.getByTestId('draft-geo-toggle'));
+    expect(screen.queryByText('__origin')).toBeNull();
+    expect(screen.getByTestId('draft-geo-located').textContent).not.toContain('长沙');
   });
 
   it('只读时只显示待补全状态，不提供解析或标点按钮', () => {
@@ -425,6 +464,7 @@ describe('草稿坐标面板', () => {
       />,
     );
     expect(screen.queryByTestId('draft-geo-resolve')).toBeNull();
+    fireEvent.click(screen.getByTestId('draft-geo-toggle'));
     expect(screen.queryByTestId('draft-geo-resolve-one')).toBeNull();
     expect(screen.queryByTestId('draft-geo-pick')).toBeNull();
     expect(screen.getAllByTestId('draft-geo-pending')).toHaveLength(2);
@@ -438,9 +478,66 @@ type GeoInput = Parameters<OnlineServices['drafts']['geocodeDraft']>[1] & {
   lng?: number;
 };
 
+function deriveGeometryReport(
+  input: GeoInput,
+  draft: DraftView,
+): DraftGeometryReport {
+  const places = draft.payload.places
+    .filter((place) => !place.key.startsWith('__'))
+    .map((place) => {
+      const resolved = typeof place.lat === 'number' && place.geo_status !== 'unresolved';
+      const isTarget =
+        input.action === 'resolve' ||
+        ('place_key' in input && input.place_key === place.key);
+      let outcome: DraftGeometryOutcome = 'kept';
+      let attempted = false;
+      if (input.action === 'set_coords' && isTarget) outcome = 'manual';
+      else if (input.action === 'clear_coords' && isTarget) outcome = 'cleared';
+      else if (input.action === 'resolve_place' && isTarget) {
+        attempted = place.source !== 'manual' && place.source !== 'import';
+        outcome = resolved
+          ? place.geo_status === 'approximate'
+            ? 'approximate'
+            : 'resolved'
+          : 'unresolved';
+      } else if (input.action === 'resolve') {
+        attempted = true;
+        outcome = resolved
+          ? place.geo_status === 'approximate'
+            ? 'approximate'
+            : 'resolved'
+          : 'unresolved';
+      }
+      return {
+        place_key: place.key,
+        place_name: place.name,
+        outcome,
+        attempted,
+        ...(resolved ? { lat: place.lat, lng: place.lng } : {}),
+      };
+    });
+  const summary: Record<DraftGeometryOutcome, number> = {
+    resolved: 0,
+    approximate: 0,
+    unresolved: 0,
+    ambiguous: 0,
+    failed: 0,
+    kept: 0,
+    manual: 0,
+    cleared: 0,
+  };
+  for (const place of places) summary[place.outcome] += 1;
+  return {
+    action: input.action,
+    ...(input.action === 'resolve' ? {} : { place_key: input.place_key ?? '' }),
+    places,
+    summary,
+  };
+}
+
 function makeWorkspaceServices(options: {
   enabled: boolean;
-  onGeocode: (input: GeoInput) => DraftView;
+  onGeocode: (input: GeoInput) => DraftView | DraftGeometryResult;
 }): OnlineServices {
   const fail = vi.fn(async (): Promise<never> => {
     throw new Error('not mocked');
@@ -452,7 +549,14 @@ function makeWorkspaceServices(options: {
     drafts: {
       ...base.drafts,
       getDraft: vi.fn(async () => draft),
-      geocodeDraft: vi.fn(async (_draftId, input) => options.onGeocode(input as GeoInput)),
+      geocodeDraft: vi.fn(async (_draftId, input) => {
+        const result = options.onGeocode(input as GeoInput);
+        if ('geometry_report' in result) return result;
+        return {
+          ...result,
+          geometry_report: deriveGeometryReport(input as GeoInput, result),
+        };
+      }),
     },
     ai: {
       ...base.ai,
@@ -487,7 +591,13 @@ function renderWorkspace(
   );
 }
 
-describe('草稿工作台 · 坐标补全与高德解析', () => {
+/** 展开默认折叠的坐标明细。 */
+function expandGeoPanel(): void {
+  const toggle = screen.getByTestId('draft-geo-toggle');
+  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+}
+
+describe('草稿工作台 · 坐标补全与在线解析', () => {
   it('面板「手动标点」经二次确认保存后刷新草稿；取消不写入', async () => {
     const resolved = makeDraft(
       buildPayload([
@@ -521,6 +631,7 @@ describe('草稿工作台 · 坐标补全与高德解析', () => {
 
     expect(await screen.findByTestId('draft-geometry-panel')).toBeTruthy();
     expect(screen.getByTestId('draft-geometry-summary').textContent).toContain('未定位 2');
+    expandGeoPanel();
 
     fireEvent.click(screen.getAllByTestId('draft-geo-pick')[0]!);
     expect(await screen.findByTestId('draft-geo-dialog')).toBeTruthy();
@@ -550,7 +661,7 @@ describe('草稿工作台 · 坐标补全与高德解析', () => {
     );
   });
 
-  it('单点高德解析调用 resolve_place，只解析该地点', async () => {
+  it('单点在线解析调用 resolve_place，只解析该地点', async () => {
     const services = makeWorkspaceServices({
       enabled: true,
       onGeocode: (input) => {
@@ -574,6 +685,7 @@ describe('草稿工作台 · 坐标补全与高德解析', () => {
     });
     renderWorkspace(services);
     expect(await screen.findByTestId('draft-geometry-panel')).toBeTruthy();
+    expandGeoPanel();
 
     fireEvent.click(screen.getAllByTestId('draft-geo-resolve-one')[0]!);
     await waitFor(() =>
@@ -589,7 +701,7 @@ describe('草稿工作台 · 坐标补全与高德解析', () => {
     expect(screen.queryByTestId('coord-pick-bar')).toBeNull();
   });
 
-  it('整份高德解析调用 resolve；全部定位后显示完成提示', async () => {
+  it('整份在线解析调用 resolve；全部定位后显示完成提示', async () => {
     const resolved = makeDraft(
       buildPayload([
         { lat: 27.9105, lng: 112.5266, geo_status: 'exact' },
@@ -605,17 +717,21 @@ describe('草稿工作台 · 坐标补全与高德解析', () => {
     await waitFor(() =>
       expect(services.drafts.geocodeDraft).toHaveBeenCalledWith('draft-1', { action: 'resolve' }),
     );
+    expandGeoPanel();
     await waitFor(() => expect(screen.getByTestId('draft-geo-all-resolved')).toBeTruthy());
     expect(screen.getByTestId('draft-geometry-summary').textContent).toContain('未定位 0');
+    expect(screen.queryByTestId('draft-geometry-error')).toBeNull();
+    expect(screen.getByTestId('draft-review-notice').textContent).toContain('已定位 2 个');
   });
 
-  it('服务端未配置高德解析时禁用整份与单点解析并提示', async () => {
+  it('服务端未配置在线解析时禁用整份与单点解析并提示', async () => {
     const services = makeWorkspaceServices({ enabled: false, onGeocode: () => makeDraft() });
     renderWorkspace(services);
     expect(await screen.findByTestId('draft-geometry-panel')).toBeTruthy();
     await waitFor(() =>
       expect((screen.getByTestId('draft-geo-resolve') as HTMLButtonElement).disabled).toBe(true),
     );
+    expandGeoPanel();
     expect((screen.getAllByTestId('draft-geo-resolve-one')[0] as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('draft-geo-disabled')).toBeTruthy();
     // 手动标点仍可用
@@ -795,5 +911,177 @@ describe('草稿工作台 · 坐标补全与高德解析', () => {
       expect(button?.getAttribute('data-geo-status')).toBe('exact');
       expect(button?.getAttribute('data-coord-source')).toBe('manual');
     });
+  });
+
+  it('解析结果直接回显：多候选不再重复请求，点候选按手动坐标保存；关闭提示后消失', async () => {
+    const ambiguous: DraftGeometryReport = {
+      action: 'resolve_place',
+      place_key: 'mao-residence',
+      summary: {
+        resolved: 0,
+        approximate: 0,
+        unresolved: 0,
+        ambiguous: 1,
+        failed: 0,
+        kept: 1,
+        manual: 0,
+        cleared: 0,
+      },
+      places: [
+        {
+          place_key: 'mao-residence',
+          place_name: '毛泽东同志故居',
+          outcome: 'ambiguous',
+          attempted: true,
+          candidate_count: 2,
+          candidates: [
+            {
+              name: '毛泽东同志故居',
+              lat: 27.91,
+              lng: 112.52,
+              precision: 'exact',
+              formatted_address: '湖南省湘潭市韶山市韶山冲',
+            },
+            {
+              name: '毛泽东故居陈列馆',
+              lat: 27.92,
+              lng: 112.53,
+              precision: 'exact',
+              formatted_address: '湖南省湘潭市韶山市',
+            },
+          ],
+        },
+        {
+          place_key: 'shaoshan-area',
+          place_name: '韶山市区（清溪镇）',
+          outcome: 'kept',
+          attempted: false,
+          lat: 27.92,
+          lng: 112.53,
+          precision: 'exact',
+        },
+      ],
+    };
+    const services = makeWorkspaceServices({
+      enabled: true,
+      onGeocode: (input) => {
+        if (input.action === 'resolve_place') {
+          return {
+            ...makeDraft(
+              buildPayload([
+                { geo_status: 'unresolved' },
+                { lat: 27.92, lng: 112.53, geo_status: 'exact' },
+              ]),
+              [],
+            ),
+            geometry_report: ambiguous,
+          };
+        }
+        if (input.action === 'set_coords') {
+          return makeDraft(
+            buildPayload([
+              {
+                lat: input.lat ?? 0,
+                lng: input.lng ?? 0,
+                geo_status: 'exact',
+                source: 'manual',
+              },
+              { lat: 27.92, lng: 112.53, geo_status: 'exact' },
+            ]),
+            [],
+          );
+        }
+        return makeDraft();
+      },
+    });
+    renderWorkspace(services);
+    await screen.findByTestId('draft-geometry-panel');
+    expect(screen.getByTestId('draft-geometry-summary').textContent).toContain('未定位 2');
+    // 坐标类提醒不再重复出现在「需要留意」里
+    expect(screen.queryByTestId('draft-review-issues')).toBeNull();
+    expect(screen.getByTestId('draft-review-verdict').textContent).toContain('能采纳');
+    expandGeoPanel();
+
+    fireEvent.click(screen.getAllByTestId('draft-geo-resolve-one')[0]!);
+    const result = await screen.findByTestId('draft-geo-result');
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-geometry-summary').textContent).toContain('未定位 1'),
+    );
+    expect(result.textContent).toContain('有多个候选');
+    expect(result.textContent).toContain('候选不唯一 1');
+    expect(screen.getAllByTestId('draft-geo-candidate')).toHaveLength(2);
+    // 已尝试地点不再允许重复解析（单点变「已尝试」，整份也因无新地点而禁用）
+    const retry = screen.getAllByTestId('draft-geo-resolve-one')[0] as HTMLButtonElement;
+    expect(retry.disabled).toBe(true);
+    expect(retry.textContent).toContain('已尝试');
+    expect((screen.getByTestId('draft-geo-resolve') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('draft-geo-attempted-hint')).toBeTruthy();
+    expect(screen.getByTestId('draft-review-notice').textContent).toContain('有多个候选');
+
+    fireEvent.click(screen.getAllByTestId('draft-geo-candidate')[0]!);
+    await waitFor(() =>
+      expect(services.drafts.geocodeDraft).toHaveBeenCalledWith('draft-1', {
+        action: 'set_coords',
+        place_key: 'mao-residence',
+        lat: 27.91,
+        lng: 112.52,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-geometry-summary').textContent).toContain('未定位 0'),
+    );
+    expect(screen.getByTestId('draft-review-notice').textContent).toContain('已保存手动坐标');
+
+    fireEvent.click(screen.getByTestId('draft-review-notice-close'));
+    expect(screen.queryByTestId('draft-review-notice')).toBeNull();
+  });
+
+  it('对比修改 · 地图选点：复用行程地图，点地图确认后按手动坐标保存并关闭浮层', async () => {
+    const services = makeWorkspaceServices({
+      enabled: true,
+      onGeocode: (input) => {
+        if (input.action === 'set_coords') {
+          return makeDraft(
+            buildPayload([
+              {
+                lat: input.lat ?? 0,
+                lng: input.lng ?? 0,
+                geo_status: 'exact',
+                source: 'manual',
+              },
+              { lat: 27.92, lng: 112.53, geo_status: 'exact' },
+            ]),
+            [],
+          );
+        }
+        return makeDraft();
+      },
+    });
+    renderWorkspace(services);
+    await screen.findByTestId('draft-geometry-panel');
+    expandGeoPanel();
+
+    fireEvent.click(screen.getAllByTestId('draft-geo-map')[0]!);
+    expect(await screen.findByTestId('draft-geo-map-overlay')).toBeTruthy();
+    expect(screen.getByTestId('draft-map-pick-bar')).toBeTruthy();
+    const session = await waitFor(() => {
+      const current = pickMap.current();
+      expect(current).not.toBeNull();
+      return current!;
+    });
+    act(() => session.click({ lat: 27.9105, lng: 112.5266 }));
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-map-pick-new').textContent).toBe('27.910500, 112.526600'),
+    );
+    fireEvent.click(screen.getByTestId('draft-map-pick-confirm'));
+    await waitFor(() =>
+      expect(services.drafts.geocodeDraft).toHaveBeenCalledWith('draft-1', {
+        action: 'set_coords',
+        place_key: 'mao-residence',
+        lat: 27.9105,
+        lng: 112.5266,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('draft-geo-map-overlay')).toBeNull());
   });
 });

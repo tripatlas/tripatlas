@@ -204,6 +204,7 @@ export function CoordinateOverlay({
       const placeKey = card.getAttribute('data-place-key') ?? '';
       if (placeKey === '') continue;
       const info = resolveSpotCoordinateTarget(placeKey, placeByKey.get(placeKey));
+      if (!info) continue;
       card.classList.add(CARD_CLASS);
       upsert(card, {
         kind: 'spot',

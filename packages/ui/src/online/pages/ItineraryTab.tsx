@@ -33,6 +33,7 @@ import {
 import { TripSurface, type TripNodeDetail } from '../components/TripSurface.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
 import { PlaceDetailPanel } from '../components/PlaceDetailPanel.js';
+import { isSyntheticPlaceKey } from '../components/coords/coordinateTargets.js';
 import { Icon } from '../components/Icon.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
@@ -205,7 +206,11 @@ export function ItineraryTab({
         editingRef.current.apply((trip) => opsForAddPlaceToDay(trip, dayNo, { name })),
       onCycleSegmentMode: (segmentId) =>
         editingRef.current.apply((trip) => opsForCycleSegmentMode(trip, segmentId)),
-      onSelectPlace: (dayNo, placeKey) => setSelected({ dayNo, placeKey }),
+      // 合成地点（如起点 __origin）属于计划级数据，不提供地点详情编辑。
+      onSelectPlace: (dayNo, placeKey) => {
+        if (isSyntheticPlaceKey(placeKey)) return;
+        setSelected({ dayNo, placeKey });
+      },
     });
   }, [enabled, shell.hostRef]);
 

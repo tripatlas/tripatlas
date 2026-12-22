@@ -156,6 +156,47 @@ describe('服务端地理编码配置与适配器', () => {
     });
   });
 
+  it('城市名与关键词重复时地址去重，并优先选择市级而不是区县坐标', async () => {
+    const urls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      urls.push(url.toString());
+      if (url.pathname === '/v3/place/text') return response({ status: '1', pois: [] });
+      return response({
+        status: '1',
+        geocodes: [
+          {
+            formatted_address: '湖南省长沙市长沙县',
+            location: '113.080555,28.246821',
+            level: '区县',
+          },
+          {
+            formatted_address: '湖南省长沙市',
+            location: '112.938882,28.228304',
+            level: '市',
+          },
+        ],
+      });
+    }) as typeof fetch;
+    const geocoder = new AmapPlaceGeocoder({
+      apiKey: 'k',
+      minIntervalMs: 0,
+      maxRetries: 0,
+      fetchImpl,
+    });
+    const candidates = await geocoder.resolve({ name: '长沙', city: '长沙', placeType: 'city' });
+    const geocodeUrl = urls.map((item) => new URL(item)).find((url) => url.pathname === '/v3/geocode/geo');
+    expect(geocodeUrl?.searchParams.get('address')).toBe('长沙');
+    expect(geocodeUrl?.searchParams.get('city')).toBe('长沙');
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      lat: 28.228304,
+      lng: 112.938882,
+      precision: 'approximate',
+      formattedAddress: '湖南省长沙市',
+    });
+  });
+
   it('网络/5xx 失败会有限重试；彻底失败时不泄露 key 且核心降级 unresolved', async () => {
     let calls = 0;
     const flaky = (async () => {

@@ -36,6 +36,7 @@ import type {
   CreatedDraft,
   CreateDraftInput,
   DraftGeometryInput,
+  DraftGeometryResult,
   DraftStatus,
   DraftSummary,
   DraftView,
@@ -371,8 +372,8 @@ export interface SharedDraftServices {
   rejectDraft(draftId: string, reply?: string): Promise<DraftView>;
   /** 放弃待确认草稿（不落版本，不再出现在待确认列表）。 */
   discardDraft(draftId: string): Promise<DraftView>;
-  /** 补全坐标 / 重新解析坐标（仅待确认草稿；返回更新后的草稿详情）。 */
-  geocodeDraft(draftId: string, input: DraftGeometryInput): Promise<DraftView>;
+  /** 补全坐标 / 重新解析坐标（仅待确认草稿；返回更新后的草稿详情与本次解析结果）。 */
+  geocodeDraft(draftId: string, input: DraftGeometryInput): Promise<DraftGeometryResult>;
 }
 
 /** 共享 AI 端口（个人 AI 配置与行程生成；平台 AI 配额管理在在线管理扩展中）。 */

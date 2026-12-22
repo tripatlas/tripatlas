@@ -786,7 +786,67 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
           }
         }
       }
+      const beforePlaces = new Map(
+        Object.entries(draft.trip.places)
+          .filter(([key]) => !key.startsWith('__'))
+          .map(([key, place]) => [key, { name: place.name, source: place.coords?.source }]),
+      );
       const prepared = prepareStoredTrip(trip, plan);
+      const outcomes: Array<import('@tripatlas/core/contracts').DraftGeometryOutcome> = [];
+      const placesReport: import('@tripatlas/core/contracts').DraftGeometryPlaceResult[] = [];
+      for (const [key, before] of beforePlaces) {
+        let outcome: import('@tripatlas/core/contracts').DraftGeometryOutcome;
+        let attempted = false;
+        if (input.action === 'set_coords' && input.place_key === key) {
+          outcome = 'manual';
+        } else if (input.action === 'clear_coords' && input.place_key === key) {
+          outcome = 'cleared';
+        } else if (input.action === 'resolve_place' && input.place_key === key) {
+          if (before.source === 'manual' || before.source === 'import') {
+            outcome = 'kept';
+          } else {
+            attempted = true;
+            outcome = 'failed';
+          }
+        } else if (input.action === 'resolve') {
+          const hadCoords = Boolean(draft.trip.places[key]?.coords);
+          if (hadCoords) {
+            outcome = 'kept';
+          } else {
+            attempted = true;
+            outcome = 'failed';
+          }
+        } else {
+          outcome = 'kept';
+        }
+        const coords = prepared.trip.places[key]?.coords;
+        outcomes.push(outcome);
+        placesReport.push({
+          place_key: key,
+          place_name: before.name ?? key,
+          outcome,
+          attempted,
+          ...(coords
+            ? {
+                lat: coords.lat,
+                lng: coords.lng,
+                precision: (coords.precision ?? 'exact') as 'exact' | 'approximate',
+                ...(coords.source ? { source: coords.source } : {}),
+              }
+            : {}),
+        });
+      }
+      const summary: Record<import('@tripatlas/core/contracts').DraftGeometryOutcome, number> = {
+        resolved: 0,
+        approximate: 0,
+        unresolved: 0,
+        ambiguous: 0,
+        failed: 0,
+        kept: 0,
+        manual: 0,
+        cleared: 0,
+      };
+      for (const outcome of outcomes) summary[outcome] += 1;
       const existingIssues = (Array.isArray(draft.issues) ? (draft.issues as DraftIssue[]) : []).filter(
         (issue) => issue.code !== 'TRIP_PLACE_UNRESOLVED' && issue.code !== 'TRIP_PLACE_APPROXIMATE',
       );
@@ -797,7 +857,15 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         issues: mergeTripIssues(existingIssues, prepared.diagnostics.issues),
       };
       await store.drafts.update(updated);
-      return toDraftView(updated);
+      return {
+        ...(await toDraftView(updated)),
+        geometry_report: {
+          action: input.action,
+          ...(input.action === 'resolve' ? {} : { place_key: input.place_key }),
+          places: placesReport,
+          summary,
+        },
+      };
     },
   };
 

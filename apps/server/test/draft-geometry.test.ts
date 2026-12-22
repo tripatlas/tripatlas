@@ -138,6 +138,16 @@ describe('草稿几何：标点与重新解析', () => {
     ).toEqual({ lat: 24.911, lng: 98.411, crs: 'gcj02', precision: 'exact', source: 'manual' });
     expect(issueCodes(set.body)).not.toContain('TRIP_PLACE_UNRESOLVED');
     expect(geocoder.calls.length).toBe(beforeCalls);
+    const setReport = (set.body as { geometry_report: { action: string; summary: Record<string, number>; places: Array<Record<string, unknown>> } }).geometry_report;
+    expect(setReport.action).toBe('set_coords');
+    expect(setReport.summary.manual).toBe(1);
+    expect(setReport.places.find((place) => place.place_key === 'stay')).toMatchObject({
+      outcome: 'manual',
+      attempted: false,
+      lat: 24.911,
+      lng: 98.411,
+      source: 'manual',
+    });
 
     const cleared = await harness
       .request()
@@ -151,6 +161,12 @@ describe('草稿几何：标点与重新解析', () => {
     ).toBeUndefined();
     expect(issueCodes(cleared.body)).toContain('TRIP_PLACE_UNRESOLVED');
     expect(geocoder.calls.length).toBe(beforeCalls);
+    const clearedReport = (cleared.body as { geometry_report: { summary: Record<string, number>; places: Array<Record<string, unknown>> } }).geometry_report;
+    expect(clearedReport.summary.cleared).toBe(1);
+    expect(clearedReport.places.find((place) => place.place_key === 'stay')).toMatchObject({
+      outcome: 'cleared',
+      attempted: false,
+    });
 
     const missing = await harness
       .request()
@@ -208,6 +224,21 @@ describe('草稿几何：标点与重新解析', () => {
     expect(placeOf(resolved.body, 'home')).toMatchObject({ lat: 30.2741, lng: 120.1551 });
     const newCalls = geocoder.calls.slice(callsBefore).map((call) => call.name);
     expect(newCalls).toEqual(['古村']);
+    const resolvedReport = (resolved.body as { geometry_report: { action: string; summary: Record<string, number>; places: Array<Record<string, unknown>> } }).geometry_report;
+    expect(resolvedReport.action).toBe('resolve');
+    expect(resolvedReport.places.find((place) => place.place_key === 'sight')).toMatchObject({
+      outcome: 'resolved',
+      attempted: true,
+      lat: 24.9025,
+      lng: 98.4035,
+      source: 'provider',
+    });
+    expect(resolvedReport.places.find((place) => place.place_key === 'stay')).toMatchObject({
+      outcome: 'kept',
+      attempted: false,
+    });
+    expect(resolvedReport.summary.resolved).toBeGreaterThanOrEqual(1);
+    expect(resolvedReport.summary.kept).toBeGreaterThanOrEqual(1);
 
     const audit = await harness.db.query<Record<string, unknown>>(
       "SELECT action, target_id FROM audit_log WHERE action = 'draft.geocode' AND target_id = ?",
@@ -317,6 +348,13 @@ describe('草稿几何：标点与重新解析', () => {
       precision: 'exact',
       source: 'manual',
     });
+    const keepManualReport = (keepManual.body as { geometry_report: { place_key: string; places: Array<Record<string, unknown>> } }).geometry_report;
+    expect(keepManualReport.place_key).toBe('stay');
+    expect(keepManualReport.places.find((place) => place.place_key === 'stay')).toMatchObject({
+      outcome: 'kept',
+      attempted: false,
+      source: 'manual',
+    });
 
     const callsBeforeSight = geocoder.calls.length;
     const resolvedSight = await harness
@@ -358,6 +396,11 @@ describe('草稿几何：标点与重新解析', () => {
       .send({ action: 'resolve' });
     expect(noProvider.status).toBe(200);
     expect(placeOf(noProvider.body, 'stay')).toMatchObject({ geo_status: 'unresolved' });
+    const noProviderReport = (noProvider.body as { geometry_report: { summary: Record<string, number>; places: Array<Record<string, unknown>> } }).geometry_report;
+    expect(noProviderReport.places.find((place) => place.place_key === 'stay')).toMatchObject({
+      outcome: 'unresolved',
+      attempted: true,
+    });
 
     const forbidden = await harness
       .request()

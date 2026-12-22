@@ -120,6 +120,51 @@
   box-sizing: border-box;
 }
 
+/* 对比模式下提示随内容滚动，不再与页头、页签一起常驻挤压阅读区。 */
+.ta-workspace__alerts--inline{
+  width: auto;
+  max-width: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.ta-workspace .ta-notice--dismissible{
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ta-workspace .ta-notice__close{
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: -2px -4px -2px 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sub);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ta-workspace .ta-notice__close:hover{
+  border-color: var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.ta-workspace .ta-notice__close:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .ta-workspace__state{
   flex: 1;
   min-height: 0;
@@ -161,10 +206,10 @@
   box-sizing: border-box;
 }
 
-/* 概览卡：收紧留白，来源靠右，状态 chip 降为中性样式（页头已有状态）。 */
+/* 概览卡：判定优先，收紧留白，来源靠右，状态 chip 降为中性样式（页头已有状态）。 */
 .ta-workspace .ta-review-summary{
-  gap: 6px;
-  padding: 14px 16px;
+  gap: 5px;
+  padding: 11px 14px;
 }
 
 .ta-workspace .ta-review-summary__row{
@@ -245,9 +290,10 @@
   border-radius: 6px;
 }
 
-/* 逐日对比：对比目标切换条同样降权，让「改后 / 改前」只作为视图切换。 */
+/* 逐日对比：对比目标切换条随内容滚动，固定层只保留页签，避免多层吸顶挤压内容。 */
 .ta-workspace .ta-itinerary-toolbar{
-  top: 48px;
+  position: static;
+  top: auto;
   padding: 0;
   background: transparent;
   -webkit-backdrop-filter: none;
@@ -282,9 +328,9 @@
   box-shadow: inset 0 0 0 1px var(--soft-line);
 }
 
-/* 二级页签变矮 6px 后，对应收紧逐日对比的滚动定位留白。 */
+/* 对比目标条不再吸顶，滚动定位只需避开二级页签。 */
 .ta-workspace .ta-workspace__compare article.daycard{
-  scroll-margin-top: 114px;
+  scroll-margin-top: 62px;
 }
 
 .ta-workspace .ta-workspace__compare .ta-draft-changed,
@@ -299,7 +345,7 @@
 .ta-workspace .trip-render-host.trip-render-host--static #routebar,
 .ta-workspace .trip-render-host.trip-render-host--static .decisions,
 .ta-workspace .trip-render-host.trip-render-host--static #costsum{
-  scroll-margin-top: 128px;
+  scroll-margin-top: 62px;
 }
 
 /* 完整预览：交互式行程；桌面滚 `#side`，移动端滚 `.trip-render-host`。 */
@@ -449,16 +495,21 @@
     padding: 8px 10px 0;
   }
 
+  .ta-workspace__alerts--inline{
+    padding: 0;
+    margin-bottom: 8px;
+  }
+
   .ta-workspace .ta-workspace__compare{
     padding: 12px 10px 96px;
   }
 
   .ta-workspace .ta-review-summary{
-    padding: 12px 14px;
+    padding: 10px 12px;
   }
 
   .ta-workspace .ta-workspace__compare article.daycard{
-    scroll-margin-top: 142px;
+    scroll-margin-top: 60px;
   }
 
   /* 移动端改动清单的「改前 → 改后」纵向排列：禁止换行，避免两列并排撑出横向滚动。 */

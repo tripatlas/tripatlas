@@ -2326,6 +2326,15 @@ article.daycard > .ta-rec__panel{
   bottom: calc(46px + env(safe-area-inset-bottom));
 }
 
+/* 选点确认条展开时给地图抽屉更多高度，避免确认条与目录互相挤压。 */
+.ta-map-overlay.is-picking .ta-map-overlay__stage{
+  bottom: min(68%, 460px);
+}
+
+.ta-map-sheet.is-picking{
+  height: min(68%, 460px);
+}
+
 .ta-map-overlay__stage .ta-mapview{
   height: 100%;
 }
@@ -5738,9 +5747,6 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   right: 12px;
   bottom: 12px;
   z-index: 8;
-  max-height: calc(100% - 24px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .ta-coord-pick--inline{
@@ -6171,9 +6177,50 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
 .ta-geo-panel{
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  padding: 10px 12px;
   margin-bottom: 12px;
+}
+
+.ta-geo-panel__actions{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ta-geo-toggle{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--sub);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ta-geo-toggle:hover{
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-geo-toggle:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ta-geo-panel__body{
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .ta-geo-panel__head{
@@ -6394,6 +6441,197 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   color: var(--sub);
 }
 
+/* 在线解析结果：真实结果计数 + 候选坐标选择 */
+.ta-geo-result{
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.ta-geo-result__head{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ta-geo-result__title{
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.ta-geo-result__summary{
+  color: var(--sub);
+}
+
+.ta-geo-result__close{
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sub);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ta-geo-result__close:hover{
+  border-color: var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.ta-geo-result__list{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ta-geo-result__row{
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.ta-geo-result__row:first-child{
+  padding-top: 0;
+  border-top: 0;
+}
+
+.ta-geo-result__row-head{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-geo-result__name{
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ta-geo-result__tag{
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ta-geo-result__tag--resolved,
+.ta-geo-result__tag--manual{
+  border-color: var(--soft-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-geo-result__tag--approximate{
+  border-style: dashed;
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.ta-geo-result__tag--ambiguous,
+.ta-geo-result__tag--unresolved,
+.ta-geo-result__tag--failed{
+  border-color: var(--warn);
+  background: var(--warn);
+  color: var(--warn-ink);
+}
+
+.ta-geo-result__meta{
+  color: var(--sub);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ta-geo-result__candidates{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.ta-geo-candidate{
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ta-geo-candidate:hover:not(:disabled){
+  border-color: var(--accent-line);
+  background: var(--soft);
+}
+
+.ta-geo-candidate:disabled{
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.ta-geo-candidate:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ta-geo-candidate__name{
+  font-weight: 600;
+}
+
+.ta-geo-candidate__meta{
+  color: var(--sub);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ta-geo-result__actions{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
 /* 地点详情栏与通用表单字段 */
 .ta-place-drawer{
   width: 340px;
@@ -6573,9 +6811,44 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   flex: none;
   padding: 0 12px 8px;
   border-bottom: 1px solid var(--line);
-  max-height: 46%;
+  overflow: visible;
+}
+
+/* 对比模式地图选点：地图占满剩余高度，确认条面板随内容自适应，整块最多一个滚动条 */
+.ta-map-overlay--pick{
+  display: flex;
+  flex-direction: column;
+}
+
+.ta-map-overlay--pick .ta-map-overlay__stage{
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.ta-map-sheet--pick{
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  flex: none;
+  width: 100%;
+  height: auto;
+  max-height: 64%;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-top: 10px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.ta-map-sheet--pick .ta-map-sheet__pick{
+  border-bottom: 0;
+  padding: 0;
 }
 
 @media (max-width: 768px){

@@ -13,6 +13,11 @@ import {
   type CoordinateGeoStatus,
 } from './CoordinateStatus.js';
 
+/** 合成地点（出发地 `__origin` 等）没有可编辑的草稿地点，不提供坐标入口。 */
+export function isSyntheticPlaceKey(key: string): boolean {
+  return key.startsWith('__');
+}
+
 /** 地点最少字段（可直接传 `TripData['places']` 或叠加层的地点列表）。 */
 export interface CoordinatePlaceLike {
   key: string;
@@ -69,8 +74,9 @@ export function coordinateTargetsFromTripData(
   const places = Array.isArray(data.places) ? data.places : [];
   const targets: CoordinatePickerTarget[] = [];
   keys.forEach((key, index) => {
+    if (isSyntheticPlaceKey(key)) return;
     const place = places.find((item) => item.key === key);
-    if (!place) return;
+    if (!place || isSyntheticPlaceKey(place.key)) return;
     targets.push(coordinateTargetFromPlace(place, roles?.[index]));
   });
   return targets;
@@ -80,7 +86,8 @@ export function coordinateTargetsFromTripData(
 export function resolveSpotCoordinateTarget(
   placeKey: string,
   place?: CoordinatePlaceLike,
-): CoordinatePickTargetInfo {
+): CoordinatePickTargetInfo | null {
+  if (isSyntheticPlaceKey(placeKey)) return null;
   const status = place ? coordinateGeoStatusOf(place) : 'unresolved';
   const source = readCoordinateSource(place);
   return {
@@ -102,8 +109,8 @@ export function resolveSegmentCoordinateTarget(
   toKey: string,
   placeByKey: ReadonlyMap<string, CoordinatePlaceLike>,
 ): CoordinatePickTargetInfo | null {
-  const fromPlace = fromKey ? placeByKey.get(fromKey) : undefined;
-  const toPlace = toKey ? placeByKey.get(toKey) : undefined;
+  const fromPlace = fromKey && !isSyntheticPlaceKey(fromKey) ? placeByKey.get(fromKey) : undefined;
+  const toPlace = toKey && !isSyntheticPlaceKey(toKey) ? placeByKey.get(toKey) : undefined;
   if (!fromPlace && !toPlace) return null;
   const fromStatus: CoordinateGeoStatus = fromPlace
     ? coordinateGeoStatusOf(fromPlace)
@@ -117,7 +124,11 @@ export function resolveSegmentCoordinateTarget(
   const status = pickTo ? toStatus : fromStatus;
   const source = readCoordinateSource(targetPlace);
   const relatedKeys = [fromKey, toKey].filter(
-    (key, index, list) => key !== '' && list.indexOf(key) === index && placeByKey.has(key),
+    (key, index, list) =>
+      key !== '' &&
+      !isSyntheticPlaceKey(key) &&
+      list.indexOf(key) === index &&
+      placeByKey.has(key),
   );
   return {
     targetKey,
@@ -136,8 +147,11 @@ export function buildCoordinatePickTargets(
   placeKey: string,
   relatedKeys?: readonly string[],
 ): { targets: CoordinatePickerTarget[]; initialKey: string } {
+  if (isSyntheticPlaceKey(placeKey)) return { targets: [], initialKey: placeKey };
   const base = relatedKeys && relatedKeys.length > 0 ? relatedKeys : [placeKey];
-  const keys = base.filter((key, index) => key !== '' && base.indexOf(key) === index);
+  const keys = base.filter(
+    (key, index) => key !== '' && !isSyntheticPlaceKey(key) && base.indexOf(key) === index,
+  );
   if (!keys.includes(placeKey)) keys.unshift(placeKey);
   const roles = keys.length === 2 ? ['起点', '终点'] : undefined;
   const targets = coordinateTargetsFromTripData(data, keys, roles);

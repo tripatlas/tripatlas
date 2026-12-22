@@ -7,7 +7,7 @@
  * 逐键盘保存会让 30 秒合并窗口一直被顺延，用户永远等不到版本落地。
  *
  * 【坐标】在标题下方用共享 CoordinateStatus 图标按钮展示定位来源（手动标点 /
- * AI 估算 / 高德解析 / 未定位），点击打开共享手工输入弹层（CoordinatePickerDialog，
+ * AI 估算 / 在线解析 / 未定位），点击打开共享手工输入弹层（CoordinatePickerDialog，
  * 手机端自动为底部抽屉），二次确认后通过 onAttrsChange 写入 manual 坐标；
  * 详情栏内不展开经纬度输入。
  *

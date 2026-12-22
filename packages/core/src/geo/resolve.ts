@@ -21,6 +21,10 @@ export interface ResolveReportEntry {
   state: ResolveState;
   candidate?: GeocodeCandidate;
   candidateCount?: number;
+  /** 候选列表（按置信度降序，截断）；供用户手动选择。 */
+  candidates?: GeocodeCandidate[];
+  /** 地理编码服务调用异常（用于区分“没有结果”和“服务失败”）。 */
+  providerFailed?: boolean;
 }
 
 /** 行程地点坐标解析结果：`trip` 是新对象（不修改入参），`report` 按地点 key 索引。 */
@@ -223,10 +227,12 @@ export async function resolveTripGeometry(
     const winner = clearWinner(candidates, minConfidence);
     if (winner) {
       nextPlaces[id] = { ...place, coords: toAppliedCoords(winner, 'provider') };
+      const providers = candidates.slice(0, 5);
       report[id] = {
         state: (winner.precision ?? 'exact') === 'approximate' ? 'approximate' : 'exact',
         candidate: winner,
         candidateCount: candidates.length,
+        candidates: providers,
       };
       continue;
     }
@@ -253,6 +259,7 @@ export async function resolveTripGeometry(
           state: 'approximate',
           candidate: { ...approx, precision: approx.precision ?? 'approximate' },
           candidateCount: candidates.length,
+          candidates: candidates.slice(0, 5),
         };
         continue;
       }
@@ -261,11 +268,12 @@ export async function resolveTripGeometry(
     const copy: TripPlace = { ...place };
     delete copy.coords;
     nextPlaces[id] = copy;
+    const nearby = candidates.slice(0, 5);
     report[id] = providerFailed
-      ? { state: 'unresolved', candidateCount: 0 }
+      ? { state: 'unresolved', candidateCount: 0, candidates: [], providerFailed: true }
       : candidates.length > 1
-        ? { state: 'ambiguous', candidateCount: candidates.length }
-        : { state: 'unresolved', candidateCount: candidates.length };
+        ? { state: 'ambiguous', candidateCount: candidates.length, candidates: nearby }
+        : { state: 'unresolved', candidateCount: candidates.length, candidates: nearby };
   }
 
   return { trip: { ...trip, places: nextPlaces }, report };

@@ -23,10 +23,15 @@ import {
   isDraftExpired,
   isTripV1,
   mergeTripIssues,
+  normalizeTripCoords,
   type DraftConflict,
+  type DraftGeometryOutcome,
+  type DraftGeometryPlaceResult,
+  type DraftGeometryReport,
   type DraftIssue,
   type DraftSourceChannel,
   type DraftStatus,
+  type ResolveReportEntry,
   type StoredTripWithGeometryResult,
   type Trip,
   type TripData,
@@ -520,6 +525,108 @@ export async function createDraft(
   };
 }
 
+const GEOMETRY_OUTCOMES: readonly DraftGeometryOutcome[] = [
+  'resolved',
+  'approximate',
+  'unresolved',
+  'ambiguous',
+  'failed',
+  'kept',
+  'manual',
+  'cleared',
+];
+
+function outcomeFromResolveEntry(entry: ResolveReportEntry | undefined): DraftGeometryOutcome {
+  if (!entry) return 'unresolved';
+  if (entry.providerFailed) return 'failed';
+  if (entry.state === 'exact') return 'resolved';
+  return entry.state;
+}
+
+interface GeometryPlaceSnapshot {
+  name: string;
+  validCoords: boolean;
+  source?: string;
+}
+
+/** 按本次操作整理每个地点（不含合成地点）的真实解析结果，供界面展示与失败去重。 */
+function buildDraftGeometryReport(args: {
+  input: DraftGeometryInput;
+  before: Map<string, GeometryPlaceSnapshot>;
+  afterPlaces: Trip['places'];
+  geometry: Record<string, ResolveReportEntry>;
+}): DraftGeometryReport {
+  const { input, before, afterPlaces, geometry } = args;
+  const places: DraftGeometryPlaceResult[] = [];
+  const summary = Object.fromEntries(GEOMETRY_OUTCOMES.map((key) => [key, 0])) as Record<
+    DraftGeometryOutcome,
+    number
+  >;
+
+  for (const [key, snapshot] of before) {
+    let attempted = false;
+    let outcome: DraftGeometryOutcome;
+    if (input.action === 'set_coords' && input.place_key === key) {
+      outcome = 'manual';
+    } else if (input.action === 'clear_coords' && input.place_key === key) {
+      outcome = 'cleared';
+    } else if (input.action === 'resolve_place' && input.place_key === key) {
+      // 手动 / 导入坐标不会被覆盖，本次没有请求地理编码。
+      if (snapshot.source === 'manual' || snapshot.source === 'import') {
+        outcome = 'kept';
+      } else {
+        attempted = true;
+        outcome = outcomeFromResolveEntry(geometry[key]);
+      }
+    } else if (input.action === 'resolve') {
+      attempted = !snapshot.validCoords;
+      outcome = attempted ? outcomeFromResolveEntry(geometry[key]) : 'kept';
+    } else {
+      outcome = 'kept';
+    }
+
+    const entry = geometry[key];
+    const coords = normalizeTripCoords(afterPlaces[key]?.coords);
+    const candidates =
+      entry?.candidates?.map((candidate) => ({
+        name: candidate.name,
+        lat: candidate.lat,
+        lng: candidate.lng,
+        precision: (candidate.precision ?? 'exact') === 'approximate' ? ('approximate' as const) : ('exact' as const),
+        ...(typeof candidate.confidence === 'number' ? { confidence: candidate.confidence } : {}),
+        ...(candidate.formattedAddress ? { formatted_address: candidate.formattedAddress } : {}),
+      })) ?? undefined;
+
+    const result: DraftGeometryPlaceResult = {
+      place_key: key,
+      place_name: snapshot.name,
+      outcome,
+      attempted,
+      ...(coords
+        ? {
+            lat: coords.lat,
+            lng: coords.lng,
+            precision: (coords.precision ?? 'exact') === 'approximate' ? ('approximate' as const) : ('exact' as const),
+            ...(coords.source ? { source: coords.source } : {}),
+          }
+        : {}),
+      ...(entry?.candidate?.formattedAddress ? { formatted_address: entry.candidate.formattedAddress } : {}),
+      ...(typeof entry?.candidate?.confidence === 'number' ? { confidence: entry.candidate.confidence } : {}),
+      ...(typeof entry?.candidateCount === 'number' ? { candidate_count: entry.candidateCount } : {}),
+      ...(candidates && candidates.length > 0 ? { candidates } : {}),
+    };
+    summary[outcome] = (summary[outcome] ?? 0) + 1;
+    places.push(result);
+  }
+
+  return {
+    action: input.action,
+    ...(input.action === 'resolve' ? {} : { place_key: input.place_key }),
+    places,
+    summary,
+  };
+}
+
 /**
  * 补全 / 重新解析草稿坐标（`POST /api/drafts/:draftId/geocode`）。
  *
@@ -537,7 +644,7 @@ export async function updateDraftGeometry(
   draftId: string,
   actor: DraftActor,
   input: DraftGeometryInput,
-): Promise<DraftView> {
+): Promise<DraftView & { geometry_report: DraftGeometryReport }> {
   const row = await deps.drafts.findById(draftId);
   if (!row) throw AppError.notFound('草稿不存在');
   if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
@@ -560,6 +667,18 @@ export async function updateDraftGeometry(
     rawPlaces && typeof rawPlaces === 'object' && !Array.isArray(rawPlaces)
       ? { ...(rawPlaces as Record<string, unknown>) }
       : {};
+  const beforePlaces = new Map<string, GeometryPlaceSnapshot>();
+  for (const [key, value] of Object.entries(places)) {
+    if (key.startsWith('__')) continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const record = value as Record<string, unknown>;
+    const coords = normalizeTripCoords(record['coords']);
+    beforePlaces.set(key, {
+      name: typeof record['name'] === 'string' ? record['name'] : key,
+      validCoords: coords !== null,
+      ...(coords?.source ? { source: coords.source } : {}),
+    });
+  }
   let placeName = '';
   let onlyPlaceKeys: string[] | undefined;
   let resolveOrigin: boolean | undefined;
@@ -682,7 +801,14 @@ export async function updateDraftGeometry(
 
   const updated = await deps.drafts.findById(draftId);
   if (!updated) throw AppError.notFound('草稿不存在');
-  return toView(deps, updated);
+  const geometryReport = buildDraftGeometryReport({
+    input,
+    before: beforePlaces,
+    afterPlaces: prepared.trip.places,
+    geometry: prepared.geometry,
+  });
+  const view = await toView(deps, updated);
+  return { ...view, geometry_report: geometryReport };
 }
 
 /**

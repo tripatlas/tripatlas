@@ -1,6 +1,7 @@
 /** 草稿接口视图类型。 */
 import type { TripDiff } from '../edit/index.js';
 import type { TripData } from '../types/index.js';
+import type { TripCoordsSource } from '../trip/types.js';
 import type { Trip } from '../trip/types.js';
 import type { TripIssue } from '../trip/validate.js';
 
@@ -75,6 +76,52 @@ export type DraftGeometryInput =
   | { action: 'resolve_place'; place_key: string }
   | { action: 'set_coords'; place_key: string; lat: number; lng: number }
   | { action: 'clear_coords'; place_key: string };
+
+export type DraftGeometryOutcome =
+  | 'resolved'
+  | 'approximate'
+  | 'unresolved'
+  | 'ambiguous'
+  | 'failed'
+  | 'kept'
+  | 'manual'
+  | 'cleared';
+
+export interface DraftGeometryCandidate {
+  name: string;
+  lat: number;
+  lng: number;
+  precision: 'exact' | 'approximate';
+  confidence?: number;
+  formatted_address?: string;
+}
+
+export interface DraftGeometryPlaceResult {
+  place_key: string;
+  place_name: string;
+  outcome: DraftGeometryOutcome;
+  /** 本次操作是否真的请求了地理编码（手动标点/清除坐标/保留已有坐标为 false）。 */
+  attempted: boolean;
+  lat?: number;
+  lng?: number;
+  precision?: 'exact' | 'approximate';
+  source?: TripCoordsSource;
+  formatted_address?: string;
+  confidence?: number;
+  candidate_count?: number;
+  candidates?: DraftGeometryCandidate[];
+}
+
+export interface DraftGeometryReport {
+  action: DraftGeometryInput['action'];
+  place_key?: string;
+  places: DraftGeometryPlaceResult[];
+  summary: Record<DraftGeometryOutcome, number>;
+}
+
+export interface DraftGeometryResult extends DraftView {
+  geometry_report: DraftGeometryReport;
+}
 
 export type CreatedDraft = Omit<
   DraftView,

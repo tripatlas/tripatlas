@@ -56,7 +56,10 @@ export function DraftReview({
   onCompareTargetChange,
   onSelectIssueDay,
 }: DraftReviewProps): JSX.Element {
-  const verdict = noChanges ? '无需采纳' : draft.issues.length === 0 ? '能采纳' : '要确认';
+  const visibleIssues = draft.issues.filter(
+    (issue) => issue.code !== 'TRIP_PLACE_UNRESOLVED' && issue.code !== 'TRIP_PLACE_APPROXIMATE',
+  );
+  const verdict = noChanges ? '无需采纳' : visibleIssues.length === 0 ? '能采纳' : '要确认';
   const conflict = draft.conflict;
   const hasConflict = conflict !== null;
   const status = statusLabel(draft.status);
@@ -66,10 +69,10 @@ export function DraftReview({
       <div className="ta-review-summary__row">
         <span className="ta-review-summary__verdict" data-testid="draft-review-verdict">
           判定：
-          <b style={{ color: noChanges ? 'var(--sub)' : draft.issues.length === 0 ? 'var(--accent)' : 'var(--city)' }}>
+          <b style={{ color: noChanges ? 'var(--sub)' : visibleIssues.length === 0 ? 'var(--accent)' : 'var(--city)' }}>
             {verdict}
           </b>
-          {draft.issues.length > 0 ? `（${draft.issues.length} 项需要留意）` : ''}
+          {visibleIssues.length > 0 ? `（${visibleIssues.length} 项需要留意）` : ''}
         </span>
         <span className="ta-muted ta-small" data-testid="draft-review-source">
           来源：{draftSourceLabel(draft.source_channel)}
@@ -96,11 +99,11 @@ export function DraftReview({
         </div>
       ) : null}
 
-      {draft.issues.length > 0 ? (
+      {visibleIssues.length > 0 ? (
         <details className="ta-review-issues" open data-testid="draft-review-issues">
-          <summary className="ta-review-issues__title">需要留意（{draft.issues.length} 项）</summary>
+          <summary className="ta-review-issues__title">需要留意（{visibleIssues.length} 项）</summary>
           <ul>
-            {draft.issues.map((issue, index) => {
+            {visibleIssues.map((issue, index) => {
               const dayNo = issueDay(issue.path);
               return (
                 <li key={`${issue.code}-${index}`} data-testid="draft-review-issue">

@@ -75,7 +75,7 @@ function makePlan(): Plan {
   };
 }
 
-/** 行程作者态：p1 高德解析坐标，p2 / p3 未定位；s2 = p1→p2、s3 = p2→p3。 */
+/** 行程作者态：p1 在线解析坐标，p2 / p3 未定位；s2 = p1→p2、s3 = p2→p3。 */
 function buildTripV1(): Trip {
   return {
     v: 1,
@@ -447,11 +447,11 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     expect(screen.getByTestId('coord-pick-place').textContent).toContain('终点 · 听松客栈');
     expect(screen.getByTestId('coord-pick-old').textContent).toBe('未定位');
 
-    // 切到起点 p1（已有高德解析坐标）：候选清空、原坐标与覆盖提示更新
+    // 切到起点 p1（已有在线解析坐标）：候选清空、原坐标与覆盖提示更新
     fireEvent.click(targets[0]!);
     expect(screen.getByTestId('coord-pick-place').textContent).toContain('起点 · 长水机场');
     expect(screen.getByTestId('coord-pick-old').textContent).toContain('25.600000, 100.100000');
-    expect(screen.getByTestId('coord-pick-old').textContent).toContain('高德解析');
+    expect(screen.getByTestId('coord-pick-old').textContent).toContain('在线解析');
     expect(screen.getByTestId('coord-pick-overwrite-note').textContent).toContain('改记为手动标点');
     expect((screen.getByTestId('coord-pick-confirm') as HTMLButtonElement).disabled).toBe(true);
 
@@ -627,7 +627,7 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
 
     // 切到起点并拾取确认
     fireEvent.click(targets[0]!);
-    expect(screen.getByTestId('coord-pick-old').textContent).toContain('高德解析');
+    expect(screen.getByTestId('coord-pick-old').textContent).toContain('在线解析');
     const session = await waitPickSession(true);
     act(() => session.click({ lat: 25.64, lng: 100.14 }));
     await waitFor(() =>

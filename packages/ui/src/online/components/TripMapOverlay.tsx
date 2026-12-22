@@ -218,7 +218,7 @@ export function TripMapOverlay({
 
   const sheet = (
     <section
-      className={`ta-map-sheet${collapsed ? ' is-collapsed' : ''}`}
+      className={`ta-map-sheet${collapsed ? ' is-collapsed' : ''}${pickBar && picking && !collapsed ? ' is-picking' : ''}`}
       data-testid="trip-map-sheet"
       aria-label="行程跳转"
     >
@@ -255,15 +255,11 @@ export function TripMapOverlay({
               <div className="ta-map-sheet__daytitle">第 {group.day_no} 天</div>
               {group.entries.map((entry) => {
                 const active = isEntryActive(entry, spotKey, segmentKeys);
-                const info: CoordinatePickTargetInfo =
+                const info: CoordinatePickTargetInfo | null =
                   entry.kind === 'spot'
                     ? resolveSpotCoordinateTarget(entry.place_key, placeByKey.get(entry.place_key))
-                    : resolveSegmentCoordinateTarget(entry.from_key, entry.to_key, placeByKey) ?? {
-                        targetKey: entry.from_key,
-                        status: entry.geo_status,
-                        relatedKeys: [entry.from_key, entry.to_key],
-                      };
-                const related = info.relatedKeys.length > 1 ? info.relatedKeys : undefined;
+                    : resolveSegmentCoordinateTarget(entry.from_key, entry.to_key, placeByKey);
+                const related = info && info.relatedKeys.length > 1 ? info.relatedKeys : undefined;
                 return (
                   <div
                     key={`${group.day_no}:${entry.id}`}
@@ -297,24 +293,26 @@ export function TripMapOverlay({
                       ) : null}
                       <span className="ta-map-sheet__label">{entry.label}</span>
                     </button>
-                    <span
-                      className="ta-map-sheet__coord"
-                      data-coord-entry={entry.kind}
-                      data-coord-place={info.targetKey}
-                      data-coord-segment={entry.kind === 'segment' ? entry.segment_id : undefined}
-                    >
-                      <CoordinateStatus
-                        located={info.status !== 'unresolved'}
-                        geoStatus={info.status}
-                        source={info.source ?? null}
-                        size="md"
-                        readOnly={!onPickCoords}
-                        testId="map-entry-geo-status"
-                        {...(onPickCoords
-                          ? { onClick: () => onPickCoords(info.targetKey, related) }
-                          : {})}
-                      />
-                    </span>
+                    {info ? (
+                      <span
+                        className="ta-map-sheet__coord"
+                        data-coord-entry={entry.kind}
+                        data-coord-place={info.targetKey}
+                        data-coord-segment={entry.kind === 'segment' ? entry.segment_id : undefined}
+                      >
+                        <CoordinateStatus
+                          located={info.status !== 'unresolved'}
+                          geoStatus={info.status}
+                          source={info.source ?? null}
+                          size="md"
+                          readOnly={!onPickCoords}
+                          testId="map-entry-geo-status"
+                          {...(onPickCoords
+                            ? { onClick: () => onPickCoords(info.targetKey, related) }
+                            : {})}
+                        />
+                      </span>
+                    ) : null}
                   </div>
                 );
               })}
@@ -327,7 +325,7 @@ export function TripMapOverlay({
 
   return createPortal(
     <div
-      className={`ta-map-overlay${collapsed ? ' is-collapsed' : ''}`}
+      className={`ta-map-overlay${collapsed ? ' is-collapsed' : ''}${pickBar && picking && !collapsed ? ' is-picking' : ''}`}
       data-testid="trip-map-overlay"
       data-collapsed={collapsed ? 'true' : 'false'}
       role="dialog"

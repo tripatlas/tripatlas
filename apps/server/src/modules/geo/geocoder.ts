@@ -264,7 +264,8 @@ export function withGeocodeCache(
   const cacheKey = (query: GeocodeQuery): string =>
     [
       providerId,
-      'v2',
+      // v3：行政区地址拼接去重并优先选择市级坐标，旧的错误行政区候选不再复用。
+      'v3',
       query.name.trim().toLowerCase().replace(/\s+/g, ' '),
       (query.city ?? '').trim().toLowerCase().replace(/\s+/g, ' '),
       (query.address ?? '').trim().toLowerCase().replace(/\s+/g, ' '),
@@ -564,7 +565,20 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
     keyword: string,
     signal?: AbortSignal,
   ): Promise<GeocodeCandidate[]> {
-    const address = [query.city?.trim(), query.address?.trim(), keyword.trim()].filter(Boolean).join('');
+    // 拼接地址时去重：city 与 keyword 相同（如 长沙 / 长沙）时不能拼成「长沙长沙」，
+    // 否则高德会把它当成下级区县（长沙县）解析。
+    const parts: string[] = [];
+    for (const raw of [query.city, query.address, keyword]) {
+      const part = raw?.trim();
+      if (!part) continue;
+      const covered = parts.some((existing) => existing.includes(part));
+      if (covered) continue;
+      const next = parts.filter((existing) => !part.includes(existing));
+      next.push(part);
+      parts.length = 0;
+      parts.push(...next);
+    }
+    const address = parts.join('');
     if (!address) return [];
     const body = asRecord(
       await this.requestJson(
@@ -579,7 +593,10 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
     if (!body || String(body['status'] ?? '') !== '1') return [];
     const geocodes = Array.isArray(body['geocodes']) ? body['geocodes'] : [];
     const allowAdmin = allowsAdminApproximate(query);
-    const candidates: GeocodeCandidate[] = [];
+    const cityLevel = (level: string) =>
+      /特别行政区|自治州|地区|盟/.test(level) || /市$/.test(level);
+    const areaLevel = (level: string) => /区县|开发区|乡镇|村庄/.test(level);
+    const matched: Array<{ candidate: GeocodeCandidate; level: string }> = [];
     for (const raw of geocodes) {
       const geocode = asRecord(raw);
       if (!geocode) continue;
@@ -592,18 +609,30 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
       if (isAdminLevel && !isExactLevel && !allowAdmin) continue;
       const confidence = isExactLevel ? 0.88 : isAdminLevel ? 0.82 : 0.6;
       const formattedAddress = textOf(geocode['formatted_address']);
-      candidates.push({
-        name: query.name.trim(),
-        lat: location.lat,
-        lng: location.lng,
-        crs: 'gcj02',
-        precision: isExactLevel ? 'exact' : 'approximate',
-        confidence,
-        providerId: 'amap',
-        ...(formattedAddress ? { formattedAddress } : {}),
+      matched.push({
+        level,
+        candidate: {
+          name: query.name.trim(),
+          lat: location.lat,
+          lng: location.lng,
+          crs: 'gcj02',
+          precision: isExactLevel ? 'exact' : 'approximate',
+          confidence,
+          providerId: 'amap',
+          ...(formattedAddress ? { formattedAddress } : {}),
+        },
       });
     }
-    return candidates;
+    // 城市查询优先匹配「市 / 自治州 / 地区」级结果，避免拿到区县中心（如 长沙县）。
+    // 区域查询优先匹配区县 / 开发区 / 乡镇级结果。
+    const preferred =
+      query.placeType === 'city'
+        ? matched.filter((item) => cityLevel(item.level) && !areaLevel(item.level))
+        : query.placeType === 'area'
+          ? matched.filter((item) => areaLevel(item.level))
+          : [];
+    const chosen = preferred.length > 0 ? preferred : matched;
+    return chosen.map((item) => item.candidate);
   }
 
   /**

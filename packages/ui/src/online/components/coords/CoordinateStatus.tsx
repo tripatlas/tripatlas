@@ -22,7 +22,7 @@ export type CoordinateGeoStatus = 'exact' | 'approximate' | 'unresolved';
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   manual: '手动标点',
   ai: 'AI 估算',
-  provider: '高德解析',
+  provider: '在线解析',
   offline_admin: '离线近似',
   import: '导入',
 };
