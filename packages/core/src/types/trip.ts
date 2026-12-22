@@ -8,7 +8,7 @@
  *
  * 坐标系：地点 lat/lng 一律为 **GCJ-02**（与高德地图一致，坐标系与地理语义）。
  */
-import type { TripPlaceType } from '../trip/types.js';
+import type { TripCoordsSource, TripPlaceType } from '../trip/types.js';
 
 /** 地点类型。**与交通方式枚举（SegmentMode）是两套枚举，不可混用**（地点 Place 枚举口径）。 */
 export type PlaceType = 'spot' | 'hotel' | 'air' | 'city' | 'road' | 'food';
@@ -91,6 +91,8 @@ export interface Place {
   place_type?: TripPlaceType;
   /** 坐标定位状态；无坐标时为 unresolved。 */
   geo_status?: 'exact' | 'approximate' | 'unresolved';
+  /** 坐标来源（manual / import / provider / offline_admin / ai）；无坐标或未标记时缺省。 */
+  source?: TripCoordsSource;
   /** 文字地址（分享页与列表用）。 */
   address?: string;
   /** 营业时间/开放说明（如 "8:00–18:30"）。 */

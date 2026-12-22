@@ -770,6 +770,14 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         const place = trip.places[input.place_key];
         if (!place) throw new Error(`草稿里没有地点「${input.place_key}」`);
         delete place.coords;
+      } else if (input.action === 'resolve_place') {
+        // 本地模式没有服务端地理编码器：目标地点若是手动 / 导入坐标则保留，其余清除且不联网。
+        const place = trip.places[input.place_key];
+        if (!place) throw new Error(`草稿里没有地点「${input.place_key}」`);
+        const source = place.coords?.source;
+        if (source !== 'manual' && source !== 'import') {
+          delete place.coords;
+        }
       } else {
         // 本地模式没有服务端地理编码器：重新解析只清掉可再生的解析结果，保留手动 / 导入坐标。
         for (const place of Object.values(trip.places)) {

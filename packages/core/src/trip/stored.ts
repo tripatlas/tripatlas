@@ -157,6 +157,29 @@ export function tripPlanContextFromTrip(trip: Trip): TripPlanContext {
   } as TripPlanContext;
 }
 
+/** 把输入里的模型坐标提前归一为 source:'ai'（缺省 precision approximate、WGS-84/BD-09 转 GCJ-02）。 */
+function coerceModelPlaceCoords(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const record = raw as Record<string, unknown>;
+  const places = record['places'];
+  if (!places || typeof places !== 'object' || Array.isArray(places)) return raw;
+  const nextPlaces: Record<string, unknown> = {};
+  for (const [id, value] of Object.entries(places as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      nextPlaces[id] = value;
+      continue;
+    }
+    const place = { ...(value as Record<string, unknown>) };
+    if ('coords' in place) {
+      const normalized = normalizeTripCoords(place['coords'], 'ai');
+      if (normalized) place['coords'] = normalized;
+      else delete place['coords'];
+    }
+    nextPlaces[id] = place;
+  }
+  return { ...record, places: nextPlaces };
+}
+
 export interface StoredTripResult extends CompileTripResult {
   /** 写入前产生的校验问题（读取路径只含 warn）。 */
   validation: TripIssue[];
@@ -229,8 +252,12 @@ export function normalizeStoredTrip(raw: unknown, plan: unknown): Trip {
 export interface PrepareStoredTripWithGeometryOptions {
   /** 可插拔地理编码器；缺省/离线不解析，仅保留可信显式坐标。 */
   geocoder?: PlaceGeocoderPort | null;
-  /** 是否信任地点已有可信坐标；AI 补全场景可传 false 覆盖模型假坐标。 */
+  /** 是否信任地点已有可信坐标；默认 true。 */
   trustExistingCoords?: boolean;
+  /** 是否把模型给出的坐标作为可用坐标保留并标 source:'ai'；默认 false。 */
+  modelCoords?: boolean;
+  /** 仅对指定地点 key 调用地理编码；缺省处理全部地点。 */
+  onlyPlaceKeys?: readonly string[];
   /** 接受唯一候选的最低置信度。 */
   minConfidence?: number;
   signal?: AbortSignal;
@@ -250,7 +277,7 @@ export interface StoredTripWithGeometryResult extends StoredTripResult {
 /**
  * 写入前准备（统一坐标管线版）：校验 → 规范化 → provider 解析 -> 编译。
  *
- * - 显式可信坐标优先；provider 失败/歧义不阻塞，降级 unresolved；
+ * - 显式可信坐标优先；AI 生成可传 modelCoords:true 保留模型坐标（source:'ai'）；provider 失败/歧义不阻塞，降级 unresolved；
  * - 出发地坐标优先使用计划已有的 origin_coords，否则调用 provider 解析并回报给宿主持久化；
  * - 不修改入参。
  */
@@ -269,10 +296,14 @@ export async function prepareStoredTripWithGeometry(
   if (blocking.length > 0) {
     throw new Error(`行程校验未通过：${blocking.slice(0, 3).map((i) => `${i.path}：${i.message}`).join('；')}`);
   }
-  const normalized = normalizeTrip(coerced as Trip, context);
+  // 模型坐标需要在 normalizeTrip 之前按 source:'ai' 归一，避免缺省 precision 被提前固化为 exact。
+  const beforeNormalize = options.modelCoords === true ? coerceModelPlaceCoords(coerced) : coerced;
+  const normalized = normalizeTrip(beforeNormalize as Trip, context);
   const geocoder = options.geocoder ?? null;
   const resolved = await resolveTripGeometry(normalized, geocoder, {
     trustExistingCoords: options.trustExistingCoords ?? true,
+    modelCoords: options.modelCoords ?? false,
+    ...(options.onlyPlaceKeys ? { onlyPlaceKeys: options.onlyPlaceKeys } : {}),
     ...(options.minConfidence !== undefined ? { minConfidence: options.minConfidence } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(options.offlineAdminCenter ? { offlineAdminCenter: options.offlineAdminCenter } : {}),

@@ -7,9 +7,9 @@ import { compileTrip, type CompileTripResult } from './compile.js';
 import { applyTripOps, TripOpError, type TripOp } from './ops.js';
 import { extractJsonArray, extractJsonObject, formatTripIssues, type ParseTripFailure } from './parse.js';
 import { planLines, type TripPromptInput } from './prompt.js';
-import type { Trip, TripDay, TripPlace } from './types.js';
+import type { Trip, TripCoords, TripDay, TripPlace } from './types.js';
 import { mergeTripIssues } from './diagnostics.js';
-import { validateTrip } from './validate.js';
+import { normalizeTripCoords, validateTrip } from './validate.js';
 import { validateTripData } from './validation/validate.js';
 import type { TripIssue } from './validate.js';
 
@@ -144,13 +144,13 @@ const OPS_GUIDE = `可用操作（ops 数组按顺序执行，未涉及的内容
 - {"op":"moveStep","step_id":"d2-3","to_day_no":3,"to_index":1}
 - {"op":"setStepMove","step_id":"d2-1","move":{…与生成结构相同…} 或 null}
 - {"op":"setStepMoveMode","step_id":"d2-1","mode":"rail"}
-- {"op":"updatePlace","place_id":"tianmen","patch":{"name":"…","type":"spot","city":"…","address":null,"open_note":"…","ticket":{"low":200,"high":240},"rating":{"verdict":"必去","duration":"半天","evidence":"…","risk":"…"},"tips":{"note":"…","food":"…","dress":"…","getting_there":"…"}}}
-- {"op":"upsertPlace","place_id":"new-place","place":{"name":"新地点","type":"spot","city":"张家界"}}
+- {"op":"updatePlace","place_id":"tianmen","patch":{"name":"…","type":"spot","city":"…","address":null,"coords":{"lat":25.6789,"lng":113.2345,"crs":"gcj02"},"open_note":"…","ticket":{"low":200,"high":240},"rating":{"verdict":"必去","duration":"半天","evidence":"…","risk":"…"},"tips":{"note":"…","food":"…","dress":"…","getting_there":"…"}}}
+- {"op":"upsertPlace","place_id":"new-place","place":{"name":"新地点","type":"spot","city":"张家界","coords":{"lat":29.117,"lng":110.479,"crs":"gcj02"}}}
 - {"op":"setNight","day_no":2,"night":{"area":"片区地点 id","cost":{"low":120,"high":200,"basis":"per_group"},"reason":"…"}}
 - {"op":"setReminders","reminders":[{"category":"订票时机|避寒|穿衣|关键节点|风险|吃食","text":"…"}]}（整组替换，仅在用户明确要求重写/清空全部提醒时使用）
 - {"op":"addReminder","reminder":{"category":"订票时机|避寒|穿衣|关键节点|风险|吃食","text":"…"}}（在现有提醒后追加一条；要求「加一条提醒」时必须用它，不要用 setReminders 覆盖已有提醒）
 - {"op":"setExtras","extras":[{"day":2,"label":"…","low":0,"high":0}]}
-金额为人民币元整数、low ≤ high；move/ticket/meal 默认按人，night 默认按组。步骤 id 必须全局唯一（新增步骤可省略 id，由程序生成）。可选 start_time 为 24 小时 HH:MM；steps 的 slot 必须单调 morning→afternoon→evening，step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐；不要输出坐标/经纬度（由统一地理编码管线解析）；地点 name 用地图可搜索的真实名称，禁止编造「XX餐馆聚集区」「XX住宿片区」「XX镇本地餐馆」等聚合名，餐饮无具体店名时用真实街道 / 美食街 / 商圈名。`;
+金额为人民币元整数、low ≤ high；move/ticket/meal 默认按人，night 默认按组。步骤 id 必须全局唯一（新增步骤可省略 id，由程序生成）。可选 start_time 为 24 小时 HH:MM；steps 的 slot 必须单调 morning→afternoon→evening，step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs（系统会转换），不确定就省略，不要编造；地点 name 用地图可搜索的真实名称，禁止编造「XX餐馆聚集区」「XX住宿片区」「XX镇本地餐馆」等聚合名，餐饮无具体店名时用真实街道 / 美食街 / 商圈名。`;
 
 /** AI 编辑提示词：只发相关切片，要求只回补丁。 */
 export function buildTripPatchPrompt(input: TripPatchPromptInput): string {
@@ -176,7 +176,7 @@ export function buildTripPatchPrompt(input: TripPatchPromptInput): string {
     '【输出示例（内容仅示意格式）】',
     '{"reply":"第二天下午改走杨家界慢线","ops":[{"op":"setStepDo","step_id":"d2-3","do":"杨家界慢慢走，看天然长城"},{"op":"addReminder","reminder":{"category":"穿衣","text":"穿防滑徒步鞋"}}]}',
     '',
-    '约束：只改与要求相关的部分；修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；不输出坐标/经纬度（由统一地理编码管线解析）、不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
+    '约束：只改与要求相关的部分；修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；新增或修改地点时尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
     '',
     '只输出一个 JSON 对象，格式：{"reply":"一句话说明改了什么","ops":[…]}（不要解释、不要代码围栏）。',
   ].join('\n');
@@ -204,7 +204,7 @@ export function buildTripFullEditPrompt(input: TripFullEditPromptInput): string 
     '【修改要求】',
     input.extra_requirements?.trim() || '（未提供具体修改要求）',
     '',
-    '约束：保持 "v": 1 与行程结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变；每天 steps 有序且首尾交通合理，steps 的 slot 单调 morning→afternoon→evening，已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地，非最后一天有 night；不要输出坐标/经纬度（由统一地理编码管线解析），不要编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）。',
+    '约束：保持 "v": 1 与行程结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变；每天 steps 有序且首尾交通合理，steps 的 slot 单调 morning→afternoon→evening，已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地，非最后一天有 night；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不要编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）。',
     '',
     '只输出一个完整行程 JSON 对象（以 {"v":1 开头），不要解释、不要 HTML、不要代码围栏。',
   ].join('\n');
@@ -363,23 +363,39 @@ export interface ParseTripPatchSuccess extends CompileTripResult {
 
 export type ParseTripPatchResult = ParseTripPatchSuccess | ParseTripFailure;
 
-/** AI 补丁不信任模型坐标：移除手动补点操作并剥离 updatePlace / upsertPlace 中的 coords。 */
-function stripModelCoordsFromOps(ops: TripOp[]): TripOp[] {
+/**
+ * 模型补丁里的坐标按模型坐标保留：归一为 source:'ai'（缺省 precision approximate，
+ * WGS-84 / BD-09 入口纠偏为 GCJ-02），非法坐标忽略而不阻断整份补丁。
+ */
+function normalizeModelCoordsFromOps(ops: TripOp[]): TripOp[] {
+  const normalizeCoords = (value: unknown): TripCoords | null | undefined => {
+    if (value === null) return null;
+    if (value === undefined) return undefined;
+    if (typeof value !== 'object' || Array.isArray(value)) return undefined;
+    return normalizeTripCoords(value, 'ai') ?? undefined;
+  };
   const out: TripOp[] = [];
   for (const op of ops) {
     if (!op || typeof op !== 'object') {
       out.push(op);
       continue;
     }
-    if (op.op === 'setPlaceCoords') continue;
+    if (op.op === 'setPlaceCoords') {
+      const coords = normalizeCoords(op.coords);
+      if (coords === undefined) continue;
+      out.push({ ...op, coords });
+      continue;
+    }
     if (op.op === 'updatePlace' && op.patch && typeof op.patch === 'object' && 'coords' in op.patch) {
-      const { coords: _coords, ...patch } = op.patch;
-      out.push({ ...op, patch });
+      const { coords: rawCoords, ...patch } = op.patch;
+      const coords = normalizeCoords(rawCoords);
+      out.push({ ...op, patch: coords !== undefined ? { ...patch, coords } : patch });
       continue;
     }
     if (op.op === 'upsertPlace' && op.place && typeof op.place === 'object' && 'coords' in op.place) {
-      const { coords: _coords, ...place } = op.place;
-      out.push({ ...op, place });
+      const { coords: rawCoords, ...place } = op.place;
+      const coords = normalizeCoords(rawCoords);
+      out.push({ ...op, place: coords ? { ...place, coords } : place });
       continue;
     }
     out.push(op);
@@ -440,7 +456,7 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
       failure_kind: 'shape',
     };
   }
-  const ops = stripModelCoordsFromOps(rawOps as TripOp[]);
+  const ops = normalizeModelCoordsFromOps(rawOps as TripOp[]);
   const reply = typeof patch['reply'] === 'string' ? patch['reply'].trim() : '';
   let updated: Trip;
   try {

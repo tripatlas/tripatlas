@@ -98,7 +98,9 @@ export function ItineraryTab({
     planId,
     plan,
     version,
-    enabled,
+    // 编辑缓冲按写权限启用：卡片悬浮坐标图标补全 / 修改坐标不要求先进入行内编辑模式，
+    // 行内编辑监听仍由下面的 `enabled = canWrite && editMode` 控制。
+    enabled: canWrite,
     onSaved: (saved) => {
       void (async () => {
         await reload();
@@ -256,16 +258,22 @@ export function ItineraryTab({
     setSelected(null);
   }, [selected]);
 
-  /** 地图浮层「未定位地点」的补全入口：关闭地图并打开地点详情栏填写坐标。 */
-  const handleEditPlaceFromMap = useCallback(
-    (placeKey: string): void => {
-      const day = data?.days.find((item) => item.place_keys.includes(placeKey)) ?? data?.days[0];
-      if (!day) return;
-      setSelected({ dayNo: day.day_no, placeKey });
-      setMapOpen(false);
+  /** 把手动坐标写进行程编辑草稿（patch {lat,lng} 生成 source = manual，不直接调高德）。 */
+  const applyCoordPoint = useCallback(
+    (placeKey: string, point: { lat: number; lng: number }): boolean => {
+      editingRef.current.apply((trip) => opForAttrsPatch(trip, placeKey, { lat: point.lat, lng: point.lng }));
+      return true;
     },
-    [data],
+    [],
   );
+
+  /** 清除坐标（patch 两个 undefined 生成 coords: null）。 */
+  const clearCoordPoint = useCallback((placeKey: string): boolean => {
+    editingRef.current.apply((trip) =>
+      opForAttrsPatch(trip, placeKey, { lat: undefined, lng: undefined }),
+    );
+    return true;
+  }, []);
 
   if (shell.state.loading && !version) {
     return (
@@ -421,7 +429,9 @@ export function ItineraryTab({
           onNodeSelect={handleNodeSelect}
           mapOpen={mapOpen}
           onMapClose={() => setMapOpen(false)}
-          {...(canWrite ? { onEditPlace: handleEditPlaceFromMap } : {})}
+          {...(canWrite
+            ? { onSaveCoords: applyCoordPoint, onClearCoords: clearCoordPoint }
+            : { readOnlyCoords: true })}
         />
         {/* 「记一笔」叠加层：叠在渲染器画出的真实 DOM 上（不重画任何行程内容）。 */}
         <RecordOverlay

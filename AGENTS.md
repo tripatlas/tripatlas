@@ -40,6 +40,10 @@
 - 平台能力只走端口：剪贴板、文件保存/选择、分享、下载、地图、确认对话框、外链基址、路由历史与返回键必须经端口或共享组件；禁止页面直接使用 `window.confirm`、`navigator.clipboard`、`document.createElement('a')` 下载、`window.location.origin` 拼分享链接或直接操作 `window.history`。需要新能力时先扩展端口并补齐两端实现；页面不得判断 Capacitor/Web 环境来隐藏按钮或改变流程，只读取 `CapabilityProfile` 与核心返回的状态/可执行操作。
 - 样式与构建：共享 UI 样式与主题随 `packages/ui` 维护，MUI 主题与 CSS 变量从 `packages/core/src/styles` 同一语义 token 派生，禁止新增硬编码颜色/圆角；移动端构建打包共享 UI 及其依赖，在线专属页面经路由懒加载不进入首屏，禁止复制第二套页面/组件。
 - 需求与上述约束冲突时，先修改对应规范文档（如 `docs/sync-design.md`）并取得确认，不得先在 `apps/*` 扩散实现。ESLint 与 `npm run check:architecture` 拦截违规。
+- 先复用再新增：新增界面或交互前先检索共享 UI 中已有的组件、样式变量与交互模式；能扩展现有共享能力就不另起一套，确需新增时优先沉淀到共享层，由各页面组合使用。
+- 跨页面或跨端重复出现的展示与交互模式必须下沉为共享组件或组合式封装，不在页面内各写一份；共享组件只通过参数与回调表达差异，不绑定具体业务页面。
+- 同一语义在各端保持一致的用户体验语言（状态、文案口径、反馈与错误提示），布局与触控尺寸按端响应式适配，不因端不同改变操作流程。
+- 共享 UI 的改动需同时验证桌面与移动布局，并补充对应的交互测试或视觉检查；组件 API、尺寸规范与操作步骤写入组件说明或功能文档，不写入本文件。
 
 - 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`、`@tripatlas/core/sync`）同样指向 `src`。
 - 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验。

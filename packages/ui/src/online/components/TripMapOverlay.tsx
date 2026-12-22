@@ -4,10 +4,13 @@
  * - 复用 `MapView`（在线地图失败 / 无凭证时同一套示意图降级与重试）；
  * - 底部悬浮跳转面板按日卡片顺序列出交通段与景点，点条目光标聚焦，
  *   地图点选地点时列表同步高亮并滚动到对应条目；
+ * - 每个条目右侧显示共享 `CoordinateStatus` 坐标图标（已有坐标为修改图标，
+ *   缺失为灰色补全图标）；可编辑时点图标聚焦对应地点并进入地图拾取模式，
+ *   拾取后的二次确认条显示在抽屉顶部（由宿主经 `pickBar` 传入）；
  * - 关闭按钮 / Esc / 手机返回键（浮层压入一条历史记录）都可退出浮层。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   mapDirectory,
@@ -18,6 +21,13 @@ import type { PlaceCard } from '@tripatlas/core/renderer';
 import type { TripData } from '@tripatlas/core/types';
 import { MapView } from './MapView.js';
 import { getHostPort } from '../host.js';
+import type { LngLatPoint } from '../lib/mapAdapter.js';
+import { CoordinateStatus } from './coords/CoordinateStatus.js';
+import {
+  resolveSegmentCoordinateTarget,
+  resolveSpotCoordinateTarget,
+  type CoordinatePickTargetInfo,
+} from './coords/coordinateTargets.js';
 
 /** 浮层筛选条件（与渲染器筛选态 / 地图筛选共用字段）。 */
 export interface TripMapOverlayFilter {
@@ -42,8 +52,18 @@ export interface TripMapOverlayProps {
   onSelectPlace: (key: string) => void;
   onSelectSegment: (fromKey: string, toKey: string) => void;
   onClearSpot: () => void;
-  /** 从「未定位地点」点补全时回到宿主的地点编辑面板。 */
-  onEditPlace?: (placeKey: string) => void;
+  /** 目录条目坐标图标可点击（可编辑时传入）：placeKey 与同一交通段的起终点 key。 */
+  onPickCoords?: (placeKey: string, relatedKeys?: readonly string[]) => void;
+  /** 地图拾取模式（坐标编辑）：点击 / 轻点地图回传坐标并显示临时标记。 */
+  picking?: boolean;
+  /** 拾取中的临时标记位置。 */
+  pickMarker?: LngLatPoint | null;
+  /** 拾取到坐标（GCJ-02）时回调。 */
+  onPickPoint?: (point: LngLatPoint) => void;
+  /** 地图无法拾取（降级 / 不支持）时回调，宿主回退手工输入。 */
+  onPickUnavailable?: () => void;
+  /** 抽屉顶部的坐标拾取确认条（由宿主渲染，与桌面端共用同一组件）。 */
+  pickBar?: ReactNode;
 }
 
 interface DirectoryGroup {
@@ -78,25 +98,29 @@ export function TripMapOverlay({
   onSelectPlace,
   onSelectSegment,
   onClearSpot,
-  onEditPlace,
+  onPickCoords,
+  picking = false,
+  pickMarker = null,
+  onPickPoint,
+  onPickUnavailable,
+  pickBar = null,
 }: TripMapOverlayProps): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  /** 拾取模式走 ref：Esc 键监听只挂一次，但要读到最新值。 */
+  const pickingRef = useRef(picking);
+  pickingRef.current = picking;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const pushedRef = useRef(false);
 
   /** 列表数据与当前筛选一致，顺序与日卡片一致。 */
   const entries = useMemo(() => mapDirectory(data, filter), [data, filter]);
-  const unresolved = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const entry of entries) {
-      if (entry.kind !== 'spot') continue;
-      if (entry.has_coords && entry.geo_status !== 'unresolved') continue;
-      if (!seen.has(entry.place_key)) seen.set(entry.place_key, entry.label);
-    }
-    return [...seen.entries()].map(([placeKey, label]) => ({ placeKey, label }));
-  }, [entries]);
+  /** 地点索引：条目坐标图标按地点自身的坐标 / 来源展示。 */
+  const placeByKey = useMemo(
+    () => new Map(data.places.map((place) => [place.key, place] as const)),
+    [data.places],
+  );
 
   const groups = useMemo<DirectoryGroup[]>(() => {
     const out: DirectoryGroup[] = [];
@@ -127,6 +151,8 @@ export function TripMapOverlay({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
+      // 拾取模式下的 Esc 由宿主取消拾取（不关闭地图浮层）。
+      if (pickingRef.current) return;
       if (pushedRef.current && historyPort) {
         historyPort.back();
       } else {
@@ -209,6 +235,11 @@ export function TripMapOverlay({
         <span className="ta-map-sheet__count">{entries.length} 项</span>
         <span className="ta-map-sheet__toggle">{collapsed ? '展开' : '收起'}</span>
       </button>
+      {pickBar && !collapsed ? (
+        <div className="ta-map-sheet__pick" data-testid="map-sheet-pick">
+          {pickBar}
+        </div>
+      ) : null}
       <div
         id="trip-map-sheet-body"
         ref={bodyRef}
@@ -216,36 +247,7 @@ export function TripMapOverlay({
         data-testid="trip-map-directory"
         hidden={collapsed}
       >
-        {unresolved.length > 0 ? (
-          <div
-            data-testid="map-unresolved-list"
-            style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontSize: 12 }}
-          >
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>未定位地点 · {unresolved.length}</div>
-            {unresolved.map((item) => (
-              <div
-                key={item.placeKey}
-                data-unresolved-place={item.placeKey}
-                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '2px 0' }}
-              >
-                <span>{item.label}</span>
-                {onEditPlace ? (
-                  <button
-                    type="button"
-                    data-testid="map-unresolved-edit"
-                    onClick={() => onEditPlace(item.placeKey)}
-                    style={{ font: 'inherit', cursor: 'pointer' }}
-                  >
-                    补全坐标
-                  </button>
-                ) : (
-                  <span data-testid="map-unresolved-pending">待补全</span>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {groups.length === 0 && unresolved.length === 0 ? (
+        {groups.length === 0 ? (
           <p className="ta-map-sheet__empty">当前筛选下没有可跳转的条目</p>
         ) : (
           groups.map((group) => (
@@ -253,38 +255,67 @@ export function TripMapOverlay({
               <div className="ta-map-sheet__daytitle">第 {group.day_no} 天</div>
               {group.entries.map((entry) => {
                 const active = isEntryActive(entry, spotKey, segmentKeys);
+                const info: CoordinatePickTargetInfo =
+                  entry.kind === 'spot'
+                    ? resolveSpotCoordinateTarget(entry.place_key, placeByKey.get(entry.place_key))
+                    : resolveSegmentCoordinateTarget(entry.from_key, entry.to_key, placeByKey) ?? {
+                        targetKey: entry.from_key,
+                        status: entry.geo_status,
+                        relatedKeys: [entry.from_key, entry.to_key],
+                      };
+                const related = info.relatedKeys.length > 1 ? info.relatedKeys : undefined;
                 return (
-                  <button
+                  <div
                     key={`${group.day_no}:${entry.id}`}
-                    type="button"
-                    className={`ta-map-sheet__item${active ? ' is-active' : ''}`}
-                    data-testid="map-directory-item"
+                    className={`ta-map-sheet__row${active ? ' is-active' : ''}`}
                     data-entry-kind={entry.kind}
+                    data-entry-id={entry.id}
                     data-entry-day={group.day_no}
-                    data-geo-status={entry.geo_status}
                     data-active={active ? 'true' : undefined}
-                    disabled={!entry.has_coords}
-                    aria-pressed={active}
-                    onClick={() => {
-                      if (!entry.has_coords) return;
-                      if (entry.kind === 'spot') {
-                        onSelectPlace(entry.place_key);
-                      } else {
-                        onSelectSegment(entry.from_key, entry.to_key);
-                      }
-                    }}
                   >
-                    {entry.kind === 'segment' ? (
-                      <span className="ta-map-sheet__tag">{entry.tag}</span>
-                    ) : null}
-                    <span className="ta-map-sheet__label">{entry.label}</span>
-                    <span
-                      data-testid="map-entry-geo-status"
-                      style={{ marginLeft: 'auto', fontSize: 11, opacity: 0.72 }}
+                    <button
+                      type="button"
+                      className={`ta-map-sheet__item${active ? ' is-active' : ''}`}
+                      data-testid="map-directory-item"
+                      data-entry-kind={entry.kind}
+                      data-entry-day={group.day_no}
+                      data-geo-status={entry.geo_status}
+                      data-active={active ? 'true' : undefined}
+                      disabled={!entry.has_coords}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (!entry.has_coords) return;
+                        if (entry.kind === 'spot') {
+                          onSelectPlace(entry.place_key);
+                        } else {
+                          onSelectSegment(entry.from_key, entry.to_key);
+                        }
+                      }}
                     >
-                      {entry.geo_status === 'exact' ? '精确' : entry.geo_status === 'approximate' ? '近似' : '未定位'}
+                      {entry.kind === 'segment' ? (
+                        <span className="ta-map-sheet__tag">{entry.tag}</span>
+                      ) : null}
+                      <span className="ta-map-sheet__label">{entry.label}</span>
+                    </button>
+                    <span
+                      className="ta-map-sheet__coord"
+                      data-coord-entry={entry.kind}
+                      data-coord-place={info.targetKey}
+                      data-coord-segment={entry.kind === 'segment' ? entry.segment_id : undefined}
+                    >
+                      <CoordinateStatus
+                        located={info.status !== 'unresolved'}
+                        geoStatus={info.status}
+                        source={info.source ?? null}
+                        size="md"
+                        readOnly={!onPickCoords}
+                        testId="map-entry-geo-status"
+                        {...(onPickCoords
+                          ? { onClick: () => onPickCoords(info.targetKey, related) }
+                          : {})}
+                      />
                     </span>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -315,6 +346,10 @@ export function TripMapOverlay({
           onClearSpot={onClearSpot}
           onSelectPlace={onSelectPlace}
           enableMap={enableMap}
+          picking={picking}
+          pickMarker={pickMarker}
+          {...(onPickPoint ? { onPickPoint } : {})}
+          {...(onPickUnavailable ? { onPickUnavailable } : {})}
         />
       </div>
       {closeButton}

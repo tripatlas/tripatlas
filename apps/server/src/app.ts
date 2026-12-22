@@ -22,6 +22,7 @@ import express, { type Express } from 'express';
 import type { PlaceGeocoderPort } from '@tripatlas/core';
 
 import { createServerPlaceGeocoder } from './modules/geo/geocoder.js';
+import { createDbGeocodeCacheStore } from './modules/geo/geocodeCacheStore.js';
 import type { Config } from './config.js';
 import type { Database } from './db/driver/types.js';
 import { getMigrationStatus, MIGRATIONS_DIR } from './db/migrate.js';
@@ -127,7 +128,9 @@ export interface AppContext {
 export function createApp(context: AppContext): Express {
   const { db, config, logger } = context;
   const placeGeocoder =
-    context.placeGeocoder === undefined ? createServerPlaceGeocoder(config) : context.placeGeocoder;
+    context.placeGeocoder === undefined
+      ? createServerPlaceGeocoder(config, { cacheStore: createDbGeocodeCacheStore(db) })
+      : context.placeGeocoder;
   const geometryDeps = {
     placeGeocoder,
     geocodingMinConfidence: config.geocodingMinConfidence,

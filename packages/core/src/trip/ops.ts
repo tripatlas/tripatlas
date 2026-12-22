@@ -60,7 +60,7 @@ export interface TripPlacePatch {
   city?: string | null;
   address?: string | null;
   open_note?: string | null;
-  /** 可信坐标；null 清除，WGS-84 会在写入时归一为 GCJ-02。 */
+  /** 可信坐标；null 清除，WGS-84 / BD-09 会在写入时归一为 GCJ-02。 */
   coords?: TripCoords | null;
   ticket?: TripTicket | null;
   rating?: TripPlaceRatingPatch | null;
@@ -186,7 +186,7 @@ function applyCoordsValue(target: TripPlace, coords: TripCoords | null, defaultS
   }
   const normalized = normalizeTripCoords(coords, defaultSource);
   if (!normalized) {
-    throw new TripOpError('坐标不合法：需要 lat(-90–90) / lng(-180–180)，crs 为 gcj02 或 wgs84');
+    throw new TripOpError('坐标不合法：需要 lat(-90–90) / lng(-180–180)，crs 为 gcj02 / wgs84 / bd09');
   }
   target.coords = normalized;
 }
@@ -476,7 +476,7 @@ function applyOne(trip: Trip, op: TripOp): void {
       if (rawCoords !== undefined) {
         const normalized = normalizeTripCoords(rawCoords, 'manual');
         if (!normalized) {
-          throw new TripOpError('坐标不合法：需要 lat(-90–90) / lng(-180–180)，crs 为 gcj02 或 wgs84');
+          throw new TripOpError('坐标不合法：需要 lat(-90–90) / lng(-180–180)，crs 为 gcj02 / wgs84 / bd09');
         }
         coords = normalized;
       }

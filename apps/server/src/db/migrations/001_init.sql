@@ -598,6 +598,14 @@ CREATE TABLE admin_break_glass_grants (
   revoked_by_user_id TEXT
 );
 
+CREATE TABLE geocode_cache (
+  key          TEXT PRIMARY KEY,
+  provider     TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+
 CREATE INDEX ix_users_status_created ON users(status, created_at DESC);
 
 CREATE INDEX ix_users_last_login     ON users(last_login_at DESC);
@@ -728,3 +736,5 @@ CREATE INDEX ix_online_write_receipts_plan ON online_write_receipts(plan_id);
 CREATE INDEX ix_abg_admin_plan_expires ON admin_break_glass_grants(admin_user_id, plan_id, expires_at);
 
 CREATE INDEX ix_abg_plan                 ON admin_break_glass_grants(plan_id);
+
+CREATE INDEX ix_geocode_cache_expires_at ON geocode_cache(expires_at);

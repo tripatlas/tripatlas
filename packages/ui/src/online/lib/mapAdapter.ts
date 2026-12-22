@@ -46,6 +46,28 @@ export interface MapAnchor {
   y: number;
 }
 
+/** 经纬度点（GCJ-02，与服务端 / 行程坐标一致）。 */
+export interface LngLatPoint {
+  lat: number;
+  lng: number;
+}
+
+/** 地图拾取模式选项：在已有地图上点击 / 轻点拾取坐标，并显示临时标记。 */
+export interface MapPickOptions {
+  /** 初始临时标记位置（null / 缺省不显示）。 */
+  marker?: LngLatPoint | null;
+  /** 用户点击 / 轻点地图拾取到坐标（GCJ-02）时回调；适配器同时更新临时标记。 */
+  onPick: (point: LngLatPoint) => void;
+}
+
+/** 地图拾取会话：一个拾取模式实例对应一次点选，关闭时摘掉监听与临时标记。 */
+export interface MapPickSession {
+  /** 更新 / 清除临时标记（相同坐标不重复创建）。 */
+  setMarker: (point: LngLatPoint | null) => void;
+  /** 退出拾取模式并清理临时标记。 */
+  close: () => void;
+}
+
 /** 地图实例。 */
 export interface MapInstance {
   /** 聚焦若干地点（沿用参考模板的 `fitZoom` 语义：两端必须都在视野内）。 */
@@ -59,35 +81,13 @@ export interface MapInstance {
   getAnchor?: (key: string) => MapAnchor | null;
   /** 订阅地图视野变化（拖动/缩放），返回取消订阅函数。 */
   watchView?: (listener: () => void) => () => void;
+  /**
+   * 进入地图拾取模式（点击 / 轻点地图回传坐标并显示临时标记）。
+   * 未实现该能力的适配器返回 `null`，宿主回退到手工输入坐标。
+   */
+  setPickMode?: (options: MapPickOptions) => MapPickSession | null;
   /** 销毁实例。 */
   destroy: () => void;
-}
-
-/** 经纬度点（GCJ-02，与服务端 / 行程坐标一致）。 */
-export interface LngLatPoint {
-  lat: number;
-  lng: number;
-}
-
-/** 地图选点控制器：宿主只关心「点一下地图回传坐标」，不接触具体 SDK。 */
-export interface CoordinatePickerInstance {
-  /** 更新选点标记（传 null 清除）。 */
-  setMarker: (point: LngLatPoint | null) => void;
-  /** 移动视野到指定点（可选缩放级别）。 */
-  focus: (point: LngLatPoint, zoom?: number) => void;
-  /** 销毁实例并移除容器内节点。 */
-  destroy: () => void;
-}
-
-/** 打开地图选点的参数。 */
-export interface CoordinatePickerOptions {
-  /** 初始标记位置（通常是地点现有坐标）。 */
-  initial?: LngLatPoint | null;
-  /** 无初始位置时的视野中心。 */
-  center?: LngLatPoint | null;
-  zoom?: number;
-  /** 用户点击地图（或拖拽标记）回传新坐标。 */
-  onPick: (point: LngLatPoint) => void;
 }
 
 /** 地图适配器接口。 */
@@ -111,15 +111,6 @@ export interface MapAdapter {
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
   ) => Promise<MapInstance | null>;
-  /**
-   * 创建地图选点实例（手动补全坐标用）。
-   *
-   * 未实现该能力的自定义适配器由调用方降级为手动输入经纬度。
-   */
-  createPicker?: (
-    container: HTMLElement,
-    options: CoordinatePickerOptions,
-  ) => Promise<CoordinatePickerInstance | null>;
 }
 
 /** 从高德 / 腾讯事件坐标对象中读出 GCJ-02 经纬度。 */
@@ -394,7 +385,60 @@ export const amapAdapter: MapAdapter = {
         segmentOverlays.push({ segment, overlay: polyline });
       }
       if (markerByKey.size > 0) map.setFitView([...markerByKey.values()]);
+
+      /* 坐标拾取：点击地图回传 GCJ-02 坐标并落一个临时标记。 */
+      const pickMarkerContent =
+        '<div style="width:18px;height:18px;border-radius:50%;background:var(--accent);' +
+        'border:3px solid var(--card);box-shadow:0 1px 5px color-mix(in srgb, var(--ink) 45%, transparent)"></div>';
+      let pickMarker: AMapOverlay | null = null;
+      let pickPoint: LngLatPoint | null = null;
+      const setPickMarker = (point: LngLatPoint | null): void => {
+        if (
+          point &&
+          pickPoint &&
+          pickPoint.lat === point.lat &&
+          pickPoint.lng === point.lng
+        ) {
+          return;
+        }
+        if (pickMarker) {
+          pickMarker.setMap?.(null);
+          pickMarker = null;
+        }
+        pickPoint = point;
+        if (!point) return;
+        pickMarker = new sdk.Marker({
+          position: new sdk.LngLat(point.lng, point.lat),
+          anchor: 'center',
+          content: pickMarkerContent,
+        });
+        map.add(pickMarker);
+      };
+
       return {
+        setPickMode: (options: MapPickOptions): MapPickSession => {
+          let closed = false;
+          const onClick = (event: unknown): void => {
+            if (closed) return;
+            const point = readPickedLngLat((event as { lnglat?: unknown } | null)?.lnglat);
+            if (!point) return;
+            setPickMarker(point);
+            options.onPick(point);
+          };
+          map.on?.('click', onClick);
+          if (options.marker) setPickMarker(options.marker);
+          return {
+            setMarker: (point: LngLatPoint | null): void => {
+              if (!closed) setPickMarker(point);
+            },
+            close: (): void => {
+              if (closed) return;
+              closed = true;
+              map.off?.('click', onClick);
+              setPickMarker(null);
+            },
+          };
+        },
         applyFilter: (filter: MapFilter | null): void => {
           // 筛选时隐藏无关路段（不销毁落点，镜头仍由 focus 负责）。
           for (const item of segmentOverlays) {
@@ -434,69 +478,6 @@ export const amapAdapter: MapAdapter = {
       };
     } catch {
       // 初始化异常一律降级，不抛给页面。
-      return null;
-    }
-  },
-  createPicker: async (
-    container: HTMLElement,
-    options: CoordinatePickerOptions,
-  ): Promise<CoordinatePickerInstance | null> => {
-    const sdk = await loadAmap();
-    if (!sdk) return null;
-    const host = document.createElement('div');
-    host.style.width = '100%';
-    host.style.height = '100%';
-    container.appendChild(host);
-    try {
-      const focusPoint = options.initial ?? options.center ?? null;
-      const map = new sdk.Map(host, {
-        zoom: focusPoint ? (options.zoom ?? 13) : 4,
-        viewMode: '2D',
-        mapStyle: 'amap://styles/normal',
-        ...(focusPoint ? { center: new sdk.LngLat(focusPoint.lng, focusPoint.lat) } : {}),
-      });
-      const markerContent =
-        '<div style="width:18px;height:18px;border-radius:50%;background:var(--accent);' +
-        'border:3px solid var(--card);box-shadow:0 1px 5px color-mix(in srgb, var(--ink) 45%, transparent)"></div>';
-      let marker: AMapOverlay | null = null;
-      const setMarker = (point: LngLatPoint | null): void => {
-        if (marker) {
-          marker.setMap?.(null);
-          marker = null;
-        }
-        if (!point) return;
-        marker = new sdk.Marker({
-          position: new sdk.LngLat(point.lng, point.lat),
-          anchor: 'center',
-          content: markerContent,
-        });
-        map.add(marker);
-      };
-      setMarker(options.initial ?? null);
-      const onClick = (event: unknown): void => {
-        const point = readPickedLngLat((event as { lnglat?: unknown } | null)?.lnglat);
-        if (!point) return;
-        setMarker(point);
-        options.onPick(point);
-      };
-      map.on?.('click', onClick);
-      return {
-        setMarker,
-        focus: (point: LngLatPoint, zoom?: number): void => {
-          map.setCenter?.(new sdk.LngLat(point.lng, point.lat));
-          if (typeof zoom === 'number') map.setZoom(zoom);
-        },
-        destroy: () => {
-          try {
-            map.off?.('click', onClick);
-            map.destroy();
-          } finally {
-            host.remove();
-          }
-        },
-      };
-    } catch {
-      host.remove();
       return null;
     }
   },
@@ -690,7 +671,61 @@ export const tencentAdapter: MapAdapter = {
       const bounds = boundsOf(payload, [], sdk);
       if (bounds) map.fitBounds(bounds, { padding: 40 });
 
+      /* 坐标拾取：点击地图回传 GCJ-02 坐标并落一个临时标记。 */
+      const pickLayer = new sdk.MultiMarker({
+        map,
+        styles: {
+          pick: new sdk.MarkerStyle({
+            width: 20,
+            height: 20,
+            anchor: { x: 10, y: 10 },
+            color: BASE_TOKENS['--accent'],
+          }),
+        },
+        geometries: [],
+      });
+      let pickPoint: LngLatPoint | null = null;
+      const setPickMarker = (point: LngLatPoint | null): void => {
+        if (
+          point &&
+          pickPoint &&
+          pickPoint.lat === point.lat &&
+          pickPoint.lng === point.lng
+        ) {
+          return;
+        }
+        pickPoint = point;
+        pickLayer.setGeometries(
+          point
+            ? [{ id: 'pick', styleId: 'pick', position: new sdk.LatLng(point.lat, point.lng) }]
+            : [],
+        );
+      };
+
       return {
+        setPickMode: (options: MapPickOptions): MapPickSession => {
+          let closed = false;
+          const onClick = (event: unknown): void => {
+            if (closed) return;
+            const point = readPickedLngLat((event as { latLng?: unknown } | null)?.latLng);
+            if (!point) return;
+            setPickMarker(point);
+            options.onPick(point);
+          };
+          map.on?.('click', onClick);
+          if (options.marker) setPickMarker(options.marker);
+          return {
+            setMarker: (point: LngLatPoint | null): void => {
+              if (!closed) setPickMarker(point);
+            },
+            close: (): void => {
+              if (closed) return;
+              closed = true;
+              map.off?.('click', onClick);
+              setPickMarker(null);
+            },
+          };
+        },
         applyFilter: (filter: MapFilter | null): void => {
           // 与参考设计一致：筛选直接改线图层，而不是只挪镜头。
           lineLayer?.setGeometries(
@@ -729,69 +764,6 @@ export const tencentAdapter: MapAdapter = {
       };
     } catch {
       // 初始化异常一律降级，不抛给页面。
-      return null;
-    }
-  },
-  createPicker: async (
-    container: HTMLElement,
-    options: CoordinatePickerOptions,
-  ): Promise<CoordinatePickerInstance | null> => {
-    const sdk = await loadTMap();
-    if (!sdk) return null;
-    const host = document.createElement('div');
-    host.style.width = '100%';
-    host.style.height = '100%';
-    container.appendChild(host);
-    try {
-      const focusPoint = options.initial ?? options.center ?? null;
-      const map = new sdk.Map(host, {
-        center: new sdk.LatLng(focusPoint?.lat ?? 34.5, focusPoint?.lng ?? 108.9),
-        zoom: focusPoint ? (options.zoom ?? 13) : 4,
-      });
-      const markerLayer = new sdk.MultiMarker({
-        map,
-        styles: {
-          pick: new sdk.MarkerStyle({
-            width: 20,
-            height: 20,
-            anchor: { x: 10, y: 10 },
-            color: BASE_TOKENS['--accent'],
-          }),
-        },
-        geometries: [],
-      });
-      const setMarker = (point: LngLatPoint | null): void => {
-        markerLayer.setGeometries(
-          point
-            ? [{ id: 'pick', styleId: 'pick', position: new sdk.LatLng(point.lat, point.lng) }]
-            : [],
-        );
-      };
-      setMarker(options.initial ?? null);
-      const onClick = (event: unknown): void => {
-        const point = readPickedLngLat((event as { latLng?: unknown } | null)?.latLng);
-        if (!point) return;
-        setMarker(point);
-        options.onPick(point);
-      };
-      map.on?.('click', onClick);
-      return {
-        setMarker,
-        focus: (point: LngLatPoint, zoom?: number): void => {
-          map.setCenter?.(new sdk.LatLng(point.lat, point.lng));
-          if (typeof zoom === 'number') map.setZoom?.(zoom);
-        },
-        destroy: () => {
-          try {
-            map.off?.('click', onClick);
-            map.destroy?.();
-          } finally {
-            host.remove();
-          }
-        },
-      };
-    } catch {
-      host.remove();
       return null;
     }
   },
@@ -858,27 +830,6 @@ export function isMapConfigured(): boolean {
   return getMapAdapter().isConfigured();
 }
 
-/**
- * 打开地图选点（手动补全坐标用）。
- *
- * 未配置地图凭证、适配器不支持选点或 SDK 初始化失败时返回 `null`，
- * 调用方保留手动输入经纬度的降级路径。
- *
- * @param container 地图容器
- * @param options 初始位置与选点回调
- */
-export async function createCoordinatePicker(
-  container: HTMLElement,
-  options: CoordinatePickerOptions,
-): Promise<CoordinatePickerInstance | null> {
-  const adapter = getMapAdapter();
-  if (!adapter.isConfigured() || typeof adapter.createPicker !== 'function') return null;
-  try {
-    return await adapter.createPicker(container, options);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * 示意图的展示名（**两档文案之一**）。

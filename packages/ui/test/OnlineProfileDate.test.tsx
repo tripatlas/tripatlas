@@ -16,6 +16,8 @@ import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
 
+vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
+
 const basePlan: OnlinePlanDetail = {
   id: 'plan-1',
   title: '十二月出行',

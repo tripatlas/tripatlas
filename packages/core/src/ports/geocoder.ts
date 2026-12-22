@@ -37,4 +37,6 @@ export interface PlaceGeocoderPort {
   /** 供应商标识（如 amap / tencent / fixture），用于缓存键与解析报告。 */
   readonly id?: string;
   resolve(query: GeocodeQuery, options?: GeocodeResolveOptions): Promise<GeocodeCandidate[]>;
+  /** 可选：实际向供应商发起的 HTTP 请求次数（含重试），供日志与测试断言额度消耗。 */
+  getCallCount?(): number;
 }

@@ -3,6 +3,8 @@ import {
   applyTripOps,
   compileTrip,
   normalizeTrip,
+  normalizeTripCoords,
+  normalizeCoordsCrs,
   parseTripOutput,
   parseTripPatchValue,
   prepareStoredTrip,
@@ -10,7 +12,7 @@ import {
   validateTrip,
   type Trip,
 } from '../../src/trip/index.js';
-import { wgs84ToGcj02 } from '../../src/geo/crs.js';
+import { bd09ToGcj02, wgs84ToGcj02 } from '../../src/geo/crs.js';
 import { ZHANGJIAJIE_GOLDEN, ZHANGJIAJIE_PLAN } from '../fixtures/zhangjiajie.js';
 
 function goldenClone(): any {
@@ -32,12 +34,16 @@ describe('地点坐标契约、归一与编辑链路', () => {
     ).toBe(true);
 
     const badCrs = goldenClone();
-    badCrs.places.tianmen.coords = { lat: 29, lng: 110, crs: 'bd09' };
+    badCrs.places.tianmen.coords = { lat: 29, lng: 110, crs: 'bd10' };
     expect(
       validateTrip(badCrs, ZHANGJIAJIE_PLAN).some(
         (issue) => issue.code === 'TRIP_PLACE_COORDS' && issue.path === 'places.tianmen.coords.crs',
       ),
     ).toBe(true);
+
+    const bd09 = goldenClone();
+    bd09.places.tianmen.coords = { lat: 29, lng: 110, crs: 'BD-09', source: 'ai' };
+    expect(validateTrip(bd09, ZHANGJIAJIE_PLAN).filter((issue) => issue.severity === 'blocking')).toEqual([]);
 
     const badPrecision = goldenClone();
     badPrecision.places.tianmen.coords = { lat: 29, lng: 110, precision: 'rough' };
@@ -98,7 +104,7 @@ describe('地点坐标契约、归一与编辑链路', () => {
     expect(prepared.issues.some((issue) => issue.code === 'TRIP_PLACE_UNRESOLVED' && issue.path.includes('unknown'))).toBe(false);
   });
 
-  it('AI 解析入口剥离模型坐标，不把模型输出当可信事实', () => {
+  it('AI 解析入口保留模型坐标并标记 source:ai（缺省 approximate、WGS-84/BD-09 自动纠偏）', () => {
     const withFakeCoords = goldenClone();
     withFakeCoords.places.tianmen.coords = { lat: 0, lng: 0, crs: 'gcj02' };
     const parsed = parseTripOutput(`\`\`\`json\n${JSON.stringify(withFakeCoords)}\n\`\`\``, {
@@ -106,10 +112,26 @@ describe('地点坐标契约、归一与编辑链路', () => {
     });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.trip.places.tianmen?.coords).toBeUndefined();
+    expect(parsed.trip.places.tianmen?.coords).toEqual({
+      lat: 0,
+      lng: 0,
+      crs: 'gcj02',
+      precision: 'approximate',
+      source: 'ai',
+    });
     const tianmen = parsed.view.places.find((place) => place.key === 'tianmen');
-    expect(tianmen?.lat).toBeUndefined();
-    expect(tianmen?.geo_status).toBe('unresolved');
+    expect(tianmen).toMatchObject({ lat: 0, lng: 0, geo_status: 'approximate', source: 'ai' });
+
+    const withConverted = goldenClone();
+    withConverted.places.tianmen.coords = { lat: 30, lng: 110, crs: 'wgs84' };
+    const parsedWgs = parseTripOutput(JSON.stringify(withConverted), { plan: ZHANGJIAJIE_PLAN });
+    expect(parsedWgs.ok).toBe(true);
+    if (parsedWgs.ok) {
+      const expected = wgs84ToGcj02(30, 110);
+      expect(parsedWgs.trip.places.tianmen?.coords?.lat).toBeCloseTo(expected.lat, 8);
+      expect(parsedWgs.trip.places.tianmen?.coords?.lng).toBeCloseTo(expected.lng, 8);
+      expect(parsedWgs.trip.places.tianmen?.coords?.source).toBe('ai');
+    }
   });
 
   it('编辑操作支持手动补点、更新与清除，并拒绝非法坐标', () => {
@@ -138,7 +160,7 @@ describe('地点坐标契约、归一与编辑链路', () => {
     ).toThrow(TripOpError);
   });
 
-  it('AI 补丁剥离模型坐标，模型无法通过 setPlaceCoords 注入假坐标', () => {
+  it('AI 补丁保留模型坐标并作为 source:ai / approximate 归一，拒绝非法坐标', () => {
     const base = JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN)) as Trip;
     const parsed = parseTripPatchValue(
       {
@@ -147,12 +169,17 @@ describe('地点坐标契约、归一与编辑链路', () => {
           {
             op: 'updatePlace',
             place_id: 'tianmen',
-            patch: { address: '新地址', coords: { lat: 0, lng: 0, crs: 'gcj02' } },
+            patch: { address: '新地址', coords: { lat: 29.1, lng: 110.4, crs: 'gcj02' } },
           },
           {
             op: 'setPlaceCoords',
-            place_id: 'tianmen',
-            coords: { lat: 0, lng: 0, crs: 'gcj02' },
+            place_id: 'senlin',
+            coords: { lat: 30, lng: 110, crs: 'wgs84' },
+          },
+          {
+            op: 'upsertPlace',
+            place_id: 'with-bd09',
+            place: { name: '新地点', type: 'spot', coords: { lat: 29, lng: 110, crs: 'bd09' } },
           },
         ],
       },
@@ -160,12 +187,23 @@ describe('地点坐标契约、归一与编辑链路', () => {
     );
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.ops.some((op) => op.op === 'setPlaceCoords')).toBe(false);
+    expect(parsed.ops.some((op) => op.op === 'setPlaceCoords')).toBe(true);
     expect(parsed.trip.places.tianmen?.address).toBe('新地址');
-    expect(parsed.trip.places.tianmen?.coords).toBeUndefined();
+    expect(parsed.trip.places.tianmen?.coords).toMatchObject({
+      lat: 29.1,
+      lng: 110.4,
+      crs: 'gcj02',
+      precision: 'approximate',
+      source: 'ai',
+    });
+    const expected = wgs84ToGcj02(30, 110);
+    expect(parsed.trip.places.senlin?.coords?.lat).toBeCloseTo(expected.lat, 8);
+    expect(parsed.trip.places.senlin?.coords?.lng).toBeCloseTo(expected.lng, 8);
+    expect(parsed.trip.places.senlin?.coords).toMatchObject({ source: 'ai', precision: 'approximate' });
+    expect(parsed.trip.places['with-bd09']?.coords).toMatchObject({ crs: 'gcj02', source: 'ai' });
     const tianmen = parsed.view.places.find((place) => place.key === 'tianmen');
-    expect(tianmen?.lat).toBeUndefined();
-    expect(tianmen?.geo_status).toBe('unresolved');
+    expect(tianmen?.geo_status).toBe('approximate');
+    expect(tianmen?.source).toBe('ai');
   });
 
   it('改名/改地址/改城市使 provider 坐标失效，保留人工锁定坐标', () => {
@@ -230,7 +268,34 @@ describe('地点坐标契约、归一与编辑链路', () => {
     ).toThrow(TripOpError);
   });
 
-  it('compileTrip 直接接受并保留可信显式坐标，不再降级为词典坐标', () => {
+  it('归一化支持 bd09 / 变体，并按来源设置 precision 缺省（ai 默认 approximate）', () => {
+    const bd = normalizeTripCoords({ lat: 39.915, lng: 116.404, crs: 'BD_09' }, 'ai');
+    expect(bd).not.toBeNull();
+    expect(bd?.crs).toBe('gcj02');
+    expect(bd?.source).toBe('ai');
+    expect(bd?.precision).toBe('approximate');
+    const bdExpected = bd09ToGcj02(39.915, 116.404);
+    expect(bd?.lat).toBeCloseTo(bdExpected.lat, 8);
+    expect(bd?.lng).toBeCloseTo(bdExpected.lng, 8);
+
+    expect(normalizeTripCoords({ lat: 29, lng: 110 }, 'ai')).toMatchObject({
+      precision: 'approximate',
+      source: 'ai',
+    });
+    expect(normalizeTripCoords({ lat: 29, lng: 110 }, 'manual')).toMatchObject({
+      precision: 'exact',
+      source: 'manual',
+    });
+    expect(normalizeTripCoords({ lat: 29, lng: 110, precision: 'exact' }, 'ai')).toMatchObject({
+      precision: 'exact',
+      source: 'ai',
+    });
+    expect(normalizeCoordsCrs('bd-09')).toBe('bd09');
+    expect(normalizeCoordsCrs('BD_09')).toBe('bd09');
+    expect(normalizeCoordsCrs('wgs84')).toBe('wgs84');
+  });
+
+  it('compileTrip 直接接受并保留可信显式坐标，并带出来源', () => {
     const withCoords = goldenClone();
     withCoords.places.tianmen.coords = { lat: 29.12, lng: 110.48, crs: 'gcj02' };
     const result = compileTrip(normalizeTrip(withCoords, ZHANGJIAJIE_PLAN), ZHANGJIAJIE_PLAN);

@@ -5591,3 +5591,996 @@ article.daycard > .ta-rec__panel{
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ══════════ 共享坐标组件（状态图标 / 选点弹层 / 卡片叠加层） ══════════ */
+
+/* 坐标状态图标 / 入口：已定位=强调色，近似=虚线浅底，未定位=灰色 */
+.ta-coord-status{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.ta-coord-status--md{
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.ta-coord-status--labeled{
+  padding: 0 10px;
+}
+
+.ta-coord-status--approximate{
+  border-style: dashed;
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-coord-status--approximate .ta-coord-status__icon path{
+  stroke-dasharray: 3 2;
+}
+
+.ta-coord-status--unresolved{
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--sub);
+}
+
+.ta-coord-status--static{
+  cursor: default;
+}
+
+button.ta-coord-status:hover:not(:disabled){
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+button.ta-coord-status--unresolved:hover:not(:disabled){
+  color: var(--ink);
+}
+
+.ta-coord-status:disabled{
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.ta-coord-status:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ta-coord-status__icon{
+  flex: none;
+  display: block;
+}
+
+.ta-coord-status__label{
+  white-space: nowrap;
+}
+
+/* 行程卡片叠加层：卡片右侧预留图标槽位，桌面悬浮 / 聚焦显示，触屏常驻 */
+.trip-render-host .ta-coord-card{
+  position: relative;
+}
+
+.trip-render-host .livenode.sub .nodebody.ta-coord-card{
+  padding-right: 42px;
+}
+
+.trip-render-host .livenode .mini.ta-coord-card{
+  padding-right: 42px;
+}
+
+.trip-render-host .ta-coord-overlay__btn{
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  box-shadow: var(--shadow-sm);
+}
+
+@media (hover: hover) and (pointer: fine){
+  .trip-render-host .ta-coord-overlay__btn{
+    opacity: 0;
+    transition: opacity .15s ease, background-color .15s ease, border-color .15s ease, color .15s ease;
+  }
+
+  .trip-render-host .livenode:hover .ta-coord-overlay__btn,
+  .trip-render-host .livenode:focus-within .ta-coord-overlay__btn,
+  .trip-render-host .ta-coord-overlay__btn:focus-visible{
+    opacity: 1;
+  }
+}
+
+/* 地图拾取模式：光标 crosshair（覆盖地图 SDK 内部画布） */
+.ta-mapview--picking,
+.ta-mapview--picking .ta-map-canvas,
+.ta-mapview--picking .ta-map-canvas *{
+  cursor: crosshair !important;
+}
+
+/* 坐标拾取确认条（桌面地图浮层 / 手机地图抽屉共用） */
+.ta-coord-pick{
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  box-sizing: border-box;
+  box-shadow: var(--shadow-md);
+}
+
+.ta-coord-pick--floating{
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 8;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ta-coord-pick--inline{
+  box-shadow: none;
+  background: var(--bg);
+}
+
+.ta-coord-pick__head{
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-coord-pick__title{
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ta-coord-pick__hint{
+  font-size: 11.5px;
+  color: var(--sub);
+}
+
+.ta-coord-pick__targets{
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ta-coord-pick__target{
+  flex: 1 1 120px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--sub);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ta-coord-pick__target-role{
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ta-coord-pick__target-name{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-coord-pick__target--on{
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-coord-pick__target--on .ta-coord-pick__target-role{
+  color: var(--accent);
+}
+
+.ta-coord-pick__target:disabled,
+.ta-coord-pick__btn:disabled{
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.ta-coord-pick__place{
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ta-coord-pick__rows{
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ta-coord-pick__row{
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ta-coord-pick__row dt{
+  flex: none;
+  width: 52px;
+  color: var(--sub);
+  font-size: 12px;
+}
+
+.ta-coord-pick__row dd{
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ta-coord-pick__note{
+  font-size: 11.5px;
+  color: var(--warn-ink);
+}
+
+.ta-coord-pick__error{
+  font-size: 12px;
+  color: var(--warn-ink);
+  overflow-wrap: anywhere;
+}
+
+.ta-coord-pick__actions{
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-coord-pick__btn{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ta-coord-pick__btn:hover:not(:disabled){
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-coord-pick__btn--primary{
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--card);
+}
+
+.ta-coord-pick__btn--primary:hover:not(:disabled){
+  border-color: color-mix(in srgb, var(--accent) 86%, var(--ink));
+  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
+  color: var(--card);
+}
+
+.ta-coord-pick__target:focus-visible,
+.ta-coord-pick__btn:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 共享坐标手工输入弹层（桌面居中，窄屏底部抽屉） */
+.ta-coord-dialog-backdrop{
+  position: fixed;
+  inset: 0;
+  z-index: 1600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: color-mix(in srgb, var(--ink) 48%, transparent);
+}
+
+.ta-coord-dialog{
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 100%);
+  max-height: min(88vh, 760px);
+  max-height: min(88dvh, 760px);
+  overflow: hidden;
+  background: var(--card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.ta-coord-dialog__head{
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+
+.ta-coord-dialog__title{
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ta-coord-dialog__close{
+  flex: none;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--sub);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ta-coord-dialog__close:hover:not(:disabled){
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.ta-coord-dialog__close:disabled{
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.ta-coord-dialog__body{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ta-coord-dialog__head + .ta-coord-dialog__body{
+  border-top: 0;
+}
+
+.ta-coord-dialog__meta{
+  line-height: 1.5;
+}
+
+.ta-coord-dialog__current{
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.ta-coord-dialog__hint{
+  line-height: 1.5;
+}
+
+.ta-coord-dialog__spacer{
+  flex: 1 1 auto;
+}
+
+.ta-coord-dialog__foot{
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+
+.ta-coord-dialog__clear{
+  margin-right: auto;
+}
+
+.ta-coord-tabs{
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ta-coord-tab{
+  flex: 1 1 120px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--sub);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ta-coord-tab__role{
+  flex: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.ta-coord-tab__name{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-coord-tab--on{
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-coord-tab--on .ta-coord-tab__role{
+  color: var(--accent);
+}
+
+.ta-coord-tab:disabled{
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.ta-coord-fields{
+  display: flex;
+  gap: 8px;
+}
+
+.ta-coord-field{
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-coord-field__label{
+  font-weight: 600;
+}
+
+.ta-coord-input{
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.ta-coord-input:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent-line);
+}
+
+.ta-coord-input:disabled{
+  background: var(--surface-2);
+  color: var(--sub);
+}
+
+.ta-coord-confirm{
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.ta-coord-confirm__row{
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.ta-coord-confirm__row dt{
+  flex: none;
+  width: 64px;
+  color: var(--sub);
+}
+
+.ta-coord-confirm__row dd{
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ta-coord-confirm__row + .ta-coord-confirm__row{
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+/* 草稿坐标面板 */
+.ta-geo-panel{
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.ta-geo-panel__head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ta-geo-panel__title{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ta-geo-panel__heading{
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ta-geo-panel__stats{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ta-geo-stat{
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--sub);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ta-geo-stat--exact{
+  border-color: var(--soft-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-geo-stat--approximate{
+  border-style: dashed;
+  border-color: var(--accent-line);
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.ta-geo-stat--unresolved{
+  color: var(--sub);
+  background: var(--bg);
+}
+
+.ta-geo-panel__resolve{
+  flex: none;
+}
+
+.ta-geo-panel__hint{
+  margin: 0;
+  line-height: 1.6;
+}
+
+.ta-geo-list{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ta-geo-row{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+.ta-geo-row:first-child{
+  border-top: 0;
+}
+
+.ta-geo-row__main{
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ta-geo-row__name{
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ta-geo-row__meta{
+  font-size: 11.5px;
+  color: var(--sub);
+}
+
+.ta-geo-row__actions{
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ta-geo-btn{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ta-geo-btn:hover:not(:disabled){
+  border-color: var(--accent-line);
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-geo-btn:disabled{
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.ta-geo-btn--primary{
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--card);
+}
+
+.ta-geo-btn--primary:hover:not(:disabled){
+  border-color: color-mix(in srgb, var(--accent) 86%, var(--ink));
+  background: color-mix(in srgb, var(--accent) 86%, var(--ink));
+  color: var(--card);
+}
+
+.ta-geo-btn:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ta-geo-pending{
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ta-geo-allresolved{
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-geo-resolved{
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.ta-geo-resolved__summary{
+  cursor: pointer;
+  color: var(--sub);
+  font-weight: 600;
+}
+
+.ta-geo-resolved__list{
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ta-geo-resolved__item{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sub);
+}
+
+.ta-geo-resolved__name{
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ta-geo-resolved__status{
+  flex: none;
+  color: var(--sub);
+}
+
+/* 地点详情栏与通用表单字段 */
+.ta-place-drawer{
+  width: 340px;
+  max-width: 100vw;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.ta-place-panel{
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.ta-place-panel__head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ta-place-panel__title{
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.ta-place-panel__day{
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-place-panel__hint{
+  margin: 4px 0 12px;
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-place-panel__geo{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.ta-place-panel__geo-hint{
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ta-place-panel__body{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ta-place-panel__section{
+  margin: 14px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ta-place-panel__foot{
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.ta-form-field{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.ta-form-field__label{
+  font-size: 12px;
+  color: var(--sub);
+}
+
+.ta-form-input{
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.ta-form-input:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent-line);
+}
+
+/* 窄屏（与 .ta-modal 一致）：选点弹层变为全宽底部抽屉，触控目标保持 44px */
+@media (max-width: 768px){
+  .ta-coord-dialog-backdrop{
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .ta-coord-dialog{
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  .ta-coord-dialog__foot{
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .ta-coord-dialog__close,
+  .ta-coord-tab,
+  .ta-geo-btn{
+    min-height: 44px;
+  }
+
+  .ta-coord-dialog__foot .MuiButton-root{
+    min-height: 44px;
+  }
+
+  .ta-coord-input,
+  .ta-form-input{
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .ta-place-drawer{
+    width: 100vw;
+    max-width: 100vw;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-coord-status,
+  .trip-render-host .ta-coord-overlay__btn{
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .trip-render-host .livenode.sub .nodebody.ta-coord-card,
+  .trip-render-host .livenode .mini.ta-coord-card{
+    padding-right: 52px;
+  }
+}
+
+/* ══════════ 地图抽屉条目坐标图标与拾取确认条 ══════════ */
+.ta-map-sheet__row{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ta-map-sheet__row .ta-map-sheet__item{
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.ta-map-sheet__coord{
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ta-map-sheet__pick{
+  flex: none;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line);
+  max-height: 46%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 768px){
+  .ta-coord-pick__btn,
+  .ta-coord-pick__target{
+    min-height: 44px;
+  }
+}

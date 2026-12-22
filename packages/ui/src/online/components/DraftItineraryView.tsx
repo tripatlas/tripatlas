@@ -51,6 +51,16 @@ export interface DraftItineraryViewProps {
   jumpKey?: number;
   /** 草稿切换时重置当前查看侧。 */
   resetKey?: string;
+  /** 可编辑侧（改后 / 当前草稿）二次确认后保存手动坐标；静态视图无内联地图，回退手工输入弹层。 */
+  onSaveCoords?: (placeKey: string, point: { lat: number; lng: number }) => void | boolean | Promise<void | boolean>;
+  /** 手工输入弹层中清除坐标（可选）。 */
+  onClearCoords?: (placeKey: string) => void | boolean | Promise<void | boolean>;
+  /** 宿主回传的坐标错误提示。 */
+  coordsError?: string | null;
+  /** 开始一次坐标编辑时通知宿主。 */
+  onCoordPickStart?: () => void;
+  /** 只读草稿：卡片上只显示不可点击的坐标状态图标。 */
+  readOnlyCoords?: boolean;
 }
 
 /** 把 YYYY-MM-DD 转成「2月5日」。 */
@@ -271,8 +281,38 @@ export function DraftItineraryView({
   jumpTargets = null,
   jumpKey = 0,
   resetKey = '',
+  onSaveCoords,
+  onClearCoords,
+  coordsError = null,
+  onCoordPickStart,
+  readOnlyCoords = false,
 }: DraftItineraryViewProps): JSX.Element {
   const [view, setView] = useState<'after' | 'before'>('after');
+  /** 是否在卡片上显示坐标图标（可编辑回调或显式只读态任一开启）。 */
+  const hasCoordOverlay =
+    Boolean(onSaveCoords) || Boolean(onClearCoords) || Boolean(onCoordPickStart) || readOnlyCoords;
+  /** 改后（当前草稿）侧：可编辑时传保存回调，只读时只显示状态图标。 */
+  const afterCoordProps: {
+    onSaveCoords?: (placeKey: string, point: { lat: number; lng: number }) => void | boolean | Promise<void | boolean>;
+    onClearCoords?: (placeKey: string) => void | boolean | Promise<void | boolean>;
+    coordsError?: string | null;
+    onCoordPickStart?: () => void;
+    readOnlyCoords?: boolean;
+  } =
+    onSaveCoords && !readOnlyCoords
+      ? {
+          onSaveCoords,
+          ...(onClearCoords ? { onClearCoords } : {}),
+          coordsError,
+          ...(onCoordPickStart ? { onCoordPickStart } : {}),
+        }
+      : hasCoordOverlay
+        ? { readOnlyCoords: true }
+        : {};
+  /** 改前（基准 / 当前生效版本）侧只读：只显示状态图标，不提供编辑。 */
+  const beforeCoordProps: { readOnlyCoords?: boolean } = hasCoordOverlay
+    ? { readOnlyCoords: true }
+    : {};
   const bodyRef = useRef<HTMLDivElement | null>(null);
   /** 用户手动切换改前 / 改后时的滚动锚点，等目标面板内容就绪后恢复一次。 */
   const pendingViewScrollRef = useRef<PendingViewScroll | null>(null);
@@ -529,7 +569,14 @@ export function DraftItineraryView({
             aria-hidden={showingBefore ? true : undefined}
           >
             <DocHead data={payload} />
-            <TripSurface data={payload} layout="embedded" enableMap={false} showMapArea={false} mode="static" />
+            <TripSurface
+              data={payload}
+              layout="embedded"
+              enableMap={false}
+              showMapArea={false}
+              mode="static"
+              {...afterCoordProps}
+            />
           </div>
         ) : null}
         {showingBefore && beforeReady && beforePayload ? (
@@ -541,6 +588,7 @@ export function DraftItineraryView({
               enableMap={false}
               showMapArea={false}
               mode="static"
+              {...beforeCoordProps}
             />
           </div>
         ) : null}

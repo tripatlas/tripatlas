@@ -21,8 +21,8 @@ import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
-import { DraftGeometryDialog } from '../components/DraftGeometryDialog.js';
-import type { LngLatPoint } from '../lib/mapAdapter.js';
+import { CoordinatePickerDialog, type CoordinatePickerTarget } from '../components/coords/CoordinatePickerDialog.js';
+import { coordinateTargetsFromTripData } from '../components/coords/coordinateTargets.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { Icon } from '../components/Icon.js';
 import { TripSurface } from '../components/TripSurface.js';
@@ -58,13 +58,77 @@ function workspaceStatus(draft: DraftView): { label: string; tone: 'pending' | '
   return { label: '待采纳', tone: 'pending' };
 }
 
+/** 坐标补全面板「手动标点」弹层当前目标（面板内逐地点手工输入）。 */
+interface GeoDialogState {
+  keys: readonly string[];
+  initialKey: string;
+}
+
+/** 单点高德解析入参（契约动作 resolve_place）。 */
+function resolvePlaceInput(placeKey: string): DraftGeometryInput {
+  return { action: 'resolve_place', place_key: placeKey };
+}
+
+/**
+ * 由草稿构造面板手工输入弹层目标：坐标 / 定位状态 / 来源取自只读 payload，
+ * 城市与地址缺失时回退到作者态 trip.places。
+ */
+function buildGeoDialogTargets(draft: DraftView, keys: readonly string[]): CoordinatePickerTarget[] {
+  const roles = keys.length === 2 ? ['起点', '终点'] : [];
+  const payloadTargets = new Map(
+    coordinateTargetsFromTripData(draft.payload, keys, roles).map(
+      (target) => [target.key, target] as const,
+    ),
+  );
+  const targets: CoordinatePickerTarget[] = [];
+  keys.forEach((key, index) => {
+    const base = payloadTargets.get(key);
+    const tripPlace = draft.trip.places[key];
+    if (base) {
+      targets.push({
+        ...base,
+        ...(tripPlace?.city && !base.city ? { city: tripPlace.city } : {}),
+        ...(tripPlace?.address && !base.address ? { address: tripPlace.address } : {}),
+      });
+      return;
+    }
+    if (!tripPlace) return;
+    const coords = tripPlace.coords;
+    const hasCoords =
+      coords !== undefined &&
+      typeof coords.lat === 'number' &&
+      Number.isFinite(coords.lat) &&
+      typeof coords.lng === 'number' &&
+      Number.isFinite(coords.lng);
+    const role = roles[index];
+    targets.push({
+      key,
+      name: tripPlace.name,
+      ...(tripPlace.city ? { city: tripPlace.city } : {}),
+      ...(tripPlace.address ? { address: tripPlace.address } : {}),
+      coords: hasCoords ? { lat: coords.lat, lng: coords.lng } : null,
+      source: coords?.source ?? null,
+      ...(role ? { role } : {}),
+    });
+  });
+  return targets;
+}
+
 interface DraftPreviewPaneProps {
   draft: DraftView;
   mapOpen: boolean;
   onMapOpen: () => void;
   onMapClose: () => void;
-  /** 地图浮层「未定位地点」点补全时回到宿主的坐标补全弹层。 */
-  onEditPlace?: (placeKey: string) => void;
+  /** 可编辑草稿：二次确认后保存手动坐标（桌面内联地图 / 手机地图抽屉共用）。 */
+  onSaveCoords?: (placeKey: string, point: { lat: number; lng: number }) => void | boolean | Promise<void | boolean>;
+  /** 手工输入弹层中清除坐标（可选）。 */
+  onClearCoords?: (placeKey: string) => void | boolean | Promise<void | boolean>;
+  /** 宿主回传的坐标错误提示。 */
+  coordsError?: string | null;
+  /** 开始一次坐标编辑时通知宿主。 */
+  onCoordPickStart?: () => void;
+  /** 只读草稿：只显示不可点击的坐标状态图标。 */
+  readOnlyCoords?: boolean;
   scrollRef: { current: PreviewScrollMemory };
 }
 
@@ -77,7 +141,11 @@ function DraftPreviewPane({
   mapOpen,
   onMapOpen,
   onMapClose,
-  onEditPlace,
+  onSaveCoords,
+  onClearCoords,
+  coordsError = null,
+  onCoordPickStart,
+  readOnlyCoords = false,
   scrollRef,
 }: DraftPreviewPaneProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -153,7 +221,11 @@ function DraftPreviewPane({
         layout="embedded"
         mapOpen={mapOpen}
         onMapClose={onMapClose}
-        {...(onEditPlace ? { onEditPlace } : {})}
+        {...(onSaveCoords ? { onSaveCoords } : {})}
+        {...(onClearCoords ? { onClearCoords } : {})}
+        {...(coordsError ? { coordsError } : {})}
+        {...(onCoordPickStart ? { onCoordPickStart } : {})}
+        {...(readOnlyCoords ? { readOnlyCoords: true } : {})}
       />
     </div>
   );
@@ -187,8 +259,11 @@ export function DraftWorkspacePage(): JSX.Element {
   /** 服务端是否启用地理编码（null = 尚未取得 / 取得失败）。 */
   const [geocodingEnabled, setGeocodingEnabled] = useState<boolean | null>(null);
   const [geoBusy, setGeoBusy] = useState(false);
-  const [geoPlaceKey, setGeoPlaceKey] = useState<string | null>(null);
+  const [geoDialog, setGeoDialog] = useState<GeoDialogState | null>(null);
+  /** 面板解析（整份 / 单点高德解析）的错误提示。 */
   const [geoError, setGeoError] = useState<string | null>(null);
+  /** 坐标编辑会话（手工输入弹层 / 地图确认条）的保存错误提示。 */
+  const [coordError, setCoordError] = useState<string | null>(null);
 
   /** 改前内容：按需加载并按对比目标缓存。 */
   const [beforeRequested, setBeforeRequested] = useState(false);
@@ -238,8 +313,9 @@ export function DraftWorkspacePage(): JSX.Element {
     setActiveTab('changes');
     setItineraryVisited(false);
     setMapOpen(false);
-    setGeoPlaceKey(null);
+    setGeoDialog(null);
     setGeoError(null);
+    setCoordError(null);
     setBeforeRequested(false);
     setBeforeVersion(null);
     setBeforeLoading(false);
@@ -421,25 +497,38 @@ export function DraftWorkspacePage(): JSX.Element {
     [draft, services],
   );
 
-  /** 写回草稿坐标（补全 / 清除 / 重新解析）；成功后就地刷新草稿而不重载整页。 */
+  /**
+   * 写回草稿坐标（手动标点 / 清除 / 整份或单点高德解析）；成功后就地刷新草稿。
+   * 返回 false 表示失败（坐标编辑会话据此保留确认条 / 弹层并展示错误）。
+   */
   const applyDraftGeometry = useCallback(
-    async (input: DraftGeometryInput, closeDialog: boolean): Promise<void> => {
-      if (!draft) return;
+    async (input: DraftGeometryInput): Promise<boolean> => {
+      if (!draft) return false;
       setGeoBusy(true);
-      setGeoError(null);
+      const coordAction = input.action === 'set_coords' || input.action === 'clear_coords';
+      if (coordAction) setCoordError(null);
+      else setGeoError(null);
       try {
         const updated = await services.drafts.geocodeDraft(draft.id, input);
         setDraft(updated);
-        if (closeDialog) setGeoPlaceKey(null);
+        setGeoError(null);
+        setCoordError(null);
+        if (coordAction) setGeoDialog(null);
         setNotice(
           input.action === 'resolve'
-            ? '已按当前配置重新解析地点坐标。'
+            ? '已解析未定位地点的坐标。'
             : input.action === 'set_coords'
               ? '已保存手动坐标。'
-              : '已清除该地点坐标。',
+              : input.action === 'clear_coords'
+                ? '已清除该地点坐标。'
+                : '已解析该地点坐标。',
         );
+        return true;
       } catch (cause) {
-        setGeoError(cause instanceof Error ? cause.message : String(cause));
+        const message = cause instanceof Error ? cause.message : String(cause);
+        if (coordAction) setCoordError(message);
+        else setGeoError(message);
+        return false;
       } finally {
         setGeoBusy(false);
       }
@@ -447,15 +536,43 @@ export function DraftWorkspacePage(): JSX.Element {
     [draft, services],
   );
 
+  /** 保存手动坐标（行程卡片坐标图标 / 手机地图抽屉选点二次确认后调用）。 */
+  const saveDraftCoords = useCallback(
+    (placeKey: string, point: { lat: number; lng: number }): Promise<boolean> =>
+      applyDraftGeometry({ action: 'set_coords', place_key: placeKey, lat: point.lat, lng: point.lng }),
+    [applyDraftGeometry],
+  );
+
+  /** 清除地点坐标（手工输入弹层）。 */
+  const clearDraftCoords = useCallback(
+    (placeKey: string): Promise<boolean> =>
+      applyDraftGeometry({ action: 'clear_coords', place_key: placeKey }),
+    [applyDraftGeometry],
+  );
+
+  /** 打开草稿坐标面板的手工输入弹层（逐地点手动标点）。 */
   const openGeometryDialog = useCallback((placeKey: string): void => {
-    setGeoError(null);
-    setGeoPlaceKey(placeKey);
+    setCoordError(null);
+    setGeoDialog({ keys: [placeKey], initialKey: placeKey });
   }, []);
 
   const closeGeometryDialog = useCallback((): void => {
-    setGeoPlaceKey(null);
-    setGeoError(null);
+    setGeoDialog(null);
+    setCoordError(null);
   }, []);
+
+  /** 整份高德解析：只解析没有坐标的地点。 */
+  const handleResolveAll = useCallback((): void => {
+    void applyDraftGeometry({ action: 'resolve' });
+  }, [applyDraftGeometry]);
+
+  /** 单点高德解析：只解析这一个地点。 */
+  const handleResolvePlace = useCallback(
+    (placeKey: string): void => {
+      void applyDraftGeometry(resolvePlaceInput(placeKey));
+    },
+    [applyDraftGeometry],
+  );
 
   const geometryReadOnly = Boolean(draft && (draft.expired || draft.status !== 'pending'));
 
@@ -659,7 +776,7 @@ export function DraftWorkspacePage(): JSX.Element {
             </div>
           ) : null}
 
-          {geoError && geoPlaceKey === null ? (
+          {geoError ? (
             <div className="ta-notice ta-notice--danger" data-testid="draft-geometry-error">
               {geoError}
             </div>
@@ -674,7 +791,14 @@ export function DraftWorkspacePage(): JSX.Element {
           mapOpen={mapOpen}
           onMapOpen={openMap}
           onMapClose={closeMap}
-          onEditPlace={openGeometryDialog}
+          {...(geometryReadOnly
+            ? { readOnlyCoords: true }
+            : {
+                onSaveCoords: saveDraftCoords,
+                onClearCoords: clearDraftCoords,
+                coordsError: coordError,
+                onCoordPickStart: () => setCoordError(null),
+              })}
           scrollRef={previewScrollRef}
         />
       ) : (
@@ -688,7 +812,8 @@ export function DraftWorkspacePage(): JSX.Element {
             geocodingEnabled={geocodingEnabled}
             busy={geoBusy}
             readOnly={geometryReadOnly}
-            onResolve={() => void applyDraftGeometry({ action: 'resolve' }, false)}
+            onResolve={handleResolveAll}
+            onResolvePlace={handleResolvePlace}
             onPickPlace={openGeometryDialog}
           />
 
@@ -749,6 +874,14 @@ export function DraftWorkspacePage(): JSX.Element {
                   jumpTargets={jumpTargets}
                   jumpKey={jumpKey}
                   resetKey={draft.id}
+                  {...(geometryReadOnly
+                    ? { readOnlyCoords: true }
+                    : {
+                        onSaveCoords: saveDraftCoords,
+                        onClearCoords: clearDraftCoords,
+                        coordsError: coordError,
+                        onCoordPickStart: () => setCoordError(null),
+                      })}
                 />
               ) : (
                 <>
@@ -800,6 +933,14 @@ export function DraftWorkspacePage(): JSX.Element {
                         jumpTargets={jumpTargets}
                         jumpKey={jumpKey}
                         resetKey={draft.id}
+                        {...(geometryReadOnly
+                          ? { readOnlyCoords: true }
+                          : {
+                              onSaveCoords: saveDraftCoords,
+                              onClearCoords: clearDraftCoords,
+                              coordsError: coordError,
+                              onCoordPickStart: () => setCoordError(null),
+                            })}
                       />
                     </div>
                   ) : null}
@@ -828,23 +969,21 @@ export function DraftWorkspacePage(): JSX.Element {
         </div>
       ) : null}
 
-      {geoPlaceKey ? (
-        <DraftGeometryDialog
-          open={geoPlaceKey !== null}
-          draft={draft}
-          placeKey={geoPlaceKey}
-          readOnly={geometryReadOnly}
+      {geoDialog ? (
+        <CoordinatePickerDialog
+          open
+          testIdPrefix="draft-geo"
+          targets={buildGeoDialogTargets(draft, geoDialog.keys)}
+          initialKey={geoDialog.initialKey}
           busy={geoBusy}
-          error={geoError}
+          error={coordError}
+          readOnly={geometryReadOnly}
           onClose={closeGeometryDialog}
-          onSaveCoords={(placeKey: string, coords: LngLatPoint) => {
-            void applyDraftGeometry(
-              { action: 'set_coords', place_key: placeKey, lat: coords.lat, lng: coords.lng },
-              true,
-            );
+          onConfirm={(placeKey, point) => {
+            void saveDraftCoords(placeKey, point);
           }}
-          onClearCoords={(placeKey: string) => {
-            void applyDraftGeometry({ action: 'clear_coords', place_key: placeKey }, true);
+          onClear={(placeKey) => {
+            void clearDraftCoords(placeKey);
           }}
         />
       ) : null}

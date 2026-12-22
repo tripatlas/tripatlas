@@ -84,6 +84,10 @@ export interface CreateDraftInput {
   /** AI 提交草稿时附带的修改说明。 */
   ai_reply?: string;
   client_mutation_id?: string;
+  /** 是否把模型坐标作为可用坐标保留并标记 source:'ai'。 */
+  model_coords?: boolean;
+  /** 是否暂不调用地理编码服务。 */
+  defer_geocoding?: boolean;
 }
 
 /** 草稿接口。 */

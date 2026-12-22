@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  bd09ToGcj02,
   gcj02ToWgs84,
   normalizePlaceCrs,
   normalizeTripCrs,
@@ -51,6 +52,41 @@ describe('wgs84ToGcj02', () => {
     const nyc = { lat: 40.7128, lng: -74.006 };
     const out = wgs84ToGcj02(nyc.lat, nyc.lng);
     expect(out).toEqual(nyc);
+  });
+});
+
+describe('bd09ToGcj02', () => {
+  it('境内已知点按标准本地近似算法纠偏，境外原样返回', () => {
+    const bd = { lat: 39.915, lng: 116.404 };
+    const out = bd09ToGcj02(bd.lat, bd.lng);
+    expect(out.lat).not.toBe(bd.lat);
+    expect(out.lng).not.toBe(bd.lng);
+    // BD-09 相对 GCJ-02 的偏移量级在数百米以内
+    const offset = distanceMeters(bd, out);
+    expect(offset).toBeGreaterThan(100);
+    expect(offset).toBeLessThan(1500);
+    expect(bd09ToGcj02(40.7128, -74.006)).toEqual({ lat: 40.7128, lng: -74.006 });
+  });
+
+  it('normalizePlaceCrs / normalizeTripCrs 识别 BD-09 变体并转成 GCJ-02', () => {
+    for (const crs of ['BD09', 'bd-09', 'BD_09', 'bd 09']) {
+      const place = { key: 'p', name: '点', type: 'spot' as const, lat: 39.915, lng: 116.404, crs };
+      const out = normalizePlaceCrs(place);
+      const direct = bd09ToGcj02(39.915, 116.404);
+      expect(out.crs).toBe('gcj02');
+      expect(out.lat).toBeCloseTo(direct.lat, 12);
+      expect(out.lng).toBeCloseTo(direct.lng, 12);
+    }
+    const trip = {
+      places: [
+        { key: 'b', name: 'B', type: 'spot' as const, lat: 39.915, lng: 116.404, crs: 'BD-09' },
+        { key: 'g', name: 'G', type: 'spot' as const, lat: 22.01, lng: 100.8, crs: 'gcj02' as const },
+      ],
+    };
+    const out = normalizeTripCrs(trip);
+    expect(out.places[0]!.crs).toBe('gcj02');
+    expect(out.places[0]!.lat).not.toBe(39.915);
+    expect(out.places[1]!.lat).toBe(22.01);
   });
 });
 

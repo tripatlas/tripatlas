@@ -1,10 +1,10 @@
 /**
  * 统一地理编码解析核心用例：
- * - 已有可信坐标（显式导入 / 手动补点）→ 保留；
- * - 否则调用可插拔 PlaceGeocoderPort；
+ * - 已有可信坐标（显式导入 / 手动补点 / AI 模型坐标）→ 保留；
+ * - 否则按需调用可插拔 PlaceGeocoderPort；
  * - 候选必须唯一且高置信（默认 ≥ 0.8，领先第二名 ≥ 0.15），否则标记 ambiguous / unresolved，绝不猜测；
  * - 仅 city / area 类型可回退离线行政区中心（approximate），不得为具体 POI 伪造坐标；
- * - 入口一次性把 WGS-84 纠偏为 GCJ-02，之后全链路只存 GCJ-02。
+ * - 入口一次性把 WGS-84 / BD-09 纠偏为 GCJ-02，之后全链路只存 GCJ-02。
  */
 import type { Trip, TripCoords, TripCoordsSource, TripPlace, TripPlaceType } from '../trip/types.js';
 import { normalizeTripCoords } from '../trip/validate.js';
@@ -39,8 +39,16 @@ export interface OfflineAdminCenterLookup {
 }
 
 export interface ResolveTripGeometryOptions {
-  /** 是否信任地点已有的显式坐标；默认 true。AI 编辑场景传 false：无来源标记的坐标视为模型坐标丢弃，但保留 manual/import/provider/offline_admin 等已有可信来源。 */
+  /** 是否信任地点已有的显式坐标；默认 true。传 false 时保留 manual/import/provider/offline_admin/ai 等有来源坐标，无来源坐标视为模型坐标丢弃。 */
   trustExistingCoords?: boolean;
+  /**
+   * 是否把 AI 模型给出的坐标作为可用坐标保留（默认 false）。
+   * 为 true 时：已有合法坐标即使没有 source 也保留，并按 source:'ai' 归一（precision 缺省 approximate，
+   * WGS-84 / BD-09 由入口归一为 GCJ-02）；已有显式 source 保持其 source / precision。
+   */
+  modelCoords?: boolean;
+  /** 仅对指定地点 key 调用地理编码；其它地点保持原状（缺坐标仍缺坐标）。缺省处理全部地点。 */
+  onlyPlaceKeys?: readonly string[];
   /** 接受唯一候选所需的最低置信度；默认 0.8。 */
   minConfidence?: number;
   signal?: AbortSignal;
@@ -140,13 +148,18 @@ export async function resolveTripGeometry(
   options: ResolveTripGeometryOptions = {},
 ): Promise<ResolveTripResult> {
   const trustExisting = options.trustExistingCoords ?? true;
+  const modelCoords = options.modelCoords === true;
+  const onlyKeys = options.onlyPlaceKeys ? new Set(options.onlyPlaceKeys) : null;
   const minConfidence = options.minConfidence ?? DEFAULT_GEOCODE_MIN_CONFIDENCE;
   const nextPlaces: Record<string, TripPlace> = {};
   const report: Record<string, ResolveReportEntry> = {};
 
   for (const [id, place] of Object.entries(trip.places)) {
-    const existing = normalizeTripCoords(place.coords);
-    const keepExisting = existing !== null && (trustExisting || existing.source !== undefined);
+    const existing = modelCoords
+      ? normalizeTripCoords(place.coords, 'ai')
+      : normalizeTripCoords(place.coords);
+    const keepExisting =
+      existing !== null && (modelCoords || trustExisting || existing.source !== undefined);
     if (keepExisting) {
       nextPlaces[id] = { ...place, coords: existing };
       const candidate: GeocodeCandidate = {
@@ -161,6 +174,28 @@ export async function resolveTripGeometry(
         candidate,
         candidateCount: 1,
       };
+      continue;
+    }
+
+    if (onlyKeys && !onlyKeys.has(id)) {
+      // 不在本次解析范围内的地点保持原状，不触发地理编码。
+      nextPlaces[id] = { ...place };
+      if (existing) {
+        const candidate: GeocodeCandidate = {
+          name: place.name,
+          lat: existing.lat,
+          lng: existing.lng,
+          crs: 'gcj02',
+          precision: existing.precision ?? 'exact',
+        };
+        report[id] = {
+          state: existing.precision === 'approximate' ? 'approximate' : 'exact',
+          candidate,
+          candidateCount: 1,
+        };
+      } else {
+        report[id] = { state: 'unresolved', candidateCount: 0 };
+      }
       continue;
     }
 

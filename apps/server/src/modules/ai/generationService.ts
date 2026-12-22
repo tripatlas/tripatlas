@@ -887,7 +887,8 @@ export class AiGenerationRunner {
         const draft = await createDraft(this.deps, job.plan_id, actor, {
           trip: accepted.trip as unknown as Record<string, unknown>,
           source_channel: 'platform_ai',
-          trustExistingCoords: false,
+          model_coords: true,
+          defer_geocoding: true,
           ...(acceptedReply ? { ai_reply: acceptedReply } : {}),
           ...(snapshot.mode === 'edit' && typeof snapshot.base_version_id === 'string'
             ? { base_version_id: snapshot.base_version_id }

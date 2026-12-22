@@ -457,14 +457,14 @@ export function createAiService(deps: {
           return { job: failed, draft: null };
         }
         let validationIssues: TripIssue[] = mergeTripIssues(validation.issues);
-        // AI 坐标已在校验前剥离；草稿入库前由统一地理编码管线补全，失败不阻塞。
+        // AI 模型坐标按 source:'ai' 保留；生成阶段不自动调用高德，缺失坐标留待按需解析。
         let finalTrip = validation.trip;
         let finalView = validation.view as TripData;
         let originCoords: TripCoords | null = null;
         try {
           const prepared = await prepareStoredTripWithGeometry(validation.trip, plan, {
-            geocoder: deps.placeGeocoder ?? null,
-            trustExistingCoords: false,
+            geocoder: null,
+            modelCoords: true,
             ...(deps.geocodingMinConfidence !== undefined
               ? { minConfidence: deps.geocodingMinConfidence }
               : {}),

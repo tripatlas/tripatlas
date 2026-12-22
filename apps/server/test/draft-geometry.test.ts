@@ -37,7 +37,11 @@ function createFakeGeocoder(): FakeGeocoder {
 async function createPlanAndDraft(
   harness: Harness,
   token: string,
-  options: { tripOrigin?: string } = {},
+  options: {
+    tripOrigin?: string;
+    trip?: Record<string, unknown>;
+    draftBody?: Record<string, unknown>;
+  } = {},
 ): Promise<{ planId: string; draftId: string }> {
   const plan = await harness
     .request()
@@ -53,14 +57,36 @@ async function createPlanAndDraft(
     });
   expect(plan.status).toBe(201);
   const planId = String((plan.body as Record<string, unknown>)['id']);
-  const trip = buildTripV1('坐标草稿', { days: 2, origin: '杭州', destination: '云岭', spotName: '古村' });
+  const trip =
+    options.trip ?? buildTripV1('坐标草稿', { days: 2, origin: '杭州', destination: '云岭', spotName: '古村' });
   const created = await harness
     .request()
     .post(`/api/plans/${planId}/drafts`)
     .set('Authorization', `Bearer ${token}`)
-    .send({ trip, source_channel: 'manual' });
+    .send({ trip, source_channel: 'manual', ...(options.draftBody ?? {}) });
   expect(created.status).toBe(201);
   return { planId, draftId: String((created.body as Record<string, unknown>)['id']) };
+}
+
+async function persistOriginCoords(harness: Harness, planId: string): Promise<void> {
+  await harness.db.exec('UPDATE plans SET origin_coords_json = ? WHERE id = ?', [
+    JSON.stringify({ lat: 30.2741, lng: 120.1551, crs: 'gcj02', precision: 'exact' }),
+    planId,
+  ]);
+}
+
+function tripWithAiCoords(): Record<string, unknown> {
+  const trip = buildTripV1('AI 坐标草稿', { days: 2, origin: '杭州', destination: '云岭', spotName: '古村' });
+  const places = (trip as unknown as { places: Record<string, Record<string, unknown>> }).places;
+  places['sight']!.coords = { lat: 24.901, lng: 98.402, crs: 'gcj02' };
+  places['home']!.coords = { lat: 30.2741, lng: 120.1551, crs: 'gcj02' };
+  return trip as unknown as Record<string, unknown>;
+}
+
+function draftTripCoords(body: unknown, key: string): Record<string, unknown> | undefined {
+  return (
+    body as { trip: { places: Record<string, { coords?: Record<string, unknown> }> } }
+  ).trip.places[key]?.coords;
 }
 
 function placesOf(body: unknown): Array<Record<string, unknown>> {
@@ -156,7 +182,13 @@ describe('草稿几何：标点与重新解析', () => {
       .send({ action: 'set_coords', place_key: 'stay', lat: 24.911, lng: 98.411 });
     expect(manual.status).toBe(200);
 
-    // 供应商结果变化 + 手动地点即使能解析也不应被覆盖或触发请求。
+    await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'clear_coords', place_key: 'sight' });
+
+    // 清空后重新解析：只对缺失坐标调用高德；供应商结果变化后采用新结果，手动坐标不被覆盖。
     geocoder.results.set('古村', { name: '古村', lat: 24.9025, lng: 98.4035, confidence: 0.97 });
     geocoder.results.set('云岭古村片区', { name: '云岭古村片区', lat: 24.92, lng: 98.42, confidence: 0.9 });
     const callsBefore = geocoder.calls.length;
@@ -173,15 +205,143 @@ describe('草稿几何：标点与重新解析', () => {
       (resolved.body as { trip: { places: Record<string, { coords?: Record<string, unknown> }> } }).trip.places['stay']
         ?.coords?.source,
     ).toBe('manual');
+    expect(placeOf(resolved.body, 'home')).toMatchObject({ lat: 30.2741, lng: 120.1551 });
     const newCalls = geocoder.calls.slice(callsBefore).map((call) => call.name);
-    expect(newCalls).toContain('古村');
-    expect(newCalls).not.toContain('云岭古村片区');
+    expect(newCalls).toEqual(['古村']);
 
     const audit = await harness.db.query<Record<string, unknown>>(
       "SELECT action, target_id FROM audit_log WHERE action = 'draft.geocode' AND target_id = ?",
       [draftId],
     );
     expect(audit.rows.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('AI 草稿 model_coords + defer_geocoding 不调用高德并保留 ai 坐标；resolve 只为缺失点调用', async () => {
+    const geocoder = createFakeGeocoder();
+    const harness = await createHarness({ placeGeocoder: geocoder });
+    harnesses.push(harness);
+    const owner = await registerUser(harness, 'geo-ai@example.com', 'password-123', '拥有者');
+    const { planId, draftId } = await createPlanAndDraft(harness, owner.token, {
+      trip: tripWithAiCoords(),
+      draftBody: { source_channel: 'platform_ai', model_coords: true, defer_geocoding: true },
+    });
+    expect(geocoder.calls).toHaveLength(0);
+
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(detail.status).toBe(200);
+    expect(draftTripCoords(detail.body, 'sight')).toMatchObject({
+      lat: 24.901,
+      lng: 98.402,
+      crs: 'gcj02',
+      precision: 'approximate',
+      source: 'ai',
+    });
+    expect(draftTripCoords(detail.body, 'home')).toMatchObject({ source: 'ai', precision: 'approximate' });
+    expect(placeOf(detail.body, 'sight')).toMatchObject({ geo_status: 'approximate', source: 'ai' });
+    expect(placeOf(detail.body, 'stay')).toMatchObject({ geo_status: 'unresolved' });
+
+    await persistOriginCoords(harness, planId);
+    geocoder.results.set('古村', { name: '古村', lat: 24.99, lng: 98.49, confidence: 0.97 });
+    geocoder.results.set('云岭古村片区', { name: '云岭古村片区', lat: 24.91, lng: 98.41, confidence: 0.95 });
+    const resolved = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'resolve' });
+    expect(resolved.status).toBe(200);
+    expect(geocoder.calls.map((call) => call.name)).toEqual(['云岭古村片区']);
+    expect(draftTripCoords(resolved.body, 'sight')).toMatchObject({
+      lat: 24.901,
+      lng: 98.402,
+      source: 'ai',
+    });
+    expect(draftTripCoords(resolved.body, 'stay')).toMatchObject({
+      lat: 24.91,
+      lng: 98.41,
+      source: 'provider',
+    });
+  });
+
+  it('resolve_place 只解析目标地点，保留 manual / import 与其他已有坐标', async () => {
+    const geocoder = createFakeGeocoder();
+    const harness = await createHarness({ placeGeocoder: geocoder });
+    harnesses.push(harness);
+    const owner = await registerUser(harness, 'geo-place@example.com', 'password-123', '拥有者');
+    const trip = tripWithAiCoords();
+    (trip as unknown as { places: Record<string, Record<string, unknown>> }).places['extra'] = {
+      name: '待补全地点',
+      type: 'spot',
+      city: '云岭',
+    };
+    const { planId, draftId } = await createPlanAndDraft(harness, owner.token, {
+      trip,
+      draftBody: { source_channel: 'platform_ai', model_coords: true, defer_geocoding: true },
+    });
+    expect(geocoder.calls).toHaveLength(0);
+    await persistOriginCoords(harness, planId);
+    geocoder.results.set('古村', { name: '古村', lat: 24.903, lng: 98.404, confidence: 0.97 });
+    geocoder.results.set('云岭古村片区', { name: '云岭古村片区', lat: 24.91, lng: 98.41, confidence: 0.95 });
+    geocoder.results.set('待补全地点', { name: '待补全地点', lat: 24.5, lng: 98.5, confidence: 0.95 });
+
+    const resolvedStay = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'resolve_place', place_key: 'stay' });
+    expect(resolvedStay.status).toBe(200);
+    expect(geocoder.calls.map((call) => call.name)).toEqual(['云岭古村片区']);
+    expect(draftTripCoords(resolvedStay.body, 'stay')).toMatchObject({ lat: 24.91, lng: 98.41 });
+    expect(draftTripCoords(resolvedStay.body, 'sight')).toMatchObject({ lat: 24.901, lng: 98.402, source: 'ai' });
+    expect(draftTripCoords(resolvedStay.body, 'extra')).toBeUndefined();
+
+    await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'set_coords', place_key: 'stay', lat: 24.911, lng: 98.411 });
+    const callsBeforeManual = geocoder.calls.length;
+    const keepManual = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'resolve_place', place_key: 'stay' });
+    expect(keepManual.status).toBe(200);
+    expect(geocoder.calls.length).toBe(callsBeforeManual);
+    expect(draftTripCoords(keepManual.body, 'stay')).toEqual({
+      lat: 24.911,
+      lng: 98.411,
+      crs: 'gcj02',
+      precision: 'exact',
+      source: 'manual',
+    });
+
+    const callsBeforeSight = geocoder.calls.length;
+    const resolvedSight = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'resolve_place', place_key: 'sight' });
+    expect(resolvedSight.status).toBe(200);
+    expect(geocoder.calls.slice(callsBeforeSight).map((call) => call.name)).toEqual(['古村']);
+    expect(draftTripCoords(resolvedSight.body, 'sight')).toMatchObject({
+      lat: 24.903,
+      lng: 98.404,
+      source: 'provider',
+    });
+    expect(draftTripCoords(resolvedSight.body, 'stay')).toMatchObject({ lat: 24.911, source: 'manual' });
+    expect(draftTripCoords(resolvedSight.body, 'home')).toMatchObject({ lat: 30.2741, source: 'ai' });
+    expect(draftTripCoords(resolvedSight.body, 'extra')).toBeUndefined();
+
+    const missing = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'resolve_place', place_key: 'ghost' });
+    expect(missing.status).toBe(400);
+    expect(String(missing.body.error.message)).toContain('草稿里没有地点');
   });
 
   it('未配置地理编码器时 resolve 安全空转；无权限 403、已处理 409、过期 410', async () => {

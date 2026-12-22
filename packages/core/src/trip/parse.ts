@@ -5,7 +5,7 @@
 import { validateTripData } from './validation/validate.js';
 import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
 import { mergeTripIssues } from './diagnostics.js';
-import { validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
+import { normalizeTripCoords, validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
 import type { Trip } from './types.js';
 
 export interface ParseTripOptions {
@@ -145,8 +145,11 @@ export function parseTripOutput(raw: string, options: ParseTripOptions): ParseTr
   return parseTripValue(parsedValue, options);
 }
 
-/** AI 输出的坐标不可信：校验前剥离 places 里的 coords / lat / lng / crs 等模型自造坐标。 */
-function stripModelCoords(root: unknown): unknown {
+/**
+ * AI 输出的坐标作为模型坐标保留：入口归一为 GCJ-02 并标记 source:'ai'（缺省精度 approximate）；
+ * 非法坐标直接丢弃，避免模型幻觉阻断整份行程解析。
+ */
+function sanitizeModelCoords(root: unknown): unknown {
   if (!root || typeof root !== 'object' || Array.isArray(root)) return root;
   const record = root as Record<string, unknown>;
   const places = record['places'];
@@ -157,13 +160,18 @@ function stripModelCoords(root: unknown): unknown {
       nextPlaces[id] = rawPlace;
       continue;
     }
-    const place = { ...(rawPlace as Record<string, unknown>) };
-    delete place['coords'];
+    const rawRecord = rawPlace as Record<string, unknown>;
+    const place: Record<string, unknown> = { ...rawRecord };
     delete place['lat'];
     delete place['lng'];
     delete place['crs'];
     delete place['precision'];
     delete place['source'];
+    if ('coords' in rawRecord) {
+      const normalized = normalizeTripCoords(rawRecord['coords'], 'ai');
+      if (normalized) place['coords'] = normalized;
+      else delete place['coords'];
+    }
     nextPlaces[id] = place;
   }
   return { ...record, places: nextPlaces };
@@ -180,8 +188,8 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
       root = record['trip'];
     }
   }
-  // AI 通道继续禁止坐标：模型即使输出了经纬度也不可信，入口先剥离，再由统一坐标管线解析。
-  root = stripModelCoords(root);
+  // 模型坐标按模型坐标入口归一（source:'ai'），缺失或非法时由统一坐标管线按需解析。
+  root = sanitizeModelCoords(root);
   // 完整行程允许模型自造提醒分类：校验前先归一到允许分类（补丁 addReminder 不走这里）。
   const prepared = coerceReminderCategories(root);
   const validationIssues = validateTrip(prepared, plan);

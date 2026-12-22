@@ -144,7 +144,7 @@ describe('行程编译器（张家界黄金样例）', () => {
     expect(result.view.meta.travelers).toBe(2);
   });
 
-  it('AI 输出的坐标会被剥离，解析入口按未定位处理', () => {
+  it('AI 输出的模型坐标按 source:ai / approximate 保留', () => {
     const withFakeCoords: any = JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN));
     withFakeCoords.places.tianmen.coords = { lat: 0, lng: 0, crs: 'gcj02' };
     const parsed = parseTripOutput(`\`\`\`json\n${JSON.stringify(withFakeCoords)}\n\`\`\``, {
@@ -152,10 +152,17 @@ describe('行程编译器（张家界黄金样例）', () => {
     });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.trip.places.tianmen?.coords).toBeUndefined();
+    expect(parsed.trip.places.tianmen?.coords).toMatchObject({
+      lat: 0,
+      lng: 0,
+      crs: 'gcj02',
+      precision: 'approximate',
+      source: 'ai',
+    });
     const tianmen = parsed.view.places.find((p) => p.key === 'tianmen');
-    expect(tianmen?.lat).toBeUndefined();
-    expect(tianmen?.geo_status).toBe('unresolved');
+    expect(tianmen?.lat).toBe(0);
+    expect(tianmen?.geo_status).toBe('approximate');
+    expect(tianmen?.source).toBe('ai');
   });
 
   it('提示词包含硬规则与结构说明，JSON Schema 覆盖 v1 必填项', () => {

@@ -310,11 +310,8 @@ describe('服务端地理编码配置与适配器', () => {
     ]);
     expect(calls[0]?.keywords).toBe('云岭风味餐馆聚集区');
     expect(calls[calls.length - 1]?.address).toBe('湘潭云岭');
-    expect(candidates).toHaveLength(2);
-    expect(candidates.some((candidate) => candidate.confidence === 0.55)).toBe(true);
-    expect(candidates.some((candidate) => candidate.confidence === 0.82 && candidate.precision === 'approximate')).toBe(
-      true,
-    );
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({ confidence: 0.82, precision: 'approximate' });
 
     // 具体景点不接受行政区级回退：只剩低匹配 POI，由核心判未解析。
     const spotCandidates = await provider.resolve({ name: '云岭风味餐馆聚集区', city: '湘潭', placeType: 'spot' });
@@ -336,6 +333,234 @@ describe('服务端地理编码配置与适配器', () => {
     const second = await cached.resolve({ name: 'A' });
     expect(second).toHaveLength(1);
     expect(calls).toBe(2);
+  });
+
+  it('POI typecode 主类型加权：精确 0.96、包含 0.88、次要设施 / 类型不符降权', async () => {
+    const responses: Record<string, unknown[]> = {
+      毛泽东广场: [
+        { name: '毛泽东广场', location: '112.52,27.91', typecode: '110202', type: '风景名胜;风景名胜;风景名胜' },
+        { name: '毛泽东广场(公交站)', location: '112.521,27.911', typecode: '150700', type: '交通设施服务;公交车站;公交车站' },
+        { name: '毛泽东广场停车场', location: '112.522,27.912', typecode: '150904', type: '交通设施服务;停车场;停车场' },
+      ],
+      韶山游客换乘中心: [
+        { name: '韶山游客换乘中心站', location: '112.53,27.9', typecode: '150300', type: '交通设施服务;长途汽车站;长途汽车站' },
+        { name: '韶山游客换乘中心停车场', location: '112.531,27.901', typecode: '150904', type: '交通设施服务;停车场;停车场' },
+      ],
+    };
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v3/geocode/geo') return response({ status: '1', geocodes: [] });
+      const keyword = url.searchParams.get('keywords') ?? '';
+      return response({ status: '1', pois: responses[keyword] ?? [] });
+    }) as typeof fetch;
+    const provider = new AmapPlaceGeocoder({ apiKey: 'k', minIntervalMs: 0, maxRetries: 0, fetchImpl });
+
+    const square = await provider.resolve({ name: '毛泽东广场', placeType: 'spot' });
+    const main = square.find((candidate) => candidate.name === '毛泽东广场');
+    const bus = square.find((candidate) => candidate.name.includes('公交站'));
+    const parking = square.find((candidate) => candidate.name.includes('停车场'));
+    expect(main?.confidence).toBe(0.96);
+    expect(bus?.confidence).toBeLessThanOrEqual(0.7);
+    expect(parking?.confidence).toBeLessThanOrEqual(0.7);
+
+    const hub = await provider.resolve({ name: '韶山游客换乘中心', placeType: 'station' });
+    const hubMain = hub.find((candidate) => candidate.name === '韶山游客换乘中心站');
+    const hubParking = hub.find((candidate) => candidate.name.includes('停车场'));
+    expect(hubMain?.confidence).toBe(0.88);
+    expect(hubParking?.confidence).toBeLessThanOrEqual(0.7);
+  });
+
+  it('聚合名变体命中类型不符时不当作 exact', async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v3/geocode/geo') return response({ status: '1', geocodes: [] });
+      if (url.searchParams.get('keywords') === '大理古城') {
+        return response({
+          status: '1',
+          pois: [{ name: '大理古城', location: '100.16,25.69', typecode: '110202', type: '风景名胜;风景名胜;风景名胜' }],
+        });
+      }
+      return response({ status: '1', pois: [] });
+    }) as typeof fetch;
+    const provider = new AmapPlaceGeocoder({ apiKey: 'k', minIntervalMs: 0, maxRetries: 0, fetchImpl });
+    const candidates = await provider.resolve({ name: '大理古城本地餐馆', placeType: 'food' });
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.every((candidate) => (candidate.confidence ?? 0) <= 0.7)).toBe(true);
+  });
+
+  it('地址回退：POI 不清晰时调用 geocode 合并候选并获得兴趣点', async () => {
+    const paths: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      paths.push(url.pathname);
+      if (url.pathname === '/v3/place/text') return response({ status: '1', pois: [] });
+      return response({
+        status: '1',
+        geocodes: [
+          {
+            formatted_address: '湖南省湘潭市韶山市滴水洞',
+            location: '112.51,27.93',
+            level: '兴趣点',
+          },
+        ],
+      });
+    }) as typeof fetch;
+    const provider = new AmapPlaceGeocoder({ apiKey: 'k', minIntervalMs: 0, maxRetries: 0, fetchImpl });
+    const resolved = await resolveTripGeometry(tripWithPlace('滴水洞景区'), provider);
+    expect(paths).toEqual(['/v3/place/text', '/v3/geocode/geo']);
+    expect(resolved.report.p1?.state).toBe('exact');
+    expect(resolved.trip.places.p1?.coords).toMatchObject({ lat: 27.93, lng: 112.51, source: 'provider' });
+  });
+
+  it('city/area 优先采用行政区级 geocode 作为 approximate 候选', async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v3/place/text') {
+        return response({
+          status: '1',
+          pois: [{ name: '郴州市', location: '113.2,25.8', typecode: '110202', type: '风景名胜;风景名胜' }],
+        });
+      }
+      return response({
+        status: '1',
+        geocodes: [{ formatted_address: '湖南省郴州市', location: '113.015,25.77', level: '市' }],
+      });
+    }) as typeof fetch;
+    const provider = new AmapPlaceGeocoder({ apiKey: 'k', minIntervalMs: 0, maxRetries: 0, fetchImpl });
+    const city = await provider.resolve({ name: '郴州市', placeType: 'city' });
+    expect(city).toHaveLength(1);
+    expect(city[0]).toMatchObject({ lat: 25.77, lng: 113.015, precision: 'approximate', confidence: 0.82 });
+  });
+
+  it('QPS 限流（HTTP 200 status=0 info 含 QPS/LIMIT）按可重试处理并指数退避', async () => {
+    let calls = 0;
+    const delays: number[] = [];
+    const fetchImpl = (async () => {
+      calls += 1;
+      if (calls === 1) return response({ status: '0', info: 'USER_KEY_RATE_LIMIT_EXCEEDED:QPS' });
+      return response({ status: '1', pois: [{ name: '苏仙岭', location: '113.035,25.803' }] });
+    }) as typeof fetch;
+    const provider = new AmapPlaceGeocoder({
+      apiKey: 'k',
+      minIntervalMs: 0,
+      maxRetries: 2,
+      fetchImpl,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    const candidates = await provider.resolve({ name: '苏仙岭' });
+    expect(candidates).toHaveLength(1);
+    expect(calls).toBe(2);
+    expect(delays).toEqual([150]);
+    expect(provider.getCallCount()).toBe(2);
+
+    let failingCalls = 0;
+    const failDelays: number[] = [];
+    const alwaysLimited = (async () => {
+      failingCalls += 1;
+      return response({ status: '0', info: 'QPS_LIMIT' });
+    }) as typeof fetch;
+    const failing = new AmapPlaceGeocoder({
+      apiKey: 'server-secret-key',
+      minIntervalMs: 0,
+      maxRetries: 2,
+      fetchImpl: alwaysLimited,
+      sleep: async (ms) => {
+        failDelays.push(ms);
+      },
+    });
+    await expect(failing.resolve({ name: '苏仙岭' })).rejects.toSatisfy(
+      (error: unknown) => error instanceof Error && !error.message.includes('server-secret-key'),
+    );
+    expect(failingCalls).toBe(3);
+    expect(failDelays).toEqual([150, 300]);
+    expect(failing.getCallCount()).toBe(3);
+  });
+
+  it('withGeocodeCache / createServerPlaceGeocoder 暴露 getCallCount，持久缓存跨实例命中', async () => {
+    const store = new Map<string, { value: GeocodeCandidate[]; expiresAt: number }>();
+    let now = 1000;
+    const cacheStore = {
+      get(key: string) {
+        return store.get(key) ?? null;
+      },
+      set(entry: { key: string; value: GeocodeCandidate[]; expiresAt: number }) {
+        store.set(entry.key, { value: entry.value, expiresAt: entry.expiresAt });
+      },
+      delete(key: string) {
+        store.delete(key);
+      },
+    };
+    const config = loadConfig(
+      baseEnv({ GEOCODING_AMAP_KEY: 'server-secret-key', GEOCODING_MIN_INTERVAL_MS: '0' }),
+    );
+    let callsA = 0;
+    let callsB = 0;
+    const makeFetch = (counter: () => void) =>
+      (async () => {
+        counter();
+        return response({
+          status: '1',
+          pois: [{ name: '东江湖', location: '113.2345,25.6789', typecode: '110202', type: '风景名胜;风景名胜' }],
+        });
+      }) as typeof fetch;
+
+    const geocoderA = createServerPlaceGeocoder(config, {
+      fetchImpl: makeFetch(() => {
+        callsA += 1;
+      }),
+      now: () => now,
+      cacheStore,
+    })!;
+    const geocoderB = createServerPlaceGeocoder(config, {
+      fetchImpl: makeFetch(() => {
+        callsB += 1;
+      }),
+      now: () => now,
+      cacheStore,
+    })!;
+    expect(geocoderA.getCallCount?.()).toBe(0);
+    const first = await geocoderA.resolve({ name: '东江湖', city: '郴州' });
+    expect(first).toHaveLength(1);
+    expect(callsA).toBe(1);
+    expect(geocoderA.getCallCount?.()).toBe(1);
+
+    const second = await geocoderB.resolve({ name: ' 东江湖 ', city: '郴州' });
+    expect(second).toEqual(first);
+    expect(callsB).toBe(0);
+    expect(geocoderB.getCallCount?.()).toBe(0);
+
+    now += 8 * 24 * 60 * 60 * 1000;
+    await geocoderB.resolve({ name: '东江湖', city: '郴州' });
+    expect(callsB).toBe(1);
+    expect(geocoderB.getCallCount?.()).toBe(1);
+  });
+
+  it('持久缓存不保存空结果与错误', async () => {
+    const store = new Map<string, { value: GeocodeCandidate[]; expiresAt: number }>();
+    const cacheStore = {
+      get(key: string) {
+        return store.get(key) ?? null;
+      },
+      set(entry: { key: string; value: GeocodeCandidate[]; expiresAt: number }) {
+        store.set(entry.key, { value: entry.value, expiresAt: entry.expiresAt });
+      },
+    };
+    let baseCalls = 0;
+    const base = {
+      id: 'persist-empty',
+      async resolve(): Promise<GeocodeCandidate[]> {
+        baseCalls += 1;
+        return baseCalls === 1 ? [] : [{ name: 'A', lat: 29, lng: 110, confidence: 0.95 }];
+      },
+    };
+    const cached = withGeocodeCache(base, { ttlMs: 10_000, now: () => 100, store: cacheStore });
+    expect(await cached.resolve({ name: 'A' })).toEqual([]);
+    expect(store.size).toBe(0);
+    expect(await cached.resolve({ name: 'A' })).toHaveLength(1);
+    expect(baseCalls).toBe(2);
+    expect(store.size).toBe(1);
   });
 
   it('行政区级结果仅对 city/area/food 生效；查询类型参与缓存键', async () => {

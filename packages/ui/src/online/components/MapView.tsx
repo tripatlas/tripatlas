@@ -26,9 +26,11 @@ import { positionMapPopup } from '@tripatlas/core/renderer';
 import {
   getMapAdapter,
   isMapConfigured,
+  type LngLatPoint,
   type MapAnchor,
   type MapFilter,
   type MapInstance,
+  type MapPickSession,
 } from '../lib/mapAdapter';
 import { SketchMap } from './SketchMap';
 
@@ -57,6 +59,14 @@ export interface MapViewProps {
   enableMap?: boolean;
   /** 地点被点击时的回调。 */
   onSelectPlace?: (key: string) => void;
+  /** 坐标拾取模式：为 true 时点击 / 轻点地图拾取坐标并显示临时标记。 */
+  picking?: boolean;
+  /** 拾取中的临时标记位置（null / 缺省不显示）。 */
+  pickMarker?: LngLatPoint | null;
+  /** 拾取到坐标（GCJ-02）时回调。 */
+  onPickPoint?: (point: LngLatPoint) => void;
+  /** 当前地图无法拾取（降级为示意图 / 适配器不支持 / 建图失败）时回调，宿主回退手工输入。 */
+  onPickUnavailable?: () => void;
 }
 
 /** 地图视图。 */
@@ -71,6 +81,10 @@ export function MapView({
   onClearSpot,
   enableMap = true,
   onSelectPlace,
+  picking = false,
+  pickMarker = null,
+  onPickPoint,
+  onPickUnavailable,
 }: MapViewProps): JSX.Element {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -91,6 +105,13 @@ export function MapView({
   const [popupSize, setPopupSize] = useState({ width: 0, height: 0 });
   /** 建图完成/销毁后递增，驱动依赖实例的锚点计算重新执行。 */
   const [instanceNonce, setInstanceNonce] = useState(0);
+  /** 在线地图实例是否已就绪（false 且未降级 = 正在加载）。 */
+  const [online, setOnline] = useState(false);
+  /** 当前拾取会话（退出拾取模式 / 重挂地图时关闭并清理临时标记）。 */
+  const pickSessionRef = useRef<MapPickSession | null>(null);
+  /** 回调与拾取参数走 ref：effect 不因回调换身份重跑。 */
+  const pickRef = useRef({ picking, pickMarker, onPickPoint, onPickUnavailable });
+  pickRef.current = { picking, pickMarker, onPickPoint, onPickUnavailable };
 
   const handleAnchorChange = useCallback((next: MapAnchor | null): void => {
     setAnchor((prev) => {
@@ -100,8 +121,9 @@ export function MapView({
     });
   }, []);
 
-  /** 点落点 → 单点聚焦 + 看板（点击回调由宿主保存筛选状态）。 */
+  /** 点落点 → 单点聚焦 + 看板（点击回调由宿主保存筛选状态）；拾取模式下点击地图只用于选点。 */
   const selectPlace = (key: string): void => {
+    if (pickRef.current.picking) return;
     onSelectPlace?.(key);
   };
 
@@ -129,6 +151,7 @@ export function MapView({
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !payload || empty) {
+      setOnline(false);
       if (empty) {
         setDegraded(true);
         setReason('示意图');
@@ -138,6 +161,7 @@ export function MapView({
     }
     const adapter = getMapAdapter();
     if (!enableMap) {
+      setOnline(false);
       setDegraded(true);
       setReason('示意图');
       setRetrying(false);
@@ -145,6 +169,7 @@ export function MapView({
     }
     // 统一口径：只看「当前适配器是否配置好」（不允许各处自己判断 key）。
     if (!isMapConfigured()) {
+      setOnline(false);
       setDegraded(true);
       setReason('示意图');
       setRetrying(false);
@@ -159,6 +184,7 @@ export function MapView({
           return;
         }
         if (!instance) {
+          setOnline(false);
           setDegraded(true);
           setReason('在线地图暂不可用，显示示意图');
           setRetrying(false);
@@ -175,6 +201,7 @@ export function MapView({
               ? current.segmentKeys
               : current.focusKeys,
         );
+        setOnline(true);
         setDegraded(false);
         setRetrying(false);
         setInstanceNonce((nonce) => nonce + 1);
@@ -182,6 +209,7 @@ export function MapView({
       .catch(() => {
         // 适配器内部一般自己兜住了；万一漏了也不能让页面白屏
         if (!cancelled) {
+          setOnline(false);
           setDegraded(true);
           setReason('在线地图暂不可用，显示示意图');
           setRetrying(false);
@@ -192,8 +220,57 @@ export function MapView({
       cancelled = true;
       instanceRef.current?.destroy();
       instanceRef.current = null;
+      setOnline(false);
     };
   }, [payload, enableMap, retryNonce, empty]);
+
+  /**
+   * 坐标拾取模式：在线地图就绪且适配器支持 `setPickMode` 时进入拾取会话
+   * （点击 / 轻点地图回传坐标并显示临时标记）；降级为示意图、仍在加载、
+   * 适配器不支持或会话创建失败时，通知宿主回退到手工输入。
+   */
+  useEffect(() => {
+    if (!picking) return undefined;
+    const reportUnavailable = (): void => {
+      pickRef.current.onPickUnavailable?.();
+    };
+    if (degraded || empty || !payload || !enableMap) {
+      reportUnavailable();
+      return undefined;
+    }
+    if (!online) return undefined; // 建图仍未完成（等待结果）
+    const instance = instanceRef.current;
+    if (!instance || typeof instance.setPickMode !== 'function') {
+      reportUnavailable();
+      return undefined;
+    }
+    const marker = pickRef.current.pickMarker;
+    const session = instance.setPickMode({
+      ...(marker ? { marker } : {}),
+      onPick: (point) => pickRef.current.onPickPoint?.(point),
+    });
+    if (!session) {
+      reportUnavailable();
+      return undefined;
+    }
+    pickSessionRef.current = session;
+    return () => {
+      pickSessionRef.current = null;
+      session.close();
+    };
+  }, [picking, degraded, online, instanceNonce, payload, enableMap, empty]);
+
+  /** 同步拾取中的临时标记（与适配器点击落点同坐标时不重复创建）。 */
+  const pickMarkerLat = pickMarker?.lat;
+  const pickMarkerLng = pickMarker?.lng;
+  useEffect(() => {
+    if (!picking) return;
+    pickSessionRef.current?.setMarker(
+      pickMarkerLat !== undefined && pickMarkerLng !== undefined
+        ? { lat: pickMarkerLat, lng: pickMarkerLng }
+        : null,
+    );
+  }, [picking, pickMarkerLat, pickMarkerLng, online, instanceNonce]);
 
   /**
    * 重新加载在线地图。
@@ -377,13 +454,18 @@ export function MapView({
   ) : null;
 
   return (
-    <div className="ta-mapview" ref={rootRef}>
+    <div
+      className={picking ? 'ta-mapview ta-mapview--picking' : 'ta-mapview'}
+      data-picking={picking ? 'true' : undefined}
+      ref={rootRef}
+    >
       {/*
         【建图容器**始终挂载**，降级时仅隐藏】重试要能复用同一个 DOM 节点：
         若容器随降级分支一起卸载，重试成功后的实例会落在已被移除的节点上（底图空白）。
       */}
       <div
         ref={containerRef}
+        className="ta-map-canvas"
         data-testid={degraded ? undefined : 'map-canvas'}
         aria-hidden={degraded ? true : undefined}
         style={{

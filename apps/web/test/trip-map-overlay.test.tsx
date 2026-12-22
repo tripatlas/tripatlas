@@ -127,24 +127,56 @@ describe('全屏地图浮层', () => {
     expect(window.history.state?.__taMapOverlay).toBe(true);
   });
 
-  it('没有坐标的条目置灰不可点击，并在目录顶部提供未定位补全入口', async () => {
+  it('没有坐标的条目置灰不可点击，条目右侧用 CoordinateStatus 图标表示未定位', async () => {
     const trip = buildReferenceTrip();
     trip.places = trip.places.map((place) => ({ ...place, lat: undefined, lng: undefined }));
     const targetKey = trip.days[0]!.place_keys[0]!;
     const target = trip.places.find((place) => place.key === targetKey)!;
     target.geo_status = 'unresolved';
-    const onEditPlace = vi.fn();
-    render(<TripSurface data={trip} mapOpen onEditPlace={onEditPlace} />);
+    render(<TripSurface data={trip} mapOpen />);
     const items = await screen.findAllByTestId('map-directory-item');
     expect(items.length).toBeGreaterThan(0);
     expect(items.every((item) => (item as HTMLButtonElement).disabled)).toBe(true);
-    const list = await screen.findByTestId('map-unresolved-list');
-    expect(list.textContent).toContain('未定位地点');
-    expect(screen.getAllByTestId('map-entry-geo-status').some((el) => el.textContent?.includes('未定位'))).toBe(
-      true,
+
+    // 抽屉目录不再单列「未定位地点」清单：坐标状态改由条目右侧共享 CoordinateStatus 图标表示
+    expect(screen.queryByTestId('map-unresolved-list')).toBeNull();
+    expect(screen.queryByTestId('map-unresolved-edit')).toBeNull();
+    expect(screen.queryByTestId('map-unresolved-pending')).toBeNull();
+    const sheet = screen.getByTestId('trip-map-sheet');
+    expect(sheet.textContent).not.toContain('未定位地点');
+    expect(sheet.textContent).not.toContain('待补全');
+
+    const icons = screen.getAllByTestId('map-entry-geo-status');
+    expect(icons.length).toBeGreaterThan(0);
+    expect(icons.every((el) => el.getAttribute('data-geo-status') === 'unresolved')).toBe(true);
+    expect(icons.every((el) => el.getAttribute('aria-label') === '未定位')).toBe(true);
+  });
+
+  it('可编辑时点击条目坐标图标进入地图拾取，并在抽屉内显示二次确认条', async () => {
+    const trip = buildReferenceTrip();
+    const targetKey = trip.days[0]!.place_keys[0]!;
+    const target = trip.places.find((place) => place.key === targetKey)!;
+    target.lat = undefined;
+    target.lng = undefined;
+    target.geo_status = 'unresolved';
+    const onSaveCoords = vi.fn(() => true);
+    render(<TripSurface data={trip} mapOpen onSaveCoords={onSaveCoords} />);
+    await screen.findAllByTestId('map-directory-item');
+
+    const icon = document.querySelector<HTMLElement>(
+      `.ta-map-sheet__coord[data-coord-place="${targetKey}"] [data-testid="map-entry-geo-status"]`,
     );
-    fireEvent.click(screen.getAllByTestId('map-unresolved-edit')[0]!);
-    expect(onEditPlace).toHaveBeenCalledWith(targetKey);
+    expect(icon).not.toBeNull();
+    expect(icon!.getAttribute('aria-label')).toBe('补全坐标');
+    fireEvent.click(icon!);
+
+    const bar = await screen.findByTestId('coord-pick-bar');
+    expect(bar.getAttribute('data-coord-variant')).toBe('inline');
+    expect(screen.getByTestId('map-sheet-pick').contains(bar)).toBe(true);
+    expect(screen.getByTestId('coord-pick-place').textContent).toContain(target.name);
+    expect(screen.getByTestId('coord-pick-old').textContent).toBe('未定位');
+    expect(screen.queryByTestId('coord-dialog')).toBeNull();
+    expect(onSaveCoords).not.toHaveBeenCalled();
   });
 });
 

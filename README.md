@@ -78,17 +78,17 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。健康检查使用 `/readyz`（存活探针为 `/healthz`）。
 
-#### 服务端坐标解析（可选）
+#### 坐标来源与解析（可选）
 
-AI 生成与导入的行程默认不包含坐标，由服务端统一地理编码管线解析；未配置时自动降级（地点无坐标、不阻断生成，可在草稿或行程里手动补全坐标）：
+地点坐标优先由 AI 生成：提示词要求尽量输出 `coords`，优先 `gcj02`，也接受 `wgs84` / `bd09`（入口统一转换并标记来源 `ai`；AI 坐标默认按近似处理，可随时在地图上校正）。只有地点缺少有效坐标，或用户主动点击「重新解析 / 校准」时才调用高德 Web 服务；普通生成、保存与手动标点不消耗高德额度。高德解析结果写入持久缓存（SQLite `geocode_cache` 表），同一地点不会重复请求。未配置 key 时自动降级（AI 坐标照常保留，其余地点可在草稿或行程里手动补全）：
 
 | 变量 | 说明 |
 | --- | --- |
-| `GEOCODING_AMAP_KEY` | 高德开放平台的「Web 服务」key。留空 = 不解析坐标；填写后默认启用高德解析。**不能**填前端的 `VITE_AMAP_KEY`（Web端 JS API key，调用服务端 Web 服务接口会报 `USERKEY_PLAT_NOMATCH`）。 |
+| `GEOCODING_AMAP_KEY` | 高德开放平台的「Web 服务」key。留空 = 不调用高德；填写后默认启用高德解析。**不能**填前端的 `VITE_AMAP_KEY`（Web端 JS API key，调用服务端 Web 服务接口会报 `USERKEY_PLAT_NOMATCH`）。 |
 | `GEOCODING_PROVIDER` | `none` 关闭 / `amap` 启用高德；留空按是否配置 `GEOCODING_AMAP_KEY` 自动决定。 |
-| `GEOCODING_MIN_CONFIDENCE` | 采纳候选的最低置信度，默认 `0.8`。 |
+| `GEOCODING_MIN_CONFIDENCE` | 采纳高德候选的最低置信度，默认 `0.8`。 |
 
-`GEOCODING_TIMEOUT_MS`、`GEOCODING_MAX_RETRIES`、`GEOCODING_MIN_INTERVAL_MS`、`GEOCODING_CACHE_TTL_MS` 用于调整超时、重试、请求间隔与缓存（样例见 [`.env.example`](.env.example)）。修改环境变量后需重启服务端；启动日志的 `geocoding.status` 会显示是否启用（不输出 key）。地图手动标点使用前端地图凭证（`VITE_AMAP_KEY` / `VITE_TMAP_KEY`），与服务端解析 key 互相独立。
+`GEOCODING_TIMEOUT_MS`、`GEOCODING_MAX_RETRIES`、`GEOCODING_MIN_INTERVAL_MS`、`GEOCODING_CACHE_TTL_MS` 用于调整超时、重试、请求间隔与缓存（样例见 [`.env.example`](.env.example)；批量校准建议将 `GEOCODING_MIN_INTERVAL_MS` 设为 `250` 以上以避免触发 QPS 限制）。修改环境变量后需重启服务端；启动日志的 `geocoding.status` 会显示是否启用（不输出 key）。地图手动标点使用前端地图凭证（`VITE_AMAP_KEY` / `VITE_TMAP_KEY`），与服务端解析 key 互相独立。
 
 ### 桌面端与 iOS 宿主骨架
 

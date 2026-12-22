@@ -3,8 +3,9 @@
  * ---------------------------------------------------------------
  * 【为什么需要这一层】不同来源的地点坐标可能落在不同坐标系：
  * - 高德 / 腾讯地图 → **GCJ-02**（火星坐标，本项目全链路唯一存储口径）；
- * - GPS / 多数 AI 直接给的经纬度 → **WGS-84**（国际标准，境内与 GCJ-02 相差数百米）。
- * 若混着用，同一个地点在「AI 给的坐标」与「地图落点」之间会整体偏移，
+ * - GPS / 多数 AI 直接给的经纬度 → **WGS-84**（国际标准，境内与 GCJ-02 相差数百米）；
+ * - 百度地图 → **BD-09**（在 GCJ-02 基础上二次偏移）。
+ * 若混着用，同一个地点在「坐标来源」与「地图落点」之间会整体偏移，
  * 表现为「点飘到隔壁街区」。
  *
  * 【口径：入口纠偏一次，之后全链路零转换】
@@ -28,6 +29,9 @@ const EE = 0.00669342162296594323;
 
 /** 圆周率。 */
 const PI = Math.PI;
+
+/** BD-09 / GCJ-02 互转算法使用的常数（π × 3000 / 180）。 */
+const X_PI = (PI * 3000.0) / 180.0;
 
 /** 经纬度点。 */
 export interface LatLng {
@@ -121,6 +125,24 @@ export function gcj02ToWgs84(lat: number, lng: number): LatLng {
   return { lat: wgsLat, lng: wgsLng };
 }
 
+/**
+ * BD-09 → GCJ-02（境内近似）。
+ *
+ * 百度 BD-09 在 GCJ-02 基础上做了二次偏移，这里用标准本地近似公式反算。
+ *
+ * @param lat BD-09 纬度
+ * @param lng BD-09 经度
+ * @returns GCJ-02 坐标（境外原样返回）
+ */
+export function bd09ToGcj02(lat: number, lng: number): LatLng {
+  if (outOfChina(lat, lng)) return { lat, lng };
+  const x = lng - 0.0065;
+  const y = lat - 0.006;
+  const z = Math.sqrt(x * x + y * y) - 0.00002 * Math.sin(y * X_PI);
+  const theta = Math.atan2(y, x) - 0.000003 * Math.cos(x * X_PI);
+  return { lat: z * Math.sin(theta), lng: z * Math.cos(theta) };
+}
+
 /** 可被纠偏的地点最小结构（只依赖这几项，避免与领域类型强耦合）。 */
 export interface CrsPlaceLike {
   /** 纬度。 */
@@ -132,16 +154,17 @@ export interface CrsPlaceLike {
 }
 
 /**
- * 归一化 CRS 标记后是否表示 WGS-84。
+ * 归一化 CRS 标记是否为指定坐标系。
  *
- * 上游（AI / 导入侧）可能写成 `WGS84` / `wgs-84` / `WGS_84` / `WGS 84`，
- * 大小写与连接符不该让「显式声明 WGS-84」退化成未知。
+ * 上游（AI / 导入侧）可能写成 `WGS84` / `wgs-84` / `BD_09` / `BD-09` 等，
+ * 大小写与连接符不该让显式声明的坐标系退化成未知。
  *
  * @param value 原始 `crs` 标记。
+ * @param normalized 归一化后的目标标记（如 `wgs84` / `bd09`）。
  */
-function isWgs84Marker(value: unknown): boolean {
+function isCrsMarker(value: unknown, normalized: 'wgs84' | 'bd09'): boolean {
   if (typeof value !== 'string') return false;
-  return value.trim().toLowerCase().replace(/[\s_-]+/g, '') === 'wgs84';
+  return value.trim().toLowerCase().replace(/[\s_-]+/g, '') === normalized;
 }
 
 /**
@@ -150,6 +173,8 @@ function isWgs84Marker(value: unknown): boolean {
  * 口径：
  * - 显式声明 WGS-84（`wgs84` / `WGS-84` 等变体）且坐标齐全
  * → 用 `wgs84ToGcj02` 转换，`crs` 置为 `'gcj02'`；
+ * - 显式声明 BD-09（`bd09` / `BD-09` / `BD_09` 等变体）且坐标齐全
+ * → 用 `bd09ToGcj02` 转换，`crs` 置为 `'gcj02'`；
  * - 其余（`gcj02` / `unknown` / 缺省）→ 坐标**原样保留**（视为已是 GCJ-02），
  * `crs` 置为 `'gcj02'`；**不按坐标范围猜测**，避免境内边界误判。
  * - 无坐标（lat/lng 缺失）→ 坐标不动，`crs` 置为 `'gcj02'`。
@@ -161,8 +186,17 @@ export function normalizePlaceCrs<T extends CrsPlaceLike>(
   place: T,
 ): Omit<T, 'crs'> & { crs: 'gcj02' } {
   const hasCoords = typeof place.lat === 'number' && typeof place.lng === 'number';
-  if (isWgs84Marker(place.crs) && hasCoords) {
+  if (hasCoords && isCrsMarker(place.crs, 'wgs84')) {
     const converted = wgs84ToGcj02(place.lat as number, place.lng as number);
+    return {
+      ...place,
+      lat: converted.lat,
+      lng: converted.lng,
+      crs: 'gcj02',
+    } as Omit<T, 'crs'> & { crs: 'gcj02' };
+  }
+  if (hasCoords && isCrsMarker(place.crs, 'bd09')) {
+    const converted = bd09ToGcj02(place.lat as number, place.lng as number);
     return {
       ...place,
       lat: converted.lat,

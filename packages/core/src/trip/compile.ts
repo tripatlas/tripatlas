@@ -6,7 +6,7 @@
  * - 预算（按 move.cost / ticket / meals.*.cost / night.cost / extras 汇总，per_person × 人数）；
  * - 总览 KPI / 路线条 / 阶段；
  * - 交通段（steps 链式派生，起终点不可能写错）、节点 key（与 planDayNodes 约定一致）；
- * - 地图坐标与定位状态（来自可信坐标与地理编码结果，AI 不输出坐标）。
+ * - 地图坐标与定位状态（来自 AI 模型坐标 / 手动补点 / 地理编码结果）。
  */
 import type {
   BudgetCategory,
@@ -39,6 +39,7 @@ import {
   type Trip,
   type TripBasis,
   type TripBudgetCategory,
+  type TripCoordsSource,
   type TripCost,
   type TripDay,
   type TripExtra,
@@ -83,6 +84,8 @@ export interface ResolvedPlace {
   lng?: number;
   /** 坐标精度：精确坐标为 exact，行政区近似为 approximate。 */
   precision?: 'exact' | 'approximate';
+  /** 坐标来源（manual / import / provider / offline_admin / ai）；缺省表示未标记来源。 */
+  source?: TripCoordsSource;
 }
 
 /** 只读视图元素 → v1 真源定位信息（编辑操作据此把 DOM 动作翻译成 v1 语义操作）。 */
@@ -94,7 +97,7 @@ export interface TripProvenance {
 }
 
 export interface CompileTripResult {
-  /** 规范化后的 v1（已去除 AI 坐标与未知字段）。 */
+  /** 规范化后的 v1（仅保留已知字段，坐标入口归一为 gcj02）。 */
   trip: Trip;
   /** 渲染器 / UI 消费的只读视图（TripData 兼容）。 */
   view: TripData;
@@ -292,7 +295,7 @@ export function coerceReminderCategories<T>(raw: T): T {
 }
 
 /**
- * 规范化 v1 输入（只保留已知字段、去空白、去除 AI 坐标），不修改原对象。
+ * 规范化 v1 输入（只保留已知字段、去空白、坐标入口归一），不修改原对象。
  * 校验由 `validateTrip` 完成；这里假设结构基本可读（调用方在 parse 阶段已做）。
  */
 export function normalizeTrip(raw: Trip, plan: TripPlanContext): Trip {
@@ -461,7 +464,12 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       matched: hasCoords,
       hasCoords,
       ...(hasCoords && explicitCoords
-        ? { lat: explicitCoords.lat, lng: explicitCoords.lng, precision: precision ?? 'exact' }
+        ? {
+            lat: explicitCoords.lat,
+            lng: explicitCoords.lng,
+            precision: precision ?? 'exact',
+            ...(explicitCoords.source ? { source: explicitCoords.source } : {}),
+          }
         : {}),
     };
   };
@@ -526,7 +534,12 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       matched: hasCoords,
       hasCoords,
       ...(explicitOrigin
-        ? { lat: explicitOrigin.lat, lng: explicitOrigin.lng, precision: explicitOrigin.precision ?? 'exact' }
+        ? {
+            lat: explicitOrigin.lat,
+            lng: explicitOrigin.lng,
+            precision: explicitOrigin.precision ?? 'exact',
+            ...(explicitOrigin.source ? { source: explicitOrigin.source } : {}),
+          }
         : {}),
     };
     resolved[ORIGIN_PLACE_KEY] = originResolved;
@@ -955,6 +968,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
       place_type: r.type,
       geo_status: r.hasCoords ? (r.precision === 'approximate' ? 'approximate' : 'exact') : 'unresolved',
       ...(r.hasCoords ? { lat: r.lat, lng: r.lng, crs: 'gcj02' as const } : {}),
+      ...(r.source ? { source: r.source } : {}),
       ...(place.address?.trim() ? { address: place.address.trim() } : {}),
       ...(place.open_note?.trim()
         ? { open_note: place.open_note.trim() }

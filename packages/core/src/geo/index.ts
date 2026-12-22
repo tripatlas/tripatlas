@@ -6,6 +6,7 @@
  */
 export {
   wgs84ToGcj02,
+  bd09ToGcj02,
   gcj02ToWgs84,
   normalizePlaceCrs,
   normalizeTripCrs,

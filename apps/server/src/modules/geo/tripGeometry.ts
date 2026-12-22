@@ -20,6 +20,12 @@ export interface GeometryServiceDeps {
 
 export interface ResolveTripGeometryForPlanOptions {
   trustExistingCoords?: boolean;
+  /** 是否把模型坐标作为可用坐标保留并标 source:'ai'。 */
+  modelCoords?: boolean;
+  /** 仅对指定地点 key 调用地理编码；缺省处理全部地点。 */
+  onlyPlaceKeys?: readonly string[];
+  /** 是否解析出发地坐标；默认 true。 */
+  resolveOrigin?: boolean;
   signal?: AbortSignal;
 }
 
@@ -47,6 +53,9 @@ export async function prepareTripWithPlanGeometry(
   return prepareStoredTripWithGeometry(rawTrip, plan, {
     geocoder: deps.placeGeocoder ?? null,
     trustExistingCoords: options.trustExistingCoords ?? true,
+    ...(options.modelCoords !== undefined ? { modelCoords: options.modelCoords } : {}),
+    ...(options.onlyPlaceKeys ? { onlyPlaceKeys: options.onlyPlaceKeys } : {}),
+    ...(options.resolveOrigin !== undefined ? { resolveOrigin: options.resolveOrigin } : {}),
     ...(deps.geocodingMinConfidence !== undefined ? { minConfidence: deps.geocodingMinConfidence } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });

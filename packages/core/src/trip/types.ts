@@ -5,7 +5,7 @@
  * - 单一事实源：价格挂在产生它的对象上（move.cost / ticket / meals.*.cost / night.cost / extras），
  *   不再有独立 budget_items；住宿由每天的 night 聚合派生，不再有 stays；总览由编译器算。
  * - 步骤即链：每天 steps 有序，上一步即下一步起点，segment 的 from/to 不再手写。
- * - 诚实：AI 不输出坐标（由地名词典回填）；不确定的信息不编造，也不到处复读「需现场确认」。
+ * - 诚实：AI 尽量给出真实坐标（不确定就省略，不编造）；可由统一地理编码管线按需补全。不确定的信息不编造，也不到处复读「需现场确认」。
  *
  * 编译后的只读渲染视图（TripData 兼容结构）由 `compileTrip` 产出，供现有渲染器 / UI 消费。
  */
@@ -47,14 +47,15 @@ export interface TripTicket extends TripCost {
   optional?: boolean;
 }
 
-/** 坐标来源：用于区分人工/导入锁定坐标与可失效的 provider / 行政区近似坐标。 */
-export type TripCoordsSource = 'manual' | 'provider' | 'offline_admin' | 'import';
+/** 坐标来源：用于区分人工/导入锁定坐标、AI 模型坐标与可失效的 provider / 行政区近似坐标。 */
+export type TripCoordsSource = 'manual' | 'provider' | 'offline_admin' | 'import' | 'ai';
 
 export interface TripCoords {
   lat: number;
   lng: number;
-  crs: 'gcj02' | 'wgs84';
-  /** 坐标精度；缺省视为 exact。 */
+  /** 输入时可为 gcj02 / wgs84 / bd09；入库前统一纠偏并存储为 gcj02。 */
+  crs: 'gcj02' | 'wgs84' | 'bd09';
+  /** 坐标精度；source 为 ai 时缺省视为 approximate，其余缺省视为 exact。 */
   precision?: 'exact' | 'approximate';
   /** 坐标来源；缺省视为可信显式坐标（改名/改地址/改城市不会自动清除）。 */
   source?: TripCoordsSource;
@@ -65,7 +66,7 @@ export interface TripPlace {
   type: TripPlaceType;
   /** 所属城市/目的地（用于分组与阶段命名）。 */
   city?: string;
-  /** AI 一般不输出，由地名词典回填；如输出也仅作参考会被词典覆盖。 */
+  /** 尽量提供真实坐标；不确定时省略，由统一地理编码管线按需补全。 */
   coords?: TripCoords;
   address?: string;
   open_note?: string;

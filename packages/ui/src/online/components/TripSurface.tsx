@@ -41,6 +41,16 @@ import {
 } from '../lib/tripRender';
 import { MapView } from './MapView';
 import { TripMapOverlay } from './TripMapOverlay';
+import { CoordinateOverlay } from './coords/CoordinateOverlay.js';
+import { CoordinatePickBar } from './coords/CoordinatePickBar.js';
+import { CoordinatePickerDialog } from './coords/CoordinatePickerDialog.js';
+import { buildCoordinatePickTargets } from './coords/coordinateTargets.js';
+import {
+  useCoordinatePick,
+  type CoordinateSaveResult,
+} from './coords/useCoordinatePick.js';
+import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
+import type { CoordinatePoint } from './coords/coordinateModel.js';
 
 /** 渲染器筛选态（宿主侧镜像；值来自渲染器自己，宿主不另存一份）。 */
 export interface TripRenderState {
@@ -115,8 +125,20 @@ export interface TripSurfaceProps {
   mapOpen?: boolean;
   /** 请求关闭全屏地图浮层（返回键 / Esc / 关闭按钮）。 */
   onMapClose?: () => void;
-  /** 从地图未定位列表点「补全坐标」时回调地点 key（可选，宿主持有编辑面板时注入）。 */
-  onEditPlace?: (placeKey: string) => void;
+  /**
+   * 坐标编辑：传入后桌面端卡片坐标图标与手机端地图抽屉图标可点击，
+   * 在页面地图上选点并二次确认后调用本回调保存手动坐标（GCJ-02）。
+   * 无地图可用时回退到手工输入弹层；不传时坐标图标只读展示。
+   */
+  onSaveCoords?: (placeKey: string, point: CoordinatePoint) => CoordinateSaveResult;
+  /** 手工输入弹层中清除坐标（可选）。 */
+  onClearCoords?: (placeKey: string) => CoordinateSaveResult;
+  /** 宿主的坐标错误提示（显示在确认条 / 手工输入弹层内）。 */
+  coordsError?: string | null;
+  /** 开始一次坐标编辑时通知宿主（可清理上一次的错误提示）。 */
+  onCoordPickStart?: () => void;
+  /** 只读草稿：桌面端卡片上显示不可点击的坐标状态图标（移动端不渲染）。 */
+  readOnlyCoords?: boolean;
   /**
    * 挂载模式：
    * - `interactive`（默认）：启动渲染器运行时、地图与交互监听；
@@ -194,14 +216,21 @@ export function TripSurface({
   onNodeSelect,
   mapOpen = false,
   onMapClose,
-  onEditPlace,
+  onSaveCoords,
+  onClearCoords,
+  coordsError = null,
+  onCoordPickStart,
+  readOnlyCoords = false,
   mode = 'interactive',
 }: TripSurfaceProps): JSX.Element {
   const isStatic = mode === 'static';
+  const narrow = useIsNarrowViewport();
   const internalRef = useRef<HTMLDivElement | null>(null);
   const targetRef = hostRef ?? internalRef;
   const [mapElement, setMapElement] = useState<HTMLElement | null>(null);
   const [payload, setPayload] = useState<MapPayload | null>(null);
+  /** 已挂载的宿主元素（坐标图标叠加层据此观察渲染器重画）。 */
+  const [hostElement, setHostElement] = useState<HTMLElement | null>(null);
   /**
    * `#side` 的滚动位置（跨 innerHTML 整体替换保留）。
    *
@@ -237,6 +266,85 @@ export function TripSurface({
   /** 点当日交通段时聚焦的两个端点。 */
   const [segmentKeys, setSegmentKeys] = useState<string[]>([]);
 
+  /** 坐标编辑会话：桌面内联地图与手机地图抽屉共用同一套状态与确认逻辑。 */
+  const coordPick = useCoordinatePick({
+    ...(onSaveCoords ? { onSave: onSaveCoords } : {}),
+    ...(onClearCoords ? { onClear: onClearCoords } : {}),
+    error: coordsError,
+  });
+  const coordPickSession = coordPick.session;
+  /** 坐标会话回调需要即时值：统一走 ref，开启 / 回退函数保持稳定。 */
+  const coordPickEnvRef = useRef({
+    data,
+    mapElement,
+    mapOpen,
+    narrow,
+    isStatic,
+    enableMap,
+    showMapArea,
+    onSaveCoords,
+    onCoordPickStart,
+    pick: coordPick,
+  });
+  coordPickEnvRef.current = {
+    data,
+    mapElement,
+    mapOpen,
+    narrow,
+    isStatic,
+    enableMap,
+    showMapArea,
+    onSaveCoords,
+    onCoordPickStart,
+    pick: coordPick,
+  };
+
+  /** 点击卡片 / 地图目录坐标图标：先聚焦目标，再进入地图拾取（无地图可用时回退手工输入）。 */
+  const startCoordPick = useCallback((placeKey: string, relatedKeys?: readonly string[]): void => {
+    const env = coordPickEnvRef.current;
+    if (!env.onSaveCoords) return;
+    const { targets, initialKey } = buildCoordinatePickTargets(env.data, placeKey, relatedKeys);
+    if (targets.length === 0) return;
+    // 地图聚焦：景点单点 / 交通段两端（抽屉条目同步高亮）
+    if (relatedKeys && relatedKeys.length > 1) {
+      setSpotKey('');
+      setSegmentKeys([relatedKeys[0]!, relatedKeys[1]!]);
+    } else {
+      setSegmentKeys([]);
+      setSpotKey(placeKey);
+    }
+    const hasOverlayMap = env.mapOpen;
+    const hasInlineMap =
+      Boolean(env.mapElement) && !env.isStatic && env.enableMap && env.showMapArea && !env.narrow;
+    env.onCoordPickStart?.();
+    env.pick.start({ targets, initialKey }, { manual: !(hasOverlayMap || hasInlineMap) });
+  }, []);
+
+  /** 当前地图实例无法拾取（降级为示意图 / 不支持）时回退到手工输入弹层。 */
+  const handlePickUnavailable = useCallback((): void => {
+    coordPickEnvRef.current.pick.fallbackToManual();
+  }, []);
+
+  /** 地图拾取中的 Esc 取消本次会话（不写入）。 */
+  const coordPickingActive = Boolean(coordPickSession?.map);
+  useEffect(() => {
+    if (!coordPickingActive) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      coordPickEnvRef.current.pick.cancel();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [coordPickingActive]);
+
+  /** 地图浮层关闭时取消未完成的坐标会话，避免确认条挂在不可见的地图上。 */
+  const lastMapOpenRef = useRef(mapOpen);
+  useEffect(() => {
+    if (lastMapOpenRef.current && !mapOpen) coordPickEnvRef.current.pick.cancel();
+    lastMapOpenRef.current = mapOpen;
+  }, [mapOpen]);
+
   // 渲染产物：fragment 是**共享包产出的原始 HTML**，一字不改。
   // 静态只读模式不内联运行时脚本与数据区，挂载后不启动任何监听 / 地图。
   // 按数据 / 布局记忆化：只读预览里切换高亮天或打开弹层时不必重复生成整份 HTML。
@@ -250,6 +358,10 @@ export function TripSurface({
           }),
     [data, isStatic, layout, styleTokens],
   );
+
+  useLayoutEffect(() => {
+    setHostElement(targetRef.current);
+  }, [targetRef, artifacts.fragment]);
 
   /**
    * 静态只读模式必须在浏览器布局前把共享渲染器 HTML 写入宿主：
@@ -468,6 +580,29 @@ export function TripSurface({
 
   const filteredFocusKeys = hasTripFilter(filterDetail) ? filterKeys : focusKeys;
   const filteredEmpty = hasTripFilter(filterDetail) && filterKeys.length === 0;
+  /** 坐标编辑会话中的确认条：桌面端浮在页内地图上，手机端放进地图抽屉顶部。 */
+  const coordPickMapMode = Boolean(coordPickSession?.map);
+  const coordPickBarNode =
+    coordPickSession && coordPickSession.map && coordPick.target ? (
+      <CoordinatePickBar
+        targets={coordPickSession.targets}
+        activeKey={coordPickSession.activeKey}
+        picked={coordPickSession.picked}
+        busy={coordPick.busy}
+        error={coordPick.error}
+        variant={mapOpen ? 'inline' : 'floating'}
+        onSelectTarget={coordPick.switchTarget}
+        onCancel={coordPick.cancel}
+        onConfirm={coordPick.confirm}
+      />
+    ) : null;
+  /** 拾取中不显示地点看板，避免盖住地图点击区域。 */
+  const mapPlaceCard = coordPickSession
+    ? undefined
+    : spotKey
+      ? buildPlaceCard(data, spotKey)
+      : undefined;
+  const coordPickMarker = coordPickMapMode ? (coordPickSession?.picked ?? null) : null;
 
   return (
     <>
@@ -491,13 +626,20 @@ export function TripSurface({
               filter={filterDetail}
               spotKey={spotKey}
               segmentKeys={segmentKeys}
-              placeCard={spotKey ? buildPlaceCard(data, spotKey) : undefined}
+              placeCard={mapPlaceCard}
               onClearSpot={handleClearSpot}
               onSelectPlace={handleSelectPlace}
               enableMap={enableMap}
+              picking={coordPickMapMode}
+              pickMarker={coordPickMarker}
+              onPickPoint={coordPick.pick}
+              onPickUnavailable={handlePickUnavailable}
             />,
             mapElement,
           )
+        : null}
+      {!mapOpen && coordPickBarNode && mapElement
+        ? createPortal(coordPickBarNode, mapElement)
         : null}
       {mapOpen && payload ? (
         <TripMapOverlay
@@ -508,13 +650,39 @@ export function TripSurface({
           empty={filteredEmpty}
           spotKey={spotKey}
           segmentKeys={segmentKeys}
-          placeCard={spotKey ? buildPlaceCard(data, spotKey) : undefined}
+          placeCard={mapPlaceCard}
           enableMap={enableMap}
           onClose={() => onMapClose?.()}
           onSelectPlace={handleSelectPlace}
           onSelectSegment={handleSelectSegment}
           onClearSpot={handleClearSpot}
-          {...(onEditPlace ? { onEditPlace } : {})}
+          picking={coordPickMapMode}
+          pickMarker={coordPickMarker}
+          onPickPoint={coordPick.pick}
+          onPickUnavailable={handlePickUnavailable}
+          {...(onSaveCoords ? { onPickCoords: startCoordPick } : {})}
+          {...(coordPickBarNode ? { pickBar: coordPickBarNode } : {})}
+        />
+      ) : null}
+      {!narrow && (onSaveCoords || readOnlyCoords) ? (
+        <CoordinateOverlay
+          host={hostElement}
+          places={data.places}
+          segments={data.segments}
+          readOnly={Boolean(readOnlyCoords) || !onSaveCoords}
+          {...(onSaveCoords ? { onPick: startCoordPick } : {})}
+        />
+      ) : null}
+      {coordPickSession && !coordPickSession.map ? (
+        <CoordinatePickerDialog
+          open
+          targets={coordPickSession.targets}
+          initialKey={coordPickSession.activeKey}
+          busy={coordPick.busy}
+          error={coordPick.error}
+          onClose={coordPick.cancel}
+          onConfirm={coordPick.confirmManual}
+          {...(onClearCoords ? { onClear: coordPick.clearManual } : {})}
         />
       ) : null}
     </>

@@ -60,6 +60,10 @@ const createDraftSchema = z
     ai_reply: z.string().trim().max(2000).optional(),
     /** 幂等键（重复提交返回首次结果）。 */
     client_mutation_id: z.string().trim().min(1).max(128).optional(),
+    /** 是否把模型坐标作为可用坐标保留并标记 source:'ai'。 */
+    model_coords: z.boolean().optional(),
+    /** 是否暂不调用地理编码服务（保留模型坐标并等待按需解析）。 */
+    defer_geocoding: z.boolean().optional(),
   })
   .strict();
 
@@ -74,6 +78,12 @@ const rejectDraftSchema = z
 /** 草稿坐标补全 / 重新解析 schema（`POST /api/drafts/:draftId/geocode`）。 */
 const draftGeometrySchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('resolve') }).strict(),
+  z
+    .object({
+      action: z.literal('resolve_place'),
+      place_key: z.string().trim().min(1).max(64),
+    })
+    .strict(),
   z
     .object({
       action: z.literal('set_coords'),

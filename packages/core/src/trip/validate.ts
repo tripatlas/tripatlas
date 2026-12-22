@@ -105,22 +105,24 @@ export function isClockTime(value: unknown): value is string {
   return typeof value === 'string' && CLOCK_TIME_RE.test(value);
 }
 
-const COORD_SOURCES: readonly TripCoordsSource[] = ['manual', 'provider', 'offline_admin', 'import'];
+const COORD_SOURCES: readonly TripCoordsSource[] = ['manual', 'provider', 'offline_admin', 'import', 'ai'];
 
-/** 归一坐标 CRS 标记：支持 gcj02 / wgs84 及 WGS-84 等常见写法；其余返回 null。 */
-export function normalizeCoordsCrs(value: unknown): 'gcj02' | 'wgs84' | null {
+/** 归一坐标 CRS 标记：支持 gcj02 / wgs84 / bd09 及 WGS-84 / BD-09 等常见写法；其余返回 null。 */
+export function normalizeCoordsCrs(value: unknown): 'gcj02' | 'wgs84' | 'bd09' | null {
   if (value === undefined || value === null) return 'gcj02';
   if (typeof value !== 'string') return null;
   const cleaned = value.trim().toLowerCase().replace(/[\s_-]+/g, '');
   if (cleaned === 'gcj02') return 'gcj02';
   if (cleaned === 'wgs84') return 'wgs84';
+  if (cleaned === 'bd09') return 'bd09';
   return null;
 }
 
 /**
- * 归一可选坐标：校验范围/格式，并一次性把 WGS-84 纠偏为 GCJ-02。
- * 非法输入返回 null。`defaultSource` 用于新写入来源（如手动补点默认 manual）；
+ * 归一可选坐标：校验范围/格式，并一次性把 WGS-84 / BD-09 纠偏为 GCJ-02。
+ * 非法输入返回 null。`defaultSource` 用于新写入来源（如手动补点默认 manual、模型坐标默认 ai）；
  * 原始对象显式带合法 source 时优先保留。
+ * precision 缺省时 source 为 ai 视为 approximate，其余视为 exact。
  */
 export function normalizeTripCoords(raw: unknown, defaultSource?: TripCoordsSource): TripCoords | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -139,12 +141,17 @@ export function normalizeTripCoords(raw: unknown, defaultSource?: TripCoordsSour
     if (typeof rawSource !== 'string' || !(COORD_SOURCES as readonly string[]).includes(rawSource)) return null;
     source = rawSource as TripCoordsSource;
   }
+  const precision = rawPrecision === 'approximate' || rawPrecision === 'exact'
+    ? rawPrecision
+    : source === 'ai'
+      ? 'approximate'
+      : 'exact';
   const normalized = normalizePlaceCrs({ lat, lng, crs });
   return {
     lat: normalized.lat,
     lng: normalized.lng,
     crs: 'gcj02',
-    precision: rawPrecision === 'approximate' ? 'approximate' : 'exact',
+    precision,
     ...(source ? { source } : {}),
   };
 }
@@ -292,7 +299,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
             severity: 'blocking',
             code: 'TRIP_PLACE_COORDS',
             path: `${path}.coords.crs`,
-            message: 'coords.crs 只能是 gcj02 或 wgs84',
+            message: 'coords.crs 只能是 gcj02 / wgs84 / bd09',
           });
         }
         const precision = coords['precision'];
@@ -313,7 +320,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
             severity: 'blocking',
             code: 'TRIP_PLACE_COORDS',
             path: `${path}.coords.source`,
-            message: 'coords.source 只能是 manual / provider / offline_admin / import',
+            message: 'coords.source 只能是 manual / provider / offline_admin / import / ai',
           });
         }
       }

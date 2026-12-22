@@ -63,11 +63,16 @@ export interface CreateDraftInput {
   /** AI 提交草稿时附带的修改说明（最多 2000 字）。 */
   ai_reply?: string;
   client_mutation_id?: string;
+  /** 是否把输入里的模型坐标作为可用坐标保留并标记 source:'ai'（AI 生成草稿传 true）。 */
+  model_coords?: boolean;
+  /** 是否暂不调用地理编码服务（AI 生成草稿传 true，由用户之后按需解析缺失坐标）。 */
+  defer_geocoding?: boolean;
 }
 
-/** 草稿坐标补全 / 重新解析入参：手动标点、清除坐标，或按当前地理编码配置重新解析缺失坐标。 */
+/** 草稿坐标补全 / 重新解析入参：手动标点、清除坐标、重新解析缺失坐标，或只重新解析单个地点。 */
 export type DraftGeometryInput =
   | { action: 'resolve' }
+  | { action: 'resolve_place'; place_key: string }
   | { action: 'set_coords'; place_key: string; lat: number; lng: number }
   | { action: 'clear_coords'; place_key: string };
 

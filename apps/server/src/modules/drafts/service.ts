@@ -162,14 +162,19 @@ export interface DraftCreateInput {
   /** 幂等键。 */
   client_mutation_id?: string;
   /**
-   * 内部：是否信任输入里已有的坐标（AI 生成草稿传 false 以覆盖模型坐标；默认 true）。
+   * 内部：是否信任输入里已有的坐标（默认 true）。
    */
   trustExistingCoords?: boolean;
+  /** 是否把模型坐标作为可用坐标保留并标记 source:'ai'（AI 生成草稿传 true）。 */
+  model_coords?: boolean;
+  /** 是否暂不调用地理编码服务（AI 生成草稿传 true，保留模型坐标并等待按需解析）。 */
+  defer_geocoding?: boolean;
 }
 
 /** 草稿坐标补全 / 重新解析入参（与 `@tripatlas/core/contracts` 同构）。 */
 export type DraftGeometryInput =
   | { action: 'resolve' }
+  | { action: 'resolve_place'; place_key: string }
   | { action: 'set_coords'; place_key: string; lat: number; lng: number }
   | { action: 'clear_coords'; place_key: string };
 
@@ -362,17 +367,26 @@ export async function createDraft(
   const plan = await deps.plans.findById(planId);
   if (!plan) throw AppError.notFound('计划不存在');
   let prepared: StoredTripWithGeometryResult;
+  const geoBefore = deps.placeGeocoder?.getCallCount?.() ?? 0;
+  const prepareDeps = input.defer_geocoding ? { ...deps, placeGeocoder: null } : deps;
   try {
-    prepared = await prepareTripWithPlanGeometry(deps, plan, input.trip, {
+    prepared = await prepareTripWithPlanGeometry(prepareDeps, plan, input.trip, {
       ...(input.trustExistingCoords !== undefined
         ? { trustExistingCoords: input.trustExistingCoords }
         : {}),
+      ...(input.model_coords !== undefined ? { modelCoords: input.model_coords } : {}),
     });
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },
       error instanceof Error ? error.message : '草稿不是有效的行程',
     );
+  }
+  if (typeof deps.placeGeocoder?.getCallCount === 'function') {
+    deps.logger.info('geo.calls', {
+      scope: 'draft.create',
+      calls: deps.placeGeocoder.getCallCount() - geoBefore,
+    });
   }
 
   // 2) 基准版本：只按 base_version_id 定位；省略或 null 取当前生效版本（无版本时为首版草稿）。
@@ -511,8 +525,10 @@ export async function createDraft(
  *
  * - `set_coords` / `clear_coords`：直接改草稿作者态里该地点的 `coords`（手动标点记为
  *   `source: 'manual'`），不调用地理编码，其余已带来源的坐标原样保留；
- * - `resolve`：保留 `manual` / `import` 坐标，其余服务商 / 离线坐标清空后按当前
- *   地理编码配置重新解析（未配置 provider 时仅保留已有带来源坐标）；
+ * - `resolve`：保留全部已有来源坐标（包括 ai / manual / import / provider / offline_admin），
+ *   只对没有坐标的地点调用地理编码，不重复消耗额度；
+ * - `resolve_place`：只针对单个地点；该地点已有 manual / import 坐标时保留不覆盖，
+ *   否则清除该地点坐标后只解析它（其它有来源坐标保留，其它缺失地点本次不处理）；
  * - 只允许待确认草稿；提示项里与坐标解析相关的旧告警会被移除并按新结果重建；
  *   不写 `itinerary_versions`，采纳口径不变。
  */
@@ -545,6 +561,9 @@ export async function updateDraftGeometry(
       ? { ...(rawPlaces as Record<string, unknown>) }
       : {};
   let placeName = '';
+  let onlyPlaceKeys: string[] | undefined;
+  let resolveOrigin: boolean | undefined;
+  const keepExisting = input.action === 'resolve' || input.action === 'resolve_place';
 
   if (input.action === 'set_coords' || input.action === 'clear_coords') {
     const key = input.place_key;
@@ -567,35 +586,57 @@ export async function updateDraftGeometry(
     places[key] = nextPlace;
     rawTrip['places'] = places;
     placeName = typeof nextPlace['name'] === 'string' ? nextPlace['name'] : key;
-  } else if (deps.placeGeocoder) {
-    for (const [key, value] of Object.entries(places)) {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
-      const place = value as Record<string, unknown>;
-      const coords = place['coords'];
-      if (!coords || typeof coords !== 'object' || Array.isArray(coords)) continue;
-      const source = (coords as Record<string, unknown>)['source'];
-      if (source === 'provider' || source === 'offline_admin') {
-        const copy = { ...place };
-        delete copy['coords'];
-        places[key] = copy;
-      }
+  } else if (input.action === 'resolve_place') {
+    const key = input.place_key;
+    const target = places[key];
+    if (!target || typeof target !== 'object' || Array.isArray(target)) {
+      throw AppError.validation({ reason: 'place_not_found', place_key: key }, `草稿里没有地点「${key}」`);
     }
-    rawTrip['places'] = places;
+    const targetRecord = target as Record<string, unknown>;
+    const rawCoords = targetRecord['coords'];
+    const source =
+      rawCoords && typeof rawCoords === 'object' && !Array.isArray(rawCoords)
+        ? (rawCoords as Record<string, unknown>)['source']
+        : undefined;
+    placeName = typeof targetRecord['name'] === 'string' ? targetRecord['name'] : key;
+    onlyPlaceKeys = [key];
+    resolveOrigin = false;
+    // 手动 / 导入坐标不覆盖；其余来源（ai / provider / offline_admin）清空后只重新解析该地点。
+    if (source !== 'manual' && source !== 'import') {
+      const copy = { ...targetRecord };
+      delete copy['coords'];
+      places[key] = copy;
+      rawTrip['places'] = places;
+    }
   }
+  // resolve：保留全部已有来源坐标，只对没有坐标的地点调用地理编码，不重复消耗额度。
 
   let prepared: StoredTripWithGeometryResult;
+  const geoBefore = deps.placeGeocoder?.getCallCount?.() ?? 0;
   try {
     prepared = await prepareTripWithPlanGeometry(
-      input.action === 'resolve' ? deps : { ...deps, placeGeocoder: null },
+      input.action === 'set_coords' || input.action === 'clear_coords'
+        ? { ...deps, placeGeocoder: null }
+        : deps,
       plan,
       rawTrip,
-      { trustExistingCoords: false },
+      {
+        trustExistingCoords: keepExisting,
+        ...(onlyPlaceKeys ? { onlyPlaceKeys } : {}),
+        ...(resolveOrigin !== undefined ? { resolveOrigin } : {}),
+      },
     );
   } catch (error) {
     throw AppError.validation(
       { reason: 'trip_v1_invalid' },
       error instanceof Error ? error.message : '草稿不是有效的行程',
     );
+  }
+  if (typeof deps.placeGeocoder?.getCallCount === 'function') {
+    deps.logger.info('geo.calls', {
+      scope: `draft.geocode.${input.action}`,
+      calls: deps.placeGeocoder.getCallCount() - geoBefore,
+    });
   }
 
   // 只重建坐标解析类告警，保留导入 / AI 附带的其它提示项。

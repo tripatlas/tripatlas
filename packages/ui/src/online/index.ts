@@ -84,6 +84,50 @@ export { ExpenseForm, type ExpenseFormProps } from './components/ExpenseForm.js'
 export { PlatformDatePicker, type PlatformDatePickerProps } from './components/PlatformDatePicker.js';
 export { ReceiptDialog, type ReceiptDialogProps } from './components/ReceiptDialog.js';
 export { PlaceDetailPanel, type PlaceDetailPanelProps } from './components/PlaceDetailPanel.js';
+export {
+  CoordinateStatus,
+  CoordinatePinIcon,
+  coordinateSourceLabel,
+  coordinateStatusLabel,
+  coordinateGeoStatusOf,
+  readCoordinateSource,
+  type CoordinateStatusProps,
+  type CoordinateSource,
+  type CoordinateGeoStatus,
+} from './components/coords/CoordinateStatus.js';
+export {
+  CoordinatePickerDialog,
+  type CoordinatePickerDialogProps,
+  type CoordinatePickerTarget,
+  type CoordinatePoint,
+} from './components/coords/CoordinatePickerDialog.js';
+export {
+  CoordinateOverlay,
+  COORD_OVERLAY_BUTTON_TESTID,
+  type CoordinateOverlayProps,
+  type CoordinateOverlayPlace,
+  type CoordinateOverlaySegment,
+} from './components/coords/CoordinateOverlay.js';
+export {
+  CoordinatePickBar,
+  type CoordinatePickBarProps,
+} from './components/coords/CoordinatePickBar.js';
+export {
+  useCoordinatePick,
+  type CoordinatePickSession,
+  type CoordinatePickController,
+  type CoordinateSaveResult,
+} from './components/coords/useCoordinatePick.js';
+export {
+  coordinateTargetFromPlace,
+  coordinateTargetsFromTripData,
+  resolveSpotCoordinateTarget,
+  resolveSegmentCoordinateTarget,
+  buildCoordinatePickTargets,
+  type CoordinatePlaceLike,
+  type CoordinatePickTargetInfo,
+} from './components/coords/coordinateTargets.js';
+export * from './hooks/useIsNarrowViewport.js';
 export * from './lib/expenseShares.js';
 export * from './lib/inlineEdit.js';
 export * from './lib/placeEditFields.js';

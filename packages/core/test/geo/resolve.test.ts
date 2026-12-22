@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bd09ToGcj02,
   resolveOriginCoords,
   resolveTripGeometry,
   wgs84ToGcj02,
@@ -98,6 +99,77 @@ describe('统一地理编码核心用例', () => {
     expect(result.trip.places.imported?.coords).toMatchObject({ lat: 28, lng: 111, source: 'import' });
     expect(result.trip.places.model?.coords).toBeUndefined();
     expect(result.report.model?.state).toBe('unresolved');
+  });
+
+  it('modelCoords=true 保留模型坐标并归一 source:ai，只有缺坐标地点调用 geocoder', async () => {
+    const geocoder = fakeGeocoder((query) => [
+      { name: query.name, lat: 25.1, lng: 113.1, confidence: 0.96, providerId: 'fixture' },
+    ]);
+    const trip = tripWith({
+      gcj: place({ name: 'gcj 地点', coords: { lat: 29.1, lng: 110.1, crs: 'gcj02' } }),
+      wgs: place({ name: 'wgs 地点', coords: { lat: 30, lng: 110, crs: 'wgs84' } }),
+      bd: place({ name: 'bd 地点', coords: { lat: 39.915, lng: 116.404, crs: 'bd09', precision: 'exact' } }),
+      manual: place({ name: 'manual 地点', coords: { lat: 29, lng: 111, crs: 'gcj02', source: 'manual' } }),
+      missing: place({ name: '缺坐标地点' }),
+    });
+    const result = await resolveTripGeometry(trip, geocoder, { modelCoords: true, trustExistingCoords: false });
+    expect(geocoder.calls.map((call) => call.name)).toEqual(['缺坐标地点']);
+    expect(result.trip.places.gcj?.coords).toEqual({
+      lat: 29.1,
+      lng: 110.1,
+      crs: 'gcj02',
+      precision: 'approximate',
+      source: 'ai',
+    });
+    const wgsExpected = wgs84ToGcj02(30, 110);
+    expect(result.trip.places.wgs?.coords).toMatchObject({
+      lat: expect.closeTo(wgsExpected.lat, 8),
+      lng: expect.closeTo(wgsExpected.lng, 8),
+      crs: 'gcj02',
+      precision: 'approximate',
+      source: 'ai',
+    });
+    const bdExpected = bd09ToGcj02(39.915, 116.404);
+    expect(result.trip.places.bd?.coords).toMatchObject({
+      lat: expect.closeTo(bdExpected.lat, 8),
+      lng: expect.closeTo(bdExpected.lng, 8),
+      crs: 'gcj02',
+      precision: 'exact',
+      source: 'ai',
+    });
+    expect(result.trip.places.manual?.coords).toEqual({
+      lat: 29,
+      lng: 111,
+      crs: 'gcj02',
+      precision: 'exact',
+      source: 'manual',
+    });
+    expect(result.trip.places.missing?.coords).toMatchObject({ lat: 25.1, lng: 113.1, source: 'provider' });
+    expect(result.report.gcj?.state).toBe('approximate');
+    expect(result.report.wgs?.state).toBe('approximate');
+    expect(result.report.bd?.state).toBe('exact');
+    expect(result.report.manual?.state).toBe('exact');
+    expect(result.report.missing?.state).toBe('exact');
+  });
+
+  it('onlyPlaceKeys 只对指定地点调用 geocoder，其余缺失地点保持缺失', async () => {
+    const geocoder = fakeGeocoder((query) => [
+      { name: query.name, lat: 24.9, lng: 98.4, confidence: 0.96, providerId: 'fixture' },
+    ]);
+    const trip = tripWith({
+      keep: place({ name: '已有 AI 坐标', coords: { lat: 24.8, lng: 98.3, crs: 'gcj02', source: 'ai' } }),
+      target: place({ name: '目标地点' }),
+      other: place({ name: '其它缺失地点' }),
+    });
+    const result = await resolveTripGeometry(trip, geocoder, {
+      onlyPlaceKeys: ['target'],
+      trustExistingCoords: true,
+    });
+    expect(geocoder.calls.map((call) => call.name)).toEqual(['目标地点']);
+    expect(result.trip.places.target?.coords).toMatchObject({ lat: 24.9, lng: 98.4, source: 'provider' });
+    expect(result.trip.places.keep?.coords).toMatchObject({ lat: 24.8, lng: 98.3, source: 'ai' });
+    expect(result.trip.places.other?.coords).toBeUndefined();
+    expect(result.report.other?.state).toBe('unresolved');
   });
 
   it('唯一高置信候选才采纳，并一次性转换 WGS-84 候选坐标', async () => {
