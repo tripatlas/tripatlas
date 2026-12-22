@@ -6,7 +6,7 @@
  * 保存成功后工作台保持打开，可直接继续选下一个地点；地图不可用时自动回退手工输入弹层。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildMapPayload, buildPlaceCard } from '@tripatlas/core/renderer';
+import { buildMapPayload, buildPlaceCard, mapDirectory, type MapDirectoryEntry } from '@tripatlas/core/renderer';
 import type {
   DraftGeometryOutcome,
   DraftGeometryReport,
@@ -204,6 +204,7 @@ export function DraftGeometryMapPicker({
       eligible: status === 'approximate' && !isLockedSource(source),
     };
   });
+  const placeStateByKey = new Map(coordinatePlaces.map((place) => [place.key, place] as const));
   const approximatePlaces = coordinatePlaces.filter((place) => place.status === 'approximate');
   const unresolvedPlaces = coordinatePlaces.filter((place) => place.status === 'unresolved');
   const exactCount = coordinatePlaces.filter((place) => place.status === 'exact').length;
@@ -213,6 +214,18 @@ export function DraftGeometryMapPicker({
     busy || readOnly || geocodingUnavailable || eligibleApproximateCount === 0;
   const resolveMissingDisabled = busy || readOnly || geocodingUnavailable || unresolvedPlaces.length === 0;
   const reportedPlaces = report ? report.places.filter((place) => place.outcome !== 'kept') : [];
+
+  // 目录按日列出地点；把近似 / 未定位地点的快捷操作直接放进对应地点行，
+  // 未出现在日程目录里的地点（如出发地、仅作为交通段端点的地点）统一收在目录末尾。
+  const directoryEntries = useMemo(() => mapDirectory(draft.payload, EMPTY_FILTER), [draft.payload]);
+  const firstSpotDayByKey = useMemo(() => {
+    const days = new Map<string, number>();
+    for (const entry of directoryEntries) {
+      if (entry.kind === 'spot' && !days.has(entry.place_key)) days.set(entry.place_key, entry.day_no);
+    }
+    return days;
+  }, [directoryEntries]);
+  const leftoverPlaces = coordinatePlaces.filter((place) => !firstSpotDayByKey.has(place.key));
 
   const handleFocusForMap = useCallback(
     (placeKey: string): void => {
@@ -228,10 +241,80 @@ export function DraftGeometryMapPicker({
     [pick.cancel, placeLocated],
   );
 
+  const renderPlaceActions = (
+    place: (typeof coordinatePlaces)[number],
+  ): JSX.Element | null => {
+    if (readOnly || place.synthetic) return null;
+    const canResolve =
+      Boolean(onResolvePlace) &&
+      (place.status === 'unresolved' || (place.status === 'approximate' && place.eligible));
+    return (
+      <div className="ta-geo-row-actions">
+        {canResolve ? (
+          <button
+            type="button"
+            className="ta-geo-chip-btn ta-geo-chip-btn--accent"
+            data-testid={`draft-geo-resolve-place-${place.key}`}
+            disabled={busy || geocodingUnavailable}
+            onClick={() => {
+              void onResolvePlace?.(place.key);
+            }}
+          >
+            在线解析
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="ta-geo-chip-btn"
+          data-testid={`draft-geo-map-pick-${place.key}`}
+          onClick={() => handlePickCoords(place.key)}
+        >
+          地图选点
+        </button>
+      </div>
+    );
+  };
+
+  const renderEntryExtra = (entry: MapDirectoryEntry): JSX.Element | null => {
+    if (entry.kind !== 'spot') return null;
+    if (firstSpotDayByKey.get(entry.place_key) !== entry.day_no) return null;
+    const place = placeStateByKey.get(entry.place_key);
+    if (!place || (place.status !== 'approximate' && place.status !== 'unresolved')) return null;
+    return renderPlaceActions(place);
+  };
+
+  const leftoverPanel =
+    leftoverPlaces.length > 0 ? (
+      <section className="ta-geo-leftover" data-testid="draft-geo-leftover">
+        <div className="ta-geo-leftover__title">未列入日程的地点</div>
+        <ul className="ta-geo-leftover__list">
+          {leftoverPlaces.map((place) => (
+            <li key={place.key} className="ta-geo-leftover__row" data-testid={`draft-geo-leftover-${place.key}`}>
+              <div className="ta-geo-leftover__main">
+                <span className="ta-geo-leftover__name">
+                  {place.name}
+                  {place.synthetic ? '（出发地）' : ''}
+                </span>
+                <span className={`ta-geo-status-tag ta-geo-status-tag--${place.status}`}>
+                  {place.status === 'exact' ? '精确' : place.status === 'approximate' ? '近似' : '未定位'}
+                </span>
+                {place.source ? (
+                  <span className="ta-geo-leftover__meta">{coordinateSourceLabel(place.source)}</span>
+                ) : null}
+              </div>
+              {renderPlaceActions(place)}
+            </li>
+          ))}
+        </ul>
+      </section>
+    ) : null;
+
   const tasksPanel = (
     <div className="ta-geo-map-tasks" data-testid="draft-geo-map-tasks">
       <div className="ta-geo-map-tasks__summary" data-testid="draft-geo-map-summary">
-        精确 {exactCount} · 近似 {approximatePlaces.length} · 未定位 {unresolvedPlaces.length}
+        <span className="ta-geo-summary-chip ta-geo-summary-chip--exact">精确 {exactCount}</span>
+        <span className="ta-geo-summary-chip ta-geo-summary-chip--approximate">近似 {approximatePlaces.length}</span>
+        <span className="ta-geo-summary-chip ta-geo-summary-chip--unresolved">未定位 {unresolvedPlaces.length}</span>
       </div>
       {geocodingUnavailable && !readOnly && approximatePlaces.length + unresolvedPlaces.length > 0 ? (
         <p className="ta-geo-hint" data-testid="draft-geo-disabled">
@@ -239,116 +322,35 @@ export function DraftGeometryMapPicker({
         </p>
       ) : null}
 
-      {approximatePlaces.length > 0 ? (
-        <details className="ta-geo-group" open data-testid="draft-geo-group-approximate">
-          <summary className="ta-geo-group__summary">近似坐标（{approximatePlaces.length}）</summary>
-          {!readOnly ? (
-            <div className="ta-geo-group__actions">
-              <button
-                type="button"
-                className="ta-geo-btn"
-                data-testid="draft-geo-resolve-approximate"
-                disabled={resolveApproximateDisabled}
-                onClick={() => {
-                  void onResolveApproximate?.();
-                }}
-              >
-                {busy ? '解析中…' : '在线解析'}
-              </button>
-            </div>
+      {!readOnly && (approximatePlaces.length > 0 || unresolvedPlaces.length > 0) ? (
+        <div className="ta-geo-workbench__actions">
+          {approximatePlaces.length > 0 ? (
+            <button
+              type="button"
+              className="ta-geo-bulk-btn"
+              data-testid="draft-geo-resolve-approximate"
+              disabled={resolveApproximateDisabled}
+              onClick={() => {
+                void onResolveApproximate?.();
+              }}
+            >
+              {busy ? '解析中…' : `在线解析近似（${eligibleApproximateCount}）`}
+            </button>
           ) : null}
-          <ul className="ta-geo-group__list">
-            {approximatePlaces.map((place) => (
-              <li key={place.key} className="ta-geo-group__row" data-testid={`draft-geo-approx-row-${place.key}`}>
-                <span className="ta-geo-group__name">
-                  {place.name}
-                  {place.synthetic ? '（出发地）' : ''}
-                </span>
-                <span className="ta-geo-group__meta">
-                  {place.source ? coordinateSourceLabel(place.source) : '近似坐标'}
-                </span>
-                {!readOnly && !place.synthetic && place.eligible && onResolvePlace ? (
-                  <button
-                    type="button"
-                    className="ta-geo-btn"
-                    data-testid={`draft-geo-resolve-place-${place.key}`}
-                    disabled={busy || geocodingUnavailable}
-                    onClick={() => {
-                      void onResolvePlace(place.key);
-                    }}
-                  >
-                    在线解析
-                  </button>
-                ) : null}
-                {!readOnly && !place.synthetic ? (
-                  <button
-                    type="button"
-                    className="ta-geo-btn"
-                    data-testid={`draft-geo-map-pick-${place.key}`}
-                    onClick={() => handlePickCoords(place.key)}
-                  >
-                    地图选点
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-
-      {unresolvedPlaces.length > 0 ? (
-        <details className="ta-geo-group" open data-testid="draft-geo-group-unresolved">
-          <summary className="ta-geo-group__summary">未定位（{unresolvedPlaces.length}）</summary>
-          {!readOnly ? (
-            <div className="ta-geo-group__actions">
-              <button
-                type="button"
-                className="ta-geo-btn"
-                data-testid="draft-geo-resolve-missing"
-                disabled={resolveMissingDisabled}
-                onClick={() => {
-                  void onResolve?.();
-                }}
-              >
-                {busy ? '解析中…' : '在线解析'}
-              </button>
-            </div>
+          {unresolvedPlaces.length > 0 ? (
+            <button
+              type="button"
+              className="ta-geo-bulk-btn ta-geo-bulk-btn--missing"
+              data-testid="draft-geo-resolve-missing"
+              disabled={resolveMissingDisabled}
+              onClick={() => {
+                void onResolve?.();
+              }}
+            >
+              {busy ? '解析中…' : `在线解析未定位（${unresolvedPlaces.length}）`}
+            </button>
           ) : null}
-          <ul className="ta-geo-group__list">
-            {unresolvedPlaces.map((place) => (
-              <li key={place.key} className="ta-geo-group__row" data-testid={`draft-geo-missing-row-${place.key}`}>
-                <span className="ta-geo-group__name">
-                  {place.name}
-                  {place.synthetic ? '（出发地）' : ''}
-                </span>
-                <span className="ta-geo-group__meta">未定位</span>
-                {!readOnly && !place.synthetic && onResolvePlace ? (
-                  <button
-                    type="button"
-                    className="ta-geo-btn"
-                    data-testid={`draft-geo-resolve-place-${place.key}`}
-                    disabled={busy || geocodingUnavailable}
-                    onClick={() => {
-                      void onResolvePlace(place.key);
-                    }}
-                  >
-                    在线解析
-                  </button>
-                ) : null}
-                {!readOnly && !place.synthetic ? (
-                  <button
-                    type="button"
-                    className="ta-geo-btn"
-                    data-testid={`draft-geo-map-pick-${place.key}`}
-                    onClick={() => handlePickCoords(place.key)}
-                  >
-                    地图选点
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </details>
+        </div>
       ) : null}
 
       {approximatePlaces.length === 0 && unresolvedPlaces.length === 0 ? (
@@ -447,7 +449,9 @@ export function DraftGeometryMapPicker({
         onPickPoint={pick.pick}
         onPickUnavailable={pick.fallbackToManual}
         pickBar={pickBar}
-        sheetTop={tasksPanel}
+        sheetIntro={tasksPanel}
+        sheetFooter={leftoverPanel}
+        renderEntryExtra={renderEntryExtra}
         sheetTitle="选择地点坐标"
         testIdPrefix="draft-geo-map"
         desktopSide

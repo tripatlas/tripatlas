@@ -64,8 +64,12 @@ export interface TripMapOverlayProps {
   onPickUnavailable?: () => void;
   /** 抽屉顶部的坐标拾取确认条（由宿主渲染，与桌面端共用同一组件）。 */
   pickBar?: ReactNode;
-  /** 抽屉顶部确认条下方的附加内容（如坐标解析任务面板）。 */
-  sheetTop?: ReactNode;
+  /** 抽屉滚动内容区顶部的附加内容（如坐标解析工具栏）。 */
+  sheetIntro?: ReactNode;
+  /** 抽屉滚动内容区底部的附加内容（如未列入日程的地点）。 */
+  sheetFooter?: ReactNode;
+  /** 为目录条目追加行内操作区（仅坐标工作台传入，预览模式不传）。 */
+  renderEntryExtra?: (entry: MapDirectoryEntry) => ReactNode;
   /** 抽屉标题（默认行程跳转）。 */
   sheetTitle?: string;
   /** 测试 id 前缀（默认 trip-map，生成 `${prefix}-overlay/close/sheet/sheet-toggle/directory`）。 */
@@ -114,7 +118,9 @@ export function TripMapOverlay({
   onPickPoint,
   onPickUnavailable,
   pickBar = null,
-  sheetTop = null,
+  sheetIntro = null,
+  sheetFooter = null,
+  renderEntryExtra,
   sheetTitle = '行程跳转',
   testIdPrefix = 'trip-map',
   desktopSide = false,
@@ -263,11 +269,6 @@ export function TripMapOverlay({
           {pickBar}
         </div>
       ) : null}
-      {sheetTop && !effectiveCollapsed ? (
-        <div className="ta-map-sheet__extra" data-testid={`${testIdPrefix}-sheet-extra`}>
-          {sheetTop}
-        </div>
-      ) : null}
       <div
         id={`${testIdPrefix}-sheet-body`}
         ref={bodyRef}
@@ -275,6 +276,11 @@ export function TripMapOverlay({
         data-testid={`${testIdPrefix}-directory`}
         hidden={effectiveCollapsed}
       >
+        {sheetIntro ? (
+          <div className="ta-map-sheet__intro" data-testid={`${testIdPrefix}-sheet-intro`}>
+            {sheetIntro}
+          </div>
+        ) : null}
         {groups.length === 0 ? (
           <p className="ta-map-sheet__empty">当前筛选下没有可跳转的条目</p>
         ) : (
@@ -288,15 +294,9 @@ export function TripMapOverlay({
                     ? resolveSpotCoordinateTarget(entry.place_key, placeByKey.get(entry.place_key))
                     : resolveSegmentCoordinateTarget(entry.from_key, entry.to_key, placeByKey);
                 const related = info && info.relatedKeys.length > 1 ? info.relatedKeys : undefined;
-                return (
-                  <div
-                    key={`${group.day_no}:${entry.id}`}
-                    className={`ta-map-sheet__row${active ? ' is-active' : ''}`}
-                    data-entry-kind={entry.kind}
-                    data-entry-id={entry.id}
-                    data-entry-day={group.day_no}
-                    data-active={active ? 'true' : undefined}
-                  >
+                const extra = renderEntryExtra ? renderEntryExtra(entry) : null;
+                const main = (
+                  <>
                     <button
                       type="button"
                       className={`ta-map-sheet__item${active ? ' is-active' : ''}`}
@@ -347,12 +347,36 @@ export function TripMapOverlay({
                         />
                       </span>
                     ) : null}
+                  </>
+                );
+                return (
+                  <div
+                    key={`${group.day_no}:${entry.id}`}
+                    className={`ta-map-sheet__row${active ? ' is-active' : ''}${extra ? ' has-extra' : ''}`}
+                    data-entry-kind={entry.kind}
+                    data-entry-id={entry.id}
+                    data-entry-day={group.day_no}
+                    data-active={active ? 'true' : undefined}
+                  >
+                    {extra ? (
+                      <>
+                        <div className="ta-map-sheet__row-main">{main}</div>
+                        <div className="ta-map-sheet__row-extra">{extra}</div>
+                      </>
+                    ) : (
+                      main
+                    )}
                   </div>
                 );
               })}
             </div>
           ))
         )}
+        {sheetFooter ? (
+          <div className="ta-map-sheet__outro" data-testid={`${testIdPrefix}-sheet-footer`}>
+            {sheetFooter}
+          </div>
+        ) : null}
       </div>
     </section>
   );
