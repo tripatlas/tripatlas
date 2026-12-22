@@ -6,6 +6,7 @@ export * from './compile.js';
 export * from './prompt.js';
 export * from './parse.js';
 export * from './ops.js';
+export * from './scope.js';
 export * from './patch.js';
 export * from './stored.js';
 export * from './diagnostics.js';

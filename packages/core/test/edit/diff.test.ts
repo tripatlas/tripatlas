@@ -149,8 +149,37 @@ describe('diffTrips 行程差异引擎', () => {
 
     const structuralOnly = buildTrip();
     structuralOnly.budget_items[0]!.count_basis = 'per_group';
-    structuralOnly.budget_items[0]!.node_key = 'd1-spot-p1';
     expect(diffTrips(buildTrip(), structuralOnly).has_changes).toBe(false);
+  });
+
+  it('预算项按语义键对齐：前面插入新项导致 id 顺延，不把后面的项误报成变更', () => {
+    const before = buildTrip();
+    const after = buildTrip();
+    const first = after.budget_items[0]!;
+    const inserted = {
+      ...first,
+      id: 'b1',
+      day_no: 1,
+      category: '当地交通' as const,
+      item: '新增打车',
+      low: 30,
+      high: 30,
+      node_key: 'd1-seg-new',
+    };
+    after.budget_items = [
+      inserted,
+      ...after.budget_items.map((item, index) => ({ ...item, id: `b${index + 2}` })),
+    ];
+    const diff = diffTrips(before, after);
+    const budget = diff.sections.find((section) => section.key === 'budget')!;
+    expect(budget.lines.some((line) => line.kind === 'added' && line.label.includes('新增打车'))).toBe(true);
+    // 原有预算项只改 id，不应出现“移除 + 新增”的错位。
+    expect(budget.lines.filter((line) => line.kind === 'removed')).toHaveLength(0);
+    expect(
+      budget.lines.some(
+        (line) => line.kind === 'added' && !line.label.includes('新增打车'),
+      ),
+    ).toBe(false);
   });
 
   it('交通不再比较已移除的路段名，改前信息由路线与字段定位', () => {

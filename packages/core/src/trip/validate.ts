@@ -204,7 +204,11 @@ function resolveBasis(raw: unknown, fallback: TripBasis): number {
 /**
  * 校验 v1；返回 blocking 与 warn 列表。无 blocking 才可编译。
  */
-export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] {
+export function validateTrip(
+  trip: unknown,
+  plan: TripPlanContext,
+  options: { expectedDays?: number } = {},
+): TripIssue[] {
   const issues: TripIssue[] = [];
   const root = asRecord(trip);
   if (!root) {
@@ -355,14 +359,13 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
     issues.push({ severity: 'blocking', code: 'TRIP_DAYS_EMPTY', path: 'days', message: '行程至少需要 1 天' });
     return issues;
   }
-  // 计划未设置日期（plan.days <= 0）时以行程自身天数为准；有明确天数时必须一致。
-  const expectedDays = plan.days > 0 ? plan.days : daysRaw.length;
-  if (daysRaw.length !== expectedDays) {
+  // 行程自身天数始终是唯一真源；只有调用方显式给出目标天数（如 AI 生成）时才要求一致。
+  if (options.expectedDays !== undefined && daysRaw.length !== options.expectedDays) {
     issues.push({
       severity: 'blocking',
       code: 'TRIP_DAY_COUNT',
       path: 'days',
-      message: `行程天数应为 ${expectedDays} 天，实际为 ${daysRaw.length} 天`,
+      message: `行程天数应为 ${String(options.expectedDays)} 天，实际为 ${daysRaw.length} 天`,
     });
   }
   let firstDayHasMove = false;
@@ -509,7 +512,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
               issues.push({ severity: 'blocking', code: 'TRIP_MOVE_CATEGORY', path: `${mp}.category`, message: '预算类别不合法' });
             }
             if (dayNo === 1) firstDayHasMove = true;
-            if (dayNo === expectedDays && (m['mode'] === 'air' || m['mode'] === 'rail')) {
+            if (dayNo === daysRaw.length && (m['mode'] === 'air' || m['mode'] === 'rail')) {
               const place = typeof placeId === 'string' ? asRecord(placesRaw[placeId]) : null;
               const targetName = typeof place?.['name'] === 'string' ? place['name'] : '';
               const targetCity = typeof place?.['city'] === 'string' ? place['city'] : '';
@@ -576,7 +579,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
     }
 
     const night = day['night'];
-    const isLast = dayNo === expectedDays;
+    const isLast = dayNo === daysRaw.length;
     if (isLast) {
       if (night !== undefined) {
         issues.push({ severity: 'warn', code: 'TRIP_LAST_DAY_NIGHT', path: `${dp}.night`, message: '最后一天不需要 night（当晚不住宿）' });
@@ -641,12 +644,12 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
       message: '第 1 天所有步骤都未带 move（从出发地到第一站），缺少城际交通段',
     });
   }
-  if (daysRaw.length > 0 && daysRaw.length === expectedDays && !lastDayReturn) {
+  if (!lastDayReturn) {
     const originLabel = plan.origin || '出发地';
     issues.push({
       severity: 'blocking',
       code: 'TRIP_MISSING_RETURN',
-      path: `days[${expectedDays - 1}].steps`,
+      path: `days[${daysRaw.length - 1}].steps`,
       message: `最后一天缺少返回${originLabel}的城际交通步骤（move.mode 用 air 或 rail，终点地点名称/城市为${originLabel}）`,
     });
   }
@@ -701,7 +704,7 @@ export function validateTrip(trip: unknown, plan: TripPlanContext): TripIssue[] 
         if (!isNonNegInt(e['low']) || !isNonNegInt(e['high']) || (e['low'] as number) > (e['high'] as number)) {
           issues.push({ severity: 'blocking', code: 'TRIP_EXTRA_COST', path: ep, message: 'extras 的 low/high 必须是非负整数且 low≤high' });
         }
-        if (e['day'] !== undefined && (!isPositiveInt(e['day']) || (e['day'] as number) > plan.days)) {
+        if (e['day'] !== undefined && (!isPositiveInt(e['day']) || (e['day'] as number) > daysRaw.length)) {
           issues.push({ severity: 'blocking', code: 'TRIP_EXTRA_DAY', path: `${ep}.day`, message: 'extras.day 超出天数范围' });
         }
         if (e['category'] !== undefined && !(TRIP_BUDGET_CATEGORIES as readonly string[]).includes(String(e['category']))) {

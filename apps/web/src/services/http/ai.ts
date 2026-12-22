@@ -7,6 +7,7 @@ import type {
   AiProtocol,
   PlatformPromptPlan,
 } from '@tripatlas/core/ai';
+import type { TripEditScope } from '@tripatlas/core/trip';
 import { request } from './client';
 
 /** 外部 AI 接入方式状态（与服务端 `AiChannels` 一致）。 */
@@ -241,6 +242,8 @@ export interface CreateAiGenerationInput {
   base_version_id?: string;
   extra_requirements?: string;
   days?: number;
+  /** 编辑范围：整份或按天；默认整份。 */
+  scope?: TripEditScope;
   client_mutation_id: string;
 }
 

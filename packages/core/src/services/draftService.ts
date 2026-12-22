@@ -2,6 +2,7 @@ import { AppError } from '../errors.js';
 import type { DraftRecord, ItineraryVersionDetail } from '../domain/types.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import type { ItineraryService } from './itineraryService.js';
+import { computeDraftPlanSync, planDayCount } from './draftPlanSync.js';
 
 export interface DraftService {
   list(planId: string, status?: DraftRecord['status'] | 'all'): Promise<DraftRecord[]>;
@@ -34,10 +35,30 @@ export function createDraftService(deps: {
     },
 
     async adopt(draftId: string): Promise<ItineraryVersionDetail> {
-      // 采纳草稿：校验、落版本与回写草稿状态必须处于同一事务。
+      // 采纳草稿：校验、落版本、计划日期同步与回写草稿状态必须处于同一事务。
+      const activeBefore = await itinerary.getActive((await requireDraft(draftId)).planId);
       return store.transaction(async (tx) => {
         const draft = await requireDraft(draftId, tx);
         if (draft.status !== 'pending') throw new AppError('CONFLICT', '该草稿已处理，不能重复采纳');
+        const plan = await tx.plans.findById(draft.planId);
+        if (plan) {
+          const daysBefore = activeBefore
+            ? activeBefore.trip.days.length
+            : planDayCount({ start_date: plan.date_from, end_date: plan.date_to });
+          const { patch } = computeDraftPlanSync(
+            { start_date: plan.date_from, end_date: plan.date_to },
+            daysBefore,
+            draft.trip.days.length,
+          );
+          if (patch.end_date !== undefined) {
+            await tx.plans.update({
+              ...plan,
+              date_to: patch.end_date,
+              revision: plan.revision + 1,
+              updated_at: new Date().toISOString(),
+            });
+          }
+        }
         const version = await itinerary.saveVersion(
           draft.planId,
           {

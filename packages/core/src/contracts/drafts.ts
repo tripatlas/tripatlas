@@ -4,6 +4,7 @@ import type { TripData } from '../types/index.js';
 import type { TripCoordsSource } from '../trip/types.js';
 import type { Trip } from '../trip/types.js';
 import type { TripIssue } from '../trip/validate.js';
+import type { DraftPlanSync } from '../services/draftPlanSync.js';
 
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
 
@@ -52,6 +53,8 @@ export interface DraftView extends DraftSummary {
   conflict: DraftConflict | null;
   diff: TripDiff | null;
   conflict_diff: TripDiff | null;
+  /** 采纳后计划返回日期/天数将如何同步；无需同步或旧接口缺省时为 null/undefined。 */
+  plan_sync?: DraftPlanSync | null;
 }
 
 export interface CreateDraftInput {

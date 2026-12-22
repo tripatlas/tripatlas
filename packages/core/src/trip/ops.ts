@@ -28,8 +28,12 @@ import {
   type TripStep,
   type TripTicket,
   type Trip,
+  type TripEditScope,
 } from './types.js';
 import { normalizeTripCoords } from './validate.js';
+import { normalizeTripEditScope, tripOpScopeViolation, TripOpScopeError } from './scope.js';
+
+export { TripOpScopeError };
 
 /** 操作非法（引用的天/步骤/地点不存在，或空标题等）时抛出。 */
 export class TripOpError extends Error {
@@ -96,7 +100,11 @@ export type TripOp =
   | { op: 'setNight'; day_no: number; night: TripNight | null }
   | { op: 'setReminders'; reminders: TripReminder[] }
   | { op: 'addReminder'; reminder: TripReminder }
-  | { op: 'setExtras'; extras: TripExtra[] };
+  | { op: 'setExtras'; extras: TripExtra[] }
+  | { op: 'replaceDay'; day_no: number; day: TripDay }
+  | { op: 'addDay'; day_no?: number; day: TripDay }
+  | { op: 'removeDay'; day_no: number }
+  | { op: 'reorderDay'; from_day_no: number; to_day_no: number };
 
 function cloneTrip(trip: Trip): Trip {
   return JSON.parse(JSON.stringify(trip)) as Trip;
@@ -148,13 +156,104 @@ export function effectiveStepSlot(day: TripDay, index: number): TripSlot {
 
 /** 生成全局唯一的新步骤 id（`d{dayNo}-{n}`）。 */
 export function nextStepId(trip: Trip, dayNo: number): string {
+  const used = collectStepIds(trip);
+  return allocateStepId(dayNo, used);
+}
+
+/** 收集全部天中已使用的步骤 id（整日替换时可排除将被替换的那一天）。 */
+function collectStepIds(trip: Trip, excludeDayIndex?: number): Set<string> {
   const used = new Set<string>();
-  for (const day of trip.days) for (const step of day.steps) used.add(step.id);
+  trip.days.forEach((day, index) => {
+    if (index === excludeDayIndex) return;
+    for (const step of day.steps) used.add(step.id);
+  });
+  return used;
+}
+
+/** 在 used 集合中分配一个未占用的 `d{dayNo}-{n}` 并登记。 */
+function allocateStepId(dayNo: number, used: Set<string>): string {
   for (let n = 1; n < 100000; n += 1) {
     const id = `d${dayNo}-${n}`;
-    if (!used.has(id)) return id;
+    if (!used.has(id)) {
+      used.add(id);
+      return id;
+    }
   }
   throw new TripOpError('无法分配新的步骤 id');
+}
+
+/** 校验并整理整日传入的新天对象（replaceDay/addDay 共用）。 */
+function prepareIncomingDay(trip: Trip, raw: TripDay, dayNo: number, used: Set<string>): TripDay {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new TripOpError('行程天必须是对象');
+  const copy = JSON.parse(JSON.stringify(raw)) as TripDay;
+  const title = requireText(copy.title, '当天标题');
+  const rawSteps = (copy as { steps?: unknown }).steps;
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) throw new TripOpError('每天至少需要一个步骤');
+  const steps: TripStep[] = [];
+  for (const rawStep of rawSteps) {
+    if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) throw new TripOpError('步骤必须是对象');
+    const step = rawStep as TripStep & { id?: unknown; place?: unknown; do?: unknown; slot?: unknown };
+    const place = typeof step.place === 'string' ? step.place.trim() : '';
+    if (!place || !(place in trip.places)) throw new TripOpError(`步骤引用了不存在的地点「${String(step.place ?? '')}」`);
+    const doText = requireText(step.do, '步骤 do');
+    let id: string;
+    if (step.id !== undefined) {
+      if (typeof step.id !== 'string' || !TRIP_STEP_ID_PATTERN.test(step.id)) {
+        throw new TripOpError(`步骤 id「${String(step.id)}」不合法`);
+      }
+      if (used.has(step.id)) throw new TripOpError(`步骤 id「${step.id}」已存在`);
+      id = step.id;
+      used.add(id);
+    } else {
+      id = allocateStepId(dayNo, used);
+    }
+    if (step.slot !== undefined && !(TRIP_SLOTS as readonly string[]).includes(String(step.slot))) {
+      throw new TripOpError(`步骤时段不合法：${String(step.slot)}`);
+    }
+    steps.push({ ...step, id, place, do: doText } as TripStep);
+  }
+  let meals: TripDay['meals'];
+  if (copy.meals !== undefined) {
+    if (!copy.meals || typeof copy.meals !== 'object' || Array.isArray(copy.meals)) throw new TripOpError('meals 必须是对象');
+    const cleanMeals: Partial<Record<TripMealSlot, TripMeal>> = {};
+    for (const [slot, rawMeal] of Object.entries(copy.meals)) {
+      if (!(TRIP_MEAL_SLOTS as readonly string[]).includes(slot)) throw new TripOpError('餐食时段只能是 breakfast/lunch/dinner');
+      if (!rawMeal || typeof rawMeal !== 'object' || Array.isArray(rawMeal)) throw new TripOpError('餐食必须是对象');
+      const meal = rawMeal as TripMeal;
+      cleanMeals[slot as TripMealSlot] = { ...meal, text: requireText(meal.text, '餐食 text') };
+    }
+    if (Object.keys(cleanMeals).length > 0) meals = cleanMeals;
+  }
+  let night: TripNight | undefined;
+  if (copy.night !== undefined && copy.night !== null) {
+    if (typeof copy.night !== 'object' || Array.isArray(copy.night)) throw new TripOpError('night 必须是对象');
+    night = copy.night;
+  }
+  const note = typeof copy.note === 'string' && copy.note.trim() ? copy.note.trim() : undefined;
+  return {
+    title,
+    steps,
+    ...(meals ? { meals } : {}),
+    ...(night ? { night } : {}),
+    ...(note ? { note } : {}),
+  };
+}
+
+/** 增删/重排天后同步 extras.day；mapDay 返回 null 表示该 extra 随天删除。 */
+function mapExtrasDays(trip: Trip, mapDay: (day: number) => number | null): void {
+  if (!trip.extras) return;
+  const next: TripExtra[] = [];
+  for (const extra of trip.extras) {
+    if (extra.day === undefined) {
+      next.push(extra);
+      continue;
+    }
+    const mapped = mapDay(extra.day);
+    if (mapped === null) continue;
+    next.push({ ...extra, day: mapped });
+  }
+  if (next.length > 0) trip.extras = next;
+  else delete trip.extras;
 }
 
 export function nextMoveMode(mode: TripMoveMode): TripMoveMode {
@@ -531,6 +630,49 @@ function applyOne(trip: Trip, op: TripOp): void {
       else delete trip.extras;
       return;
     }
+    case 'replaceDay': {
+      findDay(trip, op.day_no);
+      const index = op.day_no - 1;
+      const used = collectStepIds(trip, index);
+      trip.days[index] = prepareIncomingDay(trip, op.day, op.day_no, used);
+      return;
+    }
+    case 'addDay': {
+      const insertIndex = op.day_no === undefined ? trip.days.length : op.day_no - 1;
+      if (!Number.isInteger(insertIndex) || insertIndex < 0 || insertIndex > trip.days.length) {
+        throw new TripOpError(`加天位置不合法：第 ${String(op.day_no)} 天（可在 1–${trip.days.length + 1} 之间）`);
+      }
+      const dayNo = insertIndex + 1;
+      const used = collectStepIds(trip);
+      const newDay = prepareIncomingDay(trip, op.day, dayNo, used);
+      trip.days.splice(insertIndex, 0, newDay);
+      mapExtrasDays(trip, (d) => (d >= dayNo ? d + 1 : d));
+      return;
+    }
+    case 'removeDay': {
+      if (trip.days.length <= 1) throw new TripOpError('行程至少需要保留 1 天');
+      findDay(trip, op.day_no);
+      trip.days.splice(op.day_no - 1, 1);
+      mapExtrasDays(trip, (d) => (d === op.day_no ? null : d > op.day_no ? d - 1 : d));
+      return;
+    }
+    case 'reorderDay': {
+      findDay(trip, op.from_day_no);
+      findDay(trip, op.to_day_no);
+      const from = op.from_day_no;
+      const to = op.to_day_no;
+      if (from === to) return;
+      const [moved] = trip.days.splice(from - 1, 1);
+      if (!moved) throw new TripOpError(`找不到第 ${String(from)} 天`);
+      trip.days.splice(to - 1, 0, moved);
+      mapExtrasDays(trip, (d) => {
+        if (d === from) return to;
+        if (from < to && d > from && d <= to) return d - 1;
+        if (from > to && d >= to && d < from) return d + 1;
+        return d;
+      });
+      return;
+    }
     default: {
       const exhaustive: never = op;
       throw new TripOpError(`未知操作：${JSON.stringify(exhaustive)}`);
@@ -538,13 +680,22 @@ function applyOne(trip: Trip, op: TripOp): void {
   }
 }
 
-/** 对 v1 真源依次应用一组语义操作，返回新的 v1（不修改入参）。遇非法操作抛 TripOpError。 */
-export function applyTripOps(trip: Trip, ops: TripOp[]): Trip {
+/**
+ * 对 v1 真源依次应用一组语义操作，返回新的 v1（不修改入参）。
+ * 遇非法操作抛 TripOpError；传 scope 时每条操作应用前按当前行程检查范围，越界抛 TripOpScopeError。
+ */
+export function applyTripOps(trip: Trip, ops: TripOp[], options?: { scope?: TripEditScope }): Trip {
   if (!Array.isArray(ops)) throw new TripOpError('ops 必须是数组');
+  const scope = options?.scope ? normalizeTripEditScope(options.scope) : null;
   const next = cloneTrip(trip);
-  for (const op of ops) {
+  for (let index = 0; index < ops.length; index += 1) {
+    const op = ops[index];
     if (!op || typeof op !== 'object' || typeof (op as { op?: unknown }).op !== 'string') {
       throw new TripOpError('操作必须是带 op 字段的对象');
+    }
+    if (scope) {
+      const violation = tripOpScopeViolation(next, op, scope);
+      if (violation) throw new TripOpScopeError(`第 ${index + 1} 条操作：${violation}`, scope);
     }
     applyOne(next, op);
   }

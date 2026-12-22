@@ -8,9 +8,9 @@ import type {
 import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/core/ai';
 import type { PlanOperatorAccess } from '../services/operatorContext.js';
 import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '../contracts/ai.js';
-import type { Trip, TripCoords, TripOp } from '../trip/index.js';
+import type { Trip, TripCoords, TripEditScope, TripOp } from '../trip/index.js';
 
-export type { Expense, ExpenseCategory, MemberRole, Phase, Trip, TripData, TripOp };
+export type { Expense, ExpenseCategory, MemberRole, Phase, Trip, TripData, TripEditScope, TripOp };
 export type { AiProtocol, PlatformPromptPlan };
 export type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode };
 
@@ -287,6 +287,8 @@ export interface AiJobInput {
   baseVersionId?: string;
   days?: number;
   extraRequirements?: string;
+  /** 编辑范围：整份或按天；不传时为整份。 */
+  scope?: TripEditScope;
   clientMutationId?: string;
 }
 

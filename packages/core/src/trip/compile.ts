@@ -436,7 +436,9 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
   const trip = normalizeTrip(rawTrip, plan);
   const issues: TripIssue[] = [];
   const travelers = plan.travelers && plan.travelers > 0 ? Math.floor(plan.travelers) : 1;
-  const dayCount = plan.days > 0 ? plan.days : trip.days.length;
+  // 实际行程天数（trip.days.length）是唯一真源；计划日期只作参考/起始日。
+  const dayCount = trip.days.length;
+  const dateTo = plan.date_from ? addDaysIso(plan.date_from, Math.max(0, dayCount - 1)) ?? plan.date_to : plan.date_to;
 
   /* ── 1. 地点解析（可信坐标，未提供则保持未定位） ───────────────────── */
   const resolved: Record<string, ResolvedPlace> = {};
@@ -1043,7 +1045,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     {
       label: '行程天数',
       value: `${dayCount} 天 ${Math.max(0, dayCount - 1)} 晚`,
-      ...(plan.date_from && plan.date_to ? { hint: `${plan.date_from} 至 ${plan.date_to}` } : {}),
+      ...(plan.date_from && dateTo ? { hint: `${plan.date_from} 至 ${dateTo}` } : {}),
     },
     { label: '出行人数', value: `${travelers} 人` },
     {
@@ -1078,7 +1080,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     origin: plan.origin,
     destinations: plan.destinations,
     date_from: plan.date_from ?? '',
-    date_to: plan.date_to ?? '',
+    date_to: dateTo ?? '',
     days: dayCount,
     nights: Math.max(0, dayCount - 1),
   };

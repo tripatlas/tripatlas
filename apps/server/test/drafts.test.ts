@@ -731,3 +731,166 @@ describe('放弃草稿（discard）', () => {
     expect((discarded.body as Record<string, unknown>)['status']).toBe('discarded');
   });
 });
+
+describe('草稿采纳与计划日期同步', () => {
+  let harness: Harness;
+  let ownerToken: string;
+
+  beforeAll(async () => {
+    harness = await createHarness();
+    const owner = await registerUser(harness, 'plansync@example.com', 'password-123', '拥有者');
+    ownerToken = owner.token;
+  });
+
+  afterAll(async () => {
+    await harness?.cleanup();
+  });
+
+  function makeTrip(days: number, title = '行程'): Record<string, unknown> {
+    return buildTripV1(title, {
+      days,
+      origin: '杭州',
+      destination: '云岭',
+      spotName: '云岭古村',
+      nightCost: { low: 500, high: 1000 },
+    }) as unknown as Record<string, unknown>;
+  }
+
+  async function createDatedPlan(body: Record<string, unknown>): Promise<string> {
+    const response = await harness
+      .request()
+      .post('/api/plans')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ name: '草稿同步计划', destinations: ['云岭'], headcount: 2, ...body });
+    expect(response.status).toBe(201);
+    return String(response.body['id']);
+  }
+
+  async function createVersion(planId: string, trip: Record<string, unknown>): Promise<string> {
+    const response = await harness
+      .request()
+      .post(`/api/plans/${planId}/itinerary/versions`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ payload: trip, source: 'import' });
+    expect(response.status).toBe(201);
+    return String(response.body['id']);
+  }
+
+  async function postDraft(
+    planId: string,
+    trip: Record<string, unknown>,
+    body: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
+    const response = await harness
+      .request()
+      .post(`/api/plans/${planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ trip, source_channel: 'ai_mcp', ...body });
+    expect(response.status).toBe(201);
+    return response.body as Record<string, unknown>;
+  }
+
+  async function readPlan(planId: string): Promise<Record<string, unknown>> {
+    const response = await harness
+      .request()
+      .get(`/api/plans/${planId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(response.status).toBe(200);
+    return response.body as Record<string, unknown>;
+  }
+
+  it('评审视图提前返回 plan_sync；采纳后同步计划返回日期与显式天数', async () => {
+    const planId = await createDatedPlan({
+      start_date: '2026-05-01',
+      end_date: '2026-05-04',
+      days: 4,
+    });
+    await createVersion(planId, makeTrip(4, '四日行程'));
+    const before = await readPlan(planId);
+
+    const draft = await postDraft(planId, makeTrip(3, '三日行程'));
+    const draftId = String(draft['id']);
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body['plan_sync']).toMatchObject({
+      days_before: 4,
+      days_after: 3,
+      start_date: '2026-05-01',
+      end_date_before: '2026-05-04',
+      end_date_after: '2026-05-03',
+      plan_days_synced: true,
+      will_update: true,
+    });
+
+    // 创建草稿不改计划
+    const stillBefore = await readPlan(planId);
+    expect(stillBefore['end_date']).toBe('2026-05-04');
+    expect(stillBefore['days']).toBe(4);
+
+    const adopted = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopted.status).toBe(201);
+    expect(Number((adopted.body['version'] as Record<string, unknown>)['version_no'])).toBe(2);
+    const after = await readPlan(planId);
+    expect(after['start_date']).toBe('2026-05-01');
+    expect(after['end_date']).toBe('2026-05-03');
+    expect(after['days']).toBe(3);
+    expect(Number(after['revision'])).toBeGreaterThan(Number(before['revision']));
+  });
+
+  it('天数不变时采纳不改计划日期与修订号', async () => {
+    const planId = await createDatedPlan({
+      start_date: '2026-05-01',
+      end_date: '2026-05-03',
+      days: 3,
+    });
+    await createVersion(planId, makeTrip(3, '三日行程'));
+    const before = await readPlan(planId);
+
+    const changed = makeTrip(3, '三日行程');
+    (changed['days'] as Array<Record<string, unknown>>)[0]!['title'] = '第一天调整';
+    const draft = await postDraft(planId, changed);
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${String(draft['id'])}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(detail.body['plan_sync']).toBeNull();
+
+    const adopted = await harness
+      .request()
+      .post(`/api/drafts/${String(draft['id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopted.status).toBe(201);
+    const after = await readPlan(planId);
+    expect(after['end_date']).toBe('2026-05-03');
+    expect(after['days']).toBe(3);
+    expect(Number(after['revision'])).toBe(Number(before['revision']));
+  });
+
+  it('无出发日期的计划：天数变化只给出提示，不改日期与天数', async () => {
+    const planId = await createDatedPlan({});
+    await createVersion(planId, makeTrip(2, '两日行程'));
+    const draft = await postDraft(planId, makeTrip(1, '一日行程'));
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${String(draft['id'])}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    // 没有出发日期、也没有显式 days：无需同步计划
+    expect(detail.body['plan_sync']).toBeNull();
+
+    const adopted = await harness
+      .request()
+      .post(`/api/drafts/${String(draft['id'])}/adopt`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(adopted.status).toBe(201);
+    const after = await readPlan(planId);
+    expect(after['start_date']).toBeNull();
+    expect(after['end_date']).toBeNull();
+    expect(after['days']).toBeNull();
+  });
+});

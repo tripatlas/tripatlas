@@ -20,7 +20,9 @@ import {
   DRAFT_TTL_DAYS,
   buildDraftConflict,
   compileStoredTrip,
+  computeDraftPlanSync,
   isDraftExpired,
+  planDayCount,
   isTripV1,
   mergeTripIssues,
   normalizeTripCoords,
@@ -29,6 +31,7 @@ import {
   type DraftGeometryPlaceResult,
   type DraftGeometryReport,
   type DraftIssue,
+  type DraftPlanSync,
   type DraftSourceChannel,
   type DraftStatus,
   type ResolveReportEntry,
@@ -114,6 +117,8 @@ export interface DraftView extends DraftSummary {
   diff: TripDiff | null;
   /** 基准落后于当前版本时，当前版本与草稿的差异（用户真正会覆盖的内容）；无冲突时为 `null`。 */
   conflict_diff: TripDiff | null;
+  /** 采纳后计划返回日期/天数将如何同步；无需同步时为 null。 */
+  plan_sync: DraftPlanSync | null;
 }
 
 /** 创建草稿的响应（`POST /api/plans/:planId/drafts`）。 */
@@ -322,6 +327,14 @@ async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView>
   const baselineData = baseline ? compileDraftPayload(baseline.data_json, plan).data : null;
   const currentData =
     conflict && currentRow ? compileDraftPayload(currentRow.data_json, plan).data : null;
+  const daysBefore = currentRow
+    ? compileDraftPayload(currentRow.data_json, plan).data.days.length
+    : planDayCount({ start_date: plan.start_date, end_date: plan.end_date, days: plan.days });
+  const planSync = computeDraftPlanSync(
+    { start_date: plan.start_date, end_date: plan.end_date, days: plan.days },
+    daysBefore,
+    draftCompiled.trip.days.length,
+  ).sync;
 
   return {
     ...summary,
@@ -334,6 +347,7 @@ async function toView(deps: DraftServiceDeps, row: DraftRow): Promise<DraftView>
     conflict,
     diff: baselineData ? diffTrips(baselineData, draftCompiled.data) : null,
     conflict_diff: currentData ? diffTrips(currentData, draftCompiled.data) : null,
+    plan_sync: planSync.will_update ? planSync : null,
   };
 }
 
@@ -923,6 +937,28 @@ export async function adoptDraft(
             '内容和当前版本相同，不会生成新版本',
           );
         }
+      }
+    }
+
+    // 采纳导致天数变化时同步计划日期/天数（出发日期不变，返回日期按实际天数重算）。
+    const daysBefore = currentRow
+      ? compileDraftPayload(currentRow.data_json, plan).data.days.length
+      : planDayCount({ start_date: plan.start_date, end_date: plan.end_date, days: plan.days });
+    const { patch: planPatch } = computeDraftPlanSync(
+      { start_date: plan.start_date, end_date: plan.end_date, days: plan.days },
+      daysBefore,
+      draftCompiled.trip.days.length,
+    );
+    if (planPatch.end_date !== undefined || planPatch.days !== undefined) {
+      const patchRecord: Record<string, unknown> = {};
+      if (planPatch.end_date !== undefined) patchRecord['end_date'] = planPatch.end_date;
+      if (planPatch.days !== undefined) patchRecord['days'] = planPatch.days;
+      const updated = await deps.plans.update(row.plan_id, patchRecord, plan.revision);
+      if (!updated) {
+        throw AppError.conflict(
+          { reason: 'revision_mismatch', expected_revision: plan.revision },
+          '计划已被他人修改，请合并后再提交',
+        );
       }
     }
 

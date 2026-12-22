@@ -4,6 +4,7 @@ import type {
   AiProtocol,
   PlatformPromptPlan,
 } from '../ai/index.js';
+import type { TripEditScope } from '../trip/types.js';
 
 export type { AiGenerationSource, AiProtocol, PlatformPromptPlan };
 
@@ -200,5 +201,7 @@ export interface CreateAiGenerationInput {
   base_version_id?: string;
   extra_requirements?: string;
   days?: number;
+  /** 编辑范围：整份或按天；不传时为整份。 */
+  scope?: TripEditScope;
   client_mutation_id: string;
 }

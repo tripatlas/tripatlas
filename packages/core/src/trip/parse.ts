@@ -10,6 +10,8 @@ import type { Trip } from './types.js';
 
 export interface ParseTripOptions {
   plan: TripPlanContext;
+  /** 仅生成（新建行程）路径使用：要求模型返回的天数等于目标天数；编辑/导入不传。 */
+  expectedDays?: number;
 }
 
 /** 输出解析失败类型（用于界面提示与后续失败统计）。 */
@@ -192,7 +194,7 @@ export function parseTripValue(value: unknown, options: ParseTripOptions): Parse
   root = sanitizeModelCoords(root);
   // 完整行程允许模型自造提醒分类：校验前先归一到允许分类（补丁 addReminder 不走这里）。
   const prepared = coerceReminderCategories(root);
-  const validationIssues = validateTrip(prepared, plan);
+  const validationIssues = validateTrip(prepared, plan, options.expectedDays !== undefined ? { expectedDays: options.expectedDays } : undefined);
   const blocking = blockingOf(validationIssues);
   if (blocking.length > 0) {
     return {

@@ -156,7 +156,18 @@ export {
   type ExpenseSummaryView,
   type ExpenseSummaryGroup,
 } from './services/expenseService.js';
-export type { DraftService } from './services/draftService.js';
+export { createDraftService, type DraftService } from './services/draftService.js';
+export {
+  addDaysToIsoDate,
+  computeDraftPlanSync,
+  describeDraftPlanSync,
+  planDayCount,
+  planDaysFromRange,
+  type DraftPlanSync,
+  type DraftPlanSyncResult,
+  type PlanDaySyncInput,
+  type PlanDaySyncPatch,
+} from './services/draftPlanSync.js';
 export type {
   DraftGeometryCandidate,
   DraftGeometryInput,

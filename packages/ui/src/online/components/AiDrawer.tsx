@@ -5,7 +5,8 @@
  * 1. 平台 AI：基于当前行程生成修改草稿，生成后打开草稿工作台查看对比修改；
  * 2. 外部 AI：MCP 直连（平台开启时），或复制修改提示词后粘贴 {reply, ops} / 完整行程生成草稿。
  *
- * 局部范围（某一天 / 交通 / 住宿 / 预算 / 只要样式）暂不支持，统一置灰。
+ * 修改范围：默认全选（整份行程）；点具体日期后只改所选日期（可多选），
+ * 范围随请求传给平台 AI / 本地 AI，并写进外部 AI 提示词、在应用补丁/整份 JSON 时校验。
  */
 import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -19,9 +20,11 @@ import Typography from '@mui/material/Typography';
 import { Icon } from './Icon.js';
 
 import {
+  addDaysToIsoDate,
   buildTripFullEditPrompt,
   buildTripPatchPrompt,
   buildTripPatchRepairPrompt,
+  checkTripInEditScope,
   isTripV1,
   parseTripPatchOutput,
   prepareStoredTrip,
@@ -30,6 +33,7 @@ import {
   tripPlanContextFromPlan,
   tripPlanContextFromTrip,
   type Trip,
+  type TripEditScope,
 } from '@tripatlas/core';
 import type { TripData } from '@tripatlas/core/types';
 
@@ -53,27 +57,58 @@ import { newId } from '../lib/format.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 
 /** 场景卡 ID。 */
-type ScenarioId = 'plan' | 'tired' | 'rain' | 'budget' | 'restyle' | 'recolor';
+type ScenarioId = 'plan' | 'tired' | 'rain' | 'budget' | 'restyle' | 'addDay' | 'removeDay';
 
 /** 场景卡文案（选中即用，点卡片即选中）。 */
 const SCENARIO_LABELS: Readonly<Record<ScenarioId, string>> = {
   plan: '帮我排一版',
   tired: '这天太赶了',
-  rain: '下雨备选',
+  rain: '雨天替换方案',
   budget: '预算超了',
-  restyle: '换个风格',
-  recolor: '只调颜色',
+  restyle: '换个写法',
+  addDay: '多玩一天',
+  removeDay: '少玩一天',
 };
 
-/** 场景卡对应的修改诉求句。 */
-const SCENARIO_GUIDE: Readonly<Record<ScenarioId, string>> = {
-  plan: '帮我重新排一版更省心的安排',
-  tired: '这一天太赶了，帮我安排得宽松顺路一些',
-  rain: '帮我准备一个下雨时的备选方案',
-  budget: '预算超了，帮我把整体花费压下来',
-  restyle: '帮我换一个更合我口味的内容风格',
-  recolor: '只调整整体配色，内容不要改',
-};
+/** 会改变总天数的结构类场景：仅「全选」范围可用。 */
+const STRUCTURAL_SCENARIOS: ReadonlySet<ScenarioId> = new Set<ScenarioId>(['addDay', 'removeDay']);
+
+function isStructuralScenario(id: ScenarioId): boolean {
+  return STRUCTURAL_SCENARIOS.has(id);
+}
+
+/** 场景卡对应的修改诉求句（随所选日期范围变化）。 */
+function buildScenarioGuide(id: ScenarioId, scopeDays: number[] | null, dayCount: number): string {
+  const selected = scopeDays ? `第 ${scopeDays.join('、')} 天` : '';
+  switch (id) {
+    case 'plan':
+      return scopeDays
+        ? `帮我重新安排所选日期（${selected}），其余天保持不变`
+        : '帮我重新排一版更省心的安排';
+    case 'tired':
+      return scopeDays
+        ? `所选日期（${selected}）安排得太赶了，帮我安排得宽松顺路一些，其余天保持不变`
+        : dayCount > 1
+          ? '行程安排得太赶了，帮我整体安排得宽松顺路一些'
+          : '这一天太赶了，帮我安排得宽松顺路一些';
+    case 'rain':
+      return scopeDays
+        ? `把所选日期（${selected}）改成下雨天的替换方案，直接替换当天原本的户外安排，其余天保持不变`
+        : '把行程中容易受下雨影响的户外安排，直接替换成下雨天的备选方案';
+    case 'budget':
+      return scopeDays
+        ? `所选日期（${selected}）花费超了，帮我把这几天的花费压下来，其余天保持不变`
+        : '预算超了，帮我把整体花费压下来';
+    case 'restyle':
+      return scopeDays
+        ? `把所选日期（${selected}）的文字说明和行程节奏换个更合我口味的写法，地点和花费不变，其余天保持不变`
+        : '把整份行程的文字说明和节奏换个更合我口味的写法，地点和花费不变';
+    case 'addDay':
+      return '帮我在这份行程里多加一天，重新安排每天的节奏、住宿和返程，总天数比现在多 1 天';
+    case 'removeDay':
+      return '帮我从这份行程里压缩掉一天，重新安排每天的节奏、住宿和返程，总天数比现在少 1 天';
+  }
+}
 
 /** 抽屉属性。 */
 export interface AiDrawerProps {
@@ -93,15 +128,14 @@ export interface AiDrawerProps {
 }
 
 /** 场景卡顺序。 */
-const SCENARIO_ORDER: readonly ScenarioId[] = ['plan', 'tired', 'rain', 'budget', 'restyle', 'recolor'];
-
-/** 暂不支持的局部范围（显示但置灰）。 */
-const DISABLED_SCOPES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'day', label: '某一天' },
-  { value: 'transport', label: '交通' },
-  { value: 'stay', label: '住宿' },
-  { value: 'budget', label: '预算' },
-  { value: 'style', label: '只要样式' },
+const SCENARIO_ORDER: readonly ScenarioId[] = [
+  'plan',
+  'tired',
+  'rain',
+  'budget',
+  'restyle',
+  'addDay',
+  'removeDay',
 ];
 
 /** 默认通道状态。 */
@@ -139,7 +173,8 @@ export function AiDrawer({
   const mcp = useMcpAccess(open);
   const [options, setOptions] = useState<AiGenerationOptionsView | null>(null);
   const [source, setSource] = useState<AiGenerationSource | ''>('');
-  const [scenarioRequirement, setScenarioRequirement] = useState('');
+  /** 修改范围：null = 全选（整份行程）；数组 = 只改这些天（1 起、去重升序）。 */
+  const [scopeDays, setScopeDays] = useState<number[] | null>(null);
   const [requirement, setRequirement] = useState('');
   const [platformBusy, setPlatformBusy] = useState(false);
   const [platformError, setPlatformError] = useState<string | null>(null);
@@ -163,6 +198,47 @@ export function AiDrawer({
   const canWrite = permissions.can('itinerary:write');
 
   const planTitle = (trip.title ?? '').trim() || '我的行程';
+
+  /** 只有结构合法的 Trip 真源才能编辑；接口降级/旧数据传入的空对象或视图一律视为不可编辑。 */
+  const editableBaseTrip = useMemo(() => (baseTrip && isTripV1(baseTrip) ? baseTrip : null), [baseTrip]);
+  const dayCount = editableBaseTrip?.days.length ?? trip.days.length;
+  const editScope = useMemo<TripEditScope>(
+    () => (scopeDays === null ? { kind: 'all' } : { kind: 'days', day_nos: scopeDays }),
+    [scopeDays],
+  );
+  const scenarioGuide = useMemo(
+    () => buildScenarioGuide(scenario, scopeDays, dayCount),
+    [dayCount, scenario, scopeDays],
+  );
+
+  // 基准版本或行程天数变化时，裁掉已不存在的日期；选满全部天数则折叠回全选。
+  useEffect(() => {
+    setScopeDays((prev) => {
+      if (prev === null) return null;
+      const next = prev.filter((n) => Number.isInteger(n) && n >= 1 && n <= dayCount);
+      if (next.length === 0 || next.length >= dayCount) return null;
+      return next.length === prev.length ? prev : next;
+    });
+  }, [dayCount]);
+
+  // 结构类场景只允许整份范围；切到具体日期时退回当天节奏场景。
+  useEffect(() => {
+    if (scopeDays !== null && isStructuralScenario(scenario)) setScenario('tired');
+  }, [scenario, scopeDays]);
+
+  const toggleDayScope = useCallback(
+    (dayNo: number): void => {
+      setScopeDays((prev) => {
+        if (prev === null) return [dayNo];
+        const next = prev.includes(dayNo)
+          ? prev.filter((n) => n !== dayNo)
+          : [...prev, dayNo].sort((a, b) => a - b);
+        if (next.length === 0 || next.length >= dayCount) return null;
+        return next;
+      });
+    },
+    [dayCount],
+  );
 
   /** 生成 / 应用草稿后打开草稿工作台（默认对比修改视图）。 */
   const openDraft = useCallback(
@@ -276,13 +352,14 @@ export function AiDrawer({
     setPlatformBusy(true);
     setPlatformError(null);
     setPlatformStatus('正在提交…');
-    const parts = [scenarioRequirement.trim(), requirement.trim()].filter(Boolean);
+    const parts = [scenarioGuide.trim(), requirement.trim()].filter(Boolean);
     try {
       const job = await services.ai.startGeneration(planId, {
         source,
         mode: 'edit',
         ...(baseVersionId !== undefined ? { base_version_id: baseVersionId } : {}),
-        extra_requirements: parts.join('\n') || SCENARIO_GUIDE[scenario],
+        extra_requirements: parts.join('\n'),
+        scope: editScope,
         client_mutation_id: newId('mut'),
       });
       setJobId(job.id);
@@ -292,16 +369,19 @@ export function AiDrawer({
       setPlatformStatus('');
       setPlatformError(cause instanceof Error ? cause.message : '提交生成任务失败');
     }
-  }, [baseVersionId, planId, platformBusy, requirement, scenario, scenarioRequirement, source]);
+  }, [baseVersionId, editScope, planId, platformBusy, requirement, scenarioGuide, source]);
 
   const mcpAccess = mcp.access;
   const mcpEndpoint = mcpAccess?.endpoint ?? channels.mcp.endpoint;
   const mcpEnabled = Boolean(channels.mcp.enabled || mcpAccess?.enabled);
   const mcpReady = Boolean(mcpEnabled && mcpAccess?.has_token && mcpAccess?.token);
-  const mcpRequirement = useMemo(
-    () => [SCENARIO_GUIDE[scenario], requirement.trim()].filter(Boolean).join('\n'),
-    [scenario, requirement],
-  );
+  const mcpRequirement = useMemo(() => {
+    const scopeLine =
+      scopeDays === null
+        ? ''
+        : `修改范围：只改第 ${scopeDays.join('、')} 天，其余天保持不变，不能增减总天数或改动全局字段。`;
+    return [scopeLine, scenarioGuide, requirement.trim()].filter(Boolean).join('\n');
+  }, [requirement, scenarioGuide, scopeDays]);
   const mcpPrompt = useMemo(
     () =>
       buildMcpPrompt({
@@ -318,14 +398,12 @@ export function AiDrawer({
     setPromptCopied(false);
   }, [mcpPrompt]);
 
-  /** 只有结构合法的 Trip 真源才能编辑；接口降级/旧数据传入的空对象或视图一律视为不可编辑。 */
-  const editableBaseTrip = useMemo(() => (baseTrip && isTripV1(baseTrip) ? baseTrip : null), [baseTrip]);
-
   /** 补丁提示词使用的计划上下文：优先用计划资料，退而用当前行程真源推导。 */
   const editPlanContext = useMemo(() => {
     if (plan !== undefined && plan !== null) return tripPlanContextFromPlan(plan);
     return editableBaseTrip ? tripPlanContextFromTrip(editableBaseTrip) : null;
   }, [editableBaseTrip, plan]);
+  const scopeStartDate = useMemo(() => editPlanContext?.date_from?.trim() ?? '', [editPlanContext]);
 
   /** 不依赖 MCP 的局部补丁提示词：外部 AI 只需回 {reply, ops}。 */
   const externalPatchPrompt = useMemo(() => {
@@ -335,8 +413,9 @@ export function AiDrawer({
       version_no: baseVersionNo ?? 1,
       current_trip: editableBaseTrip,
       extra_requirements: mcpRequirement,
+      scope: editScope,
     });
-  }, [editableBaseTrip, baseVersionNo, editPlanContext, mcpRequirement]);
+  }, [editScope, editableBaseTrip, baseVersionNo, editPlanContext, mcpRequirement]);
 
   const patchPromptCopied = externalPatchPrompt !== '' && copiedPatchPrompt === externalPatchPrompt;
   const patchPromptDirty = copiedPatchPrompt !== null && copiedPatchPrompt !== externalPatchPrompt;
@@ -349,35 +428,42 @@ export function AiDrawer({
       version_no: baseVersionNo ?? 1,
       current_trip: editableBaseTrip,
       extra_requirements: mcpRequirement,
+      scope: editScope,
     });
-  }, [editableBaseTrip, baseVersionNo, editPlanContext, mcpRequirement]);
+  }, [editScope, editableBaseTrip, baseVersionNo, editPlanContext, mcpRequirement]);
   const fullPromptCopied = externalFullPrompt !== '' && copiedFullPrompt === externalFullPrompt;
   const fullPromptDirty = copiedFullPrompt !== null && copiedFullPrompt !== externalFullPrompt;
 
   /** 本次补丁提示词实际携带的切片范围（与 buildTripPatchPrompt 内部使用同一函数）。 */
   const editSlice = useMemo(() => {
     if (!editableBaseTrip || !editPlanContext) return null;
-    return sliceTripForEdit(editableBaseTrip, editPlanContext, mcpRequirement);
-  }, [editableBaseTrip, editPlanContext, mcpRequirement]);
+    return sliceTripForEdit(editableBaseTrip, editPlanContext, mcpRequirement, editScope);
+  }, [editScope, editableBaseTrip, editPlanContext, mcpRequirement]);
 
   const patchPromptScope = useMemo(() => {
     if (!editSlice) return [];
+    const daysInSlice = editSlice.related_days.length > 0 ? editSlice.related_days.length : dayCount;
+    const scopeLabel =
+      scopeDays === null
+        ? `整份行程（${daysInSlice} 天）`
+        : `只改第 ${scopeDays.join('、')} 天`;
     return [
-      editSlice.related_days.length > 0 ? `第 ${editSlice.related_days.join('、')} 天` : '整份行程',
+      scopeLabel,
       `${Object.keys(editSlice.places).length} 个地点`,
       `${editSlice.nights.length} 晚住宿`,
       '预算摘要',
+      ...(editSlice.extras && editSlice.extras.length > 0 ? [`${editSlice.extras.length} 项其他花费`] : []),
       ...(editSlice.reminders && editSlice.reminders.length > 0 ? [`${editSlice.reminders.length} 条提醒`] : []),
     ];
-  }, [editSlice]);
+  }, [dayCount, editSlice, scopeDays]);
 
   /** 粘贴即预检：合法时给出改动摘要，非法时立即显示原因。 */
   const parsedExternalPatch = useMemo(() => {
     if (!editableBaseTrip || !editPlanContext || patchMode !== 'patch') return null;
     const raw = externalPatchText.trim();
     if (!raw) return null;
-    return parseTripPatchOutput(raw, { plan: editPlanContext, base_trip: editableBaseTrip });
-  }, [editableBaseTrip, editPlanContext, externalPatchText, patchMode]);
+    return parseTripPatchOutput(raw, { plan: editPlanContext, base_trip: editableBaseTrip, scope: editScope });
+  }, [editScope, editableBaseTrip, editPlanContext, externalPatchText, patchMode]);
 
   const externalPatchSummary = useMemo(
     () =>
@@ -405,6 +491,15 @@ export function AiDrawer({
           travelers: 1,
         },
       );
+      if (editableBaseTrip) {
+        const scopeIssues = checkTripInEditScope(editableBaseTrip, compiled.trip, editScope);
+        if (scopeIssues.length > 0) {
+          return {
+            ok: false,
+            message: `整份行程超出修改范围：${scopeIssues[0]?.message ?? '只能修改所选日期'}`,
+          };
+        }
+      }
       return {
         ok: true,
         trip: compiled.trip,
@@ -418,7 +513,7 @@ export function AiDrawer({
         message: cause instanceof Error ? cause.message : '行程校验未通过，请检查内容后重试',
       };
     }
-  }, [editPlanContext, fullJsonText, patchMode]);
+  }, [editPlanContext, editScope, editableBaseTrip, fullJsonText, patchMode]);
 
   /** 应用外部 AI 返回的补丁：校验后先落成待审草稿，再打开草稿工作台。 */
   const handleApplyExternalPatch = useCallback(async (): Promise<void> => {
@@ -438,7 +533,11 @@ export function AiDrawer({
       setExternalPatchError('请先粘贴外部 AI 返回的 JSON 补丁');
       return;
     }
-    const parsed = parseTripPatchOutput(raw, { plan: editPlanContext, base_trip: editableBaseTrip });
+    const parsed = parseTripPatchOutput(raw, {
+      plan: editPlanContext,
+      base_trip: editableBaseTrip,
+      scope: editScope,
+    });
     if (!parsed.ok) {
       setExternalPatchError(parsed.message);
       setExternalPatchFailureKind(parsed.failure_kind ?? null);
@@ -469,6 +568,7 @@ export function AiDrawer({
     baseVersionId,
     canWrite,
     editPlanContext,
+    editScope,
     externalPatchText,
     onClose,
     openDraft,
@@ -615,52 +715,83 @@ export function AiDrawer({
           <Paper variant="outlined" className="ta-generate-block">
             <div className="ta-flow-field">
               <div className="ta-flow-field__label">改哪儿</div>
-              <div className="ta-choice-row">
+              <div className="ta-choice-row" role="group" aria-label="修改范围">
                 <button
                   type="button"
-                  className="ta-choice-chip ta-choice-chip--selected"
+                  className={`ta-choice-chip${scopeDays === null ? ' ta-choice-chip--selected' : ''}`}
                   data-testid="ai-scope-all"
-                  aria-pressed="true"
+                  aria-pressed={scopeDays === null}
+                  disabled={scopeDays !== null}
+                  aria-disabled={scopeDays !== null}
+                  title={
+                    scopeDays !== null
+                      ? '已选具体日期；取消全部已选日期后可恢复全选'
+                      : '修改整份行程'
+                  }
+                  onClick={() => setScopeDays(null)}
                 >
-                  整份
+                  全选
                 </button>
-                {DISABLED_SCOPES.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className="ta-choice-chip"
-                    aria-disabled="true"
-                    disabled
-                    data-testid={`ai-scope-${option.value}`}
-                    title="暂不支持局部修改，当前基于整份行程生成修改草稿"
-                  >
-                    {option.label}
-                  </button>
-                ))}
+                {Array.from({ length: Math.max(0, dayCount) }, (_, index) => index + 1).map((dayNo) => {
+                  const selected = scopeDays?.includes(dayNo) ?? false;
+                  const muted = scopeDays === null;
+                  const dateIso = scopeStartDate ? addDaysToIsoDate(scopeStartDate, dayNo - 1) : null;
+                  const label = `第 ${dayNo} 天${dateIso ? ` · ${dateIso.slice(5)}` : ''}`;
+                  return (
+                    <button
+                      key={dayNo}
+                      type="button"
+                      className={`ta-choice-chip${
+                        selected ? ' ta-choice-chip--selected' : muted ? ' ta-choice-chip--muted' : ''
+                      }`}
+                      data-testid={`ai-scope-day-${dayNo}`}
+                      aria-pressed={selected}
+                      title={
+                        muted
+                          ? `点一下只改第 ${dayNo} 天`
+                          : selected
+                            ? `取消选择第 ${dayNo} 天`
+                            : `选择第 ${dayNo} 天`
+                      }
+                      onClick={() => toggleDayScope(dayNo)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
-              <p className="ta-generate-block__hint" style={{ marginTop: 0 }}>
-                当前会基于当前行程生成修改草稿并生成新版本。
+              <p
+                className="ta-generate-block__hint"
+                style={{ marginTop: 0 }}
+                data-testid="ai-scope-hint"
+              >
+                {scopeDays === null
+                  ? `将改整份行程（共 ${dayCount} 天）。点任意日期可改为只改那一天，支持多选。`
+                  : `将只改第 ${scopeDays.join('、')} 天，其余 ${Math.max(0, dayCount - scopeDays.length)} 天保持不变；取消全部已选日期会回到全选。`}
               </p>
             </div>
 
             <div className="ta-flow-field">
               <div className="ta-flow-field__label">想干什么</div>
               <div className="ta-scenario-grid ta-ai-scenarios">
-                {SCENARIO_ORDER.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`ta-choice-chip ta-scenario-chip${scenario === id ? ' ta-choice-chip--selected' : ''}`}
-                    data-testid={`ai-scenario-${id}`}
-                    aria-pressed={scenario === id}
-                    onClick={() => {
-                      setScenario(id);
-                      setScenarioRequirement(SCENARIO_GUIDE[id]);
-                    }}
-                  >
-                    {SCENARIO_LABELS[id]}
-                  </button>
-                ))}
+                {SCENARIO_ORDER.map((id) => {
+                  const structuralLocked = scopeDays !== null && isStructuralScenario(id);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`ta-choice-chip ta-scenario-chip${scenario === id ? ' ta-choice-chip--selected' : ''}`}
+                      data-testid={`ai-scenario-${id}`}
+                      aria-pressed={scenario === id}
+                      disabled={structuralLocked}
+                      aria-disabled={structuralLocked}
+                      title={structuralLocked ? '加减天数需要选择“全选”范围' : undefined}
+                      onClick={() => setScenario(id)}
+                    >
+                      {SCENARIO_LABELS[id]}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -727,7 +858,8 @@ export function AiDrawer({
                 </button>
               </div>
               <p className="ta-generate-block__hint" style={{ marginTop: 12 }}>
-                会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；计划名称、日期、人数与账单不受影响。生成后打开草稿工作台对比修改，可确认采纳或打回，旧版本保留可恢复。
+                会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；当前范围：
+                {scopeDays === null ? '整份行程' : `只改第 ${scopeDays.join('、')} 天`}。生成过程不会修改计划资料；若草稿增减了天数，采纳后才会同步计划返回日期（出发日期不变，返回日期按实际天数重算），预算上限、人数与出发地不会自动调整。生成后打开草稿工作台对比修改，可确认采纳或打回，旧版本保留可恢复。
               </p>
             </Paper>
           </div>
@@ -819,7 +951,10 @@ export function AiDrawer({
                       disabledHint={!mcpReady ? '先完成上面的连接配置，再复制使用提示词。' : null}
                     />
                     <p className="ta-ai-muted-note" data-testid="ai-mcp-existing-note">
-                      该计划已有行程（v{baseVersionNo ?? 1}）：AI 会按计划资料生成一份新的整份草稿，采纳后替换当前版本；不会自动修改正式行程。
+                      该计划已有行程（v{baseVersionNo ?? 1}）：AI 会按修改范围提交一份新的整份草稿，采纳后替换当前版本；不会自动修改正式行程。
+                      {scopeDays === null
+                        ? '当前为全选范围（整份行程）。'
+                        : `当前只改第 ${scopeDays.join('、')} 天；提交整份草稿时请保持其余天与全局设置不变。`}
                     </p>
                     <p className="ta-ai-muted-note">
                       AI 提交后会返回草稿链接，打开后可查看对比修改并确认采纳；也可以回到计划页的「草稿」Tab 查看。

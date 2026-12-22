@@ -130,7 +130,17 @@ describe('行程编译器（张家界黄金样例）', () => {
     expect(codes).toContain('TRIP_PLACEHOLDER_HOTEL');
     expect(codes).toContain('TRIP_MISSING_RETURN');
     expect(codes).toContain('TRIP_UNKNOWN_PLACE');
-    const wrongDays = validateTrip({ ...ZHANGJIAJIE_GOLDEN, days: ZHANGJIAJIE_GOLDEN.days.slice(0, 3) }, ZHANGJIAJIE_PLAN);
+    // 日常编辑/导入以行程自身天数为准；只有显式声明目标天数（生成/新建）时才校验天数一致。
+    const relaxedDays = validateTrip(
+      { ...ZHANGJIAJIE_GOLDEN, days: ZHANGJIAJIE_GOLDEN.days.slice(0, 3) },
+      ZHANGJIAJIE_PLAN,
+    );
+    expect(relaxedDays.some((i) => i.code === 'TRIP_DAY_COUNT')).toBe(false);
+    const wrongDays = validateTrip(
+      { ...ZHANGJIAJIE_GOLDEN, days: ZHANGJIAJIE_GOLDEN.days.slice(0, 3) },
+      ZHANGJIAJIE_PLAN,
+      { expectedDays: 4 },
+    );
     expect(wrongDays.some((i) => i.code === 'TRIP_DAY_COUNT' && i.severity === 'blocking')).toBe(true);
   });
 

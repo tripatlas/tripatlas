@@ -29,6 +29,20 @@ import {
   type AiGenerationRunner,
 } from './generationService.js';
 
+/** 编辑范围：整份或按天（天号范围在编辑任务创建时按基准行程再校验）。 */
+const editScopeSchema = z.union([
+  z.object({ kind: z.literal('all') }).strict(),
+  z
+    .object({
+      kind: z.literal('days'),
+      day_nos: z
+        .array(z.number().int().min(1).max(AI_GENERATION_LIMITS.maxDays))
+        .min(1)
+        .max(AI_GENERATION_LIMITS.maxDays),
+    })
+    .strict(),
+]);
+
 /** 提交生成任务 schema。 */
 const createGenerationSchema = z
   .object({
@@ -42,6 +56,7 @@ const createGenerationSchema = z
       .max(AI_GENERATION_LIMITS.maxExtraRequirements, `最多 ${AI_GENERATION_LIMITS.maxExtraRequirements} 字`)
       .optional(),
     days: z.number().int().min(1).max(AI_GENERATION_LIMITS.maxDays).optional(),
+    scope: editScopeSchema.optional(),
     client_mutation_id: z.string().trim().min(1).max(128),
   })
   .strict();

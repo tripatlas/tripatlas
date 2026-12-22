@@ -5,10 +5,11 @@
  */
 import { flattenAiPrompt, type AiLayeredPrompt } from '../services/aiProtocol.js';
 import { compileTrip, type CompileTripResult } from './compile.js';
-import { applyTripOps, TripOpError, type TripOp } from './ops.js';
+import { applyTripOps, TripOpError, TripOpScopeError, type TripOp } from './ops.js';
+import { checkTripInEditScope, normalizeTripEditScope } from './scope.js';
 import { extractJsonArray, extractJsonObject, formatTripIssues, type ParseTripFailure } from './parse.js';
 import { planLines, type TripPromptInput } from './prompt.js';
-import type { Trip, TripCoords, TripDay, TripPlace } from './types.js';
+import type { Trip, TripCoords, TripDay, TripEditScope, TripPlace } from './types.js';
 import { mergeTripIssues } from './diagnostics.js';
 import { normalizeTripCoords, validateTrip } from './validate.js';
 import { validateTripData } from './validation/validate.js';
@@ -19,6 +20,8 @@ export interface TripPatchPromptInput {
   version_no: number;
   current_trip: Trip;
   extra_requirements?: string;
+  /** 本次修改范围；缺省按修改要求推断（兼容旧调用）。 */
+  scope?: TripEditScope;
 }
 
 export interface TripEditSlice {
@@ -27,13 +30,34 @@ export interface TripEditSlice {
   summary?: string[];
   /** 全部提醒；追加提醒请用 addReminder，不要覆盖整组。 */
   reminders?: Trip['reminders'];
+  /** 额外开销（预算项来源之一）；修改预算时需可见，缺省不输出。 */
+  extras?: Trip['extras'];
+  /** 本次修改范围（仅显式传入时输出）。 */
+  scope?: TripEditScope;
   /** 本次随提示词发送给模型的天数（1 起）。 */
   related_days: number[];
   days: TripDay[];
   places: Record<string, TripPlace>;
   /** 全部晚次的住宿摘要，保证模型知道跨天链条。 */
   nights: Array<{ day_no: number; area: string; area_name: string; hotel?: string; hotel_name?: string }>;
-  budget: { low: number; high: number; status: string; message: string };
+  budget: {
+    low: number;
+    high: number;
+    per_person: number;
+    status: string;
+    message: string;
+    by_category: Array<{ category: string; count: number; low: number; high: number; avg: number }>;
+  };
+}
+
+/** 把修改范围转成给模型看的中文说明。 */
+export function describeTripEditScope(scope: TripEditScope | undefined, dayCount: number): string {
+  const normalized = normalizeTripEditScope(scope);
+  if (normalized.kind === 'days') {
+    const days = normalized.day_nos.filter((n) => n >= 1 && n <= dayCount);
+    if (days.length > 0) return `只修改第 ${days.join('、')} 天（其余天、全局字段与天数保持不变）`;
+  }
+  return '修改整份行程（可增删或重排天数）';
 }
 
 const CN_NUM: Record<string, number> = {
@@ -60,11 +84,26 @@ function mentionedDays(text: string, dayCount: number): number[] {
   return [...found].sort((a, b) => a - b);
 }
 
-/** 按修改要求挑选相关天与地点，构建精简编辑切片。 */
-export function sliceTripForEdit(trip: Trip, plan: TripPromptInput['plan'], requirements: string): TripEditSlice {
+/** 按修改范围（或旧逻辑：按修改要求）挑选相关天与地点，构建精简编辑切片。 */
+export function sliceTripForEdit(
+  trip: Trip,
+  plan: TripPromptInput['plan'],
+  requirements: string,
+  scope?: TripEditScope,
+): TripEditSlice {
   const text = requirements ?? '';
-  const selected = new Set<number>(mentionedDays(text, trip.days.length));
-  if (text.trim()) {
+  const normalizedScope = scope ? normalizeTripEditScope(scope) : null;
+  const selected = new Set<number>();
+  if (normalizedScope?.kind === 'days') {
+    for (const dayNo of normalizedScope.day_nos) {
+      if (dayNo >= 1 && dayNo <= trip.days.length) selected.add(dayNo);
+    }
+  } else if (normalizedScope?.kind === 'all') {
+    for (let d = 1; d <= trip.days.length; d += 1) selected.add(d);
+  } else {
+    for (const dayNo of mentionedDays(text, trip.days.length)) selected.add(dayNo);
+  }
+  if (!normalizedScope && text.trim()) {
     trip.days.forEach((day, index) => {
       const ids = new Set<string>();
       for (const step of day.steps) ids.add(step.place);
@@ -81,7 +120,7 @@ export function sliceTripForEdit(trip: Trip, plan: TripPromptInput['plan'], requ
       if (day.title.length >= 4 && text.includes(day.title)) selected.add(index + 1);
     });
   }
-  // 没有任何线索时给全部天（仍只给必要字段）
+  // 没有任何线索（或范围为空）时给全部天（仍只给必要字段）
   if (selected.size === 0) for (let d = 1; d <= trip.days.length; d += 1) selected.add(d);
   const related = [...selected].sort((a, b) => a - b);
   const placeIds = new Set<string>();
@@ -117,6 +156,8 @@ export function sliceTripForEdit(trip: Trip, plan: TripPromptInput['plan'], requ
     title: trip.title,
     ...(trip.summary && trip.summary.length > 0 ? { summary: trip.summary } : {}),
     ...(trip.reminders && trip.reminders.length > 0 ? { reminders: trip.reminders } : {}),
+    ...(trip.extras && trip.extras.length > 0 ? { extras: trip.extras } : {}),
+    ...(normalizedScope ? { scope: normalizedScope } : {}),
     related_days: related,
     days: related.map((n) => trip.days[n - 1]).filter((d): d is TripDay => Boolean(d)),
     places,
@@ -124,8 +165,10 @@ export function sliceTripForEdit(trip: Trip, plan: TripPromptInput['plan'], requ
     budget: {
       low: compiled.summary.low,
       high: compiled.summary.high,
+      per_person: compiled.summary.per_person,
       status: compiled.budget.status,
       message: compiled.budget.message,
+      by_category: compiled.summary.by_category,
     },
   };
 }
@@ -151,6 +194,10 @@ const OPS_GUIDE = `可用操作（ops 数组按顺序执行，未涉及的内容
 - {"op":"setReminders","reminders":[{"category":"订票时机|避寒|穿衣|关键节点|风险|吃食","text":"…"}]}（整组替换，仅在用户明确要求重写/清空全部提醒时使用）
 - {"op":"addReminder","reminder":{"category":"订票时机|避寒|穿衣|关键节点|风险|吃食","text":"…"}}（在现有提醒后追加一条；要求「加一条提醒」时必须用它，不要用 setReminders 覆盖已有提醒）
 - {"op":"setExtras","extras":[{"day":2,"label":"…","low":0,"high":0}]}
+- {"op":"replaceDay","day_no":2,"day":{"title":"…","steps":[{"place":"地点 id","do":"…"}],"meals":{},"night":{"area":"片区地点 id","cost":{"low":120,"high":200}},"note":"…"}}（整日替换；只改选中日时可用，新天 steps 至少 1 步、步骤 id 全局唯一可省略由程序生成）
+- {"op":"addDay","day_no":3,"day":{…同上结构…}}（在 day_no 位置插入一天，缺省追加到末尾；仅整份范围可用）
+- {"op":"removeDay","day_no":2}（仅整份范围可用；至少保留 1 天；删除后其余天自动前移、日期与预算重算）
+- {"op":"reorderDay","from_day_no":2,"to_day_no":4}（仅整份范围可用）
 金额为人民币元整数、low ≤ high；move/ticket/meal 默认按人，night 默认按组。步骤 id 必须全局唯一（新增步骤可省略 id，由程序生成）。可选 start_time 为 24 小时 HH:MM；steps 的 slot 必须单调 morning→afternoon→evening，step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs（系统会转换），不确定就省略，不要编造；地点 name 用地图可搜索的真实名称，禁止编造「XX餐馆聚集区」「XX住宿片区」「XX镇本地餐馆」等聚合名，餐饮无具体店名时用真实街道 / 美食街 / 商圈名。`;
 
 /**
@@ -158,7 +205,7 @@ const OPS_GUIDE = `可用操作（ops 数组按顺序执行，未涉及的内容
  * 计划资料、相关切片与本次修改要求只出现在 user 消息中。
  */
 export function buildTripPatchLayeredPrompt(input: TripPatchPromptInput): AiLayeredPrompt {
-  const slice = sliceTripForEdit(input.current_trip, input.plan, input.extra_requirements ?? '');
+  const slice = sliceTripForEdit(input.current_trip, input.plan, input.extra_requirements ?? '', input.scope);
   const payload = {
     version_no: input.version_no,
     slice,
@@ -172,7 +219,7 @@ export function buildTripPatchLayeredPrompt(input: TripPatchPromptInput): AiLaye
       '【输出示例（内容仅示意格式）】',
       '{"reply":"第二天下午改走杨家界慢线","ops":[{"op":"setStepDo","step_id":"d2-3","do":"杨家界慢慢走，看天然长城"},{"op":"addReminder","reminder":{"category":"穿衣","text":"穿防滑徒步鞋"}}]}',
       '',
-      '约束：只改与要求相关的部分；修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；新增或修改地点时尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
+      '约束：只改与要求相关的部分；若用户消息给出【修改范围】，只允许修改该范围内的内容，范围外的天、全局字段和整份结构操作会被程序拒绝；要改某天金额请改该天的餐食/住宿/交通或地点门票等真实载体，不要编造价格凑预算，增减天数时同步重排住宿、返程与预算。修改后仍必须满足：每天 steps 有序且首尾交通合理、steps 的 slot 单调 morning→afternoon→evening、已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退、餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地、非最后一天有 night、住宿与预算自洽；新增或修改地点时尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）；新增地点先用 upsertPlace。若要求只是询问信息、无需改动，返回空 ops 并在 reply 中回答。',
       '',
       '只输出一个 JSON 对象，格式：{"reply":"一句话说明改了什么","ops":[…]}（不要解释、不要代码围栏）。',
     ].join('\n'),
@@ -181,11 +228,14 @@ export function buildTripPatchLayeredPrompt(input: TripPatchPromptInput): AiLaye
         role: 'user',
         content: [
           '【旅行需求】',
-          ...planLines(input.plan),
+          ...planLines({ ...input.plan, days: input.current_trip.days.length }),
           '',
-          '【相关切片（包含标题、决策要点、全部提醒、可能与修改相关的天与地点、全部住宿安排；budget 为程序按当前行程算出的合计）】',
+          '【相关切片（包含标题、决策要点、全部提醒、可能与修改相关的天与地点、全部住宿安排、额外开销；budget 为程序按当前行程算出的合计与分类明细）】',
           JSON.stringify(payload),
           '',
+          ...(input.scope
+            ? ['【修改范围】', describeTripEditScope(input.scope, input.current_trip.days.length), '']
+            : []),
           '【修改要求】',
           input.extra_requirements?.trim() || '（未提供具体修改要求）',
         ].join('\n'),
@@ -205,23 +255,27 @@ export interface TripFullEditPromptInput {
   version_no: number;
   current_trip: Trip;
   extra_requirements?: string;
+  scope?: TripEditScope;
 }
 
 /** 整份行程修改提示词：发给外部 AI 要求返回完整行程 JSON。 */
 export function buildTripFullEditPrompt(input: TripFullEditPromptInput): string {
+  const scopeLine = input.scope ? describeTripEditScope(input.scope, input.current_trip.days.length) : '';
+  const scopedDays = input.scope ? normalizeTripEditScope(input.scope).kind === 'days' : false;
   return [
     '你是一位旅行规划师。请在当前行程的基础上按修改要求调整，并输出修改后的完整行程 JSON。',
     '',
     '【旅行需求】',
-    ...planLines(input.plan),
+    ...planLines({ ...input.plan, days: input.current_trip.days.length }),
     '',
     '【当前行程（作者态唯一真源）】',
     JSON.stringify({ version_no: input.version_no, trip: input.current_trip }),
     '',
+    ...(input.scope ? ['【修改范围】', scopeLine, ''] : []),
     '【修改要求】',
     input.extra_requirements?.trim() || '（未提供具体修改要求）',
     '',
-    '约束：保持 "v": 1 与行程结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变；每天 steps 有序且首尾交通合理，steps 的 slot 单调 morning→afternoon→evening，已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地，非最后一天有 night；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不要编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）。',
+    `约束：保持 "v": 1 与行程结构；只改与要求相关的部分，未涉及的步骤 id、地点 id、住宿、餐食与价格尽量保持不变${scopedDays ? '；本次只允许改选中日期，其余天、标题/决策要点/提醒/额外开销与总天数必须原样保留' : ''}；每天 steps 有序且首尾交通合理，steps 的 slot 单调 morning→afternoon→evening，已知时刻写 start_time（24 小时 HH:MM）且 step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐顺序，最后一天有 rail/air 返程到出发地，非最后一天有 night；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs，不确定就省略、不要编造；不要编造酒店名/评分/链接；地点 name 用地图可搜索的真实名称（禁止「XX餐馆聚集区」「XX住宿片区」等虚构聚合名，餐饮用真实街道 / 美食街 / 商圈名）。`,
     '',
     '只输出一个完整行程 JSON 对象（以 {"v":1 开头），不要解释、不要 HTML、不要代码围栏。',
   ].join('\n');
@@ -258,6 +312,10 @@ const OP_KIND_LABELS: Readonly<Record<string, string>> = {
   setReminders: '提醒',
   addReminder: '新增提醒',
   setExtras: '可选消费',
+  replaceDay: '整日替换',
+  addDay: '加一天',
+  removeDay: '删一天',
+  reorderDay: '调整天数顺序',
 };
 
 /** 查找步骤当前所在天（1 起）；找不到返回 null。 */
@@ -280,8 +338,12 @@ export function summarizeTripPatch(ops: readonly TripOp[], baseTrip?: Trip): Tri
   for (const op of ops) {
     const label = OP_KIND_LABELS[op.op] ?? op.op;
     if (!labels.includes(label)) labels.push(label);
-    if ('day_no' in op && Number.isInteger(op.day_no)) dayNos.add(op.day_no);
+    if ('day_no' in op && typeof op.day_no === 'number' && Number.isInteger(op.day_no)) dayNos.add(op.day_no);
     if (op.op === 'moveStep') dayNos.add(op.to_day_no);
+    if (op.op === 'reorderDay') {
+      dayNos.add(op.from_day_no);
+      dayNos.add(op.to_day_no);
+    }
     if (
       baseTrip &&
       (op.op === 'setStepDo' ||
@@ -370,6 +432,8 @@ type TripInputPlan = TripPromptInput['plan'];
 export interface ParseTripPatchOptions {
   plan: TripInputPlan;
   base_trip: Trip;
+  /** 本次修改范围；传入后越界操作会被拒绝（缺省不限制，兼容旧调用）。 */
+  scope?: TripEditScope;
 }
 
 export interface ParseTripPatchSuccess extends CompileTripResult {
@@ -475,18 +539,34 @@ export function parseTripPatchValue(value: unknown, options: ParseTripPatchOptio
   }
   const ops = normalizeModelCoordsFromOps(rawOps as TripOp[]);
   const reply = typeof patch['reply'] === 'string' ? patch['reply'].trim() : '';
+  const scope = options.scope ? normalizeTripEditScope(options.scope) : null;
   let updated: Trip;
   try {
-    updated = applyTripOps(options.base_trip, ops);
+    updated = applyTripOps(options.base_trip, ops, scope ? { scope } : undefined);
   } catch (error) {
-    const message = error instanceof TripOpError ? error.message : error instanceof Error ? error.message : String(error);
+    const isScopeError = error instanceof TripOpScopeError;
+    const message = error instanceof TripOpError || error instanceof TripOpScopeError
+      ? error.message
+      : error instanceof Error ? error.message : String(error);
     return {
       ok: false,
-      message: `补丁无法应用：${message}`,
-      issues: [{ severity: 'blocking', code: 'TRIP_PATCH_INVALID', path: 'ops', message }],
+      message: isScopeError ? `补丁超出修改范围：${message}` : `补丁无法应用：${message}`,
+      issues: [{ severity: 'blocking', code: isScopeError ? 'TRIP_SCOPE_VIOLATION' : 'TRIP_PATCH_INVALID', path: 'ops', message }],
       parsed: true,
       failure_kind: 'invalid_op',
     };
+  }
+  if (scope) {
+    const scopeIssues = checkTripInEditScope(options.base_trip, updated, scope);
+    if (scopeIssues.some((issue) => issue.severity === 'blocking')) {
+      return {
+        ok: false,
+        message: `修改超出修改范围：${formatTripIssues(scopeIssues)}`,
+        issues: scopeIssues,
+        parsed: true,
+        failure_kind: 'validation',
+      };
+    }
   }
   const validationIssues = validateTrip(updated, options.plan);
   const blocking = validationIssues.filter((issue) => issue.severity === 'blocking');

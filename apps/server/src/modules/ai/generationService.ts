@@ -19,6 +19,7 @@ import {
   buildTripPatchLayeredPrompt,
   buildTripValidationRepairPrompt,
   isTripV1,
+  normalizeTripEditScope,
   parseTripOutput,
   parseTripPatchOutput,
   resolveAiGenerationLimits,
@@ -26,6 +27,7 @@ import {
   type AiPromptMessage,
   type AiProviderUsage,
   type Trip,
+  type TripEditScope,
   type TripIssue,
   type TripPromptInput,
 } from '@tripatlas/core';
@@ -113,6 +115,8 @@ export interface CreateGenerationInput {
   base_version_id?: string;
   extra_requirements?: string;
   days?: number;
+  /** 编辑范围：整份或按天；默认整份。 */
+  scope?: TripEditScope;
   client_mutation_id: string;
 }
 
@@ -126,6 +130,8 @@ interface RequestSnapshot {
   version_no?: number;
   /** 基准版本的行程作者态（编辑补丁的基准）。 */
   base_trip?: Trip;
+  /** 编辑范围（仅编辑模式）。 */
+  scope?: TripEditScope;
 }
 
 /** 安全解析 JSON。 */
@@ -344,6 +350,19 @@ export async function createGenerationJob(
       baseTrip = parsed;
     } catch {
       throw new AppError(500, 'INTERNAL_ERROR', {}, '当前行程数据损坏，无法发起改写');
+    }
+    if (input.scope !== undefined) {
+      const scope = normalizeTripEditScope(input.scope);
+      if (scope.kind === 'days') {
+        const maxDay = baseTrip.days.length;
+        if (scope.day_nos.some((dayNo) => dayNo > maxDay)) {
+          throw AppError.validation(
+            { scope: `day_nos 必须在 1–${maxDay} 之间` },
+            '修改范围超出行程天数',
+          );
+        }
+      }
+      snapshot.scope = scope;
     }
     snapshot.mode = 'edit';
     snapshot.base_version_id = baseVersionId;
@@ -739,6 +758,7 @@ export class AiGenerationRunner {
             version_no: snapshot.version_no as number,
             current_trip: baseTrip,
             extra_requirements: snapshot.extra_requirements ?? '',
+            ...(snapshot.scope !== undefined ? { scope: snapshot.scope } : {}),
           })
         : buildTripGenerationLayeredPrompt({
             plan: tripPlan,
@@ -796,8 +816,12 @@ export class AiGenerationRunner {
           accumulateUsage(usage, result.usage);
           const candidate =
             isEdit && baseTrip
-              ? parseTripPatchOutput(result.text, { plan: tripPlan, base_trip: baseTrip })
-              : parseTripOutput(result.text, { plan: tripPlan });
+              ? parseTripPatchOutput(result.text, {
+                  plan: tripPlan,
+                  base_trip: baseTrip,
+                  ...(snapshot.scope !== undefined ? { scope: snapshot.scope } : {}),
+                })
+              : parseTripOutput(result.text, { plan: tripPlan, expectedDays: snapshot.plan.days });
           const entry: Record<string, unknown> = {
             attempt: attemptNo,
             schema: useSchema,

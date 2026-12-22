@@ -219,3 +219,11 @@ export const TRIP_STEP_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,23}$/;
 export const TRIP_SLOTS: readonly TripSlot[] = ['morning', 'afternoon', 'evening'] as const;
 export const TRIP_MEAL_SLOTS: readonly TripMealSlot[] = ['breakfast', 'lunch', 'dinner'] as const;
 export const TRIP_REMINDER_CATEGORIES = ['订票时机', '避寒', '穿衣', '关键节点', '风险', '吃食'] as const;
+
+/**
+ * AI 局部修改范围：整份行程，或按天（1 起 day_no）。
+ * `days` 经 normalizeTripEditScope 规范化后为非空、去重、升序。
+ */
+export type TripEditScope =
+  | { kind: 'all' }
+  | { kind: 'days'; day_nos: number[] };

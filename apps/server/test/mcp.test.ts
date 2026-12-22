@@ -429,12 +429,19 @@ describe('公开 MCP 端点', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect((itinerary.body['versions'] as unknown[]).length).toBe(1);
 
-    // 天数与当前版本不一致 → 工具错误。
+    // 行程天数以行程自身为真源：删减天数后仍须满足末天返程等硬规则。
     const partial = cloneTrip(buildTrip());
     partial.days = [partial.days[0]!];
-    const wrongDays = await callTool(ownerMcpToken, 'create_draft', { plan_id: planA, trip: tripArg(partial) });
-    expect(wrongDays.body['result']['isError']).toBe(true);
-    expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('2 天');
+    const invalidLastDay = await callTool(ownerMcpToken, 'create_draft', { plan_id: planA, trip: tripArg(partial) });
+    expect(invalidLastDay.body['result']['isError']).toBe(true);
+    expect(String(invalidLastDay.body['result']['content'][0]['text'])).toContain('最后一天缺少返回昆明的城际交通');
+
+    // 合法的一日行程（含返程）可以提交，允许 AI 通过草稿增删天数；计划日期只在采纳时同步。
+    const shorter = cloneTrip(buildTrip());
+    shorter.days = [{ ...shorter.days[1]!, title: '一日往返' }];
+    const shorterDraft = await callTool(ownerMcpToken, 'create_draft', { plan_id: planA, trip: tripArg(shorter) });
+    expect(shorterDraft.body['result']['isError']).toBe(false);
+    expect(shorterDraft.body['result']['structuredContent']['draft_id']).toBeTruthy();
 
     // 不合法的行程（缺 days）→ 工具错误。
     const broken = tripArg(cloneTrip(buildTrip()));
@@ -494,13 +501,18 @@ describe('公开 MCP 端点', () => {
     expect(draft['diff']).toBeNull();
     expect(String(draft['diff_summary'])).toContain('没有可对比的旧版本');
 
-    // 首版草稿同样校验天数必须与计划一致。
+    // 首版草稿同样以行程自身天数为准：缺少末天返程会被拒绝，合法的一日行程可提交。
     const partial = cloneTrip(generated);
     partial.days = [partial.days[0]!];
-    const wrongDays = await callTool(ownerMcpToken, 'create_draft', { plan_id: planB, trip: tripArg(partial) });
-    expect(wrongDays.body['result']['isError']).toBe(true);
-    expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('2 天');
-    expect(String(wrongDays.body['result']['content'][0]['text'])).toContain('实际为 1 天');
+    const invalidLastDay = await callTool(ownerMcpToken, 'create_draft', { plan_id: planB, trip: tripArg(partial) });
+    expect(invalidLastDay.body['result']['isError']).toBe(true);
+    expect(String(invalidLastDay.body['result']['content'][0]['text'])).toContain('最后一天缺少返回昆明的城际交通');
+
+    const shorter = cloneTrip(generated);
+    shorter.days = [{ ...shorter.days[1]!, title: '一日往返' }];
+    const shorterDraft = await callTool(ownerMcpToken, 'create_draft', { plan_id: planB, trip: tripArg(shorter) });
+    expect(shorterDraft.body['result']['isError']).toBe(false);
+    expect(shorterDraft.body['result']['structuredContent']['base_version_id']).toBeNull();
 
     // 已有生效版本后，get_trip 回到读取当前版本。
     const after = await callTool(ownerMcpToken, 'get_trip', { plan_id: planA });

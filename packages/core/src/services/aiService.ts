@@ -12,6 +12,7 @@ import {
   prepareStoredTripWithGeometry,
   type Trip,
   type TripCoords,
+  type TripEditScope,
   type TripIssue,
 } from '../trip/index.js';
 
@@ -144,6 +145,7 @@ function buildLocalEditPrompt(
   versionNo: number,
   currentTrip: Trip,
   extraRequirements: string,
+  scope?: TripEditScope,
 ): string {
   return buildTripPatchPrompt({
     plan: {
@@ -156,6 +158,7 @@ function buildLocalEditPrompt(
     version_no: versionNo,
     current_trip: currentTrip,
     extra_requirements: extraRequirements,
+    ...(scope !== undefined ? { scope } : {}),
   });
 }
 
@@ -388,7 +391,7 @@ export function createAiService(deps: {
         baseTrip = base.trip;
         const days = base.trip.days.length;
         promptPlan = toPromptPlan(plan, days);
-        prompt = buildLocalEditPrompt(promptPlan, baseVersionNo, base.trip, extra);
+        prompt = buildLocalEditPrompt(promptPlan, baseVersionNo, base.trip, extra, input.scope);
       } else {
         const rangeDays = planDaysFromDates(plan.date_from, plan.date_to);
         const days = rangeDays ?? input.days ?? (active?.data.days.length ?? 0);
@@ -443,8 +446,12 @@ export function createAiService(deps: {
         };
         const validation =
           mode === 'edit' && baseTrip
-            ? parseTripPatchOutput(response.text, { plan: planContext, base_trip: baseTrip })
-            : parseTripOutput(response.text, { plan: planContext });
+            ? parseTripPatchOutput(response.text, {
+                plan: planContext,
+                base_trip: baseTrip,
+                ...(input.scope !== undefined ? { scope: input.scope } : {}),
+              })
+            : parseTripOutput(response.text, { plan: planContext, expectedDays: promptPlan.days });
         if (!validation.ok) {
           const failed: AiJobRecord = {
             ...job,

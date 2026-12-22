@@ -6,7 +6,9 @@
 import {
   DRAFT_TTL_DAYS,
   buildDraftConflict,
+  computeDraftPlanSync,
   isDraftExpired,
+  planDayCount,
   mergeTripIssues,
   prepareStoredTrip,
   type AttachmentMeta,
@@ -375,6 +377,22 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         : null;
     const diff = baseDetail ? diffTrips(baseDetail.data, record.payload) : null;
     const conflictDiff = currentDetail ? diffTrips(currentDetail.data, record.payload) : null;
+    const plan = await app.plans.get(record.planId).catch(() => null);
+    let planSync: import('@tripatlas/core/contracts').DraftView['plan_sync'] = null;
+    if (plan) {
+      let daysBefore = planDayCount({ start_date: plan.date_from, end_date: plan.date_to });
+      if (active) {
+        const activeDetail =
+          currentDetail ?? (await app.itinerary.getVersion(record.planId, active.id).catch(() => null));
+        daysBefore = activeDetail ? activeDetail.trip.days.length : active.dayCount;
+      }
+      const sync = computeDraftPlanSync(
+        { start_date: plan.date_from, end_date: plan.date_to },
+        daysBefore,
+        record.trip.days.length,
+      ).sync;
+      planSync = sync.will_update ? sync : null;
+    }
     return {
       ...toDraftSummary(record),
       payload: record.payload,
@@ -386,6 +404,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       conflict,
       diff,
       conflict_diff: conflictDiff,
+      plan_sync: planSync,
     };
   }
 
@@ -938,6 +957,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         ...(input.base_version_id !== undefined ? { baseVersionId: input.base_version_id } : {}),
         ...(input.days !== undefined ? { days: input.days } : {}),
         ...(input.extra_requirements ? { extraRequirements: input.extra_requirements } : {}),
+        ...(input.scope !== undefined ? { scope: input.scope } : {}),
         clientMutationId: input.client_mutation_id,
       });
       const job: AiGenerationJob = {

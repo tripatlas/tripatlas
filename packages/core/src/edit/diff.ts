@@ -500,13 +500,26 @@ function appendSegmentChanges(
   }
 }
 
-/** 预算项按稳定 `id` 匹配。 */
+/**
+ * 预算项按语义键匹配：编译时的 `b1…bn` 只是顺序编号，前面某天增删一项就会让后面整体错位；
+ * 用类别 + node_key（交通段 step id / 餐食时段 / 门票地点 / 住宿节点）或 extras 的天与序号对齐。
+ */
+function budgetEntryBaseKey(item: BudgetItem): string {
+  const category = asString(item.category);
+  const nodeKey = asString(item.node_key).trim();
+  if (nodeKey !== '') return `${category}|${nodeKey}`;
+  return `${category}|extras|${asNumber(item.day_no)}`;
+}
+
 function budgetEntries(data: Record<string, unknown>): Map<string, BudgetItem> {
   const map = new Map<string, BudgetItem>();
+  const seen = new Map<string, number>();
   for (const raw of asArray(data['budget_items'])) {
     const item = raw as BudgetItem;
-    const id = asString(item.id);
-    if (id !== '') map.set(`id:${id}`, item);
+    const base = budgetEntryBaseKey(item);
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    map.set(count === 1 ? base : `${base}#${count}`, item);
   }
   return map;
 }
