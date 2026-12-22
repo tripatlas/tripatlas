@@ -5,19 +5,11 @@
  * 1. 平台 AI：基于当前行程生成修改草稿，生成后打开草稿工作台查看对比修改；
  * 2. 外部 AI：MCP 直连（平台开启时），或复制修改提示词后粘贴 {reply, ops} / 完整行程生成草稿。
  *
- * 修改范围：默认全选（整份行程）；点具体日期或按住日期滑动可多选，只改所选日期。
- * 点「全选」后可一键恢复刚才按天选择的日期；范围随请求传给平台 AI / 本地 AI，
+ * 修改范围：默认「全部」；点日期按钮可逐个取消或选择日期，选满全部日期仍保持按天选中，
+ * 不会自动折叠回「全部」，方便直接取消某一天。范围随请求传给平台 AI / 本地 AI，
  * 并写进外部 AI 提示词、在应用补丁/整份 JSON 时校验。
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type InputHTMLAttributes,
-  type PointerEvent as ReactPointerEvent,
-} from 'react';
+import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
@@ -29,7 +21,6 @@ import Typography from '@mui/material/Typography';
 import { Icon } from './Icon.js';
 
 import {
-  addDaysToIsoDate,
   buildTripFullEditPrompt,
   buildTripPatchPrompt,
   buildTripPatchRepairPrompt,
@@ -160,57 +151,6 @@ const DEFAULT_CHANNELS: AiChannels = {
   mcp: { enabled: false, endpoint: '/api/mcp', token_ready: false },
 };
 
-/** 日期范围滑动多选的会话状态（按住某天后滑过相邻日期，连续追加选区）。 */
-interface ScopeDragSession {
-  pointerId: number;
-  anchorDay: number;
-  hoverDay: number;
-  startX: number;
-  startY: number;
-  moved: boolean;
-  dayCount: number;
-  /** 拖动前已选的日期；全选状态从空集开始，滑到哪几天就只选哪几天。 */
-  base: number[];
-  /** 拖动开始前的范围，取消时回滚。 */
-  previous: number[] | null;
-  preview: number[] | null;
-  cleanup: () => void;
-}
-
-/** 单日点选：全选态下点某天 = 只选该天；按天态下切换该天；空集或选满全部天折叠回全选。 */
-function toggleScopeDay(current: number[] | null, dayNo: number, dayCount: number): number[] | null {
-  if (dayCount <= 1) return null;
-  if (current === null) return [dayNo];
-  const set = new Set(current);
-  if (set.has(dayNo)) set.delete(dayNo);
-  else set.add(dayNo);
-  const next = [...set].sort((a, b) => a - b);
-  return next.length === 0 || next.length >= dayCount ? null : next;
-}
-
-/** 滑动经过的区间追加到拖动前选区，得到预览范围。 */
-function dragPreviewScope(session: ScopeDragSession): number[] | null {
-  const low = Math.min(session.anchorDay, session.hoverDay);
-  const high = Math.max(session.anchorDay, session.hoverDay);
-  const set = new Set(session.base);
-  for (let dayNo = low; dayNo <= high; dayNo += 1) set.add(dayNo);
-  const next = [...set].sort((a, b) => a - b);
-  return next.length === 0 || next.length >= session.dayCount ? null : next;
-}
-
-/** 根据坐标找当前指针下的日期 chip；不支持 elementFromPoint 的环境返回 null（由 pointerenter 兜底）。 */
-function scopeDayAtPoint(x: number, y: number, dayCount: number): number | null {
-  if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return null;
-  try {
-    const element = document.elementFromPoint(x, y);
-    const chip = element?.closest<HTMLElement>('[data-scope-day]');
-    const dayNo = Number(chip?.dataset['scopeDay']);
-    return Number.isInteger(dayNo) && dayNo >= 1 && dayNo <= dayCount ? dayNo : null;
-  } catch {
-    return null;
-  }
-}
-
 type ParsedFullTrip =
   | { ok: true; trip: Trip; days: number; places: number; warnings: number }
   | { ok: false; message: string };
@@ -241,13 +181,8 @@ export function AiDrawer({
   const mcp = useMcpAccess(open);
   const [options, setOptions] = useState<AiGenerationOptionsView | null>(null);
   const [source, setSource] = useState<AiGenerationSource | ''>('');
-  /** 修改范围：null = 全选（整份行程）；数组 = 只改这些天（1 起、去重升序）。 */
+  /** 修改范围：null = 全部（整份行程）；数组 = 按天选中（1 起、去重升序）。 */
   const [scopeDays, setScopeDays] = useState<number[] | null>(null);
-  /** 最近一次按天选择；点「全选」后仍可一键恢复，避免误点丢失已选日期。 */
-  const [lastCustomScope, setLastCustomScope] = useState<number[] | null>(null);
-  const [scopeDragActive, setScopeDragActive] = useState(false);
-  const scopeDragRef = useRef<ScopeDragSession | null>(null);
-  const suppressScopeClickRef = useRef(false);
   const [requirement, setRequirement] = useState('');
   const [platformBusy, setPlatformBusy] = useState(false);
   const [platformError, setPlatformError] = useState<string | null>(null);
@@ -284,149 +219,37 @@ export function AiDrawer({
     [dayCount, scenario, scopeDays],
   );
 
-  // 基准版本或行程天数变化时，裁掉已不存在的日期；选满全部天数则折叠回全选。
+  // 基准版本或行程天数变化时，裁掉已不存在的日期；至少保留全部（null），选满也不折叠回「全部」。
   useEffect(() => {
     setScopeDays((prev) => {
       if (prev === null) return null;
       const next = prev.filter((n) => Number.isInteger(n) && n >= 1 && n <= dayCount);
-      if (next.length === 0 || next.length >= dayCount) return null;
-      return next.length === prev.length ? prev : next;
-    });
-    setLastCustomScope((prev) => {
-      if (!prev) return prev;
-      const next = prev.filter((n) => Number.isInteger(n) && n >= 1 && n <= dayCount);
-      if (next.length === 0 || next.length >= dayCount) return null;
+      if (next.length === 0) return null;
       return next.length === prev.length ? prev : next;
     });
   }, [dayCount]);
 
-  // 抽屉卸载时清理可能仍在监听的滑动选择事件。
-  useEffect(
-    () => () => {
-      scopeDragRef.current?.cleanup();
-      scopeDragRef.current = null;
-    },
-    [],
-  );
-
-  const applyScope = useCallback((next: number[] | null): void => {
-    setScopeDays(next);
-    if (next !== null) setLastCustomScope(next);
-  }, []);
-
+  /** 点日期按钮：取消或选中这一天；全部选中时点某天 = 从全部里取消这一天。取消到空则回到全部。 */
   const toggleDayScope = useCallback(
     (dayNo: number): void => {
-      applyScope(toggleScopeDay(scopeDays, dayNo, dayCount));
+      setScopeDays((prev) => {
+        if (dayCount <= 1) return null;
+        if (prev === null) {
+          const rest = Array.from({ length: dayCount }, (_, index) => index + 1).filter(
+            (n) => n !== dayNo,
+          );
+          return rest.length > 0 ? rest : null;
+        }
+        const set = new Set(prev);
+        if (set.has(dayNo)) set.delete(dayNo);
+        else set.add(dayNo);
+        const next = [...set]
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= dayCount)
+          .sort((a, b) => a - b);
+        return next.length > 0 ? next : null;
+      });
     },
-    [applyScope, dayCount, scopeDays],
-  );
-
-  const restoreLastScope = useCallback((): void => {
-    if (lastCustomScope) setScopeDays(lastCustomScope);
-  }, [lastCustomScope]);
-
-  /** 滑动经过某天时实时扩展选区（只追加，不取消拖动前已选的日期）。 */
-  const previewDragTo = useCallback((session: ScopeDragSession, dayNo: number): void => {
-    session.hoverDay = dayNo;
-    session.moved = true;
-    const next = dragPreviewScope(session);
-    session.preview = next;
-    setScopeDays(next);
-  }, []);
-
-  const handleDayPointerEnter = useCallback(
-    (dayNo: number): void => {
-      const session = scopeDragRef.current;
-      if (!session || dayNo < 1 || dayNo > session.dayCount) return;
-      if (!session.moved && dayNo === session.anchorDay) return;
-      if (session.hoverDay === dayNo && session.moved) return;
-      previewDragTo(session, dayNo);
-    },
-    [previewDragTo],
-  );
-
-  const handleDayPointerDown = useCallback(
-    (dayNo: number, event: ReactPointerEvent<HTMLButtonElement>): void => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
-      scopeDragRef.current?.cleanup();
-      const pointerId = Number(event.pointerId ?? 0);
-      const session: ScopeDragSession = {
-        pointerId,
-        anchorDay: dayNo,
-        hoverDay: dayNo,
-        startX: event.clientX,
-        startY: event.clientY,
-        moved: false,
-        dayCount,
-        base: scopeDays === null ? [] : [...scopeDays],
-        previous: scopeDays,
-        preview: scopeDays,
-        cleanup: () => {},
-      };
-      const onMove = (moveEvent: PointerEvent): void => {
-        if (scopeDragRef.current !== session) return;
-        if (Number(moveEvent.pointerId ?? 0) !== pointerId) return;
-        if (!session.moved) {
-          const dx = Number(moveEvent.clientX) - session.startX;
-          const dy = Number(moveEvent.clientY) - session.startY;
-          if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-          if (Math.hypot(dx, dy) < 5) return;
-          session.moved = true;
-        }
-        const hitDay = scopeDayAtPoint(moveEvent.clientX, moveEvent.clientY, session.dayCount);
-        if (hitDay !== null && hitDay !== session.hoverDay) {
-          previewDragTo(session, hitDay);
-          return;
-        }
-        const next = dragPreviewScope(session);
-        if (next !== session.preview) {
-          session.preview = next;
-          setScopeDays(next);
-        }
-      };
-      const finish = (commit: boolean): void => {
-        session.cleanup();
-        if (scopeDragRef.current === session) scopeDragRef.current = null;
-        setScopeDragActive(false);
-        suppressScopeClickRef.current = true;
-        window.setTimeout(() => {
-          suppressScopeClickRef.current = false;
-        }, 0);
-        if (!commit) {
-          setScopeDays(session.previous);
-          return;
-        }
-        if (!session.moved) {
-          applyScope(toggleScopeDay(session.previous, session.anchorDay, session.dayCount));
-          return;
-        }
-        if (session.preview !== null) setLastCustomScope(session.preview);
-      };
-      const onUp = (upEvent: PointerEvent): void => {
-        if (Number(upEvent.pointerId ?? 0) !== pointerId) return;
-        finish(true);
-      };
-      const onCancel = (cancelEvent: PointerEvent): void => {
-        if (Number(cancelEvent.pointerId ?? 0) !== pointerId) return;
-        finish(false);
-      };
-      session.cleanup = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onCancel);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onCancel);
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // 旧浏览器或测试环境不支持指针捕获时，仍由 window 上的 pointermove/pointerup 兜底。
-      }
-      scopeDragRef.current = session;
-      setScopeDragActive(true);
-    },
-    [applyScope, dayCount, previewDragTo, scopeDays],
+    [dayCount],
   );
 
   /** 生成 / 应用草稿后打开草稿工作台（默认对比修改视图）。 */
@@ -592,7 +415,6 @@ export function AiDrawer({
     if (plan !== undefined && plan !== null) return tripPlanContextFromPlan(plan);
     return editableBaseTrip ? tripPlanContextFromTrip(editableBaseTrip) : null;
   }, [editableBaseTrip, plan]);
-  const scopeStartDate = useMemo(() => editPlanContext?.date_from?.trim() ?? '', [editPlanContext]);
 
   /** 不依赖 MCP 的局部补丁提示词：外部 AI 只需回 {reply, ops}。 */
   const externalPatchPrompt = useMemo(() => {
@@ -912,87 +734,31 @@ export function AiDrawer({
 
           <Paper variant="outlined" className="ta-generate-block">
             <div className="ta-flow-field">
-              <div className="ta-scope-head">
-                <div className="ta-scope-head__title">
-                  <span className="ta-flow-field__label">改哪儿</span>
-                  <span className="ta-scope-tip">按住日期滑动多选</span>
-                </div>
-                <div className="ta-scope-head__meta">
-                  <span className="ta-scope-summary" data-testid="ai-scope-hint">
-                    {scopeDays === null ? `整份行程 · ${dayCount} 天` : `只改第 ${scopeDays.join('、')} 天`}
-                  </span>
-                  {scopeDays === null && lastCustomScope ? (
-                    <button
-                      type="button"
-                      className="ta-scope-restore-link"
-                      data-testid="ai-scope-restore"
-                      title={`恢复刚才选择的：第 ${lastCustomScope.join('、')} 天`}
-                      onClick={restoreLastScope}
-                    >
-                      恢复第 {lastCustomScope.join('、')} 天
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <div
-                className={`ta-scope-grid${scopeDragActive ? ' ta-scope-grid--dragging' : ''}`}
-                role="group"
-                aria-label="修改范围（按住日期滑动可多选）"
-                title="按住日期滑动可连续多选；点「全选」后可恢复刚才选的日期"
-              >
+              <div className="ta-flow-field__label">改哪儿</div>
+              <div className="ta-scope-buttons" role="group" aria-label="修改范围">
                 <button
                   type="button"
-                  className={`ta-scope-tile ta-scope-tile--all${scopeDays === null ? ' ta-scope-tile--selected' : ''}`}
+                  className={`ta-choice-chip${scopeDays === null ? ' ta-choice-chip--selected' : ''}`}
                   data-testid="ai-scope-all"
                   aria-pressed={scopeDays === null}
-                  title={
-                    scopeDays === null
-                      ? '当前修改整份行程'
-                      : '选择全部日期（之后可点“恢复第 … 天”回到刚才选的日期）'
-                  }
+                  title="选择全部日期"
                   onClick={() => setScopeDays(null)}
                 >
-                  {scopeDays === null ? (
-                    <span className="ta-scope-tile__check" aria-hidden="true">
-                      <Icon name="check" size={13} />
-                    </span>
-                  ) : null}
-                  <span className="ta-scope-tile__main">全选</span>
-                  <span className="ta-scope-tile__sub">共 {dayCount} 天</span>
+                  全部
                 </button>
                 {Array.from({ length: Math.max(0, dayCount) }, (_, index) => index + 1).map((dayNo) => {
-                  const selected = scopeDays?.includes(dayNo) ?? false;
-                  const dateIso = scopeStartDate ? addDaysToIsoDate(scopeStartDate, dayNo - 1) : null;
+                  const selected = scopeDays === null || scopeDays.includes(dayNo);
                   return (
                     <button
                       key={dayNo}
                       type="button"
-                      className={`ta-scope-tile ta-scope-day${selected ? ' ta-scope-tile--selected' : ''}`}
+                      className={`ta-choice-chip ta-scope-day${selected ? ' ta-choice-chip--selected' : ''}`}
                       data-testid={`ai-scope-day-${dayNo}`}
-                      data-scope-day={dayNo}
                       aria-pressed={selected}
-                      title={
-                        selected
-                          ? `第 ${dayNo} 天已选；点击取消，按住滑动可继续多选`
-                          : `选择第 ${dayNo} 天；按住滑动可连续多选`
-                      }
-                      onPointerDown={(event) => handleDayPointerDown(dayNo, event)}
-                      onPointerEnter={() => handleDayPointerEnter(dayNo)}
-                      onClick={(event) => {
-                        if (suppressScopeClickRef.current) {
-                          suppressScopeClickRef.current = false;
-                          return;
-                        }
-                        if (event.detail === 0) toggleDayScope(dayNo);
-                      }}
+                      title={selected ? `取消选择第 ${dayNo} 天` : `选择第 ${dayNo} 天`}
+                      onClick={() => toggleDayScope(dayNo)}
                     >
-                      {selected ? (
-                        <span className="ta-scope-tile__check" aria-hidden="true">
-                          <Icon name="check" size={13} />
-                        </span>
-                      ) : null}
-                      <span className="ta-scope-tile__main">第 {dayNo} 天</span>
-                      {dateIso ? <span className="ta-scope-tile__sub">{dateIso.slice(5)}</span> : null}
+                      第 {dayNo} 天
                     </button>
                   );
                 })}

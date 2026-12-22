@@ -5460,114 +5460,15 @@ article.daycard > .ta-rec__panel{
   color: var(--accent);
   font-weight: 600;
 }
-.ta-scope-head{
+.ta-scope-buttons{
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-bottom: 8px;
+  gap: 6px;
 }
-.ta-scope-head__title{
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.ta-scope-head__meta{
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-left: auto;
-}
-.ta-scope-tip{
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-.ta-scope-summary{
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--accent);
-}
-.ta-scope-restore-link{
-  appearance: none;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.ta-scope-restore-link:hover{
-  color: var(--ink);
-}
-.ta-scope-grid{
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
-  gap: 8px;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.ta-scope-tile{
-  appearance: none;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-height: 52px;
-  padding: 7px 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--ink);
-  font: inherit;
-  cursor: pointer;
-  user-select: none;
-  touch-action: none;
-  transition: border-color .12s ease, background .12s ease, color .12s ease;
-}
-.ta-scope-tile:hover{
-  border-color: var(--accent);
-}
-.ta-scope-tile--selected{
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent);
-}
-.ta-scope-tile__main{
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-.ta-scope-tile__sub{
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--muted);
-}
-.ta-scope-tile--selected .ta-scope-tile__sub{
-  color: inherit;
-  opacity: .85;
-}
-.ta-scope-tile__check{
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  display: inline-flex;
-  color: inherit;
-}
-.ta-scope-grid--dragging,
-.ta-scope-grid--dragging .ta-scope-day{
-  cursor: grabbing;
+.ta-scope-buttons .ta-choice-chip{
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 8px;
 }
 .ta-choice-chip:disabled,
 .ta-choice-chip[aria-disabled="true"]{
@@ -5847,8 +5748,6 @@ article.daycard > .ta-rec__panel{
   padding: 6px 14px;
 }
 .ta-choice-chip:focus-visible,
-.ta-scope-tile:focus-visible,
-.ta-scope-restore-link:focus-visible,
 .ta-segmented__btn:focus-visible,
 .ta-flow-segmented__btn:focus-visible,
 .ta-generate-channel__tab:focus-visible,
