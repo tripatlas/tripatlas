@@ -729,6 +729,9 @@ describe('平台内 AI', () => {
     expect(done['status']).toBe('succeeded');
     expect(fake.generateCalls.at(-1)?.config.apiKey).toBe('platform-secret-key-1234');
     expect(fake.generateCalls.at(-1)?.config.model).toBe('platform-model');
+    // 默认跟随供应商：不改写为 low，也不额外下发 reasoning_effort；预算按供应商默认预留。
+    expect(fake.generateCalls.at(-1)?.options?.reasoningEffort).toBe('provider_default');
+    expect(fake.generateCalls.at(-1)?.options?.maxTokens).toBe(40960);
 
     const second = await harness
       .request()

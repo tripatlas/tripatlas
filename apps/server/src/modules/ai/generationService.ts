@@ -765,11 +765,10 @@ export class AiGenerationRunner {
             plan: tripPlan,
             extra_requirements: snapshot.extra_requirements ?? '',
           });
-      // 统一跟随供应商时，行程生成按 low 思考强度运行：既保留规划推理，又避免思考耗尽输出额度。
-      const effectiveEffort = config.reasoningEffort === 'provider_default' ? 'low' : config.reasoningEffort;
+      // 跟随供应商时不改写档位：请求不下发 reasoning_effort，预算按供应商默认预留。
       const limits = resolveAiGenerationLimits(
         {
-          reasoning_effort: effectiveEffort,
+          reasoning_effort: config.reasoningEffort,
           max_tokens_mode: config.maxTokensMode,
           max_tokens: config.maxTokens,
           timeout_mode: config.timeoutMode,
