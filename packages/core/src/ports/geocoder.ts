@@ -1,6 +1,9 @@
 /**
  * 通用地理编码端口（核心用例只依赖此接口，不依赖任何地图供应商 SDK / HTTP 实现）。
  */
+/** 为具体 POI 补充类型提示，供应商可据此调整候选排序与降级策略（如行政区级结果只给 city/area）。 */
+import type { TripPlaceType } from '../trip/types.js';
+
 export interface GeocodeQuery {
   /** 地点名称（必填）。 */
   name: string;
@@ -8,6 +11,8 @@ export interface GeocodeQuery {
   city?: string;
   /** 文字地址（可选）。 */
   address?: string;
+  /** 地点类型（可选，用于区分具体 POI 与城市 / 区域级查询）。 */
+  placeType?: TripPlaceType;
 }
 
 /** 单个地理编码候选。 */

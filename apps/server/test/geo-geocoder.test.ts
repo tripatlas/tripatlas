@@ -9,6 +9,7 @@ import { ConfigError, loadConfig } from '../src/config.js';
 import {
   AmapPlaceGeocoder,
   createServerPlaceGeocoder,
+  geocodeKeywordVariants,
   withGeocodeCache,
 } from '../src/modules/geo/geocoder.js';
 
@@ -261,5 +262,118 @@ describe('服务端地理编码配置与适配器', () => {
     await provider.resolve({ name: 'B' });
     expect(waits.length).toBeGreaterThanOrEqual(1);
     expect(waits[0]).toBeGreaterThan(0);
+  });
+
+  it('关键词变体去掉括号补充说明与聚合描述后缀', () => {
+    expect(geocodeKeywordVariants('韶山风味餐馆聚集区（清溪镇）')).toEqual([
+      '韶山风味餐馆聚集区（清溪镇）',
+      '韶山风味餐馆聚集区',
+      '韶山风味餐馆',
+      '韶山',
+    ]);
+    expect(geocodeKeywordVariants('灰汤温泉度假区住宿片区')).toContain('灰汤温泉度假区');
+    expect(geocodeKeywordVariants('橘子洲')).toEqual(['橘子洲']);
+  });
+
+  it('POI 置信度不足时用泛化关键词回退地址地理编码并与 POI 合并', async () => {
+    const calls: Array<{ path: string; keywords: string | null; address: string | null }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      calls.push({
+        path: url.pathname,
+        keywords: url.searchParams.get('keywords'),
+        address: url.searchParams.get('address'),
+      });
+      if (url.pathname === '/v3/place/text') {
+        if (url.searchParams.get('keywords') === '云岭风味餐馆聚集区') {
+          return response({ status: '1', pois: [{ name: '无关地点', location: '112.9,27.8' }] });
+        }
+        return response({ status: '1', pois: [] });
+      }
+      return response({
+        status: '1',
+        geocodes: [{ formatted_address: '湖南省湘潭市湘潭县', location: '112.95,27.85', level: '区县' }],
+      });
+    }) as typeof fetch;
+    const provider = new AmapPlaceGeocoder({
+      apiKey: 'k',
+      minIntervalMs: 0,
+      maxRetries: 0,
+      fetchImpl,
+    });
+    const candidates = await provider.resolve({ name: '云岭风味餐馆聚集区', city: '湘潭', placeType: 'area' });
+    expect(calls.map((call) => call.path)).toEqual([
+      '/v3/place/text',
+      '/v3/place/text',
+      '/v3/place/text',
+      '/v3/geocode/geo',
+    ]);
+    expect(calls[0]?.keywords).toBe('云岭风味餐馆聚集区');
+    expect(calls[calls.length - 1]?.address).toBe('湘潭云岭');
+    expect(candidates).toHaveLength(2);
+    expect(candidates.some((candidate) => candidate.confidence === 0.55)).toBe(true);
+    expect(candidates.some((candidate) => candidate.confidence === 0.82 && candidate.precision === 'approximate')).toBe(
+      true,
+    );
+
+    // 具体景点不接受行政区级回退：只剩低匹配 POI，由核心判未解析。
+    const spotCandidates = await provider.resolve({ name: '云岭风味餐馆聚集区', city: '湘潭', placeType: 'spot' });
+    expect(spotCandidates).toHaveLength(1);
+    expect(spotCandidates[0]?.confidence).toBe(0.55);
+  });
+
+  it('空结果不写入缓存，修正后再次查询会重新请求', async () => {
+    let calls = 0;
+    const base = {
+      id: 'empty-fake',
+      async resolve(): Promise<GeocodeCandidate[]> {
+        calls += 1;
+        return calls === 1 ? [] : [{ name: 'A', lat: 29, lng: 110, confidence: 0.95 }];
+      },
+    };
+    const cached = withGeocodeCache(base, { ttlMs: 10_000, now: () => 100 });
+    expect(await cached.resolve({ name: 'A' })).toEqual([]);
+    const second = await cached.resolve({ name: 'A' });
+    expect(second).toHaveLength(1);
+    expect(calls).toBe(2);
+  });
+
+  it('行政区级结果仅对 city/area/food 生效；查询类型参与缓存键', async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v3/place/text') return response({ status: '1', pois: [] });
+      return response({
+        status: '1',
+        geocodes: [{ formatted_address: '湖南省郴州市', location: '113.015,25.770', level: '市' }],
+      });
+    }) as typeof fetch;
+    const cached = withGeocodeCache(
+      new AmapPlaceGeocoder({ apiKey: 'k', minIntervalMs: 0, maxRetries: 0, fetchImpl }),
+      { ttlMs: 10_000, now: () => 100 },
+    );
+    const first = await cached.resolve({ name: '郴州', city: '郴州', placeType: 'spot' });
+    expect(first).toEqual([]);
+    const city = await cached.resolve({ name: '郴州', city: '郴州', placeType: 'city' });
+    expect(city).toHaveLength(1);
+    expect(city[0]).toMatchObject({ precision: 'approximate', confidence: 0.82 });
+    const food = await cached.resolve({ name: '郴州', city: '郴州', placeType: 'food' });
+    expect(food).toHaveLength(1);
+
+    // 查询类型参与缓存键：同一名称不同类型分别缓存
+    let calls = 0;
+    const keyed = withGeocodeCache(
+      {
+        id: 'typed-fake',
+        async resolve(query): Promise<GeocodeCandidate[]> {
+          calls += 1;
+          return [{ name: query.name, lat: 29, lng: 110, confidence: 0.95 }];
+        },
+      },
+      { ttlMs: 10_000, now: () => 100 },
+    );
+    await keyed.resolve({ name: 'X', placeType: 'spot' });
+    await keyed.resolve({ name: 'X', placeType: 'city' });
+    await keyed.resolve({ name: 'X', placeType: 'spot' });
+    expect(calls).toBe(2);
   });
 });

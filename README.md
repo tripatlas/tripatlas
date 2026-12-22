@@ -78,6 +78,18 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 服务端启动前先构建并执行迁移；Web 端可构建后由服务端托管，也可将 `dist` 部署到静态站点并单独配置 API 地址。健康检查使用 `/readyz`（存活探针为 `/healthz`）。
 
+#### 服务端坐标解析（可选）
+
+AI 生成与导入的行程默认不包含坐标，由服务端统一地理编码管线解析；未配置时自动降级（地点无坐标、不阻断生成，可在草稿或行程里手动补全坐标）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `GEOCODING_AMAP_KEY` | 高德开放平台的「Web 服务」key。留空 = 不解析坐标；填写后默认启用高德解析。**不能**填前端的 `VITE_AMAP_KEY`（Web端 JS API key，调用服务端 Web 服务接口会报 `USERKEY_PLAT_NOMATCH`）。 |
+| `GEOCODING_PROVIDER` | `none` 关闭 / `amap` 启用高德；留空按是否配置 `GEOCODING_AMAP_KEY` 自动决定。 |
+| `GEOCODING_MIN_CONFIDENCE` | 采纳候选的最低置信度，默认 `0.8`。 |
+
+`GEOCODING_TIMEOUT_MS`、`GEOCODING_MAX_RETRIES`、`GEOCODING_MIN_INTERVAL_MS`、`GEOCODING_CACHE_TTL_MS` 用于调整超时、重试、请求间隔与缓存（样例见 [`.env.example`](.env.example)）。修改环境变量后需重启服务端；启动日志的 `geocoding.status` 会显示是否启用（不输出 key）。地图手动标点使用前端地图凭证（`VITE_AMAP_KEY` / `VITE_TMAP_KEY`），与服务端解析 key 互相独立。
+
 ### 桌面端与 iOS 宿主骨架
 
 两端当前仅作为后续宿主骨架保留，未纳入当前方案，也不维护独立 CI 或发布流水线；只保留骨架代码与随 `npm test --workspaces` 运行的本地静态测试。后续补齐能力时以 Android 为功能基线，复用共享 UI 与端口设计；PC 端计划改用 Electron 方案（详见 [TODO.md](TODO.md)）。

@@ -685,6 +685,15 @@ export function AiDrawer({
             <Paper variant="outlined" className="ta-generate-block">
               <div className="ta-generate-block__title">AI 来源</div>
               <p className="ta-generate-block__hint">选择用你的个人 AI 配置，或使用平台提供的 AI 生成修改草稿。</p>
+              {options?.geocoding_enabled === false ? (
+                <div
+                  className="ta-notice ta-notice--warn"
+                  style={{ marginTop: 10 }}
+                  data-testid="ai-drawer-geocoding-off"
+                >
+                  服务端尚未配置坐标解析（GEOCODING_AMAP_KEY），生成后的地点不会有坐标；可在草稿工作台手动补全坐标，配置并重启服务端后可重新解析。
+                </div>
+              ) : null}
               <div className="ta-generate-channel__tabs" style={{ marginTop: 12 }}>
                 <button
                   type="button"

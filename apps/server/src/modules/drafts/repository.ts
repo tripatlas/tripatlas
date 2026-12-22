@@ -147,6 +147,24 @@ export class DraftRepository {
   }
 
   /**
+   * 更新草稿行程坐标与提示项（坐标补全 / 手动标点 / 重新解析用）。
+   *
+   * @param draftId 草稿 id。
+   * @param input 新载荷与提示项 JSON。
+   * @returns 是否更新到待确认草稿（状态已变化时返回 false）。
+   */
+  async updateGeometry(
+    draftId: string,
+    input: { payloadJson: string; issuesJson: string | null },
+  ): Promise<boolean> {
+    const changed = await this.db.exec(
+      "UPDATE drafts SET payload = ?, issues = ? WHERE id = ? AND status = 'pending'",
+      [input.payloadJson, input.issuesJson, draftId],
+    );
+    return changed > 0;
+  }
+
+  /**
    * 标记草稿已放弃（只允许从 pending 迁移；不落版本，列表不再出现）。
    *
    * @param draftId 草稿 id

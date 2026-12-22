@@ -242,6 +242,8 @@ export interface AiGenerationOptionsView {
   can_generate: boolean;
   max_days: number;
   max_extra_requirements: number;
+  /** 服务端坐标解析是否启用（未配置 key 时为 false）。 */
+  geocoding_enabled: boolean;
 }
 
 /** 生成任务视图。 */

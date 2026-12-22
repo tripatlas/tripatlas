@@ -65,6 +65,12 @@ export interface CreateDraftInput {
   client_mutation_id?: string;
 }
 
+/** 草稿坐标补全 / 重新解析入参：手动标点、清除坐标，或按当前地理编码配置重新解析缺失坐标。 */
+export type DraftGeometryInput =
+  | { action: 'resolve' }
+  | { action: 'set_coords'; place_key: string; lat: number; lng: number }
+  | { action: 'clear_coords'; place_key: string };
+
 export type CreatedDraft = Omit<
   DraftView,
   'payload' | 'trip' | 'issues' | 'reply' | 'created_by' | 'diff' | 'conflict_diff'

@@ -127,6 +127,7 @@ export const webOnlineServices: OnlineServices = {
     adoptDraft: (draftId: string) => guarded(() => onlineApi.adoptDraft(draftId)),
     rejectDraft: (draftId, reply) => guarded(() => draftsApi.reject(draftId, reply)),
     discardDraft: (draftId) => guarded(() => draftsApi.discard(draftId)),
+    geocodeDraft: (draftId, input) => guarded(() => draftsApi.geocode(draftId, input)),
   },
   admin: {
     planDetail: (planId: string) => guarded(() => onlineApi.adminPlanDetail(planId)),

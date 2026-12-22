@@ -27,8 +27,8 @@ const FIELD_GUIDE = `行程 JSON 结构（顶层 "v" 固定为 1；只输出一�
   "summary": ["2–5 条决策要点：为什么这样分区/排顺序/选交通"],
   "places": {
     "<id>": {
-      "name": "地点名", "type": "spot|food|city|area|station|airport|hotel", "city": "所属城市",
-      "address": "可选：真实地址", "open_note": "可选：开放说明",
+      "name": "地点名（真实存在、地图可搜索的官方或常用名称）", "type": "spot|food|city|area|station|airport|hotel", "city": "所属城市（真实城市名）",
+      "address": "尽量填写：真实街道门牌、所在道路或景区入口位置", "open_note": "可选：开放说明",
       "ticket": { "low": 0, "high": 0, "basis": "per_person", "optional": false, "note": "可选说明" },
       "rating": { "verdict": "必去|值得去|可跳过", "duration": "建议时长", "evidence": "依据", "risk": "风险（可选）" },
       "tips": { "dress": "可选", "food": "可选", "getting_there": "可选", "note": "可选" }
@@ -72,14 +72,15 @@ const HARD_RULES = `硬规则（必须全部满足）：
    - 最后一天的末尾必须有一个带 move（mode=air 或 rail）的 step，其终点是出发地城市（例如长沙），表示返程；
    - 一天结束时不需要额外写「回酒店」的 step（程序会自动补接驳），但若你把酒店作为 step 写明，必须使用真实的 hotel 地点 id。
 5. 交通方式枚举按语义选：飞机 air；高铁/动车/火车 rail；跨城线路大巴/景区大巴 bus（市内公交不要用 bus）；包车/自驾 drive；索道 cableway；景区环保车/摆渡车 shuttle；游船 boat；打车 taxi；市内地铁/公交 transit；步行 walk。高铁绝不能写 air；景区环保车绝不是 city/rail；一个 move 只选一种主要方式（如「公交或打车」按主要方式写并在 how 说明）。
-6. 住宿：night.area 指向片区地点（type=area 或 city，如「武陵源区」「张家界市区」）。hotel 字段只在确定真实酒店名时才给（places 中 type=hotel）；没有把握就省略 hotel，只保留片区与价格区间，禁止编造或写「XX附近酒店」「示例酒店」。
+6. 住宿：night.area 指向片区地点（type=area 或 city，如「武陵源区」「张家界市区」），name 用真实行政区 / 乡镇 / 街道 / 景区名（如「清溪镇」「汤泉街道」），不要造「XX住宿片区」「XX住宿区」这类虚构名称。hotel 字段只在确定真实酒店名时才给（places 中 type=hotel）；没有把握就省略 hotel，只保留片区与价格区间，禁止编造或写「XX附近酒店」「示例酒店」。
 7. places 的 id 用英文/拼音小写加连字符（如 zjj-west、wly-area、tianmen），全程引用一致；每个 step 的 place 必须存在。每个 step 还必须有全局唯一的 id（1–24 位小写字母、数字或短横线，如 d1-1、d2-3），不要与任何已有步骤 id 重复。
-8. 不要输出坐标或经纬度（lat/lng/coords 均由统一地理编码管线解析）；不要编造评分、平台、攻略链接。rating 只写 verdict/duration/evidence/risk。
-9. 正文（do、slots、tips、reminders）直接写有用信息，不要逐字段复读套话；不确定的票价给合理区间即可，把真正重要的不确定性集中放进 3–6 条 reminders 或对应 move.alert。
-10. 预算：每个 move/ticket/meal/night 都要给出真实量级的估算价格，不要漏掉城际交通和住宿；必须让程序汇总后的 low–high 合计落在给定预算区间内——如果常规方案超上限，优先换成更经济的住宿/餐饮、少选可选项目，把合计压回预算内。
-11. 行前检查：最后一天要预留从景区/住处回到车站或机场并搭上返程交通的时间；索道/天梯等单独收费的项目把费用写在对应 step.move.cost，已含在门票里的在 how 里注明「含在门票内」。`;
+8. 地点必须真实可定位：每个 place 的 name 用地图上能搜到的真实全称（官方景区 / 场馆 / 车站 / 街道 / 餐馆 / 酒店名），并填写 city 与尽量填写 address；禁止编造「XX风味餐馆聚集区」「XX镇本地餐馆」「XX住宿片区」「XX周边美食」「XX市区」这类聚合或占位名称。餐饮没有具体店名时，用真实存在的街道 / 美食街 / 商圈名（type=food，如「坡子街」「太平老街」）；城区 / 片区用真实行政区 / 乡镇 / 街道 / 景区名（type=area 或 city）。同一个真实地点只建一个 place。
+9. 不要输出坐标或经纬度（lat/lng/coords 均由统一地理编码管线解析）；不要编造评分、平台、攻略链接。rating 只写 verdict/duration/evidence/risk。
+10. 正文（do、slots、tips、reminders）直接写有用信息，不要逐字段复读套话；不确定的票价给合理区间即可，把真正重要的不确定性集中放进 3–6 条 reminders 或对应 move.alert。
+11. 预算：每个 move/ticket/meal/night 都要给出真实量级的估算价格，不要漏掉城际交通和住宿；必须让程序汇总后的 low–high 合计落在给定预算区间内——如果常规方案超上限，优先换成更经济的住宿/餐饮、少选可选项目，把合计压回预算内。
+12. 行前检查：最后一天要预留从景区/住处回到车站或机场并搭上返程交通的时间；索道/天梯等单独收费的项目把费用写在对应 step.move.cost，已含在门票里的在 how 里注明「含在门票内」。`;
 const EXAMPLE = `输出骨架示例（只示意格式，内容为虚构）：
-{"v":1,"title":"某地 3 日行程","summary":["住老城 2 晚，步行覆盖核心景点","高铁往返，市内以公交和步行为主"],"places":{"home":{"name":"甲城","type":"city","city":"甲城"},"station":{"name":"甲城南站","type":"station","city":"甲城"},"dest-station":{"name":"乙城站","type":"station","city":"乙城"},"oldtown":{"name":"乙城老城","type":"area","city":"乙城"},"museum":{"name":"乙城博物馆","type":"spot","city":"乙城","ticket":{"low":0,"high":0,"note":"免费预约"},"rating":{"verdict":"值得去","duration":"2 小时","evidence":"核心展陈集中"},"tips":{"note":"周一闭馆"}},"lake":{"name":"乙城湖","type":"spot","city":"乙城","rating":{"verdict":"必去","duration":"2–3 小时","evidence":"环湖步道"}},"food-street":{"name":"老城小吃街","type":"food","city":"乙城"}},"days":[{"title":"抵达老城，湖边散步","steps":[{"id":"d1-1","place":"dest-station","slot":"morning","do":"出站换乘地铁进城","move":{"mode":"rail","how":"高铁 甲城南→乙城","duration_min":90,"cost":{"low":80,"high":120,"basis":"per_person"},"line":"G1234","ticket_channel":"12306"}},{"id":"d1-2","place":"oldtown","slot":"afternoon","do":"入住后逛老城","move":{"mode":"transit","how":"地铁 2 号线","duration_min":20,"cost":{"low":2,"high":4}}},{"id":"d1-3","place":"lake","slot":"afternoon","do":"环湖散步看日落","move":{"mode":"walk","how":"步行 10 分钟"}},{"id":"d1-4","place":"food-street","slot":"evening","do":"吃当地小吃","move":{"mode":"walk","how":"步行 5 分钟"}}],"meals":{"lunch":{"text":"老城面馆","cost":{"low":20,"high":35}},"dinner":{"text":"小吃街","cost":{"low":40,"high":70}}},"night":{"area":"oldtown","cost":{"low":150,"high":260,"basis":"per_group"},"reason":"步行可达湖边与老城"}}],"reminders":[{"category":"订票时机","text":"高铁票提前 3 天在 12306 购买；博物馆周一闭馆"}],"extras":[]}`;
+{"v":1,"title":"某地 3 日行程","summary":["住老城 2 晚，步行覆盖核心景点","高铁往返，市内以公交和步行为主"],"places":{"home":{"name":"甲城","type":"city","city":"甲城"},"station":{"name":"甲城南站","type":"station","city":"甲城"},"dest-station":{"name":"乙城站","type":"station","city":"乙城"},"oldtown":{"name":"乙城老城","type":"area","city":"乙城"},"museum":{"name":"乙城博物馆","type":"spot","city":"乙城","address":"人民路 1 号","ticket":{"low":0,"high":0,"note":"免费预约"},"rating":{"verdict":"值得去","duration":"2 小时","evidence":"核心展陈集中"},"tips":{"note":"周一闭馆"}},"lake":{"name":"乙城湖","type":"spot","city":"乙城","rating":{"verdict":"必去","duration":"2–3 小时","evidence":"环湖步道"}},"food-street":{"name":"人民路","type":"food","city":"乙城","address":"人民路"}},"days":[{"title":"抵达老城，湖边散步","steps":[{"id":"d1-1","place":"dest-station","slot":"morning","do":"出站换乘地铁进城","move":{"mode":"rail","how":"高铁 甲城南→乙城","duration_min":90,"cost":{"low":80,"high":120,"basis":"per_person"},"line":"G1234","ticket_channel":"12306"}},{"id":"d1-2","place":"oldtown","slot":"afternoon","do":"入住后逛老城","move":{"mode":"transit","how":"地铁 2 号线","duration_min":20,"cost":{"low":2,"high":4}}},{"id":"d1-3","place":"lake","slot":"afternoon","do":"环湖散步看日落","move":{"mode":"walk","how":"步行 10 分钟"}},{"id":"d1-4","place":"food-street","slot":"evening","do":"吃当地小吃","move":{"mode":"walk","how":"步行 5 分钟"}}],"meals":{"lunch":{"text":"老城面馆","cost":{"low":20,"high":35}},"dinner":{"text":"小吃街","cost":{"low":40,"high":70}}},"night":{"area":"oldtown","cost":{"low":150,"high":260,"basis":"per_group"},"reason":"步行可达湖边与老城"}}],"reminders":[{"category":"订票时机","text":"高铁票提前 3 天在 12306 购买；博物馆周一闭馆"}],"extras":[]}`;
 
 function listLine(label: string, values: readonly string[] | undefined): string | null {
   const clean = (values ?? []).map((item) => item.trim()).filter(Boolean);

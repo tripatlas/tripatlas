@@ -472,7 +472,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
-  const geocodingAmapKey = (env.GEOCODING_AMAP_KEY ?? env.AMAP_WEB_SERVICE_KEY ?? '').trim();
+  const geocodingAmapKey = (env.GEOCODING_AMAP_KEY ?? '').trim();
   const geocodingProvider = readEnum(
     env,
     'GEOCODING_PROVIDER',

@@ -167,6 +167,12 @@ export interface DraftCreateInput {
   trustExistingCoords?: boolean;
 }
 
+/** 草稿坐标补全 / 重新解析入参（与 `@tripatlas/core/contracts` 同构）。 */
+export type DraftGeometryInput =
+  | { action: 'resolve' }
+  | { action: 'set_coords'; place_key: string; lat: number; lng: number }
+  | { action: 'clear_coords'; place_key: string };
+
 /** 安全解析 JSON。 */
 function parseJson<T>(text: string | null | undefined, fallback: T): T {
   if (!text) return fallback;
@@ -498,6 +504,144 @@ export async function createDraft(
     expires_at: expiresAt,
     conflict: buildDraftConflict(baseVersionId, currentVersionId, baseVersionNo, currentVersionNo),
   };
+}
+
+/**
+ * 补全 / 重新解析草稿坐标（`POST /api/drafts/:draftId/geocode`）。
+ *
+ * - `set_coords` / `clear_coords`：直接改草稿作者态里该地点的 `coords`（手动标点记为
+ *   `source: 'manual'`），不调用地理编码，其余已带来源的坐标原样保留；
+ * - `resolve`：保留 `manual` / `import` 坐标，其余服务商 / 离线坐标清空后按当前
+ *   地理编码配置重新解析（未配置 provider 时仅保留已有带来源坐标）；
+ * - 只允许待确认草稿；提示项里与坐标解析相关的旧告警会被移除并按新结果重建；
+ *   不写 `itinerary_versions`，采纳口径不变。
+ */
+export async function updateDraftGeometry(
+  deps: DraftServiceDeps,
+  draftId: string,
+  actor: DraftActor,
+  input: DraftGeometryInput,
+): Promise<DraftView> {
+  const row = await deps.drafts.findById(draftId);
+  if (!row) throw AppError.notFound('草稿不存在');
+  if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
+  if (row.status !== 'pending') {
+    throw AppError.conflict(
+      { reason: 'not_pending', draft_id: row.id, status: row.status },
+      '只有待确认的草稿可以补全坐标或重新解析',
+    );
+  }
+  const plan = await deps.plans.findById(row.plan_id);
+  if (!plan) throw AppError.notFound('计划不存在');
+
+  const parsed = parseJson<unknown>(row.payload, null);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw AppError.validation({ reason: 'draft_not_trip_v1' }, '草稿内容不是有效的行程');
+  }
+  const rawTrip: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
+  const rawPlaces = rawTrip['places'];
+  const places: Record<string, unknown> =
+    rawPlaces && typeof rawPlaces === 'object' && !Array.isArray(rawPlaces)
+      ? { ...(rawPlaces as Record<string, unknown>) }
+      : {};
+  let placeName = '';
+
+  if (input.action === 'set_coords' || input.action === 'clear_coords') {
+    const key = input.place_key;
+    const target = places[key];
+    if (!target || typeof target !== 'object' || Array.isArray(target)) {
+      throw AppError.validation({ reason: 'place_not_found', place_key: key }, `草稿里没有地点「${key}」`);
+    }
+    const nextPlace: Record<string, unknown> = { ...(target as Record<string, unknown>) };
+    if (input.action === 'set_coords') {
+      nextPlace['coords'] = {
+        lat: input.lat,
+        lng: input.lng,
+        crs: 'gcj02',
+        precision: 'exact',
+        source: 'manual',
+      };
+    } else {
+      delete nextPlace['coords'];
+    }
+    places[key] = nextPlace;
+    rawTrip['places'] = places;
+    placeName = typeof nextPlace['name'] === 'string' ? nextPlace['name'] : key;
+  } else if (deps.placeGeocoder) {
+    for (const [key, value] of Object.entries(places)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const place = value as Record<string, unknown>;
+      const coords = place['coords'];
+      if (!coords || typeof coords !== 'object' || Array.isArray(coords)) continue;
+      const source = (coords as Record<string, unknown>)['source'];
+      if (source === 'provider' || source === 'offline_admin') {
+        const copy = { ...place };
+        delete copy['coords'];
+        places[key] = copy;
+      }
+    }
+    rawTrip['places'] = places;
+  }
+
+  let prepared: StoredTripWithGeometryResult;
+  try {
+    prepared = await prepareTripWithPlanGeometry(
+      input.action === 'resolve' ? deps : { ...deps, placeGeocoder: null },
+      plan,
+      rawTrip,
+      { trustExistingCoords: false },
+    );
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '草稿不是有效的行程',
+    );
+  }
+
+  // 只重建坐标解析类告警，保留导入 / AI 附带的其它提示项。
+  const carriedIssues = parseIssues(row.issues).filter(
+    (issue) => issue.code !== 'TRIP_PLACE_UNRESOLVED' && issue.code !== 'TRIP_PLACE_APPROXIMATE',
+  );
+  const issues = mergeTripIssues(carriedIssues, prepared.diagnostics.issues);
+  const geometry = prepared.diagnostics.geometry;
+
+  await deps.db.transaction(async (tx) => {
+    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords);
+    const changed = await deps.drafts.updateGeometry(draftId, {
+      payloadJson: JSON.stringify(prepared.trip),
+      issuesJson: issues.length > 0 ? JSON.stringify(issues) : null,
+    });
+    if (!changed) {
+      throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
+    }
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'draft.geocode',
+      targetType: 'draft',
+      targetId: draftId,
+      result: 'success',
+      beforeSnapshot: {
+        action: input.action,
+        ...(input.action === 'resolve' ? {} : { place_key: input.place_key }),
+      },
+      afterSnapshot: {
+        action: input.action,
+        ...(placeName ? { place_name: placeName } : {}),
+        exact: geometry.exact,
+        approximate: geometry.approximate,
+        unresolved: geometry.unresolved,
+      },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+  });
+
+  const updated = await deps.drafts.findById(draftId);
+  if (!updated) throw AppError.notFound('草稿不存在');
+  return toView(deps, updated);
 }
 
 /**

@@ -63,6 +63,33 @@ export interface MapInstance {
   destroy: () => void;
 }
 
+/** 经纬度点（GCJ-02，与服务端 / 行程坐标一致）。 */
+export interface LngLatPoint {
+  lat: number;
+  lng: number;
+}
+
+/** 地图选点控制器：宿主只关心「点一下地图回传坐标」，不接触具体 SDK。 */
+export interface CoordinatePickerInstance {
+  /** 更新选点标记（传 null 清除）。 */
+  setMarker: (point: LngLatPoint | null) => void;
+  /** 移动视野到指定点（可选缩放级别）。 */
+  focus: (point: LngLatPoint, zoom?: number) => void;
+  /** 销毁实例并移除容器内节点。 */
+  destroy: () => void;
+}
+
+/** 打开地图选点的参数。 */
+export interface CoordinatePickerOptions {
+  /** 初始标记位置（通常是地点现有坐标）。 */
+  initial?: LngLatPoint | null;
+  /** 无初始位置时的视野中心。 */
+  center?: LngLatPoint | null;
+  zoom?: number;
+  /** 用户点击地图（或拖拽标记）回传新坐标。 */
+  onPick: (point: LngLatPoint) => void;
+}
+
 /** 地图适配器接口。 */
 export interface MapAdapter {
   /** 适配器 id。 */
@@ -84,6 +111,34 @@ export interface MapAdapter {
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
   ) => Promise<MapInstance | null>;
+  /**
+   * 创建地图选点实例（手动补全坐标用）。
+   *
+   * 未实现该能力的自定义适配器由调用方降级为手动输入经纬度。
+   */
+  createPicker?: (
+    container: HTMLElement,
+    options: CoordinatePickerOptions,
+  ) => Promise<CoordinatePickerInstance | null>;
+}
+
+/** 从高德 / 腾讯事件坐标对象中读出 GCJ-02 经纬度。 */
+function readPickedLngLat(value: unknown): LngLatPoint | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as {
+    getLng?: () => number;
+    getLat?: () => number;
+    lng?: unknown;
+    lat?: unknown;
+    longitude?: unknown;
+    latitude?: unknown;
+  };
+  const lng = typeof raw.getLng === 'function' ? raw.getLng() : (raw.lng ?? raw.longitude);
+  const lat = typeof raw.getLat === 'function' ? raw.getLat() : (raw.lat ?? raw.latitude);
+  if (typeof lng !== 'number' || typeof lat !== 'number') return null;
+  if (!Number.isFinite(lng) || !Number.isFinite(lat)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
 }
 
 /**
@@ -134,11 +189,13 @@ interface AMapOverlay {
 
 interface AMapMapInstance {
   add: (overlay: unknown) => void;
+  remove?: (overlay: unknown) => void;
   setFitView: (overlays?: unknown[]) => void;
   getZoom: () => number;
   setZoom: (zoom: number) => void;
-  on?: (event: string, handler: () => void) => void;
-  off?: (event: string, handler: () => void) => void;
+  setCenter?: (center: unknown) => void;
+  on?: (event: string, handler: (event: unknown) => void) => void;
+  off?: (event: string, handler: (event: unknown) => void) => void;
   lngLatToContainer?: (lngLat: unknown) => unknown;
   destroy: () => void;
 }
@@ -380,6 +437,69 @@ export const amapAdapter: MapAdapter = {
       return null;
     }
   },
+  createPicker: async (
+    container: HTMLElement,
+    options: CoordinatePickerOptions,
+  ): Promise<CoordinatePickerInstance | null> => {
+    const sdk = await loadAmap();
+    if (!sdk) return null;
+    const host = document.createElement('div');
+    host.style.width = '100%';
+    host.style.height = '100%';
+    container.appendChild(host);
+    try {
+      const focusPoint = options.initial ?? options.center ?? null;
+      const map = new sdk.Map(host, {
+        zoom: focusPoint ? (options.zoom ?? 13) : 4,
+        viewMode: '2D',
+        mapStyle: 'amap://styles/normal',
+        ...(focusPoint ? { center: new sdk.LngLat(focusPoint.lng, focusPoint.lat) } : {}),
+      });
+      const markerContent =
+        '<div style="width:18px;height:18px;border-radius:50%;background:var(--accent);' +
+        'border:3px solid var(--card);box-shadow:0 1px 5px color-mix(in srgb, var(--ink) 45%, transparent)"></div>';
+      let marker: AMapOverlay | null = null;
+      const setMarker = (point: LngLatPoint | null): void => {
+        if (marker) {
+          marker.setMap?.(null);
+          marker = null;
+        }
+        if (!point) return;
+        marker = new sdk.Marker({
+          position: new sdk.LngLat(point.lng, point.lat),
+          anchor: 'center',
+          content: markerContent,
+        });
+        map.add(marker);
+      };
+      setMarker(options.initial ?? null);
+      const onClick = (event: unknown): void => {
+        const point = readPickedLngLat((event as { lnglat?: unknown } | null)?.lnglat);
+        if (!point) return;
+        setMarker(point);
+        options.onPick(point);
+      };
+      map.on?.('click', onClick);
+      return {
+        setMarker,
+        focus: (point: LngLatPoint, zoom?: number): void => {
+          map.setCenter?.(new sdk.LngLat(point.lng, point.lat));
+          if (typeof zoom === 'number') map.setZoom(zoom);
+        },
+        destroy: () => {
+          try {
+            map.off?.('click', onClick);
+            map.destroy();
+          } finally {
+            host.remove();
+          }
+        },
+      };
+    } catch {
+      host.remove();
+      return null;
+    }
+  },
 };
 
 /* ══════════════════════════════════════════════════════════════
@@ -405,8 +525,10 @@ interface TMapLike {
 interface TMapInstance {
   fitBounds: (bounds: unknown, options?: Record<string, unknown>) => void;
   projectToContainer?: (latLng: unknown) => unknown;
-  on?: (event: string, handler: () => void) => void;
-  off?: (event: string, handler: () => void) => void;
+  setCenter?: (center: unknown) => void;
+  setZoom?: (zoom: number) => void;
+  on?: (event: string, handler: (event: unknown) => void) => void;
+  off?: (event: string, handler: (event: unknown) => void) => void;
   destroy?: () => void;
 }
 
@@ -610,6 +732,69 @@ export const tencentAdapter: MapAdapter = {
       return null;
     }
   },
+  createPicker: async (
+    container: HTMLElement,
+    options: CoordinatePickerOptions,
+  ): Promise<CoordinatePickerInstance | null> => {
+    const sdk = await loadTMap();
+    if (!sdk) return null;
+    const host = document.createElement('div');
+    host.style.width = '100%';
+    host.style.height = '100%';
+    container.appendChild(host);
+    try {
+      const focusPoint = options.initial ?? options.center ?? null;
+      const map = new sdk.Map(host, {
+        center: new sdk.LatLng(focusPoint?.lat ?? 34.5, focusPoint?.lng ?? 108.9),
+        zoom: focusPoint ? (options.zoom ?? 13) : 4,
+      });
+      const markerLayer = new sdk.MultiMarker({
+        map,
+        styles: {
+          pick: new sdk.MarkerStyle({
+            width: 20,
+            height: 20,
+            anchor: { x: 10, y: 10 },
+            color: BASE_TOKENS['--accent'],
+          }),
+        },
+        geometries: [],
+      });
+      const setMarker = (point: LngLatPoint | null): void => {
+        markerLayer.setGeometries(
+          point
+            ? [{ id: 'pick', styleId: 'pick', position: new sdk.LatLng(point.lat, point.lng) }]
+            : [],
+        );
+      };
+      setMarker(options.initial ?? null);
+      const onClick = (event: unknown): void => {
+        const point = readPickedLngLat((event as { latLng?: unknown } | null)?.latLng);
+        if (!point) return;
+        setMarker(point);
+        options.onPick(point);
+      };
+      map.on?.('click', onClick);
+      return {
+        setMarker,
+        focus: (point: LngLatPoint, zoom?: number): void => {
+          map.setCenter?.(new sdk.LatLng(point.lat, point.lng));
+          if (typeof zoom === 'number') map.setZoom?.(zoom);
+        },
+        destroy: () => {
+          try {
+            map.off?.('click', onClick);
+            map.destroy?.();
+          } finally {
+            host.remove();
+          }
+        },
+      };
+    } catch {
+      host.remove();
+      return null;
+    }
+  },
 };
 
 /** 适配器注册表。 */
@@ -671,6 +856,28 @@ export function getMapAdapter(): MapAdapter {
  */
 export function isMapConfigured(): boolean {
   return getMapAdapter().isConfigured();
+}
+
+/**
+ * 打开地图选点（手动补全坐标用）。
+ *
+ * 未配置地图凭证、适配器不支持选点或 SDK 初始化失败时返回 `null`，
+ * 调用方保留手动输入经纬度的降级路径。
+ *
+ * @param container 地图容器
+ * @param options 初始位置与选点回调
+ */
+export async function createCoordinatePicker(
+  container: HTMLElement,
+  options: CoordinatePickerOptions,
+): Promise<CoordinatePickerInstance | null> {
+  const adapter = getMapAdapter();
+  if (!adapter.isConfigured() || typeof adapter.createPicker !== 'function') return null;
+  try {
+    return await adapter.createPicker(container, options);
+  } catch {
+    return null;
+  }
 }
 
 /**

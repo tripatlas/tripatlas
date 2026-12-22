@@ -80,6 +80,26 @@ function rankCandidates(rawCandidates: readonly GeocodeCandidate[]): GeocodeCand
     .sort((a, b) => normalizedConfidence(b) - normalizedConfidence(a));
 }
 
+/** 同一地点的聚合半径（米）：同名 / 主副 POI 相距很近时视为同一落点，避免误判歧义。 */
+const SAME_SITE_RADIUS_METERS = 500;
+
+/** 两点球面距离近似（GCJ-02 局部平面足够用于同站判定）。 */
+function distanceMeters(a: GeocodeCandidate, b: GeocodeCandidate): number {
+  const latRad = ((a.lat + b.lat) / 2) * (Math.PI / 180);
+  const dy = (a.lat - b.lat) * 110_540;
+  const dx = (a.lng - b.lng) * 111_320 * Math.cos(latRad);
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+function isSameSite(a: GeocodeCandidate, b: GeocodeCandidate): boolean {
+  return distanceMeters(a, b) <= SAME_SITE_RADIUS_METERS;
+}
+
+/**
+ * 顶尖候选必须过阈值，且与「不在同一落点」的次优候选拉开差距。
+ * 同一地点的主 POI / 入口 / 售票处常常同名或名字包含、坐标相距几百米，
+ * 之前会被当成两个候选误判为 ambiguous；这里先按落点归并再比较。
+ */
 function clearWinner(
   candidates: readonly GeocodeCandidate[],
   minConfidence: number,
@@ -88,8 +108,8 @@ function clearWinner(
   if (!first) return undefined;
   const firstConfidence = normalizedConfidence(first);
   if (firstConfidence < minConfidence) return undefined;
-  const second = candidates[1];
-  if (second && firstConfidence - normalizedConfidence(second) < DEFAULT_GEOCODE_CONFIDENCE_MARGIN) {
+  const rival = candidates.slice(1).find((candidate) => !isSameSite(first, candidate));
+  if (rival && firstConfidence - normalizedConfidence(rival) < DEFAULT_GEOCODE_CONFIDENCE_MARGIN) {
     return undefined;
   }
   return first;
@@ -151,6 +171,7 @@ export async function resolveTripGeometry(
         name: place.name,
         ...(place.city ? { city: place.city } : {}),
         ...(place.address ? { address: place.address } : {}),
+        placeType: place.type,
       };
       try {
         const resolved = await geocoder.resolve(query, options.signal ? { signal: options.signal } : undefined);
@@ -236,7 +257,10 @@ export async function resolveOriginCoords(
   const minConfidence = options.minConfidence ?? DEFAULT_GEOCODE_MIN_CONFIDENCE;
   let rawCandidates: GeocodeCandidate[] = [];
   try {
-    const resolved = await geocoder.resolve({ name }, options.signal ? { signal: options.signal } : undefined);
+    const resolved = await geocoder.resolve(
+      { name, placeType: 'city' },
+      options.signal ? { signal: options.signal } : undefined,
+    );
     rawCandidates = Array.isArray(resolved) ? resolved : [];
   } catch {
     return { state: 'unresolved' };

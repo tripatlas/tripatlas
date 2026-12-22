@@ -98,6 +98,8 @@ export interface AiGenerationOptionsView {
   can_generate: boolean;
   max_days: number;
   max_extra_requirements: number;
+  /** 服务端坐标解析是否启用（未配置 key 时为 false）。 */
+  geocoding_enabled: boolean;
 }
 
 /** 创建任务入参。 */
@@ -247,7 +249,7 @@ export function buildPlanSnapshot(
 
 /** 查询生成入口选项（个人 / 平台可用性与今日剩余次数）。 */
 export async function getGenerationOptions(
-  deps: Pick<AiGenerationDeps, 'ai'>,
+  deps: Pick<AiGenerationDeps, 'ai' | 'placeGeocoder'>,
   userId: string,
   canGenerate: boolean,
 ): Promise<AiGenerationOptionsView> {
@@ -270,6 +272,7 @@ export async function getGenerationOptions(
     can_generate: canGenerate,
     max_days: AI_GENERATION_LIMITS.maxDays,
     max_extra_requirements: AI_GENERATION_LIMITS.maxExtraRequirements,
+    geocoding_enabled: Boolean(deps.placeGeocoder),
   };
 }
 

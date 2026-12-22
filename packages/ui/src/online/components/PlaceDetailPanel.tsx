@@ -19,6 +19,8 @@ import Button from '@mui/material/Button';
 import Drawer from '@mui/material/Drawer';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
+import { CoordinatePicker } from './CoordinatePicker.js';
+import { isMapConfigured, type LngLatPoint } from '../lib/mapAdapter.js';
 import {
   PLACE_GEO_STATUS_LABELS,
   parseNumberField,
@@ -213,6 +215,14 @@ function SelectField(props: {
 export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
   const { open, dayNo, place, rating, onClose, onAttrsChange, onRatingChange, onRemoveFromDay } =
     props;
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<LngLatPoint | null>(null);
+
+  // 切换地点或关闭面板时退出选点态，避免把上一个地点的选点带到新地点。
+  useEffect(() => {
+    setPicking(false);
+    setPicked(null);
+  }, [place?.key, open]);
 
   const commitAttrs = (key: string, text: string): void => {
     if (!place) return;
@@ -255,20 +265,99 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
             </div>
             {(() => {
               const [latField, lngField] = placeCoordTextFields(place);
-              return placeAttrTextFields(place).map((field) => {
-                if (field.key === 'lat') {
-                  return (
-                    <CoordFields
-                      key="coords"
-                      latField={latField}
-                      lngField={lngField}
-                      onCommit={onAttrsChange}
-                    />
-                  );
-                }
-                if (field.key === 'lng') return null;
-                return <DraftField key={field.testId} field={field} onCommit={commitAttrs} />;
-              });
+              const latValue = parseNumberField(latField.value);
+              const lngValue = parseNumberField(lngField.value);
+              const currentPoint: LngLatPoint | null =
+                typeof latValue === 'number' && typeof lngValue === 'number'
+                  ? { lat: latValue, lng: lngValue }
+                  : null;
+              const mapConfigured = isMapConfigured();
+              return (
+                <>
+                  {mapConfigured ? (
+                    picking ? (
+                      <div data-testid="place-pick-panel" style={{ marginBottom: 10 }}>
+                        <CoordinatePicker
+                          key={place.key}
+                          initial={picked ?? currentPoint}
+                          center={currentPoint}
+                          onPick={(point) => setPicked(point)}
+                          height={200}
+                        />
+                        <div
+                          data-testid="place-pick-value"
+                          style={{ fontSize: 12, margin: '6px 0' }}
+                        >
+                          {picked
+                            ? `已选：${picked.lat.toFixed(6)}, ${picked.lng.toFixed(6)}`
+                            : '点击地图选择位置'}
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                          <Button
+                            size="small"
+                            variant="contained"
+                            data-testid="place-pick-confirm"
+                            disabled={picked === null}
+                            onClick={() => {
+                              if (!picked) return;
+                              onAttrsChange({ lat: picked.lat, lng: picked.lng });
+                              setPicking(false);
+                              setPicked(null);
+                            }}
+                          >
+                            确认选点
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="text"
+                            data-testid="place-pick-cancel"
+                            onClick={() => {
+                              setPicking(false);
+                              setPicked(null);
+                            }}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        data-testid="place-pick-on-map"
+                        style={{ marginBottom: 10 }}
+                        onClick={() => {
+                          setPicked(currentPoint);
+                          setPicking(true);
+                        }}
+                      >
+                        在地图上选点
+                      </Button>
+                    )
+                  ) : (
+                    <div
+                      data-testid="place-pick-unavailable"
+                      style={{ fontSize: 12, opacity: 0.6, marginBottom: 10 }}
+                    >
+                      未配置在线地图，可直接填写下方经纬度。
+                    </div>
+                  )}
+                  {placeAttrTextFields(place).map((field) => {
+                    if (field.key === 'lat') {
+                      return (
+                        <CoordFields
+                          key="coords"
+                          latField={latField}
+                          lngField={lngField}
+                          onCommit={onAttrsChange}
+                        />
+                      );
+                    }
+                    if (field.key === 'lng') return null;
+                    return <DraftField key={field.testId} field={field} onCommit={commitAttrs} />;
+                  })}
+                </>
+              );
             })()}
             <SelectField field={placeTypeField(place)} onCommit={commitAttrs} />
 

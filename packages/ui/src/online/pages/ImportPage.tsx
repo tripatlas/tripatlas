@@ -260,6 +260,9 @@ export function ImportPage(): JSX.Element {
                           ? '近似定位'
                           : '待补全'}
                     </p>
+                    <p className="ta-generate-block__hint" data-testid="import-geometry-hint">
+                      本地预览不解析坐标；提交草稿时若服务端已配置坐标解析，会自动补全地点坐标。
+                    </p>
                   </div>
                   <span className="ta-meta-chip ta-meta-chip--ok">校验通过</span>
                 </div>

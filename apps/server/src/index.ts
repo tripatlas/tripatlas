@@ -45,6 +45,20 @@ async function main(): Promise<void> {
     secretKey: config.secretInfo.secretKey.source,
   });
 
+  // 地理编码是可选能力：启动时明确告知是否启用（**不输出 key**），避免「以为配了其实没生效」。
+  const geocodingEnabled = config.geocodingProvider === 'amap' && config.geocodingAmapKey.length > 0;
+  if (config.geocodingProvider === 'amap' && !geocodingEnabled) {
+    logger.warn('geocoding.amap_key_missing', {
+      provider: config.geocodingProvider,
+      detail: 'GEOCODING_PROVIDER=amap 但未配置 GEOCODING_AMAP_KEY，坐标解析保持关闭',
+    });
+  } else {
+    logger.info('geocoding.status', {
+      provider: config.geocodingProvider,
+      enabled: geocodingEnabled,
+    });
+  }
+
   mkdirSync(config.dataDir, { recursive: true });
   mkdirSync(config.backupDir, { recursive: true });
 

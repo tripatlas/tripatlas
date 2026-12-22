@@ -746,6 +746,51 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       await store.drafts.update(discarded);
       return toDraftView(discarded);
     },
+    async geocodeDraft(draftId, input) {
+      const draft = await requireDraft(draftId);
+      const createdMs = Date.parse(draft.createdAt);
+      const expiresAt = Number.isFinite(createdMs)
+        ? new Date(createdMs + DRAFT_TTL_MS).toISOString()
+        : draft.createdAt;
+      if (isDraftExpired(draft.status, expiresAt, new Date().toISOString())) throw new Error('草稿已过期');
+      if (draft.status !== 'pending') throw new Error('只有待确认的草稿可以补全坐标或重新解析');
+      const plan = await app.plans.get(draft.planId);
+      if (!plan) throw new Error('计划不存在或已被删除');
+      const trip = {
+        ...draft.trip,
+        places: Object.fromEntries(
+          Object.entries(draft.trip.places).map(([key, place]) => [key, { ...place }]),
+        ),
+      };
+      if (input.action === 'set_coords') {
+        const place = trip.places[input.place_key];
+        if (!place) throw new Error(`草稿里没有地点「${input.place_key}」`);
+        place.coords = { lat: input.lat, lng: input.lng, crs: 'gcj02', precision: 'exact', source: 'manual' };
+      } else if (input.action === 'clear_coords') {
+        const place = trip.places[input.place_key];
+        if (!place) throw new Error(`草稿里没有地点「${input.place_key}」`);
+        delete place.coords;
+      } else {
+        // 本地模式没有服务端地理编码器：重新解析只清掉可再生的解析结果，保留手动 / 导入坐标。
+        for (const place of Object.values(trip.places)) {
+          if (place.coords && (place.coords.source === 'provider' || place.coords.source === 'offline_admin')) {
+            delete place.coords;
+          }
+        }
+      }
+      const prepared = prepareStoredTrip(trip, plan);
+      const existingIssues = (Array.isArray(draft.issues) ? (draft.issues as DraftIssue[]) : []).filter(
+        (issue) => issue.code !== 'TRIP_PLACE_UNRESOLVED' && issue.code !== 'TRIP_PLACE_APPROXIMATE',
+      );
+      const updated: DraftRecord = {
+        ...draft,
+        trip: prepared.trip,
+        payload: prepared.view,
+        issues: mergeTripIssues(existingIssues, prepared.diagnostics.issues),
+      };
+      await store.drafts.update(updated);
+      return toDraftView(updated);
+    },
   };
 
   const ai: OnlineServices['ai'] = {
@@ -808,6 +853,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         can_generate: config.configured,
         max_days: AI_GENERATION_LIMITS.maxDays,
         max_extra_requirements: AI_GENERATION_LIMITS.maxExtraRequirements,
+        geocoding_enabled: false,
       };
     },
     async getActiveGeneration(planId) {

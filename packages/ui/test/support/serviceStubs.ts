@@ -56,6 +56,7 @@ export function createStubServices(fail: () => Promise<never>): OnlineServices {
       adoptDraft: fn,
       rejectDraft: fn,
       discardDraft: fn,
+      geocodeDraft: fn,
     },
     admin: {
       planDetail: fn,

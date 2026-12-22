@@ -29,6 +29,7 @@ const repoMock = vi.hoisted(() => ({
     can_generate: true,
     max_days: 30,
     max_extra_requirements: 2000,
+    geocoding_enabled: true,
   },
   startCalls: [] as Array<Record<string, unknown>>,
   mcp: {
@@ -217,6 +218,7 @@ beforeEach(() => {
     can_generate: true,
     max_days: 30,
     max_extra_requirements: 2000,
+    geocoding_enabled: true,
   };
   repoMock.startCalls = [];
   repoMock.mcp = {

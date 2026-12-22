@@ -8,6 +8,7 @@
  * | GET | `/api/drafts/:draftId` | itinerary:write | 草稿详情（含 `payload` / `diff` / `conflict` / `conflict_diff`） |
  * | POST | `/api/drafts/:draftId/adopt` | itinerary:write | 整份采纳 → 落一个新版本 |
  * | POST | `/api/drafts/:draftId/reject` | itinerary:write | 打回（草稿保留，可再采纳） |
+ * | POST | `/api/drafts/:draftId/geocode` | itinerary:write | 补全 / 清除单个地点坐标，或重新解析缺失坐标 |
  *
  * 【为什么挂在 `/api` 而不拆成两个 router】`/api/drafts/:id` 系列没有 `:planId`，
  * 而 `requireCapability` 的判定输入是 `req.params.planId` —— 因此这里先按草稿反查
@@ -32,6 +33,7 @@ import {
   getDraft,
   listDrafts,
   rejectDraft,
+  updateDraftGeometry,
 } from './service.js';
 
 /** 草稿提示项 schema。 */
@@ -68,6 +70,25 @@ const rejectDraftSchema = z
     reply: z.string().trim().max(500).optional(),
   })
   .strict();
+
+/** 草稿坐标补全 / 重新解析 schema（`POST /api/drafts/:draftId/geocode`）。 */
+const draftGeometrySchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('resolve') }).strict(),
+  z
+    .object({
+      action: z.literal('set_coords'),
+      place_key: z.string().trim().min(1).max(64),
+      lat: z.number().finite().min(-90).max(90),
+      lng: z.number().finite().min(-180).max(180),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('clear_coords'),
+      place_key: z.string().trim().min(1).max(64),
+    })
+    .strict(),
+]);
 
 /** 列表可用的状态过滤值。 */
 const LIST_STATUS_FILTERS = [...DRAFT_STATUSES, 'expired', 'all'] as const;
@@ -215,6 +236,19 @@ export function createDraftsRouter(deps: DraftServiceDeps, rbac: RbacDeps): Rout
     requireDraftCapability(deps, rbac, 'itinerary:write'),
     async (req: Request, res: Response) => {
       const draft = await discardDraft(deps, String(req.params['draftId']), actorOf(req));
+      res.status(200).json(draft);
+    },
+  );
+
+  // POST 重新解析坐标（itinerary:write，仅 pending 草稿，不落版本）
+  router.post(
+    '/drafts/:draftId/geocode',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:write'),
+    validateBody(draftGeometrySchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof draftGeometrySchema>;
+      const draft = await updateDraftGeometry(deps, String(req.params['draftId']), actorOf(req), body);
       res.status(200).json(draft);
     },
   );

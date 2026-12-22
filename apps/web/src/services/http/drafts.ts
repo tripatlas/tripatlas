@@ -12,6 +12,7 @@ import type { ItineraryVersionDetail } from '@tripatlas/ui/online';
 import type { TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 import type { Trip } from '@tripatlas/core';
+import type { DraftGeometryInput } from '@tripatlas/core/contracts';
 
 /** 界面可见的三档（与服务端 `tier` 无关，这里只用于文案）。 */
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
@@ -115,4 +116,10 @@ export const draftsApi = {
   /** 放弃待确认草稿（仅 pending 可放弃，不落版本）。 */
   discard: (draftId: string) =>
     request<DraftView>(`/api/drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }),
+  /** 补全坐标 / 重新解析坐标（仅 pending 草稿）。 */
+  geocode: (draftId: string, input: DraftGeometryInput) =>
+    request<DraftView>(`/api/drafts/${encodeURIComponent(draftId)}/geocode`, {
+      method: 'POST',
+      body: input,
+    }),
 };

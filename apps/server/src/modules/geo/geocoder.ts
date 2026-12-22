@@ -72,7 +72,11 @@ function scoreName(queryName: string, candidateName: string): number {
   return 0.55;
 }
 
-/** 通用 TTL/LRU 缓存包装器（只缓存成功返回的候选；并发调用由 provider 自己限流）。 */
+/**
+ * 通用 TTL/LRU 缓存包装器（只缓存非空候选；并发调用由 provider 自己限流）。
+ *
+ * 空结果不缓存：地点名可能写错 / 供应商临时无结果，缓存空数组会让后续修正永远命中空。
+ */
 export function withGeocodeCache(
   geocoder: PlaceGeocoderPort,
   options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {},
@@ -86,10 +90,11 @@ export function withGeocodeCache(
   const cacheKey = (query: GeocodeQuery): string =>
     [
       providerId,
-      'v1',
+      'v2',
       query.name.trim().toLowerCase().replace(/\s+/g, ' '),
       (query.city ?? '').trim().toLowerCase().replace(/\s+/g, ' '),
       (query.address ?? '').trim().toLowerCase().replace(/\s+/g, ' '),
+      query.placeType ?? '',
     ].join('\u0001');
 
   return {
@@ -108,15 +113,57 @@ export function withGeocodeCache(
       if (hit) cache.delete(key);
       const fresh = await geocoder.resolve(query, resolveOptions);
       const value = fresh.map((candidate) => ({ ...candidate }));
-      cache.set(key, { expiresAt: current + ttlMs, value });
-      while (cache.size > maxEntries) {
-        const oldest = cache.keys().next().value as string | undefined;
-        if (oldest === undefined) break;
-        cache.delete(oldest);
+      if (value.length > 0) {
+        cache.set(key, { expiresAt: current + ttlMs, value });
+        while (cache.size > maxEntries) {
+          const oldest = cache.keys().next().value as string | undefined;
+          if (oldest === undefined) break;
+          cache.delete(oldest);
+        }
       }
       return value.map((candidate) => ({ ...candidate }));
     },
   };
+}
+
+/** POI 搜索结果达到该匹配度才视为可用，否则继续尝试泛化关键词并回退地址地理编码。 */
+const USABLE_POI_CONFIDENCE = 0.88;
+
+/**
+ * 生成由具体到泛化的关键词候选：
+ * 1. 原始名称；
+ * 2. 去掉括号补充说明；
+ * 3. 去掉「XX餐馆聚集区 / 住宿片区 / 周边」等 AI 常编造的聚合描述后缀。
+ */
+export function geocodeKeywordVariants(name: string): string[] {
+  const out: string[] = [];
+  const push = (value: string): void => {
+    const trimmed = value.trim();
+    if (trimmed && !out.includes(trimmed)) out.push(trimmed);
+  };
+  push(name);
+  const withoutParens = name.replace(/[（(][^）)]*[）)]/g, '').trim();
+  push(withoutParens);
+  let current = withoutParens;
+  for (let i = 0; i < 4; i += 1) {
+    const next = current
+      .replace(/(聚集区|聚集地|片区|区域|一带|周边|附近|风味餐馆|本地餐馆|餐馆|美食|小吃|住宿|酒店|民宿|餐饮|购物)$/, '')
+      .trim();
+    if (next === current) break;
+    current = next;
+    if (current.length >= 2) push(current);
+  }
+  return out;
+}
+
+/** 行政区级结果可否作为近似坐标：仅城市 / 区域 / 餐饮聚集片区与未指定类型的查询。 */
+function allowsAdminApproximate(query: GeocodeQuery): boolean {
+  return (
+    query.placeType === undefined ||
+    query.placeType === 'city' ||
+    query.placeType === 'area' ||
+    query.placeType === 'food'
+  );
 }
 
 /** 高德 Web 服务地理编码器（POI 搜索优先，无结果回退地理编码）。 */
@@ -216,12 +263,16 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
     throw new Error(lastError);
   }
 
-  private async searchPoi(query: GeocodeQuery, signal?: AbortSignal): Promise<GeocodeCandidate[]> {
+  private async searchPoi(
+    query: GeocodeQuery,
+    keyword: string,
+    signal?: AbortSignal,
+  ): Promise<GeocodeCandidate[]> {
     const body = asRecord(
       await this.requestJson(
         '/v3/place/text',
         {
-          keywords: query.name.trim(),
+          keywords: keyword,
           ...(query.city?.trim() ? { city: query.city.trim(), citylimit: 'true' } : {}),
           offset: '5',
           page: '1',
@@ -238,7 +289,7 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
       if (!poi) continue;
       const location = parseAmapLocation(poi['location']);
       if (!location) continue;
-      const candidateName = textOf(poi['name']) || query.name.trim();
+      const candidateName = textOf(poi['name']) || keyword;
       const formattedAddress = [
         textOf(poi['pname']),
         textOf(poi['cityname']),
@@ -253,7 +304,7 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
         lng: location.lng,
         crs: 'gcj02',
         precision: 'exact',
-        confidence: scoreName(query.name, candidateName),
+        confidence: scoreName(keyword, candidateName),
         providerId: 'amap',
         ...(formattedAddress ? { formattedAddress } : {}),
       });
@@ -261,8 +312,12 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
     return candidates;
   }
 
-  private async geocodeAddress(query: GeocodeQuery, signal?: AbortSignal): Promise<GeocodeCandidate[]> {
-    const address = [query.city?.trim(), query.address?.trim(), query.name.trim()].filter(Boolean).join('');
+  private async geocodeAddress(
+    query: GeocodeQuery,
+    keyword: string,
+    signal?: AbortSignal,
+  ): Promise<GeocodeCandidate[]> {
+    const address = [query.city?.trim(), query.address?.trim(), keyword.trim()].filter(Boolean).join('');
     if (!address) return [];
     const body = asRecord(
       await this.requestJson(
@@ -276,6 +331,7 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
     );
     if (!body || String(body['status'] ?? '') !== '1') return [];
     const geocodes = Array.isArray(body['geocodes']) ? body['geocodes'] : [];
+    const allowAdmin = allowsAdminApproximate(query);
     const candidates: GeocodeCandidate[] = [];
     for (const raw of geocodes) {
       const geocode = asRecord(raw);
@@ -285,6 +341,8 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
       const level = textOf(geocode['level']);
       const isExactLevel = /兴趣点|门牌号|道路|交叉路口|热点商圈/.test(level);
       const isAdminLevel = /省|市|区县|乡镇|开发区|村庄/.test(level);
+      // 具体 POI 不接受「省 / 市 / 区县」级结果，避免把整座城市的中心当成景点坐标。
+      if (isAdminLevel && !isExactLevel && !allowAdmin) continue;
       const confidence = isExactLevel ? 0.88 : isAdminLevel ? 0.82 : 0.6;
       const formattedAddress = textOf(geocode['formatted_address']);
       candidates.push({
@@ -301,12 +359,30 @@ export class AmapPlaceGeocoder implements PlaceGeocoderPort {
     return candidates;
   }
 
+  /**
+   * 解析地点候选：
+   * 1. 依次用「原始名 → 去括号 → 去聚合描述后缀」搜索 POI，命中高匹配度即返回；
+   * 2. 否则用地名最泛化的关键词做地址地理编码兜底，并与 POI 候选合并交给核心裁决。
+   */
   async resolve(query: GeocodeQuery, options?: GeocodeResolveOptions): Promise<GeocodeCandidate[]> {
     const name = query.name.trim();
     if (!name) return [];
-    const pois = await this.searchPoi(query, options?.signal);
-    if (pois.length > 0) return pois;
-    return this.geocodeAddress(query, options?.signal);
+    const variants = geocodeKeywordVariants(name);
+    let bestPois: GeocodeCandidate[] = [];
+    let bestConfidence = 0;
+    for (const keyword of variants) {
+      const pois = await this.searchPoi(query, keyword, options?.signal);
+      if (pois.length === 0) continue;
+      const top = Math.max(...pois.map((candidate) => candidate.confidence ?? 0));
+      if (top > bestConfidence) {
+        bestConfidence = top;
+        bestPois = pois;
+      }
+      if (top >= USABLE_POI_CONFIDENCE) return pois;
+    }
+    const fallbackKeyword = variants[variants.length - 1] ?? name;
+    const geocoded = await this.geocodeAddress(query, fallbackKeyword, options?.signal);
+    return [...bestPois, ...geocoded];
   }
 }
 

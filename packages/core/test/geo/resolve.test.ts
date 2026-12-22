@@ -102,7 +102,7 @@ describe('统一地理编码核心用例', () => {
 
   it('唯一高置信候选才采纳，并一次性转换 WGS-84 候选坐标', async () => {
     const geocoder = fakeGeocoder((query) => {
-      expect(query).toEqual({ name: '东江湖', city: '郴州', address: '资兴市' });
+      expect(query).toEqual({ name: '东江湖', city: '郴州', address: '资兴市', placeType: 'spot' });
       return [
         { name: '东江湖', lat: 30, lng: 110, crs: 'wgs84', confidence: 0.95 },
         { name: '东江湖游客中心', lat: 25.9, lng: 113.1, confidence: 0.6 },
@@ -117,6 +117,29 @@ describe('统一地理编码核心用例', () => {
     expect(result.trip.places.a?.coords?.lng).toBeCloseTo(expected.lng, 8);
     expect(result.trip.places.a?.coords?.crs).toBe('gcj02');
     expect(result.report.a).toMatchObject({ state: 'exact', candidateCount: 2 });
+  });
+
+  it('同一落点附近（500m 内）的同名 / 主副 POI 归并，不误判为歧义；远处竞争者仍判歧义', async () => {
+    const sameSite = await resolveTripGeometry(
+      tripWith({ a: place({ name: '毛泽东同志故居' }) }),
+      fakeGeocoder(() => [
+        { name: '毛泽东同志故居', lat: 27.9105, lng: 112.5266, confidence: 0.96 },
+        { name: '毛泽东同志故居景区', lat: 27.9111, lng: 112.527, confidence: 0.88 },
+      ]),
+    );
+    expect(sameSite.report.a?.state).toBe('exact');
+    expect(sameSite.report.a?.candidateCount).toBe(2);
+    expect(sameSite.trip.places.a?.coords).toMatchObject({ lat: 27.9105, lng: 112.5266, source: 'provider' });
+
+    const distant = await resolveTripGeometry(
+      tripWith({ a: place({ name: '古城' }) }),
+      fakeGeocoder(() => [
+        { name: '古城', lat: 29.1, lng: 110.1, confidence: 0.96 },
+        { name: '古城景区', lat: 29.11, lng: 110.1, confidence: 0.88 },
+      ]),
+    );
+    expect(distant.report.a?.state).toBe('ambiguous');
+    expect(distant.trip.places.a?.coords).toBeUndefined();
   });
 
   it('置信度不足或领先差距不足 → ambiguous / unresolved，不猜坐标', async () => {
@@ -186,6 +209,7 @@ describe('统一地理编码核心用例', () => {
   it('resolveOriginCoords 采用同一 provider 与消歧规则', async () => {
     const good = fakeGeocoder((query) => {
       expect(query.name).toBe('长沙市');
+      expect(query.placeType).toBe('city');
       return [{ name: '长沙', lat: 28.2282, lng: 112.9388, confidence: 0.95 }];
     });
     const resolved = await resolveOriginCoords(' 长沙市 ', good);

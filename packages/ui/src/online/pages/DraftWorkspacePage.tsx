@@ -14,12 +14,15 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
-import type { DraftView } from '../types/drafts.js';
+import type { DraftGeometryInput, DraftView } from '../types/drafts.js';
 import { useOnlineServices } from '../services.js';
 import { DraftReview, type DraftCompareTarget } from '../components/DraftReview.js';
 import { DraftChangeList } from '../components/DraftChangeList.js';
 import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
+import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
+import { DraftGeometryDialog } from '../components/DraftGeometryDialog.js';
+import type { LngLatPoint } from '../lib/mapAdapter.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { Icon } from '../components/Icon.js';
 import { TripSurface } from '../components/TripSurface.js';
@@ -60,6 +63,8 @@ interface DraftPreviewPaneProps {
   mapOpen: boolean;
   onMapOpen: () => void;
   onMapClose: () => void;
+  /** 地图浮层「未定位地点」点补全时回到宿主的坐标补全弹层。 */
+  onEditPlace?: (placeKey: string) => void;
   scrollRef: { current: PreviewScrollMemory };
 }
 
@@ -67,7 +72,14 @@ interface DraftPreviewPaneProps {
  * 交互式预览面板：只在预览模式挂载，卸载即清理。
  * 每次挂载重新绑定 `#trip-actions` 槽位（地图按钮 Portal），并恢复上次的滚动位置。
  */
-function DraftPreviewPane({ draft, mapOpen, onMapOpen, onMapClose, scrollRef }: DraftPreviewPaneProps): JSX.Element {
+function DraftPreviewPane({
+  draft,
+  mapOpen,
+  onMapOpen,
+  onMapClose,
+  onEditPlace,
+  scrollRef,
+}: DraftPreviewPaneProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const paneRef = useRef<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
@@ -141,6 +153,7 @@ function DraftPreviewPane({ draft, mapOpen, onMapOpen, onMapClose, scrollRef }: 
         layout="embedded"
         mapOpen={mapOpen}
         onMapClose={onMapClose}
+        {...(onEditPlace ? { onEditPlace } : {})}
       />
     </div>
   );
@@ -171,6 +184,11 @@ export function DraftWorkspacePage(): JSX.Element {
   const [jumpTargets, setJumpTargets] = useState<DiffTargets | null>(null);
   const [jumpKey, setJumpKey] = useState(0);
   const [mapOpen, setMapOpen] = useState(false);
+  /** 服务端是否启用地理编码（null = 尚未取得 / 取得失败）。 */
+  const [geocodingEnabled, setGeocodingEnabled] = useState<boolean | null>(null);
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [geoPlaceKey, setGeoPlaceKey] = useState<string | null>(null);
+  const [geoError, setGeoError] = useState<string | null>(null);
 
   /** 改前内容：按需加载并按对比目标缓存。 */
   const [beforeRequested, setBeforeRequested] = useState(false);
@@ -220,6 +238,8 @@ export function DraftWorkspacePage(): JSX.Element {
     setActiveTab('changes');
     setItineraryVisited(false);
     setMapOpen(false);
+    setGeoPlaceKey(null);
+    setGeoError(null);
     setBeforeRequested(false);
     setBeforeVersion(null);
     setBeforeLoading(false);
@@ -242,6 +262,23 @@ export function DraftWorkspacePage(): JSX.Element {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** 读取服务端坐标解析状态（只用于提示与按钮禁用；请求失败按未知处理）。 */
+  useEffect(() => {
+    if (!planId) return undefined;
+    let cancelled = false;
+    void services.ai
+      .getGenerationOptions(planId)
+      .then((options) => {
+        if (!cancelled) setGeocodingEnabled(options.geocoding_enabled);
+      })
+      .catch(() => {
+        if (!cancelled) setGeocodingEnabled(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [planId, services]);
 
   /** 离开预览模式时收起全屏地图，避免下次进入时浮层残留。 */
   useEffect(() => {
@@ -383,6 +420,44 @@ export function DraftWorkspacePage(): JSX.Element {
     },
     [draft, services],
   );
+
+  /** 写回草稿坐标（补全 / 清除 / 重新解析）；成功后就地刷新草稿而不重载整页。 */
+  const applyDraftGeometry = useCallback(
+    async (input: DraftGeometryInput, closeDialog: boolean): Promise<void> => {
+      if (!draft) return;
+      setGeoBusy(true);
+      setGeoError(null);
+      try {
+        const updated = await services.drafts.geocodeDraft(draft.id, input);
+        setDraft(updated);
+        if (closeDialog) setGeoPlaceKey(null);
+        setNotice(
+          input.action === 'resolve'
+            ? '已按当前配置重新解析地点坐标。'
+            : input.action === 'set_coords'
+              ? '已保存手动坐标。'
+              : '已清除该地点坐标。',
+        );
+      } catch (cause) {
+        setGeoError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setGeoBusy(false);
+      }
+    },
+    [draft, services],
+  );
+
+  const openGeometryDialog = useCallback((placeKey: string): void => {
+    setGeoError(null);
+    setGeoPlaceKey(placeKey);
+  }, []);
+
+  const closeGeometryDialog = useCallback((): void => {
+    setGeoPlaceKey(null);
+    setGeoError(null);
+  }, []);
+
+  const geometryReadOnly = Boolean(draft && (draft.expired || draft.status !== 'pending'));
 
   /** 跳到逐日对比的某一天并高亮。 */
   const jumpToDay = useCallback((dayNo: number): void => {
@@ -540,7 +615,7 @@ export function DraftWorkspacePage(): JSX.Element {
         />
       </div>
 
-      {draft.expired || noChanges || actionError || displayNotice || (mode === 'preview' && draft.conflict && !isFirstVersion) ? (
+      {draft.expired || noChanges || actionError || displayNotice || geoError || (mode === 'preview' && draft.conflict && !isFirstVersion) ? (
         <div className="ta-workspace__alerts" data-testid="draft-workspace-alerts">
           {draft.expired ? (
             <div className="ta-notice ta-notice--warn" data-testid="draft-review-expired-banner">
@@ -583,6 +658,12 @@ export function DraftWorkspacePage(): JSX.Element {
               {displayNotice}
             </div>
           ) : null}
+
+          {geoError && geoPlaceKey === null ? (
+            <div className="ta-notice ta-notice--danger" data-testid="draft-geometry-error">
+              {geoError}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -593,6 +674,7 @@ export function DraftWorkspacePage(): JSX.Element {
           mapOpen={mapOpen}
           onMapOpen={openMap}
           onMapClose={closeMap}
+          onEditPlace={openGeometryDialog}
           scrollRef={previewScrollRef}
         />
       ) : (
@@ -601,6 +683,15 @@ export function DraftWorkspacePage(): JSX.Element {
           className="ta-review-page ta-workspace__compare"
           data-testid="draft-compare-view"
         >
+          <DraftGeometryPanel
+            draft={draft}
+            geocodingEnabled={geocodingEnabled}
+            busy={geoBusy}
+            readOnly={geometryReadOnly}
+            onResolve={() => void applyDraftGeometry({ action: 'resolve' }, false)}
+            onPickPlace={openGeometryDialog}
+          />
+
           <DraftReview
             draft={draft}
             currentVersionNo={currentVersionNo}
@@ -735,6 +826,27 @@ export function DraftWorkspacePage(): JSX.Element {
             replyBaseLabel={replyBaseLabel}
           />
         </div>
+      ) : null}
+
+      {geoPlaceKey ? (
+        <DraftGeometryDialog
+          open={geoPlaceKey !== null}
+          draft={draft}
+          placeKey={geoPlaceKey}
+          readOnly={geometryReadOnly}
+          busy={geoBusy}
+          error={geoError}
+          onClose={closeGeometryDialog}
+          onSaveCoords={(placeKey: string, coords: LngLatPoint) => {
+            void applyDraftGeometry(
+              { action: 'set_coords', place_key: placeKey, lat: coords.lat, lng: coords.lng },
+              true,
+            );
+          }}
+          onClearCoords={(placeKey: string) => {
+            void applyDraftGeometry({ action: 'clear_coords', place_key: placeKey }, true);
+          }}
+        />
       ) : null}
     </div>
   );

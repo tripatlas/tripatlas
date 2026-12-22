@@ -892,6 +892,7 @@ function fakeAiGenerationRoute(ctx: Ctx): Response | null {
  can_generate: member.role === 'owner' || member.role === 'admin',
  max_days: 30,
  max_extra_requirements: 2000,
+ geocoding_enabled: true,
  });
  }
 

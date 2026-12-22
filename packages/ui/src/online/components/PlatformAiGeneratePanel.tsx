@@ -442,6 +442,12 @@ export function PlatformAiGeneratePanel({
               </div>
             ) : null}
 
+            {options.geocoding_enabled === false ? (
+              <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-geocoding-off">
+                服务端尚未配置坐标解析（GEOCODING_AMAP_KEY），生成后的地点不会有坐标；可先生成，再在草稿工作台手动补全坐标，或配置并重启服务端后重新解析。
+              </div>
+            ) : null}
+
             {missingDestination ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-missing-destination">
                 <span>
