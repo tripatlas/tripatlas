@@ -121,34 +121,7 @@ export interface AiTestStatus {
   tested_at: string | null;
 }
 
-/** 个人 AI 配置（Key 只返回末四位提示）。 */
-export interface UserAiConfigView extends AiGenerationParams {
-  configured: boolean;
-  protocol: AiProtocol | null;
-  base_url: string;
-  model: string;
-  has_key: boolean;
-  key_hint: string | null;
-  last_test: AiTestStatus;
-}
-
-/** 平台全局 AI 配置。 */
-export interface PlatformAiConfigView extends AiGenerationParams {
-  configured: boolean;
-  enabled: boolean;
-  protocol: AiProtocol | null;
-  base_url: string;
-  model: string;
-  has_key: boolean;
-  key_hint: string | null;
-  daily_limit: number;
-  max_concurrency: number;
-  last_test: AiTestStatus;
-  updated_at: string | null;
-  updated_by: string | null;
-}
-
-/** 个人 / 通用配置写入。`api_key` 省略 = 保留旧 Key。 */
+/** 个人 / 通用配置写入。`api_key` 省略 = 保留已保存的 Key。 */
 export interface AiConfigInput extends AiGenerationConfigInput {
   protocol: AiProtocol;
   base_url: string;
@@ -156,22 +129,22 @@ export interface AiConfigInput extends AiGenerationConfigInput {
   api_key?: string;
 }
 
-/** 平台配置写入（兼容旧单配置入口）。 */
-export interface PlatformAiConfigInput extends AiConfigInput {
-  enabled: boolean;
-  daily_limit: number;
-  max_concurrency: number;
-}
-
-/** 多配置写入入参。 */
+/** 配置项写入入参。 */
 export interface AiConfigProfileInput extends AiConfigInput {
   name?: string;
 }
 
 export type PlatformAiConfigProfileInput = AiConfigProfileInput;
 
-/** 个人 AI 配置项。 */
-export interface AiConfigProfileView extends UserAiConfigView {
+/** 个人 AI 配置项（Key 只返回末四位提示）。 */
+export interface AiConfigProfileView extends AiGenerationParams {
+  configured: boolean;
+  protocol: AiProtocol | null;
+  base_url: string;
+  model: string;
+  has_key: boolean;
+  key_hint: string | null;
+  last_test: AiTestStatus;
   id: string;
   name: string;
   enabled: boolean;
@@ -273,10 +246,6 @@ export interface CreateAiGenerationInput {
 
 /** 个人 AI 配置接口。 */
 export const aiApi = {
-  getMyConfig: () => request<UserAiConfigView>('/api/me/ai-config'),
-  saveMyConfig: (body: AiConfigInput) =>
-    request<UserAiConfigView>('/api/me/ai-config', { method: 'PUT', body }),
-  deleteMyConfig: () => request<void>('/api/me/ai-config', { method: 'DELETE' }),
   getMyConfigs: () => request<AiConfigProfileView[]>('/api/me/ai-configs'),
   createMyConfig: (body: AiConfigProfileInput) =>
     request<AiConfigProfileView>('/api/me/ai-configs', { method: 'POST', body }),
@@ -293,10 +262,6 @@ export const aiApi = {
   listMyModels: (body: AiModelsInput) =>
     request<AiModelsView>('/api/me/ai-models', { method: 'POST', body }),
 
-  adminGetConfig: () => request<PlatformAiConfigView>('/api/admin/ai-config'),
-  adminSaveConfig: (body: PlatformAiConfigInput) =>
-    request<PlatformAiConfigView>('/api/admin/ai-config', { method: 'PUT', body }),
-  adminDeleteConfig: () => request<void>('/api/admin/ai-config', { method: 'DELETE' }),
   adminGetConfigs: () => request<PlatformAiConfigProfileView[]>('/api/admin/ai-configs'),
   adminCreateConfig: (body: PlatformAiConfigProfileInput) =>
     request<PlatformAiConfigProfileView>('/api/admin/ai-configs', { method: 'POST', body }),

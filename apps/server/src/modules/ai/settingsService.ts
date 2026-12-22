@@ -59,8 +59,8 @@ export interface AiTestStatus {
   tested_at: string | null;
 }
 
-/** 个人配置视图（不含密文与明文 Key）。 */
-export interface UserAiConfigView extends AiGenerationParams {
+/** 配置视图公共字段（不含密文与明文 Key）。 */
+interface UserAiConfigBaseView extends AiGenerationParams {
   configured: boolean;
   protocol: AiProtocol | null;
   base_url: string;
@@ -71,28 +71,12 @@ export interface UserAiConfigView extends AiGenerationParams {
 }
 
 /** 个人配置项视图。 */
-export interface AiConfigProfileView extends UserAiConfigView {
+export interface AiConfigProfileView extends UserAiConfigBaseView {
   id: string;
   name: string;
   enabled: boolean;
   created_at: string | null;
   updated_at: string | null;
-}
-
-/** 平台配置视图（不含密文与明文 Key）。 */
-export interface PlatformAiConfigView extends AiGenerationParams {
-  configured: boolean;
-  enabled: boolean;
-  protocol: AiProtocol | null;
-  base_url: string;
-  model: string;
-  has_key: boolean;
-  key_hint: string | null;
-  daily_limit: number;
-  max_concurrency: number;
-  last_test: AiTestStatus;
-  updated_at: string | null;
-  updated_by: string | null;
 }
 
 /** 平台配置项视图。 */
@@ -125,13 +109,6 @@ export interface AiConfigWriteInput extends AiGenerationConfigInput {
 /** 配置项写入入参。 */
 export interface AiConfigProfileWriteInput extends AiConfigWriteInput {
   name?: string;
-}
-
-/** 兼容旧单配置入口的平台写入入参。 */
-export interface PlatformAiConfigWriteInput extends AiConfigWriteInput {
-  enabled: boolean;
-  daily_limit: number;
-  max_concurrency: number;
 }
 
 /** 连通测试入参（可指定已保存配置复用其 Key）。 */
@@ -230,8 +207,8 @@ function testStatus(row: UserAiConfigRow | PlatformAiConfigRow | undefined): AiT
   };
 }
 
-/** 行 → 个人视图。 */
-function toUserView(row: UserAiConfigRow | undefined): UserAiConfigView {
+/** 行 → 公共视图字段。 */
+function toUserView(row: UserAiConfigRow | undefined): UserAiConfigBaseView {
   if (!row) {
     return {
       configured: false,
@@ -265,48 +242,6 @@ function toUserProfileView(row: UserAiConfigRow): AiConfigProfileView {
     enabled: Number(row.enabled) === 1,
     created_at: row.created_at,
     updated_at: row.updated_at,
-  };
-}
-
-/** 行 + 全局配额 → 平台视图。 */
-function toPlatformView(
-  row: PlatformAiConfigRow | undefined,
-  settings: PlatformAiSettingsInput = {
-    daily_limit: DEFAULT_PLATFORM_DAILY_LIMIT,
-    max_concurrency: DEFAULT_PLATFORM_MAX_CONCURRENCY,
-  },
-): PlatformAiConfigView {
-  if (!row) {
-    return {
-      configured: false,
-      enabled: false,
-      protocol: null,
-      base_url: '',
-      model: '',
-      has_key: false,
-      key_hint: null,
-      ...DEFAULT_VIEW_GENERATION,
-      daily_limit: settings.daily_limit,
-      max_concurrency: settings.max_concurrency,
-      last_test: testStatus(undefined),
-      updated_at: null,
-      updated_by: null,
-    };
-  }
-  return {
-    configured: true,
-    enabled: Number(row.enabled) === 1,
-    protocol: isAiProtocol(row.protocol) ? row.protocol : 'openai_chat',
-    base_url: row.base_url,
-    model: row.model,
-    has_key: Boolean(row.api_key_ciphertext),
-    key_hint: row.key_hint,
-    daily_limit: settings.daily_limit,
-    max_concurrency: settings.max_concurrency,
-    last_test: testStatus(row),
-    ...generationOfRow(row),
-    updated_at: row.updated_at,
-    updated_by: row.updated_by,
   };
 }
 
@@ -585,32 +520,6 @@ export async function listUserModels(
     apiKey,
   });
   return { models };
-}
-
-/* ── 个人单配置兼容入口（指向当前启用项） ─────────────── */
-
-export async function getUserConfigView(deps: AiSettingsDeps, userId: string): Promise<UserAiConfigView> {
-  return toUserView(await deps.ai.getUserConfig(userId));
-}
-
-export async function saveUserConfig(
-  deps: AiSettingsDeps,
-  userId: string,
-  input: AiConfigWriteInput,
-): Promise<UserAiConfigView> {
-  const active = await deps.ai.getUserConfig(userId);
-  if (active) {
-    await updateUserConfig(deps, userId, active.id, input);
-  } else {
-    const created = await createUserConfig(deps, userId, input);
-    await enableUserConfig(deps, userId, created.id);
-  }
-  return getUserConfigView(deps, userId);
-}
-
-export async function deleteUserConfig(deps: AiSettingsDeps, userId: string): Promise<void> {
-  const active = await deps.ai.getUserConfig(userId);
-  if (active) await deleteUserConfigById(deps, userId, active.id);
 }
 
 /* ── 平台全局配额设置 ───────────────────────────────────── */
@@ -911,39 +820,6 @@ export async function listPlatformModels(
     apiKey,
   });
   return { models };
-}
-
-/* ── 平台单配置兼容入口（指向当前启用项） ─────────────── */
-
-export async function getPlatformConfigView(deps: AiSettingsDeps): Promise<PlatformAiConfigView> {
-  const [row, settings] = await Promise.all([deps.ai.getPlatformConfig(), deps.ai.getPlatformSettings()]);
-  return toPlatformView(row, settingsInputOf(settings));
-}
-
-export async function savePlatformConfig(
-  deps: AiSettingsDeps,
-  actor: AiConfigActor,
-  input: PlatformAiConfigWriteInput,
-): Promise<PlatformAiConfigView> {
-  await savePlatformSettings(deps, actor, {
-    daily_limit: input.daily_limit,
-    max_concurrency: input.max_concurrency,
-  });
-  const active = await deps.ai.getPlatformConfig();
-  if (active) {
-    await updatePlatformConfig(deps, actor, active.id, input);
-    if (input.enabled) await enablePlatformConfig(deps, actor, active.id);
-    else await disablePlatformConfig(deps, actor, active.id);
-  } else {
-    const created = await createPlatformConfig(deps, actor, input);
-    if (input.enabled) await enablePlatformConfig(deps, actor, created.id);
-  }
-  return getPlatformConfigView(deps);
-}
-
-export async function deletePlatformConfig(deps: AiSettingsDeps, actor: AiConfigActor): Promise<void> {
-  const active = await deps.ai.getPlatformConfig();
-  if (active) await deletePlatformConfigById(deps, actor, active.id);
 }
 
 /* ── 运行时凭据解析（只在服务端内存使用） ─────────────── */

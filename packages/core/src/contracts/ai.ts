@@ -14,7 +14,7 @@ export interface AiTestStatus {
   tested_at: string | null;
 }
 
-/** 用户个人 AI 配置视图（Key 只写不读）。 */
+/** AI 推理强度选项。 */
 export type AiReasoningEffort = 'provider_default' | 'none' | 'low' | 'medium' | 'high';
 
 export type AiMaxTokensMode = 'auto' | 'unlimited' | 'custom';
@@ -35,16 +35,6 @@ export interface AiGenerationParams {
   max_tokens: number | null;
   timeout_mode: AiTimeoutMode;
   timeout_seconds: number | null;
-}
-
-export interface UserAiConfigView extends AiGenerationParams {
-  configured: boolean;
-  protocol: AiProtocol | null;
-  base_url: string;
-  model: string;
-  has_key: boolean;
-  key_hint: string | null;
-  last_test: AiTestStatus;
 }
 
 /** 保存/测试个人 AI 配置的输入。 */
@@ -69,7 +59,14 @@ export interface AiModelsInput {
 }
 
 /** 多组 AI 配置中的一项（个人 / 平台共用视图字段；Key 只写不读）。 */
-export interface AiConfigProfileView extends UserAiConfigView {
+export interface AiConfigProfileView extends AiGenerationParams {
+  configured: boolean;
+  protocol: AiProtocol | null;
+  base_url: string;
+  model: string;
+  has_key: boolean;
+  key_hint: string | null;
+  last_test: AiTestStatus;
   id: string;
   name: string;
   enabled: boolean;
@@ -131,29 +128,6 @@ export interface McpAccessView {
   token_hint: string | null;
   created_at: string | null;
   last_used_at: string | null;
-}
-
-/** 平台全局 AI 配置。 */
-export interface PlatformAiConfigView extends AiGenerationParams {
-  configured: boolean;
-  enabled: boolean;
-  protocol: AiProtocol | null;
-  base_url: string;
-  model: string;
-  has_key: boolean;
-  key_hint: string | null;
-  daily_limit: number;
-  max_concurrency: number;
-  last_test: AiTestStatus;
-  updated_at: string | null;
-  updated_by: string | null;
-}
-
-/** 平台配置写入。 */
-export interface PlatformAiConfigInput extends AiConfigInput {
-  enabled: boolean;
-  daily_limit: number;
-  max_concurrency: number;
 }
 
 /** 模型列表响应。 */

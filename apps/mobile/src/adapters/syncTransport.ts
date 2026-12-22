@@ -48,6 +48,8 @@ export interface NativeSyncTransportOptions {
   readonly allowInsecureLocalhost?: boolean;
   /** 解析当前活动设备凭证 token，仅用于 `auth: 'device'` 请求的 Authorization 头。 */
   readonly getDeviceToken?: () => Promise<string | null>;
+  /** 同步协议版本头值，与协议协商的 `client_version` 使用同一来源。 */
+  readonly clientVersion?: string;
   readonly defaultTimeoutMs?: number;
   readonly defaultMaxResponseBytes?: number;
 }
@@ -144,6 +146,7 @@ function encodeUtf8(text: string): Uint8Array {
 export function createNativeSyncTransport(options: NativeSyncTransportOptions = {}): MobileSyncTransport {
   const bridge = options.bridge ?? defaultBridge();
   const allowInsecureLocalhost = options.allowInsecureLocalhost === true;
+  const clientVersion = options.clientVersion?.trim() ?? '';
   const defaultTimeoutMs = options.defaultTimeoutMs ?? SYNC_DEFAULTS.requestTimeoutMs;
   const defaultMaxResponseBytes = options.defaultMaxResponseBytes ?? SYNC_DEFAULTS.maxResponseBytes;
   let baseUrl = '';
@@ -181,6 +184,9 @@ export function createNativeSyncTransport(options: NativeSyncTransportOptions = 
 
   async function resolveHeaders(request: SyncTransportRequest): Promise<Record<string, string>> {
     const headers = normalizeHeaders(request.headers);
+    if (clientVersion && findHeaderKey(headers, 'x-tripatlas-client-version') === null) {
+      headers['x-tripatlas-client-version'] = clientVersion;
+    }
     if (request.auth === 'none') {
       removeHeader(headers, 'authorization');
     } else if (request.auth === 'device') {
@@ -342,6 +348,8 @@ export interface FetchSyncTransportOptions {
   /** 仅调试：显式允许 http://localhost 等回环地址。 */
   readonly allowInsecureLocalhost?: boolean;
   readonly getDeviceToken?: () => Promise<string | null>;
+  /** 同步协议版本头值，与协议协商的 `client_version` 使用同一来源。 */
+  readonly clientVersion?: string;
   readonly defaultTimeoutMs?: number;
   readonly defaultMaxResponseBytes?: number;
   /** 测试注入；默认使用全局 fetch（仅开发回退使用）。 */
@@ -356,6 +364,7 @@ export interface FetchSyncTransportOptions {
  */
 export function createFetchSyncTransport(options: FetchSyncTransportOptions = {}): MobileSyncTransport {
   const allowInsecureLocalhost = options.allowInsecureLocalhost === true;
+  const clientVersion = options.clientVersion?.trim() ?? '';
   const defaultTimeoutMs = options.defaultTimeoutMs ?? SYNC_DEFAULTS.requestTimeoutMs;
   const defaultMaxResponseBytes = options.defaultMaxResponseBytes ?? SYNC_DEFAULTS.maxResponseBytes;
   let baseUrl = '';
@@ -391,6 +400,9 @@ export function createFetchSyncTransport(options: FetchSyncTransportOptions = {}
 
   async function resolveHeaders(request: SyncTransportRequest): Promise<Record<string, string>> {
     const headers = normalizeHeaders(request.headers);
+    if (clientVersion && findHeaderKey(headers, 'x-tripatlas-client-version') === null) {
+      headers['x-tripatlas-client-version'] = clientVersion;
+    }
     if (request.auth === 'none') {
       removeHeader(headers, 'authorization');
     } else if (request.auth === 'device') {

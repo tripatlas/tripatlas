@@ -306,7 +306,7 @@ jobs:
           subject-path: |
             release-assets/*.apk
             release-assets/*.aab
-      - name: 发布 GitHub Release
+      - name: 验证并上传 GitHub Release
         if: needs.verify.outputs.publish == 'true'
         shell: bash
         env:
@@ -316,6 +316,8 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t ASSETS < <(find release-assets -maxdepth 1 -type f | sort)
+          # 正常发布流程中 Release Please 已创建 Release 并保留 CHANGELOG 正文，此处只补充产物；
+          # 仅手动 tag 缺少 Release 时由 --generate-notes 生成说明兜底。
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           elif [[ "$VERSION" == *-* ]]; then

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { checkArchitecture } from './check-architecture.mjs';
 import { checkHygiene } from './check-hygiene.mjs';
@@ -21,6 +23,11 @@ function write(root, rel, text) {
   writeFileSync(target, text, 'utf8');
 }
 
+function initGit(root) {
+  const result = spawnSync('git', ['init'], { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+}
+
 function writeArchitectureBaseline(root) {
   write(root, 'packages/ui/package.json', JSON.stringify({ exports: { './online': './src/online/index.ts' } }));
   write(root, 'packages/ui/src/online/theme.ts', 'export const TOKENS_CSS = "";\n');
@@ -33,7 +40,7 @@ afterEach(() => {
 });
 
 describe('架构门禁自测', () => {
-  it('基线夹具无违规，并拦截兼容目录、文件输入与硬编码颜色', () => {
+  it('拦截离轨违规包，但放行受控目录/文件与已许可硬编码颜色', () => {
     const root = makeRoot();
     writeArchitectureBaseline(root);
     assert.deepEqual(checkArchitecture(root), []);
@@ -47,7 +54,7 @@ describe('架构门禁自测', () => {
     assert.ok(violations.some((item) => item.includes('禁止硬编码颜色')));
   });
 
-  it('拦截共享 UI 直接调用浏览器 API 与移动端错误入口', () => {
+  it('禁止共享 UI 直接调用浏览器 API 与移动端自行创建壳', () => {
     const root = makeRoot();
     writeArchitectureBaseline(root);
     write(root, 'packages/ui/src/online/bad.ts', 'export const x = localStorage.getItem("k");\n');
@@ -59,6 +66,8 @@ describe('架构门禁自测', () => {
   });
 });
 
+const LEAK = `const p = '${['', 'home', 'alice', 'project', 'file'].join('/')}';\n`;
+
 describe('卫生门禁自测', () => {
   it('放行普通源码并拦截本机路径与密钥', () => {
     const root = makeRoot();
@@ -66,7 +75,7 @@ describe('卫生门禁自测', () => {
     assert.deepEqual(checkHygiene(root), []);
 
     write(root, 'src/windows.ts', "const p = 'C:\\Users\\alice\\Desktop\\a.txt';\n");
-    write(root, 'src/posix.ts', `const p = '${['', 'home', 'alice', 'project', 'file'].join('/')}';\n`);
+    write(root, 'src/posix.ts', LEAK);
     write(root, 'src/key.md', `const key = '${['sk', '-or-v1-'].join('')}${'a'.repeat(48)}';\n`);
     write(root, 'src/openai.md', `const key = '${['sk', '-proj-'].join('')}${'b'.repeat(48)}';\n`);
     write(root, 'src/pem.txt', `-----BEGIN ${'PRIVATE KEY-----'}\n`);
@@ -82,7 +91,65 @@ describe('卫生门禁自测', () => {
   it('忽略构建产物目录与被排除的锁文件', () => {
     const root = makeRoot();
     write(root, 'dist/bundle.js', "const p = 'C:\\Users\\alice\\Desktop\\a.txt';\n");
-    write(root, 'package-lock.json', `const p = '${['', 'home', 'alice', 'project', 'file'].join('/')}';\n`);
+    write(root, 'package-lock.json', LEAK);
     assert.deepEqual(checkHygiene(root), []);
+  });
+
+  it('Git 仓库中只扫描受控与未忽略文件，跳过忽略的本机状态', () => {
+    const root = makeRoot();
+    initGit(root);
+    write(
+      root,
+      '.gitignore',
+      '.env.local\n.env\n.slim/deepwork/\napps/server/data/\ndist/\ntools/visual/artifacts/\n',
+    );
+    write(root, '.slim/deepwork/state.md', LEAK);
+    write(root, 'apps/server/data/trip.db.txt', LEAK);
+    write(root, '.env.local', LEAK);
+    write(root, 'dist/bundle.js', LEAK);
+    write(root, 'tools/visual/artifacts/diff.txt', LEAK);
+    write(root, 'src/tracked.ts', LEAK);
+    write(root, 'src/untracked.ts', LEAK);
+    const add = spawnSync('git', ['add', '.gitignore', 'src/tracked.ts'], { cwd: root, encoding: 'utf8' });
+    assert.equal(add.status, 0, add.stderr || add.stdout);
+
+    const hits = checkHygiene(root);
+    assert.ok(hits.some((item) => item.startsWith('src/tracked.ts:')));
+    assert.ok(hits.some((item) => item.startsWith('src/untracked.ts:')));
+    assert.ok(hits.every((item) => item.startsWith('src/')));
+  });
+});
+
+describe('流水线配置一致性', () => {
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+
+  it('CI PR 类型与 Release Please changelog sections 一致', () => {
+    const ci = readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
+    const types = /types:\s*\|\s*\r?\n((?:[ \t]+[a-z0-9_-]+\r?\n?)+)/.exec(ci);
+    assert.ok(types, 'ci.yml 应包含 PR 标题 types 列表');
+    const ciTypes = types[1].trim().split(/\s+/).sort();
+    const config = JSON.parse(readFileSync(join(repoRoot, 'release-please-config.json'), 'utf8'));
+    const releaseTypes = config['changelog-sections'].map((section) => section.type).sort();
+    assert.deepEqual(ciTypes, releaseTypes);
+  });
+
+  it('工作流引用的 Repository Secrets 与 README 发布密钥表一致', () => {
+    const workflowsDir = join(repoRoot, '.github/workflows');
+    const referenced = new Set();
+    for (const file of readdirSync(workflowsDir).filter((name) => /\.ya?ml$/.test(name))) {
+      const text = readFileSync(join(workflowsDir, file), 'utf8');
+      for (const match of text.matchAll(/secrets\.([A-Z][A-Z0-9_]*)/g)) {
+        if (match[1] !== 'GITHUB_TOKEN') referenced.add(match[1]);
+      }
+    }
+    const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
+    const marker = '发布所需 Repository Secrets';
+    const start = readme.indexOf(marker);
+    assert.notEqual(start, -1, 'README 应包含发布所需 Repository Secrets 表');
+    const documented = new Set();
+    for (const match of readme.slice(start).matchAll(/`([A-Z][A-Z0-9_]*)`/g)) {
+      if (match[1] !== 'GITHUB_TOKEN') documented.add(match[1]);
+    }
+    assert.deepEqual([...referenced].sort(), [...documented].sort());
   });
 });

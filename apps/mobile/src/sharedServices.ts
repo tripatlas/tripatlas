@@ -28,7 +28,7 @@ import {
 import { AI_GENERATION_LIMITS } from '@tripatlas/core/ai';
 import { diffTrips } from '@tripatlas/core/edit';
 import type {
-  AiConfigInput as UiAiConfigInput,
+  AiConfigInput,
   AiConfigProfileInput,
   AiConfigProfileView,
   AiConfigTestInput,
@@ -42,7 +42,6 @@ import type {
   OnlineServices,
   OnlineSyncConflict,
   OnlineSyncConflictResolution,
-  UserAiConfigView,
 } from '@tripatlas/core/contracts';
 
 /** 适配器依赖：核心工作空间、底层仓储（草稿写入）与可选同步端口。 */
@@ -230,7 +229,7 @@ function attachmentToReceipt(meta: AttachmentMeta): import('@tripatlas/core/cont
   };
 }
 
-function toAiConfigInput(input: AiConfigProfileInput | UiAiConfigInput): {
+function toAiConfigInput(input: AiConfigProfileInput | AiConfigInput): {
   name?: string;
   protocol: import('@tripatlas/core').AiProtocol;
   baseUrl: string;
@@ -256,9 +255,10 @@ function toAiConfigInput(input: AiConfigProfileInput | UiAiConfigInput): {
   };
 }
 
-function toUserAiConfigView(
-  view: Awaited<ReturnType<WorkspaceApp['ai']['getConfig']>>,
-): UserAiConfigView {
+function toAiConfigBaseView(view: Awaited<ReturnType<WorkspaceApp['ai']['getConfig']>>): Omit<
+  AiConfigProfileView,
+  'id' | 'name' | 'enabled' | 'created_at' | 'updated_at'
+> {
   return {
     configured: view.configured,
     protocol: view.configured ? view.protocol : null,
@@ -277,7 +277,7 @@ function toUserAiConfigView(
 
 function toAiConfigProfileView(view: Awaited<ReturnType<WorkspaceApp['ai']['getConfig']>>): AiConfigProfileView {
   return {
-    ...toUserAiConfigView(view),
+    ...toAiConfigBaseView(view),
     id: view.id,
     name: view.name,
     enabled: view.enabled,
@@ -802,15 +802,6 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
   };
 
   const ai: OnlineServices['ai'] = {
-    async getMyAiConfig() {
-      return toUserAiConfigView(await app.ai.getConfig());
-    },
-    async saveMyAiConfig(input) {
-      return toUserAiConfigView(await app.ai.saveConfig(toAiConfigInput(input)));
-    },
-    async removeMyAiConfig() {
-      await app.ai.removeConfig();
-    },
     async getMyAiConfigs() {
       return (await app.ai.listConfigs()).map(toAiConfigProfileView);
     },
@@ -975,9 +966,6 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       resetPassword: () => fallbackUnavailable('访问平台管理'),
       grantSuperadmin: () => fallbackUnavailable('访问平台管理'),
       revokeSuperadmin: () => fallbackUnavailable('访问平台管理'),
-      getAiConfig: () => fallbackUnavailable('访问平台管理'),
-      saveAiConfig: () => fallbackUnavailable('访问平台管理'),
-      removeAiConfig: () => fallbackUnavailable('访问平台管理'),
       getAiConfigs: () => fallbackUnavailable('访问平台管理'),
       createAiConfig: () => fallbackUnavailable('访问平台管理'),
       updateAiConfig: () => fallbackUnavailable('访问平台管理'),

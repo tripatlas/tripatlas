@@ -117,6 +117,33 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
   };
 }
 
+const TEST_SYNC_CLIENT_VERSION = '0.2.0';
+
+/**
+ * 用当前测试客户端版本的同步请求头包装 supertest。
+ *
+ * 仅同步协议路由附加 `x-tripatlas-client-version`，模拟当前移动端传输层行为；
+ * 验证缺失头的用例直接使用 `supertest(harness.app)`。
+ */
+function withSyncClientHeaders(agent: supertest.Agent): supertest.Agent {
+  const methods = new Set(['get', 'post', 'put', 'patch', 'delete']);
+  return new Proxy(agent, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== 'function') return value;
+      if (typeof prop === 'string' && methods.has(prop)) {
+        return (url: string, ...rest: unknown[]) => {
+          const test = value.call(target, url, ...rest);
+          return url.startsWith('/api/sync/v1')
+            ? test.set('x-tripatlas-client-version', TEST_SYNC_CLIENT_VERSION)
+            : test;
+        };
+      }
+      return value.bind(target);
+    },
+  });
+}
+
 /**
  * 创建一个测试实例。
  *
@@ -173,7 +200,7 @@ export async function createHarness(
     db,
     config,
     dir,
-    request: () => supertest(app),
+    request: () => withSyncClientHeaders(supertest(app)),
     cleanup: async () => {
       await db.close();
       rmSync(dir, { recursive: true, force: true });

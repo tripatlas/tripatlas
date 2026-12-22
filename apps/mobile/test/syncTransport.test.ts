@@ -116,6 +116,18 @@ describe('移动端原生 HTTPS 同步传输', () => {
     expect(request.mock.calls[1]?.[0].headers).toEqual({ authorization: 'Bearer session-1' });
   });
 
+  it('自动附带同步协议客户端版本头且不覆盖显式值', async () => {
+    const request = vi.fn(async () => ok({ bodyText: '{}' }));
+    const transport = createNativeSyncTransport({ bridge: { request }, clientVersion: '0.2.0' });
+    transport.setBaseUrl(BASE);
+
+    await transport.send(makeRequest());
+    await transport.send(makeRequest({ headers: { 'x-tripatlas-client-version': '0.3.0' } }));
+
+    expect(request.mock.calls[0]?.[0].headers['x-tripatlas-client-version']).toBe('0.2.0');
+    expect(request.mock.calls[1]?.[0].headers['x-tripatlas-client-version']).toBe('0.3.0');
+  });
+
   it('上传二进制 blob 并使用二进制响应与 MIME 下载', async () => {
     const bytes = new Uint8Array([1, 2, 3, 250]);
     const encoded = bytesToBase64(bytes);
@@ -324,6 +336,7 @@ describe('移动端原生 HTTPS 同步传输', () => {
       fetchImpl,
       getDeviceToken: async () => 'dev-token',
       allowInsecureLocalhost: false,
+      clientVersion: '0.2.0',
     });
     expect(() => transport.setBaseUrl('http://localhost:8787')).toThrow('HTTPS');
     transport.setBaseUrl(`${BASE}/base`);
@@ -342,6 +355,7 @@ describe('移动端原生 HTTPS 同步传输', () => {
     expect(seen[0]?.url).toBe(`${BASE}/api/sync/v1/push?since=7`);
     expect(seen[0]?.init).toMatchObject({ method: 'POST', body: '{"ops":[1]}', redirect: 'manual', credentials: 'omit' });
     expect((seen[0]?.init.headers as Record<string, string>).Authorization).toBe('Bearer dev-token');
+    expect((seen[0]?.init.headers as Record<string, string>)['x-tripatlas-client-version']).toBe('0.2.0');
     await expectTransportCode(transport.send(makeRequest({ path: 'https://evil.test/x' })), 'FORBIDDEN');
 
     // 二进制下载与 MIME（Content-Type 带参数时去除参数）

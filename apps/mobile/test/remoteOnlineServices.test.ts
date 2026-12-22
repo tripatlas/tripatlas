@@ -61,7 +61,7 @@ describe('移动远程在线扩展适配器', () => {
     const { transport, calls } = createTransport(() => ({ status: 200, json: {} }));
     const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(false) });
 
-    await expect(remote.ai.getMyAiConfig()).rejects.toMatchObject({
+    await expect(remote.ai.getMyAiConfigs()).rejects.toMatchObject({
       status: 503,
       code: 'REMOTE_UNAVAILABLE',
     });
@@ -70,18 +70,25 @@ describe('移动远程在线扩展适配器', () => {
 
   it('激活后携带统一会话，并按服务端线协议映射 AI、MCP、管理与分享请求', async () => {
     const { transport, calls } = createTransport((request) => {
-      if (request.path === '/api/me/ai-config' && request.method === 'GET') {
+      if (request.path === '/api/me/ai-configs' && request.method === 'GET') {
         return {
           status: 200,
-          json: {
-            configured: true,
-            protocol: 'openai_chat',
-            base_url: 'https://ai.example.com',
-            model: 'demo-model',
-            has_key: true,
-            key_hint: '••••abcd',
-            last_test: { ok: true, code: null, tested_at: null },
-          },
+          json: [
+            {
+              id: 'config-1',
+              name: '默认配置',
+              enabled: true,
+              configured: true,
+              protocol: 'openai_chat',
+              base_url: 'https://ai.example.com',
+              model: 'demo-model',
+              has_key: true,
+              key_hint: '••••abcd',
+              last_test: { ok: true, code: null, tested_at: null },
+              created_at: '2026-05-01T00:00:00.000Z',
+              updated_at: '2026-05-01T00:00:00.000Z',
+            },
+          ],
         };
       }
       if (request.path === '/api/me/ai-models') {
@@ -134,11 +141,11 @@ describe('移动远程在线扩展适配器', () => {
     });
     const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
 
-    const config = await remote.ai.getMyAiConfig();
-    expect(config.model).toBe('demo-model');
+    const configs = await remote.ai.getMyAiConfigs();
+    expect(configs[0]?.model).toBe('demo-model');
     expect(calls[0]).toMatchObject({
       method: 'GET',
-      path: '/api/me/ai-config',
+      path: '/api/me/ai-configs',
       auth: 'session',
       headers: { Authorization: 'Bearer session-1' },
     });
@@ -245,14 +252,14 @@ describe('移动远程在线扩展适配器', () => {
     const remoteTransfer = vi.fn(async () => undefined);
     const local = {
       plans: { listPlans: vi.fn() },
-      ai: { getMyAiConfig: localAi },
+      ai: { getMyAiConfigs: localAi },
       admin: { listPlans: vi.fn(async () => ({ items: [] })) },
       mcp: { getMcpAccess: vi.fn(async () => ({ enabled: false })) },
       share: { getPublicPlan: vi.fn(), setSharePassword: localShareSet },
       members: { inviteMember: localInvite },
     } as unknown as OnlineServices;
     const remote = {
-      ai: { getMyAiConfig: remoteAi },
+      ai: { getMyAiConfigs: remoteAi },
       admin: { listPlans: vi.fn() },
       mcp: { getMcpAccess: vi.fn() },
       share: { getPublicPlan: vi.fn(), setSharePassword: remoteShareSet },
@@ -267,7 +274,7 @@ describe('移动远程在线扩展适配器', () => {
     const composed = composeOnlineServices(local, remote, () => active);
     expect(composed.plans).toBe(local.plans);
 
-    void composed.ai.getMyAiConfig();
+    void composed.ai.getMyAiConfigs();
     expect(localAi).toHaveBeenCalledTimes(1);
     expect(remoteAi).not.toHaveBeenCalled();
     void composed.members.inviteMember('p1', 'participant');
@@ -278,7 +285,7 @@ describe('移动远程在线扩展适配器', () => {
     });
 
     active = true;
-    void composed.ai.getMyAiConfig();
+    void composed.ai.getMyAiConfigs();
     expect(remoteAi).toHaveBeenCalledTimes(1);
     void composed.members.inviteMember('p1', 'participant');
     expect(remoteInvite).toHaveBeenCalledTimes(1);
@@ -298,7 +305,7 @@ describe('移动远程在线扩展适配器', () => {
     const remote = createRemoteOnlineServices({ transport, getSnapshot: () => snapshot(true) });
     let caught: unknown;
     try {
-      await remote.ai.getMyAiConfig();
+      await remote.ai.getMyAiConfigs();
     } catch (error) {
       caught = error;
     }

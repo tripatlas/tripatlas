@@ -124,7 +124,7 @@ function isField(value: string | undefined, labels: Readonly<Record<string, stri
 /**
  * 解析由合并引擎产出的寄存器路径并生成中文标签。
  *
- * 路径不是合法同步寄存器时返回 `unknown` 而不抛错，保证旧客户端也能展示未知冲突。
+ * 路径不是合法同步寄存器时返回 `unknown` 而不抛错，界面仍可展示未知冲突。
  */
 export function describeSyncRegisterPath(register: string): SyncRegisterPathDescription {
   const segments = String(register ?? '')

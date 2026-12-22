@@ -298,6 +298,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const nativeSyncTransport = createNativeSyncTransport({
     getDeviceToken: () => credentials.readActiveDeviceToken(instanceId, credentialSpaceId),
     allowInsecureLocalhost,
+    clientVersion: MOBILE_APP_VERSION,
   });
   // WebView fetch 只在开发构建作为明确网络/CORS 错误的回退；正式包仅保留原生 HTTPS 通道。
   const syncTransport = import.meta.env.DEV
@@ -306,6 +307,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
         createFetchSyncTransport({
           getDeviceToken: () => credentials.readActiveDeviceToken(instanceId, credentialSpaceId),
           allowInsecureLocalhost,
+          clientVersion: MOBILE_APP_VERSION,
         }),
       )
     : nativeSyncTransport;

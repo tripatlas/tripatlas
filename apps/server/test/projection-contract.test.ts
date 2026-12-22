@@ -42,7 +42,7 @@ describe('server projection contract', () => {
 
     expect(await readSearch()).toBe('云南 七日 昆明 西双版纳 腾冲 带伞');
 
-    // 只改 notes（不改 name）：旧实现不会重算 search_text，这里必须完整重算。
+    // 只改 notes（不改 name）也必须完整重算 search_text。
     const patchNotes = await harness
       .request()
       .patch(`/api/plans/${planId}`)

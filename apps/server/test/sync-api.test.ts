@@ -2,6 +2,7 @@
  * 同步协议 v1：协议协商、绑定会话、逐操作推送、keyset 拉取、快照与冲突解决。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import supertest from 'supertest';
 
 import {
   applyOp,
@@ -184,6 +185,12 @@ describe('同步协议 v1 API', () => {
       .set('x-tripatlas-client-version', '0.0.9');
     expect(headerTooOld.status).toBe(400);
     expect(headerTooOld.body['error']['code']).toBe('CLIENT_VERSION_TOO_OLD');
+
+    const missingHeader = await supertest(harness.app)
+      .get('/api/sync/v1/snapshot')
+      .set(auth(deviceToken));
+    expect(missingHeader.status).toBe(400);
+    expect(missingHeader.body['error']['code']).toBe('CLIENT_VERSION_TOO_OLD');
 
     const noAuth = await api().get('/api/sync/v1/snapshot');
     expect(noAuth.status).toBe(401);

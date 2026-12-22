@@ -13,7 +13,7 @@
  * | `/api/receipts/*` | 登录 | 票据 |
  * | `/api/admin/*` | 登录 + 超级管理员 | 平台治理 |
  * | `/api/plans/:planId/ai-channels` | 登录 + 计划成员 | 外部 AI 接入状态（MCP） |
- * | `/api/me/ai-config*`、`/api/admin/ai-config*` | 登录 / 超管 | 个人与平台 AI 配置、连通测试 |
+ * | `/api/me/ai-configs*`、`/api/admin/ai-configs*`、`/api/admin/ai-settings`、`/api/me/ai-config/test`、`/api/admin/ai-config/test` | 登录 / 超管 | 个人与平台 AI 多组配置、全局配额与连通测试 |
  * | `/api/plans/:planId/ai-options`、`/api/plans/:planId/ai-generations`、`/api/ai-generations/:id*` | 登录 + 计划能力 / 发起人 | 平台内 AI 生成任务 |
  * | `/api/mcp` | Bearer 令牌 | 最小取材端点（第一档，JSON-RPC） |
  * | `/healthz`、`/readyz`、`/api/health` | 公开 | 健康检查 |
@@ -458,7 +458,7 @@ export function createApp(context: AppContext): Express {
 
   // ── 平台内 AI：配置、连通测试、生成任务 ─────────────────────────────────
   // 生成任务执行器与请求共用同一个供应商客户端；启动时把上次中断的任务标记失败，
-  // 排队任务继续执行。`createAiSettingsRouter` 同时承载 `/api/me/*` 与 `/api/admin/ai-config`。
+  // 排队任务继续执行。`createAiSettingsRouter` 同时承载 `/api/me/*` 与 `/api/admin/*` 的 AI、MCP 配置。
   const aiProvider = context.aiProviders ?? createAiProviderClient();
   const aiSettingsDeps = {
     db,

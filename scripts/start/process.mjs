@@ -1,8 +1,8 @@
 /**
  * 跨平台进程与端口工具：监听进程发现、命令行校验、PID 文件、终止进程。
  *
- * 安全约束：只终止能确认属于本仓库的 Node 服务（绝对入口路径，
- * 或旧版脚本以相对 `dist/index.js` 启动的进程）；其他进程一律拒绝自动停止。
+ * 安全约束：只终止能确认属于本仓库的 Node 服务（命令行包含
+ * `apps/server/dist/index.js` 的绝对入口路径）；其他进程一律拒绝自动停止。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

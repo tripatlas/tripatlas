@@ -1,8 +1,8 @@
 ﻿/**
  * 创建计划必须等服务端成功，并用服务端 id（远程直读，无本地库）。
  * ---------------------------------------------------------------
- * 反证旧实现的「fire-and-forget + 吞错」：服务端 400 时 `createPlan` **必须 reject**，
- * 而不是把计划偷偷留在某个本地缓存里。
+ * 创建计划必须等待服务端成功并使用服务端返回的 id，服务端 400 时 `createPlan` 必须 reject，
+ * 不能把计划留在本地缓存中造成假成功。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -55,7 +55,7 @@ describe('创建计划（服务端直读）', () => {
     expect(list.some((item) => item.id === plan.id)).toBe(true);
   });
 
-  it('服务端 400 时 createPlan reject（不再吞错）', async () => {
+  it('服务端 400 时 createPlan reject', async () => {
     loginAs('owner@example.com');
     fakeServer.failNext(
       (req) => req.method === 'POST' && req.path === '/api/plans',

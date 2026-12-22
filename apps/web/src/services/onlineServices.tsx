@@ -148,9 +148,6 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => onlineApi.adminGrantSuperadmin(userId, reason)),
     revokeSuperadmin: (userId, reason) =>
       guarded(() => onlineApi.adminRevokeSuperadmin(userId, reason)),
-    getAiConfig: () => guarded(() => onlineApi.adminGetAiConfig()),
-    saveAiConfig: (input) => guarded(() => onlineApi.adminSaveAiConfig(input)),
-    removeAiConfig: () => guarded(() => onlineApi.adminRemoveAiConfig()),
     getAiConfigs: () => guarded(() => onlineApi.adminGetAiConfigs()),
     createAiConfig: (input) => guarded(() => onlineApi.adminCreateAiConfig(input)),
     updateAiConfig: (id, input) => guarded(() => onlineApi.adminUpdateAiConfig(id, input)),
@@ -173,9 +170,6 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => onlineApi.revokeShareLink(planId, linkId)),
   },
   ai: {
-    getMyAiConfig: () => guarded(() => onlineApi.getMyAiConfig()),
-    saveMyAiConfig: (input) => guarded(() => onlineApi.saveMyAiConfig(input)),
-    removeMyAiConfig: () => guarded(() => onlineApi.removeMyAiConfig()),
     getMyAiConfigs: () => guarded(() => onlineApi.getMyAiConfigs()),
     createMyAiConfig: (input) => guarded(() => onlineApi.createMyAiConfig(input)),
     updateMyAiConfig: (id, input) => guarded(() => onlineApi.updateMyAiConfig(id, input)),

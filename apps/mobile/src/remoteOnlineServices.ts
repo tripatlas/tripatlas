@@ -13,7 +13,6 @@ import {
   type OnlineAdminBreakGlassGrant,
   type OnlineAdminPlanContent,
   type AiChannels,
-  type AiConfigInput,
   type AiConfigProfileInput,
   type AiConfigProfileView,
   type AiConfigTestInput,
@@ -37,15 +36,12 @@ import {
   type OnlinePublicPlanDTO,
   type OnlineServices,
   type PagedResponse,
-  type PlatformAiConfigInput,
   type PlatformAiConfigProfileInput,
   type PlatformAiConfigProfileView,
-  type PlatformAiConfigView,
   type PlatformAiSettingsInput,
   type PlatformAiSettingsView,
   type ShareLinkCreated,
   type ShareLinkMeta,
-  type UserAiConfigView,
 } from '@tripatlas/core/contracts';
 import type { MobileOnlineSnapshot } from './onlineRuntime.js';
 
@@ -344,10 +340,6 @@ export function createRemoteOnlineServices(
   }
 
   const ai: OnlineServices['ai'] = {
-    getMyAiConfig: () => call<UserAiConfigView>('GET', '/api/me/ai-config'),
-    saveMyAiConfig: (input: AiConfigInput) =>
-      call<UserAiConfigView>('PUT', '/api/me/ai-config', { json: input }),
-    removeMyAiConfig: () => call<void>('DELETE', '/api/me/ai-config'),
     getMyAiConfigs: () => call<AiConfigProfileView[]>('GET', '/api/me/ai-configs'),
     createMyAiConfig: (input: AiConfigProfileInput) =>
       call<AiConfigProfileView>('POST', '/api/me/ai-configs', { json: input }),
@@ -451,10 +443,6 @@ export function createRemoteOnlineServices(
       call<void>('POST', `/api/admin/users/${encodeURIComponent(userId)}/revoke-superadmin`, {
         json: { reason },
       }),
-    getAiConfig: () => call<PlatformAiConfigView>('GET', '/api/admin/ai-config'),
-    saveAiConfig: (input: PlatformAiConfigInput) =>
-      call<PlatformAiConfigView>('PUT', '/api/admin/ai-config', { json: input }),
-    removeAiConfig: () => call<void>('DELETE', '/api/admin/ai-config'),
     getAiConfigs: () => call<PlatformAiConfigProfileView[]>('GET', '/api/admin/ai-configs'),
     createAiConfig: (input: PlatformAiConfigProfileInput) =>
       call<PlatformAiConfigProfileView>('POST', '/api/admin/ai-configs', { json: input }),

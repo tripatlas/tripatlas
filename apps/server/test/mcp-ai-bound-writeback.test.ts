@@ -266,7 +266,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     // 个人 AI 配置（假供应商）
     const aiConfig = await harness
       .request()
-      .put('/api/me/ai-config')
+      .post('/api/me/ai-configs')
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({
         protocol: 'openai_chat',
@@ -274,7 +274,12 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
         model: 'gpt-test',
         api_key: 'sk-test-123456',
       });
-    expect(aiConfig.status).toBe(200);
+    expect(aiConfig.status).toBe(201);
+    const enabledAiConfig = await harness
+      .request()
+      .post(`/api/me/ai-configs/${String(aiConfig.body['id'])}/enable`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(enabledAiConfig.status).toBe(200);
   });
 
   afterAll(async () => {

@@ -339,9 +339,6 @@ export function createFixtureServices(): OnlineServices {
       geocodeDraft: unsupported,
     },
     ai: {
-      getMyAiConfig: async () => null,
-      saveMyAiConfig: unsupported,
-      removeMyAiConfig: unsupported,
       testMyAiConfig: unsupported,
       listMyAiModels: async () => [],
       getChannels: async () => ({
@@ -373,9 +370,6 @@ export function createFixtureServices(): OnlineServices {
       resetPassword: unsupported,
       grantSuperadmin: unsupported,
       revokeSuperadmin: unsupported,
-      getAiConfig: unsupported,
-      saveAiConfig: unsupported,
-      removeAiConfig: unsupported,
       testAiConfig: unsupported,
       listAiModels: unsupported,
     },

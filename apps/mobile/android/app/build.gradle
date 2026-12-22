@@ -18,27 +18,24 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
-// 版本号唯一来源：仓库根 package.json（语义化版本）。versionCode = 主*1000000 + 次*1000 + 修订。
-def rootPackageJson = rootProject.file('../../../package.json')
-if (!rootPackageJson.exists()) {
-    throw new GradleException('缺少仓库根 package.json，无法读取发布版本。')
+// 版本由 scripts/release/version.mjs 计算并经 apps/mobile/scripts/run-gradle.mjs 注入。
+def appVersionName = project.findProperty('tripatlasVersionName')?.toString()?.trim()
+if (!appVersionName) {
+    throw new GradleException('缺少 tripatlasVersionName：请通过 npm run android:* 或 node apps/mobile/scripts/run-gradle.mjs 由根 package.json 注入。')
 }
-def rootPackage = new groovy.json.JsonSlurper().parseText(rootPackageJson.getText('UTF-8'))
-def appVersionName = rootPackage.version?.toString() ?: ''
 def versionMatch = appVersionName =~ /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 if (!versionMatch.matches()) {
-    throw new GradleException("根 package.json version 不符合语义化版本格式：${appVersionName}")
+    throw new GradleException("tripatlasVersionName 不符合语义化版本格式：${appVersionName}")
 }
-def appVersionMajor = versionMatch.group(1) as int
-def appVersionMinor = versionMatch.group(2) as int
-def appVersionPatch = versionMatch.group(3) as int
-if (appVersionMinor > 999 || appVersionPatch > 999) {
-    throw new GradleException("根 package.json version 的次版本与修订版本均不能超过 999：${appVersionName}")
+def appVersionCodeRaw = project.findProperty('tripatlasVersionCode')?.toString()?.trim()
+if (!appVersionCodeRaw || !(appVersionCodeRaw ==~ /^[1-9]\d*$/)) {
+    throw new GradleException('缺少合法的 tripatlasVersionCode：请通过 npm run android:* 或 node apps/mobile/scripts/run-gradle.mjs 注入。')
 }
-def appVersionCode = appVersionMajor * 1000000 + appVersionMinor * 1000 + appVersionPatch
-if (appVersionCode < 1 || appVersionCode > 2100000000) {
-    throw new GradleException("根 package.json version 换算的 Android versionCode 超出允许范围：${appVersionCode}")
+def parsedVersionCode = appVersionCodeRaw.toLong()
+if (parsedVersionCode < 1L || parsedVersionCode > 2100000000L) {
+    throw new GradleException("tripatlasVersionCode 超出 Android 允许范围：${parsedVersionCode}")
 }
+def appVersionCode = parsedVersionCode as int
 
 android {
     namespace = "com.tripatlas.app"

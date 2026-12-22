@@ -153,6 +153,7 @@ Android 构建环境与约定：
 - Release 签名取自 `keystore.properties`（模板见 `keystore.properties.example`，签名文件与配置不入库）；缺失签名配置时 release 任务直接报错。`npm run check:release-secrets --workspace=@tripatlas/mobile -- <路径>` 可单独扫描产物。
 - Capacitor 配置关闭桥接日志（`loggingBehavior: 'none'`），避免日志输出安全存储参数与返回值。
 - 设备冒烟需要 `adb` 与 debug APK：`device:smoke` 覆盖本地启动、无登录/管理入口、原生插件与剪贴板、备份导出/恢复及前后台切换，支持 `--faults`（仅模拟器）注入恢复失败与磁盘满失败路径；`sync:https:smoke` 使用两台模拟器与 debug-only 测试 CA 验证绑定预览、双端同步、冲突、解绑与备份恢复；`layout:smoke` 验证安全区、触摸目标、键盘与地图降级。测试证书、调试权限与测试地址不进入正式包，详见各脚本参数与 `--help`。
+- `npm run clean` 只按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物；`npm run clean -- --dry-run` 只列出目标而不删除。它不会删除 `.env*`、`apps/server/data`、`node_modules`、`.slim/deepwork`、密钥/签名或 Android 本地配置与 `.gradle`。
 
 ## 验证
 
@@ -164,13 +165,13 @@ Android 构建环境与约定：
 
 ### 持续集成
 
-`.github/workflows/ci.yml` 在推送到 `main`、Pull Request 与手动触发时运行 PR 标题规范校验、根 `npm run verify`、PostgreSQL 集成测试、服务端/Web/移动端 Web 资源构建、Android Debug APK 构建，以及独立 `visual` job 的视觉回归比对。
+`.github/workflows/ci.yml` 定义持续集成的触发条件、校验 job 与执行命令，以该工作流为准；PR 类型等规则与 `.github/workflows/ci.yml`、`release-please-config.json` 保持一致。
 
 ### 发布流程
 
-- 版本号唯一来源是根 `package.json` 的 `version`，发布 tag 为 `v<version>`；Android `versionName` 直接使用该版本，`versionCode` 由构建脚本按 `主*1000000 + 次*1000 + 修订` 换算。
-- 提交与 PR 标题遵循 Conventional Commits（`feat:`、`fix:`、`perf:` 等，描述用中文）。Release Please 维护发布 PR、`CHANGELOG.md` 与 tag；也可手动推送匹配根版本号的带注释 tag。
-- 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 执行完整 `npm run verify` 与视觉回归、校验 tag 与版本；内部拆分为 `android`、`server`、`publish` 等独立 job：构建并签名校验 Android Release APK/AAB，构建并推送 Docker 镜像到 GHCR，最后统一创建或更新同一个 GitHub Release 并附加全部产物与校验和。桌面端与 iOS 宿主骨架不进入正式发布流程，也不维护独立 CI 流水线，仅保留本地静态测试。`dry_run: true` 可演练完整构建与签名校验而不创建 Release 或推送镜像。
+- 版本号唯一来源是根 `package.json` 的 `version`，发布 tag 为 `v<version>`；Android `versionName` 直接使用该版本，`versionCode` 由 `scripts/release/version.mjs` 计算并经 `apps/mobile/scripts/run-gradle.mjs` 注入 Gradle，换算规则以该脚本为准。
+- 提交与 PR 标题遵循 Conventional Commits（`feat:`、`fix:`、`perf:` 等，描述用中文）。Release Please 维护发布 PR、`CHANGELOG.md` 与 tag，并生成 GitHub Release 正文；也可手动推送匹配根版本号的带注释 tag，缺少 Release 时流水线自动生成说明兜底。
+- 推送 `v*.*.*` tag 后，`.github/workflows/release.yml` 负责发布校验、Android Release APK/AAB 构建与签名校验、Docker 镜像推送以及 GitHub Release 创建或更新；job 拆分、依赖与执行命令以该工作流为准。桌面端与 iOS 宿主骨架不进入正式发布流程，也不维护独立 CI 流水线，仅保留本地静态测试。`dry_run: true` 可演练完整构建与签名校验而不创建 Release 或推送镜像。
 - 发布所需 Repository Secrets：
 
 | Secret | 用途 |

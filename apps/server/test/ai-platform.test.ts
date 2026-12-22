@@ -222,15 +222,15 @@ describe('平台内 AI', () => {
   it('个人配置：Key 只写不读、加密落库、保留旧 Key 与连通测试', async () => {
     const initial = await harness
       .request()
-      .get('/api/me/ai-config')
+      .get('/api/me/ai-configs')
       .set('Authorization', `Bearer ${otherToken}`);
     expect(initial.status).toBe(200);
-    expect(initial.body['configured']).toBe(false);
+    expect(initial.body).toEqual([]);
     expect(JSON.stringify(initial.body)).not.toContain('api_key_ciphertext');
 
     const saved = await harness
       .request()
-      .put('/api/me/ai-config')
+      .post('/api/me/ai-configs')
       .set('Authorization', `Bearer ${otherToken}`)
       .send({
         protocol: 'openai_chat',
@@ -238,12 +238,20 @@ describe('平台内 AI', () => {
         model: 'gpt-test',
         api_key: 'sk-very-secret-987654',
       });
-    expect(saved.status).toBe(200);
+    expect(saved.status).toBe(201);
+    const configId = String(saved.body['id']);
     expect(saved.body['configured']).toBe(true);
     expect(saved.body['base_url']).toBe('https://api.example.com/v1');
     expect(saved.body['has_key']).toBe(true);
     expect(saved.body['key_hint']).toBe('••••7654');
     expect(JSON.stringify(saved.body)).not.toContain('sk-very-secret-987654');
+
+    const enabled = await harness
+      .request()
+      .post(`/api/me/ai-configs/${configId}/enable`)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(enabled.status).toBe(200);
+    expect(enabled.body['enabled']).toBe(true);
 
     const { rows } = await harness.db.query<{ user_id: string; api_key_ciphertext: string }>(
       'SELECT user_id, api_key_ciphertext FROM user_ai_configs',
@@ -256,7 +264,7 @@ describe('平台内 AI', () => {
     // 不填 Key 保存其它字段：旧 Key 保留。
     const updated = await harness
       .request()
-      .put('/api/me/ai-config')
+      .put(`/api/me/ai-configs/${configId}`)
       .set('Authorization', `Bearer ${otherToken}`)
       .send({ protocol: 'anthropic_messages', base_url: 'https://api.anthropic.com/v1', model: 'claude-test' });
     expect(updated.status).toBe(200);
@@ -291,7 +299,7 @@ describe('平台内 AI', () => {
 
     const cleared = await harness
       .request()
-      .delete('/api/me/ai-config')
+      .delete(`/api/me/ai-configs/${configId}`)
       .set('Authorization', `Bearer ${otherToken}`);
     expect(cleared.status).toBe(204);
   });
@@ -306,7 +314,7 @@ describe('平台内 AI', () => {
     ]) {
       const response = await harness
         .request()
-        .put('/api/me/ai-config')
+        .post('/api/me/ai-configs')
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ protocol: 'openai_chat', base_url: baseUrl, model: 'm', api_key: 'sk-12345678' });
       expect([400, 422]).toContain(response.status);
@@ -314,10 +322,15 @@ describe('平台内 AI', () => {
     }
     const ok = await harness
       .request()
-      .put('/api/me/ai-config')
+      .post('/api/me/ai-configs')
       .set('Authorization', `Bearer ${ownerToken}`)
       .send({ protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'gpt-test', api_key: 'sk-owner-12345678' });
-    expect(ok.status).toBe(200);
+    expect(ok.status).toBe(201);
+    const enabled = await harness
+      .request()
+      .post(`/api/me/ai-configs/${String(ok.body['id'])}/enable`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(enabled.status).toBe(200);
     const { rows } = await harness.db.query<{ id: string; api_key_ciphertext: string }>(
       'SELECT id, api_key_ciphertext FROM user_ai_configs WHERE user_id = ?',
       [ownerUserId],
@@ -330,42 +343,48 @@ describe('平台内 AI', () => {
   it('平台全局配置仅超管可管理，Key 不进响应与审计', async () => {
     const denied = await harness
       .request()
-      .get('/api/admin/ai-config')
+      .get('/api/admin/ai-configs')
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(denied.status).toBe(403);
 
     const initial = await harness
       .request()
-      .get('/api/admin/ai-config')
+      .get('/api/admin/ai-settings')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(initial.status).toBe(200);
-    expect(initial.body['enabled']).toBe(false);
     expect(initial.body['daily_limit']).toBe(10);
     expect(initial.body['max_concurrency']).toBe(1);
 
+    const settings = await harness
+      .request()
+      .put('/api/admin/ai-settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ daily_limit: 2, max_concurrency: 1 });
+    expect(settings.status).toBe(200);
+    expect(settings.body['daily_limit']).toBe(2);
+
     const saved = await harness
       .request()
-      .put('/api/admin/ai-config')
+      .post('/api/admin/ai-configs')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        enabled: false,
         protocol: 'gemini_generate',
         base_url: 'https://generativelanguage.googleapis.com/v1beta',
         model: 'gemini-test',
         api_key: 'platform-secret-key-1234',
-        daily_limit: 2,
-        max_concurrency: 1,
       });
-    expect(saved.status).toBe(200);
+    expect(saved.status).toBe(201);
     expect(saved.body['enabled']).toBe(false);
+    expect(saved.body['has_key']).toBe(true);
     expect(JSON.stringify(saved.body)).not.toContain('platform-secret-key-1234');
+    const profileId = String(saved.body['id']);
+    expect(profileId).toBeTruthy();
     const listed = await harness
       .request()
       .get('/api/admin/ai-configs')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(listed.status).toBe(200);
-    const profileId = String((Array.isArray(listed.body) ? listed.body[0]?.id : listed.body['items']?.[0]?.id) ?? '');
-    expect(profileId).toBeTruthy();
+    expect((listed.body as Array<{ id: string }>).some((item) => item.id === profileId)).toBe(true);
 
     const tested = await harness
       .request()
@@ -543,21 +562,30 @@ describe('平台内 AI', () => {
   });
 
   it('平台全局开启：所有 itinerary:write 用户可用，受每人每日上限约束；清空后不受理', async () => {
-    const enabled = await harness
+    const created = await harness
       .request()
-      .put('/api/admin/ai-config')
+      .post('/api/admin/ai-configs')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        enabled: true,
         protocol: 'openai_chat',
         base_url: 'https://api.example.com/v1',
         model: 'platform-model',
         api_key: 'platform-secret-key-1234',
-        daily_limit: 1,
-        max_concurrency: 1,
       });
+    expect(created.status).toBe(201);
+    const configId = String(created.body['id']);
+    const enabled = await harness
+      .request()
+      .post(`/api/admin/ai-configs/${configId}/enable`)
+      .set('Authorization', `Bearer ${adminToken}`);
     expect(enabled.status).toBe(200);
     expect(enabled.body['enabled']).toBe(true);
+    const settings = await harness
+      .request()
+      .put('/api/admin/ai-settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ daily_limit: 1, max_concurrency: 1 });
+    expect(settings.status).toBe(200);
 
     fake.setResponder(() => JSON.stringify({ trip: tripForDays(2, '平台生成') }));
     const first = await harness
@@ -590,7 +618,7 @@ describe('平台内 AI', () => {
 
     const cleared = await harness
       .request()
-      .delete('/api/admin/ai-config')
+      .delete(`/api/admin/ai-configs/${configId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(cleared.status).toBe(204);
     const optionsAfter = await harness
@@ -680,19 +708,29 @@ describe('平台内 AI', () => {
       });
     expect(created.status).toBe(201);
     const racePlanId = String(created.body['id']);
-    await harness
+    const createdConfig = await harness
       .request()
-      .put('/api/admin/ai-config')
+      .post('/api/admin/ai-configs')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        enabled: true,
         protocol: 'openai_chat',
         base_url: 'https://api.example.com/v1',
         model: 'platform-model',
         api_key: 'platform-secret-key-1234',
-        daily_limit: 2,
-        max_concurrency: 2,
       });
+    expect(createdConfig.status).toBe(201);
+    const raceConfigId = String(createdConfig.body['id']);
+    const enabledConfig = await harness
+      .request()
+      .post(`/api/admin/ai-configs/${raceConfigId}/enable`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(enabledConfig.status).toBe(200);
+    const raceSettings = await harness
+      .request()
+      .put('/api/admin/ai-settings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ daily_limit: 2, max_concurrency: 2 });
+    expect(raceSettings.status).toBe(200);
     fake.setResponder(
       () =>
         new Promise<string>((resolve) => {
@@ -713,7 +751,10 @@ describe('平台内 AI', () => {
     expect(statuses.filter((status) => status === 202)).toHaveLength(2);
     expect(statuses.filter((status) => status === 429)).toHaveLength(4);
 
-    await harness.request().delete('/api/admin/ai-config').set('Authorization', `Bearer ${adminToken}`);
+    await harness
+      .request()
+      .delete(`/api/admin/ai-configs/${raceConfigId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
   });
 
   it('基于当前行程局部补丁改写：只发相关切片并要求补丁，草稿衔接版本冲突检测', async () => {

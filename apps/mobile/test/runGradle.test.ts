@@ -1,8 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { checkJavaVersion, parseJavaVersion, resolveJavaCommand } from '../scripts/java-version.mjs';
+import { buildGradleArgs, gradleVersionArgs } from '../scripts/run-gradle.mjs';
 
 function javaVersionResult(stderr: string) {
   return { status: 0, stdout: '', stderr };
@@ -76,5 +79,43 @@ describe('Gradle Java 运行环境检查', () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain('未找到可执行的 Java');
     expect(result.message).toContain('JDK 21 及以上');
+  });
+});
+
+describe('Gradle 版本参数注入', () => {
+  function withPackage(pkg: Record<string, unknown>, run: (root: string) => void): void {
+    const root = mkdtempSync(path.join(tmpdir(), 'tripatlas-gradle-'));
+    try {
+      writeFileSync(path.join(root, 'package.json'), JSON.stringify(pkg), 'utf8');
+      run(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  it('从根 package.json 计算并注入 versionName 与 versionCode', () => {
+    withPackage({ version: '1.2.3' }, (root) => {
+      expect(gradleVersionArgs(root)).toEqual([
+        '-PtripatlasVersionName=1.2.3',
+        '-PtripatlasVersionCode=1002003',
+      ]);
+      expect(buildGradleArgs(['assembleDebug'], root)).toEqual([
+        '-PtripatlasVersionName=1.2.3',
+        '-PtripatlasVersionCode=1002003',
+        'assembleDebug',
+      ]);
+    });
+  });
+
+  it('拒绝非法版本号与超出范围的次版本/修订版本', () => {
+    withPackage({ version: '01.0.0' }, (root) => {
+      expect(() => gradleVersionArgs(root)).toThrow(/语义化版本/);
+    });
+    withPackage({ version: '1.1000.0' }, (root) => {
+      expect(() => gradleVersionArgs(root)).toThrow(/次版本与修订版本均不超过 999/);
+    });
+    withPackage({}, (root) => {
+      expect(() => gradleVersionArgs(root)).toThrow(/缺少 version/);
+    });
   });
 });

@@ -390,16 +390,18 @@ describe('Android 本地共享 UI 服务适配器', () => {
 
   it('AI 配置映射与本地能力桩', async () => {
     const { services } = await setup();
-    const initial = await services.ai.getMyAiConfig();
-    expect(initial.configured).toBe(false);
-    const saved = await services.ai.saveMyAiConfig({
+    expect(await services.ai.getMyAiConfigs()).toEqual([]);
+    const created = await services.ai.createMyAiConfig({
       protocol: 'openai_chat',
       base_url: 'https://example.com/v1',
       model: 'test-model',
       api_key: 'sk-test-1234',
     });
-    expect(saved.configured).toBe(true);
-    expect(saved.has_key).toBe(true);
+    expect(created.configured).toBe(true);
+    expect(created.has_key).toBe(true);
+    expect(created.enabled).toBe(false);
+    const enabled = await services.ai.enableMyAiConfig(created.id);
+    expect(enabled.enabled).toBe(true);
     const options = await services.ai.getGenerationOptions();
     expect(options).toMatchObject({
       personal_configured: true,
@@ -411,8 +413,8 @@ describe('Android 本地共享 UI 服务适配器', () => {
     });
     expect((await services.ai.getChannels()).mcp.enabled).toBe(false);
     expect((await services.mcp.getMcpAccess()).enabled).toBe(false);
-    await services.ai.removeMyAiConfig();
-    expect((await services.ai.getMyAiConfig()).configured).toBe(false);
+    await services.ai.deleteMyAiConfig(created.id);
+    expect(await services.ai.getMyAiConfigs()).toEqual([]);
 
     await expect(services.members.inviteMember('p', 'participant')).rejects.toThrow('未连接服务端');
   });

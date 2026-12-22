@@ -6,10 +6,10 @@
 
 - 提交信息与 PR 标题遵循 Conventional Commits（如 `fix(mobile): 修复…`、`feat(release): 增加…`），类型使用 `feat`/`fix`/`perf`/`refactor`/`docs`/`test`/`build`/`ci`/`chore`/`deps`/`revert` 之一，描述使用中文写清改了什么、为什么；不要添加 `Co-Authored-By` 等 AI 或工具署名。
 - 一次提交只包含当前任务涉及的文件，完成后及时提交，不混入无关改动。
-- 发布版本号唯一来源是根 `package.json` 的 `version`（语义化版本），发布 tag 为 `v<version>`；Android `versionName`/`versionCode` 由 `apps/mobile/android/app/build.gradle` 从根版本号换算，不单独手改。`CHANGELOG.md`、发布 PR 与 tag 由 Release Please 维护，发布流程见 README.md。
+- 发布版本号唯一来源是根 `package.json` 的 `version`（语义化版本），发布 tag 为 `v<version>`；Android `versionName`/`versionCode` 由 `scripts/release/version.mjs` 从根版本号计算，并经 `apps/mobile/scripts/run-gradle.mjs` 注入 Gradle，不单独手改。`CHANGELOG.md`、发布 PR 与 tag 由 Release Please 维护，发布流程见 README.md。
 - 不提交 `.env.local`、真实 API Key 或令牌、数据库、附件、备份文件、构建产物和签名文件。
 - 文档、注释与测试不写本机绝对路径、真实密钥或机器相关的用户目录；路径使用仓库内相对路径。
-- 文档与注释描述当前事实和原因，不保留历史变更、阶段编号、与旧实现对比或废弃兼容说明。
+- 文档与注释描述当前事实和原因，不保留历史变更、阶段编号或与旧实现对比；对外废弃入口按下方规则使用 `@deprecated` 标注替代方案与移除版本。`CHANGELOG.md` 与 GitHub Release 是发布历史记录的唯一例外。
 - 新行为需要对应测试；数据库结构或仓储行为改动要同步更新白名单与测试，不能只改实现。
 
 ## 文档与验证资产
@@ -18,6 +18,14 @@
 - 测试基线由测试工具管理，必须能够确定性生成、比对并在需要时显式更新；没有自动比对与更新流程的静态快照不作为基线入库。
 - README 只保留稳定的架构、运行与验证入口，不记录易过期的检查项数量或单次执行结果。
 - 新增文档或 README 链接前确认其长期维护价值与维护责任；同一事实只保留一个权威来源，避免重复维护。
+
+## 事实来源、生命周期与清理
+
+- 执行事实以 `.github/workflows/*`、根 `package.json` scripts、`scripts/` 与 `apps/*/scripts/` 为准；本文件只写长期不变量、约束与人工判断，README 只提供入口并链接对应工作流或脚本，不逐步复述命令、job 列表、PR 类型或 Secrets 清单。
+- 代码按对外影响分两轨：无对外影响的死代码、未引用导出、重复实现、过期兼容分支与只描述旧实现的注释/测试直接删除；有对外影响（旧客户端、HTTP API、错误码、同步协议、数据库或备份格式、环境变量/配置键、CLI、原生桥接、MCP 等）在 1.0.0 正式发布前不保留旧入口或旧客户端兼容，直接删除并同步当前客户端与测试。自 1.0.0 正式发布起，已对外契约的入口保留边界薄适配并加 `@deprecated` JSDoc，写清替代方案、原因与最早移除版本，同时保留契约测试；小版本只标记，大版本移除。数据迁移采用 expand/migrate/contract，不修改已发布迁移。
+- 周期性大版本发布前执行清理：盘点并移除到期废弃、验证受支持的旧客户端/旧数据/升级与回滚路径、为破坏性变更提供迁移说明、删除无对外影响的遗留实现与临时产物；机器验证、构建、签名和发布命令只引用工作流与 package scripts。
+- 临时文件放在系统临时目录或已忽略目录，任务结束前删除；`.slim/deepwork/` 等 harness 本机状态不入库、不被文档引用、不纳入卫生扫描，也不由清理脚本删除。
+- `npm run clean` 只按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物，支持 `npm run clean -- --dry-run` 只列出目标；严禁删除 `.env*`、`apps/server/data`、`node_modules`、`.slim/deepwork`、密钥/签名、`keystore.properties`、`local.properties` 或 Android `.gradle`。
 
 ## 架构边界
 
@@ -110,6 +118,7 @@
 | `npm run check:runtime` | 校验已提交的运行时脚本与源码生成结果一致。 |
 | `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |
 | `npm run check:hygiene` | 扫描受版本控制的文本，拦截本机绝对路径、用户目录与模型密钥。 |
+| `npm run clean` | 按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物；`-- --dry-run` 只列出目标。 |
 | `npm run typecheck --workspace=@tripatlas/<包>` | 单包类型检查。 |
 | `npm test --workspace=@tripatlas/<包>` | 单包测试；`@tripatlas/web` 测试不需要地图密钥。 |
 | `npm test --workspace=@tripatlas/sync` | 共享同步内核测试（规范寄存器、因果、合并、fork、协议、资格条件与错误码覆盖）。 |

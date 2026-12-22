@@ -70,7 +70,7 @@ describe('AI 模型列表路由', () => {
   it('保存配置后不传 Key 复用已保存 Key；非法地址 400', async () => {
     const saved = await harness
       .request()
-      .put('/api/me/ai-config')
+      .post('/api/me/ai-configs')
       .set('Authorization', `Bearer ${userToken}`)
       .send({
         protocol: 'openai_chat',
@@ -78,7 +78,12 @@ describe('AI 模型列表路由', () => {
         model: 'model-a',
         api_key: 'sk-saved',
       });
-    expect(saved.status).toBe(200);
+    expect(saved.status).toBe(201);
+    const enabled = await harness
+      .request()
+      .post(`/api/me/ai-configs/${String(saved.body['id'])}/enable`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(enabled.status).toBe(200);
 
     const response = await harness
       .request()
@@ -106,18 +111,20 @@ describe('AI 模型列表路由', () => {
 
     const saved = await harness
       .request()
-      .put('/api/admin/ai-config')
+      .post('/api/admin/ai-configs')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        enabled: true,
         protocol: 'openai_chat',
         base_url: 'https://api.example.com/v1',
         model: 'model-a',
         api_key: 'sk-platform',
-        daily_limit: 10,
-        max_concurrency: 1,
       });
-    expect(saved.status).toBe(200);
+    expect(saved.status).toBe(201);
+    const enabled = await harness
+      .request()
+      .post(`/api/admin/ai-configs/${String(saved.body['id'])}/enable`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(enabled.status).toBe(200);
 
     const response = await harness
       .request()

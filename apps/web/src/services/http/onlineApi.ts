@@ -15,7 +15,6 @@ import { ApiError, downloadBlob, request, uploadOctets } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
 import {
   aiApi,
-  type AiConfigInput,
   type AiConfigProfileInput,
   type AiConfigProfileView,
   type AiConfigTestInput,
@@ -28,13 +27,10 @@ import {
   type McpAccessView,
   type McpConfigInput,
   type McpConfigView,
-  type PlatformAiConfigInput,
   type PlatformAiConfigProfileInput,
   type PlatformAiConfigProfileView,
-  type PlatformAiConfigView,
   type PlatformAiSettingsInput,
   type PlatformAiSettingsView,
-  type UserAiConfigView,
 } from './ai';
 import { draftsApi, type DraftSummary } from './drafts';
 import {
@@ -1226,21 +1222,6 @@ export async function adminRevokeSuperadmin(userId: string, reason: string): Pro
 
 /* ── 平台内 AI ────────────────────────────────────────────── */
 
-/** 读取当前用户的个人 AI 配置。 */
-export async function getMyAiConfig(): Promise<UserAiConfigView> {
-  return aiApi.getMyConfig();
-}
-
-/** 保存个人 AI 配置（Key 留空 = 保留已保存的 Key）。 */
-export async function saveMyAiConfig(input: AiConfigInput): Promise<UserAiConfigView> {
-  return aiApi.saveMyConfig(input);
-}
-
-/** 删除个人 AI 配置。 */
-export async function removeMyAiConfig(): Promise<void> {
-  await aiApi.deleteMyConfig();
-}
-
 /** 读取当前用户的全部个人 AI 配置。 */
 export async function getMyAiConfigs(): Promise<AiConfigProfileView[]> {
   return aiApi.getMyConfigs();
@@ -1274,33 +1255,6 @@ export async function testMyAiConfig(input: AiConfigTestInput): Promise<AiConnec
 /** 读取个人凭据下可选的模型列表（Key 留空 = 复用已保存 Key）。 */
 export async function listMyAiModels(input: AiModelsInput): Promise<AiModelOption[]> {
   return (await aiApi.listMyModels(input)).models;
-}
-
-/** 读取平台全局 AI 配置（超管）。 */
-export async function adminGetAiConfig(): Promise<PlatformAiConfigView> {
-  try {
-    return await aiApi.adminGetConfig();
-  } catch (error) {
-    return mapAdminError(error);
-  }
-}
-
-/** 保存平台全局 AI 配置（超管）。 */
-export async function adminSaveAiConfig(input: PlatformAiConfigInput): Promise<PlatformAiConfigView> {
-  try {
-    return await aiApi.adminSaveConfig(input);
-  } catch (error) {
-    return mapAdminError(error);
-  }
-}
-
-/** 清除平台全局 AI 配置（超管）。 */
-export async function adminRemoveAiConfig(): Promise<void> {
-  try {
-    await aiApi.adminDeleteConfig();
-  } catch (error) {
-    mapAdminError(error);
-  }
 }
 
 /** 读取平台全部 AI 配置（超管）。 */

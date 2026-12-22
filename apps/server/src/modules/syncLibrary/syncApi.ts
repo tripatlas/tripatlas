@@ -418,11 +418,6 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
   const enforceClientVersion: RequestHandler = (req, _res, next) => {
     const raw = req.header('x-tripatlas-client-version');
     const clientVersion = typeof raw === 'string' ? raw.trim() : '';
-    if (!clientVersion) {
-      // 旧版客户端尚未携带版本请求头，继续走协议协商兜底。
-      next();
-      return;
-    }
     const descriptor = currentSyncProtocolDescriptor();
     const comparison = compareClientVersions(clientVersion, descriptor.minClientVersion);
     if (comparison === null || comparison < 0) {

@@ -1,5 +1,6 @@
 // 仓库卫生检查：禁止本机绝对路径、用户目录、模型密钥等进入受版本控制的文本文件。
 // 规则用片段拼装，避免脚本自身命中；改规则时保持这一性质。
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -46,9 +47,48 @@ export const HYGIENE_RULES = [
   },
 ];
 
+function scanFile(root, relPath, hits) {
+  const normalized = relPath.replace(/\\/g, '/');
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.some((part) => SKIP_DIRS.has(part))) return;
+  const base = segments[segments.length - 1];
+  if (!base || SKIP_FILES.has(base)) return;
+  const full = join(root, relPath);
+  if (isGenerated(root, full)) return;
+  if (!TEXT_EXT.test(normalized)) return;
+  let stat;
+  try {
+    stat = statSync(full);
+  } catch {
+    return;
+  }
+  if (!stat.isFile()) return;
+  const text = readFileSync(full, 'utf8');
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    for (const rule of HYGIENE_RULES) {
+      if (rule.re.test(lines[i])) {
+        hits.push(`${normalized}:${i + 1} [${rule.name}]`);
+      }
+    }
+  }
+}
+
 /** 执行卫生检查；返回命中描述数组。 */
 export function checkHygiene(root = process.cwd()) {
   const hits = [];
+  const listed = spawnSync(
+    'git',
+    ['-c', 'core.quotepath=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    { cwd: root, encoding: 'utf8' },
+  );
+
+  if (!listed.error && listed.status === 0) {
+    for (const relPath of String(listed.stdout ?? '').split('\0')) {
+      if (relPath) scanFile(root, relPath, hits);
+    }
+    return hits;
+  }
 
   function walk(dir) {
     for (const entry of readdirSync(dir)) {
@@ -60,16 +100,7 @@ export function checkHygiene(root = process.cwd()) {
         walk(full);
         continue;
       }
-      if (!TEXT_EXT.test(entry)) continue;
-      const text = readFileSync(full, 'utf8');
-      const lines = text.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i += 1) {
-        for (const rule of HYGIENE_RULES) {
-          if (rule.re.test(lines[i])) {
-            hits.push(`${relative(root, full).replace(/\\/g, '/')}:${i + 1} [${rule.name}]`);
-          }
-        }
-      }
+      scanFile(root, relative(root, full), hits);
     }
   }
 
