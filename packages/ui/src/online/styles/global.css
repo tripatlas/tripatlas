@@ -536,6 +536,42 @@ h1, h2, h3, p{
   padding: 24px;
 }
 
+/* 分享页就绪态：定高壳层 + 行程视口吃掉剩余高度，与草稿完整预览 / 行程页同构。 */
+.ta-share-shell{
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ta-share-banner{
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-share-head{
+  flex: none;
+  padding: 14px 18px;
+}
+
+.ta-share-trip{
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
 .ta-auth-wrap{
   min-height: 100vh;
   display: flex;
@@ -2259,7 +2295,7 @@ article.daycard > .ta-rec__panel{
 
 /* ══════════ 行程全屏地图浮层（窄屏「地图」入口） ══════════ */
 /* 桌面端页内地图常驻，操作条不出现地图按钮；只读且无编辑按钮时整行不占位。 */
-.ta-editbar [data-testid='itinerary-map-toggle']{
+.ta-editbar .ta-trip-map-toggle{
   display: none;
 }
 
@@ -2469,12 +2505,12 @@ article.daycard > .ta-rec__panel{
 }
 
 @media (max-width: 768px){
-  .ta-editbar [data-testid='itinerary-map-toggle']{
+  .ta-editbar .ta-trip-map-toggle{
     display: inline-flex;
   }
 
-  /* 在线行程页窄屏由全屏地图承接，页内不再显示地图卡片（完整渲染页面 与分享页无此按钮，不受影响）。 */
-  .trip-render-host #app:has([data-testid='itinerary-map-toggle']) #map{
+  /* 窄屏由全屏地图承接（行程页 / 草稿完整预览 / 分享页统一口径），页内不再显示地图卡片。 */
+  .trip-render-host #app:has(.ta-trip-map-toggle) #map{
     display: none !important;
   }
 }

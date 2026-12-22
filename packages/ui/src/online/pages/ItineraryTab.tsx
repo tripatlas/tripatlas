@@ -322,6 +322,7 @@ export function ItineraryTab({
       size="small"
       variant="outlined"
       startIcon={<Icon name="map-pin" size={15} />}
+      className="ta-trip-map-toggle"
       data-testid="itinerary-map-toggle"
       onClick={() => setMapOpen(true)}
       onMouseDown={(event) => event.preventDefault()}

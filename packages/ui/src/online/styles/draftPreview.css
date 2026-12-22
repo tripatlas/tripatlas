@@ -328,13 +328,6 @@
   pointer-events: none;
 }
 
-@media (min-width: 769px){
-  /* 桌面预览为左行程 / 右地图两栏，胶囊对齐左栏行程内容，不跨在地图分隔线上。 */
-  .ta-workspace[data-mode="preview"] .ta-workspace__dock{
-    left: calc(min(520px, 52%) / 2);
-  }
-}
-
 .ta-decision-bar{
   pointer-events: auto;
   display: flex;
@@ -413,11 +406,6 @@
 .ta-decision-bar .MuiButton-root:focus-visible{
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* 桌面端页内地图常驻，操作条不出现地图按钮；窄屏由全屏地图浮层承接。 */
-.ta-workspace__preview .ta-editbar [data-testid='draft-preview-map-toggle']{
-  display: none;
 }
 
 @media (max-width: 768px){
@@ -532,13 +520,5 @@
   .ta-decision-bar--single .MuiButton-outlined{
     flex: 0 0 auto;
     padding: 0 24px;
-  }
-
-  .ta-workspace__preview .ta-editbar [data-testid='draft-preview-map-toggle']{
-    display: inline-flex;
-  }
-
-  .ta-workspace__preview .trip-render-host #app:has([data-testid='draft-preview-map-toggle']) #map{
-    display: none !important;
   }
 }

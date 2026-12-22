@@ -114,6 +114,7 @@ function DraftPreviewPane({ draft, mapOpen, onMapOpen, onMapClose, scrollRef }: 
                 size="small"
                 variant="outlined"
                 startIcon={<Icon name="map-pin" size={15} />}
+                className="ta-trip-map-toggle"
                 data-testid="draft-preview-map-toggle"
                 onClick={onMapOpen}
                 onMouseDown={(event) => event.preventDefault()}
