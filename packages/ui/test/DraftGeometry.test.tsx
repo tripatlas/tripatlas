@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Trip } from '@tripatlas/core';
+import { countDraftReviewIssues, type Trip } from '@tripatlas/core';
 import type { PlaceAttrsPatch } from '@tripatlas/core/edit';
 import type { Place, TripData } from '@tripatlas/core/types';
 import {
@@ -149,7 +149,7 @@ function makeDraft(payload: TripData = buildPayload(), issues: DraftView['issues
     expires_at: '2099-01-01T00:00:00.000Z',
     expired: false,
     adopted_version_id: null,
-    issues_count: issues.length,
+    issues_count: countDraftReviewIssues(issues),
     trip_summary: { days: 1, places: 2, budget_items: 0 },
     payload,
     trip: SAMPLE_TRIP,

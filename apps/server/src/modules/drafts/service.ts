@@ -21,7 +21,9 @@ import {
   buildDraftConflict,
   compileStoredTrip,
   computeDraftPlanSync,
+  countDraftReviewIssues,
   isDraftExpired,
+  isDraftReviewIssue,
   planDayCount,
   isTripV1,
   mergeTripIssues,
@@ -89,7 +91,7 @@ export interface DraftSummary {
   /** 是否已过期（仅 `pending` 会过期）。 */
   expired: boolean;
   adopted_version_id: string | null;
-  /** 提示项条数（列表不返回全文，详情才有）。 */
+  /** 评审页可见的留意项条数（不含坐标解析类提示；列表不返回全文，详情才有）。 */
   issues_count: number;
   /** 行程内容摘要（列表卡片展示用）。 */
   trip_summary: { days: number; places: number; budget_items: number };
@@ -275,7 +277,7 @@ function toSummary(row: DraftRow, at: string, plan?: unknown): DraftSummary {
     expires_at: row.expires_at,
     expired,
     adopted_version_id: row.adopted_version_id ?? null,
-    issues_count: parseIssues(row.issues).length,
+    issues_count: countDraftReviewIssues(parseIssues(row.issues)),
     trip_summary: draftTripSummaryOf(row, plan),
   };
 }
@@ -773,9 +775,7 @@ export async function updateDraftGeometry(
   }
 
   // 只重建坐标解析类告警，保留导入 / AI 附带的其它提示项。
-  const carriedIssues = parseIssues(row.issues).filter(
-    (issue) => issue.code !== 'TRIP_PLACE_UNRESOLVED' && issue.code !== 'TRIP_PLACE_APPROXIMATE',
-  );
+  const carriedIssues = parseIssues(row.issues).filter(isDraftReviewIssue);
   const issues = mergeTripIssues(carriedIssues, prepared.diagnostics.issues);
   const geometry = prepared.diagnostics.geometry;
 

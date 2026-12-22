@@ -7,7 +7,9 @@ import {
   DRAFT_TTL_DAYS,
   buildDraftConflict,
   computeDraftPlanSync,
+  countDraftReviewIssues,
   isDraftExpired,
+  isDraftReviewIssue,
   planDayCount,
   mergeTripIssues,
   prepareStoredTrip,
@@ -344,7 +346,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       expires_at: expiresAt,
       expired: isDraftExpired(record.status, expiresAt, now),
       adopted_version_id: record.adoptedVersionId ?? null,
-      issues_count: issues.length,
+      issues_count: countDraftReviewIssues(issues),
       trip_summary: {
         days: payload?.days?.length ?? 0,
         places: payload?.places?.length ?? 0,
@@ -867,7 +869,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       };
       for (const outcome of outcomes) summary[outcome] += 1;
       const existingIssues = (Array.isArray(draft.issues) ? (draft.issues as DraftIssue[]) : []).filter(
-        (issue) => issue.code !== 'TRIP_PLACE_UNRESOLVED' && issue.code !== 'TRIP_PLACE_APPROXIMATE',
+        isDraftReviewIssue,
       );
       const updated: DraftRecord = {
         ...draft,

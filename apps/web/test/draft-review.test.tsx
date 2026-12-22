@@ -473,6 +473,27 @@ describe('更新草稿：改动视图（默认）', () => {
     // 留意事项跳转会切到完整行程
     expect(screen.getByTestId('preview-after')).toBeTruthy();
   });
+
+  it('需要留意只统计非坐标解析类提示，与列表摘要口径一致', async () => {
+    vi.mocked(draftsApi.get).mockResolvedValue(
+      makeDraft({
+        issues_count: 1,
+        issues: [
+          { severity: 'warn', code: 'TRIP_PLACE_APPROXIMATE', path: 'places.a', message: '坐标来自近似匹配' },
+          { severity: 'warn', code: 'TRIP_PLACE_UNRESOLVED', path: 'places.b', message: '地点未定位' },
+          { severity: 'warn', code: 'TRIP_LAST_DAY_NIGHT', path: 'days[1].night', message: '最后一天安排了住宿' },
+        ],
+      }),
+    );
+    renderPage();
+    expect(await screen.findByTestId('draft-review-issues')).toBeTruthy();
+    expect(screen.getByTestId('draft-review-verdict').textContent).toContain('要确认（1 项需要留意）');
+    const items = screen.getAllByTestId('draft-review-issue');
+    expect(items).toHaveLength(1);
+    expect(items[0]?.textContent).toContain('最后一天安排了住宿');
+    expect(document.body.textContent ?? '').not.toContain('地点未定位');
+    expect(document.body.textContent ?? '').not.toContain('坐标来自近似匹配');
+  });
 });
 
 describe('完整行程与按需加载改前', () => {

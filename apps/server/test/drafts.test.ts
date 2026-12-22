@@ -698,6 +698,42 @@ describe('放弃草稿（discard）', () => {
     expect(row?.['trip_summary']).toEqual({ days: 2, places: 4, budget_items: 2 });
   });
 
+  it('列表摘要的留意项条数不含坐标解析类提示', async () => {
+    const { planId } = await planWithDraft();
+    const created = await harness
+      .request()
+      .post(`/api/plans/${planId}/drafts`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        trip: modifiedTrip(),
+        source_channel: 'manual',
+        issues: [
+          { severity: 'warn', code: 'TRIP_PLACE_UNRESOLVED', path: 'places.sight', message: '地点未定位' },
+          { severity: 'warn', code: 'TRIP_PLACE_APPROXIMATE', path: 'places.stay', message: '坐标来自近似匹配' },
+          { severity: 'warn', code: 'TRIP_LAST_DAY_NIGHT', path: 'days[1].night', message: '最后一天不需要 night' },
+        ],
+      });
+    expect(created.status).toBe(201);
+    const draftId = String(created.body['id']);
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(detail.status).toBe(200);
+    const issues = detail.body['issues'] as Array<{ code: string }>;
+    expect(issues.some((issue) => issue.code === 'TRIP_PLACE_UNRESOLVED')).toBe(true);
+    expect(issues.some((issue) => issue.code === 'TRIP_PLACE_APPROXIMATE')).toBe(true);
+
+    const list = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=all`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(list.status).toBe(200);
+    const row = (list.body as Array<Record<string, unknown>>).find((item) => item['id'] === draftId);
+    expect(issues.filter((issue) => issue.code === 'TRIP_LAST_DAY_NIGHT')).toHaveLength(1);
+    expect(row?.['issues_count']).toBe(1);
+  });
+
   it('没有每日安排的草稿在创建时即被拒绝（400），不落库', async () => {
     const { planId } = await planWithDraft();
     const emptyTrip = buildTrip();

@@ -14,6 +14,9 @@ import {
   buildDraftConflict,
   isDraftExpired,
   DRAFT_TTL_DAYS,
+  countDraftReviewIssues,
+  draftReviewIssues,
+  isDraftReviewIssue,
 } from '../src/index.js';
 
 function expectValidationError(work: () => unknown, messagePart: string): void {
@@ -72,6 +75,34 @@ describe('共享核心草稿规则', () => {
     expect(isDraftExpired('pending', '2026-05-02T00:00:00.000Z', at)).toBe(false);
     expect(isDraftExpired('adopted', '2026-04-01T00:00:00.000Z', at)).toBe(false);
     expect(DRAFT_TTL_DAYS).toBe(30);
+  });
+
+  it('留意项口径排除坐标解析类提示', () => {
+    const unresolved = {
+      severity: 'warn' as const,
+      code: 'TRIP_PLACE_UNRESOLVED',
+      path: 'places.a',
+      message: '地点未定位',
+    };
+    const approximate = {
+      severity: 'warn' as const,
+      code: 'TRIP_PLACE_APPROXIMATE',
+      path: 'places.b',
+      message: '坐标来自近似匹配',
+    };
+    const normal = {
+      severity: 'warn' as const,
+      code: 'TRIP_LAST_DAY_NIGHT',
+      path: 'days[1].night',
+      message: '最后一天不需要 night',
+    };
+    expect(isDraftReviewIssue(unresolved)).toBe(false);
+    expect(isDraftReviewIssue(approximate)).toBe(false);
+    expect(isDraftReviewIssue(normal)).toBe(true);
+    expect(draftReviewIssues([unresolved, approximate, normal])).toEqual([normal]);
+    expect(countDraftReviewIssues([unresolved, approximate, normal])).toBe(1);
+    expect(countDraftReviewIssues([unresolved, approximate])).toBe(0);
+    expect(countDraftReviewIssues([])).toBe(0);
   });
 });
 

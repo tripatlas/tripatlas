@@ -22,6 +22,31 @@ export type DraftSourceChannel = (typeof DRAFT_SOURCE_CHANNELS)[number];
 /** 草稿提示项（与核心 `TripIssue` 同一结构：校验 / 编译 / 接入侧说明）。 */
 export type DraftIssue = TripIssue;
 
+/** 由坐标面板单独呈现的解析提示码，不计入草稿列表与评审页的「需要留意」。 */
+const DRAFT_GEOMETRY_ISSUE_CODES: ReadonlySet<string> = new Set([
+  'TRIP_PLACE_UNRESOLVED',
+  'TRIP_PLACE_APPROXIMATE',
+]);
+
+/** 是否为评审页「需要留意」中展示的提示项（坐标解析类提示单独呈现）。 */
+export function isDraftReviewIssue(issue: DraftIssue): boolean {
+  return !DRAFT_GEOMETRY_ISSUE_CODES.has(issue.code);
+}
+
+/** 过滤出评审页「需要留意」中展示的提示项。 */
+export function draftReviewIssues(issues: readonly DraftIssue[]): DraftIssue[] {
+  return issues.filter(isDraftReviewIssue);
+}
+
+/** 评审页可见留意项条数；草稿列表 `issues_count` 与评审页共用同一口径。 */
+export function countDraftReviewIssues(issues: readonly DraftIssue[]): number {
+  let count = 0;
+  for (const issue of issues) {
+    if (isDraftReviewIssue(issue)) count += 1;
+  }
+  return count;
+}
+
 /** 基准版本落后当前版本时的冲突提示；版本 ID 用于定位，版本号仅用于展示。 */
 export interface DraftConflict {
   base_version_id: string;

@@ -322,7 +322,11 @@ describe('Android 本地共享 UI 服务适配器', () => {
       trip: tripV1('新标题'),
       source_channel: 'manual',
       base_version_id: v1.id,
-      issues: [{ severity: 'warn', code: 'X', path: 'days[0]', message: '提示' }],
+      issues: [
+        { severity: 'warn', code: 'X', path: 'days[0]', message: '提示' },
+        { severity: 'warn', code: 'TRIP_PLACE_UNRESOLVED', path: 'places.spot', message: '地点未定位' },
+        { severity: 'warn', code: 'TRIP_PLACE_APPROXIMATE', path: 'places.stay', message: '坐标来自近似匹配' },
+      ],
       ai_reply: '  第二天改为慢游  ',
     });
     expect(created.base_version_id).toBe(v1.id);
@@ -334,7 +338,13 @@ describe('Android 本地共享 UI 服务适配器', () => {
     expect(view.trip.title).toBe('新标题');
     expect(view.payload.title).toBe('新标题');
     expect(view.issues.some((issue) => issue.code === 'X')).toBe(true);
-    expect(view.issues_count).toBe(view.issues.length);
+    expect(view.issues.some((issue) => issue.code === 'TRIP_PLACE_UNRESOLVED')).toBe(true);
+    expect(view.issues.some((issue) => issue.code === 'TRIP_PLACE_APPROXIMATE')).toBe(true);
+    // 留意项条数只统计非坐标解析类提示，列表摘要与详情口径一致。
+    expect(created.issues_count).toBe(1);
+    expect(view.issues_count).toBe(1);
+    const listed = await services.drafts.listDrafts(planId, 'all');
+    expect(listed.find((item) => item.id === created.id)?.issues_count).toBe(1);
     expect(view.diff).not.toBeNull();
     expect(view.ai_reply).toBe('第二天改为慢游');
 

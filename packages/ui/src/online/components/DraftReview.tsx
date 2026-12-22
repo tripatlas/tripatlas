@@ -4,7 +4,7 @@
  * 只负责「这份草稿是否要确认、有哪些需要留意、版本冲突怎么比」；
  * 改动清单、行程视图与操作栏由页面编排。
  */
-import { describeDraftPlanSync } from '@tripatlas/core';
+import { describeDraftPlanSync, draftReviewIssues } from '@tripatlas/core';
 import type { DraftView } from '../types/drafts.js';
 import { DraftConflictNotice } from './DraftConflictNotice.js';
 
@@ -57,9 +57,7 @@ export function DraftReview({
   onCompareTargetChange,
   onSelectIssueDay,
 }: DraftReviewProps): JSX.Element {
-  const visibleIssues = draft.issues.filter(
-    (issue) => issue.code !== 'TRIP_PLACE_UNRESOLVED' && issue.code !== 'TRIP_PLACE_APPROXIMATE',
-  );
+  const visibleIssues = draftReviewIssues(draft.issues);
   const verdict = noChanges ? '无需采纳' : visibleIssues.length === 0 ? '能采纳' : '要确认';
   const conflict = draft.conflict;
   const hasConflict = conflict !== null;

@@ -35,6 +35,7 @@ export interface DraftSummary {
   expires_at: string;
   expired: boolean;
   adopted_version_id: string | null;
+  /** 评审页可见的留意项条数（不含坐标解析类提示）。 */
   issues_count: number;
   /** 行程内容摘要（列表卡片展示用）。 */
   trip_summary?: { days: number; places: number; budget_items: number };
