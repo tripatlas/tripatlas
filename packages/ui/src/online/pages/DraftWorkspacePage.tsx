@@ -94,6 +94,31 @@ function buildGeometryNotice(input: DraftGeometryInput, report: DraftGeometryRep
   return `在线解析完成：仍有 ${remaining} 个未定位，可在地图上选点。`;
 }
 
+/**
+ * 合并在线解析报告：批量解析产生的待处理地点要保留到用户逐个处理完，
+ * 不能被随后保存候选 / 手动选点的 set_coords（只包含当前地点）覆盖。
+ */
+function mergeGeometryReport(
+  previous: DraftGeometryReport | null,
+  next: DraftGeometryReport,
+): DraftGeometryReport {
+  if (!previous || next.action !== 'resolve_place') return next;
+  if (
+    previous.action !== 'resolve' &&
+    previous.action !== 'resolve_approximate' &&
+    previous.action !== 'resolve_place'
+  ) {
+    return next;
+  }
+  const nextItems = new Map(next.places.map((item) => [item.place_key, item] as const));
+  const merged = previous.places.map((item) => nextItems.get(item.place_key) ?? item);
+  const seen = new Set(merged.map((item) => item.place_key));
+  for (const item of next.places) {
+    if (!seen.has(item.place_key)) merged.push(item);
+  }
+  return { ...previous, places: merged };
+}
+
 interface DraftPreviewPaneProps {
   draft: DraftView;
   mapOpen: boolean;
@@ -512,10 +537,18 @@ export function DraftWorkspacePage(): JSX.Element {
         setDraft(updated);
         setGeoError(null);
         setCoordError(null);
-        setGeoReport(report);
-        if (report) {
+        if (coordAction) {
+          // 保存 / 清除单个地点只更新该地点状态，保留整批解析结果和其它待处理地点。
           setGeoAttempted((prev) => {
+            if (!input.place_key || !prev.has(input.place_key)) return prev;
             const next = new Set(prev);
+            next.delete(input.place_key);
+            return next;
+          });
+        } else if (report) {
+          setGeoReport((previous) => mergeGeometryReport(previous, report));
+          setGeoAttempted((prev) => {
+            const next = input.action === 'resolve_place' ? new Set(prev) : new Set<string>();
             for (const item of report.places) {
               if (item.outcome === 'resolved' || item.outcome === 'approximate' ||
                 item.outcome === 'manual' || item.outcome === 'cleared') {
@@ -607,6 +640,7 @@ export function DraftWorkspacePage(): JSX.Element {
 
   const dismissGeometryReport = useCallback((): void => {
     setGeoReport(null);
+    setGeoAttempted(new Set());
   }, []);
 
   const geometryReadOnly = Boolean(draft && (draft.expired || draft.status !== 'pending'));

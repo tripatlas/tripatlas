@@ -911,24 +911,23 @@ describe('草稿工作台 · 坐标补全与在线解析', () => {
     await screen.findByTestId('draft-geo-map-tasks');
     fireEvent.click(screen.getByTestId('draft-geo-resolve-missing'));
     const result = await screen.findByTestId('draft-geo-result');
-    expect(result.textContent).toContain('有多个候选');
-    expect(result.textContent).toContain('未找到');
-    expect(result.textContent).not.toContain('近似');
+    expect(result.textContent).toContain('本批解析结果');
     expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('待选择 1');
     expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('未找到 1');
     expect((screen.getByTestId('draft-geo-resolve-missing') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getAllByTestId('draft-geo-candidate')).toHaveLength(2);
+    expect(screen.getByTestId('draft-geo-inline-candidates-mao-residence')).toBeTruthy();
+    expect(screen.getAllByTestId('draft-geo-inline-candidate')).toHaveLength(2);
     expect(screen.getByTestId('draft-review-notice').textContent).toContain('仍有 2 个未定位');
     expect(screen.queryByTestId('draft-geo-result-manual')).toBeNull();
 
-    // 失败项的去向只有地图选点：在当前地图工作台直接进入该地点拾取
-    fireEvent.click(screen.getAllByTestId('draft-geo-result-map')[0]!);
+    // 待处理项直接在地点行内提供地图选点与候选，操作后不弹地点卡片
+    fireEvent.click(screen.getByTestId('draft-geo-map-pick-mao-residence'));
     await screen.findByTestId('draft-map-pick-bar');
     expect(screen.getByTestId('draft-map-pick-place').textContent).toContain('毛泽东同志故居');
     fireEvent.click(screen.getByTestId('draft-map-pick-cancel'));
     await waitFor(() => expect(screen.queryByTestId('draft-map-pick-bar')).toBeNull());
 
-    fireEvent.click(screen.getAllByTestId('draft-geo-candidate')[0]!);
+    fireEvent.click(screen.getAllByTestId('draft-geo-inline-candidate')[0]!);
     await waitFor(() =>
       expect(services.drafts.geocodeDraft).toHaveBeenCalledWith('draft-1', {
         action: 'set_coords',
@@ -940,11 +939,127 @@ describe('草稿工作台 · 坐标补全与在线解析', () => {
     await waitFor(() =>
       expect(screen.getByTestId('draft-geometry-summary').textContent).toBe('精确 1 · 近似 0 · 未定位 1'),
     );
+    // 选中一个候选后，整批解析结果与其它待处理地点仍然保留，可继续处理。
+    expect(screen.getByTestId('draft-geo-result')).toBeTruthy();
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('已更新 1');
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('未找到 1');
+    expect(screen.queryByTestId('draft-geo-inline-candidates-mao-residence')).toBeNull();
+    expect(screen.getByTestId('draft-geo-map-pick-shaoshan-area')).toBeTruthy();
     expect(screen.getByTestId('draft-review-notice').textContent).toContain('已保存');
 
     fireEvent.click(screen.getByTestId('draft-geo-map-close'));
     await waitFor(() => expect(screen.queryByTestId('draft-geo-map-overlay')).toBeNull());
     fireEvent.click(screen.getByTestId('draft-review-notice-close'));
     expect(screen.queryByTestId('draft-review-notice')).toBeNull();
+  });
+
+  it('批量解析后可以连续选择多个地点的候选，选中一个不会丢失其它待处理地点，也不会弹出地点卡片', async () => {
+    const batchReport: DraftGeometryReport = {
+      action: 'resolve',
+      summary: {
+        resolved: 0,
+        approximate: 0,
+        unresolved: 0,
+        ambiguous: 2,
+        failed: 0,
+        kept: 0,
+        manual: 0,
+        cleared: 0,
+      },
+      places: [
+        {
+          place_key: 'mao-residence',
+          place_name: '毛泽东同志故居',
+          outcome: 'ambiguous',
+          attempted: true,
+          candidate_count: 2,
+          candidates: [
+            { name: '毛泽东同志故居', lat: 27.91, lng: 112.52, precision: 'exact' },
+            { name: '毛泽东故居陈列馆', lat: 27.92, lng: 112.53, precision: 'exact' },
+          ],
+        },
+        {
+          place_key: 'shaoshan-area',
+          place_name: '韶山市区（清溪镇）',
+          outcome: 'ambiguous',
+          attempted: true,
+          candidate_count: 2,
+          candidates: [
+            { name: '韶山市区', lat: 27.93, lng: 112.54, precision: 'exact' },
+            { name: '清溪镇', lat: 27.94, lng: 112.55, precision: 'exact' },
+          ],
+        },
+      ],
+    };
+    let maoSet = false;
+    let shaoshanSet = false;
+    const batchPayload = (): TripData =>
+      buildPayload([
+        {
+          lat: maoSet ? 27.91 : 27.9,
+          lng: maoSet ? 112.52 : 112.5,
+          geo_status: maoSet ? 'exact' : 'approximate',
+          source: maoSet ? 'manual' : 'ai',
+        },
+        {
+          lat: shaoshanSet ? 27.93 : 27.95,
+          lng: shaoshanSet ? 112.54 : 112.56,
+          geo_status: shaoshanSet ? 'exact' : 'approximate',
+          source: shaoshanSet ? 'manual' : 'ai',
+        },
+      ]);
+    const services = makeWorkspaceServices({
+      enabled: true,
+      onGeocode: (input) => {
+        if (input.action === 'resolve') {
+          return { ...makeDraft(batchPayload(), []), geometry_report: batchReport };
+        }
+        if (input.action === 'set_coords') {
+          if (input.place_key === 'mao-residence') maoSet = true;
+          if (input.place_key === 'shaoshan-area') shaoshanSet = true;
+          return makeDraft(batchPayload(), []);
+        }
+        return makeDraft();
+      },
+    });
+    renderWorkspace(services);
+    await screen.findByTestId('draft-geometry-panel');
+    fireEvent.click(screen.getByTestId('draft-geo-map-open'));
+    await screen.findByTestId('draft-geo-map-tasks');
+    fireEvent.click(screen.getByTestId('draft-geo-resolve-missing'));
+    await screen.findByTestId('draft-geo-inline-candidates-mao-residence');
+    expect(screen.getByTestId('draft-geo-inline-candidates-shaoshan-area')).toBeTruthy();
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('待选择 2');
+
+    fireEvent.click(
+      screen.getAllByTestId('draft-geo-inline-candidate')[0]!,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-geometry-summary').textContent).toBe('精确 1 · 近似 1 · 未定位 0'),
+    );
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('已更新 1');
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('待选择 1');
+    expect(screen.queryByTestId('draft-geo-inline-candidates-mao-residence')).toBeNull();
+    expect(screen.getByTestId('draft-geo-inline-candidates-shaoshan-area')).toBeTruthy();
+    expect(screen.queryByTestId('map-info-card')).toBeNull();
+
+    const remainingCandidates = screen.getAllByTestId('draft-geo-inline-candidate');
+    expect(remainingCandidates).toHaveLength(2);
+    fireEvent.click(remainingCandidates[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-geometry-summary').textContent).toBe('精确 2 · 近似 0 · 未定位 0'),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId('draft-geo-inline-candidates-shaoshan-area')).toBeNull(),
+    );
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('已更新 2');
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).not.toContain('待选择');
+    expect(screen.queryByTestId('map-info-card')).toBeNull();
+    expect(services.drafts.geocodeDraft).toHaveBeenCalledWith('draft-1', {
+      action: 'set_coords',
+      place_key: 'shaoshan-area',
+      lat: 27.93,
+      lng: 112.54,
+    });
   });
 });

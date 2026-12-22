@@ -6,9 +6,8 @@
  * 保存成功后工作台保持打开，可直接继续选下一个地点；地图不可用时自动回退手工输入弹层。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildMapPayload, buildPlaceCard, mapDirectory, type MapDirectoryEntry } from '@tripatlas/core/renderer';
+import { buildMapPayload, mapDirectory, type MapDirectoryEntry } from '@tripatlas/core/renderer';
 import type {
-  DraftGeometryOutcome,
   DraftGeometryReport,
   DraftView,
 } from '../types/drafts.js';
@@ -29,17 +28,6 @@ import type { CoordinatePoint } from './coords/coordinateModel.js';
 
 const EMPTY_FILTER: TripMapOverlayFilter = {};
 const EMPTY_ATTEMPTED: ReadonlySet<string> = new Set();
-
-const OUTCOME_LABELS: Record<DraftGeometryOutcome, string> = {
-  resolved: '已定位',
-  approximate: '近似坐标',
-  unresolved: '未找到',
-  ambiguous: '有多个候选',
-  failed: '解析失败',
-  kept: '保留原坐标',
-  manual: '已保存',
-  cleared: '已清除',
-};
 
 function isLockedSource(source: ReturnType<typeof readCoordinateSource>): boolean {
   return source === 'manual' || source === 'import';
@@ -175,8 +163,6 @@ export function DraftGeometryMapPicker({
 
   const session = pick.session;
   const focusKeys = spotKey ? [spotKey] : segmentKeys;
-  const placeCard =
-    !session?.map && spotKey ? buildPlaceCard(draft.payload, spotKey) : undefined;
   const pickBar =
     session?.map ? (
       <CoordinatePickBar
@@ -224,19 +210,20 @@ export function DraftGeometryMapPicker({
   const reportPlaceByKey = new Map(
     (report?.places ?? []).map((place) => [place.place_key, place] as const),
   );
-  const reportCounts = reportedPlaces.reduce(
-    (counts, place) => {
-      if (place.outcome === 'resolved' || place.outcome === 'approximate' || place.outcome === 'manual') {
-        counts.updated += 1;
-      } else if (place.outcome === 'ambiguous') {
-        counts.ambiguous += 1;
-      } else if (place.outcome === 'unresolved' || place.outcome === 'failed') {
-        counts.unresolved += 1;
-      }
-      return counts;
-    },
-    { updated: 0, ambiguous: 0, unresolved: 0 },
-  );
+  // 待处理数量按当前草稿坐标动态计算：用户已选候选或手动改过的地点不再算待处理。
+  const pendingReportItems = reportedPlaces.filter((item) => {
+    const current = placeStateByKey.get(item.place_key);
+    if (!current || current.status === 'exact' || isLockedSource(current.source)) return false;
+    return item.outcome === 'ambiguous' || item.outcome === 'unresolved' || item.outcome === 'failed';
+  });
+  const reportCounts = {
+    updated: reportedPlaces.length - pendingReportItems.length,
+    ambiguous: pendingReportItems.filter((item) => item.outcome === 'ambiguous').length,
+    unresolved: pendingReportItems.filter(
+      (item) => item.outcome === 'unresolved' || item.outcome === 'failed',
+    ).length,
+  };
+  const actionableReportCount = pendingReportItems.length;
 
   // 目录按日列出地点；把近似 / 未定位地点的快捷操作直接放进对应地点行，
   // 未出现在日程目录里的地点（如出发地、仅作为交通段端点的地点）统一收在目录末尾。
@@ -250,23 +237,9 @@ export function DraftGeometryMapPicker({
   }, [directoryEntries]);
   const leftoverPlaces = coordinatePlaces.filter((place) => !firstSpotDayByKey.has(place.key));
 
-  const handleFocusForMap = useCallback(
-    (placeKey: string): void => {
-      pick.cancel();
-      if (!isSyntheticPlaceKey(placeKey) && placeLocated(placeKey)) {
-        setSpotKey(placeKey);
-        setSegmentKeys([]);
-      } else {
-        setSpotKey('');
-        setSegmentKeys([]);
-      }
-    },
-    [pick.cancel, placeLocated],
-  );
-
   const useCandidate = (placeKey: string, candidate: { lat: number; lng: number }): void => {
+    pick.cancel();
     void onUseCandidate?.(placeKey, candidate);
-    handleFocusForMap(placeKey);
   };
 
   const renderPlaceActions = (
@@ -287,7 +260,7 @@ export function DraftGeometryMapPicker({
             ? '已尝试解析'
             : null;
     const inlineReport =
-      report?.action === 'resolve_place' && reportEntry?.place_key === place.key ? reportEntry : null;
+      reportEntry?.place_key === place.key && reportEntry.outcome !== 'kept' ? reportEntry : null;
     const inlineCandidates =
       inlineReport?.outcome === 'ambiguous' && inlineReport.candidates
         ? inlineReport.candidates
@@ -342,7 +315,9 @@ export function DraftGeometryMapPicker({
           <p className="ta-geo-inline-result" data-testid={`draft-geo-inline-result-${place.key}`}>
             {inlineReport.outcome === 'resolved' || inlineReport.outcome === 'approximate'
               ? '在线解析已更新坐标并写入草稿'
-              : '未找到可靠候选，可在上方结果中查看或直接地图选点'}
+              : inlineReport.outcome === 'failed'
+                ? '在线解析失败，可重新解析或直接地图选点'
+                : '未找到可靠候选，可重新解析或直接地图选点'}
           </p>
         ) : null}
       </div>
@@ -440,7 +415,7 @@ export function DraftGeometryMapPicker({
         <div className="ta-geo-result" data-testid="draft-geo-result" data-geo-action={report.action}>
           <div className="ta-geo-result__head">
             <div className="ta-geo-result__heading">
-              <strong>解析结果</strong>
+              <strong>本批解析结果</strong>
               <span className="ta-geo-result__summary" data-testid="draft-geo-result-summary">
                 已更新 {reportCounts.updated}
                 {reportCounts.ambiguous > 0 ? ` · 待选择 ${reportCounts.ambiguous}` : ''}
@@ -458,60 +433,10 @@ export function DraftGeometryMapPicker({
             </button>
           </div>
           <p className="ta-geo-result__help">
-            已更新的坐标会直接写入草稿，无需再次保存；有多个候选时点击候选即可采用，未找到的地点可在地图上选点。
+            {actionableReportCount > 0
+              ? '已更新的坐标已直接写入草稿；待处理地点在下方对应地点下标出，点击候选地址即可保存，也可以重新解析或地图选点。'
+              : '本批解析结果已全部写入草稿，无需重复保存。'}
           </p>
-          <ul className="ta-geo-result__list">
-            {reportedPlaces.map((item) => (
-              <li
-                key={item.place_key}
-                className="ta-geo-result__row"
-                data-result-place={item.place_key}
-                data-geo-outcome={item.outcome}
-                data-testid={`draft-geo-result-${item.place_key}`}
-              >
-                <div className="ta-geo-result__rowhead">
-                  <span>{item.place_name}</span>
-                  <span className="ta-geo-result__outcome" data-testid="draft-geo-result-outcome">
-                    {OUTCOME_LABELS[item.outcome]}
-                  </span>
-                </div>
-                {item.formatted_address ? (
-                  <div className="ta-geo-result__meta">{item.formatted_address}</div>
-                ) : null}
-                {item.candidates && item.candidates.length > 0 ? (
-                  <div className="ta-geo-result__candidates">
-                    <div className="ta-geo-result__hint">点击候选坐标直接保存：</div>
-                    {item.candidates.map((candidate, index) => (
-                      <button
-                        key={`${candidate.name}-${candidate.lat}-${candidate.lng}-${index}`}
-                        type="button"
-                        className="ta-geo-candidate"
-                        data-testid="draft-geo-candidate"
-                        disabled={readOnly || busy}
-                        onClick={() => useCandidate(item.place_key, { lat: candidate.lat, lng: candidate.lng })}
-                      >
-                        {candidate.name}
-                        {candidate.formatted_address ? ` · ${candidate.formatted_address}` : ''}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                {!readOnly &&
-                (item.outcome === 'ambiguous' ||
-                  item.outcome === 'unresolved' ||
-                  item.outcome === 'failed') ? (
-                  <button
-                    type="button"
-                    className="ta-geo-btn"
-                    data-testid="draft-geo-result-map"
-                    onClick={() => handlePickCoords(item.place_key)}
-                  >
-                    在地图上选点
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
         </div>
       ) : null}
     </div>
@@ -527,7 +452,6 @@ export function DraftGeometryMapPicker({
         empty={false}
         spotKey={spotKey}
         segmentKeys={segmentKeys}
-        placeCard={placeCard}
         enableMap
         onClose={handleClose}
         onSelectPlace={handleSelectPlace}
