@@ -6,7 +6,7 @@
  * 保存成功后工作台保持打开，可直接继续选下一个地点；地图不可用时自动回退手工输入弹层。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildMapPayload } from '@tripatlas/core/renderer';
+import { buildMapPayload, buildPlaceCard } from '@tripatlas/core/renderer';
 import type { DraftView } from '../types/drafts.js';
 import { TripMapOverlay, type TripMapOverlayFilter } from './TripMapOverlay.js';
 import { CoordinatePickerDialog } from './coords/CoordinatePickerDialog.js';
@@ -127,6 +127,8 @@ export function DraftGeometryMapPicker({
 
   const session = pick.session;
   const focusKeys = spotKey ? [spotKey] : segmentKeys;
+  const placeCard =
+    !session?.map && spotKey ? buildPlaceCard(draft.payload, spotKey) : undefined;
   const pickBar =
     session?.map ? (
       <CoordinatePickBar
@@ -153,6 +155,7 @@ export function DraftGeometryMapPicker({
         empty={false}
         spotKey={spotKey}
         segmentKeys={segmentKeys}
+        placeCard={placeCard}
         enableMap
         onClose={handleClose}
         onSelectPlace={handleSelectPlace}
@@ -167,7 +170,6 @@ export function DraftGeometryMapPicker({
         sheetTitle="选择地点坐标"
         testIdPrefix="draft-geo-map"
         desktopSide
-        collapsible={false}
       />
       {session && !session.map ? (
         <CoordinatePickerDialog

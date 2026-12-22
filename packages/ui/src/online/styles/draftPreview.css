@@ -248,8 +248,15 @@
   height: auto;
   min-height: 0;
   margin: 0 auto;
-  padding: 16px 12px 108px;
+  padding: 0 12px 108px;
   box-sizing: border-box;
+}
+
+/* 顶部留白用可滚动占位块：吸顶页签才能紧贴滚动容器顶端，不露出下方滚过的内容。 */
+.ta-workspace .ta-workspace__compare::before{
+  content: '';
+  display: block;
+  height: 16px;
 }
 
 /* 概览卡：判定优先，收紧留白，来源靠右，状态 chip 降为中性样式（页头已有状态）。 */
@@ -606,7 +613,11 @@
   }
 
   .ta-workspace .ta-workspace__compare{
-    padding: 12px 10px 96px;
+    padding: 0 10px 96px;
+  }
+
+  .ta-workspace .ta-workspace__compare::before{
+    height: 12px;
   }
 
   .ta-workspace .ta-review-summary{
@@ -615,6 +626,7 @@
 
   /* 逐日对比：改前/改后与日期组成紧凑单行并整体吸顶，滚动日程时始终可切换。 */
   .ta-workspace .ta-review-tabs{
+    margin-bottom: 0;
     background: var(--card);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -646,8 +658,9 @@
 
   .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented{
     margin: 0;
+    gap: 2px;
     padding: 2px;
-    background: var(--bg);
+    background: var(--surface-2);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     border: 1px solid var(--line);
@@ -656,9 +669,23 @@
 
   .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn{
     min-height: 32px;
-    padding: 4px 9px;
+    padding: 4px 10px;
+    color: var(--sub);
     font-size: 12px;
+    font-weight: 600;
     white-space: nowrap;
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn:hover{
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn--on,
+  .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn--on:hover{
+    background: var(--accent);
+    color: var(--card);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 16%, transparent);
   }
 
   .ta-workspace .ta-itinerary-nav .ta-day-filter{

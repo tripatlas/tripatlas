@@ -674,7 +674,8 @@ describe('草稿工作台 · 坐标补全与在线解析', () => {
     fireEvent.click(screen.getByTestId('draft-geo-map-open'));
     const mapOverlay = await screen.findByTestId('draft-geo-map-overlay');
     expect(mapOverlay.className).toContain('ta-map-overlay--side');
-    expect(screen.queryByTestId('draft-geo-map-sheet-toggle')).toBeNull();
+    // 与完整预览共用同一套地图抽屉（含折叠开关）；桌面侧栏布局由 CSS 隐藏折叠入口
+    expect(screen.getByTestId('draft-geo-map-sheet-toggle')).toBeTruthy();
     expect(screen.getByTestId('draft-map-pick-bar')).toBeTruthy();
     expect(screen.getByTestId('draft-geo-map-sheet').textContent).toContain('选择地点坐标');
     const session1 = await waitFor(() => {

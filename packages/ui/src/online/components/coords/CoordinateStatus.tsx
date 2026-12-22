@@ -117,6 +117,8 @@ export interface CoordinateStatusProps {
   size?: 'sm' | 'md';
   /** 是否显示简短文字标签（如「AI 估算」「未定位」）。 */
   showLabel?: boolean;
+  /** 覆盖默认文字标签（用于在同一操作入口上显示更短的状态词，如「近似」「未定位」）。 */
+  labelText?: string;
   /** 只读：渲染为不可点击的状态图标。 */
   readOnly?: boolean;
   /** 禁用点击。 */
@@ -142,6 +144,7 @@ export function CoordinateStatus({
   source = null,
   size = 'sm',
   showLabel = false,
+  labelText,
   readOnly = false,
   disabled = false,
   onClick,
@@ -175,7 +178,7 @@ export function CoordinateStatus({
   const content = (
     <>
       <CoordinatePinIcon size={size === 'sm' ? 15 : 17} />
-      {showLabel ? <span className="ta-coord-status__label">{statusLabel}</span> : null}
+      {showLabel ? <span className="ta-coord-status__label">{labelText ?? statusLabel}</span> : null}
     </>
   );
 

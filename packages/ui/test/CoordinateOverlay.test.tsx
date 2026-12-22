@@ -301,9 +301,13 @@ describe('CoordinateOverlay · TripSurface 静态卡片', () => {
     expect(unresolvedSpot.getAttribute('data-ta-overlay')).toBe('coord');
     expect(unresolvedSpot.getAttribute('data-ti-edit')).toBe('coord');
     expect(unresolvedSpot.closest('.nodebody')).not.toBeNull();
+    // 缺失坐标在卡片上直接带文字标识，不再只靠不可见的悬浮图标区分
+    expect(unresolvedSpot.textContent).toBe('未定位');
+    expect(unresolvedSpot.closest('.nodebody')?.classList.contains('ta-coord-card--labeled')).toBe(true);
     const locatedSpot = overlayButton(container, 'spot', 'p1');
     expect(locatedSpot?.getAttribute('aria-label')).toBe('修改坐标');
     expect(locatedSpot?.getAttribute('data-coord-source')).toBe('provider');
+    expect(locatedSpot?.textContent).toBe('');
 
     // 点击：静态视图无地图 → 手工输入弹层（不出现地图确认条）
     fireEvent.click(unresolvedSpot);
@@ -556,11 +560,13 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
     expect(unresolvedIcon.getAttribute('aria-label')).toBe('补全坐标');
     expect(unresolvedIcon.tagName).toBe('BUTTON');
     expect(unresolvedIcon.getAttribute('data-coord-source')).toBeNull();
+    expect(unresolvedIcon.textContent).toBe('未定位');
     const locatedRow = mapRow(overlay, 'spot:p1');
     const locatedIcon = mapRowIcon(locatedRow);
     expect(locatedIcon.getAttribute('data-geo-status')).toBe('exact');
     expect(locatedIcon.getAttribute('aria-label')).toBe('修改坐标');
     expect(locatedIcon.getAttribute('data-coord-source')).toBe('provider');
+    expect(locatedIcon.textContent).toBe('');
     // 目录条目本身仍可点击定位（图标是兄弟元素，不嵌套在条目按钮里）
     expect(mapRow(overlay, 'spot:p1').querySelector('[data-testid="map-directory-item"]')).not.toBeNull();
     expect(unresolvedRow.querySelector('[data-testid="map-directory-item"]')).not.toBeNull();

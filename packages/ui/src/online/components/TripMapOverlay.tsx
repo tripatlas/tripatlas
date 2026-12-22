@@ -325,6 +325,12 @@ export function TripMapOverlay({
                           geoStatus={info.status}
                           source={info.source ?? null}
                           size="md"
+                          showLabel={info.status === 'unresolved' || info.status === 'approximate'}
+                          {...(info.status === 'unresolved'
+                            ? { labelText: '未定位' }
+                            : info.status === 'approximate'
+                              ? { labelText: '近似' }
+                              : {})}
                           readOnly={!onPickCoords}
                           testId="map-entry-geo-status"
                           {...(onPickCoords

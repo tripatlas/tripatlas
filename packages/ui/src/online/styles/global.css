@@ -5769,7 +5769,7 @@ article.daycard > .ta-rec__panel{
 
 /* ══════════ 共享坐标组件（状态图标 / 选点弹层 / 卡片叠加层） ══════════ */
 
-/* 坐标状态图标 / 入口：已定位=强调色，近似=虚线浅底，未定位=灰色 */
+/* 坐标状态图标 / 入口：所有状态共用同一方形按钮外观，不靠虚线区分；语义差异用简短文字补足 */
 .ta-coord-status{
   display: inline-flex;
   align-items: center;
@@ -5801,14 +5801,10 @@ article.daycard > .ta-rec__panel{
 }
 
 .ta-coord-status--approximate{
-  border-style: dashed;
-  border-color: var(--accent-line);
+  border-style: solid;
+  border-color: var(--line);
   background: var(--soft);
   color: var(--accent);
-}
-
-.ta-coord-status--approximate .ta-coord-status__icon path{
-  stroke-dasharray: 3 2;
 }
 
 .ta-coord-status--unresolved{
@@ -5863,6 +5859,14 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   padding-right: 42px;
 }
 
+.trip-render-host .livenode.sub .nodebody.ta-coord-card--labeled{
+  padding-right: 96px;
+}
+
+.trip-render-host .livenode .mini.ta-coord-card--labeled{
+  padding-right: 96px;
+}
+
 .trip-render-host .ta-coord-overlay__btn{
   position: absolute;
   top: 6px;
@@ -5879,9 +5883,22 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
 
   .trip-render-host .livenode:hover .ta-coord-overlay__btn,
   .trip-render-host .livenode:focus-within .ta-coord-overlay__btn,
-  .trip-render-host .ta-coord-overlay__btn:focus-visible{
+  .trip-render-host .ta-coord-overlay__btn:focus-visible,
+  .trip-render-host .ta-coord-card--labeled .ta-coord-overlay__btn{
     opacity: 1;
   }
+}
+
+/* 景点卡片点击态与交通卡片统一：整张卡片描边高亮，不再只给标题涂一块黄色 */
+.trip-render-host #daylist .livenode[data-kind="spot"] .nodebody:has(.spot.on){
+  background: var(--card);
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+.trip-render-host #daylist .livenode[data-kind="spot"] .spot.on{
+  color: var(--ink);
+  background: transparent;
+  box-shadow: none;
 }
 
 /* 地图拾取模式：光标 crosshair（覆盖地图 SDK 内部画布） */
@@ -7082,6 +7099,12 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
 
   .ta-map-overlay--side .ta-map-sheet__handle{
     cursor: default;
+    pointer-events: none;
+  }
+
+  .ta-map-overlay--side .ta-map-sheet__grip,
+  .ta-map-overlay--side .ta-map-sheet__toggle{
+    display: none;
   }
 
   .ta-map-overlay--side .ta-map-sheet__handle--static{

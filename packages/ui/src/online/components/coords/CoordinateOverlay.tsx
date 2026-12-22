@@ -169,13 +169,29 @@ export function CoordinateOverlay({
         source: info.source,
       });
       const aria = api.interactive ? (located ? '修改坐标' : '补全坐标') : statusLabel;
+      // 缺失 / 近似需要一眼可见：图标旁带精简文字，其余状态保持纯图标。
+      const badge = info.status === 'unresolved' ? '未定位' : info.status === 'approximate' ? '近似' : '';
+      let labelEl = el.querySelector<HTMLElement>('.ta-coord-status__label');
+      if (badge !== '') {
+        if (!labelEl) {
+          labelEl = document.createElement('span');
+          labelEl.className = 'ta-coord-status__label';
+          el.appendChild(labelEl);
+        }
+        labelEl.textContent = badge;
+      } else if (labelEl) {
+        labelEl.remove();
+        labelEl = null;
+      }
       el.className = [
         BUTTON_BASE_CLASS,
         `ta-coord-status--${info.status}`,
+        badge !== '' ? 'ta-coord-status--labeled' : '',
         api.interactive ? '' : 'ta-coord-status--static',
       ]
         .filter(Boolean)
         .join(' ');
+      card.classList.toggle(`${CARD_CLASS}--labeled`, badge !== '');
       setAttr(el, 'data-testid', COORD_OVERLAY_BUTTON_TESTID);
       setAttr(el, 'data-coord-overlay', info.kind);
       setAttr(el, 'data-coord-kind', info.kind);
@@ -263,7 +279,10 @@ export function CoordinateOverlay({
       }
       // 宿主 DOM 里的注入节点全部撤掉，不留「点不动的图标」。
       for (const node of host.querySelectorAll(`[${OVERLAY_ATTRIBUTE}="coord"]`)) node.remove();
-      for (const card of host.querySelectorAll(`.${CARD_CLASS}`)) card.classList.remove(CARD_CLASS);
+      for (const card of host.querySelectorAll(`.${CARD_CLASS}`)) {
+        card.classList.remove(CARD_CLASS);
+        card.classList.remove(`${CARD_CLASS}--labeled`);
+      }
     };
   }, [host, decorate]);
 
