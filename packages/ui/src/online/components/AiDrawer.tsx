@@ -5,9 +5,9 @@
  * 1. 平台 AI：基于当前行程生成修改草稿，生成后打开草稿工作台查看对比修改；
  * 2. 外部 AI：MCP 直连（平台开启时），或复制修改提示词后粘贴 {reply, ops} / 完整行程生成草稿。
  *
- * 修改范围：默认「全部」；点日期按钮可逐个取消或选择日期，选满全部日期仍保持按天选中，
- * 不会自动折叠回「全部」，方便直接取消某一天。范围随请求传给平台 AI / 本地 AI，
- * 并写进外部 AI 提示词、在应用补丁/整份 JSON 时校验。
+ * 修改范围：默认「全部」（只高亮第一个「全部」按钮）；点某天即改为只改该天，可继续多选；
+ * 逐个选满全部日期时仍保持按天按钮高亮，不会自动折叠回「全部」，方便直接取消某一天。
+ * 范围随请求传给平台 AI / 本地 AI，并写进外部 AI 提示词、在应用补丁/整份 JSON 时校验。
  */
 import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -21,6 +21,7 @@ import Typography from '@mui/material/Typography';
 import { Icon } from './Icon.js';
 
 import {
+  addDaysToIsoDate,
   buildTripFullEditPrompt,
   buildTripPatchPrompt,
   buildTripPatchRepairPrompt,
@@ -229,17 +230,11 @@ export function AiDrawer({
     });
   }, [dayCount]);
 
-  /** 点日期按钮：取消或选中这一天；全部选中时点某天 = 从全部里取消这一天。取消到空则回到全部。 */
+  /** 点日期按钮：全部状态下点某天 = 只改该天；按天状态下切换该天；取消到空则回到全部。 */
   const toggleDayScope = useCallback(
     (dayNo: number): void => {
       setScopeDays((prev) => {
-        if (dayCount <= 1) return null;
-        if (prev === null) {
-          const rest = Array.from({ length: dayCount }, (_, index) => index + 1).filter(
-            (n) => n !== dayNo,
-          );
-          return rest.length > 0 ? rest : null;
-        }
+        if (prev === null) return [dayNo];
         const set = new Set(prev);
         if (set.has(dayNo)) set.delete(dayNo);
         else set.add(dayNo);
@@ -415,6 +410,8 @@ export function AiDrawer({
     if (plan !== undefined && plan !== null) return tripPlanContextFromPlan(plan);
     return editableBaseTrip ? tripPlanContextFromTrip(editableBaseTrip) : null;
   }, [editableBaseTrip, plan]);
+  /** 计划出发日期；用于给日期按钮补上具体月日。 */
+  const scopeStartDate = editPlanContext?.date_from?.trim() ?? '';
 
   /** 不依赖 MCP 的局部补丁提示词：外部 AI 只需回 {reply, ops}。 */
   const externalPatchPrompt = useMemo(() => {
@@ -747,7 +744,8 @@ export function AiDrawer({
                   全部
                 </button>
                 {Array.from({ length: Math.max(0, dayCount) }, (_, index) => index + 1).map((dayNo) => {
-                  const selected = scopeDays === null || scopeDays.includes(dayNo);
+                  const selected = scopeDays?.includes(dayNo) ?? false;
+                  const dateIso = scopeStartDate ? addDaysToIsoDate(scopeStartDate, dayNo - 1) : null;
                   return (
                     <button
                       key={dayNo}
@@ -758,7 +756,7 @@ export function AiDrawer({
                       title={selected ? `取消选择第 ${dayNo} 天` : `选择第 ${dayNo} 天`}
                       onClick={() => toggleDayScope(dayNo)}
                     >
-                      第 {dayNo} 天
+                      第 {dayNo} 天{dateIso ? ` · ${dateIso.slice(5)}` : ''}
                     </button>
                   );
                 })}

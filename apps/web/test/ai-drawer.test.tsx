@@ -256,49 +256,44 @@ afterEach(() => {
 });
 
 describe('平台 AI 生成修改草稿', () => {
-  it('“改哪儿”默认全部，日期按钮可逐个取消/选中，选满全部不折叠回全部', () => {
+  it('“改哪儿”默认只高亮全部，点日期按天选中，逐个选满也不折叠回全部', () => {
     renderDrawer();
     const all = screen.getByTestId('ai-scope-all') as HTMLButtonElement;
     const day1 = screen.getByTestId('ai-scope-day-1') as HTMLButtonElement;
     const day2 = screen.getByTestId('ai-scope-day-2') as HTMLButtonElement;
     expect(all.getAttribute('aria-pressed')).toBe('true');
-    expect(day1.getAttribute('aria-pressed')).toBe('true');
-    expect(day2.getAttribute('aria-pressed')).toBe('true');
+    expect(day1.getAttribute('aria-pressed')).toBe('false');
+    expect(day2.getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByTestId('ai-scope-hint')).toBeNull();
     expect(screen.queryByTestId('ai-scope-restore')).toBeNull();
 
-    // 全部选中时点某天 = 只取消这一天，其余日期保持选中（不会重置成“只改这一天”）
+    // 全部状态点某天 = 改为只改这一天
     fireEvent.click(day1);
     expect(all.getAttribute('aria-pressed')).toBe('false');
-    expect(day1.getAttribute('aria-pressed')).toBe('false');
-    expect(day2.getAttribute('aria-pressed')).toBe('true');
+    expect(day1.getAttribute('aria-pressed')).toBe('true');
+    expect(day2.getAttribute('aria-pressed')).toBe('false');
 
-    // 取消的那天可以再选回来；选满全部日期后仍保持按天选中，不自动折叠回“全部”
-    fireEvent.click(day1);
+    // 逐日点亮全部日期：仍保持按天按钮高亮，不自动折叠回“全部”，因此还能直接取消一天
+    fireEvent.click(day2);
     expect(day1.getAttribute('aria-pressed')).toBe('true');
     expect(day2.getAttribute('aria-pressed')).toBe('true');
     expect(all.getAttribute('aria-pressed')).toBe('false');
-
-    // 因此在全选日期状态下仍可直接取消任意一天
     fireEvent.click(day2);
     expect(day1.getAttribute('aria-pressed')).toBe('true');
     expect(day2.getAttribute('aria-pressed')).toBe('false');
     expect(all.getAttribute('aria-pressed')).toBe('false');
 
-    // 取消到一天不剩时回退为全部
+    // 取消到一天不剩时回退为全部（只高亮全部）
     fireEvent.click(day1);
     expect(all.getAttribute('aria-pressed')).toBe('true');
-    expect(day1.getAttribute('aria-pressed')).toBe('true');
-    expect(day2.getAttribute('aria-pressed')).toBe('true');
+    expect(day1.getAttribute('aria-pressed')).toBe('false');
+    expect(day2.getAttribute('aria-pressed')).toBe('false');
 
-    // 点“全部”一键全选；再点日期仍只取消该天
+    // 点“全部”回到整份范围，日期按钮不再高亮
     fireEvent.click(day1);
-    expect(all.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(all);
     expect(all.getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(day2);
-    expect(all.getAttribute('aria-pressed')).toBe('false');
-    expect(day1.getAttribute('aria-pressed')).toBe('true');
+    expect(day1.getAttribute('aria-pressed')).toBe('false');
     expect(day2.getAttribute('aria-pressed')).toBe('false');
   });
 
@@ -309,9 +304,8 @@ describe('平台 AI 生成修改草稿', () => {
     );
     const addDay = screen.getByTestId('ai-scenario-addDay') as HTMLButtonElement;
     const removeDay = screen.getByTestId('ai-scenario-removeDay') as HTMLButtonElement;
-    // 默认全部；取消第 1、3 天后只剩第 2 天
-    fireEvent.click(screen.getByTestId('ai-scope-day-1'));
-    fireEvent.click(screen.getByTestId('ai-scope-day-3'));
+    // 默认全部；点第 2 天改为只改第 2 天
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
     expect(screen.getByTestId('ai-scope-day-2').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('ai-scope-all').getAttribute('aria-pressed')).toBe('false');
     expect(addDay.disabled).toBe(false);
@@ -331,8 +325,9 @@ describe('平台 AI 生成修改草稿', () => {
 
   it('按天范围选「少玩一天」：所选两天或单日都按所选范围提交', async () => {
     renderDrawer({ baseTrip: threeDayBaseTrip() });
-    // 默认全部；取消第 3 天后选中第 1、2 天
-    fireEvent.click(screen.getByTestId('ai-scope-day-3'));
+    // 默认全部；点选第 1、2 天
+    fireEvent.click(screen.getByTestId('ai-scope-day-1'));
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
     fireEvent.click(screen.getByTestId('ai-scenario-removeDay'));
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     await screen.findByTestId('ai-external-patch-card');
@@ -367,8 +362,8 @@ describe('平台 AI 生成修改草稿', () => {
     await waitFor(() =>
       expect(screen.getByTestId('ai-source-personal').getAttribute('aria-disabled')).toBe('false'),
     );
-    // 默认全部，取消第 1 天后只剩第 2 天
-    fireEvent.click(screen.getByTestId('ai-scope-day-1'));
+    // 默认全部，点第 2 天改为只改第 2 天
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
     fireEvent.click(screen.getByTestId('ai-scenario-plan'));
     fireEvent.click(screen.getByTestId('ai-platform-submit'));
     await waitFor(() => expect(repoMock.startCalls).toHaveLength(1));
@@ -702,8 +697,8 @@ describe('外部 AI 接入', () => {
 
   it('按天范围：提示词、切片与提示词范围随选中日期变化，越界补丁被拒绝、选中日补丁可应用', async () => {
     renderDrawer();
-    // 默认全部，取消第 1 天后只剩第 2 天
-    fireEvent.click(screen.getByTestId('ai-scope-day-1'));
+    // 默认全部，点第 2 天改为只改第 2 天
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     await screen.findByTestId('ai-external-patch-card');
     const prompt = (screen.getByTestId('ai-external-prompt-text') as HTMLTextAreaElement).value;
@@ -747,8 +742,8 @@ describe('外部 AI 接入', () => {
 
   it('按天范围整份 JSON：改动范围外内容或标题会被预检拒绝，选中日改动可通过', async () => {
     renderDrawer();
-    // 默认全部，取消第 1 天后只剩第 2 天
-    fireEvent.click(screen.getByTestId('ai-scope-day-1'));
+    // 默认全部，点第 2 天改为只改第 2 天
+    fireEvent.click(screen.getByTestId('ai-scope-day-2'));
     fireEvent.click(screen.getByTestId('ai-mode-external'));
     await screen.findByTestId('ai-external-patch-card');
     fireEvent.click(screen.getByTestId('ai-external-mode-full'));

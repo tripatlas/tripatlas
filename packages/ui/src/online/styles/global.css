@@ -5463,12 +5463,7 @@ article.daycard > .ta-rec__panel{
 .ta-scope-buttons{
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-}
-.ta-scope-buttons .ta-choice-chip{
-  min-height: 34px;
-  padding: 5px 12px;
-  border-radius: 8px;
+  gap: 4px;
 }
 .ta-choice-chip:disabled,
 .ta-choice-chip[aria-disabled="true"]{
