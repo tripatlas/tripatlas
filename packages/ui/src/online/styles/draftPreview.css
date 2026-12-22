@@ -337,7 +337,22 @@
   border-radius: 6px;
 }
 
-/* 逐日对比：对比目标切换条随内容滚动，固定层只保留页签，避免多层吸顶挤压内容。 */
+/* 逐日对比：改前 / 改后与日期条组成一组导航；桌面随内容滚动，手机整体吸顶。 */
+.ta-workspace .ta-itinerary-nav{
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar{
+  margin: 0 0 0 auto;
+}
+
+.ta-workspace .ta-itinerary-nav .ta-day-filter{
+  margin: 0;
+}
+
 .ta-workspace .ta-itinerary-toolbar{
   position: static;
   top: auto;
@@ -536,8 +551,19 @@
   .ta-workspace__mode{
     flex: none;
     min-height: 28px;
-    padding: 0 8px;
+    padding: 0 9px;
     font-size: 11.5px;
+  }
+
+  /* 手机模式切换只显示两字短标签，完整文案仍保留在 DOM 中供读屏使用。 */
+  .ta-workspace__mode-label{
+    font-size: 0;
+    line-height: 1.2;
+  }
+
+  .ta-workspace__mode-label::after{
+    content: attr(data-short);
+    font-size: 12px;
   }
 
   .ta-workspace__head .ta-back-button.MuiIconButton-root{
@@ -547,25 +573,27 @@
   }
 
   .ta-workspace__head .ta-page-header__title{
-    font-size: 15px;
+    font-size: 18px;
   }
 
   .ta-workspace__heading{
-    flex-wrap: wrap;
-    row-gap: 1px;
-    white-space: normal;
+    flex-wrap: nowrap;
+    row-gap: 0;
+    white-space: nowrap;
   }
 
   .ta-workspace__trip-title{
-    flex: 1 1 0;
+    flex: 1 1 auto;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.3;
     white-space: nowrap;
   }
 
+  /* 手机页头只留大标题与模式切换，状态 / 版本说明交给评审卡。 */
+  .ta-workspace__status,
   .ta-workspace__meta{
-    flex: 1 1 100%;
-    order: 5;
-    font-size: 10.5px;
-    white-space: nowrap;
+    display: none;
   }
 
   .ta-workspace__alerts{
@@ -585,8 +613,86 @@
     padding: 10px 12px;
   }
 
-  .ta-workspace .ta-workspace__compare article.daycard{
-    scroll-margin-top: 60px;
+  /* 逐日对比：改前/改后与日期组成紧凑单行并整体吸顶，滚动日程时始终可切换。 */
+  .ta-workspace .ta-review-tabs{
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .ta-workspace .ta-itinerary-nav{
+    position: sticky;
+    top: 0;
+    z-index: 9;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    margin: 0 -2px 8px;
+    padding: 5px 2px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .ta-workspace .ta-review-tabs ~ .ta-review-content .ta-itinerary-nav{
+    top: 48px;
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar{
+    flex: none;
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented{
+    margin: 0;
+    padding: 2px;
+    background: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid var(--line);
+    box-shadow: none;
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn{
+    min-height: 32px;
+    padding: 4px 9px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-day-filter{
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-day-filter__chips{
+    gap: 4px;
+    padding: 0;
+  }
+
+  .ta-workspace .ta-itinerary-nav .ta-day-chip{
+    min-height: 32px;
+    padding: 3px 10px;
+    font-size: 12px;
+  }
+
+  .ta-workspace .ta-workspace__compare article.daycard,
+  .ta-workspace .ta-workspace__compare .ta-draft-changed,
+  .ta-workspace .ta-workspace__compare article.daycard.ta-draft-changed,
+  .ta-workspace .trip-render-host--static .ta-draft-changed,
+  .ta-workspace .trip-render-host.trip-render-host--static .daynote,
+  .ta-workspace .trip-render-host.trip-render-host--static .livegrp,
+  .ta-workspace .trip-render-host.trip-render-host--static .staycard,
+  .ta-workspace .trip-render-host.trip-render-host--static .tips li,
+  .ta-workspace .trip-render-host.trip-render-host--static .costitem,
+  .ta-workspace .trip-render-host.trip-render-host--static #kpis,
+  .ta-workspace .trip-render-host.trip-render-host--static #routebar,
+  .ta-workspace .trip-render-host.trip-render-host--static .decisions,
+  .ta-workspace .trip-render-host.trip-render-host--static #costsum{
+    scroll-margin-top: 108px;
   }
 
   /* 移动端改动清单的「改前 → 改后」纵向排列：禁止换行，避免两列并排撑出横向滚动。 */
@@ -612,33 +718,40 @@
     transform: none;
   }
 
+  /* 手机底部操作栏收紧为紧凑悬浮胶囊，不再整行铺满遮挡内容。 */
   .ta-decision-bar{
-    width: 100%;
-    padding: 6px;
+    width: auto;
+    max-width: calc(100vw - 36px);
+    padding: 4px;
   }
 
   .ta-decision-bar__buttons{
-    width: 100%;
-    gap: 6px;
+    width: auto;
+    gap: 4px;
   }
 
-  .ta-decision-bar .MuiButton-root{
-    min-height: 44px;
+  .ta-workspace .ta-decision-bar .MuiButton-root{
+    min-height: 36px !important;
+    height: 36px !important;
+    padding: 0 14px;
+    font-size: 13px;
   }
 
   .ta-decision-bar .MuiButton-outlined{
-    flex: 0 0 32%;
+    flex: none;
+    min-width: 60px;
     padding: 0 12px;
   }
 
   .ta-decision-bar .MuiButton-contained{
-    flex: 1;
-    padding: 0 14px;
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 0 16px;
   }
 
   .ta-decision-bar--single{
     width: auto;
-    min-width: 180px;
+    min-width: 0;
   }
 
   .ta-decision-bar--single .ta-decision-bar__buttons{
@@ -646,7 +759,7 @@
   }
 
   .ta-decision-bar--single .MuiButton-outlined{
-    flex: 0 0 auto;
-    padding: 0 24px;
+    flex: none;
+    padding: 0 20px;
   }
 }

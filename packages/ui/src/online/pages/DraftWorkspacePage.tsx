@@ -174,6 +174,8 @@ function DraftPreviewPane({
                 startIcon={<Icon name="map-pin" size={15} />}
                 className="ta-trip-map-toggle"
                 data-testid="draft-preview-map-toggle"
+                aria-label="地图"
+                title="地图"
                 onClick={onMapOpen}
                 onMouseDown={(event) => event.preventDefault()}
                 sx={{
@@ -820,7 +822,9 @@ export function DraftWorkspacePage(): JSX.Element {
                 aria-current={mode === 'compare' ? 'page' : undefined}
                 data-testid="draft-mode-compare"
               >
-                {compareLabel}
+                <span className="ta-workspace__mode-label" data-short="对比">
+                  {compareLabel}
+                </span>
               </Link>
               <Link
                 replace
@@ -830,7 +834,9 @@ export function DraftWorkspacePage(): JSX.Element {
                 aria-current={mode === 'preview' ? 'page' : undefined}
                 data-testid="draft-mode-preview"
               >
-                完整预览
+                <span className="ta-workspace__mode-label" data-short="预览">
+                  完整预览
+                </span>
               </Link>
             </nav>
           }

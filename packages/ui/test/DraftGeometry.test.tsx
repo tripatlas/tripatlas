@@ -672,7 +672,9 @@ describe('草稿工作台 · 坐标补全与在线解析', () => {
     expect(screen.getByTestId('draft-geometry-summary').textContent).toBe('2 个未定位');
 
     fireEvent.click(screen.getByTestId('draft-geo-map-open'));
-    expect(await screen.findByTestId('draft-geo-map-overlay')).toBeTruthy();
+    const mapOverlay = await screen.findByTestId('draft-geo-map-overlay');
+    expect(mapOverlay.className).toContain('ta-map-overlay--side');
+    expect(screen.queryByTestId('draft-geo-map-sheet-toggle')).toBeNull();
     expect(screen.getByTestId('draft-map-pick-bar')).toBeTruthy();
     expect(screen.getByTestId('draft-geo-map-sheet').textContent).toContain('选择地点坐标');
     const session1 = await waitFor(() => {

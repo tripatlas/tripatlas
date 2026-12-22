@@ -507,57 +507,63 @@ export function DraftItineraryView({
       data-testid="preview-pane"
       data-view={view}
     >
-      {canShowBeforeTab ? (
-        <div className="ta-itinerary-toolbar" data-testid="preview-view-toolbar">
-          <span className="ta-sr-only" data-testid="preview-view-status" aria-live="polite">
-            {statusText}
-          </span>
-          <div className="ta-segmented" role="tablist" aria-label="行程版本视图">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'after'}
-              data-testid="preview-view-after"
-              onClick={handleAfter}
-              className={view === 'after' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
-            >
-              改后 · 待采纳
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'before'}
-              data-testid="preview-view-before"
-              onClick={handleBefore}
-              className={view === 'before' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
-            >
-              {beforeLabel}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {canShowBeforeTab || viewedDays.length > 0 ? (
+        <div className="ta-itinerary-nav" data-testid="preview-nav">
+          {canShowBeforeTab ? (
+            <div className="ta-itinerary-toolbar" data-testid="preview-view-toolbar">
+              <span className="ta-sr-only" data-testid="preview-view-status" aria-live="polite">
+                {statusText}
+              </span>
+              <div className="ta-segmented" role="tablist" aria-label="行程版本视图">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'after'}
+                  data-testid="preview-view-after"
+                  onClick={handleAfter}
+                  className={view === 'after' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
+                >
+                  <span className="ta-only-desktop">改后 · 待采纳</span>
+                  <span className="ta-only-mobile">改后</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'before'}
+                  data-testid="preview-view-before"
+                  onClick={handleBefore}
+                  className={view === 'before' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
+                >
+                  <span className="ta-only-desktop">{beforeLabel}</span>
+                  <span className="ta-only-mobile">{beforeLabel.split(/\s+/)[0]}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
 
-      {viewedDays.length > 0 ? (
-        <div className="ta-day-filter" data-testid="preview-day-nav">
-          <div className="ta-day-filter__chips">
-            {viewedDays.map((day) => (
-              <button
-                key={day.day_no}
-                type="button"
-                data-testid={`day-jump-${day.day_no}`}
-                title={typeof day.date === 'string' && day.date ? day.date : undefined}
-                aria-pressed={activeDay === day.day_no}
-                className={activeDay === day.day_no ? 'ta-day-chip ta-day-chip--on' : 'ta-day-chip'}
-                onClick={() => {
-                  pendingViewScrollRef.current = null;
-                  onActiveDayChange(day.day_no);
-                }}
-              >
-                D{day.day_no}
-                {changedSet.has(day.day_no) ? <span className="ta-change-dot" aria-label="有改动" /> : null}
-              </button>
-            ))}
-          </div>
+          {viewedDays.length > 0 ? (
+            <div className="ta-day-filter" data-testid="preview-day-nav">
+              <div className="ta-day-filter__chips">
+                {viewedDays.map((day) => (
+                  <button
+                    key={day.day_no}
+                    type="button"
+                    data-testid={`day-jump-${day.day_no}`}
+                    title={typeof day.date === 'string' && day.date ? day.date : undefined}
+                    aria-pressed={activeDay === day.day_no}
+                    className={activeDay === day.day_no ? 'ta-day-chip ta-day-chip--on' : 'ta-day-chip'}
+                    onClick={() => {
+                      pendingViewScrollRef.current = null;
+                      onActiveDayChange(day.day_no);
+                    }}
+                  >
+                    D{day.day_no}
+                    {changedSet.has(day.day_no) ? <span className="ta-change-dot" aria-label="有改动" /> : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

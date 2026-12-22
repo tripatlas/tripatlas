@@ -68,6 +68,10 @@ export interface TripMapOverlayProps {
   sheetTitle?: string;
   /** 测试 id 前缀（默认 trip-map，生成 `${prefix}-overlay/close/sheet/sheet-toggle/directory`）。 */
   testIdPrefix?: string;
+  /** 桌面端改为右侧固定面板（地图占满左侧），窄屏仍为底部抽屉。 */
+  desktopSide?: boolean;
+  /** 是否允许折叠抽屉（默认 true；选点工作台固定展开便于连续操作）。 */
+  collapsible?: boolean;
 }
 
 interface DirectoryGroup {
@@ -110,8 +114,11 @@ export function TripMapOverlay({
   pickBar = null,
   sheetTitle = '行程跳转',
   testIdPrefix = 'trip-map',
+  desktopSide = false,
+  collapsible = true,
 }: TripMapOverlayProps): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(false);
+  const effectiveCollapsed = collapsible && collapsed;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   /** 拾取模式走 ref：Esc 键监听只挂一次，但要读到最新值。 */
@@ -198,7 +205,7 @@ export function TripMapOverlay({
 
   /** 地图与列表双向同步：当前条目滚入列表可视区。 */
   useEffect(() => {
-    if (collapsed) return;
+    if (effectiveCollapsed) return;
     const body = bodyRef.current;
     if (!body) return;
     const active = body.querySelector<HTMLElement>('[data-active="true"]');
@@ -206,7 +213,7 @@ export function TripMapOverlay({
     if (typeof active.scrollIntoView === 'function') {
       active.scrollIntoView({ block: 'nearest' });
     }
-  }, [collapsed, spotKey, segmentKeys, entries]);
+  }, [effectiveCollapsed, spotKey, segmentKeys, entries]);
 
   if (typeof document === 'undefined') return null;
 
@@ -224,24 +231,31 @@ export function TripMapOverlay({
 
   const sheet = (
     <section
-      className={`ta-map-sheet${collapsed ? ' is-collapsed' : ''}${pickBar && picking && !collapsed ? ' is-picking' : ''}`}
+      className={`ta-map-sheet${effectiveCollapsed ? ' is-collapsed' : ''}${pickBar && picking && !effectiveCollapsed ? ' is-picking' : ''}`}
       data-testid={`${testIdPrefix}-sheet`}
       aria-label={sheetTitle}
     >
-      <button
-        type="button"
-        className="ta-map-sheet__handle"
-        data-testid={`${testIdPrefix}-sheet-toggle`}
-        aria-expanded={!collapsed}
-        aria-controls={`${testIdPrefix}-sheet-body`}
-        onClick={() => setCollapsed((value) => !value)}
-      >
-        <span className="ta-map-sheet__grip" aria-hidden="true" />
-        <span className="ta-map-sheet__title">{sheetTitle}</span>
-        <span className="ta-map-sheet__count">{entries.length} 项</span>
-        <span className="ta-map-sheet__toggle">{collapsed ? '展开' : '收起'}</span>
-      </button>
-      {pickBar && !collapsed ? (
+      {collapsible ? (
+        <button
+          type="button"
+          className="ta-map-sheet__handle"
+          data-testid={`${testIdPrefix}-sheet-toggle`}
+          aria-expanded={!effectiveCollapsed}
+          aria-controls={`${testIdPrefix}-sheet-body`}
+          onClick={() => setCollapsed((value) => !value)}
+        >
+          <span className="ta-map-sheet__grip" aria-hidden="true" />
+          <span className="ta-map-sheet__title">{sheetTitle}</span>
+          <span className="ta-map-sheet__count">{entries.length} 项</span>
+          <span className="ta-map-sheet__toggle">{effectiveCollapsed ? '展开' : '收起'}</span>
+        </button>
+      ) : (
+        <div className="ta-map-sheet__handle ta-map-sheet__handle--static">
+          <span className="ta-map-sheet__title">{sheetTitle}</span>
+          <span className="ta-map-sheet__count">{entries.length} 项</span>
+        </div>
+      )}
+      {pickBar && !effectiveCollapsed ? (
         <div className="ta-map-sheet__pick" data-testid="map-sheet-pick">
           {pickBar}
         </div>
@@ -251,7 +265,7 @@ export function TripMapOverlay({
         ref={bodyRef}
         className="ta-map-sheet__body"
         data-testid={`${testIdPrefix}-directory`}
-        hidden={collapsed}
+        hidden={effectiveCollapsed}
       >
         {groups.length === 0 ? (
           <p className="ta-map-sheet__empty">当前筛选下没有可跳转的条目</p>
@@ -331,9 +345,9 @@ export function TripMapOverlay({
 
   return createPortal(
     <div
-      className={`ta-map-overlay${collapsed ? ' is-collapsed' : ''}${pickBar && picking && !collapsed ? ' is-picking' : ''}`}
+      className={`ta-map-overlay${desktopSide ? ' ta-map-overlay--side' : ''}${effectiveCollapsed ? ' is-collapsed' : ''}${pickBar && picking && !effectiveCollapsed ? ' is-picking' : ''}`}
       data-testid={`${testIdPrefix}-overlay`}
-      data-collapsed={collapsed ? 'true' : 'false'}
+      data-collapsed={effectiveCollapsed ? 'true' : 'false'}
       role="dialog"
       aria-modal="true"
       aria-label={sheetTitle}

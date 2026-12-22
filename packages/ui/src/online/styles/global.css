@@ -5403,12 +5403,51 @@ article.daycard > .ta-rec__panel{
   color: var(--accent);
   font-weight: 600;
 }
-/* 全选状态下日期 chip 视觉弱化，但仍可点击切换到按天选择 */
-.ta-choice-chip--muted{
-  opacity: .55;
+.ta-scope-head{
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 8px;
 }
-.ta-choice-chip--muted:hover{
-  opacity: .85;
+.ta-scope-head__title{
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ta-scope-tip{
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.ta-scope-summary{
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--accent);
+}
+.ta-scope-strip{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ta-scope-strip--dragging,
+.ta-scope-strip--dragging .ta-scope-day{
+  cursor: grabbing;
+}
+.ta-scope-day{
+  touch-action: none;
+  cursor: pointer;
+}
+.ta-scope-restore{
+  border-style: dashed;
+  color: var(--muted);
+  font-weight: 500;
 }
 .ta-choice-chip:disabled,
 .ta-choice-chip[aria-disabled="true"]{
@@ -7008,9 +7047,197 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   padding: 0;
 }
 
+/* 桌面端地图选点工作台：地图占满左侧，选点条与目录收进右侧固定面板，只滚目录 */
+@media (min-width: 769px){
+  .ta-map-overlay--side{
+    --ta-map-side-w: clamp(320px, 34vw, 380px);
+  }
+
+  .ta-map-overlay--side .ta-map-overlay__stage,
+  .ta-map-overlay--side.is-picking .ta-map-overlay__stage{
+    right: var(--ta-map-side-w);
+    bottom: 0;
+  }
+
+  .ta-map-overlay--side .ta-map-sheet,
+  .ta-map-overlay--side .ta-map-sheet.is-picking,
+  .ta-map-overlay--side .ta-map-sheet.is-collapsed{
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    width: var(--ta-map-side-w);
+    height: auto;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    border-radius: 16px 0 0 16px;
+    box-shadow: -8px 0 24px color-mix(in srgb, var(--ink) 14%, transparent);
+    padding-bottom: 0;
+  }
+
+  .ta-map-overlay--side .ta-map-overlay__close{
+    top: 12px;
+    right: calc(var(--ta-map-side-w) + 12px);
+  }
+
+  .ta-map-overlay--side .ta-map-sheet__handle{
+    cursor: default;
+  }
+
+  .ta-map-overlay--side .ta-map-sheet__handle--static{
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 12px 14px 8px;
+  }
+
+  .ta-map-overlay--side .ta-map-sheet__pick{
+    padding: 0 12px 10px;
+    overflow: visible;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .ta-map-overlay--side .ta-map-sheet__body{
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 12px 12px;
+  }
+
+  .ta-map-overlay--side .ta-map-sheet__pick .ta-coord-pick{
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
 @media (max-width: 768px){
   .ta-coord-pick__btn,
   .ta-coord-pick__target{
     min-height: 44px;
+  }
+
+  /* 行程标题区：地图 / 编辑收成图标，与日期筛选同一行；日期多时横向滚动 */
+  .trip-render-host #app .sidehead{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 8px;
+    padding: 10px 12px 8px;
+  }
+
+  .trip-render-host #app .sidehead > h1,
+  .trip-render-host #app .sidehead > .tripsub,
+  .trip-render-host #app .sidehead > .tabsrow{
+    grid-column: 1 / -1;
+  }
+
+  .trip-render-host #app .sidehead > .tabsrow{
+    margin-bottom: 0;
+  }
+
+  .trip-render-host #app .sidehead > h1{
+    margin: 0;
+    padding-right: 0;
+  }
+
+  .trip-render-host #app .sidehead > .tripsub{
+    margin: 0;
+    padding-right: 0;
+  }
+
+  .trip-render-host #app .sidehead #dayfrow{
+    grid-column: 1;
+    min-width: 0;
+    margin: 0;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .trip-render-host #app .sidehead #dayfrow .flab{
+    display: none;
+  }
+
+  .trip-render-host #app .sidehead #dayfrow .chips{
+    display: flex;
+    flex-wrap: nowrap;
+    min-width: 0;
+    padding: 2px 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .trip-render-host #app .sidehead #dayfrow .chips::-webkit-scrollbar{
+    display: none;
+  }
+
+  .trip-render-host #app .sidehead #costdayfrow,
+  .trip-render-host #app .sidehead #costtypefrow{
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions{
+    grid-column: 2;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-editbar{
+    width: auto;
+    min-height: 0;
+    gap: 4px;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
+  .trip-render-host #app .sidehead #trip-actions [data-testid="itinerary-edit-toggle"]{
+    min-width: 36px !important;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 !important;
+    border-radius: 10px;
+    font-size: 0 !important;
+    line-height: 1;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon,
+  .trip-render-host #app .sidehead #trip-actions [data-testid="itinerary-edit-toggle"] .MuiButton-startIcon{
+    margin: 0 !important;
+    font-size: 0;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon svg,
+  .trip-render-host #app .sidehead #trip-actions [data-testid="itinerary-edit-toggle"] .MuiButton-startIcon svg{
+    width: 17px;
+    height: 17px;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-editbar .MuiButton-text{
+    min-height: 24px;
+    padding: 0 4px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-editbar__status{
+    flex: 0 1 auto;
+    max-width: 108px;
+    font-size: 10.5px;
+    line-height: 1.3;
   }
 }

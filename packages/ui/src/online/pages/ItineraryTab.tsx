@@ -337,6 +337,8 @@ export function ItineraryTab({
       startIcon={<Icon name="map-pin" size={15} />}
       className="ta-trip-map-toggle"
       data-testid="itinerary-map-toggle"
+      aria-label="地图"
+      title="地图"
       onClick={() => setMapOpen(true)}
       onMouseDown={(event) => event.preventDefault()}
       sx={{ minHeight: 27, minWidth: 76, py: 0.125, px: 1, fontSize: 12, justifyContent: 'center' }}
@@ -357,6 +359,8 @@ export function ItineraryTab({
                   variant={editMode ? 'contained' : 'outlined'}
                   startIcon={<Icon name={editMode ? 'check' : 'pencil'} size={15} />}
                   data-testid="itinerary-edit-toggle"
+                  aria-label={editMode ? '完成编辑' : '编辑行程'}
+                  title={editMode ? '完成编辑' : '编辑行程'}
                   aria-pressed={editMode}
                   onClick={handleToggleEdit}
                   onMouseDown={(event) => event.preventDefault()}

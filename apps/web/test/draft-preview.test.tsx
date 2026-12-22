@@ -238,6 +238,12 @@ describe('对比修改与完整预览相互切换', () => {
     expect(await screen.findByTestId('draft-review-expired-banner')).toBeTruthy();
     expect(screen.getByTestId('draft-mode-compare').textContent).toBe('首版内容');
     expect(screen.getByTestId('draft-mode-preview').textContent).toBe('完整预览');
+    expect(
+      screen.getByTestId('draft-mode-compare').querySelector('.ta-workspace__mode-label')?.getAttribute('data-short'),
+    ).toBe('对比');
+    expect(
+      screen.getByTestId('draft-mode-preview').querySelector('.ta-workspace__mode-label')?.getAttribute('data-short'),
+    ).toBe('预览');
 
     fireEvent.click(screen.getByTestId('draft-mode-preview'));
     await screen.findByTestId('draft-preview-view');

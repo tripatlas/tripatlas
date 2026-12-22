@@ -172,6 +172,8 @@ export function SharePage(): JSX.Element {
                   startIcon={<Icon name="map-pin" size={15} />}
                   className="ta-trip-map-toggle"
                   data-testid="share-map-toggle"
+                  aria-label="地图"
+                  title="地图"
                   onClick={() => setMapOpen(true)}
                   onMouseDown={(event) => event.preventDefault()}
                   sx={{

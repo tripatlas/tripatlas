@@ -495,6 +495,11 @@ describe('完整行程与按需加载改前', () => {
     expect(screen.getByTestId('day-jump-1').textContent).toContain('D1');
     expect(screen.getByTestId('day-jump-2').textContent).toContain('D2');
     expect(screen.getByTestId('preview-day-nav').textContent).not.toContain('跳到');
+    // 改前 / 改后与日期胶囊归入同一组导航，手机端整体吸顶
+    const nav = screen.getByTestId('preview-nav');
+    expect(nav.contains(screen.getByTestId('preview-view-toolbar'))).toBe(true);
+    expect(nav.contains(screen.getByTestId('preview-day-nav'))).toBe(true);
+    expect(screen.getByTestId('preview-view-after').querySelector('.ta-only-mobile')?.textContent).toBe('改后');
     await waitFor(() => expect(container.querySelector('article.daycard[data-d="1"]')).toBeTruthy());
     expect(container.querySelector('.leaflet-container, iframe')).toBeNull();
     expect(vi.mocked(listVersions)).not.toHaveBeenCalled();

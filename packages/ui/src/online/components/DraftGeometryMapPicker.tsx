@@ -166,6 +166,8 @@ export function DraftGeometryMapPicker({
         pickBar={pickBar}
         sheetTitle="选择地点坐标"
         testIdPrefix="draft-geo-map"
+        desktopSide
+        collapsible={false}
       />
       {session && !session.map ? (
         <CoordinatePickerDialog
