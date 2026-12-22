@@ -259,7 +259,7 @@ describe('完整预览模式内容与只读边界', () => {
 
     expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('preview');
     expect(screen.getByTestId('draft-workspace-title').textContent).toBe('草稿最新预览行程');
-    expect(screen.getByTestId('draft-workspace-context').textContent).toBe('修改草稿 · 基于 v5');
+    expect(screen.getByTestId('draft-workspace-context').textContent).toBe('基于 v5');
     expect(screen.getByTestId('draft-workspace-status').textContent).toBe('待采纳');
     expect(screen.getByTestId('draft-workspace').textContent).not.toContain('只读预览');
     expect(host.classList.contains('trip-render-host--static')).toBe(false);
@@ -376,7 +376,7 @@ describe('完整预览模式内容与只读边界', () => {
     expect(screen.queryByTestId('draft-review-adopt')).toBeNull();
   });
 
-  it('预览模式展示冲突提示与正确的采纳版本号，切回对比后由概览卡展示冲突', async () => {
+  it('预览模式在页头元信息说明冲突与采纳版本号，切回对比后由概览卡展示冲突', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({
         conflict: { base_version_id: 'iv_5', current_version_id: 'iv_7', base_version_no: 5, current_version_no: 7 },
@@ -386,12 +386,14 @@ describe('完整预览模式内容与只读边界', () => {
     renderRoutes();
     await screen.findByTestId('draft-preview-view');
 
-    const banner = screen.getByTestId('draft-conflict-preview-banner');
-    expect(banner.textContent).toContain('当前正式行程已更新到 v7');
-    expect(banner.textContent).toContain('采纳会生成 v8');
+    const context = screen.getByTestId('draft-workspace-context');
+    expect(context.textContent).toContain('基于 v5');
+    expect(context.textContent).toContain('当前正式 v7');
+    expect(context.textContent).toContain('采纳为 v8');
+    expect(screen.queryByTestId('draft-conflict-preview-banner')).toBeNull();
+    expect(screen.queryByTestId('draft-workspace-alerts')).toBeNull();
     expect(screen.queryByTestId('draft-review-conflict')).toBeNull();
     expect(screen.getByTestId('draft-review-adopt').textContent).toContain('采纳为 v8');
-    expect(screen.getByTestId('draft-workspace-context').textContent).toContain('当前最新 v7');
 
     fireEvent.click(screen.getByTestId('draft-mode-compare'));
     await screen.findByTestId('draft-compare-view');

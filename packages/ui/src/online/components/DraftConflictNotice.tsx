@@ -2,6 +2,7 @@
  * 版本冲突提示卡：草稿基于旧版本、当前已有更新版本时，解释覆盖关系并切换对比基准。
  * ---------------------------------------------------------------
  * 确认导入页与普通草稿评审共用这一份组件，避免两处样式与文案漂移。
+ * 默认保持紧凑：一行说明 + 两个对比基准按钮，不再用大色块占满首屏。
  */
 import { Icon } from './Icon.js';
 import type { DraftCompareTarget } from './DraftReview.js';
@@ -25,7 +26,7 @@ export function DraftConflictNotice({
   const baseSelected = compareTarget === 'base';
   return (
     <section
-      className="ta-conflict-card"
+      className="ta-conflict-card ta-conflict-card--compact"
       role="region"
       aria-label="版本冲突说明"
       data-testid="draft-review-conflict"
@@ -40,30 +41,12 @@ export function DraftConflictNotice({
             <span className="ta-conflict-card__status">当前正式版本已是 v{currentVersionNo}</span>
           </div>
           <p className="ta-conflict-card__desc">
-            这份草稿基于 v{baseVersionNo} 生成。采纳后会整份替换当前 v{currentVersionNo}，当前版本中与草稿不同的内容都会被覆盖。
+            采纳后会整份替换当前 v{currentVersionNo}（生成 v{currentVersionNo + 1}），与草稿不同的内容会被覆盖。
           </p>
         </div>
       </div>
 
-      <div className="ta-conflict-flow" aria-label={`版本变化：草稿底稿 v${baseVersionNo}，当前正式 v${currentVersionNo}，采纳后生成 v${currentVersionNo + 1}`}>
-        <span className="ta-conflict-version">
-          <small>草稿底稿</small>
-          <b>v{baseVersionNo}</b>
-        </span>
-        <Icon name="chevron-right" size={16} className="ta-conflict-flow__arrow" />
-        <span className="ta-conflict-version ta-conflict-version--current">
-          <small>当前正式</small>
-          <b>v{currentVersionNo}</b>
-        </span>
-        <Icon name="chevron-right" size={16} className="ta-conflict-flow__arrow" />
-        <span className="ta-conflict-version ta-conflict-version--next">
-          <small>采纳后生成</small>
-          <b>v{currentVersionNo + 1}</b>
-        </span>
-      </div>
-
       <div className="ta-conflict-compare">
-        <div className="ta-conflict-compare__label">选择对比基准</div>
         <div className="ta-conflict-options" role="tablist" aria-label="选择对比基准">
           <button
             type="button"

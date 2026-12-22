@@ -4,6 +4,7 @@
  * 只负责「这份草稿是否要确认、有哪些需要留意、版本冲突怎么比」；
  * 改动清单、行程视图与操作栏由页面编排。
  */
+import { describeDraftPlanSync } from '@tripatlas/core';
 import type { DraftView } from '../types/drafts.js';
 import { DraftConflictNotice } from './DraftConflictNotice.js';
 
@@ -63,6 +64,7 @@ export function DraftReview({
   const conflict = draft.conflict;
   const hasConflict = conflict !== null;
   const status = statusLabel(draft.status);
+  const planSyncText = describeDraftPlanSync(draft.plan_sync);
 
   return (
     <section className="ta-card ta-review-summary" data-testid="draft-review">
@@ -84,23 +86,30 @@ export function DraftReview({
         ) : null}
       </div>
 
-      <div className="ta-small ta-muted" data-testid="draft-review-base">
-        {isFirstVersion
-          ? '首版行程（首次导入）：采纳后作为 v1 生效。'
-          : draft.base_version_id
-            ? `基于版本：v${draft.base_version_no}${hasConflict && currentVersionNo !== null ? ` · 当前最新 v${currentVersionNo}` : ''}`
-            : '基准版本已删除，只能查看改后内容。'}
+      <div className="ta-review-summary__meta">
+        <span className="ta-small ta-muted" data-testid="draft-review-base">
+          {isFirstVersion
+            ? '首版行程 · 采纳后作为 v1 生效'
+            : draft.base_version_id
+              ? `基于 v${draft.base_version_no}${hasConflict && currentVersionNo !== null ? ` · 当前最新 v${currentVersionNo}` : ''}`
+              : '基准版本已删除，只能查看改后内容'}
+        </span>
+        {planSyncText ? (
+          <span className="ta-small ta-muted" data-testid="draft-review-plan-sync">
+            计划同步：{planSyncText}（预算上限、人数与出发地不会自动调整）
+          </span>
+        ) : null}
       </div>
 
       {draft.ai_reply ? (
-        <div className="ta-notice ta-notice--info" style={{ marginTop: 10 }} data-testid="draft-review-ai-reply">
-          <b>AI 修改说明：</b>
-          {draft.ai_reply}
-        </div>
+        <details className="ta-review-ai-reply" data-testid="draft-review-ai-reply">
+          <summary>AI 修改说明</summary>
+          <p>{draft.ai_reply}</p>
+        </details>
       ) : null}
 
       {visibleIssues.length > 0 ? (
-        <details className="ta-review-issues" open data-testid="draft-review-issues">
+        <details className="ta-review-issues" data-testid="draft-review-issues">
           <summary className="ta-review-issues__title">需要留意（{visibleIssues.length} 项）</summary>
           <ul>
             {visibleIssues.map((issue, index) => {

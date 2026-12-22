@@ -64,6 +64,10 @@ export interface TripMapOverlayProps {
   onPickUnavailable?: () => void;
   /** 抽屉顶部的坐标拾取确认条（由宿主渲染，与桌面端共用同一组件）。 */
   pickBar?: ReactNode;
+  /** 抽屉标题（默认行程跳转）。 */
+  sheetTitle?: string;
+  /** 测试 id 前缀（默认 trip-map，生成 `${prefix}-overlay/close/sheet/sheet-toggle/directory`）。 */
+  testIdPrefix?: string;
 }
 
 interface DirectoryGroup {
@@ -104,6 +108,8 @@ export function TripMapOverlay({
   onPickPoint,
   onPickUnavailable,
   pickBar = null,
+  sheetTitle = '行程跳转',
+  testIdPrefix = 'trip-map',
 }: TripMapOverlayProps): JSX.Element | null {
   const [collapsed, setCollapsed] = useState(false);
   const onCloseRef = useRef(onClose);
@@ -208,7 +214,7 @@ export function TripMapOverlay({
     <button
       type="button"
       className="ta-map-overlay__close"
-      data-testid="trip-map-close"
+      data-testid={`${testIdPrefix}-close`}
       aria-label="关闭地图"
       onClick={requestClose}
     >
@@ -219,19 +225,19 @@ export function TripMapOverlay({
   const sheet = (
     <section
       className={`ta-map-sheet${collapsed ? ' is-collapsed' : ''}${pickBar && picking && !collapsed ? ' is-picking' : ''}`}
-      data-testid="trip-map-sheet"
-      aria-label="行程跳转"
+      data-testid={`${testIdPrefix}-sheet`}
+      aria-label={sheetTitle}
     >
       <button
         type="button"
         className="ta-map-sheet__handle"
-        data-testid="trip-map-sheet-toggle"
+        data-testid={`${testIdPrefix}-sheet-toggle`}
         aria-expanded={!collapsed}
-        aria-controls="trip-map-sheet-body"
+        aria-controls={`${testIdPrefix}-sheet-body`}
         onClick={() => setCollapsed((value) => !value)}
       >
         <span className="ta-map-sheet__grip" aria-hidden="true" />
-        <span className="ta-map-sheet__title">行程跳转</span>
+        <span className="ta-map-sheet__title">{sheetTitle}</span>
         <span className="ta-map-sheet__count">{entries.length} 项</span>
         <span className="ta-map-sheet__toggle">{collapsed ? '展开' : '收起'}</span>
       </button>
@@ -241,10 +247,10 @@ export function TripMapOverlay({
         </div>
       ) : null}
       <div
-        id="trip-map-sheet-body"
+        id={`${testIdPrefix}-sheet-body`}
         ref={bodyRef}
         className="ta-map-sheet__body"
-        data-testid="trip-map-directory"
+        data-testid={`${testIdPrefix}-directory`}
         hidden={collapsed}
       >
         {groups.length === 0 ? (
@@ -326,11 +332,11 @@ export function TripMapOverlay({
   return createPortal(
     <div
       className={`ta-map-overlay${collapsed ? ' is-collapsed' : ''}${pickBar && picking && !collapsed ? ' is-picking' : ''}`}
-      data-testid="trip-map-overlay"
+      data-testid={`${testIdPrefix}-overlay`}
       data-collapsed={collapsed ? 'true' : 'false'}
       role="dialog"
       aria-modal="true"
-      aria-label="行程地图"
+      aria-label={sheetTitle}
     >
       <div className="ta-map-overlay__stage">
         <MapView

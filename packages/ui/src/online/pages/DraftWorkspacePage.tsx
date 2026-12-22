@@ -27,11 +27,6 @@ import { DraftItineraryView } from '../components/DraftItineraryView.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
 import { DraftGeometryMapPicker } from '../components/DraftGeometryMapPicker.js';
-import { CoordinatePickerDialog, type CoordinatePickerTarget } from '../components/coords/CoordinatePickerDialog.js';
-import {
-  coordinateTargetsFromTripData,
-  isSyntheticPlaceKey,
-} from '../components/coords/coordinateTargets.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { Icon } from '../components/Icon.js';
 import { TripSurface } from '../components/TripSurface.js';
@@ -67,32 +62,21 @@ function workspaceStatus(draft: DraftView): { label: string; tone: 'pending' | '
   return { label: '待采纳', tone: 'pending' };
 }
 
-/** 坐标补全面板「手动标点」弹层当前目标（面板内逐地点手工输入）。 */
-interface GeoDialogState {
-  keys: readonly string[];
-  initialKey: string;
-}
-
-/** 单点在线解析入参（契约动作 resolve_place）。 */
-function resolvePlaceInput(placeKey: string): DraftGeometryInput {
-  return { action: 'resolve_place', place_key: placeKey };
-}
-
 /** 按真实解析结果生成提示，未定位 / 多候选 / 失败时不再谎报“已解析”。 */
 function buildGeometryNotice(input: DraftGeometryInput, report: DraftGeometryReport): string {
-  if (input.action === 'set_coords') return '已保存手动坐标。';
+  if (input.action === 'set_coords') return '已保存坐标。';
   if (input.action === 'clear_coords') return '已清除该地点坐标。';
   if (input.action === 'resolve_place') {
     const item = report.places.find((place) => place.place_key === input.place_key);
     if (!item) return '没有可解析的地点。';
     const single: Record<DraftGeometryOutcome, string> = {
       resolved: `已解析「${item.place_name}」的坐标。`,
-      approximate: `已解析「${item.place_name}」的近似坐标，可在地图上微调。`,
-      ambiguous: `「${item.place_name}」有多个候选，请选择候选或手动标点。`,
-      unresolved: `未找到「${item.place_name}」的坐标，可手动标点或在地图上选点。`,
-      failed: `「${item.place_name}」在线解析失败，可稍后重试或手动标点。`,
+      approximate: `已解析「${item.place_name}」的坐标。`,
+      ambiguous: `「${item.place_name}」有多个候选，请选择候选或在地图上选点。`,
+      unresolved: `未找到「${item.place_name}」的坐标，可在地图上选点。`,
+      failed: `「${item.place_name}」在线解析失败，可稍后重试或在地图上选点。`,
       kept: `「${item.place_name}」已有坐标，未覆盖。`,
-      manual: `已保存「${item.place_name}」的手动坐标。`,
+      manual: `已保存「${item.place_name}」的坐标。`,
       cleared: `已清除「${item.place_name}」的坐标。`,
     };
     return single[item.outcome];
@@ -103,56 +87,9 @@ function buildGeometryNotice(input: DraftGeometryInput, report: DraftGeometryRep
   if (locatedCount === 0 && remaining === 0) return '没有需要在线解析的未定位地点。';
   if (locatedCount > 0 && remaining === 0) return `在线解析完成：已定位 ${locatedCount} 个地点。`;
   if (locatedCount > 0) {
-    return `在线解析完成：已定位 ${locatedCount} 个，仍有 ${remaining} 个未定位，可逐项手动选点。`;
+    return `在线解析完成：已定位 ${locatedCount} 个，仍有 ${remaining} 个未定位，可在地图上选点。`;
   }
-  return `在线解析完成：仍有 ${remaining} 个未定位，可逐项手动选点。`;
-}
-
-/**
- * 由草稿构造面板手工输入弹层目标：坐标 / 定位状态 / 来源取自只读 payload，
- * 城市与地址缺失时回退到作者态 trip.places。
- */
-function buildGeoDialogTargets(draft: DraftView, keys: readonly string[]): CoordinatePickerTarget[] {
-  // 合成地点（如 __origin）属于计划级坐标，不在作者态草稿里，不能作为可编辑目标。
-  const realKeys = keys.filter((key) => !isSyntheticPlaceKey(key));
-  const roles = realKeys.length === 2 ? ['起点', '终点'] : [];
-  const payloadTargets = new Map(
-    coordinateTargetsFromTripData(draft.payload, realKeys, roles).map(
-      (target) => [target.key, target] as const,
-    ),
-  );
-  const targets: CoordinatePickerTarget[] = [];
-  realKeys.forEach((key, index) => {
-    const base = payloadTargets.get(key);
-    const tripPlace = draft.trip.places[key];
-    if (base) {
-      targets.push({
-        ...base,
-        ...(tripPlace?.city && !base.city ? { city: tripPlace.city } : {}),
-        ...(tripPlace?.address && !base.address ? { address: tripPlace.address } : {}),
-      });
-      return;
-    }
-    if (!tripPlace) return;
-    const coords = tripPlace.coords;
-    const hasCoords =
-      coords !== undefined &&
-      typeof coords.lat === 'number' &&
-      Number.isFinite(coords.lat) &&
-      typeof coords.lng === 'number' &&
-      Number.isFinite(coords.lng);
-    const role = roles[index];
-    targets.push({
-      key,
-      name: tripPlace.name,
-      ...(tripPlace.city ? { city: tripPlace.city } : {}),
-      ...(tripPlace.address ? { address: tripPlace.address } : {}),
-      coords: hasCoords ? { lat: coords.lat, lng: coords.lng } : null,
-      source: coords?.source ?? null,
-      ...(role ? { role } : {}),
-    });
-  });
-  return targets;
+  return `在线解析完成：仍有 ${remaining} 个未定位，可在地图上选点。`;
 }
 
 interface DraftPreviewPaneProps {
@@ -300,8 +237,7 @@ export function DraftWorkspacePage(): JSX.Element {
   /** 服务端是否启用地理编码（null = 尚未取得 / 取得失败）。 */
   const [geocodingEnabled, setGeocodingEnabled] = useState<boolean | null>(null);
   const [geoBusy, setGeoBusy] = useState(false);
-  const [geoDialog, setGeoDialog] = useState<GeoDialogState | null>(null);
-  /** 面板解析（整份 / 单点在线解析）的错误提示。 */
+  /** 面板解析（整份在线解析）的错误提示。 */
   const [geoError, setGeoError] = useState<string | null>(null);
   /** 坐标编辑会话（手工输入弹层 / 地图确认条）的保存错误提示。 */
   const [coordError, setCoordError] = useState<string | null>(null);
@@ -309,8 +245,8 @@ export function DraftWorkspacePage(): JSX.Element {
   const [geoReport, setGeoReport] = useState<DraftGeometryReport | null>(null);
   /** 已尝试在线解析但未成功的地点，默认不再重复请求。 */
   const [geoAttempted, setGeoAttempted] = useState<ReadonlySet<string>>(() => new Set());
-  /** 对比模式地图选点当前地点（null = 未打开地图浮层）。 */
-  const [mapPickKey, setMapPickKey] = useState<string | null>(null);
+  /** 对比模式地图选点工作台（null = 未打开；placeKey 为打开时聚焦的地点）。 */
+  const [mapPicker, setMapPicker] = useState<{ placeKey: string | null } | null>(null);
 
   /** 改前内容：按需加载并按对比目标缓存。 */
   const [beforeRequested, setBeforeRequested] = useState(false);
@@ -360,12 +296,11 @@ export function DraftWorkspacePage(): JSX.Element {
     setActiveTab('changes');
     setItineraryVisited(false);
     setMapOpen(false);
-    setGeoDialog(null);
+    setMapPicker(null);
     setGeoError(null);
     setCoordError(null);
     setGeoReport(null);
     setGeoAttempted(new Set());
-    setMapPickKey(null);
     setBeforeRequested(false);
     setBeforeVersion(null);
     setBeforeLoading(false);
@@ -409,8 +344,8 @@ export function DraftWorkspacePage(): JSX.Element {
   /** 离开预览模式时收起全屏地图，避免下次进入时浮层残留。 */
   useEffect(() => {
     if (mode !== 'preview' && mapOpen) setMapOpen(false);
-    if (mode !== 'compare' && mapPickKey) setMapPickKey(null);
-  }, [mapPickKey, mapOpen, mode]);
+    if (mode !== 'compare' && mapPicker) setMapPicker(null);
+  }, [mapOpen, mapPicker, mode]);
 
   /** 操作提示自动消失，避免「已解析」类提示常驻占用版面。 */
   useEffect(() => {
@@ -590,10 +525,6 @@ export function DraftWorkspacePage(): JSX.Element {
             return next;
           });
         }
-        if (coordAction) {
-          setGeoDialog(null);
-          setMapPickKey(null);
-        }
         setNotice(
           report
             ? buildGeometryNotice(input, report)
@@ -632,31 +563,12 @@ export function DraftWorkspacePage(): JSX.Element {
     [applyDraftGeometry],
   );
 
-  /** 打开草稿坐标面板的手工输入弹层（逐地点手动标点）。 */
-  const openGeometryDialog = useCallback((placeKey: string): void => {
-    setCoordError(null);
-    setGeoDialog({ keys: [placeKey], initialKey: placeKey });
-  }, []);
-
-  const closeGeometryDialog = useCallback((): void => {
-    setGeoDialog(null);
-    setCoordError(null);
-  }, []);
-
   /** 整份在线解析：只解析没有坐标的地点。 */
   const handleResolveAll = useCallback((): void => {
     void applyDraftGeometry({ action: 'resolve' });
   }, [applyDraftGeometry]);
 
-  /** 单点在线解析：只解析这一个地点。 */
-  const handleResolvePlace = useCallback(
-    (placeKey: string): void => {
-      void applyDraftGeometry(resolvePlaceInput(placeKey));
-    },
-    [applyDraftGeometry],
-  );
-
-  /** 选用在线解析候选坐标（按手动标点保存）。 */
+  /** 选用在线解析候选坐标（按手动选点保存）。 */
   const handleUseCandidate = useCallback(
     (placeKey: string, point: { lat: number; lng: number }): void => {
       void saveDraftCoords(placeKey, point);
@@ -664,14 +576,14 @@ export function DraftWorkspacePage(): JSX.Element {
     [saveDraftCoords],
   );
 
-  /** 打开对比模式地图选点浮层。 */
-  const openMapPicker = useCallback((placeKey: string): void => {
+  /** 打开对比模式共享地图选点工作台（可指定初始聚焦地点）。 */
+  const openMapPicker = useCallback((placeKey?: string): void => {
     setCoordError(null);
-    setMapPickKey(placeKey);
+    setMapPicker({ placeKey: placeKey ?? null });
   }, []);
 
   const closeMapPicker = useCallback((): void => {
-    setMapPickKey(null);
+    setMapPicker(null);
     setCoordError(null);
   }, []);
 
@@ -768,12 +680,22 @@ export function DraftWorkspacePage(): JSX.Element {
   const changedDayCount = currentDiff?.changed_day_nos.length ?? 0;
   let contextLine: string;
   if (isFirstVersion) {
-    contextLine = draft.status === 'pending' ? '首版行程 · 尚未生效' : '首版行程';
+    contextLine = draft.status === 'pending' ? '首版行程 · 采纳后作为 v1 生效' : '首版行程';
+  } else if (draft.conflict) {
+    const conflictBase = draft.conflict.base_version_no;
+    const conflictCurrent = draft.conflict.current_version_no;
+    const parts = [
+      `基于 v${conflictBase}`,
+      `当前正式 v${conflictCurrent}`,
+      `采纳为 v${conflictCurrent + 1}`,
+    ];
+    if (noChanges) parts.push('内容一致');
+    else if (currentDiff) parts.push(`${changedDayCount} 天有改动`);
+    contextLine = parts.join(' · ');
   } else {
-    const parts = ['修改草稿'];
+    const parts: string[] = [];
     if (draft.base_version_id) parts.push(`基于 v${draft.base_version_no}`);
     else parts.push('基准版本已删除');
-    if (draft.conflict) parts.push(`当前最新 v${draft.conflict.current_version_no}`);
     if (noChanges) parts.push('与当前版本一致');
     else if (currentDiff) parts.push(`${changedDayCount} 天有改动`);
     contextLine = parts.join(' · ');
@@ -790,12 +712,7 @@ export function DraftWorkspacePage(): JSX.Element {
   /** 打回后刷新页面时也要说明当前状态，而不是只剩一个「查看回话」按钮。 */
   const displayNotice = notice ?? (draft.status === 'rejected' ? '已打回：草稿保留，可按「查看回话」让 AI 再改一版。' : null);
   const hasAlerts = Boolean(
-    draft.expired ||
-      noChanges ||
-      actionError ||
-      displayNotice ||
-      geoError ||
-      (mode === 'preview' && draft.conflict && !isFirstVersion),
+    draft.expired || noChanges || actionError || displayNotice || geoError,
   );
   const alerts = hasAlerts ? (
     <div
@@ -805,13 +722,6 @@ export function DraftWorkspacePage(): JSX.Element {
       {draft.expired ? (
         <div className="ta-notice ta-notice--warn" data-testid="draft-review-expired-banner">
           这份草稿已过期，仍可查看内容，但不能采纳或打回。
-        </div>
-      ) : null}
-
-      {mode === 'preview' && draft.conflict && !isFirstVersion ? (
-        <div className="ta-notice ta-notice--warn" data-testid="draft-conflict-preview-banner">
-          当前正式行程已更新到 v{draft.conflict.current_version_no}（草稿基于 v{draft.conflict.base_version_no}
-          ）。采纳会生成 v{draft.conflict.current_version_no + 1}；切到「{compareLabel}」可以查看会覆盖哪些内容。
         </div>
       ) : null}
 
@@ -893,9 +803,11 @@ export function DraftWorkspacePage(): JSX.Element {
               >
                 {status.label}
               </span>
+              <span className="ta-workspace__meta" data-testid="draft-workspace-context">
+                {contextLine}
+              </span>
             </span>
           }
-          subtitle={<span data-testid="draft-workspace-context">{contextLine}</span>}
           onBack={handleBack}
           backTestId="draft-review-back"
           actions={
@@ -970,9 +882,7 @@ export function DraftWorkspacePage(): JSX.Element {
             report={geoReport}
             attemptedKeys={geoAttempted}
             onResolve={handleResolveAll}
-            onResolvePlace={handleResolvePlace}
-            onPickPlace={openGeometryDialog}
-            onPickOnMap={openMapPicker}
+            onOpenMap={openMapPicker}
             onUseCandidate={handleUseCandidate}
             onDismissReport={dismissGeometryReport}
           />
@@ -1119,29 +1029,11 @@ export function DraftWorkspacePage(): JSX.Element {
         </div>
       ) : null}
 
-      {geoDialog ? (
-        <CoordinatePickerDialog
-          open
-          testIdPrefix="draft-geo"
-          targets={buildGeoDialogTargets(draft, geoDialog.keys)}
-          initialKey={geoDialog.initialKey}
-          busy={geoBusy}
-          error={coordError}
-          readOnly={geometryReadOnly}
-          onClose={closeGeometryDialog}
-          onConfirm={(placeKey, point) => {
-            void saveDraftCoords(placeKey, point);
-          }}
-          onClear={(placeKey) => {
-            void clearDraftCoords(placeKey);
-          }}
-        />
-      ) : null}
-
-      {mapPickKey && !geometryReadOnly ? (
+      {mapPicker && !geometryReadOnly ? (
         <DraftGeometryMapPicker
+          key={mapPicker.placeKey ?? '__all__'}
           draft={draft}
-          placeKey={mapPickKey}
+          initialPlaceKey={mapPicker.placeKey}
           error={coordError}
           onClose={closeMapPicker}
           onSave={saveDraftCoords}
