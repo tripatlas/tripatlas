@@ -109,9 +109,9 @@ describe('AI 思考强度能力解析', () => {
       GO_DEEPSEEK,
     );
     expect(sanitized.reasoningEffort).toBe('provider_default');
-    expect(sanitized.maxTokens).toBe(32768);
+    expect(sanitized.maxTokens).toBe(40960);
     const raw = resolveAiGenerationLimits({ reasoning_effort: 'medium', max_tokens_mode: 'auto' }, 4);
-    expect(raw.maxTokens).toBe(24576);
+    expect(raw.maxTokens).toBe(36864);
   });
 });
 

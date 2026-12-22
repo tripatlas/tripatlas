@@ -24,6 +24,8 @@ export interface AiCallResult {
   ok: boolean;
   text: string;
   rawText: string;
+  /** 上游结束原因为长度上限，正文可能被截断。 */
+  truncated?: boolean;
 }
 
 export function normalizeBaseUrl(baseUrl: string): string {
@@ -129,6 +131,7 @@ export async function callAiProvider(
     ok: true,
     text: extracted.text.trim(),
     rawText: response.bodyText,
+    ...(extracted.truncated ? { truncated: true } : {}),
   };
 }
 

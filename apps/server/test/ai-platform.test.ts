@@ -103,7 +103,12 @@ function tripForDays(days: number, title = 'AI 行程'): Record<string, unknown>
 }
 
 interface FakeProvider extends AiProviderClient {
-  generateCalls: Array<{ config: AiRuntimeConfig; prompt: AiPromptInput; text: string }>;
+  generateCalls: Array<{
+    config: AiRuntimeConfig;
+    prompt: AiPromptInput;
+    text: string;
+    options?: Parameters<AiProviderClient['generate']>[2];
+  }>;
   testCalls: AiRuntimeConfig[];
   setResponder: (
     fn: (config: AiRuntimeConfig, prompt: AiPromptInput) => Promise<FakeReply> | FakeReply,
@@ -111,7 +116,7 @@ interface FakeProvider extends AiProviderClient {
   setTestResult: (ok: boolean) => void;
 }
 
-type FakeReply = string | { text: string; usage?: AiProviderUsage };
+type FakeReply = string | { text: string; usage?: AiProviderUsage; truncated?: boolean };
 
 /** 可编程的供应商替身：不访问公网。 */
 function createFakeProvider(): FakeProvider {
@@ -133,8 +138,8 @@ function createFakeProvider(): FakeProvider {
         ? { ok: true, code: null, message: '连接成功', latency_ms: 3 }
         : { ok: false, code: 'AI_AUTH_FAILED', message: 'AI 服务鉴权失败，请检查 API Key', latency_ms: 3 };
     },
-    async generate(config, prompt) {
-      fake.generateCalls.push({ config, prompt, text: flattenAiPrompt(prompt) });
+    async generate(config, prompt, options) {
+      fake.generateCalls.push({ config, prompt, text: flattenAiPrompt(prompt), options });
       const reply = await responder(config, prompt);
       return typeof reply === 'string' ? { text: reply } : reply;
     },
@@ -607,6 +612,46 @@ describe('平台内 AI', () => {
     expect(attempts).toHaveLength(2);
     expect((attempts[0]?.['usage'] as Record<string, unknown>)['cacheWriteTokens']).toBe(4000);
     expect((attempts[1]?.['usage'] as Record<string, unknown>)['cachedTokens']).toBe(4000);
+  });
+
+  it('自动档输出被长度截断时追加输出预算重试并成功', async () => {
+    fake.generateCalls.length = 0;
+    let call = 0;
+    const goodOutput = JSON.stringify({ trip: tripForDays(2, '截断重试') });
+    fake.setResponder(() => {
+      call += 1;
+      if (call === 1) {
+        return {
+          text: '{"v":1,"title":"截断',
+          truncated: true,
+          usage: {
+            promptTokens: 3000,
+            completionTokens: 32768,
+            totalTokens: 35768,
+            cachedTokens: 2900,
+          },
+        };
+      }
+      return goodOutput;
+    });
+    const submitted = await harness
+      .request()
+      .post(`/api/plans/${planId}/ai-generations`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ source: 'personal', client_mutation_id: 'owner-gen-truncated' });
+    expect(submitted.status).toBe(202);
+    const job = await waitForJob(harness, ownerToken, String(submitted.body['id']));
+    expect(job['status']).toBe('succeeded');
+    expect(call).toBe(2);
+    expect(fake.generateCalls).toHaveLength(2);
+    // 测试网关未声明统一思考强度 → 回退 provider_default：24576 + 16384 = 40960。
+    expect(fake.generateCalls[0]?.options?.maxTokens).toBe(40960);
+    expect(fake.generateCalls[1]?.options?.maxTokens).toBe(57344);
+    const attempts = job['attempts'] as Array<Record<string, unknown>>;
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]?.['failure_kind']).toBe('truncated');
+    expect(attempts[1]?.['ok']).toBe(true);
+    expect(job['draft_id']).toBeTruthy();
   });
 
   it('输出非法 / 天数不符：任务失败且不产生草稿', async () => {

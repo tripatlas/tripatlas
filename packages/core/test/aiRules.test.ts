@@ -12,6 +12,7 @@ import {
   extractOpenAiSseText,
   flattenAiPrompt,
 } from '../src/index.js';
+import { callAiProvider } from '../src/services/aiProvider.js';
 
 function expectValidation(work: () => unknown, messagePart: string, detailsPart?: string): void {
   try {
@@ -416,5 +417,29 @@ describe('共享核心 AI 分层提示词与前缀缓存计量', () => {
       totalTokens: 2010,
       cachedTokens: 1500,
     });
+  });
+
+  it('本地生成调用透传上游长度截断标记', async () => {
+    const result = await callAiProvider(
+      {
+        async send() {
+          return {
+            status: 200,
+            bodyText: JSON.stringify({
+              choices: [{ message: { content: '{"v":1' }, finish_reason: 'length' }],
+            }),
+          };
+        },
+      },
+      {
+        protocol: 'openai_chat',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'reasoning-model',
+        apiKey: 'sk-x',
+      },
+      [{ role: 'user', content: '生成行程' }],
+      { maxTokens: 1000 },
+    );
+    expect(result).toMatchObject({ ok: true, text: '{"v":1', truncated: true });
   });
 });

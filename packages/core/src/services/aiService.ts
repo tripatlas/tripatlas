@@ -437,6 +437,17 @@ export function createAiService(deps: {
           [{ role: 'user', content: prompt }],
           { maxTokens: limits.maxTokens, temperature: 0.3, reasoningEffort: limits.reasoningEffort },
         );
+        if (response.truncated) {
+          const failed: AiJobRecord = {
+            ...job,
+            status: 'failed',
+            errorCode: 'AI_OUTPUT_INVALID',
+            errorMessage: '模型输出达到长度上限被截断，请提高最大输出额度或降低思考强度后重试',
+            finishedAt: clock.nowIso(),
+          };
+          await store.ai.updateJob(failed);
+          return { job: failed, draft: null };
+        }
         const planContext = {
           ...promptPlan,
           date_from: promptPlan.date_from ?? undefined,

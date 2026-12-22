@@ -15,17 +15,17 @@ describe('AI 生成参数解析', () => {
       { reasoning_effort: 'none', max_tokens_mode: 'auto' },
       4,
     );
-    expect(shortNone.maxTokens).toBe(16384);
+    expect(shortNone.maxTokens).toBe(24576);
     expect(shortNone.timeoutSeconds).toBe(600);
     expect(shortNone.reasoningEffort).toBe('none');
 
     expect(
       resolveAiGenerationLimits({ reasoning_effort: 'low', max_tokens_mode: 'auto' }, 7).maxTokens,
-    ).toBe(20480);
+    ).toBe(32768);
     expect(
       resolveAiGenerationLimits({ reasoning_effort: 'medium', max_tokens_mode: 'auto' }, 8)
         .maxTokens,
-    ).toBe(40960);
+    ).toBe(45056);
     expect(
       resolveAiGenerationLimits(
         { reasoning_effort: 'provider_default', max_tokens_mode: 'auto' },

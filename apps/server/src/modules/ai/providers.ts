@@ -101,7 +101,7 @@ export interface AiProviderClient {
       /** 结构化输出 JSON Schema（OpenAI 兼容 response_format / Gemini responseSchema）。 */
       jsonSchema?: { name: string; schema: Record<string, unknown>; strict?: boolean };
     },
-  ): Promise<{ text: string; usage?: AiProviderUsage }>;
+  ): Promise<{ text: string; usage?: AiProviderUsage; truncated?: boolean }>;
 }
 
 /** 协议断言（防止绕过路由校验直接调用适配器）。 */
@@ -468,7 +468,11 @@ export function createAiProviderClient(options: AiProviderClientOptions = {}): A
       if (generateOptions.maxOutputChars && text.length > generateOptions.maxOutputChars) {
         throw new AppError(502, 'AI_OUTPUT_INVALID', {}, '模型返回内容过长，未生成草稿');
       }
-      return { text, ...(extracted.usage ? { usage: extracted.usage } : {}) };
+      return {
+        text,
+        ...(extracted.usage ? { usage: extracted.usage } : {}),
+        ...(extracted.truncated ? { truncated: true } : {}),
+      };
     },
   };
 }

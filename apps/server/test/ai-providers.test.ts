@@ -490,6 +490,29 @@ describe('AI 模型列表', () => {
     expect(JSON.parse(textRequests[1]!.body ?? '{}')).not.toHaveProperty('reasoning_effort');
   });
 
+  it('流式响应因长度上限结束时透传截断标记', async () => {
+    const client = createAiProviderClient({
+      resolveTarget: async (baseUrl) => fakeTarget(baseUrl),
+      textRequester: async () => ({
+        status: 200,
+        bytes: 120,
+        bodyText:
+          'data: {"choices":[{"delta":{"content":"{\\"v\\":1"},"finish_reason":"length"}]}\n',
+      }),
+    });
+    const result = await client.generate(
+      {
+        protocol: 'openai_chat',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'reasoning-model',
+        apiKey: 'sk-x',
+      },
+      '生成行程',
+      { maxTokens: 32768 },
+    );
+    expect(result).toMatchObject({ text: '{"v":1', truncated: true });
+  });
+
   it('流式响应只返回推理或上游报错时映射为可读错误', async () => {
     const createClient = (bodyText: string, status = 200) =>
       createAiProviderClient({

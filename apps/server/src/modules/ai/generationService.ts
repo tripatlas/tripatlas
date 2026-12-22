@@ -13,6 +13,7 @@ import {
   type PlatformPromptPlan,
 } from '@tripatlas/core/ai';
 import {
+  AI_MAX_TOKENS_LIMIT,
   TRIP_JSON_SCHEMA,
   TRIP_PATCH_JSON_SCHEMA,
   buildTripGenerationLayeredPrompt,
@@ -778,6 +779,8 @@ export class AiGenerationRunner {
         { protocol: config.protocol, baseUrl: config.baseUrl, model: config.model },
       );
       const maxCalls = 3;
+      // 自动档遇到长度截断时按次追加预算；其余模式保持用户设定额度。
+      let maxTokens = limits.maxTokens;
       // 稳定 system 始终不变；校验重试只在末尾追加 assistant 上次输出与 user 校验问题，保持前缀缓存命中。
       const messages: AiPromptMessage[] = [...basePrompt.messages];
       let useSchema = true;
@@ -801,7 +804,7 @@ export class AiGenerationRunner {
             {
               signal,
               maxOutputChars: AI_GENERATION_LIMITS.maxOutputChars,
-              maxTokens: limits.maxTokens,
+              maxTokens,
               timeoutMs: limits.timeoutSeconds * 1000,
               reasoningEffort: limits.reasoningEffort,
               ...(useSchema
@@ -831,6 +834,32 @@ export class AiGenerationRunner {
           if (candidate.ok) {
             attempts.push({ ...entry, ok: true });
             validation = candidate;
+            break;
+          }
+          if (result.truncated) {
+            attempts.push({
+              ...entry,
+              ok: false,
+              code: 'AI_OUTPUT_INVALID',
+              failure_kind: 'truncated',
+              message: '模型输出达到长度上限被截断',
+            });
+            this.deps.logger.warn('ai.generation.truncated', {
+              jobId: job.id,
+              attempt: attemptNo,
+              maxTokens,
+            });
+            lastError = new AppError(
+              502,
+              'AI_OUTPUT_INVALID',
+              {},
+              '模型输出达到长度上限被截断，请提高最大输出额度或降低思考强度后重试',
+            );
+            const escalated = Math.min(AI_MAX_TOKENS_LIMIT, maxTokens + 16_384);
+            if (config.maxTokensMode === 'auto' && escalated > maxTokens && callIndex < maxCalls - 1) {
+              maxTokens = escalated;
+              continue;
+            }
             break;
           }
           attempts.push({
