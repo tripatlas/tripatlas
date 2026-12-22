@@ -914,6 +914,9 @@ describe('草稿工作台 · 坐标补全与在线解析', () => {
     expect(result.textContent).toContain('有多个候选');
     expect(result.textContent).toContain('未找到');
     expect(result.textContent).not.toContain('近似');
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('待选择 1');
+    expect(screen.getByTestId('draft-geo-result-summary').textContent).toContain('未找到 1');
+    expect((screen.getByTestId('draft-geo-resolve-missing') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getAllByTestId('draft-geo-candidate')).toHaveLength(2);
     expect(screen.getByTestId('draft-review-notice').textContent).toContain('仍有 2 个未定位');
     expect(screen.queryByTestId('draft-geo-result-manual')).toBeNull();

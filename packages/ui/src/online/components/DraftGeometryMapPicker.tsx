@@ -28,6 +28,7 @@ import {
 import type { CoordinatePoint } from './coords/coordinateModel.js';
 
 const EMPTY_FILTER: TripMapOverlayFilter = {};
+const EMPTY_ATTEMPTED: ReadonlySet<string> = new Set();
 
 const OUTCOME_LABELS: Record<DraftGeometryOutcome, string> = {
   resolved: '已定位',
@@ -80,7 +81,7 @@ export function DraftGeometryMapPicker({
   busy = false,
   readOnly = false,
   report = null,
-  attemptedKeys: _attemptedKeys,
+  attemptedKeys = EMPTY_ATTEMPTED,
   onResolve,
   onResolveApproximate,
   onResolvePlace,
@@ -208,12 +209,34 @@ export function DraftGeometryMapPicker({
   const approximatePlaces = coordinatePlaces.filter((place) => place.status === 'approximate');
   const unresolvedPlaces = coordinatePlaces.filter((place) => place.status === 'unresolved');
   const exactCount = coordinatePlaces.filter((place) => place.status === 'exact').length;
-  const eligibleApproximateCount = approximatePlaces.filter((place) => place.eligible).length;
+  const untriedApproximateCount = approximatePlaces.filter(
+    (place) => place.eligible && !attemptedKeys.has(place.key),
+  ).length;
+  const untriedUnresolvedCount = unresolvedPlaces.filter(
+    (place) => !attemptedKeys.has(place.key),
+  ).length;
   const geocodingUnavailable = geocodingEnabled !== true;
   const resolveApproximateDisabled =
-    busy || readOnly || geocodingUnavailable || eligibleApproximateCount === 0;
-  const resolveMissingDisabled = busy || readOnly || geocodingUnavailable || unresolvedPlaces.length === 0;
+    busy || readOnly || geocodingUnavailable || untriedApproximateCount === 0;
+  const resolveMissingDisabled =
+    busy || readOnly || geocodingUnavailable || untriedUnresolvedCount === 0;
   const reportedPlaces = report ? report.places.filter((place) => place.outcome !== 'kept') : [];
+  const reportPlaceByKey = new Map(
+    (report?.places ?? []).map((place) => [place.place_key, place] as const),
+  );
+  const reportCounts = reportedPlaces.reduce(
+    (counts, place) => {
+      if (place.outcome === 'resolved' || place.outcome === 'approximate' || place.outcome === 'manual') {
+        counts.updated += 1;
+      } else if (place.outcome === 'ambiguous') {
+        counts.ambiguous += 1;
+      } else if (place.outcome === 'unresolved' || place.outcome === 'failed') {
+        counts.unresolved += 1;
+      }
+      return counts;
+    },
+    { updated: 0, ambiguous: 0, unresolved: 0 },
+  );
 
   // 目录按日列出地点；把近似 / 未定位地点的快捷操作直接放进对应地点行，
   // 未出现在日程目录里的地点（如出发地、仅作为交通段端点的地点）统一收在目录末尾。
@@ -241,6 +264,11 @@ export function DraftGeometryMapPicker({
     [pick.cancel, placeLocated],
   );
 
+  const useCandidate = (placeKey: string, candidate: { lat: number; lng: number }): void => {
+    void onUseCandidate?.(placeKey, candidate);
+    handleFocusForMap(placeKey);
+  };
+
   const renderPlaceActions = (
     place: (typeof coordinatePlaces)[number],
   ): JSX.Element | null => {
@@ -248,29 +276,75 @@ export function DraftGeometryMapPicker({
     const canResolve =
       Boolean(onResolvePlace) &&
       (place.status === 'unresolved' || (place.status === 'approximate' && place.eligible));
+    const attempted = attemptedKeys.has(place.key);
+    const reportEntry = reportPlaceByKey.get(place.key);
+    const pendingLabel =
+      reportEntry?.outcome === 'ambiguous'
+        ? '有多个候选待选择'
+        : reportEntry?.outcome === 'unresolved' || reportEntry?.outcome === 'failed'
+          ? '在线解析未找到'
+          : attempted
+            ? '已尝试解析'
+            : null;
+    const inlineReport =
+      report?.action === 'resolve_place' && reportEntry?.place_key === place.key ? reportEntry : null;
+    const inlineCandidates =
+      inlineReport?.outcome === 'ambiguous' && inlineReport.candidates
+        ? inlineReport.candidates
+        : [];
     return (
-      <div className="ta-geo-row-actions">
-        {canResolve ? (
+      <div className="ta-geo-place-actions">
+        <div className="ta-geo-row-actions">
+          {pendingLabel ? <span className="ta-geo-row-tag">{pendingLabel}</span> : null}
+          {canResolve ? (
+            <button
+              type="button"
+              className="ta-geo-chip-btn ta-geo-chip-btn--accent"
+              data-testid={`draft-geo-resolve-place-${place.key}`}
+              disabled={busy || geocodingUnavailable}
+              onClick={() => {
+                void onResolvePlace?.(place.key);
+              }}
+            >
+              {attempted ? '重新解析' : '在线解析'}
+            </button>
+          ) : null}
           <button
             type="button"
-            className="ta-geo-chip-btn ta-geo-chip-btn--accent"
-            data-testid={`draft-geo-resolve-place-${place.key}`}
-            disabled={busy || geocodingUnavailable}
-            onClick={() => {
-              void onResolvePlace?.(place.key);
-            }}
+            className="ta-geo-chip-btn"
+            data-testid={`draft-geo-map-pick-${place.key}`}
+            onClick={() => handlePickCoords(place.key)}
           >
-            在线解析
+            地图选点
           </button>
+        </div>
+        {inlineCandidates.length > 0 ? (
+          <div className="ta-geo-inline-candidates" data-testid={`draft-geo-inline-candidates-${place.key}`}>
+            <span className="ta-geo-inline-candidates__title">选择一个候选坐标即可保存：</span>
+            {inlineCandidates.map((candidate, index) => (
+              <button
+                key={`${candidate.name}-${candidate.lat}-${candidate.lng}-${index}`}
+                type="button"
+                className="ta-geo-inline-candidate"
+                data-testid="draft-geo-inline-candidate"
+                disabled={readOnly || busy}
+                onClick={() => useCandidate(place.key, { lat: candidate.lat, lng: candidate.lng })}
+              >
+                <span className="ta-geo-inline-candidate__name">{candidate.name}</span>
+                {candidate.formatted_address ? (
+                  <span className="ta-geo-inline-candidate__addr">{candidate.formatted_address}</span>
+                ) : null}
+              </button>
+            ))}
+          </div>
         ) : null}
-        <button
-          type="button"
-          className="ta-geo-chip-btn"
-          data-testid={`draft-geo-map-pick-${place.key}`}
-          onClick={() => handlePickCoords(place.key)}
-        >
-          地图选点
-        </button>
+        {inlineReport && inlineReport.outcome !== 'ambiguous' && inlineReport.outcome !== 'kept' ? (
+          <p className="ta-geo-inline-result" data-testid={`draft-geo-inline-result-${place.key}`}>
+            {inlineReport.outcome === 'resolved' || inlineReport.outcome === 'approximate'
+              ? '在线解析已更新坐标并写入草稿'
+              : '未找到可靠候选，可在上方结果中查看或直接地图选点'}
+          </p>
+        ) : null}
       </div>
     );
   };
@@ -316,6 +390,11 @@ export function DraftGeometryMapPicker({
         <span className="ta-geo-summary-chip ta-geo-summary-chip--approximate">近似 {approximatePlaces.length}</span>
         <span className="ta-geo-summary-chip ta-geo-summary-chip--unresolved">未定位 {unresolvedPlaces.length}</span>
       </div>
+      {error && !readOnly ? (
+        <p className="ta-geo-map-error" role="alert" data-testid="draft-geo-map-error">
+          {error}
+        </p>
+      ) : null}
       {geocodingUnavailable && !readOnly && approximatePlaces.length + unresolvedPlaces.length > 0 ? (
         <p className="ta-geo-hint" data-testid="draft-geo-disabled">
           服务端尚未启用在线坐标解析，请配置地理编码服务；当前仍可在地图上手动选点。
@@ -334,7 +413,7 @@ export function DraftGeometryMapPicker({
                 void onResolveApproximate?.();
               }}
             >
-              {busy ? '解析中…' : `在线解析近似（${eligibleApproximateCount}）`}
+              {busy ? '解析中…' : `在线解析近似（${untriedApproximateCount}）`}
             </button>
           ) : null}
           {unresolvedPlaces.length > 0 ? (
@@ -347,7 +426,7 @@ export function DraftGeometryMapPicker({
                 void onResolve?.();
               }}
             >
-              {busy ? '解析中…' : `在线解析未定位（${unresolvedPlaces.length}）`}
+              {busy ? '解析中…' : `在线解析未定位（${untriedUnresolvedCount}）`}
             </button>
           ) : null}
         </div>
@@ -360,7 +439,14 @@ export function DraftGeometryMapPicker({
       {report && reportedPlaces.length > 0 ? (
         <div className="ta-geo-result" data-testid="draft-geo-result" data-geo-action={report.action}>
           <div className="ta-geo-result__head">
-            <strong>解析结果</strong>
+            <div className="ta-geo-result__heading">
+              <strong>解析结果</strong>
+              <span className="ta-geo-result__summary" data-testid="draft-geo-result-summary">
+                已更新 {reportCounts.updated}
+                {reportCounts.ambiguous > 0 ? ` · 待选择 ${reportCounts.ambiguous}` : ''}
+                {reportCounts.unresolved > 0 ? ` · 未找到 ${reportCounts.unresolved}` : ''}
+              </span>
+            </div>
             <button
               type="button"
               className="ta-geo-result__close"
@@ -371,6 +457,9 @@ export function DraftGeometryMapPicker({
               ×
             </button>
           </div>
+          <p className="ta-geo-result__help">
+            已更新的坐标会直接写入草稿，无需再次保存；有多个候选时点击候选即可采用，未找到的地点可在地图上选点。
+          </p>
           <ul className="ta-geo-result__list">
             {reportedPlaces.map((item) => (
               <li
@@ -391,6 +480,7 @@ export function DraftGeometryMapPicker({
                 ) : null}
                 {item.candidates && item.candidates.length > 0 ? (
                   <div className="ta-geo-result__candidates">
+                    <div className="ta-geo-result__hint">点击候选坐标直接保存：</div>
                     {item.candidates.map((candidate, index) => (
                       <button
                         key={`${candidate.name}-${candidate.lat}-${candidate.lng}-${index}`}
@@ -398,10 +488,7 @@ export function DraftGeometryMapPicker({
                         className="ta-geo-candidate"
                         data-testid="draft-geo-candidate"
                         disabled={readOnly || busy}
-                        onClick={() => {
-                          void onUseCandidate?.(item.place_key, { lat: candidate.lat, lng: candidate.lng });
-                          handleFocusForMap(item.place_key);
-                        }}
+                        onClick={() => useCandidate(item.place_key, { lat: candidate.lat, lng: candidate.lng })}
                       >
                         {candidate.name}
                         {candidate.formatted_address ? ` · ${candidate.formatted_address}` : ''}
@@ -409,7 +496,10 @@ export function DraftGeometryMapPicker({
                     ))}
                   </div>
                 ) : null}
-                {!readOnly ? (
+                {!readOnly &&
+                (item.outcome === 'ambiguous' ||
+                  item.outcome === 'unresolved' ||
+                  item.outcome === 'failed') ? (
                   <button
                     type="button"
                     className="ta-geo-btn"
