@@ -24,6 +24,8 @@ export {
   type ResolveOriginOptions,
   type OfflineAdminCenterLookup,
 } from './resolve.js';
+export { defaultOfflineAdminCenterLookup, adminCenterShortName } from './offlineAdminCenter.js';
+export { CHINA_ADMIN_CENTERS } from './chinaAdminCenters.js';
 export type {
   GeocodeQuery,
   GeocodeCandidate,

@@ -173,11 +173,12 @@ describe('坐标接入 · 草稿/版本/来源持久化', () => {
       'SELECT origin_coords_json FROM plans WHERE id = ?',
       [planId],
     );
+    // v1 创建时高德不可用，出发地已按内置城市中心点持久化；派生版本沿用该近似坐标。
     expect(JSON.parse(String(planRow.rows[0]?.['origin_coords_json']))).toEqual({
-      lat: 30.2741,
-      lng: 120.1551,
+      lat: 30.24692,
+      lng: 120.209789,
       crs: 'gcj02',
-      precision: 'exact',
+      precision: 'approximate',
     });
   });
 });

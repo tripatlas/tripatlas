@@ -282,10 +282,13 @@ export async function resolveTripGeometry(
 export interface ResolveOriginOptions {
   minConfidence?: number;
   signal?: AbortSignal;
+  /** 出发地可回退离线行政区中心（标记 approximate / source:'offline_admin'）。 */
+  offlineAdminCenter?: OfflineAdminCenterLookup;
 }
 
 /**
- * 解析计划出发地坐标（plan.origin_coords 写入计划侧，不再依赖硬编码城市坐标表）。
+ * 解析计划出发地坐标（plan.origin_coords 写入计划侧）。
+ * 优先使用地理编码器唯一高置信候选；否则回退离线行政区中心（城市中心点近似）。
  */
 export async function resolveOriginCoords(
   origin: string,
@@ -296,26 +299,48 @@ export async function resolveOriginCoords(
   state: ResolveState;
 }> {
   const name = origin.trim();
-  if (!name || !geocoder) return { state: 'unresolved' };
+  if (!name) return { state: 'unresolved' };
   const minConfidence = options.minConfidence ?? DEFAULT_GEOCODE_MIN_CONFIDENCE;
   let rawCandidates: GeocodeCandidate[] = [];
-  try {
-    const resolved = await geocoder.resolve(
-      { name, placeType: 'city' },
-      options.signal ? { signal: options.signal } : undefined,
-    );
-    rawCandidates = Array.isArray(resolved) ? resolved : [];
-  } catch {
-    return { state: 'unresolved' };
+  let providerFailed = false;
+  if (geocoder) {
+    try {
+      const resolved = await geocoder.resolve(
+        { name, placeType: 'city' },
+        options.signal ? { signal: options.signal } : undefined,
+      );
+      rawCandidates = Array.isArray(resolved) ? resolved : [];
+    } catch {
+      providerFailed = true;
+      rawCandidates = [];
+    }
   }
   const candidates = rankCandidates(rawCandidates);
   const winner = clearWinner(candidates, minConfidence);
-  if (!winner) {
-    return { state: candidates.length > 1 ? 'ambiguous' : 'unresolved' };
+  if (winner) {
+    const precision = winner.precision ?? 'exact';
+    return {
+      coords: { lat: winner.lat, lng: winner.lng, crs: 'gcj02', precision, source: 'provider' },
+      state: precision === 'approximate' ? 'approximate' : 'exact',
+    };
   }
-  const precision = winner.precision ?? 'exact';
-  return {
-    coords: { lat: winner.lat, lng: winner.lng, crs: 'gcj02', precision, source: 'provider' },
-    state: precision === 'approximate' ? 'approximate' : 'exact',
-  };
+  if (options.offlineAdminCenter) {
+    let approxRaw: GeocodeCandidate | null | undefined;
+    try {
+      approxRaw = await options.offlineAdminCenter.lookup({ name, type: 'city' });
+    } catch {
+      approxRaw = undefined;
+    }
+    const approx = approxRaw
+      ? normalizeCandidate({ ...approxRaw, precision: approxRaw.precision ?? 'approximate' })
+      : null;
+    if (approx) {
+      return {
+        coords: { lat: approx.lat, lng: approx.lng, crs: 'gcj02', precision: 'approximate', source: 'offline_admin' },
+        state: 'approximate',
+      };
+    }
+  }
+  if (providerFailed) return { state: 'unresolved' };
+  return { state: candidates.length > 1 ? 'ambiguous' : 'unresolved' };
 }

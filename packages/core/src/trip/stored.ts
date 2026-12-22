@@ -5,6 +5,7 @@
  */
 import { coerceReminderCategories, compileTrip, normalizeTrip, type CompileTripResult } from './compile.js';
 import { resolveOriginCoords, resolveTripGeometry, type OfflineAdminCenterLookup, type ResolveReportEntry, type ResolveState } from '../geo/resolve.js';
+import { defaultOfflineAdminCenterLookup } from '../geo/offlineAdminCenter.js';
 import type { PlaceGeocoderPort } from '../ports/geocoder.js';
 import type { Trip, TripCoords } from './types.js';
 import { normalizeTripCoords, validateTrip, type TripIssue, type TripPlanContext } from './validate.js';
@@ -261,7 +262,8 @@ export interface PrepareStoredTripWithGeometryOptions {
   /** 接受唯一候选的最低置信度。 */
   minConfidence?: number;
   signal?: AbortSignal;
-  offlineAdminCenter?: OfflineAdminCenterLookup;
+  /** 离线行政区中心查询；缺省使用内置中国省市中心点，传 null 可禁用。 */
+  offlineAdminCenter?: OfflineAdminCenterLookup | null;
   /** 是否解析出发地坐标；默认 true（已有 origin_coords 时不重复请求）。 */
   resolveOrigin?: boolean;
 }
@@ -300,13 +302,15 @@ export async function prepareStoredTripWithGeometry(
   const beforeNormalize = options.modelCoords === true ? coerceModelPlaceCoords(coerced) : coerced;
   const normalized = normalizeTrip(beforeNormalize as Trip, context);
   const geocoder = options.geocoder ?? null;
+  const offlineAdminCenter =
+    options.offlineAdminCenter === undefined ? defaultOfflineAdminCenterLookup : options.offlineAdminCenter;
   const resolved = await resolveTripGeometry(normalized, geocoder, {
     trustExistingCoords: options.trustExistingCoords ?? true,
     modelCoords: options.modelCoords ?? false,
     ...(options.onlyPlaceKeys ? { onlyPlaceKeys: options.onlyPlaceKeys } : {}),
     ...(options.minConfidence !== undefined ? { minConfidence: options.minConfidence } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
-    ...(options.offlineAdminCenter ? { offlineAdminCenter: options.offlineAdminCenter } : {}),
+    ...(offlineAdminCenter ? { offlineAdminCenter } : {}),
   });
 
   let originCoords: TripCoords | null = context.origin_coords ? normalizeTripCoords(context.origin_coords) : null;
@@ -319,6 +323,7 @@ export async function prepareStoredTripWithGeometry(
     const originResult = await resolveOriginCoords(context.origin, geocoder, {
       ...(options.minConfidence !== undefined ? { minConfidence: options.minConfidence } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
+      ...(offlineAdminCenter ? { offlineAdminCenter } : {}),
     });
     originState = originResult.state;
     if (originResult.coords) {

@@ -110,4 +110,10 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
   });
+
+  it('自动最大输出说明与当前预算常量保持一致', () => {
+    render(<Harness initial={baseForm()} />);
+    expect(screen.getByText(/1–7 天 24576 \/ 8–15 天 32768 \/ 16 天以上 49152/)).toBeTruthy();
+    expect(screen.getByText(/low \+8192、medium \+12288、high 或供应商默认 \+16384/)).toBeTruthy();
+  });
 });

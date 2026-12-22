@@ -464,7 +464,7 @@ export function AiConfigFields({
             onChange({ max_tokens_mode: event.target.value as AiFormValue['max_tokens_mode'] })
           }
           disabled={disabled}
-          helperText="自动：1–7 天 16384 / 8–15 天 32768 / 16 天以上 49152，并叠加思考预留（low +4096、medium +8192、high 或供应商默认 +16384）。"
+          helperText="自动：1–7 天 24576 / 8–15 天 32768 / 16 天以上 49152，并叠加思考预留（low +8192、medium +12288、high 或供应商默认 +16384）。"
           SelectProps={{ native: true }}
           inputProps={{ 'data-testid': `${testIdPrefix}-max-tokens-mode` }}
         >
