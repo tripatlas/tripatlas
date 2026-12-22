@@ -5206,35 +5206,6 @@ article.daycard > .ta-rec__panel{
   color: var(--ink);
   box-shadow: var(--shadow-sm);
 }
-/* 「和 AI 改」：生成后打开位置选择 */
-.ta-open-target{
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.ta-open-target__head{
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ta-open-target__label{
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.ta-open-target__hint{
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--sub);
-}
-.ta-open-target .ta-flow-segmented__btn:disabled{
-  cursor: not-allowed;
-}
-.ta-open-target--disabled{
-  opacity: .65;
-}
 .ta-choice-row{
   display: flex;
   flex-wrap: wrap;
