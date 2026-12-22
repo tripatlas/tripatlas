@@ -139,6 +139,10 @@ describe('平台内 AI · Web 流程', () => {
     fireEvent.change(screen.getByTestId('admin-ai-model'), { target: { value: 'platform-model' } });
     fireEvent.change(screen.getByTestId('admin-ai-api-key'), { target: { value: 'sk-platform-secret-9876' } });
     fireEvent.change(screen.getByTestId('admin-ai-daily-limit'), { target: { value: '2' } });
+    fireEvent.click(screen.getByTestId('admin-ai-save-quota'));
+    await waitFor(() => expect(fakeServer.state.platformAiSettings.daily_limit).toBe(2), {
+      timeout: 8000,
+    });
     fireEvent.click(screen.getByTestId('admin-ai-enabled'));
     fireEvent.click(screen.getByTestId('admin-ai-save'));
 

@@ -106,6 +106,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
   const [geocodeDuringGeneration, setGeocodeDuringGeneration] = useState(false);
   const [geocodingProviders, setGeocodingProviders] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [settingsBusy, setSettingsBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<AiConnectionTestView | null>(null);
@@ -220,13 +221,6 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         if (enabled) await adapter.enable(saved.id);
         else await adapter.disable(saved.id);
       }
-      if (scope === 'platform' && adapter.saveSettings) {
-        await adapter.saveSettings({
-          daily_limit: Number(dailyLimit),
-          max_concurrency: Number(maxConcurrency),
-          geocode_during_generation: geocodingProviders.length > 0 && geocodeDuringGeneration,
-        });
-      }
       await load(saved.id);
       setTestResult(null);
       if (scope === 'platform') {
@@ -314,6 +308,44 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
     }
   };
 
+  const validatePlatformSettings = (): string | null => {
+    const daily = Number(dailyLimit);
+    if (!Number.isInteger(daily) || daily < 1 || daily > 100) return '每人每日次数必须是 1–100 的整数。';
+    const concurrency = Number(maxConcurrency);
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 5) return '每人并发上限必须是 1–5 的整数。';
+    return null;
+  };
+
+  const savePlatformSettings = async (
+    nextGeocode: boolean,
+    successNotice: string,
+  ): Promise<void> => {
+    if (scope !== 'platform' || !adapter.saveSettings) return;
+    const validation = validatePlatformSettings();
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    setSettingsBusy(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const saved = await adapter.saveSettings({
+        daily_limit: Number(dailyLimit),
+        max_concurrency: Number(maxConcurrency),
+        geocode_during_generation: geocodingProviders.length > 0 && nextGeocode,
+      });
+      setDailyLimit(String(saved.daily_limit));
+      setMaxConcurrency(String(saved.max_concurrency));
+      setGeocodeDuringGeneration(geocodingProviders.length > 0 && saved.geocode_during_generation === true);
+      setNotice(successNotice);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+
   const dirty = Boolean(selected) && snapshotOf(form, name, enabled) !== savedSnapshot;
   const hasDirtyForm = dirty || form.api_key.trim() !== '';
 
@@ -349,12 +381,8 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
             control={
               <Switch
                 checked={geocodingProviders.length > 0 && geocodeDuringGeneration}
-                onChange={(event) => {
-                  setGeocodeDuringGeneration(event.target.checked);
-                  setNotice(null);
-                  setError(null);
-                }}
-                disabled={busy || geocodingProviders.length === 0}
+                onChange={(event) => void savePlatformSettings(event.target.checked, '生成设置已保存。')}
+                disabled={busy || settingsBusy || geocodingProviders.length === 0}
                 inputProps={{ 'data-testid': `${prefix}-geocode-during-generation` } as InputHTMLAttributes<HTMLInputElement>}
               />
             }
@@ -370,7 +398,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
               : '服务端尚未配置在线坐标解析服务（GEOCODING_PROVIDERS），此开关不可开启；可在草稿的地图选点里手动补全坐标。'}
           </div>
           <div className="ta-small ta-muted" style={{ marginTop: 4 }}>
-            此开关为平台全局设置，点击下方「保存配置」时一并保存。
+            此开关为平台全局设置，切换后立即保存，不会修改下方模型配置。
           </div>
         </section>
       ) : null}
@@ -385,7 +413,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
               label="每人每日次数上限"
               value={dailyLimit}
               onChange={(event) => setDailyLimit(event.target.value)}
-              disabled={busy}
+              disabled={busy || settingsBusy}
               inputProps={{ min: 1, max: 100, 'data-testid': `${prefix}-daily-limit` } as InputHTMLAttributes<HTMLInputElement>}
               sx={{ width: 190 }}
             />
@@ -395,13 +423,24 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
               label="每人并发上限"
               value={maxConcurrency}
               onChange={(event) => setMaxConcurrency(event.target.value)}
-              disabled={busy}
+              disabled={busy || settingsBusy}
               inputProps={{ min: 1, max: 5, 'data-testid': `${prefix}-max-concurrency` } as InputHTMLAttributes<HTMLInputElement>}
               sx={{ width: 170 }}
             />
           </div>
-          <div className="ta-small ta-muted">
-            以上两项对全部平台配置全局生效，保存任意配置时一并保存。
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => void savePlatformSettings(geocodeDuringGeneration, '配额限制已保存。')}
+              disabled={busy || settingsBusy}
+              data-testid={`${prefix}-save-quota`}
+            >
+              {settingsBusy ? '保存中…' : '保存配额限制'}
+            </Button>
+            <span className="ta-small ta-muted">
+              以上两项对全部平台配置全局生效，修改后单独保存，不会修改模型配置。
+            </span>
           </div>
         </section>
       ) : null}
