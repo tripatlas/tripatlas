@@ -168,6 +168,12 @@ describe('本地同步纯视图模型', () => {
 
   it('错误描述优先共享文案，切账号被阻断时附共享提示', () => {
     expect(describeLocalSyncError({ code: 'PREVIEW_STALE' })).toContain('绑定预览已过期');
+    const invalidServerUrl = describeLocalSyncError({ code: 'INVALID_SERVER_URL' });
+    expect(invalidServerUrl).toContain('同步服务器地址无效');
+    expect(invalidServerUrl).toContain('HTTPS');
+    expect(invalidServerUrl).not.toContain('没有权限');
+    expect(describeLocalSyncError({ code: 'REDIRECT_BLOCKED' })).toContain('重定向被拒绝');
+    expect(describeLocalSyncError({ code: 'FORBIDDEN' })).toContain('没有权限执行此操作');
     const blocked = describeLocalSyncError(new Error('当前本地空间已绑定其他账号'));
     expect(blocked).toContain('当前本地空间已绑定其他账号');
     expect(describeLocalSyncError({ code: 'ACCOUNT_SWITCH_BLOCKED', message: '已绑定其他账号' })).toContain('切换账号会阻断同步');

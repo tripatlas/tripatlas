@@ -336,10 +336,10 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
       <Stack spacing={2}>
         <div>
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            同步与备份
+            账号同步
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            连接账号并绑定后才会同步；本地独立使用不需要登录或服务器地址。
+            连接账号并绑定后才会同步；同步不替代本地备份；本地独立使用不需要登录或服务器地址。
           </Typography>
         </div>
 

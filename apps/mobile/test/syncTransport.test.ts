@@ -40,15 +40,28 @@ async function expectTransportCode(promise: Promise<unknown>, code: string): Pro
   throw new Error('期望传输失败，但请求成功返回');
 }
 
+function expectInvalidUrl(run: () => void, messagePart: string): void {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(SyncTransportError);
+    expect((error as SyncTransportError).code).toBe('INVALID_SERVER_URL');
+    expect((error as SyncTransportError).message).toContain(messagePart);
+    return;
+  }
+  throw new Error('期望地址校验失败，但未抛错');
+}
+
 describe('移动端原生 HTTPS 同步传输', () => {
   it('只接受 HTTPS 或显式调试开关下的回环 HTTP，并去除末尾路径', () => {
     const transport = createNativeSyncTransport({ bridge: { request: vi.fn() } });
     transport.setBaseUrl(`${BASE}/ignored/`);
     expect(transport.baseUrl).toBe(BASE);
 
-    expect(() => transport.setBaseUrl('http://sync.example.test')).toThrow('HTTPS');
-    expect(() => transport.setBaseUrl('https://user:pass@sync.example.test')).toThrow('账号或密码');
-    expect(() => transport.setBaseUrl('not-a-url')).toThrow('格式不正确');
+    expectInvalidUrl(() => transport.setBaseUrl('http://sync.example.test'), 'HTTPS');
+    expectInvalidUrl(() => transport.setBaseUrl('http://10.0.2.2:8080'), 'HTTPS');
+    expectInvalidUrl(() => transport.setBaseUrl('https://user:pass@sync.example.test'), '账号或密码');
+    expectInvalidUrl(() => transport.setBaseUrl('not-a-url'), '格式不正确');
 
     const debug = createNativeSyncTransport({
       bridge: { request: vi.fn() },
@@ -56,7 +69,7 @@ describe('移动端原生 HTTPS 同步传输', () => {
     });
     debug.setBaseUrl('http://localhost:8787');
     expect(debug.baseUrl).toBe('http://localhost:8787');
-    expect(() => debug.setBaseUrl('http://192.168.1.2:8787')).toThrow('HTTPS');
+    expectInvalidUrl(() => debug.setBaseUrl('http://192.168.1.2:8787'), 'HTTPS');
     debug.setBaseUrl('');
     expect(debug.baseUrl).toBe('');
   });
@@ -197,8 +210,8 @@ describe('移动端原生 HTTPS 同步传输', () => {
       [{ code: 'TIMEOUT' }, 'NETWORK_UNAVAILABLE', '超时'],
       [{ code: 'TLS_ERROR' }, 'TLS_ERROR', 'TLS 证书校验失败'],
       [{ code: 'SYNC_RESPONSE_TOO_LARGE' }, 'SYNC_RESPONSE_TOO_LARGE', '超过大小上限'],
-      [{ code: 'REDIRECT_BLOCKED' }, 'FORBIDDEN', '重定向'],
-      [{ code: 'INSECURE_TRANSPORT' }, 'FORBIDDEN', 'HTTPS'],
+      [{ code: 'REDIRECT_BLOCKED' }, 'REDIRECT_BLOCKED', '重定向'],
+      [{ code: 'INSECURE_TRANSPORT' }, 'INVALID_SERVER_URL', 'HTTPS'],
       [new Error('ECONNREFUSED'), 'NETWORK_UNAVAILABLE', '网络请求失败'],
     ];
     for (const [failure, code, message] of cases) {
@@ -338,7 +351,7 @@ describe('移动端原生 HTTPS 同步传输', () => {
       allowInsecureLocalhost: false,
       clientVersion: '0.2.0',
     });
-    expect(() => transport.setBaseUrl('http://localhost:8787')).toThrow('HTTPS');
+    expectInvalidUrl(() => transport.setBaseUrl('http://localhost:8787'), 'HTTPS');
     transport.setBaseUrl(`${BASE}/base`);
     expect(transport.baseUrl).toBe(BASE);
 
@@ -377,7 +390,7 @@ describe('移动端原生 HTTPS 同步传输', () => {
 
     // 重定向拒绝跟随
     fetchImpl.mockResolvedValueOnce(fakeResponse({ status: 302 }));
-    await expectTransportCode(transport.send(makeRequest()), 'FORBIDDEN');
+    await expectTransportCode(transport.send(makeRequest()), 'REDIRECT_BLOCKED');
 
     // 响应大小上限按数组缓冲与 Content-Length 检查
     fetchImpl.mockResolvedValueOnce(fakeResponse({ body: new Uint8Array(8) }));

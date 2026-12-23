@@ -108,10 +108,10 @@ function validateBaseUrl(raw: string, allowInsecureLocalhost: boolean): URL {
   try {
     parsed = new URL(text);
   } catch (error) {
-    throw new SyncTransportError('同步服务器地址格式不正确', { code: 'FORBIDDEN', cause: error });
+    throw new SyncTransportError('同步服务器地址格式不正确', { code: 'INVALID_SERVER_URL', cause: error });
   }
   if (parsed.username || parsed.password) {
-    throw new SyncTransportError('同步服务器地址不能包含账号或密码', { code: 'FORBIDDEN' });
+    throw new SyncTransportError('同步服务器地址不能包含账号或密码', { code: 'INVALID_SERVER_URL' });
   }
   if (parsed.protocol === 'https:') return parsed;
   if (
@@ -122,7 +122,7 @@ function validateBaseUrl(raw: string, allowInsecureLocalhost: boolean): URL {
     return parsed;
   }
   throw new SyncTransportError('同步请求必须使用 HTTPS（仅调试时允许本机 localhost）', {
-    code: 'FORBIDDEN',
+    code: 'INVALID_SERVER_URL',
   });
 }
 
@@ -283,11 +283,11 @@ export function createNativeSyncTransport(options: NativeSyncTransportOptions = 
         });
       }
       if (code === 'REDIRECT_BLOCKED') {
-        throw new SyncTransportError('同步服务器返回重定向，已拒绝跟随', { code: 'FORBIDDEN', cause: error });
+        throw new SyncTransportError('同步服务器返回重定向，已拒绝跟随', { code: 'REDIRECT_BLOCKED', cause: error });
       }
       if (code === 'INSECURE_TRANSPORT' || code === 'INVALID_URL') {
         throw new SyncTransportError('同步服务器地址不合法或未使用 HTTPS', {
-          code: 'FORBIDDEN',
+          code: 'INVALID_SERVER_URL',
           cause: error,
         });
       }
@@ -465,7 +465,7 @@ export function createFetchSyncTransport(options: FetchSyncTransportOptions = {}
         throw new SyncTransportError(`网络请求失败：${message}`, { code: 'NETWORK_UNAVAILABLE', cause: error });
       }
       if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-        throw new SyncTransportError('同步服务器返回重定向，已拒绝跟随', { code: 'FORBIDDEN' });
+        throw new SyncTransportError('同步服务器返回重定向，已拒绝跟随', { code: 'REDIRECT_BLOCKED' });
       }
       const declaredLength = Number(response.headers.get('content-length'));
       if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {

@@ -22,6 +22,8 @@ describe('共享错误文案与同步内核错误码保持一致', () => {
       'NETWORK_UNAVAILABLE',
       'TLS_ERROR',
       'SYNC_RESPONSE_TOO_LARGE',
+      'INVALID_SERVER_URL',
+      'REDIRECT_BLOCKED',
       'FORBIDDEN',
       'GONE',
       'RATE_LIMITED',

@@ -385,9 +385,9 @@ export function SettingsPage(): JSX.Element {
         <Paper variant="outlined" className="ta-generate-block" data-testid="settings-ai-card">
           <div className="ta-generate-block__head">
             <div>
-              <div className="ta-generate-block__title">?? AI ??</div>
+              <div className="ta-generate-block__title">我的 AI 服务</div>
               <p className="ta-generate-block__hint">
-                ????? AI ??????????????Key ???????????????????????????????????
+                可保存多组 AI 配置，同一时间最多启用一组；Key 加密保存，页面与接口都不会回传明文。
               </p>
             </div>
           </div>

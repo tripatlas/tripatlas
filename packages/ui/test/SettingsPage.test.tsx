@@ -44,14 +44,14 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
   };
   const created: AiConfigProfileView = {
     id: 'cfg-1',
-    name: '?? 1',
+    name: '配置 1',
     enabled: false,
     configured: true,
     protocol: 'openai_chat',
     base_url: 'https://example.com/v1',
     model: 'test-model',
     has_key: true,
-    key_hint: '????1234',
+    key_hint: '****1234',
     reasoning_effort: 'provider_default',
     max_tokens_mode: 'auto',
     max_tokens: null,
@@ -103,7 +103,7 @@ function makeServices(): { services: OnlineServices; saved: ReturnType<typeof vi
 afterEach(() => cleanup());
 
 describe('共享设置页（本地模式）', () => {
-  it('展示工作空间、备份、AI 配置与同步中心，并可改名/保存 AI/导出备份', async () => {
+  it('展示工作空间、备份、AI 配置与账号同步，并可改名/保存 AI/导出备份', async () => {
     const { services, saved } = makeServices();
     const previousHost = getHostPort();
     const saveTextFile = vi.fn(async () => undefined);
@@ -112,6 +112,12 @@ describe('共享设置页（本地模式）', () => {
       renderSettings(services);
 
       expect(await screen.findByTestId('workspace-settings-card')).toBeTruthy();
+      const backupCard = await screen.findByTestId('backup-settings-card');
+      expect(backupCard.textContent).toContain('备份与恢复');
+      const aiCard = screen.getByTestId('settings-ai-card');
+      expect(aiCard.textContent).toContain('我的 AI 服务');
+      expect(aiCard.textContent).toContain('可保存多组 AI 配置');
+      expect(aiCard.textContent).not.toContain('??');
       const nameInput = await screen.findByTestId('workspace-name-input');
       fireEvent.change(nameInput, { target: { value: '家庭旅行' } });
       fireEvent.click(screen.getByTestId('workspace-rename-submit'));
@@ -136,7 +142,9 @@ describe('共享设置页（本地模式）', () => {
         timeout_seconds: null,
       }));
 
-      expect(await screen.findByTestId('sync-panel')).toBeTruthy();
+      const syncPanel = await screen.findByTestId('sync-panel');
+      expect(syncPanel.textContent).toContain('账号同步');
+      expect(syncPanel.textContent).not.toContain('同步与备份');
       expect(screen.getByTestId('sync-connection-summary').textContent).toContain('未绑定');
     } finally {
       setHostPort(previousHost);

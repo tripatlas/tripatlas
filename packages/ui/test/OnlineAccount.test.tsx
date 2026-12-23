@@ -18,7 +18,7 @@ afterEach(cleanup);
 
 const PROFILE: AiConfigProfileView = {
   id: 'cfg-1',
-  name: '????',
+  name: '默认配置',
   enabled: true,
   configured: true,
   protocol: 'openai_chat',

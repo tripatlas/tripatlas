@@ -128,6 +128,15 @@ describe('classifySyncFailure 错误矩阵', () => {
     }
   });
 
+  it('地址校验失败与重定向拒绝 → 阻塞，不动数据', () => {
+    for (const code of ['INVALID_SERVER_URL', 'REDIRECT_BLOCKED']) {
+      const result = classifySyncFailure({ code });
+      expect(result.action).toBe('blocked');
+      expect(result.resetAttempts).toBe(true);
+      expect(result.preserveLocalData).toBe(true);
+    }
+  });
+
   it('preserveLocalData 仅在明确作用域清理时才为 false', () => {
     const inputs = [
       { status: 401 },

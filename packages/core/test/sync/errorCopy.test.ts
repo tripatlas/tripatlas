@@ -115,6 +115,21 @@ describe('同步错误码文案与状态映射', () => {
     expect(SYNC_ERROR_COPY.SYNC_RESPONSE_TOO_LARGE.preserveLocalData).toBe(true);
   });
 
+  it('地址校验失败与重定向拒绝有独立文案，不冒充权限错误', () => {
+    expect(SYNC_ERROR_COPY.INVALID_SERVER_URL.title).toContain('地址');
+    expect(SYNC_ERROR_COPY.INVALID_SERVER_URL.message).toContain('HTTPS');
+    expect(SYNC_ERROR_COPY.INVALID_SERVER_URL.retry).toBe('none');
+    expect(SYNC_ERROR_COPY.INVALID_SERVER_URL.preserveLocalData).toBe(true);
+    expect(SYNC_ERROR_COPY.REDIRECT_BLOCKED.title).toContain('重定向');
+    expect(SYNC_ERROR_COPY.REDIRECT_BLOCKED.message).toContain('拒绝跟随');
+    expect(SYNC_ERROR_COPY.REDIRECT_BLOCKED.retry).toBe('none');
+    expect(SYNC_ERROR_COPY.REDIRECT_BLOCKED.preserveLocalData).toBe(true);
+    expect(resolveSyncFailureCopy({ code: 'INVALID_SERVER_URL' })).toEqual(SYNC_ERROR_COPY.INVALID_SERVER_URL);
+    expect(resolveSyncFailureCopy({ code: 'REDIRECT_BLOCKED' })).toEqual(SYNC_ERROR_COPY.REDIRECT_BLOCKED);
+    expect(resolveSyncFailureCopy({ status: 403 })).toEqual(SYNC_ERROR_COPY.FORBIDDEN);
+    expect(SYNC_ERROR_COPY.FORBIDDEN.title).toContain('没有权限');
+  });
+
   it('普通 403/410/5xx/429 可退避重试且不清数据', () => {
     for (const input of [{ status: 403 }, { status: 410 }, { status: 500 }, { status: 429 }]) {
       expect(resolveSyncFailureCopy(input).retry).toBe('backoff');

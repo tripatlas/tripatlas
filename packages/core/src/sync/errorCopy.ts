@@ -48,6 +48,8 @@ export type SyncTransportErrorCode =
   | 'NETWORK_UNAVAILABLE'
   | 'TLS_ERROR'
   | 'SYNC_RESPONSE_TOO_LARGE'
+  | 'INVALID_SERVER_URL'
+  | 'REDIRECT_BLOCKED'
   | 'FORBIDDEN'
   | 'GONE'
   | 'RATE_LIMITED'
@@ -379,6 +381,24 @@ export const SYNC_ERROR_COPY: Readonly<Record<SyncFailureCode, SyncErrorCopy>> =
     message: '同步服务器返回的数据超过允许的大小上限，已停止接收，本地数据未受影响。',
     action: '稍后重试；持续出现时联系服务器管理员',
     retry: 'backoff',
+    preserveLocalData: true,
+  }),
+  INVALID_SERVER_URL: define({
+    code: 'INVALID_SERVER_URL',
+    title: '同步服务器地址无效',
+    message:
+      '同步服务器地址必须是有效的 HTTPS 地址，且不能包含账号或密码；仅本机调试显式开启时可使用回环 HTTP。本地数据未受影响。',
+    action: '检查并改用 HTTPS 地址；本机调试请使用 HTTPS 代理或开启 localhost 调试开关',
+    retry: 'none',
+    preserveLocalData: true,
+  }),
+  REDIRECT_BLOCKED: define({
+    code: 'REDIRECT_BLOCKED',
+    title: '同步服务器重定向被拒绝',
+    message:
+      '同步服务器返回了重定向；为避免将登录凭证转发到其他地址，已拒绝跟随。本地数据未受影响。',
+    action: '直接填写最终可用的 HTTPS 同步服务器地址',
+    retry: 'none',
     preserveLocalData: true,
   }),
   FORBIDDEN: define({

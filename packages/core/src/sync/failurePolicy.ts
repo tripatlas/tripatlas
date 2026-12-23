@@ -164,6 +164,9 @@ export function classifySyncFailure(input: SyncFailureClassificationInput): Sync
         resetAttempts: true,
         requiresRebind: true,
       });
+    case 'INVALID_SERVER_URL':
+    case 'REDIRECT_BLOCKED':
+      return branch({ action: 'blocked', code, preserveLocalData: true, resetAttempts: true });
     default:
       break;
   }
