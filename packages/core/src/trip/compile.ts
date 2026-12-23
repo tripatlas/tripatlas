@@ -1047,11 +1047,9 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
   /* ── 7. 总览 / KPI / 路线条 / 提醒 ──────────────────────────────── */
   const phaseLabels = staysDraft.map((draft) => draft.areaName || draft.city).filter((v, i, arr) => v && arr.indexOf(v) === i);
   const decisions = (trip.summary && trip.summary.length > 0 ? trip.summary : []).slice(0, 6);
-  if (decisions.length === 0) {
-    if (stays.length > 0) {
-      decisions.push(stays.map((stay) => `${stay.area ?? stay.city}住 ${stay.nights} 晚`).join('，'));
-    }
-    decisions.push(budget.message);
+  if (decisions.length === 0 && stays.length > 0) {
+    // 预算判断统一放在「预算估算」KPI 的 hint 中，不再重复写入总览决策。
+    decisions.push(stays.map((stay) => `${stay.area ?? stay.city}住 ${stay.nights} 晚`).join('，'));
   }
   const kpis: OverviewKpi[] = [
     {

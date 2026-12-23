@@ -212,9 +212,7 @@ export function PlanDetailPage(): JSX.Element {
     aiEnabled && tab === 'itinerary' && Boolean(version) && permissions.can('itinerary:read');
   const showShareItem =
     publicShareEnabled && permissions.can('itinerary:export') && Boolean(version);
-  const showShareHint = showShareItem && !permissions.can('share:manage');
-  const mobileLeadingItems =
-    showVersionGroup || showRestoreItem || showAiItem || showShareItem || showShareHint;
+  const mobileLeadingItems = showVersionGroup || showRestoreItem || showAiItem || showShareItem;
   const mobileHasMenu = mobileLeadingItems || canDeletePlan;
   const desktopHasMenu = canDeletePlan;
 
@@ -302,15 +300,9 @@ export function PlanDetailPage(): JSX.Element {
                     {showShareItem ? (
                       <MenuItem
                         onClick={() => void handleCopyShareLink()}
-                        disabled={!permissions.can('share:manage')}
                         data-testid="menu-copy-share-link"
                       >
                         复制分享链接
-                      </MenuItem>
-                    ) : null}
-                    {showShareHint ? (
-                      <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
-                        仅拥有者 / 管理可创建分享链接
                       </MenuItem>
                     ) : null}
                     {canDeletePlan && mobileLeadingItems ? <Divider /> : null}
@@ -353,8 +345,8 @@ export function PlanDetailPage(): JSX.Element {
               ) : null}
               {/*
                 「分享」菜单里**只有**「复制分享链接」一项。
-                按钮对所有可创建分享链接的成员可见；创建与撤销分享链接由 share:manage 能力决定，
-                无权限时菜单项置灰并给出说明，服务端同样强制校验。
+                按钮对拥有 itinerary:export 的成员（owner/admin/participant）可见，
+                可创建/复用一条自己的分享链接；服务端同样强制校验。
               */}
               {publicShareEnabled && permissions.can('itinerary:export') && version ? (
                 <Button
@@ -375,16 +367,10 @@ export function PlanDetailPage(): JSX.Element {
                 >
                   <MenuItem
                     onClick={() => void handleCopyShareLink()}
-                    disabled={!permissions.can('share:manage')}
                     data-testid="copy-share-link"
                   >
                     复制分享链接
                   </MenuItem>
-                  {!permissions.can('share:manage') ? (
-                    <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important' }}>
-                      仅拥有者 / 管理可创建分享链接
-                    </MenuItem>
-                  ) : null}
                 </Menu>
               ) : null}
               <SyncConflictEntry planId={planId} syncBound={plan.sync_bound === true} />

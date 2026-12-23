@@ -427,17 +427,37 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     cleanup();
   });
 
-  it('share:manage：owner/admin 能创建 / 撤销分享链接；participant 看不到', async () => {
-    await renderPlanDetail('owner', 'team');
-    expect(screen.queryByTestId('create-share-link')).toBeTruthy();
-    cleanup();
+  it('itinerary:export / share:manage：三个角色都能创建分享链接；仅 owner/admin 可选展示同行人名单', async () => {
+    for (const [user, canShowMembers] of [
+      ['owner', true],
+      ['admin', true],
+      ['participant', false],
+    ] as const) {
+      await renderPlanDetail(user, 'team');
+      expect(screen.queryByTestId('create-share-link'), `${user} 应能看到分享入口`).toBeTruthy();
+      expect(screen.queryByTestId('share-links-section'), `${user} 应能看到分享链接列表`).toBeTruthy();
+      expect(screen.queryByTestId('team-load-error'), `${user} 团队页不应出现加载失败`).toBeNull();
+      fireEvent.click(screen.getByTestId('create-share-link'));
+      expect(screen.getByTestId('share-mode-latest')).toBeTruthy();
+      expect(screen.getByTestId('share-include-budget')).toBeTruthy();
+      expect(screen.getByTestId('share-expires-date')).toBeTruthy();
+      if (canShowMembers) {
+        expect(screen.queryByTestId('share-show-members'), `${user} 可选成员名单`).toBeTruthy();
+      } else {
+        expect(screen.queryByTestId('share-show-members'), `${user} 不可选成员名单`).toBeNull();
+      }
+      // 已移除的旧选项：地图开关、备注开关
+      expect(screen.queryByTestId('share-show-map')).toBeNull();
+      expect(screen.queryByText('包含备注')).toBeNull();
+      cleanup();
+    }
+  });
 
-    await renderPlanDetail('admin', 'team');
-    expect(screen.queryByTestId('create-share-link')).toBeTruthy();
-    cleanup();
-
-    await renderPlanDetail('participant', 'team');
-    expect(screen.queryByTestId('create-share-link')).toBeNull();
+  it('participant 的页头「分享」菜单可点击复制分享链接（不再置灰）', async () => {
+    await renderPlanDetail('participant', 'itinerary');
+    fireEvent.click(screen.getByTestId('export-button'));
+    const item = await screen.findByTestId('copy-share-link');
+    expect(item.getAttribute('aria-disabled')).not.toBe('true');
     cleanup();
   });
 

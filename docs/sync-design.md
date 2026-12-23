@@ -492,7 +492,7 @@
 
 可离线编辑：计划字段组与生命周期（回收站）；匿名成员新增、显示名、顺序、非 owner 角色与软删除；新建/导入/采纳新行程版本并自然生效；账单新建、整体修订、软删除与恢复；附件添加、墓碑与按需下载。
 
-服务端独占（仅在线）：账号绑定、owner 角色与账号成员状态、所有权转移、邀请、公开分享、永久彻底删除（在线确认或回收站到期自动清除）；显式切换生效版本指针与删除版本仅在在线命令中提供。公开分享链接管理在已绑定/共享计划上按角色开放（`share:manage` 且在线能力可用时显示）；所有权转移由在线 owner 发起并由服务端执行计划库迁移（要求计划无开放冲突、目标成员有效且目标库配额充足）；永久彻底删除不提供离线入口（仅在线 owner 命令或回收站到期自动清除）。
+服务端独占（仅在线）：账号绑定、owner 角色与账号成员状态、所有权转移、邀请、公开分享、永久彻底删除（在线确认或回收站到期自动清除）；显式切换生效版本指针与删除版本仅在在线命令中提供。公开分享链接在已绑定/共享计划上按能力开放：拥有 `itinerary:export` 的成员可创建并查看/撤销自己创建的链接，`share:manage`（owner/admin）可查看与撤销全部链接（在线能力可用时显示）；所有权转移由在线 owner 发起并由服务端执行计划库迁移（要求计划无开放冲突、目标成员有效且目标库配额充足）；永久彻底删除不提供离线入口（仅在线 owner 命令或回收站到期自动清除）。
 
 ### 9.5 客户端接入（移动端）
 
@@ -628,7 +628,7 @@
 - 本地共享副本表：`sync_shared_copies` 每计划一行副本元数据、账号归属与基线合并状态（`plan_id`、`account_id`、`library_id`、`epoch`、`library_seq` 游标、`member_id`、`role`、`replica_id`、基线 `state_json`），`sync_shared_outbox` 共享发件箱，`sync_shared_applied_ops` 已应用操作，`sync_shared_conflicts` 冲突投影；业务数据仍物化到现有本地业务表（`plans`、`plan_members`、`itinerary_versions`、`expenses`、`attachments` 等）。操作者绑定按共享副本提供账号成员映射（即使自有库未绑定），按角色解析能力。
 - 同步流程：设备凭证调用 `/shared/plans` 发现账号可同步计划；新计划或库/epoch 变化时拉取单计划快照重建基线并物化，已有计划按 `since` 增量拉取并应用操作、推进游标、重算冲突；副本被移出发现列表、账号归属不同或收到权限错误（`shared_plan_not_member` 等）时清理该计划本地业务数据、共享同步表、发件箱与附件引用并回收无引用 blob。pass 结果区分 `removedPlans` 原因（`membership_removed` 成员移除/解绑、`plan_unavailable` 计划不可用、`account_changed` 账号切换）并记录 `roleChanges`（成员角色变化）；`SyncPort.syncNow` 将其转为 `notices` 并在 `data-changed` 事件携带 `removedPlanIds`，同步面板展示清理与角色变更提示，提示超出新角色的离线修改会在推送时被隔离。
 - 离线修改：`syncedWorkspaceStore` 对共享计划写入路由到对应共享副本，基于基线 + 待发覆盖层生成差异操作写入共享发件箱，并物化本地投影、维护冲突。联网后按计划批量推送，`rejected_retryable` 保留重试，`rejected_permanent` 隔离到 `quarantined` 并对其因果依赖传递隔离；拉取确认已接收操作后从发件箱消解，冲突经同一冲突解决入口生成解决操作。`SyncPort` 读模型、状态、`syncNow` 与 `resolveConflict` 聚合自有绑定与共享副本；`listConflicts`/`resolveConflict` 对共享计划使用共享运行时与共享同步 pass。
-- 分享与生命周期边界：公开分享链接的创建/撤销经 `share:manage` 在线显式操作并写 `plan.share_link.create` / `plan.share_link.revoke` 审计（`revoked=1` 的链接公开访问返回 `410 LINK_REVOKED`）；已撤销链接在计划恢复后不会自动重新生效。公开分享 API 与 `/s/:token` 预渲染共用 `frozen` 版本、撤销/过期、最大访问次数与访问计数规则，令牌只存带盐 HMAC 哈希，详见 §11.1。
+- 分享与生命周期边界：公开分享链接由拥有 `itinerary:export` 的成员在线创建（创建者记录为成员 id，非 `share:manage` 角色创建的链接强制不展示同行人名单）；列出与撤销仅限自己创建的链接，`share:manage`（owner/admin）可管理全部链接；创建/撤销写 `plan.share_link.create` / `plan.share_link.revoke` 审计（`revoked=1` 的链接公开访问返回 `410 LINK_REVOKED`）；已撤销链接在计划恢复后不会自动重新生效。创建时未指定 `expires_at` 按默认天数（7 天）过期，显式传 `null` 表示永久有效。`include_budget=false` 时分享 DTO 不仅省略 `budget_items`，还剔除由预算派生或汇总的金额字段与文案（总览预算 KPI、住宿参考价、阶段预算合计、交通费用标签、门票价格说明与口碑门票字段），公开页面不渲染预算页签；用户/AI 自由文本不做关键词改写。公开分享 API 与 `/s/:token` 预渲染共用 `frozen` 版本、撤销/过期、最大访问次数与访问计数规则，令牌只存带盐 HMAC 哈希，详见 §11.1。
 
 ### 13.3 守卫、能力与统一视图
 

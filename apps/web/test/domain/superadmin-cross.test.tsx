@@ -177,6 +177,8 @@ describe('QA · 超管 × 计划角色 · UI 叠加行为', () => {
     });
     expect(screen.queryByTestId('invite-member')).toBeNull();
     expect(screen.queryByTestId('create-share-link')).toBeNull();
+    expect(screen.queryByTestId('share-links-section')).toBeNull();
+    expect(screen.queryByTestId('team-load-error')).toBeNull();
     expect(screen.queryByTestId('member-remove-mem_part')).toBeNull();
     cleanup();
   });

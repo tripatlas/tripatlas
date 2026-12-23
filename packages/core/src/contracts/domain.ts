@@ -150,7 +150,7 @@ export interface ShareLinkMeta {
   id: string;
   plan_id: string;
   /**
-   * 令牌明文 —— 有 `share:manage` 能力的成员可读（服务端存加密密文，可随时复制同一 URL）。
+   * 令牌明文 —— 创建者本人或有 `share:manage` 能力的成员可读（服务端存加密密文，可随时复制同一 URL）。
    * 匿名公开接口只按 token 哈希查找，**不会**反查或返回令牌。未存密文的
    * 链接为 `null`（需重新创建）。
    */
@@ -164,6 +164,7 @@ export interface ShareLinkMeta {
   view_count: number;
   revoked: boolean;
   created_at: string;
+  /** 创建者的成员 id（成员只能查看/撤销自己创建的链接，管理角色可见全部）。 */
   created_by: string;
   /**
    * 快照语义：`latest`（跟随最新，默认）/ `frozen`（冻结创建时刻的版本）。

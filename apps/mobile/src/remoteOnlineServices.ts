@@ -235,7 +235,7 @@ function mapShareLink(raw: unknown): ShareLinkMeta {
     view_count: num(r['view_count']),
     revoked: bool(r['revoked']),
     created_at: str(r['created_at']),
-    created_by: '',
+    created_by: str(r['created_by']),
     mode: r['mode'] === 'frozen' ? 'frozen' : 'latest',
     show_map: bool(r['show_map'], true),
   };
@@ -268,7 +268,7 @@ function toShareBody(options: OnlineCreateShareLinkOptions): Record<string, unkn
     show_members: options.show_members,
     include_notes: options.include_notes,
   };
-  if (options.expires_at) body['expires_at'] = options.expires_at;
+  if (options.expires_at !== undefined) body['expires_at'] = options.expires_at;
   if (options.password) body['password'] = options.password;
   if (options.max_views !== undefined) body['max_views'] = options.max_views;
   if (options.mode) body['mode'] = options.mode;

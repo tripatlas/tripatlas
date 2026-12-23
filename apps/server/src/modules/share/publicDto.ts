@@ -169,15 +169,17 @@ function pickMeta(value: unknown): TripMeta {
   };
 }
 
-/** 挑选总览。 */
-function pickOverview(value: unknown): TripOverview {
+/** 挑选总览（不含预算时剔除「预算估算」KPI）。 */
+function pickOverview(value: unknown, includeBudget: boolean): TripOverview {
   const overview = obj(value);
-  const kpis = arr(overview['kpis']).map((raw): TripOverview['kpis'][number] => {
-    const kpi = obj(raw);
-    const picked: TripOverview['kpis'][number] = { label: str(kpi['label']), value: str(kpi['value']) };
-    if (typeof kpi['hint'] === 'string') picked.hint = kpi['hint'];
-    return picked;
-  });
+  const kpis = arr(overview['kpis'])
+    .filter((raw) => includeBudget || str(obj(raw)['label']) !== '预算估算')
+    .map((raw): TripOverview['kpis'][number] => {
+      const kpi = obj(raw);
+      const picked: TripOverview['kpis'][number] = { label: str(kpi['label']), value: str(kpi['value']) };
+      if (typeof kpi['hint'] === 'string') picked.hint = kpi['hint'];
+      return picked;
+    });
   const route = arr(overview['route']).map((raw): TripOverview['route'][number] => {
     const node = obj(raw);
     return { name: str(node['name']), kind: str(node['kind'], 'origin') as TripOverview['route'][number]['kind'] };
@@ -189,13 +191,13 @@ function pickOverview(value: unknown): TripOverview {
   };
 }
 
-/** 挑选住宿分站卡。 */
-function pickStays(value: unknown): PublicStay[] {
+/** 挑选住宿分站卡（不含预算时剔除由住宿成本汇总出的参考价）。 */
+function pickStays(value: unknown, includeBudget: boolean): PublicStay[] {
   return arr(value).map((raw) => {
     const stay = obj(raw);
     const picked: PublicStay = { city: str(stay['city']), nights: num(stay['nights'], 0) };
     if (typeof stay['area'] === 'string') picked.area = stay['area'];
-    if (typeof stay['price_range'] === 'string') picked.price_range = stay['price_range'];
+    if (includeBudget && typeof stay['price_range'] === 'string') picked.price_range = stay['price_range'];
     if (typeof stay['reason'] === 'string') picked.reason = stay['reason'];
     if (Array.isArray(stay['hotels'])) picked.hotels = strArray(stay['hotels']);
     return picked;
@@ -270,8 +272,18 @@ function pickPlaces(value: unknown): Place[] {
   });
 }
 
-/** 挑选地点补充信息。 */
-function pickPlaceInfos(value: unknown): Record<string, PlaceInfo> {
+/** 去掉编译器拼进门票说明里的价格句（保留「需预约/开放说明」等非价格内容）。 */
+function stripTicketPriceNote(ticketNote: string): string {
+  if (ticketNote === '') return '';
+  return ticketNote
+    .split('；')
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && !/^门票约\s/.test(part))
+    .join('；');
+}
+
+/** 挑选地点补充信息（不含预算时剔除自动拼接的门票价格句）。 */
+function pickPlaceInfos(value: unknown, includeBudget: boolean): Record<string, PlaceInfo> {
   const out: Record<string, PlaceInfo> = {};
   for (const [key, raw] of Object.entries(obj(value))) {
     const info = obj(raw);
@@ -279,15 +291,18 @@ function pickPlaceInfos(value: unknown): Record<string, PlaceInfo> {
     if (typeof info['desc'] === 'string') picked.desc = info['desc'];
     if (typeof info['food'] === 'string') picked.food = info['food'];
     if (typeof info['guide_url'] === 'string') picked.guide_url = info['guide_url'];
-    if (typeof info['ticket_note'] === 'string') picked.ticket_note = info['ticket_note'];
+    if (typeof info['ticket_note'] === 'string') {
+      const note = includeBudget ? info['ticket_note'] : stripTicketPriceNote(info['ticket_note']);
+      if (note !== '') picked.ticket_note = note;
+    }
     if (typeof info['dress_note'] === 'string') picked.dress_note = info['dress_note'];
     out[key] = picked;
   }
   return out;
 }
 
-/** 挑选口碑与取舍。 */
-function pickRatings(value: unknown): Record<string, PlaceRating> {
+/** 挑选口碑与取舍（不含预算时剔除门票价格字段）。 */
+function pickRatings(value: unknown, includeBudget: boolean): Record<string, PlaceRating> {
   const out: Record<string, PlaceRating> = {};
   for (const [key, raw] of Object.entries(obj(value))) {
     const rating = obj(raw);
@@ -295,7 +310,7 @@ function pickRatings(value: unknown): Record<string, PlaceRating> {
     if (typeof rating['name'] === 'string') picked.name = rating['name'];
     if (typeof rating['score'] === 'string') picked.score = rating['score'];
     if (typeof rating['platform'] === 'string') picked.platform = rating['platform'];
-    if (typeof rating['ticket'] === 'string') picked.ticket = rating['ticket'];
+    if (includeBudget && typeof rating['ticket'] === 'string') picked.ticket = rating['ticket'];
     if (typeof rating['duration'] === 'string') picked.duration = rating['duration'];
     if (typeof rating['verdict'] === 'string') picked.verdict = rating['verdict'] as PlaceRating['verdict'];
     if (typeof rating['evidence'] === 'string') picked.evidence = rating['evidence'];
@@ -320,8 +335,8 @@ function pickMeals(value: unknown): Record<string, Meal> {
   return out;
 }
 
-/** 挑选交通段。 */
-function pickSegments(value: unknown): Segment[] {
+/** 挑选交通段（不含预算时剔除交通费用标签）。 */
+function pickSegments(value: unknown, includeBudget: boolean): Segment[] {
   return arr(value).map((raw) => {
     const segment = obj(raw);
     const picked: Segment = {
@@ -333,7 +348,7 @@ function pickSegments(value: unknown): Segment[] {
     };
     if (typeof segment['how'] === 'string') picked.how = segment['how'];
     if (typeof segment['duration'] === 'string') picked.duration = segment['duration'];
-    if (typeof segment['cost_text'] === 'string') picked.cost_text = segment['cost_text'];
+    if (includeBudget && typeof segment['cost_text'] === 'string') picked.cost_text = segment['cost_text'];
     if (typeof segment['alert'] === 'string') picked.alert = segment['alert'];
     return picked;
   });
@@ -378,8 +393,8 @@ function pickBudgetItems(value: unknown, includeNotes: boolean): BudgetItem[] {
   });
 }
 
-/** 挑选阶段。 */
-function pickPhases(value: unknown): Phase[] {
+/** 挑选阶段（不含预算时剔除阶段预算合计）。 */
+function pickPhases(value: unknown, includeBudget: boolean): Phase[] {
   return arr(value).map((raw) => {
     const phase = obj(raw);
     const picked: Phase = {
@@ -391,8 +406,12 @@ function pickPhases(value: unknown): Phase[] {
     };
     if (typeof phase['city'] === 'string') picked.city = phase['city'];
     if (typeof phase['nights'] === 'number') picked.nights = phase['nights'];
-    if (typeof phase['budget_total_low'] === 'number') picked.budget_total_low = phase['budget_total_low'];
-    if (typeof phase['budget_total_high'] === 'number') picked.budget_total_high = phase['budget_total_high'];
+    if (includeBudget && typeof phase['budget_total_low'] === 'number') {
+      picked.budget_total_low = phase['budget_total_low'];
+    }
+    if (includeBudget && typeof phase['budget_total_high'] === 'number') {
+      picked.budget_total_high = phase['budget_total_high'];
+    }
     return picked;
   });
 }
@@ -407,22 +426,23 @@ export function buildPublicPlanDTO(input: BuildPublicPlanDTOInput): PublicPlanDT
   const data = input.itinerary?.data ?? {};
   const includeNotes = input.includeNotes;
 
+  const includeBudget = input.includeBudget;
   const itinerary: PublicPlanDTO['itinerary'] = {
     contract_version: str(data['contract_version'], input.itinerary?.contractVersion ?? CONTRACT_VERSION),
     renderer_version: str(data['renderer_version'], input.itinerary?.rendererVersion ?? RENDERER_VERSION),
     title: str(data['title'], input.plan.name),
     meta: pickMeta(data['meta']),
-    overview: pickOverview(data['overview']),
-    stays: pickStays(data['stays']),
+    overview: pickOverview(data['overview'], includeBudget),
+    stays: pickStays(data['stays'], includeBudget),
     reminders: includeNotes ? pickReminders(data['reminders']) : [],
     days: pickDays(data['days'], includeNotes),
     places: pickPlaces(data['places']),
-    place_infos: pickPlaceInfos(data['place_infos']),
-    ratings: pickRatings(data['ratings']),
+    place_infos: pickPlaceInfos(data['place_infos'], includeBudget),
+    ratings: pickRatings(data['ratings'], includeBudget),
     meals: pickMeals(data['meals']),
-    segments: pickSegments(data['segments']),
+    segments: pickSegments(data['segments'], includeBudget),
     transit_details: pickTransitDetails(data['transit_details']),
-    phases: pickPhases(input.itinerary?.phases ?? []),
+    phases: pickPhases(input.itinerary?.phases ?? [], includeBudget),
   };
 
   const planPublic: PublicPlanDTO['plan_public'] = {
@@ -460,8 +480,8 @@ export function buildPublicPlanDTO(input: BuildPublicPlanDTOInput): PublicPlanDT
     },
   };
 
-  // 预算估算：仅当 include_budget = true；否则该键**整个不存在**。
-  if (input.includeBudget) {
+  // 预算估算：仅当 include_budget = true；否则该键**整个不存在**，且上面已剔除预算派生字段。
+  if (includeBudget) {
     dto.budget_items = pickBudgetItems(data['budget_items'], includeNotes);
   }
 

@@ -28,6 +28,7 @@ import {
   type CostActuals,
   type MapPayload,
   type RenderLayout,
+  type TabKey,
 } from '@tripatlas/core/renderer';
 import type { StyleTokenMap } from '@tripatlas/core/styles';
 import type { TripData } from '@tripatlas/core/types';
@@ -89,7 +90,7 @@ export interface TripSurfaceProps {
   /**
    * 是否渲染地图区域（默认 true）。
    *
-   * 【为什么需要】分享链接有「在地图上看」这个**链接级开关**：
+   * 【为什么需要】历史分享链接可能保存了 `show_map = false`（新链接始终显示地图）：
    * 关掉时分享页只留行程文字。地图列是渲染器骨架的一部分，宿主要是不管它，
    * 就会留下一条 420px 左栏 + 一片空白地图列。因此关掉时隐藏地图容器、
    * 让左栏吃满整行，并且**不挂载** `MapView`（不做无意义的地图请求）。
@@ -105,6 +106,8 @@ export interface TripSurfaceProps {
    * - `standalone`：完整双栏（用于独立预览 / 分享页整屏展示）。
    */
   layout?: RenderLayout;
+  /** 需要渲染的页签（缺省三个全出；分享链接不含预算时传入 `['trip', 'stay']`）。 */
+  tabs?: readonly TabKey[];
   /**
    * 「实际记账」列的数据（**只有登录态且传了就出现**）。
    *
@@ -210,6 +213,7 @@ export function TripSurface({
   hostRef,
   height,
   layout = 'embedded',
+  tabs,
   actuals = null,
   initialState = null,
   onStateChange,
@@ -355,8 +359,9 @@ export function TripSurface({
         : buildTripArtifacts(data, {
             layout,
             ...(styleTokens ? { styleTokens } : {}),
+            ...(tabs ? { tabs } : {}),
           }),
-    [data, isStatic, layout, styleTokens],
+    [data, isStatic, layout, styleTokens, tabs],
   );
 
   useLayoutEffect(() => {

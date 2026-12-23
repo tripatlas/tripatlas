@@ -211,7 +211,8 @@ export interface OnlineCreateShareLinkOptions {
   include_budget: boolean;
   show_members: boolean;
   include_notes: boolean;
-  expires_at?: string;
+  /** 过期时间（ISO 8601）；`null` 表示永久有效，缺省由服务端按默认天数处理。 */
+  expires_at?: string | null;
   password?: string;
   max_views?: number;
   mode?: ShareMode;

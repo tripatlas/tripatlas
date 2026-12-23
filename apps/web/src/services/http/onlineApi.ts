@@ -1102,7 +1102,7 @@ export async function downloadReceipt(receiptId: string, planId?: string): Promi
 
 /* ── 分摊 / 结算（口径全部来自 @tripatlas/core/split） ────── */
 
-/** 列出分享链接（服务端已显式映射，`created_by` 缺失为 ''）。 */
+/** 列出分享链接（服务端已显式映射，`created_by` 为创建者成员 id）。 */
 export async function listShareLinks(planId: string): Promise<ShareLinkMeta[]> {
   return shareApi.list(planId);
 }

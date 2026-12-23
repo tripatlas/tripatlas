@@ -7,9 +7,8 @@
  * - 账单、结算、票据、成员联系方式**一律不出现**；
  * - 分享页**只读**，不提供分享按钮（避免二次分享）。
  *
- * 【wire ↔ DTO】服务端 `ShareLinkMeta` 不含 `created_by`、`expires_at`/`max_views`
- * 可能为 `null`；本模块**显式映射**成前端形态（`created_by=''`、`null → undefined`），
- * 不做 `as` 硬转。
+ * 【wire ↔ DTO】服务端 `ShareLinkMeta` 的 `expires_at`/`max_views` 可能为 `null`；
+ * 本模块**显式映射**成前端形态（`null → undefined`），不做 `as` 硬转。
  */
 
 import { request } from './client';
@@ -23,8 +22,8 @@ export interface CreateShareLinkInput {
   show_members: boolean;
   /** 是否包含备注。 */
   include_notes: boolean;
-  /** 过期时间（空 = 永久）。 */
-  expires_at?: string;
+  /** 过期时间（ISO 8601；`null` = 永久）。 */
+  expires_at?: string | null;
   /** 访问密码（4–6 位数字）。 */
   password?: string;
   /** 访问次数上限。 */
@@ -35,12 +34,12 @@ export interface CreateShareLinkInput {
   show_map?: boolean;
 }
 
-/** 数据层的创建选项（比 wire 更宽松：字段可空、`expires_at` 允许留空串）。 */
+/** 数据层的创建选项（`expires_at` 传 ISO 字符串，或 `null` 表示永久）。 */
 export interface CreateShareLinkOptions {
   include_budget: boolean;
   show_members: boolean;
   include_notes: boolean;
-  expires_at?: string;
+  expires_at?: string | null;
   password?: string;
   max_views?: number;
   mode?: ShareMode;
@@ -100,8 +99,7 @@ function fromShareLinkWire(raw: unknown): ShareLinkMeta {
     view_count: num(r['view_count']),
     revoked: bool(r['revoked']),
     created_at: str(r['created_at']),
-    // 服务端不返回 created_by（从 token 派生）→ 前端空串占位。
-    created_by: '',
+    created_by: str(r['created_by']),
     mode: toMode(r['mode']),
     show_map: bool(r['show_map'], true),
   };
@@ -128,7 +126,8 @@ export function toCreateShareLinkBody(options: CreateShareLinkOptions): CreateSh
     show_members: options.show_members,
     include_notes: options.include_notes,
   };
-  if (options.expires_at) body.expires_at = options.expires_at;
+  // `null` 必须显式发送（表示永久）；只有未提供时才交给服务端默认天数。
+  if (options.expires_at !== undefined) body.expires_at = options.expires_at;
   if (options.password) body.password = options.password;
   if (options.max_views !== undefined) body.max_views = options.max_views;
   // 快照语义：缺省不发送 = 服务端按 `latest`（跟随最新）处理。

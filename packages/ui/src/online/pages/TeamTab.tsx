@@ -1,7 +1,8 @@
 /**
  * 计划详情页 · 团队 Tab。
  * ---------------------------------------------------------------
- * - 成员管理与分享链接各自需要对应能力（前端隐藏只是体验优化，服务端同样强制）；
+ * - 成员管理需要 `member:manage`；分享链接由拥有 `itinerary:export` 的成员创建并管理自己的链接，
+ *   `share:manage`（owner/admin）可查看/撤销全部链接（前端裁剪只是体验优化，服务端同样强制）；
  * - 分享内容**只含行程**，不含任何账单与成员账目信息。
  */
 
@@ -19,7 +20,6 @@ import FormHelperText from '@mui/material/FormHelperText';
 import FormLabel from '@mui/material/FormLabel';
 import Radio from '@mui/material/Radio';
 import RadioGroup from '@mui/material/RadioGroup';
-import Switch from '@mui/material/Switch';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
@@ -30,8 +30,9 @@ import { copyText } from '../lib/clipboard.js';
 import { resolveShareUrl } from '../host.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { MEMBER_ROLE_DESCRIPTIONS, MEMBER_ROLE_LABELS } from '../lib/capabilities.js';
-import { formatRemaining } from '../lib/date.js';
+import { formatRemaining, parseIsoDate, toIsoDate, todayIso } from '../lib/date.js';
 import { money } from '../lib/format.js';
+import PlatformDatePicker from '../components/PlatformDatePicker.js';
 import type { InvitationResult } from '../types/drafts.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { ShareMode } from '../types/domain.js';
@@ -45,6 +46,21 @@ import { MEMBER_ROLES } from '@tripatlas/core/constants';
  * 必须走显式的转移流程，不能通过普通改角色顺带完成。
  */
 const ASSIGNABLE_ROLES: readonly MemberRole[] = MEMBER_ROLES.filter((role) => role !== 'owner');
+
+/** 默认分享有效期：今天起 7 天（本地日期 YYYY-MM-DD）。 */
+function defaultShareExpiryDate(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + 7);
+  return toIsoDate(date);
+}
+
+/** 把「有效期至」日期（本地 YYYY-MM-DD）转成当天 23:59:59 的 ISO 时间；空值表示永久。 */
+function shareExpiryToIso(date: string): string | null {
+  const parsed = parseIsoDate(date);
+  if (!parsed) return null;
+  parsed.setHours(23, 59, 59, 999);
+  return parsed.toISOString();
+}
 
 /** 团队 Tab 属性。 */
 export interface TeamTabProps {
@@ -67,13 +83,13 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
     () => services.members.listMembers(planId),
     [planId, services],
   );
+  /** 可查看/导出行程的成员都能创建自己的分享链接；管理角色还能管理全部链接。 */
+  const canShare = publicShareEnabled && Boolean(services.share) && permissions.can('itinerary:export');
+  const canManageAllShares = permissions.can('share:manage');
   const { data: links, reload: reloadLinks, error: linksError } = useAsyncData(
-    () =>
-      publicShareEnabled && services.share
-        ? services.share.listShareLinks(planId)
-        : Promise.resolve([]),
-    [planId, services, publicShareEnabled],
-    publicShareEnabled,
+    () => (canShare && services.share ? services.share.listShareLinks(planId) : Promise.resolve([])),
+    [planId, services, canShare],
+    canShare,
   );
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteRole, setInviteRole] = useState<MemberRole>('participant');
@@ -84,22 +100,19 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
   const [shareOptions, setShareOptions] = useState<{
     include_budget: boolean;
     show_members: boolean;
-    include_notes: boolean;
-    expires_at: string;
+    /** 有效期至（本地 YYYY-MM-DD）；空串 = 永久有效。 */
+    expires_date: string;
     /** 链接内容：跟随最新 / 冻结当前版本。 */
     mode: ShareMode;
-    /** 在地图上看。 */
-    show_map: boolean;
   }>({
     include_budget: true,
     show_members: false,
-    include_notes: true,
-    expires_at: '',
+    expires_date: defaultShareExpiryDate(),
     mode: 'latest',
-    show_map: true,
   });
   const [copied, setCopied] = useState<string | null>(null);
-  const [newLinkUrl, setNewLinkUrl] = useState<string | null>(null);
+  /** 刚创建的链接 id（列表刷新后给该行标「新创建」）。 */
+  const [createdLinkId, setCreatedLinkId] = useState<string | null>(null);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
@@ -148,8 +161,8 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
   const rows = members ?? [];
   // 撤销的链接记录保留在服务端，但不出现在「可用分享链接」列表里。
   const shareLinks = (links ?? []).filter((link) => !link.revoked);
-  /** 读取错误（任一数据源失败都提示）。 */
-  const loadError = membersError ?? (publicShareEnabled ? linksError : null);
+  /** 读取错误（任一数据源失败都提示；无分享权限时不请求分享链接，也不展示其错误）。 */
+  const loadError = membersError ?? (canShare ? linksError : null);
 
   /** 邀请成员：生成邀请链接（不发昵称、不立刻加人）。 */
   const handleInvite = async (): Promise<void> => {
@@ -367,19 +380,31 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
     }
   };
 
-  /** 创建分享链接。 */
+  /** 打开发布分享链接弹窗（每次重置为推荐默认值）。 */
+  const openShareDialog = (): void => {
+    setShareOptions({
+      include_budget: true,
+      show_members: false,
+      expires_date: defaultShareExpiryDate(),
+      mode: 'latest',
+    });
+    setShareOpen(true);
+  };
+
+  /** 创建分享链接：成功后只刷新列表并标记新行，不再额外展示重复的链接框。 */
   const handleCreateLink = async (): Promise<void> => {
     try {
       const created = await services.share.createShareLink(planId, {
         include_budget: shareOptions.include_budget,
-        show_members: shareOptions.show_members,
-        include_notes: shareOptions.include_notes,
-        ...(shareOptions.expires_at ? { expires_at: shareOptions.expires_at } : {}),
+        show_members: canManageAllShares ? shareOptions.show_members : false,
+        include_notes: true,
+        expires_at: shareExpiryToIso(shareOptions.expires_date),
         mode: shareOptions.mode,
-        show_map: shareOptions.show_map,
+        show_map: true,
       });
-      setNewLinkUrl(created.url);
       setShareOpen(false);
+      setCreatedLinkId(created.id);
+      setNotice('分享链接已创建');
       await reloadLinks();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : '创建分享链接失败');
@@ -421,7 +446,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
             variant="outlined"
             onClick={() => {
               void reload();
-              void reloadLinks();
+              if (canShare) void reloadLinks();
             }}
             data-testid="team-load-retry"
           >
@@ -476,11 +501,11 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
               ＋ 添加匿名成员
             </Button>
           ) : null}
-          {publicShareEnabled && permissions.can('share:manage') ? (
+          {canShare ? (
             <Button
               size="small"
               variant="outlined"
-              onClick={() => setShareOpen(true)}
+              onClick={openShareDialog}
               data-testid="create-share-link"
             >
               🔗 分享链接
@@ -641,46 +666,61 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
         </div>
       </Paper>
 
-      {publicShareEnabled ? (
-      <Paper variant="outlined" sx={{ p: 2 }}>
+      {canShare ? (
+      <Paper variant="outlined" sx={{ p: 2 }} data-testid="share-links-section">
         <b style={{ fontSize: 14 }}>分享链接</b>
+        <div className="ta-small ta-muted" style={{ marginTop: 4 }}>
+          {canManageAllShares
+            ? '你可以查看、复制和撤销本计划全部分享链接。'
+            : '这里只显示你创建的分享链接，可随时复制或撤销。'}
+        </div>
         <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
           {shareLinks.length === 0 ? (
             <div className="ta-small ta-muted">还没有分享链接。</div>
           ) : null}
-          {newLinkUrl ? (
-            <div
-              className="ta-notice ta-notice--info"
-              data-testid="new-share-link"
-              style={{ display: 'block' }}
-            >
-              <div>新链接已生成（下方随时可以再次复制）：</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                <code style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>{newLinkUrl}</code>
-                <Button size="small" onClick={() => void handleCopy(newLinkUrl)} sx={{ flex: 'none' }}>
-                  复制
-                </Button>
-              </div>
-            </div>
-          ) : null}
           {shareLinks.map((link) => {
             const url = link.token ? resolveShareUrl(`/s/${link.token}`) : '';
             const remaining = link.expires_at ? formatRemaining(link.expires_at) : '';
+            const expired = remaining === '已过期';
             const expiryText =
-              remaining === '' ? '永久' : remaining === '已过期' ? '已过期' : `剩余 ${remaining}`;
+              remaining === '' ? '永久' : expired ? '已过期' : `剩余 ${remaining}`;
+            const creatorName = canManageAllShares && link.created_by
+              ? rows.find((member) => member.id === link.created_by)?.display_name ?? ''
+              : '';
+            const configText = [
+              link.include_budget ? '含预算估算' : '不含预算',
+              link.show_members ? '含成员名单' : '不含成员名单',
+              link.include_notes ? '含备注' : '不含备注',
+              link.mode === 'frozen' ? '冻结版本' : '跟随最新',
+              link.show_map === false ? '不显示地图' : '显示地图',
+              ...(creatorName ? [`创建者：${creatorName}`] : []),
+            ].join(' · ');
             return (
               <div
                 key={link.id}
                 className="ta-sharelinkrow"
                 data-testid={`share-link-${link.id}`}
               >
-                <span className="ta-sharelinkrow__status">
-                  生效中 · {expiryText}
-                  {link.include_budget ? ' · 含预算估算' : ''}
-                  {link.show_members ? ' · 含成员名单' : ''}
-                  {link.mode === 'frozen' ? ' · 冻结版本' : ' · 跟随最新'}
-                  {link.show_map === false ? ' · 不显示地图' : ''}
-                </span>
+                <div className="ta-sharelinkrow__status" style={{ flex: '1 1 100%' }}>
+                  <div>
+                    {expired ? '已过期（不可访问）' : `生效中 · ${expiryText}`}
+                    {link.id === createdLinkId ? (
+                      <span
+                        className="ta-small"
+                        data-testid="share-link-new-badge"
+                        style={{ marginLeft: 6 }}
+                      >
+                        · 新创建
+                      </span>
+                    ) : null}
+                  </div>
+                  <div
+                    className="ta-small ta-muted"
+                    data-testid={`share-link-config-${link.id}`}
+                  >
+                    {configText}
+                  </div>
+                </div>
                 {url ? (
                   <>
                     <code className="ta-sharelinkrow__url" title={url}>
@@ -690,42 +730,36 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                       <Button size="small" onClick={() => void handleCopy(url)}>
                         复制
                       </Button>
-                      {permissions.can('share:manage') ? (
-                        <Button
-                          size="small"
-                          color="error"
-                          onClick={() => void handleRevoke(link.id)}
-                        >
-                          撤销
-                        </Button>
-                      ) : null}
+                      <Button
+                        size="small"
+                        color="error"
+                        onClick={() => void handleRevoke(link.id)}
+                      >
+                        撤销
+                      </Button>
                       {copied === url ? <span className="ta-small">已复制 ✓</span> : null}
                     </div>
                   </>
                 ) : (
-                  <>
+                  <div className="ta-sharelinkrow__actions">
                     <span className="ta-small ta-muted ta-sharelinkrow__url ta-sharelinkrow__note">
                       令牌未存密文，无法恢复；撤销后重新创建即可获得可复制链接。
                     </span>
-                    {permissions.can('share:manage') ? (
-                      <div className="ta-sharelinkrow__actions">
-                        <Button
-                          size="small"
-                          color="error"
-                          onClick={() => void handleRevoke(link.id)}
-                        >
-                          撤销
-                        </Button>
-                      </div>
-                    ) : null}
-                  </>
+                    <Button
+                      size="small"
+                      color="error"
+                      onClick={() => void handleRevoke(link.id)}
+                    >
+                      撤销
+                    </Button>
+                  </div>
                 )}
               </div>
             );
           })}
         </div>
         <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }}>
-          ⓘ 分享内容仅含行程，不含任何账单与成员账目信息。链接令牌对创建者一直可见、可随时复制；撤销后立即失效并从列表移除。
+          ⓘ 分享内容仅含行程，不含任何账单与成员账目信息。你自己的链接令牌一直可见、可随时复制；撤销后立即失效并从列表移除。
         </div>
       </Paper>
       ) : null}
@@ -1095,40 +1129,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
       >
         <DialogTitle>创建分享链接</DialogTitle>
         <DialogContent>
-          <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={shareOptions.include_budget}
-                  onChange={(event) =>
-                    setShareOptions((prev) => ({ ...prev, include_budget: event.target.checked }))
-                  }
-                />
-              }
-              label="包含预算估算（标注「非实际支出」）"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={shareOptions.show_members}
-                  onChange={(event) =>
-                    setShareOptions((prev) => ({ ...prev, show_members: event.target.checked }))
-                  }
-                />
-              }
-              label="显示同行人名单（只含昵称）"
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={shareOptions.include_notes}
-                  onChange={(event) =>
-                    setShareOptions((prev) => ({ ...prev, include_notes: event.target.checked }))
-                  }
-                />
-              }
-              label="包含备注"
-            />
+          <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
             {/*
               「链接内容」决定分享页展示哪份行程：跟随最新表示每次打开都看当前生效版本，
               冻结表示固定为创建链接时的快照。缺省跟随最新，避免用户修改行程后分享页仍停在旧版。
@@ -1159,35 +1160,74 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                   : '跟随最新：每次打开都显示当前生效的行程。'}
               </FormHelperText>
             </FormControl>
-            {/*
-              「在地图上看」：链接级开关，决定分享页是否渲染地图区域。
-              默认开 —— 行程里有坐标时地图是最直观的信息。
-            */}
             <FormControlLabel
               control={
-                <Switch
-                  checked={shareOptions.show_map}
+                <Checkbox
+                  checked={shareOptions.include_budget}
                   onChange={(event) =>
-                    setShareOptions((prev) => ({ ...prev, show_map: event.target.checked }))
+                    setShareOptions((prev) => ({ ...prev, include_budget: event.target.checked }))
                   }
-                  inputProps={{ 'data-testid': 'share-show-map' } as Record<string, string>}
+                  inputProps={{ 'data-testid': 'share-include-budget' } as Record<string, string>}
                 />
               }
-              label="在地图上看"
+              label="包含预算估算（标注「非实际支出」）"
             />
-            <FormHelperText sx={{ mt: 0 }}>
-              {shareOptions.show_map ? '分享页会显示地图与路线。' : '分享页只显示行程文字，不渲染地图。'}
-            </FormHelperText>
-            <TextField
-              label="过期时间（留空 = 永久）"
-              type="datetime-local"
-              value={shareOptions.expires_at}
-              onChange={(event) =>
-                setShareOptions((prev) => ({ ...prev, expires_at: event.target.value }))
-              }
-              InputLabelProps={{ shrink: true }}
-              fullWidth
-            />
+            {canManageAllShares ? (
+              <>
+                <FormControlLabel
+                  sx={{ mb: 0 }}
+                  control={
+                    <Checkbox
+                      checked={shareOptions.show_members}
+                      onChange={(event) =>
+                        setShareOptions((prev) => ({ ...prev, show_members: event.target.checked }))
+                      }
+                      inputProps={{ 'data-testid': 'share-show-members' } as Record<string, string>}
+                    />
+                  }
+                  label="显示同行人名单（只含昵称）"
+                />
+                <FormHelperText sx={{ mt: 0 }}>
+                  {shareOptions.show_members
+                    ? `分享页会显示：${rows
+                        .filter((member) => member.status === 'active')
+                        .map((member) => member.display_name)
+                        .join('、') || '（暂无同行人）'}`
+                    : '默认不公开同行人昵称；勾选后所有拿到链接的人都能看到。'}
+                </FormHelperText>
+              </>
+            ) : null}
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <PlatformDatePicker
+                  label="有效期至"
+                  value={shareOptions.expires_date}
+                  onChange={(value) =>
+                    setShareOptions((prev) => ({ ...prev, expires_date: value }))
+                  }
+                  min={todayIso()}
+                  helperText={
+                    shareOptions.expires_date
+                      ? '默认 7 天后过期；可点右侧「设为永久」清空。'
+                      : '已清空：链接永久有效。'
+                  }
+                  testId="share-expires-date"
+                />
+              </div>
+              {shareOptions.expires_date ? (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() =>
+                    setShareOptions((prev) => ({ ...prev, expires_date: '' }))
+                  }
+                  sx={{ mt: 0.75, flex: 'none' }}
+                  data-testid="share-expires-permanent"
+                >
+                  设为永久
+                </Button>
+              ) : null}
+            </div>
           </div>
         </DialogContent>
         <DialogActions>

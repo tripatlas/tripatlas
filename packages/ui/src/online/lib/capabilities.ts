@@ -73,7 +73,7 @@ export const MEMBER_ROLE_LABELS: Readonly<Record<MemberRole, string>> = {
 
 /** 计划内角色的权限说明（团队 Tab 使用）。 */
 export const MEMBER_ROLE_DESCRIPTIONS: Readonly<Record<MemberRole, string>> = {
-  owner: '拥有者 = 全部权限',
-  admin: '管理 = 编辑行程 + 账单 + 成员',
-  participant: '参与 = 看行程 + 记自己的账',
+  owner: '拥有者 = 全部权限（含管理全部分享链接）',
+  admin: '管理 = 编辑行程 + 账单 + 成员 + 管理全部分享链接',
+  participant: '参与 = 看行程 + 记自己的账 + 创建分享链接',
 };

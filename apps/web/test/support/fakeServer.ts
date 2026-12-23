@@ -129,13 +129,14 @@ export interface FakeShareLink {
  include_budget: boolean;
  show_members: boolean;
  include_notes: boolean;
- expires_at?: string;
+ expires_at?: string | null;
  has_password: boolean;
  password?: string;
  max_views?: number;
  view_count: number;
  revoked: boolean;
  created_at: string;
+ created_by: string;
  revoked_at?: string;
  mode: 'latest' | 'frozen';
  frozen_version_id?: string | null;
@@ -482,6 +483,7 @@ function shareLinkView(link: FakeShareLink): Record<string, unknown> {
  view_count: link.view_count,
  revoked: link.revoked,
  created_at: link.created_at,
+ created_by: link.created_by,
  revoked_at: link.revoked_at ?? null,
  mode: link.mode,
  frozen_version_id: link.frozen_version_id ?? null,
@@ -504,10 +506,72 @@ function publicDto(plan: FakePlan, link: FakeShareLink): Record<string, unknown>
  delete copy['note'];
  return copy;
  });
+ const includeBudget = link.include_budget;
  const days = Array.isArray(trip['days']) ? (trip['days'] as Array<Record<string, unknown>>) : [];
  const budget = Array.isArray(trip['budget_items'])
  ? (trip['budget_items'] as Array<Record<string, unknown>>)
  : [];
+ const overviewRaw = (trip['overview'] as Record<string, unknown> | undefined) ?? { kpis: [], route: [], decisions: [] };
+ const overview = includeBudget
+ ? overviewRaw
+ : {
+ ...overviewRaw,
+ kpis: Array.isArray(overviewRaw['kpis'])
+ ? (overviewRaw['kpis'] as Array<Record<string, unknown>>).filter((kpi) => kpi['label'] !== '预算估算')
+ : [],
+ };
+ const staysRaw = Array.isArray(trip['stays']) ? (trip['stays'] as Array<Record<string, unknown>>) : [];
+ const stays = includeBudget
+ ? staysRaw
+ : staysRaw.map((stay) => {
+ const copy = { ...stay };
+ delete copy['price_range'];
+ return copy;
+ });
+ const placeInfosRaw = (trip['place_infos'] as Record<string, Record<string, unknown>> | undefined) ?? {};
+ const placeInfos = includeBudget
+ ? placeInfosRaw
+ : Object.fromEntries(
+ Object.entries(placeInfosRaw).map(([key, info]) => {
+ const copy = { ...info };
+ if (typeof copy['ticket_note'] === 'string') {
+ const note = copy['ticket_note']
+ .split('；')
+ .filter((part) => !/^门票约\s/.test(part.trim()))
+ .join('；');
+ if (note) copy['ticket_note'] = note;
+ else delete copy['ticket_note'];
+ }
+ return [key, copy];
+ }),
+ );
+ const ratingsRaw = (trip['ratings'] as Record<string, Record<string, unknown>> | undefined) ?? {};
+ const ratings = includeBudget
+ ? ratingsRaw
+ : Object.fromEntries(
+ Object.entries(ratingsRaw).map(([key, rating]) => {
+ const copy = { ...rating };
+ delete copy['ticket'];
+ return [key, copy];
+ }),
+ );
+ const segmentsRaw = Array.isArray(trip['segments']) ? (trip['segments'] as Array<Record<string, unknown>>) : [];
+ const segments = includeBudget
+ ? segmentsRaw
+ : segmentsRaw.map((segment) => {
+ const copy = { ...segment };
+ delete copy['cost_text'];
+ return copy;
+ });
+ const phasesRaw = Array.isArray(v?.phases) ? (v!.phases as Array<Record<string, unknown>>) : [];
+ const phases = includeBudget
+ ? phasesRaw
+ : phasesRaw.map((phase) => {
+ const copy = { ...phase };
+ delete copy['budget_total_low'];
+ delete copy['budget_total_high'];
+ return copy;
+ });
  const dto: Record<string, unknown> = {
  plan_public: {
  title: (trip['title'] as string) ?? plan.name,
@@ -533,17 +597,17 @@ function publicDto(plan: FakePlan, link: FakeShareLink): Record<string, unknown>
  renderer_version: (trip['renderer_version'] as string) ?? '1.3',
  title: (trip['title'] as string) ?? plan.name,
  meta: trip['meta'] ?? {},
- overview: trip['overview'] ?? { kpis: [], route: [], decisions: [] },
- stays: trip['stays'] ?? [],
+ overview,
+ stays,
  reminders: trip['reminders'] ?? [],
  days: stripNote(days),
  places: trip['places'] ?? [],
- place_infos: trip['place_infos'] ?? {},
- ratings: trip['ratings'] ?? {},
+ place_infos: placeInfos,
+ ratings,
  meals: trip['meals'] ?? {},
- segments: trip['segments'] ?? [],
+ segments,
  transit_details: trip['transit_details'] ?? {},
- phases: v?.phases ?? [],
+ phases,
  },
  public_meta: {
  share_id: link.id,
@@ -1367,29 +1431,37 @@ async function route(ctx: Ctx): Promise<Response> {
  return noContent();
  }
 
- // 分享链接
+ // 分享链接：管理角色看/撤销全部；其他成员可创建，只看/撤销自己创建的。
  const shareList = /^\/api\/plans\/([^/]+)\/share-links$/.exec(path);
  if (shareList && method === 'GET') {
  const self = memberOf(shareList[1]!, userId);
- if (!self || (self.role !== 'owner' && self.role !== 'admin')) {
- return errorRes(403, 'FORBIDDEN', '无权管理分享链接');
- }
- return json(state.shareLinks.filter((l) => l.plan_id === shareList[1]).map(shareLinkView));
+ if (!self) return errorRes(403, 'FORBIDDEN', '你不是该旅行的成员');
+ const canManageAll = self.role === 'owner' || self.role === 'admin';
+ return json(
+ state.shareLinks
+ .filter((l) => l.plan_id === shareList[1] && (canManageAll || l.created_by === self.id))
+ .map(shareLinkView),
+ );
  }
  if (shareList && method === 'POST') {
  const self = memberOf(shareList[1]!, userId);
- if (!self || (self.role !== 'owner' && self.role !== 'admin')) {
- return errorRes(403, 'FORBIDDEN', '无权创建分享链接');
- }
- return createShareLink(shareList[1]!, body);
+ if (!self) return errorRes(403, 'FORBIDDEN', '你不是该旅行的成员');
+ const canManageAll = self.role === 'owner' || self.role === 'admin';
+ const effectiveBody = canManageAll ? body : { ...body, show_members: false };
+ return createShareLink(shareList[1]!, effectiveBody, self.id);
  }
  const shareRevoke = /^\/api\/plans\/([^/]+)\/share-links\/([^/]+)$/.exec(path);
  if (shareRevoke && method === 'DELETE') {
+ const self = memberOf(shareRevoke[1]!, userId);
+ if (!self) return errorRes(403, 'FORBIDDEN', '你不是该旅行的成员');
  const l = state.shareLinks.find((x) => x.plan_id === shareRevoke[1] && x.id === shareRevoke[2]);
- if (l) {
+ if (!l) return errorRes(404, 'NOT_FOUND', '分享链接不存在');
+ const canManageAll = self.role === 'owner' || self.role === 'admin';
+ if (!canManageAll && l.created_by !== self.id) {
+ return errorRes(403, 'FORBIDDEN', '只能撤销自己创建的分享链接');
+ }
  l.revoked = true;
  l.revoked_at = now();
- }
  return noContent();
  }
 
@@ -1668,11 +1740,17 @@ function createExpense(planId: string, body: Record<string, unknown>): Response 
 }
 
 /** 创建分享链接。 */
-function createShareLink(planId: string, body: Record<string, unknown>): Response {
+function createShareLink(planId: string, body: Record<string, unknown>, createdBy: string): Response {
  const id = nextId('share');
  const token = `share_${id}`;
  const active = activeVersion(planId);
  const mode = body['mode'] === 'frozen' ? 'frozen' : 'latest';
+ const expiry =
+ typeof body['expires_at'] === 'string'
+ ? body['expires_at']
+ : body['expires_at'] === null
+ ? undefined
+ : new Date(Date.now() + 7 * 86_400_000).toISOString();
  const link: FakeShareLink = {
  id,
  plan_id: planId,
@@ -1680,13 +1758,14 @@ function createShareLink(planId: string, body: Record<string, unknown>): Respons
  include_budget: body['include_budget'] !== false,
  show_members: body['show_members'] === true,
  include_notes: body['include_notes'] !== false,
- ...(typeof body['expires_at'] === 'string' ? { expires_at: body['expires_at'] } : {}),
+ ...(expiry ? { expires_at: expiry } : {}),
  has_password: typeof body['password'] === 'string' && body['password'].length > 0,
  ...(typeof body['password'] === 'string' ? { password: body['password'] } : {}),
  ...(typeof body['max_views'] === 'number' ? { max_views: body['max_views'] } : {}),
  view_count: 0,
  revoked: false,
  created_at: now(),
+ created_by: createdBy,
  mode,
  frozen_version_id: mode === 'frozen' ? active?.id ?? null : null,
  show_map: body['show_map'] !== false,

@@ -340,13 +340,121 @@ describe('分享 DTO 白名单（分享接口的物理隔离 / 分享接口零�
     expect(legacy.status).toBe(404);
   });
 
-  it('participant 无权管理分享链接（share:manage）', async () => {
-    const response = await harness
+  it('participant 可创建并只看到自己的分享链接，且强制不展示同行人名单', async () => {
+    const created = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    const ownerLinkId = String(created.body['id']);
+
+    const own = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ show_members: true, include_budget: false });
+    expect(own.status).toBe(201);
+    const ownId = String(own.body['id']);
+
+    const list = await harness
       .request()
       .get(`/api/plans/${planId}/share-links`)
       .set('Authorization', `Bearer ${memberToken}`);
-    expect(response.status).toBe(403);
-    expect((response.body as { error: { code: string } }).error.code).toBe('FORBIDDEN');
-    expect(memberId).toBeTruthy();
+    expect(list.status).toBe(200);
+    const items = list.body as Array<{ id: string; created_by: string; show_members: boolean }>;
+    expect(items.map((item) => item.id)).toContain(ownId);
+    expect(items.map((item) => item.id)).not.toContain(ownerLinkId);
+    expect(items.find((item) => item.id === ownId)).toMatchObject({
+      created_by: memberId,
+      show_members: false,
+      include_budget: false,
+    });
+
+    // 公开 DTO 同样没有成员名单
+    const publicView = await harness.request().get(`/api/public/plans/${String(own.body['token'])}`);
+    expect(publicView.status).toBe(200);
+    expect(publicView.body['public_meta']).toMatchObject({ show_members: false, includes_budget: false });
+    expect(JSON.stringify(publicView.body)).not.toContain(MEMBER_NAME);
+  });
+
+  it('participant 不能撤销他人的分享链接，但可撤销自己的；管理角色可撤销全部', async () => {
+    const ownerLink = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({});
+    const ownerLinkId = String(ownerLink.body['id']);
+
+    const forbidden = await harness
+      .request()
+      .delete(`/api/plans/${planId}/share-links/${ownerLinkId}`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(forbidden.status).toBe(403);
+
+    const ownLink = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({});
+    const ownLinkId = String(ownLink.body['id']);
+    const revokeOwn = await harness
+      .request()
+      .delete(`/api/plans/${planId}/share-links/${ownLinkId}`)
+      .set('Authorization', `Bearer ${memberToken}`);
+    expect(revokeOwn.status).toBe(204);
+
+    const ownLink2 = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({});
+    const ownLink2Id = String(ownLink2.body['id']);
+    const ownerRevoke = await harness
+      .request()
+      .delete(`/api/plans/${planId}/share-links/${ownLink2Id}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+    expect(ownerRevoke.status).toBe(204);
+    expect(ownerLinkId).toBeTruthy();
+  });
+
+  it('include_budget=false 时分享 DTO 的预算派生金额全部剔除（含总览 KPI、住宿参考价、阶段/交通/门票）', async () => {
+    const link = await harness
+      .request()
+      .post(`/api/plans/${planId}/share-links`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ include_budget: false, include_notes: true });
+    const response = await harness.request().get(`/api/public/plans/${String(link.body['token'])}`);
+    expect(response.status).toBe(200);
+    const body = response.body as Record<string, unknown>;
+    expect('budget_items' in body).toBe(false);
+    const itinerary = body['itinerary'] as Record<string, unknown>;
+    const overview = itinerary['overview'] as {
+      kpis: Array<{ label: string; value: string; hint?: string }>;
+      decisions: string[];
+    };
+    expect(overview.kpis.some((kpi) => kpi.label === '预算估算')).toBe(false);
+    expect(overview.kpis.every((kpi) => !kpi.value.includes('¥') && !(kpi.hint ?? '').includes('¥'))).toBe(true);
+    expect(overview.decisions.every((text) => !text.includes('¥') && !text.includes('预计花费'))).toBe(true);
+
+    const stays = itinerary['stays'] as Array<Record<string, unknown>>;
+    expect(stays.every((stay) => !('price_range' in stay))).toBe(true);
+    const segments = itinerary['segments'] as Array<Record<string, unknown>>;
+    expect(segments.every((segment) => !('cost_text' in segment))).toBe(true);
+    const phases = itinerary['phases'] as Array<Record<string, unknown>>;
+    expect(phases.every((phase) => !('budget_total_low' in phase) && !('budget_total_high' in phase))).toBe(true);
+    const placeInfos = itinerary['place_infos'] as Record<string, Record<string, unknown>>;
+    for (const info of Object.values(placeInfos)) {
+      if (typeof info['ticket_note'] === 'string') expect(info['ticket_note']).not.toContain('门票约');
+    }
+    const ratings = itinerary['ratings'] as Record<string, Record<string, unknown>>;
+    for (const rating of Object.values(ratings)) expect('ticket' in rating).toBe(false);
+
+    // 递归所有字符串：不得再出现自动生成的预算/金额文案
+    const keys: string[] = [];
+    const strings: string[] = [];
+    walk(body, keys, strings);
+    expect(strings.some((value) => value.includes('¥'))).toBe(false);
+    expect(strings.some((value) => value.includes('预计花费'))).toBe(false);
+    expect(strings.some((value) => value.includes('预算估算'))).toBe(false);
   });
 });

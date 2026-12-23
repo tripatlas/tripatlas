@@ -210,7 +210,10 @@ export function buildShareDocument(options: {
 }): string {
   const { dto } = options;
   const trip = shareDtoToTripData(dto);
-  let body = renderTripFragment(trip, { layout: 'embedded' });
+  let body = renderTripFragment(trip, {
+    layout: 'embedded',
+    ...(dto.public_meta.includes_budget ? {} : { tabs: ['trip', 'stay'] as const }),
+  });
   if (!options.showMap) body = stripElementByOpenTag(body, MAP_CONTAINER_OPEN);
 
   return injectIntoShell(options.shell, {

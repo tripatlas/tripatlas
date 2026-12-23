@@ -1,0 +1,294 @@
+/**
+ * 团队页 · 分享链接管理（真实 HTTP 适配器 + fakeServer）。
+ * ---------------------------------------------------------------
+ * - participant 可创建分享链接，只看到/撤销自己创建的链接，且不能选择展示同行人名单；
+ * - owner/admin 可看到全部链接（含创建者）并撤销任意一条；
+ * - 链接列表展示完整配置（预算/成员/备注/版本/地图/有效期），新链接不再出现重复提示框；
+ * - 复制使用解析后的完整 URL；清空有效期发送 expires_at: null。
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { TeamTab } from '@tripatlas/ui/online';
+import { roleHasCapability, type CapabilityId, type Permissions } from '@tripatlas/ui/online';
+import { TestServices } from './support/webHarness';
+import { persistSession } from './support/data/session';
+import { fakeServer, type FakeMember, type FakeShareLink } from './support/fakeServer';
+
+const PLAN_ID = 'plan_team_share';
+const NOW = '2031-01-01T00:00:00.000Z';
+
+const OWNER_ID = 'mem_owner_share';
+const PART_ID = 'mem_part_share';
+
+const MEMBERS: FakeMember[] = [
+  {
+    id: OWNER_ID,
+    plan_id: PLAN_ID,
+    user_id: 'u_owner',
+    display_name: '张三',
+    role: 'owner',
+    contact: 'none',
+    joined_at: NOW,
+    status: 'active',
+    seq: 1,
+  },
+  {
+    id: PART_ID,
+    plan_id: PLAN_ID,
+    user_id: 'u_part',
+    display_name: '王五',
+    role: 'participant',
+    contact: 'none',
+    joined_at: NOW,
+    status: 'active',
+    seq: 2,
+  },
+];
+
+function makePermissions(role: 'owner' | 'participant'): Permissions {
+  const can = (id: CapabilityId): boolean => roleHasCapability(role, id);
+  return {
+    role,
+    isMember: true,
+    isOwner: role === 'owner',
+    isAdmin: false,
+    isParticipant: role === 'participant',
+    isSuperAdmin: false,
+    capabilities: [],
+    can,
+    canEditExpense: () => false,
+    canDeleteExpense: () => false,
+    members: [],
+    myMemberId: role === 'owner' ? OWNER_ID : PART_ID,
+    userId: role === 'owner' ? 'u_owner' : 'u_part',
+    loading: false,
+    error: null,
+    refresh: async () => undefined,
+  };
+}
+
+function seedUser(id: string, email: string, displayName: string): void {
+  fakeServer.addUser({
+    id,
+    email,
+    display_name: displayName,
+    platform_role: 'user',
+    status: 'active',
+    created_at: NOW,
+  });
+}
+
+function signIn(email: string): void {
+  const { token, user } = fakeServer.loginAs(email);
+  persistSession({ token, user });
+}
+
+function seedBase(shareLinks: FakeShareLink[] = []): void {
+  seedUser('u_owner', 'owner@share.local', '张三');
+  seedUser('u_part', 'part@share.local', '王五');
+  fakeServer.seed({
+    plans: [
+      {
+        id: PLAN_ID,
+        owner_user_id: 'u_owner',
+        name: '分享权限样例',
+        origin: '杭州',
+        destinations: ['大理'],
+        headcount: 2,
+        preferences: {},
+        revision: 1,
+        status: 'active',
+        created_at: NOW,
+        updated_at: NOW,
+      },
+    ],
+    members: MEMBERS,
+    shareLinks,
+  });
+}
+
+function seededLink(overrides: Partial<FakeShareLink> & Pick<FakeShareLink, 'id' | 'token' | 'created_by'>): FakeShareLink {
+  return {
+    plan_id: PLAN_ID,
+    include_budget: true,
+    show_members: false,
+    include_notes: true,
+    has_password: false,
+    view_count: 0,
+    revoked: false,
+    created_at: NOW,
+    mode: 'latest',
+    frozen_version_id: null,
+    show_map: true,
+    ...overrides,
+  };
+}
+
+function renderTeam(role: 'owner' | 'participant'): void {
+  render(
+    <TestServices>
+      <MemoryRouter>
+        <TeamTab planId={PLAN_ID} permissions={makePermissions(role)} />
+      </MemoryRouter>
+    </TestServices>,
+  );
+}
+
+describe('团队页 · 分享链接权限与配置展示', () => {
+  beforeEach(() => {
+    fakeServer.install();
+    fakeServer.reset();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    fakeServer.uninstall();
+  });
+
+  it('participant 只看到自己的链接、不出现加载失败，创建时没有成员名单选项且默认值为推荐值', async () => {
+    seedBase([
+      seededLink({
+        id: 'sl_owner',
+        token: 'tok_owner',
+        created_by: OWNER_ID,
+        show_map: false,
+        expires_at: null,
+      }),
+      seededLink({
+        id: 'sl_part',
+        token: 'tok_part',
+        created_by: PART_ID,
+        include_budget: false,
+        include_notes: false,
+        show_members: true,
+        mode: 'frozen',
+        frozen_version_id: 'iv_1',
+        expires_at: '2035-01-01T00:00:00.000Z',
+      }),
+    ]);
+    signIn('part@share.local');
+    renderTeam('participant');
+
+    await screen.findByTestId('member-row-mem_part_share');
+    expect(screen.queryByTestId('team-load-error')).toBeNull();
+    const section = await screen.findByTestId('share-links-section');
+    expect(within(section).getByTestId('share-link-sl_part')).toBeTruthy();
+    expect(within(section).queryByTestId('share-link-sl_owner')).toBeNull();
+    const legacyConfig = screen.getByTestId('share-link-config-sl_part').textContent ?? '';
+    expect(legacyConfig).toContain('不含预算');
+    expect(legacyConfig).toContain('含成员名单');
+    expect(legacyConfig).toContain('不含备注');
+    expect(legacyConfig).toContain('冻结版本');
+    expect(legacyConfig).toContain('显示地图');
+    // participant 视角不显示创建者列
+    expect(legacyConfig).not.toContain('创建者');
+
+    fireEvent.click(screen.getByTestId('create-share-link'));
+    expect(screen.queryByTestId('share-show-members')).toBeNull();
+    expect(screen.queryByTestId('share-show-map')).toBeNull();
+    expect(screen.queryByText('包含备注')).toBeNull();
+    expect((screen.getByTestId('share-mode-latest') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('share-include-budget') as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByTestId('share-include-budget'));
+    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+
+    await screen.findByTestId('team-notice');
+    expect(screen.getByTestId('team-notice').textContent).toContain('分享链接已创建');
+    await waitFor(() => expect(fakeServer.state.shareLinks.length).toBe(3));
+    const created = fakeServer.state.shareLinks[2]!;
+    expect(created.created_by).toBe(PART_ID);
+    expect(created.include_budget).toBe(false);
+    expect(created.show_members).toBe(false);
+    expect(created.include_notes).toBe(true);
+    expect(created.show_map).toBe(true);
+    expect(created.mode).toBe('latest');
+    expect(typeof created.expires_at).toBe('string');
+    expect(Date.parse(created.expires_at ?? '')).toBeGreaterThan(Date.now() + 6 * 86_400_000);
+
+    // 新链接直接出现在列表：配置完整、有「新创建」标记，不再出现重复的「新链接已生成」框
+    const row = await screen.findByTestId(`share-link-${created.id}`);
+    expect(screen.queryByTestId('new-share-link')).toBeNull();
+    expect(screen.queryByText(/新链接已生成/)).toBeNull();
+    const config = screen.getByTestId(`share-link-config-${created.id}`).textContent ?? '';
+    expect(config).toContain('不含预算');
+    expect(config).toContain('不含成员名单');
+    expect(config).toContain('含备注');
+    expect(config).toContain('跟随最新');
+    expect(config).toContain('显示地图');
+    expect(within(row).getByTestId('share-link-new-badge')).toBeTruthy();
+    // 复制/展示的是解析后的完整 URL，而不是相对路径
+    const urlCode = row.querySelector('code')?.textContent ?? '';
+    expect(urlCode).toBe(`${window.location.origin}/s/${created.token}`);
+  });
+
+  it('owner 看到全部链接、显示创建者，并可撤销 participant 创建的链接', async () => {
+    seedBase([
+      seededLink({
+        id: 'sl_owner',
+        token: 'tok_owner',
+        created_by: OWNER_ID,
+        show_members: false,
+        include_notes: true,
+        include_budget: true,
+        show_map: false,
+      }),
+      seededLink({
+        id: 'sl_part',
+        token: 'tok_part',
+        created_by: PART_ID,
+        include_notes: false,
+      }),
+    ]);
+    signIn('owner@share.local');
+    renderTeam('owner');
+
+    await screen.findByTestId('member-row-mem_owner_share');
+    expect(screen.queryByTestId('team-load-error')).toBeNull();
+    expect(await screen.findByTestId('share-link-sl_owner')).toBeTruthy();
+    expect(screen.getByTestId('share-link-sl_part')).toBeTruthy();
+
+    const ownerConfig = screen.getByTestId('share-link-config-sl_owner').textContent ?? '';
+    expect(ownerConfig).toContain('含预算估算');
+    expect(ownerConfig).toContain('不含成员名单');
+    expect(ownerConfig).toContain('含备注');
+    expect(ownerConfig).toContain('跟随最新');
+    expect(ownerConfig).toContain('不显示地图');
+    expect(ownerConfig).toContain('创建者：张三');
+
+    const partConfig = screen.getByTestId('share-link-config-sl_part').textContent ?? '';
+    expect(partConfig).toContain('不含备注');
+    expect(partConfig).toContain('创建者：王五');
+
+    // 管理角色可撤销其他成员创建的链接
+    const partRow = screen.getByTestId('share-link-sl_part');
+    fireEvent.click(within(partRow).getByRole('button', { name: '撤销' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('share-link-sl_part')).toBeNull();
+    });
+    expect(fakeServer.state.shareLinks.find((link) => link.id === 'sl_part')?.revoked).toBe(true);
+  });
+
+  it('默认有效期为 7 天后；点「设为永久」清空后创建 → 请求显式发送 expires_at: null', async () => {
+    seedBase();
+    signIn('owner@share.local');
+    renderTeam('owner');
+
+    await screen.findByTestId('member-row-mem_owner_share');
+    fireEvent.click(await screen.findByTestId('create-share-link'));
+    const dateInput = screen.getByTestId('share-expires-date') as HTMLInputElement;
+    expect(dateInput.value).toMatch(/^\d{4}年\d{2}月\d{2}日$/);
+    fireEvent.click(screen.getByTestId('share-expires-permanent'));
+    expect(screen.getByText('已清空：链接永久有效。')).toBeTruthy();
+    expect(screen.queryByTestId('share-expires-permanent')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '创建' }));
+
+    await waitFor(() => expect(fakeServer.state.shareLinks.length).toBe(1));
+    expect(fakeServer.state.shareLinks[0]?.expires_at).toBeUndefined();
+    const post = fakeServer.requests.find(
+      (request) => request.method === 'POST' && request.path === `/api/plans/${PLAN_ID}/share-links`,
+    );
+    expect(post?.body).toMatchObject({ expires_at: null });
+  });
+});

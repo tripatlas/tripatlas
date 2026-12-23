@@ -2,7 +2,7 @@
 /**
  * 分享出口与快照语义（§2.10）+ 分享页地图开关。
  * ---------------------------------------------------------------
- * - 分享对话框能选「冻结当前版本」/「在地图上看」，选择真的变成数据层参数与请求体；
+ * - 分享对话框保留「冻结当前版本」等精简选项，默认值真的变成数据层参数与请求体；
  * - 页头「分享」菜单里只有「复制分享链接」，没有「下载单文件 HTML」；
  * - 分享页地图开关来自服务端 DTO（`public_meta.show_map`），不再本地构造 DTO。
  */
@@ -63,7 +63,7 @@ function makePermissions(): Permissions {
 }
 
 /** 构造一份公开 DTO 字面量（不经任何本地构造器）。 */
-function makeDto(showMap: boolean): PublicPlanDTO {
+function makeDto(showMap: boolean, includesBudget = false): PublicPlanDTO {
   const trip = buildEditTrip();
   return {
     plan_public: {
@@ -96,10 +96,11 @@ function makeDto(showMap: boolean): PublicPlanDTO {
       transit_details: trip.transit_details,
       phases: [],
     },
+    ...(includesBudget ? { budget_items: trip.budget_items } : {}),
     public_meta: {
       share_id: 'sl_1',
       generated_at: NOW,
-      includes_budget: false,
+      includes_budget: includesBudget,
       show_members: false,
       include_notes: true,
       show_map: showMap,
@@ -139,7 +140,7 @@ describe('分享对话框：快照语义与地图开关', () => {
     fakeServer.uninstall();
   });
 
-  it('选「冻结当前版本」+ 关掉「在地图上看」→ createShareLink 收到 mode/show_map', async () => {
+  it('精简后的创建对话框：默认含预算/显示地图/含备注/不含成员名单/7 天有效期；可切冻结版本', async () => {
     render(
       <MemoryRouter>
         <TestAppProviders>
@@ -151,22 +152,33 @@ describe('分享对话框：快照语义与地图开关', () => {
     fireEvent.click(await screen.findByTestId('create-share-link'));
 
     expect((screen.getByTestId('share-mode-latest') as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId('share-show-map') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('share-include-budget') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('share-show-members') as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByTestId('share-expires-date')).toBeTruthy();
+    // 旧选项已移除
+    expect(screen.queryByTestId('share-show-map')).toBeNull();
+    expect(screen.queryByText('包含备注')).toBeNull();
+    expect(screen.queryByText('在地图上看')).toBeNull();
 
     fireEvent.click(screen.getByTestId('share-mode-frozen'));
-    fireEvent.click(screen.getByTestId('share-show-map'));
     expect((screen.getByTestId('share-mode-frozen') as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByTestId('share-show-map') as HTMLInputElement).checked).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: '创建' }));
 
     await waitFor(() => expect(createShareLink).toHaveBeenCalledTimes(1));
     const [, options] = vi.mocked(createShareLink).mock.calls[0]!;
     expect(options.mode).toBe('frozen');
-    expect(options.show_map).toBe(false);
+    expect(options.show_map).toBe(true);
+    expect(options.include_notes).toBe(true);
+    expect(options.include_budget).toBe(true);
+    expect(options.show_members).toBe(false);
+    // 默认 7 天后的本地 23:59:59 → ISO 字符串
+    expect(typeof options.expires_at).toBe('string');
+    expect(Number.isNaN(Date.parse(String(options.expires_at)))).toBe(false);
+    expect(Date.parse(String(options.expires_at))).toBeGreaterThan(Date.now() + 6 * 86_400_000);
   });
 
-  it('请求体映射：mode 与 show_map 真的进 JSON（服务端 schema 是 .strict）', () => {
+  it('请求体映射：mode / show_map 进 JSON；清空有效期显式发送 expires_at: null', () => {
     const frozen = toCreateShareLinkBody({
       include_budget: true,
       show_members: false,
@@ -176,6 +188,15 @@ describe('分享对话框：快照语义与地图开关', () => {
     });
     expect(frozen).toMatchObject({ mode: 'frozen', show_map: false });
     expect(frozen).not.toHaveProperty('expires_at');
+
+    const permanent = toCreateShareLinkBody({
+      include_budget: true,
+      show_members: false,
+      include_notes: true,
+      expires_at: null,
+    });
+    expect(permanent.expires_at).toBeNull();
+    expect(JSON.parse(JSON.stringify(permanent))).toHaveProperty('expires_at', null);
 
     const defaults = toCreateShareLinkBody({
       include_budget: true,
@@ -305,5 +326,23 @@ describe('分享页「在地图上看」开关', () => {
 
     const mapEl = view.container.querySelector<HTMLElement>('#map');
     expect(mapEl?.style.display).not.toBe('none');
+  });
+
+  it('includes_budget = false 时分享页不渲染「预算」页签；为 true 时照常渲染', async () => {
+    vi.mocked(getPublicPlan).mockResolvedValue(makeDto(true, false));
+    const noBudget = renderShare();
+    expect(await screen.findByText('你正在查看只读分享视图')).toBeTruthy();
+    await waitFor(() => expect(noBudget.container.querySelector('#app')).toBeTruthy(), { timeout: 10000 });
+    expect(noBudget.container.querySelector('#tab-cost')).toBeNull();
+    expect(noBudget.container.querySelector('#costpanel')).toBeNull();
+    expect(noBudget.container.querySelector('label[for="tab-cost"]')).toBeNull();
+    expect(noBudget.container.querySelector('#tab-stay')).not.toBeNull();
+    cleanup();
+
+    vi.mocked(getPublicPlan).mockResolvedValue(makeDto(true, true));
+    const withBudget = renderShare();
+    expect(await screen.findByText('你正在查看只读分享视图')).toBeTruthy();
+    await waitFor(() => expect(withBudget.container.querySelector('#app')).toBeTruthy(), { timeout: 10000 });
+    expect(withBudget.container.querySelector('#tab-cost')).not.toBeNull();
   });
 });

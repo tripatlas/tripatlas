@@ -52,7 +52,7 @@ export interface ShareServiceDeps {
   defaultDays?: number;
 }
 
-/** 分享链接元信息（令牌仅返回给有 `share:manage` 能力的成员）。 */
+/** 分享链接元信息（令牌仅返回给创建者本人或管理角色）。 */
 export interface ShareLinkMeta {
   id: string;
   plan_id: string;
@@ -67,6 +67,8 @@ export interface ShareLinkMeta {
   view_count: number;
   revoked: boolean;
   created_at: string;
+  /** 创建者的成员 id（用于区分仅创建者可见的链接）。 */
+  created_by: string;
   revoked_at: string | null;
   /** 快照语义：`latest`（跟随最新）/ `frozen`（冻结创建时刻的版本）。 */
   mode: ShareMode;
@@ -129,6 +131,7 @@ function toMeta(row: ShareLinkRow, tokenSecret: string, logger: Logger): ShareLi
     view_count: row.view_count,
     revoked: row.revoked === 1,
     created_at: row.created_at,
+    created_by: row.created_by,
     revoked_at: row.revoked_at,
     // 分享模式缺省按 latest 处理，显示地图缺省开启。
     mode: row.mode === 'frozen' ? 'frozen' : 'latest',
@@ -231,14 +234,21 @@ export async function createShareLink(
 }
 
 /**
- * 列出分享链接—— 路由层已要求 `share:manage`，创建者可随时复制同一 URL。
+ * 列出分享链接—— 路由层已做能力/所有权校验，调用方拿到的都是自己可见的链接。
  *
  * @param deps 依赖。
  * @param planId 计划 id。
+ * @param createdByMemberId 仅返回该成员创建的链接（缺省返回全部）。
  */
-export async function listShareLinks(deps: ShareServiceDeps, planId: string): Promise<ShareLinkMeta[]> {
+export async function listShareLinks(
+  deps: ShareServiceDeps,
+  planId: string,
+  createdByMemberId?: string,
+): Promise<ShareLinkMeta[]> {
   const rows = await deps.share.listByPlan(planId);
-  return rows.map((row) => toMeta(row, deps.tokenSecret, deps.logger));
+  const visible =
+    createdByMemberId === undefined ? rows : rows.filter((row) => row.created_by === createdByMemberId);
+  return visible.map((row) => toMeta(row, deps.tokenSecret, deps.logger));
 }
 
 /**

@@ -15,9 +15,13 @@ import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import { OnlineApiError, useOnlineServices } from '../services.js';
 import { publicDtoToTrip } from '../lib/publicDto.js';
+import type { TabKey } from '@tripatlas/core/renderer';
 import type { OnlinePublicPlanDTO } from '../types/share.js';
 import { Icon } from '../components/Icon.js';
 import { TripSurface } from '../components/TripSurface.js';
+
+/** 分享链接不含预算时只渲染行程与总览，不出现空的「预算」页签。 */
+const SHARE_TABS_WITHOUT_BUDGET: readonly TabKey[] = ['trip', 'stay'];
 
 /** 分享页。 */
 export function SharePage(): JSX.Element {
@@ -196,6 +200,7 @@ export function SharePage(): JSX.Element {
           hostRef={hostRef}
           height="100%"
           layout="embedded"
+          tabs={data.public_meta.includes_budget === false ? SHARE_TABS_WITHOUT_BUDGET : undefined}
           mapOpen={mapOpen}
           onMapClose={() => setMapOpen(false)}
         />

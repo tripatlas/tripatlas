@@ -2,7 +2,7 @@
  * 分享链接**管理**路由。
  *
  * 【为什么放在 `modules/plans` 而不是 `modules/share`】
- * 这三个接口需要**计划级能力判定**（`share:manage`），而能力判定要读成员域
+ * 这三个接口需要**计划级能力判定**（看行程/创建用 `itinerary:export`，管理全部链接用 `share:manage`），而能力判定要读成员域
  * （`plan_members`）。若把本文件放进 `modules/share/**`，就会形成
  * `modules/share → modules/members` 的 import —— **直接违反 分享域的模块图禁令 的模块图禁令**
  * （ESLint `no-restricted-imports` + 依赖图自动化测试都会拦下）。
@@ -19,6 +19,7 @@ import { requireCapability, type RbacDeps } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
 import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
+import { hasCapability } from '../../lib/capabilities.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { ShareServiceDeps } from '../share/service.js';
 import { createShareLink, listShareLinks, revokeShareLink } from '../share/service.js';
@@ -57,17 +58,20 @@ export interface ShareLinksDeps extends ShareServiceDeps {
 export function createShareLinksRouter(deps: ShareLinksDeps, rbac: RbacDeps): Router {
   const router = Router();
 
-  // 创建分享链接
+  // 创建分享链接（可查看/导出行程的成员均可创建；非管理角色强制不展示同行人名单）
   router.post(
     '/:planId/share-links',
     requireAuth(rbac),
-    requireCapability(rbac, 'share:manage'),
+    requireCapability(rbac, 'itinerary:export'),
     validateBody(createLinkSchema),
     async (req: Request, res: Response) => {
       const planId = String(req.params['planId']);
       const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
-      if (!member) throw AppError.forbidden({ capability: 'share:manage' }, '你不是该旅行的成员');
-      const body = req.body as z.infer<typeof createLinkSchema>;
+      if (!member) throw AppError.forbidden({ capability: 'itinerary:export' }, '你不是该旅行的成员');
+      const rawBody = req.body as z.infer<typeof createLinkSchema>;
+      const body = hasCapability(member.role, 'share:manage')
+        ? rawBody
+        : { ...rawBody, show_members: false };
       const result = await createShareLink(deps, planId, member.member_id, body);
       // 在线显式开启/变更公开分享的审计；不记录令牌、密码或密文。
       await writeAudit(deps.db, {
@@ -94,25 +98,38 @@ export function createShareLinksRouter(deps: ShareLinksDeps, rbac: RbacDeps): Ro
     },
   );
 
-  // 列出分享链接（仅 share:manage；令牌密文在此解密，创建者可随时复制）
+  // 列出分享链接：管理角色看全部；其他成员只看自己创建的（令牌密文解密后可再次复制）。
   router.get(
     '/:planId/share-links',
     requireAuth(rbac),
-    requireCapability(rbac, 'share:manage'),
+    requireCapability(rbac, 'itinerary:export'),
     async (req: Request, res: Response) => {
-      const items = await listShareLinks(deps, String(req.params['planId']));
+      const planId = String(req.params['planId']);
+      const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
+      if (!member) throw AppError.forbidden({ capability: 'itinerary:export' }, '你不是该旅行的成员');
+      const canManageAll = hasCapability(member.role, 'share:manage');
+      const items = await listShareLinks(deps, planId, canManageAll ? undefined : member.member_id);
       res.status(200).json(items);
     },
   );
 
-  // 撤销分享链接（撤销 ≠ 删除；记录保留，审计链不断）
+  // 撤销分享链接（撤销 ≠ 删除；管理角色可撤销全部，其他成员只能撤销自己创建的）
   router.delete(
     '/:planId/share-links/:linkId',
     requireAuth(rbac),
-    requireCapability(rbac, 'share:manage'),
+    requireCapability(rbac, 'itinerary:export'),
     async (req: Request, res: Response) => {
       const planId = String(req.params['planId']);
       const linkId = String(req.params['linkId']);
+      const member = await deps.members.findByPlanAndUser(planId, req.user!.id);
+      if (!member) throw AppError.forbidden({ capability: 'itinerary:export' }, '你不是该旅行的成员');
+      if (!hasCapability(member.role, 'share:manage')) {
+        const link = await deps.share.findByPlanAndId(planId, linkId);
+        if (!link) throw AppError.notFound('分享链接不存在');
+        if (link.created_by !== member.member_id) {
+          throw AppError.forbidden({ capability: 'share:manage' }, '只能撤销自己创建的分享链接');
+        }
+      }
       const changed = await revokeShareLink(deps, planId, linkId);
       if (changed) {
         await writeAudit(deps.db, {
