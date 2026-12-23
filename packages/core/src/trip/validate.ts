@@ -501,6 +501,17 @@ export function validateTrip(
             } else {
               allTexts.push(m['how']);
             }
+            if (m['from'] !== undefined) {
+              const fromId = m['from'];
+              if (typeof fromId !== 'string' || !fromId.trim() || !(fromId.trim() in placesRaw)) {
+                issues.push({
+                  severity: 'blocking',
+                  code: 'TRIP_MOVE_FROM',
+                  path: `${mp}.from`,
+                  message: `move.from 必须指向 places 中已有的出发地点 id，当前为「${String(fromId ?? '')}」`,
+                });
+              }
+            }
             if (m['duration_min'] !== undefined && !isPositiveInt(m['duration_min'])) {
               issues.push({ severity: 'blocking', code: 'TRIP_MOVE_DURATION', path: `${mp}.duration_min`, message: 'duration_min 必须是正整数（分钟）' });
             }

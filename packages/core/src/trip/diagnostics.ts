@@ -59,11 +59,22 @@ function referencedPlaceKeys(view: TripData): Set<string> | null {
   const keys = new Set<string>();
   let found = false;
   for (const day of view.days) {
-    if (!Array.isArray(day.place_keys)) continue;
-    found = true;
-    for (const key of day.place_keys) {
-      if (key !== ORIGIN_PLACE_KEY) keys.add(key);
+    if (Array.isArray(day.place_keys)) {
+      found = true;
+      for (const key of day.place_keys) if (key !== ORIGIN_PLACE_KEY) keys.add(key);
     }
+    for (const item of day.timeline ?? []) {
+      if (typeof item.ref === 'string' && item.ref.startsWith('place:')) {
+        found = true;
+        const key = item.ref.slice('place:'.length);
+        if (key !== ORIGIN_PLACE_KEY) keys.add(key);
+      }
+    }
+  }
+  for (const segment of view.segments ?? []) {
+    found = true;
+    if (segment.from_key !== ORIGIN_PLACE_KEY) keys.add(segment.from_key);
+    if (segment.to_key !== ORIGIN_PLACE_KEY) keys.add(segment.to_key);
   }
   return found ? keys : null;
 }

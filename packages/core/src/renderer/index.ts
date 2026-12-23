@@ -48,6 +48,7 @@ export * from './format.js';
 export * from './popup.js';
 export type { MapPayload } from './mapPayload.js';
 export { mapDirectory, type MapDirectoryEntry, type MapDirectoryFilter } from './mapDirectory.js';
+export { referencedPlaceKeys } from './mapPayload.js';
 // 投影层：`data-eid` 锚点 ↔ TripData 字段（纯函数、零 DOM）。
 export * from './projection.js';
 // DOM 侧锚点注解器：挂载后打 `data-eid`，并在渲染器重渲染后自动重打（筛完不丢锚点）。

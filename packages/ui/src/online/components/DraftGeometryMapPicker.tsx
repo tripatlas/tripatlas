@@ -6,7 +6,12 @@
  * 保存成功后工作台保持打开，可直接继续选下一个地点；地图不可用时自动回退手工输入弹层。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildMapPayload, mapDirectory, type MapDirectoryEntry } from '@tripatlas/core/renderer';
+import {
+  buildMapPayload,
+  mapDirectory,
+  referencedPlaceKeys,
+  type MapDirectoryEntry,
+} from '@tripatlas/core/renderer';
 import type {
   DraftGeometryReport,
   DraftView,
@@ -21,7 +26,6 @@ import {
 } from './coords/coordinateTargets.js';
 import {
   coordinateGeoStatusOf,
-  coordinateSourceLabel,
   readCoordinateSource,
 } from './coords/CoordinateStatus.js';
 import type { CoordinatePoint } from './coords/coordinateModel.js';
@@ -179,18 +183,23 @@ export function DraftGeometryMapPicker({
       />
     ) : null;
 
-  const coordinatePlaces = draft.payload.places.map((place) => {
-    const status = coordinateGeoStatusOf(place);
-    const source = readCoordinateSource(place);
-    return {
-      key: place.key,
-      name: place.name,
-      status,
-      source,
-      synthetic: isSyntheticPlaceKey(place.key),
-      eligible: status === 'approximate' && !isLockedSource(source),
-    };
-  });
+  // 坐标任务只包含行程实际引用到的地点（步骤 / 时间轴 / 交通段端点），
+  // 排除未列入日程的遗留地点与旧版出发地合成占位。
+  const referencedKeys = referencedPlaceKeys(draft.payload);
+  const coordinatePlaces = draft.payload.places
+    .filter((place) => referencedKeys.has(place.key) && !isSyntheticPlaceKey(place.key))
+    .map((place) => {
+      const status = coordinateGeoStatusOf(place);
+      const source = readCoordinateSource(place);
+      return {
+        key: place.key,
+        name: place.name,
+        status,
+        source,
+        synthetic: false,
+        eligible: status === 'approximate' && !isLockedSource(source),
+      };
+    });
   const placeStateByKey = new Map(coordinatePlaces.map((place) => [place.key, place] as const));
   const approximatePlaces = coordinatePlaces.filter((place) => place.status === 'approximate');
   const unresolvedPlaces = coordinatePlaces.filter((place) => place.status === 'unresolved');
@@ -225,8 +234,7 @@ export function DraftGeometryMapPicker({
   };
   const actionableReportCount = pendingReportItems.length;
 
-  // 目录按日列出地点；把近似 / 未定位地点的快捷操作直接放进对应地点行，
-  // 未出现在日程目录里的地点（如出发地、仅作为交通段端点的地点）统一收在目录末尾。
+  // 目录按日 + 时段列出地点；把近似 / 未定位地点的快捷操作直接放进对应地点行。
   const directoryEntries = useMemo(() => mapDirectory(draft.payload, EMPTY_FILTER), [draft.payload]);
   const firstSpotDayByKey = useMemo(() => {
     const days = new Map<string, number>();
@@ -235,7 +243,6 @@ export function DraftGeometryMapPicker({
     }
     return days;
   }, [directoryEntries]);
-  const leftoverPlaces = coordinatePlaces.filter((place) => !firstSpotDayByKey.has(place.key));
 
   const useCandidate = (placeKey: string, candidate: { lat: number; lng: number }): void => {
     pick.cancel();
@@ -331,32 +338,6 @@ export function DraftGeometryMapPicker({
     if (!place || (place.status !== 'approximate' && place.status !== 'unresolved')) return null;
     return renderPlaceActions(place);
   };
-
-  const leftoverPanel =
-    leftoverPlaces.length > 0 ? (
-      <section className="ta-geo-leftover" data-testid="draft-geo-leftover">
-        <div className="ta-geo-leftover__title">未列入日程的地点</div>
-        <ul className="ta-geo-leftover__list">
-          {leftoverPlaces.map((place) => (
-            <li key={place.key} className="ta-geo-leftover__row" data-testid={`draft-geo-leftover-${place.key}`}>
-              <div className="ta-geo-leftover__main">
-                <span className="ta-geo-leftover__name">
-                  {place.name}
-                  {place.synthetic ? '（出发地）' : ''}
-                </span>
-                <span className={`ta-geo-status-tag ta-geo-status-tag--${place.status}`}>
-                  {place.status === 'exact' ? '精确' : place.status === 'approximate' ? '近似' : '未定位'}
-                </span>
-                {place.source ? (
-                  <span className="ta-geo-leftover__meta">{coordinateSourceLabel(place.source)}</span>
-                ) : null}
-              </div>
-              {renderPlaceActions(place)}
-            </li>
-          ))}
-        </ul>
-      </section>
-    ) : null;
 
   const tasksPanel = (
     <div className="ta-geo-map-tasks" data-testid="draft-geo-map-tasks">
@@ -464,7 +445,6 @@ export function DraftGeometryMapPicker({
         onPickUnavailable={pick.fallbackToManual}
         pickBar={pickBar}
         sheetIntro={tasksPanel}
-        sheetFooter={leftoverPanel}
         renderEntryExtra={renderEntryExtra}
         sheetTitle="选择地点坐标"
         testIdPrefix="draft-geo-map"

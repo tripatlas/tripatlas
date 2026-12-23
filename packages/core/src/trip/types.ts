@@ -87,6 +87,8 @@ export interface TripPlace {
 
 export interface TripMove {
   mode: TripMoveMode;
+  /** 可选：本段出发地点 id（places 中已有的车站/机场/城市/地点）；缺省沿用上一节点。 */
+  from?: string;
   /** 怎么走（简短具体，如「高铁 G 字头 长沙南→张家界西」）。 */
   how: string;
   duration_min?: number;

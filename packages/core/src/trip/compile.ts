@@ -318,6 +318,7 @@ export function normalizeTrip(raw: Trip, plan: TripPlanContext): Trip {
         move && typeof move === 'object'
           ? {
               mode: (MOVE_MODES.includes(move.mode) ? move.mode : 'transit') as TripMoveMode,
+              ...(typeof move.from === 'string' && move.from.trim() ? { from: move.from.trim() } : {}),
               how: typeof move.how === 'string' ? move.how.trim() : '',
               ...(typeof move.duration_min === 'number' ? { duration_min: move.duration_min } : {}),
               ...(move.cost ? { cost: normalizeCost(move.cost) } : {}),
@@ -519,10 +520,16 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
   }> = [];
   let previousNightKey: string | null = null;
 
-  // 出发地坐标来自计划的 origin_coords；未解析时仍保留出发地地点，等待补全。
-  const firstStepHasMove = Boolean(trip.days[0]?.steps[0]?.move);
+  // 新版显式 move.from 直接引用真实地点（如出发车站）；仅旧数据缺少 move.from 时
+  // 才用计划出发地 + origin_coords 合成兼容占位，保证历史草稿路线不丢。
+  const firstStepMove = trip.days[0]?.steps[0]?.move;
+  const firstStepExplicitFrom =
+    firstStepMove && typeof firstStepMove.from === 'string' && resolved[firstStepMove.from]
+      ? firstStepMove.from
+      : null;
+  const needsOriginFallback = Boolean(firstStepMove) && firstStepExplicitFrom === null;
   let originResolved: ResolvedPlace | null = null;
-  if (firstStepHasMove) {
+  if (needsOriginFallback) {
     const originName = plan.origin || '出发地';
     const explicitOrigin = plan.origin_coords ? normalizeTripCoords(plan.origin_coords) : null;
     const hasCoords = explicitOrigin !== null;
@@ -568,7 +575,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     const seenPlaceKeys = new Set<string>();
     let timelineSeq = 0;
 
-    let prevKey: string | null = dayNo === 1 ? (firstStepHasMove ? ORIGIN_PLACE_KEY : null) : previousNightKey;
+    let prevKey: string | null = dayNo === 1 ? (needsOriginFallback ? ORIGIN_PLACE_KEY : null) : previousNightKey;
 
     const addPlaceKey = (key: string): void => {
       if (!placeKeys.includes(key)) placeKeys.push(key);
@@ -596,8 +603,13 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
 
       // 交通段（segment id 直接复用稳定 step id，手工编辑/记一笔/预算节点 key 都随之稳定）
       let stepSegmentId: string | null = null;
-      if (step.move && prevKey && prevKey !== placeKey) {
-        const from = resolved[prevKey];
+      const explicitFrom =
+        step.move && typeof step.move.from === 'string' && resolved[step.move.from]
+          ? step.move.from
+          : null;
+      const fromKey = explicitFrom ?? prevKey;
+      if (step.move && fromKey && fromKey !== placeKey) {
+        const from = resolved[fromKey];
         const move = step.move;
         const style = moveStyle(move);
         const segId = step.id;
@@ -609,7 +621,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
           day_no: dayNo,
           mode: style.mode,
           mode_label: style.label,
-          from_key: prevKey,
+          from_key: fromKey,
           to_key: placeKey,
           how: move.how,
           ...(typeof move.duration_min === 'number' ? { duration: formatDuration(move.duration_min) } : {}),
@@ -640,7 +652,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
           move.first_last ||
           move.ticket_channel
         ) {
-          const ref = `${dayNo}|${prevKey}>${placeKey}`;
+          const ref = `${dayNo}|${fromKey}>${placeKey}`;
           transitDetails[ref] = {
             ...transitDetails[ref],
             ref,
@@ -655,7 +667,7 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
           pushBudget({
             day_no: dayNo,
             category,
-            item: `${style.label} ${from?.name ?? prevKey} → ${place.name}`,
+            item: `${style.label} ${from?.name ?? fromKey} → ${place.name}`,
             low: scaled.low,
             high: scaled.high,
             ...(move.cost.note?.trim() ? { note: move.cost.note.trim() } : {}),
@@ -1102,9 +1114,20 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     budget_items: budgetItems,
   };
 
-  /* ── 9. 未解析/近似坐标提醒（不阻塞） ─────────────────────────────── */
+  /* ── 9. 未解析/近似坐标提醒（不阻塞；只提醒日程实际引用的地点） ────── */
+  const referencedOut = new Set<string>();
+  for (const day of days) {
+    for (const key of day.place_keys) referencedOut.add(key);
+    for (const item of day.timeline ?? []) {
+      if (item.ref.startsWith('place:')) referencedOut.add(item.ref.slice('place:'.length));
+    }
+  }
+  for (const segment of segments) {
+    referencedOut.add(segment.from_key);
+    referencedOut.add(segment.to_key);
+  }
   for (const [id, r] of Object.entries(resolved)) {
-    if (id === ORIGIN_PLACE_KEY) continue;
+    if (id === ORIGIN_PLACE_KEY || !referencedOut.has(id)) continue;
     if (!r.hasCoords) {
       issues.push({
         severity: 'warn',

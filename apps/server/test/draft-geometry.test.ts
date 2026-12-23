@@ -184,6 +184,39 @@ describe('草稿几何：标点与重新解析', () => {
     expect(invalidLat.status).toBe(400);
   });
 
+  it('未列入日程的遗留地点不进入在线解析、报告与提示项', async () => {
+    const geocoder = createFakeGeocoder();
+    const harness = await createHarness({ placeGeocoder: geocoder });
+    harnesses.push(harness);
+    const owner = await registerUser(harness, 'geo-unreferenced@example.com', 'password-123', '拥有者');
+    const trip = buildTripV1('坐标草稿', { days: 2, origin: '杭州', destination: '云岭', spotName: '古村' }) as unknown as {
+      places: Record<string, Record<string, unknown>>;
+    };
+    trip.places['wuzhen-ghost'] = { name: '乌镇镇', type: 'area', city: '桐乡' };
+    const { draftId } = await createPlanAndDraft(harness, owner.token, {
+      trip: trip as unknown as Record<string, unknown>,
+    });
+    const callsBefore = geocoder.calls.length;
+
+    const resolved = await harness
+      .request()
+      .post(`/api/drafts/${draftId}/geocode`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ action: 'resolve' });
+    expect(resolved.status).toBe(200);
+    const report = (resolved.body as {
+      geometry_report: { places: Array<{ place_key: string; outcome: string }> };
+      payload: { places: Array<{ key: string }> };
+    }).geometry_report;
+    expect(report.places.some((place) => place.place_key === 'wuzhen-ghost')).toBe(false);
+    expect(placeOf(resolved.body, 'wuzhen-ghost')?.geo_status).toBe('unresolved');
+    expect(geocoder.calls.slice(callsBefore).some((call) => call.name === '乌镇镇')).toBe(false);
+    const ghostIssues = (
+      resolved.body as { issues: Array<{ path?: string; message?: string }> }
+    ).issues.filter((issue) => issue.path?.includes('wuzhen-ghost') || issue.message?.includes('乌镇镇'));
+    expect(ghostIssues).toEqual([]);
+  });
+
   it('resolve 重新解析 provider 坐标、保留手动坐标并记录审计', async () => {
     const geocoder = createFakeGeocoder();
     const harness = await createHarness({ placeGeocoder: geocoder });

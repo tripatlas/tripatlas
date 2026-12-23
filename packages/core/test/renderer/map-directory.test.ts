@@ -66,6 +66,43 @@ describe('地图跳转目录 mapDirectory', () => {
     expect(after.every((entry) => entry.geo_status === 'unresolved')).toBe(true);
   });
 
+  it('目录条目携带上午 / 下午 / 晚上时段，缺省时不伪造时段', () => {
+    const entries = mapDirectory(trip);
+    const allowed = new Set(['morning', 'afternoon', 'evening']);
+    expect(entries.some((entry) => entry.slot === 'morning')).toBe(true);
+    expect(entries.some((entry) => entry.slot === 'afternoon')).toBe(true);
+    expect(entries.some((entry) => entry.slot === 'evening')).toBe(true);
+    for (const entry of entries) {
+      if (entry.slot !== undefined) expect(allowed.has(entry.slot)).toBe(true);
+    }
+    const data = deepClone(trip);
+    for (const item of data.days[0]!.timeline ?? []) {
+      if ('slot' in item && item.kind !== 'slot') delete (item as { slot?: string }).slot;
+    }
+    for (const entry of mapDirectory(data, { day_no: 1 })) expect(entry.slot).toBeUndefined();
+  });
+
+  it('旧版合成出发地交通段在目录中明确标注出发地', () => {
+    const data = deepClone(trip);
+    const segment = data.segments[0]!;
+    const originKey = '__origin';
+    const fromKey = segment.from_key;
+    const fromPlace = data.places.find((place) => place.key === fromKey)!;
+    segment.from_key = originKey;
+    data.segments.forEach((item) => {
+      if (item.from_key === fromKey) item.from_key = originKey;
+    });
+    data.places.push({
+      ...fromPlace,
+      key: originKey,
+      name: '长沙',
+      type: 'city',
+    });
+    const entry = mapDirectory(data).find((item) => item.kind === 'segment' && item.segment_id === segment.id);
+    expect(entry?.kind).toBe('segment');
+    if (entry?.kind === 'segment') expect(entry.label).toBe('长沙（出发地） → ' + entry.label.split(' → ')[1]);
+  });
+
   it('目录条目带 geo_status：精确 / 近似 / 未解析，交通段按两端合成', () => {
     const data = deepClone(trip);
     const spotKey = data.days[0]!.place_keys[0]!;

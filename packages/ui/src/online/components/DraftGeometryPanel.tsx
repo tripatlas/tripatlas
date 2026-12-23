@@ -1,5 +1,7 @@
 import Button from '@mui/material/Button';
 import type { DraftView } from '../types/drafts';
+import { referencedPlaceKeys } from '@tripatlas/core/renderer';
+import { isSyntheticPlaceKey } from './coords/coordinateTargets';
 import { coordinateGeoStatusOf } from './coords/CoordinateStatus';
 
 export interface DraftGeometryPanelProps {
@@ -12,7 +14,9 @@ export interface DraftGeometryPanelProps {
 /** 草稿评审页的坐标概览：只展示精确 / 近似 / 未定位数量，具体解析与选点在地图选点界面完成。 */
 export function DraftGeometryPanel({ draft, busy = false, readOnly = false, onOpenMap }: DraftGeometryPanelProps) {
   const counts = { exact: 0, approximate: 0, unresolved: 0 };
-  for (const place of Object.values(draft.payload.places)) {
+  const referenced = referencedPlaceKeys(draft.payload);
+  for (const place of draft.payload.places) {
+    if (!referenced.has(place.key) || isSyntheticPlaceKey(place.key)) continue;
     counts[coordinateGeoStatusOf(place)] += 1;
   }
   return (

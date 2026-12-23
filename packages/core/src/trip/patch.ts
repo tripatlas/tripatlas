@@ -108,7 +108,10 @@ export function sliceTripForEdit(
   if (!normalizedScope && text.trim()) {
     trip.days.forEach((day, index) => {
       const ids = new Set<string>();
-      for (const step of day.steps) ids.add(step.place);
+      for (const step of day.steps) {
+        ids.add(step.place);
+        if (step.move?.from) ids.add(step.move.from);
+      }
       if (day.night) {
         ids.add(day.night.area);
         if (day.night.hotel) ids.add(day.night.hotel);
@@ -129,7 +132,10 @@ export function sliceTripForEdit(
   for (const dayNo of related) {
     const day = trip.days[dayNo - 1];
     if (!day) continue;
-    for (const step of day.steps) placeIds.add(step.place);
+    for (const step of day.steps) {
+      placeIds.add(step.place);
+      if (step.move?.from) placeIds.add(step.move.from);
+    }
     if (day.night) {
       placeIds.add(day.night.area);
       if (day.night.hotel) placeIds.add(day.night.hotel);
@@ -200,7 +206,7 @@ const OPS_GUIDE = `可用操作（ops 数组按顺序执行，未涉及的内容
 - {"op":"addDay","day_no":3,"day":{…同上结构…}}（在 day_no 位置插入一天，缺省追加到末尾；按天范围可插在所选日期内或紧邻所选日期之后，可多次使用把所选日期扩成更多天，新增天自动纳入范围）
 - {"op":"removeDay","day_no":2}（至少保留 1 天；整份范围可删任意一天；按天范围只能删除所选日期中的天，可按需多次使用压缩所选日期；若删掉的是最后一天，可同步改写新的最后一天补上返程交通；删除后其余天自动前移、日期与预算重算）
 - {"op":"reorderDay","from_day_no":2,"to_day_no":3}（整份范围任意重排；按天范围只能重排完全落在所选日期内的连续几天）
-金额为人民币元整数、low ≤ high；move/ticket/meal 默认按人，night 默认按组。步骤 id 必须全局唯一（新增步骤可省略 id，由程序生成）。可选 start_time 为 24 小时 HH:MM；steps 的 slot 必须单调 morning→afternoon→evening，step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs（系统会转换），不确定就省略，不要编造；地点 name 用地图可搜索的真实名称，禁止编造「XX餐馆聚集区」「XX住宿片区」「XX镇本地餐馆」等聚合名，餐饮无具体店名时用真实街道 / 美食街 / 商圈名。`;
+金额为人民币元整数、low ≤ high；move/ticket/meal 默认按人，night 默认按组。步骤 id 必须全局唯一（新增步骤可省略 id，由程序生成）；交通段的 move.from 可选，指向 places 中已有的出发地点 id（如出发站、机场或城市），缺省沿用上一节点；涉及出发/到达站时保留该真实地点与坐标。可选 start_time 为 24 小时 HH:MM；steps 的 slot 必须单调 morning→afternoon→evening，step 与餐食时间不得倒退，餐食按早餐→午餐→晚餐；每个地点尽量给出真实坐标 coords: {lat, lng, crs}，优先 gcj02，若只掌握 wgs84 或 bd09 也照实填写 crs（系统会转换），不确定就省略，不要编造；地点 name 用地图可搜索的真实名称，禁止编造「XX餐馆聚集区」「XX住宿片区」「XX镇本地餐馆」等聚合名，餐饮无具体店名时用真实街道 / 美食街 / 商圈名。`;
 
 /**
  * 分层编辑提示词：稳定指令全部在 system（跨请求/跨计划复用前缀缓存），

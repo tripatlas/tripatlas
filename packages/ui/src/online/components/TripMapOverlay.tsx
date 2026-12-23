@@ -18,7 +18,8 @@ import {
   type MapPayload,
 } from '@tripatlas/core/renderer';
 import type { PlaceCard } from '@tripatlas/core/renderer';
-import type { TripData } from '@tripatlas/core/types';
+import { DAY_SLOT_LABELS } from '@tripatlas/core/constants';
+import type { DaySlotKey, TripData } from '@tripatlas/core/types';
 import { MapView } from './MapView.js';
 import { getHostPort } from '../host.js';
 import type { LngLatPoint } from '../lib/mapAdapter.js';
@@ -80,9 +81,25 @@ export interface TripMapOverlayProps {
   collapsible?: boolean;
 }
 
+interface DirectorySlotGroup {
+  slot?: DaySlotKey;
+  entries: MapDirectoryEntry[];
+}
+
 interface DirectoryGroup {
   day_no: number;
-  entries: MapDirectoryEntry[];
+  slots: DirectorySlotGroup[];
+}
+
+const SLOT_ORDER: ReadonlyArray<DaySlotKey | undefined> = [
+  'morning',
+  'afternoon',
+  'evening',
+  undefined,
+];
+
+function slotLabel(slot: DaySlotKey | undefined): string {
+  return slot ? DAY_SLOT_LABELS[slot] : '未分时段';
 }
 
 /** 与地图一致的「当前条目」判定（单点优先于路段聚焦）。 */
@@ -144,12 +161,22 @@ export function TripMapOverlay({
     [data.places],
   );
 
+  // 按日 → 时段（上午 / 下午 / 晚上）分组；时段内保持原目录顺序，跳过空时段。
   const groups = useMemo<DirectoryGroup[]>(() => {
-    const out: DirectoryGroup[] = [];
+    const byDay = new Map<number, MapDirectoryEntry[]>();
     for (const entry of entries) {
-      const last = out[out.length - 1];
-      if (last && last.day_no === entry.day_no) last.entries.push(entry);
-      else out.push({ day_no: entry.day_no, entries: [entry] });
+      const list = byDay.get(entry.day_no);
+      if (list) list.push(entry);
+      else byDay.set(entry.day_no, [entry]);
+    }
+    const out: DirectoryGroup[] = [];
+    for (const [dayNo, dayEntries] of byDay) {
+      const slots: DirectorySlotGroup[] = [];
+      for (const slot of SLOT_ORDER) {
+        const matched = dayEntries.filter((entry) => entry.slot === slot);
+        if (matched.length > 0) slots.push({ ...(slot ? { slot } : {}), entries: matched });
+      }
+      out.push({ day_no: dayNo, slots });
     }
     return out;
   }, [entries]);
@@ -287,7 +314,14 @@ export function TripMapOverlay({
           groups.map((group) => (
             <div className="ta-map-sheet__day" key={group.day_no}>
               <div className="ta-map-sheet__daytitle">第 {group.day_no} 天</div>
-              {group.entries.map((entry) => {
+              {group.slots.map((slotGroup) => (
+                <div
+                  className="ta-map-sheet__slot-group"
+                  key={slotGroup.slot ?? 'none'}
+                  data-slot-group={slotGroup.slot ?? 'none'}
+                >
+                  <div className="ta-map-sheet__slottitle">{slotLabel(slotGroup.slot)}</div>
+                  {slotGroup.entries.map((entry) => {
                 const active = isEntryActive(entry, spotKey, segmentKeys);
                 const info: CoordinatePickTargetInfo | null =
                   entry.kind === 'spot'
@@ -356,6 +390,7 @@ export function TripMapOverlay({
                     data-entry-kind={entry.kind}
                     data-entry-id={entry.id}
                     data-entry-day={group.day_no}
+                    data-entry-slot={entry.slot ?? 'none'}
                     data-active={active ? 'true' : undefined}
                   >
                     {extra ? (
@@ -368,7 +403,9 @@ export function TripMapOverlay({
                     )}
                   </div>
                 );
-              })}
+                  })}
+                </div>
+              ))}
             </div>
           ))
         )}

@@ -139,6 +139,7 @@ export const TRIP_JSON_SCHEMA: Record<string, unknown> = {
                   required: ['mode', 'how'],
                   properties: {
                     mode: { type: 'string', enum: [...TRIP_MOVE_MODES] },
+                    from: { type: 'string' },
                     how: { type: 'string' },
                     duration_min: { type: 'integer', minimum: 1 },
                     cost: costSchema,

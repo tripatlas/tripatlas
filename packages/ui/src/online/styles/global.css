@@ -2555,6 +2555,20 @@ article.daycard > .ta-rec__panel{
   color: var(--sub);
 }
 
+.ta-map-sheet__slot-group{
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ta-map-sheet__slottitle{
+  padding: 2px 2px 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
 .ta-map-sheet__empty{
   margin: 18px 0;
   text-align: center;
@@ -7569,58 +7583,6 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
   background: color-mix(in srgb, var(--accent) 5%, transparent);
-}
-
-.ta-geo-leftover{
-  padding-top: 2px;
-}
-
-.ta-geo-leftover__title{
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--sub);
-  letter-spacing: .01em;
-  margin-bottom: 4px;
-}
-
-.ta-geo-leftover__list{
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ta-geo-leftover__row{
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 0;
-  border-top: 1px dashed var(--line);
-}
-
-.ta-geo-leftover__main{
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ta-geo-leftover__name{
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.ta-geo-leftover__meta{
-  font-size: 11px;
-  color: var(--sub);
 }
 
 .ta-geo-status-tag{

@@ -27,6 +27,22 @@ export interface MapPayload {
   mode_colors: Record<SegmentMode, string>;
 }
 
+/** 行程实际引用到的地点 key 集合（day.place_keys / timeline / 交通段端点）。 */
+export function referencedPlaceKeys(data: TripData): Set<string> {
+  const referenced = new Set<string>();
+  for (const day of data.days ?? []) {
+    for (const key of day.place_keys ?? []) referenced.add(key);
+    for (const item of day.timeline ?? []) {
+      if (item.ref.startsWith('place:')) referenced.add(item.ref.slice('place:'.length));
+    }
+  }
+  for (const segment of data.segments ?? []) {
+    referenced.add(segment.from_key);
+    referenced.add(segment.to_key);
+  }
+  return referenced;
+}
+
 /** 按调用方给出的交通方式配色构建地图载荷。 */
 export function buildMapPayloadWithColors(
   data: TripData,

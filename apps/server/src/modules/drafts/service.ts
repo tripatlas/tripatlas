@@ -694,9 +694,34 @@ export async function updateDraftGeometry(
     rawPlaces && typeof rawPlaces === 'object' && !Array.isArray(rawPlaces)
       ? { ...(rawPlaces as Record<string, unknown>) }
       : {};
+  // 坐标任务只覆盖行程实际引用到的地点（步骤 / move.from / 当晚住地），
+  // 未列入日程的遗留地点不参与批量解析与结果报告。
+  const referencedKeys = new Set<string>();
+  const rawDays = Array.isArray(rawTrip['days']) ? rawTrip['days'] : [];
+  for (const rawDay of rawDays) {
+    if (!rawDay || typeof rawDay !== 'object' || Array.isArray(rawDay)) continue;
+    const day = rawDay as Record<string, unknown>;
+    const rawSteps = Array.isArray(day['steps']) ? day['steps'] : [];
+    for (const rawStep of rawSteps) {
+      if (!rawStep || typeof rawStep !== 'object' || Array.isArray(rawStep)) continue;
+      const step = rawStep as Record<string, unknown>;
+      if (typeof step['place'] === 'string') referencedKeys.add(step['place']);
+      const move = step['move'];
+      if (move && typeof move === 'object' && !Array.isArray(move)) {
+        const from = (move as Record<string, unknown>)['from'];
+        if (typeof from === 'string') referencedKeys.add(from);
+      }
+    }
+    const night = day['night'];
+    if (night && typeof night === 'object' && !Array.isArray(night)) {
+      const record = night as Record<string, unknown>;
+      const stay = typeof record['hotel'] === 'string' ? record['hotel'] : record['area'];
+      if (typeof stay === 'string') referencedKeys.add(stay);
+    }
+  }
   const beforePlaces = new Map<string, GeometryPlaceSnapshot>();
   for (const [key, value] of Object.entries(places)) {
-    if (key.startsWith('__')) continue;
+    if (key.startsWith('__') || !referencedKeys.has(key)) continue;
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
     const record = value as Record<string, unknown>;
     const coords = normalizeTripCoords(record['coords']);
@@ -764,6 +789,8 @@ export async function updateDraftGeometry(
         rawTrip['places'] = places;
       }
     }
+  } else if (input.action === 'resolve') {
+    onlyPlaceKeys = [...beforePlaces.keys()];
   } else if (input.action === 'resolve_approximate') {
     const eligibleKeys = [...beforePlaces.entries()]
       .filter(([, snapshot]) => snapshot.approximate && snapshot.source !== 'manual' && snapshot.source !== 'import')

@@ -342,23 +342,34 @@ describe('地点详情栏 · 共享坐标图标与手工输入弹层', () => {
 });
 
 describe('草稿坐标面板', () => {
-  it('只展示精确 / 近似 / 未定位概览与地图选点入口（含出发地）', () => {
+  it('只统计日程引用地点，不计合成出发地与未列入日程的遗留地点', () => {
     const onOpenMap = vi.fn();
     const payload = buildPayload([
       { lat: 27.9, lng: 112.5, geo_status: 'exact' },
       { lat: 27.92, lng: 112.53, geo_status: 'approximate' },
     ]);
-    payload.places.push({
-      key: '__origin',
-      name: '长沙',
-      type: 'city',
-      place_type: 'city',
-      geo_status: 'approximate',
-      lat: 28.228304,
-      lng: 112.938882,
-    });
+    payload.places.push(
+      {
+        key: '__origin',
+        name: '长沙',
+        type: 'city',
+        place_type: 'city',
+        geo_status: 'approximate',
+        lat: 28.228304,
+        lng: 112.938882,
+      },
+      {
+        key: 'unused-area',
+        name: '乌镇镇',
+        type: 'spot',
+        place_type: 'area',
+        geo_status: 'approximate',
+        lat: 30.745,
+        lng: 120.485,
+      },
+    );
     render(<DraftGeometryPanel draft={makeDraft(payload, [])} busy={false} onOpenMap={onOpenMap} />);
-    expect(screen.getByTestId('draft-geometry-summary').textContent).toBe('精确 1 · 近似 2 · 未定位 0');
+    expect(screen.getByTestId('draft-geometry-summary').textContent).toBe('精确 1 · 近似 1 · 未定位 0');
     expect(screen.queryByTestId('draft-geo-resolve')).toBeNull();
     expect(screen.queryByTestId('draft-geo-result')).toBeNull();
     fireEvent.click(screen.getByTestId('draft-geo-map-open'));
@@ -556,6 +567,19 @@ describe('草稿工作台 · 坐标补全与在线解析', () => {
     // 与完整预览共用同一套地图抽屉（含折叠开关）；桌面侧栏布局由 CSS 隐藏折叠入口
     expect(screen.getByTestId('draft-geo-map-sheet-toggle')).toBeTruthy();
     expect(screen.getByTestId('draft-geo-map-sheet').textContent).toContain('选择地点坐标');
+    // 不再展示「未列入日程的地点」；目录按日 + 时段（上午 / 下午 / 晚上）分组。
+    expect(screen.queryByTestId('draft-geo-leftover')).toBeNull();
+    expect(mapOverlay.querySelector('[data-slot-group="afternoon"]')).toBeNull();
+    expect(
+      [...mapOverlay.querySelectorAll<HTMLElement>('[data-slot-group]')].map((el) =>
+        el.getAttribute('data-slot-group'),
+      ),
+    ).toEqual(['morning', 'evening']);
+    expect(
+      [...mapOverlay.querySelectorAll<HTMLElement>('[data-testid="draft-geo-map-directory"] [data-entry-slot]')].map(
+        (el) => el.getAttribute('data-entry-slot'),
+      ),
+    ).toEqual(['morning', 'evening']);
     fireEvent.click(await screen.findByTestId('draft-geo-map-pick-mao-residence'));
     expect(await screen.findByTestId('draft-map-pick-bar')).toBeTruthy();
     const session1 = await waitFor(() => {

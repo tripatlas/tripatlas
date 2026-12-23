@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyTripOps,
   compileTrip,
   normalizeTrip,
   parseTripOutput,
@@ -105,6 +106,38 @@ describe('行程编译器（张家界黄金样例）', () => {
     const seg4 = result.view.segments.find((s) => s.day_no === 4);
     expect(seg4?.from_key).toBe('zjj-city');
     expect(result.view.places.some((p) => p.key.startsWith('__stay_'))).toBe(false);
+  });
+
+  it('move.from 显式引用出发站时不再合成 __origin，首段从真实地点出发', () => {
+    const withFrom: any = JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN));
+    const firstMove = withFrom.days[0].steps[0].move;
+    firstMove.from = 'changsha-south';
+    expect(validateTrip(withFrom, ZHANGJIAJIE_PLAN).filter((i) => i.severity === 'blocking')).toEqual([]);
+    const normalized = normalizeTrip(withFrom, ZHANGJIAJIE_PLAN);
+    expect(normalized.days[0]?.steps[0]?.move?.from).toBe('changsha-south');
+    const result = compileTrip(normalized, ZHANGJIAJIE_PLAN);
+    expect(result.places['__origin']).toBeUndefined();
+    expect(result.view.places.some((place) => place.key === '__origin')).toBe(false);
+    const firstSegment = result.view.segments.find((segment) => segment.day_no === 1);
+    expect(firstSegment?.from_key).toBe('changsha-south');
+    expect(applyTripOps(normalized, [
+      { op: 'setStepMove', step_id: normalized.days[0]!.steps[0]!.id, move: { ...firstMove, from: 'changsha-south' } },
+    ]).days[0]?.steps[0]?.move?.from).toBe('changsha-south');
+    expect(() =>
+      applyTripOps(normalized, [
+        { op: 'setStepMove', step_id: normalized.days[0]!.steps[0]!.id, move: { ...firstMove, from: 'missing-station' } },
+      ]),
+    ).toThrow(/出发地点不存在/);
+  });
+
+  it('缺少 move.from 的旧数据保留兼容出发地，未知 move.from 被校验拦截', () => {
+    const legacy = normalizeTrip(JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN)), ZHANGJIAJIE_PLAN);
+    const legacyView = compileTrip(legacy, ZHANGJIAJIE_PLAN);
+    expect(legacyView.view.places.some((place) => place.key === '__origin')).toBe(true);
+    const bad: any = JSON.parse(JSON.stringify(ZHANGJIAJIE_GOLDEN));
+    bad.days[0].steps[0].move.from = 'missing-station';
+    const issues = validateTrip(bad, ZHANGJIAJIE_PLAN);
+    expect(issues.some((issue) => issue.code === 'TRIP_MOVE_FROM' && issue.severity === 'blocking')).toBe(true);
   });
 
   it('parseTripOutput 解析模型输出并走通旧导入校验', () => {

@@ -8,7 +8,9 @@
 
 import { SEGMENT_MODE_LABELS } from '../constants/enums.js';
 import { planDayNodes } from '../live/index.js';
-import type { SegmentMode, TripData } from '../types/index.js';
+import type { DaySlotKey, SegmentMode, TripData } from '../types/index.js';
+
+const DIRECTORY_SLOTS: readonly DaySlotKey[] = ['morning', 'afternoon', 'evening'];
 
 /** 跳转目录筛选条件（与渲染器筛选事件 / 地图筛选共用字段）。 */
 export interface MapDirectoryFilter {
@@ -31,6 +33,8 @@ export type MapDirectoryEntry =
       /** 当天内唯一（同地点可在多天重复出现）。 */
       id: string;
       day_no: number;
+      /** 行程时段（上午 / 下午 / 晚上）；缺省表示未分时段。 */
+      slot?: DaySlotKey;
       /** 地点名（与景点卡片名称一致）。 */
       label: string;
       place_key: string;
@@ -41,6 +45,8 @@ export type MapDirectoryEntry =
       kind: 'segment';
       id: string;
       day_no: number;
+      /** 行程时段（上午 / 下午 / 晚上）；缺省表示未分时段。 */
+      slot?: DaySlotKey;
       /** 起终点名称（与交通卡片路线一致，形如 `A → B`）。 */
       label: string;
       /** 交通方式标签（如「高铁」）。 */
@@ -85,6 +91,9 @@ export function mapDirectory(
     if (byDay && day.day_no !== filter?.day_no) continue;
     if (hasDays && !daySet.has(day.day_no)) continue;
     for (const node of planDayNodes(data, day)) {
+      const slot = (DIRECTORY_SLOTS as readonly string[]).includes(node.slot ?? '')
+        ? (node.slot as DaySlotKey)
+        : undefined;
       if (node.kind === 'spot') {
         const ref = node.ref ?? '';
         if (ref.indexOf('place:') !== 0) continue;
@@ -94,6 +103,7 @@ export function mapDirectory(
           kind: 'spot',
           id: `spot:${placeKey}`,
           day_no: day.day_no,
+          ...(slot ? { slot } : {}),
           label: place?.name ?? node.text,
           place_key: placeKey,
           has_coords: Boolean(place && finite(place.lat) && finite(place.lng)),
@@ -109,7 +119,12 @@ export function mapDirectory(
       if (!segment) continue;
       const from = placeIndex.get(segment.from_key);
       const to = placeIndex.get(segment.to_key);
-      const fromName = from?.name ?? segment.from_key;
+      const fromName =
+        segment.from_key === '__origin'
+          ? from
+            ? `${from.name}（出发地）`
+            : '出发地'
+          : from?.name ?? segment.from_key;
       const toName = to?.name ?? segment.to_key;
       const fromStatus = geoStatusOf(from);
       const toStatus = geoStatusOf(to);
@@ -125,6 +140,7 @@ export function mapDirectory(
         kind: 'segment',
         id: `segment:${segmentId}`,
         day_no: day.day_no,
+        ...(slot ? { slot } : {}),
         label: `${fromName} → ${toName}`,
         tag: SEGMENT_MODE_LABELS[segment.mode as SegmentMode] ?? segment.mode,
         segment_id: segmentId,

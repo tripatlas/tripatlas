@@ -121,6 +121,17 @@ function requireText(value: unknown, label: string): string {
   return value.trim();
 }
 
+/** 可选 move.from 必须指向已有地点；返回去空白后的 move。 */
+function requireMoveFrom(trip: Trip, move: TripMove | undefined): void {
+  if (!move || move.from === undefined) return;
+  if (typeof move.from !== 'string' || !move.from.trim()) {
+    throw new TripOpError('move.from 不能为空');
+  }
+  if (!(move.from.trim() in trip.places)) {
+    throw new TripOpError(`交通段出发地点不存在：「${move.from}」`);
+  }
+}
+
 function findDay(trip: Trip, dayNo: number): TripDay {
   if (!Number.isInteger(dayNo) || dayNo < 1 || dayNo > trip.days.length) {
     throw new TripOpError(`找不到第 ${String(dayNo)} 天`);
@@ -201,6 +212,7 @@ function prepareIncomingDay(trip: Trip, raw: TripDay, dayNo: number, used: Set<s
     const step = rawStep as TripStep & { id?: unknown; place?: unknown; do?: unknown; slot?: unknown };
     const place = typeof step.place === 'string' ? step.place.trim() : '';
     if (!place || !(place in trip.places)) throw new TripOpError(`步骤引用了不存在的地点「${String(step.place ?? '')}」`);
+    requireMoveFrom(trip, step.move);
     const doText = requireText(step.do, '步骤 do');
     let id: string;
     if (step.id !== undefined) {
@@ -493,6 +505,7 @@ function applyOne(trip: Trip, op: TripOp): void {
       if (!op.step || typeof op.step.place !== 'string' || !(op.step.place in trip.places)) {
         throw new TripOpError('新增步骤引用了不存在的地点');
       }
+      requireMoveFrom(trip, op.step.move);
       const id = op.step.id ?? nextStepId(trip, op.day_no);
       if (!TRIP_STEP_ID_PATTERN.test(id)) throw new TripOpError(`步骤 id「${id}」格式不合法`);
       for (const d of trip.days) {
@@ -535,7 +548,12 @@ function applyOne(trip: Trip, op: TripOp): void {
       if (op.move === null) delete step.move;
       else {
         if (!(TRIP_MOVE_MODES as readonly string[]).includes(op.move.mode)) throw new TripOpError('未知交通方式');
-        step.move = { ...op.move, how: requireText(op.move.how, '交通说明') };
+        requireMoveFrom(trip, op.move);
+        step.move = {
+          ...op.move,
+          ...(typeof op.move.from === 'string' && op.move.from.trim() ? { from: op.move.from.trim() } : {}),
+          how: requireText(op.move.how, '交通说明'),
+        };
       }
       return;
     }
@@ -591,7 +609,9 @@ function applyOne(trip: Trip, op: TripOp): void {
     case 'removePlace': {
       if (!(op.place_id in trip.places)) throw new TripOpError(`找不到地点「${op.place_id}」`);
       for (const day of trip.days) {
-        if (day.steps.some((s) => s.place === op.place_id)) throw new TripOpError('该地点仍被步骤引用，先移除步骤');
+        if (day.steps.some((s) => s.place === op.place_id || s.move?.from === op.place_id)) {
+          throw new TripOpError('该地点仍被步骤引用，先移除步骤');
+        }
         if (day.night && (day.night.area === op.place_id || day.night.hotel === op.place_id)) {
           throw new TripOpError('该地点仍被住宿引用，先调整当晚住宿');
         }
