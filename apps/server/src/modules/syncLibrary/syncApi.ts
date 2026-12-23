@@ -53,6 +53,7 @@ import {
 } from './checkpoint.js';
 import { materializeServerPlanProjection } from './projectionMaterializer.js';
 import { assertProjectedEntityLimits } from './entityLimits.js';
+import { enrollExistingAccountPlans } from './autoEnroll.js';
 import { SyncLibraryRepository, type LibraryRow } from './repository.js';
 import {
   bindingStagingDir,
@@ -711,24 +712,27 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       const repo = new SyncLibraryRepository(tx);
       const library = await repo.lockLibrary((await repo.ensureLibrary(actor.userId, () => newId('lib'), now)).id);
       if (!library) throw new Error('library missing');
+      // 首次绑定准备：将账号自有的未入库活跃计划基线化进个人计划库。
+      await enrollExistingAccountPlans(tx, repo, library, actor.userId, now, config);
+      const currentLibrary = (await repo.lockLibrary(library.id)) ?? library;
       const sessionId = newId('bind');
       const previewToken = newToken(32);
       const expiresAt = new Date(Date.now() + BINDING_SESSION_TTL_MS).toISOString();
-      const quota = await readQuotaLimits(tx, library.id);
+      const quota = await readQuotaLimits(tx, currentLibrary.id);
       await tx.exec(
         `INSERT INTO sync_binding_sessions
            (id, library_id, user_id, device_id, manifest_hash, epoch, library_seq, preview_token_hash, preview_hash,
             status, merge_stats_json, baseline_ops_json, created_at, expires_at, confirmed_at, cancelled_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 'begun', NULL, NULL, ?, ?, NULL, NULL)`,
-        [sessionId, library.id, actor.userId, actor.deviceId, body.manifest_hash, library.epoch, library.library_seq, sha256(previewToken), now, expiresAt],
+        [sessionId, currentLibrary.id, actor.userId, actor.deviceId, body.manifest_hash, currentLibrary.epoch, currentLibrary.library_seq, sha256(previewToken), now, expiresAt],
       );
       return {
         binding_session_id: sessionId,
-        library_id: library.id,
-        epoch: library.epoch,
-        library_seq: library.library_seq,
-        protocol_version: library.protocol_version ?? SYNC_PROTOCOL_VERSION,
-        merge_rules_version: library.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
+        library_id: currentLibrary.id,
+        epoch: currentLibrary.epoch,
+        library_seq: currentLibrary.library_seq,
+        protocol_version: currentLibrary.protocol_version ?? SYNC_PROTOCOL_VERSION,
+        merge_rules_version: currentLibrary.merge_rules_version ?? SYNC_MERGE_RULES_VERSION,
         preview_token: previewToken,
         expires_at: expiresAt,
         quota,
@@ -1174,8 +1178,6 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
             [planId, library.id, actor.userId, session.id, actor.deviceId, library.library_seq, now, now, now],
           );
         }
-        // 绑定后旧协作邀请全部失效（标记过期），避免旧邀请继续进入已绑定计划。
-        await tx.exec("UPDATE invitations SET expires_at = ? WHERE plan_id = ? AND expires_at > ?", [now, planId, now]);
       }
       if (publishedBindingBlobs.length > 0) {
     await recordPublishedBindingBlobs(tx, {

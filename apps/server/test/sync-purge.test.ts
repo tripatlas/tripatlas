@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { blobPath, blobRootForDataDir } from '../src/blob/store.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 
 function sha256Hex(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -19,21 +20,6 @@ function buildLocalRegisters(
 ): Record<string, unknown> {
   const now = '2026-01-01T00:00:00.000Z';
   return {
-    'plan/title': '彻底清除测试计划',
-    'plan/origin': '昆明',
-    'plan/destinations': ['大理'],
-    'plan/dates': { from: null, to: null },
-    'plan/travelers': 2,
-    'plan/budget': { minYuan: null, maxYuan: null },
-    'plan/preferences': {},
-    'plan/accommodationStandard': null,
-    'plan/memberRoles': [],
-    'plan/notes': null,
-    'plan/lifecycle': { deleted: false, deletedAt: null },
-    'plan/activeVersionId': null,
-    [`member/${ownerMemberId}/profile`]: { displayName: '清除测试用户', seq: 0 },
-    [`member/${ownerMemberId}/role`]: 'owner',
-    [`member/${ownerMemberId}/lifecycle`]: { status: 'active' },
     'expense/exp_purge_1/revision': {
       occurredOn: '2026-01-01',
       phaseId: null,
@@ -110,6 +96,7 @@ describe('已绑定计划彻底清除屏障', () => {
     const bindingSessionId = begin.body.binding_session_id as string;
     const previewToken = begin.body.preview_token as string;
 
+    const exported = await exportPlanRegisters(harness.db, planId);
     const preview = await harness
       .request()
       .post('/api/sync/v1/bind/preview')
@@ -119,7 +106,10 @@ describe('已绑定计划彻底清除屏障', () => {
         preview_token: previewToken,
         manifest_hash: manifestHash,
         local_plans: {
-          [planId]: buildLocalRegisters(ownerMemberId, attachmentId, sha256, bytes.length),
+          [planId]: {
+            ...exported.registers,
+            ...buildLocalRegisters(ownerMemberId, attachmentId, sha256, bytes.length),
+          },
         },
       });
     expect(preview.status).toBe(200);
@@ -150,7 +140,11 @@ describe('已绑定计划彻底清除屏障', () => {
     const libraryId = confirm.body.library_id as string;
     const oldEpoch = Number(confirm.body.epoch);
     const oldSeq = Number(confirm.body.library_seq);
-    const baselineOps = Number(confirm.body.baseline_ops);
+    const baselineRows = await harness.db.query<{ count: number | string }>(
+      'SELECT COUNT(*) AS count FROM sync_ops WHERE library_id = ? AND plan_id = ?',
+      [libraryId, planId],
+    );
+    const baselineOps = Number(baselineRows.rows[0]?.count ?? 0);
     expect(confirm.body.bound_plan_ids).toContain(planId);
     expect(baselineOps).toBeGreaterThan(0);
 

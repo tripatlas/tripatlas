@@ -6,30 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { authorOp, SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION, type SyncOp } from '@tripatlas/sync';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
+import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 
 const PG_URL = process.env.TEST_DATABASE_URL?.trim() ?? '';
 const OP_COUNT_PER_REPLICA = 20;
 const REPLICAS = ['perf-r1', 'perf-r2', 'perf-r3'] as const;
-
-function registers(ownerMemberId: string, title: string): Record<string, unknown> {
-  return {
-    'plan/title': title,
-    'plan/origin': '上海',
-    'plan/destinations': ['杭州'],
-    'plan/dates': { from: null, to: null },
-    'plan/travelers': 2,
-    'plan/budget': { minYuan: null, maxYuan: null },
-    'plan/preferences': {},
-    'plan/accommodationStandard': null,
-    'plan/memberRoles': [],
-    'plan/notes': null,
-    'plan/lifecycle': { deleted: false, deletedAt: null },
-    'plan/activeVersionId': null,
-    [`member/${ownerMemberId}/profile`]: { displayName: '性能基线用户', seq: 0 },
-    [`member/${ownerMemberId}/role`]: 'owner',
-    [`member/${ownerMemberId}/lifecycle`]: { status: 'active' },
-  };
-}
 
 async function setup(harness: Harness, suffix: string) {
   const owner = await registerUser(harness, `scale-${suffix}@example.com`);
@@ -50,6 +31,7 @@ async function setup(harness: Harness, suffix: string) {
   expect(begin.status).toBe(201);
   const bindingSessionId = String(begin.body.binding_session_id);
   const previewToken = String(begin.body.preview_token);
+  const exported = await exportPlanRegisters(harness.db, plan.planId);
   const preview = await harness
     .request()
     .post('/api/sync/v1/bind/preview')
@@ -58,7 +40,7 @@ async function setup(harness: Harness, suffix: string) {
       binding_session_id: bindingSessionId,
       preview_token: previewToken,
       manifest_hash: manifestHash,
-      local_plans: { [plan.planId]: registers(plan.ownerMemberId, `规模基线计划-${suffix}`) },
+      local_plans: { [plan.planId]: exported.registers },
     });
   expect(preview.status).toBe(200);
   const confirm = await harness

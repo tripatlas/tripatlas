@@ -157,14 +157,14 @@ describe('同步计划归属与绑定防护', () => {
     expect(results.map((item) => item['status'])).toEqual(['rejected_permanent', 'rejected_permanent']);
     expect(results.map((item) => item['code'])).toEqual(['FORBIDDEN', 'FORBIDDEN']);
     expect((results[0]?.['details'] as Record<string, unknown>)['reason']).toBe('plan_bound_to_other_library');
-    expect((results[1]?.['details'] as Record<string, unknown>)['reason']).toBe('plan_owned_by_other_account');
+    expect((results[1]?.['details'] as Record<string, unknown>)['reason']).toBe('plan_bound_to_other_library');
 
     const victimAfter = await harness.request().get(`/api/plans/${victimUnbound.planId}`).set(auth(victim.token));
     expect(victimAfter.body['name']).toBe('未绑定受害计划');
     const victimBoundRow = await harness.db.query<{ name: string }>('SELECT name FROM plans WHERE id = ?', [
       victimBound.planId,
     ]);
-    expect(victimBoundRow.rows[0]?.name).toBe('计划-victim-bound');
+    expect(victimBoundRow.rows[0]?.name).toBe('已绑定受害计划');
     expect(victimBinding.libraryId).not.toBe(attackerBinding.libraryId);
 
     // 成员移除自身：权限须基于应用前投影（应用后成员已 left）。
@@ -245,14 +245,13 @@ describe('同步计划归属与绑定防护', () => {
       });
     expect(previewOwned.status).toBe(403);
     expect(previewOwned.body['error']['code']).toBe('FORBIDDEN');
-    expect(previewOwned.body['error']['details']['reason']).toBe('plan_owned_by_other_account');
+    expect(previewOwned.body['error']['details']['reason']).toBe('plan_bound_to_other_library');
 
     await harness.db.exec(
-      `INSERT INTO plan_library_bindings
-         (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
-          bound_at, created_at, updated_at)
-       VALUES (?, ?, ?, NULL, NULL, 0, ?, ?, ?)`,
-      [attackerPlan.planId, victimBinding.libraryId, attacker.userId, nowIso(), nowIso(), nowIso()],
+      `UPDATE plan_library_bindings
+          SET library_id = ?, owner_user_id = ?, updated_at = ?
+        WHERE plan_id = ?`,
+      [victimBinding.libraryId, attacker.userId, nowIso(), attackerPlan.planId],
     );
     const previewOtherLibrary = await harness
       .request()
@@ -267,12 +266,14 @@ describe('同步计划归属与绑定防护', () => {
     expect(previewOtherLibrary.status).toBe(403);
     expect(previewOtherLibrary.body['error']['details']['reason']).toBe('plan_bound_to_other_library');
 
+    const racer = await registerUser(harness, 'guard-racer@example.com');
+    const racerDevice = await issueDevice(harness, racer.token, 'racer-device');
     const racePlanId = 'plan_race_new_1';
-    const sessionB = await beginBind(harness, attackerDevice, 'attacker-race');
+    const sessionB = await beginBind(harness, racerDevice, 'attacker-race');
     const previewRace = await harness
       .request()
       .post('/api/sync/v1/bind/preview')
-      .set(auth(attackerDevice))
+      .set(auth(racerDevice))
       .send({
         binding_session_id: sessionB.sessionId,
         preview_token: sessionB.previewToken,
@@ -289,7 +290,7 @@ describe('同步计划归属与绑定防护', () => {
     const confirmRace = await harness
       .request()
       .post('/api/sync/v1/bind/confirm')
-      .set(auth(attackerDevice))
+      .set(auth(racerDevice))
       .send({
         binding_session_id: sessionB.sessionId,
         preview_token: sessionB.previewToken,

@@ -23,6 +23,7 @@ import {
   transferBoundPlanOwnership,
   type BoundPlanOwnershipTransferResult,
 } from '../syncLibrary/ownershipTransfer.js';
+import { enrollNewPlanIfAccountLibrary } from '../syncLibrary/autoEnroll.js';
 import { PlanRepository, type PlanRow, type PlanSortField } from './repository.js';
 
 /** 计划服务依赖。 */
@@ -311,7 +312,9 @@ export async function createPlan(
         { memberId, displayName: ownerDisplayName, seq: 1, role: 'owner', status: 'active' },
       ]),
     );
-    void tx;
+    // 已启用个人同步库的账号：新建计划默认直接进入个人库。
+    const autoEnrollConfig = (deps as PlanServiceDeps & { config?: import('../../config.js').Config }).config;
+    await enrollNewPlanIfAccountLibrary(tx, userId, planId, createdAt, autoEnrollConfig);
   });
 
   const row = await deps.plans.findById(planId);

@@ -111,9 +111,21 @@ async function seedBoundPlan(
       `INSERT INTO plan_library_bindings
          (plan_id, library_id, owner_user_id, binding_session_id, bound_by_device_id, baseline_seq,
           bound_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)
+       ON CONFLICT (plan_id) DO UPDATE SET
+         library_id = excluded.library_id,
+         owner_user_id = excluded.owner_user_id,
+         binding_session_id = excluded.binding_session_id,
+         bound_by_device_id = NULL,
+         baseline_seq = excluded.baseline_seq,
+         updated_at = excluded.updated_at`,
       [planId, library.id, userId, bindingSessionId, lastSeq, now, now, now],
     );
+    const seededOps = await tx.query<{ count: number | string }>(
+      'SELECT COUNT(*) AS count FROM sync_ops WHERE library_id = ? AND plan_id = ?',
+      [library.id, planId],
+    );
+    baselineOps = Number(seededOps.rows[0]?.count ?? 0);
     await repo.upsertState({
       libraryId: library.id,
       epoch: library.epoch,
@@ -984,11 +996,12 @@ describe('绑定计划命令层', () => {
       });
     expect(accepted.status).toBe(200);
 
-    const unbound = await createPlan(harness, ownerToken, '未绑定计划');
+    const freshOwner = await registerUser(harness, 'unbound-baseline@example.com');
+    const unbound = await createPlan(harness, freshOwner.token, '未绑定计划');
     const unboundBaseline = await harness
       .request()
       .get(`/api/plans/${unbound.planId}/sync-commands/baseline`)
-      .set('Authorization', `Bearer ${ownerToken}`);
+      .set('Authorization', `Bearer ${freshOwner.token}`);
     expect(unboundBaseline.status).toBe(409);
     expect(unboundBaseline.body['error']['details']['reason']).toBe('plan_not_bound');
   });

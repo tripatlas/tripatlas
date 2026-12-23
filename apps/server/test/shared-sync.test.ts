@@ -276,7 +276,6 @@ describe('共享计划同步 API', () => {
     expect(noAuth.status).toBe(401);
 
     for (const [device, role] of [
-      [ownerDevice, 'owner'],
       [adminDevice, 'admin'],
       [partDevice, 'participant'],
     ] as const) {
@@ -289,6 +288,11 @@ describe('共享计划同步 API', () => {
       expect(plans[0]!['role']).toBe(role);
       expect(plans[0]!['member_id']).toBe(`m_${role === 'participant' ? 'part' : role}`);
     }
+
+    // 所有者走自己的个人同步库，不出现在共享副本列表。
+    const ownerList = await harness.request().get('/api/sync/v1/shared/plans').set(auth(ownerDevice));
+    expect(ownerList.status).toBe(200);
+    expect(ownerList.body['plans']).toEqual([]);
 
     const outsiderList = await harness.request().get('/api/sync/v1/shared/plans').set(auth(outsiderDevice));
     expect(outsiderList.status).toBe(200);
@@ -368,7 +372,7 @@ describe('共享计划同步 API', () => {
     expect((adminPlan['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
 
     // 所有者创建由自己付款的账单。
-    const ownerExpense = await push(ownerDevice, [pushOp(libraryId, 'm_owner', [
+    const ownerExpense = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
       { register: 'expense/exp_owner_1/revision', value: expenseRevision('m_owner', 12_000, '所有者午餐') },
     ], 'test:owner')]);
     expect((ownerExpense['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
@@ -402,7 +406,7 @@ describe('共享计划同步 API', () => {
     const snapshot = await harness
       .request()
       .get(`/api/sync/v1/shared/plans/${planId}/snapshot`)
-      .set(auth(ownerDevice));
+      .set(auth(adminDevice));
     expect(snapshot.status).toBe(200);
     const planRegisters = snapshot.body['snapshot']['plans'][planId]['registers'] as Record<string, unknown>;
     expect(planRegisters['expense/exp_part_1/revision']).toBeTruthy();
@@ -461,7 +465,7 @@ describe('共享计划同步 API', () => {
     const pushed = await push(partDevice, [op]);
     expect((pushed['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
 
-    for (const device of [partDevice, ownerDevice]) {
+    for (const device of [partDevice, adminDevice]) {
       const download = await harness
         .request()
         .get(`/api/sync/v1/shared/plans/${planId}/blobs/${sha}`)
@@ -471,6 +475,12 @@ describe('共享计划同步 API', () => {
       expect(Buffer.compare(download.body as Buffer, bytes)).toBe(0);
     }
 
+    const ownerDownload = await harness
+      .request()
+      .get(`/api/sync/v1/shared/plans/${planId}/blobs/${sha}`)
+      .set(auth(ownerDevice));
+    expect(ownerDownload.status).toBe(403);
+
     const outsiderDownload = await harness
       .request()
       .get(`/api/sync/v1/shared/plans/${planId}/blobs/${sha}`)
@@ -479,15 +489,15 @@ describe('共享计划同步 API', () => {
   });
 
   it('重复推送同一操作按幂等返回 duplicate，不重复增长序号', async () => {
-    const op = pushOp(libraryId, 'm_owner', [
-      { register: 'expense/exp_idem/revision', value: expenseRevision('m_owner', 3_300, '幂等测试') },
+    const op = pushOp(libraryId, 'm_admin', [
+      { register: 'expense/exp_idem/revision', value: expenseRevision('m_admin', 3_300, '幂等测试') },
     ], 'test:idem');
-    const first = await push(ownerDevice, [op]);
+    const first = await push(adminDevice, [op]);
     const firstResult = (first['results'] as Array<Record<string, unknown>>)[0]!;
     expect(firstResult['status']).toBe('accepted');
     const firstSeq = Number(firstResult['library_seq']);
 
-    const second = await push(ownerDevice, [op]);
+    const second = await push(adminDevice, [op]);
     const secondResult = (second['results'] as Array<Record<string, unknown>>)[0]!;
     expect(secondResult['status']).toBe('duplicate');
     expect(Number(secondResult['library_seq'])).toBe(firstSeq);
@@ -667,12 +677,12 @@ describe('共享计划同步 API', () => {
     const originalLimit = harness.config.syncMaxMembersPerPlan;
     harness.config.syncMaxMembersPerPlan = activeCount;
     try {
-      const op = pushOp(libraryId, 'm_owner', [
+      const op = pushOp(libraryId, 'm_admin', [
         { register: 'member/m_limit_over/profile', value: { displayName: '超限成员', seq: 99 } },
         { register: 'member/m_limit_over/role', value: 'participant' },
         { register: 'member/m_limit_over/lifecycle', value: { status: 'active' } },
       ], 'test:limit');
-      const result = await push(ownerDevice, [op]);
+      const result = await push(adminDevice, [op]);
       const first = (result['results'] as Array<Record<string, unknown>>)[0]!;
       expect(first['status']).toBe('rejected_retryable');
       expect(first['code']).toBe('SYNC_QUOTA_EXCEEDED');

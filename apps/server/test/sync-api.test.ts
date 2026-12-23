@@ -10,7 +10,6 @@ import {
   authorResolution,
   createMergeState,
   listConflicts,
-  planRegisterPath,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
   type MergeState,
@@ -18,26 +17,7 @@ import {
 } from '@tripatlas/sync';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
-
-function buildLocalRegisters(ownerMemberId: string, title: string): Record<string, unknown> {
-  return {
-    [planRegisterPath('title')]: title,
-    [planRegisterPath('origin')]: '昆明',
-    [planRegisterPath('destinations')]: ['大理'],
-    [planRegisterPath('dates')]: { from: null, to: null },
-    [planRegisterPath('travelers')]: 2,
-    [planRegisterPath('budget')]: { minYuan: null, maxYuan: null },
-    [planRegisterPath('preferences')]: {},
-    [planRegisterPath('accommodationStandard')]: null,
-    [planRegisterPath('memberRoles')]: [],
-    [planRegisterPath('notes')]: null,
-    [planRegisterPath('lifecycle')]: { deleted: false, deletedAt: null },
-    [planRegisterPath('activeVersionId')]: null,
-    [`member/${ownerMemberId}/profile`]: { displayName: '同步测试用户', seq: 0 },
-    [`member/${ownerMemberId}/role`]: 'owner',
-    [`member/${ownerMemberId}/lifecycle`]: { status: 'active' },
-  };
-}
+import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 
 interface PulledOp {
   library_seq: number;
@@ -116,9 +96,11 @@ describe('同步协议 v1 API', () => {
     bindingSessionId = String(begin.body['binding_session_id']);
     previewToken = String(begin.body['preview_token']);
     expect(begin.body['epoch']).toBe(1);
-    expect(begin.body['library_seq']).toBe(0);
+    // 首次绑定准备会将账号已有的自有计划基线化入个人库。
+    expect(Number(begin.body['library_seq'])).toBeGreaterThan(0);
     expect(begin.body['merge_rules_version']).toBe(SYNC_MERGE_RULES_VERSION);
 
+    const exported = await exportPlanRegisters(harness.db, planId);
     const preview = await api()
       .post('/api/sync/v1/bind/preview')
       .set(auth(deviceToken))
@@ -126,12 +108,12 @@ describe('同步协议 v1 API', () => {
         binding_session_id: bindingSessionId,
         preview_token: previewToken,
         manifest_hash: 'manifest-v1',
-        local_plans: { [planId]: buildLocalRegisters(ownerMemberId, '客户端标题') },
+        local_plans: { [planId]: exported.registers },
       });
     expect(preview.status).toBe(200);
     previewHash = String(preview.body['preview_hash']);
     baselineOps = Number(preview.body['baseline_ops_count']);
-    expect(baselineOps).toBeGreaterThan(0);
+    expect(baselineOps).toBe(0);
     expect(preview.body['stats']['localPlans']).toBe(1);
 
     const confirm = await api()
@@ -148,6 +130,11 @@ describe('同步协议 v1 API', () => {
     expect(Number(confirm.body['baseline_ops'])).toBe(baselineOps);
     expect(confirm.body['idempotent']).toBe(false);
     baselineSeq = Number(confirm.body['library_seq']);
+    const baselineCount = await harness.db.query<{ count: number | string }>(
+      'SELECT COUNT(*) AS count FROM sync_ops WHERE library_id = ? AND plan_id = ?',
+      [libraryId, planId],
+    );
+    baselineOps = Number(baselineCount.rows[0]?.count ?? 0);
     expect(baselineSeq).toBe(baselineOps);
   });
 
@@ -209,8 +196,8 @@ describe('同步协议 v1 API', () => {
 
     const plan = await api().get(`/api/plans/${planId}`).set(auth(owner.token));
     expect(plan.status).toBe(200);
-    expect(plan.body['name']).toBe('客户端标题');
-    expect(plan.body['origin']).toBe('昆明');
+    expect(plan.body['name']).toBe('旧在线标题');
+    expect(plan.body['origin']).toBe('');
   });
 
   it('确认幂等、预览期间库变化返回 PREVIEW_STALE、缺少本地 owner 与取消会话', async () => {
@@ -237,7 +224,7 @@ describe('同步协议 v1 API', () => {
     expect(badBegin.status).toBe(201);
     const badSession = String(badBegin.body['binding_session_id']);
     const badToken = String(badBegin.body['preview_token']);
-    const registers = buildLocalRegisters(ownerMemberId, '缺 owner 计划');
+    const registers = (await exportPlanRegisters(harness.db, planId)).registers;
     delete registers[`member/${ownerMemberId}/role`];
     const badPreview = await api()
       .post('/api/sync/v1/bind/preview')
@@ -272,6 +259,7 @@ describe('同步协议 v1 API', () => {
     const staleSession = String(staleBegin.body['binding_session_id']);
     const staleToken = String(staleBegin.body['preview_token']);
     expect(staleSession).not.toBe(bindingSessionId);
+    const staleRegisters = await exportPlanRegisters(harness.db, planId);
     const stalePreview = await api()
       .post('/api/sync/v1/bind/preview')
       .set(auth(deviceToken))
@@ -279,7 +267,7 @@ describe('同步协议 v1 API', () => {
         binding_session_id: staleSession,
         preview_token: staleToken,
         manifest_hash: 'manifest-stale',
-        local_plans: { [planId]: buildLocalRegisters(ownerMemberId, '陈旧预览标题') },
+        local_plans: { [planId]: staleRegisters.registers },
       });
     expect(stalePreview.status).toBe(200);
     const stalePreviewHash = String(stalePreview.body['preview_hash']);

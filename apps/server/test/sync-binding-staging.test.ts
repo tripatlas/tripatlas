@@ -10,6 +10,7 @@ import {
   registerUser,
   type Harness,
 } from './helpers/harness.js';
+import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 
 function sha256Hex(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -23,21 +24,6 @@ function buildLocalRegisters(
 ): Record<string, unknown> {
   const now = '2026-01-01T00:00:00.000Z';
   return {
-    'plan/title': '绑定暂存测试计划',
-    'plan/origin': '昆明',
-    'plan/destinations': ['大理'],
-    'plan/dates': { from: null, to: null },
-    'plan/travelers': 2,
-    'plan/budget': { minYuan: null, maxYuan: null },
-    'plan/preferences': {},
-    'plan/accommodationStandard': null,
-    'plan/memberRoles': [],
-    'plan/notes': null,
-    'plan/lifecycle': { deleted: false, deletedAt: null },
-    'plan/activeVersionId': null,
-    [`member/${ownerMemberId}/profile`]: { displayName: '暂存测试用户', seq: 0 },
-    [`member/${ownerMemberId}/role`]: 'owner',
-    [`member/${ownerMemberId}/lifecycle`]: { status: 'active' },
     'expense/exp_stage_1/revision': {
       occurredOn: '2026-01-01',
       phaseId: null,
@@ -104,6 +90,7 @@ describe('首次绑定 blob 暂存与发布', () => {
     expect(begin.status).toBe(201);
     const bindingSessionId = begin.body.binding_session_id as string;
     const previewToken = begin.body.preview_token as string;
+    const exported = await exportPlanRegisters(harness.db, planId);
     const preview = await harness
       .request()
       .post('/api/sync/v1/bind/preview')
@@ -113,7 +100,10 @@ describe('首次绑定 blob 暂存与发布', () => {
         preview_token: previewToken,
         manifest_hash: manifestHash,
         local_plans: {
-          [planId]: buildLocalRegisters(ownerMemberId, attachmentId, sha256, bytes.length),
+          [planId]: {
+            ...exported.registers,
+            ...buildLocalRegisters(ownerMemberId, attachmentId, sha256, bytes.length),
+          },
         },
       });
     expect(preview.status).toBe(200);
@@ -158,11 +148,17 @@ describe('首次绑定 blob 暂存与发布', () => {
     expect(missingConfirm.body.error.details.reason).toBe('staged_blob_missing');
     expect(missingConfirm.body.error.details.missing_hashes).toEqual([setup.sha256]);
 
-    const beforeBind = await harness.db.query<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM plan_library_bindings WHERE plan_id = ?',
+    const beforeConfirm = await harness.db.query<{
+      count: number | string;
+      binding_session_id: string | null;
+    }>(
+      `SELECT COUNT(*) AS count,
+              MAX(binding_session_id) AS binding_session_id
+         FROM plan_library_bindings WHERE plan_id = ?`,
       [setup.planId],
     );
-    expect(Number(beforeBind.rows[0]?.count ?? 0)).toBe(0);
+    expect(Number(beforeConfirm.rows[0]?.count ?? 0)).toBe(1);
+    expect(beforeConfirm.rows[0]?.binding_session_id).toBeNull();
 
     const upload = await harness
       .request()

@@ -1,34 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  memberRegisterPath,
-  planRegisterPath,
-} from '@tripatlas/sync';
 import { createHarness, registerUser, createPlan, type Harness } from './helpers/harness.js';
 import {
   rebuildLibraryProjection,
   runProjectionMaintenance,
   verifyLibraryProjection,
 } from '../src/modules/syncLibrary/projectionMaintenance.js';
-
-function buildLocalRegisters(ownerMemberId: string, title: string): Record<string, unknown> {
-  return {
-    [planRegisterPath('title')]: title,
-    [planRegisterPath('origin')]: '昆明',
-    [planRegisterPath('destinations')]: ['大理'],
-    [planRegisterPath('dates')]: { from: null, to: null },
-    [planRegisterPath('travelers')]: 2,
-    [planRegisterPath('budget')]: { minYuan: null, maxYuan: null },
-    [planRegisterPath('preferences')]: {},
-    [planRegisterPath('accommodationStandard')]: null,
-    [planRegisterPath('memberRoles')]: [],
-    [planRegisterPath('notes')]: null,
-    [planRegisterPath('lifecycle')]: { deleted: false, deletedAt: null },
-    [planRegisterPath('activeVersionId')]: null,
-    [memberRegisterPath(ownerMemberId, 'profile')]: { displayName: '投影测试用户', seq: 0 },
-    [memberRegisterPath(ownerMemberId, 'role')]: 'owner',
-    [memberRegisterPath(ownerMemberId, 'lifecycle')]: { status: 'active' },
-  };
-}
+import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 
 describe('投影维护与一致性校验', () => {
   let harness: Harness;
@@ -63,6 +40,7 @@ describe('投影维护与一致性校验', () => {
     expect(begin.status).toBe(201);
     libraryId = begin.body.library_id as string;
 
+    const exported = await exportPlanRegisters(harness.db, planId);
     const preview = await harness
       .request()
       .post('/api/sync/v1/bind/preview')
@@ -71,7 +49,7 @@ describe('投影维护与一致性校验', () => {
         binding_session_id: begin.body.binding_session_id,
         preview_token: begin.body.preview_token,
         manifest_hash: 'projection-manifest',
-        local_plans: { [planId]: buildLocalRegisters(ownerMemberId, '投影基线标题') },
+        local_plans: { [planId]: exported.registers },
       });
     expect(preview.status).toBe(200);
 
@@ -135,14 +113,14 @@ describe('投影维护与一致性校验', () => {
       'SELECT name, revision FROM plans WHERE id = ?',
       [planId],
     );
-    expect(planRow.rows[0]?.name).toBe('投影基线标题');
+    expect(planRow.rows[0]?.name).toBe('投影维护计划');
     expect(Number(planRow.rows[0]?.revision)).not.toBe(999999);
 
     const memberRow = await harness.db.query<{ display_name: string }>(
       'SELECT display_name FROM plan_members WHERE plan_id = ? AND member_id = ?',
       [planId, ownerMemberId],
     );
-    expect(memberRow.rows[0]?.display_name).toBe('投影测试用户');
+    expect(memberRow.rows[0]?.display_name).toBe('测试用户');
 
     const conflictRows = await harness.db.query<{ conflict_id: string }>(
       'SELECT conflict_id FROM sync_conflicts WHERE library_id = ? AND plan_id = ?',

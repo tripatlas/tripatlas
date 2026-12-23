@@ -305,11 +305,12 @@ describe('多人协作收尾', () => {
       expect(snapshot.status).toBe(403);
       expect(snapshot.body.error.details.reason).toBe('shared_plan_not_member');
     }
-    // 所有者设备仍可访问。
+    // 所有者走个人同步库，不能通过共享副本端点访问自己的计划。
     const ownerSnapshot = await api
       .get(`/api/sync/v1/shared/plans/${planId}/snapshot`)
       .set(auth(ownerDevice));
-    expect(ownerSnapshot.status).toBe(200);
+    expect(ownerSnapshot.status).toBe(403);
+    expect(ownerSnapshot.body.error.details.reason).toBe('shared_plan_not_member');
 
     // 再邀请一名成员，所有者解绑其账号链接：成员仍 active 但立即失去共享访问。
     const second = await registerUser(harness, 'bound-second@example.com', 'password-123', '第二成员');

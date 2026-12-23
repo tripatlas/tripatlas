@@ -488,10 +488,18 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
   });
 
   it('未绑定计划的 MCP 正式写回沿用在线服务并可幂等重试', async () => {
+    // 使用尚未启用个人同步库的新账号，计划保持未绑定状态。
+    const fresh = await registerUser(harness, 'wb-unbound@example.com', 'password-123', '未绑定用户');
+    const freshMcp = await harness
+      .request()
+      .post('/api/me/mcp-token')
+      .set('Authorization', `Bearer ${fresh.token}`);
+    expect(freshMcp.status).toBe(201);
+    const freshMcpToken = String(freshMcp.body['token']);
     const created = await harness
       .request()
       .post('/api/plans')
-      .set('Authorization', `Bearer ${ownerToken}`)
+      .set('Authorization', `Bearer ${fresh.token}`)
       .send({
         name: '未绑定写回测试',
         origin: '昆明',
@@ -503,7 +511,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     expect(created.status).toBe(201);
     const unboundPlanId = String(created.body['id']);
 
-    const first = await callTool(ownerMcpToken, 'create_version', {
+    const first = await callTool(freshMcpToken, 'create_version', {
       plan_id: unboundPlanId,
       trip: buildTrip('未绑定首版'),
       client_mutation_id: 'online-version-1',
@@ -512,7 +520,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     expect(first.content?.['write_path']).toBe('online');
     const versionId = String(first.content?.['version_id']);
     expect(versionId).not.toBe('');
-    const replay = await callTool(ownerMcpToken, 'create_version', {
+    const replay = await callTool(freshMcpToken, 'create_version', {
       plan_id: unboundPlanId,
       trip: buildTrip('未绑定首版'),
       client_mutation_id: 'online-version-1',
@@ -520,7 +528,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     expect(replay.isError).toBe(false);
     expect(replay.content?.['version_id']).toBe(versionId);
 
-    const draft = await callTool(ownerMcpToken, 'create_draft', {
+    const draft = await callTool(freshMcpToken, 'create_draft', {
       plan_id: unboundPlanId,
       trip: buildTrip('未绑定的草稿'),
       base_version_id: versionId,
@@ -528,7 +536,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     });
     expect(draft.isError).toBe(false);
     const draftId = String(draft.content?.['draft_id']);
-    const adopted = await callTool(ownerMcpToken, 'adopt_draft', {
+    const adopted = await callTool(freshMcpToken, 'adopt_draft', {
       draft_id: draftId,
       expected_active_version_id: versionId,
       client_mutation_id: 'online-adopt-1',
@@ -536,7 +544,7 @@ describe('MCP 与平台 AI 对已绑定计划的正式写回', () => {
     expect(adopted.isError).toBe(false);
     expect(adopted.content?.['write_path']).toBe('online');
     expect(adopted.content?.['version_no']).toBe(2);
-    const replayAdopt = await callTool(ownerMcpToken, 'adopt_draft', {
+    const replayAdopt = await callTool(freshMcpToken, 'adopt_draft', {
       draft_id: draftId,
       expected_active_version_id: versionId,
       client_mutation_id: 'online-adopt-1',

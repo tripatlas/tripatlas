@@ -10,26 +10,7 @@ import {
 } from '@tripatlas/sync';
 
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
-
-function buildLocalRegisters(ownerMemberId: string, title: string): Record<string, unknown> {
-  return {
-    'plan/title': title,
-    'plan/origin': '昆明',
-    'plan/destinations': ['大理'],
-    'plan/dates': { from: null, to: null },
-    'plan/travelers': 2,
-    'plan/budget': { minYuan: null, maxYuan: null },
-    'plan/preferences': {},
-    'plan/accommodationStandard': null,
-    'plan/memberRoles': [],
-    'plan/notes': null,
-    'plan/lifecycle': { deleted: false, deletedAt: null },
-    'plan/activeVersionId': null,
-    [`member/${ownerMemberId}/profile`]: { displayName: '检查点测试用户', seq: 0 },
-    [`member/${ownerMemberId}/role`]: 'owner',
-    [`member/${ownerMemberId}/lifecycle`]: { status: 'active' },
-  };
-}
+import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 
 interface BoundContext {
   ownerToken: string;
@@ -63,6 +44,7 @@ async function bindLibrary(harness: Harness): Promise<BoundContext> {
   const bindingSessionId = String(begin.body.binding_session_id);
   const previewToken = String(begin.body.preview_token);
 
+  const exported = await exportPlanRegisters(harness.db, created.planId);
   const preview = await harness
     .request()
     .post('/api/sync/v1/bind/preview')
@@ -71,7 +53,7 @@ async function bindLibrary(harness: Harness): Promise<BoundContext> {
       binding_session_id: bindingSessionId,
       preview_token: previewToken,
       manifest_hash: manifestHash,
-      local_plans: { [created.planId]: buildLocalRegisters(created.ownerMemberId, '检查点测试') },
+      local_plans: { [created.planId]: exported.registers },
     });
   expect(preview.status).toBe(200);
 
@@ -86,14 +68,19 @@ async function bindLibrary(harness: Harness): Promise<BoundContext> {
       preview_hash: preview.body.preview_hash,
     });
   expect(confirm.status).toBe(200);
+  const libraryId = String(confirm.body.library_id);
+  const opRows = await harness.db.query<{ count: number | string }>(
+    'SELECT COUNT(*) AS count FROM sync_ops WHERE library_id = ? AND plan_id = ?',
+    [libraryId, created.planId],
+  );
   return {
     ownerToken: owner.token,
     deviceToken,
     planId: created.planId,
     ownerMemberId: created.ownerMemberId,
-    libraryId: String(confirm.body.library_id),
+    libraryId,
     libraryEpoch: Number(confirm.body.epoch ?? 1),
-    baselineOps: Number(confirm.body.baseline_ops),
+    baselineOps: Number(opRows.rows[0]?.count ?? 0),
     baselineSeq: Number(confirm.body.library_seq),
   };
 }

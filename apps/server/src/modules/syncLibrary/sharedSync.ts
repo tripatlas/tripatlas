@@ -95,6 +95,8 @@ async function findMembership(executor: SqlReader, planId: string, userId: strin
   const libraryRows = await executor.query<LibraryRow>('SELECT * FROM plan_libraries WHERE id = ?', [binding.library_id]);
   const library = libraryRows.rows[0];
   if (!library) return null;
+  // 计划所有者使用自己的个人计划库同步；/shared 仅服务协作成员副本。
+  if (binding.owner_user_id === userId) return null;
 
   const linked = await executor.query<{ member_id: string; role: MemberRole | string }>(
     `SELECT pm.member_id, pm.role
@@ -118,18 +120,6 @@ async function findMembership(executor: SqlReader, planId: string, userId: strin
     };
   }
 
-  if (binding.owner_user_id === userId) {
-    const owner = await executor.query<{ member_id: string }>(
-      `SELECT member_id FROM plan_members
-        WHERE plan_id = ? AND role = 'owner' AND status = 'active'
-        ORDER BY seq ASC, member_id ASC LIMIT 1`,
-      [planId],
-    );
-    const ownerRow = owner.rows[0];
-    if (ownerRow) {
-      return { planId, binding, library, memberId: ownerRow.member_id, role: 'owner', userId };
-    }
-  }
   return null;
 }
 

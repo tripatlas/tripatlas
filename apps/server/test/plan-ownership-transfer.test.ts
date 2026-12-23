@@ -12,6 +12,7 @@ import { authorOp, type CausalContext } from '@tripatlas/sync';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { blobPath, blobRootForDataDir } from '../src/blob/store.js';
+import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
 
 const harnesses: Harness[] = [];
@@ -50,31 +51,15 @@ async function countRows(harness: Harness, sql: string, params: unknown[] = []):
   return Number(row?.c ?? 0);
 }
 
-function buildLocalRegisters(
+function buildExtraRegisters(
   ownerMemberId: string,
   attachmentId: string,
   attachmentSha256: string,
   byteSize: number,
-  title: string,
   fileName: string,
 ): Record<string, unknown> {
   const now = '2026-02-01T00:00:00.000Z';
   return {
-    'plan/title': title,
-    'plan/origin': '昆明',
-    'plan/destinations': ['大理'],
-    'plan/dates': { from: null, to: null },
-    'plan/travelers': 2,
-    'plan/budget': { minYuan: null, maxYuan: null },
-    'plan/preferences': {},
-    'plan/accommodationStandard': null,
-    'plan/memberRoles': [],
-    'plan/notes': null,
-    'plan/lifecycle': { deleted: false, deletedAt: null },
-    'plan/activeVersionId': null,
-    [`member/${ownerMemberId}/profile`]: { displayName: '迁移所有者', seq: 0 },
-    [`member/${ownerMemberId}/role`]: 'owner',
-    [`member/${ownerMemberId}/lifecycle`]: { status: 'active' },
     'expense/exp_transfer_1/revision': {
       occurredOn: '2026-02-01',
       phaseId: null,
@@ -149,6 +134,7 @@ async function bindWithAttachment(
   const bindingSessionId = String(begin.body.binding_session_id);
   const previewToken = String(begin.body.preview_token);
 
+  const exported = await exportPlanRegisters(harness.db, planId);
   const preview = await api
     .post('/api/sync/v1/bind/preview')
     .set(auth(deviceToken))
@@ -157,14 +143,16 @@ async function bindWithAttachment(
       preview_token: previewToken,
       manifest_hash: manifestHash,
       local_plans: {
-        [planId]: buildLocalRegisters(
-          ownerMemberId,
-          attachmentId,
-          sha256,
-          bytes.length,
-          title,
-          fileName,
-        ),
+        [planId]: {
+          ...exported.registers,
+          ...buildExtraRegisters(
+            ownerMemberId,
+            attachmentId,
+            sha256,
+            bytes.length,
+            fileName,
+          ),
+        },
       },
     });
   expect(preview.status).toBe(200);
