@@ -134,7 +134,7 @@ describe('AI 配置 · 模型目录维护', () => {
     );
     const refreshCatalog = vi.fn(async () => refreshed);
     const adapter = makeAdapter({ getCatalog: vi.fn(async () => view({ lastError: '最近一次失败原因' })), refreshCatalog });
-    render(<AiConfigProfiles adapter={adapter} scope="personal" testIdPrefix="catalog" />);
+    render(<AiConfigProfiles adapter={adapter} scope="platform" testIdPrefix="catalog" />);
 
     await waitFor(() => expect(screen.getByTestId('catalog-catalog')).toBeTruthy());
     expect(screen.getByText('模型目录维护')).toBeTruthy();
@@ -145,7 +145,7 @@ describe('AI 配置 · 模型目录维护', () => {
     expect(screen.getByTestId('catalog-catalog-auto-status').textContent).toContain('已开启（每 24 小时）');
     expect(screen.getByTestId('catalog-catalog-next-refresh').textContent).toContain('2026-12-24');
     expect(screen.getByTestId('catalog-catalog-last-error').textContent).toContain('最近一次失败原因');
-    // 普通个人范围不显示自动更新编辑控件。
+    // 平台管理员未提供自动更新维护接口时不显示编辑控件。
     expect(screen.queryByTestId('catalog-catalog-save-auto')).toBeNull();
 
     const refreshButton = screen.getByTestId('catalog-catalog-refresh') as HTMLButtonElement;
@@ -173,6 +173,17 @@ describe('AI 配置 · 模型目录维护', () => {
 
     await waitFor(() => expect(screen.getByTestId('catalog-catalog')).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId('catalog-catalog-origin').textContent).toContain('本地缓存'));
+
+    // 平台范围区块顺序：生成设置 → 配额限制 → 模型目录维护 → 模型配置，操作按钮归属模型配置。
+    const ids = ['catalog-generation-settings', 'catalog-quota-settings', 'catalog-catalog', 'catalog-model-settings'];
+    const nodes = ids.map((id) => screen.getByTestId(id));
+    for (let index = 0; index < nodes.length - 1; index += 1) {
+      expect(nodes[index]!.compareDocumentPosition(nodes[index + 1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(screen.getByTestId('catalog-model-settings').contains(screen.getByTestId('catalog-save'))).toBe(true);
+    expect(screen.getByTestId('catalog-model-settings').contains(screen.getByTestId('catalog-test'))).toBe(true);
+    expect(screen.getByTestId('catalog-catalog').contains(screen.getByTestId('catalog-catalog-refresh'))).toBe(true);
+
     const autoSwitch = screen.getByTestId('catalog-catalog-auto-enabled') as HTMLInputElement;
     expect(autoSwitch.checked).toBe(true);
     const interval = screen.getByTestId('catalog-catalog-auto-interval') as HTMLInputElement;
@@ -215,7 +226,7 @@ describe('AI 配置 · 模型目录维护', () => {
       getCatalog: vi.fn(async () => view()),
       refreshCatalog,
     });
-    render(<AiConfigProfiles adapter={adapter} scope="personal" testIdPrefix="catalog" />);
+    render(<AiConfigProfiles adapter={adapter} scope="platform" testIdPrefix="catalog" />);
     await waitFor(() => expect(screen.getByTestId('catalog-catalog-origin').textContent).toContain('本地缓存'));
     fireEvent.click(screen.getByTestId('catalog-catalog-refresh'));
     await waitFor(() =>
@@ -224,5 +235,21 @@ describe('AI 配置 · 模型目录维护', () => {
     expect(screen.getByTestId('catalog-catalog-origin').textContent).toContain('本地缓存');
     expect(screen.getByTestId('catalog-catalog-counts').textContent).toContain('1 个模型');
     expect((screen.getByTestId('catalog-catalog-refresh') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('个人范围只读取目录用于表单选项，不渲染管理员维护入口', async () => {
+    const getCatalog = vi.fn(async () => view());
+    const adapter = makeAdapter({
+      getCatalog,
+      refreshCatalog: vi.fn(async () => view()),
+      saveCatalogAutoRefresh: vi.fn(async () => view()),
+    });
+    render(<AiConfigProfiles adapter={adapter} scope="personal" testIdPrefix="catalog" />);
+    await waitFor(() => expect(getCatalog).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId('catalog-model-settings')).toBeTruthy();
+    expect(screen.queryByTestId('catalog-catalog')).toBeNull();
+    expect(screen.queryByTestId('catalog-catalog-refresh')).toBeNull();
+    expect(screen.queryByTestId('catalog-catalog-save-auto')).toBeNull();
+    expect(screen.getByTestId('catalog-model-settings').contains(screen.getByTestId('catalog-save'))).toBe(true);
   });
 });

@@ -249,7 +249,7 @@ describe('模型目录运行时服务', () => {
 });
 
 describe('模型目录维护接口', () => {
-  it('登录用户可读取与刷新共享目录，超管可维护自动更新配置，校验使用当前生效目录', async () => {
+  it('登录用户可读取共享目录但仅超管可刷新与维护自动更新配置，校验使用当前生效目录', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'tripatlas-catalog-api-'));
     tempDirs.push(dir);
     const config = testConfig(dir);
@@ -294,10 +294,18 @@ describe('模型目录维护接口', () => {
       expect(before.status).toBe(400);
       expect(before.body.error.code).toBe('AI_CONFIG_INVALID');
 
-      const refreshed = await harness
+      const userRefresh = await harness
         .request()
         .post('/api/ai-catalog/refresh')
         .set('Authorization', `Bearer ${user.token}`)
+        .send({});
+      expect(userRefresh.status).toBe(403);
+      expect(fetchCount).toBe(0);
+
+      const refreshed = await harness
+        .request()
+        .post('/api/ai-catalog/refresh')
+        .set('Authorization', `Bearer ${admin.token}`)
         .send({});
       expect(refreshed.status).toBe(200);
       expect(refreshed.body.meta.origin).toBe('remote');

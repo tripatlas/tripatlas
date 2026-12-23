@@ -391,8 +391,6 @@ export interface SharedAiServices {
   listMyAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
   /** 在线模型目录（在线宿主提供；本地 / 离线宿主缺省时使用随包内置目录）。 */
   getAiCatalog?(): Promise<AiCatalogView>;
-  /** 触发在线模型目录更新（共享目录，并发请求合并；失败保留原目录）。 */
-  refreshAiCatalog?(): Promise<AiCatalogView>;
   getChannels(planId: string): Promise<AiChannels>;
   getGenerationOptions(planId: string): Promise<AiGenerationOptionsView>;
   /** 当前用户在该计划上进行中的生成任务（用于跨页面/设备接续展示）。 */
@@ -448,7 +446,7 @@ export interface OnlineAdminServices {
   saveAiSettings(input: PlatformAiSettingsInput): Promise<PlatformAiSettingsView>;
   testAiConfig(input: AiConfigTestInput): Promise<AiConnectionTestView>;
   listAiModels(input: AiModelsInput): Promise<AiModelOption[]>;
-  /** 触发在线模型目录更新（与个人入口共用同一目录，失败保留原目录）。 */
+  /** 触发在线模型目录更新（仅超级管理员；失败保留原目录）。 */
   refreshAiCatalog?(): Promise<AiCatalogView>;
   /** 保存模型目录自动更新配置（仅超级管理员）。 */
   saveAiCatalogAutoRefresh?(input: AiCatalogAutoRefreshInput): Promise<AiCatalogView>;

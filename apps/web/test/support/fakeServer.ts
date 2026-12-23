@@ -917,6 +917,10 @@ function fakeUserAiRoute(ctx: Ctx): Response | null {
  return json(fakeAiCatalogView());
  }
  if (path === '/api/ai-catalog/refresh' && method === 'POST') {
+ const user = state.users.find((u) => u.id === userId);
+ if (!user || user.platform_role !== 'super_admin') {
+  return errorRes(403, 'FORBIDDEN', '普通用户无权维护模型目录');
+ }
  fakeAiCatalogMeta.origin = 'remote';
  fakeAiCatalogMeta.lastAttemptAt = now();
  fakeAiCatalogMeta.lastError = null;

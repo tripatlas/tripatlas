@@ -1259,14 +1259,9 @@ export async function listMyAiModels(input: AiModelsInput): Promise<AiModelOptio
   return (await aiApi.listMyModels(input)).models;
 }
 
-/** 读取服务端当前使用的模型目录与维护状态。 */
+/** 读取服务端当前使用的模型目录。 */
 export async function getAiCatalog(): Promise<AiCatalogView> {
   return aiApi.getCatalog();
-}
-
-/** 触发一次模型目录在线更新（需要登录；服务端去重，失败保留已有目录）。 */
-export async function refreshAiCatalog(): Promise<AiCatalogView> {
-  return aiApi.refreshCatalog();
 }
 
 /** 读取平台全部 AI 配置（超管）。 */
@@ -1355,7 +1350,7 @@ export async function adminListAiModels(input: AiModelsInput): Promise<AiModelOp
 /** 触发模型目录在线更新（超管）。 */
 export async function adminRefreshAiCatalog(): Promise<AiCatalogView> {
   try {
-    return await aiApi.refreshCatalog();
+    return await aiApi.adminRefreshCatalog();
   } catch (error) {
     return mapAdminError(error);
   }

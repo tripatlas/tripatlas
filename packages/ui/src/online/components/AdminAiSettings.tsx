@@ -34,13 +34,8 @@ export function AdminAiSettings(): JSX.Element {
           getSettings: () => services.admin.getAiSettings(),
           saveSettings: (input) => services.admin.saveAiSettings(input),
           ...(services.ai.getAiCatalog ? { getCatalog: () => services.ai.getAiCatalog!() } : {}),
-          ...((services.admin.refreshAiCatalog ?? services.ai.refreshAiCatalog)
-            ? {
-                refreshCatalog: () =>
-                  services.admin.refreshAiCatalog
-                    ? services.admin.refreshAiCatalog()
-                    : services.ai.refreshAiCatalog!(),
-              }
+          ...(services.admin.refreshAiCatalog
+            ? { refreshCatalog: () => services.admin.refreshAiCatalog!() }
             : {}),
           ...(services.admin.saveAiCatalogAutoRefresh
             ? {

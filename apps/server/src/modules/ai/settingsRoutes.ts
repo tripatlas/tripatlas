@@ -8,8 +8,8 @@
  *
  * 连通测试与模型列表：`POST /api/me/ai-config/test`、`POST /api/admin/ai-config/test`、
  * `POST /api/me/ai-models`、`POST /api/admin/ai-models`。
- * 模型目录：`GET /api/ai-catalog`、`POST /api/ai-catalog/refresh`、
- * `PUT /api/admin/ai-catalog/auto-refresh`（自动更新配置仅超级管理员可改）。
+ * 模型目录：`GET /api/ai-catalog`（已登录可读）、`POST /api/ai-catalog/refresh`、
+ * `PUT /api/admin/ai-catalog/auto-refresh`（刷新与自动更新维护仅超级管理员可用）。
  * MCP：`GET/POST/DELETE /api/me/mcp-access`、`/api/me/mcp-token`、`GET/PUT /api/admin/mcp-config`。
  */
 import { Router, type Request, type Response } from 'express';
@@ -293,7 +293,7 @@ export function createAiSettingsRouter(deps: AiSettingsRouteDeps): Router {
     res.status(200).json(deps.catalog.getView());
   });
 
-  router.post('/ai-catalog/refresh', auth, async (_req: Request, res: Response) => {
+  router.post('/ai-catalog/refresh', auth, guard, async (_req: Request, res: Response) => {
     res.status(200).json(await deps.catalog.refresh());
   });
 

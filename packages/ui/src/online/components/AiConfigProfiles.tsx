@@ -35,8 +35,8 @@ import type {
   PlatformAiSettingsView,
 } from '../types/ai.js';
 import { formatDateTime } from '../lib/date.js';
+import { AiCatalogMaintenance } from './AiCatalogMaintenance.js';
 import {
-  AI_CATALOG_ORIGIN_LABELS,
   AiConfigFields,
   DEFAULT_AI_FORM_GENERATION,
   aiGenerationInputFromForm,
@@ -63,11 +63,11 @@ export interface AiConfigProfilesAdapter {
   listModels: (input: AiModelsInput) => Promise<AiModelOption[]>;
   getSettings?: () => Promise<PlatformAiSettingsView>;
   saveSettings?: (input: PlatformAiSettingsInput) => Promise<PlatformAiSettingsView>;
-  /** 读取服务端当前模型目录与维护状态（离线 / 本地模式可不提供，使用随包内置目录）。 */
+  /** 读取服务端当前模型目录（离线 / 本地模式可不提供，使用随包内置目录）。 */
   getCatalog?: () => Promise<AiCatalogView>;
-  /** 触发一次在线更新（已登录在线服务提供）。 */
+  /** 触发一次在线更新（仅平台管理员 / 超管提供）。 */
   refreshCatalog?: () => Promise<AiCatalogView>;
-  /** 保存自动更新配置（平台管理员提供，仅超管可调用）。 */
+  /** 保存自动更新配置（仅平台管理员 / 超管提供）。 */
   saveCatalogAutoRefresh?: (input: AiCatalogAutoRefreshInput) => Promise<AiCatalogView>;
 }
 
@@ -125,6 +125,8 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<AiConnectionTestView | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState('');
@@ -438,12 +440,13 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
     if (scope !== 'platform' || !adapter.saveSettings) return;
     const validation = validatePlatformSettings();
     if (validation) {
-      setError(validation);
+      setSettingsNotice(null);
+      setSettingsError(validation);
       return;
     }
     setSettingsBusy(true);
-    setNotice(null);
-    setError(null);
+    setSettingsNotice(null);
+    setSettingsError(null);
     try {
       const saved = await adapter.saveSettings({
         daily_limit: Number(dailyLimit),
@@ -453,9 +456,9 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
       setDailyLimit(String(saved.daily_limit));
       setMaxConcurrency(String(saved.max_concurrency));
       setGeocodeDuringGeneration(geocodingProviders.length > 0 && saved.geocode_during_generation === true);
-      setNotice(successNotice);
+      setSettingsNotice(successNotice);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setSettingsError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setSettingsBusy(false);
     }
@@ -488,7 +491,7 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
     .join(' → ');
   return (
     <>
-      <div className={scope === 'platform' ? 'ta-config-sections' : undefined} style={scope === 'platform' ? { marginTop: 12 } : undefined}>
+      <div className="ta-config-sections" style={{ marginTop: 12 }}>
       {scope === 'platform' ? (
         <section className="ta-config-section" data-testid={`${prefix}-generation-settings`}>
           <div className="ta-config-section__title">生成设置</div>
@@ -557,12 +560,51 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
               以上两项对全部平台配置全局生效，修改后单独保存，不会修改模型配置。
             </span>
           </div>
+          {settingsError ? (
+            <div className="ta-notice ta-notice--danger" data-testid={`${prefix}-settings-error`}>
+              {settingsError}
+            </div>
+          ) : null}
+          {settingsNotice ? (
+            <div className="ta-notice ta-notice--info" data-testid={`${prefix}-settings-notice`}>
+              {settingsNotice}
+            </div>
+          ) : null}
         </section>
       ) : null}
 
-      <section className={scope === 'platform' ? 'ta-config-section' : undefined} data-testid={scope === 'platform' ? `${prefix}-model-settings` : undefined}>
-        {scope === 'platform' ? <div className="ta-config-section__title">模型配置</div> : null}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 12 }} data-testid={`${prefix}-profiles`}>
+      {scope === 'platform' ? (
+        <AiCatalogMaintenance
+          prefix={prefix}
+          view={catalogView}
+          activeCatalog={activeCatalog}
+          loading={catalogLoading}
+          refreshing={catalogRefreshing}
+          saving={catalogSaving}
+          error={catalogError}
+          notice={catalogNotice}
+          canRefresh={Boolean(adapter.refreshCatalog)}
+          canEditAutoRefresh={Boolean(adapter.saveCatalogAutoRefresh)}
+          autoEnabled={autoEnabled}
+          autoIntervalHours={autoIntervalHours}
+          onRefresh={() => void handleRefreshCatalog()}
+          onAutoEnabledChange={(next) => {
+            setAutoEnabled(next);
+            setCatalogNotice(null);
+            setCatalogError(null);
+          }}
+          onAutoIntervalChange={(value) => {
+            setAutoIntervalHours(value);
+            setCatalogNotice(null);
+            setCatalogError(null);
+          }}
+          onSaveAutoRefresh={() => void handleSaveAutoRefresh()}
+        />
+      ) : null}
+
+      <section className="ta-config-section" data-testid={`${prefix}-model-settings`}>
+        <div className="ta-config-section__title">模型配置</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }} data-testid={`${prefix}-profiles`}>
         {profiles.map((profile) => (
           <Button
             key={profile.id}
@@ -651,155 +693,20 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         catalog={activeCatalog}
         catalogMeta={catalogView?.meta ?? null}
       />
-      </section>
-
-      <section className="ta-config-section" data-testid={`${prefix}-catalog`}>
-        <div className="ta-config-section__title">模型目录维护</div>
-        <p className="ta-small ta-muted" style={{ margin: '0 0 8px', lineHeight: 1.8 }}>
-          思考强度档位与模型输出上限来自公开模型目录（models.dev）。随包内置目录保证离线可用；在线服务定时从目录源更新并写入本地缓存，更新失败时继续使用已有目录。
-        </p>
-        <div
-          style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', lineHeight: 1.8 }}
-          data-testid={`${prefix}-catalog-status`}
-        >
-          <span className="ta-small" data-testid={`${prefix}-catalog-origin`}>
-            来源：{catalogView ? AI_CATALOG_ORIGIN_LABELS[catalogView.meta.origin] : '随包内置'}
-          </span>
-          <span className="ta-small" data-testid={`${prefix}-catalog-updated`}>
-            更新时间：{formatDateTime(catalogView?.meta.fetchedAt ?? activeCatalog.payload.fetchedAt)}
-          </span>
-          <span className="ta-small" data-testid={`${prefix}-catalog-counts`}>
-            规模：{activeCatalog.providerCount} 个服务商 · {activeCatalog.modelCount} 个模型
-          </span>
-          <span className="ta-small" data-testid={`${prefix}-catalog-auto-status`}>
-            自动更新：
-            {catalogView
-              ? catalogView.meta.autoRefresh.enabled
-                ? `已开启（每 ${catalogView.meta.autoRefresh.intervalHours} 小时）`
-                : '已关闭'
-              : catalogLoading
-                ? '读取中…'
-                : '离线模式不自动更新'}
-          </span>
-          {catalogView?.meta.nextRefreshAt ? (
-            <span className="ta-small" data-testid={`${prefix}-catalog-next-refresh`}>
-              下次自动更新：{formatDateTime(catalogView.meta.nextRefreshAt)}
-            </span>
-          ) : null}
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10 }}>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => void handleRefreshCatalog()}
-            disabled={catalogRefreshing || !adapter.refreshCatalog}
-            data-testid={`${prefix}-catalog-refresh`}
-          >
-            {catalogRefreshing ? '更新中…' : '立即更新'}
-          </Button>
-          <span className="ta-small ta-muted">
-            {adapter.refreshCatalog
-              ? '从 models.dev 拉取最新目录；服务端对并发请求去重，失败时保留当前目录。'
-              : '当前为离线 / 本地模式，使用随包内置目录；连接在线服务后可在线更新。'}
-          </span>
-        </div>
-        {adapter.saveCatalogAutoRefresh ? (
-          <div style={{ marginTop: 8 }}>
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={autoEnabled}
-                  onChange={(event) => {
-                    setAutoEnabled(event.target.checked);
-                    setCatalogNotice(null);
-                    setCatalogError(null);
-                  }}
-                  disabled={catalogSaving}
-                  inputProps={{ 'data-testid': `${prefix}-catalog-auto-enabled` } as InputHTMLAttributes<HTMLInputElement>}
-                />
-              }
-              label="自动更新模型目录"
-              sx={{ ml: 0 }}
-            />
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
-              <TextField
-                size="small"
-                type="number"
-                label="更新间隔（小时）"
-                value={autoIntervalHours}
-                onChange={(event) => {
-                  setAutoIntervalHours(event.target.value);
-                  setCatalogNotice(null);
-                  setCatalogError(null);
-                }}
-                disabled={!autoEnabled || catalogSaving}
-                helperText={`范围 ${AI_CATALOG_REFRESH_MIN_HOURS}–${AI_CATALOG_REFRESH_MAX_HOURS} 小时`}
-                inputProps={{
-                  min: AI_CATALOG_REFRESH_MIN_HOURS,
-                  max: AI_CATALOG_REFRESH_MAX_HOURS,
-                  'data-testid': `${prefix}-catalog-auto-interval`,
-                } as InputHTMLAttributes<HTMLInputElement>}
-                sx={{ width: 190 }}
-              />
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => void handleSaveAutoRefresh()}
-                disabled={catalogSaving}
-                data-testid={`${prefix}-catalog-save-auto`}
-                sx={{ mt: 0.25 }}
-              >
-                {catalogSaving ? '保存中…' : '保存自动更新配置'}
-              </Button>
-            </div>
-            <div className="ta-small ta-muted" style={{ marginTop: 4, lineHeight: 1.8 }}>
-              自动更新由服务端定时执行，失败后保留已有目录并在下个间隔重试；保存后立即生效，无需重启。
-            </div>
-          </div>
-        ) : (
-          <div className="ta-small ta-muted" style={{ marginTop: 6, lineHeight: 1.8 }}>
-            自动更新由平台管理员统一配置；普通用户可使用上方「立即更新」刷新共享目录。
-          </div>
-        )}
-        {catalogError ? (
-          <div className="ta-notice ta-notice--danger" style={{ marginTop: 8 }} data-testid={`${prefix}-catalog-error`}>
-            {catalogError}
-          </div>
-        ) : null}
-        {catalogView?.meta.lastError ? (
-          <div className="ta-notice ta-notice--warn" style={{ marginTop: 8 }} data-testid={`${prefix}-catalog-last-error`}>
-            最近一次自动更新失败：{catalogView.meta.lastError}
-            {catalogView.meta.lastAttemptAt ? `（${formatDateTime(catalogView.meta.lastAttemptAt)}）` : ''}
-          </div>
-        ) : null}
-        {catalogNotice ? (
-          <div className="ta-notice ta-notice--info" style={{ marginTop: 8 }} data-testid={`${prefix}-catalog-notice`}>
-            {catalogNotice}
-          </div>
-        ) : null}
-      </section>
-      </div>
-
-      {scope === 'platform' ? (
-        <div className="ta-small ta-muted" style={{ marginTop: 10, lineHeight: 1.8 }}>
-          平台 Key 只用于「平台内生成」，不会下发给用户浏览器；用户端不展示平台模型名称。每个来源的单次生成互不回退，平台来源按人按天计数（UTC 日切分，提交即计入）。
-        </div>
-      ) : null}
 
       {error ? (
-        <div className="ta-notice ta-notice--danger" style={{ marginTop: 12 }} data-testid={`${prefix}-error`}>
+        <div className="ta-notice ta-notice--danger" data-testid={`${prefix}-error`}>
           {error}
         </div>
       ) : null}
       {notice ? (
-        <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }} data-testid={`${prefix}-notice`}>
+        <div className="ta-notice ta-notice--info" data-testid={`${prefix}-notice`}>
           {notice}
         </div>
       ) : null}
       {testResult ? (
         <div
           className={testResult.ok ? 'ta-notice ta-notice--info' : 'ta-notice ta-notice--danger'}
-          style={{ marginTop: 12 }}
           data-testid={`${prefix}-test-result`}
         >
           {testResult.ok
@@ -832,6 +739,15 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         <p className="ta-generate-dirty ta-small ta-muted" data-testid={`${prefix}-dirty`}>
           有未保存的修改。
         </p>
+      ) : null}
+      </section>
+
+      </div>
+
+      {scope === 'platform' ? (
+        <div className="ta-small ta-muted" style={{ marginTop: 10, lineHeight: 1.8 }}>
+          平台 Key 只用于「平台内生成」，不会下发给用户浏览器；用户端不展示平台模型名称。每个来源的单次生成互不回退，平台来源按人按天计数（UTC 日切分，提交即计入）。
+        </div>
       ) : null}
 
       {error && confirmRemove ? <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert> : null}

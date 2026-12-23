@@ -131,7 +131,6 @@ export function AccountPage(): JSX.Element {
             test: (input) => services.ai.testMyAiConfig(input),
             listModels: (input) => services.ai.listMyAiModels(input),
             ...(services.ai.getAiCatalog ? { getCatalog: () => services.ai.getAiCatalog!() } : {}),
-            ...(services.ai.refreshAiCatalog ? { refreshCatalog: () => services.ai.refreshAiCatalog!() } : {}),
           }}
         />
         <div style={{ marginTop: 14, fontSize: 12.5, lineHeight: 1.8 }} className="ta-muted">

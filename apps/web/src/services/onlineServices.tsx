@@ -181,7 +181,6 @@ export const webOnlineServices: OnlineServices = {
     testMyAiConfig: (input) => guarded(() => onlineApi.testMyAiConfig(input)),
     listMyAiModels: (input) => guarded(() => onlineApi.listMyAiModels(input)),
     getAiCatalog: () => guarded(() => onlineApi.getAiCatalog()),
-    refreshAiCatalog: () => guarded(() => onlineApi.refreshAiCatalog()),
     getChannels: (planId: string) => guarded(() => getAiChannels(planId)),
     getGenerationOptions: (planId: string) =>
       guarded(() => onlineApi.getAiGenerationOptions(planId)),

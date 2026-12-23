@@ -269,7 +269,7 @@ export const aiApi = {
     request<AiModelsView>('/api/me/ai-models', { method: 'POST', body }),
 
   getCatalog: () => request<AiCatalogView>('/api/ai-catalog'),
-  refreshCatalog: () =>
+  adminRefreshCatalog: () =>
     request<AiCatalogView>('/api/ai-catalog/refresh', { method: 'POST', body: {} }),
 
   adminGetConfigs: () => request<PlatformAiConfigProfileView[]>('/api/admin/ai-configs'),
