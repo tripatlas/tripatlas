@@ -27,6 +27,13 @@
 import { describeEid, EID_ATTRIBUTE } from '@tripatlas/core/renderer';
 import type { TripSlot } from '@tripatlas/core';
 import type { TripData } from '@tripatlas/core/types';
+import {
+  ensureRowActions,
+  trimRowActions,
+  ROW_ACTIONS_CLASS,
+  ROW_CARD_CLASS,
+  ROW_EDITING_CLASS,
+} from './rowActions.js';
 
 /** 行内「+ 添加地点」按钮的 `data-testid`（测试与样式都靠它）。 */
 export const ADD_PLACE_TESTID = 'ti-edit-add-place';
@@ -61,6 +68,9 @@ export const DAY_NOTE_CANCEL_TESTID = 'ti-edit-note-cancel';
 /** 当天备注删除按钮 `data-testid`。 */
 export const DAY_NOTE_DELETE_TESTID = 'ti-edit-note-delete';
 
+/** 地点 / 交通行右上角的编辑图标 `data-testid`（仅编辑模式注入）。 */
+export const EDIT_ROW_TESTID = 'ti-edit-row-edit';
+
 /** 宿主注入节点的标记属性（cleanup 时整体扫掉）。**只标我们自己造的节点**。 */
 const INJECTED_ATTRIBUTE = 'data-ti-edit';
 
@@ -87,8 +97,10 @@ export interface InlineEditHandlers {
   onAddPlace: (dayNo: number, name: string, slot: TripSlot) => void;
   /** 点交通方式标签 → 循环切换该段方式。 */
   onCycleSegmentMode: (segmentId: string) => void;
-  /** 点地点 chip → 打开右侧详情栏。 */
+  /** 点地点 chip / 地点编辑图标 → 打开右侧详情栏。 */
   onSelectPlace: (dayNo: number, placeKey: string) => void;
+  /** 点交通行编辑图标 → 打开交通段详情栏。 */
+  onSelectSegment?: (dayNo: number, segmentId: string) => void;
 }
 
 /** `attachInlineEdit` 的入参。 */
@@ -104,6 +116,38 @@ interface DragSource {
   dayNo: number;
   placeKey: string;
   index: number;
+}
+
+/** 创建内联图标（与定位图标同一套描边参数）。 */
+function createRowIcon(paths: readonly string[]): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'ti-edit-icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '15');
+  svg.setAttribute('height', '15');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  for (const d of paths) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+/** 铅笔（编辑）图标。 */
+function createEditIcon(): SVGSVGElement {
+  return createRowIcon(['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'm15 5 4 4']);
+}
+
+/** 加号（添加地点）图标。 */
+function createPlusIcon(): SVGSVGElement {
+  return createRowIcon(['M12 5v14', 'M5 12h14']);
 }
 
 /** 注入节点的统一外观（内联样式，不新增 `<style>` 块，不污染渲染器 CSS）。 */
@@ -232,8 +276,7 @@ export function attachInlineEdit(
       button.setAttribute('data-day-no', String(dayNo));
       button.setAttribute('title', '添加地点');
       button.setAttribute('aria-label', `给第 ${dayNo} 天添加地点`);
-      button.textContent = '＋ 添加地点';
-      button.style.cssText = INJECTED_STYLE;
+      button.appendChild(createPlusIcon());
       box.appendChild(button);
     }
     // 没有当天备注时，在页脚提供「＋ 备注」入口（有备注时点击备注条本身即可编辑）。
@@ -252,6 +295,49 @@ export function attachInlineEdit(
       noteButton.textContent = '＋ 备注';
       noteButton.style.cssText = INJECTED_STYLE;
       box.appendChild(noteButton);
+    }
+
+    // 每行右上角（定位图标旁）注入编辑图标：地点行打开地点详情，交通行打开交通详情。
+    // 编译器生成的合成地点 / 接驳段不提供编辑入口。
+    for (const row of card.querySelectorAll<HTMLElement>('.nodebody[data-place-key]')) {
+      const placeKey = row.getAttribute('data-place-key') ?? '';
+      if (placeKey === '' || placeKey.startsWith('__')) continue;
+      decorateRowEdit(row, dayNo, 'spot', placeKey, '编辑地点');
+    }
+    for (const mini of card.querySelectorAll<HTMLElement>('.mini[data-segment-id]')) {
+      const segmentId = mini.getAttribute('data-segment-id') ?? '';
+      if (segmentId === '' || segmentId.startsWith('__')) continue;
+      decorateRowEdit(mini, dayNo, 'segment', segmentId, '编辑交通');
+    }
+  };
+
+  /** 在卡片右上角操作槽里补上编辑图标（幂等）。 */
+  const decorateRowEdit = (
+    card: HTMLElement,
+    dayNo: number,
+    kind: 'spot' | 'segment',
+    key: string,
+    label: string,
+  ): void => {
+    card.classList.add(ROW_CARD_CLASS, ROW_EDITING_CLASS);
+    let button = card.querySelector<HTMLButtonElement>(`[data-testid="${EDIT_ROW_TESTID}"]`);
+    if (!button) {
+      const bar = ensureRowActions(card);
+      button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ta-row-action ta-row-action--edit';
+      button.setAttribute('data-testid', EDIT_ROW_TESTID);
+      button.setAttribute(INJECTED_ATTRIBUTE, 'edit-row');
+      button.setAttribute('data-ta-row-action', 'edit');
+      button.setAttribute('data-row-kind', kind);
+      button.setAttribute('data-row-key', key);
+      button.setAttribute('data-day-no', String(dayNo));
+      button.setAttribute('title', label);
+      button.setAttribute('aria-label', label);
+      button.appendChild(createEditIcon());
+      bar.appendChild(button);
+    } else if (button.parentElement?.classList.contains(ROW_ACTIONS_CLASS) !== true) {
+      ensureRowActions(card).appendChild(button);
     }
   };
 
@@ -591,6 +677,18 @@ export function attachInlineEdit(
       openAddInput(addButton);
       return;
     }
+    const editRowButton = target.closest(`[data-testid="${EDIT_ROW_TESTID}"]`);
+    if (editRowButton instanceof HTMLElement) {
+      event.preventDefault();
+      event.stopPropagation();
+      const dayNo = Number(editRowButton.getAttribute('data-day-no'));
+      const kind = editRowButton.getAttribute('data-row-kind');
+      const key = editRowButton.getAttribute('data-row-key') ?? '';
+      if (!Number.isInteger(dayNo) || dayNo < 1 || key === '') return;
+      if (kind === 'spot') options.onSelectPlace(dayNo, key);
+      else if (kind === 'segment') options.onSelectSegment?.(dayNo, key);
+      return;
+    }
     const addNoteButton = target.closest(`[data-testid="${DAY_NOTE_ADD_TESTID}"]`);
     if (addNoteButton instanceof HTMLElement) {
       event.preventDefault();
@@ -781,6 +879,14 @@ export function attachInlineEdit(
       spot.removeAttribute('draggable');
       spot.removeAttribute(DRAGGABLE_ATTRIBUTE);
       spot.classList.remove(DRAGGING_CLASS);
+    }
+    // 编辑图标已撤掉；操作容器若还留着定位图标就保留，否则回收并去掉编辑态留白。
+    for (const card of root.querySelectorAll(`.${ROW_EDITING_CLASS}`)) {
+      card.classList.remove(ROW_EDITING_CLASS);
+    }
+    for (const card of root.querySelectorAll(`.${ROW_CARD_CLASS}`)) trimRowActions(card);
+    for (const bar of root.querySelectorAll(`.${ROW_ACTIONS_CLASS}`)) {
+      if (bar.childElementCount === 0) bar.remove();
     }
   };
 }

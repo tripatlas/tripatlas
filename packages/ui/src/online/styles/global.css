@@ -5912,6 +5912,19 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   white-space: nowrap;
 }
 
+.ta-place-panel__route{
+  flex: none;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 /* 行程卡片叠加层：卡片右侧预留图标槽位，桌面悬浮 / 聚焦显示，触屏常驻 */
 .trip-render-host .ta-coord-card{
   position: relative;
@@ -5933,12 +5946,122 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   padding-right: 96px;
 }
 
+/* 编辑模式：多一个编辑图标，卡片右侧留白相应加宽（无定位图标 / 有定位 / 带未定位标签） */
+.trip-render-host .livenode.sub .nodebody.ta-row-card--editing{
+  padding-right: 46px;
+}
+
+.trip-render-host .livenode .mini.ta-row-card--editing{
+  padding-right: 46px;
+}
+
+.trip-render-host .livenode.sub .nodebody.ta-row-card--editing.ta-coord-card{
+  padding-right: 82px;
+}
+
+.trip-render-host .livenode .mini.ta-row-card--editing.ta-coord-card{
+  padding-right: 82px;
+}
+
+.trip-render-host .livenode.sub .nodebody.ta-row-card--editing.ta-coord-card--labeled{
+  padding-right: 136px;
+}
+
+.trip-render-host .livenode .mini.ta-row-card--editing.ta-coord-card--labeled{
+  padding-right: 136px;
+}
+
+/* 卡片右上角共享操作槽：编辑图标在左、定位图标在右，统一 flex 排布不重叠 */
+.trip-render-host .ta-row-actions{
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.trip-render-host .ta-row-actions > [data-ta-row-action="edit"]{
+  order: 1;
+}
+
+.trip-render-host .ta-row-actions > [data-coord-overlay]{
+  order: 2;
+  position: static;
+  top: auto;
+  right: auto;
+}
+
 .trip-render-host .ta-coord-overlay__btn{
   position: absolute;
   top: 6px;
   right: 6px;
   z-index: 1;
   box-shadow: var(--shadow-sm);
+}
+
+.trip-render-host .ta-row-action{
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.trip-render-host .ta-row-action:hover{
+  background: var(--soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.trip-render-host .ta-row-action:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 编辑模式：定位图标常驻可见（与左侧编辑图标成对出现） */
+.trip-render-host .ta-row-card--editing .ta-coord-overlay__btn{
+  opacity: 1;
+}
+
+/* 页脚「添加地点」图标按钮（与卡片行操作图标同一描边风格） */
+.trip-render-host .ti-edit-add{
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  margin-left: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.trip-render-host .ti-edit-add:hover{
+  background: var(--soft);
+  border-color: var(--accent-line);
+}
+
+.trip-render-host .ti-edit-add:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine){
@@ -7063,6 +7186,29 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   .trip-render-host .livenode.sub .nodebody.ta-coord-card,
   .trip-render-host .livenode .mini.ta-coord-card{
     padding-right: 52px;
+  }
+
+  .trip-render-host .livenode.sub .nodebody.ta-row-card--editing,
+  .trip-render-host .livenode .mini.ta-row-card--editing{
+    padding-right: 58px;
+  }
+
+  .trip-render-host .livenode.sub .nodebody.ta-row-card--editing.ta-coord-card,
+  .trip-render-host .livenode .mini.ta-row-card--editing.ta-coord-card{
+    padding-right: 106px;
+  }
+
+  .trip-render-host .livenode.sub .nodebody.ta-row-card--editing.ta-coord-card--labeled,
+  .trip-render-host .livenode .mini.ta-row-card--editing.ta-coord-card--labeled{
+    padding-right: 156px;
+  }
+
+  .trip-render-host .ta-row-action,
+  .trip-render-host .ti-edit-add{
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 

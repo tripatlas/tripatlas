@@ -13,8 +13,10 @@ import {
   opsForRemovePlaceFromDay,
   opsForReorderPlace,
   opsForTextEdit,
+  opsForUpdateSegmentMove,
   TripOpError,
   validateTrip,
+  type SegmentMovePatch,
   type Trip,
   type TripOp,
 } from '../../src/trip/index.js';
@@ -246,6 +248,43 @@ describe('行程语义操作 helpers', () => {
     expect(isSyntheticSegmentId('__stay-2')).toBe(true);
     expect(isSyntheticSegmentId('d2-2')).toBe(false);
     expect(() => opsForCycleSegmentMode(base, '__stay-2')).toThrow(TripOpError);
+  });
+
+  it('opsForUpdateSegmentMove 合并字段、清空可选字段并在方式变化时回退默认说明', () => {
+    const base = golden();
+    const detailed = applyTripOps(
+      base,
+      opsForUpdateSegmentMove(base, 'd2-2', {
+        how: '坐船游湖',
+        alert: '末班 18:00',
+        line: '游船 2 号线',
+        first_last: '首班 08:00',
+        ticket_channel: '现场购票',
+      }),
+    );
+    const withDetails = applyTripOps(
+      detailed,
+      opsForUpdateSegmentMove(detailed, 'd2-2', {
+        alert: undefined,
+        line: '',
+      } as SegmentMovePatch),
+    );
+    const step = withDetails.days[1]?.steps.find((s) => s.id === 'd2-2');
+    expect(step?.move).toMatchObject({
+      how: '坐船游湖',
+      first_last: '首班 08:00',
+      ticket_channel: '现场购票',
+    });
+    expect(step?.move?.alert).toBeUndefined();
+    expect(step?.move?.line).toBeUndefined();
+
+    const byMode = applyTripOps(withDetails, opsForUpdateSegmentMove(withDetails, 'd2-2', { mode: 'rail' }));
+    const switched = byMode.days[1]?.steps.find((s) => s.id === 'd2-2');
+    expect(switched?.move?.mode).toBe('rail');
+    expect(switched?.move?.how).toBe('火车');
+
+    expect(() => opsForUpdateSegmentMove(base, 'd2-2', { how: '   ' })).toThrow(TripOpError);
+    expect(() => opsForUpdateSegmentMove(base, '__stay-2', { how: '接驳' })).toThrow(TripOpError);
   });
 
   it('非法 op 载荷在执行时拒绝而不是静默忽略', () => {

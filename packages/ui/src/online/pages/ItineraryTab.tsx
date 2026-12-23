@@ -29,10 +29,17 @@ import {
   opsForRemovePlaceFromDay,
   opsForReorderPlace,
   opsForTextEdit,
+  opsForUpdateSegmentMove,
 } from '@tripatlas/core';
 import { TripSurface, type TripNodeDetail } from '../components/TripSurface.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
 import { PlaceDetailPanel } from '../components/PlaceDetailPanel.js';
+import { SegmentDetailPanel } from '../components/SegmentDetailPanel.js';
+import {
+  segmentEditFields,
+  segmentTransitDetail,
+  toSegmentMovePatch,
+} from '../lib/segmentEditFields.js';
 import { isSyntheticPlaceKey } from '../components/coords/coordinateTargets.js';
 import { Icon } from '../components/Icon.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
@@ -73,6 +80,12 @@ export interface ItineraryTabProps {
 interface SelectedPlace {
   dayNo: number;
   placeKey: string;
+}
+
+/** 详情栏当前选中的交通段。 */
+interface SelectedSegment {
+  dayNo: number;
+  segmentId: string;
 }
 
 /** 行程 Tab。 */
@@ -116,6 +129,7 @@ export function ItineraryTab({
   });
 
   const [selected, setSelected] = useState<SelectedPlace | null>(null);
+  const [selectedSegment, setSelectedSegment] = useState<SelectedSegment | null>(null);
 
   /** 「记一笔」叠加层当前展开的节点（空串 = 收起）。 */
   const [openRecordKey, setOpenRecordKey] = useState('');
@@ -216,6 +230,11 @@ export function ItineraryTab({
         if (isSyntheticPlaceKey(placeKey)) return;
         setSelected({ dayNo, placeKey });
       },
+      onSelectSegment: (dayNo, segmentId) => {
+        // 编译器生成的接驳 / 返程段（__stay-* 等）只读，不打开可编辑面板。
+        if (segmentId.startsWith('__')) return;
+        setSelectedSegment({ dayNo, segmentId });
+      },
     });
   }, [enabled, shell.hostRef]);
 
@@ -241,7 +260,27 @@ export function ItineraryTab({
 
   const panelRating = selected && data ? data.ratings[selected.placeKey] : undefined;
 
+  const segmentPanel = useMemo(() => {
+    const segment =
+      selectedSegment && data
+        ? data.segments.find((item) => item.id === selectedSegment.segmentId) ?? null
+        : null;
+    if (!segment) {
+      return { found: false, fields: [], fromName: '', toName: '' };
+    }
+    const transit = segmentTransitDetail(data, segment);
+    const nameOf = (key: string): string =>
+      data?.places.find((place) => place.key === key)?.name ?? key;
+    return {
+      found: true,
+      fields: segmentEditFields(segment, transit),
+      fromName: nameOf(segment.from_key),
+      toName: nameOf(segment.to_key),
+    };
+  }, [selectedSegment, data]);
+
   const handleClosePanel = useCallback((): void => setSelected(null), []);
+  const handleCloseSegmentPanel = useCallback((): void => setSelectedSegment(null), []);
 
   const handleAttrsChange = useCallback(
     (patch: PlaceAttrsPatch): void => {
@@ -267,6 +306,19 @@ export function ItineraryTab({
     editingRef.current.apply((trip) => opsForRemovePlaceFromDay(trip, target.dayNo, target.placeKey));
     setSelected(null);
   }, [selected]);
+
+  const handleSegmentFieldCommit = useCallback(
+    (key: string, text: string): void => {
+      const target = selectedSegment;
+      if (!target) return;
+      const patch = toSegmentMovePatch(data, target.segmentId, key, text);
+      if (!patch) return;
+      editingRef.current.apply((trip) =>
+        opsForUpdateSegmentMove(trip, target.segmentId, patch),
+      );
+    },
+    [selectedSegment, data],
+  );
 
   /** 把手动坐标写进行程编辑草稿（patch {lat,lng} 生成 source = manual，不直接调高德）。 */
   const applyCoordPoint = useCallback(
@@ -481,16 +533,27 @@ export function ItineraryTab({
       </div>
 
       {enabled ? (
-        <PlaceDetailPanel
-          open={selected !== null}
-          dayNo={selected?.dayNo ?? 1}
-          place={selectedPlace}
-          {...(panelRating ? { rating: panelRating } : {})}
-          onClose={handleClosePanel}
-          onAttrsChange={handleAttrsChange}
-          onRatingChange={handleRatingChange}
-          onRemoveFromDay={handleRemoveFromDay}
-        />
+        <>
+          <PlaceDetailPanel
+            open={selected !== null}
+            dayNo={selected?.dayNo ?? 1}
+            place={selectedPlace}
+            {...(panelRating ? { rating: panelRating } : {})}
+            onClose={handleClosePanel}
+            onAttrsChange={handleAttrsChange}
+            onRatingChange={handleRatingChange}
+            onRemoveFromDay={handleRemoveFromDay}
+          />
+          <SegmentDetailPanel
+            open={selectedSegment !== null && segmentPanel.found}
+            dayNo={selectedSegment?.dayNo ?? 1}
+            fromName={segmentPanel.fromName}
+            toName={segmentPanel.toName}
+            fields={segmentPanel.fields}
+            onClose={handleCloseSegmentPanel}
+            onFieldCommit={handleSegmentFieldCommit}
+          />
+        </>
       ) : null}
     </div>
   );

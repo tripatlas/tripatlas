@@ -902,3 +902,73 @@ export function opsForCycleSegmentMode(trip: Trip, segmentId: string): TripOp[] 
   const current = loc.step.move?.mode ?? 'walk';
   return [{ op: 'setStepMoveMode', step_id: segmentId, mode: nextMoveMode(current) }];
 }
+
+/** 交通段详情可改字段；显式传 `undefined` 表示清除该可选字段。 */
+export interface SegmentMovePatch {
+  mode?: TripMoveMode;
+  from?: string;
+  how?: string;
+  duration_min?: number;
+  cost?: TripCost;
+  category?: TripMove['category'];
+  line?: string;
+  first_last?: string;
+  ticket_channel?: string;
+  alert?: string;
+}
+
+/**
+ * 编辑某个真实步骤的到达交通信息（保留未传字段，显式 `undefined` 清除）。
+ * 隐式接驳段由编译器生成，不能直接编辑。
+ */
+export function opsForUpdateSegmentMove(
+  trip: Trip,
+  segmentId: string,
+  patch: SegmentMovePatch,
+): TripOp[] {
+  if (isSyntheticSegmentId(segmentId)) throw new TripOpError('接驳段由编译器生成，不能直接编辑');
+  const loc = findStep(trip, segmentId);
+  const previous = loc.step.move;
+  const has = (key: keyof SegmentMovePatch): boolean => Object.prototype.hasOwnProperty.call(patch, key);
+  const pick = <K extends keyof SegmentMovePatch>(key: K, fallback: SegmentMovePatch[K]): SegmentMovePatch[K] =>
+    has(key) ? patch[key] : fallback;
+  const mode = patch.mode ?? previous?.mode ?? 'walk';
+  if (!TRIP_MOVE_MODES.includes(mode)) throw new TripOpError('未知交通方式');
+  const modeChanged = patch.mode !== undefined && previous?.mode !== patch.mode;
+  const rawHow =
+    patch.how !== undefined
+      ? patch.how
+      : modeChanged
+        ? TRIP_MOVE_MODE_LABELS[mode]
+        : previous?.how ?? TRIP_MOVE_MODE_LABELS[mode];
+  const how = requireText(rawHow, '交通说明');
+  const text = (key: 'from' | 'line' | 'first_last' | 'ticket_channel' | 'alert'): string | undefined => {
+    const value = pick(key, previous?.[key]);
+    if (typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  };
+  const duration = pick('duration_min', previous?.duration_min);
+  const cost = pick('cost', previous?.cost);
+  const category = pick('category', previous?.category);
+  const from = text('from');
+  const line = text('line');
+  const firstLast = text('first_last');
+  const ticketChannel = text('ticket_channel');
+  const alert = text('alert');
+  const next: TripMove = {
+    mode,
+    how,
+    ...(from ? { from } : {}),
+    ...(typeof duration === 'number' && Number.isFinite(duration) && duration >= 0
+      ? { duration_min: duration }
+      : {}),
+    ...(cost ? { cost } : {}),
+    ...(category ? { category } : {}),
+    ...(line ? { line } : {}),
+    ...(firstLast ? { first_last: firstLast } : {}),
+    ...(ticketChannel ? { ticket_channel: ticketChannel } : {}),
+    ...(alert ? { alert } : {}),
+  };
+  return [{ op: 'setStepMove', step_id: segmentId, move: next }];
+}

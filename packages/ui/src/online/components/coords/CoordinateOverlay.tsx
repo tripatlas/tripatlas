@@ -25,12 +25,15 @@ import {
   resolveSegmentCoordinateTarget,
   resolveSpotCoordinateTarget,
 } from './coordinateTargets.js';
+import { trimRowActions } from '../../lib/rowActions.js';
 
 /** 注入节点标记属性（inlineEdit / 渲染器运行时据此跳过，cleanup 时整体扫掉）。 */
 const INJECTED_ATTRIBUTE = 'data-ti-edit';
 const OVERLAY_ATTRIBUTE = 'data-ta-overlay';
 /** 卡片预留右侧图标槽位时追加的类名。 */
 const CARD_CLASS = 'ta-coord-card';
+/** 操作容器类名（与行内编辑层共用，见 `lib/rowActions.ts`）。 */
+const ROW_ACTIONS_CLASS = 'ta-row-actions';
 /** 注入按钮基础类名（复用 CoordinateStatus 的视觉 token）。 */
 const BUTTON_BASE_CLASS = 'ta-coord-status ta-coord-status--sm ta-coord-overlay__btn';
 
@@ -136,6 +139,19 @@ export function CoordinateOverlay({
     const placeByKey = new Map(api.places.map((place) => [place.key, place]));
     const segmentByKey = new Map((api.segments ?? []).map((segment) => [segment.id, segment]));
 
+    /** 取得或创建卡片右上角的共享操作容器（与行内编辑图标并排）。 */
+    const actionsOf = (card: HTMLElement): HTMLElement => {
+      for (const child of Array.from(card.children)) {
+        if (child instanceof HTMLElement && child.classList.contains(ROW_ACTIONS_CLASS)) return child;
+      }
+      const bar = document.createElement('div');
+      bar.className = ROW_ACTIONS_CLASS;
+      bar.setAttribute('data-ta-row-actions', '');
+      card.appendChild(bar);
+      card.classList.add('ta-row-card');
+      return bar;
+    };
+
     /** 创建或更新卡片内的坐标图标。 */
     const upsert = (card: HTMLElement, info: ButtonInfo): void => {
       const wantedTag = api.interactive ? 'BUTTON' : 'SPAN';
@@ -159,8 +175,11 @@ export function CoordinateOverlay({
           const related = relatedAttr.split(',').filter((key) => key !== '');
           current.onPick?.(targetKey, related.length > 1 ? related : undefined);
         });
-        card.appendChild(el);
       }
+      // 统一放进共享操作容器，避免与行内编辑图标各自绝对定位而互相覆盖。
+      // 已存在的按钮（只读态切换等）保持在原容器中，仅在父级不对时迁移。
+      const bar = actionsOf(card);
+      if (el.parentElement !== bar) bar.appendChild(el);
 
       const located = info.status !== 'unresolved';
       const statusLabel = coordinateStatusLabel({
@@ -283,6 +302,14 @@ export function CoordinateOverlay({
         card.classList.remove(CARD_CLASS);
         card.classList.remove(`${CARD_CLASS}--labeled`);
       }
+      // 只回收空的操作容器；编辑图标仍在时保留容器与卡片留白类。
+      for (const card of host.querySelectorAll('.ta-row-card')) {
+        const bar = Array.from(card.children).find(
+          (child) => child instanceof HTMLElement && child.classList.contains(ROW_ACTIONS_CLASS),
+        );
+        if (bar && bar.childElementCount === 0) bar.remove();
+      }
+      for (const card of host.querySelectorAll('.ta-row-card')) trimRowActions(card);
     };
   }, [host, decorate]);
 
