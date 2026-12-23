@@ -38,7 +38,12 @@ import { Icon } from '../components/Icon.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
-import { attachInlineEdit } from '../lib/inlineEdit.js';
+import {
+  attachInlineEdit,
+  DAY_NOTE_INPUT_TESTID,
+  DAY_NOTE_SAVE_TESTID,
+  TEXT_INPUT_TESTID,
+} from '../lib/inlineEdit.js';
 import { opForAttrsPatch, opForRatingPatch } from '../lib/placeEditFields.js';
 import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
@@ -315,8 +320,14 @@ export function ItineraryTab({
       // 先把正在编辑的行内输入框提交掉（失焦会触发文字提交），再统一 flush 落库：
       // 否则点击「完成编辑」的 mousedown 先失焦重画行程，按钮节点被替换，click 会丢。
       const active = typeof document !== 'undefined' ? document.activeElement : null;
-      if (active instanceof HTMLElement && active.closest('[data-testid="ti-edit-text-input"]')) {
-        active.blur();
+      if (active instanceof HTMLElement) {
+        if (active.closest(`[data-testid="${TEXT_INPUT_TESTID}"]`)) {
+          active.blur();
+        } else if (active.closest(`[data-testid="${DAY_NOTE_INPUT_TESTID}"]`)) {
+          // 备注编辑器不会在失焦时自动提交；点「完成编辑」时先把正在写的备注保存掉。
+          const editor = active.closest('[data-testid="ti-edit-note-editor"]');
+          editor?.querySelector<HTMLElement>(`[data-testid="${DAY_NOTE_SAVE_TESTID}"]`)?.click();
+        }
       }
       void editingRef.current.flush().finally(() => setEditMode(false));
       return;

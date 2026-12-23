@@ -50,7 +50,14 @@ vi.mock('../src/services/http/onlineApi', () => {
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
-const { TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
+const {
+  DAY_NOTE_ADD_TESTID,
+  DAY_NOTE_CANCEL_TESTID,
+  DAY_NOTE_DELETE_TESTID,
+  DAY_NOTE_INPUT_TESTID,
+  DAY_NOTE_SAVE_TESTID,
+  TEXT_INPUT_TESTID,
+} = await import('@tripatlas/ui/online');
 const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
   await import('./support/editHarness');
 
@@ -106,17 +113,17 @@ describe('文字级就地编辑', () => {
 
     const host = textHostOfEid(container, 'day:1:note');
     fireEvent.click(host);
-    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    const input = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: '这段不要了' } });
     fireEvent.keyDown(input, { key: 'Escape' });
 
-    expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
+    expect(screen.queryByTestId(DAY_NOTE_INPUT_TESTID)).toBeNull();
     expect(textHostOfEid(container, 'day:1:note').textContent).toBe('带外套');
     // 取消不算改动 → 没有"未保存"提示。
     expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
   });
 
-  it('餐食 / 当日标题 / 备注都可编辑（失焦提交也算提交）', () => {
+  it('餐食 / 当日标题可编辑；备注改为多行编辑器并可清空', () => {
     const { container } = renderTab();
 
     // 餐食：失焦提交
@@ -130,9 +137,67 @@ describe('文字级就地编辑', () => {
     editTextByEid(container, 'day:2:title', '2/6 洱海骑行');
     expect(textHostOfEid(container, 'day:2:title').textContent).toBe('2/6 洱海骑行');
 
-    // 备注允许清空
-    editTextByEid(container, 'day:1:note', '');
+    // 备注：多行编辑 + Ctrl+Enter 保存 + 清空删除
+    const host = textHostOfEid(container, 'day:1:note');
+    fireEvent.click(host);
+    const noteInput = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
+    expect(noteInput.value).toBe('带外套');
+    fireEvent.change(noteInput, { target: { value: '带外套\n晚上降温' } });
+    fireEvent.keyDown(noteInput, { key: 'Enter', ctrlKey: true });
+    expect(textHostOfEid(container, 'day:1:note').textContent).toBe('带外套\n晚上降温');
+
+    fireEvent.click(textHostOfEid(container, 'day:1:note'));
+    const clearInput = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(clearInput, { target: { value: '   ' } });
+    fireEvent.click(screen.getByTestId(DAY_NOTE_SAVE_TESTID));
     expect(container.querySelector('[data-eid="day:1:note"]')).toBeNull();
+  });
+
+  it('没有备注的一天可以点「＋ 备注」新增、取消与删除；取消不产生改动', () => {
+    const { container } = renderTab();
+
+    // 第 2 天原本没有备注，页脚出现「＋ 备注」入口
+    const day2Card = container.querySelector('article.daycard[data-d="2"]')!;
+    const addNote = day2Card.querySelector<HTMLElement>(`[data-testid="${DAY_NOTE_ADD_TESTID}"]`);
+    expect(addNote).not.toBeNull();
+    fireEvent.click(addNote!);
+    const editor = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
+    expect(editor.value).toBe('');
+    // 取消：编辑器关闭，仍没有备注
+    fireEvent.change(editor, { target: { value: '临时内容' } });
+    fireEvent.click(screen.getByTestId(DAY_NOTE_CANCEL_TESTID));
+    expect(screen.queryByTestId(DAY_NOTE_INPUT_TESTID)).toBeNull();
+    expect(container.querySelector('[data-eid="day:2:note"]')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+
+    // 再次打开并保存多行备注
+    fireEvent.click(addNote!);
+    const input = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'D2 晚上八点集合\n带身份证' } });
+    fireEvent.click(screen.getByTestId(DAY_NOTE_SAVE_TESTID));
+    expect(textHostOfEid(container, 'day:2:note').textContent).toBe('D2 晚上八点集合\n带身份证');
+    expect(screen.getByTestId('itinerary-edit-dirty').textContent).toContain('未保存的改动');
+
+    // 删除备注
+    fireEvent.click(textHostOfEid(container, 'day:2:note'));
+    fireEvent.click(screen.getByTestId(DAY_NOTE_DELETE_TESTID));
+    expect(container.querySelector('[data-eid="day:2:note"]')).toBeNull();
+  });
+
+  it('无编辑权限（participant）不注入备注入口，点击备注也不会进入编辑', () => {
+    const version = makeVersion(buildEditTrip());
+    const shell = makeShell(version);
+    const { container } = render(
+      <ItineraryTab
+        planId="plan_edit"
+        plan={makePlan()}
+        permissions={makePermissions(false, 'participant')}
+        shell={shell}
+      />,
+    );
+    expect(container.querySelector(`[data-testid="${DAY_NOTE_ADD_TESTID}"]`)).toBeNull();
+    fireEvent.click(textHostOfEid(container, 'day:1:note'));
+    expect(screen.queryByTestId(DAY_NOTE_INPUT_TESTID)).toBeNull();
   });
 
   it('停在文字输入框时直接单击「完成编辑」一次就生效并保存（不丢第一次点击）', async () => {
@@ -157,6 +222,31 @@ describe('文字级就地编辑', () => {
     expect(saveMock).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('false');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
+  });
+
+  it('停在备注输入框时直接单击「完成编辑」一次就保存备注（不丢第一次点击）', async () => {
+    const saveMock = vi.mocked(saveItineraryVersion);
+    saveMock.mockClear();
+    const { container } = renderTab();
+
+    const addNote = container.querySelector<HTMLElement>(
+      `article.daycard[data-d="2"] [data-testid="${DAY_NOTE_ADD_TESTID}"]`,
+    );
+    fireEvent.click(addNote!);
+    const input = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
+    expect(input).toBe(document.activeElement);
+    fireEvent.change(input, { target: { value: 'D2 晚上八点集合' } });
+
+    const toggle = screen.getByTestId('itinerary-edit-toggle');
+    fireEvent.mouseDown(toggle);
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('itinerary-edit-toggle').textContent).toContain('编辑行程');
+      expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+    });
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(textHostOfEid(container, 'day:2:note').textContent).toBe('D2 晚上八点集合');
   });
 
   it('地点 chip 与交通段不进入文字编辑（结构 / 属性级）', () => {

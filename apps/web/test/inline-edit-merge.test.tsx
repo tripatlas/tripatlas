@@ -54,7 +54,7 @@ const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online'
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
 const { DEFAULT_MERGE_WINDOW_MS, EDIT_SAVE_NOTE } = await import('@tripatlas/ui/online');
-const { TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
+const { DAY_NOTE_INPUT_TESTID, TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
 const { buildEditTrip, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
   await import('./support/editHarness');
 
@@ -80,6 +80,12 @@ function renderTab(): { container: HTMLElement } {
  */
 function commitText(container: HTMLElement, eid: string, text: string): void {
   fireEvent.click(textHostOfEid(container, eid));
+  if (/^day:\d+:note$/.test(eid)) {
+    const noteInput = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
+    fireEvent.change(noteInput, { target: { value: text } });
+    fireEvent.keyDown(noteInput, { key: 'Enter', ctrlKey: true });
+    return;
+  }
   const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
   fireEvent.change(input, { target: { value: text } });
   fireEvent.keyDown(input, { key: 'Enter' });

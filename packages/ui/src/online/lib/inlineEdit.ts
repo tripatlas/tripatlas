@@ -9,6 +9,7 @@
  * | 粒度 | 实现 |
  * |---|---|
  * | 文字级 | 点击 `[data-eid]` 且 `describeEid.editable === true` → 原地把文本宿主换成 `<input>` |
+ * | 当天备注 | 点备注条或页脚「＋ 备注」→ 多行编辑（保存/取消/删除），无备注也可新增 |
  * | 结构级 | 地点 chip 拖拽（同天重排 / 跨天移动）、看点行尾 `+`、交通方式标签循环切换 |
  * | 属性级 | 点击地点 chip → 回调宿主打开右侧详情栏 |
  *
@@ -34,6 +35,24 @@ export const ADD_PLACE_INPUT_TESTID = 'ti-edit-add-input';
 
 /** 文字级编辑输入框 `data-testid`。 */
 export const TEXT_INPUT_TESTID = 'ti-edit-text-input';
+
+/** 行内「+ 备注」按钮 `data-testid`。 */
+export const DAY_NOTE_ADD_TESTID = 'ti-edit-add-note';
+
+/** 当天备注编辑器容器 `data-testid`。 */
+export const DAY_NOTE_EDITOR_TESTID = 'ti-edit-note-editor';
+
+/** 当天备注多行输入框 `data-testid`。 */
+export const DAY_NOTE_INPUT_TESTID = 'ti-edit-note-input';
+
+/** 当天备注保存按钮 `data-testid`。 */
+export const DAY_NOTE_SAVE_TESTID = 'ti-edit-note-save';
+
+/** 当天备注取消按钮 `data-testid`。 */
+export const DAY_NOTE_CANCEL_TESTID = 'ti-edit-note-cancel';
+
+/** 当天备注删除按钮 `data-testid`。 */
+export const DAY_NOTE_DELETE_TESTID = 'ti-edit-note-delete';
 
 /** 宿主注入节点的标记属性（cleanup 时整体扫掉）。**只标我们自己造的节点**。 */
 const INJECTED_ATTRIBUTE = 'data-ti-edit';
@@ -91,6 +110,22 @@ const INPUT_STYLE =
   'font:inherit;color:inherit;background:var(--card);border:1px solid color-mix(in srgb, var(--air) 55%, var(--card));' +
   'border-radius:6px;padding:1px 6px;width:100%;box-sizing:border-box;outline:none;';
 
+/** 当天备注编辑器容器外观（与渲染器 `.daynote` 保持同一块视觉区域）。 */
+const NOTE_EDITOR_STYLE =
+  'margin-top:10px;padding:10px 12px;background:var(--soft);border-radius:10px;display:grid;gap:8px;';
+
+/** 当天备注多行输入框外观。 */
+const NOTE_TEXTAREA_STYLE =
+  'font:inherit;font-size:13px;line-height:1.6;color:var(--body-ink);background:var(--card);' +
+  'border:1px solid color-mix(in srgb, var(--air) 55%, var(--card));border-radius:8px;' +
+  'padding:8px 10px;width:100%;min-height:76px;resize:vertical;box-sizing:border-box;outline:none;';
+
+/** 当天备注编辑器的操作按钮外观。 */
+const NOTE_ACTION_STYLE =
+  'font:inherit;font-size:12px;line-height:18px;padding:2px 12px;border-radius:8px;' +
+  'border:1px solid color-mix(in srgb, currentColor 55%, transparent);background:transparent;' +
+  'color:inherit;cursor:pointer;';
+
 /**
  * 取「文字宿主的上一级元素」——也就是要被 `<input>` 原地替换掉的那个节点。
  *
@@ -146,6 +181,14 @@ export function attachInlineEdit(
   let suppressClick = false;
   let activeInput: HTMLInputElement | null = null;
   let addInput: HTMLInputElement | null = null;
+  let activeNote: {
+    dayNo: number;
+    editor: HTMLElement;
+    textarea: HTMLTextAreaElement;
+    originalNote: string;
+    hiddenHost: HTMLElement | null;
+    previousDisplay: string;
+  } | null = null;
   let observer: MutationObserver | null = null;
   let disposed = false;
 
@@ -173,19 +216,36 @@ export function attachInlineEdit(
     // 「+」挂在当天卡片页脚（行程没有单独的「看点」区块）。
     const box = card.querySelector('.dayfoot');
     if (!box) return;
-    if (box.querySelector(`[data-testid="${ADD_PLACE_TESTID}"]`)) return;
-
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'ti-edit-add';
-    button.setAttribute('data-testid', ADD_PLACE_TESTID);
-    button.setAttribute(INJECTED_ATTRIBUTE, 'add');
-    button.setAttribute('data-day-no', String(dayNo));
-    button.setAttribute('title', '加一个地点');
-    button.setAttribute('aria-label', `给第 ${dayNo} 天加一个地点`);
-    button.textContent = '+';
-    button.style.cssText = INJECTED_STYLE;
-    box.appendChild(button);
+    if (!box.querySelector(`[data-testid="${ADD_PLACE_TESTID}"]`)) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ti-edit-add';
+      button.setAttribute('data-testid', ADD_PLACE_TESTID);
+      button.setAttribute(INJECTED_ATTRIBUTE, 'add');
+      button.setAttribute('data-day-no', String(dayNo));
+      button.setAttribute('title', '加一个地点');
+      button.setAttribute('aria-label', `给第 ${dayNo} 天加一个地点`);
+      button.textContent = '+';
+      button.style.cssText = INJECTED_STYLE;
+      box.appendChild(button);
+    }
+    // 没有当天备注时，在页脚提供「＋ 备注」入口（有备注时点击备注条本身即可编辑）。
+    if (
+      !card.querySelector('.daynote') &&
+      !box.querySelector(`[data-testid="${DAY_NOTE_ADD_TESTID}"]`)
+    ) {
+      const noteButton = document.createElement('button');
+      noteButton.type = 'button';
+      noteButton.className = 'ti-edit-add-note';
+      noteButton.setAttribute('data-testid', DAY_NOTE_ADD_TESTID);
+      noteButton.setAttribute(INJECTED_ATTRIBUTE, 'add-note');
+      noteButton.setAttribute('data-day-no', String(dayNo));
+      noteButton.setAttribute('title', '添加当天备注');
+      noteButton.setAttribute('aria-label', `给第 ${dayNo} 天添加备注`);
+      noteButton.textContent = '＋ 备注';
+      noteButton.style.cssText = INJECTED_STYLE;
+      box.appendChild(noteButton);
+    }
   };
 
   /** 装饰整份行程（补 draggable 与「+」）。 */
@@ -339,6 +399,130 @@ export function attachInlineEdit(
     input.focus();
   };
 
+  /** 关闭当天备注编辑器并恢复被隐藏的原备注条。 */
+  const closeNoteEditor = (): void => {
+    const current = activeNote;
+    if (!current) return;
+    activeNote = null;
+    current.editor.remove();
+    if (current.hiddenHost && current.hiddenHost.isConnected) {
+      current.hiddenHost.style.display = current.previousDisplay;
+    }
+  };
+
+  /**
+   * 打开某一天的备注编辑器（多行文本 + 保存/取消/删除）。
+   *
+   * @param dayNo 行程日
+   * @param host 已存在的备注条元素（无备注时为 `null`，编辑器插入到日卡片页脚前）
+   */
+  const openNoteEditor = (dayNo: number, host: HTMLElement | null): void => {
+    if (activeNote) closeNoteEditor();
+    if (activeInput) activeInput.blur();
+    const card = root.querySelector<HTMLElement>(`article.daycard[data-d="${dayNo}"]`);
+    if (!card) return;
+    const originalNote = options.getData()?.days.find((item) => item.day_no === dayNo)?.note ?? '';
+    const noteHost = host ?? card.querySelector<HTMLElement>('.daynote');
+    const previousDisplay = noteHost ? noteHost.style.display : '';
+
+    const editor = document.createElement('div');
+    editor.className = 'ti-edit-note-editor';
+    editor.setAttribute('data-testid', DAY_NOTE_EDITOR_TESTID);
+    editor.setAttribute(INJECTED_ATTRIBUTE, 'note-editor');
+    editor.setAttribute('data-day-no', String(dayNo));
+    editor.style.cssText = NOTE_EDITOR_STYLE;
+
+    const textarea = document.createElement('textarea');
+    textarea.value = originalNote;
+    textarea.placeholder = '写点当天备注，例如集合时间、预约码、穿衣提醒…';
+    textarea.rows = 3;
+    textarea.className = 'ti-edit-note-input';
+    textarea.setAttribute('data-testid', DAY_NOTE_INPUT_TESTID);
+    textarea.setAttribute(INJECTED_ATTRIBUTE, 'note-input');
+    textarea.style.cssText = NOTE_TEXTAREA_STYLE;
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+    const makeButton = (testId: string, label: string): HTMLButtonElement => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('data-testid', testId);
+      button.setAttribute(INJECTED_ATTRIBUTE, 'note-action');
+      button.textContent = label;
+      button.style.cssText = NOTE_ACTION_STYLE;
+      return button;
+    };
+    const saveButton = makeButton(DAY_NOTE_SAVE_TESTID, '保存');
+    const cancelButton = makeButton(DAY_NOTE_CANCEL_TESTID, '取消');
+    const deleteButton = makeButton(DAY_NOTE_DELETE_TESTID, '删除备注');
+    actions.appendChild(saveButton);
+    actions.appendChild(cancelButton);
+    if (originalNote.trim() !== '') actions.appendChild(deleteButton);
+    const hint = document.createElement('span');
+    hint.textContent = 'Ctrl/⌘ + Enter 保存 · Esc 取消';
+    hint.style.cssText = 'font-size:11px;opacity:.65;margin-left:auto;';
+    actions.appendChild(hint);
+    editor.appendChild(textarea);
+    editor.appendChild(actions);
+
+    // 编辑器内部点击/输入不参与根节点的事件分派（避免被当成行程正文点击）。
+    for (const type of ['click', 'mousedown', 'pointerdown', 'input', 'keyup', 'keypress'] as const) {
+      editor.addEventListener(type, (event) => event.stopPropagation());
+    }
+
+    const finish = (save: boolean, remove = false): void => {
+      if (activeNote?.editor !== editor) return;
+      const value = remove ? '' : textarea.value.trim();
+      if (!save || (!remove && value === originalNote.trim())) {
+        closeNoteEditor();
+        return;
+      }
+      try {
+        options.onTextCommit(`day:${dayNo}:note`, value);
+      } catch {
+        // 校验失败时保持原数据，下面关闭编辑器会恢复被隐藏的原备注条。
+      } finally {
+        closeNoteEditor();
+      }
+    };
+    saveButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      finish(true);
+    });
+    cancelButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      finish(false);
+    });
+    deleteButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      finish(true, true);
+    });
+    textarea.addEventListener('keydown', (event: KeyboardEvent) => {
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        finish(true);
+      }
+    });
+
+    if (noteHost) {
+      noteHost.style.display = 'none';
+      noteHost.parentElement?.insertBefore(editor, noteHost.nextSibling);
+    } else {
+      const footer = card.querySelector('.dayfoot');
+      if (footer) card.insertBefore(editor, footer);
+      else card.appendChild(editor);
+    }
+    activeNote = { dayNo, editor, textarea, originalNote, hiddenHost: noteHost, previousDisplay };
+    textarea.focus();
+    if (typeof textarea.setSelectionRange === 'function') {
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    }
+  };
+
   /**
    * 点击分派：注入 UI → 交通方式标签 → 地点 chip → 文字锚点（顺序即优先级）。
    *
@@ -352,6 +536,18 @@ export function attachInlineEdit(
     if (addButton instanceof HTMLElement) {
       event.preventDefault();
       openAddInput(addButton);
+      return;
+    }
+    const addNoteButton = target.closest(`[data-testid="${DAY_NOTE_ADD_TESTID}"]`);
+    if (addNoteButton instanceof HTMLElement) {
+      event.preventDefault();
+      const dayNo = Number(addNoteButton.getAttribute('data-day-no'));
+      if (!Number.isInteger(dayNo) || dayNo < 1) return;
+      if (activeNote && activeNote.dayNo === dayNo) {
+        activeNote.textarea.focus();
+        return;
+      }
+      openNoteEditor(dayNo, null);
       return;
     }
     // 自己注入的其它 UI（输入框等）不参与分派。
@@ -392,6 +588,18 @@ export function attachInlineEdit(
     const description = describeEid(data, eid);
     if (!description || !description.editable) return;
     event.preventDefault();
+    // 当天备注：走独立的多行编辑器（有备注时点备注条，没有备注时由「＋ 备注」注入入口打开）。
+    const noteMatch = /^day:(\d+):note$/.exec(eid);
+    if (noteMatch) {
+      const dayNo = Number(noteMatch[1]);
+      if (!Number.isInteger(dayNo) || dayNo < 1) return;
+      if (activeNote && activeNote.dayNo === dayNo) {
+        activeNote.textarea.focus();
+        return;
+      }
+      openNoteEditor(dayNo, anchor instanceof HTMLElement ? anchor : null);
+      return;
+    }
     startTextEdit(anchor, eid);
   };
 
@@ -509,6 +717,7 @@ export function attachInlineEdit(
       observer = null;
     }
     closeAddInput();
+    closeNoteEditor();
     if (activeInput) {
       activeInput.remove();
       activeInput = null;
