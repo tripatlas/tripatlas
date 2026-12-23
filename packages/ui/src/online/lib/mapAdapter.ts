@@ -181,7 +181,12 @@ interface AMapOverlay {
 interface AMapMapInstance {
   add: (overlay: unknown) => void;
   remove?: (overlay: unknown) => void;
-  setFitView: (overlays?: unknown[]) => void;
+  setFitView: (
+    overlays?: unknown[],
+    immediately?: boolean,
+    avoid?: number[],
+    maxZoom?: number,
+  ) => void;
   getZoom: () => number;
   setZoom: (zoom: number) => void;
   setCenter?: (center: unknown) => void;
@@ -317,6 +322,15 @@ function loadAmap(): Promise<AMapLike | null> {
   return promise;
 }
 
+/**
+ * 高德自动取景的最大缩放级别。
+ *
+ * `setFitView` 对单个落点默认会把镜头放大到 17.5 级；在桌面大画布上，
+ * 高德在 17 级以上的连续缩放动画每帧重绘开销过高（帧率约掉到 25fps）。
+ * 限制到 16 级既保留街区级视野，又让整段缩放动画保持满帧。
+ */
+const AMAP_FIT_MAX_ZOOM = 16;
+
 /** 高德适配器。 */
 export const amapAdapter: MapAdapter = {
   id: 'amap',
@@ -384,7 +398,11 @@ export const amapAdapter: MapAdapter = {
         map.add(polyline);
         segmentOverlays.push({ segment, overlay: polyline });
       }
-      if (markerByKey.size > 0) map.setFitView([...markerByKey.values()]);
+      /** 统一的自动取景：显式带上避让边距与最大缩放级别，避免单点放大到 17.5 级。 */
+      const fitView = (targets: unknown[]): void => {
+        map.setFitView(targets, false, [60, 60, 60, 60], AMAP_FIT_MAX_ZOOM);
+      };
+      if (markerByKey.size > 0) fitView([...markerByKey.values()]);
 
       /* 坐标拾取：点击地图回传 GCJ-02 坐标并落一个临时标记。 */
       const pickMarkerContent =
@@ -452,7 +470,7 @@ export const amapAdapter: MapAdapter = {
             .map((key) => markerByKey.get(key))
             .filter((marker): marker is unknown => marker !== undefined);
           // 空数组 = 清空筛选，回到全程总览（与腾讯适配器同一语义）。
-          map.setFitView(targets.length > 0 ? targets : [...markerByKey.values()]);
+          fitView(targets.length > 0 ? targets : [...markerByKey.values()]);
         },
         getAnchor: (key: string): MapAnchor | null => {
           const place = placeByKey.get(key);
