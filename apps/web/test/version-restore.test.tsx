@@ -106,7 +106,7 @@ describe('版本横幅与「设为当前」（服务端直读）', () => {
     await router.navigate(`/plans/${plan.id}/itinerary`);
 
     await waitFor(() => expect(screen.getByTestId('version-switcher')).toBeTruthy(), { timeout: 10000 });
-    const switcher = screen.getByTestId('version-switcher') as HTMLInputElement;
+    const switcher = screen.getByTestId('version-switcher') as HTMLSelectElement;
     expect(switcher.value).toBe(v2.id);
     expect(screen.queryByTestId('version-history-banner')).toBeNull();
 
@@ -118,11 +118,8 @@ describe('版本横幅与「设为当前」（服务端直读）', () => {
     fireEvent.click(screen.getByTestId('banner-restore'));
     await waitFor(
       () => {
-        const combobox = screen
-          .getByTestId('version-switcher')
-          .closest('.MuiInputBase-root')
-          ?.querySelector('.MuiSelect-select');
-        expect(combobox?.textContent).toContain('回退自 v1');
+        const options = [...(screen.getByTestId('version-switcher') as HTMLSelectElement).options];
+        expect(options.some((option) => option.textContent?.includes('回退自 v1'))).toBe(true);
       },
       { timeout: 10000 },
     );

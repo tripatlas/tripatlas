@@ -992,6 +992,14 @@ article.daycard > .ta-rec__panel{
 .ta-rec__billcat{
   flex: none;
   max-width: 84px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 4px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--accent);
 }
 
 .ta-rec__billnote{
@@ -5082,11 +5090,11 @@ article.daycard > .ta-rec__panel{
     min-height: 44px;
   }
 
-  .ta-shell .MuiInputBase-root:not(.ta-rec__billcat){
+  .ta-shell .MuiInputBase-root{
     min-height: 44px;
   }
 
-  .ta-shell .MuiFormControl-root .MuiInputBase-root.MuiInputBase-inputSizeSmall:not(.ta-rec__billcat){
+  .ta-shell .MuiFormControl-root .MuiInputBase-root.MuiInputBase-inputSizeSmall{
     min-height: 44px;
   }
 
@@ -7023,11 +7031,6 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   .ta-form-input{
     font-size: 16px;
     min-height: 44px;
-  }
-
-  .ta-place-drawer .MuiInputBase-root{
-    min-height: 44px;
-    font-size: 16px;
   }
 
   .ta-place-drawer{
