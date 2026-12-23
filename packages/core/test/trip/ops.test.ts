@@ -214,10 +214,14 @@ describe('行程语义操作 helpers', () => {
     const moved = applyTripOps(base, opsForMovePlaceToDay(base, 2, 'yangjiajie', 3));
     expect(moved.days[1]?.steps.some((s) => s.place === 'yangjiajie')).toBe(false);
     expect(moved.days[2]?.steps.some((s) => s.place === 'yangjiajie')).toBe(true);
-    const added = applyTripOps(base, opsForAddPlaceToDay(base, 2, { name: '大观台', type: 'spot', city: '张家界' }));
+    const added = applyTripOps(
+      base,
+      opsForAddPlaceToDay(base, 2, { name: '大观台', type: 'spot', city: '张家界', slot: 'afternoon' }),
+    );
     const addedId = Object.keys(added.places).find((k) => added.places[k]?.name === '大观台');
     expect(addedId).toBeTruthy();
     expect(added.days[1]?.steps.at(-1)?.place).toBe(addedId);
+    expect(added.days[1]?.steps.at(-1)?.slot).toBe('afternoon');
     const removed = applyTripOps(base, [
       ...opsForRemovePlaceFromDay(base, 2, 'yangjiajie'),
       ...opsForRemovePlaceFromDay(base, 4, 'zjj-west'),

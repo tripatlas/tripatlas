@@ -9,8 +9,8 @@
  * | 粒度 | 实现 |
  * |---|---|
  * | 文字级 | 点击 `[data-eid]` 且 `describeEid.editable === true` → 原地把文本宿主换成 `<input>` |
- * | 当天备注 | 点备注条或页脚「＋ 备注」→ 多行编辑（保存/取消/删除），无备注也可新增 |
- * | 结构级 | 地点 chip 拖拽（同天重排 / 跨天移动）、看点行尾 `+`、交通方式标签循环切换 |
+ * | 当天备注 | 点备注条（日期标题下方）或页脚「＋ 备注」→ 多行编辑（保存/取消/删除），无备注也可新增 |
+ * | 结构级 | 地点 chip 拖拽（同天重排 / 跨天移动）、「＋ 添加地点」（可选上午/下午/晚上，默认下午）、交通方式标签循环切换 |
  * | 属性级 | 点击地点 chip → 回调宿主打开右侧详情栏 |
  *
  * 【三条硬约束】
@@ -25,13 +25,20 @@
  */
 
 import { describeEid, EID_ATTRIBUTE } from '@tripatlas/core/renderer';
+import type { TripSlot } from '@tripatlas/core';
 import type { TripData } from '@tripatlas/core/types';
 
-/** 行内「+ 加地点」按钮的 `data-testid`（测试与样式都靠它）。 */
+/** 行内「+ 添加地点」按钮的 `data-testid`（测试与样式都靠它）。 */
 export const ADD_PLACE_TESTID = 'ti-edit-add-place';
 
 /** 行内「+」展开的输入框 `data-testid`。 */
 export const ADD_PLACE_INPUT_TESTID = 'ti-edit-add-input';
+
+/** 行内「+」展开的时段选择 `data-testid`。 */
+export const ADD_PLACE_SLOT_TESTID = 'ti-edit-add-slot';
+
+/** 行内「+」展开的确认按钮 `data-testid`。 */
+export const ADD_PLACE_CONFIRM_TESTID = 'ti-edit-add-confirm';
 
 /** 文字级编辑输入框 `data-testid`。 */
 export const TEXT_INPUT_TESTID = 'ti-edit-text-input';
@@ -76,8 +83,8 @@ export interface InlineEditHandlers {
   onReorder: (dayNo: number, fromIndex: number, toIndex: number) => void;
   /** 跨天移动地点。 */
   onMoveToDay: (fromDayNo: number, placeKey: string, toDayNo: number) => void;
-  /** 行内「+」新增地点。 */
-  onAddPlace: (dayNo: number, name: string) => void;
+  /** 行内「+ 添加地点」：名称与明确选择的时段一起提交。 */
+  onAddPlace: (dayNo: number, name: string, slot: TripSlot) => void;
   /** 点交通方式标签 → 循环切换该段方式。 */
   onCycleSegmentMode: (segmentId: string) => void;
   /** 点地点 chip → 打开右侧详情栏。 */
@@ -110,9 +117,9 @@ const INPUT_STYLE =
   'font:inherit;color:inherit;background:var(--card);border:1px solid color-mix(in srgb, var(--air) 55%, var(--card));' +
   'border-radius:6px;padding:1px 6px;width:100%;box-sizing:border-box;outline:none;';
 
-/** 当天备注编辑器容器外观（与渲染器 `.daynote` 保持同一块视觉区域）。 */
+/** 当天备注编辑器容器外观（与渲染器 `.daynote-row` 保持同一块视觉区域）。 */
 const NOTE_EDITOR_STYLE =
-  'margin-top:10px;padding:10px 12px;background:var(--soft);border-radius:10px;display:grid;gap:8px;';
+  'flex:1;min-width:0;margin:0;padding:8px 12px;background:var(--soft);border-radius:10px;display:grid;gap:8px;';
 
 /** 当天备注多行输入框外观。 */
 const NOTE_TEXTAREA_STYLE =
@@ -180,7 +187,7 @@ export function attachInlineEdit(
   let dragSource: DragSource | null = null;
   let suppressClick = false;
   let activeInput: HTMLInputElement | null = null;
-  let addInput: HTMLInputElement | null = null;
+  let addForm: HTMLElement | null = null;
   let activeNote: {
     dayNo: number;
     editor: HTMLElement;
@@ -192,12 +199,12 @@ export function attachInlineEdit(
   let observer: MutationObserver | null = null;
   let disposed = false;
 
-  /** 关掉「+」展开的输入框（幂等）。 */
+  /** 关掉「+ 添加地点」展开的表单（幂等）。 */
   const closeAddInput = (): void => {
-    if (!addInput) return;
-    const input = addInput;
-    addInput = null;
-    input.remove();
+    if (!addForm) return;
+    const form = addForm;
+    addForm = null;
+    form.remove();
   };
 
   /**
@@ -223,9 +230,9 @@ export function attachInlineEdit(
       button.setAttribute('data-testid', ADD_PLACE_TESTID);
       button.setAttribute(INJECTED_ATTRIBUTE, 'add');
       button.setAttribute('data-day-no', String(dayNo));
-      button.setAttribute('title', '加一个地点');
-      button.setAttribute('aria-label', `给第 ${dayNo} 天加一个地点`);
-      button.textContent = '+';
+      button.setAttribute('title', '添加地点');
+      button.setAttribute('aria-label', `给第 ${dayNo} 天添加地点`);
+      button.textContent = '＋ 添加地点';
       button.style.cssText = INJECTED_STYLE;
       box.appendChild(button);
     }
@@ -350,14 +357,39 @@ export function attachInlineEdit(
   };
 
   /**
-   * 展开行内「+」的输入框（回车提交，Esc 关闭）。
+   * 展开「添加地点」表单（选择时段 + 输入名称，回车/确认提交，Esc 关闭）。
    *
-   * @param button 被点击的「+」按钮
+   * @param button 被点击的「添加地点」按钮
    */
   const openAddInput = (button: HTMLElement): void => {
     closeAddInput();
     const dayNo = Number(button.getAttribute('data-day-no'));
     if (!Number.isInteger(dayNo) || dayNo < 1) return;
+
+    const form = document.createElement('div');
+    form.className = 'ti-edit-add-form';
+    form.setAttribute(INJECTED_ATTRIBUTE, 'add-form');
+    form.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1 1 100%;min-width:0;';
+
+    const slotLabel = document.createElement('span');
+    slotLabel.textContent = '时段';
+    slotLabel.style.cssText = 'font-size:12px;opacity:.7;';
+    const select = document.createElement('select');
+    select.setAttribute('data-testid', ADD_PLACE_SLOT_TESTID);
+    select.setAttribute(INJECTED_ATTRIBUTE, 'add-slot');
+    select.setAttribute('aria-label', `给第 ${dayNo} 天添加地点的时段`);
+    select.style.cssText = INPUT_STYLE + 'width:auto;flex:none;padding:2px 6px;';
+    for (const [value, label] of [
+      ['morning', '上午'],
+      ['afternoon', '下午'],
+      ['evening', '晚上'],
+    ] as const) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    }
+    select.value = 'afternoon';
 
     const input = document.createElement('input');
     input.type = 'text';
@@ -365,37 +397,53 @@ export function attachInlineEdit(
     input.className = 'ti-edit-add-input';
     input.setAttribute('data-testid', ADD_PLACE_INPUT_TESTID);
     input.setAttribute(INJECTED_ATTRIBUTE, 'add-input');
-    input.style.cssText = INPUT_STYLE + 'margin-left:0;flex:1 1 100%;width:100%;min-width:0;max-width:none;';
-    addInput = input;
+    input.style.cssText = INPUT_STYLE + 'flex:1 1 120px;width:auto;min-width:100px;';
+
+    const confirm = document.createElement('button');
+    confirm.type = 'button';
+    confirm.setAttribute('data-testid', ADD_PLACE_CONFIRM_TESTID);
+    confirm.setAttribute(INJECTED_ATTRIBUTE, 'add-confirm');
+    confirm.textContent = '添加';
+    confirm.style.cssText = INJECTED_STYLE + 'margin-left:0;';
+    form.appendChild(slotLabel);
+    form.appendChild(select);
+    form.appendChild(input);
+    form.appendChild(confirm);
+    addForm = form;
 
     const commit = (): void => {
       const name = input.value.trim();
+      const slot: TripSlot =
+        select.value === 'morning' || select.value === 'evening' ? select.value : 'afternoon';
       closeAddInput();
-      if (name !== '') options.onAddPlace(dayNo, name);
+      if (name !== '') options.onAddPlace(dayNo, name, slot);
+    };
+    const cancel = (): void => {
+      closeAddInput();
     };
 
     for (const type of ['click', 'mousedown', 'pointerdown', 'input', 'keyup', 'keypress'] as const) {
-      input.addEventListener(type, (event) => event.stopPropagation());
+      form.addEventListener(type, (event) => event.stopPropagation());
     }
-    input.addEventListener('keydown', (event: KeyboardEvent) => {
+    form.addEventListener('keydown', (event: KeyboardEvent) => {
       event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancel();
+      }
+    });
+    input.addEventListener('keydown', (event: KeyboardEvent) => {
       if (event.key === 'Enter') {
         event.preventDefault();
         commit();
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        closeAddInput();
       }
     });
-    input.addEventListener('blur', () => {
-      // 回车提交会先 remove 再 blur；`addInput` 已被置空 → 这里自然跳过。
-      if (addInput !== input) return;
-      const name = input.value.trim();
-      closeAddInput();
-      if (name !== '') options.onAddPlace(dayNo, name);
+    confirm.addEventListener('click', (event) => {
+      event.preventDefault();
+      commit();
     });
 
-    (button.parentElement ?? root).appendChild(input);
+    (button.parentElement ?? root).appendChild(form);
     input.focus();
   };
 
@@ -512,8 +560,13 @@ export function attachInlineEdit(
       noteHost.style.display = 'none';
       noteHost.parentElement?.insertBefore(editor, noteHost.nextSibling);
     } else {
-      const footer = card.querySelector('.dayfoot');
-      if (footer) card.insertBefore(editor, footer);
+      const label = document.createElement('span');
+      label.className = 'daynote-label';
+      label.textContent = '备注';
+      label.style.paddingTop = '0';
+      editor.insertBefore(label, textarea);
+      const slots = card.querySelector('.slots');
+      if (slots) card.insertBefore(editor, slots);
       else card.appendChild(editor);
     }
     activeNote = { dayNo, editor, textarea, originalNote, hiddenHost: noteHost, previousDisplay };

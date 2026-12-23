@@ -6,7 +6,7 @@
  * - 地点 chip 拖拽 → 当天 `place_keys` 顺序变化；
  * - 拖到另一天卡片 → 跨天移动；
  * - 点交通段的「方式」标签 → 按行程语义方式循环切换（air → rail → bus → drive → cableway → shuttle → boat → taxi → transit → walk → air），视图标签同步变化；
- * - 看点行尾「+」→ 输入名称 → 回车新增地点；
+ * - 「＋ 添加地点」→ 选择时段并输入名称 → 回车/添加，默认下午、不再自动归入晚上；
  * - 点地点 chip → 右侧详情栏，改名称后行程上的 chip 立刻变。
  *
  * 【断言方式】全部断言**渲染出来的 DOM**（顺序 / 文本 / `data-mode`），
@@ -35,7 +35,8 @@ vi.mock('../src/services/http/onlineApi', () => ({
 
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
-const { ADD_PLACE_INPUT_TESTID, ADD_PLACE_TESTID } = await import('@tripatlas/ui/online');
+const { ADD_PLACE_CONFIRM_TESTID, ADD_PLACE_INPUT_TESTID, ADD_PLACE_SLOT_TESTID, ADD_PLACE_TESTID } =
+  await import('@tripatlas/ui/online');
 const { SEGMENT_MODES } = await import('@tripatlas/core/constants');
 const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
   await import('./support/editHarness');
@@ -121,20 +122,42 @@ describe('结构级就地编辑', () => {
     }
   });
 
-  it('行内「+」→ 输入名称 → 回车 → 新地点出现在当天末尾', () => {
+  it('「＋ 添加地点」→ 默认下午 + 输入名称 → 回车 → 新地点出现在下午而非晚上', () => {
     const { container } = renderTab();
 
     const card = container.querySelector('article.daycard[data-d="2"]')!;
     const addButton = within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID);
+    expect(addButton.textContent).toContain('添加地点');
     fireEvent.click(addButton);
 
+    const slot = screen.getByTestId(ADD_PLACE_SLOT_TESTID) as HTMLSelectElement;
+    expect(slot.value).toBe('afternoon');
     const input = screen.getByTestId(ADD_PLACE_INPUT_TESTID) as HTMLInputElement;
     fireEvent.change(input, { target: { value: '喜洲古镇' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(spotTexts(container, 2)).toEqual(['洱海生态廊道', '喜洲古镇']);
-    // 输入框已经收起。
+    const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
+    expect(freshCard.querySelector('[data-live-group="afternoon"]')?.textContent).toContain('喜洲古镇');
+    expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent ?? '').not.toContain('喜洲古镇');
+    // 表单已经收起。
     expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull();
+  });
+
+  it('「＋ 添加地点」可切换时段，点「添加」后落在所选上午', () => {
+    const { container } = renderTab();
+
+    const card = container.querySelector('article.daycard[data-d="2"]')!;
+    fireEvent.click(within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID));
+    fireEvent.change(screen.getByTestId(ADD_PLACE_SLOT_TESTID), { target: { value: 'morning' } });
+    fireEvent.change(screen.getByTestId(ADD_PLACE_INPUT_TESTID), {
+      target: { value: '崇圣寺三塔' },
+    });
+    fireEvent.click(screen.getByTestId(ADD_PLACE_CONFIRM_TESTID));
+
+    const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
+    expect(freshCard.querySelector('[data-live-group="morning"]')?.textContent).toContain('崇圣寺三塔');
+    expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent ?? '').not.toContain('崇圣寺三塔');
   });
 
   it('点地点 chip → 右侧详情栏；改名称 → 行程上的 chip 立刻跟着变', () => {
@@ -171,7 +194,7 @@ describe('结构级就地编辑', () => {
     expect(chip?.textContent).toContain('可跳过');
   });
 
-  it('宿主整体重渲染之后，「+」与可拖拽属性会被重新装回来', async () => {
+  it('宿主整体重渲染之后，「添加地点」与可拖拽属性会被重新装回来', async () => {
     const { container } = renderTab();
 
     // 改一处正文 → data 变化 → `TripSurface` 把 innerHTML 整体换掉（新节点）。

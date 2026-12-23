@@ -108,6 +108,19 @@ describe('文字级就地编辑', () => {
     expect(saveMock).not.toHaveBeenCalled();
   });
 
+  it('当天备注显示在日期标题下方、时间轴之前，带「备注」标签且不归入晚上时段', () => {
+    const { container } = renderTab();
+    const card = container.querySelector('article.daycard[data-d="1"]')!;
+    const header = card.querySelector('[data-day-head]')!;
+    const row = card.querySelector('[data-day-note-row]')!;
+    const slots = card.querySelector('.slots')!;
+    expect(header.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.compareDocumentPosition(slots) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.querySelector('.daynote-label')?.textContent).toBe('备注');
+    expect(row.querySelector('.daynote')?.textContent).toBe('带外套');
+    expect(card.querySelector('[data-live-group="evening"]')?.textContent).not.toContain('带外套');
+  });
+
   it('Esc 取消 → 文本保持原样', () => {
     const { container } = renderTab();
 
@@ -156,8 +169,9 @@ describe('文字级就地编辑', () => {
   it('没有备注的一天可以点「＋ 备注」新增、取消与删除；取消不产生改动', () => {
     const { container } = renderTab();
 
-    // 第 2 天原本没有备注，页脚出现「＋ 备注」入口
+    // 第 2 天原本没有备注，日期标题下方没有备注条，页脚出现「＋ 备注」入口
     const day2Card = container.querySelector('article.daycard[data-d="2"]')!;
+    expect(day2Card.querySelector('[data-day-note-row]')).toBeNull();
     const addNote = day2Card.querySelector<HTMLElement>(`[data-testid="${DAY_NOTE_ADD_TESTID}"]`);
     expect(addNote).not.toBeNull();
     fireEvent.click(addNote!);

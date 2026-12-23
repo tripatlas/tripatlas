@@ -438,14 +438,19 @@ export function renderDayCards(ctx: RenderContext, data: TripData, filter?: DayF
       ? `${Number(day.date!.slice(5, 7))}月${Number(day.date!.slice(8, 10))}日`
       : (day.date ?? '');
     const dateHtml = dateText ? `<span class="daydate" data-day-date>${escapeHtml(dateText)}</span>` : '';
-    const note = day.note ? `<div class="daynote" data-day-note>${escapeHtml(day.note)}</div>` : '';
+    const note = day.note
+      ? `<div class="daynote-row" data-day-note-row>` +
+        `<span class="daynote-label">备注</span>` +
+        `<div class="daynote" data-day-note>${escapeHtml(day.note)}</div>` +
+        `</div>`
+      : '';
     cards.push(
       `<article class="daycard" data-d="${day.day_no}">` +
         `<header class="dayhd" data-day-head><span class="dbadge">D${day.day_no}</span><div class="dayhd-main">${dateHtml}<h2>${escapeHtml(
           day.title,
         )}</h2></div></header>` +
-        `<ol class="slots">${groupHtml}</ol>` +
         note +
+        `<ol class="slots">${groupHtml}</ol>` +
         `<footer class="dayfoot"><span class="daysum" data-live-day-sum></span></footer>` +
         `</article>`,
     );

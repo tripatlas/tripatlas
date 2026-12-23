@@ -8,7 +8,7 @@
  * 【本文件负责三件事】
  * 1. 把权限（`itinerary:write`）翻译成 `enabled`，交给编辑缓冲 hook 与 DOM 交互层
  * —— 无权限时**一个监听器都不挂、一个按钮都不注入**；
- * 2. 把 DOM 事件（文字提交 / 拖拽 / 「+」/ 方式标签 / 点 chip）
+ * 2. 把 DOM 事件（文字提交 / 拖拽 / 「添加地点」/ 方式标签 / 点 chip）
  * 翻译成 `@tripatlas/core/edit` 的纯函数变换；
  * 3. 顶部一条轻量状态条（未保存 / 已保存 / 失败重试 / 撤销）。
  *
@@ -207,8 +207,8 @@ export function ItineraryTab({
         editingRef.current.apply((trip) => opsForReorderPlace(trip, dayNo, fromIndex, toIndex)),
       onMoveToDay: (fromDayNo, placeKey, toDayNo) =>
         editingRef.current.apply((trip) => opsForMovePlaceToDay(trip, fromDayNo, placeKey, toDayNo)),
-      onAddPlace: (dayNo, name) =>
-        editingRef.current.apply((trip) => opsForAddPlaceToDay(trip, dayNo, { name })),
+      onAddPlace: (dayNo, name, slot) =>
+        editingRef.current.apply((trip) => opsForAddPlaceToDay(trip, dayNo, { name, slot })),
       onCycleSegmentMode: (segmentId) =>
         editingRef.current.apply((trip) => opsForCycleSegmentMode(trip, segmentId)),
       // 合成地点（如起点 __origin）属于计划级数据，不提供地点详情编辑。

@@ -290,11 +290,12 @@ export function describeEid(data: TripData, eid: string): EidDescription | null 
  * 计算某一天 `.daycard` **内层节点**的应有锚点顺序。
  *
  * 顺序与 `renderDayCards` **完全一致**（这里是唯一顺序真源，Web 端禁止另写一套）：
- * `day-title`（`h2`）在最前；随后按 `daySlotOrder`（上午→下午→晚上，各对应
- * 早餐→午餐→晚餐）**先 meal 后 slot**，仅在该值非空时才产生条目；`note` 在最后。
+ * `day-title`（`h2`）在最前；若当天有备注，`note` 紧跟在标题后（置顶在时间轴之前，
+ * 明确是日级备注而不是某个时段的内容）；随后按 `daySlotOrder`（上午→下午→晚上，
+ * 各对应早餐→午餐→晚餐）**先 meal 后 slot**，仅在该值非空时才产生条目。
  * 例：只有「上午 + 午餐」的一天 → `[day-title, slot:morning, meal:lunch]`（跳格即顺序）。
  *
- * 只覆盖 `renderDayCards` 卡片内**按位置对齐**的三类节点（标题 / 时段·餐食 / 备注）；
+ * 只覆盖 `renderDayCards` 卡片内**按位置对齐**的三类节点（标题 / 备注 / 时段·餐食）；
  * `.spot`（带 `data-key`）与 `.mini`（带 `data-segment-id`）由 DOM 侧直接按属性打标，
  * 不在此序列内。
  *
@@ -307,6 +308,10 @@ export function expectedDayNodes(data: TripData, dayNo: number): EidDescriptor[]
   if (!day) return [];
 
   const result: EidDescriptor[] = [{ kind: 'day-title', day_no: dayNo }];
+
+  if (day.note) {
+    result.push({ kind: 'note', day_no: dayNo });
+  }
 
   // 复刻 renderDayCards 的 mealBySlot 构造（沿 meal_ids，命中即写该 slot 的文本）。
   const mealBySlot: Record<string, string> = {};
@@ -326,10 +331,6 @@ export function expectedDayNodes(data: TripData, dayNo: number): EidDescriptor[]
     if (day.slots[slotKey]) {
       result.push({ kind: 'slot', day_no: dayNo, slot_key: slotKey });
     }
-  }
-
-  if (day.note) {
-    result.push({ kind: 'note', day_no: dayNo });
   }
 
   return result;

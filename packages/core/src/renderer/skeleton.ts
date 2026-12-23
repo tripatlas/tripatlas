@@ -193,7 +193,9 @@ ${tabRules}
 .livedetail li{overflow-wrap:anywhere}
 .livedetail-link{color:var(--accent);font-weight:600;text-decoration:none}
 .livedetail-link:hover,.livedetail-link:focus-visible{text-decoration:underline}
-.daynote{margin-top:10px;padding:10px 12px;background:var(--soft);border-radius:10px;font-size:12px;color:var(--body-ink);line-height:1.75}
+.daynote-row{display:flex;align-items:flex-start;gap:8px;margin:2px 0 12px}
+.daynote-label{flex:none;padding-top:9px;font-size:11px;font-weight:700;color:var(--accent);line-height:1.4;white-space:nowrap}
+.daynote{flex:1;min-width:0;padding:8px 12px;background:var(--soft);border-radius:10px;font-size:12px;color:var(--body-ink);line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
 .dayfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
 .daysum{flex:1;min-width:0;font-size:12px;color:var(--sub);line-height:1.8}
 

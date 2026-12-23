@@ -851,11 +851,11 @@ export function opsForMovePlaceToDay(trip: Trip, fromDayNo: number, placeKey: st
   return [{ op: 'moveStep', step_id: step.id, to_day_no: toDayNo, to_index: targetDay.steps.length }];
 }
 
-/** 往某天末尾新增一个地点步骤（若地点不存在则先创建）。 */
+/** 往某天末尾新增一个地点步骤（若地点不存在则先创建）；可显式指定时段，避免被缺省规则推断为晚上。 */
 export function opsForAddPlaceToDay(
   trip: Trip,
   dayNo: number,
-  input: { placeId?: string; name: string; type?: TripPlaceType; city?: string },
+  input: { placeId?: string; name: string; type?: TripPlaceType; city?: string; slot?: TripSlot },
 ): TripOp[] {
   findDay(trip, dayNo);
   const name = requireText(input.name, '地点名称');
@@ -878,7 +878,11 @@ export function opsForAddPlaceToDay(
       place: { name, type: input.type ?? 'spot', ...(input.city ? { city: input.city } : {}) },
     });
   }
-  ops.push({ op: 'addStep', day_no: dayNo, step: { place: placeId, do: `游览${name}` } });
+  ops.push({
+    op: 'addStep',
+    day_no: dayNo,
+    step: { place: placeId, do: `游览${name}`, ...(input.slot ? { slot: input.slot } : {}) },
+  });
   return ops;
 }
 
