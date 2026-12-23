@@ -168,7 +168,10 @@
   - `importLevel`：`L0` / `L1` / `L2` / `L3`；必填，不设默认值，缺失即拒绝。
   - `note`：字符串（可为空字符串）或 `null`。
   - `createdByMemberId`：非空字符串或 `null`。
-- 可选键：`importReport`；缺省时不写入，出现时必须为 `null` 或普通对象。
+- 可选键：
+  - `importReport`：缺省时不写入，出现时必须为 `null` 或普通对象。
+  - `kind`：`version`（缺省，编号版本）或 `snapshot`（未封存快照，不占版本号）。
+  - `derivedFromVersionId`：非空字符串或 `null`；快照必须提供非空字符串，指向其基线编号版本。
 
 #### 3.1.2 账单修订
 
@@ -434,7 +437,7 @@
 - 基线过期或并发冲突返回 `409 CONFLICT`，`details` 携带冲突 ID、候选完整值、当前修订与解决端点；`ApiError` 透传 `details`。
 - Web 提供冲突列表、候选对比、解决与刷新界面。计划资料与回收站写入直接读取 `GET /api/plans/:planId/sync-commands/baseline`：已绑定计划的资料修改仅发送受影响字段组的 `base_tokens` 与 `base_revision_id`，日期/预算成对提供完整字段组（空值显式为 `null`），删除/恢复直接发送 `plan.delete`/`plan.restore` 与 `plan/lifecycle` 令牌；未绑定计划调用在线 PATCH/DELETE/restore 路由。并发进入绑定时重新读取基线改走命令，不执行 GET 计划合并读改写。
 - Web 匿名成员新增、显示名/顺序/非 owner 角色修改与软删除走 `member.add`/`member.update`/`member.remove` 命令，修改与删除携带受影响字段组令牌，不调用账号成员在线路由；已绑定计划 Web 团队页保留账号成员邀请、角色变更与所有权转移入口并显示同步说明（邀请与角色变更走命令层，所有权转移由服务端执行计划库迁移），不把服务端 403 作为通用错误暴露。
-- 版本与阶段写路径：已绑定计划创建版本走 `version.create` 并携带当前 `expected_active_version_id`、`plan/activeVersionId` 令牌（回退版本另带 `base_version_id`）；阶段更新走 `version.set_phases` 以 `base_version_id` 从当前生效版本派生，携带 `plan/activeVersionId` 与基础版本 `content` 字段组令牌；在线切换 `version.activate` 与删除墓碑 `version.delete` 走命令并携带 `plan/activeVersionId` 与目标 `lifecycle` 令牌。未绑定计划调用 `itineraryApi` 在线写路由；并发进入绑定时重新读取基线改走命令，不先调用在线写路由再失败回退。
+- 版本与阶段写路径：已绑定计划创建版本走 `version.create` 并携带当前 `expected_active_version_id`、`plan/activeVersionId` 令牌（回退版本另带 `base_version_id`）；`kind` 缺省 `version`，`snapshot` 只写未封存快照（不占版本号、不进版本列表），两种内容无变化时都不新增行。阶段更新走 `version.set_phases` 以 `base_version_id` 从当前生效版本派生（当前生效为快照时归一到其基线编号版本），携带 `plan/activeVersionId` 与基础版本 `content` 字段组令牌；在线切换 `version.activate` 仅接受编号版本，删除墓碑 `version.delete` 仅接受编号版本（删除生效编号版本时指针迁到剩余最新编号版本，当前生效为快照时指针不变），二者携带 `plan/activeVersionId` 与目标 `lifecycle` 令牌。未绑定计划调用 `itineraryApi` 在线写路由（`kind=snapshot` 同样只写快照）；并发进入绑定时重新读取基线改走命令，不先调用在线写路由再失败回退。
 - 账单整修订：`expense.create`/`expense.update`/`expense.delete`/`expense.restore` 携带计划基线修订号；更新携带 `expense/<id>/revision` 字段组令牌，删除与恢复携带 `expense/<id>/lifecycle` 令牌，整修订字段白名单不包含 `receipts`、`revision` 与客户端账单 ID，金额（分）与汇率/数量按命令 DTO 数值提交，命令返回的修订映射为前端 `Expense`；未绑定计划走在线账单路由，并发进入绑定时重读基线改走命令。
 - 附件上传与墓碑删除：Web 会话通过 `POST /api/plans/:planId/sync-commands/attachments/blobs` 上传 blob（解析请求体前校验 active 成员、`expense:create` 能力与绑定库；MIME 白名单、大小与配额；原子写 blob 并登记 `sync_blobs`/配额），成功后发 `attachment.add` 命令带基线；删除走 `attachment.delete` 墓碑命令并携带 `expense/<id>/revision`、`attachment/<id>/lifecycle` 字段组令牌，不直接写 `receipts_json` 或账单 revision。下载走 `GET /api/plans/:planId/sync-commands/attachments/:attachmentId/content`（成员与绑定校验、安全响应头）；未绑定计划使用在线路由，并发进入绑定时重读基线。ReceiptDialog 提供删除入口。
 - 草稿采纳走命令层单事务且幂等：声明草稿 → 创建确定性版本 → 生效指针操作 → 审计，重试不重复落版本。
@@ -503,9 +506,11 @@
 
 ### 9.6 长期数据模型、版本不可变与本地数据保护
 
-- 版本不可变：`plans.active_version_id` 是生效版本的唯一指针；`version_no` / `display_order` 仅用于展示。阶段更新（`setPhases`）、恢复、补丁等一律创建带 `derived_from_version_id` 的新派生版本并切换指针，版本内容不可原地修改；删除版本写 `deleted_at` 墓碑，墓碑行使 `version_no` 分配不复用。
-- 版本标识：草稿、AI 编辑、MCP 与冻结分享以 `version_id` 作为版本身份；草稿与 AI 仅以 `base_version_id` 定位基准版本（基准不存在或已删除返回 409；首版草稿为 `null`），数字版本号仅用于展示与版本编号，不参与基线定位；采纳记录 `derived_from_version_id` 与 `adopted_version_id`。冻结分享保存 `frozen_version_id`，按 ID 读取包含墓碑版本的内容，阶段更新不改变冻结分享内容。
-- 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用；普通软删除时已自动撤销全部公开/冻结分享链接（恢复不重新生效），owner 彻底删除（统一 `POST /api/plans/:planId/purge` 与已绑定 `sync-commands/purge`）在预检存在阻塞引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved`）并写失败审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
+- 版本不可变与两层模型：`itinerary_versions.kind` 区分编号版本（`version`，`version_no` 为唯一编号）与未封存快照（`snapshot`，`version_no IS NULL`，不占版本号、不进版本列表）；`plans.active_version_id` 是当前生效行的唯一指针，可指向编号版本或快照。编号版本与快照内容一律不可原地修改，写入后只能切换指针或写墓碑；`version_no` / `display_order` 仅用于展示与编号，删除墓碑使编号不复用。
+- 编号版本只在显式封存（完成编辑 / 保存为版本）、导入、恢复 / 设为当前、阶段更新（`setPhases`）、草稿采纳、AI 采纳与 MCP 写入等节点创建，均记录派生来源 `derived_from_version_id`；自动暂存与离开页面只写或复用快照，不产生编号版本。编号版本仅在内容与当前生效编号版本不同时新增，内容无变化的封存请求返回当前编号版本（no-op）；快照内容与当前生效编号版本相同则指针回到基线编号版本且不新增快照，与当前生效快照内容相同则复用当前快照。
+- 快照回收：保留（1）当前生效指针指向的快照，（2）被草稿 `base_version_id` / `adopted_version_id`、冻结分享 `frozen_version_id`、其他版本 `derived_from_version_id` 引用的快照，以及（3）最近一条未被引用的快照；其余未引用快照写 `deleted_at` 墓碑（不物理删除，保证投影一致）。快照不提供普通删除/激活入口（`version.delete` / `version.activate` 仅接受编号版本），并受与版本相同的清除引用保护。
+- 版本标识：草稿、AI 编辑、MCP 与冻结分享以 `version_id` 作为版本身份（可指向编号版本或未封存快照）；草稿与 AI 仅以 `base_version_id` 定位基准版本（基准不存在或已删除返回 409；首版草稿为 `null`），数字版本号仅用于展示与版本编号，不参与基线定位；从快照派生编号版本时 `derived_from_version_id` 归一到其基线编号版本。采纳记录 `derived_from_version_id` 与 `adopted_version_id`。冻结分享保存 `frozen_version_id`，按 ID 读取包含墓碑版本的内容，阶段更新不改变冻结分享内容。
+- 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用（覆盖编号版本与未封存快照）；普通软删除时已自动撤销全部公开/冻结分享链接（恢复不重新生效），owner 彻底删除（统一 `POST /api/plans/:planId/purge` 与已绑定 `sync-commands/purge`）在预检存在阻塞引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved`）并写失败审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
 - 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
 - `importLevel`：同步寄存器、导入与命令层要求显式提供 `L0`–`L3` 之一，缺失或非法值拒绝导入/迁移并回滚，不设默认值、不静默归一。
 - 本地迁移与备份：`LOCAL_MIGRATIONS` 以单版本基线定义当前结构；备份格式 `formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，恢复只接受版本 `2` 并拒绝其它版本。恢复校验每个附件的大小、大小上限（5 MiB）与 SHA-256，拒绝重复/未知/矛盾文件与哈希不一致；恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。

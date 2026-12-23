@@ -247,12 +247,14 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     const { planId, versionId } = await planWithVersion();
     const draft = await createDraft(planId);
 
-    // 草稿创建后真源又前进了一个版本（v2）
+    // 草稿创建后真源又前进了一个版本（v2；内容与基准、草稿都不同）
+    const advancedTrip = modifiedTrip();
+    dayOf(advancedTrip, 2)['title'] = 'D2 云岭（前进）';
     const advanced = await harness
       .request()
       .post(`/api/plans/${planId}/itinerary/versions`)
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ payload: buildTrip(), source: 'manual' });
+      .send({ payload: advancedTrip, source: 'manual' });
     expect(advanced.status).toBe(201);
     expect(Number(advanced.body['version_no'])).toBe(2);
     const conflict = {
