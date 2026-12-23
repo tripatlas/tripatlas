@@ -88,7 +88,7 @@ interface DirectorySlotGroup {
 
 interface DirectoryGroup {
   day_no: number;
-  slots: DirectorySlotGroup[];
+  slotGroups: DirectorySlotGroup[];
 }
 
 const SLOT_ORDER: ReadonlyArray<DaySlotKey | undefined> = [
@@ -171,12 +171,12 @@ export function TripMapOverlay({
     }
     const out: DirectoryGroup[] = [];
     for (const [dayNo, dayEntries] of byDay) {
-      const slots: DirectorySlotGroup[] = [];
+      const slotGroups: DirectorySlotGroup[] = [];
       for (const slot of SLOT_ORDER) {
         const matched = dayEntries.filter((entry) => entry.slot === slot);
-        if (matched.length > 0) slots.push({ ...(slot ? { slot } : {}), entries: matched });
+        if (matched.length > 0) slotGroups.push({ ...(slot ? { slot } : {}), entries: matched });
       }
-      out.push({ day_no: dayNo, slots });
+      out.push({ day_no: dayNo, slotGroups });
     }
     return out;
   }, [entries]);
@@ -314,7 +314,7 @@ export function TripMapOverlay({
           groups.map((group) => (
             <div className="ta-map-sheet__day" key={group.day_no}>
               <div className="ta-map-sheet__daytitle">第 {group.day_no} 天</div>
-              {group.slots.map((slotGroup) => (
+              {group.slotGroups.map((slotGroup) => (
                 <div
                   className="ta-map-sheet__slot-group"
                   key={slotGroup.slot ?? 'none'}
