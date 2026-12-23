@@ -8,12 +8,19 @@
  *
  * 连通测试与模型列表：`POST /api/me/ai-config/test`、`POST /api/admin/ai-config/test`、
  * `POST /api/me/ai-models`、`POST /api/admin/ai-models`。
+ * 模型目录：`GET /api/ai-catalog`、`POST /api/ai-catalog/refresh`、
+ * `PUT /api/admin/ai-catalog/auto-refresh`（自动更新配置仅超级管理员可改）。
  * MCP：`GET/POST/DELETE /api/me/mcp-access`、`/api/me/mcp-token`、`GET/PUT /api/admin/mcp-config`。
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
-import { AI_PROTOCOLS } from '@tripatlas/core/ai';
+import {
+  AI_CATALOG_REFRESH_MAX_HOURS,
+  AI_CATALOG_REFRESH_MIN_HOURS,
+  AI_PROTOCOLS,
+  isAiReasoningEffort,
+} from '@tripatlas/core/ai';
 
 import { requireAuth } from '../../middleware/auth.js';
 import { requireSuperAdmin } from '../../middleware/superAdmin.js';
@@ -56,7 +63,12 @@ const aiConfigSchema = z
     protocol: z.enum(AI_PROTOCOLS),
     base_url: z.string().trim().min(1, 'Base URL 必填').max(500),
     model: z.string().trim().min(1, '模型名称必填').max(200),
-    reasoning_effort: z.enum(['provider_default', 'none', 'low', 'medium', 'high']).optional(),
+    reasoning_effort: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .refine(isAiReasoningEffort, '思考强度选项无效')
+      .optional(),
     max_tokens_mode: z.enum(['auto', 'unlimited', 'custom']).optional(),
     max_tokens: z
       .number()
@@ -99,6 +111,18 @@ const platformAiSettingsSchema = z
     daily_limit: z.number().int().min(1, '每日次数至少 1').max(100, '每日次数最多 100'),
     max_concurrency: z.number().int().min(1, '并发至少 1').max(5, '并发最多 5'),
     geocode_during_generation: z.boolean(),
+  })
+  .strict();
+
+/** 模型目录自动更新配置 schema。 */
+const aiCatalogAutoRefreshSchema = z
+  .object({
+    enabled: z.boolean(),
+    intervalHours: z
+      .number()
+      .int('自动更新间隔需为整数小时')
+      .min(AI_CATALOG_REFRESH_MIN_HOURS, `自动更新间隔至少 ${AI_CATALOG_REFRESH_MIN_HOURS} 小时`)
+      .max(AI_CATALOG_REFRESH_MAX_HOURS, `自动更新间隔最多 ${AI_CATALOG_REFRESH_MAX_HOURS} 小时`),
   })
   .strict();
 
@@ -260,6 +284,27 @@ export function createAiSettingsRouter(deps: AiSettingsRouteDeps): Router {
     async (req: Request, res: Response) => {
       const body = req.body as z.infer<typeof platformAiSettingsSchema>;
       res.status(200).json(await savePlatformSettings(deps, actorOf(req), body));
+    },
+  );
+
+  /* ── 模型目录维护 ─────────────────────────────────────── */
+
+  router.get('/ai-catalog', auth, async (_req: Request, res: Response) => {
+    res.status(200).json(deps.catalog.getView());
+  });
+
+  router.post('/ai-catalog/refresh', auth, async (_req: Request, res: Response) => {
+    res.status(200).json(await deps.catalog.refresh());
+  });
+
+  router.put(
+    '/admin/ai-catalog/auto-refresh',
+    auth,
+    guard,
+    validateBody(aiCatalogAutoRefreshSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof aiCatalogAutoRefreshSchema>;
+      res.status(200).json(await deps.catalog.updateAutoRefresh(body));
     },
   );
 

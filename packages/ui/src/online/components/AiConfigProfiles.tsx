@@ -14,8 +14,17 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
-import { AI_PROTOCOL_LABELS, type AiProtocol } from '@tripatlas/core/ai';
+import {
+  AI_CATALOG_REFRESH_MAX_HOURS,
+  AI_CATALOG_REFRESH_MIN_HOURS,
+  AI_PROTOCOL_LABELS,
+  createAiCatalog,
+  getBundledAiCatalog,
+  type AiProtocol,
+} from '@tripatlas/core/ai';
 import type {
+  AiCatalogAutoRefreshInput,
+  AiCatalogView,
   AiConfigProfileInput,
   AiConfigProfileView,
   AiConfigTestInput,
@@ -27,6 +36,7 @@ import type {
 } from '../types/ai.js';
 import { formatDateTime } from '../lib/date.js';
 import {
+  AI_CATALOG_ORIGIN_LABELS,
   AiConfigFields,
   DEFAULT_AI_FORM_GENERATION,
   aiGenerationInputFromForm,
@@ -53,6 +63,12 @@ export interface AiConfigProfilesAdapter {
   listModels: (input: AiModelsInput) => Promise<AiModelOption[]>;
   getSettings?: () => Promise<PlatformAiSettingsView>;
   saveSettings?: (input: PlatformAiSettingsInput) => Promise<PlatformAiSettingsView>;
+  /** 读取服务端当前模型目录与维护状态（离线 / 本地模式可不提供，使用随包内置目录）。 */
+  getCatalog?: () => Promise<AiCatalogView>;
+  /** 触发一次在线更新（已登录在线服务提供）。 */
+  refreshCatalog?: () => Promise<AiCatalogView>;
+  /** 保存自动更新配置（平台管理员提供，仅超管可调用）。 */
+  saveCatalogAutoRefresh?: (input: AiCatalogAutoRefreshInput) => Promise<AiCatalogView>;
 }
 
 export interface AiConfigProfilesProps {
@@ -112,6 +128,14 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
   const [testResult, setTestResult] = useState<AiConnectionTestView | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState('');
+  const [catalogView, setCatalogView] = useState<AiCatalogView | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const [catalogSaving, setCatalogSaving] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
+  const [autoEnabled, setAutoEnabled] = useState(true);
+  const [autoIntervalHours, setAutoIntervalHours] = useState('24');
 
   const selected = useMemo(
     () => profiles.find((item) => item.id === selectedId) ?? null,
@@ -160,6 +184,97 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
   useEffect(() => {
     void load();
   }, [load]);
+
+  const applyCatalogView = useCallback((view: AiCatalogView, syncAuto = true): void => {
+    setCatalogView(view);
+    if (syncAuto) {
+      setAutoEnabled(view.meta.autoRefresh.enabled);
+      setAutoIntervalHours(String(view.meta.autoRefresh.intervalHours));
+    }
+  }, []);
+
+  // 模型目录是配置项的辅助能力：读取失败不阻塞配置管理，继续使用随包内置目录。
+  useEffect(() => {
+    const getCatalog = adapterRef.current.getCatalog;
+    if (!getCatalog) return;
+    let cancelled = false;
+    setCatalogLoading(true);
+    void getCatalog()
+      .then((view) => {
+        if (cancelled) return;
+        applyCatalogView(view);
+        setCatalogError(null);
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+        setCatalogError(cause instanceof Error ? cause.message : String(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setCatalogLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyCatalogView]);
+
+  const activeCatalog = useMemo(() => {
+    if (!catalogView) return getBundledAiCatalog();
+    try {
+      return createAiCatalog(catalogView.catalog);
+    } catch {
+      return getBundledAiCatalog();
+    }
+  }, [catalogView]);
+
+  const handleRefreshCatalog = async (): Promise<void> => {
+    const refresh = adapterRef.current.refreshCatalog;
+    if (!refresh) return;
+    setCatalogRefreshing(true);
+    setCatalogError(null);
+    setCatalogNotice(null);
+    try {
+      const view = await refresh();
+      applyCatalogView(view, false);
+      setCatalogNotice(`模型目录已更新：${view.meta.providers} 个服务商、${view.meta.models} 个模型。`);
+    } catch (cause) {
+      setCatalogError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCatalogRefreshing(false);
+    }
+  };
+
+  const handleSaveAutoRefresh = async (): Promise<void> => {
+    const save = adapterRef.current.saveCatalogAutoRefresh;
+    if (!save) return;
+    const hours = Number(autoIntervalHours);
+    if (
+      !Number.isInteger(hours) ||
+      hours < AI_CATALOG_REFRESH_MIN_HOURS ||
+      hours > AI_CATALOG_REFRESH_MAX_HOURS
+    ) {
+      setCatalogNotice(null);
+      setCatalogError(
+        `自动更新间隔需为 ${AI_CATALOG_REFRESH_MIN_HOURS}–${AI_CATALOG_REFRESH_MAX_HOURS} 之间的整数小时。`,
+      );
+      return;
+    }
+    setCatalogSaving(true);
+    setCatalogError(null);
+    setCatalogNotice(null);
+    try {
+      const view = await save({ enabled: autoEnabled, intervalHours: hours });
+      applyCatalogView(view);
+      setCatalogNotice(
+        view.meta.autoRefresh.enabled
+          ? `自动更新已开启：每 ${view.meta.autoRefresh.intervalHours} 小时更新一次。`
+          : '自动更新已关闭，目录仅在手动更新或重启加载缓存时变化。',
+      );
+    } catch (cause) {
+      setCatalogError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCatalogSaving(false);
+    }
+  };
 
   const selectProfile = (profile: AiConfigProfileView): void => {
     setSelectedId(profile.id);
@@ -533,7 +648,135 @@ export function AiConfigProfiles({ adapter, scope, testIdPrefix }: AiConfigProfi
         testIdPrefix={prefix}
         disabled={busy}
         onListModels={(input) => adapter.listModels({ ...input, ...(selected ? { config_id: selected.id } : {}) })}
+        catalog={activeCatalog}
+        catalogMeta={catalogView?.meta ?? null}
       />
+      </section>
+
+      <section className="ta-config-section" data-testid={`${prefix}-catalog`}>
+        <div className="ta-config-section__title">模型目录维护</div>
+        <p className="ta-small ta-muted" style={{ margin: '0 0 8px', lineHeight: 1.8 }}>
+          思考强度档位与模型输出上限来自公开模型目录（models.dev）。随包内置目录保证离线可用；在线服务定时从目录源更新并写入本地缓存，更新失败时继续使用已有目录。
+        </p>
+        <div
+          style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', lineHeight: 1.8 }}
+          data-testid={`${prefix}-catalog-status`}
+        >
+          <span className="ta-small" data-testid={`${prefix}-catalog-origin`}>
+            来源：{catalogView ? AI_CATALOG_ORIGIN_LABELS[catalogView.meta.origin] : '随包内置'}
+          </span>
+          <span className="ta-small" data-testid={`${prefix}-catalog-updated`}>
+            更新时间：{formatDateTime(catalogView?.meta.fetchedAt ?? activeCatalog.payload.fetchedAt)}
+          </span>
+          <span className="ta-small" data-testid={`${prefix}-catalog-counts`}>
+            规模：{activeCatalog.providerCount} 个服务商 · {activeCatalog.modelCount} 个模型
+          </span>
+          <span className="ta-small" data-testid={`${prefix}-catalog-auto-status`}>
+            自动更新：
+            {catalogView
+              ? catalogView.meta.autoRefresh.enabled
+                ? `已开启（每 ${catalogView.meta.autoRefresh.intervalHours} 小时）`
+                : '已关闭'
+              : catalogLoading
+                ? '读取中…'
+                : '离线模式不自动更新'}
+          </span>
+          {catalogView?.meta.nextRefreshAt ? (
+            <span className="ta-small" data-testid={`${prefix}-catalog-next-refresh`}>
+              下次自动更新：{formatDateTime(catalogView.meta.nextRefreshAt)}
+            </span>
+          ) : null}
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 10 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => void handleRefreshCatalog()}
+            disabled={catalogRefreshing || !adapter.refreshCatalog}
+            data-testid={`${prefix}-catalog-refresh`}
+          >
+            {catalogRefreshing ? '更新中…' : '立即更新'}
+          </Button>
+          <span className="ta-small ta-muted">
+            {adapter.refreshCatalog
+              ? '从 models.dev 拉取最新目录；服务端对并发请求去重，失败时保留当前目录。'
+              : '当前为离线 / 本地模式，使用随包内置目录；连接在线服务后可在线更新。'}
+          </span>
+        </div>
+        {adapter.saveCatalogAutoRefresh ? (
+          <div style={{ marginTop: 8 }}>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={autoEnabled}
+                  onChange={(event) => {
+                    setAutoEnabled(event.target.checked);
+                    setCatalogNotice(null);
+                    setCatalogError(null);
+                  }}
+                  disabled={catalogSaving}
+                  inputProps={{ 'data-testid': `${prefix}-catalog-auto-enabled` } as InputHTMLAttributes<HTMLInputElement>}
+                />
+              }
+              label="自动更新模型目录"
+              sx={{ ml: 0 }}
+            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
+              <TextField
+                size="small"
+                type="number"
+                label="更新间隔（小时）"
+                value={autoIntervalHours}
+                onChange={(event) => {
+                  setAutoIntervalHours(event.target.value);
+                  setCatalogNotice(null);
+                  setCatalogError(null);
+                }}
+                disabled={!autoEnabled || catalogSaving}
+                helperText={`范围 ${AI_CATALOG_REFRESH_MIN_HOURS}–${AI_CATALOG_REFRESH_MAX_HOURS} 小时`}
+                inputProps={{
+                  min: AI_CATALOG_REFRESH_MIN_HOURS,
+                  max: AI_CATALOG_REFRESH_MAX_HOURS,
+                  'data-testid': `${prefix}-catalog-auto-interval`,
+                } as InputHTMLAttributes<HTMLInputElement>}
+                sx={{ width: 190 }}
+              />
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => void handleSaveAutoRefresh()}
+                disabled={catalogSaving}
+                data-testid={`${prefix}-catalog-save-auto`}
+                sx={{ mt: 0.25 }}
+              >
+                {catalogSaving ? '保存中…' : '保存自动更新配置'}
+              </Button>
+            </div>
+            <div className="ta-small ta-muted" style={{ marginTop: 4, lineHeight: 1.8 }}>
+              自动更新由服务端定时执行，失败后保留已有目录并在下个间隔重试；保存后立即生效，无需重启。
+            </div>
+          </div>
+        ) : (
+          <div className="ta-small ta-muted" style={{ marginTop: 6, lineHeight: 1.8 }}>
+            自动更新由平台管理员统一配置；普通用户可使用上方「立即更新」刷新共享目录。
+          </div>
+        )}
+        {catalogError ? (
+          <div className="ta-notice ta-notice--danger" style={{ marginTop: 8 }} data-testid={`${prefix}-catalog-error`}>
+            {catalogError}
+          </div>
+        ) : null}
+        {catalogView?.meta.lastError ? (
+          <div className="ta-notice ta-notice--warn" style={{ marginTop: 8 }} data-testid={`${prefix}-catalog-last-error`}>
+            最近一次自动更新失败：{catalogView.meta.lastError}
+            {catalogView.meta.lastAttemptAt ? `（${formatDateTime(catalogView.meta.lastAttemptAt)}）` : ''}
+          </div>
+        ) : null}
+        {catalogNotice ? (
+          <div className="ta-notice ta-notice--info" style={{ marginTop: 8 }} data-testid={`${prefix}-catalog-notice`}>
+            {catalogNotice}
+          </div>
+        ) : null}
       </section>
       </div>
 

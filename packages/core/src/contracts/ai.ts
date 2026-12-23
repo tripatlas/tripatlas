@@ -15,8 +15,82 @@ export interface AiTestStatus {
   tested_at: string | null;
 }
 
-/** AI 推理强度选项。 */
-export type AiReasoningEffort = 'provider_default' | 'none' | 'low' | 'medium' | 'high';
+/**
+ * AI 推理强度选项。
+ * `provider_default` 表示跟随模型供应商默认；其余值来自模型目录标注的强度 token
+ * （如 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`）。
+ */
+export type AiReasoningEffort = string;
+
+/** 模型目录中的推理能力描述，用于推导可选强度与输出上限。 */
+export interface AiReasoningModelSpec {
+  reasoning: boolean;
+  /** 支持关闭思考（目录中的 toggle 选项，对应 `none`）。 */
+  toggle?: boolean;
+  /** 目录标注的强度档位值（保持目录顺序，已过滤 `default` 与非法值）。 */
+  efforts?: readonly string[];
+  /** 仅支持通过思考 token 预算调节，不提供统一强度档位。 */
+  budgetTokens?: boolean;
+  /** 模型目录标注的最大输出 tokens；未知时为 null。 */
+  maxOutputTokens?: number | null;
+}
+
+/** 运行时模型目录中的单个模型元组：`[能力签名下标, 输出上限（0 表示未知）, canonical 模型 ID?]`。 */
+export type AiCatalogModelTuple = readonly [number, number] | readonly [number, number, string];
+
+/** 运行时模型目录的供应商条目。 */
+export interface AiCatalogProvider {
+  id: string;
+  api: string;
+  aliases?: readonly string[];
+  models: Record<string, AiCatalogModelTuple>;
+}
+
+/** 运行时模型目录载荷（服务端存储、传输与各端解析共用的同一份结构）。 */
+export interface AiCatalogPayload {
+  v: number;
+  source: string;
+  fetchedAt: string;
+  signatures: readonly string[];
+  providers: readonly AiCatalogProvider[];
+}
+
+/** 当前生效目录的来源：随包内置、本地缓存或本次在线刷新。 */
+export type AiCatalogOrigin = 'bundled' | 'cache' | 'remote';
+
+/** 自动更新设置（按小时配置，至少 1 小时、至多 7 天）。 */
+export interface AiCatalogAutoRefreshSettings {
+  enabled: boolean;
+  intervalHours: number;
+}
+
+/** 模型目录维护状态（随目录视图返回，用于配置界面的「模型目录维护」章节）。 */
+export interface AiCatalogMeta {
+  origin: AiCatalogOrigin;
+  source: string;
+  fetchedAt: string;
+  providers: number;
+  models: number;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  refreshing: boolean;
+  autoRefresh: AiCatalogAutoRefreshSettings;
+  nextRefreshAt: string | null;
+}
+
+/** 服务端返回给各端的模型目录视图。 */
+export interface AiCatalogView {
+  catalog: AiCatalogPayload;
+  meta: AiCatalogMeta;
+}
+
+/** 自动更新设置写入。 */
+export type AiCatalogAutoRefreshInput = AiCatalogAutoRefreshSettings;
+
+/** 模型目录自动更新间隔范围（小时）。 */
+export const AI_CATALOG_REFRESH_MIN_HOURS = 1;
+export const AI_CATALOG_REFRESH_MAX_HOURS = 168;
+export const AI_CATALOG_REFRESH_DEFAULT_HOURS = 24;
 
 export type AiMaxTokensMode = 'auto' | 'unlimited' | 'custom';
 

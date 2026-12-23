@@ -5,7 +5,7 @@
  * 这样任何 OpenAI 兼容网关都能通过「自定义」接入。模型列表由服务端代为请求，
  * 页面不直接携带 Key 访问供应商。
  */
-import { useState, type InputHTMLAttributes } from 'react';
+import { useEffect, useState, type InputHTMLAttributes } from 'react';
 import Button from '@mui/material/Button';
 import ListSubheader from '@mui/material/ListSubheader';
 import MenuItem from '@mui/material/MenuItem';
@@ -13,18 +13,31 @@ import TextField from '@mui/material/TextField';
 import {
   AI_PROTOCOLS,
   AI_PROTOCOL_LABELS,
+  AI_REASONING_RESERVES,
+  aiReasoningEffortLabel,
   normalizeAiReasoningEffort,
   resolveAiReasoningCapability,
   type AiProtocol,
+  type AiCatalog,
 } from '@tripatlas/core/ai';
 import type {
+  AiCatalogMeta,
+  AiCatalogOrigin,
   AiGenerationConfigInput,
   AiMaxTokensMode,
   AiModelOption,
   AiReasoningEffort,
   AiTimeoutMode,
 } from '../types/ai.js';
+import { formatDateTime } from '../lib/date.js';
 import { Icon } from './Icon.js';
+
+/** 模型目录来源展示名。 */
+export const AI_CATALOG_ORIGIN_LABELS: Readonly<Record<AiCatalogOrigin, string>> = {
+  bundled: '随包内置',
+  cache: '本地缓存',
+  remote: '在线更新',
+};
 
 /** 表单值。 */
 export interface AiFormValue {
@@ -46,6 +59,19 @@ export const DEFAULT_AI_FORM_GENERATION = {
   timeout_mode: 'auto' as const,
   timeout_seconds: '',
 };
+
+/** 自动输出预算中叠加思考预留的档位顺序。 */
+const REASONING_RESERVE_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/** 思考预留说明（与输出预算共用核心常量）。 */
+const REASONING_RESERVE_HINT = REASONING_RESERVE_ORDER.map(
+  (effort) => `${effort} +${AI_REASONING_RESERVES[effort] ?? 0}`,
+).join('、');
+
+/** 思考强度被回退为供应商默认时的提示文案。 */
+function reasoningResetMessage(effort: string): string {
+  return `原思考强度「${aiReasoningEffortLabel(effort)}」不受当前模型支持，已回退为跟随模型供应商默认。`;
+}
 
 export function validateAiGenerationForm(form: AiFormValue): string | null {
   if (form.max_tokens_mode === 'custom') {
@@ -148,6 +174,10 @@ export interface AiConfigFieldsProps {
   disabled?: boolean;
   /** 从供应商读取模型列表；不提供时不显示「获取模型」按钮。 */
   onListModels?: (input: { protocol: AiProtocol; base_url: string; api_key?: string }) => Promise<AiModelOption[]>;
+  /** 当前生效的模型目录（缺省使用随包内置目录）。 */
+  catalog?: AiCatalog;
+  /** 模型目录来源与更新时间；提供时在表单内展示。 */
+  catalogMeta?: AiCatalogMeta | null;
 }
 
 /** 预设覆盖的全部 Base URL（主入口与按协议拆分的入口）。 */
@@ -183,11 +213,14 @@ export function AiConfigFields({
   testIdPrefix,
   disabled = false,
   onListModels,
+  catalog,
+  catalogMeta = null,
 }: AiConfigFieldsProps): JSX.Element {
   const [chosenPreset, setChosenPreset] = useState<string | null>(null);
   const [models, setModels] = useState<AiModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [reasoningResetNotice, setReasoningResetNotice] = useState<string | null>(null);
   const presetValue = chosenPreset ?? matchPreset(value);
   const currentPreset = AI_PRESETS.find((preset) => preset.id === presetValue) ?? AI_PRESETS[AI_PRESETS.length - 1]!;
   const reasoningInput = {
@@ -195,8 +228,15 @@ export function AiConfigFields({
     baseUrl: value.base_url,
     model: value.model,
   };
-  const reasoningCapability = resolveAiReasoningCapability(reasoningInput);
-  const reasoningEffort = normalizeAiReasoningEffort(value.reasoning_effort, reasoningInput);
+  const reasoningCapability = resolveAiReasoningCapability(reasoningInput, catalog);
+  const reasoningEffort = normalizeAiReasoningEffort(value.reasoning_effort, reasoningInput, catalog);
+
+  // 已保存或外部传入的档位不受当前模型支持时，提示并同步回默认档位，避免保存时被拒绝。
+  useEffect(() => {
+    if (value.reasoning_effort === reasoningEffort) return;
+    setReasoningResetNotice(reasoningResetMessage(value.reasoning_effort));
+    if (!disabled) onChange({ reasoning_effort: reasoningEffort });
+  }, [value.reasoning_effort, reasoningEffort, disabled, onChange]);
 
   /** 切换协议 / 地址 / 模型时同步收敛思考强度，避免保留当前模型不支持的档位。 */
   const patchValue = (patch: Partial<AiFormValue>): void => {
@@ -206,7 +246,12 @@ export function AiConfigFields({
       baseUrl: next.base_url,
       model: next.model,
     };
-    const normalized = normalizeAiReasoningEffort(next.reasoning_effort, nextInput);
+    const normalized = normalizeAiReasoningEffort(next.reasoning_effort, nextInput, catalog);
+    setReasoningResetNotice(
+      reasoningEffort !== 'provider_default' && normalized === 'provider_default'
+        ? reasoningResetMessage(reasoningEffort)
+        : null,
+    );
     onChange(normalized === next.reasoning_effort ? patch : { ...patch, reasoning_effort: normalized });
   };
 
@@ -441,19 +486,26 @@ export function AiConfigFields({
           </span>
         </summary>
         <p className="ta-config-advanced__hint">
-          默认跟随模型供应商的思考强度；自动档按行程天数分配输出预算并叠加思考预留。不限档仍受内置上限 65536 tokens 与 600 秒约束，测试连接固定使用小额度。
+          默认跟随模型供应商的思考强度；自动档按行程天数分配输出预算并叠加思考预留。不限档仍受内置上限 65536 tokens、模型目录输出上限与 600 秒约束，测试连接固定使用小额度。
         </p>
+        {catalogMeta ? (
+          <div className="ta-small ta-muted" data-testid={`${testIdPrefix}-catalog-info`}>
+            思考强度选项来自模型目录（{AI_CATALOG_ORIGIN_LABELS[catalogMeta.origin]}，更新于{' '}
+            {formatDateTime(catalogMeta.fetchedAt)}）。
+          </div>
+        ) : null}
         <div className="ta-config-advanced__body">
         <TextField
           select
           size="small"
           label="思考强度"
           value={reasoningEffort}
-          onChange={(event) =>
+          onChange={(event) => {
+            setReasoningResetNotice(null);
             onChange({
-              reasoning_effort: normalizeAiReasoningEffort(event.target.value, reasoningInput),
-            })
-          }
+              reasoning_effort: normalizeAiReasoningEffort(event.target.value, reasoningInput, catalog),
+            });
+          }}
           disabled={disabled || !reasoningCapability.supported}
           helperText={reasoningCapability.hint}
           SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-reasoning-effort` } }}
@@ -473,7 +525,11 @@ export function AiConfigFields({
             onChange({ max_tokens_mode: event.target.value as AiFormValue['max_tokens_mode'] })
           }
           disabled={disabled}
-          helperText="自动：1–7 天 24576 / 8–15 天 32768 / 16 天以上 49152，并叠加思考预留（low +8192、medium +12288、high 或供应商默认 +16384）。"
+          helperText={`自动：1–7 天 24576 / 8–15 天 32768 / 16 天以上 49152，并叠加思考预留（${REASONING_RESERVE_HINT}；供应商默认或未知档位 +16384）。实际下发不超过模型目录输出上限与内置上限 65536。${
+            reasoningCapability.maxOutputTokens !== null
+              ? `当前模型目录输出上限 ${reasoningCapability.maxOutputTokens} tokens。`
+              : ''
+          }`}
           SelectProps={{ inputProps: { 'data-testid': `${testIdPrefix}-max-tokens-mode` } }}
         >
           <MenuItem value="auto">自动（按行程天数）</MenuItem>
@@ -488,7 +544,7 @@ export function AiConfigFields({
             value={value.max_tokens}
             onChange={(event) => onChange({ max_tokens: event.target.value })}
             disabled={disabled}
-            helperText="范围 1024–65536"
+            helperText="范围 1024–65536；实际下发不超过模型目录输出上限与内置上限。"
             inputProps={{ 'data-testid': `${testIdPrefix}-max-tokens-custom` }}
           />
         ) : null}
@@ -522,6 +578,15 @@ export function AiConfigFields({
         ) : null}
         </div>
       </details>
+      {reasoningResetNotice ? (
+        <div
+          className="ta-notice ta-notice--warn"
+          data-testid={`${testIdPrefix}-reasoning-reset`}
+          role="status"
+        >
+          {reasoningResetNotice}
+        </div>
+      ) : null}
     </div>
   );
 }

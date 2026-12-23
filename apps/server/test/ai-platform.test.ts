@@ -320,6 +320,98 @@ describe('平台内 AI', () => {
     expect(cleared.status).toBe(204);
   });
 
+  it('思考强度按模型目录校验：支持 max/xhigh、拒绝不支持档位、读取不静默降级', async () => {
+    const goDeepseek = {
+      protocol: 'openai_chat',
+      base_url: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'deepseek-v4.1-flash',
+    };
+    const saved = await harness
+      .request()
+      .post('/api/me/ai-configs')
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ ...goDeepseek, api_key: 'sk-reasoning-12345678', reasoning_effort: 'max' });
+    expect(saved.status).toBe(201);
+    const id = String(saved.body['id']);
+    expect(saved.body['reasoning_effort']).toBe('max');
+
+    const xhigh = await harness
+      .request()
+      .put(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({
+        protocol: 'openai_chat',
+        base_url: 'https://api.openai.com/v1',
+        model: 'gpt-6-sol',
+        reasoning_effort: 'xhigh',
+      });
+    expect(xhigh.status).toBe(200);
+    expect(xhigh.body['reasoning_effort']).toBe('xhigh');
+
+    const rejected = await harness
+      .request()
+      .put(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ ...goDeepseek, reasoning_effort: 'none' });
+    expect(rejected.status).toBe(400);
+    expect(rejected.body['error']?.['code']).toBe('AI_CONFIG_INVALID');
+    expect(rejected.body['error']?.['details']).toEqual({ field: 'reasoning_effort' });
+
+    // 省略思考强度时沿用已保存值；已保存档位不被新模型支持时同样拒绝，不静默降级。
+    const omittedRejected = await harness
+      .request()
+      .put(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send(goDeepseek);
+    expect(omittedRejected.status).toBe(400);
+    expect(omittedRejected.body['error']?.['code']).toBe('AI_CONFIG_INVALID');
+
+    const maxUpdate = await harness
+      .request()
+      .put(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ ...goDeepseek, reasoning_effort: 'max' });
+    expect(maxUpdate.status).toBe(200);
+    expect(maxUpdate.body['reasoning_effort']).toBe('max');
+
+    const unknownRejected = await harness
+      .request()
+      .put(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({
+        protocol: 'openai_chat',
+        base_url: 'https://api.example.com/v1',
+        model: 'gpt-test',
+        reasoning_effort: 'high',
+      });
+    expect(unknownRejected.status).toBe(400);
+    expect(unknownRejected.body['error']?.['code']).toBe('AI_CONFIG_INVALID');
+
+    const invalidSyntax = await harness
+      .request()
+      .put(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .send({ ...goDeepseek, reasoning_effort: 'bogus value' });
+    expect(invalidSyntax.status).toBe(400);
+
+    // 直接写入模型目录不支持的旧档位：读取原样返回，不在读取时静默重置。
+    await harness.db.exec("UPDATE user_ai_configs SET reasoning_effort = 'none' WHERE id = ?", [id]);
+    const listed = await harness
+      .request()
+      .get('/api/me/ai-configs')
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(listed.status).toBe(200);
+    const stored = (listed.body as Array<Record<string, unknown>>).find((item) => item['id'] === id);
+    expect(stored?.['reasoning_effort']).toBe('none');
+    expect(stored?.['model']).toBe('deepseek-v4.1-flash');
+
+    const cleared = await harness
+      .request()
+      .delete(`/api/me/ai-configs/${id}`)
+      .set('Authorization', `Bearer ${otherToken}`);
+    expect(cleared.status).toBe(204);
+  });
+
   it('保存时拒绝非 HTTPS 与内网地址；加密作用域不可跨行解密', async () => {
     for (const baseUrl of [
       'http://api.example.com/v1',

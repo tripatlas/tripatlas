@@ -709,7 +709,7 @@ function fakeAiGenerationFields(
   const timeoutSeconds = body['timeout_seconds'] !== undefined ? body['timeout_seconds'] : existing?.timeout_seconds;
   return {
     reasoning_effort:
-      reasoning === 'none' || reasoning === 'low' || reasoning === 'medium' || reasoning === 'high'
+      typeof reasoning === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(reasoning)
         ? reasoning
         : 'provider_default',
     max_tokens_mode: maxMode === 'unlimited' || maxMode === 'custom' ? maxMode : 'auto',
@@ -810,6 +810,54 @@ function buildFakeGeneratedTripV1(plan: FakePlan, daysInput?: number): Trip {
  return { v: 1, title: plan.name, places, days: list };
 }
 
+const FAKE_CATALOG_FETCHED_AT = '2026-12-23T08:44:00.000Z';
+const fakeAiCatalogMeta: {
+ origin: 'bundled' | 'cache' | 'remote';
+ lastAttemptAt: string | null;
+ lastError: string | null;
+ refreshing: boolean;
+ autoRefresh: { enabled: boolean; intervalHours: number };
+} = {
+ origin: 'cache',
+ lastAttemptAt: null,
+ lastError: null,
+ refreshing: false,
+ autoRefresh: { enabled: true, intervalHours: 24 },
+};
+
+function fakeAiCatalogView(): Record<string, unknown> {
+ const { autoRefresh } = fakeAiCatalogMeta;
+ return {
+ catalog: {
+  v: 1,
+  source: 'https://models.dev/api.json',
+  fetchedAt: FAKE_CATALOG_FETCHED_AT,
+  signatures: ['effort:low,high,max'],
+  providers: [
+   {
+    id: 'opencode-go',
+    api: 'https://opencode.ai/inference/go/openai/v1',
+    models: { 'deepseek-v4.1-flash': [0, 384000] },
+   },
+  ],
+ },
+ meta: {
+  origin: fakeAiCatalogMeta.origin,
+  source: 'https://models.dev/api.json',
+  fetchedAt: FAKE_CATALOG_FETCHED_AT,
+  providers: 1,
+  models: 1,
+  lastAttemptAt: fakeAiCatalogMeta.lastAttemptAt,
+  lastError: fakeAiCatalogMeta.lastError,
+  refreshing: fakeAiCatalogMeta.refreshing,
+  autoRefresh: { ...autoRefresh },
+  nextRefreshAt: autoRefresh.enabled
+   ? new Date(Date.now() + autoRefresh.intervalHours * 3_600_000).toISOString()
+   : null,
+ },
+ };
+}
+
 /** 个人 AI 配置子路由（已登录）。 */
 function fakeUserAiRoute(ctx: Ctx): Response | null {
  const { method, path, body, userId } = ctx;
@@ -864,6 +912,15 @@ function fakeUserAiRoute(ctx: Ctx): Response | null {
    existing.last_test_code = (result['code'] as string | null) ?? null;
   }
   return json(result);
+ }
+ if (path === '/api/ai-catalog' && method === 'GET') {
+ return json(fakeAiCatalogView());
+ }
+ if (path === '/api/ai-catalog/refresh' && method === 'POST') {
+ fakeAiCatalogMeta.origin = 'remote';
+ fakeAiCatalogMeta.lastAttemptAt = now();
+ fakeAiCatalogMeta.lastError = null;
+ return json(fakeAiCatalogView());
  }
  return null;
 }
@@ -1678,6 +1735,16 @@ function adminRoute(ctx: Ctx): Response {
   state.platformAiSettings = { daily_limit: daily, max_concurrency: conc, updated_at: now(), updated_by: ctx.userId };
   return settingsView();
  }
+ if (path === '/api/admin/ai-catalog/auto-refresh' && method === 'PUT') {
+  const enabled = ctx.body['enabled'];
+  const intervalHours = ctx.body['intervalHours'];
+  if (typeof enabled !== 'boolean') return errorRes(400, 'VALIDATION_FAILED', '自动更新开关无效');
+  if (typeof intervalHours !== 'number' || !Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 168) {
+   return errorRes(400, 'VALIDATION_FAILED', '自动更新间隔需为 1–168 之间的整数小时');
+  }
+  fakeAiCatalogMeta.autoRefresh = { enabled, intervalHours };
+  return json(fakeAiCatalogView());
+ }
  const list = () => state.platformAiProfiles;
  const idOf = (c: FakeAiPlatformConfig) => c.id ?? 'aiconf_p';
  if (path === '/api/admin/ai-configs' && method === 'GET') return json(list().map(fakePlatformProfileView));
@@ -1846,6 +1913,11 @@ export const fakeServer = {
  state.platformAiProfiles = [];
  state.platformAiSettings = { daily_limit: 10, max_concurrency: 1, updated_at: null, updated_by: null };
  state.aiJobs = [];
+ fakeAiCatalogMeta.origin = 'cache';
+ fakeAiCatalogMeta.lastAttemptAt = null;
+ fakeAiCatalogMeta.lastError = null;
+ fakeAiCatalogMeta.refreshing = false;
+ fakeAiCatalogMeta.autoRefresh = { enabled: true, intervalHours: 24 };
  state.tokens.clear();
  state.requests = [];
  state.offline = false;

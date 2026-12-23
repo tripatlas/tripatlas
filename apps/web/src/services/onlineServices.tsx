@@ -158,6 +158,8 @@ export const webOnlineServices: OnlineServices = {
     saveAiSettings: (input) => guarded(() => onlineApi.adminSaveAiSettings(input)),
     testAiConfig: (input) => guarded(() => onlineApi.adminTestAiConfig(input)),
     listAiModels: (input) => guarded(() => onlineApi.adminListAiModels(input)),
+    refreshAiCatalog: () => guarded(() => onlineApi.adminRefreshAiCatalog()),
+    saveAiCatalogAutoRefresh: (input) => guarded(() => onlineApi.adminSaveAiCatalogAutoRefresh(input)),
   },
   share: {
     getPublicPlan: (token: string) =>
@@ -178,6 +180,8 @@ export const webOnlineServices: OnlineServices = {
     disableMyAiConfig: (id) => guarded(() => onlineApi.disableMyAiConfig(id)),
     testMyAiConfig: (input) => guarded(() => onlineApi.testMyAiConfig(input)),
     listMyAiModels: (input) => guarded(() => onlineApi.listMyAiModels(input)),
+    getAiCatalog: () => guarded(() => onlineApi.getAiCatalog()),
+    refreshAiCatalog: () => guarded(() => onlineApi.refreshAiCatalog()),
     getChannels: (planId: string) => guarded(() => getAiChannels(planId)),
     getGenerationOptions: (planId: string) =>
       guarded(() => onlineApi.getAiGenerationOptions(planId)),

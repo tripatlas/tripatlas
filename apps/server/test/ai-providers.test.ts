@@ -462,7 +462,7 @@ describe('AI 模型列表', () => {
         apiKey: 'sk-secret',
       },
       '生成行程',
-      { maxTokens: 8192, reasoningEffort: 'none' },
+      { maxTokens: 8192, reasoningEffort: 'max' },
     );
     expect(result.text).toBe('{"trip":{}}');
     const request = textRequests[0]!;
@@ -473,10 +473,10 @@ describe('AI 模型列表', () => {
     expect(JSON.parse(request.body ?? '{}')).toMatchObject({
       stream: true,
       max_tokens: 8192,
-      reasoning_effort: 'none',
+      reasoning_effort: 'max',
     });
 
-    // 当前模型不支持的中间档位不会下发。
+    // 协议层只做语法校验并原样透传档位（目录过滤在配置保存与预算解析完成）；默认与非法值不下发。
     await client.generate(
       {
         protocol: 'openai_chat',
@@ -487,7 +487,18 @@ describe('AI 模型列表', () => {
       '再次生成',
       { maxTokens: 8192, reasoningEffort: 'medium' },
     );
-    expect(JSON.parse(textRequests[1]!.body ?? '{}')).not.toHaveProperty('reasoning_effort');
+    expect(JSON.parse(textRequests[1]!.body ?? '{}')).toMatchObject({ reasoning_effort: 'medium' });
+    await client.generate(
+      {
+        protocol: 'openai_chat',
+        baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+        model: 'deepseek-v4.1-flash',
+        apiKey: 'sk-secret',
+      },
+      '默认档位',
+      { maxTokens: 8192, reasoningEffort: 'provider_default' },
+    );
+    expect(JSON.parse(textRequests[2]!.body ?? '{}')).not.toHaveProperty('reasoning_effort');
   });
 
   it('流式响应因长度上限结束时透传截断标记', async () => {

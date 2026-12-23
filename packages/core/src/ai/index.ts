@@ -19,12 +19,48 @@ export const AI_PROTOCOL_LABELS: Readonly<Record<AiProtocol, string>> = {
 };
 
 export {
+  aiReasoningEffortLabel,
+  isAiReasoningEffort,
   normalizeAiReasoningEffort,
   resolveAiReasoningCapability,
   type AiReasoningCapability,
   type AiReasoningCapabilityInput,
+  type AiReasoningCapabilityState,
   type AiReasoningEffortOption,
 } from '../services/aiReasoning.js';
+export type {
+  AiCatalogAutoRefreshInput,
+  AiCatalogAutoRefreshSettings,
+  AiCatalogMeta,
+  AiCatalogModelTuple,
+  AiCatalogOrigin,
+  AiCatalogPayload,
+  AiCatalogProvider,
+  AiCatalogView,
+} from '../contracts/ai.js';
+export { AI_CATALOG_REFRESH_DEFAULT_HOURS, AI_CATALOG_REFRESH_MAX_HOURS, AI_CATALOG_REFRESH_MIN_HOURS } from '../contracts/ai.js';
+export {
+  createAiCatalog,
+  getBundledAiCatalog,
+  lookupAiCatalogModel,
+  type AiCatalog,
+  type AiCatalogLookupResult,
+} from '../services/aiCatalog.js';
+export {
+  AI_CATALOG_SOURCE_URL,
+  buildAiCatalogPayload,
+  buildAiCatalogSnapshot,
+  type AiCatalogSnapshot,
+  type AiCatalogSnapshotModel,
+  type AiCatalogSnapshotProvider,
+} from '../services/aiCatalogSource.js';
+export {
+  AI_MAX_TOKENS_LIMIT,
+  AI_MAX_TOKENS_MIN,
+  AI_REASONING_RESERVES,
+  AI_REASONING_RESERVE_DEFAULT,
+  aiReasoningReserve,
+} from '../services/aiLimits.js';
 
 /** 凭据来源。 */
 export const AI_GENERATION_SOURCES = ['personal', 'platform'] as const;

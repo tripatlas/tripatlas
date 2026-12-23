@@ -124,7 +124,7 @@ describe('共享核心 AI 协议请求与响应规则', () => {
     expect(regular.headers['x-opencode-session']).toBeUndefined();
   });
 
-  it('请求构造按显式思考强度与输出上限下发，默认跟随模型供应商', () => {
+  it('请求构造按显式思考强度与输出上限原样下发，默认跟随模型供应商', () => {
     const goConfig = {
       protocol: 'openai_chat' as const,
       baseUrl: 'https://opencode.ai/inference/go/openai/v1',
@@ -141,6 +141,7 @@ describe('共享核心 AI 协议请求与响应规则', () => {
     );
     expect(defaultEffort.reasoning_effort).toBeUndefined();
 
+    // 协议层只做语法校验并原样下发；是否受当前模型支持由目录在保存配置与预算解析时判定。
     expect(
       JSON.parse(buildAiGenerateRequest(goConfig, 'x', { maxTokens: 8192, reasoningEffort: 'none' }).body)
         .reasoning_effort,
@@ -152,6 +153,14 @@ describe('共享核心 AI 协议请求与响应规则', () => {
     expect(
       JSON.parse(buildAiGenerateRequest(goConfig, 'x', { maxTokens: 20000, reasoningEffort: 'high' }).body),
     ).toMatchObject({ max_tokens: 20000, reasoning_effort: 'high' });
+    expect(
+      JSON.parse(buildAiGenerateRequest(goConfig, 'x', { maxTokens: 8192, reasoningEffort: ' MAX ' }).body)
+        .reasoning_effort,
+    ).toBe('max');
+    expect(
+      JSON.parse(buildAiGenerateRequest(goConfig, 'x', { maxTokens: 8192, reasoningEffort: 'bogus value' }).body)
+        .reasoning_effort,
+    ).toBeUndefined();
     expect(baseRequest.headers['x-opencode-session']).toMatch(/^ses_[0-9a-f]{32}$/);
 
     const anthropicBody = JSON.parse(

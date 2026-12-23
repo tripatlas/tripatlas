@@ -93,6 +93,18 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 `GEOCODING_TIMEOUT_MS`、`GEOCODING_MAX_RETRIES`、`GEOCODING_MIN_INTERVAL_MS`、`GEOCODING_CACHE_TTL_MS` 用于调整超时、重试、请求间隔与缓存（样例见 [`.env.example`](.env.example)；批量校准建议将 `GEOCODING_MIN_INTERVAL_MS` 设为 `250` 以上以避免触发 QPS 限制）。修改环境变量后需重启服务端；启动日志的 `geocoding.status` 会显示是否启用（不输出 key）。地图手动标点使用前端地图凭证（`VITE_AMAP_KEY` / `VITE_TENCENT_KEY`），与服务端解析 key 互相独立。
 
+#### AI 模型目录与在线更新（可选）
+
+思考强度档位、可关闭思考与模型输出上限由模型目录（[models.dev](https://models.dev)）驱动，配置保存校验、生成预算与页面选项共用同一份目录。仓库随包内置一份离线快照，本地 / 离线模式直接使用；在线服务启动后从目录源定时更新，成功后原子替换内存目录并缓存到数据目录（`ai-catalog.json`），失败时保留当前目录并记录最近错误，不会清空已有档位。目录自动更新开关与间隔由超管在「AI 配置 → 模型目录维护」中维护并持久化（`ai-catalog-settings.json`）；界面中的「立即更新」由已登录用户触发，服务端对并发请求去重。环境变量只决定默认值，保存过界面配置后以界面配置为准：
+
+| 变量 | 说明 |
+| --- | --- |
+| `AI_CATALOG_SOURCE_URL` | 目录源地址，默认 `https://models.dev/api.json`（仅支持 http / https）。 |
+| `AI_CATALOG_REFRESH_INTERVAL_MS` | 默认自动更新间隔（毫秒），默认 24 小时；`0` 表示默认关闭自动更新；非 0 允许 1 小时–7 天。 |
+| `AI_CATALOG_TIMEOUT_MS` | 单次在线更新超时（毫秒），默认 `15000`，允许 1000–120000。 |
+
+离线刷新随包快照：在 `packages/core` 执行 `npm run gen:ai-catalog -- --update`（可追加 `--source <文件或 URL>`），会重写快照并生成代码；`npm run check:ai-catalog` 校验生成物与快照一致。详见 [AGENTS.md](AGENTS.md)。
+
 ### 桌面端与 iOS 宿主骨架
 
 两端当前仅作为后续宿主骨架保留，未纳入当前方案，也不维护独立 CI 或发布流水线；只保留骨架代码与随 `npm test --workspaces` 运行的本地静态测试。后续补齐能力时以 Android 为功能基线，复用共享 UI 与端口设计；PC 端计划改用 Electron 方案（详见 [TODO.md](TODO.md)）。

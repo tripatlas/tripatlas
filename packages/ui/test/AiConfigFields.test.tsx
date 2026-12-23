@@ -10,8 +10,15 @@ import {
 
 afterEach(cleanup);
 
-function Harness({ initial }: { initial: AiFormValue }): JSX.Element {
+function Harness({
+  initial,
+  onValue,
+}: {
+  initial: AiFormValue;
+  onValue?: (value: AiFormValue) => void;
+}): JSX.Element {
   const [value, setValue] = useState(initial);
+  onValue?.(value);
   return (
     <AiConfigFields
       value={value}
@@ -59,46 +66,60 @@ function selectedLabel(testId: string): string {
   );
 }
 
-describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () => {
-  it('未知服务商仅允许跟随默认，选择已知网关后开放对应档位', () => {
-    render(<Harness initial={baseForm({ base_url: 'https://custom.example.com/v1', model: 'gpt-5' })} />);
+const GO_DEEPSEEK_URL = 'https://opencode.ai/inference/go/openai/v1';
+const ZEN_DEEPSEEK_URL = 'https://opencode.ai/inference/openai/v1';
+
+describe('AI 配置字段 · 思考强度随模型目录动态变化', () => {
+  it('未知服务商仅允许跟随默认，选择已收录模型后开放真实档位', () => {
+    render(<Harness initial={baseForm({ base_url: 'https://custom.example.com/v1', model: 'gpt-6-sol' })} />);
     const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
     expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
-    expect(screen.getByText(/未声明统一的思考强度选项/)).toBeTruthy();
+    expect(screen.getByText(/模型目录未收录当前服务地址/)).toBeTruthy();
 
-    fireEvent.change(screen.getByTestId('t-base-url'), {
-      target: { value: 'https://opencode.ai/inference/go/openai/v1' },
-    });
+    fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: GO_DEEPSEEK_URL } });
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'deepseek-v4.1-flash' } });
     expect(select.disabled).toBe(false);
-    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'high']);
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'low', 'high', 'max']);
+    expect(screen.getByText(/档位来自模型目录/)).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('t-reasoning-effort'), { target: { value: 'max' } });
+    expect(select.value).toBe('max');
+    expect(selectedLabel('t-reasoning-effort')).toBe('最高（max）');
+
+    // 切到仅声明 toggle 的模型：已选 max 失效，回退默认并提示。
+    fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'minimax-m3' } });
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none']);
+    expect(select.value).toBe('provider_default');
+    expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('最高（max）');
+    expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('已回退为跟随模型供应商默认');
 
     fireEvent.change(screen.getByTestId('t-reasoning-effort'), { target: { value: 'none' } });
     expect(select.value).toBe('none');
+    expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
 
-    // 同网关其他模型支持全部档位时保留已选 none。
+    // 切到目录未收录的模型：none 失效并回退，不再套用同网关其他模型的档位。
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'other-model' } });
-    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'medium', 'high']);
-    expect(select.value).toBe('none');
+    expect(select.disabled).toBe(true);
+    expect(select.value).toBe('provider_default');
+    expect(screen.getByText(/模型目录未收录当前模型/)).toBeTruthy();
+    expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('关闭思考（none）');
 
-    // OpenCode 按量入口同样开放思考强度。
-    fireEvent.change(screen.getByTestId('t-base-url'), {
-      target: { value: 'https://opencode.ai/inference/openai/v1' },
-    });
+    // OpenCode 按量入口的同一模型带 toggle，额外提供 none。
+    fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: ZEN_DEEPSEEK_URL } });
     fireEvent.change(screen.getByTestId('t-model'), { target: { value: 'deepseek-v4.1-flash' } });
     expect(select.disabled).toBe(false);
-    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'high']);
-    expect(select.value).toBe('none');
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'high', 'max']);
+    expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
   });
 
-  it('切换协议到不支持统一参数的协议时回退供应商默认并禁用选择', () => {
+  it('切换协议或服务地址到不支持统一参数的配置时回退默认、禁用选择并提示', () => {
     render(
       <Harness
         initial={baseForm({
           protocol: 'openai_chat',
-          base_url: 'https://opencode.ai/inference/go/openai/v1',
+          base_url: GO_DEEPSEEK_URL,
           model: 'deepseek-v4.1-flash',
           reasoning_effort: 'high',
         })}
@@ -106,37 +127,56 @@ describe('AI 配置字段 · 思考强度随服务商与模型动态变化', () 
     );
     const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
     expect(select.value).toBe('high');
+    expect(screen.queryByTestId('t-reasoning-reset')).toBeNull();
 
-    // 手动把地址改到不支持统一思考强度的服务商时同样回退。
+    // 手动把地址改到目录未收录的服务商时回退并提示。
     fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: 'https://custom.example.com/v1' } });
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
     expect(selectedLabel('t-reasoning-effort')).toBe('跟随模型供应商（默认）');
+    expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('高（high）');
+
+    fireEvent.change(screen.getByTestId('t-base-url'), { target: { value: GO_DEEPSEEK_URL } });
+    fireEvent.change(screen.getByTestId('t-reasoning-effort'), { target: { value: 'max' } });
+    fireEvent.change(screen.getByTestId('t-protocol'), { target: { value: 'anthropic_messages' } });
+    expect(select.disabled).toBe(true);
+    expect(select.value).toBe('provider_default');
+    expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('最高（max）');
   });
 
-  it('保存过的当前模型不支持档位会归一化显示为默认', () => {
-    render(
-      <Harness
-        initial={baseForm({
-          base_url: 'https://opencode.ai/inference/go/openai/v1',
-          model: 'deepseek-v4.1-flash',
-          reasoning_effort: 'medium',
-        })}
-      />,
-    );
+  it('已保存但当前模型不支持的档位会回退默认、同步表单值并提示', () => {
+    let latest = baseForm({
+      base_url: GO_DEEPSEEK_URL,
+      model: 'deepseek-v4.1-flash',
+      reasoning_effort: 'medium',
+    });
+    render(<Harness initial={latest} onValue={(value) => { latest = value; }} />);
     const select = screen.getByTestId('t-reasoning-effort') as HTMLInputElement;
     expect(select.value).toBe('provider_default');
-    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'none', 'low', 'high']);
+    expect(optionValues('t-reasoning-effort')).toEqual(['provider_default', 'low', 'high', 'max']);
+    expect(screen.getByTestId('t-reasoning-reset').textContent).toContain('中（medium）');
+    expect(latest.reasoning_effort).toBe('provider_default');
 
     fireEvent.change(screen.getByTestId('t-protocol'), { target: { value: 'anthropic_messages' } });
     expect(select.disabled).toBe(true);
     expect(select.value).toBe('provider_default');
   });
 
-  it('自动最大输出说明与当前预算常量保持一致', () => {
-    render(<Harness initial={baseForm()} />);
+  it('自动最大输出说明与目录预留表、模型输出上限保持一致', () => {
+    render(
+      <Harness
+        initial={baseForm({
+          base_url: GO_DEEPSEEK_URL,
+          model: 'deepseek-v4.1-flash',
+        })}
+      />,
+    );
     expect(screen.getByText(/1–7 天 24576 \/ 8–15 天 32768 \/ 16 天以上 49152/)).toBeTruthy();
-    expect(screen.getByText(/low \+8192、medium \+12288、high 或供应商默认 \+16384/)).toBeTruthy();
+    expect(
+      screen.getByText(/none \+0、minimal \+4096、low \+8192、medium \+12288、high \+16384、xhigh \+24576、max \+32768/),
+    ).toBeTruthy();
+    expect(screen.getByText(/供应商默认或未知档位 \+16384/)).toBeTruthy();
+    expect(screen.getByText(/当前模型目录输出上限 384000 tokens/)).toBeTruthy();
   });
 
   it('高级生成参数折叠入口带明确的展开/收起按钮与箭头', () => {

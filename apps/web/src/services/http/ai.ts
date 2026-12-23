@@ -3,10 +3,19 @@
  */
 
 import type {
+  AiCatalogAutoRefreshInput,
+  AiCatalogView,
   AiGenerationSource,
   AiProtocol,
   PlatformPromptPlan,
 } from '@tripatlas/core/ai';
+import type {
+  AiGenerationConfigInput,
+  AiGenerationParams,
+  AiMaxTokensMode,
+  AiReasoningEffort,
+  AiTimeoutMode,
+} from '@tripatlas/core/contracts/ai';
 import type { TripEditScope } from '@tripatlas/core/trip';
 import { request } from './client';
 
@@ -93,27 +102,18 @@ export async function getAiChannels(planId: string): Promise<AiChannels> {
 
 /* ── 平台内 AI：配置 / 连通测试 / 生成任务 ─────────────────── */
 
-export type { AiGenerationSource, AiProtocol, PlatformPromptPlan };
-
-export type AiReasoningEffort = 'provider_default' | 'none' | 'low' | 'medium' | 'high';
-export type AiMaxTokensMode = 'auto' | 'unlimited' | 'custom';
-export type AiTimeoutMode = 'auto' | 'unlimited' | 'custom';
-
-export interface AiGenerationConfigInput {
-  reasoning_effort?: AiReasoningEffort;
-  max_tokens_mode?: AiMaxTokensMode;
-  max_tokens?: number | null;
-  timeout_mode?: AiTimeoutMode;
-  timeout_seconds?: number | null;
-}
-
-export interface AiGenerationParams {
-  reasoning_effort: AiReasoningEffort;
-  max_tokens_mode: AiMaxTokensMode;
-  max_tokens: number | null;
-  timeout_mode: AiTimeoutMode;
-  timeout_seconds: number | null;
-}
+export type {
+  AiCatalogAutoRefreshInput,
+  AiCatalogView,
+  AiGenerationConfigInput,
+  AiGenerationParams,
+  AiGenerationSource,
+  AiMaxTokensMode,
+  AiProtocol,
+  AiReasoningEffort,
+  AiTimeoutMode,
+  PlatformPromptPlan,
+};
 
 /** 最近一次连通测试。 */
 export interface AiTestStatus {
@@ -268,6 +268,10 @@ export const aiApi = {
   listMyModels: (body: AiModelsInput) =>
     request<AiModelsView>('/api/me/ai-models', { method: 'POST', body }),
 
+  getCatalog: () => request<AiCatalogView>('/api/ai-catalog'),
+  refreshCatalog: () =>
+    request<AiCatalogView>('/api/ai-catalog/refresh', { method: 'POST', body: {} }),
+
   adminGetConfigs: () => request<PlatformAiConfigProfileView[]>('/api/admin/ai-configs'),
   adminCreateConfig: (body: PlatformAiConfigProfileInput) =>
     request<PlatformAiConfigProfileView>('/api/admin/ai-configs', { method: 'POST', body }),
@@ -286,6 +290,8 @@ export const aiApi = {
     request<AiConnectionTestView>('/api/admin/ai-config/test', { method: 'POST', body }),
   adminListModels: (body: AiModelsInput) =>
     request<AiModelsView>('/api/admin/ai-models', { method: 'POST', body }),
+  adminSaveCatalogAutoRefresh: (body: AiCatalogAutoRefreshInput) =>
+    request<AiCatalogView>('/api/admin/ai-catalog/auto-refresh', { method: 'PUT', body }),
 
   getGenerationOptions: (planId: string) =>
     request<AiGenerationOptionsView>(`/api/plans/${encodeURIComponent(planId)}/ai-options`),

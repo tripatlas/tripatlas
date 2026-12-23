@@ -169,6 +169,12 @@ export interface Config {
   geocodingCacheTtlMs: number;
   /** 地理编码候选接受最低置信度（0–1）。 */
   geocodingMinConfidence: number;
+  /** AI 模型目录远端源地址（默认 models.dev；失败时保留内置/缓存目录）。 */
+  aiCatalogSourceUrl: string;
+  /** AI 模型目录默认自动更新间隔（毫秒）；0 表示默认关闭自动更新（可在界面开启）。 */
+  aiCatalogRefreshIntervalMs: number;
+  /** 拉取 AI 模型目录的超时时间（毫秒）。 */
+  aiCatalogTimeoutMs: number;
 }
 
 /** 支持的服务端地理编码供应商。 */
@@ -524,6 +530,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   const geocodingMinConfidence = readFloat(env, 'GEOCODING_MIN_CONFIDENCE', 0.8, 0, 1);
 
+  const aiCatalogSourceUrl = (env.AI_CATALOG_SOURCE_URL ?? 'https://models.dev/api.json').trim();
+  try {
+    const parsed = new URL(aiCatalogSourceUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('unsupported_protocol');
+    }
+  } catch {
+    throw new ConfigError(
+      `环境变量 AI_CATALOG_SOURCE_URL 必须是 http(s) 地址，收到 "${env.AI_CATALOG_SOURCE_URL}"`,
+    );
+  }
+  const aiCatalogRefreshIntervalMs = readInt(env, 'AI_CATALOG_REFRESH_INTERVAL_MS', 24 * 60 * 60 * 1000);
+  if (
+    aiCatalogRefreshIntervalMs !== 0 &&
+    (aiCatalogRefreshIntervalMs < 3_600_000 || aiCatalogRefreshIntervalMs > 604_800_000)
+  ) {
+    throw new ConfigError(
+      `环境变量 AI_CATALOG_REFRESH_INTERVAL_MS 必须为 0（关闭）或 3600000–604800000 的整数毫秒，收到 "${env.AI_CATALOG_REFRESH_INTERVAL_MS}"`,
+    );
+  }
+  const aiCatalogTimeoutMs = readInt(env, 'AI_CATALOG_TIMEOUT_MS', 15_000);
+  if (aiCatalogTimeoutMs < 1000 || aiCatalogTimeoutMs > 120_000) {
+    throw new ConfigError(
+      `环境变量 AI_CATALOG_TIMEOUT_MS 必须是 1000–120000 的整数毫秒，收到 "${env.AI_CATALOG_TIMEOUT_MS}"`,
+    );
+  }
+
   return {
     nodeEnv,
     isProduction,
@@ -584,5 +617,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     geocodingMinIntervalMs,
     geocodingCacheTtlMs,
     geocodingMinConfidence,
+    aiCatalogSourceUrl,
+    aiCatalogRefreshIntervalMs,
+    aiCatalogTimeoutMs,
   };
 }

@@ -33,6 +33,20 @@ export function AdminAiSettings(): JSX.Element {
           listModels: (input) => services.admin.listAiModels(input),
           getSettings: () => services.admin.getAiSettings(),
           saveSettings: (input) => services.admin.saveAiSettings(input),
+          ...(services.ai.getAiCatalog ? { getCatalog: () => services.ai.getAiCatalog!() } : {}),
+          ...((services.admin.refreshAiCatalog ?? services.ai.refreshAiCatalog)
+            ? {
+                refreshCatalog: () =>
+                  services.admin.refreshAiCatalog
+                    ? services.admin.refreshAiCatalog()
+                    : services.ai.refreshAiCatalog!(),
+              }
+            : {}),
+          ...(services.admin.saveAiCatalogAutoRefresh
+            ? {
+                saveCatalogAutoRefresh: (input) => services.admin.saveAiCatalogAutoRefresh!(input),
+              }
+            : {}),
         }}
       />
       <div className="ta-small ta-muted" style={{ marginTop: 10, lineHeight: 1.8 }}>

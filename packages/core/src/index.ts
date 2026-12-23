@@ -215,18 +215,38 @@ export {
   type AiPromptInput,
 } from './services/aiProtocol.js';
 export {
+  aiReasoningEffortLabel,
   normalizeAiReasoningEffort,
   resolveAiReasoningCapability,
   type AiReasoningCapability,
   type AiReasoningCapabilityInput,
+  type AiReasoningCapabilityState,
   type AiReasoningEffortOption,
 } from './services/aiReasoning.js';
 export {
+  createAiCatalog,
+  getBundledAiCatalog,
+  lookupAiCatalogModel,
+  type AiCatalog,
+  type AiCatalogLookupResult,
+} from './services/aiCatalog.js';
+export {
+  AI_CATALOG_SOURCE_URL,
+  buildAiCatalogPayload,
+  buildAiCatalogSnapshot,
+  type AiCatalogSnapshot,
+  type AiCatalogSnapshotModel,
+  type AiCatalogSnapshotProvider,
+} from './services/aiCatalogSource.js';
+export {
   AI_MAX_TOKENS_LIMIT,
   AI_MAX_TOKENS_MIN,
+  AI_REASONING_RESERVES,
+  AI_REASONING_RESERVE_DEFAULT,
   AI_TIMEOUT_SECONDS_LIMIT,
   AI_TIMEOUT_SECONDS_MIN,
   DEFAULT_AI_GENERATION_PARAMS,
+  aiReasoningReserve,
   isAiMaxTokensMode,
   isAiReasoningEffort,
   isAiTimeoutMode,

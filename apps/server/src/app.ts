@@ -39,6 +39,7 @@ import { loadOrCreateShareTokenSalt } from './lib/shareTokens.js';
 import type { Logger } from './logger.js';
 import { createAdminRouter } from './modules/admin/routes.js';
 import { AdminRepository } from './modules/admin/repository.js';
+import { createAiCatalogService, type AiCatalogService } from './modules/ai/catalogService.js';
 import { createAiChannelsRouter } from './modules/ai/routes.js';
 import { createMcpRouter } from './modules/ai/mcp.js';
 import { createAiGenerationRouter } from './modules/ai/generationRoutes.js';
@@ -117,6 +118,8 @@ export interface AppContext {
   placeGeocoder?: PlaceGeocoderPort | null;
   /** 单实例锁句柄（由入口进程注入；锁丢失后拒绝写入并报告未就绪）。 */
   instanceLock?: { isHeld(): boolean };
+  /** AI 模型目录服务（缺省按配置创建；测试可注入替身）。 */
+  aiCatalog?: AiCatalogService;
 }
 
 /**
@@ -460,6 +463,7 @@ export function createApp(context: AppContext): Express {
   // 生成任务执行器与请求共用同一个供应商客户端；启动时把上次中断的任务标记失败，
   // 排队任务继续执行。`createAiSettingsRouter` 同时承载 `/api/me/*` 与 `/api/admin/*` 的 AI、MCP 配置。
   const aiProvider = context.aiProviders ?? createAiProviderClient();
+  const aiCatalog = context.aiCatalog ?? createAiCatalogService({ config, logger });
   const aiSettingsDeps = {
     db,
     ai: context.ai,
@@ -470,6 +474,7 @@ export function createApp(context: AppContext): Express {
     sessions: context.sessions,
     members: context.members,
     geocodingProviders: config.geocodingProviders,
+    catalog: aiCatalog,
   };
   app.use('/api', createAiSettingsRouter(aiSettingsDeps));
   const generationDeps: AiGenerationDeps = {
@@ -484,6 +489,7 @@ export function createApp(context: AppContext): Express {
     secretKey: config.secretKey,
     members: context.members,
     users: context.users,
+    catalog: aiCatalog,
     ...geometryDeps,
   };
   const aiRunner = new AiGenerationRunner(generationDeps);

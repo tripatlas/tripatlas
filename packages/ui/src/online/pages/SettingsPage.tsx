@@ -403,6 +403,8 @@ export function SettingsPage(): JSX.Element {
               disable: (id) => services.ai.disableMyAiConfig(id),
               test: (input) => services.ai.testMyAiConfig(input),
               listModels: (input) => services.ai.listMyAiModels(input),
+              ...(services.ai.getAiCatalog ? { getCatalog: () => services.ai.getAiCatalog!() } : {}),
+              ...(services.ai.refreshAiCatalog ? { refreshCatalog: () => services.ai.refreshAiCatalog!() } : {}),
             }}
           />
         </Paper>

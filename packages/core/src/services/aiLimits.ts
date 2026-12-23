@@ -6,9 +6,12 @@ import type {
   AiTimeoutMode,
 } from '../contracts/ai.js';
 import {
+  isAiReasoningEffort,
   normalizeAiReasoningEffort,
+  resolveAiReasoningCapability,
   type AiReasoningCapabilityInput,
 } from './aiReasoning.js';
+import type { AiCatalog } from './aiCatalog.js';
 
 /** 内置上限：max_tokens 计入思考与正文输出，不包含输入提示词。 */
 export const AI_MAX_TOKENS_LIMIT = 65_536;
@@ -19,9 +22,18 @@ export const AI_TIMEOUT_SECONDS_MIN = 15;
 const AUTO_BASE_TOKENS_SHORT = 24_576;
 const AUTO_BASE_TOKENS_MEDIUM = 32_768;
 const AUTO_BASE_TOKENS_LONG = 49_152;
-const REASONING_RESERVE_LOW = 8_192;
-const REASONING_RESERVE_MEDIUM = 12_288;
-const REASONING_RESERVE_HIGH = 16_384;
+
+/** 常见思考档位的输出预留 tokens；未知档位与供应商默认共用默认预留。 */
+export const AI_REASONING_RESERVES: Readonly<Record<string, number>> = Object.freeze({
+  none: 0,
+  minimal: 4_096,
+  low: 8_192,
+  medium: 12_288,
+  high: 16_384,
+  xhigh: 24_576,
+  max: 32_768,
+});
+export const AI_REASONING_RESERVE_DEFAULT = 16_384;
 
 export const DEFAULT_AI_GENERATION_PARAMS: AiGenerationParams = {
   reasoning_effort: 'provider_default',
@@ -31,19 +43,10 @@ export const DEFAULT_AI_GENERATION_PARAMS: AiGenerationParams = {
   timeout_seconds: null,
 };
 
-const REASONING_EFFORTS: readonly AiReasoningEffort[] = [
-  'provider_default',
-  'none',
-  'low',
-  'medium',
-  'high',
-];
 const MAX_TOKENS_MODES: readonly AiMaxTokensMode[] = ['auto', 'unlimited', 'custom'];
 const TIMEOUT_MODES: readonly AiTimeoutMode[] = ['auto', 'unlimited', 'custom'];
 
-export function isAiReasoningEffort(value: unknown): value is AiReasoningEffort {
-  return typeof value === 'string' && (REASONING_EFFORTS as readonly string[]).includes(value);
-}
+export { isAiReasoningEffort };
 
 export function isAiMaxTokensMode(value: unknown): value is AiMaxTokensMode {
   return typeof value === 'string' && (MAX_TOKENS_MODES as readonly string[]).includes(value);
@@ -145,18 +148,11 @@ export function normalizeAiGenerationParams(
   };
 }
 
-function reasoningReserve(effort: AiReasoningEffort): number {
-  switch (effort) {
-    case 'none':
-      return 0;
-    case 'low':
-      return REASONING_RESERVE_LOW;
-    case 'medium':
-      return REASONING_RESERVE_MEDIUM;
-    case 'high':
-    case 'provider_default':
-      return REASONING_RESERVE_HIGH;
-  }
+/** 当前强度对应的思考输出预留；`provider_default` 与未知档位使用默认预留。 */
+export function aiReasoningReserve(effort: AiReasoningEffort): number {
+  return Object.prototype.hasOwnProperty.call(AI_REASONING_RESERVES, effort)
+    ? (AI_REASONING_RESERVES[effort] ?? AI_REASONING_RESERVE_DEFAULT)
+    : AI_REASONING_RESERVE_DEFAULT;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -172,15 +168,30 @@ export interface ResolvedAiGenerationLimits {
   reasoningEffort: AiReasoningEffort;
 }
 
-/** 结合行程天数与生成参数，解析本次生成实际使用的输出预算和超时。 */
+/**
+ * 结合行程天数与生成参数，解析本次生成实际使用的输出预算和超时。
+ *
+ * @param capability 配置片段；提供时按目标模型目录校验强度并套用模型输出上限
+ * @param catalog 目标模型目录；缺省使用随包内置目录
+ */
 export function resolveAiGenerationLimits(
   params: Partial<AiGenerationParams> | null | undefined,
   days: number,
   capability?: AiReasoningCapabilityInput,
+  catalog?: AiCatalog,
 ): ResolvedAiGenerationLimits {
   const normalized = normalizeAiGenerationParams(null, params);
+  let outputLimit = AI_MAX_TOKENS_LIMIT;
   if (capability) {
-    normalized.reasoning_effort = normalizeAiReasoningEffort(normalized.reasoning_effort, capability);
+    normalized.reasoning_effort = normalizeAiReasoningEffort(
+      normalized.reasoning_effort,
+      capability,
+      catalog,
+    );
+    const catalogOutput = resolveAiReasoningCapability(capability, catalog).maxOutputTokens;
+    if (catalogOutput !== null) {
+      outputLimit = Math.max(1, Math.min(AI_MAX_TOKENS_LIMIT, catalogOutput));
+    }
   }
   const dayCount = Number.isFinite(days) && days > 0 ? Math.ceil(days) : 1;
   const baseBudget =
@@ -191,14 +202,11 @@ export function resolveAiGenerationLimits(
         : AUTO_BASE_TOKENS_LONG;
   let maxTokens: number;
   if (normalized.max_tokens_mode === 'unlimited') {
-    maxTokens = AI_MAX_TOKENS_LIMIT;
+    maxTokens = outputLimit;
   } else if (normalized.max_tokens_mode === 'custom' && normalized.max_tokens !== null) {
-    maxTokens = clamp(normalized.max_tokens, AI_MAX_TOKENS_MIN, AI_MAX_TOKENS_LIMIT);
+    maxTokens = clamp(normalized.max_tokens, AI_MAX_TOKENS_MIN, outputLimit);
   } else {
-    maxTokens = Math.min(
-      AI_MAX_TOKENS_LIMIT,
-      baseBudget + reasoningReserve(normalized.reasoning_effort),
-    );
+    maxTokens = Math.min(outputLimit, baseBudget + aiReasoningReserve(normalized.reasoning_effort));
   }
   let timeoutSeconds: number;
   if (normalized.timeout_mode === 'unlimited') {

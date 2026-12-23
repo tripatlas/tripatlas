@@ -15,6 +15,8 @@ import { ApiError, downloadBlob, request, uploadOctets } from './client';
 import { adminApi, type AdminPlanDetail, type AdminQuery } from './admin';
 import {
   aiApi,
+  type AiCatalogAutoRefreshInput,
+  type AiCatalogView,
   type AiConfigProfileInput,
   type AiConfigProfileView,
   type AiConfigTestInput,
@@ -1257,6 +1259,16 @@ export async function listMyAiModels(input: AiModelsInput): Promise<AiModelOptio
   return (await aiApi.listMyModels(input)).models;
 }
 
+/** 读取服务端当前使用的模型目录与维护状态。 */
+export async function getAiCatalog(): Promise<AiCatalogView> {
+  return aiApi.getCatalog();
+}
+
+/** 触发一次模型目录在线更新（需要登录；服务端去重，失败保留已有目录）。 */
+export async function refreshAiCatalog(): Promise<AiCatalogView> {
+  return aiApi.refreshCatalog();
+}
+
 /** 读取平台全部 AI 配置（超管）。 */
 export async function adminGetAiConfigs(): Promise<PlatformAiConfigProfileView[]> {
   try {
@@ -1335,6 +1347,24 @@ export async function adminTestAiConfig(input: AiConfigTestInput): Promise<AiCon
 export async function adminListAiModels(input: AiModelsInput): Promise<AiModelOption[]> {
   try {
     return (await aiApi.adminListModels(input)).models;
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 触发模型目录在线更新（超管）。 */
+export async function adminRefreshAiCatalog(): Promise<AiCatalogView> {
+  try {
+    return await aiApi.refreshCatalog();
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 保存模型目录自动更新配置（超管）。 */
+export async function adminSaveAiCatalogAutoRefresh(input: AiCatalogAutoRefreshInput): Promise<AiCatalogView> {
+  try {
+    return await aiApi.adminSaveCatalogAutoRefresh(input);
   } catch (error) {
     return mapAdminError(error);
   }

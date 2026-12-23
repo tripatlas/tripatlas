@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   AI_MAX_TOKENS_LIMIT,
+  AI_REASONING_RESERVES,
+  AI_REASONING_RESERVE_DEFAULT,
   AI_TIMEOUT_SECONDS_LIMIT,
   DEFAULT_AI_GENERATION_PARAMS,
+  aiReasoningReserve,
   normalizeAiGenerationParams,
   resolveAiGenerationLimits,
 } from '../src/services/aiLimits.js';
+import { resolveAiReasoningCapability } from '../src/services/aiReasoning.js';
 
 describe('AI 生成参数解析', () => {
   it('默认跟随供应商强度，并按行程天数与思考强度动态计算预算', () => {
@@ -96,5 +100,62 @@ describe('AI 生成参数解析', () => {
     expect(resolveAiGenerationLimits({ max_tokens_mode: 'custom', max_tokens: 1024 }, 4).timeoutSeconds).toBe(180);
     expect(resolveAiGenerationLimits({ max_tokens_mode: 'custom', max_tokens: 30000 }, 4).timeoutSeconds).toBe(600);
     expect(resolveAiGenerationLimits({ max_tokens_mode: 'custom', max_tokens: 2000 }, 4).timeoutSeconds).toBe(260);
+  });
+
+  it('预留表覆盖目录新增档位，未知档位使用默认预留', () => {
+    expect(AI_REASONING_RESERVES).toMatchObject({
+      none: 0,
+      minimal: 4096,
+      low: 8192,
+      medium: 12288,
+      high: 16384,
+      xhigh: 24576,
+      max: 32768,
+    });
+    expect(aiReasoningReserve('minimal')).toBe(4096);
+    expect(aiReasoningReserve('xhigh')).toBe(24576);
+    expect(aiReasoningReserve('max')).toBe(32768);
+    expect(aiReasoningReserve('provider_default')).toBe(AI_REASONING_RESERVE_DEFAULT);
+    expect(aiReasoningReserve('custom-tier')).toBe(AI_REASONING_RESERVE_DEFAULT);
+
+    const short = resolveAiGenerationLimits({ reasoning_effort: 'max', max_tokens_mode: 'auto' }, 7);
+    expect(short.maxTokens).toBe(24576 + 32768);
+    const xhigh = resolveAiGenerationLimits({ reasoning_effort: 'xhigh', max_tokens_mode: 'auto' }, 16);
+    expect(xhigh.maxTokens).toBe(Math.min(AI_MAX_TOKENS_LIMIT, 49152 + 24576));
+  });
+
+  it('提供能力输入时按模型目录输出上限截断，并归一化不支持的档位', () => {
+    const groqQwen = {
+      protocol: 'openai_chat' as const,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      model: 'qwen/qwen3.8-27b',
+    };
+    const capability = resolveAiReasoningCapability(groqQwen);
+    expect(capability.maxOutputTokens).toBe(16384);
+    expect(
+      resolveAiGenerationLimits({ reasoning_effort: 'none', max_tokens_mode: 'auto' }, 4, groqQwen),
+    ).toMatchObject({ reasoningEffort: 'none', maxTokens: 16384 });
+    expect(
+      resolveAiGenerationLimits(
+        { reasoning_effort: 'xhigh', max_tokens_mode: 'custom', max_tokens: 30000 },
+        4,
+        groqQwen,
+      ),
+    ).toMatchObject({ reasoningEffort: 'provider_default', maxTokens: 16384 });
+
+    const openCodeGo = {
+      protocol: 'openai_chat' as const,
+      baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+      model: 'deepseek-v4.1-flash',
+    };
+    const max = resolveAiGenerationLimits(
+      { reasoning_effort: 'max', max_tokens_mode: 'auto' },
+      4,
+      openCodeGo,
+    );
+    expect(max).toMatchObject({ reasoningEffort: 'max', maxTokens: 24576 + 32768 });
+    expect(
+      resolveAiGenerationLimits({ reasoning_effort: 'none', max_tokens_mode: 'auto' }, 4, openCodeGo),
+    ).toMatchObject({ reasoningEffort: 'provider_default', maxTokens: 24576 + 16384 });
   });
 });

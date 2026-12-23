@@ -2,6 +2,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   decodeBase64,
   encodeBase64,
+  isAiReasoningEffort,
 } from '@tripatlas/core';
 import { sha256Bytes } from '@tripatlas/core/contract';
 import {
@@ -302,10 +303,7 @@ function mapAiConfig(row: Row): AiConfigRecord {
     model: text(row, 'model'),
     createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
-    reasoningEffort:
-      reasoning === 'none' || reasoning === 'low' || reasoning === 'medium' || reasoning === 'high'
-        ? reasoning
-        : 'provider_default',
+    reasoningEffort: isAiReasoningEffort(reasoning) ? reasoning : 'provider_default',
     maxTokensMode:
       maxTokensMode === 'unlimited' || maxTokensMode === 'custom' ? maxTokensMode : 'auto',
     maxTokens: typeof maxTokens === 'number' && Number.isInteger(maxTokens) ? maxTokens : null,

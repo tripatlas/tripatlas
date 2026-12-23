@@ -18,6 +18,7 @@ import { createDatabase } from '../../src/db/connection.js';
 import { MIGRATIONS_DIR, runMigrations } from '../../src/db/migrate.js';
 import { createLogger } from '../../src/logger.js';
 import { AdminRepository } from '../../src/modules/admin/repository.js';
+import type { AiCatalogService } from '../../src/modules/ai/catalogService.js';
 import type { AiProviderClient } from '../../src/modules/ai/providers.js';
 import { AiRepository } from '../../src/modules/ai/repository.js';
 import { SessionRepository, UserRepository } from '../../src/modules/auth/repository.js';
@@ -115,6 +116,9 @@ export function testConfig(dataDir: string, webDistDir = join(dataDir, 'no-web-d
     geocodingMinIntervalMs: 100,
     geocodingCacheTtlMs: 7 * 24 * 60 * 60 * 1000,
     geocodingMinConfidence: 0.8,
+    aiCatalogSourceUrl: 'https://models.dev/api.json',
+    aiCatalogRefreshIntervalMs: 24 * 60 * 60 * 1000,
+    aiCatalogTimeoutMs: 15_000,
   };
 }
 
@@ -156,6 +160,8 @@ export async function createHarness(
     migrate?: boolean;
     webDistDir?: string;
     aiProvider?: AiProviderClient;
+    /** 可注入模型目录服务替身（缺省按 dataDir 缓存与随包目录装配，不启动定时器）。 */
+    aiCatalog?: AiCatalogService;
     /** 可注入地理编码器替身（缺省按配置离线/不解析）。 */
     placeGeocoder?: PlaceGeocoderPort | null;
     /** 可注入单实例锁替身（测试锁丢失时拒绝写入）。 */
@@ -190,6 +196,7 @@ export async function createHarness(
     admin: new AdminRepository(db),
     ai: new AiRepository(db),
     ...(options.aiProvider ? { aiProviders: options.aiProvider } : {}),
+    ...(options.aiCatalog ? { aiCatalog: options.aiCatalog } : {}),
     ...(options.placeGeocoder !== undefined ? { placeGeocoder: options.placeGeocoder } : {}),
     ...(options.instanceLock ? { instanceLock: options.instanceLock } : {}),
   };

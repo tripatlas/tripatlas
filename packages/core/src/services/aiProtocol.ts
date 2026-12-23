@@ -5,7 +5,7 @@
 import type { AiProtocol } from '@tripatlas/core/ai';
 import { sha256Hex } from '@tripatlas/core/contract';
 import type { AiReasoningEffort } from '../contracts/ai.js';
-import { normalizeAiReasoningEffort } from './aiReasoning.js';
+import { isAiReasoningEffort } from './aiReasoning.js';
 
 /** 最小协议配置（不含服务地址解析）。 */
 export interface AiProtocolConfig {
@@ -119,13 +119,16 @@ export function buildAiGenerateRequest(
   }));
 
   if (config.protocol === 'openai_chat') {
-    const normalizedReasoning = normalizeAiReasoningEffort(options.reasoningEffort, {
-      protocol: config.protocol,
-      baseUrl: config.baseUrl,
-      model: config.model,
-    });
+    // 协议层只做语法校验并原样下发：档位是否受当前模型支持由模型目录在配置保存与
+    // 生成预算解析时判定，避免目录在线更新后的新档位在请求构造阶段被旧内置目录丢弃。
+    const candidateReasoning =
+      typeof options.reasoningEffort === 'string'
+        ? options.reasoningEffort.trim().toLowerCase()
+        : '';
     const reasoningEffort =
-      normalizedReasoning !== 'provider_default' ? normalizedReasoning : undefined;
+      candidateReasoning !== 'provider_default' && isAiReasoningEffort(candidateReasoning)
+        ? candidateReasoning
+        : undefined;
     const stream = options.stream === true;
     const includeStreamUsage = stream && options.includeStreamUsage !== false;
     return {

@@ -136,7 +136,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "gen:runtime": "node scripts/gen-runtime-script.mjs",
-    "check:runtime": "node scripts/gen-runtime-script.mjs --check"
+    "check:runtime": "node scripts/gen-runtime-script.mjs --check",
+    "gen:ai-catalog": "node scripts/gen-ai-catalog.mjs",
+    "check:ai-catalog": "node scripts/gen-ai-catalog.mjs --check"
   },
   "devDependencies": {
     "@tripatlas/sync": "*",

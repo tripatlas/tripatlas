@@ -19,6 +19,7 @@ import { acquireInstanceLock } from './instance/lock.js';
 import { createLogger } from './logger.js';
 import { AdminRepository } from './modules/admin/repository.js';
 import { syncSuperAdminWhitelist } from './modules/admin/service.js';
+import { createAiCatalogService } from './modules/ai/catalogService.js';
 import { AiRepository } from './modules/ai/repository.js';
 import { SessionRepository, UserRepository } from './modules/auth/repository.js';
 import { ensureDefaultAdmin } from './modules/auth/seedAdmin.js';
@@ -104,11 +105,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  const aiCatalog = createAiCatalogService({ config, logger });
   const context: AppContext = {
     db,
     config,
     logger,
     instanceLock,
+    aiCatalog,
     users: new UserRepository(db),
     sessions: new SessionRepository(db),
     plans: new PlanRepository(db),
@@ -159,6 +162,7 @@ async function main(): Promise<void> {
   }
 
   const app = createApp(context);
+  aiCatalog.startAutoRefresh();
   const recycleBinScheduler = startRecycleBinScheduler(
     { db, config, logger },
     { runOnStart: true },
@@ -183,6 +187,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     recycleBinScheduler.stop();
     accountDeletionScheduler.stop();
+    aiCatalog.stopAutoRefresh();
     logger.info('server.shutdown_started', { signal });
 
     const forceTimer = setTimeout(() => {

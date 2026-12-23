@@ -10,8 +10,8 @@ import {
   isAiProtocol,
   keyHintOf,
   normalizeAiGenerationParams,
-  normalizeAiReasoningEffort,
   parseModel,
+  resolveAiReasoningCapability,
   parseProtocol,
 } from '@tripatlas/core';
 import type { AiProtocol } from '@tripatlas/core/ai';
@@ -24,6 +24,7 @@ import { decryptScopedSecret, encryptScopedSecret } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
+import type { AiCatalogService } from './catalogService.js';
 import type { AiModelOption, AiProviderClient, AiRuntimeConfig } from './providers.js';
 import {
   AiRepository,
@@ -43,6 +44,8 @@ export interface AiSettingsDeps {
   logger?: Logger;
   /** 服务端已配置的在线坐标解析服务（主备顺序），供管理端只读展示。 */
   geocodingProviders?: readonly string[];
+  /** 当前生效的 AI 模型目录（校验保存的思考强度）。 */
+  catalog: AiCatalogService;
 }
 
 /** 平台配置操作者。 */
@@ -159,21 +162,13 @@ const DEFAULT_VIEW_GENERATION: AiGenerationParams = {
 
 function generationOfRow(row: UserAiConfigRow | PlatformAiConfigRow | undefined): AiGenerationParams {
   if (!row) return DEFAULT_VIEW_GENERATION;
-  const normalized = normalizeAiGenerationParams(null, {
+  return normalizeAiGenerationParams(null, {
     reasoning_effort: row.reasoning_effort as AiGenerationParams['reasoning_effort'],
     max_tokens_mode: row.max_tokens_mode as AiGenerationParams['max_tokens_mode'],
     max_tokens: row.max_tokens,
     timeout_mode: row.timeout_mode as AiGenerationParams['timeout_mode'],
     timeout_seconds: row.timeout_seconds,
   });
-  return {
-    ...normalized,
-    reasoning_effort: normalizeAiReasoningEffort(normalized.reasoning_effort, {
-      protocol: row.protocol,
-      baseUrl: row.base_url,
-      model: row.model,
-    }),
-  };
 }
 
 function normalizeGenerationInput(
@@ -354,16 +349,29 @@ function buildProfileFields(
   };
 }
 
-/** 覆盖推理强度以匹配新模型。 */
-function alignReasoning(generation: AiGenerationParams, normalized: ReturnType<typeof normalizeConfigInput>): AiGenerationParams {
-  return {
-    ...generation,
-    reasoning_effort: normalizeAiReasoningEffort(generation.reasoning_effort, {
+/** 保存配置时严格校验思考强度：当前模型目录不支持的档位直接拒绝，不静默改写。 */
+function assertReasoningSupported(
+  catalog: AiCatalogService,
+  generation: AiGenerationParams,
+  normalized: ReturnType<typeof normalizeConfigInput>,
+): void {
+  if (generation.reasoning_effort === 'provider_default') return;
+  const capability = resolveAiReasoningCapability(
+    {
       protocol: normalized.protocol,
       baseUrl: normalized.baseUrl,
       model: normalized.model,
-    }),
-  };
+    },
+    catalog.current,
+  );
+  if (!capability.options.some((option) => option.value === generation.reasoning_effort)) {
+    throw new AppError(
+      400,
+      'AI_CONFIG_INVALID',
+      { field: 'reasoning_effort' },
+      '当前模型不支持所选的思考强度，请重新选择。',
+    );
+  }
 }
 
 /* ── 个人配置项 ─────────────────────────────────────────── */
@@ -380,7 +388,8 @@ export async function createUserConfig(
 ): Promise<AiConfigProfileView> {
   const normalized = normalizeConfigInput(input);
   const existingRows = await deps.ai.listUserConfigs(userId);
-  const generation = alignReasoning(normalizeGenerationInput(input, undefined), normalized);
+  const generation = normalizeGenerationInput(input, undefined);
+  assertReasoningSupported(deps.catalog, generation, normalized);
   const now = nowIso();
   const id = newId('aiconf');
   const name = normalizeProfileName(input.name, `配置 ${existingRows.length + 1}`);
@@ -400,7 +409,8 @@ export async function updateUserConfig(
   const existing = await deps.ai.getUserConfigById(userId, id);
   if (!existing) throw configNotFound(id);
   const normalized = normalizeConfigInput(input);
-  const generation = alignReasoning(normalizeGenerationInput(input, existing), normalized);
+  const generation = normalizeGenerationInput(input, existing);
+  assertReasoningSupported(deps.catalog, generation, normalized);
   const now = nowIso();
   const name = normalizeProfileName(input.name, existing.name);
   const fields = buildProfileFields(normalized, generation, name, existing, userKeyScope(userId, id), deps.secretKey, now);
@@ -654,7 +664,8 @@ export async function createPlatformConfig(
 ): Promise<PlatformAiConfigProfileView> {
   const normalized = normalizeConfigInput(input);
   const existingRows = await deps.ai.listPlatformConfigs();
-  const generation = alignReasoning(normalizeGenerationInput(input, undefined), normalized);
+  const generation = normalizeGenerationInput(input, undefined);
+  assertReasoningSupported(deps.catalog, generation, normalized);
   const now = nowIso();
   const id = newId('aiconf');
   const name = normalizeProfileName(input.name, `配置 ${existingRows.length + 1}`);
@@ -675,7 +686,8 @@ export async function updatePlatformConfig(
   const existing = await deps.ai.getPlatformConfigById(id);
   if (!existing) throw configNotFound(id);
   const normalized = normalizeConfigInput(input);
-  const generation = alignReasoning(normalizeGenerationInput(input, existing), normalized);
+  const generation = normalizeGenerationInput(input, existing);
+  assertReasoningSupported(deps.catalog, generation, normalized);
   const now = nowIso();
   const name = normalizeProfileName(input.name, existing.name);
   const fields = buildProfileFields(normalized, generation, name, existing, platformKeyScope(id), deps.secretKey, now);

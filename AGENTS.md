@@ -56,6 +56,7 @@
 - 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`、`@tripatlas/core/sync`）同样指向 `src`。
 - 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验。
 - 导出 HTML 内联的渲染器运行时脚本由 `packages/core` 的 `npm run gen:runtime` 生成到已提交的 `packages/core/src/renderer/runtimeScript.generated.ts`；`npm run check:runtime` 在根校验中比对生成结果。修改 `runtimeProgram` 等运行时源码后必须重新生成并提交。
+- 模型供应商与模型的思考强度能力来自 `models.dev` 目录：`packages/core/data/models-dev.snapshot.json.gz` 是随包数据源，`packages/core` 的 `npm run gen:ai-catalog` 将其生成到已提交的 `packages/core/src/services/aiCatalog.generated.ts`，`npm run check:ai-catalog` 在根校验中比对生成结果；在线服务通过 `packages/core/src/services/aiCatalogSource.ts` 的共享构造器从目录源定时刷新并缓存到数据目录，失败时保留当前目录。能力判断、保存校验与预算解析统一走核心目录解析（按服务地址与模型 ID 查找当前生效目录），不在 UI、服务端或协议层按服务商、主机名或模型名写特例；更新随包快照用生成脚本的 `--update` 并提交快照与生成物。
 - UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件，也不直接 import `@tripatlas/sync` 的操作信封、发件箱或合并引擎。共享 UI 只使用注入的共享领域/在线扩展服务、`AuthPort` 与会话/能力上下文，不直接 import `apps/web` 或 `apps/mobile` 的数据层、API 模块或适配器。
 - 页面入口由能力档案决定：未绑定本地空间的能力由 `createCapabilityProfile('local')` 声明，云模式由 `createCapabilityProfile('cloud')` 声明；绑定并处于统一账号会话时，移动入口从服务端 `GET /api/capabilities` 获取账号与计划级能力清单，用 `withServerCapabilities()` 合并后动态裁剪路由与导航；解绑或退出后回退本地静态档案。统一账号会话由设备凭证经 `POST /api/auth/device-session` 换取普通会话，在线扩展适配器复用该会话并通过同步 HTTP 通道访问服务端。在线专属能力（账号登录/注册、邀请协作、公开分享链接、平台管理、平台 AI 配额、MCP 等）只在能力存在且对应扩展端口注入时出现。账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不在页面复制资格矩阵或判断是否处于 Capacitor 环境来隐藏按钮。
 
@@ -112,10 +113,12 @@
 | 命令 | 用途 |
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖（Node.js 24+）。 |
-| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、全部工作区测试、发布脚本测试、仓库卫生检查与架构门禁。 |
+| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、AI 模型目录生成物校验、全部工作区测试、发布脚本测试、仓库卫生检查与架构门禁。 |
 | `npm run check:architecture` | 架构门禁：无 Web 兼容包装/第二套 UI 壳、共享 UI 不直连浏览器宿主 API、无硬编码颜色、权限映射引用 core、移动端挂载共享应用根。 |
 | `npm run gen:runtime` | 重新生成 `packages/core/src/renderer/runtimeScript.generated.ts`。 |
 | `npm run check:runtime` | 校验已提交的运行时脚本与源码生成结果一致。 |
+| `npm run gen:ai-catalog` | 从已提交的 `models.dev` 快照重新生成思考强度能力目录。 |
+| `npm run check:ai-catalog` | 校验已提交的 AI 能力目录与快照生成结果一致。 |
 | `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |
 | `npm run check:hygiene` | 扫描受版本控制的文本，拦截本机绝对路径、用户目录与模型密钥。 |
 | `npm run clean` | 按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物；`-- --dry-run` 只列出目标。 |

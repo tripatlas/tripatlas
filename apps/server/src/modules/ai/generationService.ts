@@ -63,6 +63,7 @@ import type { MemberRepository } from '../members/repository.js';
 import type { PlanRow } from '../plans/repository.js';
 import { executeBoundDraftAdoptForMember } from '../syncLibrary/commandRoutes.js';
 import { SyncLibraryRepository } from '../syncLibrary/repository.js';
+import type { AiCatalogService } from './catalogService.js';
 import type { AiProviderClient } from './providers.js';
 import { AiRepository, type AiJobRow } from './repository.js';
 import {
@@ -80,6 +81,8 @@ export interface AiGenerationDeps extends DraftServiceDeps {
   secretKey: string;
   members: MemberRepository;
   users: UserRepository;
+  /** 当前生效的 AI 模型目录（解析思考强度目录能力与输出上限）。 */
+  catalog: AiCatalogService;
 }
 
 /** 任务对外状态（`finalizing` 对内不暴露，统一显示为生成中）。 */
@@ -887,6 +890,7 @@ export class AiGenerationRunner {
         },
         snapshot.plan.days,
         { protocol: config.protocol, baseUrl: config.baseUrl, model: config.model },
+        this.deps.catalog.current,
       );
       const maxCalls = 3;
       // 自动档遇到长度截断时按次追加预算；其余模式保持用户设定额度。

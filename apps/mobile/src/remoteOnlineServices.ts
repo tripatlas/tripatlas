@@ -12,6 +12,8 @@ import {
   type AdminUserListItem,
   type OnlineAdminBreakGlassGrant,
   type OnlineAdminPlanContent,
+  type AiCatalogAutoRefreshInput,
+  type AiCatalogView,
   type AiChannels,
   type AiConfigProfileInput,
   type AiConfigProfileView,
@@ -361,6 +363,8 @@ export function createRemoteOnlineServices(
       );
       return Array.isArray(raw) ? raw : Array.isArray(raw?.models) ? raw.models : [];
     },
+    getAiCatalog: () => call<AiCatalogView>('GET', '/api/ai-catalog'),
+    refreshAiCatalog: () => call<AiCatalogView>('POST', '/api/ai-catalog/refresh', { json: {} }),
     getChannels: async (planId: string) => {
       try {
         const raw = await call<unknown>('GET', `/api/plans/${encodeURIComponent(planId)}/ai-channels`);
@@ -467,6 +471,9 @@ export function createRemoteOnlineServices(
       );
       return Array.isArray(raw) ? raw : Array.isArray(raw?.models) ? raw.models : [];
     },
+    refreshAiCatalog: () => call<AiCatalogView>('POST', '/api/ai-catalog/refresh', { json: {} }),
+    saveAiCatalogAutoRefresh: (input: AiCatalogAutoRefreshInput) =>
+      call<AiCatalogView>('PUT', '/api/admin/ai-catalog/auto-refresh', { json: input }),
   };
 
   const share: OnlineServices['share'] = {
