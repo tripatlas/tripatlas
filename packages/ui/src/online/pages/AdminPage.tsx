@@ -28,6 +28,7 @@ import { formatDateTime } from '../lib/date.js';
 import { useSession } from '../session.js';
 import { AdminAiSettings } from '../components/AdminAiSettings.js';
 import { AdminMcpSettings } from '../components/AdminMcpSettings.js';
+import { AdminAccessSettings } from '../components/AdminAccessSettings.js';
 import type {
   AdminPlanListItem,
   AdminUserListItem,
@@ -39,10 +40,10 @@ import type {
 type ReasonAction = 'ban' | 'grant' | 'revoke';
 
 /** 管理页 Tab。 */
-type AdminTab = 'plans' | 'users' | 'audit' | 'ai' | 'mcp';
+type AdminTab = 'plans' | 'users' | 'audit' | 'ai' | 'mcp' | 'access';
 
 /** 平台管理页。 */
-const ADMIN_TABS: readonly AdminTab[] = ['plans', 'users', 'audit', 'ai', 'mcp'];
+const ADMIN_TABS: readonly AdminTab[] = ['plans', 'users', 'audit', 'ai', 'mcp', 'access'];
 
 export function AdminPage(): JSX.Element {
   const services = useOnlineServices();
@@ -152,6 +153,7 @@ export function AdminPage(): JSX.Element {
         <Tab label="审计日志" value="audit" />
         <Tab label="AI 配置" value="ai" />
         <Tab label="MCP 接入" value="mcp" />
+        <Tab label="访问控制" value="access" />
       </Tabs>
 
       {notice ? (
@@ -163,6 +165,7 @@ export function AdminPage(): JSX.Element {
       <div className={tabSlideClass}>
       {tab === 'ai' ? <AdminAiSettings /> : null}
       {tab === 'mcp' ? <AdminMcpSettings /> : null}
+      {tab === 'access' ? <AdminAccessSettings /> : null}
 
       {tab === 'plans' ? (
         <Paper variant="outlined" sx={{ p: 2 }}>

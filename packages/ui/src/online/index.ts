@@ -14,6 +14,7 @@ export {
   type SessionContextValue,
 } from './session.js';
 export { LoginPage } from './LoginPage.js';
+export { JoinPage } from './JoinPage.js';
 export * from './theme.js';
 export { AppShell, type AppShellProps } from './components/AppShell.js';
 export { OnlineApp, type OnlineAppProps } from './App.js';
@@ -152,6 +153,7 @@ export { Timeline, type TimelineProps } from './components/Timeline.js';
 export { AdminAiSettings } from './components/AdminAiSettings.js';
 export { AiConfigProfiles, type AiConfigProfilesAdapter } from './components/AiConfigProfiles.js';
 export { AdminMcpSettings } from './components/AdminMcpSettings.js';
+export { AdminAccessSettings } from './components/AdminAccessSettings.js';
 export { McpConnectionPanel, type McpConnectionPanelProps } from './components/McpConnectionPanel.js';
 export { McpPromptBlock, type McpPromptBlockProps } from './components/McpPromptBlock.js';
 export { InviteAcceptPage } from './InviteAcceptPage.js';
@@ -194,17 +196,33 @@ export {
   type OnlineAdminQuery,
   type OnlineCreateShareLinkOptions,
   type OnlineCreatedPlan,
+  type OnlineCreateInviteLinkInput,
+  type OnlineCreatedInviteLink,
+  type OnlineEmailCodeSendResult,
+  type OnlineInviteLinkStatus,
+  type OnlineInviteLinkUserView,
+  type OnlineInviteLinkView,
   type OnlineItineraryBundle,
   type OnlineKeyValueStorage,
+  type OnlineMailConfigInput,
+  type OnlineMailConfigView,
+  type OnlineMailSecureMode,
   type OnlineMember,
+  type OnlinePagedResult,
   type OnlinePlanDetail,
   type OnlinePlanForm,
   type OnlinePlanSummary,
+  type OnlinePublicInviteLinkInfo,
+  type OnlinePublicInviteLinkStatus,
+  type OnlinePublicRegistrationPolicy,
+  type OnlineRegistrationMode,
+  type OnlineRegistrationPolicyView,
   type OnlineSaveItineraryVersionInput,
   type OnlineServices,
   type OnlineSyncConflict,
   type OnlineSyncConflictCandidate,
   type OnlineSyncConflictResolution,
+  type OnlineAdminPageQuery,
 } from './services.js';
 export type {
   ExpenseQuery,

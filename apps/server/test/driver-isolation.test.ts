@@ -203,6 +203,11 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
       'sync_blob_refs',
       'sync_binding_sessions', 'sync_binding_staged_blobs',
       'admin_break_glass_grants',
+      'platform_registration_policy',
+      'platform_mail_config',
+      'email_verification_codes',
+      'platform_invite_links',
+      'platform_invite_registrations',
     ]) {
       expect(tables, `缺少表 ${expected}`).toContain(expected);
     }

@@ -25,6 +25,7 @@ import { useSession } from './session.js';
 import { CLOUD_CAPABILITIES, useCapabilityProfile } from './appCapabilities.js';
 
 const LoginPage = lazy(() => import('./LoginPage.js').then((m) => ({ default: m.LoginPage })));
+const JoinPage = lazy(() => import('./JoinPage.js').then((m) => ({ default: m.JoinPage })));
 const PlanListPage = lazy(() => import('./PlanListPage.js').then((m) => ({ default: m.PlanListPage })));
 const PlanFormPage = lazy(() => import('./PlanFormPage.js').then((m) => ({ default: m.PlanFormPage })));
 const PlanProfilePage = lazy(() => import('./PlanProfilePage.js').then((m) => ({ default: m.PlanProfilePage })));
@@ -134,6 +135,7 @@ export function createOnlineRoutes(
 
   if (has('accounts')) {
     routes.push({ path: '/login', element: lazyPage(LoginPage) });
+    routes.push({ path: '/join/:token', element: lazyPage(JoinPage) });
   }
   if (has('publicShare')) {
     routes.push({ path: '/s/:token', element: lazyPage(SharePage) });

@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  JoinPage,
+  LoginPage,
+  OnlineAuthProvider,
+  SessionProvider,
+  type AuthPort,
+  type OnlineSession,
+} from '../src/online/index.js';
+import type { OnlinePublicRegistrationPolicy } from '@tripatlas/core/contracts/services';
+
+afterEach(cleanup);
+
+function makeSession(): OnlineSession {
+  return {
+    token: 'token-1',
+    user: {
+      id: 'u1',
+      email: 'lin@example.com',
+      display_name: '小林',
+      platform_role: 'user',
+      status: 'active',
+      created_at: '2026-01-01T00:00:00.000Z',
+    },
+  };
+}
+
+function makeAuth(overrides: Partial<AuthPort> = {}): AuthPort {
+  return {
+    restoreSession: vi.fn(async () => null),
+    signIn: vi.fn(async () => makeSession()),
+    signUp: vi.fn(async () => makeSession()),
+    signOut: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
+
+function renderLogin(auth: AuthPort, initialTab?: 'login' | 'register', initialInviteToken?: string) {
+  return render(
+    <OnlineAuthProvider auth={auth}>
+      <SessionProvider>
+        <MemoryRouter initialEntries={['/login']}>
+          <Routes>
+            <Route path="/login" element={<LoginPage initialTab={initialTab} initialInviteToken={initialInviteToken} />} />
+            <Route path="/plans" element={<div>计划列表页</div>} />
+          </Routes>
+        </MemoryRouter>
+      </SessionProvider>
+    </OnlineAuthProvider>,
+  );
+}
+
+const OPEN_POLICY: OnlinePublicRegistrationPolicy = {
+  mode: 'open',
+  registration_enabled: true,
+  invite_required: false,
+  email_verification_required: false,
+  password_reset_available: false,
+};
+
+const CLOSED_POLICY: OnlinePublicRegistrationPolicy = {
+  mode: 'closed',
+  registration_enabled: false,
+  invite_required: false,
+  email_verification_required: false,
+  password_reset_available: false,
+};
+
+const INVITE_VERIFY_POLICY: OnlinePublicRegistrationPolicy = {
+  mode: 'invite_only',
+  registration_enabled: true,
+  invite_required: true,
+  email_verification_required: true,
+  password_reset_available: false,
+};
+
+const RESET_AVAILABLE_POLICY: OnlinePublicRegistrationPolicy = {
+  mode: 'open',
+  registration_enabled: true,
+  invite_required: false,
+  email_verification_required: false,
+  password_reset_available: true,
+};
+
+describe('注册策略与找回密码界面', () => {
+  it('禁止注册时展示暂停提示并禁用注册提交', async () => {
+    const auth = makeAuth({
+      getRegistrationPolicy: vi.fn(async () => CLOSED_POLICY),
+    });
+    renderLogin(auth, 'register');
+    expect(await screen.findByTestId('register-closed')).toBeTruthy();
+    expect((screen.getByTestId('register-submit') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('仅限邀请 + 邮箱验证：发送验证码并携带邀请 token 与验证码注册', async () => {
+    const signUp = vi.fn(async () => makeSession());
+    const sendRegistrationEmailCode = vi.fn(async () => ({
+      message: '验证码已发送',
+      expires_in_seconds: 600,
+      cooldown_seconds: 60,
+    }));
+    const auth = makeAuth({
+      getRegistrationPolicy: vi.fn(async () => INVITE_VERIFY_POLICY),
+      getInviteLinkInfo: vi.fn(async () => ({
+        valid: true,
+        status: 'valid' as const,
+        expires_at: '2026-12-31T00:00:00.000Z',
+        remaining_uses: 2,
+      })),
+      sendRegistrationEmailCode,
+      signUp,
+    });
+    renderLogin(auth, 'register', 'tinv_demo');
+    expect(await screen.findByTestId('register-invite-required')).toBeTruthy();
+    const inviteInput = screen.getByTestId('register-invite') as HTMLInputElement;
+    expect(inviteInput.value).toBe('tinv_demo');
+    await waitFor(() =>
+      expect(screen.getByTestId('register-invite-status').textContent).toContain('邀请链接有效'),
+    );
+
+    fireEvent.change(screen.getByTestId('register-name'), { target: { value: '受邀用户' } });
+    fireEvent.change(screen.getByTestId('register-email'), { target: { value: 'invitee@example.com' } });
+    fireEvent.change(screen.getByTestId('register-password'), { target: { value: 'password-123' } });
+    fireEvent.change(screen.getByTestId('register-confirm'), { target: { value: 'password-123' } });
+
+    // 未填验证码时本地拦截
+    fireEvent.click(screen.getByTestId('register-submit'));
+    expect((await screen.findByTestId('register-error')).textContent).toContain('验证码');
+
+    fireEvent.click(screen.getByTestId('register-send-code'));
+    await waitFor(() => expect(sendRegistrationEmailCode).toHaveBeenCalledWith('invitee@example.com'));
+    expect(await screen.findByTestId('register-code-notice')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('register-code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByTestId('register-submit'));
+    await waitFor(() => expect(signUp).toHaveBeenCalledTimes(1));
+    expect(signUp).toHaveBeenCalledWith({
+      email: 'invitee@example.com',
+      password: 'password-123',
+      display_name: '受邀用户',
+      verification_code: '123456',
+      invite_token: 'tinv_demo',
+    });
+    expect(await screen.findByText('计划列表页')).toBeTruthy();
+  });
+
+  it('开放注册 + 无需邮箱验证时只提交最小字段（兼容旧服务端与现有契约）', async () => {
+    const signUp = vi.fn(async () => makeSession());
+    const auth = makeAuth({ getRegistrationPolicy: vi.fn(async () => OPEN_POLICY), signUp });
+    renderLogin(auth, 'register');
+    await waitFor(() => expect(screen.getByTestId('register-name')).toBeTruthy());
+    fireEvent.change(screen.getByTestId('register-name'), { target: { value: '新用户' } });
+    fireEvent.change(screen.getByTestId('register-email'), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByTestId('register-password'), { target: { value: 'password-123' } });
+    fireEvent.change(screen.getByTestId('register-confirm'), { target: { value: 'password-123' } });
+    expect(screen.queryByTestId('register-code')).toBeNull();
+    expect(screen.queryByTestId('register-invite')).toBeNull();
+    fireEvent.click(screen.getByTestId('register-submit'));
+    await waitFor(() => expect(signUp).toHaveBeenCalledTimes(1));
+    expect(signUp).toHaveBeenCalledWith({
+      email: 'new@example.com',
+      password: 'password-123',
+      display_name: '新用户',
+    });
+  });
+
+  it('邀请落地页 /join/:token 直接进入注册并预填邀请 token', async () => {
+    const auth = makeAuth({ getRegistrationPolicy: vi.fn(async () => OPEN_POLICY) });
+    render(
+      <OnlineAuthProvider auth={auth}>
+        <SessionProvider>
+          <MemoryRouter initialEntries={['/join/tinv_route_token']}>
+            <Routes>
+              <Route path="/join/:token" element={<JoinPage />} />
+            </Routes>
+          </MemoryRouter>
+        </SessionProvider>
+      </OnlineAuthProvider>,
+    );
+    const invite = (await screen.findByTestId('register-invite')) as HTMLInputElement;
+    expect(invite.value).toBe('tinv_route_token');
+  });
+
+  it('邮件服务未配置 / 未验证时不展示忘记密码入口', async () => {
+    const auth = makeAuth({
+      getRegistrationPolicy: vi.fn(async () => OPEN_POLICY),
+      requestPasswordReset: vi.fn(),
+    });
+    renderLogin(auth);
+    expect(await screen.findByTestId('login-email')).toBeTruthy();
+    // 等策略请求完成后再断言入口不存在
+    await waitFor(() => expect(auth.getRegistrationPolicy).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('forgot-open')).toBeNull();
+  });
+
+  it('忘记密码：发送验证码、重置成功后回到登录并提示', async () => {
+    const requestPasswordReset = vi.fn(async () => ({
+      message: '验证码已发送',
+      expires_in_seconds: 600,
+      cooldown_seconds: 60,
+    }));
+    const confirmPasswordReset = vi.fn(async () => ({ message: '密码已重置，请使用新密码登录' }));
+    const auth = makeAuth({
+      getRegistrationPolicy: vi.fn(async () => RESET_AVAILABLE_POLICY),
+      requestPasswordReset,
+      confirmPasswordReset,
+    });
+    renderLogin(auth);
+    await waitFor(() => expect(screen.getByTestId('forgot-open')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('forgot-open'));
+    fireEvent.change(screen.getByTestId('forgot-email'), { target: { value: 'lin@example.com' } });
+    fireEvent.click(screen.getByTestId('forgot-send-code'));
+    await waitFor(() => expect(requestPasswordReset).toHaveBeenCalledWith('lin@example.com'));
+    expect(await screen.findByTestId('forgot-notice')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('forgot-code'), { target: { value: '123456' } });
+    fireEvent.change(screen.getByTestId('forgot-password'), { target: { value: 'new-password-456' } });
+    fireEvent.change(screen.getByTestId('forgot-confirm'), { target: { value: 'new-password-456' } });
+    fireEvent.click(screen.getByTestId('forgot-submit'));
+    await waitFor(() => expect(confirmPasswordReset).toHaveBeenCalledTimes(1));
+    expect(confirmPasswordReset).toHaveBeenCalledWith({
+      email: 'lin@example.com',
+      code: '123456',
+      new_password: 'new-password-456',
+    });
+    expect((await screen.findByTestId('login-notice')).textContent).toContain('密码已重置');
+  });
+});

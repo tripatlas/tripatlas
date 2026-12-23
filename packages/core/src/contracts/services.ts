@@ -416,6 +416,132 @@ export interface SharedAttachmentServices {
   remove(attachmentId: string): Promise<void>;
 }
 
+/** 平台注册策略模式。 */
+export type OnlineRegistrationMode = 'open' | 'invite_only' | 'closed';
+
+/** 管理端注册策略视图。 */
+export interface OnlineRegistrationPolicyView {
+  mode: OnlineRegistrationMode;
+  email_verification_enabled: boolean;
+  mail_verified: boolean;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+/** 公开注册策略（登录 / 注册页据此渲染）。 */
+export interface OnlinePublicRegistrationPolicy {
+  mode: OnlineRegistrationMode;
+  registration_enabled: boolean;
+  invite_required: boolean;
+  email_verification_required: boolean;
+  /** 邮件服务已验证，可提供「忘记密码」邮箱验证码入口（不受注册模式限制）。 */
+  password_reset_available: boolean;
+}
+
+/** SMTP 加密方式。 */
+export type OnlineMailSecureMode = 'none' | 'starttls' | 'tls';
+
+/** 管理端邮件服务配置视图（不含密码明文）。 */
+export interface OnlineMailConfigView {
+  host: string;
+  port: number;
+  secure: OnlineMailSecureMode;
+  username: string;
+  has_password: boolean;
+  password_mask: string | null;
+  from_name: string;
+  from_address: string;
+  configured: boolean;
+  verified: boolean;
+  verified_at: string | null;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+/** 保存邮件服务配置入参（password 留空表示保留旧密码）。 */
+export interface OnlineMailConfigInput {
+  host: string;
+  port: number;
+  secure: OnlineMailSecureMode;
+  username: string;
+  password?: string;
+  from_name: string;
+  from_address: string;
+}
+
+/** 邮箱验证码发送结果。 */
+export interface OnlineEmailCodeSendResult {
+  message: string;
+  expires_in_seconds: number;
+  cooldown_seconds: number;
+}
+
+/** 注册邀请链接状态。 */
+export type OnlineInviteLinkStatus = 'valid' | 'used_up' | 'expired' | 'revoked' | 'paused';
+
+/** 公开查询邀请链接的状态（含不存在）。 */
+export type OnlinePublicInviteLinkStatus = OnlineInviteLinkStatus | 'not_found';
+
+/** 管理端邀请链接视图。 */
+export interface OnlineInviteLinkView {
+  id: string;
+  status: OnlineInviteLinkStatus;
+  note: string | null;
+  max_uses: number;
+  used_count: number;
+  expires_at: string;
+  created_by: string;
+  created_by_display_name: string | null;
+  created_at: string;
+  revoked_at: string | null;
+  revoked_by: string | null;
+  token_hint: string;
+}
+
+/** 创建邀请链接结果（token 只在本次响应出现）。 */
+export interface OnlineCreatedInviteLink {
+  link: OnlineInviteLinkView;
+  token: string;
+  path: string;
+}
+
+/** 公开邀请信息（不含内部备注与创建人）。 */
+export interface OnlinePublicInviteLinkInfo {
+  valid: boolean;
+  status: OnlinePublicInviteLinkStatus;
+  expires_at: string | null;
+  remaining_uses: number;
+}
+
+/** 通过邀请链接注册的账号视图。 */
+export interface OnlineInviteLinkUserView {
+  user_id: string;
+  display_name: string;
+  email_masked: string | null;
+  registered_at: string;
+}
+
+/** 简单分页集合。 */
+export interface OnlinePagedResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** 创建邀请链接入参。 */
+export interface OnlineCreateInviteLinkInput {
+  note?: string;
+  expires_in_days?: number;
+  max_uses: number;
+}
+
+/** 邀请链接分页查询。 */
+export interface OnlineAdminPageQuery {
+  page?: number;
+  pageSize?: number;
+}
+
 /** 在线平台管理端口（仅平台超管且能力启用时注入）。 */
 export interface OnlineAdminServices {
   planDetail(planId: string): Promise<OnlineAdminPlanDetail>;
@@ -450,6 +576,30 @@ export interface OnlineAdminServices {
   refreshAiCatalog?(): Promise<AiCatalogView>;
   /** 保存模型目录自动更新配置（仅超级管理员）。 */
   saveAiCatalogAutoRefresh?(input: AiCatalogAutoRefreshInput): Promise<AiCatalogView>;
+  /** 读取注册策略（注册模式 + 邮箱验证开关）。 */
+  getRegistrationPolicy?(): Promise<OnlineRegistrationPolicyView>;
+  /** 保存注册策略与邮箱验证开关（开启邮箱验证前要求邮件服务已验证）。 */
+  saveRegistrationPolicy?(input: {
+    mode: OnlineRegistrationMode;
+    email_verification_enabled: boolean;
+  }): Promise<OnlineRegistrationPolicyView>;
+  /** 读取邮件服务配置（不含密码）。 */
+  getMailConfig?(): Promise<OnlineMailConfigView>;
+  /** 保存邮件服务配置（配置变化会作废已验证状态并自动关闭邮箱验证）。 */
+  saveMailConfig?(input: OnlineMailConfigInput): Promise<OnlineMailConfigView>;
+  /** 发送测试邮件；成功后才把当前配置标记为已验证。 */
+  testMailConfig?(to: string): Promise<OnlineMailConfigView>;
+  /** 分页查看注册邀请链接。 */
+  listInviteLinks?(query?: OnlineAdminPageQuery): Promise<OnlinePagedResult<OnlineInviteLinkView>>;
+  /** 创建注册邀请链接（完整 token 仅本次返回）。 */
+  createInviteLink?(input: OnlineCreateInviteLinkInput): Promise<OnlineCreatedInviteLink>;
+  /** 吊销注册邀请链接。 */
+  revokeInviteLink?(id: string): Promise<OnlineInviteLinkView>;
+  /** 分页查看通过邀请链接注册的账号（邮箱脱敏）。 */
+  listInviteLinkUsers?(
+    id: string,
+    query?: OnlineAdminPageQuery,
+  ): Promise<OnlinePagedResult<OnlineInviteLinkUserView>>;
 }
 
 /** 在线公开分享端口（仅 publicShare 能力可用时注入）。 */

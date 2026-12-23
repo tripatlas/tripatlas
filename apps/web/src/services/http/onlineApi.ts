@@ -61,6 +61,16 @@ import type {
   ShareLinkCreated,
   ShareLinkMeta,
   OnlineAccountDeletionStatus,
+  OnlineAdminPageQuery,
+  OnlineCreateInviteLinkInput,
+  OnlineCreatedInviteLink,
+  OnlineInviteLinkUserView,
+  OnlineInviteLinkView,
+  OnlineMailConfigInput,
+  OnlineMailConfigView,
+  OnlinePagedResult,
+  OnlineRegistrationMode,
+  OnlineRegistrationPolicyView,
 } from '@tripatlas/ui/online';
 import { newId } from '@tripatlas/core/format';
 
@@ -1219,6 +1229,97 @@ export async function adminRevokeSuperadmin(userId: string, reason: string): Pro
     await adminApi.revokeSuperadmin(userId, { reason });
   } catch (error) {
     mapAdminError(error);
+  }
+}
+
+/** 读取平台注册策略（超管）。 */
+export async function adminGetRegistrationPolicy(): Promise<OnlineRegistrationPolicyView> {
+  try {
+    return await adminApi.getRegistrationPolicy();
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 保存平台注册策略与邮箱验证开关（超管）。 */
+export async function adminSaveRegistrationPolicy(input: {
+  mode: OnlineRegistrationMode;
+  email_verification_enabled: boolean;
+}): Promise<OnlineRegistrationPolicyView> {
+  try {
+    return await adminApi.saveRegistrationPolicy(input);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 读取邮件服务配置（超管；不含密码）。 */
+export async function adminGetMailConfig(): Promise<OnlineMailConfigView> {
+  try {
+    return await adminApi.getMailConfig();
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 保存邮件服务配置（超管）。 */
+export async function adminSaveMailConfig(input: OnlineMailConfigInput): Promise<OnlineMailConfigView> {
+  try {
+    return await adminApi.saveMailConfig(input);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 发送测试邮件（超管；成功后配置才标记已验证）。 */
+export async function adminTestMailConfig(to: string): Promise<OnlineMailConfigView> {
+  try {
+    return await adminApi.testMailConfig(to);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 分页查看注册邀请链接（超管）。 */
+export async function adminListInviteLinks(
+  query: OnlineAdminPageQuery = {},
+): Promise<OnlinePagedResult<OnlineInviteLinkView>> {
+  try {
+    return await adminApi.listInviteLinks(query);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 创建注册邀请链接（超管；完整 token 只在本次响应返回）。 */
+export async function adminCreateInviteLink(
+  input: OnlineCreateInviteLinkInput,
+): Promise<OnlineCreatedInviteLink> {
+  try {
+    return await adminApi.createInviteLink(input);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 吊销注册邀请链接（超管）。 */
+export async function adminRevokeInviteLink(id: string): Promise<OnlineInviteLinkView> {
+  try {
+    return await adminApi.revokeInviteLink(id);
+  } catch (error) {
+    return mapAdminError(error);
+  }
+}
+
+/** 分页查看通过邀请链接注册的账号（超管；邮箱脱敏）。 */
+export async function adminListInviteLinkUsers(
+  id: string,
+  query: OnlineAdminPageQuery = {},
+): Promise<OnlinePagedResult<OnlineInviteLinkUserView>> {
+  try {
+    return await adminApi.listInviteLinkUsers(id, query);
+  } catch (error) {
+    return mapAdminError(error);
   }
 }
 

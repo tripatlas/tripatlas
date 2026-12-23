@@ -48,6 +48,11 @@ const TABLES = [
   'sync_blob_refs',
   'sync_binding_sessions', 'sync_binding_staged_blobs',
   'admin_break_glass_grants',
+  'platform_registration_policy',
+  'platform_mail_config',
+  'email_verification_codes',
+  'platform_invite_links',
+  'platform_invite_registrations',
 ];
 
 describe.skipIf(!PG_URL)('双驱动迁移等价（SQLite vs PostgreSQL）', () => {

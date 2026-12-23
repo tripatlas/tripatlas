@@ -10,7 +10,12 @@
  * 是**两套独立概念**，不可互相推导。
  */
 
-import type { Session } from '@tripatlas/ui/online';
+import type {
+  OnlineEmailCodeSendResult,
+  OnlinePublicInviteLinkInfo,
+  OnlinePublicRegistrationPolicy,
+  Session,
+} from '@tripatlas/ui/online';
 import {
   ApiError,
   authApi,
@@ -133,6 +138,10 @@ export interface SignUpInput {
   password: string;
   /** 昵称（展示名）。 */
   display_name: string;
+  /** 开启注册邮箱验证时的 6 位验证码。 */
+  verification_code?: string;
+  /** 注册邀请链接 token。 */
+  invite_token?: string;
 }
 
 /**
@@ -150,10 +159,45 @@ export async function signUp(input: SignUpInput): Promise<Session> {
     email,
     password: input.password,
     display_name: displayName,
+    ...(input.verification_code ? { verification_code: input.verification_code.trim() } : {}),
+    ...(input.invite_token ? { invite_token: input.invite_token.trim() } : {}),
   });
   const session: Session = { token: result.token, user: result.user };
   persistSession(session);
   return session;
+}
+
+/** 读取公开注册策略。 */
+export function getRegistrationPolicy(): Promise<OnlinePublicRegistrationPolicy> {
+  return authApi.getRegistrationPolicy();
+}
+
+/** 发送注册邮箱验证码。 */
+export function sendRegistrationEmailCode(email: string): Promise<OnlineEmailCodeSendResult> {
+  return authApi.sendRegistrationEmailCode({ email: email.trim() });
+}
+
+/** 查询注册邀请链接是否可用。 */
+export function getInviteLinkInfo(token: string): Promise<OnlinePublicInviteLinkInfo> {
+  return authApi.getInviteLinkInfo(token.trim());
+}
+
+/** 发送忘记密码验证码。 */
+export function requestPasswordReset(email: string): Promise<OnlineEmailCodeSendResult> {
+  return authApi.requestPasswordReset({ email: email.trim() });
+}
+
+/** 使用验证码重置密码。 */
+export function confirmPasswordReset(input: {
+  email: string;
+  code: string;
+  new_password: string;
+}): Promise<{ message: string }> {
+  return authApi.confirmPasswordReset({
+    email: input.email.trim(),
+    code: input.code.trim(),
+    new_password: input.new_password,
+  });
 }
 
 /**

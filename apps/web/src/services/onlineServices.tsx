@@ -160,6 +160,17 @@ export const webOnlineServices: OnlineServices = {
     listAiModels: (input) => guarded(() => onlineApi.adminListAiModels(input)),
     refreshAiCatalog: () => guarded(() => onlineApi.adminRefreshAiCatalog()),
     saveAiCatalogAutoRefresh: (input) => guarded(() => onlineApi.adminSaveAiCatalogAutoRefresh(input)),
+    getRegistrationPolicy: () => guarded(() => onlineApi.adminGetRegistrationPolicy()),
+    saveRegistrationPolicy: (input) =>
+      guarded(() => onlineApi.adminSaveRegistrationPolicy(input)),
+    getMailConfig: () => guarded(() => onlineApi.adminGetMailConfig()),
+    saveMailConfig: (input) => guarded(() => onlineApi.adminSaveMailConfig(input)),
+    testMailConfig: (to) => guarded(() => onlineApi.adminTestMailConfig(to)),
+    listInviteLinks: (query) => guarded(() => onlineApi.adminListInviteLinks(query)),
+    createInviteLink: (input) => guarded(() => onlineApi.adminCreateInviteLink(input)),
+    revokeInviteLink: (id) => guarded(() => onlineApi.adminRevokeInviteLink(id)),
+    listInviteLinkUsers: (id, query) =>
+      guarded(() => onlineApi.adminListInviteLinkUsers(id, query)),
   },
   share: {
     getPublicPlan: (token: string) =>

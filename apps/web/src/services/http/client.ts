@@ -10,7 +10,13 @@
  * （Web 端唯一数据源 = 服务端数据库，服务端不可达即报错，由页面呈现重试）。
  */
 
-import { OnlineApiError, type User } from '@tripatlas/ui/online';
+import {
+  OnlineApiError,
+  type OnlineEmailCodeSendResult,
+  type OnlinePublicInviteLinkInfo,
+  type OnlinePublicRegistrationPolicy,
+  type User,
+} from '@tripatlas/ui/online';
 
 /** API 错误（继承共享在线端口错误，统一跨边界映射）。 */
 export class ApiError extends OnlineApiError {
@@ -352,9 +358,14 @@ export async function downloadBlob(path: string, signal?: AbortSignal): Promise<
 
 /** 认证接口。 */
 export const authApi = {
-  /** 注册。 */
-  register: (body: { email: string; password: string; display_name: string }) =>
-    request<{ token: string; user: User }>('/api/auth/register', { method: 'POST', body }),
+  /** 注册（按平台注册策略可选携带验证码与邀请 token）。 */
+  register: (body: {
+    email: string;
+    password: string;
+    display_name: string;
+    verification_code?: string;
+    invite_token?: string;
+  }) => request<{ token: string; user: User }>('/api/auth/register', { method: 'POST', body }),
   /** 登录。 */
   login: (body: { email: string; password: string }) =>
     request<{ token: string; user: User }>('/api/auth/login', { method: 'POST', body }),
@@ -362,4 +373,19 @@ export const authApi = {
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
   /** 当前用户与成员身份。 */
   me: () => request<{ user: User; memberships: unknown[] }>('/api/me'),
+  /** 公开注册策略。 */
+  getRegistrationPolicy: () =>
+    request<OnlinePublicRegistrationPolicy>('/api/auth/registration-policy'),
+  /** 发送注册邮箱验证码。 */
+  sendRegistrationEmailCode: (body: { email: string }) =>
+    request<OnlineEmailCodeSendResult>('/api/auth/register/email-code', { method: 'POST', body }),
+  /** 校验注册邀请链接。 */
+  getInviteLinkInfo: (token: string) =>
+    request<OnlinePublicInviteLinkInfo>(`/api/auth/invite-links/${encodeURIComponent(token)}`),
+  /** 发送忘记密码验证码。 */
+  requestPasswordReset: (body: { email: string }) =>
+    request<OnlineEmailCodeSendResult>('/api/auth/password-reset/request', { method: 'POST', body }),
+  /** 使用验证码重置密码。 */
+  confirmPasswordReset: (body: { email: string; code: string; new_password: string }) =>
+    request<{ message: string }>('/api/auth/password-reset/confirm', { method: 'POST', body }),
 };

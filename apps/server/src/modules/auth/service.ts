@@ -12,6 +12,16 @@ import { AppError } from '../../lib/errors.js';
 import { writeAudit } from '../../lib/audit.js';
 import { addDaysIso, newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
+import { consumeEmailCodeTx, verifyEmailCode } from '../access/emailCodes.js';
+import {
+  computeInviteLinkStatus,
+  consumeInviteLinkTx,
+  findInviteLinkByToken,
+  recordInviteRegistrationTx,
+  type InviteLinkRow,
+  type InviteLinkStatus,
+} from '../access/inviteLinks.js';
+import { getRegistrationPolicy } from '../access/registrationPolicy.js';
 import type { MemberRepository } from '../members/repository.js';
 import type { PlanRepository } from '../plans/repository.js';
 import type { SessionRepository, UserRepository, UserRow } from './repository.js';
@@ -41,6 +51,15 @@ export interface AuthServiceDeps {
   loginFailureWindowMs?: number;
   /** 账号自助注销冷静期天数（缺省 7 天）。 */
   accountDeletionCoolingOffDays?: number;
+  /** 应用密钥（校验邮箱验证码 HMAC 用；开启邮箱验证时必填）。 */
+  secretKey?: string;
+}
+
+/** 注册操作的请求上下文（审计用）。 */
+export interface RegisterActor {
+  ip?: string;
+  userAgent?: string | null;
+  requestId?: string | null;
 }
 
 /** 账号自助注销冷静期默认天数。 */
@@ -173,41 +192,182 @@ export async function restoreExpiredBanIfNeeded<T extends Pick<UserRow, 'id' | '
   return { ...user, status: 'active', banned_until: null, ban_reason: null, updated_at: at };
 }
 
+function inviteErrorForStatus(status: InviteLinkStatus | 'invalid' | 'missing'): AppError {
+  switch (status) {
+    case 'missing':
+      return new AppError(403, 'FORBIDDEN', { reason: 'invite_required' }, '当前仅限邀请注册，请使用邀请链接');
+    case 'expired':
+      return new AppError(403, 'FORBIDDEN', { reason: 'invite_expired' }, '邀请链接已过期');
+    case 'revoked':
+      return new AppError(403, 'FORBIDDEN', { reason: 'invite_revoked' }, '邀请链接已被吊销');
+    case 'used_up':
+      return new AppError(403, 'FORBIDDEN', { reason: 'invite_used_up' }, '邀请链接名额已用完');
+    case 'paused':
+      return new AppError(403, 'FORBIDDEN', { reason: 'invite_paused' }, '邀请链接已暂停');
+    default:
+      return new AppError(403, 'FORBIDDEN', { reason: 'invite_invalid' }, '邀请链接无效');
+  }
+}
+
 /**
  * 注册用户并签发会话。
  *
+ * 流程遵守平台注册策略：
+ * - `closed` 一律拒绝注册；
+ * - `invite_only` 必须携带有效邀请链接；`open` 时携带有效邀请链接也会记录来源并扣减名额；
+ * - 开启邮箱验证时必须在事务前校验验证码；邀请名额扣减、验证码消费、建用户、来源记录与审计在同一事务内完成，
+ *   失败不会扣减邀请名额；
+ * - 验证通过前不创建用户行。
+ *
  * @param deps 依赖。
  * @param input 注册入参。
+ * @param actor 请求上下文（审计用）。
  * @returns token 与用户视图。
  */
 export async function register(
   deps: AuthServiceDeps,
-  input: { email: string; password: string; display_name: string; phone?: string | null },
+  input: {
+    email: string;
+    password: string;
+    display_name: string;
+    phone?: string | null;
+    verification_code?: string;
+    invite_token?: string;
+  },
+  actor: RegisterActor = {},
 ): Promise<AuthResult> {
   const email = input.email.trim().toLowerCase();
+  const ip = actor.ip ?? 'unknown';
+  const userAgent = actor.userAgent ?? null;
+  const requestId = actor.requestId ?? null;
+  const policy = await getRegistrationPolicy(deps.db);
+  if (policy.mode === 'closed') {
+    throw new AppError(403, 'FORBIDDEN', { reason: 'registration_closed' }, '当前已暂停注册');
+  }
+
   const existing = await deps.users.findByEmail(email);
   if (existing) {
     throw AppError.conflict({ field: 'email', reason: 'email_already_exists' }, '该邮箱已被注册');
   }
 
+  const inviteToken = (input.invite_token ?? '').trim();
+  let inviteRow: InviteLinkRow | undefined;
+  if (inviteToken) {
+    inviteRow = await findInviteLinkByToken(deps.db, inviteToken);
+  }
+  if (policy.mode === 'invite_only') {
+    if (!inviteToken) throw inviteErrorForStatus('missing');
+    if (!inviteRow) throw inviteErrorForStatus('invalid');
+    const status = computeInviteLinkStatus(inviteRow, policy.mode, Date.now());
+    if (status !== 'valid') throw inviteErrorForStatus(status);
+  } else if (inviteRow && computeInviteLinkStatus(inviteRow, policy.mode, Date.now()) !== 'valid') {
+    // 开放注册下携带无效 / 过期 / 已用完的邀请链接不阻断注册，只忽略来源记录。
+    inviteRow = undefined;
+  }
+
+  let verifiedCode: { id: string; codeHash: string } | null = null;
+  if (policy.email_verification_enabled) {
+    const code = (input.verification_code ?? '').trim();
+    if (!code) {
+      throw new AppError(
+        400,
+        'VALIDATION_FAILED',
+        { reason: 'verification_code_required', fields: { verification_code: '请输入邮箱验证码' } },
+        '请输入邮箱验证码',
+      );
+    }
+    if (!deps.secretKey) throw new Error('缺少 secretKey，无法校验邮箱验证码');
+    const verified = await verifyEmailCode(
+      { db: deps.db, secretKey: deps.secretKey },
+      { purpose: 'register', email, code },
+    );
+    verifiedCode = { id: verified.id, codeHash: verified.codeHash };
+  }
+
   const id = newId('user');
   const createdAt = nowIso();
   const passwordHash = await hashPassword(input.password);
+  let inviteLinkUsed: string | null = null;
+  const requiresInvite = policy.mode === 'invite_only' || Boolean(inviteRow);
 
-  await deps.users.create({
-    id,
-    email,
-    phone: input.phone ?? null,
-    passwordHash,
-    displayName: input.display_name,
-    createdAt,
+  await deps.db.transaction(async (tx) => {
+    const duplicate = await tx.query<{ id: string }>(
+      'SELECT id FROM users WHERE email = ? AND deleted_at IS NULL',
+      [email],
+    );
+    if (duplicate.rows.length > 0) {
+      throw AppError.conflict({ field: 'email', reason: 'email_already_exists' }, '该邮箱已被注册');
+    }
+
+    if (requiresInvite) {
+      if (!inviteToken) throw inviteErrorForStatus('missing');
+      const txLink = await findInviteLinkByToken(tx, inviteToken);
+      if (!txLink) {
+        if (policy.mode === 'invite_only') throw inviteErrorForStatus('invalid');
+      } else {
+        const status = computeInviteLinkStatus(txLink, policy.mode, Date.now());
+        if (status !== 'valid') {
+          if (policy.mode === 'invite_only') throw inviteErrorForStatus(status);
+        } else {
+          const consumed = await consumeInviteLinkTx(tx, txLink.id, createdAt);
+          if (!consumed) {
+            if (policy.mode === 'invite_only') {
+              const refreshed = await findInviteLinkByToken(tx, inviteToken);
+              throw inviteErrorForStatus(
+                refreshed ? computeInviteLinkStatus(refreshed, policy.mode, Date.now()) : 'invalid',
+              );
+            }
+          } else {
+            inviteLinkUsed = txLink.id;
+          }
+        }
+      }
+    }
+
+    if (verifiedCode) {
+      await consumeEmailCodeTx(tx, {
+        id: verifiedCode.id,
+        codeHash: verifiedCode.codeHash,
+        purpose: 'register',
+        email,
+      });
+    }
+
+    const searchText = [input.display_name, email, input.phone ?? null].filter(Boolean).join(' ').toLowerCase();
+    await tx.exec(
+      `INSERT INTO users (id, email, phone, password_hash, display_name, platform_role, status,
+                          search_text, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'user', 'active', ?, ?, ?)`,
+      [id, email, input.phone ?? null, passwordHash, input.display_name, searchText, createdAt, createdAt],
+    );
+    if (inviteLinkUsed) {
+      await recordInviteRegistrationTx(tx, inviteLinkUsed, id, createdAt);
+    }
+    await writeAudit(tx, {
+      actorUserId: id,
+      actorRole: 'user',
+      action: 'auth.register',
+      targetType: 'user',
+      targetId: id,
+      result: 'success',
+      afterSnapshot: {
+        mode: policy.mode,
+        mail_verification: policy.email_verification_enabled,
+        via_invite_link_id: inviteLinkUsed,
+        display_name: input.display_name,
+      },
+      reason: null,
+      ip,
+      userAgent,
+      requestId,
+    });
   });
 
   const token = await issueSession(deps, id);
   const user = await deps.users.findById(id);
   if (!user) throw AppError.notFound('用户创建失败');
 
-  deps.logger.info('auth.register', { actorId: id, requestId: undefined });
+  deps.logger.info('auth.register', { actorId: id, requestId: requestId ?? undefined });
   return { token, user: toPublicUser(user) };
 }
 

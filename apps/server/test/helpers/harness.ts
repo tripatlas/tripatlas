@@ -13,6 +13,7 @@ import supertest from 'supertest';
 import type { PlaceGeocoderPort } from '@tripatlas/core';
 
 import { createApp, type AppContext } from '../../src/app.js';
+import type { MailTransport } from '../../src/modules/access/mailer.js';
 import type { Config } from '../../src/config.js';
 import { createDatabase } from '../../src/db/connection.js';
 import { MIGRATIONS_DIR, runMigrations } from '../../src/db/migrate.js';
@@ -168,6 +169,8 @@ export async function createHarness(
     instanceLock?: { isHeld(): boolean };
     /** 覆盖测试配置字段（在创建应用前生效）。 */
     config?: Partial<Config>;
+    /** 可注入邮件传输替身（缺省使用真实 SMTP 客户端，测试不应连外网）。 */
+    mailTransport?: MailTransport;
   } = {},
 ): Promise<Harness> {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-test-'));
@@ -199,6 +202,7 @@ export async function createHarness(
     ...(options.aiCatalog ? { aiCatalog: options.aiCatalog } : {}),
     ...(options.placeGeocoder !== undefined ? { placeGeocoder: options.placeGeocoder } : {}),
     ...(options.instanceLock ? { instanceLock: options.instanceLock } : {}),
+    ...(options.mailTransport ? { mailTransport: options.mailTransport } : {}),
   };
 
   const app = createApp(context);

@@ -5,7 +5,12 @@
 
 import type { AuthPort, OnlineSession } from '@tripatlas/ui/online';
 import {
+  confirmPasswordReset,
+  getInviteLinkInfo,
+  getRegistrationPolicy,
+  requestPasswordReset,
   restoreSession,
+  sendRegistrationEmailCode,
   signIn as doSignIn,
   signOut as doSignOut,
   signUp as doSignUp,
@@ -18,4 +23,9 @@ export const webAuthPort: AuthPort = {
   signIn: (email: string, password: string): Promise<OnlineSession> => doSignIn(email, password),
   signUp: (input: SignUpInput): Promise<OnlineSession> => doSignUp(input),
   signOut: (): Promise<void> => doSignOut(),
+  getRegistrationPolicy: () => getRegistrationPolicy(),
+  sendRegistrationEmailCode: (email: string) => sendRegistrationEmailCode(email),
+  getInviteLinkInfo: (token: string) => getInviteLinkInfo(token),
+  requestPasswordReset: (email: string) => requestPasswordReset(email),
+  confirmPasswordReset: (input) => confirmPasswordReset(input),
 };

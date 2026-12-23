@@ -48,6 +48,10 @@ const registerSchema = z
     password: z.string().min(8, '密码至少 8 位').max(200),
     display_name: z.string().trim().min(1, '昵称不能为空').max(60),
     phone: z.string().trim().max(32).optional(),
+    /** 开启注册邮箱验证时必填的 6 位验证码。 */
+    verification_code: z.string().trim().max(16).optional(),
+    /** 注册邀请链接 token（仅限邀请注册时必填；开放注册时可选）。 */
+    invite_token: z.string().trim().max(512).optional(),
   })
   .strict();
 
@@ -71,7 +75,11 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
   // 注册
   router.post('/auth/register', validateBody(registerSchema), async (req: Request, res: Response) => {
     const body = req.body as z.infer<typeof registerSchema>;
-    const result = await register(deps, body);
+    const result = await register(deps, body, {
+      ip: req.ip ?? 'unknown',
+      userAgent: req.header('user-agent') ?? null,
+      requestId: req.requestId ?? null,
+    });
     res.status(201).json(result);
   });
 

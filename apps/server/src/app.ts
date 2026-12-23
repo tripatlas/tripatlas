@@ -12,6 +12,8 @@
  * | `/api/sync/v1/*`、`/api/sync/v1/shared/*` | 设备凭证 / 登录 | 账号计划库同步协议与共享计划离线同步 |
  * | `/api/receipts/*` | 登录 | 票据 |
  * | `/api/admin/*` | 登录 + 超级管理员 | 平台治理 |
+ * | `/api/auth/registration-policy`、`/api/auth/register/email-code`、`/api/auth/invite-links/:token`、`/api/auth/password-reset/*` | 公开（发码限流） | 注册策略 / 邮箱验证码 / 邀请链接校验 / 忘记密码 |
+ * | `/api/admin/registration-policy`、`/api/admin/mail-config*`、`/api/admin/invite-links*` | 超管 | 注册策略、SMTP 配置与注册邀请链接管理 |
  * | `/api/plans/:planId/ai-channels` | 登录 + 计划成员 | 外部 AI 接入状态（MCP） |
  * | `/api/me/ai-configs*`、`/api/admin/ai-configs*`、`/api/admin/ai-settings`、`/api/me/ai-config/test`、`/api/admin/ai-config/test` | 登录 / 超管 | 个人与平台 AI 多组配置、全局配额与连通测试 |
  * | `/api/plans/:planId/ai-options`、`/api/plans/:planId/ai-generations`、`/api/ai-generations/:id*` | 登录 + 计划能力 / 发起人 | 平台内 AI 生成任务 |
@@ -38,6 +40,8 @@ import { AppError } from './lib/errors.js';
 import { loadOrCreateShareTokenSalt } from './lib/shareTokens.js';
 import type { Logger } from './logger.js';
 import { createAdminRouter } from './modules/admin/routes.js';
+import { createAccessRouter } from './modules/access/routes.js';
+import type { MailTransport } from './modules/access/mailer.js';
 import { AdminRepository } from './modules/admin/repository.js';
 import { createAiCatalogService, type AiCatalogService } from './modules/ai/catalogService.js';
 import { createAiChannelsRouter } from './modules/ai/routes.js';
@@ -120,6 +124,8 @@ export interface AppContext {
   instanceLock?: { isHeld(): boolean };
   /** AI 模型目录服务（缺省按配置创建；测试可注入替身）。 */
   aiCatalog?: AiCatalogService;
+  /** 邮件传输（测试可注入替身；缺省使用真实 SMTP 客户端）。 */
+  mailTransport?: MailTransport;
 }
 
 /**
@@ -246,6 +252,7 @@ export function createApp(context: AppContext): Express {
     loginMaxFailures: config.authLoginMaxFailures,
     loginLockMs: config.authLoginLockMs,
     loginFailureWindowMs: config.authLoginFailureWindowMs,
+    secretKey: config.secretKey,
   };
   const rbacDeps = { db, users: context.users, sessions: context.sessions, members: context.members };
   const shareCache = new TtlCache(60_000);
@@ -456,6 +463,19 @@ export function createApp(context: AppContext): Express {
       sessions: context.sessions,
       logger,
       config,
+    }),
+  );
+
+  // 注册策略 / 邮箱验证码 / 邀请注册链接 / 邮件服务配置
+  app.use(
+    '/api',
+    createAccessRouter({
+      db,
+      secretKey: config.secretKey,
+      users: context.users,
+      sessions: context.sessions,
+      logger,
+      ...(context.mailTransport ? { mailTransport: context.mailTransport } : {}),
     }),
   );
 

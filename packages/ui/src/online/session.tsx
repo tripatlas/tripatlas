@@ -15,6 +15,11 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type {
+  OnlineEmailCodeSendResult,
+  OnlinePublicInviteLinkInfo,
+  OnlinePublicRegistrationPolicy,
+} from '@tripatlas/core/contracts/services';
 
 /** 平台角色。 */
 export type OnlinePlatformRole = 'user' | 'super_admin';
@@ -47,6 +52,10 @@ export interface OnlineSignUpInput {
   email: string;
   password: string;
   display_name: string;
+  /** 开启邮箱验证时的 6 位验证码。 */
+  verification_code?: string;
+  /** 注册邀请链接 token（仅限邀请注册时必填）。 */
+  invite_token?: string;
 }
 
 /** 在线认证端口：由宿主实现（Web 为 HTTP + 本地会话恢复）。 */
@@ -55,6 +64,20 @@ export interface AuthPort {
   signIn(email: string, password: string): Promise<OnlineSession>;
   signUp(input: OnlineSignUpInput): Promise<OnlineSession>;
   signOut(): Promise<void>;
+  /** 读取公开注册策略（缺省时页面回退默认开放注册）。 */
+  getRegistrationPolicy?(): Promise<OnlinePublicRegistrationPolicy>;
+  /** 发送注册邮箱验证码。 */
+  sendRegistrationEmailCode?(email: string): Promise<OnlineEmailCodeSendResult>;
+  /** 查询注册邀请链接是否可用。 */
+  getInviteLinkInfo?(token: string): Promise<OnlinePublicInviteLinkInfo>;
+  /** 发送忘记密码验证码。 */
+  requestPasswordReset?(email: string): Promise<OnlineEmailCodeSendResult>;
+  /** 使用验证码重置密码。 */
+  confirmPasswordReset?(input: {
+    email: string;
+    code: string;
+    new_password: string;
+  }): Promise<{ message: string }>;
 }
 
 /** 本地无账号会话：固定本地所有者身份，不提供登录/注册/退出。 */
@@ -109,6 +132,20 @@ export interface SessionContextValue {
   signUp: (input: OnlineSignUpInput) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** 读取公开注册策略（宿主未实现时缺省）。 */
+  getRegistrationPolicy?: () => Promise<OnlinePublicRegistrationPolicy>;
+  /** 发送注册邮箱验证码（宿主未实现时缺省）。 */
+  sendRegistrationEmailCode?: (email: string) => Promise<OnlineEmailCodeSendResult>;
+  /** 查询注册邀请链接信息（宿主未实现时缺省）。 */
+  getInviteLinkInfo?: (token: string) => Promise<OnlinePublicInviteLinkInfo>;
+  /** 发送忘记密码验证码（宿主未实现时缺省）。 */
+  requestPasswordReset?: (email: string) => Promise<OnlineEmailCodeSendResult>;
+  /** 使用验证码重置密码（宿主未实现时缺省）。 */
+  confirmPasswordReset?: (input: {
+    email: string;
+    code: string;
+    new_password: string;
+  }) => Promise<{ message: string }>;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -167,6 +204,31 @@ function SessionStateProvider({
     setSession(null);
   }, [auth]);
 
+  const getRegistrationPolicy = useMemo(
+    () => (auth.getRegistrationPolicy ? () => auth.getRegistrationPolicy!() : undefined),
+    [auth],
+  );
+  const sendRegistrationEmailCode = useMemo(
+    () => (auth.sendRegistrationEmailCode ? (email: string) => auth.sendRegistrationEmailCode!(email) : undefined),
+    [auth],
+  );
+  const getInviteLinkInfo = useMemo(
+    () => (auth.getInviteLinkInfo ? (token: string) => auth.getInviteLinkInfo!(token) : undefined),
+    [auth],
+  );
+  const requestPasswordReset = useMemo(
+    () => (auth.requestPasswordReset ? (email: string) => auth.requestPasswordReset!(email) : undefined),
+    [auth],
+  );
+  const confirmPasswordReset = useMemo(
+    () =>
+      auth.confirmPasswordReset
+        ? (input: { email: string; code: string; new_password: string }) =>
+            auth.confirmPasswordReset!(input)
+        : undefined,
+    [auth],
+  );
+
   const value = useMemo<SessionContextValue>(
     () => ({
       session,
@@ -177,8 +239,26 @@ function SessionStateProvider({
       signUp,
       signOut,
       refresh: bootstrap,
+      ...(getRegistrationPolicy ? { getRegistrationPolicy } : {}),
+      ...(sendRegistrationEmailCode ? { sendRegistrationEmailCode } : {}),
+      ...(getInviteLinkInfo ? { getInviteLinkInfo } : {}),
+      ...(requestPasswordReset ? { requestPasswordReset } : {}),
+      ...(confirmPasswordReset ? { confirmPasswordReset } : {}),
     }),
-    [session, loading, error, signIn, signUp, signOut, bootstrap],
+    [
+      session,
+      loading,
+      error,
+      signIn,
+      signUp,
+      signOut,
+      bootstrap,
+      getRegistrationPolicy,
+      sendRegistrationEmailCode,
+      getInviteLinkInfo,
+      requestPasswordReset,
+      confirmPasswordReset,
+    ],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

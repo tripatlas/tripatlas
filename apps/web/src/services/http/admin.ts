@@ -18,6 +18,16 @@ import type {
   AuditLog,
   OnlineAdminBreakGlassGrant,
   OnlineAdminPlanContent,
+  OnlineAdminPageQuery,
+  OnlineCreateInviteLinkInput,
+  OnlineCreatedInviteLink,
+  OnlineInviteLinkUserView,
+  OnlineInviteLinkView,
+  OnlineMailConfigInput,
+  OnlineMailConfigView,
+  OnlinePagedResult,
+  OnlineRegistrationMode,
+  OnlineRegistrationPolicyView,
   PagedResponse,
 } from '@tripatlas/ui/online';
 
@@ -289,5 +299,38 @@ export const adminApi = {
     request<{ grant_id: string; plan_id: string; revoked: boolean; revoked_at: string | null }>(
       `/api/admin/break-glass/${encodeURIComponent(grantId)}`,
       { method: 'DELETE' },
+    ),
+  /** 读取注册策略。 */
+  getRegistrationPolicy: () =>
+    request<OnlineRegistrationPolicyView>('/api/admin/registration-policy'),
+  /** 保存注册策略与邮箱验证开关。 */
+  saveRegistrationPolicy: (body: { mode: OnlineRegistrationMode; email_verification_enabled: boolean }) =>
+    request<OnlineRegistrationPolicyView>('/api/admin/registration-policy', { method: 'PUT', body }),
+  /** 读取邮件服务配置（不含密码）。 */
+  getMailConfig: () => request<OnlineMailConfigView>('/api/admin/mail-config'),
+  /** 保存邮件服务配置。 */
+  saveMailConfig: (body: OnlineMailConfigInput) =>
+    request<OnlineMailConfigView>('/api/admin/mail-config', { method: 'PUT', body }),
+  /** 发送测试邮件（成功后当前配置才标记已验证）。 */
+  testMailConfig: (to: string) =>
+    request<OnlineMailConfigView>('/api/admin/mail-config/test', { method: 'POST', body: { to } }),
+  /** 分页查看注册邀请链接。 */
+  listInviteLinks: (query: OnlineAdminPageQuery = {}) =>
+    request<OnlinePagedResult<OnlineInviteLinkView>>('/api/admin/invite-links', {
+      query: { page: query.page ?? 1, pageSize: query.pageSize ?? 20 },
+    }),
+  /** 创建注册邀请链接（完整 token 只在本次响应返回）。 */
+  createInviteLink: (body: OnlineCreateInviteLinkInput) =>
+    request<OnlineCreatedInviteLink>('/api/admin/invite-links', { method: 'POST', body }),
+  /** 吊销注册邀请链接。 */
+  revokeInviteLink: (id: string) =>
+    request<OnlineInviteLinkView>(`/api/admin/invite-links/${encodeURIComponent(id)}/revoke`, {
+      method: 'POST',
+    }),
+  /** 分页查看通过邀请链接注册的账号（邮箱脱敏）。 */
+  listInviteLinkUsers: (id: string, query: OnlineAdminPageQuery = {}) =>
+    request<OnlinePagedResult<OnlineInviteLinkUserView>>(
+      `/api/admin/invite-links/${encodeURIComponent(id)}/users`,
+      { query: { page: query.page ?? 1, pageSize: query.pageSize ?? 20 } },
     ),
 };
