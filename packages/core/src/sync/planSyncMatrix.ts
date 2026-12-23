@@ -1,16 +1,17 @@
 /**
  * “计划类型 × 路由 × 能力”矩阵（纯规则，服务端与两端界面共用）。
  *
- * 三种计划类型：
- * - `local`：尚未绑定账号计划库的本地空间计划（离线本地）；
- * - `onlineOnly`：账号里的在线计划，但未进入同步库（在线专用，保留现有协作与分享）；
+ * 两种计划类型：
+ * - `local`：尚未进入账号计划库的本地空间计划（离线本地）；
  * - `bound`：已进入账号计划库的已同步计划（离线副本 + 服务端命令层独占写入）。
  *
+ * 账号自有的活跃计划默认进入个人同步库；协作与公开分享和入库正交。
+ * 协作成员通过共享副本获得只读/按角色写入能力，不进入成员个人计划库。
  * 服务端以计划绑定标记为唯一判定依据；本矩阵用于让界面与路由守卫共享同一份规则，
  * 服务端仍必须在每个写入口重新校验。所有新增写路由默认需要显式加入白名单。
  */
 
-export type PlanSyncKind = 'local' | 'onlineOnly' | 'bound';
+export type PlanSyncKind = 'local' | 'bound';
 
 export type PlanSyncDecision =
   /** 直接允许（本地服务或已同步计划的离线副本读写）。 */
@@ -54,7 +55,6 @@ export interface PlanSyncRouteAccess {
 
 export const PLAN_SYNC_KIND_LABELS: Readonly<Record<PlanSyncKind, string>> = {
   local: '未绑定本地计划',
-  onlineOnly: '未入同步库的在线计划（在线专用）',
   bound: '已绑定计划（已同步计划）',
 };
 
@@ -87,14 +87,9 @@ export const PLAN_SYNC_DECISION_LABELS: Readonly<Record<PlanSyncDecision, string
 
 const ALLOWED: PlanSyncRouteAccess = { decision: 'allowed' };
 const NOT_APPLICABLE: PlanSyncRouteAccess = { decision: 'not_applicable' };
-const EXISTING: PlanSyncRouteAccess = { decision: 'existing_behavior' };
 const COMMAND_ONLY_WITH_BASELINE: PlanSyncRouteAccess = {
   decision: 'command_only',
   requiresBaseline: true,
-};
-const DENIED_COMMAND_ONLY: PlanSyncRouteAccess = {
-  decision: 'denied',
-  code: 'PLAN_BOUND_COMMAND_ONLY',
 };
 
 /** 行 = 能力/路由，列 = 计划类型。 */
@@ -103,22 +98,18 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
 > = {
   localCoreReadWrite: {
     local: ALLOWED,
-    onlineOnly: NOT_APPLICABLE,
     bound: { decision: 'allowed', note: '账号计划库的离线副本' },
   },
   onlineCollaborationInvite: {
     local: NOT_APPLICABLE,
-    onlineOnly: EXISTING,
-    bound: { ...DENIED_COMMAND_ONLY, note: '邀请创建与接受均拒绝；绑定前已签发邀请在绑定时作废或接受时拒绝' },
+    bound: { decision: 'allowed', note: '邀请与接受保持可用；已绑定计划接受邀请走命令层' },
   },
   accountMemberChange: {
     local: NOT_APPLICABLE,
-    onlineOnly: EXISTING,
-    bound: DENIED_COMMAND_ONLY,
+    bound: { decision: 'allowed', note: '由成员服务在已绑定计划上转命令层处理' },
   },
   ownershipTransfer: {
     local: NOT_APPLICABLE,
-    onlineOnly: EXISTING,
     bound: {
       decision: 'online_only',
       note: '在线 owner 发起，服务端单事务执行计划库迁移（日志/快照/投影/blob/配额/epoch/审计）',
@@ -126,47 +117,38 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
   },
   publicShareCreate: {
     local: NOT_APPLICABLE,
-    onlineOnly: EXISTING,
-    bound: DENIED_COMMAND_ONLY,
+    bound: { decision: 'allowed', note: '公开分享与同步解耦，不阻止入库也不因入库被关闭' },
   },
   fieldGroupWrite: {
     local: { decision: 'allowed', note: '本地服务直接写入' },
-    onlineOnly: EXISTING,
     bound: COMMAND_ONLY_WITH_BASELINE,
   },
   anonymousMemberWrite: {
     local: { decision: 'allowed', note: '本地服务直接写入' },
-    onlineOnly: EXISTING,
     bound: COMMAND_ONLY_WITH_BASELINE,
   },
   itineraryVersionWrite: {
     local: { decision: 'allowed', note: '本地服务直接写入' },
-    onlineOnly: EXISTING,
     bound: COMMAND_ONLY_WITH_BASELINE,
   },
   expenseWrite: {
     local: { decision: 'allowed', note: '本地服务直接写入' },
-    onlineOnly: EXISTING,
     bound: COMMAND_ONLY_WITH_BASELINE,
   },
   attachmentWrite: {
     local: { decision: 'allowed', note: '本地服务直接写入' },
-    onlineOnly: EXISTING,
     bound: COMMAND_ONLY_WITH_BASELINE,
   },
   temporaryDraftAiGeneration: {
     local: ALLOWED,
-    onlineOnly: EXISTING,
     bound: { decision: 'allowed', note: '允许临时草稿与生成，不写回计划' },
   },
   draftAiAdoption: {
     local: { decision: 'allowed', note: '本地服务采纳' },
-    onlineOnly: EXISTING,
     bound: { ...COMMAND_ONLY_WITH_BASELINE, note: '仅命令层单事务采纳' },
   },
   mcpPlatformAiFormalWrite: {
     local: NOT_APPLICABLE,
-    onlineOnly: EXISTING,
     bound: {
       decision: 'command_only',
       note: '首版仅支持读取与 version.create / draft.adopt 命令写回（按目标计划有效成员身份解析 actor）',
@@ -174,7 +156,6 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
   },
   planPurge: {
     local: { decision: 'allowed', note: '仅本地删除' },
-    onlineOnly: EXISTING,
     bound: {
       decision: 'online_only',
       note: '仅在线 owner 二次确认（同步命令 purge 或统一 purge 路由）；先经引用预检，存在未撤销冻结分享或草稿版本引用时拒绝',
@@ -182,7 +163,6 @@ export const PLAN_SYNC_ROUTE_MATRIX: Readonly<
   },
   projectionRead: {
     local: NOT_APPLICABLE,
-    onlineOnly: EXISTING,
     bound: { decision: 'allowed', note: '由投影与只读模型提供' },
   },
 };

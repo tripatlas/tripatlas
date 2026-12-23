@@ -9,7 +9,7 @@
 | 本地空间 | 设备上独立的 SQLite 工作空间（独立数据库、附件命名空间、备份与维护锁），拥有仅存本机的 `spaceId`；设备级注册表维护空间列表与当前活动空间 |
 | 账号计划库 | 服务端按账号划分的计划库，由 `libraryId` 标识，包含操作日志、快照、blob 与设备记录 |
 | 绑定 | 本地空间与账号计划库之间的显式关联；绑定后本地空间成为该库的完整离线副本 |
-| 可同步计划 | 满足“仅本人可同步计划”资格、进入账号计划库的计划 |
+| 可同步计划 | 账号自有且未删除、默认进入账号计划库并成为同步计划（见 §1.2）的计划 |
 | 寄存器 | 计划内最小可写事实单元，由寄存器路径标识 |
 | 候选 | 某寄存器当前活跃的一次写入，身份为 `(register, opId)`，来源为 `(replicaId, replicaSeq)`，载荷含 `value` 与 `valueHash` |
 | 副本 | 一次安装或一次化身（incarnation）的写入序列，由 `replicaId` 标识 |
@@ -33,15 +33,13 @@
 
 ### 1.2 同步范围
 
-账号自有可同步计划必须同时满足：
+账号自有计划默认属于个人账号计划库的可同步范围：
 
 - 计划属于当前账号（`owner_user_id` 为当前账号），存在且仅存在一个状态为 active 的 owner 成员并与账号绑定；
-- 除 owner 外不存在任何带 `user_id` 的成员行，包括已 `left` 的账号成员；
-- 无未完成邀请（未过期且未用尽），无未撤销的公开分享链接；
-- 在线计划未删除才能进入同步库（回收站状态不进入同步库）；本地回收站计划在首次绑定时仍按 fork 规则上传并保留，与账号库同 ID 存活计划形成生命周期冲突；
+- 计划未删除才能作为活跃计划自动进入账号库（回收站状态不自动入库）；本地回收站计划在首次绑定时仍按 fork 规则上传并保留，与账号库同 ID 存活计划形成生命周期冲突；
 - 匿名旅行同伴允许存在。
 
-含账号协作者或公开分享的在线计划保持在线专用，不计入账号自有计划库；账号成员可通过共享计划离线副本参与协作，公开分享生命周期与在线显式转协作/共享按 §10、§13 规则执行。
+账号协作者、未完成邀请与公开分享链接不再阻止入库，也不再存在“在线专用计划”这一计划类型：账号自有的活跃计划默认进入个人账号计划库成为同步计划；其他账号成员通过 §13 的共享计划离线副本参与协作，不进入其个人账号计划库。公开分享生命周期与在线协作/共享按 §10、§13 规则执行，并与同步归属解耦。
 
 ### 1.3 明文与端到端加密
 
@@ -415,12 +413,13 @@
 
 每个迁移文件在事务内执行；PostgreSQL 使用 advisory lock 防止并发迁移；校验已应用迁移 checksum；SQLite 表重建走明确流程；失败回滚或进入维护态；事务句柄穿透全部仓储与服务，或数据库驱动在既有事务内使用 `SAVEPOINT`，禁止事务内从根连接重建仓储，SQLite 写事务内不做文件或网络 IO。版本分配保证 `nextVersionNo` 单调递增，票据更新按 revision 条件校验，邀请接受在同一事务内计算 `nextSeq`，`setPhases` 在事务内完成，PostgreSQL 序列化失败按策略重试。实现与测试见 `apps/server/src/db/`；迁移变更须遵守本节约束。
 
-### 8.3 资格闸门
+### 8.3 默认入库与写路由守卫
 
+- 账号自有计划默认进入个人账号计划库：首次绑定准备（`POST /api/sync/v1/bind/begin`）会把账号已有且尚未入库的自有活跃计划基线化入个人库；账号已有个人同步库时，新建计划自动入库；不再有“未入同步库的在线计划（在线专用）”类型，账号成员、公开分享与邀请都不妨碍入库。
 - 统一中央守卫按计划绑定标记判断：已绑定计划只允许命令层写入，未接入命令层的写路由返回 `PLAN_BOUND_COMMAND_ONLY`；守卫采用白名单而非逐条黑名单。
-- 已绑定计划拒绝直接写入 `receipts_json` 或 `revision`。所有权转移由在线 owner 通过 `POST /api/plans/:planId/transfer-ownership` 发起，服务端单事务执行跨账号计划库迁移（见 §10.1）并写审计。账号成员邀请创建与接受、角色变更、移除已接入业务层：邀请创建写 `plan.member.invite` 审计；接受邀请与角色变更、移除分别经 `member.accept`/`member.update`/`member.remove` 命令写成员寄存器并审计。
+- 已绑定计划拒绝直接写入 `receipts_json` 或 `revision`。所有权转移由在线 owner 通过 `POST /api/plans/:planId/transfer-ownership` 发起，服务端单事务执行跨账号计划库迁移（见 §10.1）并写审计。账号成员邀请创建与接受、角色变更、移除已接入业务层：邀请创建写 `plan.member.invite` 审计；接受邀请与角色变更、移除分别经 `member.accept`/`member.update`/`member.remove` 命令写成员寄存器并审计；绑定不会作废已有邀请，绑定前签发的邀请在绑定后仍可接受并走命令层。
 - 已绑定计划的计划、行程、账单、草稿采纳、票据写路由不在白名单内，统一返回 `PLAN_BOUND_COMMAND_ONLY`，由在线宿主走命令层或本地共享副本；公开分享链接管理为服务端独占数据，写路由直接放行且不写同步寄存器。未绑定计划使用在线写路由；未绑定计划删除单张票据使用 `DELETE /api/plans/:planId/receipts/:receiptId`（需 `expense:update`，participant 仅限自己付款的账单）；已绑定计划的收据删除经 `attachment.delete` 命令。
-- 未进入同步库的计划保留现有协作与分享行为。
+- 公开分享、账号成员协作与邀请和同步归属解耦：它们不阻止计划入库，也不会在绑定/同步后失效；共享副本通过 §13 提供给协作成员，所有者通过个人计划库同步自己的计划。
 - 同步仅通过 `/api/sync/v1` 与 `/api/sync/v1/shared` 提供。在线写路由（草稿、账单、行程版本、分享链接）的幂等调用统一落在 `online_write_receipts`（按幂等键全局唯一，并记录归属、计划、操作类型与结果 id）；已绑定计划命令层的幂等回执记录在 `sync_command_receipts`。
 
 ### 8.4 命令层
@@ -447,22 +446,22 @@
 
 ### 8.7 计划类型 × 路由 × 能力矩阵
 
-| 能力/路由 | 未绑定本地计划 | 未入同步库的在线计划（在线专用） | 已绑定计划（可同步计划） |
-| --- | --- | --- | --- |
-| 本地核心离线读写 | 允许 | — | 允许（离线副本） |
-| 在线协作与邀请（创建/接受邀请） | 不适用 | 保持现有行为 | 邀请创建写审计；接受走 `member.accept` 命令 |
-| 账号成员角色变更与移除 | 不适用 | 保持现有行为 | 走 `member.update`/`member.remove` 命令并写审计 |
-| 所有权转移 | 不适用 | 保持现有行为 | 在线 owner 发起，服务端单事务执行计划库迁移（日志/快照/投影/blob/配额/epoch/审计） |
-| 公开分享创建 | 不适用 | 保持现有行为 | 服务端独占链接管理路由放行；不写同步寄存器 |
-| 字段组、匿名成员、版本、账单、附件写入 | 本地服务 | 现有在线路由 | 仅命令层，带基线令牌 |
-| 草稿与 AI 临时生成 | 允许 | 允许 | 允许临时生成 |
-| 草稿/AI 正式采纳 | 本地服务 | 现有路径 | 仅命令层单事务采纳 |
-| MCP 与平台 AI 正式写回 | 不适用 | 保持现有行为 | 仅读取 + `version.create` / `draft.adopt` 命令写回（按有效成员身份解析 actor）；MCP 直写工具需平台开启 `allow_direct_write`（默认关闭） |
-| 计划删除/恢复（回收站） | 仅本地删除 | 在线 owner 路由；删除即撤销全部公开分享链接并审计，恢复不重新生效 | 仅命令层 `plan.delete`/`plan.restore`；同样撤销分享、保留绑定与成员并写生命周期审计 |
-| 彻底删除整计划 | 仅本地删除 | 在线 owner 二次确认（`POST /api/plans/:planId/purge`，先经引用预检；阻塞引用返回 409 并写失败审计） | 在线 owner 二次确认（统一 purge 路由或 `sync-commands/purge`，先经引用预检）或回收站到期（默认 30 天）自动执行的库级清除 |
-| 投影只读与管理视图 | 不适用 | 现有路径 | 由投影与读模型提供 |
+| 能力/路由 | 未绑定本地计划 | 已绑定计划（已同步计划） |
+| --- | --- | --- |
+| 本地核心离线读写 | 允许 | 允许（离线副本） |
+| 在线协作与邀请（创建/接受邀请） | 不适用 | 邀请创建写审计；接受走 `member.accept` 命令；邀请不因绑定而作废 |
+| 账号成员角色变更与移除 | 不适用 | 走 `member.update`/`member.remove` 命令并写审计 |
+| 所有权转移 | 不适用 | 在线 owner 发起，服务端单事务执行计划库迁移（日志/快照/投影/blob/配额/epoch/审计） |
+| 公开分享创建 | 不适用 | 服务端独占链接管理路由放行；不写同步寄存器 |
+| 字段组、匿名成员、版本、账单、附件写入 | 本地服务 | 仅命令层，带基线令牌 |
+| 草稿与 AI 临时生成 | 允许 | 允许临时生成 |
+| 草稿/AI 正式采纳 | 本地服务 | 仅命令层单事务采纳 |
+| MCP 与平台 AI 正式写回 | 不适用 | 仅读取 + `version.create` / `draft.adopt` 命令写回（按有效成员身份解析 actor）；MCP 直写工具需平台开启 `allow_direct_write`（默认关闭） |
+| 计划删除/恢复（回收站） | 仅本地删除 | 仅命令层 `plan.delete`/`plan.restore`；撤销分享、保留绑定与成员并写生命周期审计 |
+| 彻底删除整计划 | 仅本地删除 | 在线 owner 二次确认（统一 purge 路由或 `sync-commands/purge`，先经引用预检）或回收站到期（默认 30 天）自动执行的库级清除 |
+| 投影只读与管理视图 | 不适用 | 由投影与读模型提供 |
 
-说明：绑定标记是服务端判定已绑定计划的唯一依据；所有新增写路由默认需要显式加入白名单才能放行，不允许仅对已知旁路做黑名单拦截。
+说明：账号自有计划默认进入个人计划库，不再存在“未入同步库的在线计划（在线专用）”类型；绑定与协作、分享、邀请解耦。绑定标记是服务端判定已绑定计划的唯一依据；所有新增写路由默认需要显式加入白名单才能放行，不允许仅对已知旁路做黑名单拦截。
 
 ## 9. 本地副本、移动端与数据边界
 
@@ -528,7 +527,7 @@
   - 仅允许清除已墓碑（`deleted_at` 非空）的单条行程版本、账单或附件。清除前执行引用检查：行程版本被生效指针、派生版本、草稿基准/采纳或未撤销冻结分享引用时阻塞；账单被关联账单引用或其附件被其他账单引用时阻塞；附件被其他账单引用时阻塞。`--dry-run` 只返回 `would_purge` / `blocked` 与阻塞计数，不产生写入或审计。
   - 未绑定计划单事务物理删除投影行、关联附件行与在线幂等回执；已绑定计划在同一事务内从合并状态寄存器与 `appliedOps` 写元数据中移除目标实体寄存器、删除对应冲突与 blob 引用、将包含目标实体的命令回执改写为 `{ purged: true, entity_kind, entity_id }` 占位、提升 `library_epoch` 并生成检查点（清空操作日志与既有快照，写入仅含脱敏状态的新快照）、更新配额，然后删除投影与附件行；提交后回收无引用的 blob 行/文件及无引用附件文件。
   - 成功或阻塞均写 `compliance.data.purge` 审计（操作者 `system:compliance`、角色 `system`），仅记录计划、实体类型/ ID、阻塞计数、删除计数与 epoch 等元数据，不记录票据内容或文件名；阻塞原因 `entity_not_tombstoned` / `purge_references_unresolved` 以 `result=failed` 记录。
-- 跨账号所有权转移：未绑定计划保持在线角色互换；已绑定计划由 owner 通过 `POST /api/plans/:planId/transfer-ownership` 发起，服务端在单事务内调用 `ownershipTransfer.ts` 执行计划库迁移。迁移校验目标成员为 active 且已绑定账号、目标与当前 owner 非同一账号、源计划无开放冲突，并按目标库配额限制校验操作数、存储与 blob 上限；随后从源库合并状态提取该计划全部已解析寄存器，交换原 owner 与目标成员的 `member/<id>/role`（原 owner 降为 `admin`），通过 fork 合并为目标库生成并追加基线操作，在目标库物化投影、账号链接与冲突，迁移 `sync_blob_refs` 并调整源/目标库 blob 配额；`plan_library_bindings` 迁移到目标账号计划库并记录新基线序号。源库移除该计划并写入 `purgedPlanIds`，清理该计划在源库的命令回执、冲突与同步资格，生成压缩检查点（清空既有快照与已压缩操作日志）；目标库保留基线日志并写入新快照；源库与目标库 `epoch` 各提升 1。审计 `plan.ownership.transfer` 仅记录迁移前后所有者/成员、库与代次、基线操作数与迁移 blob 数等元数据。目标库配额不足（`413 SYNC_QUOTA_EXCEEDED`）、存在开放冲突、目标成员匿名或失效、同一账号均拒绝且整事务回滚。
+- 跨账号所有权转移：未绑定计划保持在线角色互换；已绑定计划由 owner 通过 `POST /api/plans/:planId/transfer-ownership` 发起，服务端在单事务内调用 `ownershipTransfer.ts` 执行计划库迁移。迁移校验目标成员为 active 且已绑定账号、目标与当前 owner 非同一账号、源计划无开放冲突，并按目标库配额限制校验操作数、存储与 blob 上限；随后从源库合并状态提取该计划全部已解析寄存器，交换原 owner 与目标成员的 `member/<id>/role`（原 owner 降为 `admin`），通过 fork 合并为目标库生成并追加基线操作，在目标库物化投影、账号链接与冲突，迁移 `sync_blob_refs` 并调整源/目标库 blob 配额；`plan_library_bindings` 迁移到目标账号计划库并记录新基线序号。源库移除该计划并写入 `purgedPlanIds`，清理该计划在源库的命令回执、冲突与旧同步资格记录，生成压缩检查点（清空既有快照与已压缩操作日志）；目标库保留基线日志并写入新快照；源库与目标库 `epoch` 各提升 1。审计 `plan.ownership.transfer` 仅记录迁移前后所有者/成员、库与代次、基线操作数与迁移 blob 数等元数据。目标库配额不足（`413 SYNC_QUOTA_EXCEEDED`）、存在开放冲突、目标成员匿名或失效、同一账号均拒绝且整事务回滚。
 - 运营核验后的单计划迁移：不提供自动账号合并。运营人员通过 `npm run migration --workspace=@tripatlas/server -- migrate-plan --plan-id <planId> --from-account <id|email> --to-account <id|email> --confirm-plan-id <planId> --reason <text>` 执行 `migratePlanForOperator`：显式二次确认计划 ID 与原因，校验计划未删除且当前所有者与来源账号一致、目标账号存在且与来源不同；目标账号尚未加入计划时创建新的 active owner 成员档案与账号链接。未绑定计划单事务交换角色并更新 `plans.owner_user_id`；已绑定计划复用上述 `ownershipTransfer.ts` 迁移同步库（目标成员寄存器随基线一起写入，目标库/源库 epoch 各提升 1），并把迁移前后所有者、成员、库与 epoch、基线操作数与迁移 blob 数等元数据写入 `operator.plan.migrate` 审计（操作者 `system:operator_migration`、角色 `system`，不记录计划正文）。
 - 跨实例离线导出/导入包：CLI 为 `npm run migration --workspace=@tripatlas/server -- export-account --account <id|email> --package-dir <dir> --reason <text>` 与 `import-account --package-dir <dir> --reason <text>`。导出包目录包含 `manifest.json`（格式标识、来源实例、主账号、文件大小与 SHA-256）、`data.json` 及 `files/blobs/*`、`files/attachments/*`；范围覆盖主账号及其名下计划、成员与资源依赖、同步库状态/日志/快照/冲突/配额/blob 引用，不包含口令、会话、设备凭证、MCP 令牌、AI 配置、邀请、访问日志或 share token 明文。导出时撤销主账号全部会话/设备凭证/MCP 令牌并写 `instance.migration.export` 审计；导入前校验清单、路径与文件哈希（篡改或缺失拒绝），在单事务内逐表检查 ID/邮箱等冲突，存在冲突返回 `409 CONFLICT`（`reason=id_conflict`）并写 `instance.migration.import` 失败审计且不落库。导入时账号口令替换为不可用占位并撤销凭证、权限强制降为普通用户；附件与 blob 校验后写入内容寻址存储并改写票据路径；分享链接使用目标实例密钥与盐重建令牌、清零访问/失败计数，返回新的分享 URL；同步库 `epoch`、状态/快照/墓碑内 `epoch` 均提升 1，绑定清空设备会话字段；实例控制文件与 DB 镜像 `epoch` 同步提升 1；成功写 `instance.migration.import` 元数据审计。事务失败清理本次新写入的 blob 文件并回滚。
 
@@ -615,15 +614,15 @@
 
 ## 13. 共享计划离线副本与同步
 
-已绑定计划除所有者本人外，还允许账号成员在本地维护完整离线副本。本节为共享计划同步的实现边界；其余未接入能力仍按 §8.7 与 §9.4 拒绝或保持隐藏。
+已绑定计划：所有者通过个人计划库同步自己的计划（首次绑定准备自动纳入已有自有活跃计划，已开通个人库后新建计划自动入库）；其他账号成员经账号成员链接在本地维护完整离线共享副本。`/api/sync/v1/shared` 仅向协作成员提供共享副本，所有者不出现在 `/shared/plans` 中。本节为共享计划同步的实现边界；其余未接入能力仍按 §8.7 与 §9.4 拒绝或保持隐藏。
 
 ### 13.1 服务端业务接入
 
 - 账号成员邀请、接受邀请、角色变更、移除、主动退出与解绑账号链接在已绑定计划上接入命令层：邀请创建不写寄存器但写 `plan.member.invite` 审计；角色变更写 `member/<id>/role`（`member.update`），移除或主动退出写 `member/<id>/lifecycle = left` 并清除账号链接（`member.remove` / `member.leave`，`plan_member_accounts.user_id` 置空），解绑账号链接写 `member.unlink` 并通过命令层 `accountLinks` 物化清空账号链接、成员保留为匿名有效成员；接受邀请写新成员 `profile/role/lifecycle` 并在同事务递增邀请使用次数。所有成员写操作同时写入 `plan.member.*` 与 `plan.command.apply` 审计。
 - 已绑定计划的账号成员收到设备授权后，经 `/api/sync/v1/shared` 发现可同步计划；多台设备按最新成员关系独立鉴权，成员被移除、主动退出、账号链接解绑或角色降级后，后续发现/快照/推送立即按新身份校验：失去成员身份返回 `shared_plan_not_member`，角色降级后超出新权限的操作在共享推送中按操作返回 `rejected_permanent/FORBIDDEN`（客户端隔离）。成员主动移除自己的本地副本不影响服务端数据。
 - 未绑定计划与退出/解绑在线路由：`POST /api/plans/:planId/leave` 供非 owner 成员退出（未结清余额需 `confirm`），`POST /api/plans/:planId/members/:memberId/unlink` 供 owner/admin 解绑非 owner 成员的账号链接；owner 不能直接退出或被解绑，未绑定计划保留现有在线协作行为；已绑定计划不再允许绕过命令层直接改成员、账单或计划字段。
-- 共享/已绑定计划生命周期：普通删除（回收站）由 owner 通过 `plan.delete` 命令或在线未绑定路由执行，立即撤销该计划全部未撤销公开分享链接（含冻结分享）并写 `plan.lifecycle.delete` 与 `plan.command.apply` 审计；同步绑定、账号成员与本地共享副本保持不变，不自动退出同步库或切回在线专用。恢复由 owner 通过 `plan.restore` 命令或在线未绑定路由执行并写 `plan.lifecycle.restore` 审计，已撤销分享链接不会自动重新生效。在线 owner 可通过 `POST /api/plans/:planId/purge`（`confirm_plan_id` 必须等于计划 ID，需 `plan:delete`）或已绑定计划的 `POST /api/plans/:planId/sync-commands/purge` 二次确认彻底删除；彻底删除前先经 `collectPlanPurgeReferences` 预检，存在未撤销冻结分享、未采纳草稿基线引用或已采纳草稿版本引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved` 及阻塞计数）并写 `plan.purge`（`result=failed`）审计，不删除任何数据；解除引用后未绑定计划单事务删除全部投影与依赖行并写 `plan.purge`（`reason=owner_purge`），已绑定计划走库级清除（见 §10.1）。
-- 在线显式转协作/分享：账号邀请/接受、角色变更、移除与公开分享链接创建/撤销只能通过在线显式操作开启，分别写 `plan.member.*`、`plan.share_link.create` / `plan.share_link.revoke` 审计（不记录令牌或密码）；已绑定/共享计划新增成员或分享链接后保持绑定与同步能力，不自动回退为在线专用，反向也不会自动合并。
+- 共享/已绑定计划生命周期：普通删除（回收站）由 owner 通过 `plan.delete` 命令执行，立即撤销该计划全部未撤销公开分享链接（含冻结分享）并写 `plan.lifecycle.delete` 与 `plan.command.apply` 审计；同步绑定、账号成员与本地共享副本保持不变，保持绑定与同步能力。恢复由 owner 通过 `plan.restore` 命令执行并写 `plan.lifecycle.restore` 审计，已撤销分享链接不会自动重新生效。在线 owner 可通过 `POST /api/plans/:planId/purge`（`confirm_plan_id` 必须等于计划 ID，需 `plan:delete`）或已绑定计划的 `POST /api/plans/:planId/sync-commands/purge` 二次确认彻底删除；彻底删除前先经 `collectPlanPurgeReferences` 预检，存在未撤销冻结分享、未采纳草稿基线引用或已采纳草稿版本引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved` 及阻塞计数）并写 `plan.purge`（`result=failed`）审计，不删除任何数据；解除引用后未绑定计划单事务删除全部投影与依赖行并写 `plan.purge`（`reason=owner_purge`），已绑定计划走库级清除（见 §10.1）。
+- 协作与公开分享同同步解耦：账号邀请/接受、角色变更、移除与公开分享链接创建/撤销可通过在线显式操作或命令层执行，分别写 `plan.member.*`、`plan.share_link.create` / `plan.share_link.revoke` 审计（不记录令牌或密码）；绑定前签发的邀请不因绑定作废，绑定后仍可接受并走 `member.accept` 命令层。已绑定/共享计划新增成员或分享链接后保持绑定与同步能力，邀请、成员关系与公开分享都不阻止入库，也不会改变同步归属。
 
 ### 13.2 客户端本地副本
 

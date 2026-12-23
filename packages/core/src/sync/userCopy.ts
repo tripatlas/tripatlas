@@ -25,12 +25,7 @@ export const SYNC_TERMS: readonly SyncTerm[] = [
   {
     id: 'syncLibraryPlan',
     term: '入同步库 / 已同步计划（计划级）',
-    summary: '符合“仅本人可同步计划”条件的计划进入账号计划库后称为已同步计划；绑定后它在本机是离线副本，在 Web 与各设备间同步。含账号协作者或公开分享的存量计划不进入同步库。',
-  },
-  {
-    id: 'onlineOnlyPlan',
-    term: '在线专用计划',
-    summary: '未进入同步库、保留现有在线协作与公开分享行为的账号计划，不随本地空间同步。',
+    summary: '账号自有的活跃计划默认进入账号计划库成为已同步计划；绑定后它在本机是离线副本，在 Web 与各设备间同步，协作者通过共享副本参与，公开分享、协作与邀请都不阻止入库。',
   },
   {
     id: 'localCopy',
@@ -214,7 +209,7 @@ export function buildSyncBindConfirmationCopy(
       },
       {
         id: 'quota',
-        text: `${sizeText}，${quotaText}；超出配额或未满足资格的计划不会开始绑定。`,
+        text: `${sizeText}，${quotaText}；超出配额的计划不会开始绑定。`,
       },
       {
         id: 'explicit_confirmation',

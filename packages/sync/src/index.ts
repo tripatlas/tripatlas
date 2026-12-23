@@ -22,5 +22,4 @@ export {
   type SyncProtocolCompatibility,
 } from './protocol';
 export * from './forkMerge';
-export * from './eligibility';
 export * from './projection';
