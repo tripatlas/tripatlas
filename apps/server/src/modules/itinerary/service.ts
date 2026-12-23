@@ -47,6 +47,9 @@ export interface ItineraryServiceDeps {
 /** 行程版本摘要。 */
 export interface ItineraryVersionSummary {
   id: string;
+  /** 行种类；缺省视为编号版本（兼容旧 fixture）。 */
+  kind?: 'version' | 'snapshot';
+  /** 编号版本号；快照不占编号，固定为 0。 */
   version_no: number;
   display_order: number;
   source: string;
@@ -92,8 +95,9 @@ export interface ItineraryView {
 export function toVersionSummary(row: ItineraryVersionRow): ItineraryVersionSummary {
   return {
     id: row.id,
-    version_no: row.version_no,
-    display_order: row.display_order ?? row.version_no,
+    kind: row.kind ?? 'version',
+    version_no: row.version_no ?? 0,
+    display_order: row.display_order ?? row.version_no ?? 0,
     source: row.source,
     import_level: row.import_level,
     derived_from_version_id: row.derived_from_version_id ?? null,
@@ -162,7 +166,8 @@ export async function getItinerary(deps: ItineraryServiceDeps, planId: string): 
   if (!plan) throw AppError.notFound('计划不存在');
   const rows = await deps.itinerary.listByPlan(planId);
   const versions = rows.map(toVersionSummary);
-  const activeRow = rows.find((row) => row.is_active === 1);
+  // 生效指针可能指向未封存快照；快照不出现在版本列表里，但它是当前内容。
+  const activeRow = await deps.itinerary.findActive(planId);
   if (!activeRow) {
     return { versions, active: null, trip: null, data: null, phases: [] };
   }
@@ -228,6 +233,8 @@ export async function createVersion(
     base_version_id?: string | null;
     /** 仅当当前生效指针等于该值时才允许写入（乐观并发校验；空值表示要求当前没有生效版本）。 */
     expected_active_version_id?: string | null;
+    /** 写入种类：缺省 version 生成编号版本；snapshot 只更新未封存的当前内容。 */
+    kind?: 'version' | 'snapshot';
   },
 ): Promise<ItineraryVersionView> {
   const hasOps = Array.isArray(input.ops);
@@ -240,6 +247,7 @@ export async function createVersion(
   const planRow = await deps.plans.findById(planId);
   if (!planRow) throw AppError.notFound('计划不存在');
 
+  const kind: 'version' | 'snapshot' = input.kind === 'snapshot' ? 'snapshot' : 'version';
   let rawTrip: unknown;
   let derivedFrom = input.base_version_id ?? null;
   if (hasOps) {
@@ -252,7 +260,9 @@ export async function createVersion(
         input.base_version_id ? '基准行程版本不存在' : '当前计划还没有行程版本，无法应用编辑操作',
       );
     }
-    derivedFrom = baseRow.id;
+    // 派生关系只指向编号版本：基于快照的编辑归一到该快照的基线版本。
+    derivedFrom =
+      baseRow.kind === 'snapshot' ? (baseRow.derived_from_version_id ?? null) : baseRow.id;
     const baseTrip = parseJson<unknown>(baseRow.data_json, null);
     if (!isTripV1(baseTrip)) {
       throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是行程作者态');
@@ -267,6 +277,13 @@ export async function createVersion(
     }
   } else {
     rawTrip = input.payload;
+    if (input.base_version_id) {
+      const baseRow = await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true);
+      if (baseRow) {
+        derivedFrom =
+          baseRow.kind === 'snapshot' ? (baseRow.derived_from_version_id ?? null) : baseRow.id;
+      }
+    }
   }
 
   let prepared: StoredTripWithGeometryResult;
@@ -314,7 +331,7 @@ export async function createVersion(
         );
       }
     }
-    if (input.base_version_id && input.base_version_id !== derivedFrom) {
+    if (input.base_version_id) {
       const baseRow = await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true);
       if (!baseRow) {
         throw AppError.conflict(
@@ -323,21 +340,83 @@ export async function createVersion(
         );
       }
     }
-    // payload 分支的 derivedFrom 直接取自入参，不能据此认定基准版本已校验：独立确认版本存在。
-    if (!hasOps && input.base_version_id) {
-      const baseRow = await deps.itinerary.findByPlanAndId(planId, input.base_version_id, true);
-      if (!baseRow) {
-        throw AppError.conflict(
-          { reason: 'base_version_missing', base_version_id: input.base_version_id },
-          '基准行程版本不存在',
+    const currentActive = await deps.itinerary.findActive(planId);
+
+    // 保留当前生效快照与最新 1 条未被引用的快照；被引用（草稿/冻结分享/派生）的保留。
+    const gcSnapshots = async (activeId: string): Promise<void> => {
+      const snapshots = await deps.itinerary.listSnapshots(planId);
+      if (snapshots.length === 0) return;
+      const referenced = await deps.itinerary.listReferencedVersionIds(planId);
+      let keptUnreferenced = false;
+      for (const snapshot of snapshots) {
+        if (snapshot.id === activeId || referenced.has(snapshot.id)) continue;
+        if (!keptUnreferenced) {
+          keptUnreferenced = true;
+          continue;
+        }
+        await deps.itinerary.delete(snapshot.id);
+      }
+    };
+
+    if (kind === 'snapshot') {
+      if (!derivedFrom) {
+        throw AppError.validation(
+          { reason: 'snapshot_requires_version' },
+          '当前还没有编号版本，无法保存未封存的修改',
         );
       }
+      const baseline = await deps.itinerary.findByPlanAndId(planId, derivedFrom);
+      if (!baseline) {
+        throw AppError.conflict(
+          { reason: 'base_version_missing', base_version_id: derivedFrom },
+          '基线行程版本不存在，无法保存未封存的修改',
+        );
+      }
+      // 改回基线内容：不新增快照，直接回到基线版本。
+      if (fingerprint === baseline.fingerprint) {
+        await deps.plans.setActiveVersion(planId, baseline.id);
+        await gcSnapshots(baseline.id);
+        return baseline.id;
+      }
+      if (currentActive?.kind === 'snapshot' && currentActive.fingerprint === fingerprint) {
+        return currentActive.id;
+      }
+      await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
+      await deps.itinerary.create({
+        id: versionId,
+        planId,
+        kind: 'snapshot',
+        versionNo: null,
+        displayOrder: 0,
+        dataJson: JSON.stringify(trip),
+        phasesJson: JSON.stringify(phases),
+        fingerprint,
+        contractVersion: view.contract_version ?? CONTRACT_VERSION,
+        rendererVersion: view.renderer_version ?? RENDERER_VERSION,
+        source: input.source ?? 'manual',
+        importLevel: normalizeImportLevel(input.import_level),
+        importReportJson: JSON.stringify(importReport),
+        derivedFromVersionId: derivedFrom,
+        note: null,
+        createdBy: userId,
+        createdAt,
+      });
+      await deps.plans.setActiveVersion(planId, versionId);
+      await gcSnapshots(versionId);
+      return versionId;
+    }
+
+    // 编号版本：当前生效的已是同内容的编号版本时视为无变化，不生成新版本；
+    // 若当前生效的是同内容快照，则把它封存成编号版本（里程碑）。
+    if (currentActive?.kind !== 'snapshot' && currentActive?.fingerprint === fingerprint) {
+      return currentActive.id;
     }
     const versionNo = await deps.itinerary.nextVersionNo(planId);
     await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
     await deps.itinerary.create({
       id: versionId,
       planId,
+      kind: 'version',
       versionNo,
       dataJson: JSON.stringify(trip),
       phasesJson: JSON.stringify(phases),
@@ -356,6 +435,7 @@ export async function createVersion(
     // 【新版本即生效】导入 / 手改 / AI 采纳 / 回退都产生新版本，通过唯一切换点
     // plans.active_version_id 指向新版本；版本内容本身不可变。
     await deps.plans.setActiveVersion(planId, versionId);
+    await gcSnapshots(versionId);
     return versionId;
   };
 
@@ -375,10 +455,10 @@ export async function createVersion(
     );
     resolvedId = outcome.resultId;
   } else {
-    await deps.db.transaction(async () => {
+    resolvedId = await deps.db.transaction(async () => {
       // 先锁计划行，再算 MAX(version_no)+1：并发创建版本时不会分到同一个版本号。
       await deps.itinerary.lockPlan(planId);
-      await writeVersion();
+      return writeVersion();
     });
   }
 
@@ -409,8 +489,23 @@ export async function deleteVersion(deps: ItineraryServiceDeps, planId: string, 
     await deps.itinerary.lockPlan(planId);
     const row = await deps.itinerary.findByPlanAndId(planId, versionId, true);
     if (!row || row.deleted_at) return; // 幂等：不存在或已墓碑即视为已删除
+    if (row.kind === 'snapshot') {
+      throw AppError.validation(
+        { reason: 'snapshot_not_deletable' },
+        '未封存的当前内容不是历史版本，不能删除',
+      );
+    }
+    const activeRow = await deps.itinerary.findActive(planId);
+    if (activeRow?.kind === 'snapshot' && activeRow.derived_from_version_id === versionId) {
+      throw AppError.conflict(
+        { reason: 'snapshot_baseline_in_use', version_id: versionId },
+        '当前未封存内容基于该版本，不能删除',
+      );
+    }
+    const wasActive = activeRow?.id === versionId || row.is_active === 1;
     await deps.itinerary.delete(versionId);
-    // 【生效版本必须一直有】删掉的正好是当前版本时，把剩下的最新版本顶上来；
+    if (!wasActive) return; // 删除非生效历史版本不移动指针（尤其当前生效的是未封存快照时）。
+    // 【生效版本必须一直有】删掉的正好是当前版本时，把剩下的最新编号版本顶上来；
     // 一条都不剩才清空指针 —— 否则分享页会读不到行程。
     const remaining = await deps.itinerary.listByPlan(planId);
     const next = remaining[0];
@@ -459,9 +554,16 @@ export async function setPhases(
       );
     }
     const versionNo = await deps.itinerary.nextVersionNo(planId);
+    // 生效的是快照时，派生版本归一到快照的基线编号版本（派生关系只指向编号版本）。
+    const baseline =
+      active.kind === 'snapshot' && active.derived_from_version_id
+        ? await deps.itinerary.findByPlanAndId(planId, active.derived_from_version_id)
+        : active;
+    const derivedFromVersionId = baseline?.id ?? active.derived_from_version_id ?? null;
     await deps.itinerary.create({
       id: versionId,
       planId,
+      kind: 'version',
       versionNo,
       dataJson: active.data_json,
       phasesJson: JSON.stringify(phases),
@@ -471,8 +573,8 @@ export async function setPhases(
       source: active.source,
       importLevel: active.import_level,
       importReportJson: active.import_report_json,
-      derivedFromVersionId: active.id,
-      note: `阶段更新（派生自 v${active.version_no}）`,
+      derivedFromVersionId,
+      note: `阶段更新（派生自 v${baseline?.version_no ?? ''}）`,
       createdBy: userId,
       createdAt,
     });

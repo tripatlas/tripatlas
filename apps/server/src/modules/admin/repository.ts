@@ -210,7 +210,7 @@ export class AdminRepository {
       where.push(`${memberCountExpr} <= ?`);
       params.push(query.memberCountMax);
     }
-    const versionCountExpr = '(SELECT COUNT(*) FROM itinerary_versions v WHERE v.plan_id = p.id)';
+    const versionCountExpr = `(SELECT COUNT(*) FROM itinerary_versions v WHERE v.plan_id = p.id AND v.kind = 'version')`;
     if (query.itineraryVersionCountMin !== undefined) {
       where.push(`${versionCountExpr} >= ?`);
       params.push(query.itineraryVersionCountMin);
@@ -399,7 +399,7 @@ export class AdminRepository {
       `SELECT p.id, p.name, p.origin, p.destinations_json, p.start_date, p.end_date,
               p.owner_user_id AS owner_id, u.display_name AS owner_display_name, u.email AS owner_email,
               (SELECT COUNT(*) FROM plan_members m WHERE m.plan_id = p.id AND m.status = 'active') AS member_count,
-              (SELECT COUNT(*) FROM itinerary_versions v WHERE v.plan_id = p.id) AS itinerary_version_count,
+              (SELECT COUNT(*) FROM itinerary_versions v WHERE v.plan_id = p.id AND v.kind = 'version') AS itinerary_version_count,
               CASE WHEN EXISTS (SELECT 1 FROM expenses e WHERE e.plan_id = p.id AND e.deleted_at IS NULL)
                    THEN 1 ELSE 0 END AS has_expenses,
               p.status, u.status AS owner_status, p.created_at, p.updated_at
@@ -512,7 +512,7 @@ export class AdminRepository {
       `SELECT id, plan_id, version_no, display_order, data_json, phases_json, fingerprint,
               contract_version, renderer_version, source, import_level, import_report_json,
               derived_from_version_id, created_by, note, deleted_at, created_at
-         FROM itinerary_versions WHERE plan_id = ?
+         FROM itinerary_versions WHERE plan_id = ? AND kind = 'version'
         ORDER BY display_order DESC, version_no DESC, created_at DESC, id ASC`,
       [planId],
     );

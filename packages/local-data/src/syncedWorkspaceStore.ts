@@ -148,6 +148,7 @@ function createTxStore(base: WorkspaceStore, hooks: TxHooks): WorkspaceStore {
 
     itinerary: {
       listByPlan: (planId) => base.itinerary.listByPlan(planId),
+      listSnapshots: (planId) => base.itinerary.listSnapshots(planId),
       findById: (planId, versionId) => base.itinerary.findById(planId, versionId),
       findActive: (planId) => base.itinerary.findActive(planId),
       maxVersionNo: (planId) => base.itinerary.maxVersionNo(planId),
@@ -254,6 +255,7 @@ export function createSqliteSyncedWorkspaceStore(
 
     itinerary: {
       listByPlan: (planId) => rootBase.itinerary.listByPlan(planId),
+      listSnapshots: (planId) => rootBase.itinerary.listSnapshots(planId),
       findById: (planId, versionId) => rootBase.itinerary.findById(planId, versionId),
       findActive: (planId) => rootBase.itinerary.findActive(planId),
       maxVersionNo: (planId) => rootBase.itinerary.maxVersionNo(planId),

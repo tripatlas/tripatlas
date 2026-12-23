@@ -54,8 +54,21 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
     itinerary: {
       async listByPlan(planId) {
         return [...itineraries.values()].filter(
-          (version) => version.planId === planId && !version.deletedAt,
+          (version) =>
+            version.planId === planId &&
+            !version.deletedAt &&
+            (version.kind ?? 'version') === 'version',
         );
+      },
+      async listSnapshots(planId) {
+        return [...itineraries.values()]
+          .filter(
+            (version) =>
+              version.planId === planId && !version.deletedAt && version.kind === 'snapshot',
+          )
+          .sort(
+            (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+          );
       },
       async findById(planId, versionId) {
         const version = itineraries.get(versionId);
@@ -68,7 +81,9 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
       },
       async maxVersionNo(planId) {
         return [...itineraries.values()]
-          .filter((version) => version.planId === planId)
+          .filter(
+            (version) => version.planId === planId && (version.kind ?? 'version') === 'version',
+          )
           .reduce((max, version) => Math.max(max, version.versionNo), 0);
       },
       async insert(version) {
@@ -103,7 +118,11 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
         expenses.set(expense.id, expense);
       },
     },
-    drafts: {} as WorkspaceStore['drafts'],
+    drafts: {
+      async listByPlan() {
+        return [];
+      },
+    } as unknown as WorkspaceStore['drafts'],
     templates: {} as WorkspaceStore['templates'],
     ai: {} as WorkspaceStore['ai'],
     attachments: {

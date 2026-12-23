@@ -86,6 +86,37 @@ export function createItineraryService(deps: {
     return { plan, access };
   }
 
+  type SnapshotStore = WorkspaceStore;
+
+  /** 保留当前生效快照与最新 1 条未被引用的快照；被草稿或派生关系引用的快照一并保留。 */
+  async function gcSnapshots(tx: SnapshotStore, planId: string, activeId: string): Promise<void> {
+    const snapshots = (await tx.itinerary.listSnapshots(planId)).sort(
+      (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
+    );
+    if (snapshots.length === 0) return;
+    const referenced = new Set<string>();
+    for (const draft of await tx.drafts.listByPlan(planId)) {
+      if (draft.baseVersionId) referenced.add(draft.baseVersionId);
+      if (draft.adoptedVersionId) referenced.add(draft.adoptedVersionId);
+    }
+    for (const version of await tx.itinerary.listByPlan(planId)) {
+      if (version.derivedFromVersionId) referenced.add(version.derivedFromVersionId);
+    }
+    for (const snapshot of snapshots) {
+      if (snapshot.derivedFromVersionId) referenced.add(snapshot.derivedFromVersionId);
+    }
+    let keptUnreferenced = false;
+    for (const snapshot of snapshots) {
+      if (snapshot.id === activeId) continue;
+      if (referenced.has(snapshot.id)) continue;
+      if (!keptUnreferenced) {
+        keptUnreferenced = true;
+        continue;
+      }
+      await tx.itinerary.deleteById(planId, snapshot.id);
+    }
+  }
+
   async function createVersion(
     planId: string,
     options: {
@@ -96,12 +127,15 @@ export function createItineraryService(deps: {
       note?: string;
       importReport?: unknown;
       baseVersionId?: string | null;
+      kind?: 'version' | 'snapshot';
+      expectedActiveVersionId?: string | null;
     },
     existing?: WorkspaceStore,
   ): Promise<ItineraryVersionDetail> {
     const activeStore = existing ?? store;
     const { plan, access } = await requireAccess(planId, 'itinerary:write', activeStore);
     if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能保存行程，请先恢复');
+    const kind = options.kind ?? 'version';
 
     const hasOps = Array.isArray(options.ops);
     if (hasOps === (options.trip !== undefined)) {
@@ -109,9 +143,10 @@ export function createItineraryService(deps: {
     }
 
     let rawTrip: Trip;
+    let base: ItineraryVersionDetail | undefined;
     if (hasOps) {
       const baseVersionId = options.baseVersionId ?? null;
-      const base = baseVersionId
+      base = baseVersionId
         ? await requireDetail(planId, baseVersionId, activeStore)
         : await activeStore.itinerary.findActive(planId);
       if (!base) {
@@ -125,7 +160,17 @@ export function createItineraryService(deps: {
       }
     } else {
       rawTrip = options.trip as Trip;
+      if (options.baseVersionId) {
+        base = await requireDetail(planId, options.baseVersionId, activeStore);
+      }
     }
+
+    // 派生关系只指向编号版本：基于快照的编辑归一到该快照的基线版本。
+    const normalizeBaselineId = (source: ItineraryVersionDetail | undefined): string | null => {
+      if (!source) return null;
+      return source.kind === 'snapshot' ? (source.derivedFromVersionId ?? null) : source.id;
+    };
+    const baselineId = normalizeBaselineId(base);
 
     let prepared: Awaited<ReturnType<typeof prepareStoredTripWithGeometry>>;
     try {
@@ -141,16 +186,19 @@ export function createItineraryService(deps: {
     const trip = prepared.trip;
     const view = prepared.view;
     const phases = prepared.phases;
+    const fingerprint = fingerprintTripData(view);
     const now = clock.nowIso();
-    const versionId = ids.newId();
+    const newId = ids.newId();
     const note = options.note?.trim();
-    const detail: ItineraryVersionDetail = {
-      id: versionId,
+
+    const baseDetail: ItineraryVersionDetail = {
+      id: newId,
       planId,
+      kind,
       versionNo: 0,
       source: options.source ?? 'manual',
       ...(options.importLevel ? { importLevel: options.importLevel } : {}),
-      fingerprint: fingerprintTripData(view),
+      fingerprint,
       contractVersion: view.contract_version ?? CONTRACT_VERSION,
       rendererVersion: view.renderer_version ?? RENDERER_VERSION,
       isActive: true,
@@ -163,35 +211,84 @@ export function createItineraryService(deps: {
       data: view,
       phases,
       ...(options.importReport !== undefined ? { importReport: options.importReport } : {}),
-      ...(options.baseVersionId ? { derivedFromVersionId: options.baseVersionId } : {}),
+      ...(baselineId ? { derivedFromVersionId: baselineId } : {}),
     };
 
-    const saved = await activeStore.transaction(async (tx) => {
+    return activeStore.transaction(async (tx) => {
       const currentPlan = await tx.plans.findById(planId);
       if (!currentPlan) throw new AppError('NOT_FOUND', '计划不存在');
+      const currentActive = await tx.itinerary.findActive(planId);
+      if (options.expectedActiveVersionId !== undefined) {
+        const expected = options.expectedActiveVersionId ?? null;
+        const actual = currentActive?.id ?? null;
+        if (expected !== actual) {
+          throw new AppError('CONFLICT', '行程已被其他修改更新，请刷新后重试');
+        }
+      }
+
+      const bumpPlan = async (): Promise<void> => {
+        await tx.plans.update({
+          ...currentPlan,
+          ...(prepared.origin_coords ? { origin_coords: prepared.origin_coords } : {}),
+          updated_at: now,
+          revision: currentPlan.revision + 1,
+        });
+      };
+
+      if (kind === 'snapshot') {
+        if (!baselineId) {
+          throw new AppError('VALIDATION', '当前还没有编号版本，无法保存未封存的修改');
+        }
+        const baseline = await tx.itinerary.findById(planId, baselineId);
+        if (!baseline) throw new AppError('VALIDATION', '基线版本不存在，无法保存未封存的修改');
+        // 改回基线内容：不新增快照，直接回到基线版本。
+        if (fingerprint === baseline.fingerprint) {
+          await tx.itinerary.setActiveVersion(planId, baselineId);
+          await bumpPlan();
+          await gcSnapshots(tx, planId, baselineId);
+          const restored = await tx.itinerary.findActive(planId);
+          return restored ?? { ...baseline, isActive: true };
+        }
+        if (currentActive?.kind === 'snapshot' && currentActive.fingerprint === fingerprint) {
+          return currentActive;
+        }
+        const ownerMember = (await tx.members.listByPlan(planId)).find(
+          (member) => member.role === 'owner' && member.status === 'active',
+        );
+        const toInsert: ItineraryVersionDetail = {
+          ...baseDetail,
+          versionNo: 0,
+          displayOrder: 0,
+          createdBy: access.memberId ?? ownerMember?.id ?? 'local-owner',
+        };
+        await tx.itinerary.insert(toInsert);
+        await tx.itinerary.setActiveVersion(planId, newId);
+        await bumpPlan();
+        await gcSnapshots(tx, planId, newId);
+        return toInsert;
+      }
+
+      // 编号版本：当前生效的已是同内容的编号版本时视为无变化，不生成新版本。
+      if (currentActive?.kind !== 'snapshot' && currentActive?.fingerprint === fingerprint) {
+        return currentActive;
+      }
       const maxNo = await tx.itinerary.maxVersionNo(planId);
       const versionNo = maxNo + 1;
-      // created_by 统一为计划内成员 ID（未绑定空间为本地 owner 成员），不再写账号占位串。
       const ownerMember = (await tx.members.listByPlan(planId)).find(
         (member) => member.role === 'owner' && member.status === 'active',
       );
       const toInsert: ItineraryVersionDetail = {
-        ...detail,
+        ...baseDetail,
         versionNo,
-        // 创建者统一为操作者对应的成员 ID；未绑定空间为本地 owner 成员。
+        displayOrder: versionNo,
         createdBy: access.memberId ?? ownerMember?.id ?? 'local-owner',
       };
       await tx.itinerary.insert(toInsert);
-      await tx.itinerary.setActiveVersion(planId, versionId);
-      await tx.plans.update({
-        ...currentPlan,
-        ...(prepared.origin_coords ? { origin_coords: prepared.origin_coords } : {}),
-        updated_at: now,
-        revision: currentPlan.revision + 1,
-      });
+      await tx.itinerary.setActiveVersion(planId, newId);
+      await bumpPlan();
+      await gcSnapshots(tx, planId, newId);
       return toInsert;
     });
-    return saved;
   }
 
   return {
@@ -207,7 +304,7 @@ export function createItineraryService(deps: {
       await requireAccess(planId);
       const details = (await store.itinerary.listByPlan(planId)).sort((a, b) => b.versionNo - a.versionNo);
       const versions = details.map(toSummary);
-      const activeDetail = details.find((detail) => detail.isActive) ?? null;
+      const activeDetail = (await store.itinerary.findActive(planId)) ?? null;
       return {
         planId,
         versions,
@@ -241,6 +338,10 @@ export function createItineraryService(deps: {
           ...(input.note ? { note: input.note } : {}),
           ...(input.importReport !== undefined ? { importReport: input.importReport } : {}),
           ...(input.baseVersionId !== undefined ? { baseVersionId: input.baseVersionId } : {}),
+          ...(input.mode ? { kind: input.mode } : {}),
+          ...(input.expectedActiveVersionId !== undefined
+            ? { expectedActiveVersionId: input.expectedActiveVersionId }
+            : {}),
         },
         existing,
       );
@@ -249,10 +350,14 @@ export function createItineraryService(deps: {
     async restoreVersion(planId: string, versionId: string): Promise<ItineraryVersionDetail> {
       await requireAccess(planId, 'itinerary:write');
       const existing = await requireDetail(planId, versionId);
+      if (existing.kind === 'snapshot') {
+        throw new AppError('VALIDATION', '未封存的当前内容不能作为历史版本恢复');
+      }
       return createVersion(planId, {
         trip: existing.trip,
         source: 'restore',
         note: `恢复自 v${existing.versionNo}`,
+        baseVersionId: existing.id,
       });
     },
 
@@ -260,7 +365,14 @@ export function createItineraryService(deps: {
       const { plan } = await requireAccess(planId, 'itinerary:delete');
       if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能删除行程版本，请先恢复');
       const existing = await requireDetail(planId, versionId);
+      if (existing.kind === 'snapshot') {
+        throw new AppError('VALIDATION', '未封存的当前内容不是历史版本，不能删除');
+      }
       if (existing.isActive) throw new AppError('CONFLICT', '当前生效版本不能删除，请先切换到其他版本');
+      const active = await store.itinerary.findActive(planId);
+      if (active?.kind === 'snapshot' && active.derivedFromVersionId === existing.id) {
+        throw new AppError('CONFLICT', '当前未封存内容基于该版本，不能删除');
+      }
       const all = await store.itinerary.listByPlan(planId);
       if (all.length <= 1) throw new AppError('CONFLICT', '至少需要保留一个行程版本');
       await store.itinerary.deleteById(planId, versionId);

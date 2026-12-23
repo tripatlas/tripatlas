@@ -240,6 +240,8 @@ export interface OnlineSaveItineraryVersionInput {
   baseVersionId?: string | null;
   /** 乐观并发：仅当当前生效版本等于该值时才允许写入。 */
   expectedActiveVersionId?: string | null;
+  /** 写入种类：缺省 version 生成编号版本；snapshot 只更新未封存的当前内容。 */
+  mode?: 'version' | 'snapshot';
 }
 
 /** 行程版本写命令结果。 */

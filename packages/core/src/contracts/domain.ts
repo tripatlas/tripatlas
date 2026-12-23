@@ -131,7 +131,14 @@ export interface ItineraryVersionSummary {
   renderer_version?: string;
   /** 创建者成员 id（可能为空）。 */
   created_by?: string | null;
+  /** 行种类；缺省视为编号版本（兼容旧 fixture）。 */
+  kind?: ItineraryVersionKind;
+  /** 派生来源版本 ID；快照指向其基线编号版本（编辑基于哪一版 vN）。 */
+  derived_from_version_id?: string | null;
 }
+
+/** 行程版本行种类：编号版本（历史里程碑）或快照（未封存的当前内容）。 */
+export type ItineraryVersionKind = 'version' | 'snapshot';
 
 /** 行程版本**详情**（形状 —— 带正文 `data` 与 `phases`）。 */
 export interface ItineraryVersionDetail extends ItineraryVersionSummary {

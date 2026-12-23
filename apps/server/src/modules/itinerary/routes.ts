@@ -46,6 +46,8 @@ const createVersionSchema = z
     base_version_id: z.string().trim().min(1).max(128).nullable().optional(),
     /** 仅当当前生效指针等于该值时才允许创建（版本级乐观并发校验）。 */
     expected_active_version_id: z.string().trim().min(1).max(128).nullable().optional(),
+    /** 写入种类：缺省 version 生成编号版本；snapshot 只更新未封存的当前内容。 */
+    kind: z.enum(['version', 'snapshot']).optional(),
   })
   .strict()
   .refine((value) => (value.payload !== undefined) !== (value.ops !== undefined), {

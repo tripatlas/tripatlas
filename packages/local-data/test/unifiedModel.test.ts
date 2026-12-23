@@ -81,7 +81,9 @@ describe('local schema baseline', () => {
     expect(memberColumns).not.toContain('contact_type');
     const versionColumns = (await driver.query<{ name: string }>('PRAGMA table_info(itinerary_versions)')).map((row) => row.name);
     expect(versionColumns).not.toContain('is_active');
-    expect(versionColumns).toEqual(expect.arrayContaining(['display_order', 'derived_from_version_id', 'deleted_at']));
+    expect(versionColumns).toEqual(
+      expect.arrayContaining(['kind', 'version_no', 'display_order', 'derived_from_version_id', 'deleted_at']),
+    );
     const attachmentColumns = (await driver.query<{ name: string }>('PRAGMA table_info(attachments)')).map((row) => row.name);
     expect(attachmentColumns).toEqual(expect.arrayContaining(['sha256', 'deleted_at']));
     const syncTables = (await driver.query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
@@ -94,16 +96,16 @@ describe('local schema baseline', () => {
        VALUES ('p1', '基线计划', '', '[]', 1, '{}', '[]', 'local-owner', 0, ?, ?)`,
       [createdAt, createdAt],
     );
-    const insertVersion = (id: string): Promise<unknown> =>
+    const insertVersion = (id: string, versionNo: number): Promise<unknown> =>
       driver.execute(
         `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, phases_json,
           fingerprint, contract_version, renderer_version, source, import_level, created_by, title,
           day_count, created_at)
-         VALUES (?, 'p1', 2, 2, '{}', '[]', 'sha256:x', '2.0', '1.5', 'manual', 'L1', 'local-owner', '版本', 0, ?)`,
-        [id, createdAt],
+         VALUES (?, 'p1', ?, ?, '{}', '[]', 'sha256:x', '2.0', '1.5', 'manual', 'L1', 'local-owner', '版本', 0, ?)`,
+        [id, versionNo, versionNo, createdAt],
       );
-    await insertVersion('v1');
-    await insertVersion('v2');
+    await insertVersion('v1', 1);
+    await insertVersion('v2', 2);
     const count = await driver.query<{ total: number }>('SELECT COUNT(*) AS total FROM itinerary_versions');
     expect(Number(count[0]?.total)).toBe(2);
   });

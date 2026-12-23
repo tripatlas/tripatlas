@@ -144,6 +144,7 @@ const TABLE_COLUMNS: Record<Exclude<TableName, 'users'>, readonly string[]> = {
   itinerary_versions: [
     'id',
     'plan_id',
+    'kind',
     'version_no',
     'display_order',
     'data_json',

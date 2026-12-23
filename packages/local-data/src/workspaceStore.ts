@@ -97,7 +97,7 @@ const MEMBER_SELECT = `SELECT m.plan_id, m.member_id, a.user_id, m.display_name,
   FROM plan_members m
   LEFT JOIN plan_member_accounts a ON a.plan_id = m.plan_id AND a.member_id = m.member_id`;
 
-const VERSION_SELECT = `SELECT v.id, v.plan_id, v.version_no, v.data_json, v.phases_json,
+const VERSION_SELECT = `SELECT v.id, v.plan_id, v.kind, v.version_no, v.data_json, v.phases_json,
   v.fingerprint, v.contract_version, v.renderer_version, v.source, v.import_level,
   v.import_report_json, v.created_by, v.note, v.title, v.day_count, v.created_at,
   v.display_order, v.derived_from_version_id, v.deleted_at,
@@ -163,7 +163,8 @@ function mapVersion(row: Row, plan: Plan | undefined): ItineraryVersionDetail {
   const detail: ItineraryVersionDetail = {
     id: text(row, 'id'),
     planId: text(row, 'plan_id'),
-    versionNo: num(row, 'version_no'),
+    kind: (optText(row, 'kind') ?? 'version') as ItineraryVersionDetail['kind'],
+    versionNo: row['version_no'] === null || row['version_no'] === undefined ? 0 : num(row, 'version_no'),
     source: text(row, 'source') as ItineraryVersionDetail['source'],
     fingerprint: text(row, 'fingerprint'),
     contractVersion: text(row, 'contract_version'),
@@ -473,8 +474,17 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
     itinerary: {
       async listByPlan(planId: string): Promise<ItineraryVersionDetail[]> {
         const rows = await executor.query<Row>(
-          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'version'
            ORDER BY v.version_no DESC, v.id ASC`,
+          [planId],
+        );
+        const plan = await planOf(planId);
+        return rows.map((row) => mapVersion(row, plan));
+      },
+      async listSnapshots(planId: string): Promise<ItineraryVersionDetail[]> {
+        const rows = await executor.query<Row>(
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'snapshot'
+           ORDER BY v.created_at DESC, v.id DESC`,
           [planId],
         );
         const plan = await planOf(planId);
@@ -499,20 +509,22 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       },
       async maxVersionNo(planId: string): Promise<number> {
         const rows = await executor.query<Row>(
-          'SELECT COALESCE(MAX(version_no), 0) AS n FROM itinerary_versions WHERE plan_id = ?',
+          "SELECT COALESCE(MAX(version_no), 0) AS n FROM itinerary_versions WHERE plan_id = ? AND kind = 'version'",
           [planId],
         );
         return num(rows[0] ?? {}, 'n');
       },
       async insert(version: ItineraryVersionDetail): Promise<void> {
+        const kind = version.kind ?? 'version';
         await executor.execute(
-          `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json,
+          `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json,
             phases_json, fingerprint, contract_version, renderer_version, source, import_level,
             import_report_json, derived_from_version_id, created_by, note, title, day_count,
             deleted_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
-            version.id, version.planId, version.versionNo, version.displayOrder ?? version.versionNo,
+            version.id, version.planId, kind, kind === 'snapshot' ? null : version.versionNo,
+            version.displayOrder ?? version.versionNo,
             JSON.stringify(version.trip), JSON.stringify(version.phases ?? []),
             version.fingerprint, version.contractVersion, version.rendererVersion, version.source,
             version.importLevel ?? 'L0',
@@ -948,6 +960,15 @@ export function createSqliteBackupPort(
           throw new Error(`备份行程版本含无效 import_level：${level}`);
         }
         row['import_level'] = level || 'L0';
+        const kind = row['kind'] === 'snapshot' ? 'snapshot' : 'version';
+        row['kind'] = kind;
+        const versionNo = row['version_no'];
+        if (kind === 'version' && (typeof versionNo !== 'number' || !Number.isInteger(versionNo) || versionNo <= 0)) {
+          throw new Error('备份行程版本缺少有效 version_no');
+        }
+        if (kind === 'snapshot' && versionNo !== null && versionNo !== undefined) {
+          throw new Error('备份未封存快照不应带 version_no');
+        }
       }
       tables['plans'] = (tables['plans'] ?? []).map((row) => ({
         ...row,

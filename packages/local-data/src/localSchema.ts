@@ -136,7 +136,8 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE TABLE itinerary_versions (
         id TEXT PRIMARY KEY NOT NULL,
         plan_id TEXT NOT NULL,
-        version_no INTEGER NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'version' CHECK (kind IN ('version', 'snapshot')),
+        version_no INTEGER,
         display_order INTEGER NOT NULL DEFAULT 0,
         data_json TEXT NOT NULL,
         phases_json TEXT NOT NULL DEFAULT '[]',
@@ -152,8 +153,14 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
         title TEXT NOT NULL DEFAULT '',
         day_count INTEGER NOT NULL DEFAULT 0,
         deleted_at TEXT,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        CHECK (
+          (kind = 'version' AND version_no IS NOT NULL) OR
+          (kind = 'snapshot' AND version_no IS NULL)
+        )
       )`,
+      `CREATE UNIQUE INDEX idx_local_versions_no ON itinerary_versions (plan_id, version_no)
+        WHERE version_no IS NOT NULL`,
       `CREATE TABLE attachments (
         id TEXT PRIMARY KEY NOT NULL,
         plan_id TEXT NOT NULL,
@@ -448,7 +455,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'plan_id', 'member_id', 'user_id', 'contact_type', 'contact_value',
   ],
   itinerary_versions: [
-    'id', 'plan_id', 'version_no', 'display_order', 'data_json', 'phases_json', 'fingerprint',
+    'id', 'plan_id', 'kind', 'version_no', 'display_order', 'data_json', 'phases_json', 'fingerprint',
     'contract_version', 'renderer_version', 'source', 'import_level', 'import_report_json',
     'derived_from_version_id', 'created_by', 'note', 'title', 'day_count', 'deleted_at',
     'created_at',

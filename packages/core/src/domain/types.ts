@@ -70,13 +70,19 @@ export interface MemberView {
   status: 'active' | 'left';
 }
 
+/** 版本行种类：编号版本是用户可理解的历史里程碑；快照是未封存的当前内容。 */
+export type ItineraryVersionKind = 'version' | 'snapshot';
+
 export interface ItineraryVersionSummary {
   id: string;
   planId: string;
+  kind?: ItineraryVersionKind;
+  /** 编号版本从 1 递增；快照不占编号，固定为 0。 */
   versionNo: number;
   /** 展示顺序（默认等于 versionNo，展示与历史兼容用，不承担唯一性）。 */
   displayOrder?: number;
   source: ItineraryVersionSource;
+  /** 仅编号版本出现在摘要列表；快照通过生效版本详情读取。 */
   importLevel?: ItineraryImportLevel;
   fingerprint: string;
   contractVersion: string;
@@ -120,6 +126,10 @@ export interface SaveItineraryVersionInput {
   importReport?: unknown;
   /** 派生来源版本 ID（ops 的基准版本、采纳草稿或回退版本时记录）。 */
   baseVersionId?: string | null;
+  /** 写入种类：缺省 version 生成编号版本；snapshot 只更新未封存的当前内容。 */
+  mode?: 'version' | 'snapshot';
+  /** 乐观并发：仅当当前生效行等于该值时才允许写入。 */
+  expectedActiveVersionId?: string | null;
 }
 
 export interface ExpenseInput {

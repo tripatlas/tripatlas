@@ -327,7 +327,8 @@ CREATE TABLE server_instance_meta (
 CREATE TABLE itinerary_versions (
   id                     TEXT PRIMARY KEY,
   plan_id                TEXT NOT NULL REFERENCES plans(id),
-  version_no             INTEGER NOT NULL,
+  kind                   TEXT NOT NULL DEFAULT 'version' CHECK (kind IN ('version', 'snapshot')),
+  version_no             INTEGER, -- 编号版本必填；未封存快照为 NULL（不占版本号）
   display_order          INTEGER NOT NULL DEFAULT 0,
   data_json              TEXT NOT NULL, -- 行程 JSON（作者态单一真源；读取时编译为只读视图）
   phases_json            TEXT NOT NULL DEFAULT '[]',
@@ -341,8 +342,15 @@ CREATE TABLE itinerary_versions (
   created_by             TEXT,
   note                   TEXT,
   deleted_at             TEXT,
-  created_at             TEXT NOT NULL
+  created_at             TEXT NOT NULL,
+  CHECK (
+    (kind = 'version' AND version_no IS NOT NULL) OR
+    (kind = 'snapshot' AND version_no IS NULL)
+  )
 );
+
+CREATE UNIQUE INDEX ux_itin_plan_version_no ON itinerary_versions(plan_id, version_no)
+  WHERE version_no IS NOT NULL;
 
 CREATE TABLE plan_members (
   plan_id      TEXT NOT NULL REFERENCES plans(id),

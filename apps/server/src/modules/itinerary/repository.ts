@@ -12,7 +12,10 @@ import { nowIso } from '../../lib/ids.js';
 export interface ItineraryVersionRow extends Row {
   id: string;
   plan_id: string;
-  version_no: number;
+  /** version=编号版本；snapshot=未封存的当前内容（不占版本号）。 */
+  kind: 'version' | 'snapshot';
+  /** 编号版本号；快照为 null。 */
+  version_no: number | null;
   display_order: number;
   /** 行程作者态 JSON（唯一真源）。 */
   data_json: string;
@@ -34,7 +37,7 @@ export interface ItineraryVersionRow extends Row {
 }
 
 const VERSION_SELECT = `
-  SELECT v.id, v.plan_id, v.version_no, v.display_order, v.data_json, v.phases_json, v.fingerprint,
+  SELECT v.id, v.plan_id, v.kind, v.version_no, v.display_order, v.data_json, v.phases_json, v.fingerprint,
          v.contract_version, v.renderer_version, v.source, v.import_level, v.import_report_json,
          v.derived_from_version_id, v.created_by, v.note, v.deleted_at, v.created_at,
          CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
@@ -45,15 +48,41 @@ const VERSION_SELECT = `
 export class ItineraryRepository {
   constructor(private readonly db: Database) {}
 
-  /** 列出计划的全部未删除版本（按版本号倒序）。 */
+  /** 列出计划的全部未删除编号版本（按版本号倒序；快照不在其中）。 */
   async listByPlan(planId: string): Promise<ItineraryVersionRow[]> {
     const { rows } = await this.db.query<ItineraryVersionRow>(
       `${VERSION_SELECT}
-        WHERE v.plan_id = ? AND v.deleted_at IS NULL
+        WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'version'
         ORDER BY v.version_no DESC, v.id ASC`,
       [planId],
     );
     return rows;
+  }
+
+  /** 列出计划的全部未删除快照（最新在前）。 */
+  async listSnapshots(planId: string): Promise<ItineraryVersionRow[]> {
+    const { rows } = await this.db.query<ItineraryVersionRow>(
+      `${VERSION_SELECT}
+        WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'snapshot'
+        ORDER BY v.created_at DESC, v.id DESC`,
+      [planId],
+    );
+    return rows;
+  }
+
+  /** 会阻止快照被回收的引用：草稿基线/采纳结果、冻结分享、派生关系。 */
+  async listReferencedVersionIds(planId: string): Promise<Set<string>> {
+    const { rows } = await this.db.query<{ id: string | null }>(
+      `SELECT base_version_id AS id FROM drafts WHERE plan_id = ? AND base_version_id IS NOT NULL
+       UNION SELECT adopted_version_id AS id FROM drafts WHERE plan_id = ? AND adopted_version_id IS NOT NULL
+       UNION SELECT frozen_version_id AS id FROM share_links WHERE plan_id = ? AND frozen_version_id IS NOT NULL
+       UNION SELECT derived_from_version_id AS id FROM itinerary_versions
+         WHERE plan_id = ? AND derived_from_version_id IS NOT NULL`,
+      [planId, planId, planId, planId],
+    );
+    const ids = new Set<string>();
+    for (const row of rows) if (row.id) ids.add(row.id);
+    return ids;
   }
 
   /** 按 id 查版本（限定计划；默认排除墓碑，冻结分享可传 `includeDeleted`）。 */
@@ -81,10 +110,11 @@ export class ItineraryRepository {
     return rows[0];
   }
 
-  /** 统计计划的未删除行程版本条数（列表页摘要用）。 */
+  /** 统计计划的未删除编号版本条数（列表页摘要用；快照不计入）。 */
   async countByPlan(planId: string): Promise<number> {
     const { rows } = await this.db.query<{ total: number }>(
-      'SELECT COUNT(*) AS total FROM itinerary_versions WHERE plan_id = ? AND deleted_at IS NULL',
+      `SELECT COUNT(*) AS total FROM itinerary_versions
+       WHERE plan_id = ? AND deleted_at IS NULL AND kind = 'version'`,
       [planId],
     );
     return Number(rows[0]?.total ?? 0);
@@ -104,10 +134,11 @@ export class ItineraryRepository {
     return changed > 0;
   }
 
-  /** 当前最新版本号（含墓碑，避免版本号复用；一条版本都没有时为 `0`）。 */
+  /** 当前最新编号版本号（含墓碑，避免版本号复用；快照不占号；没有编号版本时为 `0`）。 */
   async currentVersionNo(planId: string): Promise<number> {
     const { rows } = await this.db.query<{ max_no: number | null }>(
-      'SELECT MAX(version_no) AS max_no FROM itinerary_versions WHERE plan_id = ?',
+      `SELECT MAX(version_no) AS max_no FROM itinerary_versions
+       WHERE plan_id = ? AND kind = 'version'`,
       [planId],
     );
     return Number(rows[0]?.max_no ?? 0);
@@ -122,7 +153,8 @@ export class ItineraryRepository {
   async create(input: {
     id: string;
     planId: string;
-    versionNo: number;
+    kind?: 'version' | 'snapshot';
+    versionNo: number | null;
     displayOrder?: number;
     dataJson: string;
     phasesJson: string;
@@ -137,16 +169,18 @@ export class ItineraryRepository {
     createdBy: string | null;
     createdAt: string;
   }): Promise<void> {
+    const kind = input.kind ?? 'version';
     await this.db.exec(
-      `INSERT INTO itinerary_versions (id, plan_id, version_no, display_order, data_json, phases_json, fingerprint,
+      `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json, phases_json, fingerprint,
                                        contract_version, renderer_version, source, import_level,
                                        import_report_json, derived_from_version_id, created_by, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.planId,
-        input.versionNo,
-        input.displayOrder ?? input.versionNo,
+        kind,
+        kind === 'snapshot' ? null : input.versionNo,
+        kind === 'snapshot' ? 0 : (input.displayOrder ?? input.versionNo ?? 0),
         input.dataJson,
         input.phasesJson,
         input.fingerprint,
