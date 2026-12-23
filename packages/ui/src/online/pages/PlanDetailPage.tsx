@@ -206,6 +206,15 @@ export function PlanDetailPage(): JSX.Element {
 
   const canDeletePlan = permissions.can('plan:delete');
   const showVersionGroup = tab === 'itinerary' && shell.state.versions.length > 0;
+  const activeBaseline =
+    activeVersion?.kind === 'snapshot' && activeVersion.derived_from_version_id
+      ? shell.state.versions.find((item) => item.id === activeVersion.derived_from_version_id)
+      : undefined;
+  const activeVersionLabel = activeVersion
+    ? activeVersion.kind === 'snapshot'
+      ? `当前内容有未封存的修改${activeBaseline ? `（基于 v${activeBaseline.version_no}）` : ''}`
+      : `当前为 v${activeVersion.version_no}`
+    : '';
   const showRestoreItem =
     tab === 'itinerary' && shell.state.isViewingHistory && permissions.can('itinerary:write');
   const showAiItem =
@@ -417,7 +426,7 @@ export function PlanDetailPage(): JSX.Element {
             style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '10px 0 0' }}
           >
             <span style={{ flex: 1, minWidth: 0 }}>
-              你正在查看 v{version.version_no}（历史版本）· 当前为 v{activeVersion.version_no}
+              你正在查看 v{version.version_no}（历史版本）· {activeVersionLabel}
               {restoreError ? ` · ${restoreError}` : ''}
             </span>
             {permissions.can('itinerary:write') ? (

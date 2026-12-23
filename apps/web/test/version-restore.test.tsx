@@ -5,14 +5,15 @@
  * - 没有 itinerary:write 的用户看不到「设为当前」。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 
 import { App } from '../src/App';
 import { router } from '../src/App';
 import { buildReferenceTrip } from './support/data/referenceTrip';
 import { createPlan, saveItineraryVersion } from '../src/services/http/onlineApi';
 import { persistSession } from './support/data/session';
-import { VersionSwitcher } from '@tripatlas/ui/online';
+import { VersionSwitcher, useTripShell } from '@tripatlas/ui/online';
+import { webOnlineServices } from '../src/services/onlineServices';
 import { fakeServer, type FakeVersion } from './support/fakeServer';
 import type { Trip } from '@tripatlas/core';
 import type { ItineraryVersionDetail, PlanForm } from '@tripatlas/ui/online';
@@ -170,5 +171,92 @@ describe('入口按权限显隐', () => {
       />,
     );
     expect(screen.queryByTestId('version-restore')).toBeNull();
+  });
+
+  it('当前生效内容是未封存快照：下拉显示占位项，不把旧版本误标为当前，也不显示「设为当前」', () => {
+    render(
+      <VersionSwitcher
+        versions={[fakeVersion(2), fakeVersion(1)]}
+        currentVersionId="iv_snap"
+        activeVersionId="iv_snap"
+        onChange={() => undefined}
+        onRestore={() => undefined}
+      />,
+    );
+    const select = screen.getByTestId('version-switcher') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    const options = [...select.options];
+    expect(options.some((option) => option.textContent === '当前内容（未封存）')).toBe(true);
+    expect(options.some((option) => option.textContent?.includes('· 当前'))).toBe(false);
+    expect(screen.queryByTestId('version-restore')).toBeNull();
+  });
+
+  it('当前生效内容是快照但正在查看历史版本：仍显示「设为当前」', () => {
+    render(
+      <VersionSwitcher
+        versions={[fakeVersion(2), fakeVersion(1)]}
+        currentVersionId="iv_1"
+        activeVersionId="iv_snap"
+        onChange={() => undefined}
+        onRestore={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId('version-restore')).toBeTruthy();
+  });
+});
+
+describe('行程外壳在快照生效时的视角', () => {
+  beforeEach(() => {
+    fakeServer.install();
+    fakeServer.reset();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    fakeServer.uninstall();
+  });
+
+  it('reload 跟随生效快照；查看历史版本时 reload 保留历史视角', async () => {
+    const { token, user } = fakeServer.loginAs('owner@example.com');
+    persistSession({ token, user });
+    const plan = await createPlan(FORM);
+    const v1 = await saveItineraryVersion({ planId: plan.id, trip: TRIP_V1, source: 'import' });
+
+    const { result } = renderHook(() => useTripShell(plan.id, null, webOnlineServices));
+    await waitFor(() => expect(result.current.state.versionId).toBe(v1.id));
+    expect(result.current.state.versions).toHaveLength(1);
+
+    // 自动暂存：生效指针指向未封存快照（不在版本列表里）。
+    const snapshot = await saveItineraryVersion({
+      planId: plan.id,
+      trip: { ...TRIP_V1, title: '快照内容' },
+      source: 'manual',
+      mode: 'snapshot',
+      baseVersionId: v1.id,
+      expectedActiveVersionId: v1.id,
+    });
+    expect(snapshot.kind).toBe('snapshot');
+
+    // 原本跟随生效行 → reload 跟到新快照，不退回旧版本。
+    await act(async () => {
+      await result.current.reload();
+    });
+    await waitFor(() => expect(result.current.state.versionId).toBe(snapshot.id));
+    expect(result.current.state.versions).toHaveLength(1);
+    expect(result.current.state.activeVersion?.kind).toBe('snapshot');
+    expect(result.current.state.version?.kind).toBe('snapshot');
+    expect(result.current.state.isViewingHistory).toBe(false);
+
+    // 点开历史版本查看；生效行仍是快照，reload 不应把历史视角拉走。
+    act(() => {
+      result.current.selectVersion(v1.id);
+    });
+    await waitFor(() => expect(result.current.state.version?.id).toBe(v1.id));
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(result.current.state.versionId).toBe(v1.id);
+    expect(result.current.state.isViewingHistory).toBe(true);
+    expect(result.current.state.activeVersion?.kind).toBe('snapshot');
   });
 });

@@ -13,6 +13,7 @@
 import {
   applyTripOps,
   compileStoredTrip,
+  fingerprintTripData,
   isTripV1,
   tripPlanContextFromPlan,
   TripOpError,
@@ -84,6 +85,10 @@ export interface FakeVersion {
  contract_version: string;
  renderer_version: string;
  is_active: boolean;
+ /** 行种类：编号版本（缺省）或未封存快照。 */
+ kind?: 'version' | 'snapshot';
+ /** 派生来源版本（快照指向基线编号版本）。 */
+ derived_from_version_id?: string | null;
  created_by?: string | null;
  created_at: string;
  data: Record<string, unknown>;
@@ -378,6 +383,8 @@ function versionSummary(v: FakeVersion): Record<string, unknown> {
  contract_version: v.contract_version,
  renderer_version: v.renderer_version,
  is_active: v.is_active,
+ kind: v.kind ?? 'version',
+ derived_from_version_id: v.derived_from_version_id ?? null,
  created_by: v.created_by ?? null,
  created_at: v.created_at,
  };
@@ -427,8 +434,9 @@ function planView(plan: FakePlan, userId: string | null): Record<string, unknown
 function planSummary(plan: FakePlan, userId: string | null): Record<string, unknown> {
  const mine = memberOf(plan.id, userId);
  const versions = state.versions.filter((v) => v.plan_id === plan.id);
+ const numbered = versions.filter((v) => (v.kind ?? 'version') === 'version');
  const active = activeVersion(plan.id);
- const latestNo = versions.reduce((max, v) => Math.max(max, v.version_no), 0);
+ const latestNo = numbered.reduce((max, v) => Math.max(max, v.version_no), 0);
  // 支出：participant 只统计自己付款或参与的。
  const restrictId = mine?.role === 'participant' ? mine.id : null;
  const expenseTotal = state.expenses
@@ -462,7 +470,7 @@ function planSummary(plan: FakePlan, userId: string | null): Record<string, unkn
  budget_low_cents: plan.budget_low_cents ?? null,
  budget_high_cents: plan.budget_high_cents ?? null,
  latest_version_no: latestNo,
- itinerary_version_count: versions.length,
+ itinerary_version_count: numbered.length,
  expense_total_cents: expenseTotal,
  budget_estimate_yuan: budgetEstimate,
  };
@@ -1336,8 +1344,10 @@ async function route(ctx: Ctx): Promise<Response> {
  const itin = /^\/api\/plans\/([^/]+)\/itinerary$/.exec(path);
  if (itin && method === 'GET') {
  const planId = itin[1]!;
- const versions = state.versions.filter((v) => v.plan_id === planId).sort((a, b) => b.version_no - a.version_no);
- const active = versions.find((v) => v.is_active);
+ const versions = state.versions
+  .filter((v) => v.plan_id === planId && (v.kind ?? 'version') === 'version')
+  .sort((a, b) => b.version_no - a.version_no);
+ const active = activeVersion(planId);
  return json({
  versions: versions.map(versionSummary),
  active: active ? versionSummary(active) : null,
@@ -1570,25 +1580,54 @@ function createVersion(planId: string, body: Record<string, unknown>, userId: st
  } catch (error) {
  return errorRes(400, 'VALIDATION_FAILED', error instanceof Error ? error.message : '行程校验未通过');
  }
- const maxNo = versions.reduce((m, v) => Math.max(m, v.version_no), 0);
+ const kind: 'version' | 'snapshot' = body['kind'] === 'snapshot' ? 'snapshot' : 'version';
+ const requestedBaseId = typeof body['base_version_id'] === 'string' ? body['base_version_id'] : null;
+ const requestedBase = requestedBaseId ? versions.find((v) => v.id === requestedBaseId) : activeVersion(planId);
+ const baselineId =
+  requestedBase && (requestedBase.kind ?? 'version') === 'snapshot'
+   ? (requestedBase.derived_from_version_id ?? null)
+   : (requestedBase?.id ?? null);
+ if (kind === 'snapshot' && baselineId === null) {
+  return errorRes(400, 'VALIDATION_FAILED', '快照必须基于一个编号版本（snapshot_requires_version）');
+ }
+ const numbered = versions.filter((v) => (v.kind ?? 'version') === 'version');
+ const maxNo = numbered.reduce((m, v) => Math.max(m, v.version_no), 0);
+ const fingerprint = fingerprintTripData(compiled.view);
+ // 内容与当前生效编号版本相同：快照直接回到基线；编号版本不重复生成。
+ const active = activeVersion(planId);
+ if (active && (active.kind ?? 'version') === 'version' && active.fingerprint === fingerprint) {
+  versions.forEach((v) => { v.is_active = v.id === active.id; });
+  plan.updated_at = now();
+  return json(versionDetail(active), 200);
+ }
  versions.forEach((v) => { v.is_active = false; });
  const created: FakeVersion = {
- id: nextId('itin'),
- plan_id: planId,
- version_no: maxNo + 1,
- source: (body['source'] as FakeVersion['source']) ?? 'import',
- ...(typeof body['import_level'] === 'string' ? { import_level: body['import_level'] as 'L0' | 'L1' | 'L2' } : {}),
- ...(typeof body['note'] === 'string' ? { note: body['note'] } : {}),
- fingerprint: `fp_${maxNo + 1}`,
- contract_version: String(compiled.view.contract_version),
- renderer_version: String(compiled.view.renderer_version),
- is_active: true,
- created_by: userId,
- created_at: now(),
- data: compiled.view as unknown as Record<string, unknown>,
- phases: compiled.phases,
- trip: compiled.trip,
+  id: nextId('itin'),
+  plan_id: planId,
+  version_no: kind === 'snapshot' ? 0 : maxNo + 1,
+  kind,
+  ...(baselineId ? { derived_from_version_id: baselineId } : {}),
+  source: (body['source'] as FakeVersion['source']) ?? 'import',
+  ...(typeof body['import_level'] === 'string' ? { import_level: body['import_level'] as 'L0' | 'L1' | 'L2' } : {}),
+  ...(typeof body['note'] === 'string' ? { note: body['note'] } : {}),
+  fingerprint,
+  contract_version: String(compiled.view.contract_version),
+  renderer_version: String(compiled.view.renderer_version),
+  is_active: true,
+  created_by: userId,
+  created_at: now(),
+  data: compiled.view as unknown as Record<string, unknown>,
+  phases: compiled.phases,
+  trip: compiled.trip,
  };
+ // 快照不进编号版本历史：只保留当前生效快照和最近一条历史快照。
+ if (kind === 'snapshot') {
+  const snapshots = state.versions
+   .filter((v) => v.plan_id === planId && v.kind === 'snapshot' && !v.is_active)
+   .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  const stale = new Set(snapshots.slice(1).map((v) => v.id));
+  state.versions = state.versions.filter((v) => !stale.has(v.id));
+ }
  state.versions.push(created);
  plan.updated_at = now();
  return json(versionDetail(created), 201);

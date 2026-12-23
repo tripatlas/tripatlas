@@ -1,52 +1,43 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 保存失败 → 回滚 + 提示。
+ * 保存失败 → 保留本地修改 + 提示 + 可重试。
  * ---------------------------------------------------------------
- * 验收口径（规格 保存时机）：乐观更新失败必须**回滚**，并明确告知用户，
- * 不允许界面停留在「看起来改成功了、其实没落库」的状态。
+ * 验收口径（两层模型）：
+ * - 自动暂存快照失败：**不回滚**本地工作副本（用户改动不丢），界面提示失败，可重试；
+ * - 「完成编辑」封存版本失败：**保持编辑态**与本地修改，提示失败，可重试；
+ *   重试成功后封存为编号版本并退出编辑态。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-
-/** 第一次保存必失败，之后可以成功（用于「重试」）。 */
-let failNext = true;
 
 vi.mock('../src/services/http/onlineApi', () => {
   let seq = 0;
   return {
     listExpenses: vi.fn(async () => []),
     listExpensesAll: vi.fn(async () => []),
-  listDrafts: vi.fn(async () => []),
+    listDrafts: vi.fn(async () => []),
     computeShares: vi.fn(() => []),
     createExpense: vi.fn(async () => undefined),
     sharesToRecord: vi.fn(() => ({})),
     listVersions: vi.fn(async () => []),
     listMembers: vi.fn(async () => []),
     saveItineraryVersion: vi.fn(
-      async (input: { planId: string; ops?: unknown[]; source: string }) => {
-        if (failNext) {
-          failNext = false;
-          throw new Error('网络断了');
-        }
+      async (input: {
+        planId: string;
+        trip?: unknown;
+        source: string;
+        note?: string;
+        mode?: 'version' | 'snapshot';
+        baseVersionId?: string | null;
+      }) => {
         seq += 1;
-        const { applyTripOps } = await import('@tripatlas/core');
-        const { buildEditTripV1, compileEditTrip } = await import('./support/editHarness');
-        const trip = applyTripOps(buildEditTripV1(), (input.ops ?? []) as Parameters<typeof applyTripOps>[1]);
-        return {
-          id: `iv_saved_${seq}`,
-          plan_id: input.planId,
-          version_no: 10 + seq,
-          trip,
-          data: compileEditTrip(trip),
-          phases: [],
-          created_at: '2031-05-01T00:00:00.000Z',
-          source: input.source,
-        };
+        const { mockSaveResult } = await import('./support/editHarness');
+        return mockSaveResult(input as Parameters<typeof mockSaveResult>[0], seq);
       },
     ),
     restoreItineraryVersion: vi.fn(async () => {
-      throw new Error('本用例不涉及撤销');
+      throw new Error('本用例不涉及历史回退');
     }),
   };
 });
@@ -54,14 +45,21 @@ vi.mock('../src/services/http/onlineApi', () => {
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
-const { DEFAULT_MERGE_WINDOW_MS } = await import('@tripatlas/ui/online');
+const { DEFAULT_MERGE_WINDOW_MS, EDIT_SAVE_ERROR, EDIT_SNAPSHOT_ERROR } = await import('@tripatlas/ui/online');
 const { TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
-const { buildEditTrip, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
-  await import('./support/editHarness');
+const {
+  buildEditTrip,
+  enterEditMode,
+  makePermissions,
+  makePlan,
+  makeShell,
+  makeVersion,
+  textHostOfEid,
+} = await import('./support/editHarness');
 
 const saveMock = vi.mocked(saveItineraryVersion);
 
-/** 渲染行程 Tab。 */
+/** 渲染行程 Tab 并进入编辑模式。 */
 function renderTab(): { container: HTMLElement } {
   const shell = makeShell(makeVersion(buildEditTrip()));
   const utils = render(
@@ -71,50 +69,90 @@ function renderTab(): { container: HTMLElement } {
   return utils;
 }
 
+/** 在正文输入框里输入新文本并回车提交。 */
+function editMorning(container: HTMLElement, text: string): void {
+  fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+  const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+}
+
+/** 刷完挂起的 Promise 队列。 */
+async function flushAsync(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
 afterEach(() => {
   vi.useRealTimers();
-  failNext = true;
+  saveMock.mockClear();
 });
 
-describe('保存失败回滚', () => {
-  it('落库抛错 → 文本回到原值 + 出现「保存失败，已还原」+ 可重试', async () => {
+describe('保存失败保留修改并可重试', () => {
+  it('自动暂存快照失败 → 本地修改保留 + 自动暂存失败提示 + 重试成功', async () => {
     vi.useFakeTimers();
     saveMock.mockClear();
     const { container } = renderTab();
-
     const before = textHostOfEid(container, 'day:1:slot:morning').textContent;
     expect(before).toBe('飞往大理');
 
-    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
-    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: '改成了一句会失败的话' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
-
+    saveMock.mockRejectedValueOnce(new Error('网络断了'));
+    editMorning(container, '改成了一句会失败的话');
     // 乐观更新：界面先看到新文本。
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('改成了一句会失败的话');
 
     await act(async () => {
       vi.advanceTimersByTime(DEFAULT_MERGE_WINDOW_MS);
     });
+    await flushAsync();
 
     expect(saveMock).toHaveBeenCalledTimes(1);
-    // 回滚：文本回到真源里的原值。
-    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe(before);
-    const banner = screen.getByTestId('itinerary-edit-error');
-    expect(banner.textContent).toContain('保存失败，已还原');
-    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+    expect(saveMock.mock.calls[0]![0].mode).toBe('snapshot');
+    // 失败不回滚本地修改，错误提示 + 重试入口保留。
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('改成了一句会失败的话');
+    expect(screen.getByTestId('itinerary-edit-error').textContent).toContain(EDIT_SNAPSHOT_ERROR);
+    expect(screen.getByTestId('itinerary-edit-retry')).toBeTruthy();
 
-    // 「重试」把回滚掉的那份改动重新提交一次（这次会成功），界面随即显示新文本。
+    // 重试把同一份工作副本再次暂存（这次成功），错误清除、不再脏。
     fireEvent.click(screen.getByTestId('itinerary-edit-retry'));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(2);
-    expect(saveMock.mock.calls[1]![0].ops).toEqual([
-      { op: 'setSlotText', day_no: 1, slot: 'morning', text: '改成了一句会失败的话' },
-    ]);
+    expect(saveMock.mock.calls[1]![0].mode).toBe('snapshot');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('改成了一句会失败的话');
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+  });
+
+  it('完成编辑封存失败 → 保持编辑态与修改 + 保存失败提示 + 重试封存成功', async () => {
+    saveMock.mockClear();
+    const { container } = renderTab();
+
+    saveMock.mockRejectedValueOnce(new Error('网络断了'));
+    editMorning(container, '封存失败也保留');
+    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+    await flushAsync();
+
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(saveMock.mock.calls[0]![0].mode).toBeUndefined();
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('封存失败也保留');
+    expect(screen.getByTestId('itinerary-edit-error').textContent).toContain(EDIT_SAVE_ERROR);
+    // 仍在编辑态，改动未丢。
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('itinerary-edit-toggle').textContent).toContain('完成编辑');
+
+    fireEvent.click(screen.getByTestId('itinerary-edit-retry'));
+    await flushAsync();
+    expect(saveMock).toHaveBeenCalledTimes(2);
+    expect(saveMock.mock.calls[1]![0].mode).toBeUndefined();
+    const sealed = (await saveMock.mock.results[1]!.value) as { version_no: number };
+    expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toContain(
+      `已保存为 v${sealed.version_no}`,
+    );
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('false');
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('封存失败也保留');
   });
 });

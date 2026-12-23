@@ -118,6 +118,8 @@ export function useTripShell(
   /** 生效版本详情的最新值（供详情 effect 读取，避免把对象引用放进依赖）。 */
   const activeDetailRef = useRef<ItineraryVersionDetail | null>(activeDetail);
   activeDetailRef.current = activeDetail;
+  /** 最近一次加载到的生效行 id（快照或编号版本），用于判断用户是否在「跟随生效」。 */
+  const activeIdRef = useRef<string | null>(activeVersion?.id ?? null);
 
   /** 加载摘要列表 + 生效版本正文。返回的 Promise 在请求 + 落地后 resolve。 */
   const loadBundle = useCallback(async (): Promise<void> => {
@@ -137,13 +139,22 @@ export function useTripShell(
     try {
       const bundle = await services.itinerary.getItineraryBundle(planId);
       if (seq !== bundleSeqRef.current) return;
+      const previousActiveId = activeIdRef.current;
       setVersions(bundle.versions);
       setActiveVersion(bundle.active);
       setActiveDetail(bundle.activeDetail);
-      // 目标 id = 当前仍有效的选择 > 生效版本 > 最新版本。
+      activeIdRef.current = bundle.active?.id ?? null;
+      // 目标 id：
+      // - 用户原本在跟随生效行（当前查看的就是旧生效行，或尚未选择）→ 跟到新生效行
+      //   （生效行可能是未封存快照，不在 versions 列表里）；
+      // - 用户在查看历史版本且仍然存在 → 保留查看视角，不被刷新拉走；
+      // - 当前选择已失效 → 退回生效行/最新版本。
       const current = versionIdRef.current;
-      const stillValid = current !== null && bundle.versions.some((item) => item.id === current);
-      const target = stillValid ? current : (bundle.active?.id ?? bundle.versions[0]?.id ?? null);
+      const inVersionList =
+        current !== null && bundle.versions.some((item) => item.id === current);
+      const followingActive = current === null || current === previousActiveId;
+      const fallback = bundle.active?.id ?? bundle.versions[0]?.id ?? null;
+      const target = followingActive || !inVersionList ? fallback : current;
       setVersionId(target);
     } catch (cause) {
       if (seq !== bundleSeqRef.current) return;
@@ -251,6 +262,7 @@ export function useTripShell(
       setVersion(created);
       setActiveDetail(created);
       setActiveVersion(created);
+      activeIdRef.current = created.id;
       // 让随后的 把「当前选择」认成新版本，避免被自动纠偏回切到原查看版本。
       versionIdRef.current = created.id;
       await reload();

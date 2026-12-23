@@ -25,21 +25,10 @@ vi.mock('../src/services/http/onlineApi', () => {
     sharesToRecord: vi.fn(() => ({})),
     listVersions: vi.fn(async () => []),
     listMembers: vi.fn(async () => []),
-    saveItineraryVersion: vi.fn(async (input: { planId: string; ops?: unknown[]; source: string }) => {
+    saveItineraryVersion: vi.fn(async (input: { planId: string; trip?: unknown; source: string; note?: string; mode?: 'version' | 'snapshot' }) => {
       seq += 1;
-      const { applyTripOps } = await import('@tripatlas/core');
-      const { buildEditTripV1, compileEditTrip } = await import('./support/editHarness');
-      const trip = applyTripOps(buildEditTripV1(), (input.ops ?? []) as Parameters<typeof applyTripOps>[1]);
-      return {
-        id: `iv_saved_${seq}`,
-        plan_id: input.planId,
-        version_no: 10 + seq,
-        trip,
-        data: compileEditTrip(trip),
-        phases: [],
-        created_at: '2031-05-01T00:00:00.000Z',
-        source: input.source,
-      };
+      const { mockSaveResult } = await import('./support/editHarness');
+      return mockSaveResult(input as Parameters<typeof mockSaveResult>[0], seq);
     }),
     restoreItineraryVersion: vi.fn(async () => {
       throw new Error('本用例不涉及撤销');
@@ -90,8 +79,8 @@ describe('文字级就地编辑', () => {
     // 输入框消失、正文变成新值（渲染器把新数据重新画出来）。
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
-    // 顶部出现「未保存的改动」提示（说明只是进了本地缓冲，还没落库）。
-    expect(screen.getByTestId('itinerary-edit-dirty').textContent).toContain('未保存的改动');
+    // 顶部出现「已修改 · 自动暂存」提示（说明只是进了本地缓冲，还没落库）。
+    expect(screen.getByTestId('itinerary-edit-dirty').textContent).toContain('已修改');
   });
 
   it('打开编辑但没改文字 → 回车提交不产生未保存改动', () => {
@@ -190,7 +179,7 @@ describe('文字级就地编辑', () => {
     fireEvent.change(input, { target: { value: 'D2 晚上八点集合\n带身份证' } });
     fireEvent.click(screen.getByTestId(DAY_NOTE_SAVE_TESTID));
     expect(textHostOfEid(container, 'day:2:note').textContent).toBe('D2 晚上八点集合\n带身份证');
-    expect(screen.getByTestId('itinerary-edit-dirty').textContent).toContain('未保存的改动');
+    expect(screen.getByTestId('itinerary-edit-dirty').textContent).toContain('已修改');
 
     // 删除备注
     fireEvent.click(textHostOfEid(container, 'day:2:note'));

@@ -10,7 +10,9 @@
  * —— 无权限时**一个监听器都不挂、一个按钮都不注入**；
  * 2. 把 DOM 事件（文字提交 / 拖拽 / 「添加地点」/ 方式标签 / 点 chip）
  * 翻译成 `@tripatlas/core/edit` 的纯函数变换；
- * 3. 顶部一条轻量状态条（未保存 / 已保存 / 失败重试 / 撤销）。
+ * 3. 顶部状态条：
+ *    - 当前生效内容是未封存快照时，常驻「当前内容有未封存的修改」（+ 保存为版本）；
+ *    - 编辑操作条（已修改自动暂存 / 已保存为 vN / 失败重试 / 本地撤销重做）。
  *
  * 【版本与筛选】版本切换、导入、分享都在页头（`PlanDetailPage`）；
  * 日期筛选、Tab 切换都由渲染器自带的控件负责 ——
@@ -113,14 +115,23 @@ export function ItineraryTab({
   const reload = shell.reload;
   const selectVersion = shell.selectVersion;
 
+  const activeVersionId = shell.state.activeVersion?.id ?? null;
   const editing = useItineraryEditing({
     planId,
     plan,
     version,
+    activeVersionId: activeVersionId ?? version?.id ?? null,
     // 编辑缓冲按写权限启用：卡片悬浮坐标图标补全 / 修改坐标不要求先进入行内编辑模式，
     // 行内编辑监听仍由下面的 `enabled = canWrite && editMode` 控制。
     enabled: canWrite,
     onSaved: (saved) => {
+      void (async () => {
+        await reload();
+        selectVersion(saved.id);
+      })();
+    },
+    // 自动暂存只刷新生效内容（快照不占版本号）；切到新的生效行继续编辑会话。
+    onSnapshotSaved: (saved) => {
       void (async () => {
         await reload();
         selectVersion(saved.id);
@@ -251,6 +262,12 @@ export function ItineraryTab({
     };
   }, [currentVersionId]);
 
+  // 封存成功（含失败后重试成功）统一退出编辑模式。
+  const committedVersionId = editing.lastCommittedVersionId;
+  useEffect(() => {
+    if (committedVersionId) setEditMode(false);
+  }, [committedVersionId]);
+
   /** 详情栏用的当前数据与选中地点。 */
   const data = editing.data;
   const selectedPlace = useMemo(() => {
@@ -364,13 +381,27 @@ export function ItineraryTab({
     );
   }
 
-  /** 保存成功后的版本号（用于「已保存 vN」）。 */
+  /** 封存成功后显示的版本号（用于「已保存为 vN」）。 */
   const savedNo = editing.lastSaved?.version_no;
+  /** 当前生效内容是未封存快照时，顶部常驻提示并提供「保存为版本」。 */
+  const activeVersion = shell.state.activeVersion;
+  const activeIsSnapshot = activeVersion?.kind === 'snapshot';
+  const baselineVersion =
+    activeIsSnapshot && activeVersion?.derived_from_version_id
+      ? shell.state.versions.find((item) => item.id === activeVersion.derived_from_version_id)
+      : undefined;
+  const showUnsealedBanner =
+    activeIsSnapshot && Boolean(version) && version?.id === activeVersion?.id;
+
+  const handleSealFromBanner = (): void => {
+    void editingRef.current.seal().catch(() => undefined);
+  };
 
   const handleToggleEdit = (): void => {
     if (editMode) {
-      // 先把正在编辑的行内输入框提交掉（失焦会触发文字提交），再统一 flush 落库：
+      // 先把正在编辑的行内输入框提交掉（失焦会触发文字提交），再封存为一个编号版本：
       // 否则点击「完成编辑」的 mousedown 先失焦重画行程，按钮节点被替换，click 会丢。
+      // 无变化时 seal 直接返回 null，不生成版本；失败则保持编辑态等待重试。
       const active = typeof document !== 'undefined' ? document.activeElement : null;
       if (active instanceof HTMLElement) {
         if (active.closest(`[data-testid="${TEXT_INPUT_TESTID}"]`)) {
@@ -381,7 +412,10 @@ export function ItineraryTab({
           editor?.querySelector<HTMLElement>(`[data-testid="${DAY_NOTE_SAVE_TESTID}"]`)?.click();
         }
       }
-      void editingRef.current.flush().finally(() => setEditMode(false));
+      void editingRef.current
+        .seal()
+        .then(() => setEditMode(false))
+        .catch(() => undefined);
       return;
     }
     setEditMode(true);
@@ -432,12 +466,6 @@ export function ItineraryTab({
                 >
                   {editMode ? '完成编辑' : '编辑行程'}
                 </Button>
-                {editing.dirty ? (
-                  <span className="ta-editbar__status" data-testid="itinerary-edit-dirty">
-                    <span className="ta-only-desktop">未保存的改动 · 30 秒后合并为一个版本</span>
-                    <span className="ta-only-mobile">未保存 · 将自动合并</span>
-                  </span>
-                ) : null}
                 {editing.error !== '' ? (
                   <span className="ta-editbar__status ta-editbar__status--error">
                     <span data-testid="itinerary-edit-error">{editing.error}</span>
@@ -456,28 +484,43 @@ export function ItineraryTab({
                     ) : null}
                   </span>
                 ) : null}
-                {!editing.dirty && editing.error === '' && savedNo !== undefined ? (
-                  <span className="ta-editbar__status" data-testid="itinerary-edit-saved">
-                    已保存 v{savedNo}
+                {editing.saving && editing.error === '' ? (
+                  <span className="ta-editbar__status" data-testid="itinerary-edit-saving">
+                    正在保存…
                   </span>
                 ) : null}
-                {!editing.dirty && editing.canUndo ? (
+                {!editing.saving && editing.error === '' && editing.dirty ? (
+                  <span className="ta-editbar__status" data-testid="itinerary-edit-dirty">
+                    <span className="ta-only-desktop">已修改 · 30 秒内自动暂存（不生成版本）</span>
+                    <span className="ta-only-mobile">已修改 · 30 秒内自动暂存</span>
+                  </span>
+                ) : null}
+                {!editing.saving && editing.error === '' && !editing.dirty && savedNo !== undefined ? (
+                  <span className="ta-editbar__status" data-testid="itinerary-edit-saved">
+                    已保存为 v{savedNo}
+                  </span>
+                ) : null}
+                {editing.canUndo ? (
                   <Button
                     size="small"
                     variant="text"
                     data-testid="itinerary-edit-undo"
-                    onClick={() => {
-                      void editingRef.current.undo();
-                    }}
+                    onClick={() => editingRef.current.undo()}
                     sx={{ minHeight: 24, py: 0, px: 0.5, fontSize: 12 }}
                   >
                     撤销
                   </Button>
                 ) : null}
-                {editing.saving ? (
-                  <span className="ta-editbar__status" data-testid="itinerary-edit-saving">
-                    正在保存…
-                  </span>
+                {editing.canRedo ? (
+                  <Button
+                    size="small"
+                    variant="text"
+                    data-testid="itinerary-edit-redo"
+                    onClick={() => editingRef.current.redo()}
+                    sx={{ minHeight: 24, py: 0, px: 0.5, fontSize: 12 }}
+                  >
+                    重做
+                  </Button>
                 ) : null}
               </>
             ) : null}
@@ -489,6 +532,31 @@ export function ItineraryTab({
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       {editControls}
+
+      {showUnsealedBanner ? (
+        <div
+          className="ta-notice ta-notice--warn"
+          data-testid="itinerary-unsealed-banner"
+          style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '8px 12px 0' }}
+        >
+          <span style={{ flex: 1, minWidth: 0 }}>
+            当前内容有未封存的修改
+            {baselineVersion ? ` · 基于 v${baselineVersion.version_no}` : ''}
+          </span>
+          {canWrite ? (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={handleSealFromBanner}
+              disabled={editing.saving}
+              data-testid="itinerary-seal-button"
+              sx={{ flex: 'none' }}
+            >
+              保存为版本
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div style={{ flex: 1, minHeight: 0 }}>
         <TripSurface

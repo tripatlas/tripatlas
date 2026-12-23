@@ -14,6 +14,7 @@
 import type { Trip, TripData } from '@tripatlas/core';
 import {
   compileTrip,
+  fingerprintTripData,
   isTripV1,
   normalizeTrip,
   tripPlanContextFromPlan,
@@ -127,6 +128,47 @@ export function makeVersion(input?: Trip | TripData, versionNo = 1): ItineraryVe
     created_at: '2031-05-01T00:00:00.000Z',
     source: 'import',
     is_active: true,
+  };
+}
+
+/** 模拟 `saveItineraryVersion` 的入参（编辑缓冲以整份 trip 提交快照/版本）。 */
+export interface MockSaveVersionInput {
+  planId: string;
+  trip?: Trip;
+  source: ItineraryVersionDetail['source'];
+  note?: string;
+  mode?: 'version' | 'snapshot';
+  baseVersionId?: string | null;
+  expectedActiveVersionId?: string | null;
+}
+
+/**
+ * 构造模拟 `saveItineraryVersion` 返回值：快照无版本号（kind = snapshot），版本号递增。
+ *
+ * @param input 提交入参
+ * @param seq 本次调用序号（从 1 起）
+ * @returns 版本/快照详情
+ */
+export function mockSaveResult(input: MockSaveVersionInput, seq: number): ItineraryVersionDetail {
+  const trip = input.trip ?? buildEditTripV1();
+  const snapshot = input.mode === 'snapshot';
+  const view = compileEditTrip(trip);
+  const context = tripPlanContextFromPlan(makePlan());
+  const compiled = compileTrip(normalizeTrip(trip, context), context);
+  return {
+    id: snapshot ? `iv_snap_${seq}` : `iv_saved_${seq}`,
+    plan_id: input.planId,
+    kind: snapshot ? 'snapshot' : 'version',
+    version_no: snapshot ? 0 : 10 + seq,
+    trip,
+    data: view,
+    phases: compiled.phases,
+    created_at: '2031-05-01T00:00:00.000Z',
+    source: input.source,
+    ...(input.note !== undefined ? { note: input.note } : {}),
+    fingerprint: fingerprintTripData(view),
+    is_active: true,
+    ...(input.baseVersionId ? { derived_from_version_id: input.baseVersionId } : {}),
   };
 }
 

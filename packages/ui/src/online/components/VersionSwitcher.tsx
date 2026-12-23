@@ -4,6 +4,9 @@
  * 导入 / 手改 / 回退 / 采纳 AI 草稿都会产生**新版本**（旧版本保留可回看），
  * 因此详情页顶部必须提供版本切换入口。
  *
+ * 【只看编号版本】下拉只列出编号版本；自动暂存的内容是未封存快照（不占版本号），
+ * 当前内容为快照时显示「当前内容（未封存）」占位，不把就旧版本误标为当前。
+ *
  * 【查看 ≠ 生效】下拉只改「看哪一版」，不动真源；
  * 要让某一版重新生效，走旁边的「设为当前」——它落一个**新版本**
  * （`source = 'restore'`，`note = 回退自 vN`），而不是原地回退。
@@ -68,7 +71,7 @@ export function VersionSwitcher({
   if (versions.length === 0) {
     return <span className="ta-muted ta-small">暂无版本</span>;
   }
-  const current = versions.find((item) => item.id === currentVersionId) ?? versions[0];
+  const current = versions.find((item) => item.id === currentVersionId) ?? null;
   const viewingHistory = Boolean(current && activeVersionId && current.id !== activeVersionId);
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -77,7 +80,9 @@ export function VersionSwitcher({
         <select
           value={current?.id ?? ''}
           disabled={disabled}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            if (event.target.value !== '') onChange(event.target.value);
+          }}
           data-testid="version-switcher"
           style={{
             border: '1px solid var(--line)',
@@ -89,6 +94,11 @@ export function VersionSwitcher({
             fontFamily: 'inherit',
           }}
         >
+          {current ? null : (
+            <option value="" disabled>
+              当前内容（未封存）
+            </option>
+          )}
           {versions.map((version) => (
             <option key={version.id} value={version.id} data-source={version.source}>
               {versionOptionLabel(version, version.id === activeVersionId)}
