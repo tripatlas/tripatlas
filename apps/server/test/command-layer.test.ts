@@ -1075,6 +1075,109 @@ describe('绑定计划命令层', () => {
     });
     expect(extraPhaseField.status).toBe(400);
   });
+
+  it('快照命令不占版本号、不进版本列表，并可封存为派生自基线的编号版本', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '快照命令计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    let revision = String(await getPlanRevision(harness, ownerToken, planId));
+    const post = (command: string, payload: Record<string, unknown>) =>
+      harness
+        .request()
+        .post(`/api/plans/${planId}/sync-commands`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ command, payload, base_revision_id: revision });
+    const itinerary = async () => {
+      const res = await harness
+        .request()
+        .get(`/api/plans/${planId}/itinerary`)
+        .set('Authorization', `Bearer ${ownerToken}`);
+      expect(res.status).toBe(200);
+      return res.body as Record<string, unknown>;
+    };
+
+    const v1res = await post('version.create', {
+      payload: buildPayload('第一版'),
+      expected_active_version_id: null,
+      source: 'manual',
+      import_level: 'L0',
+    });
+    expect(v1res.status).toBe(200);
+    const v1 = String(v1res.body['version_id']);
+    revision = String(await getPlanRevision(harness, ownerToken, planId));
+
+    const snapRes = await post('version.create', {
+      kind: 'snapshot',
+      payload: buildPayload('未封存修改'),
+      base_version_id: v1,
+      expected_active_version_id: v1,
+      source: 'manual',
+      import_level: 'L0',
+    });
+    expect(snapRes.status).toBe(200);
+    const snapshotId = String(snapRes.body['version_id']);
+    expect(snapshotId).not.toBe(v1);
+    expect(String(snapRes.body['active_version_id'])).toBe(snapshotId);
+    revision = String(await getPlanRevision(harness, ownerToken, planId));
+
+    const afterSnap = await itinerary();
+    expect((afterSnap['versions'] as Array<Record<string, unknown>>).map((v) => v['id'])).toEqual([v1]);
+    expect(afterSnap['active']).toMatchObject({
+      id: snapshotId,
+      kind: 'snapshot',
+      version_no: 0,
+      derived_from_version_id: v1,
+    });
+    expect((afterSnap['trip'] as Record<string, unknown>)['title']).toBe('未封存修改');
+
+    // 同内容快照不重复写。
+    const again = await post('version.create', {
+      kind: 'snapshot',
+      payload: buildPayload('未封存修改'),
+      base_version_id: snapshotId,
+      expected_active_version_id: snapshotId,
+      source: 'manual',
+      import_level: 'L0',
+    });
+    expect(again.status).toBe(200);
+    expect(String(again.body['version_id'])).toBe(snapshotId);
+    revision = String(await getPlanRevision(harness, ownerToken, planId));
+
+    const sealRes = await post('version.create', {
+      kind: 'version',
+      payload: buildPayload('未封存修改'),
+      base_version_id: snapshotId,
+      expected_active_version_id: snapshotId,
+      source: 'manual',
+      import_level: 'L0',
+    });
+    expect(sealRes.status).toBe(200);
+    const sealedId = String(sealRes.body['version_id']);
+    expect(sealedId).not.toBe(snapshotId);
+    expect(String(sealRes.body['active_version_id'])).toBe(sealedId);
+    revision = String(await getPlanRevision(harness, ownerToken, planId));
+
+    const afterSeal = await itinerary();
+    const versions = afterSeal['versions'] as Array<Record<string, unknown>>;
+    expect(versions).toHaveLength(2);
+    expect(versions[0]).toMatchObject({
+      id: sealedId,
+      kind: 'version',
+      version_no: 2,
+      derived_from_version_id: v1,
+    });
+    expect(afterSeal['active']).toMatchObject({ id: sealedId, kind: 'version', version_no: 2 });
+
+    // 同内容编号版本不重复生成。
+    const noop = await post('version.create', {
+      payload: buildPayload('未封存修改'),
+      expected_active_version_id: sealedId,
+      source: 'manual',
+      import_level: 'L0',
+    });
+    expect(noop.status).toBe(200);
+    expect(String(noop.body['version_id'])).toBe(sealedId);
+    expect(((await itinerary())['versions'] as unknown[])).toHaveLength(2);
+  });
 });
 
 describe('绑定计划命令层 · 协作角色权限', () => {

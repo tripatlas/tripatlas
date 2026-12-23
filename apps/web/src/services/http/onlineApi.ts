@@ -467,6 +467,7 @@ async function runBoundVersionCreate(
   }
   if (input.importLevel) payload['import_level'] = input.importLevel;
   if (input.note) payload['note'] = input.note;
+  if (input.mode) payload['kind'] = input.mode;
   const result = await executeSyncCommand(
     planId,
     'version.create',
@@ -498,6 +499,7 @@ export async function saveItineraryVersion(input: SaveItineraryVersionInput): Pr
       source: input.source,
       ...(input.importLevel ? { importLevel: input.importLevel } : {}),
       ...(input.note ? { note: input.note } : {}),
+      ...(input.mode ? { kind: input.mode } : {}),
       clientMutationId: newId('mut'),
     });
   } catch (error) {
@@ -521,6 +523,8 @@ export interface SaveItineraryVersionInput {
   baseVersionId?: string | null;
   /** 乐观并发：仅当当前生效版本等于该值时才允许写入。 */
   expectedActiveVersionId?: string | null;
+  /** 写入种类：缺省生成编号版本；snapshot 只保存未封存快照（不占版本号）。 */
+  mode?: 'version' | 'snapshot';
 }
 
 /**

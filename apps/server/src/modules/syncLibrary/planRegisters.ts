@@ -233,6 +233,10 @@ export async function exportPlanRegisters(
         ? null
         : parseJsonColumn<unknown>(rawImportReport, null, 'itinerary_versions.import_report_json', planId);
     collector.add(`itineraryVersion/${seg}/content`, {
+      kind: version['kind'] === 'snapshot' ? 'snapshot' : 'version',
+      ...(text(version['derived_from_version_id'])
+        ? { derivedFromVersionId: text(version['derived_from_version_id']) }
+        : {}),
       title,
       dayCount,
       data,

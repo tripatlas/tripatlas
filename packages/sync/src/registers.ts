@@ -108,7 +108,13 @@ export type LifecycleValue = { deleted: boolean; deletedAt: string | null };
 export type MemberProfileValue = { displayName: string; seq: number };
 export type MemberLifecycleValue = { status: MemberLifecycleStatus };
 
+export type ItineraryVersionKind = 'version' | 'snapshot';
+
 export type ItineraryVersionContentValue = {
+  /** 行种类；缺省视为编号版本，快照不占版本号。 */
+  kind?: ItineraryVersionKind;
+  /** 派生来源编号版本 ID；快照指向其基线版本。 */
+  derivedFromVersionId?: string | null;
   title: string;
   dayCount: number;
   data: CanonicalObject;
@@ -605,8 +611,17 @@ function validateItineraryVersionContent(value: CanonicalValue): CanonicalValue 
       'note',
       'createdByMemberId',
     ],
-    ['importReport'],
+    ['importReport', 'kind', 'derivedFromVersionId'],
   );
+  if (hasOwn(object, 'kind')) {
+    expectEnum(object['kind'], ['version', 'snapshot'] as const, 'itineraryVersion/content.kind');
+  }
+  if (hasOwn(object, 'derivedFromVersionId')) {
+    expectNullableString(object['derivedFromVersionId'], 'itineraryVersion/content.derivedFromVersionId');
+  }
+  if (object['kind'] === 'snapshot' && typeof object['derivedFromVersionId'] !== 'string') {
+    throw invalidValue('itineraryVersion/content 快照必须指向基线编号版本');
+  }
   expectString(object['title'], 'itineraryVersion/content.title');
   expectInteger(object['dayCount'], 'itineraryVersion/content.dayCount', 0);
   expectPlainObject(object['data'] ?? null, 'itineraryVersion/content.data');

@@ -135,7 +135,9 @@ function toUiMember(member: MemberView): import('@tripatlas/core/contracts').Mem
 function toUiVersionSummary(version: CoreVersionSummary): import('@tripatlas/core/contracts').ItineraryVersionSummary {
   return {
     id: version.id,
+    kind: version.kind ?? 'version',
     version_no: version.versionNo,
+    ...(version.derivedFromVersionId ? { derived_from_version_id: version.derivedFromVersionId } : {}),
     source: version.source,
     ...(version.importLevel ? { import_level: version.importLevel } : {}),
     ...(version.note ? { note: version.note } : {}),
@@ -583,6 +585,10 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
         source: input.source,
         ...(input.importLevel ? { importLevel: input.importLevel } : {}),
         ...(input.note ? { note: input.note } : {}),
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(input.expectedActiveVersionId !== undefined
+          ? { expectedActiveVersionId: input.expectedActiveVersionId }
+          : {}),
       });
       return toUiVersionDetail(saved);
     },

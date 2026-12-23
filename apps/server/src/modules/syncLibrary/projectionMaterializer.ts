@@ -363,6 +363,8 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
     if (contentReg.status === 'resolved') {
       const content = asObject(contentReg.value);
       if (!content) continue;
+      const kind = content['kind'] === 'snapshot' ? 'snapshot' : 'version';
+      const derivedFrom = text(content['derivedFromVersionId']);
       const data = asObject(content['data']) ?? {};
       const phases = Array.isArray(content['phases']) ? content['phases'] : [];
       const deletedAt: SqlParam =
@@ -375,21 +377,27 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
               : null;
 
       if (!existing) {
-        const maxRows = await executor.query<Row>(
-          'SELECT COALESCE(MAX(version_no), 0) AS max_no, COALESCE(MAX(display_order), 0) AS max_order FROM itinerary_versions WHERE plan_id = ?',
-          [planId],
-        );
-        const versionNo = Number(maxRows.rows[0]?.['max_no'] ?? 0) + 1;
-        const displayOrder = Number(maxRows.rows[0]?.['max_order'] ?? 0) + 1;
+        let versionNo: number | null = null;
+        let displayOrder = 0;
+        if (kind === 'version') {
+          const maxRows = await executor.query<Row>(
+            `SELECT COALESCE(MAX(version_no), 0) AS max_no, COALESCE(MAX(display_order), 0) AS max_order
+             FROM itinerary_versions WHERE plan_id = ? AND kind = 'version'`,
+            [planId],
+          );
+          versionNo = Number(maxRows.rows[0]?.['max_no'] ?? 0) + 1;
+          displayOrder = Number(maxRows.rows[0]?.['max_order'] ?? 0) + 1;
+        }
         await executor.exec(
           `INSERT INTO itinerary_versions
-             (id, plan_id, version_no, display_order, data_json, phases_json, fingerprint,
+             (id, plan_id, kind, version_no, display_order, data_json, phases_json, fingerprint,
               contract_version, renderer_version, source, import_level, import_report_json,
               derived_from_version_id, created_by, note, deleted_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             versionId,
             planId,
+            kind,
             versionNo,
             displayOrder,
             JSON.stringify(data),
@@ -400,6 +408,7 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
             String(content['source'] ?? 'manual'),
             String(content['importLevel'] ?? 'L0'),
             content['importReport'] !== undefined ? JSON.stringify(content['importReport']) : null,
+            derivedFrom,
             text(content['createdByMemberId']),
             text(content['note']),
             deletedAt,
@@ -409,10 +418,13 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
       } else {
         await executor.exec(
           `UPDATE itinerary_versions SET
-             data_json = ?, phases_json = ?, fingerprint = ?, contract_version = ?, renderer_version = ?,
-             source = ?, import_level = ?, import_report_json = ?, created_by = ?, note = ?, deleted_at = ?
+             kind = ?, derived_from_version_id = ?, data_json = ?, phases_json = ?, fingerprint = ?,
+             contract_version = ?, renderer_version = ?, source = ?, import_level = ?,
+             import_report_json = ?, created_by = ?, note = ?, deleted_at = ?
            WHERE plan_id = ? AND id = ?`,
           [
+            kind,
+            derivedFrom,
             JSON.stringify(data),
             JSON.stringify(phases),
             String(content['fingerprint'] ?? ''),

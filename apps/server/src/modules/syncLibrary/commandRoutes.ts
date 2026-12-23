@@ -219,6 +219,8 @@ const versionCreatePayloadSchema = z
     import_level: z.enum(ITINERARY_IMPORT_LEVELS).optional(),
     import_report: z.unknown().optional(),
     note: z.string().max(2000).nullable().optional(),
+    /** version=编号版本（缺省）；snapshot=未封存快照（不占版本号）。 */
+    kind: z.enum(['version', 'snapshot']).optional(),
   })
   .strict()
   .refine((value) => (value.payload !== undefined) !== (value.ops !== undefined), {
@@ -1476,10 +1478,61 @@ function projectedPlanContext(projection: PlanProjection): Record<string, unknow
   };
 }
 
-function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof versionCreatePayloadSchema>) {
+/**
+ * 快照回收的投影写入：保留当前生效行、被引用（草稿/冻结分享/派生）的行、
+ * 以及最新 1 条未被引用的快照，其余追加墓碑 lifecycle 写入。
+ */
+async function snapshotGcWrites(
+  ctx: BoundCommandContext,
+  activeId: string,
+  extraNewest: string[] = [],
+): Promise<{ register: string; value: unknown }[]> {
+  const dbRows = await ctx.tx.query<{ id: string }>(
+    `SELECT id FROM itinerary_versions
+      WHERE plan_id = ? AND kind = 'snapshot' AND deleted_at IS NULL
+      ORDER BY created_at DESC, id DESC`,
+    [ctx.planId],
+  );
+  const candidates: string[] = [];
+  for (const id of [...extraNewest, ...dbRows.rows.map((row) => String(row.id))]) {
+    if (!candidates.includes(id)) candidates.push(id);
+  }
+  const refRows = await ctx.tx.query<{ id: string | null }>(
+    `SELECT base_version_id AS id FROM drafts WHERE plan_id = ? AND base_version_id IS NOT NULL
+     UNION SELECT adopted_version_id AS id FROM drafts WHERE plan_id = ? AND adopted_version_id IS NOT NULL
+     UNION SELECT frozen_version_id AS id FROM share_links WHERE plan_id = ? AND frozen_version_id IS NOT NULL
+     UNION SELECT derived_from_version_id AS id FROM itinerary_versions
+       WHERE plan_id = ? AND derived_from_version_id IS NOT NULL`,
+    [ctx.planId, ctx.planId, ctx.planId, ctx.planId],
+  );
+  const referenced = new Set<string>();
+  for (const row of refRows.rows) if (row.id) referenced.add(String(row.id));
+
+  const writes: { register: string; value: unknown }[] = [];
+  let keptUnreferenced = false;
+  for (const id of candidates) {
+    if (id === activeId) continue;
+    if (referenced.has(id)) continue;
+    if (!keptUnreferenced) {
+      keptUnreferenced = true;
+      continue;
+    }
+    const content = versionContent(ctx.projection, id);
+    if (!content || content.kind !== 'snapshot' || versionDeleted(ctx.projection, id)) continue;
+    writes.push({
+      register: itineraryVersionRegisterPath(id, 'lifecycle'),
+      value: { deleted: true, deletedAt: ctx.now },
+    });
+  }
+  return writes;
+}
+
+async function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof versionCreatePayloadSchema>) {
   assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'version.create');
+  const kind: 'version' | 'snapshot' = payload.kind === 'snapshot' ? 'snapshot' : 'version';
   const planContext = projectedPlanContext(ctx.projection);
   let rawTrip: unknown;
+  let derivedFrom: string | null = payload.base_version_id ?? null;
   if (payload.ops) {
     const baseId =
       payload.base_version_id ??
@@ -1495,6 +1548,8 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
         '基准行程版本不存在',
       );
     }
+    // 派生关系只指向编号版本：基于快照的编辑归一到该快照的基线版本。
+    derivedFrom = base.kind === 'snapshot' ? (base.derivedFromVersionId ?? null) : baseId;
     const baseTrip = base.data as unknown;
     if (!isTripV1(baseTrip)) {
       throw AppError.validation({ reason: 'base_not_trip_v1' }, '基准版本不是行程作者态');
@@ -1518,6 +1573,7 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
           '基准行程版本不存在',
         );
       }
+      derivedFrom = base.kind === 'snapshot' ? (base.derivedFromVersionId ?? null) : payload.base_version_id;
     }
     rawTrip = payload.payload;
   }
@@ -1547,7 +1603,22 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
   };
   const versionId = newId('itin');
   const title = trip.title.trim().length > 0 ? trip.title.trim() : '未命名行程';
+
+  const activeId =
+    ctx.projection.activeVersionId && ctx.projection.activeVersionStatus === 'active'
+      ? ctx.projection.activeVersionId
+      : null;
+  const activeContent = activeId ? versionContent(ctx.projection, activeId) : undefined;
+  const activeAlive = Boolean(activeId && activeContent && !versionDeleted(ctx.projection, activeId));
+  const keepActive = (targetId: string, targetKind: 'version' | 'snapshot') => ({
+    writes: [{ register: planRegisterPath('activeVersionId'), value: targetId }],
+    result: { version_id: targetId, active_version_id: targetId, kind: targetKind },
+    auditAfter: { version_id: targetId },
+  });
+
   const content: ItineraryVersionContentValue = {
+    kind,
+    derivedFromVersionId: derivedFrom,
     title,
     dayCount: trip.days.length,
     // 只存行程作者态（唯一真源）；只读视图由读取方编译。
@@ -1556,12 +1627,73 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
     fingerprint,
     contractVersion: view.contract_version ?? CONTRACT_VERSION,
     rendererVersion: view.renderer_version ?? RENDERER_VERSION,
-    source: payload.source ?? 'import',
+    source: payload.source ?? (kind === 'snapshot' ? 'manual' : 'import'),
     importLevel: payload.import_level ?? 'L0',
     importReport: importReport as unknown as ItineraryVersionContentValue['importReport'],
-    note: payload.note?.trim() ? payload.note.trim() : null,
+    note: kind === 'snapshot' ? null : payload.note?.trim() ? payload.note.trim() : null,
     createdByMemberId: ctx.actorMemberId,
   };
+
+  if (kind === 'snapshot') {
+    if (!derivedFrom) {
+      throw AppError.validation(
+        { reason: 'snapshot_requires_version' },
+        '当前还没有编号版本，无法保存未封存的修改',
+      );
+    }
+    const baseline = versionContent(ctx.projection, derivedFrom);
+    if (!baseline || baseline.kind === 'snapshot' || versionDeleted(ctx.projection, derivedFrom)) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        { reason: 'base_version_missing', base_version_id: derivedFrom },
+        '基线行程版本不存在，无法保存未封存的修改',
+      );
+    }
+    // 改回基线内容：不新增快照，直接回到基线版本。
+    if (fingerprint === baseline.fingerprint) {
+      return {
+        writes: [
+          { register: planRegisterPath('activeVersionId'), value: derivedFrom },
+          ...(await snapshotGcWrites(ctx, derivedFrom)),
+        ],
+        result: { version_id: derivedFrom, active_version_id: derivedFrom, kind: 'version' },
+        auditAfter: { version_id: derivedFrom },
+      };
+    }
+    if (
+      activeAlive &&
+      activeContent?.kind === 'snapshot' &&
+      activeContent.fingerprint === fingerprint &&
+      activeId
+    ) {
+      return keepActive(activeId, 'snapshot');
+    }
+    return {
+      writes: [
+        { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
+        {
+          register: itineraryVersionRegisterPath(versionId, 'lifecycle'),
+          value: { deleted: false, deletedAt: null },
+        },
+        { register: planRegisterPath('activeVersionId'), value: versionId },
+        ...(await snapshotGcWrites(ctx, versionId, [versionId])),
+      ],
+      result: { version_id: versionId, active_version_id: versionId, kind: 'snapshot' },
+      auditAfter: { version_id: versionId },
+    };
+  }
+
+  // 编号版本：当前生效的已是同内容的编号版本时视为无变化；同内容快照则封存成编号版本。
+  if (
+    activeAlive &&
+    activeContent &&
+    activeContent.kind !== 'snapshot' &&
+    activeContent.fingerprint === fingerprint &&
+    activeId
+  ) {
+    return keepActive(activeId, 'version');
+  }
   return {
     writes: [
       { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
@@ -1570,13 +1702,14 @@ function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof ve
         value: { deleted: false, deletedAt: null },
       },
       { register: planRegisterPath('activeVersionId'), value: versionId },
+      ...(await snapshotGcWrites(ctx, versionId)),
     ],
-    result: { version_id: versionId, active_version_id: versionId },
+    result: { version_id: versionId, active_version_id: versionId, kind: 'version' },
     auditAfter: { version_id: versionId },
   };
 }
 
-function buildVersionSetPhases(
+async function buildVersionSetPhases(
   ctx: BoundCommandContext,
   payload: z.infer<typeof versionSetPhasesPayloadSchema>,
 ) {
@@ -1602,12 +1735,26 @@ function buildVersionSetPhases(
       '当前生效行程版本内容缺失',
     );
   }
+  // 生效的是快照时，派生版本归一到快照的基线编号版本（派生关系只指向编号版本）。
+  const baselineId =
+    active.kind === 'snapshot' ? (active.derivedFromVersionId ?? null) : activeId;
+  const baseline = baselineId ? versionContent(ctx.projection, baselineId) : undefined;
+  if (!baselineId || !baseline || baseline.kind === 'snapshot' || versionDeleted(ctx.projection, baselineId)) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'base_version_missing', base_version_id: baselineId },
+      '基线行程版本不存在，无法更新阶段',
+    );
+  }
   const versionId = newId('itin');
   const phases = payload.phases as unknown as ItineraryVersionContentValue['phases'];
   const content: ItineraryVersionContentValue = {
     ...active,
+    kind: 'version',
+    derivedFromVersionId: baselineId,
     phases,
-    note: `阶段更新（派生自 ${activeId}）`,
+    note: `阶段更新（派生自 ${baselineId}）`,
     createdByMemberId: ctx.actorMemberId,
   };
   return {
@@ -1618,9 +1765,10 @@ function buildVersionSetPhases(
         value: { deleted: false, deletedAt: null },
       },
       { register: planRegisterPath('activeVersionId'), value: versionId },
+      ...(await snapshotGcWrites(ctx, versionId)),
     ],
     result: { version_id: versionId, active_version_id: versionId, phases: payload.phases },
-    auditAfter: { version_id: versionId, derived_from: activeId },
+    auditAfter: { version_id: versionId, derived_from: baselineId },
   };
 }
 
@@ -1632,6 +1780,12 @@ function buildVersionActivate(ctx: BoundCommandContext, payload: z.infer<typeof 
   }
   if (versionDeleted(ctx.projection, payload.version_id)) {
     throw new AppError(409, 'CONFLICT', { reason: 'version_deleted', version_id: payload.version_id }, '已删除的行程版本不能设为生效');
+  }
+  if (content.kind === 'snapshot') {
+    throw AppError.validation(
+      { reason: 'snapshot_not_activatable', version_id: payload.version_id },
+      '未封存的当前内容不能设为历史版本',
+    );
   }
   return {
     writes: [{ register: planRegisterPath('activeVersionId'), value: payload.version_id }],
@@ -1646,16 +1800,38 @@ async function buildVersionDelete(ctx: BoundCommandContext, payload: z.infer<typ
   if (!content) {
     throw new AppError(404, 'NOT_FOUND', { reason: 'version_not_found', version_id: payload.version_id }, '行程版本不存在');
   }
+  if (content.kind === 'snapshot') {
+    throw AppError.validation(
+      { reason: 'snapshot_not_deletable', version_id: payload.version_id },
+      '未封存的当前内容不是历史版本，不能删除',
+    );
+  }
+  const activeIdNow = ctx.projection.activeVersionId ?? null;
+  const activeContentNow = activeIdNow ? versionContent(ctx.projection, activeIdNow) : undefined;
+  if (
+    activeIdNow &&
+    activeContentNow?.kind === 'snapshot' &&
+    activeContentNow.derivedFromVersionId === payload.version_id
+  ) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { reason: 'snapshot_baseline_in_use', version_id: payload.version_id },
+      '当前未封存内容基于该版本，不能删除',
+    );
+  }
   const writes: { register: string; value: unknown }[] = [
     {
       register: itineraryVersionRegisterPath(payload.version_id, 'lifecycle'),
       value: { deleted: true, deletedAt: ctx.now },
     },
   ];
-  let nextActive: string | null = ctx.projection.activeVersionId ?? null;
+  let nextActive: string | null = activeIdNow;
   if (nextActive === payload.version_id) {
     const remaining = await ctx.tx.query<{ id: string }>(
-      'SELECT id FROM itinerary_versions WHERE plan_id = ? AND id <> ? AND deleted_at IS NULL ORDER BY version_no DESC, id ASC LIMIT 1',
+      `SELECT id FROM itinerary_versions
+        WHERE plan_id = ? AND id <> ? AND deleted_at IS NULL AND kind = 'version'
+        ORDER BY version_no DESC, id ASC LIMIT 1`,
       [ctx.planId, payload.version_id],
     );
     nextActive = remaining.rows[0]?.id ?? null;
@@ -1979,8 +2155,16 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
     const title = trip.title.trim().length > 0 ? trip.title.trim() : '未命名行程';
     const baseVersionNo = Number(row['version_no'] ?? 0);
     const baseVersionId = typeof row['base_version_id'] === 'string' ? row['base_version_id'] : null;
+    let derivedFromVersionId = baseVersionId;
+    // 草稿基于快照时，采纳出的编号版本派生自该快照的基线编号版本。
+    const baseContent = baseVersionId ? versionContent(ctx.projection, baseVersionId) : undefined;
+    if (baseContent?.kind === 'snapshot') {
+      derivedFromVersionId = baseContent.derivedFromVersionId ?? null;
+    }
     const versionId = `itin_${sha256(`tripatlas.sync.draft-version.v1\n${ctx.planId}\n${draftId}`).slice(0, 32)}`;
     const content: ItineraryVersionContentValue = {
+      kind: 'version',
+      derivedFromVersionId,
       title,
       dayCount: trip.days.length,
       // 只存行程作者态（唯一真源）；只读视图由读取方编译。
@@ -2014,6 +2198,7 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
           value: { deleted: false, deletedAt: null },
         },
         { register: planRegisterPath('activeVersionId'), value: versionId },
+        ...(await snapshotGcWrites(ctx, versionId)),
       ],
       result: {
         draft_id: draftId,

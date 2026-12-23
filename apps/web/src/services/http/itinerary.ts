@@ -92,6 +92,10 @@ export function fromVersionSummaryWire(raw: unknown): ItineraryVersionSummary {
   if (typeof r['created_by'] === 'string' || r['created_by'] === null) {
     summary.created_by = (r['created_by'] as string | null) ?? null;
   }
+  if (r['kind'] === 'snapshot' || r['kind'] === 'version') summary.kind = r['kind'];
+  if (typeof r['derived_from_version_id'] === 'string' || r['derived_from_version_id'] === null) {
+    summary.derived_from_version_id = (r['derived_from_version_id'] as string | null) ?? null;
+  }
   return summary;
 }
 
@@ -131,6 +135,8 @@ export interface CreateVersionInput {
   clientMutationId?: string;
   /** 乐观并发：仅当当前生效版本等于该值时才允许写入。 */
   expectedActiveVersionId?: string | null;
+  /** 写入种类：缺省生成编号版本；snapshot 只保存未封存快照。 */
+  kind?: 'version' | 'snapshot';
 }
 
 /**
@@ -152,6 +158,7 @@ function toCreateVersionBody(input: CreateVersionInput): Record<string, unknown>
   }
   if (input.note && input.note.trim()) body['note'] = input.note.trim();
   if (input.clientMutationId) body['client_mutation_id'] = input.clientMutationId;
+  if (input.kind) body['kind'] = input.kind;
   return body;
 }
 
