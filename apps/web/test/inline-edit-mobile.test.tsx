@@ -122,9 +122,10 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
     expect(toggle.getAttribute('aria-label')).toBe('完成编辑');
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
 
-    const bar = screen.getByTestId('itinerary-save-bar');
-    expect(within(bar).getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
-    expect(within(bar).queryByTestId('itinerary-edit-undo')).toBeNull();
+    // 刚进入编辑态且没有修改时，不显示「已保存」提示；撤销/重做按钮仅在有历史时出现。
+    expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-undo')).toBeNull();
 
     fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
     fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
@@ -132,21 +133,22 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
     fireEvent.change(input, { target: { value: '清早飞大理' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    // 有改动时保存条显示「保存中…」和撤销，不出现重做。
-    expect(within(bar).getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
-    expect(within(bar).getByTestId('itinerary-edit-undo')).toBeTruthy();
-    expect(within(bar).queryByTestId('itinerary-edit-redo')).toBeNull();
+    // 有改动时显示「保存中…」，撤销/重做在工具栏，不出现重做。
+    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    expect(screen.getByTestId('itinerary-edit-undo')).toBeTruthy();
+    expect(screen.queryByTestId('itinerary-edit-redo')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
 
-    // 撤销后出现重做，且保存条回到「已保存」。
-    fireEvent.click(within(bar).getByTestId('itinerary-edit-undo'));
-    expect(within(bar).queryByTestId('itinerary-edit-undo')).toBeNull();
-    expect(within(bar).getByTestId('itinerary-edit-redo')).toBeTruthy();
-    expect(within(bar).getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    // 撤销后出现重做，保存状态回到「已保存」。
+    fireEvent.click(screen.getByTestId('itinerary-edit-undo'));
+    expect(screen.queryByTestId('itinerary-edit-undo')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-redo')).toBeTruthy();
+    // 尚未落库且撤销回原样时是空闲态，不误报「已保存」。
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
 
     // 重做恢复改动后防抖到期保存为快照。
-    fireEvent.click(within(bar).getByTestId('itinerary-edit-redo'));
-    expect(within(bar).getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    fireEvent.click(screen.getByTestId('itinerary-edit-redo'));
+    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
     await act(async () => {
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     });
@@ -154,7 +156,7 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
 
     expect(saveMock).toHaveBeenCalledTimes(1);
     expect(saveMock.mock.calls[0]![0].mode).toBe('snapshot');
-    expect(within(bar).getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞大理');
     expect(screen.queryByTestId('itinerary-saved-toast')).toBeNull();
     expect(screen.queryByText(/已保存为 v\d+/)).toBeNull();
@@ -181,7 +183,8 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
     });
     await flushAsync();
     expect(saveMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    // 撤销回原样且未保存过快照时回到空闲态，不显示常驻「已保存」。
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
   });
 
   it('窄屏「添加地点」是带拖拽条的底部抽屉，默认时段未定并可提交', async () => {

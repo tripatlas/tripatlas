@@ -320,7 +320,8 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('完成编辑');
     expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('1');
-    expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存');
+    // 进入编辑但尚未修改时不应提示「已保存」。
+    expect(screen.queryByTestId('draft-save-status')).toBeNull();
     expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).not.toBeNull();
 
     // 操作位于底部流程 dock，不在页头

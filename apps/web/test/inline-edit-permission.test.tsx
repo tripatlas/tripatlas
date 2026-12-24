@@ -123,8 +123,8 @@ describe('编辑权限（itinerary:write）', () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-label')).toBe('完成编辑');
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('itinerary-save-bar')).toBeTruthy();
-    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
     expect(screen.queryAllByTestId(ADD_PLACE_TESTID).length).toBeGreaterThan(0);
 
     fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));

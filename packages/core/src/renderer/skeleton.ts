@@ -204,7 +204,7 @@ ${tabRules}
 /* 景点：标题行（可点名称 + 评分 + 取舍标签） */
 .spot{display:inline;font-size:13px;font-weight:650;line-height:1.55;border:0;background:transparent;border-radius:6px;padding:0;color:var(--ink);white-space:normal;overflow-wrap:anywhere}
 .spot-link{cursor:pointer}
-.spot-link:hover,.spot-link:focus-visible{color:var(--accent);text-decoration:underline;outline:none}
+.spot-link:hover,.spot-link:focus-visible{color:inherit;text-decoration:none;outline:none}
 .spot.on{color:var(--warn-ink);background:var(--warn);box-shadow:0 0 0 3px var(--warn)}
 .spot .st{font-style:normal;color:var(--city);font-size:11.5px;margin-left:6px;font-weight:700;white-space:nowrap}
 .spot .vd{display:inline-block;font-style:normal;color:var(--accent);background:var(--soft);font-size:10.5px;font-weight:700;margin-left:5px;padding:0 6px;border-radius:999px;line-height:1.7;white-space:nowrap;vertical-align:1px}

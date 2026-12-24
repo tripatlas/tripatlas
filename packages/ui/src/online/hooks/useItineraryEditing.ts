@@ -32,6 +32,12 @@ export const AUTOSAVE_DEBOUNCE_MS = 350;
 /** 保存失败（非冲突）时的界面文案；界面在其后追加「· 重试」。 */
 export const EDIT_SNAPSHOT_ERROR = '保存失败';
 
+/** 把底层错误整理成可展示的保存失败原因，不丢失服务端/网络给出的说明。 */
+function snapshotErrorMessage(cause: unknown): string {
+  const detail = cause instanceof Error ? cause.message.trim() : typeof cause === 'string' ? cause.trim() : '';
+  return detail === '' ? `${EDIT_SNAPSHOT_ERROR}，请检查网络后重试` : `${EDIT_SNAPSHOT_ERROR}：${detail}`;
+}
+
 /** 并发冲突时的界面文案：本地修改保留，提示重试或刷新。 */
 export const EDIT_CONFLICT_ERROR = '保存失败 · 内容已在其他设备更新，请重试或刷新';
 
@@ -434,7 +440,7 @@ export function useItineraryEditing(
         failedRef.current = true;
         conflictRef.current = false;
         setCanRetry(true);
-        setError(EDIT_SNAPSHOT_ERROR);
+        setError(snapshotErrorMessage(cause));
         onErrorRef.current?.(cause instanceof Error ? cause : new Error(String(cause)));
         if (
           aliveRef.current &&

@@ -302,7 +302,7 @@ export function attachInlineEdit(
   const POINTER_HOLD_MS = 280;
   const POINTER_SLOP_PX = 8;
   const POINTER_MOUSE_SLOP_PX = 4;
-  let activeInput: HTMLInputElement | null = null;
+  let activeInput: HTMLInputElement | HTMLTextAreaElement | null = null;
   let activeNote: {
     dayNo: number;
     editor: HTMLElement;
@@ -488,13 +488,29 @@ export function attachInlineEdit(
     if (!host) return;
 
     const original = host.textContent ?? '';
-    const input = document.createElement('input');
-    input.type = 'text';
+    const input = document.createElement('textarea');
     input.value = original;
+    input.rows = 1;
     input.className = 'ti-edit-input';
     input.setAttribute('data-testid', TEXT_INPUT_TESTID);
     input.setAttribute(INJECTED_ATTRIBUTE, 'input');
-    input.style.cssText = INPUT_STYLE;
+    const hostStyle = typeof window !== 'undefined' ? window.getComputedStyle(host) : null;
+    const hostHeight = typeof host.getBoundingClientRect === 'function' ? host.getBoundingClientRect().height : 0;
+    const lineHeight = hostStyle ? Number.parseFloat(hostStyle.lineHeight) : Number.NaN;
+    const minHeight = Math.ceil(Math.max(hostHeight, Number.isFinite(lineHeight) ? lineHeight : 0));
+    const typography = hostStyle
+      ? `font-family:${hostStyle.fontFamily};font-size:${hostStyle.fontSize};font-weight:${hostStyle.fontWeight};line-height:${hostStyle.lineHeight};`
+      : '';
+    input.style.cssText =
+      INPUT_STYLE +
+      typography +
+      'resize:none;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;display:block;' +
+      (minHeight > 0 ? `min-height:${minHeight}px;` : '');
+    const autoGrow = (): void => {
+      input.style.height = 'auto';
+      const nextHeight = Math.max(minHeight, input.scrollHeight);
+      if (nextHeight > 0) input.style.height = `${nextHeight}px`;
+    };
     activeInput = input;
 
     let finished = false;
@@ -504,6 +520,7 @@ export function attachInlineEdit(
       activeInput = null;
       input.removeEventListener('keydown', onKeyDown);
       input.removeEventListener('blur', onBlur);
+      input.removeEventListener('input', autoGrow);
 
       const value = input.value;
       // 输入框是自己插进去的；把它换回原宿主元素（保留 `<p>` / `h2` 的样式与层级）。
@@ -538,8 +555,10 @@ export function attachInlineEdit(
 
     input.addEventListener('keydown', onKeyDown);
     input.addEventListener('blur', onBlur);
+    input.addEventListener('input', autoGrow);
 
     host.replaceWith(input);
+    autoGrow();
     input.focus();
     if (typeof input.select === 'function') input.select();
   };

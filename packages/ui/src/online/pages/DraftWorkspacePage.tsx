@@ -106,6 +106,11 @@ export function DraftWorkspacePage(): JSX.Element {
 
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveError, setSaveError] = useState('');
+  const [saveNoticeDismissed, setSaveNoticeDismissed] = useState(false);
+
+  useEffect(() => {
+    setSaveNoticeDismissed(false);
+  }, [saveState]);
 
   const [applyOpen, setApplyOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
@@ -623,12 +628,8 @@ export function DraftWorkspacePage(): JSX.Element {
     );
   }
 
-  const saveLabel =
-    saveState === 'saving'
-        ? '保存中…'
-      : saveState === 'error'
-        ? '保存失败'
-        : '已保存';
+  const showDraftSaveNotice =
+    canEditCanvas && saveState !== 'idle' && !saveNoticeDismissed;
   const expiryText = draft.expires_at ? formatExpiry(draft.expires_at) : '';
   const statusTone = actionable ? 'pending' : 'warn';
   const editingActive = mode === 'itinerary' && canWriteDraft && !onlyView;
@@ -647,28 +648,6 @@ export function DraftWorkspacePage(): JSX.Element {
           <span className="ta-workspace__dot ta-workspace__dot--hint" aria-hidden="true">·</span>
           <span className="ta-workspace__only-view" data-testid="draft-only-view-hint">
             <span className="ta-workspace__only-view-text">仅查看模式，点「编辑」修改草稿</span>
-          </span>
-        </>
-      ) : mode === 'itinerary' && canEditCanvas ? (
-        <>
-          <span className="ta-workspace__dot" aria-hidden="true">·</span>
-          <span className="ta-workspace__save" role="status" data-testid="draft-save-status">
-            {saveState === 'error' ? (
-              <>
-                <span className="ta-workspace__save-failed">草稿保存失败</span>
-                <span className="ta-workspace__sr" data-testid="draft-save-error">{saveError || '保存失败'}</span>
-                <button
-                  type="button"
-                  className="ta-workspace__retry"
-                  onClick={() => void flush()}
-                  data-testid="draft-save-retry"
-                >
-                  重试
-                </button>
-              </>
-            ) : (
-              <span className="ta-muted ta-workspace__save-text">草稿{saveLabel}</span>
-            )}
           </span>
         </>
       ) : null}
@@ -719,29 +698,6 @@ export function DraftWorkspacePage(): JSX.Element {
                 <span className="ta-workspace__mode-label" data-short="对比">对比</span>
               </button>
             </nav>
-            {mode === 'itinerary' && canWriteDraft ? (
-              <Button
-                size="small"
-                variant="outlined"
-                className="ta-workspace__edit-toggle ta-trip-edit-toggle"
-                startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
-                aria-label={editingActive ? '完成编辑' : '开启编辑'}
-                aria-pressed={editingActive}
-                title={editingActive ? '完成编辑，切回仅查看（修改会自动保存）' : '开启编辑，修改草稿'}
-                onClick={() => {
-                  if (editingActive) {
-                    setOnlyView(true);
-                    void flush();
-                  } else {
-                    setOnlyView(false);
-                  }
-                }}
-                data-testid="draft-only-view-toggle"
-                sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
-              >
-                <span className="ta-action-label">{editingActive ? '完成' : '编辑'}</span>
-              </Button>
-            ) : null}
           </div>
         </div>
       </div>
@@ -766,6 +722,31 @@ export function DraftWorkspacePage(): JSX.Element {
                 mapOpen={mapOpen}
                 onMapOpen={() => setMapOpen(true)}
                 onMapClose={() => setMapOpen(false)}
+                toolbarAction={
+                  canWriteDraft ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      className="ta-trip-edit-toggle"
+                      startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
+                      aria-label={editingActive ? '完成编辑' : '开启编辑'}
+                      aria-pressed={editingActive}
+                      title={editingActive ? '完成编辑，切回仅查看（修改会自动保存）' : '开启编辑，修改草稿'}
+                      onClick={() => {
+                        if (editingActive) {
+                          setOnlyView(true);
+                          void flush();
+                        } else {
+                          setOnlyView(false);
+                        }
+                      }}
+                      data-testid="draft-only-view-toggle"
+                      sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
+                    >
+                      <span className="ta-action-label">{editingActive ? '完成' : '编辑'}</span>
+                    </Button>
+                  ) : null
+                }
               />
             ) : null}
           </div>
@@ -1074,6 +1055,40 @@ export function DraftWorkspacePage(): JSX.Element {
       </Dialog>
 
       <FloatingNotices>
+        <FloatingNotice
+          open={showDraftSaveNotice}
+          tone={saveState === 'error' ? 'danger' : saveState === 'saved' ? 'success' : 'info'}
+          autoHideMs={saveState === 'saved' ? 3000 : 0}
+          onClose={() => setSaveNoticeDismissed(true)}
+          testId="draft-save-status"
+          closeTestId="draft-save-dismiss"
+          action={
+            saveState === 'error' ? (
+              <Button
+                size="small"
+                variant="text"
+                color="inherit"
+                onClick={() => void flush()}
+                data-testid="draft-save-retry"
+              >
+                重试
+              </Button>
+            ) : undefined
+          }
+        >
+          {saveState === 'error' ? (
+            <>
+              <span>草稿保存失败</span>
+              <span className="ta-workspace__sr" data-testid="draft-save-error">
+                {saveError || '保存失败'}
+              </span>
+            </>
+          ) : saveState === 'saving' ? (
+            '草稿保存中…'
+          ) : (
+            '草稿已保存'
+          )}
+        </FloatingNotice>
         <FloatingNotice
           open={!actionable && !inactiveDismissed}
           tone={statusLabel === '已过期' ? 'danger' : 'info'}

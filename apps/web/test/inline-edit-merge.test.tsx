@@ -215,7 +215,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     );
   });
 
-  it('打开输入框但没改任何内容 → 失焦提交不发请求，保存条保持「已保存」', async () => {
+  it('打开输入框但没改任何内容 → 失焦提交不发请求，也不出现保存提示', async () => {
     vi.useFakeTimers();
     saveMock.mockClear();
     const { container } = renderTab();
@@ -231,7 +231,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     await flushAsync();
 
     expect(saveMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
   });
 
   it('更改后又撤销回原样 → 不保存快照', async () => {
@@ -248,7 +248,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     await flushAsync();
 
     expect(saveMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
   });
 
   it('当前生效内容是快照 → 没有未封存横幅 / 保存为版本，仍直接编辑并自动保存快照', async () => {
@@ -289,7 +289,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     expect(screen.queryByTestId('itinerary-seal-button')).toBeNull();
     expect(screen.queryByText(/未封存/)).toBeNull();
     expect(screen.queryByText('保存为版本')).toBeNull();
-    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
 
     commitText(container, 'day:1:slot:morning', '快照也能直接改');
     await act(async () => {

@@ -407,8 +407,8 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     expect(container.querySelector('.ta-mapview--picking')).toBeNull();
     expect(session.closed).toBe(true);
     expect(overlayButton(container, 'spot', 'p2')?.getAttribute('data-geo-status')).toBe('unresolved');
-    // 取消不写入：保存条保持已保存，没有保存中 / 失败提示。
-    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    // 取消不写入：未产生保存，不出现已保存 / 保存中 / 失败提示。
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
 
     // 再次进入并确认保存

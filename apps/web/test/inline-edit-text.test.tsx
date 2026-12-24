@@ -167,7 +167,22 @@ describe('文字级就地编辑', () => {
     });
     await flushAsync();
     expect(saveMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
+  });
+
+  it('长段落文字编辑使用可自动增高的多行输入，保持原换行与高度', () => {
+    const { container } = renderTab();
+    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+    fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
+
+    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLTextAreaElement;
+    expect(input.tagName).toBe('TEXTAREA');
+    expect(input.style.whiteSpace).toBe('pre-wrap');
+    expect(input.style.resize).toBe('none');
+
+    Object.defineProperty(input, 'scrollHeight', { configurable: true, value: 132 });
+    fireEvent.input(input, { target: { value: '很长的段落文字'.repeat(20) } });
+    expect(input.style.height).toBe('132px');
   });
 
   it('当天备注显示在卡片最底部，带「备注」标签且不归入晚上时段', () => {

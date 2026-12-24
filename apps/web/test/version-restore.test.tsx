@@ -239,19 +239,20 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
 
     const preview = await screen.findByTestId('archive-preview-dialog');
     await waitFor(() => expect(getVersionDetail).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
-    const host = await waitFor(() => {
-      const el = preview.querySelector<HTMLElement>('.trip-render-host');
+    const frame = await waitFor(() => {
+      const el = preview.querySelector<HTMLIFrameElement>('iframe.ta-archive-preview__frame');
       expect(el).not.toBeNull();
       return el!;
     });
-    expect(host.className).not.toContain('trip-render-host--static');
-    expect(preview.querySelector('label[for="tab-trip"]')?.textContent).toContain('每日行程');
-    expect(preview.querySelector('label[for="tab-cost"]')?.textContent).toContain('预算');
-    expect(preview.querySelector('label[for="tab-stay"]')?.textContent).toContain('总览');
-
-    const costInput = preview.querySelector<HTMLInputElement>('#tab-cost')!;
-    fireEvent.click(preview.querySelector('label[for="tab-cost"]')!);
-    expect(costInput.checked).toBe(true);
+    const html = frame.getAttribute('srcdoc') ?? '';
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(html).toContain('for="tab-trip"');
+    expect(html).toContain('for="tab-cost"');
+    expect(html).toContain('for="tab-stay"');
+    expect(html).toContain('id="tab-cost"');
+    expect(html).toContain('trip-renderer');
+    // 预览使用独立文档，宿主弹层内不挂第二套重复的 tab id。
+    expect(preview.querySelector('#tab-cost')).toBeNull();
   });
 
   it('恢复存档调用 restoreArchive，并刷新当前行程 / 页头，显示恢复提示', async () => {

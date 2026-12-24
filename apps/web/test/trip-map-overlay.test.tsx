@@ -205,7 +205,8 @@ describe('行程操作条地图入口', () => {
 
     fireEvent.click(toggle!);
     expect(toggle!.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('itinerary-save-bar')).toBeTruthy();
+    // 进入编辑但未修改时不常驻「已保存」提示。
+    expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
 
     fireEvent.click(screen.getByTestId('itinerary-map-toggle'));
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
