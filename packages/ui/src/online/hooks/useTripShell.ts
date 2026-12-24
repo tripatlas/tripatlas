@@ -180,7 +180,8 @@ export function useTripShell(
       if (silent) return;
       setError(cause instanceof Error ? cause : new Error(String(cause)));
     } finally {
-      if (!silent && seq === bundleSeqRef.current) setLoading(false);
+      // 静默刷新也可能接替在途的显式加载（竞态序号已递增）：最新请求结束就收起加载态。
+      if (seq === bundleSeqRef.current) setLoading(false);
     }
   }, [planId, services]);
 
