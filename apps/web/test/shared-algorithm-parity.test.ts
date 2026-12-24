@@ -1,37 +1,28 @@
 ﻿/**
- * 共享算法薄透传 · 口径一致性回归。
+ * 共享在线 UI 薄适配口径回归。
  * ---------------------------------------------------------------
- * 【要保证的事】
- * 共享在线 UI 的分摊 / 结算包装函数（`@tripatlas/ui/online`）与**直接调用共享包**
- * 产出的结果**逐位相等**。
- *
- * 【为什么重要】本地模式（后端未就绪）与在线模式（服务端算完再下发）
- * 必须给出**同一个答案**。一旦前端包装层对共享算法的返回结构做了
- * 改名或裁剪，两条路径就会悄悄分叉 —— 而这种分叉在界面上极难被发现。
- *
- * 【护栏】本文件对每个包装函数都做**严格相等**断言（`toEqual`），
- * 只要有人再把包装层改成「重新组装结构」，立刻转红。
+ * 验证包装层在转换份额、付款人与日期映射后，结果与直接调用共享包逐位相等；
+ * 直接透传给共享包的函数不重复做同义比较。
  */
 
 import { describe, expect, it } from 'vitest';
 import {
+  attachPhaseBudgets,
   attributeExpensePhase,
   derivePhases,
   deriveStayBases,
   type PhaseAttribution,
 } from '@tripatlas/core/phase';
 import {
-  personalStats,
   settle,
   splitEqual,
   splitByRatio,
   type Share,
 } from '@tripatlas/core/split';
 import { summarizeBudget } from '@tripatlas/core/budget';
-import type { Expense, Member, TripData } from '@tripatlas/core/types';
+import type { Expense, TripData } from '@tripatlas/core/types';
 import {
   computeExpensePhase,
-  computePersonalStats,
   computeSettlement,
   computeShares,
   sharesToRecord,
@@ -48,13 +39,6 @@ const TRIP: TripData = buildReferenceTrip();
 
 /** 阶段（住宿基地推导）。 */
 const PHASES = derivePhases(deriveStayBases(TRIP), TRIP.days);
-
-/** 成员。 */
-const MEMBERS: Member[] = [
-  { id: 'a', user_id: 'u_a', plan_id: 'p', display_name: '张三', role: 'owner', contact: 'none', joined_at: '2026-01-01T00:00:00.000Z', status: 'active' },
-  { id: 'b', user_id: 'u_b', plan_id: 'p', display_name: '李四', role: 'admin', contact: 'none', joined_at: '2026-01-01T00:00:00.000Z', status: 'active' },
-  { id: 'c', user_id: 'u_c', plan_id: 'p', display_name: '王五', role: 'participant', contact: 'none', joined_at: '2026-01-01T00:00:00.000Z', status: 'active' },
-];
 
 /** 账单（含一笔跨阶段日）。 */
 const EXPENSES: Expense[] = [
@@ -161,7 +145,7 @@ describe('共享算法薄透传 · 口径一致性', () => {
     expect(Object.values(record).reduce((sum, value) => sum + value, 0)).toBe(total);
   });
 
-  it('computeSettlement 与共享包 settle 逐位相等', () => {
+  it('computeSettlement 与共享包 settle 逐位相等且结算平衡', () => {
     const shareList = EXPENSES.flatMap((expense) =>
       Object.entries(expense.shares).map(([member_id, amount]) => ({ member_id, amount })),
     );
@@ -169,17 +153,20 @@ describe('共享算法薄透传 · 口径一致性', () => {
     for (const expense of EXPENSES) {
       payers[expense.payer_id] = (payers[expense.payer_id] ?? 0) + (expense.amount_cny ?? expense.amount);
     }
-    expect(computeSettlement(EXPENSES)).toEqual(settle(shareList, payers));
+    const settlement = computeSettlement(EXPENSES);
+    expect(settlement).toEqual(settle(shareList, payers));
+    expect(settlement.balanced).toBe(true);
+    expect(Object.values(settlement.net).reduce((sum, value) => sum + value, 0)).toBe(0);
   });
 
-  it('computePersonalStats 与共享包 personalStats 逐位相等', () => {
-    expect(computePersonalStats(EXPENSES, MEMBERS)).toEqual(
-      personalStats(EXPENSES, MEMBERS),
-    );
-  });
-
-  it('阶段预算回填 attachPhaseBudgets 与 summarizeBudget 的口径一致', () => {
-    const summary = summarizeBudget(TRIP.budget_items, TRIP.meta.travelers);
-    expect(summary.item_count).toBe(TRIP.budget_items.length);
+  it('阶段预算回填 attachPhaseBudgets 汇总到行程预算总额', () => {
+    const attached = attachPhaseBudgets(PHASES, TRIP.budget_items);
+    expect(attached).toHaveLength(PHASES.length);
+    for (const phase of attached) {
+      expect(phase.budget_total_low ?? 0).toBeGreaterThanOrEqual(0);
+      expect(phase.budget_total_high ?? 0).toBeGreaterThanOrEqual(phase.budget_total_low ?? 0);
+    }
+    const totalLow = attached.reduce((sum, phase) => sum + (phase.budget_total_low ?? 0), 0);
+    expect(totalLow).toBe(summarizeBudget(TRIP.budget_items, TRIP.meta.travelers).low);
   });
 });

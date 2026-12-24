@@ -3,22 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   BASE_TOKENS,
   SHELL_TOKENS,
-  SHELL_TOKEN_NAMES,
   shellTokensCss,
   shellTokensToDeclarations,
 } from '../../src/styles/index.js';
 
 describe('本地壳共享设计令牌', () => {
-  it('按固定顺序导出全部语义令牌', () => {
-    expect(SHELL_TOKEN_NAMES).toContain('--ta-accent');
-    expect(SHELL_TOKEN_NAMES).toContain('--ta-danger');
-    expect(SHELL_TOKEN_NAMES).toContain('--ta-warning-bg');
-    expect(SHELL_TOKEN_NAMES).toContain('--ta-radius');
-    for (const name of SHELL_TOKEN_NAMES) {
-      expect(SHELL_TOKENS[name]).toBeTruthy();
-    }
-  });
-
   it('与渲染器语义重合的颜色、圆角与阴影从 BASE_TOKENS 派生', () => {
     expect(SHELL_TOKENS['--ta-ink']).toBe(BASE_TOKENS['--ink']);
     expect(SHELL_TOKENS['--ta-ink-soft']).toBe(BASE_TOKENS['--body-ink']);

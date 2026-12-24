@@ -31,8 +31,9 @@ describe('B2 · 均分余数确定性', () => {
 
   it('顺序固定、可复现：多次调用结果完全一致', () => {
     const first = splitEqual(100, ['a', 'b', 'c']);
-    const second = splitEqual(100, ['a', 'b', 'c']);
-    expect(first).toEqual(second);
+    for (let i = 0; i < 50; i += 1) {
+      expect(splitEqual(100, ['a', 'b', 'c'])).toEqual(first);
+    }
   });
 
   it('显式 order 决定余数归属（同样输入 → 同样输出）', () => {
@@ -42,9 +43,18 @@ describe('B2 · 均分余数确定性', () => {
     expect(splitEqual(100, ['a', 'b', 'c'], ['c', 'b', 'a'])).toEqual(shares);
   });
 
-  it('整数除法时没有余数', () => {
-    const shares = splitEqual(300, ['a', 'b', 'c']);
-    expect(shares.map((s) => s.amount)).toEqual([100, 100, 100]);
+  it('整数除法时没有余数；负数总额（退款）同样满足 Σ === 总额', () => {
+    expect(splitEqual(300, ['a', 'b', 'c']).map((s) => s.amount)).toEqual([100, 100, 100]);
+    expect(sumShares(splitEqual(-100, ['a', 'b', 'c']))).toBe(-100);
+  });
+
+  it('不同总额与人数组合下 Σ 恒等于总额', () => {
+    for (let total = 0; total <= 300; total += 1) {
+      for (let n = 1; n <= 8; n += 1) {
+        const ids = Array.from({ length: n }, (_, i) => `m${i}`);
+        expect(sumShares(splitEqual(total, ids))).toBe(total);
+      }
+    }
   });
 });
 
@@ -79,10 +89,24 @@ describe('B2 · 其他分摊方式', () => {
     expect(sumShares(shares)).toBe(100);
   });
 
-  it('按比例：Σ === 总额', () => {
-    const shares = splitByRatio(100, { a: 50, b: 30, c: 20 }, ['a', 'b', 'c']);
+  it('按比例：整除时按权重精确分配', () => {
+    const shares = splitByRatio(1000, { a: 1, b: 2, c: 7 }, ['a', 'b', 'c']);
+    expect(shares.map((s) => s.amount)).toEqual([100, 200, 700]);
+    expect(sumShares(shares)).toBe(1000);
+  });
+
+  it('按比例：余数按固定顺序补齐，Σ === 总额', () => {
+    const shares = splitByRatio(100, { a: 1, b: 1, c: 1 }, ['a', 'b', 'c']);
+    expect(shares.map((s) => s.amount)).toEqual([34, 33, 33]);
     expect(sumShares(shares)).toBe(100);
-    expect(shares[0]?.amount).toBe(50);
+    expect(sumShares(splitByRatio(100, { a: 50, b: 30, c: 20 }, ['a', 'b', 'c']))).toBe(100);
+  });
+
+  it('按比例：不同总额与权重下 Σ 恒等于总额，零权重抛错', () => {
+    for (let total = 1; total <= 120; total += 1) {
+      expect(sumShares(splitByRatio(total, { a: 3, b: 5, c: 7 }, ['a', 'b', 'c']))).toBe(total);
+    }
+    expect(() => splitByRatio(100, { a: 0, b: 0 })).toThrow();
   });
 
   it('排除成员：被排除者份额为 0，其余均分且 Σ === 总额', () => {
@@ -90,6 +114,12 @@ describe('B2 · 其他分摊方式', () => {
     expect(sumShares(shares)).toBe(100);
     expect(shares.find((s) => s.member_id === 'c')?.amount).toBe(0);
     expect(shares.find((s) => s.member_id === 'a')?.amount).toBe(50);
+    expect(shares.find((s) => s.member_id === 'b')?.amount).toBe(50);
+  });
+
+  it('排除全部成员时无人承担份额', () => {
+    const shares = splitExcludeAll(100, ['a', 'b'], ['a', 'b'], ['a', 'b']);
+    expect(shares.every((share) => share.amount === 0)).toBe(true);
   });
 });
 
@@ -112,15 +142,53 @@ describe('B2 · 结算最少转账（贪心净额抵消）', () => {
     expect(result.net).toEqual({ A: 500, B: -200, C: -300 });
   });
 
-  it('自检：Σ net === 0', () => {
-    const result = settle([{ member_id: 'A', amount: 100 }], { A: 100 });
-    expect(result.balanced).toBe(true);
-    expect(Object.values(result.net).reduce((acc, v) => acc + v, 0)).toBe(0);
+  it('转账后所有人净额归零，且多组样例 Σ net === 0', () => {
+    const result = settle(
+      [
+        { member_id: 'A', amount: 100 },
+        { member_id: 'B', amount: 200 },
+        { member_id: 'C', amount: 300 },
+      ],
+      { A: 600, B: 0, C: 0 },
+    );
+    const after: Record<string, number> = { ...result.net };
+    for (const transfer of result.transfers) {
+      after[transfer.from] = (after[transfer.from] ?? 0) + transfer.amount;
+      after[transfer.to] = (after[transfer.to] ?? 0) - transfer.amount;
+    }
+    expect(Object.values(after)).toEqual([0, 0, 0]);
+
+    const cases: Array<[Array<{ member_id: string; amount: number }>, Record<string, number>]> = [
+      [[{ member_id: 'A', amount: 100 }], { A: 100 }],
+      [[{ member_id: 'A', amount: 100 }], { B: 100 }],
+      [
+        [
+          { member_id: 'A', amount: 100 },
+          { member_id: 'B', amount: 200 },
+          { member_id: 'C', amount: 300 },
+        ],
+        { A: 600 },
+      ],
+      [
+        [
+          { member_id: 'A', amount: 3333 },
+          { member_id: 'B', amount: 3333 },
+          { member_id: 'C', amount: 3334 },
+        ],
+        { A: 5000, B: 5000 },
+      ],
+    ];
+    for (const [shares, payers] of cases) {
+      const settled = settle(shares, payers);
+      expect(Object.values(settled.net).reduce((acc, value) => acc + value, 0)).toBe(0);
+      expect(settled.balanced).toBe(true);
+    }
   });
 
   it('已结清时无需转账', () => {
     const result = settle([{ member_id: 'A', amount: 100 }], { A: 100 });
     expect(result.transfers).toHaveLength(0);
+    expect(result.net['A']).toBe(0);
   });
 });
 
@@ -197,5 +265,12 @@ describe('B2 · 双人均口径', () => {
     const stats = personalStats(expenses, members);
     expect(stats.same).toBe(true);
     expect(stats.team_per_capita).toBe(stats.share_per_capita);
+  });
+
+  it('空团队返回全 0，不抛错', () => {
+    const stats = personalStats([], []);
+    expect(stats.member_count).toBe(0);
+    expect(stats.team_total).toBe(0);
+    expect(stats.share_total).toBe(0);
   });
 });

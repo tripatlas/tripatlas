@@ -70,6 +70,12 @@ describe('D · 改动骨架特征后结果不同', () => {
     const tampered = html.replace('</aside>', '<div class="injected"></div></aside>');
     expect(computeSkeletonFingerprint(tampered)).not.toBe(computeSkeletonFingerprint(html));
   });
+
+  it('改动骨架锚点 id → 指纹变化', () => {
+    const tampered = html.replace('id="map" data-sk="map"', 'id="map2" data-sk="map"');
+    expect(tampered).not.toBe(html);
+    expect(computeSkeletonFingerprint(tampered)).not.toBe(computeSkeletonFingerprint(html));
+  });
 });
 
 /**
@@ -101,6 +107,43 @@ describe('D · 指纹只覆盖骨架，不含数据', () => {
     );
   });
 
+  it('改坐标/预算上限/槽位/餐食/口碑，或增删地点、住宿、提醒、路线 → 指纹不变', () => {
+    const sampleHTML = html;
+    const sampleFingerprint = computeSkeletonFingerprint(sampleHTML);
+    const after = (mutate: (data: ReturnType<typeof loadReferenceTrip>) => void): string => {
+      const changed = loadReferenceTrip();
+      mutate(changed);
+      return computeSkeletonFingerprint(renderTripHtml(changed));
+    };
+
+    expect(after((data) => { data.places[0]!.lat = 1.234; })).toBe(sampleFingerprint);
+    expect(after((data) => { data.budget_items[0]!.high = 100000; })).toBe(sampleFingerprint);
+    expect(after((data) => { data.days[0]!.slots.morning = '新的上午安排'; })).toBe(sampleFingerprint);
+    expect(after((data) => { Object.values(data.meals)[0]!.text = '新的餐食文案'; })).toBe(sampleFingerprint);
+    expect(
+      after((data) => {
+        const key = Object.keys(data.ratings)[0]!;
+        data.ratings[key]!.evidence = '新的口碑依据';
+      }),
+    ).toBe(sampleFingerprint);
+    expect(
+      after((data) => { data.places.push({ key: 'zz', name: '新地点', type: 'spot' }); }),
+    ).toBe(sampleFingerprint);
+    expect(
+      after((data) => { data.stays.push({ city: '新城市', nights: 1 }); }),
+    ).toBe(sampleFingerprint);
+    expect(
+      after((data) => { data.reminders.push({ category: '风险', content: '正文' }); }),
+    ).toBe(sampleFingerprint);
+    expect(
+      after((data) => {
+        data.overview.route = (data.overview.route ?? []).map((node, index) =>
+          index === 0 ? { ...node, name: '新节点' } : node,
+        );
+      }),
+    ).toBe(sampleFingerprint);
+  });
+
   it('指纹 Manifest 不含数据区内容（只含版本 / CSS / bundle / 骨架 / 锚点）', () => {
     const manifest = buildSkeletonManifest(html);
     expect(Object.keys(manifest).sort()).toEqual([
@@ -130,6 +173,7 @@ describe('D · 样式令牌（L3）改动不影响指纹', () => {
 describe('D · 指纹比对', () => {
   it('声明指纹与复算指纹一致 → matched', () => {
     const declared = /fingerprint=(sha256:[0-9a-f]{64})/.exec(html)?.[1] ?? null;
+    expect(computeSkeletonFingerprint(html)).toBe(declared);
     const comparison = compareSkeletonFingerprint(html, declared);
     expect(comparison.matched).toBe(true);
     expect(comparison.actual).toBe(declared);
@@ -153,5 +197,11 @@ describe('D · 指纹比对', () => {
     expect(manifest.shell_hash).toMatch(/^sha256:/);
     expect(manifest.anchors).toContain('app');
     expect(manifest.anchors).toContain('map');
+  });
+
+  it('骨架标记缺失时可从诊断结果定位', () => {
+    const tampered = html.replace(' data-sk="daylist"', '');
+    const comparison = compareSkeletonFingerprint(tampered, null);
+    expect(comparison.missingMarkers).toContain('daylist');
   });
 });

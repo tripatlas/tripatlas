@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   attributeExpensePhase,
+  buildDateToDayResolver,
   derivePhases,
   deriveStayBases,
   findPhaseForDay,
@@ -77,6 +78,13 @@ describe('C · 跨阶段日归前一阶段并标记', () => {
     expect(findPhaseForDay(phases, 6).cross_phase).toBe(false);
     expect(findPhaseForDay(phases, 9).phase?.id).toBe('phase-3');
   });
+
+  it('全行程仅 D5、D8 为跨阶段日', () => {
+    const crossDays = trip.days
+      .map((day) => day.day_no)
+      .filter((dayNo) => findPhaseForDay(phases, dayNo).cross_phase);
+    expect(crossDays).toEqual([5, 8]);
+  });
 });
 
 describe('C · 账单阶段归属', () => {
@@ -99,6 +107,26 @@ describe('C · 账单阶段归属', () => {
     const attribution = attributeExpensePhase(baseExpense, phases, { dayNo: 5 });
     expect(attribution.phase_id).toBe('phase-1');
     expect(attribution.phase_auto).toBe(true);
+    expect(attribution.is_cross_phase_day).toBe(true);
+
+    const d8 = attributeExpensePhase(baseExpense, phases, { dayNo: 8 });
+    expect(d8.phase_id).toBe('phase-2');
+    expect(d8.is_cross_phase_day).toBe(true);
+
+    const nonCross = attributeExpensePhase(baseExpense, phases, { dayNo: 3 });
+    expect(nonCross.phase_id).toBe('phase-1');
+    expect(nonCross.is_cross_phase_day).toBe(false);
+  });
+
+  it('按发生日期解析到行程日并归属阶段', () => {
+    const resolve = buildDateToDayResolver(trip.days);
+    expect(resolve('2031-05-01')).toBe(1);
+    expect(resolve('2031-05-09')).toBe(9);
+    expect(resolve('2027-03-01')).toBeUndefined();
+
+    const attribution = attributeExpensePhase(baseExpense, phases, { dateToDayNo: resolve });
+    expect(attribution.day_no).toBe(5);
+    expect(attribution.phase_id).toBe('phase-1');
     expect(attribution.is_cross_phase_day).toBe(true);
   });
 

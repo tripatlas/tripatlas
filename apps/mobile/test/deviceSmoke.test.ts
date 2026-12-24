@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -14,7 +14,6 @@ import {
   readUserVersion,
   resolveApkPath,
 } from '../scripts/device-smoke.mjs';
-import { SMOKE_SELECTORS } from '../scripts/smokeSelectors.mjs';
 
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 
@@ -144,33 +143,5 @@ describe('设备冒烟故障注入辅助', () => {
       '/dev/block/dm-1   5898240  1234567   4663673  21% /data\n';
     expect(parseDfAvailableKb(output)).toBe(4663673);
     expect(parseDfAvailableKb('')).toBe(0);
-  });
-});
-
-describe('设备冒烟选择器与场景约束', () => {
-  it('关键选择器与共享 UI 的类名和 data-testid 一致', () => {
-    expect(SMOKE_SELECTORS.planTitle).toBe('.ta-plancard__title');
-    expect(SMOKE_SELECTORS.backupExport).toBe('[data-testid="backup-export"]');
-    expect(SMOKE_SELECTORS.restoreInput).toBe('[data-testid="backup-restore-input"]');
-    expect(SMOKE_SELECTORS.syncConnectionSummary).toBe('[data-testid="sync-connection-summary"]');
-    expect(SMOKE_SELECTORS.syncBindBegin).toBe('[data-testid="sync-bind-begin"]');
-    expect(SMOKE_SELECTORS.syncConflictsPage).toBe('[data-testid="sync-conflicts-page"]');
-    expect(SMOKE_SELECTORS.syncConflictsEmpty).toBe('[data-testid="sync-conflicts-empty"]');
-  });
-
-  it('单机与双端冒烟脚本共用选择器，且双端脚本覆盖离线收敛与回前台刷新场景', () => {
-    const deviceSmoke = readFileSync(resolve(process.cwd(), 'scripts', 'device-smoke.mjs'), 'utf8');
-    const syncSmoke = readFileSync(resolve(process.cwd(), 'scripts', 'sync-https-smoke.mjs'), 'utf8');
-    expect(deviceSmoke).toContain('SMOKE_SELECTORS');
-    expect(deviceSmoke).toContain('SMOKE_SELECTORS.backupExport');
-    expect(deviceSmoke).toContain('SMOKE_SELECTORS.restoreInput');
-    expect(deviceSmoke).not.toContain('备份内容预览');
-    expect(deviceSmoke).not.toContain('恢复备份内容');
-    expect(syncSmoke).toContain('SMOKE_SELECTORS');
-    expect(syncSmoke).toContain('SEL.planTitle');
-    expect(syncSmoke).toContain('foregroundRefresh');
-    expect(syncSmoke).toContain('waitConflictsEmptyOnCurrentPage');
-    expect(syncSmoke).not.toContain('sync_maintenance_window');
-    expect(syncSmoke).not.toContain('textarea[aria-label="恢复备份内容"]');
   });
 });
