@@ -57,12 +57,14 @@ const {
 
 const saveMock = vi.mocked(saveItineraryVersion);
 
-/** 渲染行程 Tab（写权限直接可编辑）。 */
+/** 渲染行程 Tab（写权限点「编辑」进入编辑态）。 */
 function renderTab(): { container: HTMLElement } {
   const shell = makeShell(makeVersion(buildEditTrip()));
-  return render(
+  const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
+  fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+  return utils;
 }
 
 /** 在正文输入框里输入新文本并回车提交。 */
@@ -149,8 +151,8 @@ describe('保存失败保留修改并可重试', () => {
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('两次失败也保留');
-    // 没有全局编辑开关 / 封存按钮。
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    // 编辑态保持开启，且没有封存按钮。
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('itinerary-seal-button')).toBeNull();
   });
 });

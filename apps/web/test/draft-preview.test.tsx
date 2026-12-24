@@ -373,6 +373,10 @@ describe('应用草稿 · 预览与提交', () => {
     const { container } = renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await waitFor(() => {
+      expect(container.querySelector('[data-eid="day:1:slot:morning"]')).not.toBeNull();
+    });
+    fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
+    await waitFor(() => {
       const host = container.querySelector<HTMLElement>('.trip-render-host');
       expect(host?.getAttribute('data-ta-editing')).toBe('1');
       expect(container.querySelector('[data-eid="day:1:slot:morning"]')).not.toBeNull();

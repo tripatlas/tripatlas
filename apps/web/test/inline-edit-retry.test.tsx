@@ -69,9 +69,11 @@ const bundleMock = vi.mocked(getItineraryBundle);
 
 function renderTab(): { container: HTMLElement } {
   const shell = makeShell(makeVersion(buildEditTripV1()));
-  return render(
+  const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
+  fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+  return utils;
 }
 
 function editMorning(container: HTMLElement, text: string): void {

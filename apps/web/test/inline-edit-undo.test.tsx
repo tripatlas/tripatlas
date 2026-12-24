@@ -62,9 +62,11 @@ const restoreMock = vi.mocked(restoreItineraryVersion);
 function renderTab(): { container: HTMLElement } {
   const version = makeVersion(buildEditTrip());
   const shell = makeShell(version);
-  return render(
+  const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
+  fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+  return utils;
 }
 
 function editMorning(container: HTMLElement, text: string): void {
@@ -84,10 +86,10 @@ describe('编辑会话内撤销 / 重做', () => {
   it('撤销与重做即时生效，结果随自动保存落库，不调用历史回退', async () => {
     const { container } = renderTab();
 
-    // 没有改动：没有撤销 / 重做入口，也没有全局编辑开关。
+    // 没有改动：没有撤销 / 重做入口；编辑开关处于开启状态。
     expect(screen.queryByTestId('itinerary-edit-undo')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-redo')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
 
     editMorning(container, '清早飞大理');
 
@@ -153,7 +155,7 @@ describe('编辑会话内撤销 / 重做', () => {
       compileEditTrip(saveMock.mock.calls[2]![0].trip as Parameters<typeof compileEditTrip>[0]).days[0]!.slots
         .morning,
     ).toBe('清早飞大理');
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText(/v\d+/)).toBeNull();
   });
 });

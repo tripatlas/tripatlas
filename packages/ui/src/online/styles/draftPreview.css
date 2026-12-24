@@ -879,11 +879,13 @@
   }
 }
 
-/* 草稿对比：对比对象切换与摘要 */
-.ta-workspace__compare-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-.ta-compare-target{display:inline-flex;align-items:center;gap:4px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
-.ta-compare-target__btn{border:0;border-radius:999px;background:transparent;color:var(--sub);font:inherit;font-size:12px;font-weight:600;line-height:1.4;padding:7px 12px;cursor:pointer;min-height:32px}
-.ta-compare-target__btn--on{background:var(--ink);color:var(--card)}
+/* 草稿对比：对比对象为安静的内联两项切换，不再使用独立胶囊容器 */
+.ta-workspace__compare-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.ta-compare-target{display:inline-flex;align-items:center;gap:2px;max-width:100%}
+.ta-compare-target__btn{position:relative;border:0;border-radius:0;background:transparent;color:var(--sub);font:inherit;font-size:12.5px;font-weight:600;line-height:1.4;padding:6px 2px;cursor:pointer;min-height:32px;white-space:nowrap}
+.ta-compare-target__btn + .ta-compare-target__btn{margin-left:14px}
+.ta-compare-target__btn--on{color:var(--ink)}
+.ta-compare-target__btn--on::after{content:'';position:absolute;left:0;right:0;bottom:2px;height:2px;border-radius:2px;background:var(--accent)}
 .ta-compare-target__btn:disabled{opacity:.45;cursor:default}
 .ta-review-tab__count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700}
 .ta-review-tab--on .ta-review-tab__count{background:var(--ink);color:var(--card)}
@@ -898,9 +900,11 @@
 .ta-diff-removed{color:var(--warn-ink)}
 .ta-diff-changed{color:var(--ink)}
 @media (max-width:768px){
-  .ta-workspace__compare-head{justify-content:center}
+  .ta-workspace__compare-head{justify-content:flex-start}
   .ta-compare-target{max-width:100%;overflow-x:auto}
-  .ta-compare-target__btn{min-height:44px;padding:7px 12px}
+  .ta-compare-target__btn{min-height:44px;padding:8px 2px}
+  .ta-compare-target__btn + .ta-compare-target__btn{margin-left:16px}
+  .ta-compare-target__btn--on::after{bottom:6px}
   .ta-compare-summary{padding:10px 12px;gap:10px}
   .ta-compare-summary__action .MuiButton-root{min-height:44px;padding:0 12px;border-radius:12px}
 }
@@ -947,6 +951,9 @@
   .ta-workspace__heading{flex-wrap:nowrap;white-space:nowrap;overflow:hidden;row-gap:0}
   .ta-workspace__trip-title{font-size:16.5px;line-height:1.3}
   .ta-workspace__subline{gap:5px;row-gap:0;min-height:16px}
+  /* 移动端页头已有明确「编辑」按钮，说明与分隔点不再挤占副标题空间 */
+  .ta-workspace__only-view,
+  .ta-workspace__dot--hint{display:none}
   .ta-workspace__status{height:17px;min-height:17px;padding:0 5px;font-size:10px}
   .ta-draft-privacy,.ta-workspace__save,.ta-workspace__only-view{font-size:11px}
   .ta-workspace__actions{gap:4px}
@@ -955,30 +962,26 @@
   .ta-workspace .ta-workspace__edit-toggle.MuiButton-root{min-height:36px;height:36px;padding:0 12px;font-size:12.5px}
 }
 
-/* 与 16a2a45 草稿工作台一致：页头右侧（桌面）/标题下方（移动）为胶囊分段切换；
-   编辑用铅笔放在内容工具栏（地图旁），底部操作保持悬浮胶囊，内容区预留滚动空间。 */
-.ta-workspace__headrow{max-width:920px;margin:0 auto;display:flex;align-items:center;gap:12px;min-width:0}
-.ta-workspace__headrow .ta-page-header{flex:1 1 auto;min-width:0;margin-bottom:0;align-items:center;gap:8px}
-.ta-workspace__headrow .ta-workspace__modes{display:inline-flex;align-items:center;flex:none;gap:2px;padding:3px}
-.ta-workspace__headrow .ta-workspace__mode{min-height:32px;padding:0 14px;font-size:12.5px;border:0;background:transparent;box-shadow:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+/* 页头单行：返回 + 标题在左，行程/对比与编辑开关并排放在标题右侧（桌面与移动同一结构）。 */
+.ta-workspace__headrow{max-width:920px;margin:0 auto;display:flex;align-items:center;gap:10px;min-width:0}
+.ta-workspace__headrow .ta-page-header{flex:1 1 auto;min-width:0;margin-bottom:0;align-items:center;gap:6px;flex-wrap:nowrap}
+.ta-workspace__head-actions{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0}
+.ta-workspace__headrow .ta-workspace__modes{display:inline-flex;align-items:center;flex:none;gap:1px;padding:0;width:auto;overflow:hidden}
+.ta-workspace__headrow .ta-workspace__mode{min-height:32px;height:32px;padding:0 12px;font-size:12.5px;border:0;background:transparent;box-shadow:none;cursor:pointer;-webkit-appearance:none;appearance:none}
 .ta-workspace__headrow .ta-workspace__mode--on,.ta-workspace__headrow .ta-workspace__mode--on:hover{background:var(--card);color:var(--ink);box-shadow:0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent)}
+.ta-workspace__head-actions .ta-workspace__edit-toggle.MuiButton-root{flex:none;min-width:0;min-height:32px;height:32px;padding:0 10px;font-size:12.5px;border-radius:10px;white-space:nowrap}
+.ta-workspace__head-actions .ta-workspace__edit-toggle .MuiButton-startIcon{margin-right:4px;margin-left:0}
 .ta-workspace__preview .trip-render-host #side .panel{padding-bottom:116px !important}
-.ta-workspace .ta-workspace__edit-toggle.MuiButton-root{flex:none;min-width:0;min-height:32px;height:32px;padding:0 10px;font-size:12px;white-space:nowrap}
 .ta-workspace__compare{padding-bottom:112px}
 
 @media (max-width:768px){
-  .ta-workspace__headrow{flex-direction:column;align-items:stretch;gap:6px}
-  .ta-workspace__headrow .ta-page-header{width:100%;gap:4px}
-  .ta-workspace__headrow .ta-workspace__modes{display:flex;width:100%;box-sizing:border-box;gap:2px;padding:2px}
-  .ta-workspace__headrow .ta-workspace__mode{flex:1 1 0;min-height:32px;padding:0 8px;font-size:13px}
-  .ta-workspace__headrow .ta-workspace__mode-label{font-size:13px}
-  .ta-workspace__headrow .ta-workspace__mode-label::after{content:none}
+  .ta-workspace__headrow{flex-direction:row;align-items:center;gap:4px}
+  .ta-workspace__headrow .ta-page-header{flex:1 1 0;width:auto;gap:2px}
+  .ta-workspace__head-actions{gap:4px}
+  .ta-workspace__headrow .ta-workspace__modes{display:inline-flex;width:auto;flex:none;box-sizing:border-box;gap:1px;padding:0;border-radius:999px;background:var(--bg);overflow:hidden}
+  .ta-workspace__headrow .ta-workspace__mode{flex:none;min-height:44px;height:44px;padding:0 10px;font-size:12px;border-radius:999px;border:0;background:transparent;box-shadow:none}
+  .ta-workspace__headrow .ta-workspace__mode--on,.ta-workspace__headrow .ta-workspace__mode--on:hover{background:var(--card);color:var(--ink);box-shadow:0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent)}
+  .ta-workspace__head-actions .ta-workspace__edit-toggle.MuiButton-root{min-height:44px;height:44px;padding:0 10px;font-size:12.5px;border-radius:999px}
   .ta-workspace__preview .trip-render-host{padding-bottom:108px}
   .ta-workspace .ta-workspace__compare{padding:0 10px 112px}
-  .ta-workspace .ta-workspace__edit-toggle.MuiButton-root{min-height:44px;height:44px;padding:0 14px;font-size:13px;border-radius:12px}
-  .ta-workspace__preview .ta-editbar .ta-workspace__edit-toggle.MuiButton-root{min-height:44px;height:44px;padding:0 14px;font-size:13px;border-radius:12px}
-  .ta-workspace__headrow{gap:4px}
-  .ta-workspace__headrow .ta-workspace__modes{border-radius:999px;background:var(--bg)}
-  .ta-workspace__headrow .ta-workspace__mode{min-height:44px;border:0;background:transparent;box-shadow:none}
-  .ta-workspace__headrow .ta-workspace__mode--on,.ta-workspace__headrow .ta-workspace__mode--on:hover{background:var(--card);color:var(--ink);box-shadow:0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent)}
 }

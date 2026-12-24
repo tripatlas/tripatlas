@@ -175,12 +175,10 @@ ${tabRules}
 .livenode.sub[data-kind="segment"] .mini{cursor:pointer;transition:box-shadow .16s ease,background .16s ease}
 .livenode.sub[data-kind="spot"] .nodebody:hover,
 .livenode.sub[data-kind="spot"] .nodebody:focus-visible,
-.livenode.sub[data-kind="spot"] .nodebody.on,
 .livenode.sub[data-kind="segment"] .mini:hover,
-.livenode.sub[data-kind="segment"] .mini:focus-visible,
-.livenode.sub[data-kind="segment"] .mini.on{box-shadow:0 0 0 2px var(--accent-line);outline:none}
+.livenode.sub[data-kind="segment"] .mini:focus-visible{box-shadow:0 0 0 2px var(--accent-line);outline:none}
 .livenode.sub[data-kind="spot"] .nodebody.on,
-.livenode.sub[data-kind="segment"] .mini.on{background:var(--card)}
+.livenode.sub[data-kind="segment"] .mini.on{background:var(--soft);box-shadow:0 0 0 2px var(--accent);outline:none}
 .nodebody{flex:1;min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:5px}
 .nodelab{flex:none;width:36px;font-size:11.5px;font-weight:700;color:var(--muted);line-height:1.95;white-space:nowrap}
 .livebody{flex:1;min-width:0}

@@ -154,7 +154,7 @@ describe('行程 JSON 导入页', () => {
     expect(fakeServer.state.drafts[0]?.trip.title).toBe('婺源慢游');
     expect(fakeServer.state.versions).toHaveLength(1);
     await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 10000 });
-    // 新工作台默认进入可编辑行程模式；状态为待应用且不展示版本号
+    // 新工作台默认仅查看；状态为待应用且不展示版本号
     expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
     expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
     expect(screen.getByTestId('draft-workspace-status').textContent).toBe('待应用');
@@ -162,9 +162,12 @@ describe('行程 JSON 导入页', () => {
 
     // 对比默认以创建草稿时的基准行程为对象
     fireEvent.click(screen.getByTestId('draft-mode-compare'));
-    await waitFor(() =>
-      expect(screen.getByTestId('draft-compare-target').textContent).toBe('基准行程 → 草稿'),
-    );
+    await waitFor(() => {
+      const base = screen.getByTestId('draft-compare-base');
+      expect(base.getAttribute('aria-pressed')).toBe('true');
+      expect(base.textContent).toContain('创建时行程');
+      expect(screen.getByTestId('draft-compare-current').getAttribute('aria-pressed')).toBe('false');
+    });
     expect(await screen.findByTestId('draft-compare-summary')).toBeTruthy();
   });
 
@@ -188,9 +191,9 @@ describe('行程 JSON 导入页', () => {
 
     // 首版草稿没有基准：对比只能对当前行程，且当前尚无行程时给出提示
     fireEvent.click(screen.getByTestId('draft-mode-compare'));
-    await waitFor(() =>
-      expect(screen.getByTestId('draft-compare-target').textContent).toBe('当前行程 → 草稿'),
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('draft-compare-current').getAttribute('aria-pressed')).toBe('true');
+    });
     expect((screen.getByTestId('draft-compare-base') as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findByTestId('draft-compare-no-current')).toBeTruthy();
   });

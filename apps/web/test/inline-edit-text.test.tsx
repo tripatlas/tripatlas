@@ -63,6 +63,7 @@ function renderTab() {
   const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
+  fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
   return { ...utils, trip, version, shell };
 }
 

@@ -58,12 +58,14 @@ const { SEGMENT_MODES } = await import('@tripatlas/core/constants');
 const { buildEditTrip, editTextByEid, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
   await import('./support/editHarness');
 
-/** 渲染行程 Tab。 */
+/** 渲染行程 Tab 并进入编辑模式。 */
 function renderTab(): { container: HTMLElement } {
   const shell = makeShell(makeVersion(buildEditTrip()));
-  return render(
+  const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
+  fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+  return utils;
 }
 
 /** 取某天卡片里第 index 个看点 chip。 */
@@ -323,7 +325,7 @@ describe('结构级就地编辑', () => {
     expect(placePanel.querySelector('.ta-sheet-handle')).not.toBeNull();
   });
 
-  it('只读用户不注入行编辑图标与添加地点入口；写用户没有全局编辑开关', () => {
+  it('只读用户不注入行编辑图标与添加地点入口；写用户默认仅查看，进入编辑后才注入', () => {
     const shell = makeShell(makeVersion(buildEditTrip()));
     const { container, unmount } = render(
       <ItineraryTab
@@ -340,6 +342,6 @@ describe('结构级就地编辑', () => {
     const writer = renderTab();
     expect(writer.container.querySelectorAll(`[data-testid="${EDIT_ROW_TESTID}"]`).length).toBeGreaterThan(0);
     expect(writer.container.querySelectorAll(`[data-testid="${ADD_PLACE_TESTID}"]`).length).toBeGreaterThan(0);
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
   });
 });

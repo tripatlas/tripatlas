@@ -94,7 +94,7 @@ export interface ItineraryCanvasProps {
   coordsError?: string | null;
   /** 开始一次坐标编辑时通知宿主。 */
   onCoordPickStart?: () => void;
-  /** 只读时是否在卡片上显示不可点击的坐标状态图标（缺省跟随 `!canEdit`）。 */
+  /** 只读时是否在卡片上显示不可点击的坐标状态图标（缺省不显示；对比页显式传入）。 */
   readOnlyCoords?: boolean;
   /** 叠加在行程之上的额外节点（如「记一笔」叠加层）；画布原样渲染。 */
   recordSlot?: ReactNode;
@@ -384,7 +384,8 @@ export function ItineraryCanvas({
 
   const saveCoords = onSaveCoords ?? applyCoordPoint;
   const clearCoords = onClearCoords ?? clearCoordPoint;
-  const readonly = readOnlyCoords ?? !canEdit;
+  // 普通仅查看 / 历史版本不显示坐标图标；只有对比页等显式只读场景才展示静态状态。
+  const readonly = Boolean(readOnlyCoords);
 
   const mapButton = onMapOpen ? (
     <Button
@@ -398,11 +399,12 @@ export function ItineraryCanvas({
         onClick={() => onMapOpen?.()}
         onMouseDown={(event) => event.preventDefault()}
         sx={{
-          minHeight: 27,
-          minWidth: 76,
-          py: 0.125,
-          px: 1,
-          fontSize: 12,
+          minHeight: 32,
+          height: 32,
+          minWidth: 64,
+          py: 0,
+          px: 1.25,
+          fontSize: 12.5,
           justifyContent: 'center',
         }}
       >

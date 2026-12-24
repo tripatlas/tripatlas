@@ -66,13 +66,15 @@ const {
 const saveMock = vi.mocked(saveItineraryVersion);
 const restoreMock = vi.mocked(restoreItineraryVersion);
 
-/** 渲染行程 Tab（写权限直接可编辑，没有全局编辑模式）。 */
+/** 渲染行程 Tab（写权限点「编辑」进入编辑态）。 */
 function renderTab(): { container: HTMLElement } {
   const version = makeVersion(buildEditTrip());
   const shell = makeShell(version);
-  return render(
+  const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
+  fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+  return utils;
 }
 
 /**
@@ -134,7 +136,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     expect(saveMock).toHaveBeenCalledTimes(0);
     expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
     expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByTestId('itinerary-seal-button')).toBeNull();
 
     // 最后一次改动 + 50ms（t = 500ms，距最后一次改动 100ms）仍未到期。
@@ -165,7 +167,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     // 快照成功后显示已保存；没有调用历史回退，也没有封存 / 版本号 UI。
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(restoreMock).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText(/已保存为 v\d+/)).toBeNull();
     expect(screen.queryByText('保存为版本')).toBeNull();
     expect(screen.queryByText('完成编辑')).toBeNull();
@@ -280,6 +282,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     const { container } = render(
       <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
     );
+    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
 
     // 旧的「未封存 / 保存为版本 / 基于 v1」UI 全部移除。
     expect(screen.queryByTestId('itinerary-unsealed-banner')).toBeNull();

@@ -30,7 +30,7 @@ vi.mock('../src/services/http/onlineApi', () => ({
 
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
-const { buildEditTripV1, expectNoEditToggle, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
+const { buildEditTripV1, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
   await import('./support/editHarness');
 
 function renderTab(): { container: HTMLElement } {
@@ -38,7 +38,7 @@ function renderTab(): { container: HTMLElement } {
   const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
-  expectNoEditToggle(utils.container);
+  enterEditMode(utils.container);
   return utils;
 }
 

@@ -394,14 +394,19 @@ function renderWorkbench(
 }
 
 describe('草稿工作台 · 当前草稿可编辑坐标', () => {
-  it('默认直接编辑行程：点地点打开详情栏，手工补全坐标经二次确认写入并触发草稿保存', async () => {
+  it('默认仅查看，点编辑后行程可编辑：点地点打开详情栏，手工补全坐标经二次确认写入并触发草稿保存', async () => {
     const services = makeWorkServices();
     const { container } = renderWorkbench(services);
     await screen.findByTestId('draft-workspace');
     await waitFor(() => {
+      expect(container.querySelector('.spot[data-key="mao-residence"]')).not.toBeNull();
+    });
+    expect(container.querySelector<HTMLElement>('.trip-render-host')?.getAttribute('data-ta-editing')).not.toBe('1');
+
+    fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
+    await waitFor(() => {
       const host = container.querySelector<HTMLElement>('.trip-render-host');
       expect(host?.getAttribute('data-ta-editing')).toBe('1');
-      expect(container.querySelector('.spot[data-key="mao-residence"]')).not.toBeNull();
     });
 
     const spot = container.querySelector<HTMLElement>('.spot[data-key="mao-residence"]')!;

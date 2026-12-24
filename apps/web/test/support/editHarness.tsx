@@ -20,7 +20,6 @@ import {
   tripPlanContextFromPlan,
 } from '@tripatlas/core';
 import { fireEvent, screen } from '@testing-library/react';
-import { expect } from 'vitest';
 import type { CapabilityId } from '@tripatlas/ui/online';
 import type { ItineraryVersionDetail, Plan } from '@tripatlas/ui/online';
 import type { Permissions } from '@tripatlas/ui/online';
@@ -253,16 +252,15 @@ export function textHostOfEid(root: ParentNode, eid: string): HTMLElement {
   return anchor;
 }
 
-/**
- * 无全局编辑模式：有写权限的用户打开行程即直接可编辑，页面不存在编辑开关。
- */
-export function expectNoEditToggle(root: ParentNode): void {
-  expect(root.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
+/** 点击行程工具栏「编辑」进入编辑模式（默认仅查看不显示行内编辑入口）。 */
+export function enterEditMode(root: ParentNode): void {
+  const toggle = root.querySelector<HTMLElement>('[data-testid="itinerary-edit-toggle"]');
+  if (!toggle) throw new Error('找不到行程编辑开关');
+  if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle);
 }
 
 /** 「点正文 → 点编辑 → 输入 → 回车」一次完整提交。 */
 export function editTextByEid(root: ParentNode, eid: string, text: string): void {
-  expectNoEditToggle(root);
   fireEvent.click(textHostOfEid(root, eid));
   fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
   const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;

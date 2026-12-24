@@ -1,7 +1,7 @@
 /**
  * 草稿工作台（仅作者可见）
  * ---------------------------------------------------------------
- * - 行程：默认直接编辑，复用当前行程的 ItineraryCanvas；可切「仅查看」。
+ * - 行程：默认仅查看，点页头「编辑」进入编辑态后才显示行内编辑 / 坐标入口；复用 ItineraryCanvas。
  * - 对比：只读差异，默认对比创建草稿时的基准行程，可切到当前行程；每项可「去修改」。
  * - 草稿只写自己，不改当前行程；应用需预览、处理冲突并自动存档当前内容。
  */
@@ -91,7 +91,7 @@ export function DraftWorkspacePage(): JSX.Element {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [mode, setMode] = useState<Mode>('itinerary');
-  const [onlyView, setOnlyView] = useState(false);
+  const [onlyView, setOnlyView] = useState(true);
   const [compareTarget, setCompareTarget] = useState<CompareTarget>('base');
   const [compareView, setCompareView] = useState<'changes' | 'itinerary'>('changes');
   const [compareDay, setCompareDay] = useState<number | null>(null);
@@ -149,7 +149,7 @@ export function DraftWorkspacePage(): JSX.Element {
   useEffect(() => {
     initializedRef.current = false;
     setMode('itinerary');
-    setOnlyView(false);
+    setOnlyView(true);
     setCompareTarget('base');
     setCompareView('changes');
     setCompareDay(null);
@@ -625,7 +625,7 @@ export function DraftWorkspacePage(): JSX.Element {
         : '已保存';
   const expiryText = draft.expires_at ? formatExpiry(draft.expires_at) : '';
   const statusTone = actionable ? 'pending' : 'warn';
-  const editingActive = mode === 'itinerary' && !onlyView;
+  const editingActive = mode === 'itinerary' && canWriteDraft && !onlyView;
   const headerSubtitle = (
     <span className="ta-workspace__subline">
       <span
@@ -638,9 +638,9 @@ export function DraftWorkspacePage(): JSX.Element {
       <DraftPrivacyHint planId={planId} compact />
       {mode === 'itinerary' && canWriteDraft && onlyView ? (
         <>
-          <span className="ta-workspace__dot" aria-hidden="true">·</span>
+          <span className="ta-workspace__dot ta-workspace__dot--hint" aria-hidden="true">·</span>
           <span className="ta-workspace__only-view" data-testid="draft-only-view-hint">
-            <span className="ta-workspace__only-view-text">仅查看已开启，点铅笔继续编辑</span>
+            <span className="ta-workspace__only-view-text">仅查看模式，点「编辑」修改草稿</span>
           </span>
         </>
       ) : mode === 'itinerary' && canEditCanvas ? (
@@ -697,28 +697,46 @@ export function DraftWorkspacePage(): JSX.Element {
             onBack={handleBack}
             backTestId="draft-workspace-back"
           />
-          <nav className="ta-workspace__modes" aria-label="草稿视图" data-testid="draft-mode-switch">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'itinerary'}
-              className={`ta-workspace__mode${mode === 'itinerary' ? ' ta-workspace__mode--on' : ''}`}
-              onClick={() => setMode('itinerary')}
-              data-testid="draft-mode-itinerary"
-            >
-              <span className="ta-workspace__mode-label" data-short="行程">行程</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'compare'}
-              className={`ta-workspace__mode${mode === 'compare' ? ' ta-workspace__mode--on' : ''}`}
-              onClick={() => setMode('compare')}
-              data-testid="draft-mode-compare"
-            >
-              <span className="ta-workspace__mode-label" data-short="对比">对比</span>
-            </button>
-          </nav>
+          <div className="ta-workspace__head-actions">
+            <nav className="ta-workspace__modes" aria-label="草稿视图" data-testid="draft-mode-switch">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'itinerary'}
+                className={`ta-workspace__mode${mode === 'itinerary' ? ' ta-workspace__mode--on' : ''}`}
+                onClick={() => setMode('itinerary')}
+                data-testid="draft-mode-itinerary"
+              >
+                <span className="ta-workspace__mode-label" data-short="行程">行程</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'compare'}
+                className={`ta-workspace__mode${mode === 'compare' ? ' ta-workspace__mode--on' : ''}`}
+                onClick={() => setMode('compare')}
+                data-testid="draft-mode-compare"
+              >
+                <span className="ta-workspace__mode-label" data-short="对比">对比</span>
+              </button>
+            </nav>
+            {mode === 'itinerary' && canWriteDraft ? (
+              <Button
+                size="small"
+                variant="outlined"
+                className="ta-workspace__edit-toggle"
+                startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
+                aria-label={editingActive ? '完成编辑' : '开启编辑'}
+                aria-pressed={editingActive}
+                title={editingActive ? '完成编辑，切回仅查看' : '开启编辑，修改草稿'}
+                onClick={() => setOnlyView((prev) => !prev)}
+                data-testid="draft-only-view-toggle"
+                sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
+              >
+                {editingActive ? '完成' : '编辑'}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -829,24 +847,6 @@ export function DraftWorkspacePage(): JSX.Element {
                 mapOpen={mapOpen}
                 onMapOpen={() => setMapOpen(true)}
                 onMapClose={() => setMapOpen(false)}
-                toolbarAction={
-                  canWriteDraft ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      className="ta-workspace__edit-toggle"
-                      startIcon={<Icon name="pencil" size={15} />}
-                      aria-label={editingActive ? '仅查看' : '开启编辑'}
-                      aria-pressed={editingActive}
-                      title={editingActive ? '当前可编辑，点击切换为仅查看' : '开启编辑，修改草稿'}
-                      onClick={() => setOnlyView((prev) => !prev)}
-                      data-testid="draft-only-view-toggle"
-                      sx={{ minHeight: 27, py: 0.125, px: 1.25, fontSize: 12, whiteSpace: 'nowrap' }}
-                    >
-                      编辑
-                    </Button>
-                  ) : undefined
-                }
               />
             ) : null}
           </div>
@@ -857,28 +857,26 @@ export function DraftWorkspacePage(): JSX.Element {
           >
             <div className="ta-workspace__compare-head">
               <div className="ta-compare-target" role="group" aria-label="对比对象">
-                <span className="ta-muted ta-small">对比对象</span>
                 <button
                   type="button"
                   className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
+                  aria-pressed={effectiveTarget === 'base'}
                   disabled={!draft.base_version_id}
                   onClick={() => setCompareTarget('base')}
                   data-testid="draft-compare-base"
                 >
-                  创建草稿时的行程
+                  创建时行程
                 </button>
                 <button
                   type="button"
                   className={`ta-compare-target__btn${effectiveTarget === 'current' ? ' ta-compare-target__btn--on' : ''}`}
+                  aria-pressed={effectiveTarget === 'current'}
                   onClick={() => setCompareTarget('current')}
                   data-testid="draft-compare-current"
                 >
                   当前行程
                 </button>
               </div>
-              <span className="ta-muted ta-small" data-testid="draft-compare-target">
-                {effectiveTarget === 'base' ? '基准行程 → 草稿' : '当前行程 → 草稿'}
-              </span>
             </div>
 
             {effectiveTarget === 'base' && baseError ? (

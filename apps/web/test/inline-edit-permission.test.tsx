@@ -1,11 +1,11 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 权限：没有 itinerary:write 就完全无感；有写权限直接就地可编辑。
+ * 权限：没有 itinerary:write 就完全无感；有写权限默认仅查看，点「编辑」后就地可编辑。
  * ---------------------------------------------------------------
  * 验收口径：
  * - participant / 匿名访客**看不到任何编辑入口**（输入框、添加地点、保存状态条、撤销 / 重做）；
  * - 「记一笔」（expense:create）独立于行程写权限，只读用户仍可记账；
- * - 拥有 itinerary:write 时没有全局编辑模式开关，打开即直接可编辑，也没有版本号 / 封存入口。
+ * - 拥有 itinerary:write 时显示「编辑」开关，默认仅查看，进入编辑后才出现行内编辑 / 添加地点 / 保存条，也没有版本号 / 封存入口。
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -31,7 +31,7 @@ vi.mock('../src/services/http/onlineApi', () => ({
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { ADD_PLACE_TESTID, TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
-const { buildEditTrip, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
+const { buildEditTrip, buildEditTripV1, makePermissions, makePlan, makeShell, makeVersion, textHostOfEid } =
   await import('./support/editHarness');
 
 /** 渲染行程 Tab（权限可配）。 */
@@ -107,17 +107,22 @@ describe('编辑权限（itinerary:write）', () => {
     expect(screen.queryAllByTestId(ADD_PLACE_TESTID)).toHaveLength(0);
   });
 
-  it('owner：没有全局编辑开关，点击正文后通过「编辑」按钮进入输入，添加地点与保存条直接出现', () => {
+  it('owner：默认仅查看不显示行内编辑与保存条，点「编辑」后才出现输入、添加地点与保存条', () => {
     const { container } = renderTab(true, 'owner');
 
-    // 没有「编辑行程 / 完成编辑」开关，也没有版本号 / 封存 UI。
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    const toggle = screen.getByTestId('itinerary-edit-toggle');
+    expect(toggle.getAttribute('aria-label')).toBe('开启编辑');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByTestId('itinerary-seal-button')).toBeNull();
     expect(screen.queryByTestId('itinerary-unsealed-banner')).toBeNull();
-    expect(screen.queryByText('编辑行程')).toBeNull();
-    expect(screen.queryByText('完成编辑')).toBeNull();
+    // 仅查看态：没有保存条、添加地点与行内编辑按钮。
+    expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
+    expect(screen.queryAllByTestId(ADD_PLACE_TESTID)).toHaveLength(0);
+    expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
 
-    // 直接出现保存条与添加地点入口。
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-label')).toBe('完成编辑');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('itinerary-save-bar')).toBeTruthy();
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(screen.queryAllByTestId(ADD_PLACE_TESTID).length).toBeGreaterThan(0);
@@ -127,5 +132,34 @@ describe('编辑权限（itinerary:write）', () => {
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
     fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
     expect(screen.getByTestId(TEXT_INPUT_TESTID)).toBeTruthy();
+
+    // 完成后恢复仅查看并收起编辑入口。
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
+    expect(screen.queryAllByTestId(ADD_PLACE_TESTID)).toHaveLength(0);
+    expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
+  });
+
+  it('owner：坐标入口只在编辑态显影，仅查看态完全隐藏', () => {
+    const trip = buildEditTripV1();
+    trip.places.p2 = {
+      ...trip.places.p2!,
+      coords: { lat: 25.7, lng: 100.1, crs: 'gcj02' },
+    };
+    const shell = makeShell(makeVersion(trip));
+    const { container } = render(
+      <ItineraryTab
+        planId="plan_edit"
+        plan={makePlan()}
+        permissions={makePermissions(true, 'owner')}
+        shell={shell}
+      />,
+    );
+
+    expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull();
+    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+    expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+    expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull();
   });
 });

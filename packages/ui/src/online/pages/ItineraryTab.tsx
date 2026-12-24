@@ -6,11 +6,11 @@
  * 渲染输入只有 `editing.data` 这一份 `TripData`，改完之后仍然是渲染器自己把新数据画出来。
  *
  * 【本文件负责三件事】
- * 1. 把权限（`itinerary:write`）与「是否正在看历史版本」翻译成 `canEdit`：
- *    有写权限且在看当前行程时直接可编辑（没有全局编辑模式 / 完成编辑）；
- *    无写权限或查看历史版本时只读展示，不出现任何写入入口；
+ * 1. 把权限（`itinerary:write`）与「是否正在看历史版本」翻译成可切换的编辑模式：
+ *    有写权限且在看当前行程时，默认仅查看；点工具栏「编辑」进入编辑态后，
+ *    才显示行内编辑 / 拖拽 / 添加地点 / 坐标等入口；点「完成」或查看历史版本恢复只读；
  * 2. 把编辑缓冲 hook（立即生效 + 短防抖自动保存快照）接到 `ItineraryCanvas`；
- * 3. 顶部紧凑保存状态条：真实状态（已保存 / 保存中… / 保存失败 · 重试）+ 会话内撤销 / 重做。
+ * 3. 编辑态顶部紧凑保存状态条：真实状态（已保存 / 保存中… / 保存失败 · 重试）+ 会话内撤销 / 重做。
  *    「记一笔」仍独立可用（只依赖 `expense:create`），在只读视图下也可记账。
  *
  * 【版本与筛选】版本切换、导入、分享都在页头（`PlanDetailPage`）；
@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Button from '@mui/material/Button';
+import { Icon } from '../components/Icon.js';
 import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
 import type { TripNodeDetail } from '../components/TripSurface.js';
@@ -66,6 +67,12 @@ export function ItineraryTab({
   /** 只有拿到 `itinerary:write` 才能编辑；查看历史版本时只读。 */
   const canWrite = permissions.can('itinerary:write');
   const canEdit = canWrite && !shell.state.isViewingHistory;
+  /** 编辑模式默认关闭：避免每行编辑 / 定位入口常驻造成页面嘈杂。 */
+  const [editMode, setEditMode] = useState(false);
+  const editingActive = canEdit && editMode;
+  useEffect(() => {
+    if (!canEdit) setEditMode(false);
+  }, [canEdit]);
   /** 全屏地图浮层（窄屏从行程头部「地图」打开；地图状态由 TripSurface 统一持有）。 */
   const [mapOpen, setMapOpen] = useState(false);
 
@@ -172,7 +179,7 @@ export function ItineraryTab({
    * 保存状态条（仅可编辑的写用户可见）：
    * 真实状态「已保存 / 保存中… / 保存失败 · 重试」+ 会话内撤销 / 重做（可用时才出现）。
    */
-  const saveBar = canEdit ? (
+  const saveBar = canEdit && (editingActive || editing.status === 'error') ? (
     <div
       className="ta-savebar"
       data-testid="itinerary-save-bar"
@@ -244,7 +251,7 @@ export function ItineraryTab({
       <ItineraryCanvas
         trip={currentTrip}
         data={currentData}
-        canEdit={canEdit}
+        canEdit={editingActive}
         onApply={editing.apply}
         hostRef={shell.hostRef}
         focusKeys={shell.state.focusKeys}
@@ -256,6 +263,24 @@ export function ItineraryTab({
         onMapClose={() => setMapOpen(false)}
         onMapOpen={() => setMapOpen(true)}
         mapToggleTestId="itinerary-map-toggle"
+        toolbarAction={
+          canEdit ? (
+            <Button
+              size="small"
+              variant="outlined"
+              className="ta-trip-edit-toggle"
+              startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
+              aria-label={editingActive ? '完成编辑' : '开启编辑'}
+              aria-pressed={editingActive}
+              title={editingActive ? '完成编辑，切回仅查看' : '开启编辑，修改行程'}
+              onClick={() => setEditMode((prev) => !prev)}
+              data-testid="itinerary-edit-toggle"
+              sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
+            >
+              {editingActive ? '完成' : '编辑'}
+            </Button>
+          ) : undefined
+        }
         recordSlot={
           /* 「记一笔」叠加层：叠在渲染器画出的真实 DOM 上（不重画任何行程内容）。 */
           <RecordOverlay

@@ -1,7 +1,7 @@
 /**
  * 草稿工作台核心行为：
- * - 头部信息 / 操作、默认直接编辑行程、自动保存（防抖、状态与重试）；
- * - 仅查看开关隐藏编辑入口；
+ * - 头部信息 / 操作、默认仅查看、点「编辑」进入编辑并自动保存（防抖、状态与重试）；
+ * - 仅查看隐藏编辑 / 坐标入口，完成后恢复只读；
  * - 对比默认基准行程、可切当前行程、逐项「去修改」回可编辑模式；
  * - 漂移提示、无基准草稿、过期/已处理/无权限只读；
  * - 草稿地图入口、丢弃确认与读取失败重试；草稿内不出现记一笔/分享/存档与版本号。
@@ -238,6 +238,11 @@ function textHostOfEid(root: ParentNode, eid: string): HTMLElement {
 
 async function waitEditable(container: HTMLElement): Promise<HTMLElement> {
   await waitFor(() => {
+    expect(container.querySelector('[data-eid="day:1:slot:morning"]')).not.toBeNull();
+  });
+  const toggle = screen.getByTestId('draft-only-view-toggle');
+  if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle);
+  await waitFor(() => {
     const host = container.querySelector<HTMLElement>('.trip-render-host');
     expect(host?.getAttribute('data-ta-editing')).toBe('1');
     expect(container.querySelector('[data-eid="day:1:slot:morning"]')).not.toBeNull();
@@ -275,11 +280,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('草稿工作台 · 头部与默认编辑行程', () => {
-  it('显示返回/标题/隐私提示/状态/过期与底部操作；默认直接编辑且不出现记一笔、分享、存档与版本号', async () => {
+describe('草稿工作台 · 头部与编辑行程', () => {
+  it('显示返回/标题/隐私提示/状态/过期与底部操作；默认仅查看，点编辑进入编辑且不出现记一笔、分享、存档与版本号', async () => {
     const { container } = renderWorkspace();
     await screen.findByTestId('draft-workspace');
-    await waitEditable(container);
     await screen.findByTestId('draft-apply-open');
 
     const back = screen.getByTestId('draft-workspace-back');
@@ -292,18 +296,32 @@ describe('草稿工作台 · 头部与默认编辑行程', () => {
     expect(expiry.textContent).toContain('将于 2099-12-31 过期');
     expect(expiry.textContent).toContain('仅在编辑或应用后顺延');
 
-    // 默认行程模式，直接可编辑，无需额外编辑开关
+    // 默认行程模式、仅查看：编辑/坐标入口不显影，保存状态也不占位。
     expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
     expect(screen.getByTestId('draft-mode-compare').getAttribute('aria-selected')).toBe('false');
     expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
     expect(screen.queryByTestId('draft-compare-pane')).toBeNull();
     const canvas = screen.getByTestId('itinerary-canvas');
-    expect(canvas.getAttribute('data-can-edit')).toBe('1');
+    expect(canvas.getAttribute('data-can-edit')).toBe('0');
     const onlyViewToggle = screen.getByTestId('draft-only-view-toggle');
-    expect(onlyViewToggle.getAttribute('aria-label')).toBe('仅查看');
-    expect(onlyViewToggle.getAttribute('aria-pressed')).toBe('true');
+    expect(onlyViewToggle.getAttribute('aria-label')).toBe('开启编辑');
+    expect(onlyViewToggle.getAttribute('aria-pressed')).toBe('false');
     expect(onlyViewToggle.querySelector('svg')).toBeTruthy();
+    expect(screen.getByTestId('draft-only-view-hint').textContent).toContain('仅查看模式');
+    expect(screen.queryByTestId('draft-save-status')).toBeNull();
+    await waitFor(() =>
+      expect(container.querySelector('.trip-render-host')?.getAttribute('data-ta-editing')).toBeNull(),
+    );
+    expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
+    expect(container.querySelector('[data-coord-overlay]')).toBeNull();
+
+    fireEvent.click(onlyViewToggle);
+    await waitEditable(container);
+    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('完成编辑');
+    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('1');
     expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存');
+    expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).not.toBeNull();
 
     // 操作位于底部流程 dock，不在页头
     const actions = screen.getByTestId('draft-workspace-actions');
@@ -387,7 +405,7 @@ describe('草稿工作台 · 头部与默认编辑行程', () => {
     );
   });
 
-  it('仅查看开启后画布只读、点击正文不进入编辑，关闭后恢复', async () => {
+  it('完成后切回仅查看：画布只读、点击正文不进入编辑，再点编辑恢复', async () => {
     const { container } = renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await waitEditable(container);
@@ -396,7 +414,7 @@ describe('草稿工作台 · 头部与默认编辑行程', () => {
     fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
     expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('开启编辑');
     expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByTestId('draft-only-view-hint').textContent).toContain('仅查看已开启');
+    expect(screen.getByTestId('draft-only-view-hint').textContent).toContain('仅查看模式');
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('0');
     expect(screen.queryByTestId('draft-save-status')).toBeNull();
     await waitFor(() =>
@@ -407,7 +425,7 @@ describe('草稿工作台 · 头部与默认编辑行程', () => {
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
 
     fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('仅查看');
+    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('完成编辑');
     await waitEditable(container);
     fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
     fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
@@ -428,7 +446,9 @@ describe('草稿工作台 · 对比', () => {
 
     expect(screen.getByTestId('draft-review')).toBeTruthy();
     expect(screen.getByTestId('draft-geometry-panel')).toBeTruthy();
-    expect(screen.getByTestId('draft-compare-target').textContent).toBe('基准行程 → 草稿');
+    expect(screen.getByTestId('draft-compare-base').textContent).toBe('创建时行程');
+    expect(screen.getByTestId('draft-compare-base').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('draft-compare-current').getAttribute('aria-pressed')).toBe('false');
     expect(getVersionDetail).toHaveBeenCalledWith('plan_1', 'iv_5');
     expect(listVersions).not.toHaveBeenCalled();
 
@@ -497,20 +517,20 @@ describe('草稿工作台 · 对比', () => {
 
     fireEvent.click(screen.getByTestId('draft-compare-current'));
     expect(await screen.findByTestId('draft-compare-unchanged')).toBeTruthy();
-    expect(screen.getByTestId('draft-compare-target').textContent).toBe('当前行程 → 草稿');
+    expect(screen.getByTestId('draft-compare-current').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('draft-compare-base').getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByTestId('draft-compare-unchanged').textContent).toContain(
       '草稿与「当前行程」没有差异',
     );
     expect(screen.queryByTestId('draft-compare-result')).toBeNull();
   });
 
-  it('点「去修改」回到可编辑行程模式，并自动关闭仅查看', async () => {
+  it('点「去修改」回到可编辑行程模式，并自动开启编辑', async () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await screen.findByTestId('draft-apply-open');
+    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('false');
 
-    fireEvent.click(screen.getByTestId('draft-only-view-toggle'));
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('开启编辑');
     fireEvent.click(screen.getByTestId('draft-mode-compare'));
     await screen.findByTestId('draft-compare-result');
 
@@ -518,7 +538,7 @@ describe('草稿工作台 · 对比', () => {
     expect(await screen.findByTestId('draft-itinerary-pane')).toBeTruthy();
     expect(screen.queryByTestId('draft-compare-pane')).toBeNull();
     expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('仅查看');
+    expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-label')).toBe('完成编辑');
     expect(screen.getByTestId('draft-only-view-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('1');
   });
@@ -531,7 +551,7 @@ describe('草稿工作台 · 对比', () => {
 
     fireEvent.click(screen.getByTestId('draft-drift-compare-current'));
     await screen.findByTestId('draft-compare-pane');
-    expect(screen.getByTestId('draft-compare-target').textContent).toBe('当前行程 → 草稿');
+    expect(screen.getByTestId('draft-compare-current').getAttribute('aria-pressed')).toBe('true');
     expect(await screen.findByTestId('draft-compare-unchanged')).toBeTruthy();
   });
 
@@ -557,7 +577,7 @@ describe('草稿工作台 · 对比', () => {
     await screen.findByTestId('draft-compare-pane');
 
     expect((screen.getByTestId('draft-compare-base') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('draft-compare-target').textContent).toBe('当前行程 → 草稿');
+    expect(screen.getByTestId('draft-compare-current').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('draft-compare-no-current').textContent).toContain(
       '当前行程为空或暂未读取',
     );

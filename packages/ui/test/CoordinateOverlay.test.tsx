@@ -6,7 +6,7 @@
  *   取消 / Esc 不写入；无地图凭证时回退手工输入弹层；
  * - 我的计划（手机端）：卡片不渲染坐标图标；地图抽屉条目用共享 CoordinateStatus 图标，
  *   点图标 → 地图拾取 → 抽屉内确认条 → 写入 manual 坐标；
- * - 只读用户只有不可点击的状态图标。
+ * - 进入编辑态才显示行内编辑与坐标入口；仅查看 / 只读不显示坐标入口。
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -224,6 +224,10 @@ function renderTab(canWrite: boolean): ReturnType<typeof render> {
   );
 }
 
+async function enterEditMode(): Promise<void> {
+  fireEvent.click(await screen.findByTestId('itinerary-edit-toggle'));
+}
+
 function overlayButton(
   root: ParentNode,
   kind: 'spot' | 'segment',
@@ -365,6 +369,7 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     registerMapAdapter(pickMap.adapter);
     setMapAdapter('overlay-pick-map');
     const { container } = renderTab(true);
+    await enterEditMode();
     const spotButton = await waitOverlayButton(container, 'spot', 'p2');
     expect(spotButton.getAttribute('aria-label')).toBe('补全坐标');
     expect(spotButton.getAttribute('data-geo-status')).toBe('unresolved');
@@ -435,6 +440,7 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     registerMapAdapter(pickMap.adapter);
     setMapAdapter('overlay-pick-map');
     const { container } = renderTab(true);
+    await enterEditMode();
     const segmentButton = await waitOverlayButton(container, 'segment', 'p2', 's2');
     expect(segmentButton.getAttribute('data-coord-place')).toBe('p2');
     expect(segmentButton.getAttribute('aria-label')).toBe('补全坐标');
@@ -492,6 +498,7 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     registerMapAdapter(noMap);
     setMapAdapter('overlay-no-map');
     const { container } = renderTab(true);
+    await enterEditMode();
     const spotButton = await waitOverlayButton(container, 'spot', 'p2');
     fireEvent.click(spotButton);
 
@@ -514,15 +521,11 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     });
   });
 
-  it('只读用户只看到不可点击的状态图标，没有编辑入口', async () => {
+  it('只读用户没有编辑开关，也不显示坐标入口', async () => {
     const { container } = renderTab(false);
-    const icon = await waitOverlayButton(container, 'spot', 'p2');
-    expect(icon.tagName).toBe('SPAN');
-    expect(icon.getAttribute('role')).toBe('img');
-    expect(icon.getAttribute('aria-label')).toBe('未定位');
-    expect(container.querySelector('button[data-testid="coord-overlay-btn"]')).toBeNull();
+    await waitFor(() => expect(container.querySelector('.livenode')).not.toBeNull());
+    expect(container.querySelector('[data-testid="coord-overlay-btn"]')).toBeNull();
     expect(container.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
-    fireEvent.click(icon);
     expect(screen.queryByTestId('coord-dialog')).toBeNull();
   });
 });
@@ -538,6 +541,7 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
     registerMapAdapter(pickMap.adapter);
     setMapAdapter('overlay-pick-map');
     const { container } = renderTab(true);
+    await enterEditMode();
 
     // 手机端卡片上不渲染 CoordinateOverlay 图标（未打开地图时保持干净）
     await waitFor(() => expect(container.querySelector('.livenode')).not.toBeNull());
@@ -618,6 +622,7 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
     registerMapAdapter(pickMap.adapter);
     setMapAdapter('overlay-pick-map');
     const { container } = renderTab(true);
+    await enterEditMode();
     await waitFor(() => expect(container.querySelector('.livenode')).not.toBeNull());
     fireEvent.click(screen.getByTestId('itinerary-map-toggle'));
     const overlay = await screen.findByTestId('trip-map-overlay');

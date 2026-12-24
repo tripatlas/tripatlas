@@ -6303,10 +6303,10 @@ body.ti-edit-drag-active{
   }
 }
 
-/* 景点卡片点击态与交通卡片统一：整张卡片描边高亮，不再只给标题涂一块黄色 */
+/* 景点卡片点击态与交通卡片统一：保留浅色底，用主色实线描边，避免遮罩下变灰失去高亮感 */
 .trip-render-host #daylist .livenode[data-kind="spot"] .nodebody:has(.spot.on){
-  background: var(--card);
-  box-shadow: 0 0 0 2px var(--accent-line);
+  background: var(--soft);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .trip-render-host #daylist .livenode[data-kind="spot"] .spot.on{
@@ -7669,6 +7669,109 @@ body.ti-edit-drag-active{
   }
 }
 
+/* 行程标题区：筛选行与操作槽始终同一行；日期横向滚动，右侧放地图 / 编辑。 */
+.trip-render-host #app .sidehead{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 8px;
+}
+
+.trip-render-host #app .sidehead > h1,
+.trip-render-host #app .sidehead > .tripsub,
+.trip-render-host #app .sidehead > .tabsrow{
+  grid-column: 1 / -1;
+}
+
+.trip-render-host #app .sidehead > .tabsrow{
+  margin-bottom: 0;
+}
+
+.trip-render-host #app .sidehead > h1,
+.trip-render-host #app .sidehead > .tripsub{
+  margin: 0;
+}
+
+.trip-render-host #app .sidehead #dayfrow{
+  grid-column: 1;
+  min-width: 0;
+  margin: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.trip-render-host #app .sidehead #dayfrow .chips{
+  display: flex;
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.trip-render-host #app .sidehead #dayfrow .chips::-webkit-scrollbar{
+  display: none;
+}
+
+.trip-render-host #app .sidehead #costdayfrow,
+.trip-render-host #app .sidehead #costtypefrow{
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
+.trip-render-host #app .sidehead #trip-actions{
+  grid-column: 2;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.trip-render-host #app .sidehead #trip-actions .ta-editbar{
+  width: auto;
+  min-height: 0;
+  gap: 4px;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.trip-render-host #app .sidehead #trip-actions:not(:has(.ta-editbar > *)){
+  display: none;
+}
+
+@media (min-width: 769px){
+  /* 桌面端地图在页内常驻，只有真正存在工具按钮（如编辑）时才显示操作槽，避免空行留白。 */
+  .trip-render-host #app .sidehead #trip-actions:not(:has(.ta-editbar > :not(.ta-trip-map-toggle))){
+    display: none;
+  }
+}
+
+.ta-editbar .ta-trip-edit-toggle.MuiButton-root{
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.ta-editbar .ta-trip-edit-toggle .MuiButton-startIcon{
+  margin-right: 4px;
+  margin-left: 0;
+}
+
+.ta-editbar .ta-trip-edit-toggle .MuiButton-startIcon svg{
+  width: 16px;
+  height: 16px;
+}
+
 @media (max-width: 768px){
   .ta-coord-pick__btn,
   .ta-coord-pick__target{
@@ -7680,41 +7783,19 @@ body.ti-edit-drag-active{
     padding-bottom: 108px;
   }
 
-  /* 行程标题区：地图 / 编辑收成图标，与日期筛选同一行；日期多时横向滚动 */
   .trip-render-host #app .sidehead{
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: 8px;
-    row-gap: 8px;
     padding: 10px 12px 8px;
   }
 
-  .trip-render-host #app .sidehead > h1,
-  .trip-render-host #app .sidehead > .tripsub,
-  .trip-render-host #app .sidehead > .tabsrow{
-    grid-column: 1 / -1;
-  }
-
-  .trip-render-host #app .sidehead > .tabsrow{
-    margin-bottom: 0;
-  }
-
   .trip-render-host #app .sidehead > h1{
-    margin: 0;
     padding-right: 0;
   }
 
   .trip-render-host #app .sidehead > .tripsub{
-    margin: 0;
     padding-right: 0;
   }
 
   .trip-render-host #app .sidehead #dayfrow{
-    grid-column: 1;
-    min-width: 0;
-    margin: 0;
-    align-items: center;
     gap: 4px;
   }
 
@@ -7727,21 +7808,6 @@ body.ti-edit-drag-active{
   .trip-render-host #app .sidehead .frow .chips{
     gap: 6px;
     padding: 0;
-  }
-
-  .trip-render-host #app .sidehead #dayfrow .chips{
-    display: flex;
-    flex-wrap: nowrap;
-    min-width: 0;
-    padding: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .trip-render-host #app .sidehead #dayfrow .chips::-webkit-scrollbar{
-    display: none;
   }
 
   .trip-render-host #app .sidehead .frow .chips button,
@@ -7760,34 +7826,9 @@ body.ti-edit-drag-active{
     line-height: 1.2;
   }
 
-  .trip-render-host #app .sidehead #costdayfrow,
-  .trip-render-host #app .sidehead #costtypefrow{
-    grid-column: 1 / -1;
-    margin-bottom: 0;
-  }
-
-  .trip-render-host #app .sidehead #trip-actions{
-    grid-column: 2;
-    width: auto;
-    min-width: 0;
-    min-height: 0;
-    margin: 0;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-  }
-
-  .trip-render-host #app .sidehead #trip-actions .ta-editbar{
-    width: auto;
-    min-height: 0;
-    gap: 4px;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: flex-end;
-  }
-
-  /* 地图入口保留可见「地图」文字，不做仅图标按钮 */
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle{
+  /* 地图 / 编辑入口保留可见文字，统一高度和圆角，避免大小不一溢出日期行 */
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle{
     min-width: 44px !important;
     width: auto;
     height: 44px;
@@ -7799,13 +7840,15 @@ body.ti-edit-drag-active{
     white-space: nowrap;
   }
 
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon{
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle .MuiButton-startIcon{
     margin-right: 4px !important;
     margin-left: 0 !important;
     font-size: inherit;
   }
 
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon svg{
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon svg,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle .MuiButton-startIcon svg{
     width: 16px;
     height: 16px;
   }

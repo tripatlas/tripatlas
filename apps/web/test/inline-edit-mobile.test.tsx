@@ -1,9 +1,9 @@
 import { withTestServices } from './support/webHarness';
 /**
- * 手机窄屏：没有全局编辑模式 / 移动编辑 dock，直接编辑与底部抽屉。
+ * 手机窄屏：默认仅查看，点「编辑」进入编辑与底部抽屉。
  * ---------------------------------------------------------------
  * 验收口径：
- * - 窄屏没有「编辑行程 / 完成编辑」开关，也没有底部编辑 dock；
+ * - 窄屏有「编辑 / 完成」开关，默认仅查看，进入编辑后显示保存条与行内入口；
  * - 保存条保持紧凑的真实状态（已保存 / 保存中… / 失败重试）与会话内撤销 / 重做；
  * - 添加地点在窄屏为底部抽屉（默认时段未定）；
  * - 不再有封存版本提示 / 版本号提示。
@@ -56,6 +56,7 @@ const {
 } = await import('@tripatlas/ui/online');
 const {
   buildEditTrip,
+  enterEditMode,
   makePermissions,
   makePlan,
   makeShell,
@@ -102,19 +103,24 @@ afterEach(() => {
   saveMock.mockClear();
 });
 
-describe('手机窄屏：直接编辑、紧凑保存条与底部抽屉', () => {
-  it('没有全局编辑开关与移动编辑 dock；保存条直接显示真实状态与撤销 / 重做', async () => {
+describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
+  it('默认仅查看不显示保存条；点「编辑」后显示真实状态与撤销 / 重做', async () => {
     vi.useFakeTimers();
     stubNarrowViewport();
     const { container } = renderTab();
 
-    // 没有编辑开关、移动 dock、封存 / 版本号 UI。
-    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    // 默认仅查看：有编辑开关，但没有保存条、移动 dock、封存 / 版本号 UI。
+    const toggle = screen.getByTestId('itinerary-edit-toggle');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-dock')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-bar')).toBeNull();
     expect(screen.queryByTestId('itinerary-saved-toast')).toBeNull();
     expect(screen.queryByText('编辑行程')).toBeNull();
-    expect(screen.queryByText('完成编辑')).toBeNull();
+
+    enterEditMode(container);
+    expect(toggle.getAttribute('aria-label')).toBe('完成编辑');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
 
     const bar = screen.getByTestId('itinerary-save-bar');
     expect(within(bar).getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
@@ -158,6 +164,7 @@ describe('手机窄屏：直接编辑、紧凑保存条与底部抽屉', () => {
     vi.useFakeTimers();
     stubNarrowViewport();
     const { container } = renderTab();
+    enterEditMode(container);
 
     fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
     fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
@@ -180,6 +187,7 @@ describe('手机窄屏：直接编辑、紧凑保存条与底部抽屉', () => {
   it('窄屏「添加地点」是带拖拽条的底部抽屉，默认时段未定并可提交', async () => {
     stubNarrowViewport();
     const { container } = renderTab();
+    enterEditMode(container);
 
     const card = container.querySelector('article.daycard[data-d="2"]')!;
     const addButton = within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID);
