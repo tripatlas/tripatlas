@@ -174,7 +174,7 @@ Android 构建环境与约定：
 
 根验证与各工作区命令以根 `package.json` scripts 与 `.github/workflows/*` 为准，直接执行即可，无需预构建内部包：
 
-- `npm run verify`：类型检查、ESLint、运行时脚本与 AI 模型目录生成物校验、全部工作区测试、发布/启动/门禁与清理脚本测试、仓库卫生检查与架构门禁。
+- `npm run verify`：先并行执行快速门禁（仓库卫生与架构检查、运行时脚本与 AI 模型目录生成物校验、ESLint、各工作区类型检查、发布/启动/门禁与清理脚本测试），通过后运行全部工作区测试；可用 `-- --concurrency=<n>` 或 `VERIFY_CONCURRENCY` 调整并发度。
 - `npm test --workspace=@tripatlas/<包>`：单包测试；设置 `TEST_DATABASE_URL=postgres://...` 运行服务端 PostgreSQL 迁移集成测试。
 - `npm run visual:docker:test`：在固定 Playwright 镜像中运行共享 UI 确定性视觉回归（本地与 CI 同环境，不进入默认 `verify`）；`npm run visual:docker:update` 显式更新基线；宿主机直跑用 `visual:test` / `visual:update`。场景与基线规则见 [tools/visual/README.md](tools/visual/README.md)。
 - `npm run layout:smoke --workspace=@tripatlas/mobile`：Android 模拟器固定样例链路的布局冒烟（创建计划→行程页竖/横屏→地图浮层→设置页软键盘；覆盖安全区、触控目标、软键盘与地图降级；需要 Android 模拟器及已安装的 debug 构建，使用 `--install` 时再提供 APK；不进入默认 `verify`/CI，不是全应用逐页验收，实际覆盖以脚本为准，见上文「Android 构建环境与约定」）。
