@@ -29,6 +29,7 @@ import { useTabSlide } from '../hooks/useTabSlide.js';
 import { DraftActionBar } from '../components/DraftActionBar.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
 import { DraftGeometryMapPicker } from '../components/DraftGeometryMapPicker.js';
+import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { Icon } from '../components/Icon.js';
 import { TripSurface } from '../components/TripSurface.js';
@@ -691,7 +692,12 @@ export function DraftWorkspacePage(): JSX.Element {
     return (
       <div data-testid="draft-workspace" data-mode={mode} className="ta-workspace">
         <div className="ta-workspace__head">
-          <PageHeader title="草稿" onBack={handleBack} backTestId="draft-review-back" />
+          <PageHeader
+            title="草稿"
+            subtitle={<DraftPrivacyHint planId={planId} />}
+            onBack={handleBack}
+            backTestId="draft-review-back"
+          />
         </div>
         <div className="ta-workspace__state ta-workspace__state--center">
           <div
@@ -860,6 +866,7 @@ export function DraftWorkspacePage(): JSX.Element {
               </span>
             </span>
           }
+          subtitle={<DraftPrivacyHint planId={planId} />}
           onBack={handleBack}
           backTestId="draft-review-back"
           actions={

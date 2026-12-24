@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
+import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { formatDateTime } from '../lib/date.js';
 import { buildOriginState } from '../lib/navigation.js';
@@ -194,6 +195,7 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
             <Icon name="file-text" size={22} />
           </span>
           <h2 className="ta-drafts-tab__title">草稿</h2>
+          <DraftPrivacyHint planId={planId} />
         </div>
       </header>
 

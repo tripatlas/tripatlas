@@ -3672,6 +3672,15 @@ article.daycard > .ta-rec__panel{
   border: 1px solid var(--soft-line, var(--line));
 }
 
+/* 草稿可见范围提示：只负责布局与不换行，字号与颜色复用 .ta-small / .ta-muted */
+.ta-draft-privacy{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
 
 
 
