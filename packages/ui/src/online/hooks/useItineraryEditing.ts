@@ -39,6 +39,17 @@ export const EDIT_SNAPSHOT_ERROR = '自动暂存失败，修改已保留';
 /** 封存版本失败时的界面文案（本地修改保留）。 */
 export const EDIT_SAVE_ERROR = '保存失败，修改已保留';
 
+/** 自动暂存失败后的自动重试间隔（毫秒，逐次退避；用尽后保留手动重试）。 */
+export const EDIT_SNAPSHOT_RETRY_DELAYS_MS = [2000, 5000, 15000] as const;
+
+/** 判断服务端错误是否为并发冲突（其他设备已更新生效行）。 */
+function isConflictError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  const err = cause as { code?: unknown; status?: unknown; statusCode?: unknown; message?: unknown };
+  if (err.code === 'CONFLICT' || err.status === 409 || err.statusCode === 409) return true;
+  return typeof err.message === 'string' && err.message.includes('已被其他修改更新');
+}
+
 /** 撤销失败时的界面文案（保留导出兼容，当前撤销为本地操作不会失败）。 */
 export const EDIT_UNDO_ERROR = '撤销失败，请稍后重试';
 
@@ -205,6 +216,8 @@ export function useItineraryEditing(
   const undoStackRef = useRef<Trip[]>([]);
   const redoStackRef = useRef<Trip[]>([]);
   const timerRef = useRef<unknown>(null);
+  const retryTimerRef = useRef<unknown>(null);
+  const retryAttemptRef = useRef(0);
   const failedActionRef = useRef<'snapshot' | 'seal' | null>(null);
   /** 会话代数：外部切换版本后递增，旧会话的在途保存不再回写新会话状态。 */
   const generationRef = useRef(0);
@@ -229,10 +242,62 @@ export function useItineraryEditing(
     }
   }, []);
 
+  const clearRetryTimer = useCallback((): void => {
+    if (retryTimerRef.current !== null) {
+      timersRef.current.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  /** 失败后按退避间隔自动重试；次数用尽或已卸载时返回 false。 */
+  const scheduleSnapshotRetry = useCallback((): boolean => {
+    clearRetryTimer();
+    const attempt = retryAttemptRef.current;
+    if (attempt >= EDIT_SNAPSHOT_RETRY_DELAYS_MS.length) return false;
+    retryAttemptRef.current = attempt + 1;
+    const delay = EDIT_SNAPSHOT_RETRY_DELAYS_MS[attempt]!;
+    retryTimerRef.current = timersRef.current.setTimeout(() => {
+      retryTimerRef.current = null;
+      if (failedActionRef.current === 'snapshot') void runSnapshotRef.current();
+    }, delay);
+    return true;
+  }, [clearRetryTimer]);
+
   const computeFingerprint = useCallback((trip: Trip): { view: TripData; fingerprint: string } => {
     const view = compileWorkingView(trip, planRef.current, versionRef.current?.data ?? null);
     return { view, fingerprint: fingerprintTripData(view) };
   }, []);
+
+  /**
+   * 冲突后拉取服务端最新生效行作为新基线（保留本地工作副本）。
+   *
+   * @returns 新的基线与生效行 id；服务端没有生效行或拉取失败时返回 null
+   */
+  const refreshLatestActive = useCallback(async (): Promise<{
+    baseId: string;
+    expectedId: string | null;
+  } | null> => {
+    if (typeof services.itinerary.getItineraryBundle !== 'function') return null;
+    try {
+      const bundle = await services.itinerary.getItineraryBundle(planId);
+      const detail = bundle.activeDetail;
+      if (!detail) return null;
+      const fp = detail.fingerprint ?? computeFingerprint(detail.trip).fingerprint;
+      persistedTripRef.current = detail.trip;
+      persistedIdRef.current = detail.id;
+      persistedKindRef.current = detail.kind ?? 'version';
+      persistedFingerprintRef.current = fp;
+      baselineIdRef.current =
+        (detail.kind ?? 'version') === 'snapshot'
+          ? (detail.derived_from_version_id ?? detail.id)
+          : detail.id;
+      const expectedId = bundle.active?.id ?? detail.id;
+      activeIdRef.current = expectedId;
+      return { baseId: detail.id, expectedId };
+    } catch {
+      return null;
+    }
+  }, [computeFingerprint, planId, services]);
 
   const enqueue = useCallback(<T,>(work: () => Promise<T>): Promise<T> => {
     const run = queueRef.current.then(async () => {
@@ -282,6 +347,7 @@ export function useItineraryEditing(
    */
   const runSnapshot = useCallback(async (): Promise<void> => {
     clearTimer();
+    clearRetryTimer();
     const tripAtCall = workingTripRef.current;
     if (!tripAtCall) return;
     const genAtCall = generationRef.current;
@@ -301,15 +367,28 @@ export function useItineraryEditing(
       if (fingerprint === persistedFingerprintRef.current) return;
 
       try {
-        const saved = await services.itinerary.saveItineraryVersion({
-          planId,
-          trip,
-          ...(baseId !== null ? { baseVersionId: baseId } : {}),
-          ...(expectedId !== undefined ? { expectedActiveVersionId: expectedId } : {}),
-          source: 'manual',
-          mode: 'snapshot',
-        });
+        const saveSnapshot = (nextBaseId: string | null, nextExpectedId: string | null | undefined) =>
+          services.itinerary.saveItineraryVersion({
+            planId,
+            trip,
+            ...(nextBaseId !== null ? { baseVersionId: nextBaseId } : {}),
+            ...(nextExpectedId !== undefined ? { expectedActiveVersionId: nextExpectedId } : {}),
+            source: 'manual',
+            mode: 'snapshot',
+          });
+        let saved: Awaited<ReturnType<typeof saveSnapshot>>;
+        try {
+          saved = await saveSnapshot(baseId, expectedId);
+        } catch (cause) {
+          // 并发冲突：远端已更新生效行。以最新生效行为基线重放本地修改，避免反复失败。
+          if (!isConflictError(cause)) throw cause;
+          const latest = await refreshLatestActive();
+          if (!latest) throw cause;
+          saved = await saveSnapshot(latest.baseId, latest.expectedId);
+        }
         if (gen !== generationRef.current) return;
+        retryAttemptRef.current = 0;
+        clearRetryTimer();
         const savedFp = saved.fingerprint ?? computeFingerprint(saved.trip).fingerprint;
         persistedTripRef.current = saved.trip;
         persistedIdRef.current = saved.id;
@@ -339,10 +418,11 @@ export function useItineraryEditing(
         failedActionRef.current = 'snapshot';
         setCanRetry(true);
         setError(EDIT_SNAPSHOT_ERROR);
+        scheduleSnapshotRetry();
         onErrorRef.current?.(cause instanceof Error ? cause : new Error(String(cause)));
       }
     });
-  }, [clearTimer, computeFingerprint, enqueue, planId, scheduleWindow, services]);
+  }, [clearRetryTimer, clearTimer, computeFingerprint, enqueue, planId, refreshLatestActive, scheduleSnapshotRetry, scheduleWindow, services]);
 
   runSnapshotRef.current = runSnapshot;
 
@@ -350,6 +430,8 @@ export function useItineraryEditing(
   const apply = useCallback(
     (mutate: (trip: Trip) => TripOp | TripOp[]): void => {
       if (!enabled) return;
+      clearRetryTimer();
+      retryAttemptRef.current = 0;
       const current = versionRef.current;
       const baseTrip = workingTripRef.current ?? current?.trip ?? null;
       if (!baseTrip || !current) return;
@@ -370,9 +452,12 @@ export function useItineraryEditing(
       setLastSaved(null);
       const isDirty = commitWorking(nextTrip, next.fingerprint, next.view);
       if (isDirty) scheduleWindow();
-      else clearTimer();
+      else {
+        clearTimer();
+        clearRetryTimer();
+      }
     },
-    [clearTimer, commitWorking, computeFingerprint, enabled, scheduleWindow],
+    [clearRetryTimer, clearTimer, commitWorking, computeFingerprint, enabled, scheduleWindow],
   );
 
   /** 立即暂存（不封存版本）。 */
@@ -395,6 +480,7 @@ export function useItineraryEditing(
   const seal = useCallback(async (): Promise<ItineraryVersionDetail | null> => {
     if (!enabled) return null;
     clearTimer();
+    clearRetryTimer();
     const genAtCall = generationRef.current;
     const fallbackBaseId = persistedIdRef.current;
     const fallbackExpectedId = activeIdRef.current;
@@ -418,17 +504,29 @@ export function useItineraryEditing(
       setCanRetry(false);
       setError('');
       try {
-        const saved = await services.itinerary.saveItineraryVersion({
-          planId,
-          trip,
-          ...(baseId !== null ? { baseVersionId: baseId } : {}),
-          ...(expectedId !== undefined ? { expectedActiveVersionId: expectedId } : {}),
-          source: 'manual',
-          note: EDIT_SAVE_NOTE,
-        });
+        const saveVersion = (nextBaseId: string | null, nextExpectedId: string | null | undefined) =>
+          services.itinerary.saveItineraryVersion({
+            planId,
+            trip,
+            ...(nextBaseId !== null ? { baseVersionId: nextBaseId } : {}),
+            ...(nextExpectedId !== undefined ? { expectedActiveVersionId: nextExpectedId } : {}),
+            source: 'manual',
+            note: EDIT_SAVE_NOTE,
+          });
+        let saved: Awaited<ReturnType<typeof saveVersion>>;
+        try {
+          saved = await saveVersion(baseId, expectedId);
+        } catch (cause) {
+          // 并发冲突：远端已更新生效行。以最新生效行为基线重新封存本地修改。
+          if (!isConflictError(cause)) throw cause;
+          const latest = await refreshLatestActive();
+          if (!latest) throw cause;
+          saved = await saveVersion(latest.baseId, latest.expectedId);
+        }
         if (!sameSession || genAtCall !== generationRef.current) {
           return (saved.kind ?? 'version') === 'version' ? saved : null;
         }
+        retryAttemptRef.current = 0;
         const savedFp = saved.fingerprint ?? computeFingerprint(saved.trip).fingerprint;
         persistedTripRef.current = saved.trip;
         persistedIdRef.current = saved.id;
@@ -466,6 +564,7 @@ export function useItineraryEditing(
         return saved;
       } catch (cause) {
         if (genAtCall === generationRef.current) {
+          clearRetryTimer();
           failedActionRef.current = 'seal';
           setCanRetry(true);
           setError(EDIT_SAVE_ERROR);
@@ -474,10 +573,12 @@ export function useItineraryEditing(
         throw cause;
       }
     });
-  }, [clearTimer, computeFingerprint, enqueue, planId, scheduleWindow, services]);
+  }, [clearRetryTimer, clearTimer, computeFingerprint, enqueue, planId, refreshLatestActive, scheduleWindow, services]);
 
   const undo = useCallback((): void => {
     if (!enabled) return;
+    clearRetryTimer();
+    retryAttemptRef.current = 0;
     const previous = undoStackRef.current.pop();
     const current = workingTripRef.current;
     if (!previous || !current) return;
@@ -490,11 +591,16 @@ export function useItineraryEditing(
     setLastSaved(null);
     const isDirty = commitWorking(previous, next.fingerprint, next.view);
     if (isDirty) scheduleWindow();
-    else clearTimer();
-  }, [clearTimer, commitWorking, computeFingerprint, enabled, scheduleWindow]);
+    else {
+      clearTimer();
+      clearRetryTimer();
+    }
+  }, [clearRetryTimer, clearTimer, commitWorking, computeFingerprint, enabled, scheduleWindow]);
 
   const redo = useCallback((): void => {
     if (!enabled) return;
+    clearRetryTimer();
+    retryAttemptRef.current = 0;
     const nextTrip = redoStackRef.current.pop();
     const current = workingTripRef.current;
     if (!nextTrip || !current) return;
@@ -507,13 +613,18 @@ export function useItineraryEditing(
     setLastSaved(null);
     const isDirty = commitWorking(nextTrip, next.fingerprint, next.view);
     if (isDirty) scheduleWindow();
-    else clearTimer();
-  }, [clearTimer, commitWorking, computeFingerprint, enabled, scheduleWindow]);
+    else {
+      clearTimer();
+      clearRetryTimer();
+    }
+  }, [clearRetryTimer, clearTimer, commitWorking, computeFingerprint, enabled, scheduleWindow]);
 
   const retry = useCallback(async (): Promise<void> => {
     if (!enabled) return;
     const action = failedActionRef.current;
     failedActionRef.current = null;
+    clearRetryTimer();
+    retryAttemptRef.current = 0;
     setCanRetry(false);
     if (action === 'seal') {
       try {
@@ -529,9 +640,39 @@ export function useItineraryEditing(
   const clearError = useCallback((): void => setError(''), []);
 
   // 卸载时清掉定时器（宿主会在卸载前自己 `flush`）。
-  useEffect(() => clearTimer, [clearTimer]);
+  useEffect(
+    () => () => {
+      clearTimer();
+      clearRetryTimer();
+    },
+    [clearRetryTimer, clearTimer],
+  );
 
-  // 外部切换查看的行（历史版本 / 选择其他快照或版本）：本地缓冲与撤销栈作废，开始新会话。
+  // 网络恢复 / 回到前台时，若有失败的自动暂存则立即重试（不打断手动重试流程）。
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const retryFailedSnapshot = (): void => {
+      if (failedActionRef.current !== 'snapshot') return;
+      if (workingFingerprintRef.current === persistedFingerprintRef.current) return;
+      retryAttemptRef.current = 0;
+      clearRetryTimer();
+      void runSnapshotRef.current();
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible') retryFailedSnapshot();
+    };
+    window.addEventListener('online', retryFailedSnapshot);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('online', retryFailedSnapshot);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [clearRetryTimer, enabled]);
+
+  // 外部切换查看的行（历史版本 / 选择其他快照或版本）：
+  // - 本地没有未保存修改：缓冲区与撤销栈作废，开始新会话；
+  // - 本地有未保存修改（如其他设备已更新、自动刷新拉到新生效行）：保留本地工作副本与撤销栈，
+  //   只把新行记为远端基线，随后自动暂存会以最新生效行为基线保存本地修改。
   const versionId = version?.id ?? null;
   const lastSeenVersionRef = useRef<string | null>(versionId);
   useEffect(() => {
@@ -540,13 +681,22 @@ export function useItineraryEditing(
     const own = versionId !== null && versionId === persistedIdRef.current;
     if (own) return;
     generationRef.current += 1;
-    clearTimer();
+    clearRetryTimer();
+    retryAttemptRef.current = 0;
     const current = versionRef.current;
     const trip = current?.trip ?? null;
     const view = current?.data ?? null;
     const fp = current?.fingerprint ?? (trip && view ? fingerprintTripData(view) : null);
-    workingTripRef.current = trip;
-    workingFingerprintRef.current = fp;
+    // 仅当新行就是当前生效行（自动刷新跟随生效行）时保留本地修改；
+    // 用户主动切到历史版本仍按「切换查看版本」丢弃本地缓冲。
+    const activeOption = options.activeVersionId;
+    const followsActive =
+      activeOption === undefined || activeOption === null || activeOption === versionId;
+    const hasLocalChanges =
+      enabled &&
+      followsActive &&
+      workingTripRef.current !== null &&
+      workingFingerprintRef.current !== persistedFingerprintRef.current;
     persistedTripRef.current = trip;
     persistedIdRef.current = versionId;
     persistedKindRef.current = current?.kind ?? 'version';
@@ -556,18 +706,26 @@ export function useItineraryEditing(
         ? (current.derived_from_version_id ?? null)
         : current.id
       : null;
+    failedActionRef.current = null;
+    setCanRetry(false);
+    setError('');
+    setLastCommittedVersionId(null);
+    setLastSaved(null);
+    if (hasLocalChanges) {
+      setDirty(true);
+      scheduleWindow();
+      return;
+    }
+    clearTimer();
+    workingTripRef.current = trip;
+    workingFingerprintRef.current = fp;
     undoStackRef.current = [];
     redoStackRef.current = [];
-    failedActionRef.current = null;
     setData(view);
     setDirty(false);
     setCanUndo(false);
     setCanRedo(false);
-    setError('');
-    setCanRetry(false);
-    setLastCommittedVersionId(null);
-    setLastSaved(null);
-  }, [clearTimer, versionId]);
+  }, [clearRetryTimer, clearTimer, enabled, scheduleWindow, versionId]);
 
   // 父级生效指针更新（含本次自动暂存后的刷新）同步到并发校验基准。
   const activeVersionIdOption = options.activeVersionId;
