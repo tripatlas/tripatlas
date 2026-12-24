@@ -713,6 +713,71 @@ h1, h2, h3, p{
   white-space: nowrap;
 }
 
+/* 窄屏编辑态的底部固定工具条：状态 + 撤销/重做 + 完成，不遮挡顶部日期筛选。 */
+.ta-edit-dock{
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom));
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -4px 16px color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.ta-edit-dock__status{
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--sub);
+}
+
+.ta-edit-dock__status--error{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--warn-ink);
+}
+
+.ta-edit-dock__status--error > span{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-edit-dock .MuiButton-root{
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 保存成功短提示（窄屏退出编辑后编辑条已收起，用它明确回显版本号）。 */
+.ta-toast{
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom) + 16px);
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: calc(100vw - 32px);
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
+}
+
 /* ══════════ 「记一笔」叠加层（宿主注入，不进入分享产物） ══════════ */
 /* 窄屏底部抽屉的遮罩；宽屏面板在文档流里原地展开，不需要遮罩。 */
 .ta-rec__backdrop{
@@ -7390,6 +7455,11 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
     min-height: 44px;
   }
 
+  /* 编辑态底部工具条会盖住内容末尾，给行程面板留出底部空间。 */
+  .trip-render-host[data-ta-editing="1"] #app .panel[data-panel="trip"]{
+    padding-bottom: 108px;
+  }
+
   /* 行程标题区：地图 / 编辑收成图标，与日期筛选同一行；日期多时横向滚动 */
   .trip-render-host #app .sidehead{
     display: grid;
@@ -7520,19 +7590,6 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
     height: 17px;
   }
 
-  .trip-render-host #app .sidehead #trip-actions .ta-editbar .MuiButton-text{
-    min-height: 24px;
-    padding: 0 4px;
-    font-size: 11px;
-    white-space: nowrap;
-  }
-
-  .trip-render-host #app .sidehead #trip-actions .ta-editbar__status{
-    flex: 0 1 auto;
-    max-width: 108px;
-    font-size: 10.5px;
-    line-height: 1.3;
-  }
 }
 /* 共享 tab 滑动指示器与内容滑入 */
 .ta-sliding-tabs{

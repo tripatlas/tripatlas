@@ -17,6 +17,8 @@ export type IconName =
   | 'map-pin'
   | 'check'
   | 'pencil'
+  | 'undo'
+  | 'redo'
   | 'more'
   | 'close'
   | 'arrow-left'
@@ -41,6 +43,8 @@ const PATHS: Record<IconName, string> = {
   'map-pin': 'M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
   check: 'M20 6L9 17l-5-5',
   pencil: 'M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3zM13.5 7.5l3 3',
+  undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  redo: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3',
   more: 'M12 5.5h.01M12 12h.01M12 18.5h.01',
   close: 'M6 6l12 12M18 6L6 18',
   'arrow-left': 'M19 12H5M11 6l-6 6 6 6',

@@ -48,6 +48,7 @@ import { Icon } from '../components/Icon.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
+import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import {
   attachInlineEdit,
   DAY_NOTE_INPUT_TESTID,
@@ -103,6 +104,7 @@ export function ItineraryTab({
   const fallback = useTripShell(injected ? null : planId, versionId);
   const shell = injected ?? fallback;
   const version = shell.state.version;
+  const narrow = useIsNarrowViewport();
 
   /** 只有拿到 `itinerary:write` 才显示编辑入口（participant / 匿名访客完全无感）。 */
   const canWrite = permissions.can('itinerary:write');
@@ -274,6 +276,21 @@ export function ItineraryTab({
   useEffect(() => {
     if (committedVersionId) setEditMode(false);
   }, [committedVersionId]);
+
+  /**
+   * 封存成功后的短提示。
+   * 窄屏退出编辑后编辑工具条整体收起，版本号不能跟着消失；
+   * 用固定短提示明确告知「已保存为 vN」，几秒后自动收起。
+   */
+  const lastSaved = editing.lastSaved;
+  const [savedToast, setSavedToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!lastSaved || lastSaved.version_no <= 0) return undefined;
+    const message = `已保存为 v${lastSaved.version_no}`;
+    setSavedToast(message);
+    const timer = setTimeout(() => setSavedToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [lastSaved]);
 
   /** 详情栏用的当前数据与选中地点。 */
   const data = editing.data;
@@ -451,6 +468,11 @@ export function ItineraryTab({
     </Button>
   );
 
+  /**
+   * 吸顶头部只放「地图」与「编辑行程」入口；
+   * 状态、撤销/重做只在编辑态出现，桌面放头部，窄屏放底部工具条，
+   * 不再挤进与日期筛选同一行的 `#trip-actions` 槽位。
+   */
   const editControls =
     actionSlot
       ? createPortal(
@@ -473,7 +495,7 @@ export function ItineraryTab({
                 >
                   {editMode ? '完成编辑' : '编辑行程'}
                 </Button>
-                {editing.error !== '' ? (
+                {!narrow && editMode && editing.error !== '' ? (
                   <span className="ta-editbar__status ta-editbar__status--error">
                     <span data-testid="itinerary-edit-error">{editing.error}</span>
                     {editing.canRetry ? (
@@ -491,23 +513,27 @@ export function ItineraryTab({
                     ) : null}
                   </span>
                 ) : null}
-                {editing.saving && editing.error === '' ? (
+                {!narrow && editMode && editing.saving && editing.error === '' ? (
                   <span className="ta-editbar__status" data-testid="itinerary-edit-saving">
                     正在保存…
                   </span>
                 ) : null}
-                {!editing.saving && editing.error === '' && editing.dirty ? (
+                {!narrow && editMode && !editing.saving && editing.error === '' && editing.dirty ? (
                   <span className="ta-editbar__status" data-testid="itinerary-edit-dirty">
-                    <span className="ta-only-desktop">已修改 · 30 秒内自动暂存（不生成版本）</span>
-                    <span className="ta-only-mobile">已修改 · 30 秒内自动暂存</span>
+                    已修改 · 30 秒内自动暂存（不生成版本）
                   </span>
                 ) : null}
-                {!editing.saving && editing.error === '' && !editing.dirty && savedNo !== undefined ? (
+                {!narrow &&
+                !editMode &&
+                !editing.saving &&
+                editing.error === '' &&
+                !editing.dirty &&
+                savedNo !== undefined ? (
                   <span className="ta-editbar__status" data-testid="itinerary-edit-saved">
                     已保存为 v{savedNo}
                   </span>
                 ) : null}
-                {editing.canUndo ? (
+                {!narrow && editMode && editing.canUndo ? (
                   <Button
                     size="small"
                     variant="text"
@@ -518,7 +544,7 @@ export function ItineraryTab({
                     撤销
                   </Button>
                 ) : null}
-                {editing.canRedo ? (
+                {!narrow && editMode && editing.canRedo ? (
                   <Button
                     size="small"
                     variant="text"
@@ -536,9 +562,88 @@ export function ItineraryTab({
         )
       : null;
 
+  /** 窄屏编辑态：底部固定工具条，承接状态、撤销/重做与完成入口。 */
+  const editDock =
+    narrow && canWrite && editMode && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            className="ta-edit-dock"
+            data-testid="itinerary-edit-dock"
+            role="toolbar"
+            aria-label="行程编辑工具"
+          >
+            {editing.error !== '' ? (
+              <span className="ta-edit-dock__status ta-edit-dock__status--error">
+                <span data-testid="itinerary-edit-error">{editing.error}</span>
+                {editing.canRetry ? (
+                  <Button
+                    size="small"
+                    variant="text"
+                    data-testid="itinerary-edit-retry"
+                    onClick={() => {
+                      void editingRef.current.retry();
+                    }}
+                    sx={{ minHeight: 32, py: 0, px: 0.5, fontSize: 12 }}
+                  >
+                    重试
+                  </Button>
+                ) : null}
+              </span>
+            ) : editing.saving ? (
+              <span className="ta-edit-dock__status" data-testid="itinerary-edit-saving">
+                正在保存…
+              </span>
+            ) : editing.dirty ? (
+              <span className="ta-edit-dock__status" data-testid="itinerary-edit-dirty">
+                已修改 · 自动暂存中
+              </span>
+            ) : (
+              <span className="ta-edit-dock__status">编辑中</span>
+            )}
+            {editing.canUndo ? (
+              <Button
+                size="small"
+                variant="text"
+                startIcon={<Icon name="undo" size={15} />}
+                data-testid="itinerary-edit-undo"
+                onClick={() => editingRef.current.undo()}
+                sx={{ minHeight: 36, py: 0, px: 0.75, fontSize: 12 }}
+              >
+                撤销
+              </Button>
+            ) : null}
+            {editing.canRedo ? (
+              <Button
+                size="small"
+                variant="text"
+                startIcon={<Icon name="redo" size={15} />}
+                data-testid="itinerary-edit-redo"
+                onClick={() => editingRef.current.redo()}
+                sx={{ minHeight: 36, py: 0, px: 0.75, fontSize: 12 }}
+              >
+                重做
+              </Button>
+            ) : null}
+            <Button
+              size="small"
+              variant="contained"
+              data-testid="itinerary-edit-done"
+              aria-label="完成编辑"
+              onClick={handleToggleEdit}
+              disabled={editing.saving}
+              sx={{ minHeight: 36, py: 0, px: 1.25, fontSize: 12, flex: 'none' }}
+            >
+              完成
+            </Button>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       {editControls}
+      {editDock}
 
       {showUnsealedBanner ? (
         <div
@@ -638,6 +743,14 @@ export function ItineraryTab({
           />
         </>
       ) : null}
+      {narrow && savedToast && typeof document !== 'undefined'
+        ? createPortal(
+            <div className="ta-toast" role="status" data-testid="itinerary-saved-toast">
+              {savedToast}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
