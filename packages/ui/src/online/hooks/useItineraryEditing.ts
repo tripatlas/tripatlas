@@ -495,8 +495,14 @@ export function useItineraryEditing(
       const { fingerprint } = computeFingerprint(trip);
       const persistedFp = persistedFingerprintRef.current;
       const persistedKind = persistedKindRef.current;
-      // 与当前生效编号版本内容相同：无变化，不生成新版本。
+      // 与当前生效编号版本内容相同：无变化，不生成新版本；本次编辑会话随之结束。
       if (fingerprint === persistedFp && persistedKind !== 'snapshot') {
+        clearTimer();
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+        setCanUndo(false);
+        setCanRedo(false);
+        setDirty(false);
         setError('');
         setCanRetry(false);
         return null;

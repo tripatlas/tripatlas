@@ -147,5 +147,44 @@ describe('手机窄屏编辑工具条与保存反馈', () => {
     expect(screen.getByTestId('itinerary-saved-toast').textContent).toContain(
       `已保存为 v${sealed.version_no}`,
     );
+
+    // 再次进入编辑并产生新改动时，旧的成功提示立即收起（不会一直残留）。
+    enterEditMode(container);
+    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+    const nextInput = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    fireEvent.change(nextInput, { target: { value: '第二次修改' } });
+    fireEvent.keyDown(nextInput, { key: 'Enter' });
+    expect(screen.queryByTestId('itinerary-saved-toast')).toBeNull();
+  });
+
+  it('改动后撤销回原样再完成编辑 → 不生成版本，重做入口不残留到下一次编辑', async () => {
+    stubNarrowViewport();
+    saveMock.mockClear();
+
+    const version = makeVersion(buildEditTrip());
+    const shell = makeShell(version);
+    const { container } = render(
+      <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
+    );
+    enterEditMode(container);
+    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+    const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '临时修改' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    const dock = screen.getByTestId('itinerary-edit-dock');
+    fireEvent.click(within(dock).getByTestId('itinerary-edit-undo'));
+    expect(within(dock).getByTestId('itinerary-edit-redo')).toBeTruthy();
+
+    fireEvent.click(within(dock).getByTestId('itinerary-edit-done'));
+    await flushAsync();
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('itinerary-edit-dock')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-redo')).toBeNull();
+
+    enterEditMode(container);
+    const nextDock = screen.getByTestId('itinerary-edit-dock');
+    expect(within(nextDock).queryByTestId('itinerary-edit-undo')).toBeNull();
+    expect(within(nextDock).queryByTestId('itinerary-edit-redo')).toBeNull();
   });
 });

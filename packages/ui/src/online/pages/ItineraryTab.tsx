@@ -285,7 +285,10 @@ export function ItineraryTab({
   const lastSaved = editing.lastSaved;
   const [savedToast, setSavedToast] = useState<string | null>(null);
   useEffect(() => {
-    if (!lastSaved || lastSaved.version_no <= 0) return undefined;
+    if (!lastSaved || lastSaved.version_no <= 0) {
+      setSavedToast((prev) => (prev === null ? prev : null));
+      return undefined;
+    }
     const message = `已保存为 v${lastSaved.version_no}`;
     setSavedToast(message);
     const timer = setTimeout(() => setSavedToast(null), 4000);
