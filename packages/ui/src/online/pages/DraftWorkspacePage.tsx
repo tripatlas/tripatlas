@@ -959,22 +959,28 @@ export function DraftWorkspacePage(): JSX.Element {
                 </div>
 
                 <div className="ta-notice ta-compare-summary" data-testid="draft-compare-summary">
-                  <strong>草稿差异</strong>
-                  <span className="ta-diff-added">新增 {diffCounts.added}</span>
-                  <span className="ta-diff-removed">删除 {diffCounts.removed}</span>
-                  <span className="ta-diff-changed">修改 {diffCounts.changed}</span>
-                  <span className="ta-muted ta-small ta-compare-summary__text" style={{ flex: 1, minWidth: 160 }}>
-                    {summarizeTripDiff(diff)}
-                  </span>
+                  <div className="ta-compare-summary__main">
+                    <div className="ta-compare-summary__stats">
+                      <strong>草稿差异</strong>
+                      <span className="ta-diff-added">新增 {diffCounts.added}</span>
+                      <span className="ta-diff-removed">删除 {diffCounts.removed}</span>
+                      <span className="ta-diff-changed">修改 {diffCounts.changed}</span>
+                    </div>
+                    <span className="ta-muted ta-small ta-compare-summary__text">
+                      {summarizeTripDiff(diff)}
+                    </span>
+                  </div>
                   {actionable && permissions.can('itinerary:write') ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => jumpToEdit()}
-                      data-testid="draft-compare-jump-edit"
-                    >
-                      去修改
-                    </Button>
+                    <div className="ta-compare-summary__action">
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => jumpToEdit()}
+                        data-testid="draft-compare-jump-edit"
+                      >
+                        去修改
+                      </Button>
+                    </div>
                   ) : null}
                 </div>
 
@@ -1009,14 +1015,6 @@ export function DraftWorkspacePage(): JSX.Element {
                   />
                 ) : null}
 
-                {compareView === 'changes' && actionable && permissions.can('itinerary:write') ? (
-                  <div className="ta-compare-footnote">
-                    <span className="ta-muted ta-small">点「定位」可跳到逐日对比中的对应位置。</span>
-                    <Button size="small" variant="text" onClick={() => jumpToEdit()} data-testid="draft-compare-jump-edit-foot">
-                      去修改草稿
-                    </Button>
-                  </div>
-                ) : null}
               </div>
             ) : null}
           </div>

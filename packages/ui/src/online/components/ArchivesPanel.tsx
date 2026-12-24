@@ -259,25 +259,15 @@ export function ArchivesPanel({
         key={archive.id}
         className="ta-archive-card"
         data-testid={`archive-item-${archive.id}`}
-        style={{
-          listStyle: 'none',
-          border: '1px solid color-mix(in srgb, currentColor 14%, transparent)',
-          borderRadius: 10,
-          padding: '10px 12px',
-          display: 'flex',
-          flexDirection: narrow ? 'column' : 'row',
-          gap: narrow ? 8 : 12,
-          alignItems: narrow ? 'stretch' : 'center',
-        }}
       >
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{archiveLabel(archive)}</div>
-          <div className="ta-muted ta-small" style={{ marginTop: 2 }}>
+        <div className="ta-archive-card__body">
+          <div className="ta-archive-card__title">{archiveLabel(archive)}</div>
+          <div className="ta-archive-card__meta ta-muted ta-small">
             {createdLabel}
             {isAuto ? ' · 自动保存' : archive.note?.trim() ? ` · ${archive.note.trim()}` : ''}
           </div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <div className="ta-archive-card__actions">
           <Button
             size="small"
             variant="text"
@@ -334,13 +324,14 @@ export function ArchivesPanel({
         fullScreen={narrow}
         fullWidth
         maxWidth="sm"
+        className="ta-archives-dialog"
         data-testid="archives-panel"
         aria-labelledby="archives-panel-title"
       >
-        <DialogTitle id="archives-panel-title" sx={{ pb: 1 }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <DialogTitle id="archives-panel-title" className="ta-archives-head">
+          <span className="ta-archives-head__row">
             <Icon name="history" size={20} />
-            <span style={{ flex: 1 }}>存档</span>
+            <span className="ta-archives-head__title">存档</span>
             {canWrite ? (
               <Button
                 size="small"
@@ -353,13 +344,13 @@ export function ArchivesPanel({
             ) : null}
           </span>
         </DialogTitle>
-        <DialogContent dividers sx={{ '& > * + *': { marginTop: '12px' } }}>
-          <p className="ta-muted ta-small" style={{ margin: 0 }}>
+        <DialogContent dividers className="ta-archives-content">
+          <p className="ta-archives-hint ta-muted ta-small">
             存档是当前行程的只读快照，不会改变正在编辑的行程。恢复存档前，当前内容会先自动存档。
           </p>
           {notice ? (
-            <div className="ta-notice" role="status" data-testid="archives-notice" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ flex: 1, minWidth: 180 }}>{notice}</span>
+            <div className="ta-notice ta-archives-notice" role="status" data-testid="archives-notice">
+              <span className="ta-archives-notice__text">{notice}</span>
               {undoRef.current ? (
                 <Button
                   size="small"
@@ -379,7 +370,7 @@ export function ArchivesPanel({
             </div>
           ) : null}
           {loading && !data ? (
-            <div className="ta-skeleton" style={{ height: 64 }} />
+            <div className="ta-skeleton ta-archives-skeleton" style={{ height: 76 }} />
           ) : error ? (
             <div className="ta-notice ta-notice--danger" role="alert">
               读取存档失败：{error.message}{' '}
@@ -388,67 +379,65 @@ export function ArchivesPanel({
               </Button>
             </div>
           ) : (
-            <div
-              data-testid="archives-sections"
-              style={{ display: 'grid', gap: 16, alignContent: 'start', flex: '0 0 auto' }}
-            >
-              <section aria-label="命名存档" data-testid="archives-named-section" style={{ flex: '0 0 auto' }}>
-                <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                  命名存档 <span className="ta-muted ta-small">{named.length}</span>
+            <div className="ta-archives-sections" data-testid="archives-sections">
+              <section
+                aria-label="命名存档"
+                data-testid="archives-named-section"
+                className="ta-archives-section"
+              >
+                <div className="ta-archives-section__head">
+                  <span className="ta-archives-section__title">命名存档</span>
+                  <span className="ta-archives-count">{named.length}</span>
                 </div>
                 {named.length === 0 ? (
-                  <div className="ta-muted ta-small" data-testid="archives-named-empty">
+                  <div className="ta-archives-empty" data-testid="archives-named-empty">
                     还没有命名存档{canWrite ? '。可随时把当前行程存为存档。' : '。'}
                   </div>
                 ) : (
-                  <ul style={{ margin: 0, padding: 0, display: 'grid', gap: 8 }}>
+                  <ul className="ta-archives-list">
                     {named.map((archive) => renderCard(archive, false))}
                   </ul>
                 )}
               </section>
-              <section aria-label="自动存档" data-testid="archives-auto-section" style={{ flex: '0 0 auto' }}>
+              <section
+                aria-label="自动存档"
+                data-testid="archives-auto-section"
+                className="ta-archives-section ta-archives-section--auto"
+              >
                 <button
                   type="button"
                   onClick={() => setShowAuto((prev) => !prev)}
                   aria-expanded={showAuto}
                   data-testid="archives-auto-toggle"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    width: '100%',
-                    padding: '8px 0',
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'inherit',
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    font: 'inherit',
-                  }}
+                  className="ta-archives-auto__toggle"
                 >
-                  <span style={{ fontWeight: 600 }}>自动存档</span>
-                  <span className="ta-muted ta-small">{auto.length}</span>
-                  <span className="ta-muted ta-small" style={{ flex: 1 }}>
-                    （自动保留最近 10 份、最长 30 天）
+                  <span className="ta-archives-section__title">自动存档</span>
+                  <span className="ta-archives-count">{auto.length}</span>
+                  <span className="ta-archives-auto__caption">
+                    自动保留最近 10 份、最长 30 天
                   </span>
-                  <span aria-hidden="true">{showAuto ? '收起' : '展开'}</span>
+                  <span className="ta-archives-auto__action" aria-hidden="true">
+                    {showAuto ? '收起' : '展开'}
+                  </span>
                 </button>
                 {showAuto ? (
-                  auto.length === 0 ? (
-                    <div className="ta-muted ta-small" data-testid="archives-auto-empty">
-                      暂无自动存档。应用草稿、恢复存档或批量导入前会自动留存当前内容。
-                    </div>
-                  ) : (
-                    <ul style={{ margin: 0, padding: 0, display: 'grid', gap: 8 }}>
-                      {auto.map((archive) => renderCard(archive, true))}
-                    </ul>
-                  )
+                  <div className="ta-archives-auto__body">
+                    {auto.length === 0 ? (
+                      <div className="ta-muted ta-small" data-testid="archives-auto-empty">
+                        暂无自动存档。应用草稿、恢复存档或批量导入前会自动留存当前内容。
+                      </div>
+                    ) : (
+                      <ul className="ta-archives-list">
+                        {auto.map((archive) => renderCard(archive, true))}
+                      </ul>
+                    )}
+                  </div>
                 ) : null}
               </section>
             </div>
           )}
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="ta-archives-actions">
           <Button onClick={onClose} data-testid="archives-close">
             关闭
           </Button>
@@ -461,10 +450,11 @@ export function ArchivesPanel({
         onClose={() => (saving ? undefined : resetCreateDialog())}
         fullWidth
         maxWidth="xs"
+        className="ta-archive-subdialog"
         data-testid="archive-name-dialog"
       >
         <DialogTitle>{dialog?.kind === 'promote' ? '保留为命名存档' : '将当前行程存为存档'}</DialogTitle>
-        <DialogContent sx={{ display: 'grid', gap: '12px', pt: 1 }}>
+        <DialogContent className="ta-archive-subdialog__content">
           <p className="ta-muted ta-small" style={{ margin: 0 }}>
             {dialog?.kind === 'promote'
               ? '保留后会转为长期命名存档，不会随自动存档清理。'
@@ -497,7 +487,7 @@ export function ArchivesPanel({
             </div>
           ) : null}
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="ta-archive-subdialog__actions">
           <Button onClick={resetCreateDialog} disabled={saving} data-testid="archive-name-cancel">
             取消
           </Button>
@@ -513,7 +503,7 @@ export function ArchivesPanel({
       </Dialog>
 
       {/* 恢复确认 */}
-      <Dialog open={restoreTarget !== null} onClose={() => setRestoreTarget(null)} fullWidth maxWidth="xs" data-testid="archive-restore-dialog">
+      <Dialog open={restoreTarget !== null} onClose={() => setRestoreTarget(null)} fullWidth maxWidth="xs" className="ta-archive-subdialog" data-testid="archive-restore-dialog">
         <DialogTitle>恢复为当前行程？</DialogTitle>
         <DialogContent>
           <p style={{ margin: 0 }}>
@@ -523,7 +513,7 @@ export function ArchivesPanel({
             当前行程会先自动存档，恢复后可在「存档 → 自动存档」中找回，也可立即撤销。
           </p>
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="ta-archive-subdialog__actions">
           <Button onClick={() => setRestoreTarget(null)} data-testid="archive-restore-cancel">
             取消
           </Button>
@@ -534,14 +524,14 @@ export function ArchivesPanel({
       </Dialog>
 
       {/* 删除确认 */}
-      <Dialog open={deleteTarget !== null} onClose={() => setDeleteTarget(null)} fullWidth maxWidth="xs" data-testid="archive-delete-dialog">
+      <Dialog open={deleteTarget !== null} onClose={() => setDeleteTarget(null)} fullWidth maxWidth="xs" className="ta-archive-subdialog" data-testid="archive-delete-dialog">
         <DialogTitle>删除存档？</DialogTitle>
         <DialogContent>
           <p style={{ margin: 0 }}>
             删除后无法恢复：「{deleteTarget ? archiveLabel(deleteTarget) : ''}」。当前行程不受影响。
           </p>
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="ta-archive-subdialog__actions">
           <Button onClick={() => setDeleteTarget(null)} data-testid="archive-delete-cancel">
             取消
           </Button>
@@ -558,25 +548,24 @@ export function ArchivesPanel({
         fullScreen={narrow}
         fullWidth
         maxWidth="lg"
+        className="ta-archive-preview-dialog"
         data-testid="archive-preview-dialog"
       >
-        <DialogTitle sx={{ pb: 1 }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-              {preview ? archiveLabel(preview.archive) : '存档'}
-            </span>
+        <DialogTitle className="ta-archive-preview__head">
+          <span className="ta-archive-preview__title">
+            {preview ? archiveLabel(preview.archive) : '存档'}
           </span>
-          <span className="ta-muted ta-small" style={{ display: 'block', fontWeight: 400, marginTop: 2 }}>
+          <span className="ta-muted ta-small ta-archive-preview__meta">
             {preview ? `${formatTime(preview.archive.created_at)} · 只读预览，不影响当前行程` : ''}
           </span>
         </DialogTitle>
-        <DialogContent dividers sx={{ p: narrow ? 1 : 2 }}>
+        <DialogContent dividers className="ta-archive-preview__content">
           {preview ? (
             <>
               {preview.archive.note?.trim() ? (
-                <p className="ta-small" style={{ marginTop: 0 }}>{preview.archive.note.trim()}</p>
+                <p className="ta-small ta-archive-preview__note">{preview.archive.note.trim()}</p>
               ) : null}
-              <div style={{ height: narrow ? '68vh' : '62vh', minHeight: 320, overflow: 'auto' }}>
+              <div className="ta-archive-preview__body">
                 <TripSurface
                   data={preview.detail.data}
                   height="100%"
@@ -588,7 +577,7 @@ export function ArchivesPanel({
             </>
           ) : null}
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="ta-archive-preview__actions">
           {canWrite && preview ? (
             <Button
               variant="contained"

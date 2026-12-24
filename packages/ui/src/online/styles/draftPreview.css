@@ -289,22 +289,21 @@
   color: var(--ink);
 }
 
-/* 二级页签：下划线式，避免与顶层模式切换、对比目标切换形成三层绿色实心控件。 */
+/* 二级页签：与内容卡片统一的圆角分段控件，避免通栏白条与三层绿色实心按钮。 */
 .ta-workspace .ta-review-tabs{
   top: 0;
   display: flex;
-  gap: 0;
-  height: 48px;
-  min-height: 48px;
-  padding: 0 2px;
+  gap: 2px;
+  height: 50px;
+  min-height: 50px;
+  padding: 3px;
   margin-bottom: 0;
   box-sizing: border-box;
-  background: var(--card);
+  background: var(--surface-2);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
 }
 
 /* 改动清单页签不再留全局下边距（给吸顶导航让位），这里补回与下方卡片的间距。 */
@@ -315,15 +314,19 @@
 .ta-workspace .ta-review-tab{
   position: relative;
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 44px;
   padding: 8px 12px;
   border: 0;
-  border-radius: 0;
+  border-radius: 10px;
   background: transparent;
   color: var(--sub);
   font-size: 13px;
   font-weight: 600;
-  transition: color .15s ease;
+  transition: color .15s ease, background-color .15s ease, box-shadow .15s ease;
 }
 
 .ta-workspace .ta-review-tab:hover{
@@ -332,26 +335,19 @@
 
 .ta-workspace .ta-review-tab--on{
   border-color: transparent;
-  background: transparent;
+  background: var(--card);
   color: var(--ink);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 8%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 75%, transparent);
 }
 
 .ta-workspace .ta-review-tab--on::after{
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: -1px;
-  width: 28px;
-  height: 3px;
-  border-radius: 3px 3px 0 0;
-  background: var(--accent);
-  transform: translateX(-50%);
+  content: none;
 }
 
 .ta-workspace .ta-review-tab:focus-visible{
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-  border-radius: 6px;
+  border-radius: 10px;
 }
 
 /* 逐日对比：改后/当前与日期条同一行并整体吸顶（桌面与手机共用；超出时日期横向滚动）。 */
@@ -370,7 +366,7 @@
 }
 
 .ta-workspace .ta-review-tabs ~ .ta-review-content .ta-itinerary-nav{
-  top: 48px;
+  top: 50px;
 }
 
 .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar{
@@ -455,7 +451,7 @@
 
 /* 滚动定位避开吸顶的二级页签（48px）与单行对比导航（约 49px）。 */
 .ta-workspace .ta-workspace__compare article.daycard{
-  scroll-margin-top: 108px;
+  scroll-margin-top: 116px;
 }
 
 .ta-workspace .ta-workspace__compare .ta-draft-changed,
@@ -470,7 +466,7 @@
 .ta-workspace .trip-render-host.trip-render-host--static #routebar,
 .ta-workspace .trip-render-host.trip-render-host--static .decisions,
 .ta-workspace .trip-render-host.trip-render-host--static #costsum{
-  scroll-margin-top: 108px;
+  scroll-margin-top: 116px;
 }
 
 /* 完整预览：交互式行程；桌面滚 `#side`，移动端滚 `.trip-render-host`。 */
@@ -676,7 +672,7 @@
   }
 
   .ta-workspace .ta-workspace__compare{
-    padding: 0 10px 96px;
+    padding: 0 10px 112px;
   }
 
   .ta-workspace .ta-workspace__compare::before{
@@ -695,7 +691,7 @@
   /* 逐日对比：改前/改后与日期组成紧凑单行并整体吸顶，滚动日程时始终可切换。 */
   .ta-workspace .ta-review-tabs{
     margin-bottom: 0;
-    background: var(--card);
+    background: var(--surface-2);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -714,7 +710,7 @@
   }
 
   .ta-workspace .ta-review-tabs ~ .ta-review-content .ta-itinerary-nav{
-    top: 48px;
+    top: 50px;
   }
 
   .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar{
@@ -736,10 +732,10 @@
   }
 
   .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn{
-    min-height: 32px;
+    min-height: 44px;
     padding: 4px 10px;
     color: var(--sub);
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
     white-space: nowrap;
   }
@@ -769,9 +765,9 @@
   }
 
   .ta-workspace .ta-itinerary-nav .ta-day-chip{
-    min-height: 32px;
-    padding: 3px 10px;
-    font-size: 12px;
+    min-height: 44px;
+    padding: 3px 12px;
+    font-size: 12.5px;
   }
 
   .ta-workspace .ta-workspace__compare article.daycard,
@@ -787,7 +783,7 @@
   .ta-workspace .trip-render-host.trip-render-host--static #routebar,
   .ta-workspace .trip-render-host.trip-render-host--static .decisions,
   .ta-workspace .trip-render-host.trip-render-host--static #costsum{
-    scroll-margin-top: 108px;
+    scroll-margin-top: 116px;
   }
 
   /* 移动端改动清单的「改前 → 改后」纵向排列：禁止换行，避免两列并排撑出横向滚动。 */
@@ -826,22 +822,22 @@
   }
 
   .ta-workspace .ta-decision-bar .MuiButton-root{
-    min-height: 36px !important;
-    height: 36px !important;
+    min-height: 44px !important;
+    height: 44px !important;
     padding: 0 14px;
-    font-size: 13px;
+    font-size: 12.5px;
   }
 
   .ta-decision-bar .MuiButton-outlined{
     flex: none;
-    min-width: 60px;
+    min-width: 56px;
     padding: 0 12px;
   }
 
   .ta-decision-bar .MuiButton-contained{
     flex: 0 1 auto;
     min-width: 0;
-    padding: 0 16px;
+    padding: 0 14px;
   }
 
   .ta-decision-bar--single{
@@ -870,7 +866,7 @@
 @media (max-width: 768px){
   /* 编辑底部操作已改为文档流内页脚，对比页不再额外留悬浮操作条空白。 */
   .ta-workspace .ta-workspace__compare{
-    padding: 0 10px 24px;
+    padding: 0 10px 112px;
   }
 
   /* 对比对象已由上方分段按钮清晰标示，窄屏不再重复一行辅助说明。 */
@@ -891,16 +887,22 @@
 .ta-compare-target__btn:disabled{opacity:.45;cursor:default}
 .ta-review-tab__count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--sub);font-size:11px;font-weight:700}
 .ta-review-tab--on .ta-review-tab__count{background:var(--ink);color:var(--card)}
-.ta-compare-summary{margin:10px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.ta-compare-footnote{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px}
+.ta-compare-summary{margin:10px 0;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:nowrap}
+.ta-compare-summary__main{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ta-compare-summary__stats{display:flex;align-items:center;flex-wrap:wrap;gap:2px 10px;font-size:12.5px;line-height:1.4}
+.ta-compare-summary__stats strong{font-weight:700;color:var(--ink)}
+.ta-compare-summary__text{min-width:0;line-height:1.55;overflow-wrap:anywhere}
+.ta-compare-summary__action{flex:none;display:flex;align-items:center}
+.ta-compare-summary__action .MuiButton-root{min-height:36px;padding:0 14px;border-radius:999px;font-size:12.5px;font-weight:600;white-space:nowrap}
 .ta-diff-added{color:var(--accent)}
 .ta-diff-removed{color:var(--warn-ink)}
 .ta-diff-changed{color:var(--ink)}
 @media (max-width:768px){
   .ta-workspace__compare-head{justify-content:center}
   .ta-compare-target{max-width:100%;overflow-x:auto}
-  .ta-compare-target__btn{min-height:38px;padding:7px 10px}
-  .ta-compare-footnote{justify-content:center}
+  .ta-compare-target__btn{min-height:44px;padding:7px 12px}
+  .ta-compare-summary{padding:10px 12px;gap:10px}
+  .ta-compare-summary__action .MuiButton-root{min-height:44px;padding:0 12px;border-radius:12px}
 }
 .ta-workspace__subline{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .ta-workspace__actions{display:inline-flex;align-items:center;gap:6px;flex:none}
@@ -960,9 +962,9 @@
 .ta-workspace__headrow .ta-workspace__modes{display:inline-flex;align-items:center;flex:none;gap:2px;padding:3px}
 .ta-workspace__headrow .ta-workspace__mode{min-height:32px;padding:0 14px;font-size:12.5px;border:0;background:transparent;box-shadow:none;cursor:pointer;-webkit-appearance:none;appearance:none}
 .ta-workspace__headrow .ta-workspace__mode--on,.ta-workspace__headrow .ta-workspace__mode--on:hover{background:var(--card);color:var(--ink);box-shadow:0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent)}
-.ta-workspace__preview .trip-render-host #side .panel{padding-bottom:108px !important}
+.ta-workspace__preview .trip-render-host #side .panel{padding-bottom:116px !important}
 .ta-workspace .ta-workspace__edit-toggle.MuiButton-root{flex:none;min-width:0;min-height:32px;height:32px;padding:0 10px;font-size:12px;white-space:nowrap}
-.ta-workspace__compare{padding-bottom:96px}
+.ta-workspace__compare{padding-bottom:112px}
 
 @media (max-width:768px){
   .ta-workspace__headrow{flex-direction:column;align-items:stretch;gap:6px}
@@ -971,11 +973,12 @@
   .ta-workspace__headrow .ta-workspace__mode{flex:1 1 0;min-height:32px;padding:0 8px;font-size:13px}
   .ta-workspace__headrow .ta-workspace__mode-label{font-size:13px}
   .ta-workspace__headrow .ta-workspace__mode-label::after{content:none}
-  .ta-workspace__preview .trip-render-host{padding-bottom:92px}
-  .ta-workspace .ta-workspace__compare{padding:0 10px 96px}
-  .ta-workspace .ta-workspace__edit-toggle.MuiButton-root{min-height:36px;height:36px;padding:0 12px;font-size:12.5px}
-  .ta-workspace__preview .ta-editbar .ta-workspace__edit-toggle.MuiButton-root{min-height:36px;height:36px;padding:0 12px;font-size:12.5px}
+  .ta-workspace__preview .trip-render-host{padding-bottom:108px}
+  .ta-workspace .ta-workspace__compare{padding:0 10px 112px}
+  .ta-workspace .ta-workspace__edit-toggle.MuiButton-root{min-height:44px;height:44px;padding:0 14px;font-size:13px;border-radius:12px}
+  .ta-workspace__preview .ta-editbar .ta-workspace__edit-toggle.MuiButton-root{min-height:44px;height:44px;padding:0 14px;font-size:13px;border-radius:12px}
+  .ta-workspace__headrow{gap:4px}
   .ta-workspace__headrow .ta-workspace__modes{border-radius:999px;background:var(--bg)}
-  .ta-workspace__headrow .ta-workspace__mode{border:0;background:transparent;box-shadow:none}
+  .ta-workspace__headrow .ta-workspace__mode{min-height:44px;border:0;background:transparent;box-shadow:none}
   .ta-workspace__headrow .ta-workspace__mode--on,.ta-workspace__headrow .ta-workspace__mode--on:hover{background:var(--card);color:var(--ink);box-shadow:0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent)}
 }

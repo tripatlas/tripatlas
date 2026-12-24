@@ -791,9 +791,22 @@ h1, h2, h3, p{
 }
 
 @media (max-width: 768px), (pointer: coarse){
+  .ta-savebar{
+    min-height: 44px;
+    padding: 0 8px 0 12px;
+    background: var(--bg);
+    border-bottom: 0;
+  }
+
   .ta-savebar__action{
-    min-height: 36px;
+    min-height: 44px;
     padding: 4px 10px;
+    font-size: 12.5px;
+  }
+
+  .ta-savebar__action--inline{
+    min-height: 44px;
+    padding: 4px 6px;
   }
 }
 
@@ -7710,7 +7723,7 @@ body.ti-edit-drag-active{
     display: none;
   }
 
-  /* 日期 / 类型筛选与草稿逐日胶囊统一为 32px 紧凑胶囊，不再用 44px 大圆块 */
+  /* 日期 / 类型筛选与草稿逐日胶囊保持一致，触控目标不小于 44px */
   .trip-render-host #app .sidehead .frow .chips{
     gap: 6px;
     padding: 0;
@@ -7738,11 +7751,11 @@ body.ti-edit-drag-active{
     justify-content: center;
     flex: none;
     min-width: 0;
-    min-height: 32px;
-    height: 32px;
-    padding: 0 11px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 13px;
     border-radius: 999px;
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
     line-height: 1.2;
   }
@@ -7775,13 +7788,13 @@ body.ti-edit-drag-active{
 
   /* 地图入口保留可见「地图」文字，不做仅图标按钮 */
   .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle{
-    min-width: 52px !important;
+    min-width: 44px !important;
     width: auto;
-    height: 36px;
-    min-height: 36px;
-    padding: 0 8px !important;
-    border-radius: 10px;
-    font-size: 12px !important;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 10px !important;
+    border-radius: 12px;
+    font-size: 12.5px !important;
     line-height: 1;
     white-space: nowrap;
   }
@@ -8203,8 +8216,770 @@ body.ti-edit-drag-active{
   border:1px solid var(--line);
   background:var(--card);
   color:var(--ink);
-  box-shadow:0 6px 18px rgba(20,24,31,.16);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 16%, transparent);
   cursor:pointer;
 }
 .ta-inline-edit-trigger .ti-edit-icon{width:16px;height:16px}
 .ta-inline-edit-trigger:hover{background:var(--bg)}
+
+/* ===== 存档面板：分区卡片、状态与窄屏触控 ===== */
+.ta-archives-dialog .MuiDialog-paper{
+  background: var(--bg);
+  border-radius: 18px;
+  overflow: hidden;
+}
+
+.ta-archives-head.MuiDialogTitle-root{
+  padding: 14px 16px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-archives-head__row{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.ta-archives-head__title{
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  letter-spacing: .01em;
+}
+
+.ta-archives-head .MuiButton-root{
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: none;
+}
+
+.ta-archives-content.MuiDialogContent-root{
+  padding: 16px 16px 20px;
+}
+
+.ta-archives-content.MuiDialogContent-root > * + *{
+  margin-top: 12px;
+}
+
+.ta-archives-hint{
+  margin: 0;
+  line-height: 1.65;
+}
+
+.ta-archives-notice{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ta-archives-notice__text{
+  flex: 1;
+  min-width: 180px;
+}
+
+.ta-archives-skeleton{
+  border-radius: 14px;
+}
+
+.ta-archives-sections{
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.ta-archives-section{
+  min-width: 0;
+}
+
+.ta-archives-section__head{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 2px;
+}
+
+.ta-archives-section__title{
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ta-archives-count{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.ta-archives-list{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ta-archive-card{
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.ta-archive-card__body{
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ta-archive-card__title{
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ta-archive-card__meta{
+  margin-top: 3px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ta-archive-card__actions{
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ta-archive-card__actions .MuiButton-root{
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--sub);
+}
+
+.ta-archive-card__actions .MuiButton-root:hover{
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.ta-archive-card__actions .MuiButton-root.MuiButton-textError,
+.ta-archive-card__actions .MuiButton-root.MuiButton-textError:hover{
+  background: transparent;
+  color: var(--warn-ink);
+}
+
+.ta-archive-card__actions .MuiButton-root.MuiButton-textError:hover{
+  background: color-mix(in srgb, var(--warn-ink) 10%, transparent);
+}
+
+.ta-archives-empty{
+  border: 1px dashed var(--line-strong, var(--line));
+  border-radius: 14px;
+  padding: 18px 14px;
+  background: var(--card);
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.65;
+  text-align: center;
+}
+
+.ta-archives-section--auto{
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.ta-archives-auto__toggle{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ta-archives-auto__toggle:hover{
+  background: var(--bg);
+}
+
+.ta-archives-auto__toggle:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ta-archives-auto__toggle[aria-expanded='true']{
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-archives-auto__caption{
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.ta-archives-auto__action{
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--sub);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.ta-archives-auto__body{
+  padding: 10px 12px 12px;
+}
+
+.ta-archives-auto__body [data-testid='archives-auto-empty']{
+  padding: 2px 2px 4px;
+  line-height: 1.65;
+}
+
+.ta-archives-actions.MuiDialogActions-root{
+  padding: 10px 16px;
+  gap: 8px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.ta-archives-actions .MuiButton-root{
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+}
+
+/* 子弹窗（新建 / 恢复确认 / 删除确认 / 只读预览） */
+.ta-archive-subdialog .MuiDialog-paper{
+  border-radius: 18px;
+  background: var(--card);
+}
+
+.ta-archive-subdialog .MuiDialogTitle-root{
+  padding: 18px 20px 6px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.ta-archive-subdialog__content.MuiDialogContent-root{
+  display: grid;
+  gap: 12px;
+  padding: 8px 20px 16px;
+}
+
+.ta-archive-subdialog .MuiDialogContent-root{
+  padding: 8px 20px 16px;
+}
+
+.ta-archive-subdialog__actions.MuiDialogActions-root,
+.ta-archive-preview__actions.MuiDialogActions-root{
+  padding: 8px 20px 16px;
+  gap: 8px;
+}
+
+.ta-archive-subdialog__actions .MuiButton-root,
+.ta-archive-preview__actions .MuiButton-root{
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+}
+
+.ta-archive-preview-dialog .MuiDialog-paper{
+  border-radius: 18px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.ta-archive-preview__head.MuiDialogTitle-root{
+  padding: 14px 18px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-archive-preview__title{
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.ta-archive-preview__meta{
+  display: block;
+  margin-top: 3px;
+  font-weight: 400;
+}
+
+.ta-archive-preview__content.MuiDialogContent-root{
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 16px 16px;
+}
+
+.ta-archive-preview__note{
+  margin: 0 0 10px;
+  line-height: 1.6;
+}
+
+.ta-archive-preview__body{
+  height: 62vh;
+  min-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.ta-archive-preview__actions.MuiDialogActions-root{
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__content.MuiDialogContent-root{
+  flex: 1 1 auto;
+}
+
+.ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__body{
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-archives-dialog .ta-archives-head.MuiDialogTitle-root{
+    padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  }
+
+  .ta-archives-head__row{
+    font-size: 17px;
+  }
+
+  .ta-archives-head .MuiButton-root{
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+
+  .ta-archives-content.MuiDialogContent-root{
+    padding: 14px 14px 20px;
+  }
+
+  .ta-archive-card{
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .ta-archive-card__actions{
+    gap: 6px;
+  }
+
+  .ta-archive-card__actions .MuiButton-root{
+    flex: 1 1 84px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    font-size: 13px;
+  }
+
+  .ta-archives-auto__toggle{
+    flex-wrap: wrap;
+    min-height: 52px;
+    padding: 10px 12px;
+    row-gap: 2px;
+  }
+
+  .ta-archives-auto__caption{
+    flex: 1 1 100%;
+    order: 3;
+  }
+
+  .ta-archives-auto__action{
+    margin-left: auto;
+    min-height: 28px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 10px;
+  }
+
+  .ta-archives-actions.MuiDialogActions-root{
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .ta-archives-actions .MuiButton-root{
+    flex: 1;
+    min-height: 44px;
+    border: 1px solid var(--line-strong, var(--line));
+    background: var(--card);
+    font-weight: 600;
+  }
+
+  .ta-archive-subdialog .MuiDialog-paper{
+    margin: 14px;
+  }
+
+  .ta-archive-subdialog .MuiDialogTitle-root{
+    padding: 16px 16px 6px;
+  }
+
+  .ta-archive-subdialog__content.MuiDialogContent-root,
+  .ta-archive-subdialog .MuiDialogContent-root{
+    padding: 8px 16px 14px;
+  }
+
+  .ta-archive-subdialog__actions.MuiDialogActions-root,
+  .ta-archive-preview__actions.MuiDialogActions-root{
+    padding: 8px 16px 14px;
+  }
+
+  .ta-archive-subdialog__actions .MuiButton-root,
+  .ta-archive-preview__actions .MuiButton-root{
+    min-height: 44px;
+  }
+
+  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__head.MuiDialogTitle-root{
+    padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  }
+
+  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__content.MuiDialogContent-root{
+    padding: 10px 14px 14px;
+  }
+
+  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__actions.MuiDialogActions-root{
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__actions .MuiButton-root{
+    flex: 1;
+  }
+}
+
+/* 降级示意图：底图不可用/加载中时也保留克制的点阵画布，不再出现裸露空白或破图。 */
+.ta-sketch__stage{
+  background-color: var(--surface-2);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+}
+
+/* ===== 移动端改动清单：改前/改后分区标识、可读字号与 44px 触控 ===== */
+@media (max-width: 768px), (pointer: coarse){
+  .ta-workspace .ta-change-group__bar{
+    gap: 6px;
+    padding: 4px 6px 4px 12px;
+  }
+
+  .ta-workspace .ta-change-group__bar .ta-change-group__head{
+    min-height: 44px;
+    padding: 4px 0;
+  }
+
+  .ta-workspace .ta-change-group__title{
+    font-size: 13.5px;
+  }
+
+  .ta-workspace .ta-change-group__toggle{
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    border-radius: 12px;
+  }
+
+  .ta-workspace .ta-change-lines{
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .ta-workspace .ta-change-line{
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 10px;
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .ta-workspace .ta-change-line__label{
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+    padding: 0;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--sub);
+  }
+
+  .ta-workspace .ta-change-line__value{
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .ta-workspace .ta-change-line__jump{
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+
+  .ta-workspace .ta-change-line__before,
+  .ta-workspace .ta-change-line__after{
+    flex: 1 1 100%;
+    padding: 8px 10px;
+    border-radius: 10px;
+    font-size: 13px;
+    line-height: 1.6;
+    text-decoration: none;
+  }
+
+  .ta-workspace .ta-change-line--value .ta-change-line__before::before,
+  .ta-workspace .ta-change-line--value .ta-change-line__after::before{
+    display: block;
+    margin-bottom: 2px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    line-height: 1.4;
+    text-decoration: none;
+  }
+
+  .ta-workspace .ta-change-line--value .ta-change-line__before::before{
+    content: '改前';
+    color: var(--muted);
+  }
+
+  .ta-workspace .ta-change-line--value .ta-change-line__after::before{
+    content: '改后';
+    color: var(--accent);
+  }
+
+  .ta-workspace .ta-change-line__mark{
+    height: 22px;
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .ta-inline-edit-trigger{
+    width: 44px;
+    height: 44px;
+  }
+
+  .ta-inline-edit-trigger .ti-edit-icon{
+    width: 18px;
+    height: 18px;
+  }
+
+  .trip-render-host .ti-edit-drag-handle{
+    width: 44px;
+    height: 44px;
+    margin: -11px 0 -11px -10px;
+    border-radius: 12px;
+  }
+
+  .ta-geo-chip-btn,
+  .ta-geo-bulk-btn,
+  .ta-geo-inline-candidate{
+    min-height: 44px;
+  }
+
+  .ta-geo-result__close{
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ta-geo-panel__actions .MuiButton-root{
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 12px;
+  }
+}
+
+/* 详情页四个 Tab 在 360px 窄屏等分并完整可见，避免末项被裁切且无滚动提示。 */
+@media (max-width: 420px){
+  [data-testid='detail-tabs'] .MuiTabs-flexContainer{
+    width: 100%;
+  }
+
+  [data-testid='detail-tabs'] .MuiTab-root{
+    flex: 1 1 0;
+    min-width: 0;
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 13.5px;
+  }
+}
+
+/* ===== 草稿应用 / 覆盖确认弹窗：吸顶页头、滚动内容与安全区操作栏 ===== */
+.ta-apply-dialog .MuiDialog-paper{
+  border-radius: 18px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.ta-apply-dialog__head.MuiDialogTitle-root{
+  padding: 14px 16px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.ta-apply-dialog__content.MuiDialogContent-root{
+  padding: 16px;
+}
+
+.ta-apply-dialog__actions.MuiDialogActions-root{
+  padding: 10px 16px;
+  gap: 8px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.ta-apply-dialog__actions .MuiButton-root{
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+}
+
+.ta-confirm-dialog .MuiDialog-paper{
+  border-radius: 18px;
+}
+
+.ta-confirm-dialog .MuiDialogTitle-root{
+  padding: 18px 20px 6px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.ta-confirm-dialog .MuiDialogContent-root{
+  padding: 8px 20px 16px;
+  line-height: 1.65;
+}
+
+.ta-confirm-dialog__actions.MuiDialogActions-root{
+  padding: 8px 20px 16px;
+  gap: 8px;
+}
+
+.ta-confirm-dialog__actions .MuiButton-root{
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-apply-dialog .MuiDialog-paperFullScreen{
+    border-radius: 0;
+  }
+
+  .ta-apply-dialog .ta-apply-dialog__head.MuiDialogTitle-root{
+    padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+    font-size: 17px;
+  }
+
+  .ta-apply-dialog__head .MuiButton-root{
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .ta-apply-dialog__content.MuiDialogContent-root{
+    padding: 14px;
+  }
+
+  .ta-apply-dialog__actions.MuiDialogActions-root{
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .ta-apply-dialog__actions .MuiButton-root{
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .ta-apply-dialog .MuiButton-root{
+    min-height: 44px;
+  }
+
+  .ta-apply-dialog .MuiCheckbox-root{
+    width: 44px;
+    height: 44px;
+  }
+
+  .ta-confirm-dialog .MuiDialog-paper{
+    margin: 14px;
+  }
+
+  .ta-confirm-dialog .MuiDialogTitle-root{
+    padding: 16px 16px 6px;
+  }
+
+  .ta-confirm-dialog .MuiDialogContent-root{
+    padding: 8px 16px 14px;
+  }
+
+  .ta-confirm-dialog__actions.MuiDialogActions-root{
+    padding: 8px 16px 14px;
+  }
+
+  .ta-confirm-dialog__actions .MuiButton-root{
+    flex: 1;
+    min-height: 44px;
+    padding: 0 12px;
+  }
+}

@@ -218,11 +218,13 @@ export function DraftApplyDialog({
         fullScreen={narrow}
         fullWidth
         maxWidth="md"
+        className="ta-apply-dialog"
         data-testid="draft-apply-dialog"
         aria-labelledby="draft-apply-title"
       >
         <DialogTitle
           id="draft-apply-title"
+          className="ta-apply-dialog__head"
           sx={{ display: 'flex', alignItems: 'center', gap: 1, pr: 1 }}
         >
           <span style={{ flex: 1, minWidth: 0 }}>应用到当前行程</span>
@@ -237,7 +239,7 @@ export function DraftApplyDialog({
             </Button>
           ) : null}
         </DialogTitle>
-        <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <DialogContent dividers className="ta-apply-dialog__content" sx={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {!actionable ? (
             <div className="ta-notice ta-notice--warn" data-testid="draft-apply-inactive">
               {draft.expired ? '草稿已过期，不能应用。' : '该草稿已处理，不能重复应用。'}
@@ -452,7 +454,7 @@ export function DraftApplyDialog({
             </>
           ) : null}
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="ta-apply-dialog__actions">
           <Button onClick={requestClose} disabled={applying} data-testid="draft-apply-cancel">
             取消
           </Button>
@@ -476,6 +478,7 @@ export function DraftApplyDialog({
         onClose={() => setOverwriteConfirmOpen(false)}
         fullWidth
         maxWidth="xs"
+        className="ta-confirm-dialog"
         data-testid="draft-overwrite-dialog"
       >
         <DialogTitle>用草稿覆盖当前行程？</DialogTitle>
@@ -484,7 +487,7 @@ export function DraftApplyDialog({
             将忽略自动合并，整份使用草稿内容替换当前行程。当前行程会先自动存档，应用后也可立即撤销。
           </p>
         </DialogContent>
-        <DialogActions>
+        <DialogActions className="ta-confirm-dialog__actions">
           <Button onClick={() => setOverwriteConfirmOpen(false)} data-testid="draft-overwrite-cancel">
             取消
           </Button>
