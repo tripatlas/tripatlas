@@ -386,7 +386,9 @@ export function useItineraryEditing(
           if (!latest) throw cause;
           saved = await saveSnapshot(latest.baseId, latest.expectedId);
         }
-        if (gen !== generationRef.current) return;
+        // 会话代数变了：若本地工作副本已被切走（如查看历史版本），这次旧保存不再回写；
+        // 若只是自动刷新换基线且本地修改仍原样保留，则仍记录已落库结果，避免重复暂存。
+        if (gen !== generationRef.current && workingTripRef.current !== trip) return;
         retryAttemptRef.current = 0;
         clearRetryTimer();
         const savedFp = saved.fingerprint ?? computeFingerprint(saved.trip).fingerprint;
@@ -405,6 +407,7 @@ export function useItineraryEditing(
         const currentFp = workingFingerprintRef.current;
         const stillDirty = currentFp !== savedFp;
         if (!stillDirty) {
+          clearTimer();
           // 用服务端规范化后的结果校准本地工作副本；撤销栈保留（会话内仍可撤销）。
           workingTripRef.current = trip;
           setDirty(false);
