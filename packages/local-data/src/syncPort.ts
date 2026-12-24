@@ -60,6 +60,7 @@ import {
   runSharedSyncPass,
   type SharedSyncPassResult,
 } from './sharedSync.js';
+import { runPrivateDraftSyncPass } from './privateDraftSync.js';
 import { SyncCoordinatorError, wireErrorCode, wireErrorReason } from './syncErrors.js';
 import type { DeviceBindingRegistryPort } from './spaceRegistry.js';
 
@@ -1578,7 +1579,37 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         }
       }
 
-      const failureCode = pass.failure?.code ?? sharedFailure?.code ?? null;
+      let privateDraftChangedPlanIds: string[] = [];
+      let privateDraftFailure: { code: SyncFailureCode; retryAfterAt: string | null } | null = null;
+      if (credential?.state === 'active' && credentialScope) {
+        const draftResult = await runPrivateDraftSyncPass({
+          driver,
+          transport,
+          clock,
+          accountId: credentialScope.accountId,
+        });
+        privateDraftChangedPlanIds = [...draftResult.changedPlanIds];
+        if (draftResult.failure) {
+          privateDraftFailure = {
+            code: draftResult.failure.code,
+            retryAfterAt: draftResult.failure.retryAfterAt,
+          };
+        }
+        if (
+          (draftResult.pushed > 0 || draftResult.pulled > 0) &&
+          (pass.outcome === 'idle' || pass.outcome === 'unbound')
+        ) {
+          pass = { ...pass, outcome: draftResult.pulled > 0 ? 'pulled' : 'pushed' };
+        }
+        if (privateDraftFailure && (pass.outcome === 'idle' || pass.outcome === 'unbound')) {
+          pass = { ...pass, outcome: draftResult.outcome };
+        }
+        if (privateDraftFailure && !pass.failure) {
+          pass = { ...pass, failure: privateDraftFailure };
+        }
+      }
+
+      const failureCode = pass.failure?.code ?? sharedFailure?.code ?? privateDraftFailure?.code ?? null;
       await markCredentialRevokedIfNeeded(failureCode);
 
       const status = await buildStatus();
@@ -1588,6 +1619,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
           ...pass.changedPlanIds,
           ...sharedChangedPlanIds,
           ...sharedRemovedPlanIds,
+          ...privateDraftChangedPlanIds,
         ]),
       ].sort();
       if (changedPlanIds.length > 0) {

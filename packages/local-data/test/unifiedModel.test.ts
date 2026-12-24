@@ -70,7 +70,7 @@ describe('local schema baseline', () => {
     await driver.open();
     await migrate(driver, LOCAL_MIGRATIONS);
     const version = await driver.query<{ user_version: number }>('PRAGMA user_version');
-    expect(version[0]?.user_version).toBe(2);
+    expect(version[0]?.user_version).toBe(3);
     await migrate(driver, LOCAL_MIGRATIONS);
 
     const planColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plans)')).map((row) => row.name);
@@ -86,8 +86,18 @@ describe('local schema baseline', () => {
     );
     const attachmentColumns = (await driver.query<{ name: string }>('PRAGMA table_info(attachments)')).map((row) => row.name);
     expect(attachmentColumns).toEqual(expect.arrayContaining(['sha256', 'deleted_at']));
+    const draftColumns = (await driver.query<{ name: string }>('PRAGMA table_info(drafts)')).map((row) => row.name);
+    expect(draftColumns).toEqual(expect.arrayContaining(['updated_at', 'reply', 'expires_at', 'author_account_id']));
     const syncTables = (await driver.query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name);
-    expect(syncTables).toEqual(expect.arrayContaining(['sync_binding', 'sync_runtime_state', 'sync_shared_copies']));
+    expect(syncTables).toEqual(
+      expect.arrayContaining([
+        'sync_binding',
+        'sync_runtime_state',
+        'sync_shared_copies',
+        'sync_private_drafts',
+        'sync_private_draft_cursor',
+      ]),
+    );
 
     const createdAt = '2026-01-01T00:00:00.000Z';
     await driver.execute(
@@ -229,6 +239,8 @@ describe('local schema baseline', () => {
       'sync_blob_cache',
       'sync_snapshot_meta',
       'sync_merge_state',
+      'sync_private_drafts',
+      'sync_private_draft_cursor',
     ];
     const existingTables = (
       await driver.query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -258,6 +270,12 @@ describe('local schema baseline', () => {
       return Number(rows[0]?.total ?? 0);
     };
     await seedSyncState();
+    await driver.execute(
+      `INSERT INTO drafts (id, plan_id, base_version_id, version_no, payload_json, issues_json, ai_reply, reply,
+         source_channel, status, created_at, updated_at, expires_at, adopted_version_id, author_account_id)
+       VALUES ('draft_private_backup', ?, NULL, 0, '{}', NULL, NULL, '保留', 'manual', 'pending', ?, ?, ?, NULL, 'account-secret-id')`,
+      [plan.id, now, now, now],
+    );
 
     // 导出：同步表不出现；业务表中的真实账号 ID 被剥离为占位 / 空值。
     const backup = JSON.parse((await app.data.exportBackup()).json) as {
@@ -272,6 +290,9 @@ describe('local schema baseline', () => {
       contact_type: 'none',
       contact_value: null,
     });
+    // 私有草稿会随备份保留正文与时间戳，但作者账号归属不进备份（恢复后草稿回到无归属状态）。
+    expect(backup.tables['drafts']?.[0]).toMatchObject({ id: 'draft_private_backup', reply: '保留' });
+    expect(backup.tables['drafts']?.[0]).not.toHaveProperty('author_account_id');
 
     const expectResetSyncTables = async (expectedGeneration: number): Promise<void> => {
       const bindingRows = await driver.query<Record<string, unknown>>(
@@ -296,6 +317,11 @@ describe('local schema baseline', () => {
       [plan.id],
     );
     expect(restoredAccount[0]).toEqual({ user_id: null, contact_type: 'none', contact_value: null });
+    const restoredDraft = await driver.query<Record<string, unknown>>(
+      'SELECT id, reply, author_account_id FROM drafts WHERE id = ?',
+      ['draft_private_backup'],
+    );
+    expect(restoredDraft[0]).toEqual({ id: 'draft_private_backup', reply: '保留', author_account_id: null });
 
     // 两条清空入口都统一清理同步表，并保留递增代次的未绑定行。
     await seedSyncState();

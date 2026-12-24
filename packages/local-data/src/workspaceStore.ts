@@ -625,14 +625,15 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       async insert(draft: DraftRecord): Promise<void> {
         await executor.execute(
           `INSERT INTO drafts (id, plan_id, base_version_id, version_no, payload_json, issues_json, ai_reply,
-            source_channel, status, created_at, adopted_version_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            source_channel, status, created_at, adopted_version_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             draft.id, draft.planId, draft.baseVersionId, draft.baseVersionNo,
             JSON.stringify(draft.trip),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
             draft.aiReply ?? null,
             draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
+            draft.createdAt,
           ],
         );
       },

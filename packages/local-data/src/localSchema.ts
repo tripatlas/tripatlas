@@ -393,6 +393,35 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX idx_local_ai_jobs_config ON ai_jobs (config_id, created_at DESC)`,
     ],
   },
+  {
+    version: 3,
+    name: 'private_drafts',
+    statements: [
+      `ALTER TABLE drafts ADD COLUMN updated_at TEXT`,
+      `ALTER TABLE drafts ADD COLUMN reply TEXT`,
+      `ALTER TABLE drafts ADD COLUMN expires_at TEXT`,
+      `ALTER TABLE drafts ADD COLUMN author_account_id TEXT`,
+      `UPDATE drafts SET updated_at = created_at WHERE updated_at IS NULL`,
+      `CREATE TABLE sync_private_drafts (
+        draft_id TEXT PRIMARY KEY NOT NULL,
+        account_id TEXT NOT NULL,
+        plan_id TEXT NOT NULL,
+        last_content TEXT NOT NULL,
+        last_updated_at TEXT NOT NULL,
+        last_writer_id TEXT NOT NULL,
+        server_seq INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE sync_private_draft_cursor (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        account_id TEXT,
+        cursor INTEGER NOT NULL DEFAULT 0,
+        writer_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_local_drafts_author ON drafts (author_account_id, plan_id)`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -435,6 +464,8 @@ export const SYNC_TABLES: readonly string[] = [
   'sync_shared_outbox',
   'sync_shared_applied_ops',
   'sync_shared_conflicts',
+  'sync_private_drafts',
+  'sync_private_draft_cursor',
 ];
 
 /** 清空 / 恢复时需清理的全部表（业务表 + 同步表），逆序删除以满足外键依赖。 */
@@ -468,8 +499,8 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'node_key', 'revision', 'deleted_at', 'created_at', 'updated_at',
   ],
   drafts: [
-    'id', 'plan_id', 'base_version_id', 'version_no', 'payload_json', 'issues_json', 'ai_reply',
-    'source_channel', 'status', 'created_at', 'adopted_version_id',
+    'id', 'plan_id', 'base_version_id', 'version_no', 'payload_json', 'issues_json', 'ai_reply', 'reply',
+    'source_channel', 'status', 'created_at', 'updated_at', 'expires_at', 'adopted_version_id',
   ],
   templates: ['id', 'name', 'data_json', 'created_at', 'updated_at'],
   ai_configs: ['id', 'name', 'enabled', 'protocol', 'base_url', 'model', 'reasoning_effort', 'max_tokens_mode', 'max_tokens', 'timeout_mode', 'timeout_seconds', 'created_at', 'updated_at'],

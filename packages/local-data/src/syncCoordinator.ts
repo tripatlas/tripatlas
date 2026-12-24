@@ -963,6 +963,8 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
         'sync_cursor',
         'sync_replica',
         'sync_member_links',
+        'sync_private_drafts',
+        'sync_private_draft_cursor',
       ]) {
         await tx.execute(`DELETE FROM ${table}`);
       }

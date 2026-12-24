@@ -130,6 +130,17 @@ export class FakeSyncServerTransport implements SyncTransport {
       const responder = list[list.length - 1];
       if (responder) return responder(request);
     }
+    if (request.path.endsWith('/private-drafts/pull')) {
+      const query = request.query as Record<string, unknown> | undefined;
+      const since = Number(query?.['since'] ?? 0);
+      return {
+        status: 200,
+        json: { drafts: [], nextCursor: Number.isFinite(since) ? since : 0, hasMore: false },
+      };
+    }
+    if (request.path.endsWith('/private-drafts/push')) {
+      return { status: 200, json: { results: [] } };
+    }
     if (request.path.endsWith('/protocol')) {
       return {
         status: 200,

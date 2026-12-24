@@ -179,3 +179,9 @@ export {
   type SharedSyncReadSummary,
   type SharedTxRuntime,
 } from './sharedSync.js';
+export {
+  runPrivateDraftSyncPass,
+  type PrivateDraftSyncPassDeps,
+  type PrivateDraftSyncPassResult,
+  type PrivateDraftSyncFailure,
+} from './privateDraftSync.js';
