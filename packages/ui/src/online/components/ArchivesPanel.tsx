@@ -15,7 +15,7 @@ import { useOnlineServices } from '../services.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
-import { renderTripHtml } from '@tripatlas/core/renderer';
+import { renderTripDocumentHtml } from '../lib/tripRender.js';
 import { Icon } from './Icon.js';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 
@@ -90,7 +90,7 @@ export function ArchivesPanel({
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<{ archive: ItineraryVersionSummary; detail: ItineraryVersionDetail } | null>(null);
   const previewHtml = useMemo(
-    () => (preview ? renderTripHtml(preview.detail.data, { layout: 'embedded' }) : ''),
+    () => (preview ? renderTripDocumentHtml(preview.detail.data, { layout: 'embedded' }) : ''),
     [preview],
   );
   const [previewLoading, setPreviewLoading] = useState(false);
