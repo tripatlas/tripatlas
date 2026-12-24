@@ -195,16 +195,8 @@ export function createOnlineRoutes(
         { path: '/plans/:planId/itinerary', element: lazyPage(PlanDetailPage) },
         { path: '/plans/:planId/expenses', element: lazyPage(PlanDetailPage) },
         { path: '/plans/:planId/team', element: lazyPage(PlanDetailPage) },
-        { path: '/plans/:planId/versions/:versionId', element: lazyPage(PlanDetailPage) },
         { path: '/plans/:planId/drafts', element: lazyPage(PlanDetailPage) },
-        {
-          path: '/plans/:planId/drafts/:draftId',
-          element: lazyPage(DraftWorkspacePage),
-          children: [
-            { index: true, element: null },
-            { path: 'preview', element: null },
-          ],
-        },
+        { path: '/plans/:planId/drafts/:draftId', element: lazyPage(DraftWorkspacePage) },
       ],
     },
     { path: '*', element: lazyPage(NotFoundPage) },

@@ -6,6 +6,9 @@
  * | POST | `/api/plans/:planId/drafts` | itinerary:write | 创建草稿（幂等键 `client_mutation_id`） |
  * | GET | `/api/plans/:planId/drafts` | itinerary:write | 列出草稿（默认 `pending`，`?status=` 可指定） |
  * | GET | `/api/drafts/:draftId` | itinerary:write | 草稿详情（含 `payload` / `diff` / `conflict` / `conflict_diff`） |
+ * | PATCH | `/api/drafts/:draftId` | itinerary:write | 保存草稿工作台修改（仅 pending 且未过期） |
+ * | POST | `/api/drafts/:draftId/apply-preview` | itinerary:read | 预览三方合并结果与冲突，不写数据 |
+ * | POST | `/api/drafts/:draftId/apply` | itinerary:write | 应用草稿（合并 / 自动存档 / 新当前快照） |
  * | POST | `/api/drafts/:draftId/adopt` | itinerary:write | 整份采纳 → 落一个新版本 |
  * | POST | `/api/drafts/:draftId/reject` | itinerary:write | 打回（草稿保留，可再采纳） |
  * | POST | `/api/drafts/:draftId/geocode` | itinerary:write | 补全 / 清除单个地点坐标，或重新解析缺失坐标 |
@@ -31,12 +34,15 @@ import {
   DRAFT_SOURCE_CHANNELS,
   DRAFT_STATUSES,
   adoptDraft,
+  applyDraft,
   createDraft,
   discardDraft,
   getDraft,
   listDrafts,
+  previewDraftApply,
   rejectDraft,
   updateDraftGeometry,
+  updateDraftTrip,
 } from './service.js';
 
 /** 草稿提示项 schema。 */
@@ -67,6 +73,23 @@ const createDraftSchema = z
     model_coords: z.boolean().optional(),
     /** 是否暂不调用地理编码服务（保留模型坐标并等待按需解析）。 */
     defer_geocoding: z.boolean().optional(),
+  })
+  .strict();
+
+/** 保存草稿行程修改 schema（`PATCH /api/drafts/:draftId`）。 */
+const updateDraftSchema = z
+  .object({
+    /** 行程作者态（唯一真源）。 */
+    trip: z.record(z.string(), z.unknown()),
+    client_mutation_id: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
+/** 应用预览 / 应用选项 schema（`POST /api/drafts/:draftId/apply[-preview]`）。 */
+const applyDraftSchema = z
+  .object({
+    overwrite: z.boolean().optional(),
+    resolutions: z.record(z.string(), z.enum(['draft', 'current'])).optional(),
   })
   .strict();
 
@@ -230,6 +253,45 @@ export function createDraftsRouter(deps: DraftServiceDeps, rbac: RbacDeps): Rout
     async (req: Request, res: Response) => {
       const draft = await getDraft(deps, String(req.params['draftId']), actorOf(req).userId);
       res.status(200).json(draft);
+    },
+  );
+
+  // PATCH 保存草稿修改（itinerary:write，仅 pending 且未过期；不落版本）
+  router.patch(
+    '/drafts/:draftId',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:write'),
+    validateBody(updateDraftSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof updateDraftSchema>;
+      const draft = await updateDraftTrip(deps, String(req.params['draftId']), actorOf(req), body);
+      res.status(200).json(draft);
+    },
+  );
+
+  // POST 应用预览（itinerary:read，只读：三方合并结果与冲突）
+  router.post(
+    '/drafts/:draftId/apply-preview',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:read'),
+    validateBody(applyDraftSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof applyDraftSchema>;
+      const preview = await previewDraftApply(deps, String(req.params['draftId']), actorOf(req).userId, body);
+      res.status(200).json(preview);
+    },
+  );
+
+  // POST 应用草稿（itinerary:write，自动存档当前内容 + 新当前快照 + 草稿标记已采纳）
+  router.post(
+    '/drafts/:draftId/apply',
+    requireAuth(rbac),
+    requireDraftCapability(deps, rbac, 'itinerary:write'),
+    validateBody(applyDraftSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof applyDraftSchema>;
+      const applied = await applyDraft(deps, String(req.params['draftId']), actorOf(req), body);
+      res.status(200).json(applied);
     },
   );
 

@@ -692,7 +692,7 @@ export function AiDrawer({
         <header className="ta-flow-head">
           <div className="ta-flow-head__titles">
             <h2 className="ta-flow-head__title">和 AI 改</h2>
-            <p className="ta-flow-head__subtitle">基于当前行程生成修改草稿，采纳后才生效。</p>
+            <p className="ta-flow-head__subtitle">基于当前草稿内容生成修改草稿，应用到当前行程后才生效。</p>
           </div>
           <IconButton size="small" aria-label="关闭" onClick={onClose} data-testid="ai-drawer-close">
             <Icon name="close" size={20} />
@@ -851,8 +851,8 @@ export function AiDrawer({
                 </button>
               </SlidingTabList>
               <p className="ta-generate-block__hint" style={{ marginTop: 12 }}>
-                会基于当前行程（v{baseVersionNo ?? '—'}）生成修改草稿；当前范围：
-                {scopeDays === null ? '整份行程' : `只改第 ${scopeDays.join('、')} 天`}。生成过程不会修改计划资料；若草稿增减了天数，采纳后才会同步计划返回日期（出发日期不变，返回日期按实际天数重算），预算上限、人数与出发地不会自动调整。生成后打开草稿工作台对比修改，可确认采纳或打回，旧版本保留可恢复。
+                会基于当前草稿内容生成修改草稿；当前范围：
+                {scopeDays === null ? '整份行程' : `只改第 ${scopeDays.join('、')} 天`}。生成过程不会修改计划资料；应用到当前行程时才处理天数变化（出发日期不变，返回日期按实际天数重算），预算上限、人数与出发地不会自动调整。生成后可在草稿工作台对比修改并应用到当前行程。
               </p>
             </Paper>
           </div>
@@ -900,7 +900,7 @@ export function AiDrawer({
             <ExternalAiSteps
               steps={
                 activeChannel === 'mcp' && mcpEnabled
-                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页对比修改后确认采纳']
+                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页对比修改后应用到当前行程']
                   : ['复制提示词给外部 AI', 'AI 返回补丁或完整 JSON', '粘贴回复并生成草稿']
               }
               active={activeChannel === 'mcp' && mcpEnabled ? (promptCopied ? 1 : 0) : externalStepActive}
@@ -950,13 +950,13 @@ export function AiDrawer({
                       disabledHint={!mcpReady ? '先完成上面的连接配置，再复制使用提示词。' : null}
                     />
                     <p className="ta-ai-muted-note" data-testid="ai-mcp-existing-note">
-                      该计划已有行程（v{baseVersionNo ?? 1}）：AI 会按修改范围提交一份新的整份草稿，采纳后替换当前版本；不会自动修改正式行程。
+                      该计划已有行程：AI 会按修改范围提交一份新的草稿，应用到当前行程时才会更新；不会自动修改当前行程。
                       {scopeDays === null
                         ? '当前为全选范围（整份行程）。'
                         : `当前只改第 ${scopeDays.join('、')} 天；提交整份草稿时请保持其余天与全局设置不变。`}
                     </p>
                     <p className="ta-ai-muted-note">
-                      AI 提交后会返回草稿链接，打开后可查看对比修改并确认采纳；也可以回到计划页的「草稿」Tab 查看。
+                      AI 提交后会返回草稿链接，打开后可查看对比修改并应用到当前行程；也可以回到计划页的「草稿」Tab 查看。
                     </p>
                   </Paper>
                 </div>
@@ -976,7 +976,7 @@ export function AiDrawer({
                 <Paper variant="outlined" className="ta-generate-block">
                   <div className="ta-generate-block__title">① 复制提示词给外部 AI</div>
                   <p className="ta-generate-block__hint">
-                    把提示词发给任意外部 AI，再把它的回复原样粘贴到下一步。校验通过后会先生成待审草稿，打开草稿工作台对比修改并确认采纳或打回。
+                    把提示词发给任意外部 AI，再把它的回复原样粘贴到下一步。校验通过后会先生成待审草稿，打开草稿工作台对比修改并应用到当前行程。
                   </p>
                   {editableBaseTrip && externalPatchPrompt ? (
                     <>

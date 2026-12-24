@@ -33,8 +33,12 @@ import type {
   ShareMode,
 } from './domain.js';
 import type {
+  ArchiveRestoreResult,
   CreatedDraft,
   CreateDraftInput,
+  DraftApplyInput,
+  DraftApplyPreview,
+  DraftApplyResult,
   DraftGeometryInput,
   DraftGeometryResult,
   DraftStatus,
@@ -331,6 +335,18 @@ export interface SharedItineraryServices {
   getVersionDetail(planId: string, versionId: string): Promise<ItineraryVersionDetail>;
   getActiveItinerary(planId: string): Promise<ItineraryVersionDetail | null>;
   saveItineraryVersion(input: OnlineSaveItineraryVersionInput): Promise<ItineraryVersionDetail>;
+  /** 列出命名存档与自动存档摘要（最新在前）。 */
+  listArchives(planId: string): Promise<ItineraryVersionSummary[]>;
+  /** 将当前行程显式保存为命名存档，不改变当前行程。 */
+  createArchive(
+    planId: string,
+    input: { name: string; note?: string },
+  ): Promise<ItineraryVersionDetail>;
+  /** 将自动存档保留为命名存档。 */
+  promoteArchive(planId: string, archiveId: string, name: string): Promise<ItineraryVersionDetail>;
+  /** 恢复存档为当前行程（先自动存档当前内容）。 */
+  restoreArchive(planId: string, archiveId: string): Promise<ArchiveRestoreResult>;
+  deleteArchive(planId: string, archiveId: string): Promise<void>;
   restoreItineraryVersion(
     planId: string,
     from: ItineraryVersionDetail,
@@ -374,6 +390,12 @@ export interface SharedDraftServices {
   getDraft(draftId: string): Promise<DraftView>;
   createDraft(planId: string, body: CreateDraftInput): Promise<CreatedDraft>;
   adoptDraft(draftId: string): Promise<{ draft: DraftView; version: ItineraryVersionDetail }>;
+  /** 保存草稿工作台里的修改（只写草稿，不触碰当前行程）。 */
+  updateDraft(draftId: string, trip: Trip): Promise<DraftView>;
+  /** 预览应用结果（合并 / 冲突），不写数据。 */
+  previewDraftApply(draftId: string, input?: DraftApplyInput): Promise<DraftApplyPreview>;
+  /** 应用草稿到当前行程：自动存档 + 原子替换 + 状态更新。 */
+  applyDraft(draftId: string, input?: DraftApplyInput): Promise<DraftApplyResult>;
   rejectDraft(draftId: string, reply?: string): Promise<DraftView>;
   /** 放弃待确认草稿（不落版本，不再出现在待确认列表）。 */
   discardDraft(draftId: string): Promise<DraftView>;

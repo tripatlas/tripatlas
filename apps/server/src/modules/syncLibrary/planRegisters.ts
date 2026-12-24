@@ -232,6 +232,9 @@ export async function exportPlanRegisters(
       rawImportReport === null || rawImportReport === undefined
         ? null
         : parseJsonColumn<unknown>(rawImportReport, null, 'itinerary_versions.import_report_json', planId);
+    const archiveKind = text(version['archive_kind']);
+    const archiveName = text(version['archive_name']);
+    const archiveTrigger = text(version['archive_trigger']);
     collector.add(`itineraryVersion/${seg}/content`, {
       kind: version['kind'] === 'snapshot' ? 'snapshot' : 'version',
       ...(text(version['derived_from_version_id'])
@@ -247,6 +250,9 @@ export async function exportPlanRegisters(
       source,
       importLevel,
       ...(importReport !== null ? { importReport } : {}),
+      ...(archiveKind ? { archiveKind } : {}),
+      ...(archiveName ? { archiveName } : {}),
+      ...(archiveTrigger ? { archiveTrigger } : {}),
       note: text(version['note']),
       createdByMemberId: text(version['created_by']),
     });

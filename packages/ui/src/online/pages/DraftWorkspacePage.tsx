@@ -1,719 +1,614 @@
 /**
- * 草稿工作台（`/plans/:planId/drafts/:draftId` 与 `.../preview`）。
+ * 草稿工作台（仅作者可见）
  * ---------------------------------------------------------------
- * 同一份草稿的两个展示模式：对比修改（评审改动）与完整预览（交互式行程）。
- * 两个模式共用页头、模式切换、共享提示带、底部采纳/打回操作栏与同一份草稿数据；
- * 切换模式只切换路由子路径（replace），不重新挂载工作台、不重复请求草稿。
- *
- * 性能约束：首屏只读草稿本身，不请求版本列表与版本内容；只有用户在对比模式主动切到
- * 「改前」时才按需读取对应版本。预览模式首次进入才挂载交互式渲染器，切回对比时卸载，
- * 再次进入时重新挂载并恢复滚动位置（不隐藏零尺寸容器，避免地图尺寸异常）。
+ * - 行程：默认直接编辑，复用当前行程的 ItineraryCanvas；可切「仅查看」。
+ * - 对比：只读差异，默认对比创建草稿时的基准行程，可切到当前行程；每项可「去修改」。
+ * - 草稿只写自己，不改当前行程；应用需预览、处理冲突并自动存档当前内容。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Link, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
-import type {
-  DraftGeometryInput,
-  DraftGeometryOutcome,
-  DraftGeometryReport,
-  DraftView,
-} from '../types/drafts.js';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import { applyTripOps, compileStoredTrip } from '@tripatlas/core/trip';
+import { diffTrips, summarizeTripDiff, type DiffLine, type TripDiff } from '@tripatlas/core/edit';
+import type { Trip } from '@tripatlas/core';
 import { useOnlineServices } from '../services.js';
-import { DraftReview, type DraftCompareTarget } from '../components/DraftReview.js';
+import { usePermissions } from '../hooks/usePermissions.js';
+import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
+import { Icon } from '../components/Icon.js';
+import { DraftApplyDialog } from '../components/DraftApplyDialog.js';
+import { DraftReview } from '../components/DraftReview.js';
 import { DraftChangeList } from '../components/DraftChangeList.js';
-import { DraftItineraryView } from '../components/DraftItineraryView.js';
-import { SlidingTabList } from '../components/SlidingTabs.js';
-import { useTabSlide } from '../hooks/useTabSlide.js';
-import { DraftActionBar } from '../components/DraftActionBar.js';
 import { DraftGeometryPanel } from '../components/DraftGeometryPanel.js';
 import { DraftGeometryMapPicker } from '../components/DraftGeometryMapPicker.js';
-import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
+import { DraftItineraryView } from '../components/DraftItineraryView.js';
+import { ArchivesPanel } from '../components/ArchivesPanel.js';
+import { AiDrawer } from '../components/AiDrawer.js';
+import { opForAttrsPatch } from '../lib/placeEditFields.js';
+import type { DiffTargets } from '@tripatlas/core/edit';
 import { PageHeader } from '../components/PageHeader.js';
-import { Icon } from '../components/Icon.js';
-import { TripSurface } from '../components/TripSurface.js';
-import { navigateBack, scrollElementToTop } from '../lib/navigation.js';
-import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
-import type { DiffTargets, TripDiff } from '@tripatlas/core/edit';
+import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
+import { navigateBack } from '../lib/navigation.js';
 import '../styles/draftPreview.css';
+import type { DraftApplyResult, DraftView } from '../types/drafts.js';
+import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
 
-type DraftMode = 'compare' | 'preview';
+type Mode = 'itinerary' | 'compare';
+type CompareTarget = 'base' | 'current';
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
-/** 预览模式卸载前的滚动位置（桌面滚 `#side`，移动端滚 `.trip-render-host`）。 */
-interface PreviewScrollMemory {
-  host: number;
-  side: number;
+interface Notice {
+  text: string;
+  undoAutoArchiveId?: string | null;
 }
 
-/** 改动总数（按行计）。 */
-function countChanges(diff: TripDiff | null): number {
-  if (!diff) return 0;
-  const dayLines = diff.days
-    .filter((day) => day.changed)
-    .reduce((sum, day) => sum + day.lines.length, 0);
-  const sectionLines = diff.sections.reduce((sum, section) => sum + section.lines.length, 0);
-  return dayLines + sectionLines;
-}
+const AUTOSAVE_DEBOUNCE_MS = 450;
 
-/** 页头状态 chip：状态优先于过期，待采纳单独高亮。 */
-function workspaceStatus(draft: DraftView): { label: string; tone: 'pending' | 'warn' | 'muted' } {
-  if (draft.status === 'rejected') return { label: '已打回', tone: 'warn' };
-  if (draft.status === 'adopted') return { label: '已采纳', tone: 'pending' };
-  if (draft.status === 'discarded') return { label: '已放弃', tone: 'muted' };
-  if (draft.expired) return { label: '已过期', tone: 'warn' };
-  return { label: '待采纳', tone: 'pending' };
-}
-
-/** 按真实解析结果生成提示，未定位 / 多候选 / 失败时不再谎报“已解析”。 */
-function buildGeometryNotice(input: DraftGeometryInput, report: DraftGeometryReport): string {
-  if (input.action === 'set_coords') return '已保存坐标。';
-  if (input.action === 'clear_coords') return '已清除该地点坐标。';
-  if (input.action === 'resolve_place') {
-    const item = report.places.find((place) => place.place_key === input.place_key);
-    if (!item) return '没有可解析的地点。';
-    const single: Record<DraftGeometryOutcome, string> = {
-      resolved: `已解析「${item.place_name}」的坐标。`,
-      approximate: `已解析「${item.place_name}」的坐标。`,
-      ambiguous: `「${item.place_name}」有多个候选，请选择候选或在地图上选点。`,
-      unresolved: `未找到「${item.place_name}」的坐标，可在地图上选点。`,
-      failed: `「${item.place_name}」在线解析失败，可稍后重试或在地图上选点。`,
-      kept: `「${item.place_name}」已有坐标，未覆盖。`,
-      manual: `已保存「${item.place_name}」的坐标。`,
-      cleared: `已清除「${item.place_name}」的坐标。`,
-    };
-    return single[item.outcome];
+function draftStatusLabel(draft: DraftView): string {
+  if (draft.status === 'pending') {
+    if (draft.expired || (draft.expires_at && Date.parse(draft.expires_at) <= Date.now())) return '已过期';
+    return '待应用';
   }
-  const { resolved, approximate, ambiguous, unresolved, failed } = report.summary;
-  const locatedCount = resolved + approximate;
-  const remaining = ambiguous + unresolved + failed;
-  if (locatedCount === 0 && remaining === 0) return '没有需要在线解析的未定位地点。';
-  if (locatedCount > 0 && remaining === 0) return `在线解析完成：已定位 ${locatedCount} 个地点。`;
-  if (locatedCount > 0) {
-    return `在线解析完成：已定位 ${locatedCount} 个，仍有 ${remaining} 个未定位，可在地图上选点。`;
-  }
-  return `在线解析完成：仍有 ${remaining} 个未定位，可在地图上选点。`;
+  if (draft.status === 'adopted') return '已应用';
+  if (draft.status === 'rejected') return '已丢弃';
+  if (draft.status === 'discarded') return '已丢弃';
+  return '已过期';
 }
 
-/**
- * 合并在线解析报告：批量解析产生的待处理地点要保留到用户逐个处理完，
- * 不能被随后保存候选 / 手动选点的 set_coords（只包含当前地点）覆盖。
- */
-function mergeGeometryReport(
-  previous: DraftGeometryReport | null,
-  next: DraftGeometryReport,
-): DraftGeometryReport {
-  if (!previous || next.action !== 'resolve_place') return next;
-  if (
-    previous.action !== 'resolve' &&
-    previous.action !== 'resolve_approximate' &&
-    previous.action !== 'resolve_place'
-  ) {
-    return next;
-  }
-  const nextItems = new Map(next.places.map((item) => [item.place_key, item] as const));
-  const merged = previous.places.map((item) => nextItems.get(item.place_key) ?? item);
-  const seen = new Set(merged.map((item) => item.place_key));
-  for (const item of next.places) {
-    if (!seen.has(item.place_key)) merged.push(item);
-  }
-  return { ...previous, places: merged };
+function formatExpiry(value: string | undefined): string {
+  if (!value) return '';
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return '';
+  const date = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-interface DraftPreviewPaneProps {
-  draft: DraftView;
-  mapOpen: boolean;
-  onMapOpen: () => void;
-  onMapClose: () => void;
-  /** 可编辑草稿：二次确认后保存手动坐标（桌面内联地图 / 手机地图抽屉共用）。 */
-  onSaveCoords?: (placeKey: string, point: { lat: number; lng: number }) => void | boolean | Promise<void | boolean>;
-  /** 手工输入弹层中清除坐标（可选）。 */
-  onClearCoords?: (placeKey: string) => void | boolean | Promise<void | boolean>;
-  /** 宿主回传的坐标错误提示。 */
-  coordsError?: string | null;
-  /** 开始一次坐标编辑时通知宿主。 */
-  onCoordPickStart?: () => void;
-  /** 只读草稿：只显示不可点击的坐标状态图标。 */
-  readOnlyCoords?: boolean;
-  scrollRef: { current: PreviewScrollMemory };
-}
-
-/**
- * 交互式预览面板：只在预览模式挂载，卸载即清理。
- * 每次挂载重新绑定 `#trip-actions` 槽位（地图按钮 Portal），并恢复上次的滚动位置。
- */
-function DraftPreviewPane({
-  draft,
-  mapOpen,
-  onMapOpen,
-  onMapClose,
-  onSaveCoords,
-  onClearCoords,
-  coordsError = null,
-  onCoordPickStart,
-  readOnlyCoords = false,
-  scrollRef,
-}: DraftPreviewPaneProps): JSX.Element {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const paneRef = useRef<HTMLDivElement | null>(null);
-  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
-
-  /** 渲染器写入宿主后，重新取一次 `#trip-actions` 槽位，保证「地图」按钮 Portal 到当前节点。 */
-  useEffect(() => {
-    const slot = hostRef.current?.querySelector<HTMLElement>('#trip-actions') ?? null;
-    setActionSlot((prev) => (prev === slot ? prev : slot));
-  });
-
-  useEffect(() => {
-    const pane = paneRef.current;
-    const host = hostRef.current;
-    if (!pane || !host) return undefined;
-
-    const applyScroll = (): void => {
-      const side = host.querySelector<HTMLElement>('#side');
-      if (side && scrollRef.current.side > 0) side.scrollTop = scrollRef.current.side;
-      if (scrollRef.current.host > 0) host.scrollTop = scrollRef.current.host;
-    };
-    applyScroll();
-    const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(applyScroll) : null;
-
-    /** 捕获阶段监听后代滚动（scroll 不冒泡），卸载前始终保留最新位置。 */
-    const onScroll = (event: Event): void => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
-      if (target === host) scrollRef.current.host = host.scrollTop;
-      else if (target.id === 'side') scrollRef.current.side = target.scrollTop;
-    };
-    pane.addEventListener('scroll', onScroll, true);
-    return () => {
-      if (frame !== null) cancelAnimationFrame(frame);
-      pane.removeEventListener('scroll', onScroll, true);
-    };
-  }, [scrollRef]);
-
-  return (
-    <div ref={paneRef} className="ta-workspace__preview" data-testid="draft-preview-view">
-      {actionSlot
-        ? createPortal(
-            <span className="ta-editbar" data-testid="draft-preview-edit-bar">
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<Icon name="map-pin" size={15} />}
-                className="ta-trip-map-toggle"
-                data-testid="draft-preview-map-toggle"
-                aria-label="地图"
-                title="地图"
-                onClick={onMapOpen}
-                onMouseDown={(event) => event.preventDefault()}
-                sx={{
-                  minHeight: 27,
-                  minWidth: 76,
-                  py: 0.125,
-                  px: 1,
-                  fontSize: 12,
-                  justifyContent: 'center',
-                }}
-              >
-                地图
-              </Button>
-            </span>,
-            actionSlot,
-          )
-        : null}
-
-      <TripSurface
-        data={draft.payload}
-        hostRef={hostRef}
-        height="100%"
-        layout="embedded"
-        mapOpen={mapOpen}
-        onMapClose={onMapClose}
-        {...(onSaveCoords ? { onSaveCoords } : {})}
-        {...(onClearCoords ? { onClearCoords } : {})}
-        {...(coordsError ? { coordsError } : {})}
-        {...(onCoordPickStart ? { onCoordPickStart } : {})}
-        {...(readOnlyCoords ? { readOnlyCoords: true } : {})}
-      />
-    </div>
-  );
-}
-
-/** 草稿工作台。 */
 export function DraftWorkspacePage(): JSX.Element {
-  const services = useOnlineServices();
-  const { planId, draftId } = useParams<{ planId: string; draftId: string }>();
+  const { planId = '', draftId = '' } = useParams<{ planId: string; draftId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const previewMatch = useMatch('/plans/:planId/drafts/:draftId/preview');
-  const mode: DraftMode = previewMatch ? 'preview' : 'compare';
-
-  const [draft, setDraft] = useState<DraftView | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [rejectError, setRejectError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [compareTarget, setCompareTarget] = useState<DraftCompareTarget>('base');
-  const [activeTab, setActiveTab] = useState<'changes' | 'itinerary'>('changes');
-  const reviewSlideClass = useTabSlide(activeTab, ['changes', 'itinerary']);
-  /** 逐日对比第一次打开后才挂载；之后切回改动清单时保留其状态（改前 / 改后选择不丢）。 */
-  const [itineraryVisited, setItineraryVisited] = useState(false);
-  const [activeDay, setActiveDay] = useState<number | null>(null);
-  const [focusTick, setFocusTick] = useState(0);
-  const [jumpTargets, setJumpTargets] = useState<DiffTargets | null>(null);
-  const [jumpKey, setJumpKey] = useState(0);
-  const [mapOpen, setMapOpen] = useState(false);
-  /** 服务端是否启用地理编码（null = 尚未取得 / 取得失败）。 */
-  const [geocodingEnabled, setGeocodingEnabled] = useState<boolean | null>(null);
-  const [geoBusy, setGeoBusy] = useState(false);
-  /** 面板解析（整份在线解析）的错误提示。 */
-  const [geoError, setGeoError] = useState<string | null>(null);
-  /** 坐标编辑会话（手工输入弹层 / 地图确认条）的保存错误提示。 */
-  const [coordError, setCoordError] = useState<string | null>(null);
-  /** 最近一次坐标操作的真实结果（面板据此回显解析结果与候选）。 */
-  const [geoReport, setGeoReport] = useState<DraftGeometryReport | null>(null);
-  /** 已尝试在线解析但未成功的地点，默认不再重复请求。 */
-  const [geoAttempted, setGeoAttempted] = useState<ReadonlySet<string>>(() => new Set());
-  /** 对比模式地图选点工作台（null = 未打开；placeKey 为打开时聚焦的地点）。 */
-  const [mapPicker, setMapPicker] = useState<{ placeKey: string | null } | null>(null);
-
-  /** 改前内容：按需加载并按对比目标缓存。 */
-  const [beforeRequested, setBeforeRequested] = useState(false);
-  const [beforeVersion, setBeforeVersion] = useState<ItineraryVersionDetail | null>(null);
-  const [beforeLoading, setBeforeLoading] = useState(false);
-  const [beforeError, setBeforeError] = useState<string | null>(null);
-  const summariesRef = useRef<ItineraryVersionSummary[] | null>(null);
-  const beforeCacheRef = useRef<Partial<Record<DraftCompareTarget, ItineraryVersionDetail | null>>>({});
-  const beforeSeqRef = useRef(0);
-
-  const compareScrollRef = useRef<HTMLDivElement | null>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const tabsRef = useRef<HTMLDivElement | null>(null);
-  const previewScrollRef = useRef<PreviewScrollMemory>({ host: 0, side: 0 });
-
-  /** 切换「改动清单 / 逐日对比」：只滚动一次到内容顶部，避开吸顶页签。 */
-  const switchTab = useCallback((next: 'changes' | 'itinerary'): void => {
-    if (next === 'itinerary') setItineraryVisited(true);
-    setActiveTab(next);
-    requestAnimationFrame(() => {
-      scrollElementToTop(
-        compareScrollRef.current,
-        bodyRef.current,
-        (tabsRef.current?.offsetHeight ?? 46) + 20,
-      );
-    });
-  }, []);
-
-  /** 按来源返回上一层；直接打开或刷新时回到草稿列表；有来源时回退历史避免压栈来回跳。 */
+  const services = useOnlineServices();
+  const permissions = usePermissions(planId || null);
   const handleBack = useCallback((): void => {
     if (!planId) return;
     navigateBack(location, navigate, `/plans/${planId}/drafts`);
   }, [location, navigate, planId]);
 
-  /** 读草稿；不预取版本列表 / 版本内容。 */
-  const load = useCallback(async (): Promise<void> => {
-    if (!draftId) return;
-    setLoading(true);
-    setLoadError(null);
-    setActionError(null);
-    setRejectError(null);
-    setNotice(null);
-    setActiveDay(null);
-    setJumpTargets(null);
-    setJumpKey(0);
-    setActiveTab('changes');
-    setItineraryVisited(false);
-    setMapOpen(false);
-    setMapPicker(null);
-    setGeoError(null);
-    setCoordError(null);
-    setGeoReport(null);
-    setGeoAttempted(new Set());
-    setBeforeRequested(false);
-    setBeforeVersion(null);
-    setBeforeLoading(false);
-    setBeforeError(null);
-    previewScrollRef.current = { host: 0, side: 0 };
-    summariesRef.current = null;
-    beforeCacheRef.current = {};
-    beforeSeqRef.current += 1;
-    try {
-      const next = await services.drafts.getDraft(draftId);
-      setDraft(next);
-      setCompareTarget(next.conflict ? 'current' : 'base');
-    } catch (cause) {
-      setLoadError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setLoading(false);
-    }
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [draft, setDraft] = useState<DraftView | null>(null);
+  const [currentDetail, setCurrentDetail] = useState<ItineraryVersionDetail | null>(null);
+  const [baseDetail, setBaseDetail] = useState<ItineraryVersionDetail | null>(null);
+  const [baseError, setBaseError] = useState('');
+  const [baseRetry, setBaseRetry] = useState(0);
+  const [trip, setTrip] = useState<Trip | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [mode, setMode] = useState<Mode>('itinerary');
+  const [onlyView, setOnlyView] = useState(false);
+  const [compareTarget, setCompareTarget] = useState<CompareTarget>('base');
+  const [compareView, setCompareView] = useState<'changes' | 'itinerary'>('changes');
+  const [compareDay, setCompareDay] = useState<number | null>(null);
+  const [jumpTargets, setJumpTargets] = useState<DiffTargets | null>(null);
+  const [jumpKey, setJumpKey] = useState(0);
+  const [resetKey, setResetKey] = useState(0);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [mapPicker, setMapPicker] = useState<{ placeKey: string | null } | null>(null);
+  const [mapBusy, setMapBusy] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [saveError, setSaveError] = useState('');
+
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [archivesOpen, setArchivesOpen] = useState(false);
+  const [discardConfirm, setDiscardConfirm] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [discardError, setDiscardError] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [jumpFocus, setJumpFocus] = useState<{
+    dayNo?: number;
+    placeKey?: string;
+    segmentId?: string;
+  } | null>(null);
+
+  const tripRef = useRef<Trip | null>(null);
+  const draftIdRef = useRef(draftId);
+  draftIdRef.current = draftId;
+  const canvasHostRef = useRef<HTMLDivElement>(null);
+  const dirtySeqRef = useRef(0);
+  const savedSeqRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlightRef = useRef<Promise<boolean> | null>(null);
+  const initializedRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (savedSeqRef.current !== dirtySeqRef.current && tripRef.current) {
+        void services.drafts.updateDraft(draftId, tripRef.current).catch(() => undefined);
+      }
+    };
   }, [draftId, services]);
 
+  // 路由切换到另一份草稿（组件不卸载）时，清空上一份草稿的界面状态。
   useEffect(() => {
-    void load();
-  }, [load]);
+    initializedRef.current = false;
+    setMode('itinerary');
+    setOnlyView(false);
+    setCompareTarget('base');
+    setCompareView('changes');
+    setCompareDay(null);
+    setJumpTargets(null);
+    setMapPicker(null);
+    setMapError(null);
+    setMapBusy(false);
+    setMapOpen(false);
+    setApplyOpen(false);
+    setAiOpen(false);
+    setArchivesOpen(false);
+    setDiscardConfirm(false);
+    setNotice(null);
+    setJumpFocus(null);
+    setDraft(null);
+    setTrip(null);
+    setPlan(null);
+    setBaseDetail(null);
+    setBaseError('');
+    tripRef.current = null;
+  }, [draftId]);
 
-  /** 读取服务端坐标解析状态（只用于提示与按钮禁用；请求失败按未知处理）。 */
   useEffect(() => {
-    if (!planId) return undefined;
     let cancelled = false;
-    void services.ai
-      .getGenerationOptions(planId)
-      .then((options) => {
-        if (!cancelled) setGeocodingEnabled(options.geocoding_enabled);
+    setLoading(true);
+    setLoadError('');
+    void Promise.all([
+      services.plans.getPlanRecord(planId),
+      services.drafts.getDraft(draftId),
+      services.itinerary.getActiveItinerary(planId).catch(() => null),
+    ])
+      .then(([loadedPlan, loadedDraft, active]) => {
+        if (cancelled) return;
+        if (!loadedPlan) {
+          setLoadError('计划不存在或已被删除');
+          setLoading(false);
+          return;
+        }
+        setPlan(loadedPlan);
+        setDraft(loadedDraft);
+        setCurrentDetail(active ?? null);
+        const loadedTrip = loadedDraft.trip;
+        tripRef.current = loadedTrip;
+        setTrip(loadedTrip);
+        dirtySeqRef.current = 0;
+        savedSeqRef.current = 0;
+        inFlightRef.current = null;
+        if (mountedRef.current) {
+          setSaveState('idle');
+          setSaveError('');
+        }
+        if (!initializedRef.current) {
+          initializedRef.current = true;
+          setCompareTarget(loadedDraft.base_version_id ? 'base' : 'current');
+          setMode('itinerary');
+        }
+        setBaseDetail(null);
+        setBaseError('');
+        setLoading(false);
       })
-      .catch(() => {
-        if (!cancelled) setGeocodingEnabled(null);
+      .catch((cause: unknown) => {
+        if (cancelled) return;
+      setLoadError(cause instanceof Error ? cause.message : '读取草稿失败，请重试');
+        setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [planId, services]);
+  }, [planId, draftId, reloadKey, services]);
 
-  /** 离开预览模式时收起全屏地图，避免下次进入时浮层残留。 */
-  useEffect(() => {
-    if (mode !== 'preview' && mapOpen) setMapOpen(false);
-    if (mode !== 'compare' && mapPicker) setMapPicker(null);
-  }, [mapOpen, mapPicker, mode]);
-
-  /** 操作提示自动消失，避免「已解析」类提示常驻占用版面。 */
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timer = setTimeout(() => setNotice(null), 5000);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
-  const isFirstVersion = draft?.base_version_id === null;
-
-  /** 当前最新版本号（冲突用；无需额外请求）。 */
-  const currentVersionNo = useMemo<number | null>(() => {
-    if (!draft) return null;
-    if (draft.conflict) return draft.conflict.current_version_no;
-    return draft.base_version_no;
-  }, [draft]);
-
-  /** 当前对比区展示的差异（随「基准 / 当前」切换；首版恒为 null）。 */
-  const activeDiff = useMemo(() => {
-    if (!draft || isFirstVersion) return null;
-    return compareTarget === 'current' && draft.conflict ? draft.conflict_diff : draft.diff;
-  }, [compareTarget, draft, isFirstVersion]);
-
-  const changeTotal = useMemo(() => countChanges(activeDiff), [activeDiff]);
-
-  /**
-   * 待采纳草稿相对当前生效版本的差异：采纳门禁与底部操作栏都用它，
-   * 不随对比区「基准 / 当前」切换变化。
-   */
-  const currentDiff = useMemo(() => {
-    if (!draft || isFirstVersion) return null;
-    return draft.conflict ? draft.conflict_diff : draft.diff;
-  }, [draft, isFirstVersion]);
-  const noChanges = Boolean(currentDiff !== null && !currentDiff.has_changes);
-
-  /** 按需读取某个对比目标对应的「改前」版本内容。 */
-  const loadBefore = useCallback(
-    async (target: DraftCompareTarget): Promise<void> => {
-      if (!planId || !draft || isFirstVersion) return;
-      const cached = beforeCacheRef.current;
-      if (Object.prototype.hasOwnProperty.call(cached, target)) {
-        setBeforeVersion(cached[target] ?? null);
-        setBeforeError(null);
-        setBeforeLoading(false);
-        return;
-      }
-      const seq = beforeSeqRef.current + 1;
-      beforeSeqRef.current = seq;
-      setBeforeLoading(true);
-      setBeforeError(null);
-      try {
-        let summaries = summariesRef.current;
-        if (!summaries) {
-          summaries = await services.itinerary.listVersions(planId);
-          summariesRef.current = summaries;
-        }
-        const versionId =
-          target === 'current' && draft.conflict ? draft.conflict.current_version_id : draft.base_version_id;
-        const summary = summaries.find((version) => version.id === versionId);
-        let detail: ItineraryVersionDetail | null = null;
-        if (summary) detail = await services.itinerary.getVersionDetail(planId, summary.id);
-        beforeCacheRef.current[target] = detail;
-        if (seq === beforeSeqRef.current) setBeforeVersion(detail);
-      } catch (cause) {
-        if (seq === beforeSeqRef.current) {
-          setBeforeError(cause instanceof Error ? cause.message : String(cause));
-        }
-      } finally {
-        if (seq === beforeSeqRef.current) setBeforeLoading(false);
-      }
-    },
-    [draft, isFirstVersion, planId, services],
-  );
-
-  /** 切换对比目标。 */
-  const handleCompareTargetChange = useCallback(
-    (target: DraftCompareTarget): void => {
-      setJumpTargets(null);
-      setCompareTarget(target);
-      const cached = beforeCacheRef.current;
-      if (beforeRequested) {
-        if (Object.prototype.hasOwnProperty.call(cached, target)) {
-          setBeforeVersion(cached[target] ?? null);
-          setBeforeError(null);
-        } else {
-          setBeforeVersion(null);
-          void loadBefore(target);
-        }
-      }
-    },
-    [beforeRequested, loadBefore],
-  );
-
-  /** 用户主动切到改前视图。 */
-  const handleRequestBefore = useCallback((): void => {
-    setBeforeRequested(true);
-    if (beforeVersion) return;
-    void loadBefore(compareTarget);
-  }, [beforeVersion, compareTarget, loadBefore]);
-
-  /** 全部采纳。 */
-  const handleAdopt = useCallback(async (): Promise<void> => {
-    if (!draft || draft.expired || draft.status !== 'pending' || noChanges) return;
-    setBusy(true);
-    setActionError(null);
-    setNotice(null);
+  const view = useMemo(() => {
+    if (!trip || !plan) return draft?.payload ?? null;
     try {
-      await services.drafts.adoptDraft(draft.id);
-      if (planId) navigate(`/plans/${planId}/itinerary`);
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
+      return compileStoredTrip(trip, plan).view;
+    } catch {
+      return draft?.payload ?? null;
     }
-  }, [draft, planId, navigate, services, noChanges]);
+  }, [trip, plan, draft?.payload]);
 
-  /** 打回（草稿保留）。 */
-  const handleReject = useCallback(
-    async (reply: string): Promise<void> => {
-      if (!draft) return;
-      setBusy(true);
-      setRejectError(null);
+  const actionable = Boolean(
+    draft &&
+      draft.status === 'pending' &&
+      !draft.expired &&
+      !(draft.expires_at && Date.parse(draft.expires_at) <= Date.now()),
+  );
+  const canWriteDraft = permissions.can('itinerary:write') && actionable;
+  const canEditCanvas = canWriteDraft && !onlyView && Boolean(trip);
+  const statusLabel = draft ? draftStatusLabel(draft) : '';
+
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    if (inFlightRef.current) await inFlightRef.current;
+    if (savedSeqRef.current === dirtySeqRef.current) return true;
+    const next = tripRef.current;
+    if (!next) return false;
+    const seq = dirtySeqRef.current;
+    const requestedDraftId = draftId;
+    setSaveState('saving');
+    setSaveError('');
+    const run = (async (): Promise<boolean> => {
       try {
-        const updated = await services.drafts.rejectDraft(draft.id, reply);
+        const updated = await services.drafts.updateDraft(requestedDraftId, next);
+        // 已切换到另一份草稿：不要把旧草稿的保存结果写进新草稿状态。
+        if (draftIdRef.current !== requestedDraftId) return true;
+        if (seq > savedSeqRef.current) savedSeqRef.current = seq;
+        if (!mountedRef.current) return true;
         setDraft((prev) =>
           prev
             ? {
                 ...prev,
-                ...(updated && typeof updated === 'object' ? updated : {}),
-                status: 'rejected',
-                reply: updated?.reply ?? reply,
+                updated_at: updated.updated_at,
+                expires_at: updated.expires_at,
+                expired: updated.expired,
+                status: updated.status,
+                reply: updated.reply,
               }
-            : prev,
+            : updated,
         );
-        setNotice('已打回并复制回话，可以把回话发给 AI 让它再改一版。');
-      } catch (cause) {
-        setRejectError(cause instanceof Error ? cause.message : String(cause));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [draft, services],
-  );
-
-  /**
-   * 写回草稿坐标（手动标点 / 清除 / 整份或单点在线解析）；成功后就地刷新草稿。
-   * 返回 false 表示失败（坐标编辑会话据此保留确认条 / 弹层并展示错误）。
-   */
-  const applyDraftGeometry = useCallback(
-    async (input: DraftGeometryInput): Promise<boolean> => {
-      if (!draft) return false;
-      setGeoBusy(true);
-      const coordAction = input.action === 'set_coords' || input.action === 'clear_coords';
-      if (coordAction) setCoordError(null);
-      else setGeoError(null);
-      try {
-        const updated = await services.drafts.geocodeDraft(draft.id, input);
-        const report = updated.geometry_report ?? null;
-        setDraft(updated);
-        setGeoError(null);
-        setCoordError(null);
-        if (coordAction) {
-          // 保存 / 清除单个地点只更新该地点状态，保留整批解析结果和其它待处理地点。
-          setGeoAttempted((prev) => {
-            if (!input.place_key || !prev.has(input.place_key)) return prev;
-            const next = new Set(prev);
-            next.delete(input.place_key);
-            return next;
-          });
-        } else if (report) {
-          setGeoReport((previous) => mergeGeometryReport(previous, report));
-          setGeoAttempted((prev) => {
-            const next = input.action === 'resolve_place' ? new Set(prev) : new Set<string>();
-            for (const item of report.places) {
-              if (item.outcome === 'resolved' || item.outcome === 'approximate' ||
-                item.outcome === 'manual' || item.outcome === 'cleared') {
-                next.delete(item.place_key);
-                continue;
-              }
-              if (item.attempted && (item.outcome === 'ambiguous' || item.outcome === 'unresolved' ||
-                item.outcome === 'failed')) {
-                next.add(item.place_key);
-              }
-            }
-            return next;
-          });
-        }
-        setNotice(
-          report
-            ? buildGeometryNotice(input, report)
-            : input.action === 'set_coords'
-              ? '已保存手动坐标。'
-              : input.action === 'clear_coords'
-                ? '已清除该地点坐标。'
-                : input.action === 'resolve'
-                  ? '在线解析已完成。'
-                  : '在线解析已完成。',
-        );
+        if (savedSeqRef.current === dirtySeqRef.current) setSaveState('saved');
         return true;
       } catch (cause) {
-        const message = cause instanceof Error ? cause.message : String(cause);
-        if (coordAction) setCoordError(message);
-        else setGeoError(message);
+        if (draftIdRef.current === requestedDraftId && mountedRef.current) {
+          setSaveState('error');
+          setSaveError(cause instanceof Error ? cause.message : '保存失败，请重试');
+        }
         return false;
       } finally {
-        setGeoBusy(false);
+        if (draftIdRef.current === requestedDraftId) inFlightRef.current = null;
       }
+    })();
+    inFlightRef.current = run;
+    return run;
+  }, [draftId, services]);
+
+  const flush = useCallback(async (): Promise<boolean> => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const ok = await saveNow();
+    if (!ok) return false;
+    if (savedSeqRef.current !== dirtySeqRef.current) {
+      const again = await saveNow();
+      return again && savedSeqRef.current === dirtySeqRef.current;
+    }
+    return true;
+  }, [saveNow]);
+
+  const scheduleSave = useCallback((): void => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setSaveState('saving');
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      void saveNow();
+    }, AUTOSAVE_DEBOUNCE_MS);
+  }, [saveNow]);
+
+  const handleApplyMutation = useCallback(
+    (mutate: (current: Trip) => Trip): void => {
+      if (!canEditCanvas || !tripRef.current) return;
+      const next = mutate(tripRef.current);
+      if (next === tripRef.current) return;
+      tripRef.current = next;
+      setTrip(next);
+      dirtySeqRef.current += 1;
+      scheduleSave();
     },
-    [draft, services],
+    [canEditCanvas, scheduleSave],
   );
 
-  /** 保存手动坐标（行程卡片坐标图标 / 手机地图抽屉选点二次确认后调用）。 */
   const saveDraftCoords = useCallback(
-    (placeKey: string, point: { lat: number; lng: number }): Promise<boolean> =>
-      applyDraftGeometry({ action: 'set_coords', place_key: placeKey, lat: point.lat, lng: point.lng }),
-    [applyDraftGeometry],
+    async (placeKey: string, point: { lat: number; lng: number }): Promise<boolean> => {
+      if (!canEditCanvas) return false;
+      setMapBusy(true);
+      setMapError(null);
+      handleApplyMutation((current) =>
+        applyTripOps(current, [opForAttrsPatch(current, placeKey, { lat: point.lat, lng: point.lng })]),
+      );
+      const ok = await flush();
+      setMapBusy(false);
+      if (!ok) {
+        setMapError('坐标保存失败，请检查网络后重试。');
+        return false;
+      }
+      return true;
+    },
+    [canEditCanvas, flush, handleApplyMutation],
   );
 
-  /** 清除地点坐标（手工输入弹层）。 */
   const clearDraftCoords = useCallback(
-    (placeKey: string): Promise<boolean> =>
-      applyDraftGeometry({ action: 'clear_coords', place_key: placeKey }),
-    [applyDraftGeometry],
-  );
-
-  /** 整份在线解析：只解析没有坐标的地点。 */
-  const handleResolveAll = useCallback((): void => {
-    void applyDraftGeometry({ action: 'resolve' });
-  }, [applyDraftGeometry]);
-
-  /** 重新在线解析近似坐标（保留失败 / 歧义时的原近似点）。 */
-  const handleResolveApproximate = useCallback((): void => {
-    void applyDraftGeometry({ action: 'resolve_approximate' });
-  }, [applyDraftGeometry]);
-
-  /** 只重新在线解析单个地点。 */
-  const handleResolvePlace = useCallback(
-    (placeKey: string): void => {
-      void applyDraftGeometry({ action: 'resolve_place', place_key: placeKey });
+    async (placeKey: string): Promise<boolean> => {
+      if (!canEditCanvas) return false;
+      setMapBusy(true);
+      setMapError(null);
+      handleApplyMutation((current) =>
+        applyTripOps(current, [opForAttrsPatch(current, placeKey, { lat: undefined, lng: undefined })]),
+      );
+      const ok = await flush();
+      setMapBusy(false);
+      if (!ok) {
+        setMapError('清除坐标失败，请检查网络后重试。');
+        return false;
+      }
+      return true;
     },
-    [applyDraftGeometry],
+    [canEditCanvas, flush, handleApplyMutation],
   );
 
-  /** 选用在线解析候选坐标（按手动选点保存）。 */
-  const handleUseCandidate = useCallback(
-    (placeKey: string, point: { lat: number; lng: number }): void => {
-      void saveDraftCoords(placeKey, point);
-    },
-    [saveDraftCoords],
+  const handleOpenApply = async (): Promise<void> => {
+    if (!canWriteDraft) return;
+    const ok = await flush();
+    if (!ok) return;
+    setApplyOpen(true);
+  };
+
+  const handleOpenAi = async (): Promise<void> => {
+    if (!canWriteDraft) return;
+    const ok = await flush();
+    if (!ok) return;
+    setAiOpen(true);
+  };
+
+  const handleApplied = useCallback((result: DraftApplyResult): void => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    dirtySeqRef.current += 1;
+    savedSeqRef.current = dirtySeqRef.current;
+    tripRef.current = result.version.trip;
+    setTrip(result.version.trip);
+    setDraft(result.draft);
+    setCurrentDetail(result.version);
+    setDraft((prev) => (prev ? { ...prev, status: 'adopted', expired: false } : result.draft));
+    setSaveState('saved');
+    setSaveError('');
+    setApplyOpen(false);
+    // 应用后直接回到当前行程，让用户看到已生效的内容，并从行程页撤销/查看自动存档。
+    navigate(`/plans/${planId}/itinerary`, {
+      replace: true,
+      state: {
+        itineraryNotice: {
+          text: '已应用到当前行程 · 已自动存档应用前内容',
+          undoAutoArchiveId: result.auto_archive_id,
+        },
+        tab: 'itinerary',
+      },
+    });
+  }, [navigate, planId]);
+
+  const handleUndoApply = async (): Promise<void> => {
+    const autoArchiveId = notice?.undoAutoArchiveId;
+    if (!autoArchiveId || restoring) return;
+    setRestoring(true);
+    try {
+      const restored = await services.itinerary.restoreArchive(planId, autoArchiveId);
+      tripRef.current = restored.version.trip;
+      setTrip(restored.version.trip);
+      setCurrentDetail(restored.version);
+      setNotice({
+        text: '已撤销应用，当前行程已恢复到应用前内容',
+        undoAutoArchiveId: restored.auto_archive_id,
+      });
+      const refreshed = await services.drafts.getDraft(draftId).catch(() => null);
+      if (refreshed) setDraft(refreshed);
+    } catch (cause) {
+      setNotice({
+      text: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
+        undoAutoArchiveId: autoArchiveId,
+      });
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleDiscard = async (): Promise<void> => {
+    if (!draft || !actionable) return;
+    setDiscarding(true);
+    setDiscardError('');
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    try {
+      if (inFlightRef.current) await inFlightRef.current;
+    // 丢弃后不再把本地尚未保存的改动写回草稿。
+    dirtySeqRef.current += 1;
+      savedSeqRef.current = dirtySeqRef.current;
+      const updated = await services.drafts.discardDraft(draftId);
+      setDraft(updated);
+      setTrip(updated.trip);
+      tripRef.current = updated.trip;
+      setDiscardConfirm(false);
+      setNotice({ text: '草稿已丢弃，不会影响当前行程' });
+    } catch (cause) {
+      setDiscardError(cause instanceof Error ? cause.message : '丢弃失败，请重试');
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
+  // 对比目标为基准行程时按需读取基准版本详情。
+  useEffect(() => {
+    const baseId = draft?.base_version_id;
+    if (!baseId || baseDetail?.id === baseId) return undefined;
+    let cancelled = false;
+    setBaseError('');
+    void services.itinerary
+      .getVersionDetail(planId, baseId)
+      .then((detail) => {
+        if (!cancelled) setBaseDetail(detail);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) {
+          setBaseError(cause instanceof Error ? cause.message : '读取基准行程失败');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [planId, draft?.base_version_id, baseDetail?.id, baseRetry, services]);
+
+  const effectiveTarget: CompareTarget = draft?.base_version_id ? compareTarget : 'current';
+  const targetDetail = effectiveTarget === 'base' ? baseDetail : currentDetail;
+  const targetLabel = effectiveTarget === 'base' ? '创建草稿时的行程' : '当前行程';
+  const diff: TripDiff | null = useMemo(() => {
+    if (!targetDetail || !view) return null;
+    return diffTrips(targetDetail.data, view);
+  }, [targetDetail, view]);
+  const diffCounts = useMemo(() => {
+    const lines = [
+      ...(diff?.days ?? []).flatMap((day) => day.lines),
+      ...(diff?.sections ?? []).flatMap((section) => section.lines),
+    ];
+    return {
+      added: lines.filter((line) => line.kind === 'added').length,
+      removed: lines.filter((line) => line.kind === 'removed').length,
+      changed: lines.filter((line) => line.kind === 'value').length,
+    };
+  }, [diff]);
+
+  const drifted = Boolean(
+    draft?.base_version_id && currentDetail && currentDetail.id !== draft.base_version_id,
   );
 
-  /** 打开对比模式共享地图选点工作台（可指定初始聚焦地点）。 */
-  const openMapPicker = useCallback((placeKey?: string): void => {
-    setCoordError(null);
-    setMapPicker({ placeKey: placeKey ?? null });
-  }, []);
+  const jumpToEdit = (line?: DiffLine): void => {
+    setMode('itinerary');
+    if (permissions.can('itinerary:write') && actionable) setOnlyView(false);
+    const target = line?.targets?.after ?? line?.targets?.before;
+    if (!target || target.kind === 'meta' || target.kind === 'overview' || target.kind === 'stay' || target.kind === 'reminder' || target.kind === 'budget') {
+      setJumpFocus({});
+      return;
+    }
+    if (target.kind === 'place') {
+      setJumpFocus({ placeKey: target.key });
+      return;
+    }
+    if (target.kind === 'segment') {
+      setJumpFocus({ dayNo: target.day_no, segmentId: target.segment_id });
+      return;
+    }
+    setJumpFocus({ dayNo: target.day_no });
+  };
 
-  const closeMapPicker = useCallback((): void => {
-    setMapPicker(null);
-    setCoordError(null);
-  }, []);
+  // 切回可编辑行程后，滚动到差异对应的日期 / 地点 / 交通段并高亮地点。
+  useEffect(() => {
+    if (!jumpFocus || mode !== 'itinerary') return undefined;
+    const timer = window.setTimeout(() => {
+      const host = canvasHostRef.current;
+      if (!host) {
+        setJumpFocus(null);
+        return;
+      }
+      let target: Element | null = null;
+      if (jumpFocus.placeKey) {
+        target =
+          host.querySelector(`.spot[data-key="${jumpFocus.placeKey}"]`) ??
+          host.querySelector(`[data-eid$=":${jumpFocus.placeKey}"]`) ??
+          host.querySelector(`[data-key="${jumpFocus.placeKey}"]`);
+      }
+      if (!target && jumpFocus.segmentId) {
+        target = host.querySelector(`[data-segment-id="${jumpFocus.segmentId}"]`);
+      }
+      if (!target && jumpFocus.dayNo) {
+        target = host.querySelector(`.daycard[data-d="${jumpFocus.dayNo}"]`);
+      }
+      if (target) {
+        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        target.classList.add('ta-jump-focus');
+        window.setTimeout(() => target?.classList.remove('ta-jump-focus'), 1800);
+      } else {
+        const side = host.querySelector<HTMLElement>('#side');
+        const scroller =
+          side && side.scrollHeight > side.clientHeight + 1 ? side : host;
+        scroller.scrollTop = 0;
+      }
+      // 定位一次即消费，避免之后切回行程 / 切换仅查看时再次滚到旧差异项或让地图保持旧焦点。
+      setJumpFocus(null);
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [jumpFocus, mode, onlyView]);
 
-  const dismissGeometryReport = useCallback((): void => {
-    setGeoReport(null);
-    setGeoAttempted(new Set());
-  }, []);
+  // 模式切换后收起地图弹层，并清理未执行的跳转目标。
+  useEffect(() => {
+    if (mode !== 'itinerary') {
+      setMapOpen(false);
+      setJumpFocus(null);
+    }
+  }, [mode]);
 
-  const geometryReadOnly = Boolean(draft && (draft.expired || draft.status !== 'pending'));
-
-  /** 跳到逐日对比的某一天并高亮。 */
-  const jumpToDay = useCallback((dayNo: number): void => {
-    setItineraryVisited(true);
-    setActiveTab('itinerary');
-    setJumpTargets(null);
-    setActiveDay(dayNo);
-    setFocusTick((tick) => tick + 1);
-  }, []);
-
-  /** 跳到逐日对比的具体位置（交通段 / 地点详情 / 预算 / 住宿 / 提醒等）。 */
-  const handleJumpTargets = useCallback((targets: DiffTargets): void => {
-    setItineraryVisited(true);
-    setActiveTab('itinerary');
-    setJumpTargets(targets);
-    setJumpKey((key) => key + 1);
-    const target = targets.after ?? targets.before;
-    if (target && (target.kind === 'day' || target.kind === 'segment')) setActiveDay(target.day_no);
-  }, []);
-
-  /** 在逐日对比视图里点日期（跳到该天）。 */
-  const handleSelectDay = useCallback((dayNo: number | null): void => {
-    setJumpTargets(null);
-    setActiveDay(dayNo);
-    setFocusTick((tick) => tick + 1);
-  }, []);
-
-  const closeMap = useCallback((): void => setMapOpen(false), []);
-  const openMap = useCallback((): void => setMapOpen(true), []);
-
-  if (!planId || !draftId) return <div>缺少必要的地址参数</div>;
-
-  if (loading) {
-    return (
-      <div data-testid="draft-workspace" data-mode={mode} className="ta-workspace ta-workspace--center">
-        <div className="ta-workspace__state ta-workspace__state--center">
-          <CircularProgress size={28} />
-          <span className="ta-workspace__state-hint">正在读取草稿…</span>
-        </div>
+  const loadingShell = (
+    <div className="ta-workspace ta-workspace--center" data-testid="draft-workspace-loading">
+      <div className="ta-workspace__head">
+        <PageHeader
+      title="草稿"
+          subtitle={<DraftPrivacyHint planId={planId} />}
+          onBack={handleBack}
+          backTestId="draft-workspace-back"
+        />
       </div>
-    );
-  }
+      <div className="ta-workspace__state ta-workspace__state--center">
+        <CircularProgress size={28} />
+        <span className="ta-workspace__state-hint">正在读取草稿…</span>
+      </div>
+    </div>
+  );
 
-  if (loadError || !draft) {
+  if (loading && !draft) return loadingShell;
+
+  if (loadError || !draft || !plan || !trip) {
     return (
-      <div data-testid="draft-workspace" data-mode={mode} className="ta-workspace">
+      <div className="ta-workspace" data-testid="draft-workspace-error">
         <div className="ta-workspace__head">
           <PageHeader
-            title="草稿"
+        title="草稿"
             subtitle={<DraftPrivacyHint planId={planId} />}
             onBack={handleBack}
-            backTestId="draft-review-back"
+            backTestId="draft-workspace-back"
           />
         </div>
         <div className="ta-workspace__state ta-workspace__state--center">
           <div
             className="ta-notice ta-notice--danger ta-notice--stack ta-workspace__load-error"
-            data-testid="draft-review-load-error"
+            role="alert"
           >
-            <div className="ta-notice__body">读取失败：{loadError ?? '草稿不存在'}</div>
-            <div className="ta-notice__actions">
+          <div className="ta-notice__body">{loadError || '草稿不存在或无法读取'}</div>
+            <div className="ta-notice__actions" style={{ display: 'flex', gap: 8, marginTop: 10 }}>
               <Button
-                type="button"
-                size="small"
-                variant="outlined"
-                onClick={() => void load()}
-                data-testid="draft-review-reload"
+                variant="contained"
+                onClick={() => setReloadKey((key) => key + 1)}
+                data-testid="draft-workspace-retry"
               >
-                重新加载
+                重试
+              </Button>
+              <Button
+                component={Link}
+                to={`/plans/${planId}/drafts`}
+                data-testid="draft-workspace-back-list"
+              >
+                返回草稿列表
               </Button>
             </div>
           </div>
@@ -722,399 +617,541 @@ export function DraftWorkspacePage(): JSX.Element {
     );
   }
 
-  const tripTitle =
-    (draft.payload && typeof draft.payload.title === 'string' && draft.payload.title.trim()) || '我的行程';
-  const beforePayload = beforeVersion?.data ?? null;
-  const beforeLabel =
-    compareTarget === 'current'
-      ? `当前 v${draft.conflict?.current_version_no ?? ''}`
-      : `当前 v${draft.base_version_no}`;
-  /** 当前对比目标是否有可看的「改前」。 */
-  const canShowBefore = !isFirstVersion && activeDiff !== null;
-  const missingBeforeText =
-    compareTarget === 'current' ? '当前版本内容暂不可用，只能查看改后内容。' : '基准版本已删除，只能查看改后内容。';
-
-  const status = workspaceStatus(draft);
-  const changedDayCount = currentDiff?.changed_day_nos.length ?? 0;
-  let contextLine: string;
-  if (isFirstVersion) {
-    contextLine = draft.status === 'pending' ? '首版行程 · 采纳后作为 v1 生效' : '首版行程';
-  } else if (draft.conflict) {
-    const conflictBase = draft.conflict.base_version_no;
-    const conflictCurrent = draft.conflict.current_version_no;
-    const parts = [
-      `基于 v${conflictBase}`,
-      `当前正式 v${conflictCurrent}`,
-      `采纳为 v${conflictCurrent + 1}`,
-    ];
-    if (noChanges) parts.push('内容一致');
-    else if (currentDiff) parts.push(`${changedDayCount} 天有改动`);
-    contextLine = parts.join(' · ');
-  } else {
-    const parts: string[] = [];
-    if (draft.base_version_id) parts.push(`基于 v${draft.base_version_no}`);
-    else parts.push('基准版本已删除');
-    if (noChanges) parts.push('与当前版本一致');
-    else if (currentDiff) parts.push(`${changedDayCount} 天有改动`);
-    contextLine = parts.join(' · ');
-  }
-
-  const comparePath = `/plans/${planId}/drafts/${draftId}`;
-  const previewPath = `${comparePath}/preview`;
-  const compareLabel = isFirstVersion ? '首版内容' : '对比修改';
-
-  /** 操作栏与打回回话始终以当前生效版本为基准，不随对比区的「基准 / 当前」切换。 */
-  const replyBaseLabel = draft.conflict
-    ? `当前版本 v${draft.conflict.current_version_no}`
-    : `基准版本 v${draft.base_version_no}`;
-  /** 打回后刷新页面时也要说明当前状态，而不是只剩一个「查看回话」按钮。 */
-  const displayNotice = notice ?? (draft.status === 'rejected' ? '已打回：草稿保留，可按「查看回话」让 AI 再改一版。' : null);
-  const hasAlerts = Boolean(
-    draft.expired || noChanges || actionError || displayNotice || geoError,
+  const saveLabel =
+    saveState === 'saving'
+        ? '保存中…'
+      : saveState === 'error'
+        ? '保存失败'
+        : '已保存';
+  const expiryText = draft.expires_at ? formatExpiry(draft.expires_at) : '';
+  const statusTone = actionable ? 'pending' : 'warn';
+  const editingActive = mode === 'itinerary' && !onlyView;
+  const headerSubtitle = (
+    <span className="ta-workspace__subline">
+      <span
+        className={`ta-workspace__status ta-workspace__status--${statusTone}`}
+        data-testid="draft-workspace-status"
+      >
+        {statusLabel}
+      </span>
+      <span className="ta-workspace__dot" aria-hidden="true">·</span>
+      <DraftPrivacyHint planId={planId} compact />
+      {mode === 'itinerary' && canWriteDraft && onlyView ? (
+        <>
+          <span className="ta-workspace__dot" aria-hidden="true">·</span>
+          <span className="ta-workspace__only-view" data-testid="draft-only-view-hint">
+            <span className="ta-workspace__only-view-text">仅查看已开启，点铅笔继续编辑</span>
+          </span>
+        </>
+      ) : mode === 'itinerary' && canEditCanvas ? (
+        <>
+          <span className="ta-workspace__dot" aria-hidden="true">·</span>
+          <span className="ta-workspace__save" role="status" data-testid="draft-save-status">
+            {saveState === 'error' ? (
+              <>
+                <span className="ta-workspace__save-failed">草稿保存失败</span>
+                <span className="ta-workspace__sr" data-testid="draft-save-error">{saveError || '保存失败'}</span>
+                <button
+                  type="button"
+                  className="ta-workspace__retry"
+                  onClick={() => void flush()}
+                  data-testid="draft-save-retry"
+                >
+                  重试
+                </button>
+              </>
+            ) : (
+              <span className="ta-muted ta-workspace__save-text">草稿{saveLabel}</span>
+            )}
+          </span>
+        </>
+      ) : null}
+      {actionable && expiryText ? (
+        <span className="ta-workspace__sr" data-testid="draft-workspace-expiry">
+          将于 {expiryText} 过期 · 仅在编辑或应用后顺延
+        </span>
+      ) : null}
+    </span>
   );
-  const alerts = hasAlerts ? (
-    <div
-      className={`ta-workspace__alerts${mode === 'compare' ? ' ta-workspace__alerts--inline' : ''}`}
-      data-testid="draft-workspace-alerts"
-    >
-      {draft.expired ? (
-        <div className="ta-notice ta-notice--warn" data-testid="draft-review-expired-banner">
-          这份草稿已过期，仍可查看内容，但不能采纳或打回。
-        </div>
-      ) : null}
 
-      {noChanges ? (
-        <div className="ta-notice ta-notice--info" data-testid="draft-no-changes">
-          这份草稿与当前版本内容完全一致，不会生成新版本，可在草稿列表放弃。
-        </div>
-      ) : null}
-
-      {actionError ? (
-        <div className="ta-notice ta-notice--danger ta-notice--stack" data-testid="draft-review-error">
-          <div className="ta-notice__body">{actionError}</div>
-          <div className="ta-notice__actions">
-            <Button
-              type="button"
-              size="small"
-              variant="outlined"
-              onClick={() => void handleAdopt()}
-              disabled={draft.expired}
-            >
-              重试采纳
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      {displayNotice ? (
-        <div
-          className="ta-notice ta-notice--info ta-notice--dismissible"
-          data-testid="draft-review-notice"
-        >
-          <span className="ta-notice__body">{displayNotice}</span>
-          {notice ? (
-            <button
-              type="button"
-              className="ta-notice__close"
-              data-testid="draft-review-notice-close"
-              aria-label="关闭提示"
-              onClick={() => setNotice(null)}
-            >
-              ×
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {geoError ? (
-        <div
-          className="ta-notice ta-notice--danger ta-notice--dismissible"
-          data-testid="draft-geometry-error"
-        >
-          <span className="ta-notice__body">{geoError}</span>
-          <button
-            type="button"
-            className="ta-notice__close"
-            data-testid="draft-geometry-error-close"
-            aria-label="关闭错误提示"
-            onClick={() => setGeoError(null)}
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
-    </div>
-  ) : null;
+  const hasAlerts = Boolean(
+    !actionable ||
+      (actionable && !permissions.can('itinerary:write')) ||
+      drifted ||
+      notice,
+  );
 
   return (
     <div className="ta-workspace" data-testid="draft-workspace" data-mode={mode}>
       <div className="ta-workspace__head">
-        <PageHeader
-          title={
-            <span className="ta-workspace__heading">
-              <span className="ta-workspace__trip-title" data-testid="draft-workspace-title">
-                {tripTitle}
-              </span>
-              <span
-                className={`ta-workspace__status ta-workspace__status--${status.tone}`}
-                data-testid="draft-workspace-status"
-              >
-                {status.label}
-              </span>
-              <span className="ta-workspace__meta" data-testid="draft-workspace-context">
-                {contextLine}
-              </span>
-            </span>
-          }
-          subtitle={<DraftPrivacyHint planId={planId} />}
-          onBack={handleBack}
-          backTestId="draft-review-back"
-          actions={
-            <nav className="ta-workspace__modes" aria-label="草稿展示模式" data-testid="draft-mode-switch">
-              <Link
-                replace
-                to={comparePath}
-                state={location.state ?? undefined}
-                className={`ta-workspace__mode${mode === 'compare' ? ' ta-workspace__mode--on' : ''}`}
-                aria-current={mode === 'compare' ? 'page' : undefined}
-                data-testid="draft-mode-compare"
-              >
-                <span className="ta-workspace__mode-label" data-short="对比">
-                  {compareLabel}
+        <div className="ta-workspace__headrow">
+          <PageHeader
+            title={
+              <span className="ta-workspace__heading">
+                <span className="ta-workspace__trip-title" data-testid="draft-workspace-title">
+                  {plan.title} · 草稿
                 </span>
-              </Link>
-              <Link
-                replace
-                to={previewPath}
-                state={location.state ?? undefined}
-                className={`ta-workspace__mode${mode === 'preview' ? ' ta-workspace__mode--on' : ''}`}
-                aria-current={mode === 'preview' ? 'page' : undefined}
-                data-testid="draft-mode-preview"
-              >
-                <span className="ta-workspace__mode-label" data-short="预览">
-                  完整预览
-                </span>
-              </Link>
-            </nav>
-          }
-        />
+              </span>
+            }
+            subtitle={headerSubtitle}
+            onBack={handleBack}
+            backTestId="draft-workspace-back"
+          />
+          <nav className="ta-workspace__modes" aria-label="草稿视图" data-testid="draft-mode-switch">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'itinerary'}
+              className={`ta-workspace__mode${mode === 'itinerary' ? ' ta-workspace__mode--on' : ''}`}
+              onClick={() => setMode('itinerary')}
+              data-testid="draft-mode-itinerary"
+            >
+              <span className="ta-workspace__mode-label" data-short="行程">行程</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'compare'}
+              className={`ta-workspace__mode${mode === 'compare' ? ' ta-workspace__mode--on' : ''}`}
+              onClick={() => setMode('compare')}
+              data-testid="draft-mode-compare"
+            >
+              <span className="ta-workspace__mode-label" data-short="对比">对比</span>
+            </button>
+          </nav>
+        </div>
       </div>
 
-      {mode === 'preview' ? alerts : null}
-
-      {mode === 'preview' ? (
-        <DraftPreviewPane
-          key={draft.id}
-          draft={draft}
-          mapOpen={mapOpen}
-          onMapOpen={openMap}
-          onMapClose={closeMap}
-          {...(geometryReadOnly
-            ? { readOnlyCoords: true }
-            : {
-                onSaveCoords: saveDraftCoords,
-                onClearCoords: clearDraftCoords,
-                coordsError: coordError,
-                onCoordPickStart: () => setCoordError(null),
-              })}
-          scrollRef={previewScrollRef}
-        />
-      ) : (
+      {hasAlerts ? (
         <div
-          ref={compareScrollRef}
-          className="ta-review-page ta-workspace__compare"
-          data-testid="draft-compare-view"
+          className={`ta-workspace__alerts${mode === 'itinerary' ? ' ta-workspace__alerts--full' : ''}`}
+          data-testid="draft-workspace-alerts"
         >
-          {alerts}
-
-          <DraftReview
-            draft={draft}
-            currentVersionNo={currentVersionNo}
-            isFirstVersion={isFirstVersion}
-            noChanges={noChanges}
-            compareTarget={compareTarget}
-            onCompareTargetChange={handleCompareTargetChange}
-            onSelectIssueDay={jumpToDay}
-          />
-
-          <DraftGeometryPanel
-            draft={draft}
-            busy={geoBusy}
-            readOnly={geometryReadOnly}
-            onOpenMap={openMapPicker}
-          />
-
-          {!isFirstVersion ? (
-            <SlidingTabList
-              ref={tabsRef}
-              activeKey={activeTab}
-              variant="underline"
-              className="ta-review-tabs"
-              role="tablist"
-              aria-label="草稿内容视图"
-              data-testid="draft-review-tabs"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'changes'}
-                className={activeTab === 'changes' ? 'ta-review-tab ta-review-tab--on' : 'ta-review-tab'}
-                data-testid="draft-tab-changes"
-                onClick={() => switchTab('changes')}
-              >
-                改动清单{activeDiff && changeTotal > 0 ? ` (${changeTotal})` : ''}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'itinerary'}
-                className={activeTab === 'itinerary' ? 'ta-review-tab ta-review-tab--on' : 'ta-review-tab'}
-                data-testid="draft-tab-itinerary"
-                onClick={() => switchTab('itinerary')}
-              >
-                逐日对比
-              </button>
-            </SlidingTabList>
+          {!actionable ? (
+            <div className="ta-notice" data-testid="draft-inactive-notice" style={{ margin: 0 }}>
+              {statusLabel === '已过期'
+                ? '草稿已过期，不能再编辑或应用；可返回草稿列表查看或丢弃。'
+                : statusLabel === '已应用'
+                  ? '草稿已应用到当前行程，当前显示为只读留档。'
+                  : '草稿已丢弃，当前显示为只读留档。'}
+            </div>
           ) : null}
+          {actionable && !permissions.can('itinerary:write') ? (
+            <div className="ta-notice" data-testid="draft-no-write-notice" style={{ margin: 0 }}>
+              当前账号只可查看此草稿，没有编辑或应用到当前行程的权限。
+            </div>
+          ) : null}
+          {drifted ? (
+            <div
+              className="ta-notice ta-notice--warn"
+              data-testid="draft-drift-banner"
+              style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+            >
+              <span style={{ flex: 1, minWidth: 180 }}>
+                当前行程在草稿创建后已有更新。应用草稿时会自动合并；遇到同项冲突由你选择。
+              </span>
+              {draft.base_version_id ? (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() => {
+                    setMode('compare');
+                    setCompareTarget('current');
+                  }}
+                  data-testid="draft-drift-compare-current"
+                >
+                  对比当前行程
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {notice ? (
+            <div
+              className="ta-notice"
+              role="status"
+              style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+            >
+              <span data-testid="draft-workspace-notice" style={{ flex: 1, minWidth: 180 }}>
+                {notice.text}
+              </span>
+              {notice.undoAutoArchiveId ? (
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={restoring}
+                  onClick={() => void handleUndoApply()}
+                  data-testid="draft-apply-undo"
+                >
+                  {restoring ? '撤销中…' : '撤销'}
+                </Button>
+              ) : null}
+              {notice.undoAutoArchiveId ? (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() => setArchivesOpen(true)}
+                  data-testid="draft-apply-view-archives"
+                >
+                  查看存档
+                </Button>
+              ) : null}
+              <Button
+                size="small"
+                variant="text"
+                aria-label="关闭提示"
+                onClick={() => setNotice(null)}
+                data-testid="draft-workspace-notice-close"
+              >
+                关闭
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
-          <div ref={contentRef} className="ta-review-content">
-            <div ref={bodyRef} className="ta-review-body">
-              {isFirstVersion ? (
-                <DraftItineraryView
-                  payload={draft.payload}
-                  beforePayload={null}
-                  beforeLabel=""
-                  showCompare={false}
-                  missingBeforeText=""
-                  changedDayNos={[]}
-                  activeDay={activeDay}
-                  focusKey={focusTick}
-                  onActiveDayChange={handleSelectDay}
-                  jumpTargets={jumpTargets}
-                  jumpKey={jumpKey}
-                  resetKey={draft.id}
-                  {...(geometryReadOnly
-                    ? { readOnlyCoords: true }
-                    : {
-                        onSaveCoords: saveDraftCoords,
-                        onClearCoords: clearDraftCoords,
-                        coordsError: coordError,
-                        onCoordPickStart: () => setCoordError(null),
-                      })}
-                />
-              ) : (
-                <>
-                  <div
-                    className={activeTab === 'changes' ? reviewSlideClass : undefined}
-                    style={{ display: activeTab === 'changes' ? undefined : 'none' }}
-                  >
-                    {activeDiff ? (
-                      <DraftChangeList
-                        diff={activeDiff}
-                        activeDay={activeDay}
-                        onSelectDay={jumpToDay}
-                        onJump={handleJumpTargets}
-                      />
-                    ) : (
-                      <section className="ta-card ta-review-changes" data-testid="draft-change-list">
-                        <div className="ta-review-side__head">
-                          <b>改了什么</b>
-                        </div>
-                        <p className="ta-muted ta-small">基准版本已删除，暂时无法对比改动，只能查看改后内容。</p>
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="outlined"
-                          onClick={() => switchTab('itinerary')}
-                          data-testid="draft-open-itinerary"
-                        >
-                          查看逐日内容
-                        </Button>
-                      </section>
-                    )}
-                  </div>
-                  {itineraryVisited ? (
-                    <div
-                      className={activeTab === 'itinerary' ? reviewSlideClass : undefined}
-                      style={{ display: activeTab === 'itinerary' ? undefined : 'none' }}
+      <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        {mode === 'itinerary' ? (
+          <div
+            className="ta-workspace__preview"
+            data-testid="draft-itinerary-pane"
+            style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+          >
+            {view ? (
+              <ItineraryCanvas
+                trip={trip}
+                data={view}
+                canEdit={canEditCanvas}
+                onApply={handleApplyMutation}
+                hostRef={canvasHostRef}
+                height="100%"
+                showMapToggle
+                mapToggleTestId="draft-map-toggle"
+                mapOpen={mapOpen}
+                onMapOpen={() => setMapOpen(true)}
+                onMapClose={() => setMapOpen(false)}
+                toolbarAction={
+                  canWriteDraft ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      className="ta-workspace__edit-toggle"
+                      startIcon={<Icon name="pencil" size={15} />}
+                      aria-label={editingActive ? '仅查看' : '开启编辑'}
+                      aria-pressed={editingActive}
+                      title={editingActive ? '当前可编辑，点击切换为仅查看' : '开启编辑，修改草稿'}
+                      onClick={() => setOnlyView((prev) => !prev)}
+                      data-testid="draft-only-view-toggle"
+                      sx={{ minHeight: 27, py: 0.125, px: 1.25, fontSize: 12, whiteSpace: 'nowrap' }}
                     >
-                      <DraftItineraryView
-                        payload={draft.payload}
-                        beforePayload={beforePayload}
-                        beforeLabel={beforeLabel}
-                        showCompare={canShowBefore}
-                        loadingBefore={beforeLoading}
-                        beforeError={beforeError}
-                        onRetryBefore={() => {
-                          delete beforeCacheRef.current[compareTarget];
-                          void loadBefore(compareTarget);
-                        }}
-                        missingBeforeText={missingBeforeText}
-                        onRequestBefore={handleRequestBefore}
-                        changedDayNos={activeDiff?.changed_day_nos ?? []}
-                        activeDay={activeDay}
-                        focusKey={focusTick}
-                        onActiveDayChange={handleSelectDay}
-                        jumpTargets={jumpTargets}
-                        jumpKey={jumpKey}
-                        resetKey={draft.id}
-                        {...(geometryReadOnly
-                          ? { readOnlyCoords: true }
-                          : {
-                              onSaveCoords: saveDraftCoords,
-                              onClearCoords: clearDraftCoords,
-                              coordsError: coordError,
-                              onCoordPickStart: () => setCoordError(null),
-                            })}
-                      />
-                    </div>
+                      编辑
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : null}
+          </div>
+        ) : (
+          <div
+            className="ta-review-page ta-workspace__compare"
+            data-testid="draft-compare-pane"
+          >
+            <div className="ta-workspace__compare-head">
+              <div className="ta-compare-target" role="group" aria-label="对比对象">
+                <span className="ta-muted ta-small">对比对象</span>
+                <button
+                  type="button"
+                  className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
+                  disabled={!draft.base_version_id}
+                  onClick={() => setCompareTarget('base')}
+                  data-testid="draft-compare-base"
+                >
+                  创建草稿时的行程
+                </button>
+                <button
+                  type="button"
+                  className={`ta-compare-target__btn${effectiveTarget === 'current' ? ' ta-compare-target__btn--on' : ''}`}
+                  onClick={() => setCompareTarget('current')}
+                  data-testid="draft-compare-current"
+                >
+                  当前行程
+                </button>
+              </div>
+              <span className="ta-muted ta-small" data-testid="draft-compare-target">
+                {effectiveTarget === 'base' ? '基准行程 → 草稿' : '当前行程 → 草稿'}
+              </span>
+            </div>
+
+            {effectiveTarget === 'base' && baseError ? (
+              <div className="ta-notice ta-notice--danger" role="alert" data-testid="draft-compare-error">
+                读取创建草稿时的行程失败：{baseError}{' '}
+                <Button size="small" onClick={() => setBaseRetry((n) => n + 1)} data-testid="draft-compare-retry">
+                  重试
+                </Button>
+              </div>
+            ) : null}
+            {!targetDetail && effectiveTarget === 'base' && !baseError ? (
+              <div className="ta-muted ta-small" data-testid="draft-compare-loading">
+                正在读取创建草稿时的行程…
+              </div>
+            ) : null}
+            {!targetDetail && effectiveTarget === 'current' ? (
+              <div className="ta-notice" data-testid="draft-compare-no-current">
+                当前行程为空或暂未读取，暂时无法对比。
+              </div>
+            ) : null}
+
+            <DraftReview
+              draft={draft}
+              currentVersionNo={null}
+              isFirstVersion={!draft.base_version_id}
+              noChanges={Boolean(diff && !diff.has_changes)}
+              compareTarget={effectiveTarget}
+              onCompareTargetChange={(next) => setCompareTarget(next)}
+              onSelectIssueDay={(dayNo) => {
+                setCompareView('itinerary');
+                setCompareDay(dayNo);
+              }}
+            />
+
+            <DraftGeometryPanel
+              draft={draft}
+              busy={mapBusy}
+              readOnly={!canWriteDraft}
+              onOpenMap={(placeKey) => {
+                setMapError(null);
+                setMapPicker({ placeKey: placeKey ?? null });
+              }}
+            />
+
+            {diff && !diff.has_changes ? (
+              <div className="ta-notice" data-testid="draft-compare-unchanged">
+                草稿与「{targetLabel}」没有差异。
+              </div>
+            ) : null}
+
+            {diff && diff.has_changes ? (
+              <div data-testid="draft-compare-result">
+                <div className="ta-review-tabs" role="tablist" aria-label="对比方式" data-testid="draft-review-tabs">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={compareView === 'changes'}
+                    className={`ta-review-tab${compareView === 'changes' ? ' ta-review-tab--on' : ''}`}
+                    onClick={() => setCompareView('changes')}
+                    data-testid="draft-tab-changes"
+                  >
+                    改动清单
+                    <span className="ta-review-tab__count">{diffCounts.added + diffCounts.removed + diffCounts.changed}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={compareView === 'itinerary'}
+                    className={`ta-review-tab${compareView === 'itinerary' ? ' ta-review-tab--on' : ''}`}
+                    onClick={() => {
+                      setCompareView('itinerary');
+                      setResetKey((key) => key + 1);
+                    }}
+                    data-testid="draft-tab-itinerary"
+                  >
+                    逐日对比
+                  </button>
+                </div>
+
+                <div className="ta-notice ta-compare-summary" data-testid="draft-compare-summary">
+                  <strong>草稿差异</strong>
+                  <span className="ta-diff-added">新增 {diffCounts.added}</span>
+                  <span className="ta-diff-removed">删除 {diffCounts.removed}</span>
+                  <span className="ta-diff-changed">修改 {diffCounts.changed}</span>
+                  <span className="ta-muted ta-small ta-compare-summary__text" style={{ flex: 1, minWidth: 160 }}>
+                    {summarizeTripDiff(diff)}
+                  </span>
+                  {actionable && permissions.can('itinerary:write') ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => jumpToEdit()}
+                      data-testid="draft-compare-jump-edit"
+                    >
+                      去修改
+                    </Button>
                   ) : null}
-                </>
-              )}
+                </div>
+
+                {compareView === 'changes' ? (
+                  <DraftChangeList
+                    diff={diff}
+                    activeDay={compareDay}
+                    onSelectDay={(dayNo) => setCompareDay(dayNo)}
+                    onJump={(targets) => {
+                      setJumpTargets(targets);
+                      setJumpKey((key) => key + 1);
+                      setCompareView('itinerary');
+                      setResetKey((key) => key + 1);
+                      const target = targets.after ?? targets.before;
+                      if (target?.kind === 'day' || target?.kind === 'segment') setCompareDay(target.day_no);
+                    }}
+                  />
+                ) : targetDetail ? (
+                  <DraftItineraryView
+                    payload={draft.payload}
+                    beforePayload={targetDetail.data}
+                    beforeLabel={targetLabel}
+                    showCompare
+                    changedDayNos={diff.days.filter((day) => day.changed || day.added || day.removed).map((day) => day.day_no)}
+                    activeDay={compareDay}
+                    focusKey={compareDay ?? 0}
+                    onActiveDayChange={(dayNo) => setCompareDay(dayNo)}
+                    jumpTargets={jumpTargets}
+                    jumpKey={jumpKey}
+                    resetKey={String(resetKey)}
+                    readOnlyCoords
+                  />
+                ) : null}
+
+                {compareView === 'changes' && actionable && permissions.can('itinerary:write') ? (
+                  <div className="ta-compare-footnote">
+                    <span className="ta-muted ta-small">点「定位」可跳到逐日对比中的对应位置。</span>
+                    <Button size="small" variant="text" onClick={() => jumpToEdit()} data-testid="draft-compare-jump-edit-foot">
+                      去修改草稿
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      {canWriteDraft ? (
+        <div
+          className="ta-workspace__dock"
+          data-testid="draft-workspace-actions"
+        >
+          <div className="ta-decision-bar">
+            <div className="ta-decision-bar__buttons">
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => void handleOpenAi()}
+                disabled={discarding}
+                data-testid="draft-ai-rework"
+              >
+                让 AI 再改
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="error"
+                onClick={() => {
+                  setDiscardError('');
+                  setDiscardConfirm(true);
+                }}
+                disabled={discarding}
+                data-testid="draft-discard"
+              >
+                丢弃草稿
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                onClick={() => void handleOpenApply()}
+                disabled={discarding}
+                data-testid="draft-apply-open"
+              >
+                应用到当前行程
+              </Button>
             </div>
           </div>
         </div>
-      )}
-
-      {draft.status === 'pending' || draft.status === 'rejected' ? (
-        <div className="ta-workspace__dock">
-          <DraftActionBar
-            draft={draft}
-            diff={currentDiff}
-            isFirstVersion={isFirstVersion}
-            busy={busy}
-            expired={draft.expired}
-            onAdopt={() => void handleAdopt()}
-            onReject={handleReject}
-            noChanges={noChanges}
-            rejectError={rejectError}
-            onOpenReject={() => setRejectError(null)}
-            replyBaseLabel={replyBaseLabel}
-          />
-        </div>
       ) : null}
 
-      {mapPicker && !geometryReadOnly ? (
+      {mapPicker && canWriteDraft ? (
         <DraftGeometryMapPicker
-          key={mapPicker.placeKey ?? '__all__'}
-          draft={draft}
+          draft={{ ...draft, payload: view ?? draft.payload }}
           initialPlaceKey={mapPicker.placeKey}
-          error={geoError ?? coordError}
-          onClose={closeMapPicker}
+          error={mapError}
+          onClose={() => {
+            setMapPicker(null);
+            setMapError(null);
+          }}
           onSave={saveDraftCoords}
           onClear={clearDraftCoords}
-          geocodingEnabled={geocodingEnabled}
-          busy={geoBusy}
-          readOnly={geometryReadOnly}
-          report={geoReport}
-          attemptedKeys={geoAttempted}
-          onResolve={handleResolveAll}
-          onResolveApproximate={handleResolveApproximate}
-          onResolvePlace={handleResolvePlace}
-          onUseCandidate={handleUseCandidate}
-          onDismissReport={dismissGeometryReport}
+          geocodingEnabled={false}
+          busy={mapBusy}
+          readOnly={!canEditCanvas}
         />
       ) : null}
+
+      <DraftApplyDialog
+        draft={draft}
+        planId={planId}
+        plan={plan}
+        open={applyOpen}
+        onClose={() => setApplyOpen(false)}
+        onApplied={handleApplied}
+      />
+
+      <AiDrawer
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        trip={view ?? draft.payload}
+        baseTrip={trip}
+        plan={plan}
+        planId={planId}
+        baseVersionId={draft.base_version_id ?? currentDetail?.id ?? undefined}
+        baseVersionNo={draft.base_version_id ? draft.base_version_no : currentDetail?.version_no}
+        permissions={permissions}
+      />
+
+      <ArchivesPanel
+        planId={planId}
+        planTitle={plan.title}
+        open={archivesOpen}
+        onClose={() => setArchivesOpen(false)}
+        permissions={permissions}
+        onChanged={() => {
+          setReloadKey((key) => key + 1);
+        }}
+      />
+
+      <Dialog
+        open={discardConfirm}
+        onClose={() => (discarding ? undefined : setDiscardConfirm(false))}
+        fullWidth
+        maxWidth="xs"
+        data-testid="draft-discard-dialog"
+      >
+        <DialogTitle>丢弃草稿？</DialogTitle>
+        <DialogContent>
+          <p style={{ margin: 0 }}>
+            丢弃后这份草稿不能再编辑或应用，也不会影响当前行程。
+          </p>
+          {discardError ? (
+            <div className="ta-notice ta-notice--danger" role="alert" data-testid="draft-discard-error" style={{ marginTop: 10 }}>
+              {discardError}
+            </div>
+          ) : null}
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setDiscardConfirm(false)}
+            disabled={discarding}
+            data-testid="draft-discard-cancel"
+          >
+            取消
+          </Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => void handleDiscard()}
+            disabled={discarding}
+            data-testid="draft-discard-confirm"
+          >
+            {discarding ? '丢弃中…' : '丢弃草稿'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }

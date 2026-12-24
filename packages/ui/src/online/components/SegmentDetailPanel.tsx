@@ -46,20 +46,23 @@ function DraftField(props: {
   return (
     <TextField
       fullWidth
+      multiline={draft.length > 14 || (field.placeholder?.length ?? 0) > 14}
+      minRows={1}
+      maxRows={4}
       size="small"
       label={field.label}
+      InputLabelProps={{ shrink: true }}
       value={draft}
       placeholder={field.placeholder ?? ''}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={() => onCommit(field.key, draft)}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          onCommit(field.key, draft);
-        }
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        onCommit(field.key, draft);
       }}
-      inputProps={{ 'data-testid': field.testId }}
-      sx={{ mb: 1.25 }}
+      inputProps={{ 'data-testid': field.testId, 'aria-label': field.label }}
+      sx={{ mb: 2.5 }}
     />
   );
 }
@@ -74,20 +77,21 @@ export function SegmentDetailPanel(props: SegmentDetailPanelProps): JSX.Element 
       open={open}
       onClose={onClose}
       PaperProps={{
-        className: narrow ? 'ta-place-drawer ta-place-drawer--bottom' : 'ta-place-drawer',
+        className: narrow
+          ? 'ta-place-drawer ta-place-drawer--bottom ta-detail-panel'
+          : 'ta-place-drawer ta-detail-panel',
+        role: 'dialog',
+        'aria-modal': true,
+        'aria-label': '交通详情',
       }}
     >
       <div className="ta-place-panel" data-testid="segment-detail-panel">
         {narrow ? <div className="ta-sheet-handle" aria-hidden="true" /> : null}
         <div className="ta-place-panel__head">
-          <div>
-            <strong className="ta-place-panel__title">交通详情</strong>
-            <span className="ta-place-panel__day">第 {dayNo} 天</span>
-          </div>
-          <p className="ta-place-panel__hint">
-            补充这段路的走法、线路与提醒；点卡片上的交通方式标签可切换飞机 / 火车 / 大巴等。
-          </p>
+          <strong className="ta-place-panel__title">交通详情</strong>
+          <span className="ta-place-panel__day">第 {dayNo} 天</span>
         </div>
+        <div className="ta-place-panel__hint">修改会自动保存；点卡片上的交通方式标签可切换方式。</div>
 
         <div className="ta-place-panel__body">
           <div className="ta-place-panel__route">
@@ -98,7 +102,11 @@ export function SegmentDetailPanel(props: SegmentDetailPanelProps): JSX.Element 
               <p className="ta-place-panel__hint">这段交通由行程自动生成，暂不能在这里编辑。</p>
             ) : (
               fields.map((field) => (
-                <DraftField key={field.testId} field={field} onCommit={onFieldCommit} />
+                <DraftField
+                  key={`${fromName}>${toName}:${field.testId}`}
+                  field={field}
+                  onCommit={onFieldCommit}
+                />
               ))
             )}
           </section>
@@ -109,9 +117,10 @@ export function SegmentDetailPanel(props: SegmentDetailPanelProps): JSX.Element 
             variant="contained"
             onClick={onClose}
             data-testid="segment-detail-close"
+            aria-label="关闭交通详情"
             sx={{ ml: 'auto' }}
           >
-            完成
+            关闭
           </Button>
         </div>
       </div>

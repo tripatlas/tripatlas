@@ -34,9 +34,9 @@ export function draftSourceLabel(channel: string): string {
 
 /** 状态文案。 */
 function statusLabel(status: DraftView['status']): string | null {
-  if (status === 'rejected') return '已打回';
-  if (status === 'adopted') return '已采纳';
-  if (status === 'discarded') return '已放弃';
+  if (status === 'rejected') return '已丢弃';
+  if (status === 'adopted') return '已应用';
+  if (status === 'discarded') return '已丢弃';
   return null;
 }
 
@@ -50,7 +50,6 @@ function issueDay(path: string): number | null {
 /** 草稿评审信息卡。 */
 export function DraftReview({
   draft,
-  currentVersionNo,
   isFirstVersion,
   noChanges = false,
   compareTarget,
@@ -58,9 +57,8 @@ export function DraftReview({
   onSelectIssueDay,
 }: DraftReviewProps): JSX.Element {
   const visibleIssues = draftReviewIssues(draft.issues);
-  const verdict = noChanges ? '无需采纳' : visibleIssues.length === 0 ? '能采纳' : '要确认';
+  const verdict = noChanges ? '没有差异' : visibleIssues.length === 0 ? '可以应用' : '需留意';
   const conflict = draft.conflict;
-  const hasConflict = conflict !== null;
   const status = statusLabel(draft.status);
   const planSyncText = describeDraftPlanSync(draft.plan_sync);
 
@@ -87,10 +85,10 @@ export function DraftReview({
       <div className="ta-review-summary__meta">
         <span className="ta-small ta-muted" data-testid="draft-review-base">
           {isFirstVersion
-            ? '首版行程 · 采纳后作为 v1 生效'
+            ? '首次生成的草稿 · 应用后成为当前行程'
             : draft.base_version_id
-              ? `基于 v${draft.base_version_no}${hasConflict && currentVersionNo !== null ? ` · 当前最新 v${currentVersionNo}` : ''}`
-              : '基准版本已删除，只能查看改后内容'}
+              ? '基于创建草稿时的行程'
+              : '对比基准已不可用，应用前会整份替换当前行程'}
         </span>
         {planSyncText ? (
           <span className="ta-small ta-muted" data-testid="draft-review-plan-sync">

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 平台内 AI 的 Web 流程（真实 fetch = fakeServer，不 mock 在线 HTTP 适配器）：
  * 个人管理配置 / 测试 / 清除 → 管理员配置 → 平台内生成 → 草稿评审 → 采纳首版。
  */
@@ -168,7 +168,7 @@ describe('平台内 AI · Web 流程', () => {
     expect(testCall?.body).toHaveProperty('config_id');
   });
 
-  it('平台内生成：个人来源 → 轮询 → 待审草稿（首版）→ 采纳落 v1', { timeout: 40000 }, async () => {
+  it('平台内生成：个人来源 → 轮询 → 待应用草稿（首版）→ 进入草稿工作台', { timeout: 40000 }, async () => {
     const { userId } = loginAt('owner@example.com');
     const { plan } = seedPlan(userId);
     fakeServer.state.userAiConfigs.set(userId, [{
@@ -208,21 +208,24 @@ describe('平台内 AI · Web 流程', () => {
     expect(submitBody).toMatchObject({ source: 'personal', extra_requirements: '节奏慢一点' });
     expect(String(submitBody?.['client_mutation_id'] ?? '')).not.toBe('');
 
-    // 生成成功 → 自动进入草稿工作台的对比修改模式。
+    // 生成成功 → 自动进入草稿工作台，默认展示可直接编辑的行程。
     await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 10000 });
-    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
-    expect(screen.getByTestId('draft-review-source').textContent).toContain('平台内生成');
-    expect(screen.getByTestId('draft-review-base').textContent).toContain('首版');
-    // 采纳前真源没有版本。
+    expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
+    expect(screen.getByTestId('draft-workspace-status').textContent).toBe('待应用');
+    expect(screen.getByTestId('draft-privacy-hint').textContent).toContain('仅自己可见');
+    const actions = await waitFor(() => {
+      const dock = screen.getByTestId('draft-workspace-actions');
+      expect(dock.querySelector('[data-testid="draft-apply-open"]')).not.toBeNull();
+      return dock;
+    }, { timeout: 10000 });
+    expect(actions.querySelector('[data-testid="draft-ai-rework"]')).not.toBeNull();
+    expect(actions.querySelector('[data-testid="draft-discard"]')).not.toBeNull();
+    // 应用前真源没有版本。
     expect(fakeServer.state.versions).toHaveLength(0);
     expect(fakeServer.state.drafts).toHaveLength(1);
     expect(fakeServer.state.drafts[0]?.base_version_id).toBeNull();
     expect(fakeServer.state.drafts[0]?.base_version_no).toBe(0);
-
-    fireEvent.click(screen.getByTestId('draft-review-adopt'));
-    await waitFor(() => expect(fakeServer.state.versions).toHaveLength(1), { timeout: 10000 });
-    expect(fakeServer.state.versions[0]?.version_no).toBe(1);
-    expect(fakeServer.state.versions[0]?.source).toBe('ai');
     expect(plan.id).toBe('plan_ai');
   });
 
@@ -264,7 +267,9 @@ describe('平台内 AI · Web 流程', () => {
     ).toBe(true);
 
     await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 15000 });
-    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
+    expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('draft-workspace-status').textContent).toBe('待应用'));
     expect(fakeServer.state.aiJobs[0]?.status).toBe('succeeded');
   });
 

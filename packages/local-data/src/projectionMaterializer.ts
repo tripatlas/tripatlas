@@ -278,6 +278,9 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
       if (!content) continue;
       const kind = content['kind'] === 'snapshot' ? 'snapshot' : 'version';
       const derivedFrom = text(content['derivedFromVersionId']);
+      const archiveKind = text(content['archiveKind']);
+      const archiveName = text(content['archiveName']);
+      const archiveTrigger = text(content['archiveTrigger']);
       const data = asObject(content['data']) ?? {};
       const phases = Array.isArray(content['phases']) ? content['phases'] : [];
       const title = text(content['title']) ?? (existing ? String(existing['title'] ?? '') : '');
@@ -304,8 +307,8 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
           `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json,
             phases_json, fingerprint, contract_version, renderer_version, source, import_level,
             import_report_json, derived_from_version_id, created_by, note, title, day_count,
-            deleted_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            deleted_at, created_at, archive_kind, archive_name, archive_trigger)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             versionId, planId, kind, versionNo, displayOrder, JSON.stringify(data), JSON.stringify(phases),
             String(content['fingerprint'] ?? ''), String(content['contractVersion'] ?? ''),
@@ -313,7 +316,7 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
             String(content['importLevel'] ?? 'L0'),
             content['importReport'] !== undefined ? JSON.stringify(content['importReport']) : null,
             derivedFrom, text(content['createdByMemberId']), text(content['note']), title, dayCount,
-            deletedAt, now,
+            deletedAt, now, archiveKind, archiveName, archiveTrigger,
           ],
         );
       } else {
@@ -321,7 +324,7 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
           `UPDATE itinerary_versions SET kind = ?, derived_from_version_id = ?, data_json = ?,
             phases_json = ?, fingerprint = ?, contract_version = ?, renderer_version = ?, source = ?,
             import_level = ?, import_report_json = ?, created_by = ?, note = ?, title = ?,
-            day_count = ?, deleted_at = ? WHERE plan_id = ? AND id = ?`,
+            day_count = ?, deleted_at = ?, archive_kind = ?, archive_name = ?, archive_trigger = ? WHERE plan_id = ? AND id = ?`,
           [
             kind, derivedFrom, JSON.stringify(data), JSON.stringify(phases),
             String(content['fingerprint'] ?? ''),
@@ -329,7 +332,7 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
             String(content['source'] ?? 'manual'), String(content['importLevel'] ?? 'L0'),
             content['importReport'] !== undefined ? JSON.stringify(content['importReport']) : null,
             text(content['createdByMemberId']), text(content['note']), title, dayCount, deletedAt,
-            planId, versionId,
+            archiveKind, archiveName, archiveTrigger, planId, versionId,
           ],
         );
       }

@@ -22,16 +22,24 @@ export const DRAFT_SYNC_HINT_COPY: Record<DraftSyncScope, string> = {
   local: '仅保存在本机',
 };
 
+/** 空间紧凑时（草稿页头一行元信息）使用的短文案。 */
+export const DRAFT_SYNC_HINT_SHORT: Record<DraftSyncScope, string> = {
+  account: '仅自己可见',
+  local: '仅保存在本机',
+};
+
 /** 草稿同步提示属性。 */
 export interface DraftPrivacyHintProps {
   /** 当前计划 ID；用于判断该计划是否属于已绑定的账号计划库或共享副本。 */
   planId?: string;
   /** 追加的样式类。 */
   className?: string;
+  /** 是否使用适合页头一行的短文案（完整说明仍保留在 title 中）。 */
+  compact?: boolean;
 }
 
 /** 草稿可见范围与同步状态提示。 */
-export function DraftPrivacyHint({ planId, className }: DraftPrivacyHintProps): JSX.Element {
+export function DraftPrivacyHint({ planId, className, compact = false }: DraftPrivacyHintProps): JSX.Element {
   const services = useOnlineServices();
   const sync = services.sync;
   const [scope, setScope] = useState<DraftSyncScope>(sync ? 'local' : 'account');
@@ -80,9 +88,11 @@ export function DraftPrivacyHint({ planId, className }: DraftPrivacyHintProps): 
       className={classes}
       data-testid="draft-privacy-hint"
       data-sync-scope={scope}
-      title="草稿不展示给其他协作者；采纳前只有你自己可见。草稿内容在服务端为明文存储。"
+      title="草稿不展示给其他协作者；应用到当前行程前只有你自己可见。草稿内容在服务端为明文存储。"
     >
-      {DRAFT_SYNC_HINT_COPY[scope]}
+      <span className="ta-draft-privacy__text">
+        {(compact ? DRAFT_SYNC_HINT_SHORT : DRAFT_SYNC_HINT_COPY)[scope]}
+      </span>
     </span>
   );
 }

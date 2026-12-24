@@ -149,12 +149,17 @@ function createTxStore(base: WorkspaceStore, hooks: TxHooks): WorkspaceStore {
     itinerary: {
       listByPlan: (planId) => base.itinerary.listByPlan(planId),
       listSnapshots: (planId) => base.itinerary.listSnapshots(planId),
+      listArchives: (planId) => base.itinerary.listArchives(planId),
       findById: (planId, versionId) => base.itinerary.findById(planId, versionId),
       findActive: (planId) => base.itinerary.findActive(planId),
       maxVersionNo: (planId) => base.itinerary.maxVersionNo(planId),
       async insert(version: ItineraryVersionDetail): Promise<void> {
         await hooks.beforeMutation(version.planId);
         await base.itinerary.insert(version);
+      },
+      async update(version: ItineraryVersionDetail): Promise<void> {
+        await hooks.beforeMutation(version.planId);
+        await base.itinerary.update(version);
       },
       async setActiveVersion(planId: string, versionId: string | null): Promise<void> {
         await hooks.beforeMutation(planId);
@@ -256,10 +261,12 @@ export function createSqliteSyncedWorkspaceStore(
     itinerary: {
       listByPlan: (planId) => rootBase.itinerary.listByPlan(planId),
       listSnapshots: (planId) => rootBase.itinerary.listSnapshots(planId),
+      listArchives: (planId) => rootBase.itinerary.listArchives(planId),
       findById: (planId, versionId) => rootBase.itinerary.findById(planId, versionId),
       findActive: (planId) => rootBase.itinerary.findActive(planId),
       maxVersionNo: (planId) => rootBase.itinerary.maxVersionNo(planId),
       insert: (version) => runInBoundTx((tx) => tx.itinerary.insert(version)),
+      update: (version) => runInBoundTx((tx) => tx.itinerary.update(version)),
       setActiveVersion: (planId, versionId) =>
         runInBoundTx((tx) => tx.itinerary.setActiveVersion(planId, versionId)),
       deleteById: (planId, versionId) =>

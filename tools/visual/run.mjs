@@ -36,9 +36,21 @@ const TARGETS = [
   { name: 'mobile', viewport: { width: 411, height: 923 } },
 ];
 
+const DETAIL_SETTLE = {
+  waitFor: '.ta-detailhead__title, .ta-detailhead',
+  ms: 500,
+};
+
+const DEFAULT_CHECKS = [{ type: 'no-horizontal-overflow' }];
+
 const PAGES = [
   { name: 'plans', path: '/plans', ready: '[data-testid="plan-card-p1"]' },
-  { name: 'itinerary', path: '/plans/p1/itinerary', ready: '[data-testid="detail-tabs"]' },
+  {
+    name: 'itinerary',
+    path: '/plans/p1/itinerary',
+    ready: '[data-testid="detail-tabs"]',
+    settle: DETAIL_SETTLE,
+  },
   { name: 'expenses', path: '/plans/p1/expenses', ready: '[data-testid="detail-tabs"]' },
   { name: 'import', path: '/plans/p1/import', ready: '[data-testid="import-page"]' },
   {
@@ -47,26 +59,98 @@ const PAGES = [
     ready: '[data-testid="sync-conflict-conf-visual-1"]',
   },
   {
-    name: 'draft-changes',
-    path: '/plans/p1/drafts/draft-visual-1',
-    ready: '[data-testid="draft-change-list"]',
-  },
-  {
     name: 'draft',
     path: '/plans/p1/drafts/draft-visual-1',
-    ready: '[data-testid="draft-review-tabs"]',
-    click: '[data-testid="draft-tab-itinerary"]',
-    afterClickReady: '[data-testid="preview-view-toolbar"]',
+    ready: '[data-testid="draft-itinerary-pane"]',
+    settle: DETAIL_SETTLE,
   },
   {
-    name: 'draft-preview',
-    path: '/plans/p1/drafts/draft-visual-1/preview',
-    ready: '[data-testid="draft-preview-view"] article.daycard',
+    name: 'draft-compare',
+    path: '/plans/p1/drafts/draft-visual-1',
+    ready: '[data-testid="draft-itinerary-pane"]',
+    steps: [
+      {
+        waitFor: '[data-testid="draft-mode-compare"]',
+        click: '[data-testid="draft-mode-compare"]',
+      },
+    ],
+    readyAfter: '[data-testid="draft-compare-pane"]',
+    settle: DETAIL_SETTLE,
+  },
+  {
+    name: 'archives',
+    path: '/plans/p1/itinerary',
+    ready: '[data-testid="detail-tabs"]',
+    steps: [
+      { click: '[data-testid="archives-open"]', targets: ['desktop'] },
+      { click: '[data-testid="detail-more"]', targets: ['mobile'] },
+      { waitFor: '[data-testid="menu-archives"]', click: '[data-testid="menu-archives"]', targets: ['mobile'] },
+    ],
+    readyAfter: '[data-testid="archives-panel"]',
+    settle: DETAIL_SETTLE,
   },
   {
     name: 'share',
     path: '/s/visual-share',
     ready: '.ta-share-trip article.daycard',
+    settle: { ms: 500 },
+  },
+  {
+    name: 'plans-empty',
+    path: '/plans',
+    fixture: 'plans-empty',
+    ready: '[data-testid="empty-state"]',
+  },
+  {
+    name: 'plans-error',
+    path: '/plans',
+    fixture: 'plans-error',
+    ready: '[data-testid="plan-list-error"]',
+  },
+  {
+    name: 'plans-loading',
+    path: '/plans',
+    fixture: 'plans-loading',
+    ready: '.ta-skeleton',
+  },
+  {
+    name: 'plans-delete-confirm',
+    path: '/plans',
+    ready: '[data-testid="plan-card-p1"]',
+    steps: [
+      { waitFor: '[data-testid="plan-more"]', click: '[data-testid="plan-more"]' },
+      { waitFor: '[data-testid="plan-delete"]', click: '[data-testid="plan-delete"]' },
+    ],
+    readyAfter: '[role="dialog"]',
+    checks: [{ type: 'visible-within-viewport', selector: '[role="dialog"]' }],
+  },
+  {
+    name: 'expenses-create',
+    path: '/plans/p1/expenses',
+    ready: '[data-testid="detail-tabs"]',
+    steps: [
+      { waitFor: '[data-testid="add-expense"]', click: '[data-testid="add-expense"]' },
+    ],
+    readyAfter: '[role="dialog"]',
+    settle: { ms: 500 },
+    checks: [{ type: 'visible-within-viewport', selector: '[role="dialog"]' }],
+  },
+  {
+    name: 'itinerary-record',
+    path: '/plans/p1/itinerary',
+    ready: '[data-testid="detail-tabs"]',
+    steps: [
+      { waitFor: '[data-testid="record-button"]', click: '[data-testid="record-button"]' },
+    ],
+    readyAfter: '[data-testid="record-panel"]',
+    settle: DETAIL_SETTLE,
+    checks: [
+      {
+        type: 'visible-within-viewport',
+        selector: '[data-testid="record-panel"]',
+        targets: ['mobile'],
+      },
+    ],
   },
 ];
 
@@ -202,6 +286,70 @@ function comparePng(actualFile, baselineFile, diffFile, maxDiff) {
   return { ok: true, reason: '', diffPixels };
 }
 
+async function runLayoutChecks(page, pageDef, targetName) {
+  const checks = [...DEFAULT_CHECKS, ...(pageDef.checks ?? [])];
+  for (const check of checks) {
+    if (check.targets && !check.targets.includes(targetName)) continue;
+    if (check.type === 'no-horizontal-overflow') {
+      const metrics = await page.evaluate(() => {
+        const doc = document.documentElement;
+        const body = document.body;
+        return {
+          viewportWidth: window.innerWidth,
+          scrollWidth: Math.max(doc.scrollWidth, body?.scrollWidth ?? 0),
+        };
+      });
+      if (metrics.scrollWidth > metrics.viewportWidth + 1) {
+        throw new Error(
+          `布局检查失败：页面横向溢出，内容宽 ${metrics.scrollWidth}px，视口 ${metrics.viewportWidth}px`,
+        );
+      }
+      continue;
+    }
+    if (check.type === 'visible-within-viewport') {
+      const rect = await page.evaluate((selector) => {
+        for (const element of document.querySelectorAll(selector)) {
+          const style = getComputedStyle(element);
+          const box = element.getBoundingClientRect();
+          const visible =
+            box.width > 0 &&
+            box.height > 0 &&
+            style.display !== 'none' &&
+            style.visibility !== 'hidden' &&
+            Number(style.opacity) > 0;
+          if (!visible) continue;
+          return {
+            left: box.left,
+            top: box.top,
+            right: box.right,
+            bottom: box.bottom,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+          };
+        }
+        return null;
+      }, check.selector);
+      if (!rect) throw new Error(`布局检查失败：未找到可见元素 ${check.selector}`);
+      const epsilon = 1;
+      const outside =
+        rect.left < -epsilon ||
+        rect.top < -epsilon ||
+        rect.right > rect.viewportWidth + epsilon ||
+        rect.bottom > rect.viewportHeight + epsilon;
+      if (outside) {
+        throw new Error(
+          `布局检查失败：${check.selector} 超出视口 ` +
+            `(${Math.round(rect.left)},${Math.round(rect.top)})–` +
+            `(${Math.round(rect.right)},${Math.round(rect.bottom)})，` +
+            `视口 ${rect.viewportWidth}×${rect.viewportHeight}`,
+        );
+      }
+      continue;
+    }
+    throw new Error(`未知布局检查类型：${check.type}`);
+  }
+}
+
 async function run() {
   const options = parseArgs(process.argv.slice(2));
   const maxDiff = readMaxDiffPixels();
@@ -265,30 +413,34 @@ async function run() {
         const pageErrors = [];
         page.on('pageerror', (error) => pageErrors.push(error.message));
         try {
-          await page.goto(`${url}/?path=${encodeURIComponent(pageDef.path)}`, {
+          const search = new URLSearchParams({ path: pageDef.path });
+          if (pageDef.fixture) search.set('fixture', pageDef.fixture);
+          await page.goto(`${url}/?${search.toString()}`, {
             waitUntil: 'networkidle',
           });
           await page.waitForSelector(pageDef.ready, { timeout: 15000 });
-          if (pageDef.click) {
-            await page.click(pageDef.click);
-            if (pageDef.afterClickReady) {
-              await page.waitForSelector(pageDef.afterClickReady, { timeout: 15000 });
+          for (const step of pageDef.steps ?? []) {
+            if (step.targets && !step.targets.includes(target.name)) continue;
+            if (step.waitFor) {
+              await page.waitForSelector(step.waitFor, { timeout: 15000 });
             }
+            if (step.click) await page.click(step.click);
+          }
+          if (pageDef.readyAfter) {
+            await page.waitForSelector(pageDef.readyAfter, { timeout: 15000 });
           }
           await page.evaluate(async () => {
             await document.fonts.ready;
           });
-          if (pageDef.name === 'share') {
-            await page.waitForTimeout(500);
-          } else if (pageDef.name === 'itinerary' || pageDef.name === 'draft-preview') {
-            await page.waitForSelector('.ta-detailhead__title, .ta-detailhead', { timeout: 5000 }).catch(() => undefined);
-            await page.waitForTimeout(500);
-          } else {
-            await page.waitForTimeout(200);
+          const settle = pageDef.settle ?? { ms: 200 };
+          if (settle.waitFor) {
+            await page.waitForSelector(settle.waitFor, { timeout: 5000 }).catch(() => undefined);
           }
+          await page.waitForTimeout(settle.ms);
           if (pageErrors.length > 0) {
             throw new Error(`页面脚本错误：${pageErrors.join(' | ')}`);
           }
+          await runLayoutChecks(page, pageDef, target.name);
           const relative = join(target.name, `${pageDef.name}.png`);
           const baselineFile = join(BASELINE_DIR, relative);
           const artifactActual = join(ARTIFACT_DIR, target.name, `${pageDef.name}.actual.png`);

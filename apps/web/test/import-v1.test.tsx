@@ -154,7 +154,18 @@ describe('行程 JSON 导入页', () => {
     expect(fakeServer.state.drafts[0]?.trip.title).toBe('婺源慢游');
     expect(fakeServer.state.versions).toHaveLength(1);
     await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 10000 });
-    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
+    // 新工作台默认进入可编辑行程模式；状态为待应用且不展示版本号
+    expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
+    expect(screen.getByTestId('draft-workspace-status').textContent).toBe('待应用');
+    expect(screen.getByTestId('draft-workspace').textContent).not.toMatch(/v\d+/);
+
+    // 对比默认以创建草稿时的基准行程为对象
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-compare-target').textContent).toBe('基准行程 → 草稿'),
+    );
+    expect(await screen.findByTestId('draft-compare-summary')).toBeTruthy();
   });
 
   it('无生效版本选择「先存草稿」：落草稿不落版本，并进入确认页', { timeout: 30000 }, async () => {
@@ -171,7 +182,17 @@ describe('行程 JSON 导入页', () => {
     expect(fakeServer.state.drafts[0]?.base_version_id).toBeNull();
     expect(fakeServer.state.versions).toHaveLength(0);
     await waitFor(() => expect(screen.getByTestId('draft-workspace')).toBeTruthy(), { timeout: 10000 });
-    expect(screen.getByTestId('draft-workspace').getAttribute('data-mode')).toBe('compare');
+    expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
+    expect(screen.getByTestId('draft-workspace-status').textContent).toBe('待应用');
+
+    // 首版草稿没有基准：对比只能对当前行程，且当前尚无行程时给出提示
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-compare-target').textContent).toBe('当前行程 → 草稿'),
+    );
+    expect((screen.getByTestId('draft-compare-base') as HTMLButtonElement).disabled).toBe(true);
+    expect(await screen.findByTestId('draft-compare-no-current')).toBeTruthy();
   });
 
   it('非法 JSON 与旧格式载荷：明确报错且两个提交按钮都禁用', { timeout: 30000 }, async () => {

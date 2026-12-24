@@ -1,13 +1,14 @@
 # 共享 UI 视觉回归
 
-独立于应用测试的确定性截图比对工具，用于捕获共享 React UI（`@tripatlas/ui/online`）的视觉回归。
+独立于应用测试的确定性截图比对工具，用于捕获共享 React UI（`@tripatlas/ui/online`）的视觉与布局回归。
 
 ## 范围与边界
 
 - 只验证共享 UI 自身：固定 fixtures、能力档案、字体（Noto Sans SC Variable）、时区、时钟、随机数、动画与视口，阻断全部外部网络（地图走共享降级示意图）。
 - 基线按视口分别维护：`desktop`（1440×900）与 `mobile`（411×923），各自与自身历史基线比较。
-- 不做 Web 与 Android 像素对比：平台能力差异、宿主安全区与原生选择器不属于共享 UI 回归；能力矩阵由行为测试覆盖，Android 宿主差异由宿主布局断言覆盖。
-- 覆盖页面：计划列表、行程详情、账单、导入、同步冲突、草稿工作台（改动清单 / 逐日对比 / 完整预览）、公开分享页（`tools/visual/src/fixtureData.ts` 提供静态数据）。
+- 不做 Web 与 Android 像素对比：平台能力差异、宿主安全区与原生选择器不属于共享 UI 回归；能力矩阵由行为测试覆盖，Android 宿主差异由 `layout:smoke` 的固定样例链路覆盖（安全区、44px 触控、软键盘、地图降级、横竖屏溢出）；导航、返回键、手势等仍需设备冒烟或人工复核。
+- 覆盖页面：计划列表、行程详情、账单、导入、同步冲突、草稿工作台（改动清单 / 逐日对比）、公开分享页；以及动态场景：计划列表空态/错误态/加载态、计划删除确认弹层、记账表单弹层、行程节点「记一笔」面板（桌面就地展开 / 移动底部抽屉）。
+- 每个场景截图前默认断言页面根不得横向溢出；只有声明了 `checks` 且 `targets` 匹配当前视口的场景才追加对应检查（如 `visible-within-viewport` 校验打开的对话框、底部抽屉或提示面板完整位于视口内）。动态场景通过 `tools/visual/run.mjs` 的步骤（等待就绪元素、点击）与 `fixtureData.ts` 的 fixture 变体生成，数据与时钟保持确定性。
 
 ## 使用
 
@@ -21,12 +22,22 @@ npm run visual:docker:test
 npm run visual:docker:update
 
 # 只跑部分视口或页面
-npm run visual:docker:test -- --target=desktop --page=itinerary
+npm run visual:docker:test -- --target=desktop --page=itinerary,expenses-create
+
+# 更新单个场景的基线（更新前后都要查看实际图与 diff）
+npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
 ```
 
 - 需要本机已安装并启动 Docker（Docker Desktop / daemon）；容器内首次运行会按 `package-lock.json` 自动 `npm ci`，依赖缓存于命名卷 `tripatlas-visual-node_modules`。
 - `tools/visual/artifacts/` 为临时对比产物，不提交。
-- 差异阈值默认 0 像素；可通过 `VISUAL_MAX_DIFF_PIXELS` 临时放宽排查。
+- 差异阈值默认 0 像素；可通过 `VISUAL_MAX_DIFF_PIXELS` 临时放宽排查，但不得用放宽阈值代替修复或审阅基线差异。
 - 固定镜像内已包含与依赖版本一致的 Chromium、系统库与字体，Windows 本机无需安装 Playwright 浏览器；**不要用其他浏览器或平台生成/提交基线**。
 - 宿主机直跑（本机已安装 Playwright 浏览器时）：`npm run visual:test` / `npm run visual:update`。本地未安装浏览器时可用已装 Edge/Chrome 做快速预览：`VISUAL_CHANNEL=msedge npm run visual:test`；此模式不得用于 `--update`。
 - 基线路径：`tools/visual/baseline/<target>/<page>.png`。
+
+## 新增或修改场景
+
+- 新增页面、弹层、表单、空态、错误态、加载态或其它影响视觉/布局的交互时，在 `tools/visual/run.mjs` 增加场景，在 `tools/visual/src/fixtureData.ts` 提供确定性数据；等待业务就绪使用稳定 `data-testid` 或明确结构选择器，固定延迟只允许用于字体与动画收尾，不能用来掩盖业务状态未就绪。
+- 场景可声明 `fixture`、多步 `steps`（`waitFor` / `click`，可按 `targets` 区分桌面与移动端）与额外的 `checks`（如 `visible-within-viewport`）。
+- 场景必须先在固定镜像中运行并查看实际图与 diff，确认变化符合预期后再用 `--update` 写入基线；不要通过删除场景、覆盖基线或放宽断言/阈值来让失败通过。
+- 影响渲染、布局或交互呈现的共享 UI 改动，提交前运行完整 `npm run visual:docker:test`；仅调试时使用 `--target` / `--page` 定向运行。

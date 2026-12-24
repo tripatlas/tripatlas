@@ -9,6 +9,7 @@ import {
 } from '@tripatlas/ui/online';
 import { getAiChannels } from './http/ai';
 import { draftsApi } from './http/drafts';
+import { archivesApi } from './http/archives';
 import { setSharePassword } from './http/client';
 import * as onlineApi from './http/onlineApi';
 import { createDefaultWebClientDownloadService } from '../clientDownload';
@@ -93,6 +94,12 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => onlineApi.getVersionDetail(planId, versionId)),
     getActiveItinerary: (planId: string) => guarded(() => onlineApi.getActiveItinerary(planId)),
     saveItineraryVersion: (input) => guarded(() => onlineApi.saveItineraryVersion(input)),
+    listArchives: (planId) => guarded(() => archivesApi.list(planId)),
+    createArchive: (planId, input) => guarded(() => archivesApi.create(planId, input)),
+    promoteArchive: (planId, archiveId, name) =>
+      guarded(() => archivesApi.promote(planId, archiveId, name)),
+    restoreArchive: (planId, archiveId) => guarded(() => archivesApi.restore(planId, archiveId)),
+    deleteArchive: (planId, archiveId) => guarded(() => archivesApi.delete(planId, archiveId)),
     restoreItineraryVersion: (planId, from) =>
       guarded(() => onlineApi.restoreItineraryVersion(planId, from)),
     saveItineraryPhases: (planId, input) => guarded(() => onlineApi.saveItineraryPhases(planId, input)),
@@ -125,6 +132,9 @@ export const webOnlineServices: OnlineServices = {
     getDraft: (draftId: string) => guarded(() => draftsApi.get(draftId)),
     createDraft: (planId, body) => guarded(() => draftsApi.create(planId, body)),
     adoptDraft: (draftId: string) => guarded(() => onlineApi.adoptDraft(draftId)),
+    updateDraft: (draftId, trip) => guarded(() => draftsApi.update(draftId, trip)),
+    previewDraftApply: (draftId, input) => guarded(() => draftsApi.applyPreview(draftId, input)),
+    applyDraft: (draftId, input) => guarded(() => draftsApi.apply(draftId, input)),
     rejectDraft: (draftId, reply) => guarded(() => draftsApi.reject(draftId, reply)),
     discardDraft: (draftId) => guarded(() => draftsApi.discard(draftId)),
     geocodeDraft: (draftId, input) => guarded(() => draftsApi.geocode(draftId, input)),

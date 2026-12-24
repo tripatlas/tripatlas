@@ -8,9 +8,11 @@ import { createMemoryRouter } from 'react-router-dom';
 import { OnlineApp, createOnlineRoutes } from '@tripatlas/ui/online';
 import type { AuthPort } from '@tripatlas/ui/online';
 
-import { FIXTURE_SESSION, createFixtureServices } from './fixtureData.js';
+import { FIXTURE_SESSION, createFixtureServices, parseVisualFixtureMode } from './fixtureData.js';
 
-const path = new URLSearchParams(window.location.search).get('path') || '/plans';
+const search = new URLSearchParams(window.location.search);
+const path = search.get('path') || '/plans';
+const fixtureMode = parseVisualFixtureMode(search.get('fixture'));
 
 const auth: AuthPort = {
   restoreSession: async () => FIXTURE_SESSION,
@@ -20,7 +22,7 @@ const auth: AuthPort = {
 };
 
 const router = createMemoryRouter(createOnlineRoutes(), { initialEntries: [path] });
-const services = createFixtureServices();
+const services = createFixtureServices(fixtureMode);
 
 const container = document.getElementById('root');
 if (!container) throw new Error('缺少 #root');

@@ -14,6 +14,12 @@ export interface ItineraryVersionRow extends Row {
   plan_id: string;
   /** version=编号版本；snapshot=未封存的当前内容（不占版本号）。 */
   kind: 'version' | 'snapshot';
+  /** 存档种类：非空表示该行是存档（命名 / 自动），不参与常规版本与快照查询。 */
+  archive_kind: string | null;
+  /** 存档名称（命名存档必填；自动存档为折叠展示名）。 */
+  archive_name: string | null;
+  /** 自动存档触发原因（命名存档为空）。 */
+  archive_trigger: string | null;
   /** 编号版本号；快照为 null。 */
   version_no: number | null;
   display_order: number;
@@ -37,7 +43,8 @@ export interface ItineraryVersionRow extends Row {
 }
 
 const VERSION_SELECT = `
-  SELECT v.id, v.plan_id, v.kind, v.version_no, v.display_order, v.data_json, v.phases_json, v.fingerprint,
+  SELECT v.id, v.plan_id, v.kind, v.archive_kind, v.archive_name, v.archive_trigger,
+         v.version_no, v.display_order, v.data_json, v.phases_json, v.fingerprint,
          v.contract_version, v.renderer_version, v.source, v.import_level, v.import_report_json,
          v.derived_from_version_id, v.created_by, v.note, v.deleted_at, v.created_at,
          CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
@@ -53,17 +60,30 @@ export class ItineraryRepository {
     const { rows } = await this.db.query<ItineraryVersionRow>(
       `${VERSION_SELECT}
         WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'version'
+          AND v.archive_kind IS NULL
         ORDER BY v.version_no DESC, v.id ASC`,
       [planId],
     );
     return rows;
   }
 
-  /** 列出计划的全部未删除快照（最新在前）。 */
+  /** 列出计划的全部未删除快照（不含存档；最新在前）。 */
   async listSnapshots(planId: string): Promise<ItineraryVersionRow[]> {
     const { rows } = await this.db.query<ItineraryVersionRow>(
       `${VERSION_SELECT}
         WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'snapshot'
+          AND v.archive_kind IS NULL
+        ORDER BY v.created_at DESC, v.id DESC`,
+      [planId],
+    );
+    return rows;
+  }
+
+  /** 列出计划的全部未删除存档（命名与自动；最新在前）。 */
+  async listArchives(planId: string): Promise<ItineraryVersionRow[]> {
+    const { rows } = await this.db.query<ItineraryVersionRow>(
+      `${VERSION_SELECT}
+        WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.archive_kind IS NOT NULL
         ORDER BY v.created_at DESC, v.id DESC`,
       [planId],
     );
@@ -104,6 +124,7 @@ export class ItineraryRepository {
     const { rows } = await this.db.query<ItineraryVersionRow>(
       `${VERSION_SELECT}
         WHERE v.plan_id = ? AND p.active_version_id = v.id AND v.deleted_at IS NULL
+          AND v.archive_kind IS NULL
         LIMIT 1`,
       [planId],
     );
@@ -114,7 +135,7 @@ export class ItineraryRepository {
   async countByPlan(planId: string): Promise<number> {
     const { rows } = await this.db.query<{ total: number }>(
       `SELECT COUNT(*) AS total FROM itinerary_versions
-       WHERE plan_id = ? AND deleted_at IS NULL AND kind = 'version'`,
+       WHERE plan_id = ? AND deleted_at IS NULL AND kind = 'version' AND archive_kind IS NULL`,
       [planId],
     );
     return Number(rows[0]?.total ?? 0);
@@ -138,7 +159,7 @@ export class ItineraryRepository {
   async currentVersionNo(planId: string): Promise<number> {
     const { rows } = await this.db.query<{ max_no: number | null }>(
       `SELECT MAX(version_no) AS max_no FROM itinerary_versions
-       WHERE plan_id = ? AND kind = 'version'`,
+       WHERE plan_id = ? AND kind = 'version' AND archive_kind IS NULL`,
       [planId],
     );
     return Number(rows[0]?.max_no ?? 0);
@@ -154,6 +175,9 @@ export class ItineraryRepository {
     id: string;
     planId: string;
     kind?: 'version' | 'snapshot';
+    archiveKind?: string | null;
+    archiveName?: string | null;
+    archiveTrigger?: string | null;
     versionNo: number | null;
     displayOrder?: number;
     dataJson: string;
@@ -171,14 +195,18 @@ export class ItineraryRepository {
   }): Promise<void> {
     const kind = input.kind ?? 'version';
     await this.db.exec(
-      `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json, phases_json, fingerprint,
-                                       contract_version, renderer_version, source, import_level,
-                                       import_report_json, derived_from_version_id, created_by, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO itinerary_versions (id, plan_id, kind, archive_kind, archive_name, archive_trigger,
+                                        version_no, display_order, data_json, phases_json, fingerprint,
+                                        contract_version, renderer_version, source, import_level,
+                                        import_report_json, derived_from_version_id, created_by, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.planId,
         kind,
+        input.archiveKind ?? null,
+        input.archiveName ?? null,
+        input.archiveTrigger ?? null,
         kind === 'snapshot' ? null : input.versionNo,
         kind === 'snapshot' ? 0 : (input.displayOrder ?? input.versionNo ?? 0),
         input.dataJson,
@@ -194,6 +222,32 @@ export class ItineraryRepository {
         input.note,
         input.createdAt,
       ],
+    );
+  }
+
+  /** 更新存档元数据（仅存档行；不改内容、不改生效指针）。 */
+  async updateArchive(
+    archiveId: string,
+    fields: { archiveKind?: string | null; archiveName?: string | null; archiveTrigger?: string | null },
+  ): Promise<number> {
+    const sets: string[] = [];
+    const params: (string | null)[] = [];
+    if (fields.archiveKind !== undefined) {
+      sets.push('archive_kind = ?');
+      params.push(fields.archiveKind);
+    }
+    if (fields.archiveName !== undefined) {
+      sets.push('archive_name = ?');
+      params.push(fields.archiveName);
+    }
+    if (fields.archiveTrigger !== undefined) {
+      sets.push('archive_trigger = ?');
+      params.push(fields.archiveTrigger);
+    }
+    if (sets.length === 0) return 0;
+    return this.db.exec(
+      `UPDATE itinerary_versions SET ${sets.join(', ')} WHERE id = ? AND archive_kind IS NOT NULL AND deleted_at IS NULL`,
+      [...params, archiveId],
     );
   }
 

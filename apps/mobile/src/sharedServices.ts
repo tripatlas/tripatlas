@@ -138,6 +138,9 @@ function toUiVersionSummary(version: CoreVersionSummary): import('@tripatlas/cor
     kind: version.kind ?? 'version',
     version_no: version.versionNo,
     ...(version.derivedFromVersionId ? { derived_from_version_id: version.derivedFromVersionId } : {}),
+    ...(version.archiveKind ? { archive_kind: version.archiveKind } : {}),
+    ...(version.archiveName ? { archive_name: version.archiveName } : {}),
+    ...(version.archiveTrigger ? { archive_trigger: version.archiveTrigger } : {}),
     source: version.source,
     ...(version.importLevel ? { import_level: version.importLevel } : {}),
     ...(version.note ? { note: version.note } : {}),
@@ -331,9 +334,10 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
 
   function toDraftSummary(record: DraftRecord, now = new Date().toISOString()): import('@tripatlas/core/contracts').DraftSummary {
     const createdMs = Date.parse(record.createdAt);
-    const expiresAt = Number.isFinite(createdMs)
+    const fallbackExpiresAt = Number.isFinite(createdMs)
       ? new Date(createdMs + DRAFT_TTL_MS).toISOString()
       : record.createdAt;
+    const expiresAt = record.expiresAt ?? fallbackExpiresAt;
     const issues = Array.isArray(record.issues) ? (record.issues as DraftIssue[]) : [];
     const payload = record.payload;
     return {
@@ -345,7 +349,9 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       status: record.status,
       source_channel: record.sourceChannel as import('@tripatlas/core/contracts').DraftSourceChannel,
       created_at: record.createdAt,
+      updated_at: record.updatedAt ?? record.createdAt,
       expires_at: expiresAt,
+      reply: record.reply ?? null,
       expired: isDraftExpired(record.status, expiresAt, now),
       adopted_version_id: record.adoptedVersionId ?? null,
       issues_count: countDraftReviewIssues(issues),
@@ -359,22 +365,19 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
 
   async function toDraftView(record: DraftRecord): Promise<import('@tripatlas/core/contracts').DraftView> {
     const issues = Array.isArray(record.issues) ? (record.issues as DraftIssue[]) : [];
-    const versions = await app.itinerary.listVersions(record.planId).catch(() => []);
-    const active = versions.find((version) => version.isActive) ?? null;
+    const active = await app.itinerary.getActive(record.planId).catch(() => null);
     const base = record.baseVersionId
-      ? versions.find((version) => version.id === record.baseVersionId) ?? null
+      ? await app.itinerary.getVersion(record.planId, record.baseVersionId).catch(() => null)
       : null;
     const conflict = active
       ? buildDraftConflict(
           record.baseVersionId,
           active.id,
           record.baseVersionNo,
-          active.versionNo,
+          active.versionNo ?? 0,
         )
       : null;
-    const baseDetail = base
-      ? await app.itinerary.getVersion(record.planId, base.id).catch(() => null)
-      : null;
+    const baseDetail = base;
     const currentDetail =
       conflict && active
         ? await app.itinerary.getVersion(record.planId, active.id).catch(() => null)
@@ -388,7 +391,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       if (active) {
         const activeDetail =
           currentDetail ?? (await app.itinerary.getVersion(record.planId, active.id).catch(() => null));
-        daysBefore = activeDetail ? activeDetail.trip.days.length : active.dayCount;
+        daysBefore = activeDetail ? activeDetail.trip.days.length : (active.dayCount ?? 0);
       }
       const sync = computeDraftPlanSync(
         { start_date: plan.date_from, end_date: plan.date_to },
@@ -402,7 +405,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       payload: record.payload,
       trip: record.trip,
       issues,
-      reply: null,
+      reply: record.reply ?? null,
       ai_reply: record.aiReply ?? null,
       created_by: null,
       conflict,
@@ -577,8 +580,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       const active = await app.itinerary.getActive(planId);
       return active ? toUiVersionDetail(active) : null;
     },
-    async saveItineraryVersion(input) {
-      const saved = await app.itinerary.saveVersion(input.planId, {
+    async saveItineraryVersion(input) {      const saved = await app.itinerary.saveVersion(input.planId, {
         ...(input.trip !== undefined ? { trip: input.trip } : {}),
         ...(input.ops !== undefined ? { ops: input.ops } : {}),
         ...(input.baseVersionId !== undefined ? { baseVersionId: input.baseVersionId } : {}),
@@ -591,6 +593,25 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
           : {}),
       });
       return toUiVersionDetail(saved);
+    },
+    async listArchives(planId) {
+      return (await app.itinerary.listArchives(planId)).map(toUiVersionSummary);
+    },
+    async createArchive(planId, input) {
+      return toUiVersionDetail(await app.itinerary.createArchive(planId, input));
+    },
+    async promoteArchive(planId, archiveId, name) {
+      return toUiVersionDetail(await app.itinerary.promoteAutoArchive(planId, archiveId, name));
+    },
+    async restoreArchive(planId, archiveId) {
+      const restored = await app.itinerary.restoreArchive(planId, archiveId);
+      return {
+        version: toUiVersionDetail(restored.version),
+        auto_archive_id: restored.autoArchiveId,
+      };
+    },
+    async deleteArchive(planId, archiveId) {
+      await app.itinerary.deleteArchive(planId, archiveId);
     },
     async restoreItineraryVersion(planId, from) {
       return toUiVersionDetail(await app.itinerary.restoreVersion(planId, from.id));
@@ -712,15 +733,15 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       const now = new Date().toISOString();
       const plan = await app.plans.get(planId);
       if (!plan) throw new Error('计划不存在或已被删除');
-      const versions = await app.itinerary.listVersions(planId).catch(() => []);
-      const active = versions.find((version) => version.isActive) ?? null;
+      const active = await app.itinerary.getActive(planId).catch(() => null);
       let baseVersionId: string | null;
       let baseVersionNo: number;
+      let base: Awaited<ReturnType<typeof app.itinerary.getVersion>> | null = null;
       if (body.base_version_id !== undefined && body.base_version_id !== null) {
-        const base = versions.find((version) => version.id === body.base_version_id);
+        base = await app.itinerary.getVersion(planId, body.base_version_id).catch(() => null);
         if (!base) throw new Error('草稿基准版本不存在');
         baseVersionId = base.id;
-        baseVersionNo = base.versionNo;
+        baseVersionNo = base.versionNo ?? 0;
       } else {
         baseVersionId = active?.id ?? null;
         baseVersionNo = active?.versionNo ?? 0;
@@ -761,16 +782,39 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       const draft = await toDraftView(await requireDraft(draftId));
       return { draft, version: toUiVersionDetail(version) };
     },
+    async updateDraft(draftId, trip) {
+      return toDraftView(await app.drafts.update(draftId, trip));
+    },
+    async previewDraftApply(draftId, input) {
+      const preview = await app.drafts.previewApply(draftId, input);
+      return {
+        draft_id: preview.draftId,
+        base_version_id: preview.baseVersionId,
+        current_version_id: preview.currentVersionId,
+        merged_trip: preview.mergedTrip,
+        identical_to_current: preview.identicalToCurrent,
+        conflicts: preview.conflicts,
+        unresolved_paths: preview.unresolvedPaths,
+        no_base: preview.noBase,
+      };
+    },
+    async applyDraft(draftId, input) {
+      const result = await app.drafts.apply(draftId, input);
+      return {
+        draft: await toDraftView(result.draft),
+        version: toUiVersionDetail(result.version),
+        auto_archive_id: result.autoArchiveId,
+        conflicts: result.conflicts,
+        identical_to_current: result.identicalToCurrent,
+      };
+    },
     async rejectDraft(draftId, reply) {
       const rejected = await app.drafts.reject(draftId);
       const view = await toDraftView(rejected);
       return { ...view, reply: reply ?? null };
     },
     async discardDraft(draftId) {
-      const draft = await requireDraft(draftId);
-      if (draft.status !== 'pending') throw new Error('该草稿已处理，不能放弃');
-      const discarded: DraftRecord = { ...draft, status: 'discarded' };
-      await store.drafts.update(discarded);
+      const discarded = await app.drafts.discard(draftId);
       return toDraftView(discarded);
     },
     async geocodeDraft(draftId, input) {

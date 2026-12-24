@@ -7,9 +7,11 @@
 import {
   applyTripOps,
   compileStoredTrip,
+  computeDraftPlanSync,
   fingerprintTripData,
   isTripV1,
   mergeTripIssues,
+  planDayCount,
   TripOpError,
   CONTRACT_VERSION,
   RENDERER_VERSION,
@@ -19,7 +21,7 @@ import {
 } from '@tripatlas/core';
 import type { Phase, Trip, TripData, TripOp } from '@tripatlas/core';
 
-import type { Database } from '../../db/driver/types.js';
+import type { Database, Row } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
 import { runIdempotentWrite, WRITE_RECEIPT_OPERATIONS } from '../../lib/writeReceipts.js';
 import { newId, nowIso } from '../../lib/ids.js';
@@ -44,11 +46,41 @@ export interface ItineraryServiceDeps {
   geocodingMinConfidence?: number;
 }
 
+/** 行程存档种类。 */
+export type ItineraryArchiveKind = 'named' | 'auto';
+
+/** 自动存档触发原因。 */
+export type ItineraryArchiveTrigger =
+  | 'draft_apply'
+  | 'archive_restore'
+  | 'import_overwrite'
+  | 'ai_direct_write'
+  | 'mcp_direct_write';
+
+/** 自动存档保留上限（最新 10 条）与最长保留期（30 天）。 */
+export const AUTO_ARCHIVE_KEEP_LATEST = 10;
+export const AUTO_ARCHIVE_MAX_AGE_DAYS = 30;
+
+/** 自动存档触发原因对应的缺省存档名。 */
+export const ARCHIVE_TRIGGER_LABELS: Readonly<Record<ItineraryArchiveTrigger, string>> = {
+  draft_apply: '应用草稿前',
+  archive_restore: '恢复存档前',
+  import_overwrite: '导入覆盖前',
+  ai_direct_write: 'AI 改写前',
+  mcp_direct_write: 'MCP 修改前',
+};
+
 /** 行程版本摘要。 */
 export interface ItineraryVersionSummary {
   id: string;
   /** 行种类；缺省视为编号版本（兼容旧 fixture）。 */
   kind?: 'version' | 'snapshot';
+  /** 存档种类；非存档版本为 null。 */
+  archive_kind?: ItineraryArchiveKind | null;
+  /** 存档名称；非存档版本为 null。 */
+  archive_name?: string | null;
+  /** 自动存档触发原因；命名存档与非存档版本为 null。 */
+  archive_trigger?: ItineraryArchiveTrigger | null;
   /** 编号版本号；快照不占编号，固定为 0。 */
   version_no: number;
   display_order: number;
@@ -92,10 +124,27 @@ export interface ItineraryView {
  *
  * @param row 版本行。
  */
+function asArchiveKind(value: string | null | undefined): ItineraryArchiveKind | null {
+  return value === 'named' || value === 'auto' ? value : null;
+}
+
+function asArchiveTrigger(value: string | null | undefined): ItineraryArchiveTrigger | null {
+  return value === 'draft_apply' ||
+    value === 'archive_restore' ||
+    value === 'import_overwrite' ||
+    value === 'ai_direct_write' ||
+    value === 'mcp_direct_write'
+    ? value
+    : null;
+}
+
 export function toVersionSummary(row: ItineraryVersionRow): ItineraryVersionSummary {
   return {
     id: row.id,
     kind: row.kind ?? 'version',
+    archive_kind: asArchiveKind(row.archive_kind),
+    archive_name: row.archive_name ?? null,
+    archive_trigger: asArchiveTrigger(row.archive_trigger),
     version_no: row.version_no ?? 0,
     display_order: row.display_order ?? row.version_no ?? 0,
     source: row.source,
@@ -205,6 +254,29 @@ export async function getVersion(
     phases: resolvePhases(row, compiled.phases),
     import_report: parseJson<unknown>(row.import_report_json, null),
   };
+}
+
+/**
+ * 回收未被引用的快照：保留当前生效快照与最新 1 条未被引用的快照；
+ * 被引用（草稿基线/采纳、冻结分享、派生关系）的快照保留。存档不属于快照查询范围。
+ */
+async function gcUnreferencedSnapshots(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  activeId: string,
+): Promise<void> {
+  const snapshots = await deps.itinerary.listSnapshots(planId);
+  if (snapshots.length === 0) return;
+  const referenced = await deps.itinerary.listReferencedVersionIds(planId);
+  let keptUnreferenced = false;
+  for (const snapshot of snapshots) {
+    if (snapshot.id === activeId || referenced.has(snapshot.id)) continue;
+    if (!keptUnreferenced) {
+      keptUnreferenced = true;
+      continue;
+    }
+    await deps.itinerary.delete(snapshot.id);
+  }
 }
 
 /**
@@ -341,21 +413,19 @@ export async function createVersion(
       }
     }
     const currentActive = await deps.itinerary.findActive(planId);
-
-    // 保留当前生效快照与最新 1 条未被引用的快照；被引用（草稿/冻结分享/派生）的保留。
-    const gcSnapshots = async (activeId: string): Promise<void> => {
-      const snapshots = await deps.itinerary.listSnapshots(planId);
-      if (snapshots.length === 0) return;
-      const referenced = await deps.itinerary.listReferencedVersionIds(planId);
-      let keptUnreferenced = false;
-      for (const snapshot of snapshots) {
-        if (snapshot.id === activeId || referenced.has(snapshot.id)) continue;
-        if (!keptUnreferenced) {
-          keptUnreferenced = true;
-          continue;
-        }
-        await deps.itinerary.delete(snapshot.id);
-      }
+    const gcSnapshots = (activeId: string): Promise<void> => gcUnreferencedSnapshots(deps, planId, activeId);
+    // 导入覆盖与 AI/MCP 直接改写不经过草稿流程：覆盖当前有效内容前自动存档一份。
+    const autoArchiveBeforeOverwrite = async (): Promise<void> => {
+      const source = input.source ?? 'manual';
+      const trigger: ItineraryArchiveTrigger | null =
+        source === 'import'
+          ? 'import_overwrite'
+          : source === 'ai'
+            ? 'ai_direct_write'
+            : null;
+      if (!trigger || !currentActive || currentActive.fingerprint === fingerprint) return;
+      if (!isNonEmptyTripRow(currentActive)) return;
+      await createAutoArchiveForCurrent(deps, planId, userId, trigger);
     };
 
     if (kind === 'snapshot') {
@@ -381,6 +451,7 @@ export async function createVersion(
       if (currentActive?.kind === 'snapshot' && currentActive.fingerprint === fingerprint) {
         return currentActive.id;
       }
+      await autoArchiveBeforeOverwrite();
       await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
       await deps.itinerary.create({
         id: versionId,
@@ -411,6 +482,7 @@ export async function createVersion(
     if (currentActive?.kind !== 'snapshot' && currentActive?.fingerprint === fingerprint) {
       return currentActive.id;
     }
+    await autoArchiveBeforeOverwrite();
     const versionNo = await deps.itinerary.nextVersionNo(planId);
     await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
     await deps.itinerary.create({
@@ -583,4 +655,512 @@ export async function setPhases(
   return phases;
 }
 
+
+
+// ── 存档（命名 / 自动）、快照与派生存档元数据辅助 ──────────────────────
+
+/** 操作者在计划内的成员身份（成员 id + 角色）。 */
+interface OperatorMemberRow extends Row {
+  member_id: string;
+  role: string;
+}
+
+/** 解析当前账号在计划内的成员身份；缺省回退为账号 id 本身。 */
+async function resolveOperatorMember(
+  deps: Pick<ItineraryServiceDeps, 'db'>,
+  planId: string,
+  userId: string,
+): Promise<{ memberId: string; role: string }> {
+  const { rows } = await deps.db.query<OperatorMemberRow>(
+    `SELECT m.member_id, m.role
+       FROM plan_members m
+       JOIN plan_member_accounts a
+         ON a.plan_id = m.plan_id AND a.member_id = m.member_id
+      WHERE m.plan_id = ? AND a.user_id = ? AND m.status = 'active'
+      LIMIT 1`,
+    [planId, userId],
+  );
+  const row = rows[0];
+  return row ? { memberId: row.member_id, role: row.role } : { memberId: userId, role: 'participant' };
+}
+
+/** 读取计划行；不存在 404，回收站中 410。 */
+async function requirePlanForItinerary(
+  deps: Pick<ItineraryServiceDeps, 'plans'>,
+  planId: string,
+  allowDeleted = false,
+): Promise<NonNullable<Awaited<ReturnType<PlanRepository['findById']>>>> {
+  const plan = await deps.plans.findById(planId);
+  if (!plan) throw AppError.notFound('计划不存在');
+  if (plan.deleted_at && !allowDeleted) {
+    throw new AppError(410, 'PLAN_DELETED', { plan_id: planId }, '该旅行在回收站中');
+  }
+  return plan;
+}
+
+/** 行程作者态是否非空：有任意一天或标题非空。 */
+function isNonEmptyTripRow(row: Pick<ItineraryVersionRow, 'data_json'>): boolean {
+  const parsed = parseJson<unknown>(row.data_json, null);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const record = parsed as Record<string, unknown>;
+  const days = Array.isArray(record['days']) ? record['days'] : [];
+  const title = typeof record['title'] === 'string' ? record['title'].trim() : '';
+  return days.length > 0 || title.length > 0;
+}
+
+/** 插入一条存档副本行（不改生效指针与计划）。 */
+async function insertArchiveRow(
+  deps: Pick<ItineraryServiceDeps, 'itinerary' | 'db'>,
+  planId: string,
+  active: ItineraryVersionRow,
+  options: {
+    archiveKind: ItineraryArchiveKind;
+    archiveName: string;
+    archiveTrigger: ItineraryArchiveTrigger | null;
+    source: string;
+    note: string | null;
+    createdBy: string;
+    createdAt: string;
+  },
+): Promise<string> {
+  const id = newId('itin');
+  await deps.itinerary.create({
+    id,
+    planId,
+    kind: 'snapshot',
+    archiveKind: options.archiveKind,
+    archiveName: options.archiveName,
+    archiveTrigger: options.archiveTrigger,
+    versionNo: null,
+    displayOrder: 0,
+    dataJson: active.data_json,
+    phasesJson: active.phases_json,
+    fingerprint: active.fingerprint,
+    contractVersion: active.contract_version,
+    rendererVersion: active.renderer_version,
+    source: options.source,
+    importLevel: active.import_level,
+    importReportJson: active.import_report_json,
+    derivedFromVersionId: active.derived_from_version_id ?? null,
+    note: options.note,
+    createdBy: options.createdBy,
+    createdAt: options.createdAt,
+  });
+  return id;
+}
+
+/**
+ * 自动存档折叠：插入自动存档后，删除超出最新 10 条以及早于 30 天的自动存档。
+ * 命名存档不受影响；删除走墓碑（deleted_at）。
+ */
+async function pruneAutoArchives(
+  deps: Pick<ItineraryServiceDeps, 'itinerary'>,
+  planId: string,
+  now: string,
+): Promise<void> {
+  const cutoff = Date.parse(now) - AUTO_ARCHIVE_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  const autos = (await deps.itinerary.listArchives(planId))
+    .filter((row) => row.archive_kind === 'auto')
+    .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+  for (let index = 0; index < autos.length; index += 1) {
+    const row = autos[index]!;
+    if (index >= AUTO_ARCHIVE_KEEP_LATEST || Date.parse(row.created_at) < cutoff) {
+      await deps.itinerary.delete(row.id);
+    }
+  }
+}
+
+/**
+ * 将当前生效内容自动存档（调用方事务内执行；不改变当前生效指针与计划）。
+ *
+ * @returns 新自动存档行 id；当前无生效版本或内容为空时返回 null。
+ */
+export async function createAutoArchiveForCurrent(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  userId: string,
+  trigger: ItineraryArchiveTrigger,
+): Promise<string | null> {
+  const active = await deps.itinerary.findActive(planId);
+  if (!active || !isNonEmptyTripRow(active)) return null;
+  const operator = await resolveOperatorMember(deps, planId, userId);
+  const now = nowIso();
+  const id = await insertArchiveRow(deps, planId, active, {
+    archiveKind: 'auto',
+    archiveName: ARCHIVE_TRIGGER_LABELS[trigger],
+    archiveTrigger: trigger,
+    source: active.source,
+    note: active.note ?? null,
+    createdBy: operator.memberId,
+    createdAt: now,
+  });
+  await pruneAutoArchives(deps, planId, now);
+  return id;
+}
+
+/** 计划天数同步补丁（天数变化时返回 end_date / days，否则空对象）。 */
+async function applyPlanDaySync(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  daysBefore: number,
+  daysAfter: number,
+): Promise<void> {
+  const plan = await deps.plans.findById(planId);
+  if (!plan) throw AppError.notFound('计划不存在');
+  const { patch } = computeDraftPlanSync(
+    { start_date: plan.start_date, end_date: plan.end_date, days: plan.days },
+    daysBefore,
+    daysAfter,
+  );
+  if (patch.end_date !== undefined || patch.days !== undefined) {
+    const patchRecord: Record<string, unknown> = {};
+    if (patch.end_date !== undefined) patchRecord['end_date'] = patch.end_date;
+    if (patch.days !== undefined) patchRecord['days'] = patch.days;
+    const updated = await deps.plans.update(planId, patchRecord, plan.revision);
+    if (!updated) {
+      throw AppError.conflict(
+        { reason: 'revision_mismatch', expected_revision: plan.revision },
+        '计划已被他人修改，请合并后再提交',
+      );
+    }
+    return;
+  }
+  await deps.itinerary.bumpPlanRevision(planId, null);
+}
+
+/**
+ * 列出计划的存档（命名与自动，最新在前）。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ */
+export async function listArchives(
+  deps: ItineraryServiceDeps,
+  planId: string,
+): Promise<ItineraryVersionSummary[]> {
+  await requirePlanForItinerary(deps, planId);
+  const rows = await deps.itinerary.listArchives(planId);
+  return rows.map(toVersionSummary);
+}
+
+/**
+ * 创建命名存档：复制当前生效内容为不可变存档行，不改变当前行程与计划。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param userId 操作者账号 id。
+ * @param input 存档名称 / 备注 / 可选幂等键。
+ */
+export async function createArchive(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  userId: string,
+  input: { name: string; note?: string | null; client_mutation_id?: string },
+): Promise<ItineraryVersionView> {
+  const name = input.name?.trim();
+  if (!name) throw AppError.validation({ reason: 'archive_name_required' }, '请填写存档名称');
+  await requirePlanForItinerary(deps, planId);
+
+  const writeArchive = async (): Promise<string> => {
+    const active = await deps.itinerary.findActive(planId);
+    if (!active) {
+      throw AppError.validation({ reason: 'no_active_version' }, '当前还没有行程内容，无法创建存档');
+    }
+    const operator = await resolveOperatorMember(deps, planId, userId);
+    const note = input.note?.trim() ? input.note.trim() : (active.note ?? null);
+    return insertArchiveRow(deps, planId, active, {
+      archiveKind: 'named',
+      archiveName: name,
+      archiveTrigger: null,
+      source: 'manual',
+      note,
+      createdBy: operator.memberId,
+      createdAt: nowIso(),
+    });
+  };
+
+  let archiveId: string;
+  if (input.client_mutation_id) {
+    const outcome = await runIdempotentWrite(
+      deps.db,
+      {
+        idempotencyKey: input.client_mutation_id,
+        ownerId: userId,
+        planId,
+        operation: 'itinerary.create_archive',
+      },
+      writeArchive,
+      { lock: async () => { await deps.itinerary.lockPlan(planId); } },
+    );
+    archiveId = outcome.resultId;
+  } else {
+    archiveId = await deps.db.transaction(async () => {
+      await deps.itinerary.lockPlan(planId);
+      return writeArchive();
+    });
+  }
+  return getVersion(deps, planId, archiveId);
+}
+
+/**
+ * 恢复存档：先自动存档当前内容（非空时），再把存档内容落为新的当前快照。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param userId 操作者账号 id。
+ * @param archiveId 存档 id。
+ * @param input 可选幂等键。
+ * @returns 新当前内容详情与恢复前自动存档 id。
+ */
+export async function restoreArchive(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  userId: string,
+  archiveId: string,
+  input: { client_mutation_id?: string } = {},
+): Promise<{ version: ItineraryVersionView; auto_archive_id: string | null }> {
+  await requirePlanForItinerary(deps, planId);
+  let autoArchiveId: string | null = null;
+
+  const writeRestore = async (): Promise<string> => {
+    autoArchiveId = null;
+    await requirePlanForItinerary(deps, planId);
+    const archive = await deps.itinerary.findByPlanAndId(planId, archiveId);
+    if (!archive || !archive.archive_kind) throw AppError.notFound('存档不存在');
+    const active = await deps.itinerary.findActive(planId);
+    if (active && active.fingerprint === archive.fingerprint) {
+      return active.id;
+    }
+
+    // 先自动存档当前内容（非空时），再以存档内容创建新的当前快照。
+    if (active && isNonEmptyTripRow(active)) {
+      const operator = await resolveOperatorMember(deps, planId, userId);
+      const now = nowIso();
+      autoArchiveId = await insertArchiveRow(deps, planId, active, {
+        archiveKind: 'auto',
+        archiveName: ARCHIVE_TRIGGER_LABELS.archive_restore,
+        archiveTrigger: 'archive_restore',
+        source: active.source,
+        note: active.note ?? null,
+        createdBy: operator.memberId,
+        createdAt: now,
+      });
+      await pruneAutoArchives(deps, planId, now);
+    }
+
+    const operator = await resolveOperatorMember(deps, planId, userId);
+    const versionId = newId('itin');
+    await deps.itinerary.create({
+      id: versionId,
+      planId,
+      kind: 'snapshot',
+      archiveKind: null,
+      archiveName: null,
+      archiveTrigger: null,
+      versionNo: null,
+      displayOrder: 0,
+      dataJson: archive.data_json,
+      phasesJson: archive.phases_json,
+      fingerprint: archive.fingerprint,
+      contractVersion: archive.contract_version,
+      rendererVersion: archive.renderer_version,
+      source: 'restore',
+      importLevel: archive.import_level,
+      importReportJson: archive.import_report_json,
+      derivedFromVersionId: active?.id ?? null,
+      note: `恢复存档「${archive.archive_name ?? '存档'}」`,
+      createdBy: operator.memberId,
+      createdAt: nowIso(),
+    });
+    await deps.plans.setActiveVersion(planId, versionId);
+
+    const freshPlan = await requirePlanForItinerary(deps, planId);
+    const daysBefore = active
+      ? compileStoredRow(active, freshPlan).trip.days.length
+      : planDayCount({ start_date: freshPlan.start_date, end_date: freshPlan.end_date, days: freshPlan.days });
+    const daysAfter = compileStoredRow(archive, freshPlan).trip.days.length;
+    await applyPlanDaySync(deps, planId, daysBefore, daysAfter);
+    return versionId;
+  };
+
+  let versionId: string;
+  if (input.client_mutation_id) {
+    const outcome = await runIdempotentWrite(
+      deps.db,
+      {
+        idempotencyKey: input.client_mutation_id,
+        ownerId: userId,
+        planId,
+        operation: 'itinerary.restore_archive',
+      },
+      writeRestore,
+      { lock: async () => { await deps.itinerary.lockPlan(planId); } },
+    );
+    versionId = outcome.resultId;
+    if (outcome.replay) autoArchiveId = null;
+  } else {
+    versionId = await deps.db.transaction(async () => {
+      await deps.itinerary.lockPlan(planId);
+      return writeRestore();
+    });
+  }
+  const version = await getVersion(deps, planId, versionId);
+  return { version, auto_archive_id: autoArchiveId };
+}
+
+/**
+ * 将自动存档保留为命名存档（永久保留，不再被自动清理）。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param userId 操作者账号 id。
+ * @param archiveId 自动存档 id。
+ * @param input 新存档名。
+ */
+export async function promoteArchive(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  userId: string,
+  archiveId: string,
+  input: { name: string },
+): Promise<ItineraryVersionView> {
+  const name = input.name?.trim();
+  if (!name) throw AppError.validation({ reason: 'archive_name_required' }, '请填写存档名称');
+  await requirePlanForItinerary(deps, planId);
+  await deps.db.transaction(async () => {
+    await deps.itinerary.lockPlan(planId);
+    const archive = await deps.itinerary.findByPlanAndId(planId, archiveId);
+    if (!archive || !archive.archive_kind) throw AppError.notFound('存档不存在');
+    if (archive.archive_kind !== 'auto') {
+      throw AppError.validation({ reason: 'not_auto_archive' }, '只有自动存档可以保留为命名存档');
+    }
+    await deps.itinerary.updateArchive(archiveId, {
+      archiveKind: 'named',
+      archiveName: name,
+      archiveTrigger: null,
+    });
+  });
+  return getVersion(deps, planId, archiveId);
+}
+
+/**
+ * 删除存档（墓碑）：仅存档创建者或计划所有者/管理员可删除。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param userId 操作者账号 id。
+ * @param archiveId 存档 id。
+ */
+export async function deleteArchive(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  userId: string,
+  archiveId: string,
+): Promise<void> {
+  await requirePlanForItinerary(deps, planId);
+  await deps.db.transaction(async () => {
+    await deps.itinerary.lockPlan(planId);
+    const archive = await deps.itinerary.findByPlanAndId(planId, archiveId);
+    if (!archive || !archive.archive_kind) throw AppError.notFound('存档不存在');
+    const operator = await resolveOperatorMember(deps, planId, userId);
+    const isOwnerOrAdmin = operator.role === 'owner' || operator.role === 'admin';
+    const isCreator =
+      archive.created_by !== null &&
+      (archive.created_by === operator.memberId || archive.created_by === userId);
+    if (!isOwnerOrAdmin && !isCreator) {
+      throw AppError.forbidden(
+        { reason: 'archive_delete_forbidden', archive_id: archiveId },
+        '只有存档创建者或计划所有者/管理员可以删除存档',
+      );
+    }
+    await deps.itinerary.delete(archiveId);
+  });
+}
+
+/**
+ * 从行程作者态创建新的当前快照（不产生编号版本）。
+ *
+ * 草稿应用使用：预置校验/坐标解析与编号版本一致，写入 kind='snapshot' 行并把生效指针
+ * 指向它，再回收未引用快照；计划日期同步与 revision 递增由调用方在同一事务内完成。
+ *
+ * @param deps 依赖。
+ * @param planId 计划 id。
+ * @param userId 操作者账号 id。
+ * @param input 行程作者态、来源、备注、派生基线与导入级别。
+ */
+export async function createSnapshotVersion(
+  deps: ItineraryServiceDeps,
+  planId: string,
+  userId: string,
+  input: {
+    trip: unknown;
+    source?: string;
+    note?: string | null;
+    derivedFromVersionId?: string | null;
+    importLevel?: string | null;
+    importReport?: unknown;
+  },
+): Promise<ItineraryVersionView> {
+  const planRow = await deps.plans.findById(planId);
+  if (!planRow) throw AppError.notFound('计划不存在');
+
+  let prepared: StoredTripWithGeometryResult;
+  try {
+    prepared = await prepareTripWithPlanGeometry(deps, planRow, input.trip);
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '行程校验未通过',
+    );
+  }
+  const trip = prepared.trip;
+  const view = prepared.view;
+  const phases = prepared.phases;
+  const fingerprint = fingerprintTripData(view);
+  const reportInput =
+    typeof input.importReport === 'object' && input.importReport !== null
+      ? (input.importReport as Record<string, unknown>)
+      : {};
+  const existingIssues = Array.isArray(reportInput['issues']) ? (reportInput['issues'] as TripIssue[]) : [];
+  const importReport: Record<string, unknown> = {
+    ...reportInput,
+    issues: mergeTripIssues(existingIssues, prepared.diagnostics.issues),
+    geometry: prepared.diagnostics.geometry,
+    origin_state: prepared.diagnostics.origin_state,
+  };
+  const versionId = newId('itin');
+  const createdAt = nowIso();
+  const note = input.note?.trim() ? input.note.trim() : null;
+
+  await deps.db.transaction(async () => {
+    await deps.itinerary.lockPlan(planId);
+    await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
+    await deps.itinerary.create({
+      id: versionId,
+      planId,
+      kind: 'snapshot',
+      archiveKind: null,
+      archiveName: null,
+      archiveTrigger: null,
+      versionNo: null,
+      displayOrder: 0,
+      dataJson: JSON.stringify(trip),
+      phasesJson: JSON.stringify(phases),
+      fingerprint,
+      contractVersion: view.contract_version ?? CONTRACT_VERSION,
+      rendererVersion: view.renderer_version ?? RENDERER_VERSION,
+      source: input.source ?? 'manual',
+      importLevel: normalizeImportLevel(input.importLevel),
+      importReportJson: JSON.stringify(importReport),
+      derivedFromVersionId: input.derivedFromVersionId ?? null,
+      note,
+      createdBy: userId,
+      createdAt,
+    });
+    await deps.plans.setActiveVersion(planId, versionId);
+    await gcUnreferencedSnapshots(deps, planId, versionId);
+  });
+
+  return getVersion(deps, planId, versionId);
+}
 

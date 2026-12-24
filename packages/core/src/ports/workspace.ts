@@ -27,15 +27,19 @@ export interface MemberRepository {
 }
 
 export interface ItineraryRepository {
-  /** 未删除的编号版本（快照不在其中），按 version_no 降序。 */
+  /** 未删除的编号版本（快照、存档不在其中），按 version_no 降序。 */
   listByPlan(planId: string): Promise<ItineraryVersionDetail[]>;
-  /** 未删除的快照，最新在前。 */
+  /** 未删除的未归档快照，最新在前。 */
   listSnapshots(planId: string): Promise<ItineraryVersionDetail[]>;
+  /** 未删除的存档（命名 + 自动），最新在前。 */
+  listArchives(planId: string): Promise<ItineraryVersionDetail[]>;
   findById(planId: string, versionId: string): Promise<ItineraryVersionDetail | undefined>;
   findActive(planId: string): Promise<ItineraryVersionDetail | undefined>;
   /** 仅统计编号版本的最大编号（墓碑保留编号，不复用）。 */
   maxVersionNo(planId: string): Promise<number>;
   insert(version: ItineraryVersionDetail): Promise<void>;
+  /** 更新存档元数据（自动存档保留为命名存档）。 */
+  update(version: ItineraryVersionDetail): Promise<void>;
   /** 设置或清除计划的唯一生效版本指针。 */
   setActiveVersion(planId: string, versionId: string | null): Promise<void>;
   deleteById(planId: string, versionId: string): Promise<void>;

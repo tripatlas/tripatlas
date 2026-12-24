@@ -91,6 +91,11 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
         const memberLeave =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'leave';
         const serverOwnedRoute = restSegments[0] === 'share-links';
+        // 存档面板写路由：命名存档 / 自动存档的创建、恢复、保留与删除由行程服务事务处理。
+        const archiveWrites =
+          restSegments[0] === 'itinerary' &&
+          restSegments[1] === 'archives' &&
+          (req.method === 'POST' || req.method === 'DELETE');
         const ownershipTransfer =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
         const planPurge =
@@ -104,6 +109,7 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           !memberAccountUnlink &&
           !memberLeave &&
           !serverOwnedRoute &&
+          !archiveWrites &&
           !ownershipTransfer &&
           !planPurge &&
           (await isPlanBound(deps.db, planId))

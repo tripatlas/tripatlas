@@ -295,7 +295,7 @@ export function DraftGeometryMapPicker({
             data-testid={`draft-geo-map-pick-${place.key}`}
             onClick={() => handlePickCoords(place.key)}
           >
-            地图选点
+            {placeLocated(place.key) ? '修改坐标' : '定位'}
           </button>
         </div>
         {inlineCandidates.length > 0 ? (

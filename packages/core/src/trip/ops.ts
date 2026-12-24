@@ -824,6 +824,27 @@ export function opsForReorderPlace(trip: Trip, dayNo: number, fromIndex: number,
   const fromKey = keys[fromIndex];
   const toKey = keys[toIndex];
   if (!fromKey || !toKey) throw new TripOpError('拖拽位置无效');
+  return reorderPlaceKeys(trip, dayNo, fromKey, toKey);
+}
+
+/**
+ * 按地点 key 重排当天顺序：把 fromKey 的首个步骤移到 targetKey 的位置。
+ * 以稳定 key 定位，避免渲染器插入的合成地点（如起点 `__origin`）让 DOM 序号错位。
+ */
+export function opsForReorderPlaceByKey(trip: Trip, dayNo: number, fromKey: string, targetKey: string): TripOp[] {
+  const day = findDay(trip, dayNo);
+  const keys = dayPlaceKeys(day).filter((key) => key in trip.places);
+  if (fromKey === targetKey) return [];
+  if (!keys.includes(fromKey) || !keys.includes(targetKey)) throw new TripOpError('拖拽位置无效');
+  return reorderPlaceKeys(trip, dayNo, fromKey, targetKey);
+}
+
+function reorderPlaceKeys(trip: Trip, dayNo: number, fromKey: string, toKey: string): TripOp[] {
+  const day = findDay(trip, dayNo);
+  const keys = dayPlaceKeys(day).filter((key) => key in trip.places);
+  const fromIndex = keys.indexOf(fromKey);
+  const toIndex = keys.indexOf(toKey);
+  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return [];
   const fromStepIndex = day.steps.findIndex((s) => s.place === fromKey);
   const toStepIndex = day.steps.findIndex((s) => s.place === toKey);
   if (fromStepIndex < 0 || toStepIndex < 0) throw new TripOpError('拖拽地点不在当天');

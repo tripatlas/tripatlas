@@ -135,9 +135,26 @@ export interface ItineraryVersionSummary {
   kind?: ItineraryVersionKind;
   /** 派生来源版本 ID；快照指向其基线编号版本（编辑基于哪一版 vN）。 */
   derived_from_version_id?: string | null;
+  /** 存档种类；非空表示当前行是一条存档（命名 / 自动），不参与当前内容与版本列表。 */
+  archive_kind?: ItineraryArchiveKind;
+  /** 存档名称（命名存档为用户填写，自动存档为触发说明）。 */
+  archive_name?: string;
+  /** 自动存档触发原因。 */
+  archive_trigger?: ItineraryArchiveTrigger;
 }
 
-/** 行程版本行种类：编号版本（历史里程碑）或快照（未封存的当前内容）。 */
+/** 行程存档种类：命名存档长期保留；自动存档按条数与时间折叠。 */
+export type ItineraryArchiveKind = 'named' | 'auto';
+
+/** 自动存档触发原因。 */
+export type ItineraryArchiveTrigger =
+  | 'draft_apply'
+  | 'archive_restore'
+  | 'import_overwrite'
+  | 'ai_direct_write'
+  | 'mcp_direct_write';
+
+/** 行程版本行种类：编号版本（历史里程碑）或快照（当前内容 / 存档）。 */
 export type ItineraryVersionKind = 'version' | 'snapshot';
 
 /** 行程版本**详情**（形状 —— 带正文 `data` 与 `phases`）。 */

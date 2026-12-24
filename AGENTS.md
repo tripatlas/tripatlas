@@ -12,17 +12,24 @@
 - 文档与注释描述当前事实和原因，不保留历史变更、阶段编号或与旧实现对比；对外废弃入口按下方规则使用 `@deprecated` 标注替代方案与移除版本。`CHANGELOG.md` 与 GitHub Release 是发布历史记录的唯一例外。
 - 新行为需要对应测试；数据库结构或仓储行为改动要同步更新白名单与测试，不能只改实现。
 
+## 改动与回归
+
+- 修复优先附可复现问题的回归测试；难以自动化复现的真实渲染、设备或宿主问题，用对应视觉、设备验证或人工复核验收，并在交付说明写明方式。测试是既有行为的契约，除有意产品变化（同步对应规范、测试与基线并说明）外，不得为了让新实现通过而删除、跳过测试或反转断言。
+- 破坏性重构或替换现有页面、组件、hook 与交互实现前，先检索相关历史修复、共享组件和测试，对照旧行为决定保留、迁移或有意外移除；除非需求明确要求，不得在重写中静默丢失既有能力。有意的行为变化需同步对应规范、测试与基线。
+- 复用现有共享组件、工具与模式，不为局部问题重造已有能力；改动范围只限当前任务直接相关且确认无外部影响的部分，不顺手删除无关旧实现、测试或基线。
+
 ## 文档与验证资产
 
 - 文档只承载长期有效、可维护的架构、契约、运行与规范知识；一次性验收记录、环境相关数据、临时产物、性能数字与操作日志不作为仓库文档，也不从 README 或规范文档引用。
 - 测试基线由测试工具管理，必须能够确定性生成、比对并在需要时显式更新；没有自动比对与更新流程的静态快照不作为基线入库。
 - README 只保留稳定的架构、运行与验证入口，不记录易过期的检查项数量或单次执行结果。
 - 新增文档或 README 链接前确认其长期维护价值与维护责任；同一事实只保留一个权威来源，避免重复维护。
+- 规范按维护位置就近放置：跨模块不变量留在本文件，执行与工具用法留在 README / 对应工具 README，组件 API、尺寸与交互说明留在组件文件头注释或既有功能文档；不新增平行的 UI 契约文档。文档写通用、稳定的约束与当前事实，个别页面、组件或缺陷的具体做法由测试、组件头注释或工具文档承载，不上升为全局规则。
 
 ## 事实来源、生命周期与清理
 
 - 执行事实以 `.github/workflows/*`、根 `package.json` scripts、`scripts/` 与 `apps/*/scripts/` 为准；本文件只写长期不变量、约束与人工判断，README 只提供入口并链接对应工作流或脚本，不逐步复述命令、job 列表、PR 类型或 Secrets 清单。
-- 代码按对外影响分两轨：无对外影响的死代码、未引用导出、重复实现、过期兼容分支与只描述旧实现的注释/测试直接删除；有对外影响（旧客户端、HTTP API、错误码、同步协议、数据库或备份格式、环境变量/配置键、CLI、原生桥接、MCP 等）在 1.0.0 正式发布前不保留旧入口或旧客户端兼容，直接删除并同步当前客户端与测试。自 1.0.0 正式发布起，已对外契约的入口保留边界薄适配并加 `@deprecated` JSDoc，写清替代方案、原因与最早移除版本，同时保留契约测试；小版本只标记，大版本移除。数据迁移采用 expand/migrate/contract，不修改已发布迁移。
+- 代码按对外影响分两轨：无对外影响的死代码、未引用导出、重复实现、过期兼容分支与只描述旧实现的注释/测试在当前任务范围内直接删除；有对外影响（旧客户端、HTTP API、错误码、同步协议、数据库或备份格式、环境变量/配置键、CLI、原生桥接、MCP 等）在 1.0.0 正式发布前不保留旧入口或旧客户端兼容，直接删除并同步当前客户端与测试。自 1.0.0 正式发布起，已对外契约的入口保留边界薄适配并加 `@deprecated` JSDoc，写清替代方案、原因与最早移除版本，同时保留契约测试；小版本只标记，大版本移除。数据迁移采用 expand/migrate/contract，不修改已发布迁移。
 - 周期性大版本发布前执行清理：盘点并移除到期废弃、验证受支持的旧客户端/旧数据/升级与回滚路径、为破坏性变更提供迁移说明、删除无对外影响的遗留实现与临时产物；机器验证、构建、签名和发布命令只引用工作流与 package scripts。
 - 临时文件放在系统临时目录或已忽略目录，任务结束前删除；`.slim/deepwork/` 等 harness 本机状态不入库、不被文档引用、不纳入卫生扫描，也不由清理脚本删除。
 - `npm run clean` 只按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物，支持 `npm run clean -- --dry-run` 只列出目标；严禁删除 `.env*`、`apps/server/data`、`node_modules`、`.slim/deepwork`、密钥/签名、`keystore.properties`、`local.properties` 或 Android `.gradle`。
@@ -41,24 +48,26 @@
 | `apps/web` | Web 启动入口、HTTP 适配器（`services/http/`）与浏览器能力适配：挂载共享 UI，注入共享领域/在线扩展服务、认证端口与路由；只承载宿主入口与适配器，页面、组件与数据访问全部位于共享 UI 与注入服务。 |
 | `apps/server` | Express 传输层、认证、RBAC、数据库驱动、审计、幂等、在线分享、平台管理与 AI 配额等在线能力。 |
 
-统一 UI 硬约束：
+### UI 与交互
 
-- 只维护一套页面与组件：Web 与移动端（Android/iOS）共用 `packages/ui` 的实现；禁止在 `apps/web`、`apps/mobile` 或新包中复制平行页面/组件/路由/样式。差异只允许存在于响应式布局、`CapabilityProfile`、注入的服务/平台端口与少量宿主样式。后续完善或新增客户端以 Android 为能力基线，复用共享 UI 与端口设计，不复制业务规则或维护平行页面。
-- 统一契约与规则：UI 只依赖 core 定义的共享领域契约与按能力注入的在线扩展端口；禁止在 UI 维护与 core 并行的 DTO、权限矩阵、支付方式、金额/分摊/结算规则或常量副本。在线专属能力缺失时不注入、不渲染入口。
-- 平台能力只走端口：剪贴板、文件保存/选择、分享、下载、地图、确认对话框、外链基址、路由历史与返回键必须经端口或共享组件；禁止页面直接使用 `window.confirm`、`navigator.clipboard`、`document.createElement('a')` 下载、`window.location.origin` 拼分享链接或直接操作 `window.history`。需要新能力时先扩展端口并补齐两端实现；页面不得判断 Capacitor/Web 环境来隐藏按钮或改变流程，只读取 `CapabilityProfile` 与核心返回的状态/可执行操作。
-- 样式与构建：共享 UI 样式与主题随 `packages/ui` 维护，MUI 主题与 CSS 变量从 `packages/core/src/styles` 同一语义 token 派生，禁止新增硬编码颜色/圆角；移动端构建打包共享 UI 及其依赖，在线专属页面经路由懒加载不进入首屏，禁止复制第二套页面/组件。
-- 需求与上述约束冲突时，先修改对应规范文档（如 `docs/sync-design.md`）并取得确认，不得先在 `apps/*` 扩散实现。ESLint 与 `npm run check:architecture` 拦截违规。
-- 先复用再新增：新增界面或交互前先检索共享 UI 中已有的组件、样式变量与交互模式；能扩展现有共享能力就不另起一套，确需新增时优先沉淀到共享层，由各页面组合使用。
-- 跨页面或跨端重复出现的展示与交互模式必须下沉为共享组件或组合式封装，不在页面内各写一份；共享组件只通过参数与回调表达差异，不绑定具体业务页面。
-- 同一语义在各端保持一致的用户体验语言（状态、文案口径、反馈与错误提示），布局与触控尺寸按端响应式适配，不因端不同改变操作流程。
-- 共享 UI 的改动需同时验证桌面与移动布局，并补充对应的交互测试或视觉检查；组件 API、尺寸规范与操作步骤写入组件说明或功能文档，不写入本文件。
+- 需求与上述架构/UI 约束冲突时，先暂停并说明冲突与影响、取得确认，再更新对应权威规范与实现；不得先在 `apps/*` 扩散平行实现，也不为同一规则另建文档。ESLint 与 `npm run check:architecture` 会拦截已知违规，但门禁通过不等于满足本文件全部要求。
+- 只维护一套共享 UI：Web 与移动端（Android/iOS）共用 `packages/ui` 的页面、组件、路由、样式与主题；禁止在 `apps/*` 或新包复制平行页面/组件。差异只允许存在于响应式布局、`CapabilityProfile`、注入的服务/平台端口与少量宿主样式。UI 只依赖 core 的共享领域契约与按能力注入的在线扩展端口，禁止维护并行的 DTO、权限矩阵、金额/分摊/结算规则或常量副本；在线能力缺失时不注入、不渲染入口。
+- 平台能力只走端口或共享组件：剪贴板、文件保存/选择、分享、下载、地图、确认对话框、外链基址、路由历史与返回键不得由页面直接调用浏览器宿主 API（`window.confirm`、`navigator.clipboard`、`document.createElement('a')` 下载、直接拼 `window.location.origin`、直接操作 `window.history` 等）；需要新能力时先扩展端口并补齐两端实现。页面不得判断 Capacitor/Web 环境来隐藏按钮或改变流程，只读取能力档案与核心返回的状态/可执行操作。
+- 样式与共享层：共享 UI 自持样式并引用统一语义 token，不依赖 `apps/web`/`apps/mobile` 全局样式，禁止新增硬编码颜色；全局主题或选择器覆盖必须对既有控件做回归验证，不能为统一样式破坏已有交互。在线专属页面经路由懒加载。
+- 先复用再新增：新增界面或交互前先检索共享 UI 中已有的组件、样式变量与交互模式；能扩展就复用，确需新增时优先沉淀到共享层。跨页面或跨端重复的展示与交互必须下沉为共享组件，仅通过参数与回调表达差异。
+- 双端同语义：同一操作在各端保持同一流程、校验、状态与反馈语义（加载、空态、错误、提交中/失败、只读等）；呈现形式、布局、输入与触控按端适配，不因端改变操作步骤。弹层、抽屉等交互模式需处理可访问性、焦点、键盘与滚动；手势操作必须有按钮或键盘等价路径；触控目标与安全区满足移动端要求，移动端不简单压缩桌面布局，内容与主要操作保持从容空间。
+- 视觉与交互以清晰、克制、可预期为质量标准：视觉呈现需有基本审美与秩序，信息层级、对齐、间距、字体尺度与色彩从共享 token/主题派生；不堆叠控件，不溢出、不遮挡、不出现破图或错乱。操作路径直接、默认合理、反馈及时、错误可恢复，用户无需猜测下一步；在统一设计语言内可自主打磨风格、排版与交互细节，不机械套用固定模板。
+- 列表、拖拽、排序与关联使用稳定业务标识，不依赖渲染顺序或临时 DOM 结构。异步保存、刷新、重试、冲突与撤销/重做等状态机必须避免旧结果覆盖较新操作，失败可恢复，操作完成后的结果对用户可见且可撤销或继续处理；只读、禁用或过期状态不得暴露无效写入口。
+- 共享 UI 改动需同时验收桌面与移动端：明确受影响页面、状态与视口并补行为测试；涉及真实渲染、布局或触控时，按相应验证工具的说明运行固定环境检查并审阅实际结果，不能通过弱化测试、删除场景或直接更新基线让失败通过。自动化测试无法覆盖的布局与宿主行为需用设备验证或人工复核补齐。组件 API、尺寸与交互说明写入组件文件头注释或既有功能文档，不新增平行 UI 契约文档。
 
-- 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出（如 `@tripatlas/core/budget`、`@tripatlas/core/expenses`、`@tripatlas/core/sync`）同样指向 `src`。
+### 实现与生成物边界
+
+- 内部包 `@tripatlas/core`、`@tripatlas/sync`、`@tripatlas/local-data`、`@tripatlas/ui` 的 `exports` 均直接指向 TypeScript 源码，不需要单独编译或预构建；应用在自身构建阶段打包（服务端用 esbuild 打包到 `dist`，Web 与移动端用 Vite）。`@tripatlas/core` 的子路径导出同样指向 `src`。
 - 领域规则统一放在 `packages/core`，由本地核心与服务端共同复用，不得各自维护一份有差异的规则。预算与账单共用 `CostCategory`，预算项与账单的关联及有效归属统一由 `@tripatlas/core/live` 的 `resolveExpenseAttribution()` 计算；行程数据只接受当前契约，类别与预算项字段按当前规则校验。
-- 导出 HTML 内联的渲染器运行时脚本由 `packages/core` 的 `npm run gen:runtime` 生成到已提交的 `packages/core/src/renderer/runtimeScript.generated.ts`；`npm run check:runtime` 在根校验中比对生成结果。修改 `runtimeProgram` 等运行时源码后必须重新生成并提交。
-- 模型供应商与模型的思考强度能力来自 `models.dev` 目录：`packages/core/data/models-dev.snapshot.json.gz` 是随包数据源，`packages/core` 的 `npm run gen:ai-catalog` 将其生成到已提交的 `packages/core/src/services/aiCatalog.generated.ts`，`npm run check:ai-catalog` 在根校验中比对生成结果；在线服务通过 `packages/core/src/services/aiCatalogSource.ts` 的共享构造器从目录源定时刷新并缓存到数据目录，失败时保留当前目录。能力判断、保存校验与预算解析统一走核心目录解析（按服务地址与模型 ID 查找当前生效目录），不在 UI、服务端或协议层按服务商、主机名或模型名写特例；更新随包快照用生成脚本的 `--update` 并提交快照与生成物。
+- 导出 HTML 内联的渲染器运行时脚本由 `packages/core` 的 `npm run gen:runtime` 生成到已提交的 `packages/core/src/renderer/runtimeScript.generated.ts`，`npm run check:runtime` 在根校验中比对生成结果；修改 `runtimeProgram` 等运行时源码（含投影或 DOM 结构）后必须重新生成并提交，当输出、投影或 DOM 结构变化时同时同步渲染骨架、fixtures/渲染基线与相关测试。
+- 模型供应商与模型的思考强度能力来自 `models.dev` 目录：随包快照 `packages/core/data/models-dev.snapshot.json.gz` 由 `npm run gen:ai-catalog` 生成已提交的 `packages/core/src/services/aiCatalog.generated.ts`，`npm run check:ai-catalog` 校验生成物；更新随包快照用生成脚本的 `--update` 并提交快照与生成物。在线服务通过共享构造器从目录源刷新并缓存，失败时保留当前目录。能力判断、保存校验与预算解析统一走核心目录解析，不在 UI、服务端或协议层按服务商、主机名或模型名写特例。
 - UI 只通过注入的应用服务访问数据与平台能力，不直接 `fetch`/XHR、不直接访问 SQLite、不直接读写浏览器存储或调用 Capacitor 插件，也不直接 import `@tripatlas/sync` 的操作信封、发件箱或合并引擎。共享 UI 只使用注入的共享领域/在线扩展服务、`AuthPort` 与会话/能力上下文，不直接 import `apps/web` 或 `apps/mobile` 的数据层、API 模块或适配器。
-- 页面入口由能力档案决定：未绑定本地空间的能力由 `createCapabilityProfile('local')` 声明，云模式由 `createCapabilityProfile('cloud')` 声明；绑定并处于统一账号会话时，移动入口从服务端 `GET /api/capabilities` 获取账号与计划级能力清单，用 `withServerCapabilities()` 合并后动态裁剪路由与导航；解绑或退出后回退本地静态档案。统一账号会话由设备凭证经 `POST /api/auth/device-session` 换取普通会话，在线扩展适配器复用该会话并通过同步 HTTP 通道访问服务端。在线专属能力（账号登录/注册、邀请协作、公开分享链接、平台管理、平台 AI 配额、MCP 等）只在能力存在且对应扩展端口注入时出现。账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不在页面复制资格矩阵或判断是否处于 Capacitor 环境来隐藏按钮。
+- 页面入口由能力档案决定：本地/云静态档案由 `createCapabilityProfile()` 声明；绑定并处于统一账号会话后，移动入口读取服务端 `GET /api/capabilities` 并用 `withServerCapabilities()` 合并后动态裁剪路由与导航，解绑或退出后回退本地静态档案。在线专属能力（账号登录/注册、邀请协作、公开分享链接、平台管理、平台 AI 配额、MCP 等）只在能力存在且对应扩展端口注入时出现。账号计划库同步作为本地空间的显式扩展能力接入后，页面根据核心返回的同步状态/可执行操作决定绑定、退出、解绑与冲突解决入口，不复制资格矩阵，也不判断是否处于 Capacitor 环境来隐藏按钮。
 
 ## 本地运行、生命周期与隔离
 
@@ -68,7 +77,7 @@
 - 打开数据库、迁移或创建服务失败时，启动流程必须抛出明确错误并停止加载业务数据；禁止吞掉错误后以空库继续启动，禁止自动删除或重建数据库。`apps/mobile/src/main.tsx` 负责展示启动失败原因。
 - 用户数据写入必须经过业务用例并提交到 SQLite/附件目录后才算完成；不要依赖常驻后台进程执行未等待的写操作。WebView 重建或进程被回收后，已提交的数据必须保留。
 - 应用操作与文件读写失败、外部地图/AI 失败分开提示；外部服务不可用不能导致本地数据不可读或阻塞核心操作。
-- 网络状态只通过 `PlatformAdapter` 的 `isOnline`/`subscribeOnline` 获取；移动端适配器使用 `@capacitor/network`，UI 不直接依赖 `navigator.onLine` 或窗口 `online/offline` 事件。
+- 网络状态能力由 `PlatformAdapter` 的 `isOnline`/`subscribeOnline` 提供（移动端使用 `@capacitor/network`）；存量直接监听随改动迁移，不新增直接依赖 `navigator.onLine` 或窗口 `online/offline` 事件的逻辑。
 
 ## 原生桥接规则
 
@@ -90,8 +99,8 @@
 
 ## 数据、迁移、备份与安全
 
-- 本地业务表结构、迁移和查询全部由 `packages/local-data` 管理，页面与 `packages/core` 不持有 SQL。迁移定义在 `LOCAL_MIGRATIONS`，每个版本在事务中执行并写入 `PRAGMA user_version`；结构基线在单个版本内一次建好，结构变更直接更新基线与对应测试。改动业务表时同步更新 `LOCAL_TABLES`、`LOCAL_TABLE_COLUMNS` 与相应测试。版本不可变（`plans.active_version_id` 单指针、派生版本与墓碑）、统一成员/附件/账单模型与 `importLevel` 规则等长期约束见 `docs/sync-design.md` §9.6。
-- 已有数据库需要升级时，先通过 `VACUUM INTO` 在应用私有 `no_backup/triatlas` 目录生成可恢复副本 `tripatlas_workspace_backup_before_v<目标版本>_<时间戳>.db`，再执行迁移（按前缀保留最近 3 份备份）。备份或迁移失败时抛出中文错误并停止服务启动，保留原数据库与备份，提示用户不要卸载或清除应用数据。
+- 本地业务表结构、迁移和查询全部由 `packages/local-data` 管理，页面与 `packages/core` 不持有 SQL。迁移定义在 `LOCAL_MIGRATIONS`，每个版本在事务中执行并写入 `PRAGMA user_version`；已发布迁移不修改，新的结构变更追加迁移版本并同步对应测试。改动业务表时同步更新 `LOCAL_TABLES`、`LOCAL_TABLE_COLUMNS` 与相应测试。版本不可变（`plans.active_version_id` 单指针、派生版本与墓碑）、统一成员/附件/账单模型与 `importLevel` 规则等长期约束见 `docs/sync-design.md` §9.6。
+- 已有数据库需要升级时，先通过 `VACUUM INTO` 在应用私有 `no_backup/triatlas` 目录生成可恢复副本 `triatlas_workspace_<清理后的空间 ID>_backup_before_v<最新迁移版本>_<时间戳>.db`，再执行迁移（按前缀保留最近 3 份备份）。备份或迁移失败时抛出中文错误并停止服务启动，保留原数据库与备份，提示用户不要卸载或清除应用数据。
 - 数据库备份由 `createSqliteBackupPort` 生成一致快照（`format: "tripatlas-local-backup"`，`formatVersion: 2`），在事务内按列白名单读取业务数据，并把可读取的附件文件以 Base64 内嵌到 `files`；元数据存在但内容未取回的活跃附件记录在 `missingFiles`。不允许在数据库运行期间直接复制数据库与 WAL 文件作为备份。
 - 恢复只接受 `formatVersion: 2`，拒绝其它版本；`missingFiles` 记录元数据存在但内容未取回的附件，允许仅元数据恢复。恢复前校验表名、列白名单、附件大小与哈希，拒绝重复/未知/矛盾文件；恢复时先缓存现有附件，写入新附件并在事务中替换数据库，任一步失败都要回滚数据库并恢复原有附件。恢复与清空同时清理 `SYNC_TABLES`，得到未绑定空间。
 - 附件元数据存 SQLite，文件实际存放在应用私有目录 `files/triatlas/attachments`。单个附件最大 5 MiB，写入前校验所属计划与账单未删除、清理文件名并检查 MIME；文件写入失败时回滚元数据。删除数据或清空空间时同时清理不再引用的附件文件。
@@ -105,34 +114,12 @@
 - `apps/web` 保持现有在线功能与接口契约。共享 UI 位于 `packages/ui`，只使用注入端口；Web 适配器位于 `apps/web/src/services/http/`，统一负责请求传输、wire ↔ 领域映射、错误映射为 `OnlineApiError`、鉴权与分享口令请求头、会话恢复和请求取消，不新增页面/组件/hooks 兼容包装或独立数据访问门面副本。
 - Web 的 API 基地址来自 `VITE_API_BASE_URL`（空值表示同源，绝对地址需服务端配置 `CORS_ORIGINS`，相对路径用于反向代理）；下载与导出地址必须与所选基地址一致。
 - Web 生产构建与开发模式要求配置一组在线地图凭证（高德或腾讯）；测试模式跳过凭证校验，组件测试应为地图适配器提供替身或走降级路径。
-- 共享 UI 与各宿主的测试走生产同路径装配；关键页面保留桌面布局与移动端 WebView 的视觉/截图、触摸尺寸、安全区、键盘、返回键、离线与冷启动验收。
+- 共享 UI 与各宿主的测试走生产同路径装配；jsdom 测试不能证明真实布局，真实渲染与宿主布局需用视觉、设备冒烟或人工复核覆盖。
 
 ## 验证
 
-直接执行根验证或对应工作区命令，无需预先构建内部包：
+执行入口、命令与各工具覆盖范围以 `package.json` scripts、各工作区 scripts、`.github/workflows/*` 与对应 README 为准，无需预构建内部包。按改动面选择定向测试与仓库校验，并如实说明未执行或未覆盖的验证：
 
-| 命令 | 用途 |
-| --- | --- |
-| `npm ci` | 按锁文件安装依赖（Node.js 24+）。 |
-| `npm run verify` | 根校验：typecheck、lint、运行时脚本校验、AI 模型目录生成物校验、全部工作区测试、发布脚本测试、仓库卫生检查与架构门禁。 |
-| `npm run check:architecture` | 架构门禁：无 Web 兼容包装/第二套 UI 壳、共享 UI 不直连浏览器宿主 API、无硬编码颜色、权限映射引用 core、移动端挂载共享应用根。 |
-| `npm run gen:runtime` | 重新生成 `packages/core/src/renderer/runtimeScript.generated.ts`。 |
-| `npm run check:runtime` | 校验已提交的运行时脚本与源码生成结果一致。 |
-| `npm run gen:ai-catalog` | 从已提交的 `models.dev` 快照重新生成思考强度能力目录。 |
-| `npm run check:ai-catalog` | 校验已提交的 AI 能力目录与快照生成结果一致。 |
-| `TEST_DATABASE_URL=postgres://... npm test --workspace=@tripatlas/server` | 额外执行 PostgreSQL 迁移集成测试；未设置时仅执行 SQLite 集成测试。 |
-| `npm run check:hygiene` | 扫描受版本控制的文本，拦截本机绝对路径、用户目录与模型密钥。 |
-| `npm run clean` | 按白名单删除可再生的构建、视觉回归与 Android 同步/构建产物；`-- --dry-run` 只列出目标。 |
-| `npm run typecheck --workspace=@tripatlas/<包>` | 单包类型检查。 |
-| `npm test --workspace=@tripatlas/<包>` | 单包测试；`@tripatlas/web` 测试不需要地图密钥。 |
-| `npm test --workspace=@tripatlas/sync` | 共享同步内核测试（规范寄存器、因果、合并、fork、协议、资格条件与错误码覆盖）。 |
-| `npm test --workspace=@tripatlas/core` | 领域核心测试（含 `test/sync/` 下的错误文案、冲突视图模型、能力矩阵与用户文案）。 |
-| `npm run build --workspace=@tripatlas/server` | 用 esbuild 打包服务端入口（含迁移、备份与受控恢复 CLI）并复制 SQL 迁移文件。 |
-| `npm run build --workspace=@tripatlas/web` | Web 生产构建（需要地图凭证）。 |
-| `npm run build --workspace=@tripatlas/mobile` | 构建移动端 Web 资源。 |
-| `npm run cap:sync --workspace=@tripatlas/mobile` | 构建并同步 Web 资源到 Android 工程。 |
-| `npm run android:assemble --workspace=@tripatlas/mobile` | 同步后构建 Android debug APK。 |
-
-- 本地 SQLite 改动至少运行 `npm test --workspace=@tripatlas/local-data`；该测试使用真实 Node SQLite 驱动覆盖迁移、事务、合同、备份与附件。服务端改动运行 `npm test --workspace=@tripatlas/server`，并保持 PostgreSQL/SQLite 兼容的 SQL 约束；设置 `TEST_DATABASE_URL` 时还必须通过 PostgreSQL 迁移/嵌套事务/实例锁集成测试。同步相关改动还要运行 `npm test --workspace=@tripatlas/sync` 与 `npm test --workspace=@tripatlas/core`，覆盖：未绑定本地行为不变、资格条件与能力矩阵、绑定确认/错误文案/冲突视图模型、备份剥离绑定与同步元数据、服务端单实例锁丢失拒绝写入、`instance_id`/`epoch` 比对与受控恢复（含 `epoch = max(控制值, DB 值, 备份值) + 1`、撤销会话/MCP 令牌/分享链接、轮换分享令牌盐、写审计）以及备份缺失/损坏/哈希校验；最后执行根 `npm run verify`。
-- 真机/模拟器验证：安装 debug APK 后强制停止并重启，确认数据保留；断开网络确认本地读写正常且外部能力明确降级；连接网络验证地图与 AI；可通过 `adb logcat` 查看 `[PROBE]` 标记的启动与诊断日志。
+- 行为改动由相关测试锁定；测试与基线是行为证据，不得为通过实现而弱化。修复优先附可复现的回归测试；自动化无法覆盖的真实渲染、设备或宿主行为，使用对应的视觉、设备验证或人工复核。
+- 数据、服务端、同步与共享 UI 改动需覆盖各自层级的约束与关键回归点，运行相关包测试并以仓库校验收口；视觉与移动端布局使用对应工具文档规定的固定环境与基线流程。
 - iOS 与桌面端宿主暂不纳入当前方案，不维护独立 CI/发布流水线，仅保留骨架代码与本地静态测试；两端复用共享 UI 与端口，不新增业务页面或复制业务规则；桌面端后续按 TODO 中的 Electron 方案重构。版本号统一来自根 `package.json`，后续补齐客户端能力时以 Android 为功能基线。

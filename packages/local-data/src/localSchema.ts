@@ -422,6 +422,15 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX idx_local_drafts_author ON drafts (author_account_id, plan_id)`,
     ],
   },
+  {
+    version: 4,
+    name: 'archive_metadata',
+    statements: [
+      `ALTER TABLE itinerary_versions ADD COLUMN archive_kind TEXT`,
+      `ALTER TABLE itinerary_versions ADD COLUMN archive_name TEXT`,
+      `ALTER TABLE itinerary_versions ADD COLUMN archive_trigger TEXT`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -489,7 +498,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'id', 'plan_id', 'kind', 'version_no', 'display_order', 'data_json', 'phases_json', 'fingerprint',
     'contract_version', 'renderer_version', 'source', 'import_level', 'import_report_json',
     'derived_from_version_id', 'created_by', 'note', 'title', 'day_count', 'deleted_at',
-    'created_at',
+    'created_at', 'archive_kind', 'archive_name', 'archive_trigger',
   ],
   expenses: [
     'id', 'plan_id', 'occurred_on', 'phase_id', 'phase_auto', 'category',

@@ -18,8 +18,6 @@ export interface DraftConflictNoticeProps {
 
 /** 版本冲突提示卡。 */
 export function DraftConflictNotice({
-  baseVersionNo,
-  currentVersionNo,
   compareTarget,
   onCompareTargetChange,
 }: DraftConflictNoticeProps): JSX.Element {
@@ -29,7 +27,7 @@ export function DraftConflictNotice({
     <section
       className="ta-conflict-card ta-conflict-card--compact"
       role="region"
-      aria-label="版本冲突说明"
+      aria-label="对比基准说明"
       data-testid="draft-review-conflict"
     >
       <div className="ta-conflict-card__head">
@@ -38,11 +36,11 @@ export function DraftConflictNotice({
         </span>
         <div className="ta-conflict-card__copy">
           <div className="ta-conflict-card__title-row">
-            <h3 className="ta-conflict-card__title">草稿基于旧版本 v{baseVersionNo}</h3>
-            <span className="ta-conflict-card__status">当前正式版本已是 v{currentVersionNo}</span>
+            <h3 className="ta-conflict-card__title">当前行程在草稿创建后已有更新</h3>
+            <span className="ta-conflict-card__status">应用时会自动合并</span>
           </div>
           <p className="ta-conflict-card__desc">
-            采纳后会整份替换当前 v{currentVersionNo}（生成 v{currentVersionNo + 1}），与草稿不同的内容会被覆盖。
+            可以切换对比基准查看草稿原来改了什么；同一处两边改得不一样时，应用前由你选择保留哪一边。
           </p>
         </div>
       </div>
@@ -71,7 +69,7 @@ export function DraftConflictNotice({
               {currentSelected ? <Icon name="check" size={14} /> : null}
             </span>
             <span className="ta-conflict-option__text">
-              <b>当前 v{currentVersionNo}</b>
+              <b>当前行程</b>
               <small>看会覆盖什么</small>
             </span>
           </button>
@@ -89,7 +87,7 @@ export function DraftConflictNotice({
               {baseSelected ? <Icon name="check" size={14} /> : null}
             </span>
             <span className="ta-conflict-option__text">
-              <b>原基准 v{baseVersionNo}</b>
+              <b>创建草稿时的行程</b>
               <small>看草稿原来改了什么</small>
             </span>
           </button>

@@ -57,22 +57,15 @@ export { SyncConflictEntry, type SyncConflictEntryProps } from './components/Syn
 export { DraftsTab } from './pages/DraftsTab.js';
 export { ExpenseTab, type ExpenseTabProps } from './pages/ExpenseTab.js';
 export { ItineraryTab, type ItineraryTabProps } from './pages/ItineraryTab.js';
+export {
+  ItineraryCanvas,
+  tripWithAddedPlace,
+  type ItineraryCanvasProps,
+  type ItineraryApply,
+} from './components/ItineraryCanvas.js';
 export { AiDrawer, type AiDrawerProps } from './components/AiDrawer.js';
 export { ImportPage } from './pages/ImportPage.js';
 export { DraftWorkspacePage } from './pages/DraftWorkspacePage.js';
-export {
-  DraftReview,
-  draftSourceLabel,
-  type DraftCompareTarget,
-  type DraftReviewProps,
-} from './components/DraftReview.js';
-export {
-  DraftActionBar,
-  buildRejectReply,
-  rejectedPartsText,
-  type DraftActionBarProps,
-} from './components/DraftActionBar.js';
-export { DraftChangeList, type DraftChangeListProps } from './components/DraftChangeList.js';
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
 export { SettingsPage } from './pages/SettingsPage.js';
@@ -84,7 +77,13 @@ export * from './lib/emptyTrip.js';
 export { ExpenseForm, type ExpenseFormProps } from './components/ExpenseForm.js';
 export { PlatformDatePicker, type PlatformDatePickerProps } from './components/PlatformDatePicker.js';
 export { ReceiptDialog, type ReceiptDialogProps } from './components/ReceiptDialog.js';
-export { AddPlaceSheet, type AddPlaceSheetProps } from './components/AddPlaceSheet.js';
+export {
+  AddPlaceSheet,
+  ADD_PLACE_PERIOD_OPTIONS,
+  type AddPlaceInput,
+  type AddPlacePeriod,
+  type AddPlaceSheetProps,
+} from './components/AddPlaceSheet.js';
 export { PlaceDetailPanel, type PlaceDetailPanelProps } from './components/PlaceDetailPanel.js';
 export { SegmentDetailPanel, type SegmentDetailPanelProps } from './components/SegmentDetailPanel.js';
 export {
@@ -156,7 +155,6 @@ export {
   type RecordOverlayProps,
 } from './components/RecordOverlay.js';
 export { TeamTab, type TeamTabProps } from './pages/TeamTab.js';
-export { VersionSwitcher, type VersionSwitcherProps } from './components/VersionSwitcher.js';
 export { SettlementPanel, type SettlementPanelProps } from './components/SettlementPanel.js';
 export { Timeline, type TimelineProps } from './components/Timeline.js';
 export { AdminAiSettings } from './components/AdminAiSettings.js';

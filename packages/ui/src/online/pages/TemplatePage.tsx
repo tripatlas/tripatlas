@@ -299,8 +299,8 @@ export function TemplatePage(): JSX.Element {
             <ExternalAiSteps
               steps={
                 mcpEnabled && externalChannel === 'mcp'
-                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页确认采纳']
-                  : ['复制生成提示词', 'AI 返回完整行程 JSON', '粘贴 JSON 预览并采纳']
+                  ? ['连接 MCP 并复制提示词', 'AI 调用工具提交待审草稿', '到草稿页确认应用到当前行程']
+                  : ['复制生成提示词', 'AI 返回完整行程 JSON', '粘贴 JSON 预览并应用']
               }
               active={copied === 'generation-prompt' || copied === 'mcp-prompt' ? 1 : 0}
               testId="template-steps"
@@ -397,11 +397,11 @@ export function TemplatePage(): JSX.Element {
                 />
                 {summary && summary.latest_version_no > 0 ? (
                   <p className="ta-small ta-muted" style={{ marginTop: 10 }} data-testid="template-mcp-existing-note">
-                    该计划已有行程（v{summary.latest_version_no}）：AI 会按计划资料生成一份新的整份草稿，采纳后替换当前版本；不会自动修改正式行程。
+                    该计划已有行程：AI 会按计划资料生成一份新的整份草稿，应用到当前行程时才会更新；不会自动修改当前行程。
                   </p>
                 ) : null}
                 <p className="ta-small ta-muted" style={{ marginTop: 10 }}>
-                  AI 提交后会返回评审链接，也可以回到计划页的「草稿」Tab 里确认采纳。
+                  AI 提交后会返回评审链接，也可以回到计划页的「草稿」Tab 里确认应用到当前行程。
                 </p>
               </Paper>
               {mcpPromptDirty ? (

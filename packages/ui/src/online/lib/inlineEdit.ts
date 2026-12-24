@@ -9,8 +9,8 @@
  * | 粒度 | 实现 |
  * |---|---|
  * | 文字级 | 点击 `[data-eid]` 且 `describeEid.editable === true` → 原地把文本宿主换成 `<input>` |
- * | 当天备注 | 点卡片底部的备注条或页脚「＋ 备注」→ 多行编辑（保存/取消/删除），无备注也可新增 |
- * | 结构级 | 地点 chip 拖拽（同天重排 / 跨天移动）、「＋ 添加地点」（回调宿主打开平台添加弹层，可选上午/下午/晚上，默认下午）、交通方式标签循环切换 |
+ * | 当天备注 | 点卡片底部的备注条或页脚「添加备注」→ 多行编辑（失焦保存，可删除），无备注也可新增 |
+ * | 结构级 | 地点 chip 拖拽（同天重排 / 跨天移动）、「添加地点」（回调宿主打开平台添加弹层，默认时段未定）、交通方式标签循环切换 |
  * | 属性级 | 点击地点 chip → 回调宿主打开详情抽屉 |
  *
  * 【三条硬约束】
@@ -46,6 +46,9 @@ export const ADD_PLACE_SLOT_TESTID = 'ti-edit-add-slot';
 /** 添加地点弹层里的确认按钮 `data-testid`。 */
 export const ADD_PLACE_CONFIRM_TESTID = 'ti-edit-add-confirm';
 
+/** 添加地点弹层里的备注输入框 `data-testid`。 */
+export const ADD_PLACE_NOTE_TESTID = 'ti-edit-add-note-input';
+
 /** 文字级编辑输入框 `data-testid`。 */
 export const TEXT_INPUT_TESTID = 'ti-edit-text-input';
 
@@ -58,17 +61,15 @@ export const DAY_NOTE_EDITOR_TESTID = 'ti-edit-note-editor';
 /** 当天备注多行输入框 `data-testid`。 */
 export const DAY_NOTE_INPUT_TESTID = 'ti-edit-note-input';
 
-/** 当天备注保存按钮 `data-testid`。 */
-export const DAY_NOTE_SAVE_TESTID = 'ti-edit-note-save';
-
-/** 当天备注取消按钮 `data-testid`。 */
-export const DAY_NOTE_CANCEL_TESTID = 'ti-edit-note-cancel';
-
 /** 当天备注删除按钮 `data-testid`。 */
 export const DAY_NOTE_DELETE_TESTID = 'ti-edit-note-delete';
 
 /** 地点 / 交通行右上角的编辑图标 `data-testid`（仅编辑模式注入）。 */
 export const EDIT_ROW_TESTID = 'ti-edit-row-edit';
+
+/** 拖拽排序把手标记（实例注入，cleanup 时按属性移除）。 */
+export const DRAG_HANDLE_ATTRIBUTE = 'data-ti-edit-drag-handle';
+export const DRAG_HANDLE_TESTID = 'ti-edit-drag-handle';
 
 /** 宿主注入节点的标记属性（cleanup 时整体扫掉）。**只标我们自己造的节点**。 */
 const INJECTED_ATTRIBUTE = 'data-ti-edit';
@@ -90,6 +91,8 @@ export interface InlineEditHandlers {
   onTextCommit: (eid: string, text: string) => void;
   /** 同一天内重排地点。 */
   onReorder: (dayNo: number, fromIndex: number, toIndex: number) => void;
+  /** 同一天内按稳定地点 key 重排（优先于 onReorder，不受合成地点影响）。 */
+  onReorderPlaces?: (dayNo: number, fromKey: string, targetKey: string) => void;
   /** 跨天移动地点。 */
   onMoveToDay: (fromDayNo: number, placeKey: string, toDayNo: number) => void;
   /** 点页脚「+ 添加地点」→ 宿主打开平台添加弹层（名称与时段由弹层收集）。 */
@@ -199,6 +202,53 @@ function textHostOf(anchor: Element): HTMLElement | null {
  * @param getData 取当前数据
  * @returns 拖拽源描述（不在地点 chip 上、或数据里找不到该 key 时返回 `null`）
  */
+/** 把编译器为当晚住宿自动补出的地点节点标记为不可排序（它不是用户步骤，没有可移动的 step）。 */
+function markSyntheticStayRows(card: Element): void {
+  for (const mini of card.querySelectorAll('.mini[data-segment-id^="__stay-"]')) {
+    const toKey = mini.getAttribute('data-to') ?? '';
+    const segNode = mini.closest('.livenode');
+    let next = segNode?.nextElementSibling ?? null;
+    while (next) {
+      if (next.getAttribute('data-kind') === 'spot') {
+        const row = next.querySelector('.nodebody[data-place-key]');
+        if (row && toKey !== '' && row.getAttribute('data-place-key') === toKey) {
+          next.setAttribute('data-ti-synthetic-stay', '1');
+        }
+        break;
+      }
+      if (next.getAttribute('data-kind') !== 'slot') break;
+      next = next.nextElementSibling;
+    }
+  }
+  for (const node of card.querySelectorAll('.livenode[data-kind="spot"]')) {
+    const key = node.getAttribute('data-live-node') ?? '';
+    if (key.includes('-__stay-')) node.setAttribute('data-ti-synthetic-stay', '1');
+  }
+}
+
+/** 卡片内真实地点 chip 元素（按 DOM 顺序，排除住宿自动节点、合成地点与重复 key）。 */
+function realSpotElements(card: Element | null): HTMLElement[] {
+  if (!card) return [];
+  const out: HTMLElement[] = [];
+  const seen = new Set<string>();
+  for (const spot of card.querySelectorAll<HTMLElement>('.nodebody[data-place-key] .spot[data-key]')) {
+    const key = spot.getAttribute('data-key') ?? '';
+    if (key === '' || key.startsWith('__') || seen.has(key)) continue;
+    const node = spot.closest('.livenode');
+    if (node?.hasAttribute('data-ti-synthetic-stay') || spot.closest('[data-ti-synthetic-stay]')) continue;
+    seen.add(key);
+    out.push(spot);
+  }
+  return out;
+}
+
+/** 卡片内真实地点 chip 的 key 顺序（只取可排序的地点行，排除住宿自动节点、交通段端点与合成地点）。 */
+function realSpotKeys(card: Element | null): string[] {
+  return realSpotElements(card)
+    .map((spot) => spot.getAttribute('data-key') ?? '')
+    .filter((key) => key !== '');
+}
+
 function resolveSpot(target: Element | null, getData: () => TripData | null): DragSource | null {
   const spot = target?.closest?.('.spot[data-key]');
   if (!spot) return null;
@@ -229,9 +279,9 @@ export function attachInlineEdit(
 
   let dragSource: DragSource | null = null;
   let suppressClick = false;
-  /** 触屏拖拽结束后短暂吞掉补发的 click（时间戳毫秒）。 */
+  /** 拖拽结束后短暂吞掉补发的 click（时间戳毫秒）。 */
   let pointerSuppressClickUntil = 0;
-  /** 触屏长按拖拽状态（鼠标仍走原生 HTML5 drag/drop）。 */
+  /** 按住拖拽状态（鼠标、触屏、手写笔统一走指针事件，不再使用可见的上下按钮）。 */
   let pointerDrag: {
     pointerId: number;
     source: DragSource;
@@ -241,12 +291,17 @@ export function attachInlineEdit(
     x: number;
     y: number;
     active: boolean;
+    handle: boolean;
+    pointerType: string;
     timer: unknown;
+    autoScrollTimer: unknown;
     ghost: HTMLElement | null;
-    dropTarget: Element | null;
+    dropLine: HTMLElement | null;
+    dropCard: Element | null;
   } | null = null;
-  const POINTER_HOLD_MS = 320;
+  const POINTER_HOLD_MS = 280;
   const POINTER_SLOP_PX = 8;
+  const POINTER_MOUSE_SLOP_PX = 4;
   let activeInput: HTMLInputElement | null = null;
   let activeNote: {
     dayNo: number;
@@ -265,8 +320,10 @@ export function attachInlineEdit(
    * @param card 日卡片
    */
   const decorateCard = (card: Element): void => {
+    markSyntheticStayRows(card);
     for (const spot of card.querySelectorAll('.spot[data-key]')) {
-      if (spot.getAttribute('draggable') !== 'true') spot.setAttribute('draggable', 'true');
+      if (spot.closest('[data-ti-synthetic-stay]')) continue;
+      spot.removeAttribute('draggable');
       spot.setAttribute(DRAGGABLE_ATTRIBUTE, 'spot');
     }
 
@@ -275,6 +332,7 @@ export function attachInlineEdit(
     // 「+」挂在当天卡片页脚（行程没有单独的「看点」区块）。
     const box = card.querySelector('.dayfoot');
     if (!box) return;
+    // 每天只有一个带可见文字标签的「添加地点」入口（不做仅图标「+」）。
     if (!box.querySelector(`[data-testid="${ADD_PLACE_TESTID}"]`)) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -285,9 +343,13 @@ export function attachInlineEdit(
       button.setAttribute('title', '添加地点');
       button.setAttribute('aria-label', `给第 ${dayNo} 天添加地点`);
       button.appendChild(createPlusIcon());
+      const label = document.createElement('span');
+      label.className = 'ti-edit-add__label';
+      label.textContent = '添加地点';
+      button.appendChild(label);
       box.appendChild(button);
     }
-    // 没有当天备注时，在页脚提供「＋ 备注」入口（有备注时点击备注条本身即可编辑）。
+    // 没有当天备注时，在页脚提供「添加备注」入口（有备注时点击备注条本身即可编辑）。
     if (
       !card.querySelector('.daynote') &&
       !box.querySelector(`[data-testid="${DAY_NOTE_ADD_TESTID}"]`)
@@ -298,25 +360,58 @@ export function attachInlineEdit(
       noteButton.setAttribute('data-testid', DAY_NOTE_ADD_TESTID);
       noteButton.setAttribute(INJECTED_ATTRIBUTE, 'add-note');
       noteButton.setAttribute('data-day-no', String(dayNo));
-      noteButton.setAttribute('title', '添加当天备注');
+      noteButton.setAttribute('title', '添加备注');
       noteButton.setAttribute('aria-label', `给第 ${dayNo} 天添加备注`);
-      noteButton.textContent = '＋ 备注';
+      noteButton.textContent = '添加备注';
       noteButton.style.cssText = INJECTED_STYLE;
       box.appendChild(noteButton);
     }
+
+    // 顺序索引只统计真实地点：渲染器会在卡片里插入起点 `__origin`、住宿等合成 spot，
+    // 直接按 `.spot` 全量取序号会让传给核心的索引整体错位，重排时报「拖拽位置无效」。
+    const spots = realSpotKeys(card);
 
     // 每行右上角（定位图标旁）注入编辑图标：地点行打开地点详情，交通行打开交通详情。
     // 编译器生成的合成地点 / 接驳段不提供编辑入口。
     for (const row of card.querySelectorAll<HTMLElement>('.nodebody[data-place-key]')) {
       const placeKey = row.getAttribute('data-place-key') ?? '';
       if (placeKey === '' || placeKey.startsWith('__')) continue;
+      const syntheticStay = Boolean(row.closest('[data-ti-synthetic-stay]'));
+      if (!syntheticStay && spots.includes(placeKey)) decorateRowDragHandle(row, dayNo, placeKey);
       decorateRowEdit(row, dayNo, 'spot', placeKey, '编辑地点');
+    }
+    for (const row of card.querySelectorAll<HTMLElement>('.nodebody[data-place-key]')) {
+      if (!row.closest('[data-ti-synthetic-stay]')) continue;
+      row.querySelector(`[${DRAG_HANDLE_ATTRIBUTE}]`)?.remove();
     }
     for (const mini of card.querySelectorAll<HTMLElement>('.mini[data-segment-id]')) {
       const segmentId = mini.getAttribute('data-segment-id') ?? '';
       if (segmentId === '' || segmentId.startsWith('__')) continue;
       decorateRowEdit(mini, dayNo, 'segment', segmentId, '编辑交通');
     }
+  };
+
+  /** 在地点 chip 前补一个拖拽把手（仅真实地点；按住拖动或键盘上下键排序）。 */
+  const decorateRowDragHandle = (row: HTMLElement, dayNo: number, placeKey: string): void => {
+    if (row.querySelector(`[${DRAG_HANDLE_ATTRIBUTE}]`)) return;
+    const spot = row.querySelector('.spot[data-key]');
+    if (!spot) return;
+    const handle = document.createElement('span');
+    handle.className = 'ti-edit-drag-handle';
+    handle.setAttribute(DRAG_HANDLE_ATTRIBUTE, '1');
+    handle.setAttribute('data-testid', DRAG_HANDLE_TESTID);
+    handle.setAttribute('data-place-key', placeKey);
+    handle.setAttribute('data-day-no', String(dayNo));
+    handle.setAttribute('role', 'button');
+    handle.setAttribute('tabindex', '0');
+    handle.setAttribute('aria-label', `拖动排序：${spot.textContent?.trim() || placeKey}（也可按上下方向键移动）`);
+    handle.setAttribute('title', '按住拖动排序');
+    const dots = document.createElement('span');
+    dots.className = 'ti-edit-drag-dots';
+    dots.setAttribute('aria-hidden', 'true');
+    handle.appendChild(dots);
+    // 放在地点 chip 内部最前面：跟随 chip 的行内布局，不会把整行撑成两块。
+    spot.insertBefore(handle, spot.firstChild);
   };
 
   /** 在卡片右上角操作槽里补上编辑图标（幂等）。 */
@@ -385,7 +480,10 @@ export function attachInlineEdit(
    * @param eid 锚点
    */
   const startTextEdit = (anchor: Element, eid: string): void => {
-    if (activeInput) return;
+    if (activeInput) {
+      if (activeInput.isConnected) return;
+      activeInput = null;
+    }
     const host = textHostOf(anchor);
     if (!host) return;
 
@@ -426,16 +524,12 @@ export function attachInlineEdit(
 
     function onKeyDown(event: KeyboardEvent): void {
       event.stopPropagation();
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        finish(true);
-        return;
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        // 取消：把原宿主放回去，值保持原样。
-        finish(false);
-      }
+      // 单行文字：Enter 提交；输入法组合中的 Enter 只用于上屏，不提交。
+      if (event.key !== 'Enter') return;
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      finish(true);
+      // Esc 不再取消或还原文本：Esc 只用于关闭顶层弹层 / 菜单，已输入内容走 Enter 或失焦提交。
     }
 
     function onBlur(): void {
@@ -462,7 +556,10 @@ export function attachInlineEdit(
   };
 
   /**
-   * 打开某一天的备注编辑器（多行文本 + 保存/取消/删除）。
+   * 打开某一天的备注编辑器（多行文本，失焦自动保存，可删除）。
+   *
+   * 不提供「保存 / 取消」按钮与 Ctrl/⌘+Enter、Esc 快捷键：离开输入框即保存；
+   * Esc 只用于关闭顶层弹层 / 菜单，不会还原已保存文本。
    *
    * @param dayNo 行程日
    * @param host 已存在的备注条元素（无备注时为 `null`，编辑器追加到日卡片底部）
@@ -491,72 +588,60 @@ export function attachInlineEdit(
     textarea.setAttribute('data-testid', DAY_NOTE_INPUT_TESTID);
     textarea.setAttribute(INJECTED_ATTRIBUTE, 'note-input');
     textarea.style.cssText = NOTE_TEXTAREA_STYLE;
-
-    const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
-    const makeButton = (testId: string, label: string): HTMLButtonElement => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.setAttribute('data-testid', testId);
-      button.setAttribute(INJECTED_ATTRIBUTE, 'note-action');
-      button.textContent = label;
-      button.style.cssText = NOTE_ACTION_STYLE;
-      return button;
-    };
-    const saveButton = makeButton(DAY_NOTE_SAVE_TESTID, '保存');
-    const cancelButton = makeButton(DAY_NOTE_CANCEL_TESTID, '取消');
-    const deleteButton = makeButton(DAY_NOTE_DELETE_TESTID, '删除备注');
-    actions.appendChild(saveButton);
-    actions.appendChild(cancelButton);
-    if (originalNote.trim() !== '') actions.appendChild(deleteButton);
-    const hint = document.createElement('span');
-    hint.textContent = 'Ctrl/⌘ + Enter 保存 · Esc 取消';
-    hint.style.cssText = 'font-size:11px;opacity:.65;margin-left:auto;';
-    actions.appendChild(hint);
     editor.appendChild(textarea);
-    editor.appendChild(actions);
+
+    let lastCommitted = originalNote.trim();
+    if (lastCommitted !== '') {
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.setAttribute('data-testid', DAY_NOTE_DELETE_TESTID);
+      deleteButton.setAttribute(INJECTED_ATTRIBUTE, 'note-action');
+      deleteButton.textContent = '删除备注';
+      deleteButton.style.cssText = NOTE_ACTION_STYLE;
+      // 按下时不让 textarea 先失焦关闭编辑器（否则 click 落不到按钮上）。
+      for (const type of ['mousedown', 'pointerdown'] as const) {
+        deleteButton.addEventListener(type, (event) => event.preventDefault());
+      }
+      deleteButton.addEventListener('click', (event) => {
+        event.preventDefault();
+        finish(true);
+      });
+      actions.appendChild(deleteButton);
+      editor.appendChild(actions);
+    }
 
     // 编辑器内部点击/输入不参与根节点的事件分派（避免被当成行程正文点击）。
     for (const type of ['click', 'mousedown', 'pointerdown', 'input', 'keyup', 'keypress'] as const) {
       editor.addEventListener(type, (event) => event.stopPropagation());
     }
 
-    const finish = (save: boolean, remove = false): void => {
+    function finish(remove = false): void {
       if (activeNote?.editor !== editor) return;
       const value = remove ? '' : textarea.value.trim();
-      if (!save || (!remove && value === originalNote.trim())) {
+      if (value === lastCommitted) {
         closeNoteEditor();
         return;
       }
       try {
         options.onTextCommit(`day:${dayNo}:note`, value);
+        lastCommitted = value;
       } catch {
         // 校验失败时保持原数据，下面关闭编辑器会恢复被隐藏的原备注条。
       } finally {
         closeNoteEditor();
       }
-    };
-    saveButton.addEventListener('click', (event) => {
-      event.preventDefault();
-      finish(true);
-    });
-    cancelButton.addEventListener('click', (event) => {
-      event.preventDefault();
-      finish(false);
-    });
-    deleteButton.addEventListener('click', (event) => {
-      event.preventDefault();
-      finish(true, true);
-    });
+    }
+
     textarea.addEventListener('keydown', (event: KeyboardEvent) => {
+      // 只阻断冒泡到行程根节点；不拦截 Esc / 组合键，Esc 不取消已输入内容。
       event.stopPropagation();
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        finish(false);
-      } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        finish(true);
-      }
+    });
+    textarea.addEventListener('blur', (event: FocusEvent) => {
+      const next = event.relatedTarget;
+      if (next instanceof Node && editor.contains(next)) return;
+      finish();
     });
 
     if (noteHost) {
@@ -577,6 +662,60 @@ export function attachInlineEdit(
     }
   };
 
+  let editTrigger: HTMLButtonElement | null = null;
+
+  const removeEditTrigger = (): void => {
+    editTrigger?.remove();
+    editTrigger = null;
+  };
+
+  /** 用户主动点「编辑」后才进入文字编辑，避免浏览时误触。 */
+  const beginTextEdit = (anchor: Element, eid: string): void => {
+    const anchorEl = anchor instanceof HTMLElement ? anchor : null;
+    const noteMatch = /^day:(\d+):note$/.exec(eid);
+    if (noteMatch) {
+      const dayNo = Number(noteMatch[1]);
+      if (!Number.isInteger(dayNo) || dayNo < 1) return;
+      if (activeNote) {
+        if (activeNote.dayNo === dayNo && activeNote.editor.isConnected) {
+          activeNote.textarea.focus();
+          return;
+        }
+        if (!activeNote.editor.isConnected) closeNoteEditor();
+        else if (activeNote.dayNo === dayNo) return;
+      }
+      openNoteEditor(dayNo, anchorEl);
+      return;
+    }
+    startTextEdit(anchor, eid);
+  };
+
+  const showEditTrigger = (anchor: Element, eid: string): void => {
+    removeEditTrigger();
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ta-inline-edit-trigger';
+    button.setAttribute('data-testid', 'ti-inline-edit-trigger');
+    button.setAttribute(INJECTED_ATTRIBUTE, '');
+    button.setAttribute('aria-label', '编辑文字');
+    button.setAttribute('title', '编辑文字');
+    button.appendChild(createEditIcon());
+    const rect = anchor.getBoundingClientRect();
+    const left = Math.min(Math.max(rect.left + rect.width / 2, 36), Math.max(36, window.innerWidth - 36));
+    const top = rect.top >= 44 ? rect.top - 8 : rect.bottom + 8;
+    button.style.left = `${left}px`;
+    button.style.top = `${top}px`;
+    button.style.transform = top > rect.top ? 'translate(-50%, 0)' : 'translate(-50%, -100%)';
+    button.addEventListener('click', (triggerEvent) => {
+      triggerEvent.preventDefault();
+      triggerEvent.stopPropagation();
+      removeEditTrigger();
+      beginTextEdit(anchor, eid);
+    });
+    document.body.appendChild(button);
+    editTrigger = button;
+  };
+
   /**
    * 点击分派：注入 UI → 交通方式标签 → 地点 chip → 文字锚点（顺序即优先级）。
    *
@@ -585,6 +724,7 @@ export function attachInlineEdit(
   const onClick = (event: MouseEvent): void => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (editTrigger && target !== editTrigger && !editTrigger.contains(target)) removeEditTrigger();
 
     const addButton = target.closest(`[data-testid="${ADD_PLACE_TESTID}"]`);
     if (addButton instanceof HTMLElement) {
@@ -612,15 +752,20 @@ export function attachInlineEdit(
       event.preventDefault();
       const dayNo = Number(addNoteButton.getAttribute('data-day-no'));
       if (!Number.isInteger(dayNo) || dayNo < 1) return;
-      if (activeNote && activeNote.dayNo === dayNo) {
-        activeNote.textarea.focus();
-        return;
+      if (activeNote) {
+        if (activeNote.dayNo === dayNo && activeNote.editor.isConnected) {
+          activeNote.textarea.focus();
+          return;
+        }
+        if (!activeNote.editor.isConnected) closeNoteEditor();
+        else if (activeNote.dayNo === dayNo) return;
       }
       openNoteEditor(dayNo, null);
       return;
     }
-    // 自己注入的其它 UI（输入框等）不参与分派。
+    // 自己注入的其它 UI（输入框等）不参与分派；拖拽把手轻点不打开详情。
     if (target.closest(`[${INJECTED_ATTRIBUTE}]`)) return;
+    if (target.closest(`[${DRAG_HANDLE_ATTRIBUTE}]`)) return;
 
     // 交通方式标签：点一下循环切换（就地编辑，不用进"详情"）。
     const modeLabel = target.closest('.mini .mini-mode');
@@ -658,25 +803,19 @@ export function attachInlineEdit(
     const description = describeEid(data, eid);
     if (!description || !description.editable) return;
     event.preventDefault();
-    // 当天备注：走独立的多行编辑器（有备注时点备注条，没有备注时由「＋ 备注」注入入口打开）。
-    const noteMatch = /^day:(\d+):note$/.exec(eid);
-    if (noteMatch) {
-      const dayNo = Number(noteMatch[1]);
-      if (!Number.isInteger(dayNo) || dayNo < 1) return;
-      if (activeNote && activeNote.dayNo === dayNo) {
-        activeNote.textarea.focus();
-        return;
-      }
-      openNoteEditor(dayNo, anchor instanceof HTMLElement ? anchor : null);
-      return;
+    // 单击先出现「编辑」按钮，双击或点按钮才进入输入；避免阅读/滚动时误触。
+    if (event.detail >= 2) {
+      removeEditTrigger();
+      beginTextEdit(anchor, eid);
+    } else {
+      showEditTrigger(anchor, eid);
     }
-    startTextEdit(anchor, eid);
   };
 
   /** 开始拖拽：记录源位置（同天重排 / 跨天移动都要它）。 */
   const onDragStart = (event: DragEvent): void => {
     const source = resolveSpot(event.target as Element | null, options.getData);
-    if (!source || source.index < 0) return;
+    if (!source || source.index < 0 || source.placeKey.startsWith('__')) return;
     dragSource = source;
     suppressClick = true;
     const transfer = event.dataTransfer;
@@ -711,57 +850,185 @@ export function attachInlineEdit(
     }
   };
 
-  /** 把拖拽源落到目标元素上：同天 → 重排；跨天 → 移动到目标天末尾。 */
-  const applyDrop = (source: DragSource, target: Element | null): void => {
-    if (!target) return;
-    const overSpot = target.closest('.spot[data-key]');
-    const card =
-      overSpot?.closest('article.daycard[data-d]') ?? target.closest('article.daycard[data-d]');
-    if (!card) return;
+  interface DropPlan {
+    card: Element;
+    toDayNo: number;
+    keys: string[];
+    fromIndex: number;
+    finalIndex: number;
+    targetKey: string;
+    crossDay: boolean;
+    noop: boolean;
+    lineTop: number;
+    lineLeft: number;
+    lineWidth: number;
+  }
+
+  /**
+   * 根据指针位置算出落点与插入线：指针在目标地点上半部 → 插到它前面，下半部 → 后面。
+   * 同天重排最终位置与 core 的 key 重排语义（目标 key 最终落在目标原索引）一致。
+   */
+  const computeDropPlan = (source: DragSource, target: Element | null, y: number): DropPlan | null => {
+    if (!target) return null;
+    const hitSpot = target.closest<HTMLElement>('.spot[data-key]');
+    const card = hitSpot?.closest('article.daycard[data-d]') ?? target.closest('article.daycard[data-d]');
+    if (!card) return null;
     const toDayNo = Number(card.getAttribute('data-d'));
-    if (!Number.isInteger(toDayNo) || toDayNo < 1) return;
-
-    if (toDayNo !== source.dayNo) {
-      options.onMoveToDay(source.dayNo, source.placeKey, toDayNo);
-      return;
+    if (!Number.isInteger(toDayNo) || toDayNo < 1) return null;
+    const els = realSpotElements(card);
+    const keys = els.map((el) => el.getAttribute('data-key') ?? '').filter((key) => key !== '');
+    const rect = card.getBoundingClientRect();
+    const lineLeft = rect.left + 10;
+    const lineWidth = Math.max(0, rect.width - 20);
+    if (keys.length === 0) {
+      if (toDayNo === source.dayNo) return null;
+      return {
+        card,
+        toDayNo,
+        keys,
+        fromIndex: -1,
+        finalIndex: -1,
+        targetKey: '',
+        crossDay: true,
+        noop: false,
+        lineTop: rect.top + 14,
+        lineLeft,
+        lineWidth,
+      };
     }
-
-    const data = options.getData();
-    const day = data?.days.find((item) => item.day_no === toDayNo);
-    if (!day) return;
-    const targetKey = overSpot?.getAttribute('data-key') ?? '';
-    // 落在卡片空白处 = 挪到当天末尾。
-    const toIndex = targetKey === '' ? day.place_keys.length - 1 : day.place_keys.indexOf(targetKey);
-    if (toIndex < 0 || toIndex === source.index) return;
-    options.onReorder(toDayNo, source.index, toIndex);
+    let boundary: number;
+    const hitKey = hitSpot?.getAttribute('data-key') ?? '';
+    const hitIndex = keys.indexOf(hitKey);
+    if (hitIndex >= 0) {
+      const spotRect = els[hitIndex]!.getBoundingClientRect();
+      boundary = y >= spotRect.top + spotRect.height / 2 ? hitIndex + 1 : hitIndex;
+    } else {
+      boundary = keys.length;
+      for (let i = 0; i < keys.length; i += 1) {
+        const spotRect = els[i]!.getBoundingClientRect();
+        if (y < spotRect.top + spotRect.height / 2) {
+          boundary = i;
+          break;
+        }
+      }
+    }
+    const before = boundary <= 0;
+    const after = boundary >= keys.length;
+    const firstRect = els[0]!.getBoundingClientRect();
+    const lastRect = els[els.length - 1]!.getBoundingClientRect();
+    const lineTop = before
+      ? firstRect.top - 7
+      : after
+        ? lastRect.bottom + 7
+        : (els[boundary - 1]!.getBoundingClientRect().bottom + els[boundary]!.getBoundingClientRect().top) / 2;
+    if (toDayNo !== source.dayNo) {
+      return {
+        card,
+        toDayNo,
+        keys,
+        fromIndex: -1,
+        finalIndex: -1,
+        targetKey: '',
+        crossDay: true,
+        noop: false,
+        lineTop,
+        lineLeft,
+        lineWidth,
+      };
+    }
+    const fromIndex = keys.indexOf(source.placeKey);
+    if (fromIndex < 0) return null;
+    const finalIndex = boundary - (fromIndex < boundary ? 1 : 0);
+    const noop = finalIndex === fromIndex || finalIndex < 0 || finalIndex >= keys.length;
+    return {
+      card,
+      toDayNo,
+      keys,
+      fromIndex,
+      finalIndex,
+      targetKey: keys[finalIndex] ?? '',
+      crossDay: false,
+      noop,
+      lineTop,
+      lineLeft,
+      lineWidth,
+    };
   };
 
-  /** 落点：同天 → 重排；跨天 → 移动。 */
+  const applyDropPlan = (source: DragSource, plan: DropPlan | null): void => {
+    if (!plan) return;
+    if (plan.crossDay) {
+      if (plan.toDayNo !== source.dayNo) options.onMoveToDay(source.dayNo, source.placeKey, plan.toDayNo);
+      return;
+    }
+    if (plan.noop || plan.targetKey === '' || plan.targetKey === source.placeKey) return;
+    if (options.onReorderPlaces) {
+      options.onReorderPlaces(plan.toDayNo, source.placeKey, plan.targetKey);
+      return;
+    }
+    options.onReorder(plan.toDayNo, plan.fromIndex, plan.finalIndex);
+  };
+
+  /** 兼容旧 HTML5 drag/drop 事件（渲染器不再设置 draggable，仅作兜底）。 */
   const onDrop = (event: DragEvent): void => {
     const source = dragSource;
     dragSource = null;
     if (!source) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
-    // 合法落点才 preventDefault（与 dragover 的允许规则保持一致）。
-    const overSpot = target.closest('.spot[data-key]');
-    const card = overSpot?.closest('article.daycard[data-d]') ?? target.closest('article.daycard[data-d]');
-    if (!card) return;
+    // jsdom 或未提供指针坐标的拖放：按「拖到目标地点位置上」处理。
+    if (!(event.clientY > 0)) {
+      const targetSpot = target.closest('.spot[data-key]');
+      const card = target.closest('article.daycard[data-d]');
+      if (targetSpot && card) {
+        const toDayNo = Number(card.getAttribute('data-d'));
+        const targetKey = targetSpot.getAttribute('data-key') ?? '';
+        event.preventDefault();
+        if (toDayNo !== source.dayNo) {
+          options.onMoveToDay(source.dayNo, source.placeKey, toDayNo);
+        } else if (targetKey && targetKey !== source.placeKey) {
+          const keys = realSpotKeys(card);
+          const fromIndex = keys.indexOf(source.placeKey);
+          const toIndex = keys.indexOf(targetKey);
+          if (fromIndex >= 0 && toIndex >= 0) {
+            if (options.onReorderPlaces) options.onReorderPlaces(toDayNo, source.placeKey, targetKey);
+            else options.onReorder(toDayNo, fromIndex, toIndex);
+          }
+        }
+        return;
+      }
+    }
+    const rect = target.getBoundingClientRect?.();
+    const y = event.clientY > 0 ? event.clientY : (rect ? rect.bottom - 1 : 0);
+    const plan = computeDropPlan(source, target, y);
+    if (!plan) return;
     event.preventDefault();
-    applyDrop(source, target);
+    applyDropPlan(source, plan);
   };
 
-  /** 触屏拖拽：清掉高亮、ghost、计时器与拖拽 class。 */
+  /** 清掉落点指示线与跨天高亮。 */
+  const clearDropIndicator = (state: NonNullable<typeof pointerDrag>): void => {
+    state.dropCard?.classList.remove('ti-edit-drop-target');
+    state.dropCard = null;
+    state.dropLine?.remove();
+    state.dropLine = null;
+  };
+
+  /** 拖拽收尾：清掉高亮、ghost、插入线、计时器与拖拽 class。 */
   const clearPointerDragVisuals = (state: NonNullable<typeof pointerDrag>): void => {
     if (state.timer !== null) {
       globalThis.clearTimeout(state.timer as ReturnType<typeof globalThis.setTimeout>);
       state.timer = null;
     }
+    if (state.autoScrollTimer !== null) {
+      globalThis.clearInterval(state.autoScrollTimer as ReturnType<typeof globalThis.setInterval>);
+      state.autoScrollTimer = null;
+    }
     state.ghost?.remove();
     state.ghost = null;
-    state.spot?.classList.remove(DRAGGING_CLASS);
-    state.dropTarget?.classList.remove('ti-edit-drop-target');
-    state.dropTarget = null;
+    state.spot?.classList.remove(DRAGGING_CLASS, 'ti-edit-pressing');
+    clearDropIndicator(state);
+    document.body.classList.remove('ti-edit-drag-active');
     try {
       if (state.spot?.hasPointerCapture?.(state.pointerId)) {
         state.spot.releasePointerCapture(state.pointerId);
@@ -778,43 +1045,80 @@ export function attachInlineEdit(
     clearPointerDragVisuals(state);
   };
 
-  /** 触屏拖拽中给指针下方的合法落点加高亮。 */
-  const setPointerDropTarget = (state: NonNullable<typeof pointerDrag>, x: number, y: number): void => {
-    const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null;
-    const target = hit
-      ? (hit.closest('.spot[data-key]') ?? hit.closest('article.daycard[data-d]'))
-      : null;
-    if (state.dropTarget === target) return;
-    state.dropTarget?.classList.remove('ti-edit-drop-target');
-    state.dropTarget = target;
-    if (target && !target.classList.contains(DRAGGING_CLASS)) {
-      target.classList.add('ti-edit-drop-target');
+  /** 在插入位置画一条跟手的落点线；跨天时同时高亮目标日卡片。 */
+  const renderDropIndicator = (state: NonNullable<typeof pointerDrag>, plan: DropPlan | null): void => {
+    if (!plan || (!plan.crossDay && plan.noop)) {
+      clearDropIndicator(state);
+      return;
+    }
+    if (!state.dropLine) {
+      const line = document.createElement('div');
+      line.className = 'ti-edit-drop-line';
+      line.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(line);
+      state.dropLine = line;
+    }
+    state.dropLine.style.left = `${plan.lineLeft}px`;
+    state.dropLine.style.top = `${plan.lineTop}px`;
+    state.dropLine.style.width = `${plan.lineWidth}px`;
+    if (plan.crossDay) {
+      if (state.dropCard !== plan.card) {
+        state.dropCard?.classList.remove('ti-edit-drop-target');
+        state.dropCard = plan.card;
+        plan.card.classList.add('ti-edit-drop-target');
+      }
+    } else if (state.dropCard) {
+      state.dropCard.classList.remove('ti-edit-drop-target');
+      state.dropCard = null;
     }
   };
 
-  /** 触屏拖拽靠近上下边缘时自动滚动页面/行程容器。 */
-  const autoScrollForPointer = (y: number): void => {
+  /** 拖拽中根据指针下方元素更新落点线与高亮。 */
+  const setPointerDropTarget = (state: NonNullable<typeof pointerDrag>, x: number, y: number): void => {
+    const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null;
+    const plan = computeDropPlan(state.source, hit, y);
+    renderDropIndicator(state, plan);
+  };
+
+  /** 找到指针所在位置最近的可滚动容器（渲染器移动端滚动的是宿主本身，桌面是 aside）。 */
+  const findScrollableAncestor = (start: Element | null): Element | null => {
+    let node: Element | null = start;
+    while (node && node !== document.body && node !== document.documentElement) {
+      const style = window.getComputedStyle(node);
+      if (/(auto|scroll)/.test(`${style.overflowY} ${style.overflow}`) && node.scrollHeight > node.clientHeight + 4) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  };
+
+  /** 拖拽靠近上下边缘时自动滚动页面/行程容器。 */
+  const autoScrollForPointer = (state: NonNullable<typeof pointerDrag>): void => {
     const edge = 84;
+    const y = state.y;
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
     let delta = 0;
-    if (y < edge) delta = -14;
-    else if (viewportHeight > 0 && y > viewportHeight - edge) delta = 14;
+    if (y < edge) delta = -12;
+    else if (viewportHeight > 0 && y > viewportHeight - edge) delta = 12;
     if (delta === 0) return;
-    const scroller = root.scrollHeight > root.clientHeight ? root : document.scrollingElement;
+    const scroller = findScrollableAncestor(state.spot) ?? document.scrollingElement;
     if (scroller && typeof scroller.scrollBy === 'function') scroller.scrollBy(0, delta);
     else if (scroller) scroller.scrollTop += delta;
   };
 
-  /** 触屏长按开始拖拽：创建跟手 ghost、标记源 chip。 */
+  /** 开始拖拽：创建跟手 ghost、标记源 chip、启动自动滚动。 */
   const activatePointerDrag = (state: NonNullable<typeof pointerDrag>): void => {
     state.active = true;
     state.timer = null;
     suppressClick = true;
+    state.spot?.classList.remove('ti-edit-pressing');
     state.spot?.classList.add(DRAGGING_CLASS);
+    document.body.classList.add('ti-edit-drag-active');
     try {
       state.spot?.setPointerCapture?.(state.pointerId);
     } catch {
-      // 同上：拿不到 pointer capture 时仍可按坐标判定落点。
+      // 拿不到 pointer capture 时仍可按坐标判定落点。
     }
     try {
       navigator.vibrate?.(8);
@@ -824,11 +1128,18 @@ export function attachInlineEdit(
     const ghost = document.createElement('div');
     ghost.className = 'ti-edit-drag-ghost';
     ghost.setAttribute('aria-hidden', 'true');
-    ghost.textContent = state.spot?.textContent?.trim() || state.source.placeKey;
+    const labelSource = state.spot?.cloneNode(true) as HTMLElement | undefined;
+    labelSource?.querySelectorAll('.st, .vd').forEach((node) => node.remove());
+    ghost.textContent = labelSource?.textContent?.trim() || state.spot?.textContent?.trim() || state.source.placeKey;
     positionGhost(ghost, state.x, state.y);
     document.body.appendChild(ghost);
     state.ghost = ghost;
     setPointerDropTarget(state, state.x, state.y);
+    state.autoScrollTimer = globalThis.setInterval(() => {
+      if (pointerDrag !== state || !state.active) return;
+      autoScrollForPointer(state);
+      setPointerDropTarget(state, state.x, state.y);
+    }, 50);
   };
 
   const positionGhost = (ghost: HTMLElement, x: number, y: number): void => {
@@ -837,20 +1148,40 @@ export function attachInlineEdit(
   };
 
   const onPointerDown = (event: PointerEvent): void => {
-    if (event.pointerType === 'mouse') return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (event.pointerType === 'pen' && event.button !== 0) return;
+    if (event.isPrimary === false) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     if (target.closest(`[${INJECTED_ATTRIBUTE}]`)) return;
-    const source = resolveSpot(target, options.getData);
-    if (!source || source.index < 0) return;
+
+    const handleEl = target.closest(`[${DRAG_HANDLE_ATTRIBUTE}]`);
+    let spot: HTMLElement | null = null;
+    let source: DragSource | null = null;
+    if (handleEl) {
+      const row = handleEl.closest('.nodebody[data-place-key]');
+      spot = row?.querySelector<HTMLElement>('.spot[data-key]') ?? null;
+      const dayNo = Number(handleEl.getAttribute('data-day-no'));
+      const placeKey = handleEl.getAttribute('data-place-key') ?? '';
+      if (!spot || !Number.isInteger(dayNo) || dayNo < 1 || placeKey === '' || placeKey.startsWith('__')) return;
+      const day = options.getData()?.days.find((item) => item.day_no === dayNo);
+      const index = day ? day.place_keys.indexOf(placeKey) : -1;
+      source = { dayNo, placeKey, index };
+    } else {
+      spot = target.closest<HTMLElement>('.spot[data-key]');
+      if (!spot || spot.closest('[data-ti-synthetic-stay]')) return;
+      source = resolveSpot(target, options.getData);
+      if (!source || source.index < 0 || source.placeKey.startsWith('__')) return;
+    }
+
     cancelPointerDrag();
     // 新手势开始：清掉上一轮吞点击标记，避免误吞本次轻点。
     suppressClick = false;
     pointerSuppressClickUntil = 0;
-    const spot = target.closest<HTMLElement>('.spot[data-key]');
     const x = event.clientX ?? 0;
     const y = event.clientY ?? 0;
+    const pointerType = event.pointerType || 'mouse';
+    const handle = Boolean(handleEl);
     const state: NonNullable<typeof pointerDrag> = {
       pointerId: event.pointerId ?? 1,
       source,
@@ -860,15 +1191,23 @@ export function attachInlineEdit(
       x,
       y,
       active: false,
+      handle,
+      pointerType,
       timer: null,
+      autoScrollTimer: null,
       ghost: null,
-      dropTarget: null,
+      dropLine: null,
+      dropCard: null,
     };
-    state.timer = globalThis.setTimeout(() => {
-      if (pointerDrag !== state) return;
-      activatePointerDrag(state);
-    }, POINTER_HOLD_MS);
     pointerDrag = state;
+    // 触屏在正文上按住约 0.28 秒进入拖拽（普通滑动仍用于滚动页面）；把手/鼠标在移动时激活。
+    if (pointerType === 'touch' && !handle) {
+      spot?.classList.add('ti-edit-pressing');
+      state.timer = globalThis.setTimeout(() => {
+        if (pointerDrag !== state) return;
+        activatePointerDrag(state);
+      }, POINTER_HOLD_MS);
+    }
   };
 
   const onPointerMove = (event: PointerEvent): void => {
@@ -878,7 +1217,16 @@ export function attachInlineEdit(
     const y = event.clientY ?? 0;
     if (!state.active) {
       const moved = Math.hypot(x - state.startX, y - state.startY);
-      if (moved > POINTER_SLOP_PX) cancelPointerDrag();
+      if (state.pointerType === 'touch' && !state.handle) {
+        if (moved > POINTER_SLOP_PX) cancelPointerDrag();
+        return;
+      }
+      const threshold = state.pointerType === 'mouse' && !state.handle ? POINTER_MOUSE_SLOP_PX : 3;
+      if (moved <= threshold) return;
+      state.x = x;
+      state.y = y;
+      activatePointerDrag(state);
+      if (event.cancelable) event.preventDefault();
       return;
     }
     if (event.cancelable) event.preventDefault();
@@ -886,7 +1234,6 @@ export function attachInlineEdit(
     state.y = y;
     if (state.ghost) positionGhost(state.ghost, x, y);
     setPointerDropTarget(state, x, y);
-    autoScrollForPointer(y);
   };
 
   const onPointerEnd = (event: PointerEvent): void => {
@@ -902,7 +1249,47 @@ export function attachInlineEdit(
     suppressClick = true;
     if (event.type === 'pointercancel') return;
     const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null;
-    applyDrop(state.source, hit);
+    applyDropPlan(state.source, computeDropPlan(state.source, hit, y));
+  };
+
+  /** 拖动中按 Esc 取消，不改动行程顺序。 */
+  const onDragKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' && pointerDrag?.active) {
+      event.preventDefault();
+      cancelPointerDrag();
+      pointerSuppressClickUntil = Date.now() + 400;
+    }
+  };
+
+  /** 把手键盘排序：聚焦把手后按 ↑/↓ 与相邻地点交换，不依赖拖拽（无可见按钮）。 */
+  const onKeyboardReorder = (event: KeyboardEvent): void => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const handle = target.closest(`[${DRAG_HANDLE_ATTRIBUTE}]`);
+    if (!handle) return;
+    const card = handle.closest('article.daycard[data-d]');
+    const dayNo = Number(handle.getAttribute('data-day-no'));
+    const placeKey = handle.getAttribute('data-place-key') ?? '';
+    const keys = realSpotKeys(card);
+    const fromIndex = keys.indexOf(placeKey);
+    if (!Number.isInteger(dayNo) || dayNo < 1 || fromIndex < 0) return;
+    const toIndex = fromIndex + (event.key === 'ArrowUp' ? -1 : 1);
+    if (toIndex < 0 || toIndex >= keys.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const targetKey = keys[toIndex]!;
+    if (options.onReorderPlaces) options.onReorderPlaces(dayNo, placeKey, targetKey);
+    else options.onReorder(dayNo, fromIndex, toIndex);
+    // 顺序更新后 DOM 会重建，焦点留在同一地点的把手上，方便连续调整。
+    const focusHandle = (): void => {
+      const next = root.querySelector<HTMLElement>(
+        `[${DRAG_HANDLE_ATTRIBUTE}][data-day-no="${dayNo}"][data-place-key="${placeKey}"]`,
+      );
+      next?.focus();
+    };
+    globalThis.setTimeout(focusHandle, 0);
+    globalThis.requestAnimationFrame?.(focusHandle);
   };
 
   /** 触屏拖拽期间阻止页面滚动（仅激活后；普通滑动不受影响）。 */
@@ -946,6 +1333,8 @@ export function attachInlineEdit(
   root.addEventListener('pointercancel', onPointerEnd);
   root.addEventListener('touchmove', onTouchMove, { passive: false });
   root.addEventListener('contextmenu', onContextMenu);
+  root.addEventListener('keydown', onKeyboardReorder);
+  document.addEventListener('keydown', onDragKeyDown);
 
   // 首次装饰 + 渲染器重画后自动重装（筛选 / 编辑都会整体替换 `#daylist`）。
   decorate();
@@ -957,6 +1346,7 @@ export function attachInlineEdit(
   return () => {
     disposed = true;
     cancelPointerDrag();
+    removeEditTrigger();
     root.removeEventListener('click', onClick);
     root.removeEventListener('mousedown', onMouseDown);
     root.removeEventListener('dragstart', onDragStart);
@@ -969,6 +1359,9 @@ export function attachInlineEdit(
     root.removeEventListener('pointercancel', onPointerEnd);
     root.removeEventListener('touchmove', onTouchMove);
     root.removeEventListener('contextmenu', onContextMenu);
+    root.removeEventListener('keydown', onKeyboardReorder);
+    document.removeEventListener('keydown', onDragKeyDown);
+    document.body.classList.remove('ti-edit-drag-active');
     if (observer) {
       observer.disconnect();
       observer = null;
@@ -979,11 +1372,13 @@ export function attachInlineEdit(
       activeInput = null;
     }
     // 注入节点与临时属性全部撤掉（不留下"能拖但拖不动"的死属性）。
-    for (const node of root.querySelectorAll(`[${INJECTED_ATTRIBUTE}]`)) node.remove();
+    for (const node of root.querySelectorAll(`[${INJECTED_ATTRIBUTE}], [${DRAG_HANDLE_ATTRIBUTE}], .ti-edit-drop-line`)) {
+      node.remove();
+    }
     for (const spot of root.querySelectorAll('.spot[data-key]')) {
       spot.removeAttribute('draggable');
       spot.removeAttribute(DRAGGABLE_ATTRIBUTE);
-      spot.classList.remove(DRAGGING_CLASS, 'ti-edit-drop-target');
+      spot.classList.remove(DRAGGING_CLASS, 'ti-edit-drop-target', 'ti-edit-pressing');
     }
     // 编辑图标已撤掉；操作容器若还留着定位图标就保留，否则回收并去掉编辑态留白。
     for (const card of root.querySelectorAll(`.${ROW_EDITING_CLASS}`)) {

@@ -16,6 +16,8 @@ import type {
   TripData,
 } from '@tripatlas/core/contracts';
 import { diffTrips } from '@tripatlas/core/edit';
+import { compileStoredTrip } from '@tripatlas/core/trip';
+import type { Trip, TripPlaceType } from '@tripatlas/core';
 import type { OnlinePublicPlanDTO, OnlineServices } from '@tripatlas/ui/online';
 
 import rawReference from '../../../apps/web/test/support/data/fixtures/reference-sample.json';
@@ -48,8 +50,106 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export function createFixtureServices(): OnlineServices {
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading';
+
+export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
+  if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading') return value;
+  return 'default';
+}
+
+export function createFixtureServices(mode: VisualFixtureMode = 'default'): OnlineServices {
+  const listPlans = async (): Promise<OnlinePlanSummary[]> => {
+    if (mode === 'plans-empty') return [];
+    if (mode === 'plans-error') throw new Error('无法连接服务，请检查网络后重试');
+    if (mode === 'plans-loading') return await new Promise<OnlinePlanSummary[]>(() => undefined);
+    return [FIXTURE_PLAN];
+  };
   const tripData = structuredClone(rawReference) as unknown as TripData;
+
+  // 由参考样例编译视图还原一份可编辑的作者态行程（视觉回归的当前行程与草稿共用）。
+  const rawPlaces: Trip['places'] = {};
+  for (const place of tripData.places as unknown as Array<{
+    key: string;
+    name: string;
+    type?: string;
+    city?: string;
+    lat?: number;
+    lng?: number;
+    crs?: string;
+  }>) {
+    const allowed: TripPlaceType[] = ['spot', 'food', 'city', 'area', 'station', 'airport', 'hotel'];
+    rawPlaces[place.key] = {
+      name: place.name,
+      type: allowed.includes(place.type as TripPlaceType) ? (place.type as TripPlaceType) : 'spot',
+      ...(place.city ? { city: place.city } : {}),
+      ...(typeof place.lat === 'number' && typeof place.lng === 'number'
+        ? { coords: { lat: place.lat, lng: place.lng, crs: (place.crs === 'wgs84' ? 'wgs84' : 'gcj02') as 'gcj02' | 'wgs84' } }
+        : {}),
+    };
+  }
+  type RawDayLike = {
+    day_no: number;
+    title: string;
+    note?: string;
+    place_keys?: string[];
+    slots?: Record<string, string>;
+    timeline?: Array<{ kind?: string; slot?: string; ref?: string }>;
+  };
+  const rawTrip: Trip = {
+    v: 1,
+    title: tripData.title,
+    places: rawPlaces,
+    days: (tripData.days as unknown as RawDayLike[]).map((day, dayIndex, allDays) => {
+      const slotByPlace = new Map<string, string>();
+      for (const item of day.timeline ?? []) {
+        if (item.kind === 'place' && item.slot && item.ref) {
+          slotByPlace.set(item.ref.replace(/^place:/, ''), item.slot);
+        }
+      }
+      const placeInfos = tripData.place_infos as unknown as Record<string, { desc?: string }>;
+      const isLastDay = dayIndex === allDays.length - 1;
+      const areaKey =
+        (day.place_keys ?? []).find((key) => {
+          const type = rawPlaces[key]?.type;
+          return type === 'area' || type === 'city' || type === 'hotel';
+        }) ??
+        Object.keys(rawPlaces).find((key) => {
+          const type = rawPlaces[key]?.type;
+          return type === 'hotel' || type === 'area' || type === 'city';
+        }) ??
+        '';
+      const originKey = Object.keys(rawPlaces).find((key) => {
+        const place = rawPlaces[key];
+        return place?.type === 'city' && (place.city === '青川' || place.name.includes('青川'));
+      });
+      const steps: Trip['days'][number]['steps'] = (day.place_keys ?? []).map((key, index) => {
+        const slot = slotByPlace.get(key) ?? ['morning', 'afternoon', 'evening'][Math.min(index, 2)] ?? 'morning';
+        return {
+          id: `d${day.day_no}-s${index + 1}`,
+          place: key,
+          slot: slot as 'morning' | 'afternoon' | 'evening',
+          do: placeInfos[key]?.desc?.slice(0, 40) ?? day.title,
+        };
+      });
+      if (isLastDay && originKey) {
+        steps.push({
+          id: `d${day.day_no}-return`,
+          place: originKey,
+          slot: 'evening',
+          do: '返回青川',
+          move: { mode: 'air', how: '返程航班', category: '城际交通', cost: { low: 0, high: 0 } },
+        });
+      }
+      return {
+        title: day.title,
+        ...(day.note ? { note: day.note } : {}),
+        ...(!isLastDay && areaKey !== ''
+          ? { night: { area: areaKey, cost: { low: 0, high: 0 } } }
+          : {}),
+        steps,
+      };
+    }),
+  };
 
   const planDetail: OnlinePlanDetail = {
     id: 'p1',
@@ -78,6 +178,8 @@ export function createFixtureServices(): OnlineServices {
     deleted_at: null,
   } as unknown as Plan;
 
+  const baseTripData = compileStoredTrip(rawTrip, planDetail).view;
+
   const versionDetail = {
     id: 'v1',
     plan_id: 'p1',
@@ -86,7 +188,8 @@ export function createFixtureServices(): OnlineServices {
     note: '初始导入',
     created_at: '2031-04-20T08:00:00.000Z',
     is_active: true,
-    data: tripData,
+    data: baseTripData,
+    trip: rawTrip,
     phases: [],
   } as unknown as ItineraryVersionDetail;
 
@@ -105,14 +208,18 @@ export function createFixtureServices(): OnlineServices {
     activeDetail: versionDetail,
   };
 
-  const afterData = structuredClone(tripData);
+  const afterData = structuredClone(baseTripData);
   afterData.title = `${afterData.title}（调整版）`;
   const firstDay = afterData.days[0];
   if (firstDay) firstDay.note = `${firstDay.note ?? ''}傍晚改去望云台看日落。`;
+  const rawAfter = structuredClone(rawTrip);
+  rawAfter.title = afterData.title;
+  if (rawAfter.days[0] && firstDay) rawAfter.days[0].note = firstDay.note;
+  const afterTripData = compileStoredTrip(rawAfter, planDetail).view;
   const draft: DraftView = {
     id: 'draft-visual-1',
     plan_id: 'p1',
-    title: afterData.title,
+    title: afterTripData.title,
     base_version_id: 'v1',
     base_version_no: 1,
     status: 'pending',
@@ -122,14 +229,14 @@ export function createFixtureServices(): OnlineServices {
     expired: false,
     adopted_version_id: null,
     issues_count: 0,
-    payload: afterData,
-    trip: afterData as unknown as DraftView['trip'],
+    payload: afterTripData,
+    trip: rawAfter,
     issues: [],
     reply: null,
     ai_reply: '调整了行程标题与第一天备注。',
     created_by: 'u1',
     conflict: null,
-    diff: diffTrips(tripData, afterData),
+    diff: diffTrips(baseTripData, afterTripData),
     conflict_diff: null,
   };
 
@@ -276,9 +383,78 @@ export function createFixtureServices(): OnlineServices {
     throw new Error('视觉回归夹具未实现该操作');
   };
 
-  const services = {
+    const archiveSummary: ItineraryVersionSummary = {
+      id: 'archive-visual-1',
+      version_no: 1,
+      source: 'manual',
+      note: '出发前的版本',
+      created_at: '2031-04-19T08:00:00.000Z',
+      is_active: false,
+      archive_kind: 'named',
+      archive_name: '出发前的版本',
+      archive_trigger: null,
+    };
+    const archiveAutoSummary: ItineraryVersionSummary = {
+      id: 'archive-visual-auto',
+      version_no: 1,
+      source: 'ai',
+      note: '应用草稿前',
+      created_at: '2031-04-21T08:00:00.000Z',
+      is_active: false,
+      archive_kind: 'auto',
+      archive_name: '应用草稿前',
+      archive_trigger: 'draft_apply',
+    };
+    const itinerary: OnlineServices['itinerary'] = {
+      listVersions: async () => [versionSummary],
+      getItineraryBundle: async () => bundle,
+      getVersionDetail: async () => versionDetail,
+      getActiveItinerary: async () => versionDetail,
+      saveItineraryVersion: unsupported,
+      restoreItineraryVersion: unsupported,
+      saveItineraryPhases: unsupported,
+      activateItineraryVersion: unsupported,
+      deleteItineraryVersion: unsupported,
+      listArchives: async () => [archiveAutoSummary, archiveSummary],
+      createArchive: async () => versionDetail,
+      promoteArchive: async () => archiveSummary,
+      restoreArchive: async () => ({ version: versionDetail, auto_archive_id: 'archive-visual-auto' }),
+      deleteArchive: async () => undefined,
+    };
+    const previewResult = {
+      draft_id: draft.id,
+      base_version_id: 'v1',
+      current_version_id: 'v1',
+      merged_trip: rawAfter,
+      identical_to_current: false,
+      conflicts: [],
+      unresolved_paths: [],
+      no_base: false,
+    };
+    const drafts: OnlineServices['drafts'] = {
+      listDrafts: async () => [],
+      getDraft: async (draftId: string) => {
+        if (draftId === draft.id) return draft;
+        throw new Error('视觉回归夹具未找到该草稿');
+      },
+      createDraft: unsupported,
+      adoptDraft: unsupported,
+      updateDraft: async (_draftId: string, trip: typeof draft.trip) => ({ ...draft, trip }),
+      previewDraftApply: async () => previewResult,
+      applyDraft: async () => ({
+        draft: { ...draft, status: 'adopted' as const },
+        version: versionDetail,
+        auto_archive_id: 'archive-visual-auto',
+        conflicts: [],
+        identical_to_current: false,
+      }),
+      rejectDraft: unsupported,
+      discardDraft: async () => ({ ...draft, status: 'discarded' as const }),
+      geocodeDraft: unsupported,
+    };
+    const services = {
     plans: {
-      listPlans: async () => [FIXTURE_PLAN],
+      listPlans,
       createPlan: unsupported,
       getPlan: async () => planDetail,
       getPlanRecord: async () => planRecord,
@@ -299,17 +475,7 @@ export function createFixtureServices(): OnlineServices {
       updateAnonymousMember: unsupported,
       removeAnonymousMember: unsupported,
     },
-    itinerary: {
-      listVersions: async () => [versionSummary],
-      getItineraryBundle: async () => bundle,
-      getVersionDetail: async () => versionDetail,
-      getActiveItinerary: async () => versionDetail,
-      saveItineraryVersion: unsupported,
-      restoreItineraryVersion: unsupported,
-      saveItineraryPhases: unsupported,
-      activateItineraryVersion: unsupported,
-      deleteItineraryVersion: unsupported,
-    },
+    itinerary,
     expenses: {
       listExpenses: async () => ({ items: expenses, total: expenses.length }),
       listExpensesAll: async () => expenses,
@@ -326,18 +492,7 @@ export function createFixtureServices(): OnlineServices {
       deleteReceipt: unsupported,
       downloadReceipt: unsupported,
     },
-    drafts: {
-      listDrafts: async () => [],
-      getDraft: async (draftId: string) => {
-        if (draftId === draft.id) return draft;
-        throw new Error('视觉回归夹具未找到该草稿');
-      },
-      createDraft: unsupported,
-      adoptDraft: unsupported,
-      rejectDraft: unsupported,
-      discardDraft: unsupported,
-      geocodeDraft: unsupported,
-    },
+    drafts,
     ai: {
       testMyAiConfig: unsupported,
       listMyAiModels: async () => [],

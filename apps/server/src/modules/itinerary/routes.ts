@@ -7,6 +7,11 @@
  * | GET | `/api/plans/:planId/itinerary/versions/:versionId` | itinerary:read | 是 |
  * | POST | `/api/plans/:planId/itinerary/versions` | itinerary:write | 幂等键 `client_mutation_id` |
  * | DELETE | `/api/plans/:planId/itinerary/versions/:versionId` | itinerary:write | 是 |
+ * | GET | `/api/plans/:planId/itinerary/archives` | itinerary:read | 是 |
+ * | POST | `/api/plans/:planId/itinerary/archives` | itinerary:write | 幂等键 `client_mutation_id` |
+ * | POST | `/api/plans/:planId/itinerary/archives/:archiveId/restore` | itinerary:write | 幂等键 `client_mutation_id` |
+ * | POST | `/api/plans/:planId/itinerary/archives/:archiveId/promote` | itinerary:write | 是 |
+ * | DELETE | `/api/plans/:planId/itinerary/archives/:archiveId` | itinerary:write | 是 |
  * | PUT | `/api/plans/:planId/phases` | itinerary:write | revision 乐观锁 |
  *
  * 查看与生效分离：没有原地激活某个历史版本的端点；回退走 
@@ -21,10 +26,15 @@ import { validateBody } from '../../middleware/validate.js';
 import { phaseSchema } from './phaseSchema.js';
 import type { ItineraryServiceDeps } from './service.js';
 import {
+  createArchive,
   createVersion,
+  deleteArchive,
   deleteVersion,
   getItinerary,
   getVersion,
+  listArchives,
+  promoteArchive,
+  restoreArchive,
   setPhases,
 } from './service.js';
 
@@ -53,6 +63,32 @@ const createVersionSchema = z
   .refine((value) => (value.payload !== undefined) !== (value.ops !== undefined), {
     message: '必须且只能提供 payload（行程）或 ops 之一',
   });
+
+/** 存档名校验（命名存档 / 自动存档保留均为必填非空文本）。 */
+const archiveNameSchema = z.string().trim().min(1).max(100);
+
+/** 创建命名存档 schema。 */
+const createArchiveSchema = z
+  .object({
+    name: archiveNameSchema,
+    note: z.string().trim().max(500).optional(),
+    client_mutation_id: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
+/** 恢复存档 schema。 */
+const restoreArchiveSchema = z
+  .object({
+    client_mutation_id: z.string().trim().min(1).max(128).optional(),
+  })
+  .strict();
+
+/** 自动存档保留为命名存档 schema。 */
+const promoteArchiveSchema = z
+  .object({
+    name: archiveNameSchema,
+  })
+  .strict();
 
 /** 阶段覆盖 schema。 */
 const phasesSchema = z
@@ -91,6 +127,84 @@ export function createItineraryRouter(deps: ItineraryServiceDeps, rbac: RbacDeps
     async (req: Request, res: Response) => {
       const result = await getVersion(deps, String(req.params['planId']), String(req.params['versionId']));
       res.status(200).json(result);
+    },
+  );
+
+  // 列出存档（命名与自动，最新在前）
+  router.get(
+    '/:planId/itinerary/archives',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:read'),
+    async (req: Request, res: Response) => {
+      const archives = await listArchives(deps, String(req.params['planId']));
+      res.status(200).json({ archives });
+    },
+  );
+
+  // 创建命名存档（复制当前生效内容；不改变当前行程）
+  router.post(
+    '/:planId/itinerary/archives',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:write'),
+    validateBody(createArchiveSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof createArchiveSchema>;
+      const result = await createArchive(deps, String(req.params['planId']), req.user!.id, body);
+      res.status(201).json(result);
+    },
+  );
+
+  // 恢复存档（先自动存档当前内容，再以存档内容创建新的当前快照）
+  router.post(
+    '/:planId/itinerary/archives/:archiveId/restore',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:write'),
+    validateBody(restoreArchiveSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof restoreArchiveSchema>;
+      const result = await restoreArchive(
+        deps,
+        String(req.params['planId']),
+        req.user!.id,
+        String(req.params['archiveId']),
+        body,
+      );
+      res.status(200).json(result);
+    },
+  );
+
+  // 自动存档保留为命名存档
+  router.post(
+    '/:planId/itinerary/archives/:archiveId/promote',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:write'),
+    validateBody(promoteArchiveSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof promoteArchiveSchema>;
+      const result = await promoteArchive(
+        deps,
+        String(req.params['planId']),
+        req.user!.id,
+        String(req.params['archiveId']),
+        body,
+      );
+      res.status(200).json(result);
+    },
+  );
+
+  // 删除存档（墓碑）
+  router.delete(
+    '/:planId/itinerary/archives/:archiveId',
+    requireAuth(rbac),
+    requireCapability(rbac, 'itinerary:write'),
+    async (req: Request, res: Response) => {
+      await deleteArchive(
+        deps,
+        String(req.params['planId']),
+        req.user!.id,
+        String(req.params['archiveId']),
+      );
+      res.status(204).end();
     },
   );
 

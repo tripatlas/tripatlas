@@ -30,7 +30,7 @@ vi.mock('../src/services/http/onlineApi', () => ({
 
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
-const { buildEditTripV1, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
+const { buildEditTripV1, expectNoEditToggle, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
   await import('./support/editHarness');
 
 function renderTab(): { container: HTMLElement } {
@@ -38,7 +38,7 @@ function renderTab(): { container: HTMLElement } {
   const utils = render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
-  enterEditMode(utils.container);
+  expectNoEditToggle(utils.container);
   return utils;
 }
 
@@ -103,7 +103,7 @@ describe('触屏长按拖动地点', () => {
     expect(ghost?.textContent).toContain('长水机场');
 
     firePointer(from, 'pointermove', 60, 120);
-    expect(to.classList.contains('ti-edit-drop-target')).toBe(true);
+    expect(document.querySelector('.ti-edit-drop-line')).not.toBeNull();
     firePointer(from, 'pointerup', 60, 120);
 
     expect(document.querySelector('.ti-edit-drag-ghost')).toBeNull();

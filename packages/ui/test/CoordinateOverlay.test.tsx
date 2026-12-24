@@ -197,9 +197,12 @@ function makeServices(): OnlineServices {
     ...base,
     itinerary: {
       ...base.itinerary,
-      saveItineraryVersion: vi.fn(async () => {
-        throw new Error('不应在确认坐标时直接落库');
-      }),
+      saveItineraryVersion: vi.fn(
+        () =>
+          new Promise<never>(() => {
+            // 自动保存快照由防抖排队；坐标确认本身不直接落库。
+          }),
+      ),
     },
     members: { ...base.members, listMembers: vi.fn(async () => []) },
     expenses: { ...base.expenses, listExpensesAll: vi.fn(async () => []) },
@@ -399,7 +402,9 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
     expect(container.querySelector('.ta-mapview--picking')).toBeNull();
     expect(session.closed).toBe(true);
     expect(overlayButton(container, 'spot', 'p2')?.getAttribute('data-geo-status')).toBe('unresolved');
-    expect(container.querySelector('[data-testid="itinerary-edit-dirty"]')).toBeNull();
+    // 取消不写入：保存条保持已保存，没有保存中 / 失败提示。
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
 
     // 再次进入并确认保存
     fireEvent.click(spotButton);
@@ -422,8 +427,8 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
       expect(next!.getAttribute('data-coord-source')).toBe('manual');
       expect(next!.getAttribute('aria-label')).toBe('修改坐标');
     });
-    // 改动进入编辑缓冲（30 秒合并窗口），不直接落库
-    expect(screen.getByTestId('itinerary-edit-dirty')).toBeTruthy();
+    // 改动进入编辑缓冲并排队自动保存（保存条显示保存中），不直接落库
+    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
   });
 
   it('交通卡片两端都可补 / 改：缺失端优先，确认条可切换起点 / 终点', async () => {
@@ -604,7 +609,7 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
       expect(icon.getAttribute('data-coord-source')).toBe('manual');
       expect(icon.getAttribute('aria-label')).toBe('修改坐标');
     });
-    expect(screen.getByTestId('itinerary-edit-dirty')).toBeTruthy();
+    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
     expect(screen.queryByTestId('coord-dialog')).toBeNull();
   });
 

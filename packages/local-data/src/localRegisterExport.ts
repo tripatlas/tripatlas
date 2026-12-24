@@ -187,6 +187,9 @@ async function collectPlan(executor: SqliteExecutor, plan: Row, out: RegisterCol
       rawImportReport === null || rawImportReport === undefined
         ? null
         : parseJsonColumn<unknown>(rawImportReport, null, 'itinerary_versions.import_report_json');
+    const archiveKind = text(version['archive_kind']);
+    const archiveName = text(version['archive_name']);
+    const archiveTrigger = text(version['archive_trigger']);
     out.add(`itineraryVersion/${seg}/content`, {
       title: String(version['title'] ?? ''),
       dayCount: intOrNull(version['day_count']) ?? 0,
@@ -198,6 +201,9 @@ async function collectPlan(executor: SqliteExecutor, plan: Row, out: RegisterCol
       source: String(version['source'] ?? 'manual'),
       importLevel: String(version['import_level'] ?? 'L0'),
       ...(importReport !== null ? { importReport } : {}),
+      ...(archiveKind ? { archiveKind } : {}),
+      ...(archiveName ? { archiveName } : {}),
+      ...(archiveTrigger ? { archiveTrigger } : {}),
       note: text(version['note']),
       createdByMemberId: text(version['created_by']),
     });

@@ -41,7 +41,14 @@ import {
   type Trip,
   type TripData,
 } from '@tripatlas/core';
-import { diffTrips, type TripDiff } from '@tripatlas/core/edit';
+import {
+  diffTrips,
+  mergeTripDraft,
+  tripValuesEqual,
+  unresolvedMergeConflicts,
+  type TripDiff,
+  type TripMergeConflict,
+} from '@tripatlas/core/edit';
 
 import type { Tx } from '../../db/driver/types.js';
 import { AppError } from '../../lib/errors.js';
@@ -53,12 +60,17 @@ import {
   prepareTripWithPlanGeometry,
 } from '../geo/tripGeometry.js';
 import {
+  createAutoArchiveForCurrent,
+  createSnapshotVersion,
   createVersion,
+  getVersion,
   toVersionSummary,
   type ItineraryServiceDeps,
   type ItineraryVersionSummary,
+  type ItineraryVersionView,
 } from '../itinerary/service.js';
 import type { ItineraryVersionRow } from '../itinerary/repository.js';
+import type { PlanRow } from '../plans/repository.js';
 import { DraftRepository, type DraftRow } from './repository.js';
 
 /** 对外可见的状态（含由时间推导出的 `expired`）。 */
@@ -87,6 +99,7 @@ export interface DraftSummary {
   status: DraftEffectiveStatus;
   source_channel: string;
   created_at: string;
+  updated_at: string;
   expires_at: string;
   /** 是否已过期（仅 `pending` 会过期）。 */
   expired: boolean;
@@ -132,8 +145,30 @@ export interface DraftCreated {
   base_version_no: number;
   status: DraftStatus;
   created_at: string;
+  updated_at: string;
   expires_at: string;
   conflict: DraftConflict | null;
+}
+
+/** 应用预览结果（`POST /api/drafts/:draftId/apply-preview`）。 */
+export interface DraftApplyPreviewWire {
+  draft_id: string;
+  base_version_id: string | null;
+  current_version_id: string | null;
+  merged_trip: Trip;
+  identical_to_current: boolean;
+  conflicts: TripMergeConflict[];
+  unresolved_paths: string[];
+  no_base: boolean;
+}
+
+/** 应用结果（`POST /api/drafts/:draftId/apply`）。 */
+export interface DraftApplyResultWire {
+  draft: DraftView;
+  version: ItineraryVersionView;
+  auto_archive_id: string | null;
+  conflicts: TripMergeConflict[];
+  identical_to_current: boolean;
 }
 
 /** 采纳结果。 */
@@ -275,6 +310,7 @@ function toSummary(row: DraftRow, at: string, plan?: unknown): DraftSummary {
     status: expired ? 'expired' : (row.status as DraftStatus),
     source_channel: row.source_channel,
     created_at: row.created_at,
+    updated_at: row.updated_at,
     expires_at: row.expires_at,
     expired,
     adopted_version_id: row.adopted_version_id ?? null,
@@ -520,6 +556,7 @@ export async function createDraft(
       base_version_no: Number(existingRow.version_no),
       status: existingRow.status as DraftStatus,
       created_at: existingRow.created_at,
+      updated_at: existingRow.updated_at,
       expires_at: existingRow.expires_at,
       conflict: draftConflictOf(
         existingRow.base_version_id ?? null,
@@ -537,6 +574,7 @@ export async function createDraft(
     base_version_no: baseVersionNo,
     status: 'pending',
     created_at: createdAt,
+    updated_at: createdAt,
     expires_at: expiresAt,
     conflict: buildDraftConflict(baseVersionId, currentVersionId, baseVersionNo, currentVersionNo),
   };
@@ -1217,4 +1255,381 @@ export async function discardDraft(
   const discardedRow = await deps.drafts.findById(draftId);
   if (!discardedRow) throw AppError.notFound('草稿不存在');
   return toView(deps, discardedRow);
+}
+
+// ── 草稿工作台保存、应用预览与安全应用 ───────────────────────────────
+
+/** 更新草稿行程（`PATCH /api/drafts/:draftId`）。 */
+export async function updateDraftTrip(
+  deps: DraftServiceDeps,
+  draftId: string,
+  actor: DraftActor,
+  input: { trip: Record<string, unknown>; client_mutation_id?: string },
+): Promise<DraftView> {
+  const row = await deps.drafts.findById(draftId);
+  if (!row) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(row, actor.userId);
+  const plan = await deps.plans.findById(row.plan_id);
+  if (!plan) throw AppError.notFound('计划不存在');
+  if (plan.deleted_at) {
+    throw new AppError(410, 'PLAN_DELETED', { plan_id: plan.id }, '该旅行在回收站中');
+  }
+  if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
+  if (row.status !== 'pending') {
+    throw AppError.conflict(
+      { reason: 'not_pending', draft_id: row.id, status: row.status },
+      '只有待确认的草稿可以修改',
+    );
+  }
+
+  // 与创建草稿 / 落版本共用同一套校验与坐标准备。
+  let prepared: StoredTripWithGeometryResult;
+  try {
+    prepared = await prepareTripWithPlanGeometry(deps, plan, input.trip);
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '草稿不是有效的行程',
+    );
+  }
+  const carriedIssues = parseIssues(row.issues).filter(isDraftReviewIssue);
+  const issues = mergeTripIssues(carriedIssues, prepared.diagnostics.issues);
+  const at = nowIso();
+  const expiresAt = addDaysIso(at, DRAFT_TTL_DAYS);
+
+  await deps.db.transaction(async (tx) => {
+    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords);
+    const changed = await deps.drafts.updatePendingTrip(
+      draftId,
+      {
+        payloadJson: JSON.stringify(prepared.trip),
+        issuesJson: issues.length > 0 ? JSON.stringify(issues) : null,
+        expiresAt,
+      },
+      { at },
+    );
+    if (!changed) {
+      throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
+    }
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'draft.update',
+      targetType: 'draft',
+      targetId: draftId,
+      result: 'success',
+      beforeSnapshot: { status: row.status, base_version_id: row.base_version_id ?? null },
+      afterSnapshot: { status: 'pending', base_version_id: row.base_version_id ?? null },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+  });
+
+  const updated = await deps.drafts.findById(draftId);
+  if (!updated) throw AppError.notFound('草稿不存在');
+  return toView(deps, updated);
+}
+
+/** 草稿应用合并结果（预览与应用共用；不写任何数据）。 */
+interface DraftMergeComputation {
+  currentRow: ItineraryVersionRow | undefined;
+  baseRow: ItineraryVersionRow | null;
+  mergedTrip: Trip;
+  conflicts: TripMergeConflict[];
+  unresolvedPaths: string[];
+  identicalToCurrent: boolean;
+  noBase: boolean;
+}
+
+/**
+ * 计算草稿与当前行程的三方合并结果（预览 / 应用共用）。
+ *
+ * - 基准版本缺失（引用已不存在的版本）→ 409，由用户选择用草稿覆盖；
+ * - 无基准或显式覆盖 → 整份采用草稿内容；
+ * - 其余走核心三方合并，未解决冲突路径单独返回供调用方要求用户显式选择。
+ */
+async function computeDraftMerge(
+  deps: DraftServiceDeps,
+  plan: PlanRow,
+  row: DraftRow,
+  options: { overwrite?: boolean; resolutions?: Record<string, 'draft' | 'current'> } | undefined,
+): Promise<DraftMergeComputation> {
+  const currentRow = await deps.itinerary.findActive(row.plan_id);
+  const currentTrip = currentRow ? compileDraftPayload(currentRow.data_json, plan).trip : null;
+
+  let baseRow: ItineraryVersionRow | null = null;
+  if (row.base_version_id) {
+    const found = await deps.itinerary.findByPlanAndId(row.plan_id, row.base_version_id, true);
+    if (!found) {
+      throw AppError.conflict(
+        { reason: 'base_version_missing', base_version_id: row.base_version_id, draft_id: row.id },
+        '草稿的基准内容已不可用，无法合并；可选择用草稿覆盖当前',
+      );
+    }
+    baseRow = found;
+  }
+  const draftTrip = compileDraftPayload(row.payload, plan).trip;
+  const resolutions = options?.resolutions ?? {};
+  const overwrite = options?.overwrite === true;
+  const noBase = baseRow === null;
+
+  if (!currentTrip) {
+    return {
+      currentRow,
+      baseRow,
+      mergedTrip: draftTrip,
+      conflicts: [],
+      unresolvedPaths: [],
+      identicalToCurrent: false,
+      noBase,
+    };
+  }
+  if (overwrite || noBase) {
+    return {
+      currentRow,
+      baseRow,
+      mergedTrip: draftTrip,
+      conflicts: [],
+      unresolvedPaths: [],
+      identicalToCurrent: tripValuesEqual(currentTrip, draftTrip),
+      noBase,
+    };
+  }
+  const result = mergeTripDraft({
+    base: compileDraftPayload(baseRow!.data_json, plan).trip,
+    current: currentTrip,
+    draft: draftTrip,
+    resolutions,
+  });
+  return {
+    currentRow,
+    baseRow,
+    mergedTrip: result.merged,
+    conflicts: result.conflicts,
+    unresolvedPaths: unresolvedMergeConflicts(result.conflicts, resolutions).map((item) => item.path),
+    identicalToCurrent: result.identicalToCurrent,
+    noBase: false,
+  };
+}
+
+/**
+ * 预览草稿应用结果（`POST /api/drafts/:draftId/apply-preview`）：只读，不写任何数据。
+ */
+export async function previewDraftApply(
+  deps: DraftServiceDeps,
+  draftId: string,
+  userId: string,
+  options?: { overwrite?: boolean; resolutions?: Record<string, 'draft' | 'current'> },
+): Promise<DraftApplyPreviewWire> {
+  const row = await deps.drafts.findById(draftId);
+  if (!row) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(row, userId);
+  const plan = await deps.plans.findById(row.plan_id);
+  if (!plan) throw AppError.notFound('计划不存在');
+  if (plan.deleted_at) {
+    throw new AppError(410, 'PLAN_DELETED', { plan_id: plan.id }, '该旅行在回收站中');
+  }
+  if (row.status === 'pending' && isDraftExpired(row.status, row.expires_at, nowIso())) {
+    throw expiredError(row);
+  }
+  const merge = await computeDraftMerge(deps, plan, row, options);
+  return {
+    draft_id: row.id,
+    base_version_id: row.base_version_id ?? null,
+    current_version_id: merge.currentRow?.id ?? null,
+    merged_trip: merge.mergedTrip,
+    identical_to_current: merge.identicalToCurrent,
+    conflicts: merge.conflicts,
+    unresolved_paths: merge.unresolvedPaths,
+    no_base: merge.noBase,
+  };
+}
+
+/**
+ * 安全应用草稿（`POST /api/drafts/:draftId/apply`）。
+ *
+ * 单事务：合并校验（未解决冲突 409 / 无差异拒绝）→ 自动存档当前内容 → 以合并结果
+ * 创建新的当前快照 → 同步计划日期并递增 revision → 标记草稿已采纳。
+ */
+export async function applyDraft(
+  deps: DraftServiceDeps,
+  draftId: string,
+  actor: DraftActor,
+  options?: { overwrite?: boolean; resolutions?: Record<string, 'draft' | 'current'> },
+): Promise<DraftApplyResultWire> {
+  const initial = await deps.drafts.findById(draftId);
+  if (!initial) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(initial, actor.userId);
+
+  type ApplyOutcome =
+    | { kind: 'existing'; versionId: string }
+    | { kind: 'applied'; versionId: string; autoArchiveId: string | null; conflicts: TripMergeConflict[] };
+
+  const outcome = await deps.db.transaction(async (tx): Promise<ApplyOutcome> => {
+    await deps.itinerary.lockPlan(initial.plan_id);
+    const row = await deps.drafts.findById(draftId);
+    if (!row) throw AppError.notFound('草稿不存在');
+    assertDraftAuthor(row, actor.userId);
+    const plan = await deps.plans.findById(row.plan_id);
+    if (!plan) throw AppError.notFound('计划不存在');
+    if (plan.deleted_at) {
+      throw new AppError(410, 'PLAN_DELETED', { plan_id: plan.id }, '该旅行在回收站中');
+    }
+
+    // 已采纳：幂等返回首次落成的版本，不重复写版本或自动存档。
+    if (row.status === 'adopted' && row.adopted_version_id) {
+      const existing = await deps.itinerary.findByPlanAndId(row.plan_id, row.adopted_version_id);
+      if (!existing) {
+        throw AppError.conflict(
+          { reason: 'adopted_version_missing', draft_id: row.id },
+          '草稿已采纳，但对应版本已被删除',
+        );
+      }
+      return { kind: 'existing', versionId: existing.id };
+    }
+    if (row.status === 'revoked') {
+      throw AppError.conflict({ reason: 'draft_revoked', draft_id: row.id }, '草稿已被撤回，无法应用');
+    }
+    if (row.status === 'discarded') {
+      throw AppError.conflict({ reason: 'draft_discarded', draft_id: row.id }, '草稿已放弃，无法应用');
+    }
+    if (row.status === 'rejected') {
+      throw AppError.conflict({ reason: 'draft_rejected', draft_id: row.id }, '草稿已打回，不能应用');
+    }
+    if (row.status !== 'pending') {
+      throw AppError.conflict(
+        { reason: 'not_pending', draft_id: row.id, status: row.status },
+        '只有待确认的草稿可以应用',
+      );
+    }
+    if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
+
+    const merge = await computeDraftMerge(deps, plan, row, options);
+    if (merge.unresolvedPaths.length > 0) {
+      throw AppError.conflict(
+        { conflicts: merge.conflicts, unresolvedPaths: merge.unresolvedPaths },
+        '草稿与当前行程有冲突，请先选择保留草稿还是当前内容',
+      );
+    }
+    if (merge.identicalToCurrent) {
+      throw AppError.validation(
+        { reason: 'draft_no_changes', draft_id: row.id },
+        '草稿与当前行程没有差异',
+      );
+    }
+
+    // 应用前自动存档当前内容（非空时）；保留规则由行程域统一处理。
+    const autoArchiveId = await createAutoArchiveForCurrent(deps, row.plan_id, actor.userId, 'draft_apply');
+
+    // 以合并结果创建新的当前快照（不产生编号版本）。
+    let baseForSnapshot: string | null = row.base_version_id ?? merge.currentRow?.id ?? null;
+    if (row.base_version_id && merge.baseRow?.deleted_at) {
+      baseForSnapshot = merge.currentRow?.id ?? null;
+    }
+    let derivedFromVersionId: string | null = null;
+    if (baseForSnapshot) {
+      const refRow = await deps.itinerary.findByPlanAndId(row.plan_id, baseForSnapshot, true);
+      if (refRow) {
+        derivedFromVersionId =
+          refRow.kind === 'snapshot' ? (refRow.derived_from_version_id ?? null) : refRow.id;
+      } else {
+        derivedFromVersionId = baseForSnapshot;
+      }
+    }
+    if (!derivedFromVersionId && merge.currentRow) {
+      derivedFromVersionId =
+        merge.currentRow.kind === 'snapshot'
+          ? (merge.currentRow.derived_from_version_id ?? null)
+          : merge.currentRow.id;
+    }
+    const version = await createSnapshotVersion(deps, row.plan_id, actor.userId, {
+      trip: merge.mergedTrip,
+      source: row.source_channel === 'manual' ? 'manual' : 'ai',
+      note: '应用草稿',
+      derivedFromVersionId,
+      importLevel: 'L0',
+    });
+
+    // 计划日期/天数同步与 revision 递增（与采纳保持一致口径）。
+    const freshPlan = (await deps.plans.findById(row.plan_id)) ?? plan;
+    const daysBefore = merge.currentRow
+      ? compileDraftPayload(merge.currentRow.data_json, freshPlan).trip.days.length
+      : planDayCount({ start_date: freshPlan.start_date, end_date: freshPlan.end_date, days: freshPlan.days });
+    const daysAfter = version.trip.days.length;
+    const { patch } = computeDraftPlanSync(
+      { start_date: freshPlan.start_date, end_date: freshPlan.end_date, days: freshPlan.days },
+      daysBefore,
+      daysAfter,
+    );
+    let bumped = false;
+    if (patch.end_date !== undefined || patch.days !== undefined) {
+      const patchRecord: Record<string, unknown> = {};
+      if (patch.end_date !== undefined) patchRecord['end_date'] = patch.end_date;
+      if (patch.days !== undefined) patchRecord['days'] = patch.days;
+      const updated = await deps.plans.update(row.plan_id, patchRecord, freshPlan.revision);
+      if (!updated) {
+        throw AppError.conflict(
+          { reason: 'revision_mismatch', expected_revision: freshPlan.revision },
+          '计划已被他人修改，请合并后再提交',
+        );
+      }
+      bumped = true;
+    }
+    if (!bumped) await deps.itinerary.bumpPlanRevision(row.plan_id, null);
+
+    const marked = await deps.drafts.markAdopted(draftId, version.id, { at: nowIso() });
+    if (!marked) {
+      throw AppError.conflict(
+        { reason: 'draft_state_changed', draft_id: draftId },
+        '草稿状态已变化，本次应用已回滚，请刷新后重试',
+      );
+    }
+
+    await writeAudit(tx, {
+      actorUserId: actor.userId,
+      actorRole: actor.platformRole,
+      action: 'draft.apply',
+      targetType: 'draft',
+      targetId: draftId,
+      result: 'success',
+      beforeSnapshot: {
+        status: row.status,
+        base_version_id: row.base_version_id ?? null,
+        current_version_id: merge.currentRow?.id ?? null,
+      },
+      afterSnapshot: {
+        status: 'adopted',
+        version_id: version.id,
+        auto_archive_id: autoArchiveId,
+        conflicts_resolved: merge.conflicts.length,
+      },
+      reason: null,
+      ip: actor.ip,
+      userAgent: actor.userAgent,
+      requestId: actor.requestId,
+    });
+    return { kind: 'applied', versionId: version.id, autoArchiveId, conflicts: merge.conflicts };
+  });
+
+  const updatedRow = await deps.drafts.findById(draftId);
+  if (!updatedRow) throw AppError.notFound('草稿不存在');
+  const version = await getVersion(deps, updatedRow.plan_id, outcome.versionId);
+  if (outcome.kind === 'existing') {
+    return {
+      draft: await toView(deps, updatedRow),
+      version,
+      auto_archive_id: null,
+      conflicts: [],
+      identical_to_current: false,
+    };
+  }
+  return {
+    draft: await toView(deps, updatedRow),
+    version,
+    auto_archive_id: outcome.autoArchiveId,
+    conflicts: outcome.conflicts,
+    identical_to_current: false,
+  };
 }

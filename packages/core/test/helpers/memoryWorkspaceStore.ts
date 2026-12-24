@@ -57,6 +57,7 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
           (version) =>
             version.planId === planId &&
             !version.deletedAt &&
+            !version.archiveKind &&
             (version.kind ?? 'version') === 'version',
         );
       },
@@ -64,11 +65,19 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
         return [...itineraries.values()]
           .filter(
             (version) =>
-              version.planId === planId && !version.deletedAt && version.kind === 'snapshot',
+              version.planId === planId &&
+              !version.deletedAt &&
+              !version.archiveKind &&
+              version.kind === 'snapshot',
           )
           .sort(
             (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
           );
+      },
+      async listArchives(planId) {
+        return [...itineraries.values()]
+          .filter((version) => version.planId === planId && !version.deletedAt && Boolean(version.archiveKind))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
       },
       async findById(planId, versionId) {
         const version = itineraries.get(versionId);
@@ -87,6 +96,9 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
           .reduce((max, version) => Math.max(max, version.versionNo), 0);
       },
       async insert(version) {
+        itineraries.set(version.id, version);
+      },
+      async update(version) {
         itineraries.set(version.id, version);
       },
       async setActiveVersion(planId, versionId) {

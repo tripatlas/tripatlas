@@ -1,16 +1,16 @@
 import { withTestServices } from './support/webHarness';
 /**
- * 手机窄屏编辑工具条与保存反馈。
+ * 手机窄屏：没有全局编辑模式 / 移动编辑 dock，直接编辑与底部抽屉。
  * ---------------------------------------------------------------
  * 验收口径：
- * - 窄屏头部只保留地图与「编辑/完成编辑」按钮，不堆叠状态与撤销/重做；
- * - 编辑态工具条固定在底部，含状态、撤销/重做（有内容才显示）与「完成」；
- * - 退出编辑后工具条消失，不再残留重做按钮；
- * - 封存为版本后给出「已保存为 vN」提示，不依赖头部空间。
+ * - 窄屏没有「编辑行程 / 完成编辑」开关，也没有底部编辑 dock；
+ * - 保存条保持紧凑的真实状态（已保存 / 保存中… / 失败重试）与会话内撤销 / 重做；
+ * - 添加地点在窄屏为底部抽屉（默认时段未定）；
+ * - 不再有封存版本提示 / 版本号提示。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('../src/services/http/onlineApi', () => {
   let seq = 0;
@@ -46,14 +46,21 @@ vi.mock('../src/services/http/onlineApi', () => {
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
-const { TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
+const {
+  ADD_PLACE_CONFIRM_TESTID,
+  ADD_PLACE_INPUT_TESTID,
+  ADD_PLACE_SLOT_TESTID,
+  ADD_PLACE_TESTID,
+  AUTOSAVE_DEBOUNCE_MS,
+  TEXT_INPUT_TESTID,
+} = await import('@tripatlas/ui/online');
 const {
   buildEditTrip,
-  enterEditMode,
   makePermissions,
   makePlan,
   makeShell,
   makeVersion,
+  spotTexts,
   textHostOfEid,
 } = await import('./support/editHarness');
 
@@ -77,114 +84,123 @@ function stubNarrowViewport(): void {
 
 async function flushAsync(): Promise<void> {
   await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
   });
+}
+
+function renderTab(): { container: HTMLElement } {
+  const version = makeVersion(buildEditTrip());
+  const shell = makeShell(version);
+  return render(
+    <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
+  );
 }
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  saveMock.mockClear();
 });
 
-describe('手机窄屏编辑工具条与保存反馈', () => {
-  it('头部只保留编辑入口，编辑工具条固定在底部且退出后消失', async () => {
+describe('手机窄屏：直接编辑、紧凑保存条与底部抽屉', () => {
+  it('没有全局编辑开关与移动编辑 dock；保存条直接显示真实状态与撤销 / 重做', async () => {
+    vi.useFakeTimers();
     stubNarrowViewport();
-    saveMock.mockClear();
+    const { container } = renderTab();
 
-    const version = makeVersion(buildEditTrip());
-    const shell = makeShell(version);
-    const { container } = render(
-      <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
-    );
-
-    // 未编辑：没有底部工具条，也没有撤销/重做。
+    // 没有编辑开关、移动 dock、封存 / 版本号 UI。
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-dock')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-undo')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-bar')).toBeNull();
+    expect(screen.queryByTestId('itinerary-saved-toast')).toBeNull();
+    expect(screen.queryByText('编辑行程')).toBeNull();
+    expect(screen.queryByText('完成编辑')).toBeNull();
 
-    enterEditMode(container);
-    const bar = screen.getByTestId('itinerary-edit-bar');
-    expect(within(bar).getByTestId('itinerary-edit-toggle')).toBeTruthy();
+    const bar = screen.getByTestId('itinerary-save-bar');
+    expect(within(bar).getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(within(bar).queryByTestId('itinerary-edit-undo')).toBeNull();
-    expect(within(bar).queryByTestId('itinerary-edit-dirty')).toBeNull();
-
-    // 工具条直接挂在 body 上，不挤占顶部日期选择所在的那一行。
-    const dock = screen.getByTestId('itinerary-edit-dock');
-    expect(dock.parentElement).toBe(document.body);
-    expect(within(dock).queryByTestId('itinerary-edit-undo')).toBeNull();
-    expect(within(dock).queryByTestId('itinerary-edit-redo')).toBeNull();
 
     fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+    fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
     const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
     fireEvent.change(input, { target: { value: '清早飞大理' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    // 有改动时工具条显示自动暂存状态和撤销，不出现重做。
-    expect(within(dock).getByTestId('itinerary-edit-dirty').textContent).toContain('自动暂存');
-    expect(within(dock).getByTestId('itinerary-edit-undo')).toBeTruthy();
-    expect(within(dock).queryByTestId('itinerary-edit-redo')).toBeNull();
+    // 有改动时保存条显示「保存中…」和撤销，不出现重做。
+    expect(within(bar).getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    expect(within(bar).getByTestId('itinerary-edit-undo')).toBeTruthy();
+    expect(within(bar).queryByTestId('itinerary-edit-redo')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
 
-    // 撤销后出现重做，且撤销入口暂时消失。
-    fireEvent.click(within(dock).getByTestId('itinerary-edit-undo'));
-    expect(within(dock).queryByTestId('itinerary-edit-dirty')).toBeNull();
-    expect(within(dock).queryByTestId('itinerary-edit-undo')).toBeNull();
-    expect(within(dock).getByTestId('itinerary-edit-redo')).toBeTruthy();
+    // 撤销后出现重做，且保存条回到「已保存」。
+    fireEvent.click(within(bar).getByTestId('itinerary-edit-undo'));
+    expect(within(bar).queryByTestId('itinerary-edit-undo')).toBeNull();
+    expect(within(bar).getByTestId('itinerary-edit-redo')).toBeTruthy();
+    expect(within(bar).getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
 
-    // 重做恢复改动后完成编辑：封存为版本并退出编辑态。
-    fireEvent.click(within(dock).getByTestId('itinerary-edit-redo'));
-    fireEvent.click(within(dock).getByTestId('itinerary-edit-done'));
+    // 重做恢复改动后防抖到期保存为快照。
+    fireEvent.click(within(bar).getByTestId('itinerary-edit-redo'));
+    expect(within(bar).getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    await act(async () => {
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+    });
     await flushAsync();
 
     expect(saveMock).toHaveBeenCalledTimes(1);
-    expect(saveMock.mock.calls[0]![0].mode).toBeUndefined();
-    const sealed = (await saveMock.mock.results[0]!.value) as { version_no: number };
-
-    expect(screen.queryByTestId('itinerary-edit-dock')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-undo')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-redo')).toBeNull();
-    expect(screen.getByTestId('itinerary-edit-toggle').textContent).toContain('编辑行程');
-    expect(screen.getByTestId('itinerary-saved-toast').textContent).toContain(
-      `已保存为 v${sealed.version_no}`,
-    );
-
-    // 再次进入编辑并产生新改动时，旧的成功提示立即收起（不会一直残留）。
-    enterEditMode(container);
-    fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
-    const nextInput = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
-    fireEvent.change(nextInput, { target: { value: '第二次修改' } });
-    fireEvent.keyDown(nextInput, { key: 'Enter' });
+    expect(saveMock.mock.calls[0]![0].mode).toBe('snapshot');
+    expect(within(bar).getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞大理');
     expect(screen.queryByTestId('itinerary-saved-toast')).toBeNull();
+    expect(screen.queryByText(/已保存为 v\d+/)).toBeNull();
   });
 
-  it('改动后撤销回原样再完成编辑 → 不生成版本，重做入口不残留到下一次编辑', async () => {
+  it('改动后撤销回原样 → 不保存快照，保存条回到已保存', async () => {
+    vi.useFakeTimers();
     stubNarrowViewport();
-    saveMock.mockClear();
+    const { container } = renderTab();
 
-    const version = makeVersion(buildEditTrip());
-    const shell = makeShell(version);
-    const { container } = render(
-      <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
-    );
-    enterEditMode(container);
     fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+    fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
     const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
     fireEvent.change(input, { target: { value: '临时修改' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    const dock = screen.getByTestId('itinerary-edit-dock');
-    fireEvent.click(within(dock).getByTestId('itinerary-edit-undo'));
-    expect(within(dock).getByTestId('itinerary-edit-redo')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('itinerary-edit-undo'));
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('飞往大理');
+    expect(screen.getByTestId('itinerary-edit-redo')).toBeTruthy();
 
-    fireEvent.click(within(dock).getByTestId('itinerary-edit-done'));
+    await act(async () => {
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS * 2);
+    });
     await flushAsync();
     expect(saveMock).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('itinerary-edit-dock')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-redo')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+  });
 
-    enterEditMode(container);
-    const nextDock = screen.getByTestId('itinerary-edit-dock');
-    expect(within(nextDock).queryByTestId('itinerary-edit-undo')).toBeNull();
-    expect(within(nextDock).queryByTestId('itinerary-edit-redo')).toBeNull();
+  it('窄屏「添加地点」是带拖拽条的底部抽屉，默认时段未定并可提交', async () => {
+    stubNarrowViewport();
+    const { container } = renderTab();
+
+    const card = container.querySelector('article.daycard[data-d="2"]')!;
+    const addButton = within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID);
+    expect(addButton.textContent).toBe('添加地点');
+    fireEvent.click(addButton);
+
+    const addPanel = screen.getByTestId('add-place-panel');
+    expect(addPanel.closest('.MuiDrawer-paper')?.className).toContain('ta-place-drawer--bottom');
+    expect(addPanel.querySelector('.ta-sheet-handle')).not.toBeNull();
+    const slot = screen.getByTestId(ADD_PLACE_SLOT_TESTID) as HTMLInputElement;
+    expect(slot.value).toBe('unspecified');
+
+    fireEvent.change(slot, { target: { value: 'evening' } });
+    fireEvent.change(screen.getByTestId(ADD_PLACE_INPUT_TESTID), {
+      target: { value: '古城夜市' },
+    });
+    fireEvent.click(screen.getByTestId(ADD_PLACE_CONFIRM_TESTID));
+    await waitFor(() => expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull());
+
+    expect(spotTexts(container, 2)).toEqual(['洱海生态廊道', '古城夜市']);
+    const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
+    expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent).toContain('古城夜市');
   });
 });

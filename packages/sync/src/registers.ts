@@ -38,6 +38,18 @@ export type ItineraryVersionSource = (typeof ITINERARY_VERSION_SOURCES)[number];
 export const ITINERARY_IMPORT_LEVELS = ['L0', 'L1', 'L2', 'L3'] as const;
 export type ItineraryImportLevel = (typeof ITINERARY_IMPORT_LEVELS)[number];
 
+export const ITINERARY_ARCHIVE_KINDS = ['named', 'auto'] as const;
+export type ItineraryArchiveKind = (typeof ITINERARY_ARCHIVE_KINDS)[number];
+
+export const ITINERARY_ARCHIVE_TRIGGERS = [
+  'draft_apply',
+  'archive_restore',
+  'import_overwrite',
+  'ai_direct_write',
+  'mcp_direct_write',
+] as const;
+export type ItineraryArchiveTrigger = (typeof ITINERARY_ARCHIVE_TRIGGERS)[number];
+
 /** 与 `@tripatlas/core` 的 `COST_CATEGORIES` 保持一致。 */
 export const EXPENSE_CATEGORIES = [
   '城际交通',
@@ -125,6 +137,9 @@ export type ItineraryVersionContentValue = {
   source: ItineraryVersionSource;
   importLevel: ItineraryImportLevel;
   importReport?: CanonicalValue;
+  archiveKind?: ItineraryArchiveKind;
+  archiveName?: string;
+  archiveTrigger?: ItineraryArchiveTrigger;
   note: string | null;
   createdByMemberId: string | null;
 };
@@ -611,7 +626,7 @@ function validateItineraryVersionContent(value: CanonicalValue): CanonicalValue 
       'note',
       'createdByMemberId',
     ],
-    ['importReport', 'kind', 'derivedFromVersionId'],
+    ['importReport', 'kind', 'derivedFromVersionId', 'archiveKind', 'archiveName', 'archiveTrigger'],
   );
   if (hasOwn(object, 'kind')) {
     expectEnum(object['kind'], ['version', 'snapshot'] as const, 'itineraryVersion/content.kind');
@@ -619,7 +634,20 @@ function validateItineraryVersionContent(value: CanonicalValue): CanonicalValue 
   if (hasOwn(object, 'derivedFromVersionId')) {
     expectNullableString(object['derivedFromVersionId'], 'itineraryVersion/content.derivedFromVersionId');
   }
-  if (object['kind'] === 'snapshot' && typeof object['derivedFromVersionId'] !== 'string') {
+  if (hasOwn(object, 'archiveKind')) {
+    expectEnum(object['archiveKind'], ITINERARY_ARCHIVE_KINDS, 'itineraryVersion/content.archiveKind');
+  }
+  if (hasOwn(object, 'archiveName')) {
+    expectNonEmptyString(object['archiveName'], 'itineraryVersion/content.archiveName');
+  }
+  if (hasOwn(object, 'archiveTrigger')) {
+    expectEnum(object['archiveTrigger'], ITINERARY_ARCHIVE_TRIGGERS, 'itineraryVersion/content.archiveTrigger');
+  }
+  if (
+    object['kind'] === 'snapshot' &&
+    typeof object['derivedFromVersionId'] !== 'string' &&
+    !hasOwn(object, 'archiveKind')
+  ) {
     throw invalidValue('itineraryVersion/content 快照必须指向基线编号版本');
   }
   expectString(object['title'], 'itineraryVersion/content.title');

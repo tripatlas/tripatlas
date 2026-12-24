@@ -177,8 +177,12 @@
   - `createdByMemberId`：非空字符串或 `null`。
 - 可选键：
   - `importReport`：缺省时不写入，出现时必须为 `null` 或普通对象。
-  - `kind`：`version`（缺省，编号版本）或 `snapshot`（未封存快照，不占版本号）。
-  - `derivedFromVersionId`：非空字符串或 `null`；快照必须提供非空字符串，指向其基线编号版本。
+  - `kind`：`version`（缺省，编号版本）或 `snapshot`（不占版本号的当前内容行 / 存档行）。
+  - `derivedFromVersionId`：非空字符串或 `null`；普通快照必须提供非空字符串，指向其基线编号版本；存档行可不带基线。
+  - `archiveKind`：`named`（用户保存的命名存档）或 `auto`（系统自动存档）；出现时该行 `kind` 为 `snapshot`，对成员可见但不出现在历史版本列表。
+  - `archiveName`：非空字符串；命名存档的显示名称。
+  - `archiveTrigger`：`draft_apply` / `archive_restore` / `import_overwrite` / `ai_direct_write` / `mcp_direct_write`；仅自动存档携带，说明自动存档的触发场景。
+- 存档与当前内容：命名存档由用户显式保存，长期保留直到被有权限者删除；自动存档仅在应用草稿、恢复存档、导入覆盖、AI / MCP 批量直接改写前生成，同一计划保留最近 10 条且最长 30 天，可提升为命名存档；日常就地编辑只更新当前生效的 `snapshot` 行，不产生存档或编号版本。恢复存档前会先自动存档当前内容，再以恢复内容成为当前生效行。
 
 #### 3.1.2 账单修订
 

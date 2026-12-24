@@ -365,6 +365,9 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
       if (!content) continue;
       const kind = content['kind'] === 'snapshot' ? 'snapshot' : 'version';
       const derivedFrom = text(content['derivedFromVersionId']);
+      const archiveKind = text(content['archiveKind']);
+      const archiveName = text(content['archiveName']);
+      const archiveTrigger = text(content['archiveTrigger']);
       const data = asObject(content['data']) ?? {};
       const phases = Array.isArray(content['phases']) ? content['phases'] : [];
       const deletedAt: SqlParam =
@@ -392,8 +395,9 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
           `INSERT INTO itinerary_versions
              (id, plan_id, kind, version_no, display_order, data_json, phases_json, fingerprint,
               contract_version, renderer_version, source, import_level, import_report_json,
-              derived_from_version_id, created_by, note, deleted_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              derived_from_version_id, created_by, note, deleted_at, created_at,
+              archive_kind, archive_name, archive_trigger)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             versionId,
             planId,
@@ -413,6 +417,9 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
             text(content['note']),
             deletedAt,
             now,
+            archiveKind,
+            archiveName,
+            archiveTrigger,
           ],
         );
       } else {
@@ -420,7 +427,8 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
           `UPDATE itinerary_versions SET
              kind = ?, derived_from_version_id = ?, data_json = ?, phases_json = ?, fingerprint = ?,
              contract_version = ?, renderer_version = ?, source = ?, import_level = ?,
-             import_report_json = ?, created_by = ?, note = ?, deleted_at = ?
+             import_report_json = ?, created_by = ?, note = ?, deleted_at = ?,
+             archive_kind = ?, archive_name = ?, archive_trigger = ?
            WHERE plan_id = ? AND id = ?`,
           [
             kind,
@@ -436,6 +444,9 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
             text(content['createdByMemberId']),
             text(content['note']),
             deletedAt,
+            archiveKind,
+            archiveName,
+            archiveTrigger,
             planId,
             versionId,
           ],

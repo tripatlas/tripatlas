@@ -16,7 +16,7 @@
  * 窄屏（≤768px）页头只留标题与「更多」菜单，其余入口收进菜单，避免按钮换行挤占首屏。
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -38,7 +38,7 @@ import { resolveShareUrl } from '../host.js';
 import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
 import { DeletePlanDialog } from '../components/DeletePlanDialog.js';
-import { VersionSwitcher, versionOptionLabel } from '../components/VersionSwitcher.js';
+import { ArchivesPanel } from '../components/ArchivesPanel.js';
 import { SyncConflictEntry } from '../components/SyncConflictEntry.js';
 import { ItineraryTab } from './ItineraryTab.js';
 import { ExpenseTab } from './ExpenseTab.js';
@@ -55,7 +55,7 @@ export function PlanDetailPage(): JSX.Element {
   const services = useOnlineServices();
   const publicShareEnabled = useAppFeature('publicShare');
   const aiEnabled = useAppFeature('externalAi');
-  const { planId, versionId } = useParams<{ planId: string; versionId: string }>();
+  const { planId } = useParams<{ planId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
@@ -67,16 +67,49 @@ export function PlanDetailPage(): JSX.Element {
   const [aiOpen, setAiOpen] = useState(false);
   /** 删除计划确认对话框。 */
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  /** 存档面板（命名存档 / 自动存档）。 */
+  const [archivesOpen, setArchivesOpen] = useState(false);
+  /** 从草稿工作台应用成功后带回的提示（撤销应用 / 查看自动存档）。 */
+  const [itineraryNotice, setItineraryNotice] = useState<{ text: string; undoAutoArchiveId?: string | null } | null>(() => {
+    const state = location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } } | null;
+    const incoming = state?.itineraryNotice;
+    return incoming?.text ? { text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId } : null;
+  });
+  const [undoingApply, setUndoingApply] = useState(false);
+
+  useEffect(() => {
+    const state = location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } } | null;
+    const incoming = state?.itineraryNotice;
+    if (incoming?.text) setItineraryNotice({ text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId });
+  }, [location.key, location.state]);
+
+  const handleUndoApply = async (): Promise<void> => {
+    const autoArchiveId = itineraryNotice?.undoAutoArchiveId;
+    if (!planId || !autoArchiveId || undoingApply) return;
+    setUndoingApply(true);
+    try {
+      await services.itinerary.restoreArchive(planId, autoArchiveId);
+      setItineraryNotice({ text: '已撤销应用，当前行程已恢复到应用前内容' });
+      await shell.reload();
+      reloadPlan();
+    } catch (cause) {
+      setItineraryNotice({
+        text: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
+        undoAutoArchiveId: autoArchiveId,
+      });
+    } finally {
+      setUndoingApply(false);
+    }
+  };
 
   const { data: plan, loading, error: planError, reload: reloadPlan } = useAsyncData<Plan | undefined>(
     () => (planId ? services.plans.getPlanRecord(planId) : Promise.resolve(undefined)),
     [planId, services],
   );
-  const shell = useTripShell(planId ?? null, versionId ?? null);
+  const shell = useTripShell(planId ?? null, null);
   const permissions = usePermissions(planId ?? null, plan?.owner_user_id);
   const version = shell.state.version;
   const activeVersion = shell.state.activeVersion;
-  const [restoreError, setRestoreError] = useState('');
   /** 窄屏：页头只留标题 +「更多」，其余入口进菜单（桌面端保持平铺按钮）。 */
   const isMobile = useMediaQuery('(max-width:768px)');
   const canWriteItinerary = permissions.can('itinerary:write');
@@ -160,8 +193,27 @@ export function PlanDetailPage(): JSX.Element {
     setShareNotice('');
     if (!publicShareEnabled || !services.share) return;
     try {
+      // 同步门禁：本机还有待同步修改或未解决冲突时，不能创建分享（避免分享到旧内容）。
+      if (services.sync) {
+        const status = await services.sync.readStatus().catch(() => null);
+        if (status && (status.pendingCount > 0 || status.openConflictCount > 0)) {
+          const parts: string[] = [];
+          if (status.pendingCount > 0) parts.push(`${status.pendingCount} 条修改待同步`);
+          if (status.openConflictCount > 0) parts.push(`${status.openConflictCount} 个冲突待处理`);
+          setShareNotice(
+            `本机还有${parts.join('、')}（可能包含其他计划），请先完成同步后再创建分享链接`,
+          );
+          return;
+        }
+      }
       const links = await services.share.listShareLinks(planId);
-      const reusable = links.find((link) => !link.revoked && link.token);
+      const reusable = links.find(
+        (link) =>
+          !link.revoked &&
+          Boolean(link.token) &&
+          link.mode === 'frozen' &&
+          link.frozen_version_id === (activeVersion?.id ?? null),
+      );
       if (reusable?.token) {
         const ok = await copyText(resolveShareUrl(`/s/${reusable.token}`));
         setShareNotice(ok ? '已复制分享链接' : '复制失败，请手动复制');
@@ -171,24 +223,16 @@ export function PlanDetailPage(): JSX.Element {
         include_budget: true,
         show_members: false,
         include_notes: true,
-        mode: 'latest',
+        mode: 'frozen',
         show_map: true,
       });
       const url = resolveShareUrl(created.url);
       const ok = await copyText(url);
-      setShareNotice(ok ? '已复制分享链接' : `已创建：${url}`);
+      setShareNotice(
+        ok ? '已创建并复制分享链接 · 内容已固定为当前行程' : `已创建（内容固定为当前行程）：${url}`,
+      );
     } catch (cause) {
       setShareNotice(cause instanceof Error ? cause.message : '复制分享链接失败');
-    }
-  };
-
-  /** 「设为当前」：以正在查看的历史版本为内容落一个新版本。 */
-  const handleRestore = async (): Promise<void> => {
-    setRestoreError('');
-    try {
-      await shell.restoreCurrent();
-    } catch (cause) {
-      setRestoreError(cause instanceof Error ? cause.message : '设为当前失败，请重试');
     }
   };
 
@@ -205,23 +249,12 @@ export function PlanDetailPage(): JSX.Element {
   };
 
   const canDeletePlan = permissions.can('plan:delete');
-  const showVersionGroup = tab === 'itinerary' && shell.state.versions.length > 0;
-  const activeBaseline =
-    activeVersion?.kind === 'snapshot' && activeVersion.derived_from_version_id
-      ? shell.state.versions.find((item) => item.id === activeVersion.derived_from_version_id)
-      : undefined;
-  const activeVersionLabel = activeVersion
-    ? activeVersion.kind === 'snapshot'
-      ? `当前内容有未封存的修改${activeBaseline ? `（基于 v${activeBaseline.version_no}）` : ''}`
-      : `当前为 v${activeVersion.version_no}`
-    : '';
-  const showRestoreItem =
-    tab === 'itinerary' && shell.state.isViewingHistory && permissions.can('itinerary:write');
+  const showArchivesItem = tab === 'itinerary' && permissions.can('itinerary:read');
   const showAiItem =
     aiEnabled && tab === 'itinerary' && Boolean(version) && permissions.can('itinerary:read');
   const showShareItem =
     publicShareEnabled && permissions.can('itinerary:export') && Boolean(version);
-  const mobileLeadingItems = showVersionGroup || showRestoreItem || showAiItem || showShareItem;
+  const mobileLeadingItems = showArchivesItem || showAiItem || showShareItem;
   const mobileHasMenu = mobileLeadingItems || canDeletePlan;
   const desktopHasMenu = canDeletePlan;
 
@@ -261,38 +294,16 @@ export function PlanDetailPage(): JSX.Element {
                     data-testid="detail-more-menu"
                     PaperProps={{ sx: { minWidth: 220, maxWidth: 'calc(100vw - 24px)' } }}
                   >
-                    {showVersionGroup ? (
-                      <MenuItem disabled sx={{ fontSize: 12, opacity: '1 !important', py: 0.25 }}>
-                        切换版本
-                      </MenuItem>
-                    ) : null}
-                    {showVersionGroup
-                      ? shell.state.versions.map((item) => (
-                          <MenuItem
-                            key={item.id}
-                            selected={item.id === shell.state.versionId}
-                            onClick={() => {
-                              shell.selectVersion(item.id);
-                              setMenuAnchor(null);
-                            }}
-                            data-testid={`version-option-${item.id}`}
-                            sx={{ fontSize: 13 }}
-                          >
-                            {versionOptionLabel(item, item.id === activeVersion?.id)}
-                          </MenuItem>
-                        ))
-                      : null}
-                    {showRestoreItem ? (
+                    {showArchivesItem ? (
                       <MenuItem
                         onClick={() => {
                           setMenuAnchor(null);
-                          void handleRestore();
+                          setArchivesOpen(true);
                         }}
-                        disabled={shell.state.restoring}
-                        data-testid="menu-version-restore"
+                        data-testid="menu-archives"
                         sx={{ fontSize: 13 }}
                       >
-                        {shell.state.restoring ? '处理中…' : '设为当前'}
+                        存档
                       </MenuItem>
                     ) : null}
                     {showAiItem ? (
@@ -332,15 +343,15 @@ export function PlanDetailPage(): JSX.Element {
             </>
           ) : (
             <>
-              {tab === 'itinerary' && shell.state.versions.length > 0 ? (
-                <VersionSwitcher
-                  versions={shell.state.versions}
-                  currentVersionId={shell.state.versionId}
-                  activeVersionId={activeVersion?.id ?? null}
-                  onChange={shell.selectVersion}
-                  restoring={shell.state.restoring}
-                  {...(permissions.can('itinerary:write') ? { onRestore: () => void handleRestore() } : {})}
-                />
+              {showArchivesItem ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setArchivesOpen(true)}
+                  data-testid="archives-open"
+                >
+                  存档
+                </Button>
               ) : null}
               {aiEnabled && tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
                 <Button
@@ -415,32 +426,43 @@ export function PlanDetailPage(): JSX.Element {
           )}
         </div>
 
-        {/*
-          历史版本横幅：常驻在页头，滚动行程时也看得见。
-          「查看」与「生效」分离 —— 只切下拉不改真源，要生效必须点这里。
-        */}
-        {shell.state.isViewingHistory && version && activeVersion ? (
+        {itineraryNotice ? (
           <div
-            className="ta-notice ta-notice--warn"
-            data-testid="version-history-banner"
-            style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '10px 0 0' }}
+            className="ta-notice ta-apply-notice"
+            role="status"
+            data-testid="itinerary-apply-notice"
+            style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '0 0 8px' }}
           >
-            <span style={{ flex: 1, minWidth: 0 }}>
-              你正在查看 v{version.version_no}（历史版本）· {activeVersionLabel}
-              {restoreError ? ` · ${restoreError}` : ''}
-            </span>
-            {permissions.can('itinerary:write') ? (
+            <span style={{ flex: 1, minWidth: 180 }}>{itineraryNotice.text}</span>
+            {itineraryNotice.undoAutoArchiveId ? (
               <Button
                 size="small"
-                variant="contained"
-                onClick={() => void handleRestore()}
-                disabled={shell.state.restoring}
-                data-testid="banner-restore"
-                sx={{ flex: 'none' }}
+                variant="outlined"
+                onClick={() => void handleUndoApply()}
+                disabled={undoingApply}
+                data-testid="itinerary-apply-undo"
               >
-                {shell.state.restoring ? '处理中…' : '设为当前'}
+                撤销
               </Button>
             ) : null}
+            {itineraryNotice.undoAutoArchiveId ? (
+              <Button
+                size="small"
+                variant="text"
+                onClick={() => setArchivesOpen(true)}
+                data-testid="itinerary-apply-view-archives"
+              >
+                查看存档
+              </Button>
+            ) : null}
+            <Button
+              size="small"
+              variant="text"
+              onClick={() => setItineraryNotice(null)}
+              data-testid="itinerary-apply-notice-close"
+            >
+              关闭
+            </Button>
           </div>
         ) : null}
 
@@ -524,6 +546,19 @@ export function PlanDetailPage(): JSX.Element {
         planTitle={plan.title}
         onClose={() => setDeleteConfirmOpen(false)}
         onConfirm={() => void handleDelete()}
+      />
+
+      <ArchivesPanel
+        planId={planId}
+        planTitle={plan.title}
+        open={archivesOpen}
+        onClose={() => setArchivesOpen(false)}
+        permissions={permissions}
+        onChanged={() => {
+          void shell.reload();
+          reloadPlan();
+          void reloadPendingDrafts();
+        }}
       />
 
       {/* 复制/创建分享链接的结果用 Snackbar 回显，不再挤进页头按钮行。 */}

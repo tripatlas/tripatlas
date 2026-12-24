@@ -713,69 +713,88 @@ h1, h2, h3, p{
   white-space: nowrap;
 }
 
-/* 窄屏编辑态的底部固定工具条：状态 + 撤销/重做 + 完成，不遮挡顶部日期筛选。 */
-.ta-edit-dock{
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom));
-  z-index: 45;
+/* 当前行程顶部的紧凑保存状态条：真实保存状态 + 会话内撤销 / 重做。 */
+.ta-savebar{
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
+  gap: 4px;
+  min-height: 32px;
+  padding: 2px 12px;
   background: var(--card);
-  border-top: 1px solid var(--line);
-  box-shadow: 0 -4px 16px color-mix(in srgb, var(--ink) 10%, transparent);
-}
-
-.ta-edit-dock__status{
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
   line-height: 1.4;
   color: var(--sub);
 }
 
-.ta-edit-dock__status--error{
+.ta-savebar__status{
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  color: var(--warn-ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sub);
 }
 
-.ta-edit-dock__status--error > span{
+.ta-savebar__text{
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ta-edit-dock .MuiButton-root{
-  flex: none;
-  white-space: nowrap;
+.ta-savebar__status--error{
+  color: var(--warn-ink);
 }
 
-/* 保存成功短提示（窄屏退出编辑后编辑条已收起，用它明确回显版本号）。 */
-.ta-toast{
-  position: fixed;
-  left: 50%;
-  bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom) + 16px);
-  transform: translateX(-50%);
-  z-index: 60;
-  max-width: calc(100vw - 32px);
-  padding: 9px 16px;
-  border-radius: 999px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: 12.5px;
+.ta-savebar__spacer{
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.ta-savebar__action{
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.4;
-  box-shadow: var(--shadow-lg);
-  pointer-events: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ta-savebar__action--inline{
+  min-height: 24px;
+  padding: 0 4px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ta-savebar__action:hover{
+  background: var(--soft);
+}
+
+.ta-savebar__action:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-savebar__action{
+    min-height: 36px;
+    padding: 4px 10px;
+  }
 }
 
 /* ══════════ 「记一笔」叠加层（宿主注入，不进入分享产物） ══════════ */
@@ -2454,10 +2473,9 @@ article.daycard > .ta-rec__panel{
   display: none;
 }
 
-@media (min-width: 769px){
-  .trip-render-host #app #trip-actions:not(:has([data-testid='itinerary-edit-toggle'])){
-    display: none;
-  }
+/* 桌面端页内地图常驻；#trip-actions 仍用于行程内容工具栏（如草稿编辑开关），仅隐藏地图入口 */
+.ta-editbar .ta-trip-map-toggle{
+  display: none;
 }
 
 .ta-map-overlay{
@@ -6101,12 +6119,13 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   opacity: 1;
 }
 
-/* 页脚「添加地点」图标按钮（与卡片行操作图标同一描边风格） */
+/* 页脚「添加地点」文字按钮（带可见标签，不做仅图标「+」） */
 .trip-render-host .ti-edit-add{
-  width: 30px;
+  width: auto;
   height: 30px;
-  padding: 0;
+  padding: 0 10px;
   margin-left: 6px;
+  gap: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -6116,8 +6135,16 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   background: var(--card);
   color: var(--accent);
   font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
   cursor: pointer;
   box-shadow: var(--shadow-sm);
+}
+
+.trip-render-host .ti-edit-add .ti-edit-icon{
+  flex: none;
 }
 
 .trip-render-host .ti-edit-add:hover{
@@ -6133,11 +6160,69 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
 /* 地点拖拽反馈（桌面 HTML5 拖拽与触屏长按拖拽共用） */
 .trip-render-host[data-ta-editing="1"] .spot[data-key]{
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.trip-render-host .spot[data-key].ti-edit-pressing{
+  background: var(--soft);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
+.trip-render-host .ti-edit-drag-handle{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 22px;
+  margin-right: 3px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  vertical-align: middle;
+  cursor: grab;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  opacity: .72;
+  transition: opacity .15s ease, background-color .15s ease, color .15s ease;
+}
+
+.trip-render-host .ti-edit-drag-handle:hover,
+.trip-render-host .ti-edit-drag-handle:focus-visible{
+  opacity: 1;
+  color: var(--ink);
+  background: var(--soft);
+  outline: none;
+}
+
+.trip-render-host .ti-edit-drag-handle:focus-visible{
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+.trip-render-host .ti-edit-drag-handle:active{
+  cursor: grabbing;
+}
+
+.trip-render-host .ti-edit-drag-dots{
+  display: block;
+  width: 8px;
+  height: 15px;
+  background-image: radial-gradient(circle, currentColor 1.2px, transparent 1.4px);
+  background-size: 4px 5px;
+  background-repeat: repeat;
+}
+
+body.ti-edit-drag-active{
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grabbing;
 }
 
 .trip-render-host .spot[data-key].ti-edit-dragging{
-  opacity: .42;
+  opacity: .38;
 }
 
 .trip-render-host .ti-edit-drop-target{
@@ -6146,6 +6231,29 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   border-radius: var(--radius-sm);
   background: var(--soft);
 }
+
+.ti-edit-drop-line{
+  position: fixed;
+  z-index: 95;
+  height: 0;
+  border-top: 2px solid var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.ti-edit-drop-line::before,
+.ti-edit-drop-line::after{
+  content: '';
+  position: absolute;
+  top: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ti-edit-drop-line::before{ left: -4px; }
+.ti-edit-drop-line::after{ right: -4px; }
 
 .ti-edit-drag-ghost{
   position: fixed;
@@ -6165,6 +6273,7 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   text-overflow: ellipsis;
   box-shadow: var(--shadow-lg);
   pointer-events: none;
+  opacity: .96;
 }
 
 @media (hover: hover) and (pointer: fine){
@@ -7139,7 +7248,7 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
 
 /* 地点详情栏与通用表单字段 */
 .ta-place-drawer{
-  width: 340px;
+  width: 360px;
   max-width: 100vw;
   padding: 16px;
   box-sizing: border-box;
@@ -7192,6 +7301,7 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  padding-top: 14px;
   padding-right: 2px;
 }
 
@@ -7237,6 +7347,50 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
 
 .ta-place-drawer--bottom .ta-place-panel__body{
   padding-bottom: 2px;
+}
+
+/* 添加地点：桌面端顶层对话框 / 移动端底部抽屉；内容区独立滚动，不被视口或软键盘遮挡 */
+.ta-add-dialog{
+  border-radius: var(--radius-xl);
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+.ta-add-dialog .ta-place-panel{
+  height: auto;
+  max-height: calc(100dvh - 32px);
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.ta-add-sheet .ta-place-panel{
+  height: auto;
+  max-height: calc(88dvh - 48px);
+}
+
+.ta-add-panel__context{
+  flex: none;
+  margin: 4px 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.ta-add-panel__body{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 8px;
+  padding-bottom: 2px;
+}
+
+.ta-detail-panel .ta-place-panel__hint{
+  margin-bottom: 10px;
+}
+
+.ta-detail-panel .ta-place-panel__foot{
+  margin-top: 10px;
 }
 
 .ta-form-field{
@@ -7349,12 +7503,19 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
     padding-right: 156px;
   }
 
-  .trip-render-host .ta-row-action,
-  .trip-render-host .ti-edit-add{
+  .trip-render-host .ta-row-action{
     width: 44px;
     height: 44px;
     min-width: 44px;
     min-height: 44px;
+  }
+
+  .trip-render-host .ti-edit-add{
+    width: auto;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
   }
 }
 
@@ -7612,28 +7773,28 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
     justify-content: flex-end;
   }
 
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
-  .trip-render-host #app .sidehead #trip-actions [data-testid="itinerary-edit-toggle"]{
-    min-width: 36px !important;
-    width: 36px;
+  /* 地图入口保留可见「地图」文字，不做仅图标按钮 */
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle{
+    min-width: 52px !important;
+    width: auto;
     height: 36px;
     min-height: 36px;
-    padding: 0 !important;
+    padding: 0 8px !important;
     border-radius: 10px;
-    font-size: 0 !important;
+    font-size: 12px !important;
     line-height: 1;
+    white-space: nowrap;
   }
 
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon,
-  .trip-render-host #app .sidehead #trip-actions [data-testid="itinerary-edit-toggle"] .MuiButton-startIcon{
-    margin: 0 !important;
-    font-size: 0;
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon{
+    margin-right: 4px !important;
+    margin-left: 0 !important;
+    font-size: inherit;
   }
 
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon svg,
-  .trip-render-host #app .sidehead #trip-actions [data-testid="itinerary-edit-toggle"] .MuiButton-startIcon svg{
-    width: 17px;
-    height: 17px;
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon svg{
+    width: 16px;
+    height: 16px;
   }
 
 }
@@ -8027,3 +8188,23 @@ button.ta-coord-status--unresolved:hover:not(:disabled){
     min-height: 40px;
   }
 }
+
+/* 行内文字编辑显式触发与排序控件 */
+.ta-inline-edit-trigger{
+  position:fixed;
+  z-index:60;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:36px;
+  height:36px;
+  padding:0;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--card);
+  color:var(--ink);
+  box-shadow:0 6px 18px rgba(20,24,31,.16);
+  cursor:pointer;
+}
+.ta-inline-edit-trigger .ti-edit-icon{width:16px;height:16px}
+.ta-inline-edit-trigger:hover{background:var(--bg)}

@@ -263,6 +263,38 @@ export class DraftRepository {
   }
 
   /**
+   * 更新待确认草稿的行程内容：写入新载荷/提示项并续期 30 天（reply 不变）。
+   *
+   * @param draftId 草稿 id。
+   * @param input 新载荷、提示项 JSON 与新过期时间。
+   * @param stamp 盖章参数。
+   * @returns 是否更新到待确认草稿（状态已变化时返回 false）。
+   */
+  async updatePendingTrip(
+    draftId: string,
+    input: { payloadJson: string; issuesJson: string | null; expiresAt: string },
+    stamp: DraftWriteStamp,
+  ): Promise<boolean> {
+    const next = await this.nextStamp(draftId, stamp);
+    if (!next) return false;
+    const changed = await this.db.exec(
+      `UPDATE drafts
+          SET payload = ?, issues = ?, expires_at = ?, updated_at = ?, writer_id = ?, sync_seq = ?
+        WHERE id = ? AND status = 'pending'`,
+      [
+        input.payloadJson,
+        input.issuesJson,
+        input.expiresAt,
+        next.updatedAt,
+        next.writerId,
+        next.syncSeq,
+        draftId,
+      ],
+    );
+    return changed > 0;
+  }
+
+  /**
    * 标记草稿已放弃（只允许从 pending 迁移；不落版本，列表不再出现）。
    *
    * @param draftId 草稿 id

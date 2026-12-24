@@ -1,38 +1,49 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 结构级就地编辑（拖拽重排 / 跨天移动 / 交通方式 / 图标入口 / 属性面板）。
+ * 结构级就地编辑（拖拽重排 / 跨天移动 / 交通方式 / 添加地点 / 属性面板）。
  * ---------------------------------------------------------------
  * 验收口径（规格 结构级 + 属性级）：
  * - 地点 chip 拖拽 → 当天 `place_keys` 顺序变化；
  * - 拖到另一天卡片 → 跨天移动；
  * - 点交通段的「方式」标签 → 按行程语义方式循环切换（air → rail → bus → drive → cableway → shuttle → boat → taxi → transit → walk → air），视图标签同步变化；
- * - 「＋ 添加地点」图标 → 选择时段并输入名称 → 回车/添加，默认下午、不再自动归入晚上；
- * - 编辑模式下每个地点行 / 交通行在定位图标旁出现编辑图标，点开对应详情面板；
- * - 点地点 chip → 右侧详情栏，改名称后行程上的 chip 立刻变。
- *
- * 【断言方式】全部断言**渲染出来的 DOM**（顺序 / 文本 / `data-mode`），
- * 因为那才是用户看到的结果，也顺带证明"结构改动确实走回了同源渲染器"。
+ * - 「添加地点」按钮带可见文字标签 → 弹层默认时段「未定」（不再默认下午）、名称必填；
+ * - 每个地点行 / 交通行在定位图标旁出现编辑图标，点开对应详情面板；
+ * - 点地点 chip → 右侧详情栏，改名称后行程上的 chip 立刻变；
+ * - 手机窄屏：添加地点与详情面板为底部抽屉。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-vi.mock('../src/services/http/onlineApi', () => ({
-  listExpenses: vi.fn(async () => []),
-  listExpensesAll: vi.fn(async () => []),
-  listDrafts: vi.fn(async () => []),
-  computeShares: vi.fn(() => []),
-  createExpense: vi.fn(async () => undefined),
-  sharesToRecord: vi.fn(() => ({})),
-  listVersions: vi.fn(async () => []),
-  listMembers: vi.fn(async () => []),
-  saveItineraryVersion: vi.fn(async () => {
-    throw new Error('本用例不等落库（窗口未到期）');
-  }),
-  restoreItineraryVersion: vi.fn(async () => {
-    throw new Error('本用例不涉及撤销');
-  }),
-}));
+vi.mock('../src/services/http/onlineApi', () => {
+  let seq = 0;
+  return {
+    listExpenses: vi.fn(async () => []),
+    listExpensesAll: vi.fn(async () => []),
+    listDrafts: vi.fn(async () => []),
+    computeShares: vi.fn(() => []),
+    createExpense: vi.fn(async () => undefined),
+    sharesToRecord: vi.fn(() => ({})),
+    listVersions: vi.fn(async () => []),
+    listMembers: vi.fn(async () => []),
+    saveItineraryVersion: vi.fn(
+      async (input: {
+        planId: string;
+        trip?: unknown;
+        source: string;
+        note?: string;
+        mode?: 'version' | 'snapshot';
+      }) => {
+        seq += 1;
+        const { mockSaveResult } = await import('./support/editHarness');
+        return mockSaveResult(input as Parameters<typeof mockSaveResult>[0], seq);
+      },
+    ),
+    restoreItineraryVersion: vi.fn(async () => {
+      throw new Error('本用例不涉及撤销');
+    }),
+  };
+});
 
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
@@ -44,17 +55,15 @@ const {
   EDIT_ROW_TESTID,
 } = await import('@tripatlas/ui/online');
 const { SEGMENT_MODES } = await import('@tripatlas/core/constants');
-const { buildEditTrip, editTextByEid, enterEditMode, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
+const { buildEditTrip, editTextByEid, makePermissions, makePlan, makeShell, makeVersion, spotTexts } =
   await import('./support/editHarness');
 
 /** 渲染行程 Tab。 */
 function renderTab(): { container: HTMLElement } {
   const shell = makeShell(makeVersion(buildEditTrip()));
-  const utils = render(
+  return render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
-  enterEditMode(utils.container);
-  return utils;
 }
 
 /** 取某天卡片里第 index 个看点 chip。 */
@@ -122,8 +131,6 @@ describe('结构级就地编辑', () => {
       };
     };
 
-    // 夹具里 s1 是 air。每次点击切到下一档语义方式：
-    // air → rail(高铁/火车) → bus → drive → cableway → shuttle → boat → taxi → transit → walk → air
     const expected: Array<{ mode: string; label: string }> = [
       { mode: 'road', label: '火车' },
       { mode: 'road', label: '大巴' },
@@ -145,32 +152,37 @@ describe('结构级就地编辑', () => {
     }
   });
 
-  it('「＋ 添加地点」→ 默认下午 + 输入名称 → 回车 → 新地点出现在下午而非晚上', () => {
+  it('「添加地点」按钮可见文字标签 → 默认时段未定 + 输入名称 → 回车 → 新地点排在当天末尾', async () => {
     const { container } = renderTab();
 
     const card = container.querySelector('article.daycard[data-d="2"]')!;
     const addButton = within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID);
-    expect(addButton.textContent).toBe('');
+    expect(addButton.textContent).toBe('添加地点');
     expect(addButton.querySelector('svg')).not.toBeNull();
     expect(addButton.getAttribute('aria-label')).toBe('给第 2 天添加地点');
     expect(addButton.getAttribute('title')).toBe('添加地点');
     fireEvent.click(addButton);
 
-    const slot = screen.getByTestId(ADD_PLACE_SLOT_TESTID) as HTMLSelectElement;
-    expect(slot.value).toBe('afternoon');
+    const slot = screen.getByTestId(ADD_PLACE_SLOT_TESTID) as HTMLInputElement;
+    expect(slot.value).toBe('unspecified');
     const input = screen.getByTestId(ADD_PLACE_INPUT_TESTID) as HTMLInputElement;
+    // 名称必填：为空时确认按钮禁用，回车也不提交。
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.getByTestId('add-place-panel')).toBeTruthy();
+
     fireEvent.change(input, { target: { value: '喜洲古镇' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(spotTexts(container, 2)).toEqual(['洱海生态廊道', '喜洲古镇']);
     const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
-    expect(freshCard.querySelector('[data-live-group="afternoon"]')?.textContent).toContain('喜洲古镇');
-    expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent ?? '').not.toContain('喜洲古镇');
+    // 默认「未定」不再强行归入下午（时段由核心按步骤位置兜底）。
+    expect(freshCard.querySelector('[data-live-group="afternoon"]')?.textContent ?? '').not.toContain('喜洲古镇');
+    expect(freshCard.querySelector('.slots')?.textContent).toContain('喜洲古镇');
     // 表单已经收起。
-    expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull());
   });
 
-  it('「＋ 添加地点」可切换时段，点「添加」后落在所选上午', () => {
+  it('「添加地点」可切换时段，点「添加地点」后落在所选上午', async () => {
     const { container } = renderTab();
 
     const card = container.querySelector('article.daycard[data-d="2"]')!;
@@ -186,7 +198,7 @@ describe('结构级就地编辑', () => {
     expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent ?? '').not.toContain('崇圣寺三塔');
   });
 
-  it('点地点 chip → 右侧详情栏；改名称 → 行程上的 chip 立刻跟着变', () => {
+  it('点地点 chip → 右侧详情栏；改名称 → 行程上的 chip 立刻跟着变', async () => {
     const { container } = renderTab();
 
     fireEvent.click(spotAt(container, 1, 1));
@@ -220,7 +232,7 @@ describe('结构级就地编辑', () => {
     expect(chip?.textContent).toContain('可跳过');
   });
 
-  it('宿主整体重渲染之后，「添加地点」与可拖拽属性会被重新装回来', async () => {
+  it('宿主整体重渲染之后，「添加地点」与拖动感知会被重新装回来', async () => {
     const { container } = renderTab();
 
     // 改一处正文 → data 变化 → `TripSurface` 把 innerHTML 整体换掉（新节点）。
@@ -232,10 +244,11 @@ describe('结构级就地编辑', () => {
 
     const card2 = container.querySelector('article.daycard[data-d="2"]') as HTMLElement;
     expect(within(card2).queryByTestId(ADD_PLACE_TESTID)).not.toBeNull();
-    expect(container.querySelector('.spot[data-key]')?.getAttribute('draggable')).toBe('true');
+    expect(container.querySelector('.spot[data-key]')?.getAttribute('data-ti-edit-draggable')).toBe('spot');
+    expect(container.querySelector('[data-testid="ti-edit-drag-handle"]')).not.toBeNull();
   });
 
-  it('编辑模式下地点行与交通行都有编辑图标，点交通图标打开详情且不切换交通方式', async () => {
+  it('地点行与交通行都有编辑图标，点交通图标打开详情且不切换交通方式', async () => {
     const { container } = renderTab();
 
     const spotEdit = container.querySelector(
@@ -282,7 +295,7 @@ describe('结构级就地编辑', () => {
     expect(screen.getByTestId('place-detail-panel')).toBeTruthy();
   });
 
-  it('手机窄屏：添加地点与详情面板都改为底部抽屉并显示拖拽条', () => {
+  it('手机窄屏：添加地点与详情面板都改为底部抽屉并显示拖拽条', async () => {
     stubNarrowViewport();
     const { container } = renderTab();
 
@@ -292,15 +305,15 @@ describe('结构级就地编辑', () => {
     const addPaper = addPanel.closest('.MuiDrawer-paper');
     expect(addPaper?.className).toContain('ta-place-drawer--bottom');
     expect(addPanel.querySelector('.ta-sheet-handle')).not.toBeNull();
-    // 平台下拉默认下午，可切换时段并提交。
+    // 时段默认未定，可切换时段并提交。
     const slot = screen.getByTestId(ADD_PLACE_SLOT_TESTID) as HTMLInputElement;
-    expect(slot.value).toBe('afternoon');
+    expect(slot.value).toBe('unspecified');
     fireEvent.change(slot, { target: { value: 'evening' } });
     fireEvent.change(screen.getByTestId(ADD_PLACE_INPUT_TESTID), {
       target: { value: '古城夜市' },
     });
     fireEvent.click(screen.getByTestId(ADD_PLACE_CONFIRM_TESTID));
-    expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull());
     const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
     expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent).toContain('古城夜市');
 
@@ -310,17 +323,23 @@ describe('结构级就地编辑', () => {
     expect(placePanel.querySelector('.ta-sheet-handle')).not.toBeNull();
   });
 
-  it('退出编辑模式后行编辑图标与添加地点图标一起消失', async () => {
-    const { container } = renderTab();
-    expect(container.querySelectorAll(`[data-testid="${EDIT_ROW_TESTID}"]`).length).toBeGreaterThan(0);
-    expect(container.querySelectorAll(`[data-testid="${ADD_PLACE_TESTID}"]`).length).toBeGreaterThan(0);
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
-      await Promise.resolve();
-    });
-
+  it('只读用户不注入行编辑图标与添加地点入口；写用户没有全局编辑开关', () => {
+    const shell = makeShell(makeVersion(buildEditTrip()));
+    const { container, unmount } = render(
+      <ItineraryTab
+        planId="plan_edit"
+        plan={makePlan()}
+        permissions={makePermissions(false, 'participant')}
+        shell={shell}
+      />,
+    );
     expect(container.querySelectorAll(`[data-testid="${EDIT_ROW_TESTID}"]`)).toHaveLength(0);
     expect(container.querySelectorAll(`[data-testid="${ADD_PLACE_TESTID}"]`)).toHaveLength(0);
+    unmount();
+
+    const writer = renderTab();
+    expect(writer.container.querySelectorAll(`[data-testid="${EDIT_ROW_TESTID}"]`).length).toBeGreaterThan(0);
+    expect(writer.container.querySelectorAll(`[data-testid="${ADD_PLACE_TESTID}"]`).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
   });
 });

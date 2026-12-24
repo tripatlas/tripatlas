@@ -17,3 +17,12 @@ export {
   type TripDiffSection,
 } from './diff.js';
 export type { PlaceAttrsPatch, RatingPatch } from './types.js';
+export {
+  mergeTripDraft,
+  unresolvedMergeConflicts,
+  tripValuesEqual,
+  type MergeChoice,
+  type TripMergeConflict,
+  type TripMergeInput,
+  type TripMergeResult,
+} from './merge.js';

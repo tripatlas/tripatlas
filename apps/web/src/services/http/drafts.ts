@@ -12,7 +12,14 @@ import type { ItineraryVersionDetail } from '@tripatlas/ui/online';
 import type { TripDiff } from '@tripatlas/core/edit';
 import type { TripData } from '@tripatlas/core/types';
 import type { Trip } from '@tripatlas/core';
-import type { DraftGeometryInput, DraftGeometryResult } from '@tripatlas/core/contracts';
+import type {
+  DraftApplyInput,
+  DraftApplyPreview,
+  DraftApplyResult,
+  DraftGeometryInput,
+  DraftGeometryResult,
+} from '@tripatlas/core/contracts';
+import { fromVersionDetailWire } from './itinerary';
 
 /** 界面可见的三档（与服务端 `tier` 无关，这里只用于文案）。 */
 export type DraftStatus = 'pending' | 'adopted' | 'rejected' | 'discarded' | 'expired';
@@ -50,6 +57,10 @@ export interface DraftSummary {
   created_at: string;
   expires_at: string;
   expired: boolean;
+  /** 最近一次更新 / 编辑时间（草稿自动保存与过期判断用）。 */
+  updated_at?: string;
+  /** 最近一次处理回复（打回说明等）。 */
+  reply?: string | null;
   adopted_version_id: string | null;
   /** 评审页可见的留意项条数（不含坐标解析类提示）。 */
   issues_count: number;
@@ -127,4 +138,27 @@ export const draftsApi = {
       method: 'POST',
       body: input,
     }),
+  /** 保存草稿工作台修改（只写草稿，不影响当前行程）。 */
+  update: (draftId: string, trip: Trip) =>
+    request<DraftView>(`/api/drafts/${encodeURIComponent(draftId)}`, {
+      method: 'PATCH',
+      body: { trip },
+    }),
+  /** 预览应用结果（三方合并 + 冲突），不写数据。 */
+  applyPreview: (draftId: string, input?: DraftApplyInput) =>
+    request<DraftApplyPreview>(`/api/drafts/${encodeURIComponent(draftId)}/apply-preview`, {
+      method: 'POST',
+      body: input ?? {},
+    }),
+  /** 应用草稿到当前行程（自动存档 + 原子替换 + 更新状态）。 */
+  apply: (draftId: string, input?: DraftApplyInput) =>
+    request<Omit<DraftApplyResult, 'version'> & { version: unknown }>(
+      `/api/drafts/${encodeURIComponent(draftId)}/apply`,
+      { method: 'POST', body: input ?? {} },
+    ).then(
+      (raw): DraftApplyResult => ({
+        ...raw,
+        version: fromVersionDetailWire(raw.version),
+      }),
+    ),
 };

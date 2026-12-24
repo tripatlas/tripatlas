@@ -743,14 +743,22 @@ describe('QA · 反证检查（无 React 重画路径）', () => {
     expect(violations.join('\n')).toContain('slots');
   });
 
-  it('行程正文的容器只有 TripSurface 一处（其它页面不直接渲染 days/places/segments 内容）', () => {
-    // ItineraryTab 是页面壳：只给渲染器一个定高容器（版本/导入/导出已上移到页头，
-    // 日期与方式筛选由渲染器自带的 chip 提供，宿主不再画第二套）
+  it('行程正文的容器只有 TripSurface 一处（经 ItineraryCanvas 单一渲染路径，其它页面不直接渲染正文）', () => {
+    // ItineraryTab 是页面壳：把渲染与就地编辑委托给共享画布 ItineraryCanvas；
+    // TripSurface 只由画布挂载（同源渲染唯一入口），页面壳不直接接触渲染宿主。
     const itTab = sourceFiles.find(
       (f) => f.rel === 'packages/ui/src/online/pages/ItineraryTab.tsx',
     );
     const text = itTab?.lines.map((l) => l.text).join('\n') ?? '';
-    expect(text).toContain('<TripSurface');
+    expect(text).toContain('<ItineraryCanvas');
+    expect(text).not.toContain('<TripSurface');
+
+    const canvas = sourceFiles.find(
+      (f) => f.rel === 'packages/ui/src/online/components/ItineraryCanvas.tsx',
+    );
+    const canvasText = canvas?.lines.map((l) => l.text).join('\n') ?? '';
+    expect(canvasText).toContain('<TripSurface');
+
     // 页面壳里不得出现 slots / meal / segment 等正文内容的渲染
     expect(text).not.toMatch(/\.slots\./);
     expect(text).not.toMatch(/segments\.map/);

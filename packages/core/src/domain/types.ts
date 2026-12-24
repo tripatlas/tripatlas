@@ -9,10 +9,12 @@ import type { AiProtocol, PlatformPromptPlan } from '@tripatlas/core/ai';
 import type { PlanOperatorAccess } from '../services/operatorContext.js';
 import type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode } from '../contracts/ai.js';
 import type { Trip, TripCoords, TripEditScope, TripOp } from '../trip/index.js';
+import type { TripMergeConflict } from '../edit/merge.js';
 
 export type { Expense, ExpenseCategory, MemberRole, Phase, Trip, TripData, TripEditScope, TripOp };
 export type { AiProtocol, PlatformPromptPlan };
 export type { AiMaxTokensMode, AiReasoningEffort, AiTimeoutMode };
+export type { TripMergeConflict } from '../edit/merge.js';
 
 export type ItineraryVersionSource = 'manual' | 'import' | 'ai' | 'restore';
 export type ItineraryImportLevel = 'L0' | 'L1' | 'L2' | 'L3';
@@ -70,13 +72,28 @@ export interface MemberView {
   status: 'active' | 'left';
 }
 
-/** 版本行种类：编号版本是用户可理解的历史里程碑；快照是未封存的当前内容。 */
+/** 版本行种类：编号版本是历史里程碑；快照承载当前内容或存档。 */
 export type ItineraryVersionKind = 'version' | 'snapshot';
+
+/** 存档种类：命名存档长期保留；自动存档按条数与时间折叠。 */
+export type ItineraryArchiveKind = 'named' | 'auto';
+
+/** 自动存档触发原因。 */
+export type ItineraryArchiveTrigger =
+  | 'draft_apply'
+  | 'archive_restore'
+  | 'import_overwrite'
+  | 'ai_direct_write'
+  | 'mcp_direct_write';
 
 export interface ItineraryVersionSummary {
   id: string;
   planId: string;
   kind?: ItineraryVersionKind;
+  /** 非空表示这是一条存档（命名或自动），不出现在当前内容与历史版本列表中。 */
+  archiveKind?: ItineraryArchiveKind;
+  archiveName?: string;
+  archiveTrigger?: ItineraryArchiveTrigger;
   /** 编号版本从 1 递增；快照不占编号，固定为 0。 */
   versionNo: number;
   /** 展示顺序（默认等于 versionNo，展示与历史兼容用，不承担唯一性）。 */
@@ -130,6 +147,8 @@ export interface SaveItineraryVersionInput {
   mode?: 'version' | 'snapshot';
   /** 乐观并发：仅当当前生效行等于该值时才允许写入。 */
   expectedActiveVersionId?: string | null;
+  /** 内部使用：调用方已自行留存当前内容时跳过自动存档，避免重复留档。 */
+  skipAutoArchive?: boolean;
 }
 
 export interface ExpenseInput {
@@ -208,7 +227,42 @@ export interface DraftRecord {
   sourceChannel: string;
   status: 'pending' | 'adopted' | 'rejected' | 'discarded';
   createdAt: string;
+  updatedAt?: string;
+  expiresAt?: string;
+  /** AI 打回时附带的说明（私有同步字段；界面不再展示「已打回」状态）。 */
+  reply?: string | null;
   adoptedVersionId?: string;
+}
+
+/** 草稿应用选项：冲突需显式选择；覆盖当前用于无基线整份替换或用户确认覆盖。 */
+export interface DraftApplyOptions {
+  resolutions?: Record<string, 'draft' | 'current'>;
+  overwrite?: boolean;
+}
+
+/** 草稿应用预览：合并结果与冲突，不写任何数据。 */
+export interface DraftApplyPreview {
+  draftId: string;
+  baseVersionId: string | null;
+  currentVersionId: string | null;
+  mergedTrip: Trip;
+  /** 合并结果是否与当前行程完全一致（无变化时不可应用）。 */
+  identicalToCurrent: boolean;
+  /** 合并发现的冲突（已解决与未解决都列出）。 */
+  conflicts: TripMergeConflict[];
+  /** 尚未选择的冲突路径。 */
+  unresolvedPaths: string[];
+  /** 无基线草稿需要整份替换当前行程（当前非空时需确认）。 */
+  noBase: boolean;
+}
+
+/** 草稿应用结果：被采纳的草稿、新的当前内容以及应用前自动存档。 */
+export interface DraftApplyResult {
+  draft: DraftRecord;
+  version: ItineraryVersionDetail;
+  autoArchiveId: string | null;
+  conflicts: TripMergeConflict[];
+  identicalToCurrent: boolean;
 }
 
 export interface TemplateRecord {

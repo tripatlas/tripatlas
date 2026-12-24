@@ -110,7 +110,7 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ids: deps.ids,
     ...(operatorBinding ? { operatorBinding } : {}),
   });
-  const drafts = createDraftService({ store: deps.store, itinerary });
+  const drafts = createDraftService({ store: deps.store, itinerary, clock: deps.clock });
   const templates = createTemplateService({
     store: deps.store,
     clock: deps.clock,

@@ -101,6 +101,7 @@ const VERSION_SELECT = `SELECT v.id, v.plan_id, v.kind, v.version_no, v.data_jso
   v.fingerprint, v.contract_version, v.renderer_version, v.source, v.import_level,
   v.import_report_json, v.created_by, v.note, v.title, v.day_count, v.created_at,
   v.display_order, v.derived_from_version_id, v.deleted_at,
+  v.archive_kind, v.archive_name, v.archive_trigger,
   CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
   FROM itinerary_versions v
   LEFT JOIN plans p ON p.id = v.plan_id`;
@@ -183,6 +184,20 @@ function mapVersion(row: Row, plan: Plan | undefined): ItineraryVersionDetail {
   const importReport = optText(row, 'import_report_json');
   const derivedFrom = optText(row, 'derived_from_version_id');
   const deletedAt = optText(row, 'deleted_at');
+  const archiveKind = optText(row, 'archive_kind');
+  const archiveName = optText(row, 'archive_name');
+  const archiveTrigger = optText(row, 'archive_trigger');
+  if (archiveKind === 'named' || archiveKind === 'auto') detail.archiveKind = archiveKind;
+  if (archiveName) detail.archiveName = archiveName;
+  if (
+    archiveTrigger === 'draft_apply' ||
+    archiveTrigger === 'archive_restore' ||
+    archiveTrigger === 'import_overwrite' ||
+    archiveTrigger === 'ai_direct_write' ||
+    archiveTrigger === 'mcp_direct_write'
+  ) {
+    detail.archiveTrigger = archiveTrigger;
+  }
   if (row['display_order'] !== undefined && row['display_order'] !== null) {
     detail.displayOrder = num(row, 'display_order');
   }
@@ -253,9 +268,15 @@ function mapDraft(row: Row, plan: Plan | undefined): DraftRecord {
   const issues = optText(row, 'issues_json');
   const adopted = optText(row, 'adopted_version_id');
   const aiReply = optText(row, 'ai_reply');
+  const reply = optText(row, 'reply');
+  const updatedAt = optText(row, 'updated_at');
+  const expiresAt = optText(row, 'expires_at');
   if (issues) draft.issues = parseJson<unknown>(issues, undefined);
   if (adopted) draft.adoptedVersionId = adopted;
   if (aiReply) draft.aiReply = aiReply;
+  if (reply) draft.reply = reply;
+  if (updatedAt) draft.updatedAt = updatedAt;
+  if (expiresAt) draft.expiresAt = expiresAt;
   return draft;
 }
 
@@ -474,7 +495,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
     itinerary: {
       async listByPlan(planId: string): Promise<ItineraryVersionDetail[]> {
         const rows = await executor.query<Row>(
-          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'version'
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'version' AND v.archive_kind IS NULL
            ORDER BY v.version_no DESC, v.id ASC`,
           [planId],
         );
@@ -483,7 +504,16 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       },
       async listSnapshots(planId: string): Promise<ItineraryVersionDetail[]> {
         const rows = await executor.query<Row>(
-          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'snapshot'
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.kind = 'snapshot' AND v.archive_kind IS NULL
+           ORDER BY v.created_at DESC, v.id DESC`,
+          [planId],
+        );
+        const plan = await planOf(planId);
+        return rows.map((row) => mapVersion(row, plan));
+      },
+      async listArchives(planId: string): Promise<ItineraryVersionDetail[]> {
+        const rows = await executor.query<Row>(
+          `${VERSION_SELECT} WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.archive_kind IS NOT NULL
            ORDER BY v.created_at DESC, v.id DESC`,
           [planId],
         );
@@ -520,8 +550,8 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
           `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json,
             phases_json, fingerprint, contract_version, renderer_version, source, import_level,
             import_report_json, derived_from_version_id, created_by, note, title, day_count,
-            deleted_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            deleted_at, created_at, archive_kind, archive_name, archive_trigger)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             version.id, version.planId, kind, kind === 'snapshot' ? null : version.versionNo,
             version.displayOrder ?? version.versionNo,
@@ -531,6 +561,21 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
             version.importReport !== undefined ? JSON.stringify(version.importReport) : null,
             version.derivedFromVersionId ?? null, version.createdBy ?? null, version.note ?? null,
             version.title, version.dayCount, version.deletedAt ?? null, version.createdAt,
+            version.archiveKind ?? null, version.archiveName ?? null, version.archiveTrigger ?? null,
+          ],
+        );
+      },
+      async update(version: ItineraryVersionDetail): Promise<void> {
+        await executor.execute(
+          `UPDATE itinerary_versions SET archive_kind = ?, archive_name = ?, archive_trigger = ?, note = ?
+           WHERE plan_id = ? AND id = ?`,
+          [
+            version.archiveKind ?? null,
+            version.archiveName ?? null,
+            version.archiveTrigger ?? null,
+            version.note ?? null,
+            version.planId,
+            version.id,
           ],
         );
       },
@@ -625,27 +670,33 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       async insert(draft: DraftRecord): Promise<void> {
         await executor.execute(
           `INSERT INTO drafts (id, plan_id, base_version_id, version_no, payload_json, issues_json, ai_reply,
-            source_channel, status, created_at, adopted_version_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            reply, source_channel, status, created_at, updated_at, expires_at, adopted_version_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             draft.id, draft.planId, draft.baseVersionId, draft.baseVersionNo,
             JSON.stringify(draft.trip),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
             draft.aiReply ?? null,
-            draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
-            draft.createdAt,
+            draft.reply ?? null,
+            draft.sourceChannel, draft.status, draft.createdAt,
+            draft.updatedAt ?? draft.createdAt, draft.expiresAt ?? null,
+            draft.adoptedVersionId ?? null,
           ],
         );
       },
       async update(draft: DraftRecord): Promise<void> {
         await executor.execute(
           `UPDATE drafts SET base_version_id = ?, version_no = ?, payload_json = ?, issues_json = ?, ai_reply = ?,
-            source_channel = ?, status = ?, created_at = ?, adopted_version_id = ? WHERE id = ?`,
+            reply = ?, source_channel = ?, status = ?, created_at = ?, updated_at = ?, expires_at = ?,
+            adopted_version_id = ? WHERE id = ?`,
           [
             draft.baseVersionId, draft.baseVersionNo, JSON.stringify(draft.trip),
             draft.issues !== undefined ? JSON.stringify(draft.issues) : null,
             draft.aiReply ?? null,
-            draft.sourceChannel, draft.status, draft.createdAt, draft.adoptedVersionId ?? null,
+            draft.reply ?? null,
+            draft.sourceChannel, draft.status, draft.createdAt,
+            draft.updatedAt ?? draft.createdAt, draft.expiresAt ?? null,
+            draft.adoptedVersionId ?? null,
             draft.id,
           ],
         );

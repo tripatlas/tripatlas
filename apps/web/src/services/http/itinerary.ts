@@ -96,6 +96,19 @@ export function fromVersionSummaryWire(raw: unknown): ItineraryVersionSummary {
   if (typeof r['derived_from_version_id'] === 'string' || r['derived_from_version_id'] === null) {
     summary.derived_from_version_id = (r['derived_from_version_id'] as string | null) ?? null;
   }
+  if (r['archive_kind'] === 'named' || r['archive_kind'] === 'auto') {
+    summary.archive_kind = r['archive_kind'];
+  }
+  if (typeof r['archive_name'] === 'string') summary.archive_name = r['archive_name'];
+  if (
+    r['archive_trigger'] === 'draft_apply' ||
+    r['archive_trigger'] === 'archive_restore' ||
+    r['archive_trigger'] === 'import_overwrite' ||
+    r['archive_trigger'] === 'ai_direct_write' ||
+    r['archive_trigger'] === 'mcp_direct_write'
+  ) {
+    summary.archive_trigger = r['archive_trigger'];
+  }
   return summary;
 }
 

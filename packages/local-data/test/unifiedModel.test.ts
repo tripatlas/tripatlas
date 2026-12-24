@@ -70,7 +70,7 @@ describe('local schema baseline', () => {
     await driver.open();
     await migrate(driver, LOCAL_MIGRATIONS);
     const version = await driver.query<{ user_version: number }>('PRAGMA user_version');
-    expect(version[0]?.user_version).toBe(3);
+    expect(version[0]?.user_version).toBe(4);
     await migrate(driver, LOCAL_MIGRATIONS);
 
     const planColumns = (await driver.query<{ name: string }>('PRAGMA table_info(plans)')).map((row) => row.name);
@@ -82,7 +82,16 @@ describe('local schema baseline', () => {
     const versionColumns = (await driver.query<{ name: string }>('PRAGMA table_info(itinerary_versions)')).map((row) => row.name);
     expect(versionColumns).not.toContain('is_active');
     expect(versionColumns).toEqual(
-      expect.arrayContaining(['kind', 'version_no', 'display_order', 'derived_from_version_id', 'deleted_at']),
+      expect.arrayContaining([
+        'kind',
+        'version_no',
+        'display_order',
+        'derived_from_version_id',
+        'deleted_at',
+        'archive_kind',
+        'archive_name',
+        'archive_trigger',
+      ]),
     );
     const attachmentColumns = (await driver.query<{ name: string }>('PRAGMA table_info(attachments)')).map((row) => row.name);
     expect(attachmentColumns).toEqual(expect.arrayContaining(['sha256', 'deleted_at']));

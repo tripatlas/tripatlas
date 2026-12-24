@@ -372,7 +372,7 @@ export function PlatformAiGeneratePanel({
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
           <div style={{ fontWeight: 700 }}>平台内 AI 生成</div>
           <span className="ta-muted ta-small">
-            填好要求后由平台调用模型生成，成功只进入待审草稿，确认采纳后才成为新版本
+            填好要求后由平台调用模型生成，成功只进入待应用草稿，应用到当前行程后生效
           </span>
         </div>
 

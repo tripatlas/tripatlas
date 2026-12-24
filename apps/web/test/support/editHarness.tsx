@@ -20,6 +20,7 @@ import {
   tripPlanContextFromPlan,
 } from '@tripatlas/core';
 import { fireEvent, screen } from '@testing-library/react';
+import { expect } from 'vitest';
 import type { CapabilityId } from '@tripatlas/ui/online';
 import type { ItineraryVersionDetail, Plan } from '@tripatlas/ui/online';
 import type { Permissions } from '@tripatlas/ui/online';
@@ -252,17 +253,18 @@ export function textHostOfEid(root: ParentNode, eid: string): HTMLElement {
   return anchor;
 }
 
-/** 切到编辑模式。 */
-export function enterEditMode(root: ParentNode): void {
-  const toggle = root.querySelector<HTMLElement>('[data-testid="itinerary-edit-toggle"]');
-  if (!toggle) throw new Error('找不到编辑模式开关');
-  if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle);
+/**
+ * 无全局编辑模式：有写权限的用户打开行程即直接可编辑，页面不存在编辑开关。
+ */
+export function expectNoEditToggle(root: ParentNode): void {
+  expect(root.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
 }
 
-/** 「点正文 → 输入 → 回车」一次完整提交。 */
+/** 「点正文 → 点编辑 → 输入 → 回车」一次完整提交。 */
 export function editTextByEid(root: ParentNode, eid: string, text: string): void {
-  enterEditMode(root);
+  expectNoEditToggle(root);
   fireEvent.click(textHostOfEid(root, eid));
+  fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
   const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
   fireEvent.change(input, { target: { value: text } });
   fireEvent.keyDown(input, { key: 'Enter' });
@@ -279,7 +281,8 @@ export function spotTexts(root: ParentNode, dayNo: number): string[] {
   const card = root.querySelector(`article.daycard[data-d="${dayNo}"]`);
   if (!card) return [];
   return [...card.querySelectorAll('.spot[data-key]')].map((spot) => {
-    const first = spot.childNodes[0];
-    return (first?.textContent ?? spot.textContent ?? '').trim();
+    const clone = spot.cloneNode(true) as Element;
+    for (const extra of clone.querySelectorAll('.st, .vd, .ti-edit-drag-handle')) extra.remove();
+    return (clone.textContent ?? '').trim();
   });
 }

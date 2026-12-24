@@ -58,7 +58,7 @@ describe('并发竞态加固', () => {
               CASE WHEN p.active_version_id = v.id THEN 1 ELSE 0 END AS is_active
          FROM itinerary_versions v
          JOIN plans p ON p.id = v.plan_id
-        WHERE v.plan_id = ? AND v.deleted_at IS NULL
+        WHERE v.plan_id = ? AND v.deleted_at IS NULL AND v.archive_kind IS NULL
         ORDER BY v.version_no`,
       [plan.planId],
     );

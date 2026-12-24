@@ -193,19 +193,14 @@ describe('行程操作条地图入口', () => {
     );
   }
 
-  it('有编辑权限时地图按钮在编辑行程左侧；点开进入全屏地图', async () => {
+  it('有编辑权限时地图按钮在行程操作槽内；没有编辑开关，点开进入全屏地图', async () => {
     const { container } = renderTab(true);
-    const bar = container.querySelector('[data-testid="itinerary-edit-bar"]');
+    const bar = container.querySelector('[data-testid="itinerary-map-bar"]');
     expect(bar).not.toBeNull();
-    const buttons = [...bar!.querySelectorAll('button')];
-    const mapIndex = buttons.findIndex(
-      (button) => button.getAttribute('data-testid') === 'itinerary-map-toggle',
-    );
-    const editIndex = buttons.findIndex(
-      (button) => button.getAttribute('data-testid') === 'itinerary-edit-toggle',
-    );
-    expect(mapIndex).toBeGreaterThanOrEqual(0);
-    expect(editIndex).toBeGreaterThan(mapIndex);
+    expect(bar!.querySelector('[data-testid="itinerary-map-toggle"]')).not.toBeNull();
+    // 写权限直接可编辑：没有「编辑行程 / 完成编辑」开关，保存条直接可见。
+    expect(container.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
+    expect(screen.getByTestId('itinerary-save-bar')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('itinerary-map-toggle'));
     expect(await screen.findByTestId('trip-map-overlay')).toBeTruthy();
@@ -218,5 +213,6 @@ describe('行程操作条地图入口', () => {
     expect(container.querySelector('[data-testid="itinerary-map-toggle"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
     expect(container.querySelector('[data-testid="itinerary-edit-undo"]')).toBeNull();
+    expect(container.querySelector('[data-testid="itinerary-save-bar"]')).toBeNull();
   });
 });

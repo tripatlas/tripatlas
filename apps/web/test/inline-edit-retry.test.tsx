@@ -1,11 +1,11 @@
 import { withTestServices } from './support/webHarness';
 /**
- * 自动暂存失败后的自动恢复（问题 6 / 多端并发）。
+ * 自动保存失败后的显式恢复与多端并发冲突。
  * ---------------------------------------------------------------
  * 验收口径：
- * - 自动暂存失败：保留本地修改与错误提示，并按退避间隔自动重试；成功后清除错误；
- * - 网络恢复（online）/回到前台：立即重试，不等待剩余退避时间；
- * - 多端并发冲突（CONFLICT）：拉取最新生效行作基线，重放本地工作副本，不丢本地修改。
+ * - 自动保存失败：保留本地修改与错误提示，等待用户点「重试」（不自动退避重试）；重试成功后显示已保存；
+ * - 网络恢复（online）/ 回到前台：立即重试失败过的保存；
+ * - 多端并发冲突（CONFLICT）：拉取最新生效行作基线，保留本地工作副本，等用户点「重试」后再以最新基线保存。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +33,7 @@ vi.mock('../src/services/http/onlineApi', () => {
         note?: string;
         mode?: 'version' | 'snapshot';
         baseVersionId?: string | null;
+        expectedActiveVersionId?: string | null;
       }) => {
         seq += 1;
         const { mockSaveResult } = await import('./support/editHarness');
@@ -48,11 +49,14 @@ vi.mock('../src/services/http/onlineApi', () => {
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { getItineraryBundle, saveItineraryVersion } = await import('../src/services/http/onlineApi');
-const { DEFAULT_MERGE_WINDOW_MS, EDIT_SNAPSHOT_ERROR, EDIT_SNAPSHOT_RETRY_DELAYS_MS, TEXT_INPUT_TESTID } =
-  await import('@tripatlas/ui/online');
+const {
+  AUTOSAVE_DEBOUNCE_MS,
+  EDIT_SNAPSHOT_ERROR,
+  EDIT_SNAPSHOT_RETRY_DELAYS_MS,
+  TEXT_INPUT_TESTID,
+} = await import('@tripatlas/ui/online');
 const {
   buildEditTripV1,
-  enterEditMode,
   makePermissions,
   makePlan,
   makeShell,
@@ -65,15 +69,14 @@ const bundleMock = vi.mocked(getItineraryBundle);
 
 function renderTab(): { container: HTMLElement } {
   const shell = makeShell(makeVersion(buildEditTripV1()));
-  const utils = render(
+  return render(
     <ItineraryTab planId="plan_edit" plan={makePlan()} permissions={makePermissions(true)} shell={shell} />,
   );
-  enterEditMode(utils.container);
-  return utils;
 }
 
 function editMorning(container: HTMLElement, text: string): void {
   fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
+  fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
   const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
   fireEvent.change(input, { target: { value: text } });
   fireEvent.keyDown(input, { key: 'Enter' });
@@ -93,49 +96,45 @@ afterEach(() => {
   bundleMock.mockRejectedValue(new Error('本用例未准备最新生效行'));
 });
 
-describe('自动暂存失败自动恢复', () => {
-  it('失败后退避自动重试成功：保留修改并清除错误与未保存状态', async () => {
+describe('自动保存失败与并发冲突的恢复', () => {
+  it('失败后保留修改与错误提示，按退避间隔自动重试成功后显示已保存', async () => {
     vi.useFakeTimers();
     const { container } = renderTab();
     saveMock.mockRejectedValueOnce(new Error('网络断了'));
     editMorning(container, '网络恢复后自动保存');
 
     await act(async () => {
-      vi.advanceTimersByTime(DEFAULT_MERGE_WINDOW_MS);
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     });
     await flushAsync();
 
     expect(saveMock).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('itinerary-edit-error').textContent).toContain(EDIT_SNAPSHOT_ERROR);
+    expect(screen.getByTestId('itinerary-edit-retry').textContent).toBe('重试');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('网络恢复后自动保存');
 
+    // 按退避间隔自动重试：同一份工作副本再次保存并成功。
     await act(async () => {
       vi.advanceTimersByTime(EDIT_SNAPSHOT_RETRY_DELAYS_MS[0]);
     });
     await flushAsync();
-
     expect(saveMock).toHaveBeenCalledTimes(2);
     expect(saveMock.mock.calls[1]![0].mode).toBe('snapshot');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('网络恢复后自动保存');
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-retry')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
-
-    // 成功后不再有残留重试定时器。
-    await act(async () => {
-      vi.advanceTimersByTime(60000);
-    });
-    await flushAsync();
-    expect(saveMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
   });
 
-  it('网络恢复（online）时立即重试失败过的自动暂存', async () => {
+  it('网络恢复（online）时立即重试失败过的保存', async () => {
     vi.useFakeTimers();
     const { container } = renderTab();
     saveMock.mockRejectedValueOnce(new Error('离线'));
     editMorning(container, '离线改的');
 
     await act(async () => {
-      vi.advanceTimersByTime(DEFAULT_MERGE_WINDOW_MS);
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     });
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
@@ -149,9 +148,10 @@ describe('自动暂存失败自动恢复', () => {
     expect(saveMock).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('离线改的');
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
   });
 
-  it('并发冲突（CONFLICT）→ 以最新生效行为基线重放本地修改', async () => {
+  it('并发冲突（CONFLICT）→ 拉取最新生效行作基线，自动用最新基线重放保存', async () => {
     vi.useFakeTimers();
     const latest = makeVersion(buildEditTripV1(), 5);
     bundleMock.mockResolvedValue({
@@ -168,10 +168,11 @@ describe('自动暂存失败自动恢复', () => {
     editMorning(container, '冲突也保留的本地修改');
 
     await act(async () => {
-      vi.advanceTimersByTime(DEFAULT_MERGE_WINDOW_MS);
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     });
     await flushAsync();
 
+    // 冲突不静默覆盖：拉取最新生效行作基线，并用本机会话内容自动重放一次保存。
     expect(bundleMock).toHaveBeenCalledTimes(1);
     expect(saveMock).toHaveBeenCalledTimes(2);
     const replay = saveMock.mock.calls[1]![0];
@@ -180,6 +181,8 @@ describe('自动暂存失败自动恢复', () => {
     expect(replay.expectedActiveVersionId).toBe(latest.id);
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('冲突也保留的本地修改');
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-retry')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
   });
 });

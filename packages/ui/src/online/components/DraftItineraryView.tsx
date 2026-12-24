@@ -497,8 +497,8 @@ export function DraftItineraryView({
   const viewingBefore = view === 'before';
   const beforeStatusName = beforeLabel.replace(/^(?:改前|当前)\s*/, '');
   const statusText = viewingBefore
-    ? `正在查看当前版本（${beforeStatusName || '基准版本'}）`
-    : '正在查看改后（待采纳草稿）';
+    ? `正在查看 ${beforeStatusName || '创建草稿时的行程'}`
+    : '正在查看改后（待应用草稿）';
 
   return (
     <section
@@ -532,7 +532,7 @@ export function DraftItineraryView({
                   onClick={handleAfter}
                   className={view === 'after' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
                 >
-                  <span className="ta-only-desktop">改后 · 待采纳</span>
+                  <span className="ta-only-desktop">改后 · 待应用</span>
                   <span className="ta-only-mobile">改后</span>
                 </button>
                 <button

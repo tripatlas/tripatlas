@@ -1,15 +1,15 @@
 /**
- * 计划详情页「草稿」Tab：集中展示待确认 / 已过期 / 已打回 / 已处理草稿。
- * ---------------------------------------------------------------
- * - 唯一草稿入口：待确认数量已在计划页 Tab 角标上提示，这里不再放行程页横幅；
- * - 待确认与已过期草稿可继续查看或放弃；已打回可查看回话；
- * - 已采纳 / 已放弃折叠到「已处理」，方便回看但不打扰；
- * - 进入 Tab、窗口重新聚焦 / 可见时自动刷新，不提供手动刷新按钮；
- * - 自己占一块滚动区域（外层计划页是 flush 布局，不靠整页滚动）。
+ * 计划详情页「草稿」Tab：草稿是仅作者可见的待应用方案。
+ * 待应用单独展示；其余（已应用 / 已丢弃 / 已过期）折叠到「已处理」。
+ * 每个计划每位作者最多保留一份待应用草稿，创建/重新生成时由服务端约束。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { formatDateTime } from '../lib/date.js';
@@ -19,7 +19,7 @@ import type { DraftSummary } from '../types/drafts.js';
 
 export interface DraftsTabProps {
   planId: string;
-  /** 待确认（未过期）数量变化时通知外层刷新 Tab 角标。 */
+  /** 待应用（未过期）数量变化时通知外层刷新 Tab 角标。 */
   onPendingCountChange?: (count: number) => void;
 }
 
@@ -32,11 +32,11 @@ function isExpired(draft: DraftSummary): boolean {
 }
 
 function statusChip(draft: DraftSummary): { label: string; className: string } {
-  if (draft.status === 'adopted') return { label: '已采纳', className: 'ta-chip ta-chip--on' };
-  if (draft.status === 'rejected') return { label: '已打回', className: 'ta-chip ta-chip--warn' };
-  if (draft.status === 'discarded') return { label: '已放弃', className: 'ta-chip' };
+  if (draft.status === 'adopted') return { label: '已应用', className: 'ta-chip ta-chip--on' };
+  if (draft.status === 'discarded') return { label: '已丢弃', className: 'ta-chip' };
+  if (draft.status === 'rejected') return { label: '已处理', className: 'ta-chip' };
   if (isExpired(draft)) return { label: '已过期', className: 'ta-chip ta-chip--warn' };
-  return { label: '待确认', className: 'ta-chip ta-chip--on' };
+  return { label: '待应用', className: 'ta-chip ta-chip--on' };
 }
 
 /** 来源的卡片展示：短标签 + 图标块配色（不暴露内部通道名）。 */
@@ -50,7 +50,6 @@ function sourceMeta(channel: DraftSummary['source_channel']): {
   return { label: '手动整理', kind: 'manual', icon: 'file-text' };
 }
 
-/** 草稿 Tab。 */
 export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
@@ -60,6 +59,8 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [discardTarget, setDiscardTarget] = useState<DraftSummary | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [replaceConfirmOpen, setReplaceConfirmOpen] = useState(false);
   const pendingCallbackRef = useRef(onPendingCountChange);
   pendingCallbackRef.current = onPendingCountChange;
 
@@ -81,7 +82,6 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
     void load();
   }, [load]);
 
-  /* 从草稿页返回或切回窗口时自动刷新（不再需要手动刷新按钮）。 */
   useEffect(() => {
     const onVisible = (): void => {
       if (document.visibilityState === 'visible') void load();
@@ -95,9 +95,58 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
   }, [load]);
 
   const pending = drafts.filter(isActionablePending);
-  const expired = drafts.filter((draft) => !isActionablePending(draft) && isExpired(draft));
-  const rejected = drafts.filter((draft) => draft.status === 'rejected');
-  const handled = drafts.filter((draft) => draft.status === 'adopted' || draft.status === 'discarded');
+  const handled = drafts
+    .filter((draft) => !isActionablePending(draft))
+    .sort((a, b) => {
+      const aExpired = isExpired(a) ? 1 : 0;
+      const bExpired = isExpired(b) ? 1 : 0;
+      if (aExpired !== bExpired) return aExpired - bExpired;
+      return Date.parse(b.created_at) - Date.parse(a.created_at);
+    });
+
+  /** 从当前行程创建一份私有草稿：已有待应用草稿时先确认是否替换。 */
+  const doCreateFromCurrent = useCallback(async (replacePending: boolean): Promise<void> => {
+    setCreating(true);
+    setError(null);
+    try {
+      const pending = drafts.filter(isActionablePending);
+      if (replacePending && pending.length > 0) {
+        for (const old of pending) {
+          await services.drafts.discardDraft(old.id);
+        }
+      }
+      const active = await services.itinerary.getActiveItinerary(planId);
+      if (!active) {
+        throw new Error('当前行程还没有内容，无法创建草稿');
+      }
+      const created = await services.drafts.createDraft(planId, {
+        trip: active.trip,
+        source_channel: 'manual',
+        base_version_id: active.id,
+      });
+      await load();
+      navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setCreating(false);
+      setReplaceConfirmOpen(false);
+    }
+  }, [drafts, load, location, navigate, planId, services]);
+
+  const handleStartCreate = async (): Promise<void> => {
+    setError(null);
+    try {
+      const pending = drafts.filter(isActionablePending);
+      if (pending.length > 0) {
+        setReplaceConfirmOpen(true);
+        return;
+      }
+    } catch {
+      // 读取列表失败时由外层错误提示承担。
+    }
+    await doCreateFromCurrent(false);
+  };
 
   const handleDiscard = async (): Promise<void> => {
     if (!discardTarget || busyId) return;
@@ -120,15 +169,15 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
     const chip = statusChip(draft);
     const title = draft.title?.trim() || '未命名行程';
     const source = sourceMeta(draft.source_channel);
-    const baseText = draft.base_version_id === null ? '首版' : `基于 v${draft.base_version_no}`;
+    const baseText = draft.base_version_id === null ? '首次生成' : '基于创建时的当前行程';
     const summary = draft.trip_summary;
-    const canDiscard = allowDiscard && (draft.status === 'pending' || draft.status === 'expired');
-    const openLabel =
-      draft.status === 'pending'
-        ? '去评审'
-        : draft.status === 'rejected'
-          ? '查看回话'
-          : '查看';
+    const actionable = isActionablePending(draft);
+    const canDiscard = allowDiscard && actionable;
+    const expiryText = actionable && draft.expires_at
+      ? `将在 ${formatDateTime(draft.expires_at)} 过期`
+      : isExpired(draft)
+        ? '已过期（30 天未修改）'
+        : '';
     return (
       <li
         key={draft.id}
@@ -153,7 +202,10 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
                 {summary.days} 天 · {summary.places} 个地点 · {summary.budget_items} 条预算
               </span>
             ) : null}
-            <span>{formatDateTime(draft.created_at)}</span>
+            <span>{formatDateTime(draft.updated_at ?? draft.created_at)}</span>
+            {expiryText ? (
+              <span data-testid={`draft-expiry-${draft.id}`}>{expiryText}</span>
+            ) : null}
             {draft.issues_count > 0 ? (
               <span className="ta-draft-card__issues">{draft.issues_count} 项留意</span>
             ) : null}
@@ -169,18 +221,18 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
               disabled={busyId !== null}
               data-testid={`draft-discard-${draft.id}`}
             >
-              放弃
+              丢弃
             </Button>
           ) : null}
           <Button
             size="small"
-            variant={draft.status === 'pending' ? 'contained' : 'outlined'}
+            variant={actionable ? 'contained' : 'outlined'}
             onClick={() =>
               navigate(`/plans/${planId}/drafts/${draft.id}`, { state: buildOriginState(location) })
             }
             data-testid={`draft-open-${draft.id}`}
           >
-            {openLabel}
+            {actionable ? '打开' : '查看'}
           </Button>
         </div>
       </li>
@@ -197,6 +249,15 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
           <h2 className="ta-drafts-tab__title">草稿</h2>
           <DraftPrivacyHint planId={planId} />
         </div>
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={creating}
+          onClick={() => void handleStartCreate()}
+          data-testid="drafts-create-from-current"
+        >
+          {creating ? '创建中…' : '从当前行程创建草稿'}
+        </Button>
       </header>
 
       {error ? (
@@ -216,7 +277,7 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
           </span>
           <b>还没有草稿</b>
           <p className="ta-small ta-muted" style={{ margin: '4px 0 0' }}>
-            让平台内 AI 或外部 AI 基于计划生成一版行程，生成后草稿会出现在这里，确认后再生效。
+            可以让 AI 基于计划生成一版行程，也可以从当前行程创建草稿。草稿仅自己可见，确认后再应用到当前行程。
           </p>
           <Button
             size="small"
@@ -231,35 +292,15 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
         <div className="ta-drafts-tab__sections">
           <section className="ta-drafts-section" data-testid="drafts-section-pending">
             <div className="ta-drafts-section__head">
-              <h3 className="ta-drafts-tab__section-title">待确认</h3>
+              <h3 className="ta-drafts-tab__section-title">待应用</h3>
               <span className="ta-drafts-count">{pending.length}</span>
             </div>
             {pending.length > 0 ? (
               <ul className="ta-draft-list">{pending.map((draft) => renderCard(draft, true))}</ul>
             ) : (
-              <div className="ta-drafts-none ta-small ta-muted">没有待确认的草稿。</div>
+              <div className="ta-drafts-none ta-small ta-muted">没有待应用的草稿。</div>
             )}
           </section>
-
-          {expired.length > 0 ? (
-            <section className="ta-drafts-section" data-testid="drafts-section-expired">
-              <div className="ta-drafts-section__head">
-                <h3 className="ta-drafts-tab__section-title">已过期</h3>
-                <span className="ta-drafts-count">{expired.length}</span>
-              </div>
-              <ul className="ta-draft-list">{expired.map((draft) => renderCard(draft, true))}</ul>
-            </section>
-          ) : null}
-
-          {rejected.length > 0 ? (
-            <section className="ta-drafts-section" data-testid="drafts-section-rejected">
-              <div className="ta-drafts-section__head">
-                <h3 className="ta-drafts-tab__section-title">已打回</h3>
-                <span className="ta-drafts-count">{rejected.length}</span>
-              </div>
-              <ul className="ta-draft-list">{rejected.map((draft) => renderCard(draft, false))}</ul>
-            </section>
-          ) : null}
 
           {handled.length > 0 ? (
             <details className="ta-drafts-handled" data-testid="drafts-section-handled">
@@ -273,47 +314,76 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
         </div>
       )}
 
-      {discardTarget ? (
-        <div
-          className="ta-modal-backdrop"
-          data-testid="draft-list-discard-dialog"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && busyId === null) setDiscardTarget(null);
-          }}
-        >
-          <div className="ta-modal ta-discard-dialog" role="dialog" aria-modal="true" aria-label="放弃这份草稿">
-            <div className="ta-modal__head">
-              <b>放弃这份草稿？</b>
-            </div>
-            <div className="ta-modal__body">
-              <p className="ta-small" style={{ marginTop: 0 }}>
-                「{discardTarget.title?.trim() || '未命名行程'}」会被移出待确认列表，不会改动现有行程。
-              </p>
-              <div className="ta-review-reject__btns">
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setDiscardTarget(null)}
-                  disabled={busyId !== null}
-                  data-testid="draft-list-discard-cancel"
-                >
-                  先留着
-                </Button>
-                <Button
-                  size="small"
-                  variant="contained"
-                  color="error"
-                  onClick={() => void handleDiscard()}
-                  disabled={busyId !== null}
-                  data-testid="draft-list-discard-confirm"
-                >
-                  {busyId ? '正在放弃…' : '确认放弃'}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <Dialog
+        open={replaceConfirmOpen}
+        onClose={() => (creating ? undefined : setReplaceConfirmOpen(false))}
+        fullWidth
+        maxWidth="xs"
+        data-testid="draft-replace-confirm-dialog"
+      >
+        <DialogTitle>已有待应用草稿</DialogTitle>
+        <DialogContent>
+          <p className="ta-small" style={{ marginTop: 0 }}>
+            每位作者同时只保留一份待应用草稿。继续创建会丢弃当前的待应用草稿，再生成一份基于当前行程的新草稿。
+          </p>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={creating}
+            onClick={() => setReplaceConfirmOpen(false)}
+            data-testid="draft-replace-cancel"
+          >
+            取消
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            disabled={creating}
+            onClick={() => void doCreateFromCurrent(true)}
+            data-testid="draft-replace-confirm"
+          >
+            {creating ? '创建中…' : '丢弃旧草稿并创建'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={discardTarget !== null}
+        onClose={() => (busyId === null ? setDiscardTarget(null) : undefined)}
+        fullWidth
+        maxWidth="xs"
+        data-testid="draft-list-discard-dialog"
+      >
+        <DialogTitle>丢弃这份草稿？</DialogTitle>
+        <DialogContent>
+          <p className="ta-small" style={{ marginTop: 0 }}>
+            「{discardTarget?.title?.trim() || '未命名行程'}」会移入已处理，不会改动当前行程。
+          </p>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setDiscardTarget(null)}
+            disabled={busyId !== null}
+            data-testid="draft-list-discard-cancel"
+          >
+            取消
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            onClick={() => void handleDiscard()}
+            disabled={busyId !== null}
+            data-testid="draft-list-discard-confirm"
+          >
+            {busyId ? '正在丢弃…' : '确认丢弃'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }

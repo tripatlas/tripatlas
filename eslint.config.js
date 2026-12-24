@@ -13,6 +13,7 @@ export default tseslint.config(
       '**/dist/**',
       '**/coverage/**',
       '**/*.d.ts',
+      '.slim/**',
       'apps/mobile/android/**',
       'apps/mobile/capacitor.config.ts',
     ],

@@ -4,8 +4,8 @@
  * 点行程里的地点 chip 或行内编辑图标 → 打开详情抽屉，改「地点属性 + 口碑取舍」。
  * 桌面端从右侧滑入；移动端是底部抽屉（顶部拖拽条、内容区独立滚动、底部操作固定）。
  *
- * 【提交时机】文本输入都是「本地草稿 + 失焦 / 回车提交」，不做逐键盘保存 ——
- * 逐键盘保存会让 30 秒合并窗口一直被顺延，用户永远等不到版本落地。
+ * 【提交时机】文本输入都是「本地草稿 + 失焦 / 回车提交」（输入法组合中的回车不提交），
+ * 不做逐键盘保存；每次提交都会立即改写本地行程并触发自动保存。
  *
  * 【坐标】在标题下方用共享 CoordinateStatus 图标按钮展示定位来源（手动标点 /
  * AI 估算 / 在线解析 / 未定位），点击打开共享手工输入弹层（CoordinatePickerDialog，
@@ -80,20 +80,23 @@ function DraftField(props: {
   return (
     <TextField
       fullWidth
+      multiline={draft.length > 14 || (field.placeholder?.length ?? 0) > 14}
+      minRows={1}
+      maxRows={4}
       size="small"
       label={field.label}
+      InputLabelProps={{ shrink: true }}
       value={draft}
       placeholder={field.placeholder ?? ''}
       onChange={(event) => setDraft(event.target.value)}
       onBlur={() => onCommit(field.key, draft)}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          onCommit(field.key, draft);
-        }
+        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        onCommit(field.key, draft);
       }}
-      inputProps={{ 'data-testid': field.testId }}
-      sx={{ mb: 1.25 }}
+      inputProps={{ 'data-testid': field.testId, 'aria-label': field.label }}
+      sx={{ mb: 2.5 }}
     />
   );
 }
@@ -114,6 +117,7 @@ function SelectField(props: {
       fullWidth
       size="small"
       label={field.label}
+      InputLabelProps={{ shrink: true }}
       value={field.value}
       onChange={(event) => onCommit(field.key, String(event.target.value))}
       SelectProps={{
@@ -124,7 +128,7 @@ function SelectField(props: {
           '',
         inputProps: { 'data-testid': field.testId },
       }}
-      sx={{ mb: 1.25 }}
+      sx={{ mb: 2.5 }}
     >
       {field.options.map((option) => (
         <MenuItem key={option.value} value={option.value}>
@@ -188,7 +192,12 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
         open={open && place !== null}
         onClose={onClose}
         PaperProps={{
-          className: narrow ? 'ta-place-drawer ta-place-drawer--bottom' : 'ta-place-drawer',
+          className: narrow
+            ? 'ta-place-drawer ta-place-drawer--bottom ta-detail-panel'
+            : 'ta-place-drawer ta-detail-panel',
+          role: 'dialog',
+          'aria-modal': true,
+          'aria-label': '地点详情',
         }}
       >
         <div className="ta-place-panel" data-testid="place-detail-panel">
@@ -197,7 +206,7 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
             <strong className="ta-place-panel__title">地点详情</strong>
             <span className="ta-place-panel__day">第 {dayNo} 天</span>
           </div>
-          <div className="ta-place-panel__hint">修改会自动保存到当前行程；点「完成」收起面板。</div>
+          <div className="ta-place-panel__hint">修改会自动保存。</div>
 
           {place ? (
             <>
@@ -218,14 +227,22 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
 
               <div className="ta-place-panel__body">
                 {textFields.map((field) => (
-                  <DraftField key={field.testId} field={field} onCommit={commitAttrs} />
+                  <DraftField
+                    key={`${place.key}:${field.testId}`}
+                    field={field}
+                    onCommit={commitAttrs}
+                  />
                 ))}
                 <SelectField field={placeTypeField(place)} onCommit={commitAttrs} />
 
                 <div className="ta-place-panel__section">口碑与取舍</div>
                 <SelectField field={ratingVerdictField(rating)} onCommit={commitRating} />
                 {placeRatingTextFields(rating).map((field) => (
-                  <DraftField key={field.testId} field={field} onCommit={commitRating} />
+                  <DraftField
+                    key={`${place.key}:${field.testId}`}
+                    field={field}
+                    onCommit={commitRating}
+                  />
                 ))}
               </div>
             </>
@@ -236,6 +253,7 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
               variant="text"
               color="inherit"
               data-testid="place-remove-from-day"
+              aria-label="从这天移除"
               onClick={onRemoveFromDay}
               disabled={place === null}
             >
@@ -244,10 +262,11 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
             <Button
               variant="contained"
               data-testid="place-detail-close"
+              aria-label="关闭地点详情"
               onClick={onClose}
               sx={{ ml: 'auto' }}
             >
-              完成
+              关闭
             </Button>
           </div>
         </div>

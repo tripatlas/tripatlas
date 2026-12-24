@@ -1,5 +1,6 @@
 /** 草稿接口视图类型。 */
 import type { TripDiff } from '../edit/index.js';
+import type { ItineraryVersionDetail } from './domain.js';
 import type { TripData } from '../types/index.js';
 import type { TripCoordsSource } from '../trip/types.js';
 import type { Trip } from '../trip/types.js';
@@ -34,6 +35,10 @@ export interface DraftSummary {
   created_at: string;
   expires_at: string;
   expired: boolean;
+  /** 最近一次更新时间（同步保存状态 / 排序）。 */
+  updated_at?: string;
+  /** 最近一次处理回复（打回说明等）。 */
+  reply?: string | null;
   adopted_version_id: string | null;
   /** 评审页可见的留意项条数（不含坐标解析类提示）。 */
   issues_count: number;
@@ -132,6 +137,50 @@ export type CreatedDraft = Omit<
   DraftView,
   'payload' | 'trip' | 'issues' | 'reply' | 'created_by' | 'diff' | 'conflict_diff'
 >;
+
+/** 单个字段/节点冲突的解决选择。 */
+export type DraftMergeChoice = 'draft' | 'current';
+
+export interface DraftMergeConflict {
+  path: string;
+  entity: 'day' | 'step' | 'place' | 'trip';
+  label: string;
+  base: unknown;
+  current: unknown;
+  draft: unknown;
+}
+
+export interface DraftApplyInput {
+  overwrite?: boolean;
+  resolutions?: Record<string, DraftMergeChoice>;
+}
+
+/** 应用前预览：合并结果 + 冲突 + 是否无变化，不写数据。 */
+export interface DraftApplyPreview {
+  draft_id: string;
+  base_version_id: string | null;
+  current_version_id: string | null;
+  merged_trip: Trip;
+  identical_to_current: boolean;
+  conflicts: DraftMergeConflict[];
+  unresolved_paths: string[];
+  no_base: boolean;
+}
+
+/** 应用结果：草稿视图、新当前内容、应用前自动存档 ID。 */
+export interface DraftApplyResult {
+  draft: DraftView;
+  version: ItineraryVersionDetail;
+  auto_archive_id: string | null;
+  conflicts: DraftMergeConflict[];
+  identical_to_current: boolean;
+}
+
+/** 恢复存档结果：新的当前内容与恢复前自动存档。 */
+export interface ArchiveRestoreResult {
+  version: ItineraryVersionDetail;
+  auto_archive_id: string | null;
+}
 
 export interface InvitationResult {
   url: string;
