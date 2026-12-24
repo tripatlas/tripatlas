@@ -548,7 +548,7 @@ export function attachInlineEdit(
    * 打开某一天的备注编辑器（多行文本 + 保存/取消/删除）。
    *
    * @param dayNo 行程日
-   * @param host 已存在的备注条元素（无备注时为 `null`，编辑器插入到日卡片页脚前）
+   * @param host 已存在的备注条元素（无备注时为 `null`，编辑器追加到日卡片底部）
    */
   const openNoteEditor = (dayNo: number, host: HTMLElement | null): void => {
     if (activeNote) closeNoteEditor();
@@ -651,9 +651,7 @@ export function attachInlineEdit(
       label.textContent = '备注';
       label.style.paddingTop = '0';
       editor.insertBefore(label, textarea);
-      const slots = card.querySelector('.slots');
-      if (slots) card.insertBefore(editor, slots);
-      else card.appendChild(editor);
+      card.appendChild(editor);
     }
     activeNote = { dayNo, editor, textarea, originalNote, hiddenHost: noteHost, previousDisplay };
     textarea.focus();

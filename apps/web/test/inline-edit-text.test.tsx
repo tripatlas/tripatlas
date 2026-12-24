@@ -97,14 +97,15 @@ describe('文字级就地编辑', () => {
     expect(saveMock).not.toHaveBeenCalled();
   });
 
-  it('当天备注显示在日期标题下方、时间轴之前，带「备注」标签且不归入晚上时段', () => {
+  it('当天备注显示在卡片最底部，带「备注」标签且不归入晚上时段', () => {
     const { container } = renderTab();
     const card = container.querySelector('article.daycard[data-d="1"]')!;
-    const header = card.querySelector('[data-day-head]')!;
     const row = card.querySelector('[data-day-note-row]')!;
     const slots = card.querySelector('.slots')!;
-    expect(header.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(row.compareDocumentPosition(slots) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const foot = card.querySelector('.dayfoot')!;
+    expect(card.lastElementChild).toBe(row);
+    expect(slots.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(foot.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row.querySelector('.daynote-label')?.textContent).toBe('备注');
     expect(row.querySelector('.daynote')?.textContent).toBe('带外套');
     expect(card.querySelector('[data-live-group="evening"]')?.textContent).not.toContain('带外套');
@@ -166,6 +167,7 @@ describe('文字级就地编辑', () => {
     fireEvent.click(addNote!);
     const editor = screen.getByTestId(DAY_NOTE_INPUT_TESTID) as HTMLTextAreaElement;
     expect(editor.value).toBe('');
+    expect(day2Card.lastElementChild?.contains(editor)).toBe(true);
     // 取消：编辑器关闭，仍没有备注
     fireEvent.change(editor, { target: { value: '临时内容' } });
     fireEvent.click(screen.getByTestId(DAY_NOTE_CANCEL_TESTID));

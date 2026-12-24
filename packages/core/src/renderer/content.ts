@@ -449,9 +449,9 @@ export function renderDayCards(ctx: RenderContext, data: TripData, filter?: DayF
         `<header class="dayhd" data-day-head><span class="dbadge">D${day.day_no}</span><div class="dayhd-main">${dateHtml}<h2>${escapeHtml(
           day.title,
         )}</h2></div></header>` +
-        note +
         `<ol class="slots">${groupHtml}</ol>` +
         `<footer class="dayfoot"><span class="daysum" data-live-day-sum></span></footer>` +
+        note +
         `</article>`,
     );
   }

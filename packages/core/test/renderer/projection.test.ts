@@ -212,13 +212,12 @@ describe('M2 · listEditableEids', () => {
 });
 
 describe('M2 · expectedDayNodes（卡片内节点顺序的唯一真源）', () => {
-  it('与 fixture 第 1 天一致：标题 → 备注 → 早/上午/午/下午/晚/晚上', () => {
+  it('与 fixture 第 1 天一致：标题 → 早/上午/午/下午/晚/晚上 → 备注（最底部）', () => {
     const nodes = expectedDayNodes(trip, 1);
     expect(nodes[0]).toEqual({ kind: 'day-title', day_no: 1 });
-    expect(nodes[1]).toEqual({ kind: 'note', day_no: 1 });
-    expect(nodes.at(-1)).not.toEqual({ kind: 'note', day_no: 1 });
+    expect(nodes.at(-1)).toEqual({ kind: 'note', day_no: 1 });
     // 中间是 <li> 序列（先 meal 后 slot，上午→下午→晚上）。
-    expect(nodes.slice(2)).toEqual([
+    expect(nodes.slice(1, -1)).toEqual([
       { kind: 'meal', day_no: 1, meal_slot: 'breakfast' },
       { kind: 'slot', day_no: 1, slot_key: 'morning' },
       { kind: 'meal', day_no: 1, meal_slot: 'lunch' },
