@@ -411,6 +411,12 @@ describe('草稿工作台 · 当前草稿可编辑坐标', () => {
 
     const spot = container.querySelector<HTMLElement>('.spot[data-key="mao-residence"]')!;
     fireEvent.click(spot);
+    expect(screen.queryByTestId('place-detail-panel')).toBeNull();
+    const editButton = spot
+      .closest('.livenode[data-kind="spot"]')
+      ?.querySelector<HTMLElement>('[data-testid="ti-edit-row-edit"]');
+    expect(editButton).not.toBeNull();
+    fireEvent.click(editButton!);
     const panel = await screen.findByTestId('place-detail-panel');
     expect(panel.textContent).toContain('地点详情');
     expect((screen.getByTestId('place-attr-name') as HTMLInputElement).value).toBe('毛泽东同志故居');

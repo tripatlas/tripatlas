@@ -32,6 +32,7 @@ import { opForAttrsPatch } from '../lib/placeEditFields.js';
 import type { DiffTargets } from '@tripatlas/core/edit';
 import { PageHeader } from '../components/PageHeader.js';
 import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
+import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
 import { navigateBack } from '../lib/navigation.js';
 import '../styles/draftPreview.css';
 import type { DraftApplyResult, DraftView } from '../types/drafts.js';
@@ -113,6 +114,9 @@ export function DraftWorkspacePage(): JSX.Element {
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [driftDismissed, setDriftDismissed] = useState(false);
+  const [inactiveDismissed, setInactiveDismissed] = useState(false);
+  const [noWriteDismissed, setNoWriteDismissed] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [jumpFocus, setJumpFocus] = useState<{
     dayNo?: number;
@@ -163,6 +167,8 @@ export function DraftWorkspacePage(): JSX.Element {
     setArchivesOpen(false);
     setDiscardConfirm(false);
     setNotice(null);
+    setDriftDismissed(false);
+    setInactiveDismissed(false);
     setJumpFocus(null);
     setDraft(null);
     setTrip(null);
@@ -473,7 +479,7 @@ export function DraftWorkspacePage(): JSX.Element {
 
   const effectiveTarget: CompareTarget = draft?.base_version_id ? compareTarget : 'current';
   const targetDetail = effectiveTarget === 'base' ? baseDetail : currentDetail;
-  const targetLabel = effectiveTarget === 'base' ? '创建草稿时的行程' : '当前行程';
+  const targetLabel = effectiveTarget === 'base' ? '创建时行程' : '当前行程';
   const diff: TripDiff | null = useMemo(() => {
     if (!targetDetail || !view) return null;
     return diffTrips(targetDetail.data, view);
@@ -674,13 +680,6 @@ export function DraftWorkspacePage(): JSX.Element {
     </span>
   );
 
-  const hasAlerts = Boolean(
-    !actionable ||
-      (actionable && !permissions.can('itinerary:write')) ||
-      drifted ||
-      notice,
-  );
-
   return (
     <div className="ta-workspace" data-testid="draft-workspace" data-mode={mode}>
       <div className="ta-workspace__head">
@@ -724,108 +723,28 @@ export function DraftWorkspacePage(): JSX.Element {
               <Button
                 size="small"
                 variant="outlined"
-                className="ta-workspace__edit-toggle"
+                className="ta-workspace__edit-toggle ta-trip-edit-toggle"
                 startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
                 aria-label={editingActive ? '完成编辑' : '开启编辑'}
                 aria-pressed={editingActive}
-                title={editingActive ? '完成编辑，切回仅查看' : '开启编辑，修改草稿'}
-                onClick={() => setOnlyView((prev) => !prev)}
+                title={editingActive ? '完成编辑，切回仅查看（修改会自动保存）' : '开启编辑，修改草稿'}
+                onClick={() => {
+                  if (editingActive) {
+                    setOnlyView(true);
+                    void flush();
+                  } else {
+                    setOnlyView(false);
+                  }
+                }}
                 data-testid="draft-only-view-toggle"
                 sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
               >
-                {editingActive ? '完成' : '编辑'}
+                <span className="ta-action-label">{editingActive ? '完成' : '编辑'}</span>
               </Button>
             ) : null}
           </div>
         </div>
       </div>
-
-      {hasAlerts ? (
-        <div
-          className={`ta-workspace__alerts${mode === 'itinerary' ? ' ta-workspace__alerts--full' : ''}`}
-          data-testid="draft-workspace-alerts"
-        >
-          {!actionable ? (
-            <div className="ta-notice" data-testid="draft-inactive-notice" style={{ margin: 0 }}>
-              {statusLabel === '已过期'
-                ? '草稿已过期，不能再编辑或应用；可返回草稿列表查看或丢弃。'
-                : statusLabel === '已应用'
-                  ? '草稿已应用到当前行程，当前显示为只读留档。'
-                  : '草稿已丢弃，当前显示为只读留档。'}
-            </div>
-          ) : null}
-          {actionable && !permissions.can('itinerary:write') ? (
-            <div className="ta-notice" data-testid="draft-no-write-notice" style={{ margin: 0 }}>
-              当前账号只可查看此草稿，没有编辑或应用到当前行程的权限。
-            </div>
-          ) : null}
-          {drifted ? (
-            <div
-              className="ta-notice ta-notice--warn"
-              data-testid="draft-drift-banner"
-              style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
-            >
-              <span style={{ flex: 1, minWidth: 180 }}>
-                当前行程在草稿创建后已有更新。应用草稿时会自动合并；遇到同项冲突由你选择。
-              </span>
-              {draft.base_version_id ? (
-                <Button
-                  size="small"
-                  variant="text"
-                  onClick={() => {
-                    setMode('compare');
-                    setCompareTarget('current');
-                  }}
-                  data-testid="draft-drift-compare-current"
-                >
-                  对比当前行程
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-          {notice ? (
-            <div
-              className="ta-notice"
-              role="status"
-              style={{ margin: 0, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
-            >
-              <span data-testid="draft-workspace-notice" style={{ flex: 1, minWidth: 180 }}>
-                {notice.text}
-              </span>
-              {notice.undoAutoArchiveId ? (
-                <Button
-                  size="small"
-                  variant="text"
-                  disabled={restoring}
-                  onClick={() => void handleUndoApply()}
-                  data-testid="draft-apply-undo"
-                >
-                  {restoring ? '撤销中…' : '撤销'}
-                </Button>
-              ) : null}
-              {notice.undoAutoArchiveId ? (
-                <Button
-                  size="small"
-                  variant="text"
-                  onClick={() => setArchivesOpen(true)}
-                  data-testid="draft-apply-view-archives"
-                >
-                  查看存档
-                </Button>
-              ) : null}
-              <Button
-                size="small"
-                variant="text"
-                aria-label="关闭提示"
-                onClick={() => setNotice(null)}
-                data-testid="draft-workspace-notice-close"
-              >
-                关闭
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
 
       <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         {mode === 'itinerary' ? (
@@ -855,33 +774,35 @@ export function DraftWorkspacePage(): JSX.Element {
             className="ta-review-page ta-workspace__compare"
             data-testid="draft-compare-pane"
           >
-            <div className="ta-workspace__compare-head">
-              <div className="ta-compare-target" role="group" aria-label="对比对象">
-                <button
-                  type="button"
-                  className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
-                  aria-pressed={effectiveTarget === 'base'}
-                  disabled={!draft.base_version_id}
-                  onClick={() => setCompareTarget('base')}
-                  data-testid="draft-compare-base"
-                >
-                  创建时行程
-                </button>
-                <button
-                  type="button"
-                  className={`ta-compare-target__btn${effectiveTarget === 'current' ? ' ta-compare-target__btn--on' : ''}`}
-                  aria-pressed={effectiveTarget === 'current'}
-                  onClick={() => setCompareTarget('current')}
-                  data-testid="draft-compare-current"
-                >
-                  当前行程
-                </button>
+            {compareView === 'changes' ? (
+              <div className="ta-workspace__compare-head">
+                <div className="ta-compare-target" role="group" aria-label="对比基准">
+                  <button
+                    type="button"
+                    className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
+                    aria-pressed={effectiveTarget === 'base'}
+                    disabled={!draft.base_version_id}
+                    onClick={() => setCompareTarget('base')}
+                    data-testid="draft-compare-base"
+                  >
+                    创建时行程
+                  </button>
+                  <button
+                    type="button"
+                    className={`ta-compare-target__btn${effectiveTarget === 'current' ? ' ta-compare-target__btn--on' : ''}`}
+                    aria-pressed={effectiveTarget === 'current'}
+                    onClick={() => setCompareTarget('current')}
+                    data-testid="draft-compare-current"
+                  >
+                    当前行程
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : null}
 
             {effectiveTarget === 'base' && baseError ? (
               <div className="ta-notice ta-notice--danger" role="alert" data-testid="draft-compare-error">
-                读取创建草稿时的行程失败：{baseError}{' '}
+                读取创建时行程失败：{baseError}{' '}
                 <Button size="small" onClick={() => setBaseRetry((n) => n + 1)} data-testid="draft-compare-retry">
                   重试
                 </Button>
@@ -889,7 +810,7 @@ export function DraftWorkspacePage(): JSX.Element {
             ) : null}
             {!targetDetail && effectiveTarget === 'base' && !baseError ? (
               <div className="ta-muted ta-small" data-testid="draft-compare-loading">
-                正在读取创建草稿时的行程…
+                正在读取创建时行程…
               </div>
             ) : null}
             {!targetDetail && effectiveTarget === 'current' ? (
@@ -1002,6 +923,9 @@ export function DraftWorkspacePage(): JSX.Element {
                     beforePayload={targetDetail.data}
                     beforeLabel={targetLabel}
                     showCompare
+                    compareTarget={effectiveTarget}
+                    onCompareTargetChange={setCompareTarget}
+                    baseAvailable={Boolean(draft.base_version_id)}
                     changedDayNos={diff.days.filter((day) => day.changed || day.added || day.removed).map((day) => day.day_no)}
                     activeDay={compareDay}
                     focusKey={compareDay ?? 0}
@@ -1148,6 +1072,91 @@ export function DraftWorkspacePage(): JSX.Element {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <FloatingNotices>
+        <FloatingNotice
+          open={!actionable && !inactiveDismissed}
+          tone={statusLabel === '已过期' ? 'danger' : 'info'}
+          autoHideMs={0}
+          onClose={() => setInactiveDismissed(true)}
+          closeTestId="draft-inactive-notice-close"
+          testId="draft-inactive-notice"
+        >
+          {statusLabel === '已过期'
+            ? '草稿已过期，不能再编辑或应用；可返回草稿列表查看或丢弃。'
+            : statusLabel === '已应用'
+              ? '草稿已应用到当前行程，当前显示为只读留档。'
+              : '草稿已丢弃，当前显示为只读留档。'}
+        </FloatingNotice>
+        <FloatingNotice
+          open={actionable && !permissions.can('itinerary:write') && !noWriteDismissed}
+          tone="info"
+          autoHideMs={6000}
+          onClose={() => setNoWriteDismissed(true)}
+          testId="draft-no-write-notice"
+        >
+          当前账号只可查看此草稿，没有编辑或应用到当前行程的权限。
+        </FloatingNotice>
+        <FloatingNotice
+          open={drifted && !driftDismissed}
+          tone="warn"
+          autoHideMs={8000}
+          onClose={() => setDriftDismissed(true)}
+          testId="draft-drift-banner"
+          closeTestId="draft-drift-dismiss"
+          action={
+            draft.base_version_id ? (
+              <Button
+                size="small"
+                variant="text"
+                onClick={() => {
+                  setMode('compare');
+                  setCompareTarget('current');
+                  setDriftDismissed(true);
+                }}
+                data-testid="draft-drift-compare-current"
+              >
+                对比当前行程
+              </Button>
+            ) : undefined
+          }
+        >
+          当前行程在草稿创建后已有更新。应用草稿时会自动合并；遇到同项冲突由你选择。
+        </FloatingNotice>
+        <FloatingNotice
+          open={notice !== null}
+          tone={notice?.text.includes('失败') ? 'danger' : 'success'}
+          autoHideMs={notice?.undoAutoArchiveId ? 0 : 4000}
+          onClose={() => setNotice(null)}
+          testId="draft-workspace-notice"
+          closeTestId="draft-workspace-notice-close"
+          action={
+            notice?.undoAutoArchiveId ? (
+              <>
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={restoring}
+                  onClick={() => void handleUndoApply()}
+                  data-testid="draft-apply-undo"
+                >
+                  {restoring ? '撤销中…' : '撤销'}
+                </Button>
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() => setArchivesOpen(true)}
+                  data-testid="draft-apply-view-archives"
+                >
+                  查看存档
+                </Button>
+              </>
+            ) : undefined
+          }
+        >
+          {notice?.text}
+        </FloatingNotice>
+      </FloatingNotices>
     </div>
   );
 }

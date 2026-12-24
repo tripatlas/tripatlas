@@ -87,7 +87,7 @@ export function DraftReview({
           {isFirstVersion
             ? '首次生成的草稿 · 应用后成为当前行程'
             : draft.base_version_id
-              ? '基于创建草稿时的行程'
+              ? '基于创建时行程'
               : '对比基准已不可用，应用前会整份替换当前行程'}
         </span>
         {planSyncText ? (

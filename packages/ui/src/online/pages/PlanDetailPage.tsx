@@ -39,6 +39,7 @@ import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
 import { DeletePlanDialog } from '../components/DeletePlanDialog.js';
 import { ArchivesPanel } from '../components/ArchivesPanel.js';
+import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
 import { SyncConflictEntry } from '../components/SyncConflictEntry.js';
 import { ItineraryTab } from './ItineraryTab.js';
 import { ExpenseTab } from './ExpenseTab.js';
@@ -80,8 +81,11 @@ export function PlanDetailPage(): JSX.Element {
   useEffect(() => {
     const state = location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } } | null;
     const incoming = state?.itineraryNotice;
-    if (incoming?.text) setItineraryNotice({ text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId });
-  }, [location.key, location.state]);
+    if (!incoming?.text) return;
+    setItineraryNotice({ text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId });
+    // 提示已消费：清掉路由 state，返回/刷新不重复弹出。
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location.key, location.pathname, location.search, location.state, navigate]);
 
   const handleUndoApply = async (): Promise<void> => {
     const autoArchiveId = itineraryNotice?.undoAutoArchiveId;
@@ -426,46 +430,6 @@ export function PlanDetailPage(): JSX.Element {
           )}
         </div>
 
-        {itineraryNotice ? (
-          <div
-            className="ta-notice ta-apply-notice"
-            role="status"
-            data-testid="itinerary-apply-notice"
-            style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '0 0 8px' }}
-          >
-            <span style={{ flex: 1, minWidth: 180 }}>{itineraryNotice.text}</span>
-            {itineraryNotice.undoAutoArchiveId ? (
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => void handleUndoApply()}
-                disabled={undoingApply}
-                data-testid="itinerary-apply-undo"
-              >
-                撤销
-              </Button>
-            ) : null}
-            {itineraryNotice.undoAutoArchiveId ? (
-              <Button
-                size="small"
-                variant="text"
-                onClick={() => setArchivesOpen(true)}
-                data-testid="itinerary-apply-view-archives"
-              >
-                查看存档
-              </Button>
-            ) : null}
-            <Button
-              size="small"
-              variant="text"
-              onClick={() => setItineraryNotice(null)}
-              data-testid="itinerary-apply-notice-close"
-            >
-              关闭
-            </Button>
-          </div>
-        ) : null}
-
         <Tabs
           value={tab}
           variant="scrollable"
@@ -560,6 +524,42 @@ export function PlanDetailPage(): JSX.Element {
           void reloadPendingDrafts();
         }}
       />
+
+      <FloatingNotices>
+        <FloatingNotice
+          open={itineraryNotice !== null}
+          tone="success"
+          autoHideMs={0}
+          onClose={() => setItineraryNotice(null)}
+          closeTestId="itinerary-apply-notice-close"
+          testId="itinerary-apply-notice"
+          action={
+            itineraryNotice?.undoAutoArchiveId ? (
+              <>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => void handleUndoApply()}
+                  disabled={undoingApply}
+                  data-testid="itinerary-apply-undo"
+                >
+                  撤销
+                </Button>
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() => setArchivesOpen(true)}
+                  data-testid="itinerary-apply-view-archives"
+                >
+                  查看存档
+                </Button>
+              </>
+            ) : null
+          }
+        >
+          {itineraryNotice?.text}
+        </FloatingNotice>
+      </FloatingNotices>
 
       {/* 复制/创建分享链接的结果用 Snackbar 回显，不再挤进页头按钮行。 */}
       <Snackbar

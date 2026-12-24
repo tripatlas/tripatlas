@@ -87,7 +87,7 @@ export function DraftConflictNotice({
               {baseSelected ? <Icon name="check" size={14} /> : null}
             </span>
             <span className="ta-conflict-option__text">
-              <b>创建草稿时的行程</b>
+              <b>创建时行程</b>
               <small>看草稿原来改了什么</small>
             </span>
           </button>

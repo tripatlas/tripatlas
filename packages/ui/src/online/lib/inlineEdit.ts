@@ -99,7 +99,7 @@ export interface InlineEditHandlers {
   onRequestAddPlace?: (dayNo: number) => void;
   /** 点交通方式标签 → 循环切换该段方式。 */
   onCycleSegmentMode: (segmentId: string) => void;
-  /** 点地点 chip / 地点编辑图标 → 打开右侧详情栏。 */
+  /** 点地点行编辑图标 → 打开右侧详情栏。 */
   onSelectPlace: (dayNo: number, placeKey: string) => void;
   /** 点交通行编辑图标 → 打开交通段详情栏。 */
   onSelectSegment?: (dayNo: number, segmentId: string) => void;
@@ -780,15 +780,13 @@ export function attachInlineEdit(
       }
     }
 
-    // 地点 chip：拖拽结束后的那次 click 不算"点选"，否则一拖就弹详情栏。
+    // 地点 chip：点击只做原生定位/查看，不隐式打开编辑栏；编辑由显式铅笔按钮触发。
     const spot = resolveSpot(target, options.getData);
     if (spot && spot.index >= 0) {
       if (suppressClick || Date.now() < pointerSuppressClickUntil) {
         suppressClick = false;
         pointerSuppressClickUntil = 0;
-        return;
       }
-      options.onSelectPlace(spot.dayNo, spot.placeKey);
       return;
     }
 
@@ -878,8 +876,11 @@ export function attachInlineEdit(
     const els = realSpotElements(card);
     const keys = els.map((el) => el.getAttribute('data-key') ?? '').filter((key) => key !== '');
     const rect = card.getBoundingClientRect();
-    const lineLeft = rect.left + 10;
-    const lineWidth = Math.max(0, rect.width - 20);
+    const blockRect = (el: Element): DOMRect =>
+      (el.closest('.nodebody, .mini') ?? el).getBoundingClientRect();
+    const lineLeft = els.length > 0 ? blockRect(els[0]!).left : rect.left + 16;
+    const lineWidth =
+      els.length > 0 ? Math.max(0, blockRect(els[0]!).width) : Math.max(0, rect.width - 32);
     if (keys.length === 0) {
       if (toDayNo === source.dayNo) return null;
       return {
@@ -891,7 +892,7 @@ export function attachInlineEdit(
         targetKey: '',
         crossDay: true,
         noop: false,
-        lineTop: rect.top + 14,
+        lineTop: rect.top + 16,
         lineLeft,
         lineWidth,
       };
@@ -914,13 +915,13 @@ export function attachInlineEdit(
     }
     const before = boundary <= 0;
     const after = boundary >= keys.length;
-    const firstRect = els[0]!.getBoundingClientRect();
-    const lastRect = els[els.length - 1]!.getBoundingClientRect();
+    const firstRect = blockRect(els[0]!);
+    const lastRect = blockRect(els[els.length - 1]!);
     const lineTop = before
-      ? firstRect.top - 7
+      ? firstRect.top - 3
       : after
-        ? lastRect.bottom + 7
-        : (els[boundary - 1]!.getBoundingClientRect().bottom + els[boundary]!.getBoundingClientRect().top) / 2;
+        ? lastRect.bottom + 3
+        : (blockRect(els[boundary - 1]!).bottom + blockRect(els[boundary]!).top) / 2;
     if (toDayNo !== source.dayNo) {
       return {
         card,

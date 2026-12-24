@@ -31,6 +31,18 @@ export interface DraftApplyDialogProps {
   onApplied: (result: DraftApplyResult, context: { diff: TripDiff | null }) => void;
 }
 
+function diffCounts(diff: TripDiff | null): { added: number; removed: number; changed: number } {
+  const lines = [
+    ...(diff?.days ?? []).flatMap((day) => day.lines),
+    ...(diff?.sections ?? []).flatMap((section) => section.lines),
+  ];
+  return {
+    added: lines.filter((line) => line.kind === 'added').length,
+    removed: lines.filter((line) => line.kind === 'removed').length,
+    changed: lines.filter((line) => line.kind === 'value').length,
+  };
+}
+
 function previewSummary(diff: TripDiff | null): string {
   if (!diff) return '';
   if (!diff.has_changes) return '应用后与当前行程一致，没有可写入的变化';
@@ -302,50 +314,75 @@ export function DraftApplyDialog({
                 </div>
               )}
 
-              <section data-testid="draft-apply-summary" aria-live="polite">
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>应用后的变化</div>
-                {loading ? (
-                  <div className="ta-muted ta-small" data-testid="draft-apply-refreshing">正在重新计算合并结果…</div>
-                ) : null}
-                {identical ? (
-                  <div className="ta-notice" data-testid="draft-apply-unchanged">
-                    草稿与当前行程没有差异，无需应用。
+              <section
+                className="ta-apply-summary"
+                data-testid="draft-apply-summary"
+                aria-live="polite"
+              >
+                <div className="ta-apply-summary__main">
+                  <div className="ta-apply-summary__head">
+                    <strong>应用后的变化</strong>
+                    {diff && diff.has_changes ? (
+                      <div className="ta-apply-summary__stats">
+                        <span className="ta-diff-added">新增 {diffCounts(diff).added}</span>
+                        <span className="ta-diff-removed">删除 {diffCounts(diff).removed}</span>
+                        <span className="ta-diff-changed">修改 {diffCounts(diff).changed}</span>
+                      </div>
+                    ) : null}
                   </div>
-                ) : (
-                  <div data-testid="draft-apply-summary-text">
-                    {diff ? previewSummary(diff) : '将用合并后的内容更新当前行程。'}
-                  </div>
-                )}
+                  {loading ? (
+                    <div className="ta-muted ta-small" data-testid="draft-apply-refreshing">
+                      正在重新计算合并结果…
+                    </div>
+                  ) : null}
+                  {identical ? (
+                    <div className="ta-apply-summary__text" data-testid="draft-apply-unchanged">
+                      草稿与当前行程没有差异，无需应用。
+                    </div>
+                  ) : (
+                    <div className="ta-apply-summary__text" data-testid="draft-apply-summary-text">
+                      {diff ? previewSummary(diff) : '将用合并后的内容更新当前行程。'}
+                    </div>
+                  )}
+                </div>
               </section>
 
               {!identical && diff && diff.has_changes ? (
-                <details data-testid="draft-apply-diff" className="ta-small">
-                  <summary style={{ cursor: 'pointer', color: 'var(--accent)', fontWeight: 600 }}>
-                    查看变更明细
+                <details
+                  data-testid="draft-apply-diff"
+                  className="ta-apply-diff"
+                  open
+                >
+                  <summary className="ta-apply-diff__summary">
+                    <span>变更明细</span>
+                    <span className="ta-apply-diff__hint">按天与分组查看全部改动</span>
                   </summary>
-                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                  <div className="ta-apply-diff__body">
                     {diff.days
                       .filter((day) => day.lines.length > 0)
                       .map((day) => (
-                        <div key={`apply-day-${day.day_no}`}>
-                          <div style={{ fontWeight: 600 }}>
+                        <div className="ta-apply-diff__group" key={`apply-day-${day.day_no}`}>
+                          <div className="ta-apply-diff__title">
                             第 {day.day_no} 天{day.date ? ` · ${day.date}` : ''}
                           </div>
-                          <ul style={{ margin: '4px 0 0', padding: 0, display: 'grid', gap: 4 }}>
+                          <ul className="ta-apply-diff__lines">
                             {day.lines.map((line, index) => (
                               <li
                                 key={`apply-day-${day.day_no}-${index}`}
-                                style={{ listStyle: 'none', overflowWrap: 'anywhere' }}
+                                className={`ta-apply-diff__line ta-apply-diff__line--${line.kind}`}
                               >
-                                <span className="ta-muted">
-                                  {line.kind === 'added' ? '新增' : line.kind === 'removed' ? '删除' : '修改'} · {line.label}
+                                <span className="ta-apply-diff__kind">
+                                  {line.kind === 'added' ? '新增' : line.kind === 'removed' ? '删除' : '修改'}
                                 </span>
+                                <span className="ta-apply-diff__label">{line.label}</span>
                                 {line.before && line.after && line.before !== line.after ? (
-                                  <span>
-                                    ：{line.before} → {line.after}
+                                  <span className="ta-apply-diff__value">
+                                    <span className="ta-apply-diff__before">{line.before}</span>
+                                    <span aria-hidden="true"> → </span>
+                                    <span className="ta-apply-diff__after">{line.after}</span>
                                   </span>
                                 ) : (
-                                  <span>：{line.after || line.before || ''}</span>
+                                  <span className="ta-apply-diff__value">{line.after || line.before || ''}</span>
                                 )}
                               </li>
                             ))}
@@ -355,18 +392,21 @@ export function DraftApplyDialog({
                     {diff.sections
                       .filter((section) => section.lines.length > 0)
                       .map((section) => (
-                        <div key={`apply-section-${section.key}`}>
-                          <div style={{ fontWeight: 600 }}>{section.label}</div>
-                          <ul style={{ margin: '4px 0 0', padding: 0, display: 'grid', gap: 4 }}>
+                        <div className="ta-apply-diff__group" key={`apply-section-${section.key}`}>
+                          <div className="ta-apply-diff__title">{section.label}</div>
+                          <ul className="ta-apply-diff__lines">
                             {section.lines.map((line, index) => (
                               <li
                                 key={`apply-section-${section.key}-${index}`}
-                                style={{ listStyle: 'none', overflowWrap: 'anywhere' }}
+                                className={`ta-apply-diff__line ta-apply-diff__line--${line.kind}`}
                               >
-                                <span className="ta-muted">
-                                  {line.kind === 'added' ? '新增' : line.kind === 'removed' ? '删除' : '修改'} · {line.label}
+                                <span className="ta-apply-diff__kind">
+                                  {line.kind === 'added' ? '新增' : line.kind === 'removed' ? '删除' : '修改'}
                                 </span>
-                                <span>：{line.after || line.before || ''}</span>
+                                <span className="ta-apply-diff__label">{line.label}</span>
+                                <span className="ta-apply-diff__value">
+                                  {line.after || line.before || ''}
+                                </span>
                               </li>
                             ))}
                           </ul>
@@ -377,11 +417,14 @@ export function DraftApplyDialog({
               ) : null}
 
               {conflicts.length > 0 ? (
-                <section data-testid="draft-apply-conflicts">
-                  <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                    需要确认的冲突（{unresolved.length} 处未选择）
+                <section className="ta-apply-conflicts" data-testid="draft-apply-conflicts">
+                  <div className="ta-apply-conflicts__head">
+                    <strong>需要确认的冲突</strong>
+                    <span className="ta-apply-conflicts__count">
+                      {unresolved.length} 处未选择
+                    </span>
                   </div>
-                  <ul style={{ margin: 0, padding: 0, display: 'grid', gap: 8 }}>
+                  <ul className="ta-apply-conflicts__list">
                     {conflicts.map((conflict, index) => {
                       const chosen = resolutions[conflict.path];
                       return (
@@ -389,22 +432,17 @@ export function DraftApplyDialog({
                           key={conflict.path}
                           data-testid={`draft-apply-conflict-${index}`}
                           data-path={conflict.path}
-                          style={{
-                            listStyle: 'none',
-                            border: '1px solid color-mix(in srgb, currentColor 16%, transparent)',
-                            borderRadius: 10,
-                            padding: '10px 12px',
-                            display: 'grid',
-                            gap: 6,
-                          }}
+                          className={`ta-apply-conflict${chosen ? ' ta-apply-conflict--resolved' : ''}`}
                         >
-                          <div style={{ fontWeight: 600 }}>{conflict.label || conflict.entity || conflict.path}</div>
-                          <div className="ta-small" style={{ display: 'grid', gap: 3 }}>
-                            <div><span className="ta-muted">当前：</span>{formatValue(conflict.current)}</div>
-                            <div><span className="ta-muted">草稿：</span>{formatValue(conflict.draft)}</div>
-                            <div><span className="ta-muted">基线：</span>{formatValue(conflict.base)}</div>
+                          <div className="ta-apply-conflict__title">
+                            {conflict.label || conflict.entity || conflict.path}
                           </div>
-                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <div className="ta-apply-conflict__values">
+                            <div><span>当前：</span><em>{formatValue(conflict.current)}</em></div>
+                            <div><span>草稿：</span><em>{formatValue(conflict.draft)}</em></div>
+                            <div><span>基线：</span><em>{formatValue(conflict.base)}</em></div>
+                          </div>
+                          <div className="ta-apply-conflict__actions">
                             <Button
                               size="small"
                               variant={chosen === 'current' ? 'contained' : 'outlined'}

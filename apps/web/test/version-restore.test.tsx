@@ -137,6 +137,9 @@ function makeServices() {
     }),
   );
   const deleteArchive = vi.fn(async (): Promise<void> => undefined);
+  const getVersionDetail = vi.fn(async (_planId: string, archiveId: string) =>
+    makeDetail(archiveId === AUTO.id ? AUTO : NAMED),
+  );
   const restoreArchive = vi.fn(async (_planId: string, archiveId: string) => ({
     version: makeDetail(NAMED),
     auto_archive_id: archiveId === 'arc_named' ? 'arc_before_restore' : null,
@@ -154,6 +157,7 @@ function makeServices() {
       promoteArchive,
       restoreArchive,
       deleteArchive,
+      getVersionDetail,
     },
     expenses: {
       ...base.expenses,
@@ -170,6 +174,7 @@ function makeServices() {
     promoteArchive,
     restoreArchive,
     deleteArchive,
+    getVersionDetail,
   };
 }
 
@@ -222,6 +227,31 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     expect(screen.getByTestId('archive-item-arc_auto').textContent).toContain('应用草稿前');
     expect(screen.getByTestId('archives-named-section').textContent).toContain('1');
     expect(screen.getByTestId('archives-auto-section').textContent).toContain('1');
+  });
+
+  it('查看存档使用可切换行程 / 预算 / 总览的只读预览', async () => {
+    const { services, getVersionDetail } = makeServices();
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    await screen.findByTestId('archive-item-arc_named');
+    fireEvent.click(screen.getByTestId('archive-view-arc_named'));
+
+    const preview = await screen.findByTestId('archive-preview-dialog');
+    await waitFor(() => expect(getVersionDetail).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
+    const host = await waitFor(() => {
+      const el = preview.querySelector<HTMLElement>('.trip-render-host');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    expect(host.className).not.toContain('trip-render-host--static');
+    expect(preview.querySelector('label[for="tab-trip"]')?.textContent).toContain('每日行程');
+    expect(preview.querySelector('label[for="tab-cost"]')?.textContent).toContain('预算');
+    expect(preview.querySelector('label[for="tab-stay"]')?.textContent).toContain('总览');
+
+    const costInput = preview.querySelector<HTMLInputElement>('#tab-cost')!;
+    fireEvent.click(preview.querySelector('label[for="tab-cost"]')!);
+    expect(costInput.checked).toBe(true);
   });
 
   it('恢复存档调用 restoreArchive，并刷新当前行程 / 页头，显示恢复提示', async () => {

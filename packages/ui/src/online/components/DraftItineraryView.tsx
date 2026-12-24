@@ -29,6 +29,12 @@ export interface DraftItineraryViewProps {
   beforeLabel: string;
   /** 是否显示改前入口（非首版且该对比目标有基准）。 */
   showCompare: boolean;
+  /** 当前对比基准：创建时行程或当前行程。 */
+  compareTarget?: 'base' | 'current';
+  /** 切换对比基准（仅逐日对比视图内使用）。 */
+  onCompareTargetChange?: (target: 'base' | 'current') => void;
+  /** 是否存在创建时行程可切换。 */
+  baseAvailable?: boolean;
   /** 改前内容是否正在按需加载。 */
   loadingBefore?: boolean;
   /** 改前内容加载失败信息。 */
@@ -271,6 +277,9 @@ export function DraftItineraryView({
   beforePayload,
   beforeLabel,
   showCompare,
+  compareTarget = 'base',
+  onCompareTargetChange,
+  baseAvailable = true,
   loadingBefore = false,
   beforeError = null,
   missingBeforeText = '改前版本暂不可用，只能查看改后内容。',
@@ -497,8 +506,23 @@ export function DraftItineraryView({
   const viewingBefore = view === 'before';
   const beforeStatusName = beforeLabel.replace(/^(?:改前|当前)\s*/, '');
   const statusText = viewingBefore
-    ? `正在查看 ${beforeStatusName || '创建草稿时的行程'}`
+    ? `正在查看 ${beforeStatusName || '创建时行程'}`
     : '正在查看改后（待应用草稿）';
+  const selectTarget = (target: 'base' | 'current'): void => {
+    if (target === 'current' && compareTarget === 'current' && viewingBefore) return;
+    if (target === 'base' && (compareTarget === 'base' || !baseAvailable)) {
+      if (!viewingBefore) handleBefore();
+      else if (!baseAvailable && compareTarget === 'base') return;
+      return;
+    }
+    if (target === compareTarget) {
+      if (!viewingBefore) handleBefore();
+      return;
+    }
+    if (view !== 'before') switchView('before');
+    onCompareTargetChange?.(target);
+    onRequestBefore?.();
+  };
 
   return (
     <section
@@ -518,10 +542,10 @@ export function DraftItineraryView({
                 {statusText}
               </span>
               <SlidingTabList
-                activeKey={view}
+                activeKey={view === 'after' ? 'after' : compareTarget}
                 className="ta-segmented"
                 role="tablist"
-                aria-label="行程版本视图"
+                aria-label="逐日对比视图"
                 radius={999}
               >
                 <button
@@ -532,19 +556,36 @@ export function DraftItineraryView({
                   onClick={handleAfter}
                   className={view === 'after' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
                 >
-                  <span className="ta-only-desktop">改后 · 待应用</span>
-                  <span className="ta-only-mobile">改后</span>
+                  草稿
                 </button>
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={view === 'before'}
+                  aria-selected={view === 'before' && compareTarget === 'base'}
                   data-testid="preview-view-before"
-                  onClick={handleBefore}
-                  className={view === 'before' ? 'ta-segmented__btn ta-segmented__btn--on' : 'ta-segmented__btn'}
+                  disabled={!baseAvailable}
+                  onClick={() => selectTarget('base')}
+                  className={
+                    view === 'before' && compareTarget === 'base'
+                      ? 'ta-segmented__btn ta-segmented__btn--on'
+                      : 'ta-segmented__btn'
+                  }
                 >
-                  <span className="ta-only-desktop">{beforeLabel}</span>
-                  <span className="ta-only-mobile">{beforeLabel.split(/\s+/)[0]}</span>
+                  创建时行程
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === 'before' && compareTarget === 'current'}
+                  data-testid="preview-view-current"
+                  onClick={() => selectTarget('current')}
+                  className={
+                    view === 'before' && compareTarget === 'current'
+                      ? 'ta-segmented__btn ta-segmented__btn--on'
+                      : 'ta-segmented__btn'
+                  }
+                >
+                  当前行程
                 </button>
               </SlidingTabList>
             </div>

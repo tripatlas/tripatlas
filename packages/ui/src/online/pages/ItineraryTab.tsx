@@ -272,12 +272,19 @@ export function ItineraryTab({
               startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
               aria-label={editingActive ? '完成编辑' : '开启编辑'}
               aria-pressed={editingActive}
-              title={editingActive ? '完成编辑，切回仅查看' : '开启编辑，修改行程'}
-              onClick={() => setEditMode((prev) => !prev)}
+              title={editingActive ? '完成编辑，切回仅查看（修改会自动保存）' : '开启编辑，修改行程'}
+              onClick={() => {
+                if (editingActive) {
+                  setEditMode(false);
+                  void editing.flush();
+                } else {
+                  setEditMode(true);
+                }
+              }}
               data-testid="itinerary-edit-toggle"
               sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
             >
-              {editingActive ? '完成' : '编辑'}
+              <span className="ta-action-label">{editingActive ? '完成' : '编辑'}</span>
             </Button>
           ) : undefined
         }

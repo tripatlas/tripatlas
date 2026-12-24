@@ -435,7 +435,7 @@ describe('草稿工作台 · 头部与编辑行程', () => {
 });
 
 describe('草稿工作台 · 对比', () => {
-  it('默认对比创建草稿时的基准行程：展示新增/删除/修改计数、逐日差异与去修改', async () => {
+  it('默认对比创建时行程：展示新增/删除/修改计数、逐日差异与去修改', async () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await screen.findByTestId('draft-apply-open');

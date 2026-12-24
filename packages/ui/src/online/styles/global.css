@@ -6248,9 +6248,11 @@ body.ti-edit-drag-active{
 .ti-edit-drop-line{
   position: fixed;
   z-index: 95;
-  height: 0;
-  border-top: 2px solid var(--accent);
+  height: 2px;
+  transform: translateY(-1px);
   border-radius: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--card) 70%, transparent);
   pointer-events: none;
 }
 
@@ -6258,9 +6260,10 @@ body.ti-edit-drag-active{
 .ti-edit-drop-line::after{
   content: '';
   position: absolute;
-  top: -5px;
+  top: 50%;
   width: 8px;
   height: 8px;
+  transform: translateY(-50%);
   border-radius: 50%;
   background: var(--accent);
 }
@@ -9024,5 +9027,583 @@ body.ti-edit-drag-active{
     flex: 1;
     min-height: 44px;
     padding: 0 12px;
+  }
+}
+
+/* Page-level floating notices */
+.ta-floating-notices{
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(560px, calc(100vw - 24px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.ta-floating-notice{
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--card) 96%, transparent);
+  color: var(--ink);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--ink) 16%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-sizing: border-box;
+}
+
+.ta-floating-notice[data-tone="success"]{
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--soft) 72%, var(--card));
+}
+
+.ta-floating-notice[data-tone="warn"]{
+  border-color: color-mix(in srgb, var(--city) 36%, var(--line));
+  background: color-mix(in srgb, var(--warn) 55%, var(--card));
+}
+
+.ta-floating-notice[data-tone="danger"]{
+  border-color: color-mix(in srgb, var(--warn-ink) 40%, var(--line));
+  background: color-mix(in srgb, var(--warn) 40%, var(--card));
+}
+
+.ta-floating-notice__body{
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ta-floating-notice__action{
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ta-floating-notice__action .MuiButton-root{
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.ta-floating-notice__close{
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sub);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ta-floating-notice__close:hover{
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+.ta-floating-notice__close:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 768px){
+  .ta-floating-notices{
+    bottom: calc(var(--ta-tabbar-h) + 12px + env(safe-area-inset-bottom));
+    width: calc(100vw - 16px);
+  }
+
+  .ta-floating-notice{
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 10px 8px 10px 12px;
+  }
+
+  .ta-floating-notice__body{
+    flex: 1 1 60%;
+  }
+
+  .ta-floating-notice__close{
+    width: 44px;
+    height: 44px;
+  }
+
+  .ta-floating-notice__action .MuiButton-root{
+    min-height: 44px;
+  }
+}
+
+/* Unified edit/map controls: compact icon-only on narrow screens, same visual language across pages. */
+.ta-editbar .ta-trip-edit-toggle.MuiButton-root,
+.ta-workspace__head-actions .ta-workspace__edit-toggle.MuiButton-root{
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.ta-editbar .ta-trip-edit-toggle .MuiButton-startIcon,
+.ta-workspace__head-actions .ta-workspace__edit-toggle .MuiButton-startIcon{
+  margin-right: 5px;
+  margin-left: 0;
+}
+
+.ta-editbar .ta-trip-edit-toggle .MuiButton-startIcon svg,
+.ta-workspace__head-actions .ta-workspace__edit-toggle .MuiButton-startIcon svg{
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 768px){
+  .trip-render-host #app .sidehead #trip-actions .ta-action-label,
+  .ta-workspace__head-actions .ta-workspace__edit-toggle .ta-action-label{
+    display: none;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle{
+    width: 44px !important;
+    min-width: 44px !important;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 !important;
+    border-radius: 12px;
+    justify-content: center;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle .MuiButton-startIcon{
+    margin: 0 !important;
+  }
+
+  .ta-workspace__head-actions .ta-workspace__edit-toggle.MuiButton-root{
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 !important;
+    border-radius: 999px;
+    justify-content: center;
+  }
+
+  .ta-workspace__head-actions .ta-workspace__edit-toggle .MuiButton-startIcon{
+    margin: 0;
+  }
+
+  .ta-workspace .ta-review-page.ta-workspace__compare{
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* Long date/title robustness: keep desktop filters readable without hidden overflow. */
+.trip-render-host #app .sidehead #dayfrow .chips{
+  scrollbar-width: thin;
+}
+
+@media (min-width: 769px){
+  .trip-render-host #app .sidehead #dayfrow .chips{
+    flex-wrap: wrap;
+    overflow-x: visible;
+    overflow-y: visible;
+  }
+
+  .trip-render-host #app .sidehead #dayfrow .chips button{
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+.trip-render-host .dayhd-main{
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.trip-render-host .daydate{
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* Coordinate dialog: compact content and full-width aligned actions. */
+.ta-coord-dialog{
+  width: min(440px, 100%);
+  max-height: min(84vh, 680px);
+  max-height: min(84dvh, 680px);
+}
+
+.ta-coord-dialog__head{
+  padding: 10px 14px;
+}
+
+.ta-coord-dialog__body{
+  padding: 10px 14px;
+  gap: 8px;
+}
+
+.ta-coord-dialog__foot{
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+.ta-coord-dialog__spacer{
+  display: none;
+}
+
+.ta-coord-dialog__foot .MuiButton-root{
+  width: 100%;
+  min-height: 36px;
+  margin: 0;
+}
+
+.ta-coord-dialog__clear{
+  margin-right: 0;
+}
+
+.ta-coord-confirm{
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.ta-coord-confirm__row{
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.ta-coord-confirm__row dt{
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ta-coord-confirm__row dd{
+  margin: 0;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px){
+  .ta-coord-dialog__foot .MuiButton-root{
+    min-height: 44px;
+  }
+
+  .ta-coord-dialog__foot{
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Compare panes scroll internally so sticky navigation stays fixed while reviewing days. */
+.ta-workspace .ta-workspace__compare{
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ta-workspace .ta-workspace__compare .ta-itinerary-nav{
+  z-index: 20;
+}
+
+/* 应用草稿弹窗：沿用对比页的摘要卡与改动清单层级。 */
+.ta-apply-dialog__content{
+  background: var(--bg);
+}
+
+.ta-apply-summary{
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+
+.ta-apply-summary__head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.ta-apply-summary__head strong{
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ta-apply-summary__stats{
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ta-apply-summary__text{
+  margin-top: 6px;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ta-apply-diff{
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.ta-apply-diff__summary{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ta-apply-diff__summary::marker{
+  color: var(--accent);
+}
+
+.ta-apply-diff__hint{
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.ta-apply-diff__body{
+  display: grid;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+
+.ta-apply-diff__group{
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.ta-apply-diff__title{
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ta-apply-diff__lines{
+  list-style: none;
+  margin: 0;
+  padding: 6px 8px;
+  display: grid;
+  gap: 5px;
+}
+
+.ta-apply-diff__line{
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--card);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ta-apply-diff__line--added{
+  background: color-mix(in srgb, var(--accent) 7%, var(--card));
+}
+
+.ta-apply-diff__line--removed{
+  background: color-mix(in srgb, var(--city) 7%, var(--card));
+}
+
+.ta-apply-diff__kind{
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.ta-apply-diff__line--removed .ta-apply-diff__kind{
+  background: color-mix(in srgb, var(--city) 14%, transparent);
+  color: var(--warn-ink);
+}
+
+.ta-apply-diff__label{
+  flex: none;
+  color: var(--sub);
+  font-size: 11.5px;
+}
+
+.ta-apply-diff__value{
+  flex: 1 1 100%;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ta-apply-diff__before{
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.ta-apply-diff__after{
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.ta-apply-conflicts{
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--city) 36%, var(--line));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--city) 5%, var(--card));
+}
+
+.ta-apply-conflicts__head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.ta-apply-conflicts__count{
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--city) 14%, transparent);
+  color: var(--warn-ink);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.ta-apply-conflicts__list{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ta-apply-conflict{
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  display: grid;
+  gap: 8px;
+}
+
+.ta-apply-conflict--resolved{
+  border-color: var(--accent-line);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.ta-apply-conflict__title{
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.ta-apply-conflict__values{
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ta-apply-conflict__values > div{
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ta-apply-conflict__values span{
+  color: var(--sub);
+}
+
+.ta-apply-conflict__values em{
+  font-style: normal;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ta-apply-conflict__actions{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ta-apply-conflict__actions .MuiButton-root{
+  min-height: 32px;
+  border-radius: 9px;
+}
+
+@media (max-width: 768px){
+  .ta-apply-dialog__content{
+    padding: 12px 10px 16px;
+  }
+
+  .ta-apply-summary{
+    padding: 12px;
+  }
+
+  .ta-apply-diff__summary{
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+
+  .ta-apply-conflict__actions .MuiButton-root{
+    flex: 1 1 0;
+    min-height: 44px;
   }
 }

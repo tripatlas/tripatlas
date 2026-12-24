@@ -344,7 +344,7 @@ describe('文字级就地编辑', () => {
     expect(spot).not.toBeNull();
     fireEvent.click(spot!);
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
-    // 点地点 chip 打开的是地点详情栏。
-    expect(screen.getByTestId('place-detail-panel')).toBeTruthy();
+    // 点地点 chip 只查看/定位，不打开编辑详情栏；详情由行内编辑按钮打开。
+    expect(screen.queryByTestId('place-detail-panel')).toBeNull();
   });
 });

@@ -78,6 +78,14 @@ function spotAt(container: HTMLElement, dayNo: number, index: number): HTMLEleme
   return spot;
 }
 
+/** 点某天第 index 个地点行的编辑图标，打开详情面板。 */
+function editSpotAt(container: HTMLElement, dayNo: number, index: number): HTMLElement {
+  const node = spotAt(container, dayNo, index).closest('.livenode[data-kind="spot"]');
+  const button = node?.querySelector<HTMLElement>(`[data-testid="${EDIT_ROW_TESTID}"]`);
+  if (!button) throw new Error(`第 ${dayNo} 天第 ${index} 个地点没有编辑按钮`);
+  return button;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -200,10 +208,14 @@ describe('结构级就地编辑', () => {
     expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent ?? '').not.toContain('崇圣寺三塔');
   });
 
-  it('点地点 chip → 右侧详情栏；改名称 → 行程上的 chip 立刻跟着变', async () => {
+  it('点地点编辑图标 → 右侧详情栏；改名称 → 行程上的 chip 立刻跟着变', async () => {
     const { container } = renderTab();
 
+    // 点地点本身只查看，不会弹出编辑面板。
     fireEvent.click(spotAt(container, 1, 1));
+    expect(screen.queryByTestId('place-detail-panel')).toBeNull();
+
+    fireEvent.click(editSpotAt(container, 1, 1));
     const panel = screen.getByTestId('place-detail-panel');
     expect(panel).toBeTruthy();
     expect(panel.textContent).toContain('第 1 天');
@@ -215,8 +227,12 @@ describe('结构级就地编辑', () => {
 
     expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈（新馆）', '听松客栈（新馆）']);
 
-    // 当晚住宿（p2）仍会作为夜间住地留在当天；改选机场（p1）验证「从这天移除」。
-    fireEvent.click(spotAt(container, 1, 0));
+    // 详情栏是模态面板：关闭后重新从行内编辑图标打开机场（p1），验证「从这天移除」。
+    fireEvent.click(screen.getByTestId('place-detail-close'));
+    await waitFor(() => {
+      fireEvent.click(editSpotAt(container, 1, 0));
+      expect((screen.getByTestId('place-attr-name') as HTMLInputElement).value).toBe('长水机场');
+    });
     fireEvent.click(screen.getByTestId('place-remove-from-day'));
     expect(spotTexts(container, 1)).toEqual(['听松客栈（新馆）', '听松客栈（新馆）']);
   });
@@ -224,7 +240,7 @@ describe('结构级就地编辑', () => {
   it('详情栏改口碑取舍 → 全国三值枚举，落到地点 chip 的「可跳过」样式上', () => {
     const { container } = renderTab();
 
-    fireEvent.click(spotAt(container, 2, 0));
+    fireEvent.click(editSpotAt(container, 2, 0));
     const select = screen.getByTestId('place-rating-verdict') as HTMLSelectElement;
     expect(select.value).toBe('值得去');
     fireEvent.change(select, { target: { value: '可跳过' } });
@@ -319,7 +335,7 @@ describe('结构级就地编辑', () => {
     const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
     expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent).toContain('古城夜市');
 
-    fireEvent.click(spotAt(container, 1, 1));
+    fireEvent.click(editSpotAt(container, 1, 1));
     const placePanel = screen.getByTestId('place-detail-panel');
     expect(placePanel.closest('.MuiDrawer-paper')?.className).toContain('ta-place-drawer--bottom');
     expect(placePanel.querySelector('.ta-sheet-handle')).not.toBeNull();

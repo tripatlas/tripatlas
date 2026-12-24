@@ -186,7 +186,11 @@ ${tabRules}
 .livenode.meal .livebody p{color:var(--warn-ink)}
 .livenode.meal .nodelab{color:var(--city)}
 .livenode.meal .livebody{background:var(--warn);border-radius:8px;padding:5px 10px}
-.livedetail{list-style:none;margin:4px 0 0;padding:0 0 0 44px;font-size:11.5px;color:var(--sub);line-height:1.7}
+.livedetail-line{margin-top:6px}
+.livedetail-group + .livedetail-group{margin-top:8px}
+.livedetail-title{font-size:11px;font-weight:700;color:var(--muted);line-height:1.5;letter-spacing:.02em}
+.nodebody .livedetail-group{margin-top:2px}
+.livedetail{list-style:none;margin:2px 0 0;padding:0 0 0 44px;font-size:11.5px;color:var(--sub);line-height:1.7}
 .nodebody .livedetail{padding-left:0;margin-top:0;display:grid;gap:2px}
 .livedetail li{overflow-wrap:anywhere}
 .livedetail-link{color:var(--accent);font-weight:600;text-decoration:none}

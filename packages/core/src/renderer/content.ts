@@ -331,13 +331,29 @@ export function renderLiveNode(
     const guide = info?.guide_url
       ? `<li><a class="livedetail-link" href="${escapeHtml(info.guide_url)}" target="_blank" rel="noopener noreferrer">详细攻略 ↗</a></li>`
       : '';
+    // 看点与贴士分开呈现：无前缀说明是看点，带出行/实用前缀的归入贴士；攻略链接随贴士展示。
+    const highlightLines: string[] = [];
+    const tipLines: string[] = [];
+    for (const line of notes) {
+      if (/^(?:地址|吃什么|开放|票务|着装|注意|口碑来源)\s*/.test(line)) tipLines.push(line);
+      else highlightLines.push(line);
+    }
+    const highlightHtml =
+      highlightLines.length === 0
+        ? ''
+        : `<div class="livedetail-group"><div class="livedetail-title">看点</div><ul class="livedetail">${highlightLines
+            .map((line) => `<li>${escapeHtml(line)}</li>`)
+            .join('')}</ul></div>`;
+    const tipItems = tipLines.map((line) => `<li>${escapeHtml(line)}</li>`).join('') + guide;
+    const tipHtml =
+      tipItems === ''
+        ? ''
+        : `<div class="livedetail-group"><div class="livedetail-title">贴士</div><ul class="livedetail">${tipItems}</ul></div>`;
     // 景点标题行已展示评分 / 取舍 / 建议时长 / 门票，展开区只放不重复的长文本说明。
     const more =
-      notes.length === 0 && guide === ''
+      highlightHtml === '' && tipHtml === ''
         ? ''
-        : `<details class="more2" data-place-details><summary>看点与贴士</summary><ul class="livedetail">${notes
-            .map((line) => `<li>${escapeHtml(line)}</li>`)
-            .join('')}${guide}</ul></details>`;
+        : `<details class="more2" data-place-details><summary>看点与贴士</summary>${highlightHtml}${tipHtml}</details>`;
     return (
       `<li class="livenode sub" data-live-node="${escapeHtml(node.key)}" data-kind="spot">` +
       `<div class="noderow"><div class="nodebody" data-place-key="${escapeHtml(placeKey)}">${spotHtml(data, placeKey)}${meta}${more}</div></div>` +

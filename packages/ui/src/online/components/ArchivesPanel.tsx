@@ -570,8 +570,8 @@ export function ArchivesPanel({
                   data={preview.detail.data}
                   height="100%"
                   layout="embedded"
+                  enableMap={false}
                   showMapArea={false}
-                  readOnlyCoords
                 />
               </div>
             </>

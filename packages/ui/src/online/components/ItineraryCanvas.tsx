@@ -408,7 +408,7 @@ export function ItineraryCanvas({
           justifyContent: 'center',
         }}
       >
-        地图
+        <span className="ta-action-label">地图</span>
       </Button>
   ) : null;
 

@@ -148,6 +148,6 @@ describe('触屏长按拖动地点', () => {
 
     expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈', '听松客栈']);
     fireEvent.click(spotAt(container, 1, 0));
-    expect(screen.getByTestId('place-detail-panel')).toBeTruthy();
+    expect(screen.queryByTestId('place-detail-panel')).toBeNull();
   });
 });
