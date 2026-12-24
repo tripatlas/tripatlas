@@ -1454,28 +1454,24 @@ article.daycard > .ta-rec__panel{
   }
 
   .trip-render-host .noderow.ta-rec__row--actions{
-    padding-right: 0;
+    padding-right: 48px;
   }
 
-  /* 窄屏不再每个节点顶一个圆形「＋」：节点级入口退成行内小字按钮，随正文换行。 */
+  /* 窄屏节点级「记一笔」与桌面一致：右上角圆形「＋ / −」，触屏保留 44px 点按区域。 */
   .ta-rec__act.ta-rec__node-act{
-    position: static;
-    margin: 2px 0 0 4px;
-    width: auto;
-    height: auto;
-    min-width: 0;
-    min-height: 26px;
-    padding: 2px 9px;
-    font-size: 11.5px;
-    font-weight: 600;
-    line-height: 1.4;
-    color: var(--sub);
-    background: transparent;
+    position: absolute;
+    top: 4px;
+    right: 0;
+    margin-left: 0;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    font-size: 0;
+    color: var(--accent);
+    background: var(--card);
     border-color: var(--line);
-  }
-
-  .ta-rec__act.ta-rec__node-act::before{
-    content: none;
   }
 
   .ta-rec__act.ta-rec__node-act.on{
@@ -1600,7 +1596,7 @@ article.daycard > .ta-rec__panel{
     display: none;
   }
 
-  .ta-rec__panel, article.daycard > .ta-rec__panel{
+  .ta-rec__panel, article.daycard > .ta-rec__panel, .ta-rec__panel--sheet{
     position: fixed;
     left: 0;
     right: 0;
@@ -1608,7 +1604,7 @@ article.daycard > .ta-rec__panel{
     z-index: 50;
     margin: 0;
     width: auto;
-    max-height: min(70vh, 560px);
+    max-height: min(76dvh, 620px);
     overflow-y: auto;
     overscroll-behavior: contain;
     border-radius: 14px 14px 0 0;

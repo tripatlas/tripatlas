@@ -20,6 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
 import { money } from '../lib/format.js';
+import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
 import {
   EXPENSE_CATEGORIES,
@@ -179,6 +180,7 @@ export function RecordOverlay({
   onToggleSkip,
   onOther,
 }: RecordOverlayProps): JSX.Element | null {
+  const narrow = useIsNarrowViewport();
   /** 面板挂载点（每次重建 / 换节点后重新解析；React Portal 渲染进去）。 */
   const [panelHost, setPanelHost] = useState<HTMLElement | null>(null);
   /** 表单状态（按节点 key 切换时重置）。 */
@@ -204,6 +206,7 @@ export function RecordOverlay({
     openKey,
     currentKey,
     skipped,
+    narrow,
   });
   latest.current = {
     canRecord,
@@ -215,6 +218,7 @@ export function RecordOverlay({
     openKey,
     currentKey,
     skipped,
+    narrow,
   };
 
   // 切换节点（或重新打开）时清空表单，预填分类并按「当天 + 分类」推荐预算项。
@@ -375,6 +379,14 @@ export function RecordOverlay({
     }
 
     /* 4) 节点面板挂载点：跟着已展开（且还在当前 DOM 里的）节点走 */
+    // 窄屏面板不注入宿主 DOM，直接 Portal 到 body 做底部抽屉，避免被宿主容器裁剪/随重画丢失。
+    if (api.narrow) {
+      setPanelHost((prev) => (prev === null ? prev : null));
+      setDayPanelHost((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const openKey = api.openKey;
+    const dayOpen = openKey.startsWith('day:') ? Number(openKey.slice('day:'.length)) : null;
     const nodeHost = openKey === '' || openKey.startsWith('day:')
       ? null
       : host.querySelector<HTMLElement>(`[data-live-node="${cssEscape(openKey)}"]`);
@@ -417,7 +429,7 @@ export function RecordOverlay({
       if (old !== nextDayPanel) old.remove();
     }
     setDayPanelHost((prev) => (prev === nextDayPanel ? prev : nextDayPanel));
-  }, [host, openKey]);
+  }, [host]);
 
   useEffect(() => {
     if (!host) return undefined;
@@ -455,7 +467,7 @@ export function RecordOverlay({
   decorateRef.current = decorate;
   useEffect(() => {
     decorateRef.current();
-  }, [canRecord, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes]);
+  }, [canRecord, spendOfNode, spendOfDay, spendOfGroup, currentKey, skipped, modes, others, nodes, openKey, narrow]);
 
   /** 提交（节点视角）。 */
   const submit = async (node: LiveNode): Promise<void> => {
@@ -762,19 +774,21 @@ export function RecordOverlay({
     );
   };
 
-  /* 当天视角的面板（挂在当天小计下方） */
-  const panelOpen = Boolean((panelHost && openNode) || (dayPanelHost && dayOpen !== null));
+  /* 当天视角的面板（窄屏 Portal 到 body 做底部抽屉；桌面挂在当天小计下方） */
+  const panelOpen = narrow
+    ? Boolean(openNode || dayOpen !== null)
+    : Boolean((panelHost && openNode) || (dayPanelHost && dayOpen !== null));
   // 窄屏面板是 fixed 底部抽屉：不再滚页面（会被 fixed 面板挡住且打断浏览），并锁住底层滚动。
   useEffect(() => {
-    if (isNarrowViewport()) return;
+    if (narrow) return;
     panelHost?.scrollIntoView?.({ block: 'nearest' });
-  }, [panelHost]);
+  }, [panelHost, narrow]);
   useEffect(() => {
-    if (isNarrowViewport()) return;
+    if (narrow) return;
     dayPanelHost?.scrollIntoView?.({ block: 'nearest' });
-  }, [dayPanelHost]);
+  }, [dayPanelHost, narrow]);
   useEffect(() => {
-    if (!panelOpen || !isNarrowViewport() || !host) return undefined;
+    if (!panelOpen || !narrow || !host) return undefined;
     const body = document.body;
     const root = document.documentElement;
     const prevBody = body.style.overflow;
@@ -788,13 +802,14 @@ export function RecordOverlay({
       root.style.overflow = prevRoot;
       host.style.overflow = prevHost;
     };
-  }, [panelOpen, host]);
+  }, [panelOpen, narrow, host]);
 
   if (!host) return null;
 
+  const hasPortal = typeof document !== 'undefined';
   return (
     <>
-      {panelOpen && typeof document !== 'undefined'
+      {panelOpen && hasPortal
         ? createPortal(
             <div
               className="ta-rec__backdrop"
@@ -806,22 +821,45 @@ export function RecordOverlay({
             document.body,
           )
         : null}
-      {panelHost && openNode
+      {narrow && openNode && hasPortal
+        ? createPortal(
+            <div
+              className="ta-rec__panel ta-rec__panel--sheet"
+              data-testid={RECORD_PANEL_TESTID}
+              data-ta-overlay="panel"
+              data-ti-edit="rec"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`记一笔：${openNode.text}`}
+            >
+              {panelBody(openNode, openNode.day_no)}
+            </div>,
+            document.body,
+          )
+        : null}
+      {narrow && dayOpen !== null && hasPortal
+        ? createPortal(
+            <div
+              className="ta-rec__panel ta-rec__panel--sheet"
+              data-testid="record-day-panel"
+              data-ta-overlay="panel"
+              data-ti-edit="rec"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`记一笔：第 ${dayOpen} 天`}
+            >
+              {panelBody(null, dayOpen)}
+            </div>,
+            document.body,
+          )
+        : null}
+      {!narrow && panelHost && openNode
         ? createPortal(panelBody(openNode, openNode.day_no), panelHost)
         : null}
-      {dayPanelHost && dayOpen !== null
+      {!narrow && dayPanelHost && dayOpen !== null
         ? createPortal(panelBody(null, dayOpen), dayPanelHost)
         : null}
     </>
-  );
-}
-
-/** 是否窄屏视口（≤768px，与样式断点一致）；无 matchMedia 的环境（测试）按桌面处理。 */
-function isNarrowViewport(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(max-width: 768px)').matches
   );
 }
 

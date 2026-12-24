@@ -1,7 +1,7 @@
 ﻿/**
  * 「记一笔」叠加层：筛选重画后仍可用、面板输入不丢、与 inlineEdit 点击不冲突。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { useEffect, useRef, useState } from 'react';
 import { buildLiveNodes } from '@tripatlas/core/live';
@@ -83,6 +83,23 @@ beforeEach(() => {
   localStorage.clear();
   store.expenses = [];
 });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** 模拟手机窄屏视口（≤768px）。 */
+function stubNarrowViewport(): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('max-width: 768px'),
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  }));
+}
 
 describe('RecordOverlay · 筛选重画与面板', () => {
   it('打开面板输入备注后点日期筛选：面板不丢输入；筛掉再筛回仍保留', async () => {
@@ -257,5 +274,53 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     expect(saved.skipped?.[spot.key]).toBe(true);
     expect(saved.modes?.[segment.key]).toBe('其他');
     expect(saved.others?.[segment.key]).toBe('朋友来接');
+  });
+
+  it('手机窄屏：记一笔面板直接挂到 body 底部抽屉，不受宿主 DOM 重画影响且可正常提交', async () => {
+    stubNarrowViewport();
+    const trip = buildReferenceTrip();
+    const nodes = buildLiveNodes(trip);
+    const target = nodes.find((node) => node.day_no === 2 && node.kind === 'slot')!;
+    const { container } = render(<Harness trip={trip} />);
+    const host = container.querySelector<HTMLElement>('.trip-render-host')!;
+
+    const button = await waitFor(() => {
+      const hit = host.querySelector<HTMLButtonElement>(
+        `[data-live-node="${target.key}"] [data-testid="record-button"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    // 圆形按钮的文字由 CSS 隐藏，仅保留 aria-label 与符号。
+    expect(button.textContent).toBe('记一笔');
+    expect(button.getAttribute('aria-label')).toBe('记一笔');
+    expect(button.classList.contains('ta-rec__node-act')).toBe(true);
+
+    fireEvent.click(button);
+    const panel = await waitFor(() => {
+      const hit = document.querySelector<HTMLElement>('[data-testid="record-panel"]');
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    expect(panel.parentElement).toBe(document.body);
+    expect(panel.classList.contains('ta-rec__panel--sheet')).toBe(true);
+    expect(host.querySelector('[data-testid="record-panel"]')).toBeNull();
+    expect(document.querySelector('[data-testid="record-backdrop"]')).not.toBeNull();
+
+    const note = panel.querySelector<HTMLInputElement>('[data-testid="record-note"]')!;
+    fireEvent.change(note, { target: { value: '手机记一笔' } });
+    const amount = panel.querySelector<HTMLInputElement>('[data-testid="record-amount"]')!;
+    fireEvent.change(amount, { target: { value: '12' } });
+    fireEvent.click(panel.querySelector<HTMLButtonElement>('[data-testid="record-submit"]')!);
+    await waitFor(() => {
+      expect(store.expenses.length).toBe(1);
+    });
+    expect(store.expenses[0]?.note).toContain('手机记一笔');
+
+    fireEvent.click(panel.querySelector<HTMLButtonElement>('[data-testid="record-close"]')!);
+    await waitFor(() => {
+      expect(document.querySelector('[data-testid="record-panel"]')).toBeNull();
+      expect(document.querySelector('[data-testid="record-backdrop"]')).toBeNull();
+    });
   });
 });
