@@ -121,8 +121,13 @@ export function useTripShell(
   /** 最近一次加载到的生效行 id（快照或编号版本），用于判断用户是否在「跟随生效」。 */
   const activeIdRef = useRef<string | null>(activeVersion?.id ?? null);
 
-  /** 加载摘要列表 + 生效版本正文。返回的 Promise 在请求 + 落地后 resolve。 */
-  const loadBundle = useCallback(async (): Promise<void> => {
+  /**
+   * 加载摘要列表 + 生效版本正文。返回的 Promise 在请求 + 落地后 resolve。
+   *
+   * @param silent 静默刷新（自动同步）：不切换加载态、不覆盖已有错误；内容未变时保持原引用，
+   *   避免无意义地重画行程 DOM / 打断编辑输入。
+   */
+  const loadBundle = useCallback(async (silent = false): Promise<void> => {
     if (!planId) {
       setVersions([]);
       setActiveVersion(null);
@@ -134,16 +139,30 @@ export function useTripShell(
       return;
     }
     const seq = ++bundleSeqRef.current;
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const bundle = await services.itinerary.getItineraryBundle(planId);
       if (seq !== bundleSeqRef.current) return;
       const previousActiveId = activeIdRef.current;
-      setVersions(bundle.versions);
-      setActiveVersion(bundle.active);
-      setActiveDetail(bundle.activeDetail);
-      activeIdRef.current = bundle.active?.id ?? null;
+      const nextActiveId = bundle.active?.id ?? null;
+      const activeChanged = nextActiveId !== previousActiveId;
+      setVersions((prev) =>
+        JSON.stringify(prev) === JSON.stringify(bundle.versions) ? prev : bundle.versions,
+      );
+      setActiveVersion((prev) =>
+        prev === null && bundle.active === null
+          ? prev
+          : JSON.stringify(prev) === JSON.stringify(bundle.active)
+            ? prev
+            : bundle.active,
+      );
+      if (activeChanged || activeDetailRef.current === null) {
+        setActiveDetail(bundle.activeDetail);
+      }
+      activeIdRef.current = nextActiveId;
       // 目标 id：
       // - 用户原本在跟随生效行（当前查看的就是旧生效行，或尚未选择）→ 跟到新生效行
       //   （生效行可能是未封存快照，不在 versions 列表里）；
@@ -158,9 +177,10 @@ export function useTripShell(
       setVersionId(target);
     } catch (cause) {
       if (seq !== bundleSeqRef.current) return;
+      if (silent) return;
       setError(cause instanceof Error ? cause : new Error(String(cause)));
     } finally {
-      if (seq === bundleSeqRef.current) setLoading(false);
+      if (!silent && seq === bundleSeqRef.current) setLoading(false);
     }
   }, [planId, services]);
 
@@ -168,6 +188,39 @@ export function useTripShell(
   useEffect(() => {
     void loadBundle();
   }, [loadBundle]);
+
+  // 多端同步：回到前台 / 网络恢复 / 定时轻量刷新（仅页面可见时），不闪加载态。
+  const autoRefreshRef = useRef(false);
+  const lastAutoRefreshAtRef = useRef(0);
+  useEffect(() => {
+    if (!planId) return undefined;
+    const refresh = (): void => {
+      if (document.visibilityState !== 'visible') return;
+      if (autoRefreshRef.current) return;
+      const now = Date.now();
+      if (now - lastAutoRefreshAtRef.current < 2000) return;
+      lastAutoRefreshAtRef.current = now;
+      autoRefreshRef.current = true;
+      void loadBundle(true).finally(() => {
+        autoRefreshRef.current = false;
+      });
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = globalThis.setInterval(refresh, 15000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+      globalThis.clearInterval(interval);
+    };
+  }, [loadBundle, planId]);
 
   /** 路由指定版本变化时同步（仅当确有该值）。 */
   useEffect(() => {
