@@ -54,6 +54,10 @@ export { PlanProfilePage } from './PlanProfilePage.js';
 export { PlanDetailPage } from './pages/PlanDetailPage.js';
 export { SyncConflictsPage } from './pages/SyncConflictsPage.js';
 export { SyncConflictEntry, type SyncConflictEntryProps } from './components/SyncConflictEntry.js';
+export {
+  SyncChangeNotice,
+  SYNC_CHANGE_NOTICE_AUTO_HIDE_MS,
+} from './components/SyncChangeNotice.js';
 export { DraftsTab } from './pages/DraftsTab.js';
 export { ExpenseTab, type ExpenseTabProps } from './pages/ExpenseTab.js';
 export { ItineraryTab, type ItineraryTabProps } from './pages/ItineraryTab.js';

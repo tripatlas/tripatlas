@@ -63,7 +63,8 @@ function MobileOnlineRoot({
   }, [profileKey, runtime]);
   return (
     <OnlineApp
-      key={`${profileKey}:${sessionKey}:${syncRevision}`}
+      key={`${profileKey}:${sessionKey}`}
+      contentKey={syncRevision}
       auth={runtime.auth}
       services={services}
       capabilities={snapshot.capabilities}
@@ -80,7 +81,7 @@ const log = (line: string) => {
 async function boot(): Promise<void> {
   const container = document.getElementById('root');
   if (!container) throw new Error('缺少 #root 挂载点');
-  const { services, ui, runtime } = await createMobileServices(log);
+  const { services, ui, runtime, subscribeLocalChange } = await createMobileServices(log);
   let shareOrigin = '';
   const syncService = services.sync;
   const refreshShareOrigin = async (): Promise<void> => {
@@ -97,7 +98,11 @@ async function boot(): Promise<void> {
     runtime.subscribe(() => {
       void refreshShareOrigin();
     });
-    installSyncTriggers({ sync: services.sync, platform: services.platform });
+    installSyncTriggers({
+      sync: services.sync,
+      platform: services.platform,
+      subscribeLocalChange,
+    });
   }
 
   const overlayHistory = {

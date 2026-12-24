@@ -38,7 +38,7 @@ export function localSyncRuntimeLabel(state: SyncRuntimeView['state']): string {
   switch (state) {
     case 'idle': return '空闲';
     case 'syncing': return '正在同步';
-    case 'backoff': return '等待重试（不会自动重试）';
+    case 'backoff': return '等待重试';
     case 'needs_relogin': return '需要重新登录';
     case 'blocked': return '同步已阻止';
     case 'repairing': return '需要重新预览合并';

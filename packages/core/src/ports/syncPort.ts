@@ -207,7 +207,7 @@ export type SyncChangeEvent =
   | { readonly type: 'binding'; readonly state: 'unbound' | 'bound'; readonly libraryId: string | null }
   | { readonly type: 'conflict'; readonly openCount: number };
 
-export type SyncNowReason = 'manual' | 'foreground' | 'network' | 'bind' | 'unbind';
+export type SyncNowReason = 'manual' | 'foreground' | 'network' | 'local-change' | 'interval' | 'bind' | 'unbind';
 
 export interface SyncResolveConflictInput {
   readonly planId: string;

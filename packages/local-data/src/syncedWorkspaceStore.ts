@@ -6,9 +6,11 @@
  * - 已绑定空间：每次写入前后对比该计划的规范寄存器（`exportLocalRegisters`），
  *   有变化才生成一个操作；维护/只读/未映射账号会回滚整个事务；
  *   物化投影、刷新冲突与推进副本序号与显式命令层一致。
- * - 草稿、模板、AI、工作空间元数据与 `clearAll` 属于本地状态，不生成同步操作。
+ * - 草稿、模板、AI、工作空间元数据与 `clearAll` 属于本地状态，不生成同步操作；
+ *   其中草稿写入会在已绑定空间提交后通过 `onLocalChange` 通知宿主触发私有草稿同步。
  */
 import type {
+  DraftRecord,
   ItineraryVersionDetail,
   MemberView,
   OperatorBindingProvider,
@@ -26,15 +28,22 @@ export interface SyncedWorkspaceStoreOptions {
   now?: () => string;
   /** 兼容接口；账号到成员映射以绑定同步表 `sync_member_links` 为准。 */
   operatorBinding?: OperatorBindingProvider;
+  /**
+   * 本地事务提交且实际产生可同步变化后调用（寄存器写入或草稿变更）。
+   * 用于宿主去抖触发自动同步；未绑定空间不调用，回调异常不影响已提交写入。
+   */
+  onLocalChange?: () => void;
 }
 
 interface TxHooks {
   beforeMutation(planId: string): Promise<void>;
-  finalize(): Promise<void>;
+  markDraftChange(): void;
+  finalize(): Promise<boolean>;
 }
 
 function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null, now: string): TxHooks {
   const touched = new Map<string, Map<string, ExportedRegister>>();
+  let draftChanged = false;
 
   async function snapshot(planId: string): Promise<void> {
     if (touched.has(planId)) return;
@@ -52,13 +61,18 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null, no
       await snapshot(planId);
     },
 
-    async finalize(): Promise<void> {
-      if (touched.size === 0) return;
+    markDraftChange(): void {
+      if (runtime) draftChanged = true;
+    },
+
+    async finalize(): Promise<boolean> {
+      if (touched.size === 0) return draftChanged;
       const after = await exportLocalRegisters(rawTx);
       const touchedPlanIds = [...touched.keys()].sort();
       const ownAuthoredPlanIds: string[] = [];
       const sharedWrites: Array<{ planId: string; writes: BoundOpWrite[] }> = [];
       const ownTouchedPlanIds: string[] = [];
+      let changed = false;
       for (const planId of touchedPlanIds) {
         const before = touched.get(planId) ?? new Map<string, ExportedRegister>();
         const registersAfter = after.registersByPlan[planId] ?? [];
@@ -70,6 +84,7 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null, no
           }
         }
         if (writes.length === 0) continue;
+        changed = true;
         const sharedCopy = await readSharedCopy(rawTx, planId);
         if (sharedCopy) {
           sharedWrites.push({ planId, writes });
@@ -111,6 +126,7 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null, no
         }
         await runtime.finalize(ownAuthoredPlanIds);
       }
+      return changed || draftChanged;
     },
   };
 }
@@ -184,7 +200,18 @@ function createTxStore(base: WorkspaceStore, hooks: TxHooks): WorkspaceStore {
       },
     },
 
-    drafts: base.drafts,
+    drafts: {
+      listByPlan: (planId) => base.drafts.listByPlan(planId),
+      findById: (id) => base.drafts.findById(id),
+      async insert(draft: DraftRecord): Promise<void> {
+        await base.drafts.insert(draft);
+        hooks.markDraftChange();
+      },
+      async update(draft: DraftRecord): Promise<void> {
+        await base.drafts.update(draft);
+        hooks.markDraftChange();
+      },
+    },
     templates: base.templates,
     ai: base.ai,
 
@@ -229,15 +256,23 @@ export function createSqliteSyncedWorkspaceStore(
   async function runInBoundTx<T>(
     work: (store: WorkspaceStore, rawTx: SqliteExecutor) => Promise<T>,
   ): Promise<T> {
-    return driver.transaction(async (rawTx) => {
+    const outcome = await driver.transaction(async (rawTx) => {
       const now = clock();
       const runtime = await openBoundTxRuntime(rawTx, now);
       const hooks = createTxHooks(rawTx, runtime, now);
       const txStore = createTxStore(createSqliteWorkspaceStoreForExecutor(rawTx), hooks);
       const result = await work(txStore, rawTx);
-      await hooks.finalize();
-      return result;
+      const changed = await hooks.finalize();
+      return { result, changed };
     });
+    if (outcome.changed) {
+      try {
+        options.onLocalChange?.();
+      } catch {
+        // 自动同步触发是写入后的附带动作，失败不能影响已提交的业务数据。
+      }
+    }
+    return outcome.result;
   }
 
   const store: WorkspaceStore = {
@@ -280,7 +315,12 @@ export function createSqliteSyncedWorkspaceStore(
       update: (expense) => runInBoundTx((tx) => tx.expenses.update(expense)),
     },
 
-    drafts: rootBase.drafts,
+    drafts: {
+      listByPlan: (planId) => rootBase.drafts.listByPlan(planId),
+      findById: (id) => rootBase.drafts.findById(id),
+      insert: (draft) => runInBoundTx((tx) => tx.drafts.insert(draft)),
+      update: (draft) => runInBoundTx((tx) => tx.drafts.update(draft)),
+    },
     templates: rootBase.templates,
     ai: rootBase.ai,
 

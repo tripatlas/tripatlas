@@ -202,6 +202,8 @@ export interface MobileServices {
   };
   ui: OnlineServices;
   runtime: MobileOnlineRuntime;
+  /** 本地可同步写入提交后的通知订阅，用于去抖触发自动同步。 */
+  subscribeLocalChange: (listener: () => void) => () => void;
 }
 
 export async function createMobileServices(log: (line: string) => void): Promise<MobileServices> {
@@ -268,10 +270,27 @@ export async function createMobileServices(log: (line: string) => void): Promise
       : undefined;
 
   const operatorBinding = createSqliteOperatorBindingProvider(workspaceDriver);
+  const localChangeListeners = new Set<() => void>();
+  const subscribeLocalChange = (listener: () => void): (() => void) => {
+    localChangeListeners.add(listener);
+    return () => {
+      localChangeListeners.delete(listener);
+    };
+  };
+  const notifyLocalChange = (): void => {
+    for (const listener of [...localChangeListeners]) {
+      try {
+        listener();
+      } catch {
+        // 自动同步触发失败不影响已提交的业务写入。
+      }
+    }
+  };
   // 本地界面写入经同步写入桥：绑定后在同一事务内经寄存器差异生成发件箱操作。
   const syncedWorkspaceStore = createSqliteSyncedWorkspaceStore(workspaceDriver, {
     now: clock.nowIso,
     operatorBinding,
+    onLocalChange: notifyLocalChange,
   });
   const app = createWorkspaceApp({
     store: syncedWorkspaceStore,
@@ -401,7 +420,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     runAiProbe: runOpenRouterProbe,
   };
 
-  const localUi = createLocalUiServices({ app, store: workspaceStore, sync });
+  const localUi = createLocalUiServices({ app, store: syncedWorkspaceStore, sync });
   const baseCapabilities = createCapabilityProfile('local', {
     remoteConnection: true,
     ownPlanSync: true,
@@ -516,5 +535,6 @@ export async function createMobileServices(log: (line: string) => void): Promise
     },
     ui: composedUi,
     runtime,
+    subscribeLocalChange,
   };
 }

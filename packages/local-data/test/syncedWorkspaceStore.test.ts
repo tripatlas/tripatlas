@@ -2,10 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  compileStoredTrip,
   createWorkspaceApp,
   type AiTransport,
+  type DraftRecord,
   type SecretStore,
 } from '@tripatlas/core';
 
@@ -45,7 +47,7 @@ const REPLICA_ID = 'replica-synced-a';
 const ACCOUNT_ID = 'acct-synced-1';
 const BOUND_AT = '2026-06-01T00:00:00.000Z';
 
-async function setup() {
+async function setup(options: { onLocalChange?: () => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-synced-store-'));
   tempDirs.push(dir);
   const driver = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -55,6 +57,7 @@ async function setup() {
   const store = createSqliteSyncedWorkspaceStore(driver, {
     now: () => BOUND_AT,
     operatorBinding: createSqliteOperatorBindingProvider(driver),
+    ...(options.onLocalChange ? { onLocalChange: options.onLocalChange } : {}),
   });
   const rawStore = createSqliteWorkspaceStore(driver);
   const files = createMemoryAttachmentFileStore();
@@ -110,6 +113,24 @@ async function outboxOps(driver: import('../src/driver.js').SqliteDriver): Promi
 function writtenRegisters(op: Row): string[] {
   const writes = ((op['envelope'] as Row)['writes'] ?? []) as Array<{ register: string }>;
   return writes.map((write) => write.register).sort();
+}
+
+function draftFor(planId: string, title: string): DraftRecord {
+  const trip = minimalTrip(title);
+  const compiled = compileStoredTrip(trip, {
+    title, origin: '上海', destinations: ['杭州'], days: 1,
+  });
+  return {
+    id: 'draft-local-change',
+    planId,
+    baseVersionId: null,
+    baseVersionNo: 0,
+    trip,
+    payload: compiled.view,
+    sourceChannel: 'ai_generate',
+    status: 'pending',
+    createdAt: BOUND_AT,
+  };
 }
 
 describe('synced workspace store', () => {
@@ -201,5 +222,71 @@ describe('synced workspace store', () => {
       code: 'ACTOR_NOT_MAPPED',
     });
     expect(await outboxOps(driver)).toHaveLength(0);
+  });
+
+  it('已绑定空间真实写入提交后通知本地变更，未绑定写入与无变化事务不通知', async () => {
+    const onLocalChange = vi.fn();
+    const { app, store, plan, bind } = await setup({ onLocalChange });
+
+    await app.plans.update(plan.id, { title: '未绑定不通知' });
+    await store.drafts.insert(draftFor(plan.id, '未绑定草稿'));
+    await store.transaction(async () => undefined);
+    expect(onLocalChange).not.toHaveBeenCalled();
+
+    await bind();
+    await app.plans.update(plan.id, { title: '绑定后通知' });
+    expect(onLocalChange).toHaveBeenCalledTimes(1);
+    await store.transaction(async () => undefined);
+    expect(onLocalChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('事务内多步写入只通知一次，事务回滚不通知', async () => {
+    const onLocalChange = vi.fn();
+    const { store, plan, bind } = await setup({ onLocalChange });
+    await bind();
+
+    const draft = draftFor(plan.id, '事务草稿');
+    await store.transaction(async (tx) => {
+      await tx.plans.update({ ...plan, title: '事务标题' });
+      await tx.drafts.insert(draft);
+    });
+    expect(onLocalChange).toHaveBeenCalledTimes(1);
+    expect((await store.plans.findById(plan.id))?.title).toBe('事务标题');
+    expect((await store.drafts.findById(draft.id))?.sourceChannel).toBe('ai_generate');
+
+    await expect(
+      store.transaction(async (tx) => {
+        await tx.plans.update({ ...plan, title: '回滚标题' });
+        throw new Error('abort transaction');
+      }),
+    ).rejects.toThrow('abort transaction');
+    expect(onLocalChange).toHaveBeenCalledTimes(1);
+    expect((await store.plans.findById(plan.id))?.title).toBe('事务标题');
+  });
+
+  it('绑定空间内草稿新增与更新各自通知本地变更', async () => {
+    const onLocalChange = vi.fn();
+    const { store, plan, bind } = await setup({ onLocalChange });
+    await bind();
+
+    const draft = draftFor(plan.id, '草稿同步');
+    await store.drafts.insert(draft);
+    expect(onLocalChange).toHaveBeenCalledTimes(1);
+
+    await store.drafts.update({ ...draft, status: 'adopted' });
+    expect(onLocalChange).toHaveBeenCalledTimes(2);
+    expect((await store.drafts.findById(draft.id))?.status).toBe('adopted');
+  });
+
+  it('本地变更通知抛错不影响已提交写入', async () => {
+    const onLocalChange = vi.fn(() => {
+      throw new Error('listener failed');
+    });
+    const { app, plan, bind } = await setup({ onLocalChange });
+    await bind();
+
+    await app.plans.update(plan.id, { title: '通知失败仍保存' });
+    expect(onLocalChange).toHaveBeenCalledTimes(1);
+    expect((await app.plans.get(plan.id))?.title).toBe('通知失败仍保存');
   });
 });

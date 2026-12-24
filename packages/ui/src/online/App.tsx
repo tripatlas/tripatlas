@@ -17,6 +17,7 @@ import { OnlineServicesProvider, type OnlineServices } from './services.js';
 import { OnlineRouterProvider } from './AppRouter.js';
 import { CapabilityProvider, CLOUD_CAPABILITIES } from './appCapabilities.js';
 import { AppHandoffPrompt } from './components/AppHandoffPrompt.js';
+import { SyncChangeNotice } from './components/SyncChangeNotice.js';
 import './styles/global.css';
 
 /** 共享应用根组件属性。 */
@@ -29,6 +30,8 @@ export interface OnlineAppProps {
   capabilities?: CapabilityProfile;
   /** 可选自定义路由（测试或宿主扩展）。 */
   router?: Parameters<typeof OnlineRouterProvider>[0]['router'];
+  /** 数据版本变化时仅重建路由内容（保留根组件与全局提示，不丢失同步提示）。 */
+  contentKey?: string | number;
 }
 
 /** 共享应用根组件。 */
@@ -37,6 +40,7 @@ export function OnlineApp({
   services,
   capabilities = CLOUD_CAPABILITIES,
   router,
+  contentKey,
 }: OnlineAppProps): JSX.Element {
   // 首帧绘制前注入共享 CSS 变量，所有宿主与视觉回归夹具共用同一份令牌真源。
   useInsertionEffect(() => {
@@ -51,7 +55,8 @@ export function OnlineApp({
         <OnlineAuthProvider auth={authPort}>
           <SessionProvider>
             <OnlineServicesProvider services={services}>
-              <OnlineRouterProvider {...(router ? { router } : {})} />
+              <OnlineRouterProvider key={contentKey} {...(router ? { router } : {})} />
+              <SyncChangeNotice />
               <AppHandoffPrompt />
             </OnlineServicesProvider>
           </SessionProvider>
