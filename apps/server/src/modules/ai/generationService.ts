@@ -549,7 +549,7 @@ export async function adoptGenerationDraft(
       '当前账号在该旅行中没有执行此操作的权限',
     );
   }
-  const draft = await getDraft(deps, job.draft_id);
+  const draft = await getDraft(deps, job.draft_id, user.id);
   if (draft.plan_id !== job.plan_id) {
     throw AppError.conflict({ reason: 'draft_plan_mismatch', draft_id: draft.id }, '草稿所属计划与生成任务不一致');
   }
@@ -582,7 +582,7 @@ export async function adoptGenerationDraft(
     const versionId = String(result['version_id'] ?? '');
     if (!versionId) throw AppError.conflict({ reason: 'adopt_result_missing' }, '采纳结果缺少版本 ID');
     version = await getVersion(deps, job.plan_id, versionId);
-    draftView = await getDraft(deps, draft.id);
+    draftView = await getDraft(deps, draft.id, user.id);
     writePath = 'bound_command';
   } else {
     if (input.expected_active_version_id !== undefined) {

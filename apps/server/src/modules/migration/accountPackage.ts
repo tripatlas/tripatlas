@@ -43,6 +43,7 @@ import { newUuid, nowIso } from '../../lib/ids.js';
 import { hashShareToken, loadOrCreateShareTokenSalt } from '../../lib/shareTokens.js';
 import type { Logger } from '../../logger.js';
 import { revokeAllUserCredentials } from '../auth/revocation.js';
+import { allocatePrivateDraftSeq } from '../drafts/privateSync.js';
 
 export const MIGRATION_PACKAGE_FORMAT = 'tripatlas-migration-package';
 export const MIGRATION_PACKAGE_FORMAT_VERSION = 1;
@@ -217,6 +218,9 @@ const TABLE_COLUMNS: Record<Exclude<TableName, 'users'>, readonly string[]> = {
     'expires_at',
     'adopted_version_id',
     'base_version_id',
+    'updated_at',
+    'writer_id',
+    'revoked_reason',
   ],
   plan_flags: ['id', 'plan_id', 'flag', 'reason', 'created_by', 'created_at'],
   share_links: [
@@ -1181,6 +1185,17 @@ export async function importAccountPackage(
         } else {
           await insertRows(tx, table, TABLE_COLUMNS[table], prepared[table]);
         }
+      }
+      // 私有草稿的账号内序号不随包迁移（sync_seq 默认 0），导入后按作者与创建顺序重建。
+      await tx.exec('DELETE FROM private_draft_counters', []);
+      const draftSeqRows = await tx.query<{ id: string; created_by: string }>(
+        `SELECT id, created_by FROM drafts
+          WHERE created_by IS NOT NULL
+          ORDER BY created_by ASC, created_at ASC, id ASC`,
+      );
+      for (const draftRow of draftSeqRows.rows) {
+        const seq = await allocatePrivateDraftSeq(tx, draftRow.created_by);
+        await tx.exec('UPDATE drafts SET sync_seq = ? WHERE id = ?', [seq, draftRow.id]);
       }
       for (const user of prepared.users) {
         await revokeAllUserCredentials(tx, String(user.id), now, 'instance_migration_import');

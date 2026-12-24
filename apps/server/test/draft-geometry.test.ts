@@ -440,7 +440,8 @@ describe('草稿几何：标点与重新解析', () => {
       .post(`/api/drafts/${draftId}/geocode`)
       .set('Authorization', `Bearer ${participant.token}`)
       .send({ action: 'set_coords', place_key: 'stay', lat: 24.9, lng: 98.4 });
-    expect(forbidden.status).toBe(403);
+    // 草稿只属于作者本人：非作者的成员一律按不存在处理，不泄露草稿内容与存在性。
+  expect(forbidden.status).toBe(404);
 
     await harness.db.exec('UPDATE drafts SET expires_at = ? WHERE id = ?', [
       new Date(Date.now() - 24 * 3600 * 1000).toISOString(),

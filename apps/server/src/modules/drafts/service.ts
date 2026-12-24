@@ -674,6 +674,7 @@ export async function updateDraftGeometry(
 ): Promise<DraftView & { geometry_report: DraftGeometryReport }> {
   const row = await deps.drafts.findById(draftId);
   if (!row) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(row, actor.userId);
   if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
   if (row.status !== 'pending') {
     throw AppError.conflict(
@@ -843,10 +844,14 @@ export async function updateDraftGeometry(
 
   await deps.db.transaction(async (tx) => {
     await persistPreparedOriginCoords(deps, plan, prepared.origin_coords);
-    const changed = await deps.drafts.updateGeometry(draftId, {
-      payloadJson: JSON.stringify(prepared.trip),
-      issuesJson: issues.length > 0 ? JSON.stringify(issues) : null,
-    });
+    const changed = await deps.drafts.updateGeometry(
+      draftId,
+      {
+        payloadJson: JSON.stringify(prepared.trip),
+        issuesJson: issues.length > 0 ? JSON.stringify(issues) : null,
+      },
+      { at: nowIso() },
+    );
     if (!changed) {
       throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
     }
@@ -895,13 +900,22 @@ export async function updateDraftGeometry(
  * 过期草稿**照常返回 200**，只是 `status = 'expired'` + `expired = true`
  * （「过期草稿打开显示『草稿已过期』而非报错」）。
  *
+ * 草稿仅作者本人可见：非作者的账号与草稿不存在同样返回 404，不泄露草稿是否存在。
+ *
  * @param deps 依赖。
  * @param draftId 草稿 id。
+ * @param userId 当前账号 id。
  */
-export async function getDraft(deps: DraftServiceDeps, draftId: string): Promise<DraftView> {
+export async function getDraft(deps: DraftServiceDeps, draftId: string, userId: string): Promise<DraftView> {
   const row = await deps.drafts.findById(draftId);
   if (!row) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(row, userId);
   return toView(deps, row);
+}
+
+/** 草稿仅作者本人可见：作者不匹配时按不存在处理，不泄露存在。 */
+function assertDraftAuthor(row: DraftRow, userId: string): void {
+  if (row.created_by !== userId) throw AppError.notFound('草稿不存在');
 }
 
 /**
@@ -915,11 +929,16 @@ export async function getDraft(deps: DraftServiceDeps, draftId: string): Promise
 export async function listDrafts(
   deps: DraftServiceDeps,
   planId: string,
+  userId: string,
   filter: DraftStatus | 'expired' | 'all' = 'pending',
 ): Promise<DraftSummary[]> {
   const at = nowIso();
   const plan = await deps.plans.findById(planId);
-  const rows = await deps.drafts.listByPlan(planId, filter === 'all' || filter === 'expired' ? undefined : filter);
+  const rows = await deps.drafts.listByPlan(
+    planId,
+    userId,
+    filter === 'all' || filter === 'expired' ? undefined : filter,
+  );
   const summaries = rows.map((row) => toSummary(row, at, plan));
   if (filter === 'expired') return summaries.filter((item) => item.expired);
   return summaries;
@@ -943,6 +962,7 @@ export async function adoptDraft(
 ): Promise<DraftAdoption> {
   const initial = await deps.drafts.findById(draftId);
   if (!initial) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(initial, actor.userId);
 
   type AdoptOutcome =
     | { kind: 'existing'; versionId: string }
@@ -954,6 +974,7 @@ export async function adoptDraft(
     await deps.itinerary.lockPlan(initial.plan_id);
     const row = await deps.drafts.findById(draftId);
     if (!row) throw AppError.notFound('草稿不存在');
+    assertDraftAuthor(row, actor.userId);
 
     const baseVersionNo = Number(row.version_no);
     const baseVersionId = row.base_version_id ?? null;
@@ -970,6 +991,9 @@ export async function adoptDraft(
       return { kind: 'existing', versionId: existing.id };
     }
 
+    if (row.status === 'revoked') {
+      throw AppError.conflict({ reason: 'draft_revoked', draft_id: row.id }, '草稿已被撤回，无法采纳');
+    }
     if (row.status === 'discarded') {
       throw AppError.conflict({ reason: 'draft_discarded', draft_id: row.id }, '草稿已放弃，无法采纳');
     }
@@ -1034,7 +1058,7 @@ export async function adoptDraft(
       base_version_id: baseVersionId,
     });
 
-    const marked = await deps.drafts.markAdopted(draftId, version.id);
+    const marked = await deps.drafts.markAdopted(draftId, version.id, { at: nowIso() });
     if (!marked) {
       throw AppError.conflict(
         { reason: 'draft_state_changed', draft_id: draftId },
@@ -1106,9 +1130,13 @@ export async function rejectDraft(
 ): Promise<DraftView> {
   const row = await deps.drafts.findById(draftId);
   if (!row) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(row, actor.userId);
   if (isDraftExpired(row.status, row.expires_at, nowIso())) throw expiredError(row);
   if (row.status === 'adopted') {
     throw AppError.conflict({ reason: 'already_adopted', draft_id: row.id }, '草稿已采纳，无法打回');
+  }
+  if (row.status === 'revoked') {
+    throw AppError.conflict({ reason: 'draft_revoked', draft_id: row.id }, '草稿已被撤回，无法打回');
   }
   if (row.status === 'discarded') {
     throw AppError.conflict({ reason: 'draft_discarded', draft_id: row.id }, '草稿已放弃，无法打回');
@@ -1116,7 +1144,7 @@ export async function rejectDraft(
 
   const trimmed = reply?.trim() ? reply.trim() : null;
   await deps.db.transaction(async (tx) => {
-    await deps.drafts.markRejected(draftId, trimmed);
+    await deps.drafts.markRejected(draftId, trimmed, { at: nowIso() });
     await writeAudit(tx, {
       actorUserId: actor.userId,
       actorRole: actor.platformRole,
@@ -1157,6 +1185,7 @@ export async function discardDraft(
 ): Promise<DraftView> {
   const row = await deps.drafts.findById(draftId);
   if (!row) throw AppError.notFound('草稿不存在');
+  assertDraftAuthor(row, actor.userId);
   if (row.status !== 'pending') {
     throw AppError.conflict(
       { reason: 'not_pending', draft_id: row.id, status: row.status },
@@ -1165,7 +1194,7 @@ export async function discardDraft(
   }
 
   await deps.db.transaction(async (tx) => {
-    const changed = await deps.drafts.markDiscarded(draftId);
+    const changed = await deps.drafts.markDiscarded(draftId, { at: nowIso() });
     if (!changed) {
       throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
     }

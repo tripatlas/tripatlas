@@ -16,6 +16,7 @@ import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import { purgeBoundPlan } from '../syncLibrary/purgeService.js';
+import { revokePrivateDrafts } from '../drafts/privateSync.js';
 import { collectPlanPurgeReferences, type PlanPurgeReferences } from './purgePreflight.js';
 
 /** 系统自动清除使用的审计/墓碑操作者标识。 */
@@ -144,7 +145,7 @@ async function purgeUnboundExpiredPlan(
     await tx.exec('DELETE FROM share_links WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM invitations WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM plan_flags WHERE plan_id = ?', [input.planId]);
-    await tx.exec('DELETE FROM drafts WHERE plan_id = ?', [input.planId]);
+    await revokePrivateDrafts(tx, { planId: input.planId, reason: 'plan_purged', at: now });
     await tx.exec('DELETE FROM online_write_receipts WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM ai_generation_jobs WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM plan_member_accounts WHERE plan_id = ?', [input.planId]);

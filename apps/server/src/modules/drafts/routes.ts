@@ -14,6 +14,9 @@
  * 而 `requireCapability` 的判定输入是 `req.params.planId` —— 因此这里先按草稿反查
  * `plan_id`，再用**同一套** `loadMembership` + 能力矩阵判定（见 `requireDraftCapability`）。
  * 判定口径与 `requireCapability` 逐字对齐，避免「同一能力两套判法」。
+ *
+ * 【仅作者本人可见】草稿归属「计划 × 作者账号」：列表只返回当前账号自己的草稿，
+ * 详情与写操作对非作者的草稿一律按不存在（404）处理，不向其他协作者泄露草稿是否存在。
  */
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
@@ -136,6 +139,7 @@ function requireDraftCapability(deps: DraftServiceDeps, rbac: RbacDeps, capabili
 
       const draft = await deps.drafts.findById(String(req.params['draftId'] ?? ''));
       if (!draft) throw AppError.notFound('草稿不存在');
+      if (draft.created_by !== userId) throw AppError.notFound('草稿不存在');
 
       const loaded = await loadMembership(rbac, draft.plan_id, userId);
       if (!loaded) {
@@ -213,7 +217,7 @@ export function createDraftsRouter(deps: DraftServiceDeps, rbac: RbacDeps): Rout
     requireCapability(rbac, 'itinerary:write'),
     async (req: Request, res: Response) => {
       const filter = parseStatusFilter(req.query['status']);
-      const items = await listDrafts(deps, String(req.params['planId']), filter);
+      const items = await listDrafts(deps, String(req.params['planId']), actorOf(req).userId, filter);
       res.status(200).json(items);
     },
   );
@@ -224,7 +228,7 @@ export function createDraftsRouter(deps: DraftServiceDeps, rbac: RbacDeps): Rout
     requireAuth(rbac),
     requireDraftCapability(deps, rbac, 'itinerary:write'),
     async (req: Request, res: Response) => {
-      const draft = await getDraft(deps, String(req.params['draftId']));
+      const draft = await getDraft(deps, String(req.params['draftId']), actorOf(req).userId);
       res.status(200).json(draft);
     },
   );

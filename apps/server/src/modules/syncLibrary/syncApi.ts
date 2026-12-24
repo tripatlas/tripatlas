@@ -41,6 +41,7 @@ import { SERVER_VERSION } from '../../version.js';
 import { newId, nowIso } from '../../lib/ids.js';
 import type { Logger } from '../../logger.js';
 import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
+import { createPrivateDraftsRouter } from './privateDraftsApi.js';
 import type { SessionRepository } from '../auth/repository.js';
 import type { UserRepository } from '../auth/repository.js';
 import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
@@ -522,6 +523,12 @@ export function createSyncV1Router(deps: SyncApiDeps): Router {
       next();
     })().catch(next);
   });
+
+  // 账号私有草稿通道：不依赖计划库绑定，仅按作者账号隔离。
+  router.use(
+    '/private-drafts',
+    createPrivateDraftsRouter({ db, maxDocumentBytes: config.syncPushBodyLimit }, deviceAuth),
+  );
 
   const protocolQuerySchema = z.object({
     protocol_version: z.string().optional(),

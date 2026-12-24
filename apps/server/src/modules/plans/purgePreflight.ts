@@ -6,6 +6,9 @@
  * - 未采纳草稿的基准版本引用（`drafts.base_version_id` 非空）；
  * - 已采纳草稿的落成版本引用（`drafts.adopted_version_id`）。
  *
+ * 草稿是作者私有的：这里只盘点计划 owner 自己的草稿；其他成员的私有草稿在彻底删除时
+ * 直接撤回为墓碑，不阻塞 owner 删除计划。
+ *
  * 本模块只做只读盘点，不删除任何数据；后续 purge 命令层依据结果先撤销/快照分享、
  * 清理或归档草稿，再删除计划投影与版本行。
  */
@@ -64,10 +67,11 @@ export async function collectPlanPurgeReferences(
     [planId],
   );
   const drafts = await db.query<DraftRefRow>(
-    `SELECT id, status, base_version_id, adopted_version_id
-       FROM drafts
-      WHERE plan_id = ?
-      ORDER BY created_at ASC, id ASC`,
+    `SELECT d.id, d.status, d.base_version_id, d.adopted_version_id
+       FROM drafts d
+       JOIN plans p ON p.id = d.plan_id
+      WHERE d.plan_id = ? AND d.created_by = p.owner_user_id
+      ORDER BY d.created_at ASC, d.id ASC`,
     [planId],
   );
 

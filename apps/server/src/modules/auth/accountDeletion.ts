@@ -196,6 +196,9 @@ export async function sweepDueAccountDeletions(
         await tx.exec('DELETE FROM user_ai_configs WHERE user_id = ?', [user.id]);
         await tx.exec('DELETE FROM password_resets WHERE user_id = ?', [user.id]);
         await tx.exec('DELETE FROM plan_sync_eligibility WHERE user_id = ?', [user.id]);
+        // 私有草稿属于账号本人：注销时物理删除，不保留墓碑。
+        await tx.exec('DELETE FROM drafts WHERE created_by = ?', [user.id]);
+        await tx.exec('DELETE FROM private_draft_counters WHERE user_id = ?', [user.id]);
 
         await tx.exec(
           `UPDATE users

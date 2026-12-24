@@ -711,8 +711,8 @@ describe('绑定计划命令层', () => {
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const draftId = 'draft_cmd_adopt_1';
     await harness.db.exec(
-      `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, issues, source_channel, status, reply, created_by, created_at, expires_at, adopted_version_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, issues, source_channel, status, reply, created_by, created_at, expires_at, adopted_version_id, updated_at, writer_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'server')`,
       [
         draftId,
         planId,
@@ -723,10 +723,11 @@ describe('绑定计划命令层', () => {
         'manual',
         'pending',
         null,
-        ownerMemberId,
+        ownerUserId,
         now,
         expiresAt,
         null,
+        now,
       ],
     );
 

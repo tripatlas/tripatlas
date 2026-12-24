@@ -22,6 +22,9 @@ export const SYNC_ENDPOINTS = {
   /** 绑定会话内的 blob 暂存端点。 */
   bindBlobs: (sessionId: string): string =>
     `${SYNC_API_PREFIX}/bind/${encodeURIComponent(sessionId)}/blobs`,
+  /** 账号私有草稿（仅作者本人可见）推送与增量拉取。 */
+  privateDraftsPush: `${SYNC_API_PREFIX}/private-drafts/push`,
+  privateDraftsPull: `${SYNC_API_PREFIX}/private-drafts/pull`,
   blobs: `${SYNC_API_PREFIX}/blobs`,
   blobBySha: (sha256: string): string => `${SYNC_API_PREFIX}/blobs/${encodeURIComponent(sha256)}`,
   authLogin: '/api/auth/login',

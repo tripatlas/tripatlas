@@ -373,7 +373,7 @@ async function toolCreateDraft(
   if (mutationId) input.client_mutation_id = mutationId;
 
   const created = await createDraft(deps, planId, actorOf(user, req), input);
-  const view: DraftView = await getDraft(deps, created.id);
+  const view: DraftView = await getDraft(deps, created.id, user.userId);
   return {
     draft_id: created.id,
     plan_id: planId,
@@ -497,7 +497,7 @@ async function toolAdoptDraft(
 ): Promise<Record<string, unknown>> {
   const draftId = readString(args['draft_id']);
   if (!draftId) throw new ToolFault('缺少草稿 id');
-  const draft = await getDraft(deps, draftId);
+  const draft = await getDraft(deps, draftId, user.userId);
   await requirePlanAccess(deps, user, draft.plan_id, 'itinerary:write');
   const planId = draft.plan_id;
   const expectedActive = readOptionalNullableString(args, 'expected_active_version_id');
@@ -553,7 +553,7 @@ async function toolCheckDraft(
 ): Promise<Record<string, unknown>> {
   const draftId = readString(args['draft_id']);
   if (!draftId) throw new ToolFault('缺少草稿 id');
-  const draft = await getDraft(deps, draftId);
+  const draft = await getDraft(deps, draftId, user.userId);
   await requirePlanAccess(deps, user, draft.plan_id, 'itinerary:read');
   return {
     draft_id: draft.id,

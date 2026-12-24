@@ -68,12 +68,14 @@ function modifiedTrip(): Record<string, unknown> {
 describe('草稿与提案', () => {
   let harness: Harness;
   let ownerToken: string;
+  let ownerUserId: string;
   let participantToken: string;
 
   beforeAll(async () => {
     harness = await createHarness();
     const owner = await registerUser(harness, 'owner@example.com', 'password-123', '拥有者');
     ownerToken = owner.token;
+    ownerUserId = owner.userId;
     const participant = await registerUser(harness, 'p@example.com', 'password-123', '同行');
     participantToken = participant.token;
   });
@@ -305,9 +307,9 @@ function activeIdOf(view: Record<string, unknown>): unknown {
     const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     await harness.db.exec(
       `INSERT INTO drafts (id, plan_id, version_no, base_version_id, payload, issues, source_channel, status,
-                           reply, created_by, created_at, expires_at, adopted_version_id)
-       VALUES (?, ?, 1, 'missing-version-id', ?, NULL, 'ai_mcp', 'pending', NULL, NULL, ?, ?, NULL)`,
-      [draftId, planId, JSON.stringify(buildTrip()), createdAt, expiresAt],
+                           reply, created_by, created_at, expires_at, adopted_version_id, updated_at, writer_id)
+       VALUES (?, ?, 1, 'missing-version-id', ?, NULL, 'ai_mcp', 'pending', NULL, ?, ?, ?, NULL, ?, 'server')`,
+      [draftId, planId, JSON.stringify(buildTrip()), ownerUserId, createdAt, expiresAt, createdAt],
     );
 
     const adopted = await harness
@@ -530,24 +532,38 @@ function activeIdOf(view: Record<string, unknown>): unknown {
       .send({ trip: buildTrip(), source_channel: 'manual' });
     expect(create.status).toBe(403);
 
+    // 草稿仅作者本人可见：其他成员访问一律 404，不泄露草稿是否存在。
     const adopt = await harness
       .request()
       .post(`/api/drafts/${draftId}/adopt`)
       .set('Authorization', `Bearer ${participantToken}`);
-    expect(adopt.status).toBe(403);
+    expect(adopt.status).toBe(404);
 
     const reject = await harness
       .request()
       .post(`/api/drafts/${draftId}/reject`)
       .set('Authorization', `Bearer ${participantToken}`)
       .send({});
-    expect(reject.status).toBe(403);
+    expect(reject.status).toBe(404);
 
     const discard = await harness
       .request()
       .delete(`/api/drafts/${draftId}`)
       .set('Authorization', `Bearer ${participantToken}`);
-    expect(discard.status).toBe(403);
+    expect(discard.status).toBe(404);
+
+    // 列表路由先校验 itinerary:write 能力：无能力的成员直接 403，不会读出他人草稿。
+    const list = await harness
+      .request()
+      .get(`/api/plans/${planId}/drafts?status=all`)
+      .set('Authorization', `Bearer ${participantToken}`);
+    expect(list.status).toBe(403);
+
+    const detail = await harness
+      .request()
+      .get(`/api/drafts/${draftId}`)
+      .set('Authorization', `Bearer ${participantToken}`);
+    expect(detail.status).toBe(404);
   });
 });
 
@@ -678,7 +694,8 @@ describe('放弃草稿（discard）', () => {
       .request()
       .delete(`/api/drafts/${fresh.draftId}`)
       .set('Authorization', `Bearer ${participantToken}`);
-    expect(forbidden.status).toBe(403);
+    // 私有草稿对非作者不暴露存在性。
+    expect(forbidden.status).toBe(404);
 
     const missing = await harness
       .request()

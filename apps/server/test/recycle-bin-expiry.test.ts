@@ -184,7 +184,12 @@ describe('回收站自动过期清扫', () => {
     expect(await countRows(harness, 'SELECT COUNT(*) AS c FROM plan_members WHERE plan_id = ?', [planId])).toBe(0);
     expect(await countRows(harness, 'SELECT COUNT(*) AS c FROM itinerary_versions WHERE id = ?', [versionId])).toBe(0);
     expect(await countRows(harness, 'SELECT COUNT(*) AS c FROM expenses WHERE id = ?', [expenseId])).toBe(0);
-    expect(await countRows(harness, 'SELECT COUNT(*) AS c FROM drafts WHERE id = ?', [draftId])).toBe(0);
+    // 草稿属于作者私有：计划彻底删除时转为撤回墓碑（清空正文）供作者设备收敛，不物理删除。
+    const revokedDraft = await harness.db.query<{ status: string; payload: string; revoked_reason: string }>(
+      'SELECT status, payload, revoked_reason FROM drafts WHERE id = ?',
+      [draftId],
+    );
+    expect(revokedDraft.rows[0]).toMatchObject({ status: 'revoked', payload: '', revoked_reason: 'plan_purged' });
     expect(await countRows(harness, 'SELECT COUNT(*) AS c FROM share_links WHERE id = ?', [shareId])).toBe(0);
     expect(await countRows(harness, 'SELECT COUNT(*) AS c FROM online_write_receipts WHERE plan_id = ?', [planId])).toBe(0);
 

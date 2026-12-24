@@ -22,6 +22,7 @@ import type { Logger } from '../../logger.js';
 import type { ExpenseRepository } from '../expenses/repository.js';
 import { getMemberBalance } from '../expenses/service.js';
 import type { PlanRepository } from '../plans/repository.js';
+import { revokePrivateDrafts } from '../drafts/privateSync.js';
 import { executeBoundCommand } from '../syncLibrary/commandRunner.js';
 import { InvitationRepository, MemberRepository, type MemberRow } from './repository.js';
 
@@ -551,6 +552,13 @@ export async function removeMember(
       }
     : { role: target.role, display_name: target.display_name };
 
+  // 被移除成员在该计划下的私有草稿随移除转为撤回墓碑，仅该成员的设备可拉取到。
+  const removedAccount = await deps.db.query<{ user_id: string | null }>(
+    'SELECT user_id FROM plan_member_accounts WHERE plan_id = ? AND member_id = ?',
+    [planId, memberId],
+  );
+  const removedUserId = removedAccount.rows[0]?.user_id ?? null;
+
   if (await isBoundPlan(deps, planId)) {
     await executeBoundCommand(
       { db: deps.db, logger: deps.logger },
@@ -605,6 +613,14 @@ export async function removeMember(
         };
       },
     );
+    if (removedUserId) {
+      await revokePrivateDrafts(deps.db, {
+        planId,
+        userId: removedUserId,
+        reason: 'member_removed',
+        at: nowIso(),
+      });
+    }
     await refreshPublicRoster(deps, planId);
     return;
   }
@@ -612,6 +628,14 @@ export async function removeMember(
   await deps.db.transaction(async (tx) => {
     await deps.members.markLeft(planId, memberId);
     await deps.members.unlinkAccount(planId, memberId);
+    if (removedUserId) {
+      await revokePrivateDrafts(tx, {
+        planId,
+        userId: removedUserId,
+        reason: 'member_removed',
+        at: nowIso(),
+      });
+    }
     await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [nowIso(), planId]);
     await writeAudit(tx, {
       actorUserId: actor.userId,
@@ -733,6 +757,12 @@ export async function leavePlan(
         };
       },
     );
+    await revokePrivateDrafts(deps.db, {
+      planId,
+      userId: actor.userId,
+      reason: 'member_left',
+      at: nowIso(),
+    });
     await refreshPublicRoster(deps, planId);
     return;
   }
@@ -740,6 +770,12 @@ export async function leavePlan(
   await deps.db.transaction(async (tx) => {
     await deps.members.markLeft(planId, target.member_id);
     await deps.members.unlinkAccount(planId, target.member_id);
+    await revokePrivateDrafts(tx, {
+      planId,
+      userId: actor.userId,
+      reason: 'member_left',
+      at: nowIso(),
+    });
     await tx.exec('UPDATE plans SET revision = revision + 1, updated_at = ? WHERE id = ?', [nowIso(), planId]);
     await writeAudit(tx, {
       actorUserId: actor.userId,

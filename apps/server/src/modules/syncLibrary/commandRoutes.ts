@@ -37,6 +37,7 @@ import {
   SYNC_PROTOCOL_VERSION,
   UNIT_BASES,
   attachmentRegisterPath,
+  bumpPrivateDraftTimestamp,
   escapePathSegment,
   expenseRegisterPath,
   getProjectedRegister,
@@ -61,6 +62,7 @@ import { sha256 } from '../../lib/crypto.js';
 import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { newId } from '../../lib/ids.js';
+import { allocatePrivateDraftSeq } from '../drafts/privateSync.js';
 import type { Logger } from '../../logger.js';
 import { requireAuth } from '../../middleware/auth.js';
 import type { RbacDeps } from '../../middleware/rbac.js';
@@ -2074,12 +2076,17 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
   const draftId = payload.draft_id;
   return (async () => {
     const result = await ctx.tx.query<Record<string, unknown>>(
-      `SELECT id, plan_id, version_no, base_version_id, payload, issues, source_channel, status, expires_at, adopted_version_id
+      `SELECT id, plan_id, version_no, base_version_id, payload, issues, source_channel, status, expires_at, adopted_version_id,
+              created_by, updated_at
        FROM drafts WHERE id = ? AND plan_id = ?`,
       [draftId, ctx.planId],
     );
     const row = result.rows[0];
     if (!row) {
+      throw AppError.notFound('草稿不存在');
+    }
+    // 草稿仅作者本人可见：不是作者的采纳请求按不存在处理，不泄露草稿存在。
+    if (row['created_by'] !== ctx.actorUserId) {
       throw AppError.notFound('草稿不存在');
     }
     const status = typeof row['status'] === 'string' ? row['status'] : '';
@@ -2102,6 +2109,9 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
           idempotent: true,
         },
       };
+    }
+    if (status === 'revoked') {
+      throw AppError.conflict({ reason: 'draft_revoked', draft_id: draftId }, '草稿已被撤回，无法采纳');
     }
     if (status === 'rejected') {
       throw AppError.conflict({ reason: 'draft_rejected', draft_id: draftId }, '草稿已被打回，不能采纳');
@@ -2183,9 +2193,14 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
       note: baseVersionId === null ? '采纳自草稿（首版）' : `采纳自草稿（基于 v${baseVersionNo}）`,
       createdByMemberId: ctx.actorMemberId,
     };
+    const createdBy = String(row['created_by']);
+    const updatedAt = bumpPrivateDraftTimestamp(ctx.now, String(row['updated_at'] ?? ''));
+    const syncSeq = await allocatePrivateDraftSeq(ctx.tx, createdBy);
     const updated = await ctx.tx.exec(
-      "UPDATE drafts SET status = 'adopted', adopted_version_id = ? WHERE id = ? AND plan_id = ? AND status = 'pending'",
-      [versionId, draftId, ctx.planId],
+      `UPDATE drafts
+          SET status = 'adopted', adopted_version_id = ?, updated_at = ?, writer_id = 'server', sync_seq = ?
+        WHERE id = ? AND plan_id = ? AND status = 'pending'`,
+      [versionId, updatedAt, syncSeq, draftId, ctx.planId],
     );
     if (updated !== 1) {
       throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，请刷新后重试');
