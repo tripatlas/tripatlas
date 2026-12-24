@@ -55,10 +55,15 @@ vi.mock('../src/services/http/onlineApi', () => {
   };
 });
 
-const { useItineraryEditing, useTripShell } = await import('@tripatlas/ui/online');
+const { useItineraryEditing, useLiveRecord, useTripShell } = await import('@tripatlas/ui/online');
 const { opsForTextEdit } = await import('@tripatlas/core');
-const { getItineraryBundle, saveItineraryVersion } = await import('../src/services/http/onlineApi');
 const {
+  getItineraryBundle,
+  listExpensesAll,
+  saveItineraryVersion,
+} = await import('../src/services/http/onlineApi');
+const {
+  buildEditTrip,
   buildEditTripV1,
   makePlan,
   makeVersion,
@@ -101,6 +106,18 @@ function EditProbe({
   );
 }
 const WrappedEditProbe = withTestServices(EditProbe);
+
+function LiveProbe(): JSX.Element {
+  const live = useLiveRecord({
+    planId: 'plan_edit',
+    trip: buildEditTrip(),
+    userId: 'user-owner',
+    canRecord: true,
+    myMemberId: 'm1',
+  });
+  return <div data-testid="live-state">{live.expenses?.length ?? -1}</div>;
+}
+const WrappedLiveProbe = withTestServices(LiveProbe);
 
 const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
 
@@ -224,6 +241,21 @@ describe('多端同步', () => {
     expect(current!.dirty).toBe(false);
     expect(JSON.stringify(current!.data)).toContain('历史版本内容');
     expect(JSON.stringify(current!.data)).not.toContain('本地修改');
+    utils.unmount();
+  });
+
+  it('其他设备记账后回到前台会静默刷新账单列表', async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    const listAllMock = vi.mocked(listExpensesAll);
+    listAllMock.mockClear();
+    const utils = render(<WrappedLiveProbe />);
+    await waitFor(() => expect(listAllMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('live-state').textContent).toBe('0'));
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(listAllMock).toHaveBeenCalledTimes(2));
     utils.unmount();
   });
 });

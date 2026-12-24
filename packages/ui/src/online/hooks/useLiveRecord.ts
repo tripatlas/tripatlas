@@ -14,7 +14,7 @@
  * 3. 写新账单（与「记账」Tab 同一份 `Expense`，`createExpense`），写后重新拉取。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeShares, sharesToRecord } from '../lib/expenseShares.js';
 import {
   useContextAppServices,
@@ -325,6 +325,34 @@ export function useLiveRecord(
     () => services.expenses.listExpensesAll(planId),
     [planId, services],
   );
+
+  // 多端同步：页面可见时回到前台 / 网络恢复 / 定时轻量拉取账单（其他设备记的账及时反映到小计与账单列表）。
+  const lastBillRefreshAtRef = useRef(0);
+  useEffect(() => {
+    if (!planId) return undefined;
+    const refresh = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastBillRefreshAtRef.current < 2000) return;
+      lastBillRefreshAtRef.current = now;
+      reload();
+    };
+    const onVisibility = (): void => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = globalThis.setInterval(refresh, 15000);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+      globalThis.clearInterval(interval);
+    };
+  }, [planId, reload]);
 
   const [board, setBoard] = useState<LiveBoardState>(() => readLiveBoardState(planId, localStore));
 
