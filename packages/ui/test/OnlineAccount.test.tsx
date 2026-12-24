@@ -80,9 +80,9 @@ const auth: AuthPort = {
   signOut: async () => undefined,
 };
 
-function renderAccount(services: OnlineServices): void {
+function renderAccount(services: OnlineServices, authPort: AuthPort = auth): void {
   render(
-    <OnlineAuthProvider auth={auth}>
+    <OnlineAuthProvider auth={authPort}>
       <SessionProvider>
         <OnlineServicesProvider services={services}>
           <MemoryRouter>
@@ -108,6 +108,46 @@ describe('共享在线页面 · 个人管理（注入 AI/MCP 服务）', () => {
     fireEvent.click(screen.getByTestId('my-ai-remove'));
     fireEvent.click(await screen.findByTestId('my-ai-remove-confirm'));
     await waitFor(() => expect(services.ai.deleteMyAiConfig).toHaveBeenCalledWith('cfg-1'));
+  });
+
+  it('退出登录收在账号信息卡，默认焦点在取消，二次确认后才退出', async () => {
+    const signOut = vi.fn(async () => undefined);
+    renderAccount(makeServices(), { ...auth, signOut });
+    const open = await screen.findByTestId('account-signout-open');
+    expect(screen.getByTestId('account-signout-hint').textContent).toContain('重新登录');
+    expect(screen.getByTestId('account-signout-hint').textContent).not.toContain('设备凭证');
+
+    fireEvent.click(open);
+    const cancel = await screen.findByTestId('signout-cancel');
+    expect(screen.getByTestId('signout-confirm')).toBeTruthy();
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.queryByTestId('signout-confirm')).toBeNull());
+    expect(signOut).not.toHaveBeenCalled();
+
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByTestId('signout-confirm'));
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
+  });
+
+  it('注入同步端口时退出文案说明暂停同步、撤销本机设备凭证并保留本机数据', async () => {
+    const signOut = vi.fn(async () => undefined);
+    const sync = {
+      readConnection: vi.fn(async () => null),
+      readStatus: vi.fn(async () => null),
+      listConflicts: vi.fn(async () => []),
+      listDevices: vi.fn(async () => []),
+      subscribe: vi.fn(() => () => undefined),
+    } as unknown as SyncPort;
+    renderAccount({ ...makeServices(), sync }, { ...auth, signOut });
+    expect((await screen.findByTestId('account-signout-hint')).textContent).toContain('暂停同步');
+    expect(screen.getByTestId('account-signout-hint').textContent).toContain('本机设备凭证');
+    fireEvent.click(screen.getByTestId('account-signout-open'));
+    expect((await screen.findByTestId('signout-confirm')).closest('[role="dialog"]')?.textContent).toContain(
+      '本机计划、绑定关系与未发送的修改都会保留',
+    );
+    fireEvent.click(screen.getByTestId('signout-confirm'));
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(1));
   });
 
   it('仅在注入本地端口时显示设置入口，链接到本地设置页', async () => {

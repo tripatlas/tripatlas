@@ -26,6 +26,8 @@ export const SYNC_ENDPOINTS = {
   blobBySha: (sha256: string): string => `${SYNC_API_PREFIX}/blobs/${encodeURIComponent(sha256)}`,
   authLogin: '/api/auth/login',
   authLogout: '/api/auth/logout',
+  authDeviceSession: '/api/auth/device-session',
+  authDeviceLogout: '/api/auth/device-logout',
   deviceCredentials: '/api/auth/device-credentials',
   meDeviceCredentials: '/api/me/device-credentials',
   meDeviceCredential: (credentialId: string): string =>

@@ -14,8 +14,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import Button from '@mui/material/Button';
+import { Link, useLocation } from 'react-router-dom';
 import IconButton from '@mui/material/IconButton';
 import { useSession } from '../session.js';
 import { useAppFeature } from '../appCapabilities.js';
@@ -41,10 +40,9 @@ const NAV: ReadonlyArray<{ to: string; label: string; icon: IconName; match: str
 
 /** 应用外壳。 */
 export function AppShell({ children, flush = false, actions, title }: AppShellProps): JSX.Element {
-  const { session, isSuperAdmin, signOut } = useSession();
+  const { session, isSuperAdmin } = useSession();
   const accountsEnabled = useAppFeature('accounts');
   const adminEnabled = useAppFeature('platformAdmin');
-  const navigate = useNavigate();
   const location = useLocation();
 
   /** `/plans/:planId/import` 属于「生成行程」流程，导航高亮归到「生成行程」。 */
@@ -93,27 +91,18 @@ export function AppShell({ children, flush = false, actions, title }: AppShellPr
 
         {session ? (
           accountsEnabled ? (
-            <>
-              <Link
-                to="/account"
-                className="ta-user"
-                data-testid="current-user"
-                title={`${session.user.email ?? ''} · 个人管理`}
-                style={{ textDecoration: 'none', color: 'inherit' }}
-              >
-                <span className="ta-avatar" aria-hidden="true">
-                  {initial}
-                </span>
-                <span className="ta-user__name">{session.user.display_name}</span>
-              </Link>
-              <Button
-                size="small"
-                variant="text"
-                onClick={() => void signOut().then(() => navigate('/login'))}
-              >
-                退出
-              </Button>
-            </>
+            <Link
+              to="/account"
+              className="ta-user"
+              data-testid="current-user"
+              title={`${session.user.email ?? ''} · 个人管理`}
+              style={{ textDecoration: 'none', color: 'inherit' }}
+            >
+              <span className="ta-avatar" aria-hidden="true">
+                {initial}
+              </span>
+              <span className="ta-user__name">{session.user.display_name}</span>
+            </Link>
           ) : (
             <IconButton
               component={Link}

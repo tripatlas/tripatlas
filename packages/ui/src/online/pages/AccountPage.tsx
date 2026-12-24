@@ -12,11 +12,13 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
+import Divider from '@mui/material/Divider';
 import Paper from '@mui/material/Paper';
 import { AiConfigProfiles } from '../components/AiConfigProfiles.js';
 import { McpAccessCard } from '../components/McpAccessCard.js';
 import { AppUpdateCard } from '../components/AppUpdateCard.js';
 import { ClientDownloadCard } from '../components/ClientDownloadCard.js';
+import { SignOutDialog } from '../components/SignOutDialog.js';
 import { SyncPanel } from './SyncPanel.js';
 import { useSession } from '../session.js';
 import { useOnlineServices } from '../services.js';
@@ -25,7 +27,7 @@ import { formatDateTime } from '../lib/date.js';
 
 /** 个人管理页。 */
 export function AccountPage(): JSX.Element {
-  const { session } = useSession();
+  const { session, signOut } = useSession();
   const services = useOnlineServices();
   const [deletionStatus, setDeletionStatus] = useState<OnlineAccountDeletionStatus | null>(null);
   const [deletionLoading, setDeletionLoading] = useState(false);
@@ -35,6 +37,9 @@ export function AccountPage(): JSX.Element {
   const [deletionNotice, setDeletionNotice] = useState<string | null>(null);
   const [confirmDeletion, setConfirmDeletion] = useState(false);
   const [confirmCancelDeletion, setConfirmCancelDeletion] = useState(false);
+  const [signOutOpen, setSignOutOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   const loadDeletionStatus = useCallback(async (): Promise<void> => {
     if (!services.account) return;
@@ -94,6 +99,19 @@ export function AccountPage(): JSX.Element {
     }
   };
 
+  const handleSignOut = async (): Promise<void> => {
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      await signOut();
+      setSignOutOpen(false);
+    } catch (cause) {
+      setSignOutError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   const user = session?.user;
   return (
     <div style={{ maxWidth: 860, margin: '0 auto' }} data-testid="account-page">
@@ -105,6 +123,29 @@ export function AccountPage(): JSX.Element {
           <div className="ta-small" data-testid="account-identity">
             昵称：{user.display_name} · 邮箱：{user.email ?? '未填写'}
             {user.platform_role === 'super_admin' ? ' · 平台超级管理员' : ''}
+          </div>
+          <Divider sx={{ my: 1.5 }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 200 }}>
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>退出登录</div>
+              <div className="ta-small ta-muted" data-testid="account-signout-hint">
+                {services.sync
+                  ? '暂停同步并撤销本机设备凭证；本机计划、绑定关系与未发送的修改都会保留，重新登录同一账号即可恢复同步。'
+                  : '退出后需要重新登录才能访问在线计划与协作内容；服务器上的数据不会被删除。'}
+              </div>
+            </div>
+            <Button
+              variant="outlined"
+              color="warning"
+              size="small"
+              onClick={() => {
+                setSignOutError(null);
+                setSignOutOpen(true);
+              }}
+              data-testid="account-signout-open"
+            >
+              退出登录
+            </Button>
           </div>
         </Paper>
       ) : null}
@@ -266,6 +307,17 @@ export function AccountPage(): JSX.Element {
           ) : null}
         </Paper>
       ) : null}
+
+      <SignOutDialog
+        open={signOutOpen}
+        syncEnabled={Boolean(services.sync)}
+        busy={signingOut}
+        error={signOutError}
+        onClose={() => {
+          if (!signingOut) setSignOutOpen(false);
+        }}
+        onConfirm={() => void handleSignOut()}
+      />
 
       <Dialog open={confirmDeletion} onClose={() => setConfirmDeletion(false)}>
         <DialogTitle>确认申请注销账号？</DialogTitle>

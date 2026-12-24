@@ -290,6 +290,63 @@ describe('设备凭证', () => {
     expect(new SessionRepository(harness.db)).toBeDefined();
   });
 
+  it('设备凭证可自行注销当前设备，不影响同账号会话与其他设备凭证', async () => {
+    const harness = await setup();
+    const { token: sessionToken, userId } = await registerUser(harness, 'a@example.com');
+    const phone = await issue(harness, sessionToken, '手机');
+    const tablet = await issue(harness, sessionToken, '平板');
+    const phoneToken = String(phone.body['token']);
+
+    const logout = await harness
+      .request()
+      .post('/api/auth/device-logout')
+      .set('Authorization', `Bearer ${phoneToken}`);
+    expect(logout.status).toBe(204);
+
+    const again = await harness
+      .request()
+      .post('/api/auth/device-logout')
+      .set('Authorization', `Bearer ${phoneToken}`);
+    expect(again.status).toBe(403);
+    expect(again.body['error']['code']).toBe('DEVICE_REVOKED');
+
+    const probe = buildProbe(harness);
+    const phoneProbe = await request(probe).get('/probe').set('Authorization', `Bearer ${phoneToken}`);
+    expect(phoneProbe.status).toBe(403);
+    expect(phoneProbe.body['error']['code']).toBe('DEVICE_REVOKED');
+    const tabletProbe = await request(probe)
+      .get('/probe')
+      .set('Authorization', `Bearer ${String(tablet.body['token'])}`);
+    expect(tabletProbe.status).toBe(200);
+
+    const me = await harness.request().get('/api/me').set('Authorization', `Bearer ${sessionToken}`);
+    expect(me.status).toBe(200);
+    const list = await harness
+      .request()
+      .get('/api/me/device-credentials')
+      .set('Authorization', `Bearer ${sessionToken}`);
+    expect(list.body['items']).toHaveLength(2);
+    const revoked = list.body['items'].find((item: { id: string }) => item.id === phone.body['credential']['id']);
+    expect(revoked['revoked_reason']).toBe('user_revoked');
+    const audit = await harness.db.query<{ action: string; target_id: string }>(
+      "SELECT action, target_id FROM audit_log WHERE action = 'device.revoke' AND target_id = ?",
+      [String(phone.body['credential']['id'])],
+    );
+    expect(audit.rows).toHaveLength(1);
+    expect(userId).toBeTruthy();
+  });
+
+  it('普通会话令牌不能调用设备注销接口', async () => {
+    const harness = await setup();
+    const { token: sessionToken } = await registerUser(harness, 'a@example.com');
+    const res = await harness
+      .request()
+      .post('/api/auth/device-logout')
+      .set('Authorization', `Bearer ${sessionToken}`);
+    expect(res.status).toBe(401);
+    expect(res.body['error']['code']).toBe('UNAUTHORIZED');
+  });
+
   it('封禁账号的新设备请求返回 ACCOUNT_BANNED', async () => {
     const harness = await setup();
     const { token: sessionToken, userId } = await registerUser(harness, 'a@example.com');

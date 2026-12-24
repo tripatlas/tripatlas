@@ -293,6 +293,122 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     return wireErrorReason(json);
   }
 
+  /**
+   * 退出/断开前尽力通知服务端撤销本机设备凭证并注销已存会话。
+   * 离线、超时或服务端已撤销都不阻塞本地清理；设备注销用设备凭证自身鉴权，不依赖易过期的普通会话。
+   */
+  async function releaseServerCredentialsBestEffort(scope: SyncCredentialScope): Promise<void> {
+    const credential = await credentials.read(scope).catch(() => null);
+    const session = await credentials.readSession(scope).catch(() => null);
+    const requests: Array<Promise<unknown>> = [];
+    if (credential && credential.state === 'active') {
+      requests.push(
+        sendJson({
+          method: 'POST',
+          path: SYNC_ENDPOINTS.authDeviceLogout,
+          auth: 'device',
+          headers: { Authorization: `Bearer ${credential.token}` },
+          json: {},
+          timeoutMs: 5_000,
+        }).catch(() => undefined),
+      );
+    }
+    if (session) {
+      requests.push(
+        sendJson({
+          method: 'POST',
+          path: SYNC_ENDPOINTS.authLogout,
+          auth: 'session',
+          headers: { Authorization: `Bearer ${session.sessionToken}` },
+          json: {},
+          timeoutMs: 5_000,
+        }).catch(() => undefined),
+      );
+    }
+    await Promise.all(requests);
+  }
+
+  /** 标记本机设备凭证已撤销；已绑定时暂停同步并要求同账号重新登录。 */
+  async function markCredentialRevokedLocally(credentialScope: SyncCredentialScope, now: string): Promise<void> {
+    await credentials.markRevoked({ scope: credentialScope, revokedAt: now });
+    const binding = await readBindingRow();
+    if (binding && binding['state'] === 'bound') {
+      await updateSyncRuntimeState(
+        driver,
+        {
+          state: 'needs_relogin',
+          reasonCode: 'DEVICE_REVOKED',
+          attemptCount: 0,
+          retryAfterAt: null,
+          lastErrorCode: 'DEVICE_REVOKED',
+          lastErrorAt: now,
+        },
+        now,
+      );
+    }
+    emit({ type: 'connection', connection: await buildConnection() });
+    emit({ type: 'status', status: await buildStatus() });
+  }
+
+  /**
+   * 使用账号会话调用设备管理接口；会话缺失或已过期时用设备凭证自动续期并重试一次。
+   * 续期返回 DEVICE_REVOKED 时同步标记本机凭证失效并暂停同步。
+   */
+  async function sendWithSession(request: {
+    method: 'GET' | 'DELETE';
+    path: string;
+  }): Promise<{ status: number; json: unknown }> {
+    const credentialScope = await resolveScope();
+    const credential = credentialScope ? await credentials.read(credentialScope) : null;
+    if (!credentialScope || !credential || credential.state !== 'active') {
+      throw new SyncPortError('NOT_SIGNED_IN', '尚未登录或设备凭证已失效', {
+        ...(credential?.state === 'revoked' ? { code: 'DEVICE_REVOKED' } : {}),
+      });
+    }
+    const session = await credentials.readSession(credentialScope);
+    if (session) {
+      const first = await sendJson({
+        method: request.method,
+        path: request.path,
+        auth: 'session',
+        headers: { Authorization: `Bearer ${session.sessionToken}` },
+      });
+      if (first.status !== 401) return first;
+    }
+    const exchanged = await sendJson({
+      method: 'POST',
+      path: SYNC_ENDPOINTS.authDeviceSession,
+      auth: 'device',
+      headers: { Authorization: `Bearer ${credential.token}` },
+      json: {},
+    });
+    if (exchanged.status >= 400 || !isRecord(exchanged.json)) {
+      const code = errorCodeOf(exchanged.json);
+      if (exchanged.status === 403 && code === 'DEVICE_REVOKED') {
+        await markCredentialRevokedLocally(credentialScope, clock.nowIso());
+      }
+      throw new SyncPortError('INVALID_STATE', '登录态续期失败，请重新登录', {
+        status: exchanged.status,
+        code,
+        reason: errorReasonOf(exchanged.json),
+      });
+    }
+    const token = asString(exchanged.json['token']);
+    if (!token) throw new SyncPortError('INVALID_STATE', '登录态续期响应缺少 token', {});
+    await credentials.writeSession({
+      scope: credentialScope,
+      sessionToken: token,
+      accountId: credentialScope.accountId,
+      issuedAt: clock.nowIso(),
+    });
+    return sendJson({
+      method: request.method,
+      path: request.path,
+      auth: 'session',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  }
+
   function generateReplicaId(): string {
     let suffix = '';
     for (let index = 0; index < 4; index += 1) {
@@ -544,13 +660,14 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     const deviceId = isRecord(credential) ? asString(credential['id']) : null;
     if (!token || !deviceId) throw new SyncPortError('NOT_SIGNED_IN', '设备凭证响应缺少 id 或 token', {});
 
+    const scopeValue: SyncCredentialScope = credentialScopeFor(nextAccountId);
+    await releaseServerCredentialsBestEffort(scopeValue);
     accountId = nextAccountId;
     account = {
       accountId: nextAccountId,
       displayName: asString(user['displayName']) ?? asString(user['display_name']) ?? '',
       email: asString(user['email']) ?? email,
     };
-    const scopeValue: SyncCredentialScope = credentialScopeFor(nextAccountId);
     await credentials.write({
       scope: scopeValue,
       deviceId,
@@ -1231,9 +1348,10 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       } else if (protocolVersion === null) {
         await negotiateInternal();
       }
+      const scopeValue = credentialScopeFor(input.account.accountId);
+      await releaseServerCredentialsBestEffort(scopeValue);
       accountId = input.account.accountId;
       account = { ...input.account };
-      const scopeValue = credentialScopeFor(input.account.accountId);
       await credentials.write({
         scope: scopeValue,
         deviceId: input.deviceId,
@@ -1269,6 +1387,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     async signOut(): Promise<SyncConnectionView> {
       const credentialScope = await resolveScope();
       if (credentialScope) {
+        await releaseServerCredentialsBestEffort(credentialScope);
         await credentials.clearSyncCredentials(credentialScope);
       }
       sessions.clear();
@@ -1283,6 +1402,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     async disconnect(): Promise<SyncConnectionView> {
       const credentialScope = await resolveScope();
       if (credentialScope) {
+        await releaseServerCredentialsBestEffort(credentialScope);
         await credentials.clearSyncCredentials(credentialScope);
       }
       sessions.clear();
@@ -1513,16 +1633,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     },
 
     async listDevices(): Promise<SyncDeviceView[]> {
-      const credentialScope = await resolveScope();
-      const session = credentialScope ? await credentials.readSession(credentialScope) : null;
-      if (!credentialScope || !session) {
-        throw new SyncPortError('NOT_SIGNED_IN', '尚未登录，无法获取设备列表');
-      }
-      const { status, json } = await sendJson({
+      const { status, json } = await sendWithSession({
         method: 'GET',
         path: SYNC_ENDPOINTS.meDeviceCredentials,
-        auth: 'session',
-        headers: { Authorization: `Bearer ${session.sessionToken}` },
       });
       if (status >= 400) {
         throw new SyncPortError('INVALID_STATE', '设备列表获取失败', {
@@ -1532,7 +1645,8 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         });
       }
       const items = isRecord(json) && Array.isArray(json['items']) ? (json['items'] as unknown[]) : [];
-      const current = await credentials.read(credentialScope);
+      const credentialScope = await resolveScope();
+      const current = credentialScope ? await credentials.read(credentialScope) : null;
       return items.filter(isRecord).map((device) => {
         const credentialId = asString(device['id']) ?? '';
         return {
@@ -1548,16 +1662,9 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
     },
 
     async revokeDevice(input): Promise<void> {
-      const credentialScope = await resolveScope();
-      const session = credentialScope ? await credentials.readSession(credentialScope) : null;
-      if (!credentialScope || !session) {
-        throw new SyncPortError('NOT_SIGNED_IN', '尚未登录，无法撤销设备');
-      }
-      const { status, json } = await sendJson({
+      const { status, json } = await sendWithSession({
         method: 'DELETE',
         path: SYNC_ENDPOINTS.meDeviceCredential(input.credentialId),
-        auth: 'session',
-        headers: { Authorization: `Bearer ${session.sessionToken}` },
       });
       if (status >= 400) {
         throw new SyncPortError('INVALID_STATE', '撤销设备失败', {
@@ -1566,27 +1673,10 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
           reason: errorReasonOf(json),
         });
       }
-      const current = await credentials.read(credentialScope);
-      if (current && current.deviceId === input.credentialId) {
-        const now = clock.nowIso();
-        await credentials.markRevoked({ scope: credentialScope, revokedAt: now });
-        const binding = await readBindingRow();
-        if (binding && binding['state'] === 'bound') {
-          await updateSyncRuntimeState(
-            driver,
-            {
-              state: 'needs_relogin',
-              reasonCode: 'DEVICE_REVOKED',
-              attemptCount: 0,
-              retryAfterAt: null,
-              lastErrorCode: 'DEVICE_REVOKED',
-              lastErrorAt: now,
-            },
-            now,
-          );
-        }
-        emit({ type: 'connection', connection: await buildConnection() });
-        emit({ type: 'status', status: await buildStatus() });
+      const credentialScope = await resolveScope();
+      const current = credentialScope ? await credentials.read(credentialScope) : null;
+      if (credentialScope && current && current.deviceId === input.credentialId) {
+        await markCredentialRevokedLocally(credentialScope, clock.nowIso());
       }
     },
 
@@ -1694,6 +1784,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       await maintenance.runExclusive('unbind', async () => {
         pending = await countPendingOutbox();
         const credentialScope = await resolveScope();
+        if (credentialScope) await releaseServerCredentialsBestEffort(credentialScope);
         await coordinator.resetSyncScope({ reason: 'unbind' });
         await collectGarbage();
         if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
@@ -1722,6 +1813,7 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         // 复用既有统一清空入口（WorkspaceStore.clearAll 同时清业务表与同步表）。
         // clearAll 会删除 sync_binding，必须先解析当前空间凭证 scope，避免误清其他空间凭证。
         const credentialScope = await resolveScope();
+        if (credentialScope) await releaseServerCredentialsBestEffort(credentialScope);
         const rows = await driver.query<Row>('SELECT binding_generation FROM sync_binding WHERE id = 1');
         const generation = Number(rows[0]?.['binding_generation'] ?? 0) + 1;
         await store.clearAll();

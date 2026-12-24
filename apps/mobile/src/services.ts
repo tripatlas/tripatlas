@@ -420,6 +420,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
   const remote = createRemoteOnlineServices({
     transport: syncTransport,
     getSnapshot: runtime.getSnapshot,
+    renewSession: () => runtime.renewSession(),
   });
   const composedUi = composeOnlineServices(localUi, remote, () => runtime.getSnapshot().remoteActive);
   const updateSources = resolveMobileUpdateSources(

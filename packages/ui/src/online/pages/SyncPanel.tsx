@@ -31,6 +31,7 @@ import { describeLocalSyncError, type SyncConflictView } from '@tripatlas/core/s
 import { getHostPort } from '../host.js';
 import { useContextAppServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
+import { SignOutDialog } from '../components/SignOutDialog.js';
 
 /** 读取同步失败错误码（SyncPortError 或带 code 的宿主错误）。 */
 function syncErrorCode(cause: unknown): string | null {
@@ -57,6 +58,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const [connection, setConnection] = useState<SyncConnectionView | null>(null);
   const [status, setStatus] = useState<SyncStatusView | null>(null);
   const [devices, setDevices] = useState<SyncDeviceView[]>([]);
+  const [devicesError, setDevicesError] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<SyncConflictView[]>([]);
   const [preview, setPreview] = useState<SyncBindPreviewView | null>(null);
   const [bindResult, setBindResult] = useState<SyncBindResultView | null>(null);
@@ -72,6 +74,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const [removeOpen, setRemoveOpen] = useState(false);
   const [changeServerOpen, setChangeServerOpen] = useState(false);
   const [changeServerUrl, setChangeServerUrl] = useState('');
+  const [signOutOpen, setSignOutOpen] = useState(false);
   const requestId = useRef(0);
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -89,12 +92,19 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
     if (nextConnection.phase === 'connected_signed_in' && !nextConnection.requiresRelogin) {
       try {
         const nextDevices = await sync.listDevices();
-        if (id === requestId.current) setDevices(nextDevices);
-      } catch {
-        if (id === requestId.current) setDevices([]);
+        if (id === requestId.current) {
+          setDevices(nextDevices);
+          setDevicesError(null);
+        }
+      } catch (cause) {
+        if (id === requestId.current) {
+          setDevices([]);
+          setDevicesError(describeLocalSyncError(cause));
+        }
       }
     } else {
       setDevices([]);
+      setDevicesError(null);
     }
   }, [sync]);
 
@@ -273,6 +283,14 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
     });
   };
 
+  const handleSignOut = (): void => {
+    void run(async () => {
+      await sync.signOut();
+      setSignOutOpen(false);
+      await refresh();
+    });
+  };
+
   const handleUnbind = (): void => {
     void run(async () => {
       const online = connection?.phase === 'connected_signed_in';
@@ -305,6 +323,9 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const signedOut = connection.phase === 'connected_signed_out' || connection.requiresRelogin;
   const signedIn = connection.phase === 'connected_signed_in' && !connection.requiresRelogin;
   const bound = status?.binding === 'bound';
+  const activeDevices = devices
+    .filter((device) => !device.revokedAt)
+    .sort((left, right) => Number(right.isThisDevice) - Number(left.isThisDevice));
   const conflictPlanId = conflicts[0]?.planId ?? null;
   const failure = connection.failure ?? status?.failure ?? lastPass?.failure ?? null;
   const failureCode = failure?.code ?? null;
@@ -500,8 +521,13 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
                 </Button>
                 <Button
                   variant="text"
-                  onClick={() => void run(async () => { await sync.signOut(); await refresh(); })}
+                  color="warning"
+                  onClick={() => {
+                    setError(null);
+                    setSignOutOpen(true);
+                  }}
                   disabled={busy}
+                  data-testid="sync-signout-open"
                 >
                   退出登录
                 </Button>
@@ -563,23 +589,39 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
           </Alert>
         ) : null}
 
-        {signedIn && devices.length > 0 ? (
+        {signedIn && devicesError ? (
+          <Alert severity="warning" data-testid="sync-devices-error">
+            <div>已登录设备暂时无法加载：{devicesError}</div>
+            <Button
+              size="small"
+              variant="outlined"
+              sx={{ mt: 1 }}
+              onClick={() => void refreshSafe()}
+              disabled={busy}
+              data-testid="sync-devices-retry"
+            >
+              重试
+            </Button>
+          </Alert>
+        ) : null}
+
+        {signedIn && activeDevices.length > 0 ? (
           <Stack spacing={1} data-testid="sync-devices">
             <Typography variant="subtitle2">已登录设备</Typography>
-            {devices.map((device) => (
+            {activeDevices.map((device) => (
               <Stack key={device.credentialId} direction="row" spacing={1} alignItems="center">
                 <Typography variant="body2" sx={{ flex: 1 }}>
                   {device.label} {device.isThisDevice ? '（本机）' : ''} · {device.tokenHint}
                 </Typography>
-                {device.revokedAt ? (
-                  <Typography variant="caption" color="text.secondary">
-                    已撤销
-                  </Typography>
-                ) : (
-                  <Button size="small" color="error" onClick={() => handleRevokeDevice(device)} disabled={busy}>
-                    撤销
-                  </Button>
-                )}
+                <Button
+                  size="small"
+                  color="error"
+                  onClick={() => handleRevokeDevice(device)}
+                  disabled={busy}
+                  data-testid={`sync-device-revoke-${device.credentialId}`}
+                >
+                  撤销
+                </Button>
               </Stack>
             ))}
           </Stack>
@@ -591,6 +633,17 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
           </Button>
         ) : null}
       </Stack>
+
+      <SignOutDialog
+        open={signOutOpen}
+        syncEnabled
+        busy={busy}
+        error={error}
+        onClose={() => {
+          if (!busy) setSignOutOpen(false);
+        }}
+        onConfirm={handleSignOut}
+      />
 
       <Dialog open={unbindOpen} onClose={() => setUnbindOpen(false)}>
         <DialogTitle>解除同步绑定？</DialogTitle>

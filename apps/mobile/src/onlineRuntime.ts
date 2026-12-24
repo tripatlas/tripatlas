@@ -54,6 +54,8 @@ export interface MobileOnlineRuntime {
   readonly auth: AuthPort;
   start(): Promise<void>;
   refresh(): Promise<void>;
+  /** 用设备凭证强制续期账号会话；并发调用共用一次兑换，失败时回退本地档案。 */
+  renewSession(): Promise<OnlineSession>;
   subscribe(listener: () => void): () => void;
   getSnapshot(): MobileOnlineSnapshot;
   dispose(): void;
@@ -134,6 +136,7 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
   let refreshRunning: Promise<void> | null = null;
   let refreshQueued = false;
   let activeSession: OnlineSession | null = null;
+  let exchangeInFlight: Promise<OnlineSession> | null = null;
   let snapshot: MobileOnlineSnapshot = {
     capabilities: baseCapabilities,
     manifest: null,
@@ -194,18 +197,43 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
   }
 
   async function exchangeSession(): Promise<OnlineSession> {
-    const response = await transport.send({
-      method: 'POST',
-      path: '/api/auth/device-session',
-      auth: 'device',
-      json: {},
-    });
-    if (response.status !== 200) throw new Error(responseError(response));
-    const body = response.json as { token?: unknown; user?: unknown } | undefined;
-    const token = typeof body?.token === 'string' ? body.token.trim() : '';
-    const user = parseServerUser(body?.user);
-    if (!token || !user) throw new Error('账号会话响应格式无效');
-    return { token, user };
+    if (exchangeInFlight) return exchangeInFlight;
+    const pending = (async (): Promise<OnlineSession> => {
+      const response = await transport.send({
+        method: 'POST',
+        path: '/api/auth/device-session',
+        auth: 'device',
+        json: {},
+      });
+      if (response.status !== 200) throw new Error(responseError(response));
+      const body = response.json as { token?: unknown; user?: unknown } | undefined;
+      const token = typeof body?.token === 'string' ? body.token.trim() : '';
+      const user = parseServerUser(body?.user);
+      if (!token || !user) throw new Error('账号会话响应格式无效');
+      return { token, user };
+    })();
+    exchangeInFlight = pending;
+    try {
+      return await pending;
+    } finally {
+      if (exchangeInFlight === pending) exchangeInFlight = null;
+    }
+  }
+
+  async function renewSession(): Promise<OnlineSession> {
+    if (disposed) throw new Error('在线运行时已释放');
+    try {
+      const session = await exchangeSession();
+      if (!disposed && snapshot.remoteActive) {
+        activeSession = session;
+        setSnapshot({ ...snapshot, session, error: null });
+      }
+      return session;
+    } catch (cause) {
+      activeSession = null;
+      if (!disposed) setSnapshot(fallbackSnapshot(snapshot.bound, errorMessage(cause)));
+      throw cause;
+    }
   }
 
   async function refreshOnce(): Promise<void> {
@@ -332,6 +360,7 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
     auth,
     start,
     refresh,
+    renewSession,
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
       return () => listeners.delete(listener);

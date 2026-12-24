@@ -210,14 +210,15 @@ describe('能力行为矩阵 · 已绑定基础能力（bound-basic）', () => {
     expect(await screen.findByTestId('login-email')).toBeTruthy();
   });
 
-  it('登录后导航含账号入口与退出，但不含平台管理、设置与在线协作入口', async () => {
+  it('登录后导航含头像账号入口，顶栏不直接放退出按钮，也不含平台管理、设置与在线协作入口', async () => {
     renderAt(BOUND_BASIC, '/plans', { session: SESSION_USER });
 
     expect(await screen.findByText('我的旅行计划')).toBeTruthy();
     expect(screen.getAllByRole('link', { name: '我的计划' })).toHaveLength(2);
     expect(screen.getAllByRole('link', { name: '生成行程' })).toHaveLength(2);
     expect(screen.getByTestId('current-user').getAttribute('href')).toBe('/account');
-    expect(screen.getByRole('button', { name: '退出' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '退出' })).toBeNull();
+    expect(screen.queryByText('退出')).toBeNull();
     expect(screen.queryByRole('link', { name: '设置' })).toBeNull();
     expect(screen.queryByRole('link', { name: '平台管理' })).toBeNull();
   });

@@ -5,7 +5,7 @@
  * 平台 AI / MCP / 平台管理等在线扩展仅在统一身份已激活时走服务端。
  * 离线或未绑定/未登录时由复合服务回退本地实现（占位方法给出明确提示）。
  */
-import type { SyncTransport, SyncTransportRequest } from '@tripatlas/core';
+import type { SyncTransport, SyncTransportRequest, SyncTransportResponse } from '@tripatlas/core';
 import {
   OnlineApiError,
   type AdminPlanListItem,
@@ -53,6 +53,8 @@ type Query = Record<string, string>;
 export interface RemoteOnlineServicesDeps {
   readonly transport: Transport;
   readonly getSnapshot: () => MobileOnlineSnapshot;
+  /** 账号会话过期时用设备凭证强制续期；并发 401 共用运行时内的同一次兑换。 */
+  readonly renewSession?: () => Promise<MobileOnlineSnapshot['session']>;
 }
 
 export interface RemoteOnlineExtensionServices {
@@ -309,7 +311,7 @@ export function createRemoteOnlineServices(
     return token;
   }
 
-  async function call<T>(
+  async function sendRequest(
     method: SyncTransportRequest['method'],
     path: string,
     options: {
@@ -317,11 +319,12 @@ export function createRemoteOnlineServices(
       json?: unknown;
       anonymous?: boolean;
       sharePasswordHeader?: boolean;
-    } = {},
-  ): Promise<T> {
+    },
+    token: string | null,
+  ): Promise<SyncTransportResponse> {
     const headers: Record<string, string> = {};
     const auth = options.anonymous ? 'none' : 'session';
-    if (!options.anonymous) headers['Authorization'] = `Bearer ${sessionToken()}`;
+    if (!options.anonymous && token) headers['Authorization'] = `Bearer ${token}`;
     if (options.sharePasswordHeader && sharePassword) {
       headers['x-share-password'] = sharePassword;
     }
@@ -333,7 +336,31 @@ export function createRemoteOnlineServices(
       ...(options.query ? { query: compactQuery(options.query) } : {}),
       ...(options.json !== undefined ? { json: options.json } : {}),
     };
-    const response = await transport.send(request);
+    return transport.send(request);
+  }
+
+  async function call<T>(
+    method: SyncTransportRequest['method'],
+    path: string,
+    options: {
+      query?: Record<string, unknown>;
+      json?: unknown;
+      anonymous?: boolean;
+      sharePasswordHeader?: boolean;
+    } = {},
+  ): Promise<T> {
+    const anonymous = options.anonymous === true;
+    let response = await sendRequest(method, path, options, anonymous ? null : sessionToken());
+    if (!anonymous && response.status === 401 && deps.renewSession) {
+      let renewedToken: string | null = null;
+      try {
+        renewedToken = (await deps.renewSession()).token;
+      } catch {
+        throw errorFromResponse(response);
+      }
+      if (!renewedToken || renewedToken === 'local') throw errorFromResponse(response);
+      response = await sendRequest(method, path, options, renewedToken);
+    }
     if (response.status < 200 || response.status >= 300) {
       throw errorFromResponse(response);
     }

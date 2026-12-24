@@ -1,9 +1,10 @@
 /**
- * 设备凭证路由（由 Web 登录态管理）。
+ * 设备凭证路由（由 Web 登录态管理；设备可凭本机设备凭证自行注销）。
  *
  * | 方法 | 路径 | 权限 |
  * | --- | --- | --- |
  * | POST | `/api/auth/device-credentials` | Web 登录态（换取一个设备凭证） |
+ * | POST | `/api/auth/device-logout` | 设备凭证（撤销当前设备凭证） |
  * | GET | `/api/me/device-credentials` | Web 登录态 |
  * | DELETE | `/api/me/device-credentials/:credentialId` | Web 登录态 |
  * | POST | `/api/me/device-credentials/:credentialId/rotate` | Web 登录态 |
@@ -11,7 +12,9 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
+import { AppError } from '../../lib/errors.js';
 import { requireAuth, type AuthDeps } from '../../middleware/auth.js';
+import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import { validateBody } from '../../middleware/validate.js';
 import {
   listDeviceCredentials,
@@ -46,6 +49,7 @@ function actorFrom(req: Request): DeviceCredentialActor {
 export function createDeviceCredentialsRouter(deps: DeviceCredentialRouterDeps): Router {
   const router = Router();
   const auth = requireAuth(deps.auth);
+  const deviceAuth = requireDeviceCredential({ users: deps.auth.users, credentials: deps.credentials });
 
   router.post(
     '/auth/device-credentials',
@@ -57,6 +61,13 @@ export function createDeviceCredentialsRouter(deps: DeviceCredentialRouterDeps):
       res.status(201).json(issued);
     },
   );
+
+  router.post('/auth/device-logout', deviceAuth, async (req: Request, res: Response) => {
+    const credentialId = req.deviceCredential?.id;
+    if (!credentialId) throw AppError.unauthorized('设备凭证无效');
+    await revokeDeviceCredential(deps, actorFrom(req), credentialId);
+    res.status(204).end();
+  });
 
   router.get('/me/device-credentials', auth, async (req: Request, res: Response) => {
     const items = await listDeviceCredentials(deps, req.user!.id);

@@ -499,6 +499,126 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
     expect(['idle', 'pulled', 'pushed']).toContain(pass.outcome);
   });
 
+  it('signOut 用设备凭证调用 device-logout 并注销会话，离线失败也清理本地凭证与绑定', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/auth/device-logout', () => ({ status: 204 }));
+    h.transport.onPost('/api/auth/logout', () => ({ status: 204 }));
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+
+    await h.port.signOut();
+    const deviceLogout = h.transport.requests.find((r) => r.path === '/api/auth/device-logout');
+    expect(deviceLogout).toMatchObject({
+      method: 'POST',
+      auth: 'device',
+      headers: { Authorization: 'Bearer dev-token' },
+    });
+    const sessionLogout = h.transport.requests.find((r) => r.path === '/api/auth/logout');
+    expect(sessionLogout?.headers?.['Authorization']).toBe('Bearer sess-token');
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+    expect(await h.credentials.readSession({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_binding WHERE state = ?', ['bound'])).toBe(1);
+
+    // 离线：撤销请求抛错不阻塞退出，本地仍完成清理。
+    h.transport.onPost('/api/auth/device-credentials', () => ({
+      status: 200,
+      json: { credential: { id: 'dev-2', label: '本机' }, token: 'dev-token-2' },
+    }));
+    await h.port.relogin({ email: 'a@b.c', password: 'p' });
+    h.transport.onPost('/api/auth/device-logout', () => {
+      throw new Error('offline');
+    });
+    const view = await h.port.signOut();
+    expect(view.phase).toBe('connected_signed_out');
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+  });
+
+  it('listDevices 遇 401 用设备凭证续期会话并重试一次；无会话的扫码移交也能续期', async () => {
+    const h = await createHarness();
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/auth/device-session', (req) => {
+      expect(req.headers?.['Authorization']).toBe('Bearer dev-token');
+      return { status: 200, json: { token: 'sess-renewed', user: { id: 'acct-1' } } };
+    });
+    h.transport.onGet('/api/me/device-credentials', (req) => {
+      if (req.headers?.['Authorization'] === 'Bearer sess-renewed') {
+        return { status: 200, json: { items: [{ id: 'dev-1', label: '本机', token_hint: 'ttd_…1' }] } };
+      }
+      return { status: 401, json: { error: { code: 'UNAUTHORIZED', message: '登录已过期' } } };
+    });
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+
+    const devices = await h.port.listDevices();
+    expect(devices).toHaveLength(1);
+    expect(await h.credentials.readSession({ instanceId: INSTANCE, accountId: 'acct-1' })).toMatchObject({
+      sessionToken: 'sess-renewed',
+    });
+    const listCalls = h.transport.requests.filter((r) => r.path === '/api/me/device-credentials');
+    expect(listCalls.map((r) => r.headers?.['Authorization'])).toEqual([
+      'Bearer sess-token',
+      'Bearer sess-renewed',
+    ]);
+
+    // 扫码移交只保存设备凭证、不保存会话：首次设备管理请求直接续期。
+    const adopted = await createHarness();
+    adopted.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    await adopted.port.connect(SERVER);
+    await adopted.port.adoptDeviceCredential({
+      serverUrl: SERVER,
+      deviceId: 'dev-9',
+      token: 'adopt-token',
+      account: { accountId: 'acct-1', displayName: 'A', email: 'a@b.c' },
+    });
+    adopted.transport.onPost('/api/auth/device-session', (req) => {
+      expect(req.headers?.['Authorization']).toBe('Bearer adopt-token');
+      return { status: 200, json: { token: 'adopt-session', user: { id: 'acct-1' } } };
+    });
+    adopted.transport.onGet('/api/me/device-credentials', (req) => {
+      expect(req.headers?.['Authorization']).toBe('Bearer adopt-session');
+      return { status: 200, json: { items: [] } };
+    });
+    await expect(adopted.port.listDevices()).resolves.toEqual([]);
+    expect(h.transport.count('POST', '/api/auth/device-session')).toBe(1);
+  });
+
+  it('设备管理续期返回 DEVICE_REVOKED 时标记本机凭证失效并暂停同步', async () => {
+    const h = await createHarness();
+    await h.seed('plan-1');
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onGet('/api/me/device-credentials', () => ({
+      status: 401,
+      json: { error: { code: 'UNAUTHORIZED', message: '登录已过期' } },
+    }));
+    h.transport.onPost('/api/auth/device-session', () => ({
+      status: 403,
+      json: { error: { code: 'DEVICE_REVOKED', message: '设备凭证已撤销' } },
+    }));
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    await h.bindBound('plan-1');
+
+    await expect(h.port.listDevices()).rejects.toMatchObject({
+      code: 'INVALID_STATE',
+      details: expect.objectContaining({ status: 403, code: 'DEVICE_REVOKED' }),
+    });
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toMatchObject({
+      state: 'revoked',
+    });
+    const connection = await h.port.readConnection();
+    expect(connection.phase).toBe('connected_paused');
+    expect(connection.requiresRelogin).toBe(true);
+    const pass = await h.port.syncNow({ reason: 'manual' });
+    expect(pass.outcome).toBe('needs_relogin');
+    expect(await h.count('SELECT COUNT(*) AS total FROM sync_binding WHERE state = ?', ['bound'])).toBe(1);
+  });
+
   it('非默认空间登录：设备凭证与会话使用带 spaceId 的 scope 键，可被同 scope 读回', async () => {
     const h = await createHarness(undefined, { spaceId: 'space_b' });
     h.registerLogin();

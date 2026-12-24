@@ -378,6 +378,62 @@ describe('移动在线能力运行时', () => {
     }
   });
 
+  it('账号会话过期时用设备凭证强制续期，并发续期共用一次兑换', async () => {
+    const h = harness({ connection: SIGNED_IN, status: BOUND });
+    try {
+      await h.runtime.refresh();
+      expect(h.runtime.getSnapshot().session.token).toBe('session-1');
+      h.send.mockImplementation(async (request: SyncTransportRequest) => {
+        if (request.path === '/api/auth/device-session') {
+          return { status: 200, json: { token: 'session-2', user: SERVER_USER } };
+        }
+        throw new Error(`unexpected request ${request.path}`);
+      });
+
+      const sessions = await Promise.all([
+        h.runtime.renewSession(),
+        h.runtime.renewSession(),
+        h.runtime.renewSession(),
+      ]);
+      expect(sessions.every((session) => session.token === 'session-2')).toBe(true);
+      expect(h.runtime.getSnapshot().session.token).toBe('session-2');
+      expect(h.runtime.getSnapshot().remoteActive).toBe(true);
+      expect(
+        h.send.mock.calls.filter(([request]) => request.path === '/api/auth/device-session'),
+      ).toHaveLength(2);
+    } finally {
+      h.runtime.dispose();
+    }
+  });
+
+  it('续期失败（设备凭证被撤销）时回退本地档案并保留错误', async () => {
+    const h = harness({ connection: SIGNED_IN, status: BOUND });
+    try {
+      await h.runtime.refresh();
+      expect(h.runtime.getSnapshot().remoteActive).toBe(true);
+      h.send.mockImplementation(async (request: SyncTransportRequest) => {
+        if (request.path === '/api/auth/device-session') {
+          return {
+            status: 403,
+            json: { error: { code: 'DEVICE_REVOKED', message: '设备凭证已撤销，请重新登录' } },
+          };
+        }
+        throw new Error(`unexpected request ${request.path}`);
+      });
+
+      await expect(h.runtime.renewSession()).rejects.toThrow('设备凭证已撤销');
+      const snapshot = h.runtime.getSnapshot();
+      expect(snapshot.remoteActive).toBe(false);
+      expect(snapshot.manifest).toBeNull();
+      expect(snapshot.bound).toBe(true);
+      expect(snapshot.session.user).toBe(LOCAL_OWNER_USER);
+      expect(snapshot.error).toContain('设备凭证已撤销');
+      expect(hasFeature(snapshot.capabilities, 'accounts')).toBe(false);
+    } finally {
+      h.runtime.dispose();
+    }
+  });
+
   it('能力切换时规范账号/设置路由并生成稳定能力键', () => {
     const local = createCapabilityProfile('local');
     const cloud = createCapabilityProfile('cloud');

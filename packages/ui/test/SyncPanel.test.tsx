@@ -184,6 +184,105 @@ describe('SyncPanel 绑定预览过期', () => {
   });
 });
 
+describe('SyncPanel 退出确认与设备列表', () => {
+  afterEach(() => cleanup());
+
+  it('退出登录先弹确认框，取消不退出，确认后才调用 signOut', async () => {
+    const { sync } = makeSync();
+    render(
+      <MemoryRouter>
+        <SyncPanel sync={sync} />
+      </MemoryRouter>,
+    );
+    const open = await screen.findByTestId('sync-signout-open');
+    fireEvent.click(open);
+    const dialog = (await screen.findByTestId('signout-confirm')).closest('[role="dialog"]');
+    expect(dialog?.textContent).toContain('撤销本机设备凭证');
+    expect(dialog?.textContent).toContain('未发送的修改都会保留');
+    expect(sync.signOut).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('signout-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('signout-confirm')).toBeNull());
+    expect(sync.signOut).not.toHaveBeenCalled();
+
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByTestId('signout-confirm'));
+    await waitFor(() => expect(sync.signOut).toHaveBeenCalledTimes(1));
+  });
+
+  it('设备列表只展示有效设备且本机排在最前，不展示已撤销记录', async () => {
+    const { sync } = makeSync();
+    vi.mocked(sync.listDevices).mockResolvedValue([
+      {
+        credentialId: 'dev-3',
+        label: '我的平板',
+        tokenHint: 'ttd_…3333',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        lastUsedAt: null,
+        revokedAt: null,
+        isThisDevice: false,
+      },
+      {
+        credentialId: 'dev-2',
+        label: '旧手机',
+        tokenHint: 'ttd_…2222',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        lastUsedAt: null,
+        revokedAt: '2026-01-02T00:00:00.000Z',
+        isThisDevice: false,
+      },
+      {
+        credentialId: 'dev-1',
+        label: '我的手机',
+        tokenHint: 'ttd_…1111',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        lastUsedAt: null,
+        revokedAt: null,
+        isThisDevice: true,
+      },
+    ]);
+    render(
+      <MemoryRouter>
+        <SyncPanel sync={sync} />
+      </MemoryRouter>,
+    );
+    const list = await screen.findByTestId('sync-devices');
+    expect(list.textContent).not.toContain('旧手机');
+    expect(list.textContent).not.toContain('已撤销');
+    const rows = Array.from(list.querySelectorAll('[data-testid^="sync-device-revoke-"]')).map((button) =>
+      button.getAttribute('data-testid'),
+    );
+    expect(rows).toEqual(['sync-device-revoke-dev-1', 'sync-device-revoke-dev-3']);
+  });
+
+  it('设备列表加载失败时展示错误与重试，重试成功后恢复列表', async () => {
+    const { sync } = makeSync();
+    vi.mocked(sync.listDevices)
+      .mockRejectedValueOnce(new Error('网络异常'))
+      .mockResolvedValueOnce([
+        {
+          credentialId: 'dev-1',
+          label: '我的手机',
+          tokenHint: 'ttd_…1111',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          lastUsedAt: null,
+          revokedAt: null,
+          isThisDevice: true,
+        },
+      ]);
+    render(
+      <MemoryRouter>
+        <SyncPanel sync={sync} />
+      </MemoryRouter>,
+    );
+    expect((await screen.findByTestId('sync-devices-error')).textContent).toContain('已登录设备暂时无法加载');
+    fireEvent.click(screen.getByTestId('sync-devices-retry'));
+    const devices = await screen.findByTestId('sync-devices');
+    expect(devices.textContent).toContain('我的手机');
+    expect(devices.textContent).toContain('（本机）');
+    await waitFor(() => expect(screen.queryByTestId('sync-devices-error')).toBeNull());
+  });
+});
+
 describe('SyncPanel 更换服务器', () => {
   afterEach(() => cleanup());
 

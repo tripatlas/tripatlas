@@ -297,6 +297,74 @@ describe('移动远程在线扩展适配器', () => {
     expect(localShareSet).toHaveBeenCalledWith('p');
   });
 
+  it('收到 401 时用设备凭证续期一次并重试原请求；重试仍 401 不循环续期', async () => {
+    let configCalls = 0;
+    const { transport, calls } = createTransport((request) => {
+      if (request.path === '/api/me/ai-configs') {
+        configCalls += 1;
+        if (configCalls === 1) {
+          return { status: 401, json: { error: { code: 'UNAUTHORIZED', message: '登录已过期' } } };
+        }
+        return { status: 200, json: [] };
+      }
+      return { status: 404, json: {} };
+    });
+    const renewSession = vi.fn(async () => ({
+      token: 'session-2',
+      user: snapshot(true).session.user,
+    }));
+    const remote = createRemoteOnlineServices({
+      transport,
+      getSnapshot: () => snapshot(true),
+      renewSession,
+    });
+
+    await expect(remote.ai.getMyAiConfigs()).resolves.toEqual([]);
+    expect(renewSession).toHaveBeenCalledTimes(1);
+    expect(calls.map((call) => call.headers?.['Authorization'])).toEqual([
+      'Bearer session-1',
+      'Bearer session-2',
+    ]);
+
+    const stillExpired = createTransport(() => ({
+      status: 401,
+      json: { error: { code: 'UNAUTHORIZED', message: '登录已过期' } },
+    }));
+    const renewAgain = vi.fn(async () => ({
+      token: 'session-2',
+      user: snapshot(true).session.user,
+    }));
+    const remoteExpired = createRemoteOnlineServices({
+      transport: stillExpired.transport,
+      getSnapshot: () => snapshot(true),
+      renewSession: renewAgain,
+    });
+    await expect(remoteExpired.ai.getMyAiConfigs()).rejects.toMatchObject({ status: 401 });
+    expect(renewAgain).toHaveBeenCalledTimes(1);
+    expect(stillExpired.calls).toHaveLength(2);
+  });
+
+  it('续期失败时抛出原 401 且不再发送重试请求', async () => {
+    const { transport, calls } = createTransport(() => ({
+      status: 401,
+      json: { error: { code: 'UNAUTHORIZED', message: '登录已过期' } },
+    }));
+    const renewSession = vi.fn(async () => {
+      throw new Error('设备凭证已撤销');
+    });
+    const remote = createRemoteOnlineServices({
+      transport,
+      getSnapshot: () => snapshot(true),
+      renewSession,
+    });
+    await expect(remote.ai.getMyAiConfigs()).rejects.toMatchObject({
+      status: 401,
+      code: 'UNAUTHORIZED',
+    });
+    expect(renewSession).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+  });
+
   it('非 2xx 响应解析服务端错误码与文案', async () => {
     const { transport } = createTransport(() => ({
       status: 403,
