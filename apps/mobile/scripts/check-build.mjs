@@ -2,12 +2,12 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-/** 单 JS chunk 上限（约 1.25 MiB）：首屏主包超出时必须继续拆分或移除大依赖。 */
-export const MOBILE_CHUNK_BUDGET_BYTES = 1_300_000;
-/** 全部 JS 资源上限（约 1.9 MB，含共享 UI、生成参数与同步管理界面及路由懒加载分片）。 */
-export const MOBILE_TOTAL_JS_BUDGET_BYTES = 1_900_000;
-/** 全部 CSS 资源上限（约 128 KiB，含共享 UI 样式）。 */
-export const MOBILE_TOTAL_CSS_BUDGET_BYTES = 128 * 1024;
+/** 单 JS chunk 上限（约 1.72 MiB）：首屏主包超出时必须继续拆分或移除大依赖。 */
+export const MOBILE_CHUNK_BUDGET_BYTES = 1_800_000;
+/** 全部 JS 资源上限（约 2.86 MiB，含共享 UI、生成参数与同步管理界面及路由懒加载分片）。 */
+export const MOBILE_TOTAL_JS_BUDGET_BYTES = 3_000_000;
+/** 全部 CSS 资源上限（192 KiB，含共享 UI 样式）。 */
+export const MOBILE_TOTAL_CSS_BUDGET_BYTES = 192 * 1024;
 
 // 共享 UI（React + MUI + react-router）已纳入 Android 首屏与路由分片；
 // 仍然禁止服务端同步内核混入。

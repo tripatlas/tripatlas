@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "sideEffects": ["**/*.css"],
   "description": "共享 React UI：页面与组件只依赖注入的应用服务，不直接访问网络、存储或平台 API",
   "exports": {
     "./online": {
