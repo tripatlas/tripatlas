@@ -35,6 +35,7 @@ import {
 } from '@tripatlas/core';
 import { TripSurface, type TripNodeDetail } from '../components/TripSurface.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
+import { AddPlaceSheet } from '../components/AddPlaceSheet.js';
 import { PlaceDetailPanel } from '../components/PlaceDetailPanel.js';
 import { SegmentDetailPanel } from '../components/SegmentDetailPanel.js';
 import {
@@ -141,6 +142,8 @@ export function ItineraryTab({
 
   const [selected, setSelected] = useState<SelectedPlace | null>(null);
   const [selectedSegment, setSelectedSegment] = useState<SelectedSegment | null>(null);
+  /** 添加地点弹层当前对应的行程日（`null` = 关闭）。 */
+  const [addPlaceDay, setAddPlaceDay] = useState<number | null>(null);
 
   /** 「记一笔」叠加层当前展开的节点（空串 = 收起）。 */
   const [openRecordKey, setOpenRecordKey] = useState('');
@@ -232,8 +235,7 @@ export function ItineraryTab({
         editingRef.current.apply((trip) => opsForReorderPlace(trip, dayNo, fromIndex, toIndex)),
       onMoveToDay: (fromDayNo, placeKey, toDayNo) =>
         editingRef.current.apply((trip) => opsForMovePlaceToDay(trip, fromDayNo, placeKey, toDayNo)),
-      onAddPlace: (dayNo, name, slot) =>
-        editingRef.current.apply((trip) => opsForAddPlaceToDay(trip, dayNo, { name, slot })),
+      onRequestAddPlace: (dayNo) => setAddPlaceDay(dayNo),
       onCycleSegmentMode: (segmentId) =>
         editingRef.current.apply((trip) => opsForCycleSegmentMode(trip, segmentId)),
       // 合成地点（如起点 __origin）属于计划级数据，不提供地点详情编辑。
@@ -261,6 +263,11 @@ export function ItineraryTab({
       void editingRef.current.flush();
     };
   }, [currentVersionId]);
+
+  // 退出编辑模式时收起添加地点弹层，避免回来时还停在半开的表单上。
+  useEffect(() => {
+    if (!enabled) setAddPlaceDay(null);
+  }, [enabled]);
 
   // 封存成功（含失败后重试成功）统一退出编辑模式。
   const committedVersionId = editing.lastCommittedVersionId;
@@ -602,6 +609,14 @@ export function ItineraryTab({
 
       {enabled ? (
         <>
+          <AddPlaceSheet
+            open={addPlaceDay !== null}
+            dayNo={addPlaceDay}
+            onClose={() => setAddPlaceDay(null)}
+            onSubmit={(dayNo, name, slot) =>
+              editingRef.current.apply((trip) => opsForAddPlaceToDay(trip, dayNo, { name, slot }))
+            }
+          />
           <PlaceDetailPanel
             open={selected !== null}
             dayNo={selected?.dayNo ?? 1}

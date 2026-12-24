@@ -19,6 +19,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
+import MenuItem from '@mui/material/MenuItem';
+import Select from '@mui/material/Select';
+import TextField from '@mui/material/TextField';
 import { money } from '../lib/format.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
@@ -606,28 +609,28 @@ export function RecordOverlay({
           </div>
         ) : null}
         <div className="ta-rec__grid">
-          <label className="ta-rec__field">
-            <span className="ta-rec__label">分类</span>
-            <select
-              className="ta-rec__input"
-              data-testid="record-category"
-              value={form.category}
-              onChange={(event) => {
-                const next = event.target.value as ExpenseCategory;
-                setForm((prev) => ({
-                  ...prev,
-                  category: next,
-                  budgetItemId: suggestBudgetItemId(trip, dayNo, next, node?.key),
-                }));
-              }}
-            >
-              {EXPENSE_CATEGORIES.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="分类"
+            value={form.category}
+            onChange={(event) => {
+              const next = event.target.value as ExpenseCategory;
+              setForm((prev) => ({
+                ...prev,
+                category: next,
+                budgetItemId: suggestBudgetItemId(trip, dayNo, next, node?.key),
+              }));
+            }}
+            SelectProps={{ inputProps: { 'data-testid': 'record-category' } }}
+          >
+            {EXPENSE_CATEGORIES.map((item) => (
+              <MenuItem key={item} value={item}>
+                {item}
+              </MenuItem>
+            ))}
+          </TextField>
           <label className="ta-rec__field">
             <span className="ta-rec__label">金额（元）</span>
             <input
@@ -641,31 +644,44 @@ export function RecordOverlay({
           </label>
         </div>
         {categoryItems.length > 0 ? (
-          <label className="ta-rec__field">
-            <span className="ta-rec__label">关联预算项</span>
-            <select
-              className="ta-rec__input"
-              data-testid="record-budget-item"
-              value={form.budgetItemId ?? ''}
-              onChange={(event) => {
-                const nextId = event.target.value;
-                const nextItem = dayBudgetItems.find((item) => item.id === nextId);
-                setForm((prev) => ({
-                  ...prev,
-                  budgetItemId: nextId,
-                  category: nextItem ? (nextItem.category as ExpenseCategory) : prev.category,
-                }));
-              }}
-            >
-              <option value="">不关联</option>
-              {categoryItems.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.item} · {budgetRangeLabel(item.low, item.high)}
-                  {item.node_key ? ` · ${nodeShortLabel(nodes, item.node_key)}` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="关联预算项"
+            value={form.budgetItemId ?? ''}
+            onChange={(event) => {
+              const nextId = event.target.value;
+              const nextItem = dayBudgetItems.find((item) => item.id === nextId);
+              setForm((prev) => ({
+                ...prev,
+                budgetItemId: nextId,
+                category: nextItem ? (nextItem.category as ExpenseCategory) : prev.category,
+              }));
+            }}
+            SelectProps={{
+              displayEmpty: true,
+              renderValue: (selected) => {
+                if (selected === '') return '不关联';
+                const item = categoryItems.find((candidate) => candidate.id === selected);
+                return item
+                  ? `${item.item} · ${budgetRangeLabel(item.low, item.high)}${
+                      item.node_key ? ` · ${nodeShortLabel(nodes, item.node_key)}` : ''
+                    }`
+                  : '';
+              },
+              inputProps: { 'data-testid': 'record-budget-item' },
+            }}
+            sx={{ mb: 1 }}
+          >
+            <MenuItem value="">不关联</MenuItem>
+            {categoryItems.map((item) => (
+              <MenuItem key={item.id} value={item.id}>
+                {item.item} · {budgetRangeLabel(item.low, item.high)}
+                {item.node_key ? ` · ${nodeShortLabel(nodes, item.node_key)}` : ''}
+              </MenuItem>
+            ))}
+          </TextField>
         ) : null}
         <div className="ta-rec__extra">
           <input
@@ -732,22 +748,34 @@ export function RecordOverlay({
                   data-testid="record-bill"
                   data-expense-id={bill.id}
                 >
-                  <select
+                  <Select
+                    size="small"
+                    variant="standard"
                     className="ta-rec__billcat"
-                    data-testid="record-bill-category"
-                    aria-label="账单分类"
                     value={bill.category}
                     disabled={busy || !onUpdateBill}
                     onChange={(event) =>
                       void changeBillCategory(bill, event.target.value as ExpenseCategory)
                     }
+                    inputProps={{
+                      'data-testid': 'record-bill-category',
+                      'aria-label': '账单分类',
+                    }}
+                    disableUnderline
+                    sx={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: 'var(--accent)',
+                      '& .MuiSelect-select': { py: 0, pl: 0.5, pr: 2.5 },
+                      '& .MuiSvgIcon-root': { right: 0, width: 16, height: 16 },
+                    }}
                   >
                     {EXPENSE_CATEGORIES.map((item) => (
-                      <option key={item} value={item}>
+                      <MenuItem key={item} value={item} sx={{ fontSize: 12 }}>
                         {item}
-                      </option>
+                      </MenuItem>
                     ))}
-                  </select>
+                  </Select>
                   <span className="ta-rec__billnote">
                     {bill.note?.trim() || '未填写备注'}
                   </span>

@@ -155,7 +155,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
       onTextCommit: () => undefined,
       onReorder: () => undefined,
       onMoveToDay: () => undefined,
-      onAddPlace: () => undefined,
+      onRequestAddPlace: () => undefined,
       onCycleSegmentMode: () => undefined,
       onSelectPlace: () => undefined,
     });

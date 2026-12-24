@@ -1,16 +1,18 @@
 /**
  * 交通段详情栏（路线级编辑）。
  * ---------------------------------------------------------------
- * 点交通卡片上的编辑图标打开这个右侧 Drawer，补充怎么走、提醒、线路、首末班
- * 与购票方式；交通方式本身仍由卡片上的方式标签循环切换。
+ * 点交通卡片上的编辑图标打开详情抽屉（桌面右侧 / 移动端底部），补充怎么走、
+ * 提醒、线路、首末班与购票方式；交通方式本身仍由卡片上的方式标签循环切换。
  *
  * 与地点详情栏一致：文本输入采用「本地草稿 + 失焦 / 回车提交」，字段描述与
  * 补丁解析放在 `src/lib/segmentEditFields.ts`（不产出 JSX 的数据侧）。
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
 import Drawer from '@mui/material/Drawer';
+import TextField from '@mui/material/TextField';
+import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import type { SegmentEditField } from '../lib/segmentEditFields.js';
 
 /** 交通段详情栏属性。 */
@@ -31,16 +33,6 @@ export interface SegmentDetailPanelProps {
   onFieldCommit: (key: string, text: string) => void;
 }
 
-/** 字段行骨架：标签 + 控件。 */
-function FieldRow({ label, children }: { label: string; children: ReactNode }): JSX.Element {
-  return (
-    <label className="ta-form-field">
-      <span className="ta-form-field__label">{label}</span>
-      {children}
-    </label>
-  );
-}
-
 /** 草稿输入：本地 state 跟随外部真源，失焦 / 回车才提交一次。 */
 function DraftField(props: {
   field: SegmentEditField;
@@ -52,34 +44,44 @@ function DraftField(props: {
   useEffect(() => setDraft(field.value), [field.value, field.testId]);
 
   return (
-    <FieldRow label={field.label}>
-      <input
-        className="ta-form-input"
-        data-testid={field.testId}
-        value={draft}
-        placeholder={field.placeholder ?? ''}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => onCommit(field.key, draft)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            onCommit(field.key, draft);
-          }
-        }}
-      />
-    </FieldRow>
+    <TextField
+      fullWidth
+      size="small"
+      label={field.label}
+      value={draft}
+      placeholder={field.placeholder ?? ''}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => onCommit(field.key, draft)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          onCommit(field.key, draft);
+        }
+      }}
+      inputProps={{ 'data-testid': field.testId }}
+      sx={{ mb: 1.25 }}
+    />
   );
 }
 
 /** 交通段详情栏。 */
 export function SegmentDetailPanel(props: SegmentDetailPanelProps): JSX.Element {
   const { open, dayNo, fromName, toName, fields, onClose, onFieldCommit } = props;
+  const narrow = useIsNarrowViewport();
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} PaperProps={{ className: 'ta-place-drawer' }}>
+    <Drawer
+      anchor={narrow ? 'bottom' : 'right'}
+      open={open}
+      onClose={onClose}
+      PaperProps={{
+        className: narrow ? 'ta-place-drawer ta-place-drawer--bottom' : 'ta-place-drawer',
+      }}
+    >
       <div className="ta-place-panel" data-testid="segment-detail-panel">
+        {narrow ? <div className="ta-sheet-handle" aria-hidden="true" /> : null}
         <div className="ta-place-panel__head">
           <div>
-            <strong>交通详情</strong>
+            <strong className="ta-place-panel__title">交通详情</strong>
             <span className="ta-place-panel__day">第 {dayNo} 天</span>
           </div>
           <p className="ta-place-panel__hint">
@@ -103,8 +105,13 @@ export function SegmentDetailPanel(props: SegmentDetailPanelProps): JSX.Element 
         </div>
 
         <div className="ta-place-panel__foot">
-          <Button variant="outlined" onClick={onClose} data-testid="segment-detail-close">
-            关闭
+          <Button
+            variant="contained"
+            onClick={onClose}
+            data-testid="segment-detail-close"
+            sx={{ ml: 'auto' }}
+          >
+            完成
           </Button>
         </div>
       </div>

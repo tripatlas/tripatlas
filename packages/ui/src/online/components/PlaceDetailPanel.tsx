@@ -1,7 +1,8 @@
 /**
  * 地点详情栏（属性级编辑）。
  * ---------------------------------------------------------------
- * 点行程里的地点 chip → 打开这个右侧 Drawer，改「地点属性 + 口碑取舍」。
+ * 点行程里的地点 chip 或行内编辑图标 → 打开详情抽屉，改「地点属性 + 口碑取舍」。
+ * 桌面端从右侧滑入；移动端是底部抽屉（顶部拖拽条、内容区独立滚动、底部操作固定）。
  *
  * 【提交时机】文本输入都是「本地草稿 + 失焦 / 回车提交」，不做逐键盘保存 ——
  * 逐键盘保存会让 30 秒合并窗口一直被顺延，用户永远等不到版本落地。
@@ -16,11 +17,14 @@
  * 因此不认识行程正文字段，也不存在"React 另画一套行程内容"的路径。
  */
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
 import Drawer from '@mui/material/Drawer';
+import MenuItem from '@mui/material/MenuItem';
+import TextField from '@mui/material/TextField';
 import type { Place, PlaceRating } from '@tripatlas/core/types';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
+import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { CoordinateStatus, readCoordinateSource } from './coords/CoordinateStatus.js';
 import {
   CoordinatePickerDialog,
@@ -58,16 +62,6 @@ export interface PlaceDetailPanelProps {
   onRemoveFromDay: () => void;
 }
 
-/** 字段行骨架：标签 + 控件。 */
-function FieldRow({ label, children }: { label: string; children: ReactNode }): JSX.Element {
-  return (
-    <label className="ta-form-field">
-      <span className="ta-form-field__label">{label}</span>
-      {children}
-    </label>
-  );
-}
-
 /**
  * 草稿输入：本地 state 跟随外部真源，**失焦 / 回车**才提交一次。
  *
@@ -84,22 +78,23 @@ function DraftField(props: {
   useEffect(() => setDraft(field.value), [field.value, field.testId]);
 
   return (
-    <FieldRow label={field.label}>
-      <input
-        className="ta-form-input"
-        data-testid={field.testId}
-        value={draft}
-        placeholder={field.placeholder ?? ''}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => onCommit(field.key, draft)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            onCommit(field.key, draft);
-          }
-        }}
-      />
-    </FieldRow>
+    <TextField
+      fullWidth
+      size="small"
+      label={field.label}
+      value={draft}
+      placeholder={field.placeholder ?? ''}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => onCommit(field.key, draft)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          onCommit(field.key, draft);
+        }
+      }}
+      inputProps={{ 'data-testid': field.testId }}
+      sx={{ mb: 1.25 }}
+    />
   );
 }
 
@@ -114,20 +109,29 @@ function SelectField(props: {
 }): JSX.Element {
   const { field, onCommit } = props;
   return (
-    <FieldRow label={field.label}>
-      <select
-        className="ta-form-input"
-        data-testid={field.testId}
-        value={field.value}
-        onChange={(event) => onCommit(field.key, event.target.value)}
-      >
-        {field.options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </FieldRow>
+    <TextField
+      select
+      fullWidth
+      size="small"
+      label={field.label}
+      value={field.value}
+      onChange={(event) => onCommit(field.key, String(event.target.value))}
+      SelectProps={{
+        displayEmpty: true,
+        renderValue: (selected) =>
+          field.options.find((option) => option.value === selected)?.label ??
+          field.options[0]?.label ??
+          '',
+        inputProps: { 'data-testid': field.testId },
+      }}
+      sx={{ mb: 1.25 }}
+    >
+      {field.options.map((option) => (
+        <MenuItem key={option.value} value={option.value}>
+          {option.label}
+        </MenuItem>
+      ))}
+    </TextField>
   );
 }
 
@@ -135,6 +139,7 @@ function SelectField(props: {
 export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
   const { open, dayNo, place, rating, onClose, onAttrsChange, onRatingChange, onRemoveFromDay } =
     props;
+  const narrow = useIsNarrowViewport();
   const [coordOpen, setCoordOpen] = useState(false);
 
   // 切换地点或关闭面板时收起坐标弹层，避免把上一个地点的编辑带到新地点。
@@ -179,17 +184,20 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
   return (
     <>
       <Drawer
-        anchor="right"
+        anchor={narrow ? 'bottom' : 'right'}
         open={open && place !== null}
         onClose={onClose}
-        PaperProps={{ className: 'ta-place-drawer' }}
+        PaperProps={{
+          className: narrow ? 'ta-place-drawer ta-place-drawer--bottom' : 'ta-place-drawer',
+        }}
       >
         <div className="ta-place-panel" data-testid="place-detail-panel">
+          {narrow ? <div className="ta-sheet-handle" aria-hidden="true" /> : null}
           <div className="ta-place-panel__head">
             <strong className="ta-place-panel__title">地点详情</strong>
             <span className="ta-place-panel__day">第 {dayNo} 天</span>
           </div>
-          <div className="ta-place-panel__hint">改完点别处或按回车就会保存到这一版行程。</div>
+          <div className="ta-place-panel__hint">修改会自动保存到当前行程；点「完成」收起面板。</div>
 
           {place ? (
             <>
@@ -225,7 +233,7 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
 
           <div className="ta-place-panel__foot">
             <Button
-              variant="outlined"
+              variant="text"
               color="inherit"
               data-testid="place-remove-from-day"
               onClick={onRemoveFromDay}
@@ -233,8 +241,13 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
             >
               从这天移除
             </Button>
-            <Button variant="text" data-testid="place-detail-close" onClick={onClose}>
-              关闭
+            <Button
+              variant="contained"
+              data-testid="place-detail-close"
+              onClick={onClose}
+              sx={{ ml: 'auto' }}
+            >
+              完成
             </Button>
           </div>
         </div>

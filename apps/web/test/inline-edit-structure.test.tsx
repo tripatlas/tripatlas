@@ -14,7 +14,7 @@
  * 因为那才是用户看到的结果，也顺带证明"结构改动确实走回了同源渲染器"。
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 vi.mock('../src/services/http/onlineApi', () => ({
@@ -65,6 +65,23 @@ function spotAt(container: HTMLElement, dayNo: number, index: number): HTMLEleme
   const spot = spots[index];
   if (!spot) throw new Error(`第 ${dayNo} 天没有第 ${index} 个看点`);
   return spot;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** 模拟手机窄屏视口（≤768px）。 */
+function stubNarrowViewport(): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('max-width: 768px'),
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  }));
 }
 
 describe('结构级就地编辑', () => {
@@ -263,6 +280,34 @@ describe('结构级就地编辑', () => {
     expect(freshSpotEdit).not.toBeNull();
     fireEvent.click(freshSpotEdit as HTMLElement);
     expect(screen.getByTestId('place-detail-panel')).toBeTruthy();
+  });
+
+  it('手机窄屏：添加地点与详情面板都改为底部抽屉并显示拖拽条', () => {
+    stubNarrowViewport();
+    const { container } = renderTab();
+
+    const card = container.querySelector('article.daycard[data-d="2"]')!;
+    fireEvent.click(within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID));
+    const addPanel = screen.getByTestId('add-place-panel');
+    const addPaper = addPanel.closest('.MuiDrawer-paper');
+    expect(addPaper?.className).toContain('ta-place-drawer--bottom');
+    expect(addPanel.querySelector('.ta-sheet-handle')).not.toBeNull();
+    // 平台下拉默认下午，可切换时段并提交。
+    const slot = screen.getByTestId(ADD_PLACE_SLOT_TESTID) as HTMLInputElement;
+    expect(slot.value).toBe('afternoon');
+    fireEvent.change(slot, { target: { value: 'evening' } });
+    fireEvent.change(screen.getByTestId(ADD_PLACE_INPUT_TESTID), {
+      target: { value: '古城夜市' },
+    });
+    fireEvent.click(screen.getByTestId(ADD_PLACE_CONFIRM_TESTID));
+    expect(screen.queryByTestId(ADD_PLACE_INPUT_TESTID)).toBeNull();
+    const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
+    expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent).toContain('古城夜市');
+
+    fireEvent.click(spotAt(container, 1, 1));
+    const placePanel = screen.getByTestId('place-detail-panel');
+    expect(placePanel.closest('.MuiDrawer-paper')?.className).toContain('ta-place-drawer--bottom');
+    expect(placePanel.querySelector('.ta-sheet-handle')).not.toBeNull();
   });
 
   it('退出编辑模式后行编辑图标与添加地点图标一起消失', async () => {
