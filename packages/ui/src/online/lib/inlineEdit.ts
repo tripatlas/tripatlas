@@ -229,6 +229,24 @@ export function attachInlineEdit(
 
   let dragSource: DragSource | null = null;
   let suppressClick = false;
+  /** 触屏拖拽结束后短暂吞掉补发的 click（时间戳毫秒）。 */
+  let pointerSuppressClickUntil = 0;
+  /** 触屏长按拖拽状态（鼠标仍走原生 HTML5 drag/drop）。 */
+  let pointerDrag: {
+    pointerId: number;
+    source: DragSource;
+    spot: HTMLElement | null;
+    startX: number;
+    startY: number;
+    x: number;
+    y: number;
+    active: boolean;
+    timer: unknown;
+    ghost: HTMLElement | null;
+    dropTarget: Element | null;
+  } | null = null;
+  const POINTER_HOLD_MS = 320;
+  const POINTER_SLOP_PX = 8;
   let activeInput: HTMLInputElement | null = null;
   let activeNote: {
     dayNo: number;
@@ -620,8 +638,9 @@ export function attachInlineEdit(
     // 地点 chip：拖拽结束后的那次 click 不算"点选"，否则一拖就弹详情栏。
     const spot = resolveSpot(target, options.getData);
     if (spot && spot.index >= 0) {
-      if (suppressClick) {
+      if (suppressClick || Date.now() < pointerSuppressClickUntil) {
         suppressClick = false;
+        pointerSuppressClickUntil = 0;
         return;
       }
       options.onSelectPlace(spot.dayNo, spot.placeKey);
@@ -692,20 +711,15 @@ export function attachInlineEdit(
     }
   };
 
-  /** 落点：同天 → 重排；跨天 → 移动。 */
-  const onDrop = (event: DragEvent): void => {
-    const source = dragSource;
-    dragSource = null;
-    if (!source) return;
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-
+  /** 把拖拽源落到目标元素上：同天 → 重排；跨天 → 移动到目标天末尾。 */
+  const applyDrop = (source: DragSource, target: Element | null): void => {
+    if (!target) return;
     const overSpot = target.closest('.spot[data-key]');
-    const card = overSpot?.closest('article.daycard[data-d]') ?? target.closest('article.daycard[data-d]');
+    const card =
+      overSpot?.closest('article.daycard[data-d]') ?? target.closest('article.daycard[data-d]');
     if (!card) return;
     const toDayNo = Number(card.getAttribute('data-d'));
     if (!Number.isInteger(toDayNo) || toDayNo < 1) return;
-    event.preventDefault();
 
     if (toDayNo !== source.dayNo) {
       options.onMoveToDay(source.dayNo, source.placeKey, toDayNo);
@@ -720,6 +734,185 @@ export function attachInlineEdit(
     const toIndex = targetKey === '' ? day.place_keys.length - 1 : day.place_keys.indexOf(targetKey);
     if (toIndex < 0 || toIndex === source.index) return;
     options.onReorder(toDayNo, source.index, toIndex);
+  };
+
+  /** 落点：同天 → 重排；跨天 → 移动。 */
+  const onDrop = (event: DragEvent): void => {
+    const source = dragSource;
+    dragSource = null;
+    if (!source) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    // 合法落点才 preventDefault（与 dragover 的允许规则保持一致）。
+    const overSpot = target.closest('.spot[data-key]');
+    const card = overSpot?.closest('article.daycard[data-d]') ?? target.closest('article.daycard[data-d]');
+    if (!card) return;
+    event.preventDefault();
+    applyDrop(source, target);
+  };
+
+  /** 触屏拖拽：清掉高亮、ghost、计时器与拖拽 class。 */
+  const clearPointerDragVisuals = (state: NonNullable<typeof pointerDrag>): void => {
+    if (state.timer !== null) {
+      globalThis.clearTimeout(state.timer as ReturnType<typeof globalThis.setTimeout>);
+      state.timer = null;
+    }
+    state.ghost?.remove();
+    state.ghost = null;
+    state.spot?.classList.remove(DRAGGING_CLASS);
+    state.dropTarget?.classList.remove('ti-edit-drop-target');
+    state.dropTarget = null;
+    try {
+      if (state.spot?.hasPointerCapture?.(state.pointerId)) {
+        state.spot.releasePointerCapture(state.pointerId);
+      }
+    } catch {
+      // 某些环境不支持 pointer capture：忽略。
+    }
+  };
+
+  const cancelPointerDrag = (): void => {
+    if (!pointerDrag) return;
+    const state = pointerDrag;
+    pointerDrag = null;
+    clearPointerDragVisuals(state);
+  };
+
+  /** 触屏拖拽中给指针下方的合法落点加高亮。 */
+  const setPointerDropTarget = (state: NonNullable<typeof pointerDrag>, x: number, y: number): void => {
+    const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null;
+    const target = hit
+      ? (hit.closest('.spot[data-key]') ?? hit.closest('article.daycard[data-d]'))
+      : null;
+    if (state.dropTarget === target) return;
+    state.dropTarget?.classList.remove('ti-edit-drop-target');
+    state.dropTarget = target;
+    if (target && !target.classList.contains(DRAGGING_CLASS)) {
+      target.classList.add('ti-edit-drop-target');
+    }
+  };
+
+  /** 触屏拖拽靠近上下边缘时自动滚动页面/行程容器。 */
+  const autoScrollForPointer = (y: number): void => {
+    const edge = 84;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+    let delta = 0;
+    if (y < edge) delta = -14;
+    else if (viewportHeight > 0 && y > viewportHeight - edge) delta = 14;
+    if (delta === 0) return;
+    const scroller = root.scrollHeight > root.clientHeight ? root : document.scrollingElement;
+    if (scroller && typeof scroller.scrollBy === 'function') scroller.scrollBy(0, delta);
+    else if (scroller) scroller.scrollTop += delta;
+  };
+
+  /** 触屏长按开始拖拽：创建跟手 ghost、标记源 chip。 */
+  const activatePointerDrag = (state: NonNullable<typeof pointerDrag>): void => {
+    state.active = true;
+    state.timer = null;
+    suppressClick = true;
+    state.spot?.classList.add(DRAGGING_CLASS);
+    try {
+      state.spot?.setPointerCapture?.(state.pointerId);
+    } catch {
+      // 同上：拿不到 pointer capture 时仍可按坐标判定落点。
+    }
+    try {
+      navigator.vibrate?.(8);
+    } catch {
+      // 不支持震动：忽略。
+    }
+    const ghost = document.createElement('div');
+    ghost.className = 'ti-edit-drag-ghost';
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.textContent = state.spot?.textContent?.trim() || state.source.placeKey;
+    positionGhost(ghost, state.x, state.y);
+    document.body.appendChild(ghost);
+    state.ghost = ghost;
+    setPointerDropTarget(state, state.x, state.y);
+  };
+
+  const positionGhost = (ghost: HTMLElement, x: number, y: number): void => {
+    ghost.style.left = `${x}px`;
+    ghost.style.top = `${y}px`;
+  };
+
+  const onPointerDown = (event: PointerEvent): void => {
+    if (event.pointerType === 'mouse') return;
+    if (event.pointerType === 'pen' && event.button !== 0) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest(`[${INJECTED_ATTRIBUTE}]`)) return;
+    const source = resolveSpot(target, options.getData);
+    if (!source || source.index < 0) return;
+    cancelPointerDrag();
+    // 新手势开始：清掉上一轮吞点击标记，避免误吞本次轻点。
+    suppressClick = false;
+    pointerSuppressClickUntil = 0;
+    const spot = target.closest<HTMLElement>('.spot[data-key]');
+    const x = event.clientX ?? 0;
+    const y = event.clientY ?? 0;
+    const state: NonNullable<typeof pointerDrag> = {
+      pointerId: event.pointerId ?? 1,
+      source,
+      spot,
+      startX: x,
+      startY: y,
+      x,
+      y,
+      active: false,
+      timer: null,
+      ghost: null,
+      dropTarget: null,
+    };
+    state.timer = globalThis.setTimeout(() => {
+      if (pointerDrag !== state) return;
+      activatePointerDrag(state);
+    }, POINTER_HOLD_MS);
+    pointerDrag = state;
+  };
+
+  const onPointerMove = (event: PointerEvent): void => {
+    const state = pointerDrag;
+    if (!state || (event.pointerId !== undefined && event.pointerId !== state.pointerId)) return;
+    const x = event.clientX ?? 0;
+    const y = event.clientY ?? 0;
+    if (!state.active) {
+      const moved = Math.hypot(x - state.startX, y - state.startY);
+      if (moved > POINTER_SLOP_PX) cancelPointerDrag();
+      return;
+    }
+    if (event.cancelable) event.preventDefault();
+    state.x = x;
+    state.y = y;
+    if (state.ghost) positionGhost(state.ghost, x, y);
+    setPointerDropTarget(state, x, y);
+    autoScrollForPointer(y);
+  };
+
+  const onPointerEnd = (event: PointerEvent): void => {
+    const state = pointerDrag;
+    if (!state || (event.pointerId !== undefined && event.pointerId !== state.pointerId)) return;
+    const wasActive = state.active;
+    const x = event.clientX ?? state.x;
+    const y = event.clientY ?? state.y;
+    pointerDrag = null;
+    clearPointerDragVisuals(state);
+    if (!wasActive) return;
+    pointerSuppressClickUntil = Date.now() + 800;
+    suppressClick = true;
+    if (event.type === 'pointercancel') return;
+    const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null;
+    applyDrop(state.source, hit);
+  };
+
+  /** 触屏拖拽期间阻止页面滚动（仅激活后；普通滑动不受影响）。 */
+  const onTouchMove = (event: TouchEvent): void => {
+    if (pointerDrag?.active && event.cancelable) event.preventDefault();
+  };
+
+  /** 长按弹出的浏览器菜单在拖拽期间屏蔽。 */
+  const onContextMenu = (event: Event): void => {
+    if (pointerDrag?.active) event.preventDefault();
   };
 
   /**
@@ -747,6 +940,12 @@ export function attachInlineEdit(
   root.addEventListener('dragover', onDragOver);
   root.addEventListener('drop', onDrop);
   root.addEventListener('dragend', onDragEnd);
+  root.addEventListener('pointerdown', onPointerDown);
+  root.addEventListener('pointermove', onPointerMove);
+  root.addEventListener('pointerup', onPointerEnd);
+  root.addEventListener('pointercancel', onPointerEnd);
+  root.addEventListener('touchmove', onTouchMove, { passive: false });
+  root.addEventListener('contextmenu', onContextMenu);
 
   // 首次装饰 + 渲染器重画后自动重装（筛选 / 编辑都会整体替换 `#daylist`）。
   decorate();
@@ -757,12 +956,19 @@ export function attachInlineEdit(
 
   return () => {
     disposed = true;
+    cancelPointerDrag();
     root.removeEventListener('click', onClick);
     root.removeEventListener('mousedown', onMouseDown);
     root.removeEventListener('dragstart', onDragStart);
     root.removeEventListener('dragover', onDragOver);
     root.removeEventListener('drop', onDrop);
     root.removeEventListener('dragend', onDragEnd);
+    root.removeEventListener('pointerdown', onPointerDown);
+    root.removeEventListener('pointermove', onPointerMove);
+    root.removeEventListener('pointerup', onPointerEnd);
+    root.removeEventListener('pointercancel', onPointerEnd);
+    root.removeEventListener('touchmove', onTouchMove);
+    root.removeEventListener('contextmenu', onContextMenu);
     if (observer) {
       observer.disconnect();
       observer = null;
@@ -777,7 +983,7 @@ export function attachInlineEdit(
     for (const spot of root.querySelectorAll('.spot[data-key]')) {
       spot.removeAttribute('draggable');
       spot.removeAttribute(DRAGGABLE_ATTRIBUTE);
-      spot.classList.remove(DRAGGING_CLASS);
+      spot.classList.remove(DRAGGING_CLASS, 'ti-edit-drop-target');
     }
     // 编辑图标已撤掉；操作容器若还留着定位图标就保留，否则回收并去掉编辑态留白。
     for (const card of root.querySelectorAll(`.${ROW_EDITING_CLASS}`)) {
