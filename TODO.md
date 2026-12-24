@@ -12,7 +12,6 @@
 - [ ] 多应用实例与共享限流。
 - [ ] 附件断点续传与分块上传（保持 5 MiB 单请求上限）。
 - [ ] 多人实时协作：服务端事件推送（SSE/WebSocket 等）驱动的近实时协作；当前采用前台定时同步与本地变更去抖同步。
-- [ ] 不做后台常驻同步、常驻 Worker 或依赖服务端推送；仅在前台按 [docs/sync-design.md](docs/sync-design.md) 的触发时机进行本地变更去抖与定时同步，退后台立即停止。
 - [ ] PC 桌面端（Windows / macOS / Linux）：以 Android 为功能基线，暂不纳入当前方案。当前 `apps/desktop` 仅为 Tauri 2 在线 Web 壳，后续按以下任务重构：
   - [ ] 删除现有 Tauri 在线 Web 壳旧代码：移除 `apps/desktop/src-tauri`、`host.js`、Tauri 配置与构建脚本、相关静态测试、依赖引用及文档中的 Tauri 桌面壳说明。
   - [ ] 技术选型改为 Electron + TypeScript 共享本地客户端运行时：主进程承载本地 SQLite、文件、安全存储与同步 HTTP，渲染进程复用共享 UI 与共享本地客户端服务层；不要求用户安装 Node，不启动本地 HTTP 服务，不复制业务规则。

@@ -1,9 +1,9 @@
 /**
  * 已同步计划的冲突与手动同步入口。
  * ---------------------------------------------------------------
- * 只在已绑定同步空间且存在未解决冲突时显示冲突图标；
- * 移动端有同步端口时同时提供手动同步图标（同步后刷新冲突数量）；
- * Web 无同步端口，不显示同步图标。
+ * 只在已绑定同步空间时显示：存在未解决冲突时显示冲突入口；只要注入了同步端口
+ * 就显示手动同步图标（无冲突时也可立即同步并给出结果反馈）。Web 无同步端口，
+ * 不显示同步图标。
  */
 
 import { useState } from 'react';
@@ -31,6 +31,7 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
   const location = useLocation();
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState('');
+  const [syncHint, setSyncHint] = useState('');
   const enabled = Boolean(planId && syncBound);
   const state = useAsyncData<OnlineSyncConflict[]>(
     () => (enabled ? services.plans.listSyncConflicts(planId) : Promise.resolve([])),
@@ -44,15 +45,25 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
 
   const count = state.data?.length ?? 0;
   const syncPort = services.sync;
-  if (count === 0) return null;
+  if (!enabled || (!syncPort && count === 0)) return null;
 
   const handleSync = async (): Promise<void> => {
     if (!syncPort || syncing) return;
     setSyncing(true);
     setSyncError('');
+    setSyncHint('');
     try {
-      await syncPort.syncNow({ reason: 'manual' });
+      const result = await syncPort.syncNow({ reason: 'manual' });
       state.reload();
+      if (result.failure) {
+        setSyncError(result.failure.message);
+      } else if (result.changedPlanIds.length === 0) {
+        if (result.pushedOps === 0 && result.pulledOps === 0 && result.acceptedAcks === 0) {
+          setSyncHint('已是最新，没有需要同步的更改。');
+        } else {
+          setSyncHint(`同步完成：推送 ${result.pushedOps} 条，拉取 ${result.pulledOps} 条。`);
+        }
+      }
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : '同步失败，请重试');
     } finally {
@@ -81,12 +92,13 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
           </Tooltip>
         ) : null}
         {syncPort ? (
-          <Tooltip title="立即同步">
+          <Tooltip title={syncing ? '正在同步…' : '立即同步'}>
             <span>
               <IconButton
                 size="small"
                 aria-label="立即同步"
-                disabled={syncing || state.loading}
+                aria-busy={syncing}
+                disabled={syncing}
                 onClick={() => void handleSync()}
                 data-testid="sync-conflict-sync"
               >
@@ -101,6 +113,13 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
         autoHideDuration={3200}
         message={`同步失败：${syncError}`}
         onClose={() => setSyncError('')}
+        sx={{ bottom: { xs: 76, sm: 24 } }}
+      />
+      <Snackbar
+        open={Boolean(syncHint)}
+        autoHideDuration={2400}
+        message={syncHint}
+        onClose={() => setSyncHint('')}
         sx={{ bottom: { xs: 76, sm: 24 } }}
       />
     </>
