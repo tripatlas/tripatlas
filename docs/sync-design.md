@@ -486,7 +486,7 @@
 - 拆分三套清单：`BACKUP_TABLES/BACKUP_COLUMNS`（备份导出白名单）、`SYNC_TABLES`（同步元数据：绑定、副本身份、绑定代次、发件箱、已应用操作、ack 回执、游标、冲突、快照元数据、blob 缓存状态、私有草稿账本与游标）、`RESET_TABLES`（清空/恢复时清理范围）；同步元数据不写入 `meta`。
 - `clearAll`、`importSnapshot`、`WorkspaceService` 与 `DataService` 两条清空入口统一清理同步表与同步凭证。
 - 备份导出剥离账号 ID：`plan_members.user_id` 导出为空、`plans.owner_user_id` 导出为本地占位或由 owner 成员重推、`created_by` 统一为计划内成员 ID；恢复与清空清理同步表与凭证。备份导出 `formatVersion: 2`，恢复只接受版本 2；备份不导出 `drafts.author_account_id`，恢复后草稿归属为空（下次绑定时认领）。
-- 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，单版本基线一次建好当前结构，并同步更新三套表清单与测试。统一数据模型以 `plans.active_version_id` 单一指针表示生效版本，成员账号链接拆分为 `plan_members` 与 `plan_member_accounts`，附件统一模型包含 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（长期约束见 §9.6）。
+- 本地结构由 `packages/local-data` 的 `LOCAL_MIGRATIONS` 管理，已发布的迁移版本不修改，结构变更追加迁移版本并同步更新三套表清单与测试。统一数据模型以 `plans.active_version_id` 单一指针表示生效版本，成员账号链接拆分为 `plan_members` 与 `plan_member_accounts`，附件统一模型包含 `sha256`/`deleted_at`，账单按同步修订模型固化金额、币种、汇率、分摊与附件 ID 集，`expenses.receipts_json` 为派生投影列（长期约束见 §9.6）。
 
 ### 9.2 客户端凭证存储与本地数据保护
 
@@ -526,7 +526,7 @@
 - 彻底清除前引用预检：`collectPlanPurgeReferences` 盘点未撤销冻结分享、未采纳草稿的基准版本引用与已采纳草稿的落成版本引用（覆盖编号版本与未封存快照）；普通软删除时已自动撤销全部公开/冻结分享链接（恢复不重新生效），owner 彻底删除（统一 `POST /api/plans/:planId/purge` 与已绑定 `sync-commands/purge`）在预检存在阻塞引用时返回 `409 CONFLICT`（`reason=purge_references_unresolved`）并写失败审计，不直接删除仍被引用的版本行；回收站过期自动清除在存在任一阻塞引用时跳过并记录告警与跳过审计。
 - 统一模型：`plan_members` 只存同步档案（`role`、`display_name`、`avatar_url`、`joined_at`、`seq`、`status`），账号联系信息拆分到 `plan_member_accounts`（`user_id`、`contact_type`、`contact_value`）；备份不导出真实账号 ID 与账号链接，`created_by` 使用计划内成员 ID。`receipts` 为统一附件模型（`file_name`、`sha256`、`byte_size`、`deleted_at`），`expenses.receipts_json` 是活跃 `receipts` 的派生投影列，命令层不直接写入；账单修订固化金额、币种、汇率、分摊与附件 ID 集。
 - `importLevel`：同步寄存器、导入与命令层要求显式提供 `L0`–`L3` 之一，缺失或非法值拒绝导入/迁移并回滚，不设默认值、不静默归一。
-- 本地迁移与备份：`LOCAL_MIGRATIONS` 以单版本基线定义当前结构；备份格式 `formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，恢复只接受版本 `2` 并拒绝其它版本。恢复校验每个附件的大小、大小上限（5 MiB）与 SHA-256，拒绝重复/未知/矛盾文件与哈希不一致；恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
+- 本地迁移与备份：`LOCAL_MIGRATIONS` 保留已发布基线并按版本追加结构迁移；备份格式 `formatVersion: 2` 用 `missingFiles` 显式记录元数据存在但内容未取回的附件，恢复只接受版本 `2` 并拒绝其它版本。恢复校验每个附件的大小、大小上限（5 MiB）与 SHA-256，拒绝重复/未知/矛盾文件与哈希不一致；恢复与清空共用 `RESET_TABLES`（`SYNC_TABLES` + 本地业务表）在单事务内清空后回填，得到未绑定空间。
 - Android 本地数据保护：`allowBackup="false"`，`dataExtractionRules` 与 `fullBackupContent` 排除云备份和设备迁移；升级迁移前用 `VACUUM INTO` 生成副本并移入 `no_backup` 目录（按前缀保留最近 3 份），迁移失败停止启动并保留原库与副本。同步凭证使用 `sync:<instanceId>[:<spaceId>]:<accountId>:<key>` 命名空间，`clearSyncCredentials` 只删除指定或全部 `sync:` 前缀键，不触碰 `ai.*` 等 AI Key；原生安全存储删除同步 `commit()` 落盘。
 - 本地驱动与启动恢复：Android 优先社区 SQLite 驱动、失败回退原生插件，Node 驱动用于测试与工具，驱动与迁移契约测试使用同一套断言；启动时重置维护标记并清理孤立临时文件与无引用附件/blob 缓存，不阻塞业务读取。
 

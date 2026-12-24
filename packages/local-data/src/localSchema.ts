@@ -1,8 +1,8 @@
 /**
- * 本地数据库结构基线（SQLite）。
+ * 本地数据库迁移（SQLite）。
  *
- * 当前结构在单个基线迁移内一次建好；业务表与同步元数据表同库，备份仅导出业务表。
- * 结构变更直接更新此基线与对应测试。
+ * 已发布的迁移版本不修改；后续结构变更追加新的迁移版本，并同步更新表清单与测试。
+ * 业务表与同步元数据表同库，备份仅导出业务表。
  */
 import type { Migration } from './migrations.js';
 
@@ -368,7 +368,7 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 2,
-    name: 'ai_config_profiles',
+    name: 'schema_updates',
     statements: [
       `CREATE TABLE ai_configs (
         id TEXT PRIMARY KEY NOT NULL,
@@ -391,12 +391,6 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE ai_jobs ADD COLUMN config_id TEXT`,
       `CREATE UNIQUE INDEX idx_local_ai_configs_enabled ON ai_configs (enabled) WHERE enabled = 1`,
       `CREATE INDEX idx_local_ai_jobs_config ON ai_jobs (config_id, created_at DESC)`,
-    ],
-  },
-  {
-    version: 3,
-    name: 'private_drafts',
-    statements: [
       `ALTER TABLE drafts ADD COLUMN updated_at TEXT`,
       `ALTER TABLE drafts ADD COLUMN reply TEXT`,
       `ALTER TABLE drafts ADD COLUMN expires_at TEXT`,
@@ -420,12 +414,6 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
         updated_at TEXT NOT NULL
       )`,
       `CREATE INDEX idx_local_drafts_author ON drafts (author_account_id, plan_id)`,
-    ],
-  },
-  {
-    version: 4,
-    name: 'archive_metadata',
-    statements: [
       `ALTER TABLE itinerary_versions ADD COLUMN archive_kind TEXT`,
       `ALTER TABLE itinerary_versions ADD COLUMN archive_name TEXT`,
       `ALTER TABLE itinerary_versions ADD COLUMN archive_trigger TEXT`,
