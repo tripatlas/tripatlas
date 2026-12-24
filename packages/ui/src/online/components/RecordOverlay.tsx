@@ -23,6 +23,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
 import { money } from '../lib/format.js';
+import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
 import {
@@ -368,7 +369,10 @@ export function RecordOverlay({
           const tag = `day:${dayNo}`;
           latest.current.onOpenChange(latest.current.openKey === tag ? '' : tag);
         });
-        foot.appendChild(dayButton);
+        // 「记一笔（当天）」固定在「添加地点」之前，避免两个叠加层注入顺序不同导致按钮左右互换。
+        const addPlaceButton = foot.querySelector(`[data-testid="${ADD_PLACE_TESTID}"]`);
+        if (addPlaceButton) foot.insertBefore(dayButton, addPlaceButton);
+        else foot.appendChild(dayButton);
       }
       const dayOpen = latest.current.openKey === `day:${dayNo}`;
       const dayLabel = dayOpen ? '收起当天' : '记一笔（当天）';

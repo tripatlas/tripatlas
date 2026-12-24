@@ -108,6 +108,53 @@ describe('bound plan draft editing and archive creation', () => {
     expect(applied.status).toBe(200);
     expect(applied.body?.auto_archive_id).toBeTruthy();
     expect(applied.body?.draft?.status).toBe('adopted');
+
+    const afterApply = await harness
+      .request()
+      .get(`/api/plans/${plan.planId}/itinerary`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(afterApply.status).toBe(200);
+    expect(JSON.stringify(afterApply.body.data)).toContain('D1 出发（草稿）');
+
+    // 立即撤销应用：恢复应用前的自动存档，当前行程回到应用前，并保留刚被替换内容的自动存档。
+    const undoApply = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/itinerary/archives/${applied.body.auto_archive_id}/restore`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({});
+    expect(undoApply.status).toBe(200);
+    expect(undoApply.body?.auto_archive_id).toBeTruthy();
+    expect(JSON.stringify(undoApply.body.version.data)).not.toContain('D1 出发（草稿）');
+    const afterUndo = await harness
+      .request()
+      .get(`/api/plans/${plan.planId}/itinerary`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(afterUndo.status).toBe(200);
+    expect(JSON.stringify(afterUndo.body.data)).not.toContain('D1 出发（草稿）');
+
+    // 自动存档保留为命名存档，再删除该命名存档并从列表消失。
+    const promoted = await harness
+      .request()
+      .post(`/api/plans/${plan.planId}/itinerary/archives/${undoApply.body.auto_archive_id}/promote`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: '撤销前自动留档' });
+    expect(promoted.status).toBe(200);
+    expect(promoted.body).toMatchObject({
+      archive_kind: 'named',
+      archive_name: '撤销前自动留档',
+    });
+
+    const removed = await harness
+      .request()
+      .delete(`/api/plans/${plan.planId}/itinerary/archives/${promoted.body.id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(removed.status).toBe(204);
+    const listedAfterDelete = await harness
+      .request()
+      .get(`/api/plans/${plan.planId}/itinerary/archives`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(listedAfterDelete.status).toBe(200);
+    expect(JSON.stringify(listedAfterDelete.body.archives)).not.toContain('撤销前自动留档');
   });
 
   it('saves consecutive current-itinerary snapshots using the active snapshot as base', async () => {

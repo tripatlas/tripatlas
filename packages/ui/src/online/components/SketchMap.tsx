@@ -221,6 +221,7 @@ export function SketchMap({
   const [activeSegmentId, setActiveSegmentId] = useState('');
   const [dragging, setDragging] = useState(false);
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
+  const [failedTiles, setFailedTiles] = useState<ReadonlySet<string>>(() => new Set());
 
   const sketchRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -622,21 +623,31 @@ export function SketchMap({
           data-testid="map-sketch-view"
         >
           <div className="ta-sketch__tiles">
-            {tiles.map((tile) => (
-              <img
-                key={tile.key}
-                alt=""
-                src={tile.href}
-                referrerPolicy="no-referrer"
-                draggable={false}
-                style={{
-                  left: tile.left,
-                  top: tile.top,
-                  width: tile.size,
-                  height: tile.size,
-                }}
-              />
-            ))}
+            {tiles
+              .filter((tile) => !failedTiles.has(tile.href))
+              .map((tile) => (
+                <img
+                  key={tile.key}
+                  alt=""
+                  src={tile.href}
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  onError={() => {
+                    setFailedTiles((prev) => {
+                      if (prev.has(tile.href)) return prev;
+                      const next = new Set(prev);
+                      next.add(tile.href);
+                      return next;
+                    });
+                  }}
+                  style={{
+                    left: tile.left,
+                    top: tile.top,
+                    width: tile.size,
+                    height: tile.size,
+                  }}
+                />
+              ))}
           </div>
           <svg
             ref={svgRef}

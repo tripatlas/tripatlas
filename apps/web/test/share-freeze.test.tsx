@@ -1,4 +1,9 @@
-﻿import { TestAppProviders, withTestServices } from './support/webHarness';
+﻿import {
+  TestAppProviders,
+  TestSession,
+  webOnlineServices,
+  withTestServices,
+} from './support/webHarness';
 /**
  * 分享出口与快照语义（§2.10）+ 分享页地图开关。
  * ---------------------------------------------------------------
@@ -12,7 +17,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
 const TeamTab = withTestServices(SharedTeamTab);
-import { PlanDetailPage } from '@tripatlas/ui/online';
+import { OnlineServicesProvider, PlanDetailPage } from '@tripatlas/ui/online';
 import { SharePage as SharedSharePage } from '@tripatlas/ui/online';
 const SharePage = withTestServices(SharedSharePage);
 import { getPublicPlan } from '../src/services/http/onlineApi';
@@ -22,7 +27,7 @@ import { toCreateShareLinkBody } from '../src/services/http/share';
 import { persistSession } from './support/data/session';
 import { fakeServer } from './support/fakeServer';
 import { buildEditTrip } from './support/editHarness';
-import type { Permissions } from '@tripatlas/ui/online';
+import type { OnlineServices, Permissions } from '@tripatlas/ui/online';
 import type { PublicPlanDTO } from '@tripatlas/ui/online';
 
 // 只替换分享相关的两三个函数；其余（getPlan / listMembers / getItineraryBundle）保持真实，
@@ -287,6 +292,74 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
     fireEvent.click(trigger);
     expect(await screen.findByTestId('copy-share-link')).toBeTruthy();
     expect(screen.queryByText(/下载单文件/)).toBeNull();
+  });
+
+  function renderDetailWithSync(status: { pendingCount: number; openConflictCount: number }) {
+    const readStatus = vi.fn(async () => status);
+    const sync = { readStatus } as unknown as NonNullable<OnlineServices['sync']>;
+    render(
+      <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/itinerary`]}>
+        <TestSession>
+          <OnlineServicesProvider services={{ ...webOnlineServices, sync }}>
+            <Routes>
+              <Route path="/plans/:planId/:tab" element={<PlanDetailPage />} />
+            </Routes>
+          </OnlineServicesProvider>
+        </TestSession>
+      </MemoryRouter>,
+    );
+    return { readStatus };
+  }
+
+  it('本机有待同步修改或冲突时拒绝创建分享链接并说明原因', async () => {
+    vi.mocked(listShareLinks).mockClear();
+    vi.mocked(createShareLink).mockClear();
+    const { readStatus } = renderDetailWithSync({ pendingCount: 2, openConflictCount: 1 });
+
+    fireEvent.click(await screen.findByTestId('export-button'));
+    fireEvent.click(await screen.findByTestId('copy-share-link'));
+
+    await waitFor(() => expect(readStatus).toHaveBeenCalledTimes(1));
+    expect((await screen.findByTestId('share-copy-notice')).textContent).toBe(
+      '本机还有2 条修改待同步、1 个冲突待处理（可能包含其他计划），请先完成同步后再创建分享链接',
+    );
+    expect(listShareLinks).not.toHaveBeenCalled();
+    expect(createShareLink).not.toHaveBeenCalled();
+  });
+
+  it('同步状态干净时允许创建冻结当前行程的分享链接', async () => {
+    vi.mocked(listShareLinks).mockClear();
+    vi.mocked(listShareLinks).mockResolvedValue([]);
+    vi.mocked(createShareLink).mockClear();
+    vi.mocked(createShareLink).mockResolvedValue({
+      id: 'sl_1',
+      plan_id: PLAN_ID,
+      token: 'tok_1',
+      url: 'http://localhost/s/tok_1',
+      include_budget: true,
+      show_members: false,
+      include_notes: true,
+      has_password: false,
+      view_count: 0,
+      revoked: false,
+      created_at: NOW,
+      created_by: '',
+      mode: 'frozen',
+      frozen_version_id: 'iv_share',
+      show_map: true,
+    });
+    const { readStatus } = renderDetailWithSync({ pendingCount: 0, openConflictCount: 0 });
+
+    fireEvent.click(await screen.findByTestId('export-button'));
+    fireEvent.click(await screen.findByTestId('copy-share-link'));
+
+    await waitFor(() => expect(readStatus).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(createShareLink).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(createShareLink).mock.calls[0]?.[1]).toMatchObject({
+      mode: 'frozen',
+      include_budget: true,
+      show_map: true,
+    });
   });
 });
 

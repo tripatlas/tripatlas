@@ -119,6 +119,24 @@ function makeServices() {
     activeDetail: null,
   }));
   const listArchives = vi.fn(async () => [NAMED, AUTO]);
+  const createArchive = vi.fn(
+    async (_planId: string, input: { name: string; note?: string }): Promise<ItineraryVersionDetail> => ({
+      ...makeDetail(NAMED),
+      id: 'arc_created',
+      archive_name: input.name,
+      ...(input.note ? { note: input.note } : {}),
+    }),
+  );
+  const promoteArchive = vi.fn(
+    async (_planId: string, archiveId: string, name: string): Promise<ItineraryVersionDetail> => ({
+      ...makeDetail(NAMED),
+      id: archiveId,
+      archive_kind: 'named',
+      archive_name: name,
+      archive_trigger: undefined,
+    }),
+  );
+  const deleteArchive = vi.fn(async (): Promise<void> => undefined);
   const restoreArchive = vi.fn(async (_planId: string, archiveId: string) => ({
     version: makeDetail(NAMED),
     auto_archive_id: archiveId === 'arc_named' ? 'arc_before_restore' : null,
@@ -132,7 +150,10 @@ function makeServices() {
       ...base.itinerary,
       getItineraryBundle,
       listArchives,
+      createArchive,
+      promoteArchive,
       restoreArchive,
+      deleteArchive,
     },
     expenses: {
       ...base.expenses,
@@ -140,7 +161,16 @@ function makeServices() {
       listExpensesAll: vi.fn(async () => []),
     },
   };
-  return { services, getPlanRecord, getItineraryBundle, listArchives, restoreArchive };
+  return {
+    services,
+    getPlanRecord,
+    getItineraryBundle,
+    listArchives,
+    createArchive,
+    promoteArchive,
+    restoreArchive,
+    deleteArchive,
+  };
 }
 
 function renderPage(services: OnlineServices): void {
@@ -218,5 +248,107 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     await waitFor(() => expect(getItineraryBundle.mock.calls.length).toBeGreaterThan(bundleCallsBefore));
     await waitFor(() => expect(getPlanRecord.mock.calls.length).toBeGreaterThan(planCallsBefore));
     await waitFor(() => expect(listArchives.mock.calls.length).toBeGreaterThan(archivesCallsBefore));
+  });
+
+  it('将当前行程存为命名存档：空名称不可提交，成功提交名称与备注并刷新列表', async () => {
+    const { services, createArchive, listArchives } = makeServices();
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    await screen.findByTestId('archive-item-arc_named');
+    const before = listArchives.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId('archive-create-open'));
+    const input = await screen.findByTestId('archive-name-input');
+    const confirm = screen.getByTestId('archive-name-confirm') as HTMLButtonElement;
+    expect((input as HTMLInputElement).value).toContain(PLAN.title);
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(confirm.disabled).toBe(true);
+
+    fireEvent.change(input, { target: { value: '出发定稿' } });
+    fireEvent.change(screen.getByTestId('archive-note-input'), {
+      target: { value: '已确认酒店与路线' },
+    });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+
+    await waitFor(() =>
+      expect(createArchive).toHaveBeenCalledWith(PLAN.id, {
+        name: '出发定稿',
+        note: '已确认酒店与路线',
+      }),
+    );
+    expect((await screen.findByTestId('archives-notice')).textContent).toContain('已存为存档');
+    await waitFor(() => expect(screen.queryByTestId('archive-name-dialog')).toBeNull());
+    await waitFor(() => expect(listArchives.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('自动存档可保留为命名存档：弹窗预填名称并调用 promoteArchive', async () => {
+    const { services, promoteArchive } = makeServices();
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    await screen.findByTestId('archive-item-arc_named');
+    fireEvent.click(screen.getByTestId('archives-auto-toggle'));
+    await screen.findByTestId('archive-item-arc_auto');
+
+    fireEvent.click(screen.getByTestId('archive-promote-arc_auto'));
+    const input = (await screen.findByTestId('archive-name-input')) as HTMLInputElement;
+    expect(input.value).toBe('自动存档');
+    fireEvent.change(input, { target: { value: '应用草稿前留档' } });
+    fireEvent.click(screen.getByTestId('archive-name-confirm'));
+
+    await waitFor(() =>
+      expect(promoteArchive).toHaveBeenCalledWith(PLAN.id, 'arc_auto', '应用草稿前留档'),
+    );
+    expect((await screen.findByTestId('archives-notice')).textContent).toContain('已保留为存档');
+    await waitFor(() => expect(screen.queryByTestId('archive-name-dialog')).toBeNull());
+  });
+
+  it('删除命名存档需确认，成功后提示并刷新列表', async () => {
+    const { services, deleteArchive, listArchives } = makeServices();
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    await screen.findByTestId('archive-item-arc_named');
+    const before = listArchives.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId('archive-delete-arc_named'));
+    const dialog = await screen.findByTestId('archive-delete-dialog');
+    expect(dialog.textContent).toContain('出发前定稿');
+    fireEvent.click(screen.getByTestId('archive-delete-cancel'));
+    expect(deleteArchive).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('archive-delete-arc_named'));
+    fireEvent.click(await screen.findByTestId('archive-delete-confirm'));
+    await waitFor(() => expect(deleteArchive).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
+    expect((await screen.findByTestId('archives-notice')).textContent).toContain('已删除存档');
+    await waitFor(() => expect(listArchives.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('创建与删除失败时保留现场并可重试', async () => {
+    const { services, createArchive, deleteArchive } = makeServices();
+    createArchive.mockRejectedValueOnce(new Error('没有写入权限'));
+    deleteArchive.mockRejectedValueOnce(new Error('存档已被删除'));
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    await screen.findByTestId('archive-item-arc_named');
+
+    fireEvent.click(screen.getByTestId('archive-create-open'));
+    fireEvent.change(await screen.findByTestId('archive-name-input'), {
+      target: { value: '重试的存档' },
+    });
+    fireEvent.click(screen.getByTestId('archive-name-confirm'));
+    expect((await screen.findByTestId('archive-name-error')).textContent).toContain('没有写入权限');
+    expect(screen.getByTestId('archive-name-input')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('archive-name-confirm'));
+    await waitFor(() => expect(createArchive).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId('archive-name-dialog')).toBeNull());
+
+    fireEvent.click(screen.getByTestId('archive-delete-arc_named'));
+    fireEvent.click(await screen.findByTestId('archive-delete-confirm'));
+    expect((await screen.findByTestId('archives-error')).textContent).toContain('存档已被删除');
+    expect(screen.getByTestId('archive-item-arc_named')).toBeTruthy();
   });
 });

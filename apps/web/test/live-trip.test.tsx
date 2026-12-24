@@ -122,6 +122,7 @@ function Harness({
   });
   return (
     <div>
+      {live.loading ? null : <span data-testid="live-ready" hidden />}
       <TripSurface
         data={trip}
         hostRef={hostRef}
@@ -255,6 +256,51 @@ describe('记一笔 · 三级小计', () => {
         second.container.querySelector(`[data-live-node="${spotKey}"] [data-testid="record-skipped"]`),
       ).not.toBeNull();
     });
+  });
+
+  it('页脚「记一笔（当天）」始终排在「添加地点」之前，叠加层重挂不交换按钮顺序', async () => {
+    const { container } = render(<Harness trip={trip} />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="live-ready"]')).not.toBeNull();
+      expect(
+        container.querySelector('article.daycard[data-d="1"] .dayfoot [data-testid="record-day-button"]'),
+      ).toBeTruthy();
+    });
+
+    // 生产环境中「添加地点」由就地编辑叠加层维护；渲染器重画页脚时它也会被清掉后重挂。
+    // 这里用观察器模拟该行为，验证两个叠加层无论谁先重挂，顺序都保持稳定。
+    const ensureAddPlace = (): void => {
+      const foot = container.querySelector<HTMLElement>('article.daycard[data-d="1"] .dayfoot');
+      if (!foot || foot.querySelector('[data-testid="ti-edit-add-place"]')) return;
+      const addPlace = document.createElement('button');
+      addPlace.type = 'button';
+      addPlace.setAttribute('data-testid', 'ti-edit-add-place');
+      addPlace.textContent = '添加地点';
+      foot.appendChild(addPlace);
+    };
+    ensureAddPlace();
+    const observer = new MutationObserver(ensureAddPlace);
+    observer.observe(container, { childList: true, subtree: true });
+
+    try {
+      // 模拟渲染器重画页脚：两个叠加按钮同时丢失，由各自叠加层重新挂载。
+      const foot = container.querySelector<HTMLElement>('article.daycard[data-d="1"] .dayfoot')!;
+      foot.querySelector('[data-testid="record-day-button"]')?.remove();
+      foot.querySelector('[data-testid="ti-edit-add-place"]')?.remove();
+
+      await waitFor(() => {
+        const currentFoot = container.querySelector<HTMLElement>('article.daycard[data-d="1"] .dayfoot')!;
+        const currentRecord = currentFoot.querySelector('[data-testid="record-day-button"]');
+        expect(currentRecord).toBeTruthy();
+        const currentAdd = currentFoot.querySelector('[data-testid="ti-edit-add-place"]');
+        expect(currentAdd).toBeTruthy();
+        expect(
+          currentRecord!.compareDocumentPosition(currentAdd!) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      });
+    } finally {
+      observer.disconnect();
+    }
   });
 
   it('无 expense:create 权限：不注入「记一笔」按钮，但仍显示节点 / 当天小计', async () => {

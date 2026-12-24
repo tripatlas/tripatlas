@@ -42,4 +42,15 @@ describe('示意图交互', () => {
     fireEvent.click(screen.getByRole('button', { name: '回到全程视野' }));
     expect(circleSpan(container)).toBeCloseTo(initial, 5);
   });
+
+  it('底图瓦片加载失败时移除破图占位，只保留点线示意', () => {
+    const { container } = render(<SketchMap payload={PAYLOAD} />);
+    const images = [...container.querySelectorAll<HTMLImageElement>('.ta-sketch__tiles img')];
+    expect(images.length).toBeGreaterThan(0);
+
+    fireEvent.error(images[0]!);
+
+    expect(container.querySelectorAll('.ta-sketch__tiles img').length).toBe(images.length - 1);
+    expect(container.querySelectorAll('circle[data-key]').length).toBe(PAYLOAD.places.length);
+  });
 });

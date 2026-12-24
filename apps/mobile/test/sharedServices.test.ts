@@ -366,6 +366,52 @@ describe('Android 本地共享 UI 服务适配器', () => {
     expect(discarded.status).toBe('discarded');
   });
 
+  it('草稿视图读取当前生效快照：当前行程更新后识别与基准版本的冲突', async () => {
+    const { services } = await setup();
+    const { id: planId } = await services.plans.createPlan({
+      title: '生效快照',
+      origin: '',
+      destinations: [],
+      travelers: 1,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+    });
+    const v1 = await services.itinerary.saveItineraryVersion({
+      planId,
+      trip: tripV1('基准版'),
+      source: 'manual',
+    });
+    const draft = await services.drafts.createDraft(planId, {
+      trip: tripV1('草稿版'),
+      source_channel: 'manual',
+      base_version_id: v1.id,
+    });
+    expect(draft.conflict).toBeNull();
+
+    const v2 = await services.itinerary.saveItineraryVersion({
+      planId,
+      trip: tripV1('当前版'),
+      source: 'manual',
+      mode: 'snapshot',
+    });
+    expect(v2.is_active).toBe(true);
+    expect(v2.id).not.toBe(v1.id);
+    // 编号版本列表不包含当前生效快照，草稿视图必须通过生效快照接口定位当前内容。
+    const versionList = await services.itinerary.listVersions(planId);
+    expect(versionList.some((version) => version.is_active)).toBe(false);
+
+    const viewed = await services.drafts.getDraft(draft.id);
+    expect(viewed.conflict).toEqual({
+      base_version_id: v1.id,
+      current_version_id: v2.id,
+      base_version_no: 1,
+      current_version_no: 0,
+    });
+    expect(viewed.conflict_diff).not.toBeNull();
+  });
+
   it('同步写入桥：草稿采纳与模板实例化在事务内校验权限不重入驱动队列', async () => {
     const { app, services } = await setupSynced();
     const { id: planId } = await services.plans.createPlan({

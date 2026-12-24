@@ -580,7 +580,8 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
       const active = await app.itinerary.getActive(planId);
       return active ? toUiVersionDetail(active) : null;
     },
-    async saveItineraryVersion(input) {      const saved = await app.itinerary.saveVersion(input.planId, {
+    async saveItineraryVersion(input) {
+      const saved = await app.itinerary.saveVersion(input.planId, {
         ...(input.trip !== undefined ? { trip: input.trip } : {}),
         ...(input.ops !== undefined ? { ops: input.ops } : {}),
         ...(input.baseVersionId !== undefined ? { baseVersionId: input.baseVersionId } : {}),
