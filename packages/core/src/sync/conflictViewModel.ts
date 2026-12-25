@@ -39,6 +39,8 @@ export interface SyncRegisterPathDescription {
 export interface SyncConflictCandidateView {
   candidateId: string;
   opId: string;
+  /** 候选来源副本与序号（保留真实来源，供移动端等映射回在线冲突模型）。 */
+  origin?: SyncConflictOriginInput;
   originLabel: string;
   summary: string;
   value: unknown;
@@ -327,6 +329,7 @@ export function buildSyncConflictView(
   const candidates: SyncConflictCandidateView[] = input.candidates.map((candidate) => ({
     candidateId: candidate.opId,
     opId: candidate.opId,
+    ...(candidate.origin ? { origin: candidate.origin } : {}),
     originLabel: `来自副本 ${candidate.origin?.replicaId ?? '未知'} · 第 ${String(candidate.origin?.replicaSeq ?? '?')} 次操作`,
     summary: summarizeSyncConflictValue(descriptor.kind, descriptor.field, candidate.value),
     value: candidate.value,

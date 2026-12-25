@@ -88,7 +88,8 @@ export function ItineraryTab({
     planId,
     plan,
     version,
-    activeVersionId: activeVersionId ?? version?.id ?? null,
+    // 必须传真实生效行 id：activeVersion 为 null 时不能把回退展示的历史版本伪装成生效行。
+    activeVersionId,
     enabled: canEdit,
     onSnapshotSaved: (saved) => {
       void (async () => {
@@ -101,6 +102,10 @@ export function ItineraryTab({
   useEffect(() => {
     setDismissedSaveStatus(null);
   }, [editing.status]);
+
+  useEffect(() => {
+    if (editing.conflict) setDismissedSaveStatus(null);
+  }, [editing.conflict]);
 
   /**
    * 「记一笔」状态。
@@ -161,7 +166,29 @@ export function ItineraryTab({
     );
   }
 
+  /** 生效指针为空：可能由多端并发写入冲突导致，需要去冲突页重新选择生效行程。 */
+  const activeMissing =
+    shell.state.activeVersion === null &&
+    (shell.state.activeConflict === true || shell.state.versions.length > 0);
+
   if (!version) {
+    if (activeMissing) {
+      return (
+        <div className="ta-page" style={{ padding: 20, maxWidth: 720 }}>
+          <div className="ta-notice ta-notice--warning" style={{ marginBottom: 14 }} data-testid="itinerary-active-conflict">
+            当前生效行程因多端并发修改处于冲突状态，需要重新选择生效版本后才能继续查看和编辑。
+          </div>
+          <Button
+            variant="contained"
+            component={Link}
+            to={`/plans/${planId}/conflicts`}
+            data-testid="itinerary-active-conflict-button"
+          >
+            去解决冲突
+          </Button>
+        </div>
+      );
+    }
     return (
       <div className="ta-page" style={{ padding: 20, maxWidth: 720 }}>
         <div className="ta-notice ta-notice--info" style={{ marginBottom: 14 }}>
@@ -182,9 +209,11 @@ export function ItineraryTab({
   const currentTrip = editing.trip ?? version.trip;
   const currentData = editing.data ?? version.data;
 
-  /** 保存状态以悬浮提示呈现：成功自动消失、失败保留到重试或关闭；空闲态不提示。 */
+  /** 保存状态以悬浮提示呈现：成功自动消失、失败保留到重试或关闭；冲突态必须由用户显式选择，不可关闭。 */
+  const inConflict = editing.conflict !== null;
   const showSaveNotice =
-    canEdit && editing.status !== 'idle' && dismissedSaveStatus !== editing.status;
+    canEdit &&
+    (inConflict || (editing.status !== 'idle' && dismissedSaveStatus !== editing.status));
   const saveNotice = showSaveNotice ? (
     <FloatingNotices testId="itinerary-save-bar">
       <FloatingNotice
@@ -192,12 +221,36 @@ export function ItineraryTab({
         tone={editing.status === 'error' ? 'danger' : editing.status === 'saved' ? 'success' : 'info'}
         autoHideMs={editing.status === 'saved' ? 3200 : 0}
         onClose={() => {
+          if (inConflict) return;
           setDismissedSaveStatus(editing.status);
           if (editing.status === 'error') editing.clearError();
         }}
         closeTestId="itinerary-save-dismiss"
         action={
-          editing.status === 'error' && editing.canRetry ? (
+          inConflict ? (
+            <>
+              <Button
+                size="small"
+                variant="text"
+                color="inherit"
+                onClick={() => editing.useRemote()}
+                data-testid="itinerary-edit-use-remote"
+              >
+                使用最新版本
+              </Button>
+              <Button
+                size="small"
+                variant="text"
+                color="inherit"
+                onClick={() => {
+                  void editing.keepLocal();
+                }}
+                data-testid="itinerary-edit-keep-local"
+              >
+                保留我的修改
+              </Button>
+            </>
+          ) : editing.status === 'error' && editing.canRetry ? (
             <Button
               size="small"
               variant="text"
@@ -231,6 +284,25 @@ export function ItineraryTab({
       style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
     >
       {saveNotice}
+
+      {activeMissing ? (
+        <div
+          className="ta-notice ta-notice--warning"
+          style={{ margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
+          data-testid="itinerary-active-conflict"
+        >
+          <span>当前生效行程因多端并发修改处于冲突状态，当前显示的是历史版本（只读）。</span>
+          <Button
+            size="small"
+            variant="outlined"
+            component={Link}
+            to={`/plans/${planId}/conflicts`}
+            data-testid="itinerary-active-conflict-button"
+          >
+            去解决冲突
+          </Button>
+        </div>
+      ) : null}
 
       <ItineraryCanvas
         trip={currentTrip}

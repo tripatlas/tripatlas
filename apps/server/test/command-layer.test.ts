@@ -840,7 +840,8 @@ describe('绑定计划命令层', () => {
       .send({
         command: 'plan.update',
         payload: { origin: '成都' },
-        base_revision_id: String(latest.body['revision']),
+        // 故意带过期的全计划 revision：有字段组令牌时应按字段组令牌判定。
+        base_revision_id: String(baseline.body['revision']),
         base_tokens: { [originPath]: tokens[originPath] },
       });
     expect(staleToken.status).toBe(409);
@@ -850,6 +851,46 @@ describe('绑定计划命令层', () => {
     expect(staleToken.body['error']['details']['expected_token']).toBe(tokens[originPath]);
     expect(staleToken.body['error']['details']['current_token']).toBe(latestTokens[originPath]);
     expect(staleToken.body['error']['details']['current_revision']).toBe(latest.body['revision']);
+
+    // 另一字段变化（revision 前进）后，携带未变化字段的旧令牌仍可写入。
+    const titlePath = planRegisterPath('title');
+    const titleToken = latestTokens[titlePath];
+    const otherField = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'plan.update',
+        payload: { notes: '另一台设备补的备注' },
+        base_revision_id: String(latest.body['revision']),
+        base_tokens: { [planRegisterPath('notes')]: latestTokens[planRegisterPath('notes')] ?? 'absent' },
+      });
+    expect(otherField.status).toBe(200);
+
+    const unrelatedChange = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'plan.update',
+        payload: { title: '只看标题字段' },
+        base_revision_id: String(latest.body['revision']),
+        base_tokens: { [titlePath]: titleToken },
+      });
+    expect(unrelatedChange.status).toBe(200);
+
+    // 无字段组令牌时，过期 revision 仍返回 baseline_stale。
+    const staleRevision = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'plan.update',
+        payload: { origin: '重庆' },
+        base_revision_id: String(latest.body['revision']),
+      });
+    expect(staleRevision.status).toBe(409);
+    expect(staleRevision.body['error']['details']['reason']).toBe('baseline_stale');
 
     const accepted = await harness
       .request()

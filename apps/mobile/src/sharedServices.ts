@@ -496,7 +496,7 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
           register: view.register,
           candidates: view.candidates.map((candidate) => ({
             opId: candidate.opId,
-            origin: { replicaId: 'local', replicaSeq: 0 },
+            origin: candidate.origin ?? { replicaId: 'local', replicaSeq: 0 },
             value: candidate.value,
             ...(candidate.valueHash ? { valueHash: candidate.valueHash } : {}),
           })),

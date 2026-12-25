@@ -224,6 +224,8 @@ export {
   type OnlinePlanDetail,
   type OnlinePlanForm,
   type OnlinePlanSummary,
+  type OnlinePlanSyncBaseline,
+  type OnlinePlanUpdateOptions,
   type OnlinePublicInviteLinkInfo,
   type OnlinePublicInviteLinkStatus,
   type OnlinePublicRegistrationPolicy,

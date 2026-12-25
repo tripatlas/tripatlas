@@ -136,9 +136,12 @@ async function materializePlanRow(
     : existing ? (existing['deleted_at'] as SqlValue ?? null) : null;
 
   const pointerReg = resolvedValue(projection, 'plan/activeVersionId');
+  // 生效指针冲突时必须与服务端投影一致地清空 active_version_id：不能继续把旧生效行当成可编辑的当前行程。
   const activeVersionId: SqlValue = pointerReg.status === 'resolved'
     ? (typeof pointerReg.value === 'string' ? pointerReg.value : null)
-    : existing ? (existing['active_version_id'] as SqlValue ?? null) : projection.activeVersionId;
+    : pointerReg.status === 'conflict'
+      ? null
+      : existing ? (existing['active_version_id'] as SqlValue ?? null) : projection.activeVersionId;
 
   const ownerUserId = columns.owner_user_id
     ?? (existing && typeof existing['owner_user_id'] === 'string' && existing['owner_user_id'].length > 0

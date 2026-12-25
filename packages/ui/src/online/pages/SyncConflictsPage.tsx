@@ -5,7 +5,7 @@
  * 与本地端语义一致；本页只负责拉取冲突、选择候选与调用解决命令。
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -32,7 +32,64 @@ import {
   useSyncPortRefresh,
 } from '../hooks/useRefreshOnFocus.js';
 import { navigateBack } from '../lib/navigation.js';
-import { useOnlineServices, type OnlineSyncConflict } from '../services.js';
+import type { ItineraryVersionDetail } from '../types/domain.js';
+import { useOnlineServices, type OnlineServices, type OnlineSyncConflict } from '../services.js';
+
+/** 生效行程指针冲突的候选预览：把版本 id 还原成版本号、创建时间、备注与每日标题。 */
+function VersionCandidatePreview({
+  planId,
+  versionId,
+  services,
+}: {
+  planId: string;
+  versionId: string;
+  services: OnlineServices;
+}): JSX.Element {
+  const [detail, setDetail] = useState<ItineraryVersionDetail | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setDetail(null);
+    setFailed(false);
+    void services.itinerary
+      .getVersionDetail(planId, versionId)
+      .then((value) => {
+        if (!cancelled) setDetail(value);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [planId, services, versionId]);
+  if (failed) {
+    return (
+      <Typography variant="caption" color="text.secondary" data-testid={`sync-conflict-version-${versionId}`}>
+        无法读取该版本详情（可能已被清理或尚未同步到当前设备），将按版本 ID 保留所选内容。
+      </Typography>
+    );
+  }
+  if (!detail) {
+    return (
+      <Typography variant="caption" color="text.secondary" data-testid={`sync-conflict-version-${versionId}`}>
+        正在读取选中版本的信息…
+      </Typography>
+    );
+  }
+  const days = detail.trip.days
+    .slice(0, 3)
+    .map((day, index) => `D${index + 1} ${day.title || '未命名'}`)
+    .join(' · ');
+  const moreDays = detail.trip.days.length > 3 ? ` 等 ${detail.trip.days.length} 天` : '';
+  return (
+    <Typography variant="caption" component="div" color="text.secondary" data-testid={`sync-conflict-version-${versionId}`}>
+      {detail.kind === 'snapshot' ? '未编号快照' : `版本 v${detail.version_no}`} · 创建于 {detail.created_at}
+      {detail.note ? ` · ${detail.note}` : ''}
+      {days ? ` · ${days}${moreDays}` : ''}
+    </Typography>
+  );
+}
 
 export function SyncConflictsPage(): JSX.Element {
   const { planId = '' } = useParams<{ planId: string }>();
@@ -170,20 +227,29 @@ export function SyncConflictsPage(): JSX.Element {
                           <Typography variant="subtitle2">{candidate.summary}</Typography>
                           <Chip size="small" variant="outlined" label={candidate.originLabel} />
                         </Stack>
-                        <Box
-                          component="pre"
-                          sx={{
-                            m: 0,
-                            p: 1,
-                            maxHeight: 220,
-                            overflow: 'auto',
-                            borderRadius: 1,
-                            bgcolor: 'background.paper',
-                            fontSize: 12,
-                          }}
-                        >
-                          {formatSyncConflictValue(candidate.value)}
-                        </Box>
+                        {view.register === 'plan/activeVersionId' && typeof candidate.value === 'string' ? (
+                          <VersionCandidatePreview planId={planId} versionId={candidate.value} services={services} />
+                        ) : null}
+                        <details>
+                          <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--ta-text-muted, #667085)' }}>
+                            查看原始值
+                          </summary>
+                          <Box
+                            component="pre"
+                            sx={{
+                              m: 0,
+                              mt: 1,
+                              p: 1,
+                              maxHeight: 220,
+                              overflow: 'auto',
+                              borderRadius: 1,
+                              bgcolor: 'background.paper',
+                              fontSize: 12,
+                            }}
+                          >
+                            {formatSyncConflictValue(candidate.value)}
+                          </Box>
+                        </details>
                         <Box>
                           <Button
                             size="small"

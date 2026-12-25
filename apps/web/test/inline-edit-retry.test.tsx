@@ -5,7 +5,8 @@ import { withTestServices } from './support/webHarness';
  * 验收口径：
  * - 自动保存失败：保留本地修改与错误提示，等待用户点「重试」（不自动退避重试）；重试成功后显示已保存；
  * - 网络恢复（online）/ 回到前台：立即重试失败过的保存；
- * - 多端并发冲突（CONFLICT）：拉取最新生效行作基线，保留本地工作副本，等用户点「重试」后再以最新基线保存。
+ * - 多端并发冲突（CONFLICT）：不自动重放覆盖远端；拉取最新生效行作为对照并保留本地工作副本，
+ *   等用户显式选择「使用最新版本」或「保留我的修改」。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -153,7 +154,7 @@ describe('自动保存失败与并发冲突的恢复', () => {
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
   });
 
-  it('并发冲突（CONFLICT）→ 拉取最新生效行作基线，自动用最新基线重放保存', async () => {
+  it('并发冲突（CONFLICT）→ 不自动重放；保留本地修改，等用户选择「保留我的修改」才以最新基线保存', async () => {
     vi.useFakeTimers();
     const latest = makeVersion(buildEditTripV1(), 5);
     bundleMock.mockResolvedValue({
@@ -174,8 +175,18 @@ describe('自动保存失败与并发冲突的恢复', () => {
     });
     await flushAsync();
 
-    // 冲突不静默覆盖：拉取最新生效行作基线，并用本机会话内容自动重放一次保存。
+    // 冲突不静默覆盖、也不自动重放：只拉取最新生效行作对照，本地修改与冲突操作按钮保留。
     expect(bundleMock).toHaveBeenCalledTimes(1);
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('冲突也保留的本地修改');
+    expect(screen.getByTestId('itinerary-edit-error').textContent).toContain('其他设备更新');
+    expect(screen.getByTestId('itinerary-edit-keep-local')).toBeTruthy();
+    expect(screen.getByTestId('itinerary-edit-use-remote')).toBeTruthy();
+    expect(screen.queryByTestId('itinerary-edit-retry')).toBeNull();
+
+    // 用户显式选择保留本地修改后，才以最新生效行为基线重新提交。
+    fireEvent.click(screen.getByTestId('itinerary-edit-keep-local'));
+    await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(2);
     const replay = saveMock.mock.calls[1]![0];
     expect(replay.mode).toBe('snapshot');
@@ -183,8 +194,41 @@ describe('自动保存失败与并发冲突的恢复', () => {
     expect(replay.expectedActiveVersionId).toBe(latest.id);
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('冲突也保留的本地修改');
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-retry')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-keep-local')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+  });
+
+  it('并发冲突（CONFLICT）→ 选择「使用最新版本」丢弃本地修改并展示远端最新内容', async () => {
+    vi.useFakeTimers();
+    const latest = makeVersion(buildEditTripV1(), 5);
+    bundleMock.mockResolvedValue({
+      versions: [],
+      active: { id: latest.id },
+      activeDetail: latest,
+    } as never);
+
+    const { container } = renderTab();
+    const conflict = Object.assign(new Error('行程已被其他修改更新，请刷新后重试'), {
+      code: 'CONFLICT',
+    });
+    saveMock.mockRejectedValueOnce(conflict);
+    editMorning(container, '将被放弃的本地修改');
+
+    await act(async () => {
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+    });
+    await flushAsync();
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('将被放弃的本地修改');
+
+    fireEvent.click(screen.getByTestId('itinerary-edit-use-remote'));
+    await flushAsync();
+
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('飞往大理');
+    expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-keep-local')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-use-remote')).toBeNull();
   });
 });

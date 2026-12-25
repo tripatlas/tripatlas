@@ -10,7 +10,7 @@
  * 计划名称、出发地、目的地、日期、人数始终以本页为准。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -20,7 +20,12 @@ import { PageHeader } from './components/PageHeader.js';
 import PlatformDatePicker from './components/PlatformDatePicker.js';
 import { SyncConflictEntry } from './components/SyncConflictEntry.js';
 import { useAsyncData } from './hooks/useAsyncData.js';
-import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanForm } from './services.js';
+import {
+  useOnlineServices,
+  type OnlinePlanDetail,
+  type OnlinePlanForm,
+  type OnlinePlanSyncBaseline,
+} from './services.js';
 
 /** 偏好标签候选。 */
 const PREFERENCE_TAGS = ['自然', '美食', '温泉', '摄影', '人文', '亲子', '徒步', '小众'] as const;
@@ -74,6 +79,155 @@ function optionalNumber(text: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
+/** 表单字段对应的同步寄存器（字段级并发校验用）。 */
+const FIELD_REGISTERS = {
+  title: 'plan/title',
+  origin: 'plan/origin',
+  destinations: 'plan/destinations',
+  dates: 'plan/dates',
+  travelers: 'plan/travelers',
+  budget: 'plan/budget',
+  preferences: 'plan/preferences',
+  accommodation_standard: 'plan/accommodationStandard',
+  notes: 'plan/notes',
+} as const;
+
+type ProfileRegister = (typeof FIELD_REGISTERS)[keyof typeof FIELD_REGISTERS];
+
+/** 把表单归一为可保存/可比较的规范值。 */
+function normalizeForm(form: FormState): FormState {
+  const min = optionalNumber(form.budget_min);
+  const max = optionalNumber(form.budget_max);
+  return {
+    ...form,
+    title: form.title.trim(),
+    origin: form.origin.trim(),
+    destinations: splitDestinations(form.destinations).join('、'),
+    travelers: String(Math.max(1, optionalNumber(form.travelers) ?? 1)),
+    budget_min: min === undefined ? '' : String(min),
+    budget_max: max === undefined ? '' : String(max),
+    preferences: [...form.preferences],
+    notes: form.notes.trim(),
+  };
+}
+
+/** 求当前表单相对基线的改动：只提交改动字段，并返回涉及的寄存器。 */
+function diffForm(
+  current: FormState,
+  base: FormState,
+): { payload: Partial<OnlinePlanForm>; registers: ProfileRegister[]; normalized: FormState } {
+  const cur = normalizeForm(current);
+  const prev = normalizeForm(base);
+  const payload: Partial<OnlinePlanForm> = {};
+  const registers: ProfileRegister[] = [];
+  if (cur.title !== prev.title) {
+    payload.title = cur.title;
+    registers.push(FIELD_REGISTERS.title);
+  }
+  if (cur.origin !== prev.origin) {
+    payload.origin = cur.origin;
+    registers.push(FIELD_REGISTERS.origin);
+  }
+  if (cur.destinations !== prev.destinations) {
+    payload.destinations = splitDestinations(cur.destinations);
+    registers.push(FIELD_REGISTERS.destinations);
+  }
+  if (cur.date_from !== prev.date_from || cur.date_to !== prev.date_to) {
+    payload.date_from = cur.date_from;
+    payload.date_to = cur.date_to;
+    registers.push(FIELD_REGISTERS.dates);
+  }
+  if (cur.travelers !== prev.travelers) {
+    payload.travelers = Math.max(1, optionalNumber(cur.travelers) ?? 1);
+    registers.push(FIELD_REGISTERS.travelers);
+  }
+  if (cur.budget_min !== prev.budget_min || cur.budget_max !== prev.budget_max) {
+    payload.budget_min = optionalNumber(cur.budget_min);
+    payload.budget_max = optionalNumber(cur.budget_max);
+    registers.push(FIELD_REGISTERS.budget);
+  }
+  if (JSON.stringify([...cur.preferences].sort()) !== JSON.stringify([...prev.preferences].sort())) {
+    payload.preferences = cur.preferences;
+    registers.push(FIELD_REGISTERS.preferences);
+  }
+  if (cur.accommodation_standard !== prev.accommodation_standard) {
+    payload.accommodation_standard = cur.accommodation_standard;
+    registers.push(FIELD_REGISTERS.accommodation_standard);
+  }
+  if (cur.notes !== prev.notes) {
+    payload.notes = cur.notes;
+    registers.push(FIELD_REGISTERS.notes);
+  }
+  return { payload, registers, normalized: cur };
+}
+
+/** 把本地已保存字段合并进基线/远端表单：只覆盖传入寄存器对应的字段。 */
+function mergeSavedFields(base: FormState, saved: FormState, registers: readonly ProfileRegister[]): FormState {
+  const next: FormState = { ...base, preferences: [...base.preferences] };
+  for (const register of registers) {
+    switch (register) {
+      case FIELD_REGISTERS.title:
+        next.title = saved.title;
+        break;
+      case FIELD_REGISTERS.origin:
+        next.origin = saved.origin;
+        break;
+      case FIELD_REGISTERS.destinations:
+        next.destinations = saved.destinations;
+        break;
+      case FIELD_REGISTERS.dates:
+        next.date_from = saved.date_from;
+        next.date_to = saved.date_to;
+        break;
+      case FIELD_REGISTERS.travelers:
+        next.travelers = saved.travelers;
+        break;
+      case FIELD_REGISTERS.budget:
+        next.budget_min = saved.budget_min;
+        next.budget_max = saved.budget_max;
+        break;
+      case FIELD_REGISTERS.preferences:
+        next.preferences = [...saved.preferences];
+        break;
+      case FIELD_REGISTERS.accommodation_standard:
+        next.accommodation_standard = saved.accommodation_standard;
+        break;
+      case FIELD_REGISTERS.notes:
+        next.notes = saved.notes;
+        break;
+    }
+  }
+  return next;
+}
+
+/** 取寄存器对应的基线令牌（缺失视为 absent）。 */
+function pickBaseTokens(
+  tokens: Record<string, string>,
+  registers: readonly ProfileRegister[],
+): Record<string, string> {
+  return Object.fromEntries(registers.map((register) => [register, tokens[register] ?? 'absent']));
+}
+
+/** 显式资料冲突：远端最新资料 + 最新基线（无令牌实现时为 null）。 */
+interface ProfileConflict {
+  message: string;
+  remotePlan: OnlinePlanDetail;
+  remoteBaseline: OnlinePlanSyncBaseline | null;
+}
+
+/** 判断错误是否为可显式解决的并发冲突（其余错误只展示消息）。 */
+function isPlanConflictError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false;
+  const err = cause as { code?: unknown; details?: { reason?: unknown } };
+  if (err.code === 'CONFLICT') return true;
+  const reason = err.details?.reason;
+  return typeof reason === 'string' && reason.startsWith('baseline_');
+}
+
+function causeMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
 /** 资料补充页。 */
 export function PlanProfilePage(): JSX.Element {
   const services = useOnlineServices();
@@ -89,11 +243,47 @@ export function PlanProfilePage(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [conflict, setConflict] = useState<ProfileConflict | null>(null);
+  /** 当前表单对应的服务端基线表单（只在首次加载 / 成功保存 / 采用远端时更新）。 */
+  const baselineFormRef = useRef<FormState | null>(null);
+  /** 字段级令牌基线与修订号（无令牌实现时为 null，走保存前远端比对）。 */
+  const baselineRef = useRef<{ revision: number | undefined; tokens: Record<string, string> | null }>({
+    revision: plan?.revision,
+    tokens: null,
+  });
+  const hydratedPlanIdRef = useRef<string | null>(null);
 
-  // 计划加载完成后灌入表单（只在首次/换计划时）。
+  // 计划首次加载（或切换计划）时灌入表单与基线；后续重新获取计划不覆盖正在编辑的表单。
   useEffect(() => {
-    if (plan) setForm(toForm(plan));
-  }, [plan]);
+    if (!plan || hydratedPlanIdRef.current === planId) return;
+    hydratedPlanIdRef.current = planId;
+    const initial = toForm(plan);
+    baselineFormRef.current = initial;
+    baselineRef.current = { revision: plan.revision, tokens: null };
+    setForm(initial);
+    setError(null);
+    setSaved(false);
+    setConflict(null);
+  }, [plan, planId]);
+
+  // 加载字段级基线令牌（服务端在线实现提供；移动端/未绑定没有此方法）。
+  useEffect(() => {
+    // 必须等表单已按当前计划灌入基线后再取令牌，避免把令牌配到空基线上。
+    if (!plan || !planId || hydratedPlanIdRef.current !== planId) return undefined;
+    if (typeof services.plans.getPlanSyncBaseline !== 'function') return undefined;
+    let cancelled = false;
+    void services.plans
+      .getPlanSyncBaseline(planId)
+      .then((baseline) => {
+        if (cancelled || !baseline || hydratedPlanIdRef.current !== planId) return;
+        if (baselineRef.current.tokens !== null) return;
+        baselineRef.current = { revision: baseline.revision, tokens: baseline.tokens };
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [plan, planId, services]);
 
   const patch = (next: Partial<FormState>): void => {
     setForm((prev) => (prev ? { ...prev, ...next } : prev));
@@ -110,8 +300,88 @@ export function PlanProfilePage(): JSX.Element {
     });
   };
 
+  /** 用字段令牌保存改动寄存器；成功后只刷新本次保存寄存器的令牌，未编辑字段保留加载时令牌。 */
+  const saveWithTokens = async (
+    payload: Partial<OnlinePlanForm>,
+    registers: ProfileRegister[],
+    normalized: FormState,
+    baseForm: FormState,
+    meta: { revision: number | undefined; tokens: Record<string, string> },
+    thenGo: boolean,
+  ): Promise<void> => {
+    await services.plans.updatePlan(planId, payload, {
+      ...(meta.revision !== undefined ? { baseRevision: String(meta.revision) } : {}),
+      baseTokens: pickBaseTokens(meta.tokens, registers),
+    });
+    let nextRevision = meta.revision;
+    let nextTokens = meta.tokens;
+    if (typeof services.plans.getPlanSyncBaseline === 'function') {
+      try {
+        const fresh = await services.plans.getPlanSyncBaseline(planId);
+        if (fresh) {
+          nextRevision = fresh.revision;
+          nextTokens = { ...meta.tokens };
+          for (const register of registers) {
+            if (fresh.tokens[register] !== undefined) nextTokens[register] = fresh.tokens[register]!;
+          }
+        }
+      } catch {
+        // 刷新令牌失败：清掉已保存寄存器的令牌，后续保存该字段会用 absent 触发一次显式冲突，而不是静默覆盖。
+        nextTokens = { ...meta.tokens };
+        for (const register of registers) delete nextTokens[register];
+      }
+    }
+    baselineRef.current = { revision: nextRevision, tokens: nextTokens };
+    baselineFormRef.current = mergeSavedFields(baseForm, normalized, registers);
+    setConflict(null);
+    setError(null);
+    setSaved(true);
+    if (thenGo) navigate(`/plans/${planId}/itinerary`);
+  };
+
+  /** 无字段令牌（移动端/未绑定）保存：远端最新资料只合并非冲突字段，本地只提交改动的字段。 */
+  const saveWithoutTokens = async (
+    payload: Partial<OnlinePlanForm>,
+    registers: ProfileRegister[],
+    normalized: FormState,
+    remoteForm: FormState,
+    formAtCall: FormState,
+    thenGo: boolean,
+  ): Promise<void> => {
+    await services.plans.updatePlan(planId, payload);
+    const merged = mergeSavedFields(remoteForm, normalized, registers);
+    baselineFormRef.current = merged;
+    setConflict(null);
+    setError(null);
+    setSaved(true);
+    // 保存期间用户未继续改动时，把未编辑字段同步为远端最新值，避免下一次保存把旧值当成新改动写回。
+    setForm((prev) =>
+      prev === null ? prev : JSON.stringify(prev) === JSON.stringify(formAtCall) ? merged : prev,
+    );
+    if (thenGo) navigate(`/plans/${planId}/itinerary`);
+  };
+
+  /** 进入显式冲突：拉取远端最新资料与最新基线，保留用户表单等待选择。 */
+  const enterConflict = async (cause: unknown): Promise<void> => {
+    try {
+      const remotePlan = await services.plans.getPlan(planId);
+      if (!remotePlan) throw new Error('计划不存在或已被删除');
+      const remoteBaseline =
+        typeof services.plans.getPlanSyncBaseline === 'function'
+          ? await services.plans.getPlanSyncBaseline(planId).catch(() => null)
+          : null;
+      setConflict({
+        message: `这份资料已在其他设备更新。可以载入最新资料，或仅用我的修改覆盖我改过的字段。（${causeMessage(cause)}）`,
+        remotePlan,
+        remoteBaseline,
+      });
+    } catch {
+      setError(causeMessage(cause));
+    }
+  };
+
   const handleSave = async (thenGo: boolean): Promise<void> => {
-    if (!form) return;
+    if (!form || busy) return;
     const title = form.title.trim();
     if (!title) {
       setError('计划名称不能为空');
@@ -121,28 +391,117 @@ export function PlanProfilePage(): JSX.Element {
       setError('返回日期不能早于出发日期');
       return;
     }
+    const baseForm = baselineFormRef.current;
+    if (!baseForm) return;
+    const diff = diffForm(form, baseForm);
+    if (diff.registers.length === 0) {
+      setSaved(true);
+      setError(null);
+      setConflict(null);
+      if (thenGo) navigate(`/plans/${planId}/itinerary`);
+      return;
+    }
+    const currentForm = form;
     setBusy(true);
     setError(null);
     try {
-      const payload: Partial<OnlinePlanForm> = {
-        title,
-        origin: form.origin.trim(),
-        destinations: splitDestinations(form.destinations),
-        date_from: form.date_from,
-        date_to: form.date_to,
-        travelers: Math.max(1, optionalNumber(form.travelers) ?? 1),
-        budget_min: optionalNumber(form.budget_min),
-        budget_max: optionalNumber(form.budget_max),
-        preferences: form.preferences,
-        accommodation_standard: form.accommodation_standard,
-        notes: form.notes.trim(),
-      };
-
-      await services.plans.updatePlan(planId, payload);
-      setSaved(true);
-      if (thenGo) navigate(`/plans/${planId}/itinerary`);
+      const tokens = baselineRef.current.tokens;
+      if (tokens !== null) {
+        await saveWithTokens(
+          diff.payload,
+          diff.registers,
+          diff.normalized,
+          baseForm,
+          { revision: baselineRef.current.revision, tokens },
+          thenGo,
+        );
+        return;
+      }
+      // 无字段令牌：保存前取远端最新资料，只有「本地也改了同一寄存器」才进入显式冲突。
+      const latest = await services.plans.getPlan(planId);
+      if (!latest) throw new Error('计划不存在或已被删除');
+      const latestForm = toForm(latest);
+      const remoteChanged = diffForm(latestForm, baseForm);
+      if (remoteChanged.registers.some((register) => diff.registers.includes(register))) {
+        setConflict({
+          message: '这份资料已在其他设备更新。可以载入最新资料，或仅用我的修改覆盖我改过的字段。',
+          remotePlan: latest,
+          remoteBaseline: null,
+        });
+        return;
+      }
+      await saveWithoutTokens(diff.payload, diff.registers, diff.normalized, latestForm, currentForm, thenGo);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (isPlanConflictError(cause)) await enterConflict(cause);
+      else setError(causeMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 冲突选择：载入远端最新资料，丢弃本地未保存修改。 */
+  const resolveUseRemote = async (): Promise<void> => {
+    if (!conflict || busy) return;
+    setBusy(true);
+    try {
+      let baseline = conflict.remoteBaseline;
+      if (!baseline && typeof services.plans.getPlanSyncBaseline === 'function') {
+        baseline = await services.plans.getPlanSyncBaseline(planId).catch(() => null);
+      }
+      const remoteForm = toForm(conflict.remotePlan);
+      baselineFormRef.current = remoteForm;
+      baselineRef.current = {
+        revision: baseline?.revision ?? conflict.remotePlan.revision,
+        tokens: baseline ? baseline.tokens : null,
+      };
+      setForm(remoteForm);
+      setConflict(null);
+      setError(null);
+      setSaved(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 冲突选择：只把本地改过的字段覆盖到最新基线上（不碰远端改动的其他字段）。 */
+  const resolveKeepLocal = async (): Promise<void> => {
+    if (!conflict || !form || busy) return;
+    const baseForm = baselineFormRef.current;
+    if (!baseForm) return;
+    const diff = diffForm(form, baseForm);
+    if (diff.registers.length === 0) {
+      setConflict(null);
+      return;
+    }
+    const currentForm = form;
+    setBusy(true);
+    setError(null);
+    try {
+      if (conflict.remoteBaseline) {
+        await saveWithTokens(
+          diff.payload,
+          diff.registers,
+          diff.normalized,
+          baseForm,
+          {
+            revision: conflict.remoteBaseline.revision,
+            tokens: conflict.remoteBaseline.tokens,
+          },
+          false,
+        );
+      } else {
+        await saveWithoutTokens(
+          diff.payload,
+          diff.registers,
+          diff.normalized,
+          toForm(conflict.remotePlan),
+          currentForm,
+          false,
+        );
+      }
+    } catch (cause) {
+      if (isPlanConflictError(cause)) await enterConflict(cause);
+      else setError(causeMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -306,8 +665,33 @@ export function PlanProfilePage(): JSX.Element {
           />
         </div>
 
+        {conflict ? (
+          <div className="ta-notice ta-notice--warning" style={{ marginTop: 14 }} data-testid="profile-conflict">
+            <div>{conflict.message}</div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+              <Button
+                size="small"
+                variant="outlined"
+                disabled={busy}
+                onClick={() => void resolveUseRemote()}
+                data-testid="profile-use-remote"
+              >
+                使用最新资料
+              </Button>
+              <Button
+                size="small"
+                variant="contained"
+                disabled={busy}
+                onClick={() => void resolveKeepLocal()}
+                data-testid="profile-keep-local"
+              >
+                用我的修改覆盖
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {error ? (
-          <div className="ta-notice ta-notice--danger" style={{ marginTop: 14 }}>
+          <div className="ta-notice ta-notice--danger" style={{ marginTop: 14 }} data-testid="profile-error">
             {error}
           </div>
         ) : null}

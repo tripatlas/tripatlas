@@ -30,8 +30,10 @@ export interface TripShellState {
   versionId: string | null;
   /** 当前**生效**的版本摘要（服务端 `is_active`）。 */
   activeVersion: ItineraryVersionSummary | null;
-  /** 是否正在查看历史版本（查看的 ≠ 生效的）。 */
+  /** 是否正在查看历史版本（查看的 ≠ 生效的；没有生效版本时也视为非生效只读）。 */
   isViewingHistory: boolean;
+  /** 当前生效指针是否因多端并发写入而处于冲突（activeVersion 为 null 且存在 plan/activeVersionId 冲突）。 */
+  activeConflict?: boolean;
   /** 正在落回退版本。 */
   restoring: boolean;
   /** 日期筛选（null = 全部日期）。 */
@@ -106,6 +108,7 @@ export function useTripShell(
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [activeConflict, setActiveConflict] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
   /** 竞态序号（只与自己的上一次请求比较）。 */
@@ -134,6 +137,7 @@ export function useTripShell(
       setActiveDetail(null);
       setVersion(null);
       setVersionId(null);
+      setActiveConflict(false);
       setLoading(false);
       setError(null);
       return;
@@ -146,6 +150,18 @@ export function useTripShell(
     try {
       const bundle = await services.itinerary.getItineraryBundle(planId);
       if (seq !== bundleSeqRef.current) return;
+      // 生效指针为空时确认是否由并发冲突导致（决定展示「重新选择生效行程」而不是「还没有行程」）。
+      let pointerConflict = false;
+      if (bundle.active === null && typeof services.plans.listSyncConflicts === 'function') {
+        try {
+          const conflicts = await services.plans.listSyncConflicts(planId);
+          if (seq !== bundleSeqRef.current) return;
+          pointerConflict = conflicts.some((item) => item.register === 'plan/activeVersionId');
+        } catch {
+          pointerConflict = false;
+        }
+      }
+      setActiveConflict(pointerConflict);
       const previousActiveId = activeIdRef.current;
       const nextActiveId = bundle.active?.id ?? null;
       const activeChanged = nextActiveId !== previousActiveId;
@@ -328,7 +344,7 @@ export function useTripShell(
   }, [planId, version, reload, services]);
 
   const isViewingHistory = useMemo(
-    () => Boolean(version && activeVersion && version.id !== activeVersion.id),
+    () => Boolean(version && (!activeVersion || version.id !== activeVersion.id)),
     [version, activeVersion],
   );
 
@@ -339,6 +355,7 @@ export function useTripShell(
       versionId,
       activeVersion,
       isViewingHistory,
+      activeConflict,
       restoring,
       dayFilter,
       collapsed,

@@ -230,19 +230,40 @@ function fieldBaseTokens(baseline: SyncBaseline, registers: readonly string[]): 
   return tokens;
 }
 
+/** 读取计划资料编辑基线：未绑定返回 null。 */
+export async function getPlanSyncBaseline(
+  planId: string,
+): Promise<{ revision: number; tokens: Record<string, string> } | null> {
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (!baseline) return null;
+  return { revision: baseline.revision, tokens: baseline.tokens ?? {} };
+}
+
+export interface PlanFileUpdateOptions {
+  /** 打开表单时读到的基线 revision。 */
+  baseRevision?: string;
+  /** 打开表单时读到的字段组令牌（仅包含本次要改的寄存器）。 */
+  baseTokens?: Record<string, string>;
+}
+
 async function executePlanUpdateCommand(
   planId: string,
   prepared: PlanUpdateCommandPayload,
   baseline: SyncBaseline,
+  options?: PlanFileUpdateOptions,
 ): Promise<void> {
   if (prepared.registers.length === 0) return;
+  const tokens: Record<string, string> = {};
+  for (const register of prepared.registers) {
+    tokens[register] = options?.baseTokens?.[register] ?? baseline.tokens?.[register] ?? 'absent';
+  }
   await executeSyncCommand(
     planId,
     'plan.update',
     prepared.payload,
-    String(baseline.revision),
+    options?.baseRevision ?? String(baseline.revision),
     undefined,
-    fieldBaseTokens(baseline, prepared.registers),
+    tokens,
   );
 }
 
@@ -253,18 +274,22 @@ async function executePlanUpdateCommand(
  * 未绑定计划走旧 PATCH；若 PATCH 时并发进入绑定（PLAN_BOUND_COMMAND_ONLY），
  * 重新读取基线后改走命令，不做 GET 计划合并读改写。
  */
-export async function updatePlan(planId: string, patch: Partial<PlanForm>): Promise<void> {
+export async function updatePlan(
+  planId: string,
+  patch: Partial<PlanForm>,
+  options?: PlanFileUpdateOptions,
+): Promise<void> {
   const prepared = toPlanUpdateCommandPayload(patch);
   const baseline = await readOptionalSyncBaseline(planId);
   if (baseline) {
-    await executePlanUpdateCommand(planId, prepared, baseline);
+    await executePlanUpdateCommand(planId, prepared, baseline, options);
     return;
   }
   try {
     await planApi.update(planId, patch);
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
-    await executePlanUpdateCommand(planId, prepared, await getSyncBaseline(planId));
+    await executePlanUpdateCommand(planId, prepared, await getSyncBaseline(planId), options);
   }
 }
 

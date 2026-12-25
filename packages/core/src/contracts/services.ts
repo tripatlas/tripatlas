@@ -115,6 +115,18 @@ export interface OnlinePlanDetail {
   revision?: number;
 }
 
+/** 计划资料编辑的字段级同步基线（绑定计划用于检测打开页面后的并发修改）。 */
+export interface OnlinePlanSyncBaseline {
+  revision: number;
+  tokens: Record<string, string>;
+}
+
+/** 计划资料更新选项：携带打开表单时捕获的同步基线时，仅当所改字段组发生变化才报冲突。 */
+export interface OnlinePlanUpdateOptions {
+  baseRevision?: string;
+  baseTokens?: Record<string, string>;
+}
+
 /** 已同步计划的并发冲突候选（来自命令层冲突接口，完整保留原值）。 */
 export interface OnlineSyncConflictCandidate {
   opId: string;
@@ -282,7 +294,13 @@ export interface SharedPlanServices {
   listPlans(sort?: 'created_at' | 'start_date'): Promise<OnlinePlanSummary[]>;
   getPlan(planId: string): Promise<OnlinePlanDetail | undefined>;
   getPlanRecord(planId: string): Promise<Plan | undefined>;
-  updatePlan(planId: string, patch: Partial<OnlinePlanForm>): Promise<void>;
+  /** 可选：读取计划资料编辑所需的字段级同步基线；未绑定或不支持时返回 null。 */
+  getPlanSyncBaseline?(planId: string): Promise<OnlinePlanSyncBaseline | null>;
+  updatePlan(
+    planId: string,
+    patch: Partial<OnlinePlanForm>,
+    options?: OnlinePlanUpdateOptions,
+  ): Promise<void>;
   deletePlan(planId: string): Promise<void>;
   restorePlan(planId: string): Promise<void>;
   transferOwnership(planId: string, toMemberId: string): Promise<void>;

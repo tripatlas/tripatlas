@@ -4,6 +4,7 @@
  */
 import {
   type OnlinePlanForm,
+  type OnlinePlanUpdateOptions,
   type OnlinePublicPlanDTO,
   type OnlineServices,
 } from '@tripatlas/ui/online';
@@ -36,8 +37,13 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => onlineApi.listPlans(sort)),
     getPlan: (planId: string) => guarded(() => onlineApi.getPlan(planId)),
     getPlanRecord: (planId: string) => guarded(() => onlineApi.getPlan(planId)),
-    updatePlan: (planId: string, patch: Partial<OnlinePlanForm>) =>
-      guarded(() => onlineApi.updatePlan(planId, patch)),
+    getPlanSyncBaseline: (planId: string) =>
+      guarded(() => onlineApi.getPlanSyncBaseline(planId)),
+    updatePlan: (
+      planId: string,
+      patch: Partial<OnlinePlanForm>,
+      options?: OnlinePlanUpdateOptions,
+    ) => guarded(() => onlineApi.updatePlan(planId, patch, options)),
     deletePlan: (planId: string) => guarded(() => onlineApi.deletePlan(planId)),
     restorePlan: (planId: string) => guarded(() => onlineApi.restorePlan(planId)),
     transferOwnership: (planId: string, toMemberId: string) =>

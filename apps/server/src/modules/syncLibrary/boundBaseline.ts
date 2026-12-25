@@ -108,7 +108,11 @@ export function assertBoundCommandBaseline(input: BaselineCheckInput): void {
       '已绑定计划的写入必须携带基线令牌 base_revision_id',
     );
   }
-  if (token !== currentEtag && token !== String(currentRevision)) {
+  // 携带字段组令牌时按字段组校验：其他寄存器（如另一台设备改的账单/成员）变化
+  // 只会推进全计划 revision，不应连带拒绝本次与这些字段无关的写入。
+  // 未携带字段组令牌的旧调用方仍要求全计划 revision/etag 一致。
+  const hasFieldTokens = Boolean(input.baseTokens && Object.keys(input.baseTokens).length > 0);
+  if (!hasFieldTokens && token !== currentEtag && token !== String(currentRevision)) {
     throw new AppError(
       409,
       'CONFLICT',
