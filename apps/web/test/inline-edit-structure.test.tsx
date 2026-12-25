@@ -224,7 +224,7 @@ describe('结构级就地编辑', () => {
     expect(freshCard.querySelectorAll('.livenode[data-kind="segment"]').length).toBe(segmentsBefore);
   });
 
-  it('只有相邻地点之间没有交通时才出现「＋交通」胶囊；提交只进编辑草稿，不自动落库', async () => {
+  it('只有相邻地点之间没有交通时才出现「添加交通」操作槽图标；提交只进编辑草稿，不自动落库', async () => {
     const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
     const saveCallsBefore = vi.mocked(saveItineraryVersion).mock.calls.length;
     const { container } = renderTab();
@@ -234,15 +234,44 @@ describe('结构级就地编辑', () => {
     const pills = card.querySelectorAll(`[data-testid="${ADD_SEGMENT_TESTID}"]`);
     // 长水机场 → 听松客栈 之间没有交通段；同一客栈的两次到访之间不出现入口。
     expect(pills.length).toBe(1);
-    expect(pills[0]!.getAttribute('aria-label')).toBe('在长水机场与听松客栈之间添加交通');
+    expect(pills[0]!.getAttribute('aria-label')).toBe('添加交通：从长水机场到听松客栈');
+    // 与「编辑地点 / 编辑交通」的铅笔图标同槽同尺寸，不再在卡片之间插胶囊。
+    expect(pills[0]!.classList.contains('ta-row-action')).toBe(true);
+    expect(pills[0]!.parentElement?.classList.contains('ta-row-actions')).toBe(true);
     fireEvent.click(pills[0]!);
 
     const panel = await screen.findByTestId('add-segment-panel');
     expect(panel.textContent).toContain('长水机场 → 听松客栈');
+    // 与「交通详情」同一套面板与字段顺序：交通方式 → 怎么走 → 耗时 → 费用 → 特别提醒 → 线路 → 首末班 → 购票。
+    expect(screen.getByTestId('add-segment-mode')).toBeTruthy();
+    const fieldIds = [
+      'add-segment-how',
+      'add-segment-duration',
+      'add-segment-cost',
+      'add-segment-alert',
+      'add-segment-line',
+      'add-segment-first-last',
+      'add-segment-ticket-channel',
+    ];
+    const fieldsInOrder = fieldIds.map((id) => screen.getByTestId(id));
+    for (let i = 1; i < fieldsInOrder.length; i += 1) {
+      const relation = fieldsInOrder[i - 1]!.compareDocumentPosition(fieldsInOrder[i]!);
+      expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    // 非法费用就地提示，不提交；改对后连同可选字段一起写入草稿。
+    fireEvent.change(screen.getByTestId('add-segment-cost'), { target: { value: '120-80' } });
+    fireEvent.click(screen.getByTestId('add-segment-submit'));
+    expect(screen.getByTestId('add-segment-panel')).toBeTruthy();
+    expect(screen.getByTestId('add-segment-cost-error').textContent).toContain('费用区间上限不能小于下限');
+    fireEvent.change(screen.getByTestId('add-segment-cost'), { target: { value: '45/组' } });
+    fireEvent.change(screen.getByTestId('add-segment-duration'), { target: { value: '40' } });
+    fireEvent.change(screen.getByTestId('add-segment-alert'), { target: { value: '走地面层' } });
     fireEvent.click(screen.getByTestId('add-segment-submit'));
     await waitFor(() => expect(screen.queryByTestId('add-segment-panel')).toBeNull());
 
     const fresh = container.querySelector('article.daycard[data-d="1"]')!;
+    expect(fresh.textContent).toContain('45/组');
+    expect(fresh.textContent).toContain('走地面层');
     expect(fresh.querySelectorAll('.livenode[data-kind="segment"]').length).toBe(segmentsBefore + 1);
     expect(fresh.textContent).toContain('打车');
     // 已有交通后该处不再显示「＋交通」胶囊。

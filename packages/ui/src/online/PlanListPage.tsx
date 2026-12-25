@@ -7,7 +7,7 @@
  * - 删除为软删除，10 秒内可撤销。
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -27,11 +27,17 @@ import { daysBetween } from './lib/date.js';
 import { money, yuan } from './lib/format.js';
 import {
   locationEntryKey,
-  navigateWithReturn,
   readPendingReturnIntent,
 } from './lib/navigation.js';
 import { deleteReturnIntent } from './lib/planUiStore.js';
-import { prefetchPlanWorkspace } from './lib/prefetchWorkspace.js';
+import { prefetchPlanWorkspace, prefetchPlanWorkspaceData } from './lib/prefetchWorkspace.js';
+
+/** 补充资料：按需分片，就地弹窗（不跳路由、不卸载列表）。 */
+const loadProfilePage = (): Promise<typeof import('./PlanProfilePage.js')> =>
+  import('./PlanProfilePage.js');
+const PlanProfilePage = lazy(() =>
+  loadProfilePage().then((m) => ({ default: m.PlanProfilePage })),
+);
 
 /** 封面渐变（按计划 id 稳定取色，同一个计划每次进来颜色不变）。 */
 const COVERS: ReadonlyArray<readonly [string, string]> = [
@@ -65,6 +71,13 @@ export function PlanListPage(): JSX.Element {
   const [undoId, setUndoId] = useState<string | null>(null);
   const [confirmPlan, setConfirmPlan] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [profilePlanId, setProfilePlanId] = useState<string | null>(null);
+
+  /** 打开「补充资料」弹窗（就地在列表之上，不离开我的计划）。 */
+  const openProfile = (id: string): void => {
+    void loadProfilePage();
+    setProfilePlanId(id);
+  };
 
   /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续 10 秒撤销提示。 */
   const appliedUndoKeyRef = useRef<string | null>(null);
@@ -193,10 +206,26 @@ export function PlanListPage(): JSX.Element {
           <PlanCard
             key={plan.id}
             plan={plan}
+            onPrefetch={() => {
+              prefetchPlanWorkspace();
+              prefetchPlanWorkspaceData(plan.id, services);
+            }}
+            onEditProfile={() => openProfile(plan.id)}
             onDelete={() => setConfirmPlan({ id: plan.id, title: plan.title })}
           />
         ))}
       </div>
+
+      {profilePlanId ? (
+        <Suspense fallback={null}>
+          <PlanProfilePage
+            planId={profilePlanId}
+            embedded
+            onClose={() => setProfilePlanId(null)}
+            onSaved={() => reload()}
+          />
+        </Suspense>
+      ) : null}
 
       <DeletePlanDialog
         open={confirmPlan !== null}
@@ -249,22 +278,51 @@ export function PlanListPage(): JSX.Element {
  * 现在「⋯」只负责展开菜单（打开行程 / 补充资料 / 删除），
  * 删除还要再过一道确认对话框。
  */
-function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () => void }): JSX.Element {
+function PlanCard({
+  plan,
+  onPrefetch,
+  onEditProfile,
+  onDelete,
+}: {
+  plan: OnlinePlanSummary;
+  onPrefetch: () => void;
+  onEditProfile: () => void;
+  onDelete: () => void;
+}): JSX.Element {
+  const cardRef = useRef<HTMLElement | null>(null);
+  const prefetchRef = useRef(onPrefetch);
+  prefetchRef.current = onPrefetch;
+  // 卡片进入视口即预取（不等悬停/触摸）：移动端首屏卡片在用户决定点哪张之前就开始加载。
+  useEffect(() => {
+    const node = cardRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          prefetchRef.current();
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '240px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const hasShare = useAppFeature('publicShare') || useAppFeature('collaboration');
   const days = plan.date_from && plan.date_to ? daysBetween(plan.date_from, plan.date_to) : null;
   const hasItinerary = plan.latest_version_no > 0;
   const hasExpense = plan.expense_total_cents > 0;
   const navigate = useNavigate();
-  const location = useLocation();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
   return (
     <article
-      className="ta-plancard"
+      ref={cardRef}
+      className={anchor !== null ? 'ta-plancard ta-plancard--menu-open' : 'ta-plancard'}
       data-testid={`plan-card-${plan.id}`}
-      onPointerEnter={prefetchPlanWorkspace}
-      onTouchStart={prefetchPlanWorkspace}
-      onFocus={prefetchPlanWorkspace}
+      onPointerEnter={onPrefetch}
+      onTouchStart={onPrefetch}
+      onFocus={onPrefetch}
     >
       <div className="ta-plancard__cover" style={{ background: coverOf(plan.id) }}>
         <div>
@@ -326,6 +384,8 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
             size="small"
             onClick={(event) => setAnchor(event.currentTarget)}
             aria-label="更多操作"
+            aria-haspopup="menu"
+            aria-expanded={anchor !== null}
             data-testid="plan-more"
           >
             <Icon name="more" size={18} />
@@ -342,7 +402,7 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
             <MenuItem
               onClick={() => {
                 setAnchor(null);
-                navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(plan.id)}/profile`);
+                onEditProfile();
               }}
               data-testid="plan-edit-profile"
             >

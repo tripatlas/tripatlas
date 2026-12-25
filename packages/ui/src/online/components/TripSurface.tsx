@@ -319,11 +319,16 @@ export function TripSurface({
     if (!env.onSaveCoords) return;
     const { targets, initialKey } = buildCoordinatePickTargets(env.data, placeKey, relatedKeys);
     if (targets.length === 0) return;
-    // 地图聚焦：景点单点 / 交通段两端（抽屉条目同步高亮）
+    // 地图聚焦：景点单点 / 交通段两端（抽屉条目同步高亮）。
+    // 还没坐标的目标不参与聚焦：带着无坐标 key 去聚焦会让底图回退到全程视野（视角被重置）。
+    const hasCoords = (key: string): boolean =>
+      targets.some((target) => target.key === key && target.coords !== null && target.coords !== undefined);
     if (relatedKeys && relatedKeys.length > 1) {
-      setSpotKey('');
-      setSegmentKeys([relatedKeys[0]!, relatedKeys[1]!]);
-    } else {
+      if (relatedKeys.every(hasCoords)) {
+        setSpotKey('');
+        setSegmentKeys([relatedKeys[0]!, relatedKeys[1]!]);
+      }
+    } else if (hasCoords(initialKey)) {
       setSegmentKeys([]);
       setSpotKey(placeKey);
     }

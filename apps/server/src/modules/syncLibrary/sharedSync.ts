@@ -27,7 +27,7 @@ import { nowIso } from '../../lib/ids.js';
 import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { assertProjectedEntityLimits } from './entityLimits.js';
-import { authorizeSharedOp, roleCanWriteRegister } from './registerAuthorization.js';
+import { authorizeSharedOp } from './registerAuthorization.js';
 import {
   ALLOWED_BLOB_MIME_TYPES,
   actorFrom,

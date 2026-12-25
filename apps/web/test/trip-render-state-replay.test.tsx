@@ -90,4 +90,38 @@ describe('TripSurface 状态回放', () => {
     expect(getPlanUiState('local-owner', 'plan-shrink').rendererDay).toBe(0);
     expect(host.querySelector<HTMLInputElement>('#tab-stay')!.checked).toBe(true);
   });
+
+  it('两个渲染实例同屏（工作区 + 存档/草稿覆盖层）时 tab 互不干扰，点 B 的 tab 不会取消 A 的选中', async () => {
+    const first = render(
+      <TripSurface data={buildReferenceTrip()} enableMap={false} renderStateScope="plan-a" />,
+    );
+    const second = render(
+      <TripSurface data={buildReferenceTrip()} enableMap={false} renderStateScope="plan-b" />,
+    );
+    const hostA = hostOf(first.container);
+    const hostB = hostOf(second.container);
+    await waitFor(() => {
+      expect(hostA.querySelector('#tab-trip')).toBeTruthy();
+      expect(hostB.querySelector('#tab-trip')).toBeTruthy();
+    });
+
+    // 多实例下 radio 的 name 必须按实例隔离，否则同组互斥会取消另一实例的选中态。
+    const tripA = hostA.querySelector<HTMLInputElement>('#tab-trip')!;
+    const tripB = hostB.querySelector<HTMLInputElement>('#tab-trip')!;
+    expect(tripA.checked).toBe(true);
+    expect(tripB.checked).toBe(true);
+    expect(tripA.getAttribute('name')).not.toBe(tripB.getAttribute('name'));
+
+    // 点 B 实例的「预算」标签：只切 B；A 仍停在「每日行程」。
+    const costLabelB = hostB.querySelector<HTMLLabelElement>('label.tab[for="tab-cost"]')!;
+    fireEvent.click(costLabelB);
+    await waitFor(() =>
+      expect(hostB.querySelector<HTMLInputElement>('#tab-cost')!.checked).toBe(true),
+    );
+    expect(hostA.querySelector<HTMLInputElement>('#tab-trip')!.checked).toBe(true);
+    expect(hostA.querySelector<HTMLInputElement>('#tab-cost')!.checked).toBe(false);
+    expect(hostA.querySelector('label.tab[for="tab-trip"]')!.classList.contains('on')).toBe(true);
+    expect(hostA.querySelector('label.tab[for="tab-cost"]')!.classList.contains('on')).toBe(false);
+    expect(hostB.querySelector('label.tab[for="tab-cost"]')!.classList.contains('on')).toBe(true);
+  });
 });

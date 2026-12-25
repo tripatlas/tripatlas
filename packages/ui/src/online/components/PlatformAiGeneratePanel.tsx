@@ -116,7 +116,6 @@ export function PlatformAiGeneratePanel({
   // 表单值提升到路由外 store：跨账号页/资料页返回模板后原值仍在。
   useEffect(() => {
     platformForm.update({ planId, extra, daysInput, source });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [platformForm.identity, planId, extra, daysInput, source]);
 
   useEffect(() => {

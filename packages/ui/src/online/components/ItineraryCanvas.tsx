@@ -99,6 +99,8 @@ export interface ItineraryCanvasProps {
   coordsError?: string | null;
   /** 开始一次坐标编辑时通知宿主。 */
   onCoordPickStart?: () => void;
+  /** 有编辑权限即可在某次拾取开始时进入编辑态（不要求先点「编辑」）。 */
+  canEditCoords?: boolean;
   /** 只读时是否在卡片上显示不可点击的坐标状态图标（缺省不显示；对比页显式传入）。 */
   readOnlyCoords?: boolean;
   /** 叠加在行程之上的额外节点（如「记一笔」叠加层）；画布原样渲染。 */
@@ -170,6 +172,8 @@ interface AddSegmentTarget {
   arrivalStepId: string;
   fromName: string;
   toName: string;
+  /** 桌面端气泡的锚点（触发胶囊）；从提示条快捷进入时为空。 */
+  anchor?: HTMLElement | null;
 }
 
 /** 取地点名称（找不到时退回 key）。 */
@@ -203,6 +207,7 @@ export function ItineraryCanvas({
   onClearCoords,
   coordsError,
   onCoordPickStart,
+  canEditCoords,
   readOnlyCoords,
   recordSlot,
   className,
@@ -284,7 +289,7 @@ export function ItineraryCanvas({
           applyTripOps(current, opsForMovePlaceToDay(current, fromDayNo, placeKey, toDayNo)),
         ),
       onRequestAddPlace: (dayNo) => setAddPlaceDay(dayNo),
-      onRequestAddSegment: (dayNo, targetIndex) => {
+      onRequestAddSegment: (dayNo, targetIndex, anchor) => {
         try {
           const steps = orderedRealSteps(tripRef.current, dayNo);
           const target = steps[targetIndex];
@@ -298,6 +303,7 @@ export function ItineraryCanvas({
             arrivalStepId: target.id,
             fromName: placeNameOf(tripRef.current, previous.place),
             toName: placeNameOf(tripRef.current, target.place),
+            anchor,
           });
         } catch {
           // 数据刚被刷新导致目标失效时静默忽略，不打断页面。
@@ -515,7 +521,7 @@ export function ItineraryCanvas({
           {...(onNodeSelect ? { onNodeSelect } : {})}
           mapOpen={mapOpen}
           {...(onMapClose ? { onMapClose } : {})}
-          {...(canEdit
+          {...(canEdit || canEditCoords
             ? { onSaveCoords: saveCoords, onClearCoords: clearCoords }
             : {})}
           {...(coordsError !== undefined ? { coordsError } : {})}

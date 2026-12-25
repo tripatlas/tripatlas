@@ -12,6 +12,7 @@
  * 样式全部在 global.css 的 `.ta-coord-*` 中，使用共享 token。
  */
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Button from '@mui/material/Button';
 import { SlidingTabList } from '../SlidingTabs.js';
 import {
@@ -193,7 +194,9 @@ export function CoordinatePickerDialog({
     </div>
   ) : null;
 
-  return (
+  // 挂到 body：地点详情 / 交通详情等宿主抽屉自带高 z-index 门户，弹层若留在抽屉子树里
+  // 会被抽屉的层叠上下文压在下面（手机上表现为「点了没反应」）。
+  return createPortal(
     <div
       className="ta-coord-dialog-backdrop"
       data-testid={tid('backdrop')}
@@ -427,7 +430,8 @@ export function CoordinatePickerDialog({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

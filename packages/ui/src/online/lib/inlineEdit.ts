@@ -101,7 +101,7 @@ export interface InlineEditHandlers {
   /** 点页脚「+ 添加地点」→ 宿主打开平台添加弹层（名称与时段由弹层收集）。 */
   onRequestAddPlace?: (dayNo: number) => void;
   /** 点相邻地点之间的「＋ 交通」→ 宿主打开添加交通抽屉（targetIndex 为展示顺序里到达地点的下标）。 */
-  onRequestAddSegment?: (dayNo: number, targetIndex: number) => void;
+  onRequestAddSegment?: (dayNo: number, targetIndex: number, anchor?: HTMLElement | null) => void;
   /** 点交通方式标签 → 循环切换该段方式。 */
   onCycleSegmentMode: (segmentId: string) => void;
   /** 点地点行编辑图标 → 打开右侧详情栏。 */
@@ -390,8 +390,9 @@ export function attachInlineEdit(
   };
 
   /**
-   * 在相邻的两个真实地点之间补「＋ 交通」入口（幂等）：两地点之间已经有交通段节点时不显示。
-   * targetIndex 指向展示顺序里后一个地点的下标，宿主据此定位到达步骤。
+   * 给「到下一个地点还没记交通」的地点，在卡片右上角操作槽补一个「添加交通」图标按钮（幂等）。
+   * 与「编辑地点 / 编辑交通」的铅笔图标同槽同尺寸同配色（32px 圆角方钮、强调色线条图标），
+   * 不再在两张卡片中间插一条虚线胶囊。targetIndex 指向展示顺序里后一个地点的下标，宿主据此定位到达步骤。
    */
   const decorateAddSegments = (card: Element, dayNo: number, spots: string[]): void => {
     const rows = Array.from(card.querySelectorAll<HTMLElement>('.livenode[data-kind="spot"]')).filter(
@@ -408,6 +409,8 @@ export function attachInlineEdit(
       },
     );
     const segments = Array.from(card.querySelectorAll('.livenode[data-kind="segment"]'));
+    /** 本轮仍有效的入口按钮；循环结束后其余旧按钮全部回收。 */
+    const kept = new Set<Element>();
     for (let i = 0; i + 1 < rows.length; i += 1) {
       const fromRow = rows[i] as HTMLElement;
       const toRow = rows[i + 1] as HTMLElement;
@@ -415,39 +418,48 @@ export function attachInlineEdit(
       const toSpot = toRow.querySelector('.spot[data-key]');
       const fromKey = fromSpot?.getAttribute('data-key') ?? '';
       const toKey = toSpot?.getAttribute('data-key') ?? '';
-      if (fromKey === '' || toKey === '') continue;
-      const existing = fromRow.querySelector<HTMLButtonElement>(`[data-testid="${ADD_SEGMENT_TESTID}"]`);
+      if (fromKey === '') continue;
       // 同一地点的两次到访（如下午入住 + 晚上回客栈）之间没有「两地交通」可言。
-      if (fromKey === toKey) {
-        existing?.remove();
-        continue;
-      }
+      if (fromKey === toKey) continue;
       const hasSegment = segments.some((segment) => {
         const afterFrom =
           (fromRow.compareDocumentPosition(segment) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
         const beforeTo = (segment.compareDocumentPosition(toRow) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
         return afterFrom && beforeTo;
       });
-      if (hasSegment) {
-        existing?.remove();
-        continue;
+      if (hasSegment) continue;
+      const fromCard = fromRow.querySelector<HTMLElement>('.nodebody[data-place-key]');
+      if (!fromCard) continue;
+      const slot = ensureRowActions(fromCard);
+      let button = slot.querySelector<HTMLButtonElement>(`:scope > [data-testid="${ADD_SEGMENT_TESTID}"]`);
+      const fromName = fromSpot?.textContent?.trim() || fromKey;
+      const toName = toSpot?.textContent?.trim() || toKey;
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ta-row-action ta-row-action--addseg';
+        button.setAttribute('data-testid', ADD_SEGMENT_TESTID);
+        button.setAttribute(INJECTED_ATTRIBUTE, 'add-seg');
+        button.setAttribute('data-ta-row-action', 'add-seg');
+        button.innerHTML =
+          '<svg class="ti-edit-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18h5.3a3 3 0 0 0 0-6h-3a3 3 0 0 1 0-6h5.3"/></svg>';
+        slot.appendChild(button);
       }
-      if (existing) continue;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'ti-edit-addseg';
-      button.setAttribute('data-testid', ADD_SEGMENT_TESTID);
-      button.setAttribute(INJECTED_ATTRIBUTE, 'add-seg');
       button.setAttribute('data-day-no', String(dayNo));
       button.setAttribute('data-target-index', String(i + 1));
       button.setAttribute('data-from-key', fromKey);
       button.setAttribute('data-to-key', toKey);
-      const fromName = fromSpot?.textContent?.trim() || fromKey;
-      const toName = toSpot?.textContent?.trim() || toKey;
-      button.setAttribute('title', '添加交通');
-      button.setAttribute('aria-label', `在${fromName}与${toName}之间添加交通`);
-      button.textContent = '交通';
-      fromRow.appendChild(button);
+      button.setAttribute('title', `添加交通：${fromName} → ${toName}`);
+      button.setAttribute('aria-label', `添加交通：从${fromName}到${toName}`);
+      kept.add(button);
+    }
+    const stale = card.querySelectorAll(`[data-testid="${ADD_SEGMENT_TESTID}"]`);
+    for (let si = 0; si < stale.length; si += 1) {
+      const node = stale[si] as Element;
+      if (kept.has(node)) continue;
+      const parentCard = node.closest('.ta-row-card');
+      node.remove();
+      if (parentCard) trimRowActions(parentCard);
     }
   };
 
@@ -836,7 +848,7 @@ export function attachInlineEdit(
       const dayNo = Number(addSegButton.getAttribute('data-day-no'));
       const targetIndex = Number(addSegButton.getAttribute('data-target-index'));
       if (!Number.isInteger(dayNo) || dayNo < 1 || !Number.isInteger(targetIndex) || targetIndex < 1) return;
-      options.onRequestAddSegment?.(dayNo, targetIndex);
+      options.onRequestAddSegment?.(dayNo, targetIndex, addSegButton);
       return;
     }
     const editRowButton = target.closest(`[data-testid="${EDIT_ROW_TESTID}"]`);

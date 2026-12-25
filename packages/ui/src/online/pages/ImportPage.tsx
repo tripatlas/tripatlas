@@ -29,6 +29,7 @@ import { parseTripV1Json } from '../lib/tripJson.js';
 import { completeTo, navigateBackSafe, navigateWithReturn } from '../lib/navigation.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
+import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { useOnlineServices } from '../services.js';
 
 type ParsedImport =
@@ -67,6 +68,8 @@ export function ImportPage(): JSX.Element {
   }, [location, navigate, planId]);
   useBackRoute(handleBack, Boolean(planId));
 
+  // 手机端让粘贴内容把输入框撑高，由页面单一滚动；固定 maxRows 会形成输入框内滚动 + 页面滚动双层滚动。
+  const narrowViewport = useIsNarrowViewport();
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState('');
   const [planContext, setPlanContext] = useState<unknown | null>(null);
@@ -179,7 +182,9 @@ export function ImportPage(): JSX.Element {
         backTestId="import-back"
       />
 
-      <div className="ta-generate-ext">
+      {/* 手机端本页是固定视口任务页：只有这一块内容区滚动，页头与底部操作条常驻。 */}
+      <div className="ta-import-body">
+        <div className="ta-generate-ext">
         <ExternalAiSteps
           steps={['粘贴或选择 JSON 文件', '校验并预览行程', activeVersionId ? '生成草稿并去确认' : '确认导入或先存草稿']}
           active={busy ? 2 : parsed?.ok ? 1 : 0}
@@ -233,7 +238,7 @@ export function ImportPage(): JSX.Element {
           <TextField
             multiline
             minRows={10}
-            maxRows={18}
+            maxRows={narrowViewport ? undefined : 18}
             fullWidth
             value={text}
             onChange={(event) => {
@@ -322,35 +327,37 @@ export function ImportPage(): JSX.Element {
           </Alert>
         ) : null}
 
-        <div className="ta-import-actionbar">
-          {!activeVersionId ? (
-            <Button
-              variant="contained"
-              disabled={!canWrite || busy || !parsed?.ok}
-              onClick={() => void submit('adopt')}
-              data-testid="import-adopt"
-            >
-              {busy ? '正在导入…' : '确认导入'}
-            </Button>
+          {!canWrite ? (
+            <p className="ta-ai-muted-note">
+              需要行程编辑权限才能导入或保存草稿。
+            </p>
           ) : null}
-          <Button
-            variant={activeVersionId ? 'contained' : 'outlined'}
-            disabled={!canWrite || busy || !parsed?.ok}
-            onClick={() => void submit('draft')}
-            data-testid="import-save-draft"
-          >
-            {busy
-              ? '正在保存…'
-              : activeVersionId
-                ? '生成草稿并去确认'
-                : '先存草稿'}
-          </Button>
         </div>
-        {!canWrite ? (
-          <p className="ta-ai-muted-note" style={{ marginTop: -6 }}>
-            需要行程编辑权限才能导入或保存草稿。
-          </p>
+      </div>
+
+      <div className="ta-import-actionbar">
+        {!activeVersionId ? (
+          <Button
+            variant="contained"
+            disabled={!canWrite || busy || !parsed?.ok}
+            onClick={() => void submit('adopt')}
+            data-testid="import-adopt"
+          >
+            {busy ? '正在导入…' : '确认导入'}
+          </Button>
         ) : null}
+        <Button
+          variant={activeVersionId ? 'contained' : 'outlined'}
+          disabled={!canWrite || busy || !parsed?.ok}
+          onClick={() => void submit('draft')}
+          data-testid="import-save-draft"
+        >
+          {busy
+            ? '正在保存…'
+            : activeVersionId
+              ? '生成草稿并去确认'
+              : '先存草稿'}
+        </Button>
       </div>
     </div>
   );

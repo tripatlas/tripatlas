@@ -469,6 +469,9 @@ export const amapAdapter: MapAdapter = {
           const targets = keys
             .map((key) => markerByKey.get(key))
             .filter((marker): marker is unknown => marker !== undefined);
+          // 指定了 key 却一个都匹配不到（如无坐标地点）：保持当前视野，不能退回全程总览，
+          // 否则用户点「未定位」补坐标时地图会突然跳走。
+          if (keys.length > 0 && targets.length === 0) return;
           // 空数组 = 清空筛选，回到全程总览（与腾讯适配器同一语义）。
           fitView(targets.length > 0 ? targets : [...markerByKey.values()]);
         },

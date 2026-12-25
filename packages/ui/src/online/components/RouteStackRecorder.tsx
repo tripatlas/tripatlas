@@ -74,7 +74,6 @@ export function RouteStackRecorder({ children }: { children?: ReactNode }): JSX.
       return;
     }
     syncRouteStackEntry(idx, entry);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idx, entry.key, entry.path, userId]);
 
   useEffect(() => {

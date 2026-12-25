@@ -9,6 +9,7 @@
  * 交通方式由面板顶部的下拉单独选择（不走文本字段）。
  */
 
+import { TRIP_MOVE_MODE_LABELS, type TripMoveMode } from '@tripatlas/core';
 import type { Segment, TransitDetail, TripData } from '@tripatlas/core/types';
 import type { SegmentMovePatch, TripCost, TripMove } from '@tripatlas/core/trip';
 
@@ -226,4 +227,125 @@ export function toSegmentMovePatch(
 ): SegmentMovePatch | null {
   const result = parseSegmentFieldEdit(data, segmentId, key, text, move);
   return result.ok ? result.patch : null;
+}
+
+/* ── 新增交通（两相邻地点之间补一段交通）的表单数据侧 ─────────────────────
+ * 「添加交通」面板与「交通详情」共用同一套字段顺序与校验规则；
+ * 文本 → 补丁的拼装留在数据层，渲染层只按描述器渲染，不直接引用正文交通字段。
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/** 新增交通表单的草稿字段。 */
+export type NewSegmentDraftKey =
+  | 'how'
+  | 'duration'
+  | 'cost'
+  | 'reminder'
+  | 'line'
+  | 'firstLast'
+  | 'ticket';
+
+/** 新增交通表单草稿（全部为输入框原始文本）。 */
+export type NewSegmentDraft = Record<NewSegmentDraftKey, string>;
+
+/** 新增交通表单的干净草稿。 */
+export const EMPTY_NEW_SEGMENT_DRAFT: NewSegmentDraft = {
+  how: '',
+  duration: '',
+  cost: '',
+  reminder: '',
+  line: '',
+  firstLast: '',
+  ticket: '',
+};
+
+/** 新增交通表单的字段描述（渲染层按此顺序渲染）。 */
+export interface NewSegmentFieldSpec {
+  key: NewSegmentDraftKey;
+  label: string;
+  testId: string;
+  placeholder: string;
+  inputMode?: 'numeric' | 'decimal';
+  singleLine?: boolean;
+  helperText?: string;
+  /** 输入框占位里需要拼上当前方式默认名的字段（如「怎么走」）。 */
+  useModePlaceholder?: boolean;
+}
+
+/** 新增交通表单的字段顺序：与交通详情 / 正文卡片一致。 */
+export const NEW_SEGMENT_FIELDS: readonly NewSegmentFieldSpec[] = [
+  { key: 'how', label: '怎么走', testId: 'add-segment-how', placeholder: '可补充具体走法', useModePlaceholder: true },
+  { key: 'duration', label: '耗时（分钟）', testId: 'add-segment-duration', placeholder: '如：90', inputMode: 'numeric', singleLine: true },
+  {
+    key: 'cost',
+    label: '费用（元）',
+    testId: 'add-segment-cost',
+    placeholder: '如：80、80-120，团体可写 300/组（默认按人）',
+    inputMode: 'decimal',
+    singleLine: true,
+  },
+  { key: 'reminder', label: '特别提醒', testId: 'add-segment-alert', placeholder: '如：末班车 22:30，预留 15 分钟换乘' },
+  { key: 'line', label: '线路 / 班线', testId: 'add-segment-line', placeholder: '如：地铁 2 号线 / 机场大巴' },
+  { key: 'firstLast', label: '首末班', testId: 'add-segment-first-last', placeholder: '如：首班 06:10 · 末班 22:30' },
+  { key: 'ticket', label: '购票 / 预约', testId: 'add-segment-ticket-channel', placeholder: '如：现场购票 / 提前 1 天预约' },
+];
+
+/**
+ * 切换新增交通表单的交通方式时更新草稿。
+ * 只有「怎么走」为空或仍是上一方式的默认名时才清空（占位随新方式变化），用户自定义说明保留。
+ */
+export function changeNewSegmentMode(
+  currentMode: TripMoveMode,
+  draft: NewSegmentDraft,
+): NewSegmentDraft {
+  return draft.how.trim() === TRIP_MOVE_MODE_LABELS[currentMode] ? { ...draft, how: '' } : draft;
+}
+
+/** 新增交通表单校验结果：成功给出完整补丁；失败给出各字段错误文案。 */
+export type NewSegmentParse =
+  | { ok: true; patch: SegmentMovePatch }
+  | { ok: false; errors: Partial<Record<NewSegmentDraftKey, string>> };
+
+/**
+ * 校验新增交通表单并拼装补丁。
+ * - 「怎么走」留空时沿用所选方式的默认名（与编辑交通切换方式时的规则一致）；
+ * - 耗时 / 费用复用与交通详情完全相同的解析与报错；
+ * - 其余字段留空不写入，填写则去除首尾空白后写入。
+ */
+export function parseNewSegmentDraft(
+  mode: TripMoveMode,
+  draft: NewSegmentDraft,
+): NewSegmentParse {
+  const errors: Partial<Record<NewSegmentDraftKey, string>> = {};
+  let durationMin: number | undefined;
+  const trimmedDuration = draft.duration.trim();
+  if (trimmedDuration !== '') {
+    const parsed = parseSegmentDuration(trimmedDuration);
+    if (!parsed.ok) errors.duration = parsed.message;
+    else if (typeof parsed.patch?.duration_min === 'number') durationMin = parsed.patch.duration_min;
+  }
+  let cost: TripCost | undefined;
+  const trimmedCost = draft.cost.trim();
+  if (trimmedCost !== '') {
+    const parsed = parseSegmentCost(trimmedCost);
+    if (!parsed.ok) errors.cost = parsed.message;
+    else if (parsed.patch?.cost) cost = parsed.patch.cost;
+  }
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+
+  const trimmedHow = draft.how.trim();
+  const reminder = draft.reminder.trim();
+  const line = draft.line.trim();
+  const firstLast = draft.firstLast.trim();
+  const ticket = draft.ticket.trim();
+  const patch: SegmentMovePatch = {
+    mode,
+    how: trimmedHow === '' ? TRIP_MOVE_MODE_LABELS[mode] : trimmedHow,
+    ...(durationMin !== undefined ? { duration_min: durationMin } : {}),
+    ...(cost ? { cost } : {}),
+    ...(reminder !== '' ? { alert: reminder } : {}),
+    ...(line !== '' ? { line } : {}),
+    ...(firstLast !== '' ? { first_last: firstLast } : {}),
+    ...(ticket !== '' ? { ticket_channel: ticket } : {}),
+  };
+  return { ok: true, patch };
 }

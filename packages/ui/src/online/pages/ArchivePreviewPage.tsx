@@ -90,7 +90,6 @@ export function ArchivePreviewPage(): JSX.Element {
       !permissions.error &&
       permissions.role === null &&
       data?.plan !== undefined);
-  const transientError = Boolean(error) && errorKind === 'transient';
   const notFound = hardErrorKind === 'notFound' || (!loading && !error && !data);
 
   const handleBack = useCallback((): void => {

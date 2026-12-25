@@ -110,7 +110,7 @@ export function checkArchitecture(root = process.cwd()) {
     }
   }
 
-  // 6.5) UI 回归硬约束（布局 / 壳层 / 触控 / 状态机；每一条都对应历史回归，见 docs/ui-regression-ledger.md）
+  // 6.5) UI 回归硬约束（布局 / 壳层 / 触控 / 状态机）：只拦会复发的写法，不拦具体页面；新增规则须在 check-gates.test.mjs 配坏样例
   const cssRuleRe = /([^{}]+)\{([^{}]*)\}/g;
   for (const file of uiFiles) {
     const rel = relOf(file);
@@ -155,14 +155,15 @@ export function checkArchitecture(root = process.cwd()) {
         `${rel}: 读写 keyboardOpen 必须使用 lib/keyboard.ts 的 isTextEntry / isViewportShrunkByKeyboard 判定`,
       );
     }
-    // C. 行内操作按钮只能进唯一操作槽 .ta-row-actions（rowActions.ts），不得各自绝对定位叠放
+    // C. 卡片内行内操作（编辑 / 定位）只能进唯一操作槽 .ta-row-actions（rowActions.ts），不得各自绝对定位叠放；
+    //    记一笔按钮按定稿设计固定在节点行 noderow 最后一列（圆形 ＋），不属于卡片槽位。
     if (
-      /(ta-rec__node-act|ti-edit-row-edit)/.test(text) &&
+      /ti-edit-row-edit/.test(text) &&
       !rel.endsWith('/lib/rowActions.ts') &&
       !/\bensureRowActions\b/.test(text)
     ) {
       violations.push(
-        `${rel}: 卡片内操作按钮必须通过 lib/rowActions.ts 的 ensureRowActions 放入唯一 .ta-row-actions 槽`,
+        `${rel}: 卡片内编辑按钮必须通过 lib/rowActions.ts 的 ensureRowActions 放入唯一 .ta-row-actions 槽`,
       );
     }
   }

@@ -307,10 +307,36 @@ function createPage(cdp) {
       const moreEl = document.querySelector('[data-testid="detail-more"]');
       const menuEl = document.querySelector('[data-testid="detail-more-menu"]');
       const targetSelector = '.MuiButtonBase-root, button, [role="button"]:not(.spot-link), .ta-tabbar a, a.ta-nav__item, a.ta-plan-nav__item, .ta-plan-tab, .ta-plan-back, [data-testid="admin-entry"]';
+      // 触控目标按"真实可点区域"计算：紧凑视觉按钮（32px 等）用绝对定位的 ::before/::after
+      // 透明热区向外扩展到 ≥44px（伪元素属于按钮自身，点它等同点按钮），这里把外扩并集纳入测量。
+      const hitBox = (el) => {
+        const r = el.getBoundingClientRect();
+        let left = r.left;
+        let top = r.top;
+        let right = r.right;
+        let bottom = r.bottom;
+        for (const pseudo of ['::before', '::after']) {
+          const style = getComputedStyle(el, pseudo);
+          if (!style || style.content === 'none' || style.content === 'normal') continue;
+          if (style.position !== 'absolute' || style.display === 'none' || style.visibility === 'hidden') continue;
+          if (style.pointerEvents === 'none') continue;
+          const insetTop = parseFloat(style.top);
+          const insetRight = parseFloat(style.right);
+          const insetBottom = parseFloat(style.bottom);
+          const insetLeft = parseFloat(style.left);
+          if (![insetTop, insetRight, insetBottom, insetLeft].every(Number.isFinite)) continue;
+          // inset 为负值时向外扩展（如 inset:-6px 表示四边各扩 6px）。
+          left = Math.min(left, r.left + insetLeft);
+          top = Math.min(top, r.top + insetTop);
+          right = Math.max(right, r.right - insetRight);
+          bottom = Math.max(bottom, r.bottom - insetBottom);
+        }
+        return { width: right - left, height: bottom - top };
+      };
       const targets = [...document.querySelectorAll(targetSelector)]
         .filter(isVisible)
         .map((el) => {
-          const r = el.getBoundingClientRect();
+          const r = hitBox(el);
           return { label: labelOf(el), width: round(r.width), height: round(r.height) };
         });
       const under44 = targets.filter((item) => item.width < 43.5 || item.height < 43.5);

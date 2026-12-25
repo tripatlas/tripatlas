@@ -144,7 +144,7 @@ describe('编辑权限（itinerary:write）', () => {
     expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
   });
 
-  it('owner：坐标入口只在编辑态显影，仅查看态完全隐藏', () => {
+  it('owner：坐标入口不依赖编辑态（手机地图目录随时可点，拾取时自动进入编辑）；取消编辑后仍在', async () => {
     const trip = buildEditTripV1();
     trip.places.p2 = {
       ...trip.places.p2!,
@@ -160,11 +160,12 @@ describe('编辑权限（itinerary:write）', () => {
       />,
     );
 
-    expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull();
+    // 仅查看态也显示坐标入口：手机上地图目录是唯一入口，不能因未进编辑态而整行失效。
+    expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
     fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
     expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
-    // 无改动时「取消」直接退出编辑态。
+    // 无改动时「取消」直接退出编辑态；渲染器重建 DOM 后叠加层异步补回坐标入口。
     fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
-    expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull();
+    await waitFor(() => expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull());
   });
 });

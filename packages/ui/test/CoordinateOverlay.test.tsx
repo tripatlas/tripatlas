@@ -381,13 +381,14 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
       return hit!.instance;
     });
 
-    // 点击图标：聚焦目标地点，进入地图拾取并出现确认条（不是地图选点弹窗）
+    // 点击图标：进入地图拾取并出现确认条（不是地图选点弹窗）。
+    // 目标未定位（地图上没有可聚焦的点）时不请求地图聚焦：否则适配器找不到 marker 会回退到全程视野，用户当前视角被重置。
     fireEvent.click(spotButton);
     const bar = await screen.findByTestId('coord-pick-bar');
     expect(bar.getAttribute('data-coord-variant')).toBe('floating');
     expect(screen.queryByTestId('coord-dialog')).toBeNull();
     expect(container.querySelector('.ta-mapview--picking')).not.toBeNull();
-    expect(instance.focus).toHaveBeenLastCalledWith(['p2']);
+    expect(instance.focus).not.toHaveBeenCalledWith(['p2']);
     expect(screen.getByTestId('coord-pick-place').textContent).toContain('听松客栈');
     expect(screen.getByTestId('coord-pick-old').textContent).toBe('未定位');
     expect(screen.getByTestId('coord-pick-new').textContent).toBe('点击地图选择位置');
@@ -584,13 +585,13 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
     expect(mapRow(overlay, 'spot:p1').querySelector('[data-testid="map-directory-item"]')).not.toBeNull();
     expect(unresolvedRow.querySelector('[data-testid="map-directory-item"]')).not.toBeNull();
 
-    // 点图标：聚焦对应条目并进入地图拾取模式，抽屉顶部出现二次确认条
+    // 点图标：进入地图拾取模式，抽屉顶部出现二次确认条（不再把未定位条目设为当前聚焦点，避免地图回退全程视野）
     fireEvent.click(unresolvedIcon);
     const pickBar = await screen.findByTestId('coord-pick-bar');
     expect(pickBar.getAttribute('data-coord-variant')).toBe('inline');
     expect(screen.getByTestId('map-sheet-pick').contains(pickBar)).toBe(true);
     expect(screen.queryByTestId('coord-dialog')).toBeNull();
-    await waitFor(() => expect(mapRow(overlay, 'spot:p2').getAttribute('data-active')).toBe('true'));
+    expect(mapRow(overlay, 'spot:p2').getAttribute('data-active')).toBeNull();
     // 未定位时目录条目置灰，但坐标图标仍可点击补全
     expect(
       (mapRow(overlay, 'spot:p2').querySelector('[data-testid="map-directory-item"]') as HTMLButtonElement)
@@ -644,7 +645,7 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
     expect(targets[0]!.textContent).toContain('起点');
     expect(targets[1]!.textContent).toContain('终点');
     expect(targets[1]!.getAttribute('aria-selected')).toBe('true');
-    await waitFor(() => expect(mapRow(overlay, 'segment:s2').getAttribute('data-active')).toBe('true'));
+    expect(mapRow(overlay, 'segment:s2').getAttribute('data-active')).toBeNull();
     await waitPickSession(true);
 
     // 切到起点并拾取确认

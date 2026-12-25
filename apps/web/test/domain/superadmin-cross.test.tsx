@@ -18,11 +18,10 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useRoutes } from 'react-router-dom';
+import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { adminListAuditLogs, listMembers, listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../support/data/session';
 
-import { usePermissions , useSession } from '@tripatlas/ui/online';
 import { createOnlineRoutes } from '@tripatlas/ui/online';
 import { fakeServer } from '../support/fakeServer';
 
@@ -36,14 +35,6 @@ const MEMBERS = [
 ];
 
 /** 权限就绪探针。 */
-function PermissionsProbe(): JSX.Element {
-  const { session, loading: sessionLoading } = useSession();
-  const permissions = usePermissions(PLAN_ID, 'u_owner');
-  if (sessionLoading || !session) return <></>;
-  if (permissions.loading || permissions.members.length === 0) return <></>;
-  return <div data-testid="qa-permissions-ready" />;
-}
-
 /** 播种：超管 + 计划 owner/participant + 计划/版本。 */
 function seed(): void {
   fakeServer.addUser({ id: 'u_super', email: 'admin@trip.local', display_name: '平台超管', platform_role: 'super_admin', status: 'active', created_at: NOW });

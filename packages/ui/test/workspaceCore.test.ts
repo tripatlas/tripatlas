@@ -373,13 +373,11 @@ describe('宿主 BackHandler 单飞与 LIFO', () => {
   it('模态层按 LIFO 逐层关闭，一次 Back 只关一层', async () => {
     const controller = makeController();
     const closed: string[] = [];
-    let disposeOuter!: () => void;
-    let disposeInner!: () => void;
-    disposeOuter = controller.pushLayer('outer', () => {
+    const disposeOuter = controller.pushLayer('outer', () => {
       closed.push('outer');
       disposeOuter();
     });
-    disposeInner = controller.pushLayer('inner', () => {
+    const disposeInner = controller.pushLayer('inner', () => {
       closed.push('inner');
       disposeInner();
     });
@@ -397,13 +395,12 @@ describe('宿主 BackHandler 单飞与 LIFO', () => {
     });
     const controller = makeController();
     const outerClose = vi.fn();
-    let disposeInner!: () => void;
     const innerClose = vi.fn(async () => {
       await gate;
       disposeInner();
     });
     controller.pushLayer('outer', outerClose);
-    disposeInner = controller.pushLayer('inner', innerClose);
+    const disposeInner = controller.pushLayer('inner', innerClose);
     const first = controller.dispatchBack();
     const second = controller.dispatchBack();
     expect(innerClose).toHaveBeenCalledTimes(1);

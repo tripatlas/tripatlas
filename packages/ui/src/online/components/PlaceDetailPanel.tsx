@@ -206,7 +206,7 @@ export function PlaceDetailPanel(props: PlaceDetailPanelProps): JSX.Element {
             <strong className="ta-place-panel__title">地点详情</strong>
             <span className="ta-place-panel__day">第 {dayNo} 天</span>
           </div>
-          <div className="ta-place-panel__hint">修改会自动保存。</div>
+          <div className="ta-place-panel__hint">修改先记在当前编辑里，完成后点上方「保存」才会生效。</div>
 
           {place ? (
             <>

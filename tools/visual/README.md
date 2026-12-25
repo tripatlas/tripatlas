@@ -5,10 +5,10 @@
 ## 范围与边界
 
 - 只验证共享 UI 自身：固定 fixtures、能力档案、字体（Noto Sans SC Variable）、时区、时钟、随机数、动画与视口，阻断全部外部网络（地图走共享降级示意图）。
-- 基线按视口分别维护：`desktop`（1440×900）与 `mobile`（411×923），各自与自身历史基线比较。
+- 基线按视口分别维护：`desktop`（1440×900）、`mobile`（411×923）与 `mobile-360`（360×800），各自与自身历史基线比较。
 - 不做 Web 与 Android 像素对比：平台能力差异、宿主安全区与原生选择器不属于共享 UI 回归；能力矩阵由行为测试覆盖，Android 宿主差异由 `layout:smoke` 的固定样例链路覆盖（安全区、44px 触控、软键盘、地图降级、横竖屏溢出）；导航、返回键、手势等仍需设备冒烟或人工复核。
-- 覆盖页面：计划列表、行程详情、账单、导入、同步冲突、草稿工作台（改动清单 / 逐日对比）、公开分享页；以及动态场景：计划列表空态/错误态/加载态、计划删除确认弹层、记账表单弹层、行程节点「记一笔」面板（桌面就地展开 / 移动底部抽屉）。
-- 每个场景截图前默认断言页面根不得横向溢出；只有声明了 `checks` 且 `targets` 匹配当前视口的场景才追加对应检查（如 `visible-within-viewport` 校验打开的对话框、底部抽屉或提示面板完整位于视口内）。动态场景通过 `tools/visual/run.mjs` 的步骤（等待就绪元素、点击）与 `fixtureData.ts` 的 fixture 变体生成，数据与时钟保持确定性。
+- 覆盖页面：计划列表、行程详情、账单、团队（含分享链接区）、导入（含粘贴长 JSON）、同步冲突、草稿工作台（改动清单 / 逐日对比）、存档面板、公开分享页、计划资料（弹窗）；以及动态场景：计划列表空态/错误态/加载态、计划删除确认弹层、记账表单弹层、行程节点「记一笔」面板（桌面就地展开 / 移动底部抽屉）。
+- 每个场景截图前默认断言页面根不得横向溢出；只有声明了 `checks` 且 `targets` 匹配当前视口的场景才追加对应检查。可用检查：`visible-within-viewport`（打开的对话框、底部抽屉或提示面板完整位于视口内）、`chrome-geometry`（壳层顶栏/底栏/内容区几何与安全区）、`sticky-head-visible`（滚动后 `.sidehead` 仍吸顶）、`compact-toolbar`（工具条与筛选 chip 视觉高度 28–36px）、`fixed-import-layout`（手机导入页固定视口、单一滚动区、输入框不自滚）。动态场景通过 `tools/visual/run.mjs` 的步骤（等待就绪元素、`click`、`scrollTo`、`fill`）与 `fixtureData.ts` 的 fixture 变体生成，数据与时钟保持确定性。
 
 ## 使用
 
@@ -38,6 +38,6 @@ npm run visual:docker:update -- --target=mobile --page=plans-delete-confirm
 ## 新增或修改场景
 
 - 新增页面、弹层、表单、空态、错误态、加载态或其它影响视觉/布局的交互时，在 `tools/visual/run.mjs` 增加场景，在 `tools/visual/src/fixtureData.ts` 提供确定性数据；等待业务就绪使用稳定 `data-testid` 或明确结构选择器，固定延迟只允许用于字体与动画收尾，不能用来掩盖业务状态未就绪。
-- 场景可声明 `fixture`、多步 `steps`（`waitFor` / `click`，可按 `targets` 区分桌面与移动端）与额外的 `checks`（如 `visible-within-viewport`）。
+- 场景可声明 `fixture`、多步 `steps`（`waitFor` / `click` / `scrollTo` / `fill`，可按 `targets` 区分桌面与移动端）与额外的 `checks`（见上文可用检查）。
 - 场景必须先在固定镜像中运行并查看实际图与 diff，确认变化符合预期后再用 `--update` 写入基线；不要通过删除场景、覆盖基线或放宽断言/阈值来让失败通过。
 - 影响渲染、布局或交互呈现的共享 UI 改动，提交前运行完整 `npm run visual:docker:test`；仅调试时使用 `--target` / `--page` 定向运行。

@@ -73,7 +73,7 @@ import { validateBody } from '../../middleware/validate.js';
 import type { MemberRepository } from '../members/repository.js';
 import { derivePlanBaseline } from './boundBaseline.js';
 import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext, type BoundCommandOutput } from './commandRunner.js';
-import { authorizeRegisterWrite, roleCanWriteRegister } from './registerAuthorization.js';
+import { authorizeRegisterWrite } from './registerAuthorization.js';
 import { canResolveRegisterAsRole, unresolvableReasonText } from '@tripatlas/core/sync';
 import { loadState } from './syncApi.js';
 import { phaseSchema } from '../itinerary/phaseSchema.js';

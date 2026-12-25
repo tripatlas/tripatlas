@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
 import { applyRendererFilter } from '../lib/tripRender.js';
+import { takePrefetchedPlanBundle } from '../lib/prefetchWorkspace.js';
 import {
   useContextAppServices,
   type OnlineServices,
@@ -150,7 +151,11 @@ export function useTripShell(
       setError(null);
     }
     try {
-      const bundle = await services.itinerary.getItineraryBundle(planId);
+      // 列表卡片进入视口时预取的请求在首次加载时一次性交接，命中则不再重复请求。
+      const prefetched = takePrefetchedPlanBundle<
+        Awaited<ReturnType<OnlineServices['itinerary']['getItineraryBundle']>>
+      >(planId, services);
+      const bundle = await (prefetched ?? services.itinerary.getItineraryBundle(planId));
       if (seq !== bundleSeqRef.current) return;
       // 生效指针为空时确认是否由并发冲突导致（决定展示「重新选择生效行程」而不是「还没有行程」）。
       let pointerConflict = false;

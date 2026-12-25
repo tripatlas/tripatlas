@@ -115,7 +115,6 @@ export function TemplatePage(): JSX.Element {
   // 生成表单（mode/planId/extra）提升到路由外 store，返回模板时恢复。
   useEffect(() => {
     templateForm.update({ mode, planId, extra });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateForm.identity, mode, planId, extra]);
 
   /** 把当前模式、计划与附加要求同步到 URL（保留 returnTo 等路由 state）。 */

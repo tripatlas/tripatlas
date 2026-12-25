@@ -18,7 +18,6 @@ import {
   setPlanActionsWidthForTests,
   usePermissions,
   type Member,
-  type OnlinePlanDetail,
   type OnlineServices,
   type Plan,
   type Permissions,

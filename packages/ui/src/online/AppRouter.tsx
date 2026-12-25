@@ -28,14 +28,10 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
 import { hasFeature, type CapabilityProfile } from '@tripatlas/core';
 import { AppShell } from './components/AppShell.js';
+import { Icon } from './components/Icon.js';
 import { FocusShell } from './components/PlanShell.js';
-// 计划工作区四个分区属于同一工作区：与布局一起打包、首访后保活（不再按分区懒加载整页 loading）。
-import {
-  DraftsSection,
-  ExpensesSection,
-  ItinerarySection,
-  TeamSection,
-} from './pages/PlanWorkspaceSections.js';
+// 计划工作区四个分区不按路由单独分包：它们随工作区布局（PlanDetailPage 所在懒加载分片）
+// 一起加载、首访后保活，因此这里的分区路由只需占位匹配，由 PlanWorkspaceLayout 渲染面板。
 import { RouteStackRecorder } from './components/RouteStackRecorder.js';
 import { useSession } from './session.js';
 import { CLOUD_CAPABILITIES, useCapabilityProfile } from './appCapabilities.js';
@@ -44,7 +40,6 @@ const LoginPage = lazy(() => import('./LoginPage.js').then((m) => ({ default: m.
 const JoinPage = lazy(() => import('./JoinPage.js').then((m) => ({ default: m.JoinPage })));
 const PlanListPage = lazy(() => import('./PlanListPage.js').then((m) => ({ default: m.PlanListPage })));
 const PlanFormPage = lazy(() => import('./PlanFormPage.js').then((m) => ({ default: m.PlanFormPage })));
-const PlanProfilePage = lazy(() => import('./PlanProfilePage.js').then((m) => ({ default: m.PlanProfilePage })));
 const PlanWorkspaceLayout = lazy(() =>
   import('./pages/PlanDetailPage.js').then((m) => ({ default: m.PlanWorkspaceLayout })),
 );
@@ -90,11 +85,18 @@ function WorkspaceRouteFallback(): JSX.Element {
       aria-busy="true"
       data-testid="plan-workspace-fallback"
     >
-      <div className="ta-plan-fallback__bar" />
-      <div className="ta-plan-fallback__body">
-        <div className="ta-skeleton" style={{ height: 28, width: '42%', marginBottom: 14 }} />
-        <div className="ta-skeleton" style={{ height: 160 }} />
-      </div>
+      <header className="ta-plan-fallback__bar">
+        <span className="ta-plan-fallback__back" aria-hidden="true">
+          <Icon name="arrow-left" size={22} />
+        </span>
+        <span className="ta-plan-fallback__title">加载计划中…</span>
+      </header>
+      <main className="ta-plan-body">
+        <div className="ta-page ta-page--pad ta-plan-state">
+          <div className="ta-skeleton" style={{ height: 28, width: '42%', marginBottom: 14 }} />
+          <div className="ta-skeleton" style={{ height: 160 }} />
+        </div>
+      </main>
     </div>
   );
 }
@@ -255,13 +257,14 @@ export function createOnlineRoutes(
         children: [
           { index: true, element: <WorkspaceIndexRedirect /> },
           { path: 'live', element: <WorkspaceIndexRedirect /> },
-          { path: 'itinerary', element: <ItinerarySection /> },
-          { path: 'expenses', element: <ExpensesSection /> },
-          { path: 'team', element: <TeamSection /> },
-          { path: 'drafts', element: <DraftsSection /> },
+          { path: 'itinerary', element: null },
+          { path: 'expenses', element: null },
+          { path: 'team', element: null },
+          { path: 'drafts', element: null },
           // 覆盖层子页：布局保持挂载并在其上渲染专注壳（不卸载工作区）；element 为空，页面由 PlanDetailPage 渲染。
           { path: 'archives/:versionId', element: null },
           { path: 'drafts/:draftId', element: null },
+          { path: 'profile', element: null },
           { path: '*', element: <WorkspaceSplatRedirect /> },
         ],
       },
@@ -275,18 +278,7 @@ export function createOnlineRoutes(
         <Outlet />
       </RequireAuth>
     ),
-    children: [
-      { path: '/plans/:planId/conflicts', element: focusPage('scroll', SyncConflictsPage) },
-      // 计划资料：页面自身呈现为弹窗（PC 居中弹窗 / 手机全屏任务弹层），不再套专注子页壳
-      {
-        path: '/plans/:planId/profile',
-        element: (
-          <Suspense fallback={<FullPageLoading />}>
-            <PlanProfilePage />
-          </Suspense>
-        ),
-      },
-    ],
+    children: [{ path: '/plans/:planId/conflicts', element: focusPage('scroll', SyncConflictsPage) }],
   });
 
   routes.push({ path: '*', element: lazyPage(NotFoundPage) });

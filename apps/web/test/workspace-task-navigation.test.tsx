@@ -11,7 +11,6 @@ import {
   TemplatePage,
   createLocalAuthPort,
   type OnlineServices,
-  type Plan,
 } from '@tripatlas/ui/online';
 import { createStubServices } from '../../../packages/ui/test/support/serviceStubs';
 import { makePlan } from './support/editHarness';

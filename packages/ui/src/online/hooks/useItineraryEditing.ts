@@ -335,7 +335,7 @@ export function useItineraryEditing(
       if (!trip) return;
       const baseId = persistedIdRef.current;
       const expectedId = activeIdRef.current;
-      const { fingerprint, view } = computeFingerprint(trip);
+      const { fingerprint } = computeFingerprint(trip);
       if (fingerprint === persistedFingerprintRef.current) {
         setDirty(false);
         return;

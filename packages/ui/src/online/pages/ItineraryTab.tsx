@@ -76,7 +76,6 @@ export function ItineraryTab({
   shell: injected,
   versionId = null,
   registerLeaveGuard,
-  openArchives,
 }: ItineraryTabProps): JSX.Element {
   const location = useOptionalLocation();
   const returnState = location ? buildReturnState(location) : undefined;
@@ -453,6 +452,10 @@ export function ItineraryTab({
         trip={currentTrip}
         data={currentData}
         canEdit={editingActive}
+        canEditCoords={canEdit}
+        onCoordPickStart={() => {
+          if (!editMode && canEdit) setEditMode(true);
+        }}
         onApply={editing.apply}
         hostRef={shell.hostRef}
         focusKeys={shell.state.focusKeys}

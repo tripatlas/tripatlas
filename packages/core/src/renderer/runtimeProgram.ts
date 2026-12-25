@@ -260,8 +260,30 @@ function readJson(root, id) {
   try { return JSON.parse(el.textContent); } catch (e) { return null; }
 }
 
+/* 多实例隔离序号：同一文档里 radio 的 name 分组是文档级的，必须按实例改名。 */
+var instanceScopeSeq = 0;
+
 /* ── 单实例 ──────────────────────────────────────────────────────────── */
 function startInstance(root, options) {
+  var scopeId = ++instanceScopeSeq;
+  // 同一文档可能同时挂多个行程渲染器（工作区 + 存档/草稿对照/覆盖层）。
+  // 渲染器的 tab 状态用的是 name=trip-tab 的 radio：同名 radio 在一个文档里
+  // 属于同一组，后挂载实例的 checked 会把先挂载实例的 tabs 全部取消选中 →
+  // 背景工作区高度塌缩、正文空白。同时组件内的 id（如 tab-trip）在多实例下重复，
+  // label 点击（runtime 的其他寻址本来就以 root 为界，不需要改）。
+  // 仅当文档里确实存在多个实例时才给本实例的 radio 加后缀：
+  // 单实例页面必须与共享包产物保持逐字节一致，且序号在模块内递增，
+  // 不能按序号判断（同进程先跑过别的实例会让序号 > 1）。
+  var multiInstance = false;
+  if (root && root !== document && document.querySelectorAll) {
+    multiInstance = document.querySelectorAll('#app[data-sk="app"]').length > 1;
+  }
+  if (multiInstance && root && typeof root.querySelectorAll === 'function') {
+    var scopedTabs = root.querySelectorAll('input.tabstate[name="trip-tab"]');
+    for (var si = 0; si < scopedTabs.length; si += 1) {
+      scopedTabs[si].setAttribute('name', 'trip-tab-' + scopeId);
+    }
+  }
   var payload = readJson(root, 'trip-data');
   // 数据区载荷为 {trip, phases}；也接受直接传入 TripData。
   var data = payload && payload.trip ? payload.trip : payload;
@@ -277,6 +299,21 @@ function startInstance(root, options) {
     if (!target || typeof target.addEventListener !== 'function') return;
     target.addEventListener(type, handler);
     listeners.push({ target: target, type: type, handler: handler });
+  }
+
+  // 多实例下 id 会重复：label[for] 的原生关联只认文档里第一个同名 id（往往属于
+  // 另一个实例）。在 root 内接管 label 点击，只切换本实例自己的控件。
+  if (multiInstance && root && root !== document) {
+    listen(root, 'click', function (ev) {
+      var el = ev.target && ev.target.closest ? ev.target.closest('label[for]') : null;
+      if (!el) return;
+      var forId = el.getAttribute('for');
+      if (!forId) return;
+      var control = nodeOf(root, forId);
+      if (!control) return;
+      ev.preventDefault();
+      control.click();
+    });
   }
 
   function markSegment(id) {

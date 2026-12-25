@@ -36,7 +36,6 @@ import {
   navigateBackToTarget,
   sanitizeReturnTo,
 } from './lib/navigation.js';
-import { bypassNextNavigationOnce } from './lib/navigationGuard.js';
 import { classifyPlanAccessError } from './lib/planAccess.js';
 import {
   useOnlineServices,
@@ -310,10 +309,28 @@ const TAB_LABELS: Readonly<Record<string, string>> = {
   drafts: '草稿',
 };
 
+/** 计划资料页属性：默认走路由（/plans/:planId/profile）；embedded 用于列表页就地弹窗。 */
+export interface PlanProfilePageProps {
+  /** 覆盖路由取到的 planId（embedded 场景由宿主传入）。 */
+  planId?: string;
+  /** 嵌入宿主页面（我的计划列表）就地弹窗：关闭/保存后不跳路由，改为回调宿主。 */
+  embedded?: boolean;
+  /** embedded：关闭弹窗（已处理未保存确认）。 */
+  onClose?: () => void;
+  /** embedded：保存成功后通知宿主刷新列表。 */
+  onSaved?: () => void;
+}
+
 /** 计划资料页。 */
-export function PlanProfilePage(): JSX.Element {
+export function PlanProfilePage({
+  planId: planIdProp,
+  embedded = false,
+  onClose,
+  onSaved,
+}: PlanProfilePageProps = {}): JSX.Element {
   const services = useOnlineServices();
-  const { planId = '' } = useParams<{ planId: string }>();
+  const { planId: routePlanId = '' } = useParams<{ planId: string }>();
+  const planId = planIdProp ?? routePlanId;
   const navigate = useNavigate();
   const location = useLocation();
   const {
@@ -618,27 +635,32 @@ export function PlanProfilePage(): JSX.Element {
     : null;
   const workspaceTabLabel = workspaceMatch ? TAB_LABELS[workspaceMatch[1] ?? ''] ?? '原分区' : null;
   const fallbackProfileReturn = `/plans/${encodeURIComponent(planId)}/itinerary`;
-  const backTarget = effectiveReturnTo ?? fallbackProfileReturn;
 
-  const backLabel = isTemplateSource
-    ? '返回生成行程'
-    : workspaceTabLabel
-      ? `返回${workspaceTabLabel}`
-      : effectiveReturnTo === '/plans'
-        ? '返回我的计划'
-        : '返回行程';
+  const backLabel = embedded
+    ? '关闭计划资料'
+    : isTemplateSource
+      ? '返回生成行程'
+      : workspaceTabLabel
+        ? `返回${workspaceTabLabel}`
+        : effectiveReturnTo === '/plans'
+          ? '返回我的计划'
+          : '返回行程';
 
-  const primaryLabel = isTemplateSource
-    ? '保存并返回生成行程'
-    : workspaceTabLabel
-      ? `保存并返回${workspaceTabLabel}`
-      : '保存并去行程';
+  const primaryLabel = embedded
+    ? '保存'
+    : isTemplateSource
+      ? '保存并返回生成行程'
+      : workspaceTabLabel
+        ? `保存并返回${workspaceTabLabel}`
+        : '保存并去行程';
 
-  const skipLabel = isTemplateSource
-    ? '跳过并返回生成行程'
-    : workspaceTabLabel
-      ? `跳过并返回${workspaceTabLabel}`
-      : '稍后再说';
+  const skipLabel = embedded
+    ? '取消'
+    : isTemplateSource
+      ? '跳过并返回生成行程'
+      : workspaceTabLabel
+        ? `跳过并返回${workspaceTabLabel}`
+        : '稍后再说';
 
   const goBackTarget = (target: string): void => {
     if (target === fallbackProfileReturn) {
@@ -706,22 +728,34 @@ export function PlanProfilePage(): JSX.Element {
   const handlePrimary = async (): Promise<void> => {
     if (!canEdit || busy) return;
     const ok = await saveCurrent();
-    if (ok) goAfterPrimarySave();
+    if (!ok) return;
+    if (embedded) {
+      onSaved?.();
+      onClose?.();
+      return;
+    }
+    goAfterPrimarySave();
   };
 
   const handleSaveStay = async (): Promise<void> => {
     if (!canEdit || busy) return;
-    await saveCurrent();
+    const ok = await saveCurrent();
+    if (ok && embedded) onSaved?.();
   };
 
   const narrow = useIsNarrowViewport();
 
   const handleBack = (): void => {
     if (noAccess) {
-      navigateBackToTarget(navigate, location, '/plans');
+      if (embedded) onClose?.();
+      else navigateBackToTarget(navigate, location, '/plans');
       return;
     }
     void withDirtyGuard(() => {
+      if (embedded) {
+        onClose?.();
+        return;
+      }
       if (effectiveReturnTo) goBackTarget(effectiveReturnTo);
       else goBackTarget(fallbackProfileReturn);
     });
@@ -729,13 +763,16 @@ export function PlanProfilePage(): JSX.Element {
 
   const handleSkip = (): void => {
     if (readOnly) return;
-    void withDirtyGuard(goAfterSkip);
+    void withDirtyGuard(() => {
+      if (embedded) onClose?.();
+      else goAfterSkip();
+    });
   };
 
   const handleBackRef = useRef<() => void | Promise<void>>(handleBack);
   handleBackRef.current = handleBack;
-  useBackRoute(() => handleBackRef.current(), Boolean(planId));
-  useBeforeUnloadGuard(() => dirtyRef.current && canEdit, canEdit && !noAccess);
+  useBackRoute(() => handleBackRef.current(), Boolean(planId) && !embedded);
+  useBeforeUnloadGuard(() => dirtyRef.current && canEdit, !embedded && canEdit && !noAccess);
 
   const handleBlockedLeave = async (): Promise<boolean> => {
     if (!dirtyRef.current) return true;
@@ -843,7 +880,7 @@ export function PlanProfilePage(): JSX.Element {
   return (
     <>
       <RouteLeaveGuard
-        enabled={canEdit}
+        enabled={canEdit && !embedded}
         shouldBlock={() => dirtyRef.current}
         onBlocked={handleBlockedLeave}
       />
@@ -860,6 +897,21 @@ export function PlanProfilePage(): JSX.Element {
             <Button variant="outlined" onClick={handleBack} data-testid="profile-close">
               关闭
             </Button>
+          ) : embedded ? (
+            <>
+              <Button variant="outlined" disabled={busy} onClick={handleSkip} data-testid="profile-skip">
+                取消
+              </Button>
+              <Button
+                variant="contained"
+                className="ta-profile-actions__primary"
+                disabled={busy}
+                onClick={() => void handlePrimary()}
+                data-testid="profile-save"
+              >
+                保存
+              </Button>
+            </>
           ) : (
             <>
               <Button variant="text" disabled={busy} onClick={handleSkip} data-testid="profile-skip">

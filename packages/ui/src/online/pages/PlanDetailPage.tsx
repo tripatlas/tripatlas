@@ -151,27 +151,35 @@ function buildMetaText(plan: Plan | null, version: { data?: { meta?: { days?: nu
   return parts.join(' · ');
 }
 
-/** 工作区子路由上的覆盖层子页：存档预览 / 草稿工作台（压在工作区之上，返回时不重建工作区）。 */
-type WorkspaceOverlayKind = 'archive' | 'draft';
+/** 工作区子路由上的覆盖层子页：存档预览 / 草稿工作台 / 计划资料（压在工作区之上，返回时不重建工作区）。 */
+type WorkspaceOverlayKind = 'archive' | 'draft' | 'profile';
 
+const loadProfilePage = (): Promise<typeof import('../PlanProfilePage.js')> =>
+  import('../PlanProfilePage.js');
 const ArchivePreviewPage = lazy(() =>
   import('./ArchivePreviewPage.js').then((m) => ({ default: m.ArchivePreviewPage })),
 );
 const DraftWorkspacePage = lazy(() =>
   import('./DraftWorkspacePage.js').then((m) => ({ default: m.DraftWorkspacePage })),
 );
+const PlanProfilePage = lazy(() =>
+  loadProfilePage().then((m) => ({ default: m.PlanProfilePage })),
+);
 
 function overlayKindOf(pathname: string): WorkspaceOverlayKind | null {
   if (/\/archives\/[^/]+\/?$/.test(pathname)) return 'archive';
   if (/\/drafts\/[^/]+\/?$/.test(pathname)) return 'draft';
+  if (/\/profile\/?$/.test(pathname)) return 'profile';
   return null;
 }
 
-function routeTab(pathname: string): WorkspaceTab {
+/** 覆盖层路由不属于任何底部分区（返回最后停留的分区）；其余返回对应分区。 */
+function routeTab(pathname: string): WorkspaceTab | null {
   if (/\/expenses\/?$/.test(pathname)) return 'expenses';
   if (/\/team\/?$/.test(pathname)) return 'team';
   if (/\/drafts(\/[^/]+)?\/?$/.test(pathname)) return 'drafts';
-  return 'itinerary';
+  if (/\/itinerary\/?$/.test(pathname)) return 'itinerary';
+  return null;
 }
 
 /** 持久工作区布局（默认导出供懒加载 chunk 保持 PlanDetailPage- 前缀）。 */
@@ -185,10 +193,17 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const userId = useSessionUserId();
   const uiStore = usePlanUiStore();
   const isMobile = useMediaQuery('(max-width:768px)');
-  const tab = routeTab(location.pathname);
+  const rawTab = routeTab(location.pathname);
   const overlayKind = overlayKindOf(location.pathname);
+  // 覆盖层（存档 / 草稿 / 计划资料）打开时底下的分区保持原样（返回最后停留的分区）。
+  const [lastBaseTab, setLastBaseTab] = useState<WorkspaceTab>(rawTab ?? 'itinerary');
+  useEffect(() => {
+    if (rawTab) setLastBaseTab(rawTab);
+  }, [rawTab]);
+  const tab = rawTab ?? lastBaseTab;
   // 分区保活：访问过的分区保持挂载（hidden + inert），切回时恢复滚动位置。
   const [visitedTabs, setVisitedTabs] = useState<WorkspaceTab[]>([]);
+  const [fadeTab, setFadeTab] = useState<WorkspaceTab | null>(null);
   const panelScrollRef = useRef<Partial<Record<WorkspaceTab, number>>>({});
   const panelsPlanIdRef = useRef(planId);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -356,7 +371,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
       for (const key of keysToClear) nextState = clearPendingReturnIntentKey(nextState, [key]);
       navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState ?? null });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key, location.pathname, location.search, navigate, planId]);
 
   /* ── 只读成员深链 /drafts：等权限 ready 后 replace 到行程 ─ */
@@ -374,7 +388,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
       text: '当前角色为行程只读成员，草稿仅对可编辑成员开放，已返回行程。',
       autoHideMs: 4200,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [planId, overlayKind, readyMember, tab, canWriteItinerary]);
 
   /* ── 离开保护 ─────────────────────────────────────────── */
@@ -446,6 +459,8 @@ export function PlanWorkspaceLayout(): JSX.Element {
       // 保住当前分区的滚动位置，切回时由面板恢复。
       const body = document.getElementById('ta-plan-body');
       if (body) panelScrollRef.current[tab] = body.scrollTop;
+      // 只给「用户主动切换分区」加轻淡入；首次进入计划的挂载不淡入，避免看起来像闪一下。
+      setFadeTab(next);
       bypassNextNavigationOnce();
       navigate(`/plans/${encodeURIComponent(planId)}/${next}`, {
         replace: true,
@@ -732,6 +747,8 @@ export function PlanWorkspaceLayout(): JSX.Element {
       setAiOpen(true);
     } else if (id === 'profile') {
       setMenuAnchor(null);
+      // 预取资料分片：资料页以弹窗浮在当前工作区之上（不再卸载工作区/白屏）。
+      void loadProfilePage();
       navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/profile`);
     } else if (id === 'share') {
       void performCopyShare();
@@ -1109,7 +1126,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
     overlayWasOpenRef.current = false;
     void reloadTrip(true);
     reloadPendingDrafts();
-  }, [overlayKind, reloadPendingDrafts, reloadTrip]);
+    // 资料/存档/草稿都可能改了计划标题/日期等基本信息，静默回填（数据保留期间不闪骨架）。
+    reloadPlan();
+  }, [overlayKind, reloadPendingDrafts, reloadPlan, reloadTrip]);
 
   const panels: WorkspaceTab[] = canRenderPanels
     ? visitedTabs.includes(tab)
@@ -1210,7 +1229,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
               key={panelTab}
               className={
                 isVisible
-                  ? 'ta-tab-panel ta-plan-tab-panel'
+                  ? `ta-tab-panel ta-plan-tab-panel${fadeTab === panelTab ? ' ta-plan-tab-panel--switch' : ''}`
                   : 'ta-tab-panel ta-plan-tab-panel ta-plan-tab-panel--hidden'
               }
               hidden={!isVisible}
@@ -1444,7 +1463,13 @@ export function PlanWorkspaceLayout(): JSX.Element {
         </DialogActions>
       </Dialog>
 
-      {overlayKind ? (
+      {overlayKind === 'profile' ? (
+        // 计划资料自带 BackDialog（PC 居中弹窗 / 手机全屏任务弹层）：直接浮在工作区之上，
+        // 不套不透明覆盖层，关闭后底下还是原来的工作区。
+        <Suspense fallback={null}>
+          <PlanProfilePage />
+        </Suspense>
+      ) : overlayKind ? (
         <div
           ref={overlayRef}
           className="ta-shell ta-focus-shell ta-plan-overlay"

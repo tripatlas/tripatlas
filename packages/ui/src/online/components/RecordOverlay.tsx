@@ -24,7 +24,7 @@ import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
 import { money } from '../lib/format.js';
 import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
-import { ensureRowActions, trimRowActions } from '../lib/rowActions.js';
+import { trimRowActions } from '../lib/rowActions.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { useCustomModal } from '../hooks/useCustomModal.js';
 import { useBackOverlay } from './BackOverlays.js';
@@ -192,6 +192,8 @@ export function RecordOverlay({
   const [panelHost, setPanelHost] = useState<HTMLElement | null>(null);
   /** 表单状态（按节点 key 切换时重置）。 */
   const [form, setForm] = useState<LiveRecordInput>(EMPTY_FORM);
+  /** 当前表单对应的 openKey：切换节点时在渲染期同步重置，避免先画出上一个节点的内容再跳变。 */
+  const [formForKey, setFormForKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
@@ -231,17 +233,20 @@ export function RecordOverlay({
 
   // 切换节点（或重新打开）时清空表单，预填分类并按「当天 + 分类」推荐预算项。
   const openNode = openKey === '' || openKey.startsWith('day:') ? null : nodes.find((node) => node.key === openKey) ?? null;
-  useEffect(() => {
+  // 在渲染期同步调整（React 官方「props 变化时调整 state」模式）：同一帧提交的就已经是新节点的默认值，
+  // 不会出现“先用上一个节点的分类/金额画一帧，再由 effect 重置”的内容闪烁。
+  // 只在 openKey 变化时重置；trip 数据局部更新不应覆盖用户正在填的表单。
+  if (formForKey !== openKey) {
     const category = openNode?.category ?? '其他';
     const dayNo = openNode ? openNode.day_no : dayOpen ?? 0;
+    setFormForKey(openKey);
     setForm({
       ...EMPTY_FORM,
       category,
       budgetItemId: suggestBudgetItemId(trip, dayNo, category, openNode?.key),
     });
     setMessage(null);
-    // 只在切换节点 / 打开时重置；trip 数据局部更新不应覆盖用户正在填的表单。
-  }, [openKey, openNode?.category]);
+  }
 
   /** 装饰一次 DOM（幂等，只写变化的文本与属性，避免观察器自触发）。 */
   const decorate = useCallback((): void => {

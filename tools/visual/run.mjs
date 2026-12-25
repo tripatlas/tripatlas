@@ -111,6 +111,25 @@ const PAGES = [
     targets: STANDARD_TARGETS,
   },
   {
+    // 粘贴一大段 JSON：手机端必须是固定视口任务页，只有内容区单一滚动（问题 15 回归守卫）。
+    name: 'import-pasted',
+    path: '/plans/p1/import',
+    ready: '[data-testid="import-page"]',
+    targets: MOBILE_TARGETS,
+    steps: [
+      {
+        fill: {
+          selector: '[data-testid="import-input"]',
+          value: Array.from(
+            { length: 36 },
+            (_, index) => `  "line_${index}": "粘贴的一大段行程 JSON 内容 ${index}",`,
+          ).join('\n'),
+        },
+      },
+    ],
+    checks: [{ type: 'fixed-import-layout', targets: MOBILE_TARGETS }],
+  },
+  {
     name: 'conflicts',
     path: '/plans/p1/conflicts',
     ready: '[data-testid="sync-conflicts-back"]',
@@ -823,6 +842,60 @@ async function runLayoutChecks(page, pageDef, targetName) {
       }
       continue;
     }
+    if (check.type === 'fixed-import-layout') {
+      // B 类回归守卫：手机导入页固定占满视口，页头 / 底部操作条常驻，内容区单一滚动、输入框不自滚。
+      const result = await page.evaluate(() => {
+        const pageEl = document.querySelector('.ta-import-page');
+        const header = document.querySelector('.ta-import-page > .ta-page-header');
+        const body = document.querySelector('.ta-import-body');
+        const bar = document.querySelector('.ta-import-actionbar');
+        const input = document.querySelector('[data-testid="import-input"]');
+        if (!pageEl || !header || !body || !bar || !input) {
+          return { ok: false, reason: '缺少导入页固定布局元素' };
+        }
+        const pr = pageEl.getBoundingClientRect();
+        const hr = header.getBoundingClientRect();
+        const br = bar.getBoundingClientRect();
+        const style = getComputedStyle(pageEl);
+        const bodyStyle = getComputedStyle(body);
+        const scrollEl = document.scrollingElement;
+        const windowScrolled =
+          scrollEl !== null && scrollEl.scrollHeight > scrollEl.clientHeight + 1;
+        const inputScrolls = input.scrollHeight > input.clientHeight + 2;
+        const inputRect = input.getBoundingClientRect();
+        return {
+          ok:
+            style.position === 'fixed' &&
+            Math.abs(pr.width - window.innerWidth) <= 1 &&
+            Math.abs(pr.height - window.innerHeight) <= 1 &&
+            hr.top <= 1 &&
+            br.bottom <= window.innerHeight + 1 &&
+            br.bottom >= window.innerHeight - 1 &&
+            bodyStyle.overflowY === 'auto' &&
+            body.scrollHeight > body.clientHeight &&
+            !windowScrolled &&
+            !inputScrolls &&
+            inputRect.right <= window.innerWidth + 1,
+          detail: {
+            position: style.position,
+            page: [Math.round(pr.width), Math.round(pr.height)],
+            viewport: [window.innerWidth, window.innerHeight],
+            headerTop: Math.round(hr.top),
+            barBottom: Math.round(br.bottom),
+            bodyScroll: [body.scrollHeight, body.clientHeight],
+            windowScrolled,
+            inputScrolls,
+            inputRight: Math.round(inputRect.right),
+          },
+        };
+      });
+      if (!result.ok) {
+        throw new Error(
+          `布局检查失败（fixed-import-layout）：${result.reason ?? JSON.stringify(result.detail)}`,
+        );
+      }
+      continue;
+    }
     throw new Error(`未知布局检查类型：${check.type}`);
   }
 }
@@ -913,6 +986,7 @@ async function run() {
                 document.querySelector(selector)?.scrollIntoView({ block: 'start' });
               }, step.scrollTo);
             }
+            if (step.fill) await page.fill(step.fill.selector, step.fill.value);
             if (step.click) await page.click(step.click);
           }
           const readyAfter =
