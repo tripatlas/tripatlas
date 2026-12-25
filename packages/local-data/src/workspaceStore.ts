@@ -594,8 +594,8 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
       async listByPlan(planId: string, includeDeleted = false): Promise<ExpenseRecord[]> {
         const rows = await executor.query<Row>(
           includeDeleted
-            ? 'SELECT * FROM expenses WHERE plan_id = ? ORDER BY occurred_on DESC, created_at DESC'
-            : 'SELECT * FROM expenses WHERE plan_id = ? AND deleted_at IS NULL ORDER BY occurred_on DESC, created_at DESC',
+            ? 'SELECT * FROM expenses WHERE plan_id = ? AND sync_conflict = 0 ORDER BY occurred_on DESC, created_at DESC'
+            : 'SELECT * FROM expenses WHERE plan_id = ? AND deleted_at IS NULL AND sync_conflict = 0 ORDER BY occurred_on DESC, created_at DESC',
           [planId],
         );
         return rows.map(mapExpense);
@@ -613,8 +613,8 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
           `INSERT INTO expenses (id, plan_id, occurred_on, phase_id, phase_auto, category,
             payment_method, payer_id, amount, amount_cny, currency, fx_rate, unit_basis,
             unit_price, quantity, split_mode, participants_json, shares_json, note, receipts_json,
-            related_expense_id, budget_item_id, node_key, revision, deleted_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            related_expense_id, budget_item_id, node_key, revision, deleted_at, created_at, updated_at, sync_conflict)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
           [
             expense.id, expense.planId, expense.occurred_on, expense.phase_id ?? null,
             expense.phase_auto ? 1 : 0, expense.category, expense.payment_method, expense.payer_id,
@@ -635,7 +635,7 @@ function buildRepositories(executor: SqliteExecutor, rootDriver?: SqliteDriver):
             unit_basis = ?, unit_price = ?, quantity = ?, split_mode = ?, participants_json = ?,
             shares_json = ?, note = ?, receipts_json = ?, related_expense_id = ?,
             budget_item_id = ?, node_key = ?, revision = ?, deleted_at = ?, created_at = ?,
-            updated_at = ? WHERE plan_id = ? AND id = ?`,
+            updated_at = ?, sync_conflict = 0 WHERE plan_id = ? AND id = ?`,
           [
             expense.occurred_on, expense.phase_id ?? null, expense.phase_auto ? 1 : 0,
             expense.category, expense.payment_method, expense.payer_id, expense.amount,

@@ -15,7 +15,7 @@ import {
   type SyncOp,
 } from '@tripatlas/sync';
 
-import { planRegisterPath } from '@tripatlas/sync';
+import { expenseRegisterPath, planRegisterPath } from '@tripatlas/sync';
 import { exportPlanRegisters } from '../src/modules/syncLibrary/planRegisters.js';
 import { createHarness, createPlan, registerUser, type Harness } from './helpers/harness.js';
 import { buildBoundPayload } from './helpers/boundPlan.js';
@@ -287,5 +287,153 @@ describe('真实多端并发场景', () => {
     expect(itineraryAfter.status).toBe(200);
     expect(itineraryAfter.body['active']).toMatchObject({ id: webVersionId });
     expect((itineraryAfter.body['trip'] as Record<string, unknown>)['title']).toBe('Web 新建的行程');
+  });
+
+  it('Web 与离线手机同时修改同一账单：冲突期间账单从列表与结算隔离，显式选择后恢复所选内容', async () => {
+    const device = await setupBoundDevice('concurrency-expense@example.com', '并发账单计划');
+    const api = () => harness.request();
+    const owner = { Authorization: `Bearer ${device.ownerToken}` };
+
+    // 1) Web 先创建一笔账单（成为服务端基线）。
+    const baseline0 = await readWebBaseline(device);
+    const created = await api()
+      .post(`/api/plans/${device.planId}/sync-commands`)
+      .set(owner)
+      .send({
+        command: 'expense.create',
+        payload: {
+          occurred_on: '2031-05-01',
+          category: '餐饮',
+          payment_method: '现金',
+          payer_id: device.ownerMemberId,
+          amount: 10000,
+          unit_basis: 'per_item',
+          split_mode: 'equal',
+          participants: [device.ownerMemberId],
+          note: '初始账单',
+        },
+        base_revision_id: String(baseline0.revision),
+      });
+    expect(created.status).toBe(200);
+    const expenseId = String(created.body['expense_id']);
+
+    // 2) 手机在此后离线（知识包含账单创建，不含 Web 的后续编辑）。
+    const mobileOfflineState = await pullMobileState(device);
+
+    // 3) Web 在旧基线上把金额改为 200 元。
+    const baseline1 = await readWebBaseline(device);
+    const register = expenseRegisterPath(expenseId, 'revision');
+    const webUpdated = await api()
+      .post(`/api/plans/${device.planId}/sync-commands`)
+      .set(owner)
+      .send({
+        command: 'expense.update',
+        payload: { expense_id: expenseId, amount: 20000, note: 'Web 改的 200 元', split_mode: 'equal' },
+        base_revision_id: String(baseline1.revision),
+        base_tokens: { [register]: baseline1.tokens[register] ?? 'absent' },
+      });
+    expect(webUpdated.status).toBe(200);
+
+    // 4) 手机离线把同一笔账单改成 300 元并联网推送：同一 revision 寄存器形成两个候选。
+    const createdAt = new Date().toISOString();
+    const mobileOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: device.libraryId,
+      planId: device.planId,
+      replicaId: 'mobile:offline-phone',
+      replicaSeq: 1,
+      actorMemberId: device.ownerMemberId,
+      writes: [
+        {
+          register,
+          value: {
+            occurredOn: '2031-05-01',
+            phaseId: null,
+            phaseAuto: true,
+            category: '餐饮',
+            paymentMethod: '现金',
+            payerId: device.ownerMemberId,
+            amountCents: 30000,
+            amountCnyCents: 30000,
+            currency: 'CNY',
+            fxRate: null,
+            unitBasis: 'per_item',
+            unitPriceCents: null,
+            quantity: null,
+            splitMode: 'equal',
+            participants: [device.ownerMemberId],
+            shares: { [device.ownerMemberId]: 30000 },
+            note: '手机改的 300 元',
+            attachmentIds: [],
+            relatedExpenseId: null,
+            budgetItemId: null,
+            nodeKey: null,
+            createdAt,
+          },
+        },
+      ],
+      knowledge: mobileOfflineState.knowledge,
+      maxLamport: mobileOfflineState.maxLamport,
+    });
+    const push = await api()
+      .post('/api/sync/v1/push')
+      .set({ Authorization: `Bearer ${device.deviceToken}` })
+      .send({ ops: [mobileOp] });
+    expect(push.status).toBe(200);
+    expect(push.body['results'][0]['status']).toBe('accepted');
+
+    // 5) 冲突期间：账单列表与结算都不包含这笔冲突账单；数据库行标记 sync_conflict=1（旧内容保留用于对照）。
+    const listDuring = await api().get(`/api/plans/${device.planId}/expenses`).set(owner);
+    expect(listDuring.status).toBe(200);
+    expect(listDuring.body).toEqual([]);
+    const settlementDuring = await api().get(`/api/plans/${device.planId}/settlement`).set(owner);
+    expect(settlementDuring.status).toBe(200);
+    expect(settlementDuring.body['team_total']).toBe(0);
+    const summaryDuring = await api()
+      .get(`/api/plans/${device.planId}/expenses/summary?group=category`)
+      .set(owner);
+    expect(summaryDuring.status).toBe(200);
+    expect(summaryDuring.body['groups'].reduce((sum: number, g: { total: number }) => sum + g.total, 0)).toBe(0);
+    const rowDuring = await harness.db.query<Record<string, unknown>>(
+      'SELECT amount, sync_conflict, deleted_at FROM expenses WHERE id = ?',
+      [expenseId],
+    );
+    expect(Number(rowDuring.rows[0]?.['amount'])).toBe(20000);
+    expect(Number(rowDuring.rows[0]?.['sync_conflict'])).toBe(1);
+
+    // 6) 冲突页列出两个候选；显式选择手机候选后恢复列表与结算，并采用所选内容。
+    const listed = await api().get(`/api/plans/${device.planId}/sync-commands/conflicts`).set(owner);
+    expect(listed.status).toBe(200);
+    const conflicts = listed.body['conflicts'] as Array<{
+      conflict_id: string;
+      register: string;
+      candidates: Array<{ opId: string; value: unknown }>;
+    }>;
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]?.register).toBe(register);
+    const chosen = conflicts[0]!.candidates.find(
+      (candidate) => (candidate.value as { note?: string }).note === '手机改的 300 元',
+    );
+    expect(chosen).toBeTruthy();
+    const resolve = await api()
+      .post(`/api/plans/${device.planId}/sync-commands/conflicts/${conflicts[0]!.conflict_id}/resolve`)
+      .set(owner)
+      .send({ chosen_candidate_id: chosen!.opId });
+    expect(resolve.status).toBe(200);
+    expect(resolve.body['resolved']).toBe(true);
+
+    const listAfter = await api().get(`/api/plans/${device.planId}/expenses`).set(owner);
+    expect(listAfter.status).toBe(200);
+    expect(listAfter.body).toHaveLength(1);
+    expect(listAfter.body[0]).toMatchObject({ id: expenseId, amount: 30000, note: '手机改的 300 元' });
+    const settlementAfter = await api().get(`/api/plans/${device.planId}/settlement`).set(owner);
+    expect(settlementAfter.status).toBe(200);
+    expect(settlementAfter.body['team_total']).toBe(30000);
+    const rowAfter = await harness.db.query<Record<string, unknown>>(
+      'SELECT sync_conflict FROM expenses WHERE id = ?',
+      [expenseId],
+    );
+    expect(Number(rowAfter.rows[0]?.['sync_conflict'])).toBe(0);
   });
 });

@@ -34,6 +34,7 @@ export interface ExpenseRow extends Row {
   node_key: string | null;
   revision: number;
   field_versions_json: string;
+  sync_conflict: number;
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
@@ -78,7 +79,8 @@ export class ExpenseRepository {
     filters: ExpenseFilters,
     restrictTo?: { payerId?: string },
   ): Promise<ExpenseRow[]> {
-    const where: string[] = ['plan_id = ?', 'deleted_at IS NULL'];
+    // 并发冲突未解决的账单已从正常读模型隔离：列表、汇总、结算都不展示，也不计入金额。
+    const where: string[] = ['plan_id = ?', 'deleted_at IS NULL', 'sync_conflict = 0'];
     const params: (string | number | null)[] = [planId];
 
     if (filters.from) {
@@ -129,7 +131,7 @@ export class ExpenseRepository {
   /** 列出计划全部未删除账单（结算 / 汇总用，不分页）。 */
   async listAllByPlan(planId: string): Promise<ExpenseRow[]> {
     const { rows } = await this.db.query<ExpenseRow>(
-      'SELECT * FROM expenses WHERE plan_id = ? AND deleted_at IS NULL ORDER BY occurred_on ASC, id ASC',
+      'SELECT * FROM expenses WHERE plan_id = ? AND deleted_at IS NULL AND sync_conflict = 0 ORDER BY occurred_on ASC, id ASC',
       [planId],
     );
     return rows;
@@ -176,8 +178,8 @@ export class ExpenseRepository {
                             payer_id, amount, amount_cny, currency, fx_rate, unit_basis, unit_price,
                             quantity, split_mode, participants_json, shares_json, note, receipts_json,
                             related_expense_id, budget_item_id, node_key, revision, field_versions_json,
-                            created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', ?, ?)`,
+                            created_at, updated_at, sync_conflict)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '{}', ?, ?, 0)`,
       [
         input.id,
         input.planId,
@@ -268,7 +270,7 @@ export class ExpenseRepository {
     const params: (string | number | null)[] = keys.map((key) => columns[key] as string | number | null);
     params.push(at);
 
-    let sql = `UPDATE expenses SET ${assignments}, revision = revision + 1 WHERE plan_id = ? AND id = ? AND deleted_at IS NULL`;
+    let sql = `UPDATE expenses SET ${assignments}, revision = revision + 1, sync_conflict = 0 WHERE plan_id = ? AND id = ? AND deleted_at IS NULL`;
     const full: (string | number | null)[] = [...params, planId, expenseId];
     if (expectedRevision !== null) {
       sql += ' AND revision = ?';
@@ -313,7 +315,7 @@ export class ExpenseRepository {
   /** 统计计划账单数。 */
   async countByPlan(planId: string): Promise<number> {
     const { rows } = await this.db.query<{ total: number }>(
-      'SELECT COUNT(*) AS total FROM expenses WHERE plan_id = ? AND deleted_at IS NULL',
+      'SELECT COUNT(*) AS total FROM expenses WHERE plan_id = ? AND deleted_at IS NULL AND sync_conflict = 0',
       [planId],
     );
     return Number(rows[0]?.total ?? 0);
@@ -330,7 +332,7 @@ export class ExpenseRepository {
    * @param restrictToMemberId 需裁剪到的成员 id；`null` = 不裁剪（owner / admin）。
    */
   async totalCents(planId: string, restrictToMemberId: string | null): Promise<number> {
-    const where: string[] = ['plan_id = ?', 'deleted_at IS NULL'];
+    const where: string[] = ['plan_id = ?', 'deleted_at IS NULL', 'sync_conflict = 0'];
     const params: (string | number | null)[] = [planId];
     if (restrictToMemberId !== null) {
       const scope = this.participantScope(restrictToMemberId);
@@ -347,7 +349,7 @@ export class ExpenseRepository {
   /** 判断计划是否存在账单。 */
   async hasAny(planId: string): Promise<boolean> {
     const { rows } = await this.db.query<{ total: number }>(
-      'SELECT COUNT(*) AS total FROM expenses WHERE plan_id = ? AND deleted_at IS NULL',
+      'SELECT COUNT(*) AS total FROM expenses WHERE plan_id = ? AND deleted_at IS NULL AND sync_conflict = 0',
       [planId],
     );
     return Number(rows[0]?.total ?? 0) > 0;

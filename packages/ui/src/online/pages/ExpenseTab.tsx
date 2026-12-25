@@ -11,6 +11,7 @@
  */
 
 import { useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogContent from '@mui/material/DialogContent';
@@ -30,7 +31,9 @@ import { ReceiptDialog } from '../components/ReceiptDialog.js';
 import { SettlementPanel } from '../components/SettlementPanel.js';
 import { EmptyState } from '../components/EmptyState.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import { useRefreshOnFocus, useSyncPortRefresh } from '../hooks/useRefreshOnFocus.js';
 import { useTabSlide } from '../hooks/useTabSlide.js';
+import { buildOriginState } from '../lib/navigation.js';
 import {
   computeExpensePhase,
   computePersonalStats,
@@ -57,6 +60,7 @@ export interface ExpenseTabProps {
 /** 记账 Tab。 */
 export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.Element {
   const services = useOnlineServices();
+  const location = useLocation();
   // 团队优先：有团队视图权限时默认就落在「团队账单」
   const [view, setView] = useState<'personal' | 'team'>('team');
   const [phaseFilter, setPhaseFilter] = useState('');
@@ -74,6 +78,30 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
     () => services.expenses.listExpensesAll(planId),
     [planId, services],
   );
+  /** 账单并发冲突数：冲突账单已被服务端/本地读模型排除，不计入列表、统计与结算，这里只做提示。 */
+  const expenseConflicts = useAsyncData(
+    () =>
+      typeof services.plans.listSyncConflicts === 'function'
+        ? services.plans.listSyncConflicts(planId)
+        : Promise.resolve([]),
+    [planId, services],
+  );
+  const conflictedExpenseCount = useMemo(() => {
+    // revision 与 lifecycle 冲突都会让账单从读模型隔离；按账单 id 去重计数。
+    const ids = new Set<string>();
+    for (const conflict of expenseConflicts.data ?? []) {
+      const match = /^expense\/([^/]+)\/(?:revision|lifecycle)$/.exec(conflict.register);
+      if (match?.[1]) ids.add(match[1]);
+    }
+    return ids.size;
+  }, [expenseConflicts.data]);
+  const refreshExpensesAndConflicts = (): void => {
+    reload();
+    expenseConflicts.reload();
+  };
+  const conflictsEnabled = plan.sync_bound === true;
+  useRefreshOnFocus(refreshExpensesAndConflicts, conflictsEnabled);
+  useSyncPortRefresh(refreshExpensesAndConflicts, conflictsEnabled);
   const { data: members, error: membersError } = useAsyncData<Member[]>(
     () => services.members.listMembers(planId),
     [planId, services],
@@ -255,6 +283,30 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
   return (
     <div className="ta-grid2 ta-expense-page">
       <div className="ta-expense-page__main">
+        {conflictedExpenseCount > 0 ? (
+          <div
+            className="ta-notice ta-notice--warning ta-notice--stack"
+            data-testid="expense-sync-conflict-notice"
+            style={{ marginBottom: 12 }}
+          >
+            <div className="ta-notice__body">
+              有 {conflictedExpenseCount} 笔账单因多端并发修改处于冲突状态，已暂不计入账单列表、统计与结算。
+              请先到冲突页选择要保留的内容。
+            </div>
+            <div className="ta-notice__actions">
+              <Button
+                size="small"
+                variant="outlined"
+                component={Link}
+                to={`/plans/${encodeURIComponent(planId)}/conflicts`}
+                state={buildOriginState(location)}
+                data-testid="expense-sync-conflict-link"
+              >
+                去解决冲突
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {loadError ? (
           <div
             className="ta-notice ta-notice--danger ta-notice--stack"

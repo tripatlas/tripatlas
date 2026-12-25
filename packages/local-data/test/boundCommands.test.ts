@@ -11,6 +11,7 @@ import {
 import {
   authorOp,
   createMergeState,
+  expenseRegisterPath,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
 } from '@tripatlas/sync';
@@ -390,5 +391,96 @@ describe('bound command runner', () => {
     expect(maintenance.maintenance).toEqual({ active: true, reason: 'clear' });
     expect(maintenance.status).toBe('read_only');
     expect(maintenance.readOnly).toBe(true);
+  });
+
+  it('isolates a conflicted expense from the local read model and restores it after explicit resolution', async () => {
+    const { driver, store, runner, plan } = await setup();
+    const expenseId = 'exp-conflict-1';
+    const revisionPath = expenseRegisterPath(expenseId, 'revision');
+    const lifecyclePath = expenseRegisterPath(expenseId, 'lifecycle');
+    const baseRevision = {
+      occurredOn: '2026-05-01',
+      phaseId: null,
+      phaseAuto: true,
+      category: '餐饮',
+      paymentMethod: '现金',
+      payerId: 'mem-owner',
+      amountCents: 10000,
+      amountCnyCents: 10000,
+      currency: 'CNY',
+      fxRate: null,
+      unitBasis: 'per_item',
+      unitPriceCents: null,
+      quantity: null,
+      splitMode: 'equal',
+      participants: ['mem-owner'],
+      shares: { 'mem-owner': 10000 },
+      note: '本地初始账单',
+      attachmentIds: [],
+      relatedExpenseId: null,
+      budgetItemId: null,
+      nodeKey: null,
+      createdAt: NOW,
+    };
+
+    // 本地先写入一笔正常账单。
+    await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) =>
+      ctx.author([
+        { register: revisionPath, value: baseRevision },
+        { register: lifecyclePath, value: { deleted: false, deletedAt: null } },
+      ]),
+    );
+    expect((await store.expenses.listByPlan(plan.id)).map((expense) => expense.id)).toEqual([expenseId]);
+
+    // 另一副本并发修改同一账单 revision（不知晓本地操作）。
+    const foreignOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: LIBRARY_ID,
+      planId: plan.id,
+      replicaId: 'replica-remote-phone',
+      replicaSeq: 1,
+      actorMemberId: 'mem-remote',
+      writes: [
+        {
+          register: revisionPath,
+          value: { ...baseRevision, amountCents: 30000, amountCnyCents: 30000, shares: { 'mem-owner': 30000 }, note: '对方改的账单' },
+        },
+      ],
+      knowledge: createMergeState({ libraryId: LIBRARY_ID }).knowledge,
+      maxLamport: 0,
+      opId: 'op-remote-expense-1',
+    });
+    await driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport,
+         envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES (?, ?, ?, 'replica-remote-phone', 1, 1, ?, 'pending', NULL, NULL, ?)`,
+      [foreignOp.opId, LIBRARY_ID, plan.id, JSON.stringify(foreignOp), NOW],
+    );
+
+    // 刷新持久化冲突与本地物化：冲突账单标记 sync_conflict=1，列表读模型排除，旧内容保留用于对照。
+    await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async () => undefined);
+    expect(await store.expenses.listByPlan(plan.id)).toEqual([]);
+    expect(await store.expenses.listByPlan(plan.id, true)).toEqual([]);
+    const during = await driver.query<Row>('SELECT amount, note, sync_conflict FROM expenses WHERE id = ?', [expenseId]);
+    expect(Number(during[0]?.['amount'])).toBe(10000);
+    expect(Number(during[0]?.['sync_conflict'])).toBe(1);
+
+    // 显式选择对方候选 → 冲突解除，账单以所选内容恢复到列表。
+    await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) => {
+      const active = ctx.getActiveConflicts(plan.id);
+      const target = active.find((item) => item.register === revisionPath);
+      expect(target).toBeTruthy();
+      return ctx.resolve({
+        register: revisionPath,
+        resolvedCandidateIds: target!.candidates.map((candidate) => candidate.opId),
+        chosenCandidateId: foreignOp.opId,
+      });
+    });
+    const afterRows = await store.expenses.listByPlan(plan.id);
+    expect(afterRows).toHaveLength(1);
+    expect(afterRows[0]).toMatchObject({ id: expenseId, amount: 30000, note: '对方改的账单' });
+    const after = await driver.query<Row>('SELECT sync_conflict FROM expenses WHERE id = ?', [expenseId]);
+    expect(Number(after[0]?.['sync_conflict'])).toBe(0);
   });
 });

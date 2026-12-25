@@ -447,6 +447,8 @@ async function materializeExpenses(executor: SqliteExecutor, projection: PlanPro
     );
     const existing = existingRows[0];
     const revisionReg = resolvedValue(projection, expenseRegisterPath(expenseId, 'revision'));
+    const lifecycleReg = resolvedValue(projection, expenseRegisterPath(expenseId, 'lifecycle'));
+    const lifecycleConflict = lifecycleReg.status === 'conflict';
     const lifecycle = lifecycleDeletedAt(projection, expenseRegisterPath(expenseId, 'lifecycle'));
 
     if (revisionReg.status === 'resolved') {
@@ -485,6 +487,8 @@ async function materializeExpenses(executor: SqliteExecutor, projection: PlanPro
         deletedAt,
         createdAt,
         now,
+        // 生命周期冲突时虽然修订内容可读，但账单归属/删除状态未定，同样不参与列表与结算。
+        lifecycleConflict ? 1 : 0,
       ];
 
       if (!existing) {
@@ -492,8 +496,8 @@ async function materializeExpenses(executor: SqliteExecutor, projection: PlanPro
           `INSERT INTO expenses (plan_id, id, occurred_on, phase_id, phase_auto, category, payment_method,
             payer_id, amount, amount_cny, currency, fx_rate, unit_basis, unit_price, quantity,
             split_mode, participants_json, shares_json, note, receipts_json, related_expense_id,
-            budget_item_id, node_key, revision, deleted_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            budget_item_id, node_key, revision, deleted_at, created_at, updated_at, sync_conflict)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [planId, expenseId, ...values],
         );
       } else {
@@ -502,17 +506,25 @@ async function materializeExpenses(executor: SqliteExecutor, projection: PlanPro
             payment_method = ?, payer_id = ?, amount = ?, amount_cny = ?, currency = ?, fx_rate = ?,
             unit_basis = ?, unit_price = ?, quantity = ?, split_mode = ?, participants_json = ?,
             shares_json = ?, note = ?, receipts_json = ?, related_expense_id = ?, budget_item_id = ?,
-            node_key = ?, revision = ?, deleted_at = ?, created_at = ?, updated_at = ?
+            node_key = ?, revision = ?, deleted_at = ?, created_at = ?, updated_at = ?, sync_conflict = ?
            WHERE plan_id = ? AND id = ?`,
           [...values, planId, expenseId],
         );
       }
-    } else if (existing && lifecycle.state !== 'missing') {
-      const deletedAt: SqlValue = lifecycle.state === 'deleted' ? (lifecycle.deletedAt ?? now) : null;
-      await executor.execute(
-        'UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE plan_id = ? AND id = ?',
-        [deletedAt, now, planId, expenseId],
-      );
+    } else if (existing) {
+      if (revisionReg.status === 'conflict' || lifecycleConflict) {
+        // 修订或生命周期冲突：保留最近一次物化的旧内容用于对照，但标记为冲突，列表 / 汇总 / 结算均排除。
+        await executor.execute(
+          'UPDATE expenses SET sync_conflict = 1, updated_at = ? WHERE plan_id = ? AND id = ?',
+          [now, planId, expenseId],
+        );
+      } else if (lifecycle.state !== 'missing') {
+        const deletedAt: SqlValue = lifecycle.state === 'deleted' ? (lifecycle.deletedAt ?? now) : null;
+        await executor.execute(
+          'UPDATE expenses SET deleted_at = ?, sync_conflict = 0, updated_at = ? WHERE plan_id = ? AND id = ?',
+          [deletedAt, now, planId, expenseId],
+        );
+      }
     }
   }
 }

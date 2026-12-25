@@ -419,6 +419,14 @@ export const LOCAL_MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE itinerary_versions ADD COLUMN archive_trigger TEXT`,
     ],
   },
+  {
+    version: 3,
+    name: 'expense_sync_conflict',
+    statements: [
+      // 账单 revision / lifecycle 并发冲突时由物化器置 1，读模型（列表 / 结算 / 汇总）排除；解决后清零恢复。
+      `ALTER TABLE expenses ADD COLUMN sync_conflict INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 /** 备份/恢复涉及的业务表白名单（不含同步元数据与 SQLite 系统表）。 */
@@ -493,7 +501,7 @@ export const LOCAL_TABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = 
     'payment_method', 'payer_id', 'amount', 'amount_cny', 'currency', 'fx_rate',
     'unit_basis', 'unit_price', 'quantity', 'split_mode', 'participants_json',
     'shares_json', 'note', 'receipts_json', 'related_expense_id', 'budget_item_id',
-    'node_key', 'revision', 'deleted_at', 'created_at', 'updated_at',
+    'node_key', 'revision', 'deleted_at', 'created_at', 'updated_at', 'sync_conflict',
   ],
   drafts: [
     'id', 'plan_id', 'base_version_id', 'version_no', 'payload_json', 'issues_json', 'ai_reply', 'reply',
