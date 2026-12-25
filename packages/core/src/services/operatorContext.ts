@@ -97,8 +97,10 @@ function actionsFor(
 ): PlanOperatorAction[] {
   const granted = new Set<PlanOperatorAction>(PLAN_OPERATOR_READ_ACTIONS);
   if (!readOnly) {
-    // 服务端在线规则：任何有效角色都可以更新计划基础信息（PATCH /plans/:id）。
-    granted.add('plan:update');
+    // 计划资料编辑与服务端 PATCH /plans/:id 统一要求 itinerary:write（participant 只读）。
+    if (hasCapability(role, 'itinerary:write')) {
+      granted.add('plan:update');
+    }
     if (hasCapability(role, 'plan:delete')) {
       granted.add('plan:delete');
       granted.add('plan:restore');

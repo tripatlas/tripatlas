@@ -6,6 +6,7 @@
  */
 export * from './errorCopy.js';
 export * from './conflictViewModel.js';
+export * from './registerAuthorization.js';
 export * from './planSyncMatrix.js';
 export * from './userCopy.js';
 export * from './endpoints.js';

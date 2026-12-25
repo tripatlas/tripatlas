@@ -146,6 +146,16 @@ describe('接口契约（服务端接口清单）', () => {
         .send({ subtitle: '改了个副标题', revision });
       expect(ok.status).toBe(200);
 
+      const currentAfter = await harness.request().get(`/api/plans/${planId}`).set('Authorization', `Bearer ${ownerToken}`);
+      const nextRevision = Number(currentAfter.body['revision']);
+      const participantDenied = await harness
+        .request()
+        .patch(`/api/plans/${planId}`)
+        .set('Authorization', `Bearer ${memberToken}`)
+        .send({ subtitle: 'participant 不能改资料', revision: nextRevision });
+      expect(participantDenied.status).toBe(403);
+      expect(participantDenied.body['error']['code']).toBe('FORBIDDEN');
+
       const stale = await harness
         .request()
         .patch(`/api/plans/${planId}`)

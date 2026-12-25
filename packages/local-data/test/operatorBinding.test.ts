@@ -220,9 +220,10 @@ describe('本地操作者上下文与同步状态', () => {
     expect(summary.my_role).toBe('participant');
     expect(summary.access?.role).toBe('participant');
     expect(summary.access?.actions).toEqual(expect.arrayContaining([
-      'plan:read', 'itinerary:read', 'member:read', 'expense:read', 'plan:update',
+      'plan:read', 'itinerary:read', 'member:read', 'expense:read',
       'expense:create', 'expense:update', 'expense:delete', 'attachment:add', 'attachment:remove',
     ]));
+    expect(summary.access?.actions).not.toContain('plan:update');
     expect(summary.access?.actions).not.toContain('itinerary:write');
     expect(summary.access?.actions).not.toContain('member:manage');
     expect(summary.access?.actions).not.toContain('plan:delete');
@@ -246,8 +247,11 @@ describe('本地操作者上下文与同步状态', () => {
     expect(transferError.code).toBe('FORBIDDEN');
     expect(transferError.details['action']).toBe('plan:transfer');
 
-    const updated = await app.plans.update(plan.id, { notes: '参与者可更新计划信息' });
-    expect(updated.notes).toBe('参与者可更新计划信息');
+    const updateError = await captureError(() =>
+      app.plans.update(plan.id, { notes: '参与者不可更新计划信息' }),
+    );
+    expect(updateError.code).toBe('FORBIDDEN');
+    expect(updateError.details['action']).toBe('plan:update');
 
     // 绑定空间离线允许：账单新建、整修订、软删除、恢复与附件添加、读取、墓碑。
     const expense = await app.expenses.create(plan.id, {

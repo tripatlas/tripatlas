@@ -72,7 +72,7 @@ describe('操作者上下文解析（core）', () => {
     });
     expect(planOperatorCan(participant, 'expense:create')).toBe(true);
     expect(planOperatorCan(participant, 'attachment:add')).toBe(true);
-    expect(planOperatorCan(participant, 'plan:update')).toBe(true);
+    expect(planOperatorCan(participant, 'plan:update')).toBe(false);
     expect(planOperatorCan(participant, 'itinerary:write')).toBe(false);
     expect(planOperatorCan(participant, 'member:manage')).toBe(false);
     expect(planOperatorCan(participant, 'plan:transfer')).toBe(false);

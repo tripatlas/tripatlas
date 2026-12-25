@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+import { authorizeRegisterWriteForRole, canResolveRegisterAsRole, parseCoreRegisterPath, roleCanWriteRegister, unresolvableReasonText } from '../../src/sync/index.js';
+
+const projection = (registers: Record<string, { status: string; value?: unknown; candidates?: Array<{ value?: unknown }> }>) => ({ registers });
+
+describe('register authorization pure rules', () => {
+  it('parses valid register paths and decodes JSON pointer escapes', () => {
+    expect(parseCoreRegisterPath('plan/title')).toEqual({ kind: 'plan', entityId: null, field: 'title' });
+    expect(parseCoreRegisterPath('member/m~1a/role')).toEqual({ kind: 'member', entityId: 'm/a', field: 'role' });
+    expect(parseCoreRegisterPath('expense/e1/revision')).toEqual({ kind: 'expense', entityId: 'e1', field: 'revision' });
+    expect(parseCoreRegisterPath('attachment/a1/meta')).toEqual({ kind: 'attachment', entityId: 'a1', field: 'meta' });
+    expect(parseCoreRegisterPath('plan/unknown')).toBeNull();
+    expect(parseCoreRegisterPath('unknown/x/y')).toBeNull();
+    expect(parseCoreRegisterPath('')).toBeNull();
+  });
+
+  it('maps each register kind to role capabilities consistently', () => {
+    const cases: Array<[string, boolean, boolean, boolean]> = [
+      ['plan/title', true, true, false],
+      ['plan/lifecycle', true, false, false],
+      ['member/m1/profile', true, true, false],
+      ['itineraryVersion/v1/content', true, true, false],
+      ['expense/e1/revision', true, true, true],
+      ['expense/e1/lifecycle', true, true, true],
+      ['attachment/a1/meta', true, true, true],
+    ];
+    for (const [register, owner, admin, participant] of cases) {
+      expect(roleCanWriteRegister('owner', register)).toBe(owner);
+      expect(roleCanWriteRegister('admin', register)).toBe(admin);
+      expect(roleCanWriteRegister('participant', register)).toBe(participant);
+    }
+    expect(roleCanWriteRegister(null, 'plan/title')).toBe(false);
+    expect(roleCanWriteRegister('owner', 'plan/nope')).toBe(false);
+  });
+
+  it('authorizes plan and itinerary writes by capability and rejects invalid registers', () => {
+    const actorMemberId = 'm-owner';
+    expect(authorizeRegisterWriteForRole({ role: 'owner', actorMemberId, register: 'plan/title' })).toMatchObject({ allowed: true, capability: 'itinerary:write' });
+    expect(authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'plan/title' })).toMatchObject({ allowed: true });
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'plan/title' })).toMatchObject({ allowed: false, reason: 'capability_denied' });
+    expect(authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'plan/lifecycle' })).toMatchObject({ allowed: false, reason: 'capability_denied', capability: 'plan:delete' });
+    expect(authorizeRegisterWriteForRole({ role: null, actorMemberId, register: 'plan/title' })).toMatchObject({ allowed: false, reason: 'capability_denied' });
+    expect(authorizeRegisterWriteForRole({ role: 'owner', actorMemberId, register: 'plan/missing' })).toMatchObject({ allowed: false, reason: 'invalid_register' });
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'itineraryVersion/v1/content' })).toMatchObject({ allowed: false, reason: 'capability_denied' });
+    expect(authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'itineraryVersion/v1/content' })).toMatchObject({ allowed: true });
+  });
+
+  it('protects owner members and owner role assignment on member registers', () => {
+    const actorMemberId = 'm-owner';
+    const ownerProjection = projection({ 'member/m-owner/role': { status: 'resolved', value: 'owner' } });
+    expect(authorizeRegisterWriteForRole({ role: 'owner', actorMemberId, register: 'member/m-owner/profile', projection: ownerProjection })).toMatchObject({ allowed: false, reason: 'owner_member_immutable' });
+    expect(authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'member/m2/role', value: 'owner' })).toMatchObject({ allowed: false, reason: 'owner_role_forbidden' });
+    expect(authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'member/m2/role', value: 'admin' })).toMatchObject({ allowed: true });
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'member/m2/profile' })).toMatchObject({ allowed: false, reason: 'capability_denied' });
+  });
+
+  it('enforces participant ownership for existing expenses and their attachments', () => {
+    const actorMemberId = 'm-participant';
+    const ownRecord = { payerId: 'm-participant', attachmentIds: ['a1'] };
+    const otherRecord = { payerId: 'm-other', attachmentIds: ['a2'] };
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'expense/e1/revision', value: { payerId: 'm-participant' } })).toMatchObject({ allowed: true, capability: 'expense:create' });
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'expense/e1/revision', projection: projection({ 'expense/e1/revision': { status: 'resolved', value: ownRecord } }) })).toMatchObject({ allowed: true, capability: 'expense:update' });
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'expense/e1/revision', projection: projection({ 'expense/e1/revision': { status: 'resolved', value: otherRecord } }) })).toMatchObject({ allowed: false, reason: 'expense_not_own' });
+    expect(authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'expense/e1/revision', projection: projection({ 'expense/e1/revision': { status: 'resolved', value: otherRecord } }) })).toMatchObject({ allowed: true });
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'attachment/a1/meta', projection: projection({ 'expense/e1/revision': { status: 'resolved', value: ownRecord } }) })).toMatchObject({ allowed: true });
+    expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'attachment/a2/meta', projection: projection({ 'expense/e1/revision': { status: 'resolved', value: otherRecord } }) })).toMatchObject({ allowed: false, reason: 'expense_not_own' });
+  });
+
+  it('checks all conflict candidates for participant expense resolution', () => {
+    const actorMemberId = 'm-participant';
+    const conflictOther = projection({
+      'expense/e1/revision': {
+        status: 'conflict',
+        candidates: [{ value: { payerId: 'm-other' } }, { value: { payerId: 'm-admin' } }],
+      },
+    });
+    const conflictMixed = projection({
+      'expense/e1/revision': {
+        status: 'conflict',
+        candidates: [{ value: { payerId: 'm-other' } }, { value: { payerId: 'm-participant' } }],
+      },
+    });
+    expect(canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'expense/e1/revision', projection: conflictOther })).toMatchObject({ allowed: false, reason: 'expense_not_own' });
+    expect(canResolveRegisterAsRole({ role: 'participant', actorMemberId, register: 'expense/e1/revision', projection: conflictMixed })).toMatchObject({ allowed: true });
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'expense/e1/revision', projection: conflictOther })).toMatchObject({ allowed: true });
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'plan/lifecycle' })).toMatchObject({ allowed: false, reason: 'capability_denied' });
+  });
+
+  it('produces readable reasons for unresolvable conflicts', () => {
+    expect(unresolvableReasonText('expense_not_own')).toContain('付款');
+    expect(unresolvableReasonText('capability_denied')).toContain('无权');
+    expect(unresolvableReasonText('owner_member_immutable')).toContain('拥有者');
+    expect(unresolvableReasonText('invalid_register')).toContain('无法识别');
+    expect(unresolvableReasonText(undefined)).toContain('无权');
+  });
+});

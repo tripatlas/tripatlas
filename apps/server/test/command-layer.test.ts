@@ -1394,7 +1394,13 @@ describe('绑定计划命令层 · 协作角色权限', () => {
       .get(`/api/plans/${planId}/sync-commands/conflicts`)
       .set('Authorization', `Bearer ${admin.token}`);
     expect(adminList.status).toBe(200);
-    expect(adminList.body['conflicts']).toEqual([]);
+    const adminConflict = (adminList.body['conflicts'] as Array<Record<string, unknown>>).find(
+      (item) => item['register'] === planRegisterPath('lifecycle'),
+    );
+    expect(adminConflict).toBeTruthy();
+    expect(adminConflict!['resolvable']).toBe(false);
+    expect(adminConflict!['unresolvable_reason']).toBe('capability_denied');
+    expect(adminConflict!['unresolvable_reason_text']).toContain('无权');
 
     const adminResolve = await harness
       .request()

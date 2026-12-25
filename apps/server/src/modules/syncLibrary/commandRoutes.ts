@@ -74,6 +74,8 @@ import type { MemberRepository } from '../members/repository.js';
 import { derivePlanBaseline } from './boundBaseline.js';
 import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext, type BoundCommandOutput } from './commandRunner.js';
 import { authorizeRegisterWrite, roleCanWriteRegister } from './registerAuthorization.js';
+import { canResolveRegisterAsRole, unresolvableReasonText } from '@tripatlas/core/sync';
+import { loadState } from './syncApi.js';
 import { phaseSchema } from '../itinerary/phaseSchema.js';
 import { hasCapability } from '../../lib/capabilities.js';
 import type { MemberRole } from '@tripatlas/core';
@@ -899,20 +901,36 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
       res.status(200).json({ plan_id: planId, conflicts: [] });
       return;
     }
-    const rows = (await repo.listOpenConflicts(binding.library_id, planId)).filter((row) =>
-      roleCanWriteRegister(member.role, row.register),
-    );
+    const library = await repo.findLibraryById(binding.library_id);
+    const state = library ? await loadState(repo, library) : null;
+    const projection = state ? projectPlan(state, planId) : null;
+    const rows = await repo.listOpenConflicts(binding.library_id, planId);
     res.status(200).json({
       plan_id: planId,
       library_id: binding.library_id,
-      conflicts: rows.map((row) => ({
-        conflict_id: row.conflict_id,
-        register: row.register,
-        candidates: JSON.parse(row.candidates_json) as unknown,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        resolution_endpoint: `/api/plans/${encodeURIComponent(planId)}/sync-commands/conflicts/${row.conflict_id}/resolve`,
-      })),
+      conflicts: rows.map((row) => {
+        const auth = canResolveRegisterAsRole({
+          role: member.role,
+          actorMemberId: String(member.id ?? ''),
+          register: row.register,
+          ...(projection ? { projection } : {}),
+        });
+        return {
+          conflict_id: row.conflict_id,
+          register: row.register,
+          candidates: JSON.parse(row.candidates_json) as unknown,
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          resolvable: auth.allowed,
+          ...(auth.allowed
+            ? {}
+            : {
+                unresolvable_reason: auth.reason ?? 'capability_denied',
+                unresolvable_reason_text: unresolvableReasonText(auth.reason),
+              }),
+          resolution_endpoint: `/api/plans/${encodeURIComponent(planId)}/sync-commands/conflicts/${row.conflict_id}/resolve`,
+        };
+      }),
     });
   });
 

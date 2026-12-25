@@ -24,6 +24,10 @@ export interface SyncConflictInput {
   planId: string;
   register: string;
   candidates: readonly SyncConflictCandidateInput[];
+  /** 服务端或本地端口按当前成员权限下发的可解决性；缺省按候选数量兼容旧调用。 */
+  resolvable?: boolean;
+  unresolvableReason?: string | null;
+  unresolvableReasonText?: string | null;
 }
 
 export interface SyncRegisterPathDescription {
@@ -340,7 +344,15 @@ export function buildSyncConflictView(
   const recommendedCandidateId =
     preferred !== null && candidates.some((candidate) => candidate.candidateId === preferred) ? preferred : null;
 
-  const canResolve = candidates.length >= 2;
+  const enoughCandidates = candidates.length >= 2;
+  const canResolve = enoughCandidates && input.resolvable !== false;
+  const permissionHint =
+    input.unresolvableReasonText ??
+    (input.resolvable === false
+      ? '当前角色无权处理此冲突，需对应权限的成员处理。'
+      : input.unresolvableReason === 'expense_not_own'
+        ? '这是其他成员付款的账单，需对应权限的成员处理。'
+        : '当前角色无权处理此冲突，需对应权限的成员处理。');
   return {
     conflictId: input.conflictId,
     planId: input.planId,
@@ -353,9 +365,11 @@ export function buildSyncConflictView(
     candidates,
     recommendedCandidateId,
     canResolve,
-    resolutionHint: canResolve
-      ? '选择一个候选作为最终内容；后续再有并发修改时会重新形成冲突，候选不会丢失。'
-      : '当前冲突候选不足两个，暂时无法选择保留项；请刷新冲突列表后再试。',
+    resolutionHint: !enoughCandidates
+      ? '当前冲突候选不足两个，暂时无法选择保留项；请刷新冲突列表后再试。'
+      : canResolve
+        ? '选择一个候选作为最终内容；后续再有并发修改时会重新形成冲突，候选不会丢失。'
+        : permissionHint,
   };
 }
 

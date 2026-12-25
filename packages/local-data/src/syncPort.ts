@@ -29,9 +29,11 @@ import { sha256Bytes } from '@tripatlas/core/contract';
 import {
   buildSyncBindConfirmationCopy,
   buildSyncConflictViews,
+  canResolveRegisterAsRole,
   describeSyncError,
   resolveSyncFailureCopy,
   SYNC_OFFLINE_UNBIND_NOTE,
+  unresolvableReasonText,
   type SyncConflictInput,
   type SyncConflictView,
   type SyncFailureCode,
@@ -1714,17 +1716,71 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
 
     async listConflicts(): Promise<SyncConflictView[]> {
       const model = await readModel();
-      const inputs: SyncConflictInput[] = model.conflicts.map((conflict) => ({
-        conflictId: conflict.conflictId,
-        planId: conflict.planId,
-        register: conflict.register,
-        candidates: conflict.candidates.map((candidate) => ({
-          opId: candidate.opId,
-          origin: { replicaId: candidate.replicaId, replicaSeq: candidate.replicaSeq },
-          value: candidate.value,
-          valueHash: candidate.valueHash,
-        })),
-      }));
+      const binding = operatorBinding ? await operatorBinding() : null;
+      const roleByPlan = new Map<string, { role: 'owner' | 'admin' | 'participant' | null; memberId: string }>();
+      async function actorForPlan(planId: string): Promise<{ role: 'owner' | 'admin' | 'participant' | null; memberId: string }> {
+        const cached = roleByPlan.get(planId);
+        if (cached) return cached;
+        const mapped = binding?.sharedMemberIdByPlan?.[planId] ?? binding?.memberIdByPlan?.[planId] ?? '';
+        let members: Array<{ id: string; userId?: string; role: string; status?: string }> = [];
+        try {
+          members = await store.members.listByPlan(planId);
+        } catch {
+          members = [];
+        }
+        let member = mapped ? members.find((item) => item.id === mapped && item.status === 'active') : undefined;
+        if (!member && (!binding || binding.state === 'unbound')) {
+          member = members.find((item) => item.userId === 'local-owner' && item.status === 'active');
+        }
+        const role =
+          member?.role === 'owner' || member?.role === 'admin' || member?.role === 'participant'
+            ? member.role
+            : null;
+        const result: { role: 'owner' | 'admin' | 'participant' | null; memberId: string } = {
+          role,
+          memberId: member?.id ?? mapped,
+        };
+        roleByPlan.set(planId, result);
+        return result;
+      }
+      const inputs: SyncConflictInput[] = [];
+      for (const conflict of model.conflicts) {
+        const actor = await actorForPlan(conflict.planId);
+        const registers: Record<string, { status: string; candidates: Array<{ value: unknown }> }> = {};
+        if (conflict.register.startsWith('expense/')) {
+          const revisionRegister = conflict.register.endsWith('/revision')
+            ? conflict.register
+            : conflict.register.replace(/\/lifecycle$/, '/revision');
+          registers[revisionRegister] = {
+            status: 'conflict',
+            candidates: conflict.candidates.map((candidate) => ({ value: candidate.value })),
+          };
+        }
+        const auth = canResolveRegisterAsRole({
+          role: actor.role,
+          actorMemberId: actor.memberId,
+          register: conflict.register,
+          projection: { registers },
+        });
+        inputs.push({
+          conflictId: conflict.conflictId,
+          planId: conflict.planId,
+          register: conflict.register,
+          candidates: conflict.candidates.map((candidate) => ({
+            opId: candidate.opId,
+            origin: { replicaId: candidate.replicaId, replicaSeq: candidate.replicaSeq },
+            value: candidate.value,
+            valueHash: candidate.valueHash,
+          })),
+          resolvable: auth.allowed,
+          ...(auth.allowed
+            ? {}
+            : {
+                unresolvableReason: auth.reason ?? 'capability_denied',
+                unresolvableReasonText: unresolvableReasonText(auth.reason),
+              }),
+        });
+      }
       return buildSyncConflictViews(inputs);
     },
 

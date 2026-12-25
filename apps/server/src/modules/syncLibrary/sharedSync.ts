@@ -19,6 +19,7 @@ import {
 } from '@tripatlas/sync';
 import { hasCapability, type Capability } from '@tripatlas/core/permissions';
 import type { MemberRole } from '@tripatlas/core';
+import { canResolveRegisterAsRole, unresolvableReasonText } from '@tripatlas/core/sync';
 import type { Database, Tx } from '../../db/driver/types.js';
 import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { AppError } from '../../lib/errors.js';
@@ -326,9 +327,26 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
     const planId = String(req.params['planId'] ?? '');
     const membership = requireMembership(await findMembership(db, planId, actor.userId), planId);
     const repo = new SyncLibraryRepository(db);
-    const conflicts = (await repo.listOpenConflicts(membership.library.id, planId)).filter((row) =>
-      roleCanWriteRegister(membership.role, row.register),
-    );
+    const state = await loadState(repo, membership.library);
+    const projection = projectPlan(state, planId);
+    const conflicts = (await repo.listOpenConflicts(membership.library.id, planId)).map((row) => {
+      const auth = canResolveRegisterAsRole({
+        role: membership.role,
+        actorMemberId: membership.memberId,
+        register: row.register,
+        projection,
+      });
+      return {
+        ...row,
+        resolvable: auth.allowed,
+        ...(auth.allowed
+          ? {}
+          : {
+              unresolvable_reason: auth.reason ?? 'capability_denied',
+              unresolvable_reason_text: unresolvableReasonText(auth.reason),
+            }),
+      };
+    });
     res.json({
       plan_id: planId,
       library_id: membership.library.id,

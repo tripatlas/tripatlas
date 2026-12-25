@@ -99,6 +99,7 @@ export interface OnlinePlanSummary {
 /** 计划详情/资料（资料页编辑所需字段）。 */
 export interface OnlinePlanDetail {
   id: string;
+  owner_user_id?: string;
   title: string;
   origin: string;
   destinations: string[];
@@ -142,6 +143,10 @@ export interface OnlineSyncConflict {
   register: string;
   candidates: OnlineSyncConflictCandidate[];
   resolutionEndpoint?: string;
+  /** 当前成员是否可解决该冲突（服务端/本地端口按寄存器权限与本人账单归属计算）。 */
+  resolvable?: boolean;
+  unresolvableReason?: string;
+  unresolvableReasonText?: string;
 }
 
 /** 冲突解决选择：保留某个候选，或显式提交一份新值。 */
