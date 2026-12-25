@@ -1874,6 +1874,12 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
         const credentialScope = await resolveScope();
         if (credentialScope) await releaseServerCredentialsBestEffort(credentialScope);
         await coordinator.resetSyncScope({ reason: 'unbind' });
+        // 解绑后本地空间不再归属任何账号：与备份恢复保持同一口径，剥离业务表里的账号身份，
+        // 让本地 owner 占位（local-owner）在降级为本地能力档案后仍能通过成员/权限判定。
+        await driver.transaction(async (tx) => {
+          await tx.execute(`UPDATE plans SET owner_user_id = 'local-owner' WHERE owner_user_id <> 'local-owner' OR owner_user_id IS NULL`);
+          await tx.execute(`UPDATE plan_member_accounts SET user_id = NULL, contact_type = 'none', contact_value = NULL`);
+        });
         await collectGarbage();
         if (credentialScope) await credentials.clearSyncCredentials(credentialScope);
         if (bindingRegistry) await bindingRegistry.release(spaceId);

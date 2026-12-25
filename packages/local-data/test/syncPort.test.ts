@@ -691,6 +691,11 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
       [NOW],
     );
 
+    await h.driver.execute("UPDATE plans SET owner_user_id='acct-1' WHERE id='plan-1'");
+    await h.driver.execute(
+      "INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value) SELECT plan_id, member_id, 'acct-1', 'none', NULL FROM plan_members WHERE plan_id='plan-1' LIMIT 1",
+    );
+
     const offline = await h.port.unbind({ mode: 'offline_clear_pending' });
     expect(offline.mode).toBe('offline_clear_pending');
     expect(offline.clearedPendingOps).toBe(1);
@@ -704,6 +709,13 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
     expect(Number(binding[0]?.['binding_generation'])).toBe(3);
     expect(await h.count('SELECT COUNT(*) AS total FROM sync_outbox')).toBe(0);
     expect(await h.count("SELECT COUNT(*) AS total FROM plans WHERE id = 'plan-1'")).toBe(1);
+    const planAfter = await h.driver.query<Row>("SELECT owner_user_id FROM plans WHERE id = 'plan-1'");
+    expect(planAfter[0]?.['owner_user_id']).toBe('local-owner');
+    expect(
+      await h.count(
+        "SELECT COUNT(*) AS total FROM plan_member_accounts WHERE plan_id = 'plan-1' AND (user_id IS NOT NULL OR contact_type <> 'none' OR contact_value IS NOT NULL)",
+      ),
+    ).toBe(0);
     expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
   });
 
