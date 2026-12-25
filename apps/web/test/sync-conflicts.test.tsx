@@ -12,14 +12,38 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { SyncChangeEvent } from '@tripatlas/core';
 
 import {
+  OnlineAuthProvider,
   OnlineServicesProvider,
   PlanProfilePage,
+  SessionProvider,
   SyncConflictEntry,
   SyncConflictsPage,
+  createLocalAuthPort,
   type OnlinePlanDetail,
   type OnlineServices,
   type OnlineSyncConflict,
 } from '@tripatlas/ui/online';
+
+const OWNER_MEMBER = {
+  id: 'm-owner',
+  user_id: 'local-owner',
+  plan_id: 'plan-1',
+  display_name: '我',
+  role: 'owner',
+  contact: { type: 'none' },
+  joined_at: '2026-01-01T00:00:00Z',
+  status: 'active',
+} as never;
+
+function Providers({ services, children }: { services: OnlineServices; children: React.ReactNode }): JSX.Element {
+  return (
+    <OnlineAuthProvider auth={createLocalAuthPort()}>
+      <SessionProvider>
+        <OnlineServicesProvider services={services}>{children}</OnlineServicesProvider>
+      </SessionProvider>
+    </OnlineAuthProvider>
+  );
+}
 
 const PLAN_ID = 'plan-1';
 const CONFLICT: OnlineSyncConflict = {
@@ -35,6 +59,7 @@ const CONFLICT: OnlineSyncConflict = {
 function makePlanDetail(syncBound: boolean): OnlinePlanDetail {
   return {
     id: PLAN_ID,
+    owner_user_id: 'local-owner',
     title: '同步计划',
     origin: '',
     destinations: [],
@@ -62,6 +87,9 @@ function makeServices(syncBound = true): {
       listSyncConflicts,
       resolveSyncConflict,
     },
+    members: {
+      listMembers: vi.fn(async () => [OWNER_MEMBER]),
+    },
   } as unknown as OnlineServices;
   return { services, listSyncConflicts, resolveSyncConflict, getPlan };
 }
@@ -74,30 +102,29 @@ afterEach(() => {
 describe('同步冲突解决页', () => {
   function renderPage(services: OnlineServices): void {
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/conflicts`]}>
           <Routes>
             <Route path="/plans/:planId/conflicts" element={<SyncConflictsPage />} />
-            <Route path="/plans/:planId/profile" element={<div data-testid="profile-fallback">计划资料页</div>} />
+            <Route path="/plans/:planId/itinerary" element={<div data-testid="itinerary-fallback">行程页</div>} />
           </Routes>
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
   }
 
-  it('返回按钮优先回到来源页面，直接打开时回到计划资料页', async () => {
+  it('返回按钮优先回到来源页面，直接打开时回到行程页', async () => {
     const { services, listSyncConflicts } = makeServices();
     listSyncConflicts.mockResolvedValue([]);
     const routes = (
       <Routes>
         <Route path="/plans/:planId/conflicts" element={<SyncConflictsPage />} />
         <Route path="/plans/:planId/itinerary" element={<div data-testid="itinerary-origin">来源行程页</div>} />
-        <Route path="/plans/:planId/profile" element={<div data-testid="profile-fallback">计划资料页</div>} />
       </Routes>
     );
 
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter
           initialEntries={[
             `/plans/${PLAN_ID}/itinerary?from=home`,
@@ -105,13 +132,13 @@ describe('同步冲突解决页', () => {
               pathname: `/plans/${PLAN_ID}/conflicts`,
               search: '',
               hash: '',
-              state: { origin: [`/plans/${PLAN_ID}/itinerary?from=home`] },
+              state: { returnTo: `/plans/${PLAN_ID}/itinerary?from=home` },
             },
           ]}
         >
           {routes}
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
     const back = await screen.findByTestId('sync-conflicts-back');
     expect(back.getAttribute('aria-label')).toBe('返回');
@@ -122,7 +149,7 @@ describe('同步冲突解决页', () => {
 
     renderPage(services);
     fireEvent.click(await screen.findByTestId('sync-conflicts-back'));
-    expect(await screen.findByTestId('profile-fallback')).toBeTruthy();
+    expect(await screen.findByTestId('itinerary-fallback')).toBeTruthy();
   });
 
   it('展示全部候选，保留候选时调用命令层并刷新列表', async () => {
@@ -216,17 +243,75 @@ describe('同步冲突解决页', () => {
     expect(screen.getByTestId('sync-conflict-conf-1')).toBeTruthy();
   });
 
-  it('候选不足两个时禁用保留按钮并展示共享不可解决提示', async () => {
+  it('候选不足两个时不显示保留按钮并展示共享不可解决提示', async () => {
     const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
     listSyncConflicts.mockResolvedValue([{ ...CONFLICT, conflictId: 'conf-single', candidates: [CONFLICT.candidates[0]!] }]);
 
     renderPage(services);
     await screen.findByTestId('sync-conflict-conf-single');
-    const button = screen.getByTestId('sync-conflict-candidate-op_a') as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    expect(screen.queryByTestId('sync-conflict-candidate-op_a')).toBeNull();
     expect(screen.getByTestId('sync-conflict-unresolvable').textContent).toContain('不足两个');
-    fireEvent.click(button);
     expect(resolveSyncConflict).not.toHaveBeenCalled();
+  });
+
+  it('服务端下发 resolvable=false 时即使有多个候选也只显示只读原因，不提供保留按钮', async () => {
+    const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
+    listSyncConflicts.mockResolvedValue([
+      {
+        ...CONFLICT,
+        conflictId: 'conf-denied',
+        resolvable: false,
+        unresolvableReason: 'capability_denied',
+        unresolvableReasonText: '当前角色无权处理此冲突，需对应权限的成员处理',
+      },
+    ]);
+
+    renderPage(services);
+    const card = await screen.findByTestId('sync-conflict-conf-denied');
+    expect(card.textContent).toContain('旧标题');
+    expect(card.textContent).toContain('新标题');
+    expect(screen.queryByTestId('sync-conflict-candidate-op_a')).toBeNull();
+    expect(screen.queryByTestId('sync-conflict-candidate-op_b')).toBeNull();
+    expect(screen.getByTestId('sync-conflict-unresolvable').textContent).toBe(
+      '当前角色无权处理此冲突，需对应权限的成员处理',
+    );
+    expect(resolveSyncConflict).not.toHaveBeenCalled();
+  });
+
+  it('participant 可解决自己的账单冲突，但他人付款的账单冲突只显示只读原因', async () => {
+    const { services, listSyncConflicts, resolveSyncConflict } = makeServices();
+    const ownExpenseConflict: OnlineSyncConflict = {
+      ...CONFLICT,
+      conflictId: 'conf-own-expense',
+      register: 'expense/exp-own/revision',
+      resolvable: true,
+    };
+    const otherExpenseConflict: OnlineSyncConflict = {
+      ...CONFLICT,
+      conflictId: 'conf-other-expense',
+      register: 'expense/exp-other/revision',
+      resolvable: false,
+      unresolvableReason: 'expense_not_own',
+      unresolvableReasonText: '这是其他成员付款的账单，需对应权限的成员处理',
+    };
+    listSyncConflicts.mockResolvedValueOnce([ownExpenseConflict]).mockResolvedValueOnce([
+      otherExpenseConflict,
+    ]);
+
+    renderPage(services);
+    await screen.findByTestId('sync-conflict-conf-own-expense');
+    fireEvent.click(screen.getByTestId('sync-conflict-candidate-op_b'));
+    await waitFor(() =>
+      expect(resolveSyncConflict).toHaveBeenCalledWith(
+        PLAN_ID,
+        'conf-own-expense',
+        { candidateId: 'op_b' },
+        expect.any(String),
+      ),
+    );
+    const otherCard = await screen.findByTestId('sync-conflict-conf-other-expense');
+    expect(otherCard.querySelector('[data-testid^="sync-conflict-candidate-"]')).toBeNull();
+    expect(screen.getByTestId('sync-conflict-unresolvable').textContent).toContain('其他成员付款');
   });
 });
 
@@ -250,11 +335,11 @@ describe('已同步计划冲突入口', () => {
       ]);
 
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter>
           <SyncConflictEntry planId={PLAN_ID} syncBound />
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
 
     const link = await screen.findByTestId('sync-conflict-link');
@@ -276,11 +361,11 @@ describe('已同步计划冲突入口', () => {
     listSyncConflicts.mockResolvedValue([]);
 
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter>
           <SyncConflictEntry planId={PLAN_ID} syncBound />
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
 
     await waitFor(() => expect(listSyncConflicts).toHaveBeenCalledTimes(1));
@@ -292,11 +377,11 @@ describe('已同步计划冲突入口', () => {
     listSyncConflicts.mockResolvedValueOnce([CONFLICT]).mockResolvedValueOnce([]);
 
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter>
           <SyncConflictEntry planId={PLAN_ID} syncBound />
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
 
     const link = await screen.findByTestId('sync-conflict-link');
@@ -311,11 +396,11 @@ describe('已同步计划冲突入口', () => {
   it('未绑定计划不渲染入口，也不请求冲突接口', async () => {
     const { services, listSyncConflicts } = makeServices(false);
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter>
           <SyncConflictEntry planId={PLAN_ID} syncBound={false} />
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
 
     expect(screen.queryByTestId('sync-conflict-entry')).toBeNull();
@@ -327,13 +412,13 @@ describe('已同步计划冲突入口', () => {
     listSyncConflicts.mockResolvedValue([CONFLICT]);
 
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/profile`]}>
           <Routes>
             <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
           </Routes>
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
 
     const link = await screen.findByTestId('sync-conflict-link');
@@ -347,14 +432,14 @@ describe('已同步计划冲突入口', () => {
     listSyncConflicts.mockResolvedValue([CONFLICT]);
 
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/profile`]}>
           <Routes>
             <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
             <Route path="/plans/:planId/conflicts" element={<SyncConflictsPage />} />
           </Routes>
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
 
     fireEvent.click(await screen.findByTestId('sync-conflict-link'));
@@ -366,13 +451,13 @@ describe('已同步计划冲突入口', () => {
     const { services, listSyncConflicts, getPlan } = makeServices(false);
 
     render(
-      <OnlineServicesProvider services={services}>
+      <Providers services={services}>
         <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/profile`]}>
           <Routes>
             <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
           </Routes>
         </MemoryRouter>
-      </OnlineServicesProvider>,
+      </Providers>,
     );
 
     await waitFor(() => expect(getPlan).toHaveBeenCalledWith(PLAN_ID));

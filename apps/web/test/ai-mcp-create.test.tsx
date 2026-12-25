@@ -87,6 +87,8 @@ vi.mock('../../../packages/ui/src/online/hooks/usePermissions', () => ({
     userId: 'u_test',
     loading: false,
     error: null,
+    ready: true,
+    forbidden: false,
     refresh: async () => undefined,
   }),
 }));

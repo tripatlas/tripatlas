@@ -9808,10 +9808,10 @@ body.ti-edit-drag-active{
     align-items: center;
     justify-content: center;
     flex: none;
-    min-width: 0;
-    min-height: 32px;
-    height: 32px;
-    padding: 0 10px;
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+    padding: 0 12px;
     border-radius: 999px;
     font-size: 12px;
     font-weight: 600;
@@ -9823,5 +9823,604 @@ body.ti-edit-drag-active{
   .ta-shell .trip-render-host #app .sidehead .frow .chips button{
     padding: 0 9px;
     font-size: 11.5px;
+  }
+}
+
+/* ══════════ Plan workspace / focus shells ══════════ */
+
+:root{
+  --ta-plan-bottom-nav-h: 0px;
+}
+
+body[data-plan-shell="workspace"]{
+  --ta-plan-bottom-nav-h: 60px;
+}
+
+body[data-plan-shell="focus"]{
+  --ta-plan-bottom-nav-h: 0px;
+}
+
+.ta-shell.ta-plan-shell,
+.ta-shell.ta-focus-shell{
+  box-sizing: border-box;
+  padding: 0 !important;
+  height: 100dvh;
+}
+
+.ta-plan-shell .sidehead,
+.ta-shell .trip-render-host .sidehead{
+  position: static;
+}
+
+.ta-focus-shell > .ta-content{
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.ta-focus-shell > .ta-content.ta-content--flush{
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.ta-focus-shell > .ta-content.ta-content--flush > *{
+  flex: 1;
+  min-height: 0;
+}
+
+.ta-focus-shell .ta-archive-view.ta-share-shell{
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.ta-plan-header{
+  flex: none;
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  backdrop-filter: saturate(180%) blur(12px);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  border-bottom: 1px solid var(--line);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  box-sizing: border-box;
+}
+
+.ta-plan-header__row{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 6px var(--ta-gutter);
+  box-sizing: border-box;
+}
+
+.ta-plan-back{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  border-radius: 10px;
+}
+
+.ta-plan-back:hover{
+  background: var(--surface-2);
+}
+
+.ta-plan-back--mobile,
+.ta-plan-iconbtn{
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--ink);
+}
+
+.ta-plan-back--desktop{
+  height: 44px;
+  padding: 0 8px 0 6px;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ta-plan-header__identity{
+  flex: 1 1 auto;
+  min-width: 140px;
+}
+
+.ta-plan-header__title{
+  margin: 0;
+  font-size: 20px;
+  font-weight: 720;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-plan-header__meta{
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-plan-header__actions{
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ta-plan-inline-action.MuiButton-root{
+  min-height: 36px;
+  padding: 0 12px;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.ta-plan-nav{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 var(--ta-gutter);
+  box-sizing: border-box;
+}
+
+.ta-plan-nav__item{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ta-plan-nav__item:hover{
+  color: var(--ink);
+}
+
+.ta-plan-nav__item--active{
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.ta-plan-nav__item--active::after{
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+
+.ta-plan-tab-count{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--card);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ta-plan-body{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+}
+
+.ta-plan-state{
+  padding-top: 20px;
+}
+
+.ta-conflict-badge{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--warn-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ta-conflict-badge__count{
+  line-height: 1;
+}
+
+.ta-plan-topbar{
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: calc(52px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+  padding-left: calc(4px + env(safe-area-inset-left));
+  padding-right: calc(4px + env(safe-area-inset-right));
+  z-index: 45;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  backdrop-filter: saturate(180%) blur(12px);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  border-bottom: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.ta-plan-topbar__identity{
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 2px;
+}
+
+.ta-plan-topbar__title{
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-plan-topbar__meta{
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-plan-topbar__actions{
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.ta-plan-bottombar{
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  min-height: calc(60px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  z-index: 40;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  backdrop-filter: saturate(180%) blur(14px);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  border-top: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.ta-plan-tab{
+  position: relative;
+  flex: 1 1 0;
+  min-width: 44px;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ta-plan-tab--active{
+  color: var(--accent);
+}
+
+.ta-plan-tab--active::before{
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 24px;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--accent);
+  transform: translateX(-50%);
+}
+
+.ta-plan-tab__icon{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ta-plan-tab__label{
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-plan-tab--active .ta-plan-tab__label{
+  font-weight: 700;
+}
+
+.ta-plan-tab__badge{
+  position: absolute;
+  top: 5px;
+  left: calc(50% + 6px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--card);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.ta-plan-menu-item.MuiMenuItem-root{
+  font-size: 13px;
+}
+
+.ta-plan-menu-item--danger.MuiMenuItem-root{
+  color: var(--warn-ink);
+}
+
+.ta-plan-notice-link{
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 8px;
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.ta-notice-selectable{
+  display: block;
+  margin-top: 6px;
+  padding: 4px 6px;
+  border: 1px solid color-mix(in srgb, var(--bg) 30%, transparent);
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Task return bar + focus anchors */
+.ta-task-return-bar{
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0 0 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  box-sizing: border-box;
+}
+
+.ta-task-return-bar__button{
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ta-scroll-target{
+  scroll-margin-top: 76px;
+}
+
+.ta-focus-highlight{
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+.ta-profile-readonly__list{
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+
+.ta-profile-readonly__list > div{
+  display: grid;
+  gap: 4px;
+}
+
+.ta-profile-readonly__list dt{
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ta-profile-readonly__list dd{
+  margin: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ta-plan-shell[data-keyboard-open="true"] .ta-plan-bottombar{
+  display: none;
+}
+
+@media (max-width: 768px){
+  body[data-plan-shell="workspace"] .ta-floating-layer{
+    bottom: calc(var(--ta-plan-bottom-nav-h) + 12px);
+  }
+
+  body[data-plan-shell="focus"] .ta-floating-layer{
+    bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  body[data-plan-shell="focus"]:has(.ta-workspace__dock) .ta-floating-layer{
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+
+  body[data-plan-shell="workspace"] .ta-rec__backdrop,
+  body[data-plan-shell="focus"] .ta-rec__backdrop{
+    z-index: 49;
+  }
+
+  body[data-plan-shell="workspace"] .ta-rec__panel,
+  body[data-plan-shell="focus"] .ta-rec__panel,
+  body[data-plan-shell="workspace"] .ta-rec__panel--sheet,
+  body[data-plan-shell="focus"] .ta-rec__panel--sheet{
+    bottom: 0;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+
+  .ta-plan-shell .ta-plan-body{
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ta-plan-shell[data-keyboard-open="true"] .ta-plan-bottombar,
+  body[data-keyboard-open="true"] .ta-plan-bottombar{
+    display: none;
+  }
+
+  .ta-plan-shell .ta-plan-back--mobile,
+  .ta-plan-shell .ta-plan-iconbtn{
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ta-plan-tab{
+    min-height: 56px;
+  }
+
+  .ta-primary-action.MuiButton-root{
+    min-height: 44px;
+  }
+
+  .ta-task-return-bar{
+    top: 0;
+  }
+
+  .ta-focus-shell .ta-workspace .ta-workspace__dock,
+  .ta-focus-shell .ta-workspace[data-mode="preview"] .ta-workspace__dock{
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-plan-menu-item.MuiMenuItem-root,
+  .ta-plan-notice-link,
+  .ta-task-return-bar__button,
+  .ta-touch-target.MuiButton-root{
+    min-height: 44px;
+  }
+
+  .ta-plan-menu-item.MuiMenuItem-root{
+    min-width: 44px;
+  }
+
+  .ta-plan-inline-action.MuiButton-root{
+    min-height: 44px;
+  }
+
+  .ta-plan-tab__label{
+    line-height: 1.15;
+    max-height: 2.3em;
+  }
+}
+
+@media (max-width: 420px){
+  .ta-plan-topbar__meta{
+    display: none;
+  }
+
+  .ta-plan-header__meta{
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce){
+  .ta-floating-notice,
+  .ta-plan-tab,
+  .ta-tab-slide,
+  [class*="ta-tab-slide"]{
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* 移动端行程工具条（地图/编辑/撤销重做）保持 44px 触控目标，覆盖 MUI sx 的 32px。 */
+@media (max-width: 768px), (pointer: coarse){
+  .ta-shell .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle.MuiButton-root,
+  .ta-shell .trip-render-host #app .sidehead #trip-actions .ta-trip-tool-btn.MuiButton-root,
+  .ta-shell .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle.MuiButton-root,
+  .ta-shell .ta-editbar .ta-trip-map-toggle.MuiButton-root,
+  .ta-editbar .ta-trip-map-toggle.MuiButton-root,
+  .ta-shell .ta-editbar .ta-trip-tool-btn.MuiButton-root,
+  .ta-editbar .ta-trip-tool-btn.MuiButton-root,
+  .ta-shell .ta-editbar .ta-trip-edit-toggle.MuiButton-root,
+  .ta-editbar .ta-trip-edit-toggle.MuiButton-root{
+    min-width: 44px !important;
+    width: 44px !important;
+    min-height: 44px !important;
+    height: 44px !important;
+    padding: 0 !important;
+    justify-content: center;
   }
 }

@@ -185,16 +185,18 @@ describe('McpAccessCard', () => {
 });
 
 describe('McpConnectionPanel 本地模式', () => {
-  it('未启用账号能力时不展示个人管理入口', () => {
-    const access = {
-      enabled: true,
-      endpoint: 'https://tripatlas.example.test/api/mcp',
-      has_token: false,
-      token: null,
-      token_hint: null,
-      created_at: null,
-      last_used_at: null,
-    };
+  const enabledAccess = {
+    enabled: true,
+    endpoint: 'https://tripatlas.example.test/api/mcp',
+    has_token: false,
+    token: null,
+    token_hint: null,
+    created_at: null,
+    last_used_at: null,
+  };
+  const disabledAccess = { ...enabledAccess, enabled: false };
+
+  function renderPanel(access: typeof enabledAccess, isSuperAdmin: boolean): void {
     render(
       <CapabilityProvider capabilities={createCapabilityProfile('local')}>
         <MemoryRouter>
@@ -203,14 +205,33 @@ describe('McpConnectionPanel 本地模式', () => {
             loading={false}
             error={null}
             busy={false}
+            isSuperAdmin={isSuperAdmin}
             onGenerateToken={async () => null}
             onCopy={() => undefined}
           />
         </MemoryRouter>
       </CapabilityProvider>,
     );
+  }
+
+  it('未启用账号能力时不展示个人管理入口', () => {
+    renderPanel(enabledAccess, false);
     expect(screen.getByTestId('mcp-panel-setup')).toBeTruthy();
     expect(screen.queryByTestId('mcp-account-link')).toBeNull();
+  });
+
+  it('MCP 关闭时仅平台超管显示去平台管理开启链接；已开启或无账号能力时不出现', () => {
+    renderPanel(disabledAccess, true);
+    const adminLink = screen.getByTestId('mcp-admin-link');
+    expect(adminLink.getAttribute('href')).toBe('/admin?tab=mcp');
+    cleanup();
+
+    renderPanel(disabledAccess, false);
+    expect(screen.queryByTestId('mcp-admin-link')).toBeNull();
+    cleanup();
+
+    renderPanel(enabledAccess, true);
+    expect(screen.queryByTestId('mcp-admin-link')).toBeNull();
   });
 });
 

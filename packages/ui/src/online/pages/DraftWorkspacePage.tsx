@@ -9,7 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -33,7 +33,24 @@ import type { DiffTargets } from '@tripatlas/core/edit';
 import { PageHeader } from '../components/PageHeader.js';
 import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
-import { navigateBack, omitRouteStateKey } from '../lib/navigation.js';
+import { RouteLeaveGuard } from '../components/RouteLeaveGuard.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
+import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard.js';
+import { useSessionUserId } from '../session.js';
+import {
+  completeTo,
+  locationEntryKey,
+  navigateBackSafe,
+  readPendingReturnIntent,
+  sanitizeReturnTo,
+} from '../lib/navigation.js';
+import { bypassNextNavigationOnce } from '../lib/navigationGuard.js';
+import { classifyPlanAccessError } from '../lib/planAccess.js';
+import {
+  deleteReturnIntent,
+  pushPlanNotice,
+  registerDirtyFlusher,
+} from '../lib/planUiStore.js';
 import '../styles/draftPreview.css';
 import type { DraftApplyResult, DraftView } from '../types/drafts.js';
 import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
@@ -74,13 +91,17 @@ export function DraftWorkspacePage(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const services = useOnlineServices();
-  const permissions = usePermissions(planId || null);
+  const userId = useSessionUserId();
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const permissions = usePermissions(planId || null, plan?.owner_user_id);
+  const leaveDraftRef = useRef<(action: () => void) => Promise<boolean>>(async () => true);
   const handleBack = useCallback((): void => {
     if (!planId) return;
-    navigateBack(location, navigate, `/plans/${planId}/drafts`);
+    void leaveDraftRef.current(() => {
+      navigateBackSafe(navigate, location, { fallback: `/plans/${encodeURIComponent(planId)}/drafts` });
+    });
   }, [location, navigate, planId]);
 
-  const [plan, setPlan] = useState<Plan | null>(null);
   const [draft, setDraft] = useState<DraftView | null>(null);
   const [currentDetail, setCurrentDetail] = useState<ItineraryVersionDetail | null>(null);
   const [baseDetail, setBaseDetail] = useState<ItineraryVersionDetail | null>(null);
@@ -89,6 +110,7 @@ export function DraftWorkspacePage(): JSX.Element {
   const [trip, setTrip] = useState<Trip | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [loadAccess, setLoadAccess] = useState<'forbidden' | 'notFound' | 'transient' | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [mode, setMode] = useState<Mode>('itinerary');
@@ -125,6 +147,11 @@ export function DraftWorkspacePage(): JSX.Element {
 
   const [applyOpen, setApplyOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [aiReopenRequest, setAiReopenRequest] = useState<{
+    target: 'drawer' | 'mcp' | 'config';
+    nonce: number;
+  } | null>(null);
+  const appliedIntentKeyRef = useRef<string | null>(null);
   const [archivesOpen, setArchivesOpen] = useState(false);
   const [archivesShowAuto, setArchivesShowAuto] = useState(false);
   const [discardConfirm, setDiscardConfirm] = useState(false);
@@ -196,21 +223,57 @@ export function DraftWorkspacePage(): JSX.Element {
     tripRef.current = null;
   }, [draftId]);
 
-  // 从存档预览返回：自动打开存档面板并恢复「自动存档」分组展开状态（放在重置 effect 之后执行）。
+  // 从存档预览 / AI 配置任务返回：消费一次性意图并清理 route state（StrictMode 只消费一次）。
   useEffect(() => {
-    const state = location.state as { reopenArchives?: boolean; archivesShowAuto?: boolean } | null;
-    if (state?.reopenArchives !== true) return;
-    setArchivesShowAuto(state.archivesShowAuto === true);
-    setArchivesOpen(true);
-    let nextState: unknown = omitRouteStateKey(location.state, 'reopenArchives');
-    nextState = omitRouteStateKey(nextState, 'archivesShowAuto');
-    navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState });
+    if (appliedIntentKeyRef.current === location.key) return;
+    const pending = readPendingReturnIntent(location);
+    const stateRecord =
+      location.state && typeof location.state === 'object'
+        ? (location.state as { reopenArchives?: unknown; archivesShowAuto?: unknown })
+        : null;
+    const reopenArchives = pending?.intent.reopenArchives === true || stateRecord?.reopenArchives === true;
+    const showAuto =
+      pending?.intent.archivesShowAuto === true || stateRecord?.archivesShowAuto === true;
+    let applied = false;
+    const keysToClear: string[] = [];
+    if (reopenArchives) {
+      setArchivesShowAuto(showAuto);
+      setArchivesOpen(true);
+      applied = true;
+      keysToClear.push('reopenArchives', 'archivesShowAuto');
+    }
+    if (pending?.intent.reopenAi) {
+      const target = pending.intent.reopenAi;
+      setAiReopenRequest((prev) => ({ target, nonce: (prev?.nonce ?? 0) + 1 }));
+      setAiOpen(true);
+      applied = true;
+      keysToClear.push('reopenAi');
+    }
+    if (pending) {
+      const key = locationEntryKey(location);
+      queueMicrotask(() => deleteReturnIntent(key));
+    }
+    if (!applied && keysToClear.length === 0) return;
+    appliedIntentKeyRef.current = location.key;
+    let nextState: unknown = location.state;
+    for (const key of keysToClear) {
+      if (nextState && typeof nextState === 'object') {
+        const rest = { ...(nextState as Record<string, unknown>) };
+        delete rest[key];
+        nextState = Object.keys(rest).length > 0 ? rest : null;
+      }
+    }
+    if (applied) {
+      bypassNextNavigationOnce();
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState ?? null });
+    }
   }, [location.key, location.pathname, location.search, location.state, navigate]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError('');
+    setLoadAccess(null);
     void Promise.all([
       services.plans.getPlanRecord(planId),
       services.drafts.getDraft(draftId),
@@ -219,6 +282,7 @@ export function DraftWorkspacePage(): JSX.Element {
       .then(([loadedPlan, loadedDraft, active]) => {
         if (cancelled) return;
         if (!loadedPlan) {
+          setLoadAccess('notFound');
           setLoadError('计划不存在或已被删除');
           setLoading(false);
           return;
@@ -247,7 +311,8 @@ export function DraftWorkspacePage(): JSX.Element {
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
-      setLoadError(cause instanceof Error ? cause.message : '读取草稿失败，请重试');
+        setLoadAccess(classifyPlanAccessError(cause));
+        setLoadError(cause instanceof Error ? cause.message : '读取草稿失败，请重试');
         setLoading(false);
       });
     return () => {
@@ -331,6 +396,35 @@ export function DraftWorkspacePage(): JSX.Element {
     }
     return true;
   }, [saveNow]);
+
+  const dirtyRef = useRef(false);
+  dirtyRef.current = savedSeqRef.current !== dirtySeqRef.current || saveState === 'error';
+
+  const leaveDraft = useCallback(
+    async (action: () => void): Promise<boolean> => {
+      const ok = await flush();
+      if (!ok) {
+        if (mountedRef.current) {
+          setSaveState('error');
+          setSaveError((prev) => prev || '保存失败，请重试');
+        }
+        return false;
+      }
+      action();
+      return true;
+    },
+    [flush],
+  );
+  leaveDraftRef.current = leaveDraft;
+  useBackRoute(handleBack, Boolean(planId));
+  useBeforeUnloadGuard(() => dirtyRef.current, true);
+
+  useEffect(() => {
+    return registerDirtyFlusher(async () => {
+      if (!dirtyRef.current) return true;
+      return flush();
+    });
+  }, [flush]);
 
   const scheduleSave = useCallback((): void => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -421,18 +515,25 @@ export function DraftWorkspacePage(): JSX.Element {
     setSaveState('saved');
     setSaveError('');
     setApplyOpen(false);
-    // 应用后直接回到当前行程，让用户看到已生效的内容，并从行程页撤销/查看自动存档。
-    navigate(`/plans/${planId}/itinerary`, {
-      replace: true,
-      state: {
+    // 应用后完成跳转到当前行程（不留旧草稿条目），提示写入工作区通知 store（重挂不丢）。
+    pushPlanNotice(userId, planId, {
+      id: `draft-apply-${draftId}`,
+      tone: 'success',
+      text: '已应用到当前行程 · 已自动存档应用前内容',
+      autoHideMs: 0,
+      undoAutoArchiveId: result.auto_archive_id,
+      testId: 'itinerary-apply-notice',
+      closeTestId: 'itinerary-apply-notice-close',
+    });
+    completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`, {
+      extraState: {
         itineraryNotice: {
           text: '已应用到当前行程 · 已自动存档应用前内容',
           undoAutoArchiveId: result.auto_archive_id,
         },
-        tab: 'itinerary',
       },
     });
-  }, [navigate, planId]);
+  }, [draftId, location, navigate, planId, userId]);
 
   const handleUndoApply = async (): Promise<void> => {
     const autoArchiveId = notice?.undoAutoArchiveId;
@@ -460,7 +561,7 @@ export function DraftWorkspacePage(): JSX.Element {
   };
 
   const handleDiscard = async (): Promise<void> => {
-    if (!draft || !actionable) return;
+    if (!draft || !actionable || !permissions.can('itinerary:write')) return;
     setDiscarding(true);
     setDiscardError('');
     if (timerRef.current) {
@@ -641,14 +742,57 @@ export function DraftWorkspacePage(): JSX.Element {
     if (target?.kind === 'day' || target?.kind === 'segment') setCompareDay(target.day_no);
   };
 
+  const stateReturnTo =
+    location.state && typeof location.state === 'object'
+      ? sanitizeReturnTo((location.state as { returnTo?: unknown }).returnTo)
+      : null;
+  const backLabel = stateReturnTo?.startsWith('/templates')
+    ? '返回生成行程'
+    : stateReturnTo && /\/plans\/[^/]+\/import/.test(stateReturnTo)
+      ? '返回导入'
+      : '返回草稿列表';
+
+  const loadForbidden = loadAccess === 'forbidden' || permissions.forbidden;
+  const roleNoAccess =
+    permissions.ready && !permissions.error && permissions.role === null;
+  const noAccess = loadForbidden || roleNoAccess;
+  const permissionsTransientError =
+    Boolean(permissions.error) && !permissions.forbidden && !noAccess;
+
+  if (noAccess) {
+    return (
+      <div
+        className="ta-workspace ta-workspace--center"
+        data-testid="draft-workspace-no-access"
+      >
+        <div className="ta-workspace__state ta-workspace__state--center">
+          <div className="ta-notice ta-notice--danger" data-testid="plan-no-access">
+            当前账号不是该计划的有效成员，无法访问草稿工作台。
+          </div>
+          <Button
+            component={Link}
+            to="/plans"
+            variant="contained"
+            style={{ marginTop: 12 }}
+            data-testid="plan-no-access-back"
+          >
+            回到我的计划
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   const loadingShell = (
     <div className="ta-workspace ta-workspace--center" data-testid="draft-workspace-loading">
       <div className="ta-workspace__head">
         <PageHeader
-      title="草稿"
+          title="草稿"
           subtitle={<DraftPrivacyHint planId={planId} />}
           onBack={handleBack}
           backTestId="draft-workspace-back"
+          backLabel={backLabel}
+          backAriaLabel={backLabel}
         />
       </div>
       <div className="ta-workspace__state ta-workspace__state--center">
@@ -658,17 +802,24 @@ export function DraftWorkspacePage(): JSX.Element {
     </div>
   );
 
-  if (loading && !draft) return loadingShell;
+  if (
+    (loading && !draft) ||
+    (!permissions.ready && !permissions.error && !loadError && !noAccess)
+  ) {
+    return loadingShell;
+  }
 
-  if (loadError || !draft || !plan || !trip) {
+  if (loadError || permissionsTransientError || !draft || !plan || !trip) {
     return (
       <div className="ta-workspace" data-testid="draft-workspace-error">
         <div className="ta-workspace__head">
           <PageHeader
-        title="草稿"
+            title="草稿"
             subtitle={<DraftPrivacyHint planId={planId} />}
             onBack={handleBack}
             backTestId="draft-workspace-back"
+            backLabel={backLabel}
+            backAriaLabel={backLabel}
           />
         </div>
         <div className="ta-workspace__state ta-workspace__state--center">
@@ -676,11 +827,19 @@ export function DraftWorkspacePage(): JSX.Element {
             className="ta-notice ta-notice--danger ta-notice--stack ta-workspace__load-error"
             role="alert"
           >
-          <div className="ta-notice__body">{loadError || '草稿不存在或无法读取'}</div>
+            <div className="ta-notice__body">
+              {loadError ||
+                (permissionsTransientError
+                  ? `读取计划权限失败：${permissions.error?.message ?? ''}`
+                  : '草稿不存在或无法读取')}
+            </div>
             <div className="ta-notice__actions" style={{ display: 'flex', gap: 8, marginTop: 10 }}>
               <Button
                 variant="contained"
-                onClick={() => setReloadKey((key) => key + 1)}
+                onClick={() => {
+                  setReloadKey((key) => key + 1);
+                  if (permissions.error) void permissions.refresh();
+                }}
                 data-testid="draft-workspace-retry"
               >
                 重试
@@ -700,7 +859,7 @@ export function DraftWorkspacePage(): JSX.Element {
   }
 
   const showDraftSaveNotice =
-    canEditCanvas && saveState !== 'idle' && !saveNoticeDismissed;
+    (canEditCanvas || saveState === 'error') && saveState !== 'idle' && !saveNoticeDismissed;
   const expiryText = draft.expires_at ? formatExpiry(draft.expires_at) : '';
   const statusTone = actionable ? 'pending' : 'warn';
   const editingActive = mode === 'itinerary' && canWriteDraft && !onlyView;
@@ -732,6 +891,11 @@ export function DraftWorkspacePage(): JSX.Element {
 
   return (
     <div className="ta-workspace" data-testid="draft-workspace" data-mode={mode}>
+      <RouteLeaveGuard
+        enabled
+        shouldBlock={() => dirtyRef.current}
+        onBlocked={() => flush()}
+      />
       <div className="ta-workspace__head">
         <div className="ta-workspace__headrow">
           <PageHeader
@@ -745,6 +909,8 @@ export function DraftWorkspacePage(): JSX.Element {
             subtitle={headerSubtitle}
             onBack={handleBack}
             backTestId="draft-workspace-back"
+            backLabel={backLabel}
+            backAriaLabel={backLabel}
           />
           <div className="ta-workspace__head-actions">
             <nav className="ta-workspace__modes" aria-label="草稿视图" data-testid="draft-mode-switch">
@@ -1065,6 +1231,7 @@ export function DraftWorkspacePage(): JSX.Element {
         baseVersionId={draft.base_version_id ?? currentDetail?.id ?? undefined}
         baseVersionNo={draft.base_version_id ? draft.base_version_no : currentDetail?.version_no}
         permissions={permissions}
+        reopenRequest={aiReopenRequest}
       />
 
       <ArchivesPanel

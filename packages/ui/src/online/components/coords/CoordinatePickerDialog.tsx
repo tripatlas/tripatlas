@@ -24,6 +24,7 @@ import {
   coordinateSourceLabel,
   coordinateStatusLabel,
 } from './CoordinateStatus.js';
+import { useCustomModal } from '../../hooks/useCustomModal.js';
 
 export type { CoordinatePickerTarget, CoordinatePoint } from './coordinateModel.js';
 
@@ -70,7 +71,9 @@ export function CoordinatePickerDialog({
   const tid = (suffix: string): string => `${testIdPrefix}-${suffix}`;
   const targetsRef = useRef(targets);
   targetsRef.current = targets;
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const targetKeys = targets.map((target) => target.key).join('|');
+  useCustomModal(open, dialogRef, busy ? undefined : onClose, { id: `${testIdPrefix}-dialog` });
 
   const [activeKey, setActiveKey] = useState('');
   const [step, setStep] = useState<'pick' | 'confirm'>('pick');
@@ -199,12 +202,14 @@ export function CoordinatePickerDialog({
       }}
     >
       <div
+        ref={dialogRef}
         className="ta-coord-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={dialogTitle}
         data-testid={tid('dialog')}
         data-coord-step={step}
+        tabIndex={-1}
       >
         <div className="ta-coord-dialog__head">
           <b className="ta-coord-dialog__title">{dialogTitle}</b>

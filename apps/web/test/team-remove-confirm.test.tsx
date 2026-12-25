@@ -54,6 +54,8 @@ function makePermissions(): Permissions {
     members: [],
     loading: false,
     error: null,
+    ready: true,
+    forbidden: false,
     refresh: async () => undefined,
   } as unknown as Permissions;
 }

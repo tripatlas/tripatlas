@@ -19,7 +19,7 @@
 
 import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
-import Drawer from '@mui/material/Drawer';
+import { BackDrawer as Drawer } from './BackOverlays.js';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import type { Place, PlaceRating } from '@tripatlas/core/types';

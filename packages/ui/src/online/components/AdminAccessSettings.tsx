@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState, type InputHTMLAttributes } from 'reac
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from './BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';

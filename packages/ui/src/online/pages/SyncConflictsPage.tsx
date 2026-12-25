@@ -1,12 +1,12 @@
 /**
- * 已同步计划的并发冲突列表与解决页。
+ * 已同步计划的并发冲突列表与解决页（专注子页 · 普通滚动壳）。
  *
- * 冲突视图模型与错误文案来自不依赖 React / MUI 的共享纯模块 `@tripatlas/core/sync`，
- * 与本地端语义一致；本页只负责拉取冲突、选择候选与调用解决命令。
+ * 冲突视图模型与错误文案来自不依赖 React / MUI 的共享纯模块 `@tripatlas/core/sync`；
+ * 每条冲突是否可解决由服务端/本地端口按当前成员角色与本人账单归属计算后下发，
+ * 页面只消费 `resolvable`，不再复制第二份权限矩阵或先给按钮再让服务端 403。
  */
-
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -31,7 +31,10 @@ import {
   useRefreshOnFocus,
   useSyncPortRefresh,
 } from '../hooks/useRefreshOnFocus.js';
-import { navigateBack } from '../lib/navigation.js';
+import { usePermissions } from '../hooks/usePermissions.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
+import { navigateBackSafe } from '../lib/navigation.js';
+import { classifyPlanAccessError } from '../lib/planAccess.js';
 import type { ItineraryVersionDetail } from '../types/domain.js';
 import { useOnlineServices, type OnlineServices, type OnlineSyncConflict } from '../services.js';
 
@@ -110,9 +113,52 @@ export function SyncConflictsPage(): JSX.Element {
     [planId, services],
     Boolean(planId),
   );
-
+  const permissions = usePermissions(planId || null, state.data?.plan?.owner_user_id);
   useRefreshOnFocus(state.reload, Boolean(planId));
   useSyncPortRefresh(state.reload, Boolean(planId));
+
+  const planAccess = state.error ? classifyPlanAccessError(state.error) : null;
+  const noAccess =
+    planAccess === 'forbidden' ||
+    permissions.forbidden ||
+    (permissions.ready &&
+      !permissions.error &&
+      permissions.role === null &&
+      state.data?.plan !== undefined);
+  const notFound = planAccess === 'notFound' || (Boolean(planId) && !state.loading && !state.data && !state.error);
+  const transient = Boolean(state.error) && planAccess === 'transient';
+  const permissionsError = Boolean(permissions.error) && !permissions.forbidden && !noAccess;
+
+  const handleBack = (): void => {
+    navigateBackSafe(navigate, location, { fallback: `/plans/${encodeURIComponent(planId)}/itinerary` });
+  };
+  useBackRoute(handleBack, Boolean(planId));
+
+  if (noAccess) {
+    return (
+      <Box className="ta-page ta-page--pad" data-testid="sync-conflicts-no-access">
+        <div className="ta-notice ta-notice--danger" data-testid="plan-no-access">
+          当前账号不是该计划的有效成员，无法访问同步冲突。
+        </div>
+        <Button component={Link} to="/plans" variant="contained" style={{ marginTop: 14 }} data-testid="plan-no-access-back">
+          回到我的计划
+        </Button>
+      </Box>
+    );
+  }
+
+  if (notFound) {
+    return (
+      <Box className="ta-page ta-page--pad">
+        <div className="ta-notice ta-notice--info" style={{ marginBottom: 14 }}>
+          计划不存在或已被删除。
+        </div>
+        <Button component={Link} to="/plans" variant="contained">
+          回到我的计划
+        </Button>
+      </Box>
+    );
+  }
 
   const conflicts: OnlineSyncConflict[] = state.data?.conflicts ?? [];
   const views = buildSyncConflictViews(
@@ -121,12 +167,15 @@ export function SyncConflictsPage(): JSX.Element {
       planId: conflict.planId || planId,
       register: conflict.register,
       candidates: conflict.candidates,
+      ...(conflict.resolvable !== undefined ? { resolvable: conflict.resolvable } : {}),
+      ...(conflict.unresolvableReason !== undefined
+        ? { unresolvableReason: conflict.unresolvableReason }
+        : {}),
+      ...(conflict.unresolvableReasonText !== undefined
+        ? { unresolvableReasonText: conflict.unresolvableReasonText }
+        : {}),
     })),
   );
-
-  function handleBack() {
-    navigateBack(location, navigate, `/plans/${encodeURIComponent(planId)}/profile`);
-  }
 
   async function handleResolve(conflict: OnlineSyncConflict, candidateId: string) {
     setBusy(`${conflict.conflictId}:${candidateId}`);
@@ -147,27 +196,33 @@ export function SyncConflictsPage(): JSX.Element {
     }
   }
 
+  const loadingBlock = state.loading && !state.data;
+  const showHeader = !noAccess;
+
   return (
     <Box
       sx={{ maxWidth: 960, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }}
       data-testid="sync-conflicts-page"
     >
-      <PageHeader
-        title="同步冲突"
-        onBack={handleBack}
-        backTestId="sync-conflicts-back"
-        actions={
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={state.reload}
-            disabled={state.loading}
-            data-testid="sync-conflicts-refresh"
-          >
-            刷新
-          </Button>
-        }
-      />
+      {showHeader ? (
+        <PageHeader
+          title="同步冲突"
+          onBack={handleBack}
+          backTestId="sync-conflicts-back"
+          actions={
+            <Button
+              variant="outlined"
+              size="small"
+              className="ta-touch-target"
+              onClick={state.reload}
+              disabled={state.loading}
+              data-testid="sync-conflicts-refresh"
+            >
+              刷新
+            </Button>
+          }
+        />
+      ) : null}
 
       {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
@@ -175,19 +230,43 @@ export function SyncConflictsPage(): JSX.Element {
         </Alert>
       ) : null}
 
-      {state.loading && !state.data ? (
+      {loadingBlock || (!permissions.ready && !noAccess && !permissions.error && !state.error) ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
           <CircularProgress />
         </Box>
       ) : null}
 
-      {state.error ? (
-        <Alert severity="error" sx={{ mb: 2 }} data-testid="sync-conflicts-error">
+      {transient && state.error ? (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          data-testid="sync-conflicts-error"
+          action={
+            <Button color="inherit" size="small" onClick={state.reload}>
+              重试
+            </Button>
+          }
+        >
           {describeSyncErrorFromUnknown(state.error)}
         </Alert>
       ) : null}
 
-      {!state.loading && state.data && views.length === 0 ? (
+      {permissionsError ? (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          data-testid="sync-conflicts-permissions-error"
+          action={
+            <Button color="inherit" size="small" onClick={() => void permissions.refresh()}>
+              重试
+            </Button>
+          }
+        >
+          读取计划权限失败：{permissions.error?.message}
+        </Alert>
+      ) : null}
+
+      {!state.loading && state.data && permissions.ready && !permissions.error && views.length === 0 ? (
         <Alert severity="success" data-testid="sync-conflicts-empty">
           当前没有未解决的同步冲突。
         </Alert>
@@ -250,30 +329,39 @@ export function SyncConflictsPage(): JSX.Element {
                             {formatSyncConflictValue(candidate.value)}
                           </Box>
                         </details>
-                        <Box>
-                          <Button
-                            size="small"
-                            variant="contained"
-                            disabled={busy !== null || !view.canResolve}
-                            onClick={() => void handleResolve(conflict, candidate.opId)}
-                            data-testid={`sync-conflict-candidate-${candidate.opId}`}
-                          >
-                            {busy === key ? '正在保留…' : '保留此候选'}
-                          </Button>
-                        </Box>
+                        {view.canResolve ? (
+                          <Box>
+                            <Button
+                              size="small"
+                              variant="contained"
+                              className="ta-touch-target"
+                              disabled={busy !== null}
+                              onClick={() => void handleResolve(conflict, candidate.opId)}
+                              data-testid={`sync-conflict-candidate-${candidate.opId}`}
+                            >
+                              {busy === key ? '正在保留…' : '保留此候选'}
+                            </Button>
+                          </Box>
+                        ) : null}
                       </Stack>
                     </Paper>
                   );
                 })}
 
-                <Typography
-                  variant="caption"
-                  color={view.canResolve ? 'text.secondary' : 'error'}
-                  role={view.canResolve ? undefined : 'alert'}
-                  data-testid={view.canResolve ? undefined : 'sync-conflict-unresolvable'}
-                >
-                  {view.resolutionHint}
-                </Typography>
+                {!view.canResolve ? (
+                  <Typography
+                    variant="caption"
+                    color="error"
+                    role="alert"
+                    data-testid="sync-conflict-unresolvable"
+                  >
+                    {view.resolutionHint}
+                  </Typography>
+                ) : (
+                  <Typography variant="caption" color="text.secondary">
+                    {view.resolutionHint}
+                  </Typography>
+                )}
               </Stack>
             </Paper>
           );

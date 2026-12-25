@@ -3,9 +3,10 @@
  * 令牌只属于当前用户，可生成 / 重置 / 吊销并复制配置；不会暴露给其他账号。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOptionalLocation } from '../hooks/useOptionalLocation.js';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from './BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
@@ -16,10 +17,10 @@ import type { McpAccessView } from '../types/ai.js';
 import { buildMcpConfigText } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
 import { formatDateTime } from '../lib/date.js';
-import { getHostPort } from '../host.js';
 
 export function McpAccessCard(): JSX.Element {
   const services = useOnlineServices();
+  const location = useOptionalLocation();
   const [access, setAccess] = useState<McpAccessView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -46,11 +47,15 @@ export function McpAccessCard(): JSX.Element {
     void load();
   }, [load]);
 
-  // 其他页面通过 `/account#mcp` 跳转过来时定位到本卡片。
+  // 其他页面通过 `/account#mcp` 跳转过来时定位到本卡片（兼容 HashRouter 的 #/account#mcp）。
   useEffect(() => {
-    if (getHostPort().getLocationHash?.() !== '#mcp') return;
-    cardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-  }, []);
+    if (!location || location.hash !== '#mcp') return;
+    const card = cardRef.current;
+    if (!card) return;
+    card.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    const title = card.querySelector<HTMLElement>('.ta-generate-block__title');
+    title?.focus?.({ preventScroll: true });
+  }, [location?.hash, location?.key, loading]);
 
   const handleRotate = async (): Promise<void> => {
     setBusy(true);
@@ -100,7 +105,9 @@ export function McpAccessCard(): JSX.Element {
     >
       <div className="ta-generate-block__head">
         <div>
-          <div className="ta-generate-block__title">MCP 接入</div>
+          <div className="ta-generate-block__title" tabIndex={-1}>
+            MCP 接入
+          </div>
           <p className="ta-generate-block__hint">
             供外部 AI 通过公开 MCP 服务读取行程并提交待审草稿；令牌只属于你的账号。
           </p>

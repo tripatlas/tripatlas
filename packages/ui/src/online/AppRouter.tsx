@@ -1,10 +1,14 @@
 /**
  * 共享应用路由表。
  * ---------------------------------------------------------------
- * 页面按路由懒加载：登录、分享、账号、后台与计划详情等页面分别拆包，
- * 首屏只加载应用壳与当前路由页面；在线专属页面不会进入本地首屏 chunk。
- * 路由表按能力档案裁剪：本地模式不注册登录、邀请协作、公开分享、平台管理路由。
- * 路由守卫只负责体验，每个 API 仍由服务端强制。
+ * 分域与壳：
+ * - 全局壳：计划列表/新建、生成行程、导入、账号、设置、平台管理、邀请；
+ * - 计划工作区持久布局：/plans/:planId 下 itinerary/expenses/team/drafts 为子路由，
+ *   切换分区只替换 Outlet，壳与数据不重建；未知子路径 splat 归位到 itinerary；
+ * - 专注子页壳（无全局/工作区 chrome）：草稿工作台、存档预览（flush 滚动）、
+ *   计划资料、同步冲突（普通滚动）；
+ * - 壳外：登录、接受邀请、公开分享、NotFound。
+ * 所有路由最外层由 RouteStackRecorder 维护内存条目栈与路由切换播报。
  */
 
 import { lazy, Suspense, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
@@ -15,12 +19,15 @@ import {
   Outlet,
   RouterProvider,
   useLocation,
+  useParams,
   type RouteObject,
 } from 'react-router-dom';
 import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
 import { hasFeature, type CapabilityProfile } from '@tripatlas/core';
 import { AppShell } from './components/AppShell.js';
+import { FocusShell } from './components/PlanShell.js';
+import { RouteStackRecorder } from './components/RouteStackRecorder.js';
 import { useSession } from './session.js';
 import { CLOUD_CAPABILITIES, useCapabilityProfile } from './appCapabilities.js';
 
@@ -29,7 +36,21 @@ const JoinPage = lazy(() => import('./JoinPage.js').then((m) => ({ default: m.Jo
 const PlanListPage = lazy(() => import('./PlanListPage.js').then((m) => ({ default: m.PlanListPage })));
 const PlanFormPage = lazy(() => import('./PlanFormPage.js').then((m) => ({ default: m.PlanFormPage })));
 const PlanProfilePage = lazy(() => import('./PlanProfilePage.js').then((m) => ({ default: m.PlanProfilePage })));
-const PlanDetailPage = lazy(() => import('./pages/PlanDetailPage.js').then((m) => ({ default: m.PlanDetailPage })));
+const PlanWorkspaceLayout = lazy(() =>
+  import('./pages/PlanDetailPage.js').then((m) => ({ default: m.PlanWorkspaceLayout })),
+);
+const ItinerarySection = lazy(() =>
+  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.ItinerarySection })),
+);
+const ExpensesSection = lazy(() =>
+  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.ExpensesSection })),
+);
+const TeamSection = lazy(() =>
+  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.TeamSection })),
+);
+const DraftsSection = lazy(() =>
+  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.DraftsSection })),
+);
 const ImportPage = lazy(() => import('./pages/ImportPage.js').then((m) => ({ default: m.ImportPage })));
 const DraftWorkspacePage = lazy(() =>
   import('./pages/DraftWorkspacePage.js').then((m) => ({ default: m.DraftWorkspacePage })),
@@ -76,6 +97,17 @@ function lazyPage(Component: LazyExoticComponent<ComponentType>): JSX.Element {
   );
 }
 
+/** 专注子页壳 + 懒加载页面。 */
+function focusPage(variant: 'flush' | 'scroll', Component: LazyExoticComponent<ComponentType>): JSX.Element {
+  return (
+    <FocusShell variant={variant}>
+      <Suspense fallback={<FullPageLoading />}>
+        <Component />
+      </Suspense>
+    </FocusShell>
+  );
+}
+
 /** 登录守卫：有账号能力时无会话跳 `/login`；无账号本地模式直接放行。 */
 function RequireAuth({ children }: { children: ReactNode }): JSX.Element {
   const profile = useCapabilityProfile();
@@ -90,16 +122,20 @@ function RequireAuth({ children }: { children: ReactNode }): JSX.Element {
   return <>{children}</>;
 }
 
-/** 超管守卫：普通用户不可通过直接输入 URL 进入平台管理。 */
+/** 超管守卫：未登录也携带 from，普通用户不可通过直接输入 URL 进入平台管理。 */
 function RequireSuperAdmin({ children }: { children: ReactNode }): JSX.Element {
   const { session, loading, isSuperAdmin } = useSession();
+  const location = useLocation();
   if (loading) return <FullPageLoading />;
-  if (!session) return <Navigate to="/login" replace />;
+  if (!session) {
+    const from = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to="/login" replace state={{ from }} />;
+  }
   if (!isSuperAdmin) return <Navigate to="/plans" replace />;
   return <>{children}</>;
 }
 
-/** 带内边距的已登录布局。 */
+/** 带内边距的已登录全局布局。 */
 function AuthedLayout(): JSX.Element {
   return (
     <AppShell>
@@ -108,13 +144,22 @@ function AuthedLayout(): JSX.Element {
   );
 }
 
-/** 无内边距的已登录布局。 */
-function AuthedFlushLayout(): JSX.Element {
+/** /plans/:planId 与 /live 重定向到行程分区并保留 returnTo state。 */
+function WorkspaceIndexRedirect(): JSX.Element {
+  const { planId = '' } = useParams<{ planId: string }>();
+  const location = useLocation();
   return (
-    <AppShell flush>
-      <Outlet />
-    </AppShell>
+    <Navigate
+      to={`/plans/${encodeURIComponent(planId)}/itinerary`}
+      replace
+      state={location.state ?? undefined}
+    />
   );
+}
+
+/** 工作区内未知子路径重定向到行程分区（保留 state）。 */
+function WorkspaceSplatRedirect(): JSX.Element {
+  return <WorkspaceIndexRedirect />;
 }
 
 /** 共享路由创建选项。 */
@@ -148,9 +193,8 @@ export function createOnlineRoutes(
     { path: '/', element: <Navigate to="/plans" replace /> },
     { path: '/plans', element: lazyPage(PlanListPage) },
     { path: '/plans/new', element: lazyPage(PlanFormPage) },
-    { path: '/plans/:planId/profile', element: lazyPage(PlanProfilePage) },
-    { path: '/plans/:planId/conflicts', element: lazyPage(SyncConflictsPage) },
     { path: '/plans/:planId/import', element: lazyPage(ImportPage) },
+    { path: '/import', element: lazyPage(ImportPage) },
     { path: '/templates', element: lazyPage(TemplatePage) },
   ];
   if (has('collaboration')) {
@@ -185,28 +229,49 @@ export function createOnlineRoutes(
     children: authedChildren,
   });
 
-  routes.push(
-    {
-      element: (
-        <RequireAuth>
-          <AuthedFlushLayout />
-        </RequireAuth>
-      ),
-      children: [
-        { path: '/plans/:planId', element: <Navigate to="itinerary" replace /> },
-        { path: '/plans/:planId/live', element: <Navigate to="itinerary" replace /> },
-        { path: '/plans/:planId/itinerary', element: lazyPage(PlanDetailPage) },
-        { path: '/plans/:planId/expenses', element: lazyPage(PlanDetailPage) },
-        { path: '/plans/:planId/team', element: lazyPage(PlanDetailPage) },
-        { path: '/plans/:planId/drafts', element: lazyPage(PlanDetailPage) },
-        { path: '/plans/:planId/drafts/:draftId', element: lazyPage(DraftWorkspacePage) },
-        { path: '/plans/:planId/archives/:versionId', element: lazyPage(ArchivePreviewPage) },
-      ],
-    },
-    { path: '*', element: lazyPage(NotFoundPage) },
-  );
+  // 计划工作区：持久父布局 + 四分区子路由 + splat。
+  routes.push({
+    element: (
+      <RequireAuth>
+        <Suspense fallback={<FullPageLoading />}>
+          <PlanWorkspaceLayout />
+        </Suspense>
+      </RequireAuth>
+    ),
+    children: [
+      {
+        path: '/plans/:planId',
+        children: [
+          { index: true, element: <WorkspaceIndexRedirect /> },
+          { path: 'live', element: <WorkspaceIndexRedirect /> },
+          { path: 'itinerary', element: lazyPage(ItinerarySection) },
+          { path: 'expenses', element: lazyPage(ExpensesSection) },
+          { path: 'team', element: lazyPage(TeamSection) },
+          { path: 'drafts', element: lazyPage(DraftsSection) },
+          { path: '*', element: <WorkspaceSplatRedirect /> },
+        ],
+      },
+    ],
+  });
 
-  return routes;
+  // 专注子页壳：无全局/工作区 chrome，按页区分 flush / 普通滚动。
+  routes.push({
+    element: (
+      <RequireAuth>
+        <Outlet />
+      </RequireAuth>
+    ),
+    children: [
+      { path: '/plans/:planId/drafts/:draftId', element: focusPage('flush', DraftWorkspacePage) },
+      { path: '/plans/:planId/archives/:versionId', element: focusPage('flush', ArchivePreviewPage) },
+      { path: '/plans/:planId/conflicts', element: focusPage('scroll', SyncConflictsPage) },
+      { path: '/plans/:planId/profile', element: focusPage('scroll', PlanProfilePage) },
+    ],
+  });
+
+  routes.push({ path: '*', element: lazyPage(NotFoundPage) });
+
+  return [{ element: <RouteStackRecorder />, children: routes }];
 }
 
 /** 创建应用路由（按能力档案裁剪在线专属路由）。 */

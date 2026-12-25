@@ -2,11 +2,12 @@
  * 本地设置页：本地空间/工作区、备份恢复，以及本地模式下完整的 AI / 更新 / 同步设置。
  * 账号模式下仅保留本机空间与备份，个人 AI 与同步统一在个人管理页，避免重复配置。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
@@ -24,11 +25,23 @@ import { useAppFeature } from '../appCapabilities.js';
 import { downloadText } from '../lib/clipboard.js';
 import { getHostPort, pickHostFiles } from '../host.js';
 import { formatDateTime } from '../lib/date.js';
+import { TaskReturnBar } from '../components/TaskReturnBar.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
+import { returnIntentFromState, returnToSourceEntry, sanitizeReturnTo } from '../lib/navigation.js';
 import { SyncPanel } from './SyncPanel.js';
 
 /** 本地设置页。 */
 export function SettingsPage(): JSX.Element {
   const services = useOnlineServices();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const locationState =
+    location.state && typeof location.state === 'object'
+      ? (location.state as { returnTo?: unknown })
+      : null;
+  const taskReturnTo = sanitizeReturnTo(locationState?.returnTo);
+  const focusAi = new URLSearchParams(location.search).get('focus') === 'ai';
+  const aiCardRef = useRef<HTMLDivElement | null>(null);
   const workspaceAdmin = services.workspace;
   const dataAdmin = services.data;
   const sync = services.sync;
@@ -84,6 +97,27 @@ export function SettingsPage(): JSX.Element {
   useEffect(() => {
     void loadSpaces();
   }, [loadSpaces]);
+
+  useEffect(() => {
+    if (!focusAi || accountsEnabled) return;
+    const card = aiCardRef.current;
+    if (!card) return;
+    card.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    const title = card.querySelector<HTMLElement>('.ta-generate-block__title');
+    title?.focus?.({ preventScroll: true });
+  }, [accountsEnabled, focusAi, location.key]);
+
+  useBackRoute(
+    () => {
+      if (taskReturnTo) {
+        returnToSourceEntry(navigate, location, {
+          fallback: taskReturnTo,
+          intent: returnIntentFromState(location.state),
+        });
+      }
+    },
+    Boolean(taskReturnTo),
+  );
 
   const handleCreateSpace = async (): Promise<void> => {
     if (!workspaceAdmin?.createSpace) return;
@@ -215,6 +249,7 @@ export function SettingsPage(): JSX.Element {
 
   return (
     <Box sx={{ maxWidth: 860, mx: 'auto', width: '100%', px: { xs: 2, md: 3 }, py: 3 }} data-testid="settings-page">
+      <TaskReturnBar />
       <Stack spacing={2}>
         <div>
           <Typography variant="h5" component="h1" sx={{ fontWeight: 700 }}>
@@ -382,10 +417,18 @@ export function SettingsPage(): JSX.Element {
         ) : null}
 
         {!accountsEnabled ? (
-        <Paper variant="outlined" className="ta-generate-block" data-testid="settings-ai-card">
+        <Paper
+          id="ai"
+          ref={aiCardRef}
+          variant="outlined"
+          className={`ta-generate-block ta-scroll-target${focusAi ? ' ta-focus-highlight' : ''}`}
+          data-testid="settings-ai-card"
+        >
           <div className="ta-generate-block__head">
             <div>
-              <div className="ta-generate-block__title">我的 AI 服务</div>
+              <div className="ta-generate-block__title" tabIndex={-1}>
+                我的 AI 服务
+              </div>
               <p className="ta-generate-block__hint">
                 可保存多组 AI 配置，同一时间最多启用一组；Key 加密保存，页面与接口都不会回传明文。
               </p>

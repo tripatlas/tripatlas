@@ -25,6 +25,8 @@ import TextField from '@mui/material/TextField';
 import { money } from '../lib/format.js';
 import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
+import { useCustomModal } from '../hooks/useCustomModal.js';
+import { useBackOverlay } from './BackOverlays.js';
 import type { LiveNode, LiveSlot } from '@tripatlas/core/live';
 import {
   EXPENSE_CATEGORIES,
@@ -192,6 +194,7 @@ export function RecordOverlay({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [dayPanelHost, setDayPanelHost] = useState<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   /**
    * 当天视角的展开态：`openKey` 以 `day:` 开头（如 `day:3`），否则是节点 key。
@@ -836,6 +839,11 @@ export function RecordOverlay({
     };
   }, [panelOpen, narrow, host]);
 
+  useCustomModal(panelOpen && narrow, panelRef, () => onOpenChange(''), {
+    id: openNode ? `record-overlay-${openNode.key}` : dayOpen !== null ? `record-overlay-day-${dayOpen}` : 'record-overlay',
+  });
+  useBackOverlay(panelOpen && !narrow, () => onOpenChange(''), 'record-overlay-inline');
+
   if (!host) return null;
 
   const hasPortal = typeof document !== 'undefined';
@@ -856,6 +864,7 @@ export function RecordOverlay({
       {narrow && openNode && hasPortal
         ? createPortal(
             <div
+              ref={panelRef}
               className="ta-rec__panel ta-rec__panel--sheet"
               data-testid={RECORD_PANEL_TESTID}
               data-ta-overlay="panel"
@@ -863,6 +872,7 @@ export function RecordOverlay({
               role="dialog"
               aria-modal="true"
               aria-label={`记一笔：${openNode.text}`}
+              tabIndex={-1}
             >
               {panelBody(openNode, openNode.day_no)}
             </div>,
@@ -872,6 +882,7 @@ export function RecordOverlay({
       {narrow && dayOpen !== null && hasPortal
         ? createPortal(
             <div
+              ref={panelRef}
               className="ta-rec__panel ta-rec__panel--sheet"
               data-testid="record-day-panel"
               data-ta-overlay="panel"
@@ -879,6 +890,7 @@ export function RecordOverlay({
               role="dialog"
               aria-modal="true"
               aria-label={`记一笔：第 ${dayOpen} 天`}
+              tabIndex={-1}
             >
               {panelBody(null, dayOpen)}
             </div>,

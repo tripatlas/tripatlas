@@ -8,7 +8,7 @@
  *    粘贴后在同一渲染器里完整预览、校验并采纳或存草稿。
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -24,7 +24,18 @@ import { SlidingTabList } from '../components/SlidingTabs.js';
 import { useOnlineServices, type OnlinePlanDetail, type OnlinePlanSummary } from '../services.js';
 import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
-import { buildOriginState } from '../lib/navigation.js';
+import {
+  buildReturnState,
+  navigateBackSafe,
+  navigateBackToTarget,
+  returnIntentFromState,
+  returnToSourceEntry,
+  sanitizeReturnTo,
+} from '../lib/navigation.js';
+import { getPreviousRouteEntry, useTemplateFormState } from '../lib/planUiStore.js';
+import { getBackHandlerPort } from '../host.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
+import { TaskReturnBar } from '../components/TaskReturnBar.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { PlatformAiGeneratePanel } from '../components/PlatformAiGeneratePanel.js';
 import { ExternalAiScopeChips, ExternalAiSteps } from '../components/ExternalAiGuide.js';
@@ -49,10 +60,16 @@ export function TemplatePage(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [mode, setMode] = useState<GenerateMode>(
-    searchParams.get('mode') === 'template' ? 'template' : 'platform',
-  );
-  const initialPlanId = searchParams.get('plan') ?? '';
+  const templateForm = useTemplateFormState();
+  const urlPlan = searchParams.get('plan');
+  const urlMode = searchParams.get('mode');
+  const urlExtra = searchParams.get('extra');
+  const [mode, setMode] = useState<GenerateMode>(() => {
+    if (urlMode === 'template') return 'template';
+    if (urlMode === 'platform' || urlPlan !== null || urlExtra !== null) return 'platform';
+    return templateForm.state.mode === 'template' ? 'template' : 'platform';
+  });
+  const initialPlanId = urlPlan ?? templateForm.state.planId ?? '';
   const {
     data: plans,
     loading: plansLoading,
@@ -60,7 +77,9 @@ export function TemplatePage(): JSX.Element {
     reload: reloadPlans,
   } = useAsyncData<OnlinePlanSummary[]>(() => services.plans.listPlans(), [services]);
   const [planId, setPlanId] = useState(initialPlanId);
-  const [extra, setExtra] = useState(() => searchParams.get('extra') ?? '');
+  const [extra, setExtra] = useState(() => urlExtra ?? templateForm.state.extra ?? '');
+  const locationStateRef = useRef(location.state);
+  locationStateRef.current = location.state;
   const [copied, setCopied] = useState<string | null>(null);
   const [copiedSnapshot, setCopiedSnapshot] = useState<string | null>(null);
   /** 外部 AI 方式：MCP 直连（平台开启时默认）/ 复制提示词手动导入。 */
@@ -81,31 +100,40 @@ export function TemplatePage(): JSX.Element {
   }, [channelPicked, mcp.loading, mcpAccess, mcpEnabled]);
 
   const summary = useMemo(
-    () => (plans ?? []).find((item) => item.id === planId) ?? (plans ?? [])[0] ?? null,
+    () => (plans ?? []).find((item) => item.id === planId) ?? null,
     [plans, planId],
   );
-  const selectedPlanId = summary?.id ?? '';
+  // 计划列表加载中或 URL 指定计划不在列表时，不拿 plans[0] 改写 URL/state 的 plan。
+  const selectedPlanId = planId || (plans && !plansLoading ? plans[0]?.id ?? '' : '');
 
-  /** 把当前模式、计划与附加要求同步到 URL，刷新或返回时恢复页面状态。 */
+  useEffect(() => {
+    if (!planId && plans && plans.length > 0 && !plansLoading) {
+      setPlanId(plans[0]!.id);
+    }
+  }, [planId, plans, plansLoading]);
+
+  // 生成表单（mode/planId/extra）提升到路由外 store，返回模板时恢复。
+  useEffect(() => {
+    templateForm.update({ mode, planId, extra });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateForm.identity, mode, planId, extra]);
+
+  /** 把当前模式、计划与附加要求同步到 URL（保留 returnTo 等路由 state）。 */
   useEffect(() => {
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         if (selectedPlanId) next.set('plan', selectedPlanId);
-        else next.delete('plan');
-        if (mode === 'template') {
-          next.set('mode', 'template');
-          if (extra) next.set('extra', extra);
-          else next.delete('extra');
-        } else {
-          next.delete('mode');
-          next.delete('extra');
-        }
+        else if (!plansLoading) next.delete('plan');
+        if (mode === 'template') next.set('mode', 'template');
+        else next.delete('mode');
+        if (extra) next.set('extra', extra);
+        else next.delete('extra');
         return next.toString() === prev.toString() ? prev : next;
       },
-      { replace: true },
+      { replace: true, state: locationStateRef.current ?? undefined },
     );
-  }, [mode, selectedPlanId, extra, setSearchParams]);
+  }, [mode, selectedPlanId, extra, setSearchParams, plansLoading]);
 
   /** 计划详情（含偏好 / 备注等提示词需要的完整信息）。 */
   const { data: detail } = useAsyncData<OnlinePlanDetail | undefined>(
@@ -163,14 +191,41 @@ export function TemplatePage(): JSX.Element {
     setCopiedSnapshot(ok ? text : null);
   };
 
-  /** 返回上一级；直接打开本页（无上级历史）时回到计划列表。 */
-  const handleBack = (): void => {
-    if (location.key && location.key !== 'default') navigate(-1);
-    else navigate('/plans');
-  };
+  const taskReturnTo = sanitizeReturnTo(
+    location.state && typeof location.state === 'object'
+      ? (location.state as { returnTo?: unknown }).returnTo
+      : null,
+  );
+  const handlePlanChange = useCallback((nextPlanId: string): void => {
+    setPlanId((prev) => (prev === nextPlanId ? prev : nextPlanId));
+  }, []);
+
+  /** 返回来源（任务 returnTo）或计划列表；有紧邻来源时回退，否则 replace。 */
+  const handleBack = useCallback((): void => {
+    if (taskReturnTo) {
+      returnToSourceEntry(navigate, location, {
+        fallback: taskReturnTo,
+        intent: returnIntentFromState(location.state),
+      });
+      return;
+    }
+    const previous = getPreviousRouteEntry();
+    if (previous && (previous.path.split(/[?#]/)[0] ?? previous.path) === '/plans') {
+      navigateBackToTarget(navigate, location, '/plans');
+      return;
+    }
+    const idx = getBackHandlerPort().historyIdx();
+    if (idx > 0) {
+      navigate(-1);
+      return;
+    }
+    navigateBackSafe(navigate, location, { fallback: '/plans' });
+  }, [location, navigate, taskReturnTo]);
+  useBackRoute(handleBack, true);
 
   return (
     <div style={{ maxWidth: 1180, margin: '0 auto' }}>
+      <TaskReturnBar />
       <PageHeader
         title="生成行程"
         subtitle="用平台内 AI 或任意外部 AI 生成行程草稿，确认后再生效。"
@@ -202,7 +257,11 @@ export function TemplatePage(): JSX.Element {
         ) : plansLoading && !plans ? (
           <div className="ta-skeleton" style={{ height: 160 }} />
         ) : (
-          <PlatformAiGeneratePanel plans={plans ?? []} initialPlanId={initialPlanId} />
+          <PlatformAiGeneratePanel
+            plans={plans ?? []}
+            initialPlanId={selectedPlanId || initialPlanId}
+            onPlanChange={handlePlanChange}
+          />
         )
       ) : (
         <>
@@ -344,8 +403,8 @@ export function TemplatePage(): JSX.Element {
               </Button>
               <Button
                 component={Link}
-                to={selectedPlanId ? `/plans/${selectedPlanId}/import` : '/plans'}
-                state={buildOriginState(location)}
+                to={selectedPlanId ? `/plans/${encodeURIComponent(selectedPlanId)}/import` : '/plans'}
+                state={buildReturnState(location)}
                 variant="outlined"
                 size="small"
                 disabled={!selectedPlanId}

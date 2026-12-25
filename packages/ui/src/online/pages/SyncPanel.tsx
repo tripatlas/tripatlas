@@ -3,11 +3,11 @@
  * 只通过注入的 SyncPort 访问同步能力；在线端使用管理接口，不渲染本面板。
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
@@ -29,6 +29,7 @@ import {
 } from '@tripatlas/core';
 import { describeLocalSyncError, type SyncConflictView } from '@tripatlas/core/sync';
 import { getHostPort } from '../host.js';
+import { buildReturnState } from '../lib/navigation.js';
 import { useContextAppServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { SignOutDialog } from '../components/SignOutDialog.js';
@@ -44,6 +45,35 @@ function syncErrorCode(cause: unknown): string | null {
   return null;
 }
 
+/**
+ * 最近一次绑定结果/提示按 SyncPort 实例暂存：
+ * 绑定成功后能力档案变化会触发应用壳重挂，绑定结果必须在重挂后的面板中继续可见。
+ */
+interface SyncPanelOutcome {
+  bindResult: SyncBindResultView | null;
+  notice: string | null;
+}
+const outcomesBySync = new WeakMap<SyncPort, SyncPanelOutcome>();
+const outcomeListeners = new WeakMap<SyncPort, Set<() => void>>();
+function readOutcome(sync: SyncPort): SyncPanelOutcome {
+  return outcomesBySync.get(sync) ?? { bindResult: null, notice: null };
+}
+function writeOutcome(sync: SyncPort, patch: Partial<SyncPanelOutcome>): void {
+  outcomesBySync.set(sync, { ...readOutcome(sync), ...patch });
+  for (const listener of outcomeListeners.get(sync) ?? []) listener();
+}
+function subscribeOutcome(sync: SyncPort, listener: () => void): () => void {
+  let listeners = outcomeListeners.get(sync);
+  if (!listeners) {
+    listeners = new Set();
+    outcomeListeners.set(sync, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners?.delete(listener);
+  };
+}
+
 /** 同步中心属性。 */
 export interface SyncPanelProps {
   sync: SyncPort;
@@ -54,6 +84,7 @@ export interface SyncPanelProps {
 /** 同步中心面板。 */
 export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element {
   const services = useContextAppServices();
+  const location = useLocation();
   const canUpdateClient = useAppFeature('appUpdate') && Boolean(services?.appUpdate);
   const [connection, setConnection] = useState<SyncConnectionView | null>(null);
   const [status, setStatus] = useState<SyncStatusView | null>(null);
@@ -61,10 +92,26 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const [devicesError, setDevicesError] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<SyncConflictView[]>([]);
   const [preview, setPreview] = useState<SyncBindPreviewView | null>(null);
-  const [bindResult, setBindResult] = useState<SyncBindResultView | null>(null);
+  const [bindResult, setBindResultState] = useState<SyncBindResultView | null>(
+    () => readOutcome(sync).bindResult,
+  );
   const [lastPass, setLastPass] = useState<SyncPassResultView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNoticeState] = useState<string | null>(() => readOutcome(sync).notice);
+  const commitBindResult = useCallback(
+    (next: SyncBindResultView | null): void => {
+      writeOutcome(sync, { bindResult: next });
+      setBindResultState(next);
+    },
+    [sync],
+  );
+  const setNotice = useCallback(
+    (next: string | null): void => {
+      writeOutcome(sync, { notice: next });
+      setNoticeState(next);
+    },
+    [sync],
+  );
   const [busy, setBusy] = useState(false);
   const [serverUrl, setServerUrl] = useState('');
   const [email, setEmail] = useState('');
@@ -117,8 +164,16 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   }, [refresh]);
 
   useEffect(() => {
+    const syncOutcome = (): void => {
+      const saved = readOutcome(sync);
+      setBindResultState(saved.bindResult);
+      setNoticeState(saved.notice);
+    };
+    syncOutcome();
+    const unsubscribe = subscribeOutcome(sync, syncOutcome);
     void refreshSafe();
-  }, [refreshSafe]);
+    return unsubscribe;
+  }, [refreshSafe, sync]);
 
   useEffect(() => {
     const handle = (event: SyncChangeEvent): void => {
@@ -210,7 +265,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const handleBeginBind = (): void => {
     void run(async () => {
       setNotice(null);
-      setBindResult(null);
+      commitBindResult(null);
       setPreview(await sync.beginBind());
     });
   };
@@ -230,7 +285,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
           bindingSessionId: preview.bindingSessionId,
           previewHash: preview.previewHash,
         });
-        setBindResult(result);
+        commitBindResult(result);
         setPreview(null);
         setLastPass(await sync.syncNow({ reason: 'bind' }));
         setNotice('绑定完成，已执行首次同步。');
@@ -238,7 +293,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
       } catch (cause) {
         const message = describeLocalSyncError(cause);
         if (syncErrorCode(cause) === 'PREVIEW_STALE') {
-          setBindResult(null);
+          commitBindResult(null);
           try {
             const fresh = await sync.beginBind();
             setPreview(fresh);
@@ -286,6 +341,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
   const handleSignOut = (): void => {
     void run(async () => {
       await sync.signOut();
+      commitBindResult(null);
       setSignOutOpen(false);
       await refresh();
     });
@@ -296,6 +352,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
       const online = connection?.phase === 'connected_signed_in';
       const result = await sync.unbind({ mode: online ? 'online' : 'offline_clear_pending' });
       setUnbindOpen(false);
+      commitBindResult(null);
       setNotice(result.note ?? '已解除绑定；本地数据保留为独立空间。');
       await refresh();
     });
@@ -305,6 +362,7 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
     void run(async () => {
       await sync.removeLocalCopy({ confirmed: true });
       setRemoveOpen(false);
+      commitBindResult(null);
       setNotice('已移除本机副本，正在重新加载…');
       getHostPort().reloadApp?.();
     });
@@ -538,7 +596,12 @@ export function SyncPanel({ sync, onDataChanged }: SyncPanelProps): JSX.Element 
                   立即同步
                 </Button>
                 {status?.openConflictCount && conflictPlanId ? (
-                  <Button component={Link} to={`/plans/${encodeURIComponent(conflictPlanId)}/conflicts`} variant="outlined">
+                  <Button
+                    component={Link}
+                    to={`/plans/${encodeURIComponent(conflictPlanId)}/conflicts`}
+                    state={buildReturnState(location)}
+                    variant="outlined"
+                  >
                     查看同步冲突（{status.openConflictCount}）
                   </Button>
                 ) : null}

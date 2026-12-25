@@ -12,12 +12,13 @@
  * - 分享页地图开关来自服务端 DTO（`public_meta.show_map`），不再本地构造 DTO。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useMemo } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useRoutes } from 'react-router-dom';
 
 import { TeamTab as SharedTeamTab } from '@tripatlas/ui/online';
 const TeamTab = withTestServices(SharedTeamTab);
-import { OnlineServicesProvider, PlanDetailPage } from '@tripatlas/ui/online';
+import { OnlineServicesProvider, createOnlineRoutes } from '@tripatlas/ui/online';
 import { SharePage as SharedSharePage } from '@tripatlas/ui/online';
 const SharePage = withTestServices(SharedSharePage);
 import { getPublicPlan } from '../src/services/http/onlineApi';
@@ -63,6 +64,8 @@ function makePermissions(): Permissions {
     members: [],
     loading: false,
     error: null,
+    ready: true,
+    forbidden: false,
     refresh: async () => undefined,
   } as unknown as Permissions;
 }
@@ -275,23 +278,57 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
     fakeServer.uninstall();
   });
 
-  it('菜单里有「复制分享链接」，没有「下载单文件 HTML」', async () => {
+  const PLAN_ROUTES = createOnlineRoutes();
+  function PlanWorkspaceRoutes(): JSX.Element | null {
+    const routes = useMemo(() => PLAN_ROUTES, []);
+    return useRoutes(routes);
+  }
+
+  it('页头直接复制「含预算分享链接」，没有分享二级菜单或「下载单文件 HTML」', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.mocked(listShareLinks).mockResolvedValue([
+      {
+        id: 'sl_reuse',
+        plan_id: PLAN_ID,
+        token: 'tok_reuse',
+        include_budget: true,
+        show_members: false,
+        include_notes: true,
+        has_password: false,
+        view_count: 0,
+        revoked: false,
+        created_at: NOW,
+        created_by: '',
+        mode: 'frozen',
+        frozen_version_id: 'iv_share',
+        show_map: true,
+      },
+    ]);
     render(
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/itinerary`]}>
         <TestAppProviders>
-          <Routes>
-            <Route path="/plans/:planId/:tab" element={<PlanDetailPage />} />
-          </Routes>
+          <PlanWorkspaceRoutes />
         </TestAppProviders>
       </MemoryRouter>,
     );
 
     const trigger = await waitFor(() => screen.getByTestId('export-button'), { timeout: 10000 });
-    expect(trigger.textContent).toContain('分享');
+    expect(trigger.textContent).toContain('复制分享链接（含预算）');
+    expect(trigger.getAttribute('title')).toContain('含预算');
+    expect(trigger.getAttribute('title')).toContain('固定当前生效版本');
 
     fireEvent.click(trigger);
-    expect(await screen.findByTestId('copy-share-link')).toBeTruthy();
+    expect(await screen.findByTestId('share-copy-notice')).toBeTruthy();
+    expect(await screen.findByText('已复制分享链接（含预算，固定当前生效版本）')).toBeTruthy();
+    expect(screen.queryByTestId('share-menu')).toBeNull();
+    expect(screen.queryByTestId('copy-share-link')).toBeNull();
     expect(screen.queryByText(/下载单文件/)).toBeNull();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/s/tok_reuse'));
+    expect(createShareLink).not.toHaveBeenCalled();
   });
 
   function renderDetailWithSync(status: { pendingCount: number; openConflictCount: number }) {
@@ -301,9 +338,7 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/itinerary`]}>
         <TestSession>
           <OnlineServicesProvider services={{ ...webOnlineServices, sync }}>
-            <Routes>
-              <Route path="/plans/:planId/:tab" element={<PlanDetailPage />} />
-            </Routes>
+            <PlanWorkspaceRoutes />
           </OnlineServicesProvider>
         </TestSession>
       </MemoryRouter>,
@@ -311,18 +346,18 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
     return { readStatus };
   }
 
-  it('本机有待同步修改或冲突时拒绝创建分享链接并说明原因', async () => {
+  it('本机有待同步修改或冲突时阻止分享并显示常驻提示与同步/冲突动作', async () => {
     vi.mocked(listShareLinks).mockClear();
     vi.mocked(createShareLink).mockClear();
     const { readStatus } = renderDetailWithSync({ pendingCount: 2, openConflictCount: 1 });
 
     fireEvent.click(await screen.findByTestId('export-button'));
-    fireEvent.click(await screen.findByTestId('copy-share-link'));
 
     await waitFor(() => expect(readStatus).toHaveBeenCalledTimes(1));
-    expect((await screen.findByTestId('share-copy-notice')).textContent).toBe(
-      '本机还有2 条修改待同步、1 个冲突待处理（可能包含其他计划），请先完成同步后再创建分享链接',
-    );
+    const notice = await screen.findByTestId('share-sync-gate-notice');
+    expect(notice.textContent).toContain('本机还有2 条修改待同步、1 个冲突待处理');
+    expect(screen.getByTestId('share-sync-now').textContent).toContain('立即同步');
+    expect(screen.getByTestId('share-view-conflicts').textContent).toContain('查看冲突');
     expect(listShareLinks).not.toHaveBeenCalled();
     expect(createShareLink).not.toHaveBeenCalled();
   });
@@ -351,7 +386,6 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
     const { readStatus } = renderDetailWithSync({ pendingCount: 0, openConflictCount: 0 });
 
     fireEvent.click(await screen.findByTestId('export-button'));
-    fireEvent.click(await screen.findByTestId('copy-share-link'));
 
     await waitFor(() => expect(readStatus).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(createShareLink).toHaveBeenCalledTimes(1));

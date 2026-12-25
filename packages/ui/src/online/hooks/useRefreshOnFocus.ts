@@ -58,7 +58,7 @@ export function useSyncPortRefresh(reload: () => void, enabled = true): void {
   reloadRef.current = reload;
 
   useEffect(() => {
-    if (!enabled || !sync) return undefined;
+    if (!enabled || !sync || typeof sync.subscribe !== 'function') return undefined;
     return sync.subscribe((event) => {
       if (event.type === 'data-changed' || event.type === 'conflict' || event.type === 'binding') {
         reloadRef.current();

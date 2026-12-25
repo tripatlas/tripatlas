@@ -2,7 +2,7 @@
  * Web 宿主端口实现：剪贴板、文件下载与分享地址解析。
  */
 
-import type { OverlayHistoryPort, UiHostPort } from '@tripatlas/ui/online';
+import type { BackHandlerPort, OverlayHistoryPort, UiHostPort } from '@tripatlas/ui/online';
 
 /** 浏览器历史实现的浮层历史端口。 */
 export function createBrowserOverlayHistory(): OverlayHistoryPort {
@@ -85,8 +85,105 @@ function triggerDownload(filename: string, url: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function browserHistoryIdx(): number {
+  const state = window.history.state as { idx?: unknown } | null;
+  return typeof state?.idx === 'number' && Number.isFinite(state.idx) ? state.idx : 0;
+}
+
+function browserKeyboardOpen(): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  const editable =
+    active !== null &&
+    (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable === true);
+  if (!editable) return false;
+  const vv = window.visualViewport;
+  return Boolean(vv && window.innerHeight - vv.height > 120);
+}
+
+/** 创建浏览器返回端口（集中顺序；单飞窗口避免连按跨多层）。 */
+export function createBrowserBackHandler(overlayHistory: OverlayHistoryPort): BackHandlerPort {
+  const layers: Array<{ id: string; close: () => void; token: symbol }> = [];
+  let routeResolver: (() => boolean | Promise<boolean>) | null = null;
+  let inFlight: Promise<void> | null = null;
+  const waitForSettle = (): Promise<void> =>
+    new Promise((resolve) => {
+      let done = false;
+      let unsubscribe: (() => void) | null = null;
+      const finish = (): void => {
+        if (done) return;
+        done = true;
+        unsubscribe?.();
+        clearTimeout(timer);
+        resolve();
+      };
+      unsubscribe = overlayHistory.subscribe(finish);
+      const timer = setTimeout(finish, 220);
+    });
+  const dispatchBack = (): Promise<void> => {
+    if (inFlight) return inFlight;
+    const pending = (async () => {
+      if (browserKeyboardOpen()) {
+        const active = document.activeElement as HTMLElement | null;
+        active?.blur?.();
+        return;
+      }
+      const layer = layers[layers.length - 1];
+      if (layer) {
+        try {
+          await Promise.resolve(layer.close());
+        } catch {
+          // 关闭回调异常不阻断返回链路。
+        }
+        return;
+      }
+      if (overlayHistory.isPushed()) {
+        const wait = waitForSettle();
+        overlayHistory.back();
+        await wait;
+        return;
+      }
+      if (routeResolver) {
+        try {
+          if (await routeResolver()) return;
+        } catch {
+          // 继续走历史兜底。
+        }
+      }
+      if (browserHistoryIdx() > 0) {
+        const wait = waitForSettle();
+        window.history.go(-1);
+        await wait;
+      }
+    })().finally(() => {
+      if (inFlight === pending) inFlight = null;
+    });
+    inFlight = pending;
+    return pending;
+  };
+  return {
+    pushLayer(id, close) {
+      const token = Symbol(id);
+      const index = layers.findIndex((layer) => layer.id === id);
+      if (index >= 0) layers.splice(index, 1);
+      layers.push({ id, close, token });
+      return () => {
+        const current = layers.findIndex((layer) => layer.token === token);
+        if (current >= 0) layers.splice(current, 1);
+      };
+    },
+    setRouteResolver(resolver) {
+      routeResolver = resolver;
+    },
+    dispatchBack,
+    historyIdx: browserHistoryIdx,
+    go: (delta) => window.history.go(delta),
+  };
+}
+
 /** 创建浏览器宿主端口实现。 */
 export function createBrowserHostPort(): UiHostPort {
+  const overlayHistory = createBrowserOverlayHistory();
+  const backHandler = createBrowserBackHandler(overlayHistory);
   return {
     async copyText(text: string): Promise<boolean> {
       const bridge = nativeHostBridge();
@@ -164,7 +261,21 @@ export function createBrowserHostPort(): UiHostPort {
       }
       window.location.reload();
     },
-    overlayHistory: createBrowserOverlayHistory(),
+    overlayHistory,
+    backHandler,
     getLocationHash: () => window.location.hash,
+    replaceUrlHash(hash: string): void {
+      const nextHash = hash.startsWith('#') ? hash : `#${hash}`;
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${nextHash}`);
+    },
+    registerBeforeUnloadGuard(shouldWarn: () => boolean): () => void {
+      const handler = (event: BeforeUnloadEvent): void => {
+        if (!shouldWarn()) return;
+        event.preventDefault();
+        event.returnValue = '';
+      };
+      window.addEventListener('beforeunload', handler);
+      return () => window.removeEventListener('beforeunload', handler);
+    },
   };
 }

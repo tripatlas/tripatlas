@@ -1,16 +1,18 @@
 /**
- * 存档只读预览页（与草稿完整预览 / 分享页同构）。
+ * 存档只读预览页（专注子页 · flush 滚动壳）。
  * ---------------------------------------------------------------
- * - 使用共享同源渲染器 `TripSurface` 直接挂载原生 DOM，不再使用弹层内嵌 iframe；
- * - 紧凑头部 + 行程视口吃掉剩余高度，支持「每日行程 / 预算 / 总览与提醒」切换与全屏地图；
- * - 只读查看不影响当前行程；有写权限时可「恢复为当前」，恢复前自动存档并带撤销提示返回行程页。
+ * - 使用共享同源渲染器 `TripSurface` 挂载原生 DOM；
+ * - 返回来源（行程页或草稿工作台）时重新打开存档面板并恢复自动存档分组；
+ * - 无权限（非成员/已移除/非成员超管）统一显示 plan-no-access + 回到我的计划；
+ *   加载中与普通网络错误仍保留可返回的头部；
+ * - 恢复为当前走完成跳转（不留下旧存档条目），恢复提示写入工作区通知 store（重挂不丢）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -18,7 +20,11 @@ import IconButton from '@mui/material/IconButton';
 import { useOnlineServices } from '../services.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
-import { resolveBackTarget } from '../lib/navigation.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
+import { completeTo, navigateBackSafe, sanitizeReturnTo } from '../lib/navigation.js';
+import { classifyPlanAccessError } from '../lib/planAccess.js';
+import { pushPlanNotice } from '../lib/planUiStore.js';
+import { useSessionUserId } from '../session.js';
 import { Icon } from '../components/Icon.js';
 import { MapToggleButton } from '../components/MapToggleButton.js';
 import { TripSurface } from '../components/TripSurface.js';
@@ -43,6 +49,7 @@ export function ArchivePreviewPage(): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
   const location = useLocation();
+  const userId = useSessionUserId();
   const { planId = '', versionId = '' } = useParams<{ planId: string; versionId: string }>();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
@@ -62,18 +69,41 @@ export function ArchivePreviewPage(): JSX.Element {
     [planId, versionId, services],
   );
   const permissions = usePermissions(planId || null, data?.plan?.owner_user_id);
-  const canWrite = permissions.can('itinerary:write');
+  const canWrite = permissions.ready && !permissions.error && permissions.can('itinerary:write');
+
+  const stateRecord =
+    location.state && typeof location.state === 'object'
+      ? (location.state as { returnTo?: unknown; archivesShowAuto?: unknown })
+      : null;
+  const returnTo = sanitizeReturnTo(stateRecord?.returnTo);
+  const showAuto = stateRecord?.archivesShowAuto === true;
+  const fallback = `/plans/${encodeURIComponent(planId)}/itinerary`;
+  const backLabel = returnTo && /\/plans\/[^/]+\/drafts\/[^/]+/.test(returnTo) ? '返回草稿工作台' : '返回行程';
+
+  const errorKind = error ? classifyPlanAccessError(error) : null;
+  const hardErrorKind =
+    !error ? null : errorKind;
+  const noAccess =
+    hardErrorKind === 'forbidden' ||
+    permissions.forbidden ||
+    (permissions.ready &&
+      !permissions.error &&
+      permissions.role === null &&
+      data?.plan !== undefined);
+  const transientError = Boolean(error) && errorKind === 'transient';
+  const notFound = hardErrorKind === 'notFound' || (!loading && !error && !data);
 
   const handleBack = useCallback((): void => {
     if (!planId) return;
-    const showAuto = (location.state as { archivesShowAuto?: boolean } | null)?.archivesShowAuto === true;
-    // 回到存档列表来源页并重新打开存档面板（保留自动存档展开状态）；直接打开无来源时回退到行程页并打开存档面板。
-    const target = resolveBackTarget(location, `/plans/${planId}/itinerary`, {
-      reopenArchives: true,
-      ...(showAuto ? { archivesShowAuto: true } : {}),
+    navigateBackSafe(navigate, location, {
+      fallback,
+      intent: {
+        reopenArchives: true,
+        ...(showAuto ? { archivesShowAuto: true } : {}),
+      },
     });
-    navigate(target.to, { replace: true, state: target.state });
-  }, [location, navigate, planId]);
+  }, [fallback, location, navigate, planId, showAuto]);
+  useBackRoute(handleBack, Boolean(planId));
 
   // 渲染器写入宿主后重新解析 `#trip-actions` 槽位，保证地图按钮 Portal 到当前节点。
   useEffect(() => {
@@ -87,15 +117,16 @@ export function ArchivePreviewPage(): JSX.Element {
     setRestoreError('');
     try {
       const result = await services.itinerary.restoreArchive(planId, versionId);
-      navigate(`/plans/${planId}/itinerary`, {
-        replace: true,
-        state: {
-          itineraryNotice: {
-            text: `已恢复为存档「${archiveTitle(data.detail)}」· 恢复前的当前行程已自动存档`,
-            undoAutoArchiveId: result.auto_archive_id,
-          },
-        },
+      pushPlanNotice(userId, planId, {
+        id: `archive-restore-${versionId}`,
+        tone: 'success',
+        text: `已恢复为存档「${archiveTitle(data.detail)}」· 恢复前的当前行程已自动存档`,
+        autoHideMs: 0,
+        undoAutoArchiveId: result.auto_archive_id,
+        testId: 'itinerary-apply-notice',
+        closeTestId: 'itinerary-apply-notice-close',
       });
+      completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
     } catch (cause) {
       setRestoreError(cause instanceof Error ? cause.message : '恢复存档失败，请重试');
     } finally {
@@ -103,31 +134,102 @@ export function ArchivePreviewPage(): JSX.Element {
     }
   };
 
+  const head = (title: string, actions?: JSX.Element): JSX.Element => (
+    <div className="ta-share-head ta-archive-head">
+      <IconButton
+        size="small"
+        className="ta-back-button"
+        aria-label={backLabel}
+        title={backLabel}
+        onClick={handleBack}
+        data-testid="archive-preview-back"
+      >
+        <Icon name="arrow-left" size={18} />
+      </IconButton>
+      <h1 className="ta-share-head__title" data-testid="archive-preview-title">
+        {title}
+      </h1>
+      {actions ?? null}
+    </div>
+  );
+
+  if (noAccess) {
+    return (
+      <div className="ta-page ta-page--pad" data-testid="archive-preview-no-access">
+        <div className="ta-notice ta-notice--danger" data-testid="plan-no-access">
+          当前账号不是该计划的有效成员，无法查看该存档。
+        </div>
+        <Button component={Link} to="/plans" variant="contained" style={{ marginTop: 14 }} data-testid="plan-no-access-back">
+          回到我的计划
+        </Button>
+      </div>
+    );
+  }
+
   if (loading && !data) {
     return (
       <div className="ta-archive-view ta-archive-view--state" data-testid="archive-preview-page">
+        {head('正在读取存档…')}
         <CircularProgress size={26} />
         <span className="ta-muted ta-small">正在读取存档…</span>
       </div>
     );
   }
 
-  if (error || !data) {
+  if (notFound || (!permissions.ready && !permissions.error && !error)) {
+    if (notFound) {
+      return (
+        <div className="ta-archive-view ta-archive-view--state" data-testid="archive-preview-page">
+          {head('存档不存在')}
+          <div className="ta-notice ta-notice--info">存档不存在或已被删除。</div>
+          <Button variant="outlined" size="small" onClick={handleBack} data-testid="archive-preview-back-error">
+            返回
+          </Button>
+        </div>
+      );
+    }
     return (
       <div className="ta-archive-view ta-archive-view--state" data-testid="archive-preview-page">
+        {head('正在读取存档…')}
+        <CircularProgress size={26} />
+      </div>
+    );
+  }
+
+  if ((error && !data) || (permissions.error && !permissions.forbidden && !permissions.ready)) {
+    return (
+      <div className="ta-archive-view ta-archive-view--state" data-testid="archive-preview-page">
+        {head('存档预览')}
         <div className="ta-notice ta-notice--danger ta-notice--stack" role="alert" data-testid="archive-preview-error">
           <div className="ta-notice__body">
-            {error ? `读取存档失败：${error.message}` : '存档不存在或已被删除'}
+            {error ? `读取存档失败：${error.message}` : `读取计划权限失败：${permissions.error?.message ?? ''}`}
           </div>
           <div className="ta-notice__actions" style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <Button variant="contained" size="small" onClick={reload} data-testid="archive-preview-retry">
+            <Button
+              variant="contained"
+              size="small"
+              onClick={() => {
+                if (error) reload();
+                else void permissions.refresh();
+              }}
+              data-testid="archive-preview-retry"
+            >
               重试
             </Button>
             <Button variant="outlined" size="small" onClick={handleBack} data-testid="archive-preview-back-error">
-              返回存档
+              返回
             </Button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="ta-archive-view ta-archive-view--state" data-testid="archive-preview-page">
+        {head('存档预览')}
+        <div className="ta-notice ta-notice--info">存档不存在或已被删除。</div>
       </div>
     );
   }
@@ -141,8 +243,8 @@ export function ArchivePreviewPage(): JSX.Element {
         <IconButton
           size="small"
           className="ta-back-button"
-          aria-label="返回存档"
-          title="返回存档"
+          aria-label={backLabel}
+          title={backLabel}
           onClick={handleBack}
           data-testid="archive-preview-back"
         >
@@ -160,7 +262,7 @@ export function ArchivePreviewPage(): JSX.Element {
           <Button
             size="small"
             variant="contained"
-            className="ta-archive-head__restore"
+            className="ta-archive-head__restore ta-touch-target"
             onClick={() => {
               setRestoreError('');
               setRestoreOpen(true);

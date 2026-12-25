@@ -13,7 +13,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import MenuItem from '@mui/material/MenuItem';
@@ -33,7 +33,7 @@ import { EmptyState } from '../components/EmptyState.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useRefreshOnFocus, useSyncPortRefresh } from '../hooks/useRefreshOnFocus.js';
 import { useTabSlide } from '../hooks/useTabSlide.js';
-import { buildOriginState } from '../lib/navigation.js';
+import { buildReturnState } from '../lib/navigation.js';
 import {
   computeExpensePhase,
   computePersonalStats,
@@ -299,7 +299,7 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
                 variant="outlined"
                 component={Link}
                 to={`/plans/${encodeURIComponent(planId)}/conflicts`}
-                state={buildOriginState(location)}
+                state={buildReturnState(location)}
                 data-testid="expense-sync-conflict-link"
               >
                 去解决冲突

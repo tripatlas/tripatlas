@@ -7,11 +7,25 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 import {
+  OnlineAuthProvider,
   OnlineServicesProvider,
   PlanProfilePage,
+  SessionProvider,
+  createLocalAuthPort,
   type OnlinePlanDetail,
   type OnlineServices,
 } from '../src/online/index.js';
+
+const OWNER_MEMBER = {
+  id: 'm-owner',
+  user_id: 'local-owner',
+  plan_id: 'plan-1',
+  display_name: '我',
+  role: 'owner',
+  contact: { type: 'none' },
+  joined_at: '2026-01-01T00:00:00Z',
+  status: 'active',
+} as never;
 import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
@@ -49,6 +63,10 @@ function makeServices(plan: OnlinePlanDetail): {
         getPlan,
         updatePlan,
       },
+      members: {
+        ...base.members,
+        listMembers: vi.fn(async () => [OWNER_MEMBER]),
+      },
     },
     getPlan,
     updatePlan,
@@ -59,13 +77,17 @@ function makeServices(plan: OnlinePlanDetail): {
 async function renderProfile(plan: OnlinePlanDetail) {
   const state = makeServices(plan);
   render(
-    <OnlineServicesProvider services={state.services}>
-      <MemoryRouter initialEntries={['/plans/plan-1/profile']}>
-        <Routes>
-          <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
-        </Routes>
-      </MemoryRouter>
-    </OnlineServicesProvider>,
+    <OnlineAuthProvider auth={createLocalAuthPort()}>
+      <SessionProvider>
+        <OnlineServicesProvider services={state.services}>
+          <MemoryRouter initialEntries={['/plans/plan-1/profile']}>
+            <Routes>
+              <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </OnlineServicesProvider>
+      </SessionProvider>
+    </OnlineAuthProvider>,
   );
   await screen.findByTestId('profile-title');
   return state;

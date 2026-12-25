@@ -3,14 +3,15 @@
  * ---------------------------------------------------------------
  * - 成员管理需要 `member:manage`；分享链接由拥有 `itinerary:export` 的成员创建并管理自己的链接，
  *   `share:manage`（owner/admin）可查看/撤销全部链接（前端裁剪只是体验优化，服务端同样强制）；
- * - 分享内容**只含行程**，不含任何账单与成员账目信息。
+ * - 分享内容只含行程（按创建选项可含预算估算），不包含账单明细、结算与成员账目信息。
  */
 
 import { useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -28,6 +29,7 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useOnlineServices } from '../services.js';
 import { copyText } from '../lib/clipboard.js';
 import { resolveShareUrl } from '../host.js';
+import { completeTo } from '../lib/navigation.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { MEMBER_ROLE_DESCRIPTIONS, MEMBER_ROLE_LABELS } from '../lib/capabilities.js';
 import { formatRemaining, parseIsoDate, toIsoDate, todayIso } from '../lib/date.js';
@@ -75,6 +77,8 @@ export interface TeamTabProps {
 /** 团队 Tab。 */
 export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps): JSX.Element {
   const services = useOnlineServices();
+  const navigate = useNavigate();
+  const location = useLocation();
   const publicShareEnabled = useAppFeature('publicShare');
   const collaborationEnabled = useAppFeature('collaboration');
   /** 手机端「创建分享链接」选项多，用全屏弹窗避免键盘遮挡。 */
@@ -317,6 +321,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
       setNotice('所有权已转移。');
       setTransferOpen(false);
       await reload();
+      await permissions.refresh();
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause));
     }
@@ -371,8 +376,8 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
     try {
       await services.members.leavePlan(planId, leaveBalance !== null);
       setLeaveOpen(false);
-      setNotice('已退出该计划；本机保留的共享副本会在下次同步时清理。');
-      await reload();
+      completeTo(navigate, location, '/plans');
+      return;
     } catch (cause) {
       setLeaveError(cause instanceof Error ? cause.message : '退出计划失败');
     } finally {
@@ -759,7 +764,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
           })}
         </div>
         <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }}>
-          ⓘ 分享内容仅含行程，不含任何账单与成员账目信息。你自己的链接令牌一直可见、可随时复制；撤销后立即失效并从列表移除。
+          ⓘ 分享内容仅含行程与预算估算（按创建选项），不包含账单明细、结算与成员账目信息。你自己的链接令牌一直可见、可随时复制；撤销后立即失效并从列表移除。
         </div>
       </Paper>
       ) : null}

@@ -1,17 +1,21 @@
 ﻿/**
- * 权限 hook（计划级 15 条能力 + 平台级超管）。
+ * 权限 hook（计划级能力 + 平台级超管）。
  * ---------------------------------------------------------------
- * 只做前端体验层判定（隐藏按钮 / 禁用操作）；每个 API 仍由服务端强制。
- * 平台级超管与计划级能力完全正交：超管在计划内没有角色时没有任何计划级能力。
+ * - 只做前端体验层判定（隐藏按钮 / 禁用操作）；每个 API 仍由服务端强制；
+ * - `ready` 按 `(planId, currentUserId)` 请求代次键控：首帧 false，切换计划/身份立即失效旧成员，
+ *   晚到响应按代次丢弃；
+ * - 403/401/FORBIDDEN 通过共享 `classifyPlanAccessError` 映射为 `forbidden`，不把旧成员或
+ *   owner 兜底当成正常成员；平台超管与计划级角色完全正交。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Expense, Member, MemberRole } from '@tripatlas/core/types';
 import {
   capabilitiesForRole,
   roleHasCapability,
   type CapabilityId,
 } from '../lib/capabilities.js';
+import { classifyPlanAccessError } from '../lib/planAccess.js';
 import { useSession } from '../session.js';
 import { useContextAppServices, type OnlineServices } from '../services.js';
 
@@ -30,18 +34,19 @@ export interface Permissions {
   members: Member[];
   myMemberId?: string;
   userId: string;
+  /** 当前请求已完成且可用（首帧/切换 key/网络错误期间为 false）。 */
+  ready: boolean;
   loading: boolean;
   error: Error | null;
+  /** 403/401/FORBIDDEN：当前用户不是该计划有效成员或无权访问。 */
+  forbidden: boolean;
   refresh: () => Promise<void>;
 }
 
 /**
  * 解析当前用户在某计划内的角色。
- *
- * @param members 成员列表
- * @param ownerUserId 计划拥有者的平台用户 id
- * @param currentUserId 当前登录用户 id
- * @returns 角色（非成员为 null）
+ * 当前用户存在任何成员行（含 inactive/left）时必须以该行状态为准：
+ * 只有完全没有成员行时才允许按 ownerUserId 兜底为 owner。
  */
 export function resolveRole(
   members: readonly Member[],
@@ -49,10 +54,8 @@ export function resolveRole(
   currentUserId: string,
 ): MemberRole | null {
   if (!currentUserId) return null;
-  const mine = members.find(
-    (member) => member.user_id === currentUserId && member.status === 'active',
-  );
-  if (mine) return mine.role;
+  const mine = members.find((member) => member.user_id === currentUserId);
+  if (mine) return mine.status === 'active' ? mine.role : null;
   if (ownerUserId && ownerUserId === currentUserId) return 'owner';
   return null;
 }
@@ -61,7 +64,7 @@ export function resolveRole(
  * 计划级权限 hook。
  *
  * @param planId 计划 id（null 表示不加载）
- * @param ownerUserId 计划拥有者的平台用户 id（用于兜底判定 owner）
+ * @param ownerUserId 计划拥有者的平台用户 id（仅无成员行时兜底 owner）
  * @param servicesOverride 测试或独立宿主可显式传入服务
  */
 export function usePermissions(
@@ -93,6 +96,30 @@ export function usePermissionsWithSession(
   return usePermissionsCore(planId, ownerUserId, currentUserId, isSuperAdmin, services);
 }
 
+interface PermissionRequestState {
+  key: string;
+  members: Member[];
+  loading: boolean;
+  ready: boolean;
+  error: Error | null;
+  forbidden: boolean;
+}
+
+function requestKeyOf(planId: string | null, currentUserId: string): string {
+  return `${planId ?? ''}::${currentUserId}`;
+}
+
+function initialRequestState(key: string, hasPlan: boolean): PermissionRequestState {
+  return {
+    key,
+    members: [],
+    loading: hasPlan,
+    ready: !hasPlan,
+    error: null,
+    forbidden: false,
+  };
+}
+
 function usePermissionsCore(
   planId: string | null,
   ownerUserId: string | undefined,
@@ -100,30 +127,78 @@ function usePermissionsCore(
   isSuperAdmin: boolean,
   services: OnlineServices,
 ): Permissions {
-  const [members, setMembers] = useState<Member[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
+  const key = requestKeyOf(planId, currentUserId);
+  const [state, setState] = useState<PermissionRequestState>(() =>
+    initialRequestState(key, planId !== null),
+  );
+  const generationRef = useRef(0);
+  const activeKeyRef = useRef(key);
+  activeKeyRef.current = key;
 
   const refresh = useCallback(async (): Promise<void> => {
+    const requestKey = requestKeyOf(planId, currentUserId);
+    const generation = generationRef.current + 1;
+    generationRef.current = generation;
     if (!planId) {
-      setMembers([]);
-      setError(null);
+      setState(initialRequestState(requestKey, false));
       return;
     }
-    setLoading(true);
+    setState((prev) =>
+      prev.key === requestKey
+        ? { ...prev, loading: true, error: null, forbidden: false, ready: false }
+        : {
+            key: requestKey,
+            members: [],
+            loading: true,
+            ready: false,
+            error: null,
+            forbidden: false,
+          },
+    );
     try {
-      setMembers(await services.members.listMembers(planId));
-      setError(null);
+      const members = await services.members.listMembers(planId);
+      if (generation !== generationRef.current || activeKeyRef.current !== requestKey) return;
+      setState({
+        key: requestKey,
+        members,
+        loading: false,
+        ready: true,
+        error: null,
+        forbidden: false,
+      });
     } catch (cause) {
-      setError(cause instanceof Error ? cause : new Error(String(cause)));
-    } finally {
-      setLoading(false);
+      if (generation !== generationRef.current || activeKeyRef.current !== requestKey) return;
+      const error = cause instanceof Error ? cause : new Error(String(cause));
+      const kind = classifyPlanAccessError(cause);
+      if (kind === 'forbidden') {
+        setState({
+          key: requestKey,
+          members: [],
+          loading: false,
+          ready: true,
+          error,
+          forbidden: true,
+        });
+      } else {
+        setState({
+          key: requestKey,
+          members: [],
+          loading: false,
+          ready: false,
+          error,
+          forbidden: false,
+        });
+      }
     }
-  }, [planId, services]);
+  }, [planId, currentUserId, services]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const effective =
+    state.key === key ? state : initialRequestState(key, planId !== null);
+  const members = effective.members;
 
   const role = useMemo(
     () => resolveRole(members, ownerUserId, currentUserId),
@@ -176,8 +251,10 @@ function usePermissionsCore(
     members,
     ...(myMemberId ? { myMemberId } : {}),
     userId: currentUserId,
-    loading,
-    error,
+    ready: effective.ready,
+    loading: effective.loading,
+    error: effective.error,
+    forbidden: effective.forbidden,
     refresh,
   };
 }

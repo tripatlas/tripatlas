@@ -10,10 +10,11 @@
  */
 
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import { useOnlineServices, type OnlinePlanForm } from './services.js';
+import { navigateBackToTarget } from './lib/navigation.js';
 
 /** 只填名称时的最小表单（其余字段留空，由「资料补充」页补）。 */
 function minimalForm(title: string): OnlinePlanForm {
@@ -33,6 +34,7 @@ function minimalForm(title: string): OnlinePlanForm {
 export function PlanFormPage(): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
+  const location = useLocation();
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +50,10 @@ export function PlanFormPage(): JSX.Element {
     setError(null);
     try {
       const plan = await services.plans.createPlan(minimalForm(trimmed));
-      navigate(`/plans/${plan.id}/profile`, { replace: true });
+      navigate(`/plans/${encodeURIComponent(plan.id)}/profile`, {
+        replace: true,
+        state: { profileReturnTo: '/plans' },
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -95,7 +100,11 @@ export function PlanFormPage(): JSX.Element {
           >
             {busy ? '创建中…' : '创建并补充资料'}
           </Button>
-          <Button variant="text" onClick={() => navigate('/plans')}>
+          <Button
+            variant="text"
+            onClick={() => navigateBackToTarget(navigate, location, '/plans')}
+            data-testid="wizard-cancel"
+          >
             取消
           </Button>
         </div>

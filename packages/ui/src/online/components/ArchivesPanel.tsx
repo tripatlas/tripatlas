@@ -7,7 +7,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from './BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -16,7 +16,7 @@ import { useOnlineServices } from '../services.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
-import { buildOriginState } from '../lib/navigation.js';
+import { buildReturnState } from '../lib/navigation.js';
 import { Icon } from './Icon.js';
 import type { ItineraryVersionSummary } from '../types/domain.js';
 
@@ -175,8 +175,8 @@ export function ArchivesPanel({
 
   const openPreview = (archive: ItineraryVersionSummary): void => {
     onClose();
-    navigate(`/plans/${planId}/archives/${archive.id}`, {
-      state: { ...buildOriginState(location), archivesShowAuto: showAuto },
+    navigate(`/plans/${encodeURIComponent(planId)}/archives/${archive.id}`, {
+      state: buildReturnState(location, { archivesShowAuto: showAuto }),
     });
   };
 

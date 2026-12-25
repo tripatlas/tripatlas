@@ -46,9 +46,9 @@ describe('应用端到端（服务端直读）', () => {
     fireEvent.change(screen.getByTestId('wizard-title'), { target: { value: '端到端婺源行' } });
     fireEvent.click(screen.getByTestId('wizard-submit'));
 
-    // 落到「补充资料」页，再回到列表
+    // 落到计划资料页，再通过页头返回回到列表
     await waitFor(() => expect(screen.getByTestId('profile-title')).toBeTruthy(), { timeout: 10000 });
-    fireEvent.click(screen.getAllByText('我的计划')[0]!);
+    fireEvent.click(screen.getByTestId('profile-back'));
 
     const openButton = await waitFor(() => screen.getByTestId('open-itinerary'), { timeout: 10000 });
     expect(screen.getAllByText('端到端婺源行').length).toBeGreaterThan(0);

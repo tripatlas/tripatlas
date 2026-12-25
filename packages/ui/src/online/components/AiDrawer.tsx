@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes } f
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Drawer from '@mui/material/Drawer';
+import { BackDrawer as Drawer } from './BackOverlays.js';
 import IconButton from '@mui/material/IconButton';
 import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
@@ -55,7 +55,7 @@ import { copyText } from '../lib/clipboard.js';
 import { pickHostFiles } from '../host.js';
 import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { parseTripV1Json } from '../lib/tripJson.js';
-import { buildOriginState } from '../lib/navigation.js';
+import { buildReturnState, navigateReplaceKeepingReturn, navigateWithReturn } from '../lib/navigation.js';
 import { newId } from '../lib/format.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 
@@ -135,6 +135,8 @@ export interface AiDrawerProps {
   /** 当前生效版本号（仅用于界面展示）。 */
   baseVersionNo?: number;
   permissions: Permissions;
+  /** 从 AI 配置任务页返回后重开抽屉并落到对应通道。 */
+  reopenRequest?: { target: 'drawer' | 'mcp' | 'config'; nonce: number } | null;
 }
 
 /** 场景卡顺序。 */
@@ -167,11 +169,12 @@ export function AiDrawer({
   baseVersionId,
   baseVersionNo,
   permissions,
+  reopenRequest = null,
 }: AiDrawerProps): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const accountsEnabled = useAppFeature('accounts');
-  const accountTarget = accountsEnabled ? '/account' : '/settings';
+  const accountTarget = accountsEnabled ? '/account?focus=ai' : '/settings?focus=ai';
   const accountLabel = accountsEnabled ? '个人管理' : '设置';
   const [mode, setMode] = useState<'platform' | 'external'>('platform');
   const [externalChannel, setExternalChannel] = useState<'mcp' | 'prompt'>('mcp');
@@ -247,10 +250,26 @@ export function AiDrawer({
     [dayCount],
   );
 
-  /** 生成 / 应用草稿后打开草稿工作台（默认对比修改视图）。 */
+  /** 从 AI 配置任务页返回后重开抽屉并落到对应通道。 */
+  useEffect(() => {
+    if (!open || !reopenRequest) return;
+    if (reopenRequest.target === 'mcp') {
+      setMode('external');
+      setExternalChannel('mcp');
+    } else if (reopenRequest.target === 'config') {
+      setMode('platform');
+    }
+  }, [open, reopenRequest]);
+
+  /** 生成 / 应用草稿后打开草稿工作台（默认对比修改视图）；d1→d2 用 replace 继承 returnTo。 */
   const openDraft = useCallback(
     (id: string): void => {
-      navigate(`/plans/${planId}/drafts/${id}`, { state: buildOriginState(location) });
+      const target = `/plans/${planId}/drafts/${id}`;
+      if (/^\/plans\/[^/]+\/drafts\/[^/]+$/.test(location.pathname)) {
+        navigateReplaceKeepingReturn(navigate, location, target);
+        return;
+      }
+      navigateWithReturn(navigate, location, target);
     },
     [location, navigate, planId],
   );
@@ -921,7 +940,7 @@ export function AiDrawer({
                         loading={mcp.loading}
                         error={mcp.error}
                         busy={mcp.busy}
-                        isSuperAdmin={permissions.isSuperAdmin}
+                        accountReopenAi="mcp"
                         onGenerateToken={async () => {
                           const next = await mcp.generateToken();
                           if (next?.enabled) {
@@ -1276,7 +1295,15 @@ export function AiDrawer({
             ) : null}
             {sourceHint ? (
               <Alert severity="info" data-testid="ai-no-source">
-                {sourceHint} 可前往 <Link to={accountTarget}>{accountLabel}</Link> 配置个人 AI。
+                {sourceHint} 可前往{' '}
+                <Link
+                  to={accountTarget}
+                  state={buildReturnState(location, { reopenAi: 'config' })}
+                  data-testid="ai-missing-config-link"
+                >
+                  {accountLabel}
+                </Link>{' '}
+                配置个人 AI。
               </Alert>
             ) : null}
             {platformError ? (

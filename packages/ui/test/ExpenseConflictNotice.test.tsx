@@ -47,6 +47,8 @@ const permissions: Permissions = {
   userId: 'u1',
   loading: false,
   error: null,
+  ready: true,
+  forbidden: false,
   refresh: async () => undefined,
 };
 

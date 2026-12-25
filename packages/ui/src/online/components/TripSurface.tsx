@@ -51,6 +51,9 @@ import {
   type CoordinateSaveResult,
 } from './coords/useCoordinatePick.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
+import { useSessionUserId } from '../session.js';
+import { getPlanUiState, patchPlanUiState } from '../lib/planUiStore.js';
+import { applyRendererFilter } from '../lib/tripRender.js';
 import type { CoordinatePoint } from './coords/coordinateModel.js';
 
 /** 渲染器筛选态（宿主侧镜像；值来自渲染器自己，宿主不另存一份）。 */
@@ -149,6 +152,11 @@ export interface TripSurfaceProps {
    *   不启动任何监听与地图，供草稿评审等只读预览场景使用（整页单滚动）。
    */
   mode?: 'interactive' | 'static';
+  /**
+   * 计划 id：传入时把日期筛选与视图 tab 持久化到路由外 store（每次 runtime boot 后回放，
+   * 覆盖版本切换 / 行内编辑 / 后台同步重挂）；不传时保持组件内部状态（分享页等）。
+   */
+  renderStateScope?: string;
 }
 
 /** 渲染器 `trip:filter` 事件的 detail（字段都可能缺省）。 */
@@ -226,8 +234,10 @@ export function TripSurface({
   onCoordPickStart,
   readOnlyCoords = false,
   mode = 'interactive',
+  renderStateScope,
 }: TripSurfaceProps): JSX.Element {
   const isStatic = mode === 'static';
+  const userId = useSessionUserId();
   const narrow = useIsNarrowViewport();
   const internalRef = useRef<HTMLDivElement | null>(null);
   const targetRef = hostRef ?? internalRef;
@@ -387,10 +397,19 @@ export function TripSurface({
     const host = targetRef.current;
     if (!host || isStatic) return undefined;
 
-    // 0) 把启动参数（上次的筛选态 / 实际记账数据）挂在根元素上：
+    // 0) 读取跨重挂的日期/视图状态；把启动参数（筛选态 / 实际记账数据）挂在根元素上：
     // 动态插入的 `<script>` 由浏览器**排队**执行，宿主这次同步启动可能赶在脚本
     // 安装之前 —— 那时由运行时的自动启动接手，读这里同一份参数，行为一致。
-    (host as TripHostWithBoot).__tripBoot = { state: stateRef.current, actuals };
+    const persisted = renderStateScope ? getPlanUiState(userId, renderStateScope) : {};
+    const persistedDay =
+      typeof persisted.rendererDay === 'number' && Number.isFinite(persisted.rendererDay)
+        ? persisted.rendererDay
+        : undefined;
+    let bootState: TripRenderState = {
+      ...stateRef.current,
+      ...(persistedDay !== undefined ? { day: persistedDay } : {}),
+    };
+    (host as TripHostWithBoot).__tripBoot = { state: bootState, actuals };
 
     // 1) 挂载共享包产出的 body 内容。
     host.innerHTML = artifacts.fragment;
@@ -402,6 +421,17 @@ export function TripSurface({
       if (cached) placeholder.replaceWith(cached);
       else hostSlotsRef.current.set(name, placeholder);
     });
+
+    // 1.2) 目标日期在新版本中不存在（天数变少）时回落「全部」0 并更新 store。
+    if (bootState.day > 0 && !host.querySelector(`#daybar button[data-day="${bootState.day}"]`)) {
+      bootState = { ...bootState, day: 0 };
+      if (renderStateScope) patchPlanUiState(userId, renderStateScope, { rendererDay: 0 });
+    }
+    if (persistedDay !== undefined && bootState.day !== persistedDay && renderStateScope) {
+      patchPlanUiState(userId, renderStateScope, { rendererDay: bootState.day });
+    }
+    stateRef.current = bootState;
+    (host as TripHostWithBoot).__tripBoot = { state: bootState, actuals };
 
     // 2) 执行共享包生成的**同一段**运行时脚本（React 的 innerHTML 不会自动执行 script）。
     activateTripRuntime(host);
@@ -415,10 +445,23 @@ export function TripSurface({
 
     // 4) 以本宿主为界启动运行时，并回放上次的筛选态（chip 高亮与内容必须一致）。
     const bridge = bootTripRuntime(host, {
-      state: stateRef.current,
+      state: bootState,
       actuals,
     });
     actualsKeyRef.current = JSON.stringify(actuals ?? null);
+
+    // 4.1) 每次 boot 后显式回放日期（全部用 day_no:0，不传 null）与视图 tab。
+    applyRendererFilter(host, { day_no: bootState.day });
+    if (renderStateScope && persisted.rendererView) {
+      const view = persisted.rendererView;
+      if (view === 'trip' || view === 'cost' || view === 'stay') {
+        const radio = host.querySelector<HTMLInputElement>(`#tab-${view}`);
+        if (radio) {
+          if (!radio.checked) radio.checked = true;
+          radio.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+    }
 
     // 4.5) 运行时首次 paint 之后再给 DOM 打稳定锚点（data-eid），并在后续重渲染后自动重打。
     // 就地编辑交互由页面（`ItineraryTab`）挂到这些锚点上，本组件只负责"锚点可靠"；
@@ -459,7 +502,7 @@ export function TripSurface({
       setMapElement(null);
     };
     // actuals 不进依赖：它是「数据更新」而不是「重新挂载」的触发条件（见下方 effect）。
-  }, [artifacts.fragment, targetRef, showMapArea, isStatic]);
+  }, [artifacts.fragment, targetRef, showMapArea, isStatic, renderStateScope, userId]);
   // isStatic 固定时该 effect 直接返回；切换模式会重建产物并重新执行。
 
   /** 实际记账数据变化：只换列数据，不重挂行程（重挂会丢滚动位置与就地编辑焦点）。 */
@@ -514,7 +557,17 @@ export function TripSurface({
       const detail = (event as CustomEvent<TripRenderState>).detail;
       if (!detail) return;
       stateRef.current = detail;
+      if (renderStateScope && typeof detail.day === 'number') {
+        patchPlanUiState(userId, renderStateScope, { rendererDay: detail.day });
+      }
       callbackRef.current.onStateChange?.(detail);
+    };
+    const onTab = (event: Event): void => {
+      const detail = (event as CustomEvent<{ tab?: unknown }>).detail;
+      if (!detail || typeof detail.tab !== 'string' || detail.tab === '') return;
+      if (renderStateScope) {
+        patchPlanUiState(userId, renderStateScope, { rendererView: detail.tab });
+      }
     };
     const onNode = (event: Event): void => {
       const detail = (event as CustomEvent<TripNodeDetail>).detail;
@@ -547,29 +600,34 @@ export function TripSurface({
     };
     const filterListener = guarded(onFilter);
     const stateListener = guarded(onState);
+    const tabListener = guarded(onTab);
     const nodeListener = guarded(onNode);
     const focusListener = guarded(onFocus);
     const segmentListener = guarded(onSegmentFocus);
     host.addEventListener('trip:filter', filterListener);
     host.addEventListener('trip:state', stateListener);
+    host.addEventListener('trip:tab', tabListener);
     host.addEventListener('trip:node', nodeListener);
     host.addEventListener('trip:focus', focusListener);
     host.addEventListener('trip:focus-segment', segmentListener);
     // 直接派发在 document 上的同名事件同样接受。
     document.addEventListener('trip:filter', filterListener);
+    document.addEventListener('trip:tab', tabListener);
     document.addEventListener('trip:focus', focusListener);
     document.addEventListener('trip:focus-segment', segmentListener);
     return () => {
       host.removeEventListener('trip:filter', filterListener);
       host.removeEventListener('trip:state', stateListener);
+      host.removeEventListener('trip:tab', tabListener);
       host.removeEventListener('trip:node', nodeListener);
       host.removeEventListener('trip:focus', focusListener);
       host.removeEventListener('trip:focus-segment', segmentListener);
       document.removeEventListener('trip:filter', filterListener);
+      document.removeEventListener('trip:tab', tabListener);
       document.removeEventListener('trip:focus', focusListener);
       document.removeEventListener('trip:focus-segment', segmentListener);
     };
-  }, [payload, data, targetRef, artifacts.fragment]);
+  }, [payload, data, targetRef, artifacts.fragment, renderStateScope, userId]);
 
   /** 点浮层跳转目录的景点条目：单点聚焦并清掉路段聚焦。 */
   const handleSelectPlace = useCallback((key: string): void => {

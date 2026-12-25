@@ -4,18 +4,20 @@
  * 每个计划每位作者最多保留一份待应用草稿，创建/重新生成时由服务端约束。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { formatDateTime } from '../lib/date.js';
-import { buildOriginState } from '../lib/navigation.js';
+
 import { useOnlineServices } from '../services.js';
 import type { DraftSummary } from '../types/drafts.js';
+import { isActionablePending as isActionablePendingAt } from '../lib/draftBadge.js';
+import { buildReturnState, navigateWithReturn } from '../lib/navigation.js';
 
 export interface DraftsTabProps {
   planId: string;
@@ -24,7 +26,7 @@ export interface DraftsTabProps {
 }
 
 function isActionablePending(draft: DraftSummary): boolean {
-  return draft.status === 'pending' && !draft.expired;
+  return isActionablePendingAt(draft, Date.now());
 }
 
 function isExpired(draft: DraftSummary): boolean {
@@ -125,7 +127,7 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
         base_version_id: active.id,
       });
       await load();
-      navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
+      navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${created.id}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -228,7 +230,7 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
             size="small"
             variant={actionable ? 'contained' : 'outlined'}
             onClick={() =>
-              navigate(`/plans/${planId}/drafts/${draft.id}`, { state: buildOriginState(location) })
+              navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${draft.id}`)
             }
             data-testid={`draft-open-${draft.id}`}
           >
@@ -263,6 +265,15 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
       {error ? (
         <div className="ta-notice ta-notice--danger" data-testid="drafts-error" style={{ marginTop: 12 }}>
           草稿读取失败：{error}
+          <Button
+            size="small"
+            variant="outlined"
+            style={{ marginLeft: 10 }}
+            onClick={() => void load()}
+            data-testid="drafts-retry"
+          >
+            重试
+          </Button>
         </div>
       ) : null}
 
@@ -270,7 +281,7 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
         <div className="ta-small ta-muted" style={{ marginTop: 16 }} data-testid="drafts-loading">
           正在读取草稿…
         </div>
-      ) : drafts.length === 0 ? (
+      ) : error && drafts.length === 0 ? null : drafts.length === 0 ? (
         <div className="ta-drafts-empty" data-testid="drafts-empty">
           <span className="ta-drafts-empty__icon" aria-hidden="true">
             <Icon name="file-text" size={28} />
@@ -282,7 +293,9 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
           <Button
             size="small"
             variant="contained"
-            onClick={() => navigate(`/templates?plan=${encodeURIComponent(planId)}`)}
+            component={Link}
+            to={`/templates?plan=${encodeURIComponent(planId)}`}
+            state={buildReturnState(location)}
             data-testid="drafts-empty-generate"
           >
             去生成行程

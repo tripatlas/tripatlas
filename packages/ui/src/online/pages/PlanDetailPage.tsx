@@ -1,124 +1,583 @@
 /**
- * 计划详情页。
+ * 计划工作区持久布局（/plans/:planId 下的父路由）。
  * ---------------------------------------------------------------
- * 页级 Tab：行程 / 记账 / 团队。
- * 行程 Tab 的内容**完全由同源渲染器产出**（见 `ItineraryTab`）。
- *
- * 【导航层级（三层，三种形态，永不同形相撞）】
- * L0 全局导航 → 顶栏（桌面）/ 底部 Tab Bar（移动）
- * L1 计划分区 → 本页**下划线页签**（行程 / 记账 / 团队）
- * L2 行程视图 → 渲染器自带的**分段控件**（每日行程 / 预算 / 总览与提醒）
- * L3 筛选 → 渲染器自带的**胶囊 chip**（日期）
- *
- * 【为什么版本切换与导入/分享在页头】
- * 日期选择器只由渲染器自带 chip 提供；版本切换与导入/分享放在页头，
- * 行程外壳状态（`useTripShell`）也提升到页头，避免多套同状态 UI。
- * 窄屏（≤768px）页头只留标题与「更多」菜单，其余入口收进菜单，避免按钮换行挤占首屏。
+ * - 独立工作区壳：不含全局顶栏/底栏、个人入口、平台管理或生成行程常驻入口；
+ * - 移动端：紧凑顶栏（返回 + 标题/摘要 + 冲突徽标 + 更多）+ 底部分区栏；
+ * - 桌面端：标题行（← 我的计划 + 标题/摘要 + 冲突 + 平铺动作 + 更多）+ 真实链接分区导航；
+ * - plan / permissions / useTripShell / 草稿角标 / 存档、AI、删除、分享与同步控制器都提升到本布局，
+ *   四分区作为子路由只替换 Outlet，壳 DOM 不重建、数据不重拉；
+ * - 操作清单单一来源：桌面贪心平铺前可容纳的固定顺序动作，剩余与危险项进入「更多」。
  */
-
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
-import IconButton from '@mui/material/IconButton';
-import Menu from '@mui/material/Menu';
+import { BackMenu as Menu } from '../components/BackOverlays.js';
 import MenuItem from '@mui/material/MenuItem';
-import Snackbar from '@mui/material/Snackbar';
-import Tab from '@mui/material/Tab';
-import Tabs from '@mui/material/Tabs';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useTabSlide } from '../hooks/useTabSlide.js';
+import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
+import { useSessionUserId } from '../session.js';
+import { classifyPlanAccessError } from '../lib/planAccess.js';
 import { copyText } from '../lib/clipboard.js';
-import { omitRouteStateKey } from '../lib/navigation.js';
-import { resolveShareUrl } from '../host.js';
-import { Icon } from '../components/Icon.js';
+import { resolveShareUrl, getBackHandlerPort } from '../host.js';
+import {
+  buildReturnState,
+  clearPendingReturnIntentKey,
+  completePlanDeletion,
+  navigateBackToTarget,
+  navigateWithReturn,
+  readPendingReturnIntent,
+  routeStateHasIntent,
+} from '../lib/navigation.js';
+import { bypassNextNavigationOnce } from '../lib/navigationGuard.js';
+import {
+  dismissPlanNotice,
+  pushPlanNotice,
+  updatePlanNotice,
+  usePlanUiStore,
+  type WorkspaceNotice,
+} from '../lib/planUiStore.js';
+import {
+  actionablePendingCount,
+  nearestPendingExpiry,
+} from '../lib/draftBadge.js';
+import {
+  COPY_BUDGET_SHARE_EXPLANATION,
+  COPY_BUDGET_SHARE_LABEL,
+  pickReusableBudgetShareLink,
+} from '../lib/shareCopy.js';
+import type { PlanWorkspaceContext, WorkspaceLeaveGuard, WorkspaceTab } from '../lib/workspaceContext.js';
+import { Icon, type IconName } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
 import { DeletePlanDialog } from '../components/DeletePlanDialog.js';
 import { ArchivesPanel } from '../components/ArchivesPanel.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
-import { SyncConflictEntry } from '../components/SyncConflictEntry.js';
-import { ItineraryTab } from './ItineraryTab.js';
-import { ExpenseTab } from './ExpenseTab.js';
-import { TeamTab } from './TeamTab.js';
-import { DraftsTab } from './DraftsTab.js';
+import { SyncConflictBadge } from '../components/SyncConflictEntry.js';
+import { RouteLeaveGuard } from '../components/RouteLeaveGuard.js';
+import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard.js';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
+import { usePlanBottomNavHeight, usePlanShellDocument } from '../components/PlanShell.js';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
 import type { Plan } from '../types/domain.js';
 import type { DraftSummary } from '../types/drafts.js';
 
-/** 页级 Tab 标识。 */
-type DetailTab = 'itinerary' | 'expenses' | 'team' | 'drafts';
+/** 兼容旧引用。 */
+export type DetailTab = WorkspaceTab;
 
-/** 计划详情页。 */
-export function PlanDetailPage(): JSX.Element {
+/** 测试/视觉夹具可注入桌面动作容器宽度（不依赖 jsdom 布局计算）。 */
+let injectedActionWidth: number | null = null;
+export function setPlanActionsWidthForTests(width: number | null): void {
+  injectedActionWidth = width;
+}
+
+const TAB_ORDER: readonly WorkspaceTab[] = ['itinerary', 'expenses', 'team', 'drafts'];
+const TAB_LABEL: Record<WorkspaceTab, string> = {
+  itinerary: '行程',
+  expenses: '记账',
+  team: '团队',
+  drafts: '草稿',
+};
+const TAB_ICON: Record<WorkspaceTab, IconName> = {
+  itinerary: 'route',
+  expenses: 'wallet',
+  team: 'users',
+  drafts: 'file-text',
+};
+
+type ActionId = 'archives' | 'ai' | 'profile' | 'share' | 'sync' | 'delete';
+
+interface ActionDescriptor {
+  id: ActionId;
+  group: 'section' | 'plan' | 'danger';
+  label: string;
+  testId: string;
+}
+
+const ACTION_WIDTH: Record<'archives' | 'ai' | 'share', number> = {
+  archives: 72,
+  ai: 92,
+  share: 188,
+};
+
+const HEADER_RESERVED_WIDTH = 112 + 176 + 44 + 44 + 56;
+
+function formatShortDate(value: string | undefined): string {
+  if (!value) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  return `${Number(match[2])}.${Number(match[3])}`;
+}
+
+function buildMetaText(plan: Plan | null, version: { data?: { meta?: { days?: number; nights?: number } } } | null, includeOrigin: boolean): string {
+  const parts: string[] = [];
+  if (includeOrigin && plan?.origin) parts.push(`${plan.origin} 出发`);
+  const meta = version?.data?.meta;
+  if (meta && typeof meta.days === 'number' && typeof meta.nights === 'number') {
+    parts.push(`${meta.days}天${meta.nights}晚`);
+  }
+  if (plan?.date_from) {
+    const from = formatShortDate(plan.date_from);
+    const to = formatShortDate(plan.date_to);
+    parts.push(to ? `${from}—${to}` : from);
+  } else {
+    parts.push('出发日期待定');
+  }
+  return parts.join(' · ');
+}
+
+function routeTab(pathname: string): WorkspaceTab {
+  if (pathname.endsWith('/expenses')) return 'expenses';
+  if (pathname.endsWith('/team')) return 'team';
+  if (pathname.endsWith('/drafts')) return 'drafts';
+  return 'itinerary';
+}
+
+/** 持久工作区布局（默认导出供懒加载 chunk 保持 PlanDetailPage- 前缀）。 */
+export function PlanWorkspaceLayout(): JSX.Element {
   const services = useOnlineServices();
   const publicShareEnabled = useAppFeature('publicShare');
   const aiEnabled = useAppFeature('externalAi');
-  const { planId } = useParams<{ planId: string }>();
+  const { planId = '' } = useParams<{ planId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const userId = useSessionUserId();
+  const uiStore = usePlanUiStore();
+  const isMobile = useMediaQuery('(max-width:768px)');
+  const tab = routeTab(location.pathname);
+
+  usePlanShellDocument('workspace');
+
+  const {
+    data: plan,
+    loading: planLoading,
+    error: planError,
+    reload: reloadPlan,
+  } = useAsyncData<Plan | undefined>(
+    () => (planId ? services.plans.getPlanRecord(planId) : Promise.resolve(undefined)),
+    [planId, services],
+  );
+  const shell = useTripShell(planId || null, null);
+  const permissions = usePermissions(planId || null, plan?.owner_user_id);
+  const version = shell.state.version;
+  const activeVersion = shell.state.activeVersion;
+  const canWriteItinerary = permissions.can('itinerary:write');
+  const readyMember = Boolean(plan) && permissions.ready && !permissions.error && !permissions.forbidden && permissions.role !== null;
+
+  /* ── 草稿角标 ─────────────────────────────────────────── */
+  const pendingDraftState = useAsyncData<DraftSummary[]>(
+    () =>
+      planId && permissions.ready && canWriteItinerary
+        ? services.drafts.listDrafts(planId, 'pending')
+        : Promise.resolve([]),
+    [planId, permissions.ready, canWriteItinerary, services, version?.id],
+    Boolean(planId && permissions.ready && canWriteItinerary),
+  );
+  const reloadPendingDrafts = pendingDraftState.reload;
+  const pendingDraftRows = pendingDraftState.data ?? [];
+  const [draftTick, setDraftTick] = useState(() => Date.now());
+  const draftCount = useMemo(
+    () => actionablePendingCount(pendingDraftRows, Math.max(draftTick, Date.now())),
+    [pendingDraftRows, draftTick],
+  );
+  useEffect(() => {
+    const refresh = (): void => {
+      setDraftTick(Date.now());
+      reloadPendingDrafts();
+    };
+    if (typeof window !== 'undefined') window.addEventListener('focus', refresh);
+    const sync = services.sync;
+    const unsubscribe =
+      sync && typeof sync.subscribe === 'function'
+        ? sync.subscribe((event) => {
+            if (event.type === 'data-changed' || event.type === 'conflict' || event.type === 'binding') refresh();
+          })
+        : undefined;
+    return () => {
+      if (typeof window !== 'undefined') window.removeEventListener('focus', refresh);
+      unsubscribe?.();
+    };
+  }, [reloadPendingDrafts, services]);
+  useEffect(() => {
+    const now = Date.now();
+    const nearest = nearestPendingExpiry(pendingDraftRows, now);
+    if (nearest === null) return undefined;
+    const delay = Math.max(0, Math.min(nearest - now + 50, 2_147_000_000));
+    const timer = setTimeout(() => {
+      setDraftTick(Date.now());
+      reloadPendingDrafts();
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [pendingDraftRows, reloadPendingDrafts]);
+
+  /* ── 操作、共享同步与通知 ─────────────────────────────── */
+  const sync = useManualPlanSync(planId || null, plan?.sync_bound === true);
+  const canReadItinerary = permissions.can('itinerary:read');
+  const showConflictBadge = readyMember && canReadItinerary && sync.conflictCount > 0;
+  const canShare =
+    readyMember &&
+    publicShareEnabled &&
+    permissions.can('itinerary:export') &&
+    Boolean(activeVersion?.id);
+  const showProfileAction = readyMember && permissions.role !== null && canReadItinerary;
+  const showDeleteAction = readyMember && permissions.can('plan:delete');
+  const showArchivesAction = readyMember && tab === 'itinerary' && canReadItinerary;
+  const showAiAction = readyMember && tab === 'itinerary' && aiEnabled && Boolean(version) && canReadItinerary;
+  const showSyncAction = readyMember && plan?.sync_bound === true && Boolean(services.sync) && canReadItinerary;
+
+  const noticeKey = `${uiStore.identity}::${planId}`;
+  const notices = uiStore.notices[noticeKey] ?? [];
+  const pushNotice = useCallback(
+    (notice: WorkspaceNotice) => {
+      if (!planId) return;
+      pushPlanNotice(userId, planId, notice);
+    },
+    [planId, userId],
+  );
+  const dismissNotice = useCallback(
+    (noticeId: string) => {
+      if (!planId) return;
+      dismissPlanNotice(userId, planId, noticeId);
+    },
+    [planId, userId],
+  );
+
+  /* ── 面板与菜单状态 ───────────────────────────────────── */
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
-  /** 「分享」下拉（只有「复制分享链接」）。 */
-  const [shareMenuAnchor, setShareMenuAnchor] = useState<HTMLElement | null>(null);
-  /** 复制结果的即时回显（成功 / 失败原因）。 */
-  const [shareNotice, setShareNotice] = useState('');
-  /** 「和 AI 改」抽屉开合（入口在页头「导入」旁；只读成员也能取材）。 */
   const [aiOpen, setAiOpen] = useState(false);
-  /** 删除计划确认对话框。 */
+  const [aiReopenRequest, setAiReopenRequest] = useState<{ target: 'drawer' | 'mcp' | 'config'; nonce: number } | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  /** 存档面板（命名存档 / 自动存档）。 */
   const [archivesOpen, setArchivesOpen] = useState(false);
-  /** 存档面板「自动存档」分组是否展开（从预览返回时恢复）。 */
   const [archivesShowAuto, setArchivesShowAuto] = useState(false);
-  /** 从草稿工作台应用成功后带回的提示（撤销应用 / 查看自动存档）。 */
-  const [itineraryNotice, setItineraryNotice] = useState<{ text: string; undoAutoArchiveId?: string | null } | null>(() => {
-    const state = location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } } | null;
-    const incoming = state?.itineraryNotice;
-    return incoming?.text ? { text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId } : null;
-  });
   const [undoingApply, setUndoingApply] = useState(false);
+  const [conflictLeaveOpen, setConflictLeaveOpen] = useState(false);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
+  const pendingLeaveResolveRef = useRef<((allow: boolean) => void) | null>(null);
+  const lastShareUrlRef = useRef<string | null>(null);
+  const appliedIntentKeyRef = useRef<string | null>(null);
+  const draftsRedirectedRef = useRef<string | null>(null);
+
+  const openArchives = useCallback((showAuto = false) => {
+    setArchivesShowAuto(showAuto);
+    setArchivesOpen(true);
+  }, []);
+
+  /* ── 一次性返回意图（StrictMode 幂等） ────────────────── */
+  useEffect(() => {
+    if (!planId) return;
+    if (appliedIntentKeyRef.current === location.key) return;
+    const pending = readPendingReturnIntent(location);
+    const stateRecord =
+      location.state && typeof location.state === 'object'
+        ? (location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } })
+        : null;
+    const incomingNotice = stateRecord?.itineraryNotice;
+    let applied = false;
+    let keysToClear: string[] = [];
+    if (pending?.intent.reopenArchives) {
+      setArchivesShowAuto(pending.intent.archivesShowAuto === true);
+      setArchivesOpen(true);
+      applied = true;
+      keysToClear = ['reopenArchives', 'archivesShowAuto'];
+    }
+    if (pending?.intent.reopenAi) {
+      setAiReopenRequest((prev) => ({ target: pending.intent.reopenAi!, nonce: (prev?.nonce ?? 0) + 1 }));
+      setAiOpen(true);
+      applied = true;
+      keysToClear = [...keysToClear, 'reopenAi'];
+    }
+    if (incomingNotice?.text) {
+      pushNotice({
+        id: `itinerary-apply-${location.key}`,
+        tone: 'success',
+        text: incomingNotice.text,
+        autoHideMs: incomingNotice.undoAutoArchiveId ? 0 : 4000,
+        ...(incomingNotice.undoAutoArchiveId !== undefined
+          ? { undoAutoArchiveId: incomingNotice.undoAutoArchiveId }
+          : {}),
+        testId: 'itinerary-apply-notice',
+        closeTestId: 'itinerary-apply-notice-close',
+      });
+      applied = true;
+      keysToClear = [...keysToClear, 'itineraryNotice'];
+    }
+    if (!applied && !routeStateHasIntent(location.state) && !pending) return;
+    appliedIntentKeyRef.current = location.key;
+    if (keysToClear.length > 0) {
+      let nextState = location.state;
+      for (const key of keysToClear) nextState = clearPendingReturnIntentKey(nextState, [key]);
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState ?? null });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key, location.pathname, location.search, navigate, planId]);
+
+  /* ── 只读成员深链 /drafts：等权限 ready 后 replace 到行程 ─ */
+  useEffect(() => {
+    if (!planId || !readyMember || tab !== 'drafts' || canWriteItinerary) return;
+    const key = `${planId}:${location.key}`;
+    if (draftsRedirectedRef.current === key) return;
+    draftsRedirectedRef.current = key;
+    bypassNextNavigationOnce();
+    navigate(`/plans/${encodeURIComponent(planId)}/itinerary`, { replace: true, state: location.state ?? null });
+    pushNotice({
+      id: 'drafts-readonly-redirect',
+      tone: 'info',
+      text: '当前角色为行程只读成员，草稿仅对可编辑成员开放，已返回行程。',
+      autoHideMs: 4200,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planId, readyMember, tab, canWriteItinerary]);
+
+  /* ── 离开保护 ─────────────────────────────────────────── */
+  const leaveGuardRef = useRef<WorkspaceLeaveGuard | null>(null);
+  const registerLeaveGuard = useCallback((guard: WorkspaceLeaveGuard | null) => {
+    leaveGuardRef.current = guard;
+  }, []);
+
+  const ensureCanLeave = useCallback(async (): Promise<boolean> => {
+    const guard = leaveGuardRef.current;
+    if (!guard || !guard.hasUnsaved()) return true;
+    if (guard.hasConflict()) {
+      return new Promise<boolean>((resolve) => {
+        pendingLeaveResolveRef.current = resolve;
+        setConflictLeaveOpen(true);
+      });
+    }
+    const ok = await guard.flush();
+    if (!ok) {
+      pushNotice({
+        id: 'leave-save-error',
+        tone: 'danger',
+        text: '保存未完成，已留在当前页。请重试保存后再离开。',
+        autoHideMs: 0,
+      });
+    }
+    return ok;
+  }, [pushNotice]);
+
+  const resolveConflictLeave = async (choice: 'keep' | 'remote' | 'cancel'): Promise<void> => {
+    const resolver = pendingLeaveResolveRef.current;
+    pendingLeaveResolveRef.current = null;
+    if (choice === 'cancel') {
+      setConflictLeaveOpen(false);
+      resolver?.(false);
+      return;
+    }
+    if (choice === 'remote') {
+      leaveGuardRef.current?.useRemote?.();
+      setConflictLeaveOpen(false);
+      resolver?.(true);
+      return;
+    }
+    setResolvingConflict(true);
+    try {
+      await leaveGuardRef.current?.keepLocal?.();
+      setConflictLeaveOpen(false);
+      resolver?.(true);
+    } catch {
+      setConflictLeaveOpen(false);
+      resolver?.(false);
+      pushNotice({
+        id: 'leave-conflict-save-error',
+        tone: 'danger',
+        text: '保留修改失败，已留在当前页，请重试。',
+        autoHideMs: 0,
+      });
+    } finally {
+      setResolvingConflict(false);
+    }
+  };
+
+  const handleBackToPlans = useCallback(async (): Promise<void> => {
+    if (!(await ensureCanLeave())) return;
+    navigateBackToTarget(navigate, location, '/plans');
+  }, [ensureCanLeave, location, navigate]);
 
   useEffect(() => {
-    const state = location.state as {
-      itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null };
-      reopenArchives?: boolean;
-      archivesShowAuto?: boolean;
-    } | null;
-    const incoming = state?.itineraryNotice;
-    const reopenArchives = state?.reopenArchives === true;
-    if (!incoming?.text && !reopenArchives) return;
-    if (incoming?.text) {
-      setItineraryNotice({ text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId });
-    }
-    if (reopenArchives) {
-      setArchivesShowAuto(state?.archivesShowAuto === true);
-      setArchivesOpen(true);
-    }
-    // 一次性标记已消费：只清用过的 key，保留 origin 来源栈，返回/刷新不重复弹出。
-    let nextState: unknown = location.state;
-    if (incoming?.text) nextState = omitRouteStateKey(nextState, 'itineraryNotice');
-    if (reopenArchives) {
-      nextState = omitRouteStateKey(nextState, 'reopenArchives');
-      nextState = omitRouteStateKey(nextState, 'archivesShowAuto');
-    }
-    navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState });
-  }, [location.key, location.pathname, location.search, location.state, navigate]);
+    if (!planId) return undefined;
+    const port = getBackHandlerPort();
+    const resolver = async (): Promise<boolean> => {
+      await handleBackToPlans();
+      return true;
+    };
+    port.setRouteResolver(resolver);
+    return () => {
+      port.setRouteResolver(null);
+    };
+  }, [handleBackToPlans, planId]);
 
-  const handleUndoApply = async (): Promise<void> => {
-    const autoArchiveId = itineraryNotice?.undoAutoArchiveId;
-    if (!planId || !autoArchiveId || undoingApply) return;
+  const navigateTab = useCallback(
+    async (next: WorkspaceTab): Promise<void> => {
+      if (next === tab || !planId) return;
+      if (!(await ensureCanLeave())) return;
+      bypassNextNavigationOnce();
+      navigate(`/plans/${encodeURIComponent(planId)}/${next}`, {
+        replace: true,
+        state: location.state ?? null,
+      });
+      const body = document.getElementById('ta-plan-body');
+      if (body) body.scrollTop = 0;
+    },
+    [ensureCanLeave, location.state, navigate, planId, tab],
+  );
+
+  /* ── 分享 ─────────────────────────────────────────────── */
+  const performCopyShare = useCallback(async (): Promise<void> => {
+    if (!planId || !publicShareEnabled || !services.share || !activeVersion?.id) return;
+    setMenuAnchor(null);
+    const retryUrl = lastShareUrlRef.current;
+    if (retryUrl) {
+      const ok = await copyText(retryUrl);
+      if (ok) {
+        lastShareUrlRef.current = null;
+        dismissNotice('share-copy');
+        pushNotice({
+          id: 'share-copy-success',
+          tone: 'success',
+          text: '已复制分享链接（含预算，固定当前生效版本）',
+          autoHideMs: 3200,
+          testId: 'share-copy-notice',
+          closeTestId: 'share-copy-close',
+        });
+      }
+      return;
+    }
+    try {
+      if (services.sync) {
+        const status = await services.sync.readStatus().catch(() => null);
+        if (status && (status.pendingCount > 0 || status.openConflictCount > 0)) {
+          const parts: string[] = [];
+          if (status.pendingCount > 0) parts.push(`${status.pendingCount} 条修改待同步`);
+          if (status.openConflictCount > 0) parts.push(`${status.openConflictCount} 个冲突待处理`);
+          pushNotice({
+            id: 'share-sync-gate',
+            tone: 'warn',
+            text: `本机还有${parts.join('、')}（可能包含其他计划），请先完成同步后再创建分享链接。`,
+            autoHideMs: 0,
+            syncGate: true,
+            conflictLink: status.openConflictCount > 0,
+            testId: 'share-sync-gate-notice',
+            closeTestId: 'share-sync-gate-close',
+          });
+          return;
+        }
+      }
+      const links = await services.share.listShareLinks(planId);
+      const reusable = pickReusableBudgetShareLink(links, activeVersion.id);
+      let url: string;
+      if (reusable?.token) {
+        url = resolveShareUrl(`/s/${reusable.token}`);
+      } else {
+        const created = await services.share.createShareLink(planId, {
+          include_budget: true,
+          show_members: false,
+          include_notes: true,
+          mode: 'frozen',
+          show_map: true,
+        });
+        url = resolveShareUrl(created.url);
+      }
+      const ok = await copyText(url);
+      if (ok) {
+        lastShareUrlRef.current = null;
+        dismissNotice('share-copy');
+        dismissNotice('share-sync-gate');
+        pushNotice({
+          id: 'share-copy-success',
+          tone: 'success',
+          text: '已复制分享链接（含预算，固定当前生效版本）',
+          autoHideMs: 3200,
+          testId: 'share-copy-notice',
+          closeTestId: 'share-copy-close',
+        });
+      } else {
+        lastShareUrlRef.current = url;
+        pushNotice({
+          id: 'share-copy',
+          tone: 'danger',
+          text: '复制失败，请选中下方链接手动复制，或点击「再试一次」。',
+          autoHideMs: 0,
+          selectableUrl: url,
+          retry: 'share',
+          testId: 'share-copy-notice',
+          closeTestId: 'share-copy-close',
+        });
+      }
+    } catch (cause) {
+      pushNotice({
+        id: 'share-copy',
+        tone: 'danger',
+        text: cause instanceof Error ? cause.message : '复制分享链接失败，请重试',
+        autoHideMs: 0,
+        retry: 'share',
+        testId: 'share-copy-notice',
+        closeTestId: 'share-copy-close',
+      });
+    }
+  }, [activeVersion?.id, dismissNotice, planId, publicShareEnabled, pushNotice, services]);
+
+  const handleManualSync = useCallback(async (): Promise<void> => {
+    setMenuAnchor(null);
+    const result = await sync.syncNow();
+    pushNotice({
+      id: 'manual-sync',
+      tone: result.ok ? 'success' : 'danger',
+      text: result.message,
+      autoHideMs: result.ok ? 3000 : 0,
+      testId: 'manual-sync-notice',
+    });
+  }, [pushNotice, sync]);
+
+  const handleGateSync = useCallback(async (): Promise<void> => {
+    updatePlanNotice(userId, planId, 'share-sync-gate', {
+      text: '正在同步，请稍候…',
+    });
+    const result = await sync.syncNow();
+    if (result.ok) {
+      dismissNotice('share-sync-gate');
+      await performCopyShare();
+    } else {
+      updatePlanNotice(userId, planId, 'share-sync-gate', {
+        text: result.message,
+      });
+    }
+  }, [dismissNotice, performCopyShare, planId, sync, userId]);
+
+  const handleUndoApply = async (autoArchiveId: string): Promise<void> => {
+    if (!planId || undoingApply) return;
     setUndoingApply(true);
     try {
       await services.itinerary.restoreArchive(planId, autoArchiveId);
-      setItineraryNotice({ text: '已撤销应用，当前行程已恢复到应用前内容' });
+      pushNotice({
+        id: 'undo-apply-success',
+        tone: 'success',
+        text: '已撤销应用，当前行程已恢复到应用前内容',
+        autoHideMs: 4000,
+      });
       await shell.reload();
       reloadPlan();
     } catch (cause) {
-      setItineraryNotice({
+      pushNotice({
+        id: `undo-apply-error-${Date.now()}`,
+        tone: 'danger',
         text: cause instanceof Error ? `撤销失败：${cause.message}` : '撤销失败，请重试',
+        autoHideMs: 0,
         undoAutoArchiveId: autoArchiveId,
       });
     } finally {
@@ -126,442 +585,252 @@ export function PlanDetailPage(): JSX.Element {
     }
   };
 
-  const { data: plan, loading, error: planError, reload: reloadPlan } = useAsyncData<Plan | undefined>(
-    () => (planId ? services.plans.getPlanRecord(planId) : Promise.resolve(undefined)),
-    [planId, services],
-  );
-  const shell = useTripShell(planId ?? null, null);
-  const permissions = usePermissions(planId ?? null, plan?.owner_user_id);
-  const version = shell.state.version;
-  const activeVersion = shell.state.activeVersion;
-  /** 窄屏：页头只留标题 +「更多」，其余入口进菜单（桌面端保持平铺按钮）。 */
-  const isMobile = useMediaQuery('(max-width:768px)');
-  const canWriteItinerary = permissions.can('itinerary:write');
-  /** 待确认草稿角标（只统计未过期的 pending）。 */
-  const { data: pendingDraftRows, reload: reloadPendingDrafts } = useAsyncData<DraftSummary[]>(
-    () =>
-      planId && canWriteItinerary
-        ? services.drafts.listDrafts(planId, 'pending')
-        : Promise.resolve([]),
-    [planId, canWriteItinerary, services, version?.id],
-  );
-  const pendingDraftCount = (pendingDraftRows ?? []).filter(
-    (draft) => draft.status === 'pending' && !draft.expired,
-  ).length;
-
-  const tab: DetailTab = useMemo(() => {
-    if (location.pathname.endsWith('/expenses')) return 'expenses';
-    if (location.pathname.endsWith('/team')) return 'team';
-    if (location.pathname.endsWith('/drafts')) return 'drafts';
-    // `/versions/:versionId` 也是行程视图（看历史版本），默认落点就是行程。
-    return 'itinerary';
-  }, [location.pathname]);
-  const tabSlideClass = useTabSlide(tab, ['itinerary', 'expenses', 'team', 'drafts']);
-
-  /**
-   * 副标题：窄屏只留天数与日期（去掉出发地与地图标识这类占宽度的说明），
-   * 桌面端保留「出发地出发 · 天数 · 日期」。
-   */
-  const metaText = useMemo(() => {
-    const parts: string[] = [];
-    if (!isMobile && plan?.origin) parts.push(`${plan.origin} 出发`);
-    if (version) parts.push(`${version.data.meta.days} 天 ${version.data.meta.nights} 晚`);
-    if (plan?.date_from) parts.push(`${plan.date_from}—${plan.date_to ?? ''}`);
-    else parts.push('出发日期待定');
-    return parts.join(' · ');
-  }, [isMobile, plan, version]);
-
-  if (!planId) return <div>缺少计划 id</div>;
-
-  if (loading && !plan) {
-    return (
-      <div className="ta-page ta-page--pad">
-        <div className="ta-skeleton" style={{ height: 26, width: 220, marginBottom: 12 }} />
-        <div className="ta-skeleton" style={{ height: 14, width: 320 }} />
-      </div>
-    );
-  }
-
-  if (planError) {
-    return (
-      <div className="ta-page ta-page--pad" style={{ maxWidth: 520 }}>
-        <div className="ta-notice ta-notice--danger" data-testid="plan-load-error">
-          加载失败：{planError.message}
-        </div>
-        <Button variant="contained" style={{ marginTop: 14 }} onClick={() => reloadPlan()} data-testid="plan-load-retry">
-          重试
-        </Button>
-      </div>
-    );
-  }
-
-  if (!plan) {
-    return (
-      <div className="ta-page ta-page--pad">
-        <p style={{ marginBottom: 12 }}>计划不存在或已被删除。</p>
-        <Button component={Link} to="/plans" variant="contained">
-          回到我的计划
-        </Button>
-      </div>
-    );
-  }
-
-  /**
-   * 复制分享链接（分享是**唯一**正式出口）。
-   *
-   * 【行为】已有可用链接就复制它（令牌对创建者一直可见），没有再创建一条，
-   * 免得每次点「复制分享链接」都多出一条一次性链接。
-   */
-  const handleCopyShareLink = async (): Promise<void> => {
-    setShareMenuAnchor(null);
-    setShareNotice('');
-    if (!publicShareEnabled || !services.share) return;
-    try {
-      // 同步门禁：本机还有待同步修改或未解决冲突时，不能创建分享（避免分享到旧内容）。
-      if (services.sync) {
-        const status = await services.sync.readStatus().catch(() => null);
-        if (status && (status.pendingCount > 0 || status.openConflictCount > 0)) {
-          const parts: string[] = [];
-          if (status.pendingCount > 0) parts.push(`${status.pendingCount} 条修改待同步`);
-          if (status.openConflictCount > 0) parts.push(`${status.openConflictCount} 个冲突待处理`);
-          setShareNotice(
-            `本机还有${parts.join('、')}（可能包含其他计划），请先完成同步后再创建分享链接`,
-          );
-          return;
-        }
-      }
-      const links = await services.share.listShareLinks(planId);
-      const reusable = links.find(
-        (link) =>
-          !link.revoked &&
-          Boolean(link.token) &&
-          link.mode === 'frozen' &&
-          link.frozen_version_id === (activeVersion?.id ?? null),
-      );
-      if (reusable?.token) {
-        const ok = await copyText(resolveShareUrl(`/s/${reusable.token}`));
-        setShareNotice(ok ? '已复制分享链接' : '复制失败，请手动复制');
-        return;
-      }
-      const created = await services.share.createShareLink(planId, {
-        include_budget: true,
-        show_members: false,
-        include_notes: true,
-        mode: 'frozen',
-        show_map: true,
-      });
-      const url = resolveShareUrl(created.url);
-      const ok = await copyText(url);
-      setShareNotice(
-        ok ? '已创建并复制分享链接 · 内容已固定为当前行程' : `已创建（内容固定为当前行程）：${url}`,
-      );
-    } catch (cause) {
-      setShareNotice(cause instanceof Error ? cause.message : '复制分享链接失败');
-    }
-  };
-
-  /** 删除计划（软删除；列表页接续 10 秒撤销提示）。 */
   const handleDelete = async (): Promise<void> => {
+    if (!planId) return;
     setMenuAnchor(null);
     setDeleteConfirmOpen(false);
     try {
       await services.plans.deletePlan(planId);
-      navigate('/plans', { state: { undoPlanId: planId } });
+      completePlanDeletion(navigate, location, planId);
     } catch (cause) {
-      setShareNotice(cause instanceof Error ? cause.message : '删除失败，请重试');
+      pushNotice({
+        id: 'delete-plan-error',
+        tone: 'danger',
+        text: cause instanceof Error ? cause.message : '删除失败，请重试',
+        autoHideMs: 0,
+      });
     }
   };
 
-  const canDeletePlan = permissions.can('plan:delete');
-  const showArchivesItem = tab === 'itinerary' && permissions.can('itinerary:read');
-  const showAiItem =
-    aiEnabled && tab === 'itinerary' && Boolean(version) && permissions.can('itinerary:read');
-  const showShareItem =
-    publicShareEnabled && permissions.can('itinerary:export') && Boolean(version);
-  const mobileLeadingItems = showArchivesItem || showAiItem || showShareItem;
-  const mobileHasMenu = mobileLeadingItems || canDeletePlan;
-  const desktopHasMenu = canDeletePlan;
+  /* ── 状态判定（固定优先级） ───────────────────────────── */
+  const planErrorKind = planError ? classifyPlanAccessError(planError) : null;
+  const planForbidden = planErrorKind === 'forbidden';
+  const planNotFound =
+    planErrorKind === 'notFound' || (!plan && !planLoading && !planError && Boolean(planId));
+  const noAccess =
+    planForbidden ||
+    permissions.forbidden ||
+    (Boolean(plan) && permissions.ready && !permissions.error && permissions.role === null);
+  const transientPlanError = Boolean(planError) && planErrorKind === 'transient';
+  const permissionsTransientError = Boolean(permissions.error) && !permissions.forbidden;
+  const showLoading = !noAccess && !planNotFound && !transientPlanError && !permissionsTransientError && (!plan || !permissions.ready);
+  const showNormal = readyMember && !noAccess && !planNotFound && !transientPlanError && !permissionsTransientError;
+  useBeforeUnloadGuard(() => {
+    const guard = leaveGuardRef.current;
+    return Boolean(guard && guard.hasUnsaved());
+  }, showNormal);
 
-  const tabPath = (next: DetailTab): string => `/plans/${planId}/${next}`;
+  const metaTextDesktop = useMemo(
+    () => buildMetaText(plan ?? null, version, true),
+    [plan, version],
+  );
+  const metaTextMobile = useMemo(
+    () => buildMetaText(plan ?? null, version, false),
+    [plan, version],
+  );
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-      <div className="ta-detailhead">
-        <div className="ta-detailhead__row">
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="ta-detailhead__title">{plan.title}</div>
-            <div className="ta-detailhead__meta" data-testid="detail-meta">
-              {metaText}
-            </div>
-          </div>
-          {isMobile ? (
-            <>
-              <SyncConflictEntry planId={planId} syncBound={plan.sync_bound === true} />
-              {mobileHasMenu ? (
-                <>
-                  <IconButton
-                    size="small"
-                    aria-label="更多"
-                    onClick={(event) => setMenuAnchor(event.currentTarget)}
-                    data-testid="detail-more"
-                  >
-                    <Icon name="more" size={18} />
-                  </IconButton>
-                  {/*
-                    窄屏「更多」菜单：版本切换、AI 改写、复制分享链接、删除计划
-                    按权限动态出现；没有可用项时不渲染入口，避免空白菜单。
-                  */}
-                  <Menu
-                    anchorEl={menuAnchor}
-                    open={menuAnchor !== null}
-                    onClose={() => setMenuAnchor(null)}
-                    data-testid="detail-more-menu"
-                    PaperProps={{ sx: { minWidth: 220, maxWidth: 'calc(100vw - 24px)' } }}
-                  >
-                    {showArchivesItem ? (
-                      <MenuItem
-                        onClick={() => {
-                          setMenuAnchor(null);
-                          setArchivesOpen(true);
-                        }}
-                        data-testid="menu-archives"
-                        sx={{ fontSize: 13 }}
-                      >
-                        存档
-                      </MenuItem>
-                    ) : null}
-                    {showAiItem ? (
-                      <MenuItem
-                        onClick={() => {
-                          setMenuAnchor(null);
-                          setAiOpen(true);
-                        }}
-                        data-testid="menu-ai-open"
-                      >
-                        和 AI 改
-                      </MenuItem>
-                    ) : null}
-                    {showShareItem ? (
-                      <MenuItem
-                        onClick={() => void handleCopyShareLink()}
-                        data-testid="menu-copy-share-link"
-                      >
-                        复制分享链接
-                      </MenuItem>
-                    ) : null}
-                    {canDeletePlan && mobileLeadingItems ? <Divider /> : null}
-                    {canDeletePlan ? (
-                      <MenuItem
-                        onClick={() => {
-                          setMenuAnchor(null);
-                          setDeleteConfirmOpen(true);
-                        }}
-                        data-testid="delete-plan"
-                      >
-                        删除计划
-                      </MenuItem>
-                    ) : null}
-                  </Menu>
-                </>
-              ) : null}
-            </>
-          ) : (
-            <>
-              {showArchivesItem ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setArchivesOpen(true)}
-                  data-testid="archives-open"
-                >
-                  存档
-                </Button>
-              ) : null}
-              {aiEnabled && tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setAiOpen(true)}
-                  data-testid="ai-drawer-open"
-                >
-                  和 AI 改
-                </Button>
-              ) : null}
-              {/*
-                「分享」菜单里**只有**「复制分享链接」一项。
-                按钮对拥有 itinerary:export 的成员（owner/admin/participant）可见，
-                可创建/复用一条自己的分享链接；服务端同样强制校验。
-              */}
-              {publicShareEnabled && permissions.can('itinerary:export') && version ? (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={(event) => setShareMenuAnchor(event.currentTarget)}
-                  data-testid="export-button"
-                >
-                  分享
-                </Button>
-              ) : null}
-              {publicShareEnabled ? (
-                <Menu
-                  anchorEl={shareMenuAnchor}
-                  open={shareMenuAnchor !== null}
-                  onClose={() => setShareMenuAnchor(null)}
-                  data-testid="share-menu"
-                >
-                  <MenuItem
-                    onClick={() => void handleCopyShareLink()}
-                    data-testid="copy-share-link"
-                  >
-                    复制分享链接
-                  </MenuItem>
-                </Menu>
-              ) : null}
-              <SyncConflictEntry planId={planId} syncBound={plan.sync_bound === true} />
-              {desktopHasMenu ? (
-                <>
-                  <IconButton
-                    size="small"
-                    aria-label="更多"
-                    onClick={(event) => setMenuAnchor(event.currentTarget)}
-                    data-testid="detail-more"
-                  >
-                    <Icon name="more" size={18} />
-                  </IconButton>
-                  <Menu
-                    anchorEl={menuAnchor}
-                    open={menuAnchor !== null}
-                    onClose={() => setMenuAnchor(null)}
-                    data-testid="detail-more-menu"
-                  >
-                    <MenuItem
-                      onClick={() => {
-                        setMenuAnchor(null);
-                        setDeleteConfirmOpen(true);
-                      }}
-                      data-testid="delete-plan"
-                    >
-                      删除计划
-                    </MenuItem>
-                  </Menu>
-                </>
-              ) : null}
-            </>
-          )}
-        </div>
+  /* ── 动作清单 ─────────────────────────────────────────── */
+  const allActions: ActionDescriptor[] = [];
+  if (showArchivesAction) {
+    allActions.push({ id: 'archives', group: 'section', label: '存档', testId: 'menu-archives' });
+  }
+  if (showAiAction) {
+    allActions.push({ id: 'ai', group: 'section', label: '和 AI 改', testId: 'menu-ai-open' });
+  }
+  if (showProfileAction) {
+    allActions.push({ id: 'profile', group: 'plan', label: '计划资料', testId: 'menu-profile' });
+  }
+  if (canShare) {
+    allActions.push({
+      id: 'share',
+      group: 'plan',
+      label: COPY_BUDGET_SHARE_LABEL,
+      testId: 'menu-copy-share-link',
+    });
+  }
+  if (showSyncAction) {
+    allActions.push({
+      id: 'sync',
+      group: 'plan',
+      label: sync.syncing ? '同步中…' : '立即同步',
+      testId: 'sync-conflict-sync',
+    });
+  }
+  if (showDeleteAction) {
+    allActions.push({ id: 'delete', group: 'danger', label: '删除计划', testId: 'delete-plan' });
+  }
 
-        <Tabs
-          value={tab}
-          variant="scrollable"
-          scrollButtons={false}
-          onChange={(_event, next: DetailTab) => navigate(tabPath(next))}
-          data-testid="detail-tabs"
-        >
-          {/* 「行程」视图既看当天怎么走，也能当场记一笔
-              （节点上的「记一笔」写的是「记账」Tab 的同一份账单）。 */}
-          <Tab label="行程" value="itinerary" />
-          <Tab label="记账" value="expenses" />
-          <Tab label="团队" value="team" />
-          {canWriteItinerary ? (
-            <Tab
-              value="drafts"
-              data-testid="detail-tab-drafts"
-              label={
-                <span className="ta-tab-label">
-                  草稿
-                  {pendingDraftCount > 0 ? (
-                    <span className="ta-tab-count" data-testid="drafts-tab-count">
-                      {pendingDraftCount}
-                    </span>
-                  ) : null}
-                </span>
-              }
-            />
-          ) : null}
-        </Tabs>
-      </div>
+  const inlineCandidates = allActions
+    .filter((action): action is ActionDescriptor & { id: 'archives' | 'ai' | 'share' } =>
+      action.id === 'archives' || action.id === 'ai' || action.id === 'share',
+    )
+    .map((action) => action.id);
 
-      <div className={tabSlideClass} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {tab === 'itinerary' ? (
-          <ItineraryTab planId={planId} plan={plan} permissions={permissions} shell={shell} />
-        ) : null}
-        {tab === 'expenses' ? (
-          <ExpenseTab planId={planId} plan={plan} permissions={permissions} />
-        ) : null}
-        {tab === 'team' ? <TeamTab planId={planId} permissions={permissions} syncBound={plan.sync_bound === true} /> : null}
-        {tab === 'drafts' ? (
-          canWriteItinerary ? (
-            <DraftsTab
-              planId={planId}
-              onPendingCountChange={() => void reloadPendingDrafts()}
-            />
-          ) : (
-            <div className="ta-page ta-page--pad" data-testid="drafts-no-permission">
-              <div className="ta-notice ta-notice--info">只有拥有者或管理可以查看草稿。</div>
-              <Button
-                component={Link}
-                to={`/plans/${planId}/itinerary`}
-                variant="contained"
-                style={{ marginTop: 12 }}
-              >
-                查看行程
-              </Button>
-            </div>
-          )
-        ) : null}
-      </div>
+  const headerRowRef = useRef<HTMLDivElement | null>(null);
+  const [actionWidth, setActionWidth] = useState<number>(() => injectedActionWidth ?? 1440);
+  useEffect(() => {
+    const measure = (): void => {
+      if (injectedActionWidth !== null) {
+        setActionWidth(injectedActionWidth);
+        return;
+      }
+      const el = headerRowRef.current;
+      const raw = el ? el.getBoundingClientRect().width || el.clientWidth : 0;
+      setActionWidth(raw > 0 ? raw : 1440);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined' || !headerRowRef.current) return undefined;
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(headerRowRef.current);
+    return () => observer.disconnect();
+  }, []);
 
-      {aiEnabled && tab === 'itinerary' && version && permissions.can('itinerary:read') ? (
-        <AiDrawer
-          open={aiOpen}
-          onClose={() => setAiOpen(false)}
-          trip={version.data}
-          baseTrip={version.trip}
-          plan={plan}
-          planId={planId}
-          baseVersionId={version.id}
-          baseVersionNo={version.version_no}
-          permissions={permissions}
-        />
-      ) : null}
+  const inlineIds = useMemo(() => {
+    if (isMobile) return [] as Array<'archives' | 'ai' | 'share'>;
+    const width = injectedActionWidth ?? actionWidth;
+    let available = width - HEADER_RESERVED_WIDTH - (showConflictBadge ? 44 : 0);
+    const shown: Array<'archives' | 'ai' | 'share'> = [];
+    for (const id of inlineCandidates) {
+      const need = ACTION_WIDTH[id] + (shown.length > 0 ? 8 : 0);
+      if (need > available) break;
+      available -= need;
+      shown.push(id);
+    }
+    return shown;
+  }, [actionWidth, inlineCandidates, isMobile, showConflictBadge]);
 
-      <DeletePlanDialog
-        open={deleteConfirmOpen}
-        planTitle={plan.title}
-        onClose={() => setDeleteConfirmOpen(false)}
-        onConfirm={() => void handleDelete()}
-      />
+  const menuActions = isMobile
+    ? allActions
+    : allActions.filter((action) => !inlineIds.includes(action.id as 'archives' | 'ai' | 'share'));
+  const showMoreButton = showNormal && menuActions.length > 0;
+  const detailMoreMenuId = 'detail-more-menu';
 
-      <ArchivesPanel
-        planId={planId}
-        planTitle={plan.title}
-        open={archivesOpen}
-        onClose={() => setArchivesOpen(false)}
-        permissions={permissions}
-        onChanged={() => {
-          void shell.reload();
-          reloadPlan();
-          void reloadPendingDrafts();
-        }}
-        showAuto={archivesShowAuto}
-        onShowAutoChange={setArchivesShowAuto}
-      />
+  const runAction = (id: ActionId): void => {
+    if (id === 'archives') {
+      setMenuAnchor(null);
+      setArchivesOpen(true);
+    } else if (id === 'ai') {
+      setMenuAnchor(null);
+      setAiOpen(true);
+    } else if (id === 'profile') {
+      setMenuAnchor(null);
+      navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/profile`);
+    } else if (id === 'share') {
+      void performCopyShare();
+    } else if (id === 'sync') {
+      void handleManualSync();
+    } else if (id === 'delete') {
+      setMenuAnchor(null);
+      setDeleteConfirmOpen(true);
+    }
+  };
 
-      <FloatingNotices>
-        <FloatingNotice
-          open={itineraryNotice !== null}
-          tone="success"
-          autoHideMs={itineraryNotice?.undoAutoArchiveId ? 0 : 4000}
-          onClose={() => setItineraryNotice(null)}
-          closeTestId="itinerary-apply-notice-close"
-          testId="itinerary-apply-notice"
-          action={
-            itineraryNotice?.undoAutoArchiveId ? (
+  const renderMenuAction = (action: ActionDescriptor): JSX.Element => {
+    const isShare = action.id === 'share';
+    const isSync = action.id === 'sync';
+    return (
+      <MenuItem
+        key={action.id}
+        className={`ta-plan-menu-item${action.group === 'danger' ? ' ta-plan-menu-item--danger' : ''}`}
+        data-testid={action.testId}
+        disabled={isSync && sync.syncing}
+        title={isShare ? COPY_BUDGET_SHARE_EXPLANATION : undefined}
+        aria-description={isShare ? COPY_BUDGET_SHARE_EXPLANATION : undefined}
+        onClick={() => runAction(action.id)}
+        sx={action.group === 'danger' ? { color: 'error.main' } : undefined}
+      >
+        {action.label}
+      </MenuItem>
+    );
+  };
+
+  /* ── 分区导航项 ───────────────────────────────────────── */
+  const tabItems: Array<{ tab: WorkspaceTab; label: string; icon: IconName; count?: number }> = [];
+  if (showNormal) {
+    if (canReadItinerary) tabItems.push({ tab: 'itinerary', label: TAB_LABEL.itinerary, icon: TAB_ICON.itinerary });
+    if (permissions.role !== null) tabItems.push({ tab: 'expenses', label: TAB_LABEL.expenses, icon: TAB_ICON.expenses });
+    if (canReadItinerary) tabItems.push({ tab: 'team', label: TAB_LABEL.team, icon: TAB_ICON.team });
+    if (canWriteItinerary) {
+      tabItems.push({ tab: 'drafts', label: TAB_LABEL.drafts, icon: TAB_ICON.drafts, count: draftCount });
+    }
+  }
+  const tabAriaLabel = (item: { tab: WorkspaceTab; label: string; count?: number }): string =>
+    item.tab === 'drafts' && (item.count ?? 0) > 0
+      ? `${item.label}，${item.count} 个待确认`
+      : item.label;
+  const tabBadgeText = (count: number): string => (count > 9 ? '9+' : String(count));
+
+  const tabSlideClass = useTabSlide(tab, TAB_ORDER);
+
+  /* ── 高度与渲染 ───────────────────────────────────────── */
+  const bottomRef = useRef<HTMLElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  usePlanBottomNavHeight(bottomRef, Boolean(isMobile && showNormal));
+
+  useEffect(() => {
+    if (bottomRef.current) {
+      if (menuAnchor) bottomRef.current.setAttribute('inert', '');
+      else bottomRef.current.removeAttribute('inert');
+    }
+  }, [menuAnchor]);
+
+  useEffect(() => {
+    if (!isMobile) return undefined;
+    const root = rootRef.current;
+    if (!root) return undefined;
+    const isEditable = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      return (
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable === true
+      );
+    };
+    const setOpen = (open: boolean): void => {
+      if (open) {
+        root.dataset.keyboardOpen = 'true';
+        document.body.dataset.keyboardOpen = 'true';
+      } else {
+        delete root.dataset.keyboardOpen;
+        delete document.body.dataset.keyboardOpen;
+      }
+    };
+    const onFocusIn = (event: FocusEvent): void => {
+      if (isEditable(event.target)) setOpen(true);
+    };
+    const onFocusOut = (event: FocusEvent): void => {
+      if (isEditable(event.target)) setOpen(false);
+    };
+    const onViewportResize = (): void => {
+      const viewport = window.visualViewport;
+      if (!viewport) return;
+      const shrunk = window.innerHeight - viewport.height > 120;
+      if (shrunk && isEditable(document.activeElement)) setOpen(true);
+      else if (!shrunk) setOpen(false);
+    };
+    root.addEventListener('focusin', onFocusIn);
+    root.addEventListener('focusout', onFocusOut);
+    window.visualViewport?.addEventListener('resize', onViewportResize);
+    return () => {
+      root.removeEventListener('focusin', onFocusIn);
+      root.removeEventListener('focusout', onFocusOut);
+      window.visualViewport?.removeEventListener('resize', onViewportResize);
+      delete root.dataset.keyboardOpen;
+      delete document.body.dataset.keyboardOpen;
+    };
+  }, [isMobile]);
+
+  const renderNotices = (): JSX.Element => (
+    <FloatingNotices>
+      {notices.map((notice) => {
+        const action: ReactNode = (() => {
+          if (notice.undoAutoArchiveId) {
+            return (
               <>
                 <Button
                   size="small"
                   variant="outlined"
-                  onClick={() => void handleUndoApply()}
+                  onClick={() => void handleUndoApply(notice.undoAutoArchiveId!)}
                   disabled={undoingApply}
                   data-testid="itinerary-apply-undo"
                 >
@@ -576,23 +845,486 @@ export function PlanDetailPage(): JSX.Element {
                   查看存档
                 </Button>
               </>
-            ) : null
+            );
           }
-        >
-          {itineraryNotice?.text}
-        </FloatingNotice>
-      </FloatingNotices>
+          if (notice.retry === 'share') {
+            return (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => void performCopyShare()}
+                data-testid="share-copy-retry"
+              >
+                再试一次
+              </Button>
+            );
+          }
+          if (notice.syncGate || notice.retry === 'sync') {
+            return (
+              <>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => void handleGateSync()}
+                  disabled={sync.syncing}
+                  data-testid="share-sync-now"
+                >
+                  立即同步
+                </Button>
+                <Link
+                  className="ta-plan-notice-link"
+                  to={`/plans/${encodeURIComponent(planId)}/conflicts`}
+                  state={buildReturnState(location)}
+                  data-testid="share-view-conflicts"
+                  onClick={() => dismissNotice(notice.id)}
+                >
+                  查看冲突
+                </Link>
+              </>
+            );
+          }
+          if (notice.conflictLink) {
+            return (
+              <Link
+                className="ta-plan-notice-link"
+                to={`/plans/${encodeURIComponent(planId)}/conflicts`}
+                state={buildReturnState(location)}
+                data-testid="share-view-conflicts"
+                onClick={() => dismissNotice(notice.id)}
+              >
+                查看冲突
+              </Link>
+            );
+          }
+          return undefined;
+        })();
+        return (
+          <FloatingNotice
+            key={notice.id}
+            open
+            tone={notice.tone}
+            autoHideMs={notice.autoHideMs}
+            onClose={() => dismissNotice(notice.id)}
+            closeTestId={notice.closeTestId}
+            testId={notice.testId}
+            action={action}
+          >
+            <span>{notice.text}</span>
+            {notice.selectableUrl ? (
+              <span className="ta-notice-selectable" data-testid="share-copy-url" tabIndex={0}>
+                {notice.selectableUrl}
+              </span>
+            ) : null}
+          </FloatingNotice>
+        );
+      })}
+    </FloatingNotices>
+  );
 
-      {/* 复制/创建分享链接的结果用 Snackbar 回显，不再挤进页头按钮行。 */}
-      <Snackbar
-        open={shareNotice !== ''}
-        autoHideDuration={3200}
-        onClose={() => setShareNotice('')}
-        message={<span data-testid="share-copy-notice">{shareNotice}</span>}
-        sx={{ bottom: { xs: 76, sm: 24 } }}
+  const renderConflictMenu = (): JSX.Element | null => {
+    if (!menuAnchor || menuActions.length === 0) return null;
+    return (
+      <Menu
+        id={detailMoreMenuId}
+        anchorEl={menuAnchor}
+        open
+        onClose={() => setMenuAnchor(null)}
+        data-testid="detail-more-menu"
+        className="ta-plan-more-menu"
+        PaperProps={{ sx: { minWidth: 224, maxWidth: 'calc(100vw - 24px)', zIndex: 1300 } }}
+        MenuListProps={{ 'aria-labelledby': 'detail-more-trigger' }}
+      >
+        {menuActions.map((action, index) => {
+          const previous = index > 0 ? menuActions[index - 1] : undefined;
+          const divider = previous && previous.group !== action.group ? <Divider key={`divider-${action.id}`} /> : null;
+          return (
+            <Fragment key={action.id}>
+              {divider}
+              {renderMenuAction(action)}
+            </Fragment>
+          );
+        })}
+      </Menu>
+    );
+  };
+
+  const renderDesktopInlineAction = (id: 'archives' | 'ai' | 'share'): JSX.Element | null => {
+    if (id === 'archives') {
+      return (
+        <Button
+          key="archives"
+          size="small"
+          variant="outlined"
+          className="ta-plan-inline-action"
+          onClick={() => setArchivesOpen(true)}
+          data-testid="archives-open"
+        >
+          存档
+        </Button>
+      );
+    }
+    if (id === 'ai') {
+      return (
+        <Button
+          key="ai"
+          size="small"
+          variant="outlined"
+          className="ta-plan-inline-action"
+          onClick={() => setAiOpen(true)}
+          data-testid="ai-drawer-open"
+        >
+          和 AI 改
+        </Button>
+      );
+    }
+    return (
+      <Button
+        key="share"
+        size="small"
+        variant="outlined"
+        className="ta-plan-inline-action"
+        onClick={() => void performCopyShare()}
+        data-testid="export-button"
+        title={COPY_BUDGET_SHARE_EXPLANATION}
+        aria-description={COPY_BUDGET_SHARE_EXPLANATION}
+      >
+        {COPY_BUDGET_SHARE_LABEL}
+      </Button>
+    );
+  };
+
+  const headerTitle = plan?.title ?? (planLoading ? '加载计划中…' : planError ? '计划加载失败' : '计划');
+  const moreTrigger = showMoreButton ? (
+    <button
+      id="detail-more-trigger"
+      type="button"
+      className="ta-plan-iconbtn ta-plan-more-trigger"
+      aria-label="更多操作"
+      aria-haspopup="menu"
+      aria-expanded={menuAnchor !== null}
+      aria-controls={detailMoreMenuId}
+      onClick={(event) => setMenuAnchor(event.currentTarget)}
+      data-testid="detail-more"
+    >
+      <Icon name="more" size={20} />
+    </button>
+  ) : null;
+  const conflictBadge = showConflictBadge ? (
+    <SyncConflictBadge planId={planId} count={sync.conflictCount} className="ta-plan-conflict-badge" />
+  ) : null;
+
+  const outletContext: PlanWorkspaceContext | null =
+    showNormal && plan
+      ? {
+          planId,
+          plan,
+          permissions,
+          shell,
+          tab,
+          registerLeaveGuard,
+          openArchives,
+          reloadPendingDrafts,
+        }
+      : null;
+
+  const renderStateBody = (): JSX.Element => {
+    if (noAccess) {
+      return (
+        <div className="ta-page ta-page--pad ta-plan-state">
+          <div className="ta-notice ta-notice--danger" data-testid="plan-no-access">
+            当前账号不是该计划的有效成员，无法访问该计划。
+          </div>
+          <Button
+            component={Link}
+            to="/plans"
+            variant="contained"
+            style={{ marginTop: 14 }}
+            data-testid="plan-no-access-back"
+          >
+            回到我的计划
+          </Button>
+        </div>
+      );
+    }
+    if (planNotFound) {
+      return (
+        <div className="ta-page ta-page--pad ta-plan-state">
+          <p style={{ marginBottom: 12 }}>计划不存在或已被删除。</p>
+          <Button component={Link} to="/plans" variant="contained" data-testid="plan-not-found-back">
+            回到我的计划
+          </Button>
+        </div>
+      );
+    }
+    if (transientPlanError && planError) {
+      return (
+        <div className="ta-page ta-page--pad ta-plan-state" style={{ maxWidth: 520 }}>
+          <div className="ta-notice ta-notice--danger" data-testid="plan-load-error">
+            加载失败：{planError.message}
+          </div>
+          <Button
+            variant="contained"
+            style={{ marginTop: 14 }}
+            onClick={() => reloadPlan()}
+            data-testid="plan-load-retry"
+          >
+            重试
+          </Button>
+        </div>
+      );
+    }
+    if (permissionsTransientError && permissions.error) {
+      return (
+        <div className="ta-page ta-page--pad ta-plan-state" style={{ maxWidth: 520 }}>
+          <div className="ta-notice ta-notice--danger" data-testid="plan-permissions-error">
+            加载权限失败：{permissions.error.message}
+          </div>
+          <Button
+            variant="contained"
+            style={{ marginTop: 14 }}
+            onClick={() => void permissions.refresh()}
+            data-testid="plan-permissions-retry"
+          >
+            重试
+          </Button>
+        </div>
+      );
+    }
+    if (showLoading) {
+      return (
+        <div className="ta-page ta-page--pad ta-plan-state" data-testid="plan-loading">
+          <div className="ta-skeleton" style={{ height: 28, width: '42%', marginBottom: 14 }} />
+          <div className="ta-skeleton" style={{ height: 160 }} />
+        </div>
+      );
+    }
+    if (tab === 'drafts' && showNormal && !canWriteItinerary) {
+      return (
+        <div className="ta-page ta-page--pad ta-plan-state" data-testid="plan-drafts-redirecting">
+          <div className="ta-skeleton" style={{ height: 120 }} />
+        </div>
+      );
+    }
+    if (!outletContext) {
+      return <div className="ta-skeleton" style={{ height: 160, margin: 20 }} />;
+    }
+    return (
+      <div className={tabSlideClass} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <Outlet context={outletContext} />
+      </div>
+    );
+  };
+
+  return (
+    <div ref={rootRef} className="ta-shell ta-plan-shell" data-testid="plan-workspace">
+      <RouteLeaveGuard
+        enabled={showNormal}
+        shouldBlock={() => {
+          const guard = leaveGuardRef.current;
+          return Boolean(guard && guard.hasUnsaved());
+        }}
+        onBlocked={ensureCanLeave}
       />
+
+      {isMobile ? (
+        <header className="ta-plan-topbar" data-testid="plan-workspace-header">
+          <button
+            type="button"
+            className="ta-plan-back ta-plan-back--mobile"
+            aria-label="返回我的计划"
+            title="返回我的计划"
+            onClick={() => void handleBackToPlans()}
+            data-testid="workspace-back"
+          >
+            <Icon name="arrow-left" size={22} />
+          </button>
+          <div className="ta-plan-topbar__identity">
+            <h1 className="ta-plan-topbar__title">{headerTitle}</h1>
+            <div className="ta-plan-topbar__meta" data-testid="detail-meta">
+              {plan ? metaTextMobile : showLoading ? '\u00a0' : ''}
+            </div>
+          </div>
+          <div className="ta-plan-topbar__actions">
+            {conflictBadge}
+            {moreTrigger}
+          </div>
+        </header>
+      ) : (
+        <header className="ta-plan-header" data-testid="plan-workspace-header">
+          <div className="ta-plan-header__row" ref={headerRowRef}>
+            <button
+              type="button"
+              className="ta-plan-back ta-plan-back--desktop"
+              aria-label="返回我的计划"
+              title="返回我的计划"
+              onClick={() => void handleBackToPlans()}
+              data-testid="workspace-back"
+            >
+              <Icon name="arrow-left" size={20} />
+              <span>我的计划</span>
+            </button>
+            <div className="ta-plan-header__identity">
+              <h1 className="ta-plan-header__title">{headerTitle}</h1>
+              <div className="ta-plan-header__meta" data-testid="detail-meta">
+                {plan ? metaTextDesktop : showLoading ? '\u00a0' : ''}
+              </div>
+            </div>
+            <div className="ta-plan-header__actions" data-testid="plan-header-actions">
+              {conflictBadge}
+              {showNormal ? inlineIds.map((id) => renderDesktopInlineAction(id)) : null}
+              {moreTrigger}
+            </div>
+          </div>
+          {showNormal ? (
+            <nav className="ta-plan-nav" aria-label="计划分区" data-testid="detail-tabs">
+              {tabItems.map((item) => {
+                const active = item.tab === tab;
+                return (
+                  <Link
+                    key={item.tab}
+                    to={`/plans/${encodeURIComponent(planId)}/${item.tab}`}
+                    replace
+                    state={location.state ?? undefined}
+                    className={`ta-plan-nav__item${active ? ' ta-plan-nav__item--active' : ''}`}
+                    aria-label={tabAriaLabel(item)}
+                    aria-current={active ? 'page' : undefined}
+                    data-testid={`detail-tab-${item.tab}`}
+                    onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+                        return;
+                      }
+                      event.preventDefault();
+                      void navigateTab(item.tab);
+                    }}
+                  >
+                    <span>{item.label}</span>
+                    {item.tab === 'drafts' && (item.count ?? 0) > 0 ? (
+                      <span className="ta-plan-tab-count" aria-hidden="true" data-testid="drafts-tab-count">
+                        {tabBadgeText(item.count ?? 0)}
+                      </span>
+                    ) : null}
+                  </Link>
+                );
+              })}
+            </nav>
+          ) : null}
+        </header>
+      )}
+
+      <main id="ta-plan-body" className="ta-plan-body">
+        {renderStateBody()}
+      </main>
+
+      {isMobile && showNormal ? (
+        <nav ref={bottomRef} className="ta-plan-bottombar" aria-label="计划分区" data-testid="detail-tabs">
+          {tabItems.map((item) => {
+            const active = item.tab === tab;
+            const ariaLabel = tabAriaLabel(item);
+            return (
+              <button
+                key={item.tab}
+                type="button"
+                className={`ta-plan-tab${active ? ' ta-plan-tab--active' : ''}`}
+                aria-label={ariaLabel}
+                aria-current={active ? 'page' : undefined}
+                data-testid={`detail-tab-${item.tab}`}
+                onClick={() => void navigateTab(item.tab)}
+              >
+                <span className="ta-plan-tab__icon" aria-hidden="true">
+                  <Icon name={item.icon} size={22} />
+                </span>
+                <span className="ta-plan-tab__label" aria-hidden="true">
+                  {item.label}
+                </span>
+                {item.tab === 'drafts' && (item.count ?? 0) > 0 ? (
+                  <span className="ta-plan-tab__badge" aria-hidden="true" data-testid="drafts-tab-count">
+                    {tabBadgeText(item.count ?? 0)}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
+
+      {renderConflictMenu()}
+
+      {showNormal && aiEnabled && tab === 'itinerary' && version && canReadItinerary ? (
+        <AiDrawer
+          open={aiOpen}
+          onClose={() => setAiOpen(false)}
+          trip={version.data}
+          baseTrip={version.trip}
+          plan={plan}
+          planId={planId}
+          baseVersionId={version.id}
+          baseVersionNo={version.version_no}
+          permissions={permissions}
+          reopenRequest={aiReopenRequest}
+        />
+      ) : null}
+
+      <DeletePlanDialog
+        open={deleteConfirmOpen}
+        planTitle={plan?.title ?? ''}
+        onClose={() => setDeleteConfirmOpen(false)}
+        onConfirm={() => void handleDelete()}
+      />
+
+      {showNormal && plan ? (
+        <ArchivesPanel
+          planId={planId}
+          planTitle={plan.title}
+          open={archivesOpen}
+          onClose={() => setArchivesOpen(false)}
+          permissions={permissions}
+          onChanged={() => {
+            void shell.reload();
+            reloadPlan();
+            reloadPendingDrafts();
+          }}
+          showAuto={archivesShowAuto}
+          onShowAutoChange={setArchivesShowAuto}
+        />
+      ) : null}
+
+      {renderNotices()}
+
+      <Dialog
+        open={conflictLeaveOpen}
+        onClose={() => {
+          if (!resolvingConflict) void resolveConflictLeave('cancel');
+        }}
+        maxWidth="xs"
+        data-testid="itinerary-conflict-leave-dialog"
+      >
+        <DialogTitle>行程有未解决冲突</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            离开前请先决定如何处理本地修改；选择「继续编辑」会留在当前页并保留内容。
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button variant="text" onClick={() => void resolveConflictLeave('cancel')} data-testid="conflict-leave-continue">
+            继续编辑
+          </Button>
+          <Button variant="outlined" onClick={() => void resolveConflictLeave('remote')} data-testid="conflict-leave-use-remote">
+            使用最新版本
+          </Button>
+          <Button
+            variant="contained"
+            disabled={resolvingConflict}
+            onClick={() => void resolveConflictLeave('keep')}
+            data-testid="conflict-leave-keep-local"
+          >
+            保留我的修改
+          </Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }
 
-export default PlanDetailPage;
+/** 兼容导出名。 */
+export const PlanDetailPage = PlanWorkspaceLayout;
+export default PlanWorkspaceLayout;

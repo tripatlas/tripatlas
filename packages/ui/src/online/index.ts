@@ -51,9 +51,14 @@ export { NotFoundPage } from './NotFoundPage.js';
 export { PlanFormPage } from './PlanFormPage.js';
 export { PlanListPage } from './PlanListPage.js';
 export { PlanProfilePage } from './PlanProfilePage.js';
-export { PlanDetailPage } from './pages/PlanDetailPage.js';
+export { PlanDetailPage, PlanWorkspaceLayout, setPlanActionsWidthForTests } from './pages/PlanDetailPage.js';
 export { SyncConflictsPage } from './pages/SyncConflictsPage.js';
-export { SyncConflictEntry, type SyncConflictEntryProps } from './components/SyncConflictEntry.js';
+export {
+  SyncConflictEntry,
+  SyncConflictBadge,
+  type SyncConflictBadgeProps,
+  type SyncConflictEntryProps,
+} from './components/SyncConflictEntry.js';
 export {
   SyncChangeNotice,
   SYNC_CHANGE_NOTICE_AUTO_HIDE_MS,
@@ -178,12 +183,31 @@ export * from './lib/capabilities.js';
 export * from './lib/aiAccess.js';
 export * from './lib/clipboard.js';
 export {
+  createBackHandlerController,
+  getBackHandlerPort,
   getHostPort,
   resolveShareUrl,
   setHostPort,
+  type BackHandlerController,
+  type BackHandlerControllerOptions,
+  type BackHandlerPort,
+  type BackRouteResolver,
   type OverlayHistoryPort,
   type UiHostPort,
 } from './host.js';
+export * from './lib/planUiStore.js';
+export * from './lib/navigation.js';
+export * from './lib/navigationGuard.js';
+export * from './lib/planAccess.js';
+export * from './lib/shareCopy.js';
+export * from './lib/draftBadge.js';
+export * from './lib/workspaceContext.js';
+export { useManualPlanSync } from './hooks/useManualPlanSync.js';
+export { RouteLeaveGuard } from './components/RouteLeaveGuard.js';
+export { BackDialog, BackDrawer, BackMenu, BackPopover, useBackOverlay } from './components/BackOverlays.js';
+export { FocusShell, usePlanShellDocument, usePlanBottomNavHeight } from './components/PlanShell.js';
+export { RouteStackRecorder } from './components/RouteStackRecorder.js';
+export { TaskReturnBar } from './components/TaskReturnBar.js';
 export * from './hooks/useAsyncData.js';
 export * from './hooks/useMcpAccess.js';
 export { EmptyState } from './components/EmptyState.js';

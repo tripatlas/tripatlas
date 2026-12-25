@@ -63,6 +63,13 @@ export const webOnlineServices: OnlineServices = {
           ...(raw.resolution_endpoint !== undefined
             ? { resolutionEndpoint: raw.resolution_endpoint }
             : {}),
+          ...(raw.resolvable !== undefined ? { resolvable: raw.resolvable } : {}),
+          ...(raw.unresolvable_reason !== undefined
+            ? { unresolvableReason: raw.unresolvable_reason }
+            : {}),
+          ...(raw.unresolvable_reason_text !== undefined
+            ? { unresolvableReasonText: raw.unresolvable_reason_text }
+            : {}),
         })),
       ),
     resolveSyncConflict: (

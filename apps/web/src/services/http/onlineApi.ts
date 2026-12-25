@@ -331,6 +331,9 @@ export interface SyncConflictWire {
   created_at?: string;
   updated_at?: string;
   resolution_endpoint?: string;
+  resolvable?: boolean;
+  unresolvable_reason?: string;
+  unresolvable_reason_text?: string;
 }
 
 export async function listSyncConflicts(planId: string): Promise<SyncConflictWire[]> {

@@ -6,16 +6,16 @@
  * - 恢复存档调用 `restoreArchive`，并刷新当前行程与页头。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useMemo } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, useRoutes } from 'react-router-dom';
 
 import { buildReferenceTrip } from './support/data/referenceTrip';
 import {
-  ArchivePreviewPage,
   OnlineAuthProvider,
   OnlineServicesProvider,
-  PlanDetailPage,
   SessionProvider,
+  createOnlineRoutes,
   type AuthPort,
   type ItineraryVersionDetail,
   type ItineraryVersionSummary,
@@ -179,6 +179,12 @@ function makeServices() {
   };
 }
 
+const PLAN_ROUTES = createOnlineRoutes();
+function PlanRoutes(): JSX.Element | null {
+  const routes = useMemo(() => PLAN_ROUTES, []);
+  return useRoutes(routes);
+}
+
 function renderPage(
   services: OnlineServices,
   initialEntry: string = `/plans/${PLAN.id}/itinerary`,
@@ -188,10 +194,7 @@ function renderPage(
       <SessionProvider>
         <OnlineServicesProvider services={services}>
           <MemoryRouter initialEntries={[initialEntry]}>
-            <Routes>
-              <Route path="/plans/:planId/itinerary" element={<PlanDetailPage />} />
-              <Route path="/plans/:planId/archives/:versionId" element={<ArchivePreviewPage />} />
-            </Routes>
+            <PlanRoutes />
           </MemoryRouter>
         </OnlineServicesProvider>
       </SessionProvider>
@@ -275,8 +278,8 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
 
     await screen.findByTestId('archive-preview-page');
     const back = await screen.findByTestId('archive-preview-back');
-    expect(back.getAttribute('aria-label')).toBe('返回存档');
-    expect(back.getAttribute('title')).toBe('返回存档');
+    expect(back.getAttribute('aria-label')).toBe('返回行程');
+    expect(back.getAttribute('title')).toBe('返回行程');
     fireEvent.click(back);
 
     // 回到计划详情页并重新打开存档面板；自动存档分组保持展开。

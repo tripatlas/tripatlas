@@ -287,7 +287,7 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     await screen.findByTestId('draft-apply-open');
 
     const back = screen.getByTestId('draft-workspace-back');
-    expect(back.getAttribute('aria-label')).toBe('返回');
+    expect(back.getAttribute('aria-label')).toBe('返回草稿列表');
     expect(back.textContent).toBe('');
     expect(screen.getByTestId('draft-workspace-title').textContent).toBe('云岭计划 · 草稿');
     expect(screen.getByTestId('draft-privacy-hint').textContent).toContain('仅自己可见');
@@ -787,7 +787,7 @@ describe('草稿工作台 · 丢弃、错误与返回', () => {
 
     const error = await screen.findByTestId('draft-workspace-error');
     expect(error.textContent).toContain('网络中断');
-    expect(screen.getByTestId('draft-workspace-back').getAttribute('aria-label')).toBe('返回');
+    expect(screen.getByTestId('draft-workspace-back').getAttribute('aria-label')).toBe('返回草稿列表');
     expect(screen.getByTestId('draft-workspace-back-list').textContent).toBe('返回草稿列表');
 
     fireEvent.click(screen.getByTestId('draft-workspace-retry'));
@@ -795,7 +795,7 @@ describe('草稿工作台 · 丢弃、错误与返回', () => {
     expect(await screen.findByTestId('draft-workspace-status')).toBeTruthy();
 
     const back = screen.getByTestId('draft-workspace-back');
-    expect(back.getAttribute('aria-label')).toBe('返回');
+    expect(back.getAttribute('aria-label')).toBe('返回草稿列表');
     fireEvent.click(back);
     expect(await screen.findByTestId('drafts-list-placeholder')).toBeTruthy();
     expect(draftsApi.get).toHaveBeenCalledTimes(2);
@@ -806,7 +806,7 @@ describe('草稿工作台 · 丢弃、错误与返回', () => {
       '/plans/plan_1/drafts',
       {
         pathname: '/plans/plan_1/drafts/draft_1',
-        state: { origin: ['/plans/plan_1/drafts'] },
+        state: { returnTo: '/plans/plan_1/drafts', returnKey: '/plans/plan_1/drafts' },
       },
     ]);
     await screen.findByTestId('draft-workspace');

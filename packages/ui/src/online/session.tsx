@@ -270,3 +270,17 @@ export function useSession(): SessionContextValue {
   if (!value) throw new Error('useSession 必须在 <SessionProvider> 内使用');
   return value;
 }
+
+/**
+ * 读取当前会话用户 id；未挂载 SessionProvider 时回落为本地身份标识。
+ * 仅用于路由外 UI 状态的作用域键与身份切换清理，不替代页面的登录/权限判断。
+ */
+export function useSessionUserId(): string {
+  const value = useContext(SessionContext);
+  return value?.session?.user.id ?? 'local-owner';
+}
+
+/** 读取可选会话上下文（不要求 SessionProvider，用于共享包装组件与根级外壳）。 */
+export function useOptionalSession(): SessionContextValue | null {
+  return useContext(SessionContext);
+}

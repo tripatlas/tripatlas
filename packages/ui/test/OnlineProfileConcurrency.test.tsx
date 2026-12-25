@@ -8,12 +8,26 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  OnlineAuthProvider,
   OnlineServicesProvider,
   PlanProfilePage,
+  SessionProvider,
+  createLocalAuthPort,
   type OnlinePlanDetail,
   type OnlinePlanSyncBaseline,
   type OnlineServices,
 } from '../src/online/index.js';
+
+const OWNER_MEMBER = {
+  id: 'm-owner',
+  user_id: 'local-owner',
+  plan_id: 'plan-1',
+  display_name: '我',
+  role: 'owner',
+  contact: { type: 'none' },
+  joined_at: '2026-01-01T00:00:00Z',
+  status: 'active',
+} as never;
 import { createStubServices } from './support/serviceStubs.js';
 
 afterEach(cleanup);
@@ -47,19 +61,24 @@ function makeServices(plan: OnlinePlanDetail) {
   const services: OnlineServices = {
     ...base,
     plans: { ...base.plans, getPlan, updatePlan, getPlanSyncBaseline },
+    members: { ...base.members, listMembers: vi.fn(async () => [OWNER_MEMBER]) },
   };
   return { services, getPlan, updatePlan, getPlanSyncBaseline };
 }
 
 async function renderPage(services: OnlineServices): Promise<void> {
   render(
-    <OnlineServicesProvider services={services}>
-      <MemoryRouter initialEntries={['/plans/plan-1/profile']}>
-        <Routes>
-          <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
-        </Routes>
-      </MemoryRouter>
-    </OnlineServicesProvider>,
+    <OnlineAuthProvider auth={createLocalAuthPort()}>
+      <SessionProvider>
+        <OnlineServicesProvider services={services}>
+          <MemoryRouter initialEntries={['/plans/plan-1/profile']}>
+            <Routes>
+              <Route path="/plans/:planId/profile" element={<PlanProfilePage />} />
+            </Routes>
+          </MemoryRouter>
+        </OnlineServicesProvider>
+      </SessionProvider>
+    </OnlineAuthProvider>,
   );
   await screen.findByTestId('profile-title');
 }

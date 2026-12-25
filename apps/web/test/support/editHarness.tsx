@@ -196,6 +196,8 @@ export function makePermissions(allowed: boolean, role: Permissions['role'] = 'o
     userId: 'user-owner',
     loading: false,
     error: null,
+    ready: true,
+    forbidden: false,
     refresh: async () => undefined,
   };
 }

@@ -1,25 +1,41 @@
 /**
- * 计划「资料补充」页。
+ * 计划「资料」页（专注子页 · 普通滚动壳）。
  * ---------------------------------------------------------------
- * 新建计划只填名称，剩下的基础信息在这里补 —— 这一步**完全可跳过**：
- * 行程能先导入，日期/人数以后再填。
- *
- * 【红线 · 基础信息只在这里改】
- * 导入行程 JSON **不会**覆盖这里填的内容：
- * 导入只替换「行程内容」（天 / 地点 / 交通 / 预算），
- * 计划名称、出发地、目的地、日期、人数始终以本页为准。
+ * - owner/admin（itinerary:write）可编辑保存；participant 为真正只读呈现
+ *   （无输入框/禁用表单/保存跳过按钮，文本可选、读屏可读）；
+ * - 按来源（新建 / 模板平台 AI 缺资料 / 我的计划卡片 / 工作区更多）呈现不同主动作与返回落点；
+ * - 所有离开动作（← / 跳过 / 浏览器 Back / Android Back）走 dirty 守卫：
+ *   未保存时弹「保存并离开 / 不保存离开 / 继续编辑」；
+ * - 页头只保留有冲突时的冲突徽标，不提供手动同步。
  */
-
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import { BackDialog as Dialog } from './components/BackOverlays.js';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import { PageHeader } from './components/PageHeader.js';
 import PlatformDatePicker from './components/PlatformDatePicker.js';
-import { SyncConflictEntry } from './components/SyncConflictEntry.js';
+import { SyncConflictBadge } from './components/SyncConflictEntry.js';
+import { RouteLeaveGuard } from './components/RouteLeaveGuard.js';
 import { useAsyncData } from './hooks/useAsyncData.js';
+import { usePermissions } from './hooks/usePermissions.js';
+import { useManualPlanSync } from './hooks/useManualPlanSync.js';
+import { useBackRoute } from './hooks/useBackRoute.js';
+import { useBeforeUnloadGuard } from './hooks/useBeforeUnloadGuard.js';
+import {
+  completeTo,
+  navigateBackSafe,
+  navigateBackToTarget,
+  sanitizeReturnTo,
+} from './lib/navigation.js';
+import { bypassNextNavigationOnce } from './lib/navigationGuard.js';
+import { classifyPlanAccessError } from './lib/planAccess.js';
 import {
   useOnlineServices,
   type OnlinePlanDetail,
@@ -228,30 +244,71 @@ function causeMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-/** 资料补充页。 */
+type LeaveChoice = 'save' | 'discard' | 'cancel';
+
+const TAB_LABELS: Readonly<Record<string, string>> = {
+  itinerary: '行程',
+  expenses: '记账',
+  team: '团队',
+  drafts: '草稿',
+};
+
+/** 计划资料页。 */
 export function PlanProfilePage(): JSX.Element {
   const services = useOnlineServices();
   const { planId = '' } = useParams<{ planId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { data: plan, loading, error: planError, reload: reloadPlan } = useAsyncData<OnlinePlanDetail | undefined>(
+  const {
+    data: plan,
+    loading,
+    error: planError,
+    reload: reloadPlan,
+  } = useAsyncData<OnlinePlanDetail | undefined>(
     () => (planId ? services.plans.getPlan(planId) : Promise.resolve(undefined)),
     [planId, services],
   );
+  const permissions = usePermissions(planId || null, plan?.owner_user_id);
+  const stateRecord =
+    location.state && typeof location.state === 'object'
+      ? (location.state as { returnTo?: unknown; returnKey?: unknown; profileReturnTo?: unknown })
+      : null;
+  const routeReturnTo = sanitizeReturnTo(stateRecord?.returnTo);
+  const legacyProfileReturnTo = sanitizeReturnTo(stateRecord?.profileReturnTo);
+  const effectiveReturnTo = routeReturnTo ?? legacyProfileReturnTo;
+  const profileSync = useManualPlanSync(planId || null, plan?.sync_bound === true);
 
   const [form, setForm] = useState<FormState | null>(null);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState<ProfileConflict | null>(null);
-  /** 当前表单对应的服务端基线表单（只在首次加载 / 成功保存 / 采用远端时更新）。 */
+  const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
+  const pendingLeaveRef = useRef<((choice: LeaveChoice) => void) | null>(null);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
   const baselineFormRef = useRef<FormState | null>(null);
-  /** 字段级令牌基线与修订号（无令牌实现时为 null，走保存前远端比对）。 */
   const baselineRef = useRef<{ revision: number | undefined; tokens: Record<string, string> | null }>({
     revision: plan?.revision,
     tokens: null,
   });
   const hydratedPlanIdRef = useRef<string | null>(null);
+
+  // 权限固定为 itinerary:write：participant 只读，仅 owner/admin 可编辑。
+  const canEdit = permissions.ready && !permissions.error && !permissions.forbidden && permissions.role !== null && permissions.can('itinerary:write');
+  const readOnly = permissions.ready && !permissions.error && !permissions.forbidden && permissions.role !== null && !canEdit;
+
+  const planErrKind = planError ? classifyPlanAccessError(planError) : null;
+  const planForbidden = planErrKind === 'forbidden';
+  const planNotFound = planErrKind === 'notFound' || (Boolean(planId) && !loading && !plan && !planError);
+  const noAccess =
+    planForbidden ||
+    permissions.forbidden ||
+    (permissions.ready && !permissions.error && permissions.role === null && Boolean(plan));
+  const transientPlanError = Boolean(planError) && planErrKind === 'transient';
+  const permissionsError = Boolean(permissions.error) && !permissions.forbidden && !noAccess;
+  const waitingForPermissions = !permissions.ready && !permissionsError && !noAccess;
 
   // 计划首次加载（或切换计划）时灌入表单与基线；后续重新获取计划不覆盖正在编辑的表单。
   useEffect(() => {
@@ -261,6 +318,7 @@ export function PlanProfilePage(): JSX.Element {
     baselineFormRef.current = initial;
     baselineRef.current = { revision: plan.revision, tokens: null };
     setForm(initial);
+    setDirty(false);
     setError(null);
     setSaved(false);
     setConflict(null);
@@ -268,7 +326,6 @@ export function PlanProfilePage(): JSX.Element {
 
   // 加载字段级基线令牌（服务端在线实现提供；移动端/未绑定没有此方法）。
   useEffect(() => {
-    // 必须等表单已按当前计划灌入基线后再取令牌，避免把令牌配到空基线上。
     if (!plan || !planId || hydratedPlanIdRef.current !== planId) return undefined;
     if (typeof services.plans.getPlanSyncBaseline !== 'function') return undefined;
     let cancelled = false;
@@ -286,12 +343,14 @@ export function PlanProfilePage(): JSX.Element {
   }, [plan, planId, services]);
 
   const patch = (next: Partial<FormState>): void => {
+    if (!canEdit) return;
     setForm((prev) => (prev ? { ...prev, ...next } : prev));
+    setDirty(true);
     setSaved(false);
   };
 
   const togglePreference = (tag: string): void => {
-    if (!form) return;
+    if (!form || !canEdit) return;
     const has = form.preferences.includes(tag);
     patch({
       preferences: has
@@ -307,7 +366,6 @@ export function PlanProfilePage(): JSX.Element {
     normalized: FormState,
     baseForm: FormState,
     meta: { revision: number | undefined; tokens: Record<string, string> },
-    thenGo: boolean,
   ): Promise<void> => {
     await services.plans.updatePlan(planId, payload, {
       ...(meta.revision !== undefined ? { baseRevision: String(meta.revision) } : {}),
@@ -326,7 +384,6 @@ export function PlanProfilePage(): JSX.Element {
           }
         }
       } catch {
-        // 刷新令牌失败：清掉已保存寄存器的令牌，后续保存该字段会用 absent 触发一次显式冲突，而不是静默覆盖。
         nextTokens = { ...meta.tokens };
         for (const register of registers) delete nextTokens[register];
       }
@@ -336,17 +393,16 @@ export function PlanProfilePage(): JSX.Element {
     setConflict(null);
     setError(null);
     setSaved(true);
-    if (thenGo) navigate(`/plans/${planId}/itinerary`);
+    setDirty(false);
   };
 
-  /** 无字段令牌（移动端/未绑定）保存：远端最新资料只合并非冲突字段，本地只提交改动的字段。 */
+  /** 无字段令牌（移动端/未绑定）保存：只提交改动的字段，合并远端未改字段。 */
   const saveWithoutTokens = async (
     payload: Partial<OnlinePlanForm>,
     registers: ProfileRegister[],
     normalized: FormState,
     remoteForm: FormState,
     formAtCall: FormState,
-    thenGo: boolean,
   ): Promise<void> => {
     await services.plans.updatePlan(planId, payload);
     const merged = mergeSavedFields(remoteForm, normalized, registers);
@@ -354,11 +410,10 @@ export function PlanProfilePage(): JSX.Element {
     setConflict(null);
     setError(null);
     setSaved(true);
-    // 保存期间用户未继续改动时，把未编辑字段同步为远端最新值，避免下一次保存把旧值当成新改动写回。
+    setDirty(false);
     setForm((prev) =>
       prev === null ? prev : JSON.stringify(prev) === JSON.stringify(formAtCall) ? merged : prev,
     );
-    if (thenGo) navigate(`/plans/${planId}/itinerary`);
   };
 
   /** 进入显式冲突：拉取远端最新资料与最新基线，保留用户表单等待选择。 */
@@ -380,26 +435,27 @@ export function PlanProfilePage(): JSX.Element {
     }
   };
 
-  const handleSave = async (thenGo: boolean): Promise<void> => {
-    if (!form || busy) return;
+  /** 执行保存（校验/冲突/网络失败均留在本页），返回是否成功。 */
+  const saveCurrent = async (): Promise<boolean> => {
+    if (!form || busy || !canEdit) return false;
     const title = form.title.trim();
     if (!title) {
       setError('计划名称不能为空');
-      return;
+      return false;
     }
     if (form.date_from && form.date_to && form.date_to < form.date_from) {
       setError('返回日期不能早于出发日期');
-      return;
+      return false;
     }
     const baseForm = baselineFormRef.current;
-    if (!baseForm) return;
+    if (!baseForm) return false;
     const diff = diffForm(form, baseForm);
     if (diff.registers.length === 0) {
       setSaved(true);
       setError(null);
       setConflict(null);
-      if (thenGo) navigate(`/plans/${planId}/itinerary`);
-      return;
+      setDirty(false);
+      return true;
     }
     const currentForm = form;
     setBusy(true);
@@ -407,17 +463,12 @@ export function PlanProfilePage(): JSX.Element {
     try {
       const tokens = baselineRef.current.tokens;
       if (tokens !== null) {
-        await saveWithTokens(
-          diff.payload,
-          diff.registers,
-          diff.normalized,
-          baseForm,
-          { revision: baselineRef.current.revision, tokens },
-          thenGo,
-        );
-        return;
+        await saveWithTokens(diff.payload, diff.registers, diff.normalized, baseForm, {
+          revision: baselineRef.current.revision,
+          tokens,
+        });
+        return true;
       }
-      // 无字段令牌：保存前取远端最新资料，只有「本地也改了同一寄存器」才进入显式冲突。
       const latest = await services.plans.getPlan(planId);
       if (!latest) throw new Error('计划不存在或已被删除');
       const latestForm = toForm(latest);
@@ -428,12 +479,14 @@ export function PlanProfilePage(): JSX.Element {
           remotePlan: latest,
           remoteBaseline: null,
         });
-        return;
+        return false;
       }
-      await saveWithoutTokens(diff.payload, diff.registers, diff.normalized, latestForm, currentForm, thenGo);
+      await saveWithoutTokens(diff.payload, diff.registers, diff.normalized, latestForm, currentForm);
+      return true;
     } catch (cause) {
       if (isPlanConflictError(cause)) await enterConflict(cause);
       else setError(causeMessage(cause));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -458,6 +511,7 @@ export function PlanProfilePage(): JSX.Element {
       setConflict(null);
       setError(null);
       setSaved(false);
+      setDirty(false);
     } finally {
       setBusy(false);
     }
@@ -471,6 +525,7 @@ export function PlanProfilePage(): JSX.Element {
     const diff = diffForm(form, baseForm);
     if (diff.registers.length === 0) {
       setConflict(null);
+      setDirty(false);
       return;
     }
     const currentForm = form;
@@ -478,17 +533,10 @@ export function PlanProfilePage(): JSX.Element {
     setError(null);
     try {
       if (conflict.remoteBaseline) {
-        await saveWithTokens(
-          diff.payload,
-          diff.registers,
-          diff.normalized,
-          baseForm,
-          {
-            revision: conflict.remoteBaseline.revision,
-            tokens: conflict.remoteBaseline.tokens,
-          },
-          false,
-        );
+        await saveWithTokens(diff.payload, diff.registers, diff.normalized, baseForm, {
+          revision: conflict.remoteBaseline.revision,
+          tokens: conflict.remoteBaseline.tokens,
+        });
       } else {
         await saveWithoutTokens(
           diff.payload,
@@ -496,7 +544,6 @@ export function PlanProfilePage(): JSX.Element {
           diff.normalized,
           toForm(conflict.remotePlan),
           currentForm,
-          false,
         );
       }
     } catch (cause) {
@@ -507,222 +554,535 @@ export function PlanProfilePage(): JSX.Element {
     }
   };
 
-  if (loading && !plan) {
-    return (
-      <div className="ta-page ta-page--pad">
-        <div className="ta-skeleton" style={{ height: 26, width: 200, marginBottom: 12 }} />
-        <div className="ta-skeleton" style={{ height: 180 }} />
-      </div>
-    );
-  }
+  /* ── 返回目标矩阵 ─────────────────────────────────────── */
+  const isTemplateSource = Boolean(effectiveReturnTo && /^\/templates(?:[/?#]|$)/.test(effectiveReturnTo));
+  const workspaceMatch = effectiveReturnTo
+    ? /^\/plans\/[^/]+\/(itinerary|expenses|team|drafts)(?:[/?#]|$)/.exec(effectiveReturnTo)
+    : null;
+  const workspaceTabLabel = workspaceMatch ? TAB_LABELS[workspaceMatch[1] ?? ''] ?? '原分区' : null;
+  const fallbackProfileReturn = `/plans/${encodeURIComponent(planId)}/itinerary`;
+  const backTarget = effectiveReturnTo ?? fallbackProfileReturn;
 
-  if (planError) {
+  const backLabel = isTemplateSource
+    ? '返回生成行程'
+    : workspaceTabLabel
+      ? `返回${workspaceTabLabel}`
+      : effectiveReturnTo === '/plans'
+        ? '返回我的计划'
+        : '返回行程';
+
+  const primaryLabel = isTemplateSource
+    ? '保存并返回生成行程'
+    : workspaceTabLabel
+      ? `保存并返回${workspaceTabLabel}`
+      : '保存并去行程';
+
+  const skipLabel = isTemplateSource
+    ? '跳过并返回生成行程'
+    : workspaceTabLabel
+      ? `跳过并返回${workspaceTabLabel}`
+      : '稍后再说';
+
+  const goBackTarget = (target: string): void => {
+    if (target === fallbackProfileReturn) {
+      if (routeReturnTo) navigateBackSafe(navigate, location, { fallback: fallbackProfileReturn });
+      else navigateBackToTarget(navigate, location, fallbackProfileReturn);
+      return;
+    }
+    if (routeReturnTo) {
+      navigateBackSafe(navigate, location, { fallback: fallbackProfileReturn });
+      return;
+    }
+    navigateBackToTarget(navigate, location, target);
+  };
+
+  const goAfterPrimarySave = (): void => {
+    if (isTemplateSource || workspaceTabLabel) {
+      goBackTarget(effectiveReturnTo ?? fallbackProfileReturn);
+      return;
+    }
+    completeTo(navigate, location, fallbackProfileReturn);
+  };
+
+  const goAfterSkip = (): void => {
+    if (isTemplateSource || workspaceTabLabel) {
+      goBackTarget(effectiveReturnTo ?? fallbackProfileReturn);
+      return;
+    }
+    if (effectiveReturnTo) {
+      goBackTarget(effectiveReturnTo);
+      return;
+    }
+    navigateBackToTarget(navigate, location, fallbackProfileReturn);
+  };
+
+  const promptLeaveChoice = (): Promise<LeaveChoice> => {
+    if (pendingLeaveRef.current) return Promise.resolve('cancel');
+    return new Promise<LeaveChoice>((resolve) => {
+      pendingLeaveRef.current = resolve;
+      setLeaveDialogOpen(true);
+    });
+  };
+
+  const finishLeaveDialog = (choice: LeaveChoice): void => {
+    const resolver = pendingLeaveRef.current;
+    pendingLeaveRef.current = null;
+    setLeaveDialogOpen(false);
+    resolver?.(choice);
+  };
+
+  const withDirtyGuard = async (action: () => void): Promise<void> => {
+    if (!dirtyRef.current) {
+      action();
+      return;
+    }
+    const choice = await promptLeaveChoice();
+    if (choice === 'cancel') return;
+    if (choice === 'discard') {
+      action();
+      return;
+    }
+    const ok = await saveCurrent();
+    if (ok) action();
+  };
+
+  const handlePrimary = async (): Promise<void> => {
+    if (!canEdit || busy) return;
+    const ok = await saveCurrent();
+    if (ok) goAfterPrimarySave();
+  };
+
+  const handleSaveStay = async (): Promise<void> => {
+    if (!canEdit || busy) return;
+    await saveCurrent();
+  };
+
+  const handleBack = (): void => {
+    if (noAccess) {
+      navigateBackToTarget(navigate, location, '/plans');
+      return;
+    }
+    void withDirtyGuard(() => {
+      if (effectiveReturnTo) goBackTarget(effectiveReturnTo);
+      else goBackTarget(fallbackProfileReturn);
+    });
+  };
+
+  const handleSkip = (): void => {
+    if (readOnly) return;
+    void withDirtyGuard(goAfterSkip);
+  };
+
+  const handleBackRef = useRef<() => void | Promise<void>>(handleBack);
+  handleBackRef.current = handleBack;
+  useBackRoute(() => handleBackRef.current(), Boolean(planId));
+  useBeforeUnloadGuard(() => dirtyRef.current && canEdit, canEdit && !noAccess);
+
+  const handleBlockedLeave = async (): Promise<boolean> => {
+    if (!dirtyRef.current) return true;
+    const choice = await promptLeaveChoice();
+    if (choice === 'cancel') return false;
+    if (choice === 'discard') return true;
+    return saveCurrent();
+  };
+
+  /* ── 渲染 ─────────────────────────────────────────────── */
+  if (noAccess) {
     return (
-      <div className="ta-page ta-page--pad" style={{ maxWidth: 520 }}>
-        <div className="ta-notice ta-notice--danger" data-testid="profile-load-error">
-          加载失败：{planError.message}
+      <div className="ta-page ta-page--pad" data-testid="profile-no-access">
+        <div className="ta-notice ta-notice--danger" data-testid="plan-no-access">
+          当前账号不是该计划的有效成员，无法访问计划资料。
         </div>
-        <Button variant="contained" style={{ marginTop: 14 }} onClick={() => reloadPlan()}>
-          重试
-        </Button>
-      </div>
-    );
-  }
-
-  if (!plan || !form) {
-    return (
-      <div className="ta-page ta-page--pad">
-        <p style={{ marginBottom: 12 }}>计划不存在或已被删除。</p>
-        <Button variant="contained" onClick={() => navigate('/plans')}>
+        <Button
+          component={Link}
+          to="/plans"
+          variant="contained"
+          style={{ marginTop: 14 }}
+          data-testid="plan-no-access-back"
+        >
           回到我的计划
         </Button>
       </div>
     );
   }
 
+  if (planNotFound) {
+    return (
+      <div className="ta-page ta-page--pad">
+        <div className="ta-notice ta-notice--info" style={{ marginBottom: 14 }}>
+          计划不存在或已被删除。
+        </div>
+        <Button component={Link} to="/plans" variant="contained">
+          回到我的计划
+        </Button>
+      </div>
+    );
+  }
+
+  const conflictBadge =
+    plan?.sync_bound === true && profileSync.conflictCount > 0 && permissions.can('itinerary:read') ? (
+      <SyncConflictBadge planId={planId} count={profileSync.conflictCount} />
+    ) : null;
+
+  if (transientPlanError && planError) {
+    return (
+      <div className="ta-page" style={{ maxWidth: 720 }}>
+        <PageHeader
+          title="计划资料"
+          onBack={handleBack}
+          backTestId="profile-back"
+          backLabel={backLabel}
+          backAriaLabel={backLabel}
+          actions={conflictBadge}
+        />
+        <div className="ta-notice ta-notice--danger" data-testid="profile-load-error">
+          加载失败：{planError.message}
+        </div>
+        <Button variant="contained" style={{ marginTop: 14 }} onClick={() => reloadPlan()} data-testid="profile-retry">
+          重试
+        </Button>
+      </div>
+    );
+  }
+
+  if (permissionsError && permissions.error) {
+    return (
+      <div className="ta-page" style={{ maxWidth: 720 }}>
+        <PageHeader
+          title="计划资料"
+          onBack={handleBack}
+          backTestId="profile-back"
+          backLabel={backLabel}
+          backAriaLabel={backLabel}
+        />
+        <div className="ta-notice ta-notice--danger" data-testid="profile-permissions-error">
+          加载权限失败：{permissions.error.message}
+        </div>
+        <Button
+          variant="contained"
+          style={{ marginTop: 14 }}
+          onClick={() => void permissions.refresh()}
+          data-testid="profile-permissions-retry"
+        >
+          重试
+        </Button>
+      </div>
+    );
+  }
+
+  if ((loading && !plan) || waitingForPermissions || !form) {
+    return (
+      <div className="ta-page" style={{ maxWidth: 720 }}>
+        <PageHeader
+          title="计划资料"
+          onBack={handleBack}
+          backTestId="profile-back"
+          backLabel={backLabel}
+          backAriaLabel={backLabel}
+        />
+        <div className="ta-skeleton" style={{ height: 26, width: 200, marginBottom: 12 }} />
+        <div className="ta-skeleton" style={{ height: 180 }} />
+      </div>
+    );
+  }
+
+  if (!plan) {
+    return (
+      <div className="ta-page ta-page--pad">
+        <div className="ta-notice ta-notice--info" style={{ marginBottom: 14 }}>
+          计划不存在或已被删除。
+        </div>
+        <Button component={Link} to="/plans" variant="contained">
+          回到我的计划
+        </Button>
+      </div>
+    );
+  }
+
+  const normalizedView = normalizeForm(form);
+
   return (
-    <div className="ta-page" style={{ maxWidth: 720 }}>
+    <div className="ta-page ta-profile-page" style={{ maxWidth: 720 }}>
+      <RouteLeaveGuard
+        enabled={canEdit}
+        shouldBlock={() => dirtyRef.current}
+        onBlocked={handleBlockedLeave}
+      />
       <PageHeader
-        title="补充计划资料"
-        subtitle="这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。"
-        onBack={() => {
-          if (location.key && location.key !== 'default') navigate(-1);
-          else navigate(`/plans/${planId}/itinerary`);
-        }}
+        title="计划资料"
+        {...(readOnly
+          ? {}
+          : { subtitle: '这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。' })}
+        onBack={handleBack}
         backTestId="profile-back"
-        actions={plan.sync_bound === true ? <SyncConflictEntry planId={planId} syncBound /> : null}
+        backLabel={backLabel}
+        backAriaLabel={backLabel}
+        actions={conflictBadge}
       />
 
-
-      <div className="ta-card" style={{ padding: 20 }}>
-        <div style={{ display: 'grid', gap: 16 }}>
-          <TextField
-            label="计划名称"
-            value={form.title}
-            onChange={(event) => patch({ title: event.target.value })}
-            fullWidth
-            inputProps={{ 'data-testid': 'profile-title' }}
-          />
-
-          <div className="ta-pair">
-            <TextField
-              label="出发地"
-              placeholder="例：杭州"
-              value={form.origin}
-              onChange={(event) => patch({ origin: event.target.value })}
-              inputProps={{ 'data-testid': 'profile-origin' }}
-            />
-            <TextField
-              label="人数"
-              type="number"
-              value={form.travelers}
-              onChange={(event) => patch({ travelers: event.target.value })}
-              inputProps={{ min: 1, 'data-testid': 'profile-travelers' }}
-            />
-          </div>
-
-          <TextField
-            label="目的地"
-            placeholder="多个用「、」分隔"
-            value={form.destinations}
-            onChange={(event) => patch({ destinations: event.target.value })}
-            fullWidth
-            inputProps={{ 'data-testid': 'profile-destinations' }}
-          />
-
-          <div className="ta-pair">
-            <PlatformDatePicker
-              label="出发日期"
-              value={form.date_from}
-              onChange={(next) => patch({ date_from: next })}
-              testId="profile-date-from"
-            />
-            <PlatformDatePicker
-              label="返回日期"
-              value={form.date_to}
-              onChange={(next) => patch({ date_to: next })}
-              min={form.date_from || undefined}
-              testId="profile-date-to"
-            />
-          </div>
-
-          <div className="ta-pair">
-            <TextField
-              label="预算下限（元）"
-              type="number"
-              value={form.budget_min}
-              onChange={(event) => patch({ budget_min: event.target.value })}
-            />
-            <TextField
-              label="预算上限（元）"
-              type="number"
-              value={form.budget_max}
-              onChange={(event) => patch({ budget_max: event.target.value })}
-            />
-          </div>
-
-          <div>
-            <div className="ta-eyebrow" style={{ marginBottom: 8 }}>
-              出行偏好
+      {readOnly ? (
+        <div className="ta-card ta-profile-readonly" style={{ padding: 20 }} data-testid="profile-readonly">
+          <dl className="ta-profile-readonly__list">
+            <div>
+              <dt>计划名称</dt>
+              <dd data-testid="profile-readonly-title">{normalizedView.title}</dd>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {PREFERENCE_TAGS.map((tag) => (
-                <Chip
-                  key={tag}
-                  label={tag}
-                  clickable
-                  onClick={() => togglePreference(tag)}
-                  color={form.preferences.includes(tag) ? 'primary' : 'default'}
-                  variant={form.preferences.includes(tag) ? 'filled' : 'outlined'}
-                />
-              ))}
+            <div>
+              <dt>出发地</dt>
+              <dd>{normalizedView.origin || '未填写'}</dd>
             </div>
-          </div>
-
-          <TextField
-            select
-            label="住宿标准"
-            value={form.accommodation_standard}
-            onChange={(event) => patch({ accommodation_standard: event.target.value })}
-            sx={{ maxWidth: 220 }}
-          >
-            <MenuItem value="">未指定</MenuItem>
-            {ACCOMMODATION_STANDARDS.map((item) => (
-              <MenuItem key={item} value={item}>
-                {item}
-              </MenuItem>
-            ))}
-          </TextField>
-
-          <TextField
-            label="备注 / 特别要求"
-            value={form.notes}
-            onChange={(event) => patch({ notes: event.target.value })}
-            fullWidth
-            multiline
-            minRows={3}
-            placeholder="例：带两位长辈，节奏放慢；不吃辣；夜里想住景区附近。"
-          />
+            <div>
+              <dt>目的地</dt>
+              <dd>{normalizedView.destinations || '未填写'}</dd>
+            </div>
+            <div>
+              <dt>日期</dt>
+              <dd>
+                {normalizedView.date_from || '待定'}
+                {normalizedView.date_to ? ` — ${normalizedView.date_to}` : ''}
+              </dd>
+            </div>
+            <div>
+              <dt>人数</dt>
+              <dd>{normalizedView.travelers}</dd>
+            </div>
+            <div>
+              <dt>预算</dt>
+              <dd>
+                {normalizedView.budget_min || normalizedView.budget_max
+                  ? `${normalizedView.budget_min || '不限'} — ${normalizedView.budget_max || '不限'} 元`
+                  : '未填写'}
+              </dd>
+            </div>
+            <div>
+              <dt>出行偏好</dt>
+              <dd>{normalizedView.preferences.length > 0 ? normalizedView.preferences.join('、') : '未选择'}</dd>
+            </div>
+            <div>
+              <dt>住宿标准</dt>
+              <dd>{normalizedView.accommodation_standard || '未指定'}</dd>
+            </div>
+            <div>
+              <dt>备注 / 特别要求</dt>
+              <dd>{normalizedView.notes || '未填写'}</dd>
+            </div>
+          </dl>
         </div>
+      ) : (
+        <div className="ta-card" style={{ padding: 20 }}>
+          <div style={{ display: 'grid', gap: 16 }}>
+            <TextField
+              label="计划名称"
+              value={form.title}
+              onChange={(event) => patch({ title: event.target.value })}
+              fullWidth
+              inputProps={{ 'data-testid': 'profile-title' }}
+            />
 
-        {conflict ? (
-          <div className="ta-notice ta-notice--warning" style={{ marginTop: 14 }} data-testid="profile-conflict">
-            <div>{conflict.message}</div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-              <Button
-                size="small"
-                variant="outlined"
-                disabled={busy}
-                onClick={() => void resolveUseRemote()}
-                data-testid="profile-use-remote"
-              >
-                使用最新资料
-              </Button>
-              <Button
-                size="small"
-                variant="contained"
-                disabled={busy}
-                onClick={() => void resolveKeepLocal()}
-                data-testid="profile-keep-local"
-              >
-                用我的修改覆盖
-              </Button>
+            <div className="ta-pair">
+              <TextField
+                label="出发地"
+                placeholder="例：杭州"
+                value={form.origin}
+                onChange={(event) => patch({ origin: event.target.value })}
+                inputProps={{ 'data-testid': 'profile-origin' }}
+              />
+              <TextField
+                label="人数"
+                type="number"
+                value={form.travelers}
+                onChange={(event) => patch({ travelers: event.target.value })}
+                inputProps={{ min: 1, 'data-testid': 'profile-travelers' }}
+              />
             </div>
-          </div>
-        ) : null}
-        {error ? (
-          <div className="ta-notice ta-notice--danger" style={{ marginTop: 14 }} data-testid="profile-error">
-            {error}
-          </div>
-        ) : null}
-        {saved ? (
-          <div className="ta-notice ta-notice--info" style={{ marginTop: 14 }}>
-            已保存。
-          </div>
-        ) : null}
 
-        <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
-          <Button
-            variant="contained"
-            disabled={busy}
-            onClick={() => void handleSave(true)}
-            data-testid="profile-save"
-            sx={{ minHeight: 42 }}
-          >
-            保存并去行程
-          </Button>
-          <Button variant="outlined" disabled={busy} onClick={() => void handleSave(false)}>
-            仅保存
-          </Button>
+            <TextField
+              label="目的地"
+              placeholder="多个用「、」分隔"
+              value={form.destinations}
+              onChange={(event) => patch({ destinations: event.target.value })}
+              fullWidth
+              inputProps={{ 'data-testid': 'profile-destinations' }}
+            />
+
+            <div className="ta-pair">
+              <PlatformDatePicker
+                label="出发日期"
+                value={form.date_from}
+                onChange={(next) => patch({ date_from: next })}
+                testId="profile-date-from"
+              />
+              <PlatformDatePicker
+                label="返回日期"
+                value={form.date_to}
+                onChange={(next) => patch({ date_to: next })}
+                min={form.date_from || undefined}
+                testId="profile-date-to"
+              />
+            </div>
+
+            <div className="ta-pair">
+              <TextField
+                label="预算下限（元）"
+                type="number"
+                value={form.budget_min}
+                onChange={(event) => patch({ budget_min: event.target.value })}
+                inputProps={{ 'data-testid': 'profile-budget-min' }}
+              />
+              <TextField
+                label="预算上限（元）"
+                type="number"
+                value={form.budget_max}
+                onChange={(event) => patch({ budget_max: event.target.value })}
+                inputProps={{ 'data-testid': 'profile-budget-max' }}
+              />
+            </div>
+
+            <div>
+              <div className="ta-eyebrow" style={{ marginBottom: 8 }}>
+                出行偏好
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {PREFERENCE_TAGS.map((tag) => (
+                  <Chip
+                    key={tag}
+                    label={tag}
+                    clickable
+                    onClick={() => togglePreference(tag)}
+                    color={form.preferences.includes(tag) ? 'primary' : 'default'}
+                    variant={form.preferences.includes(tag) ? 'filled' : 'outlined'}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <TextField
+              select
+              label="住宿标准"
+              value={form.accommodation_standard}
+              onChange={(event) => patch({ accommodation_standard: event.target.value })}
+              sx={{ maxWidth: 220 }}
+            >
+              <MenuItem value="">未指定</MenuItem>
+              {ACCOMMODATION_STANDARDS.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </TextField>
+
+            <TextField
+              label="备注 / 特别要求"
+              value={form.notes}
+              onChange={(event) => patch({ notes: event.target.value })}
+              fullWidth
+              multiline
+              minRows={3}
+              placeholder="例：带两位长辈，节奏放慢；不吃辣；夜里想住景区附近。"
+            />
+          </div>
+
+          {conflict ? (
+            <div className="ta-notice ta-notice--warning" style={{ marginTop: 14 }} data-testid="profile-conflict">
+              <div>{conflict.message}</div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={busy}
+                  onClick={() => void resolveUseRemote()}
+                  data-testid="profile-use-remote"
+                >
+                  使用最新资料
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  disabled={busy}
+                  onClick={() => void resolveKeepLocal()}
+                  data-testid="profile-keep-local"
+                >
+                  用我的修改覆盖
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {error ? (
+            <div className="ta-notice ta-notice--danger" style={{ marginTop: 14 }} data-testid="profile-error">
+              {error}
+            </div>
+          ) : null}
+          {saved ? (
+            <div className="ta-notice ta-notice--info" style={{ marginTop: 14 }} data-testid="profile-saved-notice">
+              已保存。
+            </div>
+          ) : null}
+
+          <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+            <Button
+              variant="contained"
+              disabled={busy}
+              onClick={() => void handlePrimary()}
+              data-testid="profile-save"
+              sx={{ minHeight: 42 }}
+            >
+              {primaryLabel}
+            </Button>
+            <Button
+              variant="outlined"
+              disabled={busy}
+              onClick={() => void handleSaveStay()}
+              data-testid="profile-save-stay"
+            >
+              仅保存
+            </Button>
+            <Button
+              variant="text"
+              disabled={busy}
+              onClick={handleSkip}
+              data-testid="profile-skip"
+            >
+              {skipLabel}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Dialog
+        open={leaveDialogOpen}
+        onClose={() => finishLeaveDialog('cancel')}
+        maxWidth="xs"
+        data-testid="profile-leave-dialog"
+      >
+        <DialogTitle>资料尚未保存</DialogTitle>
+        <DialogContent>
+          <DialogContentText>离开前要先保存本次修改吗？</DialogContentText>
+        </DialogContent>
+        <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
           <Button
             variant="text"
-            onClick={() => navigate(`/plans/${planId}/itinerary`)}
-            data-testid="profile-skip"
+            onClick={() => finishLeaveDialog('cancel')}
+            data-testid="profile-leave-continue"
           >
-            稍后再说
+            继续编辑
           </Button>
-        </div>
-      </div>
+          <Button
+            variant="outlined"
+            color="inherit"
+            onClick={() => finishLeaveDialog('discard')}
+            data-testid="profile-leave-discard"
+          >
+            不保存离开
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => finishLeaveDialog('save')}
+            data-testid="profile-leave-save"
+          >
+            保存并离开
+          </Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }

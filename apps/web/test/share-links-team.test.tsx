@@ -64,6 +64,8 @@ function makePermissions(role: 'owner' | 'participant'): Permissions {
     userId: role === 'owner' ? 'u_owner' : 'u_part',
     loading: false,
     error: null,
+    ready: true,
+    forbidden: false,
     refresh: async () => undefined,
   };
 }

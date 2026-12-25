@@ -19,12 +19,12 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { splitEqual } from '@tripatlas/core/split';
 import { persistSession } from '../support/data/session';
 
 import { usePermissions , useSession } from '@tripatlas/ui/online';
-import { PlanDetailPage  } from '@tripatlas/ui/online';
+import { createOnlineRoutes } from '@tripatlas/ui/online';
 import { registerMapAdapter, setMapAdapter } from '@tripatlas/ui/online';
 import { fakeServer, type FakeExpense } from '../support/fakeServer';
 
@@ -143,6 +143,11 @@ function PermissionsProbe(): JSX.Element {
 }
 
 /** 渲染计划详情页（指定 Tab）。 */
+const PLAN_WORKSPACE_ROUTES = createOnlineRoutes();
+function PlanWorkspaceRoutes(): JSX.Element | null {
+ return useRoutes(PLAN_WORKSPACE_ROUTES);
+}
+
 async function renderPlanDetail(
  email: string,
  tab: 'itinerary' | 'expenses' | 'team',
@@ -151,17 +156,8 @@ async function renderPlanDetail(
  const view = render(
  <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/${tab}`]}>
  <TestAppProviders>
- <Routes>
- <Route
- path="/plans/:planId/:tab"
- element={
- <>
  <PermissionsProbe />
- <PlanDetailPage />
- </>
- }
- />
- </Routes>
+ <PlanWorkspaceRoutes />
  </TestAppProviders>
  </MemoryRouter>,
  );

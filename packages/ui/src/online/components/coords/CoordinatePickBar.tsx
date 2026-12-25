@@ -7,6 +7,7 @@
  */
 import { SlidingTabList } from '../SlidingTabs.js';
 import { useTabSlide } from '../../hooks/useTabSlide.js';
+import { useBackOverlay } from '../BackOverlays.js';
 import {
   coordinateSourceLabel,
   coordinateStatusLabel,
@@ -55,6 +56,8 @@ export function CoordinatePickBar({
   testIdPrefix = 'coord-pick',
 }: CoordinatePickBarProps): JSX.Element | null {
   const tid = (suffix: string): string => `${testIdPrefix}-${suffix}`;
+  // 拾取确认条存在期间，系统返回取消本次拾取会话（不写入坐标）。
+  useBackOverlay(true, busy ? undefined : onCancel, `${testIdPrefix}-cancel-session`);
   const target = targets.find((item) => item.key === activeKey) ?? targets[0] ?? null;
   const targetSlideClass = useTabSlide(target?.key ?? '', targets.map((item) => item.key));
   if (!target) return null;

@@ -14,12 +14,14 @@
  *    编辑态工具栏提供会话内撤销 / 重做，不再占用文档流的常驻保存条。
  *    「记一笔」仍独立可用（只依赖 `expense:create`），在只读视图下也可记账。
  *
- * 【版本与筛选】版本切换、导入、分享都在页头（`PlanDetailPage`）；
- * 日期筛选、Tab 切换都由渲染器自带的控件负责 —— 宿主不画第二套。
+ * 【版本与筛选】工作区持久壳（`PlanDetailPage`）提供存档/分享等动作与离页守卫；
+ * 当前版本由 `useTripShell` 一次取回的生效版本正文驱动，界面不提供页头版本切换器或直接导入按钮；
+ * 日期筛选与视图 Tab 均由渲染器自带控件负责，状态提升到工作区 store 并在重挂后回放 —— 宿主不画第二套。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useOptionalLocation } from '../hooks/useOptionalLocation.js';
 import Button from '@mui/material/Button';
 import { Icon } from '../components/Icon.js';
 import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
@@ -34,6 +36,9 @@ import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import type { Plan } from '../types/domain.js';
 import { LIVE_SLOT_ORDER, type LiveSlot } from '@tripatlas/core/live';
+import { buildReturnState } from '../lib/navigation.js';
+import { registerDirtyFlusher } from '../lib/planUiStore.js';
+import type { WorkspaceLeaveGuard } from '../lib/workspaceContext.js';
 
 /** 行程 Tab 属性。 */
 export interface ItineraryTabProps {
@@ -45,12 +50,16 @@ export interface ItineraryTabProps {
   permissions: Permissions;
   /**
    * 行程外壳状态。
-   * 由页头（`PlanDetailPage`）持有，保证版本/筛选只有一份状态；
+   * 工作区持久布局（`PlanDetailPage`）通过 Outlet context 注入，保证版本刷新与重挂同步；
    * 不传时组件自建一份（便于单测直接挂载本组件）。
    */
   shell?: TripShell;
   /** 路由指定的版本 id（仅在自建 shell 时生效）。 */
   versionId?: string | null;
+  /** 工作区持久布局注册离开保护（dirty/conflict/flush/冲突选择）。 */
+  registerLeaveGuard?: (guard: WorkspaceLeaveGuard | null) => void;
+  /** 打开存档面板（空状态或提示动作复用）。 */
+  openArchives?: (showAuto?: boolean) => void;
 }
 
 /** 行程 Tab。 */
@@ -60,7 +69,11 @@ export function ItineraryTab({
   permissions,
   shell: injected,
   versionId = null,
+  registerLeaveGuard,
+  openArchives,
 }: ItineraryTabProps): JSX.Element {
+  const location = useOptionalLocation();
+  const returnState = location ? buildReturnState(location) : undefined;
   // Hook 必须无条件调用：注入 shell 时用 null planId 让自建的那份保持惰性。
   const fallback = useTripShell(injected ? null : planId, versionId);
   const shell = injected ?? fallback;
@@ -98,6 +111,33 @@ export function ItineraryTab({
       })();
     },
   });
+
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  useEffect(() => {
+    if (!registerLeaveGuard) return undefined;
+    registerLeaveGuard({
+      hasUnsaved: () => {
+        const current = editingRef.current;
+        return current.dirty || current.conflict !== null;
+      },
+      hasConflict: () => editingRef.current.conflict !== null,
+      flush: () => editingRef.current.flushForLeave(),
+      keepLocal: () => editingRef.current.keepLocal(),
+      useRemote: () => editingRef.current.useRemote(),
+    });
+    return () => registerLeaveGuard(null);
+  }, [registerLeaveGuard]);
+
+  useEffect(() => {
+    if (!canEdit) return undefined;
+    return registerDirtyFlusher(async () => {
+      const current = editingRef.current;
+      if (current.conflict !== null) return false;
+      if (!current.dirty) return true;
+      return current.flushForLeave();
+    });
+  }, [canEdit]);
 
   useEffect(() => {
     setDismissedSaveStatus(null);
@@ -166,6 +206,23 @@ export function ItineraryTab({
     );
   }
 
+  if (shell.state.error && !version) {
+    return (
+      <div className="ta-page" style={{ padding: 20, maxWidth: 720 }}>
+        <div className="ta-notice ta-notice--danger" style={{ marginBottom: 14 }} data-testid="itinerary-load-error">
+          行程加载失败：{shell.state.error.message}
+        </div>
+        <Button
+          variant="contained"
+          onClick={() => void shell.reload()}
+          data-testid="itinerary-load-retry"
+        >
+          重试
+        </Button>
+      </div>
+    );
+  }
+
   /** 生效指针为空：可能由多端并发写入冲突导致，需要去冲突页重新选择生效行程。 */
   const activeMissing =
     shell.state.activeVersion === null &&
@@ -182,6 +239,7 @@ export function ItineraryTab({
             variant="contained"
             component={Link}
             to={`/plans/${planId}/conflicts`}
+            state={returnState}
             data-testid="itinerary-active-conflict-button"
           >
             去解决冲突
@@ -192,16 +250,21 @@ export function ItineraryTab({
     return (
       <div className="ta-page" style={{ padding: 20, maxWidth: 720 }}>
         <div className="ta-notice ta-notice--info" style={{ marginBottom: 14 }}>
-          这个计划还没有行程，去「生成行程」页生成一版吧。
+          {canWrite
+            ? '这个计划还没有行程，去「生成行程」页生成一版吧。'
+            : '这个计划还没有行程，等待有编辑权限的成员生成或导入行程。'}
         </div>
-        <Button
-          variant="contained"
-          component={Link}
-          to={`/templates?mode=platform&plan=${planId}`}
-          data-testid="empty-generate-button"
-        >
-          去生成行程
-        </Button>
+        {canWrite ? (
+          <Button
+            variant="contained"
+            component={Link}
+            to={`/templates?mode=platform&plan=${planId}`}
+            state={returnState}
+            data-testid="empty-generate-button"
+          >
+            去生成行程
+          </Button>
+        ) : null}
       </div>
     );
   }
@@ -297,6 +360,7 @@ export function ItineraryTab({
             variant="outlined"
             component={Link}
             to={`/plans/${planId}/conflicts`}
+            state={returnState}
             data-testid="itinerary-active-conflict-button"
           >
             去解决冲突
@@ -313,6 +377,7 @@ export function ItineraryTab({
         focusKeys={shell.state.focusKeys}
         height="100%"
         layout="embedded"
+        renderStateScope={planId}
         actuals={actuals}
         onNodeSelect={handleNodeSelect}
         mapOpen={mapOpen}

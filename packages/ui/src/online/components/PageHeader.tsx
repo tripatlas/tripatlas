@@ -16,6 +16,10 @@ export interface PageHeaderProps {
   onBack?: () => void;
   /** 返回按钮 testid（供测试定位）。 */
   backTestId?: string;
+  /** 返回按钮可见/可访问文案（默认「返回」）。 */
+  backLabel?: string;
+  /** 返回按钮 aria-label（缺省同 backLabel）。 */
+  backAriaLabel?: string;
   /** 右侧操作区。 */
   actions?: ReactNode;
 }
@@ -26,15 +30,18 @@ export function PageHeader({
   backTo,
   onBack,
   backTestId,
+  backLabel = '返回',
+  backAriaLabel,
   actions,
 }: PageHeaderProps): JSX.Element {
+  const backAria = backAriaLabel ?? backLabel;
   return (
     <header className="ta-page-header">
       {typeof onBack === 'function' ? (
         <IconButton
           className="ta-back-button"
-          aria-label="返回"
-          title="返回"
+          aria-label={backAria}
+          title={backLabel}
           data-testid={backTestId}
           onClick={onBack}
         >
@@ -43,8 +50,8 @@ export function PageHeader({
       ) : backTo ? (
         <IconButton
           className="ta-back-button"
-          aria-label="返回"
-          title="返回"
+          aria-label={backAria}
+          title={backLabel}
           data-testid={backTestId}
           component={Link}
           to={backTo}

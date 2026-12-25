@@ -10,6 +10,7 @@
  */
 import { useState, type InputHTMLAttributes } from 'react';
 import { Link } from 'react-router-dom';
+import { useOptionalLocation } from '../hooks/useOptionalLocation.js';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -17,6 +18,7 @@ import type { McpAccessView } from '../types/ai.js';
 import { buildMcpConfigText } from '../lib/aiAccess.js';
 import { formatDateTime } from '../lib/date.js';
 import { useAppFeature } from '../appCapabilities.js';
+import { buildReturnState } from '../lib/navigation.js';
 
 /** 连接面板属性。 */
 export interface McpConnectionPanelProps {
@@ -27,8 +29,10 @@ export interface McpConnectionPanelProps {
   /** 生成令牌并返回最新状态（供生成后立即复制配置）。 */
   onGenerateToken: () => Promise<McpAccessView | null>;
   onCopy: (text: string, okMessage: string) => void;
-  /** 当前用户是否超管：管理员关闭 MCP 时提供去平台管理的跳转。 */
+  /** 当前用户是否超管：管理员关闭 MCP 时提供去平台管理的跳转（计划工作区内恒为 false）。 */
   isSuperAdmin?: boolean;
+  /** 返回后重开 AI 抽屉的通道（计划工作区/草稿工作台传入 mcp）。 */
+  accountReopenAi?: 'mcp' | null;
 }
 
 /** MCP 连接配置面板。 */
@@ -40,9 +44,14 @@ export function McpConnectionPanel({
   onGenerateToken,
   onCopy,
   isSuperAdmin = false,
+  accountReopenAi = null,
 }: McpConnectionPanelProps): JSX.Element {
   const [generating, setGenerating] = useState(false);
   const accountsEnabled = useAppFeature('accounts');
+  const location = useOptionalLocation();
+  const accountState = location
+    ? buildReturnState(location, accountReopenAi ? { reopenAi: accountReopenAi } : {})
+    : undefined;
 
   const handleGenerate = async (): Promise<void> => {
     setGenerating(true);
@@ -97,7 +106,12 @@ export function McpConnectionPanel({
             {busy || generating ? '生成中…' : '生成连接令牌并复制配置'}
           </Button>
           {accountsEnabled ? (
-            <Link to="/account#mcp" className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
+            <Link
+              to="/account#mcp"
+              state={accountState}
+              className="ta-small ta-mcp-panel__link"
+              data-testid="mcp-account-link"
+            >
               去个人管理 → MCP 接入
             </Link>
           ) : null}
@@ -133,7 +147,12 @@ export function McpConnectionPanel({
           复制 MCP 配置
         </Button>
         {accountsEnabled ? (
-          <Link to="/account#mcp" className="ta-small ta-mcp-panel__link" data-testid="mcp-account-link">
+          <Link
+            to="/account#mcp"
+            state={accountState}
+            className="ta-small ta-mcp-panel__link"
+            data-testid="mcp-account-link"
+          >
             在个人管理查看 / 重置
           </Link>
         ) : null}

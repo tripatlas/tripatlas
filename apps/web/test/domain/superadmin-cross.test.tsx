@@ -18,12 +18,12 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useRoutes } from 'react-router-dom';
 import { adminListAuditLogs, listMembers, listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../support/data/session';
 
 import { usePermissions , useSession } from '@tripatlas/ui/online';
-import { PlanDetailPage  } from '@tripatlas/ui/online';
+import { createOnlineRoutes } from '@tripatlas/ui/online';
 import { fakeServer } from '../support/fakeServer';
 
 const trip = buildReferenceTrip();
@@ -119,66 +119,49 @@ describe('QA · 超管 × 计划角色 · 数据层', () => {
   });
 });
 
+const PLAN_WORKSPACE_ROUTES = createOnlineRoutes();
+function PlanWorkspaceRoutes(): JSX.Element | null {
+  return useRoutes(PLAN_WORKSPACE_ROUTES);
+}
+
 describe('QA · 超管 × 计划角色 · UI 叠加行为', () => {
-  it('超管直接访问非成员计划：只有只读视图，没有任何写入口', async () => {
+  it('非成员超管直链工作区得到无权限错误态与返回我的计划，不展示管理入口或正常底栏', async () => {
     signInAsSuperAdmin();
     render(
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/itinerary`]}>
         <TestAppProviders>
-          <Routes>
-            <Route
-              path="/plans/:planId/:tab"
-              element={
-                <>
-                  <PermissionsProbe />
-                  <PlanDetailPage />
-                </>
-              }
-            />
-          </Routes>
+          <PlanWorkspaceRoutes />
         </TestAppProviders>
       </MemoryRouter>,
     );
-    await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());
-    await waitFor(() => expect(screen.getByTestId('qa-permissions-ready')).toBeTruthy(), {
+    await waitFor(() => expect(screen.getByTestId('plan-no-access')).toBeTruthy(), {
       timeout: 10000,
     });
-
+    expect(screen.queryByTestId('detail-tabs')).toBeNull();
     expect(screen.queryByTestId('export-button')).toBeNull();
-    expect(screen.queryByTestId('import-button')).toBeNull();
     expect(screen.queryByTestId('delete-plan')).toBeNull();
-    await waitFor(() => expect(screen.getByTestId('trip-render-host')).toBeTruthy());
-    expect(screen.queryByTestId('detail-more')).toBeNull();
+    expect(screen.queryByTestId('admin-entry')).toBeNull();
+    expect(screen.queryByText(/平台管理/)).toBeNull();
+    const backHome = screen.getByTestId('plan-no-access-back');
+    expect(backHome.textContent).toContain('回到我的计划');
     cleanup();
   });
 
-  it('超管看不到团队页的成员管理与分享链接入口', async () => {
+  it('非成员超管直链团队分区同样是无权限态，不显示成员管理或分享入口', async () => {
     signInAsSuperAdmin();
     render(
       <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/team`]}>
         <TestAppProviders>
-          <Routes>
-            <Route
-              path="/plans/:planId/:tab"
-              element={
-                <>
-                  <PermissionsProbe />
-                  <PlanDetailPage />
-                </>
-              }
-            />
-          </Routes>
+          <PlanWorkspaceRoutes />
         </TestAppProviders>
       </MemoryRouter>,
     );
-    await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());
-    await waitFor(() => expect(screen.getByTestId('qa-permissions-ready')).toBeTruthy(), {
+    await waitFor(() => expect(screen.getByTestId('plan-no-access')).toBeTruthy(), {
       timeout: 10000,
     });
     expect(screen.queryByTestId('invite-member')).toBeNull();
     expect(screen.queryByTestId('create-share-link')).toBeNull();
     expect(screen.queryByTestId('share-links-section')).toBeNull();
-    expect(screen.queryByTestId('team-load-error')).toBeNull();
     expect(screen.queryByTestId('member-remove-mem_part')).toBeNull();
     cleanup();
   });

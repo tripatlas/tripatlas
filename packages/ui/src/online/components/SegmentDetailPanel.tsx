@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import Button from '@mui/material/Button';
-import Drawer from '@mui/material/Drawer';
+import { BackDrawer as Drawer } from './BackOverlays.js';
 import TextField from '@mui/material/TextField';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import type { SegmentEditField } from '../lib/segmentEditFields.js';

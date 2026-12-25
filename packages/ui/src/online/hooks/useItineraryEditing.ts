@@ -143,6 +143,8 @@ export interface ItineraryEditing {
   apply: (mutate: TripMutator) => void;
   /** 立即把待保存改动落库（切版本 / 卸载前调用）。 */
   flush: () => Promise<void>;
+  /** 离开前 flush 并按最新 ref 确认已无未保存修改/冲突（守卫用）。 */
+  flushForLeave: () => Promise<boolean>;
   /** 撤销本地一步改动并重新排队保存。 */
   undo: () => void;
   /** 重做本地一步撤销并重新排队保存。 */
@@ -530,6 +532,14 @@ export function useItineraryEditing(
     await runSnapshotRef.current();
   }, [clearTimer, computeFingerprint, enabled]);
 
+  const flushForLeave = useCallback(async (): Promise<boolean> => {
+    if (!enabled) return true;
+    if (conflictRef.current) return false;
+    await flush();
+    if (conflictRef.current) return false;
+    return workingFingerprintRef.current === persistedFingerprintRef.current;
+  }, [flush, enabled]);
+
   const undo = useCallback((): void => {
     if (!enabled) return;
     const previous = undoStackRef.current.pop();
@@ -774,6 +784,7 @@ export function useItineraryEditing(
     lastSaved,
     apply,
     flush,
+    flushForLeave,
     undo,
     redo,
     retry,

@@ -7,12 +7,12 @@
  * - 删除为软删除，10 秒内可撤销。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
-import Menu from '@mui/material/Menu';
+import { BackMenu as Menu } from './components/BackOverlays.js';
 import MenuItem from '@mui/material/MenuItem';
 import Snackbar from '@mui/material/Snackbar';
 import TextField from '@mui/material/TextField';
@@ -25,6 +25,12 @@ import { Icon } from './components/Icon.js';
 import { MEMBER_ROLE_LABELS } from './lib/capabilities.js';
 import { daysBetween } from './lib/date.js';
 import { money, yuan } from './lib/format.js';
+import {
+  locationEntryKey,
+  navigateWithReturn,
+  readPendingReturnIntent,
+} from './lib/navigation.js';
+import { deleteReturnIntent } from './lib/planUiStore.js';
 
 /** 封面渐变（按计划 id 稳定取色，同一个计划每次进来颜色不变）。 */
 const COVERS: ReadonlyArray<readonly [string, string]> = [
@@ -59,13 +65,24 @@ export function PlanListPage(): JSX.Element {
   const [confirmPlan, setConfirmPlan] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  /** 从详情页删除后跳到列表时，接续 10 秒撤销提示。 */
+  /** 从详情页删除后回到列表（replace state 或一次性 intent）时，接续 10 秒撤销提示。 */
+  const appliedUndoKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    if (appliedUndoKeyRef.current === location.key) return;
     const state = location.state as { undoPlanId?: string } | null;
-    if (!state?.undoPlanId) return;
-    setUndoId(state.undoPlanId);
-    navigate(location.pathname, { replace: true, state: null });
-  }, [location.pathname, location.state, navigate]);
+    const pending = readPendingReturnIntent(location);
+    const undoPlanId = pending?.intent.undoPlanId ?? state?.undoPlanId;
+    if (!undoPlanId) return;
+    appliedUndoKeyRef.current = location.key;
+    setUndoId(undoPlanId);
+    if (pending) {
+      const key = locationEntryKey(location);
+      queueMicrotask(() => deleteReturnIntent(key));
+    }
+    if (state?.undoPlanId) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.key, location.pathname, location.state, navigate]);
 
   /** 软删除计划（10 秒内可撤销）。 */
   const handleDelete = async (planId: string): Promise<void> => {
@@ -237,6 +254,7 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
   const hasItinerary = plan.latest_version_no > 0;
   const hasExpense = plan.expense_total_cents > 0;
   const navigate = useNavigate();
+  const location = useLocation();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
   return (
@@ -317,7 +335,7 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
             <MenuItem
               onClick={() => {
                 setAnchor(null);
-                navigate(`/plans/${plan.id}/profile`);
+                navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(plan.id)}/profile`);
               }}
               data-testid="plan-edit-profile"
             >

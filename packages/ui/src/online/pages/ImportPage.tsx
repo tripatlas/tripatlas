@@ -26,8 +26,9 @@ import { Icon } from '../components/Icon.js';
 import { PageHeader } from '../components/PageHeader.js';
 import { pickHostFiles } from '../host.js';
 import { parseTripV1Json } from '../lib/tripJson.js';
-import { buildOriginState, navigateBack } from '../lib/navigation.js';
+import { completeTo, navigateBackSafe, navigateWithReturn } from '../lib/navigation.js';
 import { usePermissions } from '../hooks/usePermissions.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
 import { useOnlineServices } from '../services.js';
 
 type ParsedImport =
@@ -55,8 +56,16 @@ export function ImportPage(): JSX.Element {
   const { planId } = useParams<{ planId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const permissions = usePermissions(planId ?? null);
+  const [ownerUserId, setOwnerUserId] = useState<string | undefined>(undefined);
+  const permissions = usePermissions(planId ?? null, ownerUserId);
   const canWrite = permissions.can('itinerary:write');
+  const handleBack = useCallback((): void => {
+    const fallbackPlanId = planId ?? '';
+    navigateBackSafe(navigate, location, {
+      fallback: `/templates?plan=${encodeURIComponent(fallbackPlanId)}`,
+    });
+  }, [location, navigate, planId]);
+  useBackRoute(handleBack, Boolean(planId));
 
   const [text, setText] = useState('');
   const [fileName, setFileName] = useState('');
@@ -82,6 +91,7 @@ export function ImportPage(): JSX.Element {
       ]);
       if (!alive) return;
       setPlanContext(plan ?? null);
+      setOwnerUserId(plan?.owner_user_id);
       setActiveVersionId(bundle?.active?.id ?? null);
       setActiveLoaded(true);
     })();
@@ -147,10 +157,10 @@ export function ImportPage(): JSX.Element {
         });
         if (mode === 'adopt' && !activeVersionId) {
           await services.drafts.adoptDraft(created.id);
-          navigate(`/plans/${planId}/itinerary`);
+          completeTo(navigate, location, `/plans/${encodeURIComponent(planId)}/itinerary`);
           return;
         }
-        navigate(`/plans/${planId}/drafts/${created.id}`, { state: buildOriginState(location) });
+        navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(planId)}/drafts/${created.id}`);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : '导入失败，请稍后重试');
       } finally {
@@ -165,9 +175,7 @@ export function ImportPage(): JSX.Element {
       <PageHeader
         title="导入行程"
         subtitle="粘贴或选择行程 JSON 文件；确认前可在本页完整预览，校验通过后再写入计划。"
-        onBack={() => {
-          navigateBack(location, navigate, `/plans/${planId}/itinerary`);
-        }}
+        onBack={handleBack}
         backTestId="import-back"
       />
 
@@ -320,6 +328,7 @@ export function ImportPage(): JSX.Element {
               variant="contained"
               disabled={!canWrite || busy || !parsed?.ok}
               onClick={() => void submit('adopt')}
+              data-testid="import-adopt"
             >
               {busy ? '正在导入…' : '确认导入'}
             </Button>
@@ -328,6 +337,7 @@ export function ImportPage(): JSX.Element {
             variant={activeVersionId ? 'contained' : 'outlined'}
             disabled={!canWrite || busy || !parsed?.ok}
             onClick={() => void submit('draft')}
+            data-testid="import-save-draft"
           >
             {busy
               ? '正在保存…'

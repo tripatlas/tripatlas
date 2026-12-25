@@ -149,6 +149,8 @@ function makePermissions(capabilities: string[]): Permissions {
     userId: 'user-owner',
     loading: false,
     error: null,
+    ready: true,
+    forbidden: false,
     refresh: async () => undefined,
   };
 }
@@ -399,7 +401,7 @@ describe('平台 AI 生成修改草稿', () => {
 
     const draftRoute = await screen.findByTestId('draft-route', {}, { timeout: 4000 });
     expect(draftRoute.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_1');
-    expect(String(draftRoute.getAttribute('data-state'))).toContain('"origin":["/"]');
+    expect(String(draftRoute.getAttribute('data-state'))).toContain('"returnTo":"/"');
   });
 
   it('不提供生成后打开位置选择，平台与外部入口都不渲染切换', async () => {
@@ -574,7 +576,7 @@ describe('外部 AI 接入', () => {
     fireEvent.click(screen.getByTestId('ai-external-patch-apply'));
     const route = await screen.findByTestId('draft-route');
     expect(route.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_ext_1');
-    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
+    expect(String(route.getAttribute('data-state'))).toContain('"returnTo":"/"');
     expect(draftMock.calls).toHaveLength(1);
     expect(draftMock.calls[0]?.planId).toBe('plan_edit');
     expect(draftMock.calls[0]?.body['source_channel']).toBe('manual');
@@ -688,7 +690,7 @@ describe('外部 AI 接入', () => {
     fireEvent.click(screen.getByTestId('ai-external-full-apply'));
     const route = await screen.findByTestId('draft-route');
     expect(route.getAttribute('data-pathname')).toBe('/plans/plan_edit/drafts/draft_ext_1');
-    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/"]');
+    expect(String(route.getAttribute('data-state'))).toContain('"returnTo":"/"');
     expect(draftMock.calls).toHaveLength(1);
     expect(draftMock.calls[0]?.body['base_version_id']).toBe('ver_active');
     const trip = draftMock.calls[0]?.body['trip'] as Trip;

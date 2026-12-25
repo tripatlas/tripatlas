@@ -4,10 +4,10 @@
  * 当前包含账号信息与个人 AI 配置：Key 只写不读，保存后只显示末四位；
  * 「测试连接」只验证鉴权 / 模型 / 网络，不携带任何行程数据。
  */
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
@@ -24,11 +24,29 @@ import { useSession } from '../session.js';
 import { useOnlineServices } from '../services.js';
 import type { OnlineAccountDeletionStatus } from '../services.js';
 import { formatDateTime } from '../lib/date.js';
+import { TaskReturnBar } from '../components/TaskReturnBar.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
+import { returnIntentFromState, returnToSourceEntry, sanitizeReturnTo } from '../lib/navigation.js';
 
 /** 个人管理页。 */
 export function AccountPage(): JSX.Element {
   const { session, signOut } = useSession();
   const services = useOnlineServices();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const locationState =
+    location.state && typeof location.state === 'object'
+      ? (location.state as { returnTo?: unknown; returnKey?: unknown })
+      : null;
+  const taskReturnTo = sanitizeReturnTo(locationState?.returnTo);
+  const continueTaskState = taskReturnTo
+    ? {
+        returnTo: taskReturnTo,
+        ...(typeof locationState?.returnKey === 'string' ? { returnKey: locationState.returnKey } : {}),
+      }
+    : undefined;
+  const aiCardRef = useRef<HTMLDivElement | null>(null);
+  const focusAi = new URLSearchParams(location.search).get('focus') === 'ai';
   const [deletionStatus, setDeletionStatus] = useState<OnlineAccountDeletionStatus | null>(null);
   const [deletionLoading, setDeletionLoading] = useState(false);
   const [deletionLoadError, setDeletionLoadError] = useState<string | null>(null);
@@ -57,6 +75,27 @@ export function AccountPage(): JSX.Element {
   useEffect(() => {
     void loadDeletionStatus();
   }, [loadDeletionStatus]);
+
+  useEffect(() => {
+    if (!focusAi) return;
+    const card = aiCardRef.current;
+    if (!card) return;
+    card.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    const title = card.querySelector<HTMLElement>('.ta-generate-block__title');
+    title?.focus?.({ preventScroll: true });
+  }, [focusAi, location.key]);
+
+  useBackRoute(
+    () => {
+      if (taskReturnTo) {
+        returnToSourceEntry(navigate, location, {
+          fallback: taskReturnTo,
+          intent: returnIntentFromState(location.state),
+        });
+      }
+    },
+    Boolean(taskReturnTo),
+  );
 
   const handleRequestDeletion = async (): Promise<void> => {
     if (!services.account) return;
@@ -115,6 +154,7 @@ export function AccountPage(): JSX.Element {
   const user = session?.user;
   return (
     <div style={{ maxWidth: 860, margin: '0 auto' }} data-testid="account-page">
+      <TaskReturnBar />
       <h1 style={{ margin: '0 0 14px', fontSize: 20 }}>个人管理</h1>
 
       {user ? (
@@ -150,10 +190,19 @@ export function AccountPage(): JSX.Element {
         </Paper>
       ) : null}
 
-      <Paper variant="outlined" className="ta-generate-block" sx={{ mb: 2 }} data-testid="my-ai-card">
+      <Paper
+        id="ai"
+        ref={aiCardRef}
+        variant="outlined"
+        className={`ta-generate-block ta-scroll-target${focusAi ? ' ta-focus-highlight' : ''}`}
+        sx={{ mb: 2 }}
+        data-testid="my-ai-card"
+      >
         <div className="ta-generate-block__head">
           <div>
-            <div className="ta-generate-block__title">我的 AI 服务</div>
+            <div className="ta-generate-block__title" tabIndex={-1}>
+              我的 AI 服务
+            </div>
             <p className="ta-generate-block__hint">
               可保存多组 AI 配置，同一时间最多启用一组；Key 加密保存，页面与接口都不会回传明文。
             </p>
@@ -175,7 +224,11 @@ export function AccountPage(): JSX.Element {
           }}
         />
         <div style={{ marginTop: 14, fontSize: 12.5, lineHeight: 1.8 }} className="ta-muted">
-          只支持公网 HTTPS 地址。生成时仅发送计划资料（名称、出发地、目的地、日期 / 天数、人数、预算区间、偏好、备注）与你的补充要求，不发送账单、结算或成员账号信息。启用后可到 <Link to="/templates?mode=platform">模板生成 → 平台内生成</Link> 发起。
+          只支持公网 HTTPS 地址。生成时仅发送计划资料（名称、出发地、目的地、日期 / 天数、人数、预算区间、偏好、备注）与你的补充要求，不发送账单、结算或成员账号信息。启用后可到{' '}
+          <Link to="/templates?mode=platform" state={continueTaskState}>
+            模板生成 → 平台内生成
+          </Link>{' '}
+          发起。
         </div>
       </Paper>
 
@@ -197,6 +250,7 @@ export function AccountPage(): JSX.Element {
             <Button
               component={Link}
               to="/settings"
+              state={continueTaskState}
               variant="outlined"
               size="small"
               data-testid="account-settings-link"

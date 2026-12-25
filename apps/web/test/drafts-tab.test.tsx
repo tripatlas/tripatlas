@@ -249,7 +249,8 @@ describe('草稿 Tab', () => {
     const route = await screen.findByTestId('draft-detail-route');
     expect(route.textContent).toContain('草稿详情占位');
     expect(route.getAttribute('data-draft-id')).toBe('draft_pending');
-    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/plans/plan_1/drafts"]');
+    expect(String(route.getAttribute('data-state'))).toContain('"returnTo":"/plans/plan_1/drafts"');
+    expect(String(route.getAttribute('data-state'))).toContain('"returnKey"');
   });
 
   it('从当前行程创建草稿：无待应用草稿时直接创建并进入工作台', async () => {
@@ -279,7 +280,8 @@ describe('草稿 Tab', () => {
     });
     const route = await screen.findByTestId('draft-detail-route');
     expect(route.getAttribute('data-draft-id')).toBe('draft_new');
-    expect(String(route.getAttribute('data-state'))).toContain('"origin":["/plans/plan_1/drafts"]');
+    expect(String(route.getAttribute('data-state'))).toContain('"returnTo":"/plans/plan_1/drafts"');
+    expect(String(route.getAttribute('data-state'))).toContain('"returnKey"');
     expect(vi.mocked(draftsApi.list).mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 

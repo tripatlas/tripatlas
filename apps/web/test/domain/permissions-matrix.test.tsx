@@ -23,14 +23,15 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { useMemo } from 'react';
+import { MemoryRouter, Route, Routes, useRoutes } from 'react-router-dom';
 import { splitEqual } from '@tripatlas/core/split';
 import type { MemberRole } from '@tripatlas/core/types';
 import { listPlans } from '../../src/services/http/onlineApi';
 import { persistSession } from '../support/data/session';
 
 import { usePermissions , useSession } from '@tripatlas/ui/online';
-import { PlanDetailPage  } from '@tripatlas/ui/online';
+import { createOnlineRoutes } from '@tripatlas/ui/online';
 import { PlanListPage  } from '@tripatlas/ui/online';
 import {
   CAPABILITIES,
@@ -193,6 +194,12 @@ async function waitForTabReady(
 }
 
 /** 渲染计划详情页（指定页级 Tab）。 */
+const PLAN_WORKSPACE_ROUTES = createOnlineRoutes();
+function PlanWorkspaceRoutes(): JSX.Element | null {
+  const routes = useMemo(() => PLAN_WORKSPACE_ROUTES, []);
+  return useRoutes(routes);
+}
+
 async function renderPlanDetail(
   userId: keyof typeof USERS,
   tab: 'itinerary' | 'expenses' | 'team',
@@ -201,21 +208,18 @@ async function renderPlanDetail(
   const view = render(
     <MemoryRouter initialEntries={[`/plans/${PLAN_ID}/${tab}`]}>
       <TestAppProviders>
-        <Routes>
-          <Route
-            path="/plans/:planId/:tab"
-            element={
-              <>
-                <PermissionsProbe />
-                <PlanDetailPage />
-              </>
-            }
-          />
-        </Routes>
+        <PermissionsProbe />
+        <PlanWorkspaceRoutes />
       </TestAppProviders>
     </MemoryRouter>,
   );
-  await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy());
+  if (userId === 'superAdmin') {
+    await waitFor(() => expect(screen.getByTestId('plan-no-access')).toBeTruthy(), {
+      timeout: 10000,
+    });
+    return view.container;
+  }
+  await waitFor(() => expect(screen.getByTestId('detail-tabs')).toBeTruthy(), { timeout: 10000 });
   await waitFor(() => expect(screen.getByTestId('qa-permissions-ready')).toBeTruthy(), {
     timeout: 10000,
   });
@@ -453,11 +457,14 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     }
   });
 
-  it('participant 的页头「分享」菜单可点击复制分享链接（不再置灰）', async () => {
+  it('participant 的页头「复制分享链接（含预算）」直接复制并给出结果提示（不再有分享二级菜单）', async () => {
     await renderPlanDetail('participant', 'itinerary');
     fireEvent.click(screen.getByTestId('export-button'));
-    const item = await screen.findByTestId('copy-share-link');
-    expect(item.getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.queryByTestId('share-menu')).toBeNull();
+    expect(screen.queryByTestId('copy-share-link')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('share-copy-notice')).toBeTruthy(), {
+      timeout: 10000,
+    });
     cleanup();
   });
 
@@ -508,12 +515,15 @@ describe('QA · 平台级超管与计划级角色正交', () => {
     expect((await listPlans()).map((p) => p.id)).toEqual([PLAN_ID]);
   });
 
-  it('超管在计划内没有角色、没有任何计划级能力（平台能力不推导计划能力）', async () => {
+  it('超管在计划内没有角色、没有任何计划级能力（显示无权限错误态，不推导计划能力）', async () => {
     const container = await renderPlanDetail('superAdmin', 'itinerary');
-    expect(container.textContent ?? '').toContain('合成样例 · 九日虚构');
+    expect(container.querySelector('[data-testid="plan-no-access"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="plan-no-access-back"]')).not.toBeNull();
+    expect(screen.queryByTestId('detail-tabs')).toBeNull();
     expect(screen.queryByTestId('delete-plan')).toBeNull();
     expect(screen.queryByTestId('export-button')).toBeNull();
     expect(screen.queryByTestId('import-button')).toBeNull();
+    expect(screen.queryByTestId('admin-entry')).toBeNull();
     cleanup();
   });
 

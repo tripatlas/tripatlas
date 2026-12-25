@@ -5,7 +5,7 @@
  * 模型只返回行程数据，最终由人预览并采纳；这里不直接写行程真源。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type InputHTMLAttributes } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -26,11 +26,15 @@ import {
 } from '../services.js';
 import type { AiGenerationJob } from '../types/ai.js';
 import { newId } from '../lib/format.js';
+import { buildReturnState, navigateWithReturn } from '../lib/navigation.js';
+import { usePlatformAiFormState } from '../lib/planUiStore.js';
 
 /** 组件属性。 */
 export interface PlatformAiGeneratePanelProps {
   plans: OnlinePlanSummary[];
   initialPlanId?: string;
+  /** 面板选中计划变化时通知外层同步 URL/模板状态。 */
+  onPlanChange?: (planId: string) => void;
 }
 
 /** 计算含首尾的行程天数；日期不合法返回 null。 */
@@ -85,25 +89,45 @@ function clearStoredJobId(storage: OnlineKeyValueStorage, planId: string): void 
 export function PlatformAiGeneratePanel({
   plans,
   initialPlanId = '',
+  onPlanChange,
 }: PlatformAiGeneratePanelProps): JSX.Element {
   const services = useOnlineServices();
   const accountsEnabled = useAppFeature('accounts');
-  const accountTarget = accountsEnabled ? '/account' : '/settings';
+  const accountTarget = accountsEnabled ? '/account?focus=ai' : '/settings?focus=ai';
   const accountLabel = accountsEnabled ? '个人管理' : '设置';
   const jobStorage = services.storage.session;
   const navigate = useNavigate();
-  const [planId, setPlanId] = useState('');
-  const [extra, setExtra] = useState('');
-  const [daysInput, setDaysInput] = useState('');
-  const [source, setSource] = useState<AiGenerationSource | ''>('');
+  const location = useLocation();
+  const platformForm = usePlatformAiFormState();
+  const restored = platformForm.state;
+  const [planId, setPlanId] = useState(() => initialPlanId || restored.planId || '');
+  const [extra, setExtra] = useState(() => restored.extra ?? '');
+  const [daysInput, setDaysInput] = useState(() => restored.daysInput ?? '');
+  const [source, setSource] = useState<AiGenerationSource | ''>(() => {
+    const value = restored.source;
+    return value === 'personal' || value === 'platform' ? value : '';
+  });
   const [job, setJob] = useState<AiGenerationJob | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const mutationRef = useRef<string | null>(null);
+  const previousPlanIdRef = useRef<string | null>(null);
 
-  /** 计划列表异步到达后选定一个默认计划。 */
+  // 表单值提升到路由外 store：跨账号页/资料页返回模板后原值仍在。
   useEffect(() => {
-    if (planId && plans.some((item) => item.id === planId)) return;
+    platformForm.update({ planId, extra, daysInput, source });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [platformForm.identity, planId, extra, daysInput, source]);
+
+  useEffect(() => {
+    if (!planId) return;
+    onPlanChange?.(planId);
+  }, [onPlanChange, planId]);
+
+  /** 计划列表异步到达后选定一个默认计划；已有 initialPlanId/恢复值不被 plans[0] 覆盖。 */
+  useEffect(() => {
+    if (planId && (plans.some((item) => item.id === planId) || planId === initialPlanId)) return;
+    if (planId && plans.length > 0 && !plans.some((item) => item.id === planId)) return;
     if (plans.length === 0) return;
     const preferred = plans.find((item) => item.id === initialPlanId);
     setPlanId(preferred?.id ?? plans[0]!.id);
@@ -123,12 +147,17 @@ export function PlatformAiGeneratePanel({
   const options = optionsState.data ?? null;
 
   useEffect(() => {
-    setSource('');
+    if (previousPlanIdRef.current === planId) return;
+    const isInitial = previousPlanIdRef.current === null;
+    previousPlanIdRef.current = planId;
     setJob(null);
     setActionError(null);
+    mutationRef.current = null;
+    // 用户主动切换计划时清空来源/补充要求/天数；首次挂载或从 store 恢复不清空。
+    if (isInitial) return;
+    setSource('');
     setExtra('');
     setDaysInput('');
-    mutationRef.current = null;
   }, [planId]);
 
   /** 刷新 / 重新进入页面时接回本计划进行中的任务。 */
@@ -149,7 +178,7 @@ export function PlatformAiGeneratePanel({
           setJob(next);
         } else if (next.status === 'succeeded' && next.draft_id) {
           clearStoredJobId(jobStorage, planId);
-          navigate(`/plans/${next.plan_id}/drafts/${next.draft_id}`);
+          navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(next.plan_id)}/drafts/${next.draft_id}`);
         } else {
           clearStoredJobId(jobStorage, planId);
         }
@@ -231,7 +260,7 @@ export function PlatformAiGeneratePanel({
         setJob(next);
         if (next.status === 'succeeded' && next.draft_id) {
           clearStoredJobId(jobStorage, next.plan_id);
-          navigate(`/plans/${next.plan_id}/drafts/${next.draft_id}`);
+          navigateWithReturn(navigate, location, `/plans/${encodeURIComponent(next.plan_id)}/drafts/${next.draft_id}`);
         } else if (next.status === 'failed' || next.status === 'cancelled') {
           clearStoredJobId(jobStorage, next.plan_id);
         }
@@ -394,7 +423,14 @@ export function PlatformAiGeneratePanel({
             ))}
           </TextField>
           <div style={{ flex: 1 }} />
-          <Button variant="outlined" component={Link} to={accountTarget} size="small">
+          <Button
+            variant="outlined"
+            component={Link}
+            to={accountTarget}
+            state={buildReturnState(location)}
+            size="small"
+            data-testid="platform-ai-config-link"
+          >
             个人 AI 配置
           </Button>
         </div>
@@ -451,14 +487,29 @@ export function PlatformAiGeneratePanel({
             {missingDestination ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-missing-destination">
                 <span>
-                  计划还没有目的地，请先到 <Link to={`/plans/${planId}/profile`}>计划资料</Link> 补充后再生成。
+                  计划还没有目的地，请先到{' '}
+                  <Link
+                    to={`/plans/${encodeURIComponent(planId)}/profile`}
+                    state={buildReturnState(location)}
+                    data-testid="platform-ai-missing-destination-profile-link"
+                  >
+                    计划资料
+                  </Link>{' '}
+                  补充后再生成。
                 </span>
               </div>
             ) : null}
             {partialDate ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-partial-date">
                 <span>
-                  计划只填写了一个日期，请先到 <Link to={`/plans/${planId}/profile`}>计划资料</Link>{' '}
+                  计划只填写了一个日期，请先到{' '}
+                  <Link
+                    to={`/plans/${encodeURIComponent(planId)}/profile`}
+                    state={buildReturnState(location)}
+                    data-testid="platform-ai-partial-date-profile-link"
+                  >
+                    计划资料
+                  </Link>{' '}
                   补齐出发和返回日期（或清空日期后在下面填写天数）。
                 </span>
               </div>
@@ -466,7 +517,14 @@ export function PlatformAiGeneratePanel({
             {invalidFullDates ? (
               <div className="ta-notice ta-notice--warn" style={{ marginBottom: 12 }} data-testid="platform-ai-invalid-dates">
                 <span>
-                  计划的出发 / 返回日期不合法，请先到 <Link to={`/plans/${planId}/profile`}>计划资料</Link>{' '}
+                  计划的出发 / 返回日期不合法，请先到{' '}
+                  <Link
+                    to={`/plans/${encodeURIComponent(planId)}/profile`}
+                    state={buildReturnState(location)}
+                    data-testid="platform-ai-invalid-dates-profile-link"
+                  >
+                    计划资料
+                  </Link>{' '}
                   调整日期。
                 </span>
               </div>
@@ -475,7 +533,14 @@ export function PlatformAiGeneratePanel({
             {!options.personal_configured && !options.platform_available ? (
               <div className="ta-notice ta-notice--info" style={{ marginBottom: 12 }} data-testid="platform-ai-no-source">
                 <span>
-                  还没有可用的 AI 服务。你可以先到 <Link to={accountTarget}>{accountLabel}</Link>{' '}
+                  还没有可用的 AI 服务。你可以先到{' '}
+                  <Link
+                    to={accountTarget}
+                    state={buildReturnState(location)}
+                    data-testid="platform-ai-no-source-config-link"
+                  >
+                    {accountLabel}
+                  </Link>{' '}
                   配置自己的 API Key；平台 AI 若已开放会显示在这里。
                 </span>
               </div>

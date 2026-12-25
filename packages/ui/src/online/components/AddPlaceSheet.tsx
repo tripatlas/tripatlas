@@ -8,8 +8,8 @@
 
 import { useEffect, useId, useState } from 'react';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
-import Drawer from '@mui/material/Drawer';
+import { BackDialog as Dialog } from './BackOverlays.js';
+import { BackDrawer as Drawer } from './BackOverlays.js';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import type { TripSlot } from '@tripatlas/core';
