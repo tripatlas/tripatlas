@@ -231,7 +231,7 @@ export function SyncConflictsPage(): JSX.Element {
                           <VersionCandidatePreview planId={planId} versionId={candidate.value} services={services} />
                         ) : null}
                         <details>
-                          <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--ta-text-muted, #667085)' }}>
+                          <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--ta-text-muted)' }}>
                             查看原始值
                           </summary>
                           <Box
