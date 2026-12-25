@@ -186,7 +186,7 @@ const OPS_GUIDE = `可用操作（ops 数组按顺序执行，未涉及的内容
 - {"op":"setSummary","summary":["决策要点…"]}（整组替换；只新增要点请用 addSummary）
 - {"op":"addSummary","items":["新增的决策要点…"]}
 - {"op":"setDayTitle","day_no":2,"title":"新标题"}
-- {"op":"setSlotText","day_no":2,"slot":"morning|afternoon|evening","text":"该时段各步骤正文，用中文分号「；」分隔"}
+- {"op":"setSlotText","day_no":2,"slot":"morning|afternoon|evening","text":"该时段各步骤正文，按步骤顺序每步一段、段数与该时段步骤数一致，用中文分号「；」分隔"}
 - {"op":"setMeal","day_no":2,"slot":"breakfast|lunch|dinner","text":"吃什么；留空删除","cost":{"low":20,"high":35}}
 - {"op":"setDayNote","day_no":2,"note":"备注；null 删除"}
 - {"op":"setStepDo","step_id":"d2-1","do":"新正文"}

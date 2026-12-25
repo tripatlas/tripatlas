@@ -545,19 +545,24 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
 
       <Snackbar
         open={undoExpenseId !== null}
-        autoHideDuration={10000}
+        autoHideDuration={null}
         onClose={() => setUndoExpenseId(null)}
         message="账单已删除"
         action={
-          <Button color="inherit" size="small" onClick={() => void handleUndoDelete()}>
-            撤销
-          </Button>
+          <>
+            <Button color="inherit" size="small" onClick={() => void handleUndoDelete()}>
+              撤销
+            </Button>
+            <Button color="inherit" size="small" onClick={() => setUndoExpenseId(null)}>
+              关闭
+            </Button>
+          </>
         }
       />
 
       <Snackbar
         open={actionError !== null}
-        autoHideDuration={6000}
+        autoHideDuration={null}
         onClose={() => setActionError(null)}
         message={actionError ?? ''}
         data-testid="expense-action-error"

@@ -2094,6 +2094,10 @@ article.daycard > .ta-rec__panel{
   border-top-color: var(--accent);
 }
 
+.ta-change-group--located{
+  border-top-color: var(--accent);
+}
+
 .ta-change-group__head{
   display: flex;
   align-items: center;
@@ -2138,6 +2142,12 @@ article.daycard > .ta-rec__panel{
   font-size: 12.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.ta-change-line--located{
+  background: var(--soft);
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
 }
 
 .ta-change-line__label{
@@ -4485,6 +4495,7 @@ article.daycard > .ta-rec__panel{
   overflow-y: hidden;
   padding: 2px 2px 4px;
   scrollbar-width: none;
+  -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -7810,6 +7821,7 @@ body.ti-edit-drag-active{
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -9373,9 +9385,14 @@ body.ti-edit-drag-active{
   }
 }
 
-/* Long date/title robustness: keep desktop filters readable without hidden overflow. */
-.trip-render-host #app .sidehead #dayfrow .chips{
-  scrollbar-width: thin;
+/* 日期/类型筛选条统一隐藏滚动条（桌面端日期条换行展示，窄屏横向滑动无可见滚动条）。 */
+.trip-render-host #app .sidehead .frow .chips{
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.trip-render-host #app .sidehead .frow .chips::-webkit-scrollbar{
+  display: none;
 }
 
 @media (min-width: 769px){

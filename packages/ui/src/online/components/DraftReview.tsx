@@ -1,26 +1,19 @@
 /**
  * 草稿评审信息卡（概览）。
  * ---------------------------------------------------------------
- * 只负责「这份草稿是否要确认、有哪些需要留意、版本冲突怎么比」；
- * 改动清单、行程视图与操作栏由页面编排。
+ * 只负责「这份草稿是否要确认、有哪些需要留意」；
+ * 改动清单、行程视图与操作栏由页面编排。冲突与合并说明只留在应用确认弹窗里。
  */
 import { describeDraftPlanSync, draftReviewIssues } from '@tripatlas/core';
 import type { DraftView } from '../types/drafts.js';
-import { DraftConflictNotice } from './DraftConflictNotice.js';
-
-/** 对比目标：基准版本 / 当前最新版本（冲突时看会覆盖什么）。 */
-export type DraftCompareTarget = 'base' | 'current';
 
 /** 评审信息卡属性。 */
 export interface DraftReviewProps {
   draft: DraftView;
-  currentVersionNo: number | null;
   /** 首版草稿（base_version_id 为 null）：没有“改前”，不展示基准对比。 */
   isFirstVersion: boolean;
   /** 与当前版本内容一致：无需采纳、不会升级版本。 */
   noChanges?: boolean;
-  compareTarget: DraftCompareTarget;
-  onCompareTargetChange: (target: DraftCompareTarget) => void;
   /** 点击某条可定位的留意事项 → 跳到逐日对比对应天。 */
   onSelectIssueDay?: (dayNo: number) => void;
 }
@@ -52,13 +45,10 @@ export function DraftReview({
   draft,
   isFirstVersion,
   noChanges = false,
-  compareTarget,
-  onCompareTargetChange,
   onSelectIssueDay,
 }: DraftReviewProps): JSX.Element {
   const visibleIssues = draftReviewIssues(draft.issues);
   const verdict = noChanges ? '没有差异' : visibleIssues.length === 0 ? '可以应用' : '需留意';
-  const conflict = draft.conflict;
   const status = statusLabel(draft.status);
   const planSyncText = describeDraftPlanSync(draft.plan_sync);
 
@@ -129,16 +119,6 @@ export function DraftReview({
           </ul>
         </details>
       ) : null}
-
-      {conflict && !isFirstVersion && draft.conflict_diff ? (
-        <DraftConflictNotice
-          baseVersionNo={conflict.base_version_no}
-          currentVersionNo={conflict.current_version_no}
-          compareTarget={compareTarget}
-          onCompareTargetChange={onCompareTargetChange}
-        />
-      ) : null}
-
     </section>
   );
 }

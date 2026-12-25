@@ -119,6 +119,8 @@ describe('分享页就绪态布局与地图入口', () => {
     expect(bar.closest('#trip-actions')).not.toBeNull();
     const toggle = screen.getByTestId('share-map-toggle');
     expect(toggle.classList.contains('ta-trip-map-toggle')).toBe(true);
+    expect(toggle.getAttribute('aria-label')).toBe('地图');
+    expect(toggle.querySelector('.ta-action-label')?.textContent).toBe('地图');
     expect([...bar.querySelectorAll('button')].map((button) => button.getAttribute('data-testid'))).toEqual([
       'share-map-toggle',
     ]);

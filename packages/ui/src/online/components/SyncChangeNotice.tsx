@@ -1,9 +1,9 @@
 /**
  * 全局同步变更提示。
  * ---------------------------------------------------------------
- * 同步收到远端变更（data-changed）时，在页面底部安全区上方显示一条非阻断、
- * 可自动消失且可手动关闭的悬浮提示，不占文档流、不跨页常驻；错误与冲突仍由
- * 同步面板和冲突入口持续呈现。Web 端未注入 `sync` 端口时不渲染任何内容。
+ * 同步收到远端变更（data-changed）时在页面底部安全区上方显示一条非阻断、可手动关闭的悬浮提示，
+ * 不占文档流、不跨页常驻：普通同步完成提示自动消退，共享计划被移除等警告保留到手动关闭；
+ * 错误与冲突仍由同步面板和冲突入口持续呈现。Web 端未注入 `sync` 端口时不渲染任何内容。
  */
 import { useEffect, useRef, useState } from 'react';
 import type { SyncChangeEvent } from '@tripatlas/core';
@@ -70,7 +70,7 @@ export function SyncChangeNotice(): JSX.Element | null {
           key={notice.id}
           open
           tone={notice.tone}
-          autoHideMs={SYNC_CHANGE_NOTICE_AUTO_HIDE_MS}
+          autoHideMs={notice.tone === 'warn' ? 0 : SYNC_CHANGE_NOTICE_AUTO_HIDE_MS}
           onClose={() => setNotice(null)}
           closeLabel="关闭同步提示"
           closeTestId="sync-change-notice-close"

@@ -70,6 +70,38 @@ describe('行程语义操作 applyTripOps', () => {
     expect(cleared.days[0]?.steps.filter((s, i) => effectiveStepSlot(cleared.days[0]!, i) === 'afternoon').every((s) => s.do === '自由安排')).toBe(true);
   });
 
+  it('setSlotText 多步骤时段拒绝段数或空段不匹配，不再静默沿用旧文案', () => {
+    const base = golden();
+    // 第 1 天下午有 2 个步骤：少一段、尾分号、多一段都必须明确失败，且不修改原行程。
+    const before = JSON.stringify(base);
+    expect(() =>
+      applyTripOps(base, [{ op: 'setSlotText', day_no: 1, slot: 'afternoon', text: '只写一段' }]),
+    ).toThrow(TripOpError);
+    expect(() =>
+      applyTripOps(base, [{ op: 'setSlotText', day_no: 1, slot: 'afternoon', text: '第一段；' }]),
+    ).toThrow(TripOpError);
+    expect(() =>
+      applyTripOps(base, [{ op: 'setSlotText', day_no: 1, slot: 'afternoon', text: '第一段；第二段；第三段' }]),
+    ).toThrow(TripOpError);
+    expect(JSON.stringify(base)).toBe(before);
+
+    // 两段一一对应时两步都换成新文案，重编译不会残留旧半步或重复。
+    const replaced = applyTripOps(base, [
+      { op: 'setSlotText', day_no: 1, slot: 'afternoon', text: '新第一段；新第二段' },
+    ]);
+    const afternoon = replaced.days[0]?.steps.filter((_, i) => effectiveStepSlot(replaced.days[0]!, i) === 'afternoon') ?? [];
+    expect(afternoon.map((step) => step.do)).toEqual(['新第一段', '新第二段']);
+    const rendered = compiled(replaced).view.days[0]?.slots.afternoon ?? '';
+    expect(rendered).toBe('新第一段；新第二段');
+    expect(rendered).not.toContain('标志门');
+
+    // 单步骤时段的「；」是正文标点，整段归该步骤。
+    const single = applyTripOps(base, [
+      { op: 'setSlotText', day_no: 1, slot: 'morning', text: '坐高铁；再打车去酒店' },
+    ]);
+    expect(single.days[0]?.steps[0]?.do).toBe('坐高铁；再打车去酒店');
+  });
+
   it('setMeal 支持改写文本、保留/删除费用与删除餐食', () => {
     const base = golden();
     const kept = applyTripOps(base, [{ op: 'setMeal', day_no: 1, slot: 'lunch', text: '土家腊肉饭' }]);

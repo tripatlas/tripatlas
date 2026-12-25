@@ -18,8 +18,9 @@ import IconButton from '@mui/material/IconButton';
 import { useOnlineServices } from '../services.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
-import { navigateBack } from '../lib/navigation.js';
+import { resolveBackTarget } from '../lib/navigation.js';
 import { Icon } from '../components/Icon.js';
+import { MapToggleButton } from '../components/MapToggleButton.js';
 import { TripSurface } from '../components/TripSurface.js';
 import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
 
@@ -65,7 +66,13 @@ export function ArchivePreviewPage(): JSX.Element {
 
   const handleBack = useCallback((): void => {
     if (!planId) return;
-    navigateBack(location, navigate, `/plans/${planId}/itinerary`);
+    const showAuto = (location.state as { archivesShowAuto?: boolean } | null)?.archivesShowAuto === true;
+    // 回到存档列表来源页并重新打开存档面板（保留自动存档展开状态）；直接打开无来源时回退到行程页并打开存档面板。
+    const target = resolveBackTarget(location, `/plans/${planId}/itinerary`, {
+      reopenArchives: true,
+      ...(showAuto ? { archivesShowAuto: true } : {}),
+    });
+    navigate(target.to, { replace: true, state: target.state });
   }, [location, navigate, planId]);
 
   // 渲染器写入宿主后重新解析 `#trip-actions` 槽位，保证地图按钮 Portal 到当前节点。
@@ -117,7 +124,7 @@ export function ArchivePreviewPage(): JSX.Element {
               重试
             </Button>
             <Button variant="outlined" size="small" onClick={handleBack} data-testid="archive-preview-back-error">
-              返回行程
+              返回存档
             </Button>
           </div>
         </div>
@@ -134,8 +141,8 @@ export function ArchivePreviewPage(): JSX.Element {
         <IconButton
           size="small"
           className="ta-back-button"
-          aria-label="返回"
-          title="返回"
+          aria-label="返回存档"
+          title="返回存档"
           onClick={handleBack}
           data-testid="archive-preview-back"
         >
@@ -169,27 +176,10 @@ export function ArchivePreviewPage(): JSX.Element {
         {actionSlot
           ? createPortal(
               <span className="ta-editbar" data-testid="archive-preview-edit-bar">
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<Icon name="map-pin" size={15} />}
-                  className="ta-trip-map-toggle"
-                  data-testid="archive-preview-map-toggle"
-                  aria-label="地图"
-                  title="地图"
+                <MapToggleButton
+                  testId="archive-preview-map-toggle"
                   onClick={() => setMapOpen(true)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  sx={{
-                    minHeight: 27,
-                    minWidth: 76,
-                    py: 0.125,
-                    px: 1,
-                    fontSize: 12,
-                    justifyContent: 'center',
-                  }}
-                >
-                  地图
-                </Button>
+                />
               </span>,
               actionSlot,
             )

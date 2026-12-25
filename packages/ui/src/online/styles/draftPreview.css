@@ -291,7 +291,9 @@
 
 /* 二级页签：与内容卡片统一的圆角分段控件，避免通栏白条与三层绿色实心按钮。 */
 .ta-workspace .ta-review-tabs{
+  position: sticky;
   top: 0;
+  z-index: 22;
   display: flex;
   gap: 2px;
   height: 50px;
@@ -365,8 +367,10 @@
   border-bottom: 1px solid var(--line);
 }
 
-.ta-workspace .ta-review-tabs ~ .ta-review-content .ta-itinerary-nav{
+/* 改后/当前与日期条吸在固定的「改动清单 / 逐日对比」页签下方，切换页签始终可点。 */
+.ta-workspace .ta-workspace__compare .ta-itinerary-nav{
   top: 50px;
+  z-index: 20;
 }
 
 .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar{
@@ -709,10 +713,6 @@
     border-bottom: 1px solid var(--line);
   }
 
-  .ta-workspace .ta-review-tabs ~ .ta-review-content .ta-itinerary-nav{
-    top: 50px;
-  }
-
   .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar{
     flex: none;
     width: auto;
@@ -901,7 +901,8 @@
 .ta-diff-changed{color:var(--ink)}
 @media (max-width:768px){
   .ta-workspace__compare-head{justify-content:flex-start}
-  .ta-compare-target{max-width:100%;overflow-x:auto}
+  .ta-compare-target{max-width:100%;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}
+  .ta-compare-target::-webkit-scrollbar{display:none}
   .ta-compare-target__btn{min-height:44px;padding:8px 2px}
   .ta-compare-target__btn + .ta-compare-target__btn{margin-left:16px}
   .ta-compare-target__btn--on::after{bottom:6px}

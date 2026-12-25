@@ -1,8 +1,8 @@
 /**
  * 页面级悬浮提示。
  * ---------------------------------------------------------------
- * - 非阻断状态/成功/提醒提示自动消失（缺省 4000ms，悬停或聚焦时暂停计时），不占文档流、不跨页常驻；
- * - 错误、冲突、带撤销等重要提示由调用方传 `autoHideMs={0}` 或使用 `danger` 语气保留到手动关闭或处理；
+ * - 非阻断状态/成功提示自动消失（缺省 4000ms，悬停或聚焦时暂停计时），不占文档流、不跨页常驻；
+ * - 警告、错误、冲突、带撤销等重要提示默认保留到手动关闭或处理（调用方可显式传 `autoHideMs` 覆盖）；
  * - 所有页面与全局同步提示通过 Portal 挂到同一个固定层（`.ta-floating-layer`），纵向堆叠，互不重叠；
  * - 样式全部在 global.css 的 `.ta-floating-layer` / `.ta-floating-notice` 中，使用共享 token。
  */
@@ -60,7 +60,7 @@ export function FloatingNotices({ children, testId }: FloatingNoticesProps): JSX
 export interface FloatingNoticeProps {
   open: boolean;
   tone?: FloatingTone;
-  /** 自动消失毫秒数；不传时非危险提示 4000ms、danger 保留到手动关闭；0 表示保留到手动关闭。 */
+  /** 自动消失毫秒数；不传时 info/success 4000ms、warn/danger 保留到手动关闭；0 表示保留到手动关闭。 */
   autoHideMs?: number;
   onClose?: () => void;
   action?: ReactNode;
@@ -86,7 +86,7 @@ export function FloatingNotice({
   closeRef.current = onClose;
   const [paused, setPaused] = useState(false);
 
-  const effectiveAutoHideMs = autoHideMs ?? (tone === 'danger' ? 0 : 4000);
+  const effectiveAutoHideMs = autoHideMs ?? (tone === 'info' || tone === 'success' ? 4000 : 0);
 
   useEffect(() => {
     if (!open) setPaused(false);

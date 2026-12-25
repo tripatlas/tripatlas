@@ -193,19 +193,24 @@ export function PlanListPage(): JSX.Element {
 
       <Snackbar
         open={undoId !== null}
-        autoHideDuration={10000}
+        autoHideDuration={null}
         onClose={() => setUndoId(null)}
         message="计划已删除"
         action={
-          <Button color="inherit" size="small" onClick={() => void handleUndo()}>
-            撤销
-          </Button>
+          <>
+            <Button color="inherit" size="small" onClick={() => void handleUndo()}>
+              撤销
+            </Button>
+            <Button color="inherit" size="small" onClick={() => setUndoId(null)}>
+              关闭
+            </Button>
+          </>
         }
       />
 
       <Snackbar
         open={deleteError !== null}
-        autoHideDuration={6000}
+        autoHideDuration={null}
         onClose={() => setDeleteError(null)}
         message={deleteError ?? ''}
         action={

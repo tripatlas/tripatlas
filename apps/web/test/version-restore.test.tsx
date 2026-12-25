@@ -179,12 +179,15 @@ function makeServices() {
   };
 }
 
-function renderPage(services: OnlineServices): void {
+function renderPage(
+  services: OnlineServices,
+  initialEntry: string = `/plans/${PLAN.id}/itinerary`,
+): void {
   render(
     <OnlineAuthProvider auth={AUTH}>
       <SessionProvider>
         <OnlineServicesProvider services={services}>
-          <MemoryRouter initialEntries={[`/plans/${PLAN.id}/itinerary`]}>
+          <MemoryRouter initialEntries={[initialEntry]}>
             <Routes>
               <Route path="/plans/:planId/itinerary" element={<PlanDetailPage />} />
               <Route path="/plans/:planId/archives/:versionId" element={<ArchivePreviewPage />} />
@@ -254,6 +257,50 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     expect(host.innerHTML).toContain('for="tab-trip"');
     expect(host.innerHTML).toContain('for="tab-cost"');
     expect(host.innerHTML).toContain('for="tab-stay"');
+    // 地图入口与共享画布同构：文字包在 .ta-action-label 里，窄屏 CSS 才能收成纯图标。
+    const mapToggle = await screen.findByTestId('archive-preview-map-toggle');
+    expect(mapToggle.getAttribute('aria-label')).toBe('地图');
+    expect(mapToggle.querySelector('.ta-action-label')?.textContent).toBe('地图');
+  });
+
+  it('从存档预览返回回到来源页并重新打开存档面板，保留自动存档展开状态且标记只消费一次', async () => {
+    const { services } = makeServices();
+    renderPage(services);
+
+    fireEvent.click(await screen.findByTestId('archives-open'));
+    await screen.findByTestId('archive-item-arc_named');
+    fireEvent.click(screen.getByTestId('archives-auto-toggle'));
+    await screen.findByTestId('archive-item-arc_auto');
+    fireEvent.click(screen.getByTestId('archive-view-arc_auto'));
+
+    await screen.findByTestId('archive-preview-page');
+    const back = await screen.findByTestId('archive-preview-back');
+    expect(back.getAttribute('aria-label')).toBe('返回存档');
+    expect(back.getAttribute('title')).toBe('返回存档');
+    fireEvent.click(back);
+
+    // 回到计划详情页并重新打开存档面板；自动存档分组保持展开。
+    await screen.findByTestId('archives-panel');
+    expect(await screen.findByTestId('archive-item-arc_auto')).toBeTruthy();
+    expect(screen.getByTestId('archive-item-arc_named')).toBeTruthy();
+
+    // 收起再关闭：不会因为残留的返回标记再次自动打开。
+    fireEvent.click(screen.getByTestId('archives-auto-toggle'));
+    await waitFor(() => expect(screen.queryByTestId('archive-item-arc_auto')).toBeNull());
+    fireEvent.click(screen.getByTestId('archives-close'));
+    await waitFor(() => expect(screen.queryByTestId('archives-panel')).toBeNull());
+  });
+
+  it('直接打开存档预览（无来源页）返回时兜底到行程页并打开存档面板', async () => {
+    const { services, getVersionDetail } = makeServices();
+    renderPage(services, `/plans/${PLAN.id}/archives/arc_named`);
+
+    await screen.findByTestId('archive-preview-page');
+    await waitFor(() => expect(getVersionDetail).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
+    fireEvent.click(screen.getByTestId('archive-preview-back'));
+
+    await screen.findByTestId('archives-panel');
+    expect(await screen.findByTestId('archive-item-arc_named')).toBeTruthy();
   });
 
   it('恢复存档调用 restoreArchive，并刷新当前行程 / 页头，显示恢复提示', async () => {

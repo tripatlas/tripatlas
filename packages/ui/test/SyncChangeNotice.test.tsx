@@ -85,6 +85,25 @@ describe('同步变更全局提示', () => {
     expect(screen.queryByTestId('sync-change-notice')).toBeNull();
   });
 
+  it('共享计划移除的警告提示不自动消失，保留到手动关闭', () => {
+    vi.useFakeTimers();
+    const stub = makeSync();
+    renderNotice(stub.sync);
+
+    stub.emit({ type: 'data-changed', planIds: ['a'], reason: 'purge', removedPlanIds: ['a', 'b'] });
+    const notice = screen.getByTestId('sync-change-notice');
+    expect(notice.getAttribute('data-tone')).toBe('warn');
+    expect(notice.textContent).toContain('2 个共享计划已从本机移除');
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(screen.queryByTestId('sync-change-notice')).not.toBeNull();
+
+    fireEvent.click(screen.getByTestId('sync-change-notice-close'));
+    expect(screen.queryByTestId('sync-change-notice')).toBeNull();
+  });
+
   it('不同同步结果使用对应文案，共享计划移除以警告样式提示', () => {
     const stub = makeSync();
     renderNotice(stub.sync);

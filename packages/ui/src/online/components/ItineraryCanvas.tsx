@@ -16,7 +16,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import Button from '@mui/material/Button';
 import {
   applyTripOps,
   opsForAddPlaceToDay,
@@ -36,7 +35,7 @@ import { TripSurface, type TripNodeDetail, type TripSurfaceProps } from './TripS
 import { AddPlaceSheet, type AddPlaceInput, type AddPlacePeriod } from './AddPlaceSheet.js';
 import { PlaceDetailPanel } from './PlaceDetailPanel.js';
 import { SegmentDetailPanel } from './SegmentDetailPanel.js';
-import { Icon } from './Icon.js';
+import { MapToggleButton } from './MapToggleButton.js';
 import { isSyntheticPlaceKey } from './coords/coordinateTargets.js';
 import type { CoordinatePoint } from './coords/CoordinatePickerDialog.js';
 import type { CoordinateSaveResult } from './coords/useCoordinatePick.js';
@@ -160,6 +159,7 @@ interface SelectedSegment {
  * @param props 见 {@link ItineraryCanvasProps}
  */
 export function ItineraryCanvas({
+  trip,
   data,
   canEdit,
   onApply,
@@ -194,6 +194,8 @@ export function ItineraryCanvas({
   /** 事件委托层与弹层回调总是读到当帧最新的数据与提交函数。 */
   const dataRef = useRef(data);
   dataRef.current = data;
+  const tripRef = useRef(trip);
+  tripRef.current = trip;
   const applyRef = useRef(onApply);
   applyRef.current = onApply;
 
@@ -229,8 +231,16 @@ export function ItineraryCanvas({
     const detach = attachInlineEdit(host, {
       enabled: true,
       getData: () => dataRef.current,
+      getTrip: () => tripRef.current,
       onTextCommit: (eid, text) =>
         applyRef.current((current) => applyTripOps(current, opsForTextEdit(current, eid, text))),
+      onStepTextsCommit: (updates) =>
+        applyRef.current((current) =>
+          applyTripOps(
+            current,
+            updates.map((item) => ({ op: 'setStepDo' as const, step_id: item.stepId, do: item.do })),
+          ),
+        ),
       onReorder: (dayNo, fromIndex, toIndex) => {
         try {
           applyRef.current((current) =>
@@ -388,28 +398,7 @@ export function ItineraryCanvas({
   const readonly = Boolean(readOnlyCoords);
 
   const mapButton = onMapOpen ? (
-    <Button
-        size="small"
-        variant="outlined"
-        startIcon={<Icon name="map-pin" size={15} />}
-        className="ta-trip-map-toggle"
-        data-testid={mapToggleTestId}
-        aria-label="地图"
-        title="地图"
-        onClick={() => onMapOpen?.()}
-        onMouseDown={(event) => event.preventDefault()}
-        sx={{
-          minHeight: 32,
-          height: 32,
-          minWidth: 64,
-          py: 0,
-          px: 1.25,
-          fontSize: 12.5,
-          justifyContent: 'center',
-        }}
-      >
-        <span className="ta-action-label">地图</span>
-      </Button>
+    <MapToggleButton testId={mapToggleTestId} onClick={() => onMapOpen()} />
   ) : null;
 
   const mapVisible = showMapToggle && onMapOpen && Boolean(mapButton);

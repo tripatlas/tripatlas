@@ -11,6 +11,27 @@ import type { NavigateFunction } from 'react-router-dom';
 /** 路由 state 中携带的来源路径栈。 */
 export interface OriginState {
   origin?: string[];
+  /** 从存档预览返回时请求来源页重新打开存档面板。 */
+  reopenArchives?: boolean;
+  /** 重新打开存档面板时恢复「自动存档」分组的展开状态。 */
+  archivesShowAuto?: boolean;
+}
+
+/** 返回目标的可选附加标记（随路由 state 交给来源页消费）。 */
+export interface BackTargetOptions {
+  reopenArchives?: boolean;
+  archivesShowAuto?: boolean;
+}
+
+/**
+ * 去掉路由 state 中的一个一次性标记；其余字段（如 origin 来源栈）原样保留。
+ * 全部清空时返回 `null`，便于 `navigate(..., { replace: true, state })` 清理。
+ */
+export function omitRouteStateKey(state: unknown, key: string): Record<string, unknown> | null {
+  if (!state || typeof state !== 'object') return null;
+  const rest: Record<string, unknown> = { ...(state as Record<string, unknown>) };
+  delete rest[key];
+  return Object.keys(rest).length > 0 ? rest : null;
 }
 
 /** 任意 location 形状（只关心路径、查询串与 state）。 */
@@ -55,13 +76,18 @@ export function navigateBack(
 export function resolveBackTarget(
   location: OriginLocation,
   fallback: string,
-): { to: string; state: { origin: string[] } } {
+  options: BackTargetOptions = {},
+): { to: string; state: OriginState } {
   const stack = originStackOf(location.state);
-  if (stack.length === 0) return { to: fallback, state: { origin: [] } };
+  const extra: OriginState = {
+    ...(options.reopenArchives ? { reopenArchives: true } : {}),
+    ...(options.archivesShowAuto ? { archivesShowAuto: true } : {}),
+  };
+  if (stack.length === 0) return { to: fallback, state: { origin: [], ...extra } };
   const last = stack[stack.length - 1] ?? fallback;
   return {
     to: last,
-    state: { origin: stack.slice(0, -1) },
+    state: { origin: stack.slice(0, -1), ...extra },
   };
 }
 

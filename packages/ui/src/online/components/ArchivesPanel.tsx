@@ -28,6 +28,10 @@ export interface ArchivesPanelProps {
   permissions: Permissions;
   /** 恢复存档后通知外层刷新当前行程与页头。 */
   onChanged: () => void;
+  /** 「自动存档」分组是否展开（受控：外层持有，便于从预览返回后恢复）。 */
+  showAuto: boolean;
+  /** 切换「自动存档」分组的展开状态。 */
+  onShowAutoChange: (showAuto: boolean) => void;
 }
 
 const TRIGGER_LABELS: Readonly<Record<string, string>> = {
@@ -71,6 +75,8 @@ export function ArchivesPanel({
   onClose,
   permissions,
   onChanged,
+  showAuto,
+  onShowAutoChange,
 }: ArchivesPanelProps): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
@@ -82,7 +88,6 @@ export function ArchivesPanel({
     [planId, services],
     open,
   );
-  const [showAuto, setShowAuto] = useState(false);
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -170,7 +175,9 @@ export function ArchivesPanel({
 
   const openPreview = (archive: ItineraryVersionSummary): void => {
     onClose();
-    navigate(`/plans/${planId}/archives/${archive.id}`, { state: buildOriginState(location) });
+    navigate(`/plans/${planId}/archives/${archive.id}`, {
+      state: { ...buildOriginState(location), archivesShowAuto: showAuto },
+    });
   };
 
   const handleRestore = async (): Promise<void> => {
@@ -395,7 +402,7 @@ export function ArchivesPanel({
               >
                 <button
                   type="button"
-                  onClick={() => setShowAuto((prev) => !prev)}
+                  onClick={() => onShowAutoChange(!showAuto)}
                   aria-expanded={showAuto}
                   data-testid="archives-auto-toggle"
                   className="ta-archives-auto__toggle"

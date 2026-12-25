@@ -17,7 +17,7 @@ import { OnlineApiError, useOnlineServices } from '../services.js';
 import { publicDtoToTrip } from '../lib/publicDto.js';
 import type { TabKey } from '@tripatlas/core/renderer';
 import type { OnlinePublicPlanDTO } from '../types/share.js';
-import { Icon } from '../components/Icon.js';
+import { MapToggleButton } from '../components/MapToggleButton.js';
 import { TripSurface } from '../components/TripSurface.js';
 
 /** 分享链接不含预算时只渲染行程与总览，不出现空的「预算」页签。 */
@@ -164,27 +164,7 @@ export function SharePage(): JSX.Element {
         {showMap && actionSlot
           ? createPortal(
               <span className="ta-editbar" data-testid="share-edit-bar">
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<Icon name="map-pin" size={15} />}
-                  className="ta-trip-map-toggle"
-                  data-testid="share-map-toggle"
-                  aria-label="地图"
-                  title="地图"
-                  onClick={() => setMapOpen(true)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  sx={{
-                    minHeight: 27,
-                    minWidth: 76,
-                    py: 0.125,
-                    px: 1,
-                    fontSize: 12,
-                    justifyContent: 'center',
-                  }}
-                >
-                  地图
-                </Button>
+                <MapToggleButton testId="share-map-toggle" onClick={() => setMapOpen(true)} />
               </span>,
               actionSlot,
             )

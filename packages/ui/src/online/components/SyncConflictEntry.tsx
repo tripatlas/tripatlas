@@ -8,6 +8,7 @@
 
 import { useState } from 'react';
 import Badge from '@mui/material/Badge';
+import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import Snackbar from '@mui/material/Snackbar';
@@ -110,9 +111,14 @@ export function SyncConflictEntry({ planId, syncBound }: SyncConflictEntryProps)
       </Stack>
       <Snackbar
         open={Boolean(syncError)}
-        autoHideDuration={3200}
+        autoHideDuration={null}
         message={`同步失败：${syncError}`}
         onClose={() => setSyncError('')}
+        action={
+          <Button color="inherit" size="small" onClick={() => setSyncError('')}>
+            关闭
+          </Button>
+        }
         sx={{ bottom: { xs: 76, sm: 24 } }}
       />
       <Snackbar

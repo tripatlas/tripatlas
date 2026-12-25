@@ -3,7 +3,7 @@
  * - 头部信息 / 操作、默认仅查看、点「编辑」进入编辑并自动保存（防抖、状态与重试）；
  * - 仅查看隐藏编辑 / 坐标入口，完成后恢复只读；
  * - 对比默认基准行程、可切当前行程、逐项「去修改」回可编辑模式；
- * - 漂移提示、无基准草稿、过期/已处理/无权限只读；
+ * - 基准只在对比页顶部选择一次、无基准草稿、过期/已处理/无权限只读；
  * - 草稿地图入口、丢弃确认与读取失败重试；草稿内不出现记一笔/分享/存档与版本号。
  */
 import type { ReactNode } from 'react';
@@ -512,6 +512,69 @@ describe('草稿工作台 · 对比', () => {
     expect(screen.getByTestId('preview-pane').textContent).toContain('云岭行程');
   });
 
+  it('定位改动清单后可从逐日对比切回：保留收起状态、滚动位置与定位标记', async () => {
+    renderWorkspace();
+    await screen.findByTestId('draft-workspace');
+    await screen.findByTestId('draft-apply-open');
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    await screen.findByTestId('draft-compare-result');
+
+    // 收起一个分组，稍后验证切到逐日对比再回来不会被重置。
+    fireEvent.click(screen.getByTestId('change-toggle-section-reminders'));
+    expect(
+      screen.getByTestId('change-toggle-section-reminders').getAttribute('aria-expanded'),
+    ).toBe('false');
+
+    const pane = screen.getByTestId('draft-compare-pane');
+    pane.scrollTop = 180;
+    fireEvent.click(screen.getByTestId('change-jump-day-1-0'));
+    expect(screen.getByTestId('draft-tab-itinerary').getAttribute('aria-selected')).toBe('true');
+    await screen.findByTestId('preview-pane');
+
+    // 从逐日对比直接切回清单：滚动位置、分组收起状态和刚才定位的条目都保留。
+    fireEvent.click(screen.getByTestId('draft-tab-changes'));
+    expect(screen.getByTestId('draft-tab-changes').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('draft-change-list')).toBeTruthy();
+    expect(pane.scrollTop).toBe(180);
+    expect(
+      screen.getByTestId('change-toggle-section-reminders').getAttribute('aria-expanded'),
+    ).toBe('false');
+    const locatedJump = screen.getByTestId('change-jump-day-1-0');
+    expect(locatedJump.closest('li')?.getAttribute('data-located')).toBe('true');
+    expect(locatedJump.closest('li')?.getAttribute('aria-current')).toBe('location');
+    expect(
+      screen.getByTestId('change-day-group-1').classList.contains('ta-change-group--located'),
+    ).toBe(true);
+
+    // 手动切换页签时两个视图各自记住滚动位置，再次进入逐日对比不跳回顶部。
+    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
+    await screen.findByTestId('preview-pane');
+    pane.scrollTop = 260;
+    fireEvent.click(screen.getByTestId('draft-tab-changes'));
+    expect(pane.scrollTop).toBe(180);
+    fireEvent.click(screen.getByTestId('draft-tab-itinerary'));
+    await screen.findByTestId('preview-pane');
+    expect(pane.scrollTop).toBe(260);
+  });
+
+  it('改动清单天分组标题点「看行程」进入逐日对比并定位该天，返回时标记该天分组', async () => {
+    renderWorkspace();
+    await screen.findByTestId('draft-workspace');
+    await screen.findByTestId('draft-apply-open');
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    await screen.findByTestId('draft-compare-result');
+
+    fireEvent.click(screen.getByTestId('change-day-1'));
+    expect(screen.getByTestId('draft-tab-itinerary').getAttribute('aria-selected')).toBe('true');
+    await screen.findByTestId('preview-pane');
+    expect(screen.getByTestId('day-jump-1').getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('draft-tab-changes'));
+    const group = screen.getByTestId('change-day-group-1');
+    expect(group.classList.contains('ta-change-group--located')).toBe(true);
+    expect(group.classList.contains('ta-change-group--active')).toBe(true);
+  });
+
   it('切换到当前行程对比：差异按当前行程计算，无差异时提示一致', async () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
@@ -547,24 +610,39 @@ describe('草稿工作台 · 对比', () => {
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('1');
   });
 
-  it('当前行程在草稿创建后有更新：显示漂移横幅并可跳到对比当前行程', async () => {
+  it('当前行程在草稿创建后有更新：不再弹漂移横幅，基准只在对比页顶部选择', async () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
-    const banner = await screen.findByTestId('draft-drift-banner');
-    expect(banner.textContent).toContain('当前行程在草稿创建后已有更新');
+    await screen.findByTestId('draft-apply-open');
+    expect(screen.queryByTestId('draft-drift-banner')).toBeNull();
+    expect(screen.queryByText(/当前行程在草稿创建后已有更新/)).toBeNull();
 
-    fireEvent.click(screen.getByTestId('draft-drift-compare-current'));
-    await screen.findByTestId('draft-compare-pane');
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    await screen.findByTestId('draft-compare-result');
+    expect(screen.queryByTestId('draft-review-conflict')).toBeNull();
+    expect(screen.queryByTestId('compare-target-current')).toBeNull();
+    expect(screen.queryByTestId('compare-target-base')).toBeNull();
+    expect(screen.getByTestId('draft-compare-base').getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('draft-compare-current'));
     expect(screen.getByTestId('draft-compare-current').getAttribute('aria-pressed')).toBe('true');
     expect(await screen.findByTestId('draft-compare-unchanged')).toBeTruthy();
   });
 
-  it('当前行程与基准版本一致时不显示漂移横幅', async () => {
+  it('当前行程与基准版本一致时也不显示漂移横幅，对比页不出现第二组基准按钮', async () => {
     vi.mocked(getActiveItinerary).mockResolvedValue(makeVersion('iv_5', 5, makeTrip()));
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
     await screen.findByTestId('draft-apply-open');
     expect(screen.queryByTestId('draft-drift-banner')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('draft-mode-compare'));
+    await screen.findByTestId('draft-compare-result');
+    expect(screen.queryByTestId('draft-review-conflict')).toBeNull();
+    expect(screen.queryByTestId('compare-target-current')).toBeNull();
+    expect(screen.queryByTestId('compare-target-base')).toBeNull();
+    expect(screen.getByTestId('draft-compare-base').textContent).toBe('创建时行程');
+    expect(screen.getByTestId('draft-compare-current').textContent).toBe('当前行程');
   });
 
   it('无基准草稿：只对比当前行程、基准按钮禁用，无当前行程时给出提示', async () => {
@@ -576,7 +654,7 @@ describe('草稿工作台 · 对比', () => {
     await screen.findByTestId('draft-workspace');
     await screen.findByTestId('draft-apply-open');
 
-    expect(screen.queryByTestId('draft-drift-banner')).toBeNull();
+    expect(screen.queryByTestId('draft-review-conflict')).toBeNull();
     fireEvent.click(screen.getByTestId('draft-mode-compare'));
     await screen.findByTestId('draft-compare-pane');
 

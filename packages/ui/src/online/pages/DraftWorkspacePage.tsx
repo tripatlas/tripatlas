@@ -5,7 +5,7 @@
  * - 对比：只读差异，默认对比创建草稿时的基准行程，可切到当前行程；每项可「去修改」。
  * - 草稿只写自己，不改当前行程；应用需预览、处理冲突并自动存档当前内容。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -33,7 +33,7 @@ import type { DiffTargets } from '@tripatlas/core/edit';
 import { PageHeader } from '../components/PageHeader.js';
 import { DraftPrivacyHint } from '../components/DraftPrivacyHint.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
-import { navigateBack } from '../lib/navigation.js';
+import { navigateBack, omitRouteStateKey } from '../lib/navigation.js';
 import '../styles/draftPreview.css';
 import type { DraftApplyResult, DraftView } from '../types/drafts.js';
 import type { ItineraryVersionDetail, Plan } from '../types/domain.js';
@@ -99,6 +99,17 @@ export function DraftWorkspacePage(): JSX.Element {
   const [jumpTargets, setJumpTargets] = useState<DiffTargets | null>(null);
   const [jumpKey, setJumpKey] = useState(0);
   const [resetKey, setResetKey] = useState(0);
+  /** 改动清单分组收起状态：宿主保存，切去逐日对比再回来不丢。 */
+  const [changesCollapsed, setChangesCollapsed] = useState<Record<string, boolean>>({});
+  /** 上次从清单定位的条目键，回到清单时高亮该项。 */
+  const [locatedChangeKey, setLocatedChangeKey] = useState<string | null>(null);
+  const comparePaneRef = useRef<HTMLDivElement | null>(null);
+  /** 改动清单 / 逐日对比各自的滚动位置；手动切回时恢复，避免每次都跳回顶部。 */
+  const compareScrollRef = useRef<{ changes: number; itinerary: number }>({
+    changes: 0,
+    itinerary: 0,
+  });
+  const pendingCompareScrollRef = useRef<{ view: 'changes' | 'itinerary'; top: number } | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [mapPicker, setMapPicker] = useState<{ placeKey: string | null } | null>(null);
   const [mapBusy, setMapBusy] = useState(false);
@@ -115,11 +126,11 @@ export function DraftWorkspacePage(): JSX.Element {
   const [applyOpen, setApplyOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [archivesOpen, setArchivesOpen] = useState(false);
+  const [archivesShowAuto, setArchivesShowAuto] = useState(false);
   const [discardConfirm, setDiscardConfirm] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [driftDismissed, setDriftDismissed] = useState(false);
   const [inactiveDismissed, setInactiveDismissed] = useState(false);
   const [noWriteDismissed, setNoWriteDismissed] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -163,6 +174,10 @@ export function DraftWorkspacePage(): JSX.Element {
     setCompareView('changes');
     setCompareDay(null);
     setJumpTargets(null);
+    setChangesCollapsed({});
+    setLocatedChangeKey(null);
+    compareScrollRef.current = { changes: 0, itinerary: 0 };
+    pendingCompareScrollRef.current = null;
     setMapPicker(null);
     setMapError(null);
     setMapBusy(false);
@@ -170,9 +185,9 @@ export function DraftWorkspacePage(): JSX.Element {
     setApplyOpen(false);
     setAiOpen(false);
     setArchivesOpen(false);
+    setArchivesShowAuto(false);
     setDiscardConfirm(false);
     setNotice(null);
-    setDriftDismissed(false);
     setInactiveDismissed(false);
     setJumpFocus(null);
     setDraft(null);
@@ -182,6 +197,17 @@ export function DraftWorkspacePage(): JSX.Element {
     setBaseError('');
     tripRef.current = null;
   }, [draftId]);
+
+  // 从存档预览返回：自动打开存档面板并恢复「自动存档」分组展开状态（放在重置 effect 之后执行）。
+  useEffect(() => {
+    const state = location.state as { reopenArchives?: boolean; archivesShowAuto?: boolean } | null;
+    if (state?.reopenArchives !== true) return;
+    setArchivesShowAuto(state.archivesShowAuto === true);
+    setArchivesOpen(true);
+    let nextState: unknown = omitRouteStateKey(location.state, 'reopenArchives');
+    nextState = omitRouteStateKey(nextState, 'archivesShowAuto');
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState });
+  }, [location.key, location.pathname, location.search, location.state, navigate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -501,10 +527,6 @@ export function DraftWorkspacePage(): JSX.Element {
     };
   }, [diff]);
 
-  const drifted = Boolean(
-    draft?.base_version_id && currentDetail && currentDetail.id !== draft.base_version_id,
-  );
-
   const jumpToEdit = (line?: DiffLine): void => {
     setMode('itinerary');
     if (permissions.can('itinerary:write') && actionable) setOnlyView(false);
@@ -569,6 +591,57 @@ export function DraftWorkspacePage(): JSX.Element {
       setJumpFocus(null);
     }
   }, [mode]);
+
+  // 手动切换「改动清单 / 逐日对比」时恢复该视图上次的滚动位置（定位跳转不走这里）。
+  useLayoutEffect(() => {
+    const pending = pendingCompareScrollRef.current;
+    if (!pending || pending.view !== compareView) return;
+    pendingCompareScrollRef.current = null;
+    const pane = comparePaneRef.current;
+    if (pane) pane.scrollTop = pending.top;
+  }, [compareView]);
+
+  /** 手动切换对比视图：记住当前滚动位置，回来时恢复。 */
+  const switchCompareView = (next: 'changes' | 'itinerary'): void => {
+    if (next === compareView) return;
+    const pane = comparePaneRef.current;
+    if (pane) compareScrollRef.current[compareView] = pane.scrollTop;
+    pendingCompareScrollRef.current = { view: next, top: compareScrollRef.current[next] };
+    if (next === 'itinerary') {
+      // 从页签进入逐日对比时按上次位置阅读，不沿用旧定位目标或天标记自动跳走。
+      setJumpTargets(null);
+      setCompareDay(null);
+      setResetKey((key) => key + 1);
+    }
+    setCompareView(next);
+  };
+
+  /** 进入逐日对比并定位到某天；清单来源时同时记住要回显高亮的分组/条目。 */
+  const jumpToChangeDay = (dayNo: number, locatedKey: string | null): void => {
+    const pane = comparePaneRef.current;
+    if (pane) compareScrollRef.current.changes = pane.scrollTop;
+    pendingCompareScrollRef.current = null;
+    setLocatedChangeKey(locatedKey);
+    setJumpTargets(null);
+    setJumpKey((key) => key + 1);
+    setCompareDay(dayNo);
+    setResetKey((key) => key + 1);
+    setCompareView('itinerary');
+  };
+
+  /** 改动清单里某条「定位」：记住来源滚动位置与条目，跳到逐日对比的目标位置。 */
+  const jumpToChangeTarget = (targets: DiffTargets, locatedKey: string): void => {
+    const pane = comparePaneRef.current;
+    if (pane) compareScrollRef.current.changes = pane.scrollTop;
+    pendingCompareScrollRef.current = null;
+    setLocatedChangeKey(locatedKey);
+    setJumpTargets(targets);
+    setJumpKey((key) => key + 1);
+    setCompareView('itinerary');
+    setResetKey((key) => key + 1);
+    const target = targets.after ?? targets.before;
+    if (target?.kind === 'day' || target?.kind === 'segment') setCompareDay(target.day_no);
+  };
 
   const loadingShell = (
     <div className="ta-workspace ta-workspace--center" data-testid="draft-workspace-loading">
@@ -754,6 +827,7 @@ export function DraftWorkspacePage(): JSX.Element {
           <div
             className="ta-review-page ta-workspace__compare"
             data-testid="draft-compare-pane"
+            ref={comparePaneRef}
           >
             <div className="ta-workspace__compare-head">
               <div className="ta-compare-target" role="group" aria-label="对比基准">
@@ -762,7 +836,10 @@ export function DraftWorkspacePage(): JSX.Element {
                   className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
                   aria-pressed={effectiveTarget === 'base'}
                   disabled={!draft.base_version_id}
-                  onClick={() => setCompareTarget('base')}
+                  onClick={() => {
+                    setCompareTarget('base');
+                    setLocatedChangeKey(null);
+                  }}
                   data-testid="draft-compare-base"
                 >
                   创建时行程
@@ -771,7 +848,10 @@ export function DraftWorkspacePage(): JSX.Element {
                   type="button"
                   className={`ta-compare-target__btn${effectiveTarget === 'current' ? ' ta-compare-target__btn--on' : ''}`}
                   aria-pressed={effectiveTarget === 'current'}
-                  onClick={() => setCompareTarget('current')}
+                  onClick={() => {
+                    setCompareTarget('current');
+                    setLocatedChangeKey(null);
+                  }}
                   data-testid="draft-compare-current"
                 >
                   当前行程
@@ -800,15 +880,9 @@ export function DraftWorkspacePage(): JSX.Element {
 
             <DraftReview
               draft={draft}
-              currentVersionNo={null}
               isFirstVersion={!draft.base_version_id}
               noChanges={Boolean(diff && !diff.has_changes)}
-              compareTarget={effectiveTarget}
-              onCompareTargetChange={(next) => setCompareTarget(next)}
-              onSelectIssueDay={(dayNo) => {
-                setCompareView('itinerary');
-                setCompareDay(dayNo);
-              }}
+              onSelectIssueDay={(dayNo) => jumpToChangeDay(dayNo, null)}
             />
 
             <DraftGeometryPanel
@@ -835,7 +909,7 @@ export function DraftWorkspacePage(): JSX.Element {
                     role="tab"
                     aria-selected={compareView === 'changes'}
                     className={`ta-review-tab${compareView === 'changes' ? ' ta-review-tab--on' : ''}`}
-                    onClick={() => setCompareView('changes')}
+                    onClick={() => switchCompareView('changes')}
                     data-testid="draft-tab-changes"
                   >
                     改动清单
@@ -846,10 +920,7 @@ export function DraftWorkspacePage(): JSX.Element {
                     role="tab"
                     aria-selected={compareView === 'itinerary'}
                     className={`ta-review-tab${compareView === 'itinerary' ? ' ta-review-tab--on' : ''}`}
-                    onClick={() => {
-                      setCompareView('itinerary');
-                      setResetKey((key) => key + 1);
-                    }}
+                    onClick={() => switchCompareView('itinerary')}
                     data-testid="draft-tab-itinerary"
                   >
                     逐日对比
@@ -886,15 +957,13 @@ export function DraftWorkspacePage(): JSX.Element {
                   <DraftChangeList
                     diff={diff}
                     activeDay={compareDay}
-                    onSelectDay={(dayNo) => setCompareDay(dayNo)}
-                    onJump={(targets) => {
-                      setJumpTargets(targets);
-                      setJumpKey((key) => key + 1);
-                      setCompareView('itinerary');
-                      setResetKey((key) => key + 1);
-                      const target = targets.after ?? targets.before;
-                      if (target?.kind === 'day' || target?.kind === 'segment') setCompareDay(target.day_no);
-                    }}
+                    collapsed={changesCollapsed}
+                    onToggleCollapsed={(id) =>
+                      setChangesCollapsed((prev) => ({ ...prev, [id]: !prev[id] }))
+                    }
+                    locatedKey={locatedChangeKey}
+                    onSelectDay={jumpToChangeDay}
+                    onJump={jumpToChangeTarget}
                   />
                 ) : targetDetail ? (
                   <DraftItineraryView
@@ -1009,6 +1078,8 @@ export function DraftWorkspacePage(): JSX.Element {
         onChanged={() => {
           setReloadKey((key) => key + 1);
         }}
+        showAuto={archivesShowAuto}
+        onShowAutoChange={setArchivesShowAuto}
       />
 
       <Dialog
@@ -1087,7 +1158,7 @@ export function DraftWorkspacePage(): JSX.Element {
         <FloatingNotice
           open={!actionable && !inactiveDismissed}
           tone={statusLabel === '已过期' ? 'danger' : 'info'}
-          autoHideMs={statusLabel === '已过期' ? 0 : 5000}
+          autoHideMs={0}
           onClose={() => setInactiveDismissed(true)}
           closeTestId="draft-inactive-notice-close"
           testId="draft-inactive-notice"
@@ -1101,37 +1172,11 @@ export function DraftWorkspacePage(): JSX.Element {
         <FloatingNotice
           open={actionable && !permissions.can('itinerary:write') && !noWriteDismissed}
           tone="info"
-          autoHideMs={6000}
+          autoHideMs={0}
           onClose={() => setNoWriteDismissed(true)}
           testId="draft-no-write-notice"
         >
           当前账号只可查看此草稿，没有编辑或应用到当前行程的权限。
-        </FloatingNotice>
-        <FloatingNotice
-          open={drifted && !driftDismissed && mode === 'itinerary'}
-          tone="warn"
-          autoHideMs={6000}
-          onClose={() => setDriftDismissed(true)}
-          testId="draft-drift-banner"
-          closeTestId="draft-drift-dismiss"
-          action={
-            draft.base_version_id ? (
-              <Button
-                size="small"
-                variant="text"
-                onClick={() => {
-                  setMode('compare');
-                  setCompareTarget('current');
-                  setDriftDismissed(true);
-                }}
-                data-testid="draft-drift-compare-current"
-              >
-                对比当前行程
-              </Button>
-            ) : undefined
-          }
-        >
-          当前行程在草稿创建后已有更新，应用时会自动合并；冲突由你选择。
         </FloatingNotice>
         <FloatingNotice
           open={notice !== null}

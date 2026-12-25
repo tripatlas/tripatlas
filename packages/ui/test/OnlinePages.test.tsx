@@ -115,7 +115,7 @@ describe('在线共享页面通过注入服务完成用例', () => {
     expect(error.textContent).toContain('邀请链接已过期或已失效');
   });
 
-  it('计划列表通过注入服务加载、删除并在 10 秒内撤销恢复', async () => {
+  it('计划列表通过注入服务加载、删除后可撤销恢复', async () => {
     const plan = {
       id: 'p1',
       title: '成都四日',

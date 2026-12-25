@@ -425,28 +425,35 @@ function applyOne(trip: Trip, op: TripOp): void {
         if (effectiveStepSlot(day, i) === op.slot) indices.push(i);
       }
       if (indices.length === 0) return;
-      const parts = String(op.text ?? '')
-        .split('；')
-        .map((part) => part.trim());
-      if (parts.length === 1 && parts[0] === '') {
+      const rawText = String(op.text ?? '').trim();
+      if (rawText === '') {
         // 清空该时段：保留结构（步骤不能没有 do），把每个步骤正文置为「自由安排」
         for (const i of indices) (day.steps[i] as TripStep).do = '自由安排';
         return;
       }
-      const assigned: string[] = [];
-      for (let k = 0; k < indices.length; k += 1) {
-        const raw = (k < parts.length ? parts[k] : parts[parts.length - 1]) ?? '';
-        assigned.push(raw);
-      }
-      // 多出来的片段并入最后一个步骤
-      if (parts.length > indices.length) {
-        const extra = parts.slice(indices.length - 1).join('；');
-        assigned[assigned.length - 1] = extra;
+      const parts = rawText.split('；').map((part) => part.trim());
+      let assigned: string[];
+      if (indices.length === 1) {
+        // 单个步骤没有分段歧义：整段文案（含自然出现的「；」）都属于该步骤。
+        assigned = [rawText];
+      } else {
+        // 多个步骤必须逐段与步骤一一对应；段数或空段不匹配时明确拒绝，
+        // 不再把空段跳过或把旧文案留给未覆盖的步骤（重编译后旧文案会重新拼回末尾）。
+        if (parts.length !== indices.length) {
+          throw new TripOpError(
+            `该时段有 ${indices.length} 个步骤，需用「；」分成 ${indices.length} 段逐段填写（当前 ${parts.length} 段）`,
+          );
+        }
+        if (parts.some((part) => part === '')) {
+          throw new TripOpError(`该时段有 ${indices.length} 个步骤，每段步骤正文都不能为空`);
+        }
+        assigned = parts;
       }
       for (let k = 0; k < indices.length; k += 1) {
         const i = indices[k] as number;
         const step = day.steps[i] as TripStep;
-        let text = (assigned[k] ?? '').trim();
+        const raw = (assigned[k] ?? '').trim();
+        let text = raw;
         const place = trip.places[step.place];
         const display = displayPlaceName(place, step.place);
         const original = place?.name ?? step.place;
@@ -456,7 +463,8 @@ function applyOne(trip: Trip, op: TripOp): void {
             text = text.slice(0, -suffix.length).trim();
           }
         }
-        if (text) step.do = text;
+        // 只写了自动后缀时保留原输入，绝不留下空步骤或沿用旧值。
+        step.do = text || raw;
       }
       return;
     }

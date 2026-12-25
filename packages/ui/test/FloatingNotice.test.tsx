@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * 页面级悬浮提示：
- * - 非危险提示默认自动消失且悬停暂停计时，danger 保留到手动关闭；
+ * - info / success 默认自动消失且悬停暂停计时，warn / danger 默认保留到手动关闭；
  * - 多个页面的提示分组 Portal 到同一个固定层，纵向堆叠而不是互相重叠。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,18 +14,22 @@ afterEach(() => {
 });
 
 describe('FloatingNotice', () => {
-  it('未显式指定 autoHideMs 时 info / warn 默认自动关闭，danger 保留到手动关闭', () => {
+  it('未显式指定 autoHideMs 时 info / success 自动关闭，warn / danger 保留到手动关闭', () => {
     vi.useFakeTimers();
     const closeInfo = vi.fn();
+    const closeSuccess = vi.fn();
     const closeWarn = vi.fn();
     const closeDanger = vi.fn();
     render(
       <>
         <FloatingNotice open tone="info" onClose={closeInfo} testId="notice-info">
+          云端同步中
+        </FloatingNotice>
+        <FloatingNotice open tone="success" onClose={closeSuccess} testId="notice-success">
           已保存
         </FloatingNotice>
         <FloatingNotice open tone="warn" onClose={closeWarn} testId="notice-warn">
-          当前行程已有更新
+          部分共享计划已从本机移除
         </FloatingNotice>
         <FloatingNotice open tone="danger" onClose={closeDanger} testId="notice-danger">
           保存失败
@@ -37,15 +41,20 @@ describe('FloatingNotice', () => {
       vi.advanceTimersByTime(4000);
     });
     expect(closeInfo).toHaveBeenCalledTimes(1);
-    expect(closeWarn).toHaveBeenCalledTimes(1);
+    expect(closeSuccess).toHaveBeenCalledTimes(1);
+    expect(closeWarn).not.toHaveBeenCalled();
     expect(closeDanger).not.toHaveBeenCalled();
 
     act(() => {
       vi.advanceTimersByTime(20000);
     });
+    expect(closeWarn).not.toHaveBeenCalled();
     expect(closeDanger).not.toHaveBeenCalled();
+    const warn = screen.getByTestId('notice-warn');
     const danger = screen.getByTestId('notice-danger');
+    fireEvent.click(warn.querySelector('button')!);
     fireEvent.click(danger.querySelector('button')!);
+    expect(closeWarn).toHaveBeenCalledTimes(1);
     expect(closeDanger).toHaveBeenCalledTimes(1);
   });
 

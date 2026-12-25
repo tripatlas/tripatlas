@@ -34,6 +34,7 @@ import { useTabSlide } from '../hooks/useTabSlide.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { copyText } from '../lib/clipboard.js';
+import { omitRouteStateKey } from '../lib/navigation.js';
 import { resolveShareUrl } from '../host.js';
 import { Icon } from '../components/Icon.js';
 import { AiDrawer } from '../components/AiDrawer.js';
@@ -70,6 +71,8 @@ export function PlanDetailPage(): JSX.Element {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   /** 存档面板（命名存档 / 自动存档）。 */
   const [archivesOpen, setArchivesOpen] = useState(false);
+  /** 存档面板「自动存档」分组是否展开（从预览返回时恢复）。 */
+  const [archivesShowAuto, setArchivesShowAuto] = useState(false);
   /** 从草稿工作台应用成功后带回的提示（撤销应用 / 查看自动存档）。 */
   const [itineraryNotice, setItineraryNotice] = useState<{ text: string; undoAutoArchiveId?: string | null } | null>(() => {
     const state = location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } } | null;
@@ -79,12 +82,29 @@ export function PlanDetailPage(): JSX.Element {
   const [undoingApply, setUndoingApply] = useState(false);
 
   useEffect(() => {
-    const state = location.state as { itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null } } | null;
+    const state = location.state as {
+      itineraryNotice?: { text?: string; undoAutoArchiveId?: string | null };
+      reopenArchives?: boolean;
+      archivesShowAuto?: boolean;
+    } | null;
     const incoming = state?.itineraryNotice;
-    if (!incoming?.text) return;
-    setItineraryNotice({ text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId });
-    // 提示已消费：清掉路由 state，返回/刷新不重复弹出。
-    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    const reopenArchives = state?.reopenArchives === true;
+    if (!incoming?.text && !reopenArchives) return;
+    if (incoming?.text) {
+      setItineraryNotice({ text: incoming.text, undoAutoArchiveId: incoming.undoAutoArchiveId });
+    }
+    if (reopenArchives) {
+      setArchivesShowAuto(state?.archivesShowAuto === true);
+      setArchivesOpen(true);
+    }
+    // 一次性标记已消费：只清用过的 key，保留 origin 来源栈，返回/刷新不重复弹出。
+    let nextState: unknown = location.state;
+    if (incoming?.text) nextState = omitRouteStateKey(nextState, 'itineraryNotice');
+    if (reopenArchives) {
+      nextState = omitRouteStateKey(nextState, 'reopenArchives');
+      nextState = omitRouteStateKey(nextState, 'archivesShowAuto');
+    }
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState });
   }, [location.key, location.pathname, location.search, location.state, navigate]);
 
   const handleUndoApply = async (): Promise<void> => {
@@ -523,6 +543,8 @@ export function PlanDetailPage(): JSX.Element {
           reloadPlan();
           void reloadPendingDrafts();
         }}
+        showAuto={archivesShowAuto}
+        onShowAutoChange={setArchivesShowAuto}
       />
 
       <FloatingNotices>
