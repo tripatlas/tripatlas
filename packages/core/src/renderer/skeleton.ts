@@ -554,7 +554,7 @@ export function renderSkeleton(
     `<button id="sidetoggle" type="button" data-sk="sidetoggle" title="收起侧边栏" aria-label="收起或展开侧边栏">▾ 收起</button>` +
     `<h1>${escapeHtml(data.title)}</h1>` +
     `<p class="tripsub">${escapeHtml(tripSub)}</p>` +
-    `<div class="tabsrow" data-sk="tabs"><div class="tabs" role="tablist">${tabLabels.join('')}</div></div>` +
+    `<div class="tabsrow" data-sk="tabs"><div class="tabs" role="tablist" aria-label="行程视图">${tabLabels.join('')}</div></div>` +
     (hasTrip ? tripFilters + tripActions : '') +
     (hasCost ? costFilters : '') +
     `</div>` +

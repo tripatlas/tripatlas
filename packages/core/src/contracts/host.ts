@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 共享 UI 宿主端口：剪贴板、文件保存与外链基址由宿主注入实现。
  * 页面与共享库不直接调用 navigator.clipboard、DOM 下载或 window.location.origin。
  */
@@ -13,6 +13,27 @@ export interface OverlayHistoryPort {
   back(): void;
   /** 订阅历史回退事件（popstate），返回取消订阅函数。 */
   subscribe(listener: () => void): () => void;
+}
+
+/** 路由返回解析器：返回 true 表示已消费本次返回，false 交给宿主继续处理（历史回退/退出）。 */
+export type BackRouteResolver = () => boolean | Promise<boolean>;
+
+/**
+ * 集中式返回/硬件返回端口。
+ * 宿主按固定顺序处理：键盘 → 模态层 LIFO → 地图浮层历史 → 路由 resolver → 历史回退 → 退出。
+ * 共享 UI 只通过该端口注册模态层、查询历史游标与执行多步回退，不直接触碰 window.history。
+ */
+export interface BackHandlerPort {
+  /** 注册一个打开的模态层，返回注销函数；同一 id 重复注册时只保留最新关闭回调。 */
+  pushLayer(id: string, close: () => void): () => void;
+  /** 注册路由级返回解析器（null 清除）。 */
+  setRouteResolver(resolver: BackRouteResolver | null): void;
+  /** 消费一次系统返回键；实现必须单飞，避免连续按键跨层/多退历史。 */
+  dispatchBack(): Promise<void>;
+  /** 当前路由历史游标（可用于判断是否存在可回退的上一条目）。 */
+  historyIdx(): number;
+  /** 相对当前历史游标跳转（支持 go(-N) 一次回退多层）。 */
+  go(delta: number): void;
 }
 
 export interface UiHostPort {
@@ -33,6 +54,12 @@ export interface UiHostPort {
   reloadApp?: () => void;
   /** 浮层历史端口；未注入时浮层关闭不写历史，直接回调关闭。 */
   overlayHistory?: OverlayHistoryPort;
+  /** 集中式返回端口；未注入时由共享 UI 兜底维护模态层栈。 */
+  backHandler?: BackHandlerPort;
   /** 当前地址 hash（供页面内锚点定位；未注入时返回空串）。 */
   getLocationHash?: () => string;
+  /** 仅替换当前地址 hash，不新增历史条目（用于能力档案规范化重定向）。 */
+  replaceUrlHash?: (hash: string) => void;
+  /** 注册 beforeunload 尽力提示；返回注销函数。 */
+  registerBeforeUnloadGuard?: (shouldWarn: () => boolean) => () => void;
 }
