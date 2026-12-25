@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   buildBulkPlanBackup,
   buildDuplicatePlanBackup,
+  ensureGlobalShellThenTab,
   isEmulatorDevice,
   mutateDbForUpgradeFailure,
   parseArgs,
@@ -143,5 +144,54 @@ describe('设备冒烟故障注入辅助', () => {
       '/dev/block/dm-1   5898240  1234567   4663673  21% /data\n';
     expect(parseDfAvailableKb(output)).toBe(4663673);
     expect(parseDfAvailableKb('')).toBe(0);
+  });
+});
+
+describe('设备冒烟全局壳导航辅助', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function makeEvaluate(): (expression: string) => Promise<unknown> {
+    return async (expression) => new Function(`return (${expression})`)() as unknown;
+  }
+
+  it('从工作区经 workspace-back 回到全局壳后再从 current-user 进入设置', async () => {
+    document.body.innerHTML = '<div data-testid="plan-workspace"><button data-testid="workspace-back">返回</button></div>';
+    const clicks: string[] = [];
+    document.querySelector('[data-testid="workspace-back"]')?.addEventListener('click', () => {
+      clicks.push('workspace-back');
+      document.body.innerHTML = `
+        <nav class="ta-tabbar">
+          <a id="tab-plans" href="#/plans">我的计划</a>
+          <a id="tab-templates" href="#/templates">生成行程</a>
+        </nav>
+        <a data-testid="current-user" id="current-user" href="#/settings" aria-label="设置">设置</a>
+      `;
+      document.querySelector('[data-testid="current-user"]')?.addEventListener('click', () => clicks.push('current-user'));
+    });
+
+    await expect(ensureGlobalShellThenTab(makeEvaluate(), '设置')).resolves.toBe(true);
+    expect(clicks).toEqual(['workspace-back', 'current-user']);
+  });
+
+  it('从资料页经 profile-back 回到全局壳后按底栏标签切到我的计划', async () => {
+    document.body.innerHTML = '<div class="ta-focus-shell"><button data-testid="profile-back">返回</button></div>';
+    const clicks: string[] = [];
+    document.querySelector('[data-testid="profile-back"]')?.addEventListener('click', () => {
+      clicks.push('profile-back');
+      document.body.innerHTML = `
+        <nav class="ta-tabbar">
+          <a id="tab-plans" href="#/plans">我的计划</a>
+          <a id="tab-templates" href="#/templates">生成行程</a>
+        </nav>
+        <a data-testid="current-user" id="current-user" href="#/settings" aria-label="设置">设置</a>
+      `;
+      document.querySelector('#tab-plans')?.addEventListener('click', () => clicks.push('tab-plans'));
+      document.querySelector('[data-testid="current-user"]')?.addEventListener('click', () => clicks.push('current-user'));
+    });
+
+    await expect(ensureGlobalShellThenTab(makeEvaluate(), '我的计划')).resolves.toBe(true);
+    expect(clicks).toEqual(['profile-back', 'tab-plans']);
   });
 });

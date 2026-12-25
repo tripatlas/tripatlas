@@ -15,6 +15,8 @@ export interface InstallSyncTriggersOptions {
   readonly subscribeLocalChange?: (listener: () => void) => () => void;
   /** 测试注入：订阅应用前后台切换；默认走 Capacitor App。 */
   readonly subscribeAppState?: (listener: (isActive: boolean) => void) => () => void;
+  /** 任一触发时机（前台/网络恢复/本地变更/定时）到达时回调，用于刷新运行时能力与会话。 */
+  readonly onTrigger?: (reason: AutoSyncReason) => void;
   /** 前台定时同步间隔（毫秒）；<=0 关闭定时同步。 */
   readonly intervalMs?: number;
   /** 本地写入去抖时长（毫秒）。 */
@@ -97,6 +99,11 @@ export function installSyncTriggers(options: InstallSyncTriggersOptions): () => 
   }
 
   function trigger(reason: AutoSyncReason): Promise<void> {
+    try {
+      options.onTrigger?.(reason);
+    } catch {
+      // 回调仅用于辅助刷新，不影响同步触发主流程。
+    }
     if (!canAutoSync()) {
       if (reason === 'local-change') pendingLocalChange = false;
       return Promise.resolve();

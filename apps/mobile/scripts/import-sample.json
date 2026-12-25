@@ -1,0 +1,118 @@
+{
+  "v": 1,
+  "title": "导入示例行程",
+  "places": {
+    "p1": {
+      "name": "长水机场",
+      "type": "airport",
+      "city": "大理",
+      "coords": {
+        "lat": 25.6,
+        "lng": 100.2
+      }
+    },
+    "p2": {
+      "name": "听松客栈",
+      "type": "hotel",
+      "city": "大理",
+      "coords": {
+        "lat": 25.65,
+        "lng": 100.18
+      }
+    },
+    "p3": {
+      "name": "洱海生态廊道",
+      "type": "spot",
+      "city": "大理",
+      "rating": {
+        "verdict": "值得去"
+      },
+      "coords": {
+        "lat": 25.7,
+        "lng": 100.2
+      }
+    },
+    "p4": {
+      "name": "杭州萧山机场",
+      "type": "airport",
+      "city": "杭州",
+      "coords": {
+        "lat": 30.23,
+        "lng": 120.43
+      }
+    }
+  },
+  "days": [
+    {
+      "title": "D1 抵达大理",
+      "steps": [
+        {
+          "id": "s1",
+          "place": "p1",
+          "slot": "morning",
+          "do": "飞往大理",
+          "move": {
+            "mode": "air",
+            "how": "飞机 杭州→大理"
+          }
+        },
+        {
+          "id": "s2",
+          "place": "p2",
+          "slot": "afternoon",
+          "do": "入住客栈"
+        },
+        {
+          "id": "s3",
+          "place": "p2",
+          "slot": "evening",
+          "do": "古城夜游"
+        }
+      ],
+      "meals": {
+        "lunch": {
+          "text": "米线"
+        }
+      },
+      "night": {
+        "area": "p2",
+        "cost": {
+          "low": 100,
+          "high": 200,
+          "basis": "per_group"
+        }
+      },
+      "note": "带外套"
+    },
+    {
+      "title": "D2 环洱海",
+      "steps": [
+        {
+          "id": "s4",
+          "place": "p3",
+          "slot": "morning",
+          "do": "环湖骑行",
+          "move": {
+            "mode": "taxi",
+            "how": "打车去洱海"
+          }
+        },
+        {
+          "id": "s5",
+          "place": "p4",
+          "slot": "evening",
+          "do": "返回杭州",
+          "move": {
+            "mode": "air",
+            "how": "飞机 大理→杭州"
+          }
+        }
+      ],
+      "meals": {
+        "dinner": {
+          "text": "烤鱼"
+        }
+      }
+    }
+  ]
+}

@@ -169,8 +169,10 @@ describe('Android 本地共享 UI 服务适配器', () => {
 
     const detail = await services.plans.getPlan(created.id);
     expect(detail?.preferences).toEqual(['美食', '人文']);
+    expect(detail?.owner_user_id).toBe('local-owner');
     const record = await services.plans.getPlanRecord(created.id);
     expect(record?.notes).toBe('慢节奏');
+    expect(record?.owner_user_id).toBe('local-owner');
 
     await services.plans.updatePlan(created.id, { title: '成都乐山四日', preferences: ['美食'] });
     const updated = await services.plans.getPlan(created.id);
@@ -492,7 +494,11 @@ describe('Android 本地共享 UI 服务适配器', () => {
     } as unknown as Parameters<typeof createLocalUiServices>[0]['sync'];
     const services = createLocalUiServices({ app, store, sync });
     expect((await services.plans.getPlan(created.id))?.sync_bound).toBe(true);
+    expect((await services.plans.getPlan(created.id))?.owner_user_id).toBeTruthy();
     expect((await services.plans.getPlanRecord(created.id))?.sync_bound).toBe(true);
+    expect((await services.plans.getPlanRecord(created.id))?.owner_user_id).toBe(
+      (await services.plans.getPlan(created.id))?.owner_user_id,
+    );
 
     await services.members.addAnonymousMember(created.id, { displayName: '匿名同行', role: 'participant' });
     const members = await services.members.listMembers(created.id);

@@ -84,6 +84,7 @@ function toCorePlanForm(form: OnlinePlanForm): CorePlanForm {
 function toUiPlanDetail(plan: Plan, syncBound = false): OnlinePlanDetail {
   return {
     id: plan.id,
+    owner_user_id: plan.owner_user_id,
     title: plan.title,
     origin: plan.origin,
     destinations: plan.destinations,
@@ -500,6 +501,8 @@ export function createLocalUiServices({ app, store, sync }: LocalUiServicesDeps)
             value: candidate.value,
             ...(candidate.valueHash ? { valueHash: candidate.valueHash } : {}),
           })),
+          resolvable: view.canResolve,
+          ...(view.canResolve ? {} : { unresolvableReasonText: view.resolutionHint }),
         }));
     },
     async resolveSyncConflict(planId, conflictId, resolution: OnlineSyncConflictResolution) {

@@ -5,7 +5,10 @@ import { createRoot } from 'react-dom/client';
 
 import {
   OnlineApp,
+  createBackHandlerController,
   createOnlineRouter,
+  flushRegisteredEditors,
+  getHostPort,
   setHostPort,
   setMapCredentialProvider,
   type OnlineServices,
@@ -46,19 +49,57 @@ function MobileOnlineRoot({
   useEffect(() => {
     const sync = services.sync;
     if (!sync) return undefined;
-    return sync.subscribe((event) => {
+    let disposed = false;
+    let running = false;
+    let queued = false;
+    const bumpWhenClean = (): void => {
+      if (disposed) return;
+      if (running) {
+        queued = true;
+        return;
+      }
+      running = true;
+      void (async () => {
+        let ok = false;
+        try {
+          // 同步完成触发内容重挂前，先 flush 草稿/行程等已登记的脏编辑器；失败则延后重挂。
+          ok = await flushRegisteredEditors();
+        } catch {
+          ok = false;
+        }
+        if (disposed) return;
+        running = false;
+        if (ok) {
+          setSyncRevision((value) => value + 1);
+          if (queued) {
+            queued = false;
+            bumpWhenClean();
+          }
+        } else {
+          queued = false;
+          setTimeout(() => {
+            if (!disposed) bumpWhenClean();
+          }, 1500);
+        }
+      })();
+    };
+    const unsubscribe = sync.subscribe((event) => {
       if (
         event.type === 'data-changed'
         && (event.reason === 'pull' || event.reason === 'bootstrap' || event.reason === 'purge')
       ) {
-        setSyncRevision((value) => value + 1);
+        bumpWhenClean();
       }
     });
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
   }, [services]);
   const router = useMemo(() => {
     const current = runtime.getSnapshot();
     const target = normalizeCapabilityHash(window.location.hash, current.capabilities);
-    if (target) window.location.hash = target;
+    if (target) getHostPort().replaceUrlHash?.(target);
     return createOnlineRouter({ capabilities: current.capabilities, history: 'hash', localSettings: true });
   }, [profileKey, runtime]);
   return (
@@ -102,6 +143,9 @@ async function boot(): Promise<void> {
       sync: services.sync,
       platform: services.platform,
       subscribeLocalChange,
+      onTrigger: () => {
+        void runtime.refresh();
+      },
     });
   }
 
@@ -125,6 +169,52 @@ async function boot(): Promise<void> {
       return () => window.removeEventListener('popstate', listener);
     },
   };
+
+  const isKeyboardOpen = (): boolean => {
+    if (document.body.dataset.keyboardOpen === 'true') return true;
+    const active = document.activeElement as HTMLElement | null;
+    const editable =
+      active !== null &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable === true);
+    if (!editable) return false;
+    const viewport = window.visualViewport;
+    return Boolean(viewport && window.innerHeight - viewport.height > 120);
+  };
+  const closeKeyboard = (): void => {
+    const active = document.activeElement as HTMLElement | null;
+    active?.blur?.();
+    delete document.body.dataset.keyboardOpen;
+  };
+  window.visualViewport?.addEventListener('resize', () => {
+    const active = document.activeElement as HTMLElement | null;
+    const editable =
+      active !== null &&
+      (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable === true);
+    const viewport = window.visualViewport;
+    if (
+      editable &&
+      viewport &&
+      window.innerHeight - viewport.height > 120 &&
+      document.documentElement.clientWidth <= 768
+    ) {
+      document.body.dataset.keyboardOpen = 'true';
+    } else {
+      delete document.body.dataset.keyboardOpen;
+    }
+  });
+  const backHandler = createBackHandlerController({
+    getHistoryIdx: () => {
+      const state = window.history.state as { idx?: unknown } | null;
+      return typeof state?.idx === 'number' && Number.isFinite(state.idx) ? state.idx : 0;
+    },
+    go: (delta) => window.history.go(delta),
+    overlayHistory,
+    exitApp: () => {
+      void CapacitorApp.exitApp();
+    },
+    isKeyboardOpen,
+    closeKeyboard,
+  });
 
   // 本地宿主端口：剪贴板与文件保存走原生适配器，分享链接在未绑定服务端时保持相对路径。
   setHostPort({
@@ -174,21 +264,30 @@ async function boot(): Promise<void> {
       window.location.reload();
     },
     overlayHistory,
+    backHandler,
     getLocationHash: () => window.location.hash,
+    replaceUrlHash(hash: string): void {
+      const nextHash = hash.startsWith('#') ? hash : `#${hash}`;
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${window.location.search}${nextHash}`,
+      );
+    },
+    registerBeforeUnloadGuard(shouldWarn: () => boolean): () => void {
+      const handler = (event: BeforeUnloadEvent): void => {
+        if (!shouldWarn()) return;
+        event.preventDefault();
+        event.returnValue = '';
+      };
+      window.addEventListener('beforeunload', handler);
+      return () => window.removeEventListener('beforeunload', handler);
+    },
   });
 
-  // Android 返回键：优先关闭压入历史的浮层，其次回退共享路由历史，已到根路由时退出应用。
+  // Android 返回键统一交由 BackHandlerPort：键盘 → 模态层 LIFO → 地图浮层 → 路由 resolver → 历史 → 退出。
   void CapacitorApp.addListener('backButton', () => {
-    if (overlayHistory.isPushed()) {
-      overlayHistory.back();
-      return;
-    }
-    const state = window.history.state as { idx?: number } | null;
-    if (typeof state?.idx === 'number' && state.idx > 0) {
-      window.history.back();
-      return;
-    }
-    void CapacitorApp.exitApp();
+    void backHandler.dispatchBack();
   });
   log('native.backButton=registered');
 

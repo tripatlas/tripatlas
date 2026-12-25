@@ -365,15 +365,55 @@ async function clickSelector(evaluate, selector) {
   })()`);
 }
 
-/** 点击共享 UI 底部/顶部导航里的指定 Tab。 */
-async function clickTab(evaluate, label) {
-  return evaluate(`(() => {
-    const links = [...document.querySelectorAll(${JSON.stringify(`${SMOKE_SELECTORS.tabbar} a`)})];
-    const target = links.find((el) => (el.textContent || '').trim().includes(${JSON.stringify(label)}));
-    if (!target) return false;
-    target.click();
-    return true;
-  })()`);
+/**
+ * 从任意页面回到全局壳（工作区经 workspace-back，资料页经 profile-back），再切换全局导航。
+ * 设置入口走顶栏个人入口 `current-user`（本地模式为齿轮，账号模式为头像进入个人管理）。
+ */
+export async function ensureGlobalShellThenTab(evaluate, label) {
+  const deadline = Date.now() + 20000;
+  let inGlobalShell = false;
+  while (Date.now() < deadline) {
+    inGlobalShell = await evaluate(
+      `Boolean(document.querySelector(${JSON.stringify(`${SMOKE_SELECTORS.tabbar} a`)})) && Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.currentUser)}))`,
+    );
+    if (inGlobalShell) break;
+    const clicked = await evaluate(`(() => {
+      const ids = ['workspace-back','profile-back','sync-conflicts-back','archive-preview-back','draft-workspace-back','plan-no-access-back'];
+      for (const id of ids) {
+        const el = document.querySelector('[data-testid="' + id + '"]');
+        if (el && !el.disabled) {
+          el.click();
+          return id;
+        }
+      }
+      return '';
+    })()`);
+    await sleep(clicked ? 400 : 250);
+  }
+  if (!inGlobalShell) {
+    const body = String((await evaluate('document.body?.innerText ?? ""')) ?? '');
+    throw new Error(`无法回到全局壳后切换「${label}」\n页面：${body.slice(0, 800)}`);
+  }
+  let clicked = false;
+  if (label === '设置') {
+    clicked = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.currentUser)});
+      if (!el || el.disabled) return false;
+      el.click();
+      return true;
+    })()`);
+  } else {
+    clicked = await evaluate(`(() => {
+      const links = [...document.querySelectorAll(${JSON.stringify(`${SMOKE_SELECTORS.tabbar} a`)})];
+      const target = links.find((el) => (el.textContent || '').trim().includes(${JSON.stringify(label)}));
+      if (!target) return false;
+      target.click();
+      return true;
+    })()`);
+  }
+  if (!clicked) throw new Error(`找不到全局壳导航入口「${label}」`);
+  await sleep(500);
+  return true;
 }
 
 /** 读取 Android 系统剪贴板状态摘要，不输出剪贴板明文。 */
@@ -403,7 +443,7 @@ async function waitForClipboardLength(serial, length, timeoutMs = 6000) {
 
 /** 通过共享 UI 的新建计划向导创建指定标题的计划，并返回计划列表。 */
 async function createPlanWithTitle(evaluate, title) {
-  await clickTab(evaluate, '我的计划');
+  await ensureGlobalShellThenTab(evaluate, '我的计划');
   await waitForText(evaluate, '我的旅行计划');
   const opened = await clickSelector(evaluate, SMOKE_SELECTORS.createPlan);
   if (!opened) throw new Error('未找到新建计划按钮');
@@ -423,8 +463,10 @@ async function createPlanWithTitle(evaluate, title) {
   await waitForInputValue(evaluate, SMOKE_SELECTORS.profileTitle, title);
   const saved = await clickSelector(evaluate, SMOKE_SELECTORS.profileSave);
   if (!saved) throw new Error('未找到保存并去行程按钮');
-  await sleep(600);
-  await clickTab(evaluate, '我的计划');
+  await waitForSelector(evaluate, SMOKE_SELECTORS.workspace);
+  await waitForSelector(evaluate, SMOKE_SELECTORS.workspaceHeader);
+  await waitForText(evaluate, title);
+  await ensureGlobalShellThenTab(evaluate, '我的计划');
   await waitForText(evaluate, '我的旅行计划');
   await waitForText(evaluate, title);
   return title;
@@ -432,7 +474,7 @@ async function createPlanWithTitle(evaluate, title) {
 
 /** 确保计划列表中存在至少一个计划，返回其标题。 */
 async function ensureLifecyclePlan(evaluate) {
-  await clickTab(evaluate, '我的计划');
+  await ensureGlobalShellThenTab(evaluate, '我的计划');
   await waitForText(evaluate, '我的旅行计划');
   const titles = await evaluate(
     `[...document.querySelectorAll(${JSON.stringify(SMOKE_SELECTORS.planTitle)})].map((el) => (el.textContent || '').trim()).filter(Boolean)`,
@@ -617,7 +659,7 @@ async function runLowStorageFault(serial, port, check, planTitle) {
   const app = await launchAndConnect(serial, port);
   try {
     await waitForText(app.cdp.evaluate, '我的旅行计划');
-    check('切到设置 Tab（低存储前）', await clickTab(app.cdp.evaluate, '设置'));
+    check('切到设置入口（低存储前）', await ensureGlobalShellThenTab(app.cdp.evaluate, '设置'));
     await waitForSelector(app.cdp.evaluate, SMOKE_SELECTORS.settingsPage);
     await waitForText(app.cdp.evaluate, '备份与恢复');
 
@@ -692,7 +734,7 @@ async function runFaultChecks(options, check, existingTitle) {
     planTitle = await ensureLifecyclePlan(app.cdp.evaluate);
     check('故障注入验证计划已就绪', planTitle.length > 0, planTitle);
 
-    check('切到设置 Tab（恢复故障）', await clickTab(app.cdp.evaluate, '设置'));
+    check('切到设置入口（恢复故障）', await ensureGlobalShellThenTab(app.cdp.evaluate, '设置'));
     await waitForSelector(app.cdp.evaluate, SMOKE_SELECTORS.settingsPage);
     await waitForText(app.cdp.evaluate, '备份与恢复');
     const badBackup = buildDuplicatePlanBackup(planTitle);
@@ -705,7 +747,7 @@ async function runFaultChecks(options, check, existingTitle) {
       10000,
     );
     check('恢复事务失败并提示错误', true, alertText.slice(0, 90));
-    check('切回计划 Tab（恢复失败后）', await clickTab(app.cdp.evaluate, '我的计划'));
+    check('切回计划 Tab（恢复失败后）', await ensureGlobalShellThenTab(app.cdp.evaluate, '我的计划'));
     await waitForText(app.cdp.evaluate, '我的旅行计划');
     const afterRestore = await waitForText(app.cdp.evaluate, planTitle);
     check('恢复失败回滚后既有计划保持不变', afterRestore.includes(planTitle), planTitle);
@@ -798,12 +840,27 @@ export async function runDeviceSmoke(options) {
     }))`);
     const tabLabels = (tabs ?? []).map((item) => item.label);
     const tabHrefs = (tabs ?? []).map((item) => item.href);
+    const currentUser = await cdp.evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.currentUser)});
+      if (!el) return null;
+      return {
+        tag: el.tagName,
+        text: (el.textContent || '').trim(),
+        title: el.getAttribute('title') || '',
+        ariaLabel: el.getAttribute('aria-label') || '',
+        href: el.getAttribute('href') || '',
+      };
+    })()`);
     check(
-      '本地模式仅显示我的计划/生成行程/设置导航',
-      tabLabels.length === 3 &&
-        ['我的计划', '生成行程', '设置'].every((label) => tabLabels.includes(label)) &&
-        tabHrefs.every((href) => !href.includes('/admin') && !href.includes('/account') && !href.includes('/login')),
-      tabLabels.map((label, index) => `${label}:${tabHrefs[index]}`).join(' | '),
+      '本地模式全局底栏仅显示我的计划/生成行程，设置走个人入口',
+      tabLabels.length === 2 &&
+        ['我的计划', '生成行程'].every((label) => tabLabels.includes(label)) &&
+        !tabLabels.includes('设置') &&
+        tabHrefs.every((href) => !href.includes('/admin') && !href.includes('/account') && !href.includes('/login')) &&
+        Boolean(currentUser) &&
+        (currentUser.ariaLabel === '设置' || currentUser.title === '设置') &&
+        currentUser.href.includes('/settings'),
+      `${tabLabels.map((label, index) => `${label}:${tabHrefs[index]}`).join(' | ')} · current-user=${JSON.stringify(currentUser)}`,
     );
     const localOnly = await cdp.evaluate(`(() => {
       const controls = [...document.querySelectorAll('a,button')]
@@ -839,7 +896,7 @@ export async function runDeviceSmoke(options) {
 
     lifecycleTitle = options.lifecycle ? await ensureLifecyclePlan(cdp.evaluate) : '';
     if (options.lifecycle) {
-      await clickTab(cdp.evaluate, '我的计划');
+      await ensureGlobalShellThenTab(cdp.evaluate, '我的计划');
       await waitForText(cdp.evaluate, '我的旅行计划');
       check('生命周期测试计划已就绪', lifecycleTitle.length > 0, lifecycleTitle);
       adb(serial, ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
@@ -853,7 +910,7 @@ export async function runDeviceSmoke(options) {
       );
     }
 
-    check('切到生成行程 Tab', await clickTab(cdp.evaluate, '生成行程'));
+    check('切到生成行程 Tab', await ensureGlobalShellThenTab(cdp.evaluate, '生成行程'));
     await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.generateModeTemplate);
     await waitForText(cdp.evaluate, '生成行程');
     check('切到交给外部 AI 模式', await clickSelector(cdp.evaluate, SMOKE_SELECTORS.generateModeTemplate));
@@ -864,7 +921,7 @@ export async function runDeviceSmoke(options) {
       while (Date.now() < deadline) {
         length = Number(
           await cdp.evaluate(
-            `(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.promptText)})?.textContent ?? '').length`,
+            `(() => { const el = document.querySelector(${JSON.stringify(SMOKE_SELECTORS.promptText)}); return String(el?.value ?? el?.textContent ?? '').length; })()`,
           ),
         );
         if (length > 100) return length;
@@ -881,26 +938,26 @@ export async function runDeviceSmoke(options) {
       `期望长度 ${promptLength}`,
     );
 
-    check('切到设置 Tab', await clickTab(cdp.evaluate, '设置'));
+    check('切到设置入口', await ensureGlobalShellThenTab(cdp.evaluate, '设置'));
     await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.settingsPage);
     await waitForText(cdp.evaluate, '备份与恢复');
     const settingsReady = await cdp.evaluate(`({
       exportButton: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupExport)})),
       restoreButton: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.backupRestore)})),
-      restoreInput: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.restoreInput)})),
+      backupCard: Boolean(document.querySelector('[data-testid="backup-settings-card"]')),
       syncPanel: Boolean(document.querySelector(${JSON.stringify(SMOKE_SELECTORS.syncPanel)})),
     })`);
     check(
       '设置页包含备份导出/恢复与同步中心',
-      settingsReady.exportButton && settingsReady.restoreButton && settingsReady.restoreInput && settingsReady.syncPanel,
+      settingsReady.exportButton && settingsReady.restoreButton && settingsReady.backupCard && settingsReady.syncPanel,
     );
-    check('切回我的计划 Tab', await clickTab(cdp.evaluate, '我的计划'));
+    check('切回我的计划 Tab', await ensureGlobalShellThenTab(cdp.evaluate, '我的计划'));
     await waitForText(cdp.evaluate, '我的旅行计划');
 
     if (options.write) {
       writePlanTitle = await ensureLifecyclePlan(cdp.evaluate);
       check('写检查验证计划已就绪', writePlanTitle.length > 0, writePlanTitle);
-      check('切到设置 Tab（写检查）', await clickTab(cdp.evaluate, '设置'));
+      check('切到设置入口（写检查）', await ensureGlobalShellThenTab(cdp.evaluate, '设置'));
       await waitForSelector(cdp.evaluate, SMOKE_SELECTORS.settingsPage);
       await waitForText(cdp.evaluate, '备份与恢复');
       const exported = await exportBackupViaSaf(serial, cdp.evaluate);
@@ -917,7 +974,7 @@ export async function runDeviceSmoke(options) {
       const afterReload = await reconnectAfterReload(serial, port, pid);
       try {
         await waitForSelector(afterReload.evaluate, SMOKE_SELECTORS.settingsPage, 20000);
-        await clickTab(afterReload.evaluate, '我的计划');
+        await ensureGlobalShellThenTab(afterReload.evaluate, '我的计划');
         await waitForText(afterReload.evaluate, '我的旅行计划', 20000);
         const restoredText = await waitForText(afterReload.evaluate, writePlanTitle, 20000);
         check('恢复备份后页面重载且计划数据完整', restoredText.includes(writePlanTitle), writePlanTitle);

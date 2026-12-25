@@ -58,6 +58,42 @@ describe('移动端构建产物约束', () => {
     );
   });
 
+  it('缺少 PlanDetailPage 工作区懒加载分片时被拒绝', () => {
+    const { 'assets/PlanDetailPage-a.js': _missing, ...withoutWorkspaceChunk } = VALID_SHARED_UI_FILES;
+    void _missing;
+    withTempDist(withoutWorkspaceChunk, (dir) => {
+      const result = scanBuildDir(dir);
+      expect(result.ok).toBe(false);
+      expect(result.violations.join('\n')).toContain('PlanDetailPage-');
+    });
+  });
+
+  it('CSS 总大小预算固定为 192 KiB，超出即失败', () => {
+    const cssBudget = 192 * 1024;
+    withTempDist(
+      {
+        ...VALID_SHARED_UI_FILES,
+        'assets/index-a.css': 'x'.repeat(cssBudget + 1),
+      },
+      (dir) => {
+        const result = scanBuildDir(dir);
+        expect(result.ok).toBe(false);
+        expect(result.violations.some((item: string) => item.includes('CSS 总大小超出预算'))).toBe(true);
+      },
+    );
+    withTempDist(
+      {
+        ...VALID_SHARED_UI_FILES,
+        'assets/index-a.css': '.ta-shell{min-height:100vh}.ta-tabbar{display:flex}'.padEnd(cssBudget, ' '),
+      },
+      (dir) => {
+        const result = scanBuildDir(dir);
+        expect(result.ok).toBe(true);
+        expect(result.cssTotalBytes).toBe(cssBudget);
+      },
+    );
+  });
+
   it('单 chunk 超出预算或缺失构建目录时失败', () => {
     withTempDist({ 'assets/huge.js': 'x'.repeat(32) }, (dir) => {
       const result = scanBuildDir(dir, { maxChunkBytes: 16 });

@@ -33,6 +33,7 @@ interface SetupOptions {
   syncNow?: SyncNowImpl;
   subscribeLocalChange?: InstallSyncTriggersOptions['subscribeLocalChange'];
   subscribeAppState?: InstallSyncTriggersOptions['subscribeAppState'];
+  onTrigger?: (reason: string) => void;
 }
 
 const disposers: Array<() => void> = [];
@@ -75,11 +76,13 @@ function setup(options: SetupOptions = {}) {
       appStateListener = null;
     };
   });
+  const onTrigger = vi.fn(options.onTrigger ?? (() => undefined));
   const dispose = installSyncTriggers({
     sync,
     platform,
     subscribeLocalChange,
     subscribeAppState,
+    onTrigger,
     intervalMs: options.intervalMs ?? SYNC_FOREGROUND_INTERVAL_MS,
     localChangeDebounceMs: options.localChangeDebounceMs ?? SYNC_LOCAL_CHANGE_DEBOUNCE_MS,
   });
@@ -87,6 +90,7 @@ function setup(options: SetupOptions = {}) {
   return {
     sync,
     syncNow,
+    onTrigger,
     isOnline,
     subscribeLocalChange,
     setOnline(value: boolean) {
@@ -123,6 +127,19 @@ afterEach(() => {
 });
 
 describe('移动端同步触发时机', () => {
+  it('触发同步前先通知外部刷新（网络恢复/回前台）', async () => {
+    const harness = setup();
+    harness.triggerApp(true);
+    await flush();
+    expect(harness.onTrigger).toHaveBeenCalledWith('foreground');
+    harness.triggerNetwork(true);
+    await flush();
+    expect(harness.onTrigger).toHaveBeenCalledWith('network');
+    harness.triggerApp(false);
+    await flush();
+    expect(harness.onTrigger).toHaveBeenCalledWith('foreground');
+  });
+
   it('回前台与网络恢复分别以 foreground/network 触发同步', async () => {
     const harness = setup();
     harness.triggerApp(true);

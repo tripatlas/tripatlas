@@ -113,6 +113,10 @@ function responseError(response: SyncTransportResponse): string {
   return `服务器返回 HTTP ${response.status}`;
 }
 
+function isAuthFailure(message: string): boolean {
+  return /HTTP (401|403)|DEVICE_REVOKED|设备凭证已撤销|登录.*(过期|失效)/.test(message);
+}
+
 /** 当前能力档案下需要校正的 hash 路由；无需校正时返回 null。 */
 export function normalizeCapabilityHash(hash: string, profile: CapabilityProfile): string | null {
   const path = hash.replace(/^#/, '').split('?')[0] || '/';
@@ -262,6 +266,25 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
       bound;
 
     if (!active) {
+      const previous = snapshot;
+      const retainedRemoteIdentity =
+        previous.manifest !== null && previous.session.user.id !== LOCAL_OWNER_USER.id;
+      const transientConnection =
+        bound &&
+        connection !== null &&
+        connection.serverUrl !== null &&
+        connection.phase === 'connected_signed_in' &&
+        !connection.requiresRelogin &&
+        !isAuthFailure(connection.failure?.message ?? connection.failure?.code ?? '');
+      if (retainedRemoteIdentity && transientConnection) {
+        setSnapshot({
+          ...previous,
+          bound: true,
+          remoteActive: false,
+          error: connection?.failure?.message ?? previous.error,
+        });
+        return;
+      }
       activeSession = null;
       setSnapshot(fallbackSnapshot(bound, null));
       return;
@@ -285,8 +308,21 @@ export function createMobileOnlineRuntime(deps: MobileOnlineRuntimeDeps): Mobile
         error: null,
       });
     } catch (cause) {
-      activeSession = null;
-      setSnapshot(fallbackSnapshot(bound, errorMessage(cause)));
+      const message = errorMessage(cause);
+      // 已在线登录且已绑定后遇到网络/服务端临时故障：保留账号会话与服务端能力档案，
+      // 仅把数据面降级回本地服务（remoteActive=false），避免离线时账号成员身份丢失变无权限；
+      // 真正的登录失效（401/403/设备撤销）仍回退本地会话。
+      const previous = snapshot;
+      const canKeepOfflineIdentity =
+        previous.manifest !== null &&
+        previous.session.user.id !== LOCAL_OWNER_USER.id &&
+        !isAuthFailure(message);
+      if (canKeepOfflineIdentity) {
+        setSnapshot({ ...previous, remoteActive: false, error: message });
+      } else {
+        activeSession = null;
+        setSnapshot(fallbackSnapshot(bound, message));
+      }
     }
   }
 

@@ -18,16 +18,7 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..', '..', '..');
 const PACKAGE_NAME = 'com.tripatlas.app';
 const MAIN_ACTIVITY = `${PACKAGE_NAME}/.MainActivity`;
-const SAMPLE_PATH = resolve(
-  repoRoot,
-  'apps',
-  'web',
-  'test',
-  'support',
-  'data',
-  'fixtures',
-  'reference-sample.json',
-);
+const SAMPLE_PATH = resolve(scriptDir, 'import-sample.json');
 
 const adbBin =
   process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT
@@ -147,7 +138,7 @@ async function connectCdp(port, timeoutMs = 60000) {
     }
     return result.result?.value;
   }
-  return { evaluate, close: () => ws.close() };
+  return { evaluate, send, close: () => ws.close() };
 }
 
 async function launchAndConnect(serial, port, options) {
@@ -196,6 +187,7 @@ async function launchAndConnect(serial, port, options) {
 
 function createPage(cdp) {
   const evaluate = (expression) => cdp.evaluate(expression);
+  const send = (method, params) => cdp.send(method, params);
 
   async function waitFor(expression, description, timeoutMs = 60000) {
     const deadline = Date.now() + timeoutMs;
@@ -254,64 +246,119 @@ function createPage(cdp) {
     await evaluate(`(() => { window.location.hash = ${JSON.stringify(hash)}; return true; })()`);
   }
 
+  async function setViewport(width, height) {
+    const dpr = Number(await evaluate('window.devicePixelRatio')) || 1;
+    await send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: dpr,
+      mobile: true,
+    });
+  }
+
+  async function clearViewport() {
+    await send('Emulation.clearDeviceMetricsOverride', {});
+  }
+
   async function layoutMetrics() {
     return evaluate(`(() => {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const dpr = window.devicePixelRatio;
+      const round = (value) => Math.round(value * 10) / 10;
       const isVisible = (el) => {
+        if (!el) return false;
         const style = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
         return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
       };
-      const topbar = document.querySelector('.ta-topbar');
-      const tabbar = document.querySelector('.ta-tabbar');
-      const nav = document.querySelector('.ta-nav');
-      const topStyle = topbar ? getComputedStyle(topbar) : null;
-      const tabStyle = tabbar ? getComputedStyle(tabbar) : null;
-      const navStyle = nav ? getComputedStyle(nav) : null;
-      const targetSelector = '.MuiButtonBase-root, button, [role="button"]:not(.spot-link), .ta-tabbar a, a.ta-nav__item, [data-testid="admin-entry"]';
+      const labelOf = (el) => (el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.textContent || el.tagName).replace(/\\s+/g, ' ').trim().slice(0, 60);
+      const rectOf = (el) => {
+        const r = el.getBoundingClientRect();
+        return { top: round(r.top), bottom: round(r.bottom), left: round(r.left), right: round(r.right), width: round(r.width), height: round(r.height) };
+      };
+      const boxOf = (el) => {
+        if (!el || !isVisible(el)) return null;
+        const style = getComputedStyle(el);
+        return {
+          ...rectOf(el),
+          label: labelOf(el),
+          display: style.display,
+          paddingTop: parseFloat(style.paddingTop) || 0,
+          paddingBottom: parseFloat(style.paddingBottom) || 0,
+          paddingLeft: parseFloat(style.paddingLeft) || 0,
+          paddingRight: parseFloat(style.paddingRight) || 0,
+          overflowY: style.overflowY,
+          inert: el.hasAttribute('inert'),
+        };
+      };
+      const controlBox = (selector) => {
+        const el = document.querySelector(selector);
+        return el && isVisible(el) ? { ...rectOf(el), label: labelOf(el), disabled: Boolean(el.disabled) } : null;
+      };
+      const globalTopbar = document.querySelector('.ta-topbar');
+      const globalTabbar = document.querySelector('.ta-tabbar');
+      const globalNav = document.querySelector('.ta-nav');
+      const mobileTopbar = document.querySelector('.ta-plan-topbar');
+      const desktopHeader = document.querySelector('.ta-plan-header');
+      const headerRow = document.querySelector('.ta-plan-header__row');
+      const planBottombar = document.querySelector('.ta-plan-bottombar');
+      const workspaceHeader = document.querySelector('[data-testid="plan-workspace-header"]');
+      const moreEl = document.querySelector('[data-testid="detail-more"]');
+      const menuEl = document.querySelector('[data-testid="detail-more-menu"]');
+      const targetSelector = '.MuiButtonBase-root, button, [role="button"]:not(.spot-link), .ta-tabbar a, a.ta-nav__item, a.ta-plan-nav__item, .ta-plan-tab, .ta-plan-back, [data-testid="admin-entry"]';
       const targets = [...document.querySelectorAll(targetSelector)]
         .filter(isVisible)
         .map((el) => {
-          const rect = el.getBoundingClientRect();
-          return {
-            label: (el.getAttribute('data-testid') || el.getAttribute('aria-label') || el.textContent || el.tagName).replace(/\\s+/g, ' ').trim().slice(0, 36),
-            width: Math.round(rect.width * 10) / 10,
-            height: Math.round(rect.height * 10) / 10,
-          };
+          const r = el.getBoundingClientRect();
+          return { label: labelOf(el), width: round(r.width), height: round(r.height) };
         });
       const under44 = targets.filter((item) => item.width < 43.5 || item.height < 43.5);
+      const bottomTabs = [...document.querySelectorAll('.ta-plan-bottombar .ta-plan-tab, .ta-plan-nav a.ta-plan-nav__item')]
+        .filter(isVisible)
+        .map((el) => ({
+          testid: el.getAttribute('data-testid') || '',
+          label: labelOf(el),
+          current: el.getAttribute('aria-current') || '',
+          ...rectOf(el),
+        }));
+      const menuItems = menuEl
+        ? [...menuEl.querySelectorAll('.MuiMenuItem-root')]
+            .filter(isVisible)
+            .map((el) => ({ testid: el.getAttribute('data-testid') || '', label: labelOf(el), ...rectOf(el) }))
+        : [];
+      const mobileVisible = isVisible(mobileTopbar);
+      const desktopVisible = isVisible(desktopHeader);
       return {
         vw,
         vh,
         dpr,
         scrollWidth: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth ?? 0),
         hash: window.location.hash,
-        topbar: topbar && topStyle
+        topbar: boxOf(globalTopbar),
+        tabbar: boxOf(globalTabbar),
+        nav: boxOf(globalNav),
+        workspaceTopbar: mobileVisible ? boxOf(mobileTopbar) : desktopVisible ? boxOf(desktopHeader) : null,
+        workspaceTopbarKind: mobileVisible ? 'mobile' : desktopVisible ? 'desktop' : null,
+        workspaceTopbarRow: boxOf(headerRow),
+        workspaceHeader: boxOf(workspaceHeader),
+        workspaceBottombar: boxOf(planBottombar),
+        back: controlBox('[data-testid="workspace-back"]'),
+        more: moreEl && isVisible(moreEl)
           ? {
-              display: topStyle.display,
-              paddingTop: parseFloat(topStyle.paddingTop) || 0,
-              paddingLeft: parseFloat(topStyle.paddingLeft) || 0,
-              paddingRight: parseFloat(topStyle.paddingRight) || 0,
-              height: Math.round(topbar.getBoundingClientRect().height * 10) / 10,
+              ...rectOf(moreEl),
+              label: labelOf(moreEl),
+              ariaLabel: moreEl.getAttribute('aria-label') || '',
+              ariaHasPopup: moreEl.getAttribute('aria-haspopup') || '',
+              ariaExpanded: moreEl.getAttribute('aria-expanded') || '',
+              ariaControls: moreEl.getAttribute('aria-controls') || '',
+              disabled: Boolean(moreEl.disabled),
             }
           : null,
-        tabbar: tabbar && tabStyle
-          ? {
-              display: tabStyle.display,
-              paddingBottom: parseFloat(tabStyle.paddingBottom) || 0,
-              top: Math.round(tabbar.getBoundingClientRect().top * 10) / 10,
-              bottom: Math.round(tabbar.getBoundingClientRect().bottom * 10) / 10,
-            }
-          : null,
-        nav: nav && navStyle
-          ? {
-              display: navStyle.display,
-              paddingLeft: parseFloat(navStyle.paddingLeft) || 0,
-              paddingRight: parseFloat(navStyle.paddingRight) || 0,
-            }
-          : null,
+        bottomTabs,
+        menu: boxOf(menuEl),
+        menuItems,
+        detailHead: Boolean(document.querySelector('.ta-detailhead')),
         targetCount: targets.length,
         under44,
       };
@@ -327,6 +374,8 @@ function createPage(cdp) {
     fill,
     navigateHash,
     layoutMetrics,
+    setViewport,
+    clearViewport,
   };
 }
 
@@ -368,7 +417,11 @@ async function createPlanAndImport(page) {
   await page.clickSelector('[data-testid="wizard-submit"]');
   await page.waitFor(`Boolean(document.querySelector('[data-testid="profile-title"]'))`, '计划资料页');
   await page.clickSelector('[data-testid="profile-save"]');
-  await page.waitFor(`window.location.hash.includes('/itinerary') && Boolean(document.querySelector('[data-testid="detail-tabs"]'))`, '计划行程页', 60000);
+  await page.waitFor(
+    `window.location.hash.includes('/itinerary') && Boolean(document.querySelector('[data-testid="plan-workspace"]')) && Boolean(document.querySelector('[data-testid="plan-workspace-header"]')) && Boolean(document.querySelector('[data-testid="detail-tab-itinerary"]'))`,
+    '计划行程工作区就绪',
+    60000,
+  );
   const planId = await page.evaluate(`(() => {
     const match = /plans\\/([^/]+)\\//.exec(window.location.hash);
     return match ? decodeURIComponent(match[1]) : null;
@@ -377,62 +430,40 @@ async function createPlanAndImport(page) {
 
   const sampleJson = readFileSync(SAMPLE_PATH, 'utf8');
   await page.navigateHash(`#/plans/${encodeURIComponent(planId)}/import`);
-  await page.waitFor(`Boolean(document.querySelector('[data-testid="import-page"]'))`, '导入行程页');
-  const injected = await page.evaluate(`(() => {
-    const input = document.querySelector('[data-testid="import-file"]');
-    if (!input) return { ok: false, reason: 'missing import-file input' };
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([${JSON.stringify(sampleJson)}], 'reference-sample.json', { type: 'application/json' }));
-    Object.defineProperty(input, 'files', { configurable: true, value: transfer.files });
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    return { ok: true, size: transfer.files[0]?.size ?? 0 };
-  })()`);
-  if (!injected?.ok) throw new Error(`无法注入导入样例：${JSON.stringify(injected)}`);
-
-  await page.waitFor(`(() => {
-    const button = document.querySelector('[data-testid="inbox-adopt"]');
-    if (!button || button.disabled) return false;
-    const text = (button.textContent || '').trim();
-    return text.includes('确认导入') || text.includes('重试采纳');
-  })()`, '导入识别完成并可确认导入', 120000);
-
-  const deadline = Date.now() + 60000;
-  let imported = false;
-  while (Date.now() < deadline) {
-    const state = await page.evaluate(`(() => ({
-      hash: window.location.hash,
-      hasAdopt: Boolean(document.querySelector('[data-testid="inbox-adopt"]')),
-    }))()`);
-    if (state.hash.includes('/itinerary') && !state.hasAdopt) {
-      imported = true;
-      break;
-    }
-    if (state.hasAdopt) {
-      await page
-        .evaluate(`(() => {
-          const button = document.querySelector('[data-testid="inbox-adopt"]');
-          if (!button || button.disabled) return false;
-          button.click();
-          return true;
-        })()`)
-        .catch(() => false);
-    }
-    await sleep(400);
-  }
-  if (!imported) throw new Error(`导入确认未进入行程页：${await page.bodyText()}`);
-  await page.waitFor(`Boolean(document.querySelector('[data-testid="detail-tabs"]'))`, '行程详情页 Tabs');
+  await page.waitFor(
+    `Boolean(document.querySelector('[data-testid="import-page"]')) && Boolean(document.querySelector('[data-testid="import-input"]'))`,
+    '导入行程页',
+  );
+  await page.fill('[data-testid="import-input"]', sampleJson);
+  await page.waitFor(
+    `(() => {
+      const button = document.querySelector('[data-testid="import-adopt"]');
+      const result = document.querySelector('[data-testid="import-result"]');
+      if (!button || button.disabled || !result) return false;
+      const text = (button.textContent || '').trim();
+      return text.includes('确认导入') || text.includes('重试采纳');
+    })()`,
+    '粘贴 JSON 后校验通过并可确认导入',
+    120000,
+  );
+  await page.clickSelector('[data-testid="import-adopt"]');
+  await page.waitFor(
+    `window.location.hash.includes('/itinerary') && Boolean(document.querySelector('[data-testid="plan-workspace"]')) && Boolean(document.querySelector('[data-testid="plan-workspace-header"]')) && Boolean(document.querySelector('[data-testid="detail-tab-itinerary"]'))`,
+    '导入确认后进入计划行程工作区',
+    120000,
+  );
   await page.waitFor(`Boolean(document.querySelector('.trip-render-host')) || (document.body?.innerText ?? '').includes('每日行程')`, '行程渲染完成');
   return { planId, title };
 }
 
-async function runLayoutChecks(serial, page, results) {
+async function runLayoutChecks(serial, page, results, imported) {
   const record = (name, ok, detail = '') => {
     results.push({ name, ok, detail });
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
     if (!ok) throw new Error(`检查失败：${name} ${detail}`);
   };
 
-  // 竖屏基线布局
+  // 竖屏基线布局（计划工作区壳）
   setRotation(serial, 0);
   await page.waitFor(`window.innerWidth < window.innerHeight`, '竖屏', 20000);
   await sleep(600);
@@ -443,14 +474,28 @@ async function runLayoutChecks(serial, page, results) {
     `viewport=${portrait.vw}x${portrait.vh} scrollWidth=${portrait.scrollWidth}`,
   );
   record(
-    '竖屏顶栏预留顶部安全区',
-    Boolean(portrait.topbar) && portrait.topbar.paddingTop >= 24,
-    `topbar paddingTop=${portrait.topbar?.paddingTop ?? 'n/a'}px height=${portrait.topbar?.height ?? 'n/a'}px`,
+    '工作区不渲染全局顶栏/底栏与旧页内吸顶头',
+    !portrait.topbar && !portrait.tabbar && !portrait.nav && !portrait.detailHead,
+    `globalTopbar=${Boolean(portrait.topbar)} globalTabbar=${Boolean(portrait.tabbar)} detailHead=${portrait.detailHead}`,
   );
   record(
-    '竖屏底部导航预留底部安全区',
-    Boolean(portrait.tabbar) && portrait.tabbar.display !== 'none' && portrait.tabbar.paddingBottom >= 16,
-    `tabbar paddingBottom=${portrait.tabbar?.paddingBottom ?? 'n/a'}px bottom=${portrait.tabbar?.bottom ?? 'n/a'}`,
+    '工作区移动顶栏预留顶部安全区且总高包含安全区',
+    Boolean(portrait.workspaceTopbar) &&
+      portrait.workspaceTopbarKind === 'mobile' &&
+      portrait.workspaceTopbar.paddingTop >= 24 &&
+      portrait.workspaceTopbar.height >= 52 + portrait.workspaceTopbar.paddingTop - 1 &&
+      portrait.workspaceTopbar.top <= 1,
+    `kind=${portrait.workspaceTopbarKind} paddingTop=${portrait.workspaceTopbar?.paddingTop ?? 'n/a'}px height=${portrait.workspaceTopbar?.height ?? 'n/a'}px top=${portrait.workspaceTopbar?.top ?? 'n/a'}px`,
+  );
+  record(
+    '工作区移动底栏预留底部安全区且贴合视口底部',
+    Boolean(portrait.workspaceBottombar) &&
+      portrait.workspaceBottombar.display !== 'none' &&
+      portrait.workspaceBottombar.paddingBottom >= 16 &&
+      portrait.workspaceBottombar.height >= 60 + portrait.workspaceBottombar.paddingBottom - 1 &&
+      portrait.workspaceBottombar.bottom <= portrait.vh + 1 &&
+      portrait.workspaceBottombar.bottom >= portrait.vh - 2,
+    `paddingBottom=${portrait.workspaceBottombar?.paddingBottom ?? 'n/a'}px height=${portrait.workspaceBottombar?.height ?? 'n/a'}px bottom=${portrait.workspaceBottombar?.bottom ?? 'n/a'} vh=${portrait.vh}`,
   );
   record(
     '竖屏触控目标不小于 44px',
@@ -459,15 +504,163 @@ async function runLayoutChecks(serial, page, results) {
       ? `checked=${portrait.targetCount}`
       : JSON.stringify(portrait.under44.slice(0, 6)),
   );
+  const expectedBottomTabs = [
+    'detail-tab-itinerary',
+    'detail-tab-expenses',
+    'detail-tab-team',
+    'detail-tab-drafts',
+  ];
+  const bottomTabIds = portrait.bottomTabs.map((item) => item.testid);
+  record(
+    '工作区返回/更多与底栏分区项触控目标及顺序正确',
+    Boolean(portrait.back) &&
+      Boolean(portrait.more) &&
+      portrait.back.width >= 43.5 &&
+      portrait.back.height >= 43.5 &&
+      !portrait.back.disabled &&
+      portrait.more.width >= 43.5 &&
+      portrait.more.height >= 43.5 &&
+      !portrait.more.disabled &&
+      bottomTabIds.join('|') === expectedBottomTabs.join('|') &&
+      portrait.bottomTabs.every(
+        (tab) =>
+          tab.width >= 43.5 &&
+          tab.height >= 43.5 &&
+          tab.left >= -0.5 &&
+          tab.right <= portrait.vw + 0.5,
+      ) &&
+      portrait.bottomTabs[0]?.current === 'page',
+    JSON.stringify({
+      back: portrait.back,
+      more: portrait.more ? { ...portrait.more, ariaLabel: undefined } : null,
+      tabs: portrait.bottomTabs.map((tab) => ({
+        testid: tab.testid,
+        width: tab.width,
+        height: tab.height,
+        current: tab.current,
+      })),
+    }),
+  );
+  record(
+    '更多菜单初始关闭不渲染菜单项且触发器具备无障碍属性',
+    !portrait.menu &&
+      portrait.menuItems.length === 0 &&
+      Boolean(portrait.more) &&
+      portrait.more.ariaLabel === '更多操作' &&
+      portrait.more.ariaHasPopup === 'menu' &&
+      portrait.more.ariaControls === 'detail-more-menu' &&
+      portrait.more.ariaExpanded === 'false',
+    JSON.stringify({
+      menuOpen: Boolean(portrait.menu),
+      itemCount: portrait.menuItems.length,
+      more: portrait.more
+        ? {
+            ariaLabel: portrait.more.ariaLabel,
+            ariaHasPopup: portrait.more.ariaHasPopup,
+            ariaExpanded: portrait.more.ariaExpanded,
+            ariaControls: portrait.more.ariaControls,
+          }
+        : null,
+    }),
+  );
+
+  // 打开「更多」菜单：验证菜单项顺序、触控目标、底栏 inert 与遮罩覆盖
+  await page.clickSelector('[data-testid="detail-more"]');
+  await page.waitFor(
+    `Boolean(document.querySelector('[data-testid="detail-more-menu"]')) && document.querySelectorAll('[data-testid="detail-more-menu"] .MuiMenuItem-root').length > 0 && Boolean(document.querySelector('.ta-plan-bottombar')?.hasAttribute('inert'))`,
+    '更多菜单打开并锁定底栏',
+    15000,
+  );
+  await page.waitFor(
+    `(() => {
+      const item = document.querySelector('[data-testid="detail-more-menu"] .MuiMenuItem-root');
+      if (!item) return false;
+      const rect = item.getBoundingClientRect();
+      return rect.width >= 43.5 && rect.height >= 43.5;
+    })()`,
+    '更多菜单动画结束且菜单项触控目标不小于 44px',
+    5000,
+  );
+  const menuMetrics = await page.layoutMetrics();
+  const menuCover = await page.evaluate(`(() => {
+    const bar = document.querySelector('.ta-plan-bottombar');
+    const tab = document.querySelector('.ta-plan-bottombar .ta-plan-tab');
+    if (!bar || !tab) return null;
+    const rect = tab.getBoundingClientRect();
+    const x = Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
+    const y = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
+    const hit = document.elementFromPoint(x, y);
+    const menu = document.querySelector('[data-testid="detail-more-menu"]');
+    return {
+      hasHit: Boolean(hit),
+      hitInsideBar: Boolean(hit && bar.contains(hit)),
+      hitInsideMenu: Boolean(hit && menu && menu.contains(hit)),
+      barInert: bar.hasAttribute('inert'),
+      hitTag: hit ? hit.tagName + '.' + String(hit.className || '') : '',
+    };
+  })()`);
+  const menuItemIds = menuMetrics.menuItems.map((item) => item.testid);
+  record(
+    '更多菜单项顺序固定、触控目标不小于 44px 且遮罩覆盖底栏',
+    Boolean(menuMetrics.menu) &&
+      menuItemIds.join('|') ===
+        ['menu-archives', 'menu-ai-open', 'menu-profile', 'delete-plan'].join('|') &&
+      menuMetrics.menuItems.every((item) => item.width >= 43.5 && item.height >= 43.5) &&
+      Boolean(menuMetrics.more) &&
+      menuMetrics.more.ariaExpanded === 'true' &&
+      Boolean(menuMetrics.workspaceBottombar) &&
+      menuMetrics.workspaceBottombar.inert &&
+      Boolean(menuCover) &&
+      menuCover.hasHit &&
+      !menuCover.hitInsideBar &&
+      menuCover.barInert,
+    JSON.stringify({
+      items: menuItemIds,
+      sizes: menuMetrics.menuItems.map((item) => ({
+        testid: item.testid,
+        width: item.width,
+        height: item.height,
+      })),
+      cover: menuCover,
+    }),
+  );
+  await page.evaluate(`(() => {
+    const menu = document.querySelector('[data-testid="detail-more-menu"]');
+    if (menu) {
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+      return true;
+    }
+    const backdrop = document.querySelector('.MuiBackdrop-root');
+    if (backdrop) {
+      backdrop.click();
+      return true;
+    }
+    return false;
+  })()`);
+  await page.waitFor(`!document.querySelector('[data-testid="detail-more-menu"]')`, '更多菜单关闭', 10000);
+  const afterMenu = await page.layoutMetrics();
+  record(
+    '更多菜单关闭后移除菜单项并恢复底栏可交互',
+    afterMenu.menuItems.length === 0 &&
+      Boolean(afterMenu.workspaceBottombar) &&
+      !afterMenu.workspaceBottombar.inert &&
+      Boolean(afterMenu.more) &&
+      afterMenu.more.ariaExpanded === 'false',
+    JSON.stringify({
+      items: afterMenu.menuItems.length,
+      inert: afterMenu.workspaceBottombar?.inert ?? null,
+      expanded: afterMenu.more?.ariaExpanded ?? '',
+    }),
+  );
 
   // 地图降级：窄屏打开全屏地图浮层，无外部地图凭证/外链脚本时渲染示意图
   const mapTriggered = await page.evaluate(`(() => {
-    const button = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === '地图');
+    const button = document.querySelector('[data-testid="itinerary-map-toggle"]');
     if (!button || button.disabled) return false;
     button.click();
     return true;
   })()`);
-  if (!mapTriggered) throw new Error('行程页找不到可点击的「地图」入口');
+  if (!mapTriggered) throw new Error('行程页找不到可点击的地图入口');
   await page.waitFor(
     `(() => {
       const overlay = document.querySelector('[data-testid="trip-map-overlay"]');
@@ -516,7 +709,7 @@ async function runLayoutChecks(serial, page, results) {
   await page.clickSelector('[data-testid="trip-map-close"]');
   await page.waitFor(`!document.querySelector('[data-testid="trip-map-overlay"]')`, '关闭地图浮层', 10000);
 
-  // 横屏
+  // 横屏（桌面形态）
   setRotation(serial, 1);
   await page.waitFor(`window.innerWidth > window.innerHeight`, '横屏', 20000);
   await sleep(700);
@@ -526,10 +719,36 @@ async function runLayoutChecks(serial, page, results) {
     landscape.scrollWidth <= landscape.vw + 1,
     `viewport=${landscape.vw}x${landscape.vh} scrollWidth=${landscape.scrollWidth}`,
   );
+  const landscapeLeftPad =
+    (landscape.workspaceTopbar?.paddingLeft ?? 0) + (landscape.workspaceTopbarRow?.paddingLeft ?? 0);
+  const landscapeRightPad =
+    (landscape.workspaceTopbar?.paddingRight ?? 0) + (landscape.workspaceTopbarRow?.paddingRight ?? 0);
   record(
-    '横屏顶栏预留顶部与侧边安全区',
-    Boolean(landscape.topbar) && landscape.topbar.paddingTop >= 24 && landscape.topbar.paddingLeft >= 24,
-    `paddingTop=${landscape.topbar?.paddingTop ?? 'n/a'}px paddingLeft=${landscape.topbar?.paddingLeft ?? 'n/a'}px`,
+    '横屏工作区使用桌面页头与分区链接导航且无底栏',
+    Boolean(landscape.workspaceTopbar) &&
+      landscape.workspaceTopbarKind === 'desktop' &&
+      landscape.workspaceTopbar.height >= 55 &&
+      landscapeLeftPad >= 24 &&
+      landscapeRightPad >= 24 &&
+      !landscape.workspaceBottombar &&
+      !landscape.topbar &&
+      !landscape.tabbar &&
+      landscape.bottomTabs.length === 4 &&
+      landscape.bottomTabs.every((item) => item.width >= 43.5 && item.height >= 43.5) &&
+      landscape.bottomTabs[0]?.current === 'page',
+    JSON.stringify({
+      kind: landscape.workspaceTopbarKind,
+      height: landscape.workspaceTopbar?.height,
+      leftPad: landscapeLeftPad,
+      rightPad: landscapeRightPad,
+      bottomBar: Boolean(landscape.workspaceBottombar),
+      tabs: landscape.bottomTabs.map((tab) => ({
+        testid: tab.testid,
+        width: tab.width,
+        height: tab.height,
+        current: tab.current,
+      })),
+    }),
   );
   record(
     '横屏触控目标不小于 44px',
@@ -539,12 +758,184 @@ async function runLayoutChecks(serial, page, results) {
       : JSON.stringify(landscape.under44.slice(0, 6)),
   );
 
-  // 恢复竖屏并测试键盘
+  // 恢复竖屏：在 360×800 下检查专注子页滚动与深链返回
   setRotation(serial, 0);
   await page.waitFor(`window.innerWidth < window.innerHeight`, '恢复竖屏', 20000);
+  await page.setViewport(360, 800);
+  try {
+    await page.waitFor(`window.innerWidth === 360 && window.innerHeight === 800`, '360×800 视口', 10000);
+    await sleep(300);
+
+    await page.navigateHash(`#/plans/${encodeURIComponent(imported.planId)}/profile`);
+    await page.waitFor(
+      `Boolean(document.querySelector('[data-testid="profile-back"]')) && Boolean(document.querySelector('[data-testid="profile-save"]')) && Boolean(document.querySelector('[data-testid="profile-skip"]')) && document.querySelector('[data-testid="profile-title"]')?.value === ${JSON.stringify(imported.title)}`,
+      '计划资料页（表单就绪）',
+      60000,
+    );
+    const profileScroll = await page.evaluate(`(() => {
+      const scroller = document.querySelector('.ta-focus-shell > .ta-content');
+      if (!scroller) return { found: false, reason: 'missing focus scroll container' };
+      const style = getComputedStyle(scroller);
+      const save = document.querySelector('[data-testid="profile-save"]');
+      const skip = document.querySelector('[data-testid="profile-skip"]');
+      if (!save || !skip) return { found: false, reason: 'missing profile buttons' };
+      const beforeTop = scroller.scrollTop;
+      scroller.scrollTop = scroller.scrollHeight;
+      const afterTop = scroller.scrollTop;
+      const measure = (el) => {
+        const rect = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),
+          Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2)),
+        );
+        return {
+          top: Math.round(rect.top * 10) / 10,
+          bottom: Math.round(rect.bottom * 10) / 10,
+          left: Math.round(rect.left * 10) / 10,
+          right: Math.round(rect.right * 10) / 10,
+          width: Math.round(rect.width * 10) / 10,
+          height: Math.round(rect.height * 10) / 10,
+          disabled: Boolean(el.disabled),
+          hit: Boolean(hit && (hit === el || el.contains(hit))),
+          inViewport:
+            rect.top >= -0.5 &&
+            rect.bottom <= window.innerHeight + 0.5 &&
+            rect.left >= -0.5 &&
+            rect.right <= window.innerWidth + 0.5,
+        };
+      };
+      return {
+        found: true,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        overflowY: style.overflowY,
+        scrollHeight: scroller.scrollHeight,
+        clientHeight: scroller.clientHeight,
+        scrollTopBefore: beforeTop,
+        scrollTopAfter: afterTop,
+        save: measure(save),
+        skip: measure(skip),
+      };
+    })()`);
+    const profileScrollable =
+      profileScroll.found === true &&
+      (profileScroll.overflowY === 'auto' || profileScroll.overflowY === 'scroll');
+    const profileNeedsScroll =
+      profileScroll.found === true && profileScroll.scrollHeight > profileScroll.clientHeight + 2;
+    const profileSaveOk =
+      profileScroll.found === true &&
+      profileScroll.save.inViewport &&
+      profileScroll.save.hit &&
+      !profileScroll.save.disabled &&
+      profileScroll.save.width >= 43.5 &&
+      profileScroll.save.height >= 43.5;
+    const profileSkipOk =
+      profileScroll.found === true &&
+      profileScroll.skip.inViewport &&
+      profileScroll.skip.hit &&
+      !profileScroll.skip.disabled &&
+      profileScroll.skip.width >= 43.5 &&
+      profileScroll.skip.height >= 43.5;
+    record(
+      '计划资料页 360×800 可滚到底并露出可点击的保存/跳过按钮',
+      profileScrollable &&
+        (!profileNeedsScroll || profileScroll.scrollTopAfter > profileScroll.scrollTopBefore) &&
+        profileSaveOk &&
+        profileSkipOk &&
+        profileScroll.vw === 360 &&
+        profileScroll.vh === 800,
+      JSON.stringify(profileScroll),
+    );
+    await page.clickSelector('[data-testid="profile-back"]');
+    await page.waitFor(
+      `window.location.hash.includes('/itinerary') && !document.querySelector('[data-testid="profile-back"]') && Boolean(document.querySelector('[data-testid="plan-workspace"]')) && Boolean(document.querySelector('[data-testid="detail-tab-itinerary"]'))`,
+      '资料页深链返回行程工作区',
+      30000,
+    );
+    record('资料页深链返回回落到行程工作区而非退出应用', true, await page.evaluate('window.location.hash'));
+
+    await page.navigateHash(`#/plans/${encodeURIComponent(imported.planId)}/conflicts`);
+    await page.waitFor(
+      `Boolean(document.querySelector('[data-testid="sync-conflicts-page"]')) && Boolean(document.querySelector('[data-testid="sync-conflicts-back"]'))`,
+      '同步冲突页（深链）',
+      30000,
+    );
+    await page.waitFor(
+      `Boolean(document.querySelector('[data-testid="sync-conflicts-empty"]')) || document.querySelectorAll('.MuiPaper-root[data-testid^="sync-conflict-"]').length > 0 || Boolean(document.querySelector('[data-testid="sync-conflicts-error"]'))`,
+      '冲突页加载完成',
+      30000,
+    );
+    const conflictShell = await page.evaluate(`(() => {
+      const scroller = document.querySelector('.ta-focus-shell > .ta-content');
+      const style = scroller ? getComputedStyle(scroller) : null;
+      const back = document.querySelector('[data-testid="sync-conflicts-back"]');
+      const items = [...document.querySelectorAll('.MuiPaper-root[data-testid^="sync-conflict-"]')];
+      return {
+        hasScroll: Boolean(scroller) && (style.overflowY === 'auto' || style.overflowY === 'scroll'),
+        overflowY: style?.overflowY ?? '',
+        backVisible: Boolean(back && back.getBoundingClientRect().width > 0),
+        empty: Boolean(document.querySelector('[data-testid="sync-conflicts-empty"]')),
+        items: items.length,
+      };
+    })()`);
+    record(
+      '冲突页专注壳使用普通滚动容器且保留返回控件',
+      conflictShell.hasScroll && conflictShell.backVisible,
+      JSON.stringify(conflictShell),
+    );
+    await page.clickSelector('[data-testid="sync-conflicts-back"]');
+    await page.waitFor(
+      `window.location.hash.includes('/itinerary') && !document.querySelector('[data-testid="sync-conflicts-page"]') && Boolean(document.querySelector('[data-testid="detail-tab-itinerary"]'))`,
+      '冲突页深链返回行程工作区',
+      30000,
+    );
+    record('冲突页深链返回回落到行程工作区而非退出应用', true, await page.evaluate('window.location.hash'));
+
+    await page.navigateHash(`#/plans/${encodeURIComponent(imported.planId)}/unknown-section`);
+    await page.waitFor(
+      `window.location.hash.includes('/itinerary') && Boolean(document.querySelector('[data-testid="plan-workspace"]')) && Boolean(document.querySelector('[data-testid="detail-tab-itinerary"]'))`,
+      '未知分区深链归位到行程工作区',
+      30000,
+    );
+    record('工作区未知子路径深链归位到行程分区', true, await page.evaluate('window.location.hash'));
+
+    await page.navigateHash(`#/plans/${encodeURIComponent(imported.planId)}/import`);
+    await page.waitFor(
+      `Boolean(document.querySelector('[data-testid="import-page"]')) && Boolean(document.querySelector('.ta-tabbar a'))`,
+      '导入页（全局壳）',
+      30000,
+    );
+    const importShell = await page.evaluate(`(() => ({
+      hasGlobalTabbar: Boolean(document.querySelector('.ta-tabbar a')),
+      hasWorkspace: Boolean(document.querySelector('[data-testid="plan-workspace"]')),
+      hasImportBack: Boolean(document.querySelector('[data-testid="import-back"]')),
+    }))()`);
+    record(
+      '导入页属于全局壳并保留返回控件',
+      importShell.hasGlobalTabbar && !importShell.hasWorkspace && importShell.hasImportBack,
+      JSON.stringify(importShell),
+    );
+    await page.clickSelector('[data-testid="import-back"]');
+    await page.waitFor(
+      `window.location.hash.includes('/templates') && !document.querySelector('[data-testid="import-page"]')`,
+      '导入页深链返回生成行程页',
+      30000,
+    );
+    record('导入页深链返回不退出应用并回到生成行程页', true, await page.evaluate('window.location.hash'));
+  } finally {
+    try {
+      await page.clearViewport();
+    } catch {
+      // 恢复视口失败不覆盖主错误。
+    }
+  }
+
+  // 键盘测试（设置页）
+  setRotation(serial, 0);
   await page.navigateHash('#/settings');
   await page.waitFor(`Boolean(document.querySelector('[data-testid="settings-page"]'))`, '设置页');
   await page.waitFor(`Boolean(document.querySelector('[data-testid="workspace-name-input"]'))`, '空间名称输入框');
+  const settingsHashBeforeBack = await page.evaluate('window.location.hash');
   setShowIme(serial, true);
   await sleep(500);
   const beforeKeyboard = await page.evaluate(`({
@@ -591,7 +982,15 @@ async function runLayoutChecks(serial, page, results) {
   const restored = await page.evaluate(`({
     innerHeight: window.innerHeight,
     visualHeight: Math.round((window.visualViewport?.height ?? window.innerHeight) * 10) / 10,
+    hash: window.location.hash,
+    hasSettings: Boolean(document.querySelector('[data-testid="settings-page"]')),
+    keyboardOpen: document.body.dataset.keyboardOpen === 'true',
   })`);
+  record(
+    '键盘打开时 Back 只收键盘不离开当前页',
+    restored.hasSettings && restored.hash === settingsHashBeforeBack && !restored.keyboardOpen,
+    JSON.stringify({ before: settingsHashBeforeBack, after: restored }),
+  );
   record('收起软键盘后布局恢复', restored.visualHeight >= beforeKeyboard.innerHeight - 20, JSON.stringify({ beforeKeyboard, restored }));
   setShowIme(serial, false);
 }
@@ -622,7 +1021,7 @@ async function main() {
 
     console.log('[3/3] 执行竖屏 / 横屏 / 触控 / 地图降级 / 键盘布局检查');
     keyboardChanged = true;
-    await runLayoutChecks(options.serial, page, results);
+    await runLayoutChecks(options.serial, page, results, imported);
     keyboardChanged = false;
 
     console.log(`\n全部通过：${results.length} 项布局检查`);

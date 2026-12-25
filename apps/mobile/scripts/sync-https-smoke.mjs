@@ -9,7 +9,8 @@
  * 测试服务器地址只通过脚本参数传给模拟器界面，不写入正式包或源码常量。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +90,44 @@ function findAndroidNodeCenter(xml, resourceId) {
     };
   }
   return null;
+}
+
+function findAndroidTextNodeCenter(xml, text) {
+  for (const match of xml.matchAll(/<node\b[^>]*\/?>/g)) {
+    const tag = match[0];
+    if (!tag.includes(`text="${text}"`) && !tag.includes(`content-desc="${text}"`)) continue;
+    const bounds = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(tag);
+    if (!bounds) continue;
+    const [, x1, y1, x2, y2] = bounds;
+    return {
+      x: Math.round((Number(x1) + Number(x2)) / 2),
+      y: Math.round((Number(y1) + Number(y2)) / 2),
+    };
+  }
+  return null;
+}
+
+async function waitForAndroidTextNode(serial, text, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  const dumpPath = '/sdcard/tripatlas-sync-smoke-restore-ui.xml';
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      adb(serial, ['shell', 'rm', '-f', dumpPath], 10000);
+      const dumped = adb(serial, ['shell', 'uiautomator', 'dump', dumpPath], 15000);
+      if (dumped.includes('dumped to')) {
+        const xml = adb(serial, ['exec-out', 'cat', dumpPath], 10000);
+        const center = findAndroidTextNodeCenter(xml, text);
+        if (center) return center;
+      }
+    } catch (cause) {
+      lastError = cause;
+    }
+    await sleep(600);
+  }
+  throw new Error(
+    `[${serial}] 等待系统界面文本超时：${text}${lastError ? ` (${lastError.message})` : ''}`,
+  );
 }
 
 async function waitForAndroidNode(serial, resourceId, timeoutMs = 20000) {
@@ -240,23 +279,16 @@ function createDeviceDriver(serial, port, cdp, name) {
     throw new Error(`[${name}] 无法点击元素 ${selector}\n页面：${(await bodyText()).slice(0, 800)}`);
   }
 
-  async function clickButtonText(text, { exact = false, timeoutMs = 30000 } = {}) {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const clicked = await evaluate(`(() => {
-        const target = [...document.querySelectorAll('button,[role=button]')].find((el) => {
-          if (el.disabled) return false;
-          const content = (el.textContent || '').replace(/\\s+/g, ' ').trim();
-          return ${exact ? `content === ${JSON.stringify(text)}` : `content.includes(${JSON.stringify(text)})`};
-        });
-        if (!target) return false;
-        target.click();
-        return true;
-      })()`);
-      if (clicked) return true;
-      await sleep(250);
-    }
-    throw new Error(`[${name}] 找不到按钮「${text}」\n页面：${(await bodyText()).slice(0, 800)}`);
+  async function clickTestIdBeforeReturn(testId, timeoutMs = 30000) {
+    const selector = `[data-testid="${testId}"]`;
+    await waitFor(
+      `(() => { const el = document.querySelector(${js(selector)}); return Boolean(el) && !el.disabled; })()`,
+      `返回控件 ${testId}`,
+      timeoutMs,
+    );
+    await clickSelector(selector);
+    await waitFor(`Boolean(document.querySelector(${js(selector)})) === false`, `离开 ${testId} 所在页面`, timeoutMs);
+    await sleep(300);
   }
 
   async function fill(selector, value) {
@@ -277,35 +309,60 @@ function createDeviceDriver(serial, port, cdp, name) {
     return String((await evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent ?? ''`)) ?? '');
   }
 
+  /** 回到全局壳（含全局底栏与个人入口）；返回控件一律按 testid 定位，不依赖「返回」文字。 */
   async function ensureNav() {
-    for (let i = 0; i < 10; i += 1) {
-      const navReady = await evaluate(
-        `Boolean([...document.querySelectorAll(${js(`${SEL.tabbar} a`)})].find((a) => (a.textContent || '').trim() === '我的计划'))`,
+    const deadline = Date.now() + 25000;
+    let inGlobal = false;
+    while (Date.now() < deadline) {
+      inGlobal = await evaluate(
+        `Boolean([...document.querySelectorAll(${js(`${SEL.tabbar} a`)})].find((a) => (a.textContent || '').trim() === '我的计划')) && Boolean(document.querySelector(${js(SEL.currentUser)}))`,
       );
-      if (navReady) return;
-      const closed = await evaluate(`(() => {
-        const back = [...document.querySelectorAll('button,[role=button]')].find((b) => {
-          const text = (b.textContent || '').trim();
-          return text.includes('返回') || text.includes('返回计划列表');
-        });
-        if (back) { back.click(); return true; }
-        return false;
+      if (inGlobal) return;
+      const clicked = await evaluate(`(() => {
+        const ids = ${JSON.stringify([
+          'workspace-back',
+          'profile-back',
+          'sync-conflicts-back',
+          'archive-preview-back',
+          'draft-workspace-back',
+          'import-back',
+          'plan-no-access-back',
+        ])};
+        for (const id of ids) {
+          const el = document.querySelector('[data-testid="' + id + '"]');
+          if (el && !el.disabled) {
+            el.click();
+            return id;
+          }
+        }
+        return '';
       })()`);
-      if (closed) await sleep(350);
-      else await sleep(250);
+      await sleep(clicked ? 350 : 250);
     }
-    throw new Error(`[${name}] 无法回到主导航\n页面：${(await bodyText()).slice(0, 800)}`);
+    if (!inGlobal) {
+      throw new Error(`[${name}] 无法回到全局壳\n页面：${(await bodyText()).slice(0, 800)}`);
+    }
   }
 
   async function gotoTab(label) {
     await ensureNav();
-    const clicked = await evaluate(`(() => {
-      const a = [...document.querySelectorAll(${js(`${SEL.tabbar} a`)})].find((el) => (el.textContent || '').trim() === ${JSON.stringify(label)});
-      if (!a) return false;
-      a.click();
-      return true;
-    })()`);
-    if (!clicked) throw new Error(`[${name}] 找不到底部导航「${label}」`);
+    if (label === '设置') {
+      const clicked = await evaluate(`(() => {
+        const el = document.querySelector(${js(SEL.currentUser)});
+        if (!el || el.disabled) return false;
+        el.click();
+        return true;
+      })()`);
+      if (!clicked) throw new Error(`[${name}] 找不到全局壳个人/设置入口（current-user）`);
+    } else {
+      const clicked = await evaluate(`(() => {
+        const a = [...document.querySelectorAll(${js(`${SEL.tabbar} a`)})].find((el) => (el.textContent || '').trim() === ${JSON.stringify(label)});
+        if (!a) return false;
+        a.click();
+        return true;
+      })()`);
+      if (!clicked) throw new Error(`[${name}] 找不到底部导航「${label}」`);
+    }
     await sleep(500);
   }
 
@@ -318,19 +375,48 @@ function createDeviceDriver(serial, port, cdp, name) {
     await sleep(300);
   }
 
+  /** 打开同步中心：设置页（本地档案）或账号页（账号档案）都经全局壳个人入口进入。 */
   async function gotoSettings() {
-    await gotoTab('设置');
-    await waitFor(`Boolean(document.querySelector(${js(SEL.syncPanel)}))`, '设置页同步面板');
+    await ensureNav();
+    if (!(await evaluate(`Boolean(document.querySelector(${js(SEL.syncPanel)}))`))) {
+      await gotoTab('设置');
+    }
+    await waitFor(`Boolean(document.querySelector(${js(SEL.syncPanel)}))`, '同步中心面板');
+  }
+
+  /** 进入本机空间与备份设置页（账号模式下先经个人管理页的二级入口）。 */
+  async function gotoLocalSettings() {
+    await ensureNav();
+    if (!(await evaluate(`Boolean(document.querySelector(${js(SEL.settingsPage)}))`))) {
+      if (await evaluate(`Boolean(document.querySelector(${js(SEL.accountPage)}))`)) {
+        await waitFor(`Boolean(document.querySelector(${js(SEL.accountSettingsLink)}))`, '个人管理页本机数据入口');
+        await clickSelector(SEL.accountSettingsLink);
+        await sleep(500);
+      } else {
+        await gotoTab('设置');
+      }
+    }
+    if (await evaluate(`Boolean(document.querySelector(${js(SEL.accountPage)}))`)) {
+      await waitFor(`Boolean(document.querySelector(${js(SEL.accountSettingsLink)}))`, '个人管理页本机数据入口');
+      await clickSelector(SEL.accountSettingsLink);
+      await sleep(500);
+    }
+    await waitFor(`Boolean(document.querySelector(${js(SEL.settingsPage)}))`, '本机空间与备份设置页');
+  }
+
+  async function leaveConflicts() {
+    if (!(await evaluate(`Boolean(document.querySelector(${js(SEL.syncConflictsPage)}))`))) return;
+    await clickTestIdBeforeReturn('sync-conflicts-back');
   }
 
   async function openSyncCenter() {
     if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncPanel)}))`)) return;
     if (await evaluate(`Boolean(document.querySelector(${js(SEL.syncConflictsPage)}))`)) {
-      await clickButtonText('返回');
-      await waitFor(`Boolean(document.querySelector(${js(SEL.syncConflictsPage)})) === false`, '离开冲突页');
-      await sleep(300);
+      await leaveConflicts();
     }
-    await gotoSettings();
+    if (!(await evaluate(`Boolean(document.querySelector(${js(SEL.syncPanel)}))`))) {
+      await gotoSettings();
+    }
     await waitFor(`Boolean(document.querySelector(${js(SEL.syncPanel)}))`, '同步面板');
   }
 
@@ -366,7 +452,10 @@ function createDeviceDriver(serial, port, cdp, name) {
       '进入计划资料页',
     );
     await clickSelector(SEL.profileSave);
-    await waitFor(`location.hash.includes('/itinerary')`, '保存资料后进入行程页');
+    await waitFor(
+      `location.hash.includes('/itinerary') && Boolean(document.querySelector(${js(SEL.workspace)})) && Boolean(document.querySelector(${js(SEL.workspaceHeader)})) && Boolean(document.querySelector(${js(SEL.detailTabItinerary)}))`,
+      '保存资料后进入行程工作区',
+    );
     await gotoPlans();
     await waitPlanTitle(title);
   }
@@ -382,7 +471,10 @@ function createDeviceDriver(serial, port, cdp, name) {
       return true;
     })()`);
     if (!opened) throw new Error(`[${name}] 找不到计划「${title}」`);
-    await waitFor(`location.hash.includes('/itinerary')`, '计划行程页');
+    await waitFor(
+      `location.hash.includes('/itinerary') && Boolean(document.querySelector(${js(SEL.workspace)})) && Boolean(document.querySelector(${js(SEL.workspaceHeader)})) && Boolean(document.querySelector(${js(SEL.detailTabItinerary)}))`,
+      '计划行程工作区',
+    );
   }
 
   async function editPlanTitle(oldTitle, newTitle) {
@@ -404,7 +496,10 @@ function createDeviceDriver(serial, port, cdp, name) {
     );
     await fill(SEL.profileTitle, newTitle);
     await clickSelector(SEL.profileSave);
-    await waitFor(`location.hash.includes('/itinerary')`, '保存修改后进入行程页');
+    await waitFor(
+      `location.hash.includes('/itinerary') && Boolean(document.querySelector(${js(SEL.workspace)})) && Boolean(document.querySelector(${js(SEL.workspaceHeader)})) && Boolean(document.querySelector(${js(SEL.detailTabItinerary)}))`,
+      '保存修改后进入行程工作区',
+    );
     await gotoPlans();
     await waitPlanTitle(newTitle);
   }
@@ -479,16 +574,65 @@ function createDeviceDriver(serial, port, cdp, name) {
   }
 
   async function confirmBindSuccess() {
+    await evaluate(`(() => {
+      window.__syncSmokeBindCapture = { result: '', summary: '' };
+      const scan = () => {
+        const result = document.querySelector(${js(SEL.syncBindResult)});
+        const summary = document.querySelector(${js(SEL.syncConnectionSummary)});
+        if (result && result.textContent) window.__syncSmokeBindCapture.result = result.textContent;
+        if (summary && summary.textContent) window.__syncSmokeBindCapture.summary = summary.textContent;
+      };
+      scan();
+      if (window.__syncSmokeBindObserver) window.__syncSmokeBindObserver.disconnect();
+      window.__syncSmokeBindObserver = new MutationObserver(scan);
+      window.__syncSmokeBindObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+      return true;
+    })()`);
     await clickSelector(SEL.syncBindConfirm);
-    await waitFor(`Boolean(document.querySelector(${js(SEL.syncBindResult)}))`, '绑定结果', 180000);
+    const deadline = Date.now() + 180000;
+    let sawResult = '';
+    let sawBound = false;
+    while (Date.now() < deadline) {
+      try {
+        const state = await evaluate(`(() => {
+          const result = document.querySelector(${js(SEL.syncBindResult)});
+          const summary = document.querySelector(${js(SEL.syncConnectionSummary)});
+          return {
+            result: result?.textContent || '',
+            summary: summary?.textContent || '',
+            captured: window.__syncSmokeBindCapture ?? { result: '', summary: '' },
+            panel: Boolean(document.querySelector(${js(SEL.syncPanel)})),
+          };
+        })()`);
+        const mergedResult = state?.result || state?.captured?.result || '';
+        const mergedSummary = state?.summary || state?.captured?.summary || '';
+        if (mergedResult) sawResult = mergedResult;
+        if (mergedSummary.includes('已绑定')) sawBound = true;
+        if (
+          sawBound &&
+          mergedResult.includes('绑定成功') &&
+          mergedResult.includes('基线操作')
+        ) {
+          break;
+        }
+        if (!state?.panel && state?.captured?.result) break;
+        if (!state?.panel && !sawBound) break;
+      } catch {
+        // 能力档案切换触发路由重挂时短暂上下文失效，继续轮询。
+      }
+      await sleep(60);
+    }
+    if (!sawBound) {
+      await openSyncCenter();
+      await waitFor(
+        `(document.querySelector(${js(SEL.syncConnectionSummary)})?.textContent || '').includes('已绑定')`,
+        '状态显示已绑定',
+        60000,
+      );
+    }
     await sleep(400);
     const text = await bodyText();
-    await waitFor(
-      `(document.querySelector(${js(SEL.syncConnectionSummary)})?.textContent || '').includes('已绑定')`,
-      '状态显示已绑定',
-      60000,
-    );
-    return text;
+    return sawResult && !text.includes(sawResult) ? `${text}\n${sawResult}` : text;
   }
 
   async function confirmBindExpectStale(previousToken) {
@@ -604,6 +748,45 @@ function createDeviceDriver(serial, port, cdp, name) {
     );
   }
 
+  /** 冲突页使用普通滚动壳：滚到容器底部后最后一条冲突完整落在可视区且不被裁切。 */
+  async function checkConflictLastVisible() {
+    return evaluate(`(() => {
+      const scroller = document.querySelector('.ta-focus-shell > .ta-content');
+      if (!scroller) return { ok: false, reason: 'missing focus scroll container' };
+      const style = getComputedStyle(scroller);
+      const items = [...document.querySelectorAll(${js(SEL.conflictItem)})];
+      if (items.length === 0) return { ok: false, reason: 'no conflict items', overflowY: style.overflowY };
+      const last = items[items.length - 1];
+      const beforeTop = scroller.scrollTop;
+      scroller.scrollTop = scroller.scrollHeight;
+      last.scrollIntoView({ block: 'end', inline: 'nearest' });
+      const rect = last.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      const hitTarget = document.elementFromPoint(
+        Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),
+        Math.min(window.innerHeight - 1, Math.max(0, rect.top + Math.min(rect.height / 2, 24))),
+      );
+      return {
+        ok:
+          (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+          rect.top >= Math.max(scrollerRect.top, 0) - 1 &&
+          rect.bottom <= Math.min(scrollerRect.bottom, window.innerHeight) + 1 &&
+          rect.height > 0 &&
+          Boolean(hitTarget && (hitTarget === last || last.contains(hitTarget))),
+        overflowY: style.overflowY,
+        itemCount: items.length,
+        beforeTop: Math.round(beforeTop),
+        afterTop: Math.round(scroller.scrollTop),
+        scrollHeight: scroller.scrollHeight,
+        clientHeight: scroller.clientHeight,
+        lastTop: Math.round(rect.top),
+        lastBottom: Math.round(rect.bottom),
+        scrollerBottom: Math.round(scrollerRect.bottom),
+        vh: window.innerHeight,
+      };
+    })()`);
+  }
+
   async function waitConflictsEmptyOnCurrentPage(timeoutMs = 45000) {
     await waitFor(
       `Boolean(document.querySelector(${js(SEL.syncConflictsEmpty)})) || document.querySelectorAll(${js(SEL.conflictItem)}).length === 0`,
@@ -626,7 +809,7 @@ function createDeviceDriver(serial, port, cdp, name) {
       30000,
     );
     await waitFor(
-      `Boolean(document.querySelector(${js(SEL.syncNotice)})) || Boolean(document.querySelector(${js(SEL.syncBindBegin)}))`,
+      `Boolean(document.querySelector(${js(SEL.syncNotice)})) || Boolean(document.querySelector(${js(SEL.syncBindBegin)})) || (Boolean(document.querySelector(${js(SEL.syncPanel)})) && (document.querySelector(${js(SEL.syncConnectionSummary)})?.textContent || '').includes('未绑定'))`,
       '解绑完成',
       30000,
     );
@@ -635,7 +818,7 @@ function createDeviceDriver(serial, port, cdp, name) {
   }
 
   async function generateBackupSnapshot() {
-    await gotoSettings();
+    await gotoLocalSettings();
     await clickSelector(SEL.backupExport);
     const saveButton = await waitForAndroidNode(serial, 'android:id/button1', 25000);
     adb(serial, ['shell', 'input', 'tap', String(saveButton.x), String(saveButton.y)]);
@@ -664,17 +847,14 @@ function createDeviceDriver(serial, port, cdp, name) {
 
   async function restoreBackup(json) {
     await sleep(300);
-    const started = await evaluate(`(() => {
-      window.__syncSmokeRestoreMarker = Date.now();
-      const el = document.querySelector(${js(SEL.restoreInput)});
-      if (!el) return false;
-      const dataTransfer = new DataTransfer();
-      dataTransfer.items.add(new File([${JSON.stringify(json)}], 'smoke-backup.json', { type: 'application/json' }));
-      el.files = dataTransfer.files;
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    })()`);
-    if (!started) throw new Error(`[${name}] 恢复备份输入框不存在`);
+    const remoteName = 'tripatlas-smoke-restore.json';
+    const tempPath = join(tmpdir(), `tripatlas-smoke-restore-${Date.now()}.json`);
+    writeFileSync(tempPath, json, 'utf8');
+    adb(serial, ['push', tempPath, `/sdcard/Download/${remoteName}`], 30000);
+    await evaluate('window.__syncSmokeRestoreMarker = Date.now(); true');
+    await clickSelector(SEL.backupRestore);
+    const fileNode = await waitForAndroidTextNode(serial, remoteName, 20000);
+    adb(serial, ['shell', 'input', 'tap', String(fileNode.x), String(fileNode.y)]);
     await waitFor(
       `window.__syncSmokeRestoreMarker === undefined && Boolean(document.querySelector(${js(SEL.settingsPage)}))`,
       '备份恢复重载完成',
@@ -701,13 +881,14 @@ function createDeviceDriver(serial, port, cdp, name) {
     bodyText,
     waitText,
     clickSelector,
-    clickButtonText,
     fill,
     getText,
     ensureNav,
     gotoTab,
     gotoPlans,
     gotoSettings,
+    gotoLocalSettings,
+    leaveConflicts,
     openSyncCenter,
     closeOverlays,
     openPlanListAndRead,
@@ -726,6 +907,7 @@ function createDeviceDriver(serial, port, cdp, name) {
     waitConflictsEmptyOnCurrentPage,
     resolveConflictKeeping,
     ensureConflictsEmpty,
+    checkConflictLastVisible,
     unbindOnline,
     generateBackupSnapshot,
     restoreBackup,
@@ -868,7 +1050,8 @@ async function main() {
       afterLoginA.libraries === 0 && afterLoginA.plans.length === 0 && afterLoginA.ops === 0,
       `libraries=${afterLoginA.libraries} plans=${afterLoginA.plans.length} ops=${afterLoginA.ops}`,
     );
-    record('仅登录不改变本地计划', (await deviceA.openPlanListAndRead()).includes(seedTitle));
+    await deviceA.waitPlanTitle(seedTitle, 15000).catch(() => deviceA.openPlanListAndRead());
+  record('仅登录不改变本地计划', (await deviceA.openPlanListAndRead()).includes(seedTitle));
     await deviceA.editPlanTitle(seedTitle, boundTitle);
     const afterPrebindEdit = resetServer();
     record(
@@ -876,7 +1059,8 @@ async function main() {
       afterPrebindEdit.libraries === 0 && afterPrebindEdit.plans.length === 0 && afterPrebindEdit.ops === 0,
       `libraries=${afterPrebindEdit.libraries} plans=${afterPrebindEdit.plans.length}`,
     );
-    record('登录前后本地空间保持不变（仅本地改名）', (await deviceA.openPlanListAndRead()).includes(boundTitle), boundTitle);
+    await deviceA.waitPlanTitle(boundTitle, 15000).catch(() => deviceA.openPlanListAndRead());
+  record('登录前后本地空间保持不变（仅本地改名）', (await deviceA.openPlanListAndRead()).includes(boundTitle), boundTitle);
 
     console.log('[4/9] 设备 A 首次绑定：预览哈希/配额/合并统计/确认要点 → 确认绑定');
     const previewA = await deviceA.beginBindPreview();
@@ -903,7 +1087,13 @@ async function main() {
       `libraries=${afterBindA.libraries} ops=${afterBindA.ops} name=${afterBindA.plans[0]?.name}`,
     );
     const planId = String(afterBindA.plans[0]?.id ?? '');
-    record('绑定后设备 A 本地计划仍在', (await deviceA.openPlanListAndRead()).includes(boundTitle));
+    let localTitlesAfterBind = [];
+    try {
+      localTitlesAfterBind = await deviceA.waitPlanTitle(boundTitle, 15000);
+    } catch {
+      localTitlesAfterBind = await deviceA.openPlanListAndRead();
+    }
+    record('绑定后设备 A 本地计划仍在', localTitlesAfterBind.includes(boundTitle));
 
     console.log('[5/9] 设备 B 换机：预览展示远端计划 → A 推送期间确认触发 409 并自动重预览 → 确认后拉取');
     const proxyB = await server.createProxy();
@@ -939,6 +1129,7 @@ async function main() {
     record('断网时设备 A 本地修改立即可见', (await deviceA.openPlanListAndRead()).includes(offlineTitle), offlineTitle);
     record('断网期间服务端仍为旧值', (await serverName()) === pulledTitle, String(await serverName()));
     server.setEnabled(true);
+    await deviceA.foregroundRefresh();
     await deviceA.syncNowAndWait();
     await waitServerName(offlineTitle);
     record('网络恢复后设备 A 待发修改推送到服务端', (await serverName()) === offlineTitle, offlineTitle);
@@ -960,6 +1151,7 @@ async function main() {
     await deviceA.editPlanTitle(offlineTitle, conflictATitle);
     record('设备 A 在未拉取 B 修改时保留离线改名', (await deviceA.openPlanListAndRead()).includes(conflictATitle), conflictATitle);
     server.setEnabled(true);
+    await deviceA.foregroundRefresh();
     const aConflictSync = await deviceA.syncNowAndWait();
     record(
       '设备 A 恢复联网同步未报错',
@@ -977,7 +1169,9 @@ async function main() {
     await deviceB.openConflicts();
     const conflictsB = await deviceB.waitConflictsPresent(conflictATitle);
     record('设备 B 冲突列表同时保留双方候选', conflictsB.text.includes(conflictATitle) && conflictsB.text.includes(conflictBTitle), `冲突 ${conflictsB.count} 条`);
-    await deviceB.clickButtonText('返回');
+    const conflictScrollB = await deviceB.checkConflictLastVisible();
+    record('冲突页可滚动到最后一条且完整可见', Boolean(conflictScrollB?.ok), JSON.stringify(conflictScrollB));
+    await deviceB.leaveConflicts();
     await sleep(300);
     await deviceA.openConflicts();
     const conflictsA = await deviceA.waitConflictsPresent(conflictATitle);
@@ -995,7 +1189,7 @@ async function main() {
     await deviceA.foregroundRefresh();
     await deviceA.waitConflictsEmptyOnCurrentPage(45000);
     record('设备 A 回前台自动同步并刷新已打开的冲突页', true, '无需手动刷新冲突页');
-    await deviceA.clickButtonText('返回');
+    await deviceA.leaveConflicts();
     await sleep(300);
     await deviceA.waitPlanTitle(conflictBTitle, 45000);
     record('设备 A 拉取解决结果后冲突清空且标题收敛', (await deviceA.openPlanListAndRead()).includes(conflictBTitle), conflictBTitle);

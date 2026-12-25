@@ -330,6 +330,49 @@ describe('移动在线能力运行时', () => {
     }
   });
 
+  it('已激活后遇到临时服务不可用保留账号会话与能力，恢复后重新激活在线能力', async () => {
+    const h = harness({ connection: SIGNED_IN, status: BOUND });
+    try {
+      await h.runtime.refresh();
+      const active = h.runtime.getSnapshot();
+      expect(active.remoteActive).toBe(true);
+      expect(active.session.user.id).toBe('u1');
+      expect(hasFeature(active.capabilities, 'accounts')).toBe(true);
+
+      h.send.mockResolvedValueOnce({
+        status: 503,
+        json: { error: { code: 'SERVICE_UNAVAILABLE', message: '服务暂不可用' } },
+      });
+      await h.runtime.refresh();
+      const degraded = h.runtime.getSnapshot();
+      expect(degraded.remoteActive).toBe(false);
+      expect(degraded.bound).toBe(true);
+      expect(degraded.session.user.id).toBe('u1');
+      expect(degraded.manifest).toEqual(MANIFEST);
+      expect(hasFeature(degraded.capabilities, 'accounts')).toBe(true);
+      expect(degraded.error).toContain('服务暂不可用');
+
+      // 离线期间再次刷新仍应保留账号身份与能力，避免权限按本地所有者过滤成无权限。
+      h.send.mockRejectedValueOnce(new Error('网络不可达'));
+      await h.runtime.refresh();
+      const degradedAgain = h.runtime.getSnapshot();
+      expect(degradedAgain.remoteActive).toBe(false);
+      expect(degradedAgain.session.user.id).toBe('u1');
+      expect(degradedAgain.manifest).toEqual(MANIFEST);
+      expect(hasFeature(degradedAgain.capabilities, 'accounts')).toBe(true);
+      expect(degradedAgain.error).toContain('网络不可达');
+
+      await h.runtime.refresh();
+      const restored = h.runtime.getSnapshot();
+      expect(restored.remoteActive).toBe(true);
+      expect(restored.error).toBeNull();
+      expect(restored.session.user.id).toBe('u1');
+      expect(hasFeature(restored.capabilities, 'accounts')).toBe(true);
+    } finally {
+      h.runtime.dispose();
+    }
+  });
+
   it('解绑事件额外触发刷新并回退本地档案，signOut 后恢复本地会话', async () => {
     const h = harness({ connection: SIGNED_IN, status: BOUND });
     try {
