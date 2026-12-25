@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/services/http/client';
-import { adoptDraft } from '../src/services/http/onlineApi';
+import { adoptDraft, applyDraft, restoreArchive } from '../src/services/http/onlineApi';
 
 interface Recorded {
   method: string;
@@ -315,6 +315,143 @@ describe('Web 草稿采纳命令写路径', () => {
     await expect(adoptDraft('draft-1')).rejects.toMatchObject({
       status: 502,
       code: 'INVALID_RESPONSE',
+    });
+  });
+});
+
+describe('Web 草稿应用与存档恢复命令写路径', () => {
+  it('已绑定计划应用草稿提交 draft.adopt（mode=apply）并携带覆盖与冲突选择，不调用旧 apply 路由', async () => {
+    const calls = installFetch((method, path) => {
+      if (method === 'GET' && path === '/api/drafts/draft-1') {
+        return jsonResponse(draftWire);
+      }
+      if (method === 'GET' && path === '/api/plans/p1/sync-commands/baseline') {
+        return jsonResponse(baseline);
+      }
+      if (method === 'GET' && path === '/api/plans/p1/itinerary') {
+        return jsonResponse({
+          versions: [],
+          active: {
+            id: 'v-active',
+            version_no: 2,
+            source: 'manual',
+            created_at: '2026-01-01T00:00:00Z',
+            is_active: true,
+          },
+        });
+      }
+      if (method === 'POST' && path === '/api/plans/p1/sync-commands') {
+        return jsonResponse({
+          plan_id: 'p1',
+          version_id: 'v-new',
+          active_version_id: 'v-new',
+          auto_archive_id: 'arch-auto-1',
+          status: 'adopted',
+          idempotent: false,
+        });
+      }
+      if (method === 'GET' && path === '/api/plans/p1/itinerary/versions/v-new') {
+        return jsonResponse(versionWire);
+      }
+      return jsonResponse({ error: { code: 'NOT_FOUND', message: path } }, 404);
+    });
+
+    const applied = await applyDraft('draft-1', {
+      overwrite: true,
+      resolutions: { 'days.0.steps.0.do': 'draft' },
+    });
+
+    expect(applied.version.id).toBe('v-new');
+    expect(applied.auto_archive_id).toBe('arch-auto-1');
+    expect(calls.some((call) => call.path === '/api/drafts/draft-1/apply')).toBe(false);
+    const command = calls.find((call) => call.method === 'POST')!.body as {
+      command: string;
+      payload: Record<string, unknown>;
+      base_tokens: Record<string, string>;
+    };
+    expect(command.command).toBe('draft.adopt');
+    expect(command.base_tokens).toEqual({ 'plan/activeVersionId': 'tok-active' });
+    expect(command.payload).toEqual({
+      draft_id: 'draft-1',
+      mode: 'apply',
+      expected_active_version_id: 'v-active',
+      overwrite: true,
+      resolutions: { 'days.0.steps.0.do': 'draft' },
+    });
+  });
+
+  it('未绑定计划应用草稿仍走旧 apply 路由', async () => {
+    const calls = installFetch((method, path) => {
+      if (method === 'GET' && path === '/api/drafts/draft-1') {
+        return jsonResponse(draftWire);
+      }
+      if (method === 'GET' && path === '/api/plans/p1/sync-commands/baseline') {
+        return notBound();
+      }
+      if (method === 'POST' && path === '/api/drafts/draft-1/apply') {
+        return jsonResponse({
+          draft: { ...draftWire, status: 'adopted', adopted_version_id: 'v-new' },
+          version: versionWire,
+          auto_archive_id: null,
+          conflicts: [],
+          identical_to_current: false,
+        });
+      }
+      return jsonResponse({ error: { code: 'NOT_FOUND', message: path } }, 404);
+    });
+
+    const applied = await applyDraft('draft-1', { overwrite: true });
+
+    expect(applied.version.id).toBe('v-new');
+    expect(applied.auto_archive_id).toBeNull();
+    expect(calls.some((call) => call.path === '/api/plans/p1/sync-commands')).toBe(false);
+    const applyCall = calls.find((call) => call.path === '/api/drafts/draft-1/apply');
+    expect(applyCall?.body).toEqual({ overwrite: true });
+  });
+
+  it('已绑定计划恢复存档提交 archive.restore 命令并返回版本与自动存档 id', async () => {
+    const calls = installFetch((method, path) => {
+      if (method === 'GET' && path === '/api/plans/p1/sync-commands/baseline') {
+        return jsonResponse(baseline);
+      }
+      if (method === 'GET' && path === '/api/plans/p1/itinerary') {
+        return jsonResponse({
+          versions: [],
+          active: {
+            id: 'v-active',
+            version_no: 2,
+            source: 'manual',
+            created_at: '2026-01-01T00:00:00Z',
+            is_active: true,
+          },
+        });
+      }
+      if (method === 'POST' && path === '/api/plans/p1/sync-commands') {
+        return jsonResponse({
+          plan_id: 'p1',
+          version_id: 'v-restored',
+          auto_archive_id: 'arch-before-restore',
+        });
+      }
+      if (method === 'GET' && path === '/api/plans/p1/itinerary/versions/v-restored') {
+        return jsonResponse({ ...versionWire, id: 'v-restored' });
+      }
+      return jsonResponse({ error: { code: 'NOT_FOUND', message: path } }, 404);
+    });
+
+    const restored = await restoreArchive('p1', 'arc-1');
+
+    expect(restored.version.id).toBe('v-restored');
+    expect(restored.auto_archive_id).toBe('arch-before-restore');
+    expect(calls.some((call) => call.path.includes('/itinerary/archives/'))).toBe(false);
+    const command = calls.find((call) => call.method === 'POST')!.body as {
+      command: string;
+      payload: Record<string, unknown>;
+    };
+    expect(command.command).toBe('archive.restore');
+    expect(command.payload).toEqual({
+      archive_id: 'arc-1',
+      expected_active_version_id: 'v-active',
     });
   });
 });

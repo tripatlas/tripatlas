@@ -213,7 +213,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
   if (bootstrapError) {
     return (
       <div className="ta-auth-wrap">
-        <Paper variant="outlined" sx={{ p: { xs: 2.5, sm: 4 }, width: '100%', maxWidth: 420 }}>
+        <Paper variant="outlined" className="ta-auth-card" sx={{ p: { xs: 2, sm: 3 }, width: '100%', maxWidth: 420 }}>
           <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>无法连接服务器</div>
           <div className="ta-notice ta-notice--danger" data-testid="bootstrap-error">
             无法连接服务器，请稍后重试：{bootstrapError.message}
@@ -415,11 +415,11 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
 
   return (
     <div className="ta-auth-wrap">
-      <Paper variant="outlined" sx={{ p: { xs: 2.5, sm: 4 }, width: '100%', maxWidth: 380 }}>
-        <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--accent)', marginBottom: 2 }}>
+      <Paper variant="outlined" className="ta-auth-card" sx={{ p: { xs: 2, sm: 3 }, width: '100%', maxWidth: 380 }}>
+        <div className="ta-auth-brand">
           TripAtlas
         </div>
-        <div className="ta-muted ta-small" style={{ marginBottom: 16 }}>
+        <div className="ta-muted ta-small ta-auth-sub">
           旅行计划 + 记账 · 同源渲染
         </div>
 
@@ -459,7 +459,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
         */}
         {tab === 'login' ? (
           <form onSubmit={(event) => void handleSubmit(event)} className={formSlideClass}>
-            <div style={{ display: 'grid', gap: 14 }}>
+            <div className="ta-auth-form-fields">
               {loginNotice ? (
                 <div className="ta-notice ta-notice--info" data-testid="login-notice">
                   {loginNotice}
@@ -517,7 +517,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
           </form>
         ) : (
           <form onSubmit={(event) => void handleRegister(event)} className={formSlideClass}>
-            <div style={{ display: 'grid', gap: 14 }}>
+            <div className="ta-auth-form-fields">
               {!policy.registration_enabled ? (
                 <div className="ta-notice ta-notice--warn" data-testid="register-closed">
                   当前平台已暂停注册，已有账号仍可直接登录。
@@ -667,10 +667,7 @@ export function LoginPage({ initialTab, initialInviteToken }: LoginPageProps = {
           </form>
         )}
 
-        <div
-          className="ta-notice ta-notice--info"
-          style={{ marginTop: 18, flexDirection: 'column', gap: 2 }}
-        >
+        <div className="ta-notice ta-notice--info ta-auth-tip">
           <div>
             数据保存在服务端，登录后各设备同步可见。
           </div>

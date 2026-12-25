@@ -619,10 +619,41 @@ h1, h2, h3, p{
 
 .ta-auth-wrap{
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   padding: 16px;
+  box-sizing: border-box;
+}
+
+.ta-auth-card{
+  margin: auto 0;
+  box-sizing: border-box;
+}
+
+.ta-auth-brand{
+  margin-bottom: 2px;
+  color: var(--accent);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ta-auth-sub{
+  margin-bottom: 14px;
+}
+
+.ta-auth-form-fields{
+  display: grid;
+  gap: 12px;
+}
+
+.ta-auth-tip{
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 14px;
 }
 
 .ta-memberrow{
@@ -1471,16 +1502,29 @@ article.daycard > .ta-rec__panel{
 @media (max-width: 768px){
   :root{
     --ta-gutter: 14px;
-    --ta-header-h: 56px;
+    --ta-header-h: 48px;
   }
 
   body{
     font-size: 15px;
   }
 
+  /* 底部导航占位统一由外壳预留，内容区不再重复叠加大段底部留白。 */
+  .ta-shell{
+    box-sizing: border-box;
+    padding-bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom));
+  }
+
   .ta-content{
     padding: var(--ta-gutter);
-    padding-bottom: calc(var(--ta-tabbar-h) + 20px + env(safe-area-inset-bottom));
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+  }
+
+  /* 行程 / 草稿 / 存档预览等无内边距页面占满导航栏以上全部高度。 */
+  .ta-content.ta-content--flush{
+    display: flex;
+    flex-direction: column;
+    padding: 0;
   }
 
   .ta-topbar{
@@ -1519,7 +1563,51 @@ article.daycard > .ta-rec__panel{
   }
 
   .ta-auth-wrap{
-    padding: 12px;
+    padding: 12px 14px;
+  }
+
+  .ta-auth-brand{
+    font-size: 20px;
+  }
+
+  .ta-auth-sub{
+    margin-bottom: 10px;
+  }
+
+  .ta-auth-form-fields{
+    gap: 10px;
+  }
+
+  .ta-auth-card .MuiOutlinedInput-root{
+    min-height: 42px;
+  }
+
+  .ta-auth-card .MuiInputBase-input{
+    padding-top: 9px;
+    padding-bottom: 9px;
+    font-size: 14px;
+  }
+
+  .ta-auth-card .MuiFormHelperText-root{
+    margin-top: 2px;
+    margin-bottom: 0;
+    font-size: 11.5px;
+    line-height: 1.35;
+  }
+
+  .ta-auth-tip{
+    margin-top: 10px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+  }
+
+  .ta-auth-card [data-testid="client-download-link"]{
+    margin-top: 10px !important;
+  }
+
+  .ta-auth-card [data-testid="client-download-link"] > .ta-small{
+    margin-bottom: 6px !important;
+    font-size: 11.5px;
   }
 
   
@@ -1666,7 +1754,17 @@ article.daycard > .ta-rec__panel{
 
   .ta-detailhead{
     top: 0;
-    padding: 10px var(--ta-gutter) 0;
+    padding: 8px var(--ta-gutter) 0;
+  }
+
+  .ta-detailhead .MuiTabs-root{
+    min-height: 38px;
+  }
+
+  .ta-detailhead .MuiTab-root{
+    min-height: 38px;
+    padding: 6px 14px;
+    font-size: 13px;
   }
 
   .ta-detailhead__title{
@@ -8535,7 +8633,7 @@ body.ti-edit-drag-active{
   border-radius: 10px;
 }
 
-/* 子弹窗（新建 / 恢复确认 / 删除确认 / 只读预览） */
+/* 子弹窗（新建 / 恢复确认 / 删除确认） */
 .ta-archive-subdialog .MuiDialog-paper{
   border-radius: 18px;
   background: var(--card);
@@ -8558,95 +8656,15 @@ body.ti-edit-drag-active{
   padding: 8px 20px 16px;
 }
 
-.ta-archive-subdialog__actions.MuiDialogActions-root,
-.ta-archive-preview__actions.MuiDialogActions-root{
+.ta-archive-subdialog__actions.MuiDialogActions-root{
   padding: 8px 20px 16px;
   gap: 8px;
 }
 
-.ta-archive-subdialog__actions .MuiButton-root,
-.ta-archive-preview__actions .MuiButton-root{
+.ta-archive-subdialog__actions .MuiButton-root{
   min-height: 40px;
   padding: 0 16px;
   border-radius: 10px;
-}
-
-.ta-archive-preview-dialog .MuiDialog-paper{
-  border-radius: 18px;
-  background: var(--bg);
-  overflow: hidden;
-}
-
-.ta-archive-preview__head.MuiDialogTitle-root{
-  padding: 14px 18px;
-  background: var(--card);
-  border-bottom: 1px solid var(--line);
-}
-
-.ta-archive-preview__title{
-  display: block;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.ta-archive-preview__meta{
-  display: block;
-  margin-top: 3px;
-  font-weight: 400;
-}
-
-.ta-archive-preview__content.MuiDialogContent-root{
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  padding: 12px 16px 16px;
-}
-
-.ta-archive-preview__note{
-  margin: 0 0 10px;
-  line-height: 1.6;
-}
-
-.ta-archive-preview__body{
-  height: 62vh;
-  min-height: 320px;
-  overflow: hidden;
-  display: flex;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-}
-
-.ta-archive-preview__frame{
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 320px;
-  flex: 1 1 auto;
-  border: 0;
-  background: var(--card);
-}
-
-.ta-archive-preview__actions.MuiDialogActions-root{
-  background: var(--card);
-  border-top: 1px solid var(--line);
-}
-
-.ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__content.MuiDialogContent-root{
-  flex: 1 1 auto;
-}
-
-.ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__body{
-  flex: 1 1 0;
-  height: auto;
-  min-height: 0;
-}
-
-.ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__frame{
-  min-height: 0;
 }
 
 @media (max-width: 768px), (pointer: coarse){
@@ -8734,30 +8752,81 @@ body.ti-edit-drag-active{
     padding: 8px 16px 14px;
   }
 
-  .ta-archive-subdialog__actions.MuiDialogActions-root,
-  .ta-archive-preview__actions.MuiDialogActions-root{
+  .ta-archive-subdialog__actions.MuiDialogActions-root{
     padding: 8px 16px 14px;
   }
 
-  .ta-archive-subdialog__actions .MuiButton-root,
-  .ta-archive-preview__actions .MuiButton-root{
+  .ta-archive-subdialog__actions .MuiButton-root{
     min-height: 44px;
   }
 
-  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__head.MuiDialogTitle-root{
-    padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+}
+
+/* 存档只读预览页：复用分享页紧凑壳层，占满外壳剩余高度（不再用弹层 iframe）。 */
+.ta-archive-view.ta-share-shell{
+  height: 100%;
+  min-height: 0;
+}
+
+.ta-archive-view--state{
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  box-sizing: border-box;
+  background: var(--bg);
+}
+
+.ta-archive-head{
+  gap: 6px 8px;
+}
+
+.ta-archive-head .ta-back-button.MuiIconButton-root{
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-left: -4px;
+  color: var(--ink);
+}
+
+.ta-archive-head .ta-share-meta{
+  flex: 1 1 160px;
+}
+
+.ta-archive-head__restore.MuiButton-root{
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ta-archive-view .ta-share-trip .trip-render-host #app .panel,
+.ta-archive-view .ta-share-trip .trip-render-host #app[data-layout="embedded"] .panel{
+  padding-bottom: 32px;
+}
+
+@media (max-width: 768px){
+  .ta-archive-head{
+    padding: 6px 10px;
   }
 
-  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__content.MuiDialogContent-root{
-    padding: 10px 14px 14px;
+  .ta-archive-head .ta-share-head__title{
+    font-size: 16px;
   }
 
-  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__actions.MuiDialogActions-root{
-    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  .ta-archive-head .ta-share-meta{
+    flex-basis: 100%;
+    order: 5;
   }
 
-  .ta-archive-preview-dialog .MuiDialog-paperFullScreen .ta-archive-preview__actions .MuiButton-root{
-    flex: 1;
+  .ta-archive-head .ta-archive-head__restore.MuiButton-root{
+    margin-left: auto;
+    min-height: 36px;
   }
 }
 
@@ -9045,8 +9114,8 @@ body.ti-edit-drag-active{
   }
 }
 
-/* Page-level floating notices */
-.ta-floating-notices{
+/* Page-level floating notices：所有页面与全局提示共用同一个固定层，纵向堆叠不重叠 */
+.ta-floating-layer{
   position: fixed;
   left: 50%;
   bottom: calc(20px + env(safe-area-inset-bottom));
@@ -9060,86 +9129,130 @@ body.ti-edit-drag-active{
   pointer-events: none;
 }
 
+.ta-floating-notices{
+  display: contents;
+}
+
 .ta-floating-notice{
   pointer-events: auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas:
-    "body close"
-    "action close";
-  align-items: start;
-  column-gap: 8px;
-  row-gap: 4px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  padding: 10px 10px 10px 14px;
-  border: 1px solid var(--line);
+  max-width: 100%;
+  padding: 10px 8px 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, var(--line));
   border-radius: 14px;
-  background: color-mix(in srgb, var(--card) 96%, transparent);
-  color: var(--ink);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--ink) 16%, transparent);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--ink) 92%, transparent);
+  color: var(--bg);
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--ink) 28%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
   box-sizing: border-box;
+  animation: ta-notice-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes ta-notice-in{
+  from{
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to{
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .ta-floating-notice[data-tone="success"]{
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
-  background: color-mix(in srgb, var(--soft) 72%, var(--card));
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .ta-floating-notice[data-tone="warn"]{
-  border-color: color-mix(in srgb, var(--city) 36%, var(--line));
-  background: color-mix(in srgb, var(--warn) 55%, var(--card));
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  background: color-mix(in srgb, var(--warn-ink) 86%, var(--ink));
 }
 
 .ta-floating-notice[data-tone="danger"]{
-  border-color: color-mix(in srgb, var(--warn-ink) 40%, var(--line));
-  background: color-mix(in srgb, var(--warn) 40%, var(--card));
+  border-color: color-mix(in srgb, var(--warn-ink) 70%, transparent);
+  background: color-mix(in srgb, var(--warn-ink) 92%, var(--ink));
+}
+
+.ta-floating-notice__icon{
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 16%, transparent);
+  color: var(--bg);
+}
+
+.ta-floating-notice[data-tone="success"] .ta-floating-notice__icon{
+  background: var(--accent);
+  color: var(--card);
+}
+
+.ta-floating-notice[data-tone="warn"] .ta-floating-notice__icon{
+  background: var(--warn);
+  color: var(--warn-ink);
+}
+
+.ta-floating-notice[data-tone="danger"] .ta-floating-notice__icon{
+  background: var(--card);
+  color: var(--warn-ink);
 }
 
 .ta-floating-notice__body{
-  grid-area: body;
+  flex: 1 1 auto;
   min-width: 0;
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
 .ta-floating-notice__action{
-  grid-area: action;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
   flex-wrap: wrap;
-  justify-content: flex-start;
+  justify-content: flex-end;
 }
 
 .ta-floating-notice__action .MuiButton-root{
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 8px;
   font-size: 12px;
+  color: var(--bg);
+  border-color: color-mix(in srgb, var(--bg) 40%, transparent);
+}
+
+.ta-floating-notice__action .MuiButton-root.MuiButton-text,
+.ta-floating-notice__action .MuiButton-root.MuiButton-outlined{
+  color: var(--bg);
 }
 
 .ta-floating-notice__close{
-  grid-area: close;
-  align-self: start;
-  justify-self: end;
-  width: 32px;
-  height: 32px;
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--sub);
-  font: inherit;
-  font-size: 18px;
-  line-height: 1;
+  color: color-mix(in srgb, var(--bg) 72%, transparent);
   cursor: pointer;
 }
 
 .ta-floating-notice__close:hover{
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  color: var(--ink);
+  background: color-mix(in srgb, var(--bg) 16%, transparent);
+  color: var(--bg);
 }
 
 .ta-floating-notice__close:focus-visible{
@@ -9148,22 +9261,34 @@ body.ti-edit-drag-active{
 }
 
 @media (max-width: 768px){
-  .ta-floating-notices{
+  .ta-floating-layer{
     bottom: calc(var(--ta-tabbar-h) + 12px + env(safe-area-inset-bottom));
     width: calc(100vw - 16px);
   }
 
+  /* 草稿工作台底部有悬浮决策胶囊：提示上移让位，避免遮挡操作按钮。 */
+  body:has(.ta-workspace__dock) .ta-floating-layer{
+    bottom: calc(var(--ta-tabbar-h) + 128px + env(safe-area-inset-bottom));
+  }
+
   .ta-floating-notice{
-    padding: 10px 6px 10px 12px;
+    gap: 8px;
+    padding: 10px 6px 10px 10px;
   }
 
   .ta-floating-notice__close{
-    width: 44px;
-    height: 44px;
+    width: 36px;
+    height: 36px;
   }
 
   .ta-floating-notice__action .MuiButton-root{
-    min-height: 44px;
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce){
+  .ta-floating-notice{
+    animation: none;
   }
 }
 
@@ -9212,12 +9337,12 @@ body.ti-edit-drag-active{
   .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
   .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle,
   .trip-render-host #app .sidehead #trip-actions .ta-trip-tool-btn{
-    width: 44px !important;
-    min-width: 44px !important;
-    height: 44px;
-    min-height: 44px;
+    width: 32px !important;
+    min-width: 32px !important;
+    height: 32px;
+    min-height: 32px !important;
     padding: 0 !important;
-    border-radius: 12px;
+    border-radius: 9px;
     justify-content: center;
   }
 
@@ -9635,5 +9760,51 @@ body.ti-edit-drag-active{
   .ta-apply-conflict__actions .MuiButton-root{
     flex: 1 1 0;
     min-height: 44px;
+  }
+}
+
+
+/* ══════════ 移动端行程头部与日期筛选紧凑化（给每日行程留出更多可视面积） ══════════ */
+@media (max-width: 768px), (pointer: coarse){
+  .trip-render-host #app .sidehead{
+    row-gap: 6px;
+    padding: 8px 12px 6px;
+  }
+
+  .trip-render-host #app .sidehead .tabs{
+    padding: 2px;
+    border-radius: 10px;
+  }
+
+  .trip-render-host #app .sidehead .tabs .tab{
+    padding: 4px 6px;
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+
+  .ta-shell .trip-render-host #app .sidehead .frow .chips{
+    gap: 4px;
+  }
+
+  .ta-shell .trip-render-host #app .sidehead .frow .chips button{
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    min-width: 0;
+    min-height: 32px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+}
+
+@media (max-width: 420px){
+  .ta-shell .trip-render-host #app .sidehead .frow .chips button{
+    padding: 0 9px;
+    font-size: 11.5px;
   }
 }

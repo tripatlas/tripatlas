@@ -25,6 +25,7 @@ export type IconName =
   | 'file-text'
   | 'sparkles'
   | 'alert'
+  | 'info'
   | 'sync'
   | 'history'
   | 'settings';
@@ -53,6 +54,7 @@ const PATHS: Record<IconName, string> = {
   sparkles:
     'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8zM19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z',
   alert: 'M12 4l9 16H3L12 4zM12 10v4M12 17h.01',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
   sync: 'M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4',
   history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
   settings:

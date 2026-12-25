@@ -26,6 +26,7 @@ import { TestServices } from './support/webHarness';
 import { draftsApi, type DraftView } from '../src/services/http/drafts';
 import { archivesApi } from '../src/services/http/archives';
 import {
+  applyDraft,
   getActiveItinerary,
   getPlan,
   getVersionDetail,
@@ -61,6 +62,7 @@ vi.mock('../src/services/http/onlineApi', async (importOriginal) => {
     listMembers: vi.fn(),
     listVersions: vi.fn(),
     adoptDraft: vi.fn(),
+    applyDraft: vi.fn(),
     saveItineraryVersion: vi.fn(),
     restoreItineraryVersion: vi.fn(),
   };
@@ -340,6 +342,7 @@ beforeEach(() => {
   }));
   vi.mocked(draftsApi.applyPreview).mockResolvedValue(makePreview());
   vi.mocked(draftsApi.apply).mockResolvedValue(makeApplyResult());
+  vi.mocked(applyDraft).mockImplementation((draftId, input) => draftsApi.apply(draftId, input));
   vi.mocked(archivesApi.list).mockResolvedValue([]);
   vi.mocked(archivesApi.restore).mockResolvedValue({
     version: makeVersion('iv_9', 9, makeTrip()),

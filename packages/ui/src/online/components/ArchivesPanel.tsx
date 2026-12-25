@@ -5,6 +5,7 @@
  * 存档是只读快照，不改变当前行程；恢复前会先自动存档当前内容。
  */
 import { useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -15,9 +16,9 @@ import { useOnlineServices } from '../services.js';
 import type { Permissions } from '../hooks/usePermissions.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
-import { renderTripDocumentHtml } from '../lib/tripRender.js';
+import { buildOriginState } from '../lib/navigation.js';
 import { Icon } from './Icon.js';
-import type { ItineraryVersionDetail, ItineraryVersionSummary } from '../types/domain.js';
+import type { ItineraryVersionSummary } from '../types/domain.js';
 
 export interface ArchivesPanelProps {
   planId: string;
@@ -72,6 +73,8 @@ export function ArchivesPanel({
   onChanged,
 }: ArchivesPanelProps): JSX.Element {
   const services = useOnlineServices();
+  const navigate = useNavigate();
+  const location = useLocation();
   const narrow = useIsNarrowViewport();
   const canWrite = permissions.can('itinerary:write');
   const { data, loading, error, reload } = useAsyncData<ItineraryVersionSummary[]>(
@@ -88,12 +91,6 @@ export function ArchivesPanel({
   const [note, setNote] = useState('');
   const [dialogError, setDialogError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [preview, setPreview] = useState<{ archive: ItineraryVersionSummary; detail: ItineraryVersionDetail } | null>(null);
-  const previewHtml = useMemo(
-    () => (preview ? renderTripDocumentHtml(preview.detail.data, { layout: 'embedded' }) : ''),
-    [preview],
-  );
-  const [previewLoading, setPreviewLoading] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<ItineraryVersionSummary | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ItineraryVersionSummary | null>(null);
   const undoRef = useRef<{ autoArchiveId: string; label: string } | null>(null);
@@ -171,19 +168,9 @@ export function ArchivesPanel({
     }
   };
 
-  const openPreview = async (archive: ItineraryVersionSummary): Promise<void> => {
-    setActionError('');
-    setPreviewLoading(true);
-    setBusyId(archive.id);
-    try {
-      const detail = await services.itinerary.getVersionDetail(planId, archive.id);
-      setPreview({ archive, detail });
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '读取存档失败，请重试');
-    } finally {
-      setPreviewLoading(false);
-      setBusyId(null);
-    }
+  const openPreview = (archive: ItineraryVersionSummary): void => {
+    onClose();
+    navigate(`/plans/${planId}/archives/${archive.id}`, { state: buildOriginState(location) });
   };
 
   const handleRestore = async (): Promise<void> => {
@@ -202,7 +189,6 @@ export function ArchivesPanel({
           ? `已恢复为存档「${archiveLabel(target)}」· 恢复前的当前行程已自动存档`
           : `当前行程与该存档一致，无需恢复`,
       );
-      setPreview(null);
       onChanged();
       reload();
     } catch (cause) {
@@ -241,7 +227,6 @@ export function ArchivesPanel({
     try {
       await services.itinerary.deleteArchive(planId, target.id);
       setNotice(`已删除存档「${archiveLabel(target)}」`);
-      if (preview?.archive.id === target.id) setPreview(null);
       reload();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '删除存档失败，请重试');
@@ -275,8 +260,8 @@ export function ArchivesPanel({
           <Button
             size="small"
             variant="text"
-            disabled={busyId === archive.id || previewLoading}
-            onClick={() => void openPreview(archive)}
+            disabled={busyId === archive.id}
+            onClick={() => openPreview(archive)}
             data-testid={`archive-view-${archive.id}`}
           >
             查看
@@ -545,56 +530,6 @@ export function ArchivesPanel({
         </DialogActions>
       </Dialog>
 
-      {/* 存档只读预览 */}
-      <Dialog
-        open={preview !== null}
-        onClose={() => setPreview(null)}
-        fullScreen={narrow}
-        fullWidth
-        maxWidth="lg"
-        className="ta-archive-preview-dialog"
-        data-testid="archive-preview-dialog"
-      >
-        <DialogTitle className="ta-archive-preview__head">
-          <span className="ta-archive-preview__title">
-            {preview ? archiveLabel(preview.archive) : '存档'}
-          </span>
-          <span className="ta-muted ta-small ta-archive-preview__meta">
-            {preview ? `${formatTime(preview.archive.created_at)} · 只读预览，不影响当前行程` : ''}
-          </span>
-        </DialogTitle>
-        <DialogContent dividers className="ta-archive-preview__content">
-          {preview ? (
-            <>
-              {preview.archive.note?.trim() ? (
-                <p className="ta-small ta-archive-preview__note">{preview.archive.note.trim()}</p>
-              ) : null}
-              <div className="ta-archive-preview__body">
-                <iframe
-                  className="ta-archive-preview__frame"
-                  title={`${archiveLabel(preview.archive)} 只读预览`}
-                  sandbox="allow-scripts"
-                  srcDoc={previewHtml}
-                />
-              </div>
-            </>
-          ) : null}
-        </DialogContent>
-        <DialogActions className="ta-archive-preview__actions">
-          {canWrite && preview ? (
-            <Button
-              variant="contained"
-              onClick={() => setRestoreTarget(preview.archive)}
-              data-testid="archive-preview-restore"
-            >
-              恢复为当前
-            </Button>
-          ) : null}
-          <Button onClick={() => setPreview(null)} data-testid="archive-preview-close">
-            关闭
-          </Button>
-        </DialogActions>
-      </Dialog>
     </>
   );
 }

@@ -5,7 +5,8 @@
  * `403 PLAN_BOUND_COMMAND_ONLY`。仅以下写操作在白名单内：
  * - 新建计划（`POST /api/plans`，尚无 planId）；
  * - 已绑定计划上的临时草稿创建 / 临时 AI 生成（只写草稿，不落版本）；
- * - 草稿放弃 / 打回（只改草稿状态，不写计划）；
+ * - 草稿放弃 / 打回（只改草稿状态，不写计划）；草稿采纳与「应用到当前行程」统一走 `draft.adopt` 命令，
+ *   存档创建 / 恢复 / 保留 / 删除统一走 `archive.*` 命令，避免直写 SQL 生效指针与同步寄存器分叉；
  * - 同步协议与命令层端点（`/api/sync/v1/*`、计划命令层）；
  * - 成员账号协作路由（邀请创建与接受、角色变更、移除、解绑账号、退出计划），服务层对已绑定计划走命令层；
  * - 分享链接管理写路由（服务端独占数据，不写同步寄存器）；
@@ -91,11 +92,6 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
         const memberLeave =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'leave';
         const serverOwnedRoute = restSegments[0] === 'share-links';
-        // 存档面板写路由：命名存档 / 自动存档的创建、恢复、保留与删除由行程服务事务处理。
-        const archiveWrites =
-          restSegments[0] === 'itinerary' &&
-          restSegments[1] === 'archives' &&
-          (req.method === 'POST' || req.method === 'DELETE');
         const ownershipTransfer =
           req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
         const planPurge =
@@ -109,7 +105,6 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           !memberAccountUnlink &&
           !memberLeave &&
           !serverOwnedRoute &&
-          !archiveWrites &&
           !ownershipTransfer &&
           !planPurge &&
           (await isPlanBound(deps.db, planId))
@@ -120,8 +115,8 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
         return;
       }
 
-      // ── 草稿采纳：/api/drafts/:draftId/adopt ───────────────────────────
-      const draftAdopt = /^\/api\/drafts\/([^/]+)\/adopt$/.exec(path);
+      // ── 草稿采纳 / 应用：/api/drafts/:draftId/adopt 与 /apply（apply-preview 为只读，不在此列） ──
+      const draftAdopt = /^\/api\/drafts\/([^/]+)\/(?:adopt|apply)$/.exec(path);
       if (draftAdopt && req.method === 'POST') {
         const draftId = decodeSegment(draftAdopt[1] ?? '');
         const draft = await deps.db.query<{ plan_id: string }>(

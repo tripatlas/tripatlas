@@ -70,6 +70,7 @@ export {
 export { AiDrawer, type AiDrawerProps } from './components/AiDrawer.js';
 export { ImportPage } from './pages/ImportPage.js';
 export { DraftWorkspacePage } from './pages/DraftWorkspacePage.js';
+export { ArchivePreviewPage } from './pages/ArchivePreviewPage.js';
 export { AdminPlanDetailPage } from './pages/AdminPlanDetailPage.js';
 export { AccountPage } from './pages/AccountPage.js';
 export { SettingsPage } from './pages/SettingsPage.js';

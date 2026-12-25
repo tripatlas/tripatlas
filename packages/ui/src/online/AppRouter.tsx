@@ -34,6 +34,9 @@ const ImportPage = lazy(() => import('./pages/ImportPage.js').then((m) => ({ def
 const DraftWorkspacePage = lazy(() =>
   import('./pages/DraftWorkspacePage.js').then((m) => ({ default: m.DraftWorkspacePage })),
 );
+const ArchivePreviewPage = lazy(() =>
+  import('./pages/ArchivePreviewPage.js').then((m) => ({ default: m.ArchivePreviewPage })),
+);
 const TemplatePage = lazy(() => import('./pages/TemplatePage.js').then((m) => ({ default: m.TemplatePage })));
 const SharePage = lazy(() => import('./pages/SharePage.js').then((m) => ({ default: m.SharePage })));
 const AdminPage = lazy(() => import('./pages/AdminPage.js').then((m) => ({ default: m.AdminPage })));
@@ -197,6 +200,7 @@ export function createOnlineRoutes(
         { path: '/plans/:planId/team', element: lazyPage(PlanDetailPage) },
         { path: '/plans/:planId/drafts', element: lazyPage(PlanDetailPage) },
         { path: '/plans/:planId/drafts/:draftId', element: lazyPage(DraftWorkspacePage) },
+        { path: '/plans/:planId/archives/:versionId', element: lazyPage(ArchivePreviewPage) },
       ],
     },
     { path: '*', element: lazyPage(NotFoundPage) },

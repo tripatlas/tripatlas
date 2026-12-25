@@ -423,15 +423,32 @@ async function materializeVersions(executor: SqlExecutor, projection: PlanProjec
           ],
         );
       } else {
+        // 旧表行由快照升级为编号版本（或历史缺号）时补齐编号与排序，避免出现 version_no 为空的编号版本。
+        let versionNo: SqlParam = (existing['version_no'] as SqlParam | undefined) ?? null;
+        let displayOrder: SqlParam = (existing['display_order'] as SqlParam | undefined) ?? null;
+        if (
+          kind === 'version' &&
+          (versionNo === null || existing['kind'] !== 'version')
+        ) {
+          const maxRows = await executor.query<Row>(
+            `SELECT COALESCE(MAX(version_no), 0) AS max_no, COALESCE(MAX(display_order), 0) AS max_order
+             FROM itinerary_versions WHERE plan_id = ? AND kind = 'version' AND id <> ?`,
+            [planId, versionId],
+          );
+          versionNo = Number(maxRows.rows[0]?.['max_no'] ?? 0) + 1;
+          displayOrder = Number(maxRows.rows[0]?.['max_order'] ?? 0) + 1;
+        }
         await executor.exec(
           `UPDATE itinerary_versions SET
-             kind = ?, derived_from_version_id = ?, data_json = ?, phases_json = ?, fingerprint = ?,
+             kind = ?, version_no = ?, display_order = ?, derived_from_version_id = ?, data_json = ?, phases_json = ?, fingerprint = ?,
              contract_version = ?, renderer_version = ?, source = ?, import_level = ?,
              import_report_json = ?, created_by = ?, note = ?, deleted_at = ?,
              archive_kind = ?, archive_name = ?, archive_trigger = ?
            WHERE plan_id = ? AND id = ?`,
           [
             kind,
+            versionNo,
+            displayOrder,
             derivedFrom,
             JSON.stringify(data),
             JSON.stringify(phases),

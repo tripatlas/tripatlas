@@ -27,6 +27,8 @@ import {
   type TripOp,
 } from '@tripatlas/core';
 import { computeExpenseAmountCny, computeExpenseShares } from '@tripatlas/core/expenses';
+import { mergeTripDraft, tripValuesEqual, unresolvedMergeConflicts } from '@tripatlas/core/edit';
+import type { Trip } from '@tripatlas/core';
 import {
   EXPENSE_CATEGORIES,
   ITINERARY_IMPORT_LEVELS,
@@ -47,6 +49,7 @@ import {
   planRegisterPath,
   projectPlan,
   type ExpenseRevisionValue,
+  type ItineraryArchiveTrigger,
   type ItineraryVersionContentValue,
   type MemberProfileValue,
   type MergeState,
@@ -69,7 +72,7 @@ import type { RbacDeps } from '../../middleware/rbac.js';
 import { validateBody } from '../../middleware/validate.js';
 import type { MemberRepository } from '../members/repository.js';
 import { derivePlanBaseline } from './boundBaseline.js';
-import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext } from './commandRunner.js';
+import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext, type BoundCommandOutput } from './commandRunner.js';
 import { authorizeRegisterWrite, roleCanWriteRegister } from './registerAuthorization.js';
 import { phaseSchema } from '../itinerary/phaseSchema.js';
 import { hasCapability } from '../../lib/capabilities.js';
@@ -115,6 +118,10 @@ const COMMANDS = [
   'attachment.add',
   'attachment.delete',
   'draft.adopt',
+  'archive.create',
+  'archive.restore',
+  'archive.promote',
+  'archive.delete',
   'conflict.resolve',
 ] as const;
 type CommandName = (typeof COMMANDS)[number];
@@ -248,6 +255,37 @@ const draftAdoptPayloadSchema = z
   .object({
     draft_id: z.string().min(1).max(120),
     expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
+    /** adopt=采纳为编号版本（缺省）；apply=三方合并后应用为当前快照（与未绑定 /apply 同语义）。 */
+    mode: z.enum(['adopt', 'apply']).optional(),
+    overwrite: z.boolean().optional(),
+    resolutions: z.record(z.string(), z.enum(['draft', 'current'])).optional(),
+  })
+  .strict();
+
+const archiveCreatePayloadSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60),
+    note: z.string().max(200).nullable().optional(),
+  })
+  .strict();
+
+const archiveRestorePayloadSchema = z
+  .object({
+    archive_id: z.string().min(1).max(120),
+    expected_active_version_id: z.string().min(1).max(120).nullable().optional(),
+  })
+  .strict();
+
+const archivePromotePayloadSchema = z
+  .object({
+    archive_id: z.string().min(1).max(120),
+    name: z.string().trim().min(1).max(60),
+  })
+  .strict();
+
+const archiveDeletePayloadSchema = z
+  .object({
+    archive_id: z.string().min(1).max(120),
   })
   .strict();
 
@@ -1198,6 +1236,58 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
           );
           break;
         }
+        case 'archive.create': {
+          const parsed = parsePayload(archiveCreatePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildArchiveCreate(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'archive.restore': {
+          const parsed = parsePayload(archiveRestorePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildArchiveRestore(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'archive.promote': {
+          const parsed = parsePayload(archivePromotePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildArchivePromote(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
+        case 'archive.delete': {
+          const parsed = parsePayload(archiveDeletePayloadSchema, payload);
+          result = await executeCommand(
+            deps,
+            req,
+            planId,
+            command,
+            (ctx) => buildArchiveDelete(ctx, parsed),
+            baseline,
+            idempotencyKey,
+          );
+          break;
+        }
         case 'conflict.resolve': {
           const parsed = parsePayload(conflictResolvePayloadSchema, payload);
           result = await executeCommand(
@@ -1520,7 +1610,8 @@ async function snapshotGcWrites(
       continue;
     }
     const content = versionContent(ctx.projection, id);
-    if (!content || content.kind !== 'snapshot' || versionDeleted(ctx.projection, id)) continue;
+    // 存档（命名 / 自动）按自身保留规则管理，不参与未引用快照回收。
+    if (!content || content.kind !== 'snapshot' || content.archiveKind || versionDeleted(ctx.projection, id)) continue;
     writes.push({
       register: itineraryVersionRegisterPath(id, 'lifecycle'),
       value: { deleted: true, deletedAt: ctx.now },
@@ -1531,7 +1622,7 @@ async function snapshotGcWrites(
 
 async function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typeof versionCreatePayloadSchema>) {
   assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'version.create');
-  const kind: 'version' | 'snapshot' = payload.kind === 'snapshot' ? 'snapshot' : 'version';
+  let kind: 'version' | 'snapshot' = payload.kind === 'snapshot' ? 'snapshot' : 'version';
   const planContext = projectedPlanContext(ctx.projection);
   let rawTrip: unknown;
   let derivedFrom: string | null = payload.base_version_id ?? null;
@@ -1636,13 +1727,14 @@ async function buildVersionCreate(ctx: BoundCommandContext, payload: z.infer<typ
     createdByMemberId: ctx.actorMemberId,
   };
 
-  if (kind === 'snapshot') {
-    if (!derivedFrom) {
-      throw AppError.validation(
-        { reason: 'snapshot_requires_version' },
-        '当前还没有编号版本，无法保存未封存的修改',
-      );
-    }
+  if (kind === 'snapshot' && !derivedFrom) {
+    // 历史快照可能缺少派生基线：优先回退到计划内任一有效编号版本，仍无编号版本时落成编号版本，
+    // 不因派生基线缺失把正常手动修改误报为「保存失败」。
+    derivedFrom = findAnyNumberedVersionId(ctx.projection);
+    if (!derivedFrom) kind = 'version';
+  }
+
+  if (kind === 'snapshot' && derivedFrom) {
     const baseline = versionContent(ctx.projection, derivedFrom);
     if (!baseline || baseline.kind === 'snapshot' || versionDeleted(ctx.projection, derivedFrom)) {
       throw new AppError(
@@ -2072,6 +2164,371 @@ async function buildAttachmentDelete(
   };
 }
 
+const AUTO_ARCHIVE_KEEP_LATEST = 10;
+const AUTO_ARCHIVE_MAX_AGE_DAYS = 30;
+
+function aliveProjectedContent(projection: PlanProjection, versionId: string): ItineraryVersionContentValue | undefined {
+  const content = versionContent(projection, versionId);
+  if (!content || versionDeleted(projection, versionId)) return undefined;
+  return content;
+}
+
+function findAnyNumberedVersionId(projection: PlanProjection): string | null {
+  for (const path of Object.keys(projection.registers).sort()) {
+    if (!path.startsWith('itineraryVersion/') || !path.endsWith('/content')) continue;
+    const versionId = path.slice('itineraryVersion/'.length, -'/content'.length);
+    const content = aliveProjectedContent(projection, versionId);
+    if (content && (content.kind ?? 'version') !== 'snapshot') return versionId;
+  }
+  return null;
+}
+
+/** 快照的派生基线只指向编号版本；若历史快照指向了另一个快照则沿链路上溯归一。 */
+function resolveNumberedBaseId(projection: PlanProjection, startId: string | null): string | null {
+  let cursor = startId;
+  const seen = new Set<string>();
+  for (let depth = 0; cursor && depth < 20 && !seen.has(cursor); depth += 1) {
+    seen.add(cursor);
+    const content = aliveProjectedContent(projection, cursor);
+    if (!content) break;
+    if ((content.kind ?? 'version') !== 'snapshot') return cursor;
+    cursor = content.derivedFromVersionId ?? null;
+  }
+  return findAnyNumberedVersionId(projection);
+}
+
+type RegisterWrite = { register: string; value: unknown };
+
+/** 在命令寄存器中写入「当前内容自动存档」，并按最近 10 份 / 30 天规则打墓碑清理旧自动存档。 */
+async function buildAutoArchiveWrites(
+  ctx: BoundCommandContext,
+  trigger: ItineraryArchiveTrigger,
+  label: string,
+): Promise<{ writes: RegisterWrite[]; autoArchiveId: string | null }> {
+  const activeId = ctx.projection.activeVersionStatus === 'active' ? ctx.projection.activeVersionId : null;
+  const activeContent = activeId ? aliveProjectedContent(ctx.projection, activeId) : undefined;
+  if (!activeId || !activeContent) return { writes: [], autoArchiveId: null };
+  const days = (activeContent.data as { days?: unknown } | undefined)?.days;
+  if (Array.isArray(days) && days.length === 0) return { writes: [], autoArchiveId: null };
+
+  const autoArchiveId = newId('itin');
+  const derivedFrom = resolveNumberedBaseId(ctx.projection, activeId);
+  const content: ItineraryVersionContentValue = {
+    ...activeContent,
+    kind: 'snapshot',
+    ...(derivedFrom ? { derivedFromVersionId: derivedFrom } : {}),
+    archiveKind: 'auto',
+    archiveName: label,
+    archiveTrigger: trigger,
+    note: activeContent.note ?? null,
+    createdByMemberId: ctx.actorMemberId,
+  };
+  const writes: RegisterWrite[] = [
+    { register: itineraryVersionRegisterPath(autoArchiveId, 'content'), value: content },
+    {
+      register: itineraryVersionRegisterPath(autoArchiveId, 'lifecycle'),
+      value: { deleted: false, deletedAt: null },
+    },
+  ];
+
+  const existingAutoIds = Object.keys(ctx.projection.registers)
+    .filter((path) => path.startsWith('itineraryVersion/') && path.endsWith('/content'))
+    .map((path) => path.slice('itineraryVersion/'.length, -'/content'.length))
+    .filter((id) => id !== autoArchiveId)
+    .filter((id) => aliveProjectedContent(ctx.projection, id)?.archiveKind === 'auto');
+
+  const sqlTimes = await ctx.tx.query<{ id: string; created_at: string }>(
+    `SELECT id, created_at FROM itinerary_versions WHERE plan_id = ? AND archive_kind = 'auto' AND deleted_at IS NULL`,
+    [ctx.planId],
+  );
+  const timeById = new Map<string, string>(sqlTimes.rows.map((row) => [row.id, row.created_at]));
+  timeById.set(autoArchiveId, ctx.now);
+
+  const ordered = [autoArchiveId, ...existingAutoIds].sort((a, b) => {
+    const ta = timeById.get(a) ?? '';
+    const tb = timeById.get(b) ?? '';
+    return tb.localeCompare(ta) || b.localeCompare(a);
+  });
+  const cutoff = Date.parse(ctx.now) - AUTO_ARCHIVE_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  for (let index = 1; index < ordered.length; index += 1) {
+    const id = ordered[index]!;
+    const createdMs = Date.parse(timeById.get(id) ?? '');
+    if (index >= AUTO_ARCHIVE_KEEP_LATEST || (Number.isFinite(createdMs) && createdMs < cutoff)) {
+      writes.push({
+        register: itineraryVersionRegisterPath(id, 'lifecycle'),
+        value: { deleted: true, deletedAt: ctx.now },
+      });
+    }
+  }
+  return { writes, autoArchiveId };
+}
+
+async function buildDraftApplyInCommand(
+  ctx: BoundCommandContext,
+  draftId: string,
+  row: Record<string, unknown>,
+  draftPayload: Record<string, unknown>,
+  options: { overwrite?: boolean; resolutions?: Record<string, 'draft' | 'current'> },
+  issues: TripIssue[],
+): Promise<BoundCommandOutput> {
+  const activeId = ctx.projection.activeVersionStatus === 'active' ? ctx.projection.activeVersionId : null;
+  const currentContent = activeId ? aliveProjectedContent(ctx.projection, activeId) : undefined;
+  const currentTrip = (currentContent?.data as unknown as Trip | undefined) ?? null;
+  const draftTrip = draftPayload as unknown as Trip;
+  const resolutions = options.resolutions ?? {};
+  const overwrite = options.overwrite === true;
+
+  const baseVersionId = typeof row['base_version_id'] === 'string' ? row['base_version_id'] : null;
+  let baseContent: ItineraryVersionContentValue | undefined;
+  if (baseVersionId) {
+    baseContent = aliveProjectedContent(ctx.projection, baseVersionId);
+    if (!baseContent) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        { reason: 'base_version_missing', base_version_id: baseVersionId, draft_id: draftId },
+        '草稿的基准内容已不可用，无法合并；可选择用草稿覆盖当前',
+      );
+    }
+  }
+
+  let mergedTrip: Trip;
+  let conflicts: unknown[] = [];
+  let unresolvedPaths: string[] = [];
+  let identicalToCurrent = false;
+  if (!currentTrip || overwrite || !baseContent) {
+    mergedTrip = draftTrip;
+    identicalToCurrent = currentTrip ? tripValuesEqual(currentTrip, draftTrip) : false;
+  } else {
+    const result = mergeTripDraft({
+      base: baseContent.data as unknown as Trip,
+      current: currentTrip,
+      draft: draftTrip,
+      resolutions,
+    });
+    mergedTrip = result.merged;
+    conflicts = result.conflicts as unknown[];
+    unresolvedPaths = unresolvedMergeConflicts(result.conflicts, resolutions).map((item) => item.path);
+    identicalToCurrent = result.identicalToCurrent;
+  }
+  if (unresolvedPaths.length > 0) {
+    throw new AppError(
+      409,
+      'CONFLICT',
+      { conflicts, unresolvedPaths },
+      '草稿与当前行程有冲突，请先选择保留草稿还是当前内容',
+    );
+  }
+  if (identicalToCurrent) {
+    throw AppError.validation({ reason: 'draft_no_changes', draft_id: draftId }, '草稿与当前行程没有差异');
+  }
+
+  let prepared: ReturnType<typeof prepareStoredTrip>;
+  try {
+    prepared = prepareStoredTrip(mergedTrip, projectedPlanContext(ctx.projection));
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '合并后的行程校验未通过',
+    );
+  }
+  const trip = prepared.trip;
+  const view = prepared.view;
+  const derivedFromVersionId = resolveNumberedBaseId(
+    ctx.projection,
+    baseVersionId ?? (currentContent?.derivedFromVersionId ?? activeId),
+  );
+  const versionId = newId('itin');
+  const kind: 'version' | 'snapshot' = derivedFromVersionId ? 'snapshot' : 'version';
+  const content: ItineraryVersionContentValue = {
+    kind,
+    derivedFromVersionId,
+    title: trip.title.trim().length > 0 ? trip.title.trim() : '未命名行程',
+    dayCount: trip.days.length,
+    data: trip as unknown as ItineraryVersionContentValue['data'],
+    phases: prepared.phases as unknown as ItineraryVersionContentValue['phases'],
+    fingerprint: fingerprintTripData(view),
+    contractVersion: view.contract_version ?? CONTRACT_VERSION,
+    rendererVersion: view.renderer_version ?? RENDERER_VERSION,
+    source: row['source_channel'] === 'manual' ? 'manual' : 'ai',
+    importLevel: 'L0',
+    importReport: {
+      issues: mergeTripIssues(issues, prepared.diagnostics.issues),
+      geometry: prepared.diagnostics.geometry,
+      origin_state: prepared.diagnostics.origin_state,
+    } as unknown as ItineraryVersionContentValue['importReport'],
+    note: '应用草稿',
+    createdByMemberId: ctx.actorMemberId,
+  };
+
+  const createdBy = String(row['created_by']);
+  const updatedAt = bumpPrivateDraftTimestamp(ctx.now, String(row['updated_at'] ?? ''));
+  const syncSeq = await allocatePrivateDraftSeq(ctx.tx, createdBy);
+  const updated = await ctx.tx.exec(
+    `UPDATE drafts
+        SET status = 'adopted', adopted_version_id = ?, updated_at = ?, writer_id = 'server', sync_seq = ?
+      WHERE id = ? AND plan_id = ? AND status = 'pending'`,
+    [versionId, updatedAt, syncSeq, draftId, ctx.planId],
+  );
+  if (updated !== 1) {
+    throw AppError.conflict({ reason: 'draft_state_changed', draft_id: draftId }, '草稿状态已变化，本次应用已回滚，请刷新后重试');
+  }
+
+  const autoArchive = await buildAutoArchiveWrites(ctx, 'draft_apply', '应用草稿前');
+  const gcWrites = await snapshotGcWrites(ctx, versionId, [versionId]);
+  return {
+    writes: [
+      { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
+      { register: itineraryVersionRegisterPath(versionId, 'lifecycle'), value: { deleted: false, deletedAt: null } },
+      { register: planRegisterPath('activeVersionId'), value: versionId },
+      ...autoArchive.writes,
+      ...gcWrites,
+    ],
+    result: {
+      draft_id: draftId,
+      version_id: versionId,
+      active_version_id: versionId,
+      auto_archive_id: autoArchive.autoArchiveId,
+      status: 'adopted',
+      idempotent: false,
+    },
+    auditBefore: { draft_id: draftId, status: 'pending', base_version_id: baseVersionId },
+    auditAfter: { draft_id: draftId, version_id: versionId, status: 'adopted' },
+  };
+}
+
+async function loadArchiveContent(ctx: BoundCommandContext, archiveId: string): Promise<ItineraryVersionContentValue> {
+  const content = aliveProjectedContent(ctx.projection, archiveId);
+  if (!content || !content.archiveKind) throw AppError.notFound('存档不存在');
+  return content;
+}
+
+async function buildArchiveCreate(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof archiveCreatePayloadSchema>,
+): Promise<{ writes: RegisterWrite[]; result: Record<string, unknown> }> {
+  const activeId = ctx.projection.activeVersionStatus === 'active' ? ctx.projection.activeVersionId : null;
+  const activeContent = activeId ? aliveProjectedContent(ctx.projection, activeId) : undefined;
+  if (!activeContent) throw AppError.validation({ reason: 'no_active_version' }, '当前还没有行程内容，无法创建存档');
+  const archiveId = newId('itin');
+  const derivedFrom = resolveNumberedBaseId(ctx.projection, activeId);
+  const content: ItineraryVersionContentValue = {
+    ...activeContent,
+    kind: 'snapshot',
+    ...(derivedFrom ? { derivedFromVersionId: derivedFrom } : {}),
+    archiveKind: 'named',
+    archiveName: payload.name.trim(),
+    source: 'manual',
+    note: payload.note?.trim() ? payload.note.trim() : activeContent.note,
+    createdByMemberId: ctx.actorMemberId,
+  };
+  delete content.archiveTrigger;
+  return {
+    writes: [
+      { register: itineraryVersionRegisterPath(archiveId, 'content'), value: content },
+      { register: itineraryVersionRegisterPath(archiveId, 'lifecycle'), value: { deleted: false, deletedAt: null } },
+    ],
+    result: { version_id: archiveId },
+  };
+}
+
+async function buildArchiveRestore(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof archiveRestorePayloadSchema>,
+): Promise<{ writes: RegisterWrite[]; result: Record<string, unknown> }> {
+  assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'archive.restore');
+  const archive = await loadArchiveContent(ctx, payload.archive_id);
+  let prepared: ReturnType<typeof prepareStoredTrip>;
+  try {
+    prepared = prepareStoredTrip(archive.data, projectedPlanContext(ctx.projection));
+  } catch (error) {
+    throw AppError.validation(
+      { reason: 'trip_v1_invalid' },
+      error instanceof Error ? error.message : '存档内容校验未通过',
+    );
+  }
+  const autoArchive = await buildAutoArchiveWrites(ctx, 'archive_restore', '恢复存档前');
+  const versionId = newId('itin');
+  const derivedFromVersionId = resolveNumberedBaseId(
+    ctx.projection,
+    archive.derivedFromVersionId ?? ctx.projection.activeVersionId,
+  );
+  const kind: 'version' | 'snapshot' = derivedFromVersionId ? 'snapshot' : 'version';
+  const content: ItineraryVersionContentValue = {
+    kind,
+    derivedFromVersionId,
+    title: prepared.trip.title.trim() || archive.title,
+    dayCount: prepared.trip.days.length,
+    data: prepared.trip as unknown as ItineraryVersionContentValue['data'],
+    phases: prepared.phases as unknown as ItineraryVersionContentValue['phases'],
+    fingerprint: fingerprintTripData(prepared.view),
+    contractVersion: prepared.view.contract_version ?? CONTRACT_VERSION,
+    rendererVersion: prepared.view.renderer_version ?? RENDERER_VERSION,
+    source: 'restore',
+    importLevel: archive.importLevel ?? 'L0',
+    ...(archive.importReport !== undefined ? { importReport: archive.importReport } : {}),
+    note: archive.note ?? null,
+    createdByMemberId: ctx.actorMemberId,
+  };
+  const gcWrites = await snapshotGcWrites(ctx, versionId, [versionId]);
+  return {
+    writes: [
+      { register: itineraryVersionRegisterPath(versionId, 'content'), value: content },
+      { register: itineraryVersionRegisterPath(versionId, 'lifecycle'), value: { deleted: false, deletedAt: null } },
+      { register: planRegisterPath('activeVersionId'), value: versionId },
+      ...autoArchive.writes,
+      ...gcWrites,
+    ],
+    result: { version_id: versionId, auto_archive_id: autoArchive.autoArchiveId },
+  };
+}
+
+async function buildArchivePromote(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof archivePromotePayloadSchema>,
+): Promise<{ writes: RegisterWrite[]; result: Record<string, unknown> }> {
+  const archive = await loadArchiveContent(ctx, payload.archive_id);
+  if (archive.archiveKind !== 'auto') {
+    throw AppError.validation({ reason: 'not_auto_archive' }, '只有自动存档可以保留为命名存档');
+  }
+  const content: ItineraryVersionContentValue = {
+    ...archive,
+    archiveKind: 'named',
+    archiveName: payload.name.trim(),
+  };
+  delete content.archiveTrigger;
+  return {
+    writes: [{ register: itineraryVersionRegisterPath(payload.archive_id, 'content'), value: content }],
+    result: { version_id: payload.archive_id },
+  };
+}
+
+async function buildArchiveDelete(
+  ctx: BoundCommandContext,
+  payload: z.infer<typeof archiveDeletePayloadSchema>,
+): Promise<{ writes: RegisterWrite[]; result: Record<string, unknown> }> {
+  const archive = await loadArchiveContent(ctx, payload.archive_id);
+  const allowed =
+    ctx.memberRole === 'owner' ||
+    ctx.memberRole === 'admin' ||
+    (archive.createdByMemberId !== null && archive.createdByMemberId === ctx.actorMemberId);
+  if (!allowed) {
+    throw AppError.forbidden(
+      { reason: 'archive_delete_forbidden', archive_id: payload.archive_id },
+      '只有存档创建者或计划所有者/管理员可以删除存档',
+    );
+  }
+  return {
+    writes: [
+      {
+        register: itineraryVersionRegisterPath(payload.archive_id, 'lifecycle'),
+        value: { deleted: true, deletedAt: ctx.now },
+      },
+    ],
+    result: { version_id: payload.archive_id },
+  };
+}
+
 function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draftAdoptPayloadSchema>) {
   const draftId = payload.draft_id;
   return (async () => {
@@ -2149,6 +2606,10 @@ function buildDraftAdopt(ctx: BoundCommandContext, payload: z.infer<typeof draft
       throw AppError.validation({ payload: '草稿载荷格式不正确' });
     }
     assertExpectedActiveVersion(ctx.projection, payload.expected_active_version_id, 'draft.adopt');
+
+    if (payload.mode === 'apply') {
+      return buildDraftApplyInCommand(ctx, draftId, row, draftPayload, payload, issues);
+    }
 
     let prepared: ReturnType<typeof prepareStoredTrip>;
     try {

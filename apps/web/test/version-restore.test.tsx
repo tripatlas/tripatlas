@@ -11,6 +11,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import { buildReferenceTrip } from './support/data/referenceTrip';
 import {
+  ArchivePreviewPage,
   OnlineAuthProvider,
   OnlineServicesProvider,
   PlanDetailPage,
@@ -186,6 +187,7 @@ function renderPage(services: OnlineServices): void {
           <MemoryRouter initialEntries={[`/plans/${PLAN.id}/itinerary`]}>
             <Routes>
               <Route path="/plans/:planId/itinerary" element={<PlanDetailPage />} />
+              <Route path="/plans/:planId/archives/:versionId" element={<ArchivePreviewPage />} />
             </Routes>
           </MemoryRouter>
         </OnlineServicesProvider>
@@ -229,7 +231,7 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     expect(screen.getByTestId('archives-auto-section').textContent).toContain('1');
   });
 
-  it('查看存档使用可切换行程 / 预算 / 总览的只读预览', async () => {
+  it('查看存档进入与草稿预览 / 分享页同构的整页原生预览（不使用弹层 iframe）', async () => {
     const { services, getVersionDetail } = makeServices();
     renderPage(services);
 
@@ -237,22 +239,21 @@ describe('计划详情页 · 存档入口（替代旧版本切换器）', () => 
     await screen.findByTestId('archive-item-arc_named');
     fireEvent.click(screen.getByTestId('archive-view-arc_named'));
 
-    const preview = await screen.findByTestId('archive-preview-dialog');
+    const preview = await screen.findByTestId('archive-preview-page');
     await waitFor(() => expect(getVersionDetail).toHaveBeenCalledWith(PLAN.id, 'arc_named'));
-    const frame = await waitFor(() => {
-      const el = preview.querySelector<HTMLIFrameElement>('iframe.ta-archive-preview__frame');
+    expect((await screen.findByTestId('archive-preview-title')).textContent).toContain('出发前定稿');
+    expect(screen.getByTestId('archive-preview-meta').textContent).toContain('只读快照，不影响当前行程');
+    expect(screen.getByTestId('archive-preview-restore')).toBeTruthy();
+    // 原生同源渲染器直接挂载（而非弹层内嵌 iframe），保留每日行程 / 预算 / 总览三个页签。
+    expect(preview.querySelector('iframe')).toBeNull();
+    const host = await waitFor(() => {
+      const el = preview.querySelector<HTMLElement>('.trip-render-host');
       expect(el).not.toBeNull();
       return el!;
     });
-    const html = frame.getAttribute('srcdoc') ?? '';
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    expect(html).toContain('for="tab-trip"');
-    expect(html).toContain('for="tab-cost"');
-    expect(html).toContain('for="tab-stay"');
-    expect(html).toContain('id="tab-cost"');
-    expect(html).toContain('trip-renderer');
-    // 预览使用独立文档，宿主弹层内不挂第二套重复的 tab id。
-    expect(preview.querySelector('#tab-cost')).toBeNull();
+    expect(host.innerHTML).toContain('for="tab-trip"');
+    expect(host.innerHTML).toContain('for="tab-cost"');
+    expect(host.innerHTML).toContain('for="tab-stay"');
   });
 
   it('恢复存档调用 restoreArchive，并刷新当前行程 / 页头，显示恢复提示', async () => {

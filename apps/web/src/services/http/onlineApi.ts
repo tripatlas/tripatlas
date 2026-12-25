@@ -35,6 +35,7 @@ import {
   type PlatformAiSettingsView,
 } from './ai';
 import { draftsApi, type DraftSummary } from './drafts';
+import { archivesApi } from './archives';
 import {
   expenseApi,
   fromExpenseRevision,
@@ -50,7 +51,10 @@ import { shareApi, toCreateShareLinkBody, type CreateShareLinkOptions } from './
 import type {
   AdminPlanListItem,
   AdminUserListItem,
+  ArchiveRestoreResult,
   AuditLog,
+  DraftApplyInput,
+  DraftApplyResult,
   ItineraryVersionDetail,
   ItineraryVersionSummary,
   PagedResponse,
@@ -1627,5 +1631,165 @@ export async function adoptDraft(
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
     return adoptBoundDraft(draftId, planId, await getSyncBaseline(planId));
+  }
+}
+
+async function applyBoundDraft(
+  draftId: string,
+  planId: string,
+  baseline: SyncBaseline,
+  input?: DraftApplyInput,
+): Promise<DraftApplyResult> {
+  const expectedActive = await activeVersionId(planId);
+  const result = await executeSyncCommand(
+    planId,
+    'draft.adopt',
+    {
+      draft_id: draftId,
+      mode: 'apply',
+      expected_active_version_id: expectedActive,
+      ...(input?.overwrite !== undefined ? { overwrite: input.overwrite } : {}),
+      ...(input?.resolutions ? { resolutions: input.resolutions } : {}),
+    },
+    String(baseline.revision),
+    newId('mut'),
+    fieldBaseTokens(baseline, ['plan/activeVersionId']),
+  );
+  const [version, draft] = await Promise.all([
+    getVersionDetail(planId, versionIdFromResult(result)),
+    draftsApi.get(draftId),
+  ]);
+  return {
+    draft,
+    version,
+    auto_archive_id: typeof result['auto_archive_id'] === 'string' ? result['auto_archive_id'] : null,
+    conflicts: [],
+    identical_to_current: false,
+  };
+}
+
+/** 应用草稿：已绑定计划走 `draft.adopt`（mode=apply）命令层，避免绕过寄存器直接改 SQL 生效指针。 */
+export async function applyDraft(draftId: string, input?: DraftApplyInput): Promise<DraftApplyResult> {
+  const draft = await draftsApi.get(draftId);
+  const planId = draft.plan_id;
+  const baseline = await readOptionalSyncBaseline(planId);
+  if (baseline) return applyBoundDraft(draftId, planId, baseline, input);
+  try {
+    return await draftsApi.apply(draftId, input);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return applyBoundDraft(draftId, planId, await getSyncBaseline(planId), input);
+  }
+}
+
+async function runBoundArchiveCommand(
+  planId: string,
+  command: string,
+  payload: Record<string, unknown>,
+  withActiveToken: boolean,
+): Promise<{ result: Record<string, unknown>; baseline: SyncBaseline }> {
+  const baseline = await getSyncBaseline(planId);
+  const result = await executeSyncCommand(
+    planId,
+    command,
+    payload,
+    String(baseline.revision),
+    newId('mut'),
+    withActiveToken ? fieldBaseTokens(baseline, ['plan/activeVersionId']) : undefined,
+  );
+  return { result, baseline };
+}
+
+export async function createArchive(
+  planId: string,
+  input: { name: string; note?: string },
+): Promise<ItineraryVersionDetail> {
+  const run = async () => {
+    const baseline = await readOptionalSyncBaseline(planId);
+    if (!baseline) return null;
+    const { result } = await runBoundArchiveCommand(
+      planId,
+      'archive.create',
+      { name: input.name, ...(input.note ? { note: input.note } : {}) },
+      false,
+    );
+    return getVersionDetail(planId, versionIdFromResult(result));
+  };
+  const boundResult = await run();
+  if (boundResult) return boundResult;
+  try {
+    return await archivesApi.create(planId, input);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    const { result } = await runBoundArchiveCommand(
+      planId,
+      'archive.create',
+      { name: input.name, ...(input.note ? { note: input.note } : {}) },
+      false,
+    );
+    return getVersionDetail(planId, versionIdFromResult(result));
+  }
+}
+
+export async function restoreArchive(
+  planId: string,
+  archiveId: string,
+): Promise<ArchiveRestoreResult> {
+  const runCommand = async () => {
+    const expectedActive = await activeVersionId(planId);
+    const { result } = await runBoundArchiveCommand(
+      planId,
+      'archive.restore',
+      { archive_id: archiveId, expected_active_version_id: expectedActive },
+      true,
+    );
+    return {
+      version: await getVersionDetail(planId, versionIdFromResult(result)),
+      auto_archive_id:
+        typeof result['auto_archive_id'] === 'string' ? result['auto_archive_id'] : null,
+    } satisfies ArchiveRestoreResult;
+  };
+  if (await readOptionalSyncBaseline(planId)) return runCommand();
+  try {
+    return await archivesApi.restore(planId, archiveId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return runCommand();
+  }
+}
+
+export async function promoteArchive(
+  planId: string,
+  archiveId: string,
+  name: string,
+): Promise<ItineraryVersionDetail> {
+  const runCommand = async () => {
+    const { result } = await runBoundArchiveCommand(
+      planId,
+      'archive.promote',
+      { archive_id: archiveId, name },
+      false,
+    );
+    return getVersionDetail(planId, versionIdFromResult(result));
+  };
+  if (await readOptionalSyncBaseline(planId)) return runCommand();
+  try {
+    return await archivesApi.promote(planId, archiveId, name);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return runCommand();
+  }
+}
+
+export async function deleteArchive(planId: string, archiveId: string): Promise<void> {
+  const runCommand = async () => {
+    await runBoundArchiveCommand(planId, 'archive.delete', { archive_id: archiveId }, false);
+  };
+  if (await readOptionalSyncBaseline(planId)) return runCommand();
+  try {
+    return await archivesApi.delete(planId, archiveId);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== 'PLAN_BOUND_COMMAND_ONLY') throw error;
+    return runCommand();
   }
 }

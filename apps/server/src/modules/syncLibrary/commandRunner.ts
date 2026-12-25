@@ -174,6 +174,10 @@ const COMMAND_CAPABILITY: Record<string, Capability> = {
   'attachment.add': 'expense:update',
   'attachment.delete': 'expense:update',
   'draft.adopt': 'itinerary:write',
+  'archive.create': 'itinerary:write',
+  'archive.restore': 'itinerary:write',
+  'archive.promote': 'itinerary:write',
+  'archive.delete': 'itinerary:write',
 };
 
 /**

@@ -498,6 +498,9 @@ describe('草稿工作台 · 对比', () => {
     expect(preview.getAttribute('data-view')).toBe('after');
     expect(screen.getByTestId('preview-view-after')).toBeTruthy();
     expect(screen.getByTestId('preview-view-before')).toBeTruthy();
+    // 逐日对比只保留「草稿 / 当前所选基准」两个滑动选项，基准由上方的对比基准选择决定。
+    expect(screen.queryByTestId('preview-view-current')).toBeNull();
+    expect(screen.getByTestId('preview-view-before').textContent).toContain('创建时行程');
     expect(screen.getByTestId('day-jump-1')).toBeTruthy();
     expect(preview.textContent).toContain('云岭慢游');
 

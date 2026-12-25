@@ -50,6 +50,20 @@ CREATE TABLE IF NOT EXISTS schema_migration_state (
   updated_at TEXT NOT NULL
 )`;
 
+/**
+ * 合并迁移兼容映射：历史数据库按拆分文件名记录过 003~006 已应用，
+ * 随后这些文件合并为 `003_schema_extensions.sql`。当旧拆分版本全部已应用时，
+ * 视为合并文件已应用并补记版本行，避免重复执行 ALTER TABLE / CREATE TABLE 失败。
+ */
+const LEGACY_MERGED_MIGRATIONS: Readonly<Record<string, readonly string[]>> = {
+  '003_schema_extensions.sql': [
+    '003_platform_ai_geocode.sql',
+    '004_registration_access.sql',
+    '005_private_drafts.sql',
+    '006_archive_metadata.sql',
+  ],
+};
+
 /** Postgres 事务级 advisory lock 的 (namespace, key)，避开其他锁的命名空间。 */
 const PG_MIGRATION_LOCK_NAMESPACE = 20261217;
 const PG_MIGRATION_LOCK_KEY = 3576524;
@@ -267,6 +281,17 @@ export async function runMigrations(db: Database, dir: string = MIGRATIONS_DIR):
                   `已应用迁移文件的校验和与当前文件不一致：${file}`,
                 );
               }
+              return;
+            }
+            const legacyParts = LEGACY_MERGED_MIGRATIONS[file];
+            if (legacyParts && legacyParts.every((legacy) => appliedChecksums.has(legacy))) {
+              // 合并前拆分迁移已全部应用：仅补记合并后的版本号与校验和，不重复执行 SQL。
+              await tx.exec('INSERT INTO schema_migrations (version, checksum, applied_at) VALUES (?, ?, ?)', [
+                file,
+                checksum,
+                nowIso(),
+              ]);
+              appliedInThisRun = true;
               return;
             }
             for (const statement of statements) {

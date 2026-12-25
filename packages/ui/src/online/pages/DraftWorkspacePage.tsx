@@ -755,31 +755,29 @@ export function DraftWorkspacePage(): JSX.Element {
             className="ta-review-page ta-workspace__compare"
             data-testid="draft-compare-pane"
           >
-            {compareView === 'changes' ? (
-              <div className="ta-workspace__compare-head">
-                <div className="ta-compare-target" role="group" aria-label="对比基准">
-                  <button
-                    type="button"
-                    className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
-                    aria-pressed={effectiveTarget === 'base'}
-                    disabled={!draft.base_version_id}
-                    onClick={() => setCompareTarget('base')}
-                    data-testid="draft-compare-base"
-                  >
-                    创建时行程
-                  </button>
-                  <button
-                    type="button"
-                    className={`ta-compare-target__btn${effectiveTarget === 'current' ? ' ta-compare-target__btn--on' : ''}`}
-                    aria-pressed={effectiveTarget === 'current'}
-                    onClick={() => setCompareTarget('current')}
-                    data-testid="draft-compare-current"
-                  >
-                    当前行程
-                  </button>
-                </div>
+            <div className="ta-workspace__compare-head">
+              <div className="ta-compare-target" role="group" aria-label="对比基准">
+                <button
+                  type="button"
+                  className={`ta-compare-target__btn${effectiveTarget === 'base' ? ' ta-compare-target__btn--on' : ''}`}
+                  aria-pressed={effectiveTarget === 'base'}
+                  disabled={!draft.base_version_id}
+                  onClick={() => setCompareTarget('base')}
+                  data-testid="draft-compare-base"
+                >
+                  创建时行程
+                </button>
+                <button
+                  type="button"
+                  className={`ta-compare-target__btn${effectiveTarget === 'current' ? ' ta-compare-target__btn--on' : ''}`}
+                  aria-pressed={effectiveTarget === 'current'}
+                  onClick={() => setCompareTarget('current')}
+                  data-testid="draft-compare-current"
+                >
+                  当前行程
+                </button>
               </div>
-            ) : null}
+            </div>
 
             {effectiveTarget === 'base' && baseError ? (
               <div className="ta-notice ta-notice--danger" role="alert" data-testid="draft-compare-error">
@@ -904,9 +902,6 @@ export function DraftWorkspacePage(): JSX.Element {
                     beforePayload={targetDetail.data}
                     beforeLabel={targetLabel}
                     showCompare
-                    compareTarget={effectiveTarget}
-                    onCompareTargetChange={setCompareTarget}
-                    baseAvailable={Boolean(draft.base_version_id)}
                     changedDayNos={diff.days.filter((day) => day.changed || day.added || day.removed).map((day) => day.day_no)}
                     activeDay={compareDay}
                     focusKey={compareDay ?? 0}
@@ -1092,7 +1087,7 @@ export function DraftWorkspacePage(): JSX.Element {
         <FloatingNotice
           open={!actionable && !inactiveDismissed}
           tone={statusLabel === '已过期' ? 'danger' : 'info'}
-          autoHideMs={0}
+          autoHideMs={statusLabel === '已过期' ? 0 : 5000}
           onClose={() => setInactiveDismissed(true)}
           closeTestId="draft-inactive-notice-close"
           testId="draft-inactive-notice"
@@ -1113,9 +1108,9 @@ export function DraftWorkspacePage(): JSX.Element {
           当前账号只可查看此草稿，没有编辑或应用到当前行程的权限。
         </FloatingNotice>
         <FloatingNotice
-          open={drifted && !driftDismissed}
+          open={drifted && !driftDismissed && mode === 'itinerary'}
           tone="warn"
-          autoHideMs={8000}
+          autoHideMs={6000}
           onClose={() => setDriftDismissed(true)}
           testId="draft-drift-banner"
           closeTestId="draft-drift-dismiss"
@@ -1136,7 +1131,7 @@ export function DraftWorkspacePage(): JSX.Element {
             ) : undefined
           }
         >
-          当前行程在草稿创建后已有更新。应用草稿时会自动合并；遇到同项冲突由你选择。
+          当前行程在草稿创建后已有更新，应用时会自动合并；冲突由你选择。
         </FloatingNotice>
         <FloatingNotice
           open={notice !== null}

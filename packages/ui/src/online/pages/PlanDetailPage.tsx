@@ -529,7 +529,7 @@ export function PlanDetailPage(): JSX.Element {
         <FloatingNotice
           open={itineraryNotice !== null}
           tone="success"
-          autoHideMs={0}
+          autoHideMs={itineraryNotice?.undoAutoArchiveId ? 0 : 4000}
           onClose={() => setItineraryNotice(null)}
           closeTestId="itinerary-apply-notice-close"
           testId="itinerary-apply-notice"

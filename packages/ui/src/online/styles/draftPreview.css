@@ -581,9 +581,9 @@
     padding: 0;
   }
 
-  /* 移动端底部导航是 fixed 覆盖层：工作台预留其高度，悬浮胶囊再停在导航上方。 */
+  /* 底部导航高度由外壳统一预留（.ta-shell padding-bottom），工作台不再重复叠加留白。 */
   .ta-workspace{
-    padding-bottom: calc(var(--ta-tabbar-h) + env(safe-area-inset-bottom));
+    padding-bottom: 0;
   }
 
   .ta-workspace__head{
@@ -732,10 +732,10 @@
   }
 
   .ta-workspace .ta-itinerary-nav .ta-itinerary-toolbar .ta-segmented__btn{
-    min-height: 44px;
-    padding: 4px 10px;
+    min-height: 32px;
+    padding: 4px 9px;
     color: var(--sub);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
     white-space: nowrap;
   }
@@ -765,9 +765,9 @@
   }
 
   .ta-workspace .ta-itinerary-nav .ta-day-chip{
-    min-height: 44px;
-    padding: 3px 12px;
-    font-size: 12.5px;
+    min-height: 32px;
+    padding: 3px 9px;
+    font-size: 12px;
   }
 
   .ta-workspace .ta-workspace__compare article.daycard,
@@ -979,7 +979,7 @@
   .ta-workspace__headrow .ta-page-header{flex:1 1 0;width:auto;gap:2px}
   .ta-workspace__head-actions{gap:4px}
   .ta-workspace__headrow .ta-workspace__modes{display:inline-flex;width:auto;flex:none;box-sizing:border-box;gap:1px;padding:0;border-radius:999px;background:var(--bg);overflow:hidden}
-  .ta-workspace__headrow .ta-workspace__mode{flex:none;min-height:44px;height:44px;padding:0 10px;font-size:12px;border-radius:999px;border:0;background:transparent;box-shadow:none}
+  .ta-workspace__headrow .ta-workspace__mode{flex:none;min-height:36px;height:36px;padding:0 10px;font-size:12px;border-radius:999px;border:0;background:transparent;box-shadow:none}
   .ta-workspace__headrow .ta-workspace__mode--on,.ta-workspace__headrow .ta-workspace__mode--on:hover{background:var(--card);color:var(--ink);box-shadow:0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent)}
   .ta-workspace__head-actions .ta-workspace__edit-toggle.MuiButton-root{min-height:44px;height:44px;padding:0 10px;font-size:12.5px;border-radius:999px}
   .ta-workspace__preview .trip-render-host{padding-bottom:108px}
