@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.1](https://github.com/tripatlas/tripatlas/compare/v0.3.0...v0.3.1) (2026-12-25)
+
+
+### 问题修复
+
+* **sync:** 隔离账单并发冲突的读模型与结算 ([22cc19f](https://github.com/tripatlas/tripatlas/commit/22cc19ff9c60485df5642cb488c92257db52bec3))
+* **trip,ui:** 时段总览独立编辑并清理只读提示与吸顶页签样式 ([96ad4ad](https://github.com/tripatlas/tripatlas/commit/96ad4ad5fc256982569dddc96185c49db6b01a00))
+* **ui,core:** 修复行内编辑串文案并完善存档返回、提示与对比导航 ([2518028](https://github.com/tripatlas/tripatlas/commit/2518028a5fd24116c4e2557fa5ed9d15ef665fc8))
+* **ui,server,sync:** 多端并发编辑改为显式冲突并安全解决 ([71a6d72](https://github.com/tripatlas/tripatlas/commit/71a6d72be069623d2f17217465814f295307fd2f))
+* **ui,server:** 修复手机端布局、逐日对比、存档预览与保存失败 ([7bcc723](https://github.com/tripatlas/tripatlas/commit/7bcc7237dc7c505004a4f1dff9ec4ec78228ec62))
+* **ui:** 冲突页原始值摘要改用共享颜色变量 ([dbc29dc](https://github.com/tripatlas/tripatlas/commit/dbc29dc4078f965687f1c1bc22f4ce84270bce01))
+
 ## [0.3.0](https://github.com/tripatlas/tripatlas/compare/v0.2.1...v0.3.0) (2026-12-24)
 
 
