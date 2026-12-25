@@ -6,7 +6,7 @@ import { withTestServices } from './support/webHarness';
  * - 在线行程页回到前台（visibilitychange）/ 窗口聚焦（focus）时静默刷新生效版本，不切换加载态；
  * - 自动刷新有节流，短时间重复事件不会打爆接口；
  * - 自动刷新拉到新的生效版本时，本地仍有未暂存修改：保留工作副本与撤销栈，
- *   并把新版本作为基线，随后自动暂存基于最新生效行落库。
+ *   进入显式冲突态（不自动覆盖远端），等用户选择「保留我的修改」后才以最新生效行为基线保存。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -181,7 +181,7 @@ describe('多端同步', () => {
     utils.unmount();
   });
 
-  it('自动刷新拉到新版本时保留本地未保存修改，并基于最新生效行自动暂存', async () => {
+  it('自动刷新拉到新版本时保留本地未保存修改并进入显式冲突，不自动覆盖远端', async () => {
     vi.useFakeTimers();
     const v1 = makeVersion(buildEditTripV1(), 1);
     const v2 = makeVersion(buildEditTripV1(), 2);
@@ -205,17 +205,29 @@ describe('多端同步', () => {
     expect(screen.getByTestId('edit-state').textContent).toBe('dirty|local');
     expect(current!.canUndo).toBe(true);
 
+    // 进入显式冲突：不自动保存（即使经过退避/防抖窗口），本地工作副本仍在。
+    expect(current!.conflict).not.toBeNull();
+    expect(current!.conflict?.remote?.id).toBe(v2.id);
     await act(async () => {
       vi.advanceTimersByTime(30000);
     });
     await flushAsync();
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(current!.dirty).toBe(true);
+    expect(screen.getByTestId('edit-state').textContent).toBe('dirty|local');
 
+    // 用户显式选择「保留我的修改」后，才以最新生效行为基线保存本地副本。
+    await act(async () => {
+      await current!.keepLocal();
+    });
+    await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
     const savedInput = saveMock.mock.calls[0]![0];
     expect(savedInput.mode).toBe('snapshot');
     expect(savedInput.baseVersionId).toBe(v2.id);
     expect(savedInput.expectedActiveVersionId).toBe(v2.id);
     expect(JSON.stringify(savedInput.trip)).toContain('本地修改');
+    expect(current!.conflict).toBeNull();
     expect(current!.dirty).toBe(false);
     expect(screen.getByTestId('edit-state').textContent).toBe('clean|local');
     utils.unmount();
