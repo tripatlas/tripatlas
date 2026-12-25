@@ -8,16 +8,21 @@ import { createMemoryRouter } from 'react-router-dom';
 import { OnlineApp, createOnlineRoutes } from '@tripatlas/ui/online';
 import type { AuthPort } from '@tripatlas/ui/online';
 
-import { FIXTURE_SESSION, createFixtureServices, parseVisualFixtureMode } from './fixtureData.js';
+import {
+  createFixtureServices,
+  createFixtureSession,
+  parseVisualFixtureMode,
+} from './fixtureData.js';
 
 const search = new URLSearchParams(window.location.search);
 const path = search.get('path') || '/plans';
 const fixtureMode = parseVisualFixtureMode(search.get('fixture'));
+const fixtureSession = createFixtureSession(fixtureMode);
 
 const auth: AuthPort = {
-  restoreSession: async () => FIXTURE_SESSION,
-  signIn: async () => FIXTURE_SESSION,
-  signUp: async () => FIXTURE_SESSION,
+  restoreSession: async () => fixtureSession,
+  signIn: async () => fixtureSession,
+  signUp: async () => fixtureSession,
   signOut: async () => undefined,
 };
 

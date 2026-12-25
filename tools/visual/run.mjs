@@ -10,7 +10,8 @@
  * 用法：
  *   node tools/visual/run.mjs                    # 对比当前基线
  *   node tools/visual/run.mjs --update           # 显式更新基线
- *   node tools/visual/run.mjs --target=desktop   # 仅 desktop / mobile
+ *   node tools/visual/run.mjs --check-only       # 只跑布局/几何检查，不比对或写入基线
+ *   node tools/visual/run.mjs --target=desktop   # 仅 desktop / mobile / mobile-360
  *   node tools/visual/run.mjs --page=plans,import
  * 本地可用 VISUAL_CHANNEL=msedge 使用系统 Edge 快速预览（不要用 Edge 生成 CI 基线）。
  */
@@ -34,40 +35,79 @@ const FIXED_TIME = '2031-05-01T09:30:00+08:00';
 const TARGETS = [
   { name: 'desktop', viewport: { width: 1440, height: 900 } },
   { name: 'mobile', viewport: { width: 411, height: 923 } },
+  { name: 'mobile-360', viewport: { width: 360, height: 800 } },
 ];
 
-const DETAIL_SETTLE = {
-  waitFor: '.ta-detailhead__title, .ta-detailhead',
-  ms: 500,
-};
+const STANDARD_TARGETS = ['desktop', 'mobile'];
+const MOBILE_TARGETS = ['mobile', 'mobile-360'];
+const KEY_TARGETS = ['desktop', 'mobile', 'mobile-360'];
 
 const DEFAULT_CHECKS = [{ type: 'no-horizontal-overflow' }];
 
+const workspaceChromeCheck = ({ requireBackdrop = false } = {}) => ({
+  type: 'chrome-geometry',
+  shell: 'workspace',
+  targets: MOBILE_TARGETS,
+  ...(requireBackdrop ? { requireBackdrop: true } : {}),
+});
+
+const focusChromeCheck = () => ({
+  type: 'chrome-geometry',
+  shell: 'focus',
+  targets: MOBILE_TARGETS,
+});
+
 const PAGES = [
-  { name: 'plans', path: '/plans', ready: '[data-testid="plan-card-p1"]' },
+  {
+    name: 'plans',
+    path: '/plans',
+    ready: '[data-testid="plan-card-p1"]',
+    targets: STANDARD_TARGETS,
+  },
   {
     name: 'itinerary',
     path: '/plans/p1/itinerary',
-    ready: '[data-testid="detail-tabs"]',
-    settle: DETAIL_SETTLE,
+    ready: '[data-testid="plan-workspace-header"]',
+    readyAfter: '[data-testid="itinerary-canvas"]',
+    settle: { ms: 500 },
+    targets: KEY_TARGETS,
+    checks: [workspaceChromeCheck()],
   },
-  { name: 'expenses', path: '/plans/p1/expenses', ready: '[data-testid="detail-tabs"]' },
-  { name: 'import', path: '/plans/p1/import', ready: '[data-testid="import-page"]' },
+  {
+    name: 'expenses',
+    path: '/plans/p1/expenses',
+    ready: '[data-testid="plan-workspace-header"]',
+    readyAfter: '[data-testid="edit-expense-e1"]',
+    targets: KEY_TARGETS,
+    checks: [workspaceChromeCheck()],
+  },
+  {
+    name: 'import',
+    path: '/plans/p1/import',
+    ready: '[data-testid="import-page"]',
+    targets: STANDARD_TARGETS,
+  },
   {
     name: 'conflicts',
     path: '/plans/p1/conflicts',
-    ready: '[data-testid="sync-conflict-conf-visual-1"]',
+    ready: '[data-testid="sync-conflicts-back"]',
+    readyAfter: '[data-testid="sync-conflict-conf-visual-1"]',
+    targets: KEY_TARGETS,
+    checks: [focusChromeCheck()],
   },
   {
     name: 'draft',
     path: '/plans/p1/drafts/draft-visual-1',
-    ready: '[data-testid="draft-itinerary-pane"]',
-    settle: DETAIL_SETTLE,
+    ready: '[data-testid="draft-workspace"]',
+    readyAfter: '[data-testid="draft-itinerary-pane"]',
+    settle: { ms: 500 },
+    targets: KEY_TARGETS,
+    checks: [focusChromeCheck()],
   },
   {
     name: 'draft-compare',
     path: '/plans/p1/drafts/draft-visual-1',
-    ready: '[data-testid="draft-itinerary-pane"]',
+    ready: '[data-testid="draft-workspace"]',
     steps: [
       {
         waitFor: '[data-testid="draft-mode-compare"]',
@@ -75,43 +115,55 @@ const PAGES = [
       },
     ],
     readyAfter: '[data-testid="draft-compare-pane"]',
-    settle: DETAIL_SETTLE,
+    settle: { ms: 500 },
+    targets: STANDARD_TARGETS,
+    checks: [focusChromeCheck()],
   },
   {
     name: 'archives',
     path: '/plans/p1/itinerary',
-    ready: '[data-testid="detail-tabs"]',
+    ready: '[data-testid="plan-workspace-header"]',
     steps: [
       { click: '[data-testid="archives-open"]', targets: ['desktop'] },
-      { click: '[data-testid="detail-more"]', targets: ['mobile'] },
-      { waitFor: '[data-testid="menu-archives"]', click: '[data-testid="menu-archives"]', targets: ['mobile'] },
+      { click: '[data-testid="detail-more"]', targets: MOBILE_TARGETS },
+      {
+        waitFor: '[data-testid="menu-archives"]',
+        click: '[data-testid="menu-archives"]',
+        targets: MOBILE_TARGETS,
+      },
     ],
     readyAfter: '[data-testid="archives-panel"]',
-    settle: DETAIL_SETTLE,
+    settle: { ms: 500 },
+    targets: KEY_TARGETS,
+    checks: [workspaceChromeCheck({ requireBackdrop: true })],
   },
   {
     name: 'share',
     path: '/s/visual-share',
     ready: '.ta-share-trip article.daycard',
     settle: { ms: 500 },
+    targets: STANDARD_TARGETS,
   },
   {
     name: 'plans-empty',
     path: '/plans',
     fixture: 'plans-empty',
     ready: '[data-testid="empty-state"]',
+    targets: STANDARD_TARGETS,
   },
   {
     name: 'plans-error',
     path: '/plans',
     fixture: 'plans-error',
     ready: '[data-testid="plan-list-error"]',
+    targets: STANDARD_TARGETS,
   },
   {
     name: 'plans-loading',
     path: '/plans',
     fixture: 'plans-loading',
     ready: '.ta-skeleton',
+    targets: STANDARD_TARGETS,
   },
   {
     name: 'plans-delete-confirm',
@@ -123,34 +175,60 @@ const PAGES = [
     ],
     readyAfter: '[role="dialog"]',
     checks: [{ type: 'visible-within-viewport', selector: '[role="dialog"]' }],
+    targets: STANDARD_TARGETS,
   },
   {
     name: 'expenses-create',
     path: '/plans/p1/expenses',
-    ready: '[data-testid="detail-tabs"]',
+    ready: '[data-testid="plan-workspace-header"]',
     steps: [
       { waitFor: '[data-testid="add-expense"]', click: '[data-testid="add-expense"]' },
     ],
     readyAfter: '[role="dialog"]',
     settle: { ms: 500 },
-    checks: [{ type: 'visible-within-viewport', selector: '[role="dialog"]' }],
+    targets: KEY_TARGETS,
+    checks: [
+      workspaceChromeCheck({ requireBackdrop: true }),
+      { type: 'visible-within-viewport', selector: '[role="dialog"]' },
+    ],
   },
   {
     name: 'itinerary-record',
     path: '/plans/p1/itinerary',
-    ready: '[data-testid="detail-tabs"]',
+    ready: '[data-testid="plan-workspace-header"]',
     steps: [
       { waitFor: '[data-testid="record-button"]', click: '[data-testid="record-button"]' },
     ],
     readyAfter: '[data-testid="record-panel"]',
-    settle: DETAIL_SETTLE,
+    settle: { ms: 500 },
+    targets: KEY_TARGETS,
     checks: [
+      workspaceChromeCheck({ requireBackdrop: true }),
       {
         type: 'visible-within-viewport',
         selector: '[data-testid="record-panel"]',
-        targets: ['mobile'],
+        targets: MOBILE_TARGETS,
       },
     ],
+  },
+  {
+    name: 'profile',
+    path: '/plans/p1/profile',
+    ready: '[data-testid="profile-back"]',
+    readyAfter: '[data-testid="profile-save"]',
+    settle: { ms: 300 },
+    targets: KEY_TARGETS,
+    checks: [focusChromeCheck()],
+  },
+  {
+    name: 'profile-participant',
+    path: '/plans/p1/profile',
+    fixture: 'profile-participant',
+    ready: '[data-testid="profile-back"]',
+    readyAfter: '[data-testid="profile-readonly"]',
+    settle: { ms: 300 },
+    targets: KEY_TARGETS,
+    checks: [focusChromeCheck()],
   },
 ];
 
@@ -167,9 +245,10 @@ const MIME = {
 };
 
 function parseArgs(argv) {
-  const options = { update: false, targets: null, pages: null };
+  const options = { update: false, checkOnly: false, targets: null, pages: null };
   for (const arg of argv) {
     if (arg === '--update') options.update = true;
+    else if (arg === '--check-only') options.checkOnly = true;
     else if (arg.startsWith('--target=')) {
       options.targets = arg.slice('--target='.length).split(',').filter(Boolean);
     } else if (arg.startsWith('--page=')) {
@@ -177,6 +256,9 @@ function parseArgs(argv) {
     } else {
       throw new Error(`未知参数：${arg}`);
     }
+  }
+  if (options.update && options.checkOnly) {
+    throw new Error('--update 与 --check-only 不能同时使用');
   }
   for (const target of options.targets ?? []) {
     if (!TARGETS.some((item) => item.name === target)) {
@@ -286,6 +368,282 @@ function comparePng(actualFile, baselineFile, diffFile, maxDiff) {
   return { ok: true, reason: '', diffPixels };
 }
 
+function resolveForTarget(value, targetName) {
+  if (!value) return undefined;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    return typeof value[targetName] === 'string' ? value[targetName] : undefined;
+  }
+  return undefined;
+}
+
+async function readChromeGeometry(page, shellOption) {
+  return page.evaluate((requestedShell) => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isVisible = (element) => {
+      if (!(element instanceof Element)) return false;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+        return false;
+      }
+      const box = element.getBoundingClientRect();
+      return box.width > 0 && box.height > 0;
+    };
+    const visibleElements = (selector) =>
+      [...document.querySelectorAll(selector)].filter((element) => isVisible(element));
+    const boxOf = (element) => {
+      const box = element.getBoundingClientRect();
+      return {
+        left: box.left,
+        top: box.top,
+        right: box.right,
+        bottom: box.bottom,
+        width: box.width,
+        height: box.height,
+      };
+    };
+    const zIndexOf = (element) => {
+      let highest = 0;
+      for (let current = element; current; current = current.parentElement) {
+        const value = Number.parseInt(getComputedStyle(current).zIndex, 10);
+        if (Number.isFinite(value)) highest = Math.max(highest, value);
+      }
+      return highest;
+    };
+    const describe = (selector) => {
+      const element = visibleElements(selector)[0];
+      if (!element) return null;
+      return {
+        selector,
+        className: typeof element.className === 'string' ? element.className : '',
+        testId: element.getAttribute('data-testid') ?? '',
+        rect: boxOf(element),
+        zIndex: zIndexOf(element),
+      };
+    };
+    const countVisible = (selector) => visibleElements(selector).length;
+    const workspaceVisible = countVisible('.ta-plan-shell') > 0;
+    const focusVisible = countVisible('.ta-focus-shell') > 0;
+    const detectedShell = workspaceVisible ? 'workspace' : focusVisible ? 'focus' : 'none';
+    const shell = requestedShell && requestedShell !== 'auto' ? requestedShell : detectedShell;
+    const focusMain = describe('.ta-focus-shell > main.ta-content');
+    const focusMainElement = visibleElements('.ta-focus-shell > main.ta-content')[0] ?? null;
+    const focusChildren = focusMainElement
+      ? [...focusMainElement.children].filter((child) => isVisible(child)).map((child) => ({
+          className: typeof child.className === 'string' ? child.className : '',
+          rect: boxOf(child),
+        }))
+      : [];
+    const backdrops = [...document.querySelectorAll('.MuiBackdrop-root, .ta-rec__backdrop')]
+      .filter((element) => isVisible(element))
+      .map((element) => ({
+        className: typeof element.className === 'string' ? element.className : '',
+        rect: boxOf(element),
+        zIndex: zIndexOf(element),
+      }));
+    const persistentChrome = [...document.querySelectorAll(
+      '.ta-topbar, .ta-tabbar, .ta-plan-topbar, .ta-plan-header, .ta-plan-bottombar',
+    )]
+      .filter((element) => isVisible(element))
+      .map((element) => (typeof element.className === 'string' ? element.className : ''));
+    return {
+      vw,
+      vh,
+      shell,
+      detectedShell,
+      bodyShell: document.body.dataset.planShell ?? '',
+      counts: {
+        globalTopbar: countVisible('.ta-topbar'),
+        globalTabbar: countVisible('.ta-tabbar'),
+        planTopbar: countVisible('.ta-plan-topbar'),
+        planHeader: countVisible('.ta-plan-header'),
+        planBottombar: countVisible('.ta-plan-bottombar'),
+        planNav: countVisible('.ta-plan-nav'),
+        detailTabs: countVisible('[data-testid="detail-tabs"]'),
+        workspaceHeader: countVisible('[data-testid="plan-workspace-header"]'),
+      },
+      workspaceHeader: describe('[data-testid="plan-workspace-header"]'),
+      bottomBar: describe('.ta-plan-bottombar'),
+      bottomNav: describe('.ta-plan-bottombar[data-testid="detail-tabs"]'),
+      content: describe('.ta-plan-shell > main.ta-plan-body'),
+      focusShell: describe('.ta-focus-shell'),
+      focusMain,
+      focusMainOverflowY: focusMainElement ? getComputedStyle(focusMainElement).overflowY : '',
+      focusChildren,
+      backdrops,
+      persistentChrome,
+    };
+  }, shellOption ?? 'auto');
+}
+
+function assertRectInsideViewport(errors, label, rect, vw, vh) {
+  const epsilon = 1;
+  if (!rect) {
+    errors.push(`未找到 ${label}`);
+    return;
+  }
+  if (
+    rect.left < -epsilon ||
+    rect.top < -epsilon ||
+    rect.right > vw + epsilon ||
+    rect.bottom > vh + epsilon
+  ) {
+    errors.push(
+      `${label} 超出视口 ` +
+        `(${Math.round(rect.left)},${Math.round(rect.top)})–` +
+        `(${Math.round(rect.right)},${Math.round(rect.bottom)})，视口 ${vw}×${vh}`,
+    );
+  }
+}
+
+function assertBackdropCoverage(errors, backdrops, behindRect, behindZ, label) {
+  const epsilon = 1;
+  if (!behindRect) return;
+  const covered = backdrops.some(
+    (backdrop) =>
+      backdrop.rect.left <= behindRect.left + epsilon &&
+      backdrop.rect.right >= behindRect.right - epsilon &&
+      backdrop.rect.top <= behindRect.top + epsilon &&
+      backdrop.rect.bottom >= behindRect.bottom - epsilon &&
+      backdrop.zIndex > behindZ,
+  );
+  if (!covered) {
+    errors.push(`${label} 的遮罩未覆盖底栏或层级未高于底栏`);
+  }
+}
+
+async function runChromeGeometryCheck(page, check) {
+  const geometry = await readChromeGeometry(page, check.shell);
+  const { vw, vh, shell, counts } = geometry;
+  const errors = [];
+  const epsilon = 1;
+
+  if (shell === 'workspace') {
+    if (geometry.detectedShell !== 'workspace') errors.push('未检测到计划工作区壳 .ta-plan-shell');
+    if (geometry.bodyShell !== 'workspace') {
+      errors.push(`body data-plan-shell 应为 workspace，实际为「${geometry.bodyShell || '未设置'}」`);
+    }
+    if (counts.globalTopbar > 0 || counts.globalTabbar > 0) {
+      errors.push('计划工作区内出现全局顶栏或全局底栏');
+    }
+    if (vw <= 768) {
+      if (counts.planTopbar !== 1 || !geometry.workspaceHeader) {
+        errors.push('移动端工作区缺少 plan-workspace-header 顶栏');
+      }
+      if (counts.planHeader !== 0 || counts.planNav !== 0) {
+        errors.push('移动端工作区出现桌面端头部或桌面分区导航');
+      }
+      if (counts.planBottombar !== 1 || !geometry.bottomBar) {
+        errors.push('移动端工作区缺少底部分区栏 .ta-plan-bottombar');
+      }
+      if (!geometry.bottomNav || counts.detailTabs !== 1) {
+        errors.push(`移动端工作区底栏应恰有一个 detail-tabs，实际 ${counts.detailTabs} 个`);
+      }
+      const expectedChrome = ['ta-plan-bottombar', 'ta-plan-topbar'];
+      const actualChrome = geometry.persistentChrome
+        .map((className) => expectedChrome.find((token) => className.split(/\s+/).includes(token)))
+        .filter(Boolean)
+        .sort();
+      if (
+        geometry.persistentChrome.length !== 2 ||
+        actualChrome[0] !== expectedChrome[0] ||
+        actualChrome[1] !== expectedChrome[1]
+      ) {
+        errors.push(
+          `移动端工作区常驻 chrome 应只有顶栏与底栏，实际为 [${geometry.persistentChrome.join(', ')}]`,
+        );
+      }
+      assertRectInsideViewport(errors, '工作区顶栏', geometry.workspaceHeader?.rect, vw, vh);
+      assertRectInsideViewport(errors, '工作区底栏', geometry.bottomBar?.rect, vw, vh);
+      assertRectInsideViewport(errors, '正文滚动区', geometry.content?.rect, vw, vh);
+      if (geometry.bottomBar) {
+        if (geometry.bottomBar.rect.bottom < vh - 2) {
+          errors.push(`工作区底栏未贴底：bottom=${Math.round(geometry.bottomBar.rect.bottom)}，视口高 ${vh}`);
+        }
+        if (geometry.bottomBar.rect.left > 1 || geometry.bottomBar.rect.right < vw - 1) {
+          errors.push('工作区底栏未横跨视口宽度');
+        }
+      }
+      if (geometry.workspaceHeader && geometry.content) {
+        if (geometry.content.rect.top < geometry.workspaceHeader.rect.bottom - epsilon) {
+          errors.push('正文滚动区与工作区顶栏重叠');
+        }
+      }
+      if (geometry.content && geometry.bottomBar) {
+        if (geometry.content.rect.bottom > geometry.bottomBar.rect.top + epsilon) {
+          errors.push(
+            `正文滚动区与底栏重叠：content.bottom=${Math.round(geometry.content.rect.bottom)}，` +
+              `bottomBar.top=${Math.round(geometry.bottomBar.rect.top)}`,
+          );
+        }
+      }
+      if (geometry.bottomBar) {
+        if (check.requireBackdrop && geometry.backdrops.length === 0) {
+          errors.push('期望出现覆盖底栏的弹层遮罩，但未找到可见 backdrop');
+        }
+        if (geometry.backdrops.length > 0) {
+          assertBackdropCoverage(
+            errors,
+            geometry.backdrops,
+            geometry.bottomBar.rect,
+            geometry.bottomBar.zIndex,
+            '工作区弹层',
+          );
+        }
+      }
+    } else {
+      if (counts.planHeader !== 1 || !geometry.workspaceHeader) {
+        errors.push('桌面端工作区缺少 plan-workspace-header');
+      }
+      if (counts.planBottombar !== 0) errors.push('桌面端工作区不应出现移动底栏');
+    }
+  } else if (shell === 'focus') {
+    if (geometry.detectedShell !== 'focus') errors.push('未检测到专注子页壳 .ta-focus-shell');
+    if (geometry.bodyShell !== 'focus') {
+      errors.push(`body data-plan-shell 应为 focus，实际为「${geometry.bodyShell || '未设置'}」`);
+    }
+    if (
+      counts.globalTopbar > 0 ||
+      counts.globalTabbar > 0 ||
+      counts.planTopbar > 0 ||
+      counts.planHeader > 0 ||
+      counts.planBottombar > 0 ||
+      counts.planNav > 0
+    ) {
+      errors.push('专注子页壳不应包含全局或计划常驻顶栏/底栏');
+    }
+    assertRectInsideViewport(errors, '专注壳', geometry.focusShell?.rect, vw, vh);
+    if (geometry.focusShell) {
+      if (geometry.focusShell.rect.bottom < vh - 2) {
+        errors.push(`专注壳未占满视口高度：bottom=${Math.round(geometry.focusShell.rect.bottom)}`);
+      }
+    }
+    assertRectInsideViewport(errors, '专注壳滚动区', geometry.focusMain?.rect, vw, vh);
+    if (geometry.focusMain) {
+      if (geometry.focusMain.rect.bottom < vh - 2) {
+        errors.push(`专注壳滚动区未占满视口高度：bottom=${Math.round(geometry.focusMain.rect.bottom)}`);
+      }
+      if (geometry.focusMainOverflowY === 'hidden') {
+        for (const child of geometry.focusChildren) {
+          if (child.rect.bottom > geometry.focusMain.rect.bottom + epsilon) {
+            errors.push(
+              `专注壳 flush 直接子元素超出视口底部：.${child.className || '(无类名)'} ` +
+                `bottom=${Math.round(child.rect.bottom)} > ${Math.round(geometry.focusMain.rect.bottom)}`,
+            );
+          }
+        }
+      }
+    }
+  } else {
+    errors.push(`无法识别壳类型（期望 ${check.shell ?? 'workspace/focus'}）`);
+  }
+
+  if (errors.length > 0) {
+    throw new Error(`布局检查失败（chrome-geometry）：${errors.join('；')}`);
+  }
+}
+
 async function runLayoutChecks(page, pageDef, targetName) {
   const checks = [...DEFAULT_CHECKS, ...(pageDef.checks ?? [])];
   for (const check of checks) {
@@ -346,6 +704,10 @@ async function runLayoutChecks(page, pageDef, targetName) {
       }
       continue;
     }
+    if (check.type === 'chrome-geometry') {
+      await runChromeGeometryCheck(page, check);
+      continue;
+    }
     throw new Error(`未知布局检查类型：${check.type}`);
   }
 }
@@ -359,6 +721,9 @@ async function run() {
   const targets = TARGETS.filter((item) => !options.targets || options.targets.includes(item.name));
   const pages = PAGES.filter((item) => !options.pages || options.pages.includes(item.name));
   if (targets.length === 0 || pages.length === 0) throw new Error('没有匹配的视觉目标或页面');
+  if (!targets.some((target) => pages.some((page) => !page.targets || page.targets.includes(target.name)))) {
+    throw new Error('没有匹配当前 target / page 组合的视觉场景');
+  }
 
   buildFixtureApp();
   const { server, url } = await startStaticServer();
@@ -409,6 +774,7 @@ async function run() {
       });
 
       for (const pageDef of pages) {
+        if (Array.isArray(pageDef.targets) && !pageDef.targets.includes(target.name)) continue;
         const page = await context.newPage();
         const pageErrors = [];
         page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -418,7 +784,10 @@ async function run() {
           await page.goto(`${url}/?${search.toString()}`, {
             waitUntil: 'networkidle',
           });
-          await page.waitForSelector(pageDef.ready, { timeout: 15000 });
+          const readySelector =
+            resolveForTarget(pageDef.readyByTarget, target.name) ?? pageDef.ready;
+          if (!readySelector) throw new Error('场景缺少当前目标可用的 ready 选择器');
+          await page.waitForSelector(readySelector, { timeout: 15000 });
           for (const step of pageDef.steps ?? []) {
             if (step.targets && !step.targets.includes(target.name)) continue;
             if (step.waitFor) {
@@ -426,21 +795,33 @@ async function run() {
             }
             if (step.click) await page.click(step.click);
           }
-          if (pageDef.readyAfter) {
-            await page.waitForSelector(pageDef.readyAfter, { timeout: 15000 });
+          const readyAfter =
+            resolveForTarget(pageDef.readyAfterByTarget, target.name) ?? pageDef.readyAfter;
+          if (readyAfter) {
+            await page.waitForSelector(readyAfter, { timeout: 15000 });
           }
           await page.evaluate(async () => {
             await document.fonts.ready;
           });
           const settle = pageDef.settle ?? { ms: 200 };
           if (settle.waitFor) {
-            await page.waitForSelector(settle.waitFor, { timeout: 5000 }).catch(() => undefined);
+            const settleWaitFor =
+              resolveForTarget(settle.waitForByTarget, target.name) ?? settle.waitFor;
+            await page.waitForSelector(settleWaitFor, { timeout: 5000 }).catch(() => undefined);
           }
           await page.waitForTimeout(settle.ms);
           if (pageErrors.length > 0) {
             throw new Error(`页面脚本错误：${pageErrors.join(' | ')}`);
           }
           await runLayoutChecks(page, pageDef, target.name);
+          if (options.checkOnly) {
+            results.push({
+              ok: true,
+              label: `${target.name}/${pageDef.name}`,
+              detail: '布局检查通过（check-only）',
+            });
+            continue;
+          }
           const relative = join(target.name, `${pageDef.name}.png`);
           const baselineFile = join(BASELINE_DIR, relative);
           const artifactActual = join(ARTIFACT_DIR, target.name, `${pageDef.name}.actual.png`);

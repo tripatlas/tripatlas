@@ -34,6 +34,18 @@ export const FIXTURE_SESSION: Session = {
   },
 };
 
+/** 行程只读成员（participant）会话：用于资料页只读呈现。 */
+export const FIXTURE_PARTICIPANT_SESSION: Session = {
+  ...FIXTURE_SESSION,
+  token: 'visual-fixture-token-participant',
+  user: {
+    ...FIXTURE_SESSION.user,
+    id: 'u3',
+    email: 'zhou@example.com',
+    display_name: '小周',
+  },
+};
+
 export const FIXTURE_PLAN: OnlinePlanSummary = {
   id: 'p1',
   title: '云岭九日行程',
@@ -50,11 +62,17 @@ export const FIXTURE_PLAN: OnlinePlanSummary = {
   budget_estimate_yuan: 4380,
 };
 
-export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading';
+export type VisualFixtureMode = 'default' | 'plans-empty' | 'plans-error' | 'plans-loading' | 'profile-participant';
 
 export function parseVisualFixtureMode(value: string | null): VisualFixtureMode {
   if (value === 'plans-empty' || value === 'plans-error' || value === 'plans-loading') return value;
+  if (value === 'profile-participant') return value;
   return 'default';
+}
+
+/** 按视觉夹具模式返回当前会话（participant 场景切换为只读成员账号）。 */
+export function createFixtureSession(mode: VisualFixtureMode = 'default'): Session {
+  return mode === 'profile-participant' ? FIXTURE_PARTICIPANT_SESSION : FIXTURE_SESSION;
 }
 
 export function createFixtureServices(mode: VisualFixtureMode = 'default'): OnlineServices {
