@@ -847,17 +847,23 @@ h1, h2, h3, p{
   display: none;
 }
 
-/* 节点行右侧固定槽位：按钮绝对定位在节点右上角，正文宽度记账前后不变 */
-.trip-render-host .noderow.ta-rec__row--actions{
-  padding-right: 32px;
+/* 节点级「记一笔」：作为节点行最后一个弹性列，固定在正文 / 卡片右侧（不叠压、不改变正文宽度） */
+.trip-render-host .noderow{
+  position: relative;
 }
 
-.ta-rec__act.ta-rec__node-act{
-  position: absolute;
-  top: 7px;
-  right: 0;
+.trip-render-host .noderow > .ta-rec__act.ta-rec__node-act{
+  position: static;
+  flex: none;
+  align-self: flex-start;
   margin-left: 0;
+  margin-top: 2px;
   z-index: 1;
+}
+
+/* 卡片行：按钮与卡片首行文字垂直居中对齐（卡片上内边距 8px） */
+.trip-render-host .noderow:has(.nodebody, .mini) > .ta-rec__act.ta-rec__node-act{
+  margin-top: 7px;
 }
 
 .ta-rec__act{
@@ -1634,25 +1640,9 @@ article.daycard > .ta-rec__panel{
     font-size: 11.5px;
   }
 
-  .trip-render-host .noderow.ta-rec__row--actions{
-    padding-right: 48px;
-  }
-
-  /* 窄屏节点级「记一笔」与桌面一致：右上角圆形「＋ / −」，触屏保留 44px 点按区域。 */
-  .ta-rec__act.ta-rec__node-act{
-    position: absolute;
-    top: 4px;
-    right: 0;
-    margin-left: 0;
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0;
-    font-size: 0;
-    color: var(--accent);
-    background: var(--card);
-    border-color: var(--line);
+  /* 窄屏节点级「记一笔」：同为节点行最后一个弹性列，30px 圆形视觉 + 透明热区（见文末热区段）。 */
+  .trip-render-host .noderow:has(.nodebody, .mini) > .ta-rec__act.ta-rec__node-act{
+    margin-top: 5px;
   }
 
   .ta-rec__act.ta-rec__node-act.on{
@@ -2425,27 +2415,67 @@ article.daycard > .ta-rec__panel{
     min-width: 0;
   }
 
+  /* 记一笔：全屏任务弹层 = 固定头部（左上关闭）+ 可滚动表单 + 底部固定操作条 */
+  .ta-expense-dialog .MuiDialog-paper{
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .ta-expense-dialog .ta-expense-dialog__title.MuiDialogTitle-root{
+    flex: none;
+    margin: 0;
+    padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+
+  .ta-expense-dialog .ta-expense-dialog__close.MuiIconButton-root{
+    width: 44px;
+    height: 44px;
+    margin-left: -4px;
+  }
+
+  .ta-expense-dialog .ta-expense-dialog__content.MuiDialogContent-root{
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
   .ta-expense-dialog .ta-expense-form{
+    display: flex;
+    flex-direction: column;
     min-height: 100%;
+    background: var(--bg);
   }
 
-  .ta-expense-dialog .MuiDialogTitle-root{
-    padding-bottom: 4px;
+  .ta-expense-dialog .ta-expense-form__body{
+    flex: 1 1 auto;
+    padding: 14px 16px 20px;
   }
 
-  .ta-expense-form__actions{
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
-    margin: 16px -16px 0 !important;
+  .ta-expense-dialog .ta-expense-form__actions{
+    flex: none;
+    margin: 0;
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
     background: var(--card);
     border-top: 1px solid var(--line);
   }
 
-  .ta-expense-form__actions .MuiButton-root{
+  .ta-expense-dialog .ta-expense-form__actions .MuiButton-root{
     flex: 1;
-    min-height: 40px;
+    min-height: 46px;
+    border-radius: 12px;
+    font-size: 15px;
+    font-weight: 700;
   }
 
   .ta-review-actions{
@@ -5300,16 +5330,6 @@ article.daycard > .ta-rec__panel{
     min-height: 44px;
   }
 
-  /* 渲染器注入的日期筛选与节点记账入口同样遵守 44px 触控目标 */
-  .ta-shell .trip-render-host .chips button,
-  .ta-shell .trip-render-host .ta-rec__act{
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 44px;
-    min-height: 44px;
-  }
-
   .ta-shell .MuiInputBase-root{
     min-height: 44px;
   }
@@ -7634,14 +7654,6 @@ body.ti-edit-drag-active{
     min-width: 44px;
     min-height: 44px;
   }
-
-  .trip-render-host .ti-edit-add{
-    width: auto;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 12px;
-  }
 }
 
 /* ══════════ 地图抽屉条目坐标图标与拾取确认条 ══════════ */
@@ -7917,7 +7929,7 @@ body.ti-edit-drag-active{
     display: none;
   }
 
-  /* 日期 / 类型筛选与草稿逐日胶囊保持一致，触控目标不小于 44px */
+  /* 日期 / 类型筛选 chip：保持渲染器紧凑视觉（32px 高），触控热区由末尾回归修复段的透明 ::after 扩大 */
   .trip-render-host #app .sidehead .frow .chips{
     gap: 6px;
     padding: 0;
@@ -7930,42 +7942,14 @@ body.ti-edit-drag-active{
     justify-content: center;
     flex: none;
     min-width: 0;
-    min-height: 44px;
-    height: 44px;
-    padding: 0 13px;
+    min-height: 32px;
+    height: 32px;
+    padding: 0 12px;
     border-radius: 999px;
     font-size: 12.5px;
     font-weight: 600;
     line-height: 1.2;
   }
-
-  /* 地图 / 编辑入口保留可见文字，统一高度和圆角，避免大小不一溢出日期行 */
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle{
-    min-width: 44px !important;
-    width: auto;
-    height: 44px;
-    min-height: 44px;
-    padding: 0 10px !important;
-    border-radius: 12px;
-    font-size: 12.5px !important;
-    line-height: 1;
-    white-space: nowrap;
-  }
-
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon,
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle .MuiButton-startIcon{
-    margin-right: 4px !important;
-    margin-left: 0 !important;
-    font-size: inherit;
-  }
-
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon svg,
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle .MuiButton-startIcon svg{
-    width: 16px;
-    height: 16px;
-  }
-
 }
 /* 共享 tab 滑动指示器与内容滑入 */
 .ta-sliding-tabs{
@@ -9346,23 +9330,6 @@ body.ti-edit-drag-active{
     display: none;
   }
 
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle,
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-tool-btn{
-    width: 32px !important;
-    min-width: 32px !important;
-    height: 32px;
-    min-height: 32px !important;
-    padding: 0 !important;
-    border-radius: 9px;
-    justify-content: center;
-  }
-
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle .MuiButton-startIcon,
-  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle .MuiButton-startIcon{
-    margin: 0 !important;
-  }
-
   .ta-workspace__head-actions .ta-workspace__edit-toggle.MuiButton-root{
     width: 44px;
     min-width: 44px;
@@ -9802,28 +9769,6 @@ body.ti-edit-drag-active{
   .ta-shell .trip-render-host #app .sidehead .frow .chips{
     gap: 4px;
   }
-
-  .ta-shell .trip-render-host #app .sidehead .frow .chips button{
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: none;
-    min-width: 44px;
-    min-height: 44px;
-    height: 44px;
-    padding: 0 12px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.2;
-  }
-}
-
-@media (max-width: 420px){
-  .ta-shell .trip-render-host #app .sidehead .frow .chips button{
-    padding: 0 9px;
-    font-size: 11.5px;
-  }
 }
 
 /* ══════════ Plan workspace / focus shells ══════════ */
@@ -9847,10 +9792,9 @@ body[data-plan-shell="focus"]{
   height: 100dvh;
 }
 
-.ta-plan-shell .sidehead,
-.ta-shell .trip-render-host .sidehead{
-  position: static;
-}
+/* 行程头部（每日行程 / 预算 / 总览与提醒 + 日期筛选）在滚动容器内保持吸顶，
+ * 不在工作区壳里改成 static —— 否则切换页签/滚动后筛选行会滚走。位置由渲染器
+ * `.sidehead{position:sticky;top:var(--trip-sticky-top,0px)}` 提供。 */
 
 .ta-focus-shell > .ta-content{
   flex: 1;
@@ -10405,22 +10349,1326 @@ body[data-plan-shell="focus"]{
   }
 }
 
-/* 移动端行程工具条（地图/编辑/撤销重做）保持 44px 触控目标，覆盖 MUI sx 的 32px。 */
+/* ══════════════════════════════════════════════════════════════════════════
+ * UI 回归修复（问题 2 / 3 / 8 / 9 / 17）
+ * 规则集中在本段末尾，避免与上方历史 media 查询互相覆盖；设计口径：
+ *   视觉尺寸紧凑（32px 操作槽图标、紧凑筛选 chip），触控热区用透明伪元素扩到 44px。
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── (2) 计划内右上角「更多」按钮与菜单 ── */
+.ta-plan-more-trigger{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color .15s ease, color .15s ease;
+}
+
+.ta-plan-more-trigger:hover,
+.ta-plan-more-trigger[aria-expanded="true"]{
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.ta-plan-more-trigger:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ta-plan-more-trigger svg{
+  display: block;
+}
+
+.ta-plan-more-menu .MuiDivider-root{
+  margin: 4px 8px;
+}
+
+.ta-plan-more-menu .MuiMenuItem-root{
+  gap: 8px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+/* ── (3)(8) 卡片右上角共享操作槽：编辑 / 定位 / 记一笔同排，不再各自绝对定位 ── */
+.trip-render-host .ta-row-actions{
+  top: 6px;
+  right: 6px;
+  gap: 6px;
+}
+
+.trip-render-host .ta-row-actions > [data-ta-row-action="edit"]{
+  order: 1;
+}
+
+.trip-render-host .ta-row-actions > [data-coord-overlay]{
+  order: 2;
+  position: relative;
+  top: auto;
+  right: auto;
+}
+
+.trip-render-host .ta-row-actions .ta-row-action,
+.trip-render-host .ta-row-actions .ta-coord-overlay__btn{
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
+.trip-render-host .ta-row-actions .ta-coord-overlay__btn.ta-coord-status--labeled{
+  width: auto;
+  padding: 0 10px;
+}
+
+/* 卡片按操作槽子项数量（1/2/3 个）预留右侧留白；带「未定位 / 近似」标签再 +54px */
+.trip-render-host .nodebody.ta-row-card,
+.trip-render-host .mini.ta-row-card{
+  position: relative;
+}
+
+.trip-render-host .nodebody.ta-row-card:has(> .ta-row-actions > :nth-child(1)),
+.trip-render-host .mini.ta-row-card:has(> .ta-row-actions > :nth-child(1)){
+  padding-right: 48px;
+}
+
+.trip-render-host .nodebody.ta-row-card:has(> .ta-row-actions > :nth-child(2)),
+.trip-render-host .mini.ta-row-card:has(> .ta-row-actions > :nth-child(2)){
+  padding-right: 86px;
+}
+
+.trip-render-host .nodebody.ta-row-card:has(> .ta-row-actions > :nth-child(3)),
+.trip-render-host .mini.ta-row-card:has(> .ta-row-actions > :nth-child(3)){
+  padding-right: 124px;
+}
+
+.trip-render-host .nodebody.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(1)),
+.trip-render-host .mini.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(1)){
+  padding-right: 102px;
+}
+
+.trip-render-host .nodebody.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(2)),
+.trip-render-host .mini.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(2)){
+  padding-right: 140px;
+}
+
+.trip-render-host .nodebody.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(3)),
+.trip-render-host .mini.ta-row-card.ta-coord-card--labeled:has(> .ta-row-actions > :nth-child(3)){
+  padding-right: 178px;
+}
+
+/* ── (8) 页脚三个动作「＋ 当天 / 添加地点 / 添加备注」统一胶囊按钮（同高、同边框、同圆角、同字号） ── */
+.trip-render-host .ti-edit-add,
+.trip-render-host .ti-edit-add-note,
+.trip-render-host [data-day-record].ta-rec__act{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  margin-left: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--sub);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.trip-render-host .ti-edit-add::before,
+.trip-render-host .ti-edit-add-note::before{
+  content: '＋';
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.trip-render-host .ti-edit-add:hover,
+.trip-render-host .ti-edit-add-note:hover,
+.trip-render-host [data-day-record].ta-rec__act:hover,
+.trip-render-host [data-day-record].ta-rec__act.on{
+  background: var(--soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+/* ── (17) 返回按钮统一：无描边圆圈、透明底、hover 浅底圆角（向计划工作区返回看齐） ── */
+.ta-back-button.MuiIconButton-root{
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+}
+
+.ta-back-button.MuiIconButton-root:hover{
+  background: var(--surface-2);
+  border: 0;
+  color: var(--ink);
+}
+
+.ta-back-button.MuiIconButton-root:focus-visible{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ta-archive-head .ta-back-button.MuiIconButton-root{
+  width: 40px;
+  height: 40px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+}
+
+/* ── 触控热区扩展（仅触屏 / 窄屏）：视觉保持紧凑，点按区域不小于 44px ── */
 @media (max-width: 768px), (pointer: coarse){
-  .ta-shell .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle.MuiButton-root,
-  .ta-shell .trip-render-host #app .sidehead #trip-actions .ta-trip-tool-btn.MuiButton-root,
-  .ta-shell .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle.MuiButton-root,
-  .ta-shell .ta-editbar .ta-trip-map-toggle.MuiButton-root,
-  .ta-editbar .ta-trip-map-toggle.MuiButton-root,
-  .ta-shell .ta-editbar .ta-trip-tool-btn.MuiButton-root,
-  .ta-editbar .ta-trip-tool-btn.MuiButton-root,
-  .ta-shell .ta-editbar .ta-trip-edit-toggle.MuiButton-root,
-  .ta-editbar .ta-trip-edit-toggle.MuiButton-root{
-    min-width: 44px !important;
-    width: 44px !important;
-    min-height: 44px !important;
-    height: 44px !important;
-    padding: 0 !important;
+  .ta-back-button.MuiIconButton-root{
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin-left: -8px;
+  }
+
+  .ta-archive-head .ta-back-button.MuiIconButton-root{
+    width: 44px;
+    height: 44px;
+  }
+
+  .trip-render-host .ta-row-actions .ta-row-action,
+  .trip-render-host .ta-row-actions .ta-coord-overlay__btn,
+  .trip-render-host .noderow > .ta-rec__act.ta-rec__node-act,
+  .trip-render-host .ti-edit-add,
+  .trip-render-host .ti-edit-add-note,
+  .trip-render-host [data-day-record].ta-rec__act{
+    position: relative;
+  }
+
+  .trip-render-host .ta-row-actions .ta-row-action::after,
+  .trip-render-host .ta-row-actions .ta-coord-overlay__btn::after,
+  .trip-render-host .noderow > .ta-rec__act.ta-rec__node-act::after,
+  .trip-render-host .ti-edit-add::after,
+  .trip-render-host .ti-edit-add-note::after,
+  .trip-render-host [data-day-record].ta-rec__act::after{
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+
+  /* 行程头部工具条（地图 / 撤销 / 重做 / 编辑）：32px 紧凑图标钮 + 透明 44px 热区 */
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-tool-btn{
+    position: relative;
+    overflow: visible;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle::after,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle::after,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-tool-btn::after{
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+
+  /* 日期 / 类型筛选 chip：恢复渲染器紧凑视觉，容器留出上下热区空间 */
+  .ta-shell .trip-render-host #app .sidehead .frow .chips{
+    min-height: 44px;
+    align-items: center;
+  }
+
+  .ta-shell .trip-render-host #app .sidehead .frow .chips button{
+    position: relative;
+  }
+
+  .ta-shell .trip-render-host #app .sidehead .frow .chips button::after{
+    content: '';
+    position: absolute;
+    inset: -7px -2px;
+  }
+}
+
+/* ══════════ 记一笔弹层（桌面对话框 / 手机全屏任务弹层共用） ══════════ */
+.ta-expense-dialog__title.MuiDialogTitle-root{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 20px 8px 14px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ta-expense-dialog__close.MuiIconButton-root{
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+}
+
+.ta-expense-dialog__close.MuiIconButton-root:hover{
+  background: var(--surface-2);
+}
+
+.ta-expense-dialog__heading{
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ta-expense-form__body{
+  display: grid;
+  gap: 16px;
+}
+
+.ta-expense-form__section{
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ta-expense-form__section-title{
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.ta-expense-form__amount-field input{
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.ta-expense-form__total{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 0;
+}
+
+.ta-expense-form__splits{
+  display: grid;
+  gap: 6px;
+}
+
+.ta-expense-form__split-list{
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ta-expense-splitrow{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ta-expense-splitrow__exclude{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.ta-expense-splitrow__share{
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ta-expense-form__actions{
+  display: flex;
+  gap: 8px;
+}
+
+.ta-expense-dialog-desktop .ta-expense-form__actions{
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.ta-expense-dialog-desktop .ta-expense-form__actions .MuiButton-root{
+  min-width: 96px;
+}
+
+/* ══════════ 任务面板统一头部：左上关闭/返回 + 标题 + 右侧任务动作 ══════════
+ * 适用：和 AI 改抽屉、存档面板、记一笔弹层、计划资料弹层。关闭/返回统一放左上，
+ * 底部不再放通用「关闭」按钮，底部只留给该任务的提交类动作。 */
+.ta-sheet-head{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+}
+
+.ta-sheet-head__close.MuiIconButton-root{
+  flex: none;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+}
+
+.ta-sheet-head__close.MuiIconButton-root:hover{
+  background: var(--surface-2);
+}
+
+.ta-flow-head.ta-sheet-head{
+  justify-content: flex-start;
+  gap: 2px;
+  padding: calc(14px + env(safe-area-inset-top)) 12px 12px 8px;
+}
+
+.ta-sheet-head .ta-flow-head__titles{
+  flex: 1;
+  min-width: 0;
+}
+
+.ta-archives-head.MuiDialogTitle-root.ta-sheet-head{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: calc(10px + env(safe-area-inset-top)) 12px 10px 8px;
+}
+
+.ta-archives-head.ta-sheet-head .ta-archives-head__row{
+  flex: 1;
+  min-width: 0;
+}
+
+.ta-archives-head.ta-sheet-head .ta-archives-head__title{
+  flex: none;
+}
+
+.ta-archives-head.ta-sheet-head .MuiButton-root{
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 650;
+  box-shadow: none;
+}
+
+/* 存档面板在手机上全屏铺满：圆角由 MUI 全屏纸面负责清零，避免四角露出遮罩 */
+.ta-archives-dialog .MuiDialog-paper.MuiDialog-paperFullScreen{
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+}
+
+/* 专注壳层（存档预览 / 草稿工作台）：铺满整屏，不留滚动槽与侧边空条 */
+.ta-shell.ta-focus-shell > .ta-content.ta-content--flush{
+  width: 100%;
+  scrollbar-gutter: auto;
+}
+
+.ta-focus-shell .ta-archive-view.ta-share-shell{
+  width: 100%;
+  align-self: stretch;
+}
+
+.ta-focus-shell .ta-archive-view--state{
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-sheet-head__close.MuiIconButton-root{
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+
+  .ta-archives-head.ta-sheet-head .MuiButton-root{
+    min-height: 44px;
+  }
+}
+
+/* ══════════ 团队页：卡片分区 + 手机端重排（不再用内联 grid / flex 占位撑行） ══════════ */
+.ta-team-page{
+  max-width: 900px;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ta-team-page > *{
+  min-width: 0;
+}
+
+.ta-team-card{
+  min-width: 0;
+  padding: 16px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+
+.ta-team-card b{
+  font-size: 14px;
+}
+
+.ta-team-card__head{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ta-team-card__title{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ta-team-card__actions{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.ta-team-card__actions:empty{
+  display: none;
+}
+
+.ta-team-card__hint{
+  margin-top: 4px;
+}
+
+.ta-team-members{
+  display: grid;
+  gap: 8px;
+}
+
+.ta-team-note{
+  margin-top: 12px;
+}
+
+.ta-team-share-list{
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.ta-sharelinkrow{
+  min-width: 0;
+}
+
+.ta-sharelinkrow__status{
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.ta-sharelinkrow__url{
+  display: block;
+  max-width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@media (max-width: 768px){
+  .ta-team-card{
+    padding: 14px 12px;
+  }
+
+  .ta-team-card__head{
+    display: grid;
+    gap: 10px;
+  }
+
+  .ta-team-card__actions{
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-left: 0;
+  }
+
+  .ta-team-card__actions .MuiButton-root{
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    padding: 0 8px;
+    font-size: 13px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+
+  .ta-memberrow{
+    padding: 10px;
+  }
+
+  .ta-memberrow__actions{
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .ta-memberrow__actions > .MuiButton-root{
+    flex: 1 1 84px;
+    min-height: 40px;
+  }
+
+  .ta-sharelinkrow__url{
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+  }
+
+  .ta-sharelinkrow__actions{
+    width: 100%;
+    justify-content: stretch;
+    gap: 8px;
+  }
+
+  .ta-sharelinkrow__actions .MuiButton-root{
+    flex: 1 1 72px;
+    min-height: 40px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--card);
+  }
+
+  .ta-sharelinkrow__actions > .ta-small{
+    flex: 1 1 100%;
+    text-align: right;
+  }
+}
+
+/* ══════════ 计划资料弹窗（PC 居中弹窗 / 手机全屏任务弹层） ══════════ */
+.ta-profile-dialog .MuiDialog-paper{
+  display: flex;
+  flex-direction: column;
+  width: min(760px, calc(100vw - 48px));
+  max-width: 760px;
+  max-height: calc(100dvh - 64px);
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.ta-profile-head.MuiDialogTitle-root{
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 16px 12px 8px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-profile-head__titles{
+  flex: 1;
+  min-width: 0;
+}
+
+.ta-profile-head__title{
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.ta-profile-head__subtitle{
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ta-profile-content.MuiDialogContent-root{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px;
+  background: var(--bg);
+}
+
+.ta-profile-form-card{
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+}
+
+.ta-profile-actions.MuiDialogActions-root{
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.ta-profile-actions .MuiButton-root{
+  min-height: 40px;
+  margin: 0;
+}
+
+@media (max-width: 768px){
+  .ta-profile-dialog .MuiDialog-paper.MuiDialog-paperFullScreen{
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border-radius: 0;
+  }
+
+  .ta-profile-head.MuiDialogTitle-root{
+    padding: calc(6px + env(safe-area-inset-top)) 12px 6px 8px;
+  }
+
+  .ta-profile-head__title{
+    font-size: 17px;
+  }
+
+  .ta-profile-head__subtitle{
+    display: none;
+  }
+
+  .ta-profile-content.MuiDialogContent-root{
+    padding: 12px 14px 16px;
+  }
+
+  .ta-profile-form-card{
+    padding: 14px 12px;
+  }
+
+  .ta-profile-actions.MuiDialogActions-root{
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .ta-profile-actions.MuiDialogActions-root:has(> :only-child){
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ta-profile-actions__primary{
+    grid-column: 1 / -1;
+    order: -1;
+    min-height: 46px;
+    border-radius: 12px;
+    font-weight: 700;
+  }
+
+  .ta-profile-actions .MuiButton-root{
+    width: 100%;
+    min-height: 42px;
+  }
+}
+
+/* ══════════ 行程编辑态工具栏：取消 / 保存（显式保存模型） ══════════ */
+.ta-editbar .ta-trip-cancel-btn.MuiButton-root,
+.ta-editbar .ta-trip-save-btn.MuiButton-root{
+  min-height: 32px;
+  height: 32px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ta-editbar .ta-trip-cancel-btn.MuiButton-root{
+  padding: 0 8px;
+  color: var(--sub);
+}
+
+.ta-editbar .ta-trip-save-btn.MuiButton-root{
+  padding: 0 12px;
+}
+
+.ta-editbar .ta-trip-save-btn.MuiButton-root.Mui-disabled{
+  background: var(--soft);
+  color: var(--sub);
+}
+
+.ta-editbar .ta-trip-save-btn--dirty.MuiButton-root{
+  box-shadow: var(--shadow-sm);
+}
+
+.ta-trip-btn-label{
+  display: inline-block;
+  line-height: 1;
+}
+
+@media (max-width: 768px),(pointer: coarse){
+  .ta-editbar .ta-trip-cancel-btn.MuiButton-root,
+  .ta-editbar .ta-trip-save-btn.MuiButton-root{
+    position: relative;
+    overflow: visible;
+  }
+
+  .ta-editbar .ta-trip-cancel-btn.MuiButton-root::after,
+  .ta-editbar .ta-trip-save-btn.MuiButton-root::after{
+    content: '';
+    position: absolute;
+    inset: -6px -2px;
+  }
+}
+
+@media (max-width: 768px){
+  /* 行程头部工具栏统一为 32px 紧凑视觉；标签隐藏，热区由透明 ::after 外扩承担（不再用 !important 改尺寸） */
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle.MuiButton-root,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle.MuiButton-root,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-tool-btn.MuiButton-root{
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: 10px;
     justify-content: center;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-map-toggle.MuiButton-root .MuiButton-startIcon,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-edit-toggle.MuiButton-root .MuiButton-startIcon{
+    margin: 0;
+  }
+
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-cancel-btn.MuiButton-root,
+  .trip-render-host #app .sidehead #trip-actions .ta-trip-save-btn.MuiButton-root{
+    min-width: 0;
+    min-height: 32px;
+    height: 32px;
+    padding-left: 8px;
+    padding-right: 8px;
+    font-size: 12.5px;
+  }
+}
+
+/* ══════════ 团队页 · 分享链接行：用 Grid 重建（彻底避开 flex-basis 在纵列/横列切换时的塌陷与溢出） ══════════ */
+.ta-team-share-list .ta-sharelinkrow{
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: 12.5px;
+}
+
+.ta-team-share-list .ta-sharelinkrow__status{
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ta-team-share-list .ta-sharelinkrow__url{
+  display: block;
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--soft);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.ta-team-share-list .ta-sharelinkrow__actions{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  margin-left: 0;
+}
+
+.ta-team-share-list .ta-sharelinkrow__actions .MuiButton-root{
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+@media (max-width: 768px){
+  .ta-team-share-list .ta-sharelinkrow{
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .ta-team-share-list .ta-sharelinkrow__actions{
+    width: 100%;
+    justify-content: stretch;
+    gap: 8px;
+  }
+
+  .ta-team-share-list .ta-sharelinkrow__actions .MuiButton-root{
+    flex: 1 1 72px;
+    min-height: 40px;
+  }
+
+  .ta-team-share-list .ta-sharelinkrow__actions > .ta-small{
+    flex: 1 1 100%;
+    text-align: right;
+  }
+}
+
+/* ══════════ 团队页 · 移动端成员行：身份一行 + 操作一行（角色选择占剩余宽度，按钮靠右且不换行） ══════════ */
+@media (max-width: 768px){
+  .ta-team-members .ta-memberrow{
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .ta-team-members .ta-memberrow__who{
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ta-team-members .ta-memberrow__name{
+    font-size: 13.5px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .ta-team-members .ta-memberrow__actions{
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    width: 100%;
+    gap: 8px;
+    margin-left: 0;
+  }
+
+  .ta-team-members .ta-memberrow__actions .MuiTextField-root{
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .ta-team-members .ta-memberrow__actions .MuiTextField-root .MuiInputBase-root{
+    min-height: 40px;
+  }
+
+  .ta-team-members .ta-memberrow__actions > .MuiButton-root{
+    flex: 0 0 auto;
+    min-width: 56px;
+    min-height: 40px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+
+  /* 没有角色选择的纯操作行（如匿名成员「编辑 / 移除」）：两个按钮等宽铺满 */
+  .ta-team-members .ta-memberrow__actions:not(:has(.MuiTextField-root)) > .MuiButton-root{
+    flex: 1 1 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--card);
+  }
+}
+
+/* ══════════ 移动端弹层统一：节点「记一笔」底部抽屉与编辑地点 / 添加地点同一规范 ══════════ */
+@media (max-width: 768px){
+  body[data-plan-shell] .ta-rec__backdrop,
+  .ta-rec__backdrop{
+    z-index: 55;
+  }
+
+  body[data-plan-shell] .ta-rec__panel.ta-rec__panel--sheet,
+  .ta-rec__panel.ta-rec__panel--sheet{
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 56;
+    max-height: 88dvh;
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: var(--card);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .ta-rec__panel.ta-rec__panel--sheet::before{
+    content: '';
+    display: block;
+    width: 40px;
+    height: 4px;
+    margin: 0 auto 10px;
+    border-radius: 999px;
+    background: var(--line-strong);
+  }
+}
+
+/* ══════════ 手机端记账「记一笔」：底部抽屉（拖动条 + 左上返回 + 滚动内容 + 固定操作条） ══════════ */
+.ta-expense-drawer.MuiDrawer-paper{
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  overflow: hidden;
+  background: var(--bg);
+  box-shadow: var(--shadow-lg);
+}
+
+.ta-expense-drawer > .ta-sheet-handle{
+  margin: 8px auto 2px;
+}
+
+.ta-expense-drawer .ta-expense-dialog__title.MuiDialogTitle-root{
+  flex: none;
+  margin: 0;
+  padding: 4px 10px 8px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.ta-expense-drawer .ta-expense-dialog__close.MuiIconButton-root{
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  margin-left: -4px;
+  color: var(--ink);
+}
+
+.ta-expense-drawer .ta-expense-dialog__content.MuiDialogContent-root{
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 0;
+}
+
+.ta-expense-drawer .ta-expense-form{
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: var(--bg);
+}
+
+.ta-expense-drawer .ta-expense-form__body{
+  flex: 1 1 auto;
+  padding: 14px 16px 20px;
+}
+
+.ta-expense-drawer .ta-expense-form__actions{
+  flex: none;
+  position: static;
+  margin: 0 !important;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.ta-expense-drawer .ta-expense-form__actions .MuiButton-root{
+  flex: 1;
+  min-height: 46px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* ══════════ PC 记账对话框：底部操作条与表单字段对齐，不再顶到弹窗边缘 ══════════ */
+.ta-expense-dialog-desktop .ta-expense-form__actions{
+  display: flex;
+  position: static;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 16px -24px 0 !important;
+  padding: 12px 24px 18px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+}
+
+.ta-expense-dialog-desktop .ta-expense-form__actions .MuiButton-root{
+  min-width: 96px;
+  min-height: 40px;
+}
+
+.ta-expense-dialog-desktop .ta-expense-dialog__title.MuiDialogTitle-root{
+  padding: 14px 20px 8px 14px;
+}
+
+/* ══════════ 添加地点 · 已有地点建议（可滚动，地点再多也不撑破弹层） ══════════ */
+.ta-add-field{
+  margin-bottom: 20px;
+}
+
+.ta-add-suggest{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  box-sizing: border-box;
+  max-height: 120px;
+  margin-top: 8px;
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--soft);
+}
+
+.ta-add-suggest__chip{
+  position: relative;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.ta-add-suggest__chip:hover{
+  background: var(--soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .ta-add-suggest{
+    max-height: 96px;
+  }
+
+  .ta-add-suggest__chip{
+    min-height: 34px;
+    padding: 5px 12px;
+  }
+
+  .ta-add-suggest__chip::after{
+    content: '';
+    position: absolute;
+    inset: -4px -2px;
+  }
+}
+
+/* ══════════ 切页不卡顿 / 不闪跳：导航 chrome 用不透明背景，去掉大面积 backdrop-filter 重绘 ══════════ */
+.ta-topbar,
+.ta-detailhead,
+.ta-tabbar,
+.ta-plan-header,
+.ta-plan-topbar,
+.ta-plan-bottombar{
+  background: var(--card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* ══════════ 两相邻地点之间的「＋ 交通」快捷入口（仅编辑态） ══════════ */
+.trip-render-host .ti-edit-addseg{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  margin: 2px 0 6px 18px;
+  padding: 0 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--sub);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.trip-render-host .ti-edit-addseg::before{
+  content: '＋';
+  font-weight: 500;
+}
+
+.trip-render-host .ti-edit-addseg:hover,
+.trip-render-host .ti-edit-addseg:focus-visible{
+  background: var(--soft);
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+/* 添加交通抽屉底部：取消 / 添加交通 等宽并排 */
+[data-testid="add-segment-panel"] .ta-place-panel__foot .MuiButton-root{
+  flex: 1 1 0;
+  min-height: 42px;
+}
+
+@media (max-width: 768px), (pointer: coarse){
+  .trip-render-host .ti-edit-addseg::after{
+    content: '';
+    position: absolute;
+    inset: -9px -10px;
+  }
+}
+
+@media (min-width: 769px) and (hover: hover){
+  [data-testid="add-segment-panel"] .ta-place-panel__foot{
+    justify-content: flex-end;
+  }
+
+  [data-testid="add-segment-panel"] .ta-place-panel__foot .MuiButton-root{
+    flex: 0 0 auto;
+    min-width: 96px;
+  }
+}
+
+/* 计划工作区分区保活（第 9 条）：切换分区只换可见性，不重挂载、不重拉数据；chrome 静止，内容轻淡入。 */
+@keyframes ta-plan-tab-fade-in{
+  from{ opacity: 0; }
+  to{ opacity: 1; }
+}
+
+.ta-plan-panels{
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ta-plan-tab-panel{
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  animation: ta-plan-tab-fade-in 170ms ease-out both;
+}
+
+.ta-plan-tab-panel[hidden]{
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce){
+  .ta-plan-tab-panel{
+    animation: none;
+    transition: none;
+  }
+}
+
+/* 工作区路由 chunk 加载中的壳骨架：先立住 chrome，再补内容，不闪整页 spinner。 */
+.ta-plan-shell--fallback{
+  background: var(--bg);
+}
+
+.ta-plan-fallback__bar{
+  flex: none;
+  min-height: 52px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+@media (min-width: 769px){
+  .ta-plan-fallback__bar{
+    min-height: 56px;
+  }
+}
+
+.ta-plan-fallback__body{
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 工作区覆盖层子页（存档预览 / 草稿工作台）：压在工作区之上，底层不卸载；关闭即时露出底层 */
+@keyframes ta-plan-overlay-fade-in{
+  from{ opacity: 0; }
+  to{ opacity: 1; }
+}
+
+@keyframes ta-plan-overlay-push-in{
+  from{ transform: translateX(100%); }
+  to{ transform: translateX(0); }
+}
+
+.ta-shell.ta-focus-shell.ta-plan-overlay{
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  outline: none;
+  background: var(--bg);
+  animation: ta-plan-overlay-fade-in 180ms ease-out both;
+}
+
+@media (max-width: 768px){
+  .ta-shell.ta-focus-shell.ta-plan-overlay{
+    animation: ta-plan-overlay-push-in 300ms cubic-bezier(0.2, 0, 0, 1) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce){
+  .ta-shell.ta-focus-shell.ta-plan-overlay{
+    animation: none;
   }
 }

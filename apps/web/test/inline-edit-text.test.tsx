@@ -4,9 +4,9 @@
  * ---------------------------------------------------------------
  * 验收口径：
  * - 有写权限时直接点时段正文 → 原地出现输入框；
- * - 输入 + `Enter`（单行）→ 文本立刻更新（乐观，不等落库），随后自动保存快照；
+ * - 输入 + `Enter`（单行）→ 文本立刻更新到本地工作副本，但**不自动保存**；点工具栏「保存」才落库快照；
  * - 失焦同样提交；不再有 Ctrl/⌘+Enter 保存或 Esc 取消 / 还原；
- * - 当天备注为多行编辑器：失焦保存，无保存 / 取消按钮。
+ * - 当天备注为多行编辑器：失焦提交，无内联保存 / 取消按钮（保存由工具栏统一负责）。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -46,7 +46,6 @@ const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online'
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
 const {
-  AUTOSAVE_DEBOUNCE_MS,
   DAY_NOTE_ADD_TESTID,
   DAY_NOTE_DELETE_TESTID,
   DAY_NOTE_INPUT_TESTID,
@@ -60,6 +59,7 @@ const {
   makePlan,
   makeShell,
   makeVersion,
+  saveEdits,
   textHostOfEid,
 } = await import('./support/editHarness');
 
@@ -87,7 +87,7 @@ afterEach(() => {
 });
 
 describe('文字级就地编辑', () => {
-  it('点时段正文 → 出现输入框 → 输入 + 回车 → 文本立刻更新，随后自动保存', async () => {
+  it('点时段正文 → 输入 + 回车 → 文本立刻更新但不自动保存，点「保存」才落库', async () => {
     vi.useFakeTimers();
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
@@ -107,13 +107,24 @@ describe('文字级就地编辑', () => {
     // 输入框消失、正文变成新值（渲染器把新数据重新画出来）。
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
-    // 自动保存已排队：保存条先显示「保存中…」，还没有发请求。
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    // 只更新本地工作副本：没有发请求、没有「保存中…」；保存按钮变为可点并带未保存标记。
     expect(saveMock).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
+    const saveButton = screen.getByTestId('itinerary-edit-save') as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    expect(saveButton.className).toContain('ta-trip-save-btn--dirty');
 
+    // 即使等待远超过原来的防抖窗口，也不会自动保存。
     await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      vi.advanceTimersByTime(5000);
+    });
+    await flushAsync();
+    expect(saveMock).not.toHaveBeenCalled();
+
+    // 点「保存」后才落库为快照。
+    await act(async () => {
+      fireEvent.click(saveButton);
     });
     await flushAsync();
 
@@ -121,11 +132,11 @@ describe('文字级就地编辑', () => {
     expect(saveMock.mock.calls[0]![0].mode).toBe('snapshot');
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
   });
 
   it('保存请求在途时显示「保存中…」，成功后显示「已保存」', async () => {
-    vi.useFakeTimers();
     const { mockSaveResult } = await import('./support/editHarness');
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
@@ -143,9 +154,8 @@ describe('文字级就地编辑', () => {
     fireEvent.change(input, { target: { value: '清早飞大理' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    });
+    // 点保存后才发请求；在途期间显示「保存中…」。
+    fireEvent.click(screen.getByTestId('itinerary-edit-save'));
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
@@ -158,8 +168,7 @@ describe('文字级就地编辑', () => {
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
   });
 
-  it('打开编辑但没改文字 → 回车提交不产生保存', async () => {
-    vi.useFakeTimers();
+  it('打开编辑但没改文字 → 回车提交不产生保存，保存按钮保持禁用', async () => {
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
     const { container } = renderTab();
@@ -170,9 +179,7 @@ describe('文字级就地编辑', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    });
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     await flushAsync();
     expect(saveMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
@@ -313,8 +320,7 @@ describe('文字级就地编辑', () => {
     expect(screen.queryByTestId(DAY_NOTE_INPUT_TESTID)).toBeNull();
   });
 
-  it('停在文字输入框时直接失焦只提交一次并保存（无需退出编辑模式）', async () => {
-    vi.useFakeTimers();
+  it('停在文字输入框时直接失焦只提交一次，点「保存」后落库一次快照', async () => {
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
     const { container } = renderTab();
@@ -329,8 +335,13 @@ describe('文字级就地编辑', () => {
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞往大理');
 
+    // 失焦只提交到本地工作副本，不自动保存。
+    await flushAsync();
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
+
     await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      saveEdits(container);
     });
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
@@ -338,8 +349,7 @@ describe('文字级就地编辑', () => {
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
   });
 
-  it('停在备注输入框时失焦保存备注并触发一次快照保存', async () => {
-    vi.useFakeTimers();
+  it('停在备注输入框时失焦提交备注，点「保存」后触发一次快照保存', async () => {
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
     const { container } = renderTab();
@@ -353,8 +363,12 @@ describe('文字级就地编辑', () => {
     fireEvent.change(input, { target: { value: 'D2 晚上八点集合' } });
     fireEvent.blur(input);
 
+    await flushAsync();
+    expect(textHostOfEid(container, 'day:2:note').textContent).toBe('D2 晚上八点集合');
+    expect(saveMock).not.toHaveBeenCalled();
+
     await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      saveEdits(container);
     });
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
@@ -398,8 +412,7 @@ function openMorningOverview(container: HTMLElement): HTMLTextAreaElement {
 }
 
 describe('时段总览就地编辑（与步骤正文解耦）', () => {
-  it('多步骤时段仍编辑一整段总览：改成「1」后只显示 1，不拼步骤也不自动补地点括号', async () => {
-    vi.useFakeTimers();
+  it('多步骤时段仍编辑一整段总览：改成「1」后只显示 1，不拼步骤也不自动补地点括号，保存后落库', async () => {
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
     const { container } = renderMultiStepTab();
@@ -421,8 +434,10 @@ describe('时段总览就地编辑（与步骤正文解耦）', () => {
       '洱海生态廊道',
     );
 
+    await flushAsync();
+    expect(saveMock).not.toHaveBeenCalled();
     await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      saveEdits(container);
     });
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
@@ -436,8 +451,7 @@ describe('时段总览就地编辑（与步骤正文解耦）', () => {
     ]);
   });
 
-  it('总览允许留空：清空后该时段总览段落消失、不回落拼接旧文案，步骤与地点卡片仍在', async () => {
-    vi.useFakeTimers();
+  it('总览允许留空：清空后该时段总览段落消失、不回落拼接旧文案，步骤与地点卡片仍在，保存后落库空串', async () => {
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
     const { container } = renderMultiStepTab();
@@ -454,8 +468,10 @@ describe('时段总览就地编辑（与步骤正文解耦）', () => {
     expect(card?.querySelector('.spot[data-key="p3"]')).not.toBeNull();
     expect(container.textContent).not.toContain('飞往大理；逛洱海生态廊道');
 
+    await flushAsync();
+    expect(saveMock).not.toHaveBeenCalled();
     await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      saveEdits(container);
     });
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);

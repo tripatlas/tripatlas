@@ -82,8 +82,10 @@ function validShare(overrides: Record<string, unknown> = {}): never {
 
 describe('分享复用条件', () => {
   it('只有同时满足含预算、固定当前生效版本、无密码、未撤销、未过期、未满额才复用', () => {
-    expect(COPY_BUDGET_SHARE_LABEL).toContain('含预算');
+    expect(COPY_BUDGET_SHARE_LABEL).toBe('复制分享链接');
+    expect(COPY_BUDGET_SHARE_LABEL).not.toContain('含预算');
     expect(COPY_BUDGET_SHARE_EXPLANATION).toContain('固定当前生效版本');
+    expect(COPY_BUDGET_SHARE_EXPLANATION).not.toContain('含预算');
     expect(isReusableBudgetShareLink(validShare(), ACTIVE_VERSION, NOW)).toBe(true);
     expect(isReusableBudgetShareLink(validShare({ include_budget: false }), ACTIVE_VERSION, NOW)).toBe(false);
     expect(isReusableBudgetShareLink(validShare({ mode: 'live' }), ACTIVE_VERSION, NOW)).toBe(false);

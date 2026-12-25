@@ -77,8 +77,10 @@ export interface TripShell {
    *
    * **真正可 `await`**：Promise 在 完成（含 setState 落地）后才 resolve，
    * 供「保存后先刷新列表再切到新版本」使用。
+   *
+   * @param silent 静默刷新（覆盖层/弹层关闭后回填）：不切加载态、不闪骨架。
    */
-  reload: () => Promise<void>;
+  reload: (silent?: boolean) => Promise<void>;
 }
 
 /**
@@ -320,8 +322,8 @@ export function useTripShell(
     setVersionId(nextId);
   }, []);
 
-  /** 重新加载摘要列表 + 生效版本（真 `await`：完成后再 resolve）。 */
-  const reload = useCallback((): Promise<void> => loadBundle(), [loadBundle]);
+  /** 重新加载摘要列表 + 生效版本（真 `await`：完成后再 resolve；silent 不切加载态）。 */
+  const reload = useCallback((silent = false): Promise<void> => loadBundle(silent), [loadBundle]);
 
   const restoreCurrent = useCallback(async (): Promise<ItineraryVersionDetail | null> => {
     if (!planId || !version) return null;

@@ -67,6 +67,9 @@ export const DAY_NOTE_DELETE_TESTID = 'ti-edit-note-delete';
 /** 地点 / 交通行右上角的编辑图标 `data-testid`（仅编辑模式注入）。 */
 export const EDIT_ROW_TESTID = 'ti-edit-row-edit';
 
+/** 两个相邻地点之间「＋ 交通」快捷入口 `data-testid`（仅编辑模式注入）。 */
+export const ADD_SEGMENT_TESTID = 'ti-edit-add-segment';
+
 /** 拖拽排序把手标记（实例注入，cleanup 时按属性移除）。 */
 export const DRAG_HANDLE_ATTRIBUTE = 'data-ti-edit-drag-handle';
 export const DRAG_HANDLE_TESTID = 'ti-edit-drag-handle';
@@ -97,6 +100,8 @@ export interface InlineEditHandlers {
   onMoveToDay: (fromDayNo: number, placeKey: string, toDayNo: number) => void;
   /** 点页脚「+ 添加地点」→ 宿主打开平台添加弹层（名称与时段由弹层收集）。 */
   onRequestAddPlace?: (dayNo: number) => void;
+  /** 点相邻地点之间的「＋ 交通」→ 宿主打开添加交通抽屉（targetIndex 为展示顺序里到达地点的下标）。 */
+  onRequestAddSegment?: (dayNo: number, targetIndex: number) => void;
   /** 点交通方式标签 → 循环切换该段方式。 */
   onCycleSegmentMode: (segmentId: string) => void;
   /** 点地点行编辑图标 → 打开右侧详情栏。 */
@@ -146,17 +151,6 @@ function createRowIcon(paths: readonly string[]): SVGSVGElement {
 function createEditIcon(): SVGSVGElement {
   return createRowIcon(['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'm15 5 4 4']);
 }
-
-/** 加号（添加地点）图标。 */
-function createPlusIcon(): SVGSVGElement {
-  return createRowIcon(['M12 5v14', 'M5 12h14']);
-}
-
-/** 注入节点的统一外观（内联样式，不新增 `<style>` 块，不污染渲染器 CSS）。 */
-const INJECTED_STYLE =
-  'font:inherit;font-size:12px;line-height:18px;padding:0 8px;margin-left:6px;' +
-  'border:1px dashed currentColor;border-radius:8px;background:transparent;' +
-  'color:inherit;opacity:.7;cursor:pointer;';
 
 /** 文字编辑输入框的外观（尽量贴近正文，避免"跳一下"）。 */
 const INPUT_STYLE =
@@ -313,6 +307,8 @@ export function attachInlineEdit(
   } | null = null;
   let observer: MutationObserver | null = null;
   let disposed = false;
+  /** 拖拽期间挂起的重装饰请求：拖拽中不重排编辑按钮/把手，收尾后再补。 */
+  let pendingDecorate = false;
 
   /**
    * 给一天卡片补上「可拖拽」与页脚「+」按钮（幂等：已存在就跳过）。
@@ -342,7 +338,7 @@ export function attachInlineEdit(
       button.setAttribute('data-day-no', String(dayNo));
       button.setAttribute('title', '添加地点');
       button.setAttribute('aria-label', `给第 ${dayNo} 天添加地点`);
-      button.appendChild(createPlusIcon());
+      // 「＋」由 CSS ::before 统一绘制，与「添加备注 / 当天」保持同一字号与基线。
       const label = document.createElement('span');
       label.className = 'ti-edit-add__label';
       label.textContent = '添加地点';
@@ -363,7 +359,7 @@ export function attachInlineEdit(
       noteButton.setAttribute('title', '添加备注');
       noteButton.setAttribute('aria-label', `给第 ${dayNo} 天添加备注`);
       noteButton.textContent = '添加备注';
-      noteButton.style.cssText = INJECTED_STYLE;
+      // 外观统一由 global.css 的页脚胶囊规则提供（与「＋ 当天 / 添加地点」一致），不再写内联样式。
       box.appendChild(noteButton);
     }
 
@@ -388,6 +384,70 @@ export function attachInlineEdit(
       const segmentId = mini.getAttribute('data-segment-id') ?? '';
       if (segmentId === '' || segmentId.startsWith('__')) continue;
       decorateRowEdit(mini, dayNo, 'segment', segmentId, '编辑交通');
+    }
+
+    decorateAddSegments(card, dayNo, spots);
+  };
+
+  /**
+   * 在相邻的两个真实地点之间补「＋ 交通」入口（幂等）：两地点之间已经有交通段节点时不显示。
+   * targetIndex 指向展示顺序里后一个地点的下标，宿主据此定位到达步骤。
+   */
+  const decorateAddSegments = (card: Element, dayNo: number, spots: string[]): void => {
+    const rows = Array.from(card.querySelectorAll<HTMLElement>('.livenode[data-kind="spot"]')).filter(
+      (row) => {
+        const spot = row.querySelector('.spot[data-key]');
+        const key = spot?.getAttribute('data-key') ?? '';
+        return (
+          spot !== null &&
+          key !== '' &&
+          !key.startsWith('__') &&
+          row.closest('[data-ti-synthetic-stay]') === null &&
+          spots.includes(key)
+        );
+      },
+    );
+    const segments = Array.from(card.querySelectorAll('.livenode[data-kind="segment"]'));
+    for (let i = 0; i + 1 < rows.length; i += 1) {
+      const fromRow = rows[i] as HTMLElement;
+      const toRow = rows[i + 1] as HTMLElement;
+      const fromSpot = fromRow.querySelector('.spot[data-key]');
+      const toSpot = toRow.querySelector('.spot[data-key]');
+      const fromKey = fromSpot?.getAttribute('data-key') ?? '';
+      const toKey = toSpot?.getAttribute('data-key') ?? '';
+      if (fromKey === '' || toKey === '') continue;
+      const existing = fromRow.querySelector<HTMLButtonElement>(`[data-testid="${ADD_SEGMENT_TESTID}"]`);
+      // 同一地点的两次到访（如下午入住 + 晚上回客栈）之间没有「两地交通」可言。
+      if (fromKey === toKey) {
+        existing?.remove();
+        continue;
+      }
+      const hasSegment = segments.some((segment) => {
+        const afterFrom =
+          (fromRow.compareDocumentPosition(segment) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        const beforeTo = (segment.compareDocumentPosition(toRow) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        return afterFrom && beforeTo;
+      });
+      if (hasSegment) {
+        existing?.remove();
+        continue;
+      }
+      if (existing) continue;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'ti-edit-addseg';
+      button.setAttribute('data-testid', ADD_SEGMENT_TESTID);
+      button.setAttribute(INJECTED_ATTRIBUTE, 'add-seg');
+      button.setAttribute('data-day-no', String(dayNo));
+      button.setAttribute('data-target-index', String(i + 1));
+      button.setAttribute('data-from-key', fromKey);
+      button.setAttribute('data-to-key', toKey);
+      const fromName = fromSpot?.textContent?.trim() || fromKey;
+      const toName = toSpot?.textContent?.trim() || toKey;
+      button.setAttribute('title', '添加交通');
+      button.setAttribute('aria-label', `在${fromName}与${toName}之间添加交通`);
+      button.textContent = '交通';
+      fromRow.appendChild(button);
     }
   };
 
@@ -467,10 +527,25 @@ export function attachInlineEdit(
   /** 用「断开 → 装饰 → 重连」跑一次装饰。 */
   const decorateSafely = (): void => {
     if (disposed) return;
+    // 拖拽进行中：装饰会改动卡片 DOM（增删按钮/把手），可能让被捕获的源地点脱离文档并打断落点计算。
+    // 先记下请求，等拖拽收尾后统一补装饰。
+    if (pointerDrag?.active) {
+      pendingDecorate = true;
+      return;
+    }
     const reconnectNeeded = observer !== null;
     if (observer) observer.disconnect();
     decorate();
     if (reconnectNeeded) reconnect();
+  };
+
+  /** 拖拽收尾后补跑拖拽期间挂起的装饰。 */
+  const flushPendingDecorate = (): void => {
+    if (!pendingDecorate) return;
+    pendingDecorate = false;
+    globalThis.setTimeout(() => {
+      if (!disposed && !pointerDrag?.active) decorateSafely();
+    }, 0);
   };
 
   /**
@@ -752,6 +827,16 @@ export function attachInlineEdit(
       const dayNo = Number(addButton.getAttribute('data-day-no'));
       if (!Number.isInteger(dayNo) || dayNo < 1) return;
       options.onRequestAddPlace?.(dayNo);
+      return;
+    }
+    const addSegButton = target.closest(`[data-testid="${ADD_SEGMENT_TESTID}"]`);
+    if (addSegButton instanceof HTMLElement) {
+      event.preventDefault();
+      event.stopPropagation();
+      const dayNo = Number(addSegButton.getAttribute('data-day-no'));
+      const targetIndex = Number(addSegButton.getAttribute('data-target-index'));
+      if (!Number.isInteger(dayNo) || dayNo < 1 || !Number.isInteger(targetIndex) || targetIndex < 1) return;
+      options.onRequestAddSegment?.(dayNo, targetIndex);
       return;
     }
     const editRowButton = target.closest(`[data-testid="${EDIT_ROW_TESTID}"]`);
@@ -1050,8 +1135,8 @@ export function attachInlineEdit(
     clearDropIndicator(state);
     document.body.classList.remove('ti-edit-drag-active');
     try {
-      if (state.spot?.hasPointerCapture?.(state.pointerId)) {
-        state.spot.releasePointerCapture(state.pointerId);
+      if (root.hasPointerCapture?.(state.pointerId)) {
+        root.releasePointerCapture(state.pointerId);
       }
     } catch {
       // 某些环境不支持 pointer capture：忽略。
@@ -1063,6 +1148,10 @@ export function attachInlineEdit(
     const state = pointerDrag;
     pointerDrag = null;
     clearPointerDragVisuals(state);
+    pendingDecorate = false;
+    globalThis.setTimeout(() => {
+      if (!disposed && !pointerDrag?.active) decorateSafely();
+    }, 0);
   };
 
   /** 在插入位置画一条跟手的落点线；跨天时同时高亮目标日卡片。 */
@@ -1136,7 +1225,9 @@ export function attachInlineEdit(
     state.spot?.classList.add(DRAGGING_CLASS);
     document.body.classList.add('ti-edit-drag-active');
     try {
-      state.spot?.setPointerCapture?.(state.pointerId);
+      // 捕获在稳定的宿主 root 上而不是源地点本身：渲染器重画或装饰重建导致源节点被替换时，
+      // pointermove/pointerup 仍会送到 root，拖拽不会半路丢事件。
+      root.setPointerCapture?.(state.pointerId);
     } catch {
       // 拿不到 pointer capture 时仍可按坐标判定落点。
     }
@@ -1267,9 +1358,13 @@ export function attachInlineEdit(
     if (!wasActive) return;
     pointerSuppressClickUntil = Date.now() + 800;
     suppressClick = true;
-    if (event.type === 'pointercancel') return;
+    if (event.type === 'pointercancel') {
+      flushPendingDecorate();
+      return;
+    }
     const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null;
     applyDropPlan(state.source, computeDropPlan(state.source, hit, y));
+    flushPendingDecorate();
   };
 
   /** 拖动中按 Esc 取消，不改动行程顺序。 */

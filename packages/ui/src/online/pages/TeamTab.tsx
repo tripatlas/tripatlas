@@ -26,6 +26,7 @@ import Paper from '@mui/material/Paper';
 import TextField from '@mui/material/TextField';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import { useOnlineServices } from '../services.js';
 import { copyText } from '../lib/clipboard.js';
 import { resolveShareUrl } from '../host.js';
@@ -72,10 +73,12 @@ export interface TeamTabProps {
   permissions: Permissions;
   /** 计划是否已进入同步库（账号成员与所有权写路径关闭，匿名成员走命令）。 */
   syncBound?: boolean;
+  /** 当前分区是否可见（保活面板隐藏时为 false）；从隐藏切回可见时重新校验成员与分享链接。 */
+  active?: boolean;
 }
 
 /** 团队 Tab。 */
-export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps): JSX.Element {
+export function TeamTab({ planId, permissions, syncBound = false, active = true }: TeamTabProps): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
   const location = useLocation();
@@ -95,6 +98,11 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
     [planId, services, canShare],
     canShare,
   );
+  // 保活面板从其它分区切回时重新校验成员与分享链接。
+  useActiveRefresh(active, () => {
+    reload();
+    if (canShare) reloadLinks();
+  });
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteRole, setInviteRole] = useState<MemberRole>('participant');
   /** 邀请链接生成结果（提交后展示、可复制；受邀者接受后才成为成员）。 */
@@ -247,12 +255,12 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
     setRemoveBusy(true);
     setRemoveError(null);
     try {
-      if (syncBound && removeTarget.is_anonymous) {
+      if (removeTarget.is_anonymous && services.members.removeAnonymousMember) {
         await services.members.removeAnonymousMember(planId, removeTarget.id);
       } else {
         await services.members.removeMember(planId, removeTarget.id, true);
-        if (syncBound) await services.sync?.syncNow({ reason: 'manual' }).catch(() => undefined);
       }
+      if (syncBound) await services.sync?.syncNow({ reason: 'manual' }).catch(() => undefined);
       closeRemove();
       await reload();
     } catch (cause) {
@@ -433,7 +441,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
   };
 
   return (
-    <div className="ta-team-page" style={{ maxWidth: 900, display: 'grid', gap: 16 }}>
+    <div className="ta-team-page">
       {notice ? (
         <div className="ta-notice ta-notice--info" data-testid="team-notice">
           {notice}
@@ -468,11 +476,13 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
           所有权转移由在线服务端执行计划库迁移。
         </div>
       ) : null}
-      <Paper variant="outlined" sx={{ p: 2 }}>
-        <div className="ta-row" style={{ marginBottom: 10, flexWrap: 'wrap', rowGap: 8 }}>
-          <b style={{ fontSize: 14 }}>团队与权限</b>
-          <Chip size="small" label={`成员 (${rows.filter((m) => m.status === 'active').length})`} />
-          <div style={{ flex: 1 }} />
+      <Paper variant="outlined" className="ta-team-card">
+        <div className="ta-team-card__head">
+          <div className="ta-team-card__title">
+            <b>团队与权限</b>
+            <Chip size="small" label={`成员 (${rows.filter((m) => m.status === 'active').length})`} />
+          </div>
+          <div className="ta-team-card__actions">
           {collaborationEnabled && permissions.can('member:manage') ? (
             <Button
               size="small"
@@ -486,7 +496,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
               ＋ 邀请成员
             </Button>
           ) : null}
-          {(syncBound || !collaborationEnabled) && permissions.can('member:manage') ? (
+          {permissions.can('member:manage') ? (
             <Button
               size="small"
               variant="contained"
@@ -529,26 +539,28 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
               转移所有权
             </Button>
           ) : null}
+          </div>
         </div>
 
-        <div style={{ display: 'grid', gap: 8 }}>
+        <div className="ta-team-members">
           {rows.map((member) => {
             /* 拥有者不能被「改角色」（那是转移所有权）；自己也不能改自己的角色 */
             const canManageMember =
               permissions.can('member:manage') &&
               member.id !== permissions.myMemberId &&
               member.role !== 'owner';
+            // 匿名成员走匿名成员编辑弹窗（member.update 命令）；账号成员走在线协作的操作条。
+            // 不再按 syncBound / 协作开关把匿名成员管理藏起来：有成员管理权限就应可用。
             const showAnonymousActions =
               permissions.can('member:manage') &&
               member.role !== 'owner' &&
               member.status === 'active' &&
-              ((syncBound && member.is_anonymous) ||
-                (!syncBound && !collaborationEnabled && (member.is_anonymous || !collaborationEnabled)));
+              (member.is_anonymous || !collaborationEnabled);
             const showAccountActions =
               canManageMember &&
               member.status === 'active' &&
               collaborationEnabled &&
-              !(syncBound && member.is_anonymous);
+              !member.is_anonymous;
             return (
               <div
                 key={member.id}
@@ -607,7 +619,11 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                       onChange={(event) =>
                         void handleRoleChange(member.id, event.target.value as MemberRole)
                       }
-                      sx={{ width: { xs: 96, sm: 110 }, flex: 'none' }}
+                      sx={{
+                        width: { xs: 'auto', sm: 110 },
+                        flex: { xs: '1 1 auto', sm: 'none' },
+                        minWidth: { xs: 0, sm: 110 },
+                      }}
                       SelectProps={{
                         inputProps: { 'data-testid': `member-role-${member.id}` },
                       }}
@@ -663,7 +679,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
           })}
         </div>
 
-        <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }}>
+        <div className="ta-notice ta-notice--info ta-team-note">
           权限说明：
           {MEMBER_ROLE_DESCRIPTIONS.owner}；
           {MEMBER_ROLE_DESCRIPTIONS.admin}；
@@ -672,14 +688,14 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
       </Paper>
 
       {canShare ? (
-      <Paper variant="outlined" sx={{ p: 2 }} data-testid="share-links-section">
-        <b style={{ fontSize: 14 }}>分享链接</b>
-        <div className="ta-small ta-muted" style={{ marginTop: 4 }}>
+      <Paper variant="outlined" className="ta-team-card" data-testid="share-links-section">
+        <b>分享链接</b>
+        <div className="ta-small ta-muted ta-team-card__hint">
           {canManageAllShares
             ? '你可以查看、复制和撤销本计划全部分享链接。'
             : '这里只显示你创建的分享链接，可随时复制或撤销。'}
         </div>
-        <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+        <div className="ta-team-share-list">
           {shareLinks.length === 0 ? (
             <div className="ta-small ta-muted">还没有分享链接。</div>
           ) : null}
@@ -706,7 +722,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
                 className="ta-sharelinkrow"
                 data-testid={`share-link-${link.id}`}
               >
-                <div className="ta-sharelinkrow__status" style={{ flex: '1 1 100%' }}>
+                <div className="ta-sharelinkrow__status">
                   <div>
                     {expired ? '已过期（不可访问）' : `生效中 · ${expiryText}`}
                     {link.id === createdLinkId ? (
@@ -763,7 +779,7 @@ export function TeamTab({ planId, permissions, syncBound = false }: TeamTabProps
             );
           })}
         </div>
-        <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }}>
+        <div className="ta-notice ta-notice--info ta-team-note">
           ⓘ 分享内容仅含行程与预算估算（按创建选项），不包含账单明细、结算与成员账目信息。你自己的链接令牌一直可见、可随时复制；撤销后立即失效并从列表移除。
         </div>
       </Paper>

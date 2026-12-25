@@ -1,15 +1,13 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 就地编辑：短防抖自动保存快照。
+ * 就地编辑：显式保存快照（不自动保存）。
  * ---------------------------------------------------------------
  * 验收口径：
- * - 连续改动只在最后一次改动后约 350ms 自动保存为快照（`mode = 'snapshot'`）：
+ * - 连续多处改动只更新本地工作副本，不自动保存、不产生请求；
+ * - 点击工具栏「保存」才把当前工作副本保存为一次快照（`mode = 'snapshot'`）：
  *   不占版本号、不生成编号版本、没有封存 / 保存为版本按钮；
- * - 保存后再次改动重新防抖，并以上一个快照为基线保存第 2 个快照；
- * - 内容改回原样或没有改动时不发保存请求。
- *
- * 【为什么用假计时器】防抖窗口不能真等。`useItineraryEditing` 的缺省计时器是
- * 运行时取 `globalThis.setTimeout`，因此 `vi.useFakeTimers` 能精确接管。
+ * - 保存后再次改动，再次点「保存」以上一个快照为基线保存第 2 个快照；
+ * - 内容改回原样或没有改动时保存按钮保持禁用，不发保存请求。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -50,7 +48,6 @@ vi.mock('../src/services/http/onlineApi', () => {
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion, restoreItineraryVersion } = await import('../src/services/http/onlineApi');
-const { AUTOSAVE_DEBOUNCE_MS } = await import('@tripatlas/ui/online');
 const { DAY_NOTE_INPUT_TESTID, TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
 const {
   buildEditTrip,
@@ -60,6 +57,7 @@ const {
   makePlan,
   makeShell,
   makeVersion,
+  saveEdits,
   textHostOfEid,
 } = await import('./support/editHarness');
 
@@ -105,19 +103,26 @@ async function flushAsync(): Promise<void> {
   });
 }
 
+/** 点「保存」并等保存流程落定。 */
+async function clickSave(container: ParentNode): Promise<void> {
+  await act(async () => {
+    saveEdits(container);
+  });
+  await flushAsync();
+}
+
 afterEach(() => {
   vi.useRealTimers();
   saveMock.mockClear();
 });
 
-describe('自动保存快照（短防抖，不产生编号版本）', () => {
-  it('连续改 5 处 → 只在最后一次改动后 350ms 保存 1 次快照，不产生版本 / 封存 UI', async () => {
+describe('显式保存快照（不产生编号版本）', () => {
+  it('连续改 5 处 → 不自动保存；点一次「保存」只保存 1 次快照，不产生版本 / 封存 UI', async () => {
     vi.useFakeTimers();
     saveMock.mockClear();
     restoreMock.mockClear();
     const { container } = renderTab();
 
-    // 每次改动间隔 100ms（未到防抖窗口，重新计时）。
     const edits: Array<[string, string]> = [
       ['day:1:slot:morning', '清早飞大理'],
       ['day:1:slot:afternoon', '午后入住'],
@@ -132,25 +137,24 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
       });
     }
 
-    // 5 处改动都在本地缓冲里，保存条显示「保存中…」，没有发任何请求。
+    // 5 处改动都在本地工作副本里，没有发任何请求，也没有「保存中…」。
     expect(saveMock).toHaveBeenCalledTimes(0);
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
-    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
-    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
     expect(screen.queryByTestId('itinerary-seal-button')).toBeNull();
+    const saveButton = screen.getByTestId('itinerary-edit-save') as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    expect(saveButton.className).toContain('ta-trip-save-btn--dirty');
 
-    // 最后一次改动 + 50ms（t = 500ms，距最后一次改动 100ms）仍未到期。
+    // 等待超过原有的防抖窗口也不会自动保存。
     await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS - 100 - 1);
-    });
-    expect(saveMock).toHaveBeenCalledTimes(0);
-
-    // 最后 1ms 到期 → 保存 1 次快照。
-    await act(async () => {
-      vi.advanceTimersByTime(1);
+      vi.advanceTimersByTime(5000);
     });
     await flushAsync();
+    expect(saveMock).toHaveBeenCalledTimes(0);
+    expect(saveButton.disabled).toBe(false);
 
+    // 点「保存」→ 把 5 处改动合并保存为 1 次快照。
+    await clickSave(container);
     expect(saveMock).toHaveBeenCalledTimes(1);
     const payload = saveMock.mock.calls[0]![0];
     expect(payload.mode).toBe('snapshot');
@@ -164,10 +168,11 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     expect(savedView.days[0]!.note).toBe('记得带外套与防晒');
     expect(savedView.meals['m1-lunch']!.text).toBe('过桥米线');
     expect(savedView.days[1]!.title).toBe('2/6 洱海骑行');
-    // 快照成功后显示已保存；没有调用历史回退，也没有封存 / 版本号 UI。
+    // 快照成功后显示已保存、保存按钮回到禁用；没有调用历史回退，也没有封存 / 版本号 UI。
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(restoreMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
     expect(screen.queryByText(/已保存为 v\d+/)).toBeNull();
     expect(screen.queryByText('保存为版本')).toBeNull();
     expect(screen.queryByText('完成编辑')).toBeNull();
@@ -180,30 +185,24 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     expect(saveMock).toHaveBeenCalledTimes(1);
   });
 
-  it('快照后又改 → 重新防抖，再保存第 2 个快照并以上一个快照为基线', async () => {
-    vi.useFakeTimers();
+  it('快照后又改 → 不自动保存；再次点「保存」保存第 2 个快照并以上一个快照为基线', async () => {
     saveMock.mockClear();
     const { container } = renderTab();
 
     commitText(container, 'day:1:slot:morning', '第一次改动');
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    });
-    await flushAsync();
+    await clickSave(container);
     expect(saveMock).toHaveBeenCalledTimes(1);
     const firstSaved = (await saveMock.mock.results[0]!.value) as { id: string };
     expect(saveMock.mock.calls[0]![0].mode).toBe('snapshot');
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
 
     commitText(container, 'day:2:slot:morning', '第二次改动');
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS - 1);
-    });
-    expect(saveMock).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      vi.advanceTimersByTime(1);
-    });
     await flushAsync();
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+
+    await clickSave(container);
     expect(saveMock).toHaveBeenCalledTimes(2);
     const second = saveMock.mock.calls[1]![0];
     expect(second.mode).toBe('snapshot');
@@ -216,8 +215,7 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     expect(compileEditTrip(secondTrip).days[1]!.slots.morning).toBe('第二次改动');
   });
 
-  it('打开输入框但没改任何内容 → 失焦提交不发请求，也不出现保存提示', async () => {
-    vi.useFakeTimers();
+  it('打开输入框但没改任何内容 → 保存按钮禁用、不发请求，也不出现保存提示', async () => {
     saveMock.mockClear();
     const { container } = renderTab();
     expect(container.querySelector('.daycard')).not.toBeNull();
@@ -226,34 +224,29 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
     const input = screen.getByTestId(TEXT_INPUT_TESTID) as HTMLInputElement;
     fireEvent.keyDown(input, { key: 'Enter' });
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    });
     await flushAsync();
 
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(saveMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
   });
 
-  it('更改后又撤销回原样 → 不保存快照', async () => {
-    vi.useFakeTimers();
+  it('更改后又撤销回原样 → 保存按钮禁用，不保存快照', async () => {
     saveMock.mockClear();
     const { container } = renderTab();
 
     commitText(container, 'day:1:slot:morning', '临时改动');
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId('itinerary-edit-undo'));
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('飞往大理');
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS * 2);
-    });
     await flushAsync();
 
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(saveMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
   });
 
-  it('当前生效内容是快照 → 没有未封存横幅 / 保存为版本，仍直接编辑并自动保存快照', async () => {
-    vi.useFakeTimers();
+  it('当前生效内容是快照 → 没有未封存横幅 / 保存为版本，仍可直接编辑并手动保存快照', async () => {
     saveMock.mockClear();
     const v1 = makeVersion(buildEditTrip());
     const snapshotTrip = buildEditTripV1();
@@ -293,11 +286,11 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
 
     commitText(container, 'day:1:slot:morning', '快照也能直接改');
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    });
     await flushAsync();
+    expect(saveMock).not.toHaveBeenCalled();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
 
+    await clickSave(container);
     expect(saveMock).toHaveBeenCalledTimes(1);
     const payload = saveMock.mock.calls[0]![0];
     expect(payload.mode).toBe('snapshot');

@@ -31,6 +31,7 @@ import {
   readPendingReturnIntent,
 } from './lib/navigation.js';
 import { deleteReturnIntent } from './lib/planUiStore.js';
+import { prefetchPlanWorkspace } from './lib/prefetchWorkspace.js';
 
 /** 封面渐变（按计划 id 稳定取色，同一个计划每次进来颜色不变）。 */
 const COVERS: ReadonlyArray<readonly [string, string]> = [
@@ -258,7 +259,13 @@ function PlanCard({ plan, onDelete }: { plan: OnlinePlanSummary; onDelete: () =>
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
   return (
-    <article className="ta-plancard" data-testid={`plan-card-${plan.id}`}>
+    <article
+      className="ta-plancard"
+      data-testid={`plan-card-${plan.id}`}
+      onPointerEnter={prefetchPlanWorkspace}
+      onTouchStart={prefetchPlanWorkspace}
+      onFocus={prefetchPlanWorkspace}
+    >
       <div className="ta-plancard__cover" style={{ background: coverOf(plan.id) }}>
         <div>
           <div className="ta-plancard__title">{plan.title}</div>

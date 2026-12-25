@@ -834,10 +834,46 @@ export function dayPlaceKeys(day: TripDay): string[] {
   return keys;
 }
 
-/** 拖拽调整当天地点顺序：把第 fromIndex 个地点的首个步骤移到第 toIndex 个地点位置。 */
+const SLOT_DISPLAY_RANK: Record<TripSlot, number> = { morning: 0, afternoon: 1, evening: 2 };
+
+interface DisplayStepEntry {
+  step: TripStep;
+  index: number;
+  slot: TripSlot;
+}
+
+/**
+ * 按渲染器的展示顺序列出当天步骤：时段优先（上午 → 下午 → 晚上），同时段内按步骤顺序。
+ * 编译器的 timeline 正是按时段排序输出，所以拖拽 / 重排必须用这份顺序，而不是 `day.steps` 的裸顺序。
+ */
+function displayOrderedSteps(day: TripDay): DisplayStepEntry[] {
+  return day.steps
+    .map((step, index) => ({ step, index, slot: effectiveStepSlot(day, index) }))
+    .sort((a, b) => SLOT_DISPLAY_RANK[a.slot] - SLOT_DISPLAY_RANK[b.slot] || a.index - b.index);
+}
+
+/**
+ * 把靠位置推断时段的步骤固定为显式时段。
+ * 移动 / 删除 / 插入步骤会改变索引，若不固定，原本「最后一个 = 晚上 / 第一个 = 上午」的步骤
+ * 会被动跳到别的时段（表现为地点突然从原时段消失）。pin 之后重排只影响位置。
+ */
+function pinImplicitSlots(day: TripDay): TripOp[] {
+  const ops: TripOp[] = [];
+  day.steps.forEach((step, index) => {
+    if (step.slot === undefined) {
+      ops.push({ op: 'setStepSlot', step_id: step.id, slot: effectiveStepSlot(day, index) });
+    }
+  });
+  return ops;
+}
+
+/** 拖拽调整当天地点顺序（按展示顺序的索引）：把第 fromIndex 个地点移到第 toIndex 个地点位置。 */
 export function opsForReorderPlace(trip: Trip, dayNo: number, fromIndex: number, toIndex: number): TripOp[] {
   const day = findDay(trip, dayNo);
-  const keys = dayPlaceKeys(day).filter((key) => key in trip.places);
+  const keys: string[] = [];
+  for (const entry of displayOrderedSteps(day)) {
+    if (entry.step.place in trip.places && !keys.includes(entry.step.place)) keys.push(entry.step.place);
+  }
   if (fromIndex === toIndex) return [];
   const fromKey = keys[fromIndex];
   const toKey = keys[toIndex];
@@ -846,12 +882,15 @@ export function opsForReorderPlace(trip: Trip, dayNo: number, fromIndex: number,
 }
 
 /**
- * 按地点 key 重排当天顺序：把 fromKey 的首个步骤移到 targetKey 的位置。
+ * 按地点 key 重排当天顺序：把 fromKey 的首个步骤移到 targetKey 当前所在的展示位置
+ * （向上拖 → 落在 targetKey 之前；向下拖 → 落在 targetKey 之后）。
  * 以稳定 key 定位，避免渲染器插入的合成地点（如起点 `__origin`）让 DOM 序号错位。
  */
 export function opsForReorderPlaceByKey(trip: Trip, dayNo: number, fromKey: string, targetKey: string): TripOp[] {
   const day = findDay(trip, dayNo);
-  const keys = dayPlaceKeys(day).filter((key) => key in trip.places);
+  const keys = displayOrderedSteps(day)
+    .map((entry) => entry.step.place)
+    .filter((key, index, list) => key in trip.places && list.indexOf(key) === index);
   if (fromKey === targetKey) return [];
   if (!keys.includes(fromKey) || !keys.includes(targetKey)) throw new TripOpError('拖拽位置无效');
   return reorderPlaceKeys(trip, dayNo, fromKey, targetKey);
@@ -859,22 +898,22 @@ export function opsForReorderPlaceByKey(trip: Trip, dayNo: number, fromKey: stri
 
 function reorderPlaceKeys(trip: Trip, dayNo: number, fromKey: string, toKey: string): TripOp[] {
   const day = findDay(trip, dayNo);
-  const keys = dayPlaceKeys(day).filter((key) => key in trip.places);
-  const fromIndex = keys.indexOf(fromKey);
-  const toIndex = keys.indexOf(toKey);
-  if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return [];
-  const fromStepIndex = day.steps.findIndex((s) => s.place === fromKey);
-  const toStepIndex = day.steps.findIndex((s) => s.place === toKey);
-  if (fromStepIndex < 0 || toStepIndex < 0) throw new TripOpError('拖拽地点不在当天');
-  const step = day.steps[fromStepIndex] as TripStep;
-  const fromSlot = effectiveStepSlot(day, fromStepIndex);
-  const targetSlot = effectiveStepSlot(day, toStepIndex);
-  let target = toStepIndex;
-  if (fromStepIndex < toStepIndex) target -= 1;
-  if (toIndex > fromIndex) target += 1;
-  const ops: TripOp[] = [{ op: 'moveStep', step_id: step.id, to_day_no: dayNo, to_index: target }];
+  const ordered = displayOrderedSteps(day);
+  const fromEntry = ordered.find((entry) => entry.step.place === fromKey);
+  const toEntry = ordered.find((entry) => entry.step.place === toKey);
+  if (!fromEntry || !toEntry) throw new TripOpError('拖拽地点不在当天');
+  const fromDisplay = ordered.indexOf(fromEntry);
+  const toDisplay = ordered.indexOf(toEntry);
+  if (fromDisplay === toDisplay) return [];
+  const ops: TripOp[] = pinImplicitSlots(day);
+  // moveStep 语义：先移除再插入。目标位置按移除后的数组换算，向上拖落在目标之前、向下拖落在目标之后。
+  const targetAfterRemoval = toEntry.index - (fromEntry.index < toEntry.index ? 1 : 0);
+  const toIndex = fromDisplay < toDisplay ? targetAfterRemoval + 1 : targetAfterRemoval;
+  ops.push({ op: 'moveStep', step_id: fromEntry.step.id, to_day_no: dayNo, to_index: toIndex });
   // 时间轴按 slot 排序：跨时段拖动时同步移动步骤的时段，否则界面顺序不会变化。
-  if (fromSlot !== targetSlot) ops.push({ op: 'setStepSlot', step_id: step.id, slot: targetSlot });
+  if (fromEntry.slot !== toEntry.slot) {
+    ops.push({ op: 'setStepSlot', step_id: fromEntry.step.id, slot: toEntry.slot });
+  }
   return ops;
 }
 
@@ -887,16 +926,37 @@ export function opsForMovePlaceToDay(trip: Trip, fromDayNo: number, placeKey: st
   if (!step) throw new TripOpError('该地点不在当天');
   if (fromDay.steps.length <= 1) throw new TripOpError('每天至少保留一个步骤');
   const targetDay = findDay(trip, toDayNo);
-  return [{ op: 'moveStep', step_id: step.id, to_day_no: toDayNo, to_index: targetDay.steps.length }];
+  // 固定出发日剩余步骤（以及被移动步骤）的时段，避免移除后索引变化让别的步骤漂移到别的时段。
+  return [
+    ...pinImplicitSlots(fromDay),
+    { op: 'moveStep', step_id: step.id, to_day_no: toDayNo, to_index: targetDay.steps.length },
+  ];
 }
 
-/** 往某天末尾新增一个地点步骤（若地点不存在则先创建）；可显式指定时段，避免被缺省规则推断为晚上。 */
+/**
+ * 按展示顺序列出当天属于真实地点的步骤（排除合成接驳 / 合成住宿等以 `__` 开头的地点）。
+ * 与编译器时间轴一致，供「相邻地点间加交通」「添加地点后找位置」等界面逻辑使用。
+ */
+export function orderedRealSteps(trip: Trip, dayNo: number): TripStep[] {
+  const day = findDay(trip, dayNo);
+  return displayOrderedSteps(day)
+    .map((entry) => entry.step)
+    .filter((step) => step.place in trip.places && !step.place.startsWith('__'));
+}
+
+/**
+ * 往某天新增一个地点步骤（若地点不存在则先创建）。
+ *
+ * 落点规则：时段为晚上或未指定时，插在当天最后一家住宿之前（住宿是日程锚点，景点应排在入住前）；
+ * 上午 / 下午则按展示顺序落在所属时段末尾。不会自动生成交通段，地点之间的交通由用户显式添加。
+ * 会先固定其余步骤的隐式时段，避免插入导致别的步骤漂移到别的时段。
+ */
 export function opsForAddPlaceToDay(
   trip: Trip,
   dayNo: number,
   input: { placeId?: string; name: string; type?: TripPlaceType; city?: string; slot?: TripSlot },
 ): TripOp[] {
-  findDay(trip, dayNo);
+  const day = findDay(trip, dayNo);
   const name = requireText(input.name, '地点名称');
   let placeId = input.placeId?.trim();
   if (!placeId) {
@@ -917,11 +977,24 @@ export function opsForAddPlaceToDay(
       place: { name, type: input.type ?? 'spot', ...(input.city ? { city: input.city } : {}) },
     });
   }
+  ops.push(...pinImplicitSlots(day));
+  const wantsBeforeStay = input.slot === undefined || input.slot === 'evening';
+  let stayIndex = -1;
+  if (wantsBeforeStay) {
+    day.steps.forEach((step, index) => {
+      if (trip.places[step.place]?.type === 'hotel') stayIndex = index;
+    });
+  }
+  const stepId = nextStepId(trip, dayNo);
   ops.push({
     op: 'addStep',
     day_no: dayNo,
-    step: { place: placeId, do: `游览${name}`, ...(input.slot ? { slot: input.slot } : {}) },
+    step: { id: stepId, place: placeId, do: `游览${name}`, ...(input.slot ? { slot: input.slot } : {}) },
   });
+  const appendedIndex = day.steps.length;
+  if (stayIndex >= 0 && stayIndex !== appendedIndex) {
+    ops.push({ op: 'moveStep', step_id: stepId, to_day_no: dayNo, to_index: stayIndex });
+  }
   return ops;
 }
 
@@ -931,10 +1004,42 @@ export function opsForRemovePlaceFromDay(trip: Trip, dayNo: number, placeKey: st
   const steps = day.steps.filter((s) => s.place === placeKey);
   if (steps.length === 0) throw new TripOpError('该地点不在当天');
   if (steps.length >= day.steps.length) throw new TripOpError('每天至少保留一个步骤');
-  return steps.map((step) => ({ op: 'removeStep' as const, step_id: step.id }));
+  // 先固定剩余步骤的时段，避免删除后索引变化造成隐式时段漂移。
+  const ops: TripOp[] = pinImplicitSlots(day);
+  for (const step of steps) ops.push({ op: 'removeStep', step_id: step.id });
+  return ops;
 }
 
-/** 循环切换某个真实步骤的交通方式（隐式接驳段不可切换）。 */
+/**
+ * 把某个真实步骤的交通方式切到指定方式（隐式接驳段不可切换）。
+ *
+ * 用户手写的「怎么走」（不等于上一方式的默认名）会保留；只有当它是空的或仍是
+ * 上一方式的默认说明时，才替换成新方式的默认名，避免自定义说明被静默覆盖。
+ * 已是目标方式时返回空操作列表。
+ */
+export function opsForSetSegmentMode(trip: Trip, segmentId: string, mode: TripMoveMode): TripOp[] {
+  if (isSyntheticSegmentId(segmentId)) throw new TripOpError('接驳段由编译器生成，不能直接切换交通方式');
+  if (!TRIP_MOVE_MODES.includes(mode)) throw new TripOpError('未知交通方式');
+  const loc = findStep(trip, segmentId);
+  const previous = loc.step.move;
+  if (previous?.mode === mode) return [];
+  const previousHow = previous?.how?.trim() ?? '';
+  const keepCustomHow = previousHow !== '' && previousHow !== TRIP_MOVE_MODE_LABELS[previous!.mode];
+  const next: TripMove = {
+    ...(previous ?? { mode, how: '' }),
+    mode,
+    how: keepCustomHow ? previous!.how : TRIP_MOVE_MODE_LABELS[mode],
+  };
+  return [{ op: 'setStepMove', step_id: segmentId, move: next }];
+}
+
+/**
+ * 循环切换某个真实步骤的交通方式（隐式接驳段不可切换）。
+ *
+ * 卡片上的方式标签是「快速档位切换」：每次切换把默认说明同步成新方式（与 v1 行为一致），
+ * 这样标签文案（由方式 + 说明推导）不会因残留上一种方式的说明而错位。
+ * 需要保留自定义说明时走详情面板的下拉（{@link opsForSetSegmentMode}）。
+ */
 export function opsForCycleSegmentMode(trip: Trip, segmentId: string): TripOp[] {
   if (isSyntheticSegmentId(segmentId)) throw new TripOpError('接驳段由编译器生成，不能直接切换交通方式');
   const loc = findStep(trip, segmentId);

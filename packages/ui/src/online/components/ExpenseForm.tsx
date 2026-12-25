@@ -218,218 +218,236 @@ export function ExpenseForm({
 
   return (
     <form onSubmit={handleSubmit} data-testid="expense-form" className="ta-expense-form">
-      <div className="ta-grid-auto">
-        <PlatformDatePicker
-          label="日期"
-          value={occurredOn}
-          onChange={setOccurredOn}
-          min={dateMin}
-          max={dateMax}
-          required
-          error={dateOutOfRange}
-          helperText={
-            dateOutOfRange ? '不在本次行程日期内，将计入「其他日期记账」' : undefined
-          }
-          testId="expense-date"
-        />
-        <TextField
-          label="类别"
-          select
-          value={category}
-          onChange={(event) => {
-            const next = event.target.value as ExpenseCategory;
-            setCategory(next);
-            // 类别与预算项联动：原关联预算项不属于新类别时清空，避免「类别城际交通、预算挂住宿」。
-            setBudgetItemId((prev) => {
-              if (prev === '') return '';
-              const hit = budgetItems.find((item) => item.id === prev);
-              return hit && hit.category === next ? prev : '';
-            });
-          }}
-        >
-          {EXPENSE_CATEGORIES.map((item) => (
-            <MenuItem key={item} value={item}>
-              {item}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          label="支付方式"
-          select
-          value={paymentMethod}
-          onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}
-        >
-          {PAYMENT_METHODS.map((item) => (
-            <MenuItem key={item} value={item}>
-              {item}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          label="付款人"
-          select
-          value={payerId}
-          onChange={(event) => setPayerId(event.target.value)}
-        >
-          {activeMembers.map((member) => (
-            <MenuItem key={member.id} value={member.id}>
-              {member.display_name}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          label="计价口径"
-          select
-          value={basis}
-          onChange={(event) => setBasis(event.target.value as UnitBasis)}
-          SelectProps={{ inputProps: { 'data-testid': 'expense-basis' } }}
-        >
-          <MenuItem value="per_group">整组 / 整间（不随人数翻倍）</MenuItem>
-          <MenuItem value="per_person">按人（单价 × 人数）</MenuItem>
-          <MenuItem value="per_item">按件（单价 × 件数）</MenuItem>
-        </TextField>
-        <TextField
-          label={basis === 'per_group' ? '金额（元）' : '单价（元）'}
-          type="number"
-          value={unitPriceYuan}
-          onChange={(event) => setUnitPriceYuan(event.target.value)}
-          inputProps={{ min: 0, step: '0.01', 'data-testid': 'expense-unit-price' }}
-          required
-        />
-        {basis !== 'per_group' ? (
-          <TextField
-            label={basis === 'per_person' ? '人数' : '件数'}
-            type="number"
-            value={quantity}
-            onChange={(event) => setQuantity(event.target.value)}
-            inputProps={{ min: 1, step: 1, 'data-testid': 'expense-quantity' }}
-          />
-        ) : null}
-        <TextField
-          label="分摊方式"
-          select
-          value={splitMode}
-          onChange={(event) => setSplitMode(event.target.value as SplitMode)}
-          SelectProps={{ inputProps: { 'data-testid': 'expense-split-mode' } }}
-        >
-          {SPLIT_MODES.map((item) => (
-            <MenuItem key={item} value={item}>
-              {SPLIT_MODE_LABELS[item]}
-            </MenuItem>
-          ))}
-        </TextField>
-        {budgetItems.length > 0 ? (
-          <TextField
-            label="关联预算项（可选）"
-            select
-            value={budgetItemId}
-            onChange={(event) => {
-              const next = event.target.value;
-              setBudgetItemId(next);
-              const hit = budgetItems.find((item) => item.id === next);
-              if (hit) setCategory(hit.category as ExpenseCategory);
-            }}
-            SelectProps={{ inputProps: { 'data-testid': 'expense-budget-item' } }}
-          >
-            <MenuItem value="">不关联</MenuItem>
-            {budgetItems
-              .filter((item) => item.category === category || (item.id && item.id === budgetItemId))
-              .map((item, index) => (
-                <MenuItem key={item.id ?? `item-${index}`} value={item.id ?? ''} disabled={!item.id}>
-                  D{item.day_no} · {item.category} · {item.item} · ¥{item.low}
-                  {item.high !== item.low ? `–${item.high}` : ''}
+      <div className="ta-expense-form__body">
+        {/* 金额优先：先确认「多少钱 / 怎么计价」，再补日期、类别与分摊人 */}
+        <section className="ta-expense-form__section">
+          <div className="ta-expense-form__section-title">金额</div>
+          <div className="ta-grid-auto">
+            <TextField
+              label="计价口径"
+              select
+              value={basis}
+              onChange={(event) => setBasis(event.target.value as UnitBasis)}
+              SelectProps={{ inputProps: { 'data-testid': 'expense-basis' } }}
+            >
+              <MenuItem value="per_group">整组 / 整间（不随人数翻倍）</MenuItem>
+              <MenuItem value="per_person">按人（单价 × 人数）</MenuItem>
+              <MenuItem value="per_item">按件（单价 × 件数）</MenuItem>
+            </TextField>
+            <TextField
+              className="ta-expense-form__amount-field"
+              label={basis === 'per_group' ? '金额（元）' : '单价（元）'}
+              type="number"
+              value={unitPriceYuan}
+              onChange={(event) => setUnitPriceYuan(event.target.value)}
+              inputProps={{ min: 0, step: '0.01', 'data-testid': 'expense-unit-price' }}
+              required
+            />
+            {basis !== 'per_group' ? (
+              <TextField
+                label={basis === 'per_person' ? '人数' : '件数'}
+                type="number"
+                value={quantity}
+                onChange={(event) => setQuantity(event.target.value)}
+                inputProps={{ min: 1, step: 1, 'data-testid': 'expense-quantity' }}
+              />
+            ) : null}
+          </div>
+          <div className="ta-notice ta-notice--info ta-expense-form__total" data-testid="expense-basis-hint">
+            <span>{basisHint(category, basis).replace(/\*\*/g, '')}</span>
+            <b>总额 {money(totalCents)}</b>
+          </div>
+        </section>
+
+        <section className="ta-expense-form__section">
+          <div className="ta-expense-form__section-title">基本信息</div>
+          <div className="ta-grid-auto">
+            <PlatformDatePicker
+              label="日期"
+              value={occurredOn}
+              onChange={setOccurredOn}
+              min={dateMin}
+              max={dateMax}
+              required
+              error={dateOutOfRange}
+              helperText={
+                dateOutOfRange ? '不在本次行程日期内，将计入「其他日期记账」' : undefined
+              }
+              testId="expense-date"
+            />
+            <TextField
+              label="类别"
+              select
+              value={category}
+              onChange={(event) => {
+                const next = event.target.value as ExpenseCategory;
+                setCategory(next);
+                // 类别与预算项联动：原关联预算项不属于新类别时清空，避免「类别城际交通、预算挂住宿」。
+                setBudgetItemId((prev) => {
+                  if (prev === '') return '';
+                  const hit = budgetItems.find((item) => item.id === prev);
+                  return hit && hit.category === next ? prev : '';
+                });
+              }}
+            >
+              {EXPENSE_CATEGORIES.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
                 </MenuItem>
               ))}
-          </TextField>
-        ) : null}
+            </TextField>
+            {budgetItems.length > 0 ? (
+              <TextField
+                label="关联预算项（可选）"
+                select
+                InputLabelProps={{ shrink: true }}
+                value={budgetItemId}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setBudgetItemId(next);
+                  const hit = budgetItems.find((item) => item.id === next);
+                  if (hit) setCategory(hit.category as ExpenseCategory);
+                }}
+                SelectProps={{
+                  displayEmpty: true,
+                  inputProps: { 'data-testid': 'expense-budget-item' },
+                }}
+              >
+                <MenuItem value="">不关联</MenuItem>
+                {budgetItems
+                  .filter((item) => item.category === category || (item.id && item.id === budgetItemId))
+                  .map((item, index) => (
+                    <MenuItem key={item.id ?? `item-${index}`} value={item.id ?? ''} disabled={!item.id}>
+                      D{item.day_no} · {item.category} · {item.item} · ¥{item.low}
+                      {item.high !== item.low ? `–${item.high}` : ''}
+                    </MenuItem>
+                  ))}
+              </TextField>
+            ) : null}
+          </div>
+        </section>
+
+        <section className="ta-expense-form__section">
+          <div className="ta-expense-form__section-title">付款与分摊</div>
+          <div className="ta-grid-auto">
+            <TextField
+              label="付款人"
+              select
+              value={payerId}
+              onChange={(event) => setPayerId(event.target.value)}
+            >
+              {activeMembers.map((member) => (
+                <MenuItem key={member.id} value={member.id}>
+                  {member.display_name}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              label="支付方式"
+              select
+              value={paymentMethod}
+              onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)}
+            >
+              {PAYMENT_METHODS.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {item}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              label="分摊方式"
+              select
+              value={splitMode}
+              onChange={(event) => setSplitMode(event.target.value as SplitMode)}
+              SelectProps={{ inputProps: { 'data-testid': 'expense-split-mode' } }}
+            >
+              {SPLIT_MODES.map((item) => (
+                <MenuItem key={item} value={item}>
+                  {SPLIT_MODE_LABELS[item]}
+                </MenuItem>
+              ))}
+            </TextField>
+          </div>
+          <div className="ta-expense-form__splits">
+            <div className="ta-muted ta-small ta-expense-form__splits-title">分摊明细</div>
+            <div className="ta-expense-form__split-list">
+              {activeMembers.map((member) => {
+                const excludedHere = excluded.includes(member.id);
+                return (
+                  <div key={member.id} className="ta-expense-splitrow">
+                    <span className="ta-expense-splitrow__name">{member.display_name}</span>
+                    {splitMode === 'exclude_all' ? (
+                      <label className="ta-expense-splitrow__exclude">
+                        <input
+                          type="checkbox"
+                          checked={excludedHere}
+                          onChange={(event) =>
+                            setExcluded((prev) =>
+                              event.target.checked
+                                ? [...prev, member.id]
+                                : prev.filter((id) => id !== member.id),
+                            )
+                          }
+                        />
+                        排除
+                      </label>
+                    ) : null}
+                    {splitMode === 'by_amount' ? (
+                      <TextField
+                        label="指定金额（元）"
+                        type="number"
+                        size="small"
+                        value={amounts[member.id] ?? ''}
+                        onChange={(event) =>
+                          setAmounts((prev) => ({ ...prev, [member.id]: event.target.value }))
+                        }
+                        inputProps={{ min: 0, step: '0.01' }}
+                      />
+                    ) : null}
+                    {splitMode === 'by_ratio' ? (
+                      <TextField
+                        label="比例（%）"
+                        type="number"
+                        size="small"
+                        value={ratios[member.id] ?? ''}
+                        onChange={(event) =>
+                          setRatios((prev) => ({ ...prev, [member.id]: event.target.value }))
+                        }
+                        inputProps={{ min: 0, step: '1' }}
+                      />
+                    ) : null}
+                    <span className="ta-expense-splitrow__share" data-testid={`expense-share-${member.id}`}>
+                      {money(shares[member.id] ?? 0)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        <section className="ta-expense-form__section">
+          <div className="ta-expense-form__section-title">备注</div>
+          <TextField
+            label="备注"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            multiline
+            minRows={2}
+            fullWidth
+          />
+        </section>
       </div>
 
-      <div className="ta-notice ta-notice--info" style={{ marginTop: 12 }} data-testid="expense-basis-hint">
-        {basisHint(category, basis).replace(/\*\*/g, '')}
-        <b style={{ marginLeft: 6 }}>总额 {money(totalCents)}</b>
-      </div>
-
-      <div style={{ marginTop: 12 }}>
-        <div className="ta-muted ta-small" style={{ marginBottom: 6 }}>
-          分摊明细
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {activeMembers.map((member) => {
-            const excludedHere = excluded.includes(member.id);
-            return (
-              <div key={member.id} className="ta-expense-splitrow" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="ta-expense-splitrow__name">{member.display_name}</span>
-                {splitMode === 'exclude_all' ? (
-                  <label style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <input
-                      type="checkbox"
-                      checked={excludedHere}
-                      onChange={(event) =>
-                        setExcluded((prev) =>
-                          event.target.checked
-                            ? [...prev, member.id]
-                            : prev.filter((id) => id !== member.id),
-                        )
-                      }
-                    />
-                    排除
-                  </label>
-                ) : null}
-                {splitMode === 'by_amount' ? (
-                  <TextField
-                    label="指定金额（元）"
-                    type="number"
-                    size="small"
-                    value={amounts[member.id] ?? ''}
-                    onChange={(event) =>
-                      setAmounts((prev) => ({ ...prev, [member.id]: event.target.value }))
-                    }
-                    inputProps={{ min: 0, step: '0.01' }}
-                  />
-                ) : null}
-                {splitMode === 'by_ratio' ? (
-                  <TextField
-                    label="比例（%）"
-                    type="number"
-                    size="small"
-                    value={ratios[member.id] ?? ''}
-                    onChange={(event) =>
-                      setRatios((prev) => ({ ...prev, [member.id]: event.target.value }))
-                    }
-                    inputProps={{ min: 0, step: '1' }}
-                  />
-                ) : null}
-                <span
-                  style={{ marginLeft: 'auto', fontSize: 12.5, fontWeight: 600 }}
-                  data-testid={`expense-share-${member.id}`}
-                >
-                  {money(shares[member.id] ?? 0)}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <TextField
-        label="备注"
-        value={note}
-        onChange={(event) => setNote(event.target.value)}
-        multiline
-        minRows={2}
-        fullWidth
-        style={{ marginTop: 12 }}
-      />
-
-      <div className="ta-expense-form__actions" style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-        <Button type="submit" variant="contained" disabled={busy} data-testid="expense-submit">
-          保存
-        </Button>
+      <div className="ta-expense-form__actions">
         {onCancel ? (
-          <Button type="button" variant="outlined" onClick={onCancel}>
+          <Button type="button" variant="outlined" onClick={onCancel} data-testid="expense-cancel">
             取消
           </Button>
         ) : null}
+        <Button type="submit" variant="contained" disabled={busy} data-testid="expense-submit">
+          保存
+        </Button>
       </div>
     </form>
   );

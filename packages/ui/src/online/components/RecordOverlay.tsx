@@ -24,6 +24,7 @@ import Select from '@mui/material/Select';
 import TextField from '@mui/material/TextField';
 import { money } from '../lib/format.js';
 import { ADD_PLACE_TESTID } from '../lib/inlineEdit.js';
+import { ensureRowActions, trimRowActions } from '../lib/rowActions.js';
 import { useIsNarrowViewport } from '../hooks/useIsNarrowViewport.js';
 import { useCustomModal } from '../hooks/useCustomModal.js';
 import { useBackOverlay } from './BackOverlays.js';
@@ -253,12 +254,13 @@ export function RecordOverlay({
       const key = el.getAttribute('data-live-node') ?? '';
       if (key === '') continue;
       const row = el.querySelector<HTMLElement>('.noderow') ?? el;
+      // 历史约定：节点级「记一笔」统一放在节点行（noderow）最右侧，作为独立一列紧跟正文/卡片右侧。
+      // 卡片内的编辑 / 定位按钮走共享操作槽（卡片内），两者分列两栏：既不叠压，
+      // 也不会出现「有的在卡片里、有的在卡片外」的错位。
       const skippable = isSkippableSpot(nodeByKey.get(key));
       const skipped = skippable && api.skipped[key] === true;
       el.classList.toggle('ta-rec__node--current', key === api.currentKey);
       el.classList.toggle('ta-rec__node--skipped', skipped);
-      // 预留右侧固定槽位给「记一笔」按钮，正文宽度在记账前后保持不变。
-      row.classList.toggle('ta-rec__row--actions', api.canRecord);
       const spend = api.spendOfNode(key);
 
       const skippedBadge =
@@ -295,7 +297,8 @@ export function RecordOverlay({
       }
 
       if (api.canRecord) {
-        let button = row.querySelector<HTMLButtonElement>(`[data-testid="${RECORD_BUTTON_TESTID}"]`);
+        const slot = row;
+        let button = el.querySelector<HTMLButtonElement>(`[data-testid="${RECORD_BUTTON_TESTID}"]`);
         if (!button) {
           button = document.createElement('button');
           button.type = 'button';
@@ -312,8 +315,8 @@ export function RecordOverlay({
             const next = key === latest.current.openKey ? '' : key;
             latest.current.onOpenChange(next);
           });
-          row.appendChild(button);
         }
+        if (button.parentElement !== slot) slot.appendChild(button);
         const isOpen = key === latest.current.openKey;
         const label = isOpen ? '收起' : '记一笔';
         if (button.textContent !== label) button.textContent = label;
@@ -323,7 +326,8 @@ export function RecordOverlay({
         if (button.getAttribute('aria-expanded') !== expanded) button.setAttribute('aria-expanded', expanded);
         button.classList.toggle('on', isOpen);
       } else {
-        row.querySelector(`[data-testid="${RECORD_BUTTON_TESTID}"]`)?.remove();
+        const stale = el.querySelector<HTMLButtonElement>(`[data-testid="${RECORD_BUTTON_TESTID}"]`);
+        if (stale) stale.remove();
       }
     }
 
@@ -467,6 +471,9 @@ export function RecordOverlay({
       }
       // 宿主 DOM 里的注入节点全部撤掉，不留「点不动的按钮」。
       for (const node of host.querySelectorAll(`[${INJECTED_ATTRIBUTE}="rec"]`)) node.remove();
+      for (const bar of host.querySelectorAll<HTMLElement>('.ta-row-actions')) {
+        if (bar.parentElement) trimRowActions(bar.parentElement);
+      }
       setPanelHost(null);
       setDayPanelHost(null);
     };
@@ -855,6 +862,8 @@ export function RecordOverlay({
               className="ta-rec__backdrop"
               data-testid="record-backdrop"
               data-ta-overlay="backdrop"
+              // 属于模态自身的一部分：useCustomModal 的兄弟 inert 处理会跳过它，点遮罩才能关闭抽屉。
+              data-ta-modal-root="true"
               aria-hidden="true"
               onClick={() => onOpenChange('')}
             />,

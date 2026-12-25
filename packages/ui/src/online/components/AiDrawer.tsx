@@ -708,14 +708,21 @@ export function AiDrawer({
       PaperProps={{ className: 'ta-ai-drawer__paper' }}
     >
       <div className="ta-flow-layout ta-drawer-sheet">
-        <header className="ta-flow-head">
+        <header className="ta-flow-head ta-sheet-head">
+          <IconButton
+            size="small"
+            className="ta-sheet-head__close"
+            aria-label="返回"
+            title="返回"
+            onClick={onClose}
+            data-testid="ai-drawer-close"
+          >
+            <Icon name="arrow-left" size={20} />
+          </IconButton>
           <div className="ta-flow-head__titles">
             <h2 className="ta-flow-head__title">和 AI 改</h2>
             <p className="ta-flow-head__subtitle">基于当前草稿内容生成修改草稿，应用到当前行程后才生效。</p>
           </div>
-          <IconButton size="small" aria-label="关闭" onClick={onClose} data-testid="ai-drawer-close">
-            <Icon name="close" size={20} />
-          </IconButton>
         </header>
 
         <div className="ta-flow-body">

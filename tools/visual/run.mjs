@@ -71,13 +71,36 @@ const PAGES = [
     readyAfter: '[data-testid="itinerary-canvas"]',
     settle: { ms: 500 },
     targets: KEY_TARGETS,
-    checks: [workspaceChromeCheck()],
+    checks: [
+      workspaceChromeCheck(),
+      { type: 'sticky-head-visible' },
+      { type: 'compact-toolbar', targets: MOBILE_TARGETS },
+    ],
   },
   {
     name: 'expenses',
     path: '/plans/p1/expenses',
     ready: '[data-testid="plan-workspace-header"]',
     readyAfter: '[data-testid="edit-expense-e1"]',
+    targets: KEY_TARGETS,
+    checks: [workspaceChromeCheck()],
+  },
+  {
+    name: 'team',
+    path: '/plans/p1/team',
+    ready: '[data-testid="plan-workspace-header"]',
+    readyAfter: '[data-testid="share-links-section"]',
+    settle: { ms: 400 },
+    targets: KEY_TARGETS,
+    checks: [workspaceChromeCheck()],
+  },
+  {
+    name: 'team-share',
+    path: '/plans/p1/team',
+    ready: '[data-testid="plan-workspace-header"]',
+    readyAfter: '[data-testid="share-links-section"]',
+    steps: [{ scrollTo: '[data-testid="share-links-section"]' }],
+    settle: { ms: 400 },
     targets: KEY_TARGETS,
     checks: [workspaceChromeCheck()],
   },
@@ -218,7 +241,8 @@ const PAGES = [
     readyAfter: '[data-testid="profile-save"]',
     settle: { ms: 300 },
     targets: KEY_TARGETS,
-    checks: [focusChromeCheck()],
+    // 计划资料已改为工作区上的任务弹窗（桌面居中 / 移动全屏 sheet），不再走专注子页壳。
+    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="profile-dialog"]' }],
   },
   {
     name: 'profile-participant',
@@ -228,7 +252,7 @@ const PAGES = [
     readyAfter: '[data-testid="profile-readonly"]',
     settle: { ms: 300 },
     targets: KEY_TARGETS,
-    checks: [focusChromeCheck()],
+    checks: [{ type: 'visible-within-viewport', selector: '[data-testid="profile-dialog"]' }],
   },
 ];
 
@@ -423,9 +447,13 @@ async function readChromeGeometry(page, shellOption) {
       };
     };
     const countVisible = (selector) => visibleElements(selector).length;
-    const workspaceVisible = countVisible('.ta-plan-shell') > 0;
+    // 覆盖层子页（存档预览 / 草稿工作台）压在工作区之上：工作区保持挂载但按 focus 壳检查，
+    // 其顶栏 / 底栏被覆盖且 inert，不计入专注页的常驻 chrome 违规。
+    const overlayVisible = countVisible('.ta-plan-overlay') > 0;
+    const workspaceVisible = !overlayVisible && countVisible('.ta-plan-shell') > 0;
     const focusVisible = countVisible('.ta-focus-shell') > 0;
     const detectedShell = workspaceVisible ? 'workspace' : focusVisible ? 'focus' : 'none';
+    const chromeCount = (selector) => (overlayVisible ? 0 : countVisible(selector));
     const shell = requestedShell && requestedShell !== 'auto' ? requestedShell : detectedShell;
     const focusMain = describe('.ta-focus-shell > main.ta-content');
     const focusMainElement = visibleElements('.ta-focus-shell > main.ta-content')[0] ?? null;
@@ -454,14 +482,14 @@ async function readChromeGeometry(page, shellOption) {
       detectedShell,
       bodyShell: document.body.dataset.planShell ?? '',
       counts: {
-        globalTopbar: countVisible('.ta-topbar'),
-        globalTabbar: countVisible('.ta-tabbar'),
-        planTopbar: countVisible('.ta-plan-topbar'),
-        planHeader: countVisible('.ta-plan-header'),
-        planBottombar: countVisible('.ta-plan-bottombar'),
-        planNav: countVisible('.ta-plan-nav'),
-        detailTabs: countVisible('[data-testid="detail-tabs"]'),
-        workspaceHeader: countVisible('[data-testid="plan-workspace-header"]'),
+        globalTopbar: chromeCount('.ta-topbar'),
+        globalTabbar: chromeCount('.ta-tabbar'),
+        planTopbar: chromeCount('.ta-plan-topbar'),
+        planHeader: chromeCount('.ta-plan-header'),
+        planBottombar: chromeCount('.ta-plan-bottombar'),
+        planNav: chromeCount('.ta-plan-nav'),
+        detailTabs: chromeCount('[data-testid="detail-tabs"]'),
+        workspaceHeader: chromeCount('[data-testid="plan-workspace-header"]'),
       },
       workspaceHeader: describe('[data-testid="plan-workspace-header"]'),
       bottomBar: describe('.ta-plan-bottombar'),
@@ -708,6 +736,93 @@ async function runLayoutChecks(page, pageDef, targetName) {
       await runChromeGeometryCheck(page, check);
       continue;
     }
+    if (check.type === 'sticky-head-visible') {
+      // A 类回归守卫：顶部页签 / 筛选吸顶（.sidehead）在内容滚动后必须仍贴在滚动容器顶部。
+      const result = await page.evaluate(() => {
+        const head = document.querySelector('.trip-render-host .sidehead') ?? document.querySelector('.sidehead');
+        if (!head) return { ok: true, skipped: 'no-sidehead' };
+        let scroller = head.parentElement;
+        while (scroller && scroller !== document.body && scroller !== document.documentElement) {
+          const style = getComputedStyle(scroller);
+          if (
+            /(auto|scroll|overlay)/.test(style.overflowY) &&
+            scroller.scrollHeight > scroller.clientHeight + 8
+          ) {
+            break;
+          }
+          scroller = scroller.parentElement;
+        }
+        if (!scroller || scroller === document.body || scroller === document.documentElement) {
+          scroller = document.scrollingElement ?? document.documentElement;
+        }
+        const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+        const delta = Math.min(240, maxScroll);
+        if (delta < 40) return { ok: true, skipped: 'not-scrollable' };
+        const previous = scroller.scrollTop;
+        scroller.scrollTop = previous + delta;
+        const moved = scroller.scrollTop > previous + 8;
+        const docScroll = scroller === document.scrollingElement || scroller === document.documentElement;
+        const scrollerTop = docScroll ? 0 : scroller.getBoundingClientRect().top;
+        const rect = head.getBoundingClientRect();
+        const ok =
+          moved &&
+          rect.top >= scrollerTop - 2 &&
+          rect.top <= scrollerTop + 48 &&
+          rect.top >= -2 &&
+          rect.bottom <= window.innerHeight + 2;
+        const detail = {
+          ok,
+          moved,
+          headTop: Math.round(rect.top),
+          scrollerTop: Math.round(scrollerTop),
+          scrollTop: Math.round(scroller.scrollTop),
+        };
+        scroller.scrollTop = previous;
+        return detail;
+      });
+      if (result.skipped) continue;
+      if (!result.ok) {
+        throw new Error(
+          `布局检查失败（sticky-head-visible）：.sidehead 滚动后未吸顶 ` +
+            `(headTop=${result.headTop}, scrollerTop=${result.scrollerTop}, scrollTop=${result.scrollTop})`,
+        );
+      }
+      continue;
+    }
+    if (check.type === 'compact-toolbar') {
+      // D 类回归守卫：手机端行程头部工具条 / 筛选 chip 保持紧凑视觉（28–36px），热区由透明 ::after 承担。
+      const result = await page.evaluate(() => {
+        const selectors = [
+          '.trip-render-host .sidehead .ta-editbar .MuiButton-root',
+          '.trip-render-host .sidehead .chips button',
+        ];
+        const measured = [];
+        for (const selector of selectors) {
+          for (const element of document.querySelectorAll(selector)) {
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            if (style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0) {
+              continue;
+            }
+            measured.push({
+              selector,
+              height: Math.round(rect.height),
+              width: Math.round(rect.width),
+              label: (element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 12),
+            });
+          }
+        }
+        return { measured };
+      });
+      const oversized = result.measured.filter((item) => item.height < 28 || item.height > 36);
+      if (oversized.length > 0) {
+        throw new Error(
+          '布局检查失败（compact-toolbar）：头部工具 / chip 视觉高度应在 28–36px：' +
+            oversized.map((item) => `${item.label || item.selector}=${item.height}px`).join('、'),
+        );
+      }
+      continue;
+    }
     throw new Error(`未知布局检查类型：${check.type}`);
   }
 }
@@ -792,6 +907,11 @@ async function run() {
             if (step.targets && !step.targets.includes(target.name)) continue;
             if (step.waitFor) {
               await page.waitForSelector(step.waitFor, { timeout: 15000 });
+            }
+            if (step.scrollTo) {
+              await page.evaluate((selector) => {
+                document.querySelector(selector)?.scrollIntoView({ block: 'start' });
+              }, step.scrollTo);
             }
             if (step.click) await page.click(step.click);
           }

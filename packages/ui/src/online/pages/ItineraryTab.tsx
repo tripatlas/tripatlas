@@ -8,10 +8,11 @@
  * 【本文件负责三件事】
  * 1. 把权限（`itinerary:write`）与「是否正在看历史版本」翻译成可切换的编辑模式：
  *    有写权限且在看当前行程时，默认仅查看；点工具栏「编辑」进入编辑态后，
- *    才显示行内编辑 / 拖拽 / 添加地点 / 坐标等入口；点「完成」或查看历史版本恢复只读；
- * 2. 把编辑缓冲 hook（立即生效 + 短防抖自动保存快照）接到 `ItineraryCanvas`；
+ *    才显示行内编辑 / 拖拽 / 添加地点 / 坐标等入口；查看历史版本恢复只读；
+ * 2. 把编辑缓冲 hook（本地工作副本 + 显式保存快照）接到 `ItineraryCanvas`；
+ *    编辑态工具栏提供撤销 / 重做 / 取消 / 保存，改动不会自动保存；
  * 3. 保存状态与错误通过悬浮提示反馈（成功自动消失，失败可重试并手动关闭），
- *    编辑态工具栏提供会话内撤销 / 重做，不再占用文档流的常驻保存条。
+ *    取消编辑、切换分区或离开页面时若有未保存修改会先确认（保存 / 不保存 / 继续编辑）。
  *    「记一笔」仍独立可用（只依赖 `expense:create`），在只读视图下也可记账。
  *
  * 【版本与筛选】工作区持久壳（`PlanDetailPage`）提供存档/分享等动作与离页守卫；
@@ -23,6 +24,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useOptionalLocation } from '../hooks/useOptionalLocation.js';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
 import { Icon } from '../components/Icon.js';
 import { ItineraryCanvas } from '../components/ItineraryCanvas.js';
 import { RecordOverlay } from '../components/RecordOverlay.js';
@@ -84,6 +90,8 @@ export function ItineraryTab({
   const canEdit = canWrite && !shell.state.isViewingHistory;
   /** 编辑模式默认关闭：避免每行编辑 / 定位入口常驻造成页面嘈杂。 */
   const [editMode, setEditMode] = useState(false);
+  /** 取消编辑时若有未保存修改，先确认是否放弃。 */
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [dismissedSaveStatus, setDismissedSaveStatus] = useState<string | null>(null);
   const editingActive = canEdit && editMode;
   useEffect(() => {
@@ -114,6 +122,33 @@ export function ItineraryTab({
 
   const editingRef = useRef(editing);
   editingRef.current = editing;
+
+  /**
+   * 离开前的未保存确认：保存并离开 / 不保存离开 / 继续编辑。
+   * 工作区（PlanDetailPage）切换分区、返回或路由守卫调用 `leaveGuard.flush` 时弹出。
+   */
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
+  const [leaveSaving, setLeaveSaving] = useState(false);
+  const leaveResolverRef = useRef<((ok: boolean) => void) | null>(null);
+  const openLeavePrompt = useCallback((): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      leaveResolverRef.current?.(false);
+      leaveResolverRef.current = resolve;
+      setLeaveSaving(false);
+      setLeavePromptOpen(true);
+    });
+  }, []);
+  const leavePromptRef = useRef(openLeavePrompt);
+  leavePromptRef.current = openLeavePrompt;
+
+  const settleLeavePrompt = useCallback((ok: boolean): void => {
+    const resolve = leaveResolverRef.current;
+    leaveResolverRef.current = null;
+    setLeavePromptOpen(false);
+    setLeaveSaving(false);
+    resolve?.(ok);
+  }, []);
+
   useEffect(() => {
     if (!registerLeaveGuard) return undefined;
     registerLeaveGuard({
@@ -122,22 +157,66 @@ export function ItineraryTab({
         return current.dirty || current.conflict !== null;
       },
       hasConflict: () => editingRef.current.conflict !== null,
-      flush: () => editingRef.current.flushForLeave(),
+      flush: () => {
+        const current = editingRef.current;
+        if (current.conflict !== null) return Promise.resolve(false);
+        if (!current.dirty) return Promise.resolve(true);
+        return leavePromptRef.current();
+      },
       keepLocal: () => editingRef.current.keepLocal(),
       useRemote: () => editingRef.current.useRemote(),
     });
-    return () => registerLeaveGuard(null);
+    return () => {
+      registerLeaveGuard(null);
+      leaveResolverRef.current?.(false);
+      leaveResolverRef.current = null;
+    };
   }, [registerLeaveGuard]);
 
   useEffect(() => {
     if (!canEdit) return undefined;
     return registerDirtyFlusher(async () => {
       const current = editingRef.current;
-      if (current.conflict !== null) return false;
-      if (!current.dirty) return true;
-      return current.flushForLeave();
+      // 显式保存模型：有未保存修改或冲突时阻止内容在后台重挂（避免静默丢失），等用户保存或放弃。
+      return !current.dirty && current.conflict === null;
     });
   }, [canEdit]);
+
+  /** 退出编辑模式（不改动已保存内容）。 */
+  const exitEditMode = useCallback((): void => {
+    setEditMode(false);
+  }, []);
+
+  /** 取消编辑：有未保存修改先确认放弃，否则直接退出。 */
+  const handleCancelEdit = useCallback((): void => {
+    if (editingRef.current.dirty) {
+      setDiscardConfirmOpen(true);
+      return;
+    }
+    exitEditMode();
+  }, [exitEditMode]);
+
+  const confirmDiscardEdit = useCallback((): void => {
+    editingRef.current.discard();
+    setDiscardConfirmOpen(false);
+    exitEditMode();
+  }, [exitEditMode]);
+
+  const handleLeaveSave = useCallback(async (): Promise<void> => {
+    setLeaveSaving(true);
+    const ok = await editingRef.current.save();
+    if (!ok) {
+      // 保存失败或进入冲突：留在当前页，由保存提示展示原因与后续动作。
+      settleLeavePrompt(false);
+      return;
+    }
+    settleLeavePrompt(true);
+  }, [settleLeavePrompt]);
+
+  const handleLeaveDiscard = useCallback((): void => {
+    editingRef.current.discard();
+    settleLeavePrompt(true);
+  }, [settleLeavePrompt]);
 
   useEffect(() => {
     setDismissedSaveStatus(null);
@@ -276,7 +355,9 @@ export function ItineraryTab({
   const inConflict = editing.conflict !== null;
   const showSaveNotice =
     canEdit &&
-    (inConflict || (editing.status !== 'idle' && dismissedSaveStatus !== editing.status));
+    (inConflict ||
+      ((editing.status === 'saving' || editing.status === 'saved' || editing.status === 'error') &&
+        dismissedSaveStatus !== editing.status));
   const saveNotice = showSaveNotice ? (
     <FloatingNotices testId="itinerary-save-bar">
       <FloatingNotice
@@ -386,57 +467,81 @@ export function ItineraryTab({
         mapToggleTestId="itinerary-map-toggle"
         toolbarAction={
           canEdit ? (
-            <>
-              {editingActive && editing.canUndo ? (
+            editingActive ? (
+              <>
+                {editing.canUndo ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    className="ta-trip-tool-btn"
+                    aria-label="撤销"
+                    title="撤销"
+                    onClick={() => editing.undo()}
+                    data-testid="itinerary-edit-undo"
+                    sx={{ minWidth: 32, width: 32, height: 32, minHeight: 32, p: 0 }}
+                  >
+                    <Icon name="undo" size={15} />
+                  </Button>
+                ) : null}
+                {editing.canRedo ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    className="ta-trip-tool-btn"
+                    aria-label="重做"
+                    title="重做"
+                    onClick={() => editing.redo()}
+                    data-testid="itinerary-edit-redo"
+                    sx={{ minWidth: 32, width: 32, height: 32, minHeight: 32, p: 0 }}
+                  >
+                    <Icon name="redo" size={15} />
+                  </Button>
+                ) : null}
                 <Button
                   size="small"
-                  variant="outlined"
-                  className="ta-trip-tool-btn"
-                  aria-label="撤销"
-                  title="撤销"
-                  onClick={() => editing.undo()}
-                  data-testid="itinerary-edit-undo"
-                  sx={{ minWidth: 32, width: 32, height: 32, minHeight: 32, p: 0 }}
+                  variant="text"
+                  className="ta-trip-cancel-btn"
+                  aria-label="取消编辑"
+                  title="取消编辑，放弃未保存的修改"
+                  onClick={handleCancelEdit}
+                  data-testid="itinerary-edit-cancel"
+                  sx={{ minHeight: 32, height: 32, py: 0, px: 1, fontSize: 12.5, whiteSpace: 'nowrap' }}
                 >
-                  <Icon name="undo" size={15} />
+                  <span className="ta-trip-btn-label">取消</span>
                 </Button>
-              ) : null}
-              {editingActive && editing.canRedo ? (
                 <Button
                   size="small"
-                  variant="outlined"
-                  className="ta-trip-tool-btn"
-                  aria-label="重做"
-                  title="重做"
-                  onClick={() => editing.redo()}
-                  data-testid="itinerary-edit-redo"
-                  sx={{ minWidth: 32, width: 32, height: 32, minHeight: 32, p: 0 }}
+                  variant="contained"
+                  disableElevation
+                  className={`ta-trip-save-btn${editing.dirty ? ' ta-trip-save-btn--dirty' : ''}`}
+                  aria-label="保存修改"
+                  title="保存修改"
+                  disabled={!editing.dirty || editing.saving || inConflict}
+                  onClick={() => {
+                    void editing.save();
+                  }}
+                  data-testid="itinerary-edit-save"
+                  sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
                 >
-                  <Icon name="redo" size={15} />
+                  <span className="ta-trip-btn-label">{editing.saving ? '保存中…' : '保存'}</span>
                 </Button>
-              ) : null}
+              </>
+            ) : (
               <Button
                 size="small"
                 variant="outlined"
                 className="ta-trip-edit-toggle"
-                startIcon={<Icon name={editingActive ? 'check' : 'pencil'} size={15} />}
-                aria-label={editingActive ? '完成编辑' : '开启编辑'}
-                aria-pressed={editingActive}
-                title={editingActive ? '完成编辑，切回仅查看（修改会自动保存）' : '开启编辑，修改行程'}
-                onClick={() => {
-                  if (editingActive) {
-                    setEditMode(false);
-                    void editing.flush();
-                  } else {
-                    setEditMode(true);
-                  }
-                }}
+                startIcon={<Icon name="pencil" size={15} />}
+                aria-label="开启编辑"
+                aria-pressed={false}
+                title="开启编辑，修改行程（修改后需手动保存）"
+                onClick={() => setEditMode(true)}
                 data-testid="itinerary-edit-toggle"
                 sx={{ minHeight: 32, height: 32, py: 0, px: 1.25, fontSize: 12.5, whiteSpace: 'nowrap' }}
               >
-                <span className="ta-action-label">{editingActive ? '完成' : '编辑'}</span>
+                <span className="ta-action-label">编辑</span>
               </Button>
-            </>
+            )
           ) : undefined
         }
         recordSlot={
@@ -467,6 +572,80 @@ export function ItineraryTab({
           />
         }
       />
+
+      <Dialog
+        open={discardConfirmOpen}
+        onClose={() => setDiscardConfirmOpen(false)}
+        maxWidth="xs"
+        data-testid="itinerary-discard-dialog"
+      >
+        <DialogTitle>放弃未保存的修改？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            取消编辑后，本次修改不会保存，行程保持为上次保存的内容。
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            variant="text"
+            onClick={() => setDiscardConfirmOpen(false)}
+            data-testid="itinerary-discard-keep"
+          >
+            继续编辑
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={confirmDiscardEdit}
+            data-testid="itinerary-discard-confirm"
+          >
+            放弃修改
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={leavePromptOpen}
+        onClose={() => {
+          if (!leaveSaving) settleLeavePrompt(false);
+        }}
+        maxWidth="xs"
+        data-testid="itinerary-leave-dialog"
+      >
+        <DialogTitle>有未保存的修改</DialogTitle>
+        <DialogContent>
+          <DialogContentText>离开前要把这次行程修改保存下来吗？</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            variant="text"
+            disabled={leaveSaving}
+            onClick={() => settleLeavePrompt(false)}
+            data-testid="itinerary-leave-cancel"
+          >
+            继续编辑
+          </Button>
+          <Button
+            variant="outlined"
+            color="error"
+            disabled={leaveSaving}
+            onClick={handleLeaveDiscard}
+            data-testid="itinerary-leave-discard"
+          >
+            不保存离开
+          </Button>
+          <Button
+            variant="contained"
+            disabled={leaveSaving}
+            onClick={() => {
+              void handleLeaveSave();
+            }}
+            data-testid="itinerary-leave-save"
+          >
+            保存并离开
+          </Button>
+        </DialogActions>
+      </Dialog>
     </div>
   );
 }

@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import Button from '@mui/material/Button';
 import {
   applyTripOps,
   opsForAddPlaceToDay,
@@ -24,15 +25,20 @@ import {
   opsForRemovePlaceFromDay,
   opsForReorderPlace,
   opsForReorderPlaceByKey,
+  opsForSetSegmentMode,
   opsForTextEdit,
   opsForUpdateSegmentMove,
+  orderedRealSteps,
   type Trip,
+  type TripMoveMode,
   type TripOp,
   type TripSlot,
 } from '@tripatlas/core';
 import type { TripData } from '@tripatlas/core/types';
 import { TripSurface, type TripNodeDetail, type TripSurfaceProps } from './TripSurface.js';
 import { AddPlaceSheet, type AddPlaceInput, type AddPlacePeriod } from './AddPlaceSheet.js';
+import { AddSegmentPanel } from './AddSegmentPanel.js';
+import { FloatingNotice } from './FloatingNotice.js';
 import { PlaceDetailPanel } from './PlaceDetailPanel.js';
 import { SegmentDetailPanel } from './SegmentDetailPanel.js';
 import { MapToggleButton } from './MapToggleButton.js';
@@ -42,9 +48,9 @@ import type { CoordinateSaveResult } from './coords/useCoordinatePick.js';
 import { attachInlineEdit } from '../lib/inlineEdit.js';
 import { opForAttrsPatch, opForRatingPatch } from '../lib/placeEditFields.js';
 import {
+  parseSegmentFieldEdit,
   segmentEditFields,
   segmentTransitDetail,
-  toSegmentMovePatch,
 } from '../lib/segmentEditFields.js';
 import type { PlaceAttrsPatch, RatingPatch } from '@tripatlas/core/edit';
 
@@ -123,10 +129,13 @@ export function tripWithAddedPlace(trip: Trip, dayNo: number, input: AddPlaceInp
     name: input.name,
     ...(slot ? { slot } : {}),
   });
+  const addedStepId = ops.find((op): op is Extract<TripOp, { op: 'addStep' }> => op.op === 'addStep')?.step.id;
   let next = applyTripOps(trip, ops);
   const day = next.days[dayNo - 1];
   if (!day) return next;
-  const added = day.steps[day.steps.length - 1];
+  const added =
+    (addedStepId ? day.steps.find((step) => step.id === addedStepId) : undefined) ??
+    day.steps[day.steps.length - 1];
   const note = input.note?.trim() ?? '';
   if (!added) return next;
   const extra: TripOp[] = [];
@@ -155,12 +164,26 @@ interface SelectedSegment {
   segmentId: string;
 }
 
+/** 「＋ 交通」抽屉的目标：arrivalStepId 是该段到达步骤，补丁写到它的 move 上。 */
+interface AddSegmentTarget {
+  dayNo: number;
+  arrivalStepId: string;
+  fromName: string;
+  toName: string;
+}
+
+/** 取地点名称（找不到时退回 key）。 */
+function placeNameOf(trip: Trip, key: string): string {
+  return trip.places[key]?.name ?? key;
+}
+
 /**
  * 可复用的行程编辑画布。
  *
  * @param props 见 {@link ItineraryCanvasProps}
  */
 export function ItineraryCanvas({
+  trip,
   data,
   canEdit,
   onApply,
@@ -190,11 +213,15 @@ export function ItineraryCanvas({
   const [selected, setSelected] = useState<SelectedPlace | null>(null);
   const [selectedSegment, setSelectedSegment] = useState<SelectedSegment | null>(null);
   const [addPlaceDay, setAddPlaceDay] = useState<number | null>(null);
+  const [addSegment, setAddSegment] = useState<AddSegmentTarget | null>(null);
+  const [addedNotice, setAddedNotice] = useState<{ dayNo: number; placeName: string } | null>(null);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
 
   /** 事件委托层与弹层回调总是读到当帧最新的数据与提交函数。 */
   const dataRef = useRef(data);
   dataRef.current = data;
+  const tripRef = useRef(trip);
+  tripRef.current = trip;
   const applyRef = useRef(onApply);
   applyRef.current = onApply;
 
@@ -209,6 +236,8 @@ export function ItineraryCanvas({
   useEffect(() => {
     if (canEdit) return;
     setAddPlaceDay(null);
+    setAddSegment(null);
+    setAddedNotice(null);
     setSelected(null);
     setSelectedSegment(null);
   }, [canEdit]);
@@ -255,6 +284,25 @@ export function ItineraryCanvas({
           applyTripOps(current, opsForMovePlaceToDay(current, fromDayNo, placeKey, toDayNo)),
         ),
       onRequestAddPlace: (dayNo) => setAddPlaceDay(dayNo),
+      onRequestAddSegment: (dayNo, targetIndex) => {
+        try {
+          const steps = orderedRealSteps(tripRef.current, dayNo);
+          const target = steps[targetIndex];
+          const previous = steps[targetIndex - 1];
+          if (!target || !previous) return;
+          setAddPlaceDay(null);
+          setSelected(null);
+          setSelectedSegment(null);
+          setAddSegment({
+            dayNo,
+            arrivalStepId: target.id,
+            fromName: placeNameOf(tripRef.current, previous.place),
+            toName: placeNameOf(tripRef.current, target.place),
+          });
+        } catch {
+          // 数据刚被刷新导致目标失效时静默忽略，不打断页面。
+        }
+      },
       onCycleSegmentMode: (segmentId) =>
         applyRef.current((current) =>
           applyTripOps(current, opsForCycleSegmentMode(current, segmentId)),
@@ -289,18 +337,21 @@ export function ItineraryCanvas({
       ? (data.segments.find((item) => item.id === selectedSegment.segmentId) ?? null)
       : null;
     if (!segment) {
-      return { found: false, fields: [], fromName: '', toName: '' };
+      return { found: false, fields: [], fromName: '', toName: '', mode: 'walk' as TripMoveMode };
     }
     const transit = segmentTransitDetail(data, segment);
+    const rawStep = trip.days.flatMap((day) => day.steps).find((step) => step.id === segment.id);
+    const move = rawStep?.move;
     const nameOf = (key: string): string =>
       data.places.find((place) => place.key === key)?.name ?? key;
     return {
       found: true,
-      fields: segmentEditFields(segment, transit),
+      fields: segmentEditFields(segment, transit, move),
       fromName: nameOf(segment.from_key),
       toName: nameOf(segment.to_key),
+      mode: move?.mode ?? ('walk' as TripMoveMode),
     };
-  }, [selectedSegment, data]);
+  }, [selectedSegment, data, trip]);
 
   // 数据变化（撤销 / 删除 / 切换草稿）后，已消失的选中项自动收起。
   useEffect(() => {
@@ -343,12 +394,28 @@ export function ItineraryCanvas({
   }, [applyOps, selected]);
 
   const handleSegmentFieldCommit = useCallback(
-    (key: string, text: string): void => {
+    (key: string, text: string): true | string => {
+      const target = selectedSegment;
+      if (!target) return true;
+      const rawStep = tripRef.current.days.flatMap((day) => day.steps).find((step) => step.id === target.segmentId);
+      const result = parseSegmentFieldEdit(dataRef.current, target.segmentId, key, text, rawStep?.move);
+      if (!result.ok) return result.message;
+      if (!result.patch) return true;
+      try {
+        applyOps((current) => opsForUpdateSegmentMove(current, target.segmentId, result.patch!));
+      } catch (error) {
+        return error instanceof Error ? error.message : '修改未生效';
+      }
+      return true;
+    },
+    [applyOps, selectedSegment],
+  );
+
+  const handleSegmentModeChange = useCallback(
+    (mode: TripMoveMode): void => {
       const target = selectedSegment;
       if (!target) return;
-      const patch = toSegmentMovePatch(dataRef.current, target.segmentId, key, text);
-      if (!patch) return;
-      applyOps((current) => opsForUpdateSegmentMove(current, target.segmentId, patch));
+      applyOps((current) => opsForSetSegmentMode(current, target.segmentId, mode));
     },
     [applyOps, selectedSegment],
   );
@@ -382,6 +449,32 @@ export function ItineraryCanvas({
     addPlaceDay !== null
       ? (data.days.find((day) => day.day_no === addPlaceDay)?.title ?? '')
       : '';
+
+  /** 刚添加的地点前面是否有可接交通的地点（决定提示条上的「加交通」快捷动作是否出现）。 */
+  const quickAddSegmentTarget = useMemo<AddSegmentTarget | null>(() => {
+    if (!addedNotice) return null;
+    try {
+      const steps = orderedRealSteps(trip, addedNotice.dayNo);
+      let index = -1;
+      for (let i = steps.length - 1; i >= 0; i -= 1) {
+        if (placeNameOf(trip, steps[i]!.place) === addedNotice.placeName) {
+          index = i;
+          break;
+        }
+      }
+      if (index < 1) return null;
+      const target = steps[index]!;
+      const previous = steps[index - 1]!;
+      return {
+        dayNo: addedNotice.dayNo,
+        arrivalStepId: target.id,
+        fromName: placeNameOf(trip, previous.place),
+        toName: placeNameOf(trip, target.place),
+      };
+    } catch {
+      return null;
+    }
+  }, [addedNotice, trip]);
 
   const saveCoords = onSaveCoords ?? applyCoordPoint;
   const clearCoords = onClearCoords ?? clearCoordPoint;
@@ -445,8 +538,54 @@ export function ItineraryCanvas({
             onClose={() => setAddPlaceDay(null)}
             onSubmit={(dayNo, input) => {
               applyRef.current((current) => tripWithAddedPlace(current, dayNo, input));
+              setAddedNotice({ dayNo, placeName: input.name.trim() });
             }}
           />
+          <AddSegmentPanel
+            key={addSegment ? `${addSegment.dayNo}:${addSegment.arrivalStepId}` : 'none'}
+            open={addSegment !== null}
+            dayNo={addSegment?.dayNo ?? 1}
+            fromName={addSegment?.fromName ?? ''}
+            toName={addSegment?.toName ?? ''}
+            onCancel={() => setAddSegment(null)}
+            onSubmit={(patch) => {
+              const target = addSegment;
+              if (!target) return;
+              try {
+                applyOps((current) => opsForUpdateSegmentMove(current, target.arrivalStepId, patch));
+              } catch {
+                // 目标步骤已不存在时不写入，直接收起抽屉。
+              }
+              setAddSegment(null);
+            }}
+          />
+          <FloatingNotice
+            open={addedNotice !== null}
+            tone="success"
+            autoHideMs={6000}
+            onClose={() => setAddedNotice(null)}
+            testId="itinerary-added-place-notice"
+            action={
+              quickAddSegmentTarget ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  data-testid="itinerary-add-segment-quick"
+                  onClick={() => {
+                    setAddedNotice(null);
+                    setSelected(null);
+                    setSelectedSegment(null);
+                    setAddSegment(quickAddSegmentTarget);
+                  }}
+                  sx={{ minHeight: 30, py: 0, px: 1.25, fontSize: 12.5 }}
+                >
+                  加交通
+                </Button>
+              ) : undefined
+            }
+          >
+            {addedNotice ? `已添加「${addedNotice.placeName}」到第 ${addedNotice.dayNo} 天` : ''}
+          </FloatingNotice>
           <PlaceDetailPanel
             key={`place:${selected?.placeKey ?? 'none'}`}
             open={selected !== null && selectedPlace !== null}
@@ -464,8 +603,10 @@ export function ItineraryCanvas({
             dayNo={selectedSegment?.dayNo ?? 1}
             fromName={segmentPanel.fromName}
             toName={segmentPanel.toName}
+            mode={segmentPanel.mode}
             fields={segmentPanel.fields}
             onClose={handleCloseSegmentPanel}
+            onModeChange={handleSegmentModeChange}
             onFieldCommit={handleSegmentFieldCommit}
           />
         </>

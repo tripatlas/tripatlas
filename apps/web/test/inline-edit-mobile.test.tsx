@@ -3,8 +3,8 @@ import { withTestServices } from './support/webHarness';
  * 手机窄屏：默认仅查看，点「编辑」进入编辑与底部抽屉。
  * ---------------------------------------------------------------
  * 验收口径：
- * - 窄屏有「编辑 / 完成」开关，默认仅查看，进入编辑后显示保存条与行内入口；
- * - 保存条保持紧凑的真实状态（已保存 / 保存中… / 失败重试）与会话内撤销 / 重做；
+ * - 窄屏默认仅查看并显示「编辑」开关；进入编辑后工具栏变为取消 / 保存与行内入口；
+ * - 改动不自动保存，保存条只在点「保存」后展示真实状态（保存中… / 已保存 / 失败重试），并带会话内撤销 / 重做；
  * - 添加地点在窄屏为底部抽屉（默认时段未定）；
  * - 不再有封存版本提示 / 版本号提示。
  */
@@ -51,7 +51,6 @@ const {
   ADD_PLACE_INPUT_TESTID,
   ADD_PLACE_SLOT_TESTID,
   ADD_PLACE_TESTID,
-  AUTOSAVE_DEBOUNCE_MS,
   TEXT_INPUT_TESTID,
 } = await import('@tripatlas/ui/online');
 const {
@@ -61,6 +60,7 @@ const {
   makePlan,
   makeShell,
   makeVersion,
+  saveEdits,
   spotTexts,
   textHostOfEid,
 } = await import('./support/editHarness');
@@ -104,8 +104,7 @@ afterEach(() => {
 });
 
 describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
-  it('默认仅查看不显示保存条；点「编辑」后显示真实状态与撤销 / 重做', async () => {
-    vi.useFakeTimers();
+  it('默认仅查看不显示保存条；点「编辑」后变为取消 / 保存，改动不自动保存，点保存才显示状态', async () => {
     stubNarrowViewport();
     const { container } = renderTab();
 
@@ -119,8 +118,10 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
     expect(screen.queryByText('编辑行程')).toBeNull();
 
     enterEditMode(container);
-    expect(toggle.getAttribute('aria-label')).toBe('完成编辑');
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    // 编辑态不再显示「编辑」开关，改为「取消」与默认禁用的「保存」。
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-cancel')).toBeTruthy();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
 
     // 刚进入编辑态且没有修改时，不显示「已保存」提示；撤销/重做按钮仅在有历史时出现。
     expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
@@ -133,24 +134,26 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
     fireEvent.change(input, { target: { value: '清早飞大理' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    // 有改动时显示「保存中…」，撤销/重做在工具栏，不出现重做。
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    // 有改动时只标记未保存：不出现「保存中…」，保存按钮可点；撤销在工具栏，不出现重做。
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByTestId('itinerary-edit-undo')).toBeTruthy();
     expect(screen.queryByTestId('itinerary-edit-redo')).toBeNull();
-    expect(screen.queryByTestId('itinerary-edit-dirty')).toBeNull();
 
-    // 撤销后出现重做，保存状态回到「已保存」。
+    // 撤销后出现重做，保存按钮回到禁用，不误报「已保存」。
     fireEvent.click(screen.getByTestId('itinerary-edit-undo'));
     expect(screen.queryByTestId('itinerary-edit-undo')).toBeNull();
     expect(screen.getByTestId('itinerary-edit-redo')).toBeTruthy();
-    // 尚未落库且撤销回原样时是空闲态，不误报「已保存」。
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
 
-    // 重做恢复改动后防抖到期保存为快照。
+    // 重做恢复改动后仍不自动保存；点「保存」才保存为快照。
     fireEvent.click(screen.getByTestId('itinerary-edit-redo'));
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
     await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+      saveEdits(container);
     });
     await flushAsync();
 
@@ -158,12 +161,12 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
     expect(saveMock.mock.calls[0]![0].mode).toBe('snapshot');
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('清早飞大理');
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByTestId('itinerary-saved-toast')).toBeNull();
     expect(screen.queryByText(/已保存为 v\d+/)).toBeNull();
   });
 
-  it('改动后撤销回原样 → 不保存快照，保存条回到已保存', async () => {
-    vi.useFakeTimers();
+  it('改动后撤销回原样 → 保存按钮禁用，不保存快照、不显示「已保存」', async () => {
     stubNarrowViewport();
     const { container } = renderTab();
     enterEditMode(container);
@@ -177,11 +180,9 @@ describe('手机窄屏：编辑模式、紧凑保存条与底部抽屉', () => {
     fireEvent.click(screen.getByTestId('itinerary-edit-undo'));
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('飞往大理');
     expect(screen.getByTestId('itinerary-edit-redo')).toBeTruthy();
-
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS * 2);
-    });
     await flushAsync();
+
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(saveMock).not.toHaveBeenCalled();
     // 撤销回原样且未保存过快照时回到空闲态，不显示常驻「已保存」。
     expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();

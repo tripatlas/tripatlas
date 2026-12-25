@@ -434,8 +434,10 @@ describe('ItineraryTab · 桌面端内联地图拾取', () => {
       expect(next!.getAttribute('data-coord-source')).toBe('manual');
       expect(next!.getAttribute('aria-label')).toBe('修改坐标');
     });
-    // 改动进入编辑缓冲并排队自动保存（保存条显示保存中），不直接落库
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    // 改动只进入本地编辑缓冲：不自动保存（无「保存中…」），保存按钮变为可点，等待用户手动保存。
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('交通卡片两端都可补 / 改：缺失端优先，确认条可切换起点 / 终点', async () => {
@@ -615,7 +617,9 @@ describe('ItineraryTab · 手机端地图抽屉坐标编辑', () => {
       expect(icon.getAttribute('data-coord-source')).toBe('manual');
       expect(icon.getAttribute('aria-label')).toBe('修改坐标');
     });
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    // 只进入本地编辑缓冲：不自动保存，保存按钮可点。
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByTestId('coord-dialog')).toBeNull();
   });
 

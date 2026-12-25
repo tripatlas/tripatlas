@@ -15,6 +15,7 @@ import { Icon, type IconName } from '../components/Icon.js';
 import { formatDateTime } from '../lib/date.js';
 
 import { useOnlineServices } from '../services.js';
+import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import type { DraftSummary } from '../types/drafts.js';
 import { isActionablePending as isActionablePendingAt } from '../lib/draftBadge.js';
 import { buildReturnState, navigateWithReturn } from '../lib/navigation.js';
@@ -23,6 +24,8 @@ export interface DraftsTabProps {
   planId: string;
   /** 待应用（未过期）数量变化时通知外层刷新 Tab 角标。 */
   onPendingCountChange?: (count: number) => void;
+  /** 当前分区是否可见（保活面板隐藏时为 false）；从隐藏切回可见时重新加载草稿列表。 */
+  active?: boolean;
 }
 
 function isActionablePending(draft: DraftSummary): boolean {
@@ -52,7 +55,7 @@ function sourceMeta(channel: DraftSummary['source_channel']): {
   return { label: '手动整理', kind: 'manual', icon: 'file-text' };
 }
 
-export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX.Element {
+export function DraftsTab({ planId, onPendingCountChange, active = true }: DraftsTabProps): JSX.Element {
   const services = useOnlineServices();
   const navigate = useNavigate();
   const location = useLocation();
@@ -83,6 +86,10 @@ export function DraftsTab({ planId, onPendingCountChange }: DraftsTabProps): JSX
   useEffect(() => {
     void load();
   }, [load]);
+  // 保活面板从其它分区切回时重新校验草稿（AI 改 / 草稿工作台应用后状态会变）。
+  useActiveRefresh(active, () => {
+    void load();
+  });
 
   useEffect(() => {
     const onVisible = (): void => {

@@ -1,11 +1,11 @@
 ﻿import { withTestServices } from './support/webHarness';
 /**
- * 保存失败 → 保留本地修改 + 提示 + 可重试。
+ * 显式保存失败 → 保留本地修改 + 提示 + 可重试。
  * ---------------------------------------------------------------
  * 验收口径：
- * - 自动保存快照失败：**不回滚**本地工作副本（用户改动不丢），保存条提示失败并提供「重试」；
+ * - 点「保存」后快照保存失败：**不回滚**本地工作副本（用户改动不丢），保存条提示失败并提供「重试」；
  * - 重试仍失败时继续保留修改与重试入口；重试成功后清除错误并显示「已保存」；
- * - 不再有「完成编辑 / 封存版本」两步流程。
+ * - 不再有「完成编辑 / 封存版本」两步流程，也不自动保存。
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -45,13 +45,14 @@ vi.mock('../src/services/http/onlineApi', () => {
 const { ItineraryTab: SharedItineraryTab } = await import('@tripatlas/ui/online');
 const ItineraryTab = withTestServices(SharedItineraryTab);
 const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
-const { AUTOSAVE_DEBOUNCE_MS, EDIT_SNAPSHOT_ERROR, TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
+const { EDIT_SNAPSHOT_ERROR, TEXT_INPUT_TESTID } = await import('@tripatlas/ui/online');
 const {
   buildEditTrip,
   makePermissions,
   makePlan,
   makeShell,
   makeVersion,
+  saveEdits,
   textHostOfEid,
 } = await import('./support/editHarness');
 
@@ -89,21 +90,19 @@ afterEach(() => {
 });
 
 describe('保存失败保留修改并可重试', () => {
-  it('自动保存快照失败 → 本地修改保留 + 保存失败提示 + 重试成功显示已保存', async () => {
-    vi.useFakeTimers();
+  it('保存快照失败 → 本地修改保留 + 保存失败提示 + 重试成功显示已保存', async () => {
     const { container } = renderTab();
     const before = textHostOfEid(container, 'day:1:slot:morning').textContent;
     expect(before).toBe('飞往大理');
 
     saveMock.mockRejectedValueOnce(new Error('网络断了'));
     editMorning(container, '改成了一句会失败的话');
-    // 乐观更新：界面先看到新文本，保存条显示保存中。
+    // 改动先只落在本地工作副本：界面立即看到新文本，还没发保存请求。
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('改成了一句会失败的话');
-    expect(screen.getByTestId('itinerary-edit-saving').textContent).toBe('保存中…');
+    expect(screen.queryByTestId('itinerary-edit-saving')).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
 
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    });
+    saveEdits(container);
     await flushAsync();
 
     expect(saveMock).toHaveBeenCalledTimes(1);
@@ -126,14 +125,11 @@ describe('保存失败保留修改并可重试', () => {
   });
 
   it('重试再次失败 → 仍保留修改与重试入口；再次重试成功后清错并保存最新内容', async () => {
-    vi.useFakeTimers();
     const { container } = renderTab();
 
     saveMock.mockRejectedValueOnce(new Error('网络断了')).mockRejectedValueOnce(new Error('仍然失败'));
     editMorning(container, '两次失败也保留');
-    await act(async () => {
-      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    });
+    saveEdits(container);
     await flushAsync();
     expect(screen.getByTestId('itinerary-edit-error')).toBeTruthy();
 
@@ -151,8 +147,9 @@ describe('保存失败保留修改并可重试', () => {
     expect(screen.queryByTestId('itinerary-edit-error')).toBeNull();
     expect(screen.getByTestId('itinerary-edit-saved').textContent).toBe('已保存');
     expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('两次失败也保留');
-    // 编辑态保持开启，且没有封存按钮。
-    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
+    // 编辑态保持开启（仍显示保存 / 取消，不再显示「编辑」开关），且没有封存按钮。
+    expect(screen.getByTestId('itinerary-edit-save')).toBeTruthy();
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
     expect(screen.queryByTestId('itinerary-seal-button')).toBeNull();
   });
 });

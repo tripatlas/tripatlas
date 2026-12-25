@@ -233,7 +233,7 @@ describe('多端同步', () => {
     utils.unmount();
   });
 
-  it('主动切到历史版本时仍以所选历史版本为准（不保留本地草稿）', () => {
+  it('查看的行切到历史版本且本地有未保存修改 → 不自动保存也不静默丢弃，进入显式冲突；选择「使用最新版本」才切到该行', () => {
     const v1 = makeVersion(buildEditTripV1(), 1);
     const v2 = makeVersion(buildEditTripV1(), 2);
     const histTrip = buildEditTripV1();
@@ -248,9 +248,21 @@ describe('多端同步', () => {
       current!.apply((trip) => opsForTextEdit(trip, 'day:1:slot:morning', '本地修改'));
     });
     expect(current!.dirty).toBe(true);
+    expect(current!.conflict).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
 
     utils.rerender(<WrappedEditProbe version={hist} activeVersionId={v2.id} onUpdate={onUpdate} />);
+    // 本地草稿保留、不自动保存；新行作为远端对照，等待用户显式选择。
+    expect(current!.dirty).toBe(true);
+    expect(current!.conflict?.remote?.id).toBe(hist.id);
+    expect(screen.getByTestId('edit-state').textContent).toBe('dirty|local');
+    expect(saveMock).not.toHaveBeenCalled();
+
+    act(() => {
+      current!.useRemote();
+    });
     expect(current!.dirty).toBe(false);
+    expect(current!.conflict).toBeNull();
     expect(JSON.stringify(current!.data)).toContain('历史版本内容');
     expect(JSON.stringify(current!.data)).not.toContain('本地修改');
     utils.unmount();

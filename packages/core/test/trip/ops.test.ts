@@ -12,6 +12,8 @@ import {
   opsForMovePlaceToDay,
   opsForRemovePlaceFromDay,
   opsForReorderPlace,
+  opsForReorderPlaceByKey,
+  opsForSetSegmentMode,
   opsForTextEdit,
   opsForUpdateSegmentMove,
   TripOpError,
@@ -315,6 +317,127 @@ describe('行程语义操作 helpers', () => {
     expect(() => opsForRemovePlaceFromDay(single, 4, 'changsha-city')).toThrow(TripOpError);
   });
 
+  it('跨时段拖拽按展示顺序重排并固定隐式时段，连续上拖不会丢地点', () => {
+    const makeTrip = (): Trip =>
+      ({
+        schema_version: 1,
+        id: 't',
+        title: 't',
+        start_date: '2031-05-01',
+        end_date: '2031-05-01',
+        travelers: 2,
+        places: {
+          a: { name: 'A', type: 'spot' },
+          b: { name: 'B', type: 'spot' },
+          c: { name: 'C', type: 'spot' },
+          d: { name: 'D', type: 'spot' },
+          stay: { name: '住宿', type: 'hotel' },
+        },
+        days: [
+          {
+            day_no: 1,
+            steps: [
+              { id: 's1', place: 'a', do: 'A', slot: 'morning' },
+              { id: 's2', place: 'b', do: 'B' },
+              { id: 's3', place: 'c', do: 'C', slot: 'evening' },
+              { id: 's4', place: 'd', do: 'D', slot: 'evening' },
+              { id: 's5', place: 'stay', do: '住宿', slot: 'evening' },
+            ],
+          },
+        ],
+      }) as unknown as Trip;
+    /** 展示顺序：时段优先，同时段内按步骤顺序（与编译器 timeline 一致）。 */
+    const displayOrder = (trip: Trip): string[] => {
+      const day = trip.days[0]!;
+      return day.steps
+        .map((step, index) => ({ place: step.place, index, slot: effectiveStepSlot(day, index) }))
+        .sort(
+          (x, y) =>
+            ({ morning: 0, afternoon: 1, evening: 2 })[x.slot] -
+              ({ morning: 0, afternoon: 1, evening: 2 })[y.slot] || x.index - y.index,
+        )
+        .map((entry) => entry.place);
+    };
+    // 上午的 A 往下拖到晚上 C 之后：B 原本的隐式「下午」必须被固定，不能被挤成上午。
+    const down = applyTripOps(makeTrip(), opsForReorderPlaceByKey(makeTrip(), 1, 'a', 'c'));
+    expect(displayOrder(down)).toEqual(['b', 'c', 'a', 'd', 'stay']);
+    expect(down.days[0]?.steps.find((step) => step.place === 'b')?.slot).toBe('afternoon');
+    // 晚上 D 往上拖到 C 之前：同段内落在 C 前面，不改变时段。
+    const up = applyTripOps(makeTrip(), opsForReorderPlaceByKey(makeTrip(), 1, 'd', 'c'));
+    expect(displayOrder(up)).toEqual(['a', 'b', 'd', 'c', 'stay']);
+    // 连续上拖（每次上移一位）始终保留全部地点，不出现“傣族园没了”。
+    let current = makeTrip();
+    for (let i = 0; i < 4; i += 1) {
+      const order = displayOrder(current);
+      const idx = order.indexOf('stay');
+      if (idx <= 0) break;
+      current = applyTripOps(current, opsForReorderPlaceByKey(current, 1, 'stay', order[idx - 1]!));
+      const after = displayOrder(current);
+      expect(new Set(after)).toEqual(new Set(['a', 'b', 'c', 'd', 'stay']));
+      expect(after.length).toBe(5);
+      expect(after.indexOf('stay')).toBe(idx - 1);
+    }
+  });
+
+  it('添加地点：晚上/未定落在住宿之前且不自动生成交通，上午/下午留在所属时段末尾', () => {
+    const makeTrip = (): Trip =>
+      ({
+        schema_version: 1,
+        id: 't',
+        title: 't',
+        start_date: '2031-05-01',
+        end_date: '2031-05-01',
+        travelers: 2,
+        places: {
+          a: { name: 'A', type: 'spot' },
+          b: { name: 'B', type: 'spot' },
+          c: { name: 'C', type: 'spot' },
+          stay: { name: '住宿', type: 'hotel' },
+        },
+        days: [
+          {
+            day_no: 1,
+            steps: [
+              { id: 's1', place: 'a', do: 'A', slot: 'morning' },
+              { id: 's2', place: 'b', do: 'B' },
+              { id: 's3', place: 'c', do: 'C', slot: 'evening' },
+              { id: 's4', place: 'stay', do: '入住', slot: 'evening' },
+            ],
+          },
+        ],
+      }) as unknown as Trip;
+    const addPlace = (slot: 'morning' | 'afternoon' | 'evening' | undefined, name: string): Trip => {
+      const base = makeTrip();
+      const input = { name, ...(slot ? { slot } : {}) };
+      return applyTripOps(base, opsForAddPlaceToDay(base, 1, input));
+    };
+    const newIdOf = (trip: Trip, name: string): string =>
+      Object.keys(trip.places).find((key) => trip.places[key]?.name === name) ?? '';
+    const stayIndex = (trip: Trip): number =>
+      trip.days[0]!.steps.findIndex((step) => step.place === 'stay');
+
+    for (const [slot, name] of [
+      ['evening', '晚上加一处'],
+      [undefined, '未定一处'],
+    ] as const) {
+      const next = addPlace(slot, name);
+      const steps = next.days[0]!.steps;
+      const newIndex = steps.findIndex((step) => step.place === newIdOf(next, name));
+      expect(newIndex, name).toBeGreaterThan(-1);
+      expect(newIndex, name).toBeLessThan(stayIndex(next));
+      // 不自动生成交通段（没有 move）。
+      expect(steps.some((step) => step.move !== undefined), name).toBe(false);
+      // 原本靠位置推断为「下午」的 b 被固定下来，不因插入而漂移。
+      expect(steps.find((step) => step.id === 's2')?.slot).toBe('afternoon');
+    }
+
+    const afternoon = addPlace('afternoon', '下午加一处');
+    const afternoonSteps = afternoon.days[0]!.steps;
+    expect(afternoonSteps.at(-1)?.place).toBe(newIdOf(afternoon, '下午加一处'));
+    expect(afternoonSteps.at(-1)?.slot).toBe('afternoon');
+    expect(afternoonSteps.some((step) => step.move !== undefined)).toBe(false);
+  });
+
   it('opsForCycleSegmentMode 只接受真实步骤 id，合成接驳段拒绝', () => {
     const base = golden();
     const ops = opsForCycleSegmentMode(base, 'd2-2');
@@ -324,6 +447,23 @@ describe('行程语义操作 helpers', () => {
     expect(isSyntheticSegmentId('__stay-2')).toBe(true);
     expect(isSyntheticSegmentId('d2-2')).toBe(false);
     expect(() => opsForCycleSegmentMode(base, '__stay-2')).toThrow(TripOpError);
+  });
+
+  it('opsForSetSegmentMode 切换方式时只在默认说明时替换 how，自定义说明保留', () => {
+    const base = golden();
+    const moveOf = (trip: Trip) => trip.days[1]?.steps.find((s) => s.id === 'd2-2')?.move;
+    // d2-2 原本是景区车 + 自定义说明「园内环保车 + 百龙天梯」：切到火车时保留自定义说明。
+    expect(moveOf(base)).toMatchObject({ mode: 'shuttle', how: '园内环保车 + 百龙天梯' });
+    const toRail = applyTripOps(base, opsForSetSegmentMode(base, 'd2-2', 'rail'));
+    expect(moveOf(toRail)).toMatchObject({ mode: 'rail', how: '园内环保车 + 百龙天梯' });
+    // how 仍是上一方式的默认名 → 切换时替换成新方式的默认名。
+    const defaulted = applyTripOps(base, opsForUpdateSegmentMove(base, 'd2-2', { how: '景区车' }));
+    const defaultedToRail = applyTripOps(defaulted, opsForSetSegmentMode(defaulted, 'd2-2', 'rail'));
+    expect(moveOf(defaultedToRail)).toMatchObject({ mode: 'rail', how: '火车' });
+    // 已是目标方式 / 非法方式 / 合成段。
+    expect(opsForSetSegmentMode(base, 'd2-2', 'shuttle')).toEqual([]);
+    expect(() => opsForSetSegmentMode(base, 'd2-2', 'rocket' as never)).toThrow(TripOpError);
+    expect(() => opsForSetSegmentMode(base, '__stay-2', 'rail')).toThrow(TripOpError);
   });
 
   it('opsForUpdateSegmentMove 合并字段、清空可选字段并在方式变化时回退默认说明', () => {

@@ -5,7 +5,7 @@
  * 验收口径：
  * - participant / 匿名访客**看不到任何编辑入口**（输入框、添加地点、保存状态条、撤销 / 重做）；
  * - 「记一笔」（expense:create）独立于行程写权限，只读用户仍可记账；
- * - 拥有 itinerary:write 时显示「编辑」开关，默认仅查看，进入编辑后才出现行内编辑 / 添加地点 / 保存条，也没有版本号 / 封存入口。
+ * - 拥有 itinerary:write 时显示「编辑」开关，默认仅查看，进入编辑后出现行内编辑 / 添加地点与取消 / 保存，也没有版本号 / 封存入口。
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -121,8 +121,10 @@ describe('编辑权限（itinerary:write）', () => {
     expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
 
     fireEvent.click(toggle);
-    expect(toggle.getAttribute('aria-label')).toBe('完成编辑');
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    // 进入编辑态后「编辑」开关换成「取消 / 保存」，保存按钮在无改动时禁用。
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-cancel')).toBeTruthy();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
     expect(screen.queryByTestId('itinerary-edit-saved')).toBeNull();
     expect(screen.queryAllByTestId(ADD_PLACE_TESTID).length).toBeGreaterThan(0);
@@ -133,8 +135,10 @@ describe('编辑权限（itinerary:write）', () => {
     fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
     expect(screen.getByTestId(TEXT_INPUT_TESTID)).toBeTruthy();
 
-    // 完成后恢复仅查看并收起编辑入口。
-    fireEvent.click(toggle);
+    // 没有未保存改动时点「取消」直接恢复仅查看并收起编辑入口，不弹放弃确认。
+    fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
+    expect(screen.queryByTestId('itinerary-discard-dialog')).toBeNull();
+    expect(screen.getByTestId('itinerary-edit-toggle')).toBeTruthy();
     expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
     expect(screen.queryAllByTestId(ADD_PLACE_TESTID)).toHaveLength(0);
     expect(container.querySelector('[data-testid="ti-edit-row-edit"]')).toBeNull();
@@ -159,7 +163,8 @@ describe('编辑权限（itinerary:write）', () => {
     expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull();
     fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
     expect(container.querySelector('.ta-coord-overlay__btn')).not.toBeNull();
-    fireEvent.click(screen.getByTestId('itinerary-edit-toggle'));
+    // 无改动时「取消」直接退出编辑态。
+    fireEvent.click(screen.getByTestId('itinerary-edit-cancel'));
     expect(container.querySelector('.ta-coord-overlay__btn')).toBeNull();
   });
 });

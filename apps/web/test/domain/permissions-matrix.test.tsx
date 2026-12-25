@@ -457,7 +457,7 @@ describe('QA · 能力矩阵逐条走 UI 行为', () => {
     }
   });
 
-  it('participant 的页头「复制分享链接（含预算）」直接复制并给出结果提示（不再有分享二级菜单）', async () => {
+  it('participant 的页头「复制分享链接」直接复制并给出结果提示（不再有分享二级菜单）', async () => {
     await renderPlanDetail('participant', 'itinerary');
     fireEvent.click(screen.getByTestId('export-button'));
     expect(screen.queryByTestId('share-menu')).toBeNull();

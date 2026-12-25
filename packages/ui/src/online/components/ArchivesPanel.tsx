@@ -11,6 +11,7 @@ import { BackDialog as Dialog } from './BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import IconButton from '@mui/material/IconButton';
 import TextField from '@mui/material/TextField';
 import { useOnlineServices } from '../services.js';
 import type { Permissions } from '../hooks/usePermissions.js';
@@ -324,21 +325,29 @@ export function ArchivesPanel({
         data-testid="archives-panel"
         aria-labelledby="archives-panel-title"
       >
-        <DialogTitle id="archives-panel-title" className="ta-archives-head">
+        <DialogTitle id="archives-panel-title" className="ta-archives-head ta-sheet-head">
+          <IconButton
+            className="ta-sheet-head__close"
+            aria-label="返回"
+            title="返回"
+            onClick={onClose}
+            data-testid="archives-close"
+          >
+            <Icon name="arrow-left" size={20} />
+          </IconButton>
           <span className="ta-archives-head__row">
-            <Icon name="history" size={20} />
             <span className="ta-archives-head__title">存档</span>
-            {canWrite ? (
-              <Button
-                size="small"
-                variant="contained"
-                onClick={openCreate}
-                data-testid="archive-create-open"
-              >
-                将当前行程存为存档
-              </Button>
-            ) : null}
           </span>
+          {canWrite ? (
+            <Button
+              size="small"
+              variant="contained"
+              onClick={openCreate}
+              data-testid="archive-create-open"
+            >
+              存为存档
+            </Button>
+          ) : null}
         </DialogTitle>
         <DialogContent dividers className="ta-archives-content">
           <p className="ta-archives-hint ta-muted ta-small">
@@ -433,11 +442,6 @@ export function ArchivesPanel({
             </div>
           )}
         </DialogContent>
-        <DialogActions className="ta-archives-actions">
-          <Button onClick={onClose} data-testid="archives-close">
-            关闭
-          </Button>
-        </DialogActions>
       </Dialog>
 
       {/* 创建 / 保留为存档弹窗 */}

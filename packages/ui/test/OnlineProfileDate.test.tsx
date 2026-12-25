@@ -110,7 +110,8 @@ describe('PlanProfilePage · 日期控件', () => {
     );
 
     // 返回日期不早于出发日期：15 日之前的日期不可选。
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // 注意：资料页自身现在是弹窗（role=dialog），不能用「页面上没有 dialog」判断日历已收起。
+    await waitFor(() => expect(screen.queryByRole('gridcell', { name: '15' })).toBeNull());
     fireEvent.click(screen.getAllByRole('button', { name: /选择日期/ })[1]!);
     expect((screen.getByRole('gridcell', { name: '14' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('gridcell', { name: '20' }));

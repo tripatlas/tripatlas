@@ -257,8 +257,19 @@ export function textHostOfEid(root: ParentNode, eid: string): HTMLElement {
 /** 点击行程工具栏「编辑」进入编辑模式（默认仅查看不显示行内编辑入口）。 */
 export function enterEditMode(root: ParentNode): void {
   const toggle = root.querySelector<HTMLElement>('[data-testid="itinerary-edit-toggle"]');
-  if (!toggle) throw new Error('找不到行程编辑开关');
+  // 编辑态下不显示「编辑」开关（改为显示取消 / 保存）；已在编辑态时直接返回。
+  if (!toggle) {
+    if (root.querySelector('[data-testid="itinerary-edit-save"]')) return;
+    throw new Error('找不到行程编辑开关');
+  }
   if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle);
+}
+
+/** 点击编辑态工具栏「保存」提交当前工作副本（显式保存模型，改动不会自动落库）。 */
+export function saveEdits(root: ParentNode = document.body): void {
+  const save = root.querySelector<HTMLElement>('[data-testid="itinerary-edit-save"]');
+  if (!save) throw new Error('找不到行程保存按钮');
+  fireEvent.click(save);
 }
 
 /** 「点正文 → 点编辑 → 输入 → 回车」一次完整提交。 */

@@ -10,14 +10,17 @@
  */
 import {
   Fragment,
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
 import { BackMenu as Menu } from '../components/BackOverlays.js';
@@ -26,14 +29,20 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
-import { useTabSlide } from '../hooks/useTabSlide.js';
 import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
+import {
+  DraftsSection,
+  ExpensesSection,
+  ItinerarySection,
+  TeamSection,
+} from './PlanWorkspaceSections.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { useSessionUserId } from '../session.js';
 import { classifyPlanAccessError } from '../lib/planAccess.js';
 import { copyText } from '../lib/clipboard.js';
-import { resolveShareUrl, getBackHandlerPort } from '../host.js';
+import { resolveShareUrl } from '../host.js';
+import { useBackRoute } from '../hooks/useBackRoute.js';
 import {
   buildReturnState,
   clearPendingReturnIntentKey,
@@ -68,6 +77,7 @@ import { ArchivesPanel } from '../components/ArchivesPanel.js';
 import { FloatingNotice, FloatingNotices } from '../components/FloatingNotice.js';
 import { SyncConflictBadge } from '../components/SyncConflictEntry.js';
 import { RouteLeaveGuard } from '../components/RouteLeaveGuard.js';
+import { isTextEntry, isViewportShrunkByKeyboard } from '../lib/keyboard.js';
 import { useBeforeUnloadGuard } from '../hooks/useBeforeUnloadGuard.js';
 import { BackDialog as Dialog } from '../components/BackOverlays.js';
 import { usePlanBottomNavHeight, usePlanShellDocument } from '../components/PlanShell.js';
@@ -87,7 +97,6 @@ export function setPlanActionsWidthForTests(width: number | null): void {
   injectedActionWidth = width;
 }
 
-const TAB_ORDER: readonly WorkspaceTab[] = ['itinerary', 'expenses', 'team', 'drafts'];
 const TAB_LABEL: Record<WorkspaceTab, string> = {
   itinerary: '行程',
   expenses: '记账',
@@ -142,10 +151,26 @@ function buildMetaText(plan: Plan | null, version: { data?: { meta?: { days?: nu
   return parts.join(' · ');
 }
 
+/** 工作区子路由上的覆盖层子页：存档预览 / 草稿工作台（压在工作区之上，返回时不重建工作区）。 */
+type WorkspaceOverlayKind = 'archive' | 'draft';
+
+const ArchivePreviewPage = lazy(() =>
+  import('./ArchivePreviewPage.js').then((m) => ({ default: m.ArchivePreviewPage })),
+);
+const DraftWorkspacePage = lazy(() =>
+  import('./DraftWorkspacePage.js').then((m) => ({ default: m.DraftWorkspacePage })),
+);
+
+function overlayKindOf(pathname: string): WorkspaceOverlayKind | null {
+  if (/\/archives\/[^/]+\/?$/.test(pathname)) return 'archive';
+  if (/\/drafts\/[^/]+\/?$/.test(pathname)) return 'draft';
+  return null;
+}
+
 function routeTab(pathname: string): WorkspaceTab {
-  if (pathname.endsWith('/expenses')) return 'expenses';
-  if (pathname.endsWith('/team')) return 'team';
-  if (pathname.endsWith('/drafts')) return 'drafts';
+  if (/\/expenses\/?$/.test(pathname)) return 'expenses';
+  if (/\/team\/?$/.test(pathname)) return 'team';
+  if (/\/drafts(\/[^/]+)?\/?$/.test(pathname)) return 'drafts';
   return 'itinerary';
 }
 
@@ -161,8 +186,15 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const uiStore = usePlanUiStore();
   const isMobile = useMediaQuery('(max-width:768px)');
   const tab = routeTab(location.pathname);
+  const overlayKind = overlayKindOf(location.pathname);
+  // 分区保活：访问过的分区保持挂载（hidden + inert），切回时恢复滚动位置。
+  const [visitedTabs, setVisitedTabs] = useState<WorkspaceTab[]>([]);
+  const panelScrollRef = useRef<Partial<Record<WorkspaceTab, number>>>({});
+  const panelsPlanIdRef = useRef(planId);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
 
-  usePlanShellDocument('workspace');
+  // 覆盖层打开时文档壳切到专注态（隐藏底栏高度变量等），关闭后回到工作区态。
+  usePlanShellDocument(overlayKind ? 'focus' : 'workspace');
 
   const {
     data: plan,
@@ -329,7 +361,8 @@ export function PlanWorkspaceLayout(): JSX.Element {
 
   /* ── 只读成员深链 /drafts：等权限 ready 后 replace 到行程 ─ */
   useEffect(() => {
-    if (!planId || !readyMember || tab !== 'drafts' || canWriteItinerary) return;
+    // 草稿工作台覆盖层（/drafts/:draftId）由草稿页自身处理权限，不在这里重定向。
+    if (!planId || overlayKind !== null || !readyMember || tab !== 'drafts' || canWriteItinerary) return;
     const key = `${planId}:${location.key}`;
     if (draftsRedirectedRef.current === key) return;
     draftsRedirectedRef.current = key;
@@ -342,7 +375,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
       autoHideMs: 4200,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [planId, readyMember, tab, canWriteItinerary]);
+  }, [planId, overlayKind, readyMember, tab, canWriteItinerary]);
 
   /* ── 离开保护 ─────────────────────────────────────────── */
   const leaveGuardRef = useRef<WorkspaceLeaveGuard | null>(null);
@@ -359,17 +392,10 @@ export function PlanWorkspaceLayout(): JSX.Element {
         setConflictLeaveOpen(true);
       });
     }
-    const ok = await guard.flush();
-    if (!ok) {
-      pushNotice({
-        id: 'leave-save-error',
-        tone: 'danger',
-        text: '保存未完成，已留在当前页。请重试保存后再离开。',
-        autoHideMs: 0,
-      });
-    }
-    return ok;
-  }, [pushNotice]);
+    // 未保存确认（保存并离开 / 不保存离开 / 继续编辑）与保存失败、冲突提示
+    // 都由行程编辑器自己的弹窗与保存提示展示，这里只接收最终是否放行。
+    return guard.flush();
+  }, []);
 
   const resolveConflictLeave = async (choice: 'keep' | 'remote' | 'cancel'): Promise<void> => {
     const resolver = pendingLeaveResolveRef.current;
@@ -409,30 +435,22 @@ export function PlanWorkspaceLayout(): JSX.Element {
     navigateBackToTarget(navigate, location, '/plans');
   }, [ensureCanLeave, location, navigate]);
 
-  useEffect(() => {
-    if (!planId) return undefined;
-    const port = getBackHandlerPort();
-    const resolver = async (): Promise<boolean> => {
-      await handleBackToPlans();
-      return true;
-    };
-    port.setRouteResolver(resolver);
-    return () => {
-      port.setRouteResolver(null);
-    };
-  }, [handleBackToPlans, planId]);
+  // 覆盖层打开时由覆盖页（存档预览 / 草稿工作台）自己注册返回解析器；工作区解析器让位，
+  // 关闭覆盖层后（效果清理再创建）自动恢复为「返回我的计划」。
+  useBackRoute(handleBackToPlans, Boolean(planId) && overlayKind === null);
 
   const navigateTab = useCallback(
     async (next: WorkspaceTab): Promise<void> => {
       if (next === tab || !planId) return;
       if (!(await ensureCanLeave())) return;
+      // 保住当前分区的滚动位置，切回时由面板恢复。
+      const body = document.getElementById('ta-plan-body');
+      if (body) panelScrollRef.current[tab] = body.scrollTop;
       bypassNextNavigationOnce();
       navigate(`/plans/${encodeURIComponent(planId)}/${next}`, {
         replace: true,
         state: location.state ?? null,
       });
-      const body = document.getElementById('ta-plan-body');
-      if (body) body.scrollTop = 0;
     },
     [ensureCanLeave, location.state, navigate, planId, tab],
   );
@@ -450,7 +468,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
         pushNotice({
           id: 'share-copy-success',
           tone: 'success',
-          text: '已复制分享链接（含预算，固定当前生效版本）',
+          text: '已复制分享链接',
           autoHideMs: 3200,
           testId: 'share-copy-notice',
           closeTestId: 'share-copy-close',
@@ -501,7 +519,7 @@ export function PlanWorkspaceLayout(): JSX.Element {
         pushNotice({
           id: 'share-copy-success',
           tone: 'success',
-          text: '已复制分享链接（含预算，固定当前生效版本）',
+          text: '已复制分享链接',
           autoHideMs: 3200,
           testId: 'share-copy-notice',
           closeTestId: 'share-copy-close',
@@ -760,12 +778,30 @@ export function PlanWorkspaceLayout(): JSX.Element {
       : item.label;
   const tabBadgeText = (count: number): string => (count > 9 ? '9+' : String(count));
 
-  const tabSlideClass = useTabSlide(tab, TAB_ORDER);
 
   /* ── 高度与渲染 ───────────────────────────────────────── */
   const bottomRef = useRef<HTMLElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
-  usePlanBottomNavHeight(bottomRef, Boolean(isMobile && showNormal));
+  usePlanBottomNavHeight(bottomRef, Boolean(isMobile && showNormal && overlayKind === null));
+
+  // 覆盖层打开时：底层 chrome 与内容区设 inert（不可聚焦/点击/被读屏访问），并聚焦到覆盖层。
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!overlayKind || !root) return undefined;
+    const locked: HTMLElement[] = [];
+    for (const child of Array.from(root.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.tagName === 'HEADER' || child.tagName === 'MAIN' || child.tagName === 'NAV') {
+        child.setAttribute('inert', '');
+        locked.push(child);
+      }
+    }
+    const overlay = overlayRef.current;
+    if (overlay && !overlay.contains(document.activeElement)) overlay.focus({ preventScroll: true });
+    return () => {
+      for (const node of locked) node.removeAttribute('inert');
+    };
+  }, [overlayKind]);
 
   useEffect(() => {
     if (bottomRef.current) {
@@ -778,14 +814,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
     if (!isMobile) return undefined;
     const root = rootRef.current;
     if (!root) return undefined;
-    const isEditable = (target: EventTarget | null): boolean => {
-      if (!(target instanceof HTMLElement)) return false;
-      return (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable === true
-      );
-    };
     const setOpen = (open: boolean): void => {
       if (open) {
         root.dataset.keyboardOpen = 'true';
@@ -795,26 +823,42 @@ export function PlanWorkspaceLayout(): JSX.Element {
         delete document.body.dataset.keyboardOpen;
       }
     };
-    const onFocusIn = (event: FocusEvent): void => {
-      if (isEditable(event.target)) setOpen(true);
+    /**
+     * 软键盘是否弹出只以「可视视口真的被压矮 + 焦点在文本输入」为准（口径见 lib/keyboard.ts）。
+     * 旧实现只要聚焦任意 INPUT 就隐藏底栏，切换到「每日行程 / 预算」时 radio 聚焦
+     * 也会触发 → 底栏消失；现在按钮、页签 radio、自动聚焦的弹层都不会再误藏底栏。
+     */
+    const syncKeyboard = (): void => {
+      setOpen(isViewportShrunkByKeyboard() && isTextEntry(document.activeElement));
     };
-    const onFocusOut = (event: FocusEvent): void => {
-      if (isEditable(event.target)) setOpen(false);
+    const onFocusIn = (event: FocusEvent): void => {
+      if (!isTextEntry(event.target)) return;
+      if (!window.visualViewport) {
+        setOpen(true);
+        return;
+      }
+      syncKeyboard();
+    };
+    const onFocusOut = (): void => {
+      if (!window.visualViewport) {
+        setOpen(false);
+        return;
+      }
+      // 软键盘收起是异步的：稍后再按真实视口判断，避免焦点刚离开文本框就误恢复底栏。
+      window.setTimeout(syncKeyboard, 0);
     };
     const onViewportResize = (): void => {
-      const viewport = window.visualViewport;
-      if (!viewport) return;
-      const shrunk = window.innerHeight - viewport.height > 120;
-      if (shrunk && isEditable(document.activeElement)) setOpen(true);
-      else if (!shrunk) setOpen(false);
+      syncKeyboard();
     };
     root.addEventListener('focusin', onFocusIn);
     root.addEventListener('focusout', onFocusOut);
     window.visualViewport?.addEventListener('resize', onViewportResize);
+    window.addEventListener('resize', onViewportResize);
     return () => {
       root.removeEventListener('focusin', onFocusIn);
       root.removeEventListener('focusout', onFocusOut);
       window.visualViewport?.removeEventListener('resize', onViewportResize);
+      window.removeEventListener('resize', onViewportResize);
       delete root.dataset.keyboardOpen;
       delete document.body.dataset.keyboardOpen;
     };
@@ -1027,6 +1071,52 @@ export function PlanWorkspaceLayout(): JSX.Element {
         }
       : null;
 
+  const canRenderPanels =
+    outletContext !== null && !(tab === 'drafts' && showNormal && !canWriteItinerary);
+
+  // 记录访问过的分区；换计划或离开正常工作态时清空保活。
+  useEffect(() => {
+    if (panelsPlanIdRef.current !== planId) {
+      panelsPlanIdRef.current = planId;
+      panelScrollRef.current = {};
+      setVisitedTabs(canRenderPanels ? [tab] : []);
+      return;
+    }
+    if (!canRenderPanels) {
+      panelScrollRef.current = {};
+      setVisitedTabs((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    setVisitedTabs((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
+  }, [canRenderPanels, planId, tab]);
+
+  // 切回分区时恢复它的滚动位置；首访分区从顶部开始。
+  useLayoutEffect(() => {
+    if (!canRenderPanels) return;
+    const body = document.getElementById('ta-plan-body');
+    if (body) body.scrollTop = panelScrollRef.current[tab] ?? 0;
+  }, [canRenderPanels, tab]);
+
+  // 覆盖层关闭回到工作区：静默回填行程/版本与草稿角标（不切加载态、不闪骨架）。
+  const overlayWasOpenRef = useRef(false);
+  const reloadTrip = shell.reload;
+  useEffect(() => {
+    if (overlayKind) {
+      overlayWasOpenRef.current = true;
+      return;
+    }
+    if (!overlayWasOpenRef.current) return;
+    overlayWasOpenRef.current = false;
+    void reloadTrip(true);
+    reloadPendingDrafts();
+  }, [overlayKind, reloadPendingDrafts, reloadTrip]);
+
+  const panels: WorkspaceTab[] = canRenderPanels
+    ? visitedTabs.includes(tab)
+      ? visitedTabs
+      : [...visitedTabs, tab]
+    : [];
+
   const renderStateBody = (): JSX.Element => {
     if (noAccess) {
       return (
@@ -1108,9 +1198,41 @@ export function PlanWorkspaceLayout(): JSX.Element {
     if (!outletContext) {
       return <div className="ta-skeleton" style={{ height: 160, margin: 20 }} />;
     }
+    const context = outletContext;
     return (
-      <div className={tabSlideClass} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        <Outlet context={outletContext} />
+      <div className="ta-plan-panels">
+        {panels.map((panelTab) => {
+          const isVisible = panelTab === tab;
+          // 覆盖层打开时面板仍显示在下面（不重新播放淡入），但视为非活跃：关闭后触发重新校验。
+          const isActive = isVisible && overlayKind === null;
+          return (
+            <div
+              key={panelTab}
+              className={
+                isVisible
+                  ? 'ta-tab-panel ta-plan-tab-panel'
+                  : 'ta-tab-panel ta-plan-tab-panel ta-plan-tab-panel--hidden'
+              }
+              hidden={!isVisible}
+              data-tab-panel={panelTab}
+              ref={(node) => {
+                if (!node) return;
+                if (isVisible) node.removeAttribute('inert');
+                else node.setAttribute('inert', '');
+              }}
+            >
+              {panelTab === 'itinerary' ? (
+                <ItinerarySection context={context} active={isActive} />
+              ) : panelTab === 'expenses' ? (
+                <ExpensesSection context={context} active={isActive} />
+              ) : panelTab === 'team' ? (
+                <TeamSection context={context} active={isActive} />
+              ) : (
+                <DraftsSection context={context} active={isActive} />
+              )}
+            </div>
+          );
+        })}
       </div>
     );
   };
@@ -1321,6 +1443,28 @@ export function PlanWorkspaceLayout(): JSX.Element {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {overlayKind ? (
+        <div
+          ref={overlayRef}
+          className="ta-shell ta-focus-shell ta-plan-overlay"
+          data-testid="plan-overlay"
+          data-overlay-kind={overlayKind}
+          tabIndex={-1}
+        >
+          <main className="ta-content ta-content--flush">
+            <Suspense
+              fallback={
+                <div className="ta-archive-view ta-archive-view--state" aria-busy="true">
+                  <div className="ta-skeleton" style={{ height: 120, width: '70%' }} />
+                </div>
+              }
+            >
+              {overlayKind === 'archive' ? <ArchivePreviewPage /> : <DraftWorkspacePage />}
+            </Suspense>
+          </main>
+        </div>
+      ) : null}
     </div>
   );
 }

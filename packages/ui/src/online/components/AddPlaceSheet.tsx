@@ -75,7 +75,6 @@ export function AddPlaceSheet({
 }: AddPlaceSheetProps): JSX.Element {
   const narrow = useIsNarrowViewport();
   const titleId = useId();
-  const listId = useId();
   const [name, setName] = useState('');
   const [period, setPeriod] = useState<AddPlacePeriod>('unspecified');
   const [note, setNote] = useState('');
@@ -92,6 +91,12 @@ export function AddPlaceSheet({
   const trimmed = name.trim();
   const trimmedNote = note.trim();
   const suggestions = existingNames.filter((item) => item.trim() !== '');
+  // 已有地点建议：按输入过滤，用可滚动的自定义建议条代替原生 datalist（地点多时也能稳定展示）。
+  const keyword = trimmed.toLowerCase();
+  const shownSuggestions =
+    keyword === ''
+      ? suggestions
+      : suggestions.filter((item) => item.toLowerCase().includes(keyword));
 
   const submit = (): void => {
     if (!validDay || dayNo === null || trimmed === '') return;
@@ -120,36 +125,44 @@ export function AddPlaceSheet({
         </div>
 
         <div className="ta-place-panel__body ta-add-panel__body">
-          <TextField
-            autoFocus
-            fullWidth
-            required
-            size="small"
-            label="地点名称"
-            InputLabelProps={{ shrink: true }}
-            placeholder="例如：喜洲古镇"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              submit();
-            }}
-            inputProps={{
-              'data-testid': ADD_PLACE_INPUT_TESTID,
-              'aria-label': '地点名称',
-              autoComplete: 'off',
-              ...(suggestions.length > 0 ? { list: listId } : {}),
-            }}
-            sx={{ mb: 2.5 }}
-          />
-          {suggestions.length > 0 ? (
-            <datalist id={listId}>
-              {suggestions.map((item) => (
-                <option key={item} value={item} />
-              ))}
-            </datalist>
-          ) : null}
+          <div className="ta-add-field">
+            <TextField
+              autoFocus
+              fullWidth
+              required
+              size="small"
+              label="地点名称"
+              InputLabelProps={{ shrink: true }}
+              placeholder="例如：喜洲古镇"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                submit();
+              }}
+              inputProps={{
+                'data-testid': ADD_PLACE_INPUT_TESTID,
+                'aria-label': '地点名称',
+                autoComplete: 'off',
+              }}
+              sx={{ mb: 0 }}
+            />
+            {shownSuggestions.length > 0 ? (
+              <div className="ta-add-suggest" role="group" aria-label="已有地点建议">
+                {shownSuggestions.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className="ta-add-suggest__chip"
+                    onClick={() => setName(item)}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <TextField
             select
             fullWidth

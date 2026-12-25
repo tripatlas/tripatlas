@@ -4,9 +4,11 @@
  * 分域与壳：
  * - 全局壳：计划列表/新建、生成行程、导入、账号、设置、平台管理、邀请；
  * - 计划工作区持久布局：/plans/:planId 下 itinerary/expenses/team/drafts 为子路由，
- *   切换分区只替换 Outlet，壳与数据不重建；未知子路径 splat 归位到 itinerary；
- * - 专注子页壳（无全局/工作区 chrome）：草稿工作台、存档预览（flush 滚动）、
- *   计划资料、同步冲突（普通滚动）；
+ *   分区面板保活（隐藏而不卸载）+ 壳与数据不重建；未知子路径 splat 归位到 itinerary；
+ * - 存档预览 /plans/:planId/archives/:versionId 与草稿工作台 /plans/:planId/drafts/:draftId
+ *   同为工作区子路由：由布局以全屏覆盖层（专注壳）压在工作区之上渲染，底层壳与数据不卸载，
+ *   返回零重建；URL 深链直开也走同一覆盖层；未知子路径 splat 归位到 itinerary；
+ * - 专注子页壳（无全局/工作区 chrome）：计划资料（弹窗）、同步冲突（普通滚动）；
  * - 壳外：登录、接受邀请、公开分享、NotFound。
  * 所有路由最外层由 RouteStackRecorder 维护内存条目栈与路由切换播报。
  */
@@ -27,6 +29,13 @@ import Box from '@mui/material/Box';
 import { hasFeature, type CapabilityProfile } from '@tripatlas/core';
 import { AppShell } from './components/AppShell.js';
 import { FocusShell } from './components/PlanShell.js';
+// 计划工作区四个分区属于同一工作区：与布局一起打包、首访后保活（不再按分区懒加载整页 loading）。
+import {
+  DraftsSection,
+  ExpensesSection,
+  ItinerarySection,
+  TeamSection,
+} from './pages/PlanWorkspaceSections.js';
 import { RouteStackRecorder } from './components/RouteStackRecorder.js';
 import { useSession } from './session.js';
 import { CLOUD_CAPABILITIES, useCapabilityProfile } from './appCapabilities.js';
@@ -39,25 +48,7 @@ const PlanProfilePage = lazy(() => import('./PlanProfilePage.js').then((m) => ({
 const PlanWorkspaceLayout = lazy(() =>
   import('./pages/PlanDetailPage.js').then((m) => ({ default: m.PlanWorkspaceLayout })),
 );
-const ItinerarySection = lazy(() =>
-  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.ItinerarySection })),
-);
-const ExpensesSection = lazy(() =>
-  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.ExpensesSection })),
-);
-const TeamSection = lazy(() =>
-  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.TeamSection })),
-);
-const DraftsSection = lazy(() =>
-  import('./pages/PlanWorkspaceSections.js').then((m) => ({ default: m.DraftsSection })),
-);
 const ImportPage = lazy(() => import('./pages/ImportPage.js').then((m) => ({ default: m.ImportPage })));
-const DraftWorkspacePage = lazy(() =>
-  import('./pages/DraftWorkspacePage.js').then((m) => ({ default: m.DraftWorkspacePage })),
-);
-const ArchivePreviewPage = lazy(() =>
-  import('./pages/ArchivePreviewPage.js').then((m) => ({ default: m.ArchivePreviewPage })),
-);
 const TemplatePage = lazy(() => import('./pages/TemplatePage.js').then((m) => ({ default: m.TemplatePage })));
 const SharePage = lazy(() => import('./pages/SharePage.js').then((m) => ({ default: m.SharePage })));
 const AdminPage = lazy(() => import('./pages/AdminPage.js').then((m) => ({ default: m.AdminPage })));
@@ -85,6 +76,26 @@ function FullPageLoading(): JSX.Element {
     >
       <CircularProgress size={28} />
     </Box>
+  );
+}
+
+/**
+ * 工作区路由 chunk 加载期间的壳骨架（不是整页 spinner）：
+ * 先到工作区的 chrome（顶栏/底栏占位），内容区用局部骨架，chunk 就绪后无缝替换。
+ */
+function WorkspaceRouteFallback(): JSX.Element {
+  return (
+    <div
+      className="ta-shell ta-plan-shell ta-plan-shell--fallback"
+      aria-busy="true"
+      data-testid="plan-workspace-fallback"
+    >
+      <div className="ta-plan-fallback__bar" />
+      <div className="ta-plan-fallback__body">
+        <div className="ta-skeleton" style={{ height: 28, width: '42%', marginBottom: 14 }} />
+        <div className="ta-skeleton" style={{ height: 160 }} />
+      </div>
+    </div>
   );
 }
 
@@ -233,7 +244,7 @@ export function createOnlineRoutes(
   routes.push({
     element: (
       <RequireAuth>
-        <Suspense fallback={<FullPageLoading />}>
+        <Suspense fallback={<WorkspaceRouteFallback />}>
           <PlanWorkspaceLayout />
         </Suspense>
       </RequireAuth>
@@ -244,10 +255,13 @@ export function createOnlineRoutes(
         children: [
           { index: true, element: <WorkspaceIndexRedirect /> },
           { path: 'live', element: <WorkspaceIndexRedirect /> },
-          { path: 'itinerary', element: lazyPage(ItinerarySection) },
-          { path: 'expenses', element: lazyPage(ExpensesSection) },
-          { path: 'team', element: lazyPage(TeamSection) },
-          { path: 'drafts', element: lazyPage(DraftsSection) },
+          { path: 'itinerary', element: <ItinerarySection /> },
+          { path: 'expenses', element: <ExpensesSection /> },
+          { path: 'team', element: <TeamSection /> },
+          { path: 'drafts', element: <DraftsSection /> },
+          // 覆盖层子页：布局保持挂载并在其上渲染专注壳（不卸载工作区）；element 为空，页面由 PlanDetailPage 渲染。
+          { path: 'archives/:versionId', element: null },
+          { path: 'drafts/:draftId', element: null },
           { path: '*', element: <WorkspaceSplatRedirect /> },
         ],
       },
@@ -262,10 +276,16 @@ export function createOnlineRoutes(
       </RequireAuth>
     ),
     children: [
-      { path: '/plans/:planId/drafts/:draftId', element: focusPage('flush', DraftWorkspacePage) },
-      { path: '/plans/:planId/archives/:versionId', element: focusPage('flush', ArchivePreviewPage) },
       { path: '/plans/:planId/conflicts', element: focusPage('scroll', SyncConflictsPage) },
-      { path: '/plans/:planId/profile', element: focusPage('scroll', PlanProfilePage) },
+      // 计划资料：页面自身呈现为弹窗（PC 居中弹窗 / 手机全屏任务弹层），不再套专注子页壳
+      {
+        path: '/plans/:planId/profile',
+        element: (
+          <Suspense fallback={<FullPageLoading />}>
+            <PlanProfilePage />
+          </Suspense>
+        ),
+      },
     ],
   });
 

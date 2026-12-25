@@ -110,6 +110,63 @@ export function checkArchitecture(root = process.cwd()) {
     }
   }
 
+  // 6.5) UI 回归硬约束（布局 / 壳层 / 触控 / 状态机；每一条都对应历史回归，见 docs/ui-regression-ledger.md）
+  const cssRuleRe = /([^{}]+)\{([^{}]*)\}/g;
+  for (const file of uiFiles) {
+    const rel = relOf(file);
+    if (!rel.startsWith('packages/ui/src/online/')) continue;
+    const text = stripComments(readFileSync(file, 'utf8'));
+    if (rel.endsWith('.css')) {
+      for (const match of text.matchAll(cssRuleRe)) {
+        const selector = (match[1] ?? '').trim();
+        const body = match[2] ?? '';
+        // A. 吸顶表头不得被宿主壳覆盖为 static（否则顶部页签 / 筛选随内容滚走）
+        const selectorHint = selector.replace(/\s+/g, ' ').slice(0, 80);
+        if (/\.sidehead\b/.test(selector) && /(?:^|[;{\s])position\s*:\s*static\b/.test(body)) {
+          violations.push(
+            `${rel}: 禁止把 .sidehead 覆盖为 position:static（会破坏顶部页签/筛选吸顶）：${selectorHint}`,
+          );
+        }
+        // D. 触控尺寸不得用 !important 强改视觉尺寸：视觉尺寸与热区分层（热区用透明 ::after / padding 外扩）
+        const touchesToolbar =
+          /(#trip-actions|\.ta-editbar|\.chips\s+button|\.ta-trip-(?:map-toggle|edit-toggle|tool-btn|save-btn|cancel-btn))/.test(
+            selector,
+          );
+        const forcesSize =
+          /(?:^|;|\s)(?:min-|max-)?(?:width|height)\s*:[^;]*!important|(?:^|;|\s)padding(?:-[a-z]+)?\s*:[^;]*!important/.test(
+            body,
+          );
+        if (touchesToolbar && forcesSize) {
+          violations.push(
+            `${rel}: 行程头部工具栏 / 筛选 chip 禁止用 !important 改尺寸或内边距（用更高特异性规则 + 透明热区）：${selectorHint}`,
+          );
+        }
+      }
+      continue;
+    }
+    if (!/\.(ts|tsx)$/.test(rel)) continue;
+    // B. 键盘态只认真实文本输入：口径集中在 lib/keyboard.ts，page 里不得自写 INPUT 判定
+    if (
+      /\.keyboardOpen\b/.test(text) &&
+      !rel.endsWith('/lib/keyboard.ts') &&
+      !/\b(isTextEntry|isViewportShrunkByKeyboard)\b/.test(text)
+    ) {
+      violations.push(
+        `${rel}: 读写 keyboardOpen 必须使用 lib/keyboard.ts 的 isTextEntry / isViewportShrunkByKeyboard 判定`,
+      );
+    }
+    // C. 行内操作按钮只能进唯一操作槽 .ta-row-actions（rowActions.ts），不得各自绝对定位叠放
+    if (
+      /(ta-rec__node-act|ti-edit-row-edit)/.test(text) &&
+      !rel.endsWith('/lib/rowActions.ts') &&
+      !/\bensureRowActions\b/.test(text)
+    ) {
+      violations.push(
+        `${rel}: 卡片内操作按钮必须通过 lib/rowActions.ts 的 ensureRowActions 放入唯一 .ta-row-actions 槽`,
+      );
+    }
+  }
+
   // 6) packages/ui 只保留共享在线 UI 入口
   const uiPkg = JSON.parse(readFileSync(join(root, 'packages/ui/package.json'), 'utf8'));
   if (!uiPkg.exports || !uiPkg.exports['./online']) {

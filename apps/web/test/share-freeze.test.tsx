@@ -317,13 +317,13 @@ describe('页头导出菜单只剩「复制分享链接」', () => {
     );
 
     const trigger = await waitFor(() => screen.getByTestId('export-button'), { timeout: 10000 });
-    expect(trigger.textContent).toContain('复制分享链接（含预算）');
-    expect(trigger.getAttribute('title')).toContain('含预算');
+    expect(trigger.textContent).toBe('复制分享链接');
+    expect(trigger.getAttribute('title')).not.toContain('含预算');
     expect(trigger.getAttribute('title')).toContain('固定当前生效版本');
 
     fireEvent.click(trigger);
     expect(await screen.findByTestId('share-copy-notice')).toBeTruthy();
-    expect(await screen.findByText('已复制分享链接（含预算，固定当前生效版本）')).toBeTruthy();
+    expect(await screen.findByText('已复制分享链接')).toBeTruthy();
     expect(screen.queryByTestId('share-menu')).toBeNull();
     expect(screen.queryByTestId('copy-share-link')).toBeNull();
     expect(screen.queryByText(/下载单文件/)).toBeNull();

@@ -58,18 +58,16 @@ describe('SlidingTabList / useTabSlide', () => {
     expect(list.getAttribute('data-sliding')).toBeNull();
   });
 
-  it('内容面板按页签顺序获得方向性滑入 class，且不重挂载', () => {
+  it('内容面板切换后保持稳定的 ta-tab-panel class（不再加方向性滑入 class），且不重挂载', () => {
     const { rerender } = render(<Harness />);
     const panel = screen.getByTestId('panel');
     expect(panel.className).toBe('ta-tab-panel');
     fireEvent.click(screen.getByRole('tab', { name: 'two' }));
     expect(screen.getByTestId('panel')).toBe(panel);
-    expect(panel.className).toContain('ta-tab-panel--forward');
-    expect(panel.className).toContain('ta-tab-panel--turn-1');
+    expect(panel.className).toBe('ta-tab-panel');
     fireEvent.click(screen.getByRole('tab', { name: 'one' }));
     expect(screen.getByTestId('panel')).toBe(panel);
-    expect(panel.className).toContain('ta-tab-panel--backward');
-    expect(panel.className).toContain('ta-tab-panel--turn-0');
+    expect(panel.className).toBe('ta-tab-panel');
     rerender(<Harness />);
   });
 });

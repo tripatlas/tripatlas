@@ -193,7 +193,7 @@ describe('行程操作条地图入口', () => {
     );
   }
 
-  it('有编辑权限时地图与编辑开关同在行程操作槽；默认仅查看，点编辑后才显示保存条', async () => {
+  it('有编辑权限时地图与编辑开关同在行程操作槽；默认仅查看，点编辑后出现取消 / 保存且未修改不显示保存提示', async () => {
     const { container } = renderTab(true);
     const bar = container.querySelector('[data-testid="itinerary-map-bar"]');
     expect(bar).not.toBeNull();
@@ -204,7 +204,11 @@ describe('行程操作条地图入口', () => {
     expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
 
     fireEvent.click(toggle!);
-    expect(toggle!.getAttribute('aria-pressed')).toBe('true');
+    // 进入编辑态后工具栏改为取消 / 保存（「编辑」开关收起），保存按钮在无改动时禁用。
+    expect(bar!.querySelector('[data-testid="itinerary-edit-toggle"]')).toBeNull();
+    expect(bar!.querySelector('[data-testid="itinerary-map-toggle"]')).not.toBeNull();
+    expect(screen.getByTestId('itinerary-edit-cancel')).toBeTruthy();
+    expect((screen.getByTestId('itinerary-edit-save') as HTMLButtonElement).disabled).toBe(true);
     // 进入编辑但未修改时不常驻「已保存」提示。
     expect(screen.queryByTestId('itinerary-save-bar')).toBeNull();
 

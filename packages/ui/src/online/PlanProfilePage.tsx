@@ -8,7 +8,7 @@
  *   未保存时弹「保存并离开 / 不保存离开 / 继续编辑」；
  * - 页头只保留有冲突时的冲突徽标，不提供手动同步。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -17,9 +17,10 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
+import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
-import { PageHeader } from './components/PageHeader.js';
+import { Icon } from './components/Icon.js';
 import PlatformDatePicker from './components/PlatformDatePicker.js';
 import { SyncConflictBadge } from './components/SyncConflictEntry.js';
 import { RouteLeaveGuard } from './components/RouteLeaveGuard.js';
@@ -28,6 +29,7 @@ import { usePermissions } from './hooks/usePermissions.js';
 import { useManualPlanSync } from './hooks/useManualPlanSync.js';
 import { useBackRoute } from './hooks/useBackRoute.js';
 import { useBeforeUnloadGuard } from './hooks/useBeforeUnloadGuard.js';
+import { useIsNarrowViewport } from './hooks/useIsNarrowViewport.js';
 import {
   completeTo,
   navigateBackSafe,
@@ -48,6 +50,61 @@ const PREFERENCE_TAGS = ['自然', '美食', '温泉', '摄影', '人文', '亲�
 
 /** 住宿标准候选。 */
 const ACCOMMODATION_STANDARDS = ['经济', '舒适', '高端', '民宿'] as const;
+
+/**
+ * 计划资料弹窗框架：PC 居中弹窗、手机全屏任务弹层。
+ * 头部统一走 `.ta-sheet-head`：左上返回、标题（+副标题）、右侧冲突徽标；
+ * 底部操作条由调用方提供（只放任务动作，不放通用关闭）。
+ */
+function ProfileFrame({
+  narrow,
+  onBack,
+  backLabel,
+  subtitle,
+  conflictBadge,
+  children,
+  footer,
+}: {
+  narrow: boolean;
+  onBack: () => void;
+  backLabel: string;
+  subtitle?: string;
+  conflictBadge?: JSX.Element | null;
+  children: ReactNode;
+  footer?: ReactNode;
+}): JSX.Element {
+  return (
+    <Dialog
+      open
+      onClose={onBack}
+      fullScreen={narrow}
+      fullWidth
+      maxWidth="md"
+      className="ta-profile-dialog"
+      data-testid="profile-dialog"
+      aria-labelledby="profile-dialog-title"
+    >
+      <DialogTitle id="profile-dialog-title" className="ta-sheet-head ta-profile-head">
+        <IconButton
+          className="ta-sheet-head__close"
+          aria-label={backLabel}
+          title={backLabel}
+          onClick={onBack}
+          data-testid="profile-back"
+        >
+          <Icon name="arrow-left" size={20} />
+        </IconButton>
+        <div className="ta-profile-head__titles">
+          <h2 className="ta-profile-head__title">计划资料</h2>
+          {subtitle ? <p className="ta-profile-head__subtitle">{subtitle}</p> : null}
+        </div>
+        {conflictBadge ?? null}
+      </DialogTitle>
+      <DialogContent className="ta-profile-content">{children}</DialogContent>
+      {footer ? <DialogActions className="ta-profile-actions">{footer}</DialogActions> : null}
+    </Dialog>
+  );
+}
 
 /** 表单状态。 */
 interface FormState {
@@ -657,6 +714,8 @@ export function PlanProfilePage(): JSX.Element {
     await saveCurrent();
   };
 
+  const narrow = useIsNarrowViewport();
+
   const handleBack = (): void => {
     if (noAccess) {
       navigateBackToTarget(navigate, location, '/plans');
@@ -689,33 +748,35 @@ export function PlanProfilePage(): JSX.Element {
   /* ── 渲染 ─────────────────────────────────────────────── */
   if (noAccess) {
     return (
-      <div className="ta-page ta-page--pad" data-testid="profile-no-access">
-        <div className="ta-notice ta-notice--danger" data-testid="plan-no-access">
-          当前账号不是该计划的有效成员，无法访问计划资料。
+      <ProfileFrame narrow={narrow} onBack={handleBack} backLabel={backLabel}>
+        <div data-testid="profile-no-access">
+          <div className="ta-notice ta-notice--danger" data-testid="plan-no-access">
+            当前账号不是该计划的有效成员，无法访问计划资料。
+          </div>
+          <Button
+            component={Link}
+            to="/plans"
+            variant="contained"
+            style={{ marginTop: 14 }}
+            data-testid="plan-no-access-back"
+          >
+            回到我的计划
+          </Button>
         </div>
-        <Button
-          component={Link}
-          to="/plans"
-          variant="contained"
-          style={{ marginTop: 14 }}
-          data-testid="plan-no-access-back"
-        >
-          回到我的计划
-        </Button>
-      </div>
+      </ProfileFrame>
     );
   }
 
   if (planNotFound) {
     return (
-      <div className="ta-page ta-page--pad">
+      <ProfileFrame narrow={narrow} onBack={handleBack} backLabel={backLabel}>
         <div className="ta-notice ta-notice--info" style={{ marginBottom: 14 }}>
           计划不存在或已被删除。
         </div>
         <Button component={Link} to="/plans" variant="contained">
           回到我的计划
         </Button>
-      </div>
+      </ProfileFrame>
     );
   }
 
@@ -726,35 +787,20 @@ export function PlanProfilePage(): JSX.Element {
 
   if (transientPlanError && planError) {
     return (
-      <div className="ta-page" style={{ maxWidth: 720 }}>
-        <PageHeader
-          title="计划资料"
-          onBack={handleBack}
-          backTestId="profile-back"
-          backLabel={backLabel}
-          backAriaLabel={backLabel}
-          actions={conflictBadge}
-        />
+      <ProfileFrame narrow={narrow} onBack={handleBack} backLabel={backLabel} conflictBadge={conflictBadge}>
         <div className="ta-notice ta-notice--danger" data-testid="profile-load-error">
           加载失败：{planError.message}
         </div>
         <Button variant="contained" style={{ marginTop: 14 }} onClick={() => reloadPlan()} data-testid="profile-retry">
           重试
         </Button>
-      </div>
+      </ProfileFrame>
     );
   }
 
   if (permissionsError && permissions.error) {
     return (
-      <div className="ta-page" style={{ maxWidth: 720 }}>
-        <PageHeader
-          title="计划资料"
-          onBack={handleBack}
-          backTestId="profile-back"
-          backLabel={backLabel}
-          backAriaLabel={backLabel}
-        />
+      <ProfileFrame narrow={narrow} onBack={handleBack} backLabel={backLabel}>
         <div className="ta-notice ta-notice--danger" data-testid="profile-permissions-error">
           加载权限失败：{permissions.error.message}
         </div>
@@ -766,60 +812,80 @@ export function PlanProfilePage(): JSX.Element {
         >
           重试
         </Button>
-      </div>
+      </ProfileFrame>
     );
   }
 
   if ((loading && !plan) || waitingForPermissions || !form) {
     return (
-      <div className="ta-page" style={{ maxWidth: 720 }}>
-        <PageHeader
-          title="计划资料"
-          onBack={handleBack}
-          backTestId="profile-back"
-          backLabel={backLabel}
-          backAriaLabel={backLabel}
-        />
+      <ProfileFrame narrow={narrow} onBack={handleBack} backLabel={backLabel}>
         <div className="ta-skeleton" style={{ height: 26, width: 200, marginBottom: 12 }} />
         <div className="ta-skeleton" style={{ height: 180 }} />
-      </div>
+      </ProfileFrame>
     );
   }
 
   if (!plan) {
     return (
-      <div className="ta-page ta-page--pad">
+      <ProfileFrame narrow={narrow} onBack={handleBack} backLabel={backLabel}>
         <div className="ta-notice ta-notice--info" style={{ marginBottom: 14 }}>
           计划不存在或已被删除。
         </div>
         <Button component={Link} to="/plans" variant="contained">
           回到我的计划
         </Button>
-      </div>
+      </ProfileFrame>
     );
   }
 
   const normalizedView = normalizeForm(form);
 
   return (
-    <div className="ta-page ta-profile-page" style={{ maxWidth: 720 }}>
+    <>
       <RouteLeaveGuard
         enabled={canEdit}
         shouldBlock={() => dirtyRef.current}
         onBlocked={handleBlockedLeave}
       />
-      <PageHeader
-        title="计划资料"
+      <ProfileFrame
+        narrow={narrow}
+        onBack={handleBack}
+        backLabel={backLabel}
         {...(readOnly
           ? {}
           : { subtitle: '这些信息决定 AI 提示词的内容，也会作为行程的基准信息 —— 导入不会覆盖它们。' })}
-        onBack={handleBack}
-        backTestId="profile-back"
-        backLabel={backLabel}
-        backAriaLabel={backLabel}
-        actions={conflictBadge}
-      />
-
+        conflictBadge={conflictBadge}
+        footer={
+          readOnly ? (
+            <Button variant="outlined" onClick={handleBack} data-testid="profile-close">
+              关闭
+            </Button>
+          ) : (
+            <>
+              <Button variant="text" disabled={busy} onClick={handleSkip} data-testid="profile-skip">
+                {skipLabel}
+              </Button>
+              <Button
+                variant="outlined"
+                disabled={busy}
+                onClick={() => void handleSaveStay()}
+                data-testid="profile-save-stay"
+              >
+                仅保存
+              </Button>
+              <Button
+                variant="contained"
+                className="ta-profile-actions__primary"
+                disabled={busy}
+                onClick={() => void handlePrimary()}
+                data-testid="profile-save"
+              >
+                {primaryLabel}
+              </Button>
+            </>
+          )
+        }
+      >
       {readOnly ? (
         <div className="ta-card ta-profile-readonly" style={{ padding: 20 }} data-testid="profile-readonly">
           <dl className="ta-profile-readonly__list">
@@ -869,7 +935,7 @@ export function PlanProfilePage(): JSX.Element {
           </dl>
         </div>
       ) : (
-        <div className="ta-card" style={{ padding: 20 }}>
+        <div className="ta-profile-form-card">
           <div style={{ display: 'grid', gap: 16 }}>
             <TextField
               label="计划名称"
@@ -1017,36 +1083,9 @@ export function PlanProfilePage(): JSX.Element {
               已保存。
             </div>
           ) : null}
-
-          <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
-            <Button
-              variant="contained"
-              disabled={busy}
-              onClick={() => void handlePrimary()}
-              data-testid="profile-save"
-              sx={{ minHeight: 42 }}
-            >
-              {primaryLabel}
-            </Button>
-            <Button
-              variant="outlined"
-              disabled={busy}
-              onClick={() => void handleSaveStay()}
-              data-testid="profile-save-stay"
-            >
-              仅保存
-            </Button>
-            <Button
-              variant="text"
-              disabled={busy}
-              onClick={handleSkip}
-              data-testid="profile-skip"
-            >
-              {skipLabel}
-            </Button>
-          </div>
         </div>
       )}
+      </ProfileFrame>
 
       <Dialog
         open={leaveDialogOpen}
@@ -1083,7 +1122,7 @@ export function PlanProfilePage(): JSX.Element {
           </Button>
         </DialogActions>
       </Dialog>
-    </div>
+    </>
   );
 }
 

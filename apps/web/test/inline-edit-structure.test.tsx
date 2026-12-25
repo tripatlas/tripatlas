@@ -52,6 +52,7 @@ const {
   ADD_PLACE_INPUT_TESTID,
   ADD_PLACE_SLOT_TESTID,
   ADD_PLACE_TESTID,
+  ADD_SEGMENT_TESTID,
   EDIT_ROW_TESTID,
 } = await import('@tripatlas/ui/online');
 const { SEGMENT_MODES } = await import('@tripatlas/core/constants');
@@ -168,7 +169,7 @@ describe('结构级就地编辑', () => {
     const card = container.querySelector('article.daycard[data-d="2"]')!;
     const addButton = within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID);
     expect(addButton.textContent).toBe('添加地点');
-    expect(addButton.querySelector('svg')).not.toBeNull();
+    expect(addButton.classList.contains('ti-edit-add')).toBe(true);
     expect(addButton.getAttribute('aria-label')).toBe('给第 2 天添加地点');
     expect(addButton.getAttribute('title')).toBe('添加地点');
     fireEvent.click(addButton);
@@ -206,6 +207,72 @@ describe('结构级就地编辑', () => {
     const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
     expect(freshCard.querySelector('[data-live-group="morning"]')?.textContent).toContain('崇圣寺三塔');
     expect(freshCard.querySelector('[data-live-group="evening"]')?.textContent ?? '').not.toContain('崇圣寺三塔');
+  });
+
+  it('添加地点（未定）落在当天最后一家住宿之前，且不自动生成交通段', async () => {
+    const { container } = renderTab();
+
+    const card = container.querySelector('article.daycard[data-d="1"]')!;
+    const segmentsBefore = card.querySelectorAll('.livenode[data-kind="segment"]').length;
+    fireEvent.click(within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID));
+    fireEvent.change(screen.getByTestId(ADD_PLACE_INPUT_TESTID), { target: { value: '喜洲古镇' } });
+    fireEvent.click(screen.getByTestId(ADD_PLACE_CONFIRM_TESTID));
+
+    // 第 1 天：长水机场(上午) → 听松客栈(下午入住) → 喜洲古镇(未定，插在晚间回客栈之前) → 听松客栈(晚上)。
+    expect(spotTexts(container, 1)).toEqual(['长水机场', '听松客栈', '喜洲古镇', '听松客栈']);
+    const freshCard = container.querySelector('article.daycard[data-d="1"]')!;
+    expect(freshCard.querySelectorAll('.livenode[data-kind="segment"]').length).toBe(segmentsBefore);
+  });
+
+  it('只有相邻地点之间没有交通时才出现「＋交通」胶囊；提交只进编辑草稿，不自动落库', async () => {
+    const { saveItineraryVersion } = await import('../src/services/http/onlineApi');
+    const saveCallsBefore = vi.mocked(saveItineraryVersion).mock.calls.length;
+    const { container } = renderTab();
+
+    const card = container.querySelector('article.daycard[data-d="1"]')!;
+    const segmentsBefore = card.querySelectorAll('.livenode[data-kind="segment"]').length;
+    const pills = card.querySelectorAll(`[data-testid="${ADD_SEGMENT_TESTID}"]`);
+    // 长水机场 → 听松客栈 之间没有交通段；同一客栈的两次到访之间不出现入口。
+    expect(pills.length).toBe(1);
+    expect(pills[0]!.getAttribute('aria-label')).toBe('在长水机场与听松客栈之间添加交通');
+    fireEvent.click(pills[0]!);
+
+    const panel = await screen.findByTestId('add-segment-panel');
+    expect(panel.textContent).toContain('长水机场 → 听松客栈');
+    fireEvent.click(screen.getByTestId('add-segment-submit'));
+    await waitFor(() => expect(screen.queryByTestId('add-segment-panel')).toBeNull());
+
+    const fresh = container.querySelector('article.daycard[data-d="1"]')!;
+    expect(fresh.querySelectorAll('.livenode[data-kind="segment"]').length).toBe(segmentsBefore + 1);
+    expect(fresh.textContent).toContain('打车');
+    // 已有交通后该处不再显示「＋交通」胶囊。
+    expect(
+      container.querySelector('article.daycard[data-d="1"]')!.querySelectorAll(`[data-testid="${ADD_SEGMENT_TESTID}"]`).length,
+    ).toBe(0);
+    expect(vi.mocked(saveItineraryVersion).mock.calls.length).toBe(saveCallsBefore);
+  });
+
+  it('添加地点后的提示条带「加交通」快捷动作，点开即可给新地点补交通', async () => {
+    const { container } = renderTab();
+
+    const card = container.querySelector('article.daycard[data-d="2"]')!;
+    const segmentsBefore = card.querySelectorAll('.livenode[data-kind="segment"]').length;
+    fireEvent.click(within(card as HTMLElement).getByTestId(ADD_PLACE_TESTID));
+    fireEvent.change(screen.getByTestId(ADD_PLACE_INPUT_TESTID), { target: { value: '喜洲古镇' } });
+    fireEvent.click(screen.getByTestId(ADD_PLACE_CONFIRM_TESTID));
+
+    const notice = await screen.findByTestId('itinerary-added-place-notice');
+    expect(notice.textContent).toContain('已添加「喜洲古镇」到第 2 天');
+    fireEvent.click(screen.getByTestId('itinerary-add-segment-quick'));
+
+    const panel = await screen.findByTestId('add-segment-panel');
+    expect(panel.textContent).toContain('洱海生态廊道 → 喜洲古镇');
+    fireEvent.click(screen.getByTestId('add-segment-submit'));
+    await waitFor(() => expect(screen.queryByTestId('add-segment-panel')).toBeNull());
+
+    const freshCard = container.querySelector('article.daycard[data-d="2"]')!;
+    expect(freshCard.querySelectorAll('.livenode[data-kind="segment"]').length).toBe(segmentsBefore + 1);
+    expect(freshCard.textContent).toContain('打车');
   });
 
   it('点地点编辑图标 → 右侧详情栏；改名称 → 行程上的 chip 立刻跟着变', async () => {
@@ -313,6 +380,72 @@ describe('结构级就地编辑', () => {
     expect(screen.getByTestId('place-detail-panel')).toBeTruthy();
   });
 
+  it('交通详情：字段顺序与外部一致；方式下拉保留自定义说明；耗时/费用可就地编辑，非法输入回滚并提示', async () => {
+    const { container } = renderTab();
+    const segmentEdit = container.querySelector(
+      `.mini[data-segment-id="s1"] [data-testid="${EDIT_ROW_TESTID}"]`,
+    ) as HTMLElement;
+    fireEvent.click(segmentEdit);
+    const panel = (): HTMLElement => screen.getByTestId('segment-detail-panel');
+    const flush = async (): Promise<void> => {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+
+    // 字段顺序：方式 → 怎么走 → 耗时 → 费用 → 特别提醒 → 线路。
+    const orderedIds = Array.from(panel().querySelectorAll<HTMLElement>('[data-testid^="segment-edit-"]'))
+      .map((el) => el.getAttribute('data-testid'))
+      .filter((id): id is string => id !== null && id !== 'segment-edit-mode' && !id.endsWith('-error'));
+    expect(orderedIds.slice(0, 4)).toEqual([
+      'segment-edit-how',
+      'segment-edit-duration',
+      'segment-edit-cost',
+      'segment-edit-alert',
+    ]);
+
+    // 自定义「怎么走」后切换方式：自定义说明保留。
+    const how = within(panel()).getByTestId('segment-edit-how') as HTMLInputElement;
+    fireEvent.change(how, { target: { value: '打车去机场再飞' } });
+    fireEvent.blur(how);
+    await flush();
+    const modeSelect = within(panel()).getByTestId('segment-edit-mode');
+    fireEvent.change(modeSelect, { target: { value: 'rail' } });
+    await flush();
+    expect((within(panel()).getByTestId('segment-edit-how') as HTMLInputElement).value).toBe('打车去机场再飞');
+    expect(modeSelect).toHaveProperty('value', 'rail');
+    expect(container.querySelector('.mini[data-segment-id="s1"]')?.textContent).toContain('火车');
+
+    // 耗时：正整数分钟生效，视图出现「约 1 小时 30 分钟」。
+    const duration = within(panel()).getByTestId('segment-edit-duration') as HTMLInputElement;
+    fireEvent.change(duration, { target: { value: '90' } });
+    fireEvent.keyDown(duration, { key: 'Enter' });
+    await flush();
+    expect(container.querySelector('.mini[data-segment-id="s1"]')?.textContent).toContain('1 小时 30 分钟');
+
+    // 耗时非法 → 回滚并就近提示。
+    const durationInput = within(panel()).getByTestId('segment-edit-duration') as HTMLInputElement;
+    fireEvent.change(durationInput, { target: { value: '1.5' } });
+    fireEvent.blur(durationInput);
+    await flush();
+    expect((within(panel()).getByTestId('segment-edit-duration') as HTMLInputElement).value).toBe('90');
+    expect(panel().textContent).toContain('耗时请填正整数分钟');
+
+    // 费用：80-120/组 生效且带 /组；非法输入回滚。
+    const cost = within(panel()).getByTestId('segment-edit-cost') as HTMLInputElement;
+    fireEvent.change(cost, { target: { value: '80-120/组' } });
+    fireEvent.keyDown(cost, { key: 'Enter' });
+    await flush();
+    expect(container.querySelector('.mini[data-segment-id="s1"]')?.textContent).toContain('/组');
+    expect((within(panel()).getByTestId('segment-edit-cost') as HTMLInputElement).value).toBe('80-120/组');
+    const costAgain = within(panel()).getByTestId('segment-edit-cost') as HTMLInputElement;
+    fireEvent.change(costAgain, { target: { value: '120-80' } });
+    fireEvent.blur(costAgain);
+    await flush();
+    expect((within(panel()).getByTestId('segment-edit-cost') as HTMLInputElement).value).toBe('80-120/组');
+    expect(panel().textContent).toContain('费用区间上限不能小于下限');
+  });
+
   it('手机窄屏：添加地点与详情面板都改为底部抽屉并显示拖拽条', async () => {
     stubNarrowViewport();
     const { container } = renderTab();
@@ -358,6 +491,8 @@ describe('结构级就地编辑', () => {
     const writer = renderTab();
     expect(writer.container.querySelectorAll(`[data-testid="${EDIT_ROW_TESTID}"]`).length).toBeGreaterThan(0);
     expect(writer.container.querySelectorAll(`[data-testid="${ADD_PLACE_TESTID}"]`).length).toBeGreaterThan(0);
-    expect(screen.getByTestId('itinerary-edit-toggle').getAttribute('aria-pressed')).toBe('true');
+    // 编辑态工具栏显示取消 / 保存，不再显示「编辑」开关。
+    expect(screen.getByTestId('itinerary-edit-save')).toBeTruthy();
+    expect(screen.queryByTestId('itinerary-edit-toggle')).toBeNull();
   });
 });

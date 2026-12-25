@@ -8,7 +8,7 @@
 import { useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
 import {
   OnlineAuthProvider,
   OnlineServicesProvider,
@@ -222,6 +222,149 @@ describe('计划工作区持久壳', () => {
     expect(plans.getPlanRecord).toHaveBeenCalledTimes(1);
     expect(members.listMembers).toHaveBeenCalled();
     expect(itinerary.getItineraryBundle).toHaveBeenCalledTimes(1);
+  });
+
+  it('分区保活：切走的分区隐藏 + inert 且不卸载，切回恢复滚动位置并重新校验数据', async () => {
+    const listExpenses = vi.fn(async () => []);
+    const listExpensesAll = vi.fn(async () => []);
+    const listMembers = vi.fn(async () => [OWNER_MEMBER]);
+    const services = makeServices({
+      expenses: {
+        listExpenses,
+        listExpensesAll,
+      } as unknown as OnlineServices['expenses'],
+      members: {
+        listMembers,
+      } as unknown as OnlineServices['members'],
+    });
+    renderWorkspace(services);
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
+    );
+
+    const body = document.getElementById('ta-plan-body') as HTMLElement;
+    const itineraryHost = document.querySelector('[data-testid="trip-render-host"]')!;
+    const itineraryPanel = document.querySelector('[data-tab-panel="itinerary"]') as HTMLElement;
+    expect(itineraryPanel.hasAttribute('hidden')).toBe(false);
+    expect(itineraryPanel.hasAttribute('inert')).toBe(false);
+    body.scrollTop = 320;
+
+    fireEvent.click(screen.getByTestId('detail-tab-expenses'));
+    await waitFor(() =>
+      expect(document.querySelector('[data-tab-panel="expenses"]')).toBeTruthy(),
+    );
+    const expensesPanel = document.querySelector('[data-tab-panel="expenses"]') as HTMLElement;
+    expect(document.querySelector('[data-tab-panel="itinerary"]')).toBe(itineraryPanel);
+    expect(itineraryPanel.hasAttribute('hidden')).toBe(true);
+    expect(itineraryPanel.hasAttribute('inert')).toBe(true);
+    expect(expensesPanel.hasAttribute('hidden')).toBe(false);
+    expect(body.scrollTop).toBe(0);
+    // 切走的分区保持挂载：行程宿主未被卸载重建。
+    expect(document.querySelector('[data-testid="trip-render-host"]')).toBe(itineraryHost);
+    await waitFor(() => expect(listExpensesAll).toHaveBeenCalled());
+    const expenseLoads = listExpenses.mock.calls.length + listExpensesAll.mock.calls.length;
+    body.scrollTop = 80;
+
+    // 切到团队再回行程：恢复行程当时的滚动位置。
+    fireEvent.click(screen.getByTestId('detail-tab-team'));
+    await waitFor(() => expect(screen.getByTestId('member-row-mem_owner')).toBeTruthy());
+    expect(expensesPanel.hasAttribute('hidden')).toBe(true);
+    expect(expensesPanel.hasAttribute('inert')).toBe(true);
+    fireEvent.click(screen.getByTestId('detail-tab-itinerary'));
+    await waitFor(() =>
+      expect(document.querySelector('[data-tab-panel="itinerary"]')?.hasAttribute('hidden')).toBe(false),
+    );
+    expect(body.scrollTop).toBe(320);
+    expect(document.querySelector('[data-testid="trip-render-host"]')).toBe(itineraryHost);
+
+    // 切回记账：恢复记账的滚动位置，并重新校验数据（保活不保留过期数据）。
+    fireEvent.click(screen.getByTestId('detail-tab-expenses'));
+    await waitFor(() =>
+      expect(document.querySelector('[data-tab-panel="expenses"]')?.hasAttribute('hidden')).toBe(false),
+    );
+    expect(body.scrollTop).toBe(80);
+    expect(document.querySelector('[data-tab-panel="expenses"]')).toBe(expensesPanel);
+    await waitFor(() =>
+      expect(listExpenses.mock.calls.length + listExpensesAll.mock.calls.length).toBeGreaterThan(
+        expenseLoads,
+      ),
+    );
+  });
+
+  it('覆盖层子页：进入存档预览时工作区不卸载且底层 inert，返回后覆盖层关闭并静默回填', async () => {
+    const archive = {
+      ...makeVersion(undefined, 3),
+      id: 'arc_overlay',
+      kind: 'version',
+      archive_kind: 'named',
+      archive_name: '出发前定稿',
+      is_active: false,
+    };
+    const baseServices = makeServices();
+    const getItineraryBundle = vi.fn(async () => {
+      const version = makeVersion();
+      return { versions: [version], active: version, activeDetail: version };
+    });
+    const getVersionDetail = vi.fn(async () => archive);
+    const listArchives = vi.fn(async () => [archive]);
+    const services = makeServices({
+      itinerary: {
+        ...baseServices.itinerary,
+        getItineraryBundle,
+        getVersionDetail,
+        listArchives,
+      } as unknown as OnlineServices['itinerary'],
+    });
+    render(
+      <OnlineAuthProvider auth={AUTH}>
+        <SessionProvider>
+          <OnlineServicesProvider services={services}>
+            <MemoryRouter initialEntries={['/plans/plan_edit/itinerary']}>
+              <RoutesWithProbe />
+              <Link data-testid="test-open-archive" to="/plans/plan_edit/archives/arc_overlay">
+                打开存档预览
+              </Link>
+            </MemoryRouter>
+          </OnlineServicesProvider>
+        </SessionProvider>
+      </OnlineAuthProvider>,
+    );
+    await waitFor(() =>
+      expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
+    );
+    const workspace = screen.getByTestId('plan-workspace');
+    const host = document.querySelector('[data-testid="trip-render-host"]')!;
+    const header = document.querySelector('[data-testid="plan-workspace-header"]') as HTMLElement;
+    const main = document.getElementById('ta-plan-body') as HTMLElement;
+    const bundleCallsBefore = getItineraryBundle.mock.calls.length;
+
+    fireEvent.click(screen.getByTestId('test-open-archive'));
+    const overlay = await screen.findByTestId('plan-overlay');
+    expect(overlay.getAttribute('data-overlay-kind')).toBe('archive');
+    await waitFor(() => expect(screen.getByTestId('archive-preview-page')).toBeTruthy());
+    expect(screen.getByTestId('archive-preview-title').textContent).toContain('出发前定稿');
+    // 工作区保持挂载（同一 DOM 节点），底层 chrome 不可交互/不可聚焦，文档切到专注态。
+    expect(screen.getByTestId('plan-workspace')).toBe(workspace);
+    expect(document.querySelector('[data-testid="trip-render-host"]')).toBe(host);
+    expect(header.hasAttribute('inert')).toBe(true);
+    expect(main.hasAttribute('inert')).toBe(true);
+    expect(document.body.dataset.planShell).toBe('focus');
+    expect(document.querySelector('[data-tab-panel="itinerary"]')?.hasAttribute('hidden')).toBe(false);
+    await waitFor(() => expect(overlay.contains(document.activeElement)).toBe(true));
+
+    fireEvent.click(await screen.findByTestId('archive-preview-back'));
+    await waitFor(() => expect(screen.queryByTestId('plan-overlay')).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId('location-probe').dataset.pathname).toBe('/plans/plan_edit/itinerary'),
+    );
+    expect(screen.getByTestId('plan-workspace')).toBe(workspace);
+    expect(document.querySelector('[data-testid="trip-render-host"]')).toBe(host);
+    expect(header.hasAttribute('inert')).toBe(false);
+    expect(main.hasAttribute('inert')).toBe(false);
+    expect(document.body.dataset.planShell).toBe('workspace');
+    // 关闭覆盖层后静默回填（重新拉取 bundle，不切整页 loading 骨架）。
+    await waitFor(() => expect(getItineraryBundle.mock.calls.length).toBeGreaterThan(bundleCallsBefore));
+    expect(screen.queryByTestId('plan-loading')).toBeNull();
   });
 
   it('空行程仍提供资料/删除/同步入口；桌面更多菜单按顺序与分组渲染、关闭时无菜单项', async () => {

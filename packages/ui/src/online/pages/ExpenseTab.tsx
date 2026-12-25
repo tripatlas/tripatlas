@@ -13,9 +13,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
-import { BackDialog as Dialog } from '../components/BackOverlays.js';
+import { BackDialog as Dialog, BackDrawer as Drawer } from '../components/BackOverlays.js';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Snackbar from '@mui/material/Snackbar';
@@ -30,7 +31,9 @@ import { ExpenseForm } from '../components/ExpenseForm.js';
 import { ReceiptDialog } from '../components/ReceiptDialog.js';
 import { SettlementPanel } from '../components/SettlementPanel.js';
 import { EmptyState } from '../components/EmptyState.js';
+import Icon from '../components/Icon.js';
 import { useAsyncData } from '../hooks/useAsyncData.js';
+import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import { useRefreshOnFocus, useSyncPortRefresh } from '../hooks/useRefreshOnFocus.js';
 import { useTabSlide } from '../hooks/useTabSlide.js';
 import { buildReturnState } from '../lib/navigation.js';
@@ -55,10 +58,12 @@ export interface ExpenseTabProps {
   plan: Plan;
   /** 权限。 */
   permissions: Permissions;
+  /** 当前分区是否可见（保活面板隐藏时为 false）；从隐藏切回可见时重新校验账务数据。 */
+  active?: boolean;
 }
 
 /** 记账 Tab。 */
-export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.Element {
+export function ExpenseTab({ planId, plan, permissions, active = true }: ExpenseTabProps): JSX.Element {
   const services = useOnlineServices();
   const location = useLocation();
   // 团队优先：有团队视图权限时默认就落在「团队账单」
@@ -67,6 +72,10 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
   const [categoryFilter, setCategoryFilter] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
+  const closeExpenseForm = (): void => {
+    setEditing(null);
+    setFormOpen(false);
+  };
   const [receiptExpense, setReceiptExpense] = useState<Expense | null>(null);
   const [undoExpenseId, setUndoExpenseId] = useState<string | null>(null);
   /** 写操作失败提示（Snackbar）。 */
@@ -102,6 +111,8 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
   const conflictsEnabled = plan.sync_bound === true;
   useRefreshOnFocus(refreshExpensesAndConflicts, conflictsEnabled);
   useSyncPortRefresh(refreshExpensesAndConflicts, conflictsEnabled);
+  // 保活面板从其它分区切回时重新校验（在行程里「记一笔」后切到记账页也能看到最新数据）。
+  useActiveRefresh(active, refreshExpensesAndConflicts);
   const { data: members, error: membersError } = useAsyncData<Member[]>(
     () => services.members.listMembers(planId),
     [planId, services],
@@ -636,47 +647,102 @@ export function ExpenseTab({ planId, plan, permissions }: ExpenseTabProps): JSX.
         }}
       />
 
-      <Dialog
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        maxWidth="sm"
-        fullWidth
-        fullScreen={isMobile}
-        className={isMobile ? 'ta-expense-dialog' : undefined}
-      >
-        <DialogTitle>{editing ? '编辑账单' : '记一笔'}</DialogTitle>
-        {/*
-          【为什么补 padding-top，而且写成重复类名】
-          MUI 自带一条 `.MuiDialogTitle-root + .MuiDialogContent-root{padding-top:0}`
-          （优先级 0,2,0），是给「标题 + 纯文本」准备的。这里第一行是 outlined
-          输入框，浮动标签会向上溢出输入框 9px；padding-top 为 0 时它正好落在
-          DialogContent 的裁剪区之外，标签被切掉一半。重复类名把优先级提到
-          0,3,0，才能稳定压过 MUI 那条规则。
-        */}
-        <DialogContent
-          sx={{
-            '&.MuiDialogContent-root.MuiDialogContent-root': {
-              pt: 1.5,
-              px: { xs: 2, sm: 3 },
-              pb: { xs: 0, sm: 3 },
-            },
+      {isMobile ? (
+        /* 手机端「记一笔」：统一为底部抽屉（大号 bottom sheet）——与节点记一笔 / 编辑地点 / 添加地点同一交互语言：
+           顶部拖动条、左上返回、内容区滚动、底部固定操作条、点遮罩或系统返回关闭。 */
+        <Drawer
+          anchor="bottom"
+          open={formOpen}
+          onClose={closeExpenseForm}
+          PaperProps={{
+            className: 'ta-expense-drawer',
+            role: 'dialog',
+            'aria-modal': true,
+            'aria-labelledby': 'expense-dialog-heading',
           }}
         >
-          <ExpenseForm
-            members={teamMembers}
-            initial={editing}
-            defaultPayerId={permissions.myMemberId}
-            budgetItems={version?.data.budget_items ?? []}
-            defaultDate={defaultOccurredOn}
-            dayDates={dayDates}
-            onSubmit={(expense) => void handleCreate(expense)}
-            onCancel={() => {
-              setEditing(null);
-              setFormOpen(false);
+          <div className="ta-sheet-handle" aria-hidden="true" />
+          <DialogTitle className="ta-expense-dialog__title">
+            <IconButton
+              className="ta-expense-dialog__close"
+              aria-label={editing ? '返回并关闭编辑账单' : '返回'}
+              title="返回"
+              onClick={closeExpenseForm}
+              data-testid="expense-dialog-close"
+            >
+              <Icon name="arrow-left" size={20} />
+            </IconButton>
+            <span className="ta-expense-dialog__heading" id="expense-dialog-heading">
+              {editing ? '编辑账单' : '记一笔'}
+            </span>
+          </DialogTitle>
+          <DialogContent
+            className="ta-expense-dialog__content"
+            sx={{ '&.MuiDialogContent-root.MuiDialogContent-root': { pt: 0, px: 0, pb: 0 } }}
+          >
+            <ExpenseForm
+              members={teamMembers}
+              initial={editing}
+              defaultPayerId={permissions.myMemberId}
+              budgetItems={version?.data.budget_items ?? []}
+              defaultDate={defaultOccurredOn}
+              dayDates={dayDates}
+              onSubmit={(expense) => void handleCreate(expense)}
+              onCancel={closeExpenseForm}
+            />
+          </DialogContent>
+        </Drawer>
+      ) : (
+        <Dialog
+          open={formOpen}
+          onClose={closeExpenseForm}
+          maxWidth="sm"
+          fullWidth
+          className="ta-expense-dialog-desktop"
+        >
+          <DialogTitle className="ta-expense-dialog__title">
+            <IconButton
+              className="ta-expense-dialog__close"
+              aria-label={editing ? '返回并关闭编辑账单' : '返回'}
+              title="返回"
+              onClick={closeExpenseForm}
+              data-testid="expense-dialog-close"
+            >
+              <Icon name="arrow-left" size={20} />
+            </IconButton>
+            <span className="ta-expense-dialog__heading">{editing ? '编辑账单' : '记一笔'}</span>
+          </DialogTitle>
+          {/*
+            【为什么重复类名】
+            MUI 自带一条 `.MuiDialogTitle-root + .MuiDialogContent-root{padding-top:0}`
+            （优先级 0,2,0），是给「标题 + 纯文本」准备的。这里第一行是 outlined
+            输入框，浮动标签会向上溢出输入框 9px；padding-top 为 0 时它正好落在
+            DialogContent 的裁剪区之外，标签被切掉一半。重复类名把优先级提到
+            0,3,0，才能稳定压过 MUI 那条规则。
+          */}
+          <DialogContent
+            className="ta-expense-dialog__content"
+            sx={{
+              '&.MuiDialogContent-root.MuiDialogContent-root': {
+                pt: 1.5,
+                px: 3,
+                pb: 0,
+              },
             }}
-          />
-        </DialogContent>
-      </Dialog>
+          >
+            <ExpenseForm
+              members={teamMembers}
+              initial={editing}
+              defaultPayerId={permissions.myMemberId}
+              budgetItems={version?.data.budget_items ?? []}
+              defaultDate={defaultOccurredOn}
+              dayDates={dayDates}
+              onSubmit={(expense) => void handleCreate(expense)}
+              onCancel={closeExpenseForm}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

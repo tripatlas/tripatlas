@@ -6,9 +6,10 @@
  */
 import type { ShareLinkMeta } from '@tripatlas/core/contracts/domain';
 
-export const COPY_BUDGET_SHARE_LABEL = '复制分享链接（含预算）';
+export const COPY_BUDGET_SHARE_LABEL = '复制分享链接';
+/** 一键复制的说明：预算范围在分享管理页（链接配置标签）里展示，不再堆在按钮和提示里。 */
 export const COPY_BUDGET_SHARE_EXPLANATION =
-  '含预算、固定当前生效版本、任何持链接者可查看；无可用链接时会新建公开链接。';
+  '固定当前生效版本，任何持链接者可查看；无可用链接时会新建公开链接。';
 
 export function isReusableBudgetShareLink(
   link: ShareLinkMeta,

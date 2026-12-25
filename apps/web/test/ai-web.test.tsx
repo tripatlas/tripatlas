@@ -3,7 +3,7 @@
  * 个人管理配置 / 测试 / 清除 → 管理员配置 → 平台内生成 → 草稿评审 → 采纳首版。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { App } from '../src/App';
 import { router } from '../src/App';
@@ -213,7 +213,12 @@ describe('平台内 AI · Web 流程', () => {
     expect(screen.getByTestId('draft-mode-itinerary').getAttribute('aria-selected')).toBe('true');
     expect(screen.getByTestId('draft-itinerary-pane')).toBeTruthy();
     expect(screen.getByTestId('draft-workspace-status').textContent).toBe('待应用');
-    expect(screen.getByTestId('draft-privacy-hint').textContent).toContain('仅自己可见');
+    // 草稿可见范围由同步状态异步解析（初始为本机，账号生效后变为「仅自己可见」）。
+    // 背景草稿分区保活后也会渲染同名提示，这里限定在当前草稿工作台内。
+    const draftPane = within(screen.getByTestId('draft-workspace'));
+    await waitFor(() =>
+      expect(draftPane.getByTestId('draft-privacy-hint').textContent).toContain('仅自己可见'),
+    );
     const actions = await waitFor(() => {
       const dock = screen.getByTestId('draft-workspace-actions');
       expect(dock.querySelector('[data-testid="draft-apply-open"]')).not.toBeNull();

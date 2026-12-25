@@ -142,7 +142,7 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     });
   });
 
-  it('注入按钮带 data-ti-edit / data-ta-overlay，不在 .spot / .mini 内部；与 inlineEdit 点击不冲突', async () => {
+  it('注入按钮带 data-ti-edit / data-ta-overlay，位于卡片右上角共享操作槽且不在 .spot 内；与 inlineEdit 点击不冲突', async () => {
     const trip = buildReferenceTrip();
     const nodes = buildLiveNodes(trip);
     const segment = nodes.find((node) => node.kind === 'segment' && (node.modes?.length ?? 0) > 0)!;
@@ -169,9 +169,20 @@ describe('RecordOverlay · 筛选重画与面板', () => {
     });
     expect(button.getAttribute('data-ti-edit')).toBe('rec');
     expect(button.getAttribute('data-ta-overlay')).toBe('act');
-    expect(button.closest('.spot, .mini')).toBeNull();
-    // 按钮与交通卡是兄弟（在 `.noderow` 里），点按钮不会触发地图聚焦
+    // 记一笔固定为节点行（noderow）的最后一列，位于正文/卡片右侧；不在可点击的 .spot 内，
+    // 也不进入卡片内的编辑/定位操作槽（分列两栏，不会互相叠压）。
     expect(button.parentElement?.classList.contains('noderow')).toBe(true);
+    expect(button.parentElement?.classList.contains('ta-row-actions')).toBe(false);
+    expect(button.closest('.spot')).toBeNull();
+    const editButton = await waitFor(() => {
+      const hit = host.querySelector<HTMLButtonElement>(
+        `[data-live-node="${segment.key}"] [data-testid="ti-edit-row-edit"]`,
+      );
+      expect(hit).not.toBeNull();
+      return hit!;
+    });
+    expect(editButton.closest('.ta-row-actions')).not.toBeNull();
+    expect(editButton.parentElement).not.toBe(button.parentElement);
 
     fireEvent.click(button);
     await waitFor(() => {

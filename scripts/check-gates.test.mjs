@@ -54,6 +54,51 @@ describe('架构门禁自测', () => {
     assert.ok(violations.some((item) => item.includes('禁止硬编码颜色')));
   });
 
+  it('UI 回归硬约束：拦截吸顶被覆盖、!important 改工具栏尺寸、自写键盘判定与绕过操作槽', () => {
+    const root = makeRoot();
+    writeArchitectureBaseline(root);
+    // 干净基线 + 合规写法全部放行。
+    write(
+      root,
+      'packages/ui/src/online/styles/good.css',
+      '.sidehead{position:sticky;top:0}\n.ta-editbar .ta-trip-save-btn{height:32px}\n',
+    );
+    write(
+      root,
+      'packages/ui/src/online/pages/Good.tsx',
+      [
+        "import { isTextEntry } from '../lib/keyboard.js';",
+        'export const f = (root: HTMLElement) => { root.dataset.keyboardOpen = isTextEntry(null) ? "true" : ""; };',
+        "export { ensureRowActions } from '../lib/rowActions.js';",
+        'export const cls = "ta-rec__node-act";',
+      ].join('\n') + '\n',
+    );
+    assert.deepEqual(checkArchitecture(root), []);
+
+    // 坏样例：吸顶被覆盖 + 工具栏 !important；自写 keyboardOpen 判定；记一笔按钮绕过 rowActions。
+    write(
+      root,
+      'packages/ui/src/online/styles/bad.css',
+      [
+        '.ta-plan-shell .sidehead{position:static;}',
+        '.ta-shell .chips button{height:44px !important;}',
+        '.ta-editbar .ta-trip-edit-toggle{min-height:32px !important;}',
+      ].join('\n') + '\n',
+    );
+    write(root, 'packages/ui/src/online/pages/BadKeyboard.tsx', "export const open = (el: HTMLElement) => { el.dataset.keyboardOpen = 'true'; };\n");
+    write(
+      root,
+      'packages/ui/src/online/components/BadRecord.tsx',
+      "export const c = 'ta-rec__node-act';\n",
+    );
+    const violations = checkArchitecture(root);
+    assert.ok(violations.some((item) => item.includes('position:static') && item.includes('.sidehead')));
+    assert.ok(violations.some((item) => item.includes('禁止用 !important') && item.includes('.chips button')));
+    assert.ok(violations.some((item) => item.includes('禁止用 !important') && item.includes('.ta-editbar')));
+    assert.ok(violations.some((item) => item.includes('keyboardOpen') && item.includes('lib/keyboard.ts')));
+    assert.ok(violations.some((item) => item.includes('ensureRowActions') && item.includes('.ta-row-actions')));
+  });
+
   it('禁止共享 UI 直接调用浏览器 API 与移动端自行创建壳', () => {
     const root = makeRoot();
     writeArchitectureBaseline(root);
