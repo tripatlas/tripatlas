@@ -1,6 +1,7 @@
 /**
  * 同步协议 v1：协议协商、绑定会话、逐操作推送、keyset 拉取、快照与冲突解决。
  */
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import supertest from 'supertest';
 
@@ -149,7 +150,10 @@ describe('同步协议 v1 API', () => {
     expect(protocol.body['mergeRulesVersion']).toBe(SYNC_MERGE_RULES_VERSION);
     expect(protocol.body['minClientVersion']).toBe('0.1.0');
     expect(typeof protocol.body['serverVersion']).toBe('string');
-    expect(protocol.body['serverVersion']).not.toBe('0.3.1');
+    const rootPackageVersion = (
+      JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version: string }
+    ).version;
+    expect(protocol.body['serverVersion']).toBe(rootPackageVersion);
     expect(protocol.body['quota']['max_ops']).toBeGreaterThan(0);
 
     const compatible = await api().get('/api/sync/v1/protocol?protocol_version=1&merge_rules_version=1&client_version=0.1.0');
