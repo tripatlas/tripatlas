@@ -54,7 +54,7 @@ export class TripOpScopeError extends Error {
 }
 
 const GLOBAL_OPS = new Set(['setTitle', 'setSummary', 'addSummary', 'setReminders', 'addReminder', 'setExtras']);
-const DAY_LEVEL_OPS = new Set(['setDayTitle', 'setSlotText', 'setMeal', 'setDayNote', 'addStep', 'setNight', 'replaceDay']);
+const DAY_LEVEL_OPS = new Set(['setDayTitle', 'setSlotText', 'setSlotOverview', 'setMeal', 'setDayNote', 'addStep', 'setNight', 'replaceDay']);
 const STEP_OPS = new Set(['setStepDo', 'setStepSlot', 'removeStep', 'setStepMove', 'setStepMoveMode']);
 const PLACE_OPS = new Set(['setPlaceName', 'setPlaceCoords', 'updatePlace', 'removePlace', 'upsertPlace']);
 

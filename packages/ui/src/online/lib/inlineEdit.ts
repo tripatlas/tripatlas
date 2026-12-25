@@ -24,7 +24,6 @@
  * 且回调里先 `disconnect` 再改 DOM 后重连，避免自己触发的变更形成死循环。
  */
 
-import { effectiveStepSlot, type Trip, type TripSlot, type TripStep } from '@tripatlas/core';
 import { describeEid, EID_ATTRIBUTE } from '@tripatlas/core/renderer';
 import type { TripData } from '@tripatlas/core/types';
 import {
@@ -52,21 +51,6 @@ export const ADD_PLACE_NOTE_TESTID = 'ti-edit-add-note-input';
 
 /** 文字级编辑输入框 `data-testid`。 */
 export const TEXT_INPUT_TESTID = 'ti-edit-text-input';
-
-/** 多步骤时段逐步骤编辑器容器 `data-testid`。 */
-export const SLOT_STEPS_EDITOR_TESTID = 'ti-edit-slot-editor';
-
-/** 多步骤时段每一步的输入框 `data-testid`（另带 `data-step-id`）。 */
-export const SLOT_STEP_INPUT_TESTID = 'ti-edit-slot-step';
-
-/** 多步骤时段逐步骤编辑器的保存按钮 `data-testid`。 */
-export const SLOT_STEP_SAVE_TESTID = 'ti-edit-slot-save';
-
-/** 多步骤时段逐步骤编辑器的取消按钮 `data-testid`。 */
-export const SLOT_STEP_CANCEL_TESTID = 'ti-edit-slot-cancel';
-
-/** 多步骤时段逐步骤编辑器的错误提示 `data-testid`。 */
-export const SLOT_STEP_ERROR_TESTID = 'ti-edit-slot-error';
 
 /** 行内「+ 备注」按钮 `data-testid`。 */
 export const DAY_NOTE_ADD_TESTID = 'ti-edit-add-note';
@@ -101,18 +85,10 @@ const DRAGGABLE_ATTRIBUTE = 'data-ti-edit-draggable';
 /** 拖动中 chip 的临时 class（`ti-edit-*` 前缀，避免与渲染器样式撞车）。 */
 const DRAGGING_CLASS = 'ti-edit-dragging';
 
-/** 逐步骤提交的一项：步骤 id 与它的新正文。 */
-export interface StepTextCommit {
-  stepId: string;
-  do: string;
-}
-
 /** 本模块的事件回调（全部由宿主翻译成 `TripData` 变换）。 */
 export interface InlineEditHandlers {
   /** 文字级提交（`Enter` / 失焦）。 */
   onTextCommit: (eid: string, text: string) => void;
-  /** 多步骤时段逐步骤编辑的批量提交（一次应用，一条撤销记录）。 */
-  onStepTextsCommit?: (updates: StepTextCommit[]) => void;
   /** 同一天内重排地点。 */
   onReorder: (dayNo: number, fromIndex: number, toIndex: number) => void;
   /** 同一天内按稳定地点 key 重排（优先于 onReorder，不受合成地点影响）。 */
@@ -135,8 +111,6 @@ export interface AttachInlineEditOptions extends InlineEditHandlers {
   enabled: boolean;
   /** 取当前渲染所用数据（回调里读**最新**值，禁止缓存）。 */
   getData: () => TripData | null;
-  /** 取当前作者态行程（多步骤时段总览据此展开逐步骤编辑；不传时退回单文本编辑）。 */
-  getTrip?: () => Trip | null;
 }
 
 /** 拖拽源的描述。 */
@@ -204,33 +178,6 @@ const NOTE_ACTION_STYLE =
   'font:inherit;font-size:12px;line-height:18px;padding:2px 12px;border-radius:8px;' +
   'border:1px solid color-mix(in srgb, currentColor 55%, transparent);background:transparent;' +
   'color:inherit;cursor:pointer;';
-
-/** 多步骤时段逐步骤编辑器容器外观（嵌在 `.livebody` 内，替换被隐藏的总览段）。 */
-const SLOT_EDITOR_STYLE =
-  'min-width:0;width:100%;margin-top:4px;padding:8px 10px;background:var(--soft);border-radius:10px;' +
-  'display:grid;gap:6px;box-sizing:border-box;';
-
-/** 多步骤时段逐步骤编辑器标题外观。 */
-const SLOT_TITLE_STYLE = 'font-size:13px;font-weight:600;line-height:1.4;';
-
-/** 多步骤时段逐步骤编辑器说明 / 步骤标签外观。 */
-const SLOT_HINT_STYLE = 'font-size:12px;line-height:1.45;opacity:.75;';
-
-/** 多步骤时段每一步输入框外观（自动增高，贴近正文排版）。 */
-const SLOT_TEXTAREA_STYLE =
-  'font:inherit;font-size:13px;line-height:1.55;color:var(--body-ink);background:var(--card);' +
-  'border:1px solid color-mix(in srgb, var(--air) 55%, var(--card));border-radius:8px;' +
-  'padding:6px 8px;width:100%;min-height:34px;resize:none;overflow:hidden;box-sizing:border-box;outline:none;';
-
-/** 多步骤时段逐步骤编辑器错误提示外观。 */
-const SLOT_ERROR_STYLE = 'font-size:12px;line-height:1.45;color:var(--warn-ink);';
-
-/** 时段 key → 中文标签。 */
-const SLOT_LABELS: Readonly<Record<TripSlot, string>> = {
-  morning: '上午',
-  afternoon: '下午',
-  evening: '晚上',
-};
 
 /**
  * 取「文字宿主的上一级元素」——也就是要被 `<input>` 原地替换掉的那个节点。
@@ -362,13 +309,6 @@ export function attachInlineEdit(
     textarea: HTMLTextAreaElement;
     originalNote: string;
     hiddenHost: HTMLElement | null;
-    previousDisplay: string;
-  } | null = null;
-  let activeSlotEditor: {
-    dayNo: number;
-    slot: TripSlot;
-    editor: HTMLElement;
-    host: HTMLElement;
     previousDisplay: string;
   } | null = null;
   let observer: MutationObserver | null = null;
@@ -527,243 +467,10 @@ export function attachInlineEdit(
   /** 用「断开 → 装饰 → 重连」跑一次装饰。 */
   const decorateSafely = (): void => {
     if (disposed) return;
-    if (activeSlotEditor && !activeSlotEditor.editor.isConnected) activeSlotEditor = null;
     const reconnectNeeded = observer !== null;
     if (observer) observer.disconnect();
     decorate();
     if (reconnectNeeded) reconnect();
-  };
-
-  /** 关闭多步骤时段的逐步骤编辑器并恢复被隐藏的总览段。 */
-  const closeSlotEditor = (): void => {
-    const current = activeSlotEditor;
-    if (!current) return;
-    activeSlotEditor = null;
-    current.editor.remove();
-    if (current.host.isConnected) current.host.style.display = current.previousDisplay;
-  };
-
-  /**
-   * 打开多步骤时段的「逐步骤编辑器」：每个步骤一个输入框，保存时把有变化的步骤一次性提交。
-   *
-   * 时段总览是把多个步骤用「；」拼成的合成文案；多步骤时不再整段替换，
-   * 而是分别编辑每一步的 `do`，避免拆分回填时复用旧文案或重复。
-   *
-   * @param anchor 时段总览节点（`[data-eid="day:N:slot:<slot>"]`）
-   * @param dayNo 行程日
-   * @param slot 时段 key
-   * @param steps 该时段的步骤（按行程顺序）
-   * @returns 是否已打开（或聚焦到已有编辑器）
-   */
-  const openSlotStepsEditor = (
-    anchor: Element,
-    dayNo: number,
-    slot: TripSlot,
-    steps: readonly TripStep[],
-  ): boolean => {
-    const current = activeSlotEditor;
-    if (current) {
-      if (!current.editor.isConnected) {
-        activeSlotEditor = null;
-      } else if (current.dayNo === dayNo && current.slot === slot) {
-        current.editor.querySelector<HTMLTextAreaElement>(`[data-testid="${SLOT_STEP_INPUT_TESTID}"]`)?.focus();
-        return true;
-      } else {
-        closeSlotEditor();
-      }
-    }
-    if (activeInput?.isConnected) activeInput.blur();
-    const host = textHostOf(anchor);
-    const parent = host?.parentElement;
-    if (!host || !parent) return false;
-
-    const label = SLOT_LABELS[slot];
-    const errorId = 'ti-edit-slot-error';
-    const editor = document.createElement('div');
-    editor.className = 'ti-edit-slot-editor';
-    editor.setAttribute('data-testid', SLOT_STEPS_EDITOR_TESTID);
-    editor.setAttribute(INJECTED_ATTRIBUTE, 'slot-editor');
-    editor.setAttribute('data-day-no', String(dayNo));
-    editor.setAttribute('data-slot', slot);
-    editor.setAttribute('role', 'group');
-    editor.setAttribute('aria-label', `编辑${label}安排`);
-    editor.style.cssText = SLOT_EDITOR_STYLE;
-
-    const title = document.createElement('div');
-    title.textContent = `编辑${label}安排`;
-    title.style.cssText = SLOT_TITLE_STYLE;
-    editor.appendChild(title);
-
-    const hint = document.createElement('div');
-    hint.textContent = `共 ${steps.length} 步，每步分开修改，保存后一起生效。`;
-    hint.style.cssText = SLOT_HINT_STYLE;
-    editor.appendChild(hint);
-
-    // 错误提示元素先创建、在步骤字段之后插入，便于输入框在编辑时清掉校验态。
-    const error = document.createElement('div');
-    error.id = errorId;
-    error.setAttribute('data-testid', SLOT_STEP_ERROR_TESTID);
-    error.setAttribute('role', 'alert');
-    error.style.cssText = SLOT_ERROR_STYLE;
-    error.hidden = true;
-
-    const data = options.getData();
-    const inputs: HTMLTextAreaElement[] = [];
-    const initialValues: string[] = [];
-    const grow = (input: HTMLTextAreaElement): void => {
-      input.style.height = 'auto';
-      if (input.scrollHeight > 0) input.style.height = `${Math.max(input.scrollHeight, 34)}px`;
-    };
-    for (let index = 0; index < steps.length; index += 1) {
-      const step = steps[index] as TripStep;
-      const initial = String(step.do ?? '');
-      const placeName = data?.places.find((place) => place.key === step.place)?.name ?? step.place ?? '';
-      const field = document.createElement('div');
-      field.style.cssText = 'display:grid;gap:4px;min-width:0;';
-      const fieldId = `${errorId}-${dayNo}-${slot}-${index}`;
-      const stepLabel = document.createElement('label');
-      stepLabel.htmlFor = fieldId;
-      stepLabel.textContent = `第 ${index + 1} 步${placeName ? ` · ${placeName}` : ''}`;
-      stepLabel.style.cssText = SLOT_HINT_STYLE;
-      const input = document.createElement('textarea');
-      input.id = fieldId;
-      input.rows = 1;
-      input.value = initial;
-      input.className = 'ti-edit-slot-step-input';
-      input.setAttribute('data-testid', SLOT_STEP_INPUT_TESTID);
-      input.setAttribute(INJECTED_ATTRIBUTE, 'slot-step-input');
-      input.setAttribute('data-step-id', step.id);
-      input.setAttribute('aria-describedby', errorId);
-      input.style.cssText = SLOT_TEXTAREA_STYLE;
-      input.addEventListener('input', () => {
-        grow(input);
-        // 用户开始修正后立刻撤销校验态，错误提示随之收起；再次保存时重新校验。
-        input.removeAttribute('aria-invalid');
-        error.hidden = true;
-        error.textContent = '';
-      });
-      input.addEventListener('keydown', (event: KeyboardEvent) => {
-        // 只阻断冒泡到行程根节点；输入法组合中的 Enter 用于上屏，不提交。
-        event.stopPropagation();
-        if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
-        event.preventDefault();
-        if (index < inputs.length - 1) {
-          const next = inputs[index + 1];
-          next?.focus();
-          next?.select?.();
-        } else {
-          finish(true);
-        }
-      });
-      field.appendChild(stepLabel);
-      field.appendChild(input);
-      editor.appendChild(field);
-      inputs.push(input);
-      initialValues.push(initial.trim());
-    }
-
-    editor.appendChild(error);
-
-    const actions = document.createElement('div');
-    actions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
-    const saveButton = document.createElement('button');
-    saveButton.type = 'button';
-    saveButton.textContent = '保存';
-    saveButton.setAttribute('data-testid', SLOT_STEP_SAVE_TESTID);
-    saveButton.setAttribute(INJECTED_ATTRIBUTE, 'slot-save');
-    saveButton.style.cssText = `${NOTE_ACTION_STYLE}font-weight:600;`;
-    const cancelButton = document.createElement('button');
-    cancelButton.type = 'button';
-    cancelButton.textContent = '取消';
-    cancelButton.setAttribute('data-testid', SLOT_STEP_CANCEL_TESTID);
-    cancelButton.setAttribute(INJECTED_ATTRIBUTE, 'slot-cancel');
-    cancelButton.style.cssText = NOTE_ACTION_STYLE;
-    // 按下按钮时不让 textarea 先失焦（否则 click 前就提交/关闭了）。
-    for (const button of [saveButton, cancelButton]) {
-      for (const type of ['mousedown', 'pointerdown'] as const) {
-        button.addEventListener(type, (event) => event.preventDefault());
-      }
-    }
-    saveButton.addEventListener('click', (event) => {
-      event.preventDefault();
-      finish(true);
-    });
-    cancelButton.addEventListener('click', (event) => {
-      event.preventDefault();
-      finish(false);
-    });
-    actions.appendChild(saveButton);
-    actions.appendChild(cancelButton);
-    editor.appendChild(actions);
-
-    // 编辑器内部点击/输入不参与根节点的事件分派（避免被当成行程正文点击）。
-    for (const type of ['click', 'mousedown', 'pointerdown', 'input', 'keyup', 'keypress'] as const) {
-      editor.addEventListener(type, (event) => event.stopPropagation());
-    }
-    // 失焦保存：焦点移到编辑器外时保存；字段间切换与点击按钮不触发。
-    editor.addEventListener('focusout', (event: FocusEvent) => {
-      const next = event.relatedTarget;
-      if (next instanceof Node && editor.contains(next)) return;
-      finish(true);
-    });
-
-    const showError = (message: string, invalid: HTMLTextAreaElement | null): void => {
-      error.textContent = message;
-      error.hidden = false;
-      for (const input of inputs) input.removeAttribute('aria-invalid');
-      if (invalid) {
-        invalid.setAttribute('aria-invalid', 'true');
-        invalid.focus();
-      }
-    };
-
-    function finish(commit: boolean): void {
-      if (activeSlotEditor?.editor !== editor) return;
-      if (!commit) {
-        closeSlotEditor();
-        return;
-      }
-      const values = inputs.map((input) => input.value.trim());
-      const emptyIndex = values.findIndex((value) => value === '');
-      if (emptyIndex >= 0) {
-        showError('步骤正文不能为空', inputs[emptyIndex] ?? null);
-        return;
-      }
-      const updates: StepTextCommit[] = [];
-      for (let index = 0; index < steps.length; index += 1) {
-        const value = values[index] ?? '';
-        if (value !== initialValues[index]) {
-          updates.push({ stepId: (steps[index] as TripStep).id, do: value });
-        }
-      }
-      if (updates.length === 0) {
-        closeSlotEditor();
-        return;
-      }
-      try {
-        options.onStepTextsCommit?.(updates);
-      } catch (failure) {
-        // 数据层拒绝（如步骤已过期）：保留用户输入和编辑器，就近显示原因。
-        showError(
-          failure instanceof Error && failure.message ? failure.message : '保存失败，请稍后重试',
-          null,
-        );
-        return;
-      }
-      closeSlotEditor();
-    }
-
-    const previousDisplay = host.style.display;
-    host.style.display = 'none';
-    parent.insertBefore(editor, host.nextSibling);
-    activeSlotEditor = { dayNo, slot, editor, host, previousDisplay };
-    for (const input of inputs) grow(input);
-    const first = inputs[0];
-    first?.focus();
-    if (first && typeof first.setSelectionRange === 'function') {
-      first.setSelectionRange(first.value.length, first.value.length);
-    }
-    return true;
   };
 
   /**
@@ -773,7 +480,6 @@ export function attachInlineEdit(
    * @param eid 锚点
    */
   const startTextEdit = (anchor: Element, eid: string): void => {
-    if (activeSlotEditor) closeSlotEditor();
     if (activeInput) {
       if (activeInput.isConnected) return;
       activeInput = null;
@@ -878,7 +584,6 @@ export function attachInlineEdit(
    * @param host 已存在的备注条元素（无备注时为 `null`，编辑器追加到日卡片底部）
    */
   const openNoteEditor = (dayNo: number, host: HTMLElement | null): void => {
-    if (activeSlotEditor) closeSlotEditor();
     if (activeNote) closeNoteEditor();
     if (activeInput) activeInput.blur();
     const card = root.querySelector<HTMLElement>(`article.daycard[data-d="${dayNo}"]`);
@@ -1000,17 +705,6 @@ export function attachInlineEdit(
       }
       openNoteEditor(dayNo, anchorEl);
       return;
-    }
-    const slotMatch = /^day:(\d+):slot:([a-z]+)$/.exec(eid);
-    if (slotMatch && options.onStepTextsCommit && options.getTrip) {
-      const dayNo = Number(slotMatch[1]);
-      const slot = slotMatch[2] as TripSlot;
-      // v1 作者态的 `days` 按下标对应天数（没有 `day_no` 字段）。
-      const day = dayNo >= 1 ? options.getTrip()?.days[dayNo - 1] : undefined;
-      if (day && slot in SLOT_LABELS) {
-        const steps = day.steps.filter((_, index) => effectiveStepSlot(day, index) === slot);
-        if (steps.length > 1 && openSlotStepsEditor(anchor, dayNo, slot, steps)) return;
-      }
     }
     startTextEdit(anchor, eid);
   };
@@ -1693,7 +1387,6 @@ export function attachInlineEdit(
       observer = null;
     }
     closeNoteEditor();
-    closeSlotEditor();
     if (activeInput) {
       activeInput.remove();
       activeInput = null;

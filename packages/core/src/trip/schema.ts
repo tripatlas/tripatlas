@@ -121,6 +121,15 @@ export const TRIP_JSON_SCHEMA: Record<string, unknown> = {
         properties: {
           title: { type: 'string' },
           note: { type: 'string' },
+          slot_overviews: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              morning: { type: 'string' },
+              afternoon: { type: 'string' },
+              evening: { type: 'string' },
+            },
+          },
           steps: {
             type: 'array',
             items: {

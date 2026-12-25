@@ -159,7 +159,6 @@ interface SelectedSegment {
  * @param props 见 {@link ItineraryCanvasProps}
  */
 export function ItineraryCanvas({
-  trip,
   data,
   canEdit,
   onApply,
@@ -185,7 +184,6 @@ export function ItineraryCanvas({
 }: ItineraryCanvasProps): JSX.Element {
   const innerHostRef = useRef<HTMLDivElement | null>(null);
   const hostRef = hostRefProp ?? innerHostRef;
-
   const [selected, setSelected] = useState<SelectedPlace | null>(null);
   const [selectedSegment, setSelectedSegment] = useState<SelectedSegment | null>(null);
   const [addPlaceDay, setAddPlaceDay] = useState<number | null>(null);
@@ -194,8 +192,6 @@ export function ItineraryCanvas({
   /** 事件委托层与弹层回调总是读到当帧最新的数据与提交函数。 */
   const dataRef = useRef(data);
   dataRef.current = data;
-  const tripRef = useRef(trip);
-  tripRef.current = trip;
   const applyRef = useRef(onApply);
   applyRef.current = onApply;
 
@@ -231,16 +227,8 @@ export function ItineraryCanvas({
     const detach = attachInlineEdit(host, {
       enabled: true,
       getData: () => dataRef.current,
-      getTrip: () => tripRef.current,
       onTextCommit: (eid, text) =>
         applyRef.current((current) => applyTripOps(current, opsForTextEdit(current, eid, text))),
-      onStepTextsCommit: (updates) =>
-        applyRef.current((current) =>
-          applyTripOps(
-            current,
-            updates.map((item) => ({ op: 'setStepDo' as const, step_id: item.stepId, do: item.do })),
-          ),
-        ),
       onReorder: (dayNo, fromIndex, toIndex) => {
         try {
           applyRef.current((current) =>

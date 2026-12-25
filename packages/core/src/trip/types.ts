@@ -139,6 +139,11 @@ export interface TripNight {
 export interface TripDay {
   title: string;
   steps: TripStep[];
+  /**
+   * 可选时段总览文案（按上午/下午/晚上覆盖由步骤自动拼接的总览）：
+   * 有值时直接作为该时段总览渲染，空串表示不显示总览；未设置时沿用步骤文案拼接。
+   */
+  slot_overviews?: Partial<Record<TripSlot, string>>;
   meals?: Partial<Record<TripMealSlot, TripMeal>>;
   /** 当晚住宿；最后一晚不要给。 */
   night?: TripNight;

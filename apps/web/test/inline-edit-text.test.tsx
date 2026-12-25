@@ -10,7 +10,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('../src/services/http/onlineApi', () => {
   let seq = 0;
@@ -50,11 +50,6 @@ const {
   DAY_NOTE_ADD_TESTID,
   DAY_NOTE_DELETE_TESTID,
   DAY_NOTE_INPUT_TESTID,
-  SLOT_STEPS_EDITOR_TESTID,
-  SLOT_STEP_CANCEL_TESTID,
-  SLOT_STEP_ERROR_TESTID,
-  SLOT_STEP_INPUT_TESTID,
-  SLOT_STEP_SAVE_TESTID,
   TEXT_INPUT_TESTID,
 } = await import('@tripatlas/ui/online');
 const {
@@ -377,7 +372,7 @@ describe('文字级就地编辑', () => {
   });
 });
 
-/** 渲染第 1 天上午有两个步骤的行程（总览是合并文案「飞往大理；逛洱海生态廊道」）。 */
+/** 渲染第 1 天上午有两个步骤的行程（总览是步骤文案拼接「飞往大理；逛洱海生态廊道」）。 */
 function renderMultiStepTab() {
   const trip = buildEditTripV1();
   trip.days[0]!.steps.splice(1, 0, {
@@ -395,15 +390,15 @@ function renderMultiStepTab() {
   return { ...utils, trip, version, shell };
 }
 
-/** 打开第 1 天上午时段的逐步骤编辑器。 */
-function openMorningStepsEditor(container: HTMLElement): HTMLTextAreaElement[] {
+/** 打开第 1 天上午时段总览的文字编辑框。 */
+function openMorningOverview(container: HTMLElement): HTMLTextAreaElement {
   fireEvent.click(textHostOfEid(container, 'day:1:slot:morning'));
   fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
-  return screen.getAllByTestId(SLOT_STEP_INPUT_TESTID) as HTMLTextAreaElement[];
+  return screen.getByTestId(TEXT_INPUT_TESTID) as HTMLTextAreaElement;
 }
 
-describe('多步骤时段逐步骤编辑', () => {
-  it('时段总览不再整段替换：按步骤展开输入框，保存只提交改动的步骤', async () => {
+describe('时段总览就地编辑（与步骤正文解耦）', () => {
+  it('多步骤时段仍编辑一整段总览：改成「1」后只显示 1，不拼步骤也不自动补地点括号', async () => {
     vi.useFakeTimers();
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
@@ -411,29 +406,20 @@ describe('多步骤时段逐步骤编辑', () => {
     const host = textHostOfEid(container, 'day:1:slot:morning');
     expect(host.textContent).toBe('飞往大理；逛洱海生态廊道');
 
-    fireEvent.click(host);
-    fireEvent.click(screen.getByTestId('ti-inline-edit-trigger'));
-    // 多步骤不再出现把合并文案整段编辑的单个输入框。
+    const input = openMorningOverview(container);
+    expect(input.value).toBe('飞往大理；逛洱海生态廊道');
+    fireEvent.change(input, { target: { value: '1' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
     expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
-    const editor = screen.getByTestId(SLOT_STEPS_EDITOR_TESTID);
-    expect(editor.getAttribute('data-slot')).toBe('morning');
-    const inputs = screen.getAllByTestId(SLOT_STEP_INPUT_TESTID) as HTMLTextAreaElement[];
-    // 每步输入框初值是各自的步骤正文，不是合并文案。
-    expect(inputs.map((input) => input.value)).toEqual(['飞往大理', '逛洱海生态廊道']);
-    expect(inputs.map((input) => input.getAttribute('data-step-id'))).toEqual(['s1', 's1b']);
-    expect(editor.textContent).toContain('第 1 步 · 长水机场');
-    expect(editor.textContent).toContain('第 2 步 · 洱海生态廊道');
-
-    // 只改第二步：第一步保持原值，旧文案不会残留在末尾（新增地点名后缀由编译器按步骤地点补全）。
-    fireEvent.change(inputs[1]!, { target: { value: '逛大理古城' } });
-    fireEvent.click(screen.getByTestId(SLOT_STEP_SAVE_TESTID));
-
-    expect(screen.queryByTestId(SLOT_STEPS_EDITOR_TESTID)).toBeNull();
-    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe(
-      '飞往大理；逛大理古城（洱海生态廊道）',
-    );
-    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).not.toContain('逛洱海生态廊道');
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('1');
+    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).not.toContain('（');
     expect(textHostOfEid(container, 'day:1:slot:afternoon').textContent).toBe('入住客栈');
+    // 节点卡片按地点展示，不受时段总览改写影响。
+    expect(container.querySelector('.daycard[data-d="1"] .spot[data-key="p3"]')).not.toBeNull();
+    expect(container.querySelector('.daycard[data-d="1"] .spot[data-key="p3"]')?.textContent).toContain(
+      '洱海生态廊道',
+    );
 
     await act(async () => {
       vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
@@ -441,71 +427,57 @@ describe('多步骤时段逐步骤编辑', () => {
     await flushAsync();
     expect(saveMock).toHaveBeenCalledTimes(1);
     const savedTrip = saveMock.mock.calls[0]![0].trip;
+    expect(savedTrip?.days[0]?.slot_overviews?.morning).toBe('1');
     expect(savedTrip?.days[0]?.steps.map((step) => step.do)).toEqual([
       '飞往大理',
-      '逛大理古城',
+      '逛洱海生态廊道',
       '入住客栈',
       '古城夜游',
     ]);
   });
 
-  it('保存时校验空步骤并就近报错；回车依次跳步、最后一步回车提交，取消不写入', () => {
+  it('总览允许留空：清空后该时段总览段落消失、不回落拼接旧文案，步骤与地点卡片仍在', async () => {
     vi.useFakeTimers();
     const saveMock = vi.mocked(saveItineraryVersion);
     saveMock.mockClear();
     const { container } = renderMultiStepTab();
-    const before = textHostOfEid(container, 'day:1:slot:morning').textContent;
-    const inputs = openMorningStepsEditor(container);
+    const input = openMorningOverview(container);
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
 
-    // 清空第一步保存 → 保持编辑器打开、就近显示校验错误并聚焦该输入框。
-    fireEvent.change(inputs[0]!, { target: { value: '   ' } });
-    fireEvent.click(screen.getByTestId(SLOT_STEP_SAVE_TESTID));
-    expect(screen.getByTestId(SLOT_STEPS_EDITOR_TESTID)).toBeTruthy();
-    const error = screen.getByTestId(SLOT_STEP_ERROR_TESTID);
-    expect(error.hidden).toBe(false);
-    expect(error.textContent).toBe('步骤正文不能为空');
-    expect(inputs[0]!.getAttribute('aria-invalid')).toBe('true');
-    expect(document.activeElement).toBe(inputs[0]);
+    expect(screen.queryByTestId(TEXT_INPUT_TESTID)).toBeNull();
+    expect(container.querySelector('[data-eid="day:1:slot:morning"]')).toBeNull();
+    expect(container.querySelector('[data-eid="day:1:slot:afternoon"]')?.textContent).toBe('入住客栈');
+    const card = container.querySelector('.daycard[data-d="1"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('洱海生态廊道');
+    expect(card?.querySelector('.spot[data-key="p3"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('飞往大理；逛洱海生态廊道');
 
-    // 补回第一步：输入即清掉校验态；回车先跳到第二步，不提交。
-    fireEvent.input(inputs[0]!, { target: { value: '飞往大理' } });
-    expect(error.hidden).toBe(true);
-    expect(inputs[0]!.getAttribute('aria-invalid')).toBeNull();
-    fireEvent.keyDown(inputs[0]!, { key: 'Enter' });
-    expect(document.activeElement).toBe(inputs[1]);
-    expect(screen.getByTestId(SLOT_STEPS_EDITOR_TESTID)).toBeTruthy();
-    expect(inputs[0]!.getAttribute('aria-invalid')).toBeNull();
-
-    // 修改第二步但点取消：不写入任何变更。
-    fireEvent.change(inputs[1]!, { target: { value: '不保存的改动' } });
-    fireEvent.click(screen.getByTestId(SLOT_STEP_CANCEL_TESTID));
-    expect(screen.queryByTestId(SLOT_STEPS_EDITOR_TESTID)).toBeNull();
-    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe(before);
-    expect(saveMock).not.toHaveBeenCalled();
-
-    // 再次打开，改第二步后在该步回车：直接保存。
-    const reopened = openMorningStepsEditor(container);
-    fireEvent.change(reopened[1]!, { target: { value: '逛大理古城' } });
-    fireEvent.keyDown(reopened[1]!, { key: 'Enter' });
-    expect(screen.queryByTestId(SLOT_STEPS_EDITOR_TESTID)).toBeNull();
-    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe(
-      '飞往大理；逛大理古城（洱海生态廊道）',
-    );
+    await act(async () => {
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+    });
+    await flushAsync();
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    const savedTrip = saveMock.mock.calls[0]![0].trip;
+    expect(savedTrip?.days[0]?.slot_overviews?.morning).toBe('');
+    expect(savedTrip?.days[0]?.steps.map((step) => step.do)).toEqual([
+      '飞往大理',
+      '逛洱海生态廊道',
+      '入住客栈',
+      '古城夜游',
+    ]);
   });
 
-  it('失焦到编辑器外按保存处理，点击保存按钮不会先把编辑器关掉', () => {
-    vi.useFakeTimers();
+  it('总览里的分号与括号按用户原文保留，不拆分、不剥离只改整段描述', async () => {
     const { container } = renderMultiStepTab();
-    const inputs = openMorningStepsEditor(container);
-    fireEvent.change(inputs[1]!, { target: { value: '逛大理古城' } });
-    // 焦点在编辑器内部（如从第一步切到第二步或点保存按钮）不触发保存。
-    fireEvent.focusOut(inputs[1]!, { relatedTarget: inputs[0] });
-    expect(screen.getByTestId(SLOT_STEPS_EDITOR_TESTID)).toBeTruthy();
-    // 焦点移到编辑器外：保存并关闭。
-    fireEvent.focusOut(inputs[1]!, { relatedTarget: document.body });
-    expect(screen.queryByTestId(SLOT_STEPS_EDITOR_TESTID)).toBeNull();
-    expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe(
-      '飞往大理；逛大理古城（洱海生态廊道）',
-    );
+    const input = openMorningOverview(container);
+    fireEvent.change(input, { target: { value: '先去古城；再去洱海（带伞）' } });
+    fireEvent.blur(input);
+
+    await waitFor(() => {
+      expect(textHostOfEid(container, 'day:1:slot:morning').textContent).toBe('先去古城；再去洱海（带伞）');
+    });
+    expect(container.querySelector('[data-eid="day:1:slot:afternoon"]')?.textContent).toBe('入住客栈');
   });
 });

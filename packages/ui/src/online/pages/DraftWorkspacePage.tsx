@@ -131,7 +131,6 @@ export function DraftWorkspacePage(): JSX.Element {
   const [discarding, setDiscarding] = useState(false);
   const [discardError, setDiscardError] = useState('');
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [inactiveDismissed, setInactiveDismissed] = useState(false);
   const [noWriteDismissed, setNoWriteDismissed] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [jumpFocus, setJumpFocus] = useState<{
@@ -188,7 +187,6 @@ export function DraftWorkspacePage(): JSX.Element {
     setArchivesShowAuto(false);
     setDiscardConfirm(false);
     setNotice(null);
-    setInactiveDismissed(false);
     setJumpFocus(null);
     setDraft(null);
     setTrip(null);
@@ -1154,20 +1152,6 @@ export function DraftWorkspacePage(): JSX.Element {
           ) : (
             '草稿已保存'
           )}
-        </FloatingNotice>
-        <FloatingNotice
-          open={!actionable && !inactiveDismissed}
-          tone={statusLabel === '已过期' ? 'danger' : 'info'}
-          autoHideMs={0}
-          onClose={() => setInactiveDismissed(true)}
-          closeTestId="draft-inactive-notice-close"
-          testId="draft-inactive-notice"
-        >
-          {statusLabel === '已过期'
-            ? '草稿已过期，不能再编辑或应用；可返回草稿列表查看或丢弃。'
-            : statusLabel === '已应用'
-              ? '草稿已应用到当前行程，当前显示为只读留档。'
-              : '草稿已丢弃，当前显示为只读留档。'}
         </FloatingNotice>
         <FloatingNotice
           open={actionable && !permissions.can('itinerary:write') && !noWriteDismissed}

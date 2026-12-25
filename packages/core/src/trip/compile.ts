@@ -366,9 +366,17 @@ export function normalizeTrip(raw: Trip, plan: TripPlanContext): Trip {
         ...(n.note?.trim() ? { note: n.note.trim() } : {}),
       };
     }
+    const slotOverviews: Partial<Record<TripSlot, string>> = {};
+    if (day.slot_overviews && typeof day.slot_overviews === 'object') {
+      for (const slot of SLOT_ORDER) {
+        const value = day.slot_overviews[slot];
+        if (typeof value === 'string') slotOverviews[slot] = value.trim();
+      }
+    }
     return {
       title: typeof day.title === 'string' ? day.title.trim() : '',
       steps,
+      ...(Object.keys(slotOverviews).length > 0 ? { slot_overviews: slotOverviews } : {}),
       ...(Object.keys(meals).length > 0 ? { meals } : {}),
       ...(night ? { night } : {}),
       ...(day.note?.trim() ? { note: day.note.trim() } : {}),
@@ -863,10 +871,16 @@ export function compileTrip(rawTrip: Trip, plan: TripPlanContext): CompileTripRe
     // 组装 v2 日
     const date = addDaysIso(plan.date_from, d);
     const title = day.title || `第 ${dayNo} 天`;
+    const overviews = day.slot_overviews;
+    const slotOrJoined = (slot: TripSlot): string => {
+      const overview = overviews?.[slot];
+      if (overview !== undefined) return overview;
+      return slotTexts[slot].length > 0 ? slotTexts[slot].join('；') : '';
+    };
     const slots: Record<DaySlotKey, string> = {
-      morning: slotTexts.morning.length > 0 ? slotTexts.morning.join('；') : '',
-      afternoon: slotTexts.afternoon.length > 0 ? slotTexts.afternoon.join('；') : '',
-      evening: slotTexts.evening.length > 0 ? slotTexts.evening.join('；') : '',
+      morning: slotOrJoined('morning'),
+      afternoon: slotOrJoined('afternoon'),
+      evening: slotOrJoined('evening'),
     };
     const momentOf = (item: TimelineDraft): number => {
       if (item.time) {

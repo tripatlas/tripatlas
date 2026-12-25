@@ -102,6 +102,50 @@ describe('行程语义操作 applyTripOps', () => {
     expect(single.days[0]?.steps[0]?.do).toBe('坐高铁；再打车去酒店');
   });
 
+  it('setSlotOverview 与 opsForTextEdit 只改时段总览一段描述：可含分号、可留空，不改步骤也不自动补地点', () => {
+    const base = golden();
+    const before = JSON.stringify(base);
+    const beforeSteps = JSON.stringify(base.days[0]?.steps);
+    const ops = opsForTextEdit(base, 'day:1:slot:afternoon', '1');
+    expect(ops).toEqual([{ op: 'setSlotOverview', day_no: 1, slot: 'afternoon', text: '1' }]);
+    const next = applyTripOps(base, ops);
+    expect(JSON.stringify(base)).toBe(before);
+    expect(JSON.stringify(next.days[0]?.steps)).toBe(beforeSteps);
+    expect(next.days[0]?.slot_overviews?.afternoon).toBe('1');
+
+    const view = compiled(next).view;
+    expect(view.days[0]?.slots.afternoon).toBe('1');
+    expect(view.days[0]?.slots.afternoon).not.toContain('（');
+    expect(view.days[0]?.timeline?.some((item) => item.key === 'd1-slot-afternoon')).toBe(true);
+    expect(view.days[0]?.timeline?.some((item) => item.kind === 'place')).toBe(true);
+
+    // 自然出现的「；」与括号按原文保留，不拆分、不追加或剥离地点后缀。
+    const raw = applyTripOps(base, [
+      { op: 'setSlotOverview', day_no: 1, slot: 'morning', text: ' 先退房；再去机场（带护照） ' },
+    ]);
+    expect(compiled(raw).view.days[0]?.slots.morning).toBe('先退房；再去机场（带护照）');
+
+    // 留空：显式隐藏时段总览，不回落拼接旧步骤文案；地点卡片与步骤正文原样保留。
+    const cleared = applyTripOps(next, [
+      { op: 'setSlotOverview', day_no: 1, slot: 'afternoon', text: '' },
+    ]);
+    const clearedView = compiled(cleared).view;
+    expect(clearedView.days[0]?.slots.afternoon).toBe('');
+    expect(clearedView.days[0]?.timeline?.some((item) => item.key === 'd1-slot-afternoon')).toBe(false);
+    expect(clearedView.days[0]?.timeline?.some((item) => item.kind === 'place')).toBe(true);
+    expect(validateTrip(cleared, ZHANGJIAJIE_PLAN).filter((item) => item.severity === 'blocking')).toEqual([]);
+    expect(cleared.days[0]?.steps[1]?.do).toBe(next.days[0]?.steps[1]?.do);
+    expect(cleared.days[0]?.steps[2]?.do).toBe(next.days[0]?.steps[2]?.do);
+    expect(cleared.days[0]?.steps[1]?.do).not.toBe(next.days[0]?.slot_overviews?.afternoon);
+
+    // 非法时段明确拒绝。
+    expect(() =>
+      applyTripOps(base, [
+        { op: 'setSlotOverview', day_no: 1, slot: 'night' as never, text: 'x' },
+      ]),
+    ).toThrow(TripOpError);
+  });
+
   it('setMeal 支持改写文本、保留/删除费用与删除餐食', () => {
     const base = golden();
     const kept = applyTripOps(base, [{ op: 'setMeal', day_no: 1, slot: 'lunch', text: '土家腊肉饭' }]);
@@ -227,8 +271,8 @@ describe('行程语义操作 helpers', () => {
       [
         'day:3:slot:morning',
         '早起进园；坐索道上山',
-        '坐索道上山',
-        (t) => t.days[2]?.steps.find((s) => s.id === 'd3-2')?.do,
+        '早起进园；坐索道上山',
+        (t) => t.days[2]?.slot_overviews?.morning,
       ],
       ['day:2:spot:senlin', '森林公园东门', '森林公园东门', (t) => t.places['senlin']?.name],
     ];

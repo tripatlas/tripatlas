@@ -400,9 +400,9 @@ describe('应用草稿 · 预览与提交', () => {
     await waitPreviewReady();
 
     expect(draftsApi.update).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(draftsApi.update).mock.calls[0]![1].days[0]?.steps[0]?.do).toBe(
-      '应用前刚改的行程',
-    );
+    const flushedTrip = vi.mocked(draftsApi.update).mock.calls[0]![1];
+    expect(flushedTrip.days[0]?.slot_overviews?.morning).toBe('应用前刚改的行程');
+    expect(flushedTrip.days[0]?.steps[0]?.do).toBe('游览云岭古城墙');
     const callsAtOpen = vi.mocked(draftsApi.update).mock.calls.length;
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 520));

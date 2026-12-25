@@ -247,13 +247,14 @@
 
 /* 对比模式滚动区：复用 `.ta-review-page` 的改动高亮与滚动定位；底部为悬浮胶囊留白。 */
 .ta-workspace .ta-workspace__compare{
+  --ta-compare-pad-x: 12px;
   flex: 1 1 0;
   width: 100%;
   max-width: 920px;
   height: auto;
   min-height: 0;
   margin: 0 auto;
-  padding: 0 12px 108px;
+  padding: 0 var(--ta-compare-pad-x) 108px;
   box-sizing: border-box;
 }
 
@@ -289,7 +290,7 @@
   color: var(--ink);
 }
 
-/* 二级页签：与内容卡片统一的圆角分段控件，避免通栏白条与三层绿色实心按钮。 */
+/* 二级页签：通栏扁平吸顶条（贴合滚动容器左右边缘，不再露出圆角白卡与外框）。 */
 .ta-workspace .ta-review-tabs{
   position: sticky;
   top: 0;
@@ -298,14 +299,15 @@
   gap: 2px;
   height: 50px;
   min-height: 50px;
-  padding: 3px;
-  margin-bottom: 0;
+  padding: 2px 0 3px;
+  margin: 0 calc(0px - var(--ta-compare-pad-x, 0px));
   box-sizing: border-box;
-  background: var(--surface-2);
+  background: var(--bg);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
 }
 
 /* 改动清单页签不再留全局下边距（给吸顶导航让位），这里补回与下方卡片的间距。 */
@@ -676,7 +678,8 @@
   }
 
   .ta-workspace .ta-workspace__compare{
-    padding: 0 10px 112px;
+    --ta-compare-pad-x: 10px;
+    padding: 0 var(--ta-compare-pad-x) 112px;
   }
 
   .ta-workspace .ta-workspace__compare::before{
@@ -695,7 +698,7 @@
   /* 逐日对比：改前/改后与日期组成紧凑单行并整体吸顶，滚动日程时始终可切换。 */
   .ta-workspace .ta-review-tabs{
     margin-bottom: 0;
-    background: var(--surface-2);
+    background: var(--bg);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -866,7 +869,8 @@
 @media (max-width: 768px){
   /* 编辑底部操作已改为文档流内页脚，对比页不再额外留悬浮操作条空白。 */
   .ta-workspace .ta-workspace__compare{
-    padding: 0 10px 112px;
+    --ta-compare-pad-x: 10px;
+    padding: 0 var(--ta-compare-pad-x) 112px;
   }
 
   /* 对比对象已由上方分段按钮清晰标示，窄屏不再重复一行辅助说明。 */
@@ -984,5 +988,5 @@
   .ta-workspace__headrow .ta-workspace__mode--on,.ta-workspace__headrow .ta-workspace__mode--on:hover{background:var(--card);color:var(--ink);box-shadow:0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent), 0 0 0 1px color-mix(in srgb, var(--line) 70%, transparent)}
   .ta-workspace__head-actions .ta-workspace__edit-toggle.MuiButton-root{min-height:44px;height:44px;padding:0 10px;font-size:12.5px;border-radius:999px}
   .ta-workspace__preview .trip-render-host{padding-bottom:108px}
-  .ta-workspace .ta-workspace__compare{padding:0 10px 112px}
+  .ta-workspace .ta-workspace__compare{padding:0 var(--ta-compare-pad-x, 10px) 112px}
 }

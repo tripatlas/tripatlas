@@ -367,7 +367,8 @@ describe('草稿工作台 · 头部与编辑行程', () => {
     expect(draftsApi.update).toHaveBeenCalledTimes(1);
     const [draftId, trip] = vi.mocked(draftsApi.update).mock.calls[0]!;
     expect(draftId).toBe('draft_1');
-    expect(trip.days[0]?.steps[0]?.do).toBe('清早游览云岭古城');
+    expect(trip.days[0]?.slot_overviews?.morning).toBe('清早游览云岭古城');
+    expect(trip.days[0]?.steps[0]?.do).toBe('游览云岭古城墙');
     expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存');
     vi.useRealTimers();
   });
@@ -401,9 +402,9 @@ describe('草稿工作台 · 头部与编辑行程', () => {
       expect(screen.getByTestId('draft-save-status').textContent).toContain('已保存'),
     );
     expect(draftsApi.update).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(draftsApi.update).mock.calls[1]![1].days[0]?.steps[0]?.do).toBe(
-      '保存失败后重试',
-    );
+    const retriedTrip = vi.mocked(draftsApi.update).mock.calls[1]![1];
+    expect(retriedTrip.days[0]?.slot_overviews?.morning).toBe('保存失败后重试');
+    expect(retriedTrip.days[0]?.steps[0]?.do).toBe('游览云岭古城墙');
   });
 
   it('完成后切回仅查看：画布只读、点击正文不进入编辑，再点编辑恢复', async () => {
@@ -686,7 +687,7 @@ describe('草稿工作台 · 地图', () => {
 });
 
 describe('草稿工作台 · 只读状态与权限', () => {
-  it('过期草稿只读：不显示编辑/应用/丢弃操作，并提示已过期', async () => {
+  it('过期草稿只读：状态明确标为已过期且不显示编辑/应用/丢弃操作，不再弹冗余只读提示', async () => {
     vi.mocked(draftsApi.get).mockResolvedValue(
       makeDraft({ expired: true, expires_at: '2020-01-01T00:00:00.000Z' }),
     );
@@ -694,7 +695,7 @@ describe('草稿工作台 · 只读状态与权限', () => {
     await screen.findByTestId('draft-workspace');
 
     expect(screen.getByTestId('draft-workspace-status').textContent).toBe('已过期');
-    expect(screen.getByTestId('draft-inactive-notice').textContent).toContain('草稿已过期');
+    expect(screen.queryByTestId('draft-inactive-notice')).toBeNull();
     expect(screen.queryByTestId('draft-workspace-actions')).toBeNull();
     expect(screen.queryByTestId('draft-apply-open')).toBeNull();
     expect(screen.queryByTestId('draft-ai-rework')).toBeNull();
@@ -716,7 +717,7 @@ describe('草稿工作台 · 只读状态与权限', () => {
     renderWorkspace();
     await screen.findByTestId('draft-workspace');
     expect(screen.getByTestId('draft-workspace-status').textContent).toBe('已应用');
-    expect(screen.getByTestId('draft-inactive-notice').textContent).toContain('草稿已应用到当前行程');
+    expect(screen.queryByTestId('draft-inactive-notice')).toBeNull();
     expect(screen.queryByTestId('draft-workspace-actions')).toBeNull();
     expect(screen.queryByTestId('draft-apply-open')).toBeNull();
     expect(screen.queryByTestId('draft-discard')).toBeNull();
@@ -736,7 +737,6 @@ describe('草稿工作台 · 只读状态与权限', () => {
     expect(screen.queryByTestId('draft-ai-rework')).toBeNull();
     expect(screen.queryByTestId('draft-discard')).toBeNull();
     expect(screen.queryByTestId('draft-only-view-toggle')).toBeNull();
-    expect(screen.queryByTestId('draft-inactive-notice')).toBeNull();
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('0');
     await waitFor(() =>
       expect(container.querySelector('.trip-render-host')?.getAttribute('data-ta-editing')).toBeNull(),
@@ -772,7 +772,7 @@ describe('草稿工作台 · 丢弃、错误与返回', () => {
     );
     expect(draftsApi.discard).toHaveBeenCalledWith('draft_1');
     expect(screen.getByTestId('draft-workspace-status').textContent).toBe('已丢弃');
-    expect(screen.getByTestId('draft-inactive-notice').textContent).toContain('草稿已丢弃');
+    expect(screen.queryByTestId('draft-inactive-notice')).toBeNull();
     expect(screen.queryByTestId('draft-workspace-actions')).toBeNull();
     expect(screen.queryByTestId('draft-apply-open')).toBeNull();
     expect(screen.getByTestId('itinerary-canvas').getAttribute('data-can-edit')).toBe('0');

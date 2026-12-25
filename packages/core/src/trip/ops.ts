@@ -83,6 +83,7 @@ export type TripOp =
   | { op: 'addSummary'; items: string[] }
   | { op: 'setDayTitle'; day_no: number; title: string }
   | { op: 'setSlotText'; day_no: number; slot: TripSlot; text: string }
+  | { op: 'setSlotOverview'; day_no: number; slot: TripSlot; text: string }
   | { op: 'setMeal'; day_no: number; slot: TripMealSlot; text: string; cost?: TripCost | null }
   | { op: 'setDayNote'; day_no: number; note: string | null }
   | { op: 'setStepDo'; step_id: string; do: string }
@@ -468,6 +469,14 @@ function applyOne(trip: Trip, op: TripOp): void {
       }
       return;
     }
+    case 'setSlotOverview': {
+      const day = findDay(trip, op.day_no);
+      if (!(TRIP_SLOTS as readonly string[]).includes(op.slot)) throw new TripOpError('未知时段');
+      const text = typeof op.text === 'string' ? op.text.trim() : '';
+      // 空串也是一次显式覆盖：不再回退到步骤文案拼接，而是不显示该时段总览。
+      day.slot_overviews = { ...(day.slot_overviews ?? {}), [op.slot]: text };
+      return;
+    }
     case 'setMeal': {
       const day = findDay(trip, op.day_no);
       if (!(TRIP_MEAL_SLOTS as readonly string[]).includes(op.slot)) throw new TripOpError('未知餐次');
@@ -797,7 +806,8 @@ export function opsForTextEdit(trip: Trip, eid: string, text: string): TripOp[] 
   if (head === 'slot' && parts.length === 3) {
     const slot = parts[2] as TripSlot;
     if (!(TRIP_SLOTS as readonly string[]).includes(slot)) throw new TripOpError(`无法识别的锚点：${eid}`);
-    return [{ op: 'setSlotText', day_no: dayNo, slot, text }];
+    // 时段总览是可自由编辑（含留空）的一段描述，只改总览、不改各步骤正文。
+    return [{ op: 'setSlotOverview', day_no: dayNo, slot, text }];
   }
   if (head === 'meal' && parts.length === 3) {
     const slot = parts[2] as TripMealSlot;

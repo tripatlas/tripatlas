@@ -209,10 +209,11 @@ describe('自动保存快照（短防抖，不产生编号版本）', () => {
     expect(second.mode).toBe('snapshot');
     expect(second.baseVersionId).toBe(firstSaved.id);
     expect(second.expectedActiveVersionId).toBe(firstSaved.id);
-    // 第 2 天上午只有景区步骤，编译器会在正文后补地点名。
-    expect(compileEditTrip(second.trip as Parameters<typeof compileEditTrip>[0]).days[1]!.slots.morning).toBe(
-      '第二次改动（洱海生态廊道）',
-    );
+    // 时段总览是一段独立描述：不拼接步骤正文，也不自动补地点后缀。
+    expect(second.trip).toBeTruthy();
+    const secondTrip = second.trip!;
+    expect(secondTrip.days[1]?.slot_overviews?.morning).toBe('第二次改动');
+    expect(compileEditTrip(secondTrip).days[1]!.slots.morning).toBe('第二次改动');
   });
 
   it('打开输入框但没改任何内容 → 失焦提交不发请求，也不出现保存提示', async () => {
