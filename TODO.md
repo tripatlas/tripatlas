@@ -8,7 +8,6 @@
 
 ### 记账与费用规则
 
-- [ ] `[P0]` 修复记账表单金额精度与分摊回填：`packages/ui/src/online/components/ExpenseForm.tsx` 不得先 `Math.round` 到整元再转分（改为字符串解析到分），编辑时从已有 `shares`/`participants` 回填排除成员、指定金额与比例，份额无效时阻止提交并提示；补 12.50/0.50/0.01 与“编辑后原样保存金额不变”测试。
 - [ ] `[P0]` 多币种账单结算与人均统计统一口径：`packages/core/src/services/expenseService.ts`、`packages/core/src/split/index.ts`、`packages/ui/src/online/lib/expenseShares.ts` 中份额按原币、付款方按 `amount_cny`，非 CNY 账单无法平衡；统一按 CNY 换算份额并保证 `Σ份额===amount_cny`，补非 CNY 创建/结算/人均统计回归测试。
 - [ ] `[P2]` 汇率换算改为十进制/整数缩放避免浮点舍入误差（`100*1.005` 应为 101）：`packages/core/src/expenses/rules.ts`，补舍入边界测试。
 - [ ] `[P2]` 账单更新支持清空可空字段（`unit_price`/`quantity`/`related_expense_id`/`budget_item_id`/`node_key`/`fx_rate`），切回 CNY 强制清除旧 `fx_rate`：`packages/core/src/services/expenseService.ts`，补测试。

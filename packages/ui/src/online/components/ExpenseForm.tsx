@@ -29,12 +29,13 @@ import type {
   SplitMode,
   UnitBasis,
 } from '@tripatlas/core/types';
-import { computeTotal, yuanToCents } from '@tripatlas/core/money';
+import { computeTotal } from '@tripatlas/core/money';
+import { parseYuanToCents } from '@tripatlas/core/format';
+import { SplitSumMismatchError } from '@tripatlas/core/split';
 import PlatformDatePicker from './PlatformDatePicker.js';
 import { computeShares, sharesToRecord } from '../lib/expenseShares.js';
-import { money } from '../lib/format.js';
+import { money, newId } from '../lib/format.js';
 import { todayIso } from '../lib/date.js';
-import { newId } from '../lib/format.js';
 
 /** 账单表单属性。 */
 export interface ExpenseFormProps {
@@ -72,6 +73,71 @@ function basisHint(category: ExpenseCategory, basis: UnitBasis): string {
   return '按人计价：总额 = 单价 × 人数。';
 }
 
+/** 整数分转金额输入文本（去掉末尾多余的 0，便于编辑回填）。 */
+function formatCentsText(cents: number): string {
+  const abs = Math.abs(Math.trunc(cents));
+  const yuan = Math.floor(abs / 100);
+  const rest = abs % 100;
+  const sign = cents < 0 ? '-' : '';
+  if (rest === 0) return `${sign}${yuan}`;
+  const decimals = rest % 10 === 0 ? String(rest / 10) : String(rest).padStart(2, '0');
+  return `${sign}${yuan}.${decimals}`;
+}
+
+/** 份额 → 比例输入文本（百分比，最多 4 位小数）。 */
+function formatRatioPercent(shareCents: number, totalCents: number): string {
+  if (!Number.isFinite(shareCents) || !Number.isFinite(totalCents) || totalCents <= 0) return '';
+  return String(Number(((shareCents / totalCents) * 100).toFixed(4)));
+}
+
+/** 比例输入（百分比，最多 4 位小数）解析为整数权重，避开浮点比例。 */
+function parseRatioWeight(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+(\.\d{1,4})?$/.test(trimmed)) return null;
+  const [wholePart, fractionPart = ''] = trimmed.split('.');
+  const whole = Number(wholePart);
+  const fraction = Number(fractionPart.padEnd(4, '0'));
+  if (!Number.isSafeInteger(whole) || !Number.isSafeInteger(fraction)) return null;
+  const weight = whole * 10_000 + fraction;
+  return Number.isSafeInteger(weight) ? weight : null;
+}
+
+/** 当前有效成员。 */
+function activeMembersOf(members: readonly Member[]): Member[] {
+  return members.filter((member) => member.status === 'active');
+}
+
+/** 编辑回填：排除成员 id。 */
+function initialExcludedIds(members: readonly Member[], initial: Expense | null): string[] {
+  if (!initial || initial.split_mode !== 'exclude_all') return [];
+  const participants = new Set(initial.participants);
+  return activeMembersOf(members)
+    .filter((member) => !participants.has(member.id))
+    .map((member) => member.id);
+}
+
+/** 编辑回填：指定金额输入文本。 */
+function initialAmountTexts(members: readonly Member[], initial: Expense | null): Record<string, string> {
+  if (!initial || initial.split_mode !== 'by_amount') return {};
+  const texts: Record<string, string> = {};
+  for (const member of activeMembersOf(members)) {
+    const share = initial.shares[member.id];
+    if (typeof share === 'number') texts[member.id] = formatCentsText(share);
+  }
+  return texts;
+}
+
+/** 编辑回填：比例输入文本。 */
+function initialRatioTexts(members: readonly Member[], initial: Expense | null): Record<string, string> {
+  if (!initial || initial.split_mode !== 'by_ratio') return {};
+  const texts: Record<string, string> = {};
+  for (const member of activeMembersOf(members)) {
+    const share = initial.shares[member.id];
+    if (typeof share === 'number') texts[member.id] = formatRatioPercent(share, initial.amount);
+  }
+  return texts;
+}
+
 /** 账单表单。 */
 export function ExpenseForm({
   members,
@@ -96,29 +162,38 @@ export function ExpenseForm({
     initial?.payer_id ?? defaultPayerId ?? members[0]?.id ?? '',
   );
   const [basis, setBasis] = useState<UnitBasis>(initial?.unit_basis ?? 'per_group');
-  const [unitPriceYuan, setUnitPriceYuan] = useState<string>(
-    initial?.unit_price !== undefined ? String(initial.unit_price / 100) : '',
+  const [unitPriceYuan, setUnitPriceYuan] = useState<string>(() =>
+    initial ? formatCentsText(initial.unit_price ?? initial.amount) : '',
   );
   const [quantity, setQuantity] = useState<string>(
     initial?.quantity !== undefined ? String(initial.quantity) : '1',
   );
   const [splitMode, setSplitMode] = useState<SplitMode>(initial?.split_mode ?? 'equal');
-  const [excluded, setExcluded] = useState<string[]>([]);
-  const [amounts, setAmounts] = useState<Record<string, string>>({});
-  const [ratios, setRatios] = useState<Record<string, string>>({});
+  const [excluded, setExcluded] = useState<string[]>(() => initialExcludedIds(members, initial));
+  const [amounts, setAmounts] = useState<Record<string, string>>(() => initialAmountTexts(members, initial));
+  const [ratios, setRatios] = useState<Record<string, string>>(() => initialRatioTexts(members, initial));
   const [note, setNote] = useState(initial?.note ?? '');
   const [budgetItemId, setBudgetItemId] = useState<string>(initial?.budget_item_id ?? '');
+  const [submitted, setSubmitted] = useState(false);
 
   const activeMembers = useMemo(
     () => members.filter((member) => member.status === 'active'),
     [members],
   );
+  const initialExcluded = useMemo(() => initialExcludedIds(members, initial), [members, initial]);
+  const initialRatios = useMemo(() => initialRatioTexts(members, initial), [members, initial]);
 
-  const unitPriceCents = useMemo(() => {
-    const value = Number.parseFloat(unitPriceYuan);
-    if (!Number.isFinite(value) || value < 0) return 0;
-    return yuanToCents(Math.round(value));
+  const priceInput = useMemo((): { cents: number; error: string | null } => {
+    const trimmed = unitPriceYuan.trim();
+    if (trimmed === '') return { cents: 0, error: '请输入金额' };
+    const cents = parseYuanToCents(trimmed);
+    if (cents === null) return { cents: 0, error: '请输入正确的金额（最多两位小数）' };
+    return { cents, error: null };
   }, [unitPriceYuan]);
+  const unitPriceCents = priceInput.cents;
+  const unitPriceError = priceInput.error;
+  const visibleUnitPriceError =
+    unitPriceError && (submitted || unitPriceYuan.trim() !== '') ? unitPriceError : null;
 
   const quantityNumber = useMemo(() => {
     const value = Number.parseInt(quantity, 10);
@@ -139,43 +214,133 @@ export function ExpenseForm({
   }, [activeMembers, splitMode]);
 
   /**
+   * 编辑原样保存：输入未改变分摊配置且总额与成员集合未变时，直接沿用已有 shares，
+   * 避免比例百分比回填后的四舍五入造成 1 分钱漂移。
+   */
+  const pristineShares = useMemo((): Record<string, number> | null => {
+    if (!initial || initial.split_mode !== splitMode) return null;
+    if (initial.amount !== totalCents) return null;
+    if (activeMembers.length === 0) return null;
+    const activeIdSet = new Set(activeMembers.map((member) => member.id));
+    for (const key of Object.keys(initial.shares)) {
+      if (!activeIdSet.has(key)) return null;
+    }
+    let shareSum = 0;
+    for (const member of activeMembers) {
+      const share = initial.shares[member.id] ?? 0;
+      if (!Number.isSafeInteger(share) || share < 0) return null;
+      shareSum += share;
+    }
+    if (shareSum !== totalCents) return null;
+    if (splitMode === 'by_amount') {
+      for (const member of activeMembers) {
+        const text = (amounts[member.id] ?? '').trim();
+        const cents = text === '' ? 0 : parseYuanToCents(text);
+        if (cents !== (initial.shares[member.id] ?? 0)) return null;
+      }
+    } else if (splitMode === 'by_ratio') {
+      for (const member of activeMembers) {
+        const text = (ratios[member.id] ?? '').trim();
+        const weight = text === '' ? 0 : parseRatioWeight(text);
+        const initialWeight = parseRatioWeight(initialRatios[member.id] ?? '');
+        if (weight === null || initialWeight === null || weight !== initialWeight) return null;
+      }
+    } else if (splitMode === 'exclude_all') {
+      const expected = [...initialExcluded].sort();
+      const current = [...excluded].sort();
+      if (expected.length !== current.length || expected.some((id, index) => id !== current[index])) {
+        return null;
+      }
+    }
+    return initial.shares;
+  }, [activeMembers, amounts, excluded, initial, initialExcluded, initialRatios, ratios, splitMode, totalCents]);
+
+  /**
    * 份额预览。
    *
    * 分摊算法（共享包）产出原生形状 `Share[]`，
    * 这里再投影成账单的 `shares` 存储形状（成员 id → 金额）。
    */
-  const shares = useMemo(() => {
+  const sharesResult = useMemo((): { shares: Record<string, number>; error: string | null } => {
+    if (activeMembers.length === 0) return { shares: {}, error: '暂无可用成员' };
+    if (pristineShares) return { shares: pristineShares, error: null };
     try {
       if (splitMode === 'by_amount') {
         const parsed: Record<string, number> = {};
         for (const member of activeMembers) {
-          const value = Number.parseFloat(amounts[member.id] ?? '0');
-          parsed[member.id] = yuanToCents(Math.round(Number.isFinite(value) ? value : 0));
+          const text = (amounts[member.id] ?? '').trim();
+          if (text === '') {
+            parsed[member.id] = 0;
+            continue;
+          }
+          const cents = parseYuanToCents(text);
+          if (cents === null) {
+            return { shares: {}, error: '指定金额格式不正确（最多两位小数）' };
+          }
+          parsed[member.id] = cents;
         }
-        return sharesToRecord(
-          computeShares(totalCents, 'by_amount', participantIds, { amounts: parsed }),
-        );
+        return {
+          shares: sharesToRecord(
+            computeShares(totalCents, 'by_amount', participantIds, { amounts: parsed }),
+          ),
+          error: null,
+        };
       }
       if (splitMode === 'by_ratio') {
         const parsed: Record<string, number> = {};
         for (const member of activeMembers) {
-          const value = Number.parseFloat(ratios[member.id] ?? '0');
-          parsed[member.id] = Number.isFinite(value) ? value : 0;
+          const text = (ratios[member.id] ?? '').trim();
+          if (text === '') {
+            parsed[member.id] = 0;
+            continue;
+          }
+          const weight = parseRatioWeight(text);
+          if (weight === null) {
+            return { shares: {}, error: '比例格式不正确（最多四位小数）' };
+          }
+          parsed[member.id] = weight;
         }
-        return sharesToRecord(
-          computeShares(totalCents, 'by_ratio', participantIds, { ratios: parsed }),
-        );
+        return {
+          shares: sharesToRecord(
+            computeShares(totalCents, 'by_ratio', participantIds, { ratios: parsed }),
+          ),
+          error: null,
+        };
       }
       if (splitMode === 'exclude_all') {
-        return sharesToRecord(
-          computeShares(totalCents, 'exclude_all', participantIds, { excluded }),
-        );
+        if (participantIds.every((id) => excluded.includes(id))) {
+          return { shares: {}, error: '至少保留一位参与分摊的成员' };
+        }
+        return {
+          shares: sharesToRecord(
+            computeShares(totalCents, 'exclude_all', participantIds, { excluded }),
+          ),
+          error: null,
+        };
       }
-      return sharesToRecord(computeShares(totalCents, 'equal', participantIds));
-    } catch {
-      return {} as Record<string, number>;
+      return { shares: sharesToRecord(computeShares(totalCents, 'equal', participantIds)), error: null };
+    } catch (error) {
+      if (error instanceof SplitSumMismatchError) {
+        return {
+          shares: {},
+          error: `指定金额之和 ${money(error.actual)} 与总额 ${money(error.expected)} 不一致`,
+        };
+      }
+      return { shares: {}, error: error instanceof Error ? error.message : '分摊金额无效' };
     }
-  }, [activeMembers, amounts, excluded, participantIds, ratios, splitMode, totalCents]);
+  }, [activeMembers, amounts, excluded, participantIds, pristineShares, ratios, splitMode, totalCents]);
+
+  const shares = sharesResult.shares;
+  const shareError = sharesResult.error;
+  const hasShareInput =
+    splitMode === 'by_amount'
+      ? activeMembers.some((member) => (amounts[member.id] ?? '').trim() !== '')
+      : splitMode === 'by_ratio'
+        ? activeMembers.some((member) => (ratios[member.id] ?? '').trim() !== '')
+        : splitMode === 'exclude_all'
+          ? excluded.length > 0
+          : false;
+  const visibleShareError = shareError && (submitted || hasShareInput) ? shareError : null;
 
   const dateMin = dayDates.length > 0 ? dayDates[0] : undefined;
   const dateMax = dayDates.length > 0 ? dayDates[dayDates.length - 1] : undefined;
@@ -187,7 +352,9 @@ export function ExpenseForm({
   /** 提交。 */
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
+    setSubmitted(true);
     if (!payerId || !occurredOn) return;
+    if (unitPriceError || shareError) return;
     const effectiveParticipants =
       splitMode === 'exclude_all'
         ? participantIds.filter((id) => !excluded.includes(id))
@@ -241,6 +408,8 @@ export function ExpenseForm({
               value={unitPriceYuan}
               onChange={(event) => setUnitPriceYuan(event.target.value)}
               inputProps={{ min: 0, step: '0.01', 'data-testid': 'expense-unit-price' }}
+              error={visibleUnitPriceError !== null}
+              helperText={visibleUnitPriceError ?? undefined}
               required
             />
             {basis !== 'per_group' ? (
@@ -413,7 +582,7 @@ export function ExpenseForm({
                         onChange={(event) =>
                           setRatios((prev) => ({ ...prev, [member.id]: event.target.value }))
                         }
-                        inputProps={{ min: 0, step: '1' }}
+                        inputProps={{ min: 0, step: 'any' }}
                       />
                     ) : null}
                     <span className="ta-expense-splitrow__share" data-testid={`expense-share-${member.id}`}>
@@ -423,6 +592,15 @@ export function ExpenseForm({
                 );
               })}
             </div>
+            {visibleShareError ? (
+              <div
+                className="ta-notice ta-notice--danger"
+                role="alert"
+                data-testid="expense-share-error"
+              >
+                {visibleShareError}
+              </div>
+            ) : null}
           </div>
         </section>
 
