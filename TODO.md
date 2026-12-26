@@ -8,7 +8,6 @@
 
 ### 同步与本地数据
 
-- [ ] `[P3]` 补关键测试：角色完整能力表与 self 作用域、隔离后继续写入、跨快照 Lamport、真实分享 DTO 隔离断言：`packages/core/test/permissions.test.ts` 等。
 
 ### 服务端安全与权限
 
