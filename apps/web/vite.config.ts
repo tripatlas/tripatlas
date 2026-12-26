@@ -60,7 +60,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
   },
   test: {
-    // 测试目录约定：apps/web/test/**（详见 apps/web/README.md）
+    // 测试目录约定：apps/web/test/**
     include: ['test/**/*.test.ts', 'test/**/*.test.tsx', 'src/**/*.test.ts', 'src/**/*.test.tsx'],
     environment: 'jsdom',
     globals: false,

@@ -39,7 +39,6 @@
 **/*.test.ts
 docs
 *.md
-!apps/server/README.md
 
 # ── 编排与部署清单（镜像内不需要）────────────────────────────────────────
 docker-compose.yml

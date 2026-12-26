@@ -57,7 +57,7 @@ npm ci
 | `VITE_OPENROUTER_MODEL` | 默认模型名，例如 `nvidia/nemotron-3.5-lightning:free`。 |
 | `VITE_OPENROUTER_BASE_URL` | 默认模型服务基地址，默认 `https://openrouter.ai/api/v1`。 |
 
-这些变量在构建时内联进 WebView 资源，只用于首次启动的默认配置；密钥随后进入 Android Keystore 加密存储。分享构建产物或 APK 前必须删除密钥并重新构建，或先吊销该密钥。App 内填写的模型地址、模型名与密钥保存在本机，不经过 TripAtlas 服务端。
+这些变量在构建时内联进 WebView 资源，用于首次启动时写入默认配置，也用于本地 AI 连通性探测（探测仍读取构建期密钥）；密钥同时会留在构建产物中。分享构建产物或 APK 前必须删除密钥并重新构建，或先吊销该密钥。App 内填写的模型地址、模型名与密钥保存在本机，不经过 TripAtlas 服务端；也可以不配置这些构建变量，直接在 App「设置 → AI 服务配置」中填写，密钥只进入安全存储。
 
 WebView 因 CORS 拦截模型地址时，App 改用原生 HTTP 插件（`TriAtlasHttp`）直连该地址，不经过平台代理；通道均失败时展示合并后的错误原因。AI 服务配置支持任意 OpenAI 兼容、Anthropic Messages 与 Gemini generateContent 协议地址。
 
@@ -129,7 +129,7 @@ Web 的开发与生产构建必须配置且只能配置一组在线地图凭证�
 
 两端当前仅作为后续宿主骨架保留，未纳入当前方案，也不维护独立 CI 或发布流水线；只保留骨架代码与随 `npm test --workspaces` 运行的本地静态测试。后续补齐能力时以 Android 为功能基线，复用共享 UI 与端口设计；PC 端计划改用 Electron 方案（详见 [TODO.md](TODO.md)）。
 
-- 桌面端（Tauri 2 旧骨架）：需 Node 24、Rust 工具链与 Tauri CLI 2（`cargo install tauri-cli --version "^2"`）。可在本地设置 `VITE_API_BASE_URL=https://<服务端地址>` 与一组地图凭证后执行 `npm run dist:linux|dist:windows|dist:macos --workspace=@tripatlas/desktop` 验证骨架打包；CI 不再执行 Rust 编译检查。
+- 桌面端（Tauri 2 骨架）：需 Node 24、Rust 工具链与 Tauri CLI 2（`cargo install tauri-cli --version "^2"`）。可在本地设置 `VITE_API_BASE_URL=https://<服务端地址>` 与一组地图凭证后执行 `npm run dist:linux|dist:windows|dist:macos --workspace=@tripatlas/desktop` 验证骨架打包；CI 不再执行 Rust 编译检查。
 - iOS 宿主：位于 `apps/ios`，需 macOS + Xcode + XcodeGen 才能在本地生成工程与构建；版本号由根 `package.json` 注入，未签名归档默认 `CODE_SIGNING_ALLOWED=NO`。仓库不运行 iOS 流水线，签名与 App Store 分发待后续配置。
 
 ### 本地一键启动（Windows / macOS / Linux）

@@ -10,7 +10,7 @@
 ALTER TABLE platform_ai_settings ADD COLUMN geocode_during_generation INTEGER NOT NULL DEFAULT 0;
 
 -- ============================================================================
--- 004_registration_access.sql — 注册策略、邮箱验证、邀请注册链接与邮件服务配置
+-- 注册策略、邮箱验证、邀请注册链接与邮件服务配置（含平台设置单例与令牌哈希约束）
 --
 -- 方言中立：与 001_init.sql 相同，在 SQLite 与 PostgreSQL 上原样执行。
 -- - 平台设置单例行 id = 'singleton'
@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS platform_invite_registrations (
 CREATE INDEX IF NOT EXISTS ix_platform_invite_registrations_link ON platform_invite_registrations (invite_link_id, created_at);
 
 -- ============================================================================
--- 005_private_drafts.sql — 私有草稿：账号归属、LWW 同步字段与撤回墓碑
+-- 私有草稿：账号归属、LWW 同步字段与撤回墓碑（重建 drafts 表并回填历史行）
 --
 -- 方言中立：与 001_init.sql 相同，在 SQLite 与 PostgreSQL 上原样执行。
 -- - 草稿从「计划共享数据」改为「计划 × 作者账号」的私有数据：仅创建者本人及其
@@ -159,7 +159,7 @@ SELECT created_by, MAX(sync_seq)
  GROUP BY created_by;
 
 -- ============================================================================
--- 006_archive_metadata.sql — 行程存档元数据（命名存档 / 自动存档）
+-- 行程存档元数据（命名存档 / 自动存档）
 --
 -- 方言中立：与 001_init.sql 相同，在 SQLite 与 PostgreSQL 上原样执行。
 -- - 存档复用 itinerary_versions 行：kind = 'snapshot'、version_no = NULL，
@@ -167,7 +167,7 @@ SELECT created_by, MAX(sync_seq)
 -- - archive_kind：named（命名存档，长期保留）| auto（自动存档，按条数与时间折叠）。
 -- - archive_name：展示名（自动存档折叠名缺省取自触发原因）。
 -- - archive_trigger：自动存档触发原因（draft_apply / archive_restore / …）；命名存档为空。
--- - 草稿的 updated_at / expires_at / reply 列已由 001 与 005 建立，无需重复添加。
+-- - 草稿原有 expires_at / reply 列由 001_init.sql 建立；updated_at、writer_id、sync_seq、revoked_reason 已在上方重建 drafts 表时写入。
 -- ============================================================================
 
 ALTER TABLE itinerary_versions ADD COLUMN archive_kind TEXT;

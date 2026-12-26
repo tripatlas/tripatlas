@@ -73,7 +73,6 @@
 ### 文档与仓库合规
 
 - [ ] `[P2]` 修正默认管理员与备份保留文档：`.env.example`/README 说明 DEFAULT_ADMIN/PASSWORD 为 env 唯一真相源且重启覆盖改密、口令 ≥12；`BACKUP_RETENTION_DAYS` 与 Compose 透传、容器内备份示例：`.env.example`、`README.md`、`docker-compose.yml`。
-- [ ] `[P3]` 统一产品名为 TripAtlas、删除旧实现对比措辞、移除不存在的 README/迁移文件名引用与 `apps/server/src/db/migrations/003_schema_extensions.sql` 旧注释、修正 `VITE_OPENROUTER_KEY` 内联说明：`docs/*.md`、`AGENTS.md`、`README.md`、`apps/web/vite.config.ts`、`.dockerignore`、`apps/server/src/db/migrations/003_schema_extensions.sql`。
 
 ## 暂不纳入当前方案
 
