@@ -12,13 +12,11 @@
  * - 审计只记录元数据，不记录计划标题、备注、载荷或文件名。
  */
 
-import { rmSync } from 'node:fs';
-
 import { createMergeState, purgePlan, type MergeState } from '@tripatlas/sync';
 
 import type { Config } from '../../config.js';
 import type { Database, Row } from '../../db/driver/types.js';
-import { blobPath, blobRootForDataDir } from '../../blob/store.js';
+import { gcUnreferencedBlobs, blobRootForDataDir } from '../../blob/store.js';
 import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
@@ -182,7 +180,16 @@ export async function purgeBoundPlan(
       'SELECT DISTINCT sha256 FROM sync_blob_refs WHERE library_id = ? AND plan_id = ?',
       [library.id, input.planId],
     );
-    const candidateShas = blobRows.rows.map((row) => String(row['sha256']));
+    const receiptBlobRows = await tx.query<Row>(
+      'SELECT DISTINCT sha256 FROM receipts WHERE plan_id = ? AND sha256 IS NOT NULL',
+      [input.planId],
+    );
+    const candidateShas = [
+      ...new Set([
+        ...blobRows.rows.map((row) => String(row['sha256'])),
+        ...receiptBlobRows.rows.map((row) => String(row['sha256'])),
+      ]),
+    ];
     const opRows = await tx.query<Row>(
       'SELECT payload_json FROM sync_ops WHERE library_id = ? AND plan_id = ?',
       [library.id, input.planId],
@@ -331,34 +338,13 @@ export async function purgeBoundPlan(
     };
   }
 
-  // 提交后回收无引用 blob；文件删除失败不改变已提交的清除结果，体检会报告孤立文件。
-  let releasedBlobs = 0;
+  // 提交后统一回收没有任何票据/同步引用的 blob（含已删除附件遗留的孤儿行）。
   const blobRoot = blobRootForDataDir(config.dataDir);
-  for (const sha256 of txResult.candidateShas) {
-    const refs = await db.query<Row>('SELECT COUNT(*) AS count FROM sync_blob_refs WHERE sha256 = ?', [sha256]);
-    if (Number(refs.rows[0]?.['count'] ?? 0) > 0) continue;
-    const blobRow = await db.query<Row>('SELECT byte_size FROM sync_blobs WHERE sha256 = ?', [sha256]);
-    if (blobRow.rows.length === 0) continue;
-    const byteSize = Number(blobRow.rows[0]?.['byte_size'] ?? 0);
-    const cleanupAt = nowIso();
-    await db.transaction(async (tx) => {
-      await tx.exec('DELETE FROM sync_blobs WHERE sha256 = ?', [sha256]);
-      await tx.exec(
-        `UPDATE sync_quota_usage
-         SET storage_bytes = CASE WHEN storage_bytes > ? THEN storage_bytes - ? ELSE 0 END,
-             blob_count = CASE WHEN blob_count > 0 THEN blob_count - 1 ELSE 0 END,
-             updated_at = ?
-         WHERE library_id = ?`,
-        [byteSize, byteSize, cleanupAt, txResult.libraryId],
-      );
-    });
-    try {
-      rmSync(blobPath(blobRoot, sha256), { force: true });
-    } catch {
-      // 物理文件清理失败留给体检与 blob 对账处理。
-    }
-    releasedBlobs += 1;
-  }
+  const releasedShas = await gcUnreferencedBlobs(db, blobRoot, {
+    candidateShas: txResult.candidateShas,
+    quotaLibraryId: txResult.libraryId,
+  });
+  const releasedBlobs = releasedShas.length;
 
   return {
     plan_id: input.planId,

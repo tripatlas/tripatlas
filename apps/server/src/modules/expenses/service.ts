@@ -322,6 +322,16 @@ export async function updateExpense(
   }
 
   const clean = sanitizeExpensePatch(patch);
+  if (
+    role === 'participant' &&
+    clean['payer_id'] !== undefined &&
+    String(clean['payer_id']) !== row.payer_id
+  ) {
+    throw AppError.forbidden(
+      { capability: 'expense:update', reason: 'payer_id_immutable', field: 'payer_id' },
+      '参与者不能修改账单付款人',
+    );
+  }
   const touchesSplit =
     clean['amount'] !== undefined ||
     clean['split_mode'] !== undefined ||

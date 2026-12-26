@@ -29,6 +29,90 @@ const CATALOG_CACHE_FILE = 'ai-catalog.json';
 const SETTINGS_FILE = 'ai-catalog-settings.json';
 const DEFAULT_INTERVAL_HOURS = 24;
 
+/** 在线模型目录响应体上限（字节），避免异常源或超大响应耗尽内存。 */
+export const AI_CATALOG_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+/** 校验目录源地址协议（只允许 http / https，拒绝 data:/file: 等非网络协议）。 */
+function normalizeCatalogSourceUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new AppError(
+      502,
+      'AI_CATALOG_REFRESH_FAILED',
+      { reason: 'invalid_source' },
+      '模型目录源地址无效，当前继续使用已有目录。',
+    );
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new AppError(
+      502,
+      'AI_CATALOG_REFRESH_FAILED',
+      { reason: 'invalid_source' },
+      '模型目录源地址只支持 http(s) 协议，当前继续使用已有目录。',
+    );
+  }
+  if (url.username || url.password) {
+    throw new AppError(
+      502,
+      'AI_CATALOG_REFRESH_FAILED',
+      { reason: 'invalid_source' },
+      '模型目录源地址不能包含账号或密码，当前继续使用已有目录。',
+    );
+  }
+  return url.toString();
+}
+
+function catalogTooLargeError(maxBytes: number): AppError {
+  return new AppError(
+    502,
+    'AI_CATALOG_REFRESH_FAILED',
+    { reason: 'too_large', max_bytes: maxBytes },
+    `模型目录响应超过 ${maxBytes} 字节上限，当前继续使用已有目录。`,
+  );
+}
+
+/** 按上限读取响应正文；超过上限立即取消读取并拒绝。 */
+async function readCatalogBodyLimited(response: Response, maxBytes: number): Promise<string> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null) {
+    const length = Number(declared);
+    if (Number.isFinite(length) && length > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw catalogTooLargeError(maxBytes);
+    }
+  }
+  if (!response.body) {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.byteLength > maxBytes) throw catalogTooLargeError(maxBytes);
+    return buffer.toString('utf8');
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw catalogTooLargeError(maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // 超限取消后锁可能已释放。
+    }
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
+}
+
 /** 服务端目录服务依赖。 */
 export interface AiCatalogServiceOptions {
   config: Pick<Config, 'dataDir' | 'aiCatalogSourceUrl' | 'aiCatalogRefreshIntervalMs' | 'aiCatalogTimeoutMs'>;
@@ -186,11 +270,13 @@ export function createAiCatalogService(options: AiCatalogServiceOptions): AiCata
     const timeout = setTimeout(() => controller.abort(), config.aiCatalogTimeoutMs);
     (timeout as { unref?: () => void }).unref?.();
     try {
+      const sourceUrl = normalizeCatalogSourceUrl(config.aiCatalogSourceUrl);
       let response: Response;
       try {
-        response = await fetchImpl(config.aiCatalogSourceUrl, {
+        response = await fetchImpl(sourceUrl, {
           method: 'GET',
           headers: { accept: 'application/json' },
+          redirect: 'manual',
           signal: controller.signal,
         });
       } catch (error) {
@@ -210,6 +296,15 @@ export function createAiCatalogService(options: AiCatalogServiceOptions): AiCata
           '无法连接模型目录源，当前继续使用已有目录。',
         );
       }
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new AppError(
+          502,
+          'AI_CATALOG_REFRESH_FAILED',
+          { reason: 'redirect', status: response.status },
+          `模型目录源返回重定向（HTTP ${response.status}），已拒绝跟随，当前继续使用已有目录。`,
+        );
+      }
       if (!response.ok) {
         throw new AppError(
           502,
@@ -218,11 +313,31 @@ export function createAiCatalogService(options: AiCatalogServiceOptions): AiCata
           `模型目录源返回 HTTP ${response.status}，当前继续使用已有目录。`,
         );
       }
+      let bodyText: string;
+      try {
+        bodyText = await readCatalogBodyLimited(response, AI_CATALOG_MAX_RESPONSE_BYTES);
+      } catch (error) {
+        if (error instanceof AppError) throw error;
+        if (controller.signal.aborted) {
+          throw new AppError(
+            502,
+            'AI_CATALOG_REFRESH_FAILED',
+            { reason: 'timeout' },
+            '更新模型目录超时，当前继续使用已有目录。',
+          );
+        }
+        throw new AppError(
+          502,
+          'AI_CATALOG_REFRESH_FAILED',
+          { reason: 'network' },
+          '读取模型目录响应失败，当前继续使用已有目录。',
+        );
+      }
       let nextCatalog: AiCatalog;
       try {
-        const raw: unknown = await response.json();
+        const raw: unknown = JSON.parse(bodyText) as unknown;
         const fetchedAt = new Date().toISOString();
-        const snapshot = buildAiCatalogSnapshot(raw, { source: config.aiCatalogSourceUrl, fetchedAt });
+        const snapshot = buildAiCatalogSnapshot(raw, { source: sourceUrl, fetchedAt });
         const payload = buildAiCatalogPayload(snapshot);
         nextCatalog = createAiCatalog(payload);
         if (nextCatalog.providerCount === 0 || nextCatalog.modelCount === 0) {

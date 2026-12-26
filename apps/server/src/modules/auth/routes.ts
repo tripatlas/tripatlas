@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/auth.js';
 import { requireDeviceCredential } from '../../middleware/deviceAuth.js';
+import { createRateLimiter } from '../../middleware/rateLimit.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AppError } from '../../lib/errors.js';
 import type { DeviceCredentialRepository } from '../deviceCredentials/repository.js';
@@ -63,6 +64,17 @@ const loginSchema = z
   })
   .strict();
 
+/** 从请求头提取设备限流键：优先显式 `x-device-id`，否则退化为 User-Agent。 */
+function deviceRateLimitKey(req: { headers: Record<string, string | string[] | undefined> }): string {
+  const rawDevice = req.headers['x-device-id'];
+  const deviceHeader = Array.isArray(rawDevice) ? rawDevice[0] : rawDevice;
+  const deviceId = typeof deviceHeader === 'string' ? deviceHeader.trim() : '';
+  if (deviceId) return `device:${deviceId.slice(0, 200)}`;
+  const rawUa = req.headers['user-agent'];
+  const uaHeader = Array.isArray(rawUa) ? rawUa[0] : rawUa;
+  return `ua:${(typeof uaHeader === 'string' ? uaHeader : 'unknown').slice(0, 256)}`;
+}
+
 /**
  * 创建认证路由。
  *
@@ -71,28 +83,65 @@ const loginSchema = z
  */
 export function createAuthRouter(deps: AuthRouterDeps): Router {
   const router = Router();
+  const registerIpLimiter = createRateLimiter({
+    windowMs: 10 * 60_000,
+    max: 30,
+    message: '注册请求过于频繁，请稍后再试',
+  });
+  const registerDeviceLimiter = createRateLimiter({
+    windowMs: 10 * 60_000,
+    max: 20,
+    keyFn: deviceRateLimitKey,
+    message: '当前设备注册请求过于频繁，请稍后再试',
+  });
+  const loginLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    message: '请求过于频繁，请稍后再试',
+  });
+  const deviceSessionLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    message: '请求过于频繁，请稍后再试',
+  });
 
   // 注册
-  router.post('/auth/register', validateBody(registerSchema), async (req: Request, res: Response) => {
-    const body = req.body as z.infer<typeof registerSchema>;
-    const result = await register(deps, body, {
-      ip: req.ip ?? 'unknown',
-      userAgent: req.header('user-agent') ?? null,
-      requestId: req.requestId ?? null,
-    });
-    res.status(201).json(result);
-  });
+  router.post(
+    '/auth/register',
+    registerIpLimiter,
+    registerDeviceLimiter,
+    validateBody(registerSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof registerSchema>;
+      const result = await register(deps, body, {
+        ip: req.ip ?? 'unknown',
+        userAgent: req.header('user-agent') ?? null,
+        requestId: req.requestId ?? null,
+      });
+      res.status(201).json(result);
+    },
+  );
 
   // 登录
-  router.post('/auth/login', validateBody(loginSchema), async (req: Request, res: Response) => {
-    const body = req.body as z.infer<typeof loginSchema>;
-    const result = await login(deps, body);
-    res.status(200).json(result);
-  });
+  router.post(
+    '/auth/login',
+    loginLimiter,
+    validateBody(loginSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof loginSchema>;
+      const result = await login(deps, body, {
+        ip: req.ip ?? 'unknown',
+        userAgent: req.header('user-agent') ?? null,
+        requestId: req.requestId ?? null,
+      });
+      res.status(200).json(result);
+    },
+  );
 
   // 设备凭证换取账号会话：设备凭证仍只用于同步协议，在线扩展 API 使用这里签发的普通会话
   router.post(
     '/auth/device-session',
+    deviceSessionLimiter,
     requireDeviceCredential({ users: deps.users, credentials: deps.credentials }),
     async (req: Request, res: Response) => {
       const user = await deps.users.findById(req.user!.id);

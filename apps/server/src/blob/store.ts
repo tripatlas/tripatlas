@@ -22,6 +22,8 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import type { Database } from '../db/driver/types.js';
+
 export const BLOB_ROOT_DIRNAME = 'blobs';
 export const BLOB_TMP_DIRNAME = 'tmp';
 
@@ -246,4 +248,133 @@ export function verifyBlob(blobRootDir: string, sha256: string): BlobVerificatio
   } catch {
     return { sha256: normalized, path, exists: true, valid: false, byteSize: null, actualSha256: null };
   }
+}
+
+/** 统计同一内容寻址 blob 在票据与同步附件引用表中的引用数。 */
+export interface BlobReferenceCounts {
+  receipts: number;
+  syncRefs: number;
+  syncBlobRows: number;
+}
+
+export interface BlobReferenceOptions {
+  /** 额外按字面量匹配的票据 storage_path（上传失败清理传入候选路径）。 */
+  receiptStoragePath?: string;
+  /** 只统计未墓碑票据（删除票据后回收时使用）。 */
+  activeReceiptsOnly?: boolean;
+}
+
+/** 统计票据、同步附件引用与 sync_blobs 元数据行，调用方决定是否视为仍被引用。 */
+export async function countBlobReferences(
+  db: Pick<Database, 'query'>,
+  sha256: string,
+  options: BlobReferenceOptions = {},
+): Promise<BlobReferenceCounts> {
+  const normalized = normalizeSha256(sha256);
+  const activeFilter = options.activeReceiptsOnly ? 'deleted_at IS NULL AND ' : '';
+  const receiptPath = options.receiptStoragePath ?? `blob:${normalized}`;
+  const receiptRows = await db.query<{ total: number | string }>(
+    `SELECT COUNT(*) AS total FROM receipts
+      WHERE ${activeFilter}(sha256 = ? OR storage_path = ? OR storage_path LIKE ? OR storage_path LIKE ?)`,
+    [normalized, receiptPath, `%/${normalized}`, `%\\${normalized}`],
+  );
+  const syncRefRows = await db.query<{ total: number | string }>(
+    'SELECT COUNT(*) AS total FROM sync_blob_refs WHERE sha256 = ?',
+    [normalized],
+  );
+  const syncBlobRows = await db.query<{ total: number | string }>(
+    'SELECT COUNT(*) AS total FROM sync_blobs WHERE sha256 = ?',
+    [normalized],
+  );
+  return {
+    receipts: Number(receiptRows.rows[0]?.total ?? 0),
+    syncRefs: Number(syncRefRows.rows[0]?.total ?? 0),
+    syncBlobRows: Number(syncBlobRows.rows[0]?.total ?? 0),
+  };
+}
+
+/** 依据引用计数判断 blob 是否仍被使用；includeSyncBlobRow 时把未删除的元数据行也保守视为占用。 */
+export function hasBlobReferences(counts: BlobReferenceCounts, includeSyncBlobRow = false): boolean {
+  return counts.receipts > 0 || counts.syncRefs > 0 || (includeSyncBlobRow && counts.syncBlobRows > 0);
+}
+
+/** 删除 blob 文件；不存在或删除失败返回 false（失败不抛出）。 */
+export async function removeBlobFile(blobRootDir: string, sha256: string): Promise<boolean> {
+  try {
+    const target = blobPath(blobRootDir, sha256);
+    if (!existsSync(target)) return false;
+    rmSync(target, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface BlobGcOptions {
+  /** 已知候选 sha（计划清除前收集的引用与票据哈希）；缺省也会扫描孤儿 sync_blobs 行。 */
+  candidateShas?: readonly string[];
+  /** 回收 sync_blobs 行时可归属扣减配额的库 id。 */
+  quotaLibraryId?: string | null;
+}
+
+/**
+ * 回收没有任何票据或同步附件引用的 blob 行与磁盘文件。
+ * 票据仍引用同一内容时不删除 sync_blobs 行与共享文件；同步附件仍引用时同样保留。
+ */
+export async function gcUnreferencedBlobs(
+  db: Database,
+  blobRootDir: string,
+  options: BlobGcOptions = {},
+): Promise<string[]> {
+  const candidates = new Set<string>();
+  for (const raw of options.candidateShas ?? []) {
+    const sha = tryNormalizeSha256(raw);
+    if (sha) candidates.add(sha);
+  }
+
+  // 同步附件删除或未绑定上传留下、同时也没有票据引用的 sync_blobs 孤儿行。
+  const orphanRows = await db.query<{ sha256: string }>(
+    `SELECT b.sha256 FROM sync_blobs b
+      WHERE NOT EXISTS (SELECT 1 FROM sync_blob_refs r WHERE r.sha256 = b.sha256)
+        AND NOT EXISTS (
+          SELECT 1 FROM receipts rc
+           WHERE rc.sha256 = b.sha256 OR rc.storage_path = 'blob:' || b.sha256
+        )
+      ORDER BY b.sha256`,
+  );
+  for (const row of orphanRows.rows) {
+    const sha = tryNormalizeSha256(String(row.sha256));
+    if (sha) candidates.add(sha);
+  }
+
+  const released: string[] = [];
+  for (const sha256 of candidates) {
+    const refs = await countBlobReferences(db, sha256);
+    if (refs.receipts > 0 || refs.syncRefs > 0) continue;
+
+    const blobRow = await db.query<{ byte_size: number | string }>(
+      'SELECT byte_size FROM sync_blobs WHERE sha256 = ?',
+      [sha256],
+    );
+    const hadBlobRow = blobRow.rows.length > 0;
+    if (hadBlobRow) {
+      const byteSize = Number(blobRow.rows[0]?.byte_size ?? 0);
+      await db.transaction(async (tx) => {
+        await tx.exec('DELETE FROM sync_blobs WHERE sha256 = ?', [sha256]);
+        if (options.quotaLibraryId) {
+          await tx.exec(
+            `UPDATE sync_quota_usage
+             SET storage_bytes = CASE WHEN storage_bytes > ? THEN storage_bytes - ? ELSE 0 END,
+                 blob_count = CASE WHEN blob_count > 0 THEN blob_count - 1 ELSE 0 END,
+                 updated_at = ?
+             WHERE library_id = ?`,
+            [byteSize, byteSize, new Date().toISOString(), options.quotaLibraryId],
+          );
+        }
+      });
+    }
+    const removedFile = await removeBlobFile(blobRootDir, sha256);
+    if (hadBlobRow || removedFile) released.push(sha256);
+  }
+  return released;
 }

@@ -14,6 +14,8 @@ import {
 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
+import { UserRepository } from '../auth/repository.js';
+import { restoreExpiredBanIfNeeded } from '../auth/service.js';
 
 /** 默认每分钟请求上限。 */
 export const DEFAULT_MCP_RATE_LIMIT = 60;
@@ -284,17 +286,24 @@ export async function resolveMcpToken(db: Database, token: string): Promise<McpT
     user_id: string;
     platform_role: string;
     display_name: string;
-    status: string;
+    status: 'active' | 'banned';
+    banned_until: string | null;
     token_id: string;
   }>(
-    `SELECT t.id AS token_id, t.user_id, u.platform_role, u.display_name, u.status
+    `SELECT t.id AS token_id, t.user_id, u.platform_role, u.display_name, u.status, u.banned_until
        FROM user_mcp_tokens t
        JOIN users u ON u.id = t.user_id
-      WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
+      WHERE t.token_hash = ? AND t.revoked_at IS NULL AND u.deleted_at IS NULL`,
     [sha256(trimmed)],
   );
   const row = rows[0];
-  if (!row || row.status !== 'active') return null;
+  if (!row) return null;
+  // 临时封禁到期后按统一规则恢复 active；永久封禁与未到期封禁仍拒绝。
+  const restored = await restoreExpiredBanIfNeeded(
+    { users: new UserRepository(db) },
+    { id: row.user_id, status: row.status, banned_until: row.banned_until },
+  );
+  if (restored.status !== 'active') return null;
   await db.exec('UPDATE user_mcp_tokens SET last_used_at = ? WHERE id = ?', [nowIso(), row.token_id]);
   return { userId: row.user_id, platformRole: row.platform_role, displayName: row.display_name };
 }

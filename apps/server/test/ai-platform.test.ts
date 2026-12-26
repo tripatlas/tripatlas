@@ -277,25 +277,25 @@ describe('平台内 AI', () => {
     expect(row?.api_key_ciphertext).not.toContain('sk-very-secret');
     expect(row?.user_id).not.toBe(ownerUserId);
 
-    // 不填 Key 保存其它字段：旧 Key 保留。
+    // 不填 Key 保存其它字段：端点不变时旧 Key 保留。
     const updated = await harness
       .request()
       .put(`/api/me/ai-configs/${configId}`)
       .set('Authorization', `Bearer ${otherToken}`)
-      .send({ protocol: 'anthropic_messages', base_url: 'https://api.anthropic.com/v1', model: 'claude-test' });
+      .send({ protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'gpt-test', name: '改名配置' });
     expect(updated.status).toBe(200);
     expect(updated.body['key_hint']).toBe('••••7654');
-    expect(updated.body['protocol']).toBe('anthropic_messages');
+    expect(updated.body['name']).toBe('改名配置');
 
     const tested = await harness
       .request()
       .post('/api/me/ai-config/test')
       .set('Authorization', `Bearer ${otherToken}`)
-      .send({ protocol: 'anthropic_messages', base_url: 'https://api.anthropic.com/v1', model: 'claude-test' });
+      .send({ protocol: 'openai_chat', base_url: 'https://api.example.com/v1', model: 'gpt-test' });
     expect(tested.status).toBe(200);
     expect(tested.body['ok']).toBe(true);
     expect(fake.testCalls.at(-1)?.apiKey).toBe('sk-very-secret-987654');
-    expect(fake.testCalls.at(-1)?.baseUrl).toBe('https://api.anthropic.com/v1');
+    expect(fake.testCalls.at(-1)?.baseUrl).toBe('https://api.example.com/v1');
 
     fake.setTestResult(false);
     const failedTest = await harness
@@ -343,6 +343,7 @@ describe('平台内 AI', () => {
         protocol: 'openai_chat',
         base_url: 'https://api.openai.com/v1',
         model: 'gpt-6-sol',
+        api_key: 'sk-reasoning-12345678',
         reasoning_effort: 'xhigh',
       });
     expect(xhigh.status).toBe(200);
@@ -352,7 +353,7 @@ describe('平台内 AI', () => {
       .request()
       .put(`/api/me/ai-configs/${id}`)
       .set('Authorization', `Bearer ${otherToken}`)
-      .send({ ...goDeepseek, reasoning_effort: 'none' });
+      .send({ ...goDeepseek, api_key: 'sk-reasoning-12345678', reasoning_effort: 'none' });
     expect(rejected.status).toBe(400);
     expect(rejected.body['error']?.['code']).toBe('AI_CONFIG_INVALID');
     expect(rejected.body['error']?.['details']).toEqual({ field: 'reasoning_effort' });
@@ -362,7 +363,7 @@ describe('平台内 AI', () => {
       .request()
       .put(`/api/me/ai-configs/${id}`)
       .set('Authorization', `Bearer ${otherToken}`)
-      .send(goDeepseek);
+      .send({ ...goDeepseek, api_key: 'sk-reasoning-12345678' });
     expect(omittedRejected.status).toBe(400);
     expect(omittedRejected.body['error']?.['code']).toBe('AI_CONFIG_INVALID');
 
@@ -370,7 +371,7 @@ describe('平台内 AI', () => {
       .request()
       .put(`/api/me/ai-configs/${id}`)
       .set('Authorization', `Bearer ${otherToken}`)
-      .send({ ...goDeepseek, reasoning_effort: 'max' });
+      .send({ ...goDeepseek, api_key: 'sk-reasoning-12345678', reasoning_effort: 'max' });
     expect(maxUpdate.status).toBe(200);
     expect(maxUpdate.body['reasoning_effort']).toBe('max');
 
@@ -382,6 +383,7 @@ describe('平台内 AI', () => {
         protocol: 'openai_chat',
         base_url: 'https://api.example.com/v1',
         model: 'gpt-test',
+        api_key: 'sk-reasoning-12345678',
         reasoning_effort: 'high',
       });
     expect(unknownRejected.status).toBe(400);
@@ -391,7 +393,7 @@ describe('平台内 AI', () => {
       .request()
       .put(`/api/me/ai-configs/${id}`)
       .set('Authorization', `Bearer ${otherToken}`)
-      .send({ ...goDeepseek, reasoning_effort: 'bogus value' });
+      .send({ ...goDeepseek, api_key: 'sk-reasoning-12345678', reasoning_effort: 'bogus value' });
     expect(invalidSyntax.status).toBe(400);
 
     // 直接写入模型目录不支持的旧档位：读取原样返回，不在读取时静默重置。

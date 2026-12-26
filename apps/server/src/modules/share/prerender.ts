@@ -291,7 +291,12 @@ function loadShell(distDir: string | undefined): string {
 export function createSharePageRouter(
   deps: SharePageDeps,
   logger: Logger,
-  options: { windowMs: number; max: number } = { windowMs: 60_000, max: 30 },
+  options: {
+    windowMs?: number;
+    max?: number;
+    /** HTTPS/生产环境下查看凭证 Cookie 是否附加 Secure（可传动态读取函数）。 */
+    secureCookies?: boolean | (() => boolean);
+  } = {},
 ): Router {
   const router = Router();
   const shell = loadShell(deps.webDistDir);
@@ -299,17 +304,20 @@ export function createSharePageRouter(
   router.get(
     '/s/:token',
     createRateLimiter({
-      windowMs: options.windowMs,
-      max: options.max,
+      windowMs: options.windowMs ?? 60_000,
+      max: options.max ?? 30,
       message: '访问过于频繁，请稍后再试',
     }),
     async (req: Request, res: Response) => {
       const token = String(req.params['token'] ?? '');
+      const production = typeof options.secureCookies === 'function' ? options.secureCookies() : options.secureCookies;
+      const secureCookies = req.secure || Boolean(production);
       /** 统一的「纯文本状态页」发送器（不缓存，避免状态页内容被 CDN / 微信留存）。 */
       const sendState = (status: number, title: string, message: string): void => {
         res.status(status);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Pragma', 'no-cache');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.send(buildStateDocument({ title, message, shell }));
       };
@@ -331,8 +339,9 @@ export function createSharePageRouter(
         res.status(200);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Pragma', 'no-cache');
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Set-Cookie', buildShareViewCookie(viewDedupNonce));
+        res.setHeader('Set-Cookie', buildShareViewCookie(viewDedupNonce, secureCookies));
         res.send(html);
       } catch (error) {
         if (error instanceof AppError) {

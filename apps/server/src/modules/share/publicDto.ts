@@ -16,7 +16,7 @@
  * - 分享接口零账单字段-3 成员姓名扫描（`show_members=false` 时不得出现任何成员 display_name）；
  * - 分享接口零账单字段-4 票据路径扫描（不得出现 `/uploads/`、`/receipts/`）。
  */
-import { CONTRACT_VERSION, RENDERER_VERSION } from '@tripatlas/core';
+import { CONTRACT_VERSION, RENDERER_VERSION, sanitizeHttpUrl } from '@tripatlas/core';
 import type {
   BudgetItem,
   DayTimelineItem,
@@ -290,7 +290,8 @@ function pickPlaceInfos(value: unknown, includeBudget: boolean): Record<string, 
     const picked: PlaceInfo = {};
     if (typeof info['desc'] === 'string') picked.desc = info['desc'];
     if (typeof info['food'] === 'string') picked.food = info['food'];
-    if (typeof info['guide_url'] === 'string') picked.guide_url = info['guide_url'];
+    const guideUrl = sanitizeHttpUrl(info['guide_url']);
+    if (guideUrl) picked.guide_url = guideUrl;
     if (typeof info['ticket_note'] === 'string') {
       const note = includeBudget ? info['ticket_note'] : stripTicketPriceNote(info['ticket_note']);
       if (note !== '') picked.ticket_note = note;

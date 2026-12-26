@@ -23,6 +23,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 
 import { requireAuth } from '../../middleware/auth.js';
+import { createRateLimiter } from '../../middleware/rateLimit.js';
 import { requireSuperAdmin } from '../../middleware/superAdmin.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AppError } from '../../lib/errors.js';
@@ -145,6 +146,16 @@ export function createAdminRouter(deps: AdminServiceDeps): Router {
     sessions: deps.sessions,
   });
   const guard = requireSuperAdmin({ db: deps.db });
+  const passwordResetConsumeLimiter = createRateLimiter({
+    windowMs: 10 * 60_000,
+    max: 30,
+    message: '请求过于频繁，请稍后再试',
+  });
+  const passwordResetIssueLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 60,
+    message: '请求过于频繁，请稍后再试',
+  });
 
   /** 操作者上下文。 */
   const actorOf = (req: Request): ActorContext => ({
@@ -156,14 +167,19 @@ export function createAdminRouter(deps: AdminServiceDeps): Router {
   });
 
   // 公开消费一次性密码重置令牌（不要求登录；凭管理员本次响应返回的 reset_token）
-  router.post('/password-reset/consume', validateBody(consumePasswordResetSchema), async (req: Request, res: Response) => {
-    const body = req.body as z.infer<typeof consumePasswordResetSchema>;
-    const result = await consumePasswordReset(deps, {
-      reset_token: body.reset_token,
-      new_password: body.new_password,
-    });
-    res.status(200).json(result);
-  });
+  router.post(
+    '/password-reset/consume',
+    passwordResetConsumeLimiter,
+    validateBody(consumePasswordResetSchema),
+    async (req: Request, res: Response) => {
+      const body = req.body as z.infer<typeof consumePasswordResetSchema>;
+      const result = await consumePasswordReset(deps, {
+        reset_token: body.reset_token,
+        new_password: body.new_password,
+      });
+      res.status(200).json(result);
+    },
+  );
 
   // 平台计划列表
   router.get(
@@ -281,6 +297,7 @@ export function createAdminRouter(deps: AdminServiceDeps): Router {
     '/users/:userId/password-reset',
     auth,
     guard,
+    passwordResetIssueLimiter,
     async (req: Request, res: Response) => {
       const result = await passwordReset(deps, String(req.params['userId']), actorOf(req));
       res.status(200).json(result);

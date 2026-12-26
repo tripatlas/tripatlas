@@ -21,7 +21,11 @@ import {
   writeReceiptResultMissingError,
   WRITE_RECEIPT_OPERATIONS,
 } from '../../lib/writeReceipts.js';
-import { TtlCache, SHARE_CACHE_PREFIX } from '../../lib/cache.js';
+import {
+  TtlCache,
+  SHARE_CACHE_PREFIX,
+  SHARE_VIEW_CACHE_PREFIX,
+} from '../../lib/cache.js';
 import type { Phase } from '@tripatlas/core';
 import { computePlanShareCacheTag } from '@tripatlas/sync';
 import { compileStoredTripText } from '../../lib/storedTrip.js';
@@ -40,6 +44,8 @@ export interface ShareServiceDeps {
   logger: Logger;
   /** 分享页缓存。 */
   cache: TtlCache;
+  /** 一次性查看凭证缓存（独立于分享页缓存；缺省复用 `cache`，键前缀仍独立）。 */
+  viewCache?: TtlCache;
   /** 应用密钥（解密分享令牌密文；与 JWT_SECRET 独立）。 */
   tokenSecret: string;
   /** 分享令牌哈希盐（必需；由应用启动时从 DATA_DIR/secrets 加载或生成）。 */
@@ -251,6 +257,12 @@ export async function listShareLinks(
   return visible.map((row) => toMeta(row, deps.tokenSecret, deps.logger));
 }
 
+/** 撤销时一并清除该链接的公开数据缓存与一次性查看凭证。 */
+function clearLinkCaches(deps: Pick<ShareServiceDeps, 'cache' | 'viewCache'>, linkId: string): void {
+  deps.cache.deleteByPrefix(SHARE_CACHE_PREFIX);
+  (deps.viewCache ?? deps.cache).deleteByPrefix(`${SHARE_VIEW_CACHE_PREFIX}${linkId}:`);
+}
+
 /**
  * 撤销分享链接。
  *
@@ -265,11 +277,100 @@ export async function revokeShareLink(deps: ShareServiceDeps, planId: string, li
   if (!row) throw AppError.notFound('分享链接不存在');
   const changed = await deps.share.revoke(planId, linkId, nowIso());
   if (!changed) {
-    // 幂等：已撤销即视为成功。首次撤销时已 deleteByPrefix 清过整个前缀，重放无需再清。
+    // 幂等：已撤销即视为成功。首次撤销时已按前缀清过公开缓存与该链接查看凭证，重放无需再清。
     return false;
   }
-  deps.cache.deleteByPrefix(SHARE_CACHE_PREFIX);
+  clearLinkCaches(deps, linkId);
   return true;
+}
+
+/** 按链接串行化密码校验的队列（单飞：同一链接的校验/失败计数/锁定依次完成）。 */
+const passwordAttemptQueues = new Map<string, Promise<void>>();
+
+async function withSharePasswordLock<T>(linkId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = passwordAttemptQueues.get(linkId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const current = previous.then(() => gate);
+  passwordAttemptQueues.set(linkId, current);
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (passwordAttemptQueues.get(linkId) === current) passwordAttemptQueues.delete(linkId);
+  }
+}
+
+function passwordLockedError(lockMs: number): AppError {
+  const lockMinutes = Math.max(1, Math.round(lockMs / 60_000));
+  return new AppError(
+    423,
+    'PASSWORD_LOCKED',
+    { retry_after_minutes: lockMinutes },
+    `密码错误次数过多，链接已锁定 ${lockMinutes} 分钟`,
+  );
+}
+
+/**
+ * 原子校验分享访问密码：按链接单飞 + 数据库条件更新预占尝试名额。
+ *
+ * - 预占在慢哈希校验前完成，并发尝试不会超过 `maxPasswordErrors`；
+ * - 校验成功后仅重置未锁定链接的失败计数；
+ * - 已有未过期锁定时不再校验也不再延长锁定。
+ */
+async function verifySharePassword(
+  deps: Pick<ShareServiceDeps, 'share' | 'maxPasswordErrors' | 'passwordLockMs'>,
+  tokenHash: string,
+  linkId: string,
+  password: string | null,
+): Promise<void> {
+  const maxErrors = deps.maxPasswordErrors ?? 3;
+  const lockMs = deps.passwordLockMs ?? 30 * 60 * 1000;
+  await withSharePasswordLock(linkId, async () => {
+    const latest = await deps.share.findByTokenHash(tokenHash);
+    if (!latest) throw new AppError(404, 'LINK_NOT_FOUND', {}, '分享链接不存在');
+    if (latest.revoked === 1) throw new AppError(410, 'LINK_REVOKED', {}, '链接已被撤销');
+    if (latest.expires_at && new Date(latest.expires_at).getTime() <= Date.now()) {
+      throw new AppError(410, 'LINK_EXPIRED', {}, '链接已过期');
+    }
+    if (!latest.password_hash) return;
+    if (latest.locked_until && new Date(latest.locked_until).getTime() > Date.now()) {
+      throw passwordLockedError(lockMs);
+    }
+    if (!password) {
+      throw new AppError(423, 'PASSWORD_REQUIRED', {}, '该链接需要访问密码');
+    }
+    const at = nowIso();
+    const reserved = await deps.share.reservePasswordAttempt(latest.id, maxErrors, at);
+    if (!reserved) {
+      const current = await deps.share.findByTokenHash(tokenHash);
+      if (current?.revoked === 1) throw new AppError(410, 'LINK_REVOKED', {}, '链接已被撤销');
+      if (!current?.locked_until || new Date(current.locked_until).getTime() <= Date.now()) {
+        // 名额已满但锁定尚未落下（例如上一次请求异常中断）：补齐锁定，避免无期限拒绝。
+        if (current) await deps.share.completePasswordFailure(latest.id, maxErrors, lockMs, nowIso());
+      }
+      throw passwordLockedError(lockMs);
+    }
+    let verified: boolean;
+    try {
+      verified = await verifyPassword(password, latest.password_hash);
+    } catch (error) {
+      await deps.share.cancelPasswordAttempt(latest.id, nowIso());
+      throw error;
+    }
+    if (!verified) {
+      const state = await deps.share.completePasswordFailure(latest.id, maxErrors, lockMs, nowIso());
+      if (state.lockedUntil && new Date(state.lockedUntil).getTime() > Date.now()) {
+        throw passwordLockedError(lockMs);
+      }
+      throw new AppError(423, 'PASSWORD_REQUIRED', { wrong_password: true }, '访问密码不正确');
+    }
+    const cleared = await deps.share.resetPasswordFailures(latest.id, nowIso());
+    if (!cleared) throw passwordLockedError(lockMs);
+  });
 }
 
 /**
@@ -319,26 +420,8 @@ export async function getPublicPlan(
     throw new AppError(423, 'PASSWORD_LOCKED', {}, '密码错误次数过多，请稍后再试');
   }
 
-  const lockMs = deps.passwordLockMs ?? 30 * 60 * 1000;
-  const lockMinutes = Math.max(1, Math.round(lockMs / 60_000));
   if (row.password_hash) {
-    if (!password) {
-      throw new AppError(423, 'PASSWORD_REQUIRED', {}, '该链接需要访问密码');
-    }
-    if (!(await verifyPassword(password, row.password_hash))) {
-      const maxErrors = deps.maxPasswordErrors ?? 3;
-      const state = await deps.share.registerPasswordFailure(row.id, maxErrors, lockMs, nowIso());
-      if (state.lockedUntil) {
-        throw new AppError(
-          423,
-          'PASSWORD_LOCKED',
-          { retry_after_minutes: lockMinutes },
-          `密码错误次数过多，链接已锁定 ${lockMinutes} 分钟`,
-        );
-      }
-      throw new AppError(423, 'PASSWORD_REQUIRED', { wrong_password: true }, '访问密码不正确');
-    }
-    await deps.share.resetPasswordFailures(row.id);
+    await verifySharePassword(deps, tokenHash, row.id, password);
   }
 
   const plan = await deps.share.findPublicPlan(row.plan_id);
@@ -418,6 +501,8 @@ export async function getPublicPlan(
       : null,
   });
 
+  // 计划资料/版本变化后 cacheTag 改变：清掉同一令牌旧 tag 的条目，避免旧版本缓存长期残留。
+  deps.cache.deleteByPrefix(`${SHARE_CACHE_PREFIX}${tokenHash}:`);
   deps.cache.set(cacheKey, dto);
   if (countView) await finishView(deps, row.id, ip, userAgent);
   return dto;
@@ -432,19 +517,20 @@ export const SHARE_VIEW_COOKIE_PATH = '/api/public';
 /** 预渲染查看凭证的有效期（秒）。 */
 export const SHARE_VIEW_COOKIE_MAX_AGE_SECONDS = 60;
 
-const SHARE_VIEW_DEDUP_PREFIX = 'share:view:';
-
 /**
  * 为一次已计数的预渲染读取签发一次性查看凭证（存在进程内缓存，只能消费一次）。
  *
- * @param deps 依赖（使用分享缓存）。
+ * 凭证键以 `share:view:<linkId>:<nonce>` 隔离到具体链接，撤销时可整段清理。
+ *
+ * @param deps 依赖（使用查看凭证缓存/分享缓存）。
  * @param linkId 分享链接 id。
  * @returns 随机凭证串（写入 HttpOnly Cookie）。
  */
-export function issueShareViewDedup(deps: Pick<ShareServiceDeps, 'cache'>, linkId: string): string {
+export function issueShareViewDedup(deps: Pick<ShareServiceDeps, 'cache' | 'viewCache'>, linkId: string): string {
   const nonce = newToken(16);
-  deps.cache.set(
-    `${SHARE_VIEW_DEDUP_PREFIX}${nonce}`,
+  const viewCache = deps.viewCache ?? deps.cache;
+  viewCache.set(
+    `${SHARE_VIEW_CACHE_PREFIX}${linkId}:${nonce}`,
     linkId,
     SHARE_VIEW_COOKIE_MAX_AGE_SECONDS * 1000,
   );
@@ -453,28 +539,32 @@ export function issueShareViewDedup(deps: Pick<ShareServiceDeps, 'cache'>, linkI
 
 /** 消费一次性查看凭证：仅当未过期且绑定到同一链接时返回 true（同步读取并删除，不会被重放）。 */
 function consumeShareViewDedup(
-  deps: Pick<ShareServiceDeps, 'cache'>,
+  deps: Pick<ShareServiceDeps, 'cache' | 'viewCache'>,
   nonce: string,
   linkId: string,
 ): boolean {
-  const key = `${SHARE_VIEW_DEDUP_PREFIX}${nonce}`;
-  const boundLinkId = deps.cache.get<string>(key);
+  const viewCache = deps.viewCache ?? deps.cache;
+  const key = `${SHARE_VIEW_CACHE_PREFIX}${linkId}:${nonce}`;
+  const boundLinkId = viewCache.get<string>(key);
   if (!boundLinkId || boundLinkId !== linkId) return false;
-  deps.cache.delete(key);
+  viewCache.delete(key);
   return true;
 }
 
-/** 构造预渲染成功响应里的 Set-Cookie 头。 */
-export function buildShareViewCookie(nonce: string): string {
+/** 构造预渲染成功响应里的 Set-Cookie 头（HTTPS/生产下附加 Secure）。 */
+export function buildShareViewCookie(nonce: string, secure = false): string {
   return (
     `${SHARE_VIEW_COOKIE_NAME}=${encodeURIComponent(nonce)}; Path=${SHARE_VIEW_COOKIE_PATH}; ` +
-    `Max-Age=${SHARE_VIEW_COOKIE_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax`
+    `Max-Age=${SHARE_VIEW_COOKIE_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`
   );
 }
 
-/** 构造清除查看凭证的 Set-Cookie 头。 */
-export function buildClearShareViewCookie(): string {
-  return `${SHARE_VIEW_COOKIE_NAME}=; Path=${SHARE_VIEW_COOKIE_PATH}; Max-Age=0; HttpOnly; SameSite=Lax`;
+/** 构造清除查看凭证的 Set-Cookie 头（HTTPS/生产下附加 Secure）。 */
+export function buildClearShareViewCookie(secure = false): string {
+  return (
+    `${SHARE_VIEW_COOKIE_NAME}=; Path=${SHARE_VIEW_COOKIE_PATH}; Max-Age=0; HttpOnly; SameSite=Lax` +
+    `${secure ? '; Secure' : ''}`
+  );
 }
 
 /** 从 Cookie 请求头里读取指定 Cookie 值。 */

@@ -141,6 +141,7 @@ export function createReceiptsRouter(deps: ReceiptRouteDeps, rbac: RbacDeps): Ro
           member.member_id,
           stored,
           expenseId,
+          req.planRole ?? member.role,
         );
         res.status(201).json(created);
       } catch (error) {

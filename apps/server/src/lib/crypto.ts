@@ -15,6 +15,8 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 
+import { AppError } from './errors.js';
+
 /** scrypt 参数（N=16384, r=8, p=1）。 */
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -115,24 +117,42 @@ export function decryptScopedSecret(payload: string, secret: string, scope: stri
 /** scrypt 并发上限：避免登录/注册高峰耗尽 libuv 线程池与内存。 */
 export const SCRYPT_MAX_CONCURRENCY = 2;
 
+/** scrypt 等待队列上限：排队已满时快速失败，避免请求无限堆积。 */
+export const SCRYPT_MAX_QUEUE = 16;
+
 let activeScrypt = 0;
 const scryptWaiters: Array<() => void> = [];
+
+function scryptOverloadedError(): AppError {
+  return new AppError(
+    429,
+    'RATE_LIMITED',
+    { reason: 'scrypt_overloaded', retry_after_ms: 1000, retry_after_seconds: 1 },
+    '服务器繁忙，请稍后重试',
+  );
+}
 
 async function acquireScryptSlot(): Promise<void> {
   if (activeScrypt < SCRYPT_MAX_CONCURRENCY) {
     activeScrypt += 1;
     return;
   }
+  if (scryptWaiters.length >= SCRYPT_MAX_QUEUE) {
+    throw scryptOverloadedError();
+  }
   await new Promise<void>((resolve) => {
     scryptWaiters.push(resolve);
   });
-  activeScrypt += 1;
 }
 
 function releaseScryptSlot(): void {
-  activeScrypt = Math.max(0, activeScrypt - 1);
   const next = scryptWaiters.shift();
-  if (next) next();
+  if (next) {
+    // 名额直接移交给队首等待者，不经过「先减后加」的竞态窗口。
+    next();
+    return;
+  }
+  activeScrypt = Math.max(0, activeScrypt - 1);
 }
 
 /** 异步 scrypt 派生，经进程内并发闸门限流。 */

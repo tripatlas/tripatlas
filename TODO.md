@@ -21,33 +21,19 @@
 
 ### 服务端安全与权限
 
-- [ ] `[P0]` 复用已保存 AI Key 时强制使用已保存的 `protocol/base_url/model`，改端点必须重新输入 Key；补“config_id + 改 base_url 被拒”测试：`apps/server/src/modules/ai/settingsService.ts`、`settingsRoutes.ts`。
-- [ ] `[P0]` 统一票据与同步附件 blob 清理/GC 引用判断，避免误删仍被引用的共享 blob；回收站过期/彻底清除后同步回收孤儿 blob：`apps/server/src/modules/receipts/service.ts`、`modules/syncLibrary/purgeService.ts`、`modules/syncLibrary/commandRoutes.ts`、`lib/blob/store.ts`。
 - [ ] `[P0]` 全局内容寻址 blob 增加归属/本库上传登记校验，不存在时统一错误消除存在性探测，补跨账号引用测试：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`sharedSync.ts`、`syncApi.ts`、`bindingStaging.ts`。
-- [ ] `[P1]` 认证/重置路由限流、重置先校验令牌再哈希、scrypt 等待队列设上限快速失败：`apps/server/src/modules/auth/routes.ts`、`auth/service.ts`、`modules/admin/routes.ts`、`admin/service.ts`、`lib/crypto.ts`。
-- [ ] `[P1]` 分享密码尝试/锁定改条件更新原子预占与单飞，避免并发绕过与恶意锁链接：`apps/server/src/modules/share/service.ts`、`share/repository.ts`。
-- [ ] `[P1]` 分享缓存增加容量/清扫，`share:view:*` 独立并在撤销时清理：`apps/server/src/lib/cache.ts`、`app.ts`、`modules/share/service.ts`。
-- [ ] `[P1]` participant 仅能操作自己付款的账单票据且不能修改 `payer_id`：`apps/server/src/modules/receipts/service.ts`、`receipts/routes.ts`、`modules/expenses/service.ts`，补越权测试。
 - [ ] `[P1]` 命令层成员 update/remove/unlink 与冲突解决复用共享角色层级授权，禁止操作同级或更高角色：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`commandRunner.ts`、`packages/core/src/sync/registerAuthorization.ts`。
 - [ ] `[P1]` 生产 HTTPS 守卫路径归一化并覆盖全部 `/api`（含 MCP/计划/管理），评估收紧 MCP 通配 CORS：`apps/server/src/app.ts`、`modules/ai/mcp.ts`。
-- [ ] `[P1]` 注册接口防邮箱枚举、加 IP/设备限流，默认要求邮箱验证或收紧默认注册策略：`apps/server/src/modules/auth/service.ts`、`routes.ts`、`modules/access/registrationPolicy.ts`。
-- [ ] `[P1]` 登录锁定增加 IP/全局维度与已存在账号退避，避免按邮箱锁号 DoS：`apps/server/src/modules/auth/service.ts`。
 - [ ] `[P1]` 已绑定计划临时草稿/AI 生成不再直写 `plans.origin_coords_json`/递增 revision（坐标走 `plan.update` 命令），并修复未绑定路径 `search_text` 同步：`apps/server/src/modules/drafts/service.ts`、`modules/geo/tripGeometry.ts`、`modules/plans/repository.ts`。
 - [ ] `[P1]` 导入/清空/恢复服务注入 `operatorBinding` 并按能力/owner 校验写删权限：`packages/core/src/services/workspaceAdminServices.ts`。
 - [ ] `[P2]` 备份目录/文件显式 0700/0600、`umask 077`、`pg_dump` 口令经环境变量传递：`apps/server/src/backup/backup.ts`、`docker/backup.sh`。
-- [ ] `[P2]` 公开分享 API 补 `Cache-Control: no-store`/`Pragma`/`Vary: X-Share-Password`，HTTPS 下查看凭证 Cookie 加 `Secure`：`apps/server/src/modules/share/routes.ts`、`share/service.ts`。
 - [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
-- [ ] `[P2]` MCP 令牌解析过滤已注销用户并恢复到期临时封禁：`apps/server/src/modules/ai/mcpConfig.ts`。
 - [ ] `[P2]` 超管白名单来源区分并回收移出项（保留最后超管保护）；默认管理员明确一次性引导语义或启动告警，口令下限提高：`apps/server/src/modules/admin/service.ts`、`modules/auth/seedAdmin.ts`、`src/config.ts`、`index.ts`。
-- [ ] `[P2]` 管理端搜索 LIKE 转义 `%`/`_`/`\` 并加 `ESCAPE`：`apps/server/src/modules/admin/repository.ts`。
 - [ ] `[P2]` 同步附件上传增加魔数/内容类型校验，不仅信任客户端声明：`apps/server/src/modules/syncLibrary/syncApi.ts`、`sharedSync.ts`、`commandRoutes.ts`。
-- [ ] `[P2]` 模型目录在线刷新限制协议/禁止或手动处理重定向并限制响应大小：`apps/server/src/modules/ai/catalogService.ts`。
 - [ ] `[P3]` 清理未引用导出与死代码（含 `issueShareToken`、`adminMask`、`saveReceipt` 等），统一环境变量别名并提高 `DEFAULT_PASSWORD` 最低长度：`apps/server/src/modules/admin/service.ts`、`share/service.ts`、`access/mailConfig.ts`、`receipts/service.ts`、`config.ts`。
 
 ### 共享 UI 与 Web
 
-- [ ] `[P0]` 冲突离开弹窗“保留我的修改”仅在保存成功且无冲突/无脏数据后放行导航，失败或二次冲突关闭弹窗保留错误并阻止离开：`packages/ui/src/online/pages/PlanDetailPage.tsx`、`packages/ui/src/online/hooks/useItineraryEditing.ts`，补测试。
-- [ ] `[P0]` 导入页区分生效版本加载中/成功/失败三态，未确认无生效版本前禁用确认导入，失败可重试不回退为“无行程”：`packages/ui/src/online/pages/ImportPage.tsx`，补慢返回/失败测试。
 - [ ] `[P1]` 为懒加载路由与覆盖层补 ErrorBoundary/`errorElement` 及重试入口，命令式 `import()` 补 `.catch`：`packages/ui/src/online/AppRouter.tsx`、`PlanListPage.tsx`、`PlanDetailPage.tsx`、`PlanProfilePage.tsx` 等。
 - [ ] `[P1]` “丢弃旧草稿并创建”先读取并校验当前行程/新草稿内容再丢弃旧草稿，失败不丢旧草稿：`packages/ui/src/online/pages/DraftsTab.tsx`。
 - [ ] `[P1]` 账单保存增加提交中防重入（`ExpenseTab` 状态传入 `ExpenseForm.busy`，`handleSubmit` 同步检查），避免双击/重复回车重复写入：`packages/ui/src/online/pages/ExpenseTab.tsx`、`components/ExpenseForm.tsx`。
@@ -76,16 +62,11 @@
 
 ### 渲染器、分享与导出
 
-- [ ] `[P0]` `guide_url` 在行程校验、公开 DTO、核心渲染器、运行时与 Web/移动端地点卡片统一只允许 `http:`/`https:`，非法 scheme 丢弃；补 `javascript:` 被剔除与渲染测试：`packages/core/src/trip/validate.ts`、`validation/validate.ts`、`renderer/content.ts`、`runtimeProgram.ts`、`apps/server/src/modules/share/publicDto.ts`、`packages/ui/src/online/components/MapView.tsx`。
 - [ ] `[P2]` 样式令牌值做 CSS 白名单/转义与长度限制，防止闭合 `<style>` 注入：`packages/core/src/styles/tokens.ts`、`renderer/index.ts`、`skeleton.ts`。
 
 ### 移动端与原生
 
-- [ ] `[P1]` Android 更新插件网络 I/O 移出 Capacitor 插件线程到有界 ExecutorService，支持取消且同时仅一个下载任务：`apps/mobile/android/app/src/main/java/.../TriAtlasUpdaterPlugin.java`。
-- [ ] `[P1]` Android AI 直连插件对齐 SyncHttp 约束：禁跳转/逐跳同源、流式大小上限、过滤 Host/Content-Length/Connection、线程池限并发、http 仅显式 loopback 开关：`TriAtlasHttpPlugin.java`。
 - [ ] `[P2]` 冒烟脚本所有 `pm clear`/写入/安装入口统一校验模拟器（`ro.kernel.qemu`），真机需显式 `--allow-real-device`：`apps/mobile/scripts/device-smoke.mjs`、`layout-smoke.mjs`、`sync-https-smoke.mjs`。
-- [ ] `[P2]` 更新插件安装前复核缓存 APK 的 SHA-256 与预期一致：`TriAtlasUpdaterPlugin.java`。
-- [ ] `[P2]` 收敛 FileProvider `file_paths.xml` 到 exports/updates 子目录：`apps/mobile/android/app/src/main/res/xml/file_paths.xml`。
 - [ ] `[P2]` 修正 SQLCipher 文案或真正接入 SQLCipher + AndroidKeyStore：`apps/mobile/src/adapters/communityDriver.ts`、`services.ts`、`TriAtlasSqlitePlugin.java`。
 - [ ] `[P2]` `tripatlas://` 绑定确认页完整展示服务器 scheme+host（必要时指纹），长期迁移 HTTPS App Links：`apps/mobile/src/appHandoff.ts`、`AndroidManifest.xml`。
 - [ ] `[P2]` SQLite 回退插件补齐无参写入 `changes` 与 REPLACE `lastInsertRowid` 契约：`TriAtlasSqlitePlugin.java`。
