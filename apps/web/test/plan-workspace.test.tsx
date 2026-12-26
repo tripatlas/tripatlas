@@ -23,6 +23,11 @@ import {
   type Permissions,
 } from '@tripatlas/ui/online';
 import { createStubServices } from '../../../packages/ui/test/support/serviceStubs';
+import {
+  peekPrefetchedPlanMembers,
+  peekPrefetchedPlanRecord,
+  prefetchPlanWorkspaceData,
+} from '../../../packages/ui/src/online/lib/prefetchWorkspace';
 import { makeVersion, makePlan } from './support/editHarness';
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
@@ -708,5 +713,23 @@ describe('权限加载与只读深链', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(screen.getByTestId('probe-role').dataset.role).toBe('owner');
     expect(screen.getByTestId('probe-role').dataset.ready).toBe('true');
+  });
+});
+
+describe('进入计划前的预取', () => {
+  it('预取并行取回计划记录与成员，取回后可供首帧读取，有效期内不重复请求', async () => {
+    const services = makeServices();
+    prefetchPlanWorkspaceData('plan_edit', services);
+    expect(services.plans.getPlanRecord).toHaveBeenCalledTimes(1);
+    expect(services.members.listMembers).toHaveBeenCalledTimes(1);
+    expect(peekPrefetchedPlanRecord('plan_edit', services)).toBeNull();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(peekPrefetchedPlanRecord<Plan>('plan_edit', services)).toMatchObject({ id: 'plan_edit' });
+    expect(peekPrefetchedPlanMembers<Member[]>('plan_edit', services)).toHaveLength(1);
+    prefetchPlanWorkspaceData('plan_edit', services);
+    expect(services.plans.getPlanRecord).toHaveBeenCalledTimes(1);
+    expect(services.members.listMembers).toHaveBeenCalledTimes(1);
   });
 });

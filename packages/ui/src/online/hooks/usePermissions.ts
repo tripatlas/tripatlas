@@ -66,11 +66,13 @@ export function resolveRole(
  * @param planId 计划 id（null 表示不加载）
  * @param ownerUserId 计划拥有者的平台用户 id（仅无成员行时兜底 owner）
  * @param servicesOverride 测试或独立宿主可显式传入服务
+ * @param initialMembers 进入前已预取的成员列表：作为首帧权限依据，跳过首次刷新（后续 refresh 行为不变）
  */
 export function usePermissions(
   planId: string | null,
   ownerUserId?: string,
   servicesOverride?: OnlineServices,
+  initialMembers?: readonly Member[],
 ): Permissions {
   const contextServices = useOptionalServicesForHook(servicesOverride);
   const services = servicesOverride ?? contextServices;
@@ -82,6 +84,7 @@ export function usePermissions(
     session?.user.id ?? '',
     isSuperAdmin,
     services,
+    initialMembers,
   );
 }
 
@@ -126,11 +129,23 @@ function usePermissionsCore(
   currentUserId: string,
   isSuperAdmin: boolean,
   services: OnlineServices,
+  initialMembers?: readonly Member[],
 ): Permissions {
   const key = requestKeyOf(planId, currentUserId);
+  const seeded = initialMembers !== undefined && planId !== null;
   const [state, setState] = useState<PermissionRequestState>(() =>
-    initialRequestState(key, planId !== null),
+    seeded
+      ? {
+          key,
+          members: [...(initialMembers ?? [])],
+          loading: false,
+          ready: true,
+          error: null,
+          forbidden: false,
+        }
+      : initialRequestState(key, planId !== null),
   );
+  const skipSeededRefreshRef = useRef(seeded);
   const generationRef = useRef(0);
   const activeKeyRef = useRef(key);
   activeKeyRef.current = key;
@@ -193,6 +208,10 @@ function usePermissionsCore(
   }, [planId, currentUserId, services]);
 
   useEffect(() => {
+    if (skipSeededRefreshRef.current) {
+      skipSeededRefreshRef.current = false;
+      return;
+    }
     void refresh();
   }, [refresh]);
 

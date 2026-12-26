@@ -28,14 +28,16 @@ export interface AsyncDataState<T> {
  * @param loader 加载函数
  * @param deps 依赖数组
  * @param enabled 是否启用（false 时不加载）
+ * @param initialData 首帧即可用的初始数据（如进入前预取的结果）；挂载后仍会后台重新校验
  */
 export function useAsyncData<T>(
   loader: () => Promise<T>,
   deps: readonly unknown[],
   enabled = true,
+  initialData?: T,
 ): AsyncDataState<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(enabled);
+  const [data, setData] = useState<T | null>(initialData ?? null);
+  const [loading, setLoading] = useState(enabled && initialData === undefined);
   const [error, setError] = useState<Error | null>(null);
   const [nonce, setNonce] = useState(0);
   const loaderRef = useRef(loader);

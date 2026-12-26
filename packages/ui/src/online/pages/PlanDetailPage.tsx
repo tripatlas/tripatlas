@@ -30,6 +30,8 @@ import { useAsyncData } from '../hooks/useAsyncData.js';
 import { usePermissions } from '../hooks/usePermissions.js';
 import { useTripShell } from '../hooks/useTripShell.js';
 import { useManualPlanSync } from '../hooks/useManualPlanSync.js';
+import type { Member } from '@tripatlas/core/types';
+import { peekPrefetchedPlanMembers, peekPrefetchedPlanRecord } from '../lib/prefetchWorkspace.js';
 import {
   DraftsSection,
   ExpensesSection,
@@ -211,6 +213,9 @@ export function PlanWorkspaceLayout(): JSX.Element {
   // 覆盖层打开时文档壳切到专注态（隐藏底栏高度变量等），关闭后回到工作区态。
   usePlanShellDocument(overlayKind ? 'focus' : 'workspace');
 
+  // 列表预取命中时，计划记录与成员权限直接作为首帧初始数据（进入不闪骨架）；随后仍会重新校验。
+  const prefetchedRecord = planId ? peekPrefetchedPlanRecord<Plan>(planId, services) : null;
+  const prefetchedMembers = planId ? peekPrefetchedPlanMembers<Member[]>(planId, services) : null;
   const {
     data: plan,
     loading: planLoading,
@@ -219,9 +224,16 @@ export function PlanWorkspaceLayout(): JSX.Element {
   } = useAsyncData<Plan | undefined>(
     () => (planId ? services.plans.getPlanRecord(planId) : Promise.resolve(undefined)),
     [planId, services],
+    true,
+    prefetchedRecord ?? undefined,
   );
   const shell = useTripShell(planId || null, null);
-  const permissions = usePermissions(planId || null, plan?.owner_user_id);
+  const permissions = usePermissions(
+    planId || null,
+    plan?.owner_user_id,
+    undefined,
+    prefetchedMembers ?? undefined,
+  );
   const version = shell.state.version;
   const activeVersion = shell.state.activeVersion;
   const canWriteItinerary = permissions.can('itinerary:write');
