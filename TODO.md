@@ -24,7 +24,6 @@
 - [ ] `[P2]` 全屏地图浮层实现焦点进入/圈定/归还与背景 `inert`，失活/路由切换关闭并清理 `__taMapOverlay` 历史状态：`components/TripMapOverlay.tsx`、`TripSurface.tsx`、`pages/ItineraryTab.tsx`。
 - [ ] `[P2]` 统一手工坐标弹层与地图浮层的 Esc/返回处理，一次 Esc 只关闭最上层：`components/coords/CoordinatePickerDialog.tsx`、`TripMapOverlay.tsx`、`DraftGeometryMapPicker.tsx`。
 - [ ] `[P2]` “和 AI 改”任务状态提升到工作区级/可恢复，关闭抽屉不自动跳转草稿页，提供常驻提示与“查看草稿”：`components/AiDrawer.tsx`、`pages/PlanDetailPage.tsx`。
-- [ ] `[P2]` 预取成员后 `usePermissions` 仍安排一次后台刷新并更新角色/就绪态，避免旧权限长期展示：`packages/ui/src/online/hooks/usePermissions.ts`、`lib/prefetchWorkspace.ts`。
 - [ ] `[P2]` 共享 UI 移除直接 `window online/focus/pageshow`、`navigator.vibrate` 与全局自定义事件通信，改走 `PlatformAdapter`/共享 store/端口：`useTripShell.ts`、`useLiveRecord.ts`、`useRefreshOnFocus.ts`、`inlineEdit.ts` 等。
 - [ ] `[P2]` Web 会话恢复识别封禁类 403，清理本地会话并展示封禁说明/切换账号入口：`apps/web/src/services/http/session.ts`、`packages/ui/src/online/LoginPage.tsx`。
 - [ ] `[P2]` 上传/下载请求纳入统一 `AbortController` 并在登出/401/身份切换时中止：`apps/web/src/services/http/client.ts`、`session.ts`。

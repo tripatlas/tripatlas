@@ -95,8 +95,16 @@ export function usePermissionsWithSession(
   currentUserId: string,
   isSuperAdmin: boolean,
   services: OnlineServices,
+  initialMembers?: readonly Member[],
 ): Permissions {
-  return usePermissionsCore(planId, ownerUserId, currentUserId, isSuperAdmin, services);
+  return usePermissionsCore(
+    planId,
+    ownerUserId,
+    currentUserId,
+    isSuperAdmin,
+    services,
+    initialMembers,
+  );
 }
 
 interface PermissionRequestState {
@@ -145,75 +153,87 @@ function usePermissionsCore(
         }
       : initialRequestState(key, planId !== null),
   );
-  const skipSeededRefreshRef = useRef(seeded);
+  const seededKeyRef = useRef<string | null>(seeded ? key : null);
   const generationRef = useRef(0);
   const activeKeyRef = useRef(key);
   activeKeyRef.current = key;
 
-  const refresh = useCallback(async (): Promise<void> => {
-    const requestKey = requestKeyOf(planId, currentUserId);
-    const generation = generationRef.current + 1;
-    generationRef.current = generation;
-    if (!planId) {
-      setState(initialRequestState(requestKey, false));
-      return;
-    }
-    setState((prev) =>
-      prev.key === requestKey
-        ? { ...prev, loading: true, error: null, forbidden: false, ready: false }
-        : {
-            key: requestKey,
-            members: [],
-            loading: true,
-            ready: false,
-            error: null,
-            forbidden: false,
-          },
-    );
-    try {
-      const members = await services.members.listMembers(planId);
-      if (generation !== generationRef.current || activeKeyRef.current !== requestKey) return;
-      setState({
-        key: requestKey,
-        members,
-        loading: false,
-        ready: true,
-        error: null,
-        forbidden: false,
-      });
-    } catch (cause) {
-      if (generation !== generationRef.current || activeKeyRef.current !== requestKey) return;
-      const error = cause instanceof Error ? cause : new Error(String(cause));
-      const kind = classifyPlanAccessError(cause);
-      if (kind === 'forbidden') {
+  const load = useCallback(
+    async (background: boolean): Promise<void> => {
+      const requestKey = requestKeyOf(planId, currentUserId);
+      const generation = generationRef.current + 1;
+      generationRef.current = generation;
+      if (!planId) {
+        setState(initialRequestState(requestKey, false));
+        return;
+      }
+      if (!background) {
+        setState((prev) =>
+          prev.key === requestKey
+            ? { ...prev, loading: true, error: null, forbidden: false, ready: false }
+            : {
+                key: requestKey,
+                members: [],
+                loading: true,
+                ready: false,
+                error: null,
+                forbidden: false,
+              },
+        );
+      }
+      try {
+        const members = await services.members.listMembers(planId);
+        if (generation !== generationRef.current || activeKeyRef.current !== requestKey) return;
         setState({
           key: requestKey,
-          members: [],
+          members,
           loading: false,
           ready: true,
-          error,
-          forbidden: true,
-        });
-      } else {
-        setState({
-          key: requestKey,
-          members: [],
-          loading: false,
-          ready: false,
-          error,
+          error: null,
           forbidden: false,
         });
+      } catch (cause) {
+        if (generation !== generationRef.current || activeKeyRef.current !== requestKey) return;
+        const error = cause instanceof Error ? cause : new Error(String(cause));
+        const kind = classifyPlanAccessError(cause);
+        if (kind === 'forbidden') {
+          setState({
+            key: requestKey,
+            members: [],
+            loading: false,
+            ready: true,
+            error,
+            forbidden: true,
+          });
+        } else if (background) {
+          // 后台刷新遇到网络/服务暂时不可用：保留已预取并展示中的成员与角色，等待下次刷新；
+          // 不把预取首帧打回骨架态，也不把暂时的网络错误升级成整页错误。
+        } else {
+          setState({
+            key: requestKey,
+            members: [],
+            loading: false,
+            ready: false,
+            error,
+            forbidden: false,
+          });
+        }
       }
-    }
-  }, [planId, currentUserId, services]);
+    },
+    [planId, currentUserId, services],
+  );
+
+  const refresh = useCallback((): Promise<void> => load(false), [load]);
 
   useEffect(() => {
-    if (skipSeededRefreshRef.current) {
-      skipSeededRefreshRef.current = false;
+    if (seededKeyRef.current === key) {
+      // 预取成员只作为首帧渲染依据；随后仍安排一次静默后台刷新，拿到最新角色/权限。
+      void load(true);
       return;
     }
-    void refresh();
-  }, [refresh]);
+    seededKeyRef.current = null;
+    void load(false);
+  }, [key, load]);
 
   const effective =
     state.key === key ? state : initialRequestState(key, planId !== null);
