@@ -46,19 +46,50 @@ const TEXT_EXTENSIONS = new Set([
 
 const MAX_ARCHIVE_ENTRY_BYTES = 20 * 1024 * 1024;
 
-/** 从环境变量与 .env 文件收集构建期模型密钥值（用于精确匹配）。 */
-export function loadKnownSecrets(cwd = process.cwd()) {
+/** 浏览器端公开凭证/非敏感配置：允许留在构建产物中，不按秘密值精确匹配。 */
+const PUBLIC_VITE_KEYS = new Set([
+  'VITE_API_BASE_URL',
+  'VITE_AMAP_KEY',
+  'VITE_AMAP_SECURITY_CODE',
+  'VITE_TENCENT_KEY',
+  'VITE_OPENROUTER_MODEL',
+  'VITE_OPENROUTER_BASE_URL',
+  'VITE_SYNC_ALLOW_INSECURE_LOCALHOST',
+]);
+const SENSITIVE_VITE_KEY = /(?:^|_)(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASS|CREDENTIALS?|PRIVATE|AUTH|COOKIE|SESSION)(?:_|$)/i;
+
+/** 是否为需要从构建产物中清除的敏感 VITE_* 键名（地图凭证等公开变量除外）。 */
+export function isSensitiveViteKey(name) {
+  if (!/^VITE_[A-Z0-9_]+$/i.test(name)) return false;
+  if (PUBLIC_VITE_KEYS.has(name.toUpperCase())) return false;
+  return SENSITIVE_VITE_KEY.test(name);
+}
+
+/** 从进程环境或 .env 内容中收集所有敏感 VITE_* 构建期取值（用于精确匹配）。 */
+export function collectViteSecretValues(env = {}) {
   const values = [];
-  const fromEnv = (process.env.VITE_OPENROUTER_KEY ?? '').trim();
-  if (fromEnv.length >= 8) values.push(fromEnv);
+  for (const [name, raw] of Object.entries(env)) {
+    if (!isSensitiveViteKey(name)) continue;
+    const value = typeof raw === 'string' ? raw.replace(/^['"]|['"]$/g, '').trim() : '';
+    if (value.length >= 8 && !values.includes(value)) values.push(value);
+  }
+  return values;
+}
+
+/** 从环境变量与 .env 文件收集构建期敏感 VITE_* 取值（用于精确匹配）。 */
+export function loadKnownSecrets(cwd = process.cwd()) {
+  const values = collectViteSecretValues(process.env);
   for (const name of ['.env.local', '.env']) {
     const path = join(cwd, name);
     if (!existsSync(path)) continue;
+    const env = {};
     for (const line of readFileSync(path, 'utf8').split(/\r?\n/)) {
-      const match = /^\s*VITE_OPENROUTER_KEY\s*=\s*(.+?)\s*$/.exec(line);
+      const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
       if (!match) continue;
-      const value = match[1].replace(/^['"]|['"]$/g, '').trim();
-      if (value.length >= 8 && !values.includes(value)) values.push(value);
+      env[match[1]] = match[2];
+    }
+    for (const value of collectViteSecretValues(env)) {
+      if (!values.includes(value)) values.push(value);
     }
   }
   return values;
@@ -120,7 +151,8 @@ function scanZip(buffer, onEntry) {
     if (name.endsWith('/') || uncompressedSize > MAX_ARCHIVE_ENTRY_BYTES) continue;
     const inWebAssets = name.includes('assets/public/');
     const textEntry = TEXT_EXTENSIONS.has(extname(name).toLowerCase());
-    if (!inWebAssets && !textEntry) continue;
+    const binaryEntry = name === 'resources.arsc' || /(?:^|\/)classes\d*\.dex$/.test(name);
+    if (!inWebAssets && !textEntry && !binaryEntry) continue;
     if (localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
       continue;
     }
@@ -138,7 +170,8 @@ function scanZip(buffer, onEntry) {
     } catch {
       continue;
     }
-    onEntry(name, content.toString('utf8'));
+    // resources.arsc 的字符串池可能是 UTF-16LE，同时按两种编码解码后匹配，避免漏检。
+    onEntry(name, `${content.toString('utf8')}\n${content.toString('utf16le')}`);
     scanned += 1;
   }
   return scanned;
@@ -188,7 +221,7 @@ function main() {
   try {
     const { findings, scanned } = scanReleaseInputs(inputs);
     if (findings.length > 0) {
-      console.error('发布产物中发现疑似模型密钥，请移除构建期模型密钥后重新构建：');
+      console.error('发布产物中发现疑似密钥，请移除构建期敏感环境变量后重新构建：');
       for (const finding of findings) console.error(`- ${finding}`);
       process.exit(1);
     }
