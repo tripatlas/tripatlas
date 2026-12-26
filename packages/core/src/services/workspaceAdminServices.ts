@@ -48,6 +48,8 @@ export function createWorkspaceService(deps: {
   files?: AttachmentFileStore;
   workspaceName?: string;
   maintenance?: MaintenancePort;
+  /** 清空完成前捕获同步凭证清理动作，清空成功后执行（清空失败不清理）。 */
+  prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
 }): WorkspaceService {
   const { store, clock, ids } = deps;
 
@@ -88,6 +90,9 @@ export function createWorkspaceService(deps: {
     async deleteAllData(): Promise<void> {
       const run = async (): Promise<void> => {
         const current = await ensureInfo();
+        const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
+          ? await deps.prepareSyncCredentialCleanup()
+          : null;
         const attachmentIds = deps.files
           ? (await store.attachments.listAll()).map((item) => item.id)
           : [];
@@ -98,6 +103,7 @@ export function createWorkspaceService(deps: {
           createdAt: clock.nowIso(),
         };
         await store.meta.set('workspace', JSON.stringify(fresh));
+        if (cleanupSyncCredentials) await cleanupSyncCredentials();
       };
       if (deps.maintenance) return deps.maintenance.runExclusive('clear', run);
       return run();
@@ -280,6 +286,8 @@ export function createDataService(deps: {
   maintenance?: MaintenancePort;
   placeGeocoder?: PlaceGeocoderPort | null;
   geocodingMinConfidence?: number;
+  /** 清空或恢复成功前捕获同步凭证清理动作，成功后执行（失败不清理）。 */
+  prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
 }): DataService {
   const { store, clock, itinerary, backup } = deps;
 
@@ -387,16 +395,25 @@ export function createDataService(deps: {
       if (!snapshot.tables || typeof snapshot.tables !== 'object') {
         throw new AppError('VALIDATION', '备份文件缺少数据表内容');
       }
-      return backup.importSnapshot(parsed);
+      const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
+        ? await deps.prepareSyncCredentialCleanup()
+        : null;
+      const result = await backup.importSnapshot(parsed);
+      if (cleanupSyncCredentials) await cleanupSyncCredentials();
+      return result;
     },
 
     async clearAllData(): Promise<void> {
       const run = async (): Promise<void> => {
+        const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
+          ? await deps.prepareSyncCredentialCleanup()
+          : null;
         const attachmentIds = deps.files
           ? (await store.attachments.listAll()).map((item) => item.id)
           : [];
         await store.clearAll();
         if (deps.files) await clearAttachmentFiles(attachmentIds, deps.files);
+        if (cleanupSyncCredentials) await cleanupSyncCredentials();
       };
       if (deps.maintenance) return deps.maintenance.runExclusive('clear', run);
       return run();

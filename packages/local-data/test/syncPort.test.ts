@@ -736,6 +736,69 @@ describe('SyncPort 登录/设备/解绑/订阅', () => {
     expect(await h.credentials.readSession(otherScope)).toMatchObject({ sessionToken: 'sess-other' });
   });
 
+  it('prepareSyncCredentialCleanup 撤销当前空间设备与会话并只清理当前空间凭证', async () => {
+    const h = await createHarness(undefined, { spaceId: 'space_b' });
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/auth/device-logout', () => ({ status: 204 }));
+    h.transport.onPost('/api/auth/logout', () => ({ status: 204 }));
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+    const otherScope = { instanceId: INSTANCE, accountId: 'acct-1', spaceId: 'space_a' };
+    await h.credentials.write({
+      scope: otherScope, deviceId: 'dev-other', token: 'tok-other', label: '其他空间', issuedAt: NOW, state: 'active',
+    });
+    await h.credentials.writeSession({
+      scope: otherScope, sessionToken: 'sess-other', accountId: 'acct-1', issuedAt: NOW,
+    });
+
+    const cleanup = await h.port.prepareSyncCredentialCleanup();
+    await cleanup();
+    await cleanup();
+
+    const deviceLogout = h.transport.requests.filter((r) => r.path === '/api/auth/device-logout');
+    expect(deviceLogout).toHaveLength(1);
+    expect(deviceLogout[0]).toMatchObject({
+      method: 'POST',
+      auth: 'device',
+      headers: { Authorization: 'Bearer dev-token' },
+    });
+    const sessionLogout = h.transport.requests.filter((r) => r.path === '/api/auth/logout');
+    expect(sessionLogout).toHaveLength(1);
+    expect(sessionLogout[0]?.headers?.['Authorization']).toBe('Bearer sess-token');
+    const currentScope = { instanceId: INSTANCE, accountId: 'acct-1', spaceId: 'space_b' };
+    expect(await h.credentials.read(currentScope)).toBeNull();
+    expect(await h.credentials.readSession(currentScope)).toBeNull();
+    expect(await h.credentials.read(otherScope)).toMatchObject({ deviceId: 'dev-other', state: 'active' });
+    expect(await h.credentials.readSession(otherScope)).toMatchObject({ sessionToken: 'sess-other' });
+  });
+
+  it('prepareSyncCredentialCleanup 撤销请求离线失败仍清理当前空间凭证', async () => {
+    const h = await createHarness();
+    h.registerLogin();
+    h.transport.onGet('/api/sync/v1/protocol', protocolOk);
+    h.transport.onPost('/api/auth/device-logout', () => {
+      throw new Error('offline');
+    });
+    h.transport.onPost('/api/auth/logout', () => {
+      throw new Error('offline');
+    });
+    await h.port.connect(SERVER);
+    await h.port.signIn({ email: 'a@b.c', password: 'p' });
+
+    const cleanup = await h.port.prepareSyncCredentialCleanup();
+    await expect(cleanup()).resolves.toBeUndefined();
+    expect(await h.credentials.read({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+    expect(await h.credentials.readSession({ instanceId: INSTANCE, accountId: 'acct-1' })).toBeNull();
+  });
+
+  it('prepareSyncCredentialCleanup 无同步凭证时返回可等待的空清理动作', async () => {
+    const h = await createHarness();
+    const cleanup = await h.port.prepareSyncCredentialCleanup();
+    await expect(cleanup()).resolves.toBeUndefined();
+    expect(h.transport.requests).toHaveLength(0);
+  });
+
   it('本机被 revokeDevice 后下一次 pass → needs_relogin 且数据不丢', async () => {
     const h = await createHarness();
     await h.seed('plan-1');

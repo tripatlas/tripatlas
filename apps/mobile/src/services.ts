@@ -297,6 +297,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     operatorBinding,
     onLocalChange: notifyLocalChange,
   });
+  const syncCleanupBridge: { prepare?: () => Promise<() => Promise<void>> } = {};
   const app = createWorkspaceApp({
     store: syncedWorkspaceStore,
     clock,
@@ -309,6 +310,11 @@ export async function createMobileServices(log: (line: string) => void): Promise
     ownerDisplayName: '我',
     operatorBinding,
     maintenance,
+    prepareSyncCredentialCleanup: async () => {
+      const prepare = syncCleanupBridge.prepare;
+      if (!prepare) return async () => {};
+      return prepare();
+    },
     ...(defaultAi ? { defaultAi } : {}),
   });
 
@@ -369,6 +375,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
     }),
     syncTransport,
   );
+  syncCleanupBridge.prepare = () => sync.prepareSyncCredentialCleanup();
   const workspaceInfo = await app.workspace.info();
   log(`workspace.info id=${workspaceInfo.id}`);
   const aiConfig = await app.ai.getConfig();

@@ -270,6 +270,12 @@ export interface SyncPort {
   /* ── 生命周期 ─────────────────────────────────────── */
   /** 解绑：清游标/快照/冲突/发件箱与同步表，保留本地数据与远端库。 */
   unbind(input: { mode: 'online' | 'offline_clear_pending' }): Promise<SyncUnbindResultView>;
+  /**
+   * 在清空/恢复本地数据前捕获当前空间的同步凭证清理动作。
+   * 业务清空或恢复成功后调用返回的函数：尽力撤销服务端设备/会话并清除当前空间同步凭证；
+   * 清空/恢复失败时不得调用。无凭证时返回空操作。
+   */
+  prepareSyncCredentialCleanup(): Promise<() => Promise<void>>;
   /** “移除本机副本”：清业务数据 + 同步表 + 同步凭证（单独确认）。 */
   removeLocalCopy(input: { confirmed: boolean }): Promise<void>;
 }

@@ -64,6 +64,8 @@ export interface WorkspaceAppDeps {
   /** 可选地理编码器（本地/移动端未配置或离线时缺省 null，坐标保持未定位）。 */
   readonly placeGeocoder?: PlaceGeocoderPort | null;
   readonly geocodingMinConfidence?: number;
+  /** 清空或恢复成功前捕获同步凭证清理动作，成功后执行（失败不清理）。 */
+  readonly prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
 }
 
 /**
@@ -144,6 +146,9 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ...(files ? { files } : {}),
     ...(deps.workspaceName ? { workspaceName: deps.workspaceName } : {}),
     ...(maintenance ? { maintenance } : {}),
+    ...(deps.prepareSyncCredentialCleanup
+      ? { prepareSyncCredentialCleanup: deps.prepareSyncCredentialCleanup }
+      : {}),
   });
   const data = createDataService({
     store: deps.store,
@@ -152,6 +157,9 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     backup,
     ...(files ? { files } : {}),
     ...(maintenance ? { maintenance } : {}),
+    ...(deps.prepareSyncCredentialCleanup
+      ? { prepareSyncCredentialCleanup: deps.prepareSyncCredentialCleanup }
+      : {}),
     ...(deps.placeGeocoder !== undefined ? { placeGeocoder: deps.placeGeocoder } : {}),
     ...(deps.geocodingMinConfidence !== undefined
       ? { geocodingMinConfidence: deps.geocodingMinConfidence }

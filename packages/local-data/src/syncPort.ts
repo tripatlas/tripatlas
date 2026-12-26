@@ -2007,6 +2007,25 @@ export function createSyncPort(deps: SyncPortDeps): SyncPort {
       };
     },
 
+    async prepareSyncCredentialCleanup(): Promise<() => Promise<void>> {
+      const credentialScope = await resolveScope();
+      let completed = false;
+      return async () => {
+        if (completed) return;
+        completed = true;
+        try {
+          if (credentialScope) {
+            await releaseServerCredentialsBestEffort(credentialScope);
+            await credentials.clearSyncCredentials(credentialScope);
+          }
+        } finally {
+          sessions.clear();
+          accountId = null;
+          account = null;
+        }
+      };
+    },
+
     async removeLocalCopy(input): Promise<void> {
       if (!input.confirmed) throw new SyncPortError('CONFIRM_REQUIRED', '移除本机副本需要显式确认');
       await maintenance.runExclusive('clear', async () => {
