@@ -16,6 +16,14 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "dmg", "appimage"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
     "category": "Travel",
     "shortDescription": "TripAtlas 桌面客户端",
     "longDescription": "TripAtlas 桌面客户端宿主骨架：复用 Web 共享 UI 与自托管服务端连接能力，本地优先能力待后续补齐。",

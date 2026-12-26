@@ -16,6 +16,39 @@ test('Tauri 配置声明三平台打包目标并优先 Linux AppImage', () => {
   assert.equal(path.resolve(desktopRoot, 'src-tauri', config.build.frontendDist), path.join(repoRoot, 'apps/web/dist'));
 });
 
+test('Tauri 打包配置声明应用图标且图标文件格式有效', () => {
+  const config = JSON.parse(readFileSync(path.join(desktopRoot, 'src-tauri/tauri.conf.json'), 'utf8'));
+  assert.ok(Array.isArray(config.bundle.icon));
+  const required = [
+    'icons/32x32.png',
+    'icons/128x128.png',
+    'icons/128x128@2x.png',
+    'icons/icon.png',
+    'icons/icon.icns',
+    'icons/icon.ico',
+  ];
+  for (const file of required) {
+    assert.ok(config.bundle.icon.includes(file), `缺少图标声明：${file}`);
+  }
+  for (const file of config.bundle.icon) {
+    assert.equal(existsSync(path.join(desktopRoot, 'src-tauri', file)), true, `图标文件不存在：${file}`);
+  }
+  const tauriDir = path.join(desktopRoot, 'src-tauri');
+  const icns = readFileSync(path.join(tauriDir, 'icons/icon.icns'));
+  assert.equal(icns.subarray(0, 4).toString('ascii'), 'icns');
+  assert.equal(icns.readUInt32BE(4), icns.length);
+  const ico = readFileSync(path.join(tauriDir, 'icons/icon.ico'));
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.ok(ico.readUInt16LE(4) >= 5);
+  for (const [file, size] of [['icons/32x32.png', 32], ['icons/128x128.png', 128], ['icons/128x128@2x.png', 256], ['icons/icon.png', 512]]) {
+    const png = readFileSync(path.join(tauriDir, file));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16), size, `${file} 宽度`);
+    assert.equal(png.readUInt32BE(20), size, `${file} 高度`);
+  }
+});
+
 test('构建脚本默认在 Linux 打 AppImage 并读取根版本号', () => {
   const script = readFileSync(path.join(desktopRoot, 'scripts/build.mjs'), 'utf8');
   assert.match(script, /process\.platform === 'linux'/);

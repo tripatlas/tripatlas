@@ -19,6 +19,7 @@ import IconButton from '@mui/material/IconButton';
 import { useSession } from '../session.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { Icon, type IconName } from './Icon.js';
+import { BrandMark } from './BrandMark.js';
 
 /** 应用外壳属性。 */
 export interface AppShellProps {
@@ -64,7 +65,7 @@ export function AppShell({ children, flush = false, actions, title }: AppShellPr
       <header className="ta-topbar">
         <Link to="/plans" className="ta-brand" style={{ textDecoration: 'none' }}>
           <span className="ta-brand__mark" aria-hidden="true">
-            <Icon name="compass" size={18} />
+            <BrandMark size={20} />
           </span>
           <span className="ta-brand__title">{title ?? 'TripAtlas'}</span>
         </Link>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+
+  <defs>
+    <linearGradient id="bg-ta" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#108279"/>
+      <stop offset="100%" stop-color="#0c625c"/>
+    </linearGradient>
+    <radialGradient id="glow-ta" cx="28%" cy="20%" r="75%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="amber-ta" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#bg-ta)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="224" fill="url(#glow-ta)"/>
+
+  <g>
+    <path d="M 272.33 589.87 A 252 252 0 1 1 434.13 751.67"
+      fill="none" stroke="#ffffff" stroke-width="76" stroke-linecap="round"/>
+    <circle cx="333.81" cy="690.19" r="50" fill="url(#amber-ta)"/>
+    <polygon points="640.69,383.31 544.53,544.53 479.47,479.47" fill="url(#amber-ta)"/>
+    <polygon points="417.25,606.75 479.47,479.47 544.53,544.53" fill="#ffffff"/>
+  </g>
+</svg>

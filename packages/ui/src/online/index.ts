@@ -215,6 +215,7 @@ export * from './hooks/useMcpAccess.js';
 export { EmptyState } from './components/EmptyState.js';
 export { Icon } from './components/Icon.js';
 export type { IconName } from './components/Icon.js';
+export { BrandMark, type BrandMarkProps } from './components/BrandMark.js';
 export { AppHandoffPrompt } from './components/AppHandoffPrompt.js';
 export {
   OnlineApiError,

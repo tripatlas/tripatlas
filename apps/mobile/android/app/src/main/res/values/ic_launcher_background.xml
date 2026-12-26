@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- 与共享主题 token 保持一致：accent（packages/core/src/styles/tokens.ts） -->
+    <color name="ic_launcher_background">#0f766e</color>
 </resources>

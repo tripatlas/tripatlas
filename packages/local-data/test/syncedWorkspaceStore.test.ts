@@ -166,6 +166,7 @@ describe('synced workspace store', () => {
     const members = await rawStore.members.listByPlan(created.id);
     const owner = members.find((member) => member.role === 'owner');
     expect(owner).toBeTruthy();
+    expect(owner?.userId).toBe(ACCOUNT_ID);
 
     const links = await driver.query<Row>(
       'SELECT member_id FROM sync_member_links WHERE plan_id = ? AND account_id = ?',

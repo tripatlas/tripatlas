@@ -35,6 +35,12 @@ if (config.identifier !== 'com.tripatlas.desktop') {
   console.error('[desktop] identifier 不符合约定');
   process.exit(1);
 }
+const iconFiles = Array.isArray(config.bundle?.icon) ? config.bundle.icon : [];
+const missingIcons = iconFiles.filter((file) => !existsSync(path.join(desktopRoot, 'src-tauri', file)));
+if (iconFiles.length === 0 || missingIcons.length > 0) {
+  console.error(`[desktop] bundle.icon 未声明或图标文件缺失：${missingIcons.join(', ') || '(未声明)'}`);
+  process.exit(1);
+}
 const frontend = path.resolve(path.join(desktopRoot, 'src-tauri'), config.build?.frontendDist ?? '');
 const webDist = path.resolve(repoRoot, 'apps/web/dist');
 if (frontend !== webDist) {

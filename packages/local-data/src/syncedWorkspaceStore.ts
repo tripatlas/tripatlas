@@ -128,6 +128,11 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null, no
           );
         }
         await runtime.author(planId, memberId, writes);
+        if (before.size === 0) {
+          // 新建计划后立即进入资料页/工作区会按账号链接解析当前成员角色；物化时按绑定账号写入 owner 链接，
+          // 不等服务端 ack 回来才补上。
+          await runtime.materialize(planId);
+        }
         ownAuthoredPlanIds.push(planId);
       }
       for (const item of sharedWrites) {
