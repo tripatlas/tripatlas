@@ -68,6 +68,11 @@ export interface AppliedOpMeta {
   payloadHash: string;
   lamport: number;
   writes: AppliedOpWrite[];
+  /**
+   * 快照水合生成的占位元数据：仅保留活跃候选的 origin/payload 摘要。
+   * 其 `lamport` 记为水合时快照的 `maxLamport`，作为压缩历史的保守上界。
+   */
+  hydrated?: boolean;
 }
 
 export interface PlanState {
@@ -739,22 +744,29 @@ function validateLamportAgainstContext(
   op: NormalizedIncomingOp,
 ): void {
   let maxDependencyLamport = 0;
+  let hydratedMaxLamport: number | null = null;
+  const trustedOrigins = new Set<string>();
   for (const meta of Object.values(state.appliedOps)) {
+    const key = originKey(meta.origin);
+    trustedOrigins.add(key);
+    if (meta.hydrated === true) {
+      // 水合元数据没有逐操作 Lamport；读取时统一记为快照 maxLamport 作为保守上界。
+      hydratedMaxLamport = Math.max(hydratedMaxLamport ?? 0, meta.lamport);
+    }
     if (isOriginCoveredByContext(op.causalContext, meta.origin) && meta.lamport > maxDependencyLamport) {
       maxDependencyLamport = meta.lamport;
     }
   }
 
-  // 若上下文包含快照知识中、但当前状态没有逐操作历史的来源点，
-  // 无法精确取依赖的最大 Lamport，保守以 state.maxLamport 作为下界。
+  // 上下文包含快照已压缩、当前状态没有逐操作历史的来源点时，
+  // 用快照水合时的 maxLamport（正常情况下退化为 state.maxLamport）作保守下界。
+  // 注意不能直接使用已被后续并发操作抬高的 state.maxLamport，否则先离线生成、
+  // 后落地远端并发操作的待发操作会被误判为 Lamport 非单调。
   let hasUnknownHistory = false;
-  const isKnownOrigin = (origin: OpOrigin): boolean =>
-    hasOwn(state.origins, originKey(origin)) || isOriginKnown(state.knowledge, origin);
+  const isKnownOrigin = (origin: OpOrigin): boolean => trustedOrigins.has(originKey(origin));
   for (const replicaId of Object.keys(op.causalContext.frontier)) {
     const target = getOwn(op.causalContext.frontier, replicaId) ?? 0;
     for (let seq = 1; seq <= target; seq += 1) {
-      // 快照水合只保留活跃候选的 origins；落在 knowledge 前沿内的已压缩历史仍视为已知，
-      // 避免把并发操作误判为「未知历史」而强制要求 Lamport 超过本地最大并发深度。
       if (!isKnownOrigin({ replicaId, replicaSeq: seq })) {
         hasUnknownHistory = true;
         break;
@@ -771,8 +783,9 @@ function validateLamportAgainstContext(
     }
   }
 
+  const unknownHistoryBound = hydratedMaxLamport ?? state.maxLamport;
   const requiredMax = hasUnknownHistory
-    ? Math.max(maxDependencyLamport, state.maxLamport)
+    ? Math.max(maxDependencyLamport, unknownHistoryBound)
     : maxDependencyLamport;
   if (op.lamport <= requiredMax) {
     throw opError(

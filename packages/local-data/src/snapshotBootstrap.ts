@@ -2,7 +2,7 @@
  * 快照包装层 → 本地权威状态的水合、purge 作用域清理与游标/元数据写入。
  *
  * 服务端快照不含逐操作历史。因此用快照活跃候选**水合** `appliedOps`/`origins`
- * （`payloadHash: 'hydrated:<valueHash>'`、`lamport: 0`、`hydrated: true`），仅存在于本机、永不外发；
+ * （`payloadHash: 'hydrated:<valueHash>'`、`lamport: snapshot.maxLamport`、`hydrated: true`），仅存在于本机、永不外发；
  * 引导后清空 `sync_applied_ops`，保留发件箱。所有写库在单事务内完成，事务内不读时钟、不联网。
  */
 import {
@@ -36,10 +36,6 @@ import { SyncCoordinatorError } from './syncErrors.js';
 
 type Row = Record<string, unknown>;
 
-interface HydratedAppliedOpMeta extends AppliedOpMeta {
-  hydrated?: boolean;
-}
-
 /** 服务端 `/snapshot` 响应（包装层 + 内核快照切片）。服务端当前不返回 snapshot_id，故可选。 */
 export interface SyncSnapshotWrapper {
   library_id: string;
@@ -71,7 +67,7 @@ export interface SnapshotAheadResult {
   reasons: string[];
 }
 
-function aggregateWrites(meta: HydratedAppliedOpMeta, register: string, valueHash: string): void {
+function aggregateWrites(meta: AppliedOpMeta, register: string, valueHash: string): void {
   if (!meta.writes.some((write) => write.register === register)) {
     meta.writes.push({ register, valueHash });
   }
@@ -94,7 +90,7 @@ export function buildHydratedState(wrapper: SyncSnapshotWrapper): MergeState {
   });
 
   const plans: Record<string, PlanState> = {};
-  const appliedOps: Record<string, HydratedAppliedOpMeta> = {};
+  const appliedOps: Record<string, AppliedOpMeta> = {};
   const origins: Record<string, string> = {};
 
   for (const planId of Object.keys(snapshot.plans).sort()) {
@@ -113,13 +109,13 @@ export function buildHydratedState(wrapper: SyncSnapshotWrapper): MergeState {
       }));
       for (const candidate of candidates) {
         origins[originKey(candidate.origin)] = candidate.opId;
-        const meta: HydratedAppliedOpMeta =
+        const meta: AppliedOpMeta =
           appliedOps[candidate.opId] ?? {
             opId: candidate.opId,
             planId,
             origin: { replicaId: candidate.origin.replicaId, replicaSeq: candidate.origin.replicaSeq },
             payloadHash: `hydrated:${candidate.valueHash}`,
-            lamport: 0,
+            lamport: snapshot.maxLamport,
             writes: [],
             hydrated: true,
           };
@@ -131,7 +127,7 @@ export function buildHydratedState(wrapper: SyncSnapshotWrapper): MergeState {
   }
 
   state.plans = plans;
-  state.appliedOps = appliedOps as unknown as Record<string, AppliedOpMeta>;
+  state.appliedOps = appliedOps;
   state.origins = origins;
   return state;
 }

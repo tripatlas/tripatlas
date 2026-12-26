@@ -469,6 +469,47 @@ describe('causal readiness and delivery', () => {
     expect(applyOp(state, a3).status).toBe('applied');
     expect(listConflicts(state).map((conflict) => conflict.register)).toEqual(['plan/title']);
   });
+
+  it('rejects low-lamport ops depending on snapshot-hydrated origins beyond maxLamport', () => {
+    const snapshotKnowledge: CausalContext = { frontier: { rSnap: 3 }, sparse: [] };
+    const state = freshState({ knowledge: snapshotKnowledge, maxLamport: 5 });
+    const hydratedOrigin = { replicaId: 'rSnap', replicaSeq: 3 } as const;
+    state.appliedOps['op-hydrated'] = {
+      opId: 'op-hydrated',
+      planId: PLAN,
+      origin: hydratedOrigin,
+      payloadHash: 'hydrated:abc',
+      lamport: 5,
+      writes: [],
+      hydrated: true,
+    };
+    state.origins[originKey(hydratedOrigin)] = 'op-hydrated';
+
+    const lowEnvelope = sealOp(
+      baseEnvelope({
+        opId: 'op-low-hydrated',
+        replicaId: 'rNew',
+        replicaSeq: 1,
+        causalContext: snapshotKnowledge,
+        lamport: 1,
+        writes: [{ register: 'plan/notes', value: 'Low' }],
+      }),
+    );
+    const rejected = applyOp(state, lowEnvelope);
+    expect(rejected.status).toBe('invalid');
+    expect(rejected.code).toBe(SYNC_ERROR_CODES.LAMPORT_NOT_MONOTONIC);
+
+    const high = writeOp({
+      replicaId: 'rNew',
+      replicaSeq: 1,
+      writes: [{ register: 'plan/notes', value: 'High' }],
+      knowledge: snapshotKnowledge,
+      maxLamport: state.maxLamport,
+      opId: 'op-high-hydrated',
+    });
+    expect(high.lamport).toBe(6);
+    expect(applyOp(state, high).status).toBe('applied');
+  });
 });
 
 describe('conflicts and candidates', () => {

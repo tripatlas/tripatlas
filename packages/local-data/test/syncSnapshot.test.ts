@@ -494,6 +494,44 @@ describe('buildHydratedState / purgePlanScope 直接调用', () => {
     expect(Object.keys(snapshot.plans)).toContain('plan-b');
   });
 
+  it('水合候选按快照 maxLamport 约束后续操作 Lamport 深度', () => {
+    const { snapshot } = buildSnapshot(['plan-b']);
+    const hydrated = buildHydratedState(wrapperFor(snapshot));
+    expect(hydrated.maxLamport).toBe(2);
+
+    const low = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: LIBRARY_ID,
+      planId: 'plan-b',
+      replicaId: 'replica-local',
+      replicaSeq: 1,
+      actorMemberId: ACTOR,
+      writes: [{ register: 'plan/notes', value: 'low' }],
+      knowledge: hydrated.knowledge,
+      maxLamport: 0,
+    });
+    expect(low.lamport).toBe(1);
+    const rejected = applyOp(hydrated, low);
+    expect(rejected.status).toBe('invalid');
+    expect(rejected.code).toBe('LAMPORT_NOT_MONOTONIC');
+
+    const high = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: LIBRARY_ID,
+      planId: 'plan-b',
+      replicaId: 'replica-local',
+      replicaSeq: 1,
+      actorMemberId: ACTOR,
+      writes: [{ register: 'plan/notes', value: 'high' }],
+      knowledge: hydrated.knowledge,
+      maxLamport: hydrated.maxLamport,
+    });
+    expect(high.lamport).toBe(3);
+    expect(applyOp(hydrated, high).status).toBe('applied');
+  });
+
   it('purgePlanScope 仅删除指定计划业务行', async () => {
     const driver = await openBoundDriver();
     await insertPlan(driver, 'plan-a', 'A');
