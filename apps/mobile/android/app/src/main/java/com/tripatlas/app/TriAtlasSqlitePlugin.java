@@ -89,7 +89,6 @@ public class TriAtlasSqlitePlugin extends Plugin {
         }
         JSArray params = call.getArray("params");
         try {
-            long changes = 0L;
             if (params == null || params.length() == 0) {
                 db.execSQL(sql);
             } else {
@@ -98,8 +97,9 @@ public class TriAtlasSqlitePlugin extends Plugin {
                     bindArgs[i] = normalizeParam(params.get(i));
                 }
                 db.execSQL(sql, bindArgs);
-                changes = queryLong(db, "SELECT changes()");
             }
+            // 无参写入与绑定参数写入共用同一 changes() 读取，空参数分支不再恒返回 0。
+            long changes = queryLong(db, "SELECT changes()");
             JSObject result = new JSObject();
             result.put("changes", changes);
             if (changes > 0 && looksLikeInsert(sql)) {
@@ -259,6 +259,7 @@ public class TriAtlasSqlitePlugin extends Plugin {
     }
 
     private static boolean looksLikeInsert(String sql) {
-        return sql.trim().toUpperCase().startsWith("INSERT");
+        String normalized = sql.trim().toUpperCase(java.util.Locale.ROOT);
+        return normalized.startsWith("INSERT") || normalized.startsWith("REPLACE");
     }
 }

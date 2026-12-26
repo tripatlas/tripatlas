@@ -87,6 +87,7 @@ function readJava(fileName: string): string {
 const updater = readJava('TriAtlasUpdaterPlugin.java');
 const http = readJava('TriAtlasHttpPlugin.java');
 const platform = readJava('TriAtlasPlatformPlugin.java');
+const sqlite = readJava('TriAtlasSqlitePlugin.java');
 
 describe('Android 更新插件原生契约', () => {
   it('网络与哈希 I/O 通过有界线程池执行，不直接启动裸线程也不阻塞插件线程', () => {
@@ -195,6 +196,29 @@ describe('Android AI 直连 HTTP 插件原生契约', () => {
     expect(loopback).toContain('"localhost".equals(h)');
     expect(loopback).toContain('"127.0.0.1".equals(h)');
     expect(loopback).toContain('"::1".equals(h)');
+  });
+});
+
+describe('Android SQLite 回退插件执行结果契约', () => {
+  it('无参写入与绑定参数写入都在 execSQL 后查询 changes()', () => {
+    const execute = methodBody(sqlite, 'execute');
+    expect(execute).toContain('db.execSQL(sql);');
+    expect(execute).toContain('db.execSQL(sql, bindArgs);');
+    const lastExec = execute.lastIndexOf('db.execSQL(sql, bindArgs);');
+    const changesQuery = execute.indexOf('queryLong(db, "SELECT changes()")');
+    expect(changesQuery).toBeGreaterThan(lastExec);
+    expect(execute).not.toMatch(/else\s*\{[^}]*queryLong\s*\(\s*db\s*,\s*"SELECT changes\(\)"\s*\)/);
+    expect(execute).toContain('long changes = queryLong(db, "SELECT changes()");');
+  });
+
+  it('INSERT 与 REPLACE 写入都按 changes > 0 返回 lastInsertRowid', () => {
+    const execute = methodBody(sqlite, 'execute');
+    expect(execute).toContain('if (changes > 0 && looksLikeInsert(sql))');
+    expect(execute).toContain('queryLong(db, "SELECT last_insert_rowid()")');
+    const looksLikeInsert = methodBody(sqlite, 'looksLikeInsert');
+    expect(looksLikeInsert).toContain('toUpperCase(java.util.Locale.ROOT)');
+    expect(looksLikeInsert).toMatch(/startsWith\("INSERT"\)/);
+    expect(looksLikeInsert).toMatch(/startsWith\("REPLACE"\)/);
   });
 });
 
