@@ -118,6 +118,10 @@
 - [ ] `[P2]` 服务端补安全响应头（CSP/`frame-ancestors`/`Referrer-Policy`/nosniff，HTTPS 下 HSTS），评估现有内联脚本/样式与地图 SDK 兼容：`apps/server/src/app.ts`、`modules/share/prerender.ts`。
 - [ ] `[P3]` 发布文档补 GHCR 镜像坐标、标签规则、`release` environment 与 Compose 使用发布镜像方式：`README.md`。
 
+### 数据库迁移（1.0 前必做）
+
+- [ ] `[P1]` 1.0.0 前收敛服务端数据库迁移为单一 `001_init.sql` + `001_init.pg.sql`：合并 `003_schema_extensions.sql`/`004_expense_sync_conflict.sql` 到 `001_init.sql`，`pg_trgm` 扩展与索引放入 `001_init.pg.sql`；处理 `LEGACY_MERGED_MIGRATIONS` 与已应用库 checksum/重置策略，同步更新迁移测试、driver-isolation 与文档：`apps/server/src/db/migrations/`、`apps/server/src/db/migrate.ts`、`apps/server/test/`、`docs/`。
+
 ### 文档与仓库合规
 
 - [ ] `[P2]` 修正文档错误：`docs/sync-design.md` 中 `receipts` 列名 `byte_size`→`size_bytes`、blob HTTPS fail-closed 描述、共享快照/DTO 说明；补升级/回退与 SQLite↔PostgreSQL 不原地切换及导入导出说明：`docs/sync-design.md`、`docs/sync-deployment.md`、`README.md`。
@@ -127,7 +131,6 @@
 - [ ] `[P2]` 补充预发布政策说明（1.0.0 前、`bump-minor-pre-major`、`@deprecated` 兼容规则、待发布 PR 确认流程）：`README.md`。
 - [ ] `[P2]` 文档细节：`LOG_FORMAT` 默认 JSON、`.env.example` 补 `REQUIRE_EXPLICIT_SECRETS`/`PG_*`/`BACKUP_RETENTION_DAYS`、`apps/mobile/.env.example` 补 `VITE_SYNC_ALLOW_INSECURE_LOCALHOST`、CORS 文档指向修正：`docs/sync-operations.md`、`docs/sync-design.md`、`.env.example`、`apps/mobile/.env.example`。
 - [ ] `[P3]` 统一产品名为 TripAtlas、删除旧实现对比措辞、移除不存在的 README/迁移文件名引用与 `003_schema_extensions.sql` 旧注释、修正 `VITE_OPENROUTER_KEY` 内联说明：`docs/*.md`、`AGENTS.md`、`README.md`、`apps/web/vite.config.ts`、`.dockerignore`、`003_schema_extensions.sql`。
-- [ ] `[P3]` 评估迁移压缩：合并 `003_schema_extensions.sql`/`004_expense_sync_conflict.sql` 入 `001_init.sql` 并将 `pg_trgm` 放入 `001_init.pg.sql`，同步处理 `LEGACY_MERGED_MIGRATIONS`/checksum 兼容、测试与文档（确认无存量生产库或提供重置策略后再执行）。
 
 ## 暂不纳入当前方案
 
