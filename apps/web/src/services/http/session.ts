@@ -73,9 +73,10 @@ export function loadStoredSession(): Session | null {
  * @param session 会话；`null` 表示登出。
  */
 export function persistSession(session: Session | null): void {
+  // 登录 / 切身份 / 登出 / 会话失效都中止上一身份的进行中请求（含上传与下载）。
+  cancelPendingRequests();
   if (!session) {
     writeStore(AUTH_KEY, null);
-    cancelPendingRequests();
     setAuthToken(null);
     setCurrentUser(null);
     return;

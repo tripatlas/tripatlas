@@ -127,6 +127,37 @@ function toTransportError(error: unknown, aborted: boolean): ApiError {
   return new ApiError(0, `网络不可用：${error instanceof Error ? error.message : String(error)}`);
 }
 
+interface TrackedRequest {
+  controller: AbortController;
+  cleanup: () => void;
+}
+
+/**
+ * 创建并登记本次请求的 AbortController：
+ * - 外部 signal 中止时联动内部 controller；
+ * - 登出 / 401 清理 / 身份切换调用 `cancelPendingRequests()` 时一并中止；
+ * - `cleanup()` 幂等移除登记与外部监听（成功、失败、取消都必须调用）。
+ */
+function beginTrackedRequest(external?: AbortSignal): TrackedRequest {
+  const controller = new AbortController();
+  const abortFromExternal = (): void => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', abortFromExternal, { once: true });
+  }
+  activeControllers.add(controller);
+  let cleaned = false;
+  return {
+    controller,
+    cleanup: () => {
+      if (cleaned) return;
+      cleaned = true;
+      activeControllers.delete(controller);
+      external?.removeEventListener('abort', abortFromExternal);
+    },
+  };
+}
+
 /**
  * 当前登录用户（供 `fromMemberWire` 判定 `is_me` 时映射真实 `user_id`）。
  *
@@ -169,41 +200,33 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   Object.assign(headers, shareHeaderFor(path));
 
-  const controller = new AbortController();
-  const external = options.signal;
-  const abortFromExternal = (): void => controller.abort();
-  if (external) {
-    if (external.aborted) controller.abort();
-    else external.addEventListener('abort', abortFromExternal, { once: true });
-  }
-  activeControllers.add(controller);
+  const { controller, cleanup } = beginTrackedRequest(options.signal);
 
-  let response: Response;
   try {
-    response = await fetch(url.toString(), {
+    const response = await fetch(url.toString(), {
       method: options.method ?? 'GET',
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
     });
+
+    if (response.status === 204) return undefined as T;
+
+    const text = await response.text();
+    const payload: unknown = text ? safeJsonParse(text) : null;
+
+    if (!response.ok) {
+      const code = extractCode(payload);
+      const message = extractMessage(payload) ?? `请求失败（HTTP ${response.status}）`;
+      throw new ApiError(response.status, message, code, extractDetails(payload));
+    }
+    return payload as T;
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw toTransportError(error, controller.signal.aborted);
   } finally {
-    activeControllers.delete(controller);
-    external?.removeEventListener('abort', abortFromExternal);
+    cleanup();
   }
-
-  if (response.status === 204) return undefined as T;
-
-  const text = await response.text();
-  const payload: unknown = text ? safeJsonParse(text) : null;
-
-  if (!response.ok) {
-    const code = extractCode(payload);
-    const message = extractMessage(payload) ?? `请求失败（HTTP ${response.status}）`;
-    throw new ApiError(response.status, message, code, extractDetails(payload));
-  }
-  return payload as T;
 }
 
 /** 宽松 JSON 解析。 */
@@ -275,24 +298,32 @@ export async function uploadMultipart<T>(
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
   Object.assign(headers, shareHeaderFor(path));
 
-  let response: Response;
+  const { controller, cleanup } = beginTrackedRequest(signal);
   try {
-    response = await fetch(url.toString(), { method: 'POST', headers, body: form, signal });
+    const response = await fetch(url.toString(), {
+      method: 'POST',
+      headers,
+      body: form,
+      signal: controller.signal,
+    });
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    if (!response.ok) {
+      const payload = safeJsonParse(text);
+      throw new ApiError(
+        response.status,
+        extractMessage(payload) ?? '上传失败',
+        extractCode(payload),
+        extractDetails(payload),
+      );
+    }
+    return (text ? safeJsonParse(text) : null) as T;
   } catch (error) {
-    throw toTransportError(error, signal?.aborted === true);
+    if (error instanceof ApiError) throw error;
+    throw toTransportError(error, controller.signal.aborted);
+  } finally {
+    cleanup();
   }
-  if (response.status === 204) return undefined as T;
-  const text = await response.text();
-  if (!response.ok) {
-    const payload = safeJsonParse(text);
-    throw new ApiError(
-      response.status,
-      extractMessage(payload) ?? '上传失败',
-      extractCode(payload),
-      extractDetails(payload),
-    );
-  }
-  return (text ? safeJsonParse(text) : null) as T;
 }
 
 /** 上传原始字节（application/octet-stream 等），由调用方提供内容类型与校验头。 */
@@ -305,24 +336,32 @@ export async function uploadOctets<T>(
   const url = apiUrl(path);
   const requestHeaders: Record<string, string> = { ...headers };
   if (authToken) requestHeaders['Authorization'] = `Bearer ${authToken}`;
-  let response: Response;
+  const { controller, cleanup } = beginTrackedRequest(signal);
   try {
-    response = await fetch(url.toString(), { method: 'POST', headers: requestHeaders, body, signal });
+    const response = await fetch(url.toString(), {
+      method: 'POST',
+      headers: requestHeaders,
+      body,
+      signal: controller.signal,
+    });
+    if (response.status === 204) return undefined as T;
+    const text = await response.text();
+    if (!response.ok) {
+      const payload = safeJsonParse(text);
+      throw new ApiError(
+        response.status,
+        extractMessage(payload) ?? '上传失败',
+        extractCode(payload),
+        extractDetails(payload),
+      );
+    }
+    return (text ? safeJsonParse(text) : null) as T;
   } catch (error) {
-    throw toTransportError(error, signal?.aborted === true);
+    if (error instanceof ApiError) throw error;
+    throw toTransportError(error, controller.signal.aborted);
+  } finally {
+    cleanup();
   }
-  if (response.status === 204) return undefined as T;
-  const text = await response.text();
-  if (!response.ok) {
-    const payload = safeJsonParse(text);
-    throw new ApiError(
-      response.status,
-      extractMessage(payload) ?? '上传失败',
-      extractCode(payload),
-      extractDetails(payload),
-    );
-  }
-  return (text ? safeJsonParse(text) : null) as T;
 }
 
 /**
@@ -335,23 +374,29 @@ export async function downloadBlob(path: string, signal?: AbortSignal): Promise<
   const url = apiUrl(path);
   const headers: Record<string, string> = {};
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
-  let response: Response;
+  const { controller, cleanup } = beginTrackedRequest(signal);
   try {
-    response = await fetch(url.toString(), { headers, signal });
+    const response = await fetch(url.toString(), {
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      const payload = safeJsonParse(text);
+      throw new ApiError(
+        response.status,
+        extractMessage(payload) ?? `下载失败（HTTP ${response.status}）`,
+        extractCode(payload),
+        extractDetails(payload),
+      );
+    }
+    return await response.blob();
   } catch (error) {
-    throw toTransportError(error, signal?.aborted === true);
+    if (error instanceof ApiError) throw error;
+    throw toTransportError(error, controller.signal.aborted);
+  } finally {
+    cleanup();
   }
-  if (!response.ok) {
-    const text = await response.text();
-    const payload = safeJsonParse(text);
-    throw new ApiError(
-      response.status,
-      extractMessage(payload) ?? `下载失败（HTTP ${response.status}）`,
-      extractCode(payload),
-      extractDetails(payload),
-    );
-  }
-  return response.blob();
 }
 
 /* ── 认证 ─────────────────────────────────────────────────────────── */

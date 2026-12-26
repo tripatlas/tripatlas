@@ -7,10 +7,27 @@ import { webOnlineServices } from '../src/services/onlineServices';
 import {
   cancelPendingRequests,
   configureApiBaseUrl,
+  downloadBlob,
   request,
   setAuthToken,
   setSharePassword,
+  uploadMultipart,
+  uploadOctets,
 } from '../src/services/http/client';
+import { persistSession } from '../src/services/http/session';
+
+function abortablePendingFetch(): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_url: string, init: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }),
+  );
+}
 
 afterEach(() => {
   cancelPendingRequests();
@@ -97,5 +114,51 @@ describe('在线 HTTP 适配器', () => {
     cancelPendingRequests();
 
     await expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_ABORTED' });
+  });
+
+  it('上传与下载请求登记到统一取消集合，取消时都返回 REQUEST_ABORTED', async () => {
+    abortablePendingFetch();
+    const upload = uploadMultipart('/api/upload', new FormData());
+    const octets = uploadOctets('/api/blob', new Uint8Array([1, 2, 3]));
+    const download = downloadBlob('/api/download');
+    cancelPendingRequests();
+
+    for (const pending of [upload, octets, download]) {
+      await expect(pending).rejects.toMatchObject({ status: 0, code: 'REQUEST_ABORTED' });
+    }
+  });
+
+  it('外部信号取消上传与下载请求时同样返回统一取消错误', async () => {
+    abortablePendingFetch();
+    const uploadController = new AbortController();
+    const downloadController = new AbortController();
+    const upload = uploadMultipart('/api/upload', new FormData(), uploadController.signal);
+    const download = downloadBlob('/api/download', downloadController.signal);
+    uploadController.abort();
+    downloadController.abort();
+
+    await expect(upload).rejects.toMatchObject({ status: 0, code: 'REQUEST_ABORTED' });
+    await expect(download).rejects.toMatchObject({ status: 0, code: 'REQUEST_ABORTED' });
+  });
+
+  it('登出与切换会话都会中止旧身份在途的上传/下载请求', async () => {
+    abortablePendingFetch();
+    const upload = uploadMultipart('/api/upload', new FormData());
+    persistSession(null);
+    await expect(upload).rejects.toMatchObject({ status: 0, code: 'REQUEST_ABORTED' });
+
+    const download = downloadBlob('/api/download');
+    persistSession({
+      token: 'next-token',
+      user: {
+        id: 'u2',
+        email: 'next@example.com',
+        display_name: '下一账号',
+        platform_role: 'user',
+        status: 'active',
+        created_at: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    await expect(download).rejects.toMatchObject({ status: 0, code: 'REQUEST_ABORTED' });
   });
 });
