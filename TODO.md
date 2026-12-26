@@ -41,7 +41,6 @@
 
 ### 服务端安全与权限
 
-- [ ] `[P0]` 已绑定计划写守卫路径归一化：匹配前折叠空段/尾斜杠、静态段大小写不敏感、保留计划/草稿 ID 原始大小写与解码，阻断 `/API/plans/:id/...`、`/api/drafts/:id/ADOPT/` 等绕过；补大小写/尾斜杠回归测试：`apps/server/src/middleware/boundPlanGuard.ts`、`apps/server/test/bound-plan-guard.test.ts`。
 - [ ] `[P0]` 复用已保存 AI Key 时强制使用已保存的 `protocol/base_url/model`，改端点必须重新输入 Key；补“config_id + 改 base_url 被拒”测试：`apps/server/src/modules/ai/settingsService.ts`、`settingsRoutes.ts`。
 - [ ] `[P0]` 统一票据与同步附件 blob 清理/GC 引用判断，避免误删仍被引用的共享 blob；回收站过期/彻底清除后同步回收孤儿 blob：`apps/server/src/modules/receipts/service.ts`、`modules/syncLibrary/purgeService.ts`、`modules/syncLibrary/commandRoutes.ts`、`lib/blob/store.ts`。
 - [ ] `[P0]` 全局内容寻址 blob 增加归属/本库上传登记校验，不存在时统一错误消除存在性探测，补跨账号引用测试：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`sharedSync.ts`、`syncApi.ts`、`bindingStaging.ts`。

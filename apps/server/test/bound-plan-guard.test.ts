@@ -215,6 +215,84 @@ describe('已绑定计划统一写守卫', () => {
     expect(discard.status).not.toBe(403);
   });
 
+  it('拦截大小写、尾斜杠、编码与重复斜杠变体的写请求，并保留白名单与计划 id 大小写语义', async () => {
+    const harness = await setup();
+    const owner = await registerUser(harness, 'owner@example.com');
+    const { planId } = await createPlan(harness, owner.token, '绑定计划');
+    await bindPlan(harness, planId, owner.userId);
+    const api = harness.request();
+    const auth = { Authorization: `Bearer ${owner.token}` };
+
+    const draft = await api
+      .post(`/api/plans/${planId}/drafts`)
+      .set(auth)
+      .send({ trip: buildTripV1('变体测试草稿', { days: 1 }), source_channel: 'manual' });
+    expect(draft.status).toBe(201);
+    const draftId = String(draft.body['id']);
+
+    expectBoundOnly(
+      await api.patch(`/API/plans/${planId}`).set(auth).send({ name: '改名', revision: 1 }),
+      `/API/plans/${planId}`,
+    );
+    expectBoundOnly(
+      await api.post(`/api/plans/${planId}/expenses/`).set(auth).send({}),
+      `/api/plans/${planId}/expenses/`,
+    );
+    expectBoundOnly(
+      await api.post(`/Api/Plans/${planId}/EXPENSES`).set(auth).send({}),
+      `/Api/Plans/${planId}/EXPENSES`,
+    );
+    expectBoundOnly(
+      await api.put(`/API/plans/${planId}/phases/`).set(auth).send({ phases: [] }),
+      `/API/plans/${planId}/phases/`,
+    );
+    expectBoundOnly(
+      await api.post(`/api/%70lans/${planId}/expenses`).set(auth).send({}),
+      `/api/%70lans/${planId}/expenses`,
+    );
+    expectBoundOnly(
+      await api.post(`/api/plans/${planId}//expenses`).set(auth).send({}),
+      `/api/plans/${planId}//expenses`,
+    );
+    expectBoundOnly(
+      await api.delete(`/API/PLANS/${planId}`).set(auth),
+      `/API/PLANS/${planId}`,
+    );
+
+    expectBoundOnly(await api.post(`/API/drafts/${draftId}/ADOPT`).set(auth), `/API/drafts/${draftId}/ADOPT`);
+    expectBoundOnly(
+      await api.post(`/api/drafts/${draftId}/adopt/`).set(auth),
+      `/api/drafts/${draftId}/adopt/`,
+    );
+    expectBoundOnly(
+      await api.post(`/API/Drafts/${draftId}/Apply/`).set(auth),
+      `/API/Drafts/${draftId}/Apply/`,
+    );
+
+    // 白名单路由同样按大小写不敏感静态段匹配：大写路径仍进入路由处理而不是被守卫拒绝
+    const upperDraft = await api
+      .post(`/API/plans/${planId}/DRAFTS`)
+      .set(auth)
+      .send({ trip: buildTripV1('大小写草稿', { days: 1 }), source_channel: 'manual' });
+    expect(upperDraft.status).toBe(201);
+    const upperReject = await api
+      .post(`/API/drafts/${draftId}/REJECT`)
+      .set(auth)
+      .send({ reply: '再改改' });
+    expect(upperReject.status).toBe(200);
+
+    // 计划 id 保留原始大小写：大小写不同的 id 不命中绑定计划，不得误报 PLAN_BOUND_COMMAND_ONLY
+    if (planId !== planId.toUpperCase()) {
+      const changedId = await api
+        .post(`/api/plans/${planId.toUpperCase()}/expenses`)
+        .set(auth)
+        .send({});
+      expect((changedId.body as { error?: { code?: string } }).error?.code).not.toBe(
+        'PLAN_BOUND_COMMAND_ONLY',
+      );
+    }
+  });
+
   it('管理端路径不受计划守卫影响', async () => {
     const harness = await setup();
     const admin = await registerUser(harness, 'admin@example.com');

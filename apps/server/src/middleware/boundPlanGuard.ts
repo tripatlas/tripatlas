@@ -15,6 +15,10 @@
  *
  * 新路由默认不在白名单内：只要路径带计划 id 且计划已绑定，就会被拒绝，
  * 避免「逐路由黑名单」漏掉新写入入口。
+ *
+ * 路径匹配前先归一化：与 Express 默认的非严格、大小写不敏感路由语义一致，
+ * 静态段大小写不敏感比较，计划 / 草稿 id 保留原始大小写与解码结果，
+ * 避免大小写、尾斜杠、重复斜杠或百分号编码变体绕过守卫。
  */
 import type { RequestHandler } from 'express';
 
@@ -34,6 +38,28 @@ function decodeSegment(segment: string): string {
   } catch {
     return segment;
   }
+}
+
+interface NormalizedPath {
+  /** 小写静态段（已解码、去空段与点段），用于大小写不敏感匹配路由/白名单。 */
+  readonly segments: readonly string[];
+  /** 与 segments 一一对应、保留原始大小写的段值，用于提取计划 / 草稿 id。 */
+  readonly values: readonly string[];
+}
+
+function normalizePathname(pathname: string): NormalizedPath {
+  const values: string[] = [];
+  for (const rawSegment of pathname.split('/')) {
+    if (rawSegment.length === 0) continue;
+    const value = decodeSegment(rawSegment);
+    if (value === '' || value === '.') continue;
+    if (value === '..') {
+      values.pop();
+      continue;
+    }
+    values.push(value);
+  }
+  return { segments: values.map((value) => value.toLowerCase()), values };
 }
 
 /** 查询计划是否已绑定同步空间。 */
@@ -58,44 +84,45 @@ function rejectBoundPlan(method: string, path: string, planId: string): never {
 export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
   return async (req, _res, next) => {
     try {
-      if (SAFE_METHODS.has(req.method)) {
+      const method = req.method.toUpperCase();
+      if (SAFE_METHODS.has(method)) {
         next();
         return;
       }
       const path = req.path;
+      const { segments, values } = normalizePathname(path);
 
       // ── 计划级路径：/api/plans/:planId/... ─────────────────────────────
-      const planMatch = /^\/api\/plans\/([^/]+)(?:\/(.*))?$/.exec(path);
-      if (planMatch) {
-        const planId = decodeSegment(planMatch[1] ?? '');
-        const restSegments = (planMatch[2] ?? '').split('/').filter((item) => item.length > 0);
+      if (segments.length >= 3 && segments[0] === 'api' && segments[1] === 'plans') {
+        const planId = values[2] ?? '';
+        const restSegments = segments.slice(3);
         const commandLayer = restSegments[0] === 'sync-commands';
         const temporaryDraftCreate =
-          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'drafts';
+          method === 'POST' && restSegments.length === 1 && restSegments[0] === 'drafts';
         const temporaryAiGeneration =
-          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'ai-generations';
+          method === 'POST' && restSegments.length === 1 && restSegments[0] === 'ai-generations';
         const memberInvitationCreate =
-          req.method === 'POST' &&
+          method === 'POST' &&
           restSegments.length === 2 &&
           restSegments[0] === 'members' &&
           restSegments[1] === 'invitations';
         const memberMutation =
-          (req.method === 'PATCH' || req.method === 'DELETE') &&
+          (method === 'PATCH' || method === 'DELETE') &&
           restSegments.length === 2 &&
           restSegments[0] === 'members' &&
           restSegments[1] !== 'invitations';
         const memberAccountUnlink =
-          req.method === 'POST' &&
+          method === 'POST' &&
           restSegments.length === 3 &&
           restSegments[0] === 'members' &&
           restSegments[2] === 'unlink';
         const memberLeave =
-          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'leave';
+          method === 'POST' && restSegments.length === 1 && restSegments[0] === 'leave';
         const serverOwnedRoute = restSegments[0] === 'share-links';
         const ownershipTransfer =
-          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
+          method === 'POST' && restSegments.length === 1 && restSegments[0] === 'transfer-ownership';
         const planPurge =
-          req.method === 'POST' && restSegments.length === 1 && restSegments[0] === 'purge';
+          method === 'POST' && restSegments.length === 1 && restSegments[0] === 'purge';
         if (
           !commandLayer &&
           !temporaryDraftCreate &&
@@ -109,23 +136,28 @@ export function createBoundPlanGuard(deps: BoundPlanGuardDeps): RequestHandler {
           !planPurge &&
           (await isPlanBound(deps.db, planId))
         ) {
-          rejectBoundPlan(req.method, path, planId);
+          rejectBoundPlan(method, path, planId);
         }
         next();
         return;
       }
 
       // ── 草稿采纳 / 应用：/api/drafts/:draftId/adopt 与 /apply（apply-preview 为只读，不在此列） ──
-      const draftAdopt = /^\/api\/drafts\/([^/]+)\/(?:adopt|apply)$/.exec(path);
-      if (draftAdopt && req.method === 'POST') {
-        const draftId = decodeSegment(draftAdopt[1] ?? '');
+      if (
+        method === 'POST' &&
+        segments.length === 4 &&
+        segments[0] === 'api' &&
+        segments[1] === 'drafts' &&
+        (segments[3] === 'adopt' || segments[3] === 'apply')
+      ) {
+        const draftId = values[2] ?? '';
         const draft = await deps.db.query<{ plan_id: string }>(
           'SELECT plan_id FROM drafts WHERE id = ?',
           [draftId],
         );
         const planId = draft.rows[0]?.plan_id;
         if (planId && (await isPlanBound(deps.db, planId))) {
-          rejectBoundPlan(req.method, path, planId);
+          rejectBoundPlan(method, path, planId);
         }
         next();
         return;
