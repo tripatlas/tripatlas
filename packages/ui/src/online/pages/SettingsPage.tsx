@@ -29,6 +29,10 @@ import { TaskReturnBar } from '../components/TaskReturnBar.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
 import { returnIntentFromState, returnToSourceEntry, sanitizeReturnTo } from '../lib/navigation.js';
 import { SyncPanel } from './SyncPanel.js';
+import {
+  preflightBackupJson,
+  type BackupPreflightSummary,
+} from '../lib/backupPreflight.js';
 
 /** 本地设置页。 */
 export function SettingsPage(): JSX.Element {
@@ -69,6 +73,11 @@ export function SettingsPage(): JSX.Element {
   const [dataNotice, setDataNotice] = useState<string | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
+  const [restorePlan, setRestorePlan] = useState<{
+    filename: string;
+    text: string;
+    summary: BackupPreflightSummary;
+  } | null>(null);
 
   const loadWorkspace = useCallback(async (): Promise<void> => {
     if (!workspaceAdmin) return;
@@ -204,16 +213,25 @@ export function SettingsPage(): JSX.Element {
     }
   };
 
-  const handleRestoreFile = async (file: File | undefined): Promise<void> => {
-    if (!dataAdmin || !file) return;
+  /** 选择备份文件：先读取并完成格式/版本/表结构预检，待用户确认后再执行替换。 */
+  const chooseRestoreFile = async (): Promise<void> => {
+    if (!dataAdmin) return;
+    let file: File | undefined;
+    try {
+      const files = await pickHostFiles({ accept: 'application/json,.json', multiple: false });
+      file = files[0];
+    } catch (cause) {
+      setDataError(cause instanceof Error ? cause.message : String(cause));
+      return;
+    }
+    if (!file) return;
     setDataBusy(true);
     setDataError(null);
     setDataNotice(null);
     try {
       const text = await file.text();
-      const result = await dataAdmin.restoreBackup(text);
-      setDataNotice(`恢复完成：${result.plans} 个计划、${result.expenses} 条账单、${result.versions} 个版本。正在重新加载…`);
-      getHostPort().reloadApp?.();
+      const summary = preflightBackupJson(text);
+      setRestorePlan({ filename: file.name, text, summary });
     } catch (cause) {
       setDataError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -221,12 +239,22 @@ export function SettingsPage(): JSX.Element {
     }
   };
 
-  const chooseRestoreFile = async (): Promise<void> => {
+  /** 二次确认后执行恢复；失败时本地数据层会回滚，界面展示原因。 */
+  const handleConfirmRestore = async (): Promise<void> => {
+    if (!dataAdmin || !restorePlan) return;
+    setDataBusy(true);
+    setDataError(null);
+    setDataNotice(null);
     try {
-      const files = await pickHostFiles({ accept: 'application/json,.json', multiple: false });
-      await handleRestoreFile(files[0]);
+      const result = await dataAdmin.restoreBackup(restorePlan.text);
+      setRestorePlan(null);
+      setDataNotice(`恢复完成：${result.plans} 个计划、${result.expenses} 条账单、${result.versions} 个版本。正在重新加载…`);
+      getHostPort().reloadApp?.();
     } catch (cause) {
+      setRestorePlan(null);
       setDataError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setDataBusy(false);
     }
   };
 
@@ -455,6 +483,44 @@ export function SettingsPage(): JSX.Element {
         {showAppUpdate ? <AppUpdateCard /> : null}
         {!accountsEnabled && sync ? <SyncPanel sync={sync} /> : null}
       </Stack>
+
+      <Dialog
+        open={restorePlan !== null}
+        onClose={() => {
+          if (!dataBusy) setRestorePlan(null);
+        }}
+        data-testid="restore-backup-dialog"
+      >
+        <DialogTitle>确认恢复备份？</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            将使用备份文件{restorePlan ? `「${restorePlan.filename}」` : ''}替换当前本机全部数据，且无法撤销；操作前建议先导出当前备份。
+          </DialogContentText>
+          {restorePlan ? (
+            <DialogContentText sx={{ mt: 1.5 }} data-testid="restore-backup-summary">
+              {restorePlan.summary.workspaceName ? `空间：${restorePlan.summary.workspaceName}；` : ''}
+              {restorePlan.summary.exportedAt ? `导出时间：${formatDateTime(restorePlan.summary.exportedAt)}；` : ''}
+              包含 {restorePlan.summary.plans} 个计划、{restorePlan.summary.expenses} 条账单、
+              {restorePlan.summary.versions} 个行程版本、{restorePlan.summary.attachments} 个附件
+              （共 {restorePlan.summary.totalRows} 条记录）。
+            </DialogContentText>
+          ) : null}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRestorePlan(null)} disabled={dataBusy}>
+            取消
+          </Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => void handleConfirmRestore()}
+            disabled={dataBusy}
+            data-testid="restore-backup-confirm"
+          >
+            {dataBusy ? '恢复中…' : '确认恢复'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={clearOpen} onClose={() => setClearOpen(false)}>
         <DialogTitle>清空全部本地数据？</DialogTitle>

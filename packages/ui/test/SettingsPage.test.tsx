@@ -242,4 +242,108 @@ describe('共享设置页（本地模式）', () => {
     expect(services.ai.getMyAiConfigs).not.toHaveBeenCalled();
     expect(services.sync!.readConnection).not.toHaveBeenCalled();
   });
+
+  it('恢复备份先预检并展示摘要，确认后才调用恢复并重新加载', async () => {
+    const { services } = makeServices();
+    const backup = {
+      format: 'tripatlas-local-backup',
+      formatVersion: 2,
+      exportedAt: '2026-01-02T03:04:05.000Z',
+      workspace: { id: 'ws_1', name: '导入空间', createdAt: '2026-01-01T00:00:00.000Z', mode: 'local' },
+      tables: {
+        meta: [],
+        plans: [{ id: 'p1' }],
+        expenses: [{ id: 'e1' }, { id: 'e2' }],
+        itinerary_versions: [{ id: 'v1' }],
+        attachments: [{ id: 'a1' }],
+      },
+      files: { a1: 'QQ==' },
+      missingFiles: [],
+    };
+    const json = JSON.stringify(backup);
+    const restoreBackup = vi.fn(async () => ({
+      restored: true as const,
+      plans: 1,
+      expenses: 2,
+      versions: 1,
+      attachments: 1,
+    }));
+    services.data = { ...services.data!, restoreBackup };
+    const previousHost = getHostPort();
+    const reloadApp = vi.fn();
+    const pickFiles = vi.fn(async () => [
+      { name: 'backup.json', text: async () => json } as unknown as File,
+    ]);
+    setHostPort({ ...previousHost, pickFiles, reloadApp });
+    try {
+      renderSettings(services);
+      fireEvent.click(await screen.findByTestId('backup-restore'));
+
+      const summary = await screen.findByTestId('restore-backup-summary');
+      expect(summary.textContent).toContain('导入空间');
+      expect(summary.textContent).toContain('1 个计划');
+      expect(summary.textContent).toContain('2 条账单');
+      expect(summary.textContent).toContain('1 个行程版本');
+      expect(summary.textContent).toContain('1 个附件');
+      expect(summary.textContent).toContain('共 5 条记录');
+      expect(restoreBackup).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('restore-backup-confirm'));
+      await waitFor(() => expect(restoreBackup).toHaveBeenCalledWith(json));
+      expect(await screen.findByTestId('backup-notice')).toBeTruthy();
+      expect(reloadApp).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByTestId('restore-backup-dialog')).toBeNull());
+    } finally {
+      setHostPort(previousHost);
+    }
+  });
+
+  it('恢复文件预检失败时不弹确认框也不调用恢复', async () => {
+    const { services } = makeServices();
+    const previousHost = getHostPort();
+    setHostPort({
+      ...previousHost,
+      pickFiles: vi.fn(async () => [
+        { name: 'broken.json', text: async () => '{"format":"other"}' } as unknown as File,
+      ]),
+    });
+    try {
+      renderSettings(services);
+      fireEvent.click(await screen.findByTestId('backup-restore'));
+      expect((await screen.findByTestId('backup-error')).textContent).toContain('TripAtlas 本地备份文件');
+      expect(screen.queryByTestId('restore-backup-dialog')).toBeNull();
+      expect(services.data!.restoreBackup).not.toHaveBeenCalled();
+    } finally {
+      setHostPort(previousHost);
+    }
+  });
+
+  it('恢复执行失败时关闭确认框并展示原因', async () => {
+    const { services } = makeServices();
+    const json = JSON.stringify({
+      format: 'tripatlas-local-backup',
+      formatVersion: 2,
+      tables: { plans: [] },
+    });
+    services.data = {
+      ...services.data!,
+      restoreBackup: vi.fn(async () => {
+        throw new Error('备份中附件哈希不一致');
+      }),
+    };
+    const previousHost = getHostPort();
+    setHostPort({
+      ...previousHost,
+      pickFiles: vi.fn(async () => [{ name: 'backup.json', text: async () => json } as unknown as File]),
+    });
+    try {
+      renderSettings(services);
+      fireEvent.click(await screen.findByTestId('backup-restore'));
+      fireEvent.click(await screen.findByTestId('restore-backup-confirm'));
+      expect((await screen.findByTestId('backup-error')).textContent).toContain('备份中附件哈希不一致');
+      await waitFor(() => expect(screen.queryByTestId('restore-backup-dialog')).toBeNull());
+    } finally {
+      setHostPort(previousHost);
+    }
+  });
 });
