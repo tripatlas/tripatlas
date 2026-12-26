@@ -8,7 +8,6 @@
 
 ### 同步与本地数据
 
-- [ ] `[P2]` 附件 GC 与新增互斥并在数据库提交后删除文件（事务内只收集待删列表）：`packages/local-data/src/attachmentGc.ts`、`packages/core/src/services/attachmentService.ts`。
 - [ ] `[P2]` 本地 `migrate` 遇高于当前代码版本的 `user_version` 拒绝并抛中文错误：`packages/local-data/src/migrations.ts`、`apps/mobile/src/services.ts`。
 - [ ] `[P2]` 本地寄存器导出保留 `kind`/`derivedFromVersionId`：`packages/local-data/src/localRegisterExport.ts`、`projectionMaterializer.ts`、`packages/sync/src/registers.ts`。
 - [ ] `[P2]` 物化 `version_no` 改为跨端确定性规则或服务端下发编号：`packages/local-data/src/projectionMaterializer.ts`。

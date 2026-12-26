@@ -5,7 +5,7 @@
  * 同步合并基线中的附件寄存器/值。GC 只回收不再被任何引用根指向的文件与 `sync_blob_cache` 行；
  * 活跃附件缺文件只报告，不修改元数据。删除前在同一事务内重新收集引用，避免误删刚新增的活跃引用。
  */
-import type { AttachmentFileStore } from '@tripatlas/core';
+import { withAttachmentFileLock, type AttachmentFileStore } from '@tripatlas/core';
 
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
 
@@ -167,58 +167,71 @@ export interface AttachmentGcInput {
  */
 export async function collectAttachmentGarbage(input: AttachmentGcInput): Promise<AttachmentGcReport> {
   const files = input.files;
-  const presentSet = new Set(files ? await files.listIds() : []);
-  const report = {
-    protectedAttachmentIds: [] as string[],
-    retainedAttachmentIds: [] as string[],
-    deletedAttachmentIds: [] as string[],
-    missingAttachmentIds: [] as string[],
-    removedBlobCacheShas: [] as string[],
-    cleanedTempFiles: 0,
-  };
+  const run = async (): Promise<AttachmentGcReport> => {
+    const presentSet = new Set(files ? await files.listIds() : []);
+    const report = {
+      protectedAttachmentIds: [] as string[],
+      retainedAttachmentIds: [] as string[],
+      deletedAttachmentIds: [] as string[],
+      missingAttachmentIds: [] as string[],
+      removedBlobCacheShas: [] as string[],
+      cleanedTempFiles: 0,
+    };
+    const filesToDelete: string[] = [];
 
-  await input.driver.transaction(async (tx) => {
-    // 删除前在事务内重新收集引用：期间新写入的活跃附件/待发操作不会被误删。
-    const refs = await collectAttachmentReferences(tx);
-    const protectedIds = new Set(refs.attachmentIds);
-    const protectedShas = new Set(refs.sha256s);
-    report.protectedAttachmentIds = [...protectedIds].sort();
+    await input.driver.transaction(async (tx) => {
+      // 删除前在事务内重新收集引用：期间新写入的活跃附件/待发操作不会被误删。
+      const refs = await collectAttachmentReferences(tx);
+      const protectedIds = new Set(refs.attachmentIds);
+      const protectedShas = new Set(refs.sha256s);
+      report.protectedAttachmentIds = [...protectedIds].sort();
 
-    const cacheRows = await tx.query<Row>('SELECT sha256, state FROM sync_blob_cache');
-    const removableShas: string[] = [];
-    for (const row of cacheRows) {
-      if (typeof row['sha256'] !== 'string') continue;
-      // 下载中的条目可能正被并发写入，留给下次对账处理。
-      if (row['state'] === 'downloading') continue;
-      const normalized = normalizeSha256(row['sha256']);
-      if (!normalized || protectedShas.has(normalized)) continue;
-      removableShas.push(row['sha256']);
-    }
-    for (const sha256 of removableShas) {
-      await tx.execute('DELETE FROM sync_blob_cache WHERE sha256 = ?', [sha256]);
-    }
-    report.removedBlobCacheShas = removableShas.map((sha) => normalizeSha256(sha) ?? sha).sort();
+      const cacheRows = await tx.query<Row>('SELECT sha256, state FROM sync_blob_cache');
+      const removableShas: string[] = [];
+      for (const row of cacheRows) {
+        if (typeof row['sha256'] !== 'string') continue;
+        // 下载中的条目可能正被并发写入，留给下次对账处理。
+        if (row['state'] === 'downloading') continue;
+        const normalized = normalizeSha256(row['sha256']);
+        if (!normalized || protectedShas.has(normalized)) continue;
+        removableShas.push(row['sha256']);
+      }
+      for (const sha256 of removableShas) {
+        await tx.execute('DELETE FROM sync_blob_cache WHERE sha256 = ?', [sha256]);
+      }
+      report.removedBlobCacheShas = removableShas.map((sha) => normalizeSha256(sha) ?? sha).sort();
 
-    if (files) {
-      for (const id of [...presentSet].sort()) {
-        if (protectedIds.has(id)) {
-          report.retainedAttachmentIds.push(id);
-          continue;
+      if (files) {
+        for (const id of [...presentSet].sort()) {
+          if (protectedIds.has(id)) {
+            report.retainedAttachmentIds.push(id);
+            continue;
+          }
+          filesToDelete.push(id);
         }
+
+        const activeRows = await tx.query<Row>('SELECT id FROM attachments WHERE deleted_at IS NULL');
+        for (const row of activeRows) {
+          if (typeof row['id'] === 'string' && !presentSet.has(row['id'])) {
+            report.missingAttachmentIds.push(row['id']);
+          }
+        }
+        report.missingAttachmentIds.sort();
+      }
+    });
+
+    // 数据库事务提交后再删文件，避免回滚时已误删；仍持有文件锁，与并发新增互斥。
+    if (files) {
+      for (const id of filesToDelete) {
         await files.delete(id);
         report.deletedAttachmentIds.push(id);
       }
-
-      const activeRows = await tx.query<Row>('SELECT id FROM attachments WHERE deleted_at IS NULL');
-      for (const row of activeRows) {
-        if (typeof row['id'] === 'string' && !presentSet.has(row['id'])) {
-          report.missingAttachmentIds.push(row['id']);
-        }
+      if (files.cleanupTemp) {
+        report.cleanedTempFiles = await files.cleanupTemp();
       }
-      report.missingAttachmentIds.sort();
     }
-  });
+    return report;
+  };
 
-  if (files?.cleanupTemp) report.cleanedTempFiles = await files.cleanupTemp();
-  return report;
+  return files ? withAttachmentFileLock(files, run) : run();
 }

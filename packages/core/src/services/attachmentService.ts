@@ -1,7 +1,7 @@
 import type { AttachmentContent, AttachmentInput, AttachmentMeta, ExpenseRecord, Plan } from '../domain/types.js';
 import { sha256Bytes } from '../contract/sha256.js';
 import { AppError } from '../errors.js';
-import { MAX_ATTACHMENT_BYTES, type AttachmentFileStore } from '../ports/attachments.js';
+import { MAX_ATTACHMENT_BYTES, withAttachmentFileLock, type AttachmentFileStore } from '../ports/attachments.js';
 import type { Clock, IdGenerator } from '../ports/clock.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import {
@@ -126,18 +126,21 @@ export function createAttachmentService(deps: {
       };
       // 先以临时文件 + 原子重命名落盘，再插入数据库：数据库提交是唯一切换点。
       // 数据库写入前不可见；写入失败则回收刚写出的文件，进程崩溃遗留由启动对账清理。
-      try {
-        await files.put(id, input.bytes);
-      } catch (error) {
-        throw new AppError('UNAVAILABLE', `附件保存失败：${error instanceof Error ? error.message : String(error)}`);
-      }
-      try {
-        await store.attachments.insert(meta);
-      } catch (error) {
-        await files.delete(id).catch(() => undefined);
-        throw error;
-      }
-      return meta;
+      // 与附件 GC 按文件存储实例互斥，防止元数据落库前被对账当成孤儿文件删除。
+      return withAttachmentFileLock(files, async () => {
+        try {
+          await files.put(id, input.bytes);
+        } catch (error) {
+          throw new AppError('UNAVAILABLE', `附件保存失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+        try {
+          await store.attachments.insert(meta);
+        } catch (error) {
+          await files.delete(id).catch(() => undefined);
+          throw error;
+        }
+        return meta;
+      });
     },
 
     async read(attachmentId: string): Promise<AttachmentContent> {

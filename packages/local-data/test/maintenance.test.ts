@@ -25,6 +25,7 @@ import {
   migrate,
   resetStaleMaintenance,
   type SqliteDriver,
+  type SqliteExecutor,
   type SqlValue,
 } from '../src/index.js';
 import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '../src/nodeDriver.js';
@@ -502,6 +503,112 @@ describe('附件 GC 与启动对账', () => {
     expect(await files.listIds()).toEqual(['att-live']);
     const remainingCache = await driver.query<{ sha256: string }>('SELECT sha256 FROM sync_blob_cache ORDER BY sha256');
     expect(remainingCache.map((row) => row.sha256)).toEqual([sha(1), sha(7), sha(9)]);
+  });
+
+  it('仅在数据库事务提交后删除文件，事务回滚不删除孤儿文件', async () => {
+    const { driver, files } = await setup();
+    const events: string[] = [];
+    const wrapped: SqliteDriver = {
+      kind: driver.kind,
+      open: () => driver.open(),
+      close: () => driver.close(),
+      version: () => driver.version(),
+      execute: (sql, params) => driver.execute(sql, params),
+      transaction: async <T>(work: (tx: SqliteExecutor) => Promise<T>): Promise<T> => {
+        events.push('tx:begin');
+        const result = await driver.transaction(async (tx) => {
+          try {
+            return await work(tx);
+          } finally {
+            events.push('tx:callback-finish');
+          }
+        });
+        events.push('tx:committed');
+        return result;
+      },
+      async query<T extends Record<string, unknown> = Record<string, unknown>>(
+        sql: string,
+        params?: readonly SqlValue[],
+      ): Promise<T[]> {
+        return driver.query<T>(sql, params);
+      },
+    };
+    const originalDelete = files.delete.bind(files);
+    files.delete = async (id) => {
+      events.push(`delete:${id}`);
+      await originalDelete(id);
+    };
+
+    await files.put('att-orphan', new Uint8Array([1, 2, 3]));
+    const report = await collectAttachmentGarbage({ driver: wrapped, files });
+    expect(report.deletedAttachmentIds).toEqual(['att-orphan']);
+    expect(events).toEqual(['tx:begin', 'tx:callback-finish', 'tx:committed', 'delete:att-orphan']);
+    expect(await files.get('att-orphan')).toBeNull();
+
+    const rollbackDriver: SqliteDriver = {
+      ...wrapped,
+      transaction: async <T>(work: (tx: SqliteExecutor) => Promise<T>): Promise<T> =>
+        driver.transaction(async (tx) => {
+          await work(tx);
+          throw new Error('rollback for test');
+        }),
+    };
+    await files.put('att-rollback', new Uint8Array([1, 2, 3]));
+    await expect(collectAttachmentGarbage({ driver: rollbackDriver, files })).rejects.toThrow('rollback for test');
+    expect(await files.get('att-rollback')).not.toBeNull();
+  });
+
+  it('附件新增落盘到元数据落库期间与 GC 互斥，不会被误删', async () => {
+    const { driver, files, app, plan } = await setup();
+    const originalPut = files.put.bind(files);
+    let addedId = '';
+    let releasePut!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
+    let markPut!: () => void;
+    const putDone = new Promise<void>((resolve) => {
+      markPut = resolve;
+    });
+    files.put = async (id, bytes) => {
+      addedId = id;
+      await originalPut(id, bytes);
+      markPut();
+      await gate;
+    };
+
+    const addPromise = app.attachments.add({
+      planId: plan.id,
+      fileName: 'race.txt',
+      mimeType: 'text/plain',
+      bytes: new Uint8Array([1, 2, 3]),
+    });
+    await putDone;
+    expect(addedId).not.toBe('');
+    expect(await files.get(addedId)).not.toBeNull();
+
+    let gcSettled = false;
+    const gcPromise = collectAttachmentGarbage({ driver, files }).then((report) => {
+      gcSettled = true;
+      return report;
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(gcSettled).toBe(false);
+      expect(await files.get(addedId)).not.toBeNull();
+    } finally {
+      releasePut();
+    }
+
+    const meta = await addPromise;
+    const report = await gcPromise;
+    expect(meta.id).toBe(addedId);
+    expect(report.retainedAttachmentIds).toContain(meta.id);
+    expect(report.deletedAttachmentIds).not.toContain(meta.id);
+    expect(await files.get(meta.id)).not.toBeNull();
+    const content = await app.attachments.read(meta.id);
+    expect(content.attachment.id).toBe(meta.id);
+    expect(new Uint8Array(content.bytes)).toEqual(new Uint8Array([1, 2, 3]));
   });
 
   it('Node 附件存储使用临时文件原子写入并可清理遗留临时文件', async () => {

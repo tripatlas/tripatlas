@@ -27,6 +27,7 @@ export type { AiHttpRequest, AiHttpResponse, AiTransport } from './ports/ai.js';
 export type { PlatformAdapter, PlatformFile, SecretStore } from './ports/platform.js';
 export {
   MAX_ATTACHMENT_BYTES,
+  withAttachmentFileLock,
   type AttachmentFileStore,
 } from './ports/attachments.js';
 export type {
