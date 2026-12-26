@@ -1106,7 +1106,6 @@ export function PlanWorkspaceLayout(): JSX.Element {
           plan,
           permissions,
           shell,
-          tab,
           registerLeaveGuard,
           openArchives,
           reloadPendingDrafts,

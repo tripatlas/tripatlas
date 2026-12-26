@@ -94,4 +94,12 @@ describe('平台管理接口映射', () => {
     expect(audits.items[0]?.actor_display_name).toBe('管理员');
     expect(audits.items[0]?.target_id).toBe('');
   });
+
+  it('管理员重置密码响应保留一次性 reset_token 契约', async () => {
+    const spy = mockFetch({ reset_sent: true, expires_in: 1800, reset_token: 'reset-token-123' });
+    const result = await adminApi.resetPassword('user-1');
+    expect(result.reset_token).toBe('reset-token-123');
+    expect(result.reset_sent).toBe(true);
+    expect(String(spy.mock.calls[0]?.[0])).toContain('/api/admin/users/user-1/password-reset');
+  });
 });

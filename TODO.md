@@ -22,7 +22,6 @@
 - [ ] `[P2]` 共享 UI 移除直接 `window online/focus/pageshow`、`navigator.vibrate` 与全局自定义事件通信，改走 `PlatformAdapter`/共享 store/端口：`useTripShell.ts`、`useLiveRecord.ts`、`useRefreshOnFocus.ts`、`inlineEdit.ts` 等。
 - [ ] `[P3]` 草稿工作台卸载清理不再 fire-and-forget，所有退出路径先 `flush()` 失败阻断或走可重试交接：`packages/ui/src/online/pages/DraftWorkspacePage.tsx`。
 - [ ] `[P3]` 分享隔离测试改用真实公开端点/生产 DTO 构造器与渲染 DOM 行为断言，替换本地自造 DTO 对比与源码字面量断言：`apps/web/test/share-isolation.test.tsx`、`domain/share-isolation-audit.test.ts`、`render-runtime-verification.test.tsx`。
-- [ ] `[P3]` 清理过期 mock 与未用导出（保留现行管理员一次性重置密码 `reset_token` 契约）：`apps/web/test/render-runtime-verification.test.tsx`、`apps/web/src/services/http/admin.ts`、`onlineApi.ts`、`packages/ui/src/online/lib/workspaceContext.ts`。
 - [ ] `[P3]` 拆分超大页面/全局样式并压缩 `fakeServer` 与服务端重复规则：`onlineApi.ts`、`global.css`、`inlineEdit.ts`、`PlanDetailPage.tsx`、`DraftWorkspacePage.tsx`、`AiDrawer.tsx`、`TeamTab.tsx`、`fakeServer.ts` 等。
 
 ### 渲染器、分享与导出

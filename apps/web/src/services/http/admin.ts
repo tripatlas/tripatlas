@@ -32,7 +32,7 @@ import type {
 } from '@tripatlas/ui/online';
 
 /** 计划治理标记。 */
-export interface AdminPlanFlag {
+interface AdminPlanFlag {
   flag: string;
   reason: string;
   created_by: string;
@@ -254,7 +254,7 @@ export const adminApi = {
     ),
   /** 重置密码（下发一次性凭证，30 分钟 / 1 次；审计不含任何口令信息）。 */
   resetPassword: (userId: string) =>
-    request<{ reset_sent: boolean; expires_in: number }>(
+    request<{ reset_sent: boolean; expires_in: number; reset_token: string }>(
       `/api/admin/users/${encodeURIComponent(userId)}/password-reset`,
       { method: 'POST', body: {} },
     ),

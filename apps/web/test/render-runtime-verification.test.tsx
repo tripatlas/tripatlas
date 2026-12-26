@@ -12,7 +12,7 @@ import '../src/mapProvider';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import { buildPlaceCard, renderTripHtml } from '@tripatlas/core/renderer';
@@ -25,7 +25,6 @@ import {
   type MapAdapter,
   type MapFilter,
 } from '@tripatlas/ui/online';
-import type { Permissions } from '@tripatlas/ui/online';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.join(HERE, '..', '..', '..');
@@ -258,19 +257,6 @@ describe('分享页三约束（源码门禁）', () => {
     expect(source).not.toMatch(/calc\(100vh\s*-/);
   });
 });
-
-vi.mock('../src/services/http/onlineApi', () => ({
-  computeShares: vi.fn(() => []),
-  createExpense: vi.fn(async () => undefined),
-  listExpenses: vi.fn(async () => []),
-  listExpensesAll: vi.fn(async () => []),
-  listDrafts: vi.fn(async () => []),
-  listMembers: vi.fn(async () => []),
-  sharesToRecord: vi.fn(() => []),
-}));
-vi.mock('../src/hooks/usePermissions', () => ({
-  usePermissions: (): Partial<Permissions> => ({ myMemberId: 'member-1', can: () => true }),
-}));
 
 describe('行程子 Tab 承接「在路上」时段排版', () => {
   it('不再有独立的在路上页面；行程由渲染器按时段顺序完整展开', () => {

@@ -19,7 +19,6 @@ export interface PlanWorkspaceContext {
   plan: Plan;
   permissions: Permissions;
   shell: TripShell;
-  tab: WorkspaceTab;
   registerLeaveGuard: (guard: WorkspaceLeaveGuard | null) => void;
   openArchives: (showAuto?: boolean) => void;
   reloadPendingDrafts: () => void;

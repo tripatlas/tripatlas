@@ -112,7 +112,7 @@ export async function createPlan(form: PlanForm): Promise<Plan> {
 }
 
 /** 已绑定计划命令基线（与服务端 baseline 端点字段对齐）。 */
-export interface SyncBaseline {
+interface SyncBaseline {
   plan_id?: string;
   library_id?: string;
   epoch?: number;
@@ -124,7 +124,7 @@ export interface SyncBaseline {
 }
 
 /** 读取已绑定计划当前字段组修订令牌与基线修订。 */
-export async function getSyncBaseline(planId: string): Promise<SyncBaseline> {
+async function getSyncBaseline(planId: string): Promise<SyncBaseline> {
   return request<SyncBaseline>(
     `/api/plans/${encodeURIComponent(planId)}/sync-commands/baseline`,
   );
@@ -150,7 +150,7 @@ async function readOptionalSyncBaseline(planId: string): Promise<SyncBaseline | 
   }
 }
 
-export interface PlanUpdateCommandPayload {
+interface PlanUpdateCommandPayload {
   payload: Record<string, unknown>;
   registers: string[];
 }
@@ -239,7 +239,7 @@ export async function getPlanSyncBaseline(
   return { revision: baseline.revision, tokens: baseline.tokens ?? {} };
 }
 
-export interface PlanFileUpdateOptions {
+interface PlanFileUpdateOptions {
   /** 打开表单时读到的基线 revision。 */
   baseRevision?: string;
   /** 打开表单时读到的字段组令牌（仅包含本次要改的寄存器）。 */
@@ -294,7 +294,7 @@ export async function updatePlan(
 }
 
 /** 同步命令层（已绑定计划写入的统一入口）。 */
-export async function executeSyncCommand(
+async function executeSyncCommand(
   planId: string,
   command: string,
   payload: unknown,
@@ -318,7 +318,7 @@ export async function executeSyncCommand(
 }
 
 /** 当前计划的开放冲突（命令层只读）。 */
-export interface SyncConflictWire {
+interface SyncConflictWire {
   conflict_id: string;
   plan_id?: string;
   register: string;
@@ -415,7 +415,7 @@ export async function listVersions(planId: string): Promise<ItineraryVersionSumm
 }
 
 /** 行程打包读取结果（+ active 内联详情）。 */
-export interface ItineraryBundleResult {
+interface ItineraryBundleResult {
   /** 全部版本摘要。 */
   versions: ItineraryVersionSummary[];
   /** 当前生效版本摘要。 */
@@ -459,7 +459,7 @@ export async function getActiveItinerary(
 }
 
 /** 已绑定计划的版本写命令结果（版本 id 与当前生效指针）。 */
-export interface ItineraryVersionMutationResult {
+interface ItineraryVersionMutationResult {
   versionId: string;
   activeVersionId: string | null;
 }
@@ -577,7 +577,7 @@ export async function restoreItineraryVersion(
 }
 
 /** 阶段更新入参（命令层创建派生版本）。 */
-export interface SaveItineraryPhasesInput {
+interface SaveItineraryPhasesInput {
   phases: Phase[];
   baseVersionId?: string;
   expectedActiveVersionId?: string | null;
@@ -722,17 +722,17 @@ export async function leavePlan(planId: string, confirm = false): Promise<void> 
 }
 
 /** 匿名成员角色：不能是 owner。 */
-export type AnonymousMemberRole = 'admin' | 'participant';
+type AnonymousMemberRole = 'admin' | 'participant';
 
 /** 新增匿名成员入参。 */
-export interface AddAnonymousMemberInput {
+interface AddAnonymousMemberInput {
   displayName: string;
   role?: AnonymousMemberRole;
   seq?: number;
 }
 
 /** 修改匿名成员资料/顺序/角色入参。 */
-export interface UpdateAnonymousMemberInput {
+interface UpdateAnonymousMemberInput {
   displayName?: string;
   role?: AnonymousMemberRole;
   seq?: number;
@@ -814,7 +814,7 @@ export async function removeAnonymousMember(planId: string, memberId: string): P
 /* ── 账单 ─────────────────────────────────────────────────── */
 
 /** 账单查询参数（透传 `expenseApi`）。 */
-export interface ListExpensesQuery {
+interface ListExpensesQuery {
   /** 起始日期（含）。 */
   from?: string;
   /** 结束日期（含）。 */

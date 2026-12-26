@@ -1950,7 +1950,7 @@ function adminRoute(ctx: Ctx): Response {
  return json({ id: revoke[1], platform_role: 'user' });
  }
  const reset = /^\/api\/admin\/users\/([^/]+)\/password-reset$/.exec(path);
- if (reset && method === 'POST') return json({ reset_sent: true, expires_in: 1800 });
+ if (reset && method === 'POST') return json({ reset_sent: true, expires_in: 1800, reset_token: 'reset-token-123' });
  return errorRes(404, 'NOT_FOUND', '接口不存在');
 }
 
