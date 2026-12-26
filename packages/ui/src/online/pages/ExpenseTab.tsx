@@ -10,7 +10,7 @@
  * 【角色可见性】participant 只能看个人账单与自己的净额（没有「团队总额」与「全局结算」能力）。
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import { BackDialog as Dialog, BackDrawer as Drawer } from '../components/BackOverlays.js';
@@ -73,6 +73,9 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
   const [categoryFilter, setCategoryFilter] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Expense | null>(null);
+  /** 账单保存进行中；同步 ref 保证双击/连续回车在重渲染前就短路。 */
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const closeExpenseForm = (): void => {
     setEditing(null);
     setFormOpen(false);
@@ -235,6 +238,9 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
 
   /** 保存账单（新增或编辑）。 */
   const handleCreate = async (expense: Expense): Promise<void> => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
       if (editing) {
         await services.expenses.updateExpense(planId, editing.id, expense);
@@ -246,6 +252,9 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
       await reload();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : '保存账单失败');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -693,6 +702,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
               budgetItems={version?.data.budget_items ?? []}
               defaultDate={defaultOccurredOn}
               dayDates={dayDates}
+              busy={saving}
               onSubmit={(expense) => void handleCreate(expense)}
               onCancel={closeExpenseForm}
             />
@@ -743,6 +753,7 @@ export function ExpenseTab({ planId, plan, permissions, active = true }: Expense
               budgetItems={version?.data.budget_items ?? []}
               defaultDate={defaultOccurredOn}
               dayDates={dayDates}
+              busy={saving}
               onSubmit={(expense) => void handleCreate(expense)}
               onCancel={closeExpenseForm}
             />

@@ -10,7 +10,7 @@
  * 【提示行】住宿 / 城际交通等类别的口径差异必须显式提示。
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
@@ -175,6 +175,11 @@ export function ExpenseForm({
   const [note, setNote] = useState(initial?.note ?? '');
   const [budgetItemId, setBudgetItemId] = useState<string>(initial?.budget_item_id ?? '');
   const [submitted, setSubmitted] = useState(false);
+  /** 同步提交锁：在父组件 busy 重渲染前挡住同一事件循环内的重复提交。 */
+  const submitLockRef = useRef(false);
+  useEffect(() => {
+    if (!busy) submitLockRef.current = false;
+  }, [busy]);
 
   const activeMembers = useMemo(
     () => members.filter((member) => member.status === 'active'),
@@ -352,9 +357,17 @@ export function ExpenseForm({
   /** 提交。 */
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
+    if (busy || submitLockRef.current) return;
+    submitLockRef.current = true;
     setSubmitted(true);
-    if (!payerId || !occurredOn) return;
-    if (unitPriceError || shareError) return;
+    if (!payerId || !occurredOn) {
+      submitLockRef.current = false;
+      return;
+    }
+    if (unitPriceError || shareError) {
+      submitLockRef.current = false;
+      return;
+    }
     const effectiveParticipants =
       splitMode === 'exclude_all'
         ? participantIds.filter((id) => !excluded.includes(id))
@@ -380,7 +393,23 @@ export function ExpenseForm({
       budget_item_id: budgetItemId === '' ? null : budgetItemId,
       ...(initial?.node_key ? { node_key: initial.node_key } : {}),
     } as Expense;
-    void onSubmit(expense);
+    let result: void | Promise<void>;
+    try {
+      result = onSubmit(expense);
+    } catch (cause) {
+      submitLockRef.current = false;
+      throw cause;
+    }
+    if (result && typeof result.then === 'function') {
+      void result.then(
+        () => {
+          submitLockRef.current = false;
+        },
+        () => {
+          submitLockRef.current = false;
+        },
+      );
+    }
   };
 
   return (
