@@ -116,7 +116,7 @@ async function setup() {
 }
 
 /** 与真机一致：同步写入桥 + 经串行驱动队列读取操作者绑定（事务内权限校验回归）。 */
-async function setupSynced() {
+async function setupSynced(accountId?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'tripatlas-mobile-ui-synced-'));
   tempDirs.push(dir);
   const driver: SqliteDriver = createNodeSqliteDriver(join(dir, 'workspace.db'));
@@ -129,6 +129,15 @@ async function setupSynced() {
   const files = createMemoryAttachmentFileStore();
   const operatorBinding = createSqliteOperatorBindingProvider(driver);
   const store = createSqliteSyncedWorkspaceStore(driver, { now: clock.nowIso, operatorBinding });
+  if (accountId) {
+    const boundAt = '2026-05-01T00:00:00.000Z';
+    await driver.execute(
+      `INSERT INTO sync_binding (id, state, library_id, account_id, instance_id, epoch, binding_generation,
+         replica_id, bound_at, updated_at, read_only)
+       VALUES (1, 'bound', 'lib-mobile', ?, 'inst-mobile', 1, 1, 'replica-mobile', ?, ?, 0)`,
+      [accountId, boundAt, boundAt],
+    );
+  }
   const transport: AiTransport = {
     async send() {
       return { status: 200, bodyText: JSON.stringify({ choices: [{ message: { content: 'ok' } }] }) };
@@ -412,6 +421,26 @@ describe('Android 本地共享 UI 服务适配器', () => {
       current_version_no: 0,
     });
     expect(viewed.conflict_diff).not.toBeNull();
+  });
+
+  it('已绑定空间新建计划后立即读取资料与成员：owner 已关联当前账号', async () => {
+    const ACCOUNT_ID = 'acct-mobile-owner';
+    const { services } = await setupSynced(ACCOUNT_ID);
+    const { id: planId } = await services.plans.createPlan({
+      title: '刚建好的计划',
+      origin: '',
+      destinations: [],
+      travelers: 1,
+      preferences: [],
+      accommodation_standard: '',
+      member_roles: [],
+      notes: '',
+    });
+    const detail = await services.plans.getPlan(planId);
+    expect(detail?.title).toBe('刚建好的计划');
+    const members = await services.members.listMembers(planId);
+    const owner = members.find((member) => member.role === 'owner');
+    expect(owner).toMatchObject({ user_id: ACCOUNT_ID, is_anonymous: false, status: 'active' });
   });
 
   it('同步写入桥：草稿采纳与模板实例化在事务内校验权限不重入驱动队列', async () => {
