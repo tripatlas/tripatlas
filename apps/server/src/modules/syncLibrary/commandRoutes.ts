@@ -587,14 +587,43 @@ async function buildExpenseRevision(
     throw AppError.validation({ participants: '至少需要一位参与者' });
   }
   const order = [...new Set([...memberIds, ...participants])];
+  const fxRateNumber =
+    currency === 'CNY'
+      ? null
+      : payload.fx_rate === undefined
+        ? existing?.fxRate
+          ? Number(existing.fxRate)
+          : null
+        : payload.fx_rate;
+  if (fxRateNumber !== null && (!Number.isFinite(fxRateNumber) || fxRateNumber <= 0)) {
+    throw AppError.validation({ fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
+  }
+  const fxRate = fxRateNumber === null ? null : numberToDecimalString(fxRateNumber);
+  let computedCny: number;
+  try {
+    computedCny = computeExpenseAmountCny(amount, fxRateNumber);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '金额换算失败';
+    throw AppError.validation({ fields: { amount: message } }, message);
+  }
+  if (payload.amount_cny !== undefined && payload.amount_cny !== computedCny) {
+    throw AppError.validation(
+      { fields: { amount_cny: '人民币金额由金额与汇率计算得出，不能自行指定' } },
+      '人民币金额与金额/汇率不一致',
+    );
+  }
+  const amountCnyCents = computedCny;
+  const sharesFromExisting = payload.shares === undefined;
   let shares: Record<string, number>;
   try {
     shares = computeExpenseShares(
       {
         amount,
+        amount_cny: amountCnyCents,
         split_mode: splitMode,
         shares: payload.shares ?? existing?.shares,
         ratios: payload.ratios,
+        ...(sharesFromExisting ? { shares_in_cny: true } : {}),
       },
       participants,
       order,
@@ -604,17 +633,6 @@ async function buildExpenseRevision(
     const message = error instanceof Error ? error.message : '分摊计算失败';
     throw AppError.validation({ fields: { split_mode: message } }, message);
   }
-
-  const fxRateNumber = payload.fx_rate === undefined ? (existing?.fxRate ? Number(existing.fxRate) : null) : payload.fx_rate;
-  const fxRate = fxRateNumber === null ? null : numberToDecimalString(fxRateNumber);
-  let computedCny: number;
-  try {
-    computedCny = computeExpenseAmountCny(amount, fxRateNumber);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : '金额换算失败';
-    throw AppError.validation({ fields: { amount: message } }, message);
-  }
-  const amountCnyCents = payload.amount_cny ?? computedCny;
   const quantity =
     payload.quantity === undefined
       ? existing?.quantity ?? null

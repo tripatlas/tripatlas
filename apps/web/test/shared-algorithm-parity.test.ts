@@ -20,9 +20,10 @@ import {
   type Share,
 } from '@tripatlas/core/split';
 import { summarizeBudget } from '@tripatlas/core/budget';
-import type { Expense, TripData } from '@tripatlas/core/types';
+import type { Expense, Member, TripData } from '@tripatlas/core/types';
 import {
   computeExpensePhase,
+  computePersonalStats,
   computeSettlement,
   computeShares,
   sharesToRecord,
@@ -157,6 +158,34 @@ describe('共享算法薄透传 · 口径一致性', () => {
     expect(settlement).toEqual(settle(shareList, payers));
     expect(settlement.balanced).toBe(true);
     expect(Object.values(settlement.net).reduce((sum, value) => sum + value, 0)).toBe(0);
+  });
+
+  it('非 CNY 账单按人民币份额结算与人均统计保持平衡', () => {
+    const usd: Expense = {
+      id: 'e-usd',
+      occurred_on: '2031-05-03',
+      phase_auto: true,
+      category: '餐饮',
+      payment_method: '微信',
+      payer_id: 'a',
+      amount: 10000,
+      amount_cny: 72000,
+      currency: 'USD',
+      fx_rate: 7.2,
+      unit_basis: 'per_group',
+      split_mode: 'by_amount',
+      participants: ['a', 'b'],
+      shares: { a: 36000, b: 36000 },
+    };
+    const settlement = computeSettlement([usd]);
+    expect(settlement.balanced).toBe(true);
+    expect(settlement.net).toEqual({ a: 36000, b: -36000 });
+
+    const members = [{ id: 'a' }, { id: 'b' }] as Member[];
+    const personal = computePersonalStats([usd], members);
+    expect(personal.team_total).toBe(72000);
+    expect(personal.share_total).toBe(72000);
+    expect(personal.same).toBe(true);
   });
 
   it('阶段预算回填 attachPhaseBudgets 汇总到行程预算总额', () => {

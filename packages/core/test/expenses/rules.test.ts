@@ -132,4 +132,60 @@ describe('expenses rules', () => {
       c: 33,
     });
   });
+
+  it('多币种账单按人民币总额生成份额并校验合计', () => {
+    const members = ['a', 'b', 'c'];
+    expect(
+      computeExpenseShares({ amount: 10000, amount_cny: 72000, split_mode: 'equal' }, members, members, members),
+    ).toEqual({ a: 24000, b: 24000, c: 24000 });
+    expect(
+      computeExpenseShares(
+        { amount: 10000, amount_cny: 72000, split_mode: 'by_amount', shares: { a: 6000, b: 4000 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    ).toEqual({ a: 43200, b: 28800 });
+    expect(
+      computeExpenseShares(
+        {
+          amount: 10000,
+          amount_cny: 72000,
+          split_mode: 'by_amount',
+          shares: { a: 36000, b: 36000 },
+          shares_in_cny: true,
+        },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    ).toEqual({ a: 36000, b: 36000 });
+    expect(
+      computeExpenseShares(
+        { amount: 10000, amount_cny: 72000, split_mode: 'by_ratio', ratios: { a: 1, b: 3 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    ).toEqual({ a: 18000, b: 54000 });
+    expect(
+      computeExpenseShares({ amount: 10000, amount_cny: 72000, split_mode: 'exclude_all' }, [], members, members),
+    ).toEqual({ a: 0, b: 0, c: 0 });
+
+    const mismatch = catchRuleError(() =>
+      computeExpenseShares(
+        { amount: 10000, amount_cny: 72000, split_mode: 'by_amount', shares: { a: 6000, b: 3000 } },
+        ['a', 'b'],
+        members,
+        members,
+      ),
+    );
+    expect(mismatch.code).toBe('SPLIT_SUM_MISMATCH');
+    expect(mismatch.details).toEqual({ expected: 10000, actual: 9000 });
+
+    const invalidCny = catchRuleError(() =>
+      computeExpenseShares({ amount: 100, amount_cny: 100.5, split_mode: 'equal' }, members, members, members),
+    );
+    expect(invalidCny.code).toBe('VALIDATION');
+  });
 });

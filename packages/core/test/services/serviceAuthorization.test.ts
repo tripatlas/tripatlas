@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type {
   AttachmentMeta,
+  ExpenseInput,
   ExpenseRecord,
   ItineraryVersionDetail,
   MemberView,
@@ -263,5 +264,81 @@ describe('core 服务软删除计划保护', () => {
     await expect(itinerary.deleteVersion('p1', 'v2')).rejects.toMatchObject({ code: 'CONFLICT' });
     const v2 = await store.itinerary.findById('p1', 'v2');
     expect(v2?.deletedAt).toBeUndefined();
+  });
+});
+
+describe('core 服务多币种账单口径', () => {
+  const usdExpense: ExpenseInput = {
+    occurred_on: '2026-05-01',
+    category: '餐饮',
+    payment_method: '微信',
+    payer_id: 'm-owner',
+    amount: 10000,
+    currency: 'USD',
+    fx_rate: 7.2,
+    unit_basis: 'per_group',
+    split_mode: 'equal',
+    participants: ['m-owner', 'm-part'],
+  };
+
+  it('非 CNY 账单按人民币金额生成份额，结算与人均统计平衡', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', usdExpense);
+    expect(created.amount).toBe(10000);
+    expect(created.amount_cny).toBe(72000);
+    expect(created.currency).toBe('USD');
+    expect(created.fx_rate).toBe(7.2);
+    expect(created.shares).toEqual({ 'm-owner': 36000, 'm-part': 36000 });
+    expect(Object.values(created.shares).reduce((sum, value) => sum + value, 0)).toBe(created.amount_cny);
+
+    const view = await expenses.settlement('p1');
+    expect(view.total_cents).toBe(92000);
+    expect(view.settlement.balanced).toBe(true);
+    expect(view.settlement.net['m-owner']).toBe(36000);
+    expect(view.settlement.net['m-part']).toBe(-36000);
+    expect(view.settlement.transfers).toContainEqual({ from: 'm-part', to: 'm-owner', amount: 36000 });
+    expect(view.personal.team_total).toBe(92000);
+    expect(view.personal.share_total).toBe(92000);
+    expect(view.personal.same).toBe(true);
+  });
+
+  it('仅修改汇率时按人民币权重重新换算份额，切回 CNY 按人民币金额重算', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', usdExpense);
+    const updated = await expenses.update('p1', created.id, { fx_rate: 7 });
+    expect(updated.amount_cny).toBe(70000);
+    expect(updated.fx_rate).toBe(7);
+    expect(updated.shares).toEqual({ 'm-owner': 35000, 'm-part': 35000 });
+
+    const cny = await expenses.update('p1', created.id, { currency: 'CNY', fx_rate: 7 });
+    expect(cny.currency).toBe('CNY');
+    expect(cny.amount_cny).toBe(10000);
+    expect(cny.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
+  });
+
+  it('外币按金额分摊时把原币份额换算为人民币分', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', {
+      ...usdExpense,
+      category: '餐饮',
+      payment_method: '现金',
+      split_mode: 'by_amount',
+      shares: { 'm-owner': 6000, 'm-part': 4000 },
+    });
+    expect(created.amount_cny).toBe(72000);
+    expect(created.shares).toEqual({ 'm-owner': 43200, 'm-part': 28800 });
+  });
+
+  it('CNY 账单强制忽略传入汇率', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', { ...usdExpense, currency: 'CNY' });
+    expect(created.currency).toBe('CNY');
+    expect(created.fx_rate).toBeUndefined();
+    expect(created.amount_cny).toBe(10000);
+    expect(created.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
   });
 });

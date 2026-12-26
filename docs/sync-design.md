@@ -190,7 +190,7 @@
 
 - 时间与分类：`occurredOn`（`YYYY-MM-DD`）；`phaseId`（非空字符串或 `null`）；`phaseAuto`（布尔）；`category`（`城际交通`、`住宿`、`当地交通`、`门票`、`餐饮`、`购物`、`娱乐`、`其他`）；`paymentMethod`（`未指定`、`现金`、`微信`、`支付宝`、`银行卡`、`信用卡`、`平台代付`）；`createdAt`（非空字符串）。
 - 金额与口径：`payerId`（非空字符串）；`amountCents`、`amountCnyCents`（安全整数，单位分）；`currency`（非空字符串）；`fxRate`（非负、无指数十进制字符串，或 `null`）；`unitBasis`（`per_person` / `per_group` / `per_item`）；`unitPriceCents`（安全整数或 `null`）；`quantity`（非负、无指数十进制字符串，或 `null`）。
-- 分摊与附件：`splitMode`（`equal` / `by_amount` / `by_ratio` / `exclude_all`）；`participants`（非空字符串数组）；`shares`（普通对象，键为非空成员 ID，值为安全整数分）；`attachmentIds`（非空字符串数组）。
+- 分摊与附件：`splitMode`（`equal` / `by_amount` / `by_ratio` / `exclude_all`）；`participants`（非空字符串数组）；`shares`（普通对象，键为非空成员 ID，值为该成员承担的人民币分摊额，安全整数分，与 `amountCnyCents` 同口径；非 `exclude_all` 时各值之和等于 `amountCnyCents`，`exclude_all` 为全 0）；`attachmentIds`（非空字符串数组）。
 - 关联与备注：`note`（非空字符串或 `null`）；`relatedExpenseId`、`budgetItemId`、`nodeKey`（各为非空字符串或 `null`）。
 
 #### 3.1.3 附件元数据

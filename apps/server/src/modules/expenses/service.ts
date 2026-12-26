@@ -202,6 +202,10 @@ export async function createExpense(
     throw AppError.validation({ fields: { occurred_on: '日期格式应为 YYYY-MM-DD' } }, '日期格式不正确');
   }
   const normalizedCurrency = (input.currency ?? 'CNY').toUpperCase();
+  const fxRate = normalizedCurrency === 'CNY' ? null : (input.fx_rate ?? null);
+  if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
+    throw AppError.validation({ fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
+  }
   runCore(() =>
     validateExpenseBaseFields({
       occurred_on: input.occurred_on,
@@ -222,8 +226,8 @@ export async function createExpense(
   const order = memberRows.map((row) => row.member_id);
   const actorUserId = memberRows.find((row) => row.member_id === memberId)?.user_id ?? null;
   const participants = (input.participants ?? []).filter((id) => activeIds.has(id));
-  const shares = computeValidatedShares(input, participants, order, memberRows);
-  const amountCny = computeAmountCny(input.amount, input.fx_rate ?? null);
+  const amountCny = computeAmountCny(input.amount, fxRate);
+  const shares = computeValidatedShares(input, participants, order, memberRows, amountCny);
   const id = newId('exp');
   const createdAt = nowIso();
 
@@ -243,7 +247,7 @@ export async function createExpense(
       amount: input.amount,
       amountCny,
       currency: normalizedCurrency,
-      fxRate: input.fx_rate ?? null,
+      fxRate,
       unitBasis: input.unit_basis,
       unitPrice: input.unit_price ?? null,
       quantity: input.quantity ?? null,
@@ -345,30 +349,46 @@ export async function updateExpense(
         : safeParseArray<string>(row.participants_json);
     if (clean['participants'] !== undefined) assertKnownParticipants(rawParticipants, activeIds);
     const participants = rawParticipants.filter((id) => activeIds.has(id));
+    const currency = String(clean['currency'] ?? row.currency ?? 'CNY').toUpperCase();
+    const rawFxRate =
+      clean['fx_rate'] !== undefined ? (clean['fx_rate'] as number | null) : (row.fx_rate ?? null);
+    const fxRate = currency === 'CNY' ? null : rawFxRate;
+    if (fxRate !== null && (typeof fxRate !== 'number' || !Number.isFinite(fxRate) || fxRate <= 0)) {
+      throw AppError.validation({ fields: { fx_rate: '汇率必须为正数' } }, '汇率必须为正数');
+    }
+    const sharesFromExisting = clean['shares'] === undefined;
     const input: CreateExpenseInput = {
       occurred_on: String(clean['occurred_on'] ?? row.occurred_on),
       category: String(clean['category'] ?? row.category),
       payment_method: String(clean['payment_method'] ?? row.payment_method),
       payer_id: String(clean['payer_id'] ?? row.payer_id),
       amount,
-      currency: String(clean['currency'] ?? row.currency),
-      fx_rate: clean['fx_rate'] !== undefined ? (clean['fx_rate'] as number | null) : row.fx_rate,
+      currency,
+      fx_rate: fxRate,
       unit_basis: String(clean['unit_basis'] ?? row.unit_basis),
       split_mode: splitMode,
       participants,
-      shares:
-        clean['shares'] !== undefined
-          ? (clean['shares'] as Record<string, number>)
-          : safeParseObject<Record<string, number>>(row.shares_json),
+      shares: sharesFromExisting
+        ? safeParseObject<Record<string, number>>(row.shares_json)
+        : (clean['shares'] as Record<string, number>),
       ...(clean['ratios'] !== undefined ? { ratios: clean['ratios'] as Record<string, number> } : {}),
     };
-    const shares = computeValidatedShares(input, participants, memberRows.map((item) => item.member_id), memberRows);
+    const amountCny = computeAmountCny(amount, fxRate);
+    const shares = computeValidatedShares(
+      input,
+      participants,
+      memberRows.map((item) => item.member_id),
+      memberRows,
+      amountCny,
+      sharesFromExisting,
+    );
     clean['participants'] = participants;
     clean['shares'] = shares;
     clean['split_mode'] = splitMode;
     clean['amount'] = amount;
-    clean['fx_rate'] = input.fx_rate ?? null;
-    clean['amount_cny'] = computeAmountCny(amount, input.fx_rate ?? null);
+    clean['currency'] = currency;
+    clean['fx_rate'] = fxRate;
+    clean['amount_cny'] = amountCny;
     delete clean['ratios'];
   }
 
@@ -656,10 +676,16 @@ function computeValidatedShares(
   participants: string[],
   order: string[],
   memberRows: MemberRow[],
+  amountCny: number,
+  sharesInCny = false,
 ): Record<string, number> {
   try {
     return computeExpenseShares(
-      input,
+      {
+        ...input,
+        amount_cny: amountCny,
+        ...(sharesInCny && input.shares !== undefined ? { shares_in_cny: true } : {}),
+      },
       participants,
       order,
       memberRows.map((row) => row.member_id),

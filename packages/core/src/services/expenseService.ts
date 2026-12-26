@@ -95,11 +95,13 @@ function mapSharedExpenseError(error: unknown): never {
 function normalizeShares(
   mode: SplitMode,
   amount: number,
+  amountCny: number,
   participantsInput: readonly string[],
   sharesInput: Record<string, number> | undefined,
   ratiosInput: Record<string, number> | undefined,
   activeIds: ReadonlySet<string>,
   order: readonly string[],
+  sharesInCny = false,
 ): { participants: string[]; shares: Record<string, number> } {
   const participants = [...new Set(participantsInput)].filter((id) => activeIds.has(id));
   for (const memberId of [...Object.keys(sharesInput ?? {}), ...Object.keys(ratiosInput ?? {})]) {
@@ -118,8 +120,10 @@ function normalizeShares(
     const shares = computeExpenseShares(
       {
         amount,
+        amount_cny: amountCny,
         split_mode: mode,
         ...(sharesInput ? { shares: sharesInput } : {}),
+        ...(sharesInput && sharesInCny ? { shares_in_cny: true } : {}),
         ...(ratiosInput ? { ratios: ratiosInput } : {}),
       },
       participants,
@@ -342,16 +346,17 @@ export function createExpenseService(deps: {
         currency,
       });
       if (!ctx.activeIds.has(input.payer_id)) throw new AppError('VALIDATION', '付款人必须是该计划的有效成员');
+      const amountCny = computeAmountCny(input.amount, fxRate);
       const { participants, shares } = normalizeShares(
         input.split_mode,
         input.amount,
+        amountCny,
         input.participants ?? [],
         input.shares,
         input.ratios,
         ctx.activeIds,
         ctx.order,
       );
-      const amountCny = computeAmountCny(input.amount, fxRate);
       const now = clock.nowIso();
       const id = ids.newId();
       const base: Expense = {
@@ -439,24 +444,25 @@ export function createExpenseService(deps: {
         throw new AppError('VALIDATION', '汇率必须为正数');
       }
       const participantsInput = patch.participants ?? existing.participants;
-      const sharesInput =
-        patch.shares ??
-        (patch.amount === undefined &&
+      const sharesFromExisting =
+        patch.shares === undefined &&
+        patch.amount === undefined &&
         patch.participants === undefined &&
         patch.split_mode === undefined &&
-        patch.ratios === undefined
-          ? existing.shares
-          : undefined);
+        patch.ratios === undefined;
+      const sharesInput = patch.shares ?? (sharesFromExisting ? existing.shares : undefined);
+      const amountCny = computeAmountCny(amount, fxRate);
       const { participants, shares } = normalizeShares(
         splitMode,
         amount,
+        amountCny,
         participantsInput,
         sharesInput,
         patch.ratios,
         ctx.activeIds,
         ctx.order,
+        sharesFromExisting,
       );
-      const amountCny = computeAmountCny(amount, fxRate);
       const base: Expense = {
         ...buildExpenseBase({
           ...existing,

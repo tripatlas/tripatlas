@@ -420,6 +420,89 @@ describe('绑定计划命令层', () => {
     expect(missingBaseline.body['error']['code']).toBe('BASELINE_REQUIRED');
   });
 
+  it('多币种费用命令按人民币金额生成份额，拒绝客户端指定 amount_cny', async () => {
+    const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '多币种费用命令计划');
+    await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);
+    let revision = await getPlanRevision(harness, ownerToken, planId);
+    const payload = {
+      occurred_on: '2031-05-02',
+      category: '餐饮',
+      payment_method: '现金',
+      payer_id: ownerMemberId,
+      amount: 10000,
+      currency: 'USD',
+      fx_rate: 7.2,
+      unit_basis: 'per_group',
+      split_mode: 'equal',
+      participants: [ownerMemberId],
+    };
+
+    const forged = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'expense.create',
+        base_revision_id: String(revision),
+        payload: { ...payload, amount_cny: 1 },
+      });
+    expect(forged.status).toBe(400);
+    expect(JSON.stringify(forged.body)).toContain('amount_cny');
+
+    const created = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ command: 'expense.create', base_revision_id: String(revision), payload });
+    expect(created.status).toBe(200);
+    const expenseId = String(created.body['expense_id']);
+    let row = await harness.db.query<Record<string, unknown>>(
+      'SELECT amount, amount_cny, shares_json, currency FROM expenses WHERE id = ?',
+      [expenseId],
+    );
+    expect(Number(row.rows[0]?.['amount'])).toBe(10000);
+    expect(Number(row.rows[0]?.['amount_cny'])).toBe(72000);
+    expect(String(row.rows[0]?.['currency'])).toBe('USD');
+    expect(JSON.parse(String(row.rows[0]?.['shares_json']))).toEqual({ [ownerMemberId]: 72000 });
+
+    revision = await getPlanRevision(harness, ownerToken, planId);
+    const updated = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'expense.update',
+        base_revision_id: String(revision),
+        payload: { expense_id: expenseId, fx_rate: 7 },
+      });
+    expect(updated.status).toBe(200);
+    row = await harness.db.query<Record<string, unknown>>(
+      'SELECT amount_cny, shares_json FROM expenses WHERE id = ?',
+      [expenseId],
+    );
+    expect(Number(row.rows[0]?.['amount_cny'])).toBe(70000);
+    expect(JSON.parse(String(row.rows[0]?.['shares_json']))).toEqual({ [ownerMemberId]: 70000 });
+
+    revision = await getPlanRevision(harness, ownerToken, planId);
+    const cny = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        command: 'expense.create',
+        base_revision_id: String(revision),
+        payload: { ...payload, amount: 8000, currency: 'CNY' },
+      });
+    expect(cny.status).toBe(200);
+    const cnyRow = await harness.db.query<Record<string, unknown>>(
+      'SELECT amount_cny, shares_json, fx_rate FROM expenses WHERE id = ?',
+      [String(cny.body['expense_id'])],
+    );
+    expect(cnyRow.rows[0]?.['fx_rate']).toBeNull();
+    expect(Number(cnyRow.rows[0]?.['amount_cny'])).toBe(8000);
+    expect(JSON.parse(String(cnyRow.rows[0]?.['shares_json']))).toEqual({ [ownerMemberId]: 8000 });
+  });
+
   it('并发候选形成冲突，冲突列表与解决入口产出解决操作并清除冲突', async () => {
     const { planId, ownerMemberId } = await createPlan(harness, ownerToken, '冲突解决计划');
     await seedBoundPlan(harness, ownerUserId, planId, ownerMemberId);

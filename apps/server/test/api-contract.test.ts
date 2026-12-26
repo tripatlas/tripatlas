@@ -358,6 +358,49 @@ describe('接口契约（服务端接口清单）', () => {
       expect(Object.values(shares).reduce((a, b) => a + b, 0)).toBe(10000);
     });
 
+    it('多币种账单按人民币金额生成份额，CNY 强制忽略汇率', async () => {
+      const usd = await harness
+        .request()
+        .post(`/api/plans/${planId}/expenses`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          occurred_on: '2027-02-04',
+          category: '餐饮',
+          payment_method: '微信',
+          payer_id: ownerMemberId,
+          amount: 10000,
+          currency: 'USD',
+          fx_rate: 7.2,
+          unit_basis: 'per_group',
+          split_mode: 'equal',
+          participants: [ownerMemberId, memberMemberId],
+        });
+      expect(usd.status).toBe(201);
+      expect(usd.body['amount_cny']).toBe(72000);
+      expect(usd.body['shares']).toEqual({ [ownerMemberId]: 36000, [memberMemberId]: 36000 });
+
+      const cny = await harness
+        .request()
+        .post(`/api/plans/${planId}/expenses`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          occurred_on: '2027-02-04',
+          category: '餐饮',
+          payment_method: '微信',
+          payer_id: ownerMemberId,
+          amount: 8000,
+          currency: 'CNY',
+          fx_rate: 7.2,
+          unit_basis: 'per_group',
+          split_mode: 'equal',
+          participants: [ownerMemberId],
+        });
+      expect(cny.status).toBe(201);
+      expect(cny.body['fx_rate'] ?? null).toBeNull();
+      expect(cny.body['amount_cny']).toBe(8000);
+      expect(cny.body['shares']).toEqual({ [ownerMemberId]: 8000 });
+    });
+
     it('份额总额不符 → 400 SPLIT_SUM_MISMATCH；无参与者 → 400 SPLIT_NO_PARTICIPANTS', async () => {
       const mismatch = await harness
         .request()

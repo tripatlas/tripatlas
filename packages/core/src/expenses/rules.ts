@@ -148,9 +148,13 @@ export function computeExpenseAmountCny(amount: number, fxRate: number | null): 
 /** 参与分摊校验所需的最小输入。 */
 export interface ExpenseShareRuleInput {
   amount: number;
+  /** 人民币总额（分）；缺省时与 `amount` 相同。份额统一按该金额计算。 */
+  amount_cny?: number;
   split_mode: string;
   shares?: Record<string, number>;
   ratios?: Record<string, number>;
+  /** `shares` / `ratios` 已是人民币分（更新时沿用存量份额作为分配权重）。 */
+  shares_in_cny?: boolean;
 }
 
 function toShareRecord(shares: readonly Share[]): Record<string, number> {
@@ -181,27 +185,55 @@ export function computeExpenseShares(
     );
   }
 
+  const total = input.amount_cny ?? input.amount;
+  if (input.amount_cny !== undefined && (!Number.isSafeInteger(input.amount_cny) || input.amount_cny < 0)) {
+    throw new ExpenseRuleError(
+      'VALIDATION',
+      { fields: { amount: '人民币金额必须为非负整数（分）' } },
+      '金额必须为非负整数（分）',
+    );
+  }
   const memberOrder = order.length > 0 ? [...order] : [...memberIds];
   let shares: Record<string, number>;
   try {
     switch (input.split_mode) {
       case 'equal': {
-        shares = toShareRecord(splitEqual(input.amount, [...participants], memberOrder));
+        shares = toShareRecord(splitEqual(total, [...participants], memberOrder));
         break;
       }
       case 'by_amount': {
-        shares = toShareRecord(splitByAmount(input.amount, input.shares ?? {}, memberOrder));
+        if (input.shares_in_cny) {
+          // 沿用已存人民币份额时作为权重，按新的 CNY 总额等比分配并保持总额一致。
+          const raw = input.shares ?? {};
+          const weights = Object.values(raw).reduce((acc, value) => acc + value, 0);
+          const validated = toShareRecord(splitByAmount(weights, raw, memberOrder));
+          shares =
+            total === 0
+              ? Object.fromEntries(Object.keys(validated).map((memberId) => [memberId, 0]))
+              : toShareRecord(splitByRatio(total, validated, memberOrder));
+        } else {
+          const original = toShareRecord(splitByAmount(input.amount, input.shares ?? {}, memberOrder));
+          if (total === input.amount) {
+            shares = original;
+          } else if (total === 0) {
+            shares = Object.fromEntries(Object.keys(original).map((memberId) => [memberId, 0]));
+          } else {
+            const weights = Object.values(original).reduce((acc, value) => acc + value, 0);
+            if (weights <= 0) throw new SplitSumMismatchError(total, 0);
+            shares = toShareRecord(splitByRatio(total, original, memberOrder));
+          }
+        }
         break;
       }
       case 'by_ratio': {
         const ratios = input.ratios ?? input.shares ?? {};
-        shares = toShareRecord(splitByRatio(input.amount, ratios, memberOrder));
+        shares = toShareRecord(splitByRatio(total, ratios, memberOrder));
         break;
       }
       case 'exclude_all': {
         // 不分摊：全员 0 份额（该笔为个人私有支出）。
         const allMembers = [...memberIds];
-        shares = toShareRecord(splitExcludeAll(input.amount, allMembers, allMembers, memberOrder));
+        shares = toShareRecord(splitExcludeAll(total, allMembers, allMembers, memberOrder));
         break;
       }
       default:
@@ -219,10 +251,10 @@ export function computeExpenseShares(
   }
 
   const sum = Object.values(shares).reduce((acc, value) => acc + value, 0);
-  if (input.split_mode !== 'exclude_all' && sum !== input.amount) {
+  if (input.split_mode !== 'exclude_all' && sum !== total) {
     throw new ExpenseRuleError(
       'SPLIT_SUM_MISMATCH',
-      { expected: input.amount, actual: sum },
+      { expected: total, actual: sum },
       '份额总额与账单金额不符',
     );
   }
