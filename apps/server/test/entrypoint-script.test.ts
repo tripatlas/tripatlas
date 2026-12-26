@@ -32,7 +32,9 @@ function buildFakeNodeModule(): string {
     'const mode = process.env.ENTRYPOINT_TEST_MODE;',
     'const script = process.argv[2] ?? "";',
     "const record = (line) => appendFileSync(log, line + '\\n');",
-    'const waitForever = () => new Promise(() => {});',
+    // 裸 pending Promise 与信号监听不保活事件循环（Node 会以未决 TLA code 13 直接退出）；
+    // 真实服务/等待进程有 socket/timer 句柄，这里用 ref 的 interval 模拟存活直至收到信号。
+    'const waitForever = () => new Promise(() => { setInterval(() => {}, 60000); });',
     'const handleSignal = (name) => {',
     "  process.on('SIGTERM', () => { record(name + '-TERM'); process.exit(0); });",
     "  process.on('SIGINT', () => { record(name + '-INT'); process.exit(0); });",

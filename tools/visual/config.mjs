@@ -34,11 +34,14 @@ export function resolvePlaywrightImage(playwrightVersion) {
   return `mcr.microsoft.com/playwright:v${playwrightVersion}-noble@${digest}`;
 }
 
-/** 容器内进程使用宿主 uid/gid（Windows 无 uid 时回退到镜像内 uid/gid 1000）。 */
-export function resolveHostIdentity(uid = typeof process.getuid === 'function' ? process.getuid() : undefined, gid = typeof process.getgid === 'function' ? process.getgid() : undefined) {
+/**
+ * 容器内进程使用宿主非 root uid/gid（Windows 无 uid 或宿主为 root/非法值时回退到 1000:1000）。
+ * 纯函数：显式传 undefined 即回退，由调用方负责读取 process.getuid/getgid。
+ */
+export function resolveHostIdentity(uid, gid) {
   return {
-    uid: Number.isInteger(uid) && uid >= 0 ? uid : 1000,
-    gid: Number.isInteger(gid) && gid >= 0 ? gid : 1000,
+    uid: Number.isInteger(uid) && uid > 0 ? uid : 1000,
+    gid: Number.isInteger(gid) && gid > 0 ? gid : 1000,
   };
 }
 

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MOBILE_CHUNK_BUDGET_BYTES,
+  MOBILE_TOTAL_JS_BUDGET_BYTES,
   scanBuildDir,
 } from '../scripts/check-build.mjs';
 
@@ -24,15 +25,16 @@ function withTempDist(files: Record<string, string>, run: (dir: string) => void)
 
 const VALID_SHARED_UI_FILES: Record<string, string> = {
   'index.html': '<div id="root"></div>',
-  'assets/index-a.js': 'console.log("ta-shell ta-tabbar");',
+  'assets/index-a.js': 'console.log("ta-shell ta-tabbar"); export const main = "index-entry-longer";',
   'assets/index-a.css': '.ta-shell{min-height:100vh}.ta-tabbar{display:flex}',
-  'assets/PlanListPage-a.js': 'export const a = 1;',
-  'assets/PlanDetailPage-a.js': 'export const b = 1;',
-  'assets/SyncConflictsPage-a.js': 'export const c = 1;',
+  'assets/vendor-react-a.js': 'export const r = 1;',
+  'assets/vendor-mui-a.js': 'export const m = 1;',
+  'assets/core-a.js': 'export const c = 1;',
+  'assets/local-data-a.js': 'export const d = 1;',
 };
 
 describe('移动端构建产物约束', () => {
-  it('共享 UI 壳层与路由懒加载分片合规时通过扫描并统计 JS/CSS 大小', () => {
+  it('共享 UI 壳层与静态分包合规时通过扫描并统计 JS/CSS 大小（不要求按路由懒加载分片）', () => {
     withTempDist(VALID_SHARED_UI_FILES, (dir) => {
       const result = scanBuildDir(dir);
       expect(result.ok).toBe(true);
@@ -42,7 +44,7 @@ describe('移动端构建产物约束', () => {
     });
   });
 
-  it('服务端同步内核混入或缺少共享 UI 壳层/路由分片时被拒绝', () => {
+  it('服务端同步内核混入或缺少共享 UI 壳层时被拒绝', () => {
     withTempDist(
       {
         'assets/index-x.js': 'from "@tripatlas/sync"',
@@ -53,19 +55,41 @@ describe('移动端构建产物约束', () => {
         const text = result.violations.join('\n');
         expect(text).toContain('同步内核');
         expect(text).toContain('共享 UI 壳层标记');
-        expect(text).toContain('路由懒加载分片');
       },
     );
   });
 
-  it('缺少 PlanDetailPage 工作区懒加载分片时被拒绝', () => {
-    const { 'assets/PlanDetailPage-a.js': _missing, ...withoutWorkspaceChunk } = VALID_SHARED_UI_FILES;
-    void _missing;
-    withTempDist(withoutWorkspaceChunk, (dir) => {
-      const result = scanBuildDir(dir);
-      expect(result.ok).toBe(false);
-      expect(result.violations.join('\n')).toContain('PlanDetailPage-');
+  it('JS 总大小预算跨静态分包累计且超出即失败', () => {
+    const baseJsBytes = Object.entries(VALID_SHARED_UI_FILES)
+      .filter(([name]) => name.endsWith('.js'))
+      .reduce((sum, [, content]) => sum + Buffer.byteLength(content), 0);
+    const splitFiller = (totalBytes: number): Record<string, string> => ({
+      'assets/extra-a.js': 'x'.repeat(Math.ceil(totalBytes / 2)),
+      'assets/extra-b.js': 'x'.repeat(Math.floor(totalBytes / 2)),
     });
+    expect(MOBILE_TOTAL_JS_BUDGET_BYTES).toBe(3_000_000);
+    withTempDist(
+      {
+        ...VALID_SHARED_UI_FILES,
+        ...splitFiller(MOBILE_TOTAL_JS_BUDGET_BYTES - baseJsBytes),
+      },
+      (dir) => {
+        const result = scanBuildDir(dir);
+        expect(result.ok).toBe(true);
+        expect(result.jsTotalBytes).toBe(MOBILE_TOTAL_JS_BUDGET_BYTES);
+      },
+    );
+    withTempDist(
+      {
+        ...VALID_SHARED_UI_FILES,
+        ...splitFiller(MOBILE_TOTAL_JS_BUDGET_BYTES - baseJsBytes + 1),
+      },
+      (dir) => {
+        const result = scanBuildDir(dir);
+        expect(result.ok).toBe(false);
+        expect(result.violations.some((item: string) => item.includes('JS 总大小超出预算'))).toBe(true);
+      },
+    );
   });
 
   it('CSS 总大小预算固定为 192 KiB，超出即失败', () => {
