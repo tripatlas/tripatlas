@@ -427,7 +427,7 @@
 
 ### 8.2 迁移约束
 
-每个迁移文件在事务内执行；PostgreSQL 使用 advisory lock 防止并发迁移；校验已应用迁移 checksum；SQLite 表重建走明确流程；失败回滚或进入维护态；事务句柄穿透全部仓储与服务，或数据库驱动在既有事务内使用 `SAVEPOINT`，禁止事务内从根连接重建仓储，SQLite 写事务内不做文件或网络 IO。版本分配保证 `nextVersionNo` 单调递增，票据更新按 revision 条件校验，邀请接受在同一事务内计算 `nextSeq`，`setPhases` 在事务内完成，PostgreSQL 序列化失败按策略重试。实现与测试见 `apps/server/src/db/`；迁移变更须遵守本节约束。
+当前迁移文件仅保留两份完整初始化基线：`001_init.sql`（SQLite/通用）与 `001_init.pg.sql`（PostgreSQL 完整基线，含 `pg_trgm` 扩展与 `ix_plans_search_trgm`/`ix_users_search_trgm` 索引）；PostgreSQL 使用 `.pg.sql` 覆盖同名通用文件。项目未公开前不保留历史迁移或旧库兼容：已应用迁移文件不可修改，checksum 失配会拒绝启动，旧版本库需重建初始化。每个迁移文件在事务内执行；PostgreSQL 使用 advisory lock 防止并发迁移；校验已应用迁移 checksum；SQLite 表重建走明确流程；失败回滚或进入维护态；事务句柄穿透全部仓储与服务，或数据库驱动在既有事务内使用 `SAVEPOINT`，禁止事务内从根连接重建仓储，SQLite 写事务内不做文件或网络 IO。版本分配保证 `nextVersionNo` 单调递增，票据更新按 revision 条件校验，邀请接受在同一事务内计算 `nextSeq`，`setPhases` 在事务内完成，PostgreSQL 序列化失败按策略重试。实现与测试见 `apps/server/src/db/`；迁移变更须遵守本节约束。
 
 ### 8.3 默认入库与写路由守卫
 
@@ -461,7 +461,7 @@
 
 ### 8.6 升级、回退与数据库切换
 
-- 升级：先做一次一致性备份并保留上一版本；单实例运行，应停止旧实例后再启动新版本。容器入口依次执行 `wait-for-db` 与 `migrate-cli`；迁移文件逐个在事务内执行并校验已应用迁移的 checksum，失败时回滚当前文件、记录维护状态并让启动失败。
+- 升级：先做一次一致性备份并保留上一版本；单实例运行，应停止旧实例后再启动新版本。容器入口依次执行 `wait-for-db` 与 `migrate-cli`；当前仅保留两份完整初始化基线（`001_init.sql` 与 `001_init.pg.sql`），项目未公开前不做历史迁移/旧库兼容，旧版本库与旧 checksum 不兼容，升级前应重建数据库。迁移文件逐个在事务内执行并校验已应用迁移的 checksum，失败时回滚当前文件、记录维护状态并让启动失败。
 - 回退：不得直接启动较早版本的程序指向已前进的数据库；需要回退时停写并通过受控恢复 CLI 从升级前备份恢复（`epoch = max(控制值, DB 值, 备份值) + 1`），客户端按 `LIBRARY_EPOCH_CHANGED` 走 fork 预览或快照引导重新收敛，并明确告知恢复后写入会丢失。
 - SQLite 与 PostgreSQL 不可原地切换：`DATABASE_URL` 的 scheme 决定驱动、备份格式与实例控制元数据，不能修改连接串让已有数据原地换库，也不能把一种引擎的备份恢复到另一种引擎。迁移须搭建目标引擎的新实例，用跨实例离线账号导入导出 CLI（`npm run migration --workspace=@tripatlas/server -- export-account` / `import-account`）按账号迁移计划、附件与同步库数据；导出会撤销原会话与设备凭证，导入会重建分享链接且不自动合并账号。操作细节见 [README](../README.md#部署升级回退与数据库切换) 与 [docs/sync-operations.md](sync-operations.md)。
 

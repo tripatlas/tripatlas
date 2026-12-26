@@ -118,31 +118,16 @@ describe('驱动抽象层与迁移同源（服务端存储驱动抽象层 / 驱�
     expect(generic).toEqual([...generic].sort());
   });
 
-  it('通用初始化脚本在两个驱动上都执行，方言专属文件只命中对应驱动', () => {
+  it('迁移目录仅保留两份完整初始化基线，方言文件按驱动覆盖同名通用基线', () => {
+    expect([...migrationFiles].sort()).toEqual(['001_init.pg.sql', '001_init.sql']);
     const sqliteFiles = selectMigrationFiles(migrationFiles, 'sqlite');
     const postgresFiles = selectMigrationFiles(migrationFiles, 'postgres');
+    expect(sqliteFiles).toEqual(['001_init.sql']);
+    expect(postgresFiles).toEqual(['001_init.pg.sql']);
 
-    // 每个 driver 最多命中一个文件（不允许「通用 + 覆盖」同时执行）
-    expect(new Set(sqliteFiles).size).toBe(sqliteFiles.length);
-    expect(new Set(postgresFiles).size).toBe(postgresFiles.length);
-
-    const genericFiles = migrationFiles.filter((file) => !/\.(pg|sqlite)\.sql$/.test(file));
-    expect(sqliteFiles).toEqual(expect.arrayContaining(genericFiles));
-    expect(postgresFiles).toEqual(expect.arrayContaining(genericFiles));
-
-    // 方言专属文件只在对应 driver 上被选中；若存在同基名的通用文件则覆盖它。
-    const forks = migrationFiles.filter((file) => /\.(pg|sqlite)\.sql$/.test(file));
-    for (const fork of forks) {
-      const driver = fork.endsWith('.pg.sql') ? 'postgres' : 'sqlite';
-      const selected = driver === 'postgres' ? postgresFiles : sqliteFiles;
-      const other = driver === 'postgres' ? sqliteFiles : postgresFiles;
-      expect(selected, `${fork} 未在对应 driver 上被选中`).toContain(fork);
-      expect(other, `${fork} 不应在另一驱动上执行`).not.toContain(fork);
-      const base = fork.replace(/\.(pg|sqlite)\.sql$/, '.sql');
-      if (genericFiles.includes(base)) {
-        expect(selected, `${base} 被方言文件覆盖时不应同时执行`).not.toContain(base);
-      }
-    }
+    const synthetic = ['001_init.sql', '001_init.pg.sql', '002_fork.pg.sql'];
+    expect(selectMigrationFiles(synthetic, 'sqlite')).toEqual(['001_init.sql']);
+    expect(selectMigrationFiles(synthetic, 'postgres')).toEqual(['001_init.pg.sql', '002_fork.pg.sql']);
   });
 
   it('通用迁移文件不含任何方言专属语法', () => {

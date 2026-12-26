@@ -2,7 +2,7 @@
  * 迁移执行器：双库同源约定与失败回滚。
  *
  * 规则：
- * 1. 文件命名 `NNN_name.sql`，按**文件名**升序执行；当前通用结构基线为 `001_init.sql`；
+ * 1. 文件命名 `NNN_name.sql`，按**文件名**升序执行；SQLite 使用通用结构基线 `001_init.sql`，PostgreSQL 使用完整基线 `001_init.pg.sql`（同基名覆盖通用文件）；
  * 2. **同一套 `.sql` 在 SQLite 与 PostgreSQL 上执行** —— 方言差异通过
  * `NNN_name.pg.sql` / `NNN_name.sqlite.sql` 表达：
  * - 存在同基名的通用文件时，driver 专属文件**覆盖**通用文件；
@@ -49,20 +49,6 @@ CREATE TABLE IF NOT EXISTS schema_migration_state (
   error      TEXT,
   updated_at TEXT NOT NULL
 )`;
-
-/**
- * 合并迁移兼容映射：历史数据库按拆分文件名记录过 003~006 已应用，
- * 随后这些文件合并为 `003_schema_extensions.sql`。当旧拆分版本全部已应用时，
- * 视为合并文件已应用并补记版本行，避免重复执行 ALTER TABLE / CREATE TABLE 失败。
- */
-const LEGACY_MERGED_MIGRATIONS: Readonly<Record<string, readonly string[]>> = {
-  '003_schema_extensions.sql': [
-    '003_platform_ai_geocode.sql',
-    '004_registration_access.sql',
-    '005_private_drafts.sql',
-    '006_archive_metadata.sql',
-  ],
-};
 
 /** Postgres 事务级 advisory lock 的 (namespace, key)，避开其他锁的命名空间。 */
 const PG_MIGRATION_LOCK_NAMESPACE = 20261217;
@@ -281,17 +267,6 @@ export async function runMigrations(db: Database, dir: string = MIGRATIONS_DIR):
                   `已应用迁移文件的校验和与当前文件不一致：${file}`,
                 );
               }
-              return;
-            }
-            const legacyParts = LEGACY_MERGED_MIGRATIONS[file];
-            if (legacyParts && legacyParts.every((legacy) => appliedChecksums.has(legacy))) {
-              // 合并前拆分迁移已全部应用：仅补记合并后的版本号与校验和，不重复执行 SQL。
-              await tx.exec('INSERT INTO schema_migrations (version, checksum, applied_at) VALUES (?, ?, ?)', [
-                file,
-                checksum,
-                nowIso(),
-              ]);
-              appliedInThisRun = true;
               return;
             }
             for (const statement of statements) {

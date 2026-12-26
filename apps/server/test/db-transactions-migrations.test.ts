@@ -188,53 +188,6 @@ describe('迁移执行器加固 · SQLite', () => {
     }
   });
 
-  it('历史拆分迁移已应用时，合并后的 003_schema_extensions.sql 不再重复执行', async () => {
-    const dir = makeTempDir('tripatlas-mig-legacy-');
-    const migDir = join(dir, 'migrations');
-    mkdirSync(migDir);
-    const db = createDatabase(`file:${join(dir, 'trip.db')}`);
-    try {
-      writeMigration(migDir, '001_base.sql', 'CREATE TABLE legacy_items (id TEXT PRIMARY KEY);');
-      writeMigration(migDir, '003_platform_ai_geocode.sql', 'ALTER TABLE legacy_items ADD COLUMN geocode INTEGER NOT NULL DEFAULT 0;');
-      writeMigration(migDir, '004_registration_access.sql', 'CREATE TABLE legacy_access (id TEXT PRIMARY KEY);');
-      writeMigration(migDir, '005_private_drafts.sql', 'CREATE TABLE legacy_drafts (id TEXT PRIMARY KEY);');
-      writeMigration(migDir, '006_archive_metadata.sql', 'ALTER TABLE legacy_items ADD COLUMN archive_kind TEXT;');
-      expect(await runMigrations(db, migDir)).toEqual([
-        '001_base.sql',
-        '003_platform_ai_geocode.sql',
-        '004_registration_access.sql',
-        '005_private_drafts.sql',
-        '006_archive_metadata.sql',
-      ]);
-
-      // 升级到合并后的迁移集：旧拆分文件被移除，内容合并进 003_schema_extensions.sql（SQL 不可重入）。
-      rmSync(join(migDir, '003_platform_ai_geocode.sql'));
-      rmSync(join(migDir, '004_registration_access.sql'));
-      rmSync(join(migDir, '005_private_drafts.sql'));
-      rmSync(join(migDir, '006_archive_metadata.sql'));
-      writeMigration(
-        migDir,
-        '003_schema_extensions.sql',
-        'ALTER TABLE legacy_items ADD COLUMN geocode INTEGER NOT NULL DEFAULT 0;\n' +
-          'CREATE TABLE legacy_access (id TEXT PRIMARY KEY);\n' +
-          'CREATE TABLE legacy_drafts (id TEXT PRIMARY KEY);\n' +
-          'ALTER TABLE legacy_items ADD COLUMN archive_kind TEXT;',
-      );
-
-      expect(await runMigrations(db, migDir)).toEqual(['003_schema_extensions.sql']);
-      expect(await runMigrations(db, migDir)).toEqual([]);
-      const status = await getMigrationStatus(db, migDir);
-      expect(status.ready).toBe(true);
-      expect(status.pending).toEqual([]);
-      const columns = await db.query<{ name: string }>('PRAGMA table_info(legacy_items)');
-      expect(columns.rows.map((row) => row.name)).toContain('geocode');
-      expect(columns.rows.map((row) => row.name)).toContain('archive_kind');
-    } finally {
-      await db.close();
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   it('已应用迁移校验和失配时拒绝启动、阻止后续迁移并标记未就绪', async () => {
     const dir = makeTempDir('tripatlas-mig-checksum-');
     const migDir = join(dir, 'migrations');

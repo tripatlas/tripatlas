@@ -179,7 +179,7 @@ POSTGRES_PASSWORD=<强口令> POSTGRES_PASSWORD_ENCODED=<URL编码后的口令> 
 
 #### 部署升级、回退与数据库切换
 
-- 升级：先做一次一致性备份并保留上一版本镜像；启动新版本时容器入口依次执行 `wait-for-db` 与 `migrate-cli`，迁移文件逐个在事务内执行并校验已应用迁移的 checksum。迁移失败会回滚当前文件事务、记录维护状态（`/readyz` 未就绪）并让容器启动失败。服务端为单实例运行，升级时应停止旧实例再启动新实例。
+- 升级：先做一次一致性备份并保留上一版本镜像；启动新版本时容器入口依次执行 `wait-for-db` 与 `migrate-cli`，迁移文件逐个在事务内执行并校验已应用迁移的 checksum。当前迁移仅保留 `001_init.sql`（SQLite/通用完整基线）与 `001_init.pg.sql`（PostgreSQL 完整基线，含 `pg_trgm` 扩展与搜索索引）两份初始化迁移；项目尚未公开，不保留历史迁移兼容，旧版本数据库与旧 checksum 不兼容，升级前请重建数据库（或清空旧数据目录后重新初始化）。迁移失败会回滚当前文件事务、记录维护状态（`/readyz` 未就绪）并让容器启动失败。服务端为单实例运行，升级时应停止旧实例再启动新实例。
 - 回退：不要直接启动较早版本的程序指向已经前进的数据库（迁移只向前、已应用迁移文件不可修改，校验和不一致会拒绝启动）。需要回退到升级前状态时，停止服务后用升级前备份走受控恢复 CLI（`--backup <备份目录> --apply`）；恢复会提升 `epoch`、撤销全部会话/设备凭证/MCP 令牌/分享链接并轮换分享令牌盐，备份之后的写入会丢失。跨 `/api/sync` 的设备会按 `LIBRARY_EPOCH_CHANGED` 重新引导或进入 fork 预览，无需手工重装。
 - SQLite 与 PostgreSQL 不可原地切换：`DATABASE_URL` 的 scheme 决定驱动、备份格式与实例控制元数据，不能通过修改 `DATABASE_URL` 让已有数据原地换库，也不要把一种引擎的备份恢复到另一种引擎。需要迁移时搭建目标引擎的新实例，用跨实例离线账号导入导出 CLI 按账号迁移计划、附件与同步库数据：`npm run migration --workspace=@tripatlas/server -- export-account --account <id|email> --package-dir <dir> --reason <理由>` 与 `import-account --package-dir <dir> --reason <理由>`（核对项见 [docs/sync-operations.md](docs/sync-operations.md)）；导出会撤销原会话/设备凭证，导入会重建分享链接且不自动合并账号。
 

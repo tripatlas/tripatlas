@@ -7,7 +7,7 @@
 -- - 布尔一律用 INTEGER 0/1；时间一律为 ISO 8601 UTC 文本；金额一律为整数（分）
 -- - revision 使用 BIGINT，确保 52 位确定性哈希修订号在两种数据库上都能保存
 --
--- PostgreSQL 专属的 trigram 搜索索引位于 002_plan_search_trgm.pg.sql。
+-- PostgreSQL 使用完整基线 001_init.pg.sql（同基名覆盖本文件，并追加 pg_trgm 搜索索引）。
 -- ============================================================================
 
 CREATE TABLE users (
@@ -746,3 +746,197 @@ CREATE INDEX ix_abg_admin_plan_expires ON admin_break_glass_grants(admin_user_id
 CREATE INDEX ix_abg_plan                 ON admin_break_glass_grants(plan_id);
 
 CREATE INDEX ix_geocode_cache_expires_at ON geocode_cache(expires_at);
+
+-- ============================================================================
+-- 平台访问、私有草稿、存档元数据、账单冲突列与同步 Blob 上传登记
+-- （原 003/004/005 增量迁移已合入本完整基线）
+-- ============================================================================
+
+ALTER TABLE platform_ai_settings ADD COLUMN geocode_during_generation INTEGER NOT NULL DEFAULT 0;
+
+-- ============================================================================
+-- 注册策略、邮箱验证、邀请注册链接与邮件服务配置（含平台设置单例与令牌哈希约束）
+--
+-- 方言中立：与 001_init.sql 相同，在 SQLite 与 PostgreSQL 上原样执行。
+-- - 平台设置单例行 id = 'singleton'
+-- - 时间一律 ISO 8601 UTC 文本；布尔一律 INTEGER 0/1
+-- - 令牌 / 验证码只存哈希或加密密文，绝不落明文
+-- ============================================================================
+
+-- 平台注册策略（单例；无记录时等价于 mode = 'open' 且邮箱验证关闭）
+CREATE TABLE IF NOT EXISTS platform_registration_policy (
+  id                         TEXT PRIMARY KEY,
+  mode                       TEXT NOT NULL DEFAULT 'open', -- open | invite_only | closed
+  email_verification_enabled INTEGER NOT NULL DEFAULT 0,
+  updated_at                 TEXT,
+  updated_by                 TEXT
+);
+
+-- 平台发信 SMTP 配置（单例；password_ciphertext 为应用密钥作用域加密）
+CREATE TABLE IF NOT EXISTS platform_mail_config (
+  id                   TEXT PRIMARY KEY,
+  host                 TEXT NOT NULL,
+  port                 INTEGER NOT NULL,
+  secure               TEXT NOT NULL DEFAULT 'starttls', -- none | starttls | tls
+  username             TEXT NOT NULL,
+  password_ciphertext  TEXT NOT NULL,
+  from_name            TEXT NOT NULL,
+  from_address         TEXT NOT NULL,
+  verified_at          TEXT,
+  verified_fingerprint TEXT,
+  updated_at           TEXT NOT NULL,
+  updated_by           TEXT
+);
+
+-- 邮箱验证码（注册 / 重置密码）：只存 HMAC 哈希，不存明文验证码
+CREATE TABLE IF NOT EXISTS email_verification_codes (
+  id             TEXT PRIMARY KEY,
+  purpose        TEXT NOT NULL, -- register | password_reset
+  email          TEXT NOT NULL,
+  code_hash      TEXT NOT NULL,
+  expires_at     TEXT NOT NULL,
+  consumed_at    TEXT,
+  invalidated_at TEXT,
+  attempts       INTEGER NOT NULL DEFAULT 0,
+  created_ip     TEXT,
+  created_at     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_email_verification_codes_email ON email_verification_codes (email, created_at);
+CREATE INDEX IF NOT EXISTS ix_email_verification_codes_lookup ON email_verification_codes (purpose, email, created_at);
+
+-- 平台注册邀请链接：只存 token 的 sha256 与末位提示
+CREATE TABLE IF NOT EXISTS platform_invite_links (
+  id          TEXT PRIMARY KEY,
+  token_hash  TEXT NOT NULL UNIQUE,
+  token_hint  TEXT NOT NULL,
+  note        TEXT,
+  max_uses    INTEGER NOT NULL,
+  used_count  INTEGER NOT NULL DEFAULT 0,
+  expires_at  TEXT NOT NULL,
+  created_by  TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  revoked_at  TEXT,
+  revoked_by  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS ix_platform_invite_links_created ON platform_invite_links (created_at, id);
+
+-- 通过邀请链接成功注册的账号记录（账号注销不退还名额，也不删除记录）
+CREATE TABLE IF NOT EXISTS platform_invite_registrations (
+  id             TEXT PRIMARY KEY,
+  invite_link_id TEXT NOT NULL REFERENCES platform_invite_links(id),
+  user_id        TEXT NOT NULL UNIQUE REFERENCES users(id),
+  created_at     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_platform_invite_registrations_link ON platform_invite_registrations (invite_link_id, created_at);
+
+-- ============================================================================
+-- 私有草稿：账号归属、LWW 同步字段与撤回墓碑（重建 drafts 表并回填历史行）
+--
+-- 方言中立：与 001_init.sql 相同，在 SQLite 与 PostgreSQL 上原样执行。
+-- - 草稿从「计划共享数据」改为「计划 × 作者账号」的私有数据：仅创建者本人及其
+--   同账号设备可见，不再随计划物理删除而级联丢失；计划清除/成员离开改为撤回墓碑
+--   （status = 'revoked'，清空载荷），由各设备拉取后收敛。
+-- - 新增 LWW 与增量拉取字段：updated_at / writer_id / sync_seq / revoked_reason。
+-- - private_draft_counters 按账号分配单调 sync_seq，作为设备端拉取游标。
+-- - 时间一律 ISO 8601 UTC 文本；布尔一律 INTEGER 0/1。
+-- ============================================================================
+
+CREATE TABLE private_draft_counters (
+  user_id TEXT PRIMARY KEY,
+  seq     INTEGER NOT NULL
+);
+
+CREATE TABLE drafts_new (
+  id                 TEXT PRIMARY KEY,
+  plan_id            TEXT NOT NULL,
+  version_no         INTEGER NOT NULL,
+  payload            TEXT NOT NULL,
+  issues             TEXT,
+  source_channel     TEXT NOT NULL,
+  status             TEXT NOT NULL, -- pending | adopted | rejected | discarded | revoked
+  reply              TEXT,
+  ai_reply           TEXT,
+  created_by         TEXT,
+  created_at         TEXT NOT NULL,
+  expires_at         TEXT NOT NULL,
+  adopted_version_id TEXT,
+  base_version_id    TEXT,
+  updated_at         TEXT NOT NULL,
+  writer_id          TEXT NOT NULL,
+  sync_seq           INTEGER NOT NULL DEFAULT 0,
+  revoked_reason     TEXT              -- plan_purged | member_removed | member_left | plan_cleared | account_deleted
+);
+
+-- 旧行回填：updated_at = created_at，writer_id = 'server'，并按作者与创建顺序分配
+-- 初始 sync_seq（每位作者从 1 开始），使迁移后的草稿仍能被设备端全量拉取。
+INSERT INTO drafts_new (
+  id, plan_id, version_no, payload, issues, source_channel, status, reply, ai_reply,
+  created_by, created_at, expires_at, adopted_version_id, base_version_id,
+  updated_at, writer_id, sync_seq, revoked_reason
+)
+SELECT
+  id, plan_id, version_no, payload, issues, source_channel, status, reply, ai_reply,
+  created_by, created_at, expires_at, adopted_version_id, base_version_id,
+  created_at, 'server',
+  CASE
+    WHEN created_by IS NULL THEN 0
+    ELSE ROW_NUMBER() OVER (PARTITION BY created_by ORDER BY created_at ASC, id ASC)
+  END,
+  NULL
+FROM drafts;
+
+DROP TABLE drafts;
+
+ALTER TABLE drafts_new RENAME TO drafts;
+
+CREATE INDEX ix_drafts_plan_status   ON drafts (plan_id, status);
+CREATE INDEX ix_drafts_expires       ON drafts (expires_at);
+CREATE INDEX ix_drafts_base_version  ON drafts (base_version_id);
+CREATE INDEX ix_drafts_author_sync   ON drafts (created_by, sync_seq);
+
+INSERT INTO private_draft_counters (user_id, seq)
+SELECT created_by, MAX(sync_seq)
+  FROM drafts
+ WHERE created_by IS NOT NULL
+ GROUP BY created_by;
+
+-- ============================================================================
+-- 行程存档元数据（命名存档 / 自动存档）
+--
+-- 方言中立：与 001_init.sql 相同，在 SQLite 与 PostgreSQL 上原样执行。
+-- - 存档复用 itinerary_versions 行：kind = 'snapshot'、version_no = NULL，
+--   以 archive_kind 非空与当前内容/普通快照区分；不进版本列表与快照回收。
+-- - archive_kind：named（命名存档，长期保留）| auto（自动存档，按条数与时间折叠）。
+-- - archive_name：展示名（自动存档折叠名缺省取自触发原因）。
+-- - archive_trigger：自动存档触发原因（draft_apply / archive_restore / …）；命名存档为空。
+-- - 草稿原有 expires_at / reply 列由 001_init.sql 建立；updated_at、writer_id、sync_seq、revoked_reason 已在上方重建 drafts 表时写入。
+-- ============================================================================
+
+ALTER TABLE itinerary_versions ADD COLUMN archive_kind TEXT;
+ALTER TABLE itinerary_versions ADD COLUMN archive_name TEXT;
+ALTER TABLE itinerary_versions ADD COLUMN archive_trigger TEXT;
+
+CREATE INDEX ix_itin_archive ON itinerary_versions(plan_id, archive_kind, created_at);
+
+ALTER TABLE expenses ADD COLUMN sync_conflict INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS sync_blob_uploads (
+  library_id TEXT NOT NULL REFERENCES plan_libraries(id),
+  sha256 TEXT NOT NULL REFERENCES sync_blobs(sha256),
+  byte_size INTEGER NOT NULL,
+  mime_type TEXT NOT NULL,
+  uploaded_by_user_id TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (library_id, sha256)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_blob_uploads_sha256 ON sync_blob_uploads (sha256);
+
+INSERT INTO sync_blob_uploads (library_id, sha256, byte_size, mime_type, uploaded_by_user_id, created_at)
+SELECT r.library_id, b.sha256, b.byte_size, b.mime_type, b.created_by_user_id, MIN(r.created_at)
+  FROM sync_blob_refs r
+  JOIN sync_blobs b ON b.sha256 = r.sha256
+ GROUP BY r.library_id, b.sha256, b.byte_size, b.mime_type, b.created_by_user_id;

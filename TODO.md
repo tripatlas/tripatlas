@@ -30,7 +30,6 @@
 
 ### 数据库迁移（1.0 前必做）
 
-- [ ] `[P1]` 1.0.0 前收敛服务端数据库迁移为单一 `001_init.sql` + `001_init.pg.sql`：合并 `003_schema_extensions.sql`/`004_expense_sync_conflict.sql` 到 `001_init.sql`，`pg_trgm` 扩展与索引放入 `001_init.pg.sql`；处理 `LEGACY_MERGED_MIGRATIONS` 与已应用库 checksum/重置策略，同步更新迁移测试、driver-isolation 与文档：`apps/server/src/db/migrations/`、`apps/server/src/db/migrate.ts`、`apps/server/test/`、`docs/`。
 
 ### 文档与仓库合规
 
