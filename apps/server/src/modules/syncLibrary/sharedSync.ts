@@ -9,7 +9,7 @@ import { Router, json, raw as expressRaw, type NextFunction, type Request, type 
 import { z } from 'zod';
 import {
   applyOp,
-  exportSnapshot,
+  exportPlanSnapshot,
   hashCanonicalValue,
   parseRegisterPath,
   projectPlan,
@@ -268,12 +268,7 @@ export function createSharedSyncRouter(deps: SyncApiDeps): Router {
     const membership = requireMembership(await findMembership(db, planId, actor.userId), planId);
     const repo = new SyncLibraryRepository(db);
     const state = await loadState(repo, membership.library);
-    const full = exportSnapshot(state);
-    const planSnapshot = full.plans[planId];
-    const snapshot = {
-      ...full,
-      plans: planSnapshot ? { [planId]: planSnapshot } : {},
-    };
+    const snapshot = exportPlanSnapshot(state, planId);
     res.json({
       plan_id: planId,
       library_id: membership.library.id,

@@ -768,3 +768,95 @@ describe('共享计划同步 API', () => {
     }
   });
 });
+
+describe('共享计划快照作用域裁剪', () => {
+  it('只下发目标计划的因果历史与 Lamport 上界，不泄漏其他计划元数据', async () => {
+    const harness = await createHarness();
+    try {
+      const owner = await registerUser(harness, 'scope-owner@example.com', 'password-123', '作用域所有者');
+      const participant = await registerUser(harness, 'scope-part@example.com', 'password-123', '作用域成员');
+      const planA = (await createPlan(harness, owner.token, '裁剪计划A')).planId;
+      const planB = (await createPlan(harness, owner.token, '裁剪计划B')).planId;
+      const registersFor = (title: string, memberId: string): Record<string, unknown> => ({
+        [planRegisterPath('title')]: title,
+        [planRegisterPath('origin')]: '昆明',
+        [planRegisterPath('destinations')]: ['大理'],
+        [planRegisterPath('dates')]: { from: null, to: null },
+        [planRegisterPath('travelers')]: 2,
+        [planRegisterPath('budget')]: { minYuan: null, maxYuan: null },
+        [planRegisterPath('preferences')]: {},
+        [planRegisterPath('accommodationStandard')]: null,
+        [planRegisterPath('memberRoles')]: [],
+        [planRegisterPath('notes')]: null,
+        [planRegisterPath('lifecycle')]: { deleted: false, deletedAt: null },
+        [planRegisterPath('activeVersionId')]: null,
+        'member/m_owner/profile': { displayName: '作用域所有者', seq: 0 },
+        'member/m_owner/role': 'owner',
+        'member/m_owner/lifecycle': { status: 'active' },
+        [`member/${memberId}/profile`]: { displayName: '作用域成员', seq: 1 },
+        [`member/${memberId}/role`]: 'participant',
+        [`member/${memberId}/lifecycle`]: { status: 'active' },
+      });
+      const registersA = registersFor('裁剪计划A', 'm_part');
+      const registersB = registersFor('裁剪计划B', 'm_other');
+      const seedA = await seedSharedPlan(harness, owner.userId, planA, registersA);
+      const seedB = await seedSharedPlan(harness, owner.userId, planB, registersB);
+      expect(seedB.libraryId).toBe(seedA.libraryId);
+
+      const now = nowIso();
+      await harness.db.exec(
+        `INSERT OR IGNORE INTO plan_members (plan_id, member_id, role, display_name, avatar_url, joined_at, seq, status)
+         VALUES (?, 'm_owner', 'owner', '作用域所有者', NULL, ?, 0, 'active'),
+                (?, 'm_part', 'participant', '作用域成员', NULL, ?, 1, 'active')`,
+        [planA, now, planA, now],
+      );
+      await harness.db.exec(
+        `INSERT INTO plan_member_accounts (plan_id, member_id, user_id, contact_type, contact_value)
+         VALUES (?, 'm_owner', ?, 'none', NULL),
+                (?, 'm_part', ?, 'none', NULL)
+         ON CONFLICT(plan_id, member_id) DO UPDATE SET user_id = excluded.user_id`,
+        [planA, owner.userId, planA, participant.userId],
+      );
+      const deviceRes = await harness
+        .request()
+        .post('/api/auth/device-credentials')
+        .set(auth(participant.token))
+        .send({ label: 'scope-participant-device' });
+      expect(deviceRes.status).toBe(201);
+      const deviceToken = String(deviceRes.body['token']);
+
+      const snapshotRes = await harness
+        .request()
+        .get(`/api/sync/v1/shared/plans/${planA}/snapshot`)
+        .set(auth(deviceToken));
+      expect(snapshotRes.status).toBe(200);
+      const snapshot = snapshotRes.body['snapshot'] as Record<string, unknown>;
+      const snapshotState = snapshot as unknown as MergeState & {
+        scopePlanId?: string;
+        planHistory?: unknown;
+      };
+      expect(snapshotState.scopePlanId).toBe(planA);
+      expect(snapshotState.planHistory).toBeUndefined();
+      expect(Object.keys(snapshotState.plans)).toEqual([planA]);
+      expect(snapshotState.purgedPlanIds).toEqual([]);
+      expect(snapshotState.knowledge.frontier).toEqual({
+        [`seed:${planA}`]: Object.keys(registersA).length,
+      });
+      expect(snapshotState.knowledge.sparse).toEqual([]);
+      expect(snapshotState.maxLamport).toBe(Object.keys(registersA).length);
+      const stateRow = await harness.db.query<{ state_json: string }>(
+        'SELECT state_json FROM sync_library_states WHERE library_id = ?',
+        [seedA.libraryId],
+      );
+      const fullState = JSON.parse(String(stateRow.rows[0]?.state_json)) as MergeState;
+      expect(fullState.maxLamport).toBeGreaterThan(snapshotState.maxLamport);
+      expect(fullState.maxLamport).toBe(Object.keys(registersA).length + Object.keys(registersB).length);
+      expect(snapshotRes.body['state_hash']).toBe(hashCanonicalValue(snapshot));
+      const serialized = JSON.stringify(snapshot);
+      expect(serialized).not.toContain(planB);
+      expect(serialized).not.toContain(`seed:${planB}`);
+    } finally {
+      await harness.cleanup();
+    }
+  });
+});

@@ -129,6 +129,8 @@ function restoreSharedState(copy: SharedCopyRow): MergeState {
     typeof parsed !== 'object' ||
     parsed.libraryId !== copy.library_id ||
     typeof parsed.maxLamport !== 'number' ||
+    (parsed.scopePlanId !== undefined &&
+      (typeof parsed.scopePlanId !== 'string' || parsed.scopePlanId.length === 0)) ||
     !parsed.knowledge ||
     !parsed.plans ||
     !parsed.appliedOps ||
@@ -137,6 +139,18 @@ function restoreSharedState(copy: SharedCopyRow): MergeState {
     throw new BoundSyncError('REPLICA_STATE_INVALID', `共享计划 ${copy.plan_id} 的合并基线与库不匹配`);
   }
   return parsed;
+}
+
+function sharedStateInPlanScope(state: MergeState, planId: string): boolean {
+  return state.scopePlanId === planId;
+}
+
+function sharedCopyInPlanScope(copy: SharedCopyRow, planId: string): boolean {
+  try {
+    return sharedStateInPlanScope(restoreSharedState(copy), planId);
+  } catch {
+    return false;
+  }
 }
 
 export async function readSharedCopy(
@@ -512,6 +526,12 @@ function sharedWrapper(input: BootstrapSharedCopyInput): SyncSnapshotWrapper {
   assertSnapshotShape(wrapper);
   if (wrapper.library_id !== input.libraryId) {
     throw new SyncCoordinatorError('SNAPSHOT_INVALID', '共享快照所属库与响应不一致');
+  }
+  if (wrapper.snapshot.scopePlanId !== input.planId) {
+    throw new SyncCoordinatorError('SNAPSHOT_INVALID', '共享快照必须且只能作用于当前请求的计划', {
+      expectedPlanId: input.planId,
+      actualScopePlanId: wrapper.snapshot.scopePlanId,
+    });
   }
   return wrapper;
 }
@@ -974,7 +994,8 @@ export async function runSharedSyncPass(deps: SharedSyncPassDeps): Promise<Share
         !copy ||
         copy.library_id !== plan.libraryId ||
         Number(copy.epoch) !== plan.epoch ||
-        copy.account_id !== accountId;
+        copy.account_id !== accountId ||
+        !sharedCopyInPlanScope(copy, plan.planId);
 
       if (needsBootstrap) {
         const snapshotResp = await send({

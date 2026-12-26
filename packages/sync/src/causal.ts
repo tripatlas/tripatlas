@@ -219,6 +219,45 @@ export function addOriginToKnowledge(knowledge: CausalContext, origin: OpOrigin)
   return normalizeCausalContext({ frontier, sparse });
 }
 
+/**
+ * 由一组来源点构造最小的因果知识上下文：
+ * 每个副本从 1 起连续已知的序号进入 frontier，其余进入 sparse。
+ */
+export function causalContextFromOrigins(origins: Iterable<OpOrigin>): CausalContext {
+  const seqsByReplica = new Map<string, Set<number>>();
+  for (const raw of origins) {
+    const origin = validateOrigin(raw);
+    let seqs = seqsByReplica.get(origin.replicaId);
+    if (!seqs) {
+      seqs = new Set<number>();
+      seqsByReplica.set(origin.replicaId, seqs);
+    }
+    seqs.add(origin.replicaSeq);
+  }
+  const frontier: Record<string, number> = {};
+  const sparse: OpOrigin[] = [];
+  for (const replicaId of [...seqsByReplica.keys()].sort(compareUtf8)) {
+    const seqs = [...(seqsByReplica.get(replicaId) ?? [])].sort((a, b) => a - b);
+    let contiguous = 0;
+    for (const seq of seqs) {
+      if (seq !== contiguous + 1) break;
+      contiguous = seq;
+    }
+    if (contiguous > 0) {
+      Object.defineProperty(frontier, replicaId, {
+        value: contiguous,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    for (const seq of seqs) {
+      if (seq > contiguous) sparse.push({ replicaId, replicaSeq: seq });
+    }
+  }
+  return normalizeCausalContext({ frontier, sparse });
+}
+
 /** 检查上下文是否已被知识完整覆盖（内部快速路径，输入均假定已规范化）。 */
 function contextCoveredByKnowledge(context: CausalContext, knowledge: CausalContext): boolean {
   for (const replicaId of Object.keys(context.frontier)) {

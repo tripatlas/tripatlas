@@ -2,7 +2,7 @@
  * 快照包装层 → 本地权威状态的水合、purge 作用域清理与游标/元数据写入。
  *
  * 服务端快照不含逐操作历史。因此用快照活跃候选**水合** `appliedOps`/`origins`
- * （`payloadHash: 'hydrated:<valueHash>'`、`lamport: snapshot.maxLamport`、`hydrated: true`），仅存在于本机、永不外发；
+ * （`payloadHash: 'hydrated:<valueHash>'`、`lamport: 所属计划历史 Lamport 上界`、`hydrated: true`），仅存在于本机、永不外发；
  * 引导后清空 `sync_applied_ops`，保留发件箱。所有写库在单事务内完成，事务内不读时钟、不联网。
  */
 import {
@@ -90,6 +90,8 @@ export function buildHydratedState(wrapper: SyncSnapshotWrapper): MergeState {
     knowledge: snapshot.knowledge,
     maxLamport: snapshot.maxLamport,
     purgedPlanIds: snapshot.purgedPlanIds,
+    ...(snapshot.scopePlanId !== undefined ? { scopePlanId: snapshot.scopePlanId } : {}),
+    ...(snapshot.planHistory !== undefined ? { planHistory: snapshot.planHistory } : {}),
   });
 
   const plans: Record<string, PlanState> = {};
@@ -99,6 +101,11 @@ export function buildHydratedState(wrapper: SyncSnapshotWrapper): MergeState {
   for (const planId of Object.keys(snapshot.plans).sort()) {
     const plan = snapshot.plans[planId];
     if (!plan) continue;
+    const planHistory =
+      snapshot.planHistory && Object.prototype.hasOwnProperty.call(snapshot.planHistory, planId)
+        ? snapshot.planHistory[planId]
+        : undefined;
+    const hydratedLamport = planHistory?.maxLamport ?? snapshot.maxLamport;
     const registers: Record<string, Candidate[]> = {};
     for (const register of Object.keys(plan.registers).sort()) {
       const candidates = [...(plan.registers[register] ?? [])].sort((a, b) =>
@@ -118,7 +125,7 @@ export function buildHydratedState(wrapper: SyncSnapshotWrapper): MergeState {
             planId,
             origin: { replicaId: candidate.origin.replicaId, replicaSeq: candidate.origin.replicaSeq },
             payloadHash: `hydrated:${candidate.valueHash}`,
-            lamport: snapshot.maxLamport,
+            lamport: hydratedLamport,
             writes: [],
             hydrated: true,
           };
@@ -377,12 +384,57 @@ export function assertSnapshotShape(wrapper: unknown): asserts wrapper is SyncSn
   if (!Array.isArray(purgedPlanIds)) {
     throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照已清除计划列表无效');
   }
+  const scopePlanId = snapshot['scopePlanId'];
+  if (scopePlanId !== undefined && !isNonEmptyString(scopePlanId)) {
+    throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照 scopePlanId 必须是非空字符串');
+  }
+  if (scopePlanId !== undefined) {
+    for (const planId of Object.keys(plans)) {
+      if (planId !== scopePlanId) {
+        throw new SyncCoordinatorError('SNAPSHOT_INVALID', '计划作用域快照包含范围外计划', {
+          scopePlanId,
+          planId,
+        });
+      }
+    }
+    if (purgedPlanIds.length > 0) {
+      throw new SyncCoordinatorError('SNAPSHOT_INVALID', '计划作用域快照不能携带 purgedPlanIds');
+    }
+  }
   const seenPurged = new Set<string>();
   for (const planId of purgedPlanIds) {
     if (!isNonEmptyString(planId) || seenPurged.has(planId) || Object.prototype.hasOwnProperty.call(plans, planId)) {
       throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照已清除计划列表含无效、重复或仍存活的计划 ID');
     }
     seenPurged.add(planId);
+  }
+  const planHistory = snapshot['planHistory'];
+  if (planHistory !== undefined) {
+    if (!isPlainRecord(planHistory)) {
+      throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照计划历史结构无效');
+    }
+    for (const [planId, rawHistory] of Object.entries(planHistory)) {
+      if (!isNonEmptyString(planId)) {
+        throw new SyncCoordinatorError('SNAPSHOT_INVALID', '快照计划历史包含无效计划 ID');
+      }
+      if (scopePlanId !== undefined && planId !== scopePlanId) {
+        throw new SyncCoordinatorError('SNAPSHOT_INVALID', '计划作用域快照历史包含范围外计划', {
+          scopePlanId,
+          planId,
+        });
+      }
+      if (!isPlainRecord(rawHistory)) {
+        throw new SyncCoordinatorError('SNAPSHOT_INVALID', `快照计划 ${planId} 的历史结构无效`);
+      }
+      if (!isNonNegativeInteger(rawHistory['maxLamport'])) {
+        throw new SyncCoordinatorError('SNAPSHOT_INVALID', `快照计划 ${planId} 的历史 maxLamport 无效`);
+      }
+      try {
+        normalizeCausalContext(rawHistory['knowledge'] as MergeState['knowledge']);
+      } catch {
+        throw new SyncCoordinatorError('SNAPSHOT_INVALID', `快照计划 ${planId} 的历史因果上下文无效`);
+      }
+    }
   }
   const actualStateHash = hashCanonicalValue(snapshot);
   if (wrapper['state_hash'] !== actualStateHash) {

@@ -9,6 +9,7 @@ import {
   authorResolution,
   applyOp,
   createMergeState,
+  exportPlanSnapshot,
   exportSnapshot,
   hashCanonicalValue,
   SYNC_MERGE_RULES_VERSION,
@@ -662,5 +663,109 @@ describe('远端落地与快照校验守卫', () => {
     expectSnapshotInvalid({ ...valid, snapshot: { ...snapshot, knowledge: null } });
     expectSnapshotInvalid({ ...valid, snapshot: { ...snapshot, purgedPlanIds: ['plan-b'] } });
     expectSnapshotInvalid(cloned);
+  });
+});
+
+describe('计划作用域快照与水合', () => {
+  function buildTwoPlanState(): MergeState {
+    const state = createMergeState({ libraryId: LIBRARY_ID });
+    authorRemote(state, {
+      planId: 'plan-a', register: 'plan/title', value: 'A1', replicaId: 'replica-a', replicaSeq: 1,
+    });
+    authorRemote(state, {
+      planId: 'plan-a', register: 'plan/title', value: 'A2', replicaId: 'replica-a', replicaSeq: 2,
+    });
+    authorRemote(state, {
+      planId: 'plan-b', register: 'plan/title', value: 'B1', replicaId: 'replica-b', replicaSeq: 1,
+    });
+    authorRemote(state, {
+      planId: 'plan-b', register: 'plan/title', value: 'B2', replicaId: 'replica-b', replicaSeq: 2,
+    });
+    return state;
+  }
+
+  it('全库水合按计划历史设置 Lamport 上界，计划快照只水合目标计划', () => {
+    const state = buildTwoPlanState();
+    const full = exportSnapshot(state);
+    expect(full.planHistory).toEqual({
+      'plan-a': { knowledge: { frontier: { 'replica-a': 2 }, sparse: [] }, maxLamport: 2 },
+      'plan-b': { knowledge: { frontier: { 'replica-b': 2 }, sparse: [] }, maxLamport: 4 },
+    });
+    const hydrated = buildHydratedState(wrapperFor(full));
+    const lamportsOf = (merge: MergeState, planId: string): number[] =>
+      Object.values(merge.appliedOps)
+        .filter((meta) => meta.planId === planId)
+        .map((meta) => meta.lamport);
+    expect(lamportsOf(hydrated, 'plan-a')).toEqual([2]);
+    expect(lamportsOf(hydrated, 'plan-b')).toEqual([4]);
+
+    const scoped = exportPlanSnapshot(state, 'plan-a');
+    expect(scoped.scopePlanId).toBe('plan-a');
+    expect(scoped.planHistory).toBeUndefined();
+    expect(Object.keys(scoped.plans)).toEqual(['plan-a']);
+    expect(scoped.purgedPlanIds).toEqual([]);
+    expect(scoped.knowledge).toEqual({ frontier: { 'replica-a': 2 }, sparse: [] });
+    expect(scoped.maxLamport).toBe(2);
+    const serialized = JSON.stringify(scoped);
+    expect(serialized).not.toContain('plan-b');
+    expect(serialized).not.toContain('replica-b');
+
+    const scopedHydrated = buildHydratedState(wrapperFor(scoped));
+    expect(scopedHydrated.scopePlanId).toBe('plan-a');
+    expect(Object.keys(scopedHydrated.plans)).toEqual(['plan-a']);
+    expect(lamportsOf(scopedHydrated, 'plan-a')).toEqual([2]);
+  });
+
+  it('全库水合状态应用共享计划低 Lamport 操作不因其他计划历史被误拒', () => {
+    const state = buildTwoPlanState();
+    const fullHydrated = buildHydratedState(wrapperFor(exportSnapshot(state)));
+    const scopedHydrated = buildHydratedState(wrapperFor(exportPlanSnapshot(state, 'plan-a')));
+    const sharedOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: LIBRARY_ID,
+      planId: 'plan-a',
+      replicaId: 'replica-shared',
+      replicaSeq: 1,
+      actorMemberId: ACTOR,
+      writes: [{ register: 'plan/notes', value: '共享编辑' }],
+      knowledge: scopedHydrated.knowledge,
+      maxLamport: scopedHydrated.maxLamport,
+    });
+    expect(sharedOp.lamport).toBe(3);
+    expect(sharedOp.causalContext.frontier).toEqual({ 'replica-a': 2 });
+    expect(applyOp(fullHydrated, sharedOp)).toEqual({ status: 'applied' });
+  });
+
+  it('assertSnapshotShape 校验作用域标记、计划范围与计划历史', () => {
+    const state = buildTwoPlanState();
+    const scoped = exportPlanSnapshot(state, 'plan-a');
+    expect(() => assertSnapshotShape(wrapperFor(scoped))).not.toThrow();
+
+    function expectInvalid(snapshot: MergeSnapshot): void {
+      let code: string | undefined;
+      try {
+        assertSnapshotShape(wrapperFor(snapshot));
+      } catch (error) {
+        code = (error as { code?: string }).code;
+      }
+      expect(code).toBe('SNAPSHOT_INVALID');
+    }
+
+    expectInvalid({ ...scoped, scopePlanId: '' });
+    expectInvalid({ ...scoped, plans: exportSnapshot(state).plans });
+    expectInvalid({ ...scoped, purgedPlanIds: ['plan-b'] });
+    expectInvalid({
+      ...scoped,
+      planHistory: {
+        'plan-b': { knowledge: { frontier: {}, sparse: [] }, maxLamport: 0 },
+      },
+    });
+    expectInvalid({
+      ...scoped,
+      planHistory: {
+        'plan-a': { knowledge: { frontier: {}, sparse: [] }, maxLamport: -1 },
+      },
+    });
   });
 });

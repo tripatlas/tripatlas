@@ -79,6 +79,12 @@ export interface PlanState {
   registers: Record<string, Candidate[]>;
 }
 
+/** 快照中单个计划压缩后的因果历史：全部已知来源点与 Lamport 深度上界。 */
+export interface PlanHistory {
+  knowledge: CausalContext;
+  maxLamport: number;
+}
+
 /** 合并内核完整状态（JSON 安全）。 */
 export interface MergeState {
   libraryId: string;
@@ -91,6 +97,10 @@ export interface MergeState {
   /** 来源点键 -> opId。 */
   origins: Record<string, string>;
   purgedPlanIds: string[];
+  /** 计划作用域状态：只接受该计划的操作与因果知识。 */
+  scopePlanId?: string;
+  /** 水合基线保留的分计划因果历史（供压缩历史来源点归类与 Lamport 边界判断）。 */
+  planHistory?: Record<string, PlanHistory>;
 }
 
 export interface OpWrite {
@@ -180,6 +190,10 @@ export interface MergeSnapshot {
   maxLamport: number;
   plans: Record<string, { registers: Record<string, Candidate[]> }>;
   purgedPlanIds: string[];
+  /** 共享计划快照标记：快照只包含该计划的候选与因果历史。 */
+  scopePlanId?: string;
+  /** 全库快照中每个计划的压缩因果历史与 Lamport 上界；计划作用域快照省略（由顶层字段表达）。 */
+  planHistory?: Record<string, PlanHistory>;
 }
 
 export interface CreateMergeStateInput {
@@ -189,6 +203,8 @@ export interface CreateMergeStateInput {
   knowledge?: CausalContext;
   maxLamport?: number;
   purgedPlanIds?: readonly string[];
+  scopePlanId?: string;
+  planHistory?: Record<string, PlanHistory>;
 }
 
 /* ── 内部辅助 ────────────────────────────────────────────── */
@@ -286,6 +302,88 @@ function lifecycleDeleted(value: CanonicalValue): boolean {
   return false;
 }
 
+function normalizePlanHistory(
+  raw: unknown,
+  scopePlanId?: string,
+): Record<string, PlanHistory> {
+  if (!isPlainObject(raw)) {
+    throw opError(SYNC_ERROR_CODES.INVALID_OP, 'planHistory 必须是普通对象');
+  }
+  const normalized: Record<string, PlanHistory> = {};
+  for (const rawKey of Object.keys(raw).sort(compareUtf8)) {
+    const planId = assertIdentifier(rawKey, 'planHistory.planId');
+    if (scopePlanId !== undefined && planId !== scopePlanId) {
+      throw opError(SYNC_ERROR_CODES.INVALID_OP, '计划作用域状态的历史只能包含目标计划', {
+        scopePlanId,
+        planId,
+      });
+    }
+    const entry = getOwn(raw, rawKey);
+    if (!isPlainObject(entry)) {
+      throw opError(SYNC_ERROR_CODES.INVALID_OP, `planHistory.${planId} 必须是普通对象`);
+    }
+    if (!hasOwn(entry, 'knowledge') || !hasOwn(entry, 'maxLamport')) {
+      throw opError(SYNC_ERROR_CODES.INVALID_OP, `planHistory.${planId} 缺少 knowledge 或 maxLamport`);
+    }
+    const knowledge = normalizeCausalContext(entry['knowledge'] as CausalContext);
+    const maxLamport = entry['maxLamport'];
+    if (typeof maxLamport !== 'number' || !Number.isSafeInteger(maxLamport) || maxLamport < 0) {
+      throw opError(SYNC_ERROR_CODES.INVALID_OP, `planHistory.${planId}.maxLamport 必须是非负安全整数`);
+    }
+    setOwn(normalized, planId, { knowledge, maxLamport });
+  }
+  return normalized;
+}
+
+function clonePlanForSnapshot(plan: PlanState): { registers: Record<string, Candidate[]> } {
+  const registers: Record<string, Candidate[]> = {};
+  for (const register of sortedRegisterKeys(plan.registers)) {
+    const candidates = [...(getOwn(plan.registers, register) ?? [])].sort(compareCandidatesByOpId);
+    setOwn(registers, register, candidates.map(cloneCandidate));
+  }
+  return { registers };
+}
+
+/**
+ * 汇总各计划的压缩因果历史：保留基线 `planHistory`（若有），并入 `appliedOps`
+ * 中仍可用的逐操作来源点与 Lamport 记录。
+ */
+function buildPlanHistories(state: MergeState): Record<string, PlanHistory> {
+  const histories: Record<string, PlanHistory> = {};
+  const ensure = (planId: string): PlanHistory => {
+    const existing = getOwn(histories, planId);
+    if (existing) return existing;
+    const created: PlanHistory = {
+      knowledge: { frontier: {}, sparse: [] },
+      maxLamport: 0,
+    };
+    setOwn(histories, planId, created);
+    return created;
+  };
+
+  if (state.planHistory) {
+    for (const planId of Object.keys(state.planHistory).sort(compareUtf8)) {
+      const entry = getOwn(state.planHistory, planId);
+      if (!entry) continue;
+      setOwn(histories, planId, {
+        knowledge: normalizeCausalContext(entry.knowledge),
+        maxLamport: entry.maxLamport,
+      });
+    }
+  }
+  if (state.scopePlanId !== undefined) {
+    const scoped = ensure(state.scopePlanId);
+    scoped.knowledge = normalizeCausalContext(state.knowledge);
+    if (state.maxLamport > scoped.maxLamport) scoped.maxLamport = state.maxLamport;
+  }
+  for (const meta of Object.values(state.appliedOps)) {
+    const history = ensure(meta.planId);
+    history.knowledge = addOriginToKnowledge(history.knowledge, meta.origin);
+    if (meta.lamport > history.maxLamport) history.maxLamport = meta.lamport;
+  }
+  return histories;
+}
+
 /* ── 状态创建 ────────────────────────────────────────────── */
 
 export function createMergeState(input: CreateMergeStateInput): MergeState {
@@ -311,6 +409,14 @@ export function createMergeState(input: CreateMergeStateInput): MergeState {
   }
   purgedPlanIds.sort(compareUtf8);
 
+  const scopePlanId =
+    input.scopePlanId === undefined ? undefined : assertIdentifier(input.scopePlanId, 'scopePlanId');
+  if (scopePlanId !== undefined && purgedPlanIds.length > 0) {
+    throw opError(SYNC_ERROR_CODES.INVALID_OP, '计划作用域状态不支持 purgedPlanIds');
+  }
+  const planHistory =
+    input.planHistory === undefined ? undefined : normalizePlanHistory(input.planHistory, scopePlanId);
+
   return {
     libraryId,
     protocolVersion,
@@ -321,6 +427,8 @@ export function createMergeState(input: CreateMergeStateInput): MergeState {
     appliedOps: {},
     origins: {},
     purgedPlanIds,
+    ...(scopePlanId !== undefined ? { scopePlanId } : {}),
+    ...(planHistory !== undefined ? { planHistory } : {}),
   };
 }
 
@@ -487,6 +595,12 @@ function validateIncomingOp(state: MergeState, raw: unknown): NormalizedIncoming
     });
   }
   const planId = assertIdentifier(raw['planId'], 'planId');
+  if (state.scopePlanId !== undefined && planId !== state.scopePlanId) {
+    throw opError(SYNC_ERROR_CODES.INVALID_OP, '计划作用域状态只接受目标计划的操作', {
+      scopePlanId: state.scopePlanId,
+      planId,
+    });
+  }
   const opId = assertIdentifier(raw['opId'], 'opId');
   const replicaId = assertIdentifier(raw['replicaId'], 'replicaId');
   const replicaSeq = raw['replicaSeq'];
@@ -759,34 +873,55 @@ function validateLamportAgainstContext(
   }
 
   // 上下文包含快照已压缩、当前状态没有逐操作历史的来源点时，
-  // 用快照水合时的 maxLamport（正常情况下退化为 state.maxLamport）作保守下界。
+  // 用对应计划历史（或快照水合时的 maxLamport）作保守下界。
   // 注意不能直接使用已被后续并发操作抬高的 state.maxLamport，否则先离线生成、
   // 后落地远端并发操作的待发操作会被误判为 Lamport 非单调。
-  let hasUnknownHistory = false;
-  const isKnownOrigin = (origin: OpOrigin): boolean => trustedOrigins.has(originKey(origin));
+  const unknownOrigins: OpOrigin[] = [];
+  const seenUnknown = new Set<string>();
+  const recordUnknown = (origin: OpOrigin): void => {
+    const key = originKey(origin);
+    if (trustedOrigins.has(key) || seenUnknown.has(key)) return;
+    // 计划作用域状态只对本计划知识内的来源点负责；范围外（其他计划）来源点忽略。
+    if (state.scopePlanId !== undefined && !isOriginKnown(state.knowledge, origin)) return;
+    seenUnknown.add(key);
+    unknownOrigins.push(origin);
+  };
   for (const replicaId of Object.keys(op.causalContext.frontier)) {
     const target = getOwn(op.causalContext.frontier, replicaId) ?? 0;
     for (let seq = 1; seq <= target; seq += 1) {
-      if (!isKnownOrigin({ replicaId, replicaSeq: seq })) {
-        hasUnknownHistory = true;
-        break;
-      }
+      recordUnknown({ replicaId, replicaSeq: seq });
     }
-    if (hasUnknownHistory) break;
   }
-  if (!hasUnknownHistory) {
-    for (const dot of op.causalContext.sparse) {
-      if (!isKnownOrigin(dot)) {
-        hasUnknownHistory = true;
-        break;
-      }
-    }
+  for (const dot of op.causalContext.sparse) {
+    recordUnknown(dot);
   }
 
-  const unknownHistoryBound = hydratedMaxLamport ?? state.maxLamport;
-  const requiredMax = hasUnknownHistory
-    ? Math.max(maxDependencyLamport, unknownHistoryBound)
-    : maxDependencyLamport;
+  let requiredMax = maxDependencyLamport;
+  if (unknownOrigins.length > 0) {
+    let unknownHistoryBound: number | null = null;
+    if (state.planHistory) {
+      let maxPlanBound = 0;
+      let allClassified = true;
+      for (const origin of unknownOrigins) {
+        let originBound: number | null = null;
+        for (const history of Object.values(state.planHistory)) {
+          if (isOriginKnown(history.knowledge, origin)) {
+            originBound = Math.max(originBound ?? 0, history.maxLamport);
+          }
+        }
+        if (originBound === null) {
+          allClassified = false;
+          break;
+        }
+        maxPlanBound = Math.max(maxPlanBound, originBound);
+      }
+      if (allClassified) unknownHistoryBound = maxPlanBound;
+    }
+    if (unknownHistoryBound === null) {
+      unknownHistoryBound = hydratedMaxLamport ?? state.maxLamport;
+    }
+    requiredMax = Math.max(maxDependencyLamport, unknownHistoryBound);
+  }
   if (op.lamport <= requiredMax) {
     throw opError(
       SYNC_ERROR_CODES.LAMPORT_NOT_MONOTONIC,
@@ -847,9 +982,13 @@ export function applyOp(state: MergeState, rawOp: SyncOp): ApplyOpResult {
   }
 
   // 因果依赖未闭合：延迟，不修改状态。
-  const missing = missingDependencies(op.causalContext, state.knowledge);
-  if (missing.length > 0) {
-    return { status: 'deferred', missing };
+  // 计划作用域状态仅依赖有序投递（服务端按 library_seq 升序下发，本地发件箱按序重放），
+  // 不对范围外其他计划的因果点做等待判定。
+  if (state.scopePlanId === undefined) {
+    const missing = missingDependencies(op.causalContext, state.knowledge);
+    if (missing.length > 0) {
+      return { status: 'deferred', missing };
+    }
   }
 
   try {
@@ -1119,6 +1258,12 @@ export interface AuthorResolutionParams {
  * 选定候选必须活跃（取其值），或给出显式值；写入恰好一个寄存器。
  */
 export function authorResolution(state: MergeState, params: AuthorResolutionParams): SyncOp {
+  if (state.scopePlanId !== undefined && params.planId !== state.scopePlanId) {
+    throw opError(SYNC_ERROR_CODES.INVALID_OP, '计划作用域状态只能为目标计划编写解决操作', {
+      scopePlanId: state.scopePlanId,
+      planId: params.planId,
+    });
+  }
   const descriptorPath = parseRegisterPath(params.register).path;
 
   const activePlan = getOwn(state.plans, params.planId);
@@ -1378,13 +1523,9 @@ export function exportSnapshot(state: MergeState): MergeSnapshot {
   for (const planId of sortedPlanIds(state)) {
     const plan = getOwn(state.plans, planId);
     if (!plan) continue;
-    const registers: Record<string, Candidate[]> = {};
-    for (const register of sortedRegisterKeys(plan.registers)) {
-      const candidates = [...(getOwn(plan.registers, register) ?? [])].sort(compareCandidatesByOpId);
-      setOwn(registers, register, candidates.map(cloneCandidate));
-    }
-    setOwn(plans, planId, { registers });
+    setOwn(plans, planId, clonePlanForSnapshot(plan));
   }
+  const planHistory = buildPlanHistories(state);
   return {
     libraryId: state.libraryId,
     protocolVersion: state.protocolVersion,
@@ -1393,6 +1534,39 @@ export function exportSnapshot(state: MergeState): MergeSnapshot {
     maxLamport: state.maxLamport,
     plans,
     purgedPlanIds: [...state.purgedPlanIds].sort(compareUtf8),
+    ...(state.scopePlanId !== undefined ? { scopePlanId: state.scopePlanId } : {}),
+    ...(Object.keys(planHistory).length > 0 ? { planHistory } : {}),
+  };
+}
+
+/**
+ * 导出只面向单个共享计划的快照：仅包含目标计划候选、该计划压缩因果历史
+ * 与 Lamport 上界；不携带其他计划来源点、库级 maxLamport 或 purgedPlanIds。
+ */
+export function exportPlanSnapshot(state: MergeState, planId: string): MergeSnapshot {
+  const id = assertIdentifier(planId, 'planId');
+  if (state.scopePlanId !== undefined && state.scopePlanId !== id) {
+    throw opError(SYNC_ERROR_CODES.INVALID_OP, '计划作用域状态不能导出其他计划的快照', {
+      scopePlanId: state.scopePlanId,
+      planId: id,
+    });
+  }
+  const histories = buildPlanHistories(state);
+  const history = getOwn(histories, id);
+  const knowledge = history ? normalizeCausalContext(history.knowledge) : { frontier: {}, sparse: [] };
+  const maxLamport = history?.maxLamport ?? 0;
+  const plans: Record<string, { registers: Record<string, Candidate[]> }> = {};
+  const plan = getOwn(state.plans, id);
+  if (plan) setOwn(plans, id, clonePlanForSnapshot(plan));
+  return {
+    libraryId: state.libraryId,
+    protocolVersion: state.protocolVersion,
+    mergeRulesVersion: state.mergeRulesVersion,
+    knowledge,
+    maxLamport,
+    plans,
+    purgedPlanIds: [],
+    scopePlanId: id,
   };
 }
 

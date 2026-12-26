@@ -8,7 +8,7 @@ import {
   applyOp,
   authorOp,
   createMergeState,
-  exportSnapshot,
+  exportPlanSnapshot,
   hashCanonicalValue,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
@@ -117,12 +117,7 @@ function seedPlanState(
     if (applied.status !== 'applied') throw new Error(`seed failed: ${applied.status}`);
     ops.push(op);
   }
-  const full = exportSnapshot(state);
-  const planSnapshot = full.plans[planId];
-  const snapshot = {
-    ...full,
-    plans: planSnapshot ? { [planId]: planSnapshot } : {},
-  } as Record<string, unknown>;
+  const snapshot = exportPlanSnapshot(state, planId) as unknown as Record<string, unknown>;
   return { state, snapshot, ops };
 }
 
@@ -485,7 +480,7 @@ describe('共享计划本地副本同步', () => {
     expect(resumed).toEqual([{ replica_id: copy.replica_id, replica_seq: 1, state: 'pending' }]);
   });
 
-  it('推送 accepted 但本地应用 deferred：整批回滚，发件箱保留待重试且状态不落盘', async () => {
+  it('推送 accepted 且携带计划作用域外的未知因果点：共享副本忽略外部依赖并正常落地', async () => {
     const driver = await openDriver();
     const plan = seedPlanState('plan-def', 'lib-def', '计划Def');
     await bootstrapSharedCopy(driver, {
@@ -500,7 +495,8 @@ describe('共享计划本地副本同步', () => {
       now: NOW,
       replicaId: 'shared-replica-def',
     });
-    const deferredOp = authorOp({
+    // 模拟全库作者写入的因果上下文：携带其他计划的未知来源点，共享计划副本不应因此阻塞。
+    const scopedOp = authorOp({
       protocolVersion: SYNC_PROTOCOL_VERSION,
       mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
       libraryId: 'lib-def',
@@ -508,17 +504,16 @@ describe('共享计划本地副本同步', () => {
       replicaId: 'shared-local-def',
       replicaSeq: 1,
       actorMemberId: 'part-plan-def',
-      writes: [{ register: 'plan/title', value: '依赖缺失的本地修改' }],
-      knowledge: { frontier: { ghost: 5 }, sparse: [] },
-      maxLamport: 9,
+      writes: [{ register: 'plan/title', value: '携带外部因果上下文的本地修改' }],
+      knowledge: { frontier: { ...plan.state.knowledge.frontier, ghost: 5 }, sparse: [] },
+      maxLamport: plan.state.maxLamport + 50,
     });
     await driver.execute(
       `INSERT INTO sync_shared_outbox
          (op_id, plan_id, library_id, replica_id, replica_seq, lamport, envelope_json, state, quarantine_code, created_at)
        VALUES (?, 'plan-def', 'lib-def', ?, ?, ?, ?, 'pending', NULL, ?)`,
-      [deferredOp.opId, deferredOp.replicaId, deferredOp.replicaSeq, deferredOp.lamport, JSON.stringify(deferredOp), NOW],
+      [scopedOp.opId, scopedOp.replicaId, scopedOp.replicaSeq, scopedOp.lamport, JSON.stringify(scopedOp), NOW],
     );
-    const copyBefore = (await driver.query<Row>("SELECT * FROM sync_shared_copies WHERE plan_id = 'plan-def'"))[0]!;
 
     const transport = new FakeSyncServerTransport();
     transport.onGet('/api/sync/v1/shared/plans', () => ({
@@ -540,19 +535,28 @@ describe('共享计划本地副本同步', () => {
         },
       };
     });
+    transport.onGet('/api/sync/v1/shared/plans/plan-def/ops', () => ({
+      status: 200,
+      json: {
+        plan_id: 'plan-def',
+        library_id: 'lib-def',
+        epoch: 2,
+        library_seq: plan.ops.length + 1,
+        ops: [],
+        next_cursor: plan.ops.length + 1,
+        has_more: false,
+      },
+    }));
 
     const pass = await runSharedSyncPass(deps(driver, transport));
-    expect(pass.failure).not.toBeNull();
-    expect(pass.pushedOps).toBe(0);
-    const outbox = await driver.query<Row>("SELECT state, envelope_json FROM sync_shared_outbox WHERE plan_id = 'plan-def'");
-    expect(outbox).toEqual([{ state: 'pending', envelope_json: JSON.stringify(deferredOp) }]);
+    expect(pass.failure).toBeNull();
+    expect(pass.pushedOps).toBe(1);
+    expect(await driver.query<Row>("SELECT state FROM sync_shared_outbox WHERE plan_id = 'plan-def'")).toEqual([]);
     const copyAfter = (await driver.query<Row>("SELECT * FROM sync_shared_copies WHERE plan_id = 'plan-def'"))[0]!;
-    expect(copyAfter['state_json']).toBe(copyBefore['state_json']);
-    expect(Number(copyAfter['library_seq'])).toBe(Number(copyBefore['library_seq']));
-    expect(Number(copyAfter['replica_seq'])).toBe(Number(copyBefore['replica_seq']));
-    expect(await driver.query<Row>("SELECT op_id FROM sync_shared_applied_ops WHERE plan_id = 'plan-def'")).toHaveLength(0);
+    expect(Number(copyAfter['library_seq'])).toBe(plan.ops.length + 1);
+    expect(await driver.query<Row>("SELECT op_id FROM sync_shared_applied_ops WHERE plan_id = 'plan-def' AND op_id = ?", [scopedOp.opId])).toHaveLength(1);
     const title = await driver.query<Row>("SELECT title FROM plans WHERE id = 'plan-def'");
-    expect(title[0]?.['title']).toBe('计划Def');
+    expect(title[0]?.['title']).toBe('携带外部因果上下文的本地修改');
   });
 
   it('推送 accepted 但本地应用 invalid：隔离并保留信封，不删除发件箱也不推进状态', async () => {
@@ -1171,6 +1175,153 @@ describe('SyncPort 共享计划集成', () => {
     const status = await port.readStatus();
     expect(status.openConflictCount).toBe(0);
     expect(status.canSync).toBe(true);
+  });
+
+  it('共享快照缺失或不匹配计划作用域时拒绝引导且不写本地副本', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-scope', 'lib-scope', '作用域校验');
+    const baseInput = {
+      planId: 'plan-scope',
+      accountId: 'acct-1',
+      memberId: 'part-plan-scope',
+      role: 'participant',
+      libraryId: 'lib-scope',
+      epoch: 1,
+      librarySeq: plan.ops.length,
+      now: NOW,
+      replicaId: 'shared-replica-scope',
+    };
+    const missingScope = { ...plan.snapshot };
+    delete missingScope['scopePlanId'];
+    await expect(
+      bootstrapSharedCopy(driver, { ...baseInput, snapshot: missingScope }),
+    ).rejects.toMatchObject({ code: 'SNAPSHOT_INVALID' });
+    await expect(
+      bootstrapSharedCopy(driver, {
+        ...baseInput,
+        snapshot: exportPlanSnapshot(plan.state, 'plan-other') as unknown as Record<string, unknown>,
+      }),
+    ).rejects.toMatchObject({ code: 'SNAPSHOT_INVALID' });
+    expect(await listSharedCopies(driver)).toEqual([]);
+  });
+
+  it('旧无作用域本地共享副本会自动重拉计划快照，并保留未覆盖的待发操作', async () => {
+    const driver = await openDriver();
+    const plan = seedPlanState('plan-rebootstrap', 'lib-rebootstrap', '计划重引导');
+    await bootstrapSharedCopy(driver, {
+      planId: 'plan-rebootstrap',
+      accountId: 'acct-1',
+      memberId: 'part-plan-rebootstrap',
+      role: 'participant',
+      libraryId: 'lib-rebootstrap',
+      epoch: 1,
+      librarySeq: plan.ops.length,
+      snapshot: plan.snapshot,
+      now: NOW,
+      replicaId: 'shared-replica-legacy',
+    });
+    const copyRows = await driver.query<Row>(
+      "SELECT state_json FROM sync_shared_copies WHERE plan_id = 'plan-rebootstrap'",
+    );
+    const legacyState = JSON.parse(String(copyRows[0]?.['state_json'])) as MergeState;
+    delete legacyState.scopePlanId;
+    await driver.execute(
+      "UPDATE sync_shared_copies SET state_json = ? WHERE plan_id = 'plan-rebootstrap'",
+      [JSON.stringify(legacyState)],
+    );
+
+    const pendingOp = authorOp({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+      libraryId: 'lib-rebootstrap',
+      planId: 'plan-rebootstrap',
+      replicaId: 'shared-replica-legacy',
+      replicaSeq: 1,
+      actorMemberId: 'part-plan-rebootstrap',
+      writes: [{ register: 'plan/notes', value: '遗留待发' }],
+      knowledge: legacyState.knowledge,
+      maxLamport: legacyState.maxLamport,
+    });
+    await driver.execute(
+      `INSERT INTO sync_shared_outbox
+         (op_id, plan_id, library_id, replica_id, replica_seq, lamport, envelope_json, state, quarantine_code, created_at)
+       VALUES (?, 'plan-rebootstrap', 'lib-rebootstrap', ?, ?, ?, ?, 'pending', NULL, ?)`,
+      [
+        pendingOp.opId,
+        pendingOp.replicaId,
+        pendingOp.replicaSeq,
+        pendingOp.lamport,
+        JSON.stringify(pendingOp),
+        NOW,
+      ],
+    );
+
+    const transport = new FakeSyncServerTransport();
+    transport.onGet('/api/sync/v1/shared/plans', () => ({
+      status: 200,
+      json: {
+        plans: [
+          {
+            plan_id: 'plan-rebootstrap',
+            library_id: 'lib-rebootstrap',
+            epoch: 1,
+            library_seq: plan.ops.length,
+            role: 'participant',
+            member_id: 'part-plan-rebootstrap',
+          },
+        ],
+      },
+    }));
+    transport.onGet('/api/sync/v1/shared/plans/plan-rebootstrap/snapshot', () =>
+      snapshotResponse('plan-rebootstrap', 'lib-rebootstrap', 1, plan.ops.length, plan),
+    );
+    transport.onPost('/api/sync/v1/shared/plans/plan-rebootstrap/ops', (req) => {
+      const ops = (req.json as { ops: SyncOp[] }).ops;
+      return {
+        status: 200,
+        json: {
+          results: ops.map((op) => ({
+            op_id: op.opId,
+            plan_id: 'plan-rebootstrap',
+            status: 'rejected_retryable',
+            code: 'DEPENDENCY_DEFERRED',
+            library_seq: plan.ops.length,
+            epoch: 1,
+          })),
+          library_seq: plan.ops.length,
+          epoch: 1,
+        },
+      };
+    });
+    transport.onGet('/api/sync/v1/shared/plans/plan-rebootstrap/ops', () => ({
+      status: 200,
+      json: {
+        plan_id: 'plan-rebootstrap',
+        library_id: 'lib-rebootstrap',
+        epoch: 1,
+        library_seq: plan.ops.length,
+        ops: [],
+        next_cursor: plan.ops.length,
+        has_more: false,
+      },
+    }));
+
+    const pass = await runSharedSyncPass(deps(driver, transport));
+    expect(pass.failure).toBeNull();
+    expect(
+      transport.count('GET', '/api/sync/v1/shared/plans/plan-rebootstrap/snapshot'),
+    ).toBe(1);
+    const restoredRows = await driver.query<Row>(
+      "SELECT state_json, replica_id FROM sync_shared_copies WHERE plan_id = 'plan-rebootstrap'",
+    );
+    const restored = JSON.parse(String(restoredRows[0]?.['state_json'])) as MergeState;
+    expect(restored.scopePlanId).toBe('plan-rebootstrap');
+    expect(restoredRows[0]?.['replica_id']).toBe('shared-replica-legacy');
+    const outbox = await driver.query<Row>(
+      "SELECT state FROM sync_shared_outbox WHERE op_id = ?",
+      [pendingOp.opId],
+    );
+    expect(outbox).toEqual([{ state: 'pending' }]);
   });
 });
 

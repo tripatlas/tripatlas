@@ -11,7 +11,6 @@
 
 ### 服务端安全与权限
 
-- [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
 
 ### 共享 UI 与 Web
 
