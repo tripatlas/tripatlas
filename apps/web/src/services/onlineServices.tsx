@@ -135,8 +135,8 @@ export const webOnlineServices: OnlineServices = {
       guarded(() => onlineApi.restoreExpense(planId, expenseId)),
     uploadReceipt: (planId, expenseId, files) =>
       guarded(() => onlineApi.uploadReceipt(planId, expenseId, files)),
-    downloadReceipt: (receiptId, planId) =>
-      guarded(() => onlineApi.downloadReceipt(receiptId, planId)),
+    downloadReceipt: (receiptId, planId, options) =>
+      guarded(() => onlineApi.downloadReceipt(receiptId, planId, options)),
     deleteReceipt: (planId, expenseId, attachmentId) =>
       guarded(() => onlineApi.deleteAttachment(planId, expenseId, attachmentId)),
   },

@@ -1123,17 +1123,23 @@ export async function deleteAttachment(
 }
 
 /** 下载票据：优先读取绑定计划的附件内容端点，未命中时回退旧票据端点。 */
-export async function downloadReceipt(receiptId: string, planId?: string): Promise<Blob> {
+export async function downloadReceipt(
+  receiptId: string,
+  planId?: string,
+  options?: { signal?: AbortSignal },
+): Promise<Blob> {
+  const signal = options?.signal;
   if (planId) {
     try {
       return await downloadBlob(
         `/api/plans/${planId}/sync-commands/attachments/${encodeURIComponent(receiptId)}/content`,
+        signal,
       );
     } catch (error) {
       if (!(error instanceof ApiError) || (error.status !== 404 && error.status !== 409)) throw error;
     }
   }
-  return expenseApi.downloadReceipt(receiptId);
+  return expenseApi.downloadReceipt(receiptId, signal);
 }
 
 /* ── 分摊 / 结算（口径全部来自 @tripatlas/core/split） ────── */

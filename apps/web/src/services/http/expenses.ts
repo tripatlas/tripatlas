@@ -393,5 +393,6 @@ export const expenseApi = {
   /** 读取票据二进制流（**需登录**；分享永不返回票据 URL）。 */
   receiptUrl: (receiptId: string) => `/api/receipts/${encodeURIComponent(receiptId)}`,
   /** 下载票据（携带登录凭证）。 */
-  downloadReceipt: (receiptId: string) => downloadBlob(`/api/receipts/${encodeURIComponent(receiptId)}`),
+  downloadReceipt: (receiptId: string, signal?: AbortSignal) =>
+    downloadBlob(`/api/receipts/${encodeURIComponent(receiptId)}`, signal),
 };

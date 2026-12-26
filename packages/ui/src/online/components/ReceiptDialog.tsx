@@ -3,7 +3,7 @@
  *
  * 票据文件必须带登录凭证下载，因此不直接使用裸 `<img src>` 指向接口地址。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Button from '@mui/material/Button';
 import { BackDialog as Dialog } from './BackOverlays.js';
 import DialogActions from '@mui/material/DialogActions';
@@ -48,8 +48,35 @@ export function ReceiptDialog({
   const [preview, setPreview] = useState<{ url: string; mime: string; id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const previewRef = useRef<string | null>(null);
+  const blobRequestRef = useRef<{ seq: number; controller: AbortController } | null>(null);
+  const blobSeqRef = useRef(0);
 
   const remainingSlots = Math.max(0, MAX_FILES_PER_EXPENSE - receiptIds.length);
+
+  /** 中止在途的预览/下载请求并递增序号，使旧响应一律失效。 */
+  const abortBlobRequest = useCallback((): void => {
+    blobSeqRef.current += 1;
+    blobRequestRef.current?.controller.abort();
+    blobRequestRef.current = null;
+  }, []);
+
+  /** 回收当前预览的 object URL。 */
+  const releasePreviewUrl = useCallback((): void => {
+    if (previewRef.current) {
+      URL.revokeObjectURL(previewRef.current);
+      previewRef.current = null;
+    }
+  }, []);
+
+  /** 发起新的预览/下载请求：取消上一个请求并领取递增序号。 */
+  const beginBlobRequest = useCallback((): { seq: number; signal: AbortSignal } => {
+    blobSeqRef.current += 1;
+    blobRequestRef.current?.controller.abort();
+    const controller = new AbortController();
+    const seq = blobSeqRef.current;
+    blobRequestRef.current = { seq, controller };
+    return { seq, signal: controller.signal };
+  }, []);
 
   const expenseId = expense?.id ?? null;
   useEffect(() => {
@@ -60,13 +87,20 @@ export function ReceiptDialog({
     setError(null);
     setPreview(null);
     // 只在打开对话框或切换账单时重置，上传后刷新列表不应清空已上传信息。
-  }, [open, expenseId]);
+    // 关闭、切换账单或卸载时取消在途请求并回收预览 URL。
+    return () => {
+      abortBlobRequest();
+      releasePreviewUrl();
+      setLoadingId(null);
+    };
+  }, [open, expenseId, abortBlobRequest, releasePreviewUrl]);
 
   useEffect(
     () => () => {
-      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      abortBlobRequest();
+      releasePreviewUrl();
     },
-    [],
+    [abortBlobRequest, releasePreviewUrl],
   );
 
   const uploadedById = useMemo(() => new Map(uploaded.map((item) => [item.id, item])), [uploaded]);
@@ -118,8 +152,11 @@ export function ReceiptDialog({
     }
   };
 
-  const fetchBlob = async (receiptId: string): Promise<{ blob: Blob; mime: string }> => {
-    const blob = await services.expenses.downloadReceipt(receiptId, planId);
+  const fetchBlob = async (
+    receiptId: string,
+    signal: AbortSignal,
+  ): Promise<{ blob: Blob; mime: string }> => {
+    const blob = await services.expenses.downloadReceipt(receiptId, planId, { signal });
     const mime = blob.type || uploadedById.get(receiptId)?.mime || '';
     return { blob, mime };
   };
@@ -132,8 +169,11 @@ export function ReceiptDialog({
       await services.expenses.deleteReceipt(planId, expense.id, receiptId);
       setReceiptIds((prev) => prev.filter((item) => item !== receiptId));
       if (preview?.id === receiptId) {
-        if (previewRef.current) URL.revokeObjectURL(previewRef.current);
-        previewRef.current = null;
+        if (loadingId === receiptId) {
+          abortBlobRequest();
+          setLoadingId(null);
+        }
+        releasePreviewUrl();
         setPreview(null);
       }
       await onUploaded();
@@ -145,37 +185,58 @@ export function ReceiptDialog({
   };
 
   const openPreview = async (receiptId: string): Promise<void> => {
+    const { seq, signal } = beginBlobRequest();
     setLoadingId(receiptId);
     setError(null);
     try {
-      const { blob, mime } = await fetchBlob(receiptId);
+      const { blob, mime } = await fetchBlob(receiptId, signal);
+      if (blobSeqRef.current !== seq || signal.aborted) return;
       if (previewRef.current) URL.revokeObjectURL(previewRef.current);
       const url = URL.createObjectURL(blob);
       previewRef.current = url;
       setPreview({ url, mime, id: receiptId });
     } catch (cause) {
+      if (blobSeqRef.current !== seq || signal.aborted) return;
       setError(cause instanceof Error ? cause.message : '票据加载失败');
     } finally {
-      setLoadingId(null);
+      if (blobRequestRef.current?.seq === seq) {
+        blobRequestRef.current = null;
+        setLoadingId(null);
+      }
     }
   };
 
   const download = async (receiptId: string): Promise<void> => {
+    const { seq, signal } = beginBlobRequest();
     setLoadingId(receiptId);
     setError(null);
     try {
-      const { blob, mime } = await fetchBlob(receiptId);
+      const { blob, mime } = await fetchBlob(receiptId, signal);
+      if (blobSeqRef.current !== seq || signal.aborted) return;
       const extension = mime.split('/')[1]?.replace('jpeg', 'jpg').replace('+xml', '') ?? 'bin';
       await downloadBlob(`receipt-${receiptId}.${extension}`, blob);
     } catch (cause) {
+      if (blobSeqRef.current !== seq || signal.aborted) return;
       setError(cause instanceof Error ? cause.message : '票据下载失败');
     } finally {
-      setLoadingId(null);
+      if (blobRequestRef.current?.seq === seq) {
+        blobRequestRef.current = null;
+        setLoadingId(null);
+      }
     }
   };
 
+  /** 主动关闭：立即中止请求并回收预览 URL，避免等待父组件重渲染。 */
+  const handleClose = (): void => {
+    abortBlobRequest();
+    releasePreviewUrl();
+    setPreview(null);
+    setLoadingId(null);
+    onClose();
+  };
+
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
       <DialogTitle>账单票据</DialogTitle>
       <DialogContent>
         {expense ? (
@@ -293,7 +354,7 @@ export function ReceiptDialog({
         ) : null}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>关闭</Button>
+        <Button onClick={handleClose}>关闭</Button>
         {canUpload && remainingSlots > 0 ? (
           <Button
             variant="contained"

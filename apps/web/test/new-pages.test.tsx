@@ -3,7 +3,7 @@
  * 新增页面与对话框的行为测试：邀请接受、超管只读计划详情、账单票据。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Expense } from '@tripatlas/core/types';
 
@@ -11,13 +11,14 @@ import { ApiError } from '../src/services/http/client';
 import { createBrowserHostPort } from '../src/host';
 import { setHostPort } from '../../../packages/ui/src/online/host';
 import { ReceiptDialog as SharedReceiptDialog } from '@tripatlas/ui/online';
-import { acceptInvitation, adminPlanDetail, uploadReceipt } from '../src/services/http/onlineApi';
+import { acceptInvitation, adminPlanDetail, downloadReceipt, uploadReceipt } from '../src/services/http/onlineApi';
 import { AdminPlanDetailPage as SharedAdminPlanDetailPage } from '@tripatlas/ui/online';
 import { InviteAcceptPage as SharedInviteAcceptPage } from '@tripatlas/ui/online';
 
 vi.mock('../src/services/http/onlineApi', () => ({
   acceptInvitation: vi.fn(),
   adminPlanDetail: vi.fn(),
+  downloadReceipt: vi.fn(),
   uploadReceipt: vi.fn(),
 }));
 
@@ -234,5 +235,112 @@ describe('账单票据对话框', () => {
 
     expect((await screen.findByTestId('receipt-error')).textContent).toContain('最多 3 张');
     expect((screen.getByTestId('receipt-upload-submit') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('连续查看时仅最新请求生效，关闭时中止请求并回收预览地址', async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    let urlSeq = 0;
+    const createObjectURL = vi.fn(() => `blob:receipt-${++urlSeq}`);
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeObjectURL });
+    type Deferred = {
+      resolve: (blob: Blob) => void;
+      signal?: AbortSignal;
+    };
+    const pending: Deferred[] = [];
+    vi.mocked(downloadReceipt).mockImplementation((_id, _planId, options) => {
+      return new Promise<Blob>((resolve) => {
+        pending.push({ resolve, signal: options?.signal });
+      });
+    });
+    const onClose = vi.fn();
+    const twoReceipts = { ...expense, receipts: ['rcpt_a', 'rcpt_b'] } as unknown as Expense;
+    try {
+      render(
+        <ReceiptDialog
+          open
+          planId="plan_1"
+          expense={twoReceipts}
+          canUpload={false}
+          onClose={onClose}
+          onUploaded={() => undefined}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('receipt-preview-rcpt_a'));
+      fireEvent.click(screen.getByTestId('receipt-preview-rcpt_b'));
+      await waitFor(() => expect(downloadReceipt).toHaveBeenCalledTimes(2));
+      // 第二次请求顶掉第一次：旧请求的 signal 被中止。
+      expect(pending[0]?.signal?.aborted).toBe(true);
+      expect(pending[1]?.signal?.aborted).toBe(false);
+
+      // 第二次先返回并生效。
+      await act(async () => {
+        pending[1]!.resolve(new Blob(['second'], { type: 'image/png' }));
+      });
+      expect(await screen.findByAltText('票据 rcpt_b')).toBeTruthy();
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+      // 第一次的迟到响应必须被丢弃，不覆盖当前预览，也不额外创建/回收 URL。
+      await act(async () => {
+        pending[0]!.resolve(new Blob(['first'], { type: 'image/png' }));
+      });
+      expect(screen.getByAltText('票据 rcpt_b')).toBeTruthy();
+      expect(screen.queryByAltText('票据 rcpt_a')).toBeNull();
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:receipt-1');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: originalCreate });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: originalRevoke });
+      vi.mocked(downloadReceipt).mockReset();
+    }
+  });
+
+  it('卸载时中止在途预览请求，迟到响应不创建预览地址', async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    const createObjectURL = vi.fn(() => 'blob:late');
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: vi.fn() });
+    let resolveDownload: ((blob: Blob) => void) | undefined;
+    let signal: AbortSignal | undefined;
+    vi.mocked(downloadReceipt).mockImplementation((_id, _planId, options) => {
+      signal = options?.signal;
+      return new Promise<Blob>((resolve) => {
+        resolveDownload = resolve;
+      });
+    });
+    try {
+      const view = render(
+        <ReceiptDialog
+          open
+          planId="plan_1"
+          expense={expense}
+          canUpload={false}
+          onClose={() => undefined}
+          onUploaded={() => undefined}
+        />,
+      );
+      fireEvent.click(screen.getByTestId('receipt-preview-rcpt_old'));
+      await waitFor(() => expect(downloadReceipt).toHaveBeenCalledTimes(1));
+      expect(signal?.aborted).toBe(false);
+
+      view.unmount();
+      expect(signal?.aborted).toBe(true);
+      await act(async () => {
+        resolveDownload?.(new Blob(['late'], { type: 'image/png' }));
+      });
+      expect(createObjectURL).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: originalCreate });
+      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: originalRevoke });
+      vi.mocked(downloadReceipt).mockReset();
+    }
   });
 });
