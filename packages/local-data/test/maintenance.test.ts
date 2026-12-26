@@ -24,6 +24,8 @@ import {
   LOCAL_MIGRATIONS,
   migrate,
   resetStaleMaintenance,
+  type SqliteDriver,
+  type SqlValue,
 } from '../src/index.js';
 import { createNodeAttachmentFileStore, createNodeSqliteDriver } from '../src/nodeDriver.js';
 import { authorOp, createMergeState, SYNC_MERGE_RULES_VERSION, SYNC_PROTOCOL_VERSION } from '@tripatlas/sync';
@@ -241,6 +243,110 @@ describe('本地维护闸门', () => {
     );
     expect(count).toBe(3);
     expect(removed).toEqual(['a.tmp', 'b.PARTIAL', 'dir/c.tmp-123.db']);
+  });
+});
+
+describe('维护闸门并发一致性', () => {
+  it('独占回调重入立即拒绝而不死锁，外层结束后正常释放', async () => {
+    const { coordinator } = await setup();
+    const activeInside = await coordinator.runExclusive('backup', async () => {
+      await Promise.resolve();
+      await expect(coordinator.runExclusive('clear', async () => 'inner')).rejects.toMatchObject({
+        code: 'MAINTENANCE_BUSY',
+      });
+      return coordinator.isActive();
+    });
+    expect(activeInside).toBe(true);
+    expect((await coordinator.getState()).active).toBe(false);
+    const next = await coordinator.beginSyncWork('after');
+    expect(next.signal.aborted).toBe(false);
+    next.complete();
+  });
+
+  it('多个协调器共享数据库时维护操作互斥', async () => {
+    const { driver } = await setup();
+    const firstCoordinator = createSqliteMaintenanceCoordinator(driver, { owner: 'first' });
+    const secondCoordinator = createSqliteMaintenanceCoordinator(driver, { owner: 'second' });
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const first = firstCoordinator.runExclusive('backup', async () => {
+      markStarted();
+      await firstGate;
+      return 'first';
+    });
+    await started;
+    await expect(secondCoordinator.runExclusive('restore', async () => 'second')).rejects.toMatchObject({
+      code: 'MAINTENANCE_BUSY',
+    });
+    expect((await secondCoordinator.getState()).owner).toBe('first');
+    await expect(secondCoordinator.beginSyncWork('pull')).rejects.toMatchObject({
+      code: 'MAINTENANCE_ACTIVE',
+    });
+    releaseFirst();
+    await expect(first).resolves.toBe('first');
+    await expect(secondCoordinator.runExclusive('restore', async () => 'second')).resolves.toBe('second');
+    expect((await firstCoordinator.getState()).active).toBe(false);
+  });
+
+  it('同步登记与维护切换串行：维护开始前已进入检查的同步仍会被取消并等待', async () => {
+    const { driver } = await setup();
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    let markCaptured!: () => void;
+    const captured = new Promise<void>((resolve) => {
+      markCaptured = resolve;
+    });
+    let delayMaintenanceRead = true;
+    const wrappedDriver: SqliteDriver = {
+      kind: driver.kind,
+      open: () => driver.open(),
+      close: () => driver.close(),
+      version: () => driver.version(),
+      execute: (sql, params) => driver.execute(sql, params),
+      transaction: (work) => driver.transaction(work),
+      async query<T extends Record<string, unknown> = Record<string, unknown>>(
+        sql: string,
+        params?: readonly SqlValue[],
+      ): Promise<T[]> {
+        if (delayMaintenanceRead && sql.includes('FROM sync_maintenance')) {
+          delayMaintenanceRead = false;
+          const rows = await driver.query<T>(sql, params);
+          markCaptured();
+          await readGate;
+          return rows;
+        }
+        return driver.query<T>(sql, params);
+      },
+    };
+    const coordinator = createSqliteMaintenanceCoordinator(wrappedDriver, { owner: 'race' });
+    const events: string[] = [];
+    const beginPromise = coordinator.beginSyncWork('pull');
+    await captured;
+    const exclusivePromise = coordinator.runExclusive('backup', async () => {
+      events.push('maintenance:start');
+      return 'done';
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual([]);
+    releaseRead();
+    const work = await beginPromise;
+    const aborted = work.signal.aborted
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => work.signal.addEventListener('abort', () => resolve(), { once: true }));
+    await aborted;
+    expect(events).toEqual([]);
+    work.complete();
+    await expect(exclusivePromise).resolves.toBe('done');
+    expect(events).toEqual(['maintenance:start']);
   });
 });
 
