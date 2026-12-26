@@ -173,4 +173,14 @@ describe('默认管理员配置校验', () => {
     });
     expect(config.defaultAdminPassword).toBe('123456789012');
   });
+
+  it('旧环境变量别名不再生效，仅规范键配置默认管理员', () => {
+    const legacy = loadConfig({
+      ...baseEnv(),
+      DEFAULT_ADMIN_EMAIL: ADMIN_EMAIL,
+      DEFAULT_ADMIN_PASSWORD: ADMIN_PASSWORD,
+    });
+    expect(legacy.defaultAdminEmail).toBeNull();
+    expect(legacy.defaultAdminPassword).toBeNull();
+  });
 });

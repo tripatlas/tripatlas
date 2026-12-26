@@ -187,8 +187,8 @@ function parsePort(raw) {
 }
 
 function validateDefaultAdmin(merged) {
-  const rawEmail = (merged.DEFAULT_ADMIN ?? merged.DEFAULT_ADMIN_EMAIL ?? '').trim();
-  const rawPassword = merged.DEFAULT_PASSWORD ?? merged.DEFAULT_ADMIN_PASSWORD ?? '';
+  const rawEmail = (merged.DEFAULT_ADMIN ?? '').trim();
+  const rawPassword = merged.DEFAULT_PASSWORD ?? '';
   if (rawEmail === '' && rawPassword === '') return { email: null, password: null };
   if (rawEmail === '') {
     throw new Error('设置了 DEFAULT_PASSWORD 但缺少 DEFAULT_ADMIN（默认管理员邮箱），两者必须同时提供。');

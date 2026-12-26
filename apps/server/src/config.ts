@@ -398,9 +398,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * @throws {ConfigError} 半截配置、邮箱格式非法或口令过短。
  */
 function resolveDefaultAdmin(env: NodeJS.ProcessEnv): { email: string | null; password: string | null } {
-  // 兼容两种命名：`DEFAULT_ADMIN`（简写，docker run 里更好敲）/ `DEFAULT_ADMIN_EMAIL`。
-  const rawEmail = (env.DEFAULT_ADMIN ?? env.DEFAULT_ADMIN_EMAIL ?? '').trim();
-  const rawPassword = env.DEFAULT_PASSWORD ?? env.DEFAULT_ADMIN_PASSWORD ?? '';
+  const rawEmail = (env.DEFAULT_ADMIN ?? '').trim();
+  const rawPassword = env.DEFAULT_PASSWORD ?? '';
 
   if (rawEmail === '' && rawPassword === '') return { email: null, password: null };
 
@@ -576,7 +575,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustedProxyCount: readInt(env, 'TRUSTED_PROXY_COUNT', 0),
     logLevel: readEnum(env, 'LOG_LEVEL', ['debug', 'info', 'warn', 'error'] as const, 'info'),
     logFormat: readEnum(env, 'LOG_FORMAT', ['json', 'pretty'] as const, 'json'),
-    superAdminEmails: readList(env, 'SUPERADMIN_EMAILS').concat(readList(env, 'SUPER_ADMIN_EMAILS')),
+    superAdminEmails: readList(env, 'SUPERADMIN_EMAILS'),
     defaultAdminEmail: defaultAdmin.email,
     defaultAdminPassword: defaultAdmin.password,
     maxUploadBytes: readInt(env, 'MAX_UPLOAD_BYTES', 5 * 1024 * 1024),

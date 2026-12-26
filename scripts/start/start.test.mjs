@@ -167,6 +167,11 @@ test('resolveStartupConfig 提前拒绝非法配置与显式缺失的 env 文件
     () => resolveStartupConfig(parseStartArgs(['--log-level', 'verbose']), { repoRoot, processEnv: {} }),
     /LOG_LEVEL 不合法/,
   );
+  const legacyAliases = resolveStartupConfig(parseStartArgs([]), {
+    repoRoot,
+    processEnv: { DEFAULT_ADMIN_EMAIL: 'admin@example.com', DEFAULT_ADMIN_PASSWORD: 'password1234' },
+  });
+  assert.equal(legacyAliases.defaultAdminEmail, null);
   assert.throws(
     () => resolveStartupConfig(parseStartArgs([]), { repoRoot, processEnv: { DATA_DIR: '' } }),
     /DATA_DIR 不能为空/,

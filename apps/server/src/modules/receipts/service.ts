@@ -254,22 +254,6 @@ export async function saveReceipts(
   }));
 }
 
-/**
- * 保存单张票据。保留单文件入口，内部与批量上传共用同一事务与校验。
- */
-export async function saveReceipt(
-  deps: ReceiptServiceDeps,
-  planId: string,
-  memberId: string,
-  file: UploadedReceiptFile,
-  expenseId: string | null,
-  role?: 'owner' | 'admin' | 'participant',
-): Promise<ReceiptView> {
-  const [created] = await saveReceipts(deps, planId, memberId, [file], expenseId, role);
-  if (!created) throw new Error('票据保存失败');
-  return created;
-}
-
 /** 票据墓碑后若没有其他活跃票据或同步附件引用，回收其磁盘 blob。 */
 async function releaseDeletedReceiptBlob(deps: ReceiptServiceDeps, receipt: ReceiptRow): Promise<void> {
   try {

@@ -192,6 +192,17 @@ describe('配置装载', () => {
     expect(() => loadConfig({ ...baseEnv, ADMIN_BREAK_GLASS_TTL_MINUTES: '121' })).toThrow(ConfigError);
   });
 
+  it('超管白名单只读取规范键 SUPERADMIN_EMAILS，忽略旧别名', () => {
+    const baseEnv = { NODE_ENV: 'test', DATA_DIR: dir, JWT_SECRET: JWT, SECRET_KEY: KEY };
+    expect(
+      loadConfig({ ...baseEnv, SUPER_ADMIN_EMAILS: 'legacy@example.com' }).superAdminEmails,
+    ).toEqual([]);
+    expect(
+      loadConfig({ ...baseEnv, SUPERADMIN_EMAILS: 'ops@example.com, root@example.com' })
+        .superAdminEmails,
+    ).toEqual(['ops@example.com', 'root@example.com']);
+  });
+
   it('SQLite 连接串不受 Postgres 口令检查影响', () => {
     expect(() =>
       loadConfig({

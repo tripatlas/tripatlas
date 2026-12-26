@@ -10,7 +10,7 @@
 import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
 import { writeAudit, writeDeniedAudit } from '../../lib/audit.js';
-import { hashPassword, maskEmail, maskPhone, newToken, sha256 } from '../../lib/crypto.js';
+import { hashPassword, newToken, sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { enforceSuperAdminPolicy } from '../../lib/superAdminGuard.js';
 import { newId, nowIso } from '../../lib/ids.js';
@@ -1052,6 +1052,3 @@ export async function getPlanContent(
     },
   };
 }
-
-/** 脱敏工具集中出口（预留：供其它模块复用，当前无调用方）。 */
-export const adminMask = { maskEmail, maskPhone, hashPassword };

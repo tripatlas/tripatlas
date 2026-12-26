@@ -663,8 +663,3 @@ function safeParseArray<T>(text: string): T[] {
     return [];
   }
 }
-
-/** 生成分享链接用的内部令牌（保留给未来的「重发链接」能力）。 */
-export function issueShareToken(): string {
-  return newToken(16);
-}
