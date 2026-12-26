@@ -97,7 +97,29 @@ function createTxHooks(rawTx: SqliteExecutor, runtime: BoundTxRuntime | null, no
           'SELECT member_id FROM sync_member_links WHERE plan_id = ? AND account_id = ?',
           [planId, accountId],
         );
-        const memberId = links[0]?.member_id;
+        let memberId = links[0]?.member_id;
+        if (
+          (typeof memberId !== 'string' || memberId.length === 0) &&
+          before.size === 0 &&
+          accountId.length > 0
+        ) {
+          // 绑定空间内新建计划：新计划的 owner 成员尚未进入映射表，同一事务内补建当前账号映射。
+          const owners = await rawTx.query<{ member_id?: unknown }>(
+            `SELECT member_id FROM plan_members
+              WHERE plan_id = ? AND role = 'owner' AND status = 'active'
+              ORDER BY seq ASC LIMIT 1`,
+            [planId],
+          );
+          const ownerMemberId = owners[0]?.member_id;
+          if (typeof ownerMemberId === 'string' && ownerMemberId.length > 0) {
+            await rawTx.execute(
+              `INSERT INTO sync_member_links (plan_id, member_id, account_id) VALUES (?, ?, ?)
+               ON CONFLICT(plan_id, account_id) DO UPDATE SET member_id = excluded.member_id`,
+              [planId, ownerMemberId, accountId],
+            );
+            memberId = ownerMemberId;
+          }
+        }
         if (accountId.length === 0 || typeof memberId !== 'string' || memberId.length === 0) {
           throw new BoundSyncError(
             'ACTOR_NOT_MAPPED',

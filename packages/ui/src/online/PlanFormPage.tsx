@@ -121,8 +121,8 @@ export function PlanFormPage(): JSX.Element {
       </div>
 
       <p className="ta-muted ta-small" style={{ marginTop: 14, lineHeight: 1.7 }}>
-        计划里不会预置任何行程或账单 —— 行程内容由你导入 AI 生成的 HTML，
-        账单由你自己记。
+        计划里不会预置任何行程或账单 —— 行程内容由你通过「生成行程」生成，
+        或导入行程 JSON；账单由你自己记。
       </p>
     </div>
   );

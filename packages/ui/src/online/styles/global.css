@@ -10597,7 +10597,6 @@ body[data-plan-shell="focus"]{
    所有任务页/二级页页头同一高度、同一内边距、同一标题字号；返回/关闭按钮固定 44px 同一左位。 */
 @media (max-width: 768px){
   .ta-plan-topbar,
-  .ta-page-header,
   .ta-archive-head,
   .ta-share-head,
   .ta-sheet-head,
@@ -10612,7 +10611,13 @@ body[data-plan-shell="focus"]{
     padding-right: calc(12px + env(safe-area-inset-right));
   }
 
+  /* 壳内二级页的页头位于全局顶栏下方，顶栏已消费顶部安全区，此处不再重复叠加。 */
   .ta-page-header{
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    padding: 6px 12px 6px 8px;
     gap: 4px;
     margin: 0 0 14px;
     background: var(--card);

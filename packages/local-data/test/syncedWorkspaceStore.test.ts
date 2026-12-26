@@ -153,6 +153,36 @@ describe('synced workspace store', () => {
     expect((await app.expenses.list(plan.id)).length).toBe(1);
   });
 
+  it('绑定空间内新建计划为当前账号补建成员映射并生成发件箱操作', async () => {
+    const { driver, app, rawStore, bind } = await setup();
+    await bind();
+    const created = await app.plans.create({
+      title: '绑定后新计划',
+      origin: '上海',
+      destinations: ['杭州'],
+      travelers: 2,
+      preferences: {},
+    });
+    const members = await rawStore.members.listByPlan(created.id);
+    const owner = members.find((member) => member.role === 'owner');
+    expect(owner).toBeTruthy();
+
+    const links = await driver.query<Row>(
+      'SELECT member_id FROM sync_member_links WHERE plan_id = ? AND account_id = ?',
+      [created.id, ACCOUNT_ID],
+    );
+    expect(links[0]?.['member_id']).toBe(owner?.id);
+
+    const ops = await outboxOps(driver);
+    expect(ops).toHaveLength(1);
+    expect(ops[0]?.['plan_id']).toBe(created.id);
+    expect(writtenRegisters(ops[0]!)).toEqual(
+      expect.arrayContaining(['plan/title', `member/${owner!.id}/role`]),
+    );
+    expect((ops[0]?.['envelope'] as Row)['actorMemberId']).toBe(owner?.id);
+    expect((await app.plans.get(created.id))?.title).toBe('绑定后新计划');
+  });
+
   it('绑定后普通计划修改自动生成发件箱操作并物化业务表', async () => {
     const { driver, app, plan, bind } = await setup();
     await bind();

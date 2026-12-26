@@ -3,8 +3,8 @@
  * ---------------------------------------------------------------
  * 本文件只描述**行程**数据，即行程域的实体（TripData / ItineraryDay / Place / PlaceInfo / PlaceRating / Meal / Segment / TransitDetail / BudgetItem / Phase）。
  * 记账域（成员 / 账单 / 分享 / 结算）位于 `./ledger.ts`，两者是**不同的数据域**：
- * - 导入 AI 产出的 HTML 时**只覆盖行程域**，账单永不被导入影响（上传 HTML 与 App 数据的双向同步（谁是真源））；
- * - 预算估算（BudgetItem）与实际支出（Expense）永不合并（上传 HTML 与 App 数据的双向同步（谁是真源）与预算/实际隔离）。
+ * - 导入行程 JSON 时**只覆盖行程域**，账单永不被导入影响；
+ * - 预算估算（BudgetItem）与实际支出（Expense）永不合并（预算/实际隔离）。
  *
  * 坐标系：地点 lat/lng 一律为 **GCJ-02**（与高德地图一致，坐标系与地理语义）。
  */

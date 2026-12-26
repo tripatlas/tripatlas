@@ -1,6 +1,6 @@
 /**
  * 极简 DOM 桩：用于在 Node 里**真实执行**渲染产物内联的运行时脚本，
- * 验证「导出的 HTML 自包含、能独立渲染」（上传 HTML 与 App 数据的双向同步（谁是真源） / 同源渲染原则 同源原则）。
+ * 验证「导出的 HTML 自包含、能独立渲染」（同源渲染原则）。
  *
  * 只实现运行时脚本真正用到的那几个 API，不追求通用：
  * `getElementById` / `querySelectorAll` / `innerHTML` / `textContent` /
