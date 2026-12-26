@@ -44,24 +44,56 @@ describe('classifySyncFailure 错误矩阵', () => {
     expect(result.preserveLocalData).toBe(true);
   });
 
-  it('409 CURSOR_AHEAD → 重新预览合并，需要重绑', () => {
+  it('409 CURSOR_AHEAD → 按快照引导修复，不要求重绑', () => {
     const result = classifySyncFailure({ status: 409, code: 'CURSOR_AHEAD' });
-    expect(result.action).toBe('refresh_preview');
-    expect(result.requiresRebind).toBe(true);
+    expect(result.action).toBe('snapshot_repair');
+    expect(result.requiresRebind).toBe(false);
     expect(result.preserveLocalData).toBe(true);
   });
 
-  it('409 SNAPSHOT_REQUIRED → 按快照引导修复，保留本地数据', () => {
+  it('409 SNAPSHOT_REQUIRED → 按快照引导修复，不要求重绑', () => {
     const result = classifySyncFailure({ status: 409, code: 'SNAPSHOT_REQUIRED' });
-    expect(result.action).toBe('refresh_preview');
-    expect(result.requiresRebind).toBe(true);
+    expect(result.action).toBe('snapshot_repair');
+    expect(result.requiresRebind).toBe(false);
     expect(result.preserveLocalData).toBe(true);
   });
 
-  it('409 PREVIEW_STALE → 重新预览合并', () => {
+  it('409 LIBRARY_EPOCH_CHANGED → 按快照引导修复，不要求重绑', () => {
+    const result = classifySyncFailure({ status: 409, code: 'LIBRARY_EPOCH_CHANGED' });
+    expect(result.action).toBe('snapshot_repair');
+    expect(result.requiresRebind).toBe(false);
+    expect(result.preserveLocalData).toBe(true);
+  });
+
+  it('409 PREVIEW_STALE → 刷新预览且是唯一要求重绑的修复动作', () => {
     const result = classifySyncFailure({ status: 409, code: 'PREVIEW_STALE' });
     expect(result.action).toBe('refresh_preview');
     expect(result.requiresRebind).toBe(true);
+    expect(result.preserveLocalData).toBe(true);
+  });
+
+  it('普通冲突走冲突修复动作，不要求重绑', () => {
+    for (const input of [{ status: 409, code: 'CONFLICT' }, { status: 409 }]) {
+      const result = classifySyncFailure(input);
+      expect(result.action).toBe('conflict_repair');
+      expect(result.requiresRebind).toBe(false);
+      expect(result.preserveLocalData).toBe(true);
+    }
+  });
+
+  it('只有 PREVIEW_STALE 设置 requiresRebind', () => {
+    const repairCodes = [
+      'CURSOR_AHEAD',
+      'SNAPSHOT_REQUIRED',
+      'LIBRARY_EPOCH_CHANGED',
+      'CONFLICT',
+      'BASELINE_REQUIRED',
+    ];
+    for (const code of repairCodes) {
+      expect(classifySyncFailure({ status: 409, code }).requiresRebind).toBe(false);
+    }
+    expect(classifySyncFailure({ status: 409 }).requiresRebind).toBe(false);
+    expect(classifySyncFailure({ status: 409, code: 'PREVIEW_STALE' }).requiresRebind).toBe(true);
   });
 
   it('409 配额（SYNC_QUOTA_EXCEEDED）→ 阻塞，不动数据', () => {

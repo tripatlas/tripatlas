@@ -14,8 +14,9 @@ export type SyncFailureAction =
   | 'blocked' // 403 ACCOUNT_BANNED / 配额 / 协议不兼容：阻塞，需用户或升级处理
   | 'purge_plan_scope' // 410 PLAN_PURGED：仅清该计划作用域
   | 'purge_library_scope' // 410 LIBRARY_PURGED：仅清本库同步元数据（业务数据保留）
-  | 'refresh_preview' // 409 CURSOR_AHEAD / epoch 变化 / PREVIEW_STALE：重新预览合并
-  | 'repair' // 409 普通冲突：转入 repair 路径
+  | 'snapshot_repair' // 409 CURSOR_AHEAD / SNAPSHOT_REQUIRED / LIBRARY_EPOCH_CHANGED：按快照引导修复
+  | 'refresh_preview' // 409 PREVIEW_STALE：重新预览绑定合并（唯一要求重绑）
+  | 'conflict_repair' // 409 CONFLICT：转入冲突修复路径
   | 'cancelled' // 本地 abort（维护抢占）：不算失败，不写表
   | 'idle'; // 无需处置（例如仅隔离单条孤儿操作）
 
@@ -129,6 +130,12 @@ export function classifySyncFailure(input: SyncFailureClassificationInput): Sync
     case 'CURSOR_AHEAD':
     case 'SNAPSHOT_REQUIRED':
     case 'LIBRARY_EPOCH_CHANGED':
+      return branch({
+        action: 'snapshot_repair',
+        code,
+        preserveLocalData: true,
+        resetAttempts: true,
+      });
     case 'PREVIEW_STALE':
       return branch({
         action: 'refresh_preview',
@@ -158,11 +165,10 @@ export function classifySyncFailure(input: SyncFailureClassificationInput): Sync
     }
     case 'CONFLICT':
       return branch({
-        action: 'repair',
+        action: 'conflict_repair',
         code,
         preserveLocalData: true,
         resetAttempts: true,
-        requiresRebind: true,
       });
     case 'INVALID_SERVER_URL':
     case 'REDIRECT_BLOCKED':
@@ -203,11 +209,10 @@ export function classifySyncFailure(input: SyncFailureClassificationInput): Sync
   }
   if (status === 409) {
     return branch({
-      action: 'repair',
+      action: 'conflict_repair',
       code,
       preserveLocalData: true,
       resetAttempts: true,
-      requiresRebind: true,
     });
   }
   if (status === 413) {

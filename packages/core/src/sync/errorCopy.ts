@@ -63,7 +63,9 @@ export type SyncErrorRetryPolicy =
   | 'none'
   | 'backoff'
   | 'reauth'
-  | 'repair';
+  | 'snapshot_repair'
+  | 'refresh_preview'
+  | 'conflict_repair';
 
 export interface SyncErrorCopy {
   readonly code: SyncFailureCode;
@@ -84,7 +86,7 @@ export const SYNC_ERROR_COPY: Readonly<Record<SyncFailureCode, SyncErrorCopy>> =
     title: '绑定预览已过期',
     message: '本地空间或账号计划库在确认前发生了变化，本次确认未生效。',
     action: '重新开始绑定预览后再确认',
-    retry: 'repair',
+    retry: 'refresh_preview',
     preserveLocalData: true,
   }),
   BASELINE_REQUIRED: define({
@@ -100,15 +102,15 @@ export const SYNC_ERROR_COPY: Readonly<Record<SyncFailureCode, SyncErrorCopy>> =
     title: '存在并发修改',
     message: '其他端已经修改了同一项内容，形成并发冲突；本次写入没有覆盖对方，需要选择保留哪一份。',
     action: '查看冲突并选择要保留的内容',
-    retry: 'none',
+    retry: 'conflict_repair',
     preserveLocalData: true,
   }),
   CURSOR_AHEAD: define({
     code: 'CURSOR_AHEAD',
     title: '同步进度超出服务端',
     message: '本地记录的同步位置超出服务端当前进度（可能恢复了旧备份），不能直接继续拉取。',
-    action: '重新预览并合并，或按账号计划库快照引导',
-    retry: 'repair',
+    action: '按账号计划库最新快照引导修复，本地未发送的修改会保留并继续重放',
+    retry: 'snapshot_repair',
     preserveLocalData: true,
   }),
   SNAPSHOT_REQUIRED: define({
@@ -116,7 +118,7 @@ export const SYNC_ERROR_COPY: Readonly<Record<SyncFailureCode, SyncErrorCopy>> =
     title: '同步日志已压缩',
     message: '服务端已压缩较早的同步日志，本机游标无法逐条补齐；需要按最新快照引导后继续同步。',
     action: '按账号计划库快照引导，未发送的本地修改会保留并继续重放',
-    retry: 'repair',
+    retry: 'snapshot_repair',
     preserveLocalData: true,
   }),
   DEVICE_REVOKED: define({
@@ -155,8 +157,8 @@ export const SYNC_ERROR_COPY: Readonly<Record<SyncFailureCode, SyncErrorCopy>> =
     code: 'LIBRARY_EPOCH_CHANGED',
     title: '账号计划库已重置',
     message: '账号计划库的同步代次已经变化，需要重新确认本地与账号库的合并方式。',
-    action: '本地有领先修改时重新预览合并，否则按账号库快照引导',
-    retry: 'repair',
+    action: '按账号库最新快照引导修复，本地领先的修改会保留并继续重放',
+    retry: 'snapshot_repair',
     preserveLocalData: true,
   }),
   ORPHANED_BY_PURGE: define({

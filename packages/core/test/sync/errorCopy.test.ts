@@ -64,9 +64,11 @@ describe('同步错误码文案与状态映射', () => {
     expect(SYNC_ERROR_COPY.ACCOUNT_BANNED.retry).toBe('none');
     expect(SYNC_ERROR_COPY.PLAN_PURGED.message).toContain('其他计划不受影响');
     expect(SYNC_ERROR_COPY.LIBRARY_PURGED.message).toContain('不会自动删除');
-    expect(SYNC_ERROR_COPY.CURSOR_AHEAD.retry).toBe('repair');
-    expect(SYNC_ERROR_COPY.SNAPSHOT_REQUIRED.retry).toBe('repair');
-    expect(SYNC_ERROR_COPY.LIBRARY_EPOCH_CHANGED.retry).toBe('repair');
+    expect(SYNC_ERROR_COPY.CURSOR_AHEAD.retry).toBe('snapshot_repair');
+    expect(SYNC_ERROR_COPY.SNAPSHOT_REQUIRED.retry).toBe('snapshot_repair');
+    expect(SYNC_ERROR_COPY.LIBRARY_EPOCH_CHANGED.retry).toBe('snapshot_repair');
+    expect(SYNC_ERROR_COPY.PREVIEW_STALE.retry).toBe('refresh_preview');
+    expect(SYNC_ERROR_COPY.CONFLICT.retry).toBe('conflict_repair');
     expect(SYNC_ERROR_COPY.BASELINE_REQUIRED.message).toContain('基线令牌');
     expect(SYNC_ERROR_COPY.CONFLICT.message).toContain('冲突');
     expect(SYNC_ERROR_COPY.ORPHANED_BY_PURGE.message).toContain('隔离');

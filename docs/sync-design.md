@@ -561,11 +561,11 @@
 | `403 DEVICE_REVOKED`、`ACCOUNT_BANNED` | 停止同步，提示同账号重登可恢复 | 保留自有本地副本、绑定与发件箱；不自动清除 |
 | `410 PLAN_PURGED` | 只清除该计划作用域与相关待发操作 | 保留其他计划与发件箱 |
 | `LIBRARY_PURGED` | 清除本库同步状态，本地按未绑定空间处理 | 不静默删本地；用户另行选择 |
-| `LIBRARY_EPOCH_CHANGED` | 本地领先快照则 fork 预览，否则快照引导 | 保留发件箱与冲突 |
-| `CURSOR_AHEAD` | fork 预览或快照引导 | 不清空本地 |
+| `LIBRARY_EPOCH_CHANGED` | 本地领先快照则 fork 预览，否则按 `snapshot_repair` 快照引导修复 | 保留发件箱与冲突 |
+| `CURSOR_AHEAD` | `snapshot_repair`：fork 预览或快照引导修复 | 不清空本地 |
 | `ORPHANED_BY_PURGE`（未应用操作或快照恢复后的重放） | 隔离该操作并提示；已应用操作的精确重放仍返回 `duplicate`，不进入隔离 | 不复活已清除计划 |
-| `PREVIEW_STALE` | 开启新绑定会话重新预览 | 不发布基线操作 |
-| `BASELINE_REQUIRED`、`409 CONFLICT` | 提示刷新基线与解决冲突 | 不覆盖写入 |
+| `PREVIEW_STALE` | `refresh_preview`：开启新绑定会话重新预览，是唯一要求重新绑定的错误 | 不发布基线操作 |
+| `BASELINE_REQUIRED`、`409 CONFLICT` | `conflict_repair`：提示刷新基线并解决冲突 | 不覆盖写入 |
 | 普通 `403`/`410`/`5xx`/`429` | 指数退避重试 | 不清数据 |
 | `INVALID_SERVER_URL` | 停止同步并提示修正同步服务器地址（必须为 HTTPS，仅本机调试允许回环 HTTP） | 保留本地数据、绑定与发件箱 |
 | `REDIRECT_BLOCKED` | 停止同步并提示填写最终可用的 HTTPS 地址（不跟随重定向） | 保留本地数据、绑定与发件箱 |

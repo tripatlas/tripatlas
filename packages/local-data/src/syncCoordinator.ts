@@ -472,7 +472,11 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
         cursorLibrarySeq: await readCursor(driver),
       });
     }
-    if (classification.action === 'repair' || classification.action === 'refresh_preview') {
+    if (
+      classification.action === 'snapshot_repair' ||
+      classification.action === 'refresh_preview' ||
+      classification.action === 'conflict_repair'
+    ) {
       await updateSyncRuntimeState(
         driver,
         {
