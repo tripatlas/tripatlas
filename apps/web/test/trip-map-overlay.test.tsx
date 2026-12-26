@@ -115,6 +115,7 @@ describe('全屏地图浮层', () => {
     rerender(<TripSurface data={trip} mapOpen />);
 
     const days = await screen.findByTestId('trip-map-days');
+    expect(days.querySelector<HTMLButtonElement>('[data-day-no="1"]')!.textContent).toBe('D1');
     expect(days.querySelector<HTMLButtonElement>('[data-day-no="1"]')!.getAttribute('aria-pressed')).toBe('true');
     // 浮层只继承日期，不带入费用类型筛选。
     expect(captured.filter).toEqual({ day_no: 1 });

@@ -374,7 +374,7 @@ export function TripMapOverlay({
                 aria-pressed={dayFilter === dayNo}
                 onClick={() => changeDayFilter(dayNo)}
               >
-                第 {dayNo} 天
+                D{dayNo}
               </button>
             ))}
           </div>
