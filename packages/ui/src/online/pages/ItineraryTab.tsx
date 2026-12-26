@@ -37,6 +37,7 @@ import type { TripNodeDetail } from '../components/TripSurface.js';
 import { useTripShell, type TripShell } from '../hooks/useTripShell.js';
 import { useItineraryEditing } from '../hooks/useItineraryEditing.js';
 import { useLiveRecord } from '../hooks/useLiveRecord.js';
+import { useActiveRefresh } from '../hooks/useActiveRefresh.js';
 import { buildCostActualsForTrip } from '@tripatlas/core/renderer';
 import { buildEmptyTrip } from '../lib/emptyTrip.js';
 import type { Permissions } from '../hooks/usePermissions.js';
@@ -66,6 +67,8 @@ export interface ItineraryTabProps {
   registerLeaveGuard?: (guard: WorkspaceLeaveGuard | null) => void;
   /** 打开存档面板（空状态或提示动作复用）。 */
   openArchives?: (showAuto?: boolean) => void;
+  /** 当前分区是否可见；从隐藏切回时静默重新校验行程与版本，避免保活展示过期数据。 */
+  active?: boolean;
 }
 
 /** 行程 Tab。 */
@@ -76,12 +79,16 @@ export function ItineraryTab({
   shell: injected,
   versionId = null,
   registerLeaveGuard,
+  active = true,
 }: ItineraryTabProps): JSX.Element {
   const location = useOptionalLocation();
   const returnState = location ? buildReturnState(location) : undefined;
   // Hook 必须无条件调用：注入 shell 时用 null planId 让自建的那份保持惰性。
   const fallback = useTripShell(injected ? null : planId, versionId);
   const shell = injected ?? fallback;
+  useActiveRefresh(active, () => {
+    void shell.reload(true).catch(() => undefined);
+  });
   const version = shell.state.version;
 
   /** 只有拿到 `itinerary:write` 才能编辑；查看历史版本时只读。 */

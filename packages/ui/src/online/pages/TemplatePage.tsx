@@ -26,14 +26,12 @@ import { buildMcpPrompt } from '../lib/aiAccess.js';
 import { copyText } from '../lib/clipboard.js';
 import {
   buildReturnState,
-  navigateBackSafe,
-  navigateBackToTarget,
+  navigateBackToTargetOrHistory,
   returnIntentFromState,
   returnToSourceEntry,
   sanitizeReturnTo,
 } from '../lib/navigation.js';
-import { getPreviousRouteEntry, useTemplateFormState } from '../lib/planUiStore.js';
-import { getBackHandlerPort } from '../host.js';
+import { useTemplateFormState } from '../lib/planUiStore.js';
 import { useBackRoute } from '../hooks/useBackRoute.js';
 import { TaskReturnBar } from '../components/TaskReturnBar.js';
 import { PageHeader } from '../components/PageHeader.js';
@@ -208,17 +206,7 @@ export function TemplatePage(): JSX.Element {
       });
       return;
     }
-    const previous = getPreviousRouteEntry();
-    if (previous && (previous.path.split(/[?#]/)[0] ?? previous.path) === '/plans') {
-      navigateBackToTarget(navigate, location, '/plans');
-      return;
-    }
-    const idx = getBackHandlerPort().historyIdx();
-    if (idx > 0) {
-      navigate(-1);
-      return;
-    }
-    navigateBackSafe(navigate, location, { fallback: '/plans' });
+    navigateBackToTargetOrHistory(navigate, location, '/plans');
   }, [location, navigate, taskReturnTo]);
   useBackRoute(handleBack, true);
 

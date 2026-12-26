@@ -21,7 +21,7 @@ function useWorkspaceContext(context?: PlanWorkspaceContext): PlanWorkspaceConte
   return context ?? outlet;
 }
 
-export function ItinerarySection({ context }: WorkspaceSectionProps): JSX.Element {
+export function ItinerarySection({ context, active = true }: WorkspaceSectionProps): JSX.Element {
   const ctx = useWorkspaceContext(context);
   return (
     <ItineraryTab
@@ -31,6 +31,7 @@ export function ItinerarySection({ context }: WorkspaceSectionProps): JSX.Elemen
       shell={ctx.shell}
       registerLeaveGuard={ctx.registerLeaveGuard}
       openArchives={ctx.openArchives}
+      active={active}
     />
   );
 }

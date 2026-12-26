@@ -164,7 +164,6 @@ export function createOnlineRoutes(
     { path: '/plans', element: <PlanListPage /> },
     { path: '/plans/new', element: <PlanFormPage /> },
     { path: '/plans/:planId/import', element: <ImportPage /> },
-    { path: '/import', element: <ImportPage /> },
     { path: '/templates', element: <TemplatePage /> },
   ];
   if (has('collaboration')) {

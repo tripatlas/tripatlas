@@ -425,6 +425,36 @@ export function navigateBackToTarget(
 }
 
 /**
+ * 回到指定目标；若紧邻上一条目不是目标但宿主历史栈可回退（例如从其他应用内页面进入），
+ * 则按历史回退而非丢弃来源页面。无历史可退时 replace 到目标。
+ */
+export function navigateBackToTargetOrHistory(
+  navigate: NavigateFunction,
+  location: OriginLocation,
+  target: string,
+  options: { intent?: Omit<ReturnIntent, 'targetKey'>; extraState?: Record<string, unknown>; bypassGuard?: boolean } = {},
+): void {
+  const idx = hostHistoryIdx();
+  const previous = getPreviousRouteEntry();
+  const previousPath = previous?.path;
+  const matches =
+    previous !== null &&
+    previousPath !== undefined &&
+    (normalizePathForCompare(previousPath) === normalizePathForCompare(target) ||
+      pathOnly(previousPath) === pathOnly(target));
+  if (matches) {
+    navigateBackToTarget(navigate, location, target, options);
+    return;
+  }
+  if (idx > 0) {
+    if (options.bypassGuard !== false) bypassNextNavigationOnce();
+    void navigate(-1);
+    return;
+  }
+  navigateBackToTarget(navigate, location, target, options);
+}
+
+/**
  * 全局任务条/多步任务返回：来源条目仍在内存栈中则回退到该条目（go(-N)），
  * 否则 replace 到 returnTo/兜底。与 completeTo 的 target 查找类似，但按精确路径匹配。
  */

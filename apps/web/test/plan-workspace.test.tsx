@@ -227,7 +227,8 @@ describe('计划工作区持久壳', () => {
     };
     expect(plans.getPlanRecord).toHaveBeenCalledTimes(1);
     expect(members.listMembers).toHaveBeenCalled();
-    expect(itinerary.getItineraryBundle).toHaveBeenCalledTimes(1);
+    // 首次进入行程加载一次；切回行程时按激活刷新重新校验一次，保活期间不重复加载。
+    expect(itinerary.getItineraryBundle).toHaveBeenCalledTimes(2);
   });
 
   it('分区保活：切走的分区隐藏 + inert 且不卸载，切回恢复滚动位置并重新校验数据', async () => {
@@ -247,6 +248,9 @@ describe('计划工作区持久壳', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-testid="trip-render-host"] #app')).toBeTruthy(),
     );
+    const itinerary = services.itinerary as unknown as {
+      getItineraryBundle: ReturnType<typeof vi.fn>;
+    };
 
     const body = document.getElementById('ta-plan-body') as HTMLElement;
     const itineraryHost = document.querySelector('[data-testid="trip-render-host"]')!;
@@ -278,12 +282,19 @@ describe('计划工作区持久壳', () => {
     });
     expect(expensesPanel.hasAttribute('hidden')).toBe(true);
     expect(expensesPanel.hasAttribute('inert')).toBe(true);
+    const itineraryLoadsBeforeReturn = itinerary.getItineraryBundle.mock.calls.length;
     fireEvent.click(screen.getByTestId('detail-tab-itinerary'));
     await waitFor(() =>
       expect(document.querySelector('[data-tab-panel="itinerary"]')?.hasAttribute('hidden')).toBe(false),
     );
     expect(body.scrollTop).toBe(320);
     expect(document.querySelector('[data-testid="trip-render-host"]')).toBe(itineraryHost);
+    // 切回行程同样重新校验行程与版本，不保留过期快照。
+    await waitFor(() =>
+      expect(itinerary.getItineraryBundle.mock.calls.length).toBeGreaterThan(
+        itineraryLoadsBeforeReturn,
+      ),
+    );
 
     // 切回记账：恢复记账的滚动位置，并重新校验数据（保活不保留过期数据）。
     fireEvent.click(screen.getByTestId('detail-tab-expenses'));

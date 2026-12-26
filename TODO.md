@@ -30,9 +30,6 @@
 - [ ] `[P2]` 上传/下载请求纳入统一 `AbortController` 并在登出/401/身份切换时中止：`apps/web/src/services/http/client.ts`、`session.ts`。
 - [ ] `[P2]` 带路径前缀的 API 基地址不再截断为 origin，分享/邀请/打开 App 链接使用正确公共基地址并更新测试：`apps/web/src/host.ts`、`clientDownload.ts` 及测试。
 - [ ] `[P3]` 草稿工作台卸载清理不再 fire-and-forget，所有退出路径先 `flush()` 失败阻断或走可重试交接：`packages/ui/src/online/pages/DraftWorkspacePage.tsx`。
-- [ ] `[P3]` 行程分区透传 `active` 并在切回显示时重新校验：`packages/ui/src/online/pages/PlanWorkspaceSections.tsx`、`PlanDetailPage.tsx`。
-- [ ] `[P3]` 清理无计划上下文的 `/import` 路由或重定向到带计划上下文入口：`packages/ui/src/online/AppRouter.tsx`、`ImportPage.tsx`。
-- [ ] `[P3]` 模板页返回改用统一 `navigation.ts` helper：`packages/ui/src/online/pages/TemplatePage.tsx`。
 - [ ] `[P3]` 分享隔离测试改用真实公开端点/生产 DTO 构造器与渲染 DOM 行为断言，替换本地自造 DTO 对比与源码字面量断言：`apps/web/test/share-isolation.test.tsx`、`domain/share-isolation-audit.test.ts`、`render-runtime-verification.test.tsx`。
 - [ ] `[P3]` 清理过期 mock 与未用导出（保留现行管理员一次性重置密码 `reset_token` 契约）：`apps/web/test/render-runtime-verification.test.tsx`、`apps/web/src/services/http/admin.ts`、`onlineApi.ts`、`packages/ui/src/online/lib/workspaceContext.ts`。
 - [ ] `[P3]` 拆分超大页面/全局样式并压缩 `fakeServer` 与服务端重复规则：`onlineApi.ts`、`global.css`、`inlineEdit.ts`、`PlanDetailPage.tsx`、`DraftWorkspacePage.tsx`、`AiDrawer.tsx`、`TeamTab.tsx`、`fakeServer.ts` 等。

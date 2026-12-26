@@ -22,6 +22,7 @@ import {
   consumePendingReturnIntent,
   getRouteStackSnapshot,
   navigateBackSafe,
+  navigateBackToTargetOrHistory,
   navigateReplaceKeepingReturn,
   navigateWithReturn,
   returnIntentFromState,
@@ -283,6 +284,47 @@ describe('共享导航纯决策与条目栈', () => {
       replace: true,
       state: { undoPlanId: 'p1' },
     });
+  });
+
+  it('navigateBackToTargetOrHistory 优先回退到目标紧邻条目，否则按历史回退，无历史可退时 replace 到目标', () => {
+    // 上一条就是目标：回退并写意图。
+    historyIdx = 1;
+    resetRouteStack(0, { key: 'list', path: '/plans' });
+    syncRouteStackEntry(1, { key: 'tpl', path: '/templates?plan=p1' });
+    navigateBackToTargetOrHistory(
+      navigate as unknown as NavigateFunction,
+      { pathname: '/templates', key: 'tpl' },
+      '/plans',
+      { intent: { undoPlanId: 'p1' } },
+    );
+    expect(navigate).toHaveBeenCalledWith(-1);
+    expect(peekReturnIntent('list')).toMatchObject({ undoPlanId: 'p1' });
+
+    // 上一条是其他应用内页面：按历史回退，不丢弃来源页面。
+    navigate.mockClear();
+    resetPlanUiStoreForTests();
+    historyIdx = 2;
+    resetRouteStack(0, { key: 'list', path: '/plans' });
+    syncRouteStackEntry(1, { key: 'detail', path: '/plans/p1/itinerary' });
+    syncRouteStackEntry(2, { key: 'tpl', path: '/templates?plan=p1' });
+    navigateBackToTargetOrHistory(
+      navigate as unknown as NavigateFunction,
+      { pathname: '/templates', key: 'tpl' },
+      '/plans',
+    );
+    expect(navigate).toHaveBeenCalledWith(-1);
+    expect(peekReturnIntent('list')).toBeNull();
+
+    // 无历史可退：replace 到目标。
+    navigate.mockClear();
+    historyIdx = 0;
+    resetRouteStack(0, { key: 'tpl', path: '/templates' });
+    navigateBackToTargetOrHistory(
+      navigate as unknown as NavigateFunction,
+      { pathname: '/templates', key: 'tpl' },
+      '/plans',
+    );
+    expect(navigate).toHaveBeenCalledWith('/plans', { replace: true });
   });
 
   it('completeTo 找到页面栈中的目标时 go(-N)，找不到时 replace', () => {
