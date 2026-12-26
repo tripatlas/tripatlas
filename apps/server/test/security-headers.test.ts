@@ -69,6 +69,25 @@ describe('安全响应头', () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
     expect(response.headers['x-content-type-options']).toBe('nosniff');
+
+    // 地图 SDK 运行所需能力：WebGL/GL 动态求值、腾讯瓦片与样式接口、高德默认图标。
+    const directives = new Map(
+      csp.split('; ').map((part) => {
+        const [name = '', ...sources] = part.split(' ');
+        return [name, sources] as const;
+      }),
+    );
+    expect(directives.get('script-src')).toEqual(
+      expect.arrayContaining(["'unsafe-eval'", 'https://webapi.amap.com', 'https://map.qq.com']),
+    );
+    expect(directives.get('style-src')).toEqual(expect.arrayContaining(['blob:']));
+    expect(directives.get('img-src')).toEqual(
+      expect.arrayContaining(['http://*.amap.com', 'https://*.gtimg.com', 'https://*.qpic.cn']),
+    );
+    expect(directives.get('connect-src')).toEqual(
+      expect.arrayContaining(['https://*.gtimg.com', 'https://*.qpic.cn']),
+    );
+    expect(directives.get('worker-src')).toEqual(expect.arrayContaining(["'self'", 'blob:']));
   });
 
   it('受信代理转发的 HTTPS 请求才下发 HSTS；未受信来源伪造的协议头无效', async () => {
