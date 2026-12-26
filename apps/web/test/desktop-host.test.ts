@@ -35,9 +35,15 @@ describe('桌面原生宿主桥', () => {
     expect(port.resolveUrl('https://example.com/s/token')).toBe('https://example.com/s/token');
   });
 
-  it('配置跨源 API 基地址时分享链接指向 API 源而不是前端静态源', () => {
-    vi.stubEnv('VITE_API_BASE_URL', 'https://sync.example.test/prefix');
+  it('配置带路径前缀的跨源 API 基地址时分享链接保留部署前缀', () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://sync.example.test/prefix/');
     const port = createBrowserHostPort();
-    expect(port.resolveUrl('/s/token')).toBe('https://sync.example.test/s/token');
+    expect(port.resolveUrl('/s/token')).toBe('https://sync.example.test/prefix/s/token');
+  });
+
+  it('配置相对路径 API 基地址时分享链接拼在当前源的同源前缀下', () => {
+    vi.stubEnv('VITE_API_BASE_URL', '/api-proxy/');
+    const port = createBrowserHostPort();
+    expect(port.resolveUrl('/s/token')).toBe(`${window.location.origin}/api-proxy/s/token`);
   });
 });

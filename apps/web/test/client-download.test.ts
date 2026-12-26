@@ -143,4 +143,24 @@ describe('Web 客户端下载服务', () => {
     expect(opened).toContain('S.browser_fallback_url=');
     expect(opened).not.toContain('Bearer');
   });
+
+  it('带路径前缀的 API 基地址在打开 App 时保留前缀并去掉尾斜杠', async () => {
+    stubNavigator({
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36',
+      platform: 'Linux armv8l',
+      userAgentData: { platform: 'Android' },
+    });
+    let opened = '';
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      opened = this.href;
+    });
+    const service = createWebClientDownloadService(androidConfig(), {
+      cache: { getItem: () => null, setItem: () => undefined },
+      requestHandoffCode: async () => 'tth_testcode123456',
+      apiOrigin: () => 'https://tripatlas.example.com/app/',
+    });
+    await service.openApp();
+    expect(opened).toContain('code=tth_testcode123456&server=https%3A%2F%2Ftripatlas.example.com%2Fapp#Intent;');
+    expect(opened).not.toContain('Bearer');
+  });
 });

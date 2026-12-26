@@ -26,7 +26,6 @@
 - [ ] `[P2]` 共享 UI 移除直接 `window online/focus/pageshow`、`navigator.vibrate` 与全局自定义事件通信，改走 `PlatformAdapter`/共享 store/端口：`useTripShell.ts`、`useLiveRecord.ts`、`useRefreshOnFocus.ts`、`inlineEdit.ts` 等。
 - [ ] `[P2]` Web 会话恢复识别封禁类 403，清理本地会话并展示封禁说明/切换账号入口：`apps/web/src/services/http/session.ts`、`packages/ui/src/online/LoginPage.tsx`。
 - [ ] `[P2]` 上传/下载请求纳入统一 `AbortController` 并在登出/401/身份切换时中止：`apps/web/src/services/http/client.ts`、`session.ts`。
-- [ ] `[P2]` 带路径前缀的 API 基地址不再截断为 origin，分享/邀请/打开 App 链接使用正确公共基地址并更新测试：`apps/web/src/host.ts`、`clientDownload.ts` 及测试。
 - [ ] `[P3]` 草稿工作台卸载清理不再 fire-and-forget，所有退出路径先 `flush()` 失败阻断或走可重试交接：`packages/ui/src/online/pages/DraftWorkspacePage.tsx`。
 - [ ] `[P3]` 分享隔离测试改用真实公开端点/生产 DTO 构造器与渲染 DOM 行为断言，替换本地自造 DTO 对比与源码字面量断言：`apps/web/test/share-isolation.test.tsx`、`domain/share-isolation-audit.test.ts`、`render-runtime-verification.test.tsx`。
 - [ ] `[P3]` 清理过期 mock 与未用导出（保留现行管理员一次性重置密码 `reset_token` 契约）：`apps/web/test/render-runtime-verification.test.tsx`、`apps/web/src/services/http/admin.ts`、`onlineApi.ts`、`packages/ui/src/online/lib/workspaceContext.ts`。

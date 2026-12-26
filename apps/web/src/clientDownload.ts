@@ -3,7 +3,7 @@
  *
  * 共享 UI 只读取本服务发布的状态，不直接访问 navigator / window / fetch。
  * 打开 App 时若 Web 已登录，先向当前自托管服务申请一次性移交码，再通过深链打开；
- * 深链只携带短时 code 与服务端 origin，不携带会话令牌或设备凭证。
+ * 深链只携带短时 code 与服务端公共基地址（含部署路径前缀），不携带会话令牌或设备凭证。
  */
 import {
   buildClientDownloadRoutes,
@@ -274,10 +274,12 @@ export function createWebClientDownloadService(
     }
   }
 
-  function serverOrigin(): string {
+  /** API 公共基地址（含部署路径前缀，去掉尾斜杠），供 App 深链与服务端交接码兑换使用。 */
+  function serverBase(): string {
     const raw = deps.apiOrigin ? deps.apiOrigin() : API_BASE_URL;
     try {
-      return new URL(raw, window.location.origin).origin;
+      const url = new URL(raw, window.location.origin);
+      return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
     } catch {
       return window.location.origin;
     }
@@ -317,7 +319,7 @@ export function createWebClientDownloadService(
       if (!canOpenApp || !artifact) return;
       emit({ appOpening: true, error: null });
       const code = await requestHandoff();
-      const server = serverOrigin();
+      const server = serverBase();
       const params = new URLSearchParams();
       if (code) params.set('code', code);
       params.set('server', server);

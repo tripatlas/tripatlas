@@ -47,12 +47,18 @@ function nativeHostBridge(): NativeHostBridge | undefined {
   return typeof window !== 'undefined' ? window.__TRIATLAS_NATIVE_HOST__ : undefined;
 }
 
-function configuredShareOrigin(): string | null {
+/**
+ * 解析配置的 API 公共基地址（保留部署路径前缀，去掉尾斜杠）。
+ * 分享/邀请链接拼接在基地址之后，不能把带前缀的反向代理部署截断成 origin。
+ */
+function configuredShareBase(): string | null {
   const raw = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
   if (!raw) return null;
   try {
     const absolute = raw.startsWith('/') ? `${window.location.origin}${raw}` : raw;
-    return new URL(absolute).origin;
+    const url = new URL(absolute);
+    const pathname = url.pathname.replace(/\/+$/, '');
+    return `${url.origin}${pathname}`;
   } catch {
     return null;
   }
@@ -247,7 +253,7 @@ export function createBrowserHostPort(): UiHostPort {
     },
     resolveUrl(pathOrUrl: string): string {
       if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
-      const configured = configuredShareOrigin();
+      const configured = configuredShareBase();
       if (configured) return `${configured}${pathOrUrl}`;
       const bridge = nativeHostBridge();
       if (bridge?.resolveUrl) return bridge.resolveUrl(pathOrUrl);
