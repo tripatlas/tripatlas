@@ -42,6 +42,15 @@ import {
 
 type Row = Record<string, unknown>;
 
+/** 备份与恢复统一把 deleted_at 空串归一为 NULL，避免活跃行被误判为已删除或反向漂移。 */
+function normalizeBackupDeletedAt(row: Row): Row {
+  return row['deleted_at'] === '' ? { ...row, deleted_at: null } : row;
+}
+
+function isBackupRowActive(row: Row): boolean {
+  return row['deleted_at'] === null || row['deleted_at'] === undefined;
+}
+
 function text(row: Row, column: string): string {
   const value = row[column];
   return value === null || value === undefined ? '' : String(value);
@@ -924,7 +933,7 @@ export function createSqliteBackupPort(
         for (const table of BACKUP_TABLES) {
           const columns = LOCAL_TABLE_COLUMNS[table] ?? [];
           const select = columns.map((column) => `"${column}"`).join(', ');
-          collected[table] = await tx.query<Row>(`SELECT ${select} FROM "${table}"`);
+          collected[table] = (await tx.query<Row>(`SELECT ${select} FROM "${table}"`)).map(normalizeBackupDeletedAt);
         }
         // 备份导出剥离账号 ID：owner_user_id 归一为本地占位，账号链接表清空账号与联系方式。
         if (collected['plans']) {
@@ -941,9 +950,7 @@ export function createSqliteBackupPort(
         tables = collected;
       });
       const attachmentRows = tables['attachments'] ?? [];
-      const activeAttachmentRows = attachmentRows.filter(
-        (row) => row['deleted_at'] === null || row['deleted_at'] === undefined || row['deleted_at'] === '',
-      );
+      const activeAttachmentRows = attachmentRows.filter(isBackupRowActive);
       const embeddedFiles: Record<string, string> = {};
       const missingFiles: string[] = [];
       if (activeAttachmentRows.length > 0) {
@@ -1001,7 +1008,7 @@ export function createSqliteBackupPort(
         for (const row of rows) {
           if (!row || typeof row !== 'object') throw new Error(`备份数据表 ${table} 含无效行`);
         }
-        tables[table] = rows.map((row) => ({ ...(row as Row) }));
+        tables[table] = rows.map((row) => normalizeBackupDeletedAt({ ...(row as Row) }));
       }
 
       // 恢复时防御性剥离账号链接信息（导出已剥离，此处对导入内容再次强制）。
@@ -1055,7 +1062,7 @@ export function createSqliteBackupPort(
 
       // 附件完整性校验：仅未删除附件需要处理；missingFiles 显式声明“元数据有、内容未下载”。
       const attachmentRows = tables['attachments'] ?? [];
-      const activeAttachmentRows = attachmentRows.filter((row) => row['deleted_at'] === null || row['deleted_at'] === undefined);
+      const activeAttachmentRows = attachmentRows.filter(isBackupRowActive);
       const expected = new Map<string, { size: number; row: Row }>();
       for (const row of activeAttachmentRows) {
         const id = typeof row['id'] === 'string' ? row['id'] : '';

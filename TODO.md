@@ -8,7 +8,6 @@
 
 ### 同步与本地数据
 
-- [ ] `[P2]` 备份导出/恢复对 `deleted_at` 空串判定统一归一为 NULL：`packages/local-data/src/workspaceStore.ts`。
 - [ ] `[P3]` 私有草稿 LWW 改用服务端序号/时间，保留 `Retry-After`/`retryAfterMs` 给调度：`packages/sync/src/privateDrafts.ts`、`packages/local-data/src/privateDraftSync.ts`、`sharedSync.ts`。
 - [ ] `[P3]` 核对 `planSyncMatrix.mcpPlatformAiFormalWrite` 是否需 `requiresBaseline` 并修正或注释例外：`packages/core/src/sync/planSyncMatrix.ts`。
 - [ ] `[P3]` AI 协议/供应商层移除按主机名写的特例（`opencode.ai`、`openrouter.ai`），收敛到目录/配置元数据：`packages/core/src/services/aiProtocol.ts`、`aiProvider.ts`。

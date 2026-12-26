@@ -252,6 +252,89 @@ describe('local workspace app', () => {
     expect(await app.plans.list()).toHaveLength(1);
   });
 
+  it('备份导出与恢复将 deleted_at 空串统一归一为 NULL', async () => {
+    const { app, driver } = await setup();
+    const plan = await app.plans.create({
+      title: '空串删除时间', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
+    });
+    const owner = (await app.members.list(plan.id))[0]!;
+    const version = await app.itinerary.saveVersion(plan.id, {
+      trip: minimalTrip('空串删除时间', { days: 1, origin: '上海', destination: '杭州' }),
+    });
+    const expense = await app.expenses.create(plan.id, {
+      occurred_on: '2026-05-01', category: '餐饮', payment_method: '微信', payer_id: owner.id,
+      amount: 1000, unit_basis: 'per_group', split_mode: 'equal', participants: [owner.id],
+    });
+    const bytes = new TextEncoder().encode('deleted-at-empty-receipt');
+    const attachment = await app.attachments.add({
+      planId: plan.id, expenseId: expense.id, fileName: '收据.png', mimeType: 'image/png', bytes,
+    });
+    const deletedPlan = await app.plans.create({
+      title: '已删除计划', origin: '', destinations: [], travelers: 1, preferences: {},
+    });
+    const deletedAt = '2026-01-05T00:00:00.000Z';
+    await driver.execute('UPDATE plans SET deleted_at = ? WHERE id = ?', [deletedAt, deletedPlan.id]);
+    for (const [table, id] of [
+      ['plans', plan.id],
+      ['itinerary_versions', version.id],
+      ['expenses', expense.id],
+      ['attachments', attachment.id],
+    ] as const) {
+      await driver.execute(`UPDATE "${table}" SET deleted_at = '' WHERE id = ?`, [id]);
+    }
+
+    const backup = await app.data.exportBackup();
+    type Backup = {
+      files: Record<string, string>;
+      tables: Record<string, Array<Record<string, unknown>>>;
+    };
+    const parsed = JSON.parse(backup.json) as Backup;
+    expect(parsed.files[attachment.id]).toBe(encodeBase64(bytes));
+    for (const [table, id] of [
+      ['plans', plan.id],
+      ['itinerary_versions', version.id],
+      ['expenses', expense.id],
+      ['attachments', attachment.id],
+    ] as const) {
+      const row = (parsed.tables[table] ?? []).find((item) => item['id'] === id);
+      expect(row?.['deleted_at'], `${table}.deleted_at`).toBeNull();
+    }
+    expect((parsed.tables['plans'] ?? []).find((item) => item['id'] === deletedPlan.id)?.['deleted_at']).toBe(deletedAt);
+
+    // 模拟旧备份中仍带空串 deleted_at：恢复后应归一为 NULL 且附件保持活跃可读。
+    const legacy = structuredClone(parsed) as Backup;
+    for (const [table, id] of [
+      ['plans', plan.id],
+      ['itinerary_versions', version.id],
+      ['expenses', expense.id],
+      ['attachments', attachment.id],
+    ] as const) {
+      const row = (legacy.tables[table] ?? []).find((item) => item['id'] === id);
+      if (row) row['deleted_at'] = '';
+    }
+    await app.workspace.deleteAllData();
+    const restored = await app.data.restoreBackup(JSON.stringify(legacy));
+    expect(restored.attachments).toBe(1);
+    for (const [table, id] of [
+      ['plans', plan.id],
+      ['itinerary_versions', version.id],
+      ['expenses', expense.id],
+      ['attachments', attachment.id],
+    ] as const) {
+      const rows = await driver.query<{ deleted_at: unknown }>(
+        `SELECT deleted_at FROM "${table}" WHERE id = ?`,
+        [id],
+      );
+      expect(rows[0]?.['deleted_at'], `${table}.deleted_at`).toBeNull();
+    }
+    const deletedRows = await driver.query<{ deleted_at: unknown }>(
+      'SELECT deleted_at FROM plans WHERE id = ?',
+      [deletedPlan.id],
+    );
+    expect(deletedRows[0]?.['deleted_at']).toBe(deletedAt);
+    expect((await app.attachments.read(attachment.id)).bytes).toEqual(bytes);
+  });
+
   it('generates a local AI draft through the injected transport and adopts it', async () => {
     const requests: AiHttpRequest[] = [];
     const tripPayload = {
