@@ -43,8 +43,6 @@
 
 ### 共享 UI 与 Web
 
-- [ ] `[P0]` 冲突离开弹窗“保留我的修改”仅在保存成功且无冲突/无脏数据后放行导航，失败或二次冲突关闭弹窗保留错误并阻止离开：`packages/ui/src/online/pages/PlanDetailPage.tsx`、`packages/ui/src/online/hooks/useItineraryEditing.ts`，补测试。
-- [ ] `[P0]` 导入页区分生效版本加载中/成功/失败三态，未确认无生效版本前禁用确认导入，失败可重试不回退为“无行程”：`packages/ui/src/online/pages/ImportPage.tsx`，补慢返回/失败测试。
 - [ ] `[P1]` 为懒加载路由与覆盖层补 ErrorBoundary/`errorElement` 及重试入口，命令式 `import()` 补 `.catch`：`packages/ui/src/online/AppRouter.tsx`、`PlanListPage.tsx`、`PlanDetailPage.tsx`、`PlanProfilePage.tsx` 等。
 - [ ] `[P1]` “丢弃旧草稿并创建”先读取并校验当前行程/新草稿内容再丢弃旧草稿，失败不丢旧草稿：`packages/ui/src/online/pages/DraftsTab.tsx`。
 - [ ] `[P1]` 账单保存增加提交中防重入（`ExpenseTab` 状态传入 `ExpenseForm.busy`，`handleSubmit` 同步检查），避免双击/重复回车重复写入：`packages/ui/src/online/pages/ExpenseTab.tsx`、`components/ExpenseForm.tsx`。

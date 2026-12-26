@@ -74,34 +74,55 @@ export function ImportPage(): JSX.Element {
   const [fileName, setFileName] = useState('');
   const [planContext, setPlanContext] = useState<unknown | null>(null);
   const [activeVersionId, setActiveVersionId] = useState<string | null>(null);
-  const [activeLoaded, setActiveLoaded] = useState(false);
+  const [activeStatus, setActiveStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [activeError, setActiveError] = useState('');
+  const [activeReloadKey, setActiveReloadKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [previewDay, setPreviewDay] = useState<number | null>(null);
   const mutationRef = useRef<{ key: string; id: string }>({ key: '', id: '' });
 
   useEffect(() => {
-    if (!planId) return undefined;
+    if (!planId) {
+      setActiveVersionId(null);
+      setActiveError('缺少计划上下文');
+      setActiveStatus('error');
+      return undefined;
+    }
     let alive = true;
+    setActiveVersionId(null);
+    setActiveError('');
+    setActiveStatus('loading');
     void (async () => {
-      const bundlePromise =
-        typeof services.itinerary.getItineraryBundle === 'function'
-          ? services.itinerary.getItineraryBundle(planId).catch(() => null)
-          : Promise.resolve(null);
-      const [plan, bundle] = await Promise.all([
-        services.plans.getPlan(planId).catch(() => undefined),
-        bundlePromise,
-      ]);
-      if (!alive) return;
-      setPlanContext(plan ?? null);
-      setOwnerUserId(plan?.owner_user_id);
-      setActiveVersionId(bundle?.active?.id ?? null);
-      setActiveLoaded(true);
+      try {
+        const bundlePromise =
+          typeof services.itinerary.getItineraryBundle === 'function'
+            ? services.itinerary.getItineraryBundle(planId)
+            : Promise.reject(new Error('当前服务不支持读取生效版本'));
+        const [plan, bundle] = await Promise.all([
+          services.plans.getPlan(planId).catch(() => undefined),
+          bundlePromise,
+        ]);
+        if (!alive) return;
+        setPlanContext(plan ?? null);
+        setOwnerUserId(plan?.owner_user_id);
+        setActiveVersionId(bundle?.active?.id ?? null);
+        setActiveError('');
+        setActiveStatus('ready');
+      } catch (cause) {
+        if (!alive) return;
+        setActiveError(cause instanceof Error ? cause.message : '');
+        setActiveStatus('error');
+      }
     })();
     return () => {
       alive = false;
     };
-  }, [planId, services]);
+  }, [planId, services, activeReloadKey]);
+
+  const retryActiveVersion = useCallback((): void => {
+    setActiveReloadKey((key) => key + 1);
+  }, []);
 
   const parsed: ParsedImport | null = useMemo(() => {
     if (!text.trim()) return null;
@@ -144,7 +165,9 @@ export function ImportPage(): JSX.Element {
 
   const submit = useCallback(
     async (mode: 'adopt' | 'draft'): Promise<void> => {
-      if (!planId || !canWrite || !parsed?.ok) return;
+      // 未确认当前计划是否有生效版本前，不提交任何导入或草稿写入。
+      if (!planId || !canWrite || !parsed?.ok || activeStatus !== 'ready') return;
+      if (mode === 'adopt' && activeVersionId !== null) return;
       const key = `${planId}:${parsed.trip.title}:${text.length}:${text.slice(0, 64)}`;
       if (mutationRef.current.key !== key) {
         mutationRef.current = { key, id: makeMutationId() };
@@ -170,7 +193,7 @@ export function ImportPage(): JSX.Element {
         setBusy(false);
       }
     },
-    [activeVersionId, canWrite, location, navigate, parsed, planId, services, text],
+    [activeStatus, activeVersionId, canWrite, location, navigate, parsed, planId, services, text],
   );
 
   return (
@@ -186,20 +209,59 @@ export function ImportPage(): JSX.Element {
       <div className="ta-import-body">
         <div className="ta-generate-ext">
         <ExternalAiSteps
-          steps={['粘贴或选择 JSON 文件', '校验并预览行程', activeVersionId ? '生成草稿并去确认' : '确认导入或先存草稿']}
+          steps={[
+            '粘贴或选择 JSON 文件',
+            '校验并预览行程',
+            activeStatus === 'loading'
+              ? '检查当前行程状态'
+              : activeStatus === 'error'
+                ? '重新检查当前行程后导入'
+                : activeVersionId
+                  ? '生成草稿并去确认'
+                  : '确认导入或先存草稿',
+          ]}
           active={busy ? 2 : parsed?.ok ? 1 : 0}
           testId="import-steps"
         />
+
+        {activeStatus === 'error' ? (
+          <Alert
+            severity="error"
+            role="alert"
+            data-testid="import-active-error"
+            action={
+              planId ? (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={retryActiveVersion}
+                  disabled={busy}
+                  data-testid="import-active-retry"
+                >
+                  重试
+                </Button>
+              ) : undefined
+            }
+          >
+            {activeError !== ''
+              ? `读取当前行程状态失败：${activeError}。请重试后再确认导入。`
+              : '读取当前行程状态失败，请重试后再确认导入。'}
+          </Alert>
+        ) : null}
 
         <Paper variant="outlined" className="ta-generate-block">
           <div className="ta-generate-block__head">
             <div>
               <div className="ta-generate-block__title">① 粘贴或选择行程 JSON</div>
-              <p className="ta-generate-block__hint">
+              <p className="ta-generate-block__hint" data-testid="import-active-hint">
                 粘贴外部 AI 按提示词生成的完整行程 JSON，或选择一个 <code>.json</code> 文件。
-                {activeLoaded && activeVersionId
-                  ? ' 当前计划已有行程：导入会先生成草稿，确认后再生效。'
-                  : ' 当前计划尚无行程：可直接确认导入。'}
+                {activeStatus === 'loading'
+                  ? ' 正在检查当前计划是否已有行程，确认前请稍候。'
+                  : activeStatus === 'error'
+                    ? ' 暂时无法确认当前计划是否已有行程，请重试后再导入。'
+                    : activeVersionId
+                      ? ' 当前计划已有行程：导入会先生成草稿，确认后再生效。'
+                      : ' 当前计划尚无行程：可直接确认导入。'}
               </p>
             </div>
           </div>
@@ -336,10 +398,10 @@ export function ImportPage(): JSX.Element {
       </div>
 
       <div className="ta-import-actionbar">
-        {!activeVersionId ? (
+        {activeStatus !== 'ready' || activeVersionId === null ? (
           <Button
             variant="contained"
-            disabled={!canWrite || busy || !parsed?.ok}
+            disabled={!canWrite || busy || !parsed?.ok || activeStatus !== 'ready'}
             onClick={() => void submit('adopt')}
             data-testid="import-adopt"
           >
@@ -348,7 +410,7 @@ export function ImportPage(): JSX.Element {
         ) : null}
         <Button
           variant={activeVersionId ? 'contained' : 'outlined'}
-          disabled={!canWrite || busy || !parsed?.ok}
+          disabled={!canWrite || busy || !parsed?.ok || activeStatus !== 'ready'}
           onClick={() => void submit('draft')}
           data-testid="import-save-draft"
         >

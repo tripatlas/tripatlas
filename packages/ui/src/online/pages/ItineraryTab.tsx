@@ -386,7 +386,7 @@ export function ItineraryTab({
                 variant="text"
                 color="inherit"
                 onClick={() => {
-                  void editing.keepLocal();
+                  void editing.keepLocal().catch(() => undefined);
                 }}
                 data-testid="itinerary-edit-keep-local"
               >

@@ -438,12 +438,25 @@ export function PlanWorkspaceLayout(): JSX.Element {
       resolver?.(true);
       return;
     }
+    const guard = leaveGuardRef.current;
+    if (!guard?.keepLocal) {
+      setConflictLeaveOpen(false);
+      resolver?.(false);
+      pushNotice({
+        id: 'leave-conflict-save-error',
+        tone: 'danger',
+        text: '无法保存本地修改，已留在当前页，请重试。',
+        autoHideMs: 0,
+      });
+      return;
+    }
     setResolvingConflict(true);
     try {
-      await leaveGuardRef.current?.keepLocal?.();
+      await guard.keepLocal();
       setConflictLeaveOpen(false);
       resolver?.(true);
     } catch {
+      // 保存失败、二次冲突或保存后仍有未保存改动：保留编辑器错误并阻止离开。
       setConflictLeaveOpen(false);
       resolver?.(false);
       pushNotice({

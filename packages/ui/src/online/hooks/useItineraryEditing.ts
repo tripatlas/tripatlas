@@ -129,7 +129,10 @@ export interface ItineraryEditing {
   conflict: ItineraryEditConflict | null;
   /** 显式解决冲突：采用远端最新生效行，丢弃本地未保存修改。 */
   useRemote: () => void;
-  /** 显式解决冲突：以最新生效行为基线，把本地修改重新保存为快照。 */
+  /**
+   * 显式解决冲突：以最新生效行为基线，把本地修改重新保存为快照。
+   * 保存失败、二次冲突或保存后仍有未保存改动时 reject，调用方不得据此放行离开。
+   */
   keepLocal: () => Promise<void>;
 }
 
@@ -580,13 +583,28 @@ export function useItineraryEditing(
 
   /** 显式保留本地修改：清除冲突态，以刚拉取的最新生效行为基线重新保存。 */
   const keepLocal = useCallback(async (): Promise<void> => {
-    if (!enabled || !conflictRef.current) return;
+    if (!enabled || !conflictRef.current) {
+      throw new Error(EDIT_CONFLICT_ERROR);
+    }
     conflictRef.current = false;
     failedRef.current = false;
     setConflict(null);
     setCanRetry(false);
     setError('');
     await runSaveRef.current();
+    // 只有保存成功、没有二次冲突且本地工作副本已与已保存内容一致时才允许调用方放行。
+    if (conflictRef.current) {
+      throw new Error(EDIT_CONFLICT_ERROR);
+    }
+    if (failedRef.current) {
+      throw new Error(EDIT_SNAPSHOT_ERROR);
+    }
+    if (workingFingerprintRef.current !== persistedFingerprintRef.current) {
+      failedRef.current = true;
+      setCanRetry(true);
+      setError(`${EDIT_SNAPSHOT_ERROR}：保存期间内容又有改动，请再次保存后再离开`);
+      throw new Error(EDIT_SNAPSHOT_ERROR);
+    }
   }, [enabled]);
 
   // 卸载只做标记，不自动保存：未保存修改由离开守卫在离开前确认。
