@@ -7,7 +7,7 @@
  * 冲突列表与共享 UI 都消费同一份规则，不在视图层复制授权矩阵。
  */
 import type { MemberRole } from '../types/ledger.js';
-import { hasCapability, type Capability } from '../permissions/index.js';
+import { hasCapability, isRoleHigherThan, type Capability } from '../permissions/index.js';
 
 export type RegisterAuthorizationKind =
   | 'plan'
@@ -21,7 +21,8 @@ export type RegisterAuthorizationReason =
   | 'capability_denied'
   | 'expense_not_own'
   | 'owner_member_immutable'
-  | 'owner_role_forbidden';
+  | 'owner_role_forbidden'
+  | 'role_not_higher';
 
 export interface RegisterAuthorizationDescriptor {
   kind: RegisterAuthorizationKind;
@@ -113,6 +114,35 @@ function resolvedValue(projection: RegisterAuthorizationProjection | undefined, 
   return item?.status === 'resolved' ? item.value : undefined;
 }
 
+/**
+ * 判断成员寄存器变更是否越级：操作者必须严格高于目标成员当前角色。
+ * 目标角色处于冲突或未解析状态时保守拒绝非 owner；owner 可继续走冲突解决，
+ * 其中写入 owner 角色仍由 `owner_role_forbidden` 拦截。
+ */
+export function memberRoleRestrictionReason(
+  projection: RegisterAuthorizationProjection | undefined,
+  memberId: string,
+  actorRole: MemberRole | null | undefined,
+): 'owner_member_immutable' | 'role_not_higher' | null {
+  const item = projection?.registers?.[`member/${memberId}/role`];
+  if (!item || item.status === 'absent') return null;
+  if (item.status === 'resolved') {
+    if (item.value === 'owner') return 'owner_member_immutable';
+    if (typeof item.value !== 'string' || !isRoleHigherThan(actorRole, item.value)) {
+      return 'role_not_higher';
+    }
+    return null;
+  }
+  if (actorRole === 'owner') return null;
+  if (item.status === 'conflict' && Array.isArray(item.candidates) && item.candidates.length > 0) {
+    const allLower = item.candidates.every(
+      (candidate) => typeof candidate.value === 'string' && isRoleHigherThan(actorRole, candidate.value),
+    );
+    return allLower ? null : 'role_not_higher';
+  }
+  return 'role_not_higher';
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -196,16 +226,20 @@ export function authorizeRegisterWriteForRole(input: RegisterAuthorizationInput)
       : { allowed: false, reason: 'capability_denied', capability, role };
   }
   if (kind === 'member') {
-    const existingRole = resolvedValue(input.projection, `member/${descriptor.entityId}/role`);
-    if (existingRole === 'owner') {
+    const restriction = memberRoleRestrictionReason(input.projection, descriptor.entityId!, role);
+    if (restriction === 'owner_member_immutable') {
       return { allowed: false, reason: 'owner_member_immutable', capability: 'member:manage', role };
     }
     if (field === 'role' && input.value === 'owner') {
       return { allowed: false, reason: 'owner_role_forbidden', capability: 'member:manage', role };
     }
-    return hasCapability(role, 'member:manage')
-      ? { allowed: true, capability: 'member:manage', role }
-      : { allowed: false, reason: 'capability_denied', capability: 'member:manage', role };
+    if (!hasCapability(role, 'member:manage')) {
+      return { allowed: false, reason: 'capability_denied', capability: 'member:manage', role };
+    }
+    if (restriction === 'role_not_higher') {
+      return { allowed: false, reason: 'role_not_higher', capability: 'member:manage', role };
+    }
+    return { allowed: true, capability: 'member:manage', role };
   }
   if (kind === 'itineraryVersion') {
     return hasCapability(role, 'itinerary:write')
@@ -283,6 +317,8 @@ export function unresolvableReasonText(reason: RegisterAuthorizationReason | nul
     case 'owner_member_immutable':
     case 'owner_role_forbidden':
       return '涉及拥有者角色迁移，需拥有者处理';
+    case 'role_not_higher':
+      return '涉及同级或更高角色成员，需更高角色成员处理';
     case 'invalid_register':
       return '无法识别该同步项，暂不能处理';
     default:

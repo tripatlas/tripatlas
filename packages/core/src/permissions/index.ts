@@ -154,3 +154,15 @@ export function capabilitiesOf(role: PlanRole): Capability[] {
 
 /** 角色层级权重（用于判断谁能管理谁）。 */
 export const ROLE_RANK: Readonly<Record<PlanRole, number>> = { owner: 3, admin: 2, participant: 1 };
+
+/** 判断操作者角色是否严格高于目标角色；未知角色一律返回 false（fail-closed）。 */
+export function isRoleHigherThan(
+  actorRole: MemberRole | null | undefined,
+  targetRole: string | null | undefined,
+): boolean {
+  if (typeof actorRole !== 'string' || typeof targetRole !== 'string') return false;
+  const ranks = ROLE_RANK as Readonly<Record<string, number | undefined>>;
+  const actorRank = ranks[actorRole];
+  const targetRank = ranks[targetRole];
+  return typeof actorRank === 'number' && typeof targetRank === 'number' && actorRank > targetRank;
+}

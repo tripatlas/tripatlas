@@ -64,6 +64,12 @@ export function authorizeRegisterWrite(
       '当前角色无权写入该寄存器',
     );
   }
+  if (result.reason === 'role_not_higher') {
+    throw AppError.forbidden(
+      { reason: 'role_not_higher', plan_id: planId, register },
+      '当前角色不能操作同级或更高角色的成员',
+    );
+  }
   throw AppError.forbidden(
     {
       reason: result.reason === 'invalid_register' ? 'invalid_register' : 'shared_sync_capability_denied',

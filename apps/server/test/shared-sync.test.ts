@@ -373,6 +373,36 @@ describe('共享计划同步 API', () => {
     ], 'test:admin')]);
     expect((adminPlan['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
 
+    // 共享同步写入成员寄存器受同一角色层级限制：admin 不能改同级 admin 或 owner，可改 participant。
+    const denyPeerProfile = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
+      { register: 'member/m_admin/profile', value: { displayName: '越权改名', seq: 1 } },
+    ], 'test:member-peer')]);
+    const denyPeerProfileResult = (denyPeerProfile['results'] as Array<Record<string, unknown>>)[0]!;
+    expect(denyPeerProfileResult['status']).toBe('rejected_permanent');
+    expect(denyPeerProfileResult['code']).toBe('FORBIDDEN');
+    expect((denyPeerProfileResult['details'] as Record<string, unknown>)['reason']).toBe('role_not_higher');
+
+    const denyPeerRole = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
+      { register: 'member/m_admin/role', value: 'participant' },
+    ], 'test:member-peer-role')]);
+    const denyPeerRoleResult = (denyPeerRole['results'] as Array<Record<string, unknown>>)[0]!;
+    expect(denyPeerRoleResult['status']).toBe('rejected_permanent');
+    expect(denyPeerRoleResult['code']).toBe('FORBIDDEN');
+    expect((denyPeerRoleResult['details'] as Record<string, unknown>)['reason']).toBe('role_not_higher');
+
+    const denyOwnerMember = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
+      { register: 'member/m_owner/profile', value: { displayName: '越权改拥有者', seq: 0 } },
+    ], 'test:member-owner')]);
+    const denyOwnerMemberResult = (denyOwnerMember['results'] as Array<Record<string, unknown>>)[0]!;
+    expect(denyOwnerMemberResult['status']).toBe('rejected_permanent');
+    expect(denyOwnerMemberResult['code']).toBe('FORBIDDEN');
+    expect((denyOwnerMemberResult['details'] as Record<string, unknown>)['reason']).toBe('owner_member_immutable');
+
+    const allowLowerMember = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
+      { register: 'member/m_part/profile', value: { displayName: '参与者改名', seq: 2 } },
+    ], 'test:member-lower')]);
+    expect((allowLowerMember['results'] as Array<Record<string, unknown>>)[0]!['status']).toBe('accepted');
+
     // 所有者创建由自己付款的账单。
     const ownerExpense = await push(adminDevice, [pushOp(libraryId, 'm_admin', [
       { register: 'expense/exp_owner_1/revision', value: expenseRevision('m_owner', 12_000, '所有者午餐') },
@@ -414,6 +444,30 @@ describe('共享计划同步 API', () => {
     expect(planRegisters['expense/exp_part_1/revision']).toBeTruthy();
     expect(planRegisters['expense/exp_owner_1/revision']).toBeTruthy();
     expect(planRegisters[planRegisterPath('notes')]).toBeTruthy();
+    const memberEntries = (register: string): Array<{ value?: unknown }> =>
+      (planRegisters[register] as Array<{ value?: unknown }>) ?? [];
+    const adminProfileEntries = memberEntries('member/m_admin/profile');
+    expect(adminProfileEntries.length).toBeGreaterThan(0);
+    expect(
+      adminProfileEntries.every(
+        (entry) => (entry.value as { displayName?: string } | undefined)?.displayName === '共享管理员',
+      ),
+    ).toBe(true);
+    const adminRoleEntries = memberEntries('member/m_admin/role');
+    expect(adminRoleEntries.length).toBeGreaterThan(0);
+    expect(adminRoleEntries.every((entry) => entry.value === 'admin')).toBe(true);
+    const ownerProfileEntries = memberEntries('member/m_owner/profile');
+    expect(ownerProfileEntries.length).toBeGreaterThan(0);
+    expect(
+      ownerProfileEntries.every(
+        (entry) => (entry.value as { displayName?: string } | undefined)?.displayName === '共享所有者',
+      ),
+    ).toBe(true);
+    expect(
+      memberEntries('member/m_part/profile').some(
+        (entry) => (entry.value as { displayName?: string } | undefined)?.displayName === '参与者改名',
+      ),
+    ).toBe(true);
   });
 
   it('共享附件按成员身份上传下载，并在附件写入后建立可读引用', async () => {

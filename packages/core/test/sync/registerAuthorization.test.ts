@@ -54,6 +54,74 @@ describe('register authorization pure rules', () => {
     expect(authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'member/m2/profile' })).toMatchObject({ allowed: false, reason: 'capability_denied' });
   });
 
+  it('rejects member management at or above the actor role and allows only strict higher roles', () => {
+    const actorMemberId = 'm-actor';
+    const adminTarget = projection({ 'member/m-peer/role': { status: 'resolved', value: 'admin' } });
+    const participantTarget = projection({ 'member/m-part/role': { status: 'resolved', value: 'participant' } });
+    const ownerTarget = projection({ 'member/m-owner/role': { status: 'resolved', value: 'owner' } });
+
+    for (const register of ['member/m-peer/profile', 'member/m-peer/role', 'member/m-peer/lifecycle']) {
+      expect(
+        authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register, value: 'participant', projection: adminTarget }),
+      ).toMatchObject({ allowed: false, reason: 'role_not_higher', capability: 'member:manage' });
+      expect(
+        authorizeRegisterWriteForRole({ role: 'owner', actorMemberId, register, value: 'participant', projection: adminTarget }),
+      ).toMatchObject({ allowed: true });
+    }
+    expect(
+      authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'member/m-admin/role', value: 'participant', projection: projection({ 'member/m-admin/role': { status: 'resolved', value: 'admin' } }) }),
+    ).toMatchObject({ allowed: false, reason: 'role_not_higher' });
+    expect(
+      authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'member/m-part/profile', value: { displayName: '新名字', seq: 2 }, projection: participantTarget }),
+    ).toMatchObject({ allowed: true });
+    expect(
+      authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'member/m-part/role', value: 'admin', projection: participantTarget }),
+    ).toMatchObject({ allowed: true });
+    expect(
+      authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'member/m-owner/profile', projection: ownerTarget }),
+    ).toMatchObject({ allowed: false, reason: 'owner_member_immutable' });
+    expect(
+      authorizeRegisterWriteForRole({ role: 'owner', actorMemberId, register: 'member/m-owner/profile', projection: ownerTarget }),
+    ).toMatchObject({ allowed: false, reason: 'owner_member_immutable' });
+    expect(
+      authorizeRegisterWriteForRole({ role: 'participant', actorMemberId, register: 'member/m-peer/profile', projection: adminTarget }),
+    ).toMatchObject({ allowed: false, reason: 'capability_denied' });
+  });
+
+  it('resolves member role conflicts conservatively for non-owners and lets owner choose via role write rules', () => {
+    const actorMemberId = 'm-actor';
+    const mixedConflict = projection({
+      'member/m-peer/role': {
+        status: 'conflict',
+        candidates: [{ value: 'admin' }, { value: 'participant' }],
+      },
+    });
+    const lowerConflict = projection({
+      'member/m-peer/role': {
+        status: 'conflict',
+        candidates: [{ value: 'participant' }, { value: 'participant' }],
+      },
+    });
+    const ownerConflict = projection({
+      'member/m-owner/role': {
+        status: 'conflict',
+        candidates: [{ value: 'owner' }, { value: 'participant' }],
+      },
+    });
+    const emptyConflict = projection({ 'member/m-peer/role': { status: 'conflict', candidates: [] } });
+
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'member/m-peer/role', projection: mixedConflict })).toMatchObject({ allowed: false, reason: 'role_not_higher' });
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'member/m-peer/role', projection: lowerConflict })).toMatchObject({ allowed: true });
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'member/m-peer/role', projection: emptyConflict })).toMatchObject({ allowed: false, reason: 'role_not_higher' });
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'member/m-peer/role', projection: projection({ 'member/m-peer/role': { status: 'conflict' } }) })).toMatchObject({ allowed: false, reason: 'role_not_higher' });
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'member/m-peer/role', projection: projection({ 'member/m-peer/role': { status: 'absent' } }) })).toMatchObject({ allowed: true });
+    expect(canResolveRegisterAsRole({ role: 'admin', actorMemberId, register: 'member/m-peer/role', projection: projection({ 'member/m-peer/role': { status: 'pending' } }) })).toMatchObject({ allowed: false, reason: 'role_not_higher' });
+    expect(authorizeRegisterWriteForRole({ role: 'admin', actorMemberId, register: 'member/m-peer/role', value: 'participant', projection: mixedConflict })).toMatchObject({ allowed: false, reason: 'role_not_higher' });
+    expect(canResolveRegisterAsRole({ role: 'owner', actorMemberId, register: 'member/m-owner/lifecycle', projection: ownerConflict })).toMatchObject({ allowed: true });
+    expect(authorizeRegisterWriteForRole({ role: 'owner', actorMemberId, register: 'member/m-owner/role', value: 'owner', projection: ownerConflict })).toMatchObject({ allowed: false, reason: 'owner_role_forbidden' });
+    expect(authorizeRegisterWriteForRole({ role: 'owner', actorMemberId, register: 'member/m-owner/role', value: 'participant', projection: ownerConflict })).toMatchObject({ allowed: true });
+  });
+
   it('enforces participant ownership for existing expenses and their attachments', () => {
     const actorMemberId = 'm-participant';
     const ownRecord = { payerId: 'm-participant', attachmentIds: ['a1'] };
@@ -176,6 +244,7 @@ describe('register authorization pure rules', () => {
     expect(unresolvableReasonText('expense_not_own')).toContain('付款');
     expect(unresolvableReasonText('capability_denied')).toContain('无权');
     expect(unresolvableReasonText('owner_member_immutable')).toContain('拥有者');
+    expect(unresolvableReasonText('role_not_higher')).toContain('同级或更高');
     expect(unresolvableReasonText('invalid_register')).toContain('无法识别');
     expect(unresolvableReasonText(undefined)).toContain('无权');
   });

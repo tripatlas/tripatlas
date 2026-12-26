@@ -1370,6 +1370,330 @@ describe('绑定计划命令层 · 协作角色权限', () => {
     expect(adminUpdateOwnerExpense.status).toBe(200);
   });
 
+  it('成员更新、移除与解绑按角色层级限制，同级管理员不可互相操作', async () => {
+    const owner = await registerUser(harness, 'level-owner@example.com', 'password-123', '层级所有者');
+    const { planId, ownerMemberId } = await createPlan(harness, owner.token, '角色层级计划');
+    await seedBoundPlan(harness, owner.userId, planId, ownerMemberId);
+    const admin = await addCollaborator(planId, {
+      memberId: 'm_level_admin',
+      role: 'admin',
+      email: 'level-admin@example.com',
+      name: '层级管理员',
+      seq: 1,
+    });
+
+    const command = (
+      token: string,
+      name: string,
+      payload: Record<string, unknown>,
+      baseRevisionId: string,
+    ) =>
+      harness
+        .request()
+        .post(`/api/plans/${planId}/sync-commands`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ command: name, payload, base_revision_id: baseRevisionId });
+    const currentRevision = async (): Promise<string> =>
+      String(await getPlanRevision(harness, owner.token, planId));
+
+    const peerAdded = await command(
+      admin.token,
+      'member.add',
+      { display_name: '同级管理员', role: 'admin' },
+      await currentRevision(),
+    );
+    expect(peerAdded.status).toBe(200);
+    const peerAdminId = String(peerAdded.body['member_id']);
+
+    const partAdded = await command(
+      admin.token,
+      'member.add',
+      { display_name: '普通成员', role: 'participant' },
+      await currentRevision(),
+    );
+    expect(partAdded.status).toBe(200);
+    const participantId = String(partAdded.body['member_id']);
+
+    const peerUpdate = await command(
+      admin.token,
+      'member.update',
+      { member_id: peerAdminId, display_name: '越级改名' },
+      await currentRevision(),
+    );
+    expect(peerUpdate.status).toBe(403);
+    expect(peerUpdate.body['error']['code']).toBe('FORBIDDEN');
+    expect(peerUpdate.body['error']['details']).toMatchObject({
+      reason: 'role_not_higher',
+      member_id: peerAdminId,
+    });
+
+    const peerRemove = await command(
+      admin.token,
+      'member.remove',
+      { member_id: peerAdminId },
+      await currentRevision(),
+    );
+    expect(peerRemove.status).toBe(403);
+    expect(peerRemove.body['error']['details']['reason']).toBe('role_not_higher');
+
+    const peerUnlink = await command(
+      admin.token,
+      'member.unlink',
+      { member_id: peerAdminId },
+      await currentRevision(),
+    );
+    expect(peerUnlink.status).toBe(403);
+    expect(peerUnlink.body['error']['details']['reason']).toBe('role_not_higher');
+
+    const peerRow = await harness.db.query<{ role: string; display_name: string; status: string }>(
+      'SELECT role, display_name, status FROM plan_members WHERE plan_id = ? AND member_id = ?',
+      [planId, peerAdminId],
+    );
+    expect(peerRow.rows[0]).toEqual({ role: 'admin', display_name: '同级管理员', status: 'active' });
+
+    // admin 可管理 participant；把 participant 提升为 admin 后再次操作即受同级限制。
+    const partUpdate = await command(
+      admin.token,
+      'member.update',
+      { member_id: participantId, display_name: '参与者改名' },
+      await currentRevision(),
+    );
+    expect(partUpdate.status).toBe(200);
+
+    const partPromote = await command(
+      admin.token,
+      'member.update',
+      { member_id: participantId, role: 'admin' },
+      await currentRevision(),
+    );
+    expect(partPromote.status).toBe(200);
+
+    const promotedUpdate = await command(
+      admin.token,
+      'member.update',
+      { member_id: participantId, display_name: '再次越级' },
+      await currentRevision(),
+    );
+    expect(promotedUpdate.status).toBe(403);
+    expect(promotedUpdate.body['error']['details']['reason']).toBe('role_not_higher');
+
+    const promotedRemove = await command(
+      admin.token,
+      'member.remove',
+      { member_id: participantId },
+      await currentRevision(),
+    );
+    expect(promotedRemove.status).toBe(403);
+    expect(promotedRemove.body['error']['details']['reason']).toBe('role_not_higher');
+
+    // owner 可管理 admin；把成员降回 participant 后 admin 又可管理。
+    const ownerDemote = await command(
+      owner.token,
+      'member.update',
+      { member_id: participantId, role: 'participant' },
+      await currentRevision(),
+    );
+    expect(ownerDemote.status).toBe(200);
+
+    const partUpdateAgain = await command(
+      admin.token,
+      'member.update',
+      { member_id: participantId, display_name: '降级后改名' },
+      await currentRevision(),
+    );
+    expect(partUpdateAgain.status).toBe(200);
+
+    const ownerUnlink = await command(
+      owner.token,
+      'member.unlink',
+      { member_id: peerAdminId },
+      await currentRevision(),
+    );
+    expect(ownerUnlink.status).toBe(200);
+
+    const ownerRemove = await command(
+      owner.token,
+      'member.remove',
+      { member_id: participantId },
+      await currentRevision(),
+    );
+    expect(ownerRemove.status).toBe(200);
+
+    const ownerSelfRemove = await command(
+      owner.token,
+      'member.remove',
+      { member_id: ownerMemberId },
+      await currentRevision(),
+    );
+    expect(ownerSelfRemove.status).toBe(409);
+    expect(ownerSelfRemove.body['error']['details']['reason']).toBe('owner_member_protected');
+  });
+
+  it('成员冲突列表与解决沿用角色层级授权：admin 不可解决同级管理员冲突，owner 可解决', async () => {
+    const owner = await registerUser(harness, 'level-conflict-owner@example.com', 'password-123', '层级冲突所有者');
+    const { planId, ownerMemberId } = await createPlan(harness, owner.token, '成员冲突层级计划');
+    await seedBoundPlan(harness, owner.userId, planId, ownerMemberId);
+    const admin = await addCollaborator(planId, {
+      memberId: 'm_level_conflict_admin',
+      role: 'admin',
+      email: 'level-conflict-admin@example.com',
+      name: '冲突管理员',
+      seq: 1,
+    });
+
+    const command = (
+      token: string,
+      name: string,
+      payload: Record<string, unknown>,
+      baseRevisionId: string,
+    ) =>
+      harness
+        .request()
+        .post(`/api/plans/${planId}/sync-commands`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ command: name, payload, base_revision_id: baseRevisionId });
+    const currentRevision = async (): Promise<string> =>
+      String(await getPlanRevision(harness, owner.token, planId));
+
+    const added = await command(
+      owner.token,
+      'member.add',
+      { display_name: '待冲突管理员', role: 'admin' },
+      await currentRevision(),
+    );
+    expect(added.status).toBe(200);
+    const targetMemberId = String(added.body['member_id']);
+    const seqRow = await harness.db.query<{ seq: number }>(
+      'SELECT seq FROM plan_members WHERE plan_id = ? AND member_id = ?',
+      [planId, targetMemberId],
+    );
+    const seq = Number(seqRow.rows[0]?.seq);
+
+    const firstUpdate = await command(
+      owner.token,
+      'member.update',
+      { member_id: targetMemberId, display_name: '候选甲' },
+      await currentRevision(),
+    );
+    expect(firstUpdate.status).toBe(200);
+
+    const profileRegister = `member/${targetMemberId}/profile`;
+    const now = nowIso();
+    await harness.db.transaction(async (tx) => {
+      const repo = new SyncLibraryRepository(tx);
+      const binding = await repo.findBindingByPlan(planId);
+      if (!binding) throw new Error('missing binding');
+      const library = await repo.lockLibrary(binding.library_id);
+      if (!library) throw new Error('missing library');
+      const stateRow = await repo.findState(library.id);
+      const state = JSON.parse(String(stateRow?.state_json)) as MergeState;
+      const remoteOp: SyncOp = authorOp({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        mergeRulesVersion: SYNC_MERGE_RULES_VERSION,
+        libraryId: library.id,
+        planId,
+        replicaId: 'remote:member-profile',
+        replicaSeq: 1,
+        actorMemberId: ownerMemberId,
+        writes: [{ register: profileRegister, value: { displayName: '候选乙', seq } }],
+        knowledge: { frontier: {}, sparse: [] },
+        maxLamport: state.maxLamport,
+      });
+      expect(applyOp(state, remoteOp).status).toBe('applied');
+      const { librarySeq, epoch } = await repo.allocateLibrarySeq(library.id, now);
+      await repo.insertOp({
+        libraryId: library.id,
+        librarySeq,
+        opId: remoteOp.opId,
+        planId,
+        replicaId: remoteOp.replicaId,
+        replicaSeq: remoteOp.replicaSeq,
+        lamport: remoteOp.lamport,
+        actorMemberId: remoteOp.actorMemberId,
+        actorUserId: owner.userId,
+        deviceId: 'device-a',
+        opType: 'remote',
+        payloadHash: remoteOp.payloadHash,
+        payloadJson: JSON.stringify(remoteOp),
+        createdAt: now,
+      });
+      const conflicts = listConflicts(state).filter(
+        (conflict) => conflict.planId === planId && conflict.register === profileRegister,
+      );
+      expect(conflicts).toHaveLength(1);
+      await repo.replaceConflicts(
+        library.id,
+        planId,
+        listConflicts(state)
+          .filter((conflict) => conflict.planId === planId)
+          .map((conflict) => ({
+            conflictId: conflict.conflictId,
+            register: conflict.register,
+            candidates: conflict.candidates,
+          })),
+        now,
+      );
+      await repo.upsertState({
+        libraryId: library.id,
+        epoch,
+        librarySeq,
+        stateJson: JSON.stringify(state),
+        now,
+      });
+      await materializeServerPlanProjection(tx, projectPlan(state, planId), {
+        now,
+        fallbackOwnerUserId: owner.userId,
+        libraryId: library.id,
+      });
+    });
+
+    const adminList = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/conflicts`)
+      .set('Authorization', `Bearer ${admin.token}`);
+    expect(adminList.status).toBe(200);
+    const adminConflict = (adminList.body['conflicts'] as Array<Record<string, unknown>>).find(
+      (item) => item['register'] === profileRegister,
+    );
+    expect(adminConflict).toBeTruthy();
+    expect(adminConflict!['resolvable']).toBe(false);
+    expect(adminConflict!['unresolvable_reason']).toBe('role_not_higher');
+    expect(adminConflict!['unresolvable_reason_text']).toContain('同级或更高');
+    const conflictId = String(adminConflict!['conflict_id']);
+    const chosenOpId = String(((adminConflict!['candidates'] as Array<{ opId: string }>)[0])?.opId);
+
+    const adminResolve = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands/conflicts/${conflictId}/resolve`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ chosen_candidate_id: chosenOpId });
+    expect(adminResolve.status).toBe(403);
+    expect(adminResolve.body['error']['code']).toBe('FORBIDDEN');
+    expect(adminResolve.body['error']['details']).toMatchObject({
+      reason: 'role_not_higher',
+      register: profileRegister,
+    });
+
+    const ownerList = await harness
+      .request()
+      .get(`/api/plans/${planId}/sync-commands/conflicts`)
+      .set('Authorization', `Bearer ${owner.token}`);
+    expect(ownerList.status).toBe(200);
+    const ownerConflict = (ownerList.body['conflicts'] as Array<Record<string, unknown>>).find(
+      (item) => item['register'] === profileRegister,
+    );
+    expect(ownerConflict).toBeTruthy();
+    expect(ownerConflict!['resolvable']).toBe(true);
+
+    const ownerResolve = await harness
+      .request()
+      .post(`/api/plans/${planId}/sync-commands/conflicts/${conflictId}/resolve`)
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ chosen_candidate_id: chosenOpId });
+    expect(ownerResolve.status).toBe(200);
+    expect(ownerResolve.body['resolved']).toBe(true);
+  });
+
   it('冲突解决按目标寄存器复用写入权限，禁止仅 itinerary:write 覆盖 owner 专属寄存器', async () => {
     const owner = await registerUser(harness, 'conflict-owner@example.com', 'password-123', '冲突所有者');
     const { planId, ownerMemberId } = await createPlan(harness, owner.token, '冲突权限计划');

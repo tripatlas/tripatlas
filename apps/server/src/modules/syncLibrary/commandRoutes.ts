@@ -74,7 +74,11 @@ import type { MemberRepository } from '../members/repository.js';
 import { derivePlanBaseline } from './boundBaseline.js';
 import { executeBoundCommand, type BoundCommandActor, type BoundCommandContext, type BoundCommandOutput } from './commandRunner.js';
 import { authorizeRegisterWrite } from './registerAuthorization.js';
-import { canResolveRegisterAsRole, unresolvableReasonText } from '@tripatlas/core/sync';
+import {
+  canResolveRegisterAsRole,
+  memberRoleRestrictionReason,
+  unresolvableReasonText,
+} from '@tripatlas/core/sync';
 import { loadState } from './syncApi.js';
 import { phaseSchema } from '../itinerary/phaseSchema.js';
 import { hasCapability } from '../../lib/capabilities.js';
@@ -1510,13 +1514,22 @@ function buildMemberAdd(ctx: BoundCommandContext, payload: z.infer<typeof member
   };
 }
 
-function requireMutableMember(projection: PlanProjection, memberId: string): void {
+function requireMutableMember(
+  projection: PlanProjection,
+  memberId: string,
+  actorRole?: MemberRole,
+): void {
   const profile = getProjectedRegister(projection, memberRegisterPath(memberId, 'profile'));
   const role = getProjectedRegister(projection, memberRegisterPath(memberId, 'role'));
   if (profile.status === 'absent' && role.status === 'absent') {
     throw new AppError(404, 'NOT_FOUND', { reason: 'member_not_found', member_id: memberId }, '成员不存在');
   }
-  if (role.status === 'resolved' && role.value === 'owner') {
+  const restriction =
+    actorRole === undefined ? null : memberRoleRestrictionReason(projection, memberId, actorRole);
+  if (
+    restriction === 'owner_member_immutable' ||
+    (actorRole === undefined && role.status === 'resolved' && role.value === 'owner')
+  ) {
     throw new AppError(
       409,
       'CONFLICT',
@@ -1524,10 +1537,16 @@ function requireMutableMember(projection: PlanProjection, memberId: string): voi
       '绑定账号的 owner 成员不能通过匿名成员命令修改',
     );
   }
+  if (restriction === 'role_not_higher') {
+    throw AppError.forbidden(
+      { reason: 'role_not_higher', member_id: memberId },
+      '不能操作同级或更高角色的成员',
+    );
+  }
 }
 
 function buildMemberUpdate(ctx: BoundCommandContext, payload: z.infer<typeof memberUpdatePayloadSchema>) {
-  requireMutableMember(ctx.projection, payload.member_id);
+  requireMutableMember(ctx.projection, payload.member_id, ctx.memberRole);
   if (payload.display_name === undefined && payload.seq === undefined && payload.role === undefined) {
     throw AppError.validation({ fields: { _root: '至少提供一个要更新的字段' } }, '命令参数校验失败');
   }
@@ -1565,7 +1584,7 @@ function buildMemberUpdate(ctx: BoundCommandContext, payload: z.infer<typeof mem
 }
 
 function buildMemberRemove(ctx: BoundCommandContext, payload: z.infer<typeof memberRemovePayloadSchema>) {
-  requireMutableMember(ctx.projection, payload.member_id);
+  requireMutableMember(ctx.projection, payload.member_id, ctx.memberRole);
   return {
     writes: [
       {
@@ -1596,7 +1615,7 @@ function buildMemberLeave(ctx: BoundCommandContext) {
 }
 
 function buildMemberUnlink(ctx: BoundCommandContext, payload: z.infer<typeof memberUnlinkPayloadSchema>) {
-  requireMutableMember(ctx.projection, payload.member_id);
+  requireMutableMember(ctx.projection, payload.member_id, ctx.memberRole);
   const prefix = `member/${escapePathSegment(payload.member_id)}`;
   const projected = getProjectedRegister(ctx.projection, memberRegisterPath(payload.member_id, 'profile'));
   if (projected.status !== 'resolved') {

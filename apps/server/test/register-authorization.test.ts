@@ -138,4 +138,65 @@ describe('服务端寄存器授权与冲突可解决性一致性', () => {
     });
     expect(ownExpense.allowed).toBe(true);
   });
+
+  it('拒绝同级或更高角色成员写入并返回 role_not_higher 详情', () => {
+    const peerAdminProjection = {
+      planId: 'plan-auth',
+      registers: {
+        'member/m-peer/role': { status: 'resolved', value: 'admin' },
+      },
+      conflicts: [],
+      resolvedValues: {},
+      lifecycle: 'alive',
+      deleted: false,
+      activeVersionId: null,
+      activeVersionStatus: 'none',
+    } as unknown as PlanProjection;
+    let thrown: unknown = null;
+    try {
+      authorizeRegisterWrite(
+        'plan-auth',
+        'admin',
+        'm-actor',
+        peerAdminProjection,
+        [],
+        'member/m-peer/profile',
+        { displayName: '越级修改', seq: 2 },
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AppError);
+    const appError = thrown as AppError;
+    expect(appError.status).toBe(403);
+    expect(appError.code).toBe('FORBIDDEN');
+    expect(appError.details.reason).toBe('role_not_higher');
+    expect(appError.details.plan_id).toBe('plan-auth');
+    expect(appError.details.register).toBe('member/m-peer/profile');
+
+    expect(() =>
+      authorizeRegisterWrite(
+        'plan-auth',
+        'admin',
+        'm-actor',
+        peerAdminProjection,
+        [],
+        'member/m-peer/role',
+        'owner',
+      ),
+    ).toThrowError(AppError);
+    try {
+      authorizeRegisterWrite(
+        'plan-auth',
+        'owner',
+        'm-actor',
+        peerAdminProjection,
+        [],
+        'member/m-peer/role',
+        'participant',
+      );
+    } catch {
+      throw new Error('owner 应可管理 admin 成员');
+    }
+  });
 });

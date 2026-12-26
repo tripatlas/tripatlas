@@ -17,7 +17,7 @@ import { writeAudit } from '../../lib/audit.js';
 import { newShareToken, sha256 } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { newId, nowIso } from '../../lib/ids.js';
-import { hasCapability, ROLE_RANK, type PlanRole } from '../../lib/capabilities.js';
+import { hasCapability, isRoleHigherThan, type PlanRole } from '../../lib/capabilities.js';
 import type { Logger } from '../../logger.js';
 import type { ExpenseRepository } from '../expenses/repository.js';
 import { getMemberBalance } from '../expenses/service.js';
@@ -424,7 +424,7 @@ export async function updateMemberRole(
         if (target.role === 'owner') {
           throw AppError.forbidden({ reason: 'cannot_change_owner' }, 'owner 的角色不可被直接修改');
         }
-        if (ROLE_RANK[ctx.memberRole] <= ROLE_RANK[target.role] && ctx.memberRole !== 'owner') {
+        if (!isRoleHigherThan(ctx.memberRole, target.role)) {
           throw AppError.forbidden({ reason: 'role_not_higher' }, '不能修改角色不低于自己的成员');
         }
         const before = { role: target.role };
@@ -463,7 +463,7 @@ export async function updateMemberRole(
   if (target.role === 'owner') {
     throw AppError.forbidden({ reason: 'cannot_change_owner' }, 'owner 的角色不可被直接修改');
   }
-  if (ROLE_RANK[role] <= ROLE_RANK[target.role] && role !== 'owner') {
+  if (!isRoleHigherThan(role, target.role)) {
     throw AppError.forbidden({ reason: 'role_not_higher' }, '不能修改角色不低于自己的成员');
   }
 
@@ -521,7 +521,7 @@ export async function removeMember(
   if (target.role === 'owner') {
     throw AppError.forbidden({ reason: 'cannot_remove_owner' }, 'owner 不可被移除');
   }
-  if (ROLE_RANK[role] <= ROLE_RANK[target.role] && role !== 'owner') {
+  if (!isRoleHigherThan(role, target.role)) {
     throw AppError.forbidden({ reason: 'role_not_higher' }, '不能移除角色不低于自己的成员');
   }
 
@@ -584,7 +584,7 @@ export async function removeMember(
         if (fresh.role === 'owner') {
           throw AppError.forbidden({ reason: 'cannot_remove_owner' }, 'owner 不可被移除');
         }
-        if (ROLE_RANK[ctx.memberRole] <= ROLE_RANK[fresh.role] && ctx.memberRole !== 'owner') {
+        if (!isRoleHigherThan(ctx.memberRole, fresh.role)) {
           throw AppError.forbidden({ reason: 'role_not_higher' }, '不能移除角色不低于自己的成员');
         }
         const reason = unsettled ? '成员尚有未结清余额，已二次确认移除' : null;
@@ -817,7 +817,7 @@ export async function unlinkAccountMember(
   if (target.role === 'owner') {
     throw AppError.forbidden({ reason: 'cannot_unlink_owner' }, '所有者成员不能解绑账号，请先转移所有权');
   }
-  if (ROLE_RANK[role] <= ROLE_RANK[target.role] && role !== 'owner') {
+  if (!isRoleHigherThan(role, target.role)) {
     throw AppError.forbidden({ reason: 'role_not_higher' }, '不能解绑角色不低于自己的成员');
   }
   if (target.user_id === null) {

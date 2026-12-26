@@ -12,7 +12,6 @@
 
 ### 服务端安全与权限
 
-- [ ] `[P1]` 命令层成员 update/remove/unlink 与冲突解决复用共享角色层级授权，禁止操作同级或更高角色：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`commandRunner.ts`、`packages/core/src/sync/registerAuthorization.ts`。
 - [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
 - [ ] `[P2]` 超管白名单来源区分并回收移出项（保留最后超管保护）；默认管理员明确一次性引导语义或启动告警，口令下限提高：`apps/server/src/modules/admin/service.ts`、`modules/auth/seedAdmin.ts`、`src/config.ts`、`index.ts`。
 - [ ] `[P2]` 同步附件上传增加魔数/内容类型校验，不仅信任客户端声明：`apps/server/src/modules/syncLibrary/syncApi.ts`、`sharedSync.ts`、`commandRoutes.ts`。

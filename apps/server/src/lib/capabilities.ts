@@ -9,6 +9,7 @@ export {
   ROLE_RANK,
   capabilitiesOf,
   hasCapability,
+  isRoleHigherThan,
   type Capability,
   type PlanRole,
 } from '@tripatlas/core/permissions';
