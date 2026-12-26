@@ -152,17 +152,23 @@ export async function saveReceipts(
       let expectedRevision: number | null = null;
       let orderedProjection: string[] = [];
       if (expenseId) {
-        const found = await tx.query<{ receipts_json: string | null; revision: number; payer_id: string }>(
-          'SELECT receipts_json, revision, payer_id FROM expenses WHERE plan_id = ? AND id = ? AND deleted_at IS NULL',
+        const found = await tx.query<{ receipts_json: string | null; revision: number }>(
+          'SELECT receipts_json, revision FROM expenses WHERE plan_id = ? AND id = ? AND deleted_at IS NULL',
           [planId, expenseId],
         );
         const expense = found.rows[0];
         if (!expense) throw AppError.notFound('关联的账单不存在');
-        if (role === 'participant' && expense.payer_id !== memberId) {
-          throw AppError.forbidden(
-            { capability: 'expense:create', reason: 'not_own_expense', expense_id: expenseId },
-            '参与者只能为自己付款的账单上传票据',
+        if (role === 'participant') {
+          const payerRows = await tx.query<{ payer_id: string }>(
+            'SELECT payer_id FROM expenses WHERE plan_id = ? AND id = ? AND deleted_at IS NULL',
+            [planId, expenseId],
           );
+          if (payerRows.rows[0]?.payer_id !== memberId) {
+            throw AppError.forbidden(
+              { capability: 'expense:create', reason: 'not_own_expense', expense_id: expenseId },
+              '参与者只能为自己付款的账单上传票据',
+            );
+          }
         }
         const existing = parseReceiptIds(expense.receipts_json);
         const existingRows = await tx.query<{ id: string }>(
