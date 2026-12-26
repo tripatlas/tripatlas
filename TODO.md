@@ -50,10 +50,8 @@
 ### 移动端与原生
 
 - [ ] `[P2]` 冒烟脚本所有 `pm clear`/写入/安装入口统一校验模拟器（`ro.kernel.qemu`），真机需显式 `--allow-real-device`：`apps/mobile/scripts/device-smoke.mjs`、`layout-smoke.mjs`、`sync-https-smoke.mjs`。
-- [ ] `[P3]` 修正社区 SQLite 文案：将“支持 SQLCipher/社区插件 SQLCipher 9.0.0”改为“社区 SQLite 插件（未启用加密）”，不接入 SQLCipher 或 AndroidKeyStore（本地数据库加密见「暂不纳入当前方案」）：`apps/mobile/src/adapters/communityDriver.ts`、`apps/mobile/src/services.ts`。
 - [ ] `[P2]` `tripatlas://` 绑定确认页完整展示服务器 scheme+host（必要时指纹），长期迁移 HTTPS App Links：`apps/mobile/src/appHandoff.ts`、`AndroidManifest.xml`。
 - [ ] `[P2]` SQLite 回退插件补齐无参写入 `changes` 与 REPLACE `lastInsertRowid` 契约：`TriAtlasSqlitePlugin.java`。
-- [ ] `[P2]` 固定 Gradle wrapper 分发 SHA-256：`apps/mobile/android/gradle/wrapper/gradle-wrapper.properties`。
 - [ ] `[P2]` `check-release-secrets` 覆盖所有 `VITE_*` 敏感键名与 APK/AAB 内 `resources.arsc`/`classes*.dex` 等条目：`apps/mobile/scripts/check-release-secrets.mjs`。
 
 ### 发布、部署与 CI

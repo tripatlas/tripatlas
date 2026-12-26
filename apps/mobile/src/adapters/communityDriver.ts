@@ -57,7 +57,7 @@ export interface CommunitySqliteConnection {
  */
 const sharedConnection = new SQLiteConnection(CapacitorSQLite);
 
-/** 社区 SQLite 驱动（@capacitor-community/sqlite 9.0.0，支持 SQLCipher）。 */
+/** 社区 SQLite 驱动（@capacitor-community/sqlite 9.0.0，未启用加密）。 */
 export function createCommunitySqliteDriver(
   database: string,
   connection: CommunitySqliteConnection = sharedConnection,

@@ -406,7 +406,7 @@ export async function createMobileServices(log: (line: string) => void): Promise
       },
       {
         id: 'community',
-        label: '社区插件 SQLCipher 9.0.0',
+        label: '社区 SQLite 插件（未启用加密）',
         run: async () => {
           const backupName = `backup_community_${Date.now()}`;
           const { path } = await NativeSqlite.databasePath({ name: 'contract_community' });
