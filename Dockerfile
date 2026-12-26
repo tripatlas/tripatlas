@@ -9,8 +9,10 @@
 #   腾讯：--build-arg VITE_TENCENT_KEY=xxx
 # ============================================================================
 
+# 基础镜像固定 multi-arch digest（node:24-bookworm-slim），避免上游标签漂移；
+# 升级 Node 时需同步验证并更新 builder 与 runtime 两处 digest。
 # ─────────────────────────── builder ───────────────────────────
-FROM node:24-bookworm-slim AS builder
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS builder
 WORKDIR /build
 
 COPY package.json package-lock.json tsconfig.base.json ./
@@ -42,7 +44,7 @@ RUN npm run build --workspace=@tripatlas/server \
  && npm run build --workspace=@tripatlas/web
 
 # ─────────────────────────── runtime ───────────────────────────
-FROM node:24-bookworm-slim AS runtime
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 

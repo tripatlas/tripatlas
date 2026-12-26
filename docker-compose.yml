@@ -17,6 +17,8 @@
 # 由 POSTGRES_USER / POSTGRES_PASSWORD_ENCODED / POSTGRES_PASSWORD / POSTGRES_DB 组装。
 # 口令含 @ : / # ? % 等 URL 保留字符时设置 POSTGRES_PASSWORD_ENCODED（db 容器仍用原始
 # POSTGRES_PASSWORD），或显式提供已 URL 编码的 DATABASE_URL；空口令会拒绝启动。
+# PostgreSQL 镜像固定 multi-arch digest；三个服务统一禁用提权（no-new-privileges），
+# 丢弃全部能力后仅保留入口脚本降权与挂载目录 chown 所需的五项能力。
 # ============================================================================
 name: tripatlas
 
@@ -96,6 +98,16 @@ services:
         VITE_TENCENT_KEY: ${VITE_TENCENT_KEY:-}
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
     image: tripatlas:${IMAGE_TAG:-dev}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     environment:
       <<: *server-env
       DATABASE_URL: file:/app/data/trip.db
@@ -126,6 +138,16 @@ services:
         VITE_TENCENT_KEY: ${VITE_TENCENT_KEY:-}
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
     image: tripatlas:${IMAGE_TAG:-dev}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     depends_on:
       db:
         condition: service_healthy
@@ -160,8 +182,18 @@ services:
       start_period: 20s
 
   db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     profiles: ["postgres"]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-trip}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}

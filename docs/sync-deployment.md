@@ -4,7 +4,7 @@
 
 ## 1. 受支持拓扑
 
-- 仓库根 Docker Compose 默认只把服务端口发布到宿主机 `127.0.0.1`（SQLite 形态 `127.0.0.1:8080`，`postgres` profile `127.0.0.1:8081`）；`postgres` profile 必须设置非空 `POSTGRES_PASSWORD`（`db` 容器空口令拒绝启动）。口令含 `@ : / # ? %` 等 URL 保留字符时，设置 `POSTGRES_PASSWORD_ENCODED` 为同一口令的 URL 编码形式，或在根 `.env` 显式提供完整且已 URL 编码的 `DATABASE_URL`；使用 `postgres` profile 时根 `.env` 不要保留 SQLite `file:` 的 `DATABASE_URL`。SQLite 与 PostgreSQL 形态不能原地切换，迁移方式见 [README](../README.md)。容器健康检查使用 `/readyz`，`/healthz` 为存活探针。
+- 仓库根 Docker Compose 默认只把服务端口发布到宿主机 `127.0.0.1`（SQLite 形态 `127.0.0.1:8080`，`postgres` profile `127.0.0.1:8081`）；`postgres` profile 必须设置非空 `POSTGRES_PASSWORD`（`db` 容器空口令拒绝启动）。Compose 的基础镜像固定 digest，三个服务启用 `no-new-privileges` 与 `cap_drop: ALL`（仅保留入口降权与目录属主修正所需的五项能力）。口令含 `@ : / # ? %` 等 URL 保留字符时，设置 `POSTGRES_PASSWORD_ENCODED` 为同一口令的 URL 编码形式，或在根 `.env` 显式提供完整且已 URL 编码的 `DATABASE_URL`；使用 `postgres` profile 时根 `.env` 不要保留 SQLite `file:` 的 `DATABASE_URL`。SQLite 与 PostgreSQL 形态不能原地切换，迁移方式见 [README](../README.md)。容器健康检查使用 `/readyz`，`/healthz` 为存活探针。
 - 公网只暴露受支持的反向代理（Caddy 或 Nginx），由代理终止 TLS 并转发到同一主机或私有网络内的 TripAtlas 应用；生产环境必须经 HTTPS 反向代理对外提供访问，不要把默认的 8080 端口直接暴露到公网。
 - 应用只监听回环或私有地址（`HOST=127.0.0.1` 或容器/VPN 私网地址，`PORT=8080`），不要将 Node 端口直接暴露到公网，也不要让代理通过明文网络跨主机连接应用。
 - 单实例运行：服务端使用实例锁；不要在同一数据库上启动多个实例。

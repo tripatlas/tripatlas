@@ -193,6 +193,25 @@ describe('docker/entrypoint.sh 信号转发', () => {
   });
 });
 
+describe('容器镜像与 Compose 权限收敛', () => {
+  it('Dockerfile 与 Compose 的基础镜像固定 digest，三个服务启用 no-new-privileges 与能力收敛', () => {
+    const dockerfile = readFileSync(resolve(here, '../../../Dockerfile'), 'utf8');
+    const compose = readFileSync(composePath, 'utf8');
+    const nodeImage = /^FROM\s+(node:24-bookworm-slim@sha256:[0-9a-f]{64})\s+AS\s+(builder|runtime)\s*$/gm;
+    const nodeMatches = [...dockerfile.matchAll(nodeImage)];
+    expect(nodeMatches).toHaveLength(2);
+    expect(nodeMatches.map((match) => match[2]).sort()).toEqual(['builder', 'runtime']);
+    expect(nodeMatches[0]?.[1]).toBe(nodeMatches[1]?.[1]);
+    expect(compose).toMatch(/^\s*image:\s*postgres:16-alpine@sha256:[0-9a-f]{64}$/m);
+
+    expect(compose.match(/^\s*- no-new-privileges:true$/gm)).toHaveLength(3);
+    expect(compose.match(/^\s*cap_drop:\s*\n\s*- ALL$/gm)).toHaveLength(3);
+    for (const capability of ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETGID', 'SETUID']) {
+      expect(compose.match(new RegExp(`^\\s*- ${capability}$`, 'gm'))).toHaveLength(3);
+    }
+  });
+});
+
 describe('docker-compose 停机宽限', () => {
   it('两个服务端的 stop_grace_period 默认值严格大于 SHUTDOWN_GRACE_MS 默认值与 .env.example', () => {
     const compose = readFileSync(composePath, 'utf8');

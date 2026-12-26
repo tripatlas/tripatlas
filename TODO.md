@@ -36,7 +36,6 @@
 
 ### 发布、部署与 CI
 
-- [ ] `[P2]` 固定基础镜像 digest、runtime 补 `postgresql-client`（或文档说明），compose 增加 `no-new-privileges`/能力收敛：`Dockerfile`、`docker-compose.yml`。
 - [ ] `[P2]` 服务端补安全响应头（CSP/`frame-ancestors`/`Referrer-Policy`/nosniff，HTTPS 下 HSTS），评估现有内联脚本/样式与地图 SDK 兼容：`apps/server/src/app.ts`、`modules/share/prerender.ts`。
 
 ### 数据库迁移（1.0 前必做）
