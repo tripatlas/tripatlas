@@ -201,6 +201,8 @@
 
 以下字段不是寄存器，由服务端或投影派生：`owner_user_id`、账号链接与联系方式、`is_active`、整数 `revision`、`receipts_json`、`search_text`、`public_roster_json`、数字 `version_no`。
 
+`version_no` 与 `display_order` 由物化器根据投影中的版本内容寄存器统一派生：编号版本按来源操作（UUIDv7 时间前缀、副本 ID、副本序号、操作 ID、版本 ID）稳定排序后分配连续正整数；快照不占号，删除墓碑仍参与排序，因此所有端对同一投影得到一致编号且不复用。
+
 - 一个事实只有一个可写寄存器。
 - `plans.active_version_id` 是唯一生效指针；版本内容不可变，`setPhases` 等阶段更新创建派生新版本并写入指针操作。
 - 附件归属只存在于账单修订的 `attachmentIds`；`receipts_json` 由投影从账单修订与附件寄存器派生。

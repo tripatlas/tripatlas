@@ -23,4 +23,5 @@ export {
 } from './protocol';
 export * from './forkMerge';
 export * from './projection';
+export * from './versionNumbering';
 export * from './privateDrafts';

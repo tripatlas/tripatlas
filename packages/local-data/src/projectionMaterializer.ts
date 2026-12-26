@@ -10,6 +10,7 @@ import {
   attachmentRegisterPath,
   collectProjectedMembers,
   deriveExpenseAttachmentIds,
+  deriveItineraryVersionNumbering,
   derivePlanProjectionColumns,
   deriveProjectionRevision,
   expenseRegisterPath,
@@ -267,6 +268,31 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
     }
   }
 
+  const numbering = deriveItineraryVersionNumbering(projection);
+  const existingVersionRows = await executor.query<Row>(
+    `SELECT id, version_no FROM itinerary_versions
+     WHERE plan_id = ? AND kind = 'version' AND version_no IS NOT NULL`,
+    [planId],
+  );
+  let numberingBase = 0;
+  const projectedExisting: string[] = [];
+  for (const row of existingVersionRows) {
+    const rowId = String(row['id']);
+    if (numbering.has(rowId)) {
+      projectedExisting.push(rowId);
+    } else {
+      const existingNo = Number(row['version_no']);
+      if (Number.isSafeInteger(existingNo) && existingNo > numberingBase) numberingBase = existingNo;
+    }
+  }
+  // 先挪到互不冲突的负数临时号，再写入确定性编号，避免唯一索引在重排时冲突。
+  for (const [index, rowId] of projectedExisting.entries()) {
+    await executor.execute(
+      'UPDATE itinerary_versions SET version_no = ? WHERE plan_id = ? AND id = ?',
+      [-(index + 1), planId, rowId],
+    );
+  }
+
   for (const versionId of [...versionIds].sort()) {
     const existingRows = await executor.query<Row>(
       'SELECT * FROM itinerary_versions WHERE plan_id = ? AND id = ?',
@@ -275,11 +301,18 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
     const existing = existingRows[0];
     const contentReg = resolvedValue(projection, itineraryVersionRegisterPath(versionId, 'content'));
     const lifecycle = lifecycleDeletedAt(projection, itineraryVersionRegisterPath(versionId, 'lifecycle'));
+    const assignment = numbering.get(versionId);
 
     if (contentReg.status === 'resolved') {
       const content = asObject(contentReg.value);
       if (!content) continue;
-      const kind = content['kind'] === 'snapshot' ? 'snapshot' : 'version';
+      const kind = assignment?.kind ?? (content['kind'] === 'snapshot' ? 'snapshot' : 'version');
+      const versionNo = assignment?.kind === 'version' && assignment.versionNo !== null
+        ? numberingBase + assignment.versionNo
+        : null;
+      const displayOrder = assignment?.kind === 'version'
+        ? numberingBase + assignment.displayOrder
+        : 0;
       const derivedFrom = text(content['derivedFromVersionId']);
       const archiveKind = text(content['archiveKind']);
       const archiveName = text(content['archiveName']);
@@ -295,17 +328,6 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
           : existing ? (existing['deleted_at'] as SqlValue ?? null) : null;
 
       if (!existing) {
-        let versionNo: number | null = null;
-        let displayOrder = 0;
-        if (kind === 'version') {
-          const maxRows = await executor.query<Row>(
-            `SELECT COALESCE(MAX(version_no), 0) AS max_no, COALESCE(MAX(display_order), 0) AS max_order
-             FROM itinerary_versions WHERE plan_id = ? AND kind = 'version'`,
-            [planId],
-          );
-          versionNo = Number(maxRows[0]?.['max_no'] ?? 0) + 1;
-          displayOrder = Number(maxRows[0]?.['max_order'] ?? 0) + 1;
-        }
         await executor.execute(
           `INSERT INTO itinerary_versions (id, plan_id, kind, version_no, display_order, data_json,
             phases_json, fingerprint, contract_version, renderer_version, source, import_level,
@@ -324,12 +346,13 @@ async function materializeVersions(executor: SqliteExecutor, projection: PlanPro
         );
       } else {
         await executor.execute(
-          `UPDATE itinerary_versions SET kind = ?, derived_from_version_id = ?, data_json = ?,
-            phases_json = ?, fingerprint = ?, contract_version = ?, renderer_version = ?, source = ?,
-            import_level = ?, import_report_json = ?, created_by = ?, note = ?, title = ?,
-            day_count = ?, deleted_at = ?, archive_kind = ?, archive_name = ?, archive_trigger = ? WHERE plan_id = ? AND id = ?`,
+          `UPDATE itinerary_versions SET kind = ?, version_no = ?, display_order = ?, derived_from_version_id = ?,
+            data_json = ?, phases_json = ?, fingerprint = ?, contract_version = ?, renderer_version = ?,
+            source = ?, import_level = ?, import_report_json = ?, created_by = ?, note = ?, title = ?,
+            day_count = ?, deleted_at = ?, archive_kind = ?, archive_name = ?, archive_trigger = ?
+           WHERE plan_id = ? AND id = ?`,
           [
-            kind, derivedFrom, JSON.stringify(data), JSON.stringify(phases),
+            kind, versionNo, displayOrder, derivedFrom, JSON.stringify(data), JSON.stringify(phases),
             String(content['fingerprint'] ?? ''),
             String(content['contractVersion'] ?? ''), String(content['rendererVersion'] ?? ''),
             String(content['source'] ?? 'manual'), String(content['importLevel'] ?? 'L0'),
