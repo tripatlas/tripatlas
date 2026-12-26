@@ -33,7 +33,7 @@ export interface NativeUpdaterBridge {
   }): Promise<{ fileRef: string; sha256: string; size: number }>;
   canRequestPackageInstalls(): Promise<{ allowed: boolean }>;
   openInstallPermissionSettings(): Promise<void>;
-  installApk(options: { fileRef: string }): Promise<void>;
+  installApk(options: { fileRef: string; expectedSha256?: string }): Promise<void>;
   removeDownload(options: { fileRef: string }): Promise<void>;
   addListener(
     eventName: 'downloadProgress',
@@ -71,6 +71,8 @@ function downloadId(): string {
 
 /** 创建原生更新端口适配器；默认使用 Capacitor 注册的 `TriAtlasUpdater`。 */
 export function createNativeAppUpdatePort(bridge?: Partial<NativeUpdaterBridge>): AppUpdatePort {
+  // 记录已通过下载校验的缓存文件哈希，安装时回传原生层重新核对 APK 内容。
+  const verifiedShaByFileRef = new Map<string, string>();
   const plugin = () => {
     const native = nativeUpdater();
     return {
@@ -149,7 +151,9 @@ export function createNativeAppUpdatePort(bridge?: Partial<NativeUpdaterBridge>)
           timeoutMs: request.timeoutMs,
           allowedHosts: [...request.allowedHosts],
         });
-        return { fileRef: result.fileRef, sha256: result.sha256, size: Number(result.size) };
+        const sha256 = String(result.sha256 ?? '').toLowerCase();
+        if (result.fileRef && sha256) verifiedShaByFileRef.set(result.fileRef, sha256);
+        return { fileRef: result.fileRef, sha256, size: Number(result.size) };
       } catch (cause) {
         throw mapNativeError(cause);
       } finally {
@@ -171,8 +175,9 @@ export function createNativeAppUpdatePort(bridge?: Partial<NativeUpdaterBridge>)
       }
     },
     async installApk(fileRef) {
+      const expectedSha256 = verifiedShaByFileRef.get(fileRef);
       try {
-        await plugin().installApk({ fileRef });
+        await plugin().installApk({ fileRef, ...(expectedSha256 ? { expectedSha256 } : {}) });
       } catch (cause) {
         throw mapNativeError(cause);
       }
@@ -182,6 +187,8 @@ export function createNativeAppUpdatePort(bridge?: Partial<NativeUpdaterBridge>)
         await plugin().removeDownload({ fileRef });
       } catch (cause) {
         throw mapNativeError(cause);
+      } finally {
+        verifiedShaByFileRef.delete(fileRef);
       }
     },
   };

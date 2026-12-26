@@ -71,11 +71,7 @@
 
 ### 移动端与原生
 
-- [ ] `[P1]` Android 更新插件网络 I/O 移出 Capacitor 插件线程到有界 ExecutorService，支持取消且同时仅一个下载任务：`apps/mobile/android/app/src/main/java/.../TriAtlasUpdaterPlugin.java`。
-- [ ] `[P1]` Android AI 直连插件对齐 SyncHttp 约束：禁跳转/逐跳同源、流式大小上限、过滤 Host/Content-Length/Connection、线程池限并发、http 仅显式 loopback 开关：`TriAtlasHttpPlugin.java`。
 - [ ] `[P2]` 冒烟脚本所有 `pm clear`/写入/安装入口统一校验模拟器（`ro.kernel.qemu`），真机需显式 `--allow-real-device`：`apps/mobile/scripts/device-smoke.mjs`、`layout-smoke.mjs`、`sync-https-smoke.mjs`。
-- [ ] `[P2]` 更新插件安装前复核缓存 APK 的 SHA-256 与预期一致：`TriAtlasUpdaterPlugin.java`。
-- [ ] `[P2]` 收敛 FileProvider `file_paths.xml` 到 exports/updates 子目录：`apps/mobile/android/app/src/main/res/xml/file_paths.xml`。
 - [ ] `[P2]` 修正 SQLCipher 文案或真正接入 SQLCipher + AndroidKeyStore：`apps/mobile/src/adapters/communityDriver.ts`、`services.ts`、`TriAtlasSqlitePlugin.java`。
 - [ ] `[P2]` `tripatlas://` 绑定确认页完整展示服务器 scheme+host（必要时指纹），长期迁移 HTTPS App Links：`apps/mobile/src/appHandoff.ts`、`AndroidManifest.xml`。
 - [ ] `[P2]` SQLite 回退插件补齐无参写入 `changes` 与 REPLACE `lastInsertRowid` 契约：`TriAtlasSqlitePlugin.java`。
