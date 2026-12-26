@@ -24,7 +24,7 @@
 - [ ] `[P2]` 共享计划快照裁剪 owner 计划库级元数据（`purgedPlanIds`、知识前沿等），仅返回目标计划所需内容：`apps/server/src/modules/syncLibrary/sharedSync.ts`、`packages/sync/src/merge.ts`。
 - [ ] `[P2]` 超管白名单来源区分并回收移出项（保留最后超管保护）；默认管理员明确一次性引导语义或启动告警，口令下限提高：`apps/server/src/modules/admin/service.ts`、`modules/auth/seedAdmin.ts`、`src/config.ts`、`index.ts`。
 - [ ] `[P2]` 同步附件上传增加魔数/内容类型校验，不仅信任客户端声明：`apps/server/src/modules/syncLibrary/syncApi.ts`、`sharedSync.ts`、`commandRoutes.ts`。
-- [ ] `[P3]` 清理未引用导出与死代码（含 `issueShareToken`、`adminMask`、`saveReceipt` 等），统一环境变量别名并提高 `DEFAULT_PASSWORD` 最低长度：`apps/server/src/modules/admin/service.ts`、`share/service.ts`、`access/mailConfig.ts`、`receipts/service.ts`、`config.ts`。
+- [ ] `[P3]` 清理未引用导出与死代码（含 `issueShareToken`、`adminMask`、`saveReceipt` 等），删除环境变量别名（`DEFAULT_ADMIN_EMAIL`/`DEFAULT_ADMIN_PASSWORD`、`SUPER_ADMIN_EMAILS`）仅保留规范键 `DEFAULT_ADMIN`/`DEFAULT_PASSWORD`/`SUPERADMIN_EMAILS`，并提高 `DEFAULT_PASSWORD` 最低长度：`apps/server/src/modules/admin/service.ts`、`share/service.ts`、`access/mailConfig.ts`、`receipts/service.ts`、`config.ts`。
 
 ### 共享 UI 与 Web
 
@@ -49,7 +49,7 @@
 - [ ] `[P3]` 清理无计划上下文的 `/import` 路由或重定向到带计划上下文入口：`packages/ui/src/online/AppRouter.tsx`、`ImportPage.tsx`。
 - [ ] `[P3]` 模板页返回改用统一 `navigation.ts` helper：`packages/ui/src/online/pages/TemplatePage.tsx`。
 - [ ] `[P3]` 分享隔离测试改用真实公开端点/生产 DTO 构造器与渲染 DOM 行为断言，替换本地自造 DTO 对比与源码字面量断言：`apps/web/test/share-isolation.test.tsx`、`domain/share-isolation-audit.test.ts`、`render-runtime-verification.test.tsx`。
-- [ ] `[P3]` 清理过期 mock、未用导出与被丢弃的 `reset_token`（若保留管理员重置密码 UI 须一次性展示并纳入端口返回）：`apps/web/test/render-runtime-verification.test.tsx`、`apps/web/src/services/http/admin.ts`、`onlineApi.ts`、`packages/ui/src/online/lib/workspaceContext.ts`。
+- [ ] `[P3]` 清理过期 mock 与未用导出（保留现行管理员一次性重置密码 `reset_token` 契约）：`apps/web/test/render-runtime-verification.test.tsx`、`apps/web/src/services/http/admin.ts`、`onlineApi.ts`、`packages/ui/src/online/lib/workspaceContext.ts`。
 - [ ] `[P3]` 拆分超大页面/全局样式并压缩 `fakeServer` 与服务端重复规则：`onlineApi.ts`、`global.css`、`inlineEdit.ts`、`PlanDetailPage.tsx`、`DraftWorkspacePage.tsx`、`AiDrawer.tsx`、`TeamTab.tsx`、`fakeServer.ts` 等。
 - [ ] `[P3]` 一次性返回意图消费后删除 store 条目，避免长期会话累积：`packages/ui/src/online/pages/PlanDetailPage.tsx`、`lib/navigation.ts`、`lib/planUiStore.ts`。
 - [ ] `[P3]` 恢复备份在选定文件并预检后增加二次确认，失败保证原数据不变：`packages/ui/src/online/pages/SettingsPage.tsx`。
@@ -61,14 +61,12 @@
 ### 移动端与原生
 
 - [ ] `[P2]` 冒烟脚本所有 `pm clear`/写入/安装入口统一校验模拟器（`ro.kernel.qemu`），真机需显式 `--allow-real-device`：`apps/mobile/scripts/device-smoke.mjs`、`layout-smoke.mjs`、`sync-https-smoke.mjs`。
-- [ ] `[P2]` 修正 SQLCipher 文案或真正接入 SQLCipher + AndroidKeyStore：`apps/mobile/src/adapters/communityDriver.ts`、`services.ts`、`TriAtlasSqlitePlugin.java`。
+- [ ] `[P3]` 修正社区 SQLite 文案：将“支持 SQLCipher/社区插件 SQLCipher 9.0.0”改为“社区 SQLite 插件（未启用加密）”，不接入 SQLCipher 或 AndroidKeyStore（本地数据库加密见「暂不纳入当前方案」）：`apps/mobile/src/adapters/communityDriver.ts`、`apps/mobile/src/services.ts`。
 - [ ] `[P2]` `tripatlas://` 绑定确认页完整展示服务器 scheme+host（必要时指纹），长期迁移 HTTPS App Links：`apps/mobile/src/appHandoff.ts`、`AndroidManifest.xml`。
 - [ ] `[P2]` SQLite 回退插件补齐无参写入 `changes` 与 REPLACE `lastInsertRowid` 契约：`TriAtlasSqlitePlugin.java`。
 - [ ] `[P2]` 固定 Gradle wrapper 分发 SHA-256：`apps/mobile/android/gradle/wrapper/gradle-wrapper.properties`。
 - [ ] `[P2]` 移动端诊断契约测试资源泄漏（finally 关闭句柄并清理备份库）：`apps/mobile/src/services.ts`。
 - [ ] `[P2]` `check-release-secrets` 覆盖所有 `VITE_*` 敏感键名与 APK/AAB 内 `resources.arsc`/`classes*.dex` 等条目：`apps/mobile/scripts/check-release-secrets.mjs`。
-- [ ] `[P3]` iOS 骨架对齐 Android 契约（SyncHttp 白名单/上限/过滤、SQLite 备份排除与 BLOB 约定）：`apps/ios/App/Plugins/*.swift`。
-- [ ] `[P3]` 桌面 Tauri 骨架收紧 CSP、限制保存大小并走系统对话框：`apps/desktop/src-tauri/tauri.conf.json`、`src/main.rs`、`capabilities/default.json`。
 
 ### 发布、部署与 CI
 
@@ -95,11 +93,11 @@
 
 - [ ] `[P2]` 修正文档错误：`docs/sync-design.md` 中 `receipts` 列名 `byte_size`→`size_bytes`、blob HTTPS fail-closed 描述、共享快照/DTO 说明；补升级/回退与 SQLite↔PostgreSQL 不原地切换及导入导出说明：`docs/sync-design.md`、`docs/sync-deployment.md`、`README.md`。
 - [ ] `[P2]` 修正默认管理员与备份保留文档：`.env.example`/README 说明 DEFAULT_ADMIN/PASSWORD 为 env 唯一真相源且重启覆盖改密、口令 ≥12；`BACKUP_RETENTION_DAYS` 与 Compose 透传、容器内备份示例：`.env.example`、`README.md`、`docker-compose.yml`。
-- [ ] `[P2]` README 环境变量表补齐 `DEFAULT_ADMIN_PASSWORD`、`REQUIRE_EXPLICIT_SECRETS`、`SUPERADMIN_EMAILS` 与别名说明、JWT/SECRET 自动生成语义：`README.md`。
+- [ ] `[P2]` README 环境变量表只保留规范键并补齐 `DEFAULT_ADMIN`、`DEFAULT_PASSWORD`、`REQUIRE_EXPLICIT_SECRETS`、`SUPERADMIN_EMAILS` 与 JWT/SECRET 自动生成语义（不记录已删除别名）：`README.md`。
 - [ ] `[P2]` 新增公开仓库合规文件：`SECURITY.md`（漏洞披露）、`CONTRIBUTING.md`、`NOTICE`/THIRD-PARTY（adcode CC BY 4.0、models.dev 快照、第三方服务）、README License 小节；根 `package.json` 补 `license`/`repository`/`packageManager`。
 - [ ] `[P2]` 补充预发布政策说明（1.0.0 前、`bump-minor-pre-major`、`@deprecated` 兼容规则、待发布 PR 确认流程）：`README.md`。
 - [ ] `[P2]` 文档细节：`LOG_FORMAT` 默认 JSON、`.env.example` 补 `REQUIRE_EXPLICIT_SECRETS`/`PG_*`/`BACKUP_RETENTION_DAYS`、`apps/mobile/.env.example` 补 `VITE_SYNC_ALLOW_INSECURE_LOCALHOST`、CORS 文档指向修正：`docs/sync-operations.md`、`docs/sync-design.md`、`.env.example`、`apps/mobile/.env.example`。
-- [ ] `[P3]` 统一产品名为 TripAtlas、删除旧实现对比措辞、移除不存在的 README/迁移文件名引用与 `003_schema_extensions.sql` 旧注释、修正 `VITE_OPENROUTER_KEY` 内联说明：`docs/*.md`、`AGENTS.md`、`README.md`、`apps/web/vite.config.ts`、`.dockerignore`、`003_schema_extensions.sql`。
+- [ ] `[P3]` 统一产品名为 TripAtlas、删除旧实现对比措辞、移除不存在的 README/迁移文件名引用与 `apps/server/src/db/migrations/003_schema_extensions.sql` 旧注释、修正 `VITE_OPENROUTER_KEY` 内联说明：`docs/*.md`、`AGENTS.md`、`README.md`、`apps/web/vite.config.ts`、`.dockerignore`、`apps/server/src/db/migrations/003_schema_extensions.sql`。
 
 ## 暂不纳入当前方案
 
@@ -121,7 +119,7 @@
   - [ ] 打包与发布：Electron 打包配置（Windows NSIS、macOS DMG、Linux AppImage/deb）、代码签名/notarization、自动更新源与校验；完成跨平台 CI 构建与端到端测试后再接入正式发布流程。
   - [ ] 测试与对标：逐项验证本地空间与 SQLite 迁移、离线编辑与同步、冲突解决、附件、备份恢复、导入导出、地图/AI 与多端收敛；补 Electron 端到端测试及三平台冒烟。
 - [ ] iOS 客户端：以 Android 为功能基线，暂不纳入当前方案。当前 `apps/ios` 已有宿主插件与静态测试，后续按以下任务补齐：
-  - [ ] 补齐 iOS 原生插件集成：显式链接 Capacitor App/Network 或通过端口自研实现，移除共享层对 Android `backButton` 的假设。
+  - [ ] 补齐 iOS 原生插件集成：显式链接 Capacitor App/Network 或通过端口自研实现，移除共享层对 Android `backButton` 的假设；对齐 Android 同步 HTTP 契约（方法白名单、大小/超时上限、头过滤）及 SQLite 备份排除与 BLOB 约定。
   - [ ] 明确 SQLite 驱动策略：iOS 默认使用原生 `TriAtlasSqlite`（或正式接入社区插件），取消“社区插件失败后回退”的异常驱动路径，并在 iOS 上运行驱动契约测试。
   - [ ] 建立真实 iOS 构建门禁：macOS/Xcode 编译、模拟器测试、Swift 插件测试与共享 JS 集成测试，替换纯源码字符串断言。
   - [ ] 真机冒烟：本地空间、SQLite 迁移与备份恢复、Keychain、附件/文件选择与保存分享、同步 HTTPS（TLS/重定向/取消/超时）、前后台与网络恢复触发、安全区/键盘/深链。
