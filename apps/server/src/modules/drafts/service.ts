@@ -70,6 +70,7 @@ import {
   type ItineraryVersionView,
 } from '../itinerary/service.js';
 import type { ItineraryVersionRow } from '../itinerary/repository.js';
+import type { MemberRepository } from '../members/repository.js';
 import type { PlanRow } from '../plans/repository.js';
 import { DraftRepository, type DraftRow } from './repository.js';
 
@@ -192,6 +193,8 @@ export interface DraftActor {
 export interface DraftServiceDeps extends ItineraryServiceDeps {
   /** 草稿仓储。 */
   drafts: DraftRepository;
+  /** 成员仓储（已绑定计划写出发地坐标时解析命令操作者成员）。 */
+  members?: Pick<MemberRepository, 'findByPlanAndUser'>;
 }
 
 /** 创建草稿入参。 */
@@ -488,7 +491,7 @@ export async function createDraft(
 
   // 3) 草稿写入 + 统一幂等回执同事务。
   const writeDraft = async (tx: Tx): Promise<string> => {
-    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords);
+    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords, actor);
     await deps.drafts.create({
       id: draftId,
       planId,
@@ -881,7 +884,7 @@ export async function updateDraftGeometry(
   const geometry = prepared.diagnostics.geometry;
 
   await deps.db.transaction(async (tx) => {
-    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords);
+    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords, actor);
     const changed = await deps.drafts.updateGeometry(
       draftId,
       {
@@ -1298,7 +1301,7 @@ export async function updateDraftTrip(
   const expiresAt = addDaysIso(at, DRAFT_TTL_DAYS);
 
   await deps.db.transaction(async (tx) => {
-    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords);
+    await persistPreparedOriginCoords(deps, plan, prepared.origin_coords, actor);
     const changed = await deps.drafts.updatePendingTrip(
       draftId,
       {

@@ -452,7 +452,13 @@ export async function createVersion(
         return currentActive.id;
       }
       await autoArchiveBeforeOverwrite();
-      await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
+      await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords, {
+        userId,
+        platformRole: 'user',
+        ip: 'system',
+        userAgent: null,
+        requestId: null,
+      });
       await deps.itinerary.create({
         id: versionId,
         planId,
@@ -484,7 +490,13 @@ export async function createVersion(
     }
     await autoArchiveBeforeOverwrite();
     const versionNo = await deps.itinerary.nextVersionNo(planId);
-    await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
+    await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords, {
+      userId,
+      platformRole: 'user',
+      ip: 'system',
+      userAgent: null,
+      requestId: null,
+    });
     await deps.itinerary.create({
       id: versionId,
       planId,
@@ -1134,7 +1146,13 @@ export async function createSnapshotVersion(
 
   await deps.db.transaction(async () => {
     await deps.itinerary.lockPlan(planId);
-    await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords);
+    await persistPreparedOriginCoords(deps, planRow, prepared.origin_coords, {
+      userId,
+      platformRole: 'user',
+      ip: 'system',
+      userAgent: null,
+      requestId: null,
+    });
     await deps.itinerary.create({
       id: versionId,
       planId,

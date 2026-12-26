@@ -160,11 +160,19 @@ export class PlanRepository {
     );
   }
 
-  /** 写入计划出发地坐标（JSON 序列化；null 清除）。 */
+  /** 写入计划出发地坐标（JSON 序列化；null 清除）；与计划资料写入一样重算 search_text。 */
   async updateOriginCoords(planId: string, coords: { lat: number; lng: number; crs: string; precision?: string } | null): Promise<void> {
+    const current = await this.findById(planId);
+    if (!current) return;
+    const searchText = derivePlanSearchText({
+      title: current.name,
+      origin: current.origin,
+      destinations: parseStringArray(current.destinations_json),
+      notes: current.notes,
+    });
     await this.db.exec(
-      'UPDATE plans SET origin_coords_json = ?, updated_at = ?, revision = revision + 1 WHERE id = ?',
-      [coords ? JSON.stringify(coords) : null, new Date().toISOString(), planId],
+      'UPDATE plans SET origin_coords_json = ?, search_text = ?, updated_at = ?, revision = revision + 1 WHERE id = ?',
+      [coords ? JSON.stringify(coords) : null, searchText, nowIso(), planId],
     );
   }
 
@@ -172,7 +180,8 @@ export class PlanRepository {
   async update(planId: string, patch: Record<string, unknown>, expectedRevision: number | null): Promise<boolean> {
     const columns: Record<string, unknown> = {};
     const touchesSearch = patch['name'] !== undefined || patch['origin'] !== undefined
-      || patch['destinations'] !== undefined || patch['notes'] !== undefined;
+      || patch['destinations'] !== undefined || patch['notes'] !== undefined
+      || patch['origin_coords'] !== undefined;
     if (patch['name'] !== undefined) columns['name'] = patch['name'];
     if (patch['subtitle'] !== undefined) columns['subtitle'] = patch['subtitle'];
     if (patch['origin'] !== undefined) columns['origin'] = patch['origin'];

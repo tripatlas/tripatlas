@@ -400,6 +400,7 @@ export function createApp(context: AppContext): Express {
         plans: context.plans,
         logger,
         drafts: context.drafts,
+        members: context.members,
         ...geometryDeps,
       },
       rbacDeps,
