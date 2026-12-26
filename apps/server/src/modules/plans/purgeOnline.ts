@@ -8,6 +8,7 @@
  */
 import type { Config } from '../../config.js';
 import type { Database } from '../../db/driver/types.js';
+import { blobRootForDataDir, gcUnreferencedBlobs } from '../../blob/store.js';
 import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
@@ -69,6 +70,7 @@ export async function purgeOnlinePlan(
   const now = nowIso();
   let blockedCounts: { frozen: number; drafts: number; adopted: number } | null = null;
   let purged = false;
+  let candidateShas: string[] = [];
   await deps.db.transaction(async (tx) => {
     const planRows = await tx.query<{ owner_user_id: string }>(
       'SELECT owner_user_id FROM plans WHERE id = ?',
@@ -130,6 +132,13 @@ export async function purgeOnlinePlan(
     await tx.exec('DELETE FROM online_write_receipts WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM ai_generation_jobs WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM plan_member_accounts WHERE plan_id = ?', [input.planId]);
+    const receiptBlobRows = await tx.query<{ sha256: string | null }>(
+      'SELECT DISTINCT sha256 FROM receipts WHERE plan_id = ? AND sha256 IS NOT NULL',
+      [input.planId],
+    );
+    candidateShas = receiptBlobRows.rows
+      .map((row) => row.sha256)
+      .filter((value): value is string => typeof value === 'string' && value.length > 0);
     await tx.exec('DELETE FROM receipts WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM expenses WHERE plan_id = ?', [input.planId]);
     await tx.exec('DELETE FROM itinerary_versions WHERE plan_id = ?', [input.planId]);
@@ -172,6 +181,15 @@ export async function purgeOnlinePlan(
     );
   }
   if (!purged) throw AppError.notFound('计划不存在');
+  let releasedBlobs = 0;
+  try {
+    const released = await gcUnreferencedBlobs(deps.db, blobRootForDataDir(deps.config.dataDir), {
+      candidateShas,
+    });
+    releasedBlobs = released.length;
+  } catch {
+    // 清除已提交；blob 物理清理失败留待后续 GC 与体检。
+  }
   return {
     plan_id: input.planId,
     purged: true,
@@ -179,7 +197,7 @@ export async function purgeOnlinePlan(
     library_id: null,
     epoch: null,
     purge_watermark: null,
-    released_blobs: 0,
+    released_blobs: releasedBlobs,
     deleted_ops: 0,
   };
 }

@@ -10,6 +10,9 @@ import { existsSync, unlinkSync } from 'node:fs';
 import {
   blobPath,
   blobRootForDataDir,
+  countBlobReferences,
+  hasBlobReferences,
+  removeBlobFile,
   tryNormalizeSha256,
 } from '../../blob/store.js';
 import type { Database } from '../../db/driver/types.js';
@@ -60,8 +63,8 @@ export interface UploadedReceiptFile {
 }
 
 /**
- * 清理本次上传生成的文件：内容寻址 blob 可能被同内容的其他票据去重共享，
- * 确认没有 receipts 行引用后才删除，避免误删同内容去重共享的 blob。
+ * 清理本次上传生成的文件：内容寻址 blob 可能被同内容的其他票据或同步附件共享，
+ * 确认票据与同步引用表都没有引用后才删除，避免误删共享 blob。
  */
 export async function cleanupUploadedReceiptFiles(
   deps: ReceiptServiceDeps,
@@ -72,11 +75,16 @@ export async function cleanupUploadedReceiptFiles(
     try {
       if (!existsSync(file.path)) continue;
       const hash = tryNormalizeSha256(file.sha256 ?? null);
-      const refs = await deps.db.query<{ total: number }>(
-        'SELECT COUNT(*) AS total FROM receipts WHERE storage_path = ? OR (sha256 IS NOT NULL AND sha256 = ?)',
-        [file.path, hash],
-      );
-      if (Number(refs.rows[0]?.total ?? 0) > 0) continue;
+      if (hash) {
+        const refs = await countBlobReferences(deps.db, hash, { receiptStoragePath: file.path });
+        if (hasBlobReferences(refs, true)) continue;
+      } else {
+        const refs = await deps.db.query<{ total: number }>(
+          'SELECT COUNT(*) AS total FROM receipts WHERE storage_path = ?',
+          [file.path],
+        );
+        if (Number(refs.rows[0]?.total ?? 0) > 0) continue;
+      }
       try {
         unlinkSync(file.path);
       } catch {
@@ -117,10 +125,16 @@ export async function saveReceipts(
   memberId: string,
   files: readonly UploadedReceiptFile[],
   expenseId: string | null,
+  role?: 'owner' | 'admin' | 'participant',
 ): Promise<ReceiptView[]> {
-  void memberId;
   if (files.length === 0) {
     throw AppError.validation({ files: '至少上传一个文件' }, '至少上传一个票据文件');
+  }
+  if (role === 'participant' && !expenseId) {
+    throw AppError.forbidden(
+      { capability: 'expense:create', reason: 'not_own_expense' },
+      '参与者只能为自己付款的账单上传票据',
+    );
   }
 
   const limit = deps.maxReceiptsPerExpense ?? 3;
@@ -138,12 +152,18 @@ export async function saveReceipts(
       let expectedRevision: number | null = null;
       let orderedProjection: string[] = [];
       if (expenseId) {
-        const found = await tx.query<{ receipts_json: string | null; revision: number }>(
-          'SELECT receipts_json, revision FROM expenses WHERE plan_id = ? AND id = ? AND deleted_at IS NULL',
+        const found = await tx.query<{ receipts_json: string | null; revision: number; payer_id: string }>(
+          'SELECT receipts_json, revision, payer_id FROM expenses WHERE plan_id = ? AND id = ? AND deleted_at IS NULL',
           [planId, expenseId],
         );
         const expense = found.rows[0];
         if (!expense) throw AppError.notFound('关联的账单不存在');
+        if (role === 'participant' && expense.payer_id !== memberId) {
+          throw AppError.forbidden(
+            { capability: 'expense:create', reason: 'not_own_expense', expense_id: expenseId },
+            '参与者只能为自己付款的账单上传票据',
+          );
+        }
         const existing = parseReceiptIds(expense.receipts_json);
         const existingRows = await tx.query<{ id: string }>(
           `SELECT id FROM receipts
@@ -237,10 +257,49 @@ export async function saveReceipt(
   memberId: string,
   file: UploadedReceiptFile,
   expenseId: string | null,
+  role?: 'owner' | 'admin' | 'participant',
 ): Promise<ReceiptView> {
-  const [created] = await saveReceipts(deps, planId, memberId, [file], expenseId);
+  const [created] = await saveReceipts(deps, planId, memberId, [file], expenseId, role);
   if (!created) throw new Error('票据保存失败');
   return created;
+}
+
+/** 票据墓碑后若没有其他活跃票据或同步附件引用，回收其磁盘 blob。 */
+async function releaseDeletedReceiptBlob(deps: ReceiptServiceDeps, receipt: ReceiptRow): Promise<void> {
+  try {
+    const hash = tryNormalizeSha256(receipt.sha256);
+    if (!hash) {
+      if (!receipt.storage_path || receipt.storage_path.startsWith('blob:')) return;
+      const refs = await deps.db.query<{ total: number }>(
+        'SELECT COUNT(*) AS total FROM receipts WHERE deleted_at IS NULL AND storage_path = ?',
+        [receipt.storage_path],
+      );
+      if (Number(refs.rows[0]?.total ?? 0) > 0) return;
+      if (existsSync(receipt.storage_path)) unlinkSync(receipt.storage_path);
+      return;
+    }
+    const refs = await countBlobReferences(deps.db, hash, {
+      receiptStoragePath: receipt.storage_path,
+      activeReceiptsOnly: true,
+    });
+    if (hasBlobReferences(refs, true)) return;
+    const blobRoot = blobRootForDataDir(deps.dataDir);
+    await removeBlobFile(blobRoot, hash);
+    if (
+      receipt.storage_path &&
+      !receipt.storage_path.startsWith('blob:') &&
+      receipt.storage_path !== blobPath(blobRoot, hash) &&
+      existsSync(receipt.storage_path)
+    ) {
+      try {
+        unlinkSync(receipt.storage_path);
+      } catch {
+        // 已删除或无法删除时不影响墓碑结果。
+      }
+    }
+  } catch {
+    // 引用查询失败时保守保留文件，由后续 GC 处理。
+  }
 }
 
 /**
@@ -255,6 +314,7 @@ export async function deleteReceipt(
   receiptId: string,
 ): Promise<void> {
   const deletedAt = new Date().toISOString();
+  let deletedReceipt: ReceiptRow | undefined;
   await deps.db.transaction(async (tx) => {
     const found = await tx.query<ReceiptRow>(
       'SELECT * FROM receipts WHERE id = ? AND plan_id = ? AND deleted_at IS NULL',
@@ -262,6 +322,7 @@ export async function deleteReceipt(
     );
     const receipt = found.rows[0];
     if (!receipt) throw AppError.notFound('票据不存在');
+    deletedReceipt = receipt;
     if (!receipt.expense_id) {
       if (role === 'participant') {
         throw AppError.forbidden({ capability: 'expense:update' }, '当前角色不可删除该票据');
@@ -291,6 +352,7 @@ export async function deleteReceipt(
       );
     }
   });
+  if (deletedReceipt) await releaseDeletedReceiptBlob(deps, deletedReceipt);
 }
 
 /**

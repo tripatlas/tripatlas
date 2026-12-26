@@ -27,12 +27,10 @@
 ### 服务端安全与权限
 
 - [ ] `[P0]` 复用已保存 AI Key 时强制使用已保存的 `protocol/base_url/model`，改端点必须重新输入 Key；补“config_id + 改 base_url 被拒”测试：`apps/server/src/modules/ai/settingsService.ts`、`settingsRoutes.ts`。
-- [ ] `[P0]` 统一票据与同步附件 blob 清理/GC 引用判断，避免误删仍被引用的共享 blob；回收站过期/彻底清除后同步回收孤儿 blob：`apps/server/src/modules/receipts/service.ts`、`modules/syncLibrary/purgeService.ts`、`modules/syncLibrary/commandRoutes.ts`、`lib/blob/store.ts`。
 - [ ] `[P0]` 全局内容寻址 blob 增加归属/本库上传登记校验，不存在时统一错误消除存在性探测，补跨账号引用测试：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`sharedSync.ts`、`syncApi.ts`、`bindingStaging.ts`。
 - [ ] `[P1]` 认证/重置路由限流、重置先校验令牌再哈希、scrypt 等待队列设上限快速失败：`apps/server/src/modules/auth/routes.ts`、`auth/service.ts`、`modules/admin/routes.ts`、`admin/service.ts`、`lib/crypto.ts`。
 - [ ] `[P1]` 分享密码尝试/锁定改条件更新原子预占与单飞，避免并发绕过与恶意锁链接：`apps/server/src/modules/share/service.ts`、`share/repository.ts`。
 - [ ] `[P1]` 分享缓存增加容量/清扫，`share:view:*` 独立并在撤销时清理：`apps/server/src/lib/cache.ts`、`app.ts`、`modules/share/service.ts`。
-- [ ] `[P1]` participant 仅能操作自己付款的账单票据且不能修改 `payer_id`：`apps/server/src/modules/receipts/service.ts`、`receipts/routes.ts`、`modules/expenses/service.ts`，补越权测试。
 - [ ] `[P1]` 命令层成员 update/remove/unlink 与冲突解决复用共享角色层级授权，禁止操作同级或更高角色：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`commandRunner.ts`、`packages/core/src/sync/registerAuthorization.ts`。
 - [ ] `[P1]` 生产 HTTPS 守卫路径归一化并覆盖全部 `/api`（含 MCP/计划/管理），评估收紧 MCP 通配 CORS：`apps/server/src/app.ts`、`modules/ai/mcp.ts`。
 - [ ] `[P1]` 注册接口防邮箱枚举、加 IP/设备限流，默认要求邮箱验证或收紧默认注册策略：`apps/server/src/modules/auth/service.ts`、`routes.ts`、`modules/access/registrationPolicy.ts`。

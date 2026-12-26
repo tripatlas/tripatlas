@@ -11,6 +11,7 @@
  */
 import type { Config } from '../../config.js';
 import type { Database, Row } from '../../db/driver/types.js';
+import { blobRootForDataDir, gcUnreferencedBlobs } from '../../blob/store.js';
 import { writeAudit } from '../../lib/audit.js';
 import { AppError } from '../../lib/errors.js';
 import { nowIso } from '../../lib/ids.js';
@@ -50,6 +51,7 @@ export interface RecycleBinPlanOutcome {
   outcome: 'purged' | 'would_purge' | 'skipped' | 'failed';
   blockers?: number;
   library_bound?: boolean;
+  released_blobs?: number;
   reason?: string;
 }
 
@@ -117,6 +119,7 @@ async function recordSkipAudit(
 
 interface PurgeUnboundOutcome {
   purged: boolean;
+  candidateShas: string[];
 }
 
 /**
@@ -135,7 +138,15 @@ async function purgeUnboundExpiredPlan(
       'UPDATE plans SET updated_at = updated_at WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at <= ?',
       [input.planId, input.cutoff],
     );
-    if (locked === 0) return { purged: false };
+    if (locked === 0) return { purged: false, candidateShas: [] };
+
+    const receiptBlobRows = await tx.query<{ sha256: string | null }>(
+      'SELECT DISTINCT sha256 FROM receipts WHERE plan_id = ? AND sha256 IS NOT NULL',
+      [input.planId],
+    );
+    const candidateShas = receiptBlobRows.rows
+      .map((row) => row.sha256)
+      .filter((value): value is string => typeof value === 'string' && value.length > 0);
 
     const now = nowIso();
     await tx.exec(
@@ -174,7 +185,7 @@ async function purgeUnboundExpiredPlan(
       requestId: `recycle-bin:${input.planId}`,
     });
 
-    return { purged: true };
+    return { purged: true, candidateShas };
   });
 }
 
@@ -282,7 +293,13 @@ export async function sweepExpiredRecycleBin(
           releasedBlobs: result.released_blobs,
           deletedOps: result.deleted_ops,
         });
-        plans.push({ plan_id: planId, outcome: 'purged', blockers: 0, library_bound: true });
+        plans.push({
+          plan_id: planId,
+          outcome: 'purged',
+          blockers: 0,
+          library_bound: true,
+          released_blobs: result.released_blobs,
+        });
         purged += 1;
         continue;
       }
@@ -299,8 +316,28 @@ export async function sweepExpiredRecycleBin(
         skipped += 1;
         continue;
       }
-      deps.logger.info('plan.recycle_bin_purged', { planId, libraryBound: false });
-      plans.push({ plan_id: planId, outcome: 'purged', blockers: 0, library_bound: false });
+      let releasedBlobs = 0;
+      try {
+        const released = await gcUnreferencedBlobs(deps.db, blobRootForDataDir(deps.config.dataDir), {
+          candidateShas: outcome.candidateShas,
+        });
+        releasedBlobs = released.length;
+      } catch (error) {
+        const code = error instanceof Error ? error.name : 'unknown';
+        deps.logger.warn('plan.recycle_bin_blob_gc_failed', { planId, code });
+      }
+      deps.logger.info('plan.recycle_bin_purged', {
+        planId,
+        libraryBound: false,
+        releasedBlobs,
+      });
+      plans.push({
+        plan_id: planId,
+        outcome: 'purged',
+        blockers: 0,
+        library_bound: false,
+        released_blobs: releasedBlobs,
+      });
       purged += 1;
     } catch (error) {
       const code = error instanceof AppError ? error.code : error instanceof Error ? error.name : 'unknown';

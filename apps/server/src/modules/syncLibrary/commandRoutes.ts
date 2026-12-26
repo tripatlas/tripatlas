@@ -79,7 +79,7 @@ import { loadState } from './syncApi.js';
 import { phaseSchema } from '../itinerary/phaseSchema.js';
 import { hasCapability } from '../../lib/capabilities.js';
 import type { MemberRole } from '@tripatlas/core';
-import { blobRootForDataDir, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
+import { blobRootForDataDir, gcUnreferencedBlobs, normalizeSha256, readBlobBytes, writeBlobBytes } from '../../blob/store.js';
 import { readQuotaLimits } from './checkpoint.js';
 import { ALLOWED_BLOB_MIME_TYPES } from './syncApi.js';
 import { SyncLibraryRepository } from './repository.js';
@@ -829,21 +829,30 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
         );
       }
       const now = new Date().toISOString();
-      await deps.db.transaction(async (tx) => {
-        const inserted = await tx.exec(
-          `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
-          [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, req.user!.id, now],
-        );
-        if (inserted > 0) {
-          await tx.exec(
-            `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
-             VALUES (?, ?, 0, 0, 1, ?)
-             ON CONFLICT (library_id) DO UPDATE SET storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes, blob_count = sync_quota_usage.blob_count + 1, updated_at = excluded.updated_at`,
-            [libraryId, written.byteSize, now],
+      const blobRoot = blobRootForDataDir(deps.config.dataDir);
+      try {
+        await deps.db.transaction(async (tx) => {
+          const inserted = await tx.exec(
+            `INSERT INTO sync_blobs (sha256, byte_size, mime_type, storage_path, created_by_user_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (sha256) DO NOTHING`,
+            [written.sha256, written.byteSize, mimeType, `blob:${written.sha256}`, req.user!.id, now],
           );
-        }
-      });
+          if (inserted > 0) {
+            await tx.exec(
+              `INSERT INTO sync_quota_usage (library_id, storage_bytes, op_count, snapshot_bytes, blob_count, updated_at)
+               VALUES (?, ?, 0, 0, 1, ?)
+               ON CONFLICT (library_id) DO UPDATE SET storage_bytes = sync_quota_usage.storage_bytes + excluded.storage_bytes, blob_count = sync_quota_usage.blob_count + 1, updated_at = excluded.updated_at`,
+              [libraryId, written.byteSize, now],
+            );
+          }
+        });
+      } catch (error) {
+        await gcUnreferencedBlobs(deps.db, blobRoot, {
+          candidateShas: [written.sha256],
+          quotaLibraryId: libraryId,
+        }).catch(() => undefined);
+        throw error;
+      }
       res.status(201).json({ sha256: written.sha256, byte_size: written.byteSize, mime_type: mimeType });
     },
   );
@@ -1257,6 +1266,18 @@ export function createSyncCommandRouter(deps: SyncCommandRouteDeps): Router {
             baseline,
             idempotencyKey,
           );
+          try {
+            const bindingRows = await deps.db.query<{ library_id: string }>(
+              'SELECT library_id FROM plan_library_bindings WHERE plan_id = ?',
+              [planId],
+            );
+            const libraryId = bindingRows.rows[0]?.library_id ?? null;
+            await gcUnreferencedBlobs(deps.db, blobRootForDataDir(deps.config.dataDir), {
+              quotaLibraryId: libraryId,
+            });
+          } catch {
+            // 命令已提交；blob 物理清理失败留待后续 GC/体检。
+          }
           break;
         }
         case 'draft.adopt': {
@@ -2009,6 +2030,12 @@ async function buildExpenseUpdate(ctx: BoundCommandContext, payload: z.infer<typ
     throw new AppError(409, 'CONFLICT', { reason: 'expense_deleted', expense_id: payload.expense_id }, '账单已删除，不能更新');
   }
   assertExpenseSelfScope(ctx, payload.expense_id, existing);
+  if (ctx.memberRole === 'participant' && payload.payer_id !== undefined && payload.payer_id !== existing.payerId) {
+    throw AppError.forbidden(
+      { reason: 'payer_id_immutable', expense_id: payload.expense_id, field: 'payer_id' },
+      '参与者不能修改账单付款人',
+    );
+  }
   const revision = await buildExpenseRevision(ctx, existing, payload);
   return {
     writes: [{ register: expenseRegisterPath(payload.expense_id, 'revision'), value: revision }],
