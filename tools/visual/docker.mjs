@@ -94,7 +94,10 @@ function runContainer(dockerArgs, containerName, timeoutMs) {
 async function main() {
   const image = resolvePlaywrightImage(readPlaywrightVersion());
   const timeoutMs = resolveVisualDockerTimeoutMs(process.env);
-  const identity = resolveHostIdentity();
+  const identity = resolveHostIdentity(
+    typeof process.getuid === 'function' ? process.getuid() : undefined,
+    typeof process.getgid === 'function' ? process.getgid() : undefined,
+  );
   const lockHash = createHash('sha256').update(readFileSync(LOCK_PATH)).digest('hex');
 
   const dockerCheck = spawnSync('docker', ['info'], { stdio: 'ignore', timeout: 30_000 });

@@ -269,6 +269,7 @@ describe('视觉回归固定容器配置', () => {
     assert.deepEqual(resolveHostIdentity(1001, 127), { uid: 1001, gid: 127 });
     assert.deepEqual(resolveHostIdentity(undefined, undefined), { uid: 1000, gid: 1000 });
     assert.deepEqual(resolveHostIdentity(-1, 1.5), { uid: 1000, gid: 1000 });
+    assert.deepEqual(resolveHostIdentity(0, 0), { uid: 1000, gid: 1000 });
   });
 
   it('运行超时与 Docker 超时支持环境变量覆盖并校验非法值', () => {

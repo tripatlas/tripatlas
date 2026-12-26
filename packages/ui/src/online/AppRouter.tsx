@@ -46,8 +46,8 @@ import { AccountPage } from './pages/AccountPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { NotFoundPage } from './NotFoundPage.js';
 import { SyncConflictsPage } from './pages/SyncConflictsPage.js';
-// 计划工作区四个分区不按路由单独分包：它们随工作区布局（PlanDetailPage 所在懒加载分片）
-// 一起加载、首访后保活，因此这里的分区路由只需占位匹配，由 PlanWorkspaceLayout 渲染面板。
+// 计划工作区四个分区不按路由单独分包：它们随工作区布局一起静态加载、首访后保活，
+// 因此这里的分区路由只需占位匹配，由 PlanWorkspaceLayout 渲染面板。
 import { RouteStackRecorder } from './components/RouteStackRecorder.js';
 import { RouteErrorPage } from './components/ErrorBoundary.js';
 import { useSession } from './session.js';
