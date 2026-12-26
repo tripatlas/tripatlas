@@ -25,7 +25,6 @@ import {
   applyOp,
   authorOp,
   authorResolution,
-  createMergeState,
   listConflicts,
   projectPlan,
   SYNC_MERGE_RULES_VERSION,
@@ -374,12 +373,7 @@ export function createSqliteBoundCommandRunner(
     }
 
     const validBinding = bindingRow as BindingRow & { state: 'bound'; library_id: string; replica_id: string };
-    let baseline: MergeState;
-    try {
-      baseline = await loadBaselineState(driver, validBinding.library_id);
-    } catch {
-      baseline = createMergeState({ libraryId: validBinding.library_id });
-    }
+    const baseline = await loadBaselineState(driver, validBinding.library_id);
     const outboxRows = await listOutbox(driver);
     const pendingRows = outboxRows.filter((row) => row.state === 'pending');
     const quarantinedRows = outboxRows.filter((row) => row.state === 'quarantined');

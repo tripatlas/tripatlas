@@ -28,6 +28,7 @@ import {
   purgePlan,
   SYNC_MERGE_RULES_VERSION,
   SYNC_PROTOCOL_VERSION,
+  type SyncOp,
 } from '@tripatlas/sync';
 
 import type { SqliteDriver, SqliteExecutor } from './driver.js';
@@ -701,10 +702,27 @@ export function createSyncCoordinator(deps: SyncCoordinatorDeps): SyncCoordinato
       const changedPlanIds = new Set<string>();
       let changeReason: SyncPassResult['changeReason'];
 
-      // 推送：批量。
-      const pending = (await listOutbox(driver)).filter((row) => row.state === 'pending').slice(0, maxOps);
-      if (pending.length > 0) {
-        const ops = pending.map((row) => parseOutboxEnvelope(row));
+      // 推送：批量。损坏信封就地隔离，继续推送其余有效待发操作。
+      const pending = (await listOutbox(driver)).filter((row) => row.state === 'pending');
+      const ops: SyncOp[] = [];
+      for (const row of pending) {
+        if (ops.length >= maxOps) break;
+        try {
+          ops.push(parseOutboxEnvelope(row));
+        } catch (error) {
+          if (!(error instanceof BoundSyncError) || error.code !== 'REPLICA_STATE_INVALID') throw error;
+          await maintenance.assertBindingGeneration(passGeneration);
+          await driver.transaction(async (tx) => {
+            await tx.execute(
+              `UPDATE sync_outbox
+               SET state = 'quarantined', quarantine_code = 'INVALID_ENVELOPE', depends_on_json = '[]'
+               WHERE op_id = ? AND state = 'pending'`,
+              [row.op_id],
+            );
+          });
+        }
+      }
+      if (ops.length > 0) {
         const pushResp = await send({ method: 'POST', path: SYNC_ENDPOINTS.push, json: { ops } }, signal);
         if (pushResp.status >= 400) {
           return await failFromResponse(pushResp, now);

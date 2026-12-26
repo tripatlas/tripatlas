@@ -261,6 +261,70 @@ describe('syncCoordinator ack 五态', () => {
   });
 });
 
+describe('syncCoordinator 损坏发件箱信封', () => {
+  it('隔离损坏信封并继续推送其余有效操作', async () => {
+    const h = await createHarness();
+    await h.bind();
+    await h.driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport,
+         envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES ('op-corrupt', ?, 'plan-a', 'rep-bad', 0, 1, '{broken', 'pending', NULL, NULL, ?)`,
+      [LIBRARY_ID, NOW],
+    );
+    const valid = makeOp({ planId: 'plan-a', register: 'plan/title', value: '有效操作', replicaId: 'rep-1', seq: 1 });
+    await h.insertOutbox(valid);
+    let pushedOpIds: string[] = [];
+    h.transport.onPost('/api/sync/v1/push', (req) => {
+      const body = req.json as { ops?: Array<{ opId: string }> };
+      pushedOpIds = (body.ops ?? []).map((op) => op.opId);
+      return {
+        status: 200,
+        json: {
+          epoch: EPOCH,
+          library_seq: 1,
+          results: [{ op_id: valid.opId, status: 'accepted', library_seq: 1 }],
+        },
+      };
+    });
+
+    const result = await h.coordinator.runSyncPass();
+    expect(pushedOpIds).toEqual([valid.opId]);
+    expect(result.pushedOps).toBe(1);
+    expect(result.acceptedAcks).toBe(1);
+    const rows = await h.driver.query<Row>(
+      'SELECT op_id, state, quarantine_code, depends_on_json FROM sync_outbox ORDER BY op_id',
+    );
+    expect(rows).toEqual([
+      {
+        op_id: 'op-corrupt',
+        state: 'quarantined',
+        quarantine_code: 'INVALID_ENVELOPE',
+        depends_on_json: '[]',
+      },
+    ]);
+  });
+
+  it('仅有损坏信封时隔离后仍拉取并正常结束', async () => {
+    const h = await createHarness();
+    await h.bind();
+    await h.driver.execute(
+      `INSERT INTO sync_outbox (op_id, library_id, plan_id, replica_id, replica_seq, lamport,
+         envelope_json, state, depends_on_json, quarantine_code, created_at)
+       VALUES ('op-corrupt-only', ?, 'plan-a', 'rep-bad', 1, 1, '{broken', 'pending', NULL, NULL, ?)`,
+      [LIBRARY_ID, NOW],
+    );
+    const result = await h.coordinator.runSyncPass();
+    expect(result.outcome).toBe('idle');
+    expect(h.transport.count('POST', '/api/sync/v1/push')).toBe(0);
+    expect(h.transport.count('GET', '/api/sync/v1/pull')).toBeGreaterThan(0);
+    const rows = await h.driver.query<Row>(
+      'SELECT state, quarantine_code FROM sync_outbox WHERE op_id = ?',
+      ['op-corrupt-only'],
+    );
+    expect(rows).toEqual([{ state: 'quarantined', quarantine_code: 'INVALID_ENVELOPE' }]);
+  });
+});
+
 describe('syncCoordinator 维护闸门与守卫', () => {
   it('runExclusive(backup) 能 abort 在途同步：outcome=cancelled 且无数据写入', async () => {
     const h = await createHarness();

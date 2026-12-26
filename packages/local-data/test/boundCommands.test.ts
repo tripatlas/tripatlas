@@ -117,6 +117,16 @@ async function countOutbox(driver: import('../src/driver.js').SqliteDriver, wher
 }
 
 describe('bound command runner', () => {
+  it('读模型不把损坏的合并基线静默回退为空基线', async () => {
+    const { driver, runner } = await setup();
+    await driver.execute(
+      `INSERT INTO sync_merge_state (id, library_id, state_json, updated_at)
+       VALUES (1, ?, '{broken', ?)`,
+      [LIBRARY_ID, NOW],
+    );
+    await expect(runner.read()).rejects.toMatchObject({ code: 'REPLICA_STATE_INVALID' });
+  });
+
   it('authors an op, writes the outbox and materializes the legacy plan row in one transaction', async () => {
     const { driver, runner, plan } = await setup();
     const op = await runner.run({ planId: plan.id, actorMemberId: 'mem-owner' }, async (ctx) =>
