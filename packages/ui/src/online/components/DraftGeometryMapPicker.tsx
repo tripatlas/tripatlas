@@ -19,6 +19,7 @@ import type {
 import { TripMapOverlay, type TripMapOverlayFilter } from './TripMapOverlay.js';
 import { CoordinatePickerDialog } from './coords/CoordinatePickerDialog.js';
 import { CoordinatePickBar } from './coords/CoordinatePickBar.js';
+import { useEscapeLayer } from '../hooks/useEscapeLayer.js';
 import { useCoordinatePick } from './coords/useCoordinatePick.js';
 import {
   buildCoordinatePickTargets,
@@ -119,14 +120,7 @@ export function DraftGeometryMapPicker({
   }, []);
 
   // 选点模式下的 Esc 只取消当前拾取，不关闭整个地图工作台。
-  useEffect(() => {
-    if (!pick.session?.map) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') pick.cancel();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pick.cancel, pick.session]);
+  useEscapeLayer(Boolean(pick.session?.map), () => pick.cancel(), 'draft-geometry-pick');
 
   const handleClose = useCallback((): void => {
     pick.cancel();

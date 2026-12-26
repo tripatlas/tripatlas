@@ -41,6 +41,7 @@ import {
   setTripRuntimeActuals,
 } from '../lib/tripRender';
 import { MapView } from './MapView';
+import { useEscapeLayer } from '../hooks/useEscapeLayer.js';
 import { TripMapOverlay } from './TripMapOverlay';
 import { CoordinateOverlay } from './coords/CoordinateOverlay.js';
 import { CoordinatePickBar } from './coords/CoordinatePickBar.js';
@@ -367,16 +368,7 @@ export function TripSurface({
 
   /** 地图拾取中的 Esc 取消本次会话（不写入）。 */
   const coordPickingActive = Boolean(coordPickSession?.map);
-  useEffect(() => {
-    if (!coordPickingActive) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      coordPickEnvRef.current.pick.cancel();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [coordPickingActive]);
+  useEscapeLayer(coordPickingActive, () => coordPickEnvRef.current.pick.cancel(), 'trip-surface-coord-pick');
 
   /** 地图浮层关闭时取消未完成的坐标会话，避免确认条挂在不可见的地图上。 */
   const lastMapOpenRef = useRef(mapOpen);

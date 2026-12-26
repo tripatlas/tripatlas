@@ -13,6 +13,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useCustomModal } from '../../hooks/useCustomModal.js';
+import { useEscapeLayer } from '../../hooks/useEscapeLayer.js';
 import Button from '@mui/material/Button';
 import { SlidingTabList } from '../SlidingTabs.js';
 import {
@@ -25,7 +27,6 @@ import {
   coordinateSourceLabel,
   coordinateStatusLabel,
 } from './CoordinateStatus.js';
-import { useCustomModal } from '../../hooks/useCustomModal.js';
 
 export type { CoordinatePickerTarget, CoordinatePoint } from './coordinateModel.js';
 
@@ -75,6 +76,8 @@ export function CoordinatePickerDialog({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const targetKeys = targets.map((target) => target.key).join('|');
   useCustomModal(open, dialogRef, busy ? undefined : onClose, { id: `${testIdPrefix}-dialog` });
+  // Esc 交给共享层级栈；保存中仍消费事件但不关闭弹层。
+  useEscapeLayer(open, () => { if (!busy) onClose(); }, `${testIdPrefix}-dialog`);
 
   const [activeKey, setActiveKey] = useState('');
   const [step, setStep] = useState<'pick' | 'confirm'>('pick');
@@ -96,16 +99,6 @@ export function CoordinatePickerDialog({
     setLatText(next?.coords ? String(next.coords.lat) : '');
     setLngText(next?.coords ? String(next.coords.lng) : '');
   }, [open, initialKey, targetKeys]);
-
-  /** Esc 关闭（保存中不打断）。 */
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) onClose();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [open, busy, onClose]);
 
   if (!open) return null;
   const activeTarget =

@@ -22,6 +22,7 @@ import { DAY_SLOT_LABELS } from '@tripatlas/core/constants';
 import type { DaySlotKey, TripData } from '@tripatlas/core/types';
 import { MapView } from './MapView.js';
 import { getHostPort } from '../host.js';
+import { useEscapeLayer } from '../hooks/useEscapeLayer.js';
 import type { LngLatPoint } from '../lib/mapAdapter.js';
 import { CoordinateStatus } from './coords/CoordinateStatus.js';
 import {
@@ -156,9 +157,6 @@ export function TripMapOverlay({
   );
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  /** 拾取模式走 ref：Esc 键监听只挂一次，但要读到最新值。 */
-  const pickingRef = useRef(picking);
-  pickingRef.current = picking;
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const pushedRef = useRef(false);
 
@@ -243,26 +241,13 @@ export function TripMapOverlay({
     onCloseRef.current();
   }, []);
 
-  /** 浮层打开期间：通过宿主历史端口压入记录，监听返回键与 Esc。 */
+  // 拾取模式下由宿主的拾取取消层处理 Esc，地图浮层不注册 Esc 层，避免一次按键关闭两层。
+  useEscapeLayer(!picking, requestClose, `${testIdPrefix}-overlay`);
+
+  /** 浮层打开期间：通过宿主历史端口压入记录并监听返回键。 */
   useEffect(() => {
     const historyPort = getHostPort().overlayHistory;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      // 拾取模式下的 Esc 由宿主取消拾取（不关闭地图浮层）。
-      if (pickingRef.current) return;
-      if (pushedRef.current && historyPort) {
-        historyPort.back();
-      } else {
-        onCloseRef.current();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    if (!historyPort) {
-      return () => {
-        document.removeEventListener('keydown', onKeyDown);
-      };
-    }
+    if (!historyPort) return undefined;
     const onPopState = (): void => {
       if (!pushedRef.current) return;
       pushedRef.current = false;
@@ -282,7 +267,6 @@ export function TripMapOverlay({
     }
     return () => {
       unsubscribe();
-      document.removeEventListener('keydown', onKeyDown);
       // 路由切换等外部卸载不主动 back，避免覆盖用户刚发生的导航。
       pushedRef.current = false;
     };
