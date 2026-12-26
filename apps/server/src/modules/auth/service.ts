@@ -77,39 +77,88 @@ const DEFAULT_LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 const DUMMY_PASSWORD_HASH =
   'scrypt$16384$8$1$AQEBAQEBAQEBAQEBAQEBAQ==$qLhujLzY8OI+80yxgnwBbFh4SSaiAuNebN0L50FTOR1X5y/f+OKVYdvT7SrmJ6BgoI+Y24dYVgizaApHQ+eKoQ==';
 
-interface LoginAttemptState {
+interface AttemptBucket {
   failures: number[];
   lockedUntil: number;
 }
 
-/** 进程内登录失败记录（单实例部署）：按规范化邮箱计数，不存在账号同样计数以避免枚举。 */
-const loginAttempts = new Map<string, LoginAttemptState>();
+interface LoginProtectionState {
+  emails: Map<string, AttemptBucket>;
+  ips: Map<string, AttemptBucket>;
+  global: AttemptBucket;
+}
 
-function pruneLoginAttempts(now: number, windowMs: number): void {
-  if (loginAttempts.size < 2048) return;
-  for (const [key, state] of loginAttempts) {
-    const expiredFailures = state.failures.every((at) => at <= now - windowMs);
-    if (state.lockedUntil <= now && expiredFailures) loginAttempts.delete(key);
+/**
+ * 进程内登录失败记录（单实例部署）：按数据库实例隔离，分别维护邮箱、IP 与全局维度。
+ *
+ * - 邮箱维度只做失败后的渐进退避延迟，不按邮箱硬锁，避免攻击者用错误密码锁死任意受害者账号；
+ * - IP 与全局维度达到阈值后锁定，防止通过轮换随机邮箱或伪造多账号绕过登录限制。
+ */
+const loginProtectionByDb = new WeakMap<object, LoginProtectionState>();
+
+function loginStateFor(deps: AuthServiceDeps): LoginProtectionState {
+  let state = loginProtectionByDb.get(deps.db);
+  if (!state) {
+    state = { emails: new Map(), ips: new Map(), global: { failures: [], lockedUntil: 0 } };
+    loginProtectionByDb.set(deps.db, state);
   }
-  while (loginAttempts.size > 10_000) {
-    const oldest = loginAttempts.keys().next().value as string | undefined;
+  return state;
+}
+
+function pruneAttemptMap(map: Map<string, AttemptBucket>, now: number, windowMs: number): void {
+  if (map.size < 2048) return;
+  for (const [key, state] of map) {
+    const expiredFailures = state.failures.every((at) => at <= now - windowMs);
+    if (state.lockedUntil <= now && expiredFailures) map.delete(key);
+  }
+  while (map.size > 10_000) {
+    const oldest = map.keys().next().value as string | undefined;
     if (oldest === undefined) break;
-    loginAttempts.delete(oldest);
+    map.delete(oldest);
   }
 }
 
-function throwLoginLocked(lockedUntil: number, now: number): never {
+function recentFailures(bucket: AttemptBucket, now: number, windowMs: number): number[] {
+  bucket.failures = bucket.failures.filter((at) => at > now - windowMs);
+  return bucket.failures;
+}
+
+function recordBucketFailure(bucket: AttemptBucket, now: number, windowMs: number): number[] {
+  const failures = recentFailures(bucket, now, windowMs);
+  failures.push(now);
+  return failures;
+}
+
+function throwLoginLocked(lockedUntil: number, now: number, scope: 'ip' | 'global'): never {
   const retryAfterMs = Math.max(1000, lockedUntil - now);
   throw new AppError(
     429,
     'RATE_LIMITED',
     {
       reason: 'login_locked',
+      scope,
       retry_after_ms: retryAfterMs,
       retry_after_seconds: Math.ceil(retryAfterMs / 1000),
     },
     '登录失败次数过多，请稍后重试',
   );
+}
+
+/**
+ * 已存在（与不存在）账号失败后的渐进退避延迟：超过阈值后按指数增长并封顶。
+ * 只延迟失败的响应，不拦截正确口令登录，避免按邮箱实施锁定型 DoS。
+ */
+export function computeLoginBackoffMs(failureCount: number, maxFailures: number, lockMs: number): number {
+  if (failureCount <= maxFailures || lockMs <= 0) return 0;
+  const extra = failureCount - maxFailures;
+  const cap = Math.min(lockMs, 5000);
+  return Math.min(cap, 100 * 2 ** Math.min(extra - 1, 6));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
 /** 对外的用户视图（不含任何敏感字段）。 */
@@ -209,6 +258,11 @@ function inviteErrorForStatus(status: InviteLinkStatus | 'invalid' | 'missing'):
   }
 }
 
+/** 注册失败统一错误：不暴露邮箱是否已被注册，避免账号枚举。 */
+function registrationUnavailableError(): AppError {
+  return AppError.conflict({ reason: 'registration_unavailable' }, '注册未完成，请稍后重试或直接登录');
+}
+
 /**
  * 注册用户并签发会话。
  *
@@ -217,7 +271,7 @@ function inviteErrorForStatus(status: InviteLinkStatus | 'invalid' | 'missing'):
  * - `invite_only` 必须携带有效邀请链接；`open` 时携带有效邀请链接也会记录来源并扣减名额；
  * - 开启邮箱验证时必须在事务前校验验证码；邀请名额扣减、验证码消费、建用户、来源记录与审计在同一事务内完成，
  *   失败不会扣减邀请名额；
- * - 验证通过前不创建用户行。
+ * - 验证通过前不创建用户行；重复邮箱在完成同等口令哈希后返回统一失败错误，不暴露邮箱是否已存在；
  *
  * @param deps 依赖。
  * @param input 注册入参。
@@ -243,11 +297,6 @@ export async function register(
   const policy = await getRegistrationPolicy(deps.db);
   if (policy.mode === 'closed') {
     throw new AppError(403, 'FORBIDDEN', { reason: 'registration_closed' }, '当前已暂停注册');
-  }
-
-  const existing = await deps.users.findByEmail(email);
-  if (existing) {
-    throw AppError.conflict({ field: 'email', reason: 'email_already_exists' }, '该邮箱已被注册');
   }
 
   const inviteToken = (input.invite_token ?? '').trim();
@@ -296,7 +345,7 @@ export async function register(
       [email],
     );
     if (duplicate.rows.length > 0) {
-      throw AppError.conflict({ field: 'email', reason: 'email_already_exists' }, '该邮箱已被注册');
+      throw registrationUnavailableError();
     }
 
     if (requiresInvite) {
@@ -371,44 +420,85 @@ export async function register(
   return { token, user: toPublicUser(user) };
 }
 
+/** 登录请求上下文（限流维度：IP 与审计/设备识别用）。 */
+export interface LoginActor {
+  ip?: string;
+  userAgent?: string | null;
+  requestId?: string | null;
+}
+
 /**
  * 登录并签发会话。
  *
+ * 防暴力破解与防按邮箱锁号 DoS：
+ * - 全局与 IP 维度失败达到阈值后返回 429（轮换随机邮箱或账号无法绕过）；
+ * - 邮箱维度不硬锁，仅在失败响应前按失败次数渐进退避；正确口令不受邮箱失败次数拦截，
+ *   攻击者无法通过故意输错密码锁死任意受害者邮箱；
+ * - 不存在账号仍执行 dummy scrypt，且与错误密码返回同一错误与同等退避，避免枚举。
+ *
  * @param deps 依赖。
  * @param input 登录入参。
+ * @param actor 请求上下文（IP 等）。
  * @returns token 与用户视图。
  */
 export async function login(
   deps: AuthServiceDeps,
   input: { email: string; password: string },
+  actor: LoginActor = {},
 ): Promise<AuthResult> {
   const normalizeEmail = input.email.trim().toLowerCase();
   const maxFailures = Math.max(1, deps.loginMaxFailures ?? DEFAULT_LOGIN_MAX_FAILURES);
   const lockMs = Math.max(0, deps.loginLockMs ?? DEFAULT_LOGIN_LOCK_MS);
   const windowMs = Math.max(1, deps.loginFailureWindowMs ?? DEFAULT_LOGIN_FAILURE_WINDOW_MS);
+  const ipMaxFailures = Math.max(1, maxFailures * 2);
+  const globalMaxFailures = Math.max(10, maxFailures * 5);
   const now = Date.now();
-  const attempt = loginAttempts.get(normalizeEmail);
-  if (attempt?.lockedUntil && attempt.lockedUntil > now) {
-    throwLoginLocked(attempt.lockedUntil, now);
+  const state = loginStateFor(deps);
+  const ipKey = actor.ip?.trim() || 'unknown';
+
+  const globalBucket = state.global;
+  if (globalBucket.lockedUntil > now) throwLoginLocked(globalBucket.lockedUntil, now, 'global');
+  if (globalBucket.lockedUntil > 0 && globalBucket.lockedUntil <= now) {
+    globalBucket.lockedUntil = 0;
+    globalBucket.failures = [];
   }
-  if (attempt?.lockedUntil && attempt.lockedUntil <= now) {
-    loginAttempts.delete(normalizeEmail);
+  let ipBucket = state.ips.get(ipKey);
+  if (ipBucket && ipBucket.lockedUntil > now) throwLoginLocked(ipBucket.lockedUntil, now, 'ip');
+  if (ipBucket && ipBucket.lockedUntil > 0 && ipBucket.lockedUntil <= now) {
+    ipBucket.lockedUntil = 0;
+    ipBucket.failures = [];
   }
 
   const user = await deps.users.findByEmail(normalizeEmail);
   // 账号不存在时仍校验固定 dummy 哈希，保证与错误密码具有相同的 scrypt 工作量。
   const passwordOk = await verifyPassword(input.password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
   if (!user || !passwordOk) {
-    const previous = loginAttempts.get(normalizeEmail);
-    const cutoff = now - windowMs;
-    const failures = (previous?.failures ?? []).filter((at) => at > cutoff);
-    failures.push(now);
-    const lockedUntil = failures.length >= maxFailures ? now + lockMs : 0;
-    loginAttempts.set(normalizeEmail, { failures, lockedUntil });
-    pruneLoginAttempts(now, windowMs);
+    const emailBucket = state.emails.get(normalizeEmail) ?? { failures: [], lockedUntil: 0 };
+    const emailFailures = recordBucketFailure(emailBucket, now, windowMs);
+    emailBucket.lockedUntil = 0;
+    state.emails.set(normalizeEmail, emailBucket);
+
+    ipBucket ??= { failures: [], lockedUntil: 0 };
+    const ipFailures = recordBucketFailure(ipBucket, now, windowMs);
+    if (lockMs > 0 && ipFailures.length >= ipMaxFailures) {
+      ipBucket.lockedUntil = Math.max(ipBucket.lockedUntil, now + lockMs);
+    }
+    state.ips.set(ipKey, ipBucket);
+
+    const globalFailures = recordBucketFailure(globalBucket, now, windowMs);
+    if (lockMs > 0 && globalFailures.length >= globalMaxFailures) {
+      globalBucket.lockedUntil = Math.max(globalBucket.lockedUntil, now + lockMs);
+    }
+
+    pruneAttemptMap(state.emails, now, windowMs);
+    pruneAttemptMap(state.ips, now, windowMs);
+
+    // 仅对失败响应退避；正确口令不会因同邮箱历史失败被拒绝。
+    const backoffMs = computeLoginBackoffMs(emailFailures.length, maxFailures, lockMs);
+    if (backoffMs > 0) await sleep(backoffMs);
     throw AppError.unauthorized('邮箱或密码不正确');
   }
-  loginAttempts.delete(normalizeEmail);
+  state.emails.delete(normalizeEmail);
   const activeUser = await restoreExpiredBanIfNeeded(deps, user);
   if (activeUser.status === 'banned') {
     const until = activeUser.banned_until ? `（至 ${activeUser.banned_until}）` : '（永久）';

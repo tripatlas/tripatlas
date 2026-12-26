@@ -346,13 +346,31 @@ export async function consumePasswordReset(
   input: { reset_token: string; new_password: string },
 ): Promise<ConsumePasswordResetResult> {
   const token = input.reset_token.trim();
-  if (!token) {
-    throw new AppError(400, 'VALIDATION_FAILED', { reason: 'reset_token_invalid' }, '重置令牌无效或已过期');
-  }
+  const invalidToken = (): AppError =>
+    new AppError(400, 'VALIDATION_FAILED', { reason: 'reset_token_invalid' }, '重置令牌无效或已过期');
+  if (!token) throw invalidToken();
   if (input.new_password.length < 8) {
     throw AppError.validation({ fields: { new_password: '密码至少 8 位' } }, '密码至少 8 位');
   }
   const tokenHash = sha256(token);
+
+  // 先校验令牌是否存在、未使用、未过期且对应用户仍有效，再执行昂贵的口令哈希；
+  // 无效令牌不消耗 scrypt 资源，也避免借此放大慢哈希压力。
+  const precheckNow = nowIso();
+  const precheckRes = await deps.db.query<{ id: string; user_id: string; expires_at: string; used_at: string | null }>(
+    'SELECT id, user_id, expires_at, used_at FROM password_resets WHERE token_hash = ?',
+    [tokenHash],
+  );
+  const precheckRow = precheckRes.rows[0];
+  if (!precheckRow || precheckRow.used_at !== null || Date.parse(precheckRow.expires_at) <= Date.parse(precheckNow)) {
+    throw invalidToken();
+  }
+  const precheckUser = await deps.db.query<{ id: string }>(
+    'SELECT id FROM users WHERE id = ? AND deleted_at IS NULL',
+    [precheckRow.user_id],
+  );
+  if (!precheckUser.rows[0]) throw invalidToken();
+
   const newPasswordHash = await hashPassword(input.new_password);
   const now = nowIso();
 
@@ -388,9 +406,7 @@ export async function consumePasswordReset(
     return { ok: true, userId: resetRow.user_id };
   });
 
-  if (!outcome.ok) {
-    throw new AppError(400, 'VALIDATION_FAILED', { reason: 'reset_token_invalid' }, '重置令牌无效或已过期');
-  }
+  if (!outcome.ok) throw invalidToken();
   return { reset: true, user_id: outcome.userId };
 }
 

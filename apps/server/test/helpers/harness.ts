@@ -180,6 +180,12 @@ export async function createHarness(
   const db = createDatabase(config.databaseUrl);
   if (options.migrate !== false) {
     await runMigrations(db, MIGRATIONS_DIR);
+    // 测试夹具显式采用开放注册，避免既有业务用例依赖产品默认策略（默认已收紧为 invite_only）。
+    await db.exec(
+      `INSERT INTO platform_registration_policy (id, mode, email_verification_enabled, updated_at, updated_by)
+       VALUES ('singleton', 'open', 0, NULL, NULL)
+       ON CONFLICT (id) DO NOTHING`,
+    );
   }
 
   const context: AppContext = {

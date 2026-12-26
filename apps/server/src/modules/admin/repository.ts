@@ -179,8 +179,8 @@ export class AdminRepository {
     const params: (string | number | null)[] = [];
 
     if (query.q) {
-      where.push('p.search_text LIKE ?');
-      params.push(`%${query.q.toLowerCase()}%`);
+      where.push("p.search_text LIKE ? ESCAPE '\\'");
+      params.push(`%${escapeLikePattern(query.q.toLowerCase())}%`);
     }
     if (query.status === 'active') {
       where.push("p.status = 'active' AND p.deleted_at IS NULL");
@@ -264,8 +264,8 @@ export class AdminRepository {
     const params: (string | number | null)[] = [];
 
     if (query.q) {
-      where.push('u.search_text LIKE ?');
-      params.push(`%${query.q.toLowerCase()}%`);
+      where.push("u.search_text LIKE ? ESCAPE '\\'");
+      params.push(`%${escapeLikePattern(query.q.toLowerCase())}%`);
     }
     if (query.status === 'active') where.push("u.status = 'active'");
     if (query.status === 'banned') where.push("u.status = 'banned'");
@@ -350,8 +350,8 @@ export class AdminRepository {
       params.push(query.targetId);
     }
     if (query.action) {
-      where.push('a.action LIKE ?');
-      params.push(`${query.action}%`);
+      where.push("a.action LIKE ? ESCAPE '\\'");
+      params.push(`${escapeLikePattern(query.action)}%`);
     }
     if (query.result) {
       where.push('a.result = ?');
@@ -718,6 +718,11 @@ function maskPhone(phone: string | null): string | null {
   if (!phone) return null;
   if (phone.length <= 4) return '****';
   return `${phone.slice(0, 3)}****${phone.slice(-4)}`;
+}
+
+/** 转义 LIKE 模式中的 `%` / `_` / `\`，配合 `ESCAPE '\'` 仅做字面匹配。 */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
 /** 安全解析 JSON 文本。 */

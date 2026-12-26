@@ -27,11 +27,8 @@
 ### 服务端安全与权限
 
 - [ ] `[P0]` 全局内容寻址 blob 增加归属/本库上传登记校验，不存在时统一错误消除存在性探测，补跨账号引用测试：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`sharedSync.ts`、`syncApi.ts`、`bindingStaging.ts`。
-- [ ] `[P1]` 认证/重置路由限流、重置先校验令牌再哈希、scrypt 等待队列设上限快速失败：`apps/server/src/modules/auth/routes.ts`、`auth/service.ts`、`modules/admin/routes.ts`、`admin/service.ts`、`lib/crypto.ts`。
 - [ ] `[P1]` 命令层成员 update/remove/unlink 与冲突解决复用共享角色层级授权，禁止操作同级或更高角色：`apps/server/src/modules/syncLibrary/commandRoutes.ts`、`commandRunner.ts`、`packages/core/src/sync/registerAuthorization.ts`。
 - [ ] `[P1]` 生产 HTTPS 守卫路径归一化并覆盖全部 `/api`（含 MCP/计划/管理），评估收紧 MCP 通配 CORS：`apps/server/src/app.ts`、`modules/ai/mcp.ts`。
-- [ ] `[P1]` 注册接口防邮箱枚举、加 IP/设备限流，默认要求邮箱验证或收紧默认注册策略：`apps/server/src/modules/auth/service.ts`、`routes.ts`、`modules/access/registrationPolicy.ts`。
-- [ ] `[P1]` 登录锁定增加 IP/全局维度与已存在账号退避，避免按邮箱锁号 DoS：`apps/server/src/modules/auth/service.ts`。
 - [ ] `[P1]` 已绑定计划临时草稿/AI 生成不再直写 `plans.origin_coords_json`/递增 revision（坐标走 `plan.update` 命令），并修复未绑定路径 `search_text` 同步：`apps/server/src/modules/drafts/service.ts`、`modules/geo/tripGeometry.ts`、`modules/plans/repository.ts`。
 - [ ] `[P1]` 导入/清空/恢复服务注入 `operatorBinding` 并按能力/owner 校验写删权限：`packages/core/src/services/workspaceAdminServices.ts`。
 - [ ] `[P2]` 备份目录/文件显式 0700/0600、`umask 077`、`pg_dump` 口令经环境变量传递：`apps/server/src/backup/backup.ts`、`docker/backup.sh`。

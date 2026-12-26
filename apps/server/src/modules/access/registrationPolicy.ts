@@ -1,7 +1,7 @@
 /**
  * 平台注册策略（单例）：开放注册 / 仅限邀请 / 禁止注册 + 注册邮箱验证开关。
  *
- * - 无记录时默认 `open` 且邮箱验证关闭（升级与全新安装一致）；
+ * - 无记录时默认 `invite_only` 且邮箱验证关闭（收紧默认注册策略，需管理员显式开放或发放邀请）；
  * - 邮箱验证开关仅约束注册流程；开启的前提是邮件服务已配置并通过测试；
  * - 禁止注册时邀请链接不销毁，只表现为「已暂停」，恢复后继续有效。
  */
@@ -51,8 +51,11 @@ export interface RegistrationPolicyInput {
   email_verification_enabled: boolean;
 }
 
+/** 未保存策略时的默认注册模式：默认收紧为仅限邀请。 */
+export const DEFAULT_REGISTRATION_MODE: RegistrationMode = 'invite_only';
+
 function normalizeMode(value: string | null | undefined): RegistrationMode {
-  return value === 'invite_only' || value === 'closed' ? value : 'open';
+  return value === 'open' || value === 'invite_only' || value === 'closed' ? value : DEFAULT_REGISTRATION_MODE;
 }
 
 /** 读取管理端注册策略视图。 */

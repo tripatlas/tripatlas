@@ -387,12 +387,13 @@ describe('注册策略与邮箱验证码', () => {
     expect(audit.rows[0]!.after_snapshot).toContain('mail_verification');
     expect(audit.rows[0]!.after_snapshot).not.toContain(code2);
 
-    // 同一验证码不能重复使用
+    // 同一验证码不能重复使用；重复邮箱也不再提前暴露「已存在」，统一按验证码无效拒绝。
     const reuse = await harness
       .request()
       .post('/api/auth/register')
       .send({ email: email2, password: 'password-123', display_name: '重复', verification_code: code2 });
-    expect(reuse.status).toBe(409);
+    expect(reuse.status).toBe(400);
+    expect(reuse.body.error.details.reason).toBe('verification_code_invalid');
   });
 
   it('已注册邮箱发码统一返回成功但邮件内容不同；重发冷却 60 秒且新码作废旧码', async () => {
