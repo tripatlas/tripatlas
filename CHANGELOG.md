@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2](https://github.com/tripatlas/tripatlas/compare/v1.0.1...v1.0.2) (2026-12-26)
+
+
+### 问题修复
+
+* **auth:** 对齐注册策略默认值与数据库结构 ([01509b9](https://github.com/tripatlas/tripatlas/commit/01509b9a8e0614807c5544a158aa5be58c739ae0))
+
 ## [1.0.1](https://github.com/tripatlas/tripatlas/compare/v1.0.0...v1.0.1) (2026-12-26)
 
 
