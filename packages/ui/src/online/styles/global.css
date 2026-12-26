@@ -299,6 +299,24 @@ h1, h2, h3, p{
   color: var(--warn-ink);
 }
 
+/* 路由/覆盖层错误态：与页面标题、提示条同宽居中，操作按钮随提示条换行。 */
+.ta-error-state{
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+.ta-error-state__message{
+  margin: 0;
+  font-weight: 600;
+}
+
+.ta-error-state__hint{
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 /* ══════════ 计划卡片网格 ══════════ */
 
 .ta-plangrid{

@@ -49,6 +49,7 @@ import { SyncConflictsPage } from './pages/SyncConflictsPage.js';
 // 计划工作区四个分区不按路由单独分包：它们随工作区布局（PlanDetailPage 所在懒加载分片）
 // 一起加载、首访后保活，因此这里的分区路由只需占位匹配，由 PlanWorkspaceLayout 渲染面板。
 import { RouteStackRecorder } from './components/RouteStackRecorder.js';
+import { RouteErrorPage } from './components/ErrorBoundary.js';
 import { useSession } from './session.js';
 import { CLOUD_CAPABILITIES, useCapabilityProfile } from './appCapabilities.js';
 
@@ -237,7 +238,7 @@ export function createOnlineRoutes(
 
   routes.push({ path: '*', element: <NotFoundPage /> });
 
-  return [{ element: <RouteStackRecorder />, children: routes }];
+  return [{ element: <RouteStackRecorder />, errorElement: <RouteErrorPage />, children: routes }];
 }
 
 /** 创建应用路由（按能力档案裁剪在线专属路由）。 */

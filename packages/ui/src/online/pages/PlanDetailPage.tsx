@@ -46,6 +46,7 @@ import {
 import { ArchivePreviewPage } from './ArchivePreviewPage.js';
 import { DraftWorkspacePage } from './DraftWorkspacePage.js';
 import { PlanProfilePage } from '../PlanProfilePage.js';
+import { ErrorState, OnlineErrorBoundary } from '../components/ErrorBoundary.js';
 import { useOnlineServices } from '../services.js';
 import { useAppFeature } from '../appCapabilities.js';
 import { useSessionUserId } from '../session.js';
@@ -190,6 +191,11 @@ export function PlanWorkspaceLayout(): JSX.Element {
   const { planId = '' } = useParams<{ planId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const leaveOverlay = useCallback((): void => {
+    navigate(planId ? `/plans/${encodeURIComponent(planId)}/itinerary` : '/plans', {
+      replace: true,
+    });
+  }, [navigate, planId]);
   const userId = useSessionUserId();
   const uiStore = usePlanUiStore();
   const isMobile = useMediaQuery('(max-width:768px)');
@@ -1504,10 +1510,30 @@ export function PlanWorkspaceLayout(): JSX.Element {
       {overlayKind === 'profile' ? (
         // 计划资料自带 BackDialog（PC 居中弹窗 / 手机全屏任务弹层）：直接浮在工作区之上，
         // 不套不透明覆盖层，关闭后底下还是原来的工作区。
-        <PlanProfilePage
-          initialPlan={plan as unknown as OnlinePlanDetail | undefined}
-          initialMembers={sharedInitialMembers}
-        />
+        <OnlineErrorBoundary
+          resetKeys={[location.pathname]}
+          fallback={(error, reset) => (
+            <div className="ta-shell ta-focus-shell ta-plan-overlay">
+              <main className="ta-content">
+                <div className="ta-page ta-page--pad ta-plan-state">
+                  <ErrorState
+                    error={error}
+                    title="计划资料加载失败"
+                    testId="overlay-error"
+                    onRetry={reset}
+                    onBack={leaveOverlay}
+                    backLabel="返回计划"
+                  />
+                </div>
+              </main>
+            </div>
+          )}
+        >
+          <PlanProfilePage
+            initialPlan={plan as unknown as OnlinePlanDetail | undefined}
+            initialMembers={sharedInitialMembers}
+          />
+        </OnlineErrorBoundary>
       ) : overlayKind ? (
         <div
           ref={overlayRef}
@@ -1517,20 +1543,36 @@ export function PlanWorkspaceLayout(): JSX.Element {
           tabIndex={-1}
         >
           <main className="ta-content ta-content--flush">
-            {overlayKind === 'archive' ? (
-              <ArchivePreviewPage
-                initialPlan={plan ?? undefined}
-                initialMembers={sharedInitialMembers}
-                initialDetail={initialArchiveDetail ?? undefined}
-              />
-            ) : (
-              <DraftWorkspacePage
-                initialPlan={plan ?? undefined}
-                initialMembers={sharedInitialMembers}
-                initialDraft={initialDraft ?? undefined}
-                initialCurrentDetail={initialActiveTrip ?? shell.state.version ?? null}
-              />
-            )}
+            <OnlineErrorBoundary
+              resetKeys={[location.pathname]}
+              fallback={(error, reset) => (
+                <div className="ta-page ta-page--pad ta-plan-state">
+                  <ErrorState
+                    error={error}
+                    title="页面加载失败"
+                    testId="overlay-error"
+                    onRetry={reset}
+                    onBack={leaveOverlay}
+                    backLabel="返回计划"
+                  />
+                </div>
+              )}
+            >
+              {overlayKind === 'archive' ? (
+                <ArchivePreviewPage
+                  initialPlan={plan ?? undefined}
+                  initialMembers={sharedInitialMembers}
+                  initialDetail={initialArchiveDetail ?? undefined}
+                />
+              ) : (
+                <DraftWorkspacePage
+                  initialPlan={plan ?? undefined}
+                  initialMembers={sharedInitialMembers}
+                  initialDraft={initialDraft ?? undefined}
+                  initialCurrentDetail={initialActiveTrip ?? shell.state.version ?? null}
+                />
+              )}
+            </OnlineErrorBoundary>
           </main>
         </div>
       ) : null}
