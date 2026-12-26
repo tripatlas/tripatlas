@@ -293,8 +293,8 @@ export function TripSurface({
   const [filterDetail, setFilterDetail] = useState<TripFilterDetail>({});
   /** 点「看点」聚焦的单个地点；空串 = 不聚焦。 */
   const [spotKey, setSpotKey] = useState('');
-  /** 点当日交通段时聚焦的两个端点。 */
-  const [segmentKeys, setSegmentKeys] = useState<string[]>([]);
+  /** 点当日交通段时选中的段 id（同起终点多段按 id 区分）。 */
+  const [activeSegmentId, setActiveSegmentId] = useState('');
 
   /** 坐标编辑会话：桌面内联地图与手机地图抽屉共用同一套状态与确认逻辑。 */
   const coordPick = useCoordinatePick({
@@ -342,10 +342,15 @@ export function TripSurface({
     if (relatedKeys && relatedKeys.length > 1) {
       if (relatedKeys.every(hasCoords)) {
         setSpotKey('');
-        setSegmentKeys([relatedKeys[0]!, relatedKeys[1]!]);
+        const fromKey = relatedKeys[0];
+        const toKey = relatedKeys[1];
+        const matched = env.data.segments.find(
+          (segment) => segment.from_key === fromKey && segment.to_key === toKey,
+        );
+        setActiveSegmentId(matched?.id ?? '');
       }
     } else if (hasCoords(initialKey)) {
-      setSegmentKeys([]);
+      setActiveSegmentId('');
       setSpotKey(placeKey);
     }
     const hasOverlayMap = env.mapOpen;
@@ -570,7 +575,7 @@ export function TripSurface({
       const detail = (event as CustomEvent<TripFilterDetail>).detail ?? {};
       // 筛选变化时先退出单点看点与路段聚焦，否则已有焦点会盖住新筛选的视野。
       setSpotKey('');
-      setSegmentKeys([]);
+      setActiveSegmentId('');
       if (!hasTripFilter(detail)) {
         setFilterDetail({});
         setFilterKeys([]);
@@ -620,16 +625,30 @@ export function TripSurface({
     const onFocus = (event: Event): void => {
       const detail = (event as CustomEvent<{ place_key?: string }>).detail;
       setSpotKey(typeof detail?.place_key === 'string' ? detail.place_key : '');
-      setSegmentKeys([]);
+      setActiveSegmentId('');
     };
-    /** 当日交通段卡点击：只挪地图到这一段两端，不弹地点看板。 */
+    /** 当日交通段卡点击：只选中这一段并挪地图到两端，不弹地点看板。 */
     const onSegmentFocus = (event: Event): void => {
-      const detail = (event as CustomEvent<{ from_key?: string; to_key?: string }>).detail;
+      const detail = (event as CustomEvent<{
+        segment_id?: string;
+        from_key?: string;
+        to_key?: string;
+      }>).detail;
+      setSpotKey('');
+      if (typeof detail?.segment_id === 'string') {
+        setActiveSegmentId(detail.segment_id);
+        return;
+      }
       const keys = [detail?.from_key, detail?.to_key].filter(
         (key): key is string => typeof key === 'string' && key !== '',
       );
-      setSpotKey('');
-      setSegmentKeys(keys);
+      const matched =
+        keys.length === 2
+          ? payload.segments.find(
+              (segment) => segment.from_key === keys[0] && segment.to_key === keys[1],
+            )
+          : undefined;
+      setActiveSegmentId(matched?.id ?? '');
     };
     /**
      * 只认「自己这一份」的事件：运行时在 `root` 上派发（`bubbles: true`），
@@ -672,15 +691,19 @@ export function TripSurface({
     };
   }, [payload, data, targetRef, artifacts.fragment, renderStateScope, userId]);
 
-  /** 点浮层跳转目录的景点条目：单点聚焦并清掉路段聚焦。 */
+  /** 点浮层跳转目录的景点条目：单点聚焦并清掉路段选中。 */
   const handleSelectPlace = useCallback((key: string): void => {
-    setSegmentKeys([]);
+    setActiveSegmentId('');
     setSpotKey(key);
   }, []);
-  /** 点交通段条目：聚焦两端并清掉单点看板。 */
-  const handleSelectSegment = useCallback((fromKey: string, toKey: string): void => {
+  /** 点交通段（目录 / 地图 / 列表面板）：按段 id 选中；再点同一段或传空串取消。 */
+  const handleSelectSegment = useCallback((segmentId: string): void => {
     setSpotKey('');
-    setSegmentKeys([fromKey, toKey]);
+    if (segmentId === '') {
+      setActiveSegmentId('');
+      return;
+    }
+    setActiveSegmentId((prev) => (prev === segmentId ? '' : segmentId));
   }, []);
   const handleClearSpot = useCallback((): void => setSpotKey(''), []);
 
@@ -732,10 +755,11 @@ export function TripSurface({
               empty={filteredEmpty}
               filter={filterDetail}
               spotKey={spotKey}
-              segmentKeys={segmentKeys}
+              activeSegmentId={activeSegmentId}
               placeCard={mapPlaceCard}
               onClearSpot={handleClearSpot}
               onSelectPlace={handleSelectPlace}
+              onSelectSegment={handleSelectSegment}
               enableMap={enableMap}
               picking={coordPickMapMode}
               pickMarker={coordPickMarker}
@@ -756,9 +780,10 @@ export function TripSurface({
           focusKeys={filteredFocusKeys}
           empty={filteredEmpty}
           spotKey={spotKey}
-          segmentKeys={segmentKeys}
+          activeSegmentId={activeSegmentId}
           placeCard={mapPlaceCard}
           enableMap={enableMap}
+          enableDayFilter
           onClose={() => onMapClose?.()}
           onSelectPlace={handleSelectPlace}
           onSelectSegment={handleSelectSegment}

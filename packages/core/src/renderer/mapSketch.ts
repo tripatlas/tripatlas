@@ -249,9 +249,18 @@ export function renderMapSvg(data: TripData): string {
     .map((line) => {
       const color =
         PROTECTED_TOKENS[`--${line.mode}` as keyof typeof PROTECTED_TOKENS] ?? '#64748b';
+      const dx = line.x2 - line.x1;
+      const dy = line.y2 - line.y1;
+      const arrow =
+        Math.abs(dx) + Math.abs(dy) > 0.001
+          ? `<polygon points="6,0 -4.3,-4.1 -4.3,4.1" fill="${color}" stroke="#fff" stroke-width="1" ` +
+            `opacity=".85" transform="translate(${(line.x1 + line.x2) / 2} ${(line.y1 + line.y2) / 2}) ` +
+            `rotate(${((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1)})"/>`
+          : '';
       return (
         `<line x1="${line.x1}" y1="${line.y1}" x2="${line.x2}" y2="${line.y2}" ` +
-        `stroke="${color}" stroke-width="3" stroke-linecap="round" opacity=".85"/>`
+        `stroke="${color}" stroke-width="3" stroke-linecap="round" opacity=".85"/>` +
+        arrow
       );
     })
     .join('');

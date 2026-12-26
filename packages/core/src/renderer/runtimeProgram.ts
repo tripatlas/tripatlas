@@ -479,14 +479,15 @@ function startInstance(root, options) {
       notifyHost();
       return;
     }
-    /* 当日交通段整张卡片都是地图入口：把起终点交给宿主聚焦（focusSegment）。 */
+    /* 当日交通段整张卡片都是地图入口：按段 id 选中/取消并聚焦两端。 */
     var segEl = el.closest ? el.closest('.mini[data-from][data-to]') : null;
     if (segEl) {
+      var cardSegId = segEl.getAttribute('data-segment-id') || '';
       state.spot = '';
       markSpot('');
-      markSegment(segEl.getAttribute('data-segment-id') || '');
+      markSegment(cardSegId);
       emit(root, 'trip:focus-segment', {
-        segment_id: segEl.getAttribute('data-segment-id') || '',
+        segment_id: cardSegId,
         from_key: segEl.getAttribute('data-from') || '',
         to_key: segEl.getAttribute('data-to') || ''
       });
@@ -926,39 +927,82 @@ function startInstance(root, options) {
       svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
 
       var segs = visibleSegments;
-      for (var s = 0; s < segs.length; s += 1) {
-        var seg = segs[s];
-        if (!seg.from || !seg.to) continue;
-        if (typeof seg.from.lat !== 'number' || typeof seg.from.lng !== 'number') continue;
-        if (typeof seg.to.lat !== 'number' || typeof seg.to.lng !== 'number') continue;
-        var a = worldXY(seg.from.lng, seg.from.lat, z);
-        var b = worldXY(seg.to.lng, seg.to.lat, z);
-        var active = activeSegmentId && seg.id === activeSegmentId;
-        svg.appendChild(
-          addSvg('line', {
-            x1: a.x - left,
-            y1: a.y - top,
-            x2: b.x - left,
-            y2: b.y - top,
-            stroke: active ? '#dc2626' : (mapData.mode_colors[seg.mode] || '#64748b'),
-            'stroke-width': active ? '8' : '3',
-            'stroke-linecap': 'round',
-            opacity: '0.85'
-          })
-        );
-        // 透明粗线是点击热区：3px 的细线在触屏上几乎点不中。
-        svg.appendChild(
-          addSvg('line', {
-            x1: a.x - left,
-            y1: a.y - top,
-            x2: b.x - left,
-            y2: b.y - top,
-            stroke: 'transparent',
-            'stroke-width': '14',
-            'data-segment-id': seg.id || '',
-            style: 'cursor:pointer'
-          })
-        );
+      for (var pass = 0; pass < 2; pass += 1) {
+        for (var s = 0; s < segs.length; s += 1) {
+          var seg = segs[s];
+          if (!seg.from || !seg.to) continue;
+          if (typeof seg.from.lat !== 'number' || typeof seg.from.lng !== 'number') continue;
+          if (typeof seg.to.lat !== 'number' || typeof seg.to.lng !== 'number') continue;
+          var active = !!(activeSegmentId && seg.id === activeSegmentId);
+          if (pass === 0 && active) continue;
+          if (pass === 1 && !active) continue;
+          var dimmed = !!activeSegmentId && !active;
+          var a = worldXY(seg.from.lng, seg.from.lat, z);
+          var b = worldXY(seg.to.lng, seg.to.lat, z);
+          var color = mapData.mode_colors[seg.mode] || '#64748b';
+          var x1 = a.x - left;
+          var y1 = a.y - top;
+          var x2 = b.x - left;
+          var y2 = b.y - top;
+          if (active) {
+            svg.appendChild(
+              addSvg('line', {
+                x1: x1,
+                y1: y1,
+                x2: x2,
+                y2: y2,
+                stroke: '#fff',
+                'stroke-width': '12',
+                'stroke-linecap': 'round',
+                opacity: '0.95'
+              })
+            );
+          }
+          svg.appendChild(
+            addSvg('line', {
+              x1: x1,
+              y1: y1,
+              x2: x2,
+              y2: y2,
+              stroke: color,
+              'stroke-width': active ? '7' : '3',
+              'stroke-linecap': 'round',
+              opacity: active ? '1' : (dimmed ? '0.2' : '0.85'),
+              'data-segment-line': seg.id || '',
+              'data-segment-active': active ? 'true' : 'false'
+            })
+          );
+          var dx = x2 - x1;
+          var dy = y2 - y1;
+          if (Math.abs(dx) + Math.abs(dy) > 0.001) {
+            var asz = active ? 10 : 7;
+            var deg = Math.atan2(dy, dx) * 180 / Math.PI;
+            svg.appendChild(
+              addSvg('polygon', {
+                points: asz + ',0 ' + (-asz * 0.72) + ',' + (-asz * 0.68) + ' ' + (-asz * 0.72) + ',' + (asz * 0.68),
+                fill: color,
+                stroke: '#fff',
+                'stroke-width': active ? '1.5' : '1',
+                opacity: active ? '1' : (dimmed ? '0.25' : '0.85'),
+                transform: 'translate(' + ((x1 + x2) / 2) + ' ' + ((y1 + y2) / 2) + ') rotate(' + deg.toFixed(1) + ')',
+                'pointer-events': 'none'
+              })
+            );
+          }
+          // 透明粗线是点击热区：3px 的细线在触屏上几乎点不中。
+          svg.appendChild(
+            addSvg('line', {
+              x1: x1,
+              y1: y1,
+              x2: x2,
+              y2: y2,
+              stroke: 'transparent',
+              'stroke-width': '14',
+              'data-segment-id': seg.id || '',
+              style: 'cursor:pointer'
+            })
+          );
+        }
       }
 
       var placed = [];
@@ -1021,6 +1065,7 @@ function startInstance(root, options) {
         return;
       }
       activeSegmentId = '';
+      markSegment('');
       hideInfo();
       fit(true);
     });
@@ -1084,10 +1129,10 @@ function startInstance(root, options) {
         : (el.closest ? el.closest('[data-segment-id]') : null);
       if (segNode) {
         var segKey = segNode.getAttribute('data-segment-id') || '';
-        activeSegmentId = segKey;
+        activeSegmentId = activeSegmentId === segKey ? '' : segKey;
         activeSpot = '';
         hideInfo();
-        markSegment(segKey);
+        markSegment(activeSegmentId);
         if (state.spot) {
           state.spot = '';
           markSpot('');
@@ -1272,6 +1317,12 @@ function startInstance(root, options) {
     function applySegmentFocus(detail) {
       var from = detail && detail.from_key;
       var to = detail && detail.to_key;
+      var segId = detail && detail.segment_id;
+      if (typeof segId === 'string' && segId === '') {
+        activeSpot = '';
+        applyMapFilter(lastFilter);
+        return;
+      }
       if (!from || !to) {
         activeSegmentId = '';
         markSegment('');
@@ -1280,7 +1331,7 @@ function startInstance(root, options) {
       }
       activeSpot = '';
       hideInfo();
-      activeSegmentId = (detail && detail.segment_id) || '';
+      activeSegmentId = segId || '';
       markSegment(activeSegmentId);
       var fromPlace = null;
       var toPlace = null;

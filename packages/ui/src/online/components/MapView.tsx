@@ -49,8 +49,8 @@ export interface MapViewProps {
   filter?: MapFilter;
   /** 单点聚焦（点击「看点」时传入地点 key）。 */
   spotKey?: string;
-  /** 点击当日交通段时的两个端点（地图聚焦这一段）。 */
-  segmentKeys?: string[];
+  /** 当前选中的交通段 id（统一用段 id 区分同起终点的多段）。 */
+  activeSegmentId?: string;
   /** 地图点击看板内容（由共享渲染器构建，宿主只摆放纯文本）。 */
   placeCard?: PlaceCard;
   /** 清除单点聚焦，回到筛选视野。 */
@@ -59,6 +59,8 @@ export interface MapViewProps {
   enableMap?: boolean;
   /** 地点被点击时的回调。 */
   onSelectPlace?: (key: string) => void;
+  /** 线段被点击时的回调（再次点击由宿主切换选中/取消）。 */
+  onSelectSegment?: (segmentId: string) => void;
   /** 坐标拾取模式：为 true 时点击 / 轻点地图拾取坐标并显示临时标记。 */
   picking?: boolean;
   /** 拾取中的临时标记位置（null / 缺省不显示）。 */
@@ -76,11 +78,12 @@ export function MapView({
   empty = false,
   filter,
   spotKey = '',
-  segmentKeys = [],
+  activeSegmentId = '',
   placeCard,
   onClearSpot,
   enableMap = true,
   onSelectPlace,
+  onSelectSegment,
   picking = false,
   pickMarker = null,
   onPickPoint,
@@ -94,10 +97,14 @@ export function MapView({
   const focusRef = useRef<{
     focusKeys: string[];
     spotKey: string;
-    segmentKeys: string[];
-  }>({ focusKeys, spotKey, segmentKeys });
+    activeSegmentId: string;
+    payload: MapPayload | null;
+  }>({ focusKeys, spotKey, activeSegmentId, payload });
+  const activeIdRef = useRef(activeSegmentId);
+  activeIdRef.current = activeSegmentId;
   const filterRef = useRef<MapFilter | undefined>(filter);
   filterRef.current = filter;
+  focusRef.current = { focusKeys, spotKey, activeSegmentId, payload };
   /** 用户主动关闭看板时置位：仅清除聚焦，不把镜头拉回全览。 */
   const closeIntentRef = useRef(false);
   const [anchor, setAnchor] = useState<MapAnchor | null>(null);
@@ -112,8 +119,9 @@ export function MapView({
   /** 当前拾取会话（退出拾取模式 / 重挂地图时关闭并清理临时标记）。 */
   const pickSessionRef = useRef<MapPickSession | null>(null);
   /** 回调与拾取参数走 ref：effect 不因回调换身份重跑。 */
-  const pickRef = useRef({ picking, pickMarker, onPickPoint, onPickUnavailable });
-  pickRef.current = { picking, pickMarker, onPickPoint, onPickUnavailable };
+  // 回调与拾取参数走 ref：effect 不因回调换身份重跑。
+  const pickRef = useRef({ picking, pickMarker, onPickPoint, onPickUnavailable, onSelectSegment });
+  pickRef.current = { picking, pickMarker, onPickPoint, onPickUnavailable, onSelectSegment };
 
   const handleAnchorChange = useCallback((next: MapAnchor | null): void => {
     setAnchor((prev) => {
@@ -129,9 +137,27 @@ export function MapView({
     onSelectPlace?.(key);
   };
 
-  /** 聚焦优先级：单点看点 > 交通段两端 > 日期/费用筛选。 */
+  /** 点线段 → 回调宿主切换选中（拾取模式下不响应）。 */
+  const selectSegment = (segmentId: string): void => {
+    if (pickRef.current.picking) return;
+    pickRef.current.onSelectSegment?.(segmentId);
+  };
+
+  /**
+   * 聚焦优先级：单点看点 > 选中交通段的两端 > 日期/费用筛选。
+   * 聚焦端点按段 id 从 payload 里取，同起终点的多段互不混淆。
+   */
+  const focusKeysForSegment = (
+    segmentId: string,
+    currentPayload: MapPayload | null,
+  ): string[] => {
+    if (!segmentId || !currentPayload) return [];
+    const segment = currentPayload.segments.find((item) => item.id === segmentId);
+    return segment ? [segment.from_key, segment.to_key] : [];
+  };
   const focusTarget = (): string[] => {
     if (spotKey) return [spotKey];
+    const segmentKeys = focusKeysForSegment(activeSegmentId, payload);
     if (segmentKeys.length > 0) return segmentKeys;
     return focusKeys;
   };
@@ -179,7 +205,7 @@ export function MapView({
     }
     let cancelled = false;
     void adapter
-      .createMap(container, payload, selectPlace)
+      .createMap(container, payload, selectPlace, selectSegment)
       .then((instance) => {
         if (cancelled) {
           instance?.destroy();
@@ -195,12 +221,14 @@ export function MapView({
         instanceRef.current = instance;
         // 首次建图时把当前筛选/看点视野补上：focus effect 不依赖 ref 变化。
         instance.applyFilter?.(filterRef.current ?? null);
+        instance.setActiveSegment?.(activeIdRef.current || null);
         const current = focusRef.current;
+        const activeKeys = focusKeysForSegment(current.activeSegmentId, current.payload);
         instance.focus(
           current.spotKey
             ? [current.spotKey]
-            : current.segmentKeys.length > 0
-              ? current.segmentKeys
+            : activeKeys.length > 0
+              ? activeKeys
               : current.focusKeys,
         );
         setOnline(true);
@@ -300,13 +328,18 @@ export function MapView({
    * 用户点关闭按钮清掉看点时保留当前视野；筛选/日期变化仍会重新聚焦。
    */
   useEffect(() => {
-    focusRef.current = { focusKeys, spotKey, segmentKeys };
+    focusRef.current = { focusKeys, spotKey, activeSegmentId, payload };
     if (closeIntentRef.current) {
       closeIntentRef.current = false;
       if (!spotKey) return;
     }
     instanceRef.current?.focus(focusTarget());
-  }, [focusKeys, spotKey, segmentKeys]);
+  }, [focusKeys, spotKey, activeSegmentId, payload]);
+
+  /** 选中段同步到在线地图（保留方式色，加粗/光晕/淡化其余线段）。 */
+  useEffect(() => {
+    instanceRef.current?.setActiveSegment?.(activeSegmentId || null);
+  }, [activeSegmentId, degraded, instanceNonce, payload]);
 
   /** 筛选变化：真实底图与降级示意图一样，都收敛可见路段。 */
   useEffect(() => {
@@ -488,11 +521,12 @@ export function MapView({
           <SketchMap
             payload={payload}
             focusKeys={focusKeys}
-            segmentKeys={segmentKeys}
+            activeSegmentId={activeSegmentId}
             {...(filter ? { filter } : {})}
             {...(spotKey ? { spotKey } : {})}
             {...(onClearSpot ? { onClearSpot } : {})}
             onSelectPlace={selectPlace}
+            onSelectSegment={selectSegment}
             onAnchorChange={handleAnchorChange}
           />
         </div>
@@ -519,11 +553,12 @@ export function MapView({
           <SketchMap
             payload={payload}
             focusKeys={focusKeys}
-            segmentKeys={segmentKeys}
+            activeSegmentId={activeSegmentId}
             {...(filter ? { filter } : {})}
             {...(spotKey ? { spotKey } : {})}
             {...(onClearSpot ? { onClearSpot } : {})}
             onSelectPlace={selectPlace}
+            onSelectSegment={selectSegment}
             onAnchorChange={handleAnchorChange}
           />
         </div>

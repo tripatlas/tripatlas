@@ -53,4 +53,53 @@ describe('示意图交互', () => {
     expect(container.querySelectorAll('.ta-sketch__tiles img').length).toBe(images.length - 1);
     expect(container.querySelectorAll('circle[data-key]').length).toBe(PAYLOAD.places.length);
   });
+
+  it('同起终点多段按段 id 高亮，选中保留方式色并加粗淡化其余线段，点击线段/空白回调取消', () => {
+    const segments: MapPayload['segments'] = [
+      {
+        id: 'seg-a',
+        day_no: 1,
+        mode: 'city',
+        from_key: 'a',
+        to_key: 'b',
+        from: { lat: 25, lng: 102.7 },
+        to: { lat: 25.2, lng: 102.9 },
+      },
+      {
+        id: 'seg-b',
+        day_no: 1,
+        mode: 'walk',
+        from_key: 'a',
+        to_key: 'b',
+        from: { lat: 25, lng: 102.7 },
+        to: { lat: 25.2, lng: 102.9 },
+      },
+    ];
+    const payload: MapPayload = { ...PAYLOAD, segments };
+    const selected: string[] = [];
+    const { container } = render(
+      <SketchMap
+        payload={payload}
+        activeSegmentId="seg-b"
+        onSelectSegment={(id) => selected.push(id)}
+      />,
+    );
+
+    const active = [...container.querySelectorAll('g[data-line-active="true"]')];
+    expect(active).toHaveLength(1);
+    expect(active[0]!.getAttribute('data-line-id')).toBe('seg-b');
+    const visible = active[0]!.querySelector('line[stroke-width="7"]');
+    expect(visible?.getAttribute('stroke')).toBe(PAYLOAD.mode_colors.walk);
+    expect(visible?.getAttribute('opacity')).toBe('1');
+    const dimmed = [...container.querySelectorAll('g[data-line-id="seg-a"] line')].find(
+      (line) => line.getAttribute('opacity') === '0.2',
+    );
+    expect(dimmed).toBeDefined();
+    expect(container.querySelectorAll('g[data-line-mode] path[pointer-events="none"]')).toHaveLength(2);
+
+    fireEvent.click(container.querySelector('line[data-segment-id="seg-a"]')!);
+    expect(selected).toEqual(['seg-a']);
+    fireEvent.click(screen.getByTestId('map-sketch-view'));
+    expect(selected).toEqual(['seg-a', '']);
+  });
 });

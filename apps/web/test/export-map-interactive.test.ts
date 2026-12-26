@@ -11,6 +11,30 @@ import { renderTripHtml } from '@tripatlas/core/renderer';
 
 import { buildReferenceTrip } from './support/data/referenceTrip';
 
+/** 当前高亮的可见线段（保留交通方式颜色，加粗并置于顶层）。 */
+function activeSegmentLine(
+  doc: Document,
+  segmentId: string,
+): SVGLineElement | null {
+  return (
+    [...doc.querySelectorAll<SVGLineElement>('.mpsvg__overlay line[data-segment-active="true"]')].find(
+      (line) => line.getAttribute('data-segment-line') === segmentId,
+    ) ?? null
+  );
+}
+
+/** 选中段视觉校验：方式色不变、加粗完全不透明、其余线段淡化、方向箭头仍在。 */
+function expectActiveVisual(doc: Document, segmentId: string): void {
+  const active = activeSegmentLine(doc, segmentId);
+  expect(active).not.toBeNull();
+  expect(active!.getAttribute('stroke')).not.toBe('#dc2626');
+  expect(active!.getAttribute('stroke-width')).toBe('7');
+  expect(active!.getAttribute('opacity')).toBe('1');
+  const dimmed = [...doc.querySelectorAll<SVGLineElement>('.mpsvg__overlay line[data-segment-active="false"]')];
+  expect(dimmed.some((line) => line.getAttribute('opacity') === '0.2')).toBe(true);
+  expect(doc.querySelectorAll('.mpsvg__overlay polygon').length).toBeGreaterThan(0);
+}
+
 /** 把完整 HTML 文档挂进 jsdom，并执行渲染器内联脚本。 */
 function mountExportedHtml(html = renderTripHtml(buildReferenceTrip())): void {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -66,11 +90,7 @@ describe('分享页交互地图', () => {
     const hit = document.querySelector<SVGLineElement>('line[data-segment-id]');
     expect(hit).not.toBeNull();
     fireEvent.click(hit!);
-    expect(
-      [...document.querySelectorAll('.mpsvg__overlay line')].some(
-        (line) => line.getAttribute('stroke') === '#dc2626',
-      ),
-    ).toBe(true);
+    expectActiveVisual(document, hit!.getAttribute('data-segment-id') ?? '');
   });
 
   it('点击落点后的看板跟随落点锚定，并带指向箭头', () => {
@@ -101,16 +121,34 @@ describe('分享页交互地图', () => {
     const before = lineCount();
     expect(before).toBeGreaterThan(1);
 
-    fireEvent.click(document.querySelector<SVGLineElement>('line[data-segment-id]')!);
+    const firstHit = document.querySelector<SVGLineElement>('line[data-segment-id]')!;
+    const clickedId = firstHit.getAttribute('data-segment-id') ?? '';
+    fireEvent.click(firstHit);
     expect(lineCount()).toBe(before);
+    expectActiveVisual(document, clickedId);
+    // 再点同一段取消选中，其他线段恢复常规显示。
+    const sameHit = [...document.querySelectorAll<SVGLineElement>('line[data-segment-id]')].find(
+      (line) => line.getAttribute('data-segment-id') === clickedId,
+    )!;
+    fireEvent.click(sameHit);
+    expect(document.querySelector('.mpsvg__overlay line[data-segment-active="true"]')).toBeNull();
+    expect(
+      [...document.querySelectorAll<SVGLineElement>('.mpsvg__overlay line[data-segment-active="false"]')].every(
+        (line) => line.getAttribute('opacity') === '0.85',
+      ),
+    ).toBe(true);
 
     const mini = document.querySelector<HTMLElement>('.mini[data-segment-id]');
     expect(mini).not.toBeNull();
     fireEvent.click(mini!);
     expect(lineCount()).toBe(before);
+    expectActiveVisual(document, mini!.getAttribute('data-segment-id') ?? '');
+    // 点地图空白处取消选中，其他线段恢复常规显示。
+    fireEvent.click(document.querySelector<SVGElement>('.mpsvg__overlay')!);
+    expect(document.querySelector('.mpsvg__overlay line[data-segment-active="true"]')).toBeNull();
     expect(
-      [...document.querySelectorAll('.mpsvg__overlay line')].some(
-        (line) => line.getAttribute('stroke') === '#dc2626',
+      [...document.querySelectorAll<SVGLineElement>('.mpsvg__overlay line[data-segment-active="false"]')].every(
+        (line) => line.getAttribute('opacity') === '0.85',
       ),
     ).toBe(true);
   });
@@ -261,11 +299,7 @@ describe('渲染产物的真实加载顺序', () => {
       const mini = doc.querySelector<HTMLElement>('.mini[data-segment-id]');
       expect(mini).not.toBeNull();
       mini!.click();
-      expect(
-        [...doc.querySelectorAll('.mpsvg__overlay line')].some(
-          (line) => line.getAttribute('stroke') === '#dc2626',
-        ),
-      ).toBe(true);
+      expectActiveVisual(doc, mini!.getAttribute('data-segment-id') ?? '');
     } finally {
       dom.window.close();
     }

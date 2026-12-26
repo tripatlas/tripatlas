@@ -3,7 +3,7 @@
  * 窄屏全屏地图浮层：跳转目录、选中同步、收起与退出；只读用户也保留地图入口。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { TripSurface } from '@tripatlas/ui/online';
 import { buildReferenceTrip } from './support/data/referenceTrip';
@@ -11,19 +11,22 @@ import type { MapPayload } from '@tripatlas/core/renderer';
 
 const captured = vi.hoisted(() => ({
   spotKey: '',
-  segmentKeys: [] as string[],
+  activeSegmentId: '',
+  filter: undefined as { day_no?: number; category?: string } | undefined,
   placeCardTitle: '',
 }));
 
 vi.mock('../../../packages/ui/src/online/components/MapView', () => ({
   MapView: (props: {
     spotKey?: string;
-    segmentKeys?: string[];
+    activeSegmentId?: string;
+    filter?: { day_no?: number; category?: string };
     placeCard?: { title?: string };
     payload: MapPayload | null;
   }) => {
     captured.spotKey = props.spotKey ?? '';
-    captured.segmentKeys = props.segmentKeys ?? [];
+    captured.activeSegmentId = props.activeSegmentId ?? '';
+    captured.filter = props.filter;
     captured.placeCardTitle = props.placeCard?.title ?? '';
     return <div data-testid="mock-map" />;
   },
@@ -84,7 +87,10 @@ describe('全屏地图浮层', () => {
 
     fireEvent.click(segment!);
     expect(captured.spotKey).toBe('');
-    expect(captured.segmentKeys.length).toBe(2);
+    expect(captured.activeSegmentId).toBe(
+      (segment!.closest('[data-entry-id]')!.getAttribute('data-entry-id') ?? '').replace(/^segment:/, ''),
+    );
+    expect(captured.activeSegmentId).not.toBe('');
     expect(segment!.getAttribute('data-active')).toBe('true');
     expect(
       screen.getAllByTestId('map-directory-item').filter((item) => item.getAttribute('data-active') === 'true'),
@@ -92,10 +98,59 @@ describe('全屏地图浮层', () => {
 
     fireEvent.click(spot!);
     expect(captured.spotKey).not.toBe('');
-    expect(captured.segmentKeys).toEqual([]);
+    expect(captured.activeSegmentId).toBe('');
     expect(spot!.getAttribute('data-active')).toBe('true');
     expect(captured.placeCardTitle).not.toBe('');
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('浮层日期条只影响浮层：继承外层日期、不带入费用筛选、切天清选中且不回写外层', async () => {
+    const trip = buildReferenceTrip();
+    const { rerender } = render(<TripSurface data={trip} mapOpen={false} />);
+    act(() => {
+      document.dispatchEvent(
+        new CustomEvent('trip:filter', { detail: { day_no: 1, category: '餐饮' } }),
+      );
+    });
+    rerender(<TripSurface data={trip} mapOpen />);
+
+    const days = await screen.findByTestId('trip-map-days');
+    expect(days.querySelector<HTMLButtonElement>('[data-day-no="1"]')!.getAttribute('aria-pressed')).toBe('true');
+    // 浮层只继承日期，不带入费用类型筛选。
+    expect(captured.filter).toEqual({ day_no: 1 });
+    expect(
+      screen.getAllByTestId('map-directory-item').every((item) => item.getAttribute('data-entry-day') === '1'),
+    ).toBe(true);
+
+    const segment = screen
+      .getAllByTestId('map-directory-item')
+      .find((item) => item.getAttribute('data-entry-kind') === 'segment')!;
+    fireEvent.click(segment);
+    expect(captured.activeSegmentId).not.toBe('');
+
+    const filterEvents: Event[] = [];
+    const onFilter = (event: Event): void => {
+      filterEvents.push(event);
+    };
+    document.addEventListener('trip:filter', onFilter);
+    try {
+      fireEvent.click(days.querySelector<HTMLButtonElement>('[data-day-no="2"]')!);
+      expect(captured.activeSegmentId).toBe('');
+      expect(captured.filter).toEqual({ day_no: 2 });
+      expect(
+        screen.getAllByTestId('map-directory-item').every((item) => item.getAttribute('data-entry-day') === '2'),
+      ).toBe(true);
+      expect(filterEvents).toHaveLength(0);
+    } finally {
+      document.removeEventListener('trip:filter', onFilter);
+    }
+
+    // 关闭重开重新继承外层日期，证明浮层内的日期没有写回外层。
+    rerender(<TripSurface data={trip} mapOpen={false} />);
+    rerender(<TripSurface data={trip} mapOpen />);
+    const reopened = await screen.findByTestId('trip-map-days');
+    expect(reopened.querySelector<HTMLButtonElement>('[data-day-no="1"]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(captured.filter).toEqual({ day_no: 1 });
   });
 
   it('悬浮面板可收起并恢复，不关闭地图浮层', async () => {

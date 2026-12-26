@@ -6592,6 +6592,21 @@ body.ti-edit-drag-active{
   align-items: center;
 }
 
+.ta-map-sheet__days{
+  flex: none;
+  padding: 0 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ta-map-sheet__days .ta-day-filter__chips{
+  gap: 6px;
+  padding: 2px 2px 4px;
+}
+
+.ta-map-sheet__days .ta-day-chip{
+  min-height: 32px;
+}
+
 .ta-map-sheet__pick{
   flex: none;
   padding: 0 12px 8px;

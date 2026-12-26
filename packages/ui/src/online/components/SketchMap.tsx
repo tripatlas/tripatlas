@@ -76,8 +76,10 @@ export interface SketchMapProps {
   filter?: SketchMapFilter;
   /** 单点聚焦（点击「看点」时传入地点 key）。 */
   spotKey?: string;
-  /** 点击当日交通段时的两个端点（示意图也收敛到该段）。 */
-  segmentKeys?: string[];
+  /** 当前选中的交通段 id（受控；缺省时保留组件内部选中，供单独使用）。 */
+  activeSegmentId?: string;
+  /** 选中 / 取消选中交通段（传 `''` 表示点空白取消），由宿主切换状态。 */
+  onSelectSegment?: (segmentId: string) => void;
   /** 清除单点聚焦。 */
   onClearSpot?: () => void;
   /** 地点被点击。 */
@@ -212,13 +214,25 @@ export function SketchMap({
   focusKeys = [],
   filter,
   spotKey = '',
-  segmentKeys = [],
+  activeSegmentId,
+  onSelectSegment,
   onClearSpot,
   onSelectPlace,
   onAnchorChange,
 }: SketchMapProps): JSX.Element {
   const [hover, setHover] = useState<string | null>(null);
-  const [activeSegmentId, setActiveSegmentId] = useState('');
+  const [localActiveSegmentId, setLocalActiveSegmentId] = useState('');
+  const segmentControlled = activeSegmentId !== undefined;
+  const activeId = segmentControlled ? activeSegmentId : localActiveSegmentId;
+  const selectSegment = (segmentId: string): void => {
+    if (onSelectSegment) {
+      onSelectSegment(segmentId);
+      return;
+    }
+    if (!segmentControlled) {
+      setLocalActiveSegmentId((prev) => (prev === segmentId ? '' : segmentId));
+    }
+  };
   const [dragging, setDragging] = useState(false);
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
   const [failedTiles, setFailedTiles] = useState<ReadonlySet<string>>(() => new Set());
@@ -236,7 +250,6 @@ export function SketchMap({
   // 稳定筛选依赖：父组件重渲染时即使传了新字面量，也不该重置用户拖拽出来的视野。
   const filterSig = JSON.stringify(filter ?? null);
   const focusSig = JSON.stringify(focusKeys);
-  const segmentKeySig = segmentKeys.join('|');
 
   const visible = useMemo(
     () => filterSketchPayload(payload, filter, focusKeys),
@@ -257,9 +270,19 @@ export function SketchMap({
 
   const [view, setView] = useState<View3>(() => fitView(located, DEFAULT_W, DEFAULT_H));
 
+  const activeSegment = activeId
+    ? visible.segments.find((segment) => segment.id === activeId) ??
+      payload.segments.find((segment) => segment.id === activeId)
+    : undefined;
+  const activeSegmentKeys = activeSegment
+    ? [activeSegment.from_key, activeSegment.to_key]
+    : [];
+  const activeKeySig = activeSegmentKeys.join('|');
+
   const focus = useMemo(
-    () => new Set(spotKey ? [spotKey, ...focusKeys] : [...focusKeys, ...segmentKeys]),
-    [spotKey, focusKeys, segmentKeys],
+    () =>
+      new Set(spotKey ? [spotKey, ...focusKeys] : [...focusKeys, ...activeSegmentKeys]),
+    [spotKey, focusKeys, activeKeySig],
   );
 
   const focusedPlace = spotKey
@@ -303,9 +326,9 @@ export function SketchMap({
         return;
       }
     }
-    if (segmentKeys.length >= 2) {
-      const from = located.find((place) => place.key === segmentKeys[0]);
-      const to = located.find((place) => place.key === segmentKeys[1]);
+    if (activeSegmentKeys.length >= 2) {
+      const from = located.find((place) => place.key === activeSegmentKeys[0]);
+      const to = located.find((place) => place.key === activeSegmentKeys[1]);
       if (from && to) {
         const a = worldXY(from.lng, from.lat, 12);
         const b = worldXY(to.lng, to.lat, 12);
@@ -314,7 +337,7 @@ export function SketchMap({
       }
     }
     setView(fitView(located, w, h));
-  }, [visible, w, h, spotKey, segmentKeySig]);
+  }, [visible, w, h, spotKey, activeKeySig]);
 
   /** 当前视野内的屏幕像素几何：底图、线段、落点与标签都用这一套坐标。 */
   const layout = useMemo(() => {
@@ -451,7 +474,7 @@ export function SketchMap({
   );
 
   const resetView = (): void => {
-    setActiveSegmentId('');
+    if (activeId) selectSegment('');
     if (spotKey && onClearSpot) onClearSpot();
     setView(fitView(located, w, h));
   };
@@ -536,7 +559,7 @@ export function SketchMap({
       dragMovedRef.current = false;
       return;
     }
-    setActiveSegmentId('');
+    if (activeId) selectSegment('');
   };
 
   /** 选中地点在容器内的锚点：随拖拽 / 缩放 / 尺寸变化更新，供信息卡跟随。 */
@@ -659,20 +682,60 @@ export function SketchMap({
             role="img"
             aria-label="地图"
           >
-            {layout.lines.map((line) => {
-              const active = activeSegmentId === line.id;
+            {(activeId
+              ? [
+                  ...layout.lines.filter((line) => line.id !== activeId),
+                  ...layout.lines.filter((line) => line.id === activeId),
+                ]
+              : layout.lines
+            ).map((line) => {
+              const active = activeId === line.id;
+              const dimmed = activeId !== '' && !active;
+              const color = payload.mode_colors[line.mode] ?? 'var(--muted)';
+              const dx = line.x2 - line.x1;
+              const dy = line.y2 - line.y1;
+              const length = Math.hypot(dx, dy);
+              const arrowSize = active ? 9 : 6;
               return (
-                <g key={`line-${line.id}`}>
+                <g
+                  key={`line-${line.id}`}
+                  data-line-id={line.id}
+                  data-line-mode={line.mode}
+                  data-line-active={active ? 'true' : undefined}
+                >
+                  {active ? (
+                    <line
+                      x1={line.x1}
+                      y1={line.y1}
+                      x2={line.x2}
+                      y2={line.y2}
+                      stroke="var(--card)"
+                      strokeWidth={12}
+                      strokeLinecap="round"
+                      opacity={0.95}
+                    />
+                  ) : null}
                   <line
                     x1={line.x1}
                     y1={line.y1}
                     x2={line.x2}
                     y2={line.y2}
-                    stroke={active ? 'var(--warn-ink)' : (payload.mode_colors[line.mode] ?? 'var(--muted)')}
-                    strokeWidth={active ? 8 : 3}
+                    stroke={color}
+                    strokeWidth={active ? 7 : 3}
                     strokeLinecap="round"
-                    opacity={0.85}
+                    opacity={active ? 1 : dimmed ? 0.2 : 0.85}
                   />
+                  {length > 0.001 ? (
+                    <path
+                      d={`M ${arrowSize} 0 L ${-arrowSize * 0.72} ${-arrowSize * 0.68} L ${-arrowSize * 0.72} ${arrowSize * 0.68} Z`}
+                      transform={`translate(${(line.x1 + line.x2) / 2} ${(line.y1 + line.y2) / 2}) rotate(${((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1)})`}
+                      fill={color}
+                      stroke="var(--card)"
+                      strokeWidth={active ? 1.5 : 1}
+                      opacity={active ? 1 : dimmed ? 0.25 : 0.85}
+                      pointerEvents="none"
+                    />
+                  ) : null}
                   {/* 透明粗线是点击 / 拖拽热区，细线在触屏上几乎点不中 */}
                   <line
                     x1={line.x1}
@@ -689,7 +752,7 @@ export function SketchMap({
                         dragMovedRef.current = false;
                         return;
                       }
-                      setActiveSegmentId((prev) => (prev === line.id ? '' : line.id));
+                      selectSegment(line.id);
                     }}
                   />
                 </g>

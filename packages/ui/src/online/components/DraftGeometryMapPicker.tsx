@@ -105,7 +105,7 @@ export function DraftGeometryMapPicker({
   const [spotKey, setSpotKey] = useState(() =>
     initialKey && placeLocated(initialKey) ? initialKey : '',
   );
-  const [segmentKeys, setSegmentKeys] = useState<string[]>([]);
+  const [activeSegmentId, setActiveSegmentId] = useState('');
   const startedRef = useRef(false);
 
   // 打开时若指定了地点，直接聚焦并进入该地点的地图选点。
@@ -139,11 +139,16 @@ export function DraftGeometryMapPicker({
       if (input.targets.length === 0) return;
       if (relatedKeys && relatedKeys.length > 1) {
         setSpotKey('');
-        setSegmentKeys([...relatedKeys]);
+        const fromKey = relatedKeys[0];
+        const toKey = relatedKeys[1];
+        const matched = draft.payload.segments.find(
+          (segment) => segment.from_key === fromKey && segment.to_key === toKey,
+        );
+        setActiveSegmentId(matched?.id ?? '');
       } else {
         // 未定位地点没有坐标，不能作为地图聚焦目标；保持全程视野让用户就近选点。
         setSpotKey(placeLocated(placeKey) ? placeKey : '');
-        setSegmentKeys([]);
+        setActiveSegmentId('');
       }
       pick.start(input, { manual: false });
     },
@@ -152,21 +157,25 @@ export function DraftGeometryMapPicker({
 
   const handleSelectPlace = useCallback((key: string): void => {
     setSpotKey(key);
-    setSegmentKeys([]);
+    setActiveSegmentId('');
   }, []);
 
-  const handleSelectSegment = useCallback((fromKey: string, toKey: string): void => {
+  const handleSelectSegment = useCallback((segmentId: string): void => {
     setSpotKey('');
-    setSegmentKeys([fromKey, toKey]);
+    if (segmentId === '') {
+      setActiveSegmentId('');
+      return;
+    }
+    setActiveSegmentId((prev) => (prev === segmentId ? '' : segmentId));
   }, []);
 
   const handleClearSpot = useCallback((): void => {
     setSpotKey('');
-    setSegmentKeys([]);
+    setActiveSegmentId('');
   }, []);
 
   const session = pick.session;
-  const focusKeys = spotKey ? [spotKey] : segmentKeys;
+  const focusKeys = spotKey ? [spotKey] : [];
   const pickBar =
     session?.map ? (
       <CoordinatePickBar
@@ -432,7 +441,7 @@ export function DraftGeometryMapPicker({
         focusKeys={focusKeys}
         empty={false}
         spotKey={spotKey}
-        segmentKeys={segmentKeys}
+        activeSegmentId={activeSegmentId}
         enableMap
         onClose={handleClose}
         onSelectPlace={handleSelectPlace}

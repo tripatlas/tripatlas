@@ -82,11 +82,12 @@ describe('真实浏览器加载顺序（不是先塞 DOM 再 new Function）', (
     const hit = doc.querySelector<SVGLineElement>('.mpsvg__overlay line[data-segment-id]');
     expect(hit).not.toBeNull();
     hit!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-    expect(
-      [...doc.querySelectorAll('.mpsvg__overlay line')].some(
-        (line) => line.getAttribute('stroke') === '#dc2626',
-      ),
-    ).toBe(true);
+    const active = [
+      ...doc.querySelectorAll<SVGLineElement>('.mpsvg__overlay line[data-segment-active="true"]'),
+    ];
+    expect(active).toHaveLength(1);
+    expect(active[0]!.getAttribute('stroke')).not.toBe('#dc2626');
+    expect(active[0]!.getAttribute('stroke-width')).toBe('7');
     dom.window.close();
   });
 });

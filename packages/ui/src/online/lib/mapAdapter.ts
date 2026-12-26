@@ -86,6 +86,11 @@ export interface MapInstance {
    * 未实现该能力的适配器返回 `null`，宿主回退到手工输入坐标。
    */
   setPickMode?: (options: MapPickOptions) => MapPickSession | null;
+  /**
+   * 高亮交通段（`null` 取消）。选中段保持交通方式颜色，加粗并置于顶层，
+   * 其余线段淡化；不实现时只保留普通样式。
+   */
+  setActiveSegment?: (segmentId: string | null) => void;
   /** 销毁实例。 */
   destroy: () => void;
 }
@@ -104,12 +109,14 @@ export interface MapAdapter {
    * @param container 容器元素
    * @param payload 渲染器输出的地图序列化数据
    * @param onSelectPlace 点击落点时回调（宿主据此弹出看板）
+   * @param onSelectSegment 点击线段时回调（宿主据此高亮该段）
    * @returns 地图实例；任何失败都返回 `null`（宿主随即渲染示意图，不返回空白）
    */
   createMap: (
     container: HTMLElement,
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
+    onSelectSegment?: (segmentId: string) => void,
   ) => Promise<MapInstance | null>;
 }
 
@@ -162,6 +169,68 @@ function readAnchorPoint(value: unknown): MapAnchor | null {
   return { x, y };
 }
 
+/** 把十六进制颜色按比例混向另一个颜色（用于淡化非选中线段）。 */
+function mixHexColor(from: string, to: string, ratio: number): string {
+  const parse = (value: string): [number, number, number] | null => {
+    const match = /^#([0-9a-f]{6})$/i.exec(value.trim());
+    if (!match) return null;
+    const hex = match[1] ?? '';
+    const valueInt = parseInt(hex, 16);
+    if (!Number.isFinite(valueInt)) return null;
+    return [(valueInt >> 16) & 255, (valueInt >> 8) & 255, valueInt & 255];
+  };
+  const a = parse(from);
+  const b = parse(to);
+  if (!a || !b) return from;
+  const channel = (index: number): string =>
+    Math.round((a[index] ?? 0) + ((b[index] ?? 0) - (a[index] ?? 0)) * ratio)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${channel(0)}${channel(1)}${channel(2)}`;
+}
+
+/** 线段中点的方位角（正北为 0，顺时针）与经纬度。 */
+function segmentArrowGeometry(segment: MapPayload['segments'][number]): {
+  lng: number;
+  lat: number;
+  angle: number;
+} | null {
+  const from = segment.from;
+  const to = segment.to;
+  if (
+    from.lat === undefined ||
+    from.lng === undefined ||
+    to.lat === undefined ||
+    to.lng === undefined
+  ) {
+    return null;
+  }
+  const lat = (from.lat + to.lat) / 2;
+  const lng = (from.lng + to.lng) / 2;
+  const dx = (to.lng - from.lng) * Math.cos((lat * Math.PI) / 180);
+  const dy = to.lat - from.lat;
+  if (dx === 0 && dy === 0) return null;
+  return { lng, lat, angle: (Math.atan2(dx, dy) * 180) / Math.PI };
+}
+
+/** 方向箭头（从 from 指向 to），颜色沿用该段交通方式。 */
+function arrowMarkerHtml(
+  angle: number,
+  color: string,
+  active: boolean,
+  dimmed = false,
+): string {
+  const size = active ? 22 : 16;
+  const opacity = active ? 1 : dimmed ? 0.25 : 0.8;
+  return (
+    `<div style="width:${size}px;height:${size}px;transform:rotate(${angle.toFixed(1)}deg);opacity:${opacity};` +
+    'display:flex;align-items:center;justify-content:center;pointer-events:auto;cursor:pointer">' +
+    `<svg width="${size}" height="${size}" viewBox="0 0 20 20" aria-hidden="true">` +
+    `<path d="M10 1.5 L18 18 L10 14 L2 18 Z" fill="${color}" stroke="${BASE_TOKENS['--card']}" stroke-width="1.5" stroke-linejoin="round"/>` +
+    '</svg></div>'
+  );
+}
+
 /** 高德 JS API 2.0 的最小类型声明（只用到本项目需要的部分）。 */
 interface AMapLike {
   Map: new (
@@ -175,7 +244,10 @@ interface AMapLike {
 
 interface AMapOverlay {
   setMap?: (map: unknown) => void;
-  on?: (event: string, handler: () => void) => void;
+  setOptions?: (options: Record<string, unknown>) => void;
+  setContent?: (content: string) => void;
+  on?: (event: string, handler: (...args: unknown[]) => void) => void;
+  off?: (event: string, handler: (...args: unknown[]) => void) => void;
 }
 
 interface AMapMapInstance {
@@ -340,6 +412,7 @@ export const amapAdapter: MapAdapter = {
     container: HTMLElement,
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
+    onSelectSegment?: (segmentId: string) => void,
   ): Promise<MapInstance | null> => {
     const sdk = await loadAmap();
     if (!sdk) return null;
@@ -382,22 +455,71 @@ export const amapAdapter: MapAdapter = {
       const segmentOverlays: Array<{
         segment: MapPayload['segments'][number];
         overlay: AMapOverlay;
+        halo: AMapOverlay;
+        arrow: AMapOverlay | null;
+        visible: boolean;
       }> = [];
       for (const segment of payload.segments) {
         if (segment.from.lat === undefined || segment.from.lng === undefined) continue;
         if (segment.to.lat === undefined || segment.to.lng === undefined) continue;
+        const path = [
+          new sdk.LngLat(segment.from.lng, segment.from.lat),
+          new sdk.LngLat(segment.to.lng, segment.to.lat),
+        ];
+        const color = payload.mode_colors[segment.mode] ?? BASE_TOKENS['--sub'];
         const polyline = new sdk.Polyline({
-          path: [
-            new sdk.LngLat(segment.from.lng, segment.from.lat),
-            new sdk.LngLat(segment.to.lng, segment.to.lat),
-          ],
-          strokeColor: payload.mode_colors[segment.mode] ?? BASE_TOKENS['--sub'],
+          path,
+          strokeColor: color,
           strokeWeight: 4,
           strokeOpacity: 0.85,
+          zIndex: 50,
         });
+        // 光晕只在校中时挂到地图上：垫在选中线下方，保持方式色但让白底/深底都显眼。
+        const halo = new sdk.Polyline({
+          path,
+          strokeColor: BASE_TOKENS['--card'],
+          strokeWeight: 12,
+          strokeOpacity: 0.95,
+          zIndex: 51,
+        });
+        const arrowGeometry = segmentArrowGeometry(segment);
+        let arrow: AMapOverlay | null = null;
+        if (arrowGeometry) {
+          arrow = new sdk.Marker({
+            position: new sdk.LngLat(arrowGeometry.lng, arrowGeometry.lat),
+            anchor: 'center',
+            zIndex: 53,
+            content: arrowMarkerHtml(arrowGeometry.angle, color, false),
+          });
+          arrow.on?.('click', () => onSelectSegment?.(segment.id));
+          map.add(arrow);
+        }
+        polyline.on?.('click', () => onSelectSegment?.(segment.id));
         map.add(polyline);
-        segmentOverlays.push({ segment, overlay: polyline });
+        segmentOverlays.push({ segment, overlay: polyline, halo, arrow, visible: true });
       }
+      let activeSegmentId: string | null = null;
+      const applyActiveSegment = (): void => {
+        const activeVisible =
+          activeSegmentId !== null &&
+          segmentOverlays.some((item) => item.segment.id === activeSegmentId && item.visible);
+        const effectiveActive = activeVisible ? activeSegmentId : null;
+        for (const item of segmentOverlays) {
+          const active = effectiveActive !== null && item.segment.id === effectiveActive;
+          const dimmed = effectiveActive !== null && !active;
+          item.overlay.setOptions?.({
+            strokeWeight: active ? 7 : 4,
+            strokeOpacity: active ? 1 : dimmed ? 0.2 : 0.85,
+            zIndex: active ? 52 : 50,
+          });
+          item.halo.setMap?.(active ? map : null);
+          const arrowGeometry = segmentArrowGeometry(item.segment);
+          if (item.arrow && arrowGeometry) {
+            const color = payload.mode_colors[item.segment.mode] ?? BASE_TOKENS['--sub'];
+            item.arrow.setContent?.(arrowMarkerHtml(arrowGeometry.angle, color, active, dimmed));
+          }
+        }
+      };
       /** 统一的自动取景：显式带上避让边距与最大缩放级别，避免单点放大到 17.5 级。 */
       const fitView = (targets: unknown[]): void => {
         map.setFitView(targets, false, [60, 60, 60, 60], AMAP_FIT_MAX_ZOOM);
@@ -457,11 +579,18 @@ export const amapAdapter: MapAdapter = {
             },
           };
         },
+        setActiveSegment: (segmentId: string | null): void => {
+          activeSegmentId = segmentId;
+          applyActiveSegment();
+        },
         applyFilter: (filter: MapFilter | null): void => {
           // 筛选时隐藏无关路段（不销毁落点，镜头仍由 focus 负责）。
           for (const item of segmentOverlays) {
-            item.overlay.setMap?.(segmentMatchesFilter(item.segment, filter) ? map : null);
+            item.visible = segmentMatchesFilter(item.segment, filter);
+            item.overlay.setMap?.(item.visible ? map : null);
+            item.arrow?.setMap?.(item.visible ? map : null);
           }
+          applyActiveSegment();
         },
         focus: (keys: string[]): void => {
           // 复用已有落点：每次「聚焦」都 new 一批 Marker 加进地图，
@@ -519,6 +648,7 @@ interface TMapLike {
   };
   MultiPolyline: new (options: Record<string, unknown>) => {
     setGeometries: (items: unknown[]) => void;
+    on?: (event: string, handler: (event: { geometry?: { id?: string } }) => void) => void;
   };
   MarkerStyle: new (options: Record<string, unknown>) => unknown;
   PolylineStyle: new (options: Record<string, unknown>) => unknown;
@@ -630,6 +760,7 @@ export const tencentAdapter: MapAdapter = {
     container: HTMLElement,
     payload: MapPayload,
     onSelectPlace?: (key: string) => void,
+    onSelectSegment?: (segmentId: string) => void,
   ): Promise<MapInstance | null> => {
     const sdk = await loadTMap();
     if (!sdk) return null;
@@ -665,10 +796,22 @@ export const tencentAdapter: MapAdapter = {
       // 点落点 → 看板（参考设计 markers.on('click', ...)）。
       markerLayer.on?.('click', (event) => onSelectPlace?.(event.geometry.id));
 
-      /* 线段：按交通方式上色（颜色来自渲染器） */
+      /* 线段：按交通方式上色（颜色来自渲染器）；选中时加粗并描边，其余淡化。 */
       const lineStyles: Record<string, unknown> = {};
       for (const [mode, color] of Object.entries(payload.mode_colors)) {
         lineStyles[mode] = new sdk.PolylineStyle({ color, width: 4, showArrow: true });
+        lineStyles[`${mode}:dim`] = new sdk.PolylineStyle({
+          color: mixHexColor(color, BASE_TOKENS['--card'], 0.72),
+          width: 4,
+          showArrow: true,
+        });
+        lineStyles[`${mode}:active`] = new sdk.PolylineStyle({
+          color,
+          width: 7,
+          showArrow: true,
+          borderWidth: 2,
+          borderColor: BASE_TOKENS['--card'],
+        });
       }
       const geometries: Array<{ id: string; styleId: string; paths: unknown[] }> = [];
       for (const segment of payload.segments) {
@@ -683,10 +826,47 @@ export const tencentAdapter: MapAdapter = {
           ],
         });
       }
+      const segmentById = new Map(payload.segments.map((segment) => [segment.id, segment] as const));
       const lineLayer =
         geometries.length > 0
           ? new sdk.MultiPolyline({ map, styles: lineStyles, geometries })
           : null;
+      lineLayer?.on?.('click', (event) => {
+        const id = event.geometry?.id;
+        if (id) onSelectSegment?.(id);
+      });
+      let lastFilter: MapFilter | null = null;
+      let activeSegmentId: string | null = null;
+      const syncLineLayer = (): void => {
+        if (!lineLayer) return;
+        const visible = geometries.filter((geometry) => {
+          const segment = segmentById.get(geometry.id);
+          return segment ? segmentMatchesFilter(segment, lastFilter) : true;
+        });
+        const effectiveActive =
+          activeSegmentId !== null && visible.some((geometry) => geometry.id === activeSegmentId)
+            ? activeSegmentId
+            : null;
+        const ordered =
+          effectiveActive === null
+            ? visible
+            : [
+                ...visible.filter((geometry) => geometry.id !== effectiveActive),
+                ...visible.filter((geometry) => geometry.id === effectiveActive),
+              ];
+        lineLayer.setGeometries(
+          ordered.map((geometry) => {
+            const mode = segmentById.get(geometry.id)?.mode ?? 'within';
+            const styleId =
+              effectiveActive === null
+                ? mode
+                : geometry.id === effectiveActive
+                  ? `${mode}:active`
+                  : `${mode}:dim`;
+            return { ...geometry, styleId };
+          }),
+        );
+      };
 
       /* 初始视野：所有落点都要在画面里 */
       const bounds = boundsOf(payload, [], sdk);
@@ -747,14 +927,14 @@ export const tencentAdapter: MapAdapter = {
             },
           };
         },
+        setActiveSegment: (segmentId: string | null): void => {
+          activeSegmentId = segmentId;
+          syncLineLayer();
+        },
         applyFilter: (filter: MapFilter | null): void => {
           // 与参考设计一致：筛选直接改线图层，而不是只挪镜头。
-          lineLayer?.setGeometries(
-            geometries.filter((geometry) => {
-              const segment = payload.segments.find((item) => item.id === geometry.id);
-              return segment ? segmentMatchesFilter(segment, filter) : true;
-            }),
-          );
+          lastFilter = filter;
+          syncLineLayer();
         },
         focus: (keys: string[]): void => {
           // 空数组 = 回到全览（「全部日期」要能缩回去）

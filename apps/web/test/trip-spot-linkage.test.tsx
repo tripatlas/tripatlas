@@ -13,7 +13,7 @@ import type { MapPayload } from '@tripatlas/core/renderer';
 
 const captured = vi.hoisted(() => ({
   spotKey: '',
-  segmentKeys: [] as string[],
+  activeSegmentId: '',
   filter: undefined as { day_no?: number; mode?: string; category?: string } | undefined,
   payload: null as MapPayload | null,
 }));
@@ -21,12 +21,12 @@ const captured = vi.hoisted(() => ({
 vi.mock('../../../packages/ui/src/online/components/MapView', () => ({
   MapView: (props: {
     spotKey?: string;
-    segmentKeys?: string[];
+    activeSegmentId?: string;
     filter?: { day_no?: number; mode?: string; category?: string };
     payload: MapPayload | null;
   }) => {
     captured.spotKey = props.spotKey ?? '';
-    captured.segmentKeys = props.segmentKeys ?? [];
+    captured.activeSegmentId = props.activeSegmentId ?? '';
     captured.filter = props.filter;
     captured.payload = props.payload;
     return <div data-testid="mock-map" />;
@@ -51,20 +51,20 @@ describe('看点 / 费用类型 → 地图', () => {
     expect(captured.spotKey).toBe('');
   });
 
-  it('点击当日交通卡后，地图聚焦该段两端（不是单个景点）', () => {
+  it('点击当日交通卡后，地图按段 id 选中该段（不是单个景点）', () => {
     const trip = buildReferenceTrip();
     const { container } = render(<TripSurface data={trip} />);
     const host = container.querySelector<HTMLElement>('.trip-render-host')!;
 
-    const mini = host.querySelector<HTMLElement>('.mini[data-from][data-to]');
+    const mini = host.querySelector<HTMLElement>('.mini[data-from][data-to][data-segment-id]');
     expect(mini).not.toBeNull();
-    const from = mini!.getAttribute('data-from') ?? '';
-    const to = mini!.getAttribute('data-to') ?? '';
-    expect(from.length).toBeGreaterThan(0);
-    expect(to.length).toBeGreaterThan(0);
+    const segmentId = mini!.getAttribute('data-segment-id') ?? '';
+    expect(mini!.getAttribute('data-from') ?? '').not.toBe('');
+    expect(mini!.getAttribute('data-to') ?? '').not.toBe('');
+    expect(segmentId.length).toBeGreaterThan(0);
 
     fireEvent.click(mini!);
-    expect(captured.segmentKeys).toEqual([from, to]);
+    expect(captured.activeSegmentId).toBe(segmentId);
     expect(captured.spotKey).toBe('');
   });
 
