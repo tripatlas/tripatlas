@@ -9,7 +9,7 @@
  * - 只填名称时，日期为空 → 行程按「日期待定」处理（不编造日期）。
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import Button from '@mui/material/Button';
 import TextField from '@mui/material/TextField';
@@ -38,14 +38,18 @@ export function PlanFormPage(): JSX.Element {
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 同步锁：连续点击或回车在 React 重渲染禁用按钮前仍可能重入，必须用 ref 立即挡住。
+  const submittingRef = useRef(false);
 
   const trimmed = title.trim();
 
   const handleCreate = async (): Promise<void> => {
+    if (submittingRef.current) return;
     if (!trimmed) {
       setError('先给这趟旅行起个名字');
       return;
     }
+    submittingRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -57,6 +61,7 @@ export function PlanFormPage(): JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
@@ -77,7 +82,12 @@ export function PlanFormPage(): JSX.Element {
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') void handleCreate();
+            // 输入法组词确认的回车不是提交；229 为部分输入法的兼容键码。
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void handleCreate();
+            }
           }}
           fullWidth
           autoFocus

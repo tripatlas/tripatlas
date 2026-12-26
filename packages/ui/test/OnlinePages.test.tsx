@@ -76,6 +76,49 @@ describe('在线共享页面通过注入服务完成用例', () => {
     );
   });
 
+  it('新建计划提交期间忽略重复点击与回车，输入法组词回车不触发创建', async () => {
+    let resolveCreate: ((plan: { id: string }) => void) | undefined;
+    const createPlan = vi.fn(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const services = makeServices({ plans: { createPlan } });
+    render(
+      <OnlineServicesProvider services={services}>
+        <MemoryRouter initialEntries={['/plans/new']}>
+          <Routes>
+            <Route path="/plans/new" element={<PlanFormPage />} />
+            <Route path="/plans/:planId/profile" element={<div>计划资料页</div>} />
+          </Routes>
+        </MemoryRouter>
+      </OnlineServicesProvider>,
+    );
+    const input = screen.getByTestId('wizard-title');
+    fireEvent.change(input, { target: { value: '苏州两日' } });
+
+    // 输入法组词中的回车（isComposing）与兼容键码 229 都不应提交。
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(createPlan).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('wizard-submit'));
+    expect(createPlan).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId('wizard-submit') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('wizard-submit').textContent).toContain('创建中');
+
+    // 请求未返回时再次点击和回车都必须被同步锁挡住，不能重复创建计划。
+    fireEvent.click(screen.getByTestId('wizard-submit'));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
+    expect(createPlan).toHaveBeenCalledTimes(1);
+
+    resolveCreate?.({ id: 'plan-2' });
+    await waitFor(() => expect(screen.getByText('计划资料页')).toBeTruthy());
+    expect(createPlan).toHaveBeenCalledTimes(1);
+  });
+
   it('接受邀请成功后展示计划入口；业务错误映射为友好提示', async () => {
     const ok = makeServices();
     render(
