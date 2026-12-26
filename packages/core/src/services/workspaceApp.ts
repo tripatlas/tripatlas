@@ -146,6 +146,7 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     ...(files ? { files } : {}),
     ...(deps.workspaceName ? { workspaceName: deps.workspaceName } : {}),
     ...(maintenance ? { maintenance } : {}),
+    ...(operatorBinding ? { operatorBinding } : {}),
     ...(deps.prepareSyncCredentialCleanup
       ? { prepareSyncCredentialCleanup: deps.prepareSyncCredentialCleanup }
       : {}),
@@ -157,6 +158,7 @@ export function createWorkspaceApp(deps: WorkspaceAppDeps): WorkspaceApp {
     backup,
     ...(files ? { files } : {}),
     ...(maintenance ? { maintenance } : {}),
+    ...(operatorBinding ? { operatorBinding } : {}),
     ...(deps.prepareSyncCredentialCleanup
       ? { prepareSyncCredentialCleanup: deps.prepareSyncCredentialCleanup }
       : {}),

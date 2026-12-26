@@ -27,6 +27,14 @@ import type { AttachmentFileStore } from '../ports/attachments.js';
 import type { WorkspaceStore } from '../ports/workspace.js';
 import { clearAttachmentFiles } from './attachmentService.js';
 import type { ItineraryService } from './itineraryService.js';
+import {
+  loadWorkspaceOperatorBinding,
+  planOperatorCan,
+  resolvePlanOperator,
+  resolvePlanOperatorForBinding,
+  type OperatorBindingProvider,
+  type WorkspaceOperatorBinding,
+} from './operatorContext.js';
 import type { PlanService } from './planService.js';
 import { optionalTrimmed, requireNonEmpty } from './validation.js';
 
@@ -41,6 +49,58 @@ export interface MaintenancePort {
   runExclusive<T>(reason: string, fn: () => Promise<T>): Promise<T>;
 }
 
+type WorkspaceAdminAction = 'workspace:delete' | 'workspace:restore';
+
+function workspaceOwnerRequired(
+  action: WorkspaceAdminAction,
+  binding: WorkspaceOperatorBinding,
+  planId: string | null,
+  role: string | null,
+): AppError {
+  return new AppError('FORBIDDEN', '仅空间拥有者可以执行该操作', {
+    reason: 'workspace_owner_required',
+    action,
+    ...(planId ? { planId } : {}),
+    role,
+    bindingState: binding.state,
+    readOnly: false,
+  });
+}
+
+/**
+ * 清空、删除全部数据与恢复备份是空间级破坏性操作：未绑定空间由本地 owner 执行；
+ * 已绑定空间要求当前账号不处于只读状态，且本库自有计划均由该账号担任 owner。
+ * 共享副本（`sharedMemberIdByPlan`）属于其他账号的计划库，不参与本地空间归属判断。
+ */
+async function requireWorkspaceOwner(
+  store: WorkspaceStore,
+  action: WorkspaceAdminAction,
+  operatorBinding?: OperatorBindingProvider,
+): Promise<void> {
+  const binding = await loadWorkspaceOperatorBinding(store.operatorBinding ?? operatorBinding);
+  if (binding.readOnly) {
+    throw new AppError('FORBIDDEN', '当前角色或只读状态不能执行该操作', {
+      reason: 'operator_action_denied',
+      action,
+      role: null,
+      bindingState: binding.state,
+      readOnly: true,
+    });
+  }
+  if (binding.state !== 'bound') return;
+  const accountId = typeof binding.accountId === 'string' ? binding.accountId.trim() : '';
+  if (!accountId) throw workspaceOwnerRequired(action, binding, null, null);
+  const sharedPlanIds = binding.sharedMemberIdByPlan ?? {};
+  for (const plan of await store.plans.list(true)) {
+    if (Object.prototype.hasOwnProperty.call(sharedPlanIds, plan.id)) continue;
+    const members = await store.members.listByPlan(plan.id);
+    const access = resolvePlanOperatorForBinding(plan.id, members, binding);
+    if (!access.canRead || access.role !== 'owner') {
+      throw workspaceOwnerRequired(action, binding, plan.id, access.role);
+    }
+  }
+}
+
 export function createWorkspaceService(deps: {
   store: WorkspaceStore;
   clock: Clock;
@@ -48,6 +108,8 @@ export function createWorkspaceService(deps: {
   files?: AttachmentFileStore;
   workspaceName?: string;
   maintenance?: MaintenancePort;
+  /** 空间操作者绑定提供器；未注入视为未绑定本地 owner 空间。 */
+  operatorBinding?: OperatorBindingProvider;
   /** 清空完成前捕获同步凭证清理动作，清空成功后执行（清空失败不清理）。 */
   prepareSyncCredentialCleanup?: () => Promise<() => Promise<void>>;
 }): WorkspaceService {
@@ -88,6 +150,7 @@ export function createWorkspaceService(deps: {
     },
 
     async deleteAllData(): Promise<void> {
+      await requireWorkspaceOwner(store, 'workspace:delete', deps.operatorBinding);
       const run = async (): Promise<void> => {
         const current = await ensureInfo();
         const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
@@ -284,6 +347,8 @@ export function createDataService(deps: {
   backup: WorkspaceBackupPort;
   files?: AttachmentFileStore;
   maintenance?: MaintenancePort;
+  /** 空间操作者绑定提供器；未注入视为未绑定本地 owner 空间。 */
+  operatorBinding?: OperatorBindingProvider;
   placeGeocoder?: PlaceGeocoderPort | null;
   geocodingMinConfidence?: number;
   /** 清空或恢复成功前捕获同步凭证清理动作，成功后执行（失败不清理）。 */
@@ -324,6 +389,27 @@ export function createDataService(deps: {
       return store.transaction(async (tx) => {
         const plan = await tx.plans.findById(planId);
         if (!plan) throw new AppError('NOT_FOUND', '计划不存在');
+        const members = await tx.members.listByPlan(planId);
+        const access = await resolvePlanOperator(
+          planId,
+          members,
+          tx.operatorBinding ?? deps.operatorBinding,
+        );
+        if (!access.canRead) {
+          throw new AppError('FORBIDDEN', '当前账号没有访问该计划的权限', {
+            reason: 'plan_not_visible',
+            bindingState: access.bindingState,
+          });
+        }
+        if (!planOperatorCan(access, 'itinerary:write')) {
+          throw new AppError('FORBIDDEN', '当前角色或只读状态不能执行该操作', {
+            reason: 'operator_action_denied',
+            action: 'itinerary:write',
+            role: access.role,
+            bindingState: access.bindingState,
+            readOnly: access.readOnly,
+          });
+        }
         if (plan.deleted_at) throw new AppError('CONFLICT', '已删除的计划不能导入行程，请先恢复');
         const text = raw ?? '';
         if (!text.trim()) throw new AppError('VALIDATION', '请粘贴行程 JSON');
@@ -378,6 +464,7 @@ export function createDataService(deps: {
     },
 
     async restoreBackup(json: string): Promise<RestoreResult> {
+      await requireWorkspaceOwner(store, 'workspace:restore', deps.operatorBinding);
       let parsed: unknown;
       try {
         parsed = JSON.parse(json);
@@ -404,6 +491,7 @@ export function createDataService(deps: {
     },
 
     async clearAllData(): Promise<void> {
+      await requireWorkspaceOwner(store, 'workspace:delete', deps.operatorBinding);
       const run = async (): Promise<void> => {
         const cleanupSyncCredentials = deps.prepareSyncCredentialCleanup
           ? await deps.prepareSyncCredentialCleanup()

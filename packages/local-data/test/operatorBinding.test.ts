@@ -426,4 +426,81 @@ describe('本地操作者上下文与同步状态', () => {
     await app.plans.restore(plan.id);
     expect((await app.plans.getSummary(plan.id)).deleted_at).toBeUndefined();
   });
+
+  it('导入、清空与恢复按绑定账号的角色和只读状态校验', async () => {
+    const { app, setBinding, setPlanLink } = await setup();
+    const plan = await app.plans.create({
+      title: '杭州两日', origin: '上海', destinations: ['杭州'], travelers: 1, preferences: {},
+    });
+    const [owner] = await app.members.list(plan.id);
+    const participant = await app.members.add(plan.id, { displayName: '参与', role: 'participant' });
+    await app.itinerary.saveVersion(plan.id, { source: 'manual', trip: minimalTrip('初版') });
+    const backup = await app.data.exportBackup();
+    const raw = JSON.stringify(minimalTrip('导入行程'));
+    const versionCount = async () => (await app.itinerary.getBundle(plan.id)).versions.length;
+    expect(await versionCount()).toBe(1);
+
+    await setPlanLink(plan.id, participant.id, 'acct-part');
+    await setBinding('acct-part');
+
+    const importError = await captureError(() => app.data.importIntoPlan(plan.id, raw));
+    expect(importError.code).toBe('FORBIDDEN');
+    expect(importError.details).toMatchObject({
+      reason: 'operator_action_denied',
+      action: 'itinerary:write',
+      role: 'participant',
+    });
+
+    const deniedOperations = [
+      [() => app.workspace.deleteAllData(), 'workspace:delete'],
+      [() => app.data.clearAllData(), 'workspace:delete'],
+      [() => app.data.restoreBackup(backup.json), 'workspace:restore'],
+    ] as const;
+    for (const [run, action] of deniedOperations) {
+      const error = await captureError(run);
+      expect(error.code).toBe('FORBIDDEN');
+      expect(error.details).toMatchObject({
+        reason: 'workspace_owner_required',
+        action,
+        planId: plan.id,
+        role: 'participant',
+      });
+    }
+    expect(await versionCount()).toBe(1);
+    expect(await app.plans.get(plan.id)).toBeDefined();
+
+    await setPlanLink(plan.id, owner!.id, 'acct-owner');
+    await setBinding('acct-owner', true);
+    const readOnlyImport = await captureError(() => app.data.importIntoPlan(plan.id, raw));
+    expect(readOnlyImport.code).toBe('FORBIDDEN');
+    expect(readOnlyImport.details).toMatchObject({
+      reason: 'operator_action_denied',
+      action: 'itinerary:write',
+      readOnly: true,
+    });
+    const readOnlyClear = await captureError(() => app.data.clearAllData());
+    expect(readOnlyClear.code).toBe('FORBIDDEN');
+    expect(readOnlyClear.details).toMatchObject({
+      reason: 'operator_action_denied',
+      action: 'workspace:delete',
+      readOnly: true,
+    });
+    expect(await versionCount()).toBe(1);
+    expect(await app.plans.get(plan.id)).toBeDefined();
+
+    await setBinding('acct-owner');
+    const imported = await app.data.importIntoPlan(plan.id, raw);
+    expect(imported.version.source).toBe('import');
+    expect(await versionCount()).toBe(2);
+
+    await app.data.clearAllData();
+    expect(await app.plans.get(plan.id)).toBeUndefined();
+
+    await app.data.restoreBackup(backup.json);
+    expect(await versionCount()).toBe(1);
+    await setPlanLink(plan.id, owner!.id, 'acct-owner');
+    await setBinding('acct-owner');
+    await app.workspace.deleteAllData();
+    expect(await app.plans.get(plan.id)).toBeUndefined();
+  });
 });

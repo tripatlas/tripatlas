@@ -280,11 +280,16 @@ describe('local schema baseline', () => {
     for (const table of syncTables) expect(existingTables).toContain(table);
 
     const now = '2026-01-01T00:00:00.000Z';
+    const [ownerMember] = await app.members.list(plan.id);
     const seedSyncState = async () => {
       await driver.execute(
         `INSERT OR REPLACE INTO sync_binding (id, state, library_id, account_id, epoch, binding_generation, replica_id, updated_at)
          VALUES (1, 'bound', 'library-secret-id', 'account-secret-id', 2, 1, 'replica-1', ?)`,
         [now],
+      );
+      await driver.execute(
+        'INSERT OR REPLACE INTO sync_member_links (plan_id, member_id, account_id) VALUES (?, ?, ?)',
+        [plan.id, ownerMember!.id, 'account-secret-id'],
       );
       await driver.execute(
         `INSERT OR REPLACE INTO sync_cursor (id, library_id, epoch, library_seq, updated_at)
