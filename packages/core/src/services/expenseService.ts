@@ -504,6 +504,12 @@ export function createExpenseService(deps: {
       };
       if (!updated.phase_id) delete updated.phase_id;
       if (patch.note !== undefined && !patch.note) delete updated.note;
+      if (fxRate === null) delete updated.fx_rate;
+      if (patch.unit_price === null) delete updated.unit_price;
+      if (patch.quantity === null) delete updated.quantity;
+      if (patch.related_expense_id !== undefined && !patch.related_expense_id) delete updated.related_expense_id;
+      if (patch.budget_item_id !== undefined && !patch.budget_item_id) delete updated.budget_item_id;
+      if (patch.node_key !== undefined && !patch.node_key) delete updated.node_key;
       await store.transaction(async (tx) => {
         await tx.expenses.update(updated);
         const current = await tx.plans.findById(planId);

@@ -316,6 +316,7 @@ describe('core 服务多币种账单口径', () => {
     expect(cny.currency).toBe('CNY');
     expect(cny.amount_cny).toBe(10000);
     expect(cny.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
+    expect(cny.fx_rate).toBeUndefined();
   });
 
   it('外币按金额分摊时把原币份额换算为人民币分', async () => {
@@ -340,5 +341,92 @@ describe('core 服务多币种账单口径', () => {
     expect(created.fx_rate).toBeUndefined();
     expect(created.amount_cny).toBe(10000);
     expect(created.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
+  });
+});
+
+describe('core 服务账单更新清空可空字段', () => {
+  const usdInput: ExpenseInput = {
+    occurred_on: '2026-05-01',
+    category: '餐饮',
+    payment_method: '微信',
+    payer_id: 'm-owner',
+    amount: 10000,
+    currency: 'USD',
+    fx_rate: 7.2,
+    unit_basis: 'per_group',
+    split_mode: 'equal',
+    participants: ['m-owner', 'm-part'],
+    unit_price: 500,
+    quantity: 2,
+    related_expense_id: 'e-owner',
+    budget_item_id: 'b1',
+    node_key: 'n1',
+  };
+
+  it('显式传 null 清除可空字段并保留未传字段', async () => {
+    const { bind, expenses, store } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', usdInput);
+    expect(created.unit_price).toBe(500);
+    expect(created.quantity).toBe(2);
+    expect(created.related_expense_id).toBe('e-owner');
+    expect(created.budget_item_id).toBe('b1');
+    expect(created.node_key).toBe('n1');
+    expect(created.fx_rate).toBe(7.2);
+
+    const cleared = await expenses.update('p1', created.id, {
+      unit_price: null,
+      quantity: null,
+      related_expense_id: null,
+      budget_item_id: null,
+      node_key: null,
+    });
+    expect(cleared.unit_price).toBeUndefined();
+    expect(cleared.quantity).toBeUndefined();
+    expect(cleared.related_expense_id).toBeUndefined();
+    expect(cleared.budget_item_id).toBeUndefined();
+    expect(cleared.node_key).toBeUndefined();
+    expect(cleared.fx_rate).toBe(7.2);
+    expect(cleared.amount_cny).toBe(72000);
+    const stored = await store.expenses.findById('p1', created.id);
+    expect(stored?.unit_price).toBeUndefined();
+    expect(stored?.quantity).toBeUndefined();
+    expect(stored?.related_expense_id).toBeUndefined();
+    expect(stored?.budget_item_id).toBeUndefined();
+    expect(stored?.node_key).toBeUndefined();
+  });
+
+  it('仅清空部分字段时保留其余可选字段', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', usdInput);
+    const cleared = await expenses.update('p1', created.id, { unit_price: null });
+    expect(cleared.unit_price).toBeUndefined();
+    expect(cleared.quantity).toBe(2);
+    expect(cleared.related_expense_id).toBe('e-owner');
+    expect(cleared.budget_item_id).toBe('b1');
+    expect(cleared.node_key).toBe('n1');
+  });
+
+  it('汇率传 null 清除 fx_rate 并按原币金额重算人民币金额', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', usdInput);
+    const cleared = await expenses.update('p1', created.id, { fx_rate: null });
+    expect(cleared.fx_rate).toBeUndefined();
+    expect(cleared.currency).toBe('USD');
+    expect(cleared.amount_cny).toBe(10000);
+    expect(cleared.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
+  });
+
+  it('切回 CNY 强制清除 fx_rate 并按人民币金额重算', async () => {
+    const { bind, expenses } = await setup();
+    bind('m-owner');
+    const created = await expenses.create('p1', usdInput);
+    const cny = await expenses.update('p1', created.id, { currency: 'CNY' });
+    expect(cny.currency).toBe('CNY');
+    expect(cny.fx_rate).toBeUndefined();
+    expect(cny.amount_cny).toBe(10000);
+    expect(cny.shares).toEqual({ 'm-owner': 5000, 'm-part': 5000 });
   });
 });
